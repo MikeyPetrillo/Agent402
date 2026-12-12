@@ -86,6 +86,14 @@ const WEBHOOK_PER_WALLET = priceWebhookMaxPerRegistrant();
 const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
+    date: "2026-12-12",
+    title: "Sponsored Permit2 approvals on every call",
+    items: [
+      "MCP: agent402-mcp 0.23.3 signs the sponsored Permit2 permit for each payment's own amount, which is what the payment contract accepts, so a wallet that never approved Permit2 pays room-types-batch and policy-finder on every call: each such payment carries its own permit, with Permit2 (`0x000000000022D473030F116dDEE9F6B43aC78BA3`) as its spender, which the facilitator submits and pays the gas for. A wallet that approves Permit2 itself needs no sponsorship.",
+      "Payments: A server sponsors up to 500 Permit2 approvals in a rolling 24 hours by default, up to 20 for one wallet, since each call from a wallet that has not approved Permit2 itself takes its own sponsored approval; a refused sponsorship is not charged.",
+    ],
+  },
+  {
     date: "2026-12-11",
     title: "Permit2 approvals in the package, catalog changes and fixes",
     items: [

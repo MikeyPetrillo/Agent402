@@ -4,7 +4,10 @@
 // An upto payment moves the buyer's tokens through the canonical Permit2
 // contract, so the buyer's wallet must first approve Permit2 once, an
 // on-chain transaction that needs the chain's gas token. The x402 gas
-// sponsoring extensions let a facilitator submit that approval for the buyer:
+// sponsoring extensions let a facilitator submit an approval for the buyer
+// with the settle (the payment contract takes an EIP-2612 permit only for the
+// payment's own amount, so a wallet with no approval of its own sends one with
+// each payment):
 //   eip2612GasSponsoring        the buyer signs an EIP-2612 permit (off chain)
 //                               and the facilitator submits it with the settle.
 //   erc20ApprovalGasSponsoring  the buyer signs a raw approve() transaction and

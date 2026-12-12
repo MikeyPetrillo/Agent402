@@ -834,18 +834,20 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   there); after a verification that passed comes admission, the only gate: the request's own place
 (`__uptoGasPlace`: its verified payer and client network, `clientNetworkOf`: IPv6 /48, IPv4 /24; a
 payment with neither, or with no request to follow, is refused there) is judged on approvals booked in
-`X402_UPTO_GAS_SPONSOR_DAILY_MAX` (default 50, rolling 24 h, shared store plus this process's copy)
+`X402_UPTO_GAS_SPONSOR_DAILY_MAX` (default 500, rolling 24 h, shared store plus this process's copy)
 PLUS the places runs in flight hold in this process. A payer runs or waits with one at a time
-(`gas_sponsoring_one_at_a_time`) and books at most `perPayerDaily` (2) a day; a network books and
-holds at most `uptoGasNetworkDaily(cap)` together (a twenty-fifth of the cap, at least one: 2 of 50),
-and the last `uptoGasReserve(cap)` places (a fifth) are kept for networks with none booked or held
+(`gas_sponsoring_one_at_a_time`) and books at most `perPayerDaily` (20) a day; a network books and
+holds at most `uptoGasNetworkDaily(cap)` together (a twenty-fifth of the cap, at least one: 20 of 500),
+and the last `uptoGasReserve(cap)` places (a fifth: 100 of 500) are kept for networks with none booked or held
 today (`gas_sponsoring_used_today`). A payment whose places are all held by runs in flight waits up
 to `UPTO_GAS_WAIT_MS` (20 s; then `gas_sponsoring_busy`); a freed place goes to the waiter whose
 network holds the fewest in flight, then the first to arrive, so runs that end uncharged never keep a
 waiting caller out. A place admitted is never refused at the settle (no settle-time hook judges the
-budget). agent402-mcp signs the sponsored permit for uint256 max
-(`PERMIT_ALLOWANCE`, `mcp/x402-schemes.js`), so a wallet needs one sponsored approval and its later
-calls carry no extension (`mcp/test-upto-permit.js`). A place is booked, once, under its own payer and
+budget). agent402-mcp signs the sponsored permit for the accept's amount
+(`mcp/x402-schemes.js`): the upto payment contract's settleWithPermit takes a permit only when its value
+equals the permitted amount, so a sponsored approval covers one payment, a wallet that has not approved
+Permit2 itself asks on every call, and one that has approved it asks for nothing (`mcp/test-upto-permit.js`
+runs the reference facilitator verify on the package's payload). A place is booked, once, under its own payer and
 network, by an afterSettle note when the settle succeeded with a transaction, by a recovered settle
 (`settledByRecovery`), or by an unrecovered failure that may still land (`lateSettleCandidates`); it is
 given back when its run ends unsettled (`onVerifiedPaymentCanceled`, an unrecovered failure, the

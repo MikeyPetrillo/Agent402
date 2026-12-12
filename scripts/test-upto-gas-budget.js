@@ -305,19 +305,23 @@ const settled = (h, want) => waitUntil(() => h.budget.state().held === want, { d
     ok(a1.status === 200 && a2.status === 402 && a2.text.includes(B.UPTO_GAS_USED_TODAY) && b1.status === 200, `a payer past its day share is refused; another payer is admitted (${a1.status}, ${a2.status}, ${b1.status})`);
     const a3 = await d.pay("/api/uuid", { from: A });
     ok(a3.status === 200, "control: that payer paying with no sponsorship (its approval in place) is served");
-    ok(a2.text.includes("unlimited Permit2 allowance") && a2.text.includes("approve Permit2") && a2.text.includes("exact scheme"), "the day-share refusal says one sponsored approval sets an unlimited allowance, and how to approve once or pay with exact");
+    ok(a2.text.includes("takes its own sponsored approval") && a2.text.includes("move up to that payment's amount") && a2.text.includes("approve Permit2") && a2.text.includes("exact scheme") && !/unlimited|no limit/.test(a2.text), "the day-share refusal says each call takes its own sponsored approval for that payment's amount, and how to approve once or pay with exact");
+    ok(Object.values(B.UPTO_GAS_MESSAGES).every((t) => !/unlimited|no limit|every later/.test(t)), "no refusal says a sponsored approval is unlimited or serves later calls");
   } finally { d.close(); }
-  // A wallet whose sponsored permit set an unlimited allowance: its later
-  // calls carry no sponsoring extension (agent402-mcp reads the allowance and
-  // signs no permit, mcp/test-upto-permit.js) and are admitted with no place.
+  // A sponsored permit covers one payment (the payment contract takes a
+  // permit only for that payment's amount, mcp/test-upto-permit.js), so a
+  // wallet that has not approved Permit2 itself asks on every call: under the
+  // default per-payer share each call is admitted and booked. Once the wallet
+  // approves Permit2 itself, its calls carry no extension and take no place.
   const m = await harness({ max: 10, declared: () => [KEY] });
   try {
     const W = "0x" + "9e".repeat(20);
     const first = await m.pay("/api/uuid", { sponsored: true, from: W });
-    const second = await m.pay("/api/uuid", { from: W });
-    const third = await m.pay("/api/uuid", { from: W });
-    const lastBody = m.calls.settledBodies.at(-1);
-    ok(first.status === 200 && second.status === 200 && third.status === 200 && m.budget.state().booked === 1 && m.budget.state().admitted === 1 && !lastBody?.extensions, `after one sponsored approval the wallet's second and third calls carry no extension, are served and take no place (${first.status}, ${second.status}, ${third.status}; ${JSON.stringify(m.budget.state())})`);
+    const second = await m.pay("/api/uuid", { sponsored: true, from: W });
+    const third = await m.pay("/api/uuid", { sponsored: true, from: W });
+    ok(first.status === 200 && second.status === 200 && third.status === 200 && m.budget.state().booked === 3 && m.calls.settledBodies.every((b) => b.extensions?.[KEY]), `a wallet that has not approved Permit2 is sponsored on its first, second and third calls, each booked (${first.status}, ${second.status}, ${third.status}; ${JSON.stringify(m.budget.state())})`);
+    const own = await m.pay("/api/uuid", { from: W });
+    ok(own.status === 200 && m.budget.state().booked === 3 && !m.calls.settledBodies.at(-1)?.extensions, `control: after it approves Permit2 itself its call carries no extension and takes no place (${own.status})`);
   } finally { m.close(); }
   const n = await harness({ max: 10, declared: () => [KEY], perNetworkDaily: 2 });
   try {
@@ -325,8 +329,10 @@ const settled = (h, want) => waitUntil(() => h.budget.state().held === want, { d
     for (const w of ["e5", "f6", "a7"]) r.push(await n.pay("/api/uuid", { sponsored: true, from: "0x" + w.repeat(20) }));
     ok(r[0].status === 200 && r[1].status === 200 && r[2].status === 402 && r[2].text.includes(B.UPTO_GAS_USED_TODAY), `a client network past its day share is refused (${r.map((x) => x.status)})`);
   } finally { n.close(); }
-  // The defaults: a network's share is a twenty-fifth of the cap (2 of 50,
-  // at least 1), and a fifth of the pool waits for networks with no approval today.
+  // The defaults: 500 a day, 20 a payer; a network's share is a twenty-fifth
+  // of the cap (20 of 500, at least 1), and a fifth of the pool (100) waits
+  // for networks with no approval today.
+  ok(B.UPTO_GAS_SPONSOR_DEFAULTS.dailyMax === 500 && B.UPTO_GAS_SPONSOR_DEFAULTS.perPayerDaily === 20 && B.uptoGasNetworkDaily(B.UPTO_GAS_SPONSOR_DEFAULTS.dailyMax) === 20 && B.uptoGasReserve(B.UPTO_GAS_SPONSOR_DEFAULTS.dailyMax) === 100, "the default caps: 500 a day, 20 a payer, 20 a network, 100 kept in reserve");
   ok(B.uptoGasNetworkDaily(50) === 2 && B.uptoGasNetworkDaily(10) === 1 && B.uptoGasReserve(50) === 10 && B.uptoGasReserve(1) === 1, "the network share and the reserve derive from the cap");
   {
     const v = B.createUptoGasBudget({ max: () => 50, local: createMemoryLimits(), store: createMemoryLimits() });

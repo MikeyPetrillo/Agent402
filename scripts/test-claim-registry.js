@@ -109,28 +109,30 @@ const CLAIMS = [
     },
   },
   {
-    id: "the package's sponsored Permit2 approval: unlimited, bounded per payment, and how to revoke it",
+    id: "the package's sponsored Permit2 approval: that payment's amount, one per payment, and how to revoke what it leaves",
     files: {
-      "mcp/README.md": /approves Permit2 \(`0x000000000022D473030F116dDEE9F6B43aC78BA3`\) to move an unlimited amount of that token from the wallet[\s\S]*Permit2 still moves only what each payment's own signature allows[\s\S]*signed for any Base `upto` offer whose 402 declares that sponsoring, Agent402's own routes and, through `pay\.fetch`, other sellers'; its spender is always Permit2[\s\S]*To revoke the approval, set the token's allowance for Permit2 to 0 with an approve transaction from the wallet, which needs a little ETH on Base for gas/,
-      "CHANGELOG.md": /To revoke the approval, set the token's allowance for Permit2 to 0 with an approve transaction from the wallet, which needs a little ETH on Base for gas/,
-      "src/changelog.js": /approves Permit2 \(`0x000000000022D473030F116dDEE9F6B43aC78BA3`\) to move an unlimited amount[\s\S]*through `pay\.fetch`, other sellers'[\s\S]*To revoke the approval, set the token's allowance for Permit2 to 0 with an approve transaction from the wallet, which needs a little ETH on Base for gas/,
-      "src/upto-gas-budget.js": /To revoke it, set the token's allowance for Permit2 to 0 with an approve transaction from the wallet/,
+      "mcp/README.md": /approves Permit2 \(`0x000000000022D473030F116dDEE9F6B43aC78BA3`\) to move that payment's amount of that token from the wallet, the amount the payment contract accepts[\s\S]*Each payment from a wallet that has not approved Permit2 itself carries its own permit; a wallet that approves Permit2 once from its own wallet signs none[\s\S]*signed for any Base `upto` offer whose 402 declares that sponsoring, Agent402's own routes and, through `pay\.fetch`, other sellers'; its spender is always Permit2[\s\S]*To revoke what an approval leaves, set the token's allowance for Permit2 to 0 with an approve transaction from the wallet, which needs a little ETH on Base for gas/,
+      "CHANGELOG.md": /agent402-mcp 0\.23\.3 signs the sponsored Permit2 permit for each payment's own amount[\s\S]*A wallet that approves Permit2 itself needs no sponsorship/,
+      "src/changelog.js": /agent402-mcp 0\.23\.3 signs the sponsored Permit2 permit for each payment's own amount[\s\S]*A wallet that approves Permit2 itself needs no sponsorship/,
+      "src/upto-gas-budget.js": /To revoke what an approval leaves, set the token's allowance for Permit2 to 0 with an approve transaction from the wallet/,
     },
-    fact: "the permit's spender is Permit2's canonical address and its value uint256 max (mcp/x402-schemes.js), it is answered on Base only and for pay.fetch too (registerUpto in both clients), and every server refusal that names the unlimited allowance carries the revoke sentence",
+    fact: "the permit's spender is Permit2's canonical address and its value the accept's amount (mcp/x402-schemes.js; mcp/test-upto-permit.js runs the reference facilitator verify on it), it is answered on Base only and for pay.fetch too (registerUpto in both clients), and every server refusal that speaks of a wallet's sponsored approvals says each call takes its own and carries the terms with the revoke sentence, none calling the approval unlimited",
     check: async () => {
       const schemes = read("mcp/x402-schemes.js");
-      const { PERMIT_ALLOWANCE } = await import("../mcp/x402-schemes.js");
+      const exported = await import("../mcp/x402-schemes.js");
       const budget = await import("../src/upto-gas-budget.js");
       const index = read("mcp/index.js");
       const payAny = index.slice(index.indexOf("const PAY_ANY = createPayAny("), index.indexOf("function getPayFetch()"));
       const refusals = Object.values(budget.UPTO_GAS_MESSAGES || {});
-      return PERMIT_ALLOWANCE === (1n << 256n) - 1n
+      const perWallet = refusals.filter((m) => /sponsored Permit2 approval(s)? (in flight|for today)|its share of sponsored/.test(m));
+      return !("PERMIT_ALLOWANCE" in exported)
         && /const PERMIT2 = "0x000000000022D473030F116dDEE9F6B43aC78BA3";/.test(schemes)
-        && /spender: PERMIT2, value: PERMIT_ALLOWANCE/.test(schemes)
+        && /const value = BigInt\(requirements\.amount\);/.test(schemes) && /spender: PERMIT2, value, nonce/.test(schemes) && /amount: value\.toString\(\)/.test(schemes)
         && /const BASE_NETWORK = `eip155:\$\{BASE_CHAIN_ID\}`;/.test(schemes) && /BASE_CHAIN_ID = 8453;/.test(schemes)
         && /registerUpto\(client, privateKeyToAccount\)/.test(payAny)
         && budget.PERMIT2_ALLOWANCE_TERMS.includes(budget.PERMIT2_ADDRESS) && /set the token's allowance for Permit2 to 0/.test(budget.PERMIT2_ALLOWANCE_TERMS)
-        && refusals.length > 0 && refusals.filter((m) => /unlimited|no limit/.test(m)).every((m) => m.includes(budget.PERMIT2_ALLOWANCE_TERMS));
+        && perWallet.length >= 2 && perWallet.every((m) => m.includes(budget.PERMIT2_ALLOWANCE_TERMS) && /takes its own sponsored approval/.test(m))
+        && refusals.length > 0 && refusals.every((m) => !/unlimited|no limit/.test(m));
     },
   },
   {

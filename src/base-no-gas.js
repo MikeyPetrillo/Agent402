@@ -7,8 +7,9 @@
 // assetTransferMethod (src/payments.js), so @x402/evm signs the default EIP-3009
 // transferWithAuthorization off chain, and the facilitator that settles it
 // submits the transaction and pays its gas. It is scoped to `exact` because the
-// `upto` scheme moves tokens through Permit2, whose one-time approval is an
-// on-chain transaction unless a facilitator sponsors it (src/upto-gas-sponsoring.js).
+// `upto` scheme moves tokens through Permit2: a wallet's own approval is a
+// one-time on-chain transaction, and without it a facilitator may sponsor a
+// permit for each payment's amount (src/upto-gas-sponsoring.js).
 // It is said of Base alone; each other rail states its own fee handling.
 export const BASE_NO_GAS_SENTENCE = "On Base, an x402 exact payment is a signature (EIP-3009): the facilitator submits it and pays the gas, so the paying wallet needs only USDC, no ETH.";
 

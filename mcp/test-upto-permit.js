@@ -1,13 +1,17 @@
 // The gas sponsoring this package answers on an upto payment (./x402-schemes.js
 // uptoClientOf): of the sponsoring keys a 402 declares, only the EIP-2612
-// permit is signed: Permit2 as its only spender, uint256 max as its value (one
-// sponsored approval serves every later payment, each still its own Permit2
-// signature for its own amount), and only when the wallet's Permit2 allowance
-// on the token was read and is below the accept's amount. The raw
+// permit is signed: Permit2 as its only spender, the accept's amount as its
+// value (the payment contract accepts a permit only for the amount the payment
+// moves, so each sponsored payment carries its own permit), and only when the
+// wallet's Permit2 allowance on the token was read and is below the accept's
+// amount. The raw
 // approve() transaction (erc20ApprovalGasSponsoring) is never signed. An
 // allowance that cannot be read signs the Permit2 authorization alone; a
 // nonce that cannot be read is a fixed sentence that never quotes the RPC's
-// address, with nothing signed or sent.
+// address, with nothing signed or sent. Section 10 runs the reference upto
+// facilitator's verify on the payload this package builds, against an
+// in-memory model of the token, Permit2 and the payment contract, so a permit
+// the contract would refuse fails here.
 //
 // Offline: the real UptoEvmScheme with a throwaway key; the token reads
 // (allowance, nonces) are answered by a stub, or by a local JSON-RPC stub on
@@ -16,12 +20,14 @@
 //   node mcp/test-upto-permit.js   (also run by mcp/test.js)
 import { verifyTypedData, getAddress } from "viem";
 import { privateKeyToAccount, generatePrivateKey } from "viem/accounts";
-import { PERMIT2_ADDRESS } from "@x402/evm";
+import { PERMIT2_ADDRESS, x402UptoPermit2ProxyAddress, x402UptoPermit2ProxyABI, eip3009ABI, erc20AllowanceAbi } from "@x402/evm";
 import { UptoEvmScheme } from "@x402/evm/upto/client";
+import { UptoEvmScheme as UptoFacilitatorScheme } from "@x402/evm/upto/facilitator";
+import { decodeFunctionData, encodeFunctionResult } from "viem";
 import { createServer } from "node:http";
 import { x402Client } from "@x402/core/client";
 import { wrapFetchWithPayment } from "@x402/fetch";
-import { uptoClientOf, onlyPermitSponsoring, EIP2612_GAS_SPONSORING_KEY, baseRpcReadMessage, BASE_RPC_VAR, PERMIT_ALLOWANCE } from "./x402-schemes.js";
+import { uptoClientOf, onlyPermitSponsoring, EIP2612_GAS_SPONSORING_KEY, baseRpcReadMessage, BASE_RPC_VAR } from "./x402-schemes.js";
 
 let pass = 0;
 const fail = (msg) => { console.error("FAIL:", msg); process.exit(1); };
@@ -78,13 +84,13 @@ const rpcError = () => new Error(`HTTP request failed.\n\nURL: http://127.0.0.1:
   ok(onlyPermitSponsoring({ erc20ApprovalGasSponsoring: {} }) === undefined && onlyPermitSponsoring(undefined) === undefined && onlyPermitSponsoring({ eip2612GasSponsoring: "x" }) === undefined, "nothing is passed when the 402 declares no permit key");
 }
 
-// --- 2. No allowance: a permit of Permit2 for the whole range (uint256 max).
+// --- 2. No allowance: a permit of Permit2 for exactly the accept's amount.
 {
   const { p, reads } = await pay(0, declared);
   const ext = p.extensions || {};
   ok(Object.keys(ext).join(",") === EIP2612_GAS_SPONSORING_KEY, `a wallet with no Permit2 allowance signs the EIP-2612 permit and nothing else (got ${Object.keys(ext).join(",") || "none"})`);
   const info = ext[EIP2612_GAS_SPONSORING_KEY]?.info || {};
-  ok(PERMIT_ALLOWANCE === 2n ** 256n - 1n && info.amount === PERMIT_ALLOWANCE.toString(), `the permit's value is uint256 max, so one sponsored approval serves every later payment (got ${info.amount})`);
+  ok(info.amount === requirements.amount, `the permit's value is the accept's amount, the value the payment contract accepts (got ${info.amount})`);
   ok(String(p.payload?.permit2Authorization?.permitted?.amount) === requirements.amount, `the Permit2 authorization beside it is for the accept's amount, the ceiling every cap holds against (got ${p.payload?.permit2Authorization?.permitted?.amount})`);
   ok(getAddress(info.spender) === getAddress(PERMIT2_ADDRESS) && getAddress(info.asset) === getAddress(USDC_BASE) && getAddress(info.from) === getAddress(account.address), "the permit approves Permit2 for the accept's token, from this wallet");
   const deadline = BigInt(info.deadline);
@@ -96,16 +102,25 @@ const rpcError = () => new Error(`HTTP request failed.\n\nURL: http://127.0.0.1:
     domain: { name: "USD Coin", version: "2", chainId: 8453, verifyingContract: USDC_BASE },
     types: { Permit: [{ name: "owner", type: "address" }, { name: "spender", type: "address" }, { name: "value", type: "uint256" }, { name: "nonce", type: "uint256" }, { name: "deadline", type: "uint256" }] },
     primaryType: "Permit",
-    message: { owner: account.address, spender: getAddress(PERMIT2_ADDRESS), value: PERMIT_ALLOWANCE, nonce: 7n, deadline },
+    message: { owner: account.address, spender: getAddress(PERMIT2_ADDRESS), value: BigInt(requirements.amount), nonce: 7n, deadline },
     signature: info.signature,
   });
   ok(valid, "the permit's signature verifies for that value, Permit2 as the spender, and the nonce read");
+  const maxValue = await verifyTypedData({
+    address: account.address,
+    domain: { name: "USD Coin", version: "2", chainId: 8453, verifyingContract: USDC_BASE },
+    types: { Permit: [{ name: "owner", type: "address" }, { name: "spender", type: "address" }, { name: "value", type: "uint256" }, { name: "nonce", type: "uint256" }, { name: "deadline", type: "uint256" }] },
+    primaryType: "Permit",
+    message: { owner: account.address, spender: getAddress(PERMIT2_ADDRESS), value: 2n ** 256n - 1n, nonce: 7n, deadline },
+    signature: info.signature,
+  });
+  ok(!maxValue, "control: the signature does not verify for an unlimited value");
   const other = await verifyTypedData({
     address: account.address,
     domain: { name: "USD Coin", version: "2", chainId: 8453, verifyingContract: USDC_BASE },
     types: { Permit: [{ name: "owner", type: "address" }, { name: "spender", type: "address" }, { name: "value", type: "uint256" }, { name: "nonce", type: "uint256" }, { name: "deadline", type: "uint256" }] },
     primaryType: "Permit",
-    message: { owner: account.address, spender: getAddress(requirements.payTo), value: PERMIT_ALLOWANCE, nonce: 7n, deadline },
+    message: { owner: account.address, spender: getAddress(requirements.payTo), value: BigInt(requirements.amount), nonce: 7n, deadline },
     signature: info.signature,
   });
   ok(!other, "control: the same signature does not verify for any other spender (the payee)");
@@ -148,21 +163,24 @@ const rpcError = () => new Error(`HTTP request failed.\n\nURL: http://127.0.0.1:
   ok(!baseRpcReadMessage(false).includes("http") && baseRpcReadMessage(false).includes(BASE_RPC_VAR), "the default-RPC sentence names the variable to set");
 }
 
-// --- 8. Allowance short by any amount: the permit sets the whole range.
+// --- 8. Allowance short by any amount: a permit for the accept's amount.
 {
   const { p } = await pay(BigInt(requirements.amount) - 1n, declared);
-  ok(p.extensions?.[EIP2612_GAS_SPONSORING_KEY]?.info?.amount === PERMIT_ALLOWANCE.toString(), "an allowance one unit short signs a permit for the whole range");
+  ok(p.extensions?.[EIP2612_GAS_SPONSORING_KEY]?.info?.amount === requirements.amount, "an allowance one unit short signs a permit for the accept's amount");
+  const other = await uptoClientOf(UptoEvmScheme, signerWith(0).signer, { rpcUrl: null }).createPaymentPayload(2, { ...requirements, amount: "1234567" }, { extensions: declared });
+  ok(other.extensions?.[EIP2612_GAS_SPONSORING_KEY]?.info?.amount === "1234567" && String(other.payload?.permit2Authorization?.permitted?.amount) === "1234567", "a different accept amount signs a permit for that amount, equal to its Permit2 authorization");
   const { p: p2, reads } = await pay(BigInt(requirements.amount) * 10n, declared);
   ok(!p2.extensions && reads.join(",") === "allowance", "a larger allowance signs no permit and reads no nonce, so it is never overwritten");
 }
 
-// --- 8b. After a sponsored max permit: the next calls carry no sponsoring.
+// --- 8b. Every call: a wallet whose allowance a settled payment used up
+//         (zero, or the dust an upto settlement below the ceiling leaves)
+//         signs a fresh permit for that call's amount, with the nonce read.
 {
-  // The wallet's allowance once the first sponsored call settled, then less
-  // each payment Permit2 took (still far above any accept).
-  for (const [n, allowance] of [[2, PERMIT_ALLOWANCE], [3, PERMIT_ALLOWANCE - BigInt(requirements.amount)]]) {
-    const { p, reads, signed } = await pay(allowance, declared);
-    ok(!p.extensions && reads.join(",") === "allowance" && signed.join(",") === "PermitWitnessTransferFrom", `call ${n} after a sponsored max permit reads the allowance, signs only its own Permit2 authorization and carries no sponsoring extension (reads ${reads.join(",")}, signed ${signed.join(",")})`);
+  for (const [n, allowance, nonce] of [[2, 0n, 8n], [3, 1000n, 9n]]) {
+    const { p, reads, signed } = await pay(allowance, declared, nonce);
+    const info = p.extensions?.[EIP2612_GAS_SPONSORING_KEY]?.info;
+    ok(info && info.amount === requirements.amount && info.nonce === String(nonce) && reads.join(",") === "allowance,nonces" && signed.join(",") === "PermitWitnessTransferFrom,Permit", `call ${n} from a wallet that has not approved Permit2 itself signs its own permit for the amount (reads ${reads.join(",")}, signed ${signed.join(",")})`);
   }
 }
 
@@ -213,6 +231,99 @@ const rpcError = () => new Error(`HTTP request failed.\n\nURL: http://127.0.0.1:
       ok(paidSeen === 0 && signed.length === 0, "and nothing was signed or sent");
     } finally { seller.close(); }
   } finally { rpc.close(); }
+}
+
+// --- 10. The reference upto facilitator verifies what this package builds.
+//         Its signer reads from an in-memory model of the token, Permit2 and
+//         the payment contract. The model's settleWithPermit mirrors what the
+//         contract enforces: the permit's value equals the amount the payment
+//         permits, and the permit's signature recovers the owner for that
+//         value, Permit2 as spender and the token's current nonce; then the
+//         allowance it sets and the balance cover the amount.
+{
+  const PERMIT_TYPES = { Permit: [{ name: "owner", type: "address" }, { name: "spender", type: "address" }, { name: "value", type: "uint256" }, { name: "nonce", type: "uint256" }, { name: "deadline", type: "uint256" }] };
+  const tokenDomain = { name: requirements.extra.name, version: requirements.extra.version, chainId: 8453, verifyingContract: USDC_BASE };
+  const proxy = getAddress(x402UptoPermit2ProxyAddress);
+  const diagAbi = [...x402UptoPermit2ProxyABI, ...eip3009ABI, ...erc20AllowanceAbi];
+  const chainModel = ({ allowance, nonce = 7n, balance = 10_000_000n }) => {
+    const owner = getAddress(account.address);
+    const allowanceOf = (o, sp) => (getAddress(o) === owner && getAddress(sp) === getAddress(PERMIT2_ADDRESS) ? allowance : 0n);
+    const balanceOf = (o) => (getAddress(o) === owner ? balance : 0n);
+    const call = async ({ address, functionName, args }) => {
+      const at = getAddress(address);
+      if (at === proxy && functionName === "PERMIT2") return getAddress(PERMIT2_ADDRESS);
+      if (at === getAddress(USDC_BASE) && functionName === "balanceOf") return balanceOf(args[0]);
+      if (at === getAddress(USDC_BASE) && functionName === "allowance") return allowanceOf(args[0], args[1]);
+      if (at === getAddress(USDC_BASE) && functionName === "nonces") return getAddress(args[0]) === owner ? nonce : 0n;
+      if (at === proxy && functionName === "settle") {
+        const [p2, amount, from] = args;
+        if (allowanceOf(from, PERMIT2_ADDRESS) < amount || balanceOf(from) < amount || amount > p2.permitted.amount) throw new Error("revert");
+        return undefined;
+      }
+      if (at === proxy && functionName === "settleWithPermit") {
+        const [permit, p2, amount, from] = args;
+        if (permit.value !== p2.permitted.amount) throw new Error("revert: permit value must equal the permitted amount");
+        const signature = `${permit.r}${permit.s.slice(2)}${Number(permit.v).toString(16).padStart(2, "0")}`;
+        const recovered = await verifyTypedData({ address: from, domain: tokenDomain, types: PERMIT_TYPES, primaryType: "Permit", message: { owner: from, spender: getAddress(PERMIT2_ADDRESS), value: permit.value, nonce, deadline: permit.deadline }, signature });
+        if (!recovered) throw new Error("revert: permit signature");
+        if (permit.value < amount || balanceOf(from) < amount || amount > p2.permitted.amount) throw new Error("revert");
+        return undefined;
+      }
+      throw new Error(`unmodeled read ${functionName} at ${address}`);
+    };
+    return {
+      getAddresses: () => [requirements.extra.facilitatorAddress],
+      getCode: async ({ address }) => (getAddress(address) === getAddress(USDC_BASE) ? "0x6080" : "0x"),
+      verifyTypedData: (a) => verifyTypedData(a),
+      readContract: async (a) => {
+        if (a.functionName !== "tryAggregate") return call(a);
+        const out = [];
+        for (const { target, callData } of a.args[1]) {
+          const { functionName, args } = decodeFunctionData({ abi: diagAbi, data: callData });
+          try {
+            const result = await call({ address: target, functionName, args });
+            out.push({ success: true, returnData: encodeFunctionResult({ abi: diagAbi, functionName, result }) });
+          } catch { out.push({ success: false, returnData: "0x" }); }
+        }
+        return out;
+      },
+      writeContract: () => { throw new Error("no writes"); },
+      sendTransaction: () => { throw new Error("no writes"); },
+      waitForTransactionReceipt: () => { throw new Error("no writes"); },
+    };
+  };
+  const ctx = { getExtension: () => undefined };
+  const verifyAgainst = async (allowance, payload) => new UptoFacilitatorScheme(chainModel({ allowance })).verify(payload, requirements, ctx);
+  const build = async (allowance) => {
+    const { signer } = signerWith(allowance);
+    const raw = await uptoClientOf(UptoEvmScheme, signer, { rpcUrl: null }).createPaymentPayload(2, requirements, { extensions: declared });
+    return { x402Version: 2, accepted: requirements, ...raw };
+  };
+
+  const fresh = await build(0n);
+  ok(fresh.extensions?.[EIP2612_GAS_SPONSORING_KEY], "a wallet with no Permit2 allowance sends a sponsored permit");
+  const v1 = await verifyAgainst(0n, fresh);
+  ok(v1.isValid === true, `the reference facilitator verifies the sponsored payment of a wallet that never approved Permit2 (got ${JSON.stringify(v1)})`);
+  // The next call, after the first settled: the allowance it set is spent.
+  const again = await build(0n);
+  const v2 = await verifyAgainst(0n, again);
+  ok(v2.isValid === true, `and the next call from the same wallet verifies too (got ${JSON.stringify(v2)})`);
+  const approved = await build(10n ** 12n);
+  const v3 = await verifyAgainst(10n ** 12n, approved);
+  ok(!approved.extensions && v3.isValid === true, `a wallet that approved Permit2 itself sends no permit and verifies (got ${JSON.stringify(v3)})`);
+
+  // Control: an unlimited permit, properly signed, is refused by the model the
+  // way the contract refuses it.
+  const info = fresh.extensions[EIP2612_GAS_SPONSORING_KEY].info;
+  const max = 2n ** 256n - 1n;
+  const maxSig = await account.signTypedData({ domain: tokenDomain, types: PERMIT_TYPES, primaryType: "Permit", message: { owner: account.address, spender: getAddress(PERMIT2_ADDRESS), value: max, nonce: 7n, deadline: BigInt(info.deadline) } });
+  const unlimited = { ...fresh, extensions: { [EIP2612_GAS_SPONSORING_KEY]: { info: { ...info, amount: max.toString(), signature: maxSig } } } };
+  const v4 = await verifyAgainst(0n, unlimited);
+  ok(v4.isValid === false && v4.invalidReason === "permit2_allowance_required", `control: an unlimited permit is refused as the facilitator reports it in production (got ${JSON.stringify(v4)})`);
+  // Control: a permit for the amount whose signature is for another value fails.
+  const forged = { ...fresh, extensions: { [EIP2612_GAS_SPONSORING_KEY]: { info: { ...info, signature: maxSig } } } };
+  const v5 = await verifyAgainst(0n, forged);
+  ok(v5.isValid === false, `control: a permit whose signature does not recover the owner for that value is refused (got ${JSON.stringify(v5)})`);
 }
 
 console.log(`test-upto-permit: ${pass} passed`);
