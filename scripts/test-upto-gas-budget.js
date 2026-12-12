@@ -85,14 +85,14 @@ const payloadFor = ({ sponsored = false, copied = false, from = "0x" + "ab".repe
   ...(sponsored ? { extensions: { [KEY]: { info: { from, asset: USDC_BASE, spender: "0x000000000022D473030F116dDEE9F6B43aC78BA3", amount: "1", nonce: "0", deadline: "9999999999", signature: "0x" + "22".repeat(65), version: "1" } } } } : copied ? { extensions: S.gasSponsoringDeclarations([KEY]) } : {}),
 });
 
-async function harness({ max, declared, store = createMemoryLimits(), verifyValid = () => true, scheme = "upto", settleOk = () => true, perPayerDaily, perNetworkDaily }) {
+async function harness({ max, declared, store = createMemoryLimits(), verifyValid = () => true, scheme = "upto", settleOk = () => true, perPayerDaily, perNetworkDaily = 1000 }) {
   const calls = { verify: 0, settle: 0, handler: 0, settledBodies: [] };
   const fac = {
     async getSupported() { return { kinds: [{ x402Version: 2, scheme: "exact", network: BASE_NET }, { x402Version: 2, scheme: "upto", network: BASE_NET }], extensions: [KEY], signers: {} }; },
     async verify(p) { calls.verify++; return verifyValid() ? { isValid: true, payer: p?.payload?.authorization?.from } : { isValid: false, invalidReason: "invalid_signature" }; },
     async settle(p, r) { calls.settle++; calls.settledBodies.push(p); return settleOk() ? { success: true, transaction: "0x" + "5e".repeat(32), network: r.network, payer: p?.payload?.authorization?.from } : { success: false, errorReason: "transaction_failed", transaction: "", network: r.network }; },
   };
-  const budget = B.createUptoGasBudget({ max: () => max, store, local: createMemoryLimits(), ...(perPayerDaily ? { perPayerDaily } : {}), ...(perNetworkDaily ? { perNetworkDaily } : {}) });
+  const budget = B.createUptoGasBudget({ max: () => max, store, local: createMemoryLimits(), ...(perPayerDaily ? { perPayerDaily } : {}), ...(perNetworkDaily !== null ? { perNetworkDaily } : {}) });
   const server = new x402ResourceServer(fac).register(BASE_NET, new ExactEvmScheme()).register(BASE_NET, new UptoEvmScheme());
   // As src/payments.js registers them: the cheap check before verification,
   // the place after it, the booking once the settle succeeded.
@@ -170,6 +170,7 @@ const settled = (h, want) => waitUntil(() => h.budget.state().held === want, { d
   const h = await harness({ max: 1, declared: () => [KEY], verifyValid: () => valid });
   try {
     const f = await h.pay("/api/fail", { sponsored: true });
+    ok(h.budget.state().held === 0 && h.budget.state().released === 1, `the uncharged run frees its place by the time its answer arrives, with no wait (${JSON.stringify(h.budget.state())})`);
     ok(f.status === 500 && h.calls.settle === 0 && await settled(h, 0) && h.budget.state().booked === 0 && h.budget.open(), `a handler error settles nothing and gives the place back (${f.status}; ${JSON.stringify(h.budget.state())})`);
     valid = false;
     const v = await h.pay("/api/uuid", { sponsored: true });
@@ -227,7 +228,7 @@ const settled = (h, want) => waitUntil(() => h.budget.state().held === want, { d
   ok(lone.state().booked === 0, "a success with no transaction books nothing");
 }
 
-// One place in flight per payer and per client network; a day share for each.
+// One place in flight per payer (never per network); a day share for each.
 {
   const h = await harness({ max: 10, declared: () => [KEY], perNetworkDaily: 10 });
   try {
@@ -237,13 +238,14 @@ const settled = (h, want) => waitUntil(() => h.budget.state().held === want, { d
     const same = await h.pay("/api/uuid", { sponsored: true, from: A });
     const other = await h.pay("/api/uuid", { sponsored: true, from: Bw });
     ok(same.text.includes("one runs at a time") && same.text.includes("approve Permit2"), "the in-flight refusal's body says why and how to pay with no sponsorship");
-    ok(same.status === 402 && same.text.includes(B.UPTO_GAS_ONE_AT_A_TIME) && other.status === 402 && other.text.includes(B.UPTO_GAS_ONE_AT_A_TIME), `while one sponsored run is in flight, the same payer and the same client network are refused, uncharged (${same.status}, ${other.status})`);
+    ok(same.status === 402 && same.text.includes(B.UPTO_GAS_ONE_AT_A_TIME), `while one sponsored run is in flight, the same payer is refused, uncharged (${same.status})`);
+    ok(other.status === 200, `another wallet on the same client network is sponsored meanwhile: one wallet's run never holds its neighbors' place (${other.status})`);
     const plain = await h.pay("/api/uuid", { from: Bw });
     ok(plain.status === 200, "control: a payment from that network that asks for no sponsorship is served meanwhile");
     await slow;
     await settled(h, 0);
-    const after = await h.pay("/api/uuid", { sponsored: true, from: Bw });
-    ok(after.status === 200 && h.budget.state().booked === 2, `once the run ends the next sponsored payment is admitted and booked (${after.status}; ${JSON.stringify(h.budget.state())})`);
+    const after = await h.pay("/api/uuid", { sponsored: true, from: A });
+    ok(after.status === 200 && h.budget.state().booked === 3, `once the run ends the same payer is admitted and booked (${after.status}; ${JSON.stringify(h.budget.state())})`);
   } finally { h.close(); }
   const d = await harness({ max: 10, declared: () => [KEY], perPayerDaily: 1, perNetworkDaily: 10 });
   try {
@@ -262,12 +264,15 @@ const settled = (h, want) => waitUntil(() => h.budget.state().held === want, { d
     ok(r[0].status === 200 && r[1].status === 200 && r[2].status === 402 && r[2].text.includes(B.UPTO_GAS_USED_TODAY), `a client network past its day share is refused (${r.map((x) => x.status)})`);
   } finally { n.close(); }
   // The budget alone: networks and payers are kept apart.
-  const u = B.createUptoGasBudget({ max: () => 10, local: createMemoryLimits(), store: createMemoryLimits() });
+  const u = B.createUptoGasBudget({ max: () => 10, local: createMemoryLimits(), store: createMemoryLimits(), perNetworkDaily: 5 });
   const u1 = await u.admit("i1", { payer: "0xAA", net: "n1" });
   const u2 = await u.admit("i2", { payer: "0xaa", net: "n2" });
   const u3 = await u.admit("i3", { payer: "0xbb", net: "n1" });
-  const u4 = await u.admit("i4", { payer: "0xbb", net: "n2" });
-  ok(u1.ok && u2.reason === B.UPTO_GAS_ONE_AT_A_TIME && u3.reason === B.UPTO_GAS_ONE_AT_A_TIME && u4.ok, "one place in flight per payer (case folded on EVM) and per network; another payer on another network is admitted");
+  const u4 = await u.admit("i4", { payer: "0xcc", net: "n2" });
+  ok(u1.ok && u2.reason === B.UPTO_GAS_ONE_AT_A_TIME && u3.ok && u4.ok, "one place in flight per payer (case folded on EVM), none per network: another payer on the same network is admitted");
+  // A run that ends uncharged frees its place at once: the payer is admitted again.
+  u.release("i1");
+  ok((await u.admit("i5", { payer: "0xaa", net: "n1" })).ok, "a released place lets the same payer in at once");
   const nets = new Set(["2001:db8:1:1::1", "2001:db8:1:2::9", "2001:db8:2::1"].map((ip) => B.clientNetworkOf({ ip })));
   ok(nets.size === 2 && B.clientNetworkOf({ ip: "203.0.113.5" }) === B.clientNetworkOf({ ip: "203.0.113.77" }) && B.clientNetworkOf({ ip: "203.0.113.5" }) !== B.clientNetworkOf({ ip: "203.0.114.5" }), "the client network folds IPv6 to /48 and IPv4 to /24");
 }
