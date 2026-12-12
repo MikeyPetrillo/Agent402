@@ -32,8 +32,9 @@ MCP:
   fixed sentence that names `AGENT402_BASE_RPC_URL`, with nothing signed or
   sent. The RPC's address is never printed.
 - agent402-mcp 0.23.2 builds a Solana payment from the https RPC named in
-  `AGENT402_SOLANA_RPC_URL` when it is set, and tries again, up to twice and
-  before anything is sent, when Solana's public RPC refuses for rate limit.
+  `AGENT402_SOLANA_RPC_URL` when it is set, and otherwise from a public Solana
+  RPC endpoint whose terms allow automated use, and tries again, up to twice
+  and before anything is sent, when the RPC refuses for rate limit.
 
 Surfaces:
 - Free `GET /api/catalog-changes` lists the catalog's dated changes (tools and
@@ -51,14 +52,19 @@ Site:
 
 ### 2026-12-11 (Solana relay; on a server whose keyed Solana RPC is set)
 MCP:
-- agent402-mcp 0.23.2 builds a Solana mainnet payment in a listed mint from
-  `POST /api/solana-relay` when `AGENT402_SOLANA_RPC_URL` is unset, and from
-  Solana's public RPC when the relay cannot answer; with
-  `AGENT402_SOLANA_RELAY` set to `off` it never uses it.
+- agent402-mcp 0.23.2 builds a Solana mainnet payment to Agent402 itself (its
+  own catalog calls, never `pay.fetch` to another seller) in a listed mint
+  from `POST /api/solana-relay`, naming the payment's payTo, when
+  `AGENT402_SOLANA_RPC_URL` is unset, and from the public endpoint when the
+  relay cannot answer; with `AGENT402_SOLANA_RELAY` set to `off` it never uses
+  it.
 
 Surfaces:
 - On a server whose keyed Solana RPC is set, `POST /api/solana-relay` is a
-  free Solana JSON-RPC relay for building an x402 payment, served from cache:
+  free Solana JSON-RPC relay that serves only payments to Agent402: a request
+  names the payTo of the payment it builds in `X-Agent402-Pay-To` (or the
+  `payTo` query parameter), and one that names no payTo, or a payTo that is
+  not this server's own Solana address, is refused. It answers from cache:
   `getLatestBlockhash`, whose options are ignored and which is read at
   `confirmed`, and `getAccountInfo` for the payment mints our Solana accepts
   carry, in base64, which takes any commitment and is answered from its read

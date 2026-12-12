@@ -113,7 +113,7 @@ const TARGET_QUERIES = ["/?", "/api/find?q=", "/api/route?q=", "/api/index?selle
 const HEADERS = ["user-agent", "accept", "accept-language", "referer", "origin", "x-forwarded-for", "authorization", "x-payment", "payment-signature", "x-operator-token", "cookie", "if-none-match", "range", "idempotency-key"];
 // Further headers a gate, the connector or the edge code reads; each gets the
 // general shapes.
-const MORE_HEADERS = ["x-referrer-token", "x-referrer-buyer-agent-id", "prefer", "x-pow-solution", "x-forwarded-host", "x-forwarded-proto", "forwarded", "mcp-session-id", "mcp-protocol-version", "mcp-method", "mcp-name", "last-event-id", "x-request-id", "cf-connecting-ip", "x-origin-auth", "if-modified-since", "accept-encoding", "x-credits-key", "payment-receipt", "x-payment-compact", "x-agent402-via", "x-agent402-via-call", "x-agent402-via-run", "x-agent402-via-grant", "x-agent402-via-place", "x-agent402-async-run", "signature", "signature-input", "signature-agent", "content-digest", "x-wallet-session", "cf-ipcountry", "x-agent402-upstream-key"];
+const MORE_HEADERS = ["x-referrer-token", "x-referrer-buyer-agent-id", "prefer", "x-pow-solution", "x-forwarded-host", "x-forwarded-proto", "forwarded", "mcp-session-id", "mcp-protocol-version", "mcp-method", "mcp-name", "last-event-id", "x-request-id", "cf-connecting-ip", "x-origin-auth", "if-modified-since", "accept-encoding", "x-credits-key", "payment-receipt", "x-payment-compact", "x-agent402-via", "x-agent402-via-call", "x-agent402-via-run", "x-agent402-via-grant", "x-agent402-via-place", "x-agent402-async-run", "signature", "signature-input", "signature-agent", "content-digest", "x-wallet-session", "cf-ipcountry", "x-agent402-upstream-key", "x-agent402-pay-to"];
 
 // --- the readers the surfaces do not reach, timed directly --------------------
 // Synchronous functions, so a reading is the time this thread had a core.
@@ -138,6 +138,8 @@ const MORE_HEADERS = ["x-referrer-token", "x-referrer-buyer-agent-id", "prefer",
   const offerGate = await import("../src/mpp-offer-gate.js");
   // Read only with RETURNING_WALLET_PRICE=on (off on the boots below).
   const returningWallet = await import("../src/returning-wallet.js");
+  // Read only on the Solana relay's route, which the boots below leave off (no keyed RPC).
+  const solanaRelay = await import("../src/solana-rpc-relay.js");
   // Read only on a seller lookup that says purpose=pay (src/payer-checks.js), which the boots below never send.
   const payerChecks = await import("../src/payer-checks.js");
   // Reads a credits key's Authorization (one carrying "a402_"); timed on a long value of every shape, the key's prefix inside.
@@ -193,6 +195,8 @@ const MORE_HEADERS = ["x-referrer-token", "x-referrer-buyer-agent-id", "prefer",
     "web-bot-auth contentDigestMatches (content-digest)": (v) => webBotAuth.contentDigestMatches(v, Buffer.alloc(32)),
     "wallet-sign-in sessionOf (x-wallet-session)": (v) => walletSvc.sessionOf(v),
     "wallet-sign-in sessionHeaderShape (x-wallet-session)": (v) => walletSignIn.sessionHeaderShape(v),
+    "solana-rpc-relay requestPayTo (x-agent402-pay-to)": (v) => solanaRelay.requestPayTo({ headers: { "x-agent402-pay-to": v }, url: "/api/solana-relay" }),
+    "solana-rpc-relay requestPayTo (payTo query)": (v) => solanaRelay.requestPayTo({ headers: {}, url: `/api/solana-relay?payTo=${encodeURIComponent(v)}` }),
     "returning-wallet walletHintOf (x-agent402-wallet)": (v) => returningWallet.walletHintOf({ headers: { "x-agent402-wallet": v } }),
     "returning-wallet walletProofShape (x-agent402-wallet-proof)": (v) => returningWallet.walletProofShape(v),
     "payer-checks payerCheckEvent (x-agent402-install)": (v) => payerChecks.payerCheckEvent({ query: { purpose: "pay" }, headers: { "x-agent402-install": v } }, "index"),

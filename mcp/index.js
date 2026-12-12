@@ -18,7 +18,8 @@
 //                         from the OS keychain (./key-store.js; AGENT402_KEY_STORE=off skips it)
 //   SOLANA_AGENT_KEY      base58 (or JSON byte-array) secret key of a funded Solana wallet (USDC on Solana), optional
 //   AGENT402_SOLANA_RPC_URL  an https Solana RPC a Solana payment is built from (./solana-rpc.js);
-//                         unset, the Agent402 relay for a listed mint on mainnet, else Solana's public RPC; never printed
+//                         unset, the Agent402 relay for a payment to Agent402 itself in a listed mint on mainnet,
+//                         else a public Solana RPC whose terms allow automated use; never printed
 //   AGENT402_SOLANA_RELAY off never builds a Solana payment from the Agent402 relay (./solana-rpc.js)
 //   AGENT402_TOOLS        comma-separated slugs to expose first-class (overrides default)
 //   AGENT402_MAX_PER_CALL refuse any single call priced above this many USD (default 5; 0 or off disables)
@@ -135,7 +136,7 @@ Commands:
 Environment (all optional):
   AGENT_KEY                 EVM wallet key that pays in USDC over x402
   SOLANA_AGENT_KEY          Solana wallet key that pays in USDC over x402
-  AGENT402_SOLANA_RPC_URL   https Solana RPC to build Solana payments from (default: the Agent402 relay, then the public RPC)
+  AGENT402_SOLANA_RPC_URL   https Solana RPC to build Solana payments from (default: the Agent402 relay for payments to Agent402, else a public RPC)
   AGENT402_SOLANA_RELAY     off never uses the Agent402 relay for Solana payments
   AGENT402_CREDITS_KEY      prepaid credits key (a402_...)
   AGENT402_MAX_PER_CALL     refuse any single call priced above this many USD
@@ -234,14 +235,16 @@ const AGENT_KEY_NAME = STORED_KEY ? "the wallet key stored by `npx agent402-mcp 
 // settle on whichever chain the seller offers (EVM accepts are tried first).
 const SOLANA_AGENT_KEY = process.env.SOLANA_AGENT_KEY || "";
 // The RPC a Solana payment is built from (./solana-rpc.js): an https address
-// in AGENT402_SOLANA_RPC_URL, else Solana's public RPC. Read only with a
+// in AGENT402_SOLANA_RPC_URL, else the relay or a public endpoint. Read only with a
 // Solana key, and never printed (it can hold a key; SECRET_FORMS below).
 const SOLANA_RPC_URL = SOLANA_AGENT_KEY ? solanaRpcUrlOf(process.env) : null;
 // The Base RPC read before a sponsored Permit2 permit is signed (./x402-schemes.js
 // uptoClientOf). A keyed RPC's URL holds its key, so it is redacted like one.
 const BASE_RPC_URL = String(process.env.AGENT402_BASE_RPC_URL || "").trim();
-// Without it, a Solana mainnet payment in a mint the relay lists is built
-// from the Agent402 relay at AGENT402_URL (AGENT402_SOLANA_RELAY=off skips it).
+// Without it, a Solana mainnet payment to Agent402 itself (the catalog
+// client below, never pay.fetch) in a mint the relay lists is built from the
+// Agent402 relay at AGENT402_URL (AGENT402_SOLANA_RELAY=off skips it); the
+// relay serves only payments to its own server's payTo.
 const SOLANA_RELAY_URL = SOLANA_AGENT_KEY && !SOLANA_RPC_URL ? solanaRelayUrlOf(process.env, BASE) : null;
 const HAS_WALLET = Boolean(AGENT_KEY || SOLANA_AGENT_KEY);
 // A prepaid credits key (no wallet), already issued or bought where the
@@ -436,8 +439,10 @@ const PAY_ANY = createPayAny({
       registerExactEvmScheme(client, { signer: evmAccount(privateKeyToAccount) });
       await registerUpto(client, privateKeyToAccount);
     }
+    // An outside seller's payment is never built from the Agent402 relay:
+    // the relay serves only payments to Agent402 (./solana-rpc.js).
     if (SOLANA_AGENT_KEY) {
-      await registerSolanaExact(client, await solanaSigner(), { rpcUrl: SOLANA_RPC_URL, relayUrl: SOLANA_RELAY_URL });
+      await registerSolanaExact(client, await solanaSigner(), { rpcUrl: SOLANA_RPC_URL });
     }
   },
   // A Tempo (MPP) charge is paid from the same EVM key (./mpp-pay.js).
@@ -581,6 +586,8 @@ function getPayFetch() {
       registerExactEvmScheme(client, { signer: evmAccount(privateKeyToAccount) });
       await registerUpto(client, privateKeyToAccount);
     }
+    // This client pays only AGENT402_URL's own routes, so its Solana payments
+    // pay that server's own payTo: the one place the relay is passed.
     if (SOLANA_AGENT_KEY) {
       await registerSolanaExact(client, await solanaSigner(), { rpcUrl: SOLANA_RPC_URL, relayUrl: SOLANA_RELAY_URL });
     }

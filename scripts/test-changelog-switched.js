@@ -372,7 +372,7 @@ ok(CHANGELOG_ENTRIES.some((e) => !e.shownWhen) && changelogPage("https://example
   ok(readFileSync(new URL("../CHANGELOG.md", import.meta.url), "utf8").includes("`AWS_MARKETPLACE_LISTING_URL`"), "the CHANGELOG.md item names AWS_MARKETPLACE_LISTING_URL");
 }
 // The Solana relay (src/solana-rpc-relay.js) is served while the keyed Solana
-// RPC is set and SOLANA_RPC_RELAY is not off: every entry that names the
+// RPC and this server's Solana payTo are set and SOLANA_RPC_RELAY is not off: every entry that names the
 // route reads that setting, neither surface names it while it is off (no key,
 // or the key with SOLANA_RPC_RELAY=off), both do while it is on, and the
 // CHANGELOG.md items that name it sit under a heading scoped to that server.
@@ -381,11 +381,14 @@ ok(CHANGELOG_ENTRIES.some((e) => !e.shownWhen) && changelogPage("https://example
   const { SOLANA_RPC_RELAY_PATH } = await import("../src/solana-rpc-relay.js");
   const entries = CHANGELOG_ENTRIES.filter((e) => e.items.some((i) => i.includes(SOLANA_RPC_RELAY_PATH)));
   ok(entries.length > 0 && entries.every((e) => e.shownWhen === solanaRelayShown), `every entry that names ${SOLANA_RPC_RELAY_PATH} is shown only while the relay is on (${entries.length})`);
-  const prior = { ALCHEMY_API_KEY: process.env.ALCHEMY_API_KEY, SOLANA_RPC_RELAY: process.env.SOLANA_RPC_RELAY };
+  const prior = { ALCHEMY_API_KEY: process.env.ALCHEMY_API_KEY, SOLANA_RPC_RELAY: process.env.SOLANA_RPC_RELAY, SOLANA_WALLET_ADDRESS: process.env.SOLANA_WALLET_ADDRESS };
   const both = () => `${changelogPage("https://example.test")}\n${changelogRss("https://example.test")}`;
   delete process.env.ALCHEMY_API_KEY; delete process.env.SOLANA_RPC_RELAY;
   ok(!solanaRelayShown() && !both().includes(SOLANA_RPC_RELAY_PATH), `no keyed Solana RPC: /changelog and /changelog.xml do not name ${SOLANA_RPC_RELAY_PATH}`);
   process.env.ALCHEMY_API_KEY = "test-key";
+  delete process.env.SOLANA_WALLET_ADDRESS;
+  ok(!solanaRelayShown() && !both().includes(SOLANA_RPC_RELAY_PATH), `keyed RPC with no Solana payTo of ours: neither surface names ${SOLANA_RPC_RELAY_PATH}`);
+  process.env.SOLANA_WALLET_ADDRESS = "OurSoLanaPayTo1111111111111111111111111111";
   for (const v of ["off", "OFF", " off "]) {
     process.env.SOLANA_RPC_RELAY = v;
     ok(!solanaRelayShown() && !both().includes(SOLANA_RPC_RELAY_PATH), `keyed RPC with SOLANA_RPC_RELAY=${JSON.stringify(v)}: neither surface names ${SOLANA_RPC_RELAY_PATH}`);

@@ -198,7 +198,9 @@ LLC: credit the entity, never a personal name.
 - `src/solana-rpc-relay.js` (`POST /api/solana-relay`: the free Solana JSON-RPC relay the stdio package builds a
   Solana payment from; only `getLatestBlockhash`, one cached single-flight answer, and `getAccountInfo` of a mint our
   Solana accepts carry, read from the scheme that builds them; every other call is a JSON-RPC error with no upstream
-  read; reads the keyed Solana lane under its daily ceiling; `scripts/test-solana-rpc-relay.js`).
+  read; serves only a request naming one of this server's own Solana payTo addresses in `X-Agent402-Pay-To` or
+  `?payTo=`, and the package passes it only for payments to its own `AGENT402_URL`, never `pay.fetch`; reads the keyed
+  Solana lane under its daily ceiling; `scripts/test-solana-rpc-relay.js`).
 - `src/status.js`, `src/status-store.js`: `/status`, measured from outside production.
 - `src/solana-history-rpc.js` (Solana transaction reads: public lane first, keyed lane behind it),
   `src/solana-activity-store.js` (the activity scans' state across restarts),
@@ -678,8 +680,9 @@ The direct inference upstream's daily spend alarm reads `DIRECT_UPSTREAM_DAILY_A
 refuses, caps or reroutes a call.
 `SPONSORED_LISTINGS=on` (`src/sponsored-switch.js`) turns sponsored listings on; unset, no surface adds an ad row and no
 copy mentions ads; `SPONSORED_LISTINGS_FILE` (unset = memory) holds the campaign document on a build with no state database.
-`SOLANA_RPC_RELAY` (`src/solana-rpc-relay.js`) is on while `ALCHEMY_API_KEY` is set and `off` turns it off; off, `/api/solana-relay`
-answers 404, `/openapi.json` does not list it, and agent402-mcp builds Solana payments from Solana's public RPC.
+`SOLANA_RPC_RELAY` (`src/solana-rpc-relay.js`) is on while `ALCHEMY_API_KEY` and `SOLANA_WALLET_ADDRESS` are set and `off` turns it
+off; off, `/api/solana-relay` answers 404, `/openapi.json` does not list it, and agent402-mcp builds Solana payments from the public
+endpoint `src/rpc-terms.js` records as permitted (`PUBLIC_SOLANA_RPC_URL` in `mcp/solana-rpc.js`).
 `CDP_ONRAMP_PROJECT_ID`, `CDP_ONRAMP_API_KEY_ID` and `CDP_ONRAMP_API_KEY_SECRET` (`src/onramp-session.js`; an
 Onramp-only key, never the settlement key) turn the Onramp link route on, all three or nothing; unset, the route is not
 registered and /privacy, /terms and /changelog say nothing of it. `X402_OWNERSHIP_PROOFS` (`src/ownership-proofs.js`;

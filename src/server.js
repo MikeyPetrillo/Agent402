@@ -4123,14 +4123,16 @@ const alertPage = (title, body) => ledgerShell({ title: `${title} - Agent402`, d
 // deletes, and the operator's takedown, hold and export (src/form-inbox-routes.js).
 mountFormInboxRoutes(app, { express, clientIp, operatorAuthed, operatorNotFound, limiter: createRateLimiter("form-inbox-owner", { perMin: 60, perHour: 600 }), postLimiter: createRateLimiter("form-inbox-post", { perMin: 30, perHour: 300 }) });
 // The narrow Solana RPC relay a Solana x402 payment is built from (agent402-mcp):
-// getLatestBlockhash and the listed payment mints only, from cache
-// (src/solana-rpc-relay.js). Registered before the global body parser: it
+// getLatestBlockhash and the listed payment mints only, from cache, for a
+// payment to this server's own Solana payTo only (src/solana-rpc-relay.js). Registered before the global body parser: it
 // reads its own small body. Off (SOLANA_RPC_RELAY=off, or no keyed RPC): 404.
 const solanaRelaySet = solanaRelaySetting(process.env);
 const solanaRelayLimiter = createRateLimiter("solana-rpc-relay", { perMin: 60, perHour: 1200 });
 const solanaRelay = createSolanaRelay({
   upstreamUrl: solanaRelaySet.upstreamUrl,
   mints: solanaRelaySet.on ? await solanaAcceptMints(PAY_NETWORKS.solana).catch(() => []) : [],
+  // Only payments to this server's own Solana payTo are served.
+  payTos: solanaRelaySet.payTos,
   limit: (req) => solanaRelayLimiter.check(clientIp(req)),
 });
 app.post(SOLANA_RPC_RELAY_PATH, solanaRelay.handler);

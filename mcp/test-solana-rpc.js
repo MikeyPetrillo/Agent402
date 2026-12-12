@@ -16,7 +16,7 @@ import { x402Client } from "@x402/core/client";
 import { wrapFetchWithPayment } from "@x402/fetch";
 import { registerExactSvmScheme } from "@x402/svm/exact/client";
 import { generateKeyPairSigner, getBase58Decoder } from "@solana/kit";
-import { solanaRpcUrlOf, registerSolanaExact, isRpcRateLimited, withRpcRetry, SOLANA_RPC_VAR, RPC_RETRY_DELAYS_MS } from "./solana-rpc.js";
+import { solanaRpcUrlOf, registerSolanaExact, isRpcRateLimited, withRpcRetry, SOLANA_RPC_VAR, RPC_RETRY_DELAYS_MS, PUBLIC_SOLANA_RPC_URL } from "./solana-rpc.js";
 
 let pass = 0;
 const fail = (msg) => { console.error("FAIL:", msg); process.exit(1); };
@@ -55,8 +55,9 @@ const TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
   ok(!isRpcRateLimited(null), "control: nothing is not a rate limit");
 }
 
-// 3) Registration: parity with registerExactSvmScheme, and with an RPC the
-// mainnet entry (v2 and v1) is the instance built with it.
+// 3) Registration: parity with registerExactSvmScheme plus a mainnet entry
+// (v2 and v1) built from the named RPC, or, unset, from the public endpoint
+// whose terms allow automated use (never the chain's own public RPC).
 const signer = await generateKeyPairSigner();
 const payTo = (await generateKeyPairSigner()).address;
 const feePayer = (await generateKeyPairSigner()).address;
@@ -73,9 +74,12 @@ const schemeFor = (client, version, network) => {
   registerExactSvmScheme(helper, { signer });
   const plain = new x402Client();
   const s = await registerSolanaExact(plain, signer, {});
-  ok(JSON.stringify(keysOf(plain)) === JSON.stringify(keysOf(helper)), `without an RPC the registrations equal the library helper's (${JSON.stringify(keysOf(helper))})`);
-  ok(schemeFor(plain, 2, MAINNET) === s.any && s.any.config === undefined, "without an RPC mainnet is built from the default (public) RPC");
-  ok(s.mainnet === null && s.mainnetV1 === null, "without an RPC no mainnet override is registered");
+  const withMainnet = keysOf(helper);
+  withMainnet[2] = [...withMainnet[2], MAINNET].sort();
+  ok(JSON.stringify(keysOf(plain)) === JSON.stringify(withMainnet), `without an RPC the registrations are the library helper's plus v2 mainnet (${JSON.stringify(keysOf(plain))})`);
+  ok(schemeFor(plain, 2, MAINNET) === s.mainnet && s.mainnet.config?.rpcUrl === PUBLIC_SOLANA_RPC_URL, "without an RPC mainnet is built from the public endpoint");
+  ok(schemeFor(plain, 1, "solana") === s.mainnetV1 && s.mainnetV1.config?.rpcUrl === PUBLIC_SOLANA_RPC_URL, "without an RPC v1 mainnet is built from the public endpoint");
+  ok(new URL(PUBLIC_SOLANA_RPC_URL).hostname !== "api.mainnet-beta.solana.com", "the public endpoint is not the chain's own public RPC");
 
   const rpc = new x402Client();
   const r = await registerSolanaExact(rpc, signer, { rpcUrl: "https://rpc.example.test/" });
@@ -208,7 +212,7 @@ try {
     ok((await flaky.createPaymentPayload()).ok === 3, "the third try's payload is returned");
     const pub = withRpcRetry({ scheme: "exact", createPaymentPayload: async () => { throw new Error("HTTP error (429): Too Many Requests"); } }, { sleep: async () => {}, customRpc: false });
     let perr = null; try { await pub.createPaymentPayload(); } catch (e) { perr = e; }
-    ok(/Solana's public RPC/.test(perr?.message) && perr.message.includes(SOLANA_RPC_VAR) && perr.code === "SOLANA_RPC_RATE_LIMITED", "on the public RPC the error says so and names the variable to set");
+    ok(/the public Solana RPC/.test(perr?.message) && perr.message.includes(SOLANA_RPC_VAR) && perr.code === "SOLANA_RPC_RATE_LIMITED", "on the public RPC the error says so and names the variable to set");
   }
 } finally {
   await close(rpcSrv);
