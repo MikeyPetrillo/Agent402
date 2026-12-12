@@ -3859,7 +3859,6 @@ function entryHtml(entry, h) {
 const CHANGELOG_CSS = `
 .cl-wrap{max-width:1180px;margin:0 auto;padding:56px 30px;}
 .cl-eyebrow{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:10px;}
-.cl-wrap h1{font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.96;margin:0 0 14px;}
 .cl-desc{font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0 0 40px;max-width:640px;}
 .cl-rss{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);text-decoration:none;display:inline-block;margin-bottom:32px;}
 .cl-rss:hover{text-decoration:underline;}
@@ -3879,7 +3878,7 @@ const CHANGELOG_CSS = `
 .tl-card ul{margin:0;padding-left:20px;color:var(--muted);font-size:var(--fs-base);line-height:1.55;}
 .tl-card li{margin-bottom:5px;}
 .tl-card li:last-child{margin-bottom:0;}
-@media(max-width:600px){.cl-wrap h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl);}.tl-card{padding:16px 18px;}}
+@media(max-width:600px){.tl-card{padding:16px 18px;}}
 `;
 
 export function changelogPage(baseUrl) {
@@ -3907,7 +3906,7 @@ export function changelogPage(baseUrl) {
   ${crumbs.nav}
   <section>
   <div class="cl-eyebrow">$ GET /changelog</div>
-  <h1>Changelog</h1>
+  <h1 class="ml-h1-display">Changelog</h1>
   <p class="cl-desc">${esc(description)} Each entry describes the service on its date; current prices are on <a href="/pricing">/pricing</a> and in every 402.</p>
   <a class="cl-rss" href="${baseUrl}/changelog.xml">RSS feed</a>
   </section>
@@ -3949,7 +3948,7 @@ ${m.entries.map((e) => entryHtml(e, "h3")).join("\n")}
   const body = `<div class="cl-wrap">
   ${crumbs.nav}
   <section>
-  <h1>Changelog archive</h1>
+  <h1 class="ml-h1-display">Changelog archive</h1>
   <p class="cl-desc">${older.length ? `Every entry older than the ${CHANGELOG_RECENT} on <a href="/changelog">the changelog</a>, newest first. Each describes the service on its date; current prices are on <a href="/pricing">/pricing</a> and in every 402.` : `Every entry is on <a href="/changelog">the changelog</a>.`}</p>
   ${monthNav}
   </section>
