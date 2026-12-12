@@ -12,6 +12,7 @@
 // (src/data-attribution.js): Open-Meteo's license asks for a link to it and to
 // the license beside its data, and the Copernicus and ECMWF sentences ride with
 // the tools that read them.
+import { minOf } from "./spread-safe.js";
 import { ledgerShell, ledgerFooterCompact, esc, codeBlock, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { siteOrgRef } from "./site-org.js";
 import { toolList, toolLine, priceWords, displayPrice } from "./pages.js";
@@ -115,7 +116,7 @@ export function weatherLead(catalog) {
 /** The lowest price among the listed tools, as the catalog states it. */
 export function weatherFloor(catalog) {
   const nums = weatherTools(catalog).map((t) => usdOf(t.price)).filter((n) => n > 0);
-  return nums.length ? usd(Math.min(...nums)) : "";
+  return nums.length ? usd(minOf(nums)) : "";
 }
 
 /** One request as a command, from the same input object the tests check. */

@@ -29,6 +29,7 @@
 //              allowed assets/counterparties, expiry) - plain numeric/set
 //              comparisons, atomic units as strings (BigInt, no float
 //              rounding on money).
+import { pushAll } from "../spread-safe.js";
 import { isPrivateIp } from "./fetch-guard.js";
 import { createHash } from "node:crypto";
 
@@ -289,9 +290,9 @@ export const ACTION_GATE_TOOLS = [
 
       const hardFails = [];
       if (promptRan && promptScan.classification === "high_signal") hardFails.push("prompt_injection_high_signal");
-      if (urlCheck.status === "fail") hardFails.push(...urlCheck.reason_codes);
-      if (payloadCheck.status === "fail") hardFails.push(...payloadCheck.reason_codes);
-      if (spendCheck.status === "fail") hardFails.push(...spendCheck.reason_codes);
+      if (urlCheck.status === "fail") pushAll(hardFails, urlCheck.reason_codes);
+      if (payloadCheck.status === "fail") pushAll(hardFails, payloadCheck.reason_codes);
+      if (spendCheck.status === "fail") pushAll(hardFails, spendCheck.reason_codes);
 
       const softFlags = [];
       if (promptRan && promptScan.classification === "medium_signal") softFlags.push("prompt_injection_medium_signal");

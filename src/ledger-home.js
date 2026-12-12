@@ -7,6 +7,7 @@
 // table live on /docs#why; the seller board on /leaderboard; the demand lanes
 // on /tools/bestsellers; the proof-of-work demo on /playground.
 
+import { maxOf, minOf } from "./spread-safe.js";
 import { LOCAL_WALLET_ID } from "./default-payer.js";
 import { monitorSalesEnabled } from "./wind-down.js";
 import { siteOrgLd } from "./site-org.js";
@@ -45,22 +46,22 @@ import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 // reads a page's description, never its body.
 const usd = (cents) => `$${Number(cents) % 100 === 0 ? Number(cents) / 100 : (Number(cents) / 100).toFixed(2)}`;
 const cardCents = Object.values(HUMAN_PRODUCTS || {}).map((p) => Number(p?.price)).filter((n) => Number.isFinite(n) && n > 0);
-const CARD_LO = cardCents.length ? Math.min(...cardCents) / 100 : 2;
-const CARD_HI = cardCents.length ? Math.max(...cardCents) / 100 : 5;
+const CARD_LO = cardCents.length ? minOf(cardCents) / 100 : 2;
+const CARD_HI = cardCents.length ? maxOf(cardCents) / 100 : 5;
 const monCents = Object.values(MONITOR_PRODUCTS || {}).map((p) => Number(p?.price)).filter((n) => Number.isFinite(n) && n > 0);
-const MON_USD = monCents.length ? Math.min(...monCents) / 100 : 5;
+const MON_USD = monCents.length ? minOf(monCents) / 100 : 5;
 const usd0 = (n) => `$${Number(n).toFixed(0)}`;
 // The AggregateOffer ceiling, read from the catalog rather than typed. It sat
 // at a literal "1.50" while the real top price was $3.30 (route-execute-pro),
 // so our structured data understated the range by more than half.
 const maxPriceUsd = (catalog) => {
   const nums = Object.values(catalog || {}).map((t) => Number(String(t?.price ?? "").replace(/[^0-9.]/g, ""))).filter((n) => Number.isFinite(n) && n > 0);
-  return nums.length ? Math.max(...nums) : 1.5;
+  return nums.length ? maxOf(nums) : 1.5;
 };
 // The catalog's cheapest price, read the same way.
 const minPriceUsd = (catalog) => {
   const nums = Object.values(catalog || {}).map((t) => Number(String(t?.price ?? "").replace(/[^0-9.]/g, ""))).filter((n) => Number.isFinite(n) && n > 0);
-  return nums.length ? Math.min(...nums) : 0.001;
+  return nums.length ? minOf(nums) : 0.001;
 };
 function cardPrice(product) {
   const p = HUMAN_PRODUCTS?.[product]?.price;
@@ -70,7 +71,7 @@ function monitorPrice() {
   // Every monitor is the same price today; if that stops being true this reads
   // the cheapest, so the chip can never advertise less than we charge.
   const prices = Object.values(MONITOR_PRODUCTS || {}).map((m) => m?.price).filter(Number.isFinite);
-  return prices.length ? usd(Math.min(...prices)) : "";
+  return prices.length ? usd(minOf(prices)) : "";
 }
 
 // A route's price as the catalog states it, or "" when the server does not

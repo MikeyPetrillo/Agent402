@@ -22,6 +22,7 @@
 //                        models of one measure, 1950 to 2050, read per
 //                        0.25 degree cell (coordinates only)
 // Every other tool takes lat/lon or a place name (src/tools/weather-kit.js).
+import { maxOf, minOf, pushAll } from "../spread-safe.js";
 import { markEndsAtCeiling } from "../run-ceiling.js";
 import { ATTRIBUTIONS, OPEN_METEO_ATTRIBUTION, C3S_CREDIT, CMIP6_CREDIT, ECMWF_CREDIT, openMeteoLicensed } from "../data-attribution.js";
 import { partialFields } from "../partial-answer.js";
@@ -421,8 +422,8 @@ export const WEATHER_ENERGY_TOOLS = [
       const gddBase = numberIn(i.gddBase, "gddBase", unit === "fahrenheit" ? 50 : 10, -100, 150);
       const loc = await resolveLocation(i);
       const rows = [];
-      if (start <= yesterday) rows.push(...(await dailyMeans("archive", "/v1/archive", loc, start, end < yesterday ? end : yesterday, unit)).map((r) => ({ ...r, kind: "past" })));
-      if (end >= today) rows.push(...(await dailyMeans("forecast", "/v1/forecast", loc, start > today ? start : today, end, unit)).map((r) => ({ ...r, kind: "forecast" })));
+      if (start <= yesterday) pushAll(rows, (await dailyMeans("archive", "/v1/archive", loc, start, end < yesterday ? end : yesterday, unit)).map((r) => ({ ...r, kind: "past" })));
+      if (end >= today) pushAll(rows, (await dailyMeans("forecast", "/v1/forecast", loc, start > today ? start : today, end, unit)).map((r) => ({ ...r, kind: "forecast" })));
       const days = rows.map((r) => ({ date: r.date, kind: r.kind, tMax: round(r.tMax), tMin: round(r.tMin), tMean: round(r.tMean, 2), ...degreeDaysOf(r.tMean, { base, gddBase }) }));
       const sum = (k) => round(days.reduce((a, d) => a + (d[k] ?? 0), 0), 1);
       const read = days.filter((d) => d.tMean !== null);
@@ -564,10 +565,10 @@ export const WEATHER_ENERGY_TOOLS = [
         const t = dayStats(h, field("temperature_2m", n), h.time, date);
         if (!t) continue;
         const p = dayStats(h, field("precipitation", n), h.time, date);
-        runs.push({ leadDays: n, issued: addDays(date, -n), tempMax: round(Math.max(...t)), tempMin: round(Math.min(...t)), precipitation: p ? round(p.reduce((a, b) => a + b, 0)) : null });
+        runs.push({ leadDays: n, issued: addDays(date, -n), tempMax: round(maxOf(t)), tempMin: round(minOf(t)), precipitation: p ? round(p.reduce((a, b) => a + b, 0)) : null });
       }
       if (!runs.length) return { ...locationFields(loc), date, timezone: data.timezone ?? null, units: tempLabel(unit), found: false, runs: [], note: "No run forecast this date at this location yet.", source: "previous-runs-api.open-meteo.com (CC BY 4.0)" };
-      const spreadOf = (k) => { const v = runs.map((r) => r[k]).filter((x) => x !== null); return v.length ? round(Math.max(...v) - Math.min(...v)) : null; };
+      const spreadOf = (k) => { const v = runs.map((r) => r[k]).filter((x) => x !== null); return v.length ? round(maxOf(v) - minOf(v)) : null; };
       const newest = runs[0], oldest = runs[runs.length - 1];
       const diff = (k) => (newest[k] === null || oldest[k] === null ? null : round(newest[k] - oldest[k]));
       return {
@@ -890,7 +891,7 @@ export const WEATHER_ENERGY_TOOLS = [
       const names = Object.keys(metrics);
       const isTemp = variable !== "precipitation";
       const out = (name, v) => (metrics[name].temp ? tempOut(v, unit) : round(v));
-      const spread = (name, xs) => (xs.length ? { median: out(name, medianOf(xs)), min: out(name, Math.min(...xs)), max: out(name, Math.max(...xs)) } : null);
+      const spread = (name, xs) => (xs.length ? { median: out(name, medianOf(xs)), min: out(name, minOf(xs)), max: out(name, maxOf(xs)) } : null);
       const years = rows.map(({ year, byModel }) => {
         const have = CLIMATE_MODELS.map((m) => byModel[m.id]).filter(Boolean);
         return { year, models: have.length, ...Object.fromEntries(names.map((n) => [n, spread(n, have.map((x) => x[n]))])) };

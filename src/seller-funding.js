@@ -141,6 +141,7 @@
 // dropped). A funded payer that pays inside a window has its earlier payments
 // read with its history and netted.
 /** A setting that is a whole number of at least 0, else `fallback`. */
+import { pushAll, unshiftAll } from "./spread-safe.js";
 function nonNegativeInt(raw, fallback) {
   const n = parseInt(raw ?? "", 10);
   return Number.isSafeInteger(n) && n >= 0 ? n : fallback;
@@ -647,7 +648,7 @@ export async function readSellerFunding({ rpc, token, state, wallets = [], lates
   // each half a copy, and no other job's range ever narrows.
   const queue = [];
   for (const [start, ws] of groups) for (let i = 0; i < ws.length; i += walletChunk) queue.push({ froms: ws.slice(i, i + walletChunk), lo: start, hi: latest, tos: null, lineage: { limit: Infinity } });
-  for (const [start, ws] of heavy) { stats.targeted += ws.length; queue.push(...packTargeted(ws, start, latest)); }
+  for (const [start, ws] of heavy) { stats.targeted += ws.length; pushAll(queue, packTargeted(ws, start, latest)); }
   for (const w of alone) queue.push({ froms: [w], lo: state.wallets.get(w).cursor + 1, hi: latest, tos: null, lineage: { limit: Infinity } });
 
   const record = (logs, froms) => {
@@ -712,7 +713,7 @@ export async function readSellerFunding({ rpc, token, state, wallets = [], lates
           if (stats.calls >= maxCalls) throw BUDGET;
           stats.calls++;
           const part = await rpc("eth_getLogs", [filter(froms, job.tos.slice(i, i + payerChunk), job.lo, job.hi)]);
-          if (Array.isArray(part)) logs.push(...part);
+          if (Array.isArray(part)) pushAll(logs, part);
         }
       } else {
         stats.calls++;
@@ -860,8 +861,8 @@ function pairsReader({ rpc, token, dir, budget, walletChunk, payerChunk, minRang
   // Every change to the queue goes through these, so whether a request still
   // has a job queued is a lookup (isDone), not a walk of the queue.
   const count = (jobs, d) => { for (const j of jobs) for (const r of j.rs) held.set(r.key, (held.get(r.key) || 0) + d); };
-  const enqueue = (...jobs) => { count(jobs, 1); queue.push(...jobs); };
-  const requeue = (...jobs) => { count(jobs, 1); queue.unshift(...jobs); };
+  const enqueue = (...jobs) => { count(jobs, 1); pushAll(queue, jobs); };
+  const requeue = (...jobs) => { count(jobs, 1); unshiftAll(queue, jobs); };
   const take = (i) => { const [j] = queue.splice(i, 1); count([j], -1); return j; };
   // A job carries `split` (it is part of a packed job that was refused: its
   // reads isolate a heavy wallet, and go after the first reads, see keyOf)
@@ -882,7 +883,7 @@ function pairsReader({ rpc, token, dir, budget, walletChunk, payerChunk, minRang
       }
       const curWallets = cur ? new Set(cur.rs.map((x) => x.w)) : null;
       if (!cur || (!curWallets.has(r.w) && curWallets.size >= walletChunk) || cur.tos.length + r.payers.length > payerChunk) { cur = { rs: [], tos: [], lo, hi, width }; jobs.push(cur); }
-      cur.rs.push(r); cur.tos.push(...r.payers);
+      cur.rs.push(r); pushAll(cur.tos, r.payers);
     }
     return jobs.map((j) => (j.ws ? j : mkJob(j.rs, j.tos, j.lo, j.hi, j.width, Infinity, split)));
   };
@@ -1312,19 +1313,19 @@ export async function readPayerHistory({ rpc, token, state, wallets = [], window
     // covers - read at the configured width: how far another read of this
     // wallet had to narrow says nothing about them.
     const coveredO = new Set();
-    for (const g of ws.hp) if (g.k === "o" && g.p.some((p) => fresh.has(p))) { p1.o.push(...reqsFor(w, "o", g, g.p, g.lo, ws.cursor, g.w)); p1.was.push(g); for (const p of g.p) coveredO.add(p); }
+    for (const g of ws.hp) if (g.k === "o" && g.p.some((p) => fresh.has(p))) { pushAll(p1.o, reqsFor(w, "o", g, g.p, g.lo, ws.cursor, g.w)); p1.was.push(g); for (const p of g.p) coveredO.add(p); }
     const newO = ps.filter((p) => !coveredO.has(p));
-    if (newO.length) p1.o.push(...reqsFor(w, "o", null, newO, from, ws.cursor, 0));
+    if (newO.length) pushAll(p1.o, reqsFor(w, "o", null, newO, from, ws.cursor, 0));
     // 2, resumed: payers an earlier part of read 1 already found funded.
-    for (const g of ws.hp) if (g.k === "i" && g.p.some((p) => fresh.has(p))) { p1.i.push(...reqsFor(w, "i", g, g.p, g.lo, windowStartBlock - 1, g.w)); p1.was.push(g); }
+    for (const g of ws.hp) if (g.k === "i" && g.p.some((p) => fresh.has(p))) { pushAll(p1.i, reqsFor(w, "i", g, g.p, g.lo, windowStartBlock - 1, g.w)); p1.was.push(g); }
     // 3: per fixed end block.
     const byHi = new Map();
     for (const { payer, hi } of cr) { stats.creditReads++; if (!byHi.has(hi)) byHi.set(hi, []); byHi.get(hi).push(payer); }
     for (const [hi, payers] of byHi) {
       const pset = new Set(payers), cov = new Set();
-      for (const g of ws.hp) if (g.k === "c" && g.h === hi && g.p.some((p) => pset.has(p))) { p1.c.push(...reqsFor(w, "c", g, g.p, g.lo, hi, g.w, hi)); p1.was.push(g); for (const p of g.p) cov.add(p); }
+      for (const g of ws.hp) if (g.k === "c" && g.h === hi && g.p.some((p) => pset.has(p))) { pushAll(p1.c, reqsFor(w, "c", g, g.p, g.lo, hi, g.w, hi)); p1.was.push(g); for (const p of g.p) cov.add(p); }
       const rest = payers.filter((p) => !cov.has(p));
-      if (rest.length) p1.c.push(...reqsFor(w, "c", null, rest, from, hi, 0, hi));
+      if (rest.length) pushAll(p1.c, reqsFor(w, "c", null, rest, from, hi, 0, hi));
     }
     const all = [...p1.o, ...p1.i, ...p1.c];
     // A wallet that has had to wait, or whose earlier read was refused on its
@@ -1378,9 +1379,9 @@ export async function readPayerHistory({ rpc, token, state, wallets = [], window
       const rs = reqsFor(w, "i", null, rest, from, windowStartBlock - 1, 0);
       const alone = p1.o.some((x) => x.alone);
       for (const r of rs) r.alone = alone;
-      p1.i.push(...rs);
+      pushAll(p1.i, rs);
       p1.ws.ep.pl += rs.reduce((n, r) => n + estimate(r), 0);
-      add.push(...rs);
+      pushAll(add, rs);
     }
     if (add.length) b.add(add);
   };

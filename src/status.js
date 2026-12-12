@@ -22,6 +22,7 @@
 //        "operational" — silence is not health.
 //     3. Percentages always carry their observation count, because 100% of
 //        three probes and 100% of three thousand are different claims.
+import { minOf } from "./spread-safe.js";
 import { ledgerShell, ledgerFooterCompact, esc } from "./ledger-chrome.js";
 import {
   probeRows, probeCounts, latestByComponent, latestBySource, earliestObservation, totalObservations, statusPersistent,
@@ -210,7 +211,7 @@ export const BEHIND_PEERS = "behind its peers";
 export function markRailsBehindPeers(rails, lagMs = RAIL_PEER_LAG_MS) {
   const aged = rails.filter((c) => c.current && c.current.state !== "unknown" && Number.isFinite(c.current.ageMs));
   if (aged.length < 2) return rails;
-  const peerAgeMs = Math.min(...aged.map((c) => c.current.ageMs));
+  const peerAgeMs = minOf(aged.map((c) => c.current.ageMs));
   for (const c of aged) {
     if (c.current.ageMs - peerAgeMs > lagMs) {
       c.current = { state: "unknown", reason: BEHIND_PEERS, ageMs: c.current.ageMs, peerAgeMs, lastState: c.current.state, detail: c.current.detail ?? null };

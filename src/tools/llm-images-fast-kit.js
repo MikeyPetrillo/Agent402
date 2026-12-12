@@ -46,6 +46,7 @@
 // of starting a new one; uncollected, it is bounded at one clip. Content is fetched with our key (the unsigned URLs 401
 // without it - measured) and returned inline as base64, never as a URL that
 // would expose our job ids.
+import { maxOf } from "../spread-safe.js";
 import { parseMultipartFile } from "../multipart.js";
 import { examplePngBase64 } from "./image-size.js";
 import { bad, fetchOpenRouter, readUpstreamBody, throwUpstreamError, assertUpstreamBody, MARGIN, OPENROUTER_ATTRIBUTION, upstreamUserId, IMAGES_PATH, IMAGES_PRICE, stripBilling } from "./llm-gateway-kit.js";
@@ -639,7 +640,7 @@ export function linkRepriced(link, endpoints) {
   const lines = ep.pricing.filter((p) => p?.billable === "output_image" && p?.unit === link.listed.unit
     && (link.listed.variant ? p?.variant === link.listed.variant : true));
   if (!lines.length) return false;
-  const max = Math.max(...lines.map((p) => Number(p.cost_usd) || 0));
+  const max = maxOf(lines.map((p) => Number(p.cost_usd) || 0));
   const b = linkBounds(link);
   return !b || max > b.listedMaxUsd + 1e-12;
 }

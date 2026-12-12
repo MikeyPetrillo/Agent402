@@ -11,6 +11,7 @@
 // so (partial: true) and its confidence drops. Nothing here waits past the
 // deadline, and nothing here spends a buyer's money.
 
+import { maxOf } from "../../src/spread-safe.js";
 import { createHash, randomUUID } from "node:crypto";
 import { scoreCandidates } from "./rank.js";
 import { decomposePrompt, judgePrompt, paramsPrompt, outsideRow, paramsFromTokens, neutralFields } from "./llm.js";
@@ -587,8 +588,8 @@ export async function runPlan(planner, { task, constraints, depth }, deps, { res
   const { plan, gaps, notes, partial, steps } = S;
   const stepLatency = (p) => Number(reliability(p._row.id)?.latency_p95_ms) || (p._row.firstParty ? DEFAULT_LATENCY_MS.firstParty : DEFAULT_LATENCY_MS.thirdParty);
   const finishAt = [];
-  for (const p of plan) finishAt[p.step] = Math.max(0, ...p.dependsOn.map((d) => finishAt[d] || 0)) + stepLatency(p);
-  const estimatedLatencyMs = Math.max(0, ...finishAt.filter(Number.isFinite));
+  for (const p of plan) finishAt[p.step] = Math.max(0, maxOf(p.dependsOn.map((d) => finishAt[d] || 0))) + stepLatency(p);
+  const estimatedLatencyMs = Math.max(0, maxOf(finishAt.filter(Number.isFinite)));
   const estimatedCostUsd = Math.round(plan.reduce((a, p) => a + p.tool.priceUsd, 0) * 1e6) / 1e6;
   // What execute would spend: per step, the first tool in order (primary,
   // then fallbacks) it can pay. Counting only primaries left a step whose
@@ -635,7 +636,7 @@ const buyable = (row) => row?.executable !== false;
 export function leadOf(viable) {
   const top = viable?.[0];
   if (!top) return null;
-  const bestFit = Math.max(...viable.map((x) => x.fit));
+  const bestFit = maxOf(viable.map((x) => x.fit));
   const near = viable.filter((x) => x.fit >= bestFit - LEAD_FIT_MARGIN - 1e-9 && x.score >= top.score - LEAD_SCORE_MARGIN - 1e-9);
   let lead = top, reason = null;
   if (!buyable(top.row)) {

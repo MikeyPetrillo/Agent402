@@ -1,3 +1,4 @@
+import { maxOf, minOf, pushAll } from "./spread-safe.js";
 import { siteOrgRef, mppOffered } from "./site-org.js";
 import { heapSamplingReport } from "./boot-profile.js"; // loop-lag monitor and heap sampling - must stay the FIRST import (see the file)
 import "./tls-distrust-boot.js"; // refuse TLS chains through a distrusted intermediate CA, process-wide (see the file)
@@ -3078,7 +3079,7 @@ applyHeroLeads(Object.values(CATALOG));
 // policy-finder's render: true reads a shell page in the browser the render tool
 // uses, each rendered page at the render tool's own list price.
 setPolicyRenderer((u, o) => (workerEnabled() ? runOnWorker("render", { url: u }, o) : renderArticle(u, o)), { perPageUsd: Number(String(CATALOG["POST /api/render"]?.price ?? "").replace(/[^0-9.]/g, "")) || 0 });
-const FLAT_TIER_MAX_USD = Math.max(0, ...Object.keys(TIERS).filter(isFlatTier).map((k) => Number(TIERS[k].price) || 0));
+const FLAT_TIER_MAX_USD = Math.max(0, maxOf(Object.keys(TIERS).filter(isFlatTier).map((k) => Number(TIERS[k].price) || 0)));
 for (const def of Object.values(CATALOG)) {
   const list = Number(String(def.price ?? "").replace(/[^0-9.]/g, "")) || 0;
   // A quoted tool whose list price is not its cheapest quote declares its own
@@ -3273,7 +3274,7 @@ const PAID_SLUGS = { has: (slug) => Object.hasOwn(TOOL_PRICES, slug) && !isCompu
 // The cheapest priced tool is the floor under which an inbound transfer
 // cannot be a payment for a call (revenue-ledger's dust floor: a sub-cent
 // lookalike transfer is not a paying agent).
-setPayerDustFloorUsd(Math.min(...Object.values(TOOL_PRICES).filter((n) => n > 0)));
+setPayerDustFloorUsd(minOf(Object.values(TOOL_PRICES).filter((n) => n > 0)));
 const POW_ROUTES = new Map();
 const POW_SLUGS = new Set();
 for (const [route, def] of Object.entries(CATALOG)) {
@@ -4726,7 +4727,7 @@ const LARGE_BODY_ROUTES = [
 // the global 100 KB parser (its direct route reads the body unpaid to quote it,
 // which the gate below decides per catalog route).
 const REFERRAL_LARGE_BODY_ROUTES = LARGE_BODY_ROUTES.flatMap(([path, limit]) => referralTwinsOf((p) => p === path).filter((twin) => !priceFnOf(referralDefOfPath(twin))).map((twin) => [twin, limit]));
-LARGE_BODY_ROUTES.push(...REFERRAL_LARGE_BODY_ROUTES);
+pushAll(LARGE_BODY_ROUTES, REFERRAL_LARGE_BODY_ROUTES);
 // The JSON body limit each route's parser applies, published per operation in
 // /openapi.json (x-agent402-max-body-bytes): a large-body route's own limit,
 // the metered tier's 1 MB parser, else the global 100 KB parser.
@@ -6230,7 +6231,7 @@ app.get("/__operator/decide-stats.json", async (req, res) => {
   if (!L || typeof L.statsRows !== "function") return res.json({ enabled: false });
   try {
     const now = Date.now();
-    const rows = await L.statsRows(now - Math.max(...DECIDE_STATS_WINDOWS_DAYS) * 86_400_000);
+    const rows = await L.statsRows(now - maxOf(DECIDE_STATS_WINDOWS_DAYS) * 86_400_000);
     // A payer key is the raw wallet, or rail-prefixed (tempo:, credits:, ip:).
     const isOurs = (r) => r.synthetic === true || isOwnWallet(String(r.payer || "").replace(/^tempo:/, ""));
     res.json({ enabled: true, ...aggregateDecideStats(rows, { now, isOurs }) });

@@ -12,6 +12,7 @@
 // status word reads stale.
 //
 // No rate is ever typed in code or tests: suites inject their own sources.
+import { maxOf, minOf } from "./spread-safe.js";
 import { upstreamFetch, bodyUnderDeadline } from "./upstream-deadline.js";
 import { cgBase, cgKeyHeaders } from "./tools/coingecko-endpoint.js";
 import { cgTake } from "./tools/coingecko-rate.js";
@@ -103,7 +104,7 @@ export function createBtcUsdRate({ sources = DEFAULT_RATE_SOURCES, now = () => D
     const fresh = reads.filter(Boolean);
     if (!fresh.length) { lastError = "no source answered"; return current(); }
     const mid = median(fresh.map((r) => r.usd));
-    if (fresh.length > 1 && (Math.max(...fresh.map((r) => r.usd)) - Math.min(...fresh.map((r) => r.usd))) / mid > RATE_MAX_SPREAD) {
+    if (fresh.length > 1 && (maxOf(fresh.map((r) => r.usd)) - minOf(fresh.map((r) => r.usd))) / mid > RATE_MAX_SPREAD) {
       lastError = "sources disagree"; log(`[btc-rate] sources disagree; rate not refreshed`);
       return current();
     }
@@ -115,7 +116,7 @@ export function createBtcUsdRate({ sources = DEFAULT_RATE_SOURCES, now = () => D
       }
     }
     pendingStep = null; lastError = null;
-    good = { usd: mid, at: Math.min(...fresh.map((r) => r.at)), sources: fresh.length };
+    good = { usd: mid, at: minOf(fresh.map((r) => r.at)), sources: fresh.length };
     return current();
   }
   function current() {

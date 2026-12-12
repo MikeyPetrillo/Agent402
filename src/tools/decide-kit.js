@@ -10,6 +10,7 @@
 //
 // Listed only when DECIDE_SERVICE_URL and DECIDE_INTERNAL_TOKEN are set.
 
+import { minOf } from "../spread-safe.js";
 import { runInAbortableScope, drainSignal, clientGoneSignal } from "../drain-abort.js";
 import { setActualCharge, chargesActualSpend } from "../actual-charge.js";
 import { payerFromPaymentResponse, paymentHeaderOf } from "../payer.js";
@@ -1189,7 +1190,7 @@ export function buildDecideTools({ getCatalog, ledger = openDecideLedger(), now 
       quoteBasis: (body) => { const d = String(body?.depth ?? "plan").toLowerCase(); return { depth: DEPTHS.includes(d) ? d : "plan" }; },
       // Quoted by depth: the listed price is the default depth (plan), the
       // floor is the cheapest depth and the ceiling is full.
-      quoteMinUsd: Math.min(...DEPTHS.map((d) => priceForDepth(d))),
+      quoteMinUsd: minOf(DEPTHS.map((d) => priceForDepth(d))),
       quoteMaxUsd: priceForDepth("full"),
       // The cheapest depth, quoted under the list price; the keep-alive buys it.
       fromInput: { task: "resolve an ENS name", depth: "quick" },

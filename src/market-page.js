@@ -10,6 +10,7 @@
 // seller, "unavailable" rather than zeros on a failed scan, truncation
 // floors, javascript: href neutralization, testnet exclusion, >12-seller
 // compact roster, per-seller activity switching via ?seller=.
+import { maxOf, minOf } from "./spread-safe.js";
 import { fitTitle, META_TITLE_MAX } from "./seo-meta.js";
 import { moveStyleAttributes } from "./style-attributes.js";
 import { ledgerShell, ledgerFooterCompact, decideLive, esc, safeHref, breadcrumbNavFromLd, codeBlock, breadcrumbLd, HOME_CRUMB } from "./ledger-chrome.js";
@@ -717,7 +718,7 @@ export function marketActivityHtml(chainKey, activity, selected) {
   <p style="color:var(--muted);font-size:var(--fs-md);margin:0;">${why} - settlements remain independently verifiable on ${esc(C.explorerUrl)}</p>`;
   }
   const bars = (key) => {
-    const max = Math.max(...activity.buckets.map((b) => Number(b[key]) || 0));
+    const max = maxOf(activity.buckets.map((b) => Number(b[key]) || 0));
     return `<div style="display:flex;align-items:flex-end;gap:2px;height:46px;margin-top:12px;">${activity.buckets
       .map((b) => {
         const v = Number(b[key]) || 0;
@@ -985,8 +986,8 @@ function* marketPageChainSteps(chainKey, baseUrl, opts = {}) {
   const floor = Number(floorUsd) > 0 ? Number(floorUsd) : 0;
   const onChain = (p) => { const v = withPremium(p, premiumUsd); return Number.isFinite(v) ? Math.max(v, floor) : v; };
   const prices = tools.map((t) => onChain(Number(t.price))).filter((n) => Number.isFinite(n) && n > 0);
-  const low = prices.length ? Math.min(...prices) : onChain(0.001);
-  const high = prices.length ? Math.max(...prices) : onChain(0.5);
+  const low = prices.length ? minOf(prices) : onChain(0.001);
+  const high = prices.length ? maxOf(prices) : onChain(0.5);
   const premiumNote = (Number(premiumUsd) > 0 ? ` (each price includes a ${usd(premiumUsd)} settlement premium on ${esc(C.chainName)}, as its 402 states)` : "")
     + (floor > 0 ? ` (no call on ${esc(C.chainName)} is priced below ${usd(floor)}, as its 402 states)` : "");
   const groups = categoryGroups(tools);

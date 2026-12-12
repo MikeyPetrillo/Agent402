@@ -15,6 +15,7 @@
 // reads every href). Not indexed until AWS_MARKETPLACE_LISTING_URL names the
 // public listing (src/aws-presence.js): then it is indexed, canonical, in the
 // sitemap, and opens with a link to that listing.
+import { maxOf, minOf } from "./spread-safe.js";
 import { LEDGER_HEAD, LEDGER_CSS, esc, jsSrc, codeBlock } from "./ledger-chrome.js";
 import { awsServedGroups, sentencesOf } from "./aws-listing.js";
 import { AWS_JWKS_PATH, AWS_NETWORK, AWS_PREFIX } from "./aws-marketplace-gate.js";
@@ -99,8 +100,8 @@ export function awsStartPage({ baseUrl, defs, config, describe = (d) => d?.descr
   const served = [...(defs?.keys?.() || [])];
   const groups = awsServedGroups(served);
   const prices = served.map((s) => Number(String(defs.get(s).price).replace(/[^0-9.]/g, ""))).filter((n) => n > 0);
-  const lo = prices.length ? Math.min(...prices) : 0;
-  const hi = prices.length ? Math.max(...prices) : 0;
+  const lo = prices.length ? minOf(prices) : 0;
+  const hi = prices.length ? maxOf(prices) : 0;
   // Dollars as the catalog writes them: at least two decimals ($0.10, $0.001).
   const usd = (n) => { const [i, d = ""] = String(Number(n.toFixed(8))).split("."); return `$${i}.${d.padEnd(2, "0")}`; };
   const retryMax = Number(config?.retryMax ?? 0);

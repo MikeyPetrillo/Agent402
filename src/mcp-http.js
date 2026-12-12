@@ -1,3 +1,4 @@
+import { maxOf, minOf } from "./spread-safe.js";
 import { jobNotices, NOTIFY_META, NOTIFY_RESULT_META, NOTIFY_EMAIL_META, NOTIFY_EMAIL_FIELD } from "./job-notify.js";
 import { sponsoredListingsEnabled, sponsoredOptOut } from "./sponsored-switch.js";
 import { sponsoredToolSentence } from "./sponsored-listing-copy.js";
@@ -652,7 +653,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
   const fmtUsd = (n) => (n < 0.01 ? `$${n.toFixed(3)}` : `$${n.toFixed(2)}`);
   const priceText = (slug) => { const n = toolPriceUsd(slug); return n == null ? null : fmtUsd(n); };
   const gatewayTierUsd = [...packPriceIndex.entries()].filter(([slug]) => /^v1-(chat|embeddings)/.test(slug) && !/metered/.test(slug)).map(([, n]) => n).filter((n) => n > 0);
-  const gatewayRange = gatewayTierUsd.length ? `${fmtUsd(Math.min(...gatewayTierUsd))}–${fmtUsd(Math.max(...gatewayTierUsd))}` : null;
+  const gatewayRange = gatewayTierUsd.length ? `${fmtUsd(minOf(gatewayTierUsd))}–${fmtUsd(maxOf(gatewayTierUsd))}` : null;
   const gatewayFlat = [["chat nano", priceText("v1-chat-nano")], ["auto (eval-ranked model routing)", priceText("v1-chat-auto")], ["embeddings", priceText("v1-embeddings")]].filter(([, p]) => p).map(([k, p]) => `${k} ${p}`).join(", ");
   // Chains the agent402-mcp npm server resolves by name in AGENT402_NETWORKS
   // (mcp/networks.js, every rail since 0.13.25, pinned by test-legal-claims.js);

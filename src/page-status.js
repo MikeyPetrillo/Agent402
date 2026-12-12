@@ -20,6 +20,7 @@
 // navigation), and an image on a host that is neither the page's own site nor
 // a host the page itself loads its pictures from. The page's own main picture
 // (its og:image) is never a logo or a banner.
+import { maxOf } from "./spread-safe.js";
 
 export const PAGE_STATUSES = Object.freeze(["ok", "blocked", "rate_limited", "server_error", "not_found", "http_error", "timeout", "dns", "unreachable"]);
 const STATUS_SET = new Set(PAGE_STATUSES);
@@ -209,7 +210,7 @@ export function cdnHostsOf(rows, pageSites) {
     if (h && !pageSites.has(siteOf(h))) count.set(h, (count.get(h) || 0) + 1);
   }
   const total = rows.length;
-  const top = Math.max(0, ...count.values());
+  const top = Math.max(0, maxOf(count.values()));
   const ownMost = rows.filter((r) => pageSites.has(siteOf(hostOf(r.url)))).length;
   return [...count].filter(([, n]) => n >= 2 && (n * 4 >= total || (n === top && n > ownMost))).map(([h]) => h).sort();
 }

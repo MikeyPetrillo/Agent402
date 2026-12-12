@@ -8,6 +8,7 @@
 // Colors and sizes are DESIGN.md tokens; bars grow in over --dur-slow with a
 // --stagger step (sixth and later share the last start) and are drawn whole
 // under reduced motion, where the tokens are 0ms.
+import { maxOf } from "./spread-safe.js";
 import { esc } from "./ledger-chrome.js";
 
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
@@ -23,7 +24,7 @@ const step = (i) => Math.min(i, 5);
  */
 export function columnChart({ label, columns = [], legend = [] }) {
   const totals = columns.map((c) => (c.parts || []).reduce((a, p) => a + num(p.value), 0));
-  const max = Math.max(0, ...totals);
+  const max = Math.max(0, maxOf(totals));
   if (!columns.length || max <= 0) return "";
   const cols = columns.map((c, i) => {
     let y = 100;
@@ -44,7 +45,7 @@ export function columnChart({ label, columns = [], legend = [] }) {
  *   rows: [{ label, value, of, valueText, href }]
  */
 export function barChart({ label, rows = [], max = null }) {
-  const top = max ?? Math.max(0, ...rows.map((r) => num(r.value)));
+  const top = max ?? Math.max(0, maxOf(rows.map((r) => num(r.value))));
   if (!rows.length || !(top > 0)) return "";
   const items = rows.map((r, i) => {
     const w = r2(pct(r.value, r.of ?? top));

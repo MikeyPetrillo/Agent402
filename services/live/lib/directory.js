@@ -6,6 +6,7 @@
 //   - MPPScan's public server list: MPP seller names and logos
 // agent402's own surfaces are read at most every LIVE_DIRECTORY_REFRESH_MS
 // (default 30 min) and served from their own caches there.
+import { pushAll } from "./spread-safe.js";
 
 const BAZAAR_URL = process.env.LIVE_BAZAAR_URL || "https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources";
 const AGENT402 = (process.env.LIVE_AGENT402_URL || "https://agent402.tools").replace(/\/+$/, "");
@@ -66,7 +67,7 @@ export function makeDirectory({ fetchImpl = fetch, log = console } = {}) {
     for (let offset = 0, page = 0; page < 40; page++, offset += 1000) {
       const j = await getJson(`${BAZAAR_URL}?limit=1000&offset=${offset}`, fetchImpl);
       const got = j.items || j.resources || [];
-      items.push(...got);
+      pushAll(items, got);
       const total = Number(j.pagination?.total ?? 0);
       if (!got.length || (total && items.length >= total)) break;
     }

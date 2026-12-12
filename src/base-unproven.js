@@ -63,6 +63,7 @@
 // floor under the shared figure, and decides on them alone when the store does
 // not answer. Redis keeps the window across restarts; without one the day is
 // this process's.
+import { maxOf } from "./spread-safe.js";
 import { randomBytes } from "node:crypto";
 import { shared, sharedLimitsEnabled, noteSharedLimitsDegraded, keyOf as sharedKeyOf, OP_MS } from "./shared-limits.js";
 import { getSharedRedisClient } from "./shared-limit.js";
@@ -445,7 +446,7 @@ export function releaseUnprovenSellerSpend(handle) {
 /** What the lane has paid a seller in the last 24 h, in USD (this process's rows, or the shared figure when larger). */
 export async function unprovenSellerSpentUsd({ payTo, origin, sellerKey = null, now = Date.now() } = {}) {
   const keys = unprovenSellerKeys({ payTo, origin, sellerKey });
-  let worst = Math.max(0, ...keys.map((k) => localMicro(k, now)));
+  let worst = Math.max(0, maxOf(keys.map((k) => localMicro(k, now))));
   if (SHARED && keys.length) {
     const sums = await sharedSums(keys, now);
     if (sums) for (const v of sums) worst = Math.max(worst, v);

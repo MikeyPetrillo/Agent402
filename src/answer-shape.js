@@ -35,6 +35,7 @@
 // Cost: top-level keys and array lengths only, never a walk and never a
 // serialization, so a large body costs what a small one does. Reasons are
 // field names, never values.
+import { pushAll } from "./spread-safe.js";
 
 export const ANSWER_CLASSES = ["ok", "empty", "error-shaped", "unchecked"];
 // Top-level scalars whose null (or "") answer is the failure itself.
@@ -175,7 +176,7 @@ export function classifyAnswer(contract, body) {
     if (reasons.length) return { klass: "error-shaped", reasons };
     if (declaresEmpty(body)) return { klass: "ok", reasons: [] };
     const present = contract.populated.filter((k) => Array.isArray(body[k]));
-    if (present.length && present.every((k) => body[k].length === 0)) reasons.push(...present);
+    if (present.length && present.every((k) => body[k].length === 0)) pushAll(reasons, present);
     for (const k of contract.primary) if (Object.prototype.hasOwnProperty.call(body, k) && (body[k] === null || body[k] === "")) reasons.push(k);
     return reasons.length ? { klass: "empty", reasons } : { klass: "ok", reasons: [] };
   } catch {

@@ -27,6 +27,7 @@
 // Nothing here charges the subscriber: billing is Stripe's recurring invoice;
 // this is fulfillment only. Rollout: mounts only when subscriptions are enabled;
 // MONITOR_SCHEDULER=off disables the timer (manual runs still work).
+import { maxOf } from "./spread-safe.js";
 import { dataRoot } from "./data-root.js";
 import { existsSync } from "node:fs";
 import { createJsonDocument, SKIP_UPDATE } from "./json-document.js";
@@ -87,7 +88,7 @@ function lastActivity(st) {
   if (!st || typeof st !== "object") return -Infinity;
   const runs = Array.isArray(st.runs) ? st.runs : [];
   const t = [Date.parse(runs[runs.length - 1]?.at || ""), Number(st.lastFullAt), Number(st.lastCheckAt)].filter(Number.isFinite);
-  return t.length ? Math.max(...t) : -Infinity;
+  return t.length ? maxOf(t) : -Infinity;
 }
 /** Per subscription, the copy that ran last wins (the row on a tie). */
 export function mergeSubsByNewest(mine = {}, row = {}) {

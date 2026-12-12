@@ -42,6 +42,7 @@
 // command timeout, not one per payment). A hold answer is a verify refusal:
 // no handler ran, nothing settled, and no settle-failure breaker or composite
 // guard sees it.
+import { minOf } from "./spread-safe.js";
 import { createHash } from "node:crypto";
 import { shared, createMemoryLimits, sharedLimitsWord, DEGRADED_HOLD_MS } from "./shared-limits.js";
 import { svmSignedTransfer, svmPaymentAuthority } from "./svm-payer.js";
@@ -185,7 +186,7 @@ export async function noteFundingRefusal({ key, kind, amount, now = Date.now() }
   const count = Number(w?.count) || 0;
   if (count < HOLD_AFTER()) return { count, held: false };
   const weights = Array.isArray(w?.entries) ? w.entries.map((e) => Number(e.weight)).filter((n) => Number.isFinite(n) && n >= 0) : [];
-  const minAmount = kind === FUNDING_REASONS.noAccount ? 0 : Math.min(amt, ...weights);
+  const minAmount = kind === FUNDING_REASONS.noAccount ? 0 : Math.min(amt, minOf(weights));
   await op("windowAdd", HOLD, id, { windowMs: RETRY_AFTER_S() * 1000, member: `${kind}:${minAmount}`, weight: minAmount, now });
   return { count, held: true, minAmount };
 }

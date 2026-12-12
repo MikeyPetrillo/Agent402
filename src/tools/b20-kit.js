@@ -11,6 +11,7 @@
 // Read-only eth_calls against Base mainnet only — B20 is a Base-native
 // primitive. No keys, no writes. The three RPC tools are wallet-only (egress);
 // b20-feature-id is pure CPU and PoW-eligible.
+import { pushAll } from "../spread-safe.js";
 import sha3 from "js-sha3"; // CommonJS — default import, then destructure
 const { keccak256 } = sha3;
 import { ssrfDispatcher } from "./fetch-guard.js";
@@ -229,7 +230,7 @@ async function getLogsChunked({ address, topics, fromBlock, toBlock, maxLogs = 2
     const lo = Math.max(fromBlock, hi - CHUNK + 1);
     const logs = await rpc("eth_getLogs", [{ address, topics, fromBlock: "0x" + lo.toString(16), toBlock: "0x" + hi.toString(16) }]);
     if (!Array.isArray(logs)) break;
-    out.push(...logs);
+    pushAll(out, logs);
     scannedFrom = lo;
   }
   return { logs: out, scannedFrom, truncated: scannedFrom > fromBlock };
@@ -370,7 +371,7 @@ export const B20_TOOLS = [
       }
       const tokens = [];
       for (let k = 0; k < found.length; k += 8) {
-        tokens.push(...await Promise.all(found.slice(k, k + 8).map(async (f) => {
+        pushAll(tokens, await Promise.all(found.slice(k, k + 8).map(async (f) => {
           const t = await readToken(f.address).catch(() => null);
           return { ...f, name: t?.name ?? null, symbol: t?.symbol ?? null, decimals: t?.decimals ?? null };
         })));

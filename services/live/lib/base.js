@@ -1,6 +1,7 @@
 // x402 on Base: every USDC transfer that settled a signed EIP-3009
 // authorization. Polls a public RPC a block or two at a time; the first run
 // backfills the last hour so the page is never empty after a restart.
+import { pushAll } from "./spread-safe.js";
 import { AUTH_USED_TOPIC, TRANSFER_TOPIC, BASE, MAX_PAYMENT_USD, REFERRAL_ROUTERS } from "./chains.js";
 import { makeRpc, hexToBig, toHex, topicAddr } from "./rpc.js";
 
@@ -63,7 +64,7 @@ export function startBase({ onEvents, onStatus = () => {}, rpc = makeRpc(BASE.rp
     const transfers = [];
     for (let i = 0; i < authorizers.length; i += AUTHORIZER_CHUNK) {
       const part = await rpc("eth_getLogs", [{ fromBlock: toHex(from), toBlock: toHex(to), address: BASE.usdc, topics: [TRANSFER_TOPIC, authorizers.slice(i, i + AUTHORIZER_CHUNK)] }]);
-      transfers.push(...part);
+      pushAll(transfers, part);
     }
     const evs = pairSettlements(auth, transfers);
     // A payment to a referral split contract: read where the contract paid it on.

@@ -18,6 +18,7 @@
 // `outside`, so a restart or a second server on the machine reads the same
 // figures; calls in flight hold their amount in this process until they end.
 // A payment whose outcome is unknown is counted as spent (the safe direction).
+import { maxOf } from "./spread-safe.js";
 import { readFileSync, writeFileSync, renameSync, chmodSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ensureConfigDir } from "./config-dir.js";
@@ -121,7 +122,7 @@ export class OutsideCaps {
       if (price > left) return { setting: perDay.setting, text: `Refused without paying: this outside seller asks ${money(priceUsd)}, and the daily cap for outside sellers (${perDay.setting}, $${perDay.usd}) has ${money(usd(Math.max(0, left)))} left today. It resets at ${resets} (UTC). Raise ${perDay.setting}, or set it to off, on this MCP server to continue sooner.` };
     }
     if (Number.isFinite(perSellerDay.usd)) {
-      const spent = Math.max(...keys.map((k) => Math.max(0, Number(t.sellers[k]) || 0)));
+      const spent = maxOf(keys.map((k) => Math.max(0, Number(t.sellers[k]) || 0)));
       const left = toMicro(perSellerDay.usd) - spent - fl.seller;
       if (price > left) return { setting: perSellerDay.setting, text: `Refused without paying: this outside seller asks ${money(priceUsd)}, and the per-seller daily cap (${perSellerDay.setting}, $${perSellerDay.usd}) has ${money(usd(Math.max(0, left)))} left today for this seller (counted by its address and by its host). It resets at ${resets} (UTC). Raise ${perSellerDay.setting}, or set it to off, on this MCP server to continue sooner.` };
     }
@@ -151,7 +152,7 @@ export class OutsideCaps {
     let left = Infinity;
     if (Number.isFinite(perDay.usd)) left = Math.min(left, usd(Math.max(0, toMicro(perDay.usd) - t.totalMicro - fl.total)));
     if (Number.isFinite(perSellerDay.usd)) {
-      const spent = Math.max(...keys.map((k) => Math.max(0, Number(t.sellers[k]) || 0)));
+      const spent = maxOf(keys.map((k) => Math.max(0, Number(t.sellers[k]) || 0)));
       left = Math.min(left, usd(Math.max(0, toMicro(perSellerDay.usd) - spent - fl.seller)));
     }
     return left;

@@ -46,6 +46,7 @@
 // document such as unfenced source code. Past it the worker is terminated,
 // the only lever on a synchronous render, and the answer is a 400 that says
 // the render ran out of time. Every refusal here is uncharged.
+import { maxOf } from "../spread-safe.js";
 import { Worker, isMainThread } from "node:worker_threads";
 import { EventEmitter } from "node:events";
 import { threadEnv } from "./child-env.js";
@@ -142,7 +143,7 @@ function dropSpares() {
 }
 
 /** Spares wanted: one for each ordinary budget the slowest recent load took, plus one. */
-export function sparesWanted(loadMs = Math.max(0, ...loads)) {
+export function sparesWanted(loadMs = Math.max(0, maxOf(loads))) {
   return Math.min(SPARES_MAX, 1 + Math.floor(loadMs / ORDINARY_BUDGET_MS));
 }
 

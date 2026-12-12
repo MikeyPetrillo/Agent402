@@ -2,6 +2,7 @@
 // Two-plan split (FREE / PAID), price-by-category receipt table, "beat the
 // token math" comparison card, CTA, compact footer.
 
+import { maxOf, minOf } from "./spread-safe.js";
 import { monitorSalesEnabled } from "./wind-down.js";
 import { ledgerShell, ledgerFooterCompact, esc, fmtNum } from "./ledger-chrome.js";
 import { toolList } from "./pages.js";
@@ -34,7 +35,7 @@ const fmtUsd = (n) => { const s3 = n.toFixed(3); return `$${s3.endsWith("0") ? n
 function priceLabel(tools, pred) {
   const v = tools.filter(pred).map(priceNum).filter((n) => Number.isFinite(n) && n > 0);
   if (!v.length) return null;
-  const lo = Math.min(...v), hi = Math.max(...v);
+  const lo = minOf(v), hi = maxOf(v);
   return lo === hi ? fmtUsd(lo) : `from ${fmtUsd(lo)}`;
 }
 
@@ -43,7 +44,7 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
   const totalCount = tools.length;
   // The paid plan's floor, read from the catalog like every row below.
   const floorPrices = tools.map(priceNum).filter((n) => Number.isFinite(n) && n > 0);
-  const floor = floorPrices.length ? fmtUsd(Math.min(...floorPrices)) : "$0.001";
+  const floor = floorPrices.length ? fmtUsd(minOf(floorPrices)) : "$0.001";
   const freeCount = tools.filter(isComputePayable).length;
   // Tools keyed on the signed payer are sold on the EVM rails alone (src/payments.js).
   const identityCount = tools.filter(isIdentityBoundRoute).length;

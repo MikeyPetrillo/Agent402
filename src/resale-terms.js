@@ -31,6 +31,7 @@
 // cannot be listed by a setting alone (scripts/test-resale-clearance.js).
 //
 // Imports only src/test-seams.js: the tool kits and the referral gate import it.
+import { pushAll } from "./spread-safe.js";
 import { testSeam } from "./test-seams.js";
 
 export const RESALE_BARRED = "barred";
@@ -247,7 +248,7 @@ export function valuesAtPath(value, path) {
     for (const v of cur) {
       if (!v || typeof v !== "object" || Array.isArray(v) || !Object.hasOwn(v, key)) continue;
       const got = v[key];
-      if (each) { if (Array.isArray(got)) next.push(...got); } else next.push(got);
+      if (each) { if (Array.isArray(got)) pushAll(next, got); } else next.push(got);
     }
     cur = next;
   }

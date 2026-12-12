@@ -56,6 +56,7 @@
 // with everything in it. An ended session leaves a record (the owner hash and
 // why it ended) for 30 minutes so its owner reads 410. Typed text is never
 // logged or echoed (only its length).
+import { minOf, pushAll } from "../spread-safe.js";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { openGuardedSessionPage, assertBrowserUrl, NAVIGATION_REFUSED } from "./render.js";
 import { assertRobotsAllow, isRobotsRefusal } from "./robots-gate.js";
@@ -205,7 +206,7 @@ function makeRoom(ownerKey, sharedOwner = false) {
     const idle = mineNow.filter((s) => !s.busy && (ownSession(s) || t - s.lastUsed >= L.idleMs)).sort((a, b) => a.lastUsed - b.lastUsed);
     if (!idle.length) {
       if (sharedOwner) {
-        const soonest = Math.min(...mineNow.map((s) => Math.min(s.expiresAt - t, s.busy ? L.stepDeadlineMs : L.idleMs - (t - s.lastUsed))));
+        const soonest = minOf(mineNow.map((s) => Math.min(s.expiresAt - t, s.busy ? L.stepDeadlineMs : L.idleMs - (t - s.lastUsed))));
         const wait = Math.max(1, Math.min(120, Math.ceil(soonest / 1000)));
         throw Object.assign(err(`This address already has ${mineNow.length} browser sessions open, and none is past the idle timeout; retry in ${wait} s.`, 429, { retryAfter: wait }), { closing });
       }
@@ -223,7 +224,7 @@ function makeRoom(ownerKey, sharedOwner = false) {
     const candidates = [...sessions.values()].filter(reclaimable).sort((a, b) => a.lastUsed - b.lastUsed);
     if (!candidates.length) {
       const freeIn = (s) => (s.busy ? L.stepDeadlineMs : (ownSession(s) ? L.evictGraceMs : L.idleMs) - (t - s.lastUsed));
-      const soonest = Math.min(...[...sessions.values()].map((s) => Math.min(s.expiresAt - t, freeIn(s))));
+      const soonest = minOf([...sessions.values()].map((s) => Math.min(s.expiresAt - t, freeIn(s))));
       const wait = Math.max(1, Math.min(60, Math.ceil(soonest / 1000)));
       throw Object.assign(err(`Every browser session on this server is in use; retry in ${wait} s.`, 503, { retryAfter: wait }), { closing });
     }
@@ -565,7 +566,7 @@ export async function runSessionStep(call, { signal } = {}) {
     // Check and claim in one synchronous step (makeRoom's comment).
     let room;
     try { room = makeRoom(ownerKey, sharedOwner); } catch (e) { await Promise.all(e.closing || []); delete e.closing; throw e; }
-    evicted.push(...room.evicted);
+    pushAll(evicted, room.evicted);
     const id = newSessionId();
     const t = now();
     s = { id, ownerKey, createdAt: t, lastUsed: t, expiresAt: t + L.lifetimeMs, steps: 0, busy: true, stepStartedAt: t, closed: false, lastStatus: null, openedNow: true, handle: null };

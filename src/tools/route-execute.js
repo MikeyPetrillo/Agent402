@@ -20,6 +20,7 @@
 // as a deprecated alias. Tools above the cap return a self-correcting 409
 // that names the tool and its direct route, so the buyer can call it at list
 // price instead.
+import { maxOf } from "../spread-safe.js";
 import { isOwnPayoutAddress } from "../own-wallets.js";
 import { sellerListedOnly, hostOf } from "../router-listed-only.js";
 import { scanPersonData, peopleDataBarred, barSellerForPeopleData, peopleDataExcluded, unscannedHeld, noteUnscannedAnswer, excludedSellerCount, unscannedHeldCount } from "../router-people-delivery.js";
@@ -319,7 +320,7 @@ export function judgedOverrideAllowed(task, candidates, chosen) {
   const list = Array.isArray(candidates) ? candidates : [];
   if (!chosen || chosen === list[0]) return { ok: true };
   const scoreOf = (r) => overrideScoreOf(task, r);
-  const best = Math.max(0, ...list.map(scoreOf));
+  const best = Math.max(0, maxOf(list.map(scoreOf)));
   const score = scoreOf(chosen);
   const floor = Math.max(JUDGED_OVERRIDE_MIN_SCORE, best * JUDGED_OVERRIDE_MIN_SHARE);
   return score >= floor ? { ok: true, score, floor } : { ok: false, score, floor, best };
@@ -345,7 +346,7 @@ export function routeMatchOrder(task, candidates, { group = () => 0 } = {}) {
   const floor = Math.min(ROUTE_MATCH_MIN_SCORE, Math.max(1, terms));
   const rows = list.map((r, i) => ({ r, i, s: overrideScoreOf(task, r), g: Number(group(r)) || 0 }));
   const kept = rows.filter((x) => x.s >= floor);
-  const best = Math.max(0, ...kept.map((x) => x.s));
+  const best = Math.max(0, maxOf(kept.map((x) => x.s)));
   const share = best * JUDGED_OVERRIDE_MIN_SHARE;
   kept.sort((a, b) => (a.g - b.g) || ((a.s >= share ? 0 : 1) - (b.s >= share ? 0 : 1)) || (a.i - b.i));
   return { items: kept.map((x) => x.r), dropped: rows.length - kept.length, floor, best, share };

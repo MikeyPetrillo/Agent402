@@ -111,6 +111,7 @@
 // Public surface: /api/gateway-status carries toolFailures, upstreamHealth,
 // facilitatorFunds, toolAnswers and buyerRefusals as one word each. Slugs,
 // upstream names, counts and messages are on /__operator/tool-failures.json only.
+import { minOf, pushAll } from "./spread-safe.js";
 import { randomUUID } from "node:crypto";
 import { ANSWER_CLASSES, identicalAnswerFlags } from "./answer-shape.js";
 import { registerMemoryStore } from "./memory-stores.js";
@@ -802,7 +803,7 @@ export function createToolFailureMonitor({ now = () => Date.now(), store = null,
           add(d.o, row.o); add(d.s, row.s);
         }
       }
-      for (const [k, v] of Object.entries(s.lastAnswer || {})) if (Array.isArray(v)) (lastA[k] ||= []).push(...v);
+      for (const [k, v] of Object.entries(s.lastAnswer || {})) if (Array.isArray(v)) pushAll((lastA[k] ||= []), v);
       for (const [k, v] of Object.entries(s.lastToolError || {})) if (!lastT[k] || lastT[k].at < v.at) lastT[k] = v;
       for (const [k, v] of Object.entries(s.lastUpstream || {})) if (!lastU[k] || lastU[k].at < v.at) lastU[k] = v;
       for (const r of s.refusals || []) refs.push(r);
@@ -997,7 +998,7 @@ export function createToolFailureMonitor({ now = () => Date.now(), store = null,
     const fundsWord = demoted.length ? "demoted" : recent.length ? "refused" : gasLow.length ? "low" : gasUnread.length ? "unknown" : "ok";
     // unknown held past gasUnreadPageMs: the oldest unread signer's first
     // unread reading (a row from before this field reads from its own time).
-    const unreadSince = gasUnread.length ? Math.min(...gasUnread.map((r) => (Number.isFinite(r.unreadSince) ? r.unreadSince : r.at))) : null;
+    const unreadSince = gasUnread.length ? minOf(gasUnread.map((r) => (Number.isFinite(r.unreadSince) ? r.unreadSince : r.at))) : null;
     const fundsAlert = fundsWord === "unknown" && unreadSince !== null && t - unreadSince >= th.gasUnreadPageMs ? "sustained" : "ok";
     // A refused paying buyer: a bucket counts while it ended inside the window
     // (its start is after t - window - BUCKET_MS), so a refusal is read for at

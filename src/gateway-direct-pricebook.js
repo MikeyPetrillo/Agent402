@@ -65,6 +65,7 @@
 // a price, an estimate or a figure; the figures are on
 // /__operator/direct-upstream.json only.
 
+import { minOf } from "./spread-safe.js";
 import { directUpstreamConfig, directBreakerState } from "./gateway-direct-upstream.js";
 import { OPENROUTER_ATTRIBUTION } from "./openrouter-attribution.js";
 import { vendorRate } from "./upstream-costs.js";
@@ -262,7 +263,7 @@ const callCost = (row, inTok, outTok) => inTok * row.prompt + outTok * row.compl
  *  passes the threshold against the lowest of `endpoints`. */
 export function listedCheaper(direct, endpoints, inTok, outTok, saving = minSavingFraction()) {
   if (!direct || !Array.isArray(endpoints) || !endpoints.length) return false;
-  const or = Math.min(...endpoints.map((e) => callCost(e, inTok, outTok)));
+  const or = minOf(endpoints.map((e) => callCost(e, inTok, outTok)));
   const d = callCost(direct, inTok, outTok);
   return Number.isFinite(or) && Number.isFinite(d) && d < or * (1 - saving);
 }
@@ -283,7 +284,7 @@ function listedCostFor(orId, upstream, inTok, outTok) {
   const e = bookEntry(orId);
   if (e.reason) return null;
   if (upstream === "direct") return callCost(e.direct, inTok, outTok);
-  return Math.min(...e.endpoints.map((x) => callCost(x, inTok, outTok)));
+  return minOf(e.endpoints.map((x) => callCost(x, inTok, outTok)));
 }
 /** Record one served answer's reported cost for a mapped model. */
 export function noteDirectMeasure(orId, upstream, usage, usd) {
@@ -412,7 +413,7 @@ export function directPriceBookReport() {
     models[orId] = {
       state: modelState(orId),
       direct: d ? (d.reason ? { reason: d.reason } : { ...d }) : null,
-      openrouter: o ? { endpoints: o.endpoints.length, cheapestPrompt: o.endpoints.length ? Math.min(...o.endpoints.map((x) => x.prompt)) : null, cheapestCompletion: o.endpoints.length ? Math.min(...o.endpoints.map((x) => x.completion)) : null, ageMs: now - o.at } : null,
+      openrouter: o ? { endpoints: o.endpoints.length, cheapestPrompt: o.endpoints.length ? minOf(o.endpoints.map((x) => x.prompt)) : null, cheapestCompletion: o.endpoints.length ? minOf(o.endpoints.map((x) => x.completion)) : null, ageMs: now - o.at } : null,
       listedAgeMs: book.direct ? now - book.direct.at : null,
       measured: { ratio: m.ratio, samples: m.samples, minSample: measureMin(), probePct: probePct(), blocked: e.reason ? false : measureBlocks(orId, e.direct, e.endpoints) },
     };

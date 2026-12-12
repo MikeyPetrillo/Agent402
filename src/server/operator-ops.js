@@ -12,6 +12,7 @@
 // The moved lines keep their indentation, so every handler keeps its source
 // text; scripts read them inlined back into server.js through
 // scripts/lib/server-source.js.
+import { pushAll } from "../spread-safe.js";
 import { META_DESCRIPTION_MAX, META_TITLE_MAX, clampedTitles, cutDescriptions } from "../seo-meta.js";
 import { NETWORKS as PAY_NETWORKS, facilitatorSupportReport, lateSettleBookForOperator, parseNetworkPremiums, svmSplitStatus } from "../payments.js";
 import { acknowledgeBuyerTrend } from "../upstream-buyer-status.js";
@@ -130,7 +131,7 @@ function servingHealth() {
   if (counts.paid >= SERVING.paidMin && counts.paid5xx / counts.paid > SERVING.paidErrorRate) reasons.push("paid-errors");
   if (counts.total >= SERVING.totalMin && counts.s5xx / counts.total > SERVING.s5xxRate) reasons.push("5xx");
   const shedWords = shedVerdict(shed, SERVING.shed1h);
-  reasons.push(...shedWords.reasons);
+  pushAll(reasons, shedWords.reasons);
   const paidRoutes = routeTimings({ top: 200, minSamples: 5 }).filter((r) => Object.prototype.hasOwnProperty.call(CATALOG, r.route)).sort((a, b) => b.count - a.count).slice(0, 10)
     .map((r) => ({ route: r.route, count: r.count, p95Ms: r.totalMs.p95, computeP95Ms: r.computeMs.p95 }));
   return { status: reasons.length ? "degraded" : "ok", reasons, info: shedWords.info, thresholds: SERVING, loop: { p99LastMinuteMs: loop.lastMinute?.p99 ?? null, maxLastMinuteMs: loop.lastMinute?.max ?? null, stalls1h: stalls.count, maxStall1hMs: stalls.maxMs }, responses1h: counts, shed, paidRoutes, stallCulprits: counted.culprits, stallCause: counted.cause, longStallCause: longStall.cause, slowPaid, recentStalls: recentStalls(), recentSlowPaid: recentSlowPaidCalls() };

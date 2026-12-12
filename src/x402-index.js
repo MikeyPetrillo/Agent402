@@ -23,6 +23,7 @@
 //   • Failed crawls log a stale marker; they never crash the process.
 //   • The router uses the same lexical scoring shape as /api/find so rankings
 //     are consistent whether a buyer searches local-only or cross-seller.
+import { pushAll, unshiftAll } from "./spread-safe.js";
 import { resolveLocalRefs } from "./openapi-deref.js";
 import { manifestEntryExample, openapiOperationExample, openapiQueryExample, probeQueryFromExample, noteProbeExample, probeExampleFor, mergeProbeExamples, ProbeExampleMemo, MAX_EXAMPLES as MAX_PROBE_EXAMPLES, MAX_EXAMPLE_BYTES as MAX_PROBE_EXAMPLE_BYTES, boundedProbeExample } from "./probe-example.js";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
@@ -5291,7 +5292,7 @@ export function mergeManifestIntoTools(manifestTools = [], existing = []) {
     if (!indices.length) {
       // Nobody else reported this path. Everything the seller advertises on it
       // is new, variants included.
-      append.push(...entries);
+      pushAll(append, entries);
       continue;
     }
     if (entries.length === 1) {
@@ -5340,7 +5341,7 @@ export function mergeManifestIntoTools(manifestTools = [], existing = []) {
     }
   }
   const out = existing.filter((_, i) => !replaced.has(i));
-  out.push(...append);
+  pushAll(out, append);
   return out;
 }
 
@@ -11521,7 +11522,7 @@ async function indexRowTexts(rows) {
       if (Number(len) >= PULL_CHUNKED_ROW_BYTES) out.set(id, await indexRowTextChunked(id));
       else held.push({ id, est: Number(len) });
     }
-    queue.unshift(...held);
+    unshiftAll(queue, held);
     pullBatchStats.statements++;
     pullBatchStats.maxBytes = Math.max(pullBatchStats.maxBytes, bytes);
   }
