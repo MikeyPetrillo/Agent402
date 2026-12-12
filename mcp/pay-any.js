@@ -67,7 +67,9 @@ import { ensureConfigDir } from "./config-dir.js";
  */
 export function payFetchDescription({ env = process.env, autoUsd, linkPay = false } = {}) {
   const sessions = sessionMode(env) !== "off";
-  return `Fetch a URL; on HTTP 402, pay the seller from this computer's wallet and return its answer (untrustedContent). Pays x402 exact (EVM, Solana) or upto (EVM, a signed ceiling), or an MPP Tempo charge${sessions ? " or session" : ""} in USDC.e. Checks the seller first; pays unasked only a known seller under $${autoUsd}, else asks or returns a quoteId. Caps: AGENT402_OUTSIDE_*. Agent402 is not a party to the sale.${linkPay ? " Card sellers: via your own Link account, approved there (linkSpendRequestId)." : ""}`;
+  // Held to the 400-character listing limit with every option on (the
+  // Link line included) and any auto-pay threshold the caps allow.
+  return `Fetch a URL; on 402, pay from your wallet and return the answer (untrustedContent). Pays x402 exact (EVM, Solana) or upto (EVM, a signed ceiling), ${linkPay ? "" : "or "}an MPP Tempo charge${sessions ? " or session" : ""} in USDC.e${linkPay ? ", or a card seller via your Link account, approved there" : ""}. Checks the seller; auto-pays known sellers under $${autoUsd}, else asks or returns a quoteId. Caps: AGENT402_OUTSIDE_*. Agent402 is not a party to the sale.`;
 }
 
 export const QUOTE_TTL_MS = 120_000;
