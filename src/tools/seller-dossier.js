@@ -59,6 +59,33 @@ export function hostOf(raw) {
 
 const TOOL_ROWS_MAX = 50;
 
+/** One row the answer carries, in its served form: the same screen the index rows take. */
+const screenedRow = (t) => screenListingForServe({ name: t.name, description: t.description, tags: t.tags, slug: t.slug ?? null, route: t.route ?? null, method: t.method ?? null }, { fallbackName: t.route || null });
+
+// The rows' screen reads up to TOOL_ROWS_MAX descriptions of up to 2,000
+// characters each, about 19 ms of CPU for a seller of long descriptions: more
+// than one turn of the serving loop should hold. The handler reads them in
+// slices that start no row past ROWS_SLICE_MS, so a slice with the row it
+// ends on stays inside the 8 ms the index's background passes take, yielding
+// between slices and once after the last, so composing the answer takes a
+// turn of its own. The map is the one composeSellerDossier builds when it is
+// not given one.
+const ROWS_SLICE_MS = 6;
+let rowsSliced = true;
+/** Tests: false has the handler leave the rows' screen to composeSellerDossier, in one turn. */
+export function __setDossierRowsSlicedForTest(on) { rowsSliced = on !== false; }
+const nextTurn = () => new Promise((r) => setImmediate(r));
+export async function screenDossierRows(tools, { sliceMs = ROWS_SLICE_MS } = {}) {
+  const screened = new Map();
+  let since = performance.now();
+  for (const t of (tools || []).slice(0, TOOL_ROWS_MAX)) {
+    if (performance.now() - since >= sliceMs) { await nextTurn(); since = performance.now(); }
+    screened.set(t, screenedRow(t));
+  }
+  await nextTurn();
+  return screened;
+}
+
 /** What the `delivery` summary counts: our router's calls to the seller's paid routes, the unpaid non-answers included. */
 export const DELIVERY_SOURCE = "route-and-execute calls to paid routes (ours, unpaid non-answers included)";
 
@@ -139,7 +166,7 @@ export function composeSellerDossier(a) {
   const listingText = [detail.displayName, entry?.manifest?.description, ...(detail.tools || []).map((t) => `${t.name || ""} ${t.description || ""}`)].join(" \n ");
   // Each row the answer carries, in its served form: the same screen the index
   // rows take. The route is kept as the address it is, and the row is marked.
-  const screened = new Map((detail.tools || []).slice(0, TOOL_ROWS_MAX).map((t) => [t, screenListingForServe({ name: t.name, description: t.description, tags: t.tags, slug: t.slug ?? null, route: t.route ?? null, method: t.method ?? null }, { fallbackName: t.route || null })]));
+  const screened = a.screened ?? new Map((detail.tools || []).slice(0, TOOL_ROWS_MAX).map((t) => [t, screenedRow(t)]));
   const injected = typeof helpers.looksLikeListingInjection === "function" ? Boolean(helpers.looksLikeListingInjection(listingText)) || servedFieldsReadAsInstruction([detail.displayName, entry?.manifest?.description, ...(detail.tools || []).flatMap((t) => [t.name, t.description])]) || [...screened.values()].some((x) => x.finding === "instruction-phrase") : false;
   const identity = {
     // The host we crawled; the seller's own name and homepage ride in the envelope.
@@ -598,7 +625,7 @@ export function buildSellerDossierTool({
     // operator flag must not be reachable from a request body, or a buyer
     // could set it and pay $0.05 for the hollow answer this refusal exists to
     // stop them being sold. Only an in-process caller can set it.
-    handler(input, ctx = {}) {
+    async handler(input, ctx = {}) {
       const operator = ctx?.operator === true;
       const raw = String(input?.origin || input?.host || input?.seller || "").trim();
       if (!raw) { const e = new Error("`origin` is required - pass a seller origin or bare host, e.g. example.com"); e.statusCode = 400; throw e; }
@@ -648,7 +675,10 @@ export function buildSellerDossierTool({
         ? { indexLoading: true, indexState: readiness.state || "loading", retryAfterSeconds: Number(readiness.retryAfterSeconds) || 30,
             indexLoadingNote: `the seller index is still loading on this server (${readiness.state || "loading"}), so an absence below is a fact about this boot, not about ${host}` }
         : null;
+      // The rows' screen, read across turns (screenDossierRows).
+      const screened = detail && rowsSliced ? await screenDossierRows(detail.tools) : undefined;
       return composeSellerDossier({
+        screened,
         loading,
         host, detail, entry, dispatch,
         evidenceBinding: typeof getEvidenceBinding === "function" ? getEvidenceBinding(origin) : null,
