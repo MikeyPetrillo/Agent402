@@ -2757,7 +2757,7 @@ async function registerOriginNow(origin, { crawl, replaces = null, deadlineAt = 
     return { listed: false, origin, error: `submission list is full - a slot frees up ${Math.round(RELEASE_AFTER_MS / 86400000)} days after its origin's last successful probe (${Math.round(SETTLED_RELEASE_AFTER_MS / 86400000)} for a seller that has settled payments, ${Math.round(TUNNEL_RELEASE_AFTER_MS / 86400000)} for a quick tunnel); open a GitHub issue to get seeded sooner` };
   }
   // One registrant sends a host at most an hour's ceiling of registration
-  // reads (src/seller-load.js), whichever origins on it it registers: past it
+  // reads (src/seller-load.js), whichever of its origins it registers: past it
   // that registrant is told when to retry, and nothing is sent.
   const heldFor = await sellerLoad.registrationHeldFor(origin);
   if (heldFor > 0) return registrationHeld(origin, heldFor);
