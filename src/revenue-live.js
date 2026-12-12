@@ -2602,6 +2602,8 @@ export function revenueChartSection(range = null) {
   .rvz th:first-child,.rvz td:first-child{text-align:left}${w ? `
   .rvr{display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin:12px 0 10px}
   .rvr-chips{display:flex;gap:8px;flex-wrap:wrap}
+  /* A phone has no room for the five ranges on one row: three to a row, so the last row holds two, never one alone. */
+  @media (max-width:560px){.rvr-chips{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}.rvr-chip{justify-content:center}}
   .rvr-chip{padding:6px 12px}
   .rvr-chip[aria-current="true"]{border-color:var(--ink);box-shadow:inset 0 -2px 0 var(--accent);font-weight:600}
   .rvr-chip:focus-visible,.rvr-custom input:focus-visible,.rvr-custom button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}

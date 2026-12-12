@@ -2015,7 +2015,8 @@ x402 settlement on a block explorer.
 | Chain id | 4663 (CAIP-2: \`eip155:4663\`) |
 | RPC | \`https://rpc.mainnet.chain.robinhood.com\` |
 | Explorer | \`https://robinhoodchain.blockscout.com\` |
-| Stablecoin | USDG (Global Dollar) - \`0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168\`, 6 decimals |
+| Stablecoin | USDG (Global Dollar), 6 decimals |
+| Token contract | \`0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168\` |
 | EIP-712 domain | name \`"Global Dollar"\`, version \`"1"\` |
 
 ## How a payment works (same x402, different stablecoin)

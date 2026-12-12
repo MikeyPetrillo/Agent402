@@ -99,6 +99,8 @@ export const REPORTS_CSS = `
   .status{background:var(--card);border:1px solid var(--hairline);border-radius:var(--radius);padding:44px 34px;text-align:center;margin-top:24px}
   .status h1{font-weight:800;font-size:var(--fs-xl);letter-spacing:-.02em;margin:0 0 10px;color:var(--ink)}.status h2{font-weight:700;font-size:var(--fs-xl);letter-spacing:-.02em;margin:0 0 10px;color:var(--ink)}.status p{color:var(--muted);max-width:460px;margin:0 auto 8px;line-height:1.55}
   .report-actions{display:flex;gap:10px;align-items:center;margin:22px 0 4px;flex-wrap:wrap}
+  /* Below a wide screen the actions fill their rows, so a row of one is a full-width action, never one left stranded. */
+  @media (max-width:900px){.report-actions>*{flex:1 1 auto;justify-content:center}}
   .dl-csv>span{white-space:nowrap}
   @media (max-width:600px){.report h1{font-size:var(--fs-2xl)}.dl-csv{display:inline-flex;flex-direction:column;align-items:flex-start;text-align:left}.report{padding:22px 18px}.report ol,.report ul{padding-left:22px}}
   .keep-hint{color:var(--muted);font-size:var(--fs-sm);margin-top:8px;line-height:1.5}
@@ -108,7 +110,11 @@ export const REPORTS_CSS = `
   .rpt-brand .n{font-weight:500;color:var(--ink);font-size:var(--fs-base)}.rpt-brand .s{font-size:var(--fs-2xs);letter-spacing:.16em;text-transform:uppercase;color:var(--faint)}
   .rpt-title{font-weight:500;font-size:var(--fs-3xl);letter-spacing:-.03em;line-height:1.08;margin:0;color:var(--ink);text-wrap:balance}
   .rpt-rest{margin-top:26px;border-top:1px solid var(--hairline)}
-  .rpt-rest>summary{cursor:pointer;padding:14px 0;min-height:44px;font-weight:600;color:var(--accent)}
+  /* The disclosure mark sits in the summary's own padding, so the label's two words per line
+     balance in the width it really has (a list-item marker takes room the box does not show). */
+  .rpt-rest>summary{cursor:pointer;padding:var(--sp-3) 0 var(--sp-3) 1.25em;min-height:44px;font-weight:600;color:var(--accent);list-style:none;position:relative}
+  .rpt-rest>summary::-webkit-details-marker{display:none}
+  .rpt-rest>summary::before{content:"\\25B8";position:absolute;left:0;transition:transform var(--dur-fast) ease}.rpt-rest[open]>summary::before{transform:rotate(90deg)}
   .cite-run{white-space:nowrap}
   @media (max-width:600px){.cite-run{white-space:normal}.cite-gap::after{content:"\\200b"}}
   .report .rpt-note{font-size:var(--fs-sm);line-height:1.5;color:var(--muted);margin:12px 0 0;max-width:76ch}.report .rpt-note+.rpt-note{margin-top:4px}

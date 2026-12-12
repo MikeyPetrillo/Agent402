@@ -764,6 +764,10 @@ a { color: inherit; }
   .ml-proof-row { grid-template-columns: 1fr !important; row-gap: 6px !important; }
   .ml-proof-row code { justify-self: start !important; }
   .ml-roster-compact { grid-template-columns: 1fr !important; row-gap: var(--sp-1) !important; }
+  /* A seller's name, its marks and its host: the marks follow the name as whole items, on its line when they fit and on
+     the next line of their own when they do not (never a mark stranded under a wrapped name), and the host takes its own line. */
+  .ml-roster-compact > div:first-child { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--sp-2); }
+  .ml-roster-compact > div:first-child > .mlr-host { flex: 1 1 100%; min-width: 0; }
   .sl-h1      { font-family: var(--font-body) !important; font-weight: 800 !important; letter-spacing: -.02em !important; font-size: var(--fs-3xl) !important; }
   .sl-steps   { grid-template-columns: 1fr !important; }
   /* Long unbreakable strings - seller hosts, payTo addresses, package names -
@@ -981,7 +985,12 @@ main:focus, main:focus-visible { outline: none !important; }
 .mfb-tabs .mfb-tab{display:inline-block;margin:0 5px 5px 0;line-height:1.4;}
 @media (max-width:600px){.mfb-tabs{display:flex;flex-wrap:nowrap !important;overflow-x:auto;max-width:100%;padding-bottom:var(--sp-1);gap:5px;}.mfb-tabs .mfb-tab{margin:0;}}
 .mfb-sel,.mfb-search{font-family:var(--font-mono);font-size:var(--fs-xs);padding:6px 10px;border:1px solid var(--control);border-radius:var(--radius);background:var(--card);color:var(--ink);}
-.mfb-search{flex:1;min-width:120px;}
+/* The changelog archive's month links (src/changelog.js .cl-months): inline items in a balanced block, so any month count
+   wraps into even rows, never a last row of one month. */
+ul.cl-months{display:block;text-wrap:balance;}
+ul.cl-months>li{display:inline-block;margin:0 var(--sp-4) var(--sp-2) 0;}
+/* The search field is never narrower than its placeholder ("search sellers", in mono): it takes a row of its own before it would clip it. */
+.mfb-search{flex:1;min-width:calc(15ch + var(--sp-5));}
 `;
 
 // ---------------------------------------------------------------------------
