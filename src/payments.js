@@ -3209,9 +3209,12 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   // admitted only on the upto scheme while this server declares that key and
   // the day's cap reads open (src/upto-gas-budget.js), a cheap check that
   // takes no place; a verified one then takes its place, keyed to its payer,
-  // before the handler runs. A throw in either refuses it, uncharged.
-  server.onBeforeVerify(refusingHook(HOOK_NAMES.uptoGasBudget, uptoGasVerifyCheck({ budget: uptoGasBudget, declared: uptoGasDeclaredNow }), UPTO_GAS_CHECK_REFUSAL));
-  server.onAfterVerify(refusingHook(HOOK_NAMES.uptoGasPlace, uptoGasPlaceCheck({ budget: uptoGasBudget, responseOnce }), UPTO_GAS_CHECK_REFUSAL));
+  // before the handler runs. A throw in either refuses it, uncharged. A
+  // refusal's words reach the buyer through the verify hint (the core keeps
+  // only the reason code): how to approve Permit2 and pay with no sponsorship.
+  const { rememberHint: uptoGasRemember } = await import("./verify-hint.js");
+  server.onBeforeVerify(refusingHook(HOOK_NAMES.uptoGasBudget, uptoGasVerifyCheck({ budget: uptoGasBudget, declared: uptoGasDeclaredNow, remember: uptoGasRemember }), UPTO_GAS_CHECK_REFUSAL));
+  server.onAfterVerify(refusingHook(HOOK_NAMES.uptoGasPlace, uptoGasPlaceCheck({ budget: uptoGasBudget, responseOnce, remember: uptoGasRemember }), UPTO_GAS_CHECK_REFUSAL));
   registerWalletBlocklistHook(server);
   registerClientGoneSettleHook(server);
   registerInflightCoverSettleHook(server);
@@ -3232,9 +3235,10 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   // authorization claims taken above are released at once, so the buyer's
   // retry with the same authorization is not refused as a duplicate.
   registerSettleSentHook(releasingClaimsOnRefusal(server, { sentBefore: settleSentWhileConnected }));
-  // A sponsored approval's place is booked once its settle is asked for
-  // (src/upto-gas-budget.js): after the mark, so an aborted settle books none.
-  server.onBeforeSettle(passingHook(HOOK_NAMES.uptoGasBook, uptoGasBookNote(uptoGasBudget)));
+  // A sponsored approval's place is booked only once its settle succeeded
+  // with a transaction (src/upto-gas-budget.js): an aborted, skipped or
+  // failed settle books none, and its place is given back when the response ends.
+  server.onAfterSettle(passingHook(HOOK_NAMES.uptoGasBook, uptoGasBookNote(uptoGasBudget)));
   registerSettlementClaimRelease(server);
   // A settle failure that names a transaction may still land: booked and
   // read from the chain, and owed if it did (src/late-settlements.js).

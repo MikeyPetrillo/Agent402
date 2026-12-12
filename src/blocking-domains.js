@@ -113,7 +113,8 @@ const REFUSED_WORDS = new Set(["blocked", "robots_disallowed"]);
  * other than 402, 429 and 499:
  *  - a 4xx whose top level reads pageStatus "blocked" with a listed
  *    blockedReason: the page is its robotsTxt address for robots_txt, else
- *    the page the input names (`inputUrl`, pageUrlOf);
+ *    the page that refused (`refusedUrl`, where a redirect ended), else the
+ *    page the input names (`inputUrl`, pageUrlOf);
  *  - every entry of the PAGE_LISTS lists (the first PAGES_READ_MAX of each)
  *    with a url, a listed blockedReason and pageStatus or reason blocked or
  *    robots_disallowed.
@@ -132,7 +133,7 @@ export function blockedPagesOf(status, body, inputUrl = null) {
     if (!errorAnswer && status !== 200) return [];
     if (errorAnswer && body.pageStatus === "blocked") {
       const reason = body.blockedReason;
-      add(reason === "robots_txt" && typeof body.robotsTxt === "string" ? body.robotsTxt : inputUrl, reason);
+      add(reason === "robots_txt" && typeof body.robotsTxt === "string" ? body.robotsTxt : typeof body.refusedUrl === "string" ? body.refusedUrl : inputUrl, reason);
     }
     for (const name of PAGE_LISTS) {
       const list = body[name];

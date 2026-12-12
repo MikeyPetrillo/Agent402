@@ -61,9 +61,26 @@ const acceptedValues = ["call me at (704) 555-0100", "4111 1111 1111 1112", "ord
 ok(refusedValues.every((v) => fi.credentialValueRule(v)), `every credential-shaped value is refused (${refusedValues.length})`);
 const wrongVal = acceptedValues.filter((v) => fi.credentialValueRule(v));
 ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.length}; refused: ${wrongVal.join(" | ") || "none"})`);
+// The same values in the forms a visitor's keyboard or a copy from a page gives:
+// doubled and no-break spaces, dots, full-width digits, an en dash, no
+// separators beside the word that names it, a lowercase key header.
+{
+  const spaced = ["4111  1111 1111 1111", "4111 1111 1111 1111", "4111 1111 1111 1111", "4111.1111.1111.1111", "4111 - 1111 - 1111 - 1111", "４１１１１１１１１１１１１１１１",
+    "my ssn is 123 45 6789", "my ssn is 123456789", "SSN: 123456789", "social security 123456789", "my ssn is 123–45–6789", "123−45−6789", "１２３-45-6789",
+    "-----begin private key-----\nMIIE", "-----Begin Rsa Private Key-----"];
+  const missed = spaced.filter((v) => !fi.credentialValueRule(v));
+  ok(missed.length === 0, `credential values in other separator, digit and case forms are refused (${spaced.length}; missed: ${missed.join(" | ") || "none"})`);
+  ok(fi.credentialValueRule("123456789", { fieldName: "taxpayerSsn" }) === "a social security number", "a bare nine-digit number in a field named for an SSN is refused");
+  const plain = ["order 123456789", "invoice 987654321 is late", "tracking 123456789012", "123 45 6789 0", "1 123 45 6789", "123-45-6789-1", "4111.1111.1111.1112", "call 704 555 0100", "v1.2.3 build 4.5.6", "room 12. 2 nights. 3 guests.", "-----begin public key-----", "１２３４５"];
+  const wrong = plain.filter((v) => fi.credentialValueRule(v));
+  ok(wrong.length === 0, `control: nine-digit order numbers and other ordinary values pass (${plain.length}; refused: ${wrong.join(" | ") || "none"})`);
+  ok(fi.credentialValueRule("123456789", { fieldName: "orderNumber" }) === null, "control: a bare nine-digit number in an ordinary field passes");
+  ok(fi.valueForRules("４ –") === "4 -", "the rules read NFKC with every space and dash form folded");
+}
 {
   const t0 = performance.now();
   fi.credentialValueRule("4".repeat(5000)); fi.credentialValueRule("1-".repeat(2500)); fi.credentialValueRule("-----BEGIN ".repeat(450));
+  fi.credentialValueRule("4" + " ".repeat(4998) + "1"); fi.credentialValueRule("4 .-".repeat(1250)); fi.credentialValueRule("ssn " + "1".repeat(4996)); fi.credentialValueRule("ﷺ".repeat(5000));
   ok(performance.now() - t0 < 200, "the value rules stay linear on long hostile values");
 }
 
@@ -196,13 +213,66 @@ let tsId = null;
 {
   const c = await svc.create(SPEC, { owner: "k_owner", ownerEmail: "owner@shop.test" });
   await c.settle(true);
+  // Fill it to its stored cap directly (the post path's own windows are tested below).
+  for (let i = 0; i < fi.MAX_POSTS_PER_INBOX; i++) await store.addSub(c.answer.id, { id: `${(clock - 1e6 + i).toString(36).padStart(10, "0")}${"0".repeat(12)}`, at: clock - 1e6 + i, fields: { name: "x" } });
   const cur = await store.getInbox(c.answer.id);
-  cur.posts = fi.MAX_POSTS_PER_INBOX;
+  cur.posts = 5; // the received count is shown, not the cap: the cap reads what the inbox holds
   await store.putInbox(cur);
-  ok((await rejects(svc.post(c.answer.id, { origin: ORIGIN, ip: "192.0.2.80", body: { name: "a", email: "a@b.co" } })))?.error === "inbox_full", "an inbox past its posts for the period is refused, nothing stored");
+  ok((await rejects(svc.post(c.answer.id, { origin: ORIGIN, ip: "192.0.2.80", body: { name: "a", email: "a@b.co" } })))?.error === "inbox_full", "an inbox holding its most posts is refused, nothing stored");
+  const [first] = await store.pageSubs(c.answer.id, { limit: 1 });
+  await svc.deleteSubmission(c.answer.id, c.answer.readKey, first.id);
+  ok((await svc.post(c.answer.id, { origin: ORIGIN, ip: "192.0.2.82", body: { name: "a", email: "a@b.co" } })).stored === true, "an owner's delete gives a place back: the next post is stored inside the paid period");
+  ok((await rejects(svc.post(c.answer.id, { origin: ORIGIN, ip: "192.0.2.83", body: { name: "b", email: "b@b.co" } })))?.error === "inbox_full", "control: full again once that place is taken");
+  ok(fi.MAX_POSTS_PER_INBOX === (await svc.info(c.answer.id, c.answer.readKey)).limits.postsStored, "the owner's view names the cap as posts stored");
   clock += (fi.FORM_INBOX_DAYS * DAY) + 1000;
   ok((await rejects(svc.post(ID, { origin: ORIGIN, ip: "192.0.2.81", body: { name: "a", email: "a@b.co" } })))?.error === "inbox_closed", "after its 30 days an inbox takes no post (410)");
   clock -= (fi.FORM_INBOX_DAYS * DAY) + 1000;
+}
+
+// the shared windows: refused posts never spend the inbox-wide minute, and
+// the per-address limits count an IPv6 /48 as one poster.
+{
+  const W = fi.createFormInboxes({ store: fi.createMemoryStore(), now: () => clock, verifyBotCheck: async ({ token }) => token === "good" });
+  const A = await W.create({ ...SPEC, turnstileSecret: SECRET }, { owner: "k_w", ownerEmail: "w@shop.test", pending: false });
+  const idA = A.answer.id;
+  const v6 = (n) => `2001:db8:aaaa:${n.toString(16)}::1`; // the n-th /64 of one /48
+  let refused403 = 0, limited = 0;
+  for (let n = 0; n < 12; n++) for (let k = 0; k < 5; k++) { const e = await rejects(W.post(idA, { origin: ORIGIN, ip: `198.18.${n}.${k}`, body: { name: "x", email: "x@y.co", "cf-turnstile-response": "bad" } })); if (e?.statusCode === 403) refused403++; if (e?.statusCode === 429) limited++; }
+  ok(refused403 === 60 && limited === 0, `60 posts failing the bot check are each refused 403 (${refused403}, 429s ${limited})`);
+  ok((await W.post(idA, { origin: ORIGIN, ip: "203.0.113.200", body: { name: "Real", email: "r@y.co", "cf-turnstile-response": "good" } })).stored === true, "a real visitor after them is stored: refused posts never spend the inbox-wide minute");
+  // the same 60 refused through a bad field, a credential value and the honeypot
+  for (let i = 0; i < 20; i++) await rejects(W.post(idA, { origin: ORIGIN, ip: `198.19.${i}.1`, body: { email: "x@y.co" } }));
+  for (let i = 0; i < 20; i++) await rejects(W.post(idA, { origin: ORIGIN, ip: `198.19.${i}.2`, body: { name: "x", email: "x@y.co", message: "4111 1111 1111 1111", "cf-turnstile-response": "good" } }));
+  for (let i = 0; i < 20; i++) await W.post(idA, { origin: ORIGIN, ip: `198.19.${i}.3`, body: { name: "x", email: "x@y.co", _hp: "bot" } });
+  ok((await W.post(idA, { origin: ORIGIN, ip: "203.0.113.201", body: { name: "Real", email: "r@y.co", "cf-turnstile-response": "good" } })).stored === true, "nor do posts refused for a missing field, a credential value or a filled honeypot");
+  // control: accepted posts still meet the inbox-wide minute
+  let inboxLimited = null;
+  for (let i = 0; i < fi.PER_INBOX_PER_MINUTE + 2 && !inboxLimited; i++) { const e = await rejects(W.post(idA, { origin: ORIGIN, ip: `100.64.${i}.9`, body: { name: `ok${i}`, email: "a@y.co", "cf-turnstile-response": "good" } })); if (e) inboxLimited = e; }
+  ok(inboxLimited?.statusCode === 429 && inboxLimited.retryAfterSeconds > 0, "control: accepted posts past the inbox-wide minute are answered 429 with Retry-After");
+  clock += 61_000;
+  // an IPv6 /48 is one poster for the per-address limits
+  const B = await W.create(SPEC, { owner: "k_w", ownerEmail: "w@shop.test", pending: false });
+  let v6Limited = null, stored = 0;
+  for (let n = 0; n < 12 && !v6Limited; n++) { const e = await rejects(W.post(B.answer.id, { origin: ORIGIN, ip: v6(n), body: { name: "s", email: "s@y.co" } })); if (e) v6Limited = e; else stored++; }
+  ok(v6Limited?.statusCode === 429 && stored === fi.PER_ADDRESS_PER_MINUTE, `distinct /64s of one /48 share the per-address minute (${stored} stored, then 429)`);
+  ok((await rejects(W.post(B.answer.id, { origin: ORIGIN, ip: "2001:db8:bbbb:1::1", body: { name: "s", email: "s@y.co" } }))) === null, "control: an address in another /48 is served");
+  ok(fi.addressNetwork("2001:db8:aaaa:7::1") === fi.addressNetwork("2001:db8:aaaa:ffff::2") && fi.addressNetwork("192.0.2.7") !== fi.addressNetwork("192.0.2.8"), "IPv6 folds to its /48; control: an IPv4 address stays its own");
+}
+
+// the caps under concurrent creates: count and write are one step, through the kit's handler as the paid route runs it.
+{
+  const capEnv = { ...process.env, FORM_INBOX_MAX: "30" };
+  const C = fi.createFormInboxes({ store: fi.createMemoryStore(), env: capEnv });
+  const h = kit.makeFormInboxHandler({ service: () => C, emailOfKeyId: async () => "owner@acme.test", enabled: () => true });
+  const input = { fields: [{ name: "message" }], allowedOrigins: ["https://acme-widgets.test"] };
+  const res = await Promise.allSettled(Array.from({ length: 40 }, () => h(input, { creditsKeyId: "key-1" })));
+  const made = res.filter((r) => r.status === "fulfilled" && r.value.registered).length;
+  const refused = res.filter((r) => r.status === "rejected" && r.reason.statusCode === 409).length;
+  const held = (await C._store.listInboxes()).filter((r) => r.owner === "key-1").length;
+  ok(made === fi.formInboxesPerOwner() && held === fi.formInboxesPerOwner() && refused === 40 - made, `40 concurrent creates from one key keep the per-owner cap (${held} kept, ${refused} refused 409)`);
+  ok((await h(input, { creditsKeyId: "key-2" })).registered === true, "control: another owner's create is made beside them");
+  const many = await Promise.allSettled(Array.from({ length: 12 }, (_, i) => h(input, { creditsKeyId: `key-x${i}` })));
+  ok((await C._store.listInboxes()).length === 30 && many.filter((r) => r.status === "rejected" && r.reason.statusCode === 503).length === 3, "concurrent creates from many owners keep the server cap (30 kept, the rest 503)");
 }
 
 // ---- 7. reads ----
@@ -219,6 +289,17 @@ let tsId = null;
   ok(f.submissions.length > 0 && f.submissions.every((s) => s.fields.topic === "support"), "field=equals filters");
   const csv = svc.toCsv(all);
   ok(csv.includes(`"'=HYPERLINK(""http://x"")"`) && csv.startsWith(`"id","at","name","email","message","topic"`), "CSV quotes every cell and prefixes a formula so a spreadsheet does not run it");
+  {
+    const leads = [" =1+1", "\u3000=cmd", "\t@SUM(A1)", "  +1", "\u00a0-2+3", "\uff1dHYPERLINK(\"x\")", " \uff0b1", "\uff0d1", "\uff20A1", "\ufeff=1", "\n=1"];
+    const missed = leads.filter((v) => !fi.csvCell(v).startsWith(`"'`));
+    ok(missed.length === 0, `a formula lead after spaces, or in its full-width form, is neutralized (${JSON.stringify(missed)})`);
+    const plain = ["hello = world", "a+b", "user@example.com", " plain text", "1-2", "\uff21bc", ""];
+    const touched = plain.filter((v) => fi.csvCell(v).startsWith(`"'`));
+    ok(touched.length === 0, `controls: text with a formula sign later on, or none, is left as written (${JSON.stringify(touched)})`);
+    const t0 = performance.now();
+    fi.csvCell(" ".repeat(100_000) + "x");
+    ok(performance.now() - t0 < 50, "a long run of spaces is read in linear time");
+  }
   const since = await svc.read(ID, RK, { since: new Date(clock + 1000).toISOString() });
   ok(since.submissions.length === 0, "since filters by arrival time");
 }

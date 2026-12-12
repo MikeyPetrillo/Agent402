@@ -32,6 +32,9 @@ export function toolErrorFields(err) {
     ...(isPageStatus(err?.pageStatus) ? { pageStatus: err.pageStatus } : {}),
     // Why a blocked page was refused: http_401, http_403, bot_check or robots_txt.
     ...(blockedReasonFieldOf(err) ? { blockedReason: blockedReasonFieldOf(err) } : {}),
+    // The page that refused, when the read ended on another address than the
+    // input's (a redirect): a bounded http(s) URL.
+    ...(err?.pageStatus === "blocked" && pageUrlField(err?.refusedUrl) ? { refusedUrl: err.refusedUrl } : {}),
     // A short code the caller can branch on (e.g. "narrow-query").
     ...(typeof err?.hint === "string" && HINT_RE.test(err.hint) ? { hint: err.hint } : {}),
     // An uncharged answer that says so in a field, and the ms the upstream

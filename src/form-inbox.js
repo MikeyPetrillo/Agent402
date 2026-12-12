@@ -11,7 +11,8 @@
 //     arrived. No address, no user agent, no cookie, nothing else.
 //   - a visitor's address is read only to bound how often one address posts:
 //     a keyed hash of it (HMAC under a key derived from FORM_INBOX_KEY, the
-//     address folded to its /64 first) lives in this process's rate windows
+//     address folded to its network first: an IPv6 address to its /48, one
+//     provider allocation, an IPv4 address as it is) lives in this process's rate windows
 //     for at most a day and is never written to a store.
 //   - the owner is the credits key that paid (its id); its email is read from
 //     the credits record when a digest is sent, never copied here.
@@ -47,8 +48,8 @@ import { join } from "node:path";
 import { readdirSync, unlinkSync } from "node:fs";
 import { ensurePrivateDir, privateReadFile, privateWriteAtomic } from "./private-file.js";
 import { dataRoot } from "./data-root.js";
-import { stateDbEnabled, stateDbSchema, stateQuery, records, leased } from "./state-db.js";
-import { limiterKey } from "./rate-limit.js";
+import { stateDbEnabled, stateDbSchema, stateQuery, records, leased, withStateTx } from "./state-db.js";
+import { limiterKey, wideNetworkKey } from "./rate-limit.js";
 import { contained } from "./contained-turn.js";
 import { formInboxKeyOf, FORM_INBOX_SLUG } from "./form-inbox-switch.js";
 
@@ -57,7 +58,8 @@ export { FORM_INBOX_SLUG };
 export const FORM_INBOX_DAYS = 30;
 export const DEFAULT_RETENTION_DAYS = 30;
 export const MAX_RETENTION_DAYS = 90;
-/** Posts one inbox stores in its period, and the bytes it holds at once. */
+/** Posts one inbox holds at once (an owner's delete and the retention sweep
+ *  give a place back), and the bytes it holds at once. */
 export const MAX_POSTS_PER_INBOX = 1000;
 export const MAX_INBOX_BYTES = 2 * 1024 * 1024;
 export const MAX_FIELDS = 20;
@@ -139,26 +141,46 @@ const luhn = (digits) => {
   }
   return sum % 10 === 0;
 };
-/** Posted values shaped as a credential. Each test is linear in the value's
- *  length (values are cut to their field's length first). */
+/** A value as the value rules read it: NFKC (full-width digits and letters to
+ *  their plain forms, a no-break space to a space), every space form to one
+ *  space and every dash form to "-". Linear; the stored value is never changed. */
+export function valueForRules(value) {
+  return String(value ?? "").normalize("NFKC").replace(/[\p{Zs}\t]/gu, " ").replace(/[\p{Pd}−]/gu, "-");
+}
+// Words in a value or a field name that say a bare nine-digit number is a social security number.
+const SSN_CONTEXT_RE = /(?<![a-z])s\.?s\.?n(?![a-z])|social\s?security/i;
+// The groups stand alone: no digit, dash or "digit space" before, no digit or separator-and-digit after.
+const SSN_DASHED_RE = /(?<![0-9-]|[0-9] )(?!000|666|9[0-9]{2})[0-9]{3}([- ])(?!00)[0-9]{2}\1(?!0000)[0-9]{4}(?![0-9]|[- ][0-9])/;
+const SSN_BARE_RE = /(?<![0-9])(?!000|666|9[0-9]{2})[0-9]{3}(?!00)[0-9]{2}(?!0000)[0-9]{4}(?![0-9])/;
+/** Posted values shaped as a credential. Each test reads the value through
+ *  valueForRules and is linear in the value's length (values are cut to their
+ *  field's length first). */
 export const CREDENTIAL_VALUE_RULES = Object.freeze([
   {
     what: "a payment card number",
+    // Digits with any run of spaces, dots or dashes between them, then the Luhn check.
     test: (v) => {
-      for (const m of v.matchAll(/(?<![0-9])[2-6](?:[ -]?[0-9]){12,18}(?![0-9])/g)) {
+      for (const m of v.matchAll(/(?<![0-9])[2-6](?:[ .-]*[0-9]){12,18}(?![0-9])/g)) {
         const digits = m[0].replace(/[^0-9]/g, "");
         if (digits.length >= 13 && digits.length <= 19 && luhn(digits) && !/^(\d)\1+$/.test(digits)) return true;
       }
       return false;
     },
   },
-  { what: "a social security number", test: (v) => /(?<![0-9-])(?!000|666|9[0-9]{2})[0-9]{3}-(?!00)[0-9]{2}-(?!0000)[0-9]{4}(?![0-9-])/.test(v) },
-  { what: "a private key", test: (v) => /-----BEGIN [A-Z ]{0,20}PRIVATE KEY-----/.test(v) },
+  {
+    what: "a social security number",
+    // 123-45-6789 or 123 45 6789 (one separator form throughout); a bare
+    // 123456789 only beside words that name it or in a field named for it, so
+    // an ordinary nine-digit order or account number is not refused.
+    test: (v, { fieldName = "" } = {}) => SSN_DASHED_RE.test(v)
+      || ((SSN_CONTEXT_RE.test(v) || SSN_CONTEXT_RE.test(nameWords(fieldName).join(" "))) && SSN_BARE_RE.test(v)),
+  },
+  { what: "a private key", test: (v) => /-----begin [a-z ]{0,20}private key-----/i.test(v) },
 ]);
-/** The rule a posted value breaks, or null. */
-export function credentialValueRule(value) {
-  const v = String(value ?? "");
-  for (const r of CREDENTIAL_VALUE_RULES) if (r.test(v)) return r.what;
+/** The rule a posted value breaks, or null. `fieldName` is the field it was posted in. */
+export function credentialValueRule(value, { fieldName = "" } = {}) {
+  const v = valueForRules(value);
+  for (const r of CREDENTIAL_VALUE_RULES) if (r.test(v, { fieldName })) return r.what;
   return null;
 }
 
@@ -181,9 +203,16 @@ export function openSecret(sealed, env = process.env) {
   d.setAuthTag(Buffer.from(sealed.tag, "base64"));
   return Buffer.concat([d.update(Buffer.from(sealed.ct, "base64")), d.final()]).toString("utf8");
 }
-/** A visitor's address as the rate windows key it: a keyed hash of its /64, never the address. */
+/** The network a visitor's address is counted under: an IPv6 address by its
+ *  /48 (one tunnel or provider allocation holds 65,536 /64s, so a /64 key lets
+ *  one poster multiply the per-address limits), an IPv4 address as it is. */
+export function addressNetwork(ip) {
+  const k = limiterKey(String(ip || ""));
+  return k.endsWith("::/64") ? wideNetworkKey(k) : k;
+}
+/** A visitor's address as the rate windows key it: a keyed hash of its network, never the address. */
 export function addressHash(ip, env = process.env) {
-  return createHmac("sha256", derived("address", env)).update(limiterKey(String(ip || ""))).digest("hex").slice(0, 32);
+  return createHmac("sha256", derived("address", env)).update(addressNetwork(ip)).digest("hex").slice(0, 32);
 }
 const digestOf = (s) => createHash("sha256").update(String(s)).digest();
 export const newReadKey = () => `${READ_KEY_PREFIX}${randomBytes(32).toString("base64url")}`;
@@ -313,7 +342,7 @@ export function checkPost(inbox, body) {
     if (f.type === "tel" && !TEL_RE.test(v)) throw bad(`"${f.name}" must be a phone number`, 400, { field: f.name });
     if (f.type === "choice" && !f.options.includes(v)) throw bad(`"${f.name}" must be one of the listed choices`, 400, { field: f.name });
     if (f.type === "checkbox") v = "on";
-    const rule = credentialValueRule(v);
+    const rule = credentialValueRule(v, { fieldName: f.name });
     if (rule) throw bad(`"${f.name}" holds what looks like ${rule}; this form does not take it and nothing was stored`, 422, { field: f.name, error: "credential_refused" });
     kept[f.name] = v;
   }
@@ -322,10 +351,14 @@ export function checkPost(inbox, body) {
 }
 export const postBytes = (fields) => Buffer.byteLength(JSON.stringify(fields), "utf8");
 
-/** CSV cell: quoted, and a value a spreadsheet would read as a formula is prefixed with '. */
+/** CSV cell: quoted, and a value a spreadsheet would read as a formula is
+ *  prefixed with '. A spreadsheet skips leading spaces and folds the
+ *  full-width forms (＝＋－＠), so the first character that is not a space
+ *  (any Unicode space, tab, CR or LF) decides, in either width. */
+const FORMULA_LEAD_RE = /^[\t\r\n\p{Zs}\u200b\ufeff]*[=+\-@\uff1d\uff0b\uff0d\uff20]|^[\t\r\n]/u;
 export function csvCell(v) {
   let s = String(v ?? "");
-  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  if (FORMULA_LEAD_RE.test(s)) s = `'${s}`;
   return `"${s.replace(/"/g, '""')}"`;
 }
 
@@ -360,6 +393,15 @@ export function createMemoryStore({ dir = null } = {}) {
     backend: dir ? "file" : "memory",
     async getInbox(id) { const r = inboxes.get(id); return r ? structuredClone(r) : null; },
     async putInbox(rec) { inboxes.set(rec.id, structuredClone(rec)); save(rec.id); return true; },
+    // Count and write in one synchronous step, so no other create runs between them.
+    async createUnderCaps(rec, { max, perOwner }) {
+      if (inboxes.size >= max) return "server";
+      let owned = 0;
+      for (const r of inboxes.values()) if (r.owner === rec.owner) owned++;
+      if (owned >= perOwner) return "owner";
+      inboxes.set(rec.id, structuredClone(rec)); save(rec.id);
+      return null;
+    },
     async delInbox(id) { const had = inboxes.delete(id); subs.delete(id); save(id); return had; },
     async listInboxes() { return [...inboxes.values()].map((r) => structuredClone(r)); },
     async addSub(id, sub) { const list = subs.get(id) || []; let i = list.length; while (i > 0 && list[i - 1].id > sub.id) i--; list.splice(i, 0, structuredClone(sub)); subs.set(id, list); save(id); return true; },
@@ -376,6 +418,18 @@ export function createPgStore() {
     backend: "pg",
     async getInbox(id) { return ID_RE.test(id) ? records.get(INBOX_COLL, id) : null; },
     async putInbox(rec) { return records.put(INBOX_COLL, rec.id, rec); },
+    // Count and insert under one transaction-scoped advisory lock, so creates
+    // from every process (replicas, a deploy's overlap) take turns.
+    async createUnderCaps(rec, { max, perOwner }) {
+      return withStateTx(async (c) => {
+        await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`${INBOX_COLL}:create`]);
+        const r = await c.query(`SELECT count(*)::bigint AS n, count(*) FILTER (WHERE body ->> 'owner' = $2)::bigint AS mine FROM ${RT()} WHERE collection = $1`, [INBOX_COLL, String(rec.owner)]);
+        if (Number(r.rows[0].n) >= max) return "server";
+        if (Number(r.rows[0].mine) >= perOwner) return "owner";
+        await c.query(`INSERT INTO ${RT()} (collection, id, body) VALUES ($1, $2, $3::jsonb)`, [INBOX_COLL, rec.id, JSON.stringify(rec)]);
+        return null;
+      });
+    },
     async delInbox(id) {
       await stateQuery(`DELETE FROM ${RT()} WHERE collection = $1`, [subColl(id)]);
       return records.del(INBOX_COLL, id);
@@ -472,7 +526,7 @@ export function createFormInboxes({
       deletedBy: new Date(endsAt(rec)).toISOString(),
       postsThisPeriod: rec.posts || 0,
       ...(count === null ? {} : { stored: count }),
-      limits: { postsPerPeriod: MAX_POSTS_PER_INBOX, bytesStored: MAX_INBOX_BYTES, perAddressPerMinute: PER_ADDRESS_PER_MINUTE, perAddressPerDay: PER_ADDRESS_PER_DAY, perInboxPerMinute: PER_INBOX_PER_MINUTE },
+      limits: { postsStored: MAX_POSTS_PER_INBOX, bytesStored: MAX_INBOX_BYTES, perAddressPerMinute: PER_ADDRESS_PER_MINUTE, perAddressPerDay: PER_ADDRESS_PER_DAY, perInboxPerMinute: PER_INBOX_PER_MINUTE },
       status: rec.disabled ? "disabled" : now() > postsUntil(rec) ? "closed" : "open",
       ...(rec.hold ? { recordsHold: true } : {}),
     };
@@ -511,11 +565,12 @@ export function createFormInboxes({
     if (isDocumentationSpec(spec)) return { answer: answerOf(false), settle: async () => false };
     if (!owner) throw bad("A form inbox is paid from a prepaid credits key, whose signed-in email receives the inbox's digest: send the key as Authorization: Bearer <credits key>.", 403, { error: "credits_key_required" });
     if (!ownerEmail) throw bad("This credits key has no signed-in email on record to send the inbox's digest to; buy or top up credits signed in at /credits/account and use that key.", 403, { error: "owner_email_unproven" });
-    const all = await store.listInboxes();
-    if (all.length >= formInboxesMax(env)) throw bad("This server holds as many form inboxes as it keeps; try again later.", 503, { retryAfterSeconds: 3600 });
-    if (all.filter((r) => r.owner === owner).length >= formInboxesPerOwner(env)) throw bad(`One credits key holds at most ${formInboxesPerOwner(env)} form inboxes; delete one first.`, 409);
     if (pending) rec.pending = t;
-    await store.putInbox(rec);
+    // The caps are read and the record written as one step (createUnderCaps),
+    // so concurrent creates cannot all pass a count taken before any wrote.
+    const over = await store.createUnderCaps(rec, { max: formInboxesMax(env), perOwner: formInboxesPerOwner(env) });
+    if (over === "server") throw bad("This server holds as many form inboxes as it keeps; try again later.", 503, { retryAfterSeconds: 3600 });
+    if (over === "owner") throw bad(`One credits key holds at most ${formInboxesPerOwner(env)} form inboxes; delete one first.`, 409);
     const settle = (ok) => serial(id, async () => {
       const cur = await store.getInbox(id);
       if (!cur || !cur.pending) return false;
@@ -615,8 +670,9 @@ export function createFormInboxes({
     if (rec.disabled) throw bad("This form no longer takes posts.", 410, { error: "inbox_disabled" });
     if (now() > postsUntil(rec)) throw bad("This form no longer takes posts.", 410, { error: "inbox_closed" });
     if (!rec.allowedOrigins.includes(String(origin))) throw bad("This form takes posts only from its own site.", 403, { error: "origin_not_allowed" });
+    // The address windows are the poster's own: a refused post spends them.
     const h = addressHash(ip, env);
-    const wait = addrMinute.take(`${id}|${h}`) || addrDay.take(`${id}|${h}`) || inboxMinute.take(id);
+    const wait = addrMinute.take(`${id}|${h}`) || addrDay.take(`${id}|${h}`);
     if (wait) { counts.rateLimited++; throw bad("Too many posts; retry after Retry-After.", 429, { retryAfterSeconds: wait }); }
     const b = body && typeof body === "object" && !Array.isArray(body) ? body : {};
     // A filled honeypot is a bot: answered as a success, nothing stored.
@@ -631,11 +687,18 @@ export function createFormInboxes({
       try { passed = await verifyBotCheck({ secret: openSecret(rec.turnstile, env), token }); } catch { throw bad("The bot check could not be completed right now; try again shortly.", 503, { retryAfterSeconds: 5, error: "bot_check_unavailable" }); }
       if (!passed) { counts.botCheckFailed++; throw bad("The bot check did not pass; reload the page and try again.", 403, { error: "bot_check_failed" }); }
     }
+    // The inbox-wide window is shared by every visitor, so only a post that
+    // passed every check above takes a place in it: a refused post (a bad
+    // field, a credential, a failed bot check, a honeypot) never spends it.
+    const inboxWait = inboxMinute.take(id);
+    if (inboxWait) { counts.rateLimited++; throw bad("Too many posts; retry after Retry-After.", 429, { retryAfterSeconds: inboxWait }); }
     const size = postBytes(fields);
     return serial(id, async () => {
       const cur = await store.getInbox(id);
       if (!cur || cur.pending || cur.disabled || cur.deleteRequested) throw bad("no form inbox at this address", 404);
-      if ((cur.posts || 0) >= MAX_POSTS_PER_INBOX || (cur.bytes || 0) + size > MAX_INBOX_BYTES) { counts.full++; throw bad("This form is not taking more posts right now.", 429, { retryAfterSeconds: 3600, error: "inbox_full" }); }
+      // Counted from what the inbox holds now, so an owner who deletes posts
+      // (or the retention sweep) opens room again within the paid period.
+      if ((await store.countSubs(id)) >= MAX_POSTS_PER_INBOX || (cur.bytes || 0) + size > MAX_INBOX_BYTES) { counts.full++; throw bad("This form is not taking more posts right now.", 429, { retryAfterSeconds: 3600, error: "inbox_full" }); }
       const t = now();
       const sub = { id: newSubId(t), at: t, fields };
       await store.addSub(id, sub);

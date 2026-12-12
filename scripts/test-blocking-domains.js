@@ -37,6 +37,18 @@ eq(blockedDomainOf("not a url"), null, "an unreadable URL names nothing");
 
 eq(blockedPagesOf(422, { error: "x", pageStatus: "blocked", blockedReason: "bot_check" }, "https://rooms.example-inn.com/p?q=1"), [{ domain: "example-inn.com", reason: "bot_check" }], "422 blocked: the input url's domain");
 eq(blockedPagesOf(403, { error: "x", pageStatus: "blocked", blockedReason: "robots_txt", robotsTxt: "https://www.example-robots.org/robots.txt" }, "https://elsewhere.example.net/a"), [{ domain: "example-robots.org", reason: "robots_txt" }], "robots_txt: the robots.txt address wins");
+eq(blockedPagesOf(422, { error: "x", pageStatus: "blocked", blockedReason: "http_403", refusedUrl: "https://www.example-wall.com/landing" }, "https://short.example-link.net/a"), [{ domain: "example-wall.com", reason: "http_403" }], "a redirect that ended on another site: the site that refused is named, not the input's");
+eq(blockedPagesOf(422, { error: "x", pageStatus: "blocked", blockedReason: "http_403", refusedUrl: 42 }, "https://short.example-link.net/a"), [{ domain: "example-link.net", reason: "http_403" }], "control: no readable refusing address falls back to the input's");
+{
+  const { toolErrorFields } = await import("../src/tool-error-fields.js");
+  const f = toolErrorFields(Object.assign(new Error("x"), { statusCode: 422, pageStatus: "blocked", upstreamStatus: 403, refusedUrl: "https://www.example-wall.com/landing" }));
+  eq([f.pageStatus, f.blockedReason, f.refusedUrl], ["blocked", "http_403", "https://www.example-wall.com/landing"], "a blocked error's answer carries the refusing page's address");
+  const bad = toolErrorFields(Object.assign(new Error("x"), { statusCode: 422, pageStatus: "blocked", upstreamStatus: 403, refusedUrl: "javascript:alert(1)" }));
+  const notBlocked = toolErrorFields(Object.assign(new Error("x"), { statusCode: 502, pageStatus: "server_error", refusedUrl: "https://www.example-wall.com/" }));
+  ok(!("refusedUrl" in bad) && !("refusedUrl" in notBlocked), "controls: a non-http address, or a page that was not blocked, carries no refusedUrl");
+  const src = readFileSync(new URL("../src/tools/page-images.js", import.meta.url), "utf8");
+  ok(/refusedUrl = String\(page\.url\(\)/.test(src) && /pageStatus, \.\.\.\(refusedUrl \? \{ refusedUrl \} : \{\}\)/.test(src), "page-images names the page its load ended on as the one that refused");
+}
 eq(blockedPagesOf(422, { pageStatus: "blocked", blockedReason: "made_up" }, "https://example.com/"), [], "control: a reason outside BLOCKED_REASONS names nothing");
 eq(blockedPagesOf(422, { pageStatus: "rate_limited" }, "https://example.com/"), [], "control: a rate limit is not a block");
 eq(blockedPagesOf(402, { pageStatus: "blocked", blockedReason: "http_403" }, "https://example.com/"), [], "a 402 names nothing");

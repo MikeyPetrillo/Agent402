@@ -15,7 +15,7 @@ import { readFileSync } from "node:fs";
 import { Readable } from "node:stream";
 import { randomBytes } from "node:crypto";
 import express from "express";
-import { createSolanaRelay, solanaRelaySetting, solanaAcceptMints, SOLANA_RPC_RELAY_PATH, RELAY_BODY_MAX_BYTES, RELAY_BATCH_MAX, BLOCKHASH_TTL_MS, MINT_TTL_MS } from "../src/solana-rpc-relay.js";
+import { createSolanaRelay, solanaRelaySetting, solanaAcceptMints, SOLANA_RPC_RELAY_PATH, RELAY_BODY_MAX_BYTES, RELAY_BATCH_MAX, BLOCKHASH_TTL_MS, MINT_TTL_MS, FAILURE_TTL_MS } from "../src/solana-rpc-relay.js";
 import { createLimiter } from "../src/rate-limit.js";
 import { serverSource } from "./lib/server-source.js";
 
@@ -258,8 +258,8 @@ try {
     answers.push(JSON.stringify(out.slice(0, 5)));
   }
 
-  // 10) Upstream failures answer a fixed error that never names the upstream,
-  // and a failed read is not cached.
+  // 10) Upstream failures answer a fixed error that never names the upstream;
+  // a failed read is remembered FAILURE_TTL_MS (a burst makes one read), then read again.
   {
     clock += MINT_TTL_MS + 1;
     up.reads = []; up.status = 500;
@@ -267,9 +267,17 @@ try {
     ok(r.json?.error?.code === -32603, "an upstream failure is a JSON-RPC internal error");
     const m = await post(base, { jsonrpc: "2.0", id: 2, method: "getAccountInfo", params: [USDC, { encoding: "base64" }] });
     ok(m.json?.error?.code === -32603, "an upstream failure on the mint is an internal error");
+    const failedReads = up.reads.length;
+    const burst = [];
+    for (let i = 0; i < 40; i++) burst.push(await post(base, { jsonrpc: "2.0", id: 10 + i, method: i % 2 ? "getLatestBlockhash" : "getAccountInfo", params: i % 2 ? undefined : [USDC, { encoding: "base64" }] }));
+    ok(burst.every((b) => b.json?.error?.code === -32603) && up.reads.length === failedReads, `40 calls while the failure is remembered make no upstream read (${up.reads.length - failedReads})`);
     up.status = 200;
-    const again = await post(base, { jsonrpc: "2.0", id: 3, method: "getLatestBlockhash" });
-    ok(again.json?.result?.value?.blockhash, "the next call reads again (a failure is not cached)");
+    clock += FAILURE_TTL_MS - 1;
+    const early = await post(base, { jsonrpc: "2.0", id: 3, method: "getLatestBlockhash" });
+    ok(early.json?.error?.code === -32603 && up.reads.length === failedReads, "inside FAILURE_TTL_MS the failure stands, with no read");
+    clock += 2;
+    const again = await post(base, { jsonrpc: "2.0", id: 4, method: "getLatestBlockhash" });
+    ok(again.json?.result?.value?.blockhash && up.reads.length === failedReads + 1, "control: once FAILURE_TTL_MS has passed the next call reads again and is served");
     // A transport error whose text holds the address.
     const leaky = mount({ fetchImpl: async () => { throw new Error(`connect failed to ${upstreamUrl}`); } });
     const leakySrv = await listen(leaky.app);

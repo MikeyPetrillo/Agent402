@@ -832,9 +832,15 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   asks for nothing. One that asks is refused before x402 verification, uncharged,
   unless it pays on the upto scheme, the key is declared now and the day reads open (no place taken
   there); after a verification that passed it holds one place of `X402_UPTO_GAS_SPONSOR_DAILY_MAX`
-  (default 50, rolling 24 h, shared store plus this process's copy), keyed to the verified payer,
-  booked by a passing note after the settle-sent mark and given back at once when the request ends
-  without a settle (a settle asked later still books); at the cap the
+  (default 50, rolling 24 h, shared store plus this process's copy), keyed to the verified payer
+  and its client network (`clientNetworkOf`: IPv6 /48, IPv4 /24). A payer or network holds at most
+  one place in flight (`gas_sponsoring_one_at_a_time`) and books at most `perPayerDaily` (2) and
+  `perNetworkDaily` (4) a day (`gas_sponsoring_used_today`). A place is booked by an afterSettle
+  note only when the settle succeeded with a transaction, and given back at once when the request
+  ends without one (a settle that succeeds later still books). Every refusal leaves the x402 payment unsettled and
+  the route's offer (its upto accept included) as it is, and puts how to approve Permit2 and pay
+  with no sponsorship in the 402 body through the verify hint (`remember`, retry
+  `rebuild-payment`); a wallet with its own allowance is always served. At the cap the
   refresher stops declaring (`open`) (`src/upto-gas-budget.js`, `scripts/test-upto-gas-budget.js`). An upto accept past the first
   and the declaration are charged to the route's 402 budget (`uptoChallengeBytes`), so Arc upto and
   sponsoring on shrink about 320 listings; a route still over budget keeps every exact accept and one

@@ -2360,7 +2360,7 @@ async function runPack(packSlug, args, ctx) {
       // page the step's input names) and why, so the pack's answer says which
       // site blocked it (src/blocking-domains.js reads it from the answer).
       const stepBlockedReason = err?.pageStatus === "blocked" || err?.robotsDisallowed === true ? blockedReasonOf(err) : null;
-      const stepPageUrl = stepBlockedReason ? (stepBlockedReason === "robots_txt" && typeof err?.robotsUrl === "string" ? err.robotsUrl : pageUrlOf(step.slug, lastInput)) : null;
+      const stepPageUrl = stepBlockedReason ? (stepBlockedReason === "robots_txt" && typeof err?.robotsUrl === "string" ? err.robotsUrl : typeof err?.refusedUrl === "string" && /^https?:\/\/[\x21-\x7e]{1,2040}$/.test(err.refusedUrl) ? err.refusedUrl : pageUrlOf(step.slug, lastInput)) : null;
       const failed = {
         slug: step.slug,
         ...tag(step),
