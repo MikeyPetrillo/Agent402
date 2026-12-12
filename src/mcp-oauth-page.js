@@ -13,7 +13,7 @@ export const OAUTH_CONSENT_PATH = "/oauth/consent";
 
 const CONSENT_CSS = `
   .oc-wrap{max-width:560px}
-  .oc-h1{font-family:var(--font-body);font-weight:800;font-size:var(--fs-2xl);letter-spacing:-.02em;line-height:1.2;margin:0 0 8px;color:var(--ink)}
+  .oc-wrap .page-head{margin:0 0 var(--crumb-gap)}
   .oc-app{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);overflow-wrap:break-word;word-break:normal}
   .oc-list{margin:10px 0 0;padding:0 0 0 18px;color:var(--muted);font-size:var(--fs-md);line-height:1.55}
   .oc-pick{display:flex;flex-direction:column;gap:8px;margin-top:10px}
@@ -28,6 +28,11 @@ const CONSENT_CSS = `
 // The sign-in pages close with the legal links and the help address only:
 // the site footer's dozens of links would lead away mid sign-in.
 const MINIMAL_FOOTER = `<footer style="border-top:1px solid var(--hairline);margin-top:40px;"><div style="max-width:1180px;margin:0 auto;padding:18px 30px;display:flex;flex-wrap:wrap;gap:8px 18px;font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);"><span>Agent402</span><a href="/privacy" style="color:var(--faint);display:inline-block;padding:4px 0;">Privacy</a><a href="/terms" style="color:var(--faint);display:inline-block;padding:4px 0;">Terms</a><a href="mailto:help@agent402.tools" style="color:var(--faint);display:inline-block;padding:4px 0;">help@agent402.tools</a></div></footer>`;
+
+// The detail page head (REPORTS_CSS .page-head: the heading scale every
+// detail page opens with). No breadcrumb here: a sign-in page has no link
+// that leads away mid sign-in (the minimal header and footer above).
+const pageHead = (title) => `<header class="page-head"><h1>${esc(title)}</h1></header>`;
 
 const usd = (n) => `$${Number(n || 0).toFixed(2)}`;
 const ERR_ID = "oc-err";
@@ -130,23 +135,21 @@ export function consentPage(baseUrl, v) {
       <form method="post" action="${OAUTH_CONSENT_PATH}" class="oc-row">${hidden(rid, csrf, "deny")}<button class="btn btn-secondary" type="submit">Deny</button></form>`;
   }
   const body = `
-<div class="wrap ml-col" style="padding-top:28px;">
-  <section class="acct-signin oc-wrap"><div class="pcard"><h1 class="oc-h1">${esc(title)}</h1>${inner}</div></section>
+<div class="wrap ml-col" style="padding-top:var(--head-top);">
+  <section class="acct-signin oc-wrap">${pageHead(title)}<div class="pcard">${inner}</div></section>
 </div>
 ${MINIMAL_FOOTER}`;
   return ledgerShell({ title: "Connect an app to your Agent402 credits", description: "Sign in by email and let an app pay for Agent402 tool calls from your prepaid credits, under a daily cap.", canonical: `${baseUrl}${OAUTH_CONSENT_PATH}`, baseUrl, activePath: "/credits", extraCss: REPORTS_CSS + ACCOUNT_CSS + CONSENT_CSS, body, robots: "noindex, nofollow", minimal: true });
 }
 
-const ERROR_CSS = `
-  .status h1{font-family:var(--font-body);font-weight:800;font-size:var(--fs-xl);letter-spacing:-.02em;margin:0 0 10px;color:var(--ink)}
-`;
 
 /** A sign-in step that cannot go on (an unknown app, a return address it did not register, an expired request). */
 export function consentErrorPage(baseUrl, title, text) {
   const body = `
-<div class="wrap ml-col" style="padding-top:28px;">
-  <div class="status"><h1>${esc(title)}</h1><p>${esc(text)}</p></div>
+<div class="wrap ml-col" style="padding-top:var(--head-top);">
+  ${pageHead(title)}
+  <div class="status"><p>${esc(text)}</p></div>
 </div>
 ${MINIMAL_FOOTER}`;
-  return ledgerShell({ title: `${title} - Agent402`, description: "Connect an app to your Agent402 credits.", canonical: `${baseUrl}${OAUTH_CONSENT_PATH}`, baseUrl, activePath: "/credits", extraCss: REPORTS_CSS + ERROR_CSS, body, robots: "noindex, nofollow", minimal: true });
+  return ledgerShell({ title: `${title} - Agent402`, description: "Connect an app to your Agent402 credits.", canonical: `${baseUrl}${OAUTH_CONSENT_PATH}`, baseUrl, activePath: "/credits", extraCss: REPORTS_CSS, body, robots: "noindex, nofollow", minimal: true });
 }

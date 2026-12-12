@@ -119,7 +119,7 @@ import { withHouseStyle } from "./house-style.js";
 import { withNextCall, nextCallFor } from "./next-call.js";
 import { lightningProofOf } from "./lightning-hold.js";
 import { createHumanCheckout, humanCheckoutEnabled, HUMAN_PRODUCTS, reportHeadline, readPublicReportFresh } from "./human-checkout.js";
-import { humanReportsPage, reportDeliveryPage } from "./human-reports-page.js";
+import { humanReportsPage, reportDeliveryPage, PAGE_HEAD_CSS } from "./human-reports-page.js";
 import { kitDisclaimer } from "./report-disclosure.js";
 import { shownGroundingNote } from "./report-grounding.js";
 import { createStripeSubscriptions, subscriptionsEnabled, MONITOR_PRODUCTS, MONITOR_PRODUCTS_ALL } from "./stripe-subscriptions.js";
@@ -4118,7 +4118,19 @@ const alertsSignupLimiter = createRateLimiter("alerts-signup", { perMin: 6, perH
 // source cannot flood one victim's inbox with confirmations by rotating IPs
 // or spellings.
 const alertsEmailLimiter = createRateLimiter("alerts-email", { perMin: 2, perHour: 5 });
-const alertPage = (title, body) => ledgerShell({ title: `${title} - Agent402`, description: "Free email alerts from Agent402.", canonical: `${BASE_URL}/reports`, baseUrl: BASE_URL, activePath: "/reports", robots: "noindex, nofollow", body: `<div class="wrap ml-col" style="padding:40px 30px;max-width:640px;"><h1 style="font-size:var(--fs-2xl);margin:0 0 12px;">${title}</h1>${body}</div>${ledgerFooterCompact()}` });
+// The email notices (alert confirm, unsubscribe, stop links, the monitor
+// manage link pages) open with the detail page head: the trail, then the h1
+// on the template scale. `section` is the family the notice belongs to.
+const NOTICE_SECTIONS = { reports: { crumb: ["Reports", "/reports"], description: "Free email alerts from Agent402." }, monitors: { crumb: ["Monitors", "/monitors"], description: "Manage an Agent402 monitor subscription." } };
+const noticePage = (section, title, body) => {
+  const sec = NOTICE_SECTIONS[section];
+  return ledgerShell({ title: `${title} - Agent402`, description: sec.description, canonical: `${BASE_URL}${sec.crumb[1]}`, baseUrl: BASE_URL, activePath: sec.crumb[1], robots: "noindex, nofollow", extraCss: PAGE_HEAD_CSS, body: `<div class="wrap ml-col" style="padding:var(--head-top) var(--gutter) var(--sp-7);max-width:640px;">${breadcrumbNav([HOME_CRUMB, sec.crumb, [title, ""]])}<header class="page-head" style="margin-bottom:var(--sp-3);"><h1>${title}</h1></header>${body}</div>${ledgerFooterCompact()}` });
+};
+const alertPage = (title, body) => noticePage("reports", title, body);
+// A delivered report (/r/<session>, /m/<report>): its trail ends at the page
+// itself as plain text, so the bearer address is never written into a link.
+const DELIVERY_CRUMBS = { report: [HOME_CRUMB, ["Reports", "/reports"], ["Your report", ""]], monitor: [HOME_CRUMB, ["Monitors", "/monitors"], ["Your monitor report", ""]] };
+const monitorNoticePage = (title, body) => noticePage("monitors", title, body);
 // Form inboxes' free routes: a site's form posts, the owner's reads and
 // deletes, and the operator's takedown, hold and export (src/form-inbox-routes.js).
 mountFormInboxRoutes(app, { express, clientIp, operatorAuthed, operatorNotFound, limiter: createRateLimiter("form-inbox-owner", { perMin: 60, perHour: 600 }), postLimiter: createRateLimiter("form-inbox-post", { perMin: 30, perHour: 300 }) });
@@ -6600,7 +6612,7 @@ if (humanCheckoutEnabled()) {
       if (wantsJson(req)) { req.url = `/api/r/${encodeURIComponent(String(req.params.sessionId || ""))}`; return next(); }
       res.set("Link", `</api/r/${encodeURIComponent(String(req.params.sessionId || ""))}>; rel="alternate"; type="application/json"`);
       try { capturePostHogHumanFunnel({ step: "report_opened" }); } catch { /* telemetry never breaks the request */ }
-      res.set("Cache-Control", "no-store").set("X-Robots-Tag", "noindex, nofollow").type("html").send(reportDeliveryPage(String(req.params.sessionId || ""), { baseUrl: BASE_URL, robots: "noindex, nofollow" }));
+      res.set("Cache-Control", "no-store").set("X-Robots-Tag", "noindex, nofollow").type("html").send(reportDeliveryPage(String(req.params.sessionId || ""), { baseUrl: BASE_URL, robots: "noindex, nofollow", crumbs: DELIVERY_CRUMBS.report }));
     });
     // The session id is the bearer: only its holder can publish or unpublish.
     app.post("/api/r/:sessionId/public", express.json({ limit: "2kb" }), async (req, res) => {
@@ -6632,7 +6644,7 @@ app.post("/monitors/manage-link", express.urlencoded({ extended: false, limit: "
   send: faSendEmail,
   linkFor: (subId, exp) => `${BASE_URL}/monitors/manage?sub=${encodeURIComponent(subId)}&exp=${exp}&k=${_manageToken(subManageMessage(subId, exp))}`,
   labelOf: (product) => MONITOR_PRODUCTS_ALL[product]?.label || "monitor",
-  ipLimiter: manageLinkIpLimiter, emailLimiter: manageLinkEmailLimiter, clientIp, page: alertPage,
+  ipLimiter: manageLinkIpLimiter, emailLimiter: manageLinkEmailLimiter, clientIp, page: monitorNoticePage,
 }));
 // The one action on an expired manage link: email a fresh link to the address
 // on file for that subscription. Mounted with or without Stripe, like the form
@@ -6648,7 +6660,7 @@ app.post("/monitors/manage/fresh", express.urlencoded({ extended: false, limit: 
   send: faSendEmail,
   linkFor: (subId, exp) => `${BASE_URL}/monitors/manage?sub=${encodeURIComponent(subId)}&exp=${exp}&k=${_manageToken(subManageMessage(subId, exp))}`,
   labelOf: (product) => MONITOR_PRODUCTS_ALL[product]?.label || "monitor",
-  ipLimiter: freshLinkIpLimiter, subLimiter: freshLinkSubLimiter, emailLimiter: manageLinkEmailLimiter, clientIp, page: alertPage,
+  ipLimiter: freshLinkIpLimiter, subLimiter: freshLinkSubLimiter, emailLimiter: manageLinkEmailLimiter, clientIp, page: monitorNoticePage,
   mailOn: emailEnabled, supportEmail: COMPANY_MAILBOXES.operator,
 }));
 // Monitoring subscriptions - JSON routes + pages. The webhook is
@@ -6715,11 +6727,11 @@ if (_subs) {
       res.status(429).type("text").send("Too many requests");
       return true;
     },
-    page: alertPage, mailOn: emailEnabled, supportEmail: COMPANY_MAILBOXES.operator,
+    page: monitorNoticePage, mailOn: emailEnabled, supportEmail: COMPANY_MAILBOXES.operator,
   }));
   // Delivered monitor reports: same page + viewer as one-shot reports, served
   // from the scheduler's store (no Stripe session - the report id is the bearer).
-  app.get("/m/:reportId", (req, res) => res.set("Cache-Control", "no-store").set("X-Robots-Tag", "noindex, nofollow").type("html").send(reportDeliveryPage(String(req.params.reportId || ""), { api: "/api/m/", waitCopy: "Loading your monitor report.", baseUrl: BASE_URL, robots: "noindex, nofollow" })));
+  app.get("/m/:reportId", (req, res) => res.set("Cache-Control", "no-store").set("X-Robots-Tag", "noindex, nofollow").type("html").send(reportDeliveryPage(String(req.params.reportId || ""), { api: "/api/m/", waitCopy: "Loading your monitor report.", baseUrl: BASE_URL, robots: "noindex, nofollow", crumbs: DELIVERY_CRUMBS.monitor })));
   app.get("/api/m/:reportId", async (req, res) => {
     res.set("Cache-Control", "no-store");
     const id = String(req.params.reportId || "");

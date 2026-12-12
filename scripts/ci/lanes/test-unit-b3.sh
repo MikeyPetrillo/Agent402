@@ -32,9 +32,10 @@ t node scripts/test-explainer-page-words.js
 # Every tool category is a CATEGORIES key (breadcrumb + category page), decide included (offline + booted)
 TARGET_URL=http://localhost:3000 t node scripts/test-tool-categories.js
 
-# @step 2: Offline suites (40 scripts, one process each)
+# @step 2: Offline suites (41 scripts, one process each)
 # Static page renders smoke (every HTML surface returns 200 with the right page-specific title)
 t node scripts/test-static-pages.js
+t node scripts/test-detail-page-heads.js
 # The free tool pages, the x402 stats page, the chrome with no style attribute and the seller card reputation link (offline)
 t node scripts/test-free-tool-pages.js
 # The shell moves every page body's style attributes into the page's stylesheet; selectors that read inline text read data-style too (offline)

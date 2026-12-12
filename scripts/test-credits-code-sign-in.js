@@ -211,19 +211,19 @@ const typeCode = (cookie, code, ip = "198.51.100.1") => req("/credits/account/si
     const unesc = (v) => String(v).replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
     const attr = (name) => unesc((html.match(new RegExp(`id="app"[^>]*\\b${name}="([^"]*)"`)) || [])[1] || "");
     const runAs = async (search) => {
-      const h1 = { textContent: "Your credits balance." }, lede = { textContent: "Buy credits..." };
+      const h1 = { textContent: "Your credits balance" }, lede = { textContent: "Buy credits..." };
       const app = { hasAttribute: (n) => n === "data-api", getAttribute: (n) => ({ "data-api": "/credits/account", "data-packs": attr("data-packs"), "data-pay": attr("data-pay") })[n] ?? null, appendChild() {}, set textContent(_v) {} };
-      const document = { getElementById: (id) => (id === "app" ? app : null), querySelector: (q) => (q === ".hero h1" ? h1 : q === ".hero .lede" ? lede : null), createElement: () => ({ setAttribute() {}, appendChild() {}, addEventListener() {} }), createTextNode: () => ({}) };
+      const document = { getElementById: (id) => (id === "app" ? app : null), querySelector: (q) => (q === ".page-head h1" ? h1 : q === ".page-head .lede" ? lede : null), createElement: () => ({ setAttribute() {}, appendChild() {}, addEventListener() {} }), createTextNode: () => ({}) };
       const ctx = { document, window: {}, location: { search }, URLSearchParams, fetch: async () => ({ status: 401, json: async () => ({}) }), console };
       vm.runInNewContext(js, ctx);
       await new Promise((r) => setTimeout(r, 20));
       return { h1: h1.textContent, lede: lede.textContent };
     };
     const listed = await runAs("?pack=credits-20");
-    ok(listed.h1 === "Buy $20 of credits." && listed.lede === "Sign in with your email, then pay by card or crypto (USDC).", `a pack on sale names its price and the pay phrase the server rendered (${listed.h1} ${listed.lede})`);
+    ok(listed.h1 === "Buy $20 of credits" && listed.lede === "Sign in with your email, then pay by card or crypto (USDC).", `a pack on sale names its price and the pay phrase the server rendered (${listed.h1} ${listed.lede})`);
     for (const id of ["credits-999", "credits-3", "credits-100"]) {
       const r = await runAs(`?pack=${id}`);
-      ok(r.h1 === "Your credits balance." && !/Buy \$/.test(r.h1), `a pack id not on sale (${id}) leaves the heading as it is (${r.h1})`);
+      ok(r.h1 === "Your credits balance" && !/Buy \$/.test(r.h1), `a pack id not on sale (${id}) leaves the heading as it is (${r.h1})`);
     }
     ok(!/pay by card\b/.test(js) && !/card that paid/.test(js) && !/to your card/.test(js), "the balance page script never says card only");
   }

@@ -17,7 +17,7 @@
 // key already issued keeps spending while sales are off, so its holder can
 // still see where it went. Copy that offers credits reads creditsSalesEnabled.
 import { readFileSync } from "node:fs";
-import { ledgerShell, ledgerFooterCompact } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, breadcrumbNav, HOME_CRUMB } from "./ledger-chrome.js";
 import { REPORTS_CSS } from "./human-reports-page.js";
 import { ACCOUNT_PATH } from "./credits-account.js";
 import { redactSecrets } from "./tools/redact.js";
@@ -70,12 +70,12 @@ export function creditsSpendPage(baseUrl, { salesOn = false } = {}) {
     ? `<p class="sp-note">To change a limit, add to the balance, disconnect an app or ask for the unspent balance back, <a href="${ACCOUNT_PATH}">sign in to your balance page</a> with your purchase email.</p>`
     : "";
   const body = `
-<div class="wrap ml-col">
-  <section class="hero">
-    <div class="eyebrow">Prepaid credits · your spend</div>
-    <h1>Your credits <em>spend.</em></h1>
+<div class="wrap ml-col" style="padding-top:var(--head-top);">
+  ${breadcrumbNav([HOME_CRUMB, ["Credits", "/credits"], ["Your spend", SPEND_PATH]])}
+  <header class="page-head">
+    <h1>Your credits spend</h1>
     <p class="lede">Paste your credits key to see its balance, what it spent today against its limits, when they reset, its latest activity and each connected app's day. This page only reads.</p>
-  </section>
+  </header>
   <div id="spend" data-api="${SPEND_API}"></div>
   <template id="sp-form-tpl">
     <form class="sp-form" id="sp-form" novalidate autocomplete="off">
