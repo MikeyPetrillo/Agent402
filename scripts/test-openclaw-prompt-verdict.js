@@ -32,5 +32,26 @@ ok(/import \{ judgePromptSize \} from "\.\.\/scripts\/lib\/openclaw-prompt\.js"/
 ok(/v1-chat-auto/.test(real) && /autoMaxInputChars:/.test(real), "test-real-install.js reads auto's cap from the catalog it served");
 ok(!/chars > \d/.test(real), "test-real-install.js carries no fixed prompt-size floor");
 
+// The package README states no fixed size for OpenClaw's prompt: the size
+// changes between OpenClaw releases (36,493 chars in 2026.12.9, about 70k in
+// 2026.7.1), and the rule above is what holds. Its sentence about the prompt
+// carries no figure, and no line gives a character count or an approximate
+// "Nk" size.
+export function readmePromptSizeFindings(text) {
+  const flat = String(text).replace(/\s+/g, " ");
+  const found = [];
+  const m = /OpenClaw sends (.*?) before your first word/.exec(flat);
+  if (!m) found.push("the sentence on what OpenClaw sends before your first word is missing");
+  else if (/\d/.test(m[1])) found.push(`it states a size: "${m[1]}"`);
+  for (const x of flat.matchAll(/\b\d[\d,.]*\s*k?\s*(?:chars|characters)\b|(?:roughly|about|around|nearly|over|~)\s*\d[\d,.]*\s*k\b/gi)) found.push(`a fixed size: "${x[0]}"`);
+  return found;
+}
+const readme = readFileSync(new URL("../openclaw/README.md", import.meta.url), "utf8");
+const findings = readmePromptSizeFindings(readme);
+ok(findings.length === 0, `openclaw/README.md states no fixed prompt size${findings.length ? `: ${findings.join("; ")}` : ""}`);
+const planted = readme.replace("OpenClaw sends tens of thousands of", "OpenClaw sends roughly 70k");
+ok(planted !== readme && readmePromptSizeFindings(planted).length > 0, "control: the README with \"roughly 70k\" put back fails");
+ok(readmePromptSizeFindings(readme.replace("OpenClaw sends tens of thousands of\ncharacters", "OpenClaw sends 36,493\ncharacters")).length > 0 || readmePromptSizeFindings(readme.replace(/OpenClaw sends tens of thousands of\s+characters/, "OpenClaw sends 36,493 characters")).length > 0, "control: an exact character count fails");
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
