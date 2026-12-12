@@ -104,9 +104,10 @@ const def = {
     input: example,
     example,
   },
+  handler: makeFormInboxHandler(),
 };
 
-export const FORM_INBOX_TOOLS_ALL = [{ ...def, handler: makeFormInboxHandler() }];
+export const FORM_INBOX_TOOLS_ALL = [def];
 
 /** The tools this server lists: none while form inboxes are not offered. */
 export function formInboxToolsEnabled(env = process.env) {
