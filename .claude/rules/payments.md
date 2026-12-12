@@ -837,7 +837,7 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   one place in flight (`gas_sponsoring_one_at_a_time`) and books at most `perPayerDaily` (2) and
   `perNetworkDaily` (4) a day (`gas_sponsoring_used_today`). A place is booked by an afterSettle
   note only when the settle succeeded with a transaction, and given back at once when the request
-  ends without one (a settle that succeeds later still books). Every refusal is uncharged, leaves
+  ends without one (a settle that succeeds later still books). Every refusal leaves the x402 payment unsettled and
   the route's offer (its upto accept included) as it is, and puts how to approve Permit2 and pay
   with no sponsorship in the 402 body through the verify hint (`remember`, retry
   `rebuild-payment`); a wallet with its own allowance is always served. At the cap the
