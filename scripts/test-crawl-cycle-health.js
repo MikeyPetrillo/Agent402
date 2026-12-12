@@ -14,6 +14,7 @@
 // Driven through the real cycle (src/x402-index.js runCrawl) with stub reads.
 // Offline: no network, no server.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 import { ownStoreEnv } from "./lib/own-stores.js";
 Object.assign(process.env, ownStoreEnv("crawl-cycle-health"));
 process.env.X402_INDEX_CRAWL = "off";
@@ -114,7 +115,7 @@ for (warm = 1; warm <= 24; warm++) await run(`spreading ${warm}`);
 for (let c = 1; c <= 36; c++) spread.push(await run(`spread ${c}`));
 const tail = spread.slice(-24);
 const crawledCounts = tail.map((c) => c.crawled - DARK);
-ok(tail.every((c) => (c.skipped?.unchanged || 0) > 0) && new Set(crawledCounts).size > 3 && Math.max(...crawledCounts) < HEALTHY / 2,
+ok(tail.every((c) => (c.skipped?.unchanged || 0) > 0) && new Set(crawledCounts).size > 3 && maxOf(crawledCounts) < HEALTHY / 2,
   `control: the healthy origins are backed off on spread schedules (healthy reads per cycle ${crawledCounts.join(", ")})`);
 ok(tail.every((c) => Math.abs(c.okFraction - HEALTHY / (HEALTHY + DARK)) < 0.05), `200 dark: each cycle still reads about 80% healthy (${tail.map((c) => c.okFraction).join(", ")})`);
 ok(tail.every((c) => c.oursShare < 0.5), `200 dark: no cycle reads as failing on our side (${tail.map((c) => c.oursShare).join(", ")})`);

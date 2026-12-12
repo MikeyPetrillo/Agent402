@@ -33,6 +33,7 @@
 // judges nothing: every call runs, nothing is counted in flight.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports
 import "./lib/file-mode.js";
+import { maxOf } from "./lib/spread-safe.js";
 import { bootPaidWires, WIRES, tallyOf, sleep } from "./lib/paid-wires-rig.js";
 import { waitUntil } from "./lib/wait-until.js";
 
@@ -289,7 +290,7 @@ try {
       const total = Date.now() - t0;
       rig.st.readDelayMs = 0;
       await sleep(300);
-      return { total, st, reads: rig.st.reads - r0, max: Math.max(...lat) };
+      return { total, st, reads: rig.st.reads - r0, max: maxOf(lat) };
     };
     const ideal = 6 * (rig.st.settleDelayMs + 35);
     const slow = await run(400);
@@ -455,7 +456,7 @@ try {
     // once, every run that was served is paid, and a place a settlement
     // freed inside the wait may be taken by one more call.)
     const served = tallyOf(rs)[200] || 0;
-    await ok(served >= UNREAD_MAX && served <= UNREAD_MAX + 2 && rig.st.completions - c0 === served && rig.outcomesOf(c).settled === served && rig.peakOf(c) <= UNREAD_MAX && tallyOf(rs)[429] === 12 - served && Math.max(...at) < 2500, `/v1/chat/completions, a funded new wallet whose balance read takes 1.5 s: ${served} of 12 run, every one paid and never more than ${UNREAD_MAX} unsettled at once, and the rest are refused 429 after the one-second wait, none held (${JSON.stringify(tallyOf(rs))}; refusals by ${Math.max(...at)} ms)`);
+    await ok(served >= UNREAD_MAX && served <= UNREAD_MAX + 2 && rig.st.completions - c0 === served && rig.outcomesOf(c).settled === served && rig.peakOf(c) <= UNREAD_MAX && tallyOf(rs)[429] === 12 - served && maxOf(at) < 2500, `/v1/chat/completions, a funded new wallet whose balance read takes 1.5 s: ${served} of 12 run, every one paid and never more than ${UNREAD_MAX} unsettled at once, and the rest are refused 429 after the one-second wait, none held (${JSON.stringify(tallyOf(rs))}; refusals by ${maxOf(at)} ms)`);
     rig.st.readDelayFor = null;
     rig.st.llmDelayMs = 0;
     await sleep(1200);

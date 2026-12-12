@@ -13,6 +13,7 @@
 // held to the same rule.
 //
 //   node scripts/test-deploy-secrets-environment.js
+import { pushAll } from "./lib/spread-safe.js";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -88,7 +89,7 @@ export function workflowProblems(text, file = "workflow.yml") {
   const all = [], reads = [];
   for (const f of files) {
     const r = workflowProblems(readFileSync(join(dir, f), "utf8"), f);
-    all.push(...r.problems); reads.push(...r.reads);
+    pushAll(all, r.problems); pushAll(reads, r.reads);
   }
   for (const p of all) ok(false, p);
   if (!all.length) ok(true, `every job that reads a deploy or publish secret runs under "${PROTECTED_ENVIRONMENT}" (${reads.length} job(s): ${reads.join(", ")})`);

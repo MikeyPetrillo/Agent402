@@ -9,6 +9,7 @@
 //
 //   node scripts/test-debug-off-in-production.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { pushAll } from "./lib/spread-safe.js";
 import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { dirname, join, relative } from "node:path";
@@ -68,7 +69,7 @@ for (const f of walk(join(ROOT, "src"))) {
   const rel = relative(ROOT, f);
   const text = readFileSync(f, "utf8");
   for (const m of text.matchAll(SEAM)) if (isSeamName(m[1])) reads++;
-  offenders.push(...ungatedSeamReads(rel, text));
+  pushAll(offenders, ungatedSeamReads(rel, text));
 }
 ok(reads >= 8, `the scan sees the seam reads in src/ (${reads})`);
 ok(offenders.length === 0, `every *_TEST_* / *_DEBUG read in src/ is off in production (testSeam, NODE_ENV === "test", FREE_MODE, or a pinned own gate)${offenders.length ? `:\n  ${offenders.join("\n  ")}` : ""}`);

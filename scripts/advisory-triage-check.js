@@ -22,6 +22,7 @@
 //   ADVISORY_BODY_FILE        where to write the fixed issue body (markdown), optional
 //
 // Exit: 0 none stale, 1 at least one stale (page), 2 unreadable (page).
+import { pushAll } from "./lib/spread-safe.js";
 import { writeFileSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
@@ -70,7 +71,7 @@ export async function readTriage({ token, repo, apiBase = "https://api.github.co
     let body;
     try { body = await res.json(); } catch { throw fail("unparseable answer"); }
     if (!Array.isArray(body)) throw fail("unexpected answer shape");
-    out.push(...body);
+    pushAll(out, body);
     url = nextLink(res.headers.get("link"));
   }
   return out;

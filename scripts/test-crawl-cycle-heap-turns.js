@@ -52,6 +52,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import "./lib/loopback-only-preload.js"; // nothing here reaches a real host
 import "./lib/guard-dns-offline.js"; // the MPP probe's name checks answer from this process
+import { maxOf, minOf } from "./lib/spread-safe.js";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdtempSync } from "node:fs";
@@ -571,7 +572,7 @@ for (const label of phaseHeap.map((p) => p.label)) {
 log(`# naming bars: ${namedBars.map((b) => `${b.label} ${b.ms} ms (baseline ${b.baselineMs.toFixed(1)} ms)`).join("; ")}`);
 ok(namedBars.length > 0 && namedBars.every((b) => b.ms >= NAMED_FLOOR_MS), `every phase's naming bar is at least the ${NAMED_FLOOR_MS} ms floor`);
 const unnamed = ours.filter((t) => t.ms - t.gc >= t.namedMs && !t.named.length && !/^readers/.test(t.phase) && (/^(crawl cycle|discovery)/.test(t.phase) || !t.jobs.length));
-ok(unnamed.length === 0, `every turn past its phase's naming bar (${Math.min(...namedBars.map((b) => b.ms))} to ${Math.max(...namedBars.map((b) => b.ms))} ms) of our own work names a span or its job (${unnamed.length} did not${unnamed[0] ? `; first: ${(unnamed[0].ms - unnamed[0].gc).toFixed(0)} ms less the sampled collector (read ${unnamed[0].ms.toFixed(0)} ms${unnamed[0].marking ? ", while marking" : ""}) in ${unnamed[0].phase}, bar ${unnamed[0].namedMs} ms` : ""})`);
+ok(unnamed.length === 0, `every turn past its phase's naming bar (${minOf(namedBars.map((b) => b.ms))} to ${maxOf(namedBars.map((b) => b.ms))} ms) of our own work names a span or its job (${unnamed.length} did not${unnamed[0] ? `; first: ${(unnamed[0].ms - unnamed[0].gc).toFixed(0)} ms less the sampled collector (read ${unnamed[0].ms.toFixed(0)} ms${unnamed[0].marking ? ", while marking" : ""}) in ${unnamed[0].phase}, bar ${unnamed[0].namedMs} ms` : ""})`);
 // The walk and parse spans name no seller: a count or a kind only (the
 // manifest passes' span is named with the host, as scripts/test-loop-lag.js pins).
 const names = turns.flatMap((t) => t.named).filter((x) => !x.startsWith("crawl-manifest-passes ")).join(" ");

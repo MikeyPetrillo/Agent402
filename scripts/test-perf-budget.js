@@ -44,6 +44,7 @@
 // turn per connection ahead of it, while its handler took 2 ms and no single
 // turn was long enough to read as a stall.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -169,7 +170,7 @@ try {
   const p95 = Math.round(pct(paid, 0.95));
   const p95Bound = Math.max(PAID_P95_MS, Math.round(FLOOD_RATIO * aloneP95));
   console.log(`# server loop during the flood: longest turn ${gap.worst.toFixed(0)} ms (${gap.reading}; wall ${gap.worstWall.toFixed(0)} ms); p95 bound ${p95Bound} ms: ${PAID_P95_MS} ms or ${FLOOD_RATIO}x the probe alone (${aloneP95.toFixed(1)} ms)`);
-  console.log(`# paid-path: n=${paid.length} p50=${Math.round(pct(paid, 0.5))}ms p95=${p95}ms max=${Math.round(Math.max(...paid))}ms statuses=${JSON.stringify(paidStatus)}; flood searches=${i}; shed=${JSON.stringify(perf.shed)}; stalls=${perf.loop.stalls} worst=${perf.loop.worstMs}ms`);
+  console.log(`# paid-path: n=${paid.length} p50=${Math.round(pct(paid, 0.5))}ms p95=${p95}ms max=${Math.round(maxOf(paid))}ms statuses=${JSON.stringify(paidStatus)}; flood searches=${i}; shed=${JSON.stringify(perf.shed)}; stalls=${perf.loop.stalls} worst=${perf.loop.worstMs}ms`);
   ok(paid.length >= FLOOD_MS / 150 && Object.keys(paidStatus).every((k) => k === "200"), `every paid-path call answered 200 during the flood (${JSON.stringify(paidStatus)})`);
   ok(p95 <= p95Bound, `paid-path p95 ${p95} ms <= ${p95Bound} ms (${PAID_P95_MS} ms, or ${FLOOD_RATIO}x the same probe with no flood: ${aloneP95.toFixed(1)} ms) while 50 addresses flood uncached search`);
   ok(gap.worst >= 0 && gap.worst <= STALL_MS, `no event-loop stall over 1 s during the flood: the server's longest turn held its thread ${gap.worst.toFixed(0)} ms on the ${gap.reading} clock (wall ${gap.worstWall.toFixed(0)} ms; server's wall-clock stalls ${perf.loop.stalls || 0}, worst ${perf.loop.worstMs} ms)`);

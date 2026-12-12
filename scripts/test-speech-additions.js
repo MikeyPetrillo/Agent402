@@ -16,6 +16,7 @@
 //     speaker-label fields, per tier, and never beside diarize.
 // Offline: fetch is a stub; no vendor is called.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { minOf } from "./lib/spread-safe.js";
 import { readFileSync } from "node:fs";
 import { serverSource } from "./lib/server-source.js";
 
@@ -86,7 +87,7 @@ const speechListed = () => G.modelsList().data.filter((m) => m.x402?.tier === "v
 // ---- the switch: a complete table turns nothing on by itself -------------------------
 {
   const [MINI] = STT_IDS;
-  const rows = () => install({ speech: { [EL]: speechRate(0.5, EL), [VOX]: speechRate(0.5) }, stt: Object.fromEntries(STT_IDS.map((id) => [id, Math.min(...Object.keys(S.STT_TIERS).map((t) => sttRate(t, 0.5)))])) });
+  const rows = () => install({ speech: { [EL]: speechRate(0.5, EL), [VOX]: speechRate(0.5) }, stt: Object.fromEntries(STT_IDS.map((id) => [id, minOf(Object.keys(S.STT_TIERS).map((t) => sttRate(t, 0.5)))])) });
   rows();
   ok(G.speechAdditions().length === 2 && S.sttAdditions("transcribe").length === 3, "control: with the switch on all and every row inside the bound, every model is served");
   for (const off of [undefined, "", "off", "none-of-these", "gpt-transcribe"]) {
@@ -233,7 +234,7 @@ const speechListed = () => G.modelsList().data.filter((m) => m.x402?.tier === "v
   const prevSwitch = process.env.NAMED_AUDIO_MODELS;
   process.env.NAMED_AUDIO_MODELS = MAI;
   const tiers = Object.keys(S.STT_TIERS);
-  install({ stt: { [MAI]: Math.min(...tiers.map((t) => sttRate(t, 0.5))) } });
+  install({ stt: { [MAI]: minOf(tiers.map((t) => sttRate(t, 0.5))) } });
   ok(tiers.every((t) => S.sttAdditions(t).map((m) => m.id).join() === MAI), "named alone with a row inside every tier's bound, mai-transcribe-2 is served on every tier, and no other named model is");
   ok(S.sttModelOf({ model: "MAI-TRANSCRIBE-2" }, "transcribe") === MAI && thrown(() => S.sttModelOf({ model: STT_IDS[0] }, "transcribe"))?.statusCode === 400, "its alias resolves; a model the switch does not name is refused");
   const sr = 8000, n = sr * 2, wav = Buffer.alloc(44 + n, 0x80);

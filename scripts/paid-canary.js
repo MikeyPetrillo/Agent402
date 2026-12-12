@@ -18,6 +18,7 @@
 // Exit codes: 0 = buying works (warnings allowed) · 1 = buying broken · 2 = misconfig
 //   · 3 = underfunded (settlement proven; burner empty) · 4 = green but burner low
 //   · 5 = partial-rail (tools settled; one or more chain rail legs failed)
+import { minOf, pushAll } from "./lib/spread-safe.js";
 import { withConnRetry } from "./lib/conn-retry.js";
 import "../src/tls-distrust-boot.js"; // refuse TLS chains through a distrusted intermediate CA
 import { legRefusalVerdict } from "./canary-refusal-classify.js";
@@ -739,7 +740,7 @@ export function classifyCanaryFailure(decision, { balanceUsd = null } = {}) {
   if (!failed.length || !failed.every((r) => r.cls === "unsettled")) return "broken";
   if (decision.settled < 1) return "broken";
   if (balanceUsd == null || !Number.isFinite(balanceUsd)) return "broken";
-  const cheapestFailed = Math.min(...failed.map((r) => r.priceUsd || Infinity));
+  const cheapestFailed = minOf(failed.map((r) => r.priceUsd || Infinity));
   // No failed leg with a known price = no arithmetic proof possible. The only
   // exception is a balance below the platform's minimum price ($0.001), which
   // cannot afford ANY paid leg regardless of which one failed.
@@ -2112,7 +2113,7 @@ async function main() {
     const parts = [];
     if (baseLow) parts.push("Base under its low-water mark");
     for (const c of low) parts.push(`${c.label} under its low-water mark`);
-    parts.push(...cashcatLow);
+    pushAll(parts, cashcatLow);
     console.warn(
       `\nCANARY BURNER LOW — ${parts.join(" · ")}. ` +
         `Top up ${account.address} before the leg(s) starve. Exiting 4 (green, funding warning).`

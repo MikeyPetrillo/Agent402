@@ -14,6 +14,7 @@
 //     overlap check can see one.
 // Offline; no module of the index is imported.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { minOf } from "./lib/spread-safe.js";
 import assert from "node:assert/strict";
 import { createTurns, scheduleIndexWork, discoveryPhaseMs, TURN_MAX_MS } from "../src/index-work-turns.js";
 
@@ -113,7 +114,7 @@ const overlaps = (runs) => {
   const hangAt = 3 * CRAWL, bound = TURN_MAX_MS.crawl;
   const after = runs.filter((r) => r.start > hangAt);
   ok(after.some((r) => r.kind === "discovery") && after.some((r) => r.kind === "crawl" && r.end != null), `after a crawl that never settles, discovery and later crawls run again (${after.length} runs)`);
-  ok(Math.min(...after.map((r) => r.start)) >= hangAt + bound, `the hung crawl held the turn until its bound (${bound / MIN} minutes) and no longer`);
+  ok(minOf(after.map((r) => r.start)) >= hangAt + bound, `the hung crawl held the turn until its bound (${bound / MIN} minutes) and no longer`);
   // Control: with no bound the hung crawl stops every later run.
   const c = simulate({ crawlMs: hung, discoveryMs: () => 3 * MIN, maxMs: { crawl: 0, discovery: 0 } });
   await c.clock.runUntil(DAYS * 24 * 60 * MIN);

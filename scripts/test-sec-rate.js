@@ -20,6 +20,7 @@
 // and, by reading the source, that no file under src/ reaches an SEC host
 // except through the pace.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -110,7 +111,7 @@ const restoreResolver = stubGuardResolver((host, family) => (family === 4 ? ["93
   const outcomes = await Promise.all(Array.from({ length: 12 }, () => runAsRouteCall(() => pace.paced(async () => "read")).then((v) => ({ v, at: performance.now() - t0 }), (e) => ({ e, at: performance.now() - t0 }))));
   const served = outcomes.filter((o) => o.v === "read"), refused = outcomes.filter((o) => o.e);
   ok(served.length === 4 && refused.length === 8, `with four places and a 400 ms wait, four of twelve are served and eight are not (${served.length} served, ${refused.length} refused)`);
-  ok(refused.every((o) => o.at < 50), `the eight no place can reach inside the wait are answered in under 50 ms, not after it (latest ${Math.round(Math.max(...refused.map((o) => o.at)))} ms)`);
+  ok(refused.every((o) => o.at < 50), `the eight no place can reach inside the wait are answered in under 50 ms, not after it (latest ${Math.round(maxOf(refused.map((o) => o.at)))} ms)`);
   const e = refused[0].e;
   ok(e.statusCode === 503 && e.retryAfter > 0 && e.attribution === "ours" && e.secBusy === true && /EDGAR is busy/.test(e.message) && /Nothing was read\. Nothing was charged\./.test(e.message), `the refusal is a 503 with Retry-After, ours, uncharged (${e.statusCode} ${e.message})`);
   ok(pace.status().waiting === 0 && pace.status().refused === 8, "a refused read leaves the line");
@@ -233,7 +234,7 @@ const restoreResolver = stubGuardResolver((host, family) => (family === 4 ? ["93
   const t0 = performance.now();
   const got = await Promise.all(Array.from({ length: 3 }, () => pace.paced(async () => performance.now() - t0).then((at) => ({ at }), (e) => ({ e }))));
   setPaidBeforeRunAmbient(null);
-  ok(refusedNow?.secBusy === true && got.every((o) => o.at != null) && Math.max(...got.map((o) => o.at)) >= 600, `reads of a run whose payment settled first wait past the longest wait and the line bound and are served (unpaid: ${refusedNow?.statusCode}; paid at ${got.map((o) => (o.e ? `refused ${o.e.statusCode}` : Math.round(o.at))).join(", ")} ms)`);
+  ok(refusedNow?.secBusy === true && got.every((o) => o.at != null) && maxOf(got.map((o) => o.at)) >= 600, `reads of a run whose payment settled first wait past the longest wait and the line bound and are served (unpaid: ${refusedNow?.statusCode}; paid at ${got.map((o) => (o.e ? `refused ${o.e.statusCode}` : Math.round(o.at))).join(", ")} ms)`);
   ok(mostPerWindow(got.map((o) => o.at), 240) === 1 && pace.status().waiting === 0, "and they still start one to a window");
   let err = null, ran = 0;
   paid = true; setPaidBeforeRunAmbient(() => paid);
@@ -627,8 +628,8 @@ const restoreResolver = stubGuardResolver((host, family) => (family === 4 ? ["93
     // More paid reads than one window holds: all served, oldest first, each window's places theirs first.
     const many = await within(Promise.all(Array.from({ length: 12 }, (_, i) => paidRead(`m${i}`))), 6 * WINDOW);
     const manyOrder = startsAt.filter((x) => x.kind === "paid" && /^m/.test(x.label)).map((x) => x.label).join();
-    ok(many !== "none" && Math.max(...many.map((o) => o.waited)) <= 2 * WINDOW + SLACK && manyOrder === Array.from({ length: 12 }, (_, i) => `m${i}`).join(),
-      `twelve paid reads are all started inside two windows, oldest first (${many === "none" ? "not all started" : `longest ${Math.round(Math.max(...many.map((o) => o.waited)))} ms`})`);
+    ok(many !== "none" && maxOf(many.map((o) => o.waited)) <= 2 * WINDOW + SLACK && manyOrder === Array.from({ length: 12 }, (_, i) => `m${i}`).join(),
+      `twelve paid reads are all started inside two windows, oldest first (${many === "none" ? "not all started" : `longest ${Math.round(maxOf(many.map((o) => o.waited)))} ms`})`);
     // One paid read at a time, arriving at ten different moments of the window:
     // each is the next start, whatever the line's holder was waiting on.
     const singles = [];
@@ -639,7 +640,7 @@ const restoreResolver = stubGuardResolver((host, family) => (family === 4 ? ["93
     }
     ok(singles.every((w) => w <= WINDOW + SLACK), `ten paid reads arriving one at a time each start within about one window (${singles.map((w) => (Number.isFinite(w) ? Math.round(w) : "never")).join(", ")} ms)`);
     // Paid reads stop: the unpaid line moves again, from the next place that opens.
-    const lastPaid = Math.max(0, ...startsAt.filter((x) => x.kind === "paid").map((x) => x.at));
+    const lastPaid = Math.max(0, maxOf(startsAt.filter((x) => x.kind === "paid").map((x) => x.at)));
     const unpaidAfter = () => startsAt.filter((x) => x.kind === "unpaid" && x.at > lastPaid).length;
     const moved = await within(new Promise((r) => { onUnpaidStart = () => { if (unpaidAfter() >= LIMIT) r("moved"); }; onUnpaidStart(); }), 4 * WINDOW);
     ok(moved === "moved", `once paid reads stop, unpaid callers are started again (${unpaidAfter()} unpaid starts after the last paid one)`);

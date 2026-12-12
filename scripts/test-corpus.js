@@ -40,6 +40,7 @@
 //     [--only slug,slug] [--file name] [--json out.json] [--concurrency 4]
 //   (no TARGET_URL: boots its own FREE_MODE server on a free port)
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { pushAll } from "./lib/spread-safe.js";
 import { createWriteStream, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -187,7 +188,7 @@ export function unmeasuredMarks(body, depth = 0, at = "") {
       out.push({ text: `${k} at ${p}`, covers: [join(part)], lookup: namedLookupOf(body[`${part}Lookup`]) });
     }
     else if (k === "hasRecord" && v === null) out.push({ text: `hasRecord null at ${p}`, covers: [at] });
-    else if (v && typeof v === "object") out.push(...unmeasuredMarks(v, depth + 1, p));
+    else if (v && typeof v === "object") pushAll(out, unmeasuredMarks(v, depth + 1, p));
   }
   return out;
 }

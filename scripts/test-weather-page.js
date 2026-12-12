@@ -5,6 +5,7 @@
 //
 //   node scripts/test-weather-page.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { pushAll } from "./lib/spread-safe.js";
 
 const P = await import("../src/weather-page.js");
 const { ledgerHomePage } = await import("../src/ledger-home.js");
@@ -18,8 +19,8 @@ const ok = (c, m) => { if (c) pass++; else { fail++; console.error(`FAIL - ${m}`
 const kitDir = new URL("../src/tools/", import.meta.url);
 const kits = readdirSync(kitDir).filter((f) => /^weather-.*-kit\.js$|^weather-kit\.js$/.test(f));
 const defs = [];
-for (const f of kits) for (const v of Object.values(await import(new URL(f, kitDir).href))) if (Array.isArray(v)) defs.push(...v.filter((t) => t?.slug && t.route));
-for (const f of ["data-kit.js", "gov-kit.js", "bundle-kit.js"]) for (const v of Object.values(await import(new URL(f, kitDir).href))) if (Array.isArray(v)) defs.push(...v.filter((t) => t?.slug && t.route && /^weather-/.test(t.slug)));
+for (const f of kits) for (const v of Object.values(await import(new URL(f, kitDir).href))) if (Array.isArray(v)) pushAll(defs, v.filter((t) => t?.slug && t.route));
+for (const f of ["data-kit.js", "gov-kit.js", "bundle-kit.js"]) for (const v of Object.values(await import(new URL(f, kitDir).href))) if (Array.isArray(v)) pushAll(defs, v.filter((t) => t?.slug && t.route && /^weather-/.test(t.slug)));
 const catalog = Object.fromEntries(defs.map((d) => [d.route, d]));
 ok(kits.length >= 7 && Object.keys(catalog).length >= 30, `the weather kits are read (${kits.length} kits, ${Object.keys(catalog).length} tools)`);
 

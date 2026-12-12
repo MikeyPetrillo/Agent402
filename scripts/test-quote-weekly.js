@@ -15,6 +15,7 @@
 //     included), while a re-registration still asks it.
 // Offline: no network, no server.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 import { ownStoreEnv } from "./lib/own-stores.js";
 Object.assign(process.env, ownStoreEnv("quote-weekly"));
 process.env.X402_INDEX_CRAWL = "off";
@@ -33,7 +34,7 @@ const { isHost, urlMatches } = await import("./lib/url-host.js");
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.log(`FAIL - ${m}`); } };
 const DAY = 86_400_000;
-const TOP_CAP = Math.max(...EXEC_TIERS.map((t) => t.underlyingMaxUsd));
+const TOP_CAP = maxOf(EXEC_TIERS.map((t) => t.underlyingMaxUsd));
 
 const PAY = "0x000000000000000000000000000000000000dEaD";
 const SOL = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp";

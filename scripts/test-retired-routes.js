@@ -4,6 +4,7 @@
 //
 //   node scripts/test-retired-routes.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { pushAll } from "./lib/spread-safe.js";
 import { bootServer } from "./lib/boot-server.js";
 import { RETIRED_TOOLS, RETIRED_PACKS, RETIRED_CONVERTERS_AT, retiredEntryFor, retiredEntryForSlug, assertRetiredRegistryConsistent, retirementHeaders } from "../src/retired-tools.js";
 import { execFileSync } from "node:child_process";
@@ -333,7 +334,7 @@ const wholeWord = (slug) => new RegExp(`(?<![a-z0-9/-])${escRe(slug)}(?![a-z0-9-
   const SINCE = "2026-11-16";
   const items = CHANGELOG_ENTRIES.filter((entry) => entry.date >= SINCE).flatMap((entry) => entry.items).filter((item) => /\bretired and answers? 410\b/.test(item));
   const covered = new Set(), problems = [];
-  for (const item of items) { const r = problemsIn(item, RETIRED_TOOLS); r.mentioned.forEach((slug) => covered.add(slug)); problems.push(...r.problems); }
+  for (const item of items) { const r = problemsIn(item, RETIRED_TOOLS); r.mentioned.forEach((slug) => covered.add(slug)); pushAll(problems, r.problems); }
   const due = Object.entries(RETIRED_TOOLS).filter(([, e]) => e.retiredAt >= SINCE);
   const unsaid = due.filter(([slug]) => !covered.has(slug)).map(([slug]) => slug);
   const pointers = due.filter(([, e]) => e.replacement).length;

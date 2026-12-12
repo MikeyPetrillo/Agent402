@@ -17,6 +17,7 @@
 // A script that reads server.js to EDIT it (a copy it then boots) reads the
 // file itself; scripts/test-server-source-readers.js lists those and fails any
 // other direct read.
+import { pushAll } from "./spread-safe.js";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -42,7 +43,7 @@ export function inlinedSource(rel, root = REPO_ROOT) {
   const out = [];
   for (const line of readFileSync(join(root, rel), "utf8").split("\n")) {
     const m = MARKER.exec(line);
-    if (m) out.push(...inlineBody(root, m[1]));
+    if (m) pushAll(out, inlineBody(root, m[1]));
     else out.push(line);
   }
   return out.join("\n");

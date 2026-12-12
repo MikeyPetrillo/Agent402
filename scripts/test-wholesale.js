@@ -29,6 +29,7 @@
 //     renders; on a paid boot (stub facilitator) the 402 carries none.
 //   node scripts/test-wholesale.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { pushAll } from "./lib/spread-safe.js";
 import { createServer } from "node:http";
 import { bootServer } from "./lib/boot-server.js";
 import { ERROR_CODES, stableErrorCode, errorCodeField } from "../src/stable-error-code.js";
@@ -293,7 +294,7 @@ try {
   for (const f of computeIdx.families) {
     const j = await (await fetch(`${U}/api/wholesale/v1/${f.id}`)).json();
     ok(j.version === "v1" && j.family.id === f.id && j.toolCount === j.tools.length && j.toolCount === f.tools, `${f.id}: v1 answer, toolCount matches rows and the index (${j.toolCount})`);
-    all.push(...j.tools.map((t) => ({ ...t, family: f.id })));
+    pushAll(all, j.tools.map((t) => ({ ...t, family: f.id })));
   }
   const measured = all.find((t) => t.slug === probe.slug);
   // FREE_MODE counts no outcomes (the failure monitor's lane is the paid

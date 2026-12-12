@@ -6,6 +6,7 @@
 // must keep spending their balance, or turning sales off would strand money
 // that is already out there. This pins both halves.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { pushAll } from "./lib/spread-safe.js";
 import { readFileSync } from "node:fs";
 import { bootServer } from "./lib/boot-server.js";
 import { ownStoreEnv } from "./lib/own-stores.js";
@@ -73,7 +74,7 @@ const boot = async (env) => {
     srv = await bootServer({ stores: false, timeoutMs: 60_000, env: { ...STORES, FREE_MODE: "true", STRIPE_SECRET_KEY: "sk_test_x",
       X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off",
       FREE_ALERTS: "off", FOLLOWUPS: "off", X402_SYNC_ON_START: "false", ...env } });
-  } catch (e) { bootErrors.push(...e.message.split("\n")); return false; }
+  } catch (e) { pushAll(bootErrors, e.message.split("\n")); return false; }
   booted.push(srv);
   B = srv.url;
   return true;

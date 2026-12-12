@@ -12,6 +12,7 @@
 //
 //   node scripts/test-status-store-pg.js
 import "./lib/own-stats.js"; // a stats store of this suite's own (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 import Database from "better-sqlite3";
 import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -128,7 +129,7 @@ try {
   ok(api.current.state === "outage" && api.windows["90d"].observed === api.observed, "the api component reads its current state and its windows from the mirror");
   ok(typeof statusPage("https://example.test", {}, snap) === "string", "the page renders");
   const statusSrc = readFileSync(new URL("../src/status.js", import.meta.url), "utf8");
-  const longest = Math.max(...[...statusSrc.matchAll(/ms:\s*(\d+)\s*\*\s*DAY/g)].map((m) => Number(m[1])));
+  const longest = maxOf([...statusSrc.matchAll(/ms:\s*(\d+)\s*\*\s*DAY/g)].map((m) => Number(m[1])));
   ok(longest * DAY <= a.MIRROR_WINDOW_MS && STRIP_DAYS * DAY <= a.MIRROR_WINDOW_MS, `the mirror holds the page's longest window (${longest} days)`);
 } finally {
   for (const i of instances) i._resetForTest();

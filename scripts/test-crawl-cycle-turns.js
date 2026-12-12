@@ -31,6 +31,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import "./lib/loopback-only-preload.js"; // nothing here reaches a real host
 import "./lib/guard-dns-offline.js"; // the MPP probe's name checks answer from this process
+import { maxOf } from "./lib/spread-safe.js";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -205,12 +206,12 @@ counting = false;
 cache.set = realSet;
 crypto.createHash = realCreateHash;
 syncBuiltinESMExports();
-const mostStores = Math.max(...storesIn.values());
+const mostStores = maxOf(storesIn.values());
 ok([...storesIn.values()].reduce((a, b) => a + b, 0) >= 2 * SELLERS, `control: both cycles stored their origins (${[...storesIn.values()].reduce((a, b) => a + b, 0)} stores over ${storesIn.size} loop iterations)`);
 ok(mostStores <= 2, `no loop iteration stored more than two crawls' entries (most ${mostStores}): each crawl's derivation and store take a crawl-lane turn`);
-const docHashes = [...hashesIn.values()].reduce((a, b) => a + b, 0), mostHashes = Math.max(0, ...hashesIn.values());
+const docHashes = [...hashesIn.values()].reduce((a, b) => a + b, 0), mostHashes = Math.max(0, maxOf(hashesIn.values()));
 ok(docHashes >= SELLERS, `control: the cycles hashed the documents they read (${docHashes})`);
-const answers = [...answersIn.values()].reduce((a, b) => a + b, 0), mostAnswers = Math.max(0, ...answersIn.values());
+const answers = [...answersIn.values()].reduce((a, b) => a + b, 0), mostAnswers = Math.max(0, maxOf(answersIn.values()));
 ok(answers >= SELLERS, `control: the cycles read the probes' 402 answers (${answers})`);
 ok(mostAnswers <= 2, `no loop iteration read more than two probe answers (most ${mostAnswers}): each answer takes a crawl-lane turn`);
 ok(mostHashes <= 2, `no loop iteration hashed more than two documents (most ${mostHashes}): each hash takes a crawl-lane turn`);

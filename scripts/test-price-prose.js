@@ -13,6 +13,7 @@
 // derived: it fails on any dollar figure in a page description that is not an
 // actual product price.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf, minOf } from "./lib/spread-safe.js";
 import { HUMAN_PRODUCTS } from "../src/human-checkout.js";
 import { MONITOR_PRODUCTS } from "../src/stripe-subscriptions.js";
 import { priceUsdFor } from "../src/report-tiers.js";
@@ -97,7 +98,7 @@ for (const [name, html] of [["/reports", humanReportsPage("https://agent402.tool
   expect("fund-report", HUMAN_PRODUCTS["fund-report"].price);
   expect("domain-audit", HUMAN_PRODUCTS["domain-audit"].price);
   expect("research", HUMAN_PRODUCTS["research"].price);
-  expect("monitor", Math.min(...Object.values(MONITOR_PRODUCTS).map((m) => m.price)));
+  expect("monitor", minOf(Object.values(MONITOR_PRODUCTS).map((m) => m.price)));
 }
 
 // The llms.txt reports paragraph is derived from the catalog + product tables.
@@ -111,7 +112,7 @@ for (const [name, html] of [["/reports", humanReportsPage("https://agent402.tool
   const figures = [...para.matchAll(/\$(\d+\.\d{2})/g)].map((m) => m[1]);
   const bad = figures.filter((f) => !allowed.has(f));
   ok(figures.length >= 20 && bad.length === 0, `llms.txt reports paragraph: ${figures.length} dollar figures, every one a real price${bad.length ? ` (stale: ${bad.join(", ")})` : ""}`);
-  ok(para.includes(`POST /v1/research (${REPORT_TIERS["research"].price})`) && para.includes(`for $${(Math.min(...Object.values(HUMAN_PRODUCTS).map((p) => p.price)) / 100).toFixed(2)} to $`) && para.includes(`Monitors ($${(Math.min(...Object.values(MONITOR_PRODUCTS).map((m) => m.price)) / 100).toFixed(2)}/month`), "paragraph carries the agent route prices, the card range and the monitor price from the tables");
+  ok(para.includes(`POST /v1/research (${REPORT_TIERS["research"].price})`) && para.includes(`for $${(minOf(Object.values(HUMAN_PRODUCTS).map((p) => p.price)) / 100).toFixed(2)} to $`) && para.includes(`Monitors ($${(minOf(Object.values(MONITOR_PRODUCTS).map((m) => m.price)) / 100).toFixed(2)}/month`), "paragraph carries the agent route prices, the card range and the monitor price from the tables");
   ok(!para.includes("$0.35)") && !para.includes("$3/month"), "the two stale figures that shipped 2026-08-23..27 cannot come back");
   // The stated agent range covers every product the paragraph lists (the IPO
   // digest included), so no listed price sits outside it.
@@ -333,7 +334,7 @@ for (const [name, html] of [["/reports", humanReportsPage("https://agent402.tool
   {
     const { DEFAULTS: DECIDE } = await import("../src/decide/config.js");
     const prices = Object.values(DECIDE.prices);
-    const want = `$${Math.min(...prices)} to $${Math.max(...prices)}`;
+    const want = `$${minOf(prices)} to $${maxOf(prices)}`;
     const PER_DECISION = /\bfrom (\$[0-9.]+(?: to \$[0-9.]+)?) per decision\b/g;
     ok([..."prompt), from $0.005 per decision over x402".matchAll(PER_DECISION)].map((m) => m[1]).join() === "$0.005", "control: a typed per-decision floor is read");
     let quoted = 0;

@@ -7,6 +7,7 @@
 // "Name email@domain" string for friendlier rate treatment. The kit ships a
 // generic Agent402 fallback that works out-of-the-box.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 import { EDGAR_TOOLS, tickerSuggestions } from "../src/tools/edgar-kit.js";
 
 const h = (slug) => EDGAR_TOOLS.find((t) => t.slug === slug).handler;
@@ -329,7 +330,7 @@ await live("edgar-company-facts", { ticker: "AAPL" },
 await live("edgar-company-facts", { ticker: "AAPL", tags: "RevenueFromContractWithCustomerExcludingAssessedTax,Assets" },
   (r) => {
     const g = r.taxonomies?.["us-gaap"];
-    const newestFy = (t) => Math.max(0, ...(g?.[t]?.units?.USD || []).filter((o) => o.form === "10-K").map((o) => Number(o.fy) || 0));
+    const newestFy = (t) => Math.max(0, maxOf((g?.[t]?.units?.USD || []).filter((o) => o.form === "10-K").map((o) => Number(o.fy) || 0)));
     return r.mode === "full" && newestFy("RevenueFromContractWithCustomerExcludingAssessedTax") >= new Date().getUTCFullYear() - 2 && newestFy("Assets") >= new Date().getUTCFullYear() - 2;
   },
   "edgar-company-facts AAPL full mode: the ASC 606 revenue concept the description names reaches the last two fiscal years");
@@ -337,7 +338,7 @@ await live("edgar-company-facts", { ticker: "AAPL", tags: "RevenueFromContractWi
 await live("edgar-company-facts", { ticker: "JPM", tags: "Revenues,Assets" },
   (r) => {
     const rows = r.taxonomies?.["us-gaap"]?.Revenues?.units?.USD || [];
-    return r.mode === "full" && Math.max(0, ...rows.filter((o) => o.form === "10-K").map((o) => Number(o.fy) || 0)) >= new Date().getUTCFullYear() - 2;
+    return r.mode === "full" && Math.max(0, maxOf(rows.filter((o) => o.form === "10-K").map((o) => Number(o.fy) || 0))) >= new Date().getUTCFullYear() - 2;
   },
   "edgar-company-facts JPM (the published example): Revenues reaches the last two fiscal years");
 

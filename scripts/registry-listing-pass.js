@@ -112,6 +112,7 @@
 // Exit: 0 nothing missing, nothing selected, or every selected buy settled
 // (registry ingestion lag is theirs); 1 a selected buy failed; 2 misconfigured
 // or the preflight refused (nothing spent).
+import { pushAll } from "./lib/spread-safe.js";
 import { createHmac } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -256,7 +257,7 @@ function jsonFilesUnder(dir) {
   for (const name of readdirSync(dir).sort()) {
     const p = join(dir, name);
     const st = statSync(p);
-    if (st.isDirectory()) out.push(...jsonFilesUnder(p));
+    if (st.isDirectory()) pushAll(out, jsonFilesUnder(p));
     else if (st.isFile() && name.endsWith(".json")) out.push(p);
   }
   return out;

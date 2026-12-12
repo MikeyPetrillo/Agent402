@@ -27,6 +27,7 @@
 // are strings that state their own scope (a boolean cannot), and the phrasings
 // that were wrong are forbidden outright in served copy.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { minOf, pushAll } from "./lib/spread-safe.js";
 import { readFileSync, readdirSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { RAILS } from "../src/rails.js";
@@ -468,7 +469,7 @@ function sentenceAround(text, at, len) {
   const start = Math.max(before.lastIndexOf(". "), before.lastIndexOf("; "), before.lastIndexOf("? ")) + 1;
   const rest = text.slice(at + len);
   const ends = [rest.indexOf(". "), rest.indexOf("; "), rest.indexOf("? ")].filter((x) => x >= 0);
-  const end = ends.length ? at + len + Math.min(...ends) : text.length;
+  const end = ends.length ? at + len + minOf(ends) : text.length;
   // Within the sentence, a scope word counts only near the claim: "...by card"
   // closing a long list is about something else.
   return text.slice(Math.max(start, at - 80), Math.min(end, at + len + 80));
@@ -1395,7 +1396,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     for (const rel of ["src/changelog.js", "CHANGELOG.md"]) {
       const entry = newestEntry(rel);
       if (!entry) unscoped.push(`${rel}: no newest entry read`);
-      unscoped.push(...unscopedIn(rel, entry.replace(/\s*\n\s*/g, " ")));
+      pushAll(unscoped, unscopedIn(rel, entry.replace(/\s*\n\s*/g, " ")));
     }
     ok(unscoped.length === 0, `the newest changelog entry scopes every "charges nothing" to its paid-first exception (${unscoped.join(" | ") || "all scoped"})`);
     ok(unscopedIn("x", "Tools: a step that fails charges nothing. Next.").length === 1 && unscopedIn("x", "A page that fails charges nothing, except a run paid before it ran, which is owed.").length === 0, "control: an unscoped claim is read, a scoped one is not");

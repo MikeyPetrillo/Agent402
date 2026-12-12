@@ -24,6 +24,7 @@
 // the default request's header to be byte-identical on every route, and no
 // text surface to offer the compact header or `paymentRequiredHeader`.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { isDeepStrictEqual } from "node:util";
@@ -323,8 +324,8 @@ try {
   }
   ok(routes >= 400, `B1 ${routes} priced routes answered 402 with a header (full header up to ${fullMax} bytes)`);
   const med = (a) => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
-  console.log(`ok - B2 compact header on every route: max ${Math.max(...sizes)}, median ${med(sizes)} bytes; with production rails projected: max ${Math.max(...projSizes)}, median ${med(projSizes)}`);
-  ok(Math.max(...sizes) < COMPACT_HEADER_MAX_BYTES && Math.max(...projSizes) < COMPACT_HEADER_MAX_BYTES, "B3 the ceiling holds on every route");
+  console.log(`ok - B2 compact header on every route: max ${maxOf(sizes)}, median ${med(sizes)} bytes; with production rails projected: max ${maxOf(projSizes)}, median ${med(projSizes)}`);
+  ok(maxOf(sizes) < COMPACT_HEADER_MAX_BYTES && maxOf(projSizes) < COMPACT_HEADER_MAX_BYTES, "B3 the ceiling holds on every route");
   ok(fullMax >= COMPACT_HEADER_MAX_BYTES, `B4 control: the default header is over the ceiling somewhere (${fullMax}), so the compact one is exercised`);
 
   // B5 a stock x402 client that asks for the compact header pays from it, on

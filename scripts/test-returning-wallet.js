@@ -6,6 +6,7 @@
 // decides, never the hint), the settle check, the bounded ledger read, and
 // the ledger's paid-days and return-rate reads.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 import { randomBytes } from "node:crypto";
 
 for (const k of Object.keys(process.env)) if (/^(RETURNING_WALLET_|REFERRAL_SLUGS|NETWORK_PRICE_FLOORS|NETWORK_PREMIUMS|ROBINHOOD_MIN_PRICE_USD)/.test(k)) delete process.env[k];
@@ -252,7 +253,7 @@ const offerBytes = (o) => Buffer.byteLength(JSON.stringify(o));
     shapes.push(o2);
     if (n === 14) ok(o2.applied === true && Array.isArray(o2.atListOn) && o2.atListOn.length >= 1 && o2.atListOn.length + (o2.atListMore || 0) === 14, `many floored chains: the first are named and the rest counted (${JSON.stringify(o2)})`);
   }
-  const widest = Math.max(...shapes.map(offerBytes));
+  const widest = maxOf(shapes.map(offerBytes));
   ok(Number.isInteger(R.OFFER_MAX_BYTES) && R.OFFER_MAX_BYTES <= 126 && widest <= R.OFFER_MAX_BYTES, `every shape of the field fits ${R.OFFER_MAX_BYTES} bytes (widest ${widest})`);
   for (const k of ["RETURNING_WALLET_DISCOUNT_BPS", "RETURNING_WALLET_MIN_PAID_DAYS", "RETURNING_WALLET_WINDOW_DAYS"]) delete process.env[k];
   days.set(W1, 3);

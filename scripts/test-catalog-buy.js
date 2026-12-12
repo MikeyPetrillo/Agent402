@@ -5,6 +5,7 @@
 // preflight, the exit codes and the summary. No network, no wallet, no money.
 //
 //   node scripts/test-catalog-buy.js
+import { maxOf, minOf } from "./lib/spread-safe.js";
 import { createServer } from "node:http";
 import { createHmac } from "node:crypto";
 import {
@@ -170,7 +171,7 @@ ok(sliceIndexFor(new Date(Date.UTC(2026, 5, 15, 23, 59))) === sliceIndexFor(new 
   const all = slices.flat().map((p) => p.slug).sort();
   eq(all, products.map((p) => p.slug).sort(), "every product lands in exactly one slice");
   const totals = slices.map((s) => s.reduce((a, p) => a + micro(p.usd), 0));
-  ok(Math.max(...totals) - Math.min(...totals) <= micro(Math.max(...prices)), `the slices are balanced by price (spread ${(Math.max(...totals) - Math.min(...totals)) / 1e6} within the dearest product)`);
+  ok(maxOf(totals) - minOf(totals) <= micro(maxOf(prices)), `the slices are balanced by price (spread ${(maxOf(totals) - minOf(totals)) / 1e6} within the dearest product)`);
   eq(JSON.stringify(weeklySlices([...products].reverse())), JSON.stringify(slices), "the slicing is deterministic regardless of input order");
 }
 

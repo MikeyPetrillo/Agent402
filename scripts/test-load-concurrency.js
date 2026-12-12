@@ -24,6 +24,7 @@
 // run, and confirmed by a second load window before failing), or when any
 // request hits the hard timeout.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -368,7 +369,7 @@ try {
     const winP95 = Array.from({ length: TAIL_WINDOWS }, (_, k) => pct(lat.slice(k * per, (k + 1) * per), 0.95));
     const tail = pct(winP95, 0.5);
     return { busy, winP95, tail, factor, busyOk: busy <= BUSY_SHARE_MAX, tailOk: tail <= TAIL_MAX * factor,
-      line: `n=${lat.length} p50=${r0(pct(lat, 0.5))}ms p95=${r0(pct(lat, 0.95))}ms max=${r0(Math.max(...lat))}ms busy=${(100 * busy).toFixed(1)}% window p95 ${winP95.map(r0).join("/")}ms; host factor ${factor.toFixed(2)} (slow tool ${r0(slowAfter)}ms as the load ended, ${r0(slowIdleP50)}ms before it)` };
+      line: `n=${lat.length} p50=${r0(pct(lat, 0.5))}ms p95=${r0(pct(lat, 0.95))}ms max=${r0(maxOf(lat))}ms busy=${(100 * busy).toFixed(1)}% window p95 ${winP95.map(r0).join("/")}ms; host factor ${factor.toFixed(2)} (slow tool ${r0(slowAfter)}ms as the load ended, ${r0(slowIdleP50)}ms before it)` };
   };
   const perf = await (await fetch(`${base}/__operator/perf.json`, { headers: { authorization: `Bearer ${TOKEN}` } })).json();
   const loadLog = serverLog.slice(logMarkAt);
@@ -377,16 +378,16 @@ try {
 
   // ---- table -------------------------------------------------------------
   const keys = [...stats.keys()].sort();
-  const w = Math.max(...keys.map((k) => k.length), 22);
+  const w = Math.max(maxOf(keys.map((k) => k.length)), 22);
   console.log(`\n# ${BUYERS} buyers x ${Math.round((Date.now() - loadStart) / 1000)}s; think ${THINK_MS}ms; one search per buyer per ${DISCOVERY_MIN_GAP_MS / 1000}s`);
   console.log(`${"path".padEnd(w)}  ${"n".padStart(6)}  ${"p50".padStart(6)}  ${"p95".padStart(6)}  ${"max".padStart(6)}  statuses`);
   let totalCalls = 0;
   for (const k of keys) {
     const s = stats.get(k); totalCalls += s.lat.length;
     const st = Object.entries(s.status).map(([c, v]) => `${c}:${v}`).join(" ") + (s.timeouts ? ` timeout:${s.timeouts}` : "") + (s.errors ? ` error:${s.errors}` : "");
-    console.log(`${k.padEnd(w)}  ${String(s.lat.length).padStart(6)}  ${r0(pct(s.lat, 0.5)).padStart(6)}  ${r0(pct(s.lat, 0.95)).padStart(6)}  ${r0(Math.max(...s.lat)).padStart(6)}  ${st}`);
+    console.log(`${k.padEnd(w)}  ${String(s.lat.length).padStart(6)}  ${r0(pct(s.lat, 0.5)).padStart(6)}  ${r0(pct(s.lat, 0.95)).padStart(6)}  ${r0(maxOf(s.lat)).padStart(6)}  ${st}`);
   }
-  console.log(`${"GET /health (probe)".padEnd(w)}  ${String(load.lat.length).padStart(6)}  ${r0(pct(load.lat, 0.5)).padStart(6)}  ${r0(loadP95).padStart(6)}  ${r0(Math.max(...load.lat)).padStart(6)}  idle p95 ${r0(idleP95)}ms, slow-tool idle p50 ${r0(slowIdleP50)}ms, p95 ${(loadP95 / slowIdleP50).toFixed(1)}x slow`);
+  console.log(`${"GET /health (probe)".padEnd(w)}  ${String(load.lat.length).padStart(6)}  ${r0(pct(load.lat, 0.5)).padStart(6)}  ${r0(loadP95).padStart(6)}  ${r0(maxOf(load.lat)).padStart(6)}  idle p95 ${r0(idleP95)}ms, slow-tool idle p50 ${r0(slowIdleP50)}ms, p95 ${(loadP95 / slowIdleP50).toFixed(1)}x slow`);
   console.log(`# total ${totalCalls} calls (${Math.round(totalCalls / (LOAD_MS / 1000))}/s); pow solves ${powSolves}, accepted headers ${powAccepted}; shed=${JSON.stringify(perf.shed)}; discoveryCpuSpentMs=${perf.discoveryCpuSpentMs}; loop stalls>=1s=${perf.loop?.stalls ?? "?"} worst=${perf.loop?.worstMs ?? "?"}ms; [discovery] slow lines=${slowDiscovery}`);
   for (const l of stallLines.slice(0, 10)) console.log(`# server: ${l.trim()}`);
 

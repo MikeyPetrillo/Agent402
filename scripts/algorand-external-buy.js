@@ -35,6 +35,7 @@
 // Usage:
 //   EXT_DRY=1 node scripts/algorand-external-buy.js                    # plan only
 //   ALGORAND_BURNER_MNEMONIC=… node scripts/algorand-external-buy.js --out ext.json
+import { maxOf } from "./lib/spread-safe.js";
 import { disableVendorSpendControls } from "../src/x402-spend-controls.js";
 import { writeFileSync } from "node:fs";
 import { algorandCatalog } from "../src/algorand-sellers.js";
@@ -117,7 +118,7 @@ for (const r of external) {
   byOrigin.get(r.origin).push(r);
 }
 for (const rs of byOrigin.values()) rs.sort((a, b) => a.priceUsd - b.priceUsd);
-const origins = [...byOrigin.entries()].sort((a, b) => Math.max(...b[1].map((r) => r.verifs)) - Math.max(...a[1].map((r) => r.verifs)));
+const origins = [...byOrigin.entries()].sort((a, b) => maxOf(b[1].map((r) => r.verifs)) - maxOf(a[1].map((r) => r.verifs)));
 
 console.log(`Algorand external buy · payer ${payerAddress} · dry=${DRY}`);
 console.log(`catalog ${catalog.length} resources · ${external.length} external routes at/under $${PER_BUY_USD} across ${origins.length} sellers`);

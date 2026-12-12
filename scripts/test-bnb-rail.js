@@ -13,6 +13,7 @@
 //     the token setting names none we know: not offered, the paywall intact.
 //   node scripts/test-bnb-rail.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { bootServer } from "./lib/boot-server.js";
@@ -219,7 +220,7 @@ for (const [label, opts] of [["off", { rail: "" }], ["off, listed in PAYMENT_NET
   // The accept is on the routes it fits beside, and no 402 is wider for it.
   const widest = async (opts) => { const b = await boot(opts); try { return { rows: await b.sweep(), old: await b.offerTo("agent402-client/0.13.1") }; } finally { b.stop(); } };
   const off = await widest({ rail: "" }), on = await widest({});
-  const max = (r) => Math.max(...r.rows.map((x) => x.bytes));
+  const max = (r) => maxOf(r.rows.map((x) => x.bytes));
   const has = (r, ...assets) => r.rows.filter((x) => x.tokens.join() === assets.join()).length;
   check(has(off) === off.rows.length && has(on, USD1.asset) > 0 && has(on) > 0 && has(on, USD1.asset) + has(on) === on.rows.length, `on ${has(on, USD1.asset)} of ${on.rows.length} routes, the ones it fits beside`);
   check(max(on) <= max(off), `the widest 402 grows by nothing (${max(off)} header bytes off, ${max(on)} on)`);

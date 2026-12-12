@@ -11,6 +11,7 @@
 // page's text as served, and requires the sentence (src/settle-first-copy.js)
 // close to every phrasing of the claim (scripts/lib/not-charged-claims.js).
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { pushAll } from "./lib/spread-safe.js";
 import { bootServer } from "./lib/boot-server.js";
 import { stripScripts, stripTags } from "./lib/html-text.js";
 import { notChargedClaims } from "./lib/not-charged-claims.js";
@@ -39,9 +40,9 @@ export function bareClaimsHtml(html) {
   for (const t of String(html).matchAll(TABLE)) {
     const inTable = pageText(t[0]);
     const under = pageText(String(html).slice(t.index + t[0].length)).slice(0, AFTER);
-    if (!(inTable + under).includes(SETTLE_FIRST_MARK)) out.push(...bareClaims(inTable));
+    if (!(inTable + under).includes(SETTLE_FIRST_MARK)) pushAll(out, bareClaims(inTable));
   }
-  out.push(...bareClaims(pageText(String(html).replace(TABLE, " "))));
+  pushAll(out, bareClaims(pageText(String(html).replace(TABLE, " "))));
   return out;
 }
 

@@ -13,6 +13,7 @@
 // (settlement cancelled), while one left on the route tier ends 400 "served by
 // the ... tier". Nothing leaves the machine; nothing settles.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 import { createServer } from "node:http";
 import { Challenge } from "mppx";
 import { bootServer } from "./lib/boot-server.js";
@@ -167,7 +168,7 @@ try {
   ok((manifest?.resources || []).every((r) => typeof r === "string"), "manifest resources are bare URLs, so there is no per-resource price there to go stale");
   // One catalog-wide range, published as a display string ("$0.001-$3.3").
   const range = String(manifest?.payment?.x402?.priceRange || "");
-  const rangeHi = Math.max(...range.split(/[^0-9.]+/).filter(Boolean).map(Number), 0);
+  const rangeHi = Math.max(maxOf(range.split(/[^0-9.]+/).filter(Boolean).map(Number)), 0);
   ok(rangeHi >= 0.5, `the manifest's price range already spans the premium price a cross-tier quote can name (${range})`);
 
   // The challenge itself: the only amount on it is accepts[].amount, which is

@@ -18,6 +18,7 @@
 //
 //   BURNER_KEY=0x... POW_SECRET=... node scripts/repeat-use-check.js
 import "../src/tls-distrust-boot.js"; // refuse TLS chains through a distrusted intermediate CA
+import { pushAll } from "./lib/spread-safe.js";
 import { createHmac } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { assertOwnPaidTarget, guardCappedSigning, capFromEnv, checkAccept } from "./lib/buyer-guard.js";
@@ -62,7 +63,7 @@ export function degradedPaths(example, answer, { mayBeNull = [] } = {}, p = "") 
   if (typeOf(example) !== typeOf(answer)) return [`${p || "(answer)"}: ${typeOf(answer)} where the example has ${typeOf(example)}`];
   if (Array.isArray(example)) {
     if (example.length && !answer.length) return [`${p}: empty`];
-    if (example.length && answer.length) out.push(...degradedPaths(example[0], answer[0], { mayBeNull }, `${p}[]`));
+    if (example.length && answer.length) pushAll(out, degradedPaths(example[0], answer[0], { mayBeNull }, `${p}[]`));
     return out;
   }
   if (typeof example === "object") {
@@ -72,7 +73,7 @@ export function degradedPaths(example, answer, { mayBeNull = [] } = {}, p = "") 
       const sub = p ? `${p}.${k}` : k;
       let a = answer[k];
       if (a === undefined && v && typeof v === "object" && !Array.isArray(v) && Object.keys(example).length === 1 && Object.keys(answer).length) a = Object.values(answer)[0];
-      out.push(...degradedPaths(v, a, { mayBeNull }, sub));
+      pushAll(out, degradedPaths(v, a, { mayBeNull }, sub));
     }
   }
   return out;

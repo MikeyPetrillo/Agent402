@@ -34,6 +34,7 @@
 // appear), restore the full scan (perf bound), reorder the sort keys (golden).
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import "./lib/uncapped-sellers.js"; // every seeded tool is kept: the large sellers here are the point
+import { maxOf, minOf } from "./lib/spread-safe.js";
 process.env.X402_INDEX_CRAWL = "off";
 import { oursMs, bound, gapMeter, timeOurs, leastOurs } from "./lib/ours-clock.js";
 import { readFileSync } from "node:fs";
@@ -188,7 +189,7 @@ const cache = _cacheForTests();
     ok(same, `ranking unchanged vs the full-scan golden: "${q}"${same ? "" : ` (got ${got.slice(0, 3).join(" ; ")} ...)`}`);
     ok(med < ROUTE_PERF_BOUND_MS, `"${q}" median of 5 = ${med.toFixed(1)} ms < ${ROUTE_PERF_BOUND_MS} ms`);
   }
-  console.log(`# medians: min ${Math.min(...worst).toFixed(1)} ms, max ${Math.max(...worst).toFixed(1)} ms`);
+  console.log(`# medians: min ${minOf(worst).toFixed(1)} ms, max ${maxOf(worst).toFixed(1)} ms`);
   // Incremental maintenance on the big pool: ONE re-crawled seller is far
   // under the rebuild share, so its old rows go stale (skipped, still counted)
   // and its new rows are indexed on the next query with no rebuild.

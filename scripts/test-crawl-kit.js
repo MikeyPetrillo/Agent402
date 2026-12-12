@@ -15,6 +15,7 @@
 
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import "./lib/guard-dns-offline.js"; // the guard's name lookups answer here, not from the machine's resolver (see the file)
+import { pushAll } from "./lib/spread-safe.js";
 import { gzipSync } from "node:zlib";
 import { CRAWL_TOOLS, CRAWL_USER_AGENT, normalizeUrl, hostAllowed, parseSitemap, sitemapDeclarations, extractLinks, pageContent, __test } from "../src/tools/crawl-kit.js";
 import { hostOf, isHost } from "./lib/url-host.js";
@@ -289,7 +290,7 @@ ok(crawl.robotsTxt === "honoured" && typeof crawl.fetchedAt === "string" && type
   let calls = 0, r = null, cursor = null;
   do {
     r = await h("site-crawl")(cursor ? { url: SITE, cursor } : { url: SITE, limit: 20, format: "text" });
-    read.push(...r.pages.map((p) => p.url));
+    pushAll(read, r.pages.map((p) => p.url));
     cursor = r.cursor; calls++;
     if (cursor) ok(cursor.length <= CURSOR_MAX_CHARS && r.truncated === true && r.cursorPages === r.queued, `site-crawl: call ${calls} answers a cursor of ${cursor.length} characters holding all ${r.queued} queued pages`);
   } while (cursor && calls < 10);

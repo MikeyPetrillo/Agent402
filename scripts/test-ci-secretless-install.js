@@ -11,6 +11,7 @@
 // planted runs beside it, and every step that calls gh, or a script that
 // does, holds the token.
 // Offline: reads the workflow text only.
+import { pushAll } from "./lib/spread-safe.js";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { load } from "js-yaml";
@@ -279,7 +280,7 @@ function tokenScopeFindings(wf, file) {
         if (tokenNames(st.env).length) tokenStepsRead++;
       }
     }
-    found.push(...tokenScopeFindings(wf, f));
+    pushAll(found, tokenScopeFindings(wf, f));
   }
   const bad = found.filter((x) => !(x.where === "job env" && TOKEN_JOB_WIDE.has(x.key)));
   ok(bad.length === 0, `no workflow sets a GitHub token at workflow or job scope or on an install step (${bad.map((x) => `${x.key} ${x.where} [${x.names.join(",")}]`).join("; ") || "none"})`);
@@ -373,7 +374,7 @@ const excused = (x) => !x.writes.length && !x.scoped.length && (READ_TOKEN_ANYWH
   for (const f of files) {
     const wf = wfOf(f);
     installJobs += Object.values(wf?.jobs || {}).filter((j) => (j?.steps || []).some(installsPackageCode)).length;
-    found.push(...tokenInstallFindings(wf, f));
+    pushAll(found, tokenInstallFindings(wf, f));
   }
   const bad = found.filter((x) => !excused(x));
   ok(bad.length === 0, `no job that holds a GitHub token or may write runs an install step (${bad.map((x) => `${x.key} [${[...x.writes.map((w) => `writes ${w}`), ...x.scoped.map((k) => `${k} at job scope`), ...x.users.map((u) => `step ${u.i + 1} ${u.why.join(", ")}`)].join("; ")}] installs at "${x.install}"`).join(" | ") || "none"})`);

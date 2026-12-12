@@ -7,6 +7,7 @@
 // open. Each scenario is its own process (scripts/lib/html-pool-driver.js)
 // because the pool reads its limits from the environment at load. Offline.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { pushAll } from "./lib/spread-safe.js";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -135,7 +136,7 @@ function scenario(name, env = {}, { waitMs = 120_000 } = {}) {
       const parts = [];
       for (let j = 2 + rnd(12); j > 0; j--) {
         if (rnd(3)) parts.push(token());
-        else { const run = Array.from({ length: 1 + rnd(4) }, token); for (let r = 2 + rnd(12); r > 0; r--) parts.push(...run); }
+        else { const run = Array.from({ length: 1 + rnd(4) }, token); for (let r = 2 + rnd(12); r > 0; r--) pushAll(parts, run); }
       }
       const html = parts.join("");
       const floor = htmlNestingDepth(html, { stopAt: Infinity });

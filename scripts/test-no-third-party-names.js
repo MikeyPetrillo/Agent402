@@ -14,6 +14,7 @@
 // default seed list in src/x402-index.js (one seeded origin per line, with its
 // comment), and the paid canary's target origin.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { pushAll } from "./lib/spread-safe.js";
 import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -104,7 +105,7 @@ for (const f of files) {
   let text;
   try { text = readFileSync(new URL(f, ROOT), "utf8"); } catch { continue; }
   if (text.includes("\u0000")) continue;
-  hits.push(...findHits(f, text));
+  pushAll(hits, findHits(f, text));
 }
 ok(hits.length === 0, `no tracked file names a third-party seller or counterparty (${files.length} files scanned)${hits.length ? ":\n    " + hits.join("\n    ") : ""}`);
 // --- counterparties named in settlement code, never in published prose -----
@@ -134,7 +135,7 @@ export function publicProseHits(file, text, names = PUBLIC_NAMES) {
   for (const f of files.filter(PUBLIC_PROSE)) {
     let text;
     try { text = readFileSync(new URL(f, ROOT), "utf8"); } catch { continue; }
-    proseHits.push(...publicProseHits(f, text));
+    pushAll(proseHits, publicProseHits(f, text));
   }
   ok(proseHits.length === 0, `no published prose names a settlement counterparty${proseHits.length ? ":\n    " + proseHits.join("\n    ") : ""}`);
 }

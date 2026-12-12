@@ -28,6 +28,7 @@
 //     normalization, URL construction refuses traversal, streaming scan)
 
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 process.env.OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY || "test-key-not-real";
 process.env.RESEARCH_DEBUG = "1"; // exposes the synthesis prompt for the grounding assertion
 
@@ -304,7 +305,7 @@ eq(out.sources.map((x) => x.n).join(","), out.sources.map((_x, i) => i + 1).join
   ok(out.report.includes(`The issuer filed a 10-Q [${dosN}]`), "the dossier's [1] was renumbered into the merged list");
   ok(out.report.includes(`One Form 4 [${insN}]`), "the insider report's [1] was renumbered into the merged list");
   ok(out.report.includes(`and the search [${dosN}]`), "a URL shared by two parts collapses to ONE merged source number");
-  const maxCited = Math.max(...[...out.report.matchAll(/\[(\d{1,3})\]/g)].map((m) => Number(m[1])));
+  const maxCited = maxOf([...out.report.matchAll(/\[(\d{1,3})\]/g)].map((m) => Number(m[1])));
   ok(maxCited <= out.sources.length, `no citation points past the merged list (max [${maxCited}] of ${out.sources.length})`);
 }
 

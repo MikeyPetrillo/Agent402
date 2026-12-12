@@ -23,6 +23,7 @@
 //
 //   node scripts/test-stream-empty-answer.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports
+import { maxOf } from "./lib/spread-safe.js";
 import { EventEmitter } from "node:events";
 process.env.OPENROUTER_API_KEY = "test-key";
 delete process.env.OPENROUTER_FLEX;
@@ -136,7 +137,7 @@ ok(!chatDeltaHasAnswer({ role: "assistant", content: "", reasoning: "x", reasoni
     const h = await relay(timed, {}, true), p = await relay(timed, {}, false);
     runs.push([firstContent(h.res), firstContent(p.res)]);
   }
-  const worst = Math.max(...runs.map(([h, p]) => h - p));
+  const worst = maxOf(runs.map(([h, p]) => h - p));
   ok(runs.every(([h, p]) => Number.isFinite(h) && Number.isFinite(p)) && worst <= 25, `the first content token leaves as fast as without the hold (held vs plain, ms: ${runs.map((r) => r.join("/")).join(", ")})`);
   console.log(`  first content token, ms after the stream opened (held/plain): ${runs.map((r) => r.join("/")).join(", ")}`);
 }

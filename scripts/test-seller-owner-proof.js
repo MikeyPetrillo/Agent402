@@ -22,6 +22,7 @@
 //
 //   node scripts/test-seller-owner-proof.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { pushAll } from "./lib/spread-safe.js";
 import express from "express";
 import { randomBytes } from "node:crypto";
 
@@ -119,7 +120,7 @@ ok(reads.length === 1, `two calls at once with one secret make one read (${reads
   const v4 = [hang.verify("https://dead-v4a.example", SECRET_A, { caller: "198.51.100.7" }), hang.verify("https://dead-v4b.example", SECRET_A, { caller: "198.51.100.8" })];
   const v4Next = await Promise.race([hang.verify("https://dead-v4c.example", SECRET_A, { caller: "198.51.100.200" }), new Promise((r) => setTimeout(() => r({ reason: "queued" }), 1000))]);
   ok(v4Next.reason === "caller-busy" && !readOf.some((k) => k === "https://dead-v4c.example"), `an IPv4 caller counts by its /24 (${v4Next.reason})`);
-  mine.push(...v4);
+  pushAll(mine, v4);
   const real = await hang.verify(owner, SECRET_A, { caller: "2001:db8:2:1::1" });
   ok(real.ok === true, "another caller's correct proof is still read while the first caller's reads hang");
   for (const g of gates) g(null);

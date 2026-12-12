@@ -31,6 +31,7 @@
 //
 //   node scripts/test-refund-dormancy.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -290,7 +291,7 @@ const DAY = 86_400_000;
     words.add(await D.unclaimedReportWordShared(read, { now: AUG + i * 100 }));
     times.push(performance.now() - t);
   }
-  const slowest = Math.max(...times);
+  const slowest = maxOf(times);
   ok(reads === 1 && words.size === 1 && one === "due", `100 reads of the word over 50,000 key records inside its window compute it once (${reads} computations, word ${one}, first ${firstMs.toFixed(1)} ms)`);
   ok(slowest < 5, `each shared read is fast (slowest ${slowest.toFixed(2)} ms)`);
   // Concurrent readers share one computation.

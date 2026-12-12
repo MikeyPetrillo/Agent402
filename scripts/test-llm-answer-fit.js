@@ -7,6 +7,7 @@
 //   node scripts/test-llm-answer-fit.js
 process.env.POSTHOG_TEST_CAPTURE = "1";
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 import {
   TIERS, LLM_GATEWAY_TOOLS, marginBudgetUsd, meteredQuoteUsd, validateRequest, tierAllows, reasoningProfile, worstCaseUpstreamCost,
   smallBudgetEffort, smallBudgetThreshold, fitEffortToBudget, fitBudgetForAnswer, lowestEffortFor, lowestEffortRetry, reasoningForLink,
@@ -204,7 +205,7 @@ for (const [name, w] of Object.entries(WIRES)) {
   for (const b of sent) perModel[b.model] = (perModel[b.model] || 0) + 1;
   const reasoners = Object.keys(perModel).filter((m) => reasoningProfile(m)).length;
   const twice = Object.values(perModel).filter((n) => n === 2).length;
-  ok(e?.statusCode === 502 && reasoners >= 2 && twice === 1 && Math.max(...Object.values(perModel)) === 2, `${name} (d): of ${reasoners} reasoning models walked, exactly one is run a second time (runs per model: ${Object.values(perModel).join(",")})`);
+  ok(e?.statusCode === 502 && reasoners >= 2 && twice === 1 && maxOf(Object.values(perModel)) === 2, `${name} (d): of ${reasoners} reasoning models walked, exactly one is run a second time (runs per model: ${Object.values(perModel).join(",")})`);
 }
 
 // ---- the retry's conditions: price and time ----

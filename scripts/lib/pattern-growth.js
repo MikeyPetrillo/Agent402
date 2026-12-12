@@ -3,6 +3,7 @@
 // growthOf(source, flags) builds texts out of the pattern's own parts (what
 // comes before each repeat, and what the repeat takes), times it on a short and
 // a longer one, and returns the worst shape when the time outgrows the text.
+import { pushAll } from "./spread-safe.js";
 import vm from "node:vm";
 
 const VALUE_WORDS = new Set(["return", "typeof", "case", "in", "of", "delete", "void", "throw", "new", "else", "do", "yield", "await", "instanceof", "default", "extends"]);
@@ -112,7 +113,7 @@ function repeats(alts, flags, before, out) {
     for (const n of alt) {
       if (n.max >= 40 && !n.look) {
         const units = n.group ? [0, 1, 2].map((k) => one(n, flags, k)) : charsOf(n.atom, flags);
-        if (n.group) for (const a of n.group) for (const x of a) if (x.max >= 40 && x.atom) units.push(...charsOf(x.atom, flags).slice(0, 8));
+        if (n.group) for (const a of n.group) for (const x of a) if (x.max >= 40 && x.atom) pushAll(units, charsOf(x.atom, flags).slice(0, 8));
         out.push({ lead, units: [...new Set(units)].filter(Boolean) });
       }
       if (n.group) repeats(n.group, flags, lead, out);

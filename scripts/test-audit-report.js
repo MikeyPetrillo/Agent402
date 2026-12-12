@@ -19,6 +19,7 @@
 //   6. Storage: kept only on a final 200 finish, only for the rails a report
 //      reads, bounded by the sweep; privacy text states the retention.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { pushAll } from "./lib/spread-safe.js";
 import { strict as assert } from "node:assert";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -195,7 +196,7 @@ const full = await call(A, WIN);
     pages++;
     ok(r.report.matched === 7 && r.report.returned <= 2 && r.report.totals.calls === 7, `page ${pages}: ${r.report.returned} rows of 7 matched, totals over the whole window`);
     ok(verifyReceipt(r.summaryReceipt, { keys, responseBody: JSON.stringify(r.report) }).valid, `page ${pages}: its own summary verifies`);
-    seen.push(...r.report.rows.map((x) => x.settlement));
+    pushAll(seen, r.report.rows.map((x) => x.settlement));
     cursor = r.report.page.nextCursor;
   } while (cursor && pages < 10);
   eq(seen, full.report.rows.map((r) => r.settlement), "the cursors walk every row once, in order");

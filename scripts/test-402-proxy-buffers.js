@@ -30,6 +30,7 @@
 //
 //   node scripts/test-402-proxy-buffers.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf, minOf } from "./lib/spread-safe.js";
 import { createServer } from "node:http";
 import { connect } from "node:net";
 import { randomBytes } from "node:crypto";
@@ -101,7 +102,7 @@ const rawRead = (path, method, extra = "") => new Promise((resolve, reject) => {
     const headers = {};
     for (const l of lines) { const i = l.indexOf(":"); headers[l.slice(0, i).toLowerCase()] = l.slice(i + 1).trim(); }
     s.destroy();
-    resolve({ status: Number(statusLine.split(" ")[1]), bytes: end + 4, longestLine: Math.max(...lines.map((l) => l.length)), headers });
+    resolve({ status: Number(statusLine.split(" ")[1]), bytes: end + 4, longestLine: maxOf(lines.map((l) => l.length)), headers });
   });
   const body = method === "POST" ? "{}" : "";
   s.write(`${method} ${path} HTTP/1.1\r\nHost: ${HOST}:${PORT}\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\n${extra}Connection: close\r\n\r\n${body}`);
@@ -124,7 +125,7 @@ try {
   };
   await Promise.all(Array.from({ length: 3 }, worker));
   ok(rows.length > 400, `the booted target answered ${rows.length} paid 402s`);
-  const maxAccepts = Math.max(...rows.map((r) => r.fullPr?.accepts?.length || 0));
+  const maxAccepts = maxOf(rows.map((r) => r.fullPr?.accepts?.length || 0));
   ok(maxAccepts >= 15, `the full 402 carries production's accepts (up to ${maxAccepts})`);
 
   // What the Bazaar reads stays in both forms.
@@ -141,9 +142,9 @@ try {
   ok(rows.some((r) => r.full.longestLine > AIOHTTP_DEFAULT_LINE_BYTES), "control: some full head has a line past aiohttp's limit (the compact form is what that client reads)");
 
   // The proxy buffers: measured and printed, the trade-off recorded.
-  const fullMax = Math.max(...rows.map((r) => r.full.bytes + PRODUCTION_ONLY_HEADER_BYTES));
-  const compactMax = Math.max(...rows.map((r) => (r.compact?.bytes || 0) + PRODUCTION_ONLY_HEADER_BYTES));
-  const compactMin = Math.min(...rows.map((r) => (r.compact?.bytes || 0) + PRODUCTION_ONLY_HEADER_BYTES));
+  const fullMax = maxOf(rows.map((r) => r.full.bytes + PRODUCTION_ONLY_HEADER_BYTES));
+  const compactMax = maxOf(rows.map((r) => (r.compact?.bytes || 0) + PRODUCTION_ONLY_HEADER_BYTES));
+  const compactMin = minOf(rows.map((r) => (r.compact?.bytes || 0) + PRODUCTION_ONLY_HEADER_BYTES));
   for (const buf of PROXY_BUFFERS) {
     const fullFit = rows.filter((r) => r.full.bytes + PRODUCTION_ONLY_HEADER_BYTES <= buf).length;
     const compactFit = rows.filter((r) => r.compact && r.compact.bytes + PRODUCTION_ONLY_HEADER_BYTES <= buf).length;

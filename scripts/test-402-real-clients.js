@@ -42,6 +42,7 @@
 // with a note elsewhere.
 //   node scripts/test-402-real-clients.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:net";
 import { createServer as createHttpServer, request, maxHeaderSize } from "node:http";
@@ -299,10 +300,10 @@ const measured = [];
       const e = q.shift();
       let r; try { r = await rawRead(e.path, e.method); } catch { continue; }
       if (r.status !== 402 || !r.pr) continue;
-      const longest = Math.max(...r.pairs.map(([k, v]) => lineBytes(k, v)));
+      const longest = maxOf(r.pairs.map(([k, v]) => lineBytes(k, v)));
       // The 402 a line-capped client asks for, on the same route.
       let compactLongest = null;
-      try { const c = await rawRead(e.path, e.method, { [COMPACT_REQUEST_HEADER]: "1" }); if (c.status === 402) compactLongest = Math.max(...c.pairs.map(([k, v]) => lineBytes(k, v))); } catch { /* counted below */ }
+      try { const c = await rawRead(e.path, e.method, { [COMPACT_REQUEST_HEADER]: "1" }); if (c.status === 402) compactLongest = maxOf(c.pairs.map(([k, v]) => lineBytes(k, v))); } catch { /* counted below */ }
       measured.push({ ...e, pr: r.pr, prLine: lineBytes("PAYMENT-REQUIRED", r.pr), longest, compactLongest, head: headBytes(r.pairs) });
     }
   }));
@@ -318,7 +319,7 @@ const over = measured.filter((e) => e.longest > AIOHTTP_DEFAULT_LINE_BYTES);
 console.log(`   ${over.length} of ${measured.length} default 402s have a header line over ${AIOHTTP_DEFAULT_LINE_BYTES} bytes (every one is PAYMENT-REQUIRED: ${over.every((e) => e.prLine === e.longest)})`);
 ok(over.every((e) => e.prLine === e.longest), `the only header line over ${AIOHTTP_DEFAULT_LINE_BYTES} bytes on any default 402 is PAYMENT-REQUIRED (a line-capped client's way around it is the compact header)`);
 const compactOver = measured.filter((e) => !(e.compactLongest > 0 && e.compactLongest <= AIOHTTP_DEFAULT_LINE_BYTES));
-ok(compactOver.length === 0, `with ${COMPACT_REQUEST_HEADER}: 1, every header line of every route's 402 is ${AIOHTTP_DEFAULT_LINE_BYTES} bytes or less (longest ${Math.max(...measured.map((e) => e.compactLongest || 0))})${compactOver.length ? `: ${compactOver.slice(0, 3).map((e) => `${e.slug} ${e.compactLongest ?? "unread"}`).join(", ")}` : ""}`);
+ok(compactOver.length === 0, `with ${COMPACT_REQUEST_HEADER}: 1, every header line of every route's 402 is ${AIOHTTP_DEFAULT_LINE_BYTES} bytes or less (longest ${maxOf(measured.map((e) => e.compactLongest || 0))})${compactOver.length ? `: ${compactOver.slice(0, 3).map((e) => `${e.slug} ${e.compactLongest ?? "unread"}`).join(", ")}` : ""}`);
 const asReq = (e, headers = {}) => ({ method: e.method, url: `${B}${e.path}`, headers: { ...(e.method === "POST" ? { "content-type": "application/json" } : {}), ...headers }, body: e.method === "POST" ? (/^\/v1\//.test(e.path) ? GW : "{}") : null });
 
 // ---------------------------------------------------------------------------

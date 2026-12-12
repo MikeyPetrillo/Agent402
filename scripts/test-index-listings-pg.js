@@ -7,6 +7,7 @@
 // scale. Off, nothing is created and the in-memory directory answers.
 // Requires STATE_DATABASE_URL (CI fails without it).
 import "./lib/own-stats.js"; // a stats store of this suite's own (see the file)
+import { maxOf, pushAll } from "./lib/spread-safe.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -470,7 +471,7 @@ try {
   }
   const heavy = work.filter((w) => w.statements < 1 || w.statements > PAGE_STATEMENTS_MAX || w.rows > w.served + 2);
   ok(heavy.length === 0, `a page is at most ${PAGE_STATEMENTS_MAX} statements returning its own rows and its counts (${work.map((w) => `${w.statements} statements, ${w.rows} rows for ${w.served} served`).join("; ")})`);
-  const worst = Math.round(Math.max(...times));
+  const worst = Math.round(maxOf(times));
   const tripMs = trips.sort((p, q) => p - q)[Math.floor(trips.length / 2)];
   const bound = Math.round(Math.min(250, Math.max(Number(process.env.LISTINGS_SEARCH_MS || 50), tripMs * 20)));
   ok(worst < bound, `a directory page answers in ${worst} ms at ${JSON.parse(baseline[0]).total} rows, counts included, each page its least of three reads (bound ${bound} ms: 50 ms or twenty ${tripMs.toFixed(1)} ms round trips timed beside them)`);
@@ -519,7 +520,7 @@ try {
     }
     const whole = await A.directory({ limit: 500 });
     const paged = [];
-    for (let off = 0; off < whole.matched; off += 3) paged.push(...(await B.directory({ offset: off, limit: 3 })).results);
+    for (let off = 0; off < whole.matched; off += 3) pushAll(paged, (await B.directory({ offset: off, limit: 3 })).results);
     const ids = paged.map((r) => `${r.o}#${r.j}`);
     ok(new Set(ids).size === ids.length && ids.length === whole.matched, `paging in 3s returns every row once (${ids.length} of ${whole.matched})`);
     ok(JSON.stringify(paged) === JSON.stringify(whole.results), "...in the order one page of everything gives");
@@ -539,7 +540,7 @@ try {
     await sdb.stateQuery(`UPDATE ${s}.index_listings SET seller_ord = 1 WHERE seller_key IN ('bravo', 'charlie', 'delta')`);
     const tied = await A.directory({ limit: 500 });
     const tiedPaged = [];
-    for (let off = 0; off < tied.matched; off += 2) tiedPaged.push(...(await B.directory({ offset: off, limit: 2 })).results);
+    for (let off = 0; off < tied.matched; off += 2) pushAll(tiedPaged, (await B.directory({ offset: off, limit: 2 })).results);
     const tiedIds = tiedPaged.map((r) => `${r.o}#${r.j}`);
     ok(new Set(tiedIds).size === tiedIds.length && tiedIds.length === tied.matched && JSON.stringify(tiedPaged) === JSON.stringify(tied.results), `rows tied on their sort key page exactly once each (${tiedIds.length} of ${tied.matched})`);
   }

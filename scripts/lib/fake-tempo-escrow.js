@@ -13,6 +13,7 @@
 //     grace period.
 // It is not a consensus model: every transaction is mined at once, fees are
 // free, and balances are counters the suites read.
+import { pushAll } from "./spread-safe.js";
 import { custom, decodeFunctionData, encodeAbiParameters, encodeEventTopics, encodeFunctionResult, keccak256 } from "viem";
 import { Transaction } from "viem/tempo";
 import { Session } from "mppx/tempo";
@@ -150,7 +151,7 @@ export function createFakeTempo({ chainId = 4217, escrow = tip20ChannelEscrow, n
     } else {
       txLogs = apply(from, call.data, txHash);
     }
-    logs.push(...txLogs);
+    pushAll(logs, txLogs);
     receipts.set(txHash, {
       transactionHash: txHash, transactionIndex: "0x0", blockHash: ZERO32.replace(/0$/, "1"), blockNumber: hex(block), from, to: escrow,
       cumulativeGasUsed: "0x5208", gasUsed: "0x5208", effectiveGasPrice: "0x1", contractAddress: null, logs: txLogs, logsBloom: `0x${"0".repeat(512)}`, status: "0x1", type: "0x76",

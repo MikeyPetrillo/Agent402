@@ -16,6 +16,7 @@
 //      loop under ROUTE_BOUND_MS, and the shared ledger figures the routes
 //      serve equal a direct read of the ledger.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf, minOf } from "./lib/spread-safe.js";
 import assert from "node:assert/strict";
 import { schedstatRequired } from "./lib/ours-clock.js"; // under CI on Linux only (see the file)
 import { mkdtempSync, readFileSync as readProcFile, rmSync, writeFileSync } from "node:fs";
@@ -238,7 +239,7 @@ async function longestStep(makeSteps, walks = 3) {
   const count = runs[0].steps.length;
   const sameShape = runs.every((w) => w.steps.length === count);
   let longest = 0, single = 0, longestRaw = 0, longestGc = 0;
-  for (let i = 0; i < count; i++) longest = Math.max(longest, Math.min(...runs.map((w) => w.steps[i]?.net ?? Infinity)));
+  for (let i = 0; i < count; i++) longest = Math.max(longest, minOf(runs.map((w) => w.steps[i]?.net ?? Infinity)));
   for (const w of runs) for (const st of w.steps) {
     single = Math.max(single, st.net);
     if (st.wall > longestRaw) { longestRaw = st.wall; longestGc = st.gc; }
@@ -501,7 +502,7 @@ const { ctx } = buildRoutePerfFixture({ sellers: 5800, toolsTarget: 198_000, cac
   };
   const expected = [...roundRobin(rows.filter((r) => r.described)), ...roundRobin(rows.filter((r) => !r.described))];
   const rest = rows.filter((row) => !row.described);
-  const depth = Math.max(...[...Map.groupBy(rest, (row) => row.sellerName || row.seller).values()].map((g) => g.length));
+  const depth = maxOf([...Map.groupBy(rest, (row) => row.sellerName || row.seller).values()].map((g) => g.length));
   const v0 = x._interleaveVisitsForTest();
   let most = 0, steps = 0, lastRead = 0, r;
   const it = x._interleaveStepsForTest(rows);
@@ -600,7 +601,7 @@ const { ctx } = buildRoutePerfFixture({ sellers: 5800, toolsTarget: 198_000, cac
     for (const [s0, e0] of gcPauses) inGc += Math.max(0, Math.min(b, e0) - Math.max(a, s0));
     timed.push({ net: Math.min(b - a, ours) - inGc, wall: b - a, gc: inGc, ru, projected: x._routableRowBuildsForTest() - b0 });
   }
-  const least = Math.min(...timed.map((r) => r.net));
+  const least = minOf(timed.map((r) => r.net));
   ok(timed.every((r) => r.projected === 3) && heldUnder(least, GAP_MS), `...and never held the loop past ${GAP_MS} ms (${GAP.note}) (least of three rebuilds ${least.toFixed(1)} ms ours; each ${timed.map((r) => `${r.net.toFixed(1)} ms ours of ${r.wall.toFixed(1)} ms wall, ${r.gc.toFixed(1)} ms collector, ${ruNote(r.ru)}`).join("; ")}; the counted rebuild's window: worst ${rebuilt.ms} ms ours, longest gap ${rebuilt.raw} ms)`);
   cache.delete("https://stall-routes-new.example");
   cache.delete(upper);
@@ -705,7 +706,7 @@ const mp = await import("../src/market-page.js");
     const own = Math.max(0, ours - inGc);
     if (own > readerWorst) { readerWorst = own; readerWorstGc = inGc; readerWorstBuilt = built; }
   }
-  const warmWorst = Math.round(Math.max(0, ...gaps.map(([g0, g1]) => g1 - g0)));
+  const warmWorst = Math.round(Math.max(0, maxOf(gaps.map(([g0, g1]) => g1 - g0))));
   gaps = null;
   const builds = x._indexSnapshotBuildsForTest() - builds0;
   ok(loaded >= 5800 && turns >= 10, `a warm start of ${loaded} sellers ran over ${turns} turns with readers in each`);

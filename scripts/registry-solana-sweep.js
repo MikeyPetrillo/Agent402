@@ -38,6 +38,7 @@
 // Env: TARGET_URL (default https://agent402.tools), PAYAI_REGISTRY_URL,
 // SOLANA_CAIP2 (default mainnet), PAYAI_SWEEP_ORIGIN (the origin the registry
 // knows us by; default TARGET_URL).
+import { pushAll } from "./lib/spread-safe.js";
 import { pathToFileURL } from "node:url";
 
 export const SOLANA_MAINNET_CAIP2 = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp";
@@ -129,7 +130,7 @@ export async function walkRegistry(base, { fetchJson = getJson, page = PAGE, log
     const batch = Array.isArray(body?.items) ? body.items : [];
     const t = Number(body?.pagination?.total);
     if (Number.isFinite(t)) total = t;
-    items.push(...batch);
+    pushAll(items, batch);
     offset += batch.length;
     log(`  registry: ${items.length}${total != null ? ` of ${total}` : ""} rows`);
     if (!batch.length) {

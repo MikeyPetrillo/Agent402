@@ -1,6 +1,7 @@
 // Offline unit tests for the route-and-execute tool (src/tools/route-execute.js).
 // Uses a miniature catalog — no server boot, no network.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 import { createHash } from "node:crypto";
 import { buildRouteExecuteTool, contractFieldsMissing } from "../src/tools/route-execute.js";
 import { unpackRequestContract } from "../src/request-contract.js";
@@ -495,7 +496,7 @@ await expectErr({ slug: "broken-tool", params: {} }, 422, "underlying tool 422 p
 {
   const { BUYER_LOW_DEFAULT_USD } = await import("../src/upstream-buyer-status.js");
   const { EXEC_TIERS: TIERS } = await import("../src/tools/route-execute.js");
-  const biggest = Math.max(...TIERS.map((t) => t.underlyingMaxUsd));
+  const biggest = maxOf(TIERS.map((t) => t.underlyingMaxUsd));
   ok(BUYER_LOW_DEFAULT_USD >= biggest,
     `the upstream buyer low-water default ($${BUYER_LOW_DEFAULT_USD}) covers the largest tier's underlying spend ($${biggest}) - otherwise "ok" can mean "cannot fund one call"`);
 }
