@@ -190,6 +190,10 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   database ping, lease release) in loop time: a deadline re-arms once for time the loop was held
   and expires only after a poll phase, so an answer that landed during boot work is read, not
   booked as a store that did not answer (`scripts/test-loop-deadline.js`, `test-loop-deadline-sites.js`).
+- **Heap ceiling set twice:** production builds from the root `Dockerfile` (no Railway or Railpack
+  config file for the main service), whose `ENV NODE_OPTIONS` sets `--max-semi-space-size=64
+  --max-old-space-size=6144`; the Railway variable `NODE_OPTIONS` carries the same flags. Both stay
+  (the variable wins at run time); change them together (`scripts/test-heap-headroom.js`).
 - **Heap attribution:** `HEAP_SAMPLING=on` (exactly "on"; off by default) starts V8's sampling heap
   profiler at the first import (`src/boot-profile.js`); `/__operator/heap-sampling.json` reports
   live sampled bytes by function and file. A read holds the loop about a second on a large heap

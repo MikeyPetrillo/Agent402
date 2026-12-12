@@ -10,8 +10,10 @@
 // Stripe's own customer record is not touched here: use the Stripe dashboard
 // (customer deletion) for the card processor's copy.
 //
-// Runs in the production image (Dockerfile): an operator shell on the service
-// runs it in place as the node user (`gosu node node scripts/erase-subject.js ...`).
+// Runs in the production image (the root Dockerfile, which the hosted service
+// builds from): an operator shell on the service runs it in place as the node
+// user (`gosu node node scripts/erase-subject.js ...`), against the service's own
+// variables (scripts/test-image-runtime-scripts.js).
 //
 // WHERE THE STORES ARE. The script goes through the same APIs the server does:
 //   - STATE_DATABASE_URL set: the rows of the state database (src/state-db.js,
