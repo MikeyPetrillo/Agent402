@@ -31,10 +31,26 @@ function lookup(doc, ref) {
   return node;
 }
 
-/** A copy of `node` with local refs replaced by what they point at. */
+/** `node` with local refs replaced by what they point at. A subtree with
+ *  nothing to replace (no local ref resolved, no reserved key dropped) is the
+ *  input's own object, not a copy: the crawl reads every operation of a seller's
+ *  document twice through this, and a copy of every node of a ref-free schema
+ *  was the largest allocation of a crawl cycle (scripts/test-crawl-cycle-alloc.js).
+ *  The readers only read the result, so sharing is invisible to them; a changed
+ *  node is a fresh plain object or array as before. */
 export function resolveLocalRefs(node, doc, state = { nodes: 0 }, depth = 0, active = new Set()) {
   if (++state.nodes > MAX_NODES || depth > MAX_DEPTH) return node;
-  if (Array.isArray(node)) return node.map((v) => resolveLocalRefs(v, doc, state, depth + 1, active));
+  if (Array.isArray(node)) {
+    if (!isDense(node)) return resolveSparse(node, doc, state, depth, active); // a hole stays a hole, as map leaves it
+    let out = null;
+    for (let i = 0; i < node.length; i++) {
+      const v = node[i];
+      const r = resolveLocalRefs(v, doc, state, depth + 1, active);
+      if (out === null && r !== v) out = node.slice(0, i);
+      if (out !== null) out.push(r);
+    }
+    return out === null ? node : out;
+  }
   if (!isRecord(node)) return node;
   if (typeof node.$ref === "string") {
     const ref = node.$ref;
@@ -45,10 +61,31 @@ export function resolveLocalRefs(node, doc, state = { nodes: 0 }, depth = 0, act
     active.delete(ref);
     return out;
   }
+  let out = null;
+  for (const k in node) {
+    if (!Object.hasOwn(node, k)) continue;
+    const v = node[k];
+    const r = RESERVED.has(k) ? DROP : resolveLocalRefs(v, doc, state, depth + 1, active);
+    if (out === null && r !== v) out = copyBefore(node, k);
+    if (out !== null && r !== DROP) out[k] = r;
+  }
+  return out === null ? node : out;
+}
+// Kept out of resolveLocalRefs: a closure there over its parameters makes the
+// engine allocate a context on every call, one per node walked.
+function resolveSparse(node, doc, state, depth, active) {
+  return node.map((v) => resolveLocalRefs(v, doc, state, depth + 1, active));
+}
+const DROP = Symbol("drop");
+const isDense = (a) => { for (let i = 0; i < a.length; i++) if (!(i in a)) return false; return true; };
+// The keys of `node` before `stop`, copied as they were (none is reserved:
+// a reserved key is where the copy starts).
+function copyBefore(node, stop) {
   const out = {};
-  for (const [k, v] of Object.entries(node)) {
-    if (RESERVED.has(k)) continue;
-    out[k] = resolveLocalRefs(v, doc, state, depth + 1, active);
+  for (const k in node) {
+    if (!Object.hasOwn(node, k)) continue;
+    if (k === stop) break;
+    out[k] = node[k];
   }
   return out;
 }

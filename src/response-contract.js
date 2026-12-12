@@ -62,11 +62,19 @@ const MAX_SCAN_DEPTH = 64;      // a backstop; the node budget is the real bound
 export function hasUnsupported(node, state = { seen: 0 }, depth = 0) {
   if (depth > MAX_SCAN_DEPTH) return true;
   if (++state.seen > MAX_SCAN_NODES) return true;
-  if (Array.isArray(node)) return node.some((n) => hasUnsupported(n, state, depth + 1));
+  // A loop, not node.some with a closure: a closure over these parameters
+  // makes the engine allocate a context on every call, one per node.
+  if (Array.isArray(node)) {
+    for (let i = 0; i < node.length; i++) if (i in node && hasUnsupported(node[i], state, depth + 1)) return true;
+    return false;
+  }
   if (!isRecord(node)) return false;
-  for (const [k, v] of Object.entries(node)) {
+  // Own keys in Object.entries' order, without an entry pair per key (run
+  // on every node of every operation's schema each time a document is read).
+  for (const k in node) {
+    if (!Object.hasOwn(node, k)) continue;
     if (UNSUPPORTED.has(k)) return true;
-    if (hasUnsupported(v, state, depth + 1)) return true;
+    if (hasUnsupported(node[k], state, depth + 1)) return true;
   }
   return false;
 }
