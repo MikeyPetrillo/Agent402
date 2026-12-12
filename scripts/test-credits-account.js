@@ -189,7 +189,9 @@ on();
 // ---- (5) a new key for a lost one ---------------------------------------------------
 paid("cs_k1", "credits-20", "pi_k1", "k@x.com");
 const K = await cr.claim("cs_k1");
+ok((await cr.keyHasSpent(K.keyId)) === false && (await cr.keyHasSpent("ck_unknown")) === false && (await cr.keyHasSpent("")) === false, "keyHasSpent: a key that has not spent, an unknown id and an empty id read false");
 spend(K.key, 1, "whois");
+ok((await cr.keyHasSpent(K.keyId)) === true, "keyHasSpent: a key whose debit landed reads true");
 const held = cr.authorize(K.key, 1);
 ok((await cr.issueNewKey(K.keyId, "k@x.com")).status === "in_flight", "a balance with a call in flight keeps its key");
 cr.release(held.hash, held.heldMicro);
@@ -198,6 +200,7 @@ const nk = await cr.issueNewKey(K.keyId, "K@x.com");
 ok(nk.status === "issued" && /^a402_/.test(nk.key) && nk.key !== K.key && nk.keyId === K.keyId && nk.balanceUsd === 19, "a new key is issued for the same balance");
 ok(cr.authorize(K.key, 0.001).reason === "unknown", "the old key stops working at once");
 const a2 = cr.authorize(nk.key, 0.5); cr.settle(a2.hash, a2.heldMicro, "whois");
+ok((await cr.keyHasSpent(nk.keyId)) === true, "keyHasSpent: a key issued for a lost one keeps what the balance spent");
 ok(cr.balance(nk.key).balanceUsd === 18.5 && (await cr.historyFor(K.keyId, "k@x.com")).rows.some((r) => r.type === "key"), "the new key spends the same balance and the history keeps the change");
 ok(readdirSync(DIR).filter((f) => f === `k_${hashKey(K.key)}.json`).length === 0, "the old key's record is gone from the store");
 ok((await cr.claim("cs_k1")).status === "claimed" && (await cr.claim("cs_k1")).keyId === K.keyId, "the purchase's thanks page still finds the balance");

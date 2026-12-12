@@ -44,6 +44,19 @@ export function hasPaidRecord(payer) {
   if (!reader) return false;
   try { if (loaded && !loaded()) return true; return !!reader(p); } catch { return true; }
 }
+/** True only when the payer is PROVEN to have settled a payment here: a
+ *  settlement this process saw, or a paid sale on the loaded ledger. Unlike
+ *  hasPaidRecord, a ledger not yet loaded, no ledger, or a read that throws
+ *  reads false (a record that publishes something on a caller's word must
+ *  not err toward "paid"). */
+export function paidRecordProven(payer) {
+  const p = normalizePayerAddress(payer);
+  if (!p) return false;
+  if (override) { try { return override(p) === true; } catch { return false; } }
+  if (recent.has(p)) return true;
+  if (!reader || !loaded) return false;
+  try { return loaded() === true && reader(p) === true; } catch { return false; }
+}
 /** Tests: stand in for the whole answer (null restores it), and clear the marks. */
 export function _setPaidRecordForTest(fn) { override = typeof fn === "function" ? fn : null; }
 export function _resetPaidRecordForTest() { recent.clear(); override = null; }

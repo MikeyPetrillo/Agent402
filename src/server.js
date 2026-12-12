@@ -612,7 +612,7 @@ import { createTaskStore, taskDataDir } from "./mcp-tasks.js";
 import { admitCoveredRun, inflightCoverStatus, coverageReadsVerdict } from "./inflight-cover.js";
 import { answerHeadersGuard, setAnswerHeader } from "./answer-headers.js";
 import { routeRunSeconds } from "./challenge-life.js";
-import { setPaidRecordLedger } from "./paid-record.js";
+import { setPaidRecordLedger, paidRecordProven } from "./paid-record.js";
 import { paymentReplayKeyAsync, consumedHoldFor, createReplayGuard, replayGuardStoreStatus } from "./replay-guard.js";
 import { statusPage, statusSnapshot } from "./status.js";
 import { recordProbes, statusStoreFlush } from "./status-store.js";
@@ -1003,7 +1003,7 @@ import { noteRouteAnswer, noteRoutePurchase } from "./route-conversion.js";
 import { upstreamBudgetStatus, startUpstreamBudgetSync } from "./upstream-budgets.js";
 import { flushUpstreamCallDays, upstreamCallDaysReport } from "./upstream-call-days.js";
 import { flushAnswerUsage } from "./answer-usage.js";
-import { BLOCKING_DOMAINS_PATH, blockingDomainsCounts, blockingDomainsEnabled, blockingDomainsMiddleware, createBlockingDomainsRoute, flushBlockingDomains, pageUrlOf, requestCallerKey, startBlockingDomainsPrune } from "./blocking-domains.js";
+import { BLOCKING_DOMAINS_PATH, blockingDomainsCounts, blockingDomainsEnabled, blockingDomainsMiddleware, createBlockingDomainsRoute, flushBlockingDomains, pageUrlOf, requestCallerKey, setBlockingDomainsCallerCheck, startBlockingDomainsPrune } from "./blocking-domains.js";
 import { flushCreditsOps } from "./credits-ops-counts.js";
 import { hardCapStatus, startHardCapSync } from "./upstream-hard-caps.js";
 import { b2bEnrichEnabled } from "./tools/b2b-enrich-kit.js";
@@ -13225,9 +13225,15 @@ import { registerRailReports } from "./server/rail-reports.js";
 // FINAL response, once it has closed (its status as sent, so a 200 whose
 // settlement failed and became a 402 names nothing), and noted with a one-way
 // digest of the caller key the request already has: a credits key id, the
-// verified payer, else the client address as the limiter derives it. Our own
-// traffic is left out. Nothing here delays or changes the answer.
+// verified payer, else the client address as the limiter derives it. Only a
+// caller with a settled paid call on record counts (a payer proven to have
+// settled here, or a credits key that has spent); an address-only caller never
+// does. Our own traffic is left out. Nothing here delays or changes the answer.
 if (blockingDomainsEnabled()) {
+  setBlockingDomainsCallerCheck({
+    payer: (address) => paidRecordProven(address),
+    credits: async (keyId) => (_credits ? (await _credits.keyHasSpent(keyId)) === true : false),
+  });
   app.use(blockingDomainsMiddleware({
     defOf: (req) => CATALOG[`${req.method} ${req.path}`] || null,
     inputUrlOf: (req, def) => pageUrlOf(def.slug, handlerInputOf(req, def)),

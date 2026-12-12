@@ -8,9 +8,19 @@
 // reason, and the UTC day. Never the URL's path or query, the caller's
 // identity, wallet or address, or the request body.
 //
+// WHO COUNTS. Only a caller with a settled paid call on record: a verified
+// payer that has settled at least one payment here (src/paid-record.js
+// paidRecordProven: a settlement this process saw, or a paid sale on the
+// books; never "cannot be read"), or a credits key that has spent. A caller
+// known only by its address, a payer that has only signed (a 4xx is never
+// settled, so throwaway wallets cost nothing) or a key that has not spent is
+// not counted, so nobody can list a site by asking for a protected page from
+// free identities. The check is handed in by the server
+// (setBlockingDomainsCallerCheck); with none set nobody counts.
+//
 // SEPARATE CALLERS, WITHOUT KEEPING WHO. A domain is published only once
-// BLOCKING_DOMAINS_MIN_CALLERS (default 3) separate callers met the same
-// block. To count them, each (domain, reason) holds a capped set of one-way
+// BLOCKING_DOMAINS_MIN_CALLERS (default 3) separate counted callers met the
+// same block. To count them, each (domain, reason) holds a capped set of one-way
 // digests of the caller key the request already has (a credits key id, the
 // verified payer, else the client address as the server derives it): an
 // HMAC under a salt derived from a server-side secret and the current 30-day
@@ -193,6 +203,35 @@ export async function requestCallerKey(req, res, { freeMode = false, verifiedPay
   return `ip:${clientKey(req)}`;
 }
 
+// The check of who counts (WHO COUNTS above): { payer(address), credits(keyId) },
+// each answering true only for a settled paid record; set by the server.
+let callerCheck = null;
+/** The server: how a payer's settled record and a credits key's spend are read. */
+export function setBlockingDomainsCallerCheck(check) {
+  callerCheck = check && typeof check === "object" ? { payer: typeof check.payer === "function" ? check.payer : null, credits: typeof check.credits === "function" ? check.credits : null } : null;
+}
+
+/** Whether a caller key counts toward a domain's listing: a payer with a
+ *  settled payment here, or a credits key that has spent. An address-only key,
+ *  an unknown shape, no check set, or a check that throws: false. */
+export async function callerCounts(callerKey) {
+  try {
+    const k = typeof callerKey === "string" ? callerKey : "";
+    if (!callerCheck) return false;
+    if (k.startsWith("payer:") && callerCheck.payer) return (await callerCheck.payer(k.slice(6))) === true;
+    if (k.startsWith("credits:") && callerCheck.credits) return (await callerCheck.credits(k.slice(8))) === true;
+    return false;
+  } catch { return false; }
+}
+
+/** Note the blocked pages of one answer, only when its caller counts. Never throws. */
+export async function noteCountedBlockedPages(pages, callerKey) {
+  try {
+    if (!Array.isArray(pages) || !pages.length) return 0;
+    return (await callerCounts(callerKey)) ? noteBlockedPages(pages, callerKey) : 0;
+  } catch { return 0; }
+}
+
 /** Note one connector answer served in process (src/mcp-http.js): `status`
  *  and `body` as the HTTP route would answer them, `limitKey` the
  *  connector's own limit key for the caller. Never throws. */
@@ -200,7 +239,8 @@ export function noteConnectorAnswer({ slug, input, status, body, limitKey }) {
   try {
     if (!blockingDomainsEnabled()) return 0;
     const pages = blockedPagesOf(status, body, pageUrlOf(slug, input));
-    return pages.length ? noteBlockedPages(pages, connectorCallerKey(limitKey)) : 0;
+    if (pages.length) noteCountedBlockedPages(pages, connectorCallerKey(limitKey)).catch(() => {});
+    return pages.length;
   } catch { return 0; }
 }
 
@@ -366,7 +406,7 @@ export function createBlockingDomainsRoute({ limit: rateLimit = null } = {}) {
       if (!out.ok) { res.setHeader("Retry-After", "30"); return res.status(503).json({ error: "The list could not be read right now; retry after Retry-After seconds." }); }
       res.setHeader("Cache-Control", "public, max-age=300");
       return res.json({
-        about: `Domains whose sites refused our page-reading tools (an HTTP 401 or 403, a bot check, or their robots.txt), each seen by at least ${minCallers()} separate callers in the last ${BLOCKING_DOMAINS_WINDOW_DAYS} days. A domain is dropped after ${BLOCKING_DOMAINS_WINDOW_DAYS} days with no new block.`,
+        about: `Domains where a page refused our page-reading tools (an HTTP 401 or 403, a bot check, or the domain's robots.txt), each seen by at least ${minCallers()} separate paying callers (a wallet that has settled a payment here, or a credits key that has spent) in the last ${BLOCKING_DOMAINS_WINDOW_DAYS} days. A listing says a page on this domain refused, not that the whole site does. A domain is dropped after ${BLOCKING_DOMAINS_WINDOW_DAYS} days with no new block.`,
         reasons: [...BLOCKED_REASONS],
         minCallers: minCallers(),
         windowDays: BLOCKING_DOMAINS_WINDOW_DAYS,
@@ -387,8 +427,8 @@ export function createBlockingDomainsRoute({ limit: rateLimit = null } = {}) {
  * failed and was answered 402 names nothing, nor does a buyer gone before
  * any byte. `defOf(req)`: the catalog entry or null. `inputUrlOf(req, def)`:
  * the input's url. `isOurs(req)`: our own traffic, left out. `callerKeyOf(req,
- * res)`: the caller key (a string, or a promise of one), hashed by
- * noteBlockedPages and never kept. Nothing here delays or changes the answer.
+ * res)`: the caller key (a string, or a promise of one), counted only when
+ * callerCounts says so, hashed by noteBlockedPages and never kept. Nothing here delays or changes the answer.
  */
 export function blockingDomainsMiddleware({ defOf, inputUrlOf, isOurs = () => false, callerKeyOf }) {
   return function blockingDomainsRecord(req, res, next) {
@@ -404,7 +444,7 @@ export function blockingDomainsMiddleware({ defOf, inputUrlOf, isOurs = () => fa
         try { const u = inputUrlOf(req, def); inputUrl = typeof u === "string" ? u : null; } catch { inputUrl = null; }
         const pages = blockedPagesOf(res.statusCode, answer.body(), inputUrl);
         if (!pages.length || isOurs(req)) return;
-        Promise.resolve().then(() => callerKeyOf(req, res)).then((key) => { noteBlockedPages(pages, key); }, () => {});
+        Promise.resolve().then(() => callerKeyOf(req, res)).then((key) => noteCountedBlockedPages(pages, key), () => {});
       } catch { /* the record never affects a call */ }
     });
     return next();
