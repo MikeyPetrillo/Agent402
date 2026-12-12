@@ -698,6 +698,19 @@ The server log carries a [tweet-queue] line for every outcome (ids and status co
     body: ({ gateway: b }) => `/api/gateway-status reports childSafetyReport.status=${b.childSafetyReport?.status === "due" ? "due" : "pending"}: an event in the private child-safety store awaits review. Read /__operator/child-safety-events.json, follow the private procedure, then mark it (POST /__operator/child-safety-events/mark: reported with the report id, or not-reportable with a reason). Auto-closes when the word reads clear.`,
   },
   {
+    // The form inbox retention sweep (formInboxSweep on /api/gateway-status,
+    // operator-only: answered to this Worker's probe token, src/form-inbox.js):
+    // stale (rows exist and no sweep finished recently) pages; ok clears;
+    // unknown or absent does neither. Same title as heartbeat.yml.
+    title: "Scheduled check needs review: form-inbox-retention",
+    verdict: ({ gateway: b }) => {
+      const w = b.formInboxSweep?.status;
+      if (w === "stale") return "bad";
+      return w === "ok" ? "good" : "quiet";
+    },
+    body: () => "/api/gateway-status reports formInboxSweep.status=stale: form inboxes hold submissions and the retention sweep has not finished recently, so submissions may outlive their stated retention. Read the server log for the form-inbox sweep and its lease, fix the cause, and confirm a sweep runs. Auto-closes when the word is ok.",
+  },
+  {
     // Owed refunds and unspent credit balances an unclaimed-property report
     // lists (unclaimedReport on /api/gateway-status, operator-only: answered
     // to this Worker's probe token, src/refund-dormancy.js):
