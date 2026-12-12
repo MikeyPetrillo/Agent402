@@ -158,6 +158,40 @@ const paid = (status = 200) => async (tool, cap) => ({ status, settled: status =
     const bare = ["connect ECONNREFUSED solana-mainnet.rpc-host.example/v2/AbCdEf0123456789xyzQWERTY", "getaddrinfo ENOTFOUND mainnet.rpc-host.example:8899/?api-key=k3y-v4lue-SECRET", "429 from rpc-host.example/k/Zz9_SECRETxSECRETxSECRETx", "request to wss://ws.rpc-host.example/SECRET failed", "bad key=SECRETVALUE sent"];
     const leaked = bare.map((m) => transportCause(Object.assign(new TypeError("fetch failed"), { cause: new Error(m) }))).filter((c) => /rpc-host|SECRET|k3y|AbCdEf/.test(c));
     ok(leaked.length === 0, `a bare host and path, a key parameter and a long token are dropped (${JSON.stringify(leaked)})`);
+    // The class: a key after any credential label, in any address written
+    // with no scheme (an IP and port with a path, a user and password before a
+    // host), at any length, in the message or its cause, never reaches the log.
+    {
+      const keys = ["k3Yq9PzR2mVb7XcW1t", "Zq81xw", "a-b_c.d~e9", "S3cr3tS3cr3tS3cr3tS3cr3tS3cr3t"];
+      const shapes = [
+        (k) => `request to 203.0.113.9:8545/${k} failed, reason: connect ECONNREFUSED`,
+        (k) => `request to 203.0.113.9/${k} failed`,
+        (k) => `request to [2001:db8::1]:8545/${k} failed`,
+        (k) => `connect ECONNREFUSED localhost:8545/${k}`,
+        (k) => `getaddrinfo ENOTFOUND u:${k}@rpc.example-rpc.io`,
+        (k) => `getaddrinfo ENOTFOUND ${k}@rpc.example-rpc.io`,
+        (k) => `fetch rpc.example-rpc.io?apikey=${k} failed`,
+        (k) => `Invalid API key: ${k}`,
+        (k) => `invalid api-key=${k}`,
+        (k) => `Authorization: Bearer ${k}`,
+        (k) => `authorization:${k}`,
+        (k) => `Bearer ${k} rejected`,
+        (k) => `x-api-key: ${k}`,
+        (k) => `token: ${k}`,
+        (k) => `secret=${k}`,
+        (k) => `password: ${k}`,
+        (k) => `Credentials: ${k}`,
+      ];
+      const leaks = [];
+      for (const k of keys) for (const shape of shapes) for (const wrap of [(m) => new Error(m), (m) => Object.assign(new TypeError("fetch failed"), { cause: new Error(m) })]) {
+        const out = transportCause(wrap(shape(k)));
+        if (out.includes(k)) leaks.push(out);
+      }
+      ok(leaks.length === 0, `no credential shape reaches the cause (${keys.length * shapes.length * 2} cases; ${JSON.stringify(leaks.slice(0, 3))})`);
+      const ctl = ["connect ECONNREFUSED 127.0.0.1:8899", "other side closed (UND_ERR_SOCKET) after 3 tries", "Status: 429 Too Many Requests", "unexpected token in JSON at position 5", "socket hang up", "The operation was aborted due to timeout"];
+      const changed = ctl.filter((m) => !transportCause(new Error(m)).endsWith(m));
+      ok(changed.length === 0, `controls: plain causes read whole (${JSON.stringify(changed)})`);
+    }
     const kept = transportCause(Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:8899"), { name: "Error" }) }));
     const kept2 = transportCause(new Error("other side closed (UND_ERR_SOCKET) after 3 tries"));
     ok(kept.includes("ECONNREFUSED") && kept2.includes("other side closed (UND_ERR_SOCKET) after 3 tries"), `controls: an error code and plain words stay readable (${kept} | ${kept2})`);

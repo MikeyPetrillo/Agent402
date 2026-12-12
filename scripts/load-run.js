@@ -470,15 +470,26 @@ export function makeCallOnce({ x402Client, wrapFetchWithPayment, fetchImpl, exam
 /** A short cause for a call that threw, safe for a public log: the error's
  *  name and the first words of its message (and its cause's), with URLs (a
  *  bare host and path too, written with no scheme), key parameters, long
- *  base58, hex or token runs and digits beyond a status code removed. */
+ *  base58, hex or token runs and digits beyond a status code removed. Three
+ *  general rules close the class: everything after a credential label
+ *  (`API key:`, `Authorization:`, `token=`, `password:` and the like, and the
+ *  word after `Bearer`) is dropped, and any word that holds a slash, a
+ *  question mark or an `@` (a path, a query, an IP address and port with a
+ *  path, a user and password before a host) is dropped whole. */
 export function transportCause(e) {
   const part = (x) => {
     if (!x) return "";
     const name = String(x?.name || "Error").slice(0, 40);
-    const msg = String(x?.message ?? x).slice(0, 2000).replace(/\b[a-z][a-z0-9+.-]{0,15}:\/\/\S+/gi, "<url>")
+    const msg = String(x?.message ?? x).slice(0, 2000)
+      // A credential label: the rest of the message is the credential.
+      .replace(/\b(api[-_ ]?key|x-api-key|access[-_ ]?token|authorization|auth|token|secret|password|passwd|credentials?|key)\s*[:=][^]*$/i, "$1: <key>")
+      .replace(/\bbearer\s+\S+/gi, "Bearer <key>")
+      .replace(/\b[a-z][a-z0-9+.-]{0,15}:\/\/\S+/gi, "<url>")
       // A host and path with no scheme (an RPC address whose path holds its key).
       .replace(/\b[a-z0-9](?:[a-z0-9-]{0,62}\.)+[a-z]{2,63}(?::\d{1,5})?[/?]\S*/gi, "<url>")
       .replace(/\b(?:api[-_]?key|access[-_]?token|token|key|secret|auth)=[^\s&]+/gi, "<key>")
+      // Any word holding a path, a query or a user before a host, with no scheme.
+      .replace(/[^\s/?@]*[/?@]\S*/g, "<url>")
       .replace(/\b(0x)?[0-9a-fA-F]{16,}\b/g, "<hex>")
       .replace(/\b[1-9A-HJ-NP-Za-km-z]{24,}\b/g, "<b58>")
       .replace(/(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{24,}(?![A-Za-z0-9_-])/g, "<token>")
