@@ -16,6 +16,7 @@
 // own terms and the money never passes through Agent402. The address is
 // passed to Coinbase and never kept here: not logged, not counted, not stored.
 // The caller's IP is not sent. Counted per client address on its own limiter.
+import { browserCrossSite } from "./own-origin-only.js";
 import { mintCdpJwt } from "./tools/cdp-kit.js";
 import { readTextCapped } from "./capped-body.js";
 
@@ -78,9 +79,7 @@ export async function mintOnrampToken({ address, network, config, fetchImpl = fe
 export function crossSiteOrJsonRefusal(req, ownOrigin) {
   const type = String(req.headers?.["content-type"] || "").split(";")[0].trim().toLowerCase();
   if (type !== "application/json") return { status: 415, error: "send the request as JSON: Content-Type: application/json" };
-  const site = String(req.headers?.["sec-fetch-site"] || "").trim().toLowerCase();
-  const origin = String(req.headers?.origin || "").trim();
-  if ((site && site !== "same-origin" && site !== "none") || (origin && origin !== ownOrigin)) return { status: 403, error: "this route is not served to pages on other sites" };
+  if (browserCrossSite(req, ownOrigin)) return { status: 403, error: "this route is not served to pages on other sites" };
   return null;
 }
 

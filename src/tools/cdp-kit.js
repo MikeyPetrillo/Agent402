@@ -1753,6 +1753,9 @@ export const CDP_TOOLS = [
     route: "POST /api/onramp-link",
     name: "Onramp link (fund a wallet with a card)",
     slug: "onramp-link",
+    // Mints an Onramp session on this server's key: answered to no page on
+    // another site, on any surface (src/own-origin-only.js).
+    ownOriginOnly: true,
     category: "wallet",
     price: "$0.001",
     description:

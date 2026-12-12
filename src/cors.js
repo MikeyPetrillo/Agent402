@@ -41,6 +41,14 @@ export const CORS_PREFIXES = ["/api/", "/v1/", "/.well-known/"];
 // that gate is mounted: with it off, /ref gets no cross-origin answer, as any
 // unknown path).
 const EXTRA_CORS_PREFIXES = [];
+// Exact paths denied at boot (own-origin-only tools, src/own-origin-only.js):
+// lower-cased, without a trailing slash.
+const EXTRA_CORS_DENY = new Set();
+/** Deny `path` (and its trailing-slash spelling) any cross-origin answer. */
+export function denyCorsPath(path) {
+  const p = String(path || "").toLowerCase().replace(/\/$/, "");
+  if (p.startsWith("/")) EXTRA_CORS_DENY.add(p);
+}
 /** Give `prefix` (for example "/ref/") the API routes' cross-origin answer from now on. */
 export function allowCorsPrefix(prefix) {
   const p = String(prefix || "").toLowerCase();
@@ -152,6 +160,7 @@ export function corsAllowsPath(path) {
   // gated and this server sets no ambient-authority cookie outside
   // /__operator), but the deny list is supposed to mean what it says.
   const p = String(path || "").toLowerCase();
+  if (EXTRA_CORS_DENY.has(p.length > 1 && p.endsWith("/") ? p.slice(0, -1) : p)) return false;
   for (const deny of CORS_DENY_PREFIXES) if (p === deny || p.startsWith(`${deny}/`) || p.startsWith(deny)) return false;
   if (CORS_EXACT.has(p)) return true;
   return CORS_PREFIXES.some((prefix) => p.startsWith(prefix)) || EXTRA_CORS_PREFIXES.some((prefix) => p.startsWith(prefix));

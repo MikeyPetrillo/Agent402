@@ -635,6 +635,7 @@ import { configureWalletSignIn, mountWalletSignIn, resolveRouteIdentity, memoryS
 import { initPostHog, capturePostHogWrongMethod, capturePostHogToolError, capturePostHogToolCall, telemetryKeyOf, capturePostHogDiscovery, capturePostHogPaywall, capturePostHogPowChallenge, capturePostHogSettlement, capturePostHogChargedFailure, capturePostHogSettleFailed, capturePostHogToolGone, toolGoneSourceOf, capturePostHogHumanFunnel, capturePostHogCardFunnel, capturePostHogPayerCheck, setKnownCreditPacks, shutdownPostHog, posthogEnabled } from "./posthog.js";
 import { createPayeeScreenRoute, PAYEE_SCREEN_PATH } from "./payee-screen.js";
 import { createOnrampSessionRoute, onrampConfig, ONRAMP_SESSION_PATH } from "./onramp-session.js";
+import { browserCrossSite, ownOriginOnlyPaths, ownOriginOnlyKey, OWN_ORIGIN_ONLY_ERROR } from "./own-origin-only.js";
 import { notePayerCheck } from "./payer-checks.js";
 import { analyticsPage } from "./analytics-page.js";
 import { operatorPage, operatorLoginPage } from "./operator.js";
@@ -1034,7 +1035,7 @@ import { startRailwayFlags } from "./feature-flags-railway.js";
 import { priceWebhooks, startPriceWebhooks, signingKeyOf as priceWebhookSigningKey, UNSUBSCRIBE_PATH as PRICE_WEBHOOK_UNSUBSCRIBE_PATH } from "./price-webhooks.js";
 import { CHAIN_RPC_TOOLS } from "./tools/chain-rpc-kit.js";
 import { chainNamespaceMiddleware, chainNamespaceMap, chainVerbAliasesByRoute } from "./chain-namespace.js";
-import { corsMiddleware, allowCorsPrefix } from "./cors.js";
+import { corsMiddleware, allowCorsPrefix, denyCorsPath } from "./cors.js";
 import { WELL_KNOWN_SEARCH_PATH, wellKnownSearchBodyGate, wellKnownSearchHandler } from "./well-known-search.js";
 import { MODERATE_TOOLS } from "./tools/moderate-kit.js";
 import { CDP_TOOLS } from "./tools/cdp-kit.js";
@@ -4522,7 +4523,17 @@ app.all(/^\/e\/(.*)$/, express.raw({ type: () => true, limit: "2mb", inflate: fa
 // canonical-host redirect, before compression, the body parsers, every rate
 // limiter and every payment gate - so a browser preflight is answered without
 // spending a limiter token or being asked to pay. See src/cors.js.
+// Own-origin-only tools (src/own-origin-only.js): their routes and /ref
+// copies get no cross-origin answer, and a browser call from a page on
+// another site is refused here, before any limiter or payment gate.
+const OWN_ORIGIN_ONLY_PATHS = ownOriginOnlyPaths(CATALOG);
+for (const p of OWN_ORIGIN_ONLY_PATHS) denyCorsPath(p);
 app.use(corsMiddleware());
+app.use((req, res, next) => {
+  if (!OWN_ORIGIN_ONLY_PATHS.has(ownOriginOnlyKey(req.path))) return next();
+  if (!browserCrossSite(req, new URL(BASE_URL).origin)) return next();
+  return res.status(403).set("Cache-Control", "no-store").json({ error: OWN_ORIGIN_ONLY_ERROR });
+});
 // Every HTML page names /llms.txt in its head and a Link header (src/llms-link.js),
 // except the AWS Marketplace listing's own answers while that gate is mounted:
 // nothing under /aws points a buyer past the listing.

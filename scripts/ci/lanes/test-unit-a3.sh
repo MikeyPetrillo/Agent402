@@ -95,6 +95,7 @@ t node scripts/test-default-payer.js
 t node scripts/test-sponsored-tempo-sender.js
 # The free one-time Onramp link for a short local wallet: off unless all three Onramp settings are set (a 404, and /llms.txt, /openapi.json and /api/pricing byte for byte the same on and off), the token request signed for exactly its method, host and path with one address and no client address, 400 before minting, 429 limited, 503 naming no address (offline plus two FREE_MODE boots, port 0)
 t node scripts/test-onramp-session.js
+t node scripts/test-own-origin-only.js
 # No third-party seller host or counterparty name in any tracked file (hashed list)
 t node scripts/test-no-third-party-names.js
 # No hidden character (TAG text, zero-width, bidi, variation-selector carrier, soft hyphen) in an instruction file: CLAUDE.md, .claude, wiki, docs, READMEs, the MCP instructions module

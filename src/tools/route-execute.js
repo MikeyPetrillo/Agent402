@@ -248,6 +248,9 @@ export function dispatchable(def) {
   if (def.identityBound || isIdentityBoundRoute(def)) {
     return { ok: false, why: "identity-bound tools are wallet-keyed - call them directly so the signed payment identity is preserved" };
   }
+  // Mints on this server's own key (src/own-origin-only.js): served only on
+  // its own route, where a page on another site is refused.
+  if (def.ownOriginOnly === true) return { ok: false, why: "this tool mints a one-time link on this server's key - call it directly" };
   if (spendsBeforeSettlement(def)) return { ok: false, why: "this tool spends before settlement or runs long - call it directly so its own payment checks apply" };
   const bodyType = def.discovery?.bodyType;
   if (bodyType && bodyType !== "json") return { ok: false, why: `bodyType "${bodyType}" is not dispatchable through the JSON params envelope` };

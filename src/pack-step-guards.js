@@ -60,6 +60,9 @@ export function inheritedDefFields(stepDefs) {
   const out = {};
   if (defs.some((d) => d.spendsOwnWallet === true)) out.spendsOwnWallet = true;
   if (defs.some((d) => d.paysThirdPartySeller === true)) out.paysThirdPartySeller = true;
+  // A step that mints on this server's own key (src/own-origin-only.js) makes
+  // the pack answer no page on another site either.
+  if (defs.some((d) => d.ownOriginOnly === true)) out.ownOriginOnly = true;
   const named = defs.filter((d) => Array.isArray(d.onlyNetworks) && d.onlyNetworks.length);
   if (named.length) {
     let nets = new Set(named[0].onlyNetworks);
