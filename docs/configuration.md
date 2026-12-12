@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1305 variables in 127 groups.
+1306 variables in 127 groups.
 
 ## Contents
 
@@ -1795,6 +1795,7 @@ holds it.
 | `X402_UPTO_GAS_REFRESH_MS` | How often the facilitators are read again for the upto gas sponsoring keys the 402s declare, in milliseconds. |  | `src/payments.js` |
 | `X402_UPTO_GAS_SPONSORING` | X402 upto gas sponsoring. |  | `src/upto-gas-sponsoring.js` |
 | `X402_UPTO_GAS_SPONSOR_DAILY_MAX` | Most sponsored Permit2 approvals in a rolling 24 hours, all payers together (default 500; 0 sponsors none). |  | `src/upto-gas-budget.js` |
+| `X402_UPTO_GAS_SPONSOR_PER_PAYER_DAILY` | Most sponsored Permit2 approvals one wallet books in a rolling 24 hours (default 20; 0 sponsors no wallet). |  | `src/changelog.js`, `src/upto-gas-budget.js` |
 | `X402_UPTO_NETWORKS` | X402 upto networks. |  | `src/payments.js`, `src/tools/policy-finder-kit.js`, `src/tools/room-types-multi.js` and 1 more |
 
 ## Other

@@ -822,21 +822,26 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   `X402_UPTO_GAS_REFRESH_MS` (10 minutes; a fresh request past the memo): a key declared at boot is
   withdrawn from each declaring route's extensions object in place when a settler stops listing it
   and put back when it lists it again, a round with an unreadable client changes nothing, and a key
-  not declared at boot is never added (its bytes were not fitted) (`createGasSponsoringRefresher`). Sponsorship moves the one-time Permit2
+  not declared at boot is never added (its bytes were not fitted) (`createGasSponsoringRefresher`). Sponsorship moves each payment's own Permit2
   approval's gas to the facilitator; the settled amount is still the meter's, capped at the quote
   (`src/upto-gas-sponsoring.js`, `scripts/test-upto-gas-sponsoring.js`). A payment asks for
   sponsorship when a sponsoring key's `info` carries any field of the signed approval (the 2612
   permit's from, asset, spender, amount, nonce, deadline and signature; or `signedTransaction`)
   with a value other than null, and one whose signed field is not a string is refused before x402
   verification, so nothing settles (`gas_sponsoring_malformed`: the facilitator coerces such a field); a copied route declaration
-  asks for nothing. One that asks is refused before x402 verification, uncharged,
+  asks for nothing. An eip2612GasSponsoring permit whose amount is not the payment's own
+  (`permit2Authorization.permitted.amount`; agent402-mcp 0.23.2 signed the largest uint256) is refused before x402
+  verification, uncharged (`gas_sponsoring_permit_amount`, `sponsoredPermitAmountMismatch`): the payment contract
+  would refuse it; an equal amount and a payment with no sponsoring are judged as before. A 412
+  `permit2_allowance_required` answer (x402 core's status for a short allowance) is kept in the payment refusal
+  record under that reason (`src/payment-refusals.js`). One that asks is refused before x402 verification, uncharged,
   unless it pays on the upto scheme, the key is declared now and the day reads open (no place taken
   there); after a verification that passed comes admission, the only gate: the request's own place
 (`__uptoGasPlace`: its verified payer and client network, `clientNetworkOf`: IPv6 /48, IPv4 /24; a
 payment with neither, or with no request to follow, is refused there) is judged on approvals booked in
 `X402_UPTO_GAS_SPONSOR_DAILY_MAX` (default 500, rolling 24 h, shared store plus this process's copy)
 PLUS the places runs in flight hold in this process. A payer runs or waits with one at a time
-(`gas_sponsoring_one_at_a_time`) and books at most `perPayerDaily` (20) a day; a network books and
+(`gas_sponsoring_one_at_a_time`) and books at most `X402_UPTO_GAS_SPONSOR_PER_PAYER_DAILY` (default 20) a day; a network books and
 holds at most `uptoGasNetworkDaily(cap)` together (a twenty-fifth of the cap, at least one: 20 of 500),
 and the last `uptoGasReserve(cap)` places (a fifth: 100 of 500) are kept for networks with none booked or held
 today (`gas_sponsoring_used_today`). A payment whose places are all held by runs in flight waits up
@@ -846,8 +851,14 @@ waiting caller out. A place admitted is never refused at the settle (no settle-t
 budget). agent402-mcp signs the sponsored permit for the accept's amount
 (`mcp/x402-schemes.js`): the upto payment contract's settleWithPermit takes a permit only when its value
 equals the permitted amount, so a sponsored approval covers one payment, a wallet that has not approved
-Permit2 itself asks on every call, and one that has approved it asks for nothing (`mcp/test-upto-permit.js`
-runs the reference facilitator verify on the package's payload). A place is booked, once, under its own payer and
+Permit2 itself asks on every call whose allowance is short (a settle below the ceiling can leave enough for a cheaper
+next call), and one that has approved it asks for nothing (`mcp/test-upto-permit.js`
+runs the reference facilitator verify on the package's payload). Concurrent sponsored calls from one wallet share its
+USDC permit nonce, so only one sponsored payment per payer runs at a time (the one-at-a-time rule above); a second that
+verified against a stale nonce fails its x402 settle, uncharged. agent402-mcp queues its own sponsored payments per
+wallet (`takeSponsoredTurn`: the next starts after the previous paid call ends; a payment with no permit takes no
+turn), and a sponsored payment refused `permit2_allowance_required` (402 or 412) is paid again once, after at most
+`SPONSORED_RETRY_BOUND_MS` (2 s) for the nonce to read fresh, with a fresh read and signature and its amount held once. A place is booked, once, under its own payer and
 network, by an afterSettle note when the settle succeeded with a transaction, by a recovered settle
 (`settledByRecovery`), or by an unrecovered failure that may still land (`lateSettleCandidates`); it is
 given back when its run ends unsettled (`onVerifiedPaymentCanceled`, an unrecovered failure, the

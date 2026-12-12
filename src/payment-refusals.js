@@ -299,21 +299,38 @@ export function refusalReasonOf(req, res, rail = refusalRailOf(req).rail) {
   } catch { return "unclassified"; }
 }
 
+/** The code x402 core answers with status 412: a payment refused because
+ *  the wallet's Permit2 allowance is short (an agent402-mcp before 0.23.3
+ *  signing a sponsored permit the payment contract refuses lands here). */
+export const PERMIT2_ALLOWANCE_REQUIRED = "permit2_allowance_required";
+// Whether a 412 is x402 core's permit2_allowance_required: its
+// PAYMENT-REQUIRED header's error, else the body's code.
+function permit2RequiredOf(res) {
+  try {
+    if (res && Object.hasOwn(res, BODY_CODE) && res[BODY_CODE] === PERMIT2_ALLOWANCE_REQUIRED) return true;
+    const h = typeof res?.getHeader === "function" ? res.getHeader("payment-required") : null;
+    if (typeof h !== "string" || !h || h.length > 65536) return false;
+    return JSON.parse(Buffer.from(h, "base64").toString("utf8"))?.error === PERMIT2_ALLOWANCE_REQUIRED;
+  } catch { return false; }
+}
+
 /**
  * The refusal a finished request stands for, or null when it is not one:
- * it carried a payment credential and was answered 402, or another 4xx a
- * gate marked. `hadCredential` is the funnel's test (passed in, so this
+ * it carried a payment credential and was answered 402, a 412 x402 core
+ * answers for a short Permit2 allowance (reason permit2_allowance_required),
+ * or another 4xx a gate marked. `hadCredential` is the funnel's test (passed in, so this
  * module stays a leaf of the server).
  */
 export function refusalOfResponse(req, res, { hadCredential, slug = null, routeClass = "direct", amountUsd = null } = {}) {
   try {
     const status = res?.statusCode;
     const mark = paymentRefusalMarkOf(req);
-    if (!(status === 402 || (mark && status >= 400 && status < 500))) return null;
+    const permit2 = status === 412 && !mark && permit2RequiredOf(res);
+    if (!(status === 402 || permit2 || (mark && status >= 400 && status < 500))) return null;
     if (typeof hadCredential === "function" && !hadCredential(req)) return null;
     const { rail, network } = refusalRailOf(req);
     if (!rail) return null;
-    const reason = refusalReasonOf(req, res, rail);
+    const reason = permit2 ? PERMIT2_ALLOWANCE_REQUIRED : refusalReasonOf(req, res, rail);
     // The coarse shape of a header that could not be read, never the header;
     // and, for a header refused unread or for its version, what it was built
     // of (key names, version, scheme, network; never a value inside payload).

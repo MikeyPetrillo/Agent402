@@ -1,0 +1,166 @@
+// Sponsored upto payments through the real stdio server (./index.js and
+// ./x402-schemes.js), against a stub host and a stub Base JSON-RPC:
+//   1) parallel calls from one wallet that each need a sponsored permit run
+//      one after another (the wallet's sponsored turn is kept until the paid
+//      call ends), so none is refused for a permit nonce another call used;
+//      calls that need no permit are not serialized;
+//   2) a sponsored payment refused permit2_allowance_required (412) after a
+//      stale nonce read is paid once more with a fresh read and signature, its
+//      amount held once; one refused again is not paid a third time; a call
+//      that carried no permit is never paid again.
+//
+// Offline: every read is answered by the stubs on port 0; no chain is read.
+//
+//   node mcp/test-upto-sponsored.js   (also run by mcp/test.js)
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { createServer } from "node:http";
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const INDEX = join(HERE, "index.js");
+let pass = 0;
+const fail = (msg) => { console.error("FAIL:", msg); process.exit(1); };
+const ok = (cond, msg) => { if (!cond) fail(msg); pass++; };
+const text = (r) => r.content?.map((c) => (c.type === "text" ? c.text : `<${c.type}>`)).join("\n") ?? "";
+const dirs = [];
+const tmp = () => { const d = mkdtempSync(join(tmpdir(), "a402-sponsored-")); dirs.push(d); return d; };
+const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64");
+const unb64 = (s) => JSON.parse(Buffer.from(String(s), "base64").toString("utf8"));
+
+const KEY = "0x" + "6e".repeat(32);
+const BASE_USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+const PAYTO = "0x000000000000000000000000000000000000dEaD";
+const CEILING = "134000";
+const uptoAccept = () => ({ scheme: "upto", network: "eip155:8453", amount: CEILING, asset: BASE_USDC, payTo: PAYTO, maxTimeoutSeconds: 240, extra: { name: "USD Coin", version: "2", facilitatorAddress: "0x00000000000000000000000000000000000fAc11" } });
+const SPONSORING = { eip2612GasSponsoring: { info: { description: "permit", version: "1" } } };
+
+// The chain as the stubs model it: the wallet's Permit2 allowance and its
+// token permit nonce (a settled sponsored payment uses the nonce up).
+// `staleReads` nonce reads answer the nonce before the current one, as a
+// load-balanced node behind the latest block does.
+const chain = { allowance: 0n, nonce: 5n, staleReads: 0 };
+// The host: `refuse` "stale" answers 412 permit2_allowance_required to a
+// permit whose nonce is not the current one; "always" answers 412 to every
+// paid request. Each paid request is held `holdMs` before its answer.
+const host = { refuse: "stale", holdMs: 0, paid: [], inFlight: 0, maxInFlight: 0, sponsoredInFlight: 0, maxSponsoredInFlight: 0 };
+const reset = (o = {}) => { Object.assign(chain, { allowance: 0n, nonce: 5n, staleReads: 0 }, o.chain || {}); Object.assign(host, { refuse: "stale", holdMs: 0, paid: [], inFlight: 0, maxInFlight: 0, sponsoredInFlight: 0, maxSponsoredInFlight: 0 }, o.host || {}); };
+
+const word = (n) => "0x" + BigInt(n).toString(16).padStart(64, "0");
+const rpc = createServer((req, res) => {
+  let b = ""; req.on("data", (c) => { b += c; }); req.on("end", () => {
+    let msg = {}; try { msg = JSON.parse(b); } catch { /* malformed */ }
+    const one = (m) => {
+      const data = String(m?.params?.[0]?.data || m?.params?.[0]?.input || "");
+      if (m?.method === "eth_chainId") return { jsonrpc: "2.0", id: m.id, result: "0x2105" };
+      if (data.startsWith("0xdd62ed3e")) return { jsonrpc: "2.0", id: m.id, result: word(chain.allowance) };
+      if (data.startsWith("0x7ecebe00")) {
+        const n = chain.staleReads > 0 ? (chain.staleReads--, chain.nonce - 1n) : chain.nonce;
+        return { jsonrpc: "2.0", id: m.id, result: word(n) };
+      }
+      return { jsonrpc: "2.0", id: m.id, error: { code: -32601, message: "unexpected" } };
+    };
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(Array.isArray(msg) ? msg.map(one) : one(msg)));
+  });
+});
+await new Promise((r) => rpc.listen(0, "127.0.0.1", r));
+const RPC = `http://127.0.0.1:${rpc.address().port}`;
+
+const row = (slug) => ({ slug, method: "POST", path: `/api/${slug}`, price: "$0.067", description: slug, category: "util", computePayable: false });
+const stub = createServer((req, res) => {
+  const send = (status, obj, headers = {}) => { res.writeHead(status, { "Content-Type": "application/json", ...headers }); res.end(JSON.stringify(obj)); };
+  const path = req.url.split("?")[0];
+  req.resume();
+  if (path === "/api/pricing") return send(200, { endpoints: [row("sp")], payment: { network: "base" } });
+  if (path === "/openapi.json") return send(200, { paths: {} });
+  if (path === "/api/skill-packs.json") return send(200, { packs: [] });
+  if (path !== "/api/sp") return send(404, {});
+  const pr = { x402Version: 2, resource: { url: `http://127.0.0.1${path}`, description: "paid", mimeType: "application/json" }, accepts: [uptoAccept()], extensions: SPONSORING };
+  const sig = req.headers["payment-signature"];
+  if (!sig) return send(402, {}, { "PAYMENT-REQUIRED": b64(pr) });
+  const payload = unb64(sig);
+  // A permit is a signed info (an echoed declaration carries no signature).
+  const signedInfo = payload?.extensions?.eip2612GasSponsoring?.info;
+  const info = typeof signedInfo?.signature === "string" ? signedInfo : null;
+  host.paid.push({ permit: Boolean(info), nonce: info?.nonce ?? null });
+  host.inFlight++; host.maxInFlight = Math.max(host.maxInFlight, host.inFlight);
+  if (info) { host.sponsoredInFlight++; host.maxSponsoredInFlight = Math.max(host.maxSponsoredInFlight, host.sponsoredInFlight); }
+  const answer = () => {
+    host.inFlight--;
+    if (info) host.sponsoredInFlight--;
+    const refused = host.refuse === "always" || (info && info.nonce !== chain.nonce.toString());
+    if (refused) return send(412, { error: "permit2_allowance_required" }, { "PAYMENT-REQUIRED": b64({ ...pr, error: "permit2_allowance_required" }) });
+    if (info) chain.nonce++;
+    send(200, { ok: true }, { "PAYMENT-RESPONSE": b64({ success: true, transaction: "0x" + "ab".repeat(32), network: "eip155:8453" }) });
+  };
+  if (host.holdMs) setTimeout(answer, host.holdMs); else answer();
+});
+await new Promise((r) => stub.listen(0, "127.0.0.1", r));
+const STUB = `http://127.0.0.1:${stub.address().port}`;
+
+const connect = async (env = {}) => {
+  const c = new Client({ name: "agent402-mcp-sponsoredtest", version: "0.0.0" });
+  await c.connect(new StdioClientTransport({
+    command: process.execPath,
+    args: [INDEX],
+    cwd: tmp(),
+    env: { ...process.env, AGENT402_URL: STUB, AGENT_KEY: KEY, SOLANA_AGENT_KEY: "", AGENT402_CREDITS_KEY: "", AGENT402_BUDGET: "", AGENT402_MAX_PER_CALL: "off", AGENT402_MAX_USD_PER_DAY: "", AGENT402_MAX_USD_PER_MONTH: "", AGENT402_CONFIG_DIR: tmp(), AGENT402_TELEMETRY: "off", AGENT402_ALLOW_PRIVATE_URLS: "1", AGENT402_BASE_RPC_URL: RPC, ...env },
+  }));
+  return c;
+};
+const call = (c, i = 0) => c.callTool({ name: "catalog.call", arguments: { slug: "sp", params: { text: String(i) } } });
+const spend = async (c) => JSON.parse(text(await c.callTool({ name: "payment.info", arguments: {} }))).spendControls;
+
+try {
+  // 1) Parallel sponsored calls from one wallet queue; unsponsored ones do not.
+  {
+    const c = await connect();
+    try {
+      reset({ host: { holdMs: 150 } });
+      const out = await Promise.all([0, 1, 2].map((i) => call(c, i)));
+      ok(out.every((r) => !r.isError), `three parallel calls that each need a sponsored permit are all paid: ${out.map((r) => text(r).slice(0, 120)).join(" | ")}`);
+      ok(host.paid.length === 3 && host.paid.every((p) => p.permit) && host.maxSponsoredInFlight === 1, `they ran one after another, each with its own permit, none refused (paid ${host.paid.length}, most in flight ${host.maxSponsoredInFlight})`);
+      ok(host.paid.map((p) => p.nonce).join() === "5,6,7", `each permit carries the nonce the one before it left (${host.paid.map((p) => p.nonce).join()})`);
+      reset({ chain: { allowance: 10n ** 12n }, host: { holdMs: 150 } });
+      const free = await Promise.all([0, 1, 2].map((i) => call(c, i)));
+      ok(free.every((r) => !r.isError) && host.paid.length === 3 && host.paid.every((p) => !p.permit) && host.maxInFlight > 1, `control: calls from an approved wallet carry no permit and are not serialized (most in flight ${host.maxInFlight}; ${JSON.stringify(host.paid)}; ${free.map((r) => text(r).slice(0, 160)).join(" | ")})`);
+      console.log("sponsored: one wallet's sponsored payments queue; unsponsored ones run in parallel ✓");
+    } finally { await c.close().catch(() => {}); }
+  }
+
+  // 2) A stale nonce read: refused 412, paid once more with a fresh read; held once.
+  {
+    const c = await connect({ AGENT402_BUDGET: "0.2" });
+    try {
+      reset({ chain: { staleReads: 1 } });
+      const r = await call(c);
+      ok(!r.isError && /"ok":true/.test(text(r)), `a sponsored call refused after a stale nonce read is paid once more and served: ${text(r).slice(0, 300)}`);
+      ok(host.paid.length === 2 && host.paid.every((p) => p.permit) && host.paid.map((p) => p.nonce).join() === "4,5", `two paid requests: the stale nonce, then the fresh one (${JSON.stringify(host.paid)})`);
+      const sc = await spend(c);
+      ok(sc.spentThisSessionUsd === 0.134 && sc.heldThisSessionUsd === 0, `its amount is booked once and the refused payment is not held, inside a $0.2 budget: ${JSON.stringify(sc)}`);
+    } finally { await c.close().catch(() => {}); }
+    // Refused again: never a third payment, and the wallet's turn is given back.
+    const d = await connect();
+    try {
+      reset({ host: { refuse: "always" } });
+      const r = await call(d);
+      ok(r.isError && /Permit2/.test(text(r)) && host.paid.length === 2 && host.paid.every((p) => p.permit), `a sponsored call refused twice is paid twice, never three times (${host.paid.length}): ${text(r).slice(-300)}`);
+      reset();
+      const next = await call(d, 1);
+      ok(!next.isError && host.paid.length === 1, `the next sponsored call from that wallet takes the turn and is paid (${host.paid.length}): ${text(next).slice(0, 200)}`);
+      reset({ chain: { allowance: 10n ** 12n }, host: { refuse: "always" } });
+      const plain = await call(d, 2);
+      ok(plain.isError && host.paid.length === 1 && !host.paid[0].permit, `control: a call that carried no permit, refused the same way, is never paid again (${host.paid.length})`);
+      console.log("sponsored: a refused sponsored permit is paid once more with a fresh read, never twice more ✓");
+    } finally { await d.close().catch(() => {}); }
+  }
+} finally {
+  stub.close();
+  rpc.close();
+  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+}
+console.log(`agent402-mcp sponsored upto: ${pass} checks passed`);

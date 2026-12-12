@@ -212,7 +212,8 @@ try {
 }
 
 // The same for .claude/rules/payments.md: the per-day floor of the
-// returning-wallet bar and the three Tempo gas sponsorship caps.
+// returning-wallet bar, the three Tempo gas sponsorship caps and the upto
+// Permit2 sponsorship's day cap and per-wallet share.
 {
   const pay = readFileSync(new URL("../.claude/rules/payments.md", import.meta.url), "utf8").replace(/\s+/g, " ");
   const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
@@ -221,8 +222,18 @@ try {
     ["TEMPO_GAS_SPONSOR_DAILY_MAX_USD", "5", "src/tempo-charge-sponsor.js", /dailyMaxUsd: 5\b/],
     ["TEMPO_GAS_SPONSOR_PAYER_DAILY_MAX_USD", "1", "src/tempo-charge-sponsor.js", /payerDailyMaxUsd: 1\b/],
     ["TEMPO_GAS_SPONSOR_MAX_FEE_USD", "0.01", "src/tempo-charge-sponsor.js", /maxFeeUsd: 0\.01\b/],
+    ["X402_UPTO_GAS_SPONSOR_DAILY_MAX", "500", "src/upto-gas-budget.js", /dailyMax: 500\b/],
+    ["X402_UPTO_GAS_SPONSOR_PER_PAYER_DAILY", "20", "src/upto-gas-budget.js", /perPayerDaily: 20\b/],
   ]) {
     ok(inSrc.test(read(file)) && new RegExp(`\`${name}\`[^.;]{0,60}default \`?${dflt.replace(/[./]/g, (c) => `\\${c}`)}`).test(pay), `.claude/rules/payments.md names ${name} with the default ${file} holds (${dflt})`);
+  }
+  // The upto Permit2 sponsorship's two caps: the public variable table
+  // (wiki) and the configuration reference say the default the code holds.
+  const { UPTO_GAS_SPONSOR_DEFAULTS: D } = await import("../src/upto-gas-budget.js");
+  const wiki = read("wiki/Self-Hosting-Variables.md");
+  for (const [name, dflt] of [["X402_UPTO_GAS_SPONSOR_DAILY_MAX", D.dailyMax], ["X402_UPTO_GAS_SPONSOR_PER_PAYER_DAILY", D.perPayerDaily]]) {
+    const row = wiki.split("\n").find((l) => l.startsWith(`| \`${name}\` |`)) || "";
+    ok(new RegExp(`\\(default ${dflt}[;)]`).test(row) && new RegExp(`\\(default ${dflt}[;)]`).test(String(config.vars[name] || "")), `wiki/Self-Hosting-Variables.md and docs/configuration.json give ${name} the default src/upto-gas-budget.js holds (${dflt})`);
   }
 }
 

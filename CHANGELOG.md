@@ -18,12 +18,25 @@ MCP:
   (`0x000000000022D473030F116dDEE9F6B43aC78BA3`) as its spender, which the
   facilitator submits and pays the gas for. A wallet that approves Permit2
   itself needs no sponsorship.
+- agent402-mcp 0.23.3 runs one wallet's sponsored payments one after another,
+  so parallel calls from that wallet wait their turn instead of being refused,
+  and pays a sponsored call refused for a short Permit2 allowance once more,
+  with a fresh read and a fresh permit, since a public RPC can answer a nonce
+  from behind the latest block.
 
 Payments:
 - A server sponsors up to 500 Permit2 approvals in a rolling 24 hours by
   default, up to 20 for one wallet, since each call from a wallet that has not
-  approved Permit2 itself takes its own sponsored approval; a refused
-  sponsorship is not charged.
+  approved Permit2 itself takes its own sponsored approval when its Permit2
+  allowance is short; a refused sponsorship is not charged.
+- Correction to the 2.28.2 entry below: the unlimited permit agent402-mcp
+  0.23.2 signed is one the payment contract refuses, so its sponsored payments
+  were refused before settlement and not charged; update to agent402-mcp
+  0.23.3.
+- A sponsored permit for an amount other than its payment's own is refused
+  before verification and not charged, with the words to update agent402-mcp,
+  and `X402_UPTO_GAS_SPONSOR_PER_PAYER_DAILY` sets one wallet's daily share on
+  a self-hosted server.
 
 ## v2.28.2 - 2026-12-11
 

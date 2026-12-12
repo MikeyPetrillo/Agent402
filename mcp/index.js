@@ -50,7 +50,7 @@ import { format } from "node:util";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { quoteOf, guardSigning, signedExpirySeconds, MAX_VALIDITY_SECONDS, knownAsset } from "./known-assets.js";
 import { sessionMode as sessionModeOf } from "./mpp-session-pay.js";
-import { exactBeforeUpto, unpayableSchemes, uptoClientOf, DEFAULT_BASE_RPC_URL, permit2ApprovalMissing, signedSchemes, ownUptoUsd, receiptKeysLoader, OWN_RECEIPT_HEADER } from "./x402-schemes.js";
+import { exactBeforeUpto, unpayableSchemes, uptoClientOf, DEFAULT_BASE_RPC_URL, permit2ApprovalMissing, sponsoredPermitOf, signedSchemes, ownUptoUsd, receiptKeysLoader, OWN_RECEIPT_HEADER } from "./x402-schemes.js";
 import { parseNetworkPrefs, withNetworkPreference, distrustFetch } from "./networks.js";
 import { fetchDiscovery, discoveryFailure, getDiscoveryJson } from "./discovery.js";
 import { awaitJob, shouldRequestAsync, AsyncJobPendingError, DEFAULT_ASYNC_TIMEOUT_MS, jobState } from "./async-job.js";
@@ -607,9 +607,28 @@ const WALLETS = { evm: Boolean(AGENT_KEY), solana: Boolean(SOLANA_AGENT_KEY) };
  *  (./x402-schemes.js exactBeforeUpto). The signing guard prices an upto
  *  accept by its amount, the ceiling, so every cap holds against the most the
  *  call may cost. */
+// The upto client registered last (the same wallet and RPC on every client):
+// its awaitFreshPermitRead serves the one retry of a refused sponsored permit.
+let uptoClient = null;
+/** Whether an answer refuses an upto payment for the Permit2 allowance
+ *  (permit2_allowance_required, on a 402 or the 412 x402 core answers), read
+ *  from its body and its PAYMENT-REQUIRED header. */
+async function permit2Refused(res) {
+  if (res.status !== 402 && res.status !== 412) return false;
+  if (permit2ApprovalMissing(await res.clone().text().catch(() => ""))) return true;
+  const h = res.headers.get("payment-required");
+  if (!h || h.length > 65536) return false;
+  try { return permit2ApprovalMissing(Buffer.from(h, "base64").toString("utf8")); } catch { return false; }
+}
 async function registerUpto(client, privateKeyToAccount) {
   const { UptoEvmScheme } = await import("@x402/evm/upto/client");
-  client.register("eip155:*", uptoClientOf(UptoEvmScheme, evmAccount(privateKeyToAccount), { rpcUrl: BASE_RPC_URL || DEFAULT_BASE_RPC_URL, customRpc: Boolean(BASE_RPC_URL) }));
+  // A catalog call that signs a sponsored permit keeps the wallet's sponsored
+  // turn until the call ends (the finally in the paid call releases it), so
+  // parallel calls from this wallet queue instead of being refused one at a
+  // time by the server; with no call to follow, the turn is released at once.
+  const hold = (release) => { const e = signCtx.getStore(); if (!e) return false; e.releaseSponsored = release; return true; };
+  uptoClient = uptoClientOf(UptoEvmScheme, evmAccount(privateKeyToAccount), { rpcUrl: BASE_RPC_URL || DEFAULT_BASE_RPC_URL, customRpc: Boolean(BASE_RPC_URL), hold });
+  client.register("eip155:*", uptoClient);
   client.registerPolicy(exactBeforeUpto);
 }
 
@@ -1082,6 +1101,26 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
           return redirectRefusal(first);
         }
         res = await collect(first);
+        // A sponsored permit refused for the allowance: a load-balanced public
+        // RPC can answer a nonce or allowance from behind the latest block, and
+        // the refusal came before settlement, so nothing was charged. Once,
+        // never more and never for a payment that carried no permit: the
+        // wallet's sponsored turn is given back, a bounded wait (at most
+        // SPONSORED_RETRY_BOUND_MS) lets the nonce read fresh, and the call is
+        // paid again with a fresh read and a fresh signature. Its amount stays
+        // held once (this entry): the refused payment is not held.
+        if (entry.sent && entry.payload?.accepted?.scheme === "upto" && sponsoredPermitOf(entry.payload) && await permit2Refused(res)) {
+          const refused = entry.payload;
+          if (typeof entry.releaseSponsored === "function") { const r = entry.releaseSponsored; entry.releaseSponsored = null; r(); }
+          await uptoClient?.awaitFreshPermitRead?.(refused).catch(() => false);
+          Object.assign(entry, { signed: false, sent: false, payload: null, until: undefined, refusal: null, retriedPermit: true });
+          const again = await signCtx.run(entry, () => payFetch(url, { ...paidInit, headers: { ...init.headers, ...asyncHeaders, ...hintHeaders } }));
+          if (isRedirect(again)) {
+            if (entry.sent) holdPayment(entry.usd);
+            return redirectRefusal(again);
+          }
+          res = await collect(again);
+        }
       }
       catch (e) {
         // Once a payment was sent, any failure (a job still running, a dropped
@@ -1126,11 +1165,13 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
           holdPayment(entry.usd, until);
           heldNote = ` A payment of $${entry.usd} was sent with this request and ${new URL(DEFAULT_URL).host} does not settle a failed answer: it stays held against AGENT402_BUDGET until its authorization expires unused (${new Date(until).toISOString()}), then is released, never charged.`;
         } else { holdPayment(entry.usd); heldNote = ` A payment of $${entry.usd} was sent with this request, so its outcome is unknown: it stays held against AGENT402_BUDGET for this session.`; }
-        if (res.status === 402 && entry.payload?.accepted?.scheme === "upto" && permit2ApprovalMissing(await res.clone().text().catch(() => ""))) heldNote += ` ${PERMIT2_NOTE}`;
+        if (entry.payload?.accepted?.scheme === "upto" && await permit2Refused(res)) heldNote += ` ${PERMIT2_NOTE}`;
       }
     } finally {
       // Released only once its amount is booked as spent or held above.
       pendingSpend.delete(entry);
+      // The wallet's sponsored turn (./x402-schemes.js), if this call took one.
+      if (typeof entry.releaseSponsored === "function") entry.releaseSponsored();
     }
   } else if (tool.computePayable) {
     // No wallet: pay with compute up front, solving before the call skips the

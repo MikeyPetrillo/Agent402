@@ -36,6 +36,7 @@ import { BOARD_REFRESH_MS } from "./refresh-cadence.js";
 import { tempoGasSponsorConfig, chargeSponsorAccount } from "./tempo-charge-sponsor.js";
 import { settleFirstCopyOn, SETTLE_FIRST_MARK, SETTLE_FIRST_HISTORY_2026_11_22 } from "./settle-first-copy.js";
 import { lifetimeMs as priceWebhookLifetimeMs, maxPerRegistrant as priceWebhookMaxPerRegistrant } from "./price-webhooks.js";
+import { UPTO_GAS_SPONSOR_DEFAULTS } from "./upto-gas-budget.js";
 import { cheaperRetryEnabled } from "./cheaper-retry.js";
 import { burnEnabled } from "./tools/video-join-kit.js";
 import { REVISIT_CAP_MS, DAILY_BUDGET, REGISTRATION_HOURLY_MAX, REGISTRATION_HOST_HOURLY_MAX, REGISTRATION_PACE_MS, THROTTLE_DEFAULT_MS, THROTTLE_MAX_MS, REQUEST_LOG_KEEP_MS, revisitIntervalMs, probeShareLabel } from "./seller-load.js";
@@ -90,7 +91,10 @@ const ENTRIES = [
     title: "Sponsored Permit2 approvals on every call",
     items: [
       "MCP: agent402-mcp 0.23.3 signs the sponsored Permit2 permit for each payment's own amount, which is what the payment contract accepts, so a wallet that never approved Permit2 pays room-types-batch and policy-finder on every call: each such payment carries its own permit, with Permit2 (`0x000000000022D473030F116dDEE9F6B43aC78BA3`) as its spender, which the facilitator submits and pays the gas for. A wallet that approves Permit2 itself needs no sponsorship.",
-      "Payments: A server sponsors up to 500 Permit2 approvals in a rolling 24 hours by default, up to 20 for one wallet, since each call from a wallet that has not approved Permit2 itself takes its own sponsored approval; a refused sponsorship is not charged.",
+      "MCP: agent402-mcp 0.23.3 runs one wallet's sponsored payments one after another, so parallel calls from that wallet wait their turn instead of being refused, and pays a sponsored call refused for a short Permit2 allowance once more, with a fresh read and a fresh permit, since a public RPC can answer a nonce from behind the latest block.",
+      `Payments: A server sponsors up to ${UPTO_GAS_SPONSOR_DEFAULTS.dailyMax} Permit2 approvals in a rolling 24 hours by default, up to ${UPTO_GAS_SPONSOR_DEFAULTS.perPayerDaily} for one wallet, since each call from a wallet that has not approved Permit2 itself takes its own sponsored approval when its Permit2 allowance is short; a refused sponsorship is not charged.`,
+      "Payments: Correction to the 2.28.2 entry below: the unlimited permit agent402-mcp 0.23.2 signed is one the payment contract refuses, so its sponsored payments were refused before settlement and not charged; update to agent402-mcp 0.23.3.",
+      "Payments: A sponsored permit for an amount other than its payment's own is refused before verification and not charged, with the words to update agent402-mcp, and `X402_UPTO_GAS_SPONSOR_PER_PAYER_DAILY` sets one wallet's daily share on a self-hosted server.",
     ],
   },
   {
