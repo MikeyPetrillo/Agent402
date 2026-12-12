@@ -283,12 +283,14 @@ token value, so an unstyled control or a bare `<small>` fails as a literal would
 - A label/value table (a stat panel, a cost list) is `.ml-kv`: label and value stay whole, and on a
   phone a value that does not fit beside its label drops under it. A row of stats is `.ml-stat-row`:
   on a phone each figure stacks over its label.
-- No style attribute is served. A page module may still write `style="..."`; the shell
-  (`ledgerShell`, `src/style-attributes.js`) moves each one into the page's stylesheet as a rule on
-  `data-style` with the same text, weighted above every site rule, so a strict `style-src-attr`
-  policy holds and a selector that reads the inline text (`[style*=...]`) reads `[data-style*=...]`
-  too. A script that hides and shows an element uses the `hidden` attribute, not a cleared
-  `el.style` value.
+- No style attribute is served, and the page policy applies none: its `style-src` names only the
+  hash of each stylesheet the server wrote (`src/style-hash.js`; a template opens one with
+  `STYLE_OPEN`). A page module may still write `style="..."`; the shell (`ledgerShell`,
+  `src/style-attributes.js`) moves each one into the page's stylesheet as a rule on `data-style`
+  with the same text, weighted above every site rule, and a selector that reads the inline text
+  (`[style*=...]`) reads `[data-style*=...]` too. A page script writes classes into markup, never a
+  style attribute, and sets a computed value (a series color) through `el.style`. A script that
+  hides and shows an element uses the `hidden` attribute, not a cleared `el.style` value.
 - Radius: `var(--radius)` (4px) on every surface and control, `var(--radius-pill)` on the
   primary button alone, 50% for dots. The guard rejects any other radius.
 
