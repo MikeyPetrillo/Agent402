@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1307 variables in 127 groups.
+1305 variables in 127 groups.
 
 ## Contents
 
@@ -1432,13 +1432,11 @@ holds it.
 | `SOLANA_LB_TX_CONCURRENCY` | Transaction reads in flight per payTo in a Solana board scan (1 to 32). Unset = 2, which keeps the paced public lane's queue short for other readers. |  | `src/solana-leaderboard.js` |
 | `SOLANA_LEADERBOARD` | Solana leaderboard. | `on` | `src/solana-leaderboard.js` |
 | `SOLANA_RPCS` | Solana RPC endpoints. |  | `src/solana-history-rpc.js` |
-| `SOLANA_RPC_RELAY` | The narrow Solana RPC relay at /api/solana-relay (a recent blockhash and the listed USDC mints only, read through the keyed Solana RPC and cached), serving only a request that names one of this server's own Solana payTo addresses in X-Agent402-Pay-To or ?payTo=: on while ALCHEMY_API_KEY and SOLANA_WALLET_ADDRESS are set; off turns it off and the route answers 404. |  | `src/solana-rpc-relay.js` |
-| `SOLANA_RPC_RELAY_KEYED_DAILY_MAX` | The Solana RPC relay's daily share of the keyed lane's shared call ceiling (upstream reads; a cached answer takes none; default one twentieth of HARDCAP_ALCHEMY_CALLS, a set value held to at most half of it). Past it the relay makes no read and answers a JSON-RPC error that agent402-mcp falls back from to its other RPC. |  | `src/upstream-hard-caps.js` |
 | `SOLANA_RPC_URL` | Solana RPC endpoint URL; unset, the keyed lane when ALCHEMY_API_KEY is set, else the public endpoint listed as the default. | `https://solana-rpc.publicnode.com` | `src/solana-buyer.js`, `src/solana-history-rpc.js`, `src/tools/solana-intel-kit.js` and 1 more |
 | `SOLANA_UPSTREAM_BUYER_ADDRESS` | Solana upstream buyer address (read by the yearly totals instead of deriving it from the key). |  | `src/payee-totals.js` |
 | `SOLANA_UPSTREAM_BUYER_KEY` | Private key of the Solana spending wallet route-execute buys with (a credential, set on the host). |  | `src/payee-totals.js`, `src/solana-buyer.js` |
 | `SOLANA_UPSTREAM_BUYER_LOW_USD` | Solana upstream buyer low, in USD. | `0.5` | `src/solana-buyer.js` |
-| `SOLANA_WALLET_ADDRESS` | Solana address that receives USDC; without it the Solana option is left out of every 402. |  | `src/own-wallets.js`, `src/payments.js`, `src/server.js` and 2 more |
+| `SOLANA_WALLET_ADDRESS` | Solana address that receives USDC; without it the Solana option is left out of every 402. |  | `src/own-wallets.js`, `src/payments.js`, `src/server.js` and 1 more |
 
 ## SOLVADOR
 

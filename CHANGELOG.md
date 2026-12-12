@@ -40,8 +40,9 @@ MCP:
   sent. The RPC's address is never printed.
 - agent402-mcp 0.23.2 builds a Solana payment from the https RPC named in
   `AGENT402_SOLANA_RPC_URL` when it is set, and otherwise from a public Solana
-  RPC endpoint whose terms allow automated use, and tries again, up to twice
-  and before anything is sent, when the RPC refuses for rate limit.
+  RPC endpoint whose terms allow automated use, for its catalog calls and
+  `pay.fetch` alike, and tries again, up to twice and before anything is sent,
+  when the RPC refuses for rate limit or does not answer.
 
 Surfaces:
 - Free `GET /api/catalog-changes` lists the catalog's dated changes (tools and
@@ -56,27 +57,6 @@ Site:
   `cmd /c`.
 - A page that fails answers the site's error page, with its navigation and
   noindex.
-
-### 2026-12-11 (Solana relay; on a server whose keyed Solana RPC is set)
-MCP:
-- agent402-mcp 0.23.2 builds a Solana mainnet payment to Agent402 itself (its
-  own catalog calls, never `pay.fetch` to another seller) in a listed mint
-  from `POST /api/solana-relay`, naming the payment's payTo, when
-  `AGENT402_SOLANA_RPC_URL` is unset, and from the public endpoint when the
-  relay cannot answer; with `AGENT402_SOLANA_RELAY` set to `off` it never uses
-  it.
-
-Surfaces:
-- On a server whose keyed Solana RPC is set, `POST /api/solana-relay` is a
-  free Solana JSON-RPC relay that serves only payments to Agent402: a request
-  names the payTo of the payment it builds in `X-Agent402-Pay-To` (or the
-  `payTo` query parameter), and one that names no payTo, or a payTo that is
-  not this server's own Solana address, is refused. It answers from cache:
-  `getLatestBlockhash`, whose options are ignored and which is read at
-  `confirmed`, and `getAccountInfo` for the payment mints our Solana accepts
-  carry, in base64, which takes any commitment and is answered from its read
-  at `confirmed`. Every other method, address and option is refused;
-  `SOLANA_RPC_RELAY=off` turns it off.
 
 ### 2026-12-11 (Form inboxes; on a server that sets `FORM_INBOX=on`)
 Tools:

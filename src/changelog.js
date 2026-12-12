@@ -38,7 +38,6 @@ import { settleFirstCopyOn, SETTLE_FIRST_MARK, SETTLE_FIRST_HISTORY_2026_11_22 }
 import { lifetimeMs as priceWebhookLifetimeMs, maxPerRegistrant as priceWebhookMaxPerRegistrant } from "./price-webhooks.js";
 import { cheaperRetryEnabled } from "./cheaper-retry.js";
 import { burnEnabled } from "./tools/video-join-kit.js";
-import { solanaRelaySetting } from "./solana-rpc-relay.js";
 import { REVISIT_CAP_MS, DAILY_BUDGET, REGISTRATION_HOURLY_MAX, REGISTRATION_HOST_HOURLY_MAX, REGISTRATION_PACE_MS, THROTTLE_DEFAULT_MS, THROTTLE_MAX_MS, REQUEST_LOG_KEEP_MS, revisitIntervalMs, probeShareLabel } from "./seller-load.js";
 
 // An entry about an offer that was removed before any server here sold it: kept
@@ -85,9 +84,6 @@ const WEBHOOK_PER_WALLET = priceWebhookMaxPerRegistrant();
 // the same item to a server that sets the switch).
 // The Onramp link route is registered only while its own key is set (server.js).
 const onrampSessionOffered = () => onrampConfig() !== null;
-// The Solana relay is served while the keyed Solana RPC is set and
-// SOLANA_RPC_RELAY is not off (src/solana-rpc-relay.js, server.js).
-export const solanaRelayShown = () => solanaRelaySetting().on;
 const ENTRIES = [
   {
     date: "2026-12-11",
@@ -96,20 +92,11 @@ const ENTRIES = [
       "Tools: mev-builder-share and mev-recent-blocks read the next relay when one holds fewer recent blocks than asked, and say so with `complete: false` when no relay holds them; mev-builder-share adds `requestedWindow`.",
       "Packages: agent402-model-provider 0.9.1: its README describes the host's prompt as tens of thousands of characters, the size that keeps the routed `auto` tier from being the primary model.",
       "MCP: agent402-mcp 0.23.2 pays an upto-only route (room-types-batch, policy-finder) from a wallet that never approved Permit2: those routes offer to sponsor the approval, and the package signs an EIP-2612 permit on Base that approves Permit2 (`0x000000000022D473030F116dDEE9F6B43aC78BA3`) to move an unlimited amount of that token from the wallet, once, which the facilitator submits and pays the gas for. Permit2 still moves only what each payment's own signature allows: after the permit each payment is signed on its own, for its own amount. The permit is signed for any Base `upto` offer whose 402 declares that sponsoring, Agent402's own routes and, through `pay.fetch`, other sellers'; its spender is always Permit2, whoever the seller is. To revoke the approval, set the token's allowance for Permit2 to 0 with an approve transaction from the wallet, which needs a little ETH on Base for gas. It signs one only when the wallet's Permit2 allowance was read and is short; when the Base RPC cannot be read it signs the Permit2 authorization alone, and a permit nonce it cannot read is answered in a fixed sentence that names `AGENT402_BASE_RPC_URL`, with nothing signed or sent. The RPC's address is never printed.",
-      "MCP: agent402-mcp 0.23.2 builds a Solana payment from the https RPC named in `AGENT402_SOLANA_RPC_URL` when it is set, and otherwise from a public Solana RPC endpoint whose terms allow automated use, and tries again, up to twice and before anything is sent, when the RPC refuses for rate limit.",
+      "MCP: agent402-mcp 0.23.2 builds a Solana payment from the https RPC named in `AGENT402_SOLANA_RPC_URL` when it is set, and otherwise from a public Solana RPC endpoint whose terms allow automated use, for its catalog calls and `pay.fetch` alike, and tries again, up to twice and before anything is sent, when the RPC refuses for rate limit or does not answer.",
       "Surfaces: Free `GET /api/catalog-changes` lists the catalog's dated changes (tools and skill packs added, retired and repriced), filtered by `since`, `kind`, `slug` and `limit`, so an agent knows when to run its own fixtures again.",
       "Site: Each skill pack has a fixture at `/skills/<pack>/fixture`, and as JSON at `/api/skill-packs/<pack>/fixture`: the pack's published example input and each step's own published example result, not a live run.",
       "Site: /integrations/mcp prints the Windows entry, which starts `npx` through `cmd /c`.",
       "Site: A page that fails answers the site's error page, with its navigation and noindex.",
-    ],
-  },
-  {
-    date: "2026-12-11",
-    title: "Solana relay",
-    shownWhen: solanaRelayShown,
-    items: [
-      "MCP: agent402-mcp 0.23.2 builds a Solana mainnet payment to Agent402 itself (its own catalog calls, never `pay.fetch` to another seller) in a listed mint from `POST /api/solana-relay`, naming the payment's payTo, when `AGENT402_SOLANA_RPC_URL` is unset, and from the public endpoint when the relay cannot answer; with `AGENT402_SOLANA_RELAY` set to `off` it never uses it.",
-      "Surfaces: On a server whose keyed Solana RPC is set, `POST /api/solana-relay` is a free Solana JSON-RPC relay that serves only payments to Agent402: a request names the payTo of the payment it builds in `X-Agent402-Pay-To` (or the `payTo` query parameter), and one that names no payTo, or a payTo that is not this server's own Solana address, is refused. It answers from cache: `getLatestBlockhash`, whose options are ignored and which is read at `confirmed`, and `getAccountInfo` for the payment mints our Solana accepts carry, in base64, which takes any commitment and is answered from its read at `confirmed`. Every other method, address and option is refused; `SOLANA_RPC_RELAY=off` turns it off.",
     ],
   },
   {

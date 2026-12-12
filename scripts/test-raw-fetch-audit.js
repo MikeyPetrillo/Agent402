@@ -78,7 +78,6 @@ const CALLS = {
     F("analytics proxy: fixed ingest and assets hosts, request path", { t: "init" }),
   ],
   "src/skills.js": [P],
-  "src/solana-rpc-relay.js": [F("the relay's pass-through default: the operator-configured Solana RPC, JSON-RPC POST of the listed methods only; the AbortSignal timeout rides in the init built at the call", { t: "init" })],
   "src/solana-history-rpc.js": [F("pass-through default; RPC lanes are configuration", { t: "init" })],
   "src/tempo-buyer.js": [
     F("Tempo RPC from configuration"),

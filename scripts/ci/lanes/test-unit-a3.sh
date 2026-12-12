@@ -91,8 +91,6 @@ t node scripts/test-recipes-page.js
 t node scripts/test-front-door-card-path.js
 # Default payer, server side: the free payee screen answers yes or no only (503 never reads as not listed), the purpose=pay seller check is counted with an install digest only, the card funnel events are a closed list, and README, the wiki, /terms and /privacy carry the lines the default payer needs (offline plus one FREE_MODE boot, port 0)
 t node scripts/test-default-payer.js
-# Solana RPC relay: only getLatestBlockhash (one shared cached answer, single-flight: 1,000 concurrent calls make one upstream read) and getAccountInfo of a listed payment mint; every other method, address, option, an oversized batch or body refused with no upstream read; the real payment scheme builds through it; the keyed upstream counted against its daily ceiling and never named in an answer or log (offline, port 0)
-t node scripts/test-solana-rpc-relay.js
 # Sponsored first call on a Tempo pull: a sender the gate marked unverified (a multisig envelope's own named account) never claims the once-per-wallet offer; the verified sender and every other rail are judged as before, and server.js asks before every claim (offline)
 t node scripts/test-sponsored-tempo-sender.js
 # The free one-time Onramp link for a short local wallet: off unless all three Onramp settings are set (a 404, and /llms.txt, /openapi.json and /api/pricing byte for byte the same on and off), the token request signed for exactly its method, host and path with one address and no client address, 400 before minting, 429 limited, 503 naming no address (offline plus two FREE_MODE boots, port 0)

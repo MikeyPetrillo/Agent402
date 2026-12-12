@@ -1,8 +1,10 @@
 // The Solana payment's RPC (./solana-rpc.js): AGENT402_SOLANA_RPC_URL names
-// the RPC a Solana payment is built from (https only, never printed), and a
-// build the RPC refused for rate limit (HTTP 429) is tried again, at most
-// twice, before the paid request exists, so a payment header is sent at most
-// once per call.
+// the RPC a Solana payment is built from (https only, never printed), else the
+// public endpoint src/rpc-terms.js records as allowed, for the catalog client
+// and pay.fetch alike; a build the RPC refused for rate limit (HTTP 429) or
+// that failed for a transient cause (a 5xx, a dropped connection) is tried
+// again, at most twice, before the paid request exists, so a payment header
+// is sent at most once per call.
 //
 // Offline: the real ExactSvmScheme with a throwaway key, a stub Solana RPC on
 // port 0 (answers 429 a set number of times, then the mint and a blockhash)
@@ -16,7 +18,7 @@ import { x402Client } from "@x402/core/client";
 import { wrapFetchWithPayment } from "@x402/fetch";
 import { registerExactSvmScheme } from "@x402/svm/exact/client";
 import { generateKeyPairSigner, getBase58Decoder } from "@solana/kit";
-import { solanaRpcUrlOf, registerSolanaExact, isRpcRateLimited, withRpcRetry, SOLANA_RPC_VAR, RPC_RETRY_DELAYS_MS, PUBLIC_SOLANA_RPC_URL } from "./solana-rpc.js";
+import { solanaRpcUrlOf, registerSolanaExact, isRpcRateLimited, isRpcTransient, withRpcRetry, SOLANA_RPC_VAR, RPC_RETRY_DELAYS_MS, PUBLIC_SOLANA_RPC_URL } from "./solana-rpc.js";
 
 let pass = 0;
 const fail = (msg) => { console.error("FAIL:", msg); process.exit(1); };
@@ -80,6 +82,18 @@ const schemeFor = (client, version, network) => {
   ok(schemeFor(plain, 2, MAINNET) === s.mainnet && s.mainnet.config?.rpcUrl === PUBLIC_SOLANA_RPC_URL, "without an RPC mainnet is built from the public endpoint");
   ok(schemeFor(plain, 1, "solana") === s.mainnetV1 && s.mainnetV1.config?.rpcUrl === PUBLIC_SOLANA_RPC_URL, "without an RPC v1 mainnet is built from the public endpoint");
   ok(new URL(PUBLIC_SOLANA_RPC_URL).hostname !== "api.mainnet-beta.solana.com", "the public endpoint is not the chain's own public RPC");
+  {
+    const { PERMITTED_RPC_SOURCES, PUBLICNODE_RPCS } = await import("../src/rpc-terms.js");
+    const host = new URL(PUBLIC_SOLANA_RPC_URL).hostname;
+    ok(PUBLICNODE_RPCS.solana === PUBLIC_SOLANA_RPC_URL && PERMITTED_RPC_SOURCES.some((src) => src.hosts.test(host)), "the public endpoint is recorded as allowed in src/rpc-terms.js");
+  }
+  {
+    const { readFileSync } = await import("node:fs");
+    const index = readFileSync(new URL("./index.js", import.meta.url), "utf8");
+    const calls = [...index.matchAll(/registerSolanaExact\(client, await solanaSigner\(\), \{([^}]*)\}\)/g)].map((m) => m[1].trim());
+    ok(calls.length === 2 && calls.every((c) => c === "rpcUrl: SOLANA_RPC_URL"), `the catalog client and pay.fetch build Solana payments the same way: the named RPC, else the public endpoint (${JSON.stringify(calls)})`);
+    ok(!/relay/i.test(readFileSync(new URL("./solana-rpc.js", import.meta.url), "utf8")) && !/SOLANA_RELAY|solana-relay/.test(index), "no relay is read or named");
+  }
 
   const rpc = new x402Client();
   const r = await registerSolanaExact(rpc, signer, { rpcUrl: "https://rpc.example.test/" });
@@ -186,13 +200,21 @@ try {
     ok(!msg.includes("STUBSECRET") && !msg.includes("127.0.0.1"), "the error never prints the RPC address");
     ok(msg.length <= 200, `the error fits a 200-character cut (${msg.length})`);
   }
-  // Control: a different RPC failure is not retried and is not called a rate limit.
+  // A transient failure (a 5xx) is tried again like a rate limit, and still
+  // failing it says the RPC did not answer; nothing is sent.
   {
-    const r = await run({ status: 500 });
-    ok(r.error && r.retries.length === 0 && r.rpcRequests === 1, `control: a 500 is not retried (${r.rpcRequests} reads)`);
-    ok(!String(r.error?.message).includes(SOLANA_RPC_VAR), "control: a 500 is not reported as a rate limit");
+    const r = await run({ status: 503 });
+    ok(r.error && r.retries.join(",") === "1,2" && r.rpcRequests === 3, `a 503 is tried again twice (${r.rpcRequests} reads)`);
+    ok(/did not answer/.test(String(r.error?.message)) && !/rate limit/.test(String(r.error?.message)), "a 503 is reported as an RPC that did not answer, not a rate limit");
+    ok(r.paid === 0, "nothing sent on a failed build");
+  }
+  // Control: a failure that is neither (a 400) is not retried.
+  {
+    const r = await run({ status: 400 });
+    ok(r.error && r.retries.length === 0 && r.rpcRequests === 1, `control: a 400 is not retried (${r.rpcRequests} reads)`);
     ok(r.paid === 0, "control: nothing sent on a failed build");
   }
+  ok(isRpcTransient(Object.assign(new Error("fetch failed"), { cause: Object.assign(new Error("x"), { code: "ECONNRESET" }) })) && isRpcTransient(Object.assign(new Error("HTTP error (502)"), { context: { statusCode: 502 } })) && !isRpcTransient(new Error("insufficient funds")) && !isRpcTransient(Object.assign(new Error("HTTP error (404)"), { context: { statusCode: 404 } })), "a dropped connection and a 5xx are transient; a 404 and another error are not");
   // A paid request that fails after it was sent is never retried here: the
   // retry is inside the build, which had already succeeded.
   {

@@ -173,11 +173,6 @@ const KNOWN_NON_CATALOG = new Set([
   // CDP_ONRAMP_* settings are set, which a CI boot leaves unset; the
   // configuration reference names it with that condition.
   "/api/onramp-session",
-  // The Solana RPC relay (src/solana-rpc-relay.js): served only while the keyed
-  // Solana RPC (ALCHEMY_API_KEY) is set and SOLANA_RPC_RELAY is not off, which a
-  // CI boot leaves unset; the configuration reference and the package README
-  // name it with that condition.
-  "/api/solana-relay",
   // Card front door (Stripe): served outside CATALOG, mounted with STRIPE_SECRET_KEY.
   "/api/buy", "/api/subscribe", "/api/credits/checkout", "/api/credits/claim", "/api/credits/balance",
   // Revoke a presented credits key (one answer for every key), mounted with the credits store.

@@ -138,8 +138,6 @@ const MORE_HEADERS = ["x-referrer-token", "x-referrer-buyer-agent-id", "prefer",
   const offerGate = await import("../src/mpp-offer-gate.js");
   // Read only with RETURNING_WALLET_PRICE=on (off on the boots below).
   const returningWallet = await import("../src/returning-wallet.js");
-  // Read only on the Solana relay's route, which the boots below leave off (no keyed RPC).
-  const solanaRelay = await import("../src/solana-rpc-relay.js");
   // Read only on a seller lookup that says purpose=pay (src/payer-checks.js), which the boots below never send.
   const payerChecks = await import("../src/payer-checks.js");
   // Reads a credits key's Authorization (one carrying "a402_"); timed on a long value of every shape, the key's prefix inside.
@@ -195,8 +193,6 @@ const MORE_HEADERS = ["x-referrer-token", "x-referrer-buyer-agent-id", "prefer",
     "web-bot-auth contentDigestMatches (content-digest)": (v) => webBotAuth.contentDigestMatches(v, Buffer.alloc(32)),
     "wallet-sign-in sessionOf (x-wallet-session)": (v) => walletSvc.sessionOf(v),
     "wallet-sign-in sessionHeaderShape (x-wallet-session)": (v) => walletSignIn.sessionHeaderShape(v),
-    "solana-rpc-relay requestPayTo (x-agent402-pay-to)": (v) => solanaRelay.requestPayTo({ headers: { "x-agent402-pay-to": v }, url: "/api/solana-relay" }),
-    "solana-rpc-relay requestPayTo (payTo query)": (v) => solanaRelay.requestPayTo({ headers: {}, url: `/api/solana-relay?payTo=${encodeURIComponent(v)}` }),
     "returning-wallet walletHintOf (x-agent402-wallet)": (v) => returningWallet.walletHintOf({ headers: { "x-agent402-wallet": v } }),
     "returning-wallet walletProofShape (x-agent402-wallet-proof)": (v) => returningWallet.walletProofShape(v),
     "payer-checks payerCheckEvent (x-agent402-install)": (v) => payerChecks.payerCheckEvent({ query: { purpose: "pay" }, headers: { "x-agent402-install": v } }, "index"),

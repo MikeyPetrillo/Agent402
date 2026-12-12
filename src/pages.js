@@ -1282,7 +1282,7 @@ const SKILL_PACK_PROMPT_SCHEMA = Object.freeze({
   },
 });
 
-export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershipProofs = [], solanaRelay = false } = {}) {
+export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershipProofs = [] } = {}) {
   const geoBlockOn = sanctionsGeoBlockEnabled();
   const paths = {};
   // MPP start-here set (src/mpp-flagship.js), already filtered to routes the
@@ -1773,26 +1773,6 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
         400: { description: "No seller named, or one longer than 512 characters." },
         404: { description: "The seller is not in this server's index (or names this server's own host)." },
         503: { description: "The index is still loading; retry after Retry-After seconds." },
-      },
-    },
-  };
-  // The Solana RPC relay (src/solana-rpc-relay.js), listed only while it is on.
-  if (solanaRelay) paths["/api/solana-relay"] = {
-    post: {
-      operationId: "postSolanaRpcRelay",
-      security: [],
-      summary: "Solana JSON-RPC relay for building an x402 payment to this server",
-      description: "Free. Serves only payments to this server: name the payTo of the payment being built in the X-Agent402-Pay-To header or the payTo query parameter; a request that names none, or a payTo that is not one of this server's own Solana addresses, is a JSON-RPC error. The two reads a Solana x402 exact payment is built from, served from cache: getLatestBlockhash (its params are ignored; one shared answer read at confirmed, a couple of seconds old at most) and getAccountInfo for a payment mint this server's Solana accepts carry (base64 encoding; a commitment of processed, confirmed or finalized is taken and answered from the one read at confirmed). Any other method, address or option, a batch of more than 2 calls, or a body over 2048 bytes is a JSON-RPC error. Nothing is sent or simulated. The agent402-mcp package reads it by default for a Solana payment to this server in a listed mint, never for a payment to another seller.",
-      parameters: [
-        { name: "X-Agent402-Pay-To", in: "header", required: false, description: "The payTo of the payment being built; it must be one of this server's own Solana addresses. One of this header or the payTo query parameter is required.", schema: { type: "string", maxLength: 64 } },
-        { name: "payTo", in: "query", required: false, description: "The same payTo, for a client that can set only the RPC address; read when the header is absent.", schema: { type: "string", maxLength: 64 } },
-      ],
-      tags: ["transparency"],
-      requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["jsonrpc", "method"], properties: { jsonrpc: { type: "string", enum: ["2.0"] }, id: { type: ["string", "integer", "null"] }, method: { type: "string", enum: ["getLatestBlockhash", "getAccountInfo"] }, params: { type: "array" } } }, example: { jsonrpc: "2.0", id: 1, method: "getLatestBlockhash", params: [] } } } },
-      responses: {
-        200: { description: "A JSON-RPC answer: the result, or an error for a call the relay does not serve.", content: { "application/json": { schema: { type: "object" } } } },
-        413: { description: "A body over 2048 bytes." },
-        429: { description: "Too many calls from this address; retry after Retry-After seconds." },
       },
     },
   };

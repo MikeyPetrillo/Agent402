@@ -57,15 +57,9 @@
         },
         {
           "name": "AGENT402_SOLANA_RPC_URL",
-          "description": "Optional https Solana mainnet RPC a Solana payment reads the token mint and a recent blockhash from (default: the Agent402 relay at /api/solana-relay for a payment to Agent402 in a listed mint on mainnet, else a public Solana RPC endpoint whose terms allow automated use, which can refuse a steady run of reads for rate limit). Never printed.",
+          "description": "Optional https Solana mainnet RPC a Solana payment reads the token mint and a recent blockhash from (default: a public Solana RPC endpoint whose terms allow automated use, which can refuse a steady run of reads for rate limit). Never printed.",
           "isRequired": false,
           "isSecret": true
-        },
-        {
-          "name": "AGENT402_SOLANA_RELAY",
-          "description": "Optional: off never builds a Solana payment from the Agent402 relay (the mint and blockhash reads then go to the public endpoint, or AGENT402_SOLANA_RPC_URL).",
-          "isRequired": false,
-          "isSecret": false
         },
         {
           "name": "AGENT402_NETWORKS",

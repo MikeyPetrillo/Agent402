@@ -87,8 +87,6 @@ await import("./test-upto.js");
 await import("./test-upto-permit.js");
 // A Solana payment's RPC: AGENT402_SOLANA_RPC_URL, and a rate-limited build tried again before anything is sent (./test-solana-rpc.js).
 await import("./test-solana-rpc.js");
-// The Agent402 Solana relay as a payment build's default RPC, with its fallbacks (./test-solana-relay.js).
-await import("./test-solana-relay.js");
 // 0-session) pay.fetch pays MPP sessions: open, vouchers, close, under the caps (./test-mpp-session.js).
 await import("./test-mpp-session.js");
 // 0-mpp) pay.fetch pays MPP Tempo charges, card charges through Link (opt-in), and links funding when short (./test-pay-mpp.js).
