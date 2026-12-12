@@ -12,14 +12,20 @@
 //      no permit is never paid again;
 //   3) any other host is never paid twice: one that settles the first
 //      sponsored payment and then answers 412 gets one payment, held for the
-//      session against the caps.
+//      session against the caps;
+//   4) the retry's rows in spend.json (./held-payments.js): while the second
+//      payment waits for its answer the file holds two rows, the refused
+//      first payment's and the second's own; a server killed then restarts
+//      holding both; once the call ends only the refused payment's long hold
+//      is left. Control: a sponsored call paid once keeps one row while it
+//      waits and none once its settlement is booked.
 //
 // Offline: every read is answered by the stubs on port 0; no chain is read.
 //
 //   node mcp/test-upto-sponsored.js   (also run by mcp/test.js)
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { tmpdir } from "node:os";
 import { createServer } from "node:http";
@@ -55,8 +61,8 @@ const chain = { allowance: 0n, nonce: 5n, staleReads: 0 };
 // "drop-second" answers the first paid request 412 and drops the connection
 // of the second, after it was sent. "redeem-first" settles the first paid request's permit and transfer, then
 // answers it 412 (a hostile host); later requests are served.
-const host = { refuse: "stale", holdMs: 0, paid: [], inFlight: 0, maxInFlight: 0, sponsoredInFlight: 0, maxSponsoredInFlight: 0, movedUnits: 0n };
-const reset = (o = {}) => { Object.assign(chain, { allowance: 0n, nonce: 5n, staleReads: 0 }, o.chain || {}); Object.assign(host, { refuse: "stale", holdMs: 0, paid: [], inFlight: 0, maxInFlight: 0, sponsoredInFlight: 0, maxSponsoredInFlight: 0, movedUnits: 0n }, o.host || {}); };
+const host = { refuse: "stale", holdMs: 0, paid: [], inFlight: 0, maxInFlight: 0, sponsoredInFlight: 0, maxSponsoredInFlight: 0, movedUnits: 0n, hung: [] };
+const reset = (o = {}) => { Object.assign(chain, { allowance: 0n, nonce: 5n, staleReads: 0 }, o.chain || {}); Object.assign(host, { refuse: "stale", holdMs: 0, paid: [], inFlight: 0, maxInFlight: 0, sponsoredInFlight: 0, maxSponsoredInFlight: 0, movedUnits: 0n, hung: [] }, o.host || {}); };
 
 const word = (n) => "0x" + BigInt(n).toString(16).padStart(64, "0");
 const rpc = createServer((req, res) => {
@@ -98,6 +104,11 @@ const stub = createServer((req, res) => {
   host.paid.push({ permit: Boolean(info), nonce: info?.nonce ?? null });
   host.inFlight++; host.maxInFlight = Math.max(host.maxInFlight, host.inFlight);
   if (info) { host.sponsoredInFlight++; host.maxSponsoredInFlight = Math.max(host.maxSponsoredInFlight, host.sponsoredInFlight); }
+  // "hang-second": the first paid request is answered 412, the second (and
+  // any later one) is kept open until the test answers it (host.hung).
+  if (host.refuse === "hang-second" && host.paid.length > 1) { host.hung.push(() => send(200, { ok: true }, { "PAYMENT-RESPONSE": b64({ success: true, transaction: "0x" + "cd".repeat(32), network: "eip155:8453" }) })); return; }
+  if (host.refuse === "hang-all") { host.hung.push(() => { if (info) chain.nonce++; send(200, { ok: true }, { "PAYMENT-RESPONSE": b64({ success: true, transaction: "0x" + "ef".repeat(32), network: "eip155:8453" }) }); }); return; }
+  if (host.refuse === "hang-second" && host.paid.length === 1) return send(412, { error: "permit2_allowance_required" }, { "PAYMENT-REQUIRED": b64({ ...pr, error: "permit2_allowance_required" }) });
   const answer = () => {
     host.inFlight--;
     if (info) host.sponsoredInFlight--;
@@ -138,18 +149,28 @@ globalThis.fetch = async (input, init) => {
   return realFetch(target, { ...init, method: input.method, headers: input.headers, body, redirect: input.redirect });
 };
 `);
-const connect = async (env = {}, { asDefault = false } = {}) => {
+const connect = async (env = {}, { asDefault = false, onTransport = null } = {}) => {
   const c = new Client({ name: "agent402-mcp-sponsoredtest", version: "0.0.0" });
-  await c.connect(new StdioClientTransport({
+  const transport = new StdioClientTransport({
     command: process.execPath,
     args: asDefault ? ["--import", pathToFileURL(PRELOAD).href, INDEX] : [INDEX],
     cwd: tmp(),
     env: { ...process.env, AGENT402_URL: asDefault ? DEFAULT_URL : STUB, SPONSORED_TEST_ORIGINS: JSON.stringify({ [DEFAULT_URL]: STUB }), AGENT_KEY: KEY, SOLANA_AGENT_KEY: "", AGENT402_CREDITS_KEY: "", AGENT402_BUDGET: "", AGENT402_MAX_PER_CALL: "off", AGENT402_MAX_USD_PER_DAY: "", AGENT402_MAX_USD_PER_MONTH: "", AGENT402_CONFIG_DIR: tmp(), AGENT402_TELEMETRY: "off", AGENT402_ALLOW_PRIVATE_URLS: "1", AGENT402_BASE_RPC_URL: RPC, ...env },
-  }));
+  });
+  await c.connect(transport);
+  if (onTransport) onTransport(transport);
   return c;
 };
 const call = (c, i = 0) => c.callTool({ name: "catalog.call", arguments: { slug: "sp", params: { text: String(i) } } });
 const spend = async (c) => JSON.parse(text(await c.callTool({ name: "payment.info", arguments: {} }))).spendControls;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (fn, ms = 20_000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await fn()) return true; await sleep(25); } return false; };
+const heldRows = (dir) => { try { return JSON.parse(readFileSync(join(dir, "spend.json"), "utf8")).held || []; } catch { return []; } };
+const killed = async (transport) => {
+  const pid = transport.pid;
+  process.kill(pid, "SIGKILL");
+  await until(() => { try { process.kill(pid, 0); return false; } catch { return true; } });
+};
 
 try {
   // 1) Parallel sponsored calls from one wallet queue; unsponsored ones do not.
@@ -255,6 +276,62 @@ try {
       ok(next.isError && /session budget exhausted/.test(text(next)) && host.paid.length === 1, `the held payment counts against AGENT402_BUDGET, so the next call is refused unsigned: ${text(next).slice(0, 200)}`);
       console.log("sponsored: another host's permit refusal is never paid twice; the payment is held ✓");
     } finally { await d.close().catch(() => {}); }
+  }
+
+  // 4) The retry's rows in spend.json: both payments are kept on disk while
+  //    the second waits, a restart holds both, and once the call ends only
+  //    the refused first payment's long hold is left.
+  {
+    const UNITS = Number(CEILING);
+    // Killed mid-retry: the file holds both rows, and the next start holds both.
+    const dir = tmp();
+    let transport = null;
+    const c = await connect({ AGENT402_BUDGET: "1", AGENT402_CONFIG_DIR: dir }, { asDefault: true, onTransport: (t) => { transport = t; } });
+    reset({ host: { refuse: "hang-second" } });
+    const pending = call(c).catch(() => null);
+    ok(await until(() => host.paid.length === 2 && host.hung.length === 1), `the refused first payment is followed by a second, which waits (${host.paid.length} paid)`);
+    const during = heldRows(dir);
+    ok(during.length === 2 && during.every((r) => r.micro === UNITS && r.pid === transport.pid && r.until > Date.now()) && new Set(during.map((r) => r.id)).size === 2,
+      `while the second waits, spend.json holds two rows, the refused first payment's and the second's own: ${JSON.stringify(during)}`);
+    await killed(transport);
+    void pending;
+    const re = await connect({ AGENT402_BUDGET: "1", AGENT402_CONFIG_DIR: dir }, { asDefault: true });
+    try {
+      const sc = await spend(re);
+      ok(sc.heldThisSessionUsd === 0.268 && sc.spentThisSessionUsd === 0, `a server killed mid-retry restarts holding both payments: ${JSON.stringify(sc)}`);
+    } finally { await re.close().catch(() => {}); }
+    for (const f of host.hung) f();
+
+    // The call ends: only the refused first payment's long hold is left.
+    const dir2 = tmp();
+    const e = await connect({ AGENT402_BUDGET: "1", AGENT402_CONFIG_DIR: dir2 }, { asDefault: true });
+    try {
+      reset({ host: { refuse: "hang-second" } });
+      const p = call(e);
+      ok(await until(() => host.hung.length === 1) && heldRows(dir2).length === 2, `the second waits with two rows on disk (${JSON.stringify(heldRows(dir2))})`);
+      host.hung.shift()();
+      const r = await p;
+      ok(!r.isError && /first payment of \$0\.134/.test(text(r)), `the second is served and the answer names the held first payment: ${text(r).slice(0, 300)}`);
+      const after = heldRows(dir2);
+      ok(after.length === 1 && after[0].micro === UNITS && after[0].until > Date.now(), `once the call ends only the refused payment's long hold is left in spend.json: ${JSON.stringify(after)}`);
+      const sc = await spend(e);
+      ok(sc.spentThisSessionUsd === 0.134 && sc.heldThisSessionUsd === 0.134, `the second is spent and the first held: ${JSON.stringify(sc)}`);
+    } finally { await e.close().catch(() => {}); }
+
+    // Control: a sponsored call paid once keeps one row while it waits and
+    // none once its settlement is booked.
+    const dir3 = tmp();
+    const f = await connect({ AGENT402_BUDGET: "1", AGENT402_CONFIG_DIR: dir3 }, { asDefault: true });
+    try {
+      reset({ host: { refuse: "hang-all" } });
+      const p = call(f);
+      ok(await until(() => host.hung.length === 1) && host.paid.length === 1 && host.paid[0].permit && heldRows(dir3).length === 1, `control: a sponsored call paid once keeps one row while it waits (${JSON.stringify(heldRows(dir3))})`);
+      host.hung.shift()();
+      const r = await p;
+      const sc = await spend(f);
+      ok(!r.isError && heldRows(dir3).length === 0 && sc.spentThisSessionUsd === 0.134 && sc.heldThisSessionUsd === 0, `control: once its settlement is booked no row is left (${JSON.stringify(heldRows(dir3))}, ${JSON.stringify(sc)})`);
+    } finally { await f.close().catch(() => {}); }
+    console.log("sponsored: a retried payment's rows in spend.json: both while it waits, both after a restart, the long hold after ✓");
   }
 } finally {
   stub.close();
