@@ -17,6 +17,7 @@
 import { markdownPathOf, prefersMarkdown, sendMarkdown, markHtmlWithMarkdown } from "./markdown-negotiation.js";
 import { pageRenderCache } from "./page-render-cache.js";
 import { maxOf } from "./spread-safe.js";
+import { lowerSameLength } from "./text-fold.js";
 
 /** The rendered pages that have a converted copy, by page path. */
 export const CONVERTED_DOC_PAGES = Object.freeze(["/docs", "/docs/api", "/docs/api/explorer", "/docs/adapters", "/docs/scripts", "/docs/webhooks"]);
@@ -53,6 +54,8 @@ export function parseHtml(html) {
   const root = { tag: "#root", attrs: {}, children: [] };
   const stack = [root];
   const top = () => stack[stack.length - 1];
+  // Folded once, on the first raw element, with the same indexes as src (src/text-fold.js).
+  let lower = null;
   let i = 0;
   while (i < src.length) {
     const lt = src.indexOf("<", i);
@@ -83,7 +86,7 @@ export function parseHtml(html) {
     const node = { tag: name, attrs: parseAttrs(inner), children: [] };
     top().children.push(node);
     if (RAW.has(name)) {
-      const end = src.toLowerCase().indexOf(`</${name}`, i);
+      const end = (lower ??= lowerSameLength(src)).indexOf(`</${name}`, i);
       const stop = end < 0 ? src.length : end;
       node.children.push(src.slice(i, stop));
       const gt = end < 0 ? -1 : src.indexOf(">", end);

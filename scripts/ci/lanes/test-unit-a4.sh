@@ -403,6 +403,8 @@ t node scripts/test-nav-chains.js
 t node scripts/test-external-links.js
 # The shell's tag readers (src/html-tags.js): each answers what the expression it stands for answers over short strings, and hostile pages (unclosed comments, quotes, tags, raw elements, anchors, a deep meta line) are marked in bounded time with the marks still made (offline)
 t node scripts/test-html-tags.js
+# Folded copies keep their indexes: a search in a lower-cased copy that slices the original goes through lowerSameLength (src/text-fold.js); U+0130 and other odd letters in a page read as a plain letter does, and a scan of the trees finds no other such search (offline)
+t node scripts/test-case-fold-indexes.js
 # Sell hub page tests (offline, fixture snapshot)
 t node scripts/test-sell-page.js
 # Marketplace index page tests (offline, fixture snapshot)

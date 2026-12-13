@@ -3,6 +3,7 @@
 // Pure: no fetch, no imports beyond the text passes. Every pass reads a bounded
 // copy of the page once (no pattern here can backtrack over the page).
 import { withoutElements, withoutNestedTags } from "../linear-text.js";
+import { lowerSameLength } from "../text-fold.js";
 
 // Bounds on what is read from one page.
 const HEAD_CHARS = 512 * 1024;
@@ -60,7 +61,7 @@ function typesOf(node) {
 
 function ldNodes(head) {
   const nodes = [];
-  const lower = head.toLowerCase();
+  const lower = lowerSameLength(head);
   let at = 0;
   for (let n = 0; n < LD_SCRIPTS_MAX; n++) {
     const open = lower.indexOf("<script", at);
@@ -106,7 +107,7 @@ function addressOf(a) {
 export function readSiteIdentity(html) {
   const page = typeof html === "string" ? html : "";
   const head = page.slice(0, HEAD_CHARS);
-  const lower = head.toLowerCase();
+  const lower = lowerSameLength(head);
   let title = null;
   const t0 = lower.indexOf("<title");
   if (t0 >= 0) {

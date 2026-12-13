@@ -8,6 +8,7 @@ import { siteOrgLd, siteOrgId, mppOffered } from "./site-org.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { brandMarkSvg, FAVICON_VERSION } from "./brand-mark.js";
 import { WELL_KNOWN_SEARCH_PATH, SEARCH_ADVERTISED_METHODS } from "./well-known-search-path.js";
+import { lowerSameLength } from "./text-fold.js";
 import { creditsSalesEnabled, creditsPayShort } from "./credits-sales.js";
 import { awsPresence } from "./aws-presence.js";
 import { AWS_MARK_NOTICE } from "./mark-notices.js";
@@ -1686,7 +1687,7 @@ function crumbNameFor(path) {
 const H1_MAX_CHARS = 4000;
 export function h1Text(html) {
   const s = String(html || "");
-  const lo = s.toLowerCase();
+  const lo = lowerSameLength(s);
   let i = lo.indexOf("<h1");
   while (i !== -1 && !/[\s>]/.test(lo.charAt(i + 3))) i = lo.indexOf("<h1", i + 3);
   if (i === -1) return null;
@@ -1748,7 +1749,7 @@ function readPageHead(s, trailBefore) {
   let gapText = 0;
   for (const part of textPartsOutsideTags(s.slice(trailEnd, h1At))) { gapText += part.replace(/&[a-z#0-9]+;/gi, " ").trim().length; if (gapText > HEAD_GAP_TEXT_MAX) return null; }
   const tags = htmlTagReader(s);
-  const lower = s.toLowerCase();
+  const lower = lowerSameLength(s);
   const root = { name: "#root" };
   const stack = [];
   const outs = [];
@@ -1793,7 +1794,7 @@ function moveAboveH1(s, head) {
   if (head.siblings.some((el) => /^\d{1,4}$/.test(textOf(el)))) return s;
   const moving = head.siblings.filter((el) => textOf(el).length <= 80);
   if (!moving.length || moving.length !== head.siblings.length) return s;
-  const lower = s.toLowerCase();
+  const lower = lowerSameLength(s);
   const h1Close = lower.indexOf("</h1>", head.h1At);
   if (h1Close < 0) return s;
   const afterH1 = h1Close + 5;
@@ -1845,7 +1846,7 @@ export function markPageHead(html, { trailBefore = false } = {}) {
   }
   for (const el of head.siblings) if (!SURFACE_TAG.test(el.tag)) marks.push([el.at, el.tag, "ml-ph-kept"]);
   marks.push([head.h1At, head.h1Tag, "ml-ph-h1"]);
-  const close = s.toLowerCase().indexOf("</h1>", head.h1At);
+  const close = lowerSameLength(s).indexOf("</h1>", head.h1At);
   if (close > 0) {
     // The lede is the paragraph under the h1, after a date or meta line that sits between them (its
     // text, or a row of spans); that line is marked too, so h1 to meta and meta to lede are each --h1-gap.
@@ -1901,7 +1902,8 @@ export function markExternalLinks(html, baseUrl = "") {
   const own = new Set(OWN_HOSTS);
   const base = hostOf(baseUrl);
   if (base) own.add(base);
-  const lower = s.toLowerCase();
+  // Indexes found in `lower` slice `s`, so the copy keeps every index (src/text-fold.js).
+  const lower = lowerSameLength(s);
   const tags = htmlTagReader(s);
   const skips = [];
   for (let r, from = 0; (r = tags.nextRawOrComment(from)); from = r.end) skips.push([r.index, r.end]);
