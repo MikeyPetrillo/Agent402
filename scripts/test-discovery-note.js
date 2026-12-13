@@ -473,8 +473,11 @@ ok(!/t\.seller !== LOCAL_SELLER && looksLikeListingInjection/.test(src),
 // same screen on a miss, or the memo could hide a listing from the check.
 // Since 2.28.0 the memo keeps one verdict for the row's two texts (the scored
 // text and its slug and route), under the text digest, and screens both on a miss.
+// Since 2.28.3 the digest is named injectionKeyOf, so the off-loop prescreen
+// (the listing screen's pool) keeps its verdicts under the same key.
 ok(/injected: screenedInjection\(hay, `\$\{slug\} \$\{sellerText\(t\.route\)\}`\)/.test(src)
-  && /function screenedInjection\(text, also\) \{[\s\S]*?injectionVerdicts\.read\(textDigest\(`\$\{a\.length\}:\$\{a\}\|\$\{b\}`\), \(\) => looksLikeListingInjection\(a\) \|\| looksLikeListingInjection\(b\)\)/.test(src)
+  && /const injectionKeyOf = \(a, b\) => textDigest\(`\$\{a\.length\}:\$\{a\}\|\$\{b\}`\);/.test(src)
+  && /function screenedInjection\(text, also\) \{[\s\S]*?injectionVerdicts\.read\(injectionKeyOf\(a, b\), \(\) => looksLikeListingInjection\(a\) \|\| looksLikeListingInjection\(b\)\)/.test(src)
   && /if \(st\.injected\) (?:continue|return);/.test(src),
   "router drops any listing that trips the injection check - it runs against every row, ours included");
 // The memo's key tells every two texts apart: a lone surrogate is written as
