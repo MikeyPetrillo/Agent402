@@ -59,7 +59,7 @@ process.env.LOAD_SHED = "off"; ok(shouldShedFree({ inFlight: 10_000, lagMs: 5000
   ok(shedStatus().shed === 0 && shedStatus().chainSellerView === 0 && shedStatus().shedOther === 0, "the hourly reset clears every counter");
   const src = serverSource();
   const fn = src.slice(src.indexOf("function servingHealth()"), src.indexOf("setInterval(() => { try { resetShedCounters(); }"));
-  ok(/shedVerdict\(shed, SERVING\.shed1h\)/.test(fn) && /reasons\.push\(\.\.\.shedWords\.reasons\)/.test(fn) && /info: shedWords\.info/.test(fn) && !/reasons\.push\("shedding"\)/.test(fn), "serving health takes its shedding words from shedVerdict: degrading words in reasons, the rest in info");
+  ok(/shedVerdict\(shed, SERVING\.shed1h\)/.test(fn) && /pushAll\(reasons, shedWords\.reasons\)/.test(fn) && /info: shedWords\.info/.test(fn) && !/reasons\.push\("shedding"\)/.test(fn), "serving health takes its shedding words from shedVerdict: degrading words in reasons, the rest in info");
   ok(/status: reasons\.length \? "degraded" : "ok"/.test(fn), "status still degrades on any reason");
 }
 
