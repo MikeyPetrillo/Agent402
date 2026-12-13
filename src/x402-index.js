@@ -379,6 +379,8 @@ function keptAnswers(max) {
     },
     /** Whether `key` holds a kept answer (nothing counted). */
     has: (key) => key != null && bound > 0 && m.has(key),
+    /** The kept answer for `key`, or undefined (nothing counted, nothing run). */
+    peek: (key) => (key != null && bound > 0 ? m.get(key) : undefined),
     /** Keep `v` for `key`, as read() keeps a computed answer (a screen run
      *  elsewhere, for a key that holds none): true when kept. `runs` counts
      *  the screens run here only. */
@@ -10078,13 +10080,28 @@ export function cleanListingSlug(slug) { return slug == null ? slug : cleanListi
 /** The key of an unflagged listing's whole description on a served row: read
  *  by the matchers (directoryHayOf, listedDescriptionFor), never served. */
 export const MATCH_DESCRIPTION = Symbol("matchDescription");
+// A row the ranking's injection screen already read as no instruction (a
+// verdict kept by its fields, injectionVerdicts: the drain's pool seeds one
+// for every row it indexes) has no finding on the served screen either: the
+// ranking reads a row through the served screen's own reading
+// (screenedInjection, rowFieldsInstruct; scripts/test-seller-dossier-row-
+// exclusion.js holds the two equal row for row), so it is not read again.
+// Only a row whose fields are all text is looked up (rowInstructionFields
+// reads any other value as the ranking does, not as the served screen does).
+function rowKeptClean(row) {
+  for (const k of ["name", "description", "category", "slug", "route"]) if (typeof row[k] !== "string") return false;
+  if (!row.tags.every((x) => typeof x === "string")) return false;
+  return injectionVerdicts.peek(injectionKeyOf(rowInstructionFields(row))) === false;
+}
 export function screenListingForServe({ name, description, category, tags, slug, route, method } = {}, { fallbackName = null, assigned = null } = {}) {
   const tagList = Array.isArray(tags) ? tags : [];
   // The fields as the listing screen reads them (listingRowFields): the one
   // list the router's ranking reads a row through too.
   const rowFields = listingRowFields({ name, description, category, tags, slug, route });
   const own = { ...rowFields.cleaned, slug: slug == null ? slug : cleanListingSlug(slug) };
-  let finding = listingFieldsFinding(rowFields.fields, rowFields.shown, rowFields.own, rowFields.ids);
+  const rowFinding = rowKeptClean({ name, description, category, tags: tagList, slug, route }) ? null
+    : listingFieldsFinding(rowFields.fields, rowFields.shown, rowFields.own, rowFields.ids);
+  let finding = rowFinding;
   // An unflagged description is served as its descriptive sentences only
   // (descriptiveSentences, src/listing-screen.js), with a count of the rest;
   // a joined text of those sentences that reads as an instruction flags the
@@ -10098,6 +10115,13 @@ export function screenListingForServe({ name, description, category, tags, slug,
   const withheld = (written, shown) => (typeof written === "string" && written.length > LISTING_DESCRIPTION_MAX) || fieldInstructs(written, shown);
   const visibleSlug = cleanListingSlug(String(neutralPath(route) || "").replace(/^\//, "").replace(/\//g, "-")) || null;
   const keep = (v, field) => (finding && field != null && withheld(field, v) ? null : v);
+  // The envelope's prose is judged as served. When it is, string for string,
+  // the row's own fields above (each written as served, in the same places),
+  // its verdict is the row's, already read: it is not read again.
+  const rowRead = rowFields.fields.every((f, i) => typeof f === "string" && f !== "" && f === rowFields.shown[i]);
+  const judge = (texts, shown, at, ids) => (rowRead && texts === shown && at === rowFields.own && ids === rowFields.ids
+    && texts.length === rowFields.shown.length && texts.every((x, i) => x === rowFields.shown[i])
+    ? rowFinding : listingFieldsFinding(texts, shown, at, ids));
   const envelopeOf = () => sellerProvidedScreened({
     name: keep(own.name, name),
     description: finding ? null : described.text || null,
@@ -10105,7 +10129,7 @@ export function screenListingForServe({ name, description, category, tags, slug,
     category: keep(own.category ?? null, category),
     tags: finding ? null : own.tags.length ? own.tags : null,
     slug: keep(own.slug ?? null, slug == null ? slug : identifierText(slug)),
-  }, { own: rowFields.own >= 0 ? "category" : null, after: route == null ? [] : [route], judge: listingFieldsFinding });
+  }, { own: rowFields.own >= 0 ? "category" : null, after: route == null ? [] : [route], judge });
   let provided = envelopeOf();
   if (!finding && provided.finding) { finding = provided.finding; provided = envelopeOf(); }
   // The seller's own category is shown only when it is exactly one of our
