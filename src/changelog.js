@@ -89,6 +89,16 @@ const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
     date: "2026-12-13",
+    title: "Judgment retry times, a private config folder",
+    items: [
+      "Tools: When every model behind `/v1/judge` or `/v1/decisions` is rate limiting, the 503 carries a `Retry-After` header with the soonest wait any of them named.",
+      "Tools: `office-create` keeps a cell's text that looks like an escape code, such as `_x0041_`, as typed in the spreadsheet it writes.",
+      "Packages: agent402-mcp keeps nothing in a config folder another user owns or can write to (no spend record, key file, receipt or session), and its spend caps refuse paid calls until the folder is made private or `AGENT402_CONFIG_DIR` names another.",
+      "Packages: agent402-mcp moves to mppx 0.22.14.",
+    ],
+  },
+  {
+    date: "2026-12-13",
     title: "UK company register",
     shownWhen: companiesHouseEnabled,
     items: [
