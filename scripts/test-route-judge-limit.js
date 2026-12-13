@@ -31,7 +31,13 @@ srv = await bootServer({
   stores: "route-judge-limit",
   env: { TRUST_PROXY_HOPS: "1", FREE_MODE: "true", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", REDIS_URL: "",
     TYPESAFE_API_KEY: "test-judge-key", TYPESAFE_API_URL: `http://127.0.0.1:${JUDGE_PORT}/v1/systemone`,
-    ROUTE_JUDGE_PER_IP_HOUR: "2" },
+    ROUTE_JUDGE_PER_IP_HOUR: "2",
+    // The shared discovery budget at under a third of its default: a fresh
+    // server's first queries must not spend it reading our own rows' verdicts
+    // (warmLocalRouteStatics reads them at boot, and a query waits for that
+    // pass). At the default the four queries below passed here and answered
+    // 503 on a slower runner, where reading those verdicts cost twice as long.
+    DISCOVERY_CPU_BUDGET_MS: "250" },
 });
 const B = srv.url;
 
@@ -49,7 +55,7 @@ try {
   // The allowance is per caller: another client is still judged.
   const other = await fetch(`${B}/api/route?q=${encodeURIComponent("resize an image")}&include=local&top=5`, { headers: { "X-Forwarded-For": "203.0.113.9" } });
   const ob = await other.json();
-  ok(other.status === 200 && ob.judged && !ob.judged.skipped && judgeCalls === 3, `another caller keeps its own allowance (${JSON.stringify(ob.judged)}, judge calls ${judgeCalls})`);
+  ok(other.status === 200 && ob.judged && !ob.judged.skipped && judgeCalls === 3, `another caller keeps its own allowance (${other.status}, ${JSON.stringify(ob.judged)}, judge calls ${judgeCalls})`);
   console.log(`\nPASS - ${pass} checks (route judge limit)`);
   await srv.stop(); judge.close();
   process.exit(0);
