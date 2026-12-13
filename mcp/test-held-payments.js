@@ -18,7 +18,18 @@
 //      unexpired hold from the daily cap (and an outside payment's from the
 //      outside caps) until it expires; two servers that start after it
 //      stopped count it exactly once each; controls: a server alone and an
-//      expired hold.
+//      expired hold;
+//   1b. a takeover books a stopped server's outside row to the outside totals
+//      in the same write (once, kept after its expiry); past ROWS_MAX no
+//      unexpired row is dropped and every one is counted, and a full file
+//      refuses new payments;
+//   6. every cap counts a held row across takeover and every rail (real
+//      processes): a server that starts after an outside row exists keeps it
+//      on the per-seller cap; an unconfirmed Link card charge counts toward
+//      AGENT402_BUDGET, the daily, monthly and per-seller caps (and across a
+//      restart, also one killed while Link pays); ROWS_MAX + 1 rows refuse new
+//      payments, ROWS_MAX - 1 each count; a credits call counts another
+//      server's held row against the daily cap and is kept on disk while out.
 // Offline: stub seller and service on port 0, temp config folders, an
 // unfunded throwaway key (signing is local); nothing is paid.
 //
@@ -170,9 +181,12 @@ const seller = createServer((req, res) => {
 const service = createServer((req, res) => {
   const u = new URL(req.url, "http://x");
   const json = (s, b) => { res.writeHead(s, { "content-type": "application/json" }); res.end(JSON.stringify(b)); };
-  if (u.pathname === "/api/pricing") return json(200, { endpoints: [{ method: "POST", path: "/api/hang-tool", slug: "hang-tool", price: "$0.02", category: "test", description: "A paid stub that never answers a paid call." }], payment: { network: "base" } });
-  if (u.pathname === "/api/hang-tool") {
-    if (req.headers["payment-signature"] || req.headers["x-payment"]) { hanging.add(res); return; }
+  if (u.pathname === "/api/pricing") return json(200, { endpoints: [{ method: "POST", path: "/api/hang-tool", slug: "hang-tool", price: "$0.02", category: "test", description: "A paid stub that never answers a paid call." }, { method: "POST", path: "/api/ok-tool", slug: "ok-tool", price: "$0.02", category: "test", description: "A paid stub that answers a credits call." }], payment: { network: "base" } });
+  if (u.pathname === "/api/hang-tool" || u.pathname === "/api/ok-tool") {
+    if (req.headers["payment-signature"] || req.headers["x-payment"] || /^Bearer /.test(req.headers.authorization || "")) {
+      if (u.pathname === "/api/ok-tool") return json(200, { ok: true });
+      hanging.add(res); return;
+    }
     const pr = { x402Version: 2, resource: { url: `${SERVICE}/api/hang-tool`, description: "", mimeType: "application/json" }, accepts: [{ scheme: "exact", network: "eip155:8453", amount: "20000", asset: USDC, payTo: PAYTO, maxTimeoutSeconds: 300, extra: { name: "USD Coin", version: "2" } }] };
     res.writeHead(402, { "content-type": "application/json", "payment-required": Buffer.from(JSON.stringify(pr)).toString("base64") });
     return res.end("{}");
@@ -500,6 +514,36 @@ else process.exitCode = 2;
       } finally { await srv.c.close().catch(() => {}); }
     }
     console.log("held payments: past ROWS_MAX every row counts and new payments are refused ✓");
+
+    // d) the credits rail: another server's held row counts against the daily
+    // cap, and a call out is kept on disk while it waits.
+    {
+      const CREDITS = { AGENT_KEY: "", AGENT402_CREDITS_KEY: `a402_${"t".repeat(40)}`, AGENT402_BUDGET: "off", AGENT402_MAX_USD_PER_DAY: "5" };
+      const call = async (c, slug) => text(await c.callTool({ name: "catalog.call", arguments: { slug, input: {} } }));
+      const dir = tmp();
+      const srv = await connect(dir, CREDITS);
+      try {
+        const okr = await call(srv.c, "ok-tool");
+        ok(/"ok":\s*true/.test(okr) && !/Refused/.test(okr), `control: a credits call under the daily cap is made: ${okr.slice(0, 160)}`);
+        const rows = [{ id: "other", micro: 4_990_000, until: Date.now() + 120_000, pid: process.pid }];
+        const doc = spendDoc(dir) || {}; doc.held = rows; writeFileSync(join(dir, "spend.json"), JSON.stringify(doc));
+        const r = await call(srv.c, "ok-tool");
+        ok(/Refused/.test(r) && /AGENT402_MAX_USD_PER_DAY|today/.test(r), `another server's $4.99 held row counts against the credits call's daily cap: ${r.slice(0, 200)}`);
+      } finally { await srv.c.close().catch(() => {}); }
+      const dir2 = tmp();
+      const n = hanging.size;
+      const first = await connect(dir2, { ...CREDITS, AGENT402_BUDGET: "1", AGENT402_MAX_USD_PER_DAY: "" });
+      const pending = first.c.callTool({ name: "catalog.call", arguments: { slug: "hang-tool", input: {} } }).catch(() => null);
+      ok(await until(() => hanging.size > n && (spendDoc(dir2)?.held || []).some((h) => h.micro === 20000)), "a credits call out is kept on disk while it waits");
+      await kill(first.transport);
+      void pending;
+      const second = await connect(dir2, { ...CREDITS, AGENT402_BUDGET: "1", AGENT402_MAX_USD_PER_DAY: "" });
+      try {
+        const after = await controls(second.c);
+        ok(after?.heldThisSessionUsd === 0.02, `the next start holds the credits call against AGENT402_BUDGET: ${JSON.stringify(after)}`);
+      } finally { await second.c.close().catch(() => {}); }
+      console.log("held payments: credits calls count other servers' rows and are kept while out ✓");
+    }
   }
 } finally {
   for (const r of hanging) { try { r.destroy(); } catch { /* gone */ } }
