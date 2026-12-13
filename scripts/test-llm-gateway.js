@@ -2419,8 +2419,8 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
 // README tier table, and no LLM-Proxy row of the wiki home names an id that
 // RETIRING_MODELS retires and no tier list still names (gpt-5, o3, ...); the
 // successors are what is advertised. Derived from the tables, not typed ids.
-// The flex sentence names each id whose asItself row still asks for flex,
-// with the date that row ends, so it stays true after that day.
+// The flex sentence names no retiring id and no date, so it stays true on
+// either side of a retirement day.
 {
   const { readFileSync } = await import("node:fs");
   const { RETIRING_MODELS } = await import("../src/tools/llm-gateway-kit.js");
@@ -2442,9 +2442,15 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
   for (const [where, text] of texts) ok(named(text).length === 0, `${where} names no retired id (${named(text).join(", ") || "none"})`);
   ok(named("frontier (gpt-5 and gpt-6 astra, o3)").length === 2 && named("GPT-4o/4.1, o3/o3-mini").length === 2, "control: the old premium and proxy wording is caught");
   const flex = rd("wiki/LLM-Gateway-Models.md").split("\n").find((l) => l.startsWith("Where the upstream offers it")) || "";
-  for (const [id, e] of Object.entries(RETIRING_MODELS).filter(([, e]) => e.asItself?.flex)) {
-    ok(flex.includes(short(id)) && flex.includes(e.until), `the wiki's flex sentence names ${short(id)} with the date its flex row ends (${e.until})`);
-  }
+  // The sentence lists flex models by family and names no retiring id or date,
+  // so it stays true on either side of a retirement (a retiring id's flex row
+  // leaves with it; test-retirement-copy.js holds the wording class).
+  ok(flex.length > 0 && !/\d{4}-\d{2}-\d{2}/.test(flex), "the wiki's flex sentence carries no date");
+  const wordsOf = (t) => new Set(t.toLowerCase().split(/[\s,;()|`/]+/).map((w) => w.replace(/[.:]+$/, "")));
+  const flexWords = wordsOf(flex);
+  const flexRetiring = Object.keys(RETIRING_MODELS).map(short).filter((id) => flexWords.has(id));
+  ok(flexRetiring.length === 0 && flexWords.has("gpt-5.6-*"), `the wiki's flex sentence names no retiring id (${flexRetiring.join(", ") || "none"})`);
+  ok(["gpt-5-nano", "gemini-4-argon"].every((id) => wordsOf("(the Gemini 3.x flash families, gpt-5-nano while it is served as itself, and gemini-4-argon).").has(id)), "control: a retiring id in the sentence is read as one word");
 }
 
 // OpenAI removes gpt-5, gpt-5-mini, gpt-5-nano, gpt-5-pro, o3 and o3-pro on

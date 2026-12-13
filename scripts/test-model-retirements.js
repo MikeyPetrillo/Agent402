@@ -194,9 +194,11 @@ const NOTICE_2026_12_11 = {
     if (r && due(r.until)) { fail++; console.log(`FAIL ${slug}: renders on ${t.model}, retired ${r.until}`); } else pass++;
   }
 }
-// The wiki and docs: a sentence that says an id "is served as itself until"
-// a date names the date RETIRING_MODELS holds, and none is left once that
-// date has passed (the id is then served by its successor).
+// The wiki and docs: a sentence that says "From <date> a call naming `<id>`"
+// names the date RETIRING_MODELS holds for that id. The dated wording is the
+// day a mapping starts, so it is true on either side of that day; the
+// self-expiring forms ("served as itself until <date>") are refused by
+// scripts/test-retirement-copy.js.
 {
   const { RETIRING_MODELS } = await import("../src/tools/llm-gateway-kit.js");
   const { execFileSync } = await import("node:child_process");
@@ -206,16 +208,15 @@ const NOTICE_2026_12_11 = {
   let seen = 0;
   for (const f of [...new Set(files)]) {
     const text = readFileSync(new URL(f, root), "utf8").replace(/\s+/g, " ");
-    for (const m of text.matchAll(/`([\w.\/:-]+)` is served as itself until (?:its upstream expiration on )?(\d{4}-\d{2}-\d{2})/g)) {
+    for (const m of text.matchAll(/From (\d{4}-\d{2}-\d{2}) a call naming `([\w.\/:-]+)` is served by `([\w.\/:-]+)`/g)) {
       seen++;
-      const r = RETIRING_MODELS[m[1]];
-      if (!r) { fail++; console.log(`FAIL ${f}: ${m[1]} is "served as itself until ${m[2]}" but RETIRING_MODELS has no entry`); }
-      else if (r.until !== m[2]) { fail++; console.log(`FAIL ${f}: ${m[1]} until ${m[2]}, RETIRING_MODELS ${r.until}`); }
-      else if (now >= Date.parse(`${m[2]}T00:00:00Z`)) { fail++; console.log(`FAIL ${f}: ${m[1]} is still "served as itself until ${m[2]}", a date that has passed: name its successor mapping instead`); }
+      const r = RETIRING_MODELS[m[2]];
+      if (!r) { fail++; console.log(`FAIL ${f}: "From ${m[1]} a call naming ${m[2]}" but RETIRING_MODELS has no entry`); }
+      else if (r.until !== m[1] || r.use !== m[3]) { fail++; console.log(`FAIL ${f}: ${m[2]} from ${m[1]} by ${m[3]}, RETIRING_MODELS ${r.until} by ${r.use}`); }
       else pass++;
     }
   }
-  console.log(`markdown "served as itself until" sentences read: ${seen}`);
+  console.log(`markdown "From <date> a call naming" sentences read: ${seen}`);
 }
 // A proxy tool's text (its description, its page summary and its `model`
 // field's description) ties each retired id it still accepts to that id's
