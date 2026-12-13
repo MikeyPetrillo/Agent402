@@ -14,9 +14,13 @@
 //   panel   text in --accent never sits on a dark panel ground (--panel, or
 //           a gradient whose every stop is dark: --obsidian-bg and the dark
 //           milled surface): there it is --accent-lit
-//   radius  a field, select, text area, button or paired card that draws
-//           its own edge is round (--radius or the pill), never square
-//   heads   every column head is 2xs mono uppercase at weight 500
+//   radius  a field, select, text area, button, paired card or card (a
+//           padded box that draws its edge and holds a heading or link) is
+//           round (--radius or the pill), never square, at either width
+//   heads   every table head, column or row, is 2xs mono uppercase at 500
+//   head    trail to h1 is --crumb-gap; h1 to lede, and h1 to a meta line
+//           and that line to the lede, are --h1-gap; a paragraph right
+//           under the h1 is marked as its lede
 //   code    every code block in main reads at --fs-sm
 //   h1      a serif h1 at --fs-4xl, a Geist h1 at --fs-3xl or under, line
 //           height set (the home hero is its own)
@@ -356,7 +360,7 @@ try {
         if (r.steps < 10 || r.palette < 20) { fail(`${path} @${width}: the token sets were not read from the stylesheet (${r.steps} steps, ${r.palette} colors)`); continue; }
         if (r.read < 10) { fail(`${path} @${width}: only ${r.read} text elements read`); continue; }
         pagesRead++; elements += r.read;
-        for (const p of r.problems) fail(`${path} @${width}: ${p.kind} ${p.value} ${p.kind === "serif-size" ? "(the serif is for --fs-4xl and up)" : p.kind === "accent-on-panel" ? "(accent text on a dark panel: use --accent-lit)" : p.kind === "left-edge" ? "(an h1 starts at the container's left edge, under the brand)" : p.kind === "radius" ? "(a control or card that draws its edge is round at --radius)" : p.kind === "table-head" ? "(a column head is 2xs mono uppercase at 500)" : p.kind === "page-head" ? "(trail to h1 is --crumb-gap, h1 to lede --h1-gap)" : p.kind === "height" ? "(a button is 36, 44 or 48px; a field 21 to 48px)" : p.kind === "code-size" ? "(a code block reads at --fs-sm)" : p.kind === "h1-scale" ? "(serif h1 at --fs-4xl, Geist h1 at --fs-3xl or under, line height set)" : "is not a token value"} (${p.count} element${p.count === 1 ? "" : "s"}, first ${p.first})`);
+        for (const p of r.problems) fail(`${path} @${width}: ${p.kind} ${p.value} ${p.kind === "serif-size" ? "(the serif is for --fs-4xl and up)" : p.kind === "accent-on-panel" ? "(accent text on a dark panel: use --accent-lit)" : p.kind === "left-edge" ? "(an h1 starts at the container's left edge, under the brand)" : p.kind === "radius" ? "(a control or card that draws its edge is round at --radius)" : p.kind === "table-head" ? "(a table head, column or row, is 2xs mono uppercase at 500)" : p.kind === "page-head" ? "(trail to h1 is --crumb-gap; h1, meta line and lede each --h1-gap apart)" : p.kind === "height" ? "(a button is 36, 44 or 48px; a field 21 to 48px)" : p.kind === "code-size" ? "(a code block reads at --fs-sm)" : p.kind === "h1-scale" ? "(serif h1 at --fs-4xl, Geist h1 at --fs-3xl or under, line height set)" : "is not a token value"} (${p.count} element${p.count === 1 ? "" : "s"}, first ${p.first})`);
       } catch (e) { fail(`${path} @${width}: ${String(e.message).split("\n")[0].slice(0, 160)}`); }
     }
     console.log(`@${width}: ${pagesRead} of ${PAGES.length} pages read, ${elements} text elements`);
@@ -374,6 +378,8 @@ try {
         const sq = document.createElement("input"); sq.type = "text"; sq.setAttribute("aria-label", "Square control"); sq.style.cssText = "border:1px solid var(--control);border-radius:0"; document.body.appendChild(sq);
         const tb = document.createElement("table"); tb.innerHTML = "<thead><tr><th>Bold head control</th></tr></thead>"; tb.querySelector("th").style.setProperty("font-weight", "700", "important"); document.body.appendChild(tb);
         const mainEl2 = document.querySelector("main") || document.body; const cp = document.createElement("pre"); cp.textContent = "Small code control"; cp.style.fontSize = "var(--fs-xs)"; mainEl2.appendChild(cp);
+        const sc = document.createElement("div"); sc.style.cssText = "width:300px;min-height:80px;padding:18px;border:1px solid var(--hairline);border-radius:0"; sc.innerHTML = '<a href="#">Square card control</a>'; mainEl2.appendChild(sc);
+        const rt = document.createElement("table"); rt.innerHTML = "<tbody><tr><th scope=row>Row head control</th><td>v</td></tr></tbody>"; rt.querySelector("th").style.setProperty("text-transform", "none", "important"); mainEl2.appendChild(rt);
         const hb = document.createElement("button"); hb.textContent = "Short button control"; hb.style.cssText = "border:1px solid var(--control);border-radius:var(--radius);height:30px;min-height:0;padding:0 8px;line-height:1"; mainEl2.appendChild(hb);
         const bh = document.createElement("h1"); bh.textContent = "Big h1 control"; bh.style.cssText = "font-family:var(--font-display);font-size:var(--fs-5xl)"; mainEl2.appendChild(bh);
         const obs = document.createElement("div"); obs.style.background = "var(--obsidian-bg)"; const oacc = document.createElement("p"); oacc.textContent = "Obsidian control"; oacc.style.color = "var(--accent)"; obs.appendChild(oacc); document.body.appendChild(obs);
@@ -387,8 +393,9 @@ try {
       else if (!/serif-size [^;]*Serif control/.test(seen) || !/accent-on-panel [^;]*Accent control/.test(seen) || /Lit control/.test(seen)) fail(`control @${width}: a small serif and accent text on a panel were not both reported, or --accent-lit on a panel was (${seen})`);
       else if (!/radius input at 0px/.test(seen) || !/table-head Geist Mono 11px 700 uppercase [^;]*Bold head control/.test(seen) || !/code-size 12px [^;]*Small code control/.test(seen) || !/h1-scale serif 58px [^;]*Big h1 control/.test(seen)) fail(`control @${width}: a square field, a bold column head, small code or a 58px serif h1 was not reported (${seen})`);
       else if (width >= 1200 && !/height button 30px [^;]*Short button control/.test(seen)) fail(`control @${width}: a 30px button was not reported (${seen})`);
+      else if (!/radius card div at 0px [^;]*Square card control/.test(seen) || !/table-head [^;]* none [^;]*Row head control/.test(seen)) fail(`control @${width}: a square card or a row head in a second style was not reported (${seen})`);
       else if (!/accent-on-panel [^;]*on a gradient panel [^;]*Obsidian control/.test(seen)) fail(`control @${width}: accent text on an obsidian (gradient) panel was not reported (${seen})`);
-      else console.log(`ok - control @${width}: a literal size, color and background, a small serif, accent text on a panel (solid or obsidian), a square field, a bold column head, small code and a 58px serif h1 are each reported; --accent-lit on a panel is not`);
+      else console.log(`ok - control @${width}: a literal size, color and background, a small serif, accent text on a panel (solid or obsidian), a square field, a bold column head, a row head in a second style, a square card, small code and a 58px serif h1 are each reported; --accent-lit on a panel is not`);
     } catch (e) { fail(`control @${width}: ${String(e.message).split("\n")[0].slice(0, 160)}`); }
     await ctx.close();
   }
