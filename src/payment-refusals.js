@@ -145,7 +145,7 @@ function structureOf(v) {
   };
 }
 /** The refusal reasons whose header structure the record keeps. */
-export const STRUCTURE_REASONS = Object.freeze(["malformed-header", "version-mismatch"]);
+export const STRUCTURE_REASONS = Object.freeze(["malformed-header", "version-mismatch", "transaction-encoding"]);
 function idOf(day, r) { return `${day}:${createHash("sha256").update(rowKeyOf(r)).digest("hex").slice(0, 24)}`; }
 
 function addPending(row, n, reason) {
@@ -335,8 +335,9 @@ export function refusalOfResponse(req, res, { hadCredential, slug = null, routeC
     // and, for a header refused unread or for its version, what it was built
     // of (key names, version, scheme, network; never a value inside payload).
     const asSent = rail === "x402" ? asSentOf(req) : "";
-    // A header dropped for its version decoded fine: it has no unread shape.
-    const shape = asSent && reason !== "version-mismatch" ? paymentHeaderShape(asSent) : null;
+    // A header dropped for its version or its transaction text decoded fine:
+    // it has no unread shape.
+    const shape = asSent && reason !== "version-mismatch" && reason !== "transaction-encoding" ? paymentHeaderShape(asSent) : null;
     const structure = asSent && STRUCTURE_REASONS.includes(reason) ? paymentHeaderStructure(asSent, { header: asSentNameOf(req) }) : null;
     return { slug, routeClass, rail, network, reason, status, amountUsd, payer: verifiedPayerOf(req), ...(shape ? { headerShape: shape.shape, headerLength: shape.lengthBand } : {}), ...(structure ? { headerStructure: structure } : {}) };
   } catch { return null; }

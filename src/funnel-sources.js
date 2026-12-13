@@ -115,6 +115,7 @@ const REASON_FOLD = Object.freeze({
   "malformed-header": "malformed",
   "version-mismatch": "malformed",
   "malformed-payload": "malformed",
+  "transaction-encoding": "malformed",
   "missing-accepted": "malformed",
   "requirements-mismatch": "malformed",
   "wrong-recipient": "malformed",
