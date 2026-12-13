@@ -53,6 +53,26 @@ for (const f of bareScan) {
 }
 ok(bare.length === 0, `every markdown and JSON install line pins agent402-mcp@${version}${bare.length ? `; unpinned: ${bare.slice(0, 8).join(", ")}` : ""}`);
 
+// (The control's typed line is split so this file's own pin scan above does
+// not read it.)
+// A server module types no package version: every `agent402-<pkg>@x.y.z` a
+// page, a listing or a tool description prints is built from the one constant
+// (`agent402-mcp@${AGENT402_MCP_VERSION}`, or a command built from it such as
+// claudeCodeNpmCommand), so a release changes one line in src/. Changelog
+// history and generated files are records and are not read.
+const TYPED_PIN = /agent402-[a-z0-9-]+@\d+\.\d+\.\d+/g;
+const typedIn = (s) => [...s.matchAll(TYPED_PIN)].map((m) => m[0]);
+ok(typedIn('install: "npx -y agent402-' + 'mcp@0.0.1",').length === 1 && typedIn("`npm i agent402-client@1.2.3`").length === 1 && typedIn("args: [\"-y\", `agent402-mcp@${AGENT402_MCP_VERSION}`]").length === 0 && typedIn("agent402-mcp setup").length === 0,
+  "control: a typed agent402-* version in a module is matched; one built from the constant, or no version, is not");
+const srcModules = files.filter((f) => f.startsWith("src/") && /\.(js|mjs)$/.test(f) && !f.startsWith("src/generated/"));
+ok(srcModules.includes("src/how-to-pay.js") && srcModules.includes("src/mcp-flagship.js") && srcModules.includes("src/tools/mcp-package-kit.js") && !srcModules.includes("src/changelog.js"), `the typed-version scan reads the page modules and tool kits, not the changelog (${srcModules.length} modules)`);
+const typed = [];
+for (const f of srcModules) {
+  let s; try { s = readFileSync(root + f, "utf8"); } catch { continue; }
+  for (const m of s.matchAll(TYPED_PIN)) typed.push(`${f}:${s.slice(0, m.index).split("\n").length} ${m[0]}`);
+}
+ok(typed.length === 0, `no src/ module types an agent402-* package version${typed.length ? `; typed: ${typed.slice(0, 8).join(", ")}` : ""}`);
+
 // The pins name mcp/package.json's version before the publish job puts it on
 // npm, and the deploy job does not wait on that job: after a deploy, the
 // deploy job reads the registry until the pinned version resolves
