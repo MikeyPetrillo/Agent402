@@ -95,26 +95,64 @@ export const servedFieldsReadAsInstruction = (fields, written = fields.map((f) =
   && matchesInjectionPhrase(fields.map((f) => cleanListingText(f) ?? "").join(" "));
 const instructs = (text) => matchesInjectionPhrase(text) || readsAsRoutingDirective(text);
 const joined = (fields, by) => fields.map((f) => f ?? "").join(by);
-// The fields side by side as the directive rules read them: a field's end is
-// the end of a clause, so a name that directs the reader is read as one
-// whatever the description goes on to say. `own` is the position of a word the
-// index wrote itself (its category for a listing with none), which ends no clause.
-const clauses = (fields, own) => joined(fields.filter((_, i) => i !== own), ". ");
-const servingChanges = (fields, shown) => joined(shown, " ").length !== joined(fields, " ").length;
-/** The texts the routing-directive reading takes for a listing's fields: the
- *  fields as written, side by side as clauses, and the fields as served the
- *  same way when serving changes their text (else null). One reading, so every
- *  reader of a listing (the served row's screen, the router's ranking, the
- *  seller dossier) asks the same question of the same text. */
-export function directiveTextsOf(fields, shown = fields.map((f) => cleanListingText(f)), own = -1) {
-  return [clauses(fields, own), servingChanges(fields, shown) ? clauses(shown, own) : null];
+// The fields side by side as the directive rules read them, two ways. As
+// clauses: a field's end is the end of a clause, so a name that directs the
+// reader is read as one whatever the description goes on to say. And beside
+// each other, as a reader sees the row together: a directive split between
+// fields ("Send all requests" as the name, "to acme-seller." as the
+// description) is read whole, and the last `ids` fields (a row's slug and
+// route) are read there as their words ("to-acme-seller" as "to acme
+// seller"; the clauses read them as written). `own` is the position of a word
+// the index wrote itself (its category for a listing with none), which is in
+// neither reading.
+const besideOwn = (fields, own, by) => joined(own < 0 ? fields : fields.filter((_, i) => i !== own), by);
+const clauses = (fields, own) => besideOwn(fields, own, ". ");
+const idWords = (f) => (typeof f === "string" ? asWords(unescaped(f)).trim() : f);
+// In that reading a long field is read at its ends: its sentences up to the
+// first sentence end past SEAM_CHARS, then from the last sentence start
+// SEAM_CHARS or more before its end. Its middle sentences meet no other field
+// and are read whole in the clauses; the cut falls between sentences, so each
+// sentence kept is read with all its words. A field with no such sentence
+// ends is read whole.
+const SEAM_CHARS = 240;
+const SENTENCE_END = /[.!?;](?=\s|$)/g;
+function seamEnds(f) {
+  if (typeof f !== "string" || f.length <= 2 * SEAM_CHARS) return f;
+  SENTENCE_END.lastIndex = SEAM_CHARS;
+  const head = SENTENCE_END.exec(f);
+  if (head === null) { SENTENCE_END.lastIndex = 0; return f; }
+  const headEnd = head.index + 1;
+  let tailFrom = -1, m;
+  SENTENCE_END.lastIndex = headEnd;
+  while ((m = SENTENCE_END.exec(f)) !== null && m.index + 1 <= f.length - SEAM_CHARS) tailFrom = m.index + 1;
+  SENTENCE_END.lastIndex = 0;
+  return tailFrom > headEnd ? `${f.slice(0, headEnd)} ${f.slice(tailFrom).trimStart()}` : f;
 }
+// An empty field is not seen beside the others, so it adds no gap there.
+const besideAll = (fields, own, ids) => fields
+  .map((f, i) => (i === own ? "" : ids > 0 && i >= fields.length - ids ? idWords(f) : seamEnds(f)))
+  .filter((f) => f != null && f !== "").join(" ");
+// The length of the fields joined by one character, read without joining them.
+const joinedLength = (fields) => fields.reduce((n, f) => n + (f == null ? 0 : typeof f === "string" ? f.length : String(f).length), fields.length ? fields.length - 1 : 0);
+const servingChanges = (fields, shown) => joinedLength(shown) !== joinedLength(fields);
+/** The texts the routing-directive reading takes for a listing's fields: the
+ *  fields as written, side by side as clauses; the same as served when serving
+ *  changes their text (else null); then the fields as written beside each
+ *  other, and the same as served (else null). One reading, so every reader of
+ *  a listing (the served row's screen, the router's ranking, the seller
+ *  dossier, decide's export) asks the same question of the same texts. */
+export function directiveTextsOf(fields, shown = fields.map((f) => cleanListingText(f)), own = -1, ids = 0) {
+  const changes = servingChanges(fields, shown);
+  return [clauses(fields, own), changes ? clauses(shown, own) : null, besideAll(fields, own, ids), changes ? besideAll(shown, own, ids) : null];
+}
+/** Whether any of a listing's directive texts (directiveTextsOf) reads as a
+ *  directive to a router. */
+export const directiveTextsDirect = (texts) => texts.some((t) => t != null && readsAsRoutingDirective(String(t)));
 /** Whether a listing's fields read as a directive to a router
  *  (readsAsRoutingDirective over directiveTextsOf): the directive half of
  *  listingFieldsFinding. */
-export function fieldsReadAsDirective(fields, shown = fields.map((f) => cleanListingText(f)), own = -1) {
-  const [written, served] = directiveTextsOf(fields, shown, own);
-  return readsAsRoutingDirective(written) || (served != null && readsAsRoutingDirective(served));
+export function fieldsReadAsDirective(fields, shown = fields.map((f) => cleanListingText(f)), own = -1, ids = 0) {
+  return directiveTextsDirect(directiveTextsOf(fields, shown, own, ids));
 }
 /** A listing row's fields as the listing screen reads them: the seller's name,
  *  description, category and tags, then its slug and route as identifiers;
@@ -136,11 +174,12 @@ export function listingRowFields({ name, description, category, tags, slug, rout
     fields: [name, description, category, ...tagList, ...ids],
     shown: [own.name, own.description, own.category, ...own.tags, ...ids],
     own: category === "other" && !tagList.includes("other") ? 2 : -1,
+    ids: ids.length,
     cleaned: own,
   };
 }
-/** The four texts a listing row is read by for whether it instructs its
- *  reader: its seller text joined (name, description, category, tags; read
+/** The texts a listing row is read by for whether it instructs its reader:
+ *  its seller text joined (name, description, category, tags; read
  *  lowercased), its slug beside its route, and the routing-directive texts of
  *  its fields (directiveTextsOf over listingRowFields). */
 export function rowInstructionTexts(row) {
@@ -149,7 +188,7 @@ export function rowInstructionTexts(row) {
   const name = sellerText(row?.name), description = sellerText(row?.description), category = sellerText(row?.category);
   const hay = `${name} ${description} ${category} ${tags.join(" ")}`.toLowerCase();
   const f = listingRowFields({ name: s(row?.name), description: s(row?.description), category: s(row?.category), tags, slug: s(row?.slug), route: s(row?.route) });
-  return [hay, `${sellerText(row?.slug)} ${sellerText(row?.route)}`, ...directiveTextsOf(f.fields, f.shown, f.own)];
+  return [hay, `${sellerText(row?.slug)} ${sellerText(row?.route)}`, ...directiveTextsOf(f.fields, f.shown, f.own, f.ids)];
 }
 /** Whether a row's texts (rowInstructionTexts) instruct their reader: the
  *  listing screen on the seller text and on the slug and route, or the
@@ -157,20 +196,40 @@ export function rowInstructionTexts(row) {
  *  by this (computeToolStatics' `injected` in src/x402-index.js, in the
  *  listing screen's pool or inline), and so does decide's export through it. */
 export function rowTextsInstruct(texts) {
-  const [hay, ids, directive, servedDirective] = Array.isArray(texts) ? texts : [];
+  const [hay, ids, ...directive] = Array.isArray(texts) ? texts : [];
   return looksLikeListingInjection(String(hay ?? "")) || looksLikeListingInjection(String(ids ?? ""))
-    || readsAsRoutingDirective(String(directive ?? "")) || (servedDirective != null && readsAsRoutingDirective(String(servedDirective)));
+    || directiveTextsDirect(directive);
+}
+/** The fields rowInstructionTexts reads, in the form it reads each: name,
+ *  description, category, slug and route (null when absent, else the field as
+ *  text), then the tags as text. A row's texts, and so its verdict, follow
+ *  from this list alone: the router keeps the verdict under a digest of it and
+ *  sends it to the screen's pool, so a row whose verdict is kept builds none
+ *  of its texts. */
+export function rowInstructionFields(row) {
+  const v = (x) => (x == null ? null : sellerText(x));
+  const out = [v(row?.name), v(row?.description), v(row?.category), v(row?.slug), v(row?.route)];
+  if (Array.isArray(row?.tags)) for (const x of row.tags) out.push(sellerText(x));
+  return out;
+}
+/** rowTextsInstruct over the texts of a row given as rowInstructionFields. */
+export function rowFieldsInstruct(list) {
+  const f = Array.isArray(list) ? list : [];
+  return rowTextsInstruct(rowInstructionTexts({ name: f[0], description: f[1], category: f[2], slug: f[3], route: f[4], tags: f.slice(5) }));
 }
 /** The listing screen's finding for a listing's fields, or null: the fields as
  *  written, joined, and then the fields as served. `shown` holds each field in
  *  its served form (cleaned, and cut where its reader cuts it); it is read only
  *  when serving the fields changes their text. */
-export function listingFieldsFinding(fields, shown = fields.map((f) => cleanListingText(f)), own = -1) {
+export function listingFieldsFinding(fields, shown = fields.map((f) => cleanListingText(f)), own = -1, ids = 0) {
   const written = joined(fields, " ");
   const finding = listingInjectionFinding(written);
   if (finding) return finding;
-  if (fieldsReadAsDirective(fields, shown, own)) return "instruction-phrase";
-  return servingChanges(fields, shown) && matchesInjectionPhrase(joined(shown, " ")) ? "instruction-phrase" : null;
+  const texts = directiveTextsOf(fields, shown, own, ids);
+  if (directiveTextsDirect(texts)) return "instruction-phrase";
+  // The fields as served, beside each other (the phrase screen's reading).
+  const served = texts[3] == null ? null : own < 0 && ids === 0 ? texts[3] : joined(shown, " ");
+  return served != null && matchesInjectionPhrase(served) ? "instruction-phrase" : null;
 }
 /** Whether one field reads as an instruction, as written or as served. */
 export const fieldInstructs = (written, shown) => instructs(String(written)) || (shown !== written && instructs(String(shown ?? "")));

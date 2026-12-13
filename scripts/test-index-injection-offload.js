@@ -58,8 +58,9 @@ buildRoutePerfFixture({ sellers: SELLERS, toolsTarget: SELLERS * 33, cache: { se
     else if (j % 13 === 0) t.slug = hostile[j % hostile.length];
   }
 }
-// The inline reading: the two screened texts, then the fields' directive texts.
-const readTexts = ([a, b, c, d]) => looksLikeListingInjection(a) || looksLikeListingInjection(b) || readsAsRoutingDirective(c) || (d != null && readsAsRoutingDirective(d));
+// The inline reading: the two screened texts, then the fields' directive texts
+// (as clauses and beside each other, as written and as served).
+const readTexts = ([a, b, ...d]) => looksLikeListingInjection(a) || looksLikeListingInjection(b) || d.some((x) => x != null && readsAsRoutingDirective(x));
 const reference = (t) => readTexts(idx._injectionTextsForTest(t));
 
 // Store every seller with new row objects whose text no verdict holds yet, and
@@ -96,7 +97,7 @@ function verdictsMatch() {
   const before = idx._keptAnswersStatsForTest().injection;
   let rows = 0, injected = 0, differ = 0;
   for (const t of allRows()) {
-    const got = idx._screenedInjectionForTest(idx._injectionTextsForTest(t)), want = reference(t);
+    const got = idx._screenedInjectionForTest(t), want = reference(t);
     rows++; if (want) injected++;
     if (Boolean(got) !== Boolean(want)) differ++;
   }
@@ -133,7 +134,7 @@ ok(statsOn.seeded - statsBefore.seeded > v.rows / 2, `the rows were screened in 
 ok(inlineRuns === 0, `the drain waited for the pool: no row was screened on this thread while it indexed (${inlineRuns})`);
 const slugDecided = allRows().filter((t) => { const [a, b] = idx._injectionTextsForTest(t); return !looksLikeListingInjection(a) && looksLikeListingInjection(b); }).length;
 ok(slugDecided > 100, `control: ${slugDecided} rows are read as injection by their slug and route alone`);
-const directiveDecided = allRows().filter((t) => { const [a, b, c, d] = idx._injectionTextsForTest(t); return !looksLikeListingInjection(a) && !looksLikeListingInjection(b) && readTexts([a, b, c, d]); }).length;
+const directiveDecided = allRows().filter((t) => { const texts = idx._injectionTextsForTest(t); return !looksLikeListingInjection(texts[0]) && !looksLikeListingInjection(texts[1]) && readTexts(texts); }).length;
 ok(directiveDecided > 100, `control: ${directiveDecided} rows are read as injection by their fields' routing-directive texts alone`);
 ok(off.cpu - on.cpu > screenMs * 0.5, `the all-new cycle's main-thread CPU drops by most of what the screen costs inline (${on.cpu.toFixed(0)} ms vs ${off.cpu.toFixed(0)} ms inline; the screen alone ${screenMs.toFixed(0)} ms)`);
 // The worst turn. The index's background passes share a turn of
@@ -199,7 +200,7 @@ ok(idx._injectionOffloadStatsForTest().refused > refusedBefore && v3.differ === 
   while (performance.now() - t0 < 30_000) { const st = idx._routeIndexStatsForTest(); if (!st.pending && !st.partial) { drained = true; break; } await new Promise((r) => setTimeout(r, 5)); }
   idx.__setInjectionScreenForTest(null); idx.__setInjectionWaitMsForTest(null);
   const stalled = cache.get(O2).tools;
-  const same = stalled.every((t) => Boolean(idx._screenedInjectionForTest(idx._injectionTextsForTest(t))) === Boolean(reference(t)));
+  const same = stalled.every((t) => Boolean(idx._screenedInjectionForTest(t)) === Boolean(reference(t)));
   ok(drained && idx._injectionOffloadStatsForTest().refused > refused0 && same, `a job the pool never answers is given up at the drain's deadline: the entry is indexed inline with the same verdicts`);
 }
 console.log(`test-index-injection-offload: ${n} passed`);

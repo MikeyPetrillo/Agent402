@@ -159,6 +159,8 @@ t node scripts/test-seller-owner-proof.js
 t node scripts/test-reputation-wording.js
 # The listing screen's necessary-word hints answer exactly as the unhinted reading (implication per pattern on a generated corpus, agreement on the honest fixture; offline)
 t node scripts/test-listing-screen-hints.js
+# The listing screen's one-pass digit reading answers exactly as the per-word replace (generated and red-team corpora; offline)
+t node scripts/test-listing-fold-leet.js
 # Well-known store (operator-published domain-verification docs; traversal impossible, reserved names refused, no shadowing of /.well-known/x402 — offline)
 t node scripts/test-well-known-store.js
 # Official packages and endpoints: the list equals the repository's published packages, /company, /.well-known/x402 and README carry it; the MCP Registry proof route follows its setting (boots free-mode)

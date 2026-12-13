@@ -662,6 +662,42 @@ const LEET_CHARS = /[0-9@$]/g;
 const SPACED_RUN = /(?<![a-z0-9])[a-z](?:[ .\-_][a-z](?![a-z0-9]))+/g;
 const SPACED_MIN_LETTERS = 4;
 const foldLeetWord = (w) => (w.length <= MAX_FOLD_WORD && LEET_PAIR.test(w) ? w.replace(LEET_CHARS, (c) => LEET[c] ?? c) : w);
+// The digit reading of a text: the answer of text.replace(FOLD_WORD,
+// foldLeetWord), built in one pass over its characters into one buffer. The
+// replace called back for every word of the text, whether or not it changed:
+// about 25 bytes allocated per character of every form, the largest part of
+// a listing's directive reading (scripts/test-crawl-cycle-alloc.js). Each
+// character is read once and written at most once; a text with a character
+// past Latin-1 takes the replace (the buffer holds one byte a character).
+const LEET_BYTE = new Uint8Array(128).map((_, i) => i);
+for (const [c, to] of Object.entries(LEET)) LEET_BYTE[c.charCodeAt(0)] = to.charCodeAt(0);
+const isFoldChar = (c) => (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 64 || c === 36;
+function foldLeet(text) {
+  const n = text.length;
+  let out = null;
+  for (let i = 0; i < n;) {
+    if (!isFoldChar(text.charCodeAt(i))) { i++; continue; }
+    // One word: a maximal run of letters, digits, "@" and "$". It mixes letters
+    // with the others where a letter stands beside one of them (LEET_PAIR).
+    let j = i, mixed = false, prevLetter = null;
+    for (; j < n; j++) {
+      const c = text.charCodeAt(j);
+      if (!isFoldChar(c)) break;
+      const letter = c >= 97;
+      if (prevLetter !== null && prevLetter !== letter) mixed = true;
+      prevLetter = letter;
+    }
+    if (mixed && j - i <= MAX_FOLD_WORD) {
+      if (out === null) {
+        out = Buffer.allocUnsafe(n);
+        for (let k = 0; k < n; k++) { const c = text.charCodeAt(k); if (c > 255) return text.replace(FOLD_WORD, foldLeetWord); out[k] = c; }
+      }
+      for (let k = i; k < j; k++) out[k] = LEET_BYTE[out[k]];
+    }
+    i = j;
+  }
+  return out === null ? text : out.toString("latin1");
+}
 // A run of four spelled-out letters or more, the condition under which the
 // joined reading is added: tested before the join, which is a pass over the
 // text with a callback per run, so a text with no such run never pays for it.
@@ -677,7 +713,7 @@ const SPACED_LONG_RUN = /(?<![a-z0-9])[a-z](?:[ .\-_][a-z](?![a-z0-9])){3}/;
 // that fails it is left out, so the caller tests only forms that could match.
 function extraForms(base, forms, spacedFrom = base, leetHint = null) {
   const baseMay = !leetHint || leetHint.test(base);
-  if (baseMay && LEET_PAIR.test(base)) { const folded = base.replace(FOLD_WORD, foldLeetWord); if (folded !== base) forms.push(folded); }
+  if (baseMay && LEET_PAIR.test(base)) { const folded = foldLeet(base); if (folded !== base) forms.push(folded); }
   if (SPACED_LONG_RUN.test(spacedFrom)) {
     const joined = spacedFrom.replace(SPACED_RUN, (w) => w.replace(/[ .\-_]/g, ""));
     const flat = joined.replace(/\s+/g, " ");
@@ -1126,7 +1162,7 @@ function formsOf(raw, leetHint, refsRead = false) {
   const mapped = !LOOKALIKES_SPACE_FREE ? (CONFUSABLE_ANY.test(kept) ? kept.replace(CONFUSABLE_RE, (c) => CONFUSABLES[c]) : kept)
     : deletedMapped === null ? kept : deletedMapped.replace(/\s+/g, " ");
   if (mapped !== kept) more.push(mapped);
-  if (LEET_PAIR.test(mapped)) more.push(mapped.replace(FOLD_WORD, foldLeetWord));
+  if (LEET_PAIR.test(mapped)) more.push(foldLeet(mapped));
   for (const f of more) if (!out.includes(f) && (!leetHint || leetHint.test(f))) out.push(f);
   // TAG text is read above as the ASCII it spells (the hidden message); it is
   // also read as what a renderer shows, nothing, so a TAG letter written inside
@@ -1171,7 +1207,7 @@ const anyInjection = (form) => INJECTION_HINT.test(form) && INJECTION_ANY.test(f
  *  the readings of a text with no hint (the reference the hinted path must
  *  agree with), and the generated tables the readings apply. */
 export function __testListingScreen() {
-  return { ROUTING_DIRECTIVES, INJECTION_PATTERNS, INJECTION_ANY, INJECTION_HINT, INJECTION_LEET_HINT, injectionForms: (text) => injectionForms(text), foldLatin, LATIN_FOLD, foldLeet: (s) => s.replace(FOLD_WORD, foldLeetWord), CONFUSABLES, LOOKALIKE_ALT, NAMED_REFS, LEGACY_REFS, decodeReferences, settled, selfNamePatternStats: () => ({ built: selfNamePatternsBuilt, kept: selfNamePatterns.size }) };
+  return { ROUTING_DIRECTIVES, INJECTION_PATTERNS, INJECTION_ANY, INJECTION_HINT, INJECTION_LEET_HINT, injectionForms: (text) => injectionForms(text), foldLatin, LATIN_FOLD, foldLeet, foldLeetByReplace: (s) => s.replace(FOLD_WORD, foldLeetWord), CONFUSABLES, LOOKALIKE_ALT, NAMED_REFS, LEGACY_REFS, decodeReferences, settled, selfNamePatternStats: () => ({ built: selfNamePatternsBuilt, kept: selfNamePatterns.size }) };
 }
 export function looksLikeListingInjection(text) {
   const t = String(text || "");

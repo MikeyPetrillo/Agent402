@@ -327,7 +327,7 @@ const readIsUnscheduled = () => unscheduledReads.getStore() === true;
 import { routeTiebreakLabels } from "./route-order.js";
 import { routeExcludedCategory } from "./route-category.js";
 import { withoutAttributions } from "./data-attribution.js";
-import { addSellerProvided, screenSellerUrlForServe, LISTING_NAME_MAX, LISTING_DESCRIPTION_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding as listingFieldsFindingOnce, listingRowFields, rowInstructionTexts, rowTextsInstruct, servedFieldsReadAsInstruction, fieldInstructs, identifierText, sellerProvided, EMPTY_SELLER_PROVIDED, warmListingScreens, neutralToolName as neutralToolNameOnce, neutralPath as neutralPathOnce, sellerHostLabel, verifiedOriginOf } from "./listing-text.js";
+import { addSellerProvided, screenSellerUrlForServe, LISTING_NAME_MAX, LISTING_DESCRIPTION_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding as listingFieldsFindingOnce, listingRowFields, rowInstructionTexts, rowInstructionFields, rowFieldsInstruct, servedFieldsReadAsInstruction, fieldInstructs, identifierText, sellerProvided, EMPTY_SELLER_PROVIDED, warmListingScreens, neutralToolName as neutralToolNameOnce, neutralPath as neutralPathOnce, sellerHostLabel, verifiedOriginOf } from "./listing-text.js";
 import { looksLikeListingInjection, matchesInjectionPhrase, listingInjectionFinding, descriptiveSentences } from "./listing-screen.js";
 import { setFullDescriptionResolver } from "./router-envelope.js";
 // THE LISTING SCREEN'S VERDICTS, KEPT BY TEXT. The screen (listingFieldsFinding,
@@ -414,17 +414,17 @@ function verdictPart(v) {
   if (typeof v === "boolean") return v ? "t|" : "f|";
   return null;
 }
-function listingVerdictKey(fields, shown, own) {
-  let s = `${Number(own)}|${fields.length}|`;
+function listingVerdictKey(fields, shown, own, ids) {
+  let s = `${Number(own)}|${Number(ids)}|${fields.length}|`;
   for (const v of fields) { const p = verdictPart(v); if (p === null) return null; s += p; }
   s += `${shown.length}|`;
   for (const v of shown) { const p = verdictPart(v); if (p === null) return null; s += p; }
   return textDigest(s);
 }
 /** listingFieldsFinding, kept by text (see above). Same arguments and answer. */
-function listingFieldsFinding(fields, shown = fields.map((f) => cleanListingText(f)), own = -1) {
-  const key = listingVerdicts.max > 0 && Array.isArray(fields) && Array.isArray(shown) ? listingVerdictKey(fields, shown, own) : null;
-  return listingVerdicts.read(key, () => listingFieldsFindingOnce(fields, shown, own));
+function listingFieldsFinding(fields, shown = fields.map((f) => cleanListingText(f)), own = -1, ids = 0) {
+  const key = listingVerdicts.max > 0 && Array.isArray(fields) && Array.isArray(shown) ? listingVerdictKey(fields, shown, own, ids) : null;
+  return listingVerdicts.read(key, () => listingFieldsFindingOnce(fields, shown, own, ids));
 }
 /** Test seam: how many screens ran, how many verdicts were reused, how many are kept. */
 export function _listingVerdictStatsForTest() { return listingVerdicts.stats(); }
@@ -10084,7 +10084,7 @@ export function screenListingForServe({ name, description, category, tags, slug,
   // list the router's ranking reads a row through too.
   const rowFields = listingRowFields({ name, description, category, tags, slug, route });
   const own = { ...rowFields.cleaned, slug: slug == null ? slug : cleanListingSlug(slug) };
-  const finding = listingFieldsFinding(rowFields.fields, rowFields.shown, rowFields.own);
+  const finding = listingFieldsFinding(rowFields.fields, rowFields.shown, rowFields.own, rowFields.ids);
   // On a flagged listing, a field longer than the envelope's description cap
   // is withheld unread (the phrase screens cost time in its length).
   const withheld = (written, shown) => (typeof written === "string" && written.length > LISTING_DESCRIPTION_MAX) || fieldInstructs(written, shown);
@@ -14122,13 +14122,20 @@ const INJECTION_VERDICT_MAX = LISTING_VERDICTS_MAX;
 const injectionVerdicts = keptAnswers(INJECTION_VERDICT_MAX);
 /** Whether a row's texts instruct their reader (rowTextsInstruct: the
  *  listing screen on its seller text and on its slug beside its route, and the
- *  routing-directive reading of its fields), kept by text. */
-const injectionKeyOf = (texts) => textDigest(texts.map((x) => (x == null ? "-" : `${x.length}:${x}`)).join("|"));
-function screenedInjection(texts) {
-  return injectionVerdicts.read(injectionKeyOf(texts), () => rowTextsInstruct(texts));
+ *  routing-directive readings of its fields), kept under a digest of the
+ *  fields those texts are built from (rowInstructionFields), so a row whose
+ *  verdict is kept builds none of its texts: building them (each field
+ *  cleaned, the fields joined four ways) on every row of a crawl cycle cost
+ *  about 10 KB a stored row (scripts/test-crawl-cycle-alloc.js). The texts
+ *  follow from the fields alone, so the verdict is the same either way. */
+const injectionKeyOf = (fields) => textDigest(fields.map((x) => (x == null ? "-" : `${x.length}:${x}`)).join("|"));
+function screenedInjection(fields) {
+  return injectionVerdicts.read(injectionKeyOf(fields), () => rowFieldsInstruct(fields));
 }
-// The texts computeToolStatics screens a row by (rowInstructionTexts: its
-// haystack, its slug beside its route, and its fields' directive texts).
+// The fields computeToolStatics screens a row by (rowInstructionFields), and
+// the texts they are read as (rowInstructionTexts: its haystack, its slug
+// beside its route, and its fields' directive texts).
+const injectionFieldsOf = (t) => rowInstructionFields(t);
 const injectionTextsOf = (t) => rowInstructionTexts(t);
 // THE INJECTION SCREEN OFF THE LOOP. Indexing an entry screens every row's two
 // texts (screenedInjection); a cycle of all-new text screened 130,000 rows on
@@ -14137,7 +14144,8 @@ const injectionTextsOf = (t) => rowInstructionTexts(t);
 // are screened in one call to the listing screen's pool (screenTexts, src/
 // listing-screen-offload.js; work of 8,192 characters or less answers inline)
 // and their verdicts kept by digest, so the statics read a kept answer. The
-// texts are built and hashed a slice at a time. A row with a text over 8,000
+// rows' fields are listed and hashed a slice at a time, and the pool builds
+// their texts (rowFieldsInstruct). A row whose fields hold over 8,000
 // characters is left to the inline screen, which answers it at once. A 503
 // (busy, a timeout, a dead thread) leaves the entry to the inline path inside
 // the slices: indexing is never refused. Only the background drain waits on
@@ -14158,12 +14166,12 @@ export function __setInjectionScreenForTest(fn) { injectionScreen = fn || screen
  *  rowInstructionTexts, kept by text, then its fields as served. The one row
  *  reading every other reader of a crawled row asks. */
 export function rowReadsAsInstruction(t) {
-  if (screenedInjection(injectionTextsOf(t))) return true;
+  if (screenedInjection(injectionFieldsOf(t))) return true;
   const tags = Array.isArray(t.tags) ? t.tags.map(sellerText) : [];
   return servedFieldsReadAsInstruction([sellerText(t.name), sellerText(t.description), sellerText(t.category), ...tags, sellerText(t.slug)]);
 }
 export function _injectionTextsForTest(t) { return injectionTextsOf(t); }
-export function _screenedInjectionForTest(texts) { return screenedInjection(texts); }
+export function _screenedInjectionForTest(t) { return screenedInjection(injectionFieldsOf(t)); }
 // Entries screened together: the entry the drain is about to post and the
 // next ones waiting, up to this many rows, so a seller of a few short rows is
 // not a call of its own (work of 8,192 characters or less would run inline).
@@ -14175,6 +14183,11 @@ let injectionWaitMs = INJECTION_WAIT_MS_DEFAULT;
 /** Test seam: the drain's wait for one pool job (null restores the default). */
 export function __setInjectionWaitMsForTest(ms) { injectionWaitMs = ms == null ? INJECTION_WAIT_MS_DEFAULT : ms; }
 const rowChars = (row) => row.reduce((n, x) => n + (x == null ? 0 : x.length), 0);
+// A job's characters count the pool's work, not the fields sent: the pool
+// reads a row's fields as about three texts of their length (rowFieldsInstruct),
+// so a job of fields carries a third of the characters, as many rows as when
+// the texts themselves were sent, and its message and its turn stay as short.
+const ROW_FIELD_READINGS = 3;
 async function prescreenEntryInjection(v) {
   const rows = Array.isArray(v?.tools) ? v.tools.slice() : [];
   let batchChars = 0;
@@ -14192,8 +14205,8 @@ async function prescreenEntryInjection(v) {
     const t = rows[i];
     if (!t || typeof t !== "object") continue;
     let row;
-    try { row = injectionTextsOf(t); } catch { continue; } // the statics meet the same throw inline
-    if (row.some((x) => x != null && x.length > INJECTION_OFFLOAD_TEXT_MAX)) continue;
+    try { row = injectionFieldsOf(t); } catch { continue; } // the statics meet the same throw inline
+    if (rowChars(row) > INJECTION_OFFLOAD_TEXT_MAX) continue;
     const key = injectionKeyOf(row);
     if (key == null || taken.has(key) || injectionVerdicts.has(key)) continue;
     taken.add(key);
@@ -14207,7 +14220,7 @@ async function prescreenEntryInjection(v) {
   // rest are read inline in the slices, as on a 503.
   for (let from = 0; from < keys.length;) {
     let to = from, chars = 0;
-    while (to < keys.length && (to === from || chars + rowChars(texts[to]) <= INJECTION_JOB_CHARS)) { chars += rowChars(texts[to]); to++; }
+    while (to < keys.length && (to === from || chars + rowChars(texts[to]) * ROW_FIELD_READINGS <= INJECTION_JOB_CHARS)) { chars += rowChars(texts[to]) * ROW_FIELD_READINGS; to++; }
     injectionOffloadStats.calls++;
     // The texts are copied into the message in the turn that sends it: a turn
     // of its own, not the tail of the slice that built them.
@@ -14215,7 +14228,7 @@ async function prescreenEntryInjection(v) {
     let found, timer = null;
     try {
       found = await Promise.race([
-        injectionScreen("rowTextsInstruct", texts.slice(from, to)),
+        injectionScreen("rowFieldsInstruct", texts.slice(from, to)),
         new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error("injection screen wait"), { statusCode: 503 })), injectionWaitMs); timer.unref?.(); }),
       ]);
     } catch { injectionOffloadStats.refused++; return; } // inline in the slices, as before

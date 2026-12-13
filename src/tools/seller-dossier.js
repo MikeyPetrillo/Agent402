@@ -142,8 +142,8 @@ export function listingTextFindingOf(findings, unread, directives = []) {
 }
 // The routing-directive reading the served rows take (directiveTextsOf in
 // src/listing-text.js), applied to the listing as a whole: the seller's name,
-// the manifest's description and each tool's name and description, each field
-// a clause, read as written and again as served when serving changes the text,
+// the manifest's description and each tool's name and description, read as
+// clauses and beside each other, as written and again as served when serving changes the text,
 // in chunks along the fields like the listing text. Only the fields inside the
 // screen's budget are read (the rest is unread, as for the listing text), and
 // a field longer than a chunk is never read, so it is not cleaned either.
@@ -159,10 +159,13 @@ function directiveFieldsOf(detail, entry) {
   return fields;
 }
 const shownField = (f) => (f.length > LISTING_TEXT_WHOLE_MAX ? f : cleanListingText(f) ?? "");
+// Each reading directiveTextsOf takes: the fields as clauses and beside each
+// other, as written and (when serving changes them) as served.
 const directiveChunksOf = (fields, shown) => {
-  const opts = { sep: ". " };
-  const chunks = listingTextChunks(fields, opts).chunks;
-  return directiveTextsOf(fields, shown)[1] == null ? chunks : [...chunks, ...listingTextChunks(shown, opts).chunks];
+  const asClauses = { sep: ". " }, beside = { sep: " " };
+  const chunks = [...listingTextChunks(fields, asClauses).chunks, ...listingTextChunks(fields, beside).chunks];
+  return directiveTextsOf(fields, shown)[1] == null ? chunks
+    : [...chunks, ...listingTextChunks(shown, asClauses).chunks, ...listingTextChunks(shown, beside).chunks];
 };
 /** The chunks of the listing's fields the routing-directive reading takes. */
 export function listingDirectiveChunks(detail, entry) {
