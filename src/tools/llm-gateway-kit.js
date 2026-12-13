@@ -31,7 +31,7 @@ import { markAiVoice } from "../ai-voice.js";
 import { OPENROUTER_ATTRIBUTION } from "../openrouter-attribution.js";
 import { imageOutputOptions, imageOutputOptionProperties, IMAGE_LISTING_OMITS, IMAGE_UPSCALE_SENTENCE } from "./image-output-options.js";
 import { readNoText, noTextProperty, NO_TEXT_LISTING_OMIT } from "./no-text-option.js";
-import { upstreamCosts, upstreamCostsLoaded, rowRateAt, REQUIRED_MODEL_ROWS } from "../upstream-costs.js";
+import { upstreamCosts, upstreamCostsLoaded, rowRateAt, REQUIRED_MODEL_ROWS, vendorRate } from "../upstream-costs.js";
 export { OPENROUTER_ATTRIBUTION };
 import { meterMarkup, METER_MIN_SETTLE_USD, meteredQuoteRawUsd, setMeterSentinel, recordStreamedUsage } from "../gateway-meter.js";
 import { flattenNamespaceForChat } from "./tool-namespaces.js";
@@ -1368,11 +1368,42 @@ export function costFor(model, promptTokens) {
   return best ? rowRateAt(best.cost, promptTokens) : null;
 }
 
+/** Gemini 4 cache writes bill above list input from this day (Google's
+ *  Gemini API changelog, announced 2026-12-11: from 2027-01-12 a cache write
+ *  on every Gemini 4 model costs a multiple of the service tier's base input
+ *  rate). The multiple is the private table's
+ *  `vendor.google.gemini4CacheWriteFactor` (src/upstream-costs.js REQUIRED),
+ *  never typed here. Before the day a Gemini 4 call is priced as before. */
+export const GEMINI4_CACHE_WRITE_FROM = "2027-01-12";
+const GEMINI4_RE = /^google\/gemini-4(?:[.-]|$|:)/;
+let cacheWriteClock = () => Date.now();
+/** Tests only: read the Gemini 4 cache-write date against another clock (null resets). */
+export function setCacheWriteClockForTest(fn) { cacheWriteClock = typeof fn === "function" ? fn : () => Date.now(); }
+/** True when `model` is a Gemini 4 model whose cache writes bill at the
+ *  table's multiple at `now`. */
+export function gemini4CacheWriteDue(model, now = cacheWriteClock()) {
+  return gemini4Due(canonicalModel(model).toLowerCase(), now);
+}
+const gemini4Due = (id, now) => GEMINI4_RE.test(id) && now >= Date.parse(`${GEMINI4_CACHE_WRITE_FROM}T00:00:00Z`);
+
 /** Worst-case input multiplier when prompt caching is on: an Anthropic cache
- *  write bills above list input (5-minute TTL; the 1h TTL is refused).
- *  Everyone else caches implicitly at <= list. */
-export function cacheWriteFactor(model) {
-  return canonicalModel(model).toLowerCase().startsWith("anthropic/") ? 1.25 : 1;
+ *  write bills above list input (5-minute TTL; the 1h TTL is refused), and
+ *  from GEMINI4_CACHE_WRITE_FROM so does a Gemini 4 one, at the table's
+ *  multiple. Every gateway call caches by default (cacheControlPref), and the
+ *  answer's usage.cost (what the meter settles an upto or credits call at) is
+ *  the upstream's own bill whatever it charges for a write; this factor is
+ *  what keeps the clamp and the metered quote, both priced before the call,
+ *  at or above that bill. A loaded table without the key refuses a Gemini 4
+ *  call from that day (503, never charged) rather than guess low; with no
+ *  table at all the call is priced as every unlisted model is (the tier's
+ *  bound; the metered tier refuses). Everyone else caches implicitly at
+ *  <= list. */
+export function cacheWriteFactor(model, now = cacheWriteClock()) {
+  const id = canonicalModel(model).toLowerCase();
+  if (id.startsWith("anthropic/")) return 1.25;
+  if (!gemini4Due(id, now) || !upstreamCostsLoaded()) return 1;
+  // A write never bills under list input: a table value below 1 is read as 1.
+  return Math.max(1, requireFee(vendorRate("google", "gemini4CacheWriteFactor")));
 }
 
 /** Tokenizer correction for the margin clamp.

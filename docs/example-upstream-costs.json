@@ -34,6 +34,7 @@
       "gemini": 1, "jev": 1, "maxShare": 1 },
     "cdp": { "sqlQuery": 1 },
     "search": { "webRequest": 1, "answersRequest": 1, "answersPerMTokens": 1 },
+    "google": { "gemini4CacheWriteFactor": 1.5 },
     "direct": { "minSaving": 0.5 }
   }
 }
