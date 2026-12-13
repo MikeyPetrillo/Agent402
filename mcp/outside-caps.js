@@ -22,7 +22,8 @@
 // for this wallet until a server takes them over, are counted here too, as are
 // the outside payments another server sent and has not booked yet (its rows
 // in spend.json's `held`, ./held-payments.js), running or stopped, until they
-// expire.
+// expire or a server takes them over, which books them as spent here in the
+// same write.
 // A payment whose outcome is unknown is counted as spent (the safe direction).
 import { maxOf } from "./spread-safe.js";
 import { dirname, join } from "node:path";
@@ -58,11 +59,21 @@ export function outsideCapOf(env, which, warn = () => {}) {
   return { ...fromDefault, source: `package default (${name} is set but is not a USD amount)` };
 }
 
+/** One seller's host as every cap key counts it: lower case, an IDN in
+ *  punycode, no port and no trailing dots, so `Seller.Example.:443` and
+ *  `seller.example` are one seller. */
+export function canonicalHost(host) {
+  const raw = String(host || "").trim();
+  let name;
+  try { name = new URL(`http://${raw}`).hostname; } catch { name = raw.toLowerCase(); }
+  return name.toLowerCase().replace(/\.+$/, "");
+}
+
 /** The keys one seller is counted under: its payTo address and its host. */
 export function sellerKeys({ payTo, host }) {
   const p = String(payTo || "");
   const addr = /^0x[0-9a-fA-F]{40}$/.test(p) ? p.toLowerCase() : p; // base58 is never case-folded
-  return [`payto:${addr}`, `host:${String(host || "").toLowerCase()}`];
+  return [`payto:${addr}`, `host:${canonicalHost(host)}`];
 }
 
 export class OutsideCaps {
@@ -212,14 +223,20 @@ export class OutsideCaps {
     ensureConfigDir(dirname(this.file));
     // Under the spend file's lock; a change that waits for it is counted here
     // at once and written as soon as the lock is free (./spend-ledger.js).
-    updateSpendFile(this.file, (doc) => {
-      const day = dayKey(ms);
-      const prev = doc.outside && doc.outside.day === day ? doc.outside : { day, totalMicro: 0, sellers: {} };
-      const sellers = { ...(prev.sellers || {}) };
-      for (const k of keys) sellers[k] = (Number(sellers[k]) || 0) + micro;
-      return { version: 1, unit: "micro-USD", ...doc, outside: { day, totalMicro: (Number(prev.totalMicro) || 0) + micro, sellers } };
-    });
+    updateSpendFile(this.file, (doc) => bookOutsideSpent(doc, micro, keys, ms));
   }
+}
+
+/** `doc` (the spend file) with `micro` booked to today's outside totals under
+ *  `keys`: the one way an outside amount is written as spent, by these caps
+ *  and by a takeover of a stopped server's held row (./held-payments.js). */
+export function bookOutsideSpent(doc, micro, keys, ms) {
+  if (!(micro > 0)) return doc;
+  const day = dayKey(ms);
+  const prev = doc.outside && doc.outside.day === day ? doc.outside : { day, totalMicro: 0, sellers: {} };
+  const sellers = { ...(prev.sellers || {}) };
+  for (const k of keys) sellers[k] = (Number(sellers[k]) || 0) + micro;
+  return { version: 1, unit: "micro-USD", ...doc, outside: { day, totalMicro: (Number(prev.totalMicro) || 0) + micro, sellers } };
 }
 
 /** The caps for this process's environment, kept in the config folder's spend.json. */

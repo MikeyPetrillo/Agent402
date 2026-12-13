@@ -165,6 +165,7 @@ const ADDRESS_SHAPE = (caip, a) => (caip.startsWith("eip155:") ? /^0x[0-9a-fA-F]
  * @param {(usd: number) => void} [d.onSpent]
  * @param {(usd: number, untilMs: number|null) => void} [d.onHeld]
  * @param {(usd: number, untilMs: number|null, meta: { seller: object|null }) => (() => void)} [d.onSent] a payment about to be sent: kept until the returned function runs (`seller` set for an outside seller)
+ * @param {() => string} [d.capNote] why the package caps allow nothing now, appended to a package-cap refusal ("" when nothing to add)
  * @param {(host: string) => Promise<string[]>} [d.resolve]
  * @param {(challenge: object, o: { recipient: string, amount: string }) => Promise<string>} [d.tempoCredential]
  *                                         mints a Tempo pull credential from the local EVM key (./mpp-pay.js)
@@ -409,7 +410,7 @@ export function createPayAny(d) {
     localHolds.add(h);
     return { allowance, release: () => { localHolds.delete(h); } };
   }
-  const packageCapRefusal = (chosen, allowance, view) => refused("package-cap", `Refused without paying: the payment asks ${money(chosen.usd)}, above the ${money(allowance)} this package's caps still allow (AGENT402_MAX_PER_CALL, AGENT402_BUDGET, AGENT402_MAX_USD_PER_DAY).`, view);
+  const packageCapRefusal = (chosen, allowance, view) => refused("package-cap", `Refused without paying: the payment asks ${money(chosen.usd)}, above the ${money(allowance)} this package's caps still allow (AGENT402_MAX_PER_CALL, AGENT402_BUDGET, AGENT402_MAX_USD_PER_DAY).${d.capNote ? d.capNote() : ""}`, view);
 
   async function payFetch(args = {}, { elicit = null } = {}) {
     let u;
@@ -608,9 +609,15 @@ export function createPayAny(d) {
     }
     linkRequests.delete(id); // one payment per spend request
     const headers = Object.fromEntries(Object.entries(req.headers).filter(([k, v]) => k !== "user-agent" && !/[\r\n]/.test(v)));
+    // From here a charge may be made: kept on disk until its outcome is booked
+    // below, so a restart in between holds it again against every cap, the
+    // outside caps included (d.onSent), as the wallet rail does.
+    let sentRow = null;
+    try { sentRow = d.onSent?.(chosen.usd, null, { seller: own ? null : seller }) || null; } catch { sentRow = null; }
+    const dropRow = () => { try { sentRow?.(); } catch { /* the row expires on its own */ } };
     let paidRes;
     try { paidRes = await d.link.pay({ url, id, method: req.method, body: req.body, headers }); } catch { paidRes = { error: "failed" }; }
-    if (paidRes.error === "no-cli") { d.caps.finish(hold, { spent: false }); return noCli(); }
+    if (paidRes.error === "no-cli") { d.caps.finish(hold, { spent: false }); dropRow(); return noCli(); }
     let reference = null, success = false;
     if (paidRes.receipt) {
       try { const { Receipt } = await import("mppx"); const r = Receipt.deserialize(String(paidRes.receipt).trim()); success = r?.status === "success"; reference = success && typeof r.reference === "string" && /^[A-Za-z0-9_:.-]{1,200}$/.test(r.reference) ? r.reference : null; } catch { /* unreadable */ }
@@ -619,9 +626,13 @@ export function createPayAny(d) {
     const bodyBuf = Buffer.from(String(paidRes.body ?? ""), "utf8");
     const settled = success && ok2xx;
     const verdict = settled ? (bodyBuf.length > 0 ? "paid" : "paid-no-answer") : "unconfirmed";
-    // The card may have been charged even when the answer cannot be read: counted as spent.
+    // A card charge is a capture, not a signature that may lapse: one whose
+    // answer cannot be read may still have been made, so it is booked as spent
+    // against every cap (AGENT402_BUDGET, the daily and monthly caps and the
+    // outside caps), settled or not.
     d.caps.finish(hold, { spent: true });
-    if (settled) d.onSpent?.(chosen.usd);
+    d.onSpent?.(chosen.usd);
+    dropRow();
     const receipt = appendReceipt(d.dir, {
       host, path: loggedPath(url), payTo: chosen.payTo, network: CARD_NETWORK, amount: chosen.amount, usd: chosen.usd,
       transaction: reference, status: paidRes.status ?? null, bodySha256: bodyBuf.length ? sha256(bodyBuf) : null, verdict,
