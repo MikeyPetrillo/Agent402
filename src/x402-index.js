@@ -16572,6 +16572,7 @@ function finishFlat(out, self, next) {
   return out;
 }
 // The same flatten, yielding the event loop every few milliseconds.
+const FLATTEN_SLICE_MS = 4;
 let flatRebuild = null;
 function flattenedThirdPartyToolsAsync(excludeOrigin = "") {
   if (flatRebuild) return flatRebuild;
@@ -16581,14 +16582,16 @@ function flattenedThirdPartyToolsAsync(excludeOrigin = "") {
       const out = [];
       const seen = new Set();
       const next = new Map();
-      // Slices of the shared background turn (bgSliceUntil); each slice takes
-      // at least one step (a row) before it reads the clock.
-      let until = bgSliceUntil();
+      // Slices of the shared background turn, at most FLATTEN_SLICE_MS of it
+      // (sharedSliceUntil): a route query or a reader queued in the same turn
+      // keeps room in it. Each slice takes at least one step (a row) before it
+      // reads the clock.
+      let until = sharedSliceUntil(FLATTEN_SLICE_MS);
       for (const [origin, v] of [...cache.entries()]) {
         for (const _ of flatRowsForEntrySteps(origin, v, self, seen, out, next)) {
-          if (performance.now() >= until) { await yieldToLoop(); until = bgSliceUntil(); }
+          if (performance.now() >= until) { await yieldToLoop(); until = sharedSliceUntil(FLATTEN_SLICE_MS); }
         }
-        if (performance.now() >= until) { await yieldToLoop(); until = bgSliceUntil(); }
+        if (performance.now() >= until) { await yieldToLoop(); until = sharedSliceUntil(FLATTEN_SLICE_MS); }
       }
       await yieldToLoop();
       return finishFlat(out, self, next);
