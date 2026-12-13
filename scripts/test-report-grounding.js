@@ -155,6 +155,7 @@ const SRC = new URL("../src/", import.meta.url);
     ["They sold 4,374.943 shares.", "a sum across a row of another kind with as many numbers (35.943 + 4,339)"],
     ["The gap was 6,094 shares.", "a difference of two rows (10,433 - 4,339)"],
     ["The ratio was 2.4045x.", "a ratio of two rows"],
+    ["It ran 4,052 days.", "a sum of the rows' dates (2026 + 2026), which are labels"],
   ]) {
     const r = one(prose, sales);
     ok(r.verdict === "unsupported_numbers" && r.derivedSupported === 0, `${why} stays untraced`);
