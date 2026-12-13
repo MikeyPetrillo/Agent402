@@ -68,7 +68,7 @@ import { callPriceLabel, quotedFields } from "./quoted-from.js";
 import { normalizeEvmKey, evmKeyOrNull, walletKeyError } from "./wallet-key.js";
 import { configDir } from "./config-dir.js";
 import { ledgerFromEnv } from "./spend-ledger.js";
-import { outsideCapsFromEnv } from "./outside-caps.js";
+import { outsideCapsFromEnv, sellerKeys } from "./outside-caps.js";
 import { createHeldPayments } from "./held-payments.js";
 import { join as joinPath } from "node:path";
 import { solanaRpcUrlOf, registerSolanaExact } from "./solana-rpc.js";
@@ -385,7 +385,10 @@ const holds = []; // [{ usd, until }], until Infinity = the rest of the session
 // Each hold, and each payment sent and still waiting for its answer, is also
 // kept in the spend file (./held-payments.js), so a restart before its
 // authorization expires holds it again: the rows a stopped server left are
-// taken over here at start.
+// taken over here at start. Every other unexpired row (another server's,
+// running or stopped since) is counted against the shared caps by id
+// (HELD.othersUsd), so a server that stops after this one started leaves
+// nothing uncounted.
 const HELD = createHeldPayments({ file: joinPath(KEY_DIR, "spend.json"), warn: (m) => console.error(`[agent402-mcp] ${m}`) });
 const holdPayment = (usd, until = Infinity) => { holds.push({ usd, until }); HELD.add(usd, until); };
 for (const h of HELD.adopt()) holds.push({ usd: h.usd, until: h.until });
@@ -411,7 +414,7 @@ const pendingUsd = (except = null) => { let t = 0; for (const e of pendingSpend)
 let SESSION_PAYER = null;
 if (AGENT_KEY) import("viem/accounts").then(({ privateKeyToAccount }) => { try { SESSION_PAYER = evmAccount(privateKeyToAccount).address; } catch { SESSION_PAYER = null; } }).catch(() => {});
 /** What other servers on this computer hold in open session channels (their
- *  own host's included): held against the daily and monthly caps, which they
+ *  own host's included) and in held-payment rows: held against the daily and monthly caps, which they
  *  share through the ledger file; the session budget is this process's own. */
 const otherServersHeldUsd = () => { let t = 0; try { for (const h of otherServersHeld({ dir: KEY_DIR, includeOwn: true, payer: () => SESSION_PAYER })) t += h.usd; t += HELD.othersUsd(); } catch { t = 0; } return t; };
 /** The most the payment being signed may ask for: the per-call cap and what is
@@ -433,7 +436,7 @@ function signAllowance() {
 // Outside sellers: pay.fetch (./pay-any.js) pays any x402 seller from this
 // computer's own wallet, under its own caps (./outside-caps.js). Agent402's
 // own services keep the caps above and are never held to the outside ones.
-const OUTSIDE_CAPS = outsideCapsFromEnv({ dir: KEY_DIR, warn: (m) => console.error(`[agent402-mcp] ${m}`), payer: () => SESSION_PAYER });
+const OUTSIDE_CAPS = outsideCapsFromEnv({ dir: KEY_DIR, warn: (m) => console.error(`[agent402-mcp] ${m}`), payer: () => SESSION_PAYER, heldRows: () => HELD.othersOutside() });
 // The own host's published receipt keys, read only when that host is the
 // default one or on this computer (./x402-schemes.js receiptKeysLoader).
 const OWN_RECEIPT_KEYS = receiptKeysLoader({ base: BASE, fetchImpl: ownFetch });
@@ -505,7 +508,7 @@ const PAY_ANY = createPayAny({
   // A pay.fetch payment about to leave this process is kept in the spend file
   // until its outcome is booked (onSpent or onHeld), so a restart in between
   // holds it again; the returned function removes it.
-  onSent: (usd, untilMs) => { const id = HELD.add(usd, untilMs ? untilMs + HOLD_SLACK_MS : Infinity); return () => HELD.remove(id); },
+  onSent: (usd, untilMs, meta) => { const id = HELD.add(usd, untilMs ? untilMs + HOLD_SLACK_MS : Infinity, { outside: meta?.seller ? sellerKeys(meta.seller) : null }); return () => HELD.remove(id); },
 });
 
 const DEFAULT_CURATED = [

@@ -16,8 +16,14 @@
 //
 // On start, the unexpired rows a stopped server left (its pid is not alive, or
 // is this process's own, reused) are taken over by this process and held in
-// its memory again; rows another live server keeps are counted by the caps
-// both servers share (the daily and monthly caps), never taken.
+// its memory again (its session budget). The caps servers share (the daily and
+// monthly caps, and the outside caps for a row marked with its seller) count
+// every other unexpired row in the file, by id, whoever keeps it: a server
+// that is running, one that stopped after this one started, or one whose pid
+// an unrelated process now has. Whether a pid is alive decides only what is
+// taken over at start, never what is counted, so a row is counted until it
+// expires or its outcome is booked, and once per process: its own rows (added
+// or taken over here, held in its memory) are left out by id.
 import { dirname } from "node:path";
 import { randomBytes } from "node:crypto";
 import { ensureConfigDir } from "./config-dir.js";
@@ -36,10 +42,16 @@ const pidAlive = (pid) => {
 };
 
 const rowOk = (r) => r && typeof r === "object" && typeof r.id === "string" && Number.isInteger(r.micro) && r.micro > 0 && Number.isFinite(r.until) && Number.isInteger(r.pid);
+const KEYS_MAX = 4;
+const keysOf = (v) => (Array.isArray(v) ? v.filter((k) => typeof k === "string" && k && k.length <= 200).slice(0, KEYS_MAX) : []);
 
 /** The held-payment rows in `file` (the spend file). */
 export function createHeldPayments({ file, now = () => Date.now(), pid = process.pid, alive = pidAlive, warn = () => {} }) {
   let warned = false;
+  // This process's own rows (added here, or taken over at start): id -> until.
+  // They are held in its memory, so its reads of the file leave them out.
+  const own = new Map();
+  const pruneOwn = (t) => { for (const [id, u] of own) if (u <= t) own.delete(id); };
   // A read counts this process's changes still waiting for the lock.
   const read = () => {
     try { return { doc: withPendingChanges(file, readSpendFile(file)), ok: true }; } catch { return { doc: null, ok: false }; }
@@ -72,16 +84,22 @@ export function createHeldPayments({ file, now = () => Date.now(), pid = process
   return {
     file,
     /** Keep a row for `usd` until `untilMs` (Infinity or null: the longest a
-     *  signed payment can stay valid). Returns its id. */
-    add(usd, untilMs) {
+     *  signed payment can stay valid). `outside`: the seller's keys
+     *  (./outside-caps.js sellerKeys) for a payment to an outside seller still
+     *  waiting for its answer, so the outside caps of every other server count
+     *  it until its outcome is booked there. Returns its id. */
+    add(usd, untilMs, { outside = null } = {}) {
       const id = randomBytes(9).toString("hex");
       const micro = Math.round(Number(usd) * MICRO);
       if (!(micro > 0)) return id;
-      update((rows) => [...rows, { id, micro, until: untilOf(untilMs), pid }]);
+      const until = untilOf(untilMs);
+      const keys = keysOf(outside);
+      own.set(id, until);
+      update((rows) => [...rows, { id, micro, until, pid, ...(keys.length ? { outside: keys } : {}) }]);
       return id;
     },
     /** Remove a row (its outcome is booked elsewhere). */
-    remove(id) { if (typeof id === "string" && id) update((rows) => rows.filter((r) => r.id !== id)); },
+    remove(id) { if (typeof id === "string" && id) { update((rows) => rows.filter((r) => r.id !== id)); own.delete(id); } },
     /** At start: the unexpired rows a stopped server left, taken over by this
      *  process in the same step. [{ usd, until }] */
     adopt() {
@@ -94,20 +112,37 @@ export function createHeldPayments({ file, now = () => Date.now(), pid = process
         taken = [];
         return rows.map((r) => {
           if (r.until <= t || (r.pid !== pid && alive(r.pid))) return r;
-          taken.push({ usd: r.micro / MICRO, until: r.until });
+          taken.push({ id: r.id, usd: r.micro / MICRO, until: r.until });
           return { ...r, pid };
         });
       }, { keep: false, waitMs: LOCK_ADOPT_WAIT_MS });
-      return ok ? taken : [];
+      if (!ok) return [];
+      for (const h of taken) own.set(h.id, h.until);
+      return taken.map(({ usd, until }) => ({ usd, until }));
     },
-    /** What other live servers on this computer hold now, in USD. */
+    /** What every unexpired row this process does not hold in its memory
+     *  holds now, in USD: another server's, running or stopped. */
     othersUsd() {
       const { doc, ok } = read();
       if (!ok) return 0;
       const t = now();
+      pruneOwn(t);
       let micro = 0;
-      for (const r of rowsOf(doc)) if (r.until > t && r.pid !== pid && alive(r.pid)) micro += r.micro;
+      for (const r of rowsOf(doc)) if (r.until > t && !own.has(r.id)) micro += r.micro;
       return micro / MICRO;
+    },
+    /** The same rows marked with an outside seller: [{ usd, keys }], for the
+     *  outside caps (./outside-caps.js externalHolds). */
+    othersOutside() {
+      const { doc, ok } = read();
+      if (!ok) return [];
+      const t = now();
+      const out = [];
+      for (const r of rowsOf(doc)) {
+        const keys = keysOf(r.outside);
+        if (r.until > t && !own.has(r.id) && keys.length) out.push({ usd: r.micro / MICRO, keys });
+      }
+      return out;
     },
   };
 }
