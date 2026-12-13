@@ -1242,6 +1242,7 @@ import { catalogFingerprintsDocument, CATALOG_FINGERPRINTS_PATH } from "./mcp-fi
 import { buildCatalogChanges, catalogChangesAnswer, parseCatalogChangesQuery, CATALOG_CHANGES_PATH } from "./catalog-changes.js";
 import { createSpendStatement, SPEND_STATEMENT_PATH, STATEMENT_WALLET_HEADER, STATEMENT_PROOF_HEADER } from "./spend-statement.js";
 import { withCapRefusalCount, upstreamCapsWord, upstreamCapRefusals } from "./upstream-cap-refusals.js";
+import { pageToolsFor, PAGE_TOOLS_PATH } from "./webmcp-tools.js";
 import { issueChallenge, verifySolution, isComputePayable, powInfo, POW_DIFFICULTY, verifyHeartbeatToken, PROBE_POW_SLUG, powReplayFlush, WALLET_ONLY_SLUGS } from "./pow.js";
 import { withReadTime, runWithReadTime, isLiveDataTool, ageSecondsOf, READ_TIME_OUTPUT_FIELDS, CACHED_FIELD } from "./read-time.js";
 import { createLimiter as createRateLimiter, LIMITS_LABEL as POW_LIMITS_LABEL, limiterKey, limitedWithRetryAfter, retryAfterSecondsOf, retryAfterFromError, toolErrorRetryAfter } from "./rate-limit.js";
@@ -10448,6 +10449,14 @@ const toolPages = registerToolPages(app, { BASE_URL, BRAND, BRAND_DEFS, BRAND_FO
 const { toolCardCache } = toolPages;
 // Free proof-of-work endpoints: agents without a wallet pay with CPU instead.
 app.get("/api/pow", (_req, res) => res.json(powInfo(BASE_URL, [...POW_SLUGS].sort())));
+// The page tools a browser agent registers through WebMCP (/js/webmcp.js,
+// src/webmcp-tools.js): the catalog lookups and the proof-of-work tools only,
+// built once from the catalog this process serves.
+let pageToolsBody = null;
+app.get(PAGE_TOOLS_PATH, (_req, res) => {
+  pageToolsBody ||= JSON.stringify(pageToolsFor(CATALOG));
+  res.set("Cache-Control", "public, max-age=300").type("application/json").send(pageToolsBody);
+});
 // Light per-client rate limit on challenge issuance, keyed on the limiter's
 // client key (an IPv6 /64 is one client) in a table of bounded size
 // (src/pow-challenge-limit.js).

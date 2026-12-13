@@ -1000,6 +1000,28 @@ ul.cl-months{display:block;text-wrap:balance;}
 ul.cl-months>li{display:inline-block;margin:0 var(--sp-4) var(--sp-2) 0;}
 /* The search field is never narrower than its placeholder ("search sellers", in mono): it takes a row of its own before it would clip it. */
 .mfb-search{flex:1;min-width:calc(15ch + var(--sp-5));}
+/* The keyboard sheets (/js/site-keys.js): "/" or Ctrl-K opens the tool search, "?" the shortcuts. A modal dialog on the card ground. */
+.ml-dlg{width:min(640px,calc(100% - var(--sp-6)));max-height:calc(100vh - var(--sp-9));margin:12vh auto auto;padding:var(--sp-5);border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card);color:var(--ink);box-shadow:var(--shadow-lg);overflow:auto}
+.ml-dlg-sm{width:min(420px,calc(100% - var(--sp-6)))}
+.ml-dlg::backdrop{background:rgba(11,12,14,.45)}
+.ml-dlg-head{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-3);margin:0 0 var(--sp-4)}
+.ml-dlg-h{font-size:var(--fs-xl);font-weight:700;line-height:1.25;margin:0;color:var(--ink)}
+.ml-dlg-input{width:100%;min-width:0;min-height:44px;font-family:var(--font-body);font-size:var(--fs-md);padding:var(--sp-2) var(--sp-3);border:1px solid var(--control);border-radius:var(--radius);background:var(--paper);color:var(--ink)}
+.ml-dlg-list{list-style:none;margin:var(--sp-3) 0 0;padding:0}
+.ml-dlg-list:empty{display:none}
+.ml-dlg-row{display:flex;align-items:baseline;justify-content:space-between;gap:var(--sp-3);min-height:44px;padding:var(--sp-2) var(--sp-3);border-bottom:1px solid var(--hairline);color:var(--ink);text-decoration:none}
+.ml-dlg-row:hover,.ml-dlg-row:focus-visible{background:var(--card-zebra)}
+.ml-dlg-name{font-size:var(--fs-md);font-weight:600;min-width:0}
+.ml-dlg-route{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);white-space:nowrap}
+.ml-dlg-status{font-size:var(--fs-sm);color:var(--muted);margin:var(--sp-3) 0 0}
+.ml-dlg-status:empty{display:none}
+.ml-dlg-keylist{margin:0;padding:0}
+.ml-dlg-keylist>div{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-4);min-height:44px;border-bottom:1px solid var(--hairline)}
+.ml-dlg-keylist>div:last-child{border-bottom:0}
+.ml-dlg-keylist dd{margin:0;font-size:var(--fs-md);color:var(--muted)}
+.ml-dlg-keys{font-size:var(--fs-sm);color:var(--muted);white-space:nowrap}
+.ml-dlg kbd{display:inline-block;min-width:24px;padding:0 var(--sp-2);border:1px solid var(--control);border-radius:var(--radius);background:var(--paper);color:var(--ink);font-size:var(--fs-sm);line-height:1.6;text-align:center}
+@media (max-width:600px){.ml-dlg-route{display:none}.ml-dlg{margin-top:var(--sp-5)}}
 `;
 // The shell stylesheet as pages send it: LEDGER_CSS without its comments,
 // which are notes for this source (about a third of the sheet) and were sent,
@@ -2126,7 +2148,9 @@ export function ledgerShell({ title: rawTitle, description: rawDescription, cano
 <meta charset="utf-8">
 <script src="${jsSrc("theme-init.js")}"></script>
 <script src="${jsSrc("site-chrome.js")}" defer></script>
-<meta name="viewport" content="width=device-width,initial-scale=1">
+${operatorPage ? "" : `<script src="${jsSrc("site-keys.js")}" defer></script>
+<script src="${jsSrc("webmcp.js")}" defer></script>
+`}<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(description)}">
 <meta name="robots" content="${esc(robots)}">
