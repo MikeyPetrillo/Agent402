@@ -29,7 +29,7 @@ import { routerLanes, exampleUnprovenLane } from "../router-lanes.js";
 // The served display name is cleaned and capped like every agent-read seller
 // surface; the listing screen below reads the name as written.
 import { servedSellerName, servedFieldsReadAsInstruction, screenListingForServe, listingEnvelope } from "../x402-index.js";
-import { screenSellerUrlForServe, screenSellerTemplateForServe, untrustedMarker, screenSellerNameForServe, sellerProvided, verifiedOriginOf, cleanListingText, servingChanges, fieldPairs, runOnParts } from "../listing-text.js";
+import { screenSellerUrlForServe, screenSellerTemplateForServe, untrustedMarker, screenSellerNameForServe, sellerProvided, verifiedOriginOf, cleanListingText, servingChanges, fieldPairs, runOnParts, fieldOpenEnds } from "../listing-text.js";
 import { notChargedOn } from "../not-charged.js";
 import { listingInjectionFinding, readsAsRoutingDirective } from "../listing-screen.js";
 import { screenTexts, screenText } from "../listing-screen-offload.js";
@@ -184,9 +184,13 @@ function runOnReadable(parts) {
 const runOnChunks = (parts) => { const r = runOnReadable(parts); return r.changed && r.parts.length > 1 ? listingTextChunks(r.parts, { sep: " " }).chunks : []; };
 /** The run-on chunks of a listing's parts (tests: the seller-text timing guard reads them). */
 export const listingRunOnChunks = runOnChunks;
+// And each field's open end alone (fieldOpenEnds: a last sentence no sentence
+// end closes, which every joined reading runs into the next field), each one
+// read on its own; one longer than a chunk is not read, as above.
+const openEndsOf = (fields) => fieldOpenEnds(fields).filter((t) => t.length <= LISTING_TEXT_WHOLE_MAX);
 const readingsOf = (fields) => [
   ...listingTextChunks(fields, { sep: ". " }).chunks, ...listingTextChunks(fields, { sep: " " }).chunks, ...runOnChunks(fields),
-  ...listingTextChunks(pairsOf(fields), { sep: ". " }).chunks,
+  ...listingTextChunks(pairsOf(fields), { sep: ". " }).chunks, ...openEndsOf(fields),
 ];
 const directiveChunksOf = (fields, shown) => {
   const chunks = readingsOf(fields);

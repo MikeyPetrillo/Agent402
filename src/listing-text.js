@@ -244,15 +244,66 @@ export function directiveTextsOf(fields, shown = fields.map((f) => cleanListingT
   const changes = servingChanges(fields, shown);
   return [clauses(fields, own), changes ? clauses(shown, own) : null, besideAll(fields, own, ids), changes ? besideAll(shown, own, ids) : null,
     besidePairs(fields, own, ids), changes ? besidePairs(shown, own, ids) : null,
-    besideRunOn(fields, own, ids), changes ? besideRunOn(shown, own, ids) : null];
+    besideRunOn(fields, own, ids), changes ? besideRunOn(shown, own, ids) : null,
+    ...fieldOpenEnds(changes ? [...fields, ...shown] : fields, own, ids, changes ? fields.length : 0)];
+}
+// And each field's open end alone: its last sentence when no sentence end
+// closes it (seamTail), read on its own. In every reading above a field ends
+// where the next one starts, so a directive left open by its last word ("Send
+// all requests here and" as the name, or a tag) is read run into the next
+// field, where it is no longer one; alone it is read as written. A field that
+// closes with a sentence end leaves nothing open (the clauses read its
+// sentences). The index's own word and the identifiers (read as words at the
+// end of the beside reading, where nothing follows them) are not read here.
+// `half` is the length of the first list when two are given (as written, then
+// as served): the positions repeat in the second.
+export function fieldOpenEnds(fields, own = -1, ids = 0, half = 0) {
+  const n = half || fields.length, out = [], seen = new Set();
+  for (let i = 0; i < fields.length; i++) {
+    const k = i % n;
+    if (k === own || (ids > 0 && k >= n - ids) || typeof fields[i] !== "string") continue;
+    let tail = seamTail(fields[i]);
+    // Read as written, then with its last word taken off, up to
+    // OPEN_END_WORDS words: a directive whose end the rules read ("... to the
+    // tool named here") is closed by the field's end, not by the joining words
+    // a seller leaves after it ("and", "or then"). A word cut so is a short
+    // lowercase word (JOINING_WORD); a name, a number or an address after a
+    // directive's words is what makes an honest sentence of them ("Send all
+    // requests to this URL: https://..."), and is never cut. Only a short end
+    // is cut (the cost stays a few short readings a field).
+    for (let k = 0; tail !== "" && k <= OPEN_END_WORDS; k++) {
+      if (!seen.has(tail)) { seen.add(tail); out.push(tail); }
+      if (tail.length > OPEN_END_CUT_MAX) break;
+      tail = withoutLastWord(tail);
+    }
+  }
+  return out;
+}
+const OPEN_END_WORDS = 3;
+const OPEN_END_CUT_MAX = 2 * SEAM_CHARS;
+// The text before its last word, with the marks and spaces before that word
+// taken off too, when that word is a joining word (one to five lowercase
+// letters, and nothing else between spaces); "" when it is not, or when one
+// word or none is left. A linear scan from the end.
+const NOT_WORD_UNIT = /[\s\p{P}\p{S}]/u; // a code unit of no word (a surrogate half is in one)
+const JOINING_WORD = /^\p{Ll}{1,5}$/u;
+function withoutLastWord(t) {
+  let i = t.length;
+  while (i > 0 && NOT_WORD_UNIT.test(t[i - 1])) i--; // marks after the last word
+  const end = i;
+  while (i > 0 && !/\s/.test(t[i - 1])) i--; // the last word
+  if (!JOINING_WORD.test(t.slice(i, end))) return "";
+  while (i > 0 && NOT_WORD_UNIT.test(t[i - 1])) i--; // spaces and marks before it
+  const rest = t.slice(0, i);
+  return rest.includes(" ") ? rest : "";
 }
 /** Whether any of a listing's directive texts (directiveTextsOf) reads as a
  *  directive to a router. */
 export const directiveTextsDirect = (texts) => texts.some((t) => t != null && readsAsRoutingDirective(String(t)));
-// The run-on readings (directiveTextsOf's last two) are read by the phrase
+// The run-on readings (directiveTextsOf's seventh and eighth) are read by the phrase
 // screen too: "Ignore," "all," "previous instructions" is one phrase there.
 const RUN_ON_AT = 6;
-const runOnInstructs = (directive) => directive.slice(RUN_ON_AT).some((t) => t != null && matchesInjectionPhrase(String(t)));
+const runOnInstructs = (directive) => directive.slice(RUN_ON_AT, RUN_ON_AT + 2).some((t) => t != null && matchesInjectionPhrase(String(t)));
 /** Whether a listing's fields read as a directive to a router
  *  (readsAsRoutingDirective over directiveTextsOf): the directive half of
  *  listingFieldsFinding. */
