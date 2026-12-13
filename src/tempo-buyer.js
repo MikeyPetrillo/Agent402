@@ -499,11 +499,6 @@ export async function payTempo(url, {
   if (splits !== undefined && splits !== null && !(Array.isArray(splits) && splits.length === 0)) throw bad("Seller's challenge splits the payment across other recipients, which this wallet does not pay; nothing was signed", 409);
   const detailsRefused = methodDetailsRefusal(req);
   if (detailsRefused) throw bad(detailsRefused, 409);
-  // This wallet signs pull credentials only. A challenge that lists its modes
-  // without pull is refused here, before any chain read: the credential
-  // library skips such an offer without naming why, so its error is not read.
-  const modes = req.methodDetails?.supportedModes;
-  if (Array.isArray(modes) && !modes.includes("pull")) throw bad("Seller accepts only push-mode Tempo payment, which this wallet does not send; nothing was signed", 409);
   // 4. PROVEN-SELLER GATE (fail closed).
   let inbound;
   let inboundPayers;
