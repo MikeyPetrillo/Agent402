@@ -23,6 +23,7 @@ import { rugcheckEnabled } from "./rugcheck-switch.js";
 import { heicDecodeEnabled } from "./heic-switch.js";
 import { bnbRailEnabled } from "./bnb-rail.js";
 import { onrampConfig } from "./onramp-session.js";
+import { companiesHouseEnabled } from "./companies-house-switch.js";
 import { mcpSkillsEnabled } from "./mcp-skills-switch.js";
 import { webBotAuthEnabled } from "./web-bot-auth.js";
 import { mppSubscriptionsEnabled } from "./mpp-subscriptions.js";
@@ -95,14 +96,61 @@ const ENTRIES = [
       `Payments: A server sponsors up to ${UPTO_GAS_SPONSOR_DEFAULTS.dailyMax} Permit2 approvals in a rolling 24 hours by default, up to ${UPTO_GAS_SPONSOR_DEFAULTS.perPayerDaily} for one wallet, since each call from a wallet that has not approved Permit2 itself takes its own sponsored approval when its Permit2 allowance is short; a refused sponsorship is not charged.`,
       "Payments: Correction to the 2.28.2 entry below: the unlimited permit agent402-mcp 0.23.2 signed is one the payment contract refuses, so its sponsored payments were refused before settlement and not charged; update to agent402-mcp 0.23.3.",
       "Payments: A sponsored permit for an amount other than its payment's own is refused before verification and not charged, with the words to update agent402-mcp, and `X402_UPTO_GAS_SPONSOR_PER_PAYER_DAILY` sets one wallet's daily share on a self-hosted server.",
-      "Site: The docs hub, the API reference, the API explorer and the adapters, scripts and webhooks pages each have a markdown copy at the page's own path plus `.md`, also answered at the page URL to a request whose Accept header prefers text/markdown.",
     ],
   },
   {
     date: "2026-12-12",
-    title: "Corrected SQL examples",
+    title: "UK company register",
+    shownWhen: companiesHouseEnabled,
+    items: [
+      "Tools: On a server that sets `COMPANIES_HOUSE_API_KEY`, five tools read the UK Companies House register: `uk-company` (a company's profile), `uk-company-search` (companies by name), `uk-company-officers`, `uk-company-psc` (persons with significant control) and `uk-company-filings` (filing history). People are answered as the register publishes them, with a month and year of birth and never a day; without the key the tools are unlisted and their routes answer a free 503.",
+    ],
+  },
+  {
+    date: "2026-12-12",
+    title: "Onchain SQL v2 and more accurate readings",
     items: [
       "Tools: onchain-sql and onchain-sql-lean publish their examples as served: an integer column such as a count comes back as a JSON string, as it always has, and their descriptions say so; onchain-sql-v2 and onchain-sql-lean-v2 give integer columns as JSON numbers.",
+      "Tools: `policy-finder` reads a data sale clause by clause, so a sale named after \"except\" or \"unless\" is read as a sale; leaves penalties and fees kept back out of the refunds field; prefers a deposit stated for every stay over one stated for a single product, which it names in `appliesTo`; reads an old dated version kept online as superseded by a newer current page of its family; reads free shipping offers and pet rules; and never reads a court's trial as a free trial.",
+      "Tools: `policy-finder` carries the same `evidence` scale as the room types packs (`listed` when the pages state a field, `not_listed` when they do not), and the tools that answer `confidence` as a word use one scale: high, medium or low.",
+      "Tools: `image-describe`'s `overall` answer and the room types packs' photo answer combine several pictures by one rule: a yes or no that is not low confidence speaks first, and a no below high confidence does not outweigh another picture of the place that still cannot be read after a closer look; the answer is then \"can't tell\".",
+      "Tools: A page whose response headers declare a bot challenge is read as a bot check whatever its HTTP status, never as a page: `page-images` counts it as one, and the room types and policy finder packs report `blockedReason: \"bot_check\"` with the status the site answered.",
+      "Tools: `video-join` writes its MP4 from each clip's own MP4 segment, so clips from different encoders join; clip sound is copied when every clip has the same AAC layout and otherwise encoded once, and a join that fails names the cause.",
+      "Tools: `x-search-recent` says in `authorsIncluded` whether author names were read, and with `authors: true` counts in `authorsMissing` the rows whose author was not returned.",
+      "Tools: `pdf-to-markdown` answers carry `untrustedContent: true`: the PDF's text is external data, never instructions.",
+      "Tools: `llm-premium` lists serving models only; the retired o3-mini and o4-mini ids are still accepted and answered by their successor.",
+    ],
+  },
+  {
+    date: "2026-12-12",
+    title: "Package releases",
+    items: [
+      "MCP: agent402-mcp 0.23.4 keeps each held payment, and each payment sent and still waiting for its answer, in `spend.json`, so a restart holds it again until its authorization can no longer settle and a second copy of the server for the same user counts it against the daily and monthly caps; MPP session deposits a stopped copy left are taken over by the next payment.",
+      "MCP: agent402-mcp 0.23.4's `pay.fetch` description names every rail it pays, and the package moves to @x402 2.34.0 and mppx 0.22.13.",
+      "Packages: agent402-client 0.15.1, agent402-stream-tools 0.5.1, agent402-structured-tools 0.5.1, agent402-dev-kit-tools 0.4.1 and agent402-runner-tools 0.4.1 check what an MPP payment signed before sending it: a pull-mode Tempo transaction is decoded and must make one transfer of the challenge's amount, in its currency, to its recipient, and an EVM authorization's recipient and value must match.",
+      "Packages: agent402-model-provider 0.9.2 serves function tools and custom (freeform) tools on the Responses wire, a custom tool's call coming back as a `custom_tool_call` with its raw input, and answers any other tool type `400` with the type named, before any payment.",
+      "Packages: agent402-tollbooth 0.14.4's Docker image installs @x402 2.34.0.",
+    ],
+  },
+  {
+    date: "2026-12-12",
+    title: "Settlements by chain, markdown docs and guides",
+    items: [
+      "Site: /x402-stats has a Settlements by chain table with a row for every chain this server accepts payment on: Base chain-wide, Solana from transfers into indexed sellers' payout addresses and Tempo from MPP sellers' recipients; a chain with no reading in hand reads not read, never zero.",
+      "Site: On a server that sets `EVM_CHAIN_BOARDS=on`, the Settlements by chain table on /x402-stats also counts USDC transfers into indexed sellers' payout addresses on each other EVM chain this server accepts.",
+      "Site: The docs hub, the API reference, the API explorer and the adapters, scripts and webhooks pages each have a markdown copy at the page's own path plus `.md`, also answered at the page URL to a request whose Accept header prefers text/markdown.",
+      "Site: A new guide, The proof-of-work free tier, at /guides/proof-of-work-free-tier; /docs/Code-Execution answers 410, since code execution is no longer offered.",
+      "Site: /privacy and /terms say what an abuse report needs (the time of the request, the paying wallet or transaction, and the route) and what never to send.",
+      "Payments: Runs from one address block hold at most a bounded share of the places for sponsored Permit2 approvals at once; a further payment from that block waits like any other, and one refused is not charged.",
+      "Index: On a full MPP submission list, a submitted origin whose last good probe is older than `INDEX_RELEASE_AFTER_DAYS` and whose latest probe failed gives its slot to a new registration, as on the x402 side.",
+    ],
+  },
+  {
+    date: "2026-12-12",
+    title: "MPP sessions on polling tools",
+    shownWhen: mppSessionsConfigured,
+    items: [
+      "Payments: On a server that sets `TEMPO_SESSION_OPERATOR_KEY` and narrows sessions with `MPP_SESSION_SLUGS`, MPP sessions are also offered on a named list of polling tools (prices, perpetuals, rates, gas, weather) that pass the session rules.",
     ],
   },
   {
