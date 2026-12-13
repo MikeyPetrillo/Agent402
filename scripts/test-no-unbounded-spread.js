@@ -52,7 +52,6 @@ export const ALLOW = {
   "scripts/test-seller-text-readers.js|.push|sellers.flatMap((s) => [`/api/index?seller=${s.host}`, `/api": "a few routes per fixture seller (under a dozen sellers)",
   "scripts/test-a11y-controls.js|Math.min|grounds(el, el.parentElement).map((g) => ratio(col, g))": "the backgrounds behind one element, read inside the browser page where no module can be imported",
   "scripts/test-a11y-controls.js|Math.min|grounds(box, box.parentElement).map((g) => ratio(col, g))": "the backgrounds behind one element, read inside the browser page where no module can be imported",
-  "scripts/test-phone-ux.js|Math.max|window.__first": "one block's lines, boxes or timings, read inside the browser page where no module can be imported",
   "scripts/test-phone-ux.js|Math.max|window.__long": "one block's lines, boxes or timings, read inside the browser page where no module can be imported",
   "scripts/test-phone-ux.js|Math.max|ls.map((x) => x.bottom)": "one block's lines, boxes or timings, read inside the browser page where no module can be imported",
   "scripts/test-phone-ux.js|Math.max|gaps": "one block's lines, boxes or timings, read inside the browser page where no module can be imported",

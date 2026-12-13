@@ -16,6 +16,7 @@
 //     with it (scripts/test-operator-routes-refuse.js also lists it).
 // Offline; boots a free-mode server.
 import "./lib/offline-stores.js";
+import { minOf } from "./lib/spread-safe.js";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -102,7 +103,7 @@ const pm = await import("../src/process-memory.js");
   try {
     for (let k = 0; k < 3; k++) reads.push(await pm.processMemoryRead({ extra: () => ({ index: x.indexMemoryFigures() }) }));
   } finally { v8.writeHeapSnapshot = realW; v8.getHeapSnapshot = realG; }
-  const best = Math.min(...reads.map((r) => r.readCpuMs));
+  const best = minOf(reads.map((r) => r.readCpuMs));
   const r = reads[0];
   const kept = Object.keys(r.stores).filter((n) => /^x402-index\.(listingVerdicts|pathLabels|toolLabels|categoryVerdicts|injectionVerdicts)$/.test(n));
   ok(r.index.tools > 100_000 && r.stores["x402-index.routeIndex"]?.entries > 100_000 && r.stores["x402-index.routeIndex"].detail?.postingRefs > 0, `the production-sized index reads by count (${r.index.tools} tools; route index ${r.stores["x402-index.routeIndex"]?.entries} rows, ${r.stores["x402-index.routeIndex"]?.detail?.postingRefs} postings)`);

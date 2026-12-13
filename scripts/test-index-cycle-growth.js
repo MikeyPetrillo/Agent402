@@ -19,6 +19,7 @@
 // unbounded for the run shows the reading sees retained growth.
 // Offline.
 import "./lib/offline-stores.js";
+import { maxOf } from "./lib/spread-safe.js";
 import v8 from "node:v8";
 import vm from "node:vm";
 
@@ -85,7 +86,7 @@ await cycles(3);
 const all = await cycles(Number(process.env.CYCLE_GROWTH_CYCLES || 24));
 const flat = all.filter((f) => f.stale === 0);
 const half = Math.floor(flat.length / 2);
-const early = Math.max(...flat.slice(0, half).map((f) => f.mb)), late = Math.max(...flat.slice(half).map((f) => f.mb));
+const early = maxOf(flat.slice(0, half).map((f) => f.mb)), late = maxOf(flat.slice(half).map((f) => f.mb));
 const GROWTH_MB = 2;
 ok(flat.length >= 6 && late - early < GROWTH_MB, `with the bounded stores full, the heap after each compaction stays flat across ${all.length} cycles: the later half's highest is within ${GROWTH_MB} MB of the earlier half's (${early.toFixed(1)} then ${late.toFixed(1)} MB; ${flat.map((f) => `${f.cycle}:${f.mb.toFixed(1)}`).join(" ")})`);
 // The index's own counts, read the same way: the posting count and the
@@ -95,8 +96,8 @@ ok(flat.length >= 6 && late - early < GROWTH_MB, `with the bounded stores full, 
 {
   const lows = all.filter((f) => f.stale === 0 && Number.isFinite(f.postings));
   const h = Math.floor(lows.length / 2);
-  const maxOf = (rows, k) => Math.max(...rows.map((f) => f[k]));
-  ok(lows.length >= 6 && maxOf(lows.slice(h), "postings") <= maxOf(lows.slice(0, h), "postings") && maxOf(lows.slice(h), "tokens") <= maxOf(lows.slice(0, h), "tokens") + 1, `the route index's postings and vocabulary do not grow across cycles (postings ${maxOf(lows.slice(0, h), "postings")} then ${maxOf(lows.slice(h), "postings")}; tokens ${maxOf(lows.slice(0, h), "tokens")} then ${maxOf(lows.slice(h), "tokens")})`);
+  const highest = (rows, k) => maxOf(rows.map((f) => f[k]));
+  ok(lows.length >= 6 && highest(lows.slice(h), "postings") <= highest(lows.slice(0, h), "postings") && highest(lows.slice(h), "tokens") <= highest(lows.slice(0, h), "tokens") + 1, `the route index's postings and vocabulary do not grow across cycles (postings ${highest(lows.slice(0, h), "postings")} then ${highest(lows.slice(h), "postings")}; tokens ${highest(lows.slice(0, h), "tokens")} then ${highest(lows.slice(h), "tokens")})`);
 }
 
 x.__setKeptAnswersMaxForTest(wasKept);

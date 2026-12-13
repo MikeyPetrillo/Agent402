@@ -49,6 +49,7 @@
 //   FREE_MODE=true PORT=3000 node src/server.js
 //   TARGET_URL=http://127.0.0.1:3000 node scripts/test-phone-ux.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (it renders a code block from src/ in process)
+import { maxOf, pushAll } from "./lib/spread-safe.js";
 import { chromium } from "playwright";
 import { readFileSync } from "node:fs";
 import jsQR from "jsqr";
@@ -416,7 +417,7 @@ document.addEventListener('DOMContentLoaded',function(){
       // page in one task is CPU from end to end, so it still reads whole.
       const trace = await p.context().newCDPSession(p);
       const traced = [];
-      trace.on("Tracing.dataCollected", (d) => traced.push(...d.value));
+      trace.on("Tracing.dataCollected", (d) => pushAll(traced, d.value));
       const traceDone = new Promise((r) => trace.once("Tracing.tracingComplete", r));
       await trace.send("Tracing.start", { traceConfig: { includedCategories: ["devtools.timeline", "disabled-by-default-devtools.timeline", "toplevel"] }, transferMode: "ReportEvents" });
       await p.goto(`${BASE}/changelog/archive`, { waitUntil: "load" });
@@ -432,9 +433,9 @@ document.addEventListener('DOMContentLoaded',function(){
       // one task is script and relayout, so it reads whole.
       const parses = traced.filter((e) => e.pid === pagePid && e.tid === mainTid && e.ph === "X" && e.name === "ParseHTML" && Number.isFinite(e.tdur));
       const ownMs = (t) => (t.tdur - parses.filter((x) => x.ts >= t.ts && x.ts < t.ts + t.dur).reduce((a, x) => a + x.tdur, 0)) / 1000;
-      const longest = Math.round(Math.max(0, ...tasks.map(ownMs)));
-      const longestWall = Math.round(Math.max(0, ...tasks.map((e) => e.dur / 1000)));
-      const longestAny = Math.round(Math.max(0, ...tasks.map((e) => e.tdur / 1000)));
+      const longest = Math.round(Math.max(0, maxOf(tasks.map(ownMs))));
+      const longestWall = Math.round(Math.max(0, maxOf(tasks.map((e) => e.dur / 1000))));
+      const longestAny = Math.round(Math.max(0, maxOf(tasks.map((e) => e.tdur / 1000))));
       ok(pagePid !== undefined && mainTid !== undefined && tasks.length > 20, `/changelog/archive at ${width}px: the load's main-thread tasks are read from its trace (${tasks.length} tasks)`);
       const edits = await p.evaluate(() => (document.querySelector("main").innerHTML.match(/\u2060|\u00A0|<wbr>/g) || []).length);
       const inTurns = await snap(p);
