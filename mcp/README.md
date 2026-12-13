@@ -225,11 +225,11 @@ seller that kept the authorization could still redeem it, so it counts against
 (`https://agent402.tools`, matched by exact origin), an error status is never
 settled, so a hold for one ends at the authorization's `validBefore` plus 10
 minutes (15 minutes after the answer when no `validBefore` is readable). A held
-amount whose authorization expires unused is released, never charged. Each held
-payment, and each payment sent and still waiting for its answer, is also kept in
-`spend.json` in the config folder, so a restart or a crash holds it again until
-its authorization can no longer settle (at most a day when no expiry is
-readable), and a second copy of this server for the same user counts it against
+amount whose authorization expires unused is released, never charged. Since
+0.23.4 each held payment, and each payment sent and still waiting for its
+answer, is also kept in `spend.json` in the config folder, so a restart or a
+crash holds it again until its authorization can no longer settle (at most a
+day and 10 minutes when no expiry is readable), and a second copy of this server for the same user counts it against
 the daily and monthly caps. Some calls are paid before they run; a failed one can be retried free with the same payment, or is owed and refunded after review. An owed refund is reviewed within 7 days. A
 failure whose body says `charged: true` and `retry: "same-payment"` is that case:
 this server sends the same payment once more, as it was signed, and counts the

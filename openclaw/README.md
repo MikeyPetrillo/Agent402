@@ -82,12 +82,12 @@ chat completions (`POST /v1/chat/completions`), OpenAI Responses
 (`POST /v1/responses`) and Anthropic Messages (`POST /v1/messages`, forwarded
 to the gateway's metered Messages route). The model id `default` names the
 gateway's own default metered model (any id from the proxy's `/v1/models`
-works in its place). On the Responses wire, function tools and custom
-(freeform) tools are served; a custom tool's call comes back as a
-`custom_tool_call` carrying its raw input, streamed or not. Any other tool
-type (hosted web search, file search, computer use, MCP, code interpreter,
-image generation, local shell) is answered `400` with the type named, before
-any payment.
+works in its place). On the Responses wire, function tools are served, and
+since 0.9.2 custom (freeform) tools are too: a custom tool's call comes back as
+a `custom_tool_call` carrying its raw input, streamed or not. Since 0.9.2 any
+other tool type (hosted web search, file search, computer use, MCP, code
+interpreter, image generation, local shell) is answered `400` with the type
+named, before any payment.
 
 ```bash
 mkdir -p ~/agent402 && cd ~/agent402
