@@ -108,6 +108,7 @@ ok(rankTempoResources(cat, "", { capUsd: 1 }).length === 0, "empty task ranks no
     ["split recipients", { method: "tempo", intent: "charge", request: { currency: TEMPO_USDC, amount: "1", methodDetails: { splits: [{ recipient: "0x" + "3".repeat(40) }] } } }],
     ["a machine-token route", { method: "tempo", intent: "charge", request: { currency: TEMPO_USDC, amount: "1", methodDetails: { machineTokenEnabled: true } } }],
     ["a method detail this wallet does not know", { method: "tempo", intent: "charge", request: { currency: TEMPO_USDC, amount: "1", methodDetails: { feeToken: "0x" + "5".repeat(40) } } }],
+    ["push mode only", { method: "tempo", intent: "charge", request: { currency: TEMPO_USDC, amount: "1", methodDetails: { supportedModes: ["push"] } } }],
   ]) ok(pickTempoChallenge([{ method: "stripe", intent: "charge" }, bad, good]) === good, `first payable challenge: ${label} listed first is skipped`);
   const only = { method: "tempo", intent: "charge", request: { currency: "0xother" } };
   ok(pickTempoChallenge([only]) === only, "with no payable challenge the first tempo/charge one is returned, so the refusal names it");
