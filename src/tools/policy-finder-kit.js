@@ -42,6 +42,7 @@
 // Covered offline by scripts/test-policy-finder.js.
 import { safeFetch } from "./fetch-guard.js";
 import { EVIDENCE_SCALE } from "../evidence-scale.js";
+import { lowerSameLength } from "../text-fold.js";
 import { assertRobotsAllow, isRobotsRefusal } from "./robots-gate.js";
 import { runHtml } from "./html-pool.js";
 import { runPdfText } from "./pdf-offthread.js";
@@ -130,7 +131,7 @@ export const policyQuoteUsd = (body) => usd6(pagesQuoted(body) * POLICY_PAGE_USD
  *  (indexOf), never a regex over the whole document. */
 export function linksOf(html, base) {
   const s = String(html ?? "").slice(0, HTML_MAX_BYTES);
-  const lower = s.toLowerCase();
+  const lower = lowerSameLength(s);
   const out = [];
   // Each search result is kept while it lies ahead (the next ">", "<" or
   // "</a" after one anchor is the same for every anchor before it), and a
@@ -169,7 +170,7 @@ export function linksOf(html, base) {
 export function sitemapEntries(xml) {
   const s = String(xml ?? "").slice(0, SITEMAP_MAX_BYTES);
   const out = [];
-  const lower = s.toLowerCase();
+  const lower = lowerSameLength(s);
   for (let i = lower.indexOf("<loc>"); i !== -1 && out.length < MAX_SITEMAP_URLS; i = lower.indexOf("<loc>", i + 5)) {
     const e = lower.indexOf("</loc>", i);
     if (e === -1 || e - i > 2100) continue;
@@ -280,7 +281,7 @@ export const sitemapRank = (loc) => (/page|polic|legal|info/i.test(loc) ? 0 : /p
 const MAX_FAQ = 10, MAX_FAQ_BYTES = 200_000, MAX_FAQ_ITEMS = 200, FAQ_TEXT_READ = 4 * 1200;
 export function faqLines(html) {
   const s = String(html ?? "").slice(0, HTML_MAX_BYTES);
-  const lower = s.toLowerCase();
+  const lower = lowerSameLength(s);
   const out = [];
   // Each string is cut to a few times its kept length before its tags go, and
   // a tag never crosses a "<": the strip is linear on any string.

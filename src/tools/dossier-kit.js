@@ -25,6 +25,7 @@ import { FINANCE_TOOLS } from "./finance-kit.js";
 import { stockQuoteEnabled } from "./stock-provider.js";
 import { testSeamOn } from "../test-seams.js";
 import { notChargedHere } from "../not-charged.js";
+import { lowerSameLength } from "../text-fold.js";
 
 import { reportSynthModel, REPORT_SYNTH_MODELS } from "../report-synth-model.js";
 // Read at boot, like every listing switch: the quote step runs only while a
@@ -161,7 +162,7 @@ const EXCERPT_WINDOW = 520;
  *  `extraTerms` (e.g. the bridge's own line names) go first. Pure. */
 export function extractFilingExcerpts(text, { maxChars = 6_000, perTerm = 2, extraTerms = [] } = {}) {
   const t = String(text || "");
-  const lower = t.toLowerCase();
+  const lower = lowerSameLength(t);
   const taken = []; // [start, end]
   const out = [];
   let used = 0;
