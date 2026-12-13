@@ -30,7 +30,7 @@ import { mppSubscriptionsEnabled } from "./mpp-subscriptions.js";
 import { walletSignInEnabled } from "./wallet-sign-in.js";
 import { crawlIntervalLabel, slowOriginIntervalLabel, spanLabel as span, LIVE_QUOTE_MAX_AGE_MS } from "./crawl-cadence.js";
 import { STT_TIERS, MAX_AUDIO_BYTES as STT_MAX_AUDIO_BYTES, TRANSCRIBE_LONG_RUN_SECONDS, sttLongEnabled, sttAdditions } from "./tools/stt-kit.js";
-import { speechAdditions } from "./tools/llm-gateway-kit.js";
+import { speechAdditions, tierAllows } from "./tools/llm-gateway-kit.js";
 import { CSV_ANSWER_MAX_BYTES } from "./tools/kit.js";
 import { returningWalletEnabled, WALLET_HINT_HEADER, WALLET_PROOF_HEADER } from "./returning-wallet.js";
 import { BOARD_REFRESH_MS } from "./refresh-cadence.js";
@@ -69,6 +69,14 @@ export const namedSpeechShown = () => process.env.OPENROUTER_TTS_ENABLED === "tr
 export const ELEVEN_V3_CONVERSATIONAL = "elevenlabs/eleven-v3-conversational";
 export const elevenV3ConversationalShown = () => namedSpeechShown() && speechAdditions().some((m) => m.id === ELEVEN_V3_CONVERSATIONAL);
 export const namedTranscriptionShown = () => Object.keys(STT_TIERS).some((slug) => (slug !== "transcribe-long" || sttLongEnabled()) && sttAdditions(slug).length > 0);
+// The transcription models measured 2026-12-13: their entry shows while this
+// server serves any of them on a tier it serves.
+export const NEWER_TRANSCRIBERS = Object.freeze(["microsoft/mai-transcribe-2.5", "cohere/transcribe-2", "cohere/transcribe-2-nano"]);
+export const newerTranscribersShown = () => Object.keys(STT_TIERS).some((slug) => (slug !== "transcribe-long" || sttLongEnabled()) && sttAdditions(slug).some((m) => NEWER_TRANSCRIBERS.includes(m.id)));
+// gpt-6.3-astra is served on premium only while the cost table carries its row
+// (ROW_GATED_IDS in llm-gateway-kit.js), so its entry reads the same gate.
+export const GPT_6_3_ASTRA = "openai/gpt-6.3-astra";
+export const gpt63AstraShown = () => tierAllows("v1-chat-premium", GPT_6_3_ASTRA);
 
 // The Tempo fee sponsorship entry: shown while this server offers Tempo and
 // sponsors its fee (src/tempo-charge-sponsor.js: the switch and the key).
@@ -87,6 +95,22 @@ const WEBHOOK_PER_WALLET = priceWebhookMaxPerRegistrant();
 // The Onramp link route is registered only while its own key is set (server.js).
 const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
+  {
+    date: "2026-12-13",
+    title: "GPT-6.3 Astra on premium",
+    shownWhen: gpt63AstraShown,
+    items: [
+      "Gateway: The premium tier serves openai/gpt-6.3-astra beside gpt-6.2-astra.",
+    ],
+  },
+  {
+    date: "2026-12-13",
+    title: "Newer named transcription models",
+    shownWhen: newerTranscribersShown,
+    items: [
+      "Tools: On a server that lists them in `NAMED_AUDIO_MODELS`, microsoft/mai-transcribe-2.5, cohere/transcribe-2 and cohere/transcribe-2-nano (model-backed) can be named in `model` on the URL transcribe routes, at the tier's price and cap.",
+    ],
+  },
   {
     date: "2026-12-13",
     title: "Judgment retry times, a private config folder",

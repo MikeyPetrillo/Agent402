@@ -233,7 +233,7 @@ const mdItemAt = (needle) => {
   const A = await import("../src/speech-additions.js");
   const G = await import("../src/tools/llm-gateway-kit.js");
   const S = await import("../src/tools/stt-kit.js");
-  const { namedSpeechShown, namedTranscriptionShown, elevenV3ConversationalShown, ELEVEN_V3_CONVERSATIONAL } = await import("../src/changelog.js");
+  const { namedSpeechShown, namedTranscriptionShown, elevenV3ConversationalShown, ELEVEN_V3_CONVERSATIONAL, newerTranscribersShown, NEWER_TRANSCRIBERS } = await import("../src/changelog.js");
   const EXAMPLE = JSON.parse(readFileSync(new URL("../docs/example-upstream-costs.json", import.meta.url), "utf8"));
   const speechPrice = Number(G.LLM_GATEWAY_TOOLS.find((t) => t.slug === "v1-audio-speech").price.replace("$", ""));
   const speechRows = Object.fromEntries(A.SPEECH_ADDITIONS.map((m) => [m.id, 0.5 * A.ADDITION_MARGIN * speechPrice / G.SPEECH_MAX_CHARS]));
@@ -246,7 +246,11 @@ const mdItemAt = (needle) => {
   const LENGTH = "Named speech model length";
   const length = CHANGELOG_ENTRIES.find((x) => x.title === LENGTH);
   ok(A.SPEECH_ADDITIONS.some((m) => m.id === ELEVEN_V3_CONVERSATIONAL) && length && length.shownWhen === elevenV3ConversationalShown, `the "${LENGTH}" entry reads whether this server serves ${ELEVEN_V3_CONVERSATIONAL} (shownWhen)`);
-  ok(naming.length === 3 && naming.every((x) => x === speech || x === stt || x === length), "every item that names NAMED_AUDIO_MODELS sits in one of those three entries");
+  const NEWER = "Newer named transcription models";
+  const newer = CHANGELOG_ENTRIES.find((x) => x.title === NEWER);
+  ok(newer && newer.shownWhen === newerTranscribersShown && NEWER_TRANSCRIBERS.every((id) => A.STT_ADDITIONS.some((m) => m.id === id)), `the "${NEWER}" entry reads whether this server serves one of its models (shownWhen)`);
+  ok(naming.length === 4 && naming.every((x) => x === speech || x === stt || x === length || x === newer), "every item that names NAMED_AUDIO_MODELS sits in one of those four entries");
+  ok(mdItemAt("microsoft/mai-transcribe-2.5, cohere/transcribe-2").includes("NAMED_AUDIO_MODELS"), "the CHANGELOG.md newer-transcribers item is scoped to a server that lists them in NAMED_AUDIO_MODELS");
   ok(mdItemAt("`elevenlabs/eleven-v3-conversational` takes").includes("NAMED_AUDIO_MODELS"), "the CHANGELOG.md length item is scoped to a server that lists the model in NAMED_AUDIO_MODELS");
   ok(mdItemAt("`POST /v1/audio/speech`, each").includes("NAMED_AUDIO_MODELS") && mdItemAt("URL transcribe").includes("NAMED_AUDIO_MODELS"), "both CHANGELOG.md items are scoped to a server that lists the models in NAMED_AUDIO_MODELS");
   const shown = () => { const out = render(); return { speech: out.includes(SPEECH), stt: out.includes(STT), length: out.includes(LENGTH) }; };
@@ -269,6 +273,12 @@ const mdItemAt = (needle) => {
   state({ speech: true, stt: true }, "switch on, every row");
   process.env.NAMED_AUDIO_MODELS = A.STT_ADDITIONS[0].id;
   state({ speech: false, stt: true }, "switch names one transcription model");
+  ok(!render().includes(NEWER), `switch names ${A.STT_ADDITIONS[0].id} only: the "${NEWER}" entry is hidden`);
+  process.env.NAMED_AUDIO_MODELS = NEWER_TRANSCRIBERS[1];
+  ok(render().includes(NEWER) && render().includes(STT), `switch names ${NEWER_TRANSCRIBERS[1]} only, with its row: the "${NEWER}" entry is shown`);
+  install({ speech: speechRows, stt: Object.fromEntries(Object.entries(sttRows).filter(([id]) => !NEWER_TRANSCRIBERS.includes(id))) });
+  ok(!render().includes(NEWER), `switch names ${NEWER_TRANSCRIBERS[1]}, no row for it: the "${NEWER}" entry is hidden`);
+  install({ speech: speechRows, stt: sttRows });
   const otherSpeech = A.SPEECH_ADDITIONS.find((m) => m.id !== ELEVEN_V3_CONVERSATIONAL);
   if (otherSpeech) { process.env.NAMED_AUDIO_MODELS = otherSpeech.id; state({ speech: true, stt: false, length: false }, `switch names ${otherSpeech.id} only`); }
   process.env.NAMED_AUDIO_MODELS = ELEVEN_V3_CONVERSATIONAL;
@@ -277,6 +287,22 @@ const mdItemAt = (needle) => {
   delete process.env.OPENROUTER_TTS_ENABLED;
   state({ speech: false, stt: true }, "the speech route not served");
   delete process.env.NAMED_AUDIO_MODELS;
+}
+
+// gpt-6.3-astra is served on premium only while the cost table carries its own
+// row (ROW_GATED_IDS), and its changelog entry reads the same gate.
+{
+  const U = await import("../src/upstream-costs.js");
+  const { gpt63AstraShown, GPT_6_3_ASTRA } = await import("../src/changelog.js");
+  const EXAMPLE = JSON.parse(readFileSync(new URL("../docs/example-upstream-costs.json", import.meta.url), "utf8"));
+  const TITLE = "GPT-6.3 Astra on premium";
+  const entry = CHANGELOG_ENTRIES.find((x) => x.title === TITLE);
+  ok(entry && entry.shownWhen === gpt63AstraShown, `the "${TITLE}" entry reads the premium tier's row gate (shownWhen)`);
+  U.setUpstreamCostsForTest(EXAMPLE);
+  ok(EXAMPLE.models.some(([p]) => p === GPT_6_3_ASTRA) && render().includes(TITLE), `with its row: the "${TITLE}" entry is shown`);
+  U.setUpstreamCostsForTest({ ...EXAMPLE, models: EXAMPLE.models.filter(([p]) => p !== GPT_6_3_ASTRA) });
+  ok(!render().includes(TITLE) && render().includes("Judgment retry times"), `without its row: the "${TITLE}" entry is hidden, and the entries beside it are not`);
+  U.setUpstreamCostsForTest(EXAMPLE);
 }
 
 // Tempo fee sponsorship (TEMPO_GAS_SPONSORSHIP=on with the sponsor key,

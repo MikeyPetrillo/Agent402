@@ -9,6 +9,17 @@ Older releases, v2.11.0 and earlier, are in
 
 ## Unreleased
 
+### 2026-12-13 (GPT-6.3 Astra on premium)
+Gateway:
+- The premium tier serves openai/gpt-6.3-astra beside gpt-6.2-astra.
+
+### 2026-12-13 (Newer named transcription models)
+Tools:
+- On a server that lists them in `NAMED_AUDIO_MODELS`,
+  microsoft/mai-transcribe-2.5, cohere/transcribe-2 and cohere/transcribe-2-nano
+  (model-backed) can be named in `model` on the URL transcribe routes, at the
+  tier's price and cap.
+
 ### 2026-12-13 (Judgment retry times, a private config folder)
 Tools:
 - When every model behind `/v1/judge` or `/v1/decisions` is rate limiting, the
