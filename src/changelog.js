@@ -88,18 +88,7 @@ const WEBHOOK_PER_WALLET = priceWebhookMaxPerRegistrant();
 const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
-    date: "2026-12-12",
-    title: "Sponsored Permit2 approvals on every call",
-    items: [
-      "MCP: agent402-mcp 0.23.3 signs the sponsored Permit2 permit for each payment's own amount, which is what the payment contract accepts, so a wallet that never approved Permit2 pays room-types-batch and policy-finder on every call: each such payment carries its own permit, with Permit2 (`0x000000000022D473030F116dDEE9F6B43aC78BA3`) as its spender, which the facilitator submits and pays the gas for. A wallet that approves Permit2 itself needs no sponsorship.",
-      "MCP: agent402-mcp 0.23.3 runs one wallet's sponsored payments one after another, so parallel calls from that wallet in one session wait their turn instead of being refused, and, on calls to the hosted server only, pays a sponsored call refused for a short Permit2 allowance once more, with a fresh read and a fresh permit, since a public RPC can answer a nonce from behind the latest block.",
-      `Payments: A server sponsors up to ${UPTO_GAS_SPONSOR_DEFAULTS.dailyMax} Permit2 approvals in a rolling 24 hours by default, up to ${UPTO_GAS_SPONSOR_DEFAULTS.perPayerDaily} for one wallet, since each call from a wallet that has not approved Permit2 itself takes its own sponsored approval when its Permit2 allowance is short; a refused sponsorship is not charged.`,
-      "Payments: Correction to the 2.28.2 entry below: the unlimited permit agent402-mcp 0.23.2 signed is one the payment contract refuses, so its sponsored payments were refused before settlement and not charged; update to agent402-mcp 0.23.3.",
-      "Payments: A sponsored permit for an amount other than its payment's own is refused before verification and not charged, with the words to update agent402-mcp, and `X402_UPTO_GAS_SPONSOR_PER_PAYER_DAILY` sets one wallet's daily share on a self-hosted server.",
-    ],
-  },
-  {
-    date: "2026-12-12",
+    date: "2026-12-13",
     title: "UK company register",
     shownWhen: companiesHouseEnabled,
     items: [
@@ -107,7 +96,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-12",
+    date: "2026-12-13",
     title: "Onchain SQL v2 and more accurate readings",
     items: [
       "Tools: onchain-sql and onchain-sql-lean publish their examples as served: an integer column such as a count comes back as a JSON string, as it always has, and their descriptions say so; onchain-sql-v2 and onchain-sql-lean-v2 give integer columns as JSON numbers.",
@@ -122,7 +111,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-12",
+    date: "2026-12-13",
     title: "Package releases",
     items: [
       "MCP: agent402-mcp 0.23.4 keeps each held payment, and each payment sent and still waiting for its answer, in `spend.json`, so a restart holds it again until its authorization can no longer settle and a second copy of the server for the same user counts it against the daily and monthly caps (and, while it waits for its answer, the outside-seller caps), also after the copy that sent it stops; MPP session deposits a stopped copy left are taken over by the next payment. A payment to an outside seller that a stopped copy sent and never booked is booked against the outside-seller caps when the next copy takes it over. A card charge through Link counts against the session budget and the daily, monthly and outside-seller caps whether or not its answer confirms it, and is kept on disk while Link pays. A held payment is never dropped from `spend.json` before it expires: once the file holds 2,000, new payments are refused until they expire.",
@@ -135,7 +124,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-12",
+    date: "2026-12-13",
     title: "Settlements by chain, markdown docs and guides",
     items: [
       "Site: /x402-stats has a Settlements by chain table with a row for every chain this server accepts payment on: Base chain-wide, Solana from transfers into indexed sellers' payout addresses and Tempo from MPP sellers' recipients; a chain with no reading in hand reads not read, never zero.",
@@ -151,11 +140,22 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-12",
+    date: "2026-12-13",
     title: "MPP sessions on polling tools",
     shownWhen: mppSessionsConfigured,
     items: [
       "Payments: On a server that sets `TEMPO_SESSION_OPERATOR_KEY` and narrows sessions with `MPP_SESSION_SLUGS`, MPP sessions are also offered on a named list of polling tools (prices, perpetuals, rates, gas, weather) that pass the session rules.",
+    ],
+  },
+  {
+    date: "2026-12-12",
+    title: "Sponsored Permit2 approvals on every call",
+    items: [
+      "MCP: agent402-mcp 0.23.3 signs the sponsored Permit2 permit for each payment's own amount, which is what the payment contract accepts, so a wallet that never approved Permit2 pays room-types-batch and policy-finder on every call: each such payment carries its own permit, with Permit2 (`0x000000000022D473030F116dDEE9F6B43aC78BA3`) as its spender, which the facilitator submits and pays the gas for. A wallet that approves Permit2 itself needs no sponsorship.",
+      "MCP: agent402-mcp 0.23.3 runs one wallet's sponsored payments one after another, so parallel calls from that wallet in one session wait their turn instead of being refused, and, on calls to the hosted server only, pays a sponsored call refused for a short Permit2 allowance once more, with a fresh read and a fresh permit, since a public RPC can answer a nonce from behind the latest block.",
+      `Payments: A server sponsors up to ${UPTO_GAS_SPONSOR_DEFAULTS.dailyMax} Permit2 approvals in a rolling 24 hours by default, up to ${UPTO_GAS_SPONSOR_DEFAULTS.perPayerDaily} for one wallet, since each call from a wallet that has not approved Permit2 itself takes its own sponsored approval when its Permit2 allowance is short; a refused sponsorship is not charged.`,
+      "Payments: Correction to the 2.28.2 entry below: the unlimited permit agent402-mcp 0.23.2 signed is one the payment contract refuses, so its sponsored payments were refused before settlement and not charged; update to agent402-mcp 0.23.3.",
+      "Payments: A sponsored permit for an amount other than its payment's own is refused before verification and not charged, with the words to update agent402-mcp, and `X402_UPTO_GAS_SPONSOR_PER_PAYER_DAILY` sets one wallet's daily share on a self-hosted server.",
     ],
   },
   {
