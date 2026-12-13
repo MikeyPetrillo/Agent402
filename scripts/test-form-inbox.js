@@ -297,19 +297,38 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
       filled.push(["4+6+5 Amex, filler", withFill("378282246310005", [4, 6, 5], "x")]);
       const fillStored = filled.filter(([, body]) => { const e = post(body); return !(e?.statusCode === 422 && e.error === "credential_refused"); });
       ok(fillStored.length === 0, `a card in boxes with filler fields between them or in mixed sizes is refused 422 (${filled.length}; stored: ${fillStored.map(([n]) => n).join(" | ") || "none"})`);
-      // Controls: a run that passes the Luhn check but is no issuer's number,
-      // a money amount, a marked phone beside an order number.
+      // Up to three adjacent boxes are read on the Luhn check alone, whatever
+      // the issuer (a number from a range the issuer list does not name, such
+      // as 60xx or 50xx, split 8+8, 6+10 or 4-4-8), and a box shaped like an
+      // amount does not excuse a run that passes it.
+      const unlisted = [
+        ["60xx 8+8", { a: "60702100", b: "00000007" }],
+        ["60xx 6+10", { a: "607021", b: "0000000007" }],
+        ["50xx 8+8", { a: "50909100", b: "00000000" }],
+        ["60xx 4-4-8", { a: "6070", b: "2100", c: "00000007" }],
+        ["60xx 4-4-8, filler", { a: "6070", f: "-", b: "2100", c: "00000007" }],
+        ["an amount-shaped box", { account: "411111111111", amount: "1,111.00" }],
+      ];
+      const unlistedStored = unlisted.filter(([, b]) => { const e = post(b); return !(e?.statusCode === 422 && e.error === "credential_refused"); });
+      ok(unlistedStored.length === 0, `a Luhn-valid number in up to three boxes is refused 422 whatever its prefix, an amount shape included (${unlisted.length}; stored: ${unlistedStored.map(([n]) => n).join(" | ") || "none"})`);
+      // Controls: a pair whose head is shaped like a bare phone (no issuer's
+      // number), an amount whose run fails the Luhn check, a marked phone
+      // beside an order number, and four boxes of mixed sizes from a range no
+      // issuer names (the issuer list only widens past three boxes).
       const notCard = [
-        { a: "5611111111", b: "111113" }, // passes Luhn, prefix 56: no issuer
-        { account: "411111111111", amount: "1,111.00" },
+        { a: "5611111111", b: "111113" }, // passes Luhn; the head is a bare phone's shape, prefix 56: no issuer
+        { account: "411111111111", amount: "1,111.01" },
         { order: "411112", phone: "(704) 555-0182" },
+        { a: "5600", b: "00", c: "123456", d: "7890" }, // passes Luhn, four mixed boxes, prefix 56: no issuer
       ];
       const notCardRefused = notCard.filter((b) => post(b));
-      ok(notCardRefused.length === 0, `control: a run that is no issuer's number, an amount or a marked phone beside an order is stored (${notCardRefused.map((b) => JSON.stringify(b)).join(" | ") || "none"})`);
+      ok(notCardRefused.length === 0, `control: a bare phone's shape, an amount that fails the check, a marked phone beside an order and four unlisted mixed boxes are stored (${notCardRefused.map((b) => JSON.stringify(b)).join(" | ") || "none"})`);
       // The false refusal rate on honest pairs (fixed seed), held under bounds:
       // an order number of 6 to 12 digits beside a quantity, and a 12-digit
       // account beside a 4-digit number (the one pair shape a 12+4 card
-      // layout shares; issuer prefixes and lengths about halve what Luhn alone refused).
+      // layout shares). Two or three boxes are read on the Luhn check alone,
+      // so these are the rates of that rule: about one Luhn pass in ten among
+      // runs that start 2 to 6, and none shaped as a contact's field.
       let seed3 = 99;
       const rnd3 = (n) => { seed3 = (seed3 * 1103515245 + 12345) % 2147483648; return Math.floor(seed3 / 65536) % n; };
       const dig3 = (n) => Array.from({ length: n }, () => rnd3(10)).join("");
@@ -318,7 +337,7 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
         if (fi.credentialPostRule(["Dana", dig3(6 + rnd3(7)), String(1 + rnd3([9, 99, 999, 9999][rnd3(4)]))])) oq++;
         if (fi.credentialPostRule(["Dana", dig3(12), dig3(4)])) a12++;
       }
-      ok(oq / 20000 < 0.005 && a12 / 20000 < 0.045, `control: honest pairs are rarely refused (order + quantity ${(100 * oq / 20000).toFixed(2)}%, under 0.5%; 12-digit account + 4 digits ${(100 * a12 / 20000).toFixed(2)}%, under 4.5%)`);
+      ok(oq / 20000 < 0.025 && a12 / 20000 < 0.08, `control: honest pairs are refused at the Luhn rule's rate, no more (order + quantity ${(100 * oq / 20000).toFixed(2)}%, under 2.5%; 12-digit account + 4 digits ${(100 * a12 / 20000).toFixed(2)}%, under 8%)`);
     }
     // Controls for the two-or-three-box read: a phone (any format), a zip (5
     // or 9 digits) and a date with separators beside other numbers are each

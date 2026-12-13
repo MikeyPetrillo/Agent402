@@ -57,7 +57,12 @@ ok(ans.rows[0].value === "1000000000000000000" && ans.rows[0].hash === "123", "a
 ok(ans.rows[0].avg === 1.5 && ans.columnTypesRead === true && JSON.stringify(ans.integerColumns) === '["txs","neg","big"]', "a float is left as sent; integerColumns names the integer columns");
 ok(ROW.txs === "123456", "the source row is not changed in place");
 const edge = numberedSqlAnswer({ rows: [{ txs: "9007199254740991" }, { txs: "9007199254740992" }] }, [[{ name: "txs", type: "UInt64" }]]);
-ok(edge.rows[0].txs === 9007199254740991 && edge.rows[1].txs === "9007199254740992" && edge.integersAsText[0] === "txs", "2^53 - 1 is a number; 2^53 stays text");
+ok(edge.rows[0].txs === "9007199254740991" && edge.rows[1].txs === "9007199254740992" && JSON.stringify(edge.integersAsText) === '["txs"]', `a column crossing 2^53 - 1 comes back whole as text, never mixed (${JSON.stringify(edge.rows)})`);
+const mixed = numberedSqlAnswer({ rows: [{ txs: 5, n: "3" }, { txs: "9999999999999999999", n: "4" }] }, [[{ name: "txs", type: "UInt64" }, { name: "n", type: "UInt64" }]]);
+ok(mixed.rows[0].txs === "5" && mixed.rows[1].txs === "9999999999999999999" && mixed.rows.every((r) => typeof r.txs === "string"), `a value the service sent as a number joins its column's text when another row is past 2^53 - 1 (${JSON.stringify(mixed.rows)})`);
+ok(mixed.rows[0].n === 3 && mixed.rows[1].n === 4 && JSON.stringify(mixed.integersAsText) === '["txs"]', "CONTROL: another integer column of the same rows, all safe, stays numbers and is not named");
+const safe = numberedSqlAnswer({ rows: [{ txs: "9007199254740991" }, { txs: "-9007199254740991" }] }, [[{ name: "txs", type: "Int64" }]]);
+ok(safe.rows[0].txs === 9007199254740991 && safe.rows[1].txs === -9007199254740991 && safe.integersAsText.length === 0, "CONTROL: a column at 2^53 - 1 either side is all numbers");
 const none = numberedSqlAnswer({ rows: [{ txs: "5" }] }, undefined);
 ok(none.rows[0].txs === "5" && none.columnTypesRead === false && none.integerColumns.length === 0, "no column types: nothing read, columnTypesRead false");
 // A recovery's measure query (its own columns) came last: the schema that

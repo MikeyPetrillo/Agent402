@@ -122,7 +122,7 @@ import { screenAddresses, screenFunding, maskAddress, TEMPO_SCREEN_REFUSED_DETAI
 import { blockedWalletAmong, WALLET_BLOCKED_DETAIL } from "./wallet-blocklist-extra.js";
 import { recordSanctionsEvent } from "./sanctions-events.js";
 import { TEMPO_PATH_USD_ADDRESS, resolveTempoCurrency } from "./tempo-currencies.js";
-import { readSponsorPayingToken } from "./tempo-sponsor-fee-token.js";
+import { readSponsorPayingToken, sponsorDrawableUsd } from "./tempo-sponsor-fee-token.js";
 import { noteFundingReading } from "./funding-runway.js";
 import { windDownOn } from "./wind-down.js";
 import { assertReportSoldHere } from "./report-sale-region.js";
@@ -553,10 +553,11 @@ export function subscriptionFeePayerPolicy() {
 /**
  * Low-water status for the gas sponsor, for `/api/gateway-status` + heartbeat.
  *
- * Watches the token the sponsor will actually pay fees in (src/tempo-sponsor-fee-token.js),
- * which is PathUSD while the wallet holds only PathUSD: a sponsor holding
- * plenty of a token mppx passes over is EMPTY for this purpose and the chain
- * reports it as `insufficient funds ... have 0`. Funding the wrong token is
+ * Watches what mppx can draw for the sponsor's fees (src/tempo-sponsor-fee-token.js):
+ * the allowed fee tokens' balances together, each counted once it covers a
+ * send, and names the token it pays with now as the asset. A token mppx does
+ * not allow is EMPTY for this purpose and the chain reports it as
+ * `insufficient funds ... have 0`. Funding the wrong token is
  * the mistake this alarm exists to catch, because it looks identical to
  * having no wallet at all. No token covering a send reads "low".
  *
@@ -586,11 +587,14 @@ export async function subscriptionFeePayerStatus() {
   const word = (status, asset) => (async () => ({ status, ceiling: await sponsorCeilingWord(), asset, chain, ...charge }))();
   try {
     const paying = await readSponsorPayingToken(acct.address);
-    if (!paying) return word("unknown", "PathUSD");
-    noteFundingReading("subscription-sponsor", paying.usd, low);
+    // The total mppx can draw across its fee tokens, not the paying token
+    // alone: dust of an earlier token is spent first and then passed over.
+    const drawable = sponsorDrawableUsd(paying, low);
+    if (drawable === null) return word("unknown", "PathUSD");
+    noteFundingReading("subscription-sponsor", drawable, low);
     // Bucketed, never the number: this rides a PUBLIC surface. No token
     // covering a send reads low and names PathUSD, the token we fund.
-    return word(paying.none || paying.usd < low ? "low" : "ok", paying.label || "PathUSD");
+    return word(paying.none || drawable < low ? "low" : "ok", paying.label || "PathUSD");
   } catch {
     return word("unknown", "PathUSD");
   }

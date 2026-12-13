@@ -37,8 +37,8 @@ export const MPP_SESSION_POLLING_SLUGS = Object.freeze([
   "gas-estimate", "gas-snapshot", "l2-gas-comparison",
   // Currency rates.
   "fx-rate", "fx-timeseries",
-  // Onchain SQL's lean tier and its schema read.
-  "onchain-sql-lean", "onchain-sql-schema",
+  // Onchain SQL's lean tiers (v1 and v2) and its schema read.
+  "onchain-sql-lean", "onchain-sql-lean-v2", "onchain-sql-schema",
   // Weather.
   "weather-current", "weather-hourly", "weather-forecast",
 ]);

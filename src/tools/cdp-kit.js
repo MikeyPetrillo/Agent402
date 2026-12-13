@@ -536,7 +536,7 @@ const SQL_V1_TEXT = "Integer columns (counts, sums of integers, block numbers) c
 // The lean tier's form of it.
 const SQL_V1_LEAN_TEXT = "Integer columns (counts, sums of integers, block numbers) come back as JSON strings, as the query service sends them; onchain-sql-lean-v2 gives them as JSON numbers.";
 // What the v2 routes do differently, in the words both descriptions use.
-const SQL_V2_NUMBERS = "Integer columns the query service types as integers (counts, sums of integers, block numbers) come back as JSON numbers, named in integerColumns; a value too large for an exact JSON number (past 2^53 - 1) stays its exact text and its column is named in integersAsText. Columns the service types as text, such as value, transaction hashes and addresses, stay text.";
+const SQL_V2_NUMBERS = "Integer columns the query service types as integers (counts, sums of integers, block numbers) come back as JSON numbers, named in integerColumns; a column holding any value too large for an exact JSON number (past 2^53 - 1) comes back as exact text in every row and is named in integersAsText. Columns the service types as text, such as value, transaction hashes and addresses, stay text.";
 const SQL_WINDOW_SENTENCE = `A plain row select on solana.instructions over more than a day whose whole range runs past the query service's time window is read one UTC day at a time and merged in order, at most ${SQL_WINDOW_MAX_QUERIES} queries per call including the whole-range send, so up to ${SQL_WINDOW_DAYS_PER_CALL} ${SQL_WINDOW_DAYS_PER_CALL === 1 ? "day" : "days"} per call; windowed.stoppedBy and the note give the next block_time range to send.`;
 // What a day-by-day read is charged, stated wherever a buyer reads before buying.
 // The page's short form of the rule (the full one is in the description).
@@ -1665,8 +1665,10 @@ function sqlLeanRun(names = LEAN_V1) {
 // integers, a block number) as JSON text, so a count arrives as "123456".
 // The v2 routes read the column types the service names with the result
 // (schema.columns) and give each value of an integer-typed column as a JSON
-// number when it is a safe integer (at most 2^53 - 1 either side). A value
-// past that stays its exact text, and the column is named in integersAsText.
+// number when it is a safe integer (at most 2^53 - 1 either side). A column
+// holding any value past that is given whole as exact text, every row of it
+// (never numbers in one row and text in the next), and is named in
+// integersAsText.
 // A column the service types as text (value, hashes, addresses) is never
 // read, whatever its digits. With no column types for the rows, nothing is
 // read and columnTypesRead is false. The v1 routes keep their answers as
@@ -1706,16 +1708,31 @@ export function numberedSqlAnswer(answer, schemas) {
   if (!answer || typeof answer !== "object" || !Array.isArray(answer.rows)) return answer;
   const ints = sqlIntegerColumns(answer.rows, schemas);
   if (ints === null) return { ...answer, integerColumns: [], integersAsText: [], columnTypesRead: false };
+  // First pass: a column with any value past a safe integer is read whole as
+  // text, so a column is never numbers in one row and text in the next.
   const asText = new Set();
+  const isRow = (r) => r && typeof r === "object" && !Array.isArray(r);
+  for (const r of answer.rows) {
+    if (!isRow(r)) continue;
+    for (const c of ints) {
+      if (asText.has(c)) continue;
+      const v = r[c];
+      if (typeof v === "string" && SQL_INTEGER_TEXT.test(v) && !Number.isSafeInteger(Number(v))) asText.add(c);
+    }
+  }
   const rows = ints.length ? answer.rows.map((r) => {
-    if (!r || typeof r !== "object" || Array.isArray(r)) return r;
+    if (!isRow(r)) return r;
     let out = r;
     for (const c of ints) {
       const v = r[c];
+      if (asText.has(c)) {
+        // A value the service already sent as a JSON number is given as its text too.
+        if (typeof v === "number" && Number.isInteger(v)) { if (out === r) out = { ...r }; out[c] = String(v); }
+        continue;
+      }
       if (typeof v !== "string" || !SQL_INTEGER_TEXT.test(v)) continue;
-      const n = Number(v);
-      if (Number.isSafeInteger(n)) { if (out === r) out = { ...r }; out[c] = n; }
-      else asText.add(c);
+      if (out === r) out = { ...r };
+      out[c] = Number(v);
     }
     return out;
   }) : answer.rows;
@@ -1976,14 +1993,14 @@ export const CDP_TOOLS = [
     description:
       `Version 2 of onchain-sql: the same read-only SQL over indexed, decoded Base and Solana data, with every integer column given as a JSON number. ${SQL_V2_NUMBERS} Tables: base.events, base.transactions, base.blocks, base.decoded_user_operations, base.transaction_attributions and solana.instructions (filter it by block_time). ClickHouse-dialect SELECTs, up to 1,000 rows per call (a larger result is cut at 1,000 and says so). ${SQL_WINDOW_SENTENCE} ${SQL_WALK_CHARGE}`,
     pageSummary:
-      `Version 2 of onchain-sql: the same read-only SQL over decoded Base and Solana data, with integer columns such as counts given as JSON numbers. A value too large for an exact JSON number stays exact text and is named in integersAsText; text columns such as value stay text. Up to 1,000 rows per call; a long solana.instructions row select is read a day at a time. ${SQL_WALK_CHARGE_SHORT}`,
+      `Version 2 of onchain-sql: the same read-only SQL over decoded Base and Solana data, with integer columns such as counts given as JSON numbers. A column holding a value too large for an exact JSON number comes back as exact text in every row and is named in integersAsText; text columns such as value stay text. Up to 1,000 rows per call; a long solana.instructions row select is read a day at a time. ${SQL_WALK_CHARGE_SHORT}`,
     tags: [...SHARED_TAGS, "sql", "analytics", "onchain-data", "base", "events", "clickhouse", "data-science", "solana", "instructions", "v2"],
     discovery: {
       bodyType: "json",
       input: { sql: "SELECT COUNT(*) AS txs FROM base.transactions WHERE block_number > 0 LIMIT 1" },
       inputSchema: {
         properties: {
-          sql: { type: "string", maxLength: 60000, description: `Read-only SELECT (ClickHouse dialect, max ${SQL_MAX_CHARS.toLocaleString("en-US")} chars), the same tables and rules as onchain-sql (fetch onchain-sql-schema once). Returns up to 1,000 rows; a larger result is cut and marked truncated. Integer columns come back as JSON numbers (integerColumns names them); a value past 2^53 - 1 stays exact text (integersAsText names its column).` },
+          sql: { type: "string", maxLength: 60000, description: `Read-only SELECT (ClickHouse dialect, max ${SQL_MAX_CHARS.toLocaleString("en-US")} chars), the same tables and rules as onchain-sql (fetch onchain-sql-schema once). Returns up to 1,000 rows; a larger result is cut and marked truncated. Integer columns come back as JSON numbers (integerColumns names them); a column holding a value past 2^53 - 1 comes back as exact text in every row (integersAsText names it).` },
           cacheSeconds: { type: "number", description: "Accept cached results up to this old (max 900). Cheaper + faster for repeated analytics." },
         },
         required: ["sql"],
@@ -2008,7 +2025,7 @@ export const CDP_TOOLS = [
       input: { sql: "SELECT COUNT(*) AS txs FROM base.transactions WHERE block_number > 0 LIMIT 1" },
       inputSchema: {
         properties: {
-          sql: { type: "string", maxLength: 60000, description: `Read-only SELECT (ClickHouse dialect, max ${SQL_MAX_CHARS.toLocaleString("en-US")} chars), the same tables and rules as onchain-sql (fetch onchain-sql-schema once). Returns up to ${SQL_LEAN_MAX_ROWS} rows; a larger result is cut and marked truncated. One query is sent. Integer columns come back as JSON numbers (integerColumns names them); a value past 2^53 - 1 stays exact text (integersAsText names its column).` },
+          sql: { type: "string", maxLength: 60000, description: `Read-only SELECT (ClickHouse dialect, max ${SQL_MAX_CHARS.toLocaleString("en-US")} chars), the same tables and rules as onchain-sql (fetch onchain-sql-schema once). Returns up to ${SQL_LEAN_MAX_ROWS} rows; a larger result is cut and marked truncated. One query is sent. Integer columns come back as JSON numbers (integerColumns names them); a column holding a value past 2^53 - 1 comes back as exact text in every row (integersAsText names it).` },
           cacheSeconds: { type: "number", description: "Accept cached results up to this old (max 900)." },
         },
         required: ["sql"],

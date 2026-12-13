@@ -51,7 +51,7 @@ import { sponsoredFeeBound, sponsorCeilingWord } from "./tempo-sponsor-ceiling.j
 import { signingHalted } from "./signing-halt.js";
 import { sanctionsScreenStatus } from "./sanctions-screen.js";
 import { clientFingerprint } from "./mpp-fallback.js";
-import { readSponsorPayingToken } from "./tempo-sponsor-fee-token.js";
+import { readSponsorPayingToken, sponsorDrawableUsd } from "./tempo-sponsor-fee-token.js";
 
 export const PATH_USD_ADDRESS = "0x20c0000000000000000000000000000000000000";
 export const SPONSOR_WINDOW_MS = 24 * 3_600_000;
@@ -112,12 +112,14 @@ const counts = { offered: 0, declined: 0, booked: 0, unproven: 0, bookFailures: 
 const declinedBy = {};
 let timer = null;
 let local = createMemoryLimits();
+let generation = 0; // bumped by the test seam: a read begun before a reset never lands after it
 
-// The balance of the token the sponsor will pay fees in (src/tempo-sponsor-fee-token.js),
-// null when it cannot be known; 0 when no token covers a send.
+// What mppx can draw for the sponsor's fees across its allowed fee tokens
+// (src/tempo-sponsor-fee-token.js), null when it cannot be known; 0 when no
+// token covers a send. The paying token alone would read a few cents of an
+// earlier token as the whole wallet and pause sponsorship as reserve.
 async function readBalanceUsd(address, env = process.env) {
-  const paying = await readSponsorPayingToken(address, env);
-  return paying ? paying.usd : null;
+  return sponsorDrawableUsd(await readSponsorPayingToken(address, env), tempoGasSponsorConfig(env).reserveUsd);
 }
 async function readWindow(key, now) {
   let r = await shared.windowRead(NAME, key, { windowMs: SPONSOR_WINDOW_MS, now });
@@ -129,11 +131,13 @@ async function readWindow(key, now) {
 export async function refreshChargeSponsorState({ now = Date.now(), env = process.env } = {}) {
   const acct = chargeSponsorAccount(env);
   if (!acct) { state.at = now; state.balanceUsd = null; return { ...state }; }
+  const gen = generation;
   const [balanceUsd, globalMicro, subCeiling] = await Promise.all([
     readBalanceUsd(acct.address, env),
     readWindow(ALL, now).catch(() => null),
     sponsorCeilingWord({ now, env }).catch(() => "unknown"),
   ]);
+  if (gen !== generation) return { ...state };
   state.balanceUsd = balanceUsd;
   if (globalMicro !== null) state.globalMicro = globalMicro;
   state.subCeiling = subCeiling;
@@ -322,8 +326,12 @@ export async function _resetChargeSponsor(seed = null) {
   for (const k of Object.keys(declinedBy)) delete declinedBy[k];
   local = createMemoryLimits();
   await shared.windowClear(NAME, ALL);
+  generation++;
   Object.assign(state, { at: 0, balanceUsd: null, globalMicro: 0, subCeiling: "unknown", reading: null }, seed || {});
-  if (timer) { clearInterval(timer); timer = null; }
+  if (timer) { if (typeof timer !== "boolean") clearInterval(timer); timer = null; }
+  // A seeded state is the state under test: no background read starts to replace it
+  // (the stale-state path still kicks one, as in production).
+  if (seed) timer = true;
 }
 /** Test seam: clear one payer's shared window. */
 export async function _clearPayerWindow(payer) { await shared.windowClear(NAME, `payer:${String(payer).toLowerCase()}`); }

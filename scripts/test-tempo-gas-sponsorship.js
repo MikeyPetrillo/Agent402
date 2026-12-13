@@ -79,6 +79,7 @@ const C = await import("../src/tempo-charge-sponsor.js");
 const T = await import("../src/mpp-tempo.js");
 const { confirmTempoSettlement } = await import("../src/tempo-confirm.js");
 const { subscriptionFeePayerStatus } = await import("../src/mpp-subscriptions.js");
+const { resetSponsorReadCache } = await import("../src/tempo-sponsor-fee-token.js");
 
 const reqOf = (ip = "203.0.113.7", ua = "agent/1.0") => ({ method: "POST", path: "/api/hash", ip, headers: { "user-agent": ua } });
 // The 402 appender on the caller path: what WWW-Authenticate a request gets.
@@ -118,6 +119,7 @@ await C._resetChargeSponsor();
   ok(Challenge.verify(ch, { secretKey: SECRET }) && ch.request.recipient === TREASURY && ch.request.amount === "10000", "it is HMAC-bound with the same amount and recipient");
 
   balanceMicro = 1_500_000n; // $1.50, under the $2 reserve
+  resetSponsorReadCache();
   await C.refreshChargeSponsorState();
   ok(!sponsoredOf(await challengeFor(reqOf())) && C.chargeSponsorshipPause() === "reserve", "a sponsor balance under the subscription reserve: ordinary challenge");
   const st = await subscriptionFeePayerStatus();
@@ -125,18 +127,28 @@ await C._resetChargeSponsor();
   delete process.env.TEMPO_GAS_SPONSORSHIP;
   ok((await subscriptionFeePayerStatus()).status === "ok", "CONTROL with the switch off the same balance reads ok (the subscription mark alone)");
   process.env.TEMPO_GAS_SPONSORSHIP = "on";
-  // mppx makes the sponsor pay fees in USDC.e when it holds any (src/tempo-sponsor-fee-token.js):
-  // the alarm and the reserve then read USDC.e, whatever PathUSD holds.
-  usdcMicro = 900_000n; // $0.90 of USDC.e beside $1.50 of PathUSD
-  const viaUsdc = await subscriptionFeePayerStatus();
-  ok(viaUsdc.status === "low" && viaUsdc.asset === "USDC.e", `a sponsor that holds USDC.e is watched on USDC.e, the token it pays with (${JSON.stringify(viaUsdc)})`);
-  balanceMicro = 10_000_000n;
-  ok((await subscriptionFeePayerStatus()).status === "low", "...so refilling PathUSD alone does not clear the word while USDC.e pays and runs low");
-  usdcMicro = 0n;
+  // mppx makes the sponsor pay fees in USDC.e when it holds any (src/tempo-sponsor-fee-token.js),
+  // and moves on to PathUSD once USDC.e runs under a send's budget: the alarm
+  // and the reserve hold what mppx can draw across both, and name USDC.e as the asset.
+  usdcMicro = 20_000n; balanceMicro = 4_000_000n; // a few cents of USDC.e beside $4 of PathUSD
+  resetSponsorReadCache();
+  const dust = await subscriptionFeePayerStatus();
+  ok(dust.status === "ok" && dust.asset === "USDC.e", `a few cents of USDC.e sent to the sponsor does not read the wallet low (${JSON.stringify(dust)})`);
+  await C.refreshChargeSponsorState();
+  ok(C.chargeSponsorshipPause() === null && sponsoredOf(await challengeFor(reqOf())), `...nor pause per-call sponsorship as reserve (${C.chargeSponsorshipPause()})`);
+  usdcMicro = 900_000n; balanceMicro = 500_000n; // $0.90 of USDC.e and $0.50 of PathUSD: $1.40 in all
+  resetSponsorReadCache();
+  const realLow = await subscriptionFeePayerStatus();
+  ok(realLow.status === "low" && realLow.asset === "USDC.e", `CONTROL: both tokens together under the reserve read low (${JSON.stringify(realLow)})`);
+  await C.refreshChargeSponsorState();
+  ok(C.chargeSponsorshipPause() === "reserve", "CONTROL: ...and pause sponsorship as reserve");
+  balanceMicro = 1_500_000n; // $2.40 in all
+  resetSponsorReadCache();
+  ok((await subscriptionFeePayerStatus()).status === "ok", "refilling PathUSD clears the word while USDC.e still pays: mppx draws on PathUSD next");
+  usdcMicro = 0n; balanceMicro = 10_000_000n;
+  resetSponsorReadCache();
   const back = await subscriptionFeePayerStatus();
   ok(back.status === "ok" && back.asset === "PathUSD", `CONTROL with no USDC.e the word reads PathUSD again (${JSON.stringify(back)})`);
-  balanceMicro = 1_500_000n;
-  balanceMicro = 10_000_000n;
   await C.refreshChargeSponsorState();
   ok(sponsoredOf(await challengeFor(reqOf())), "refilled: sponsored again");
 
