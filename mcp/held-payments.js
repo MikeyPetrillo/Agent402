@@ -90,7 +90,7 @@ export function createHeldPayments({ file, now = () => Date.now(), pid = process
         return { version: 1, unit: "micro-USD", ...base, held: rows };
       }, opts);
       if (r === "unreadable") throw new Error(`${file} cannot be read`);
-      if (r === "busy") throw new Error(`${file} is locked by another server`);
+      if (r === "busy") throw new Error(`${file} is locked by another server (${file}.lock); if no other copy is running, delete that file`);
       return true;
     } catch (e) {
       if (!warned) { warned = true; warn(`held payments could not be written to ${file} (${String(e?.message || e).slice(0, 160)}); they are held in this process only`); }

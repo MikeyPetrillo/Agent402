@@ -21,7 +21,8 @@
 // nothing a seller sends can choose where a file is written.
 import { homedir, tmpdir } from "node:os";
 import { join, resolve, sep, dirname, isAbsolute } from "node:path";
-import { mkdirSync, mkdtempSync, accessSync, existsSync, writeFileSync, lstatSync, statSync, readFileSync, constants } from "node:fs";
+import { mkdirSync, mkdtempSync, accessSync, existsSync, writeFileSync, lstatSync, statSync, constants } from "node:fs";
+import { readPlainFile } from "./staged-write.js";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 
@@ -121,7 +122,7 @@ function expandWindowsVars(value, env) {
 function xdgDownloadsDir(env, home) {
   const cfg = String(env.XDG_CONFIG_HOME || "").trim() || join(home, ".config");
   let text;
-  try { text = readFileSync(join(cfg, "user-dirs.dirs"), "utf8"); } catch { return null; }
+  try { text = readPlainFile(join(cfg, "user-dirs.dirs"), { encoding: "utf8", maxBytes: 64 * 1024 }); } catch { return null; }
   const m = /^\s*XDG_DOWNLOAD_DIR\s*=\s*"([^"]*)"\s*$/m.exec(text);
   if (!m) return null;
   const v = m[1].replace(/^\$HOME(?=\/|$)/, home);
