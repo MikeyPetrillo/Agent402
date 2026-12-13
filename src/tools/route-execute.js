@@ -108,6 +108,13 @@ export const resaleMarginFields = (usd) => { const v = Number(Number(usd).toFixe
  *  `resaleMarginUsd` is our resale price less it (our margin as the
  *  reseller); `routingFeeUsd` is the same figure, a deprecated alias kept
  *  for one release. */
+/** Whether some execution tier runs a tool at `underlyingUsd`: exactly when
+ *  routeExecuteHint answers a tier, without building the quote (the crawl
+ *  asks this of every row on every cycle). */
+export function routeExecuteCovers(underlyingUsd) {
+  for (const t of EXEC_TIERS) if (underlyingUsd <= t.underlyingMaxUsd) return true;
+  return false;
+}
 export function routeExecuteHint(underlyingUsd) {
   const tier = EXEC_TIERS.find((t) => underlyingUsd <= t.underlyingMaxUsd);
   return tier ? { tool: tier.slug, price: `$${tier.execPriceUsd.toFixed(2)}`, underlyingPriceUsd: underlyingUsd, ...resaleMarginFields(tier.execPriceUsd - underlyingUsd) } : null;

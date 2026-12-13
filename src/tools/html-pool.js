@@ -32,6 +32,7 @@
 // Inside a worker (or any non-main thread) runHtml calls the operation
 // directly, so code shared with the worker never re-enters the pool.
 import { Worker, isMainThread } from "node:worker_threads";
+import { trackWorker } from "../memory-stores.js"; // the memory read asks each pool worker for its heap
 import { threadEnv } from "./child-env.js";
 import { fileURLToPath } from "node:url";
 import { createPoolAdmission, poolCaller } from "../pool-admission.js";
@@ -93,7 +94,7 @@ function goIdle(slot) {
 }
 
 function spawnSlot() {
-  const slot = { worker: new Worker(workerPath, { env: threadEnv(HTML_WORKER_ENV), resourceLimits: { maxOldGenerationSizeMb: HEAP_MB, maxYoungGenerationSizeMb: 64 } }), job: null, idleTimer: null };
+  const slot = { worker: trackWorker("html-pool", new Worker(workerPath, { env: threadEnv(HTML_WORKER_ENV), resourceLimits: { maxOldGenerationSizeMb: HEAP_MB, maxYoungGenerationSizeMb: 64 } })), job: null, idleTimer: null };
   slot.worker.on("message", (msg) => {
     if (!slot.job || msg.id !== slot.job.id) return; // a reply from a job already given up on
     if (msg.error) settle(slot, slot.job.reject, Object.assign(new Error(msg.error), { statusCode: msg.statusCode || 500 }, msg.threw ? { threw: msg.threw } : {}));

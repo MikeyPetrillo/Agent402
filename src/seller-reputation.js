@@ -578,6 +578,7 @@ const delBody = (b) => (b && typeof b === "object" && b.o && typeof b.o === "obj
 registerMemoryStore("seller-reputation", null, {
   note: "seller reputation records and delivery outcomes (bounded by SELLER_REPUTATION_MAX_SELLERS and the window)",
   figure: () => ({ rows: Object.keys(state.body?.sellers || {}).length + Object.keys(state.delivery?.o || {}).length + Object.keys(state.meta?.rechecks || {}).length }),
+  count: () => ({ entries: Object.keys(state.body?.sellers || {}).length + Object.keys(state.delivery?.o || {}).length + Object.keys(state.meta?.rechecks || {}).length }),
 });
 
 /** Is this process recording and computing reputation? */

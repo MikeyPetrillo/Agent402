@@ -48,6 +48,7 @@
 // the render ran out of time. Every refusal here is uncharged.
 import { maxOf } from "../spread-safe.js";
 import { Worker, isMainThread } from "node:worker_threads";
+import { trackWorker } from "../memory-stores.js"; // the memory read asks each pool worker for its heap
 import { EventEmitter } from "node:events";
 import { threadEnv } from "./child-env.js";
 import { fileURLToPath } from "node:url";
@@ -175,7 +176,7 @@ function adopt(lane) {
 
 /** A started worker. Its messages go to whichever lane holds it; until one does it is a spare. */
 function start() {
-  const worker = new Worker(workerPath, { env: threadEnv(), resourceLimits: { maxOldGenerationSizeMb: HEAP_MB, maxYoungGenerationSizeMb: 32 } });
+  const worker = trackWorker("markdown-pool", new Worker(workerPath, { env: threadEnv(), resourceLimits: { maxOldGenerationSizeMb: HEAP_MB, maxYoungGenerationSizeMb: 32 } }));
   worker.wid = nextWorkerId++;
   worker.lane = null;
   const spawnedAt = performance.now();

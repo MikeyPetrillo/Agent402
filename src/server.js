@@ -3715,6 +3715,8 @@ app.use((req, res, next) => {
   if (awsDefOfPath(path)) return next();
   // A discovery document is answered from its last good copy rather than shed.
   if (DISCOVERY_SNAPSHOTS.serve(req, res)) return;
+  // The catalog's dated changes, once built, are a filter over kept rows.
+  if (req.method === "GET" && cp === CATALOG_CHANGES_PATH && catalogChangesReady()) return next();
   noteShed(why);
   // A search turned away here is counted with the discovery rules' own
   // refusals (src/discovery-refusals.js), under the rule "load-gate".
@@ -5910,8 +5912,17 @@ app.get(CATALOG_FINGERPRINTS_PATH, (req, res) => {
 });
 // The catalog's dated changes (src/catalog-changes.js): tools and packs added,
 // retired and repriced, from the changelog and the retirement registry. Free;
-// the rows are built once, on the first read, and filtered per request.
+// the rows are built once, as the server starts listening (buildCatalogChangesAhead,
+// in the listen callback, so a first read never pays for the build), and
+// filtered per request. With the rows built, a request is a filter over a few
+// hundred rows, so the load gate lets it through (catalogChangesReady): a cold
+// read during a busy spell was a 503 before (2026-12-12), and an agent reads this
+// list to know when to re-run its fixtures.
 let catalogChangesBuilt = null;
+function buildCatalogChangesAhead() {
+  try { catalogChangesBuilt ||= buildCatalogChanges(CATALOG); } catch (e) { console.warn("[catalog-changes] build failed:", redactSecrets(String(e?.message || e)).slice(0, 200)); }
+}
+const catalogChangesReady = () => catalogChangesBuilt !== null;
 app.get(CATALOG_CHANGES_PATH, (req, res) => {
   const q = parseCatalogChangesQuery(req.query);
   if (q.error) return res.status(400).json({ ok: false, error: "invalid_input", hint: q.error, list: `${BASE_URL}${CATALOG_CHANGES_PATH}` });
@@ -8824,6 +8835,7 @@ registerMemoryStore("server.surfaceMemo", () => surfaceMemo, { note: "page and A
 registerMemoryStore("server.chainSellerViews", null, {
   note: "per-seller chain pages (bounded LRU)",
   figure: () => ({ rows: chainSellerViewMemo.size(), mb: chainSellerViewMemo.bytes() / 1048576 }),
+  count: () => ({ entries: chainSellerViewMemo.size(), mb: chainSellerViewMemo.bytes() / 1048576 }),
 });
 registerMemoryStore("server.externalServes", () => externalServesMemo, { note: "outside-seller matches per query" });
 registerMemoryStore("server.chainActivity", () => chainActivityByWallet, { note: "per-wallet chain activity" });
@@ -14753,6 +14765,8 @@ const httpServer = app.listen(PORT, () => {
   const boundPort = httpServer.address()?.port ?? PORT;
   loopbackPort = boundPort;
   console.log(`Agent402 listening on :${boundPort} with ${Object.keys(CATALOG).length} paid tools`);
+  // The catalog is fixed now: its dated changes are built before any read.
+  buildCatalogChangesAhead();
   // One keyed weather read a short while from now, so the openMeteo word
   // leaves its boot value without a buyer's call (src/tools/weather-kit.js).
   scheduleOpenMeteoBootRead({ freeMode: FREE_MODE });

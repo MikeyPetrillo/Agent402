@@ -18,8 +18,8 @@
 
 const stores = new Map(); // name -> { kind, read, note }
 
-export function registerMemoryStore(name, read, { note = "", figure = null } = {}) {
-  stores.set(String(name), { kind: figure ? "figure" : "value", read: figure || read, note: String(note || "") });
+export function registerMemoryStore(name, read, { note = "", figure = null, count = null } = {}) {
+  stores.set(String(name), { kind: figure ? "figure" : "value", read: figure || read, note: String(note || ""), count: typeof count === "function" ? count : null });
 }
 
 /** A better-sqlite3 handle (or a getter returning one, possibly null). */
@@ -27,7 +27,20 @@ export function registerSqliteStore(name, getDb, { note = "" } = {}) {
   stores.set(String(name), { kind: "sqlite", read: typeof getDb === "function" ? getDb : () => getDb, note: String(note || "") });
 }
 
-export function _resetMemoryStoresForTest() { stores.clear(); }
+export function _resetMemoryStoresForTest() { stores.clear(); workers.clear(); }
+
+// Long-lived worker threads (the pools), so a memory read can ask each for its
+// own heap: a worker's heap sits inside this process's RSS but outside the main
+// thread's V8 heap. A worker leaves the list when it exits.
+const workers = new Map(); // Worker -> name
+export function trackWorker(name, worker) {
+  if (!worker || typeof worker.getHeapStatistics !== "function") return worker;
+  workers.set(worker, String(name));
+  try { worker.once("exit", () => workers.delete(worker)); } catch { /* not an emitter: kept until reset */ }
+  return worker;
+}
+/** The tracked workers: [{ name, worker }]. */
+export function trackedWorkers() { return [...workers].map(([worker, name]) => ({ name, worker })); }
 
 const SAMPLE = 48;          // members sized per top-level collection
 const NESTED_SAMPLE = 8;    // members sized per collection inside a member
@@ -126,6 +139,49 @@ function sqliteFigure(db) {
     }
   } catch { /* closed or busy: pages are still reported */ }
   return { rows, sampledMb: mbOf(pageCount * pageSize), tables, memory: db.memory === true };
+}
+
+// THE COUNTS-ONLY READ (/__operator/memory.json). Every registered store by
+// its entry count, read from the collection's own size (a Map or Set's size,
+// an array's or string's length) or from the store's own `count` function,
+// never by walking or sampling a member: its cost is one step per store
+// (a plain object store counts its own keys, up to a cap). A store that only
+// has a sampling `figure` and no `count` is listed with its name and note and
+// no count, so this read never runs a sampler; /__operator/heap.json has the
+// sampled sizes. `bytesPerEntry` on a count is the store's own fixed estimate.
+const COUNT_KEYS_CAP = 100_000;
+function countOf(v) {
+  if (v == null) return 0;
+  if (Array.isArray(v) || typeof v === "string") return v.length;
+  if (v instanceof Map || v instanceof Set) return v.size;
+  if (ArrayBuffer.isView(v)) return v.length;
+  if (typeof v === "object") { let n = 0; for (const k in v) { if (!Object.prototype.hasOwnProperty.call(v, k)) continue; if (++n >= COUNT_KEYS_CAP) break; } return n; }
+  return 1;
+}
+export function memoryStoreCounts({ now = () => performance.now() } = {}) {
+  const start = now();
+  const out = {};
+  for (const [name, s] of stores) {
+    try {
+      if (s.count) {
+        const c = s.count() || {};
+        const entries = Number(c.entries ?? c.rows) || 0;
+        out[name] = { entries, ...(Number.isFinite(c.bytesPerEntry) ? { approxMb: mbOf(entries * c.bytesPerEntry) } : Number.isFinite(c.mb) ? { approxMb: Math.round(c.mb * 10) / 10 } : {}), ...(c.detail ? { detail: c.detail } : {}), note: s.note };
+      } else if (s.kind === "sqlite") {
+        const db = s.read();
+        const pages = db && typeof db.pragma === "function" && db.open !== false ? (Number(db.pragma("page_count", { simple: true })) || 0) * (Number(db.pragma("page_size", { simple: true })) || 0) : 0;
+        out[name] = { entries: null, approxMb: mbOf(pages), kind: "sqlite", note: s.note };
+      } else if (s.kind === "value") {
+        const v = s.read();
+        out[name] = { entries: countOf(v), ...(typeof v === "string" ? { approxMb: mbOf(16 + v.length) } : {}), note: s.note };
+      } else {
+        out[name] = { entries: null, note: s.note, countsOnly: "sampled figure only: see /__operator/heap.json" };
+      }
+    } catch (e) {
+      out[name] = { entries: null, note: s.note, error: String(e?.message || e).slice(0, 120) };
+    }
+  }
+  return { stores: out, readMs: Math.round((now() - start) * 10) / 10 };
 }
 
 /**

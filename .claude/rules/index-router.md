@@ -175,12 +175,32 @@ Loaded when an index, discovery, router or buyer file is read.
   cache no longer holds is dropped. Values are unchanged, so every reader, answer and persisted line is
   the same (`scripts/test-index-row-intern.js`); a large warm start holds
   about a fifth less index heap. `INDEX_ROW_INTERN=off` stores rows as parsed.
+- **Packed postings:** a route index token's posting list is a `PostingList` of row ids in a `Uint32Array`
+  (`src/x402-index.js`), mapped back through the postings generation's row table (`rowIds.table`; a row's id is
+  on its home record, and a list keeps the table it was built against). A compaction writes each list it
+  rewrites exact and frees the removed rows' ids; a freed id is reused only once every query that started
+  before the free has ended (`rowIds.active`, counted in `routeQuerySteps`), or 60 s after it. Answers are
+  the reference lists' over a 1,788-answer corpus (`scripts/test-route-index-packed.js`,
+  `scripts/data/route-index-golden.json`); a new reader of a list reads `list.at(i)`, never `list[i]`.
 - **Background passes share one turn:** the row text sharing, the route index drain and its compaction,
-  and the store-time serve prewarm take their slices from `bgSliceUntil` (`src/x402-index.js`): the first
-  slice in an event-loop turn opens `BG_TURN_MS` (8) for every slice in that turn, and a later slice still
-  gets `BG_MIN_SLICE_MS` (1) of its own, so their slices no longer add up in one turn and every pass moves
-  each turn (`scripts/test-background-turn.js`, on a stepping clock). A new background pass in the index
-  takes its slice the same way.
+  the store-time serve prewarm, the injection prescreen and the directory flatten (`flatRowsForEntrySteps`,
+  a row a step) take their slices from `bgSliceUntil` (`src/x402-index.js`): the first slice in an
+  event-loop turn opens `BG_TURN_MS` (6) for every slice in that turn, and a later slice still gets
+  `BG_MIN_SLICE_MS` (1) of its own, so their slices no longer add up in one turn and every pass moves each
+  turn (`scripts/test-background-turn.js`, on a stepping clock). Every slice takes at least one step before
+  it reads the clock: a resumable loop that checks first made no progress once a slice started past its
+  bound (`scripts/test-index-injection-offload.js`, a clock that reads past every bound). A new background
+  pass in the index takes its slice the same way.
+- **Injection screen off the loop:** before the drain posts an entry, its rows with no kept injection
+  verdict (with the next waiting entries, up to 4,000 rows) are screened in one `screenTexts` call to the
+  listing screen's pool (`src/listing-screen-offload.js`) and the verdicts kept by digest; a text over 8,000
+  characters stays inline, a 503 leaves the rows to the inline screen, `INDEX_INJECTION_OFFLOAD=off` screens
+  inline (`scripts/test-index-injection-offload.js`: same verdicts, the drain waits).
+- **Kept answers by the fields read:** the excluded-category verdict is kept by a digest of the fields
+  `routeExcludedCategory` reads (`exclusionVerdicts`), and a seller's service key is carried across stores
+  per origin beside a digest of exactly the fields it is built from: a row re-priced in place digests
+  differently and builds afresh (`scripts/test-service-key-carry.js`). Crawl allocation per stored row is
+  bounded in `scripts/test-crawl-cycle-alloc.js`.
 - **Our User-Agents:** `src/user-agents.js` is the one list of what each component sends to a
   seller, rendered on /crawler: `Agent402-Crawler` (document and registry reads; robots.txt is
   matched on it, and an `Agent402` group still applies), `Agent402-Probe` (paywall, quote and

@@ -177,17 +177,22 @@ try {
     const first = await Promise.all(Array.from({ length: 200 }, () => stats.xSearchAuthorsStatus({ now: noon })));
     ok(reads === 1 && first.every((x) => x.status === "ok"), `200 concurrent status requests make one store read (${reads})`);
     const lapsed = await Promise.all(Array.from({ length: 200 }, () => stats.xSearchAuthorsStatus({ now: noon + 31_000 })));
+    await (stats._xSearchStatusReadForTest?.() ?? Promise.resolve());
     ok(reads === 2 && lapsed.every((x) => x.status === "ok"), `after the 30 s reuse, 200 concurrent requests make one more read (${reads})`);
     d.read = () => new Promise(() => {});
     const t0 = Date.now();
     const hung = await Promise.race([stats.xSearchAuthorsStatus({ now: noon + 62_000 }), new Promise((r) => setTimeout(() => r({ status: "still waiting" }), 3_000).unref())]);
     ok(hung.status === "ok" && Date.now() - t0 < 2_000, `a store read that never answers is cut at its deadline; the good read 31 s before still stands (${hung.status}, ${Date.now() - t0} ms)`);
+    // The status request did not wait for it: the read runs in the background
+    // while a good figure stands, and is cut at its deadline there.
+    await (stats._xSearchStatusReadForTest?.() ?? Promise.resolve());
     let full = await stats.xSearchAuthorsStatus({ now: noon + 63_000, full: true });
     ok(full.status === "ok" && full.scope === "last-good" && full.lastGoodAgeMs === 32_000, `the operator view names the last good read and its age (${JSON.stringify(full)})`);
     // A failed read is asked again after the short retry, not the 30 s reuse.
     let tries = 0;
     d.read = () => { tries++; return Promise.reject(new Error("statement timeout")); };
     await stats.xSearchAuthorsStatus({ now: noon + 62_000 + stats.X_SEARCH_STATUS_RETRY_MS + 1 });
+    await (stats._xSearchStatusReadForTest?.() ?? Promise.resolve());
     ok(tries === 1, `a failed read is retried after ${stats.X_SEARCH_STATUS_RETRY_MS} ms (${tries})`);
     // A landed batch and unflushed counts still add to the last good figure.
     stats.noteXSearchAuthorReads({ authors: 3, now: noon });
@@ -199,6 +204,32 @@ try {
     // Past the last good read's age the word reads unknown.
     const stale = await stats.xSearchAuthorsStatus({ now: noon + 31_000 + stats.X_SEARCH_STATUS_LAST_GOOD_MS + 1, full: true });
     ok(stale.status === "unknown" && stale.scope === "unread", `a last good read older than ${stats.X_SEARCH_STATUS_LAST_GOOD_MS} ms no longer stands (${stale.status})`);
+    // Under load: a store that takes a second to answer (a pool full of other
+    // statements) never holds a status request while a good figure stands.
+    // The request answers from that figure at once and the read lands in the
+    // background; only a request with no standing figure waits, bounded.
+    {
+      stats._resetXSearchStats();
+      const dl = stats._xSearchStatsDoc();
+      dl.read = realRead;
+      ok((await stats.xSearchAuthorsStatus({ now: noon })).status === "ok", "under load: a good first read");
+      let slowReads = 0;
+      dl.read = (...a) => { slowReads++; return new Promise((r) => setTimeout(r, 1_000)).then(() => realRead(...a)); };
+      const t1 = performance.now();
+      const loaded = await Promise.all(Array.from({ length: 200 }, () => stats.xSearchAuthorsStatus({ now: noon + 31_000 })));
+      const loadedMs = performance.now() - t1;
+      ok(loaded.every((x) => x.status === "ok") && loadedMs < 200 && slowReads === 1, `under load: 200 status requests over a store that answers in 1 s answer in ${loadedMs.toFixed(0)} ms from the standing figure, with one read in the background (${slowReads})`);
+      await (stats._xSearchStatusReadForTest?.() ?? Promise.resolve());
+      const after = await stats.xSearchAuthorsStatus({ now: noon + 32_000, full: true });
+      ok(after.scope === "last-good" && after.readFailures.counts.deadline === 1, `under load: the background read past its deadline is recorded as before, and the figure stands as the last good one (${after.scope}, ${JSON.stringify(after.readFailures.counts)})`);
+      stats._resetXSearchStats();
+      const dc = stats._xSearchStatsDoc();
+      dc.read = (...a) => new Promise((r) => setTimeout(r, 50)).then(() => realRead(...a));
+      const t2 = performance.now();
+      const cold = await stats.xSearchAuthorsStatus({ now: noon });
+      ok(cold.status === "ok" && performance.now() - t2 >= 45, `control: with no standing figure (a fresh process) the request waits for the read (${(performance.now() - t2).toFixed(0)} ms)`);
+      dc.read = realRead;
+    }
     // With no good read since boot a failed read reads unknown.
     stats._resetXSearchStats();
     const d0 = stats._xSearchStatsDoc();

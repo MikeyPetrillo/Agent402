@@ -154,13 +154,27 @@ const { data: vdata, vendors: VENDOR_SET, allow: VENDOR_ALLOW } = loadVendorData
   ok(vendorHits("zz-weather", "name", "Zzvendor weather", V, A).length === 1, "control: the same vendor at another field of that tool is caught");
   ok(vdata.vendors.length >= 10, `the vendor hash list is populated (${vdata.vendors.length} vendors)`);
 }
+// A tool kit that cannot be imported (a dependency the checkout's node_modules
+// lacks, a syntax error) is a named failure, never an uncaught throw: its text
+// went unread, so the check cannot pass, and the line says which kit and why.
+const kitImportFailures = new Map();
+async function importKit(url) {
+  try { return await import(url); }
+  catch (e) { kitImportFailures.set(url.pathname.split("/").pop(), String(e?.message || e).split("\n")[0].slice(0, 200)); return {}; }
+}
+{
+  const u = new URL("./no-such-kit-for-control.js", import.meta.url);
+  const m = await importKit(u);
+  ok(Object.keys(m).length === 0 && /no-such-kit-for-control/.test(kitImportFailures.get("no-such-kit-for-control.js") || ""), `control: a kit that cannot be imported is recorded by name, not thrown (${kitImportFailures.get("no-such-kit-for-control.js")?.slice(0, 80)})`);
+  kitImportFailures.delete("no-such-kit-for-control.js");
+}
 {
   const VENDORS = VENDOR_SET, ALLOW = VENDOR_ALLOW;
   const toolsDir = new URL("../src/tools/", import.meta.url);
   const found = [];
   const seen = new Set();
   for (const f of readdirSync(toolsDir).filter((f) => f.endsWith(".js") && !/-worker\.js$/.test(f))) {
-    const mod = await import(new URL(f, toolsDir));
+    const mod = await importKit(new URL(f, toolsDir));
     for (const v of Object.values(mod)) if (Array.isArray(v)) for (const t of v) {
       if (!t || typeof t !== "object" || !t.slug || typeof t.description !== "string" || seen.has(t.slug)) continue;
       seen.add(t.slug);
@@ -185,7 +199,7 @@ const { data: vdata, vendors: VENDOR_SET, allow: VENDOR_ALLOW } = loadVendorData
   const { buildSkillTools } = await import("../src/tools/skill-runner.js");
   const kitTools = [];
   for (const f of readdirSync(toolsDir).filter((f) => f.endsWith(".js") && !/-worker\.js$/.test(f))) {
-    for (const v of Object.values(await import(new URL(f, toolsDir)))) if (Array.isArray(v)) for (const t of v) if (t && typeof t === "object" && typeof t.slug === "string" && typeof t.route === "string") kitTools.push(t);
+    for (const v of Object.values(await importKit(new URL(f, toolsDir)))) if (Array.isArray(v)) for (const t of v) if (t && typeof t === "object" && typeof t.slug === "string" && typeof t.route === "string") kitTools.push(t);
   }
   const packDefs = buildSkillTools({ getCatalog: () => Object.fromEntries(kitTools.map((t) => [t.route, t])) });
   for (const t of packDefs) for (const [field, text] of [["name", t.name], ["description", t.description]]) if (vendorHits(t.slug, field, text, VENDORS, ALLOW).length) found.push(`skill-runner.js ${t.slug} ${field}`);
@@ -207,6 +221,7 @@ const { data: vdata, vendors: VENDOR_SET, allow: VENDOR_ALLOW } = loadVendorData
   ok(packOnly.length === SKILL_PACKS.length && packDefs.some((d) => d.slug === "room-types-batch"), `the vendor check read every pack's own listing (${packOnly.length}) and the batch route's`);
   ok(seen.size > 0 && SKILL_PACKS.length > 0, `the vendor check read the catalog (${seen.size} tools, ${SKILL_PACKS.length} skill packs)`);
   ok(found.length === 0, `no public tool or skill-pack text names an upstream vendor outside a required attribution${found.length ? ":\n    " + found.join("\n    ") : ""}`);
+  ok(kitImportFailures.size === 0, `every tool kit was imported and read${kitImportFailures.size ? ":\n    " + [...kitImportFailures].map(([k, m]) => `src/tools/${k}: ${m}`).join("\n    ") : ""}`);
 }
 
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);

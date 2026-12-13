@@ -26,6 +26,7 @@
 // worker fails with a clear error and the worker is recycled; the queries
 // behind it run here.
 import { Worker } from "node:worker_threads";
+import { trackWorker } from "./memory-stores.js"; // the memory read asks each pool worker for its heap
 import { fileURLToPath } from "node:url";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -282,7 +283,7 @@ function spawn() {
   const w = newRecord();
   workers.push(w);
   let worker;
-  try { worker = new Worker(WORKER_FILE, { env: workerEnv() }); }
+  try { worker = trackWorker("router-pool", new Worker(WORKER_FILE, { env: workerEnv() })); }
   catch (e) {
     workers.splice(workers.indexOf(w), 1);
     console.warn(`[router-pool] worker spawn failed: ${String(e?.message || e).slice(0, 160)}`);

@@ -35,6 +35,7 @@ import { firstPaidSaleAfterAsync, mppLedgerRows, salesByTx, salesLedgerFilePath 
 import { saleSettledUsdFor, chargeSettledUsdFor } from "../refund-settled-amount.js";
 import { hangupForgivenessStatus } from "../hangup-forgiveness.js";
 import { heapSamplingReport } from "../boot-profile.js";
+import { processMemoryRead } from "../process-memory.js";
 import { inFlightCount, responseCounts, routeTimings } from "../request-timing.js";
 import { isGatewayWire } from "../gateway-wire.js";
 import { listRefunds, refundTotals, refundsCreatedBetween, crawlRemainderBaseStatus, unreadShareUsdOf } from "../refund-ledger.js";
@@ -203,6 +204,19 @@ app.get("/__operator/heap.json", async (req, res) => {
       return { key, ...(typeof v === "string" ? { mb: Math.round((v.length / 1048576) * 10) / 10 } : Array.isArray(v) ? { rows: v.length } : { type: typeof v }), ageS: Math.round((Date.now() - (hit?.at || 0)) / 1000) };
     }),
   });
+});
+// Where the process's memory sits, counts only (src/process-memory.js): the
+// process and V8 figures, every registered store's entry count, the pool
+// workers' heaps and child processes' RSS. One step per store, no heap walk,
+// sampler or snapshot, so it is safe to read on production after a deploy.
+app.get("/__operator/memory.json", async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  try {
+    const out = await processMemoryRead({ extra: () => ({ index: indexMemoryFigures() }) });
+    res.set("Cache-Control", "private, no-store").json(out);
+  } catch (e) {
+    res.status(500).set("Cache-Control", "private, no-store").json({ error: "memory read failed", detail: redactSecrets(String(e?.message || e)).slice(0, 120) });
+  }
 });
 // Which code allocated the live heap (HEAP_SAMPLING=on; src/boot-profile.js):
 // function names, file lines and megabytes only.

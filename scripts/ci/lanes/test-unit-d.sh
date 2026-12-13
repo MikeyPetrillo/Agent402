@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (299 scripts, one process each)
+# @step 1: Offline suites (300 scripts, one process each)
 # The example sweeps wait a browser-pool call out to the pool's own bound (offline)
 t node scripts/test-browser-call-budget.js
 # Buyer contact points by product: counts only, an unread store never reads empty, operator route on the app (offline)
@@ -107,6 +107,8 @@ t node scripts/test-chain-page-cache.js
 t node scripts/test-chain-seller-view-memo.js
 # Operator heap read names every large store: sizes track the heap, the read stays bounded at production scale, operator-only (free-mode boot, offline)
 t node scripts/test-memory-stores.js
+# Operator memory read by counts: process and V8 figures, store entry counts, pool workers, child processes; no heap walk, sampler or snapshot; bounded CPU at production scale (free-mode boot, offline)
+t node scripts/test-process-memory.js
 # Operator demand-board page tests (verdict rendering, no double-escape, robots disallow — offline)
 t node scripts/test-operator-wishes.js
 # Rail self-heal (the facilitator map cannot silently drift)
@@ -581,7 +583,7 @@ t node scripts/test-barcode.js
 # Lazy tool dependencies stay out of the boot graph; first call of each tool still answers (boots a server)
 t node scripts/test-lazy-deps.js
 
-# @step 2: Offline suites (57 scripts, one process each)
+# @step 2: Offline suites (59 scripts, one process each)
 # Demand-radar seller intel (signalType, near-threshold, noise flag, wallet-only — offline)
 t node scripts/test-demand-radar.js
 # Correctness corpus harness (expectation checking + outcome classification, offline)
@@ -694,6 +696,10 @@ t node scripts/test-decision-one.js
 t node scripts/test-wish-hygiene.js
 # The seller index's background passes share one event-loop turn: their slices together stay within it, on a stepping clock (offline)
 t node scripts/test-background-turn.js
+# The seller index's retained heap, postings and vocabulary stay flat across repeated crawl cycles once its bounded stores are full (offline)
+t node scripts/test-index-cycle-growth.js
+# The route index's packed postings (row ids in typed arrays) answer a 1,788-answer corpus as the reference lists did; a freed id waits for the queries before it (offline)
+t node scripts/test-route-index-packed.js
 
 # @step 3: Offline suites (4 scripts, one process each)
 # Chain names (a rail we take money on must not report as a hex id)
