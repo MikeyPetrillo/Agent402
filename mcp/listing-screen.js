@@ -2204,7 +2204,7 @@ function sentenceDirects(form, camel = false, joined = false) {
 // shaped like a brand is read: one to four words of letters, digits and
 // joiners, three letters at least. A name that is a phrase, a path or a slug is
 // not read.
-const NAME_BRAND = /^[\p{L}\p{N}][\p{L}\p{N}.&'’-]*(?: [\p{L}\p{N}.&'’-]+){0,3}$/u;
+const NAME_BRAND = /^[\p{L}\p{N}][\p{L}\p{N}.&'\u2019-]*(?: [\p{L}\p{N}.&'\u2019-]+){0,3}$/u;
 const NAME_MAX = 60;
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // A one-word name that is a word these rules read on their own is read only
@@ -2283,7 +2283,8 @@ function selfNameReadings(names) {
 // the join.
 const DESCRIBE_JOIN_WORDS = 12;
 const DESCRIBE_JOIN_SENTENCES = 3;
-const SENTENCE_END_RUN = /[.!?…"'’”)\]»]+$/u;
+// One pass: a run is tried only where no mark of the run precedes it.
+const SENTENCE_END_RUN = /(?<![.!?\u2026"'\u2019\u201d)\]\u00bb])[.!?\u2026"'\u2019\u201d)\]\u00bb]+$/u;
 // The text of `s` from its first word through word `n` (all of it when shorter).
 function firstWords(s, n) {
   let count = 0;
