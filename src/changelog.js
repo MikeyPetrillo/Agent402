@@ -89,6 +89,17 @@ const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
     date: "2026-12-13",
+    title: "Buy USDC link",
+    shownWhen: onrampSessionOffered,
+    items: [
+      "Payments: On a server that sets its own Onramp key (`CDP_ONRAMP_PROJECT_ID`, `CDP_ONRAMP_API_KEY_ID` and `CDP_ONRAMP_API_KEY_SECRET`), a payment refused because the paying wallet holds too little on Base or Solana carries `nextStep.buyUsdc`: the `POST /api/onramp-session` request for a one-time link to buy USDC on Coinbase for the same wallet and network, made only when that request is sent.",
+      "Surfaces: On such a server, /start, /how-to-pay, the setup pages, /llms.txt, /openapi.json, /api/pricing (`payment.buyUsdc`) and the hosted connector's `payment.info` say \"Short on USDC? Get a one-time link to buy it on Coinbase.\", and the guide /guides/buy-usdc says how to ask for one.",
+      "Privacy: On such a server, /privacy and /terms cover a link asked for by anyone, not only the local install: the wallet's address, its network and the asset go to Coinbase, and the address is not kept.",
+      "Packages: agent402-mcp adds the one-time link to a tool call the Agent402 service refused because this computer's wallet is short, and `payment.info` says how a short wallet is offered one, on a service that offers the link.",
+    ],
+  },
+  {
+    date: "2026-12-13",
     title: "UK company register",
     shownWhen: companiesHouseEnabled,
     items: [
