@@ -475,12 +475,14 @@ ok(!/t\.seller !== LOCAL_SELLER && looksLikeListingInjection/.test(src),
 // digest, and screens them all on a miss; since 2.28.3 the texts are the
 // shared row reading's (rowInstructionTexts: the scored text, its slug and
 // route, and its fields' routing-directive texts), read by rowTextsInstruct.
-// The digest is injectionKeyOf, the one key the screen pool seeds verdicts under too.
+// The digest is injectionKeyOf, the one key the screen pool seeds verdicts
+// under too, taken over the fields those texts are built from
+// (rowInstructionFields), and a miss reads them through rowFieldsInstruct.
 ok(/injected: rowReadsAsInstruction\(t\),/.test(src)
-  && /export function rowReadsAsInstruction\(t\) \{\s*if \(screenedInjection\(injectionTextsOf\(t\)\)\) return true;/.test(src)
-  && /const injectionTextsOf = \(t\) => rowInstructionTexts\(t\);/.test(src)
-  && /const injectionKeyOf = \(texts\) => textDigest\(texts\.map\(\(x\) => \(x == null \? "-" : `\$\{x\.length\}:\$\{x\}`\)\)\.join\("\|"\)\);/.test(src)
-  && /function screenedInjection\(texts\) \{\s*return injectionVerdicts\.read\(injectionKeyOf\(texts\), \(\) => rowTextsInstruct\(texts\)\);/.test(src)
+  && /export function rowReadsAsInstruction\(t\) \{\s*if \(screenedInjection\(injectionFieldsOf\(t\)\)\) return true;/.test(src)
+  && /const injectionFieldsOf = \(t\) => rowInstructionFields\(t\);/.test(src)
+  && /const injectionKeyOf = \(fields\) => textDigest\(fields\.map\(\(x\) => \(x == null \? "-" : `\$\{x\.length\}:\$\{x\}`\)\)\.join\("\|"\)\);/.test(src)
+  && /function screenedInjection\(fields\) \{\s*return injectionVerdicts\.read\(injectionKeyOf\(fields\), \(\) => rowFieldsInstruct\(fields\)\);/.test(src)
   && /if \(st\.injected\) (?:continue|return);/.test(src),
   "router drops any listing that trips the injection check - it runs against every row, ours included");
 // The memo's key tells every two texts apart: a lone surrogate is written as

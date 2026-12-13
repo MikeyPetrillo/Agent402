@@ -5,10 +5,10 @@
 // but the module itself.
 import { parentPort } from "node:worker_threads";
 import * as listingScreen from "./listing-screen.js";
-import { servedFieldsReadAsInstruction, rowTextsInstruct } from "./listing-text.js";
+import { servedFieldsReadAsInstruction, rowTextsInstruct, rowFieldsInstruct } from "./listing-text.js";
 
-const screen = { ...listingScreen, servedFieldsReadAsInstruction, rowTextsInstruct };
-const NAMES = new Set(["looksLikeListingInjection", "matchesInjectionPhrase", "listingInjectionFinding", "servedFieldsReadAsInstruction", "rowTextsInstruct", "readsAsRoutingDirective"]);
+const screen = { ...listingScreen, servedFieldsReadAsInstruction, rowTextsInstruct, rowFieldsInstruct };
+const NAMES = new Set(["looksLikeListingInjection", "matchesInjectionPhrase", "listingInjectionFinding", "servedFieldsReadAsInstruction", "rowTextsInstruct", "rowFieldsInstruct", "readsAsRoutingDirective"]);
 
 parentPort.on("message", (job) => {
   let reply;
