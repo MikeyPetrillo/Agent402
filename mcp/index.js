@@ -78,6 +78,7 @@ import { keyStoreKind, readStoredKey, keyFileProblem } from "./key-store.js";
 import { missingRequired, inputAliasesOf, inputSchemaOf, requiredCheckOf, servedInputOf } from "./required-fields.js";
 import { resolveLocalFiles, inputRoots, localFilesReport } from "./local-files.js";
 import { mediaInline, inlineImageMaxBytes, chooseOutputDir, plannedOutputDir, saveMedia, FOLDER_CHANGED, extractMediaFields, isBinaryBody, bareType, sniffType, savedLine } from "./media-output.js";
+import { mintFundLink, FUND_CAIP_BY_NETWORK } from "./fund-link.js";
 // MCP SDK v2 (@modelcontextprotocol/server, pinned exactly in package.json).
 // Handlers are registered by method name. The server answers the 2024-11-05
 // through 2025-11-25 revisions it did under SDK v1, and the SDK lifts every
@@ -482,11 +483,7 @@ const PAY_ANY = createPayAny({
   } : null,
   // A card charge only through the user's own Link session, only when turned on (./link-pay.js).
   link: linkPayEnabled(process.env) ? createLinkPayer({ env: process.env }) : null,
-  walletAddress: async (caip) => {
-    if (caip.startsWith("eip155:") && AGENT_KEY) { const { privateKeyToAccount } = await import("viem/accounts"); return evmAccount(privateKeyToAccount).address; }
-    if (caip.startsWith("solana:") && SOLANA_AGENT_KEY) return (await solanaSigner()).address;
-    return null;
-  },
+  walletAddress: (caip) => localWalletAddress(caip),
   generalAllowance: () => signAllowance(),
   // A pay.fetch payment is checked and entered in pendingSpend in one step
   // (no await between), like catalog.call's, so parallel calls of either kind
@@ -1387,7 +1384,8 @@ async function answerOf(tool, res, heldNote) {
   if (res.status < 400 && isBinaryBody(contentType)) return bytesResult(tool, Buffer.from(await res.arrayBuffer()), contentType);
   const text = await res.text();
   if (res.status >= 400) {
-    return { content: [{ type: "text", text: failureText(res.status, text) + heldNote }], isError: true };
+    const fund = res.status === 402 ? await ownFundLink(text) : null;
+    return { content: [{ type: "text", text: failureText(res.status, text) + heldNote }, ...(fund ? [{ type: "text", text: fundLinkText(fund) }] : [])], isError: true };
   }
   let parsed;
   try { parsed = JSON.parse(text); } catch { parsed = { raw: text }; }
@@ -1409,6 +1407,34 @@ async function answerOf(tool, res, heldNote) {
     }
   }
   return { content: [{ type: "text", text }], structuredContent: structured };
+}
+
+/** This computer's wallet address on one network, or null (no key for it). */
+async function localWalletAddress(caip) {
+  if (caip.startsWith("eip155:") && AGENT_KEY) { const { privateKeyToAccount } = await import("viem/accounts"); return evmAccount(privateKeyToAccount).address; }
+  if (caip.startsWith("solana:") && SOLANA_AGENT_KEY) return (await solanaSigner()).address;
+  return null;
+}
+
+/** A refusal from the Agent402 service whose 402 says this computer's wallet
+ *  holds too little (nextStep.buyUsdc, sent only while the service offers the
+ *  link): a one-time link to buy USDC for it, asked for now (./fund-link.js).
+ *  Null for any other answer, a wallet that is not this computer's, or a
+ *  service that makes none. */
+async function ownFundLink(text) {
+  if (!HAS_WALLET || typeof text !== "string" || text.length > 64 * 1024) return null;
+  let body = null;
+  try { body = JSON.parse(text); } catch { return null; }
+  const ask = body?.nextStep?.buyUsdc?.body;
+  const caip = FUND_CAIP_BY_NETWORK[ask?.network];
+  if (!caip || typeof ask?.address !== "string") return null;
+  let own = null;
+  try { own = await localWalletAddress(caip); } catch { own = null; }
+  if (typeof own !== "string" || (caip.startsWith("eip155:") ? own.toLowerCase() !== ask.address.toLowerCase() : own !== ask.address)) return null;
+  return mintFundLink({ base: BASE, caip, address: own, fetchImpl: ownFetch });
+}
+function fundLinkText(fund) {
+  return `Short on USDC? A one-time link to buy it on Coinbase for this wallet (${fund.address} on ${fund.network}): ${fund.onrampUrl} ${fund.note} Once the USDC arrives, call the tool again.`;
 }
 
 /** The daily and monthly caps for payment.info ({} when neither is set). */
@@ -1927,6 +1953,9 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
         caps: capsReport(),
         outsideSellers: { tool: PAY_MCP_NAMES.fetch, caps: OUTSIDE_CAPS.status(), note: "pay.fetch pays an outside x402 seller, or an MPP seller's Tempo charge or session, directly from this computer's wallet; Agent402 is not a party to that sale and holds no funds. A session deposit sits in the channel escrow, is held against these caps while the channel is open, and its unspent part returns to the wallet when the channel closes. A credits key never pays an outside seller.", mppSessions: !AGENT_KEY ? "off (no EVM wallet)" : sessionModeOf(process.env) === "off" ? "off (AGENT402_OUTSIDE_SESSIONS=off)" : sessionModeOf(process.env) === "prefer" ? "on: a session is opened whenever a seller offers one" : "on as a fallback: a session is opened when the 402 offers nothing else this wallet pays, and an open channel is reused", cardThroughLink: linkPayEnabled(process.env) ? "on: a card seller is paid through your own Link account, approved in Link" : "off (AGENT402_LINK_PAY=on turns it on)" },
         solanaWallet: solanaAddress,
+        // Only while the service offers the link (its /api/pricing names
+        // payment.buyUsdc): how a short wallet is offered one (./fund-link.js).
+        ...(pricingInfo?.payment?.buyUsdc && (/^0x[0-9a-fA-F]{40}$/.test(String(address)) || /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(String(solanaAddress))) ? { buyUsdc: { line: "Short on USDC? Get a one-time link to buy it on Coinbase.", how: "When a payment from this computer's wallet is refused because it holds too little USDC on Base or Solana, the answer carries a one-time link to Coinbase's own page to buy USDC for that wallet, asked for at that moment. It works once and expires within minutes; Coinbase sells the USDC under its own terms and fees.", networks: ["base", "solana"].filter((n) => (n === "base" ? /^0x[0-9a-fA-F]{40}$/.test(String(address)) : /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(String(solanaAddress)))) } } : {}),
         network: pricingInfo?.payment?.network ?? "base",
         networks: pricingInfo?.payment?.networks ?? undefined,
         tools: catalog.size,

@@ -57,6 +57,7 @@ import { readMppChallenges, isSession, tempoOption, cardOption, tempoCredentialP
 import { sessionOption, sessionChallengeProblem, sessionMode, canonicalEscrow, depositFor, sessionClient, credentialProblem, readChannelState, toUsd, toRaw, SESSION_LIFETIME_MS, SESSION_IDLE_MS, SESSION_MODE_ENV, createSessionStore } from "./mpp-session-pay.js";
 import { lockFile } from "./spend-ledger.js";
 import { ensureConfigDir } from "./config-dir.js";
+import { mintFundLink, FUND_NETWORKS } from "./fund-link.js";
 
 /**
  * pay.fetch's tool description: every way it pays, as this code pays it. x402
@@ -78,7 +79,6 @@ export const ANSWER_MAX_BYTES = 1_000_000;
 export const LINK_APPROVAL_TTL_MS = 30 * 60_000;
 /** How long an unconfirmed Tempo pull credential is held against the budget (mppx signs 25 s). */
 const TEMPO_HOLD_MS = 60_000;
-const FUND_NETWORKS = Object.freeze({ "eip155:8453": "base", "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp": "solana" });
 const CALLER_HEADERS = new Set(["accept", "content-type", "accept-language"]);
 const METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE"]);
 const sha256 = (v) => createHash("sha256").update(v).digest("hex");
@@ -300,25 +300,12 @@ export function createPayAny(d) {
   }
 
   /** A one-time link to buy USDC for this wallet, from the Agent402 service's
-   *  free onramp route; null when the service does not offer one (it is off
-   *  unless the service holds an Onramp key) or the network has none. */
+   *  onramp route (./fund-link.js); null when the service does not offer one
+   *  (it is off unless the service holds an Onramp key) or the network has none. */
   async function fundingLink(caip) {
-    const network = FUND_NETWORKS[caip];
     let address = null;
-    try { address = network ? await d.walletAddress?.(caip) : null; } catch { address = null; }
-    if (!network || typeof address !== "string" || !address) return null;
-    const ctl = new AbortController();
-    const t = setTimeout(() => ctl.abort(), 6000);
-    try {
-      const r = await checkFetch(`${base}/api/onramp-session`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify({ address, network }), signal: ctl.signal, redirect: "error" });
-      if (r.status !== 200) return null;
-      const j = await r.json().catch(() => null);
-      const link = typeof j?.onrampUrl === "string" ? j.onrampUrl : "";
-      let u;
-      try { u = new URL(link); } catch { return null; }
-      if (u.protocol !== "https:" || u.hostname !== "pay.coinbase.com") return null;
-      return { onrampUrl: u.href, network, address, singleUse: true, note: "Opens Coinbase's own page to buy USDC for this wallet's address with a card; Coinbase sells it under its own terms. The link works once and expires within minutes." };
-    } catch { return null; } finally { clearTimeout(t); }
+    try { address = FUND_NETWORKS[caip] ? await d.walletAddress?.(caip) : null; } catch { address = null; }
+    return mintFundLink({ base, caip, address, fetchImpl: checkFetch });
   }
 
   /** True when a paid retry's refusal reads as the wallet holding too little. */
