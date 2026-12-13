@@ -14,7 +14,7 @@
 // USDC.e, PathUSD); the first whose balance covers the send. So the paying
 // token is read in mppx's own order and named as the asset, and the
 // subscription line compares the TOTAL mppx can draw (`totalUsd`: every
-// allowed token holding at least one send's budget), never the paying token
+// allowed token holding at least the largest budget a send may ask), never the paying token
 // alone: mppx moves to the next token once one runs under a send's budget, so
 // a few cents of USDC.e sent to the sponsor's public address must not read the
 // wallet as empty while PathUSD holds dollars.
@@ -38,6 +38,20 @@ const USER_TOKENS_SELECTOR = "0xed498fa8"; // userTokens(address)
 const BALANCE_OF_SELECTOR = "0x70a08231"; // balanceOf(address)
 /** A balance under this does not cover one sponsored send (each is bounded at $0.01), so mppx passes over the token. */
 export const SPONSOR_FEE_BUDGET_FLOOR_USD = 0.01;
+/**
+ * The most one sponsored SUBSCRIPTION send may budget for its fee: mppx's
+ * default fee-payer policy `maxTotalFee`, which our subscription policy keeps
+ * (src/mpp-subscriptions.js subscriptionFeePayerPolicy sets maxGas alone).
+ * mppx asks a fee token to cover the send's own budget (gas times the gas
+ * price, up to this), so a balance under it may be passed over by a costly
+ * send (an activation at a high gas price) though a cheap renewal spends it.
+ * The drawable total the low-water word reads counts a token only at or over
+ * this, so dust of another token (OUSD or USDC.e someone sends to the
+ * sponsor's public address) never holds the word at ok while the token that
+ * pays every send runs low (scripts/test-tempo-sponsor-fee-token.js runs
+ * mppx's own selection over its own budget to hold this).
+ */
+export const SPONSOR_SUBSCRIPTION_SEND_MAX_USD = 0.05;
 
 /**
  * The dollars one named `token` holds for the sponsor's fees, from a read
@@ -59,7 +73,8 @@ export function sponsorTokenUsd(read, token) {
  * dollars, or null when unread. Null when an unread balance comes before the
  * answer (it cannot be known); `{ none: true, usd: 0 }` when no token covers a send.
  * Every answer also carries `totalUsd`, the dollars mppx can draw across the
- * allowed tokens (each holding at least one send's budget), and `totalComplete`,
+ * allowed tokens for any send (each holding at least the largest budget one
+ * send may ask, SPONSOR_SUBSCRIPTION_SEND_MAX_USD), and `totalComplete`,
  * false when a balance was unread (then `totalUsd` is a lower bound).
  */
 export function sponsorPayingToken(balances, userToken = null) {
@@ -72,7 +87,7 @@ export function sponsorPayingToken(balances, userToken = null) {
   for (const a of order) {
     const usd = balances.get(a);
     if (usd === null || usd === undefined) totalComplete = false;
-    else if (usd >= SPONSOR_FEE_BUDGET_FLOOR_USD) totalUsd += usd;
+    else if (usd >= SPONSOR_SUBSCRIPTION_SEND_MAX_USD) totalUsd += usd;
   }
   totalUsd = Math.round(totalUsd * 1e6) / 1e6;
   for (const a of order) {
