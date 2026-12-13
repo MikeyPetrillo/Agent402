@@ -311,7 +311,7 @@ try {
     assert.equal(await sessionOn(narrow, "hash"), false);
     assert.equal(await sessionOn(on, "hash"), true);
     // The unread-share tools stay off the list, so the allowlist leaves them out.
-    for (const slug of ["onchain-sql", "funding-screener"]) {
+    for (const slug of ["onchain-sql", "onchain-sql-v2", "funding-screener"]) {
       assert.equal(await sessionOn(narrow, slug), false, `${slug} is not offered a session through the list`);
       assert.equal(await sessionOn(on, slug), true, `${slug} still passes the predicate with the allowlist unset`);
     }
