@@ -19,7 +19,12 @@
 // day, and a day is never passed on even if one arrived). The register's
 // internal person numbers and appointment links are not passed on. A protected
 // (super-secure) person with significant control is answered as the register
-// shows it: the kind and the statement, with no name.
+// shows it: the kind and the statement, with no name. The filing history
+// names no person: a filing's values are passed on only from a list of
+// non-personal keys (dates, share capital, a charge number, the registered
+// office's old and new address), so an appointment or a change of a
+// person's details answers its type and dates without the officer's or
+// person's name or date of birth (filingValues below).
 import { getJson } from "./enrich-kit.js";
 import { partialFields } from "../partial-answer.js";
 import { sourceField } from "./source-field.js";
@@ -251,6 +256,28 @@ export async function ukCompanyPsc(input) {
   };
 }
 
+// The filing values passed on: a date (a key that ends in _date, or `date`,
+// with a YYYY-MM-DD value), the share capital (figure and currency only), a
+// charge number and the registered office's old and new address. Every other
+// key is dropped: officer_name, psc_name, date_of_birth and the free text of an
+// older filing's description, which can name a person.
+const FILING_DATE_KEY = /^(?:[a-z]+_)*date$/;
+const FILING_TEXT_KEYS = new Set(["charge_number", "old_address", "new_address"]);
+export function filingValues(v) {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const out = {};
+  for (const [k, val] of Object.entries(v)) {
+    if (k === "date_of_birth") continue;
+    if (FILING_DATE_KEY.test(k) && typeof val === "string" && /^\d{4}-\d{2}-\d{2}$/.test(val)) out[k] = val;
+    else if (FILING_TEXT_KEYS.has(k) && str(val)) out[k] = val;
+    else if (k === "capital" && Array.isArray(val)) {
+      const rows = val.filter((c) => c && typeof c === "object").map((c) => ({ figure: str(c.figure), currency: str(c.currency) })).filter((c) => c.figure || c.currency);
+      if (rows.length) out.capital = rows;
+    }
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 export function filingRow(number, f) {
   const id = str(f.transaction_id);
   return {
@@ -259,7 +286,7 @@ export function filingRow(number, f) {
     category: str(f.category),
     subcategory: str(f.subcategory),
     description: str(f.description),
-    descriptionValues: f.description_values && typeof f.description_values === "object" ? f.description_values : null,
+    descriptionValues: filingValues(f.description_values),
     actionDate: str(f.action_date),
     pages: int(f.pages),
     transactionId: id,
@@ -289,7 +316,7 @@ const NUMBER_PROP = { type: "string", maxLength: NUMBER_MAX, description: "UK co
 const LIMIT_PROP = { type: "number", description: `Most rows to return, 1-${LIMIT_MAX} (default ${LIMIT_DEFAULT})` };
 const START_PROP = { type: "number", description: "Row to start from, for the next page (default 0; nextStart in an answer)" };
 const TAGS = ["data", "company", "uk", "united-kingdom", "companies-house", "business-register", "company-register", "kyc", "kyb", "registry"];
-const SOURCE_TAIL = "Official register data from Companies House.";
+const SOURCE_TAIL = "Data from the Companies House public register.";
 const UK_ADDR = { lines: ["Tesco House, Shire Park", "Kestrel Way"], locality: "Welwyn Garden City", region: null, postalCode: "AL7 1GA", country: "United Kingdom" };
 
 export const COMPANIES_HOUSE_TOOLS = [
@@ -459,7 +486,8 @@ export const COMPANIES_HOUSE_TOOLS = [
 // on the public register is used." The entity tools are cleared for a paid
 // answer through a third party; the two that answer people's details
 // (officers, persons with significant control) are not marked, so they are
-// sold on this server's own routes only.
+// sold on this server's own routes only. The filings tool is cleared because
+// it passes on no person's name or date of birth (filingValues).
 markResaleCleared(COMPANIES_HOUSE_TOOLS, ["uk-company", "uk-company-search", "uk-company-filings"], "the Companies House public register");
 
 // Every handler runs under one budget (src/upstream-deadline.js).

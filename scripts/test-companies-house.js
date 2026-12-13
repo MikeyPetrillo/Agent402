@@ -158,6 +158,26 @@ reply = (u) => (u.pathname === "/company/00445790/filing-history" ? { status: 20
 const f = await call(ukCompanyFilings, { number: "00445790", category: "accounts", limit: 1 });
 ok(seen.at(-1).search.get("category") === "accounts" && f.filings[0].documentUrl === "https://find-and-update.company-information.service.gov.uk/company/00445790/filing-history/MzUz/document?format=pdf&download=0" && f.matched === 55, "filings: the category filter, a public document link and the total");
 await rejects(call(ukCompanyFilings, { number: "1", category: "everything" }), 400, "an unknown filing category is refused");
+// An officer appointment's filing carries the person's name and full date of
+// birth in its values; the answer passes on its type and dates and neither the
+// name nor any part of the birth date. The accounts filing above is the control:
+// its made-up date is passed on.
+reply = (u) => (u.pathname === "/company/00445790/filing-history" ? { status: 200, json: { total_count: 2, items: [
+  { transaction_id: "QVBQ", type: "AP01", date: "2026-03-02", category: "officers", subcategory: "appointments", description: "appointment-of-director-company-with-name-date", description_values: { officer_name: "Ms Jane Example SMITH", appointment_date: "2026-03-01", date_of_birth: "1970-05-17" }, pages: 2 },
+  { transaction_id: "UFND", type: "PSC01", date: "2026-03-03", category: "persons-with-significant-control", description: "notification-of-a-person-with-significant-control", description_values: { psc_name: "Mr John EXAMPLE", notification_date: "2026-03-01", date_of_birth: { day: 17, month: 5, year: 1970 } }, pages: 2 },
+  { transaction_id: "TEdD", type: "288a", date: "2001-01-02", category: "officers", description: "legacy", description_values: { description: "New director appointed: John Example" }, pages: 1 },
+  { transaction_id: "U0gw", type: "SH01", date: "2026-04-01", category: "capital", description: "capital-allotment-shares", description_values: { date: "2026-03-30", capital: [{ figure: "1,000", currency: "GBP", holder: "J Smith" }] }, pages: 3 },
+] } } : { status: 404, json: {} });
+{
+  const p = await call(ukCompanyFilings, { number: "00445790", limit: 4 });
+  const [ap, psc, legacy, cap] = p.filings;
+  const all = JSON.stringify(p.filings);
+  ok(!/SMITH|EXAMPLE|John|1970|"day"|"05-17"|officer_name|psc_name|date_of_birth/.test(all), `filings: no officer or person name and no part of a date of birth is passed on (${all.slice(0, 160)})`);
+  ok(ap.descriptionValues?.appointment_date === "2026-03-01" && psc.descriptionValues?.notification_date === "2026-03-01" && ap.type === "AP01", "filings: an appointment keeps its type and dates");
+  ok(legacy.descriptionValues === null, "filings: an older filing's free text, which can name a person, is not passed on");
+  ok(JSON.stringify(cap.descriptionValues) === JSON.stringify({ date: "2026-03-30", capital: [{ figure: "1,000", currency: "GBP" }] }), "filings: share capital keeps its figure and currency only");
+  ok(f.filings[0].descriptionValues?.made_up_date === "2026-02-28", "control: an accounts filing's made-up date is passed on");
+}
 
 // ---- the source's limit, and no key -----------------------------------------------------
 reply = () => ({ status: 429, json: {} });
