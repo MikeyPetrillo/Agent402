@@ -127,8 +127,10 @@ const ENTRIES = [
     items: [
       "MCP: agent402-mcp 0.23.4 keeps each held payment, and each payment sent and still waiting for its answer, in `spend.json`, so a restart holds it again until its authorization can no longer settle and a second copy of the server for the same user counts it against the daily and monthly caps; MPP session deposits a stopped copy left are taken over by the next payment.",
       "MCP: agent402-mcp 0.23.4's `pay.fetch` description names every rail it pays, and the package moves to @x402 2.34.0 and mppx 0.22.13.",
+      "MCP: agent402-mcp 0.23.4 writes its spend, sessions, install id, wallet key and client config files through a temp file of its own, made under a random name that is never an existing file or a link, so a link another user leaves in the config folder is never written through.",
       "Packages: agent402-client 0.15.1, agent402-stream-tools 0.5.1, agent402-structured-tools 0.5.1, agent402-dev-kit-tools 0.4.1 and agent402-runner-tools 0.4.1 check what an MPP payment signed before sending it: a pull-mode Tempo transaction is decoded and must make one transfer of the challenge's amount, in its currency, to its recipient, and an EVM authorization's recipient and value must match.",
       "Packages: agent402-model-provider 0.9.2 serves function tools and custom (freeform) tools on the Responses wire, a custom tool's call coming back as a `custom_tool_call` with its raw input, and answers any other tool type `400` with the type named, before any payment.",
+      "Packages: agent402-model-provider 0.9.2 writes its spend record, credits key and `openclaw.json` the same way.",
       "Packages: agent402-tollbooth 0.14.4's Docker image installs @x402 2.34.0.",
     ],
   },
