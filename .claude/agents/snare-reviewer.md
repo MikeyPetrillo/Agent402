@@ -332,7 +332,13 @@ forwarding release pulling an unclaimed name, a library bump that drops a module
 (the error must not echo an install path), a security bump that misses one image.
 Read closely: store and ledger files, package CLIs (`mcp/wallet-new.js`, `init`), `package.json`,
 Dockerfiles, publish workflows.
-Re-attack: check the mode of every file the diff creates. For a dependency bump, run, on the
+Re-attack: check the mode of every file the diff creates. For every write that stages a file
+(`${file}.${process.pid}.tmp`, `.tmp`, a write then `renameSync`) in a package or a folder another
+local user may write, plant a symlink at the staging name (the predictable one and a guessed one)
+pointing at a file the process owns, run the writer, and prove the target's content and mode are
+untouched; a plain `writeFileSync`, a `chmodSync` by path or a rename of an existing path is a
+finding unless the temp is created `O_EXCL | O_NOFOLLOW` under a random name (outside review on
+PR #2165, 2026-12-13: four writers in `mcp/` beside a key store that already did this). For a dependency bump, run, on the
 bumped tree, the test of every check that loads the bumped library: install the bumped tree with
 `npm ci --ignore-scripts` into a scratch copy (the registry exception in the hard rules) and
 `require.resolve` every module a check loads from it. For every name a published package or a
@@ -349,6 +355,12 @@ wallet's payment history. Every buyer-supplied URL goes through `src/tools/fetch
 Read closely: `src/tools/dns.js`, `assets/js/ga-loader.js`, discovery documents, buy
 scripts in `scripts/lib/`.
 Re-attack: judge the resolver's answer, not only the name asked.
+
+Also: a security or privacy header decided from another response header (Content-Type, length,
+encoding) that the framework removes on a 304, HEAD or 204. Send a conditional GET (If-None-Match
+with the 200's ETag, If-Modified-Since) and a HEAD for every page class the change touches, and
+compare the policy headers with the 200's: a 304 a shared cache may fold must carry what its 200
+carries (outside review on PR #2165: the CDN beacon strip read Content-Type and skipped 304s).
 
 ### 15. Identifier normalization (re-attack)
 Look for: a limit keyed on an identifier with many spellings.
@@ -373,6 +385,13 @@ already settled.
 Read closely: `src/inflight-cover.js`, `src/rail-cover.js`, `src/gateway-settle-breaker.js`,
 `src/composite-spend-guard.js`, `src/solana-history-rpc.js`, `src/mpp-sessions.js`.
 Re-attack: for each bound the diff touches, drive the unpaid case on each replica and rail.
+
+Also: every reserve, low-water or balance gate over a wallet we spend from (a sponsor, fee payer,
+relayer, session operator, router buyer). Read what the spender can actually spend (a pinned fee
+token, one chain, one asset) and send the gated wallet a token it cannot spend: a gate or alarm that
+counts it stays on or quiet while the spendable balance is empty, and anyone can do that by sending
+to a public address (outside review on PR #2165: the charge sponsor counted three fee tokens while
+its method pinned PathUSD).
 
 ### 17. Replay identity (re-attack)
 Look for: one signed payment that can take two identities and so run the paid handler twice.
