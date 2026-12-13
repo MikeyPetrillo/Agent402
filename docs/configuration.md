@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1306 variables in 127 groups.
+1310 variables in 127 groups.
 
 ## Contents
 
@@ -177,7 +177,7 @@ holds it.
 | `BASE_NOTIFICATIONS_API_KEY` | Base notifications API key (a credential, set on the host); /health reports only whether it is set. |  | `src/server.js` |
 | `BASE_RPCS` | Base RPC endpoints. |  | `src/leaderboard.js` |
 | `BASE_SEPOLIA_DENIM_ACTIVATION_TIMESTAMP` | Base sepolia denim activation timestamp. |  | `src/chain-block-time.js` |
-| `BASE_URL` | Public origin of this deployment, used in links, examples, the canonical host and operator Origin checks. | `https://agent402.tools` | `src/answer-share.js`, `src/data-attribution.js`, `src/early-listener.js` and 10 more |
+| `BASE_URL` | Public origin of this deployment, used in links, examples, the canonical host and operator Origin checks. | `https://agent402.tools` | `src/answer-share.js`, `src/data-attribution.js`, `src/early-listener.js` and 11 more |
 
 ## BAZAAR
 
@@ -455,6 +455,8 @@ holds it.
 | `EVM_ACTIVITY_STORE_FLUSH_MS` | How often waiting EVM activity scan states are written to the store, a bounded number a tick, in milliseconds. Unset = 60000. |  | `src/evm-activity-store.js` |
 | `EVM_ACTIVITY_STORE_MAX_ROWS` | Rows one stored EVM activity scan state may hold; a busier wallet's state is not kept and that wallet reads its window again after a restart. Unset = 20000, at most 60000. |  | `src/evm-activity-store.js` |
 | `EVM_ACTIVITY_STORE_MAX_WALLETS` | Chain and wallet pairs whose EVM activity scan state is kept; the least recently written are dropped first. Unset = 500, at most 5000. |  | `src/evm-activity-store.js` |
+| `EVM_CHAIN_BOARDS` | on rebuilds the other-chain settlement boards on /x402-stats (the 7-day count of USDC transfers into indexed sellers' payout addresses on each EVM chain this server accepts other than Base) twice a day. Unset = off, and the page names those chains as not read. |  | `src/evm-chain-boards.js` |
+| `EVM_CHAIN_BOARDS_FILE` | File holding the other-chain settlement boards without a state database (default /data/evm-chain-boards.json). | `/data/evm-chain-boards.json` | `src/evm-chain-boards.js` |
 | `EVM_LOGS_ALCHEMY_FIRST` | EVM logs alchemy first. |  | `src/evm-logs-rpc.js` |
 | `EVM_RPC_8453` | EVM RPC endpoint 8453. |  | `src/referral-chain.js` |
 | `EVM_VALIDITY_FLOOR` | EVM validity floor. |  | `src/evm-validity.js` |
@@ -644,6 +646,7 @@ holds it.
 | `INDEX_CRAWL_HOLD_HOURS` | Index crawl hold, in hours. |  | `src/x402-index.js` |
 | `INDEX_FIRST_CRAWL_DELAY_MS` | Index first crawl delay, in milliseconds. | `30000` | `src/x402-index.js` |
 | `INDEX_FORCE_CRAWL_COOLDOWN_MS` | Index force crawl cooldown, in milliseconds. | `900000` | `src/x402-index.js` |
+| `INDEX_INJECTION_OFFLOAD` | off screens every indexed row for injected instructions inline on the main thread; unset, the background drain screens rows in the listing screen's worker pool first. |  | `src/x402-index.js` |
 | `INDEX_LISTINGS_RECONCILE_GRACE_MS` | Index listings reconcile grace, in milliseconds. |  | `src/x402-index.js` |
 | `INDEX_LISTINGS_STORE` | Index listings store. |  | `src/index-listings-pg.js` |
 | `INDEX_MAX_SUBMITTED_SEEDS` | Index maximum submitted seeds. |  | `src/x402-index.js` |
@@ -653,7 +656,7 @@ holds it.
 | `INDEX_PULL_MS` | Index pull, in milliseconds. |  | `src/x402-index.js` |
 | `INDEX_REGISTER_DEADLINE_MS` | Index register deadline, in milliseconds. |  | `src/x402-index.js` |
 | `INDEX_REGISTER_GLOBAL_MAX` | Index register global maximum. | `300` | `src/server.js` |
-| `INDEX_RELEASE_AFTER_DAYS` | Days without a successful probe before a self-submitted seller (x402 or MPP) gives its submission slot back to a new registration on a full list. | `30` | `src/mpp-index.js`, `src/x402-index.js` |
+| `INDEX_RELEASE_AFTER_DAYS` | Days without a successful probe before a self-submitted seller (x402 or MPP) gives its submission slot back to a new registration on a full list. | `30` | `src/changelog.js`, `src/mpp-index.js`, `src/x402-index.js` |
 | `INDEX_REPRICE_COOLDOWN_MS` | Index reprice cooldown, in milliseconds. | `600000` | `src/x402-index.js` |
 | `INDEX_REPRICE_MAX_PER_ORIGIN_HOUR` | Index reprice maximum per origin hour. | `240` | `src/x402-index.js` |
 | `INDEX_ROW_INTERN` | off stores each crawled row as parsed; unset, a stored seller's rows hold each repeated short text (origin, method, networks, payTo addresses, tags) once. |  | `src/x402-index.js` |
@@ -853,7 +856,7 @@ holds it.
 | `MPP_SESSION_PAYER_MAX_UNSETTLED_USD` | Most unsettled spend across one wallet's MPP session channels, in USD (default 5). |  | `src/mpp-sessions.js` |
 | `MPP_SESSION_SETTLE_INTERVAL_SECONDS` | Longest an MPP session channel's unsettled spend waits for a settlement, in seconds (default 600; at least 30). |  | `src/mpp-sessions.js` |
 | `MPP_SESSION_SETTLE_MIN_USD` | Unsettled spend at which the sweep settles an open MPP session channel, in USD (default 0.25). |  | `src/mpp-sessions.js` |
-| `MPP_SESSION_SLUGS` | Narrows MPP session payments to these tool slugs (comma list) plus the polling tools named in `src/mpp-session-slugs.js`; unset offers them on every eligible tool. |  | `src/mpp-sessions.js` |
+| `MPP_SESSION_SLUGS` | Narrows MPP session payments to these tool slugs (comma list) plus the polling tools named in `src/mpp-session-slugs.js`; unset offers them on every eligible tool. |  | `src/changelog.js`, `src/mpp-sessions.js` |
 | `MPP_SESSION_STORE` | Store for MPP session channel state when no state database and no Redis is configured; memory names the single-process store (lost on restart). |  | `src/mpp-session-store.js` |
 | `MPP_SESSION_SUGGESTED_DEPOSIT_USD` | Deposit a session challenge suggests, in USD (default 1; ten calls' worth when that is more). |  | `src/mpp-sessions.js` |
 | `MPP_SESSION_SWEEP_SECONDS` | Interval between MPP session sweeps (close requests answered, channels settled), in seconds (default 120; 15 to 300, well inside the escrow's 900-second close grace). |  | `src/mpp-sessions.js` |
@@ -1829,6 +1832,7 @@ holds it.
 | `COHORT_TOOLS_PER_DAY` | Cohort tools per day. |  | `src/sales-ledger.js` |
 | `COIN_ALERTS` | off stops new coin price alerts (unlisted, free 503); alerts already kept are still checked. They are offered only while COINGECKO_API_KEY is set. |  | `src/coin-alert-switch.js` |
 | `COIN_ALERTS_FILE` | File for coin price alerts and their queued deliveries. | `/data/coin-alerts.json` | `src/coin-alerts.js` |
+| `COMPANIES_HOUSE_API_KEY` | Key for the UK company register API (a credential, set on the host). Set, the five uk-company tools are listed; unset, they are unlisted and their routes answer a free 503. |  | `src/changelog.js`, `src/companies-house-switch.js` |
 | `COMPANY_POSTAL_ADDRESS` | Company postal address. |  | `src/email.js` |
 | `CONTRACTOR_REPORT` | on offers the federal contractor report (listed, sold by card and served); unset or any other value leaves it unlisted and unsold, and its route answers a free 503. |  | `src/contractor-report-switch.js` |
 | `CRYPTO_USER_AGENT` | Crypto user agent. |  | `src/tools/crypto-kit.js`, `src/tools/crypto-markets-kit.js` |
@@ -1910,7 +1914,7 @@ holds it.
 | `QUOTE_MAX_AGE_MS` | Quote maximum age, in milliseconds. |  | `src/crawl-cadence.js` |
 | `RAILS_TEST_GRADUATE` | Rails test graduate. |  | `src/rails.js` |
 | `RATE_LIMIT_MAX_KEYS` | Rate limit maximum keys. |  | `src/rate-limit.js` |
-| `RATE_LIMIT_REPLICAS` | Number of replicas the per-process rate limits are divided across (default 1). | `1` | `src/decide/ledger.js`, `src/rate-limit.js`, `src/server.js` and 4 more |
+| `RATE_LIMIT_REPLICAS` | Number of replicas the per-process rate limits are divided across (default 1). | `1` | `src/decide/ledger.js`, `src/rate-limit.js`, `src/server.js` and 5 more |
 | `RDAP_REGISTRY_DAILY_MAX` | Lookups whois and domain-availability send to one registry's RDAP service per UTC day, per process (default 1000; off lifts it). A lookup past it answers a retryable 503 and is not sent. |  | `src/tools/rdap-registry-limits.js` |
 | `RECONCILE_GRACE_MS` | Reconcile grace, in milliseconds. |  | `src/settlement-reconcile.js` |
 | `REMOVED_ORIGINS_FILE` | Removed origins file path. |  | `src/x402-index.js` |

@@ -117,7 +117,7 @@ export function agentcorePage(baseUrl, catalog = {}, { tempo = tempoEnabled(), e
       <h2 ${H2}>Pay for calls</h2>
       <p ${P}>This server answers an unpaid call to a paid route with 402, whether it arrives directly or through a Gateway target. In the sample on this page the agent pays. <a href="${esc(AWS_PAYMENTS_DOC)}" rel="noopener" ${A}>AWS's documentation</a> says AgentCore Payments handles the agent's side of a payment, from receiving the seller's payment request, through signing with the configured wallet provider, to returning the payment proof the agent sends back, and that each Payment Session has a budget limit and an expiry and denies further payment requests once either is reached.</p>
       <p ${P}>${x402Para}</p>
-      ${aws ? `<p ${P} id="aws-bill">To pay on your AWS bill instead of from a wallet, subscribe to Agent402 in AWS Marketplace and use the AWS Billing connector: the <a href="${esc(aws.guidePath)}" ${A}>AWS Marketplace setup guide</a> lists the tools sold there, their prices and a first call.</p>` : ""}
+      ${aws ? `<p ${P} id="aws-bill">To pay on your AWS bill instead of from a wallet, use the AWS Billing connector with the Agent402 listing in AWS Marketplace. No subscription is needed: your agent pays for each call as it makes it. The <a href="${esc(aws.guidePath)}" ${A}>AWS Marketplace setup guide</a> lists the tools sold there, their prices and a first call.</p>` : ""}
       ${mppPara}
       <p ${P}>${esc(failedCallFootnote())}</p>
     </section>

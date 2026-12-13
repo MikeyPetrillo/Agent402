@@ -52,6 +52,24 @@ const gated = new Set((await envGatedTools()).map((t) => t.slug));
 ok([...COMPANIES_HOUSE_SLUGS].every((s) => gated.has(s)), "the route lists count the tools as key-gated (published-slugs envGatedTools)");
 ok(companiesHouseEnabled({ COMPANIES_HOUSE_API_KEY: "k" }) && !companiesHouseEnabled({}) && !companiesHouseEnabled({ COMPANIES_HOUSE_API_KEY: "  " }), "the switch is on only with a non-blank key");
 
+// ---- /privacy reads the switch ---------------------------------------------------
+// The sentences naming Companies House (what the tools return, what they send
+// it, the public-register basis) are on the page only while the tools are
+// offered; the X posts and the legal basis for them stay either way.
+{
+  const { privacyPage } = await import("../src/privacy.js");
+  const text = (html) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  const before = process.env.COMPANIES_HOUSE_API_KEY;
+  process.env.COMPANIES_HOUSE_API_KEY = "";
+  const off = text(privacyPage("https://agent402.example"));
+  process.env.COMPANIES_HOUSE_API_KEY = "test-key";
+  const on = text(privacyPage("https://agent402.example"));
+  if (before === undefined) delete process.env.COMPANIES_HOUSE_API_KEY; else process.env.COMPANIES_HOUSE_API_KEY = before;
+  ok(!/Companies House|uk-company|register entries/.test(off), "privacy: with no key the page names neither Companies House nor its tools");
+  ok(/persons with significant control on the UK Companies House register/.test(on) && /send the company number or search text to the Companies House API/.test(on) && /public posts and public register entries about people/.test(on), "privacy: with the key the page names the register data, what the tools send and its legal basis");
+  ok(/legitimate interest in giving access to public information, for the public posts/.test(off) && /such as posts on X/.test(off), "control: the X posts and their legal basis are on the page either way");
+}
+
 // ---- company numbers -----------------------------------------------------------
 ok(takeCompanyNumber("445790") === "00445790" && takeCompanyNumber(6) === "00000006" && takeCompanyNumber("sc 1234") === "SC001234" && takeCompanyNumber("OC123456") === "OC123456", "numbers are zero-padded and upper-cased");
 await rejects(call(ukCompany, { number: "../search" }), 400, "a path in the number is refused before any read");
@@ -140,6 +158,26 @@ reply = (u) => (u.pathname === "/company/00445790/filing-history" ? { status: 20
 const f = await call(ukCompanyFilings, { number: "00445790", category: "accounts", limit: 1 });
 ok(seen.at(-1).search.get("category") === "accounts" && f.filings[0].documentUrl === "https://find-and-update.company-information.service.gov.uk/company/00445790/filing-history/MzUz/document?format=pdf&download=0" && f.matched === 55, "filings: the category filter, a public document link and the total");
 await rejects(call(ukCompanyFilings, { number: "1", category: "everything" }), 400, "an unknown filing category is refused");
+// An officer appointment's filing carries the person's name and full date of
+// birth in its values; the answer passes on its type and dates and neither the
+// name nor any part of the birth date. The accounts filing above is the control:
+// its made-up date is passed on.
+reply = (u) => (u.pathname === "/company/00445790/filing-history" ? { status: 200, json: { total_count: 2, items: [
+  { transaction_id: "QVBQ", type: "AP01", date: "2026-03-02", category: "officers", subcategory: "appointments", description: "appointment-of-director-company-with-name-date", description_values: { officer_name: "Ms Jane Example SMITH", appointment_date: "2026-03-01", date_of_birth: "1970-05-17" }, pages: 2 },
+  { transaction_id: "UFND", type: "PSC01", date: "2026-03-03", category: "persons-with-significant-control", description: "notification-of-a-person-with-significant-control", description_values: { psc_name: "Mr John EXAMPLE", notification_date: "2026-03-01", date_of_birth: { day: 17, month: 5, year: 1970 } }, pages: 2 },
+  { transaction_id: "TEdD", type: "288a", date: "2001-01-02", category: "officers", description: "legacy", description_values: { description: "New director appointed: John Example" }, pages: 1 },
+  { transaction_id: "U0gw", type: "SH01", date: "2026-04-01", category: "capital", description: "capital-allotment-shares", description_values: { date: "2026-03-30", capital: [{ figure: "1,000", currency: "GBP", holder: "J Smith" }] }, pages: 3 },
+] } } : { status: 404, json: {} });
+{
+  const p = await call(ukCompanyFilings, { number: "00445790", limit: 4 });
+  const [ap, psc, legacy, cap] = p.filings;
+  const all = JSON.stringify(p.filings);
+  ok(!/SMITH|EXAMPLE|John|1970|"day"|"05-17"|officer_name|psc_name|date_of_birth/.test(all), `filings: no officer or person name and no part of a date of birth is passed on (${all.slice(0, 160)})`);
+  ok(ap.descriptionValues?.appointment_date === "2026-03-01" && psc.descriptionValues?.notification_date === "2026-03-01" && ap.type === "AP01", "filings: an appointment keeps its type and dates");
+  ok(legacy.descriptionValues === null, "filings: an older filing's free text, which can name a person, is not passed on");
+  ok(JSON.stringify(cap.descriptionValues) === JSON.stringify({ date: "2026-03-30", capital: [{ figure: "1,000", currency: "GBP" }] }), "filings: share capital keeps its figure and currency only");
+  ok(f.filings[0].descriptionValues?.made_up_date === "2026-02-28", "control: an accounts filing's made-up date is passed on");
+}
 
 // ---- the source's limit, and no key -----------------------------------------------------
 reply = () => ({ status: 429, json: {} });

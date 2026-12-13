@@ -649,7 +649,7 @@ Actions secrets), never in the repo. Rollout switches are generally "key present
 (for example `MPP_SECRET_KEY`, `TEMPO_API_KEY`, `STRIPE_SECRET_KEY`, `OPENROUTER_API_KEY`,
 `X_BEARER_TOKEN`). `STOCK_DATA_PROVIDER` (`off` default, `databento`) selects the stock data adapter
 (`src/tools/stock-provider.js`); it is active only with its own key, else the stock tools and packs are unlisted. `KALSHI_TOOLS=on`
-(`src/kalshi-switch.js`) lists the Kalshi tools; unset, they are unlisted and answer 503. `CONTRACTOR_REPORT=on`
+(`src/kalshi-switch.js`) lists the Kalshi tools; unset, they are unlisted and answer 503. `COMPANIES_HOUSE_API_KEY` set = the five uk-company tools are listed; unset, they are unlisted and answer a free 503 (`src/companies-house-switch.js`). `CONTRACTOR_REPORT=on`
 (`src/contractor-report-switch.js`) offers the federal contractor report; unset, it is unlisted, unsold and answers 503. `FORM_INBOX=on`
 (`src/form-inbox-switch.js`, with `FORM_INBOX_KEY`) offers hosted form inboxes, paid from a credits key with a proven email only; `closing` keeps owner reads and deletes; unset, the tool is unlisted, unsold and every form inbox route answers 503; `FORM_INBOX_MAX` (default 500) caps the inboxes the server holds, `FORM_INBOX_MAX_PER_OWNER` (default 20) those one credits key holds, and `FORM_INBOX_DIR` (unset = `form-inbox` under the data root) holds them on a build with no state database. `HEIC_DECODE=on`
 (`src/heic-switch.js`) decodes HEIC photos for the image tools when the optional decoder package is installed; unset, no HEVC decoder runs, a HEIC photo

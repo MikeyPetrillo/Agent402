@@ -63,7 +63,7 @@ export function claudeDirectoryPage(baseUrl, catalog, { identityBound = () => fa
   </table></div>`;
   const body = `
 <div class="wrap ml-col" style="padding-top:var(--sp-6);max-width:860px;">
-  <h1 class="ml-h1">Agent402 for Claude</h1>
+  <h1 class="ml-h1">Using Agent402 in Claude</h1>
   <p ${P}>Live weather, PDFs, web pages, transcripts, US Treasury yields, exchange rates and SEC filings as tools Claude can call, each one named for its job. Live data comes straight from its source, with the time it was read. Paid tools draw on your prepaid Agent402 credits under a daily cap you set when you sign in.</p>
 
   <h2 ${H2} id="connect">Connect and sign in</h2>
@@ -99,8 +99,8 @@ export function claudeDirectoryPage(baseUrl, catalog, { identityBound = () => fa
 </div>
 ${MINIMAL_FOOTER}`;
   return ledgerShell({
-    title: "Agent402 for Claude: connector guide",
-    description: "How to sign in to the Agent402 connector for Claude, pay from prepaid credits under a daily cap, and which tools it serves.",
+    title: "Using Agent402 in Claude: connector guide",
+    description: "How to sign in to the Agent402 connector in Claude, pay from prepaid credits under a daily cap, and which tools it serves.",
     canonical, baseUrl, activePath: CLAUDE_DIRECTORY_DOCS_PATH, body, robots: CLAUDE_DIRECTORY_DOCS_ROBOTS, minimal: true,
   });
 }

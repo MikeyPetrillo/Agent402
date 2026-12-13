@@ -412,9 +412,17 @@ for (const { path, run } of interactions) {
     await ga.stop();
   }
   console.log(`  hosts the analytics pages contact: ${[...seen].map(([k, n]) => `${k} (${n})`).join(", ") || "none"}`);
-  ok(/script-src[^;]* https:\/\/www\.googletagmanager\.com/.test(policy) && /connect-src[^;]* https:\/\/www\.google-analytics\.com/.test(policy), "analytics pass: the page policy names the tag's script host and its report host");
+  ok(/script-src[^;]* https:\/\/www\.googletagmanager\.com/.test(policy) && /connect-src[^;]* https:\/\/\*\.google-analytics\.com https:\/\/\*\.analytics\.google\.com/.test(policy), "analytics pass: the page policy names the tag's script host and its report host patterns");
   ok(refused.length === 0, `analytics pass: zero CSP violations on /, /pricing and /credits with the tag loaded and consent granted (${refused.length}${refused.length ? `: ${refused.slice(0, 3).map((v) => `${v.path} [${v.directive}] ${v.blockedURI}`).join("; ")}` : ""})`);
-  const named = (type, origin) => { const d = (policy.split(";").find((x) => new RegExp(`^\\s*${type}\\b`).test(x)) || ""); return d.split(/\s+/).includes(origin); };
+  // A source names the origin exactly, or as a host pattern (https://*.<domain>)
+  // that covers it: the CSP rule, where the wildcard stands for one or more labels.
+  const covers = (source, origin) => {
+    if (source === origin) return true;
+    const m = /^https:\/\/\*\.([a-z0-9.-]+)$/.exec(source);
+    return !!m && origin.startsWith("https://") && origin.slice(8).endsWith(`.${m[1]}`);
+  };
+  ok(covers("https://*.google-analytics.com", "https://region1.google-analytics.com") && !covers("https://*.google-analytics.com", "https://google-analytics.com") && !covers("https://*.google-analytics.com", "https://evilgoogle-analytics.com"), "control: a host pattern covers a subdomain only");
+  const named = (type, origin) => { const d = (policy.split(";").find((x) => new RegExp(`^\\s*${type}\\b`).test(x)) || ""); return d.split(/\s+/).some((src) => covers(src, origin)); };
   const outside = [...seen.keys()].filter((k) => { const [type, origin] = k.split(" "); return /google/.test(origin) && !named(type === "script" ? "script-src" : type === "image" ? "img-src" : "connect-src", origin) && !(type === "image" && /img-src[^;]* https:/.test(policy)); });
   ok(outside.length === 0, `analytics pass: every host the tag contacted is named in the matching directive (${outside.join(", ") || "all named"})`);
   // The pass reads the policy only when the tag actually loaded and reported.
@@ -422,7 +430,7 @@ for (const { path, run } of interactions) {
   // direct read of the tag's host fails too (scripts/lib/upstream-outage.js):
   // then the host was out for everyone, and the run says so by name.
   const loaded = seen.has("script https://www.googletagmanager.com");
-  const reported = [...seen.keys()].some((k) => k.endsWith(" https://www.google-analytics.com"));
+  const reported = [...seen.keys()].some((k) => /^https:\/\/([a-z0-9-]+\.)+(google-analytics\.com|analytics\.google\.com)$/.test(k.split(" ")[1] || ""));
   const v = await analyticsTagVerdict({ loaded, reported, readFails: directReadFails });
   if (v.excuse) console.log(`  ${v.excuse}`);
   ok(v.pass, v.line);

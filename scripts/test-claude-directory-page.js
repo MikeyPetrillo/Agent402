@@ -56,6 +56,19 @@ ok(served.length === DIRECTORY_TOOLS.length, `setup: every allowlisted tool is s
 const html = claudeDirectoryPage(BASE, catalog, { identityBound });
 const text = pageText(html);
 
+// ---- the name: referential, never "<product> for Claude" ------------------------
+// The page is the directory listing's documentation link; it names Claude only
+// as the place the connector is used. The connector's own instructions say the same.
+{
+  const { directoryInstructions } = await import("../src/claude-directory.js");
+  const forClaude = /\b(?:Agent402|connector) for Claude\b/;
+  ok(forClaude.test("Agent402 for Claude") && !forClaude.test("Using Agent402 in Claude"), "control: the name check reads the product-for-Claude form");
+  const title = (/<title>([^<]*)<\/title>/.exec(html) || [])[1] || "";
+  const h1 = (/<h1[^>]*>([^<]*)<\/h1>/.exec(html) || [])[1] || "";
+  ok(h1 === "Using Agent402 in Claude" && /^Using Agent402 in Claude/.test(title), `the page is titled "Using Agent402 in Claude" (h1 "${h1}", title "${title}")`);
+  ok(!forClaude.test(html) && !forClaude.test(directoryInstructions(BASE, { names: ["x.y"] })), "no page text, title, description or connector instruction names the product as for Claude");
+}
+
 // ---- the tool table: the served list, derived -------------------------------------
 const rows = directoryDocsRows(catalog, { identityBound });
 ok(rows.length === served.length + 2 && rows.at(-2).name === "tools.search" && rows.at(-1).name === "credits.balance" && rows.slice(-2).every((r) => r.price === "Free"), `the table is the served tools plus the two free ones (${rows.length} rows)`);

@@ -32,6 +32,17 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 
 // ---- offline ---------------------------------------------------------------
 {
+  // Every surface that sends a buyer to the AWS listing says what step 1 of
+  // /aws/start says: no subscription, a charge per call (the listing sells per
+  // call; AWS's first purchase makes the agreement). A control proves the
+  // check reads a subscribe instruction.
+  const { readFileSync } = await import("node:fs");
+  const subscribeAsk = (t) => /\bsubscribe (?:to|in)\b/i.test(t) || /^\s*\d+\.\s*subscribe\b/im.test(t);
+  ok(subscribeAsk("1. Subscribe to the listing.") && subscribeAsk("then subscribe to Agent402 in AWS Marketplace") && !subscribeAsk("No subscription is needed."), "control: the subscribe check reads an instruction and passes the no-subscription line");
+  for (const f of ["src/agentcore-page.js", "src/how-to-pay.js", "wiki/AWS-Bedrock-AgentCore.md", "src/aws-start-page.js"]) {
+    const t = readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
+    ok(!subscribeAsk(t) && /No subscription is needed/.test(t), `${f} asks AWS buyers for no subscription`);
+  }
   ok(sentencesOf("Resolve a ticker (e.g. AAPL) to its CIK. Returns rows.").length === 2, "an abbreviation does not end a sentence");
   const ctx = { servedSlugs: ["dns"], catalogSlugs: ["dns", "spf-check", "search"], ownPaths: ["/api/dns"], ownHosts: ["agent402.tools"] };
   const def = { slug: "dns", name: "DNS", description: "Resolve one record type. Full-text search is not done here. For SPF use spf-check. Call POST /api/dns directly. See agent402.tools for more. Killer endpoint for screens." };

@@ -79,6 +79,9 @@ const gaps = Object.keys(SETTLEMENT_READER_GAPS).sort();
   ok(errored.counted === false && errored.reason === "not read yet", "a chain whose only read failed reads not read yet");
   const page = x402StatsPage("https://x.test", { evm: { enabled: false, snapshot: null } });
   ok(page.includes(">Polygon<") && page.includes(">Stellar<") && /not read/.test(page) && !/>0<\/td>/.test(page), "the page lists every rail and prints not read, never a zero");
+  // Base's reading is chain-wide and so holds this server's own transfers too:
+  // the note scopes the exclusion of our own addresses to the other chains.
+  ok(/own receiving addresses are left out of the other chains' counts/.test(page) && !/own addresses are left out\./.test(page), "the note leaves our own addresses out of the other chains only, never Base's chain-wide reading");
 }
 
 // --- the rebuild -------------------------------------------------------------------
