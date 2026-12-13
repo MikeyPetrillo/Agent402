@@ -217,23 +217,105 @@ const NOTICE_2026_12_11 = {
   }
   console.log(`markdown "served as itself until" sentences read: ${seen}`);
 }
-// A proxy tool's description names, for each retired id it still accepts, the
-// successor its own RETIRING table serves, and no other model in that place:
-// "served by <names>" after an id is read and every name must be a successor
-// the table maps one of those ids to (the gateway's -pro successors are not
-// what the /api/llm-* proxy sends).
+// A proxy tool's text (its description, its page summary and its `model`
+// field's description) ties each retired id it still accepts to that id's
+// OWN successor in llm-kit's RETIRING table. Every clause that says "<ids>
+// ... served by <names>" is read: each id before "served by" must be a
+// RETIRING id the tool's tier keeps, and each name after it must be exactly
+// that id's successor (a successor of another id, a digitless word or any
+// other model fails). Every id the tier keeps must be named this way in the
+// description and in the model field.
+const MODEL_TOKEN = /(?<![\w.-])(o\d(?:[\w.-]*\w)?|gpt-[\w.-]*\w)(?![\w-]|\.\w)/g;
+/** The "served by" clauses of one text: [{ ids, names }]. */
+function servedByClauses(text) {
+  const out = [];
+  for (const clause of String(text || "").split(/;|\(|\)|\.\s|\.$/)) {
+    const at = clause.search(/\bserved by\b/);
+    if (at < 0) continue;
+    const ids = [...clause.slice(0, at).matchAll(MODEL_TOKEN)].map((m) => m[1]);
+    const tail = clause.slice(at + "served by".length).split(/,/)[0];
+    const names = tail.split(/\s+(?:and|or)\s+/).map((x) => x.trim().split(/\s+/)[0].replace(/\.$/, "")).filter(Boolean);
+    out.push({ ids, names, clause: clause.trim() });
+  }
+  return out;
+}
 {
   const P = await import("../src/tools/llm-kit.js");
-  const served = new Set(Object.values(P.RETIRING).map((e) => e.use));
+  let clausesRead = 0;
   for (const t of P.LLM_TOOLS) {
-    const d = String(t.description || "");
-    for (const m of d.matchAll(/ids? (?:are|is) still accepted by name and (?:are|is) served by ([^,;)]+)/g)) {
-      const names = m[1].replace(/ and /g, " ").split(/\s+/).filter((w) => /\d/.test(w));
-      for (const n of names) {
-        if (served.has(n)) pass++;
-        else { fail++; console.log(`FAIL ${t.slug} description says retired ids are served by ${n}; llm-kit RETIRING serves ${[...served].join(", ")}`); }
+    const kept = P.keptRetiredIds(t.slug);
+    const texts = [["description", t.description], ["pageSummary", t.pageSummary], ["model field", t.discovery?.inputSchema?.properties?.model?.description]].filter(([, v]) => typeof v === "string");
+    for (const [where, text] of texts) {
+      const named = new Set();
+      for (const { ids, names, clause } of servedByClauses(text)) {
+        clausesRead++;
+        if (!ids.length || !names.length) { fail++; console.log(`FAIL ${t.slug} ${where}: a "served by" clause names no retired id or no successor: "${clause}"`); continue; }
+        for (const id of ids) {
+          const e = Object.hasOwn(P.RETIRING, id) ? P.RETIRING[id] : null;
+          if (!e || !kept.includes(id)) { fail++; console.log(`FAIL ${t.slug} ${where}: says ${id} is served by a successor, but ${t.slug} keeps no RETIRING entry for it`); continue; }
+          named.add(id);
+          for (const n of names) {
+            if (n === e.use) pass++;
+            else { fail++; console.log(`FAIL ${t.slug} ${where}: says ${id} is served by ${n}; llm-kit RETIRING serves it by ${e.use}`); }
+          }
+        }
       }
+      if (where === "pageSummary") continue;
+      const missing = kept.filter((id) => !named.has(id));
+      if (missing.length) { fail++; console.log(`FAIL ${t.slug} ${where}: does not say which successor serves ${missing.join(", ")}`); }
+      else pass++;
     }
+  }
+  if (clausesRead >= 2) pass++; else { fail++; console.log(`FAIL the proxy text check read ${clausesRead} "served by" clause(s): the reader is blind`); }
+  // Controls on the reader itself: a wrong successor, a digitless name and a
+  // clause with the ids on the far side are each read as they are written.
+  const c1 = servedByClauses("the retired o3 and o3-pro ids are still accepted and are served by gpt-6.1-sol; o3-mini is served by terra.");
+  const c2 = servedByClauses("Model ID: gpt-5.6-terra (the default). o4-mini is served by gpt-5.6-terra.");
+  if (JSON.stringify(c1.map((c) => [c.ids, c.names])) === JSON.stringify([[["o3", "o3-pro"], ["gpt-6.1-sol"]], [["o3-mini"], ["terra"]]])
+    && JSON.stringify(c2.map((c) => [c.ids, c.names])) === JSON.stringify([[["o4-mini"], ["gpt-5.6-terra"]]])) pass++;
+  else { fail++; console.log(`FAIL the "served by" reader misreads its controls: ${JSON.stringify([c1, c2])}`); }
+}
+// A retired id a tier keeps (keepOn) is admitted by its exact name, a dated
+// snapshot of it, or (on the gateway) a routing variant of either; never as a
+// family prefix, which admitted every id that starts with it
+// (openai/o3-deep-research, gpt-4o-search-preview) and sent it upstream as
+// itself at the tier's fixed price. Controls: each kept id is admitted, either
+// side of its date, exactly as before.
+{
+  const K = await import("../src/tools/llm-gateway-kit.js");
+  const P = await import("../src/tools/llm-kit.js");
+  const ownPrefix = (slug, id) => (K.TIERS[slug].prefixes || []).some((p) => (p.endsWith("/") ? id.startsWith(p) : id === p || id.startsWith(p + "-") || id.startsWith(p + ":")));
+  const probes = (key) => [`${key}-deep-research`, `${key}-x9`, `${key}-search-preview`, `${key}-2025-06-26-x`];
+  for (const [key, e] of Object.entries(K.RETIRING_MODELS)) {
+    if (!e.keepOn) continue;
+    const at = Date.parse(`${e.until}T00:00:00Z`);
+    for (const when of [at - 1, at, now]) {
+      K.setRetiringClockForTest(() => when);
+      try {
+        for (const slug of e.keepOn) {
+          const kept = [key, `${key}-2025-04-16`, `${key}:nitro`].filter((id) => !K.tierAllows(slug, id, id));
+          if (kept.length) { fail++; console.log(`FAIL ${slug} no longer admits ${kept.join(", ")} (kept by RETIRING_MODELS ${key}) as of ${new Date(when).toISOString()}`); } else pass++;
+          const leaked = probes(key).filter((id) => !ownPrefix(slug, id) && !K.retiredKeyOf(id) && K.tierAllows(slug, id, id));
+          if (leaked.length) { fail++; console.log(`FAIL ${slug} admits ${leaked.join(", ")} through ${key}'s keepOn (a family prefix, not the exact id)`); } else pass++;
+        }
+      } finally { K.setRetiringClockForTest(null); }
+    }
+  }
+  // The named ids of the report that found the class.
+  const named = [["v1-chat-premium", "openai/o3-deep-research"], ["v1-chat-premium", "openai/o3-pro-x"], ["v1-chat-metered", "openai/o3-deep-research"], ["v1-chat-pro", "openai/gpt-4o-search-preview"], ["v1-chat", "openai/gpt-4o-mini-search-preview"], ["v1-chat-pro", "google/gemini-4-argon-lite"]];
+  for (const [slug, id] of named) { if (!K.tierAllows(slug, id, id)) pass++; else { fail++; console.log(`FAIL ${slug} admits ${id}, which no tier lists`); } }
+  K.setRetiringClockForTest(() => Date.parse("2026-12-11T00:00:00Z"));
+  try {
+    const okPro = K.tierAllows("v1-chat-premium", "openai/o3-pro", "openai/o3-pro") && K.canonicalModel("openai/o3-pro") === "openai/gpt-6.1-sol-pro";
+    if (okPro) pass++; else { fail++; console.log("FAIL control: premium no longer serves openai/o3-pro by gpt-6.1-sol-pro"); }
+  } finally { K.setRetiringClockForTest(null); }
+  for (const [key, e] of Object.entries(P.RETIRING)) {
+    if (!e.keepOn) continue;
+    const kept = [key, `${key}-2025-04-16`].filter((id) => !P.tierAdmits(id, e.keepOn));
+    if (kept.length) { fail++; console.log(`FAIL llm-kit ${e.keepOn} no longer admits ${kept.join(", ")}`); } else pass++;
+    const own = (id) => P.admittedFamilies(e.keepOn).filter((f) => !Object.hasOwn(P.RETIRING, f)).some((f) => id === f || id.startsWith(f + "-"));
+    const leaked = probes(key).filter((id) => !own(id) && P.tierAdmits(id, e.keepOn));
+    if (leaked.length) { fail++; console.log(`FAIL llm-kit ${e.keepOn} admits ${leaked.join(", ")} through ${key}'s keepOn`); } else pass++;
   }
 }
 console.log(`${pass} retirement checks clean, ${fail} failing`);

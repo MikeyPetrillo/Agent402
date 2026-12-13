@@ -221,6 +221,9 @@ export function validateResponsesRequest(input, tierSlug) {
     if (model) model = aliasModelFor(input.model, model, { ...paramCtx, effort: input.reasoning?.effort });
     if (!model) throw bad(`"model" is required (e.g. openai/gpt-4o-mini). This tier serves: ${tier.prefixes?.slice(0, 6).join(", ") || "see /v1/models"}`);
     if (!tierAllows(tierSlug, model, input.model)) {
+      // Metered: an id the live list does not carry gets the unknown-model
+      // answer (with suggestions) before the allowlist's, as on the chat wire.
+      refuseUnlistedMeteredModel(tier, model);
       // "auto" when not gated at the auto price: name the auto route.
       const home = model === AUTO_MODEL ? AUTO_TIER : tierFor(model);
       // RESPONSES_PATH_BY_TIER is an explicit map: a chat tier with no
