@@ -288,7 +288,7 @@
     "src/tools/stats-kit.js": "2026-11-27",
     "src/tools/stock-provider.js": "2026-11-26",
     "src/tools/stock-token-kit.js": "2026-12-05",
-    "src/tools/stt-kit.js": "2026-12-10",
+    "src/tools/stt-kit.js": "2026-12-13",
     "src/tools/summarize-kit.js": "2026-12-04",
     "src/tools/swh-repo.js": "2026-12-05",
     "src/tools/text-analysis-kit.js": "2026-11-09",
