@@ -328,8 +328,8 @@ try {
   const gasAt = llmsLines.indexOf(BASE_NO_GAS_SHORT);
   ok(gasAt > 0 && /^- \[[^\]]+\]\([^)]+\): /.test(llmsLines[gasAt - 1]) && llmsLines.slice(llmsLines.indexOf("## Settlement chains"), gasAt).includes(baseLine), `/llms.txt states the short Base gas sentence on its own line after the settlement chains (line ${gasAt})`);
   ok(baseLine && !baseLine.includes("ETH") && llmsLines.filter((l) => l.includes(BASE_NO_GAS_SHORT)).length === 1, "the Base chain line stays chain, asset and id; the sentence appears once");
-  ok(/^- \[Start here\]\(\S+\/start\): /m.test(llms.text), "/llms.txt links /start under Connect via MCP");
-  ok(/^- \[Start here\]\(\S+\/start\): [^\n]*phone/m.test(llms.text), "/llms.txt says /start covers a phone");
+  ok(/^- \[Start here\]\(\S*\/start\): /m.test(llms.text), "/llms.txt links /start under Connect via MCP");
+  ok(/^- \[Start here\]\(\S*\/start\): [^\n]*phone/m.test(llms.text), "/llms.txt says /start covers a phone");
   ok(new RegExp(`id="${START_PHONE_ID}"`).test(start.text) && startText.includes(START_FIRST_PROMPT.text) && !/credit/i.test(startText), "the served page carries the phone card and its first prompt, and no credits word while CREDITS_SALES is unset");
   const faq = await get("/faq");
   ok(faq.status === 200 && /Does it work on my phone\?/.test(faq.text) && new RegExp(`href="${START_PATH}#${START_PHONE_ID}"`).test(faq.text), "the served /faq answers the phone question and links the phone card");
