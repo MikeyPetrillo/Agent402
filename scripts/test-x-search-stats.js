@@ -22,6 +22,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import express from "express";
+import { waitUntil } from "./lib/wait-until.js";
 
 const dir = mkdtempSync(join(tmpdir(), "a402-x-search-stats-"));
 const STATS_FILE = join(dir, "x-search-author-stats.json");
@@ -245,7 +246,14 @@ try {
     const cold = await stats.xSearchAuthorsStatus({ now: noon, full: true });
     ok(stats.X_SEARCH_STATUS_COLD_READ_MS > stats.X_SEARCH_STATUS_READ_MS + 600 && cold.status === "ok" && cold.scope === "stored",
       `the first read after a cold start, slower than the warm deadline, answers from the store (${cold.status}, ${cold.scope})`);
-    const warm = await stats.xSearchAuthorsStatus({ now: noon + 31_000, full: true });
+    // A later read runs in the background while the request answers from the
+    // standing figure; wait for that read's outcome, then read the word again.
+    const standing = await stats.xSearchAuthorsStatus({ now: noon + 31_000, full: true });
+    ok(standing.status === "ok" && standing.scope === "stored", `control: the later request answers from the standing figure while its read runs (${standing.status}, ${standing.scope})`);
+    const cut = await waitUntil(() => stats.xSearchReadFailures().counts.deadline === 1, { deadlineMs: 10_000 });
+    await stats._xSearchStatusReadForTest();
+    ok(cut, "the later read's outcome lands");
+    const warm = await stats.xSearchAuthorsStatus({ now: noon + 31_001, full: true });
     ok(warm.status === "ok" && warm.scope === "last-good" && warm.readFailures.counts.deadline === 1, `control: a later read as slow is cut at the warm deadline; the cold read stands (${warm.scope}, ${JSON.stringify(warm.readFailures.counts)})`);
     // Control: a good read after failures returns the stored scope.
     d0.read = realRead;

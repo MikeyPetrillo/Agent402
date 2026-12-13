@@ -235,6 +235,9 @@ let storedToday = { day: null, reads: 0, at: 0, ok: false, landed: new Set() };
 // The last read the store answered: its time, each day's stored reads and the batch ids it listed.
 let lastGood = null;
 let statusRead = null;
+// Bumped by the test reset: a read started before a reset never writes into
+// the state after it.
+let generation = 0;
 const readsOf = (day) => LANES.reduce((a, l) => a + (Number(day?.[l]?.authorReads) || 0), 0);
 
 // Day d's figure from a read's stored days, with each batch this process
@@ -302,10 +305,12 @@ function refreshStoredToday(d, now) {
   let thrown = null;
   const budget = coldReadDone ? X_SEARCH_STATUS_READ_MS : X_SEARCH_STATUS_COLD_READ_MS;
   coldReadDone = true;
-  statusRead = withLoopDeadline(promise, budget, DEADLINE)
+  const gen = generation;
+  const read = withLoopDeadline(promise, budget, DEADLINE)
     .catch((e) => { thrown = e; return null; })
     .then((r) => {
-      statusRead = null;
+      if (gen !== generation) return;
+      if (statusRead === read) statusRead = null;
       if (r === DEADLINE || !r?.ok) {
         const elu = performance.eventLoopUtilization(elu0);
         noteReadFailure({
@@ -338,7 +343,8 @@ function refreshStoredToday(d, now) {
       const { reads, landed } = storedFigure(readsByDay, ids, d);
       storedToday = { day: d, reads, at: now, ok: true, landed };
     });
-  return statusRead;
+  statusRead = read;
+  return read;
 }
 
 /**
@@ -378,6 +384,6 @@ export async function xSearchAuthorsStatus({ now = Date.now(), full = false } = 
 /** Test seam: the status read in flight, if any (resolves when it has landed). */
 export function _xSearchStatusReadForTest() { return statusRead || Promise.resolve(); }
 /** Test seam. */
-export function _resetXSearchStats() { readFailures.counts = { deadline: 0, error: 0 }; readFailures.recent = []; pending = {}; inflightBatch = null; inflightId = null; landedLocal.clear(); statusRead = null; lastGood = null; coldReadDone = false; if (timer) { clearInterval(timer); timer = null; } doc = null; storedToday = { day: null, reads: 0, at: 0, ok: false, landed: new Set() }; }
+export function _resetXSearchStats() { generation++; readFailures.counts = { deadline: 0, error: 0 }; readFailures.recent = []; pending = {}; inflightBatch = null; inflightId = null; landedLocal.clear(); statusRead = null; lastGood = null; coldReadDone = false; if (timer) { clearInterval(timer); timer = null; } doc = null; storedToday = { day: null, reads: 0, at: 0, ok: false, landed: new Set() }; }
 /** Test seam: the document the module reads and writes. */
 export function _xSearchStatsDoc() { return docOf(); }
