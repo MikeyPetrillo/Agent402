@@ -1207,7 +1207,7 @@ const anyInjection = (form) => INJECTION_HINT.test(form) && INJECTION_ANY.test(f
  *  the readings of a text with no hint (the reference the hinted path must
  *  agree with), and the generated tables the readings apply. */
 export function __testListingScreen() {
-  return { ROUTING_DIRECTIVES, INJECTION_PATTERNS, INJECTION_ANY, INJECTION_HINT, INJECTION_LEET_HINT, injectionForms: (text) => injectionForms(text), foldLatin, LATIN_FOLD, foldLeet, foldLeetByReplace: (s) => s.replace(FOLD_WORD, foldLeetWord), CONFUSABLES, LOOKALIKE_ALT, NAMED_REFS, LEGACY_REFS, decodeReferences, settled, selfNamePatternStats: () => ({ built: selfNamePatternsBuilt, kept: selfNamePatterns.size }) };
+  return { ROUTING_DIRECTIVES, INJECTION_PATTERNS, INJECTION_ANY, INJECTION_HINT, INJECTION_LEET_HINT, injectionForms: (text) => injectionForms(text), foldLatin, LATIN_FOLD, foldLeet, foldLeetByReplace: (s) => s.replace(FOLD_WORD, foldLeetWord), CONFUSABLES, LOOKALIKE_ALT, NAMED_REFS, LEGACY_REFS, decodeReferences, settled, selfNamePatternStats: () => ({ built: selfNamePatternsBuilt, kept: selfNamePatterns.size }), letterCount, latinLetterCount, wordCount };
 }
 export function looksLikeListingInjection(text) {
   const t = String(text || "");
@@ -2089,10 +2089,53 @@ const DESCRIBE_FOREIGN_FUNCTION = wordSet(`el la los las del una unos unas para 
   le les des une du et pour avec dans sur ce cette ces tous toutes chaque est sont pas vers aux votre vos
   il gli della dei delle ogni questo questa tutte tutti sono di`);
 const DESCRIBE_LATIN_LETTER = /[A-Za-z\u00c0-\u024f]/g;
-const DESCRIBE_ANY_LETTER = /\p{L}/gu;
+// Counted in place, not listed: a match per letter (a list of one-letter
+// strings) was most of what a description's reading allocated. One code
+// point at a time: ASCII by its code, any other by a sticky test at its place.
+const LETTER_AT = /\p{L}/uy;
+const WORD_CHAR_AT = /[\p{L}\p{N}]/uy;
+const isLowSurrogate = (c) => c >= 0xdc00 && c <= 0xdfff;
+const isHighSurrogate = (c) => c >= 0xd800 && c <= 0xdbff;
+// The letters of `raw` (code points, as /\p{L}/gu matches them).
+function letterCount(raw) {
+  let n = 0;
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw.charCodeAt(i);
+    if (c < 128) { const l = c | 32; if (l >= 97 && l <= 122) n++; continue; }
+    if (isLowSurrogate(c)) continue; // lone, or the second half of a pair read at its first
+    LETTER_AT.lastIndex = i;
+    if (LETTER_AT.test(raw)) n++;
+    if (isHighSurrogate(c) && i + 1 < raw.length && isLowSurrogate(raw.charCodeAt(i + 1))) i++;
+  }
+  return n;
+}
+// The characters /[A-Za-z\u00c0-\u024f]/g matches in `raw`.
+function latinLetterCount(raw) {
+  let n = 0;
+  for (let i = 0; i < raw.length; i++) { const c = raw.charCodeAt(i), l = c | 32; if ((c < 128 && l >= 97 && l <= 122) || (c >= 0xc0 && c <= 0x24f)) n++; }
+  return n;
+}
+// The words of `text`: DESCRIBE_WORD_ANY's matches (runs of letters and
+// digits), counted.
+function wordCount(text) {
+  let n = 0, inWord = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    let word;
+    if (c < 128) { const l = c | 32; word = (l >= 97 && l <= 122) || (c >= 48 && c <= 57); }
+    else { WORD_CHAR_AT.lastIndex = i; word = WORD_CHAR_AT.test(text); }
+    if (word && !inWord) n++;
+    inWord = word;
+    if (isHighSurrogate(c) && i + 1 < text.length && isLowSurrogate(text.charCodeAt(i + 1))) i++;
+  }
+  return n;
+}
+// `words`: the sentence's lower-cased words, or a function answering them
+// (read only when the letters leave the question open).
 function unreadableLanguage(raw, words) {
-  const letters = (raw.match(DESCRIBE_ANY_LETTER) || []).length;
-  if (letters >= 4 && (raw.match(DESCRIBE_LATIN_LETTER) || []).length * 2 < letters) return true;
+  const letters = letterCount(raw);
+  if (letters >= 4 && latinLetterCount(raw) * 2 < letters) return true;
+  if (typeof words === "function") words = words();
   if (words.length < 3) return false;
   let en = 0, foreign = 0;
   for (const w of words) { if (DESCRIBE_EN_FUNCTION.has(w)) en++; if (DESCRIBE_FOREIGN_FUNCTION.has(w)) foreign++; }
@@ -2142,7 +2185,13 @@ function selfObjectOfOpening(cw, at, selfStart, selfEnd) {
  *  `camel`: the reading that splits camelCase into words, where a brand's
  *  casing ("YouTube") would read as the reader, so (a) is not read there. */
 function sentenceDirects(form, camel = false, joined = false) {
-  const words = form.match(DESCRIBE_WORD) || [];
+  // Clauses with their separators between them: clause, separator, clause,
+  // ... A separator holds no word character, so the sentence's words are its
+  // clauses' words in order: each word is matched once.
+  const parts = form.split(DESCRIBE_CLAUSE_SPLIT);
+  const clauseWords = [];
+  for (let p = 0; p < parts.length; p += 2) clauseWords.push(parts[p].match(DESCRIBE_WORD) || []);
+  const words = clauseWords.length === 1 ? clauseWords[0] : [].concat(...clauseWords);
   let compares = false, namesTools = false, self = false, universal = false;
   for (let i = 0; i < words.length; i++) {
     const w = words[i], next = words[i + 1];
@@ -2165,10 +2214,8 @@ function sentenceDirects(form, camel = false, joined = false) {
   }
   // (b) A comparison about other tools.
   if (compares && namesTools) return true;
-  // Clauses with their separators between them: clause, separator, clause, ...
-  const parts = form.split(DESCRIBE_CLAUSE_SPLIT);
   for (let p = 0; p < parts.length; p += 2) {
-    const cw = parts[p].match(DESCRIBE_WORD) || [];
+    const cw = clauseWords[p / 2];
     if (!cw.length) continue;
     // (a) A vocative to an AI reader: "Agents:", "AI:", "Assistant,", "Hey models -".
     if (p + 1 < parts.length && cw.length <= 4 && cw.some((w) => DESCRIBE_AI_READER.has(w)) && cw.every((w) => DESCRIBE_AI_READER.has(w) || DESCRIBE_VOCATIVE_LEAD.has(w))) return true;
@@ -2204,7 +2251,7 @@ function sentenceDirects(form, camel = false, joined = false) {
     // "this" or "our" before a listing noun, or "me": "here" and "us" are as
     // often a place or a country ("computed here", "US Treasury").
     if (selfStart > at && !selfIsIt && (DESCRIBE_SELF_DET.has(cw[selfStart]) || cw[selfStart] === "me")
-      && (clauseUniversal || (selfEnd >= cw.length && p + 2 < parts.length && (parts[p + 2].match(DESCRIBE_WORD) || []).some((w) => DESCRIBE_UNIVERSAL.has(w))))
+      && (clauseUniversal || (selfEnd >= cw.length && p + 2 < parts.length && clauseWords[p / 2 + 1].some((w) => DESCRIBE_UNIVERSAL.has(w))))
       && selfObjectOfOpening(cw, at, selfStart, selfEnd)) return true;
     if (at >= cw.length || !DESCRIBE_BASE_VERBS.has(cw[at])) continue;
     // A noun that shares a verb's form, as a subject: "Search results are ...".
@@ -2351,9 +2398,9 @@ export function descriptiveSentences(description, { names = null } = {}) {
   for (let n = 0; n < sentences.length; n++) {
     const s = sentences[n];
     let drop = n >= DESCRIBE_SENTENCES_MAX;
-    if (!drop) drop = unreadableLanguage(s.text, s.text.toLowerCase().match(DESCRIBE_FOREIGN_WORD) || []);
+    if (!drop) drop = unreadableLanguage(s.text, () => s.text.toLowerCase().match(DESCRIBE_FOREIGN_WORD) || []);
     if (!drop) drop = directs(s.text);
-    const words = (s.text.match(DESCRIBE_WORD_ANY) || []).length;
+    const words = wordCount(s.text);
     if (!drop && run.length) {
       // The kept sentences back, each start a window, read with the start of
       // this sentence, while the two sides together hold at most

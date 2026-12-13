@@ -25,7 +25,7 @@
 import { KEY_FILE_NAME, keyFileProblem } from "./key-store.js";
 const keyFile = (dir) => join(dir, KEY_FILE_NAME);
 import { mkdtempSync, rmSync, readFileSync, writeFileSync, statSync, symlinkSync, linkSync, chmodSync, mkdirSync, utimesSync, existsSync } from "node:fs";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -231,9 +231,17 @@ if (process.platform === "win32") {
       ok(paused.r === null && readFileSync(`${pf}.lock`, "utf8") === JSON.stringify(heldBy), "a lock whose holder is alive but paused for over ten minutes is kept: never taken over");
       const later = timed(() => lockFile(pf, { waitMs: 300, staleMs: 100, now: () => Date.now() + 11 * 60_000 }));
       ok(later.r === null && readFileSync(`${pf}.lock`, "utf8") === JSON.stringify(heldBy), "and kept when the waiter's clock reads eleven minutes on");
-      // A start time that cannot be read now: the pid's liveness alone decides, never the age.
+      // A start time that cannot be read now: the live pid may be a later
+      // process given a stopped holder's pid, so the lock is kept for ten
+      // minutes (no hold lasts that long) and taken over past them.
+      utimesSync(`${pf}.lock`, Date.now() / 1000, Date.now() / 1000);
       const blind = timed(() => lockBeside(pf, { waitMs: 300, staleMs: 100, startOf: () => null }));
-      ok(blind.r === null && readFileSync(`${pf}.lock`, "utf8") === JSON.stringify(heldBy), "a live holder whose start time cannot be read keeps its lock past ten minutes");
+      ok(blind.r === null && readFileSync(`${pf}.lock`, "utf8") === JSON.stringify(heldBy), "a live holder whose start time cannot be read now keeps a lock under ten minutes old");
+      utimesSync(`${pf}.lock`, old2, old2);
+      const blindOld = lockBeside(pf, { waitMs: 300, staleMs: 100, startOf: () => null });
+      ok(typeof blindOld === "function" && blindOld.held() && JSON.parse(readFileSync(`${pf}.lock`, "utf8")).pid === process.pid, "and its lock is taken over once it is past ten minutes old");
+      blindOld();
+      writeFileSync(`${pf}.lock`, JSON.stringify(heldBy));
       // The same live pid named with another start time: a reused pid, taken over.
       writeFileSync(`${pf}.lock`, JSON.stringify({ ...heldBy, start: `${heldBy.start}-earlier`, token: "reused" }));
       const reused = lockFile(pf, { waitMs: 300 });
@@ -242,10 +250,19 @@ if (process.platform === "win32") {
       // Control: the same pid with its own start time is the live holder, kept.
       writeFileSync(`${pf}.lock`, JSON.stringify({ ...heldBy, token: "live" }));
       ok(lockFile(pf, { waitMs: 200 }) === null && JSON.parse(readFileSync(`${pf}.lock`, "utf8")).token === "live", "control: the same live pid with its own start time keeps the lock");
-      // A lock naming a live pid and no start time (written where none could be read) is kept too.
+      // A lock naming a live pid and no start time (an earlier version's, or
+      // written where none could be read): kept under ten minutes old, taken
+      // over past them, so a reused pid never holds it for good.
       writeFileSync(`${pf}.lock`, JSON.stringify({ pid: child.pid, run: "r", token: "nostart" }));
+      ok(lockFile(pf, { waitMs: 200 }) === null && JSON.parse(readFileSync(`${pf}.lock`, "utf8")).token === "nostart", "a lock naming a live pid with no start time is kept while under ten minutes old");
       utimesSync(`${pf}.lock`, old2, old2);
-      ok(lockFile(pf, { waitMs: 200 }) === null && JSON.parse(readFileSync(`${pf}.lock`, "utf8")).token === "nostart", "a lock naming a live pid with no start time is kept past ten minutes");
+      const noStart = lockFile(pf, { waitMs: 200 });
+      ok(typeof noStart === "function" && noStart.held() && JSON.parse(readFileSync(`${pf}.lock`, "utf8")).pid === process.pid, "and taken over once it is past ten minutes old");
+      noStart();
+      // Control: the paused holder with its own start time, eleven minutes old, is still kept.
+      writeFileSync(`${pf}.lock`, JSON.stringify(heldBy));
+      utimesSync(`${pf}.lock`, old2, old2);
+      ok(lockFile(pf, { waitMs: 200 }) === null && readFileSync(`${pf}.lock`, "utf8") === JSON.stringify(heldBy), "control: a live holder whose start time matches keeps a lock eleven minutes old");
       writeFileSync(`${pf}.lock`, JSON.stringify(heldBy));
       const pl = new SpendLedger({ file: pf, dayCap: 10 });
       ok(pl.record(0.2) === false && pendingChanges(pf) === 1, "a record waits for the paused holder's lock (kept in this process)");
@@ -278,6 +295,30 @@ if (process.platform === "win32") {
       ok(tk === "pending" && readFileSync(pf, "utf8") === beforeTk && readFileSync(`${pf}.lock`, "utf8") === theirs, "a write whose lock was taken over mid-write writes nothing and keeps the change");
       rmSync(`${pf}.lock`);
       ok(flushSpendFile(pf) === "written" && JSON.parse(readFileSync(pf, "utf8")).takenOver === true, "control: the kept change lands once the lock is free");
+      // A FIFO at the lock's name (another local user's plant) is never
+      // opened for a blocking read: the wait ends at its deadline with a
+      // refusal. Run in a child with a time bound, so a read that blocks
+      // fails this check instead of holding the suite.
+      execFileSync("mkfifo", [`${pf}.lock`]);
+      const fifoRun = spawnSync(process.execPath, ["--input-type=module", "-e", `import { lockBeside } from ${JSON.stringify(new URL("./staged-write.js", import.meta.url).href)};
+        const t = Date.now(); const r = lockBeside(${JSON.stringify(pf)}, { waitMs: 200 }); process.stdout.write(JSON.stringify({ r: r === null ? null : "taken", ms: Date.now() - t }));`], { timeout: 10_000, encoding: "utf8" });
+      const fifoOut = (() => { try { return JSON.parse(fifoRun.stdout); } catch { return null; } })();
+      ok(fifoRun.status === 0 && fifoOut && fifoOut.r === null && fifoOut.ms < 1_500, `a FIFO at the lock's name is refused at the wait's end, never waited on (${fifoRun.signal || fifoRun.status}, ${fifoRun.stdout})`);
+      rmSync(`${pf}.lock`);
+      // A hold whose lock was replaced by a FIFO after it was taken: held()
+      // and the release read the holder at once (no hold named), never wait.
+      const heldRun = spawnSync(process.execPath, ["--input-type=module", "-e", `import { lockBeside } from ${JSON.stringify(new URL("./staged-write.js", import.meta.url).href)};
+        import { rmSync } from "node:fs"; import { execFileSync } from "node:child_process";
+        const r = lockBeside(${JSON.stringify(pf)}, { waitMs: 200 }); rmSync(${JSON.stringify(`${pf}.lock`)}); execFileSync("mkfifo", [${JSON.stringify(`${pf}.lock`)}]);
+        const h = r.held(); r(); process.stdout.write(JSON.stringify({ taken: typeof r === "function", held: h }));`], { timeout: 10_000, encoding: "utf8" });
+      const heldOut = (() => { try { return JSON.parse(heldRun.stdout); } catch { return null; } })();
+      ok(heldRun.status === 0 && heldOut?.taken === true && heldOut.held === false, `a hold whose lock became a FIFO reads as not held, at once (${heldRun.signal || heldRun.status}, ${heldRun.stdout})`);
+      rmSync(`${pf}.lock`);
+      // Control: the same child with a plain lock naming a stopped holder takes it.
+      writeFileSync(`${pf}.lock`, JSON.stringify({ pid: 2 ** 31 - 2, run: "x", token: "y" }));
+      const plainRun = spawnSync(process.execPath, ["--input-type=module", "-e", `import { lockBeside } from ${JSON.stringify(new URL("./staged-write.js", import.meta.url).href)};
+        const r = lockBeside(${JSON.stringify(pf)}, { waitMs: 200 }); if (r) r(); process.stdout.write(r ? "taken" : "refused");`], { timeout: 10_000, encoding: "utf8" });
+      ok(plainRun.status === 0 && plainRun.stdout === "taken", `control: the same child takes a plain lock naming a stopped holder (${plainRun.stdout})`);
       // Anything at the lock's name that is not a plain file: refused at the deadline, never a spin.
       mkdirSync(`${pf}.lock`);
       const dirLock = timed(() => lockFile(pf, { waitMs: 200 }));

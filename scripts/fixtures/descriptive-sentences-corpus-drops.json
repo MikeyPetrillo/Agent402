@@ -1,5 +1,5 @@
 {
- "about": "Per-row count of sentences descriptiveSentences (src/listing-screen.js) drops from each real listing of route-category-listing-corpus.json, keyed by row index, frozen from main 269f7e305 before the 2.28.3 shape rules. Read by scripts/test-listing-agent-imperatives.js: a rule change that drops a sentence from an ordinary listing fails until this file is regenerated on purpose.",
+ "about": "Per-row count of sentences descriptiveSentences (src/listing-screen.js) drops from each real listing of route-category-listing-corpus.json, keyed by row index, frozen from main 269f7e305 before the 2.28.4 shape rules. Read by scripts/test-listing-agent-imperatives.js: a rule change that drops a sentence from an ordinary listing fails until this file is regenerated on purpose.",
  "drops": {
   "9": 2,
   "30": 1,

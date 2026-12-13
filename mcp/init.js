@@ -35,7 +35,7 @@ import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runCommand } from "./key-store.js";
-import { writeFileStaged } from "./staged-write.js";
+import { writeFileStaged, readPlainFile } from "./staged-write.js";
 import { makeWallet, untrustedKeyText } from "./wallet-new.js";
 import { DAY_CAP_HOW } from "./spend-ledger.js";
 import { openStdioSession, resultText } from "./stdio-call.js";
@@ -134,7 +134,7 @@ export function detectClients({ home = homedir(), env = process.env, run = runCo
   return found;
 }
 
-const readText = (path) => { try { return readFileSync(path, "utf8"); } catch { return null; } };
+const readText = (path) => { try { return readPlainFile(path, { encoding: "utf8" }); } catch { return null; } };
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 /** A JSON file's object, {} when absent, or null when it is not plain JSON holding an object. */
@@ -240,7 +240,7 @@ export function backupFile(path) {
   const dest = backupPathOf(path);
   let mode = 0o600;
   try { mode = statSync(path).mode & 0o777; } catch { /* the copy is private */ }
-  writeFileStaged(dest, readFileSync(path), { mode });
+  writeFileStaged(dest, readPlainFile(path), { mode });
   return dest;
 }
 

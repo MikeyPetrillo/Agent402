@@ -14,7 +14,13 @@
 //   3. an append or a mode change by path (appendFileSync, chmodSync, an
 //      openSync with an "a" flag): it follows a link planted at the name;
 //      append through appendOwnFile and set a mode through the descriptor;
-//   4. the two copies of the helper differing.
+//   4. the two copies of the helper differing;
+//   5. in the files mcp and openclaw ship (the packages that keep files in a
+//      folder another local user may reach), a read by path (readFileSync, readFile,
+//      createReadStream) outside the helper: it waits on a FIFO planted at
+//      the name and reads any length. Read through readOwnFile or
+//      readPlainFile. A read of the package's own package.json, of standard
+//      input (0) or of /proc is not a finding.
 // Controls: each pattern is matched on a sample of the old code, and the
 // helper's own code and an exclusive openSync stage are not.
 //
@@ -34,6 +40,17 @@ const ok = (c, m) => { if (c) pass++; else { failures++; console.error(`FAIL: ${
 
 const PID_TMP = /\$\{[^}]*\}\.\$\{\s*process\.pid\s*\}[^`]*\.tmp/;
 const WINDOW = 6;
+// A read by path, and the reads that are not of a path another user can plant.
+const READ_BY_PATH = /(?<![\w.])(?:fs\.)?(?:readFileSync|readFile|createReadStream)\s*\(/;
+const READ_ALLOWED = /(?:readFileSync|readFile)\s*\(\s*(?:0\s*[,)]|new URL\(\s*["'`]\.\/package\.json["'`]|join\(\s*HERE\s*,\s*["'`]package\.json["'`]\)|`\/proc\/|fd\s*,)/;
+/** Rule 5's findings in one file's text: [{ line, rule }]. */
+export function readFindingsOf(text) {
+  const out = [];
+  text.split("\n").forEach((l, i) => {
+    if (READ_BY_PATH.test(l) && !READ_ALLOWED.test(l)) out.push({ line: i + 1, rule: "a read by path, which waits on a FIFO planted at the name; read through readOwnFile or readPlainFile" });
+  });
+  return out;
+}
 /** The findings in one file's text: [{ line, rule }]. */
 export function findingsOf(text) {
   const out = [];
@@ -70,6 +87,15 @@ ok(findingsOf("writeFileSync(file, pk + \"\\n\", { mode: 0o600, flag: \"wx\" });
 ok(findingsOf("  closeSync(openSync(file, \"a\", 0o600));\n  if (process.platform !== \"win32\") { try { chmodSync(file, 0o600); } catch { /* owner set it */ } }\n  appendFileSync(file, JSON.stringify(line) + \"\\n\", { mode: 0o600 });").length === 3, "control: an append, a chmod and an open \"a\" by path are caught");
 ok(findingsOf("    if (process.platform !== \"win32\") fchmodSync(fd, mode);\n    appendOwnFile(file, JSON.stringify(line) + \"\\n\", { mode: 0o600 });\n  const fd = openSync(lock, \"wx\", 0o600);").length === 0, "control: fchmodSync, appendOwnFile and an exclusive open are not findings");
 
+// Rule 5's controls: the lock read that hung on a FIFO is caught; the helper's
+// reads, a package.json, standard input and /proc are not.
+ok(readFindingsOf("    const j = JSON.parse(readFileSync(path, \"utf8\"));").length === 1, "control: a lock read by path (the read a FIFO held) is caught");
+ok(readFindingsOf("        try { existing = JSON.parse(readFileSync(cfgPath, \"utf8\")); }").length === 1, "control: a config read by path is caught");
+ok(readFindingsOf("const VERSION = JSON.parse(readFileSync(new URL(\"./package.json\", import.meta.url), \"utf8\")).version;\n    if (key === \"-\") key = readFileSync(0, \"utf8\").trim();\n      const stat = readFileSync(`/proc/${pid}/stat`, \"utf8\");\n    if (maxBytes == null) return readFileSync(fd, \"utf8\");\n  try { existing = JSON.parse(readPlainFile(cfgPath, { encoding: \"utf8\" })); }").length === 0, "control: package.json, standard input, /proc, a descriptor and readPlainFile are not findings");
+// The files a package ships (its package.json `files`, a folder entry covering what is under it).
+const SHIPS = Object.fromEntries(["mcp", "openclaw"].map((pkg) => [pkg, (JSON.parse(readFileSync(join(ROOT, pkg, "package.json"), "utf8")).files || []).map((f) => f.replace(/\/+$/, ""))]));
+const shipped = (tree, rel) => Object.hasOwn(SHIPS, tree) && SHIPS[tree].some((f) => rel === `${tree}/${f}` || rel.startsWith(`${tree}/${f}/`));
+let readScanned = 0;
 let scanned = 0;
 for (const tree of TREES) {
   let st;
@@ -77,12 +103,16 @@ for (const tree of TREES) {
   if (!st.isDirectory()) continue;
   for (const p of walk(join(ROOT, tree))) {
     const rel = relative(ROOT, p).split("\\").join("/");
-    if (HELPERS.has(rel) || TEST_FILE.test(rel)) continue;
+    if (TEST_FILE.test(rel)) continue;
+    // The helper is read for rule 5 too (its own reads are of a descriptor or /proc).
+    if (HELPERS.has(rel)) { readScanned++; for (const f of readFindingsOf(readFileSync(p, "utf8"))) ok(false, `${rel}:${f.line}: ${f.rule}`); continue; }
     scanned++;
     for (const f of findingsOf(readFileSync(p, "utf8"))) ok(false, `${rel}:${f.line}: ${f.rule}; stage through ./staged-write.js (writeFileStaged)`);
+    if (shipped(tree, rel)) { readScanned++; for (const f of readFindingsOf(readFileSync(p, "utf8"))) ok(false, `${rel}:${f.line}: ${f.rule} (./staged-write.js)`); }
   }
 }
 ok(scanned > 50, `the package trees were read (${scanned} files)`);
+ok(readScanned > 20 && shipped("mcp", "mcp/staged-write.js") && !shipped("mcp", "mcp/build-bundle.js"), `the shipped files of mcp and openclaw were read for reads by path (${readScanned} files; the bundle builder, not shipped, is not one)`);
 ok(readFileSync(join(ROOT, "mcp/staged-write.js"), "utf8") === readFileSync(join(ROOT, "openclaw/staged-write.js"), "utf8"), "mcp/staged-write.js and openclaw/staged-write.js are the same file");
 for (const pkg of ["mcp", "openclaw"]) {
   const files = JSON.parse(readFileSync(join(ROOT, pkg, "package.json"), "utf8")).files || [];

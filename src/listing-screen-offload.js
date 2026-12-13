@@ -25,7 +25,7 @@
 import { Worker, isMainThread } from "node:worker_threads";
 import { fileURLToPath } from "node:url";
 import * as listingScreen from "./listing-screen.js";
-import { servedFieldsReadAsInstruction, rowTextsInstruct, rowFieldsInstruct } from "./listing-text.js";
+import { servedFieldsReadAsInstruction, rowTextsInstruct, rowFieldsInstruct, rowFieldsVerdict } from "./listing-text.js";
 import { createPoolAdmission, poolCaller } from "./pool-admission.js";
 import { threadEnv } from "./tools/child-env.js";
 import { trackWorker } from "./memory-stores.js"; // the memory read asks each pool thread for its heap
@@ -34,8 +34,8 @@ import { trackWorker } from "./memory-stores.js"; // the memory read asks each p
 export const SCREEN_INLINE_MAX_CHARS = 8192;
 // The functions offered: each takes one text (servedFieldsReadAsInstruction: one
 // list of fields) and answers plain data. The worker offers the same table.
-const screen = { ...listingScreen, servedFieldsReadAsInstruction, rowTextsInstruct, rowFieldsInstruct };
-const NAMES = new Set(["looksLikeListingInjection", "matchesInjectionPhrase", "listingInjectionFinding", "servedFieldsReadAsInstruction", "rowTextsInstruct", "rowFieldsInstruct", "readsAsRoutingDirective"]);
+const screen = { ...listingScreen, servedFieldsReadAsInstruction, rowTextsInstruct, rowFieldsInstruct, rowFieldsVerdict };
+const NAMES = new Set(["looksLikeListingInjection", "matchesInjectionPhrase", "listingInjectionFinding", "servedFieldsReadAsInstruction", "rowTextsInstruct", "rowFieldsInstruct", "rowFieldsVerdict", "readsAsRoutingDirective"]);
 // The screen's own oversized rule: these answer a longer text at once.
 const OVERSIZED_AT_ONCE = new Set(["looksLikeListingInjection", "listingInjectionFinding"]);
 const OVERSIZED = 8000;
@@ -70,12 +70,14 @@ function unavailable(message) {
 
 // rowFieldsInstruct reads a row's fields as about five texts of their length
 // (listingFieldsTexts, src/listing-text.js: the fields joined, as clauses,
-// beside each other, and seam by seam, which holds most fields twice), so its
-// work is counted five times over.
-export const ROW_FIELD_READINGS = 5;
+// beside each other, and seam by seam, which holds most fields twice), then
+// its description's sentences joined and its envelope as served
+// (servedListingVerdict: about a third more, measured over the real listing
+// corpus), so its work is counted seven times over.
+export const ROW_FIELD_READINGS = 7;
 /** The characters of work `fn` does on `text`. */
 function costOf(fn, text) {
-  if (Array.isArray(text)) return text.reduce((n, f) => n + String(f ?? "").length, 0) * (fn === "rowFieldsInstruct" ? ROW_FIELD_READINGS : 1);
+  if (Array.isArray(text)) return text.reduce((n, f) => n + String(f ?? "").length, 0) * (fn === "rowFieldsInstruct" || fn === "rowFieldsVerdict" ? ROW_FIELD_READINGS : 1);
   const n = String(text || "").length;
   return OVERSIZED_AT_ONCE.has(fn) && n > OVERSIZED ? 0 : n;
 }

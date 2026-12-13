@@ -472,14 +472,17 @@ ok(!/t\.seller !== LOCAL_SELLER && looksLikeListingInjection/.test(src),
 // so a rebuilt tool with the same text reuses it; the memo itself must call the
 // same screen on a miss, or the memo could hide a listing from the check.
 // Since 2.28.0 the memo keeps one verdict for the row's texts under the text
-// digest, and screens them all on a miss; since 2.28.3 the texts are the
+// digest, and screens them all on a miss; since 2.28.4 the texts are the
 // shared row reading's (rowInstructionTexts: the scored text, its slug and
 // route, and its fields' routing-directive texts), read by rowTextsInstruct.
 // The digest is injectionKeyOf, the one key the screen pool seeds verdicts
 // under too, taken over the fields those texts are built from
 // (rowInstructionFields); a miss reads them through the served row's own
 // screen (listingFieldsFinding over listingRowFields, which rowFieldsInstruct,
-// the pool's reading, agrees with row for row). A row's verdict is read when
+// the pool's reading, agrees with row for row). Since 2.28.4 a miss reads the
+// served row's whole verdict (servedListingVerdict: the fields, the joined
+// descriptive sentences and the envelope as served), the pool's reading too.
+// A row's verdict is read when
 // the drain indexes it, or, inside an inline build, when a query first scores
 // it.
 ok(/st\.injected = rowReadsAsInstruction\(t\);/.test(src)
@@ -487,7 +490,7 @@ ok(/st\.injected = rowReadsAsInstruction\(t\);/.test(src)
   && /export function rowReadsAsInstruction\(t\) \{\s*if \(screenedInjection\(injectionFieldsOf\(t\)\)\) return true;/.test(src)
   && /const injectionFieldsOf = \(t\) => rowInstructionFields\(t\);/.test(src)
   && /const injectionKeyOf = \(fields\) => textDigest\(fields\.map\(\(x\) => \(x == null \? "-" : `\$\{x\.length\}:\$\{x\}`\)\)\.join\("\|"\)\);/.test(src)
-  && /function screenedInjection\(fields\) \{\s*return injectionVerdicts\.read\(injectionKeyOf\(fields\), \(\) => \{\s*const f = listingRowFields\(\{ name: fields\[0\], description: fields\[1\], category: fields\[2\], slug: fields\[3\], route: fields\[4\], tags: fields\.slice\(5\) \}\);\s*return listingFieldsFinding\(f\.fields, f\.shown, f\.own, f\.ids\) !== null;/.test(src)
+  && /function screenedInjection\(fields\) \{\s*return injectionVerdicts\.read\(injectionKeyOf\(fields\), \(\) => verdictKept\(servedListingVerdict\(\{ name: fields\[0\], description: fields\[1\], category: fields\[2\], slug: fields\[3\], route: fields\[4\], tags: fields\.slice\(5\) \}, \{ judge: listingFieldsFinding \}\)\)\) === true;/.test(src)
   && /if \(st\.injected\) (?:continue|return);/.test(src),
   "router drops any listing that trips the injection check - it runs against every row, ours included");
 // The memo's key tells every two texts apart: a lone surrogate is written as
