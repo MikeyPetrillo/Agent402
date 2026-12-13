@@ -16573,6 +16573,9 @@ function finishFlat(out, self, next) {
 }
 // The same flatten, yielding the event loop every few milliseconds.
 const FLATTEN_SLICE_MS = 4;
+let flattenSliceObserver = null;
+/** Test seam: called with "start" and "end" around each slice of the background flatten. */
+export function __setFlattenSliceObserverForTest(fn) { flattenSliceObserver = typeof fn === "function" ? fn : null; }
 let flatRebuild = null;
 function flattenedThirdPartyToolsAsync(excludeOrigin = "") {
   if (flatRebuild) return flatRebuild;
@@ -16587,12 +16590,15 @@ function flattenedThirdPartyToolsAsync(excludeOrigin = "") {
       // keeps room in it. Each slice takes at least one step (a row) before it
       // reads the clock.
       let until = sharedSliceUntil(FLATTEN_SLICE_MS);
+      flattenSliceObserver?.("start");
+      const next_ = async () => { flattenSliceObserver?.("end"); await yieldToLoop(); until = sharedSliceUntil(FLATTEN_SLICE_MS); flattenSliceObserver?.("start"); };
       for (const [origin, v] of [...cache.entries()]) {
         for (const _ of flatRowsForEntrySteps(origin, v, self, seen, out, next)) {
-          if (performance.now() >= until) { await yieldToLoop(); until = sharedSliceUntil(FLATTEN_SLICE_MS); }
+          if (performance.now() >= until) await next_();
         }
-        if (performance.now() >= until) { await yieldToLoop(); until = sharedSliceUntil(FLATTEN_SLICE_MS); }
+        if (performance.now() >= until) await next_();
       }
+      flattenSliceObserver?.("end");
       await yieldToLoop();
       return finishFlat(out, self, next);
     } finally { flatRebuild = null; }

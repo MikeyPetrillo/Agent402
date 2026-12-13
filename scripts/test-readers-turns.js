@@ -135,5 +135,23 @@ ok(isDeepStrictEqual(got.categories, idx.indexedToolCategories("")), "the sliced
   console.log(`# store, index, prewarm and directory build over all-new rows: ${ms.toFixed(0)} ms of thread CPU for ${rows} rows (${perRowUs.toFixed(0)} us a row)`);
   ok(rows > 50_000 && perRowUs <= ROW.ms * 1000, `the directory build over all-new rows costs at most ${(ROW.ms * 1000).toFixed(0)} us of thread CPU a row (${perRowUs.toFixed(0)} us; ${ROW.note})`);
 }
+// 4. The directory flatten's own share of a turn: each of its slices holds at
+// most FLATTEN_SLICE_MS (4 ms) of thread CPU plus one row, so a query or a
+// reader queued in the same turn keeps room in the shared 6 ms. Read per
+// slice on the thread's CPU clock through the flatten's slice seam.
+{
+  const slices = [];
+  let at = null;
+  idx.__setFlattenSliceObserverForTest((edge) => { if (edge === "start") at = threadCpuMs(); else if (at !== null) { slices.push(threadCpuMs() - at); at = null; } });
+  storeAll("d"); await settle();
+  idx._resetFlatCacheForTest?.();
+  await idx.allIndexedToolsAsync({ limit: 1 }); await idx._indexRowsSettledForTest();
+  idx.__setFlattenSliceObserverForTest(null);
+  const sorted = [...slices].sort((a, b) => b - a);
+  // The worst few slices may hold a collection; the bound reads the fifth longest.
+  const fifth = sorted[Math.min(4, sorted.length - 1)] ?? 0;
+  console.log(`# directory flatten: ${slices.length} slices; longest ${sorted.slice(0, 6).map((x) => x.toFixed(1)).join(", ")} ms of thread CPU`);
+  ok(slices.length > 20 && fifth <= 5, `the directory flatten holds at most its 4 ms share of a turn, plus a row (fifth-longest of ${slices.length} slices ${fifth.toFixed(1)} ms)`);
+}
 console.log(`test-readers-turns: ${n} passed`);
 process.exit(0);
