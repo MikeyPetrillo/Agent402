@@ -40,14 +40,16 @@ globalThis.fetch = async (url, init = {}) => {
 const call = async (fn, input) => { _resetChPaceForTests(); return fn(input); };
 
 // ---- catalog envelope --------------------------------------------------------
-ok(COMPANIES_HOUSE_TOOLS.length === 5 && COMPANIES_HOUSE_TOOLS.every((t) => /^GET \/api\/uk-company/.test(t.route) && t.category === "data"), "five GET tools under /api/uk-company*");
+// The kit's tools by name: a new or dropped tool fails here until this list names it.
+const KIT_SLUGS = ["uk-company", "uk-company-search", "uk-company-officers", "uk-company-psc", "uk-company-filings"];
+ok(JSON.stringify(COMPANIES_HOUSE_TOOLS.map((t) => t.slug)) === JSON.stringify(KIT_SLUGS) && COMPANIES_HOUSE_TOOLS.every((t) => t.route === `GET /api/${t.slug}` && t.category === "data"), "the kit's GET tools, each under /api/<slug>");
 ok(COMPANIES_HOUSE_TOOLS.every((t) => COMPANIES_HOUSE_SLUGS.has(t.slug)) && COMPANIES_HOUSE_SLUGS.size === COMPANIES_HOUSE_TOOLS.length, "the switch lists exactly the kit's slugs");
 ok(COMPANIES_HOUSE_TOOLS.every((t) => WALLET_ONLY_SLUGS.has(t.slug) && !FREE_TIER_SLUGS.has(t.slug)), "every tool reaches the network: wallet-only, never on the free tier");
 ok(COMPANIES_HOUSE_TOOLS.every((t) => JSON.stringify(t.upstreamHosts) === JSON.stringify([CH_API_HOST])), "every tool declares the API host");
 const company = COMPANIES_HOUSE_TOOLS.find((t) => t.slug === "company-registry") || null;
 ok(company === null, "no slug collides with the existing company-registry tool");
 const kitSrc = readFileSync(new URL("../src/tools/companies-house-kit.js", import.meta.url), "utf8");
-ok((kitSrc.match(/upstreamHosts: \["api\.company-information\.service\.gov\.uk"\]/g) || []).length === 5, "upstreamHosts is a literal list in each definition");
+ok((kitSrc.match(/upstreamHosts: \["api\.company-information\.service\.gov\.uk"\]/g) || []).length === KIT_SLUGS.length, "upstreamHosts is a literal list in each definition");
 const gated = new Set((await envGatedTools()).map((t) => t.slug));
 ok([...COMPANIES_HOUSE_SLUGS].every((s) => gated.has(s)), "the route lists count the tools as key-gated (published-slugs envGatedTools)");
 ok(companiesHouseEnabled({ COMPANIES_HOUSE_API_KEY: "k" }) && !companiesHouseEnabled({}) && !companiesHouseEnabled({ COMPANIES_HOUSE_API_KEY: "  " }), "the switch is on only with a non-blank key");
