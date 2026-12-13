@@ -21,7 +21,8 @@
 //     sponsored transaction itself, so it screens it as direct mode does
 //     (src/sanctions-screen.js), and without a list it would refuse it;
 //   - the sponsor's PathUSD balance, read in the background, is at or above
-//     TEMPO_GAS_SPONSOR_RESERVE_USD (default 2). That floor is held for the
+//     TEMPO_GAS_SPONSOR_RESERVE_USD (default 2). PathUSD alone: the method
+//     pins its fee token to it, so no other token in the wallet counts. That floor is held for the
 //     subscription rail: subscription activations and renewals keep the
 //     wallet's first dollars, and charge sponsorship stops before it can
 //     spend them. An unread balance counts as under the floor.
@@ -51,7 +52,7 @@ import { sponsoredFeeBound, sponsorCeilingWord } from "./tempo-sponsor-ceiling.j
 import { signingHalted } from "./signing-halt.js";
 import { sanctionsScreenStatus } from "./sanctions-screen.js";
 import { clientFingerprint } from "./mpp-fallback.js";
-import { readSponsorPayingToken, sponsorDrawableUsd } from "./tempo-sponsor-fee-token.js";
+import { readSponsorFeeTokens, sponsorTokenUsd } from "./tempo-sponsor-fee-token.js";
 
 export const PATH_USD_ADDRESS = "0x20c0000000000000000000000000000000000000";
 export const SPONSOR_WINDOW_MS = 24 * 3_600_000;
@@ -114,12 +115,16 @@ let timer = null;
 let local = createMemoryLimits();
 let generation = 0; // bumped by the test seam: a read begun before a reset never lands after it
 
-// What mppx can draw for the sponsor's fees across its allowed fee tokens
-// (src/tempo-sponsor-fee-token.js), null when it cannot be known; 0 when no
-// token covers a send. The paying token alone would read a few cents of an
-// earlier token as the whole wallet and pause sponsorship as reserve.
-async function readBalanceUsd(address, env = process.env) {
-  return sponsorDrawableUsd(await readSponsorPayingToken(address, env), tempoGasSponsorConfig(env).reserveUsd);
+// The sponsor's PathUSD, the one token a sponsored charge can pay its fee in:
+// the sponsored method pins `feeToken` to it (src/mpp-tempo.js sponsorMethod,
+// SPONSOR_FEE_TOKEN), and mppx's charge method uses a pinned token as given
+// (tempo/server/Charge.js). Null when it cannot be known; 0 when it does not
+// cover a send. USDC.e or OUSD in the wallet is never counted here: anyone can
+// send them to the public address, and they keep only the subscription rail,
+// which resolves its token among all three (src/tempo-sponsor-fee-token.js),
+// funded, never a charge.
+export async function readChargeSponsorBalanceUsd(address, env = process.env) {
+  return sponsorTokenUsd(await readSponsorFeeTokens(address, env), PATH_USD_ADDRESS);
 }
 async function readWindow(key, now) {
   let r = await shared.windowRead(NAME, key, { windowMs: SPONSOR_WINDOW_MS, now });
@@ -133,7 +138,7 @@ export async function refreshChargeSponsorState({ now = Date.now(), env = proces
   if (!acct) { state.at = now; state.balanceUsd = null; return { ...state }; }
   const gen = generation;
   const [balanceUsd, globalMicro, subCeiling] = await Promise.all([
-    readBalanceUsd(acct.address, env),
+    readChargeSponsorBalanceUsd(acct.address, env),
     readWindow(ALL, now).catch(() => null),
     sponsorCeilingWord({ now, env }).catch(() => "unknown"),
   ]);

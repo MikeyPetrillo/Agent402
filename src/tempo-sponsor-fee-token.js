@@ -1,24 +1,34 @@
 // The token the Tempo gas sponsor pays a sponsored send's fee in, and its
-// balance: what the subscription sponsor's low-water word and the per-call
+// balances: what the subscription sponsor's low-water word and the per-call
 // sponsorship's reserve read (src/mpp-subscriptions.js,
 // src/tempo-charge-sponsor.js).
 //
-// mppx chooses the token, not this server (mppx tempo/internal/fee-token.js
-// resolveFeeToken, called with defaultAllowedFeeTokens): the sponsor's own
-// on-chain fee-token preference (the fee manager's userTokens), then the
-// chain's fee token (our chain sets none, so the chain's default currency,
-// USDC.e on mainnet), then mppx's default list (OUSD, USDC.e, PathUSD); the
-// first whose balance covers the send. mppx offers no option to pin it, so the
-// paying token is read in mppx's own order and named as the asset.
-// scripts/test-tempo-sponsor-fee-token.js holds the order to the installed
-// mppx, so an mppx release that reorders it fails there first.
+// The two rails spend the one wallet differently.
 //
-// The low-water word and the reserve compare the TOTAL mppx can draw
-// (`totalUsd`: every allowed token holding at least one send's budget), never
-// the paying token alone: mppx moves to the next token once one runs under a
-// send's budget, so a few cents of USDC.e sent to the sponsor's public address
-// must not read the wallet as empty while PathUSD holds dollars. The read is
-// kept SPONSOR_READ_TTL_MS, so the public status surface that asks for it on
+// SUBSCRIPTIONS: mppx chooses the token, not this server (mppx
+// tempo/server/Subscription.js calls resolveFeeToken over
+// defaultAllowedFeeTokens and its subscription method takes no `feeToken`):
+// the sponsor's own on-chain fee-token preference (the fee manager's
+// userTokens), then the chain's fee token (our chain sets none, so the chain's
+// default currency, USDC.e on mainnet), then mppx's default list (OUSD,
+// USDC.e, PathUSD); the first whose balance covers the send. So the paying
+// token is read in mppx's own order and named as the asset, and the
+// subscription line compares the TOTAL mppx can draw (`totalUsd`: every
+// allowed token holding at least one send's budget), never the paying token
+// alone: mppx moves to the next token once one runs under a send's budget, so
+// a few cents of USDC.e sent to the sponsor's public address must not read the
+// wallet as empty while PathUSD holds dollars.
+//
+// PER-CALL CHARGES: mppx's charge method DOES take a pinned `feeToken`
+// (tempo/server/Charge.js: `configuredFeeToken ?? resolveFeeToken(...)`), and
+// ours pins PathUSD (src/mpp-tempo.js sponsorMethod). A sponsored charge can
+// pay its fee in PathUSD only, so the charge rail's reserve and its share of
+// the low-water word read PathUSD alone (sponsorTokenUsd): counting the other
+// tokens would let anyone keep sponsorship on, by sending USDC.e or OUSD to the
+// public address, after the PathUSD that pays it is spent.
+//
+// One read (every allowed token's balance and the preference) serves both and
+// is kept SPONSOR_READ_TTL_MS, so the public status surface that asks for it on
 // every hit adds no chain reads.
 import { TEMPO_OUSD_ADDRESS, TEMPO_PATH_USD_ADDRESS, TEMPO_USDC_E_ADDRESS, tempoTokenLabel } from "./tempo-currencies.js";
 
@@ -28,6 +38,19 @@ const USER_TOKENS_SELECTOR = "0xed498fa8"; // userTokens(address)
 const BALANCE_OF_SELECTOR = "0x70a08231"; // balanceOf(address)
 /** A balance under this does not cover one sponsored send (each is bounded at $0.01), so mppx passes over the token. */
 export const SPONSOR_FEE_BUDGET_FLOOR_USD = 0.01;
+
+/**
+ * The dollars one named `token` holds for the sponsor's fees, from a read
+ * (readSponsorFeeTokens): null when that balance was not read (it cannot be
+ * known), 0 when it does not cover one send (as `totalUsd` counts it), else
+ * the balance. For a method that pins its fee token: only that token can pay.
+ */
+export function sponsorTokenUsd(read, token) {
+  if (!read?.balances) return null;
+  const usd = read.balances.get(String(token).toLowerCase());
+  if (usd === null || usd === undefined || !Number.isFinite(usd)) return null;
+  return usd >= SPONSOR_FEE_BUDGET_FLOOR_USD ? usd : 0;
+}
 
 /**
  * The token the sponsor will pay with: `userToken` (its on-chain preference,
@@ -99,14 +122,24 @@ const readCache = new Map(); // `${rpcUrl}|${address}` -> { at, value, pending }
  * One read is reused for `maxAgeMs` (SPONSOR_READ_TTL_MS), and callers that
  * arrive while it runs share it.
  */
-export async function readSponsorPayingToken(address, env = process.env, { maxAgeMs = SPONSOR_READ_TTL_MS, now = Date.now() } = {}) {
+export async function readSponsorPayingToken(address, env = process.env, opts = {}) {
+  return (await readSponsorFeeTokens(address, env, opts))?.paying ?? null;
+}
+
+/**
+ * The same kept read, whole: `{ balances, userToken, paying }`, where
+ * `balances` maps each allowed token (lowercased) to its dollars or null when
+ * unread, and `paying` is readSponsorPayingToken's answer. Null when nothing
+ * was read. sponsorTokenUsd reads one token's balance from it.
+ */
+export async function readSponsorFeeTokens(address, env = process.env, { maxAgeMs = SPONSOR_READ_TTL_MS, now = Date.now() } = {}) {
   const rpcUrl = String(env.TEMPO_RPC_URL || "https://rpc.tempo.xyz").trim();
   const key = `${rpcUrl}|${String(address).toLowerCase()}`;
   const hit = readCache.get(key);
   if (hit?.pending) return hit.pending;
-  if (hit && maxAgeMs > 0 && now - hit.at < (hit.value === null ? Math.min(maxAgeMs, SPONSOR_READ_FAIL_TTL_MS) : maxAgeMs)) return hit.value;
+  if (hit && maxAgeMs > 0 && now - hit.at < (!hit.value?.paying ? Math.min(maxAgeMs, SPONSOR_READ_FAIL_TTL_MS) : maxAgeMs)) return hit.value;
   const entry = { at: now, value: null, pending: null };
-  entry.pending = readSponsorPayingTokenNow(address, rpcUrl)
+  entry.pending = readSponsorFeeTokensNow(address, rpcUrl)
     .catch(() => null)
     .then((value) => { entry.value = value; entry.at = Date.now(); entry.pending = null; return value; });
   readCache.delete(key);
@@ -117,14 +150,31 @@ export async function readSponsorPayingToken(address, env = process.env, { maxAg
 /** Forget every kept read (tests). */
 export function resetSponsorReadCache() { readCache.clear(); }
 
-async function readSponsorPayingTokenNow(address, rpcUrl) {
+async function readSponsorFeeTokensNow(address, rpcUrl) {
   const owner = String(address).toLowerCase().slice(2).padStart(64, "0");
   const [pref, ...bals] = await Promise.all([
     ethCall(rpcUrl, TEMPO_FEE_MANAGER_ADDRESS, USER_TOKENS_SELECTOR + owner),
     ...SPONSOR_FEE_TOKEN_ORDER.map((a) => ethCall(rpcUrl, a, BALANCE_OF_SELECTOR + owner)),
   ]);
-  if (pref === null) return null;
-  const userToken = BigInt(pref) === 0n ? null : `0x${pref.slice(2).padStart(40, "0").slice(-40)}`;
   const balances = new Map(SPONSOR_FEE_TOKEN_ORDER.map((a, i) => [a.toLowerCase(), bals[i] === null ? null : Number(BigInt(bals[i])) / 1e6]));
-  return sponsorPayingToken(balances, userToken);
+  // An unread preference leaves the paying token unknown (mppx tries it
+  // first); a pinned token's balance does not depend on it.
+  const userToken = pref === null ? undefined : BigInt(pref) === 0n ? null : `0x${pref.slice(2).padStart(40, "0").slice(-40)}`;
+  if (pref === null && bals.every((b) => b === null)) return null;
+  return { balances, userToken, paying: userToken === undefined ? null : sponsorPayingToken(balances, userToken) };
 }
+
+/**
+ * The token a Tempo transaction that names no `feeToken` and pays its own fee
+ * is charged in, when its call is not a TIP-20 transfer (an escrow settle or
+ * close): the sender's fee-manager preference (`userToken`) when it has one,
+ * else PathUSD, the chain's default (measured live: a sender holding USDC.e
+ * alone was refused for want of PathUSD; scripts/fund-tempo-fee-payer.js).
+ * A low-water line over such a sender reads this token only.
+ */
+export function selfPaidFeeToken(userToken) {
+  const u = String(userToken || "").toLowerCase();
+  return /^0x[0-9a-f]{40}$/.test(u) && BigInt(u) !== 0n ? u : TEMPO_PATH_USD_ADDRESS.toLowerCase();
+}
+/** The fee manager's userTokens(address) view, for a viem readContract. */
+export const FEE_MANAGER_USER_TOKENS_ABI = Object.freeze([{ type: "function", name: "userTokens", stateMutability: "view", inputs: [{ name: "user", type: "address" }], outputs: [{ type: "address" }] }]);

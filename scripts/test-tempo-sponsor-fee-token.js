@@ -15,7 +15,8 @@ import { createClient, http } from "viem";
 import { tempo as tempoChain } from "viem/tempo/chains";
 import { privateKeyToAccount } from "viem/accounts";
 import { TEMPO_OUSD_ADDRESS, TEMPO_PATH_USD_ADDRESS, TEMPO_USDC_E_ADDRESS } from "../src/tempo-currencies.js";
-import { SPONSOR_FEE_BUDGET_FLOOR_USD, SPONSOR_FEE_TOKEN_ORDER, TEMPO_FEE_MANAGER_ADDRESS, SPONSOR_READ_TTL_MS, readSponsorPayingToken, resetSponsorReadCache, sponsorDrawableUsd, sponsorPayingToken } from "../src/tempo-sponsor-fee-token.js";
+import { readFileSync } from "node:fs";
+import { SPONSOR_FEE_BUDGET_FLOOR_USD, SPONSOR_FEE_TOKEN_ORDER, TEMPO_FEE_MANAGER_ADDRESS, SPONSOR_READ_TTL_MS, readSponsorFeeTokens, readSponsorPayingToken, resetSponsorReadCache, selfPaidFeeToken, sponsorDrawableUsd, sponsorPayingToken, sponsorTokenUsd } from "../src/tempo-sponsor-fee-token.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -97,6 +98,31 @@ try {
   chain = { balances: { [lc(TEMPO_USDC_E_ADDRESS)]: micro(5) }, pref: null, failToken: TEMPO_PATH_USD_ADDRESS };
   const partial = await readSponsorPayingToken(sponsor.address, { TEMPO_RPC_URL: RPC }, { maxAgeMs: 0 });
   ok(partial?.totalComplete === false && sponsorDrawableUsd(partial, 2) === 5 && sponsorDrawableUsd(partial, 10) === null, "an unread balance: the read total answers only when it already clears the line, else unknown");
+
+  // The charge rail pins its fee token to PathUSD, so its reserve reads
+  // PathUSD alone from the same read (src/tempo-charge-sponsor.js).
+  chain = { balances: { [lc(TEMPO_PATH_USD_ADDRESS)]: micro(1), [lc(TEMPO_USDC_E_ADDRESS)]: micro(50), [lc(TEMPO_OUSD_ADDRESS)]: micro(50) }, pref: null, failToken: null };
+  const rich = await readSponsorFeeTokens(sponsor.address, { TEMPO_RPC_URL: RPC }, { maxAgeMs: 0 });
+  ok(sponsorTokenUsd(rich, TEMPO_PATH_USD_ADDRESS) === 1 && rich.paying.totalUsd === 101, `PathUSD alone is $1 though the wallet draws $101 for subscriptions (${sponsorTokenUsd(rich, TEMPO_PATH_USD_ADDRESS)}, ${rich.paying.totalUsd})`);
+  chain = { balances: { [lc(TEMPO_PATH_USD_ADDRESS)]: micro(0.005), [lc(TEMPO_USDC_E_ADDRESS)]: micro(50) }, pref: null, failToken: null };
+  ok(sponsorTokenUsd(await readSponsorFeeTokens(sponsor.address, { TEMPO_RPC_URL: RPC }, { maxAgeMs: 0 }), TEMPO_PATH_USD_ADDRESS) === 0, "PathUSD under one send's budget counts nothing");
+  chain = { balances: { [lc(TEMPO_PATH_USD_ADDRESS)]: micro(3) }, pref: null, failToken: TEMPO_FEE_MANAGER_ADDRESS };
+  const noPref = await readSponsorFeeTokens(sponsor.address, { TEMPO_RPC_URL: RPC }, { maxAgeMs: 0 });
+  ok(noPref?.paying === null && sponsorTokenUsd(noPref, TEMPO_PATH_USD_ADDRESS) === 3, "an unread preference leaves the paying token unknown, but not the pinned token's balance");
+  chain = { balances: { [lc(TEMPO_USDC_E_ADDRESS)]: micro(50) }, pref: null, failToken: TEMPO_PATH_USD_ADDRESS };
+  ok(sponsorTokenUsd(await readSponsorFeeTokens(sponsor.address, { TEMPO_RPC_URL: RPC }, { maxAgeMs: 0 }), TEMPO_PATH_USD_ADDRESS) === null, "an unread PathUSD balance is unknown, never the other tokens' total");
+  ok(sponsorTokenUsd(null, TEMPO_PATH_USD_ADDRESS) === null, "no read: unknown");
+  // A self-paid send that names no fee token (the session operator's settle and close).
+  ok(selfPaidFeeToken(null) === lc(TEMPO_PATH_USD_ADDRESS) && selfPaidFeeToken("0x" + "0".repeat(40)) === lc(TEMPO_PATH_USD_ADDRESS), "no preference: PathUSD");
+  ok(selfPaidFeeToken(TEMPO_USDC_E_ADDRESS) === lc(TEMPO_USDC_E_ADDRESS), "CONTROL: a set preference is the token");
+  // The pin and the resolver, held to the installed mppx and our method: if
+  // either moves, the charge reserve's token set must be read again.
+  const mppxCharge = readFileSync(new URL("../node_modules/mppx/dist/tempo/server/Charge.js", import.meta.url), "utf8");
+  const mppxSub = readFileSync(new URL("../node_modules/mppx/dist/tempo/server/Subscription.js", import.meta.url), "utf8");
+  const ours = readFileSync(new URL("../src/mpp-tempo.js", import.meta.url), "utf8");
+  ok(/feeToken: configuredFeeToken/.test(mppxCharge) && /const feeToken = configuredFeeToken \?\?/.test(mppxCharge), "mppx's charge method uses a configured fee token as given");
+  ok(!/feeToken: configuredFeeToken/.test(mppxSub) && /resolveFeeToken\(\{/.test(mppxSub), "mppx's subscription method takes no fee token and resolves among the allowed ones");
+  ok(/PATH_USD_ADDRESS as SPONSOR_FEE_TOKEN \}/.test(ours) && /feePayer: acct,[\s\S]{0,120}feeToken: SPONSOR_FEE_TOKEN,/.test(ours), "our sponsored charge method pins PathUSD");
 
   // One read is kept for SPONSOR_READ_TTL_MS: the public status surface asks on every hit.
   resetSponsorReadCache();

@@ -122,7 +122,7 @@ import { screenAddresses, screenFunding, maskAddress, TEMPO_SCREEN_REFUSED_DETAI
 import { blockedWalletAmong, WALLET_BLOCKED_DETAIL } from "./wallet-blocklist-extra.js";
 import { recordSanctionsEvent } from "./sanctions-events.js";
 import { TEMPO_PATH_USD_ADDRESS, resolveTempoCurrency } from "./tempo-currencies.js";
-import { readSponsorPayingToken, sponsorDrawableUsd } from "./tempo-sponsor-fee-token.js";
+import { readSponsorFeeTokens, sponsorDrawableUsd, sponsorTokenUsd } from "./tempo-sponsor-fee-token.js";
 import { noteFundingReading } from "./funding-runway.js";
 import { windDownOn } from "./wind-down.js";
 import { assertReportSoldHere } from "./report-sale-region.js";
@@ -570,31 +570,40 @@ export function subscriptionFeePayerPolicy() {
  * follows, because a balance we cannot read is its own alarm.
  *
  * The same wallet sponsors per-call Tempo fees while TEMPO_GAS_SPONSORSHIP is
- * on (src/tempo-charge-sponsor.js). Subscriptions keep priority: charge
- * sponsorship stops while the balance is under TEMPO_GAS_SPONSOR_RESERVE_USD,
- * and while it is on this word reads "low" under that reserve too (whichever
- * is higher), so the wallet is refilled before the subscription share is
- * reached. `chargeSponsorship` is that rail's word: off, on or paused.
+ * on (src/tempo-charge-sponsor.js). That rail's method pins its fee token to
+ * PathUSD, so it is held against PathUSD alone: charge sponsorship stops while
+ * the PathUSD balance is under TEMPO_GAS_SPONSOR_RESERVE_USD, and while it is
+ * on this word reads "low" under that reserve too and names PathUSD, so the
+ * token the charges spend is refilled before the subscription share is
+ * reached. The subscription line stays on the total mppx can draw for it.
+ * USDC.e or OUSD sent to the public address never quiets the charge half.
+ * `chargeSponsorship` is that rail's word: off, on or paused.
  */
 export async function subscriptionFeePayerStatus() {
   const acct = subscriptionFeePayer();
   if (!acct) return { status: "unconfigured" };
   const lowSetting = Number(process.env.TEMPO_SUBSCRIPTION_FEE_PAYER_LOW_USD ?? 0.25);
   const reserve = chargeSponsorReserveUsd();
-  const low = reserve === null ? lowSetting : Math.max(lowSetting, reserve);
   const charge = { chargeSponsorship: chargeSponsorshipWord() };
   const chain = `eip155:${TEMPO_MAINNET_CHAIN_ID}`;
   const word = (status, asset) => (async () => ({ status, ceiling: await sponsorCeilingWord(), asset, chain, ...charge }))();
   try {
-    const paying = await readSponsorPayingToken(acct.address);
-    // The total mppx can draw across its fee tokens, not the paying token
-    // alone: dust of an earlier token is spent first and then passed over.
-    const drawable = sponsorDrawableUsd(paying, low);
-    if (drawable === null) return word("unknown", "PathUSD");
-    noteFundingReading("subscription-sponsor", drawable, low);
+    const read = await readSponsorFeeTokens(acct.address);
+    const paying = read?.paying ?? null;
+    // Subscriptions: the total mppx can draw across its fee tokens, not the
+    // paying token alone: dust of an earlier token is spent first and then
+    // passed over.
+    const drawable = sponsorDrawableUsd(paying, lowSetting);
+    // Charges (while on): PathUSD only, the token that method pins.
+    const pathUsd = reserve === null ? null : sponsorTokenUsd(read, PATH_USD_ADDRESS);
+    if (drawable === null || (reserve !== null && pathUsd === null)) return word("unknown", "PathUSD");
+    noteFundingReading("subscription-sponsor", drawable, lowSetting);
+    if (reserve !== null) noteFundingReading("charge-sponsor", pathUsd, reserve);
     // Bucketed, never the number: this rides a PUBLIC surface. No token
-    // covering a send reads low and names PathUSD, the token we fund.
-    return word(paying.none || drawable < low ? "low" : "ok", paying.label || "PathUSD");
+    // covering a send reads low and names PathUSD, the token we fund; so does
+    // the charge half's PathUSD under its reserve.
+    if (reserve !== null && pathUsd < reserve) return word("low", "PathUSD");
+    return word(paying.none || drawable < lowSetting ? "low" : "ok", paying.label || "PathUSD");
   } catch {
     return word("unknown", "PathUSD");
   }
