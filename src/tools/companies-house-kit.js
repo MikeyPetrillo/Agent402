@@ -185,6 +185,16 @@ function paging(start, returned, total) {
   return { ...partialFields(remaining, returned), totalOnRegister: total, nextStart: start + returned < total && returned > 0 ? start + returned : null };
 }
 
+/** Paging for current officers only: the register's rows from `start` are read
+ *  `read` at a time and the resigned ones dropped, so the next page starts after
+ *  the rows read, and the count that matched is the register's current-officer
+ *  count on a first page (a later page cannot know how many remain). */
+function currentPaging(start, read, returned, total, activeCount) {
+  const more = start + read < total;
+  const matched = !more ? returned : Math.max(returned + 1, start === 0 && activeCount !== null ? activeCount : 0);
+  return { ...partialFields(matched, returned), totalOnRegister: total, nextStart: more && read > 0 ? start + read : null };
+}
+
 /** A corporate officer's or owner's registration details, as the register gives them. */
 const corporateId = (i) => ({ legalForm: str(i.legal_form), legalAuthority: str(i.legal_authority), countryRegistered: str(i.country_registered), placeRegistered: str(i.place_registered), registrationNumber: str(i.registration_number) });
 export function officerRow(o) {
@@ -207,15 +217,20 @@ export async function ukCompanyOfficers(input) {
   const limit = takeLimit(input?.limit);
   const start = takeStart(input?.start);
   const includeResigned = takeFlag(input?.includeResigned, "includeResigned");
-  const { status, data } = await read(`/company/${number}/officers?items_per_page=${limit}&start_index=${start}${includeResigned ? "" : "&filter=active"}`);
+  // The API's published parameters have no status filter, so every page holds
+  // current and resigned officers alike; a resigned one (resigned_on set) is
+  // dropped here unless the caller asked for them. `start` and nextStart count
+  // the register's rows, so a page can hold fewer officers than `limit`.
+  const { status, data } = await read(`/company/${number}/officers?items_per_page=${limit}&start_index=${start}`);
   // The register answers an unknown number with an empty list and no links.
   if (status === 404 || (data && typeof data === "object" && !data.links?.self && !(int(data.total_results) > 0))) throw notFound(number);
-  const rows = sourceField(data, "items", "list", UPSTREAM);
-  const officers = rows.filter((r) => r && typeof r === "object").slice(0, limit).map(officerRow);
-  const total = int(data.total_results) ?? officers.length;
+  const rows = sourceField(data, "items", "list", UPSTREAM).filter((r) => r && typeof r === "object").slice(0, limit);
+  const kept = includeResigned ? rows : rows.filter((r) => !str(r.resigned_on));
+  const officers = kept.map(officerRow);
+  const total = int(data.total_results) ?? rows.length;
   return {
     number, includeResigned, start, officers,
-    ...paging(start, officers.length, total),
+    ...(includeResigned ? paging(start, officers.length, total) : currentPaging(start, rows.length, officers.length, total, int(data.active_count))),
     counts: { active: int(data.active_count), resigned: int(data.resigned_count), inactive: int(data.inactive_count) },
     sourceUrl: `${companyUrl(number)}/officers`,
     ...CH_LICENSE, fetchedAt: new Date().toISOString(),
@@ -317,7 +332,12 @@ const LIMIT_PROP = { type: "number", description: `Most rows to return, 1-${LIMI
 const START_PROP = { type: "number", description: "Row to start from, for the next page (default 0; nextStart in an answer)" };
 const TAGS = ["data", "company", "uk", "united-kingdom", "companies-house", "business-register", "company-register", "kyc", "kyb", "registry"];
 const SOURCE_TAIL = "Data from the Companies House public register.";
-const UK_ADDR = { lines: ["Tesco House, Shire Park", "Kestrel Way"], locality: "Welwyn Garden City", region: null, postalCode: "AL7 1GA", country: "United Kingdom" };
+// The published examples read one public-sector partnership, Local Partnerships
+// LLP (OC346845), whose members and controllers are public bodies, so no
+// example names a person.
+const EX_NUMBER = "OC346845";
+const EX_PAGE = `${SITE}/company/${EX_NUMBER}`;
+const UK_ADDR = { lines: ["18 Smith Square"], locality: "London", region: null, postalCode: "SW1P 3HZ", country: "England" };
 
 export const COMPANIES_HOUSE_TOOLS = [
   {
@@ -326,24 +346,24 @@ export const COMPANIES_HOUSE_TOOLS = [
     slug: "uk-company",
     category: "data",
     price: "$0.003",
-    description: `A UK company's register profile by company number. Returns its name, status, type, jurisdiction, incorporation and cessation dates, registered office, SIC codes, previous names, accounts and confirmation statement dates (last, next due, overdue), and charge and insolvency flags, with a link to the register page. ?number=00445790. ${SOURCE_TAIL}`,
+    description: `A UK company's register profile by company number. Returns its name, status, type, jurisdiction, incorporation and cessation dates, registered office, SIC codes, previous names, accounts and confirmation statement dates (last, next due, overdue), and charge and insolvency flags, with a link to the register page. ?number=OC346845. ${SOURCE_TAIL}`,
     tags: [...TAGS, "company-profile", "sic"],
     aliases: ["companies-house-company", "uk-company-profile"],
     upstreamHosts: ["api.company-information.service.gov.uk"],
     discovery: {
-      input: { number: "00445790" },
+      input: { number: EX_NUMBER },
       inputSchema: { properties: { number: NUMBER_PROP }, required: ["number"] },
       output: {
         example: {
           found: true,
           company: {
-            number: "00445790", name: "TESCO PLC", status: "active", statusDetail: null, type: "plc", subtype: null, jurisdiction: "england-wales",
-            incorporatedOn: "1947-11-27", ceasedOn: null, registeredOffice: UK_ADDR, registeredOfficeInDispute: false, sicCodes: ["47110"],
-            previousNames: [{ name: "TESCO STORES (HOLDINGS) PUBLIC LIMITED COMPANY", from: "1981-12-14", to: "1983-08-25" }, { name: "TESCO STORES (HOLDINGS) LIMITED", from: "1947-11-27", to: "1981-12-14" }],
-            accounts: { referenceDate: { day: 26, month: 2 }, lastMadeUpTo: "2026-02-28", lastType: "group", nextMadeUpTo: "2027-02-26", nextDue: "2027-08-26", overdue: false },
-            confirmationStatement: { lastMadeUpTo: "2026-06-18", nextMadeUpTo: "2027-06-18", nextDue: "2027-07-02", overdue: false },
+            number: EX_NUMBER, name: "LOCAL PARTNERSHIPS LLP", status: "active", statusDetail: null, type: "llp", subtype: null, jurisdiction: "england-wales",
+            incorporatedOn: "2009-07-01", ceasedOn: null, registeredOffice: UK_ADDR, registeredOfficeInDispute: false, sicCodes: [],
+            previousNames: [],
+            accounts: { referenceDate: { day: 31, month: 3 }, lastMadeUpTo: "2026-03-31", lastType: "full", nextMadeUpTo: "2027-03-31", nextDue: "2027-12-31", overdue: false },
+            confirmationStatement: { lastMadeUpTo: "2026-06-30", nextMadeUpTo: "2027-06-30", nextDue: "2027-07-14", overdue: false },
             hasCharges: false, hasInsolvencyHistory: false,
-            sourceUrl: "https://find-and-update.company-information.service.gov.uk/company/00445790",
+            sourceUrl: EX_PAGE,
           },
           ...CH_LICENSE,
           fetchedAt: "2026-12-12T15:00:00.000Z",
@@ -358,23 +378,23 @@ export const COMPANIES_HOUSE_TOOLS = [
     slug: "uk-company-search",
     category: "data",
     price: "$0.003",
-    description: `Search the UK company register by name. Returns matching companies, paged, each with its number, name, status, type, incorporation and cessation dates and address, and how many matched on the register. ?q=tesco&limit=10. ${SOURCE_TAIL}`,
+    description: `Search the UK company register by name. Returns matching companies, paged, each with its number, name, status, type, incorporation and cessation dates and address, and how many matched on the register. ?q=local%20partnerships&limit=10. ${SOURCE_TAIL}`,
     tags: [...TAGS, "company-search", "search"],
     aliases: ["companies-house-search"],
     upstreamHosts: ["api.company-information.service.gov.uk"],
     discovery: {
-      input: { q: "tesco", limit: 1 },
+      input: { q: "local partnerships", limit: 1 },
       inputSchema: {
         properties: { q: { type: "string", maxLength: 160, description: "A company name, or part of one" }, limit: LIMIT_PROP, start: START_PROP },
         required: ["q"],
       },
       output: {
         example: {
-          query: "tesco", start: 0,
+          query: "local partnerships", start: 0,
           companies: [
-            { number: "00445790", name: "TESCO PLC", status: "active", type: "plc", incorporatedOn: "1947-11-27", ceasedOn: null, address: "Tesco House, Shire Park, Kestrel Way, Welwyn Garden City, United Kingdom, AL7 1GA", sourceUrl: "https://find-and-update.company-information.service.gov.uk/company/00445790" },
+            { number: EX_NUMBER, name: "LOCAL PARTNERSHIPS LLP", status: "active", type: "llp", incorporatedOn: "2009-07-01", ceasedOn: null, address: "18 Smith Square, London, England, SW1P 3HZ", sourceUrl: EX_PAGE },
           ],
-          returned: 1, matched: 356, complete: false, truncated: true, totalOnRegister: 356, nextStart: 1,
+          returned: 1, matched: 10000, complete: false, truncated: true, totalOnRegister: 10000, nextStart: 1,
           ...CH_LICENSE,
           fetchedAt: "2026-12-12T15:00:00.000Z",
         },
@@ -388,26 +408,26 @@ export const COMPANIES_HOUSE_TOOLS = [
     slug: "uk-company-officers",
     category: "data",
     price: "$0.003",
-    description: `The officers on a UK company's register entry, by company number. Directors, secretaries and members, current ones by default, each with the name, role, appointment and resignation dates, nationality, country of residence, occupation, service address and month and year of birth, as the register publishes them (no day of birth); a corporate officer adds its registration details. Paged. ?number=OC339865. ${SOURCE_TAIL}`,
+    description: `The officers on a UK company's register entry, by company number. Directors, secretaries and members, current ones by default (resigned ones on request), each with the name, role, appointment and resignation dates, nationality, country of residence, occupation, service address and month and year of birth, as the register publishes them (no day of birth); a corporate officer adds its registration details. Paged by the register's rows, so a page of current officers can hold fewer than the limit. ?number=OC346845. ${SOURCE_TAIL}`,
     tags: [...TAGS, "officers", "directors", "company-officers"],
     aliases: ["companies-house-officers", "uk-company-directors"],
     upstreamHosts: ["api.company-information.service.gov.uk"],
     discovery: {
-      input: { number: "OC339865", limit: 1 },
+      input: { number: EX_NUMBER, limit: 1 },
       inputSchema: {
         properties: { number: NUMBER_PROP, limit: LIMIT_PROP, start: START_PROP, includeResigned: { type: "boolean", description: "Include resigned officers (default false: current officers only)" } },
         required: ["number"],
       },
       output: {
         example: {
-          number: "OC339865", includeResigned: false, start: 0,
+          number: EX_NUMBER, includeResigned: false, start: 0,
           officers: [{
-            name: "BALMAIN ASSET MANAGEMENT LLP", role: "corporate-llp-designated-member", appointedOn: "2008-09-03", resignedOn: null, nationality: null, countryOfResidence: null, occupation: null, birthMonth: null,
-            serviceAddress: { lines: ["Hyde Park House", "5 Manfred Road"], locality: "London", region: null, postalCode: "SW15 2RS", country: "United Kingdom" },
+            name: "COMMISSIONERS OF HER MAJESTY'S TREASURY", role: "corporate-llp-designated-member", appointedOn: "2010-08-01", resignedOn: null, nationality: null, countryOfResidence: null, occupation: null, birthMonth: null,
+            serviceAddress: { lines: ["1 Horse Guards Road"], locality: "London", region: null, postalCode: "SW1A 2HQ", country: null },
           }],
-          returned: 1, matched: 2, complete: false, truncated: true, totalOnRegister: 2, nextStart: 1,
-          counts: { active: 2, resigned: 0, inactive: 0 },
-          sourceUrl: "https://find-and-update.company-information.service.gov.uk/company/OC339865/officers",
+          returned: 1, matched: 3, complete: false, truncated: true, totalOnRegister: 6, nextStart: 1,
+          counts: { active: 3, resigned: 3, inactive: 0 },
+          sourceUrl: `${EX_PAGE}/officers`,
           ...CH_LICENSE,
           fetchedAt: "2026-12-12T15:00:00.000Z",
         },
@@ -421,25 +441,26 @@ export const COMPANIES_HOUSE_TOOLS = [
     slug: "uk-company-psc",
     category: "data",
     price: "$0.003",
-    description: `A UK company's persons with significant control (beneficial owners), by company number. Each has its kind (an individual, a corporate entity or a legal person), name, natures of control, notified and ceased dates and service address; an individual adds nationality, country of residence and month and year of birth (no day), a company adds its registration details. Paged. ?number=00519500. ${SOURCE_TAIL}`,
+    description: `A UK company's persons with significant control (beneficial owners), by company number. Each has its kind (an individual, a corporate entity, a legal person or a protected person) and notified and ceased dates. Every kind but a protected one adds its name, natures of control and service address; an individual adds nationality, country of residence and month and year of birth (no day), a company or legal person adds its registration details. A protected person's row carries the register's statement in place of a name. Paged. ?number=OC346845. ${SOURCE_TAIL}`,
     tags: [...TAGS, "psc", "beneficial-ownership", "ubo", "ownership"],
     aliases: ["companies-house-psc", "uk-beneficial-owners"],
     upstreamHosts: ["api.company-information.service.gov.uk"],
     discovery: {
-      input: { number: "00519500" },
+      input: { number: EX_NUMBER, limit: 1 },
       inputSchema: { properties: { number: NUMBER_PROP, limit: LIMIT_PROP, start: START_PROP }, required: ["number"] },
       output: {
         example: {
-          number: "00519500", start: 0,
+          number: EX_NUMBER, start: 0,
           persons: [{
-            kind: "corporate-entity-person-with-significant-control", notifiedOn: "2016-04-06", ceasedOn: null, ceased: false,
-            name: "Tesco Holdings Limited", naturesOfControl: ["ownership-of-shares-75-to-100-percent", "voting-rights-75-to-100-percent", "right-to-appoint-and-remove-directors"],
-            identification: { legalForm: "Limited By Shares", legalAuthority: "United Kingdom (England)", countryRegistered: "England", placeRegistered: "Companies House", registrationNumber: "00243011" },
-            serviceAddress: { lines: ["Tesco House", "Shire Park", "Kestrel Way"], locality: "Welwyn Garden City", region: null, postalCode: "AL7 1GA", country: "United Kingdom" },
+            kind: "legal-person-person-with-significant-control", notifiedOn: "2016-07-01", ceasedOn: null, ceased: false,
+            name: "The Commissioners Of Her Majesty's Treasury",
+            naturesOfControl: ["voting-rights-25-to-50-percent-limited-liability-partnership", "significant-influence-or-control-limited-liability-partnership", "right-to-share-surplus-assets-25-to-50-percent-limited-liability-partnership"],
+            identification: { legalForm: "Government Department", legalAuthority: "N/A", countryRegistered: null, placeRegistered: null, registrationNumber: null },
+            serviceAddress: { lines: ["1 Horse Guards Road"], locality: "London", region: null, postalCode: "SW1A 2HQ", country: "England" },
           }],
-          returned: 1, matched: 1, complete: true, truncated: false, totalOnRegister: 1, nextStart: null,
-          counts: { active: 1, ceased: 0 },
-          sourceUrl: "https://find-and-update.company-information.service.gov.uk/company/00519500/persons-with-significant-control",
+          returned: 1, matched: 2, complete: false, truncated: true, totalOnRegister: 2, nextStart: 1,
+          counts: { active: 2, ceased: 0 },
+          sourceUrl: `${EX_PAGE}/persons-with-significant-control`,
           ...CH_LICENSE,
           fetchedAt: "2026-12-12T15:00:00.000Z",
         },
@@ -453,26 +474,26 @@ export const COMPANIES_HOUSE_TOOLS = [
     slug: "uk-company-filings",
     category: "data",
     price: "$0.003",
-    description: `A UK company's filing history by company number, newest first. Optionally one category (accounts, confirmation-statement, officers, ...); each filing has its date, form type, category, description code and values, page count and a link to the document on the register. Paged. ?number=00445790&category=accounts. ${SOURCE_TAIL}`,
+    description: `A UK company's filing history by company number, newest first. Optionally one category (accounts, confirmation-statement, officers, ...); each filing has its date, form type, category, description code and values, page count and a link to the document on the register. Paged. ?number=OC346845&category=accounts. ${SOURCE_TAIL}`,
     tags: [...TAGS, "filings", "filing-history", "accounts"],
     aliases: ["companies-house-filings", "uk-filing-history"],
     upstreamHosts: ["api.company-information.service.gov.uk"],
     discovery: {
-      input: { number: "00445790", category: "accounts", limit: 1 },
+      input: { number: EX_NUMBER, category: "accounts", limit: 1 },
       inputSchema: {
         properties: { number: NUMBER_PROP, category: { type: "string", enum: [...FILING_CATEGORIES], description: "Only filings in this category" }, limit: LIMIT_PROP, start: START_PROP },
         required: ["number"],
       },
       output: {
         example: {
-          number: "00445790", category: "accounts", start: 0,
+          number: EX_NUMBER, category: "accounts", start: 0,
           filings: [{
-            date: "2026-07-25", type: "AA", category: "accounts", subcategory: null, description: "accounts-with-accounts-type-group", descriptionValues: { made_up_date: "2026-02-28" },
-            actionDate: "2026-02-28", pages: 236, transactionId: "MzUzNDMwNDQ5M2FkaXF6a2N4",
-            documentUrl: "https://find-and-update.company-information.service.gov.uk/company/00445790/filing-history/MzUzNDMwNDQ5M2FkaXF6a2N4/document?format=pdf&download=0",
+            date: "2026-12-04", type: "AA", category: "accounts", subcategory: null, description: "accounts-with-accounts-type-full", descriptionValues: { made_up_date: "2026-03-31" },
+            actionDate: "2026-03-31", pages: 53, transactionId: "MzU1OTA4NDc5OGFkaXF6a2N4",
+            documentUrl: `${EX_PAGE}/filing-history/MzU1OTA4NDc5OGFkaXF6a2N4/document?format=pdf&download=0`,
           }],
-          returned: 1, matched: 55, complete: false, truncated: true, totalOnRegister: 55, nextStart: 1,
-          sourceUrl: "https://find-and-update.company-information.service.gov.uk/company/00445790/filing-history",
+          returned: 1, matched: 17, complete: false, truncated: true, totalOnRegister: 17, nextStart: 1,
+          sourceUrl: `${EX_PAGE}/filing-history`,
           ...CH_LICENSE,
           fetchedAt: "2026-12-12T15:00:00.000Z",
         },
