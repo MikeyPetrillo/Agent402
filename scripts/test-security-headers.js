@@ -254,7 +254,7 @@ const done = (code) => { try { child.kill("SIGKILL"); } catch { /* */ } process.
       app.use(securityHeaders());
       app.get("/x-data", (_q, r) => { r.set("Cache-Control", "public, max-age=60"); r.json({ a: 1 }); });
       app.get("/api/x-page", (_q, r) => { r.set("Cache-Control", "public, max-age=60"); r.type("html").send("<!doctype html><title>t</title>"); });
-      const srv = app.listen(0);
+      const srv = app.listen(0, "127.0.0.1");
       await new Promise((r) => srv.once("listening", r));
       const at = `http://127.0.0.1:${srv.address().port}`;
       const rawLocal = rawAt(at);
