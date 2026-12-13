@@ -138,6 +138,7 @@ export function keyFileProblem(dir, { uid = currentUid(), platform = process.pla
   if (platform === "win32") return null;
   if (st.isSymbolicLink()) return `the key file ${path} is a link, not a file this package wrote`;
   if (!st.isFile()) return `${path} is not a plain file`;
+  if (st.nlink !== 1) return `the key file ${path} has another name (a hard link), not a file this package wrote`;
   let d;
   try { d = statSync(dir); } catch (e) { return `the config folder ${dir} could not be checked (${e?.code || e?.message})`; }
   if ((uid !== null && d.uid !== uid) || (d.mode & 0o022) !== 0) return `other users can write to the config folder ${dir}`;

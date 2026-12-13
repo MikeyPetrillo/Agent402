@@ -29,7 +29,7 @@ import { routerLanes, exampleUnprovenLane } from "../router-lanes.js";
 // The served display name is cleaned and capped like every agent-read seller
 // surface; the listing screen below reads the name as written.
 import { servedSellerName, servedFieldsReadAsInstruction, screenListingForServe, listingEnvelope } from "../x402-index.js";
-import { screenSellerUrlForServe, screenSellerTemplateForServe, untrustedMarker, screenSellerNameForServe, sellerProvided, verifiedOriginOf, cleanListingText, directiveTextsOf } from "../listing-text.js";
+import { screenSellerUrlForServe, screenSellerTemplateForServe, untrustedMarker, screenSellerNameForServe, sellerProvided, verifiedOriginOf, cleanListingText, servingChanges, fieldPairs } from "../listing-text.js";
 import { notChargedOn } from "../not-charged.js";
 import { listingInjectionFinding, readsAsRoutingDirective } from "../listing-screen.js";
 import { screenTexts, screenText } from "../listing-screen-offload.js";
@@ -159,13 +159,19 @@ function directiveFieldsOf(detail, entry) {
   return fields;
 }
 const shownField = (f) => (f.length > LISTING_TEXT_WHOLE_MAX ? f : cleanListingText(f) ?? "");
-// Each reading directiveTextsOf takes: the fields as clauses and beside each
-// other, as written and (when serving changes them) as served.
+// Each reading directiveTextsOf takes: the fields as clauses, beside each
+// other, and in pairs, each pair a clause (fieldPairs: a directive split
+// between one tool's description and the next tool's name, or a tool's name
+// and its description, ends where the pair does), as written and (when
+// serving changes them) as served.
+const pairsOf = (fields) => fieldPairs(fields.filter((f) => f !== "")) || [];
+const readingsOf = (fields) => [
+  ...listingTextChunks(fields, { sep: ". " }).chunks, ...listingTextChunks(fields, { sep: " " }).chunks,
+  ...listingTextChunks(pairsOf(fields), { sep: ". " }).chunks,
+];
 const directiveChunksOf = (fields, shown) => {
-  const asClauses = { sep: ". " }, beside = { sep: " " };
-  const chunks = [...listingTextChunks(fields, asClauses).chunks, ...listingTextChunks(fields, beside).chunks];
-  return directiveTextsOf(fields, shown)[1] == null ? chunks
-    : [...chunks, ...listingTextChunks(shown, asClauses).chunks, ...listingTextChunks(shown, beside).chunks];
+  const chunks = readingsOf(fields);
+  return servingChanges(fields, shown) ? [...chunks, ...readingsOf(shown)] : chunks;
 };
 /** The chunks of the listing's fields the routing-directive reading takes. */
 export function listingDirectiveChunks(detail, entry) {

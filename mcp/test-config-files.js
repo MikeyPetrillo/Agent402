@@ -22,6 +22,8 @@
 // Offline: temp folders only.
 //
 //   node mcp/test-config-files.js   (also run by mcp/test.js)
+import { KEY_FILE_NAME, keyFileProblem } from "./key-store.js";
+const keyFile = (dir) => join(dir, KEY_FILE_NAME);
 import { mkdtempSync, rmSync, readFileSync, writeFileSync, statSync, symlinkSync, linkSync, chmodSync, mkdirSync, utimesSync, existsSync } from "node:fs";
 import { execFileSync, spawn } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -152,6 +154,13 @@ if (process.platform === "win32") {
     linkSync(outside, join(h, "spend.json"));
     try { readOwnFile(join(h, "spend.json")); } catch (e) { hcode = e?.code; }
     ok(hcode === "ENOTOWNFILE", "a hard link at spend.json is refused on read");
+    // The wallet key file: a second name (a hard link) is refused like a link; a key with one name is read.
+    const kd = tmp(), kOutside = join(tmp(), "other-key");
+    writeFileSync(kOutside, "0x" + "11".repeat(32) + "\n"); chmodSync(kOutside, 0o600);
+    linkSync(kOutside, keyFile(kd));
+    ok(/hard link/.test(keyFileProblem(kd) || ""), `a hard link at the wallet key file is refused (${keyFileProblem(kd)})`);
+    const kp = tmp(); writeFileSync(keyFile(kp), "0x" + "22".repeat(32) + "\n"); chmodSync(keyFile(kp), 0o600);
+    ok(keyFileProblem(kp) === null, "control: a wallet key file with one name passes the check");
     const plain = tmp(); appendOwnFile(join(plain, "x"), "1\n");
     ok(readFileSync(join(plain, "x"), "utf8") === "1\n", "control: a plain file with one name is appended to");
   }

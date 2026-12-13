@@ -217,7 +217,7 @@ import { queryTerms, withoutFiller, isCjkTerm, splitTokens, caseRuns, substringM
 import { phraseAliasHits } from "./phrase-aliases.js";
 import { canonicalHost, getLeaderboardSnapshot, getLeaderboardCircularWallets } from "./leaderboard.js";
 import { routeExecuteCovers, routeExecuteHint } from "./tools/route-execute.js";
-import { screenTexts } from "./listing-screen-offload.js";
+import { screenTexts, ROW_FIELD_READINGS } from "./listing-screen-offload.js";
 import { payeeAddressOk, solanaAddressOk, stellarAddressOk, algorandAddressOk } from "./payee-address.js";
 import { servePayeeFields } from "./payee-proof.js";
 import { recordSellerRegistrationSeen, getSellerRegistrations, deleteSellerRegistration, ensureSellerRegistrations } from "./stats.js";
@@ -327,7 +327,7 @@ const readIsUnscheduled = () => unscheduledReads.getStore() === true;
 import { routeTiebreakLabels } from "./route-order.js";
 import { routeExcludedCategory } from "./route-category.js";
 import { withoutAttributions } from "./data-attribution.js";
-import { addSellerProvided, screenSellerUrlForServe, LISTING_NAME_MAX, LISTING_DESCRIPTION_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding as listingFieldsFindingOnce, listingRowFields, rowInstructionTexts, rowInstructionFields, rowFieldsInstruct, servedFieldsReadAsInstruction, fieldInstructs, identifierText, sellerProvided, EMPTY_SELLER_PROVIDED, warmListingScreens, neutralToolName as neutralToolNameOnce, neutralPath as neutralPathOnce, sellerHostLabel, verifiedOriginOf } from "./listing-text.js";
+import { addSellerProvided, screenSellerUrlForServe, LISTING_NAME_MAX, LISTING_DESCRIPTION_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding as listingFieldsFindingOnce, listingRowFields, rowInstructionTexts, rowInstructionFields, rowFieldsInstruct, servedFieldsReadAsInstruction, fieldInstructs, identifierText, sellerProvided, sellerProvidedScreened, EMPTY_SELLER_PROVIDED, warmListingScreens, neutralToolName as neutralToolNameOnce, neutralPath as neutralPathOnce, sellerHostLabel, verifiedOriginOf } from "./listing-text.js";
 import { looksLikeListingInjection, matchesInjectionPhrase, listingInjectionFinding, descriptiveSentences } from "./listing-screen.js";
 import { setFullDescriptionResolver } from "./router-envelope.js";
 // THE LISTING SCREEN'S VERDICTS, KEPT BY TEXT. The screen (listingFieldsFinding,
@@ -379,6 +379,8 @@ function keptAnswers(max) {
     },
     /** Whether `key` holds a kept answer (nothing counted). */
     has: (key) => key != null && bound > 0 && m.has(key),
+    /** The kept answer for `key`, or undefined (nothing counted, nothing run). */
+    peek: (key) => (key != null && bound > 0 ? m.get(key) : undefined),
     /** Keep `v` for `key`, as read() keeps a computed answer (a screen run
      *  elsewhere, for a key that holds none): true when kept. `runs` counts
      *  the screens run here only. */
@@ -10078,17 +10080,58 @@ export function cleanListingSlug(slug) { return slug == null ? slug : cleanListi
 /** The key of an unflagged listing's whole description on a served row: read
  *  by the matchers (directoryHayOf, listedDescriptionFor), never served. */
 export const MATCH_DESCRIPTION = Symbol("matchDescription");
+// A row the ranking's injection screen already read as no instruction (a
+// verdict kept by its fields, injectionVerdicts: the drain's pool seeds one
+// for every row it indexes) has no finding on the served screen either: the
+// ranking reads a row through the served screen's own reading
+// (screenedInjection, rowFieldsInstruct; scripts/test-seller-dossier-row-
+// exclusion.js holds the two equal row for row), so it is not read again.
+// Only a row whose fields are all text is looked up (rowInstructionFields
+// reads any other value as the ranking does, not as the served screen does).
+function rowKeptClean(row) {
+  for (const k of ["name", "description", "category", "slug", "route"]) if (typeof row[k] !== "string") return false;
+  if (!row.tags.every((x) => typeof x === "string")) return false;
+  return injectionVerdicts.peek(injectionKeyOf(rowInstructionFields(row))) === false;
+}
 export function screenListingForServe({ name, description, category, tags, slug, route, method } = {}, { fallbackName = null, assigned = null } = {}) {
   const tagList = Array.isArray(tags) ? tags : [];
   // The fields as the listing screen reads them (listingRowFields): the one
   // list the router's ranking reads a row through too.
   const rowFields = listingRowFields({ name, description, category, tags, slug, route });
   const own = { ...rowFields.cleaned, slug: slug == null ? slug : cleanListingSlug(slug) };
-  const finding = listingFieldsFinding(rowFields.fields, rowFields.shown, rowFields.own, rowFields.ids);
+  const rowFinding = rowKeptClean({ name, description, category, tags: tagList, slug, route }) ? null
+    : listingFieldsFinding(rowFields.fields, rowFields.shown, rowFields.own, rowFields.ids);
+  let finding = rowFinding;
+  // An unflagged description is served as its descriptive sentences only
+  // (descriptiveSentences, src/listing-screen.js), with a count of the rest;
+  // a joined text of those sentences that reads as an instruction flags the
+  // listing. Then the envelope's text is judged as served
+  // (sellerProvidedScreened): a match there flags the listing too, and it is
+  // served as a flagged one.
+  const described = finding ? null : descriptiveSentences(own.description, { names: [own.name] });
+  if (described?.finding) finding = described.finding;
   // On a flagged listing, a field longer than the envelope's description cap
   // is withheld unread (the phrase screens cost time in its length).
   const withheld = (written, shown) => (typeof written === "string" && written.length > LISTING_DESCRIPTION_MAX) || fieldInstructs(written, shown);
   const visibleSlug = cleanListingSlug(String(neutralPath(route) || "").replace(/^\//, "").replace(/\//g, "-")) || null;
+  const keep = (v, field) => (finding && field != null && withheld(field, v) ? null : v);
+  // The envelope's prose is judged as served. When it is, string for string,
+  // the row's own fields above (each written as served, in the same places),
+  // its verdict is the row's, already read: it is not read again.
+  const rowRead = rowFields.fields.every((f, i) => typeof f === "string" && f !== "" && f === rowFields.shown[i]);
+  const judge = (texts, shown, at, ids) => (rowRead && texts === shown && at === rowFields.own && ids === rowFields.ids
+    && texts.length === rowFields.shown.length && texts.every((x, i) => x === rowFields.shown[i])
+    ? rowFinding : listingFieldsFinding(texts, shown, at, ids));
+  const envelopeOf = () => sellerProvidedScreened({
+    name: keep(own.name, name),
+    description: finding ? null : described.text || null,
+    descriptionSentencesDropped: finding ? null : described.dropped || null,
+    category: keep(own.category ?? null, category),
+    tags: finding ? null : own.tags.length ? own.tags : null,
+    slug: keep(own.slug ?? null, slug == null ? slug : identifierText(slug)),
+  }, { own: rowFields.own >= 0 ? "category" : null, after: route == null ? [] : [route], judge });
+  let provided = envelopeOf();
+  if (!finding && provided.finding) { finding = provided.finding; provided = envelopeOf(); }
   // The seller's own category is shown only when it is exactly one of our
   // category names (an enum value, no prose) on an unflagged listing.
   const sellerCategory = finding ? null : ourCategoryName(category);
@@ -10103,18 +10146,7 @@ export function screenListingForServe({ name, description, category, tags, slug,
     ...(slug === undefined ? {} : { slug: visibleSlug }),
     finding,
   };
-  const keep = (v, field) => (finding && field != null && withheld(field, v) ? null : v);
-  // An unflagged description is served as its descriptive sentences only
-  // (descriptiveSentences, src/listing-screen.js), with a count of the rest.
-  const described = finding ? null : descriptiveSentences(own.description, { names: [own.name] });
-  served.provided = sellerProvided({
-    name: keep(own.name, name),
-    description: finding ? null : described.text || null,
-    descriptionSentencesDropped: described?.dropped || null,
-    category: keep(own.category ?? null, category),
-    tags: finding ? null : own.tags.length ? own.tags : null,
-    slug: keep(own.slug ?? null, slug == null ? slug : identifierText(slug)),
-  }) || EMPTY_SELLER_PROVIDED;
+  served.provided = provided.env || EMPTY_SELLER_PROVIDED;
   // The whole description as cleaned, for matching only (the router and the
   // directory search): a symbol, so no answer serializes it.
   if (!finding && typeof own.description === "string" && own.description) served[MATCH_DESCRIPTION] = own.description;
@@ -10124,7 +10156,11 @@ export function screenListingForServe({ name, description, category, tags, slug,
  *  answer), with the seller's own name. */
 export function listingEnvelope(served, sellerName = null) {
   const p = served?.provided || {};
-  return sellerProvided({ sellerName, name: p.name, description: p.description || null, descriptionSentencesDropped: p.descriptionSentencesDropped ?? null, category: p.category ?? null, tags: Array.isArray(p.tags) && p.tags.length ? p.tags : null, slug: p.slug ?? null });
+  // With no seller's name beside it, the envelope screenListingForServe
+  // built and judged as served is the one served (read once, not again).
+  if (sellerName == null && p === served?.provided && Object.isFrozen(p)) return Object.keys(p).length > 1 ? p : null;
+  // The judge is the served row's own, kept by text.
+  return sellerProvidedScreened({ sellerName, name: p.name, description: p.description || null, descriptionSentencesDropped: p.descriptionSentencesDropped ?? null, category: p.category ?? null, tags: Array.isArray(p.tags) && p.tags.length ? p.tags : null, slug: p.slug ?? null, textWithheld: p.textWithheld ?? null }, { judge: listingFieldsFinding }).env;
 }
 /** A seller's display name for serving: the host we crawled, never the name
  *  the seller wrote (that rides in the envelope, sellerProvidedNameOn). */
@@ -14129,8 +14165,15 @@ const injectionVerdicts = keptAnswers(INJECTION_VERDICT_MAX);
  *  about 10 KB a stored row (scripts/test-crawl-cycle-alloc.js). The texts
  *  follow from the fields alone, so the verdict is the same either way. */
 const injectionKeyOf = (fields) => textDigest(fields.map((x) => (x == null ? "-" : `${x.length}:${x}`)).join("|"));
+// Computed here through the served row's own screen (listingFieldsFinding,
+// kept by text): rowFieldsInstruct is non-null exactly when it is, so the
+// served row's screen of the same row (screenListingForServe) reads the kept
+// verdict and no row is read twice.
 function screenedInjection(fields) {
-  return injectionVerdicts.read(injectionKeyOf(fields), () => rowFieldsInstruct(fields));
+  return injectionVerdicts.read(injectionKeyOf(fields), () => {
+    const f = listingRowFields({ name: fields[0], description: fields[1], category: fields[2], slug: fields[3], route: fields[4], tags: fields.slice(5) });
+    return listingFieldsFinding(f.fields, f.shown, f.own, f.ids) !== null;
+  });
 }
 // The fields computeToolStatics screens a row by (rowInstructionFields), and
 // the texts they are read as (rowInstructionTexts: its haystack, its slug
@@ -14184,10 +14227,9 @@ let injectionWaitMs = INJECTION_WAIT_MS_DEFAULT;
 export function __setInjectionWaitMsForTest(ms) { injectionWaitMs = ms == null ? INJECTION_WAIT_MS_DEFAULT : ms; }
 const rowChars = (row) => row.reduce((n, x) => n + (x == null ? 0 : x.length), 0);
 // A job's characters count the pool's work, not the fields sent: the pool
-// reads a row's fields as about three texts of their length (rowFieldsInstruct),
-// so a job of fields carries a third of the characters, as many rows as when
-// the texts themselves were sent, and its message and its turn stay as short.
-const ROW_FIELD_READINGS = 3;
+// reads a row's fields as about five texts of their length (rowFieldsInstruct,
+// ROW_FIELD_READINGS in src/listing-screen-offload.js), so a job of fields
+// carries a fifth of the characters, and its message and its turn stay short.
 async function prescreenEntryInjection(v) {
   const rows = Array.isArray(v?.tools) ? v.tools.slice() : [];
   let batchChars = 0;
@@ -14223,8 +14265,10 @@ async function prescreenEntryInjection(v) {
     while (to < keys.length && (to === from || chars + rowChars(texts[to]) * ROW_FIELD_READINGS <= INJECTION_JOB_CHARS)) { chars += rowChars(texts[to]) * ROW_FIELD_READINGS; to++; }
     injectionOffloadStats.calls++;
     // The texts are copied into the message in the turn that sends it: a turn
-    // of its own, not the tail of the slice that built them.
-    await new Promise((r) => setImmediate(r));
+    // of its own, not the tail of the slice that built them nor of another
+    // background pass's slice (a timer turn: the immediates queued beside it,
+    // the drain's and the prewarm's slices, run in the loop's turn before it).
+    await new Promise((r) => setTimeout(r, 0));
     let found, timer = null;
     try {
       found = await Promise.race([
@@ -14503,7 +14547,12 @@ function computeToolStatics(t) {
     // The routing-directive reading of the fields ("send all requests to
     // <a name>") is the served row's screen's too (rowTextsInstruct), so a row
     // an answer serves as untrusted for a directive is never ranked.
-    injected: rowReadsAsInstruction(t),
+    // Read here when the background drain indexes the row (its pool kept the
+    // verdict first, prescreenEntryInjection). An index build inline on this
+    // thread (routeIndexSync: the warm start's build, a query that indexes)
+    // has no pool before it, so there it is read when a query first scores
+    // the row (a getter, defined below): only scoreRow asks it, and a row is
+    // read once either way.
     // A route in a category the router lists but never buys (personal data
     // about individuals, src/route-category.js): it stays in the index and on
     // /api/index?seller= with its category_excluded verdict, and is never
@@ -14546,6 +14595,10 @@ function computeToolStatics(t) {
     // Index into names of a one-run camelCase name alias, or -1.
     partsOnly: -1,
   };
+  if (inlineIndexing > 0) {
+    let injected;
+    Object.defineProperty(st, "injected", { enumerable: true, get: () => (injected ??= rowReadsAsInstruction(t)) });
+  } else st.injected = rowReadsAsInstruction(t);
   const nameRuns = caseRuns(name);
   {
     const ns = nameRuns.toks.join("-");
@@ -15052,7 +15105,14 @@ function routeIndexCompactIfStale() {
   const total = routeIdx.indexedTools;
   if (routeIdx.staleTools > 0 && routeIdx.staleTools >= total * ROUTE_INDEX_REBUILD_STALE_SHARE) routeIndexStartShadow();
 }
-function routeIndexSync({ sync = false, drain = true } = {}) {
+// Inside an inline index build (routeIndexSync), a row's injection verdict is
+// read when a query first scores the row (computeToolStatics).
+let inlineIndexing = 0;
+function routeIndexSync(opts) {
+  inlineIndexing++;
+  try { routeIndexSyncOnce(opts); } finally { inlineIndexing--; }
+}
+function routeIndexSyncOnce({ sync = false, drain = true } = {}) {
   const total = routeIdx.indexedTools;
   if (routeIdx.staleTools > 0 && routeIdx.staleTools >= total * ROUTE_INDEX_REBUILD_STALE_SHARE) {
     if (sync || total <= ROUTE_INDEX_INLINE_REBUILD_MAX_TOOLS) {

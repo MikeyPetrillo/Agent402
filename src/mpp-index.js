@@ -35,7 +35,7 @@ import { CRAWLER_UA } from "./user-agents.js";
 import { sellerLoad, landingGate, RequestHeld, SLOW_READ_INTERVAL_MS, runAsRegistrant } from "./seller-load.js";
 import { isSlowOrigin } from "./crawl-cadence.js";
 import { validateOriginInput, isMppChallenge, mppDualStackOrigins, listingFieldsFinding, servedSellerName, cleanListingText, untrustedMarker, LISTING_NAME_MAX, memoServeScreen } from "./x402-index.js";
-import { wordsDirect, neutralPath, screenSellerNameForServe, screenSellerTemplateForServe, sellerProvided, servableFieldName, verifiedOriginOf, LISTING_URL_MAX, LISTING_DESCRIPTION_MAX, DESCRIPTION_DROPPED_FIELD, DESCRIPTION_ALL_DROPPED_NOTE } from "./listing-text.js";
+import { wordsDirect, neutralPath, screenSellerNameForServe, screenSellerTemplateForServe, sellerProvided, sellerProvidedScreened, servableFieldName, verifiedOriginOf, LISTING_URL_MAX, LISTING_DESCRIPTION_MAX, DESCRIPTION_DROPPED_FIELD, DESCRIPTION_ALL_DROPPED_NOTE } from "./listing-text.js";
 import { descriptiveSentences } from "./listing-screen.js";
 import { registerMemoryStore } from "./memory-stores.js";
 import { nameWords, NAME_MAX_WORDS } from "./request-contract.js";
@@ -1036,9 +1036,11 @@ const endpointForServe = (e, description, label, path) => {
 };
 // An endpoint in the envelope with its description cut to its descriptive
 // sentences, the count of the rest and, when none is left, the fixed note.
-const describedEndpoint = (out, names = null) => {
+// `flag` is called when the joined sentences read as an instruction.
+const describedEndpoint = (out, names = null, flag = null) => {
   if (!out || typeof out.description !== "string") return out;
   const d = descriptiveSentences(out.description, { names });
+  if (d.finding && flag) flag(d.finding);
   if (!d.dropped) return out;
   return { ...out, description: d.text || null, [DESCRIPTION_DROPPED_FIELD]: d.dropped, ...(d.text ? {} : { descriptionNote: DESCRIPTION_ALL_DROPPED_NOTE }) };
 };
@@ -1059,7 +1061,7 @@ function labelRecordForEnvelope(rec, fields, own) {
 function screenMppSellerText(s, endpoints, tags, categories) {
   const text = (xs) => xs.filter((x) => typeof x === "string");
   const short = text([s.name, ...categories, ...tags]), long = text([s.description, ...endpoints.map((e) => e?.description)]);
-  const finding = listingFieldsFinding([...short, ...long], [...short.map((x) => cleanListingText(x, LISTING_NAME_MAX)), ...long.map((x) => cleanListingText(x))]);
+  let finding = listingFieldsFinding([...short, ...long], [...short.map((x) => cleanListingText(x, LISTING_NAME_MAX)), ...long.map((x) => cleanListingText(x))]);
   const host = String(s.origin || "").replace(/^https?:\/\//, "") || null;
   const origin = verifiedOriginOf(s.origin);
   // Visible: values we measured. The name is the host we probed, the url and
@@ -1098,23 +1100,33 @@ function screenMppSellerText(s, endpoints, tags, categories) {
   // An endpoint's path is the address a caller needs: shown by the rule an
   // x402 row's tool label is (neutralPath), and on a flagged listing only in
   // the envelope; its description only in the envelope.
-  out.endpoints = endpoints.map((e) => endpointForServe(e, () => null, null, finding ? () => null : mppVisiblePath));
   if (!finding) {
     // The seller's description and each endpoint's are served as their
     // descriptive sentences only (descriptiveSentences, src/listing-screen.js),
     // as an x402 row's is, with a count of the rest and a note when none is
     // left; search and routing read the snapshot's whole text.
     // The seller's own names are read as the listing itself (a brand self-reference).
+    // Joined sentences that read as an instruction, or an envelope whose text
+    // reads as one as served (sellerProvidedScreened), flag the listing, and
+    // it is served as a flagged one below.
     const selfNames = [s.name, s.realm].filter((v) => typeof v === "string");
     const described = descriptiveSentences(descOf(s.description), { names: selfNames });
-    Object.assign(provided, {
+    let joinedFinding = described.finding || null;
+    const flag = (f) => { joinedFinding ||= f; };
+    const unflagged = {
+      ...provided,
       description: described.text || null, [DESCRIPTION_DROPPED_FIELD]: described.dropped || null,
       tags: text(tags).map((x) => cleanListingText(x, LISTING_NAME_MAX)), categories: text(categories).map((x) => cleanListingText(x, LISTING_NAME_MAX)),
-      endpoints: endpoints.map((e) => describedEndpoint(endpointForServe(e, descOf, own, ownPath), selfNames)).filter(Boolean),
-    });
-    const env = sellerProvided(provided);
-    return env ? { ...out, sellerProvided: env } : out;
+      endpoints: endpoints.map((e) => describedEndpoint(endpointForServe(e, descOf, own, ownPath), selfNames, flag)).filter(Boolean),
+    };
+    const screened = joinedFinding ? null : sellerProvidedScreened(unflagged);
+    if (screened && !screened.finding) {
+      out.endpoints = endpoints.map((e) => endpointForServe(e, () => null, null, mppVisiblePath));
+      return screened.env ? { ...out, sellerProvided: screened.env } : out;
+    }
+    finding = joinedFinding || screened.finding;
   }
+  out.endpoints = endpoints.map((e) => endpointForServe(e, () => null, null, () => null));
   provided.endpoints = endpoints.map((e) => endpointForServe(e, () => null, own, ownPath)).filter(Boolean);
   const env = sellerProvided(provided);
   return { ...out, ...untrustedMarker(finding), ...(env ? { sellerProvided: env } : {}) };

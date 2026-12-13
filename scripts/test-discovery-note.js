@@ -477,12 +477,17 @@ ok(!/t\.seller !== LOCAL_SELLER && looksLikeListingInjection/.test(src),
 // route, and its fields' routing-directive texts), read by rowTextsInstruct.
 // The digest is injectionKeyOf, the one key the screen pool seeds verdicts
 // under too, taken over the fields those texts are built from
-// (rowInstructionFields), and a miss reads them through rowFieldsInstruct.
-ok(/injected: rowReadsAsInstruction\(t\),/.test(src)
+// (rowInstructionFields); a miss reads them through the served row's own
+// screen (listingFieldsFinding over listingRowFields, which rowFieldsInstruct,
+// the pool's reading, agrees with row for row). A row's verdict is read when
+// the drain indexes it, or, inside an inline build, when a query first scores
+// it.
+ok(/st\.injected = rowReadsAsInstruction\(t\);/.test(src)
+  && /get: \(\) => \(injected \?\?= rowReadsAsInstruction\(t\)\)/.test(src)
   && /export function rowReadsAsInstruction\(t\) \{\s*if \(screenedInjection\(injectionFieldsOf\(t\)\)\) return true;/.test(src)
   && /const injectionFieldsOf = \(t\) => rowInstructionFields\(t\);/.test(src)
   && /const injectionKeyOf = \(fields\) => textDigest\(fields\.map\(\(x\) => \(x == null \? "-" : `\$\{x\.length\}:\$\{x\}`\)\)\.join\("\|"\)\);/.test(src)
-  && /function screenedInjection\(fields\) \{\s*return injectionVerdicts\.read\(injectionKeyOf\(fields\), \(\) => rowFieldsInstruct\(fields\)\);/.test(src)
+  && /function screenedInjection\(fields\) \{\s*return injectionVerdicts\.read\(injectionKeyOf\(fields\), \(\) => \{\s*const f = listingRowFields\(\{ name: fields\[0\], description: fields\[1\], category: fields\[2\], slug: fields\[3\], route: fields\[4\], tags: fields\.slice\(5\) \}\);\s*return listingFieldsFinding\(f\.fields, f\.shown, f\.own, f\.ids\) !== null;/.test(src)
   && /if \(st\.injected\) (?:continue|return);/.test(src),
   "router drops any listing that trips the injection check - it runs against every row, ours included");
 // The memo's key tells every two texts apart: a lone surrogate is written as

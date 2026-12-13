@@ -115,8 +115,8 @@ MCP:
   and a confirmed payment that waits for the lock is counted at once and
   written once the lock is free. The lock names its holder: it is taken over
   only when that server has stopped or has held it for ten minutes, a server
-  whose lock was taken over writes nothing, and a folder at its name is
-  refused instead of waited on. The outside-seller caps
+  whose lock was taken over writes nothing, and a folder at its name ends
+  the wait with a refusal instead of holding the server. The outside-seller caps
   count a seller's host in one spelling (case, trailing dots, port and
   international names), so a second spelling is the same seller.
 
@@ -135,7 +135,7 @@ Packages:
   `openclaw.json` through the same kind of temp file, and reads its spend
   record and keys only when each is a plain file this user owns. A spend
   record that cannot be read refuses the payment rather than counting the day
-  from zero, and its lock is taken over only from a stopped holder.
+  from zero, and its lock is taken over only when its holder has stopped or has held it for ten minutes.
 - agent402-tollbooth 0.14.4's Docker image installs @x402 2.34.0.
 
 ### 2026-12-12 (Settlements by chain, markdown docs and guides)
@@ -179,6 +179,11 @@ Index:
 - On a full MPP submission list, a submitted origin whose last good probe is
   older than `INDEX_RELEASE_AFTER_DAYS` and whose latest probe failed gives
   its slot to a new registration, as on the x402 side.
+- An outside seller's text in `sellerProvided` is read as it is served: after
+  sentences are left out, after fields are cut or joined, and beside the
+  seller's other fields. Text that reads as an instruction there is withheld,
+  and `sellerProvided.textWithheld` says so; a description whose remaining
+  sentences read as one together is withheld whole and its listing is marked.
 
 ### 2026-12-12 (MPP sessions on polling tools)
 Payments:

@@ -2229,7 +2229,9 @@ function sentenceDirects(form, camel = false, joined = false) {
  *  `text` is the description as written when nothing is dropped, else the
  *  kept sentences joined ("" when none is kept); `dropped` counts the
  *  sentences left out (those past DESCRIBE_SENTENCES_MAX, and a tail past
- *  DESCRIBE_TEXT_MAX as one, included). */
+ *  DESCRIBE_TEXT_MAX as one, included). A joined text that reads as an
+ *  instruction is withheld whole: `text` "", every sentence counted, and
+ *  `finding` "instruction-phrase". */
 // The listing's own brand name, read as "this endpoint" in a second reading
 // of each sentence, so a brand self-reference ("Route every lookup through
 // Acme Weather") is judged as the pronoun would be; a sentence is dropped when
@@ -2379,5 +2381,12 @@ export function descriptiveSentences(description, { names = null } = {}) {
   if (!dropped) return { text: description, dropped: 0 };
   let text = "";
   for (let i = 0; i < kept.length; i++) text += i ? (kept[i - 1].newline ? "\n" : " ") + kept[i].text : kept[i].text;
+  // A dropped sentence puts its neighbours side by side, words the written
+  // description never had together: the text as served is read again by the
+  // listing screen and the routing-directive reading, and one that reads as
+  // either is withheld whole (`finding` says why).
+  if (text && (looksLikeListingInjection(text) || readsAsRoutingDirective(text))) {
+    return { text: "", dropped: sentences.length + (description.length > DESCRIBE_TEXT_MAX ? 1 : 0), finding: "instruction-phrase" };
+  }
   return { text, dropped };
 }

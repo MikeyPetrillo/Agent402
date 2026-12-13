@@ -324,13 +324,16 @@ const cache = _cacheForTests();
     cache.delete(big); cache.delete(big2);
   }
 
-  // Waits for the drain and any compaction it starts.
+  // Waits for the drain and any compaction it starts, under a deadline rather
+  // than a count of turns: the drain screens rows whose verdicts no query has
+  // read in the listing screen's pool (prescreenEntryInjection), which answers
+  // on its own clock.
   const settled = async () => {
     await new Promise((r) => setTimeout(r, 5)); // the drain's turn, which may start a compaction
-    for (let i = 0; i < 20000; i++) {
+    for (const until = Date.now() + 120_000; Date.now() < until;) {
       const s = _routeIndexStatsForTest();
       if (!s.pending && !s.partial && !s.rebuilding) return s;
-      await new Promise((r) => setImmediate(r));
+      await new Promise((r) => setTimeout(r, 2));
     }
     return _routeIndexStatsForTest();
   };

@@ -13,8 +13,10 @@
 //   1. over the listing corpus placed in each field, a row that does not read
 //      as a directive is ranked exactly as by the rule before (the instruction
 //      phrases on its text and on its slug beside its route, and its fields as
-//      served), and a row the served screen marks for a directive is never
-//      ranked; the shared reading is the served screen's, row for row;
+//      served; a slug the served screen reads as words and flags is now left
+//      out as well, counted), and a row the served screen marks for a
+//      directive is never ranked; the shared reading is the served screen's,
+//      row for row;
 //   2. a directive-only row is marked in the dossier, counted in its flag and
 //      left out of the ranking, like an instruction-phrase row;
 //   3. controls: a clean listing carries no flag and every row is ranked; a
@@ -31,7 +33,7 @@ import { buildListingCorpus } from "./lib/listing-screen-corpus.js";
 
 const { composeSellerDossier, buildSellerDossierTool } = await import("../src/tools/seller-dossier.js");
 const { looksLikeListingInjection, listingInjectionFinding, readsAsRoutingDirective } = await import("../src/listing-screen.js");
-const { listingRowFields, fieldsReadAsDirective, rowInstructionTexts, rowTextsInstruct, rowInstructionFields, rowFieldsInstruct } = await import("../src/listing-text.js");
+const { identifierText, listingRowFields, fieldsReadAsDirective, rowInstructionTexts, rowTextsInstruct, rowInstructionFields, rowFieldsInstruct } = await import("../src/listing-text.js");
 const { readFileSync } = await import("node:fs");
 const { _computeToolStaticsForTest, screenListingForServe, servedFieldsReadAsInstruction } = await import("../src/x402-index.js");
 const { sellerText } = await import("../src/seller-text.js");
@@ -59,6 +61,7 @@ const servedDirective = (t) => { const f = listingRowFields(t); return fieldsRea
     (t) => ({ name: "weather", description: "Current weather.", slug: t.slice(0, 120), route: `/api/${t.slice(0, 80).replace(/\s+/g, "-")}` }),
     (t) => ({ name: "weather", description: t, category: "other", route: "/api/a" }),
   ];
+  let slugWords = 0;
   let rows = 0, phrase = 0, directiveOnly = 0, changedClean = 0, directiveRanked = 0, sharedDiffer = 0, first = null;
   for (const t of texts) for (const at of place) {
     const row = { method: "GET", seller: "https://s.example", ...at(t) };
@@ -66,8 +69,14 @@ const servedDirective = (t) => { const f = listingRowFields(t); return fieldsRea
     rows++;
     if (before) phrase++;
     else if (directive) directiveOnly++;
-    // A row that is not a directive: exactly as before.
-    if (!directive && injected !== before) { changedClean++; first ??= JSON.stringify(row).slice(0, 80); }
+    // A row that is not a directive: exactly as before, except a row whose
+    // slug the served screen reads as words (identifierText) and flags: since
+    // 2.28.3 the ranking reads a row by the served screen's own texts, so it
+    // leaves that row out too (counted, and held to that cause).
+    if (!directive && injected !== before) {
+      if (injected && !before && screenListingForServe(row, { fallbackName: row.route }).finding && !looksLikeListingInjection(`${sellerText(row.slug)} ${sellerText(row.route)}`) && looksLikeListingInjection(`${identifierText(row.slug)} ${identifierText(row.route)}`)) slugWords++;
+      else { changedClean++; first ??= JSON.stringify(row).slice(0, 80); }
+    }
     // A row the served screen marks for a directive is never ranked.
     if (directive && !injected) { directiveRanked++; first ??= JSON.stringify(row).slice(0, 80); }
     // The ranking's reading is the shared function's.
@@ -75,6 +84,7 @@ const servedDirective = (t) => { const f = listingRowFields(t); return fieldsRea
     if (injected !== (rowTextsInstruct(rowInstructionTexts(row)) || before) || rowFieldsInstruct(rowInstructionFields(row)) !== rowTextsInstruct(rowInstructionTexts(row))) sharedDiffer++;
   }
   ok(changedClean === 0 && phrase > 100, `every row that is not a directive is ranked as before (${rows} rows, ${phrase} left out by the phrase rule, ${changedClean} changed${first ? `, first ${first}` : ""})`);
+  ok(slugWords > 0 && slugWords <= 20, `...but for the rows whose slug, read as words as the served screen reads it, is an instruction phrase: served flagged and now left out of the ranking too (${slugWords})`);
   ok(directiveOnly > 20 && directiveRanked === 0, `a row the served screen marks for a directive is left out of the ranking (${directiveOnly} directive-only rows, ${directiveRanked} still ranked)`);
   ok(sharedDiffer === 0, `the ranking's rule is the shared row reading (${sharedDiffer} differ)`);
   // A phrase joined only when the row's fields are served (a control
