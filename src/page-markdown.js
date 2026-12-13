@@ -186,7 +186,7 @@ export function htmlToMarkdown(html, { baseUrl = "", pagePath = "/" } = {}) {
     }
     if (t === "hr") return "---";
     if (t === "pre") {
-      const body = textOf(n).replace(/^\n/, "").replace(/\s+$/, "");
+      const body = textOf(n).replace(/^\n/, "").replace(/(?<!\s)\s+$/, "");
       if (!body) return "";
       const f = fenceFor(body);
       const info = fenceInfo(ctx.codeName);

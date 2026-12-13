@@ -64,6 +64,6 @@ export function withStyleSources(policy, sources) {
   const parts = policy.split(";");
   const i = parts.findIndex((p) => /^\s*style-src(\s|$)/i.test(p));
   if (i < 0) return policy;
-  parts[i] = `${parts[i].replace(/\s+$/, "")} ${sources.join(" ")}`;
+  parts[i] = `${parts[i].replace(/(?<!\s)\s+$/, "")} ${sources.join(" ")}`;
   return parts.join(";");
 }

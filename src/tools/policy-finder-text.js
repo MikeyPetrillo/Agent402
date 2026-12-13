@@ -250,7 +250,8 @@ const stated = () => ({ stated: true });
 // The data sale field's clause reading (dataSale below).
 const DATA_SALE_DATA = /\b(?:personal|your|customer|user|visitor|buyer|account)s?'? (?:information|data)\b|\bdata\b/i;
 const DATA_SALE_PERSONAL = /\b(?:personal|your|customer|user|visitor|buyer|account|consumer|member|patient|subscriber)s?'? (?:information|data|details)\b|\bpersonal(?:ly identifiable)? (?:information|data)\b/i;
-const DATA_SALE_EXCEPT = /[,;:]?\s*\b(?:except|unless|other than|apart from|save for|but|however|aside from|excluding)\b/i;
+// The exception word alone (one pass): the main clause keeps the mark before it.
+const DATA_SALE_EXCEPT = /\b(?:except|unless|other than|apart from|save for|but|however|aside from|excluding)\b/i;
 const DATA_SALE_NEG = /\b(?:do not|don't|does not|doesn't|never|will not|won't|not|no)\b[^.]{0,40}?\b(?:sell|sells|rent|rents|sold)\b/i;
 const DATA_SALE_YES = /\b(?:we|it|they|company|may|might|can|could|will|do|does|also|sometimes)\s+(?:also\s+)?(?:sell|sells|rent|rents)\b|\b(?:and|or)\s+(?:sell|sells|rent|rents)\b|\b(?:is|are|be|been|may be|can be)\s+sold\b|\bsells\b/i;
 const DATA_SALE_TOPIC = /\b(?:sell|sells|sold|rent|share|shares|shared|disclose|discloses|disclosed|transfer|transfers|provide|provides|affiliates?|partners?|third|parties|law|required|consent)\b/i;
