@@ -121,6 +121,14 @@ ok(pruned === 2 && left.length === 1 && left[0] === r3.id, `past the year the de
   const held = await C.holdChildSafetyEvent(h1.id, { until, reason: "preservation request PR-1", reviewer: "reviewer-b" }, { now: t });
   ok(held.legalHold?.until === until && held.status === "not-reportable", "the hold is kept on the row and the status is unchanged");
   ok((await C.childSafetyOperatorView(t)).legalHolds === 1, "the operator view counts rows under a hold");
+  // A build that prunes by preserveUntil alone (an older one, after a
+  // rollback) keeps the held row: the hold raised its preserveUntil to the hold's end.
+  const olderPrune = (r, at) => r.status !== "new" && Date.parse(r.preserveUntil) < at;
+  const atYear = t + C.CHILD_SAFETY_PRESERVE_MS + 1000;
+  const viewRows = (await C.childSafetyOperatorView(t)).rows;
+  const heldRow = viewRows.find((r) => r.id === h1.id), controlRow = viewRows.find((r) => r.id === h2.id);
+  ok(held.preserveUntil === until && !olderPrune(heldRow, atYear), `a hold raises preserveUntil to its end, so an older build's prune keeps the row (${heldRow.preserveUntil})`);
+  ok(olderPrune(controlRow, atYear), "CONTROL: the unheld row's preserveUntil is unchanged and an older build's prune removes it");
   const past = t + C.CHILD_SAFETY_PRESERVE_MS + 1000;
   await C.pruneChildSafetyEvents({ now: past });
   const ids = (await C.childSafetyOperatorView(past)).rows.map((r) => r.id);

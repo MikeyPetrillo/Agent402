@@ -56,7 +56,9 @@
 // past it; a new row is never pruned. A legal hold (POST
 // /__operator/child-safety-events/hold: until, reason) keeps a row past its
 // preserveUntil until the hold ends or is released (release, reason); the
-// prune never removes a row under a hold that has not ended.
+// prune never removes a row under a hold that has not ended. A hold also
+// raises preserveUntil to its end (the row's own date kept on the hold and
+// put back on release), so a build that prunes by preserveUntil alone keeps it.
 //
 // HISTORY. Every mark, hold and release appends { at, action, reviewer,
 // detail } to the row's history (the last CHILD_SAFETY_HISTORY_MAX), so a row
@@ -290,6 +292,11 @@ export async function markChildSafetyEvent(id, { status, reportId = null, reason
     noteHistory(row, now, "reported", reviewer, clip(reportId, 120));
     row.status = "reported"; row.reportId = clip(reportId, 120); row.reportedAt = new Date(now).toISOString();
     row.preserveUntil = new Date(now + CHILD_SAFETY_PRESERVE_MS).toISOString();
+    // Under a hold the row's own date moves and preserveUntil stays at least the hold's end.
+    if (row.legalHold?.until) {
+      row.legalHold.preserveUntilBefore = row.preserveUntil;
+      row.preserveUntil = new Date(Math.max(Date.parse(row.preserveUntil), Date.parse(row.legalHold.until) || 0)).toISOString();
+    }
     row.blockedWallet = normalizePayerAddress(row.payer);
     row.frozenCreditsKey = null;
     if (row.blockedWallet) row.enforcement = { kind: "wallet-blocked", wallet: row.blockedWallet };
@@ -333,13 +340,20 @@ export async function holdChildSafetyEvent(id, { until = null, reason = null, re
   if (!reason || typeof reason !== "string" || !reason.trim()) throw Object.assign(new Error("reason is required"), { statusCode: 400 });
   if (release === true) {
     if (!row.legalHold) throw Object.assign(new Error("the row has no legal hold"), { statusCode: 400 });
+    // The row's own preserve date comes back: the next prune may remove it.
+    if (row.legalHold.preserveUntilBefore) row.preserveUntil = row.legalHold.preserveUntilBefore;
     row.legalHold = null;
     noteHistory(row, now, "hold-released", reviewer, reason);
   } else {
     const t = typeof until === "string" ? Date.parse(until) : NaN;
     if (!Number.isFinite(t) || t <= now) throw Object.assign(new Error("until must be a future ISO time"), { statusCode: 400 });
     if (t - now > CHILD_SAFETY_HOLD_MAX_MS) throw Object.assign(new Error("until is more than ten years ahead"), { statusCode: 400 });
-    row.legalHold = { until: new Date(t).toISOString(), reason: clip(reason, 500), at: new Date(now).toISOString() };
+    // preserveUntil is raised to the hold's end as well, so a build that
+    // prunes by preserveUntil alone (an older one, after a rollback) keeps
+    // the row; the row's own date is kept on the hold and comes back on release.
+    const before = row.legalHold?.preserveUntilBefore || row.preserveUntil;
+    row.legalHold = { until: new Date(t).toISOString(), reason: clip(reason, 500), at: new Date(now).toISOString(), preserveUntilBefore: before };
+    row.preserveUntil = new Date(Math.max(Date.parse(before) || 0, t)).toISOString();
     noteHistory(row, now, "hold", reviewer, `${row.legalHold.until}: ${row.legalHold.reason}`);
   }
   await putRow(row);
