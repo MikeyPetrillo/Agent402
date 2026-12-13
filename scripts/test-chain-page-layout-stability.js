@@ -33,9 +33,11 @@ await Promise.all(chains.map(async (c) => {
 
 // --- the H1 wrap div: reserved-height class present on every chain, not just
 // some (a partial rollout would silently un-fix exactly the chains most
-// likely to have a long name). ---
+// likely to have a long name). The class is read as one token of the
+// wrapper's class list (the shell adds its page-head marks beside it), and the
+// h1 must open right inside that wrapper. ---
 {
-  const missing = chains.filter((c) => !/class="ml-chain-h1-wrap"/.test(pages.get(c)));
+  const missing = chains.filter((c) => !/<div class="(?:[^"]* )?ml-chain-h1-wrap(?: [^"]*)?"[^>]*>\s*<h1[\s>]/.test(pages.get(c)));
   ok(missing.length === 0, `every chain page's H1 wrapper carries the reserved-height class${missing.length ? ` (missing: ${missing.join(", ")})` : ""}`);
 }
 
