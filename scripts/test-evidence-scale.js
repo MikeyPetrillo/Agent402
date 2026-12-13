@@ -84,7 +84,9 @@ const files = [];
 // A coin search names how a symbol matched under this key: a match kind, not a reading's certainty (a pinned public shape).
 const NOT_A_CONFIDENCE = { "tools/crypto-markets-kit.js": ["exact"] };
 const WORD_RE = /\bconfidence"?\s*(?::|===|!==|=)\s*"([A-Za-z_ -]+)"/g;
-const WRITERS = { "tools/image-describe-kit.js": "image-describe", "tools/named-entities-kit.js": "named-entities", "tools/official-site-kit.js": "official-site", "tools/room-rows.js": "room-types", "skills.js": "room-types" };
+const WRITERS = { "tools/image-describe-kit.js": "image-describe", "tools/named-entities-kit.js": "named-entities", "tools/official-site-kit.js": "official-site", "tools/room-rows.js": "room-types", "skills.js": "room-types",
+  // The rule image-describe's `overall` and the room types pack's photo answer share.
+  "tools/photo-overall.js": ["image-describe", "room-types"] };
 const off = [], unlisted = [];
 for (const f of files) {
   const rel = f.slice(SRC.length);
@@ -93,7 +95,7 @@ for (const f of files) {
     if (m[1] === "number" || m[1] === "string") continue; // a typeof comparison
     if ((NOT_A_CONFIDENCE[rel] || []).includes(m[1])) continue;
     if (!CONFIDENCE_WORDS.includes(m[1]) && m[1] !== CONFIDENCE_NONE) off.push(`${rel}: ${m[1]}`);
-    if (!WRITERS[rel] || !CONFIDENCE_WORD_TOOLS.includes(WRITERS[rel])) unlisted.push(rel);
+    if (!WRITERS[rel] || ![WRITERS[rel]].flat().every((t) => CONFIDENCE_WORD_TOOLS.includes(t))) unlisted.push(rel);
   }
 }
 ok(off.length === 0, `every confidence word in the source is on the scale (${off.join(", ") || "none off"})`);
