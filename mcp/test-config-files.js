@@ -28,7 +28,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readOwnFile, appendOwnFile } from "./staged-write.js";
-import { SpendLedger, lockFile, pendingChanges, flushSpendFile } from "./spend-ledger.js";
+import { SpendLedger, lockFile, pendingChanges, flushSpendFile, updateSpendFile } from "./spend-ledger.js";
 import { OutsideCaps } from "./outside-caps.js";
 import { createHeldPayments } from "./held-payments.js";
 import { otherServersHeld, createSessionStore, SESSIONS_FILE } from "./mpp-session-pay.js";
@@ -205,7 +205,10 @@ if (process.platform === "win32") {
       const pd = tmp(), pf = join(pd, "spend.json");
       const holderSrc = `import { lockBeside } from ${JSON.stringify(new URL("./staged-write.js", import.meta.url).href)};
         const r = lockBeside(${JSON.stringify(pf)}); process.stdout.write(r ? "locked\\n" : "no\\n"); setInterval(() => {}, 1000);`;
-      const child = spawn(process.execPath, ["--input-type=module", "-e", holderSrc], { stdio: ["ignore", "pipe", "inherit"] });
+      const child = spawn(process.execPath, ["--input-type=module", "-e", holderSrc], { stdio: ["ignore", "pipe", "ignore"] });
+      // A failed check exits at once: the paused holder never outlives this run.
+      const reap = () => { try { process.kill(child.pid, "SIGKILL"); } catch { /* gone */ } };
+      process.on("exit", reap);
       await new Promise((r) => child.stdout.on("data", (b) => { if (String(b).includes("locked")) r(); }));
       process.kill(child.pid, "SIGSTOP");
       const old2 = (Date.now() - 60_000) / 1000;
@@ -236,6 +239,13 @@ if (process.platform === "win32") {
       mine();
       ok(readFileSync(`${pf}.lock`, "utf8") === theirs, "and its release leaves the other holder's lock in place");
       rmSync(`${pf}.lock`);
+      // A write whose lock another server took over while it ran writes nothing; it waits and lands later.
+      const beforeTk = readFileSync(pf, "utf8");
+      let once = true;
+      const tk = updateSpendFile(pf, (doc) => { if (once) { once = false; writeFileSync(`${pf}.lock`, theirs); } return { ...doc, takenOver: true }; });
+      ok(tk === "pending" && readFileSync(pf, "utf8") === beforeTk && readFileSync(`${pf}.lock`, "utf8") === theirs, "a write whose lock was taken over mid-write writes nothing and keeps the change");
+      rmSync(`${pf}.lock`);
+      ok(flushSpendFile(pf) === "written" && JSON.parse(readFileSync(pf, "utf8")).takenOver === true, "control: the kept change lands once the lock is free");
       // Anything at the lock's name that is not a plain file: refused at the deadline, never a spin.
       mkdirSync(`${pf}.lock`);
       const dirLock = timed(() => lockFile(pf, { waitMs: 200 }));
