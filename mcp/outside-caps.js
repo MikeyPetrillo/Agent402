@@ -22,9 +22,10 @@
 // for this wallet until a server takes them over, are counted here too.
 // A payment whose outcome is unknown is counted as spent (the safe direction).
 import { maxOf } from "./spread-safe.js";
-import { readFileSync, writeFileSync, renameSync, chmodSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ensureConfigDir } from "./config-dir.js";
+import { writeFileStaged } from "./staged-write.js";
 import { dayKey, nextDayStart, lockFile } from "./spend-ledger.js";
 import { otherServersHeld } from "./mpp-session-pay.js";
 
@@ -219,10 +220,7 @@ export class OutsideCaps {
       const sellers = { ...(prev.sellers || {}) };
       for (const k of keys) sellers[k] = (Number(sellers[k]) || 0) + micro;
       const out = { version: 1, unit: "micro-USD", ...doc, outside: { day, totalMicro: (Number(prev.totalMicro) || 0) + micro, sellers } };
-      const tmp = `${this.file}.${process.pid}.tmp`;
-      writeFileSync(tmp, JSON.stringify(out) + "\n", { mode: 0o600 });
-      if (process.platform !== "win32") { try { chmodSync(tmp, 0o600); } catch { /* umask applied */ } }
-      renameSync(tmp, this.file);
+      writeFileStaged(this.file, JSON.stringify(out) + "\n");
     } finally { unlock(); }
   }
 }

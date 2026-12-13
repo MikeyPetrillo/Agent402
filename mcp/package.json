@@ -29,6 +29,7 @@
     "config-dir.js",
     "spend-ledger.js",
     "key-store.js",
+    "staged-write.js",
     "media-output.js",
     "local-files.js",
     "setup.js",

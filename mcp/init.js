@@ -29,12 +29,13 @@
 // the file is backed up and replaced atomically, and the new version is run
 // once with --version so the first launch after the upgrade has nothing to
 // download.
-import { readFileSync, writeFileSync, existsSync, copyFileSync, statSync, lstatSync, realpathSync, mkdirSync, renameSync, chmodSync } from "node:fs";
-import { createHash, randomBytes } from "node:crypto";
+import { readFileSync, existsSync, statSync, lstatSync, realpathSync, mkdirSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runCommand } from "./key-store.js";
+import { writeFileStaged } from "./staged-write.js";
 import { makeWallet, untrustedKeyText } from "./wallet-new.js";
 import { DAY_CAP_HOW } from "./spend-ledger.js";
 import { openStdioSession, resultText } from "./stdio-call.js";
@@ -237,10 +238,9 @@ export const backupPathOf = (path) => `${path}.agent402-backup-last`;
  *  with the file's own mode; returns its path. */
 export function backupFile(path) {
   const dest = backupPathOf(path);
-  const tmp = `${dest}.${randomBytes(6).toString("hex")}.tmp`;
-  copyFileSync(path, tmp);
-  try { chmodSync(tmp, statSync(path).mode & 0o777); } catch { /* the copy keeps the default mode */ }
-  renameSync(tmp, dest);
+  let mode = 0o600;
+  try { mode = statSync(path).mode & 0o777; } catch { /* the copy is private */ }
+  writeFileStaged(dest, readFileSync(path), { mode });
   return dest;
 }
 
@@ -255,9 +255,7 @@ function writeConfig(path, text, existed) {
   let mode = 0o600;
   if (existed) { backup = backupFile(target); try { mode = statSync(target).mode & 0o777; } catch { /* keep 0600 */ } }
   mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
-  const tmp = `${target}.${randomBytes(6).toString("hex")}.tmp`;
-  writeFileSync(tmp, text, { mode, flag: "wx" });
-  renameSync(tmp, target);
+  writeFileStaged(target, text, { mode });
   return backup;
 }
 

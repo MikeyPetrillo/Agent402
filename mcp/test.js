@@ -95,6 +95,8 @@ await import("./test-mpp-session.js");
 await import("./test-pay-fetch-surface.js");
 // 0-held) payments sent with no booked outcome stay held across a restart (./test-held-payments.js).
 await import("./test-held-payments.js");
+// 0-stage) files staged in the config folder never follow a planted link (./test-staged-write.js).
+await import("./test-staged-write.js");
 // 0-mpp) pay.fetch pays MPP Tempo charges, card charges through Link (opt-in), and links funding when short (./test-pay-mpp.js).
 await import("./test-pay-mpp.js");
 // 0-bundle) the one-click desktop bundle and its manifest (./test-bundle.js).

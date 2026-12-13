@@ -21,8 +21,9 @@
 // checks and raises the total in one step under a lock beside the file: the
 // file, not a process's memory, holds the day. Keys another writer put in the
 // document are kept. A lock that cannot be taken refuses the payment.
-import { readFileSync, writeFileSync, renameSync, mkdirSync, chmodSync, openSync, closeSync, unlinkSync, statSync } from "node:fs";
+import { readFileSync, mkdirSync, openSync, closeSync, unlinkSync, statSync } from "node:fs";
 import { dirname } from "node:path";
+import { writeFileStaged } from "./staged-write.js";
 import { knownAsset, signedAmountOf, signedPaymentProblem, signedValidityProblem } from "./known-assets.js";
 
 /** The per-call cap every entry point applies unless told otherwise (USD). */
@@ -79,10 +80,7 @@ export function createSpendBook({ file = null, now = () => Date.now() } = {}) {
   };
   const writeDoc = (doc) => {
     mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-    const tmp = `${file}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(doc) + "\n", { mode: 0o600 });
-    try { chmodSync(tmp, 0o600); } catch { /* best effort */ }
-    renameSync(tmp, file);
+    writeFileStaged(file, JSON.stringify(doc) + "\n");
   };
   const roll = () => { const d = dayOf(now()); if (state.day !== d) state = { day: d, signedUsd: 0 }; };
   /** Check `usd` against what `dailyUsd` leaves and raise the total, in one

@@ -519,6 +519,60 @@ await p.close();
   rmSync(home, { recursive: true, force: true });
 }
 
+// ---- staged writes never follow a planted link (./staged-write.js) ----------
+// Another local user who can write the state folder may plant a symbolic link
+// where a writer used to stage (`<file>.<pid>.tmp`) or at the file itself: the
+// link's target keeps its content and mode, and the write still lands as a
+// private plain file.
+if (process.platform !== "win32") {
+  const { lstatSync, readdirSync } = await import("node:fs");
+  const { createSpendBook } = await import("./spend.js");
+  const { writeFileStaged } = await import("./staged-write.js");
+  const victimOf = (d) => { const v = join(d, "victim.txt"); writeFileSync(v, "victim\n"); chmodSync(v, 0o644); return v; };
+  const untouched = (v) => readFileSync(v, "utf8") === "victim\n" && (statSync(v).mode & 0o777) === 0o644;
+  const noTemps = (d) => readdirSync(d).filter((n) => n.endsWith(".tmp") && !lstatSync(join(d, n)).isSymbolicLink()).length === 0;
+  // The day's spend record, with a link at the old staging name.
+  {
+    const d = mkdtempSync(join(tmpdir(), "a402-oc-stage-"));
+    const v = victimOf(d);
+    const sf = join(d, "spend.json");
+    symlinkSync(v, `${sf}.${process.pid}.tmp`);
+    const r = createSpendBook({ file: sf }).reserve(0.25, 10);
+    const doc = JSON.parse(readFileSync(sf, "utf8"));
+    ok(r.ok && untouched(v) && !lstatSync(sf).isSymbolicLink() && doc.signedUsd === 0.25 && (statSync(sf).mode & 0o777) === 0o600 && noTemps(d), "the spend record is written as a private plain file; a link at <file>.<pid>.tmp is not followed (its target keeps content and mode)");
+    rmSync(d, { recursive: true, force: true });
+  }
+  // A guessed staging name that already exists is refused; nothing is written through it.
+  {
+    const d = mkdtempSync(join(tmpdir(), "a402-oc-stage-"));
+    const v = victimOf(d);
+    const f = join(d, "f.json");
+    writeFileSync(f, "old\n", { mode: 0o600 });
+    symlinkSync(v, join(d, "guessed.tmp"));
+    let code = null;
+    try { writeFileStaged(f, "new\n", { stagingName: "guessed.tmp" }); } catch (e) { code = e?.code; }
+    ok(code === "EEXIST" && untouched(v) && readFileSync(f, "utf8") === "old\n" && lstatSync(join(d, "guessed.tmp")).isSymbolicLink(), "a staging name that already exists (a guessed name) is refused: the target and the file keep their content, and the planted link is left as it was");
+    writeFileStaged(f, "new\n");
+    ok(readFileSync(f, "utf8") === "new\n" && (statSync(f).mode & 0o777) === 0o600 && noTemps(d), "control: a plain staged write replaces the file at 0600 and leaves no temp file");
+    writeFileStaged(f, "kept mode\n", { mode: 0o640 });
+    ok((statSync(f).mode & 0o777) === 0o640, "control: a staged write keeps the mode it is given");
+    rmSync(d, { recursive: true, force: true });
+  }
+  // `setup --credits-key`: a link planted at credits.key is replaced, not written through.
+  {
+    const home = mkdtempSync(join(tmpdir(), "a402-oc-stage-"));
+    const v = victimOf(home);
+    mkdirSync(join(home, "agent402"), { recursive: true });
+    symlinkSync(v, join(home, "agent402", "credits.key"));
+    const env = { ...process.env, AGENT402_OPENCLAW_HOME: home, AGENT402_UPSTREAM: upstream };
+    delete env.AGENT402_CREDITS_KEY;
+    const r = await run(["cli.js", "setup", "--credits-key", key, "--write"], env);
+    const kf = join(home, "agent402", "credits.key");
+    ok(r.status === 0 && untouched(v) && !lstatSync(kf).isSymbolicLink() && readFileSync(kf, "utf8").trim() === key && (statSync(kf).mode & 0o777) === 0o600 && (statSync(join(home, "openclaw.json")).mode & 0o777) === 0o600 && noTemps(join(home, "agent402")) && noTemps(home), `setup stores the credits key as a private plain file over a planted link, whose target keeps content and mode (${r.status} ${r.stderr.slice(0, 200)})`);
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+
 
 // ---- proxy: browser-hostile on loopback, Idempotency-Key passthrough ----------
 {

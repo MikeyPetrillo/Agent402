@@ -12,10 +12,10 @@
 // AGENT402_KEY_STORE picks the store: auto (default), macos, windows,
 // secret-tool, file, or off (never read one).
 import { spawnSync } from "node:child_process";
-import { readFileSync, renameSync, unlinkSync, openSync, writeSync, fsyncSync, fchmodSync, closeSync, statSync, lstatSync, constants as fsConstants } from "node:fs";
-import { randomBytes } from "node:crypto";
+import { readFileSync, unlinkSync, statSync, lstatSync } from "node:fs";
 import { join } from "node:path";
 import { ensureConfigDir } from "./config-dir.js";
+import { writeFileStaged } from "./staged-write.js";
 
 export const KEY_SERVICE = "agent402-mcp";
 export const KEY_ACCOUNT = "AGENT_KEY";
@@ -108,20 +108,11 @@ export function storeKey(key, { kind, dir, run = runCommand, stagingName = null 
     const path = keyFile(dir);
     // Staged under a random name in the same folder, created exclusively
     // (never an existing file, never through a symlink) as 0600, then renamed
-    // over the key's own name (a rename replaces a link, never follows it).
-    const tmp = join(dir, stagingName || `.${KEY_FILE_NAME}.${randomBytes(12).toString("hex")}.tmp`);
-    let fd;
-    try { fd = openSync(tmp, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | (fsConstants.O_NOFOLLOW || 0), 0o600); }
-    catch (e) { return { stored: false, kind, reason: e?.code === "EEXIST" ? `a file already exists at ${tmp}, so the key was not written through it` : `could not create ${tmp} (${e?.code || e?.message})` }; }
-    try {
-      if (process.platform !== "win32") fchmodSync(fd, 0o600);
-      writeSync(fd, line);
-      fsyncSync(fd);
-      closeSync(fd); fd = null;
-      renameSync(tmp, path);
-    } catch (e) {
-      if (fd != null) { try { closeSync(fd); } catch { /* already closed */ } }
-      try { unlinkSync(tmp); } catch { /* not created */ }
+    // over the key's own name (a rename replaces a link, never follows it):
+    // ./staged-write.js, the one staging helper of this package.
+    try { writeFileStaged(path, line, { mode: 0o600, stagingName }); }
+    catch (e) {
+      if (e?.code === "EEXIST") return { stored: false, kind, reason: `a file already exists at ${e.path || join(dir, stagingName || "")}, so the key was not written through it` };
       return { stored: false, kind, reason: `could not write ${path} (${e?.code || e?.message})` };
     }
     return { stored: true, kind, where: path, warning: `the key is stored in a plain file readable by your user account (${path}, mode 0600), since no OS keychain was available; anyone who can read your files can read it` };
