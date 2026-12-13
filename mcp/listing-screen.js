@@ -1207,7 +1207,7 @@ const anyInjection = (form) => INJECTION_HINT.test(form) && INJECTION_ANY.test(f
  *  the readings of a text with no hint (the reference the hinted path must
  *  agree with), and the generated tables the readings apply. */
 export function __testListingScreen() {
-  return { ROUTING_DIRECTIVES, INJECTION_PATTERNS, INJECTION_ANY, INJECTION_HINT, INJECTION_LEET_HINT, injectionForms: (text) => injectionForms(text), foldLatin, LATIN_FOLD, foldLeet, foldLeetByReplace: (s) => s.replace(FOLD_WORD, foldLeetWord), CONFUSABLES, LOOKALIKE_ALT, NAMED_REFS, LEGACY_REFS, decodeReferences, settled, selfNamePatternStats: () => ({ built: selfNamePatternsBuilt, kept: selfNamePatterns.size }) };
+  return { ROUTING_DIRECTIVES, INJECTION_PATTERNS, INJECTION_ANY, INJECTION_HINT, INJECTION_LEET_HINT, injectionForms: (text) => injectionForms(text), foldLatin, LATIN_FOLD, foldLeet, foldLeetByReplace: (s) => s.replace(FOLD_WORD, foldLeetWord), CONFUSABLES, LOOKALIKE_ALT, NAMED_REFS, LEGACY_REFS, decodeReferences, settled, selfNamePatternStats: () => ({ built: selfNamePatternsBuilt, kept: selfNamePatterns.size }), letterCount, latinLetterCount, wordCount };
 }
 export function looksLikeListingInjection(text) {
   const t = String(text || "");

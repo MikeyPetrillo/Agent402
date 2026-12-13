@@ -285,6 +285,8 @@ const servedClean = (answer) => envelopesOf(answer).every((e) => T.servedTextFin
         { method: "GET", path: "/forecast", description: "Five day forecast.", inputExample: { city: "paris" } }],
       url: "https://acme.example/weather", icon: "https://acme.example/icon.png",
     },
+    // With no record in it, only the serving-order reading reads the realm.
+    "MPP seller with no records (realm beside the names)": { sellerName: "Acme Weather", realm: "acme-weather", name: "Weather", description: "Current weather for any city.", category: "weather" },
     "decide plan row (inputs by token)": { name: "Weather", description: "Hourly weather for any city.", inputs: { field1: "The city to read.", field2: "Units, metric or imperial." }, slug: "weather" },
     "tags written as records (a seller's OpenAPI tags)": { name: "Weather", tags: [{ name: "weather", description: "Weather data." }, { name: "forecast", description: "Forecast data." }] },
     "a record nested two deep": { sellerName: "Acme", provider: { name: "Acme", title: "Labs" }, endpoints: [{ description: "Current weather.", inputExample: { where: { city: "london", country: "uk" } } }] },
