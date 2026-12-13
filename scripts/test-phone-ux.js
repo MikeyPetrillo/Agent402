@@ -133,7 +133,7 @@ try {
   };
   for (const path of ["/tools/weather-current", "/tools/image-thumbnail", "/start", "/quickstart", "/integrations/openai", "/docs/Getting-Started", "/sell", "/"]) {
     const p = await open(path, 390);
-    const r = await p.evaluate(`(${splitWords})()`);
+    const r = await p.evaluate(splitWords);
     ok(r.split.length === 0 && r.sw <= r.cw + 1, `${path} at 390 px: no code or URL word splits across lines and the page does not scroll sideways (${JSON.stringify(r)})`);
     await p.close();
   }
@@ -145,14 +145,17 @@ try {
     const url = codeBlock("https://agent402.tools/mcp/credits/connector-address-for-a-signed-in-app", { name: "the connector address" });
     const cmd = codeBlock("npx-y-agent402-mcp-at-a-version-with-a-very-long-unbroken-command-token-here", { name: "a command" });
     const p = await open("/start", 390);
-    const r = await p.evaluate(`(() => { const m = document.querySelector("main"); const g = document.createElement("div"); g.style.cssText = "display:grid;grid-template-columns:1fr"; g.innerHTML = '<div>' + ${JSON.stringify(url)} + ${JSON.stringify(cmd)} + '</div>'; m.prepend(g); return (${splitWords})(); })()`);
+    // The blocks go in as an argument, never spliced into code.
+    await p.evaluate((blocks) => { const m = document.querySelector("main"); const g = document.createElement("div"); g.style.cssText = "display:grid;grid-template-columns:1fr"; g.innerHTML = `<div>${blocks}</div>`; m.prepend(g); }, url + cmd);
+    const r = await p.evaluate(splitWords);
     ok(/<wbr>/.test(url) && /ml-code-wrap/.test(url) && r.split.length === 0 && r.sw <= r.cw + 1, `the code block at 390 px: a long URL breaks at its seams and a long command scrolls in its box, no word split, no sideways page (${JSON.stringify(r)})`);
     await p.close();
   }
   {
     // Control: an address forced to break anywhere in a narrow box is reported.
     const p = await open("/start", 390);
-    const r = await p.evaluate(`(() => { const m = document.querySelector("main"); const pre = document.createElement("pre"); pre.style.cssText = "width:120px;white-space:pre-wrap;word-break:break-all"; pre.textContent = "https://agent402.tools/mcp/credits"; m.prepend(pre); return (${splitWords})(); })()`);
+    await p.evaluate(() => { const m = document.querySelector("main"); const pre = document.createElement("pre"); pre.style.cssText = "width:120px;white-space:pre-wrap;word-break:break-all"; pre.textContent = "https://agent402.tools/mcp/credits"; m.prepend(pre); });
+    const r = await p.evaluate(splitWords);
     ok(r.split.length > 0, `control: an address split mid-word in a narrow box is reported (${JSON.stringify(r.split)})`);
     await p.close();
   }

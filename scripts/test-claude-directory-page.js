@@ -70,10 +70,12 @@ const text = pageText(html);
 }
 
 // ---- the tool table: the served list, derived -------------------------------------
+// Every character a pattern reads as syntax, escaped (a name's dots, a price's $).
+const reEscape = (t) => String(t).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const rows = directoryDocsRows(catalog, { identityBound });
 ok(rows.length === served.length + 2 && rows.at(-2).name === "tools.search" && rows.at(-1).name === "credits.balance" && rows.slice(-2).every((r) => r.price === "Free"), `the table is the served tools plus the two free ones (${rows.length} rows)`);
 for (const e of served) {
-  const row = new RegExp(`<code[^>]*>${e.name.replace(".", "\\.")}</code></td><td[^>]*>[^<]*</td><td[^>]*>${displayPrice(e.def.price).replace("$", "\\$")}</td>`);
+  const row = new RegExp(`<code[^>]*>${reEscape(e.name)}</code></td><td[^>]*>[^<]*</td><td[^>]*>${reEscape(displayPrice(e.def.price))}</td>`);
   ok(row.test(html), `${e.name}: listed at its catalog price ${displayPrice(e.def.price)}`);
 }
 const marked = rows.filter((r) => r.modelBacked).map((r) => r.name);

@@ -23,6 +23,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { bootServer } from "./lib/boot-server.js";
 import { oursMs } from "./lib/ours-clock.js";
 import { markExternalLinks, ledgerShell } from "../src/ledger-chrome.js";
+import { stripElements, stripTags } from "./lib/html-text.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -73,7 +74,7 @@ try {
     const at = html.indexOf("<main"), end = html.lastIndexOf("</main>");
     if (at < 0 || end < 0) continue;
     read++;
-    const main = html.slice(at, end).replace(/<(script|style|pre|textarea)\b[^>]*>[\s\S]*?<\/\1>/gi, "");
+    const main = stripElements(html.slice(at, end), ["script", "style", "pre", "textarea"], "");
     for (const m of main.matchAll(/<a\b((?:"[^"]*"|'[^']*'|[^'">])*)>([\s\S]*?)<\/a>/gi)) {
       const href = decode((m[1].match(/\shref="([^"]*)"/i) || [, ""])[1]);
       let host = "";
@@ -82,7 +83,7 @@ try {
       if (host && !own.has(host)) {
         external++;
         if (!/\srel="[^"]*\bnoopener\b/i.test(m[1])) noRel.push(`${path} ${href.slice(0, 60)}`);
-        if (!arrow && !/<img\b|<svg\b/i.test(m[2]) && m[2].replace(/<[^>]*>/g, "").trim()) noArrow.push(`${path} ${href.slice(0, 60)}`);
+        if (!arrow && !/<img\b|<svg\b/i.test(m[2]) && stripTags(m[2], "").trim()) noArrow.push(`${path} ${href.slice(0, 60)}`);
       } else if (arrow) internalArrow.push(`${path} ${href.slice(0, 60)}`);
     }
   }

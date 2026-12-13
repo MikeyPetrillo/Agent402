@@ -154,16 +154,18 @@ const gaps = Object.keys(SETTLEMENT_READER_GAPS).sort();
   };
   const { installEgressMeter } = await import("../src/egress-meter.js");
   installEgressMeter();
+  // The provider's own host or a host under it, by whole labels.
+  const isAlchemy = (h) => h === "alchemy.com" || h.endsWith(".alchemy.com");
   process.env.HARDCAP_ALCHEMY_CALLS = "0";
   try {
     const wallet = "0x" + "d".repeat(40);
     const r = await runLeaderboard({ chain: "polygon", bazaar: false, fundingScan: false, reportRpc: true, spanBlocks: 100, rpcs: ["https://polygon-mainnet.g.alchemy.com/v2/TESTKEY", "https://polygon.public.example"], crawledWallets: async () => new Map([[wallet, new Set(["https://s"])]]) });
-    ok(!seen.some((h) => h.endsWith("alchemy.com")) && seen.includes("polygon.public.example"), `past the Alchemy ceiling no read reaches Alchemy; the public host answers (${[...new Set(seen)].join(",")})`);
+    ok(!seen.some(isAlchemy) && seen.includes("polygon.public.example"), `past the Alchemy ceiling no read reaches Alchemy; the public host answers (${[...new Set(seen)].join(",")})`);
     ok(r.rpcScan?.getLogsCalls === 1 && r.rpcScan.hosts["polygon.public.example"] === 1 && !JSON.stringify(r.rpcScan).includes("TESTKEY"), "the scan reports its eth_getLogs calls by answering host, never the key");
     process.env.HARDCAP_ALCHEMY_CALLS = "off";
     seen.length = 0;
     await runLeaderboard({ chain: "polygon", bazaar: false, fundingScan: false, reportRpc: true, spanBlocks: 100, rpcs: ["https://polygon-mainnet.g.alchemy.com/v2/TESTKEY", "https://polygon.public.example"], crawledWallets: async () => new Map([[wallet, new Set(["https://s"])]]) });
-    ok(seen.some((h) => h.endsWith("alchemy.com")), "control: with the ceiling off the same scan reads Alchemy first");
+    ok(seen.some(isAlchemy), "control: with the ceiling off the same scan reads Alchemy first");
   } finally { delete process.env.HARDCAP_ALCHEMY_CALLS; globalThis.fetch = realFetch; }
 }
 

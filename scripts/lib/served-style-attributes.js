@@ -14,11 +14,19 @@ const TAG = /<([a-zA-Z][a-zA-Z0-9-]*)((?:\s+[^\s"'<>\/=]+(?:\s*=\s*(?:"[^"]*"|'[
 const ATTR = /\s+([^\s"'<>\/=]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?/g;
 
 export function styleAttributesIn(html) {
-  const text = String(html).replace(RAW, (m) => {
-    // Keep the opening tag of a raw element (its own attributes count), drop its body.
-    const open = m.match(/^<(script|style|textarea|title)\b[^>]*>/i);
-    return open ? open[0] : "";
-  });
+  // The page's markup, read only for its attributes (never served): a raw
+  // element keeps its opening tag (its own attributes count) and drops its
+  // body, and a comment drops whole.
+  const page = String(html);
+  const parts = [];
+  let last = 0;
+  for (const m of page.matchAll(RAW)) {
+    const open = /^<(script|style|textarea|title)\b[^>]*>/i.exec(m[0]);
+    parts.push(page.slice(last, m.index), open ? open[0] : "");
+    last = m.index + m[0].length;
+  }
+  parts.push(page.slice(last));
+  const text = parts.join("");
   const out = [];
   for (const t of text.matchAll(TAG)) {
     for (const a of t[2].matchAll(ATTR)) {
