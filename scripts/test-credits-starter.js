@@ -276,17 +276,15 @@ ok(out.ok === false && out.reason === "insufficient" && out.starter === true, "a
   recordServedCall("weather-current", "usdc");
   const ctl = getStats({ wallet: "0x0", network: "base", toolCount: 1, baseUrl: "", prices: {} }).toolCallsServed;
   ok(ctl.viaUSDC === before.viaUSDC + 1 && getDailyCalls().reduce((s, d) => s + d.usdc, 0) === daily0 + 1, "control: the counters read here do move for a paid call (the method before this change fell through to viaUSDC)");
-  // The served-call writer in server.js names the method from the gate's mark,
-  // and the settlement block (PostHog settlement, route-purchase attribution,
-  // the sales ledger) is skipped for it: read from the source the server runs.
-  const { readFileSync } = await import("node:fs");
-  const srv = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
-  ok(/req\.creditsSettled \? \(req\.creditsStarter === true \? "starter" : "credits"\)/.test(srv) && /if \(!FREE_MODE && method !== "starter"\) whenTempoLedgerPayerKnown\(req, "sales"/.test(srv), "server.js books a starter call as method starter and skips its settlement and sale block");
-  const tc = readFileSync(new URL("../src/traffic-classifier.js", import.meta.url), "utf8");
-  ok(/const paidReceipt = res\.statusCode < 300 && req\.creditsStarter !== true && /.test(tc), "the traffic classifier never reads a starter call as a paid receipt");
+  // The server's own path (the sale and PostHog skip in server.js, the
+  // traffic classifier, the funnel) is proven on a booted server with a real
+  // starter-paid call and a bought control: scripts/test-credits-starter-boot.js.
   const { settledResponse } = await import("../src/funnel.js");
   const res = { statusCode: 200, getHeader: (k) => (k === "x-credits-balance" ? "0.24" : null) };
   ok(settledResponse({ creditsSettled: true, creditsStarter: true }, res) === false && settledResponse({ creditsSettled: true }, res) === true, "the funnel never reads a starter call as settled (control: a bought one is)");
+  const { funnelEventOf } = await import("../src/funnel.js");
+  const fe = (starter) => funnelEventOf({ headers: { authorization: "Bearer a402_x" }, creditsSettled: true, ...(starter ? { creditsStarter: true } : {}) }, { ...res, headersSent: true });
+  ok(fe(true).outcome === "free" && fe(false).outcome === "attempt" && fe(false).settled === true, "the funnel files a served starter call as free, never an unsettled attempt (control: a bought one is a settled attempt)");
 }
 
 // ---- the connector gives it at a first email sign-in ---------------------------------------------
