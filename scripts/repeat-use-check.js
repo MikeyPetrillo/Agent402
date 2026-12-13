@@ -24,6 +24,7 @@ import { fileURLToPath } from "node:url";
 import { assertOwnPaidTarget, guardCappedSigning, capFromEnv, checkAccept } from "./lib/buyer-guard.js";
 import { disableVendorSpendControls } from "../src/x402-spend-controls.js";
 import { REPEAT_USE_SLUGS } from "../src/repeat-use-tools.js";
+import { repeatUseDefs } from "./lib/repeat-use-defs.js";
 import { REPEAT_USE_RUN_MAX_USD } from "./lib/keepalive-plan.js";
 
 // The run cap's default lives beside the burner's low-water mark, which counts it.
@@ -129,17 +130,9 @@ export function installRunCap(client, { runMaxUsd, buyCapUsd, networks = [BASE] 
   return { spentAtomic: () => spentAtomic };
 }
 
+// The listed tools' definitions, read offline (scripts/lib/repeat-use-defs.js).
 async function loadDefs() {
-  const kits = await Promise.all([
-    import("../src/tools/derivatives-kit.js").then((m) => m.DERIVATIVES_TOOLS),
-    import("../src/tools/signal-feed-kit.js").then((m) => m.SIGNAL_FEED_TOOLS),
-    import("../src/tools/cdp-kit.js").then((m) => m.CDP_TOOLS),
-    import("../src/tools/crypto-kit.js").then((m) => m.CRYPTO_TOOLS),
-    import("../src/tools/crypto-markets-kit.js").then((m) => m.CRYPTO_MARKETS_TOOLS),
-    import("../src/tools/solana-intel-kit.js").then((m) => m.SOLANA_INTEL_TOOLS),
-    import("../src/tools/llm-gateway-kit.js").then((m) => m.LLM_GATEWAY_TOOLS),
-  ]);
-  return kits.flat().filter((t) => t && typeof t.slug === "string" && typeof t.route === "string");
+  return repeatUseDefs(REPEAT_USE_SLUGS);
 }
 
 /** The run's exit code from its verdicts: 1 when any tool FAILed (or none
