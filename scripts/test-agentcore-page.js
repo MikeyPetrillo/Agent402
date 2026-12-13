@@ -97,7 +97,7 @@ for (const [label, env] of [["gate off", { MPP_OFFER_WITHHOLD_USER_AGENTS: "off"
   ok(html.includes("examples/agentcore-gateway"), "the Gateway example is linked");
   // AgentCore is AWS's product: what it does is attributed to AWS's documentation, with the link; the rest is what this server answers.
   ok(t.includes("This server answers an unpaid call to a paid route with 402, whether it arrives directly or through a Gateway target."), "where a paid call stands, said of this server");
-  ok(/<a href="https:\/\/docs\.aws\.amazon\.com\/bedrock-agentcore\/latest\/devguide\/payments\.html"[^>]*>AWS's documentation<\/a> says AgentCore Payments /.test(html), "what AgentCore Payments does is attributed to AWS's documentation, linked");
+  ok(/<a href="https:\/\/docs\.aws\.amazon\.com\/bedrock-agentcore\/latest\/devguide\/payments\.html"[^>]*>AWS's documentation(?:<span class="ml-out"[^>]*>[^<]*<\/span>)?<\/a> says AgentCore Payments /.test(html), "what AgentCore Payments does is attributed to AWS's documentation, linked");
   for (const unattributed of ["The Gateway does not pay", "The Gateway lists the tools", "The Gateway turns", "settles each 402", "The agent code holds no key", "spend limit bounds what it pays", "with nothing to configure", "The agent gets the connector's tools", "The plugin pays over x402", "The plugin calls sellers", "Gateway target can read", "paid from the wallet"]) {
     ok(!t.includes(unattributed), `no sentence states AWS's product behavior as fact ("${unattributed}")`);
   }
