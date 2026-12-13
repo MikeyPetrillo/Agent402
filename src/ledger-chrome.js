@@ -13,7 +13,7 @@ import { awsPresence } from "./aws-presence.js";
 import { AWS_MARK_NOTICE } from "./mark-notices.js";
 import { moveStyleAttributes, styleRulesCss } from "./style-attributes.js";
 import { STYLE_OPEN } from "./style-hash.js";
-import { htmlTagReader, textOutsideTags, textPartsOutsideTags } from "./html-tags.js";
+import { htmlTagReader, textOutsideTags, textPartsOutsideTags, trailingArrow } from "./html-tags.js";
 // The path of the request a page is being rendered for. A page's canonical is
 // its SECTION (/reports for a paid report at /r/<id>), so analytics decisions
 // that depend on the URL being a bearer link read this instead (server.js runs
@@ -1896,7 +1896,8 @@ const OWN_HOSTS = new Set(["agent402.tools", "www.agent402.tools"]);
 function hostOf(href) { try { return new URL(href).hostname.toLowerCase(); } catch { return ""; } }
 export function markExternalLinks(html, baseUrl = "") {
   const s = String(html ?? "");
-  if (!/<a\b[^>]*\shref="https?:/i.test(s)) return s;
+  // A fast exit for a page with no absolute link (the pass below answers such a page unchanged too).
+  if (!/\shref="https?:/i.test(s)) return s;
   const own = new Set(OWN_HOSTS);
   const base = hostOf(baseUrl);
   if (base) own.add(base);
@@ -1921,8 +1922,8 @@ export function markExternalLinks(html, baseUrl = "") {
     const relM = tag.match(/\srel="([^"]*)"/i);
     const newTag = relM ? (/\bnoopener\b/i.test(relM[1]) ? tag : tag.replace(relM[0], ` rel="${relM[1].trim() ? `${relM[1].trim()} ` : ""}noopener"`)) : tag.replace(/^<a\b/i, '<a rel="noopener"');
     // A link that ends in the on-site arrow (→) trades it for the off-site one.
-    const trail = /(?:\s|&#160;|&nbsp;)*(?:→|&rarr;|&#8594;)(\s*(?:<\/[a-z]+>\s*)*)$/i.exec(inner);
-    if (trail) inner = inner.slice(0, trail.index) + trail[1];
+    const trail = trailingArrow(inner);
+    if (trail) inner = inner.slice(0, trail.index) + trail.tail;
     const arrow = /↗|&#8599;|&#x2197;|<img\b|<svg\b/i.test(inner) || !textOutsideTags(inner).trim() ? "" : '<span class="ml-out" aria-hidden="true">&#160;↗</span>';
     out += s.slice(last, m.index) + newTag + inner + arrow;
     last = close;

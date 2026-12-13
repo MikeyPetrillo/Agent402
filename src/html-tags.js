@@ -168,3 +168,37 @@ export function textPartsOutsideTags(str) {
 export function textOutsideTags(str) {
   return textPartsOutsideTags(str).join("");
 }
+
+// A link text's trailing arrow, read as
+// /(?:\s|&#160;|&nbsp;)*(?:→|&rarr;|&#8594;)(\s*(?:<\/[a-z]+>\s*)*)$/i.exec(text)
+// from the end in time linear in its length: { index, tail } (where the
+// spaces before the arrow start, and the closing tags and spaces after it),
+// or null when the text does not end in the arrow.
+const SPACE = /\s/;
+const endsWithCi = (s, end, word) => end >= word.length && s.slice(end - word.length, end).toLowerCase() === word;
+export function trailingArrow(text) {
+  const s = String(text);
+  let t = s.length;
+  for (;;) {
+    if (t > 0 && SPACE.test(s[t - 1])) { t--; continue; }
+    if (t > 0 && s.charCodeAt(t - 1) === 62) {
+      let k = t - 1;
+      while (k > 0 && isAlpha(s.charCodeAt(k - 1))) k--;
+      if (k < t - 1 && k >= 2 && s.charCodeAt(k - 1) === 47 && s.charCodeAt(k - 2) === 60) { t = k - 2; continue; }
+    }
+    break;
+  }
+  let a = -1;
+  if (t > 0 && s[t - 1] === "→") a = t - 1;
+  else if (endsWithCi(s, t, "&rarr;")) a = t - 6;
+  else if (endsWithCi(s, t, "&#8594;")) a = t - 7;
+  if (a < 0) return null;
+  let i = a;
+  for (;;) {
+    if (i > 0 && SPACE.test(s[i - 1])) i--;
+    else if (endsWithCi(s, i, "&#160;")) i -= 6;
+    else if (endsWithCi(s, i, "&nbsp;")) i -= 6;
+    else break;
+  }
+  return { index: i, tail: s.slice(t) };
+}

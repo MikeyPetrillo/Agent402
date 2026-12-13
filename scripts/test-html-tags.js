@@ -13,7 +13,7 @@
 //
 //   node scripts/test-html-tags.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { htmlTagReader, textOutsideTags, textPartsOutsideTags } from "../src/html-tags.js";
+import { htmlTagReader, textOutsideTags, textPartsOutsideTags, trailingArrow } from "../src/html-tags.js";
 import { markPageHead, markExternalLinks } from "../src/ledger-chrome.js";
 
 let pass = 0, fail = 0;
@@ -52,6 +52,16 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
     if (textOutsideTags(s) !== s.replace(/<[^>]*>/g, "")) miss.text++;
     if (JSON.stringify(textPartsOutsideTags(s)) !== JSON.stringify(s.split(/<[^>]*>/))) miss.parts++;
   }
+  // The trailing arrow a link trades for the off-site one.
+  const ARROW = /(?:\s|&#160;|&nbsp;)*(?:→|&rarr;|&#8594;)(\s*(?:<\/[a-z]+>\s*)*)$/i;
+  const arrowBits = [" ", "\n", "\u00a0", "→", "&rarr;", "&RARR;", "&#8594;", "&#160;", "&NBSP;", "&nbsp;", "</b>", "</B>", "</>", "<", "/", ">", "b", ";", "&", "</b1>", "<b>"];
+  miss.arrow = 0;
+  for (let i = 0; i < RUNS; i++) {
+    let s = "";
+    for (let k = 1 + rand(9); k > 0; k--) s += arrowBits[rand(arrowBits.length)];
+    const m = ARROW.exec(s), g = trailingArrow(s);
+    if ((m ? `${m.index}|${m[1]}` : "null") !== (g ? `${g.index}|${g.tail}` : "null")) miss.arrow++;
+  }
   for (const [k, v] of Object.entries(miss)) ok(v === 0, `the ${k} reader answers what its expression answers over ${RUNS} strings (${v} differ)`);
 }
 
@@ -69,6 +79,7 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
     "raw elements that never close": "<script>".repeat(N),
     "anchors that never close": '<pre><a href="https://x.example/">'.repeat(N / 4),
     "a deep meta line": '<div class="meta">' + "<div>".repeat(N),
+    "anchors with no address": "<a ".repeat(N) + "<a x>",
   };
   const timed = (f) => { const t = performance.now(); const out = f(); return [out, performance.now() - t]; };
   for (const [name, junk] of Object.entries(runs)) {
@@ -80,6 +91,11 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
     ok(betweenMs < BOUND_MS && typeof between === "string", `page head, ${name} between the trail and the h1: bounded (${Math.round(betweenMs)} ms)`);
     const [after, afterMs] = timed(() => markPageHead(`<main>${nav}<h1>Title</h1><div class="meta"><span>x</span></div><p>Lede</p>${junk}</main>`));
     ok(afterMs < BOUND_MS && /<h1 class="ml-ph-h1">/.test(after) && /class="ml-ph-meta meta"/.test(after) && /<p class="ml-ph-lede">/.test(after), `page head, ${name} after the lede: bounded (${Math.round(afterMs)} ms) and the h1, meta line and lede are marked`);
+  }
+  // A link whose text is a long run of spaces (or no-break spaces) before its end: bounded, still marked.
+  for (const [name, run] of [["spaces", " ".repeat(4 * N)], ["no-break spaces", "&#160;".repeat(N)], ["spaces before the on-site arrow", " ".repeat(4 * N) + "→"]]) {
+    const [out, ms] = timed(() => markExternalLinks(`<main><a href="https://x.example/">a${run}b</a></main>`, ""));
+    ok(ms < BOUND_MS && /<span class="ml-out" aria-hidden="true">&#160;↗<\/span><\/a><\/main>$/.test(out), `an off-site link whose text holds ${name}: bounded (${Math.round(ms)} ms) and marked`);
   }
   // Controls: a page with no hostile part is marked as before.
   const plain = markPageHead(`<main>${nav}<h1>Title</h1><div class="meta"><span>a</span><span>b</span></div><p>Lede</p></main>`);
