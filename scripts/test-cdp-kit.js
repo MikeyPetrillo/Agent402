@@ -323,7 +323,11 @@ await rejects(() => tool("onramp-link").handler({ address: "0x111111111111111111
         // past the budget log a head with the length and hash, whole again
         // the next minute.
         {
-          const { FAILED_QUERY_LOG_BYTES_PER_MIN, _resetFailedQueryLogBudgetForTest } = await import("../src/tools/cdp-kit.js");
+          const { FAILED_QUERY_LOG_BYTES_PER_MIN, _resetFailedQueryLogBudgetForTest, _setFailedQueryLogClockForTest } = await import("../src/tools/cdp-kit.js");
+          // The budget is per wall-clock minute: the run is read on a clock
+          // held mid-minute, so it never straddles a minute's edge by chance.
+          let fakeNow = Math.floor(Date.now() / 60_000) * 60_000 + 30_000;
+          _setFailedQueryLogClockForTest(() => fakeNow);
           _resetFailedQueryLogBudgetForTest(); _resetCdpLogThrottleForTest();
           const warned4 = []; console.warn = (m) => warned4.push(String(m));
           calls = []; reply = () => J(400, { errorMessage: "Query scanned more data than the per-query limit allows" });
@@ -335,6 +339,14 @@ await rejects(() => tool("onramp-link").handler({ address: "0x111111111111111111
           const whole = lines.filter((w) => !/head only/.test(w)), headOnly = lines.filter((w) => /head only/.test(w));
           const bytes = whole.reduce((s, w) => s + w.length, 0);
           ok(lines.length === n && whole.length >= 1 && headOnly.length >= 2 && bytes <= FAILED_QUERY_LOG_BYTES_PER_MIN + 4096 && headOnly.every((w) => w.length < 1500 && /50\d\d\d chars, sha256 [0-9a-f]{16}/.test(w)), `distinct large failed queries log whole until the minute's byte budget, then a head with length and hash (${whole.length} whole, ${headOnly.length} head-only, ${bytes} bytes)`);
+          // The next minute the budget is whole again.
+          fakeNow += 60_000;
+          const warned5 = []; console.warn = (m) => warned5.push(String(m));
+          await tool("onchain-sql").handler({ sql: bigQ(n) }).catch(() => {});
+          console.warn = realWarn;
+          const next = warned5.filter((w) => w.startsWith("[cdp] failed buyer query"));
+          ok(next.length === 1 && !/head only/.test(next[0]) && next[0].includes("-- " + n), `the next minute a large failed query logs whole again (${next.length} lines${next[0] && /head only/.test(next[0]) ? ", head only" : ""})`);
+          _setFailedQueryLogClockForTest(null);
           _resetFailedQueryLogBudgetForTest(); _resetCdpLogThrottleForTest();
         }
       }

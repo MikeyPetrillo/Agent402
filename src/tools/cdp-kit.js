@@ -465,7 +465,11 @@ export const FAILED_QUERY_LOG_BYTES_PER_MIN = 256 * 1024;
 const FAILED_QUERY_LOG_HEAD = 1024;
 let failedQueryLogWindow = 0, failedQueryLogBytes = 0;
 export function _resetFailedQueryLogBudgetForTest() { failedQueryLogWindow = 0; failedQueryLogBytes = 0; }
-function logFailedBuyerQuery(status, tookMs, sql, now = Date.now()) {
+// The budget's wall clock, replaceable in a test so a run of lines is read
+// inside one minute, or across one, by choice and not by when it ran.
+let failedQueryLogNow = () => Date.now();
+export function _setFailedQueryLogClockForTest(now = null) { failedQueryLogNow = now || (() => Date.now()); }
+function logFailedBuyerQuery(status, tookMs, sql, now = failedQueryLogNow()) {
   const text = String(sql || "");
   if (!text) return;
   const hash = createHash("sha256").update(text).digest("hex").slice(0, 16);
