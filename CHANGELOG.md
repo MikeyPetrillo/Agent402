@@ -9,6 +9,12 @@ Older releases, v2.11.0 and earlier, are in
 
 ## Unreleased
 
+### 2026-12-13 (Trademark notices on the integrations page)
+Site:
+- The Agent platforms list on /integrations prints, under its rows, the notice
+  each listed platform's owner asks for beside its mark, with our independence
+  stated in the same line.
+
 ### 2026-12-13 (Report figures traced through totals and statement units)
 Reports:
 - A report's `grounding` check traces two kinds of derived figure to the

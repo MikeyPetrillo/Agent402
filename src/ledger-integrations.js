@@ -5,6 +5,7 @@ import { ledgerShell, ledgerFooterCompact, esc, codeBlock, breadcrumbTrail, HOME
 import { INTEGRATIONS, NO_WALLET_NOTE, CREDITS_HELD } from "./integration-pages.js";
 import { listedPlatformIntegrations } from "./platform-integrations.js";
 import { awsPresence } from "./aws-presence.js";
+import * as MARK_NOTICES from "./mark-notices.js";
 
 // Rows are derived from the per-package pages, so the hub lists exactly the
 // packages that have an /integrations/<slug> page.
@@ -20,6 +21,12 @@ const SHAPE_NOTE = `The per-slug adapters (${listJoin(namesOf("perSlug"))}) shar
 
 function adapterRow(a, isLast) {
   return `<div class="ml-adapter-row" style="display:grid;grid-template-columns:220px 1fr auto;gap:18px;align-items:center;padding:16px 20px;${isLast ? "" : "border-bottom:1px solid var(--hairline);"}"><div style="font-weight:700;font-size:var(--fs-lg);"><a href="${a.href || `/integrations/${a.slug}`}" class="ml-tap-up" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">${a.name}</a></div><div style="font-size:var(--fs-md);color:var(--muted);">${a.desc}</div><code style="font-family:var(--font-mono);font-size:var(--fs-xs);background:var(--panel);color:var(--on-panel);padding:6px 10px;white-space:nowrap;">${a.pkg}</code></div>`;
+}
+
+// The notices the listed platforms' owners ask for beside their marks, once
+// each, in list order (src/platform-integrations.js names each one).
+function platformNotices() {
+  return [...new Set(listedPlatformIntegrations().map((p) => MARK_NOTICES[p.mark]).filter(Boolean))];
 }
 
 // The platform rows: each listed platform page, then the AWS Marketplace
@@ -75,6 +82,7 @@ export function ledgerIntegrationsPage(baseUrl) {
     <div style="border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);">
       ${platformRows().map((p, i, all) => adapterRow(p, i === all.length - 1)).join("\n      ")}
     </div>
+    ${platformNotices().length ? `<p class="ml-mark-notice" style="color:var(--faint);font-size:var(--fs-xs);line-height:1.6;margin:var(--sp-3) 0 0;max-width:76ch;">${platformNotices().map(esc).join(" ")}</p>` : ""}
   </section>
 
   <!-- EXAMPLE -->

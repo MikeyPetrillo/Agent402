@@ -11,7 +11,14 @@
 // these bodies, each 200) connected to /mcp and skipped every dotted tool
 // name ("Tool names must match [a-zA-Z0-9_-]"), so the agent names the
 // connector's plain-names URL (?tool_names=underscore, src/mcp-flagship.js
-// plainToolName). A live run through that URL waits for it to be deployed.
+// plainToolName). A live session on 2026-12-13 ran the page's own commands
+// against production's plain-names URL: the agent, environment and session
+// were created, catalog_find ran unasked, catalog_call waited at always_ask
+// until the user.tool_confirmation answered it, the free hash tool answered,
+// and the session went idle at end_turn. That run found one defect, fixed
+// here: an apostrophe in a JSON value closed the shell's single-quoted body
+// (scripts/test-managed-agents-page.js now parses every command in bash).
+// The paid path (HOST_LOOP) was not run live: it pays from a wallet.
 //
 // Every figure is read from the code that decides it: the free tools' count
 // and test (isComputePayable over the live catalog), the connector's per-client
@@ -92,7 +99,7 @@ export function agentDefinition(baseUrl) {
           type: "object",
           properties: {
             slug: { type: "string", description: "Tool slug from catalog_find" },
-            params: { type: "object", description: "Tool input, matching the tool's inputSchema" },
+            params: { type: "object", description: "Tool input, matching the inputSchema catalog_find returns" },
           },
           required: ["slug"],
         },
