@@ -326,7 +326,7 @@ t node scripts/test-listing-screen-offload.js
 t node scripts/test-seller-dossier-turns.js
 # seller-dossier reads a long listing in chunks: unchanged verdicts up to 8,000 characters, unscreened never printed as a match (offline)
 t node scripts/test-seller-dossier-listing-finding.js
-# seller-dossier's pattern flag names the rows the router's ranking leaves out, by the index's own per-row rule (offline)
+# one question, one answer: a row's seller text instructs its reader by one reading (served screen, ranking, dossier flag) (offline)
 t node scripts/test-seller-dossier-row-exclusion.js
 # A whole-suite skip fails under CI when its dependency is missing; a split suite runs its rate-free checks without the table (offline)
 t node scripts/test-no-silent-skips.js

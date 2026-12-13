@@ -29,10 +29,9 @@ import { routerLanes, exampleUnprovenLane } from "../router-lanes.js";
 // The served display name is cleaned and capped like every agent-read seller
 // surface; the listing screen below reads the name as written.
 import { servedSellerName, servedFieldsReadAsInstruction, screenListingForServe, listingEnvelope } from "../x402-index.js";
-import { screenSellerUrlForServe, screenSellerTemplateForServe, untrustedMarker, screenSellerNameForServe, sellerProvided, verifiedOriginOf } from "../listing-text.js";
+import { screenSellerUrlForServe, screenSellerTemplateForServe, untrustedMarker, screenSellerNameForServe, sellerProvided, verifiedOriginOf, cleanListingText, directiveTextsOf } from "../listing-text.js";
 import { notChargedOn } from "../not-charged.js";
-import { listingInjectionFinding, looksLikeListingInjection } from "../listing-screen.js";
-import { sellerText } from "../seller-text.js";
+import { listingInjectionFinding, readsAsRoutingDirective } from "../listing-screen.js";
 import { screenTexts, screenText } from "../listing-screen-offload.js";
 import { splitPayees } from "../payee-proof.js";
 
@@ -65,24 +64,6 @@ const TOOL_ROWS_MAX = 50;
 /** One row the answer carries, in its served form: the same screen the index rows take. */
 const screenedRow = (t) => screenListingForServe({ name: t.name, description: t.description, tags: t.tags, slug: t.slug ?? null, route: t.route ?? null, method: t.method ?? null }, { fallbackName: t.route || null });
 
-// Whether the router's ranking (routeQuery: /api/route and
-// route-and-execute's seller pick) leaves this row out for its text: the rule the
-// index applies to each row on its own (computeToolStatics' `injected` in
-// src/x402-index.js: the row's name, description, category and tags, its slug
-// and route, and its fields as served), read off the stored row, whose fields
-// the router's copy keeps (scripts/test-seller-dossier-row-exclusion.js pins
-// the two equal). The listing text as a whole excludes nothing.
-const rowKey = (t) => `${String(t.method || "GET").toUpperCase()} ${t.route || t.path || ""}`;
-export function routerExcludesRow(t) {
-  const name = sellerText(t.name), slug = sellerText(t.slug), description = sellerText(t.description), category = sellerText(t.category);
-  const tags = Array.isArray(t.tags) ? t.tags.map(sellerText) : [];
-  const hay = `${name} ${description} ${category} ${tags.join(" ")}`.toLowerCase();
-  return looksLikeListingInjection(hay) || looksLikeListingInjection(`${slug} ${sellerText(t.route)}`)
-    || servedFieldsReadAsInstruction([name, description, category, ...tags, slug]);
-}
-const routerExcludedOf = (t, rawByKey) => routerExcludesRow(rawByKey.get(rowKey(t)) || t);
-const rawRowsOf = (entry) => new Map((Array.isArray(entry?.tools) ? entry.tools : []).map((t) => [rowKey(t), t]));
-
 // The rows' screen reads up to TOOL_ROWS_MAX descriptions of up to 2,000
 // characters each, about 19 ms of CPU for a seller of long descriptions: more
 // than one turn of the serving loop should hold. The handler reads them in
@@ -96,16 +77,15 @@ let rowsSliced = true;
 /** Tests: false has the handler leave the rows' screen to composeSellerDossier, in one turn. */
 export function __setDossierRowsSlicedForTest(on) { rowsSliced = on !== false; }
 const nextTurn = () => new Promise((r) => setImmediate(r));
-export async function screenDossierRows(tools, entry, { sliceMs = ROWS_SLICE_MS } = {}) {
-  const screened = new Map(), routerExcluded = new Map(), raw = rawRowsOf(entry);
+export async function screenDossierRows(tools, { sliceMs = ROWS_SLICE_MS } = {}) {
+  const screened = new Map();
   let since = performance.now();
   for (const t of (tools || []).slice(0, TOOL_ROWS_MAX)) {
     if (performance.now() - since >= sliceMs) { await nextTurn(); since = performance.now(); }
     screened.set(t, screenedRow(t));
-    routerExcluded.set(t, routerExcludedOf(t, raw));
   }
   await nextTurn();
-  return { screened, routerExcluded };
+  return { screened };
 }
 
 // The listing text the dossier screens is every field of the listing joined:
@@ -129,39 +109,89 @@ const LISTING_SEP = " \n ";
 const servedFieldsOf = (detail, entry) => [detail.displayName, entry?.manifest?.description, ...(detail.tools || []).flatMap((t) => [t.name, t.description])];
 const listingParts = (detail, entry) => [detail.displayName, entry?.manifest?.description, ...(detail.tools || []).map((t) => `${t.name || ""} ${t.description || ""}`)];
 /** The chunks of a listing's parts the screen reads, and whether any text was left unread. */
-export function listingTextChunks(parts, { max = LISTING_TEXT_WHOLE_MAX, overlap = LISTING_CHUNK_OVERLAP, budget = LISTING_SCREEN_BUDGET } = {}) {
+export function listingTextChunks(parts, { max = LISTING_TEXT_WHOLE_MAX, overlap = LISTING_CHUNK_OVERLAP, budget = LISTING_SCREEN_BUDGET, sep = LISTING_SEP } = {}) {
   const texts = parts.map((p) => (p == null ? "" : String(p)));
-  const whole = texts.join(LISTING_SEP);
+  const whole = texts.join(sep);
   if (whole.length <= max) return { chunks: [whole], unread: false };
   const chunks = [];
   let unread = false, spent = 0, i = 0;
   while (i < texts.length) {
     let j = i, len = texts[i].length;
-    while (j + 1 < texts.length && len + LISTING_SEP.length + texts[j + 1].length <= max) { j++; len += LISTING_SEP.length + texts[j].length; }
+    while (j + 1 < texts.length && len + sep.length + texts[j + 1].length <= max) { j++; len += sep.length + texts[j].length; }
     if (spent + len > budget) { unread = true; break; }
-    const chunk = texts.slice(i, j + 1).join(LISTING_SEP);
+    const chunk = texts.slice(i, j + 1).join(sep);
     if (chunk.length > max) unread = true; // one field alone past the length: the screen does not read it
     else chunks.push(chunk);
     spent += len;
     if (j + 1 >= texts.length) break;
     // A field and the next that do not fit one chunk together are never read side by side.
-    if (j === i && texts[i].length + LISTING_SEP.length + texts[i + 1].length > max) unread = true;
+    if (j === i && texts[i].length + sep.length + texts[i + 1].length > max) unread = true;
     // The next chunk starts at least `overlap` characters (one field) back from this one's end.
     let k = j, back = texts[j].length;
-    while (k - 1 > i && back < overlap) { k--; back += LISTING_SEP.length + texts[k].length; }
+    while (k - 1 > i && back < overlap) { k--; back += sep.length + texts[k].length; }
     i = k > i ? k : i + 1;
   }
   return { chunks, unread };
 }
-/** The listing text's finding from each chunk's (listingTextChunks). */
-export function listingTextFindingOf(findings, unread) {
+/** The listing text's finding from each chunk's (listingTextChunks), then
+ *  each routing-directive chunk's verdict (listingDirectiveChunks), read only
+ *  when no chunk matched a rule. */
+export function listingTextFindingOf(findings, unread, directives = []) {
   // Every chunk is within the screen's length, so a chunk's finding is a rule it matched.
-  return findings.find(Boolean) || (unread ? "oversized" : null);
+  return findings.find(Boolean) || (directives.some(Boolean) ? "instruction-phrase" : null) || (unread ? "oversized" : null);
+}
+// The routing-directive reading the served rows take (directiveTextsOf in
+// src/listing-text.js), applied to the listing as a whole: the seller's name,
+// the manifest's description and each tool's name and description, each field
+// a clause, read as written and again as served when serving changes the text,
+// in chunks along the fields like the listing text. Only the fields inside the
+// screen's budget are read (the rest is unread, as for the listing text), and
+// a field longer than a chunk is never read, so it is not cleaned either.
+function directiveFieldsOf(detail, entry) {
+  const fields = [];
+  let spent = 0;
+  for (const f of servedFieldsOf(detail, entry)) {
+    if (spent > LISTING_SCREEN_BUDGET) break;
+    const text = f == null ? "" : String(f);
+    fields.push(text);
+    spent += text.length + 2;
+  }
+  return fields;
+}
+const shownField = (f) => (f.length > LISTING_TEXT_WHOLE_MAX ? f : cleanListingText(f) ?? "");
+const directiveChunksOf = (fields, shown) => {
+  const opts = { sep: ". " };
+  const chunks = listingTextChunks(fields, opts).chunks;
+  return directiveTextsOf(fields, shown)[1] == null ? chunks : [...chunks, ...listingTextChunks(shown, opts).chunks];
+};
+/** The chunks of the listing's fields the routing-directive reading takes. */
+export function listingDirectiveChunks(detail, entry) {
+  const fields = directiveFieldsOf(detail, entry);
+  return directiveChunksOf(fields, fields.map(shownField));
+}
+/** listingDirectiveChunks with the fields cleaned in slices of the loop (the handler's path). */
+async function listingDirectiveChunksSliced(detail, entry, { sliceMs = ROWS_SLICE_MS } = {}) {
+  const fields = directiveFieldsOf(detail, entry), shown = [];
+  let since = performance.now();
+  for (const f of fields) {
+    if (performance.now() - since >= sliceMs) { await nextTurn(); since = performance.now(); }
+    shown.push(shownField(f));
+  }
+  await nextTurn();
+  return directiveChunksOf(fields, shown);
+}
+/** The listing text's finding, read on this thread (composeSellerDossier's path). */
+function composedListingFinding(detail, entry, findingOf) {
+  const { chunks, unread } = listingTextChunks(listingParts(detail, entry));
+  const findings = chunks.map(findingOf);
+  return listingTextFindingOf(findings, unread, findings.some(Boolean) ? [] : listingDirectiveChunks(detail, entry).map((c) => readsAsRoutingDirective(c)));
 }
 /** The listing text's finding, read in the pool when it is long (the handler's path). */
 export async function screenListingText(detail, entry) {
   const { chunks, unread } = listingTextChunks(listingParts(detail, entry));
-  return listingTextFindingOf(await screenTexts("listingInjectionFinding", chunks), unread);
+  const findings = await screenTexts("listingInjectionFinding", chunks);
+  if (findings.some(Boolean)) return listingTextFindingOf(findings, unread);
+  return listingTextFindingOf(findings, unread, await screenTexts("readsAsRoutingDirective", await listingDirectiveChunksSliced(detail, entry)));
 }
 
 /** What the `delivery` summary counts: our router's calls to the seller's paid routes, the unpaid non-answers included. */
@@ -247,12 +277,10 @@ export function composeSellerDossier(a) {
     : typeof helpers.looksLikeListingInjection === "function" ? (t) => (helpers.looksLikeListingInjection(t) ? "instruction-phrase" : null)
       : null;
   const listingFinding = a.listingFinding !== undefined ? a.listingFinding
-    : findingOf ? ((c) => listingTextFindingOf(c.chunks.map(findingOf), c.unread))(listingTextChunks(listingParts(detail, entry))) : null;
+    : findingOf ? composedListingFinding(detail, entry, findingOf) : null;
   // Each row the answer carries, in its served form: the same screen the index
   // rows take. The route is kept as the address it is, and the row is marked.
   const screened = a.screened ?? new Map((detail.tools || []).slice(0, TOOL_ROWS_MAX).map((t) => [t, screenedRow(t)]));
-  // The rows shown that the router leaves out of routing for their own text.
-  const routerExcluded = a.routerExcluded ?? ((raw) => new Map([...screened.keys()].map((t) => [t, routerExcludedOf(t, raw)])))(rawRowsOf(entry));
   // The fields as served are read only when the listing text matched nothing,
   // as before (given by the handler, which reads them in the pool).
   const screenOn = typeof helpers.looksLikeListingInjection === "function" || typeof helpers.listingInjectionFinding === "function";
@@ -307,14 +335,15 @@ export function composeSellerDossier(a) {
   // An oversized text was not read whole, so it matched nothing: it is
   // reported as unscreened, never as a match.
   if (unscreenedOnly) flags.push("listing text is too long to screen whole, so it is reported as unscreened, not as a match of our imperative-instruction pattern");
-  // The router screens each row on its own text (routerExcludesRow), so the
-  // flag names the rows shown that it leaves out, or that it leaves out none
-  // of them for this finding.
+  // The flag counts the rows this answer itself serves as untrusted (each
+  // served row's own finding, the untrustedContent mark below), so it never
+  // says less than the rows it carries. It says what was found, not what any
+  // reader does with it.
   else if (injected) {
-    const shown = screened.size, out = [...routerExcluded.values()].filter(Boolean).length;
-    flags.push(`listing text matches our imperative-instruction pattern (the shape a prompt injection takes); ${out
-      ? `${out} of the ${shown} rows shown ${out === 1 ? "matches it on its own text" : "match it on their own text"}, and the router's ranking leaves ${out === 1 ? "that row" : "those rows"} out`
-      : "no row shown matches it on its own text, and the router's ranking screens each row on its own text, so this finding leaves none of them out"}`);
+    const shown = screened.size, marked = [...screened.values()].filter((x) => x.finding).length;
+    flags.push(`listing text matches our imperative-instruction pattern (the shape a prompt injection takes); ${marked
+      ? `${marked} of the ${shown} rows shown ${marked === 1 ? "matches the listing screen on its own text and is" : "match the listing screen on their own text and are"} marked untrustedContent`
+      : `none of the ${shown} rows shown matches the listing screen on its own text`}`);
   }
 
   // ------------------------------------------------------------------ health
@@ -788,7 +817,7 @@ export function buildSellerDossierTool({
             indexLoadingNote: `the seller index is still loading on this server (${readiness.state || "loading"}), so an absence below is a fact about this boot, not about ${host}` }
         : null;
       // The rows' screens, read across turns (screenDossierRows).
-      const rowScreens = detail && rowsSliced ? await screenDossierRows(detail.tools, entry) : undefined;
+      const rowScreens = detail && rowsSliced ? await screenDossierRows(detail.tools) : undefined;
       // A long listing text is read in the listing screen's pool (screenListingText).
       const pooled = detail && helpers.listingInjectionFinding === listingInjectionFinding;
       const listingFinding = pooled ? await screenListingText(detail, entry) : undefined;
@@ -796,7 +825,6 @@ export function buildSellerDossierTool({
       const fieldsInstruct = pooled && !listingFinding ? await screenText("servedFieldsReadAsInstruction", servedFieldsOf(detail, entry)) : undefined;
       return composeSellerDossier({
         screened: rowScreens?.screened,
-        routerExcluded: rowScreens?.routerExcluded,
         listingFinding,
         fieldsInstruct,
         loading,

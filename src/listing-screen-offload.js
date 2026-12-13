@@ -25,7 +25,7 @@
 import { Worker, isMainThread } from "node:worker_threads";
 import { fileURLToPath } from "node:url";
 import * as listingScreen from "./listing-screen.js";
-import { servedFieldsReadAsInstruction } from "./listing-text.js";
+import { servedFieldsReadAsInstruction, rowTextsInstruct } from "./listing-text.js";
 import { createPoolAdmission, poolCaller } from "./pool-admission.js";
 import { threadEnv } from "./tools/child-env.js";
 import { trackWorker } from "./memory-stores.js"; // the memory read asks each pool thread for its heap
@@ -34,8 +34,8 @@ import { trackWorker } from "./memory-stores.js"; // the memory read asks each p
 export const SCREEN_INLINE_MAX_CHARS = 8192;
 // The functions offered: each takes one text (servedFieldsReadAsInstruction: one
 // list of fields) and answers plain data. The worker offers the same table.
-const screen = { ...listingScreen, servedFieldsReadAsInstruction };
-const NAMES = new Set(["looksLikeListingInjection", "matchesInjectionPhrase", "listingInjectionFinding", "servedFieldsReadAsInstruction"]);
+const screen = { ...listingScreen, servedFieldsReadAsInstruction, rowTextsInstruct };
+const NAMES = new Set(["looksLikeListingInjection", "matchesInjectionPhrase", "listingInjectionFinding", "servedFieldsReadAsInstruction", "rowTextsInstruct", "readsAsRoutingDirective"]);
 // The screen's own oversized rule: these answer a longer text at once.
 const OVERSIZED_AT_ONCE = new Set(["looksLikeListingInjection", "listingInjectionFinding"]);
 const OVERSIZED = 8000;
