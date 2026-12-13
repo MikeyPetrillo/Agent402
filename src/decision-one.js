@@ -106,6 +106,35 @@ export const decisionOneEnabled = (apiKey = keyOf()) => openRouterDecisionsEnabl
  *  never the caller's input, and never the provider's outage. */
 export const JUDGMENT_KEY_REFUSED = "Judgment is unavailable right now: the judgment provider refused this server's key. This is on our side, not your input.";
 export const JUDGMENT_BALANCE_OUT = "Judgment is unavailable right now: this server's balance with the judgment provider is spent. This is on our side, not your input.";
+/** The longest wait a judgment upstream's Retry-After is carried at, in seconds. */
+export const JUDGE_RETRY_AFTER_MAX_S = 300;
+/**
+ * The whole seconds a judgment upstream's 429 asks a caller to wait, from its
+ * `retry-after` header (delay seconds, or an HTTP date), at least 1 and at
+ * most JUDGE_RETRY_AFTER_MAX_S; null when the header is absent or unreadable.
+ */
+export function upstreamRetryAfterSeconds(value, now = Date.now()) {
+  const v = String(value ?? "").trim();
+  if (!v) return null;
+  let s;
+  if (/^\d{1,9}(?:\.\d+)?$/.test(v)) s = Number(v);
+  else if (/[A-Za-z]/.test(v) && v.length <= 64) { const t = Date.parse(v); if (!Number.isFinite(t)) return null; s = (t - now) / 1000; }
+  else return null;
+  if (!Number.isFinite(s)) return null;
+  return Math.min(JUDGE_RETRY_AFTER_MAX_S, Math.max(1, Math.ceil(s)));
+}
+/** The error a judgment upstream's 429 becomes: the retryable 503 it always
+ *  was, marked `throttled` with the upstream's own wait (`retryAfterHint`,
+ *  seconds or null). A walk over several legs carries the wait to the buyer
+ *  only when every leg it tried was throttled (src/tools/judge-kit.js). */
+export function throttledJudgment(res) {
+  const e = new Error("Judgment upstream is rate limiting. Retry shortly.");
+  e.statusCode = 503;
+  e.throttled = true;
+  e.retryAfterHint = upstreamRetryAfterSeconds(res?.headers?.get?.("retry-after"));
+  return e;
+}
+
 const fail = (msg, statusCode, mayBeBilled = false) => {
   const e = new Error(msg);
   e.statusCode = statusCode;
@@ -150,7 +179,7 @@ export async function askDecisionOne(body, { fetchImpl = fetch, timeoutMs = TIME
   if (!res.ok) {
     if (res.status === 401 || res.status === 403) throw attributed(fail(`${JUDGMENT_KEY_REFUSED}${notChargedHere()} Retry later.`, 503), ATTRIBUTION.OURS, KIND.OUR_KEY);
     if (res.status === 402) throw attributed(fail(`${JUDGMENT_BALANCE_OUT}${notChargedHere()} Retry later.`, 503), ATTRIBUTION.OURS, KIND.OUR_ALLOWANCE);
-    if (res.status === 429) throw fail("Judgment upstream is rate limiting. Retry shortly.", 503);
+    if (res.status === 429) throw throttledJudgment(res);
     if (res.status >= 400 && res.status < 500) throw fail(`Judgment upstream refused the request (${res.status}). Check the question shapes against /v1/judge's schema.`, 400);
     throw fail(`Judgment upstream returned ${res.status}.`, 502);
   }

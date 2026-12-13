@@ -20,7 +20,7 @@
 // retired a data source once already for deriving income without permission.
 
 import { upstreamCosts } from "../upstream-costs.js";
-import { askDecisionOne, decisionOneEnabled, openRouterDecisionsEnabled, jevOpenRouterModel, decisionOneModel, decisionOneRateKey, GEMINI_DECISION_MODEL, LUNA_DECISION_MODEL, JUDGMENT_KEY_REFUSED, JUDGMENT_BALANCE_OUT, decisionsRequestBytes } from "../decision-one.js";
+import { askDecisionOne, decisionOneEnabled, openRouterDecisionsEnabled, jevOpenRouterModel, decisionOneModel, decisionOneRateKey, GEMINI_DECISION_MODEL, LUNA_DECISION_MODEL, JUDGMENT_KEY_REFUSED, JUDGMENT_BALANCE_OUT, decisionsRequestBytes, throttledJudgment } from "../decision-one.js";
 import { capturePostHogGatewayUsage } from "../posthog.js";
 import { upstreamFetch, bodyUnderDeadline, withBudget, currentBudget, handlerBudgetMs, PAYMENT_WINDOW_BUDGET_MS, attributed, ATTRIBUTION, KIND } from "../upstream-deadline.js";
 import { noteJudgeBackend, noteJudgeWalk } from "../judge-timing.js";
@@ -230,7 +230,7 @@ export async function post(url, key, body, fetchImpl, hasAnswers, extraHeaders =
     // Relay the CLASS, never the body: it can echo the buyer's own state back.
     if (res.status === 401 || res.status === 403) { const e = new Error(`${JUDGMENT_KEY_REFUSED}${notChargedHere()} Retry later.`); e.statusCode = 503; throw attributed(e, ATTRIBUTION.OURS, KIND.OUR_KEY); }
     if (res.status === 402) { const e = new Error(`${JUDGMENT_BALANCE_OUT}${notChargedHere()} Retry later.`); e.statusCode = 503; throw attributed(e, ATTRIBUTION.OURS, KIND.OUR_ALLOWANCE); }
-    if (res.status === 429) { const e = new Error("Judgment upstream is rate limiting. Retry shortly."); e.statusCode = 503; throw e; }
+    if (res.status === 429) throw throttledJudgment(res);
     // The upstream answers some of its own failures with 499 and an
     // internal_server_error body (seen 2026-10-15 on an image request): its
     // fault, not the request's, so it is a 503 to retry, not a 400 to fix.
@@ -362,6 +362,7 @@ async function firstAnswer(order, attempt) {
   // figures only, and a timing call never decides or fails a judgment.
   const walkStart = performance.now();
   const tried = [];
+  const throttledLegs = [];
   const timed = (fn) => { try { fn(); } catch { /* timing never fails a judgment */ } };
   for (const b of order) {
     const t0 = performance.now();
@@ -375,12 +376,21 @@ async function firstAnswer(order, attempt) {
       // A payment that did not settle ran nothing: no other backend is tried.
       if (isSettleFirstRefusal(e)) throw e;
       last = e;
+      if (e?.throttled === true) throttledLegs.push(e);
       timed(() => noteJudgeBackend(b, performance.now() - t0, e?.mayBeBilled ? "unconfirmed" : "failed"));
       console.warn(`[judge] ${b} failed: ${String(e?.message || e).slice(0, 120)}`);
       if (e?.mayBeBilled) break;
     }
   }
   if (tried.length) timed(() => noteJudgeWalk({ ms: performance.now() - walkStart, tried, served: null }));
+  // Every leg tried was rate limiting: the 503 carries the soonest wait any
+  // of them named as its Retry-After (an honest time to come back). A walk
+  // that ended on any other failure, or whose legs named no wait, answers as
+  // before, with no Retry-After.
+  if (last && throttledLegs.length === tried.length) {
+    const hints = throttledLegs.map((e) => e.retryAfterHint).filter((n) => Number.isInteger(n) && n > 0);
+    if (hints.length) last.retryAfter = Math.min(...hints);
+  }
   throw last || Object.assign(new Error("Judgment is not configured on this server."), { statusCode: 503 });
 }
 
