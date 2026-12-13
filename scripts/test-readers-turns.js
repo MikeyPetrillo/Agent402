@@ -136,22 +136,41 @@ ok(isDeepStrictEqual(got.categories, idx.indexedToolCategories("")), "the sliced
   ok(rows > 50_000 && perRowUs <= ROW.ms * 1000, `the directory build over all-new rows costs at most ${(ROW.ms * 1000).toFixed(0)} us of thread CPU a row (${perRowUs.toFixed(0)} us; ${ROW.note})`);
 }
 // 4. The directory flatten's own share of a turn: each of its slices holds at
-// most FLATTEN_SLICE_MS (4 ms) of thread CPU plus one row, so a query or a
-// reader queued in the same turn keeps room in the shared 6 ms. Read per
-// slice on the thread's CPU clock through the flatten's slice seam.
+// most FLATTEN_SLICE_MS (4 ms) of thread CPU plus the one step (a row) it was
+// in when the clock ran out, so a query or a reader queued in the same turn
+// keeps room in the shared 6 ms. Read per slice on the thread's CPU clock
+// through the flatten's slice seam, with each step's cost in the same pass on
+// the same clock, so the bound is as fast or slow as this runner is:
+//   - a slice's work before its last step began is under the 4 ms (the clock
+//     was read under the bound there, and thread CPU never runs ahead of the
+//     wall clock the slice reads);
+//   - a whole slice is at most 4 ms plus 1.5 times the flatten's
+//     fifth-longest step (each slice overruns by its own last step).
+// A flatten that took the whole 6 ms turn holds about 6 ms before its last step
+// (and its slices about 6 ms plus a step).
 {
-  const slices = [];
-  let at = null;
-  idx.__setFlattenSliceObserverForTest((edge) => { if (edge === "start") at = threadCpuMs(); else if (at !== null) { slices.push(threadCpuMs() - at); at = null; } });
+  const slices = [], before = [], steps = [];
+  let at = null, last = null, stepStart = null;
+  idx.__setFlattenSliceObserverForTest((edge) => {
+    const c = threadCpuMs();
+    if (edge === "start") { at = last = c; stepStart = null; return; }
+    if (edge === "step") { if (last !== null) { steps.push(c - last); stepStart = last; } last = c; return; }
+    if (at !== null) { slices.push(c - at); before.push(stepStart === null ? 0 : stepStart - at); at = last = stepStart = null; }
+  });
   storeAll("d"); await settle();
   idx._resetFlatCacheForTest?.();
   await idx.allIndexedToolsAsync({ limit: 1 }); await idx._indexRowsSettledForTest();
   idx.__setFlattenSliceObserverForTest(null);
-  const sorted = [...slices].sort((a, b) => b - a);
-  // The worst few slices may hold a collection; the bound reads the fifth longest.
-  const fifth = sorted[Math.min(4, sorted.length - 1)] ?? 0;
-  console.log(`# directory flatten: ${slices.length} slices; longest ${sorted.slice(0, 6).map((x) => x.toFixed(1)).join(", ")} ms of thread CPU`);
-  ok(slices.length > 20 && fifth <= 5, `the directory flatten holds at most its 4 ms share of a turn, plus a row (fifth-longest of ${slices.length} slices ${fifth.toFixed(1)} ms)`);
+  const SHARE_MS = 4, CLOCK_READ_MS = 0.05; // two readings of the thread clock
+  // The worst few slices may hold a collection; each bound reads the fifth longest.
+  const fifthOf = (xs) => [...xs].sort((a, b) => b - a)[Math.min(4, xs.length - 1)] ?? 0;
+  const top = (xs, d) => [...xs].sort((a, b) => b - a).slice(0, 6).map((x) => x.toFixed(d)).join(", ");
+  const fifth = fifthOf(slices), fifthBefore = fifthOf(before), fifthStep = fifthOf(steps);
+  const limit = SHARE_MS + 1.5 * fifthStep;
+  console.log(`# directory flatten: ${slices.length} slices; longest ${top(slices, 1)} ms of thread CPU (before the last step ${top(before, 2)} ms); ${steps.length} steps, longest ${top(steps, 2)} ms`);
+  ok(steps.length > slices.length * 10 && fifthStep > 0 && before.length === slices.length, `control: the flatten's steps are read on the same clock (${steps.length} steps over ${slices.length} slices, fifth-longest step ${fifthStep.toFixed(2)} ms)`);
+  ok(slices.length > 20 && fifthBefore <= SHARE_MS + CLOCK_READ_MS, `the directory flatten's slices each stop at the first step past its 4 ms share (fifth-longest work before the last step ${fifthBefore.toFixed(2)} ms)`);
+  ok(slices.length > 20 && fifth <= limit, `the directory flatten holds at most its 4 ms share of a turn, plus 1.5 times its fifth-longest step (fifth-longest of ${slices.length} slices ${fifth.toFixed(1)} ms, bound ${limit.toFixed(2)} ms)`);
 }
 // 5. The categories reader itself yields: over a cold directory it awaits the
 // sliced flatten and counts in slices, so other turns run while it works.
