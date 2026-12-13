@@ -113,6 +113,13 @@ const ENTRIES = [
   },
   {
     date: "2026-12-13",
+    title: "Research sources by sub-question",
+    items: [
+      "Tools: `research-pro` and `research-max` rank each search's sources against its own sub-question and take turns across the sub-questions, so every sub-question keeps sources in the report; a server that sets `RESEARCH_SUBQUESTION_RERANK=off` ranks every source against the question.",
+    ],
+  },
+  {
+    date: "2026-12-13",
     title: "Judgment retry times, a private config folder",
     items: [
       "Tools: When every model behind `/v1/judge` or `/v1/decisions` is rate limiting, the 503 carries a `Retry-After` header with the soonest wait any of them named.",

@@ -20,6 +20,13 @@ Tools:
   (model-backed) can be named in `model` on the URL transcribe routes, at the
   tier's price and cap.
 
+### 2026-12-13 (Research sources by sub-question)
+Tools:
+- `research-pro` and `research-max` rank each search's sources against its own
+  sub-question and take turns across the sub-questions, so every sub-question
+  keeps sources in the report; a server that sets
+  `RESEARCH_SUBQUESTION_RERANK=off` ranks every source against the question.
+
 ### 2026-12-13 (Judgment retry times, a private config folder)
 Tools:
 - When every model behind `/v1/judge` or `/v1/decisions` is rate limiting, the
