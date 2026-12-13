@@ -158,21 +158,15 @@ Index:
 - On a full MPP submission list, a submitted origin whose last good probe is
   older than `INDEX_RELEASE_AFTER_DAYS` and whose latest probe failed gives
   its slot to a new registration, as on the x402 side.
-- An outside seller's text in `sellerProvided` is read as it is served, every
-  string at any depth (a nested record's keys and values, an MPP listing's
-  realm, docs and provider labels, an endpoint's payment and example input):
-  after sentences are left out, after fields are cut or joined, beside the
-  strings served next to it, and run on across field ends (a closing mark or
-  line break taken off, a category served again as the first tag read once). A
-  listing whose text reads as an instruction there is marked and its
-  description and tags are withheld, as for any marked listing; elsewhere,
-  such as sellers' names joined into one field, the text is withheld and
-  `sellerProvided.textWithheld` says so; a description whose remaining
-  sentences read as one together is withheld whole and its listing is marked.
-  Text past what one envelope serves is withheld and `sellerProvided.textCut`
-  says so; field names, receiving addresses and payment offer tokens are
-  carried as written, as data. The router's ranking and decide's export leave
-  out every listing the served screen marks.
+- An outside seller's text in `sellerProvided` is screened as it is served,
+  nested values and MPP listings included. A listing whose text reads as an
+  instruction is marked and its description and tags are withheld; other text
+  that reads as one is withheld and `sellerProvided.textWithheld` says so, and
+  text past what one envelope serves is withheld and `sellerProvided.textCut`
+  says so. Field names, receiving addresses and payment offers are served only
+  as plain tokens; a listing that sends other text there is marked. The
+  router's ranking and decide's export leave out every listing the served
+  screen marks.
 
 ### 2026-12-13 (MPP sessions on polling tools)
 Payments:
