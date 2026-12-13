@@ -670,7 +670,7 @@ hourly count of refusals made before a payment was verified, or that name an add
 kept privately for ten years, as US sanctions rules require. A record of each payment we refuse on a paid
 route (the day, the first and last time, the tool, the payment rail and network, the refusal's reason code,
 the HTTP status, the price quoted, how many times it repeated that day, for a payment header we could not read
-a one-word description of its format and a band for its length, and for one we could not read or refused for its version the names of the fields it was built of, its x402 version, scheme and network (never the header itself, a signature, an amount or any other value in it), and the
+a one-word description of its format and a band for its length, and for one we could not read, or refused for its version or its transaction's encoding, the names of the fields it was built of, its x402 version, scheme and network (never the header itself, a signature, an amount or any other value in it), and the
 paying wallet only when its payment verified on that request; no IP address, request body or signature) is kept privately for
 ${PAYMENT_REFUSAL_RETENTION_DAYS} days, so we can tell why a payment did not go through after our logs expire. A route-and-execute call's record (the payer's wallet address or credits key id, the outcome and the seller host) is kept privately for ${routerCallKeepDays()} days. The consent a card checkout records (that you accepted
 the terms, asked us to start at once and, for a monitor, agreed to the automatic renewal at the price shown, with the

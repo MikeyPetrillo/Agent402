@@ -186,7 +186,7 @@ export function transactionEncodingFault(decoded) {
 /** What to send instead, for a payment refused for its transaction text. */
 export function transactionEncodingDetail(field) {
   const where = field === "payload.paymentGroup" ? "Every payload.paymentGroup entry" : "payload.transaction";
-  return `${where} must be the signed transaction in standard base64: only A-Z, a-z, 0-9, + and /, with = padding only at the end, and no whitespace or other character. This payment was refused before it was verified, so it was not settled. Encode the signed transaction's bytes with standard base64, as an x402 client does, and send the payment again.`;
+  return `${where} must be the signed transaction in standard base64: only A-Z, a-z, 0-9, + and /, with at most two = at the end and, when padded, a length that is a multiple of four (unpadded, never one past a multiple of four), and no whitespace or other character. This payment was refused before it was verified, so it was not settled. Encode the signed transaction's bytes with standard base64, as an x402 client does, and send the payment again.`;
 }
 
 /** The canonical header value for a decoded payload: base64 of its JSON. */

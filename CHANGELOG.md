@@ -130,17 +130,22 @@ Site:
   the paying wallet or transaction, and the route) and what never to send.
 
 Privacy:
-- /privacy says that Cloudflare measures page load speed only on pages it
-  does not cache and never for visitors in the European Union, the European
-  Economic Area, the United Kingdom or Switzerland, names the
-  legitimate-interest basis for public information about people that some
-  tools return, and keeps a child-safety record longer while a legal hold
-  applies.
+- /privacy says that Cloudflare measures page load speed only on pages it does
+  not cache and never for visitors in the European Union, the European Economic
+  Area, the United Kingdom or Switzerland, names the legitimate-interest basis
+  for public information about people that some tools return, keeps a
+  child-safety record longer while a legal hold applies, and says that the
+  record of a payment refused for its transaction's encoding keeps the payment
+  header's field names, x402 version, scheme and network, never a value in it.
 
 Payments:
 - Runs from one address block hold at most a bounded share of the places for
   sponsored Permit2 approvals at once; a further payment from that block waits
   like any other, and one refused is not charged.
+- A Solana or Stellar payment whose transaction, or an Algorand payment whose
+  group entry, is not standard base64 is refused before it is verified, with the
+  reason `transaction-encoding` and a hint naming what to send, and is not
+  settled.
 
 Index:
 - On a full MPP submission list, a submitted origin whose last good probe is
