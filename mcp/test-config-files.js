@@ -29,8 +29,8 @@ import { execFileSync, spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readOwnFile, appendOwnFile } from "./staged-write.js";
-import { SpendLedger, lockFile, pendingChanges, flushSpendFile, updateSpendFile } from "./spend-ledger.js";
+import { readOwnFile, appendOwnFile, lockBeside } from "./staged-write.js";
+import { SpendLedger, lockFile, lockStartOf, pendingChanges, flushSpendFile, updateSpendFile } from "./spend-ledger.js";
 import { OutsideCaps } from "./outside-caps.js";
 import { createHeldPayments } from "./held-payments.js";
 import { otherServersHeld, createSessionStore, SESSIONS_FILE } from "./mpp-session-pay.js";
@@ -212,18 +212,41 @@ if (process.platform === "win32") {
     // see that it lost a lock it no longer holds.
     {
       const pd = tmp(), pf = join(pd, "spend.json");
-      const holderSrc = `import { lockBeside } from ${JSON.stringify(new URL("./staged-write.js", import.meta.url).href)};
-        const r = lockBeside(${JSON.stringify(pf)}); process.stdout.write(r ? "locked\\n" : "no\\n"); setInterval(() => {}, 1000);`;
+      const holderSrc = `import { lockFile } from ${JSON.stringify(new URL("./spend-ledger.js", import.meta.url).href)};
+        const r = lockFile(${JSON.stringify(pf)}); process.stdout.write(r ? "locked\\n" : "no\\n"); setInterval(() => {}, 1000);`;
       const child = spawn(process.execPath, ["--input-type=module", "-e", holderSrc], { stdio: ["ignore", "pipe", "ignore"] });
       // A failed check exits at once: the paused holder never outlives this run.
       const reap = () => { try { process.kill(child.pid, "SIGKILL"); } catch { /* gone */ } };
       process.on("exit", reap);
       await new Promise((r) => child.stdout.on("data", (b) => { if (String(b).includes("locked")) r(); }));
       process.kill(child.pid, "SIGSTOP");
-      const old2 = (Date.now() - 60_000) / 1000;
+      const heldBy = JSON.parse(readFileSync(`${pf}.lock`, "utf8"));
+      ok(heldBy.pid === child.pid && heldBy.start === lockStartOf(child.pid) && typeof heldBy.start === "string", `the lock names its holder's pid and start time (${heldBy.start})`);
+      // Dated eleven minutes back, past the ten-minute bound an earlier build
+      // applied to a live holder, and judged by a waiter whose clock reads
+      // eleven minutes on: a live holder's lock is never taken over by age.
+      const old2 = (Date.now() - 11 * 60_000) / 1000;
       utimesSync(`${pf}.lock`, old2, old2);
       const paused = timed(() => lockFile(pf, { waitMs: 300, staleMs: 100 }));
-      ok(paused.r === null && existsSync(`${pf}.lock`), "a lock whose holder is alive but paused is kept past the stale age: never taken over");
+      ok(paused.r === null && readFileSync(`${pf}.lock`, "utf8") === JSON.stringify(heldBy), "a lock whose holder is alive but paused for over ten minutes is kept: never taken over");
+      const later = timed(() => lockFile(pf, { waitMs: 300, staleMs: 100, now: () => Date.now() + 11 * 60_000 }));
+      ok(later.r === null && readFileSync(`${pf}.lock`, "utf8") === JSON.stringify(heldBy), "and kept when the waiter's clock reads eleven minutes on");
+      // A start time that cannot be read now: the pid's liveness alone decides, never the age.
+      const blind = timed(() => lockBeside(pf, { waitMs: 300, staleMs: 100, startOf: () => null }));
+      ok(blind.r === null && readFileSync(`${pf}.lock`, "utf8") === JSON.stringify(heldBy), "a live holder whose start time cannot be read keeps its lock past ten minutes");
+      // The same live pid named with another start time: a reused pid, taken over.
+      writeFileSync(`${pf}.lock`, JSON.stringify({ ...heldBy, start: `${heldBy.start}-earlier`, token: "reused" }));
+      const reused = lockFile(pf, { waitMs: 300 });
+      ok(typeof reused === "function" && reused.held() && JSON.parse(readFileSync(`${pf}.lock`, "utf8")).pid === process.pid, "a lock naming a live pid with another start time (the pid was reused) is taken over");
+      reused();
+      // Control: the same pid with its own start time is the live holder, kept.
+      writeFileSync(`${pf}.lock`, JSON.stringify({ ...heldBy, token: "live" }));
+      ok(lockFile(pf, { waitMs: 200 }) === null && JSON.parse(readFileSync(`${pf}.lock`, "utf8")).token === "live", "control: the same live pid with its own start time keeps the lock");
+      // A lock naming a live pid and no start time (written where none could be read) is kept too.
+      writeFileSync(`${pf}.lock`, JSON.stringify({ pid: child.pid, run: "r", token: "nostart" }));
+      utimesSync(`${pf}.lock`, old2, old2);
+      ok(lockFile(pf, { waitMs: 200 }) === null && JSON.parse(readFileSync(`${pf}.lock`, "utf8")).token === "nostart", "a lock naming a live pid with no start time is kept past ten minutes");
+      writeFileSync(`${pf}.lock`, JSON.stringify(heldBy));
       const pl = new SpendLedger({ file: pf, dayCap: 10 });
       ok(pl.record(0.2) === false && pendingChanges(pf) === 1, "a record waits for the paused holder's lock (kept in this process)");
       process.kill(child.pid, "SIGKILL");

@@ -51,9 +51,12 @@ const LOCK_WAIT_MS = 2_000;
 const LOCK_STALE_MS = 10_000;
 
 /** An exclusive lock beside `file` (./staged-write.js lockBeside: taken over
- *  only from a holder that is not alive, or one naming no holder once it is
- *  older than LOCK_STALE_MS or dated in the future); returns the release, or
- *  null when it cannot be taken inside LOCK_WAIT_MS. */
+ *  only from a holder that has stopped, never from one that is alive however
+ *  long it is paused, or one naming no holder once it is older than
+ *  LOCK_STALE_MS or dated in the future); returns the release, or null when
+ *  it cannot be taken inside LOCK_WAIT_MS (the payment is then refused). A
+ *  reused pid is told apart by its start time on Linux; elsewhere this
+ *  package starts no process to read it, so a live pid keeps the lock. */
 function lockFile(file) {
   try { mkdirSync(dirname(file), { recursive: true, mode: 0o700 }); } catch { /* the lock says */ }
   return lockBeside(file, { waitMs: LOCK_WAIT_MS, staleMs: LOCK_STALE_MS });
