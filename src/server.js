@@ -5133,8 +5133,7 @@ function errorTrail(name) {
 const ERROR_HEAD_STYLE = ' style="padding-top:var(--crumb-gap);"';
 function notFoundPage(res, { what = "Page", href = "/", label = "Home" } = {}) {
   const body = `${errorTrail("Not found")}<div class="ml-gone"${ERROR_HEAD_STYLE}>
-      <div class="ml-gone-code">404</div>
-      <h1 class="ml-gone-h1">${escHtml(what)} not found</h1>
+      <h1 class="ml-gone-h1"><span class="ml-gone-code">404</span> ${escHtml(what)} not found</h1>
       <p class="ml-gone-p">There is nothing at this address.</p>
       <div class="ml-gone-acts">
         <a class="btn btn-secondary" href="${escHtml(href)}">${escHtml(label)}</a>
@@ -5169,8 +5168,7 @@ function retiredPage(res, gone, { markdown = false, negotiated = false } = {}) {
   }
   const all = gone.kind === "pack" ? { href: "/skills", label: "All skill packs" } : doc ? { href: "/docs", label: "All docs" } : { href: "/tools", label: "All tools" };
   const body = `${errorTrail("Retired")}<div class="ml-gone"${ERROR_HEAD_STYLE}>
-      <div class="ml-gone-code">410</div>
-      <h1 class="ml-gone-h1">${escHtml(what)} retired</h1>
+      <h1 class="ml-gone-h1"><span class="ml-gone-code">410</span> ${escHtml(what)} retired</h1>
       <p class="ml-gone-p"><code>${escHtml(gone.slug)}</code> was retired on ${escHtml(gone.retiredAt)}.${rep ? ` ${escHtml(rep.name)} answers the nearest question.` : gone.note ? ` ${escHtml(gone.note)}` : ""}</p>
       <div class="ml-gone-acts">
         ${rep ? `<a class="btn btn-secondary" href="${escHtml(repHref)}">${escHtml(rep.name)}</a>` : ""}
@@ -14644,8 +14642,7 @@ app.use((req, res) => {
     return operatorNotFound(req, res);
   }
   const body = `${errorTrail("Not found")}<div class="ml-gone"${ERROR_HEAD_STYLE}>
-      <div class="ml-gone-code">404</div>
-      <h1 class="ml-gone-h1">Page not found</h1>
+      <h1 class="ml-gone-h1"><span class="ml-gone-code">404</span> Page not found</h1>
       <p class="ml-gone-p">The page you're looking for doesn't exist.</p>
       <div class="ml-gone-acts">
         <a class="btn btn-secondary" href="/">Home</a>
@@ -14662,8 +14659,7 @@ function errorPageHtml(status) {
     const t = is404 ? "Page not found" : `Error ${status}`;
     const m = is404 ? "The page you\u2019re looking for doesn\u2019t exist." : "Something went wrong. Try again in a moment.";
     const errBody = `${errorTrail(is404 ? "Not found" : "Error")}<div class="ml-gone"${ERROR_HEAD_STYLE}>
-      <div class="ml-gone-code">${status}</div>
-      <h1 class="ml-gone-h1">${t}</h1>
+      <h1 class="ml-gone-h1"><span class="ml-gone-code">${status}</span> ${t}</h1>
       <p class="ml-gone-p">${m}</p>
       <div class="ml-gone-acts">
         <a class="btn btn-secondary" href="/">Home</a>

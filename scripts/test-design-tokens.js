@@ -529,7 +529,9 @@ if (process.argv.includes("--self-test")) {
     const { markPageHead } = await import("../src/ledger-chrome.js");
     const trail = '<nav aria-label="Breadcrumb" class="ml-crumb-nav"><a href="/">Home</a></nav>';
     const a = markPageHead(`<div class="x-wrap">${trail}<span class="bp-date">2026-10-21</span><h1>T</h1><p>Lede</p></div>`);
-    ok(/<h1 class="ml-ph-h1">T<\/h1><span class="bp-date">2026-10-21<\/span><p class="ml-ph-lede">Lede/.test(a) && /class="ml-ph-trail ml-crumb-nav"/.test(a) && /class="ml-ph-top ml-ph-col x-wrap"|class="ml-ph-col ml-ph-top x-wrap"/.test(a), `markPageHead: trail, h1 and lede are marked, a date moves under the h1, the column takes the phone gutter (${a.slice(0, 260)})`);
+    ok(/<h1 class="ml-ph-h1">T<\/h1><span class="ml-ph-meta bp-date">2026-10-21<\/span><p class="ml-ph-lede">Lede/.test(a) && /class="ml-ph-trail ml-crumb-nav"/.test(a) && /class="ml-ph-top ml-ph-col x-wrap"|class="ml-ph-col ml-ph-top x-wrap"/.test(a), `markPageHead: trail, h1 and lede are marked, a date moves under the h1, the column takes the phone gutter (${a.slice(0, 260)})`);
+    const m = markPageHead(`<header>${trail}<h1>T</h1><div class="rpt-meta"><span>Dossier</span><span>August 28, 2026</span></div><p class="lede">Lede</p></header>`);
+    ok(/<div class="ml-ph-meta rpt-meta"><span>Dossier<\/span>/.test(m) && /<p class="ml-ph-lede lede">Lede/.test(m), `markPageHead: a meta line of spans under the h1 is marked, and so is the lede under it (${m.slice(0, 300)})`);
     const b = markPageHead(`<div class="ml-gone">${trail}<div class="ml-gone-code">404</div><h1 class="ml-gone-h1">Gone</h1></div>`);
     ok(b.indexOf("404") < b.indexOf("<h1"), "markPageHead: a bare status number over the h1 stays above it");
     const far = `<div>${trail}<p>${"words ".repeat(80)}</p><h1>T</h1></div>`;

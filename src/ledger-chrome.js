@@ -567,6 +567,8 @@ ${sepRowCss(".ml-meta", 10, { balance: true })}
 .ml-ph-in.ml-ph-in { padding-top: 0 !important; margin-top: 0 !important; }
 .ml-ph-h1.ml-ph-h1 { margin-top: 0 !important; margin-bottom: var(--h1-gap) !important; line-height: 1.02 !important; }
 .ml-ph-lede.ml-ph-lede { margin-top: 0 !important; }
+.ml-ph-meta.ml-ph-meta { margin-top: 0 !important; margin-bottom: var(--h1-gap) !important; padding-top: 0 !important; padding-bottom: 0 !important; }
+:where(span, time).ml-ph-meta { display: block; }
 .ml-ph-kept.ml-ph-kept { margin-top: 0 !important; margin-bottom: var(--crumb-gap) !important; padding-top: 0 !important; padding-bottom: 0 !important; }
 @media (max-width: 600px) {
   .ml-ph-col.ml-ph-col { padding-left: var(--gutter) !important; padding-right: var(--gutter) !important; margin-left: 0 !important; }
@@ -641,7 +643,7 @@ a { color: inherit; }
 /* The 404 and 410 pages (server.js notFoundPage, retiredPage). */
 /* Error pages (404, 410, 500) read like the rest: left-aligned in the page column, the h1 under the brand. */
 .ml-gone { max-width: 760px; margin-left: max(0px, calc((100% - var(--container)) / 2)); margin-right: auto; padding: 72px var(--gutter) var(--sp-9); }
-.ml-gone-code { font-family: var(--font-mono); font-weight: 500; font-size: var(--fs-hero); line-height: 1; letter-spacing: -.03em; color: var(--ink); margin-bottom: 14px; }
+.ml-gone-code { display: block; font-family: var(--font-mono); font-weight: 500; font-size: var(--fs-hero); line-height: 1; letter-spacing: -.03em; color: var(--ink); margin-bottom: 14px; }
 .ml-gone-h1 { font-weight: 800; font-size: var(--fs-3xl); line-height: 1.02; letter-spacing: -.02em; margin: 0 0 var(--h1-gap); color: var(--ink); }
 .ml-gone-p { color: var(--muted); margin: 0 0 28px; font-weight: 300; }
 .ml-gone-acts { display: flex; gap: 10px; flex-wrap: wrap; }
@@ -857,13 +859,14 @@ p a:not([class]):not([style*="border"]):not([data-style*="border"]), li a:not([c
 .ml-faq-row { display: grid; grid-template-columns: minmax(0, 320px) minmax(0, 1fr); gap: 10px var(--sp-7); padding: var(--sp-5) 0; border-bottom: 1px solid var(--hairline); }
 .ml-faq-row > p { max-width: 76ch; }
 @media (max-width: 900px) { .ml-faq-row { grid-template-columns: minmax(0, 1fr); } }
-/* A table's column heads (DESIGN.md components.table.head): 2xs mono uppercase
-   at weight 500, one type on every table whatever a page's own th rule says.
-   No color here: a head keeps its table's (--faint on paper, --on-panel* on a
-   dark panel), and a page's rule sets its padding and alignment; a header row
-   is one in thead or one with no td; a row head beside its cells keeps its
-   row's type. */
-:where(thead th, tr:not(:has(td)) > th) { font-family: var(--font-mono) !important; font-size: var(--fs-2xs) !important; font-weight: 500 !important; letter-spacing: .08em !important; text-transform: uppercase !important; }
+/* A table's heads (DESIGN.md components.table.head): 2xs mono uppercase at
+   weight 500, one type on every table whatever a page's own th rule says, a
+   column head and a row head beside its cells alike. No color here: a head
+   keeps its table's (--faint on paper, --on-panel* on a dark panel), and a
+   page's rule sets its padding and alignment. A code name inside a head keeps
+   its own case (mono means literal). */
+:where(th) { font-family: var(--font-mono) !important; font-size: var(--fs-2xs) !important; font-weight: 500 !important; letter-spacing: .08em !important; text-transform: uppercase !important; }
+:where(th) :where(code, kbd, samp) { text-transform: none !important; letter-spacing: normal !important; }
 /* --- controls and focus (DESIGN.md "Controls and focus") -------------------
    One focus ring for every interactive element, keyboard focus only: 2px of
    --accent, 2px off the element (6.2:1 or more on every page ground, both
@@ -1816,9 +1819,14 @@ export function markPageHead(html, { trailBefore = false } = {}) {
   marks.push([head.h1At, head.h1Tag, "ml-ph-h1"]);
   const close = s.toLowerCase().indexOf("</h1>", head.h1At);
   if (close > 0) {
-    // The lede is the paragraph under the h1, after a date or meta line that sits between them.
-    const lede = /^\s*(?:<(span|div|time|p)\b[^>]*\bclass="[^"]*(?:date|updated|meta)[^"]*"[^>]*>[^<]*<\/\1>\s*)?(<p(?=[\s>])[^>]*>)/i.exec(s.slice(close + 5, close + 5 + 2048));
-    if (lede) marks.push([close + 5 + lede[0].length - lede[2].length, lede[2], "ml-ph-lede"]);
+    // The lede is the paragraph under the h1, after a date or meta line that sits between them (its
+    // text, or a row of spans); that line is marked too, so h1 to meta and meta to lede are each --h1-gap.
+    const at = close + 5;
+    const lede = /^(\s*)(?:(<(span|div|time|p)\b[^>]*\bclass="[^"]*(?:date|updated|meta)[^"]*"[^>]*>)(?:[^<]|<(span|time|b|strong|em)\b[^>]*>[^<]*<\/\4>)*<\/\3>\s*)?(<p(?=[\s>])[^>]*>)/i.exec(s.slice(at, at + 2048));
+    if (lede) {
+      if (lede[2]) marks.push([at + lede[1].length, lede[2], "ml-ph-meta"]);
+      marks.push([at + lede[0].length - lede[5].length, lede[5], "ml-ph-lede"]);
+    }
   }
   // One edit per tag (a tag may take two marks), applied from the end.
   const byAt = new Map();

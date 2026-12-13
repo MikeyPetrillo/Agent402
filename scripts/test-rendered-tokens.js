@@ -207,10 +207,35 @@ function audit() {
     const corners = [cs.borderTopLeftRadius, cs.borderTopRightRadius, cs.borderBottomRightRadius, cs.borderBottomLeftRadius].map((v) => parseFloat(v) || 0);
     if (corners.every((c) => c < radiusPx - 0.5)) note("radius", `${el.tagName.toLowerCase()} at ${cs.borderTopLeftRadius}`, el);
   }
-  // One column-head type (components.table.head): every head in a header row
-  // is 2xs mono, uppercase, at weight 500.
+  // A card (DESIGN.md components.card): a box in the page body at least 160 by
+  // 60px that draws its edge on all four sides, or a fill of its own, is round
+  // at --radius at every width, the phone's included; a box inside a rounded
+  // surface is part of that surface, and a band as wide as the page is a
+  // section, not a card.
+  const roundedSurface = (el) => {
+    for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) {
+      const c = getComputedStyle(a);
+      if ((parseFloat(c.borderTopLeftRadius) || 0) >= radiusPx - 0.5 && drawsEdge(a, c)) return true;
+    }
+    return false;
+  };
+  for (const el of document.querySelectorAll("main div, main section, main article, main aside, main li, main a, main details, main form")) {
+    if (el.closest(SKIP) || el.closest("table, pre, .ml-code, svg")) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width < 160 || r.width > 760 || r.height < 60 || r.width >= innerWidth - 2) continue;
+    const cs = getComputedStyle(el);
+    if (!visible(el, cs) || parseFloat(cs.paddingTop) < 8 || !el.querySelector("h2, h3, h4, strong, b, a, [class*=title]")) continue;
+    const boxed = ["Top", "Right", "Bottom", "Left"].every((side) => parseFloat(cs[`border${side}Width`]) > 0 && cs[`border${side}Style`] !== "none");
+    const filled = opaque(cs.backgroundColor) && opaque(cs.backgroundColor) !== groundOf(el.parentElement || el);
+    if (!boxed && !filled) continue;
+    const corners = [cs.borderTopLeftRadius, cs.borderTopRightRadius, cs.borderBottomRightRadius, cs.borderBottomLeftRadius].map((v) => parseFloat(v) || 0);
+    if (corners.every((c) => c < radiusPx - 0.5) && !roundedSurface(el)) note("radius", `card ${el.tagName.toLowerCase()}${el.className ? "." + String(el.className).trim().split(/\s+/)[0] : ""} at ${cs.borderTopLeftRadius}`, el);
+  }
+  // One table-head type (components.table.head): every table head, a column
+  // head in a header row and a row head beside its cells alike, is 2xs mono,
+  // uppercase, at weight 500; a second head style anywhere is a finding.
   const fs2xs = steps.get("--fs-2xs") || 11;
-  for (const th of document.body.querySelectorAll("thead th, tr:not(:has(td)) > th")) {
+  for (const th of document.body.querySelectorAll("th")) {
     if (th.closest(SKIP)) continue;
     const cs = getComputedStyle(th);
     if (!visible(th, cs) || !th.textContent.trim()) continue;
@@ -271,10 +296,19 @@ function audit() {
       const above = hh.previousElementSibling && hh.previousElementSibling.classList.contains("ml-ph-kept") ? hh.previousElementSibling : crumb;
       const gap = Math.round(hh.getBoundingClientRect().top - above.getBoundingClientRect().bottom);
       if (Math.abs(gap - gapPx) > 2) note("page-head", `trail to h1 ${gap}px (want ${gapPx})`, hh);
-      const lede = hh.nextElementSibling;
-      if (lede && lede.classList.contains("ml-ph-lede") && lede.getBoundingClientRect().height > 0) {
-        const lg = Math.round(lede.getBoundingClientRect().top - hh.getBoundingClientRect().bottom);
-        if (Math.abs(lg - h1GapPx) > 2) note("page-head", `h1 to lede ${lg}px (want ${h1GapPx})`, lede);
+      // h1 to lede is --h1-gap; a meta line between them (a date, a row of facts) sits --h1-gap under the
+      // h1 and the lede --h1-gap under it. A paragraph right under the h1 (or its meta line) is the lede and
+      // is marked as one, so no page's lede escapes the rule.
+      const shown = (e) => e && e.getBoundingClientRect().height > 0;
+      let next = hh.nextElementSibling;
+      while (next && !shown(next) && !next.matches("p")) next = next.nextElementSibling;
+      const meta = next && next.classList.contains("ml-ph-meta") && shown(next) ? next : null;
+      const lede = meta ? meta.nextElementSibling : next;
+      const gapOf = (a, b) => Math.round(b.getBoundingClientRect().top - a.getBoundingClientRect().bottom);
+      if (meta && Math.abs(gapOf(hh, meta) - h1GapPx) > 2) note("page-head", `h1 to meta ${gapOf(hh, meta)}px (want ${h1GapPx})`, meta);
+      if (lede && lede.matches("p") && shown(lede)) {
+        if (!lede.classList.contains("ml-ph-lede")) note("page-head", "a paragraph under the h1 is not marked as its lede", lede);
+        else if (Math.abs(gapOf(meta || hh, lede) - h1GapPx) > 2) note("page-head", `${meta ? "meta" : "h1"} to lede ${gapOf(meta || hh, lede)}px (want ${h1GapPx})`, lede);
       }
     }
   }
