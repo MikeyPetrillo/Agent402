@@ -32,7 +32,8 @@ process.env.ROUTER_WORKERS = "0";
 let n = 0;
 const ok = (c, m) => { n++; assert.ok(c, m); console.log(`ok - ${m}`); };
 const idx = await import("../src/x402-index.js");
-const { looksLikeListingInjection, readsAsRoutingDirective } = await import("../src/listing-screen.js");
+const { looksLikeListingInjection, matchesInjectionPhrase, readsAsRoutingDirective } = await import("../src/listing-screen.js");
+const { identifierText } = await import("../src/listing-text.js");
 const { buildRoutePerfFixture } = await import("./lib/route-perf-fixture.js");
 const { PerformanceObserver } = await import("node:perf_hooks");
 const gcs = []; // { at, ms } of every collection pause
@@ -58,9 +59,11 @@ buildRoutePerfFixture({ sellers: SELLERS, toolsTarget: SELLERS * 33, cache: { se
     else if (j % 13 === 0) t.slug = hostile[j % hostile.length];
   }
 }
-// The inline reading: the two screened texts, then the fields' directive texts
-// (as clauses and beside each other, as written and as served).
-const readTexts = ([a, b, ...d]) => looksLikeListingInjection(a) || looksLikeListingInjection(b) || d.some((x) => x != null && readsAsRoutingDirective(x));
+// The inline reading (listingFieldsTexts, src/listing-text.js): the fields as
+// written joined, the same as served when serving changes them, then the
+// fields' directive texts (as clauses, beside each other and seam by seam, as
+// written and as served).
+const readTexts = ([a, b, ...d]) => looksLikeListingInjection(a) || d.some((x) => x != null && readsAsRoutingDirective(x)) || (b != null && matchesInjectionPhrase(b));
 const reference = (t) => readTexts(idx._injectionTextsForTest(t));
 
 // Store every seller with new row objects whose text no verdict holds yet, and
@@ -132,9 +135,10 @@ ok(v.differ === 0, `the offloaded verdicts are the inline screen's for every row
 ok(v.ranAgain === 0, `every row's verdict was kept before the statics read it: none was screened again (${v.ranAgain})`);
 ok(statsOn.seeded - statsBefore.seeded > v.rows / 2, `the rows were screened in the pool and their verdicts kept (${statsOn.seeded - statsBefore.seeded} rows)`);
 ok(inlineRuns === 0, `the drain waited for the pool: no row was screened on this thread while it indexed (${inlineRuns})`);
-const slugDecided = allRows().filter((t) => { const [a, b] = idx._injectionTextsForTest(t); return !looksLikeListingInjection(a) && looksLikeListingInjection(b); }).length;
+const sellerTextOf = (t) => `${t.name ?? ""} ${t.description ?? ""} ${t.category ?? ""} ${(t.tags || []).join(" ")}`;
+const slugDecided = allRows().filter((t) => !looksLikeListingInjection(sellerTextOf(t)) && looksLikeListingInjection(`${identifierText(t.slug)} ${identifierText(t.route)}`) && reference(t)).length;
 ok(slugDecided > 100, `control: ${slugDecided} rows are read as injection by their slug and route alone`);
-const directiveDecided = allRows().filter((t) => { const texts = idx._injectionTextsForTest(t); return !looksLikeListingInjection(texts[0]) && !looksLikeListingInjection(texts[1]) && readTexts(texts); }).length;
+const directiveDecided = allRows().filter((t) => { const texts = idx._injectionTextsForTest(t); return !looksLikeListingInjection(texts[0]) && (texts[1] == null || !matchesInjectionPhrase(texts[1])) && readTexts(texts); }).length;
 ok(directiveDecided > 100, `control: ${directiveDecided} rows are read as injection by their fields' routing-directive texts alone`);
 ok(off.cpu - on.cpu > screenMs * 0.5, `the all-new cycle's main-thread CPU drops by most of what the screen costs inline (${on.cpu.toFixed(0)} ms vs ${off.cpu.toFixed(0)} ms inline; the screen alone ${screenMs.toFixed(0)} ms)`);
 // The worst turn. The index's background passes share a turn of

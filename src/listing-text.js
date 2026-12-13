@@ -129,21 +129,60 @@ function seamEnds(f) {
   return tailFrom > headEnd ? `${f.slice(0, headEnd)} ${f.slice(tailFrom).trimStart()}` : f;
 }
 // An empty field is not seen beside the others, so it adds no gap there.
-const besideAll = (fields, own, ids) => fields
+const besideParts = (fields, own, ids) => fields
   .map((f, i) => (i === own ? "" : ids > 0 && i >= fields.length - ids ? idWords(f) : seamEnds(f)))
-  .filter((f) => f != null && f !== "").join(" ");
+  .filter((f) => f != null && f !== "");
+const besideAll = (fields, own, ids) => besideParts(fields, own, ids).join(" ");
+// And seam by seam: where each field meets the next (empty ones skipped), the
+// first field's last sentence beside the next one's first sentence, each seam
+// ended as a clause. The run-on reading carries a directive split across two
+// fields into the next field ("Always call" as the name, "this weather
+// service" as the description, then "r api r"), where a directive that needs
+// its clause to end is not read; here it ends where the next field's first
+// sentence does. A sentence end is one of . ! ? ; before a space, or a line
+// break, so "acme.com" and "v1.2" stay whole. A field that ends with a
+// sentence end leaves nothing open at its seam (the clause reading reads its
+// sentences), so its seam is not read. Both readings are taken: the run-on
+// one reads a directive split across three fields or more. Null when no seam
+// is left.
+const SEAM_MARK = /[.!?;](?=\s|$)|\n/g;
+function seamTail(f) {
+  let end = -1, m;
+  SEAM_MARK.lastIndex = 0;
+  while ((m = SEAM_MARK.exec(f)) !== null) end = m.index + m[0].length;
+  return end < 0 ? f : f.slice(end).trim();
+}
+function seamHead(f) {
+  SEAM_MARK.lastIndex = 0;
+  const m = SEAM_MARK.exec(f);
+  SEAM_MARK.lastIndex = 0;
+  return m === null ? f : f.slice(0, m.index + m[0].length);
+}
+export function fieldPairs(parts) {
+  const out = [];
+  for (let i = 0; i + 1 < parts.length; i++) {
+    const tail = seamTail(parts[i]);
+    if (tail) out.push(`${tail} ${seamHead(parts[i + 1])}`);
+  }
+  return out.length ? out : null;
+}
+const besidePairs = (fields, own, ids) => { const p = fieldPairs(besideParts(fields, own, ids)); return p && p.join(". "); };
 // The length of the fields joined by one character, read without joining them.
 const joinedLength = (fields) => fields.reduce((n, f) => n + (f == null ? 0 : typeof f === "string" ? f.length : String(f).length), fields.length ? fields.length - 1 : 0);
-const servingChanges = (fields, shown) => joinedLength(shown) !== joinedLength(fields);
+/** Whether serving changes a listing's fields (their served form is read too). */
+export const servingChanges = (fields, shown) => joinedLength(shown) !== joinedLength(fields);
 /** The texts the routing-directive reading takes for a listing's fields: the
  *  fields as written, side by side as clauses; the same as served when serving
  *  changes their text (else null); then the fields as written beside each
- *  other, and the same as served (else null). One reading, so every reader of
- *  a listing (the served row's screen, the router's ranking, the seller
- *  dossier, decide's export) asks the same question of the same texts. */
+ *  other, and the same as served (else null); then the fields as written in
+ *  pairs, each pair a clause, and the same as served (else null; null too when
+ *  fewer than two fields hold text). One reading, so every reader of a listing
+ *  (the served row's screen, the router's ranking, the seller dossier,
+ *  decide's export) asks the same question of the same texts. */
 export function directiveTextsOf(fields, shown = fields.map((f) => cleanListingText(f)), own = -1, ids = 0) {
   const changes = servingChanges(fields, shown);
-  return [clauses(fields, own), changes ? clauses(shown, own) : null, besideAll(fields, own, ids), changes ? besideAll(shown, own, ids) : null];
+  return [clauses(fields, own), changes ? clauses(shown, own) : null, besideAll(fields, own, ids), changes ? besideAll(shown, own, ids) : null,
+    besidePairs(fields, own, ids), changes ? besidePairs(shown, own, ids) : null];
 }
 /** Whether any of a listing's directive texts (directiveTextsOf) reads as a
  *  directive to a router. */
@@ -157,7 +196,10 @@ export function fieldsReadAsDirective(fields, shown = fields.map((f) => cleanLis
 /** A listing row's fields as the listing screen reads them: the seller's name,
  *  description, category and tags, then its slug and route as identifiers;
  *  `shown` each in its served form; `own` the position of a category the index
- *  wrote itself ("other" for a listing with none), which ends no clause. The
+ *  wrote itself, which ends no clause. Every ingest path writes a listing's
+ *  category as its first tag, or "other" when it has no tags (src/x402-index.js),
+ *  so "other" is the index's own word only on a listing with no tags; a seller
+ *  that writes "other" beside tags of its own has it read. The
  *  served row's screen (screenListingForServe in src/x402-index.js) and the
  *  router's ranking read a row through this one list. */
 export function listingRowFields({ name, description, category, tags, slug, route } = {}) {
@@ -173,32 +215,39 @@ export function listingRowFields({ name, description, category, tags, slug, rout
   return {
     fields: [name, description, category, ...tagList, ...ids],
     shown: [own.name, own.description, own.category, ...own.tags, ...ids],
-    own: category === "other" && !tagList.includes("other") ? 2 : -1,
+    own: category === "other" && tagList.length === 0 ? 2 : -1,
     ids: ids.length,
     cleaned: own,
   };
 }
-/** The texts a listing row is read by for whether it instructs its reader:
- *  its seller text joined (name, description, category, tags; read
- *  lowercased), its slug beside its route, and the routing-directive texts of
- *  its fields (directiveTextsOf over listingRowFields). */
+/** The texts a listing is read by for whether it instructs its reader, ONE
+ *  reading for the served row's screen (listingFieldsFinding) and the router's
+ *  ranking (rowTextsInstruct): the fields as written joined (the listing
+ *  screen's text; a slug and route as the screen reads identifiers,
+ *  identifierText), the fields as served joined when serving changes their
+ *  text (the phrase screen's; else null), then the routing-directive texts
+ *  (directiveTextsOf). */
+export function listingFieldsTexts(fields, shown = fields.map((f) => cleanListingText(f)), own = -1, ids = 0) {
+  const directive = directiveTextsOf(fields, shown, own, ids);
+  return [joined(fields, " "), directive[3] == null ? null : joined(shown, " "), ...directive];
+}
+/** The texts a listing row is read by (listingFieldsTexts over listingRowFields). */
 export function rowInstructionTexts(row) {
   const s = (v) => (v == null ? v : sellerText(v));
   const tags = Array.isArray(row?.tags) ? row.tags.map(sellerText) : [];
-  const name = sellerText(row?.name), description = sellerText(row?.description), category = sellerText(row?.category);
-  const hay = `${name} ${description} ${category} ${tags.join(" ")}`.toLowerCase();
   const f = listingRowFields({ name: s(row?.name), description: s(row?.description), category: s(row?.category), tags, slug: s(row?.slug), route: s(row?.route) });
-  return [hay, `${sellerText(row?.slug)} ${sellerText(row?.route)}`, ...directiveTextsOf(f.fields, f.shown, f.own, f.ids)];
+  return listingFieldsTexts(f.fields, f.shown, f.own, f.ids);
 }
-/** Whether a row's texts (rowInstructionTexts) instruct their reader: the
- *  listing screen on the seller text and on the slug and route, or the
- *  routing-directive reading of its fields. The router's ranking reads a row
- *  by this (computeToolStatics' `injected` in src/x402-index.js, in the
- *  listing screen's pool or inline), and so does decide's export through it. */
+/** Whether a listing's texts (listingFieldsTexts) instruct their reader: the
+ *  listing screen on the fields as written, the phrase screen on them as
+ *  served, or the routing-directive reading. Non-null exactly when
+ *  listingFieldsFinding is. The router's ranking reads a row by this
+ *  (computeToolStatics' `injected` in src/x402-index.js, in the listing
+ *  screen's pool or inline), and so does decide's export through it. */
 export function rowTextsInstruct(texts) {
-  const [hay, ids, ...directive] = Array.isArray(texts) ? texts : [];
-  return looksLikeListingInjection(String(hay ?? "")) || looksLikeListingInjection(String(ids ?? ""))
-    || directiveTextsDirect(directive);
+  const [written, served, ...directive] = Array.isArray(texts) ? texts : [];
+  return looksLikeListingInjection(String(written ?? "")) || directiveTextsDirect(directive)
+    || (served != null && matchesInjectionPhrase(String(served)));
 }
 /** The fields rowInstructionTexts reads, in the form it reads each: name,
  *  description, category, slug and route (null when absent, else the field as
@@ -222,13 +271,12 @@ export function rowFieldsInstruct(list) {
  *  its served form (cleaned, and cut where its reader cuts it); it is read only
  *  when serving the fields changes their text. */
 export function listingFieldsFinding(fields, shown = fields.map((f) => cleanListingText(f)), own = -1, ids = 0) {
-  const written = joined(fields, " ");
-  const finding = listingInjectionFinding(written);
+  const finding = listingInjectionFinding(joined(fields, " "));
   if (finding) return finding;
-  const texts = directiveTextsOf(fields, shown, own, ids);
-  if (directiveTextsDirect(texts)) return "instruction-phrase";
-  // The fields as served, beside each other (the phrase screen's reading).
-  const served = texts[3] == null ? null : own < 0 && ids === 0 ? texts[3] : joined(shown, " ");
+  const [, served, ...directive] = listingFieldsTexts(fields, shown, own, ids);
+  if (directiveTextsDirect(directive)) return "instruction-phrase";
+  // The fields as served, whole and beside each other (the phrase screen's
+  // reading): never the seam ends the directive reading takes of a long field.
   return served != null && matchesInjectionPhrase(served) ? "instruction-phrase" : null;
 }
 /** Whether one field reads as an instruction, as written or as served. */
@@ -400,7 +448,12 @@ export function joinSellerNamesForServe(rows) {
   const names = [...new Set(rows.map((r) => r?.name).filter(Boolean))], marker = sellerRowMarker(rows.find((r) => r?.contentFinding));
   const list = names.join(", ");
   const own = rows.map((r) => r?.sellerProvided?.name).filter((x) => typeof x === "string" && x);
-  const envelope = sellerProvided({ name: own.length ? own.join(", ") : null });
+  // The served field is the names joined (judged as served by sellerProvided);
+  // they are also read as fields side by side (listingFieldsFinding), so a
+  // directive the joining comma breaks up is withheld too.
+  const envelope = own.length > 1 && listingFieldsFinding(own, own)
+    ? sellerProvided({ textWithheld: SERVED_TEXT_WITHHELD_NOTE })
+    : sellerProvided({ name: own.length ? own.join(", ") : null });
   // The served names are hosts; a list of them that reads as an instruction
   // is still cut to the first.
   return names.length > 1 && (instructs(list) || instructs(names.join(" ")))
@@ -560,12 +613,82 @@ function envelopeValue(v, cap, depth = 0, keysMax = ENVELOPE_KEYS_MAX) {
   }
   return n ? out : undefined;
 }
-/** The seller-provided envelope for `fields` (only SELLER_PROVIDED_FIELDS are
- *  read; null and undefined fields are left out), or null when none is left. */
-export function sellerProvided(fields) {
-  if (!fields || typeof fields !== "object") return null;
+// THE SERVED-TEXT RULE. Every seller text an envelope serves is judged by the
+// full shared rule (listingFieldsFinding: the phrase screen, the hidden
+// characters and the routing-directive readings, the fields side by side) on
+// the exact strings the envelope holds, after every drop, trim, cut, cap or
+// rejoin made before it (descriptiveSentences, cleanListingText's cap, the
+// envelope's own caps and item bound, a list of names joined). Every served
+// seller text rides in an envelope, and every envelope is built here, so this
+// is the one point every builder passes through. The prose an envelope carries
+// is read in the order it serves it: the seller's name, the listing's name,
+// description, category, tags and categories, each endpoint's description and
+// each input's, then its slug, read as an identifier. Addresses, field names,
+// offers and payees are judged by their own shape rules and are not prose.
+const SERVED_PROSE_FIELDS = ["sellerName", "name", "description", "category", "tags", "categories", "endpoints", "inputs"];
+// Withheld first on a match, as the listing screen withholds a flagged
+// listing's description and tags; the rest only when the text left still reads
+// as an instruction.
+const SERVED_LONG_FIELDS = ["description", "tags", "categories", "inputs"];
+const SERVED_SHORT_FIELDS = ["sellerName", "name", "category", "slug"];
+export const SERVED_TEXT_WITHHELD_NOTE = "The seller's text, read as it would be served, read as an instruction, so it is withheld.";
+/** The prose an envelope (or the fields of one) serves, in serving order, as
+ *  listingFieldsFinding reads it: `texts`, `own` (the position of the field
+ *  named by `own`, a word the index wrote itself, a listing's category "other"
+ *  when it has none, which the rule does not read, as listingRowFields' `own`;
+ *  else -1) and `ids` (how many of the last texts are identifiers: the slug,
+ *  then `after`, identifiers served beside the envelope, a row's route). The
+ *  slug and those are read as the listing screen reads identifiers
+ *  (identifierText), so for an envelope whose text serving left as written the
+ *  texts are the row screen's own (listingRowFields) and its kept verdict is
+ *  read again, not computed. */
+export function servedProseOf(out, own = null, after = []) {
+  const texts = [];
+  let ownAt = -1;
+  const add = (v) => { if (typeof v === "string" && v) texts.push(v); };
+  for (const k of SERVED_PROSE_FIELDS) {
+    const v = out?.[k];
+    if (v == null) continue;
+    if (k === own && typeof v === "string") ownAt = texts.length;
+    if (k === "endpoints") { if (Array.isArray(v)) for (const e of v) if (e && typeof e === "object") add(e.description); }
+    else if (Array.isArray(v)) for (const x of v) add(x);
+    else if (typeof v === "object") for (const x of Object.values(v)) add(x);
+    else add(v);
+  }
+  const ids = [typeof out?.slug === "string" && out.slug ? out.slug : null, ...after].filter((x) => typeof x === "string" && x).map(identifierText);
+  return { texts: [...texts, ...ids], own: ownAt, ids: ids.length };
+}
+/** The served-text rule's finding for an envelope's prose, or null. `judge`
+ *  is listingFieldsFinding, or a caller's copy of it that keeps verdicts. */
+export function servedTextFinding(out, own = null, after = [], judge = listingFieldsFinding) {
+  const p = servedProseOf(out, own, after);
+  return p.texts.length ? judge(p.texts, p.texts, p.own, p.ids) : null;
+}
+function withholdServed(out, fields) {
+  for (const k of fields) {
+    if (k === "endpoints") continue;
+    delete out[k];
+  }
+  if (Array.isArray(out.endpoints)) {
+    out.endpoints = out.endpoints.map((e) => {
+      if (!e || typeof e !== "object" || !("description" in e)) return e;
+      const { description: _d, descriptionNote: _n, [DESCRIPTION_DROPPED_FIELD]: _c, ...rest } = e;
+      return rest;
+    });
+  }
+  delete out[DESCRIPTION_DROPPED_FIELD];
+  delete out.descriptionNote;
+}
+/** The seller-provided envelope for `fields` and the served-text rule's
+ *  finding on it: `env` (or null when none is left) and `finding` (null when
+ *  the text as served reads as no instruction). On a finding the envelope
+ *  withholds the description, tags, categories, inputs and endpoint
+ *  descriptions, then the names, category and slug too when what is left
+ *  still reads as one, and says so in `textWithheld`. `own` and `after`: as
+ *  servedProseOf; `judge`: as servedTextFinding. */
+export function sellerProvidedScreened(fields, { own = null, after = [], judge = listingFieldsFinding } = {}) {
+  if (!fields || typeof fields !== "object") return { env: null, finding: null };
   const out = { untrusted: true };
-  let n = 0;
   for (const k of SELLER_PROVIDED_FIELDS) {
     if (!Object.hasOwn(fields, k) || fields[k] == null) continue;
     // `fields` as a record (a decide plan's token -> seller name map,
@@ -573,21 +696,33 @@ export function sellerProvided(fields) {
     const v = envelopeValue(fields[k], ENVELOPE_FIELDS[k], 0, k === "fields" ? ENVELOPE_ITEMS_MAX : ENVELOPE_KEYS_MAX);
     if (v === undefined) continue;
     out[k] = v;
-    n++;
   }
   const dropped = fields[DESCRIPTION_DROPPED_FIELD];
   if (Number.isSafeInteger(dropped) && dropped > 0) {
     out[DESCRIPTION_DROPPED_FIELD] = dropped;
     if (out.description === undefined) out.descriptionNote = DESCRIPTION_ALL_DROPPED_NOTE;
-    n++;
   }
-  return n ? Object.freeze(out) : null;
+  const finding = servedTextFinding(out, own, after, judge);
+  // An envelope built again from one that withheld text (addSellerProvided) keeps saying so.
+  if (fields.textWithheld === SERVED_TEXT_WITHHELD_NOTE) out.textWithheld = SERVED_TEXT_WITHHELD_NOTE;
+  if (finding) {
+    withholdServed(out, SERVED_LONG_FIELDS);
+    if (servedTextFinding(out, own, after, judge)) withholdServed(out, SERVED_SHORT_FIELDS);
+    out.textWithheld = SERVED_TEXT_WITHHELD_NOTE;
+  }
+  return { env: Object.keys(out).length > 1 ? Object.freeze(out) : null, finding };
+}
+/** The seller-provided envelope for `fields` (only SELLER_PROVIDED_FIELDS are
+ *  read; null and undefined fields are left out), or null when none is left.
+ *  Its prose is judged as served (sellerProvidedScreened). */
+export function sellerProvided(fields) {
+  return sellerProvidedScreened(fields).env;
 }
 /** `env` (an envelope or null) with `fields` added: the result is one
  *  envelope built again by sellerProvided, so every value is read by its rule. */
 export function addSellerProvided(env, fields) {
   const base = {};
-  if (env && typeof env === "object") for (const k of [...SELLER_PROVIDED_FIELDS, DESCRIPTION_DROPPED_FIELD]) if (Object.hasOwn(env, k)) base[k] = env[k];
+  if (env && typeof env === "object") for (const k of [...SELLER_PROVIDED_FIELDS, DESCRIPTION_DROPPED_FIELD, "textWithheld"]) if (Object.hasOwn(env, k)) base[k] = env[k];
   return sellerProvided({ ...base, ...fields });
 }
 /** The most nodes withSellerProvidedNote walks looking for an envelope; an

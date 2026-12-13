@@ -79,7 +79,7 @@ t node scripts/test-credits-description.js
 # Class guard, per-key limits: every spelling of an address or mailbox is one key, every limiter in src/ registered with its identity, and the limiters batches 6 and 7 touched hold their bound rotated across a /64, a /48, mailbox spellings and payment headers, sequentially and in parallel (offline, bare express, port 0)
 t node scripts/test-limiter-identity.js
 
-# @step 2: Offline suites (59 scripts, one process each)
+# @step 2: Offline suites (60 scripts, one process each)
 # /llms.txt content lock (tool count + discovery URLs + PoW/MCP/wallet signals)
 t node scripts/test-llms-txt.js
 # Every HTML page names /llms.txt (head link + Link header); /api/pricing and the x402 manifest name EVM-only routes
@@ -138,6 +138,8 @@ t env AGENT402_SHOW_ROUTER=1 node scripts/test-listing-text-serve.js
 t node scripts/test-listing-agent-imperatives.js
 # Seller text reaches agents only inside the sellerProvided envelope on every surface (rows, detail, snapshot, MPP, sellers.list fenced text, decide prompts)
 t env AGENT402_SHOW_ROUTER=1 node scripts/test-seller-provided-envelope.js
+# Seller text is judged as served, after every drop, cut and join: joined sentences, joined names, fields side by side; every envelope is built by sellerProvided (offline)
+t node scripts/test-served-text-screen.js
 t node scripts/test-router-envelope-readback.js
 # No seller-text screen (aim, name, address, listing, MPP) holds the loop on 1,990 to 100,000-character hostile text, ASCII or not (offline)
 t node scripts/test-redos-seller-text.js

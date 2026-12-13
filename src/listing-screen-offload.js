@@ -68,10 +68,11 @@ function unavailable(message) {
   return Object.assign(new Error(message), { statusCode: 503, retryAfter: RETRY_AFTER_S });
 }
 
-// rowFieldsInstruct reads a row's fields as at least three texts of about
-// their length (its seller text joined, and its fields as clauses and beside
-// each other: rowInstructionTexts), so its work is counted three times over.
-const ROW_FIELD_READINGS = 3;
+// rowFieldsInstruct reads a row's fields as about five texts of their length
+// (listingFieldsTexts, src/listing-text.js: the fields joined, as clauses,
+// beside each other, and seam by seam, which holds most fields twice), so its
+// work is counted five times over.
+export const ROW_FIELD_READINGS = 5;
 /** The characters of work `fn` does on `text`. */
 function costOf(fn, text) {
   if (Array.isArray(text)) return text.reduce((n, f) => n + String(f ?? "").length, 0) * (fn === "rowFieldsInstruct" ? ROW_FIELD_READINGS : 1);
