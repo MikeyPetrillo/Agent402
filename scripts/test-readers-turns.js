@@ -31,7 +31,7 @@ import "./lib/offline-stores.js";
 import assert from "node:assert/strict";
 import { isDeepStrictEqual } from "node:util";
 import { cpus } from "node:os";
-import { threadCpuMs, bound, collectorMeter, gapMeter, offCpuShare, OURS_READING, worstLessSampled } from "./lib/ours-clock.js";
+import { threadCpuMs, baselineMs, bound, collectorMeter, gapMeter, offCpuShare, OURS_READING, worstLessSampled } from "./lib/ours-clock.js";
 
 process.env.X402_INDEX_CRAWL = "off";
 process.env.MPP_INDEX_CRAWL = "off";
@@ -126,14 +126,28 @@ ok(isDeepStrictEqual(got.categories, idx.indexedToolCategories("")), "the sliced
 {
   // From the store of all-new rows to the directory rebuilt over them: the
   // route index, the store-time screen prewarm and the directory build.
-  const c0 = threadCpuMs(), idle0 = idleCores();
+  // The readers pass above can leave a directory rebuild in flight (a reader
+  // that finds the directory large and stale serves it and rebuilds in the
+  // background): it ends before the window opens, so the window reads this
+  // build's work alone, not the tail of a rebuild over the previous rows.
+  await idx._indexRowsSettledForTest();
+  const c0 = threadCpuMs(), idle0 = idleCores(), s0 = idx._serveScreenRunsForTest();
   storeAll("c"); await settle();
   idx._resetFlatCacheForTest?.();
   await idx.allIndexedToolsAsync({ limit: 1 }); await idx._indexRowsSettledForTest();
   const ms = threadCpuMs() - c0, share = offCpuShare(idleCores(), idle0) ?? 0;
   const rows = [...cache.values()].reduce((a, e) => a + (e.tools?.length || 0), 0);
+  // Serve screens across the window (rows, and one seller name a seller): each
+  // stored row once. A window that also held the previous rows' rebuild, or a
+  // walk over replaced rows, reads about two a row.
+  const screens = idx._serveScreenRunsForTest() - s0;
+  ok(screens >= rows && screens <= rows + cache.size + 64, `the build screens each stored row once (${screens} serve screens for ${rows} rows and ${cache.size} sellers)`);
   const perRowUs = (ms * 1000) / rows;
-  const ROW = bound(0.25, 0.015); // ms a row: 250 us, or 1.5% of the baseline job
+  // ms a row: 250 us, or 1.5% of the baseline job. Not bound(), which rounds
+  // to whole milliseconds: a sub-millisecond bound read 0.25 ms on every host,
+  // a slower runner's baseline never moving it.
+  const rowBase = baselineMs();
+  const ROW = { ms: Math.max(0.25, 0.015 * rowBase), note: `bound ${Math.round(Math.max(0.25, 0.015 * rowBase) * 1000)} us: 250 us or 0.015x the ${rowBase.toFixed(1)} ms baseline, the build read on the thread's CPU clock` };
   console.log(`# store, index, prewarm and directory build over all-new rows: ${ms.toFixed(0)} ms of thread CPU for ${rows} rows (${perRowUs.toFixed(0)} us a row; ${share.toFixed(2)} of two cores idle across it)`);
   // Judged where the reading is this build's work: always with schedstat
   // (Linux, where CI runs: its cores are alike), and elsewhere (macOS) while
