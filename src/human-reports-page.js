@@ -114,7 +114,7 @@ export const REPORTS_CSS = `
   /* Below a wide screen the actions fill their rows, so a row of one is a full-width action, never one left stranded. */
   @media (max-width:900px){.report-actions>*{flex:1 1 auto;justify-content:center}}
   .dl-csv>span{white-space:nowrap}
-  @media (max-width:600px){.report h1{font-size:var(--fs-2xl)}.dl-csv{display:inline-flex;flex-direction:column;align-items:flex-start;text-align:left}.report{padding:22px 18px}.report ol,.report ul{padding-left:22px}}
+  @media (max-width:600px){.report h1{font-size:var(--fs-2xl)}.dl-csv:has(>.dl-verb){display:inline-flex}.dl-csv:not(:has(>.dl-verb)){display:inline-flex;flex-direction:column;align-items:flex-start;text-align:left}.dl-csv>.dl-verb{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}.report{padding:22px 18px}.report ol,.report ul{padding-left:22px}}
   .keep-hint{color:var(--muted);font-size:var(--fs-sm);margin-top:8px;line-height:1.5}
 ${PAGE_HEAD_CSS}
   /* The document's own title prints in its letterhead; on a page with a page head it is shown only on paper. */
