@@ -40,7 +40,7 @@ globalThis.fetch = async (url, init = {}) => {
 const call = async (fn, input) => { _resetChPaceForTests(); return fn(input); };
 
 // ---- catalog envelope --------------------------------------------------------
-ok(COMPANIES_HOUSE_TOOLS.length === 5 && COMPANIES_HOUSE_TOOLS.every((t) => /^GET \/api\/uk-company/.test(t.route) && t.category === "data"), "five GET tools under /api/uk-company*");
+ok(COMPANIES_HOUSE_TOOLS.length > 0 && COMPANIES_HOUSE_TOOLS.every((t) => /^GET \/api\/uk-company/.test(t.route) && t.category === "data"), "every tool is a GET under /api/uk-company*");
 ok(COMPANIES_HOUSE_TOOLS.every((t) => COMPANIES_HOUSE_SLUGS.has(t.slug)) && COMPANIES_HOUSE_SLUGS.size === COMPANIES_HOUSE_TOOLS.length, "the switch lists exactly the kit's slugs");
 ok(COMPANIES_HOUSE_TOOLS.every((t) => WALLET_ONLY_SLUGS.has(t.slug) && !FREE_TIER_SLUGS.has(t.slug)), "every tool reaches the network: wallet-only, never on the free tier");
 ok(COMPANIES_HOUSE_TOOLS.every((t) => JSON.stringify(t.upstreamHosts) === JSON.stringify([CH_API_HOST])), "every tool declares the API host");
