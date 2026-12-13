@@ -999,6 +999,29 @@ ul.cl-months>li{display:inline-block;margin:0 var(--sp-4) var(--sp-2) 0;}
 /* The search field is never narrower than its placeholder ("search sellers", in mono): it takes a row of its own before it would clip it. */
 .mfb-search{flex:1;min-width:calc(15ch + var(--sp-5));}
 `;
+// The shell stylesheet as pages send it: LEDGER_CSS without its comments,
+// which are notes for this source (about a third of the sheet) and were sent,
+// gzipped, on every page. LEDGER_CSS itself stays the readable text the token
+// and theme suites read. One pass that steps over quoted values, so a comment
+// opener inside a string is kept; an unclosed comment is kept as it is.
+export function cssWithoutComments(css) {
+  let out = "", i = 0, from = 0;
+  while (i < css.length) {
+    const c = css[i];
+    if (c === '"' || c === "'") {
+      let j = i + 1;
+      while (j < css.length && css[j] !== c && css[j] !== "\n") j += css[j] === "\\" ? 2 : 1;
+      i = j + 1;
+    } else if (c === "/" && css[i + 1] === "*") {
+      const end = css.indexOf("*/", i + 2);
+      if (end < 0) break;
+      out += css.slice(from, i);
+      i = from = end + 2;
+    } else i++;
+  }
+  return (out + css.slice(from)).replace(/\n[ \t]*(?=\n)/g, "");
+}
+export const LEDGER_CSS_SENT = cssWithoutComments(LEDGER_CSS);
 
 // ---------------------------------------------------------------------------
 // Nav (sticky, every page)
@@ -2113,7 +2136,7 @@ ${artPublished ? `<meta property="article:published_time" content="${esc(artPubl
 <meta name="twitter:image" content="${esc(og)}">
 <meta name="base:app_id" content="6a3dd86ca341d86b910769fb" />
 ${operatorPage ? "" : agentSearchMeta(baseUrl)}${LEDGER_HEAD}
-${STYLE_OPEN}${LEDGER_CSS}${extraCss}${styleRules.size ? `\n${styleRulesCss(styleRules)}` : ""}</style>
+${STYLE_OPEN}${LEDGER_CSS_SENT}${extraCss}${styleRules.size ? `\n${styleRulesCss(styleRules)}` : ""}</style>
 ${jsonLdBlock}
 ${analyticsSnippets(baseUrl, canonical)}
 </head>

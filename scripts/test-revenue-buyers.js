@@ -433,7 +433,7 @@ check("a transfer under the catalog's cheapest price is not a paying agent", () 
 });
 check("the server derives the floor from the catalog's cheapest price, not an address list", () => {
   const src = serverSource();
-  assert.ok(/setPayerDustFloorUsd\(Math\.min\(\.\.\.Object\.values\(TOOL_PRICES\)/.test(src));
+  assert.ok(/setPayerDustFloorUsd\(minOf\(Object\.values\(TOOL_PRICES\)/.test(src));
 });
 
 // --- 7-day repeat: the batch goal's number ---------------------------------

@@ -461,7 +461,8 @@ function audit({ exclude, width, ragFrac, ragWords, ellipsisOk }) {
     rows.sort((a, b) => a.top - b.top);
     if (rows.length < 2) continue;
     const counts = rows.map((r) => r.n);
-    const max = maxOf(counts);
+    // Runs inside the browser page (page.evaluate), where no module is imported: a loop, not maxOf.
+    const max = counts.reduce((m, n) => (n > m ? n : m), 0);
     if (max < 2) continue; // one column: a stack, not a row
     const cw = el.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight);
     const lastKid = vis[vis.length - 1];

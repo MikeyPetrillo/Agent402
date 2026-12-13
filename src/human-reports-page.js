@@ -51,7 +51,8 @@ export const PAGE_HEAD_CSS = `
   .page-head h1{font-family:var(--font-body);font-weight:800;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.02em;margin:0;color:var(--ink);text-wrap:balance}
   .page-head .rpt-meta{margin-top:12px}
   .page-head .lede{font-size:var(--fs-base);margin-top:12px}
-  @media (max-width:600px){.page-head h1{font-size:var(--fs-2xl)}}
+  /* On a phone the meta items stack, one per row: the page head's wider column left a report's date alone on a second row. */
+  @media (max-width:600px){.page-head h1{font-size:var(--fs-2xl)}.page-head .rpt-meta{flex-direction:column;align-items:flex-start}}
 `;
 export const REPORTS_CSS = `
   .wrap{max-width:940px;margin:0 auto;padding:0 var(--gutter)}
