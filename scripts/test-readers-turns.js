@@ -115,5 +115,25 @@ const LIMIT = bound(12, 0.8);
 ok(worst.own <= LIMIT.ms, `no turn of the readers holds ${LIMIT.ms} ms of our own work, the collector's reported pauses aside (worst ${worst.own.toFixed(1)} ms; ${LIMIT.note})`);
 // The same answers: the sliced categories reader against the one-turn one.
 ok(isDeepStrictEqual(got.categories, idx.indexedToolCategories("")), "the sliced categories reader answers the one-turn reader's counts, in the same order");
+// 3. The directory build's CPU per row. Its work is sliced, so no turn bound
+// sees a costlier row: this reads the build's whole thread CPU over all-new
+// rows. A listing's name compiled into a pattern per row (descriptiveSentences
+// reading the name as the listing) cost about a millisecond a row and took a
+// 33,858-row build from 3.8 s to 25 s; a pattern is now built only when the
+// description holds the name, and kept by name.
+{
+  // From the store of all-new rows to the directory rebuilt over them: the
+  // route index, the store-time screen prewarm and the directory build.
+  const c0 = threadCpuMs();
+  storeAll("c"); await settle();
+  idx._resetFlatCacheForTest?.();
+  await idx.allIndexedToolsAsync({ limit: 1 }); await idx._indexRowsSettledForTest();
+  const ms = threadCpuMs() - c0;
+  const rows = [...cache.values()].reduce((a, e) => a + (e.tools?.length || 0), 0);
+  const perRowUs = (ms * 1000) / rows;
+  const ROW = bound(0.25, 0.015); // ms a row: 250 us, or 1.5% of the baseline job
+  console.log(`# store, index, prewarm and directory build over all-new rows: ${ms.toFixed(0)} ms of thread CPU for ${rows} rows (${perRowUs.toFixed(0)} us a row)`);
+  ok(rows > 50_000 && perRowUs <= ROW.ms * 1000, `the directory build over all-new rows costs at most ${(ROW.ms * 1000).toFixed(0)} us of thread CPU a row (${perRowUs.toFixed(0)} us; ${ROW.note})`);
+}
 console.log(`test-readers-turns: ${n} passed`);
 process.exit(0);
