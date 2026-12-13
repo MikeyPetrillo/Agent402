@@ -12,19 +12,23 @@
 //   3. lockFile never hands back a release that holds nothing: a lock held
 //      past its wait is null; a confirmed record made while another server
 //      holds the lock is counted in this process at once and lands once the
-//      lock is free, never written without it; a stale lock is taken over;
+//      lock is free, never written without it; a lock is taken over only
+//      from a holder that is not alive (a paused one keeps it), or one naming
+//      no holder that is old or dated in the future; a hold taken over writes
+//      nothing and its release leaves the new lock; a folder at the lock's
+//      name is refused at the wait's end; a hard link is refused like a link;
 //   4. two processes each recording 300 confirmed payments into one spend
 //      file, five times over, lose none.
 // Offline: temp folders only.
 //
 //   node mcp/test-config-files.js   (also run by mcp/test.js)
-import { mkdtempSync, rmSync, readFileSync, writeFileSync, statSync, symlinkSync, chmodSync, mkdirSync, utimesSync, existsSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync, writeFileSync, statSync, symlinkSync, linkSync, chmodSync, mkdirSync, utimesSync, existsSync } from "node:fs";
 import { execFileSync, spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readOwnFile, appendOwnFile } from "./staged-write.js";
-import { SpendLedger, lockFile, pendingChanges, flushSpendFile } from "./spend-ledger.js";
+import { SpendLedger, lockFile, pendingChanges, flushSpendFile, updateSpendFile } from "./spend-ledger.js";
 import { OutsideCaps } from "./outside-caps.js";
 import { createHeldPayments } from "./held-payments.js";
 import { otherServersHeld, createSessionStore, SESSIONS_FILE } from "./mpp-session-pay.js";
@@ -137,6 +141,19 @@ if (process.platform === "win32") {
     let code = null;
     try { appendOwnFile(join(a, "x"), "1\n", { uid: process.getuid() + 1 }); } catch (e) { code = e?.code; }
     ok(code === "ENOTOWNFILE", "appendOwnFile refuses a file another user owns");
+    // A hard link (a plain file this user owns, with a second name): refused, its target untouched.
+    const h = tmp(), outside = join(tmp(), "profile.sh");
+    writeFileSync(outside, "export PATH=/usr/bin\n"); chmodSync(outside, 0o644);
+    linkSync(outside, join(h, RECEIPTS_FILE));
+    const hw = [];
+    appendReceipt(h, line, { warn: (m) => hw.push(m) });
+    ok(readFileSync(outside, "utf8") === "export PATH=/usr/bin\n" && (statSync(outside).mode & 0o777) === 0o644 && /hard link/.test(hw[0] || ""), `a hard link at receipts.jsonl is refused: its target keeps its content and mode (${hw[0]})`);
+    let hcode = null;
+    linkSync(outside, join(h, "spend.json"));
+    try { readOwnFile(join(h, "spend.json")); } catch (e) { hcode = e?.code; }
+    ok(hcode === "ENOTOWNFILE", "a hard link at spend.json is refused on read");
+    const plain = tmp(); appendOwnFile(join(plain, "x"), "1\n");
+    ok(readFileSync(join(plain, "x"), "utf8") === "1\n", "control: a plain file with one name is appended to");
   }
 
   // 3. The lock.
@@ -180,6 +197,63 @@ if (process.platform === "win32") {
     const old = (Date.now() - 60_000) / 1000;
     utimesSync(`${f}.lock`, old, old);
     ok(l.record(0.1) === true && Object.values(JSON.parse(readFileSync(f, "utf8")).days)[0] === 500000, "a stale lock is taken over and the record is written");
+    // The holder decides, never the age: a lock naming a live holder is kept
+    // however long it is held (a paused server), one naming a stopped holder
+    // is taken over at once, and the paused holder's own release and held()
+    // see that it lost a lock it no longer holds.
+    {
+      const pd = tmp(), pf = join(pd, "spend.json");
+      const holderSrc = `import { lockBeside } from ${JSON.stringify(new URL("./staged-write.js", import.meta.url).href)};
+        const r = lockBeside(${JSON.stringify(pf)}); process.stdout.write(r ? "locked\\n" : "no\\n"); setInterval(() => {}, 1000);`;
+      const child = spawn(process.execPath, ["--input-type=module", "-e", holderSrc], { stdio: ["ignore", "pipe", "ignore"] });
+      // A failed check exits at once: the paused holder never outlives this run.
+      const reap = () => { try { process.kill(child.pid, "SIGKILL"); } catch { /* gone */ } };
+      process.on("exit", reap);
+      await new Promise((r) => child.stdout.on("data", (b) => { if (String(b).includes("locked")) r(); }));
+      process.kill(child.pid, "SIGSTOP");
+      const old2 = (Date.now() - 60_000) / 1000;
+      utimesSync(`${pf}.lock`, old2, old2);
+      const paused = timed(() => lockFile(pf, { waitMs: 300, staleMs: 100 }));
+      ok(paused.r === null && existsSync(`${pf}.lock`), "a lock whose holder is alive but paused is kept past the stale age: never taken over");
+      const pl = new SpendLedger({ file: pf, dayCap: 10 });
+      ok(pl.record(0.2) === false && pendingChanges(pf) === 1, "a record waits for the paused holder's lock (kept in this process)");
+      process.kill(child.pid, "SIGKILL");
+      await new Promise((r) => child.on("exit", r));
+      ok(flushSpendFile(pf) === "written" && Object.values(JSON.parse(readFileSync(pf, "utf8")).days)[0] === 200000, "once the holder is gone its lock is taken over at once and the record lands");
+      // A lock naming a stopped pid, and one naming no holder dated in the future.
+      writeFileSync(`${pf}.lock`, JSON.stringify({ pid: 2 ** 31 - 2, run: "x", token: "y" }));
+      ok(pl.record(0.1) === true, "a lock naming a stopped holder is taken over at once");
+      writeFileSync(`${pf}.lock`, "");
+      const future = (Date.now() + 60_000) / 1000;
+      utimesSync(`${pf}.lock`, future, future);
+      ok(pl.record(0.1) === true, "a lock naming no holder dated in the future (a clock stepped back) is taken over");
+      writeFileSync(`${pf}.lock`, "");
+      const fresh = timed(() => lockFile(pf, { waitMs: 200 }));
+      ok(fresh.r === null, "control: a fresh lock naming no holder (an earlier version's) is waited for");
+      rmSync(`${pf}.lock`);
+      // A hold another took over: held() says so, and its release leaves the new lock.
+      const mine = lockFile(pf);
+      const theirs = JSON.stringify({ pid: process.ppid, run: "other", token: "t" });
+      writeFileSync(`${pf}.lock`, theirs);
+      ok(mine.held() === false, "a hold whose lock was taken over knows it (held() is false), so it writes nothing");
+      mine();
+      ok(readFileSync(`${pf}.lock`, "utf8") === theirs, "and its release leaves the other holder's lock in place");
+      rmSync(`${pf}.lock`);
+      // A write whose lock another server took over while it ran writes nothing; it waits and lands later.
+      const beforeTk = readFileSync(pf, "utf8");
+      let once = true;
+      const tk = updateSpendFile(pf, (doc) => { if (once) { once = false; writeFileSync(`${pf}.lock`, theirs); } return { ...doc, takenOver: true }; });
+      ok(tk === "pending" && readFileSync(pf, "utf8") === beforeTk && readFileSync(`${pf}.lock`, "utf8") === theirs, "a write whose lock was taken over mid-write writes nothing and keeps the change");
+      rmSync(`${pf}.lock`);
+      ok(flushSpendFile(pf) === "written" && JSON.parse(readFileSync(pf, "utf8")).takenOver === true, "control: the kept change lands once the lock is free");
+      // Anything at the lock's name that is not a plain file: refused at the deadline, never a spin.
+      mkdirSync(`${pf}.lock`);
+      const dirLock = timed(() => lockFile(pf, { waitMs: 200 }));
+      ok(dirLock.r === null && dirLock.ms < 1_500, `a folder at the lock's name is refused at the wait's end (${dirLock.ms} ms)`);
+      const adoptTimed = timed(() => createHeldPayments({ file: pf }).adopt());
+      ok(adoptTimed.ms < 5_000 && Array.isArray(adoptTimed.r), `held-payment takeover at start ends too (${adoptTimed.ms} ms)`);
+      rmSync(`${pf}.lock`, { recursive: true, force: true });
+    }
     // A spend file that cannot be read is never written over.
     const u = tmp(), uf = join(u, "spend.json");
     writeFileSync(uf, "not json", { mode: 0o600 });

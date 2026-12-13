@@ -21,16 +21,16 @@
 // once) and written by a retry as soon as the lock is free, or at exit: a
 // confirmed payment's record is never written without the lock and never
 // dropped while the file can be read (updateSpendFile).
-import { openSync, closeSync, unlinkSync, lstatSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ensureConfigDir } from "./config-dir.js";
-import { writeFileStaged, readOwnFile } from "./staged-write.js";
+import { writeFileStaged, readOwnFile, lockBeside } from "./staged-write.js";
 
 const MICRO = 1_000_000;
 // How long a change waits for the lock in the call that makes it, how long a
 // retry waits, and how often one runs. A lock is held for one read and one
-// flushed write (milliseconds); a lock older than LOCK_STALE_MS was left by a
-// writer that stopped and is taken over.
+// flushed write (milliseconds); a lock whose holder is not alive is taken
+// over at once, and one that names no holder (an earlier version's) once it is
+// older than LOCK_STALE_MS (./staged-write.js lockBeside).
 const LOCK_WAIT_MS = 250;
 const RETRY_WAIT_MS = 50;
 const RETRY_EVERY_MS = 100;
@@ -67,7 +67,6 @@ export function nextMonthStart(ms) { const d = new Date(ms); return Date.UTC(d.g
 
 const usd = (micro) => Number((micro / MICRO).toFixed(6));
 const money = (n) => `$${Number(n).toFixed(4)}`;
-const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 export class SpendLedger {
   /** @param {{file: string, dayCap?: number, monthCap?: number, now?: () => number}} o */
@@ -168,24 +167,13 @@ export class SpendLedger {
   }
 }
 
-/** An exclusive lock beside `file` (`<file>.lock`, made with O_EXCL), shared
- *  by every writer of it; returns the release, or null when it cannot be
- *  taken inside `waitMs`. Never a release that holds nothing: a caller that
- *  gets null writes nothing. */
+/** An exclusive lock beside `file` (`<file>.lock`), shared by every writer
+ *  of it (./staged-write.js lockBeside: taken over only from a holder that is
+ *  not alive); returns the release (its held() says whether the lock is still
+ *  this hold's), or null when it cannot be taken inside `waitMs`. Never a
+ *  release that holds nothing: a caller that gets null writes nothing. */
 export function lockFile(file, { waitMs = LOCK_WAIT_MS, staleMs = LOCK_STALE_MS } = {}) {
-  const lock = `${file}.lock`;
-  const until = Date.now() + waitMs;
-  for (;;) {
-    try { closeSync(openSync(lock, "wx", 0o600)); return () => { try { unlinkSync(lock); } catch { /* gone */ } }; }
-    catch (e) {
-      if (e?.code !== "EEXIST") return null;
-      let stale = false;
-      try { stale = Date.now() - lstatSync(lock).mtimeMs > staleMs; } catch { /* released meanwhile: try again */ }
-      if (stale) { try { unlinkSync(lock); } catch { /* taken over by another */ } continue; }
-      if (Date.now() >= until) return null;
-      sleepSync(1 + Math.floor(Math.random() * 8));
-    }
-  }
+  return lockBeside(file, { waitMs, staleMs });
 }
 
 /** The spend file's document: `{}` when it does not exist. Throws when it is
@@ -248,6 +236,9 @@ export function flushSpendFile(file, { waitMs = RETRY_WAIT_MS } = {}) {
       return "unreadable";
     }
     for (const fn of taken) doc = fn(doc) || doc;
+    // A hold another server took over (this one was paused past every bound)
+    // writes nothing: the changes wait for the lock again.
+    if (!unlock.held()) { retryLater(file, q); return "pending"; }
     try { writeFileStaged(file, JSON.stringify(doc) + "\n"); } catch (e) {
       q.writeError = e;
       retryLater(file, q);
@@ -267,8 +258,9 @@ export const pendingChanges = (file) => PENDING.get(file)?.changes.length || 0;
 
 function retryLater(file, q) {
   if (!q.onExit) {
-    // At exit the lock is waited for as long as a lock can be held (a lock
-    // older than LOCK_STALE_MS is taken over), so a confirmed record lands.
+    // At exit the lock is waited for past LOCK_STALE_MS (a stopped holder's
+    // lock is taken over at once, one naming no holder after that bound), so
+    // a confirmed record lands unless a live server holds the lock throughout.
     q.onExit = () => { flushSpendFile(file, { waitMs: LOCK_STALE_MS + 1_000 }); };
     process.on("exit", q.onExit);
   }

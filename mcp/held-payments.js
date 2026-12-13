@@ -24,16 +24,30 @@
 // taken over at start, never what is counted, so a row is counted until it
 // expires or its outcome is booked, and once per process: its own rows (added
 // or taken over here, held in its memory) are left out by id.
+//
+// A row taken over that is marked with an outside seller (a payment sent to
+// it whose answer the stopped server never booked) is booked as spent to
+// today's outside totals in the same locked write, and its mark is cleared:
+// the outcome is unknown, so it counts against the outside caps the way an
+// unconfirmed payment does when its own server books it (./pay-any.js), for
+// every server, after its expiry too, and never twice.
+//
+// No unexpired row is ever dropped to keep the file small: a row leaves the
+// file only when it expires or its outcome is booked. Instead, once the file
+// holds ROWS_MAX unexpired rows (full()), the package refuses every new
+// payment before anything is signed or sent (./index.js signAllowance), until
+// rows expire; a payment already sent is always written.
 import { dirname } from "node:path";
 import { randomBytes } from "node:crypto";
 import { ensureConfigDir } from "./config-dir.js";
 import { readSpendFile, withPendingChanges, updateSpendFile } from "./spend-ledger.js";
+import { bookOutsideSpent } from "./outside-caps.js";
 import { MAX_VALIDITY_SECONDS } from "./known-assets.js";
 
 export const HELD_SLACK_MS = 10 * 60 * 1000;
 export const HELD_UNKNOWN_MAX_MS = MAX_VALIDITY_SECONDS * 1000 + HELD_SLACK_MS;
 const MICRO = 1_000_000;
-const ROWS_MAX = 2_000;
+export const ROWS_MAX = 2_000;
 const LOCK_ADOPT_WAIT_MS = 2_000;
 
 const pidAlive = (pid) => {
@@ -61,13 +75,19 @@ export function createHeldPayments({ file, now = () => Date.now(), pid = process
   // updateSpendFile): a change that waits for the lock is counted by this
   // process's reads at once and written when the lock is free; an unreadable
   // file is never written over.
+  // Expired rows are dropped; an unexpired row only by `fn` (its outcome is
+  // booked). `fn` returns the rows, or { rows, doc } to change the rest of the
+  // document in the same write (doc -> doc).
   function update(fn, opts) {
     try {
       ensureConfigDir(dirname(file));
       const r = updateSpendFile(file, (doc) => {
         const t = now();
         const kept = rowsOf(doc).filter((row) => row.until > t);
-        return { version: 1, unit: "micro-USD", ...doc, held: fn(kept).slice(-ROWS_MAX) };
+        const out = fn(kept);
+        const rows = Array.isArray(out) ? out : out.rows;
+        const base = Array.isArray(out) || typeof out.doc !== "function" ? doc : out.doc(doc);
+        return { version: 1, unit: "micro-USD", ...base, held: rows };
       }, opts);
       if (r === "unreadable") throw new Error(`${file} cannot be read`);
       if (r === "busy") throw new Error(`${file} is locked by another server`);
@@ -101,24 +121,44 @@ export function createHeldPayments({ file, now = () => Date.now(), pid = process
     /** Remove a row (its outcome is booked elsewhere). */
     remove(id) { if (typeof id === "string" && id) { update((rows) => rows.filter((r) => r.id !== id)); own.delete(id); } },
     /** At start: the unexpired rows a stopped server left, taken over by this
-     *  process in the same step. [{ usd, until }] */
+     *  process in the same step; a row marked with an outside seller is booked
+     *  to today's outside totals in that write and its mark cleared.
+     *  [{ usd, until, outsideBooked }] */
     adopt() {
       let taken = [];
       const t = now();
       // Written now or not at all: a row taken over is held in this process's
       // memory only once the file names this process as its keeper; rows it
-      // cannot take now (another server holds the lock) wait for the next start.
+      // cannot take now (another server holds the lock) wait for the next start,
+      // and are counted as another server's meanwhile, outside caps included.
       const ok = update((rows) => {
         taken = [];
-        return rows.map((r) => {
+        const outside = [];
+        const next = rows.map((r) => {
           if (r.until <= t || (r.pid !== pid && alive(r.pid))) return r;
-          taken.push({ id: r.id, usd: r.micro / MICRO, until: r.until });
-          return { ...r, pid };
+          const keys = keysOf(r.outside);
+          taken.push({ id: r.id, usd: r.micro / MICRO, until: r.until, outsideBooked: keys.length > 0 });
+          if (!keys.length) return { ...r, pid };
+          outside.push({ micro: r.micro, keys });
+          const { outside: _booked, ...rest } = r;
+          return { ...rest, pid };
         });
+        return { rows: next, doc: (doc) => outside.reduce((d, o) => bookOutsideSpent(d, o.micro, o.keys, t), doc) };
       }, { keep: false, waitMs: LOCK_ADOPT_WAIT_MS });
       if (!ok) return [];
       for (const h of taken) own.set(h.id, h.until);
-      return taken.map(({ usd, until }) => ({ usd, until }));
+      return taken.map(({ usd, until, outsideBooked }) => ({ usd, until, outsideBooked }));
+    },
+    /** True when the file holds ROWS_MAX unexpired rows or more (or cannot be
+     *  read): no new payment may be sent until rows expire, since a row past
+     *  the bound is never dropped. */
+    full() {
+      const { doc, ok } = read();
+      if (!ok) return true;
+      const t = now();
+      let n = 0;
+      for (const r of rowsOf(doc)) if (r.until > t && ++n >= ROWS_MAX) return true;
+      return false;
     },
     /** What every unexpired row this process does not hold in its memory
      *  holds now, in USD: another server's, running or stopped. */

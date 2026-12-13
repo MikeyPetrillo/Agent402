@@ -419,7 +419,20 @@ if (AGENT_KEY) import("viem/accounts").then(({ privateKeyToAccount }) => { try {
 const otherServersHeldUsd = () => { let t = 0; try { for (const h of otherServersHeld({ dir: KEY_DIR, includeOwn: true, payer: () => SESSION_PAYER })) t += h.usd; t += HELD.othersUsd(); } catch { t = 0; } return t; };
 /** The most the payment being signed may ask for: the per-call cap and what is
  *  left of the session budget after every other call in flight. */
+// The spend file never drops an unexpired held row, so at ROWS_MAX of them
+// (./held-payments.js full) every new payment is refused before it is signed,
+// on every rail, until rows expire: a row that could not be kept would no
+// longer count against the caps.
+let heldFullWarned = false;
+const heldFull = () => {
+  if (!HELD.full()) return false;
+  if (!heldFullWarned) { heldFullWarned = true; console.error(`[agent402-mcp] ${HELD_FULL_NOTE}`); }
+  return true;
+};
+const HELD_FULL_NOTE = `the spend file (${joinPath(KEY_DIR, "spend.json")}) holds the most payments with no booked outcome it keeps, or cannot be read, so no new payment is sent until they expire (at most a day) or the file is fixed`;
+const capNote = () => (heldFull() ? ` Refused because ${HELD_FULL_NOTE}.` : "");
 function signAllowance() {
+  if (heldFull()) return 0;
   const own = signCtx.getStore() || null;
   const others = heldNow() + pendingUsd(own);
   // A second payment for one call (the sponsored permit retry) shares the
@@ -503,6 +516,7 @@ const PAY_ANY = createPayAny({
     account: async () => { const { privateKeyToAccount } = await import("viem/accounts"); return evmAccount(privateKeyToAccount); },
     rpcUrl: String(process.env.AGENT402_TEMPO_RPC_URL || "").trim() || null,
   } : null,
+  capNote,
   onSpent: (usd) => addSpent(usd),
   onHeld: (usd, untilMs) => holdPayment(usd, untilMs ? untilMs + HOLD_SLACK_MS : Infinity),
   // A pay.fetch payment about to leave this process is kept in the spend file
@@ -1053,10 +1067,16 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
     if (spentUsd + heldUsd + inFlight + price > BUDGET) {
       return { content: [{ type: "text", text: `Refused: session budget exhausted ($${spentUsd.toFixed(4)} of $${BUDGET} spent${heldUsd ? `, $${heldUsd.toFixed(4)} held for calls whose outcome is unknown` : ""}${inFlight ? `, $${inFlight.toFixed(4)} in flight` : ""}; "${tool.slug}" is quoted $${price} for this request). Raise AGENT402_BUDGET (or set it to off) on this MCP server to continue.` }], isError: true };
     }
-    const capRefusal = LEDGER.refusal(price, tool.slug, { otherUsd: heldUsd + inFlight });
+    if (heldFull()) return { content: [{ type: "text", text: `Refused without paying: ${HELD_FULL_NOTE}.` }], isError: true };
+    // Other servers' held rows and open session deposits count against the
+    // daily and monthly caps here as on the wallet path (signAllowance).
+    const capRefusal = LEDGER.refusal(price, tool.slug, { otherUsd: heldUsd + inFlight + (Number.isFinite(ledgerLeft()) ? otherServersHeldUsd() : 0) });
     if (capRefusal) return { content: [{ type: "text", text: capRefusal }], isError: true };
     const entry = { usd: price };
     pendingSpend.add(entry);
+    // Kept on disk while the request is out (./held-payments.js), so a
+    // restart, or another server, counts it until its outcome is booked.
+    const sentRow = HELD.add(price, Infinity);
     // The gate debits a key only on a final 200, but once the request left
     // this process an answer that never arrived (a dropped connection, a
     // timeout, a redirect) or a 5xx that does not say charged: false may
@@ -1081,6 +1101,7 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
       if (res.ok) addSpent(price);
       else if (res.status >= 500 && !(await notChargedAnswer(res))) { holdPayment(price); heldNote = heldText; }
     } finally {
+      HELD.remove(sentRow);
       pendingSpend.delete(entry);
     }
     if (res.status === 402) {
@@ -1408,7 +1429,7 @@ function signingRefusal(tool, d) {
     ? `Refused without paying: for "${tool.slug}", ${d.detail}, so the payment was not sent.`
     : d.reason === "validity"
     ? `Refused without paying: for "${tool.slug}", ${d.detail}, so nothing was signed.`
-    : `Refused without paying: "${tool.slug}" asked for $${d.priceUsd} on the paid request, above the $${Number(d.allowanceUsd.toFixed(6))} this server may sign (AGENT402_MAX_PER_CALL ${MAX_PER_CALL === Infinity ? "off" : `$${MAX_PER_CALL}`}, AGENT402_BUDGET ${BUDGET === Infinity ? "off" : `$${BUDGET}`} with $${spentUsd.toFixed(4)} spent${LEDGER.summary()}). Nothing was signed; raise the setting that refused it (AGENT402_MAX_PER_CALL also takes 0 or off) on this MCP server to allow it.`;
+    : `Refused without paying: "${tool.slug}" asked for $${d.priceUsd} on the paid request, above the $${Number(d.allowanceUsd.toFixed(6))} this server may sign (AGENT402_MAX_PER_CALL ${MAX_PER_CALL === Infinity ? "off" : `$${MAX_PER_CALL}`}, AGENT402_BUDGET ${BUDGET === Infinity ? "off" : `$${BUDGET}`} with $${spentUsd.toFixed(4)} spent${LEDGER.summary()}). Nothing was signed; raise the setting that refused it (AGENT402_MAX_PER_CALL also takes 0 or off) on this MCP server to allow it.${capNote()}`;
   return { content: [{ type: "text", text }], isError: true };
 }
 

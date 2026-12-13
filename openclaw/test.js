@@ -840,6 +840,21 @@ if (process.platform !== "win32") {
       let lockErr = null; try { createSpendBook({ file: SPEND_FILE() }).reserve(0.1, 10); } catch (e) { lockErr = e; }
       ok(lockErr && /locked/.test(lockErr.message), `a record locked by another writer refuses (${lockErr?.message})`);
       rmSync(`${SPEND_FILE()}.lock`);
+      // A lock naming a stopped holder is taken over at once; a folder at the
+      // lock's name refuses at the wait's end, never a spin.
+      writeFileSync(`${SPEND_FILE()}.lock`, JSON.stringify({ pid: 2 ** 31 - 2, run: "gone", token: "t" }));
+      ok(createSpendBook({ file: SPEND_FILE() }).reserve(0.1, 10).ok === true && !existsSync(`${SPEND_FILE()}.lock`), "a lock naming a stopped holder is taken over and the payment counted");
+      mkdirSync(`${SPEND_FILE()}.lock`);
+      const t0 = Date.now();
+      let dirErr = null; try { createSpendBook({ file: SPEND_FILE() }).reserve(0.1, 10); } catch (e) { dirErr = e; }
+      ok(dirErr && /locked/.test(dirErr.message) && Date.now() - t0 < 5_000, `a folder at the lock's name refuses within the wait (${Date.now() - t0} ms)`);
+      rmSync(`${SPEND_FILE()}.lock`, { recursive: true, force: true });
+      // A record that exists but cannot be read refuses; it is never counted from zero or written over.
+      const before = readFileSync(SPEND_FILE(), "utf8");
+      writeFileSync(SPEND_FILE(), "{ not json");
+      let badErr = null; try { createSpendBook({ file: SPEND_FILE() }).reserve(0.1, 10); } catch (e) { badErr = e; }
+      ok(badErr && /not valid JSON/.test(badErr.message) && readFileSync(SPEND_FILE(), "utf8") === "{ not json" && createSpendBook({ file: SPEND_FILE() }).spentToday() === null, `an unreadable record refuses the payment and is left as it is (${badErr?.message})`);
+      writeFileSync(SPEND_FILE(), before);
     } finally { if (prevHome === undefined) delete process.env.AGENT402_HOME; else process.env.AGENT402_HOME = prevHome; }
   }
 

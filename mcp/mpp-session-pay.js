@@ -43,8 +43,9 @@ export const SESSION_IDLE_MS = 5 * 60_000;
 export const DEFAULT_DEPOSIT_CALLS = 10;
 
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
-// A lock is held for one read and one write; one older than ten seconds is
-// taken over (./spend-ledger.js lockFile), so this wait outlasts any holder.
+// A lock is held for one read and one write; a stopped holder's is taken over
+// at once, and one naming no holder once it is ten seconds old
+// (./spend-ledger.js lockFile), so this wait outlasts any such lock.
 const SESSION_LOCK_WAIT_MS = 11_000;
 const INTEGER = /^[0-9]{1,30}$/;
 const lower = (s) => String(s || "").toLowerCase();
@@ -326,6 +327,7 @@ export function createSessionStore({ dir, pid = process.pid, run = SESSION_RUN, 
     if (!unlock) throw new Error(`${file} is locked by another server`);
     try {
       const rows = fn(readRows(fs));
+      if (typeof unlock.held === "function" && !unlock.held()) throw new Error(`${file} lock was taken over by another server`);
       writeFileStaged(file, JSON.stringify({ version: 1, unit: "base units", channels: rows }) + "\n");
     } finally { unlock(); }
   }

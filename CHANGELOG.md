@@ -95,7 +95,13 @@ MCP:
   the same user counts it against the daily and monthly caps (and, while it
   waits for its answer, the outside-seller caps), also after the copy that
   sent it stops; MPP session deposits a stopped copy left are taken over by
-  the next payment.
+  the next payment. A payment to an outside seller that a stopped copy sent
+  and never booked is booked against the outside-seller caps when the next
+  copy takes it over. A card charge through Link counts against the session
+  budget and the daily, monthly and outside-seller caps whether or not its
+  answer confirms it, and is kept on disk while Link pays. A held payment is
+  never dropped from `spend.json` before it expires: once the file holds
+  2,000, new payments are refused until they expire.
 - agent402-mcp 0.23.4's `pay.fetch` description names every rail it pays, and
   the package moves to @x402 2.34.0 and mppx 0.22.13.
 - agent402-mcp 0.23.4 writes its spend, sessions, install id and wallet key
@@ -104,9 +110,15 @@ MCP:
   each is a plain file this user owns, so a link, a FIFO or a folder another
   user leaves in the config folder is never written through or waited on. A
   client config file that is itself a link is written at the file it names,
-  so the link stays a link. Two copies of the server write the spend file only
-  under its lock, and a confirmed payment that waits for the lock is counted
-  at once and written once the lock is free.
+  so the link stays a link. A hard link at one of those names is refused the
+  same way. Two copies of the server write the spend file only under its lock,
+  and a confirmed payment that waits for the lock is counted at once and
+  written once the lock is free. The lock names its holder: it is taken over
+  only when that server has stopped or has held it for ten minutes, a server
+  whose lock was taken over writes nothing, and a folder at its name is
+  refused instead of waited on. The outside-seller caps
+  count a seller's host in one spelling (case, trailing dots, port and
+  international names), so a second spelling is the same seller.
 
 Packages:
 - agent402-client 0.15.1, agent402-stream-tools 0.5.1,
@@ -121,7 +133,9 @@ Packages:
   with the type named, before any payment.
 - agent402-model-provider 0.9.2 writes its spend record, credits key and
   `openclaw.json` through the same kind of temp file, and reads its spend
-  record and keys only when each is a plain file this user owns.
+  record and keys only when each is a plain file this user owns. A spend
+  record that cannot be read refuses the payment rather than counting the day
+  from zero, and its lock is taken over only from a stopped holder.
 - agent402-tollbooth 0.14.4's Docker image installs @x402 2.34.0.
 
 ### 2026-12-12 (Settlements by chain, markdown docs and guides)

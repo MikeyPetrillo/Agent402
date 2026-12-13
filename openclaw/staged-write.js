@@ -17,9 +17,27 @@
 // waiting on a FIFO, then refused unless the open file is a plain file this
 // user owns (as the key store checks its file, ./key-store.js), so a
 // link, a FIFO or a folder planted at a file's name is refused at once, and
-// nothing is written through it. The refusal's code is ENOTOWNFILE.
+// nothing is written through it. The refusal's code is ENOTOWNFILE. A hard
+// link is refused the same way (a file with more than one name): an append or
+// a mode change through it would land on a file outside the folder.
+//
+// The lock beside a shared file (lockBeside, `<file>.lock`) names its holder:
+// it is made whole (its pid, a nonce for this run of this process and one for
+// this hold, written to a temp file that is then linked to the lock's name,
+// which fails when a lock is there), so a reader never sees a lock with no
+// holder. A lock is taken over only when its holder is not alive (or is this
+// pid from an earlier run): a holder that is alive keeps it however long it
+// is paused, up to LOCK_ALIVE_MAX_MS (a pid an unrelated process reused). A
+// lock with no holder named (an earlier version's, empty) is taken over once
+// it is older than `staleMs` or dated in the future. A takeover renames the
+// lock to a unique name and checks it is the same file it judged (its inode)
+// before removing it, putting back a fresh lock it moved by mistake, so a
+// fresh lock is never removed; the holder checks it still holds the lock
+// (held()) before it writes, and a release removes only its own lock. Anything
+// at the lock's name that is not a plain file (a folder), or that cannot be
+// moved, is never taken over: the wait ends at its deadline and refuses.
 
-import { openSync, writeSync, fsyncSync, fchmodSync, fstatSync, readFileSync, closeSync, renameSync, unlinkSync, constants as fsConstants } from "node:fs";
+import { openSync, writeSync, fsyncSync, fchmodSync, fstatSync, lstatSync, linkSync, readFileSync, closeSync, renameSync, unlinkSync, constants as fsConstants } from "node:fs";
 import { dirname, basename, join } from "node:path";
 import { randomBytes } from "node:crypto";
 
@@ -53,6 +71,7 @@ function openOwn(file, flags, mode, uid) {
       const st = fstatSync(fd);
       if (!st.isFile()) throw notOwn(`${file} is not a plain file`);
       if (uid != null && st.uid !== uid) throw notOwn(`${file} belongs to another user`);
+      if (st.nlink !== 1) throw notOwn(`${file} has another name (a hard link), not a file this package wrote`);
     }
     return fd;
   } catch (e) { closeSync(fd); throw e; }
@@ -100,5 +119,74 @@ export function writeFileStaged(file, data, { mode = 0o600, stagingName = null }
     if (open) { try { closeSync(fd); } catch { /* already closed */ } }
     try { unlinkSync(tmp); } catch { /* not there */ }
     throw e;
+  }
+}
+
+// ---- the lock beside a shared file ------------------------------------------
+const RUN = randomBytes(9).toString("hex");
+export const LOCK_ALIVE_MAX_MS = 10 * 60 * 1000;
+const LOCK_FUTURE_SLACK_MS = 1_000;
+const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const pidAlive = (pid) => {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return true; } catch (e) { return e?.code === "EPERM"; }
+};
+const holderOf = (path) => {
+  try {
+    const j = JSON.parse(readFileSync(path, "utf8"));
+    return j && Number.isInteger(j.pid) && typeof j.run === "string" && typeof j.token === "string" ? j : null;
+  } catch { return null; }
+};
+
+/**
+ * Take the lock beside `file` (`<file>.lock`). Returns the release (which
+ * carries held(): whether this hold still owns the lock), or null when it
+ * cannot be taken inside `waitMs`. `alive`, `now`: tests only.
+ */
+export function lockBeside(file, { waitMs = 250, staleMs = 10_000, alive = pidAlive, now = () => Date.now() } = {}) {
+  const lock = `${file}.lock`;
+  const until = now() + waitMs;
+  const token = randomBytes(9).toString("hex");
+  const mine = { pid: process.pid, run: RUN, token };
+  const held = () => { const h = holderOf(lock); return Boolean(h && h.token === token && h.run === RUN && h.pid === process.pid); };
+  const release = () => { if (held()) { try { unlinkSync(lock); } catch { /* gone */ } } };
+  release.held = held;
+  for (;;) {
+    // Made whole: a temp file with the holder in it, linked to the lock's name.
+    const tmp = stagingPathOf(lock);
+    let linked = false;
+    try {
+      const fd = openSync(tmp, CREATE_NEW, 0o600);
+      try { writeAll(fd, JSON.stringify(mine)); } finally { closeSync(fd); }
+      try { linkSync(tmp, lock); linked = true; } catch (e) { if (e?.code !== "EEXIST") { try { unlinkSync(tmp); } catch { /* not there */ } return null; } }
+    } catch { try { unlinkSync(tmp); } catch { /* not there */ } return null; }
+    try { unlinkSync(tmp); } catch { /* not there */ }
+    if (linked) return release;
+    // A lock is there: judged by its holder, or by its age when none is named.
+    let st = null;
+    try { st = lstatSync(lock); } catch (e) { if (e?.code === "ENOENT") continue; return null; }
+    let stale = false;
+    if (st.isFile()) {
+      const h = holderOf(lock);
+      const age = now() - st.mtimeMs;
+      if (h) stale = (h.pid === process.pid ? h.run !== RUN : !alive(h.pid)) || age > LOCK_ALIVE_MAX_MS;
+      else stale = age > staleMs || st.mtimeMs > now() + LOCK_FUTURE_SLACK_MS;
+    }
+    if (stale) {
+      if (now() >= until) return null;
+      // Moved aside under a unique name, then checked to be the lock judged.
+      const aside = stagingPathOf(`${lock}.stale`);
+      let moved = false;
+      try { renameSync(lock, aside); moved = true; } catch (e) { if (e?.code !== "ENOENT") return null; }
+      if (moved) {
+        let same = false;
+        try { const a = lstatSync(aside); same = a.ino === st.ino && a.dev === st.dev; } catch { same = false; }
+        if (!same) { try { linkSync(aside, lock); } catch { /* another lock is there: its holder's held() says it lost */ } }
+        try { unlinkSync(aside); } catch (e) { if (e?.code !== "ENOENT") return null; }
+      }
+      continue;
+    }
+    if (now() >= until) return null;
+    sleepSync(1 + Math.floor(Math.random() * 8));
   }
 }
