@@ -816,7 +816,7 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   // this route (creditsPay); a wallet pays every route.
   const byCard = creditsPay && creditsSalesEnabled();
   const cardLink = `<a class="tp-card-path" href="/credits" style="color:var(--on-panel);">card</a>`;
-  const badgeHtml = `<div class="tp-badge"><div class="tp-badge-row">${
+  const badgeHtml = `<div class="tp-badge ml-ph-meta"><div class="tp-badge-row">${
     computePayable
       ? `<span><span class="tp-free">FREE</span> <span style="color:var(--on-panel-dim);">with proof-of-work</span></span><span style="color:var(--on-panel-muted);">or ${e(pw.short)} ${byCard ? `by ${cardLink} or USDC` : "in USDC"}</span>`
       : `<span style="color:var(--on-panel);">${e(pw.long)}</span><span style="color:var(--on-panel-dim);">${byCard ? `${cardLink} or x402` : "USDC via x402"}</span>`
