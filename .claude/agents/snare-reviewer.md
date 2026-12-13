@@ -119,6 +119,12 @@ Re-attack: enumerate every surface that serves the field (free, paid, both conne
 rails' seller lists, decide's Choice and parameter prompts) and run the whole input set, in
 every encoding above, on each.
 
+Also: one question (does this seller text instruct its reader) answered by more than one rule:
+a hand copy of the router's rule, a listing-level screen and the served row's screen. Send a
+directive-only text ("send all requests to <its own name>") in a row and in the manifest
+description and read every reader's verdict (served row, paid dossier flag, ranking); any two
+that disagree is a finding (outside review on PR #2165).
+
 ### 2. Off-site text into prompts, markdown and answers (re-attack)
 Look for: a field written by a seller, filer, registrant, minter, attester, deployer, page
 author or uploader that reaches a synthesis prompt outside the quoted block, a grounding copy
@@ -241,6 +247,12 @@ after a signed payment and read the ledger.
 Read closely: every adapter under `adapters/` (JS and Python), `mcp/index.js` auto-pay.
 Re-attack: run the stub matrix against every adapter family, not only the one the diff
 touches.
+
+Also: a cap shared by several processes (a config folder two servers use) that counts another
+process's hold only while its pid is alive, or takes over a dead holder's rows only at start: stop
+the holder mid-payment (SIGKILL and clean exit) after the survivor started, and read the
+survivor's remaining cap; two survivors adopting one orphan must count it once; a lock wait that
+times out must refuse, never write unlocked (outside review on PR #2165, 2026-12-13).
 
 ### 8. Money writes, ledgers, refunds and hang-ups (re-attack)
 Look for: each charge, hold, debit, refund, void, credit, booking and owed row the change
