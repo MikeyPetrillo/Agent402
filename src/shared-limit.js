@@ -215,10 +215,24 @@ function degradedResult() {
   return { limited: true, count: null, degraded: true };
 }
 
-/** Window-bucketed key: all replicas in the same wall-clock window agree. */
+/**
+ * The deployment's key prefix for shared counters, SHARED_LIMITS_PREFIX
+ * normalized as src/shared-limits.js normalizes it ("" when unset), so two
+ * deployments or two test runs on one Redis never share a counter.
+ */
+export function sharedKeyPrefix(env = process.env) {
+  return String(env.SHARED_LIMITS_PREFIX || "").trim().replace(/[^A-Za-z0-9_.-]/g, "");
+}
+
+/**
+ * Window-bucketed key: all replicas in the same wall-clock window agree.
+ * `rl:<name>:<key>:<bucket>`, or `rl:<prefix>:<name>:<key>:<bucket>` with
+ * SHARED_LIMITS_PREFIX set (an unset prefix keeps the key as it always was).
+ */
 export function windowKey(name, key, windowSeconds) {
   const bucket = Math.floor(Date.now() / 1000 / windowSeconds);
-  return `rl:${name}:${key}:${bucket}`;
+  const prefix = sharedKeyPrefix();
+  return `rl:${prefix ? `${prefix}:` : ""}${name}:${key}:${bucket}`;
 }
 
 /**

@@ -1377,7 +1377,7 @@ holds it.
 | `SHARED_LIMITS` | off keeps rate-limit counters in process memory even when REDIS_URL is set. |  | `src/shared-limits.js` |
 | `SHARED_LIMITS_DEGRADED_HOLD_MS` | Shared limits degraded hold, in milliseconds. |  | `src/shared-limits.js` |
 | `SHARED_LIMITS_OP_MS` | Shared limits op, in milliseconds. |  | `src/bounded-redis.js` |
-| `SHARED_LIMITS_PREFIX` | Key prefix for shared rate-limit counters, so two deployments on one Redis do not mix. |  | `src/shared-limits.js`, `src/tool-failure-monitor.js` |
+| `SHARED_LIMITS_PREFIX` | Key prefix for shared rate-limit counters, so two deployments on one Redis do not mix. |  | `src/shared-limit.js`, `src/shared-limits.js`, `src/tool-failure-monitor.js` |
 | `SHARED_LIMITS_PROBE_FIRST_MS` | Shared limits probe first, in milliseconds. | `2000` | `src/shared-limits.js` |
 | `SHARED_LIMITS_PROBE_MS` | Shared limits probe, in milliseconds. |  | `src/shared-limits.js` |
 
