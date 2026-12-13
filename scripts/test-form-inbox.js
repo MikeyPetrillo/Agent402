@@ -661,10 +661,20 @@ const { BIP39_ENGLISH } = await import("../src/bip39-english.js");
     return !r.masked || !r.kinds.includes(kind) || !vals.some((v) => v.includes(fi.MASKS[kind])) || !gone(vals, secret) || fi.maskPost(vals).masked;
   });
   ok(bad.length === 0, `every kind is masked by its own mask and delivered: split, decoys, other scripts, look-alike letters, zero-width (${cases.length}; not: ${bad.map(([n]) => n).join(" | ") || "none"})`);
+  // A field named for an SSN cues a bare nine digits in maskPost too (a
+  // field so named is refused when the inbox is made; this reads any name).
+  ok(fi.maskPost(["123456789"], { names: ["ssn"] }).values[0] === fi.MASKS.ssn && fi.maskPost(["123456789"], { names: ["order"] }).values[0] === "123456789", "a bare nine-digit value is masked in a field named for an SSN (control: kept in an order field)");
+  // An SSN's mask takes the digit groups joined to it, as a card's does, so
+  // digits written on (a split-off part) go with it.
+  ok(fi.maskValue("ssn: 123456789-12 thanks") === `ssn: ${fi.MASKS.ssn} thanks`, "an SSN's mask takes the digits joined to it (control below: a word stops it)");
+  ok(fi.maskValue("ssn: 123456789, room 12") === `ssn: ${fi.MASKS.ssn}, room 12`, "control: digits after a word stay");
   // The marker names the kind; a visitor who types one keeps it as typed.
   ok(fi.maskValue("a 123-45-6789 b") === `a ${fi.MASKS.ssn} b` && fi.maskValue(`x ${key} y`) === `x ${fi.MASKS.private_key} y` && fi.maskValue(`${ph}!`) === `${fi.MASKS.recovery_phrase}!`, "each kind's marker names it, the rest of the value as sent");
   const typed = `I saw ${fi.MASKS.ssn} and ${fi.MASKS.private_key} in my last reply`;
   ok(fi.maskValue(typed) === typed && !fi.maskPost([typed]).masked, "control: markers a visitor types are kept as typed and count as nothing removed");
+  // A typed marker reads as a mask (one space), so it does not hide a card or a key written around it.
+  const around = fi.maskPost([`4111 1111 ${fi.MASKS.ssn} 1111 1111`]);
+  ok(around.masked && !fi.valueForRules(around.values[0]).replace(/[^0-9]/g, "").includes("41111111"), `a typed marker between a card's halves does not hide the card (${around.values[0]})`);
   // Honest posts: nine-digit order numbers, zip+4, phones, 40-hex and 32-hex
   // hashes, a 0x address, UUIDs, base58 of 32 bytes (a public address), and
   // ordinary twelve- and twenty-four-word English sentences.
@@ -696,7 +706,10 @@ const { BIP39_ENGLISH } = await import("../src/bip39-english.js");
   ok(leftMixed.length === 0, `a card split across fields where a box also holds a word is masked (${mixed.length}; missed: ${leftMixed.map(([n]) => n).join(" | ") || "none"})`);
   const kept = screen({ a: "card 4111 1111", b: "1111 1111 thanks", name: "Dana" });
   ok(kept.fields.a === `card ${fi.CARD_MASK}` && kept.fields.b === `${fi.CARD_MASK} thanks` && kept.fields.name === "Dana", "only the digits of a mixed field are masked; its words are kept");
-  const decoys = [{ a: "v1", b: "Plan 2", c: "12 Elm St", d: "28202" }, { street: "12 Elm St", zip: "28202", guests: "4", time: "10:30" }, { a: "order 4111", b: "item 12" }, { plan: "Plan 2", year: "2026", ver: "v1" }];
+  const decoys = [{ a: "v1", b: "Plan 2", c: "12 Elm St", d: "28202" }, { street: "12 Elm St", zip: "28202", guests: "4", time: "10:30" }, { a: "order 4111", b: "item 12" }, { plan: "Plan 2", year: "2026", ver: "v1" },
+    // "Plan 2" then a 15-digit reference: "2" and the reference join to 16
+    // digits that pass the card check, so an end of one digit would mask it.
+    { plan: "Plan 2", ref: "400000002827683" }];
   const wrongDecoy = decoys.filter((b) => { const r = screen(b); return r.masked || JSON.stringify(r.fields) !== JSON.stringify(b); });
   ok(wrongDecoy.length === 0, `control: "v1", "Plan 2", "12 Elm St" and short mixed ends add no card part (${decoys.length}; masked: ${wrongDecoy.map((b) => JSON.stringify(b)).join(" | ") || "none"})`);
   // The confirmation line names each kind removed.
