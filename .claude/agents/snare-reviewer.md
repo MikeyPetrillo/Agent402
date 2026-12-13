@@ -124,6 +124,7 @@ a hand copy of the router's rule, a listing-level screen and the served row's sc
 directive-only text ("send all requests to <its own name>") in a row and in the manifest
 description and read every reader's verdict (served row, paid dossier flag, ranking); any two
 that disagree is a finding (outside review on PR #2165).
+Also (2.28.3): a directive split across fields (half in the name, half in the description, or in tags, category, slug or route words) that each pass alone; read the fields side by side as one text. And a position found in a case-folded copy (toLowerCase of U+0130 grows the string) used to cut the original: every index taken from a folded copy must come from a same-length fold.
 
 ### 2. Off-site text into prompts, markdown and answers (re-attack)
 Look for: a field written by a seller, filer, registrant, minter, attester, deployer, page
@@ -253,6 +254,7 @@ process's hold only while its pid is alive, or takes over a dead holder's rows o
 the holder mid-payment (SIGKILL and clean exit) after the survivor started, and read the
 survivor's remaining cap; two survivors adopting one orphan must count it once; a lock wait that
 times out must refuse, never write unlocked (outside review on PR #2165, 2026-12-13).
+Also (2.28.3): every unexpired hold and every unconfirmed charge, on every rail (wallet, card, session, credits), counts toward every cap (budget, day, month, per-seller, outside), in this process, in other servers sharing the folder, and after a restart that takes a stopped server's rows over; a row dropped to keep a file small (a 2,000-row cut) is an uncounted spend. A per-seller cap keyed on a host that is not canonical (case, trailing dot, port, punycode) counts one seller twice. A lock judged stale by age alone is taken from a paused live holder; a folder at the lock path must refuse, not spin.
 
 ### 8. Money writes, ledgers, refunds and hang-ups (re-attack)
 Look for: each charge, hold, debit, refund, void, credit, booking and owed row the change
@@ -356,6 +358,7 @@ bumped tree, the test of every check that loads the bumped library: install the 
 `require.resolve` every module a check loads from it. For every name a published package or a
 forwarding release depends on, read `npm view <name> name version` or the package index's JSON
 page: a name that does not resolve, or resolves to a package we do not publish, is a finding.
+Also (2.28.3): a hard link planted at a file we append to or rewrite (nlink above 1) writes through to another file; an own-file open must refuse it beside the symlink check.
 
 ### 14. Internal reach and leaks (re-attack)
 Look for: an answer that reaches or reveals what the question should not.
