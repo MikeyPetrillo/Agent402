@@ -110,10 +110,10 @@ export function dockerfilesUnder(root) {
 /** The images of a package (a Dockerfile that copies its whole folder or one
  *  of its entry files; an image that copies only its manifest, as the server
  *  image does for a version, is not one) and the needed files each misses. */
-export function imageGaps(root, pkgDir, need, entries, dockerfiles = dockerfilesUnder(root)) {
+export function imageGaps(root, pkgDir, need, entries, dockerfiles = dockerfilesUnder(root), readText = (df) => readFileSync(join(root, df), "utf8")) {
   const out = [];
   for (const df of dockerfiles) {
-    const { copied, whole } = dockerfileCopies(readFileSync(join(root, df), "utf8"), pkgDir);
+    const { copied, whole } = dockerfileCopies(readText(df), pkgDir);
     if (!whole && !entries.some((e) => copied.has(e))) continue;
     out.push({ dockerfile: df, missing: whole ? [] : [...need].filter((f) => !copied.has(f)) });
   }

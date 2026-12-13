@@ -110,8 +110,8 @@ for (const pkg of ["mcp", "openclaw"]) {
   const { need, entries } = packageGraph(ROOT, "mcp");
   const full = readFileSync(join(ROOT, "mcp/Dockerfile"), "utf8");
   const short = full.replace(/ mcp\/staged-write\.js/, "");
-  const gap = (text) => { const { copied } = dockerfileCopies(text, "mcp"); return entries.some((e) => copied.has(e)) ? [...need].filter((f) => !copied.has(f)) : null; };
-  ok(short !== full && gap(short)?.join(",") === "staged-write.js" && gap(full)?.length === 0, "control: mcp/Dockerfile without staged-write.js is caught by name; the full list is not");
+  const gap = (text) => imageGaps(ROOT, "mcp", need, entries, ["image"], () => text)[0]?.missing;
+  ok(short !== full && gap(short)?.join(",") === "staged-write.js" && gap(full)?.length === 0 && dockerfileCopies(short, "mcp").copied.has("index.js"), "control: mcp/Dockerfile without staged-write.js is caught by name; the full list is not");
 }
 
 if (failures) { console.error(`staged writes: ${failures} failed, ${pass} passed`); process.exit(1); }

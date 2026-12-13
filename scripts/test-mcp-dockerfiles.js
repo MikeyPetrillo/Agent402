@@ -30,7 +30,7 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 // The COPY reading: each source after the flags and before the destination,
 // the exec form, a whole-folder copy, and a copy from another stage left out.
 {
-  const df = "FROM x\nCOPY mcp/package.json mcp/package-lock.json ./\nCOPY --chown=node mcp/index.js \\\n  mcp/a.js ./\nCOPY [\"mcp/b.js\", \"./\"]\nCOPY --from=deps /app/mcp/c.js ./\n";
+  const df = "FROM x\nCOPY mcp/package.json mcp/package-lock.json ./\nCOPY --chown=node mcp/index.js \\\n  mcp/a.js ./\nCOPY [\"mcp/b.js\", \"./\"]\nCOPY --from=deps mcp/c.js ./\n";
   const { copied, whole } = dockerfileCopies(df, "mcp");
   ok([...copied].sort().join(",") === "a.js,b.js,index.js,package-lock.json,package.json" && !whole, `the COPY reading takes flags, continued lines and the exec form, and skips another stage (${[...copied].sort().join(",")})`);
   ok(dockerfileCopies("COPY mcp/ ./\n", "mcp").whole && dockerfileCopies("COPY ./openclaw ./\n", "openclaw").whole, "control: a whole-folder copy carries every file");
@@ -51,8 +51,8 @@ for (const pkgDir of ["mcp", "openclaw"]) {
   const { need, entries } = packageGraph(ROOT, "mcp");
   const text = readFileSync(join(ROOT, "Dockerfile.mcp"), "utf8").replace(/ mcp\/staged-write\.js/, "");
   const { copied } = dockerfileCopies(text, "mcp");
-  const missing = [...need].filter((f) => !copied.has(f));
-  ok(missing.join(",") === "staged-write.js" && entries.some((e) => copied.has(e)), `control: Dockerfile.mcp without staged-write.js is one file short, named (${missing.join(",")})`);
+  const gaps = imageGaps(ROOT, "mcp", need, entries, ["short", "manifest-only"], (df) => (df === "short" ? text : "COPY mcp/package.json ./mcp/package.json\n"));
+  ok(gaps.length === 1 && gaps[0].dockerfile === "short" && gaps[0].missing.join(",") === "staged-write.js" && entries.some((e) => copied.has(e)), `control: Dockerfile.mcp without staged-write.js is reported one file short, by name, and a manifest-only copy is not an image (${JSON.stringify(gaps)})`);
 }
 
 // Both images carry the same hardening: a base pinned by digest (the same
