@@ -853,6 +853,8 @@ p a:not([class]):not([style*="border"]):not([data-style*="border"]), li a:not([c
 /* In a wrapping row of tags the lines sit close: a tapped link there is a 24px
    inline block of its own instead, so a row above or below never covers it. */
 .ml-meta a.ml-tap { display: inline-flex; align-items: center; min-height: 24px; padding-block: 0; margin-block: 0; }
+/* A link in a table head is set in the head's 2xs type: it fills the 24px floor itself. */
+th a.ml-tap { display: inline-flex; align-items: center; min-height: 24px; padding-block: 0; margin-block: 0; }
 .ml-tap-up { padding-top: 6px; margin-top: -6px; }
 /* A FAQ list that spans its column: the question on the left, the answer at a
    reading measure on the right; one column under 900px. */
