@@ -7,39 +7,9 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
-## v2.28.3 - 2026-12-12
+## v2.28.4 - 2026-12-13
 
-### 2026-12-12 (Sponsored Permit2 approvals on every call)
-MCP:
-- agent402-mcp 0.23.3 signs the sponsored Permit2 permit for each payment's
-  own amount, which is what the payment contract accepts, so a wallet that
-  never approved Permit2 pays room-types-batch and policy-finder on every
-  call: each such payment carries its own permit, with Permit2
-  (`0x000000000022D473030F116dDEE9F6B43aC78BA3`) as its spender, which the
-  facilitator submits and pays the gas for. A wallet that approves Permit2
-  itself needs no sponsorship.
-- agent402-mcp 0.23.3 runs one wallet's sponsored payments one after another,
-  so parallel calls from that wallet in one session wait their turn instead of
-  being refused, and, on calls to the hosted server only, pays a sponsored call
-  refused for a short Permit2 allowance once more, with a fresh read and a
-  fresh permit, since a public RPC can answer a nonce from behind the latest
-  block.
-
-Payments:
-- A server sponsors up to 500 Permit2 approvals in a rolling 24 hours by
-  default, up to 20 for one wallet, since each call from a wallet that has not
-  approved Permit2 itself takes its own sponsored approval when its Permit2
-  allowance is short; a refused sponsorship is not charged.
-- Correction to the 2.28.2 entry below: the unlimited permit agent402-mcp
-  0.23.2 signed is one the payment contract refuses, so its sponsored payments
-  were refused before settlement and not charged; update to agent402-mcp
-  0.23.3.
-- A sponsored permit for an amount other than its payment's own is refused
-  before verification and not charged, with the words to update agent402-mcp,
-  and `X402_UPTO_GAS_SPONSOR_PER_PAYER_DAILY` sets one wallet's daily share on
-  a self-hosted server.
-
-### 2026-12-12 (UK company register)
+### 2026-12-13 (UK company register)
 Tools:
 - On a server that sets `COMPANIES_HOUSE_API_KEY`, five tools read the UK
   Companies House register: `uk-company` (a company's profile),
@@ -49,7 +19,7 @@ Tools:
   month and year of birth and never a day; without the key the tools are
   unlisted and their routes answer a free 503.
 
-### 2026-12-12 (Onchain SQL v2 and more accurate readings)
+### 2026-12-13 (Onchain SQL v2 and more accurate readings)
 Tools:
 - onchain-sql and onchain-sql-lean publish their examples as served: an
   integer column such as a count comes back as a JSON string, as it always
@@ -87,7 +57,7 @@ Tools:
 - `llm-premium` lists serving models only; the retired o3-mini and o4-mini ids
   are still accepted and answered by their successor.
 
-### 2026-12-12 (Package releases)
+### 2026-12-13 (Package releases)
 MCP:
 - agent402-mcp 0.23.4 keeps each held payment, and each payment sent and still
   waiting for its answer, in `spend.json`, so a restart holds it again until
@@ -138,7 +108,7 @@ Packages:
   from zero, and its lock is taken over only from a stopped holder.
 - agent402-tollbooth 0.14.4's Docker image installs @x402 2.34.0.
 
-### 2026-12-12 (Settlements by chain, markdown docs and guides)
+### 2026-12-13 (Settlements by chain, markdown docs and guides)
 Site:
 - /x402-stats has a Settlements by chain table with a row for every chain this
   server accepts payment on: Base chain-wide, Solana from transfers into
@@ -180,12 +150,44 @@ Index:
   older than `INDEX_RELEASE_AFTER_DAYS` and whose latest probe failed gives
   its slot to a new registration, as on the x402 side.
 
-### 2026-12-12 (MPP sessions on polling tools)
+### 2026-12-13 (MPP sessions on polling tools)
 Payments:
 - On a server that sets `TEMPO_SESSION_OPERATOR_KEY` and narrows sessions with
   `MPP_SESSION_SLUGS`, MPP sessions are also offered on a named list of
   polling tools (prices, perpetuals, rates, gas, weather) that pass the
   session rules.
+
+## v2.28.3 - 2026-12-12
+
+### 2026-12-12 (Sponsored Permit2 approvals on every call)
+MCP:
+- agent402-mcp 0.23.3 signs the sponsored Permit2 permit for each payment's
+  own amount, which is what the payment contract accepts, so a wallet that
+  never approved Permit2 pays room-types-batch and policy-finder on every
+  call: each such payment carries its own permit, with Permit2
+  (`0x000000000022D473030F116dDEE9F6B43aC78BA3`) as its spender, which the
+  facilitator submits and pays the gas for. A wallet that approves Permit2
+  itself needs no sponsorship.
+- agent402-mcp 0.23.3 runs one wallet's sponsored payments one after another,
+  so parallel calls from that wallet in one session wait their turn instead of
+  being refused, and, on calls to the hosted server only, pays a sponsored call
+  refused for a short Permit2 allowance once more, with a fresh read and a
+  fresh permit, since a public RPC can answer a nonce from behind the latest
+  block.
+
+Payments:
+- A server sponsors up to 500 Permit2 approvals in a rolling 24 hours by
+  default, up to 20 for one wallet, since each call from a wallet that has not
+  approved Permit2 itself takes its own sponsored approval when its Permit2
+  allowance is short; a refused sponsorship is not charged.
+- Correction to the 2.28.2 entry below: the unlimited permit agent402-mcp
+  0.23.2 signed is one the payment contract refuses, so its sponsored payments
+  were refused before settlement and not charged; update to agent402-mcp
+  0.23.3.
+- A sponsored permit for an amount other than its payment's own is refused
+  before verification and not charged, with the words to update agent402-mcp,
+  and `X402_UPTO_GAS_SPONSOR_PER_PAYER_DAILY` sets one wallet's daily share on
+  a self-hosted server.
 
 ## v2.28.2 - 2026-12-11
 
