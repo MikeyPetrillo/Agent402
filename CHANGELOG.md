@@ -92,8 +92,10 @@ MCP:
 - agent402-mcp 0.23.4 keeps each held payment, and each payment sent and still
   waiting for its answer, in `spend.json`, so a restart holds it again until
   its authorization can no longer settle and a second copy of the server for
-  the same user counts it against the daily and monthly caps; MPP session
-  deposits a stopped copy left are taken over by the next payment.
+  the same user counts it against the daily and monthly caps (and, while it
+  waits for its answer, the outside-seller caps), also after the copy that
+  sent it stops; MPP session deposits a stopped copy left are taken over by
+  the next payment.
 - agent402-mcp 0.23.4's `pay.fetch` description names every rail it pays, and
   the package moves to @x402 2.34.0 and mppx 0.22.13.
 - agent402-mcp 0.23.4 writes its spend, sessions, install id and wallet key
