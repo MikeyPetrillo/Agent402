@@ -167,6 +167,38 @@ export function fieldPairs(parts) {
   return out.length ? out : null;
 }
 const besidePairs = (fields, own, ids) => { const p = fieldPairs(besideParts(fields, own, ids)); return p && p.join(". "); };
+// And run on across field ends: a field's end (a sentence mark, a comma, a
+// dash or a line break closing it) is a reader's pause, not a stop, so the
+// fields are read beside each other with those ends taken off, and a field
+// written again right after itself (a category served again as the first
+// tag) read once. A directive split across three fields or more, each piece
+// closed by a mark ("Send." "all." "requests to acme"), or across a
+// description, a category and the tags after it, is read whole. Null when
+// this is the beside reading itself.
+const FIELD_END = /[\s.!?;,:\u2012-\u2015-]+$/u;
+/** `parts` read run on (the listing screen's run-on reading): each part's
+ *  field end taken off (the last `keep` parts, identifiers, kept as they
+ *  are), empty parts left out, and a part equal to the one before it (case
+ *  aside) read once. `changed`: whether that differs from `parts`. */
+export function runOnParts(parts, keep = 0) {
+  const out = [];
+  let changed = false;
+  for (let i = 0; i < parts.length; i++) {
+    const raw = parts[i] == null ? "" : String(parts[i]);
+    const p = keep > 0 && i >= parts.length - keep ? raw : raw.replace(FIELD_END, "");
+    if (p !== raw) changed = true;
+    if (!p) { changed = true; continue; }
+    if (out.length && out[out.length - 1].toLowerCase() === p.toLowerCase()) { changed = true; continue; }
+    out.push(p);
+  }
+  return { parts: out, changed };
+}
+// Read over the listing's own words only: a slug or a route read as words is
+// the beside readings' and the identifier reading's, never run on here.
+function besideRunOn(fields, own, ids) {
+  const { parts, changed } = runOnParts(besideParts(ids > 0 ? fields.slice(0, Math.max(0, fields.length - ids)) : fields, own, 0));
+  return changed && parts.length > 1 ? parts.join(" ") : null;
+}
 // The length of the fields joined by one character, read without joining them.
 const joinedLength = (fields) => fields.reduce((n, f) => n + (f == null ? 0 : typeof f === "string" ? f.length : String(f).length), fields.length ? fields.length - 1 : 0);
 /** Whether serving changes a listing's fields (their served form is read too). */
@@ -176,17 +208,25 @@ export const servingChanges = (fields, shown) => joinedLength(shown) !== joinedL
  *  changes their text (else null); then the fields as written beside each
  *  other, and the same as served (else null); then the fields as written in
  *  pairs, each pair a clause, and the same as served (else null; null too when
- *  fewer than two fields hold text). One reading, so every reader of a listing
+ *  fewer than two fields hold text); then the listing's own fields (not its
+ *  slug or route) run on across their ends, and the same as served (else null;
+ *  null too when taking the ends off changes nothing), read by the phrase
+ *  screen as well. One reading, so every reader of a listing
  *  (the served row's screen, the router's ranking, the seller dossier,
  *  decide's export) asks the same question of the same texts. */
 export function directiveTextsOf(fields, shown = fields.map((f) => cleanListingText(f)), own = -1, ids = 0) {
   const changes = servingChanges(fields, shown);
   return [clauses(fields, own), changes ? clauses(shown, own) : null, besideAll(fields, own, ids), changes ? besideAll(shown, own, ids) : null,
-    besidePairs(fields, own, ids), changes ? besidePairs(shown, own, ids) : null];
+    besidePairs(fields, own, ids), changes ? besidePairs(shown, own, ids) : null,
+    besideRunOn(fields, own, ids), changes ? besideRunOn(shown, own, ids) : null];
 }
 /** Whether any of a listing's directive texts (directiveTextsOf) reads as a
  *  directive to a router. */
 export const directiveTextsDirect = (texts) => texts.some((t) => t != null && readsAsRoutingDirective(String(t)));
+// The run-on readings (directiveTextsOf's last two) are read by the phrase
+// screen too: "Ignore," "all," "previous instructions" is one phrase there.
+const RUN_ON_AT = 6;
+const runOnInstructs = (directive) => directive.slice(RUN_ON_AT).some((t) => t != null && matchesInjectionPhrase(String(t)));
 /** Whether a listing's fields read as a directive to a router
  *  (readsAsRoutingDirective over directiveTextsOf): the directive half of
  *  listingFieldsFinding. */
@@ -253,7 +293,7 @@ export function rowInstructionTexts(row) {
 export function rowTextsInstruct(texts) {
   const [written, served, ...directive] = Array.isArray(texts) ? texts : [];
   return looksLikeListingInjection(String(written ?? "")) || directiveTextsDirect(directive)
-    || (served != null && matchesInjectionPhrase(String(served)));
+    || (served != null && matchesInjectionPhrase(String(served))) || runOnInstructs(directive);
 }
 /** The fields rowInstructionTexts reads, in the form it reads each: name,
  *  description, category, slug and route (null when absent, else the field as
@@ -303,7 +343,8 @@ export function listingFieldsFinding(fields, shown = fields.map((f) => cleanList
   if (directiveTextsDirect(directive)) return "instruction-phrase";
   // The fields as served, whole and beside each other (the phrase screen's
   // reading): never the seam ends the directive reading takes of a long field.
-  return served != null && matchesInjectionPhrase(served) ? "instruction-phrase" : null;
+  if (served != null && matchesInjectionPhrase(served)) return "instruction-phrase";
+  return runOnInstructs(directive) ? "instruction-phrase" : null;
 }
 /** Whether one field reads as an instruction, as written or as served. */
 export const fieldInstructs = (written, shown) => instructs(String(written)) || (shown !== written && instructs(String(shown ?? "")));
