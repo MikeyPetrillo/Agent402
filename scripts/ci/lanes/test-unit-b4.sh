@@ -278,6 +278,8 @@ t node scripts/test-index-injection-offload.js
 t node scripts/test-service-key-carry.js
 # The readers a crawl cycle invalidates rebuild from all-new rows with no long turn of our own work, and the sliced categories reader answers the one-turn one's counts (offline)
 t node scripts/test-readers-turns.js
+# The directory's sliced walk reads each origin's entry when it reaches it, so rows stored during a walk are screened once, not walked in their replaced form and screened again (offline)
+t node scripts/test-flatten-current-entry.js
 t node scripts/test-offload-stalls.js
 # A registry-fallback crawl of a 77k-row seller takes its whole-list passes across turns (offline)
 t node scripts/test-fallback-crawl-turn.js

@@ -16608,7 +16608,13 @@ function flattenedThirdPartyToolsAsync(excludeOrigin = "") {
       let until = sharedSliceUntil(FLATTEN_SLICE_MS);
       flattenSliceObserver?.("start");
       const next_ = async () => { flattenSliceObserver?.("end"); await yieldToLoop(); until = sharedSliceUntil(FLATTEN_SLICE_MS); flattenSliceObserver?.("start"); };
-      for (const [origin, v] of [...cache.entries()]) {
+      // The origins are read once, each origin's entry when the walk reaches
+      // it: a store while the walk runs replaces the entry, and a walk over a
+      // copy of the entries screened the replaced rows (each screen memoized
+      // on its row, so the next build screened the stored ones again).
+      for (const origin of [...cache.keys()]) {
+        const v = cache.get(origin);
+        if (v === undefined) continue; // gone from the cache since the walk began
         for (const _ of flatRowsForEntrySteps(origin, v, self, seen, out, next)) {
           flattenSliceObserver?.("step");
           if (performance.now() >= until) await next_();
@@ -16853,6 +16859,8 @@ export function _listingRowsForOriginForTest(origin) { return listingRowsForOrig
 export function _listingRowsForOriginSlicedForTest(origin, sliceMs) { return listingRowsForOriginSliced(origin, sliceMs); }
 /** How many times the in-memory flattened directory was built (the store keeps it at zero). */
 export function _flatBuildsForTest() { return flatBuilds; }
+/** The directory's flattened rows as last built (tests). */
+export function _flatRowsForTest() { return flatCache.rows; }
 
 export function _resetFlatCacheForTest() { flatCache = { at: 0, rows: [], self: "" }; categoriesMemo = { rows: null, value: null }; }
 export function _resetIndexRowsForTest() { indexRowsMemo = { key: null, at: 0, rows: null }; }
