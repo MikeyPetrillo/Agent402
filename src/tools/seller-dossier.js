@@ -285,7 +285,10 @@ export function composeSellerDossier(a) {
     firstRegisteredAt: iso(registration?.first_seen),
     lastRoutableSeenAt: iso(registration?.last_routable_seen),
     lastSettledSeenAt: iso(registration?.last_settled_seen),
-    listingTextLooksInjected: injected,
+    // True only for a real finding: a listing that was only too long to screen
+    // whole matched nothing, so it reads false here and "oversized" below (its
+    // refusal paths read listingTextFinding).
+    listingTextLooksInjected: injected && !unscreenedOnly,
     // Why: the listing screen's rule (instruction-phrase, hidden-characters),
     // or "oversized" when the text was too long to screen whole and nothing in
     // what was read matched.
