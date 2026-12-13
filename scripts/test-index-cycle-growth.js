@@ -29,17 +29,14 @@ v8.setFlagsFromString("--expose-gc");
 const gc = globalThis.gc || vm.runInNewContext("gc");
 process.env.X402_INDEX_CRAWL = "off";
 const x = await import("../src/x402-index.js");
+const { waitUntil } = await import("./lib/wait-until.js");
 const { buildRoutePerfFixture } = await import("./lib/route-perf-fixture.js");
 const cache = x._cacheForTests();
 
 const heapMb = () => { gc(); gc(); return process.memoryUsage().heapUsed / 1048576; };
 async function settle() {
   await x._internSettledForTests(); await x.servePrewarmIdle();
-  for (let i = 0; i < 4000; i++) {
-    const s = x._routeIndexStatsForTest();
-    if (!s.pending && !s.partial && !s.rebuilding) return;
-    await new Promise((r) => setTimeout(r, 5));
-  }
+  await waitUntil(() => { const s = x._routeIndexStatsForTest(); return !s.pending && !s.partial && !s.rebuilding; });
 }
 const SHARE = 1; // every seller changes its text each cycle
 async function cycles(n) {

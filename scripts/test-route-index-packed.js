@@ -27,16 +27,13 @@ let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.log(`FAIL - ${m}`); } };
 process.env.X402_INDEX_CRAWL = "off";
 const x = await import("../src/x402-index.js");
+const { waitUntil } = await import("./lib/wait-until.js");
 const { buildRoutePerfFixture, GOLDEN_QUERIES } = await import("./lib/route-perf-fixture.js");
 const cache = x._cacheForTests();
 const { ctx } = buildRoutePerfFixture({ cache: { set: (o, e) => cache.set(o, { ...e, fetchedAt: 1, history: [1] }) } });
 const settle = async () => {
   await x._internSettledForTests(); await x.servePrewarmIdle();
-  for (let i = 0; i < 8000; i++) {
-    const s = x._routeIndexStatsForTest();
-    if (!s.pending && !s.partial && !s.rebuilding && !x.indexMemoryFigures({ sampleBytes: true }).routeIndex.shadowBuilding) return;
-    await new Promise((r) => setTimeout(r, 5));
-  }
+  await waitUntil(() => { const s = x._routeIndexStatsForTest(); return !s.pending && !s.partial && !s.rebuilding && !x.indexMemoryFigures({ sampleBytes: true }).routeIndex.shadowBuilding; });
 };
 
 // --- 1. the corpus against the golden digests
