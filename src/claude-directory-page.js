@@ -74,7 +74,7 @@ export function claudeDirectoryPage(baseUrl, catalog, { identityBound = () => fa
     <li ${LI}>Pick the credits balance this app pays from, or buy one there by ${esc(creditsPayPhrase({ noCrypto: true }))}.</li>
     <li ${LI}>Set a daily spending cap for this app (US dollars, per UTC day, up to ${esc(capMax)}), then choose Allow.</li>
   </ol>
-  <p ${P}>Claude gets permission to spend from that balance under the cap. It never receives your credits key, and it cannot read or move the balance.</p>
+  <p ${P}>Claude gets permission to spend from that balance under the cap, and credits.balance shows it the balance and today's spend. It never receives your credits key.</p>
 
   <h2 ${H2} id="credits">Credits and the daily cap</h2>
   <ul style="margin:0 0 var(--sp-3h);padding-left:var(--sp-5);max-width:760px;">
