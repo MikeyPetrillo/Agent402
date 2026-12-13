@@ -15338,6 +15338,8 @@ const ROUTE_SCORE_YIELD_ROWS = 256;
 const ROUTE_COLLECT_YIELD_MASK = 4095;
 // Rows of an unindexed entry tested between chances to yield.
 const ROUTE_CANDIDATE_YIELD_MASK = 15;
+// Candidate rows put in listed order between chances to yield.
+const ROUTE_ORDER_YIELD_ROWS = 2048;
 let candidateYields = 0;
 /** Test hook: yields taken while unindexed rows were tested. */
 export function _routeCandidateYieldsForTest() { return candidateYields; }
@@ -15641,11 +15643,18 @@ function* routeQueryStepsRun({ query, top, include, networkFilter, strictNetwork
       if (arr.length) byEntry.set(v, arr);
     }
     if (byEntry.size) {
+      // Each entry's rows in their listed order, a yield every
+      // ROUTE_ORDER_YIELD_ROWS rows sorted: over a whole directory of
+      // candidates these sorts ran in one step of 2 to 7 ms.
       const ordered = [];
+      let sortedSinceYield = 0;
       for (const v of liveOrder) {
         const arr = byEntry.get(v);
         if (!arr) continue;
-        if (arr.length > 1 && !unindexed.has(v)) arr.sort((a, b) => a[TOOL_HOME].pos - b[TOOL_HOME].pos);
+        if (arr.length > 1 && !unindexed.has(v)) {
+          arr.sort((a, b) => a[TOOL_HOME].pos - b[TOOL_HOME].pos);
+          if ((sortedSinceYield += arr.length) >= ROUTE_ORDER_YIELD_ROWS) { sortedSinceYield = 0; yield; }
+        }
         ordered.push(arr);
       }
       let sinceYield = 0;
@@ -15768,7 +15777,13 @@ function* routeQueryStepsRun({ query, top, include, networkFilter, strictNetwork
   // reading `sellers: 16` beside `count: 25` took 16 for the sellers that can
   // serve the task. The same misreading as the 250-of-4,473 index page, one
   // field over.
-  const sellersScored = new Set(scored.map((e) => e[1].seller));
+  // Counted in steps: over about 31,000 scored rows this one pass held a
+  // step of 2.5 ms on a laptop and 12 ms on a loaded host.
+  const sellersScored = new Set();
+  for (let i = 0; i < scored.length; i++) {
+    sellersScored.add(scored[i][1].seller);
+    if ((i & 2047) === 2047) yield;
+  }
   // The diversity cap SUPPRESSES higher-scoring rows on purpose (a single
   // domain owned 77.5% of a real registry's results, which is why it exists).
   // That is a reordering the caller cannot see and would not expect from a

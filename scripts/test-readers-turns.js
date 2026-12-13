@@ -16,17 +16,22 @@
 // sliced flatten and counts in slices, and the payee folds step every 256
 // rows. This suite stores a production-shaped index with all-new rows (as a
 // cycle of changed documents leaves it), runs every reader at once, and pins:
-//   1. no turn holds more than the bound of our own work (thread CPU less the
-//      collector's reported pauses);
+//   1. no turn holds more than the bound of our own work: each turn read on the
+//      ours clock (gapMeter, scripts/lib/ours-clock.js) less the collector's
+//      sampled share of it (collectorMeter), so neither a loaded host nor a
+//      full collection's marking steps, which no pause entry reports, read as
+//      our work;
 //   2. the categories the sliced reader answers are the one-turn reader's, in
 //      the same order, and the tool list and snapshot answer as before.
 // Mutation-checked: the categories reader put back on the one-turn flatten
-// fails (1). Offline.
+// fails (5); the readers' shared-turn slicing reverted (9d9dfd500's
+// source, with the route query's own post-sort and ordering steps run whole)
+// fails (1); a flatten slice of 6 ms fails (4). Offline.
 import "./lib/offline-stores.js";
 import assert from "node:assert/strict";
 import { isDeepStrictEqual } from "node:util";
-import { PerformanceObserver } from "node:perf_hooks";
-import { threadCpuMs, bound } from "./lib/ours-clock.js";
+import { cpus } from "node:os";
+import { threadCpuMs, bound, collectorMeter, gapMeter, offCpuShare, OURS_READING, worstLessSampled } from "./lib/ours-clock.js";
 
 process.env.X402_INDEX_CRAWL = "off";
 process.env.MPP_INDEX_CRAWL = "off";
@@ -52,6 +57,8 @@ const settle = async () => {
   await idx._internSettledForTests(); await idx.servePrewarmIdle(); await idx._routeIndexSettledForTest();
 };
 const storeAll = (tag) => { for (const [o, ts] of base) cache.set(o, { manifest: { name: `Seller ${o.slice(8, 20)}`, homepage: o }, tools: ts.map((t) => ({ ...t, description: `${t.description} ${tag}` })), fetchedAt: Date.now(), error: null, history: [1, 1, 1] }); };
+// The host's idle and total core time, summed over its cores (offCpuShare's input).
+const idleCores = () => { let i = 0, t = 0; for (const c of cpus()) { const x = c.times; i += x.idle; t += x.idle + x.user + x.sys + x.nice + x.irq; } return { i, t }; };
 const ctx = { baseUrl: "https://self.example", catalog: {}, prices: {}, network: "eip155:8453", toolCount: 0, walletName: "self" };
 const readers = async () => {
   const out = {};
@@ -71,26 +78,20 @@ const readers = async () => {
 // all-new rows: the measured pass.
 storeAll("a"); await settle(); await readers();
 storeAll("b"); await settle();
-const gcs = [];
-const obs = new PerformanceObserver((l) => { for (const e of l.getEntries()) gcs.push({ at: e.startTime, ms: e.duration }); });
-obs.observe({ entryTypes: ["gc"] });
+const sampler = collectorMeter({ intervalUs: 1000 });
+await sampler.start();
 // READERS_TURNS_PROFILE=1 prints the functions that filled the longest turns.
 let session = null;
 if (process.env.READERS_TURNS_PROFILE === "1") {
   const { Session } = await import("node:inspector/promises");
   session = new Session(); session.connect(); await session.post("Profiler.enable"); await session.post("Profiler.setSamplingInterval", { interval: 250 }); await session.post("Profiler.start");
 }
-const turns = [];
-let last = threadCpuMs(), lastAt = performance.now();
-const iv = setInterval(() => {
-  const c = threadCpuMs(), at = performance.now();
-  const paused = gcs.reduce((a, g) => a + Math.max(0, Math.min(at, g.at + g.ms) - Math.max(lastAt, g.at)), 0);
-  turns.push({ cpu: c - last, own: c - last - paused, from: lastAt, to: at });
-  last = c; lastAt = at;
-}, 1);
+const meter = gapMeter(1, { lessCollector: true });
 const got = await readers();
-clearInterval(iv); obs.disconnect();
-const worst = turns.reduce((a, t) => (t.own > a.own ? t : a), { own: 0, cpu: 0 });
+const gaps = meter.stop();
+await sampler.close();
+const sampled = worstLessSampled(gaps.long, sampler);
+const worst = sampled.worst;
 if (session) {
   const b = performance.now(); const { profile: p } = await session.post("Profiler.stop"); const a = performance.now();
   const offset = p.endTime / 1000 - (a + b) / 2;
@@ -98,7 +99,8 @@ if (session) {
   for (const x of p.nodes) for (const c of x.children || []) parent.set(c, x.id);
   const fr = (x) => `${x.callFrame.functionName || "(anon)"} ${x.callFrame.url.split("/").pop()}:${x.callFrame.lineNumber + 1}`;
   let t = p.startTime; const at = p.samples.map((_, i) => (t += p.timeDeltas[i]) / 1000 - offset);
-  for (const turn of [...turns].sort((x, y) => y.own - x.own).slice(0, 4)) {
+  for (const [from, to, reading] of [...gaps.long].sort((x, y) => y[2] - x[2]).slice(0, 4)) {
+    const turn = { from, to, own: reading - sampler.share(from, to, reading).ms };
     const m = new Map();
     for (let i = 0; i < at.length; i++) {
       if (at[i] < turn.from || at[i] > turn.to) continue;
@@ -109,10 +111,10 @@ if (session) {
     console.log(`# turn ${turn.own.toFixed(1)} ms: ${[...m].sort((x, y) => y[1] - x[1]).slice(0, 3).map(([k, c]) => `${c}x ${k}`).join(" || ")}`);
   }
 }
-console.log(`# readers after all-new rows: ${turns.length} turns; worst ${worst.own.toFixed(1)} ms of our own work (${worst.cpu.toFixed(1)} ms with the collector)`);
+console.log(`# readers after all-new rows: ${gaps.long.length} turns of 5 ms or more; worst ${worst.own.toFixed(1)} ms of our own work (${worst.reading.toFixed(1)} ms with the collector's sampled ${worst.collector.toFixed(1)} ms of ${worst.samples} samples${worst.marking ? ", while marking" : ""}; ${gaps.worstWall.toFixed(1)} ms wall)`);
 ok(got.sellers > SELLERS * 0.9 && got.categories.length > 5 && got.queries.every((x) => x > 0), `control: every reader answered (${got.sellers} sellers, ${got.categories.length} categories, ${got.queries.join("/")} query results)`);
 const LIMIT = bound(12, 0.8);
-ok(worst.own <= LIMIT.ms, `no turn of the readers holds ${LIMIT.ms} ms of our own work, the collector's reported pauses aside (worst ${worst.own.toFixed(1)} ms; ${LIMIT.note})`);
+ok(worst.own <= LIMIT.ms, `no turn of the readers holds ${LIMIT.ms} ms of our own work, the collector's sampled share aside (worst ${worst.own.toFixed(1)} ms; ${LIMIT.note})`);
 // The same answers: the sliced categories reader against the one-turn one.
 ok(isDeepStrictEqual(got.categories, idx.indexedToolCategories("")), "the sliced categories reader answers the one-turn reader's counts, in the same order");
 // 3. The directory build's CPU per row. Its work is sliced, so no turn bound
@@ -124,16 +126,28 @@ ok(isDeepStrictEqual(got.categories, idx.indexedToolCategories("")), "the sliced
 {
   // From the store of all-new rows to the directory rebuilt over them: the
   // route index, the store-time screen prewarm and the directory build.
-  const c0 = threadCpuMs();
+  const c0 = threadCpuMs(), idle0 = idleCores();
   storeAll("c"); await settle();
   idx._resetFlatCacheForTest?.();
   await idx.allIndexedToolsAsync({ limit: 1 }); await idx._indexRowsSettledForTest();
-  const ms = threadCpuMs() - c0;
+  const ms = threadCpuMs() - c0, share = offCpuShare(idleCores(), idle0) ?? 0;
   const rows = [...cache.values()].reduce((a, e) => a + (e.tools?.length || 0), 0);
   const perRowUs = (ms * 1000) / rows;
   const ROW = bound(0.25, 0.015); // ms a row: 250 us, or 1.5% of the baseline job
-  console.log(`# store, index, prewarm and directory build over all-new rows: ${ms.toFixed(0)} ms of thread CPU for ${rows} rows (${perRowUs.toFixed(0)} us a row)`);
-  ok(rows > 50_000 && perRowUs <= ROW.ms * 1000, `the directory build over all-new rows costs at most ${(ROW.ms * 1000).toFixed(0)} us of thread CPU a row (${perRowUs.toFixed(0)} us; ${ROW.note})`);
+  console.log(`# store, index, prewarm and directory build over all-new rows: ${ms.toFixed(0)} ms of thread CPU for ${rows} rows (${perRowUs.toFixed(0)} us a row; ${share.toFixed(2)} of two cores idle across it)`);
+  // Judged where the reading is this build's work: always with schedstat
+  // (Linux, where CI runs: its cores are alike), and elsewhere (macOS) while
+  // two cores' worth sat idle across the build. On a saturated macOS host
+  // the thread runs on the efficiency cores for much of a build of many
+  // seconds, and this build's thread CPU there grows three times where the
+  // baseline job's grows 1.1 to 1.4 times (ten spinning processes on an
+  // 8-core laptop: 360 to 535 us a row against 127 to 166 quiet; under
+  // taskpolicy -b, 16 times against 5.7), so no bound timed on the job
+  // reads it; the run says so and the bound is not read.
+  const judged = OURS_READING.startsWith("wall") || share >= 1;
+  ok(rows > 50_000, `control: the build covers every stored row (${rows} rows)`);
+  if (judged) ok(perRowUs <= ROW.ms * 1000, `the directory build over all-new rows costs at most ${(ROW.ms * 1000).toFixed(0)} us of thread CPU a row (${perRowUs.toFixed(0)} us; ${ROW.note})`);
+  else console.log(`# not judged: the host had ${share.toFixed(2)} of two cores idle across the build (no schedstat; see above)`);
 }
 // 4. The directory flatten's own share of a turn: each of its slices holds at
 // most FLATTEN_SLICE_MS (4 ms) of thread CPU plus the one step (a row) it was
