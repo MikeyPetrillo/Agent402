@@ -135,6 +135,10 @@ const SRC = new URL("../src/", import.meta.url);
     "2026-09-14 · (name) ((name)) · open-market sale [S] · 3,942 sh @ $500.783 = $1,974,087 · owns after: 533,624.427 · [39]",
     "",
     "2026-12-07 · (name) (director) · grant/award [A] · 137 sh @ $0 = $0 · owns after: 84,316 · [13]",
+    "2026-12-07 · (name) (director) · grant/award [A] · 137 sh @ $0 = $0 · owns after: 45,303 · [14]",
+    "",
+    "| 1,234.5% | 7 |",
+    "| 1,111.5% | 7 |",
   ].join("\n");
   const one = (prose, material) => checkReportGrounding(prose, material);
   // The six 9/14 rows: 41,674 shares and $20,764,846.
@@ -149,7 +153,9 @@ const SRC = new URL("../src/", import.meta.url);
     ["They sold 41,900 shares in all.", "a figure near a sum but outside its precision"],
     ["They sold for $21.30M in all.", "a value near a sum but outside its precision"],
     ["About 41,674% of the float.", "a percentage equal to a sum"],
-    ["The six sales came to 41,700 shares.", "a round figure"],
+    ["The six sales came to 41,700 shares.", "a round figure of three significant digits"],
+    ["They sold for $20,764,800.", "a round figure of six significant digits ($20,764,846)"],
+    ["The rate reached 2,346 units.", "a sum of a percentage column (1,234.5% + 1,111.5%)"],
     ["They sold 274 shares.", "three significant digits (137 + 137)"],
     ["They sold 4,476 shares.", "a sum across a row of another shape (4,339 + 137)"],
     ["They sold 4,374.943 shares.", "a sum across a row of another kind with as many numbers (35.943 + 4,339)"],
