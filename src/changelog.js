@@ -100,6 +100,13 @@ const ENTRIES = [
   },
   {
     date: "2026-12-13",
+    title: "Onramp wording",
+    items: [
+      "Tools: `onramp-link`, the wallet-readiness pack and the agent wallet guide describe the purchase as it is: payment methods vary by country, the provider may ask the buyer to sign in, and it charges its own fees; none of them says \"with a card\".",
+    ],
+  },
+  {
+    date: "2026-12-13",
     title: "UK company register",
     shownWhen: companiesHouseEnabled,
     items: [

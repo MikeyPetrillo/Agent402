@@ -59,7 +59,7 @@
     "src/server.js": "2026-12-13",
     "src/skill-md.js": "2026-12-12",
     "src/skill-page-copy.js": "2026-12-11",
-    "src/skills.js": "2026-12-12",
+    "src/skills.js": "2026-12-13",
     "src/speech-page.js": "2026-12-12",
     "src/stable-error-code.js": "2026-12-11",
     "src/start-page.js": "2026-12-13",
@@ -474,7 +474,7 @@
     },
     "/guides/create-agent-wallet": {
       "published": "2026-07-03",
-      "modified": "2026-12-02"
+      "modified": "2026-12-13"
     },
     "/guides/durable-memory-for-agents": {
       "published": "2026-06-13",
@@ -982,7 +982,7 @@
     },
     "/skills/wallet-readiness": {
       "published": "2026-07-03",
-      "modified": "2026-11-23"
+      "modified": "2026-12-13"
     },
     "/skills/weather-brief": {
       "published": "2026-06-23",

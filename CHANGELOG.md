@@ -31,6 +31,13 @@ Packages:
   refused because this computer's wallet is short, and `payment.info` says how a
   short wallet is offered one, on a service that offers the link.
 
+### 2026-12-13 (Onramp wording)
+Tools:
+- `onramp-link`, the wallet-readiness pack and the agent wallet guide describe
+  the purchase as it is: payment methods vary by country, the provider may ask
+  the buyer to sign in, and it charges its own fees; none of them says "with a
+  card".
+
 ## v2.28.4 - 2026-12-13
 
 ### 2026-12-13 (UK company register)

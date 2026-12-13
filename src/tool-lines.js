@@ -362,7 +362,7 @@ export const TOOL_LINES = Object.freeze({
   // wallet, account
   "wallet-balances": "All token balances for any address in one call, on EVM chains and Solana.",
   "testnet-fund": "Fund any address with testnet USDC, ETH or SOL from a faucet.",
-  "onramp-link": "Generate a single-use hosted onramp URL to fund a wallet by card.",
+  "onramp-link": "Generate a single-use link to buy USDC for a wallet.",
   "onchain-sql-schema": "The table and column schema for the onchain-sql tool.",
   "my-usage": "Your own purchase history, keyed to the wallet that pays for the call.",
   "receipts": "Your own settled calls, one row per payment, in the shape finance systems post.",

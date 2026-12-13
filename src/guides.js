@@ -2249,7 +2249,7 @@ agent can verify its own settlement for a fraction of a cent without an RPC key.
     title: "Give your agent a wallet - non-custodial, from zero to first x402 payment",
     seoTitle: "Give your agent a non-custodial wallet",
     description:
-      "The secure way to create and fund a wallet for an AI agent: generate the key locally (it never touches any server, including ours), rehearse the full x402 payment loop with faucet USDC on Base Sepolia, then fund it for real with a card via a single-use Coinbase Onramp link.",
+      "The secure way to create and fund a wallet for an AI agent: generate the key locally (it never touches any server, including ours), rehearse the full x402 payment loop with faucet USDC on Base Sepolia, then fund it for real through a single-use link to buy USDC on Coinbase.",
     md: `
 Agents need wallets, and the single most important property of an agent
 wallet is that **nobody else ever sees the private key** - not a SaaS,
@@ -2322,9 +2322,11 @@ const res = await payFetch("http://localhost:3000/api/hash", {
 When the rehearsal settles, fund the same address with real USDC on Base.
 Two ways:
 
-- **Card / Apple Pay** - [\`onramp-link\`](/tools/onramp-link) mints a
-  single-use Coinbase Onramp URL for your agent's address with a
-  fee-inclusive quote. Open it, pay, done.
+- **Buy on Coinbase** - [\`onramp-link\`](/tools/onramp-link) mints a
+  single-use link to Coinbase's own page to buy USDC for your agent's
+  address, with a fee-inclusive quote when Coinbase gives one. Payment
+  methods vary by country, Coinbase may ask you to sign in, and Coinbase
+  charges its own fees.
 - **Transfer** - send USDC on Base from any exchange or wallet to the
   agent's address.
 
