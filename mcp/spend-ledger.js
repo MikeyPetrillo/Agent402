@@ -12,9 +12,10 @@
 // Amounts are kept as whole micro-dollars, so repeated small calls never
 // drift. A file that exists but cannot be read refuses paid calls with its
 // path named, rather than starting the count again from zero.
-import { readFileSync, writeFileSync, renameSync, openSync, closeSync, unlinkSync, statSync, chmodSync } from "node:fs";
+import { readFileSync, openSync, closeSync, unlinkSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ensureConfigDir } from "./config-dir.js";
+import { writeFileStaged } from "./staged-write.js";
 
 const MICRO = 1_000_000;
 const LOCK_WAIT_MS = 1_000;
@@ -153,10 +154,7 @@ export class SpendLedger {
       // The outside-seller totals (./outside-caps.js) and the held payments
       // (./held-payments.js) share this file and are kept as they are.
       const out = JSON.stringify({ version: 1, unit: "micro-USD", days, months, ...(doc.outside && typeof doc.outside === "object" ? { outside: doc.outside } : {}), ...(Array.isArray(doc.held) ? { held: doc.held } : {}) }) + "\n";
-      const tmp = `${target}.${process.pid}.tmp`;
-      writeFileSync(tmp, out, { mode: 0o600 });
-      if (process.platform !== "win32") { try { chmodSync(tmp, 0o600); } catch { /* umask applied */ } }
-      renameSync(tmp, target);
+      writeFileStaged(target, out);
     } finally { unlock(); }
   }
 

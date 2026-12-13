@@ -25,6 +25,7 @@
 // shape; no text the seller wrote is passed on.
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
+import { writeFileStaged } from "./staged-write.js";
 import { TEMPO_CHAIN_ID, TEMPO_CAIP2, TEMPO_USDC } from "./mpp-pay.js";
 
 export const SESSION_DECIMALS = 6;
@@ -305,10 +306,7 @@ export function createSessionStore({ dir, pid = process.pid, alive = pidAlive, l
     const unlock = lock ? lock(file) : () => {};
     try {
       const rows = fn(readRows(fs));
-      const tmp = `${file}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify({ version: 1, unit: "base units", channels: rows }) + "\n", { mode: 0o600 });
-      if (process.platform !== "win32") { try { fs.chmodSync(tmp, 0o600); } catch { /* umask applied */ } }
-      fs.renameSync(tmp, file);
+      writeFileStaged(file, JSON.stringify({ version: 1, unit: "base units", channels: rows }) + "\n");
     } finally { unlock(); }
   }
   return {

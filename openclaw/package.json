@@ -28,6 +28,7 @@
     "known-assets.js",
     "responses-tools.js",
     "spend.js",
+    "staged-write.js",
     "provider.js",
     "models.js",
     "models.d.ts",

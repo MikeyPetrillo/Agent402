@@ -18,10 +18,11 @@
 // is this process's own, reused) are taken over by this process and held in
 // its memory again; rows another live server keeps are counted by the caps
 // both servers share (the daily and monthly caps), never taken.
-import { readFileSync, writeFileSync, renameSync, chmodSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { randomBytes } from "node:crypto";
 import { ensureConfigDir } from "./config-dir.js";
+import { writeFileStaged } from "./staged-write.js";
 import { lockFile } from "./spend-ledger.js";
 import { MAX_VALIDITY_SECONDS } from "./known-assets.js";
 
@@ -59,10 +60,7 @@ export function createHeldPayments({ file, now = () => Date.now(), pid = process
         const kept = rowsOf(doc).filter((r) => r.until > t);
         const next = fn(kept).slice(-ROWS_MAX);
         const out = { version: 1, unit: "micro-USD", ...doc, held: next };
-        const tmp = `${file}.${process.pid}.tmp`;
-        writeFileSync(tmp, JSON.stringify(out) + "\n", { mode: 0o600 });
-        if (process.platform !== "win32") { try { chmodSync(tmp, 0o600); } catch { /* umask applied */ } }
-        renameSync(tmp, file);
+        writeFileStaged(file, JSON.stringify(out) + "\n");
       } finally { unlock(); }
       return true;
     } catch (e) {

@@ -5,10 +5,11 @@
 // (https://agent402.tools, matched by exact origin), as X-Agent402-Install on
 // the seller lookups it makes, so the service can count active installs.
 // AGENT402_TELEMETRY=off: no id is made, read or sent.
-import { readFileSync, writeFileSync, chmodSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { ensureConfigDir } from "./config-dir.js";
+import { writeFileStaged } from "./staged-write.js";
 
 export const INSTALL_ID_FILE = "install-id";
 export const INSTALL_HEADER = "X-Agent402-Install";
@@ -24,8 +25,7 @@ export function installId({ dir, env = process.env } = {}) {
   try {
     ensureConfigDir(dir);
     const id = randomBytes(16).toString("hex");
-    writeFileSync(file, id + "\n", { mode: 0o600 });
-    if (process.platform !== "win32") { try { chmodSync(file, 0o600); } catch { /* umask applied */ } }
+    writeFileStaged(file, id + "\n");
     return id;
   } catch { return null; }
 }
