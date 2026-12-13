@@ -163,5 +163,14 @@ __setScreenInlineMaxForTest(null);
   }
 }
 
+// The pool's threads are tracked for the operator's memory read
+// (/__operator/memory.json asks each tracked worker for its heap).
+{
+  const { trackedWorkers } = await import("../src/memory-stores.js");
+  __setScreenInlineMaxForTest(-1);
+  try { await screenTexts("looksLikeListingInjection", ["a listing sent to the pool"]); } finally { __setScreenInlineMaxForTest(null); }
+  const mine = trackedWorkers().filter((w) => w.name === "listing-screen");
+  ok(mine.length >= 1 && mine.length === listingScreenPoolState().workers, `the pool's threads are tracked for the memory read (${mine.length} of ${listingScreenPoolState().workers})`);
+}
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

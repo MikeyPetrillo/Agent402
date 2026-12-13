@@ -14168,13 +14168,21 @@ export function _screenedInjectionForTest(a, b) { return screenedInjection(a, b)
 // next ones waiting, up to this many rows, so a seller of a few short rows is
 // not a call of its own (work of 8,192 characters or less would run inline).
 const INJECTION_BATCH_ROWS = 4000;
+// The characters one pool job carries, and how long the drain waits for one.
+const INJECTION_JOB_CHARS = 1_500_000;
+const INJECTION_WAIT_MS_DEFAULT = 20_000;
+let injectionWaitMs = INJECTION_WAIT_MS_DEFAULT;
+/** Test seam: the drain's wait for one pool job (null restores the default). */
+export function __setInjectionWaitMsForTest(ms) { injectionWaitMs = ms == null ? INJECTION_WAIT_MS_DEFAULT : ms; }
 async function prescreenEntryInjection(v) {
   const rows = Array.isArray(v?.tools) ? v.tools.slice() : [];
+  let batchChars = 0;
+  for (const t of rows) batchChars += (typeof t?.description === "string" ? t.description.length : 0) + 64;
   for (const [origin, w] of routeIdx.pending) {
-    if (rows.length >= INJECTION_BATCH_ROWS) break;
+    if (rows.length >= INJECTION_BATCH_ROWS || batchChars >= INJECTION_JOB_CHARS) break;
     if (prescreenedEntries.has(w) || cache.get(origin) !== w || !Array.isArray(w?.tools)) continue;
     prescreenedEntries.add(w);
-    for (const t of w.tools) rows.push(t);
+    for (const t of w.tools) { rows.push(t); batchChars += (typeof t?.description === "string" ? t.description.length : 0) + 64; }
   }
   const texts = [], keys = [], taken = new Set();
   let until = bgSliceUntil();
@@ -14192,19 +14200,33 @@ async function prescreenEntryInjection(v) {
   }
   injectionOffloadStats.entries++;
   if (!keys.length) return;
-  injectionOffloadStats.calls++;
-  // The texts are copied into the message in the turn that sends it: a turn of
-  // its own, not the tail of the slice that built them.
-  await new Promise((r) => setImmediate(r));
-  let found;
-  try { found = await injectionScreen("looksLikeListingInjection", texts); }
-  catch { injectionOffloadStats.refused++; return; } // inline in the slices, as before
-  injectionOffloadStats.rowsSent += keys.length;
-  // Kept a slice at a time too: a batch is up to INJECTION_BATCH_ROWS digests.
-  until = bgSliceUntil();
-  for (let k = 0; k < keys.length; k++) {
-    if ((k & 63) === 0 && k && performance.now() >= until) { await new Promise((r) => setImmediate(r)); until = bgSliceUntil(); }
-    if (injectionVerdicts.seed(keys[k], found[2 * k] || found[2 * k + 1])) injectionOffloadStats.seeded++;
+  // Sent in jobs of at most INJECTION_JOB_CHARS characters (a large entry is
+  // split across jobs), one at a time, each kept as it answers. A job that
+  // waits in the pool past INJECTION_WAIT_MS is given up: its rows and the
+  // rest are read inline in the slices, as on a 503.
+  for (let from = 0; from < keys.length;) {
+    let to = from, chars = 0;
+    while (to < keys.length && (to === from || chars + texts[2 * to].length + texts[2 * to + 1].length <= INJECTION_JOB_CHARS)) { chars += texts[2 * to].length + texts[2 * to + 1].length; to++; }
+    injectionOffloadStats.calls++;
+    // The texts are copied into the message in the turn that sends it: a turn
+    // of its own, not the tail of the slice that built them.
+    await new Promise((r) => setImmediate(r));
+    let found, timer = null;
+    try {
+      found = await Promise.race([
+        injectionScreen("looksLikeListingInjection", texts.slice(2 * from, 2 * to)),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error("injection screen wait"), { statusCode: 503 })), injectionWaitMs); timer.unref?.(); }),
+      ]);
+    } catch { injectionOffloadStats.refused++; return; } // inline in the slices, as before
+    finally { clearTimeout(timer); }
+    injectionOffloadStats.rowsSent += to - from;
+    // Kept a slice at a time too.
+    until = bgSliceUntil();
+    for (let k = from; k < to; k++) {
+      if (((k - from) & 63) === 0 && k > from && performance.now() >= until) { await new Promise((r) => setImmediate(r)); until = bgSliceUntil(); }
+      if (injectionVerdicts.seed(keys[k], found[2 * (k - from)] || found[2 * (k - from) + 1])) injectionOffloadStats.seeded++;
+    }
+    from = to;
   }
 }
 // The excluded-category verdict (routeExcludedCategory, src/route-category.js)

@@ -28,6 +28,7 @@ import * as listingScreen from "./listing-screen.js";
 import { servedFieldsReadAsInstruction } from "./listing-text.js";
 import { createPoolAdmission, poolCaller } from "./pool-admission.js";
 import { threadEnv } from "./tools/child-env.js";
+import { trackWorker } from "./memory-stores.js"; // the memory read asks each pool thread for its heap
 
 /** Characters of screen work read inline; more goes to the worker pool. */
 export const SCREEN_INLINE_MAX_CHARS = 8192;
@@ -98,7 +99,7 @@ function goIdle(slot) {
 }
 
 function spawnSlot() {
-  const slot = { worker: new Worker(WORKER, { env: threadEnv(), resourceLimits: { maxOldGenerationSizeMb: HEAP_MB, maxYoungGenerationSizeMb: 32 } }), job: null, idleTimer: null };
+  const slot = { worker: trackWorker("listing-screen", new Worker(WORKER, { env: threadEnv(), resourceLimits: { maxOldGenerationSizeMb: HEAP_MB, maxYoungGenerationSizeMb: 32 } })), job: null, idleTimer: null };
   slot.worker.on("message", (msg) => {
     if (!slot.job || msg.id !== slot.job.id) return;
     if (msg.error) settle(slot, slot.job.reject, unavailable("The listing screen could not read this text on our side, so there is no verdict"));
