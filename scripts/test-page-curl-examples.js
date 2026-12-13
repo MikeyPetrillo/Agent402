@@ -19,6 +19,7 @@ import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { serverSource } from "./lib/server-source.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 let pass = 0, fail = 0;
@@ -37,7 +38,7 @@ for (const f of readdirSync(join(ROOT, "src", "tools")).filter((f) => f.endsWith
     if (t && typeof t.route === "string" && typeof t.slug === "string") { const [method, path] = t.route.split(" "); if (method === "POST" && !slugOfPath.has(path)) slugOfPath.set(path, t.slug); }
   }
 }
-for (const m of readFileSync(join(ROOT, "src", "server.js"), "utf8").matchAll(/^ {2}"POST (\/[^"\s]+)": \{\n(?:(?! {2}"(?:GET|POST) \/)[\s\S]){0,600}?^ {4}slug: "([a-z0-9-]+)"/gm)) {
+for (const m of serverSource(ROOT).matchAll(/^ {2}"POST (\/[^"\s]+)": \{\n(?:(?! {2}"(?:GET|POST) \/)[\s\S]){0,600}?^ {4}slug: "([a-z0-9-]+)"/gm)) {
   if (!slugOfPath.has(m[1])) slugOfPath.set(m[1], m[2]);
 }
 const slowPaths = [...slugOfPath].filter(([, slug]) => asyncProfileOf({ slug })?.slow).map(([path, slug]) => ({ path, slug }));

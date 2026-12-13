@@ -6,6 +6,7 @@
 //   node scripts/test-bazaar-rank-monitor.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
+import { serverSource } from "./lib/server-source.js";
 import {
   FLAGSHIPS, STUDY_QUERIES, DEMAND_FIXED, WORST_CASE_MS, queryFromName, buildQueries, ourRoutes, isOurs, readReply, parseAck,
   decide, issueBody, linesFromBody, issueAction, getJson, measure, queryOfLine, keepUnmeasured,
@@ -37,7 +38,7 @@ ok(!DEMAND_FIXED.some((d) => STUDY_QUERIES.some((q) => q.slug === d.slug)), "no 
   // Each fixed query names a slug the catalog serves, and each demand query
   // is that tool's catalog name as queryFromName phrases it.
   const { readdirSync, readFileSync } = await import("node:fs");
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   const dir = new URL("../src/tools/", import.meta.url).pathname;
   const kits = readdirSync(dir).filter((f) => f.endsWith(".js")).map((f) => readFileSync(dir + f, "utf8")).join("\n") + src;
   const missingSlugs = FLAGSHIPS.filter((f) => !kits.includes(`slug: "${f.slug}"`)).map((f) => f.slug);
