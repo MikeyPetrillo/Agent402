@@ -15,6 +15,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { htmlTagReader, textOutsideTags, textPartsOutsideTags, trailingArrow } from "../src/html-tags.js";
 import { markPageHead, markExternalLinks } from "../src/ledger-chrome.js";
+import { timeOurs } from "./lib/ours-clock.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -81,7 +82,8 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
     "a deep meta line": '<div class="meta">' + "<div>".repeat(N),
     "anchors with no address": "<a ".repeat(N) + "<a x>",
   };
-  const timed = (f) => { const t = performance.now(); const out = f(); return [out, performance.now() - t]; };
+  // Read on the ours clock (scripts/lib/ours-clock.js): a loaded host does not inflate it.
+  const timed = (f) => { const { value, ms } = timeOurs(f); return [value, ms]; };
   for (const [name, junk] of Object.entries(runs)) {
     const [ext, extMs] = timed(() => markExternalLinks(`<main><p><a href="https://x.example/y">y</a></p>${junk}</main>`, ""));
     ok(extMs < BOUND_MS && ext.includes('<a rel="noopener" href="https://x.example/y">y<span class="ml-out"'), `off-site link marks, ${name}: bounded (${Math.round(extMs)} ms) and the link before it is marked`);
