@@ -103,7 +103,9 @@ for (const tree of TREES) {
   if (!st.isDirectory()) continue;
   for (const p of walk(join(ROOT, tree))) {
     const rel = relative(ROOT, p).split("\\").join("/");
-    if (HELPERS.has(rel) || TEST_FILE.test(rel)) continue;
+    if (TEST_FILE.test(rel)) continue;
+    // The helper is read for rule 5 too (its own reads are of a descriptor or /proc).
+    if (HELPERS.has(rel)) { readScanned++; for (const f of readFindingsOf(readFileSync(p, "utf8"))) ok(false, `${rel}:${f.line}: ${f.rule}`); continue; }
     scanned++;
     for (const f of findingsOf(readFileSync(p, "utf8"))) ok(false, `${rel}:${f.line}: ${f.rule}; stage through ./staged-write.js (writeFileStaged)`);
     if (shipped(tree, rel)) { readScanned++; for (const f of readFindingsOf(readFileSync(p, "utf8"))) ok(false, `${rel}:${f.line}: ${f.rule} (./staged-write.js)`); }

@@ -305,6 +305,15 @@ if (process.platform === "win32") {
       const fifoOut = (() => { try { return JSON.parse(fifoRun.stdout); } catch { return null; } })();
       ok(fifoRun.status === 0 && fifoOut && fifoOut.r === null && fifoOut.ms < 1_500, `a FIFO at the lock's name is refused at the wait's end, never waited on (${fifoRun.signal || fifoRun.status}, ${fifoRun.stdout})`);
       rmSync(`${pf}.lock`);
+      // A hold whose lock was replaced by a FIFO after it was taken: held()
+      // and the release read the holder at once (no hold named), never wait.
+      const heldRun = spawnSync(process.execPath, ["--input-type=module", "-e", `import { lockBeside } from ${JSON.stringify(new URL("./staged-write.js", import.meta.url).href)};
+        import { rmSync } from "node:fs"; import { execFileSync } from "node:child_process";
+        const r = lockBeside(${JSON.stringify(pf)}, { waitMs: 200 }); rmSync(${JSON.stringify(`${pf}.lock`)}); execFileSync("mkfifo", [${JSON.stringify(`${pf}.lock`)}]);
+        const h = r.held(); r(); process.stdout.write(JSON.stringify({ taken: typeof r === "function", held: h }));`], { timeout: 10_000, encoding: "utf8" });
+      const heldOut = (() => { try { return JSON.parse(heldRun.stdout); } catch { return null; } })();
+      ok(heldRun.status === 0 && heldOut?.taken === true && heldOut.held === false, `a hold whose lock became a FIFO reads as not held, at once (${heldRun.signal || heldRun.status}, ${heldRun.stdout})`);
+      rmSync(`${pf}.lock`);
       // Control: the same child with a plain lock naming a stopped holder takes it.
       writeFileSync(`${pf}.lock`, JSON.stringify({ pid: 2 ** 31 - 2, run: "x", token: "y" }));
       const plainRun = spawnSync(process.execPath, ["--input-type=module", "-e", `import { lockBeside } from ${JSON.stringify(new URL("./staged-write.js", import.meta.url).href)};
