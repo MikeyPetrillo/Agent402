@@ -9,9 +9,17 @@
 // chain's fee token (our chain sets none, so the chain's default currency,
 // USDC.e on mainnet), then mppx's default list (OUSD, USDC.e, PathUSD); the
 // first whose balance covers the send. mppx offers no option to pin it, so the
-// alarm and the reserve read the token it will actually pay with, in mppx's
-// own order. scripts/test-tempo-sponsor-fee-token.js holds the order to the
-// installed mppx, so an mppx release that reorders it fails there first.
+// paying token is read in mppx's own order and named as the asset.
+// scripts/test-tempo-sponsor-fee-token.js holds the order to the installed
+// mppx, so an mppx release that reorders it fails there first.
+//
+// The low-water word and the reserve compare the TOTAL mppx can draw
+// (`totalUsd`: every allowed token holding at least one send's budget), never
+// the paying token alone: mppx moves to the next token once one runs under a
+// send's budget, so a few cents of USDC.e sent to the sponsor's public address
+// must not read the wallet as empty while PathUSD holds dollars. The read is
+// kept SPONSOR_READ_TTL_MS, so the public status surface that asks for it on
+// every hit adds no chain reads.
 import { TEMPO_OUSD_ADDRESS, TEMPO_PATH_USD_ADDRESS, TEMPO_USDC_E_ADDRESS, tempoTokenLabel } from "./tempo-currencies.js";
 
 export const SPONSOR_FEE_TOKEN_ORDER = Object.freeze([TEMPO_USDC_E_ADDRESS, TEMPO_OUSD_ADDRESS, TEMPO_PATH_USD_ADDRESS]);
@@ -27,6 +35,9 @@ export const SPONSOR_FEE_BUDGET_FLOOR_USD = 0.01;
  * whose balance covers a send. `balances` maps a lowercased address to its
  * dollars, or null when unread. Null when an unread balance comes before the
  * answer (it cannot be known); `{ none: true, usd: 0 }` when no token covers a send.
+ * Every answer also carries `totalUsd`, the dollars mppx can draw across the
+ * allowed tokens (each holding at least one send's budget), and `totalComplete`,
+ * false when a balance was unread (then `totalUsd` is a lower bound).
  */
 export function sponsorPayingToken(balances, userToken = null) {
   const allowed = SPONSOR_FEE_TOKEN_ORDER.map((a) => a.toLowerCase());
@@ -34,12 +45,32 @@ export function sponsorPayingToken(balances, userToken = null) {
   const u = String(userToken || "").toLowerCase();
   if (u && allowed.includes(u)) order.push(u);
   for (const a of allowed) if (!order.includes(a)) order.push(a);
+  let totalUsd = 0, totalComplete = true;
+  for (const a of order) {
+    const usd = balances.get(a);
+    if (usd === null || usd === undefined) totalComplete = false;
+    else if (usd >= SPONSOR_FEE_BUDGET_FLOOR_USD) totalUsd += usd;
+  }
+  totalUsd = Math.round(totalUsd * 1e6) / 1e6;
   for (const a of order) {
     const usd = balances.get(a);
     if (usd === null || usd === undefined) return null;
-    if (usd >= SPONSOR_FEE_BUDGET_FLOOR_USD) return { address: a, label: tempoTokenLabel(a), usd };
+    if (usd >= SPONSOR_FEE_BUDGET_FLOOR_USD) return { address: a, label: tempoTokenLabel(a), usd, totalUsd, totalComplete };
   }
-  return { none: true, usd: 0 };
+  return { none: true, usd: 0, totalUsd, totalComplete };
+}
+
+/**
+ * The dollars to hold against a low line: the total mppx can draw, or null
+ * when it cannot be known. A partial total (a balance unread) still answers
+ * when it already clears `line` (a lower bound over it is enough), else null.
+ */
+export function sponsorDrawableUsd(paying, line = 0) {
+  if (!paying) return null;
+  const total = Number(paying.totalUsd);
+  if (!Number.isFinite(total)) return paying.none ? 0 : null;
+  if (paying.totalComplete === false && !(total >= line)) return null;
+  return total;
 }
 
 async function ethCall(rpcUrl, to, data) {
@@ -55,13 +86,38 @@ async function ethCall(rpcUrl, to, data) {
   } catch { return null; }
 }
 
+/** How long one read of the sponsor's tokens is reused (a failed read: SPONSOR_READ_FAIL_TTL_MS). */
+export const SPONSOR_READ_TTL_MS = 60_000;
+export const SPONSOR_READ_FAIL_TTL_MS = 15_000;
+const READ_CACHE_MAX = 8;
+const readCache = new Map(); // `${rpcUrl}|${address}` -> { at, value, pending }
+
 /**
  * Read the sponsor `address`'s paying token over TEMPO_RPC_URL (an operator
  * setting): its preference and each allowed token's balance, in parallel.
  * Null when it cannot be known (a read failed); else sponsorPayingToken's answer.
+ * One read is reused for `maxAgeMs` (SPONSOR_READ_TTL_MS), and callers that
+ * arrive while it runs share it.
  */
-export async function readSponsorPayingToken(address, env = process.env) {
+export async function readSponsorPayingToken(address, env = process.env, { maxAgeMs = SPONSOR_READ_TTL_MS, now = Date.now() } = {}) {
   const rpcUrl = String(env.TEMPO_RPC_URL || "https://rpc.tempo.xyz").trim();
+  const key = `${rpcUrl}|${String(address).toLowerCase()}`;
+  const hit = readCache.get(key);
+  if (hit?.pending) return hit.pending;
+  if (hit && maxAgeMs > 0 && now - hit.at < (hit.value === null ? Math.min(maxAgeMs, SPONSOR_READ_FAIL_TTL_MS) : maxAgeMs)) return hit.value;
+  const entry = { at: now, value: null, pending: null };
+  entry.pending = readSponsorPayingTokenNow(address, rpcUrl)
+    .catch(() => null)
+    .then((value) => { entry.value = value; entry.at = Date.now(); entry.pending = null; return value; });
+  readCache.delete(key);
+  readCache.set(key, entry);
+  while (readCache.size > READ_CACHE_MAX) readCache.delete(readCache.keys().next().value);
+  return entry.pending;
+}
+/** Forget every kept read (tests). */
+export function resetSponsorReadCache() { readCache.clear(); }
+
+async function readSponsorPayingTokenNow(address, rpcUrl) {
   const owner = String(address).toLowerCase().slice(2).padStart(64, "0");
   const [pref, ...bals] = await Promise.all([
     ethCall(rpcUrl, TEMPO_FEE_MANAGER_ADDRESS, USER_TOKENS_SELECTOR + owner),
