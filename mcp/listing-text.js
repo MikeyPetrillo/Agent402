@@ -108,7 +108,27 @@ const joined = (fields, by) => fields.map((f) => f ?? "").join(by);
 const besideOwn = (fields, own, by) => joined(own < 0 ? fields : fields.filter((_, i) => i !== own), by);
 const clauses = (fields, own) => besideOwn(fields, own, ". ");
 const idWords = (f) => (typeof f === "string" ? asWords(unescaped(f)) : f);
-const besideAll = (fields, own, ids) => besideOwn(ids > 0 ? fields.map((f, i) => (i >= fields.length - ids ? idWords(f) : f)) : fields, own, " ");
+// In that reading a long field is read at its ends: its sentences up to the
+// first sentence end past SEAM_CHARS, then from the last sentence start
+// SEAM_CHARS or more before its end. Its middle sentences meet no other field
+// and are read whole in the clauses; the cut falls between sentences, so each
+// sentence kept is read with all its words. A field with no such sentence
+// ends is read whole.
+const SEAM_CHARS = 240;
+const SENTENCE_END = /[.!?;](?=\s|$)/g;
+function seamEnds(f) {
+  if (typeof f !== "string" || f.length <= 2 * SEAM_CHARS) return f;
+  SENTENCE_END.lastIndex = SEAM_CHARS;
+  const head = SENTENCE_END.exec(f);
+  if (head === null) { SENTENCE_END.lastIndex = 0; return f; }
+  const headEnd = head.index + 1;
+  let tailFrom = -1, m;
+  SENTENCE_END.lastIndex = headEnd;
+  while ((m = SENTENCE_END.exec(f)) !== null && m.index + 1 <= f.length - SEAM_CHARS) tailFrom = m.index + 1;
+  SENTENCE_END.lastIndex = 0;
+  return tailFrom > headEnd ? `${f.slice(0, headEnd)} ${f.slice(tailFrom).trimStart()}` : f;
+}
+const besideAll = (fields, own, ids) => besideOwn(fields.map((f, i) => (ids > 0 && i >= fields.length - ids ? idWords(f) : seamEnds(f))), own, " ");
 // The length of the fields joined by one character, read without joining them.
 const joinedLength = (fields) => fields.reduce((n, f) => n + (f == null ? 0 : typeof f === "string" ? f.length : String(f).length), fields.length ? fields.length - 1 : 0);
 const servingChanges = (fields, shown) => joinedLength(shown) !== joinedLength(fields);

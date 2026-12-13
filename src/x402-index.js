@@ -14183,6 +14183,11 @@ let injectionWaitMs = INJECTION_WAIT_MS_DEFAULT;
 /** Test seam: the drain's wait for one pool job (null restores the default). */
 export function __setInjectionWaitMsForTest(ms) { injectionWaitMs = ms == null ? INJECTION_WAIT_MS_DEFAULT : ms; }
 const rowChars = (row) => row.reduce((n, x) => n + (x == null ? 0 : x.length), 0);
+// A job's characters count the pool's work, not the fields sent: the pool
+// reads a row's fields as about three texts of their length (rowFieldsInstruct),
+// so a job of fields carries a third of the characters, as many rows as when
+// the texts themselves were sent, and its message and its turn stay as short.
+const ROW_FIELD_READINGS = 3;
 async function prescreenEntryInjection(v) {
   const rows = Array.isArray(v?.tools) ? v.tools.slice() : [];
   let batchChars = 0;
@@ -14215,7 +14220,7 @@ async function prescreenEntryInjection(v) {
   // rest are read inline in the slices, as on a 503.
   for (let from = 0; from < keys.length;) {
     let to = from, chars = 0;
-    while (to < keys.length && (to === from || chars + rowChars(texts[to]) <= INJECTION_JOB_CHARS)) { chars += rowChars(texts[to]); to++; }
+    while (to < keys.length && (to === from || chars + rowChars(texts[to]) * ROW_FIELD_READINGS <= INJECTION_JOB_CHARS)) { chars += rowChars(texts[to]) * ROW_FIELD_READINGS; to++; }
     injectionOffloadStats.calls++;
     // The texts are copied into the message in the turn that sends it: a turn
     // of its own, not the tail of the slice that built them.
