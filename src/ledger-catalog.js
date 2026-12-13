@@ -13,6 +13,7 @@ import { isComputePayable, powCostPhrase } from "./pow.js";
 import { RAILS_OR } from "./rails.js";
 import { isPhoneReady, phoneReadyDefinition } from "./phone-ready.js";
 import { noSignupSentence, creditsConnectorOn } from "./credits-sales.js";
+import { previewGridHtml, CATALOG_PREVIEW_SLUGS, TOOL_PREVIEW_CSS } from "./tool-previews.js";
 
 /**
  * The tool filters a /tools query asks for, read strictly: `pay` is free or
@@ -97,6 +98,10 @@ export function ledgerCatalogPage(baseUrl, catalog, skillPacks, query = {}, { ca
   </div>
 </section>`;
 
+  // ---- cards: a few tools with their answers to their own published
+  // examples (src/tool-previews.js; made ahead of time, never a call per view).
+  const previewGrid = previewGridHtml(catalog, CATALOG_PREVIEW_SLUGS);
+
   // ---- SEO ----
   const canonical = baseUrl + "/tools";
   const title = `${fmtNum(count)} pay-per-call tools for AI agents - Agent402 Tools`;
@@ -156,7 +161,7 @@ table{border-collapse:collapse;width:100%}
 @media (max-width:600px){.tl-list{grid-template-columns:minmax(0,1fr)}.tl-filter>.tl-chip,.tl-group{width:100%}.tl-group .tl-chip{flex:1 1 0;justify-content:center;padding:0 10px}}
 
 .cat-search-wrap:focus-within{border-color:var(--accent)}
-`;
+${TOOL_PREVIEW_CSS}`;
 
 
   // Weather has a page of its own: the first row, not a category (the stats and the category list leave it out).
@@ -192,7 +197,12 @@ table{border-collapse:collapse;width:100%}
   </div>
 </header>
 
-${filterHtml}
+${previewGrid ? `<section id="answers" style="max-width:1180px;margin:0 auto;padding:var(--section-gap) var(--gutter) 0;">
+  <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 var(--sp-4h);color:var(--ink);">What the tools answer.</h2>
+  ${previewGrid}
+</section>
+
+` : ""}${filterHtml}
 
 <section style="max-width:1180px;margin:0 auto;padding:52px 30px 0;">
   <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">$ GET /api/pricing</div>
