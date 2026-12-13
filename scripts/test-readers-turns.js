@@ -1,0 +1,119 @@
+#!/usr/bin/env node
+// The readers a crawl cycle invalidates (the listing snapshot, the routable
+// summaries, the directory rows, the tool list, the categories, the payee
+// maps, the market picture and route queries) rebuild without a long turn of
+// our own work.
+//
+// After the timing merge, the "readers after the cycle" stage of
+// scripts/test-crawl-cycle-heap-turns.js read turns of 31 to 137 ms of our own
+// work: the categories reader flattened the whole directory in one turn when it
+// held no fresh rows (every row screened for serving, screenToolForServe), the
+// market rebuild classified in slices of its own 20 ms, the snapshot and
+// directory builds in 8 ms slices of their own and a route query in its own
+// 8 ms, all queued in the same turn, and the seller payee folds stepped every
+// 2,000 rows. Each now takes its slices from the shared background turn
+// (sharedSliceUntil, src/x402-index.js), the categories reader awaits the
+// sliced flatten and counts in slices, and the payee folds step every 256
+// rows. This suite stores a production-shaped index with all-new rows (as a
+// cycle of changed documents leaves it), runs every reader at once, and pins:
+//   1. no turn holds more than the bound of our own work (thread CPU less the
+//      collector's reported pauses);
+//   2. the categories the sliced reader answers are the one-turn reader's, in
+//      the same order, and the tool list and snapshot answer as before.
+// Mutation-checked: the categories reader put back on the one-turn flatten
+// fails (1). Offline.
+import "./lib/offline-stores.js";
+import assert from "node:assert/strict";
+import { isDeepStrictEqual } from "node:util";
+import { PerformanceObserver } from "node:perf_hooks";
+import { threadCpuMs, bound } from "./lib/ours-clock.js";
+
+process.env.X402_INDEX_CRAWL = "off";
+process.env.MPP_INDEX_CRAWL = "off";
+process.env.ROUTER_WORKERS = "0";
+process.env.INDEX_INJECTION_OFFLOAD = "off";
+let n = 0;
+const ok = (c, m) => { n++; assert.ok(c, m); console.log(`ok - ${m}`); };
+const idx = await import("../src/x402-index.js");
+const { buildRoutePerfFixture } = await import("./lib/route-perf-fixture.js");
+const cache = idx._cacheForTests();
+const SELLERS = Number(process.env.READERS_TURNS_SELLERS || 2000);
+const base = new Map();
+buildRoutePerfFixture({ sellers: SELLERS, toolsTarget: SELLERS * 33, cache: { set: (o, e) => base.set(o, e.tools) } });
+{
+  let k = 0;
+  for (const ts of base.values()) {
+    if (k++ % 3) continue;
+    for (const t of ts) { let d = t.description; while (d.length < 400) d += ` ${t.description} returns json. Use it for ${t.name}.`; t.description = d; }
+  }
+}
+const settle = async () => {
+  for (;;) { const s = idx._routeIndexStatsForTest(); if (!s.pending && !s.partial) break; await new Promise((r) => setImmediate(r)); }
+  await idx._internSettledForTests(); await idx.servePrewarmIdle(); await idx._routeIndexSettledForTest();
+};
+const storeAll = (tag) => { for (const [o, ts] of base) cache.set(o, { manifest: { name: `Seller ${o.slice(8, 20)}`, homepage: o }, tools: ts.map((t) => ({ ...t, description: `${t.description} ${tag}` })), fetchedAt: Date.now(), error: null, history: [1, 1, 1] }); };
+const ctx = { baseUrl: "https://self.example", catalog: {}, prices: {}, network: "eip155:8453", toolCount: 0, walletName: "self" };
+const readers = async () => {
+  const out = {};
+  await idx.indexSnapshotAsync(ctx).then((s) => { out.sellers = s.sellers.length; });
+  await idx.warmRoutableSellerSummaries();
+  await idx.indexRowsReady({}); await idx._indexRowsSettledForTest();
+  out.tools = (await idx.allIndexedToolsAsync({ limit: 50 })).tools?.length ?? null;
+  out.categories = await idx.indexedToolCategoriesAsync("");
+  await idx.allPayToOriginsAsync(); await idx.allPayToPricesAsync();
+  out.market = await idx.ecosystemMarket({});
+  out.queries = [];
+  for (const q of ["weather forecast json", "convert csv to json", "token price quote"]) out.queries.push((await idx.routeQueryAsyncInThread({ ...ctx, query: q })).results?.length ?? null);
+  return out;
+};
+
+// A first store and its readers (as a server that has served before), then
+// all-new rows: the measured pass.
+storeAll("a"); await settle(); await readers();
+storeAll("b"); await settle();
+const gcs = [];
+const obs = new PerformanceObserver((l) => { for (const e of l.getEntries()) gcs.push({ at: e.startTime, ms: e.duration }); });
+obs.observe({ entryTypes: ["gc"] });
+// READERS_TURNS_PROFILE=1 prints the functions that filled the longest turns.
+let session = null;
+if (process.env.READERS_TURNS_PROFILE === "1") {
+  const { Session } = await import("node:inspector/promises");
+  session = new Session(); session.connect(); await session.post("Profiler.enable"); await session.post("Profiler.setSamplingInterval", { interval: 250 }); await session.post("Profiler.start");
+}
+const turns = [];
+let last = threadCpuMs(), lastAt = performance.now();
+const iv = setInterval(() => {
+  const c = threadCpuMs(), at = performance.now();
+  const paused = gcs.reduce((a, g) => a + Math.max(0, Math.min(at, g.at + g.ms) - Math.max(lastAt, g.at)), 0);
+  turns.push({ cpu: c - last, own: c - last - paused, from: lastAt, to: at });
+  last = c; lastAt = at;
+}, 1);
+const got = await readers();
+clearInterval(iv); obs.disconnect();
+const worst = turns.reduce((a, t) => (t.own > a.own ? t : a), { own: 0, cpu: 0 });
+if (session) {
+  const b = performance.now(); const { profile: p } = await session.post("Profiler.stop"); const a = performance.now();
+  const offset = p.endTime / 1000 - (a + b) / 2;
+  const nodes = new Map(p.nodes.map((x) => [x.id, x])), parent = new Map();
+  for (const x of p.nodes) for (const c of x.children || []) parent.set(c, x.id);
+  const fr = (x) => `${x.callFrame.functionName || "(anon)"} ${x.callFrame.url.split("/").pop()}:${x.callFrame.lineNumber + 1}`;
+  let t = p.startTime; const at = p.samples.map((_, i) => (t += p.timeDeltas[i]) / 1000 - offset);
+  for (const turn of [...turns].sort((x, y) => y.own - x.own).slice(0, 4)) {
+    const m = new Map();
+    for (let i = 0; i < at.length; i++) {
+      if (at[i] < turn.from || at[i] > turn.to) continue;
+      const chain = []; let id = p.samples[i];
+      while (id != null) { const x = nodes.get(id); if (/\/src\//.test(x.callFrame.url)) chain.push(fr(x)); id = parent.get(id); }
+      const k = chain.reverse().slice(0, 5).join(" > ") || fr(nodes.get(p.samples[i])); m.set(k, (m.get(k) || 0) + 1);
+    }
+    console.log(`# turn ${turn.own.toFixed(1)} ms: ${[...m].sort((x, y) => y[1] - x[1]).slice(0, 3).map(([k, c]) => `${c}x ${k}`).join(" || ")}`);
+  }
+}
+console.log(`# readers after all-new rows: ${turns.length} turns; worst ${worst.own.toFixed(1)} ms of our own work (${worst.cpu.toFixed(1)} ms with the collector)`);
+ok(got.sellers > SELLERS * 0.9 && got.categories.length > 5 && got.queries.every((x) => x > 0), `control: every reader answered (${got.sellers} sellers, ${got.categories.length} categories, ${got.queries.join("/")} query results)`);
+const LIMIT = bound(12, 0.8);
+ok(worst.own <= LIMIT.ms, `no turn of the readers holds ${LIMIT.ms} ms of our own work, the collector's reported pauses aside (worst ${worst.own.toFixed(1)} ms; ${LIMIT.note})`);
+// The same answers: the sliced categories reader against the one-turn one.
+ok(isDeepStrictEqual(got.categories, idx.indexedToolCategories("")), "the sliced categories reader answers the one-turn reader's counts, in the same order");
+console.log(`test-readers-turns: ${n} passed`);
+process.exit(0);

@@ -999,6 +999,13 @@ function bgSliceUntil() {
   if (!bgTurnOpen) { bgTurnOpen = true; bgTurnUntil = now + BG_TURN_MS; setImmediate(closeBgTurn); }
   return Math.max(bgTurnUntil, now + BG_MIN_SLICE_MS);
 }
+/** A slice's bound for a pass with its own slice length: the shared turn's
+ *  bound (bgSliceUntil) or `sliceMs` from now, whichever is first, so the
+ *  readers a crawl cycle invalidates, a market rebuild and a route query
+ *  queued in one turn share it rather than each taking a whole slice. */
+function sharedSliceUntil(sliceMs) {
+  return Math.min(bgSliceUntil(), performance.now() + sliceMs);
+}
 /** Test seam: the shared turn's length and each slice's floor (ms). */
 export const BG_TURN_LIMITS = Object.freeze({ turnMs: BG_TURN_MS, minSliceMs: BG_MIN_SLICE_MS });
 // The sharing runs after the store, a slice of rows per event-loop turn (the
@@ -12673,9 +12680,11 @@ export function __setMarketMemoTtl(ms) { marketTtlMs = Number.isFinite(ms) && ms
 async function refreshEcosystemMarket(limit) {
   const entries = [...cache.values()];
   const version = cacheVersion;
-  let turnStart = performance.now();
-  const yieldDue = () => performance.now() - turnStart >= MARKET_SLICE_MS;
-  const nextTurn = async () => { await new Promise((r) => setImmediate(r)); turnStart = performance.now(); };
+  // Slices of the shared background turn, capped at MARKET_SLICE_MS; each
+  // slice classifies at least the tool it reached before it reads the clock.
+  let until = sharedSliceUntil(MARKET_SLICE_MS);
+  const yieldDue = () => performance.now() >= until;
+  const nextTurn = async () => { await new Promise((r) => setImmediate(r)); until = sharedSliceUntil(MARKET_SLICE_MS); };
   for (const v of entries) {
     if (v.error || !Array.isArray(v.tools) || !v.tools.length || entryCategories.has(v)) continue;
     const perCat = new Map();
@@ -13052,7 +13061,7 @@ export function servedPayTosByNetwork(byNetwork) {
 // walk with a step every SELLER_FIELDS_STEP rows: one seller can list 100k
 // tools, and a listing row built for it in one turn held the loop 190 ms
 // here. Each field is what its function above returns for the lists joined.
-const SELLER_FIELDS_STEP = 2000;
+const SELLER_FIELDS_STEP = 256; // 2,000 rows of payee folds ran a step 7 to 10 ms
 let sellerFieldSteps = 0; // steps taken, for the step pin
 /** Test hook: steps the seller-field walks have taken so far. */
 export function _sellerFieldStepsForTest() { return sellerFieldSteps; }
@@ -15278,14 +15287,18 @@ export function _routeQueryStepsForTest(args) { return { steps: routeQuerySteps(
 export async function routeQueryAsyncInThread(args, { sliceMs = 8, onBusy = null } = {}) {
   // In this thread a backlog is scanned, never indexed inline (see routeIndexSync).
   const steps = routeQuerySteps({ ...args, drainBacklog: false });
-  let sliceStart = performance.now();
+  // A slice ends at sliceMs or at the shared background turn's bound,
+  // whichever is first (sharedSliceUntil): a query's slice and the index's
+  // background slices queued in the same turn no longer add up. A slice
+  // always takes the step it started with.
+  let sliceStart = performance.now(), until = sharedSliceUntil(sliceMs);
   let r = steps.next();
   while (!r.done) {
     const now = performance.now();
-    if (now - sliceStart >= sliceMs) {
+    if (now >= until) {
       if (onBusy) onBusy(now - sliceStart);
       await yieldToLoop();
-      sliceStart = performance.now();
+      sliceStart = performance.now(); until = sharedSliceUntil(sliceMs);
     }
     r = steps.next();
   }
@@ -16265,10 +16278,11 @@ export async function indexRowsReady({ ourTools = [], excludeOrigin = "" } = {})
 // cannot drift apart.
 function runSteps(gen) { let r = gen.next(); while (!r.done) r = gen.next(); return r.value; }
 async function runSlicedAsync(gen, sliceMs = DIRECTORY_SLICE_MS) {
-  let until = performance.now() + sliceMs;
+  // Slices of the shared background turn, capped at sliceMs (sharedSliceUntil).
+  let until = sharedSliceUntil(sliceMs);
   let r = gen.next();
   while (!r.done) {
-    if (performance.now() >= until) { await yieldToLoop(); until = performance.now() + sliceMs; }
+    if (performance.now() >= until) { await yieldToLoop(); until = sharedSliceUntil(sliceMs); }
     r = gen.next();
   }
   return r.value;
@@ -16576,10 +16590,36 @@ export function indexedToolCategories(excludeOrigin = "") {
   return value.map((c) => ({ ...c }));
 }
 
-/** indexedToolCategories, from the database-backed directory when it is on. */
+/** indexedToolCategories, from the database-backed directory when it is on.
+ *  Never a whole flatten or a whole count in one turn: with no fresh rows the
+ *  rows come from the sliced flatten (flattenedThirdPartyToolsAsync), and the
+ *  rows are counted in slices of the shared background turn. The same counts
+ *  in the same order as indexedToolCategories. (A readers pass after a crawl
+ *  cycle flattened the whole directory here in one turn: 126 to 137 ms.) */
 export async function indexedToolCategoriesAsync(excludeOrigin = "") {
   if (listingsOn()) return listings.categories(excludeOrigin);
-  return indexedToolCategories(excludeOrigin);
+  const self = String(excludeOrigin || "").replace(/\/+$/, "").toLowerCase();
+  let rows;
+  if (flatCache.self === self && flatCache.rows.length && (Date.now() - flatCache.at < FLAT_TTL_MS || flatCache.rows.length > INDEX_ROWS_INLINE_MAX)) {
+    rows = flattenedThirdPartyTools(excludeOrigin); // fresh, or large and stale: served as held (a rebuild starts in the background)
+  } else {
+    await flattenedThirdPartyToolsAsync(excludeOrigin);
+    rows = flatCache.self === self && flatCache.rows.length ? flatCache.rows : flattenedThirdPartyTools(excludeOrigin);
+  }
+  if (categoriesMemo.rows === rows) return categoriesMemo.value.map((c) => ({ ...c }));
+  const counts = await runSlicedAsync(categoryCountSteps(rows));
+  const value = [...counts.entries()].map(([category, count]) => ({ category, count })).sort((a, b) => b.count - a.count);
+  categoriesMemo = { rows, value };
+  return value.map((c) => ({ ...c }));
+}
+function* categoryCountSteps(rows) {
+  const counts = new Map();
+  for (let i = 0; i < rows.length; i++) {
+    const t = rows[i];
+    counts.set(t.category, (counts.get(t.category) || 0) + 1);
+    if (i % 2000 === 1999) yield;
+  }
+  return counts;
 }
 
 // ---------------------------------------------------------------------------
