@@ -375,12 +375,13 @@ export const POST_JOIN = " ";
 //   card boxes are: its digit groups are a card's printed groups (fours, the
 //   last one to four digits, or 4-6-5 and 4-6-4); or its fields but the last
 //   each hold one size of one to four digits and the last one to four
-//   (sixteen boxes of one, eight of two, 3-3-3-3-4); or it is up to three
-//   boxes of any sizes side by side (8+8, 6+10, 4-4-8), none shaped like a
-//   contact's field (a phone, bare or written as one, a zip, a date with
-//   separators), whatever the issuer; or it is any number of boxes of mixed
-//   sizes side by side (3-5-8, 2-3-4-7) whose digits are an issuer's number
-//   (CARD_ISSUERS: prefix and length). Side by side counts only the fields
+//   (sixteen boxes of one, eight of two, 3-3-3-3-4); or it is any number of
+//   boxes of any sizes side by side (8+8, 6+10, 2-6-4-4, 3-5-5-3) that are not
+//   a contact's fields, whatever the issuer: a window is a contact's fields
+//   when it holds a phone (bare or written as one, with a phone's area code
+//   and exchange), a zip (not 000xx) or a date with separators, and at most
+//   two other boxes of three digits or more; or it is a contact's fields whose digits are an issuer's
+//   number (CARD_ISSUERS: prefix and length). Side by side counts only the fields
 //   that hold a digit (a filler field of "-", " " or "x" between boxes does
 //   not separate them). For the issuer's read, a run holding a phone written
 //   as one (its groups set off) or a date with separators, or two fields one
@@ -423,11 +424,11 @@ const sameSizeBoxes = (sizes) => sizes[0] <= 4 && sizes.slice(0, -1).every((n) =
 // read beside another field, it is that, not a card's part.
 const DATE_SHAPE_RE = /^\s*(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.](?:\d{2}|\d{4}))\s*$/;
 const contactShaped = (v, d) => ((d.length === 10 && /^[2-9]/.test(d)) || (d.length === 11 && /^1[2-9]/.test(d))) && PHONE_MARKED_RE.test(v.trim()) || DATE_SHAPE_RE.test(v) ? "marked"
-  : d.length === 5 || d.length === 9 ? "bare" : null;
+  : (d.length === 5 || d.length === 9) && !/^000/.test(d) ? "bare" : null;
 // Any contact shape, a bare phone included (10 digits, or 11 after a 1, with
 // an area code that does not start with 0 or 1): the shapes that keep a
 // window of up to three boxes from being read as a card on Luhn alone.
-const anyContactShaped = (v, d) => (d.length === 10 && /^[2-9]/.test(d)) || (d.length === 11 && /^1[2-9]/.test(d))
+const anyContactShaped = (v, d) => (d.length === 10 && /^[2-9]\d\d[2-9]/.test(d)) || (d.length === 11 && /^1[2-9]\d\d[2-9]/.test(d))
   || contactShaped(v, d) !== null;
 // A phone written as one: its groups set off (parentheses, a dash, a dot, a
 // space, a leading +). Ten or eleven bare digits are as much a card box.
@@ -449,6 +450,21 @@ const CARD_ISSUERS = [
   [/^220[0-4]/, [16, 17, 18, 19]],
 ];
 const issuerNumber = (d) => CARD_ISSUERS.some(([re, lengths]) => lengths.includes(d.length) && re.test(d));
+// Whether a window of adjacent boxes is a contact's fields, the one thing
+// that keeps a window passing the card check from being read as a card on the
+// Luhn check alone (at any width, whatever the issuer): it holds a contact's
+// own field (a phone, bare or marked, with a phone's area code and exchange; a
+// date with separators; a zip of 5 or 9 digits, not 000xx, which no zip is)
+// and at most CONTACT_OTHER_BOXES boxes of three digits or more that are none
+// of these (a contact post's order number and quantity; its one- and two-digit
+// boxes, a month, a day, an hour, a count, are not counted). Whether the
+// contact then excuses the window is the issuer list's call (below).
+const CONTACT_OTHER_BOXES = 2;
+function excusedByContact(w) {
+  let contacts = 0, others = 0;
+  for (const p of w) { if (p.anyContact) contacts++; else if (p.size >= 3) others++; }
+  return contacts > 0 && others <= CONTACT_OTHER_BOXES;
+}
 /** The rule a post's parts break when read by shape, or null. `values` are
  *  already read through valueForRules, in the inbox's field order. */
 export function credentialPartsRule(values) {
@@ -470,13 +486,13 @@ export function credentialPartsRule(values) {
     if (cardDigits(d)) {
       if (cardPrintGroups(g) || sameSizeBoxes(w.map((p) => p.size))) return "a payment card number";
       const adjacent = w.every((p, i) => i === 0 || p.rank === w[i - 1].rank + 1);
-      // Up to three boxes side by side, of any sizes, none shaped like a
-      // contact's own field (a phone, bare or marked, a zip, a date): any
-      // number cardDigits accepts, whatever its issuer.
-      if (adjacent && w.length <= 3 && !w.some((p) => p.anyContact)) return "a payment card number";
-      // Wider: boxes of mixed sizes, any number of them side by side, that
-      // are an issuer's number. A pair that is a contact's own fields (a zip,
-      // a marked phone, a date, each read as what it is) is not read as boxes.
+      // Boxes side by side, any number of them, of any sizes, that are not a
+      // contact's fields (excusedByContact): any number cardDigits accepts,
+      // whatever its issuer.
+      if (adjacent && !excusedByContact(w)) return "a payment card number";
+      // A contact's fields are read as boxes still when their digits are an
+      // issuer's number, unless the window is a pair holding a bare zip, or
+      // holds a marked phone or a date (each read as what it is).
       // A box shaped like an amount does not excuse a window that passes the
       // Luhn check: the digits are a card's either way.
       if (adjacent && issuerNumber(d)

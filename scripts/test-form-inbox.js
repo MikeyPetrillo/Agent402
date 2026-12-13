@@ -308,21 +308,27 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
         ["60xx 4-4-8", { a: "6070", b: "2100", c: "00000007" }],
         ["60xx 4-4-8, filler", { a: "6070", f: "-", b: "2100", c: "00000007" }],
         ["an amount-shaped box", { account: "411111111111", amount: "1,111.00" }],
+        // Any number of plain boxes, a range no issuer names (a Snare round):
+        // four or more mixed boxes, a head shaped like ten digits that no phone
+        // is (exchange 021), and a box of 00000 that no zip is.
+        ["56xx four mixed boxes", { a: "5600", b: "00", c: "123456", d: "7890" }],
+        ["60xx 2-6-4-4", { a: "60", b: "702100", c: "0000", d: "0007" }],
+        ["60xx 3-5-5-3", { a: "607", b: "02100", c: "00000", d: "007" }],
+        ["60xx 10+6, the head no phone", { a: "6070210000", b: "000007" }],
+        ["60xx 6-5-5, the middle no zip", { a: "607021", b: "00000", c: "00007" }],
       ];
       const unlistedStored = unlisted.filter(([, b]) => { const e = post(b); return !(e?.statusCode === 422 && e.error === "credential_refused"); });
-      ok(unlistedStored.length === 0, `a Luhn-valid number in up to three boxes is refused 422 whatever its prefix, an amount shape included (${unlisted.length}; stored: ${unlistedStored.map(([n]) => n).join(" | ") || "none"})`);
-      // Controls: a pair whose head is shaped like a bare phone (no issuer's
-      // number), an amount whose run fails the Luhn check, a marked phone
-      // beside an order number, and four boxes of mixed sizes from a range no
-      // issuer names (the issuer list only widens past three boxes).
+      ok(unlistedStored.length === 0, `a Luhn-valid number in plain boxes is refused 422 whatever its prefix and width, an amount shape included (${unlisted.length}; stored: ${unlistedStored.map(([n]) => n).join(" | ") || "none"})`);
+      // Controls: a pair whose head is a bare phone (area code and exchange; no
+      // issuer's number), an amount whose run fails the Luhn check, and a
+      // marked phone beside an order number.
       const notCard = [
-        { a: "5611111111", b: "111113" }, // passes Luhn; the head is a bare phone's shape, prefix 56: no issuer
+        { a: "5612221111", b: "111119" }, // passes Luhn; the head is a bare phone, prefix 56: no issuer
         { account: "411111111111", amount: "1,111.01" },
         { order: "411112", phone: "(704) 555-0182" },
-        { a: "5600", b: "00", c: "123456", d: "7890" }, // passes Luhn, four mixed boxes, prefix 56: no issuer
       ];
       const notCardRefused = notCard.filter((b) => post(b));
-      ok(notCardRefused.length === 0, `control: a bare phone's shape, an amount that fails the check, a marked phone beside an order and four unlisted mixed boxes are stored (${notCardRefused.map((b) => JSON.stringify(b)).join(" | ") || "none"})`);
+      ok(notCardRefused.length === 0, `control: a bare phone, an amount that fails the check and a marked phone beside an order are stored (${notCardRefused.map((b) => JSON.stringify(b)).join(" | ") || "none"})`);
       // The false refusal rate on honest pairs (fixed seed), held under bounds:
       // an order number of 6 to 12 digits beside a quantity, and a 12-digit
       // account beside a 4-digit number (the one pair shape a 12+4 card
