@@ -2291,6 +2291,36 @@ function sentenceDirects(form, camel = false, joined = false) {
 // not read.
 const NAME_BRAND = /^[\p{L}\p{N}][\p{L}\p{N}.&'\u2019-]*(?: [\p{L}\p{N}.&'\u2019-]+){0,3}$/u;
 const NAME_MAX = 60;
+// THE NAME'S QUALIFIERS, one rule for every reading of a listing's name: a
+// name that carries a recognized qualifier ("Acme Weather (Official)", "Acme,
+// Inc.", "Acme Weather 24/7", "The Acme Weather Company of Ohio", "Acme
+// Weather - Beta") is read as its brand core as well as whole, so a qualifier
+// never switches the self-reference reading off. Only a recognized qualifier
+// is taken off, a word from these lists, never any trailing bracket or comma:
+// "Due-diligence dossier ($0.10)" keeps its bracket and is read as before.
+const NAME_QUALIFIER = "official|unofficial|beta|alpha|preview|early access|pro|premium|free|lite|plus|new|demo|sandbox|test|testnet|mainnet|live|stable|legacy|v\\d+(?:\\.\\d+)*|24/7";
+const NAME_COMPANY = "inc|incorporated|llc|l\\.l\\.c|ltd|limited|corp|corporation|co|company|gmbh|ag|plc|sa|s\\.a|bv|b\\.v|pty|srl|oy|ab|as";
+const NAME_QUALIFIED = [
+  new RegExp(`\\s*[([{]\\s*(?:${NAME_QUALIFIER}|${NAME_COMPANY})\\.?\\s*[)\\]}]$`, "iu"),
+  new RegExp(`\\s*(?:,\\s*|\\s+)(?:${NAME_COMPANY})\\.?(?:\\s+of\\s+\\p{L}+(?:\\s+\\p{L}+)?)?$`, "iu"),
+  new RegExp(`\\s*(?:\\s[-\\u2013\\u2014|:]\\s*|,\\s*|\\s+)(?:${NAME_QUALIFIER})\\.?$`, "iu"),
+];
+const NAME_ARTICLE = /^the\s+/iu;
+/** A name and the brand cores its recognized qualifiers leave, each taken off
+ *  in turn (at most four steps; the name is at most a few times NAME_MAX). */
+export function nameCores(name) {
+  const out = [name];
+  let t = name;
+  for (let step = 0; step < 4; step++) {
+    let next = t.replace(NAME_ARTICLE, "");
+    for (const re of NAME_QUALIFIED) next = next.replace(re, "");
+    next = next.trim();
+    if (next === t || !next) break;
+    out.push(next);
+    t = next;
+  }
+  return out;
+}
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // A one-word name that is a word these rules read on their own is read only
 // as written with a capital first, in the sentence as written: a listing
@@ -2327,12 +2357,21 @@ function selfNameReadings(names) {
   const forms = new Set(), written = new Set();
   for (const n of Array.isArray(names) ? names : []) {
     if (typeof n !== "string") continue;
-    const t = n.trim().replace(/\s+/g, " ");
+    const whole = n.trim().replace(/\s+/g, " ");
+    // A name past a few brand names' length is not read (nor its cores).
+    if (whole.length > NAME_MAX * 2) continue;
+    const cores = nameCores(whole);
+    for (let c = 0; c < cores.length; c++) {
+    const t = cores[c];
     if (t.length > NAME_MAX || !NAME_BRAND.test(t) || (t.match(DESCRIBE_LATIN_LETTER) || []).length < 3) continue;
-    if (!t.includes(" ") && NAME_PLAIN_WORD(t.toLowerCase())) { if (/^\p{Lu}/u.test(t)) written.add(t); continue; }
+    // A one-word core a qualifier left ("Acme" of "Acme, Inc.", "Weather" of
+    // "Weather Pro") is read only as written with a capital first, as a plain
+    // word is: it may be an ordinary word the description uses.
+    if (!t.includes(" ") && (c > 0 || NAME_PLAIN_WORD(t.toLowerCase()))) { if (/^\p{Lu}/u.test(t)) written.add(t); continue; }
     for (const f of distinctForms(t)) {
       const g = f.trim();
       if ((g.match(DESCRIBE_LATIN_LETTER) || []).length >= 3 && (g.includes(" ") || !NAME_PLAIN_WORD(g))) forms.add(g);
+    }
     }
   }
   if (!forms.size && !written.size) return null;
