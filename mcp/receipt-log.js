@@ -12,10 +12,15 @@
 // closes (the total of every voucher signed): channel-close-pending until the
 // chain reads the channel closed, then channel-closed (channel-close-unconfirmed
 // is an older package's word for a close not confirmed).
-import { appendFileSync, readFileSync, chmodSync, openSync, closeSync } from "node:fs";
+//
+// The file is appended to and read through its descriptor only when it is a
+// plain file this user owns (./staged-write.js appendOwnFile, readOwnFile): a
+// link, a FIFO or a folder planted at its name is refused, never written
+// through.
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { ensureConfigDir } from "./config-dir.js";
+import { appendOwnFile, readOwnFile } from "./staged-write.js";
 
 export const RECEIPTS_FILE = "receipts.jsonl";
 export const VERDICTS = Object.freeze(["paid", "paid-no-answer", "unconfirmed", "channel-opened", "channel-closed", "channel-close-pending", "channel-close-unconfirmed"]);
@@ -27,9 +32,11 @@ export function loggedPath(url) {
   return u.search ? `${u.pathname}?sha256:${sha256(u.search.slice(1)).slice(0, 16)}` : u.pathname;
 }
 
-/** Append one receipt line; returns the line's object. */
-export function appendReceipt(dir, r) {
-  ensureConfigDir(dir);
+/** Append one receipt line; returns the line's object. A line that cannot be
+ *  written (the file is refused or the folder cannot be written) is named on
+ *  `warn` and the line is still returned: the payment it records has been
+ *  made, so the call's answer still comes back. */
+export function appendReceipt(dir, r, { warn = (m) => console.error(`[agent402-mcp] ${m}`) } = {}) {
   const file = join(dir, RECEIPTS_FILE);
   const line = {
     time: new Date(r.time ?? Date.now()).toISOString(),
@@ -44,16 +51,17 @@ export function appendReceipt(dir, r) {
     bodySha256: r.bodySha256 ? String(r.bodySha256) : null,
     verdict: VERDICTS.includes(r.verdict) ? r.verdict : "unconfirmed",
   };
-  closeSync(openSync(file, "a", 0o600));
-  if (process.platform !== "win32") { try { chmodSync(file, 0o600); } catch { /* owner set it */ } }
-  appendFileSync(file, JSON.stringify(line) + "\n", { mode: 0o600 });
+  try {
+    ensureConfigDir(dir);
+    appendOwnFile(file, JSON.stringify(line) + "\n", { mode: 0o600 });
+  } catch (e) { warn(`the receipt for ${line.host} (${line.verdict}) could not be written to ${file}: ${String(e?.message || e).slice(0, 200)}`); }
   return line;
 }
 
 /** The newest `limit` receipts, newest first (an unreadable line is skipped). */
 export function readReceipts(dir, { limit = 50 } = {}) {
   let text = "";
-  try { text = readFileSync(join(dir, RECEIPTS_FILE), "utf8"); } catch (e) { if (e?.code === "ENOENT") return []; throw e; }
+  try { text = readOwnFile(join(dir, RECEIPTS_FILE)); } catch (e) { if (e?.code === "ENOENT") return []; throw e; }
   const out = [];
   for (const l of text.split("\n")) { if (!l.trim()) continue; try { out.push(JSON.parse(l)); } catch { /* skipped */ } }
   const n = Math.max(1, Math.min(500, Number(limit) || 50));

@@ -20,10 +20,13 @@
 // record), and every proxy that shares it (the plugin and `start`) reads,
 // checks and raises the total in one step under a lock beside the file: the
 // file, not a process's memory, holds the day. Keys another writer put in the
-// document are kept. A lock that cannot be taken refuses the payment.
-import { readFileSync, mkdirSync, openSync, closeSync, unlinkSync, statSync } from "node:fs";
+// document are kept. A lock that cannot be taken refuses the payment. The
+// record is read only when it is a plain file this user owns
+// (./staged-write.js readOwnFile): a link, a FIFO or a folder at its name is
+// refused at once.
+import { mkdirSync, openSync, closeSync, unlinkSync, lstatSync } from "node:fs";
 import { dirname } from "node:path";
-import { writeFileStaged } from "./staged-write.js";
+import { writeFileStaged, readOwnFile } from "./staged-write.js";
 import { knownAsset, signedAmountOf, signedPaymentProblem, signedValidityProblem } from "./known-assets.js";
 
 /** The per-call cap every entry point applies unless told otherwise (USD). */
@@ -58,8 +61,10 @@ function lockFile(file) {
     try { closeSync(openSync(lock, "wx", 0o600)); return () => { try { unlinkSync(lock); } catch { /* gone */ } }; }
     catch (e) {
       if (e?.code !== "EEXIST") return null;
-      try { if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) { unlinkSync(lock); continue; } } catch { continue; }
-      if (Date.now() > until) return null;
+      let stale = false;
+      try { stale = Date.now() - lstatSync(lock).mtimeMs > LOCK_STALE_MS; } catch { /* released meanwhile: try again */ }
+      if (stale) { try { unlinkSync(lock); } catch { /* taken over by another */ } continue; }
+      if (Date.now() >= until) return null;
       sleepSync(10);
     }
   }
@@ -70,7 +75,7 @@ export function createSpendBook({ file = null, now = () => Date.now() } = {}) {
   let state = { day: dayOf(now()), signedUsd: 0 };
   const readDoc = () => {
     try {
-      const j = JSON.parse(readFileSync(file, "utf8"));
+      const j = JSON.parse(readOwnFile(file));
       return j && typeof j === "object" && !Array.isArray(j) ? j : {};
     } catch { return {}; } // no record yet, or unreadable: start at zero for today
   };

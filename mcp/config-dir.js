@@ -3,7 +3,7 @@
 // the platform's per-user config folder.
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { mkdirSync, chmodSync } from "node:fs";
+import { mkdirSync, openSync, fstatSync, fchmodSync, closeSync, constants as fsConstants } from "node:fs";
 
 export function configDir({ env = process.env, platform = process.platform, home = homedir() } = {}) {
   const own = String(env.AGENT402_CONFIG_DIR || "").trim();
@@ -14,9 +14,16 @@ export function configDir({ env = process.env, platform = process.platform, home
 }
 
 /** Make the folder (owner-only on POSIX when this call creates it) and return it.
- *  A folder that already exists keeps its own mode. */
+ *  A folder that already exists keeps its own mode. The mode is set through
+ *  the folder's own descriptor, opened without following a link. */
 export function ensureConfigDir(dir) {
   const made = mkdirSync(dir, { recursive: true, mode: 0o700 });
-  if (made && process.platform !== "win32") { try { chmodSync(dir, 0o700); } catch { /* the umask already applied */ } }
+  if (made && process.platform !== "win32") {
+    let fd = null;
+    try {
+      fd = openSync(dir, fsConstants.O_RDONLY | (fsConstants.O_DIRECTORY || 0) | (fsConstants.O_NOFOLLOW || 0));
+      if (fstatSync(fd).isDirectory()) fchmodSync(fd, 0o700);
+    } catch { /* the umask already applied */ } finally { if (fd !== null) closeSync(fd); }
+  }
   return dir;
 }

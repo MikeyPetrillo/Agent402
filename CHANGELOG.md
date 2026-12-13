@@ -96,10 +96,15 @@ MCP:
   deposits a stopped copy left are taken over by the next payment.
 - agent402-mcp 0.23.4's `pay.fetch` description names every rail it pays, and
   the package moves to @x402 2.34.0 and mppx 0.22.13.
-- agent402-mcp 0.23.4 writes its spend, sessions, install id, wallet key and
-  client config files through a temp file of its own, made under a random
-  name that is never an existing file or a link, so a link another user
-  leaves in the config folder is never written through.
+- agent402-mcp 0.23.4 writes its spend, sessions, install id and wallet key
+  files through a temp file of its own, made under a random name that is never
+  an existing file or a link, and reads them and appends receipts only when
+  each is a plain file this user owns, so a link, a FIFO or a folder another
+  user leaves in the config folder is never written through or waited on. A
+  client config file that is itself a link is written at the file it names,
+  so the link stays a link. Two copies of the server write the spend file only
+  under its lock, and a confirmed payment that waits for the lock is counted
+  at once and written once the lock is free.
 
 Packages:
 - agent402-client 0.15.1, agent402-stream-tools 0.5.1,
@@ -113,7 +118,8 @@ Packages:
   `custom_tool_call` with its raw input, and answers any other tool type `400`
   with the type named, before any payment.
 - agent402-model-provider 0.9.2 writes its spend record, credits key and
-  `openclaw.json` the same way.
+  `openclaw.json` through the same kind of temp file, and reads its spend
+  record and keys only when each is a plain file this user owns.
 - agent402-tollbooth 0.14.4's Docker image installs @x402 2.34.0.
 
 ### 2026-12-12 (Settlements by chain, markdown docs and guides)
