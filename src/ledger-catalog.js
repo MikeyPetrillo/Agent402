@@ -117,6 +117,8 @@ export function ledgerCatalogPage(baseUrl, catalog, skillPacks, query = {}, { ca
 .cat-note{font-size:var(--fs-sm);line-height:1.55;color:var(--muted);margin:14px 0 0;max-width:76ch}
 .cat-scroll{overflow-x:auto}
 .cat-scroll table{min-width:780px}
+/* A category name is a row head and keeps one line beside its blurb (the phone card below gives it the full row). */
+@media (min-width:601px){.cat-row>th{white-space:nowrap}}
 table{border-collapse:collapse;width:100%}
 /* A phone reads each category as a card: its name and tool count on one line, the blurb under them, then
    how it is paid. Sideways scrolling hid the blurb, which is the part that says what is in the category. */

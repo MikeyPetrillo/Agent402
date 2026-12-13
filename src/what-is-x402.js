@@ -142,6 +142,8 @@ export function whatIsX402Page(baseUrl, { stats, leaderboardSnapshot } = {}) {
   const extraCss = `
 .wx-scroll{overflow-x:auto}
 .wx-scroll table{min-width:640px}
+/* A row head is a label: it keeps one line, and the table scrolls sideways when it must. */
+.wx-scroll tbody th{white-space:nowrap}
 table{border-collapse:collapse;width:100%}
 @media (max-width:900px){.wx-2col{grid-template-columns:minmax(0,1fr)!important}}
 `;
