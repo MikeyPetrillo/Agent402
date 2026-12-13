@@ -41,7 +41,8 @@ const speechTool = G.LLM_GATEWAY_TOOLS.find((t) => t.slug === "v1-audio-speech")
 const SPEECH_PRICE = Number(speechTool.price.replace("$", ""));
 const CHAIN = G.SPEECH_MODELS.map((m) => m.id);
 const EL = "elevenlabs/eleven-v3-conversational", VOX = "mistralai/voxtral-mini-tts-3-0";
-const STT_IDS = A.STT_ADDITIONS.map((m) => m.id);
+// The measured transcription models (a pending one is never served; its own section below).
+const STT_IDS = A.STT_ADDITIONS.filter(A.sttMeasured).map((m) => m.id);
 // A per-character rate at a share of the speech route's margin bound at a
 // model's own cap (the route's where it declares none), and a per-minute one
 // at a share of a tier's.
@@ -54,7 +55,7 @@ const speechListed = () => G.modelsList().data.filter((m) => m.x402?.tier === "v
 // ---- the registry ---------------------------------------------------------------
 {
   ok(A.ADDITION_MARGIN === G.MARGIN && A.ADDITION_MARGIN === S.STT_MARGIN, "the additions hold the same margin as the gateway and the transcribe tiers");
-  ok(A.SPEECH_ADDITIONS.length === 2 && A.STT_ADDITIONS.length === 3, "two speech and three transcription models");
+  ok(A.SPEECH_ADDITIONS.length === 2 && STT_IDS.length === 3 && A.PENDING_STT_IDS.length === 3 && A.STT_ADDITIONS.length === 6, "two speech and three measured transcription models, three more pending");
   for (const a of A.SPEECH_ADDITIONS) {
     ok(G.OPENAI_SPEECH_VOICES.every((v) => a.voices.has(a.map[v])), `${a.id} maps every OpenAI voice name to one of its own voices`);
     ok(!CHAIN.includes(a.id), `${a.id} is not a default chain link`);
@@ -67,7 +68,7 @@ const speechListed = () => G.modelsList().data.filter((m) => m.x402?.tier === "v
   ok(A.ADDITION_COST_KEYS.length === 5 && A.ADDITION_COST_KEYS.every(([sec]) => sec === "speech" || sec === "sttPerMinute"), "one cost row per model");
   ok(A.speechAdditionNamed("ELEVEN-V3-CONVERSATIONAL")?.id === EL && A.sttAdditionNamed(" mai-transcribe-2 ")?.id === "microsoft/mai-transcribe-2" && A.speechAdditionNamed("nope") === null && A.sttAdditionNamed("") === null, "names and aliases resolve without regard to case");
   ok(A.STT_ADDITIONS.every((m) => m.listedPer === undefined || Object.hasOwn(A.LISTED_UNIT_MINUTES, m.listedPer)), "a declared listing unit is one the live guard can convert");
-  ok(A.STT_ADDITIONS.every((m) => typeof m.listedPer === "string"), "every transcription model declares its measured listing unit, so the live guard holds every row");
+  ok(A.STT_ADDITIONS.every((m) => typeof m.listedPer === "string" || A.PENDING_STT_IDS.includes(m.id)), "every transcription model declares its measured listing unit (so the live guard holds its row) or is pending");
   ok(A.sttAdditionNamed("voxtral-mini-transcribe")?.listedPer === "second" && A.sttAdditionNamed("voxtral-small-transcribe")?.listedPer === "second", "the two Voxtral models' measured listing unit is per audio second");
   ok(A.sttAdditionNamed("mai-transcribe-2")?.listedPer === "hour" && A.LISTED_UNIT_MINUTES.hour === 60 && A.LISTED_UNIT_MINUTES.second * 60 === 1, "mai-transcribe-2's measured listing unit is per audio hour, so the live guard holds its row to it");
   ok(A.withinMargin(10, 1, 100) && !A.withinMargin(10, 8, 100) && !A.withinMargin(10, undefined, 100) && !A.withinMargin(10, 0, 100) && !A.withinMargin(10, NaN, 100) && !A.withinMargin(0, 1, 100), "the bound needs a positive cap, rate and price");
@@ -100,6 +101,28 @@ const speechListed = () => G.modelsList().data.filter((m) => m.x402?.tier === "v
   ok(G.speechAdditions().map((m) => m.id).join() === VOX && S.sttAdditions("transcribe").map((m) => m.id).join() === MINI, "a list turns on the models it names, and only those");
   ok([...A.namedAudioModelsOn({ NAMED_AUDIO_MODELS: "all" })].join() === A.ADDITION_MODEL_IDS.join() && A.namedAudioModelsOn({}).size === 0, "all names every model; unset names none");
   process.env.NAMED_AUDIO_MODELS = "all";
+}
+
+// ---- pending: listed upstream, not measured: never served, whatever the switch says ------
+{
+  const P = A.PENDING_STT_IDS;
+  ok(P.join() === "microsoft/mai-transcribe-2.5,cohere/transcribe-2,cohere/transcribe-2-nano" && P.every((id) => A.sttAdditionNamed(id)?.listedPer === undefined), "the pending models are the three not yet measured, each without a listing unit");
+  ok(P.every((id) => !A.ADDITION_MODEL_IDS.includes(id) && !A.ADDITION_COST_KEYS.some(([, k]) => k === id) && !AUDIO_ZDR_MODELS.has(id)), "a pending model is not a servable id, its row is not a required key, and it is not in the audio data policy");
+  const rowsAll = (ids) => install({ stt: Object.fromEntries(ids.map((id) => [id, minOf(Object.keys(S.STT_TIERS).map((t) => sttRate(t, 0.5)))])) });
+  rowsAll([...STT_IDS, ...P]);
+  for (const sw of ["all", P.join(","), ` ${P[0].toUpperCase()} `]) {
+    process.env.NAMED_AUDIO_MODELS = sw;
+    ok(Object.keys(S.STT_TIERS).every((t) => S.sttAdditions(t).every((m) => !P.includes(m.id))), `NAMED_AUDIO_MODELS ${JSON.stringify(sw)} with every row inside the bound: no pending model is served`);
+    ok(P.every((id) => thrown(() => S.sttModelOf({ model: id }, "transcribe"))?.statusCode === 400) && thrown(() => S.sttModelOf({ model: "cohere-transcribe-2" }, "transcribe"))?.statusCode === 400, `NAMED_AUDIO_MODELS ${JSON.stringify(sw)}: a pending model named by id or alias is refused before any fetch`);
+    ok(P.every((id) => !JSON.stringify(S.sttModelProperty("transcribe")).includes(id)), `NAMED_AUDIO_MODELS ${JSON.stringify(sw)}: no pending model is listed`);
+  }
+  process.env.NAMED_AUDIO_MODELS = "all";
+  ok(STT_IDS.every((id) => S.sttAdditions("transcribe").some((m) => m.id === id)), "control: the measured models are served from the same table under all");
+  U.setUpstreamCostsForTest(EXAMPLE);
+  ok(U.upstreamCostsGaps().length === 0, "control: the example table is complete with the pending placeholders beside it");
+  const noPending = { ...EXAMPLE, sttPerMinute: Object.fromEntries(Object.entries(EXAMPLE.sttPerMinute).filter(([k]) => !P.includes(k))) };
+  U.setUpstreamCostsForTest(noPending);
+  ok(U.upstreamCostsGaps().length === 0 && U.upstreamCostsStatus() !== "partial", "a table without the pending rows is not partial: production reads complete until a model is measured");
 }
 
 // ---- no row: not served, not listed ---------------------------------------------

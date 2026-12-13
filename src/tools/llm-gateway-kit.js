@@ -476,6 +476,9 @@ export const TIERS = {
       // (live 2026-11-18) replaced gpt-6-astra here, which RETIRING_MODELS now
       // serves by it; the prefix also admits gpt-6.2-astra-pro.
       "openai/gpt-6.2-astra", "anthropic/claude-fable-5.1",
+      // gpt-6.3-astra: admitted and advertised only while the private table
+      // carries its own row (ROW_GATED_IDS); 6.2-astra stays beside it.
+      "openai/gpt-6.3-astra",
       // Claude Fable 5.2 (live 2026-11-09, listed below 5.1): exact id too.
       "anthropic/claude-fable-5.2",
       // Gemini's pro model, also on pro: the premium Gemini wire's default
@@ -1166,9 +1169,20 @@ function prefixesAdmit(tier, id) {
  *  named replacement for gemini-3.1-flash-lite (deprecations page, read
  *  2026-12-05: shutdown no earlier than 2027-05-07); the nano tier keeps
  *  3.1 until that date and admits its successor beside it. */
-export const ROW_GATED_IDS = Object.freeze({ "v1-chat-nano": Object.freeze(["google/gemini-3.5-flash-lite"]) });
+//
+// gpt-6.3-astra (OpenRouter 2026-12-11, the same list price as 6.2-astra) is
+// gated on premium the same way, beside 6.2-astra, and its row is NOT a
+// required key (src/upstream-costs.js): the row is the switch, added after a
+// supervised sample has read its reasoning and what it bills. A gated entry
+// also gates its own variants ("-pro"): each needs a row of its exact id, so
+// a variant is never priced by its base model's row.
+export const ROW_GATED_IDS = Object.freeze({
+  "v1-chat-nano": Object.freeze(["google/gemini-3.5-flash-lite"]),
+  "v1-chat-premium": Object.freeze(["openai/gpt-6.3-astra"]),
+});
 function rowGatedOut(tierSlug, id) {
-  if (!(ROW_GATED_IDS[tierSlug] || []).includes(id)) return false;
+  const gated = (ROW_GATED_IDS[tierSlug] || []).some((g) => id === g || id.startsWith(`${g}-`));
+  if (!gated) return false;
   return !upstreamCosts().models.some(([prefix]) => prefix === id);
 }
 
@@ -2901,6 +2915,10 @@ export const REASONING_MODELS = [
   // default effort high (live-read 2026-09-18). On the premium tier the policy
   // is "model", so nothing is injected; on metered ("lowest") they get "low".
   { prefix: "openai/gpt-6.2-astra", efforts: ["low", "medium", "high", "xhigh", "max"], mandatory: true },
+  // GPT-6.3 Astra: the live catalog (2026-12-13) lists the same reasoning
+  // parameters as 6.2-astra; held to the same set until its supervised
+  // sample reads its efforts (it is row-gated on premium until then).
+  { prefix: "openai/gpt-6.3-astra", efforts: ["low", "medium", "high", "xhigh", "max"], mandatory: true },
   { id: "anthropic/claude-fable-5.1", efforts: ["low", "medium", "high", "xhigh", "max"], mandatory: true },
   // Claude Fable 5.2: the same mandatory reasoning and efforts (live catalog 2026-11-12).
   { id: "anthropic/claude-fable-5.2", efforts: ["low", "medium", "high", "xhigh", "max"], mandatory: true },
