@@ -175,7 +175,7 @@ async function main() {
     const daily = dailyLimitUsd(cfg, cmd === "start" ? DEFAULT_DAILY_LIMIT_USD : Infinity);
     const p = await startProxy({ upstream, creditsKey, payFetch, port, pricing, log, maxPerCallUsd: perCall, dailyLimitUsd: daily, spendFile: Number.isFinite(daily) ? SPEND_FILE() : null });
     if (p.mode === "x402") {
-      out(`spending cap: ${usd(perCall)} per call and ${usd(daily)} per UTC day, on the amount the wallet signs (today so far: $${p.signedTodayUsd()}). Set them with --max-per-call and --daily-limit (USD; 0 or off removes one).`);
+      out(`spending cap: ${usd(perCall)} per call and ${usd(daily)} per UTC day, on the amount the wallet signs (today so far: ${p.signedTodayUsd() == null ? "unreadable, so paid calls are refused" : `$${p.signedTodayUsd()}`}). Set them with --max-per-call and --daily-limit (USD; 0 or off removes one).`);
       if (payFetch.walletAddress) out(`paying from ${payFetch.walletAddress} (USDC on Base)`);
     }
     if (cmd === "start") {
