@@ -857,7 +857,60 @@ export function servedTextFinding(out, own = null, after = [], judge = listingFi
   if (p.over) return "oversized";
   for (const r of p.readings) {
     if (!r.texts.length) continue;
-    const f = judge(r.texts, r.texts, r.own, p.ids);
+    for (const c of servedReadingChunks(r.texts, r.own, p.ids)) {
+      const f = judge(c.texts, c.texts, c.own, p.ids);
+      if (f) return f;
+    }
+  }
+  return null;
+}
+// A reading longer than the listing screen reads whole (its 8,000-character
+// bound, past which it answers "oversized" unread) is read in windows along
+// its texts, never flagged for its length: an honest envelope of many
+// endpoints passes that length. Each window is at most that length with the
+// identifiers after it, and starts at least SERVED_WINDOW_OVERLAP characters
+// (one text at least) before the last one ended, so any texts served side by
+// side within that span are read together in some window. No text is longer
+// than a window (the envelope caps each one), so every text is read.
+const SERVED_WINDOW_MAX = 8000, SERVED_WINDOW_OVERLAP = 2400;
+// The windows over texts of these lengths (the last `ids` of them, the
+// identifiers, in every window), as [first, last] ranges of the rest; one
+// range of all when they fit one window.
+function windowRanges(lengths, ids = 0) {
+  const n = lengths.length - ids;
+  let total = lengths.length ? lengths.length - 1 : 0, tailLen = 0;
+  for (let i = 0; i < lengths.length; i++) { total += lengths[i]; if (i >= n) tailLen += lengths[i] + 1; }
+  if (total <= SERVED_WINDOW_MAX || n <= 0) return null;
+  const max = Math.max(1, SERVED_WINDOW_MAX - tailLen), out = [];
+  let i = 0;
+  while (i < n) {
+    let j = i, len = lengths[i];
+    while (j + 1 < n && len + 1 + lengths[j + 1] <= max) { j++; len += 1 + lengths[j]; }
+    out.push([i, j]);
+    if (j + 1 >= n) break;
+    let k = j, back = lengths[j];
+    while (k - 1 > i && back < SERVED_WINDOW_OVERLAP) { k--; back += 1 + lengths[k]; }
+    i = k > i ? k : i + 1;
+  }
+  return out;
+}
+const lengthOf = (f) => (f == null ? 0 : typeof f === "string" ? f.length : String(f).length);
+const windowOf = (list, [i, j], ids) => (ids > 0 ? list.slice(i, j + 1).concat(list.slice(list.length - ids)) : list.slice(i, j + 1));
+/** A reading's texts in windows (see above), each with its `own` position. */
+export function servedReadingChunks(texts, own = -1, ids = 0) {
+  const ranges = windowRanges(texts.map(lengthOf), ids);
+  if (!ranges) return [{ texts, own }];
+  return ranges.map((r) => ({ texts: windowOf(texts, r, ids), own: own >= r[0] && own <= r[1] ? own - r[0] : -1 }));
+}
+/** listingFieldsFinding over fields longer together than the listing screen
+ *  reads whole, read in windows (as written and as served side by side, each
+ *  window as long as the longer form), so a listing is never flagged for its
+ *  length alone; the first window's finding, or null. */
+export function listingFieldsFindingWindowed(fields, shown = fields.map((f) => cleanListingText(f)), own = -1, ids = 0, judge = listingFieldsFinding) {
+  const ranges = windowRanges(fields.map((f, i) => Math.max(lengthOf(f), lengthOf(shown[i]))), ids);
+  if (!ranges) return judge(fields, shown, own, ids);
+  for (const r of ranges) {
+    const f = judge(windowOf(fields, r, ids), windowOf(shown, r, ids), own >= r[0] && own <= r[1] ? own - r[0] : -1, ids);
     if (f) return f;
   }
   return null;

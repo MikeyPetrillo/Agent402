@@ -35,7 +35,7 @@ import { CRAWLER_UA } from "./user-agents.js";
 import { sellerLoad, landingGate, RequestHeld, SLOW_READ_INTERVAL_MS, runAsRegistrant } from "./seller-load.js";
 import { isSlowOrigin } from "./crawl-cadence.js";
 import { validateOriginInput, isMppChallenge, mppDualStackOrigins, listingFieldsFinding, servedSellerName, cleanListingText, untrustedMarker, LISTING_NAME_MAX, memoServeScreen } from "./x402-index.js";
-import { wordsDirect, neutralPath, screenSellerNameForServe, screenSellerTemplateForServe, sellerProvided, sellerProvidedScreened, servableFieldName, verifiedOriginOf, LISTING_URL_MAX, LISTING_DESCRIPTION_MAX, DESCRIPTION_DROPPED_FIELD, DESCRIPTION_ALL_DROPPED_NOTE } from "./listing-text.js";
+import { wordsDirect, listingFieldsFindingWindowed, neutralPath, screenSellerNameForServe, screenSellerTemplateForServe, sellerProvided, sellerProvidedScreened, servableFieldName, verifiedOriginOf, LISTING_URL_MAX, LISTING_DESCRIPTION_MAX, DESCRIPTION_DROPPED_FIELD, DESCRIPTION_ALL_DROPPED_NOTE } from "./listing-text.js";
 import { descriptiveSentences } from "./listing-screen.js";
 import { registerMemoryStore } from "./memory-stores.js";
 import { nameWords, NAME_MAX_WORDS } from "./request-contract.js";
@@ -1061,7 +1061,7 @@ function labelRecordForEnvelope(rec, fields, own) {
 function screenMppSellerText(s, endpoints, tags, categories) {
   const text = (xs) => xs.filter((x) => typeof x === "string");
   const short = text([s.name, ...categories, ...tags]), long = text([s.description, ...endpoints.map((e) => e?.description)]);
-  let finding = listingFieldsFinding([...short, ...long], [...short.map((x) => cleanListingText(x, LISTING_NAME_MAX)), ...long.map((x) => cleanListingText(x))]);
+  let finding = listingFieldsFindingWindowed([...short, ...long], [...short.map((x) => cleanListingText(x, LISTING_NAME_MAX)), ...long.map((x) => cleanListingText(x))]);
   const host = String(s.origin || "").replace(/^https?:\/\//, "") || null;
   const origin = verifiedOriginOf(s.origin);
   // Visible: values we measured. The name is the host we probed, the url and
