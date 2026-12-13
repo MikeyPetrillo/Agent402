@@ -37,8 +37,11 @@ const fac = await import("../facilitator/base64-bytes.js");
 ok(base64BytesOf("QŕJD").equals(nodeFrom("QUJD", "base64")), "control: the shared reader still reads that code unit by its low byte");
 ok(fac.base64BytesOf.toString() === base64BytesOf.toString(), "the facilitator's base64BytesOf is the server's function, character for character");
 
-// Every "A" spelled as U+0141, whose low byte is "A": the same bytes to the shared reader.
-const lowByte = (s) => s.replace(/A/g, "Ł");
+// Every character spelled as the code unit 0x100 above it, whose low byte is
+// that character: the same bytes to the shared reader, and other text for any
+// non-empty input (a signed transaction's text need not hold any one letter:
+// about one Algorand signature in seventeen spells no "A").
+const lowByte = (s) => s.replace(/[\s\S]/g, (c) => String.fromCharCode(0x100 | c.charCodeAt(0)));
 const { nonEvmPayerFromRequest, nonEvmScreenAddressesFromRequest } = await import("../src/non-evm-payer.js");
 const { lastValidFromPayload } = await import("../src/avm-validity.js");
 const { paymentExpiryOf } = await import("../src/payments.js");
