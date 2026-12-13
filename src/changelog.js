@@ -89,6 +89,13 @@ const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
     date: "2026-12-13",
+    title: "Report figures traced through totals and statement units",
+    items: [
+      "Reports: A report's `grounding` check traces two kinds of derived figure to the evidence: a total of one column over 2 to 15 consecutive rows (four or more significant digits, never a percentage), and a figure written in millions, billions or thousands that a statement table headed in that unit holds as written. Both are counted in a new `derivedSupported` field; a ratio or a difference of two figures is still listed as untraced.",
+    ],
+  },
+  {
+    date: "2026-12-13",
     title: "UK company register",
     shownWhen: companiesHouseEnabled,
     items: [
