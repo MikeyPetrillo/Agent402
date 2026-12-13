@@ -9,6 +9,28 @@ Older releases, v2.11.0 and earlier, are in
 
 ## v2.28.4 - 2026-12-13
 
+### 2026-12-13 (Card path and source tags; on a server with credits on sale)
+Credits:
+- With `FRONT_DOOR_402=on`, an unpaid 402's front door also names the card
+  path: prepaid credits bought at /credits and sent as
+  `Authorization: Bearer`, worded card or crypto while `CREDITS_CRYPTO=on`.
+- The /pricing title names paying by card beside x402, and the links to
+  /credits from /llms.txt, a 402 and /pricing carry the page's own name in
+  `utm_source`, so a credits purchase is counted by the surface it started
+  from; a visit that arrived with a listed source keeps that one.
+
+### 2026-12-13 (Page headers and the OCR cache)
+Site:
+- A page answered 304 (its ETag matched) carries the same Link header naming
+  /llms.txt as its 200.
+Tools:
+- The OCR tools keep their engine's cache folder in a folder of the server
+  user's own, mode 0700, and never use one at that name that is a link,
+  belongs to another user or is open to others.
+Privacy:
+- /privacy says a card checkout's source name can also be one of our own
+  surfaces (/llms.txt, a 402 answer or /pricing).
+
 ### 2026-12-13 (UK company register)
 Tools:
 - On a server that sets `COMPANIES_HOUSE_API_KEY`, five tools read the UK
@@ -17,7 +39,10 @@ Tools:
   `uk-company-psc` (persons with significant control) and `uk-company-filings`
   (filing history). People are answered as the register publishes them, with a
   month and year of birth and never a day; without the key the tools are
-  unlisted and their routes answer a free 503.
+  unlisted and their routes answer a free 503. `uk-company-officers` lists
+  current officers unless asked for resigned ones too, and a person with
+  significant control the register protects is answered with its statement in
+  place of a name.
 
 ### 2026-12-13 (Onchain SQL v2 and more accurate readings)
 Tools:
