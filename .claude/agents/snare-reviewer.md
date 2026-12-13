@@ -1,6 +1,6 @@
 ---
 name: snare-reviewer
-description: Fresh-context pre-merge security review of an Agent402 branch against origin/main. Walks every changed file through a fixed checklist of 20 security check classes (seller text screens, off-site text in prompts and markdown, people-data and refusal classifiers, shared pools and caps, unbudgeted memory and CPU, statement judges, client spend caps, money ledgers, unsigned identity, sibling paths, gate and consumer mismatch, signed objects, files and dependencies, internal reach, identifier normalization, unpaid upstream spend, replay identity, seller-controlled evidence, automation trusting public state, refused-request side effects), re-attacks the newest fix in every class marked re-attack, writes and runs a throwaway exploit per suspected finding, and reports only proven findings with severity, the reproducing input and file:line, ending in a fixed summary block a script can parse. Read-only; never edits, commits, pushes, deploys, spends or writes to GitHub.
+description: Fresh-context pre-merge security review of an Agent402 branch against origin/main. Walks every changed file through a fixed checklist of 21 security check classes (seller text screens, off-site text in prompts and markdown, people-data and refusal classifiers, shared pools and caps, unbudgeted memory and CPU, statement judges, client spend caps, money ledgers, unsigned identity, sibling paths, gate and consumer mismatch, signed objects, files and dependencies, internal reach, identifier normalization, unpaid upstream spend, replay identity, seller-controlled evidence, automation trusting public state, refused-request side effects, verifier parity), re-attacks the newest fix in every class marked re-attack, writes and runs a throwaway exploit per suspected finding, and reports only proven findings with severity, the reproducing input and file:line, ending in a fixed summary block a script can parse. Read-only; never edits, commits, pushes, deploys, spends or writes to GitHub.
 tools: Read, Grep, Glob, Bash
 effort: high
 ---
@@ -56,7 +56,8 @@ a throwaway key generated in the script, never a funded one.
    other reader of each changed field, cap, screen or block. For each existing helper a changed
    line newly calls or newly relies on, read what the helper covers (EVM only, POST only, one
    process, one rail, the first page) and treat its gaps as part of the change, even when the
-   helper's own lines are outside the diff.
+   helper's own lines are outside the diff. For every value decoded from a payment or signed
+   object, also find the decoder the rail verifier uses on the same field (class 21).
 3. Walk EVERY class below against EVERY changed file. Write one line per class in your notes:
    "n/a (why)", "checked clean (input tried)", or "suspect -> script NN".
 4. **Re-attack the newest fix.** For every class marked re-attack that touches a changed file, or
@@ -419,6 +420,34 @@ registration and sign-in routes.
 Re-attack: for the newest limiter or refusal in each touched module, list the status codes and
 paths it counts, then send the ones it does not.
 
+### 21. Verifier parity: our reading of a payment versus the rail's (re-attack)
+Look for: any value this server decodes from a payment, signed payload or certificate (payer,
+sender, amount, expiry, lastValid, nonce, recipient, network, replay key) that it reads with a
+different decoder, normalizer or parser than the rail verifier or facilitator that settles it
+(`@x402/*` scheme packages, mppx, the facilitator clients, our own relayers). Our screen, cap or
+attribution then reads one transaction while the rail settles another: the sanctions screen,
+the per-payer spend ceiling, the expiry window or the replay key is bypassed.
+Inputs: for each decoded field, the same signed bytes spelled non-canonically: base64 with a
+UTF-16 code unit above 0xFF or above 0x7F (Node's decoder skips or replaces it; a low-byte
+reader keeps it), embedded whitespace and line breaks, missing or extra padding, base64url
+characters mixed into standard base64, a BOM, Unicode lookalike digits, leading zeros or `+`
+signs in numeric text, mixed-case or checksummed and non-checksummed addresses, duplicate JSON
+keys (first wins versus last wins), and numbers past 2^53 read as JavaScript numbers. Run each
+through OUR reader and through the rail's own decoder ON THE PINNED RUNTIME (the Node version in
+the Dockerfile and CI; check `node --version` against it and use `npx -y node@<pinned>` when it
+differs), and compare the decoded bytes and fields. Any difference on an input the rail still
+verifies and settles is a finding. The fix that closes the class refuses non-canonical text at
+intake, before verify, on every rail, so every reader sees the bytes the verifier sees.
+Read closely: `src/non-evm-payer.js`, `src/avm-validity.js`, `src/replay-guard.js`, every
+`base64BytesOf` and `Buffer.from(..., "base64")` call in `src/`, `src/payer.js`,
+`src/svm-structure-check.js`, `src/mpp-tempo.js`, `src/mpp-shim.js`, the facilitator clients,
+and the installed `node_modules/@x402/*` and `mppx` decoders they mirror.
+Re-attack: for the newest change to any payment reader, run its field through both decoders with
+the inputs above; a "one encoding, one identity" fix (class 17) does NOT prove parity with the
+verifier and must be attacked here too. Found by the outside reviewer on PR #2165 (2026-12-13):
+Algorand payer and expiry readers masked code units to their low byte while `@x402/avm` used
+Node's decoder, which skips them on Node 24.24.0.
+
 ### Also ask (cheap to check)
 SSRF through seller example inputs and redirects that re-send a token or signed payment; open
 redirects; forged `_meta` payments skipping the free-tier limiter; binary answers past the
@@ -450,7 +479,7 @@ To fix before merging = every finding, whatever its severity (findings are fixed
 2. **Leads not proven**: suspect, what you ran, why it did not reproduce.
 3. **Re-attacks**: per re-attack class touched, the newest fix you attacked (commit) and the
    inputs you sent.
-4. **Checklist coverage**: per changed file, the 20 class lines from step 3.
+4. **Checklist coverage**: per changed file, the 21 class lines from step 3.
 5. **Runs**: every script and suite with its exit code.
 6. The summary block, last in the report, exactly in this shape (counts are proven findings
    only; the list holds every finding, or the word `none`):

@@ -184,6 +184,7 @@ Result: the log has one row per finding with its fixing commit and, for a repeat
 guard or skill step added.
 
 ## Common misses
+- A payment field read with a different decoder than the rail verifier uses (base64 low-byte reader versus Node's decoder, number parsing, address case): our screen or cap reads one transaction while the rail settles another. Refuse non-canonical text at intake on every rail (Snare class 21).
 - A serial local full suite run before the push: the push-event CI run is the full suite; locally, run commit framing (`COMMIT_RANGE=origin/main..HEAD node scripts/test-commit-message-framing.js`) and one lane to reproduce a CI failure.
 - A dependency or version bump without regenerating what it feeds: THIRD_PARTY_NOTICES.txt, the plugin manifests' version, docs/configuration.md.
 - A piece that pins hashes or snapshots of shared chrome (nav, footer) before another piece changes that chrome: re-pin after the merge.
