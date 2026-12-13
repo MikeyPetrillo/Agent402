@@ -395,7 +395,7 @@ Packages: 519. Licenses: MIT 391, Apache-2.0 81, ISC 21, BSD-2-Clause 7, BSD-3-C
   once@1.4.0  ISC
   opencollective-postinstall@2.0.3  MIT
   opentype.js@2.0.0  MIT
-  ox@0.14.67  MIT
+  ox@0.14.71  MIT
   p-limit@2.3.0  MIT
   p-locate@4.1.0  MIT
   p-try@2.2.0  MIT
@@ -711,7 +711,7 @@ Packages: 78. Licenses: MIT 64, Apache-2.0 14.
   eventemitter3@5.0.1  MIT
   isows@1.0.7  MIT
   mppx@0.22.13  MIT
-  ox@0.14.67  MIT
+  ox@0.14.71  MIT
   structured-headers@2.1.0  MIT
   undici-types@8.14.0  MIT
   viem@2.58.10  MIT
