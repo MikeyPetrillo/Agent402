@@ -7,6 +7,18 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
+## Unreleased
+
+### 2026-12-13 (Card numbers in form posts; on a server that sets `FORM_INBOX=on`)
+Tools:
+- On a server that sets `FORM_INBOX=on`, a form inbox no longer refuses a post
+  holding a card number: each number that looks like a payment card number, in
+  one field or split across fields, is replaced with `[removed: looked like a
+  card number]` before the post is stored, and the visitor's confirmation adds
+  a line saying so.
+- A form inbox reads RuPay, Elo and Verve card numbers as card numbers, and a
+  field holding a letter between a card's boxes does not hide it.
+
 ## v2.28.3 - 2026-12-12
 
 ### 2026-12-12 (Sponsored Permit2 approvals on every call)

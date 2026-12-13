@@ -4,7 +4,8 @@
 //
 //   1. The switch: on exactly with a usable key; closing keeps data served.
 //   2. The refusal lists: credential-shaped field names (create) and values
-//      (post), each with names and values that pass.
+//      (post), each with names and values that pass; card numbers are masked,
+//      never refused (the post is stored with CARD_MASK in their place).
 //   3. The spec: origins, redirect, retention, field types, a password field.
 //   4. Create: the documentation example is answered and stored nowhere; a
 //      real one needs a credits key with a proven email; it is kept only when
@@ -12,7 +13,8 @@
 //      a pending one nothing settled.
 //   5. The bot-check secret: stored encrypted, never returned, never logged.
 //   6. Posts: origin, honeypot, the address limits (no address stored),
-//      credential refusal stores nothing, the bot check (pass, fail, outage),
+//      credential refusal stores nothing, a card is masked and the post
+//      stored, the bot check (pass, fail, outage),
 //      capacity, the post period.
 //   7. Reads: the key (and nobody else) reads, filters, pages with a cursor
 //      and exports CSV with formula cells neutralized.
@@ -59,11 +61,17 @@ const wrongName = acceptedNames.filter((n) => fi.credentialFieldRule(n));
 ok(wrongName.length === 0, `control: ordinary field names pass (${acceptedNames.length}; refused: ${wrongName.join(", ") || "none"})`);
 // PEM armor lines are built at run time: no literal private-key header sits in this file.
 const PEM = (label) => "-----" + ["BEGIN", label].join(" ") + "-----";
-const refusedValues = ["4111 1111 1111 1111", "card 4111-1111-1111-1111 exp", "5555555555554444", "my ssn is 123-45-6789", PEM("PRIVATE KEY") + "\nMIIE", PEM("RSA PRIVATE KEY")];
+// A card is masked, never refused: cardInValue reads it, maskCardValue
+// replaces it, and credentialValueRule (the refusal) never names one.
+const flagged = (v, o) => fi.credentialValueRule(v, o) || (fi.cardInValue(v) ? "a card" : null);
+const cardValues = ["4111 1111 1111 1111", "card 4111-1111-1111-1111 exp", "5555555555554444"];
+const refusedValues = ["my ssn is 123-45-6789", PEM("PRIVATE KEY") + "\nMIIE", PEM("RSA PRIVATE KEY")];
 const acceptedValues = ["call me at (704) 555-0100", "4111 1111 1111 1112", "order 1234567890123", "2026-12-11", "000-12-3456", "1111111111111111", "Hello, I would like a quote for 12 rooms.", "-----BEGIN PUBLIC KEY-----"];
-ok(refusedValues.every((v) => fi.credentialValueRule(v)), `every credential-shaped value is refused (${refusedValues.length})`);
-const wrongVal = acceptedValues.filter((v) => fi.credentialValueRule(v));
-ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.length}; refused: ${wrongVal.join(" | ") || "none"})`);
+ok(cardValues.every((v) => fi.cardInValue(v) && !fi.credentialValueRule(v)), `a card number is read as a card and never refused (${cardValues.length})`);
+ok(fi.maskCardValue("card 4111-1111-1111-1111 exp") === `card ${fi.CARD_MASK} exp` && fi.maskCardValue("hello") === "hello", "a card is replaced by the mask and the rest of the value is kept (control: a value with none is unchanged)");
+ok(refusedValues.every((v) => fi.credentialValueRule(v)), `every other credential-shaped value is refused (${refusedValues.length})`);
+const wrongVal = acceptedValues.filter((v) => flagged(v));
+ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.length}; flagged: ${wrongVal.join(" | ") || "none"})`);
 // The same values in the forms a visitor's keyboard or a copy from a page gives:
 // doubled and no-break spaces, dots, full-width digits, an en dash, no
 // separators beside the word that names it, a lowercase key header.
@@ -71,11 +79,11 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
   const spaced = ["4111  1111 1111 1111", "4111 1111 1111 1111", "4111 1111 1111 1111", "4111.1111.1111.1111", "4111 - 1111 - 1111 - 1111", "４１１１１１１１１１１１１１１１",
     "my ssn is 123 45 6789", "my ssn is 123456789", "SSN: 123456789", "social security 123456789", "my ssn is 123–45–6789", "123−45−6789", "１２３-45-6789",
     "-----begin " + "private key-----\nMIIE", "-----Begin " + "Rsa Private Key-----"];
-  const missed = spaced.filter((v) => !fi.credentialValueRule(v));
-  ok(missed.length === 0, `credential values in other separator, digit and case forms are refused (${spaced.length}; missed: ${missed.join(" | ") || "none"})`);
+  const missed = spaced.filter((v) => !flagged(v));
+  ok(missed.length === 0, `credential values in other separator, digit and case forms are read (cards masked, the rest refused) (${spaced.length}; missed: ${missed.join(" | ") || "none"})`);
   ok(fi.credentialValueRule("123456789", { fieldName: "taxpayerSsn" }) === "a social security number", "a bare nine-digit number in a field named for an SSN is refused");
   const plain = ["order 123456789", "invoice 987654321 is late", "tracking 123456789012", "123 45 6789 0", "1 123 45 6789", "123-45-6789-1", "4111.1111.1111.1112", "call 704 555 0100", "v1.2.3 build 4.5.6", "room 12. 2 nights. 3 guests.", "-----begin public key-----", "１２３４５"];
-  const wrong = plain.filter((v) => fi.credentialValueRule(v));
+  const wrong = plain.filter((v) => flagged(v));
   ok(wrong.length === 0, `control: nine-digit order numbers and other ordinary values pass (${plain.length}; refused: ${wrong.join(" | ") || "none"})`);
   ok(fi.credentialValueRule("123456789", { fieldName: "orderNumber" }) === null, "control: a bare nine-digit number in an ordinary field passes");
   ok(fi.valueForRules("４ –") === "4 -", "the rules read NFKC with every space and dash form folded");
@@ -97,17 +105,17 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
   for (const c of cf) directed.push(["4111", "1111", "1111", "1111"].join(c), `4111${c} 1111 1111 1111`, `my ssn is 123${c}-45-6789`, `-----${["BE", "GIN"].join(c)} PRIVATE${c} KEY-----`);
   for (const z of zeros) directed.push(inScript("4111 1111 1111 1111", z), inScript("my ssn is 123-45-6789", z));
   for (const dashes of ["----", "-----"]) for (const label of ["PRIVATE KEY", "RSA PRIVATE KEY", "EC PRIVATE KEY", "OPENSSH PRIVATE KEY", "ENCRYPTED PRIVATE KEY", "PGP PRIVATE KEY BLOCK"]) for (const cased of [(x) => x, (x) => x.toLowerCase()]) directed.push(cased(`${dashes}${["BEGIN", label].join(" ")}${dashes}\nMIIE`));
-  const missed = directed.filter((v) => !fi.credentialValueRule(v));
-  ok(zeros.length > 50 && directed.length > 250 && missed.length === 0, `generated: cards, SSNs and key armor in ${seps.length} separators, ${cf.length} format characters and ${zeros.length} digit scripts are refused (${directed.length}; missed ${missed.length}: ${missed.slice(0, 5).map((v) => JSON.stringify(v)).join(" | ") || "none"})`);
+  const missed = directed.filter((v) => !flagged(v));
+  ok(zeros.length > 50 && directed.length > 250 && missed.length === 0, `generated: cards, SSNs and key armor in ${seps.length} separators, ${cf.length} format characters and ${zeros.length} digit scripts are read (${directed.length}; missed ${missed.length}: ${missed.slice(0, 5).map((v) => JSON.stringify(v)).join(" | ") || "none"})`);
   const controls = [];
   for (const s of seps) controls.push(["2026", "12", "11"].join(s), `${["2026", "12", "11"].join(s)} 10:30 to 12:30`, `order ${["2026", "1211", "0042"].join(s)}`, `call ${["704", "555", "0100"].join(s)}`, `+1 ${["704", "555", "0100"].join(s)} ext 12`, ["4111", "1111", "1111", "1112"].join(s), ["123", "45", "6789", "0"].join(s), `tracking ${["1Z999", "AA1", "0123456784"].join(s)}`);
   for (const z of zeros.slice(0, 40)) controls.push(inScript("order 123456789", z), inScript("2026-12-11 10:30:45", z), inScript("call 704 555 0100", z));
   controls.push("2026-12-11 10:30:45", "2026/12/11 10:30:45 UTC", "12/11/2026 at 10:30", "Mon 2026-12-11, 10:00-12:30, 14:00-16:30", "-----begin public key-----", "----BEGIN CERTIFICATE----", "room 2, floor 3, desk 45", "IP 192.168.100.200");
-  const wrongC = controls.filter((v) => fi.credentialValueRule(v));
+  const wrongC = controls.filter((v) => flagged(v));
   ok(controls.length > 250 && wrongC.length === 0, `generated control: dates, times, order, phone and tracking numbers in the same forms pass (${controls.length}; refused ${wrongC.length}: ${wrongC.slice(0, 5).map((v) => JSON.stringify(v)).join(" | ") || "none"})`);
   ok(fi.valueForRules("٤١​१") === "411", "valueForRules maps every script's digits to ASCII and drops format characters");
   const t0 = oursMs();
-  fi.credentialValueRule("4/".repeat(2500)); fi.credentialValueRule("4111/".repeat(1000)); fi.credentialValueRule("123/45/".repeat(700)); fi.credentialValueRule("​".repeat(5000)); fi.credentialValueRule("٤".repeat(5000)); fi.credentialValueRule("---- begin ".repeat(450));
+  fi.maskCardValue("4/".repeat(2500)); fi.maskCardValue("4111/".repeat(1000)); fi.credentialValueRule("4111/".repeat(1000)); fi.credentialValueRule("123/45/".repeat(700)); fi.credentialValueRule("​".repeat(5000)); fi.credentialValueRule("٤".repeat(5000)); fi.credentialValueRule("---- begin ".repeat(450));
   ok(oursMs() - t0 < 200, `the widened rules stay linear on long hostile values (${Math.round(oursMs() - t0)} ms)`);
 }
 // Any separator, any key form: a card or an SSN written with any repeated
@@ -140,8 +148,8 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
     [phrase(12)], [phrase(24)], [phrase(12, ", ")], [Array.from({ length: 12 }, (_, i) => `${i + 1}. ${BIP39_ENGLISH[(i * 97) % 2048]}`).join("\n")],
     [`${begin("RSA PRIVATE KEY")} ${"MIIEowIBAAKCAQEA"}`], [`${begin("OPENSSH PRIVATE KEY")}\n${"b3BlbnNzaC1rZXktdjE"}`],
   ];
-  const missedNew = refusedNew.filter(([v, f = "message"]) => !fi.credentialValueRule(v, { fieldName: f }));
-  ok(missedNew.length === 0, `cards and SSNs with any repeated separator, wallet keys in hex, base58 and bytes, recovery phrases and unarmored key headers are refused (${refusedNew.length}; missed: ${missedNew.map(([v]) => JSON.stringify(v.slice(0, 40))).join(" | ") || "none"})`);
+  const missedNew = refusedNew.filter(([v, f = "message"]) => !flagged(v, { fieldName: f }));
+  ok(missedNew.length === 0, `cards (masked) and SSNs with any repeated separator, wallet keys in hex, base58 and bytes, recovery phrases and unarmored key headers are refused (${refusedNew.length}; missed: ${missedNew.map(([v]) => JSON.stringify(v.slice(0, 40))).join(" | ") || "none"})`);
   const passedNew = [
     ["Order 4111-2231-0042"], ["+1 (704) 555-0182"], ["2026-12-11"], ["Mon 2026-12-11, 10:00-12:30, 14:00-16:30"], ["call 704 555 0182 or 704 555 0183"],
     ["IP 192.168.100.200"], ["room 2, floor 3, desk 45"], ["123 or 45 or 6789"], ["4111x1111"],
@@ -152,18 +160,26 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
     ["Please find attached the quarterly report; the budget review will happen after the board meeting on Tuesday."],
     [`[${Array.from(createHash("sha256").update("form-inbox list 0").digest()).join(",")}]`], // fixed: lists are read in bulk below
   ];
-  const wrongNew = passedNew.filter(([v, f = "message"]) => fi.credentialValueRule(v, { fieldName: f }));
+  const wrongNew = passedNew.filter(([v, f = "message"]) => flagged(v, { fieldName: f }));
   ok(wrongNew.length === 0, `control: dates, phones, order numbers, ids, short hex ids, prose and public keys pass (${passedNew.length}; refused: ${wrongNew.map(([v]) => JSON.stringify(v.slice(0, 50))).join(" | ") || "none"})`);
   // Ids and order codes (a fixed pseudo-random set, so the run is the same
   // every time): none refused. A full 64-hex transaction hash is no longer a
   // control: it is refused like a key, in a hash-named field too.
-  let wrongRandom = 0, hashPassed = 0;
+  // None is refused. One masked: an order code whose run of 13 to 19 digits
+  // touches a letter is read as a card when the run passes the card check
+  // ("D4C3580301644942": "x4111111111111111" is a card too), the cost of
+  // reading a card written against a letter; held to at most 3 of 6000.
+  let wrongRandom = 0, maskedRandom = 0, hashPassed = 0;
+  const longRunPasses = (v) => (v.match(/[0-9]{13,19}/g) || []).some((d) => /^[2-68]/.test(d) && [...d].reverse().reduce((s, c, i) => { let x = +c; if (i % 2) { x *= 2; if (x > 9) x -= 9; } return s + x; }, 0) % 10 === 0);
   for (let i = 0; i < 3000; i++) {
     const h = createHash("sha256").update(`form-inbox control ${i}`).digest("hex");
-    if (fi.credentialValueRule(`ref ${h.slice(0, 32).replace(/^(.{8})(.{4})(.{4})(.{4})/, "$1-$2-$3-$4-")}`) || fi.credentialValueRule(`order ${h.slice(32, 48).toUpperCase()}`)) wrongRandom++;
+    for (const v of [`ref ${h.slice(0, 32).replace(/^(.{8})(.{4})(.{4})(.{4})/, "$1-$2-$3-$4-")}`, `order ${h.slice(32, 48).toUpperCase()}`]) {
+      if (fi.credentialValueRule(v)) wrongRandom++;
+      else if (fi.cardInValue(v)) { if (longRunPasses(v)) maskedRandom++; else wrongRandom++; }
+    }
     if (i < 300 && !fi.credentialValueRule("0x" + h, { fieldName: "txHash" })) hashPassed++;
   }
-  ok(wrongRandom === 0, `control: 3000 ids and order codes pass (${wrongRandom} refused)`);
+  ok(wrongRandom === 0 && maskedRandom <= 3, `control: 3000 ids and order codes pass (${wrongRandom} refused or masked off the rule; ${maskedRandom} masked for a 13-to-19-digit run that passes the card check, at most 3)`);
   // Lists of numbers ("218,96,189,78,..."): a card in a run is read only in
   // groups of one printed size (one, two or four digits), so a list of mixed
   // lengths is not a card (about one 32-byte list in five was refused before).
@@ -173,44 +189,63 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
   let listRefused = 0;
   for (let i = 0; i < 2000; i++) {
     const bytes = createHash("sha256").update(`form-inbox list ${i}`).digest();
-    if (fi.credentialValueRule(`[${Array.from(bytes).join(",")}]`)) listRefused++;
-    if (fi.credentialValueRule(Array.from(bytes.subarray(0, 12)).join(", "))) listRefused++;
+    if (flagged(`[${Array.from(bytes).join(",")}]`)) listRefused++;
+    if (flagged(Array.from(bytes.subarray(0, 12)).join(", "))) listRefused++;
   }
   ok(listRefused <= 20, `control: 4000 lists of numbers pass but for the card-in-pairs shape (${listRefused} refused, at most 20)`);
   ok(hashPassed === 0, `a 64-hex value in a field named for a transaction hash is refused (${hashPassed} of 300 passed)`);
   // A whole post: every kept value in field order, joined with one space, read
-  // by every rule, so a value the owner's layout splits across fields is read
-  // as one. Controls: an honest contact, order and booking post. Digit-only
-  // fields side by side that join into 13 to 19 digits passing the Luhn check
-  // are read as a card, as the same digits in one field are (the accepted cost
-  // of reading a split card).
+  // by the key, armor and phrase rules, so a value the owner's layout splits
+  // across fields is read as one and refused. A card number is never refused
+  // (owner decision 2026-12-13): in one field or split across fields it is
+  // masked and the post is delivered. Digit-only fields whose digits join to
+  // 13 to 19 digits passing the Luhn check are read as a card, as the same
+  // digits in one field are (the accepted cost: an honest run of boxes that
+  // passes is masked, and still delivered).
   {
     const spec = (names) => fi.parseInboxSpec({ fields: names.map((name) => ({ name, maxLength: 5000 })), allowedOrigins: ["https://shop.test"] });
     const post = (body) => { try { fi.checkPost(spec(Object.keys(body)), body); return null; } catch (e) { return e; } };
+    const screen = (body) => fi.screenPost(spec(Object.keys(body)), body);
+    // Delivered with the card masked: stored (no refusal), marked masked, and
+    // neither any field nor the stored fields joined in field order (filler
+    // fields and masks dropped) hold the card's digits; read again, nothing.
+    const digitsOf = (vals) => fi.valueForRules(vals.join("")).replace(/[^0-9]/g, "");
+    const deliveredMasked = (body, num) => {
+      let r;
+      try { r = screen(body); } catch { return false; }
+      const vals = Object.values(r.fields);
+      return r.masked && !digitsOf(vals).includes(num) && vals.every((v) => !digitsOf([v]).includes(num)) && !fi.maskCardPost(vals).masked;
+    };
+    // Delivered as sent: stored, nothing masked, every field unchanged.
+    const intact = (body) => { try { const r = screen(body); return !r.masked && JSON.stringify(r.fields) === JSON.stringify(body); } catch { return false; } };
+    const maskedRun = (vals) => fi.maskCardPost(vals).masked;
     const words = phrase(12).split(" ");
     const split = [
       ["12 seed words, one field each", Object.fromEntries(words.map((w, i) => [`word${i + 1}`, w]))],
       ["12 seed words, two fields of six", { first: words.slice(0, 6).join(" "), second: words.slice(6).join(" ") }],
-      ["a card in four fields of four", { a: "4111", b: "1111", c: "1111", d: "1111" }],
       ["an SSN in three fields 3-2-4", { a: "123", b: "45", c: "6789" }],
       ["a hex key in two halves", (() => { const k = hex(); return { left: k.slice(0, 32), right: k.slice(32) }; })()],
       ["a base58 key in two halves", (() => { const k = b58(randomBytes(64)); return { left: k.slice(0, 40), right: k.slice(40) }; })()],
     ];
     const through = split.filter(([, body]) => { const e = post(body); return !(e?.statusCode === 422 && e.error === "credential_refused"); });
     ok(through.length === 0, `a value split across fields is refused 422 (${split.length}; stored: ${through.map(([n]) => n).join(" | ") || "none"})`);
+    ok(deliveredMasked({ a: "4111", b: "1111", c: "1111", d: "1111" }, "4111111111111111") && post({ a: "4111", b: "1111", c: "1111", d: "1111" }) === null, "a card in four fields of four is delivered with every box masked, never refused");
+    const masked4 = screen({ name: "Dana", a: "4111", b: "1111", c: "1111", d: "1111", note: "thanks" });
+    ok(masked4.fields.name === "Dana" && masked4.fields.note === "thanks" && [masked4.fields.a, masked4.fields.b, masked4.fields.c, masked4.fields.d].every((v) => v === fi.CARD_MASK), "the masked post keeps every other field as sent; each box reads the mask");
     const honest = [
       { name: "Dana Reyes", email: "dana@shop.test", phone: "(704) 555-0182", date: "2026-12-11", order: "123456789", message: "Please call about order 4111-2231-0042." },
       { year: "2026", month: "12", day: "11", hour: "10", minute: "30", contact: "Sam", phone: "704 555 0100", ext: "12" },
       { qty: "1", sku: "AB-1234", note: "I would like to book a table for six people this Friday evening, ideally near the window." },
     ];
-    const wrongPost = honest.filter((b) => post(b));
-    ok(wrongPost.length === 0, `control: honest multi-field posts pass (${honest.length}; refused: ${wrongPost.map((b) => post(b).message).join(" | ") || "none"})`);
-    // The owner's rule has a cost it accepts: three or more adjacent digit
-    // boxes whose digits pass the card check are refused whatever they are.
-    // A booking post whose zip, guests, time, nights and room join to
-    // 2820241030245 (13 digits that pass) is refused, and says so.
-    const costPost = post({ first: "Sam", last: "Lee", street: "12 Elm St", zip: "28202", guests: "4", time: "10:30", nights: "2", room: "45" });
-    ok(costPost?.statusCode === 422 && costPost.error === "credential_refused", "the accepted cost: five adjacent booking boxes whose digits pass the card check are refused 422");
+    const wrongPost = honest.filter((b) => !intact(b));
+    ok(wrongPost.length === 0, `control: honest multi-field posts are delivered as sent (${honest.length}; changed or refused: ${wrongPost.map((b) => JSON.stringify(b)).join(" | ") || "none"})`);
+    // The accepted cost: three or more adjacent digit boxes whose digits pass
+    // the card check are masked whatever they are. A booking post whose zip,
+    // guests, time, nights and room join to 2820241030245 (13 digits that
+    // pass) is delivered with those boxes masked and its other fields as sent.
+    const costBody = { first: "Sam", last: "Lee", street: "12 Elm St", zip: "28202", guests: "4", time: "10:30", nights: "2", room: "45" };
+    const cost = screen(costBody);
+    ok(post(costBody) === null && cost.masked && cost.fields.first === "Sam" && cost.fields.street === "12 Elm St" && !/[0-9]/.test(cost.fields.zip + cost.fields.room), "the accepted cost: five adjacent booking boxes whose digits pass the card check are masked and the post is delivered, never refused");
     // Parts read by shape: an ordinary field the owner places between the
     // parts (an email box, a name, a hidden input) does not hide them. The
     // phrase counts the words of every field whose every word is on the list;
@@ -221,8 +256,6 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
       ["12 seed words, one field each, an email after word six", { ...Object.fromEntries(words.slice(0, 6).map((w, i) => [`word${i + 1}`, w])), email: "jane@mail.test", ...Object.fromEntries(words.slice(6).map((w, i) => [`word${i + 7}`, w])) }],
       ["12 seed words, two fields of six, an email between", { part1: words.slice(0, 6).join(" "), email: "jane@mail.test", part2: words.slice(6).join(" ") }],
       ["12 seed words in four fields, a name and a message between", { a: words.slice(0, 3).join(" "), name: "Jane Roe", b: words.slice(3, 6).join(" "), note: "hello there, see you", c: words.slice(6, 9).join(" "), d: words.slice(9).join(" ") }],
-      ["a card in four fields, a name after the second", { n1: "4111", n2: "1111", holder: "Jane", n3: "1111", n4: "1111" }],
-      ["a card 4-6-5 in three fields, an email between", { a: "3782", email: "jane@mail.test", b: "822463", c: "10005" }],
       ["a hex key in two halves, a name between", { k1: k.slice(0, 32), holder: "Jane", k2: k.slice(32) }],
       ["a hex key in four quarters with 0x, a message between", { k1: "0x" + k.slice(0, 16), note: "thanks!", k2: k.slice(16, 32), k3: k.slice(32, 48), k4: k.slice(48) }],
       ["a base58 key in two halves, a message between", { left: s58.slice(0, 40), note: "see attached please", right: s58.slice(40) }],
@@ -230,61 +263,76 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
     ];
     const hidden = between.filter(([, body]) => { const e = post(body); return !(e?.statusCode === 422 && e.error === "credential_refused"); });
     ok(hidden.length === 0, `parts with an ordinary field between them are refused 422 (${between.length}; stored: ${hidden.map(([n]) => n).join(" | ") || "none"})`);
+    const cardsBetween = [
+      ["a card in four fields, a name after the second", { n1: "4111", n2: "1111", holder: "Jane", n3: "1111", n4: "1111" }, "4111111111111111"],
+      ["a card 4-6-5 in three fields, an email between", { a: "3782", email: "jane@mail.test", b: "822463", c: "10005" }, "378282246310005"],
+    ];
+    const cardsHidden = cardsBetween.filter(([, body, num]) => !deliveredMasked(body, num));
+    ok(cardsHidden.length === 0, `a card in parts with an ordinary field between them is delivered masked (${cardsBetween.length}; not masked: ${cardsHidden.map(([n]) => n).join(" | ") || "none"})`);
     // Controls: ordinary posts with a phone, a zip, an order number, a date and
-    // common words that are on the list ("order", "call", "about") pass. A free-
-    // text field counts toward a phrase only when every word in it is on the
-    // list; of 3,506 sentences of three or more words read from this repo's
-    // wiki and docs and 60 ordinary contact messages, one was (0.03%), and none
-    // of four words or more.
+    // common words that are on the list ("order", "call", "about") are
+    // delivered as sent. A free-text field counts toward a phrase only when
+    // every word in it is on the list; of 3,506 sentences of three or more
+    // words read from this repo's wiki and docs and 60 ordinary contact
+    // messages, one was (0.03%), and none of four words or more.
     const ordinary = [
       { name: "Dana Reyes", email: "dana@shop.test", phone: "(704) 555-0182", zip: "28202", order: "100234", date: "2026-12-11", subject: "order", message: "please call me about the order" },
       { topic: "support", subject: "order issue", reason: "damage", message: "Please call me about the order.", phone: "704 555 0100", zip: "28202-1234", qty: "2", when: "12/11/2026" },
       { first: "Sam", city: "Denver", state: "CO", zip: "80202", phone: "303-555-0147", order: "4111", ref: "2231", invoice: "0042", note: "Good morning, I hope you are well." },
       { year: "2026", month: "12", day: "11", order: "12345678", zip: "30301", phone: "4045550123", guests: "4", message: "Can I book a table for six people on Friday evening?" },
       { house: "1208", unit: "4", zip: "28202", order: "5521", tracking: "9400111899223197428490", note: "The link in your email is broken." },
+      // An IBAN, a long reference that fails the Luhn check, an address, a
+      // booking with a 16-digit tracking number that fails it.
+      { name: "Lena", payee: "DE89 3704 0044 0532 0130 00", ref: "REF-2026-000123456789", address: "221B Baker Street, London NW1 6XE", message: "Booking for 2 adults, 3 nights from 14/03/2027." },
+      { name: "Omar", tracking: "4111 1111 1111 1112", order: "#20261213-0042", phone: "+44 20 7946 0958", note: "Order 1234567890123 arrived damaged." },
     ];
-    const wrongOrd = ordinary.filter((b) => post(b));
-    ok(wrongOrd.length === 0, `control: ordinary posts with a phone, zip, order number, date and common listed words pass (${ordinary.length}; refused: ${wrongOrd.map((b) => post(b).message).join(" | ") || "none"})`);
+    const wrongOrd = ordinary.filter((b) => !intact(b));
+    ok(wrongOrd.length === 0, `control: ordinary posts with a phone, zip, order number, date, IBAN, address and long references are delivered as sent (${ordinary.length}; changed or refused: ${wrongOrd.map((b) => JSON.stringify(b)).join(" | ") || "none"})`);
+    // Decided: a 16-digit tracking or reference number that passes the Luhn
+    // check by chance and starts as a card does is masked, and the post is
+    // delivered with every other field as sent. Masking is acceptable;
+    // refusal is not.
+    const chance = { name: "Omar", tracking: "4111 1111 1111 1111", note: "Where is my parcel?" };
+    const chanceOut = screen(chance);
+    ok(post(chance) === null && chanceOut.masked && chanceOut.fields.tracking === fi.CARD_MASK && chanceOut.fields.note === "Where is my parcel?", "decided: a tracking number that passes the card check is masked, the post delivered (never refused)");
     // Generated contact posts (a fixed pseudo-random set): a phone, a zip, an
     // order number of four to eight digits, a date and a quantity side by
-    // side. Reading every digit field joined as one text refused about one in
-    // five of these; read by printed card groups, none.
-    // An independent read of the owner's 3-box rule: whether some run of three
-    // or more adjacent fields holding a digit (letters in none) joins to 13 to
-    // 19 digits starting 2 to 6 that pass the Luhn check.
+    // side. An independent read of the 3-box rule: whether some run of three
+    // or more adjacent all-digit fields (fields with a letter or no digit are
+    // skipped) joins to 13 to 19 digits starting 2 to 6 that pass the Luhn check.
     const luhnOk = (d) => [...d].reverse().reduce((s, c, i) => { let x = +c; if (i % 2) { x *= 2; if (x > 9) x -= 9; } return s + x; }, 0) % 10 === 0;
     const longLuhnRun = (vals) => {
-      const dv = vals.filter((v) => /[0-9]/.test(v)).map((v) => (/\p{L}/u.test(v) ? null : v.replace(/[^0-9]/g, "")));
+      const dv = vals.filter((v) => /[0-9]/.test(v) && !/\p{L}/u.test(v)).map((v) => v.replace(/[^0-9]/g, ""));
       for (let i = 0; i < dv.length; i++) {
         let d = "";
-        for (let j = i; j < dv.length && dv[j] !== null; j++) { d += dv[j]; if (d.length > 19) break; if (j - i >= 2 && d.length >= 13 && /^[2-6]/.test(d) && !/^(\d)\1+$/.test(d) && luhnOk(d)) return true; }
+        for (let j = i; j < dv.length; j++) { d += dv[j]; if (d.length > 19) break; if (j - i >= 2 && d.length >= 13 && /^[2-6]/.test(d) && !/^(\d)\1+$/.test(d) && luhnOk(d)) return true; }
       }
       return false;
     };
     let seed = 7;
     const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
     const dig = (n) => Array.from({ length: n }, () => rnd(10)).join("");
-    // The owner's rule refuses any three or more adjacent boxes whose digits
-    // pass the card check, so these posts (zip, order, date and quantity side
-    // by side) are refused at about the Luhn rate of their 3-box runs. Held
-    // to the rule: every refusal is a 3-or-more-box run that passes the check
-    // or a pair whose box carries phone or date marks beside an issuer's
-    // digits (pairRefused, under 1%), and the total stays under 15%.
-    let genRefused = 0, genPair = 0;
+    // These posts are masked at about the Luhn rate of their 3-box runs. Held
+    // to the rule: every masked post is a 3-or-more-box run that passes the
+    // check or a pair (genPair: a zip or date beside an order whose digits are
+    // an issuer's number, never excused since cards are masked), and the
+    // total stays under 16%. None is refused.
+    let genMasked = 0, genPair = 0, genRefused = 0;
     for (let i = 0; i < 5000; i++) {
       const b = { name: "Dana", email: "d@x.test", phone: `(${2 + rnd(8)}${dig(2)}) ${dig(3)}-${dig(4)}`, zip: dig(5), order: dig(4 + rnd(5)), date: `2026-${String(1 + rnd(12)).padStart(2, "0")}-${String(1 + rnd(28)).padStart(2, "0")}`, qty: String(1 + rnd(9)), message: "please call me about the order" };
       const vals = Object.values(b);
-      if (fi.credentialPostRule(vals)) { genRefused++; if (!longLuhnRun(vals)) genPair++; }
+      if (fi.credentialPostRule(vals)) genRefused++;
+      if (maskedRun(vals)) { genMasked++; if (!longLuhnRun(vals)) genPair++; }
     }
-    ok(genRefused / 5000 < 0.15 && genPair / 5000 < 0.01, `control: 5000 generated contact posts are refused only by the owner's rule (${genRefused} refused, ${(100 * genRefused / 5000).toFixed(2)}%, under 15%; ${genPair} with no 3-box run that passes, under 1%)`);
+    ok(genRefused === 0 && genMasked / 5000 < 0.16 && genPair / 5000 < 0.02, `control: 5000 generated contact posts are never refused and masked only by the card rule (${genMasked} masked, ${(100 * genMasked / 5000).toFixed(2)}%, under 16%; ${genPair} with no 3-box run that passes, under 2%)`);
     // The digit-field shape read is linear: twelve fields of digits that end
     // in a letter (a pattern with a digit between two open runs backtracks
     // over each one). Read once to warm, then timed as a mean of five.
     {
       const longVals = Array.from({ length: 12 }, () => "1".repeat(4999) + "a");
-      fi.credentialPartsRule(longVals);
+      fi.credentialPartsRule(longVals); fi.cardPartFields(longVals);
       const t2 = oursMs();
-      for (let i = 0; i < 5; i++) fi.credentialPartsRule(longVals);
+      for (let i = 0; i < 5; i++) { fi.credentialPartsRule(longVals); fi.cardPartFields(longVals); }
       const per = (oursMs() - t2) / 5;
       ok(per < 20, `twelve 5000-character digit fields ending in a letter are read in under 20 ms a post (${per.toFixed(2)} ms)`);
     }
@@ -304,48 +352,49 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
       ["boxes 3-3-3-3-4", "4111111111111111", [3, 3, 3, 3, 4]],
       ["boxes 4 + 11 (15 digits)", "378282246310005", [4, 11]],
     ];
-    const boxStored = boxes.filter(([, num, sizes]) => { const e = post(splitAt(num, sizes)); return !(e?.statusCode === 422 && e.error === "credential_refused"); });
-    ok(boxStored.length === 0, `a card in adjacent digit boxes of any card layout is refused 422 (${boxes.length}; stored: ${boxStored.map(([n]) => n).join(" | ") || "none"})`);
+    const boxStored = boxes.filter(([, num, sizes]) => !deliveredMasked(splitAt(num, sizes), num));
+    ok(boxStored.length === 0, `a card in adjacent digit boxes of any card layout is delivered masked (${boxes.length}; not masked: ${boxStored.map(([n]) => n).join(" | ") || "none"})`);
     // Boxes with a filler field between them (a field with no digit: "-", " ",
-    // "x", an email), boxes of mixed sizes in any number, and a part shaped
-    // like a bare phone: adjacency counts only the fields that hold a digit, and
-    // a run of boxes of mixed sizes is a card when it is an issuer's number
-    // (prefix and length) passing the Luhn check.
+    // "x", an email; or a field holding a letter: "v1", "Plan 2", a street),
+    // boxes of mixed sizes in any number, and a part shaped like a bare phone:
+    // adjacency counts only the all-digit fields.
     {
       const withFill = (num, sizes, fill) => { const out = {}; let i = 0; sizes.forEach((n, j) => { out[`c${j}`] = num.slice(i, i + n); i += n; if (fill != null && j < sizes.length - 1) out[`f${j}`] = fill; }); return out; };
       const filled = [];
-      for (const sizes of [[8, 8], [6, 10], [4, 12], [4, 4, 8], [8, 4, 4], [3, 5, 8], [2, 3, 4, 7], [5, 3, 4, 4], [1, 2, 3, 4, 6]]) for (const fill of [null, "-", " ", "x", "a@b.example"]) filled.push([`${sizes.join("+")} filler ${JSON.stringify(fill)}`, withFill("4111111111111111", sizes, fill)]);
-      filled.push(["6+10, the tail a bare phone", withFill("4111112345678909", [6, 10], null)]);
-      filled.push(["10+6, the head a bare phone", withFill("4111112345678909", [10, 6], "-")]);
-      filled.push(["3+5+8 Mastercard", withFill("5555555555554444", [3, 5, 8], " ")]);
-      filled.push(["4+6+5 Amex, filler", withFill("378282246310005", [4, 6, 5], "x")]);
-      const fillStored = filled.filter(([, body]) => { const e = post(body); return !(e?.statusCode === 422 && e.error === "credential_refused"); });
-      ok(fillStored.length === 0, `a card in boxes with filler fields between them or in mixed sizes is refused 422 (${filled.length}; stored: ${fillStored.map(([n]) => n).join(" | ") || "none"})`);
-      // Up to three adjacent boxes are read on the Luhn check alone, whatever
-      // the issuer (a number from a range the issuer list does not name, such
-      // as 60xx or 50xx, split 8+8, 6+10 or 4-4-8), and a box shaped like an
-      // amount does not excuse a run that passes it.
+      for (const sizes of [[8, 8], [6, 10], [4, 12], [4, 4, 8], [8, 4, 4], [3, 5, 8], [2, 3, 4, 7], [5, 3, 4, 4], [1, 2, 3, 4, 6], [5, 5, 6]]) for (const fill of [null, "-", " ", "x", "a@b.example", "v1", "Plan 2", "12 Elm St"]) filled.push([`${sizes.join("+")} filler ${JSON.stringify(fill)}`, withFill("4111111111111111", sizes, fill), "4111111111111111"]);
+      filled.push(["6+10, the tail a bare phone", withFill("4111112345678909", [6, 10], null), "4111112345678909"]);
+      filled.push(["10+6, the head a bare phone", withFill("4111112345678909", [10, 6], "-"), "4111112345678909"]);
+      filled.push(["3+5+8 Mastercard", withFill("5555555555554444", [3, 5, 8], " "), "5555555555554444"]);
+      filled.push(["4+6+5 Amex, filler", withFill("378282246310005", [4, 6, 5], "x"), "378282246310005"]);
+      filled.push(["3-5-3-5 Mastercard, Plan 2 between", withFill("5555555555554444", [3, 5, 3, 5], "Plan 2"), "5555555555554444"]);
+      filled.push(["7-8 Amex, a street between", withFill("378282246310005", [7, 8], "12 Elm St"), "378282246310005"]);
+      const fillStored = filled.filter(([, body, num]) => !deliveredMasked(body, num));
+      ok(fillStored.length === 0, `a card in boxes with filler or lettered fields between them or in mixed sizes is delivered masked (${filled.length}; not masked: ${fillStored.map(([n]) => n).join(" | ") || "none"})`);
+      // Any number of boxes is read on the Luhn check alone, whatever the
+      // issuer (a number from a range no issuer names, such as 56xx), and a
+      // box shaped like an amount does not excuse a run that passes it.
       const unlisted = [
-        ["60xx 8+8", { a: "60702100", b: "00000007" }],
-        ["60xx 6+10", { a: "607021", b: "0000000007" }],
-        ["50xx 8+8", { a: "50909100", b: "00000000" }],
-        ["60xx 4-4-8", { a: "6070", b: "2100", c: "00000007" }],
-        ["60xx 4-4-8, filler", { a: "6070", f: "-", b: "2100", c: "00000007" }],
-        ["an amount-shaped box", { account: "411111111111", amount: "1,111.00" }],
-        // Any number of plain boxes, a range no issuer names (a Snare round):
-        // four or more mixed boxes, a head shaped like ten digits that no phone
-        // is (exchange 021), and a box of 00000 that no zip is.
-        ["56xx four mixed boxes", { a: "5600", b: "00", c: "123456", d: "7890" }],
-        ["60xx 2-6-4-4", { a: "60", b: "702100", c: "0000", d: "0007" }],
-        ["60xx 3-5-5-3", { a: "607", b: "02100", c: "00000", d: "007" }],
-        ["60xx 10+6, the head no phone", { a: "6070210000", b: "000007" }],
-        ["60xx 6-5-5, the middle no zip", { a: "607021", b: "00000", c: "00007" }],
+        ["60xx 8+8", { a: "60702100", b: "00000007" }, "6070210000000007"],
+        ["60xx 6+10", { a: "607021", b: "0000000007" }, "6070210000000007"],
+        ["50xx 8+8", { a: "50909100", b: "00000000" }, "5090910000000000"],
+        ["60xx 4-4-8", { a: "6070", b: "2100", c: "00000007" }, "6070210000000007"],
+        ["60xx 4-4-8, filler", { a: "6070", f: "-", b: "2100", c: "00000007" }, "6070210000000007"],
+        ["an amount-shaped box", { account: "411111111111", amount: "1,111.00" }, "4111111111111111"],
+        ["56xx four mixed boxes", { a: "5600", b: "00", c: "123456", d: "7890" }, "5600001234567890"],
+        ["60xx 2-6-4-4", { a: "60", b: "702100", c: "0000", d: "0007" }, "6070210000000007"],
+        ["60xx 3-5-5-3", { a: "607", b: "02100", c: "00000", d: "007" }, "6070210000000007"],
+        ["60xx 10+6, the head no phone", { a: "6070210000", b: "000007" }, "6070210000000007"],
+        ["60xx 6-5-5, the middle no zip", { a: "607021", b: "00000", c: "00007" }, "6070210000000007"],
       ];
-      const unlistedStored = unlisted.filter(([, b]) => { const e = post(b); return !(e?.statusCode === 422 && e.error === "credential_refused"); });
-      ok(unlistedStored.length === 0, `a Luhn-valid number in plain boxes is refused 422 whatever its prefix and width, an amount shape included (${unlisted.length}; stored: ${unlistedStored.map(([n]) => n).join(" | ") || "none"})`);
-      // The owner's rule (a Snare round): a contact's box excuses only a pair,
-      // ten bare digits are a card box and not a phone, and a box carrying
-      // phone or date marks never excuses an issuer's digits.
+      const unlistedStored = unlisted.filter(([, b, num]) => !deliveredMasked(b, num));
+      ok(unlistedStored.length === 0, `a Luhn-valid number in plain boxes is delivered masked whatever its prefix and width, an amount shape included (${unlisted.length}; not masked: ${unlistedStored.map(([n]) => n).join(" | ") || "none"})`);
+      // A contact's box excuses only a pair whose digits are no issuer's
+      // number; ten bare digits are a card box and not a phone. RuPay, Elo and
+      // Verve are issuers (their published ranges), so a pair carrying phone
+      // or date marks beside their digits is masked, and so is a bare zip
+      // beside eleven digits that make a Visa number with it.
+      const luhnFill = (body) => { for (let c = 0; c < 10; c++) if (luhnOk(body + c)) return body + c; };
+      const rupay = luhnFill("607021283746591"), elo = luhnFill("636368123456789"), verve = luhnFill("506099123456789");
       const ownerRule = [
         ["56xx 10+6, the head ten bare digits", { a: "5612221111", b: "111119" }],
         ["60xx 10+6, the head ten bare digits with a phone's area code and exchange", { a: "6072345678", b: "123455" }],
@@ -357,44 +406,43 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
         ["63xx 5-5-6, the head a zip", { a: "63636", b: "81234", c: "567894" }],
         ["50xx 5-6-5, zips both ends", { a: "50609", b: "912345", c: "67895" }],
         ["60xx 5-2-2-2-2-3, the head a zip", { a: "60702", b: "12", c: "83", d: "74", e: "65", f: "916" }],
+        ["RuPay with phone marks 10+6", { a: `${rupay.slice(0, 3)}-${rupay.slice(3, 6)}-${rupay.slice(6, 10)}`, b: rupay.slice(10) }],
+        ["Elo with phone marks (xxx) xxx-xxxx + 6", { a: `(${elo.slice(0, 3)}) ${elo.slice(3, 6)}-${elo.slice(6, 10)}`, b: elo.slice(10) }],
+        ["RuPay with date marks 8+8", { a: `${rupay.slice(0, 4)}-${rupay.slice(4, 6)}-${rupay.slice(6, 8)}`, b: rupay.slice(8) }],
+        ["Verve 5-6-5", { a: verve.slice(0, 5), b: verve.slice(5, 11), c: verve.slice(11) }],
+        ["Visa: a bare zip beside eleven digits", { account: "41111111111", zip: "10006" }],
       ];
-      const ownerStored = ownerRule.filter(([, b]) => { const e = post(b); return !(e?.statusCode === 422 && e.error === "credential_refused"); });
-      ok(ownerStored.length === 0, `a card a contact's box would have excused is refused 422: three or more boxes, ten bare digits, or marks beside an issuer's digits (${ownerRule.length}; stored: ${ownerStored.map(([n]) => n).join(" | ") || "none"})`);
-      // Controls: an amount whose run fails the Luhn check, a marked phone
-      // beside an order whose digits are no issuer's (prefix 56), and a bare
-      // zip beside eleven digits that make a Visa number with it (the
-      // accepted cost of contact posts).
+      const ownerStored = ownerRule.filter(([, b]) => !deliveredMasked(b, Object.values(b).join("").replace(/[^0-9]/g, "")));
+      ok(ownerStored.length === 0, `a card a contact's box would have excused is delivered masked: three or more boxes, ten bare digits, or a pair holding an issuer's digits (${ownerRule.length}; not masked: ${ownerStored.map(([n]) => n).join(" | ") || "none"})`);
+      ok(["6070212837465918", "8212345678901237", "5041751234567893", "6363681234567896", "5060991234567890", "5060991234567890123"].every((d) => fi.issuerNumber(d)) && !fi.issuerNumber("5600001234567890") && !fi.issuerNumber("8312345678901236"), "RuPay (60, 65, 81, 82, 508, 353, 356), Elo and Verve ranges are issuers' numbers (controls: 56xx and 83xx are no issuer's)");
+      // Controls: an amount whose run fails the Luhn check and a marked phone
+      // beside an order whose digits are no issuer's (prefix 56) are delivered as sent.
       const notCard = [
         { account: "411111111111", amount: "1,111.01" },
         { order: "560009", phone: "(704) 555-0182" },
-        { account: "41111111111", zip: "10006" },
       ];
-      const notCardRefused = notCard.filter((b) => post(b));
-      ok(notCardRefused.length === 0, `control: an amount that fails the check, a marked phone beside an order of no issuer and a bare zip beside eleven digits are stored (${notCardRefused.map((b) => JSON.stringify(b)).join(" | ") || "none"})`);
-      // The false refusal rate on honest pairs (fixed seed), held under bounds:
-      // an order number of 6 to 12 digits beside a quantity, and a 12-digit
-      // account beside a 4-digit number (the one pair shape a 12+4 card
-      // layout shares). Two or three boxes are read on the Luhn check alone,
-      // so these are the rates of that rule: about one Luhn pass in ten among
-      // runs that start 2 to 6, and none shaped as a contact's field.
+      const notCardChanged = notCard.filter((b) => !intact(b));
+      ok(notCardChanged.length === 0, `control: an amount that fails the check and a marked phone beside an order of no issuer are delivered as sent (${notCardChanged.map((b) => JSON.stringify(b)).join(" | ") || "none"})`);
+      // The mask rate on honest pairs (fixed seed), held under bounds: an
+      // order number of 6 to 12 digits beside a quantity, and a 12-digit
+      // account beside a 4-digit number (the one pair shape a 12+4 card layout
+      // shares): about one Luhn pass in ten among runs that start 2 to 6.
       let seed3 = 99;
       const rnd3 = (n) => { seed3 = (seed3 * 1103515245 + 12345) % 2147483648; return Math.floor(seed3 / 65536) % n; };
       const dig3 = (n) => Array.from({ length: n }, () => rnd3(10)).join("");
       let oq = 0, a12 = 0;
       for (let i = 0; i < 20000; i++) {
-        if (fi.credentialPostRule(["Dana", dig3(6 + rnd3(7)), String(1 + rnd3([9, 99, 999, 9999][rnd3(4)]))])) oq++;
-        if (fi.credentialPostRule(["Dana", dig3(12), dig3(4)])) a12++;
+        if (maskedRun(["Dana", dig3(6 + rnd3(7)), String(1 + rnd3([9, 99, 999, 9999][rnd3(4)]))])) oq++;
+        if (maskedRun(["Dana", dig3(12), dig3(4)])) a12++;
       }
-      ok(oq / 20000 < 0.025 && a12 / 20000 < 0.08, `control: honest pairs are refused at the Luhn rule's rate, no more (order + quantity ${(100 * oq / 20000).toFixed(2)}%, under 2.5%; 12-digit account + 4 digits ${(100 * a12 / 20000).toFixed(2)}%, under 8%)`);
+      ok(oq / 20000 < 0.025 && a12 / 20000 < 0.08, `control: honest pairs are masked at the Luhn rule's rate, no more (order + quantity ${(100 * oq / 20000).toFixed(2)}%, under 2.5%; 12-digit account + 4 digits ${(100 * a12 / 20000).toFixed(2)}%, under 8%)`);
     }
     // Controls for the pair read: a phone written as one, a zip (5 or 9
     // digits) and a date with separators beside one other number are each
-    // read as what they are, not as a card's part. Each pair joins to 13 to
-    // 19 digits that pass the card check and is no issuer's number beside a
-    // marked box (a marked phone's area code starts 2 or 3, so phone and
-    // quantity, 13 digits, are no issuer's; an order starting 2 beside a date
-    // is 15 digits, no issuer's), and every one is stored.
-    const cardLike = (d) => d.length >= 13 && d.length <= 19 && /^[2-6]/.test(d) && [...d].reverse().reduce((s, c, i) => { let x = +c; if (i % 2) { x *= 2; if (x > 9) x -= 9; } return s + x; }, 0) % 10 === 0;
+    // read as what they are, not as a card's part, when the pair's digits are
+    // no issuer's number. Each pair joins to 13 to 19 digits that pass the
+    // card check and is delivered as sent.
+    const cardLike = (d) => d.length >= 13 && d.length <= 19 && /^[2-6]/.test(d) && luhnOk(d) && !fi.issuerNumber(d);
     const besideOk = [];
     for (let i = 0; besideOk.length < 40 && i < 100000; i++) {
       const h = createHash("sha256").update(`beside ${i}`).digest("hex").replace(/[a-f]/g, "").padEnd(20, "7");
@@ -408,14 +456,14 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
       const b = kinds[i % kinds.length];
       if (cardLike(Object.values(b).slice(1).join("").replace(/[^0-9]/g, ""))) besideOk.push(b);
     }
-    const besideRefused = besideOk.filter((b) => post(b));
-    ok(besideOk.length === 40 && besideRefused.length === 0, `control: a phone, zip or date beside another number is stored though the pair passes the card check (${besideOk.length}; refused: ${besideRefused.map((b) => JSON.stringify(b)).join(" | ") || "none"})`);
+    const besideChanged = besideOk.filter((b) => !intact(b));
+    ok(besideOk.length === 40 && besideChanged.length === 0, `control: a phone, zip or date beside another number is delivered as sent though the pair passes the card check (${besideOk.length}; changed: ${besideChanged.map((b) => JSON.stringify(b)).join(" | ") || "none"})`);
     // 20,000 generated contact posts (fixed seed): a phone in seven formats, a
     // zip of 5 or 9 digits, an order number, a date with separators and a
     // quantity, a quarter of them in shuffled order and a third with a text
-    // field between: refused only by the owner's rule, as above (every
-    // refusal a 3-or-more-box run that passes the check, or a marked box
-    // beside an issuer's digits, under 1%), under 6% in all.
+    // field between: never refused, masked only by the card rule (every
+    // masked post a 3-or-more-box run that passes the check, or a pair
+    // holding an issuer's digits), under 7% in all.
     let seed2 = 12345;
     const rnd2 = (n) => { seed2 = (seed2 * 1103515245 + 12345) % 2147483648; return Math.floor(seed2 / 65536) % n; };
     const dig2 = (n) => Array.from({ length: n }, () => rnd2(10)).join("");
@@ -423,19 +471,27 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
     const area2 = () => { let a; do { a = `${2 + rnd2(8)}${rnd2(9)}${rnd2(10)}`; } while (/^.11$/.test(a)); return a; };
     const phone2 = () => { const a = area2(), e = `${2 + rnd2(8)}${dig2(2)}`, l = dig2(4); return pick2([`(${a}) ${e}-${l}`, `${a}-${e}-${l}`, `${a}${e}${l}`, `${a} ${e} ${l}`, `+1 ${a} ${e} ${l}`, `1${a}${e}${l}`, `${a}.${e}.${l}`]); };
     const date2 = () => { const y = 2020 + rnd2(8), m = String(1 + rnd2(12)).padStart(2, "0"), d = String(1 + rnd2(28)).padStart(2, "0"); return pick2([`${y}-${m}-${d}`, `${m}/${d}/${y}`, `${+m}/${+d}/${String(y).slice(2)}`, `${m}.${d}.${y}`]); };
-    let gen2Refused = 0, gen2Pair = 0;
+    let gen2Masked = 0, gen2Pair = 0, gen2Refused = 0, gen2Kept = 0;
     for (let i = 0; i < 20000; i++) {
       const df = [phone2(), pick2([dig2(5), dig2(5), `${dig2(5)}-${dig2(4)}`, dig2(9)]), pick2([dig2(4 + rnd2(9)), `#${dig2(6 + rnd2(5))}`, `${dig2(3)}-${dig2(7)}`]), date2(), String(1 + rnd2(pick2([9, 20, 250])))];
       if (rnd2(4) === 0) for (let k = df.length - 1; k > 0; k--) { const j = rnd2(k + 1); [df[k], df[j]] = [df[j], df[k]]; }
       const vals = ["Dana Reyes", "dana@mail.test", ...df, "please call me about the order"];
       if (rnd2(3) === 0) vals.splice(3 + rnd2(4), 0, "Denver");
-      if (fi.credentialPostRule(vals)) { gen2Refused++; if (!longLuhnRun(vals)) gen2Pair++; }
+      if (fi.credentialPostRule(vals)) gen2Refused++;
+      const out = fi.maskCardPost(vals);
+      if (out.masked) {
+        gen2Masked++;
+        if (!longLuhnRun(vals)) gen2Pair++;
+        // Every field the mask did not touch is kept exactly as sent.
+        if (out.values.every((v, j) => v === vals[j] || v.includes(fi.CARD_MASK)) && out.values[0] === "Dana Reyes" && out.values.at(-1) === vals.at(-1)) gen2Kept++;
+      }
     }
-    ok(gen2Refused / 20000 < 0.06 && gen2Pair / 20000 < 0.01, `control: 20000 generated contact posts in seven phone formats, shuffled, are refused only by the owner's rule (${gen2Refused} refused, ${(100 * gen2Refused / 20000).toFixed(2)}%, under 6%; ${gen2Pair} with no 3-box run that passes, under 1%)`);
+    ok(gen2Refused === 0 && gen2Masked / 20000 < 0.07 && gen2Pair / 20000 < 0.02 && gen2Kept === gen2Masked, `control: 20000 generated contact posts in seven phone formats, shuffled, are never refused and masked only by the card rule, other fields kept (${gen2Masked} masked, ${(100 * gen2Masked / 20000).toFixed(2)}%, under 7%; ${gen2Pair} with no 3-box run that passes, under 2%)`);
     const t1 = oursMs();
     post(Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`f${i}`, "4111 // ".repeat(600)])));
     post(Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`f${i}`, "abandon ".repeat(600)])));
-    ok(oursMs() - t1 < 800, `the whole-post read stays linear on 20 long hostile values (${Math.round(oursMs() - t1)} ms)`);
+    post(Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`f${i}`, "4111 1111 1111 1111 ".repeat(240)])));
+    ok(oursMs() - t1 < 800, `the whole-post read and mask stay linear on 20 long hostile values (${Math.round(oursMs() - t1)} ms)`);
   }
   ok(fi.credentialValueRule("0x" + hex(), { fieldName: "message" }) === "a wallet secret key" && fi.credentialValueRule(phrase(12)) === "a wallet recovery phrase", "the refusal names the kind");
   const t0 = oursMs();
@@ -447,6 +503,73 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
   fi.credentialValueRule("4".repeat(5000)); fi.credentialValueRule("1-".repeat(2500)); fi.credentialValueRule("-----BEGIN ".repeat(450));
   fi.credentialValueRule("4" + " ".repeat(4998) + "1"); fi.credentialValueRule("4 .-".repeat(1250)); fi.credentialValueRule("ssn " + "1".repeat(4996)); fi.credentialValueRule("ﷺ".repeat(5000));
   ok(oursMs() - t0 < 200, "the value rules stay linear on long hostile values");
+}
+
+// Cards are masked, never refused: the review rounds' attack cases (a card
+// split across boxes in every layout, beside contact-shaped boxes, with
+// filler or lettered fields between, in other digit forms, of the RuPay, Elo
+// and Verve ranges) are each delivered with the card masked, and no field,
+// nor the stored fields joined in field order, holds its digits.
+{
+  const luhnFill = (body) => { for (let c = 0; c < 10; c++) { const d = body + c; let s = 0; for (let i = 0; i < d.length; i++) { let x = +d[d.length - 1 - i]; if (i % 2) { x *= 2; if (x > 9) x -= 9; } s += x; } if (s % 10 === 0) return d; } };
+  const cut = (d, sizes) => { const out = []; let i = 0; for (const n of sizes) { out.push(d.slice(i, i + n)); i += n; } return out; };
+  const between = (d, sizes, fill) => { const out = []; cut(d, sizes).forEach((p, i, all) => { out.push(p); if (i < all.length - 1) out.push(Array.isArray(fill) ? fill[i % fill.length] : fill); }); return out; };
+  const visa = luhnFill("453201581234567"), mc = luhnFill("552345678901234"), amex = luhnFill("37828224631000"), visa1 = luhnFill("411111111111111");
+  const rupay = luhnFill("607021283746591"), rupayPhone = luhnFill("607234567812345"), elo = luhnFill("636368123456789"), verve = luhnFill("506099123456789");
+  const card = "4111111111111111";
+  const fw = (s) => [...s].map((c) => String.fromCodePoint(0xff10 + +c)).join(""), ar = (s) => [...s].map((c) => String.fromCodePoint(0x0660 + +c)).join("");
+  const cases = [
+    ["Visa 5-5-6", cut(visa1, [5, 5, 6]), visa1], ["RuPay 4-4-4-4", cut(rupay, [4, 4, 4, 4]), rupay], ["RuPay 6-5-5", cut(rupay, [6, 5, 5]), rupay],
+    ["RuPay 5-5-6", cut(rupay, [5, 5, 6]), rupay], ["RuPay 10+6", cut(rupayPhone, [10, 6]), rupayPhone], ["RuPay 5-2-2-2-2-3", cut(rupay, [5, 2, 2, 2, 2, 3]), rupay],
+    ["Elo 5-5-6", cut(elo, [5, 5, 6]), elo], ["Verve 5-6-5", cut(verve, [5, 6, 5]), verve],
+    ["Visa phone-marked 10+6", [`${visa.slice(0, 3)}-${visa.slice(3, 6)}-${visa.slice(6, 10)}`, visa.slice(10)], visa],
+    ["Mastercard phone-marked 10+6", [`(${mc.slice(0, 3)}) ${mc.slice(3, 6)}-${mc.slice(6, 10)}`, mc.slice(10)], mc],
+    ["Visa date-marked 8+8", [`${visa.slice(0, 4)}-${visa.slice(4, 6)}-${visa.slice(6, 8)}`, visa.slice(8)], visa],
+    ["Visa bare 10+6", cut(visa, [10, 6]), visa],
+    ["Visa 5-5-6, v1 between", between(visa, [5, 5, 6], "v1"), visa], ["Visa 4-4-4-4, v1 v2 v3 between", between(visa, [4, 4, 4, 4], ["v1", "v2", "v3"]), visa],
+    ["Mastercard 3-5-3-5, Plan 2 between", between(mc, [3, 5, 3, 5], "Plan 2"), mc], ["Visa 6+10, ref1 between", between(visa, [6, 10], "ref1"), visa],
+    ["Amex 7-8, a street between", between(amex, [7, 8], "12 Elm St"), amex],
+    ["RuPay phone-marked 10+6", [`${rupay.slice(0, 3)}-${rupay.slice(3, 6)}-${rupay.slice(6, 10)}`, rupay.slice(10)], rupay],
+    ["Elo phone-marked (xxx) xxx-xxxx + 6", [`(${elo.slice(0, 3)}) ${elo.slice(3, 6)}-${elo.slice(6, 10)}`, elo.slice(10)], elo],
+    ["RuPay date-marked 8+8", [`${rupay.slice(0, 4)}-${rupay.slice(4, 6)}-${rupay.slice(6, 8)}`, rupay.slice(8)], rupay],
+    ["Visa zip 5+11", cut(visa, [5, 11]), visa],
+    ["full-width 8+8", [fw(card.slice(0, 8)), fw(card.slice(8))], card], ["Arabic-Indic 8+8", [ar(card.slice(0, 8)), ar(card.slice(8))], card],
+    ["zero-width inside 8+8", ["4111​1111", "11111111"], card], ["combining mark inside 8+8", ["4111̇1111", "11111111"], card],
+    ["superscript one 8+8", ["4111111¹", "11111111"], card], ["trailing dot and spaces 8+8", ["41111111.", "  11111111"], card],
+    ["6+10, the tail starting 2 to 9", ["411111", "2345678909"], "4111112345678909"],
+  ];
+  for (const sizes of [[8, 8], [6, 10], [4, 12], [4, 4, 8], [8, 4, 4]]) {
+    for (const fill of ["-", " ", "x", "a@b.example"]) cases.push([`${sizes.join("+")} filler ${JSON.stringify(fill)}`, between(card, sizes, fill), card]);
+    cases.push([`${sizes.join("+")} side by side`, cut(card, sizes), card]);
+  }
+  const digitsOf = (vals) => fi.valueForRules(vals.join("")).replace(/[^0-9]/g, "");
+  const missed = cases.filter(([, values, num]) => {
+    const names = values.map((_, i) => `f${i}`);
+    const inbox = fi.parseInboxSpec({ name: "T", allowedOrigins: ["https://shop.test"], fields: names.map((name) => ({ name, maxLength: 100 })) });
+    let r;
+    try { r = fi.screenPost(inbox, Object.fromEntries(values.map((v, i) => [names[i], v]))); } catch { return true; }
+    const kept = Object.values(r.fields);
+    return !r.masked || digitsOf(kept).includes(num) || kept.some((v) => digitsOf([v]).length >= 13) || fi.maskCardPost(kept).masked;
+  });
+  ok(cases.length >= 50 && missed.length === 0, `the review rounds' attack cases are each delivered with the card masked, in no field or split (${cases.length}; not: ${missed.map(([n]) => n).join(" | ") || "none"})`);
+  // In one field: a card behind a decoy card (the digits a mask leaves on
+  // each side are read together), a card against a letter, the expiry and
+  // code written on to it; the rest of the value is kept as sent, the
+  // characters the fold drops included.
+  let nest = card, nestX = "4111x1111x1111x1111";
+  for (let i = 0; i < 6; i++) { nest = `4111 1111 ${nest} 1111 1111`; nestX = `4111x1111x${nestX}x1111x1111`; }
+  ok(fi.maskCardValue(nest) === fi.CARD_MASK && fi.maskCardValue(nestX) === fi.CARD_MASK && fi.maskCardValue(`a ${nest} b`) === `a ${fi.CARD_MASK} b`, "a card around a decoy card, six deep, is masked whole");
+  ok(fi.maskCardValue("x4111111111111111") === `x${fi.CARD_MASK}` && fi.maskCardValue("4111 1111 1111 1111 12/27") === fi.CARD_MASK && fi.maskCardValue("card 4111 1111 1111 1111 exp 12/27") === `card ${fi.CARD_MASK} exp 12/27`, "a card against a letter is masked, and digits written on to a card go with it (control: a word stops the mask)");
+  ok(fi.maskCardValue("hi​ there 4111​1111 1111 1111 bye") === `hi​ there ${fi.CARD_MASK} bye` && fi.maskCardValue("Ｉ ４１１１ １１１１ １１１１ １１１１ ok") === `Ｉ ${fi.CARD_MASK} ok`, "every character outside a mask is kept as sent (zero-width and full-width forms included)");
+  ok(fi.maskCardValue(`I read ${fi.CARD_MASK} on your page`) === `I read ${fi.CARD_MASK} on your page` && !fi.maskCardPost([`I read ${fi.CARD_MASK}`]).masked, "the mask's own words typed by a visitor are kept and mark nothing masked");
+  ok(fi.maskCardValue("4111 1111 1111 1111 and 5555 5555 5555 4444") === `${fi.CARD_MASK} and ${fi.CARD_MASK}`, "every card in a value is masked, each in its place");
+  // Linear on long hostile values: 20 fields of 5000 characters each.
+  const hostile = [((nest + " x ").repeat(30)).slice(0, 5000), "4111 1111 1111 1111 ".repeat(250), "4 ".repeat(2500), "4̇".repeat(2500), "٤١١١-".repeat(1000), "41 11 ".repeat(830), (fi.CARD_MASK + "4111 ").repeat(120), "4" + " ".repeat(4998) + "1", "4x".repeat(2500)];
+  fi.maskCardPost(Array(20).fill(hostile[0]));
+  const t0 = oursMs();
+  for (const v of hostile) fi.maskCardPost(Array(20).fill(v));
+  const ms = oursMs() - t0;
+  ok(ms < 1500, `masking stays linear on ${hostile.length} posts of 20 long hostile fields (${Math.round(ms)} ms)`);
 }
 
 // ---- 3. the spec ----
@@ -557,8 +680,19 @@ let tsId = null;
   ok((await rejects(post({ name: "x", email: "x@y.co" }, { origin: "https://evil.test" })))?.statusCode === 403, "a post from another origin is refused 403");
   const hp = await post({ name: "bot", email: "b@b.co", _hp: "filled" });
   ok(hp.ok === true && hp.stored === false && (await store.countSubs(ID)) === 0, "a filled honeypot is answered as a success and stores nothing");
-  const cred = await rejects(post({ name: "x", email: "x@y.co", message: "my card 4111 1111 1111 1111" }));
+  const cred = await rejects(post({ name: "x", email: "x@y.co", message: "my ssn is 123-45-6789" }));
   ok(cred?.statusCode === 422 && cred.field === "message" && (await store.countSubs(ID)) === 0, "a credential-shaped value is refused 422 naming the field, and nothing of the post is stored");
+  // A card is masked, never refused: the post is delivered with the number
+  // replaced, the answer says so, and the number is in no stored record, no
+  // log line and no email.
+  const before = (await svc.status()).counts.maskedCard;
+  const card = await post({ name: "Cara", email: "cara@y.co", message: "my card 4111 1111 1111 1111, call me" });
+  const [cardSub] = await store.pageSubs(ID, {});
+  const storedAll = JSON.stringify([await store.listInboxes(), await store.pageSubs(ID, { limit: 500 })]);
+  ok(card.ok === true && card.stored === true && card.masked === true && cardSub.fields.message === `my card ${fi.CARD_MASK}, call me` && cardSub.fields.name === "Cara", "a post holding a card number is delivered with the number masked and every other word as sent, and the answer says so");
+  ok(!/4111.?1111.?1111.?1111/.test(storedAll) && !logged.join("\n").includes("4111") && !JSON.stringify(sent).includes("4111"), "the card number is in no stored record, log line or email");
+  ok(before === 0 && (await svc.status()).counts.maskedCard === 1, "the masked post is counted");
+  await svc.deleteSubmission(ID, RK, cardSub.id);
   ok((await rejects(post({ name: "x", email: "not-an-email" })))?.field === "email", "a field of the wrong type is refused naming it");
   ok((await rejects(post({ email: "x@y.co" })))?.field === "name", "a missing required field is refused naming it");
   ok((await rejects(post({ name: "x", email: "x@y.co", topic: "other" })))?.field === "topic", "a choice outside the options is refused");
@@ -607,7 +741,7 @@ let tsId = null;
   ok((await W.post(idA, { origin: ORIGIN, ip: "203.0.113.200", body: { name: "Real", email: "r@y.co", "cf-turnstile-response": "good" } })).stored === true, "a real visitor after them is stored: refused posts never spend the inbox-wide minute");
   // the same 60 refused through a bad field, a credential value and the honeypot
   for (let i = 0; i < 20; i++) await rejects(W.post(idA, { origin: ORIGIN, ip: `198.19.${i}.1`, body: { email: "x@y.co" } }));
-  for (let i = 0; i < 20; i++) await rejects(W.post(idA, { origin: ORIGIN, ip: `198.19.${i}.2`, body: { name: "x", email: "x@y.co", message: "4111 1111 1111 1111", "cf-turnstile-response": "good" } }));
+  for (let i = 0; i < 20; i++) await rejects(W.post(idA, { origin: ORIGIN, ip: `198.19.${i}.2`, body: { name: "x", email: "x@y.co", message: "my ssn is 123-45-6789", "cf-turnstile-response": "good" } }));
   for (let i = 0; i < 20; i++) await W.post(idA, { origin: ORIGIN, ip: `198.19.${i}.3`, body: { name: "x", email: "x@y.co", _hp: "bot" } });
   ok((await W.post(idA, { origin: ORIGIN, ip: "203.0.113.201", body: { name: "Real", email: "r@y.co", "cf-turnstile-response": "good" } })).stored === true, "nor do posts refused for a missing field, a credential value or a filled honeypot");
   // control: accepted posts still meet the inbox-wide minute
@@ -867,7 +1001,21 @@ let tsId = null;
     const form = await fetch(`${base}/forms/${id}`, { method: "POST", redirect: "manual", headers: { origin: ORIGIN, "content-type": "application/x-www-form-urlencoded", "x-test-ip": "192.0.2.150" }, body: "name=Ada&email=ada%40x.co&message=hello" });
     ok(form.status === 303 && form.headers.get("location") === "https://shop.test/thanks" && form.headers.get("access-control-allow-origin") === ORIGIN, "a form post is stored and redirected (303) to the owner's page, with CORS for its origin");
     const js = await fetch(`${base}/forms/${id}`, { method: "POST", headers: { origin: ORIGIN, "content-type": "application/json", "x-test-ip": "192.0.2.151" }, body: JSON.stringify({ name: "Bo", email: "bo@x.co" }) });
-    ok(js.status === 200 && (await js.json()).ok === true, "a fetch() JSON post is answered JSON");
+    const jsBody = await js.json();
+    ok(js.status === 200 && jsBody.ok === true && !("masked" in jsBody) && !("note" in jsBody), "a fetch() JSON post is answered JSON");
+    // A post with a card number is delivered; its confirmation adds one line.
+    const plain = await rsvc.create(SPEC, { owner: "k_owner", ownerEmail: "owner@shop.test" });
+    await plain.settle(true);
+    const jsCard = await fetch(`${base}/forms/${plain.answer.id}`, { method: "POST", headers: { origin: ORIGIN, "content-type": "application/json", "x-test-ip": "192.0.2.160" }, body: JSON.stringify({ name: "Bo", email: "bo@x.co", message: "4111 1111 1111 1111" }) });
+    const jsCardBody = await jsCard.json();
+    ok(jsCard.status === 200 && jsCardBody.ok === true && jsCardBody.masked === true && jsCardBody.note === fi.CARD_MASK_NOTE && !JSON.stringify(jsCardBody).includes("4111"), "a JSON post with a card number is stored and answered with the note that a number was removed");
+    const txCard = await fetch(`${base}/forms/${plain.answer.id}`, { method: "POST", headers: { origin: ORIGIN, "content-type": "application/x-www-form-urlencoded", "x-test-ip": "192.0.3.161" }, body: "name=Ada&email=ada%40x.co&message=4111%201111%201111%201111" });
+    const txText = await txCard.text();
+    ok(txCard.status === 200 && txText === `Thanks, your message was sent.\n${fi.CARD_MASK_NOTE}\n` && !txText.includes("4111"), "a form post with a card number is answered with one added line saying a number was removed");
+    const txPlain = await fetch(`${base}/forms/${plain.answer.id}`, { method: "POST", headers: { origin: ORIGIN, "content-type": "application/x-www-form-urlencoded", "x-test-ip": "192.0.4.162" }, body: "name=Ada&email=ada%40x.co&message=hello" });
+    ok((await txPlain.text()) === "Thanks, your message was sent.\n", "control: a post with no card number is answered without that line");
+    const kept = (await rsvc.read(plain.answer.id, plain.answer.readKey, {})).submissions.map((x) => x.fields.message);
+    ok(kept.filter((m) => m === fi.CARD_MASK).length === 2 && kept.includes("hello"), "both card posts are stored with the mask (control: the plain post as sent)");
     const mp = await fetch(`${base}/forms/${id}`, { method: "POST", headers: { origin: ORIGIN, "content-type": "multipart/form-data; boundary=x" }, body: "--x--" });
     ok(mp.status === 415, "a multipart (file) post is refused 415");
     const evil = await fetch(`${base}/forms/${id}`, { method: "POST", headers: { origin: "https://evil.test", "content-type": "application/json" }, body: JSON.stringify({ name: "x", email: "x@y.co" }) });

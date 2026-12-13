@@ -39,9 +39,12 @@
 //   - CREDENTIAL_FIELD_RULES: a field whose name asks for a password, a card
 //     number or code, a government id number, a bank account or a secret key
 //     is refused when the inbox is made (and a field of type "password");
-//   - CREDENTIAL_VALUE_RULES: a posted value shaped as a payment card number
-//     (13 to 19 digits that pass the Luhn check), a US social security number
-//     or a private key block is refused, and nothing of that post is stored.
+//   - CREDENTIAL_VALUE_RULES: a posted value shaped as a US social security
+//     number, a private key block, a wallet key or a recovery phrase is
+//     refused, and nothing of that post is stored.
+// MASKED, NEVER REFUSED: a posted card number (13 to 19 digits that pass the
+// Luhn check, in one field or split across fields) is replaced by CARD_MASK
+// and the post is stored; its confirmation says so (CARD_MASK_NOTE).
 //
 // VALUES ARE TEXT. Nothing a visitor sends is run, rendered or fetched: the
 // read answers mark it untrustedContent, the CSV export prefixes a cell that
@@ -184,9 +187,6 @@ export function valueForRules(value) {
 // A separator between digit groups: a run of one to three characters that are
 // neither letters nor digits (spaces, dots, dashes, slashes, underscores ...).
 const SEP = String.raw`[^\p{L}\p{N}]{1,3}`;
-// A card number written in its printed groups, any separator between them:
-// 4-4-4-4 (with a last group of one to three for 17 to 19 digits) or 4-6-4/5.
-const CARD_GROUPED_RE = new RegExp(String.raw`(?<![\p{L}\p{N}])[2-6][0-9]{3}${SEP}(?:[0-9]{4}${SEP}[0-9]{4}${SEP}[0-9]{4}(?:${SEP}[0-9]{1,3})?|[0-9]{6}${SEP}[0-9]{4,5})(?![\p{L}\p{N}])`, "gu");
 // Words in a value or a field name that say a bare nine-digit number is a social security number.
 const SSN_CONTEXT_RE = /(?<![a-z])s\.?s\.?n(?![a-z])|social\s?security/i;
 // The groups stand alone: no digit, dash or "digit space" before, no digit or separator-and-digit after.
@@ -231,36 +231,87 @@ const standsAlone = (v, first, last) => !alnumAt(v, first.start - 1) && !alnumAt
 // an id's own text more often than a separator someone typed: a card is not
 // read across it, and an SSN only beside a word that names one.
 const hexLetterGap = (gap) => /[a-f]/i.test(gap);
-const cardDigits = (d) => d.length >= 13 && d.length <= 19 && /^[2-6]/.test(d) && luhn(d) && !/^(\d)\1+$/.test(d);
-/** A card number written as groups with one separator repeated, any separator
- *  of up to four characters (a letter at most), all its digits read with every
- *  separator stripped: three or more groups of one printed size from the
- *  run's start or to its end that hold 13 to 19 digits and stand alone (one
- *  or two groups are read
- *  by the rules above). */
+// 13 to 19 digits that pass the Luhn check, not one digit repeated, starting
+// 2 to 6, or 8 when an issuer publishes the range (RuPay and UnionPay 81, 82).
+const cardDigits = (d) => d.length >= 13 && d.length <= 19 && (/^[2-6]/.test(d) || (d[0] === "8" && issuerNumber(d))) && luhn(d) && !/^(\d)\1+$/.test(d);
+// CARDS IN ONE VALUE. Every reader below starts at EVERY digit group that
+// stands alone (no letter or digit before it) and tries every window of whole
+// groups after it up to 19 digits that ends standing alone, so a card is found
+// wherever it starts in a longer run (a decoy before it, or digits a mask left
+// on each side of it). Linear: each start reads at most 19 groups.
+// Four shapes, each then held to the card check (cardDigits):
+//   - one group of 13 to 19 digits, standing alone or against a letter
+//     ("x4111111111111111");
+//   - loose: groups joined by any run of spaces, dots or dashes;
+//   - printed: the printed groups 4-4-4-4 (a last group of one to three for 17
+//     to 19 digits) or 4-6-4/5, any separator of one to three characters that
+//     are neither letters nor digits between them;
+//   - runs: groups with one separator repeated (any separator of up to four
+//     characters, a letter at most, no hex letter), three or more groups of
+//     one printed size (one, two or four digits), the last no longer, the way
+//     a card is written: a list of numbers ("218,96,189,78") is not read as one.
+// Each card's span [start, end) is pushed to `out`.
+const LOOSE_GAP_RE = /^[ .-]+$/;
+const PRINTED_GAP_RE = /^[^\p{L}\p{N}]{1,3}$/u;
 const PRINTED_GROUP = new Set([1, 2, 4]);
-function cardInRuns(v, groups) {
-  for (const [a, b] of sameSeparatorRuns(groups)) {
-    if (b - a < 2 || hexLetterGap(groups[a + 1].gap)) continue;
-    // Groups of one printed size (one, two or four digits), the last no
-    // longer, the way a card is written: a list of numbers ("218,96,189,78")
-    // is not read as one.
-    const len = (i) => groups[i].digits.length;
-    let d = "";
-    const size = len(a);
-    for (let i = a; i <= b && d.length <= 19; i++) {
-      if (!PRINTED_GROUP.has(size) || len(i) > size || (i > a + 1 && len(i - 1) !== size)) break;
-      d += groups[i].digits;
-      if (i - a >= 2 && cardDigits(d) && standsAlone(v, groups[a], groups[i])) return true;
+const cardLead = (g) => g.digits[0] === "8" || (g.digits[0] >= "2" && g.digits[0] <= "6");
+function cardWindowSpans(v, groups, out) {
+  const n = groups.length;
+  const loose = new Uint8Array(n), printed = new Uint8Array(n);
+  for (let i = 1; i < n; i++) {
+    const raw = v.slice(groups[i - 1].end, groups[i].start);
+    loose[i] = LOOSE_GAP_RE.test(raw) ? 1 : 0;
+    printed[i] = PRINTED_GAP_RE.test(raw) ? 1 : 0;
+  }
+  const len = (i) => groups[i].digits.length;
+  // A window ends standing alone: no letter or digit after it, or (one group
+  // of 13 to 19 digits on its own) no digit after it, so "x4111..." is read.
+  const push = (s, e, d, endOk) => { if ((endOk || !alnumAt(v, groups[e].end)) && cardDigits(d)) out.push([groups[s].start, groups[e].end]); };
+  for (let s = 0; s < n; s++) {
+    const g = groups[s];
+    if (!cardLead(g)) continue;
+    const alone = !alnumAt(v, g.start - 1);
+    // one group of 13 to 19 digits, whatever letter stands beside it
+    if (len(s) >= 13 && len(s) <= 19) push(s, s, g.digits, true);
+    // loose
+    if (alone) {
+      let d = "";
+      for (let e = s; e < n && (e === s || loose[e]); e++) {
+        d += groups[e].digits;
+        if (d.length > 19) break;
+        if (d.length >= 13 && e > s) push(s, e, d, false);
+      }
     }
-    d = "";
-    for (let i = b; i >= a && d.length <= 19; i--) {
-      if (i < b && (!PRINTED_GROUP.has(len(i)) || len(i) !== len(b - 1) || len(i) < len(b))) break;
-      d = groups[i].digits + d;
-      if (b - i >= 2 && cardDigits(d) && standsAlone(v, groups[i], groups[b])) return true;
+    // printed
+    if (alone && len(s) === 4 && s + 2 < n && printed[s + 1] && printed[s + 2]) {
+      const d3 = g.digits + groups[s + 1].digits + groups[s + 2].digits;
+      if (len(s + 1) === 6 && (len(s + 2) === 4 || len(s + 2) === 5)) push(s, s + 2, d3, false);
+      if (len(s + 1) === 4 && len(s + 2) === 4 && s + 3 < n && printed[s + 3] && len(s + 3) === 4) {
+        const d4 = d3 + groups[s + 3].digits;
+        push(s, s + 3, d4, false);
+        if (s + 4 < n && printed[s + 4] && len(s + 4) <= 3) push(s, s + 4, d4 + groups[s + 4].digits, false);
+      }
+    }
+    // runs: one separator repeated. Inside a run the separator stands for
+    // the boundary (a letter separator touches every group), so a window may
+    // start or end at any group of the run.
+    const size = len(s);
+    if (!PRINTED_GROUP.has(size) || s + 2 >= n) continue;
+    const sep = groups[s + 1].gap;
+    if (sep === null || hexLetterGap(sep) || !(alone || g.gap === sep)) continue;
+    let d = g.digits;
+    for (let e = s + 1; e < n && groups[e].gap === sep && d.length + len(e) <= 19; e++) {
+      if (len(e) > size || (e > s + 1 && len(e - 1) !== size)) break;
+      d += groups[e].digits;
+      if (e - s >= 2 && d.length >= 13) push(s, e, d, e + 1 < n && groups[e + 1].gap === sep);
     }
   }
-  return false;
+  return out;
+}
+/** Every card in one value already read through the rules' fold, as spans
+ *  [start, end) in `v`, possibly overlapping. Linear. */
+function cardSpans(v, groups = digitGroups(v)) {
+  return cardWindowSpans(v, groups, []);
 }
 const ssnDigits = (area, group, serial) => area.length === 3 && group.length === 2 && serial.length === 4 && !/^(?:000|666|9)/.test(area) && group !== "00" && serial !== "0000";
 /** An SSN in the separated 3-2-4 shape, one separator repeated (any separator
@@ -322,18 +373,6 @@ function recoveryPhraseIn(v) {
  *  field's length first). */
 export const CREDENTIAL_VALUE_RULES = Object.freeze([
   {
-    what: "a payment card number",
-    // Digits with any run of spaces, dots or dashes between them, the printed
-    // groups with any separator between them, or groups with one separator
-    // repeated (any separator of up to four characters), then the Luhn check.
-    test: (v, { groups = digitGroups(v) } = {}) => {
-      const passes = (m) => { const digits = m[0].replace(/[^0-9]/g, ""); return digits.length >= 13 && digits.length <= 19 && luhn(digits) && !/^(\d)\1+$/.test(digits); };
-      for (const m of v.matchAll(/(?<![\p{L}\p{N}])[2-6](?:[ .-]*[0-9]){12,18}(?![\p{L}\p{N}])/gu)) if (passes(m)) return true;
-      for (const m of v.matchAll(CARD_GROUPED_RE)) if (passes(m)) return true;
-      return cardInRuns(v, groups);
-    },
-  },
-  {
     what: "a social security number",
     // 123-45-6789 or 123 45 6789 (one separator throughout, any separator of
     // up to four characters); a bare 123456789, or nine digits in separated
@@ -372,21 +411,19 @@ export const POST_JOIN = " ";
 // - digits: only the fields that are all digits (any separators, no letter),
 //   in field order. A window of two or more of those whose digits join to 13
 //   to 19 digits passing the card check is a card when it is laid out the way
-//   card boxes are: its digit groups are a card's printed groups (fours, the
-//   last one to four digits, or 4-6-5 and 4-6-4); or its fields but the last
-//   each hold one size of one to four digits and the last one to four
-//   (sixteen boxes of one, eight of two, 3-3-3-3-4); or it is any number of
-//   boxes of any sizes side by side (8+8, 6+10, 2-6-4-4, 3-5-5-3), whatever
-//   the issuer and whatever the boxes' shapes, except a PAIR holding a
-//   contact's own field (a phone written as one, a date with separators, a
-//   zip of 5 or 9 digits, not 000xx): such a pair is read as what it is,
-//   unless its digits are an issuer's number (CARD_ISSUERS: prefix and
-//   length) and its contact box carries phone or date marks; a bare zip
-//   beside one other number (5+11, 11+5, 9+7) is the accepted cost of storing
-//   contact posts. Side by side counts only the fields that hold a digit (a
-//   filler field of "-", " " or "x" between boxes does not separate them). A
-//   box shaped like a money amount never excuses a run that
-//   passes the check. Groups of 3, 2 and 4 that pass the SSN checks are an SSN.
+//   card boxes are (cardPartFields, which names the boxes to mask): its digit
+//   groups are a card's printed groups (fours, the last one to four digits,
+//   or 4-6-5 and 4-6-4); or its fields but the last each hold one size of one
+//   to four digits and the last one to four (sixteen boxes of one, eight of
+//   two, 3-3-3-3-4); or it is any number of boxes of any sizes side by side
+//   (8+8, 6+10, 2-6-4-4, 3-5-5-3), whatever the boxes' shapes, except a PAIR
+//   holding a contact's own field (a phone written as one, a date with
+//   separators, a zip of 5 or 9 digits, not 000xx) whose digits are no
+//   issuer's number (CARD_ISSUERS, ISSUER_RANGES): such a pair is read as
+//   what it is. Side by side counts only the all-digit fields (a filler
+//   field of "-", " ", "x", "v1" or "Plan 2" between boxes does not separate
+//   them). A box shaped like a money amount never excuses a run that passes
+//   the check. Groups of 3, 2 and 4 that pass the SSN checks are an SSN.
 // - keys: only the fields that are all hex (0x allowed) or all base58, in
 //   field order; two or more of those in a row that glue into 64 hex digits,
 //   or into a base58 token that decodes to 64 bytes, are a wallet key.
@@ -428,9 +465,10 @@ const contactShaped = (v, d) => ((d.length === 10 && /^[2-9]/.test(d)) || (d.len
 const PHONE_MARKED_RE = /[()\-.\s+]/;
 // An issuer's number: the prefix ranges and lengths card networks publish
 // (Visa, Mastercard, American Express, Discover, JCB, Diners Club, UnionPay,
-// Maestro, Mir). A run of digits split across boxes of mixed sizes is a card
-// only when it is one of these and passes the Luhn check, which about one in
-// forty random 16-digit runs and fewer of other lengths do.
+// Maestro, Mir, RuPay, Elo, Verve). A pair of boxes is never excused when its
+// digits are one of these (pairExcused). RuPay: 60, 65, 81, 82, 508 and the
+// JCB co-branded 353 and 356, 16 digits. Elo and Verve: their published
+// six-digit ranges (ISSUER_RANGES), 16 digits (Verve also 18 and 19).
 const CARD_ISSUERS = [
   [/^4/, [13, 16, 19]],
   [/^(?:5[1-5]|2(?:22[1-9]|2[3-9]\d|[3-6]\d\d|7[01]\d|720))/, [16]],
@@ -441,48 +479,72 @@ const CARD_ISSUERS = [
   [/^62/, [16, 17, 18, 19]],
   [/^(?:5018|5020|5038|5893|6304|6759|676[1-3])/, [13, 14, 15, 16, 17, 18, 19]],
   [/^220[0-4]/, [16, 17, 18, 19]],
+  [/^(?:60|65|81|82|508|353|356)/, [16]],
 ];
-const issuerNumber = (d) => CARD_ISSUERS.some(([re, lengths]) => lengths.includes(d.length) && re.test(d));
+// Six-digit ranges, as [first, last] (one number when first is last).
+const ISSUER_RANGES = [
+  // Elo
+  [[401178, 401179, 438935, 457631, 457632, 431274, 451416, 457393, 504175, [506699, 506778], [509000, 509999], 627780, 636297, 636368,
+    [650031, 650033], [650035, 650051], [650057, 650081], [650405, 650439], [650485, 650538], [650541, 650598], [650700, 650718],
+    [650720, 650727], [650901, 650978], [651652, 651679], [651680, 651704], [655000, 655019], [655021, 655058]], [16]],
+  // Verve
+  [[[506099, 506198], [507865, 507964], [650002, 650027]], [16, 18, 19]],
+];
+const inRanges = (head, ranges) => ranges.some((r) => (Array.isArray(r) ? head >= r[0] && head <= r[1] : head === r));
+export const issuerNumber = (d) => CARD_ISSUERS.some(([re, lengths]) => lengths.includes(d.length) && re.test(d))
+  || ISSUER_RANGES.some(([ranges, lengths]) => lengths.includes(d.length) && inRanges(Number(d.slice(0, 6)), ranges));
 // Whether a PAIR of adjacent boxes whose digits pass the card check is a
 // contact's fields, the one excuse the card read admits (a window of three
 // or more adjacent boxes that passes the check is a card, whatever its boxes'
 // shapes): one of the two boxes is a contact's own field (contactShaped: a
 // phone written as one, a date with separators, a zip of 5 or 9 digits; ten
-// bare digits are as much a card box as a phone). A box carrying phone or
-// date marks never excuses an issuer's number (CARD_ISSUERS); only a bare zip
-// does (5+11, 11+5, 9+7: the accepted cost of storing contact posts).
+// bare digits are as much a card box as a phone). An issuer's number
+// (CARD_ISSUERS, ISSUER_RANGES) is never excused, whatever its boxes: such a
+// pair is masked, the cost of a zip or phone beside a number that makes one.
 function pairExcused(w, d) {
-  if (w.length !== 2) return false;
-  if (issuerNumber(d)) return w.some((p) => p.contact === "bare");
+  if (w.length !== 2 || issuerNumber(d)) return false;
   return w.some((p) => p.contact !== null);
 }
-/** The rule a post's parts break when read by shape, or null. `values` are
- *  already read through valueForRules, in the inbox's field order. */
+// Each all-digit field (any separators, no letter): its index in `values`,
+// its digit groups and count, its own shape, and its place among the
+// all-digit fields. A field with a letter, or no digit (a filler such as "-",
+// " ", "x", "v1" or "Plan 2" the owner puts between boxes), is not ranked, so
+// it does not separate two boxes.
+function digitPartsOf(values) {
+  const parts = [];
+  values.forEach((v, index) => {
+    if (!digitField(v)) return;
+    const groups = v.match(/[0-9]+/g), d = groups.join("");
+    parts.push({ index, groups, size: d.length, rank: parts.length, contact: contactShaped(v, d) });
+  });
+  return parts;
+}
+/** The indexes of the fields that hold a card split across all-digit boxes,
+ *  read by shape: a window of whole boxes whose digits pass the card check
+ *  (cardDigits) is a card when its groups are a card's printed groups, its
+ *  boxes are of one size, or its boxes stand side by side (any number, any
+ *  sizes) and are not a pair a contact's field excuses (pairExcused). A box
+ *  shaped like an amount excuses nothing. `values` are already read through
+ *  the rules' fold, in the inbox's field order. Bounded: at most MAX_FIELDS
+ *  fields, each window at most 19 digits. */
+export function cardPartFields(values) {
+  const hit = new Set();
+  for (const w of fieldWindows(digitPartsOf(values), (p) => p.size, 19)) {
+    const g = w.flatMap((p) => p.groups), d = g.join("");
+    if (!cardDigits(d)) continue;
+    const adjacent = w.every((p, i) => i === 0 || p.rank === w[i - 1].rank + 1);
+    if (cardPrintGroups(g) || sameSizeBoxes(w.map((p) => p.size)) || (adjacent && !pairExcused(w, d))) for (const p of w) hit.add(p.index);
+  }
+  return hit;
+}
+/** The rule a post's parts break when read by shape, or null (a card is
+ *  masked, never refused: cardPartFields). `values` are already read through
+ *  valueForRules, in the inbox's field order. */
 export function credentialPartsRule(values) {
   let words = 0;
   for (const v of values) { words += bip39WordCount(v); if (words >= 12) return "a wallet recovery phrase"; }
-  // Each digit field: its digit groups, its digit count, its own shape, and
-  // its place among the fields that hold a digit (a field with no digit, a
-  // filler such as "-", " " or "x" the owner puts between boxes, does not
-  // separate two boxes).
-  const digitParts = [];
-  let digitRank = 0;
-  values.forEach((v) => {
-    if (!/[0-9]/.test(v)) return;
-    const rank = digitRank++;
-    if (digitField(v)) { const groups = v.match(/[0-9]+/g), d = groups.join(""); digitParts.push({ groups, size: d.length, rank, contact: contactShaped(v, d) }); }
-  });
-  for (const w of fieldWindows(digitParts, (p) => p.size, 19)) {
-    const g = w.flatMap((p) => p.groups), d = g.join("");
-    if (cardDigits(d)) {
-      if (cardPrintGroups(g) || sameSizeBoxes(w.map((p) => p.size))) return "a payment card number";
-      const adjacent = w.every((p, i) => i === 0 || p.rank === w[i - 1].rank + 1);
-      // Boxes side by side, any number of them, of any sizes: any number
-      // cardDigits accepts, whatever its issuer, unless the boxes are a pair
-      // a contact's field excuses (pairExcused). A box shaped like an amount
-      // excuses nothing: the digits are a card's either way.
-      if (adjacent && !pairExcused(w, d)) return "a payment card number";
-    }
+  for (const w of fieldWindows(digitPartsOf(values), (p) => p.size, 19)) {
+    const g = w.flatMap((p) => p.groups);
     if (g.length === 3 && ssnDigits(g[0], g[1], g[2])) return "a social security number";
   }
   const hexParts = values.map((v) => v.trim()).filter((v) => HEX_FIELD_RE.test(v)).map((v) => v.replace(/^0x/i, ""));
@@ -495,7 +557,7 @@ export function credentialPartsRule(values) {
 // rules read the parts by shape instead, since every digit field of a post
 // joined (a phone, a zip, an order number, a date) holds many 13 to 19 digit
 // runs and a tenth of them pass the card check.
-const JOINED_POST_RULES = CREDENTIAL_VALUE_RULES.filter((r) => r.what !== "a payment card number" && r.what !== "a social security number");
+const JOINED_POST_RULES = CREDENTIAL_VALUE_RULES.filter((r) => r.what !== "a social security number");
 /** The rule a whole post breaks, or null. Every kept value in the inbox's
  *  field order, joined with POST_JOIN, is read once by the key, armor and
  *  phrase rules (a value split across neighboring fields), and the values
@@ -510,6 +572,159 @@ export function credentialPostRule(values) {
   const glued = valueForRules(values.join(""));
   if (hexKeyIn(glued) || base58KeyIn(glued)) return "a wallet secret key";
   return credentialPartsRule(values.map((v) => valueForRules(v)));
+}
+
+// ---- card numbers: masked, never refused -------------------------------------
+// A post is never refused for a card number (the owner's rule): each
+// one, in one field or split across fields, is replaced by CARD_MASK before
+// the post is stored, and the post is delivered. The rest of the text is kept
+// as the visitor wrote it.
+//   - one field: cardSpans on the value read through the rules' fold, each
+//     card's span mapped back to the characters the visitor sent (every
+//     character of the value knows its place: foldedWithPlaces);
+//   - split across fields: cardPartFields, and each all-digit box it names is
+//     masked from its first digit to its last.
+// Each read repeats on what the masks leave (a mask reads as one space, a
+// separator, so two halves around a masked decoy are read as one), until
+// nothing more is found: in a field at most CARD_PASSES times, then every
+// digit from the field's first to its last is masked; across fields at most
+// once per field. CARD_MASK typed by a visitor reads as a mask too.
+export const CARD_MASK = "[removed: looked like a card number]";
+/** The line a confirmation carries when a post had a card number masked. */
+export const CARD_MASK_NOTE = "A number that looked like a card number was removed before your message was stored.";
+const CARD_PASSES = 8;
+// One code point as the rules read it, the same steps as valueForRules.
+const foldCache = new Map();
+function foldChar(ch) {
+  const c = ch.charCodeAt(0);
+  if (ch.length === 1 && c < 0x80) return c === 9 ? " " : ch;
+  let f = foldCache.get(ch);
+  if (f === undefined) {
+    f = ch.normalize("NFKC").replace(/\p{Cf}/gu, "").replace(/[\p{Zs}\t]/gu, " ").replace(/[\p{Pd}−]/gu, "-").replace(/(?![0-9])\p{Nd}/gu, asciiDigit);
+    if (foldCache.size < 4096) foldCache.set(ch, f);
+  }
+  return f;
+}
+/** A value read through the rules' fold, each folded character with the
+ *  range [st, en) of the characters it came from, and whether it is a mask. */
+function foldedWithPlaces(value) {
+  const src = String(value ?? "");
+  const t = [], st = [], en = [], mk = [];
+  let i = 0;
+  while (i < src.length) {
+    if (src.startsWith(CARD_MASK, i)) { t.push(" "); st.push(i); en.push(i + CARD_MASK.length); mk.push(true); i += CARD_MASK.length; continue; }
+    const cp = src.codePointAt(i), ch = String.fromCodePoint(cp), n = ch.length;
+    for (const f of foldChar(ch)) { t.push(f); st.push(i); en.push(i + n); mk.push(false); }
+    i += n;
+  }
+  return { src, text: t.join(""), t, st, en, mk, cut: false };
+}
+// The folded value with `spans` (folded places, merged, widened to whole
+// source characters) each made one mask.
+function maskFolded(f, spans) {
+  spans.sort((x, y) => x[0] - y[0]);
+  const keep = [];
+  for (const [a0, b0] of spans) {
+    let a = a0, b = b0;
+    // whole source characters, and a mask beside the span joins it
+    while (a > 0 && (f.st[a - 1] === f.st[a] || f.mk[a - 1])) a--;
+    while (b < f.t.length && (f.st[b] === f.st[b - 1] || f.mk[b])) b++;
+    const last = keep[keep.length - 1];
+    if (last && a <= last[1]) last[1] = Math.max(last[1], b); else keep.push([a, b]);
+  }
+  const t = [], st = [], en = [], mk = [];
+  let k = 0;
+  for (let i = 0; i < f.t.length;) {
+    if (k < keep.length && i === keep[k][0]) {
+      const [a, b] = keep[k++];
+      t.push(" "); st.push(f.st[a]); en.push(f.en[b - 1]); mk.push(true);
+      i = b;
+      continue;
+    }
+    t.push(f.t[i]); st.push(f.st[i]); en.push(f.en[i]); mk.push(f.mk[i]); i++;
+  }
+  return { src: f.src, text: t.join(""), t, st, en, mk, cut: true };
+}
+// The source text with every mask written as CARD_MASK; every character the
+// fold dropped outside a mask (a zero-width space) is kept as it was sent.
+function unfold(f) {
+  let out = "", pos = 0;
+  for (let i = 0; i < f.t.length; i++) {
+    if (f.mk[i]) { if (f.st[i] > pos) out += f.src.slice(pos, f.st[i]); out += CARD_MASK; pos = Math.max(pos, f.en[i]); continue; }
+    if (f.st[i] < pos) continue;
+    out += f.src.slice(pos, f.en[i]);
+    pos = f.en[i];
+  }
+  return out + f.src.slice(pos);
+}
+// A field this read masked (a mask the visitor typed is kept as typed and is not one).
+const anyMask = (f) => f.cut;
+// The digit groups a mask touches: from each mask, every group joined to it
+// (by a separator of up to four characters with a letter at most, the space
+// a mask reads as included) and every group joined to those, either way. A
+// card's digits left on each side of a decoy card, or an expiry or code
+// written on to a card, go with it; a word of two letters or more stops it.
+function maskReach(f) {
+  const text = f.text, groups = digitGroups(text), spans = [];
+  if (!groups.length) return spans;
+  const masks = [];
+  for (let i = 0; i < f.mk.length; i++) if (f.mk[i]) masks.push(i);
+  const joined = (a, b) => isSeparator(text.slice(a, b)) || a === b;
+  let gi = 0;
+  for (const m of masks) {
+    while (gi < groups.length && groups[gi].end <= m) gi++;
+    // left: the group before the mask, and every group chained to it
+    let l = gi - 1;
+    if (l >= 0 && joined(groups[l].end, m)) {
+      let a = l;
+      while (a > 0 && groups[a].gap !== null) a--;
+      spans.push([groups[a].start, m + 1]);
+    }
+    // right
+    let r = gi;
+    if (r < groups.length && joined(m + 1, groups[r].start)) {
+      let b = r;
+      while (b + 1 < groups.length && groups[b + 1].gap !== null) b++;
+      spans.push([m, groups[b].end]);
+    }
+  }
+  return spans;
+}
+// One field's cards masked, read again on what the masks leave.
+function maskFieldCards(f) {
+  for (let pass = 0; pass < CARD_PASSES; pass++) {
+    const spans = cardSpans(f.text);
+    if (f.cut) spans.push(...maskReach(f));
+    if (!spans.length) return f;
+    f = maskFolded(f, spans);
+  }
+  return cardSpans(f.text).length ? maskFolded(f, [digitExtent(f.text)]) : f;
+}
+// [first digit, last digit + 1] of a folded text (the whole text when it has none).
+function digitExtent(text) {
+  let a = text.search(/[0-9]/), b = text.length;
+  if (a < 0) return [0, text.length];
+  while (b > a && !/[0-9]/.test(text[b - 1])) b--;
+  return [a, b];
+}
+/** One value with every card in it masked. */
+export function maskCardValue(value) {
+  const f = maskFieldCards(foldedWithPlaces(value));
+  return anyMask(f) ? unfold(f) : String(value ?? "");
+}
+/** True when a value holds a card number on its own. */
+export const cardInValue = (value) => cardSpans(foldedWithPlaces(value).text).length > 0;
+/** A post's values (in the inbox's field order) with every card masked, in
+ *  each field and split across fields; `masked` is true when any was. */
+export function maskCardPost(values) {
+  let fs = values.map((v) => maskFieldCards(foldedWithPlaces(v)));
+  for (let pass = 0; pass <= values.length; pass++) {
+    const hit = cardPartFields(fs.map((f) => f.text));
+    if (!hit.size) break;
+    fs = fs.map((f, i) => (hit.has(i) ? maskFolded(f, [digitExtent(f.text)]) : f));
+  }
+  const masked = fs.some(anyMask);
+  return { values: fs.map((f, i) => (anyMask(f) ? unfold(f) : String(values[i] ?? ""))), masked };
 }
 
 // ---- keys ------------------------------------------------------------------
@@ -678,8 +893,11 @@ export const isDocumentationSpec = (spec) => spec.allowedOrigins.every((o) => DO
 
 const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,253}\.[^\s@]{2,63}$/;
 const TEL_RE = /^[0-9+().\s-]{3,32}$/;
-/** The fields one post keeps, checked against the inbox's fields; throws a 400 or 422 naming the field. */
-export function checkPost(inbox, body) {
+/** The fields one post keeps, checked against the inbox's fields, with every
+ *  card number masked (CARD_MASK) and `masked` true when one was; throws a
+ *  400, or a 422 naming the field for the credentials still refused (an SSN,
+ *  a private or wallet key, a recovery phrase). */
+export function screenPost(inbox, body) {
   const b = body && typeof body === "object" && !Array.isArray(body) ? body : {};
   const kept = {};
   for (const f of inbox.fields) {
@@ -699,15 +917,23 @@ export function checkPost(inbox, body) {
     if (f.type === "tel" && !TEL_RE.test(v)) throw bad(`"${f.name}" must be a phone number`, 400, { field: f.name });
     if (f.type === "choice" && !f.options.includes(v)) throw bad(`"${f.name}" must be one of the listed choices`, 400, { field: f.name });
     if (f.type === "checkbox") v = "on";
-    const rule = credentialValueRule(v, { fieldName: f.name });
-    if (rule) throw bad(`"${f.name}" holds what looks like ${rule}; this form does not take it and nothing was stored`, 422, { field: f.name, error: "credential_refused" });
     kept[f.name] = v;
   }
   if (!Object.keys(kept).length) throw bad("the post holds none of this form's fields", 400);
-  const whole = credentialPostRule(Object.values(kept));
+  // Card numbers are masked, never refused; the other rules read what is kept.
+  const names = Object.keys(kept);
+  const { values, masked } = maskCardPost(Object.values(kept));
+  names.forEach((n, i) => { kept[n] = values[i]; });
+  for (const n of names) {
+    const rule = credentialValueRule(kept[n], { fieldName: n });
+    if (rule) throw bad(`"${n}" holds what looks like ${rule}; this form does not take it and nothing was stored`, 422, { field: n, error: "credential_refused" });
+  }
+  const whole = credentialPostRule(values);
   if (whole) throw bad(`the form's fields together hold what looks like ${whole}; this form does not take it and nothing was stored`, 422, { error: "credential_refused" });
-  return kept;
+  return { fields: kept, masked };
 }
+/** The fields one post keeps (card numbers masked); see screenPost. */
+export const checkPost = (inbox, body) => screenPost(inbox, body).fields;
 export const postBytes = (fields) => Buffer.byteLength(JSON.stringify(fields), "utf8");
 
 /** CSV cell: quoted, and a value a spreadsheet would read as a formula is
@@ -860,7 +1086,7 @@ export function createFormInboxes({
   const addrDay = windowLimiter({ max: PER_ADDRESS_PER_DAY, ms: DAY_MS, now });
   const inboxMinute = windowLimiter({ max: PER_INBOX_PER_MINUTE, ms: 60_000, maxKeys: 10_000, now });
   const readMinute = windowLimiter({ max: READS_PER_MINUTE, ms: 60_000, maxKeys: 10_000, now });
-  const counts = { posts: 0, refusedCredential: 0, honeypot: 0, botCheckFailed: 0, rateLimited: 0, full: 0, networkShare: 0, missCached: 0 };
+  const counts = { posts: 0, maskedCard: 0, refusedCredential: 0, honeypot: 0, botCheckFailed: 0, rateLimited: 0, full: 0, networkShare: 0, missCached: 0 };
   // Well-formed ids with no inbox, read a moment ago: a form address that
   // names nothing is answered from here, so repeated posts and preflights to
   // it do not each reach the store. An id is new when made (random), so no
@@ -1069,8 +1295,8 @@ export function createFormInboxes({
     // A filled honeypot is a bot: answered as a success, nothing stored.
     const pot = b[rec.honeypot];
     if (pot !== undefined && pot !== null && pot !== "" && !(Array.isArray(pot) && pot.every((x) => x === ""))) { counts.honeypot++; return { ok: true, stored: false, redirect: rec.redirect }; }
-    let fields;
-    try { fields = checkPost(rec, b); } catch (e) { if (e.error === "credential_refused") counts.refusedCredential++; throw e; }
+    let fields, masked;
+    try { ({ fields, masked } = screenPost(rec, b)); } catch (e) { if (e.error === "credential_refused") counts.refusedCredential++; throw e; }
     if (rec.turnstile) {
       const token = typeof b[TURNSTILE_TOKEN_FIELD] === "string" ? b[TURNSTILE_TOKEN_FIELD] : "";
       if (!token || token.length > 2048) { counts.botCheckFailed++; throw bad("The bot check was not completed; reload the page and try again.", 403, { error: "bot_check_failed" }); }
@@ -1104,7 +1330,8 @@ export function createFormInboxes({
       cur.newSinceDigest = (cur.newSinceDigest || 0) + 1;
       await store.putInbox(cur);
       counts.posts++;
-      return { ok: true, stored: true, redirect: cur.redirect };
+      if (masked) counts.maskedCard++;
+      return { ok: true, stored: true, redirect: cur.redirect, ...(masked ? { masked: true } : {}) };
     });
   }
 
