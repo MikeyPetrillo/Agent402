@@ -9,7 +9,7 @@ package manifest). Copyright and licensing of Agent402 itself: see NOTICE.
 Server image (Dockerfile, Dockerfile.worker)
 ============================================
 Installed by npm ci --omit=dev from package-lock.json.
-Packages: 519. Licenses: MIT 391, Apache-2.0 81, ISC 21, BSD-2-Clause 7, BSD-3-Clause 6, (MIT AND Zlib) 2, 0BSD 2, BlueOak-1.0.0 2, (MIT OR GPL-3.0-or-later) 1, (Unlicense OR Apache-2.0) 1, BSD-3-Clause AND Apache-2.0 AND IJG 1, LGPL-3.0 1, MIT (from its license file; the manifest names none) 1, PSF-2.0 1, Unlicense 1.
+Packages: 553. Licenses: MIT 412, Apache-2.0 92, ISC 21, BSD-2-Clause 7, BSD-3-Clause 6, BlueOak-1.0.0 4, (MIT AND Zlib) 2, 0BSD 2, (MIT OR GPL-3.0-or-later) 1, (Unlicense OR Apache-2.0) 1, BSD-3-Clause AND Apache-2.0 AND IJG 1, LGPL-3.0 1, MIT (from its license file; the manifest names none) 1, PSF-2.0 1, Unlicense 1.
 
   @adraffy/ens-normalize@1.11.1  MIT
   @algorandfoundation/algokit-utils@10.0.0-alpha.46  MIT
@@ -29,12 +29,13 @@ Packages: 519. Licenses: MIT 391, Apache-2.0 81, ISC 21, BSD-2-Clause 7, BSD-3-C
   @aws-sdk/token-providers@3.1175.0  Apache-2.0
   @aws-sdk/types@3.975.1  Apache-2.0
   @aws-sdk/xml-builder@3.972.43  Apache-2.0
-  @aws/fiat-extension-for-x402@1.0.2  Apache-2.0
+  @aws/fiat-extension-for-x402@1.0.3  Apache-2.0
   @aws/lambda-invoke-store@0.3.0  Apache-2.0
   @borewit/text-codec@0.2.3  MIT
   @exodus/bytes@1.16.0  MIT
   @graphql-typed-document-node/core@3.2.0  MIT
   @hono/node-server@2.1.6  MIT
+  @isaacs/nonrecursive-glob-match@1.1.0  BlueOak-1.0.0
   @jimp/core@2.3.0  MIT
   @jimp/diff@2.3.0  MIT
   @jimp/file-ops@2.3.0  MIT
@@ -114,8 +115,8 @@ Packages: 519. Licenses: MIT 391, Apache-2.0 81, ISC 21, BSD-2-Clause 7, BSD-3-C
   @pdf-lib/standard-fonts@1.0.0  MIT
   @pdf-lib/upng@1.0.1  MIT
   @pgsql/types@18.0.0  MIT
-  @posthog/core@1.72.0  MIT
-  @posthog/types@1.428.1  MIT
+  @posthog/core@1.73.1  MIT
+  @posthog/types@1.428.2  MIT
   @redis/bloom@6.4.0  MIT
   @redis/client@6.4.0  MIT
   @redis/json@6.4.0  MIT
@@ -223,6 +224,7 @@ Packages: 519. Licenses: MIT 391, Apache-2.0 81, ISC 21, BSD-2-Clause 7, BSD-3-C
   @zxing/text-encoding@0.9.0  (Unlicense OR Apache-2.0)  (optional)
   abitype@1.2.3  MIT
   abitype@1.3.0  MIT
+  abort-controller@3.0.0  MIT
   accepts@2.0.0  MIT
   agent-base@6.0.2  MIT
   ajv@8.20.0  MIT
@@ -234,13 +236,23 @@ Packages: 519. Licenses: MIT 391, Apache-2.0 81, ISC 21, BSD-2-Clause 7, BSD-3-C
   ansi-styles@4.3.0  MIT
   any-base@1.1.0  MIT
   apg-js@4.4.0  BSD-2-Clause
+  archiver-node@8.0.9  MIT
   argparse@3.0.4  PSF-2.0
+  async@3.2.6  MIT
   asynckit@0.4.0  MIT
   await-to-js@3.0.0  MIT
   axios@1.20.0  MIT
+  b4a@1.9.1  Apache-2.0
+  balanced-match@4.0.4  MIT
+  bare-buffer@3.7.4  Apache-2.0
+  bare-events@2.10.3  Apache-2.0
+  bare-fs@4.10.0  Apache-2.0
+  bare-path@3.1.3  Apache-2.0
+  bare-stream@2.13.4  Apache-2.0
+  bare-url@2.7.0  Apache-2.0
   base64-js@1.5.1  MIT
-  bcp-47@2.1.2  MIT
-  bcp-47-match@2.0.3  MIT
+  bcp-47@3.0.1  MIT
+  bcp-47-match@3.0.0  MIT
   better-sqlite3@13.2.0  MIT
   bignumber.js@11.1.5  MIT
   bignumber.js@9.3.1  MIT
@@ -249,18 +261,22 @@ Packages: 519. Licenses: MIT 391, Apache-2.0 81, ISC 21, BSD-2-Clause 7, BSD-3-C
   bn.js@5.2.5  MIT
   body-parser@2.4.0  MIT
   bowser@2.15.1  MIT
+  brace-expansion@5.0.12  MIT
   buffer@6.0.3  MIT
+  buffer-crc32@1.0.0  MIT
   bytes@3.1.2  MIT
   call-bind-apply-helpers@1.0.2  MIT
   call-bound@1.0.4  MIT
   camelcase@5.3.1  MIT
   chalk@5.6.2  MIT
+  character-entities@2.0.2  MIT
   cliui@6.0.0  ISC
   color-convert@2.0.1  MIT
   color-name@1.1.4  MIT
   combined-stream@1.0.8  MIT
   commander@14.0.3  MIT
   commander@15.0.0  MIT
+  compress-commons@7.0.1  MIT
   compressible@2.0.18  MIT
   compression@1.8.2  MIT
   content-disposition@2.0.1  MIT
@@ -272,6 +288,8 @@ Packages: 519. Licenses: MIT 391, Apache-2.0 81, ISC 21, BSD-2-Clause 7, BSD-3-C
   cookie-signature@1.2.2  MIT
   core-util-is@1.0.3  MIT
   cors@2.8.6  MIT  (optional)
+  crc-32@1.2.2  Apache-2.0
+  crc32-stream@7.0.1  MIT
   cross-spawn@7.1.2  MIT  (optional)
   data-urls@8.0.0  MIT
   debug@2.6.9  MIT
@@ -295,7 +313,10 @@ Packages: 519. Licenses: MIT 391, Apache-2.0 81, ISC 21, BSD-2-Clause 7, BSD-3-C
   es-set-tostringtag@2.1.0  MIT
   escape-html@1.0.3  MIT
   etag@1.8.1  MIT
+  event-target-shim@5.0.1  MIT
   eventemitter3@5.0.1  MIT
+  events@3.3.0  MIT
+  events-universal@1.0.1  Apache-2.0
   eventsource@3.0.7  MIT  (optional)
   eventsource@4.1.1  MIT
   eventsource-parser@3.1.1  MIT
@@ -303,9 +324,10 @@ Packages: 519. Licenses: MIT 391, Apache-2.0 81, ISC 21, BSD-2-Clause 7, BSD-3-C
   express@5.3.0  MIT
   express-rate-limit@8.5.2  MIT  (optional)
   fast-deep-equal@3.1.3  MIT
+  fast-fifo@1.3.2  MIT
   fast-uri@3.1.9  BSD-3-Clause
   feaxios@0.0.23  MIT
-  fflate@0.8.3  MIT
+  fflate@0.8.4  MIT
   file-type@22.3.0  MIT
   finalhandler@2.1.1  MIT
   find-up@4.1.0  MIT
@@ -345,6 +367,7 @@ Packages: 519. Licenses: MIT 391, Apache-2.0 81, ISC 21, BSD-2-Clause 7, BSD-3-C
   is-potential-custom-element-name@1.0.1  MIT
   is-promise@4.0.0  MIT
   is-retry-allowed@3.0.0  MIT
+  is-stream@4.0.1  MIT
   is-url@1.2.4  MIT
   isarray@1.0.0  MIT
   isexe@2.0.0  ISC  (optional)
@@ -357,8 +380,8 @@ Packages: 519. Licenses: MIT 391, Apache-2.0 81, ISC 21, BSD-2-Clause 7, BSD-3-C
   js-sha3@0.16.0  MIT
   js-sha3@0.8.0  MIT
   js-sha512@0.8.0  MIT
-  js-yaml@5.5.1  MIT
-  jsdom@31.0.1  MIT
+  js-yaml@5.6.0  MIT
+  jsdom@31.3.0  MIT
   json-bigint@1.0.0  MIT
   json-schema-traverse@1.0.0  MIT
   json-schema-typed@8.0.2  BSD-2-Clause  (optional)
@@ -368,8 +391,8 @@ Packages: 519. Licenses: MIT 391, Apache-2.0 81, ISC 21, BSD-2-Clause 7, BSD-3-C
   libpg-query@18.3.0  MIT
   lie@3.3.0  MIT
   locate-path@5.0.0  MIT
-  lru-cache@11.5.3  BlueOak-1.0.0
-  marked@18.4.0  MIT
+  lru-cache@11.6.0  BlueOak-1.0.0
+  marked@18.4.1  MIT
   math-intrinsics@1.1.0  MIT
   media-typer@1.1.0  MIT
   media-typer@2.0.0  MIT
@@ -379,15 +402,17 @@ Packages: 519. Licenses: MIT 391, Apache-2.0 81, ISC 21, BSD-2-Clause 7, BSD-3-C
   mime-db@1.54.0  MIT
   mime-types@2.1.35  MIT
   mime-types@3.0.2  MIT
-  mppx@0.22.13  MIT
+  minimatch@11.0.13  BlueOak-1.0.0
+  mppx@0.22.14  MIT
   ms@2.0.0  MIT
   ms@2.1.3  MIT
-  music-metadata@12.8.1  MIT
+  music-metadata@12.8.5  MIT
   nanoid@6.0.2  MIT
   negotiator@0.6.4  MIT
   negotiator@1.0.0  MIT
   node-addon-api@8.9.2  MIT
   node-fetch@2.7.0  MIT
+  normalize-path@3.0.0  MIT
   object-assign@4.1.1  MIT  (optional)
   object-inspect@1.13.4  MIT
   on-finished@2.4.1  MIT
@@ -423,8 +448,8 @@ Packages: 519. Licenses: MIT 391, Apache-2.0 81, ISC 21, BSD-2-Clause 7, BSD-3-C
   pgpass@1.0.5  MIT
   pixelmatch@5.3.0  ISC
   pkce-challenge@5.0.1  MIT  (optional)
-  playwright@1.65.1  Apache-2.0
-  playwright-core@1.65.1  Apache-2.0
+  playwright@1.66.0  Apache-2.0
+  playwright-core@1.66.0  Apache-2.0
   pngjs@5.0.0  MIT
   pngjs@6.0.0  MIT
   pngjs@7.0.0  MIT
@@ -432,18 +457,21 @@ Packages: 519. Licenses: MIT 391, Apache-2.0 81, ISC 21, BSD-2-Clause 7, BSD-3-C
   postgres-bytea@1.0.1  MIT
   postgres-date@1.0.7  MIT
   postgres-interval@1.2.0  MIT
-  posthog-node@6.8.3  MIT
+  posthog-node@6.9.0  MIT
   pptxgenjs@4.0.1  MIT
+  process@0.11.10  MIT
   process-nextick-args@2.0.1  MIT
   proxy-addr@2.0.8  MIT
   proxy-from-env@2.1.0  MIT
   punycode@2.3.1  MIT
   qrcode@1.5.4  MIT
   qs@6.16.1  BSD-3-Clause
-  railway@3.19.0  MIT
+  railway@3.22.0  MIT
   range-parser@1.2.1  MIT
   raw-body@3.0.2  MIT
   readable-stream@2.3.8  MIT
+  readable-stream@4.8.0  MIT
+  readdir-glob@3.0.0  Apache-2.0
   redis@6.4.0  MIT
   regenerator-runtime@0.13.11  MIT
   require-directory@2.1.1  MIT
@@ -470,20 +498,25 @@ Packages: 519. Licenses: MIT 391, Apache-2.0 81, ISC 21, BSD-2-Clause 7, BSD-3-C
   smol-toml@1.9.0  BSD-3-Clause
   split2@4.2.0  ISC
   statuses@2.0.2  MIT
+  streamx@2.28.1  MIT
   string-width@4.2.3  MIT
   string_decoder@1.1.1  MIT
+  string_decoder@1.4.0  MIT
   strip-ansi@6.0.1  MIT
   stripe@23.3.0  MIT
   strtok3@10.8.0  MIT
   structured-headers@2.1.0  MIT
+  tar-stream@3.3.0  MIT
+  teex@1.0.1  MIT
   tesseract.js@7.0.0  Apache-2.0
   tesseract.js-core@7.0.0  Apache-2.0
+  text-decoder@1.2.7  Apache-2.0
   tinycolor2@1.6.0  MIT
-  tldts@7.4.10  MIT
-  tldts-core@7.4.10  MIT
+  tldts@7.6.8  MIT
+  tldts-core@7.6.8  MIT
   toidentifier@1.0.1  MIT
   token-types@6.2.0  MIT
-  tough-cookie@6.0.2  BSD-3-Clause
+  tough-cookie@6.1.1  BSD-3-Clause
   tr46@0.0.3  MIT
   tr46@7.0.0  MIT
   ts-custom-error@3.3.1  MIT
@@ -509,14 +542,14 @@ Packages: 519. Licenses: MIT 391, Apache-2.0 81, ISC 21, BSD-2-Clause 7, BSD-3-C
   webidl-conversions@3.0.1  BSD-2-Clause
   webidl-conversions@8.0.1  BSD-2-Clause
   whatwg-mimetype@5.0.0  MIT
-  whatwg-url@17.3.0  MIT
+  whatwg-url@17.3.2  MIT
   whatwg-url@5.0.0  MIT
   which@2.0.2  ISC  (optional)
   which-module@2.0.1  ISC
   win-guid@0.2.1  MIT
   wrap-ansi@6.2.0  MIT
   wrappy@1.0.2  ISC
-  write-excel-file@4.1.1  MIT
+  write-excel-file@4.1.13  MIT
   ws@8.23.1  MIT
   xml-name-validator@5.0.0  Apache-2.0
   xml-parse-from-string@1.0.1  MIT
@@ -527,6 +560,7 @@ Packages: 519. Licenses: MIT 391, Apache-2.0 81, ISC 21, BSD-2-Clause 7, BSD-3-C
   y18n@4.0.3  ISC
   yargs@15.4.1  MIT
   yargs-parser@18.1.3  ISC
+  zip-stream@7.0.5  MIT
   zlibjs@0.3.1  MIT
   zod@4.6.7  MIT
   zod-to-json-schema@3.25.2  ISC  (optional)
@@ -710,7 +744,7 @@ Packages: 78. Licenses: MIT 64, Apache-2.0 14.
   commander@15.0.0  MIT
   eventemitter3@5.0.1  MIT
   isows@1.0.7  MIT
-  mppx@0.22.13  MIT
+  mppx@0.22.14  MIT
   ox@0.14.71  MIT
   structured-headers@2.1.0  MIT
   undici-types@8.14.0  MIT

@@ -64,5 +64,5 @@ export default defineRailway(() => {
   const worker = service("agent402-worker", workerConfig);
   // Variables stay owned by Railway: this file neither declares nor deletes
   // any service variable.
-  return project("agent402", { resources: [facilitator, worker], variables: { managed: false } } as Parameters<typeof project>[1]);
+  return project("agent402", { resources: [facilitator, worker], variables: { managed: false } });
 });

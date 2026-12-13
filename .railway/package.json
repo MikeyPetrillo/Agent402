@@ -4,7 +4,7 @@
   "description": "Railway IaC SDK for evaluating .railway/railway.ts with railway config plan.",
   "type": "module",
   "dependencies": {
-    "railway": "3.20.2"
+    "railway": "3.22.0"
   },
   "devDependencies": {
     "typescript": "5.9.3"
