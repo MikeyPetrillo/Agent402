@@ -132,11 +132,8 @@ const ctx = { baseUrl: "https://agent402.tools", catalog: {}, prices: {}, networ
   ok(listed.length > 0 && !listed.some((t) => /%7b/i.test(String(t.route || t.url || ""))), `/api/index/tools rows: none on the escaped path (${listed.length})`);
   ok(listed.filter((t) => String(t.route || "").split("?")[0] === PAY_PATH).length <= 1, "and at most one on the template");
   await new Promise((r) => setTimeout(r, 5));
-  for (let i = 0; i < 20000; i++) {
-    await new Promise((r) => setImmediate(r));
-    const st = idx._routeIndexStatsForTest();
-    if (!st.pending && !st.partial && !st.rebuilding) break;
-  }
+  // Bounded by the clock, not a count of turns (scripts/lib/route-index-settle.js).
+  { const r = await (await import("./lib/route-index-settle.js")).routeIndexSettled(idx); if (!r.settled) throw new Error(`the route index did not settle in ${r.ms.toFixed(0)} ms: ${JSON.stringify(r.stats)}`); }
   const routed = (idx.routeQuery({ query: "orders pay", top: 50, include: "external", ...ctx }).results || []).filter((r) => r.seller === O);
   ok(!routed.some((r) => /%7b/i.test(String(r.url || r.route || ""))), `the router lists no row on the escaped path (${routed.length} rows)`);
 }

@@ -36,14 +36,13 @@ if (process.env.ROUTE_RETENTION_CHILD !== "1") {
   const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
   const cache = xi._cacheForTests();
   const ctx = { baseUrl: "https://agent402.tools", catalog: {}, prices: {}, network: "base", toolCount: 0, walletName: "w" };
+  const { routeIndexSettled } = await import("./lib/route-index-settle.js");
+  // Bounded by the clock (scripts/lib/route-index-settle.js): a wait that ends
+  // unsettled fails here by name, never as a wrong count.
   const settle = async () => {
-    await new Promise((r) => setTimeout(r, 5));
-    for (let i = 0; i < 20000; i++) {
-      await new Promise((r) => setImmediate(r));
-      const s = xi._routeIndexStatsForTest();
-      if (!s.pending && !s.partial && !s.rebuilding) return s;
-    }
-    return xi._routeIndexStatsForTest();
+    const r = await routeIndexSettled(xi);
+    if (!r.settled) ok(false, `the route index settles (still ${JSON.stringify(r.stats)} after ${r.ms.toFixed(0)} ms)`);
+    return r.stats;
   };
   const collect = async () => { globalThis.gc(); await new Promise((r) => setTimeout(r, 20)); globalThis.gc(); };
   const found = (q, o) => xi.routeQuery({ query: q, top: 10, include: "external", ...ctx }).results.some((r) => r.seller === o);
