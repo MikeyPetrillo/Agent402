@@ -844,6 +844,31 @@ if (process.platform !== "win32") {
       // lock's name refuses at the wait's end, never a spin.
       writeFileSync(`${SPEND_FILE()}.lock`, JSON.stringify({ pid: 2 ** 31 - 2, run: "gone", token: "t" }));
       ok(createSpendBook({ file: SPEND_FILE() }).reserve(0.1, 10).ok === true && !existsSync(`${SPEND_FILE()}.lock`), "a lock naming a stopped holder is taken over and the payment counted");
+      // A live holder (another proxy, paused) keeps its lock however old it is:
+      // the payment is refused, nothing is written over its record, and once
+      // the holder has stopped its lock is taken over and the payment counted.
+      {
+        const { utimesSync } = await import("node:fs");
+        const lockPath = `${SPEND_FILE()}.lock`;
+        const holderSrc = `import { lockBeside } from ${JSON.stringify(new URL("./staged-write.js", import.meta.url).href)};
+          const r = lockBeside(${JSON.stringify(SPEND_FILE())}); process.stdout.write(r ? "locked\\n" : "no\\n"); setInterval(() => {}, 1000);`;
+        const holder = spawn(process.execPath, ["--input-type=module", "-e", holderSrc], { stdio: ["ignore", "pipe", "ignore"] });
+        const reap = () => { try { process.kill(holder.pid, "SIGKILL"); } catch { /* gone */ } };
+        process.on("exit", reap);
+        await new Promise((r) => holder.stdout.on("data", (b) => { if (String(b).includes("locked")) r(); }));
+        process.kill(holder.pid, "SIGSTOP");
+        const theirs = readFileSync(lockPath, "utf8");
+        const old = (Date.now() - 11 * 60_000) / 1000;
+        utimesSync(lockPath, old, old);
+        const recBefore = readFileSync(SPEND_FILE(), "utf8");
+        let pausedErr = null; try { createSpendBook({ file: SPEND_FILE() }).reserve(0.1, 10); } catch (e) { pausedErr = e; }
+        ok(JSON.parse(theirs).pid === holder.pid && pausedErr && /locked/.test(pausedErr.message) && readFileSync(lockPath, "utf8") === theirs && readFileSync(SPEND_FILE(), "utf8") === recBefore, `a lock held eleven minutes by a live, paused proxy is never taken over: the payment is refused and the record left as it is (${pausedErr?.message})`);
+        process.kill(holder.pid, "SIGKILL");
+        await new Promise((r) => holder.on("exit", r));
+        process.off("exit", reap);
+        const counted = createSpendBook({ file: SPEND_FILE() }).reserve(0.1, 10);
+        ok(counted.ok === true && !existsSync(lockPath) && JSON.parse(readFileSync(SPEND_FILE(), "utf8")).signedUsd > JSON.parse(recBefore).signedUsd, "control: once that proxy has stopped, its lock is taken over and the payment counted");
+      }
       mkdirSync(`${SPEND_FILE()}.lock`);
       const t0 = Date.now();
       let dirErr = null; try { createSpendBook({ file: SPEND_FILE() }).reserve(0.1, 10); } catch (e) { dirErr = e; }

@@ -23,14 +23,17 @@
 // dropped while the file can be read (updateSpendFile).
 import { dirname, join } from "node:path";
 import { ensureConfigDir } from "./config-dir.js";
-import { writeFileStaged, readOwnFile, lockBeside } from "./staged-write.js";
+import { execFileSync } from "node:child_process";
+import { writeFileStaged, readOwnFile, lockBeside, processStartOf } from "./staged-write.js";
 
 const MICRO = 1_000_000;
 // How long a change waits for the lock in the call that makes it, how long a
 // retry waits, and how often one runs. A lock is held for one read and one
-// flushed write (milliseconds); a lock whose holder is not alive is taken
-// over at once, and one that names no holder (an earlier version's) once it is
-// older than LOCK_STALE_MS (./staged-write.js lockBeside).
+// flushed write (milliseconds); a lock whose holder has stopped (its pid gone,
+// or reused by another process: the start time differs) is taken over at
+// once, one whose holder is alive never (however long it is paused), and one
+// that names no holder (an earlier version's) once it is older than
+// LOCK_STALE_MS (./staged-write.js lockBeside).
 const LOCK_WAIT_MS = 250;
 const RETRY_WAIT_MS = 50;
 const RETRY_EVERY_MS = 100;
@@ -167,13 +170,27 @@ export class SpendLedger {
   }
 }
 
+/** A pid's start time outside Linux (where ./staged-write.js reads /proc):
+ *  `ps -o lstart=` under a fixed locale and time zone, so every server reads
+ *  one process's start alike; null when ps cannot say. */
+export function psStartOf(pid) {
+  if (process.platform === "win32" || !Number.isInteger(pid) || pid <= 0) return null;
+  try {
+    const out = execFileSync("/bin/ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", timeout: 2_000, stdio: ["ignore", "pipe", "ignore"], env: { LC_ALL: "C", LANG: "C", TZ: "UTC" } }).trim();
+    return out ? `ps:${out}` : null;
+  } catch { return null; }
+}
+/** How every writer of the spend file reads a pid's start time. */
+export const lockStartOf = (pid) => processStartOf(pid, psStartOf);
+
 /** An exclusive lock beside `file` (`<file>.lock`), shared by every writer
- *  of it (./staged-write.js lockBeside: taken over only from a holder that is
- *  not alive); returns the release (its held() says whether the lock is still
- *  this hold's), or null when it cannot be taken inside `waitMs`. Never a
- *  release that holds nothing: a caller that gets null writes nothing. */
-export function lockFile(file, { waitMs = LOCK_WAIT_MS, staleMs = LOCK_STALE_MS } = {}) {
-  return lockBeside(file, { waitMs, staleMs });
+ *  of it (./staged-write.js lockBeside: taken over only from a holder that
+ *  has stopped, never from one that is alive); returns the release (its
+ *  held() says whether the lock is still this hold's), or null when it
+ *  cannot be taken inside `waitMs`. Never a release that holds nothing: a
+ *  caller that gets null writes nothing. */
+export function lockFile(file, { waitMs = LOCK_WAIT_MS, staleMs = LOCK_STALE_MS, alive, now } = {}) {
+  return lockBeside(file, { waitMs, staleMs, startOf: lockStartOf, ...(alive ? { alive } : {}), ...(now ? { now } : {}) });
 }
 
 /** The spend file's document: `{}` when it does not exist. Throws when it is
@@ -260,7 +277,8 @@ function retryLater(file, q) {
   if (!q.onExit) {
     // At exit the lock is waited for past LOCK_STALE_MS (a stopped holder's
     // lock is taken over at once, one naming no holder after that bound), so
-    // a confirmed record lands unless a live server holds the lock throughout.
+    // a confirmed record lands unless a live server holds the lock throughout
+    // (a paused one: its lock is never taken, so nothing is written over).
     q.onExit = () => { flushSpendFile(file, { waitMs: LOCK_STALE_MS + 1_000 }); };
     process.on("exit", q.onExit);
   }

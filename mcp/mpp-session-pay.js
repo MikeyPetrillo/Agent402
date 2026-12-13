@@ -45,7 +45,9 @@ export const DEFAULT_DEPOSIT_CALLS = 10;
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 // A lock is held for one read and one write; a stopped holder's is taken over
 // at once, and one naming no holder once it is ten seconds old
-// (./spend-ledger.js lockFile), so this wait outlasts any such lock.
+// (./spend-ledger.js lockFile), so this wait outlasts any such lock. A live
+// holder's (a paused server) is never taken over: the write throws at the
+// wait's end and the channel is kept in this process (./pay-any.js keep).
 const SESSION_LOCK_WAIT_MS = 11_000;
 const INTEGER = /^[0-9]{1,30}$/;
 const lower = (s) => String(s || "").toLowerCase();
