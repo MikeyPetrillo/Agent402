@@ -15,11 +15,12 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { RETIRED_TOOLS, RETIRED_PACKS, RETIRED_DOCS } from "../src/retired-tools.js";
+import { fileURLToPath } from "node:url";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 
-const ROOT = new URL("..", import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const TREES = ["src", "wiki", "docs", "plugins", "mcp", "client", "tollbooth", "adapters", "openclaw", "README.md"];
 // History, the registry itself and generated records name retired addresses on purpose.
 const NOT_READ = [/^src\/changelog\.js$/, /^CHANGELOG\.md$/, /^src\/retired-tools\.js$/, /^src\/generated\//, /(^|\/)node_modules\//, /(^|\/)CHANGELOG\.md$/, /(^|\/)test[^/]*\.m?js$/, /(^|\/)package(-lock)?\.json$/];

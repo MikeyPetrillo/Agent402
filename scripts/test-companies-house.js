@@ -18,6 +18,7 @@ import { WALLET_ONLY_SLUGS } from "../src/pow.js";
 import { FREE_TIER_SLUGS } from "../src/free-tier.js";
 import { envGatedTools } from "./published-slugs.js";
 import { bootPaidServer } from "./lib/paid-boot.js";
+import { fileURLToPath } from "node:url";
 
 let pass = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { console.error("FAIL:", m); process.exit(1); } };
@@ -219,7 +220,7 @@ ok(CH_STARTS_PER_WINDOW_TOTAL * (CH_SOURCE_WINDOW_MS / CH_WINDOW_MS) <= CH_SOURC
       if (!allowed.has(rel) && readFileSync(p, "utf8").includes(CH_API_HOST)) offenders.push(rel);
     }
   };
-  walk(new URL("../src", import.meta.url).pathname);
+  walk(fileURLToPath(new URL("../src", import.meta.url)));
   ok(offenders.length === 0, `only the kit and its pace name the API host (others: ${offenders.join(", ") || "none"})`);
 }
 
