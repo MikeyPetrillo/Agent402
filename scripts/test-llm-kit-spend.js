@@ -39,6 +39,12 @@ const ok = (c, m) => { assert.ok(c, m); n++; };
 // Expectations are computed from the private table, never typed here.
 {
   const R = upstreamCosts().openai;
+  // The rows this block reads, by name: a table without one (the placeholder
+  // file, docs/example-upstream-costs.json, run by test-example-costs-suites.js)
+  // fails here naming the row, never with a TypeError.
+  const READS = ["gpt-4o", "gpt-4.1", "gpt-4o-mini", "gpt-4.1-mini", "o3-mini", "o3"];
+  const lacking = READS.filter((k) => !Object.hasOwn(R, k));
+  if (lacking.length) { console.error(`FAIL - test-llm-kit-spend: the cost table has no openai row for ${lacking.join(", ")}`); process.exit(1); }
   const both = (k) => Math.round((R[k].prompt + R[k].completion) * 1e6) / 1e6;
   const u = { prompt_tokens: 1_000_000, completion_tokens: 1_000_000 };
   for (const k of ["gpt-4o", "gpt-4.1", "gpt-4o-mini", "o3-mini", "o3"]) ok(openaiCostUsd(k, u) === both(k), `${k}: input + output rates from its row`);
