@@ -24,8 +24,7 @@
 // Every value read here is a number, an address or an identifier of a fixed
 // shape; no text the seller wrote is passed on.
 import { join } from "node:path";
-import { readFileSync } from "node:fs";
-import { writeFileStaged } from "./staged-write.js";
+import { writeFileStaged, readOwnFile } from "./staged-write.js";
 import { TEMPO_CHAIN_ID, TEMPO_CAIP2, TEMPO_USDC } from "./mpp-pay.js";
 
 export const SESSION_DECIMALS = 6;
@@ -43,6 +42,9 @@ export const SESSION_IDLE_MS = 5 * 60_000;
 export const DEFAULT_DEPOSIT_CALLS = 10;
 
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
+// A lock is held for one read and one write; one older than ten seconds is
+// taken over (./spend-ledger.js lockFile), so this wait outlasts any holder.
+const SESSION_LOCK_WAIT_MS = 11_000;
 const INTEGER = /^[0-9]{1,30}$/;
 const lower = (s) => String(s || "").toLowerCase();
 
@@ -239,7 +241,7 @@ export function otherServersHeld({ dir, pid = process.pid, alive = pidAlive, rea
   if (!dir) return [];
   let doc;
   try {
-    const read = readFile || ((f) => readFileSync(f, "utf8"));
+    const read = readFile || ((f) => readOwnFile(f));
     doc = JSON.parse(read(join(dir, SESSIONS_FILE)));
   } catch { return []; }
   const rows = Array.isArray(doc?.channels) ? doc.channels : [];
@@ -290,7 +292,7 @@ export function createSessionStore({ dir, pid = process.pid, alive = pidAlive, l
   const file = join(dir, SESSIONS_FILE);
   const readRows = (fs) => {
     let doc;
-    try { doc = JSON.parse(fs.readFileSync(file, "utf8")); } catch (e) {
+    try { doc = JSON.parse(readOwnFile(file)); } catch (e) {
       if (e?.code === "ENOENT") return [];
       // An unreadable file is kept aside, never overwritten: its rows may
       // still name a channel holding a deposit.
@@ -303,7 +305,16 @@ export function createSessionStore({ dir, pid = process.pid, alive = pidAlive, l
   async function update(fn) {
     const fs = await import("node:fs");
     ensureDir?.(dir);
-    const unlock = lock ? lock(file) : () => {};
+    // Under the file's lock (./spend-ledger.js lockFile): a lock another
+    // server holds is waited for, without holding the event loop, for as long
+    // as a lock can be held; a write that still cannot take it throws (the
+    // caller names it), never written without the lock.
+    let unlock = lock ? lock(file, { waitMs: 10 }) : () => {};
+    for (const until = Date.now() + SESSION_LOCK_WAIT_MS; !unlock && Date.now() < until;) {
+      await new Promise((r) => setTimeout(r, 25 + Math.floor(Math.random() * 25)));
+      unlock = lock(file, { waitMs: 10 });
+    }
+    if (!unlock) throw new Error(`${file} is locked by another server`);
     try {
       const rows = fn(readRows(fs));
       writeFileStaged(file, JSON.stringify({ version: 1, unit: "base units", channels: rows }) + "\n");
@@ -319,7 +330,7 @@ export function createSessionStore({ dir, pid = process.pid, alive = pidAlive, l
      *  this wallet that nobody has taken over: a read, no lock, no write. */
     hasOrphans: (payer) => {
       let doc;
-      try { doc = JSON.parse(readFileSync(file, "utf8")); } catch { return false; }
+      try { doc = JSON.parse(readOwnFile(file)); } catch { return false; }
       const rows = Array.isArray(doc?.channels) ? doc.channels : [];
       return rows.some((r) => r && typeof r === "object" && String(r.payer || "").toLowerCase() === String(payer || "").toLowerCase() && r.pid !== pid && !alive(r.pid));
     },

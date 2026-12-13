@@ -11,7 +11,10 @@
 //   2. a writeFileSync or copyFileSync followed within a few lines by a
 //      renameSync outside the helper: a stage that opens by path with no
 //      O_EXCL | O_NOFOLLOW;
-//   3. the two copies of the helper differing.
+//   3. an append or a mode change by path (appendFileSync, chmodSync, an
+//      openSync with an "a" flag): it follows a link planted at the name;
+//      append through appendOwnFile and set a mode through the descriptor;
+//   4. the two copies of the helper differing.
 // Controls: each pattern is matched on a sample of the old code, and the
 // helper's own code and an exclusive openSync stage are not.
 //
@@ -37,6 +40,7 @@ export function findingsOf(text) {
   const lines = text.split("\n");
   lines.forEach((l, i) => {
     if (PID_TMP.test(l)) out.push({ line: i + 1, rule: "a temp path built from process.pid" });
+    if (/(?<![\w.])(?:fs\.)?(?:appendFileSync|chmodSync|lchmodSync)\s*\(/.test(l) || /\bopenSync\s*\([^,()]+,\s*["'`]a\+?["'`]/.test(l)) out.push({ line: i + 1, rule: "an append or a mode change by path, which follows a link planted at the name" });
     if (/\b(?:writeFileSync|copyFileSync)\s*\(/.test(l)) {
       const ahead = lines.slice(i, i + WINDOW).join("\n");
       if (/\brenameSync\s*\(/.test(ahead)) out.push({ line: i + 1, rule: "a writeFileSync or copyFileSync staged and renamed outside the helper" });
@@ -57,10 +61,14 @@ function* walk(dir) {
 
 // Controls: the old writers' code is caught; the helper and an exclusive stage are not.
 ok(findingsOf("      const tmp = `${file}.${process.pid}.tmp`;\n      writeFileSync(tmp, out, { mode: 0o600 });\n      renameSync(tmp, file);").length === 2, "control: the old staging code is caught on both rules");
-ok(findingsOf("  const tmp = `${dest}.${randomBytes(6).toString(\"hex\")}.tmp`;\n  copyFileSync(path, tmp);\n  chmodSync(tmp, 0o600);\n  renameSync(tmp, dest);").length === 1, "control: a copyFileSync staged by path is caught");
+ok(findingsOf("  const tmp = `${dest}.${randomBytes(6).toString(\"hex\")}.tmp`;\n  copyFileSync(path, tmp);\n  chmodSync(tmp, 0o600);\n  renameSync(tmp, dest);").length === 2, "control: a copyFileSync staged by path, and its chmod by path, are caught");
 ok(findingsOf(readFileSync(join(ROOT, "mcp/staged-write.js"), "utf8")).length === 0, "control: the helper's own code is not a finding");
 ok(findingsOf("  try { fd = openSync(tmp, createFlags, 0o600); } catch (e) { throw linkRefusal(e); }\n  try { writeAll(fd); } finally { closeSync(fd); }\n  renameSync(tmp, path);").length === 0, "control: an exclusive openSync stage is not a finding");
 ok(findingsOf("writeFileSync(file, pk + \"\\n\", { mode: 0o600, flag: \"wx\" });").length === 0, "control: a create-only write with no rename is not a finding");
+// The receipt log's old append (open "a", chmod and append by path) is caught
+// on each of its three lines; a descriptor's fchmodSync and appendOwnFile are not.
+ok(findingsOf("  closeSync(openSync(file, \"a\", 0o600));\n  if (process.platform !== \"win32\") { try { chmodSync(file, 0o600); } catch { /* owner set it */ } }\n  appendFileSync(file, JSON.stringify(line) + \"\\n\", { mode: 0o600 });").length === 3, "control: an append, a chmod and an open \"a\" by path are caught");
+ok(findingsOf("    if (process.platform !== \"win32\") fchmodSync(fd, mode);\n    appendOwnFile(file, JSON.stringify(line) + \"\\n\", { mode: 0o600 });\n  const fd = openSync(lock, \"wx\", 0o600);").length === 0, "control: fchmodSync, appendOwnFile and an exclusive open are not findings");
 
 let scanned = 0;
 for (const tree of TREES) {

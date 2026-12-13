@@ -10,15 +10,30 @@
 // The file is written only while one of these caps is set.
 //
 // Amounts are kept as whole micro-dollars, so repeated small calls never
-// drift. A file that exists but cannot be read refuses paid calls with its
-// path named, rather than starting the count again from zero.
-import { readFileSync, openSync, closeSync, unlinkSync, statSync } from "node:fs";
+// drift. A file that exists but cannot be read (or is not a plain file this
+// user owns, ./staged-write.js readOwnFile) refuses paid calls with its path
+// named, rather than starting the count again from zero.
+//
+// Every write to the spend file (this ledger, ./outside-caps.js and
+// ./held-payments.js) is one change made under the file's lock (lockFile).
+// A change waits a short while for the lock; when another server holds it
+// longer, the change is kept in this process (counted by every read here at
+// once) and written by a retry as soon as the lock is free, or at exit: a
+// confirmed payment's record is never written without the lock and never
+// dropped while the file can be read (updateSpendFile).
+import { openSync, closeSync, unlinkSync, lstatSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ensureConfigDir } from "./config-dir.js";
-import { writeFileStaged } from "./staged-write.js";
+import { writeFileStaged, readOwnFile } from "./staged-write.js";
 
 const MICRO = 1_000_000;
-const LOCK_WAIT_MS = 1_000;
+// How long a change waits for the lock in the call that makes it, how long a
+// retry waits, and how often one runs. A lock is held for one read and one
+// flushed write (milliseconds); a lock older than LOCK_STALE_MS was left by a
+// writer that stopped and is taken over.
+const LOCK_WAIT_MS = 250;
+const RETRY_WAIT_MS = 50;
+const RETRY_EVERY_MS = 100;
 const LOCK_STALE_MS = 10_000;
 
 export const DAY_CAP_ENV = "AGENT402_MAX_USD_PER_DAY";
@@ -66,13 +81,9 @@ export class SpendLedger {
 
   /** The file's document; `{}` when it does not exist; throws when it exists but cannot be read. */
   _read() {
-    let text;
-    try { text = readFileSync(this.file, "utf8"); } catch (e) { if (e?.code === "ENOENT") return {}; throw this._unreadable(); }
-    try {
-      const doc = JSON.parse(text);
-      if (!doc || typeof doc !== "object" || Array.isArray(doc)) throw new Error("shape");
-      return doc;
-    } catch { throw this._unreadable(); }
+    let doc;
+    try { doc = readSpendFile(this.file); } catch { throw this._unreadable(); }
+    return withPendingChanges(this.file, doc);
   }
   _unreadable() { return new Error(`the spend ledger at ${this.file} cannot be read, so the daily and monthly caps cannot be checked; fix or remove that file`); }
 
@@ -131,18 +142,15 @@ export class SpendLedger {
     return ` (${parts.join("; ")})`;
   }
 
-  /** Add confirmed spend. No-op with no cap set or a non-positive amount. */
+  /** Add confirmed spend. No-op with no cap set or a non-positive amount.
+   *  Returns false when the change waits for the lock (it is counted here at
+   *  once and written by a retry); throws when its write failed (it is kept
+   *  and retried too). */
   record(amountUsd, ms = this.now()) {
-    if (!this.enabled || !(amountUsd > 0)) return;
+    if (!this.enabled || !(amountUsd > 0)) return true;
     const add = Math.round(amountUsd * MICRO);
     ensureConfigDir(dirname(this.file));
-    const unlock = this._lock();
-    try {
-      // An unreadable file is left as it is: the caps keep refusing until it
-      // is fixed or removed, and nothing is written over it.
-      let doc;
-      try { doc = this._read(); } catch { return; }
-      const target = this.file;
+    const r = updateSpendFile(this.file, (doc) => {
       const d = dayKey(ms), m = monthKey(ms);
       const days = {}, months = {};
       // Only the current and the previous period are kept.
@@ -153,30 +161,131 @@ export class SpendLedger {
       months[m] = (months[m] || 0) + add;
       // The outside-seller totals (./outside-caps.js) and the held payments
       // (./held-payments.js) share this file and are kept as they are.
-      const out = JSON.stringify({ version: 1, unit: "micro-USD", days, months, ...(doc.outside && typeof doc.outside === "object" ? { outside: doc.outside } : {}), ...(Array.isArray(doc.held) ? { held: doc.held } : {}) }) + "\n";
-      writeFileStaged(target, out);
-    } finally { unlock(); }
+      return { version: 1, unit: "micro-USD", days, months, ...(doc.outside && typeof doc.outside === "object" ? { outside: doc.outside } : {}), ...(Array.isArray(doc.held) ? { held: doc.held } : {}) };
+    });
+    if (r === "pending" && pendingWriteError(this.file)) throw pendingWriteError(this.file);
+    return r !== "pending";
   }
-
-  /** A short exclusive lock beside the file (two servers on one machine). */
-  _lock() { return lockFile(this.file); }
 }
 
-/** A short exclusive lock beside `file`, shared by every writer of it; returns the release. */
-export function lockFile(file) {
-  {
-    const lock = `${file}.lock`;
-    const until = Date.now() + LOCK_WAIT_MS;
-    for (;;) {
-      try { closeSync(openSync(lock, "wx", 0o600)); return () => { try { unlinkSync(lock); } catch { /* gone */ } }; }
-      catch (e) {
-        if (e?.code !== "EEXIST") return () => {};
-        try { if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) { unlinkSync(lock); continue; } } catch { continue; }
-        if (Date.now() > until) return () => {};
-        sleepSync(10);
-      }
+/** An exclusive lock beside `file` (`<file>.lock`, made with O_EXCL), shared
+ *  by every writer of it; returns the release, or null when it cannot be
+ *  taken inside `waitMs`. Never a release that holds nothing: a caller that
+ *  gets null writes nothing. */
+export function lockFile(file, { waitMs = LOCK_WAIT_MS, staleMs = LOCK_STALE_MS } = {}) {
+  const lock = `${file}.lock`;
+  const until = Date.now() + waitMs;
+  for (;;) {
+    try { closeSync(openSync(lock, "wx", 0o600)); return () => { try { unlinkSync(lock); } catch { /* gone */ } }; }
+    catch (e) {
+      if (e?.code !== "EEXIST") return null;
+      let stale = false;
+      try { stale = Date.now() - lstatSync(lock).mtimeMs > staleMs; } catch { /* released meanwhile: try again */ }
+      if (stale) { try { unlinkSync(lock); } catch { /* taken over by another */ } continue; }
+      if (Date.now() >= until) return null;
+      sleepSync(1 + Math.floor(Math.random() * 8));
     }
   }
+}
+
+/** The spend file's document: `{}` when it does not exist. Throws when it is
+ *  not a plain file this user owns or is not a JSON object. */
+export function readSpendFile(file) {
+  let text;
+  try { text = readOwnFile(file); } catch (e) { if (e?.code === "ENOENT") return {}; throw e; }
+  const doc = JSON.parse(text);
+  if (!doc || typeof doc !== "object" || Array.isArray(doc)) throw new Error(`${file} is not a JSON object`);
+  return doc;
+}
+
+// The changes this process made to a spend file that wait for its lock, per
+// file, in order. Each is a function from the document to the next one (it
+// never changes its input).
+const PENDING = new Map();
+
+/** `doc` with this process's waiting changes to `file` applied: what a read
+ *  in this process counts. */
+export function withPendingChanges(file, doc) {
+  const q = PENDING.get(file);
+  if (!q || !q.changes.length) return doc;
+  let d = doc;
+  for (const fn of q.changes) d = fn(d) || d;
+  return d;
+}
+
+/** Apply `change` (doc -> next doc) to the spend file under its lock. Returns
+ *  "written"; "pending" when the lock (or the write) did not go through: the
+ *  change is kept and retried until it lands, and at exit; or "unreadable"
+ *  when the file cannot be read: it is never written over, and the caps
+ *  refuse until it is fixed or removed, so the change is let go. With
+ *  `keep: false` a change that cannot be written now is not kept: "busy". */
+export function updateSpendFile(file, change, { waitMs = LOCK_WAIT_MS, keep = true } = {}) {
+  let q = PENDING.get(file);
+  if (!q) { q = { changes: [], timer: null, onExit: null, writeError: null }; PENDING.set(file, q); }
+  q.changes.push(change);
+  const r = flushSpendFile(file, { waitMs });
+  if (r === "pending" && !keep) {
+    const i = q.changes.indexOf(change);
+    if (i >= 0) q.changes.splice(i, 1);
+    settle(file, q);
+    return "busy";
+  }
+  return r;
+}
+
+/** Write the waiting changes to `file` in one locked step. */
+export function flushSpendFile(file, { waitMs = RETRY_WAIT_MS } = {}) {
+  const q = PENDING.get(file);
+  if (!q || !q.changes.length) return "written";
+  const unlock = lockFile(file, { waitMs });
+  if (!unlock) { retryLater(file, q); return "pending"; }
+  const taken = q.changes.slice();
+  try {
+    let doc;
+    try { doc = readSpendFile(file); } catch {
+      q.changes.splice(0, taken.length);
+      settle(file, q);
+      return "unreadable";
+    }
+    for (const fn of taken) doc = fn(doc) || doc;
+    try { writeFileStaged(file, JSON.stringify(doc) + "\n"); } catch (e) {
+      q.writeError = e;
+      retryLater(file, q);
+      return "pending";
+    }
+    q.changes.splice(0, taken.length);
+    q.writeError = null;
+    settle(file, q);
+    return "written";
+  } finally { unlock(); }
+}
+
+/** Why the last write of `file` that is still waiting failed, else null. */
+export const pendingWriteError = (file) => PENDING.get(file)?.writeError || null;
+/** How many changes to `file` wait for its lock in this process. */
+export const pendingChanges = (file) => PENDING.get(file)?.changes.length || 0;
+
+function retryLater(file, q) {
+  if (!q.onExit) {
+    // At exit the lock is waited for as long as a lock can be held (a lock
+    // older than LOCK_STALE_MS is taken over), so a confirmed record lands.
+    q.onExit = () => { flushSpendFile(file, { waitMs: LOCK_STALE_MS + 1_000 }); };
+    process.on("exit", q.onExit);
+  }
+  if (!q.timer) {
+    // A write that failed (a full disk) is retried more slowly than a lock.
+    const every = q.writeError ? 2_000 : RETRY_EVERY_MS;
+    // Unref'd: a process that ends meanwhile writes them at exit instead.
+    q.timer = setTimeout(() => { q.timer = null; flushSpendFile(file); }, every);
+    q.timer.unref?.();
+  }
+}
+
+function settle(file, q) {
+  if (q.changes.length) return;
+  if (q.timer) { clearTimeout(q.timer); q.timer = null; }
+  if (q.onExit) { process.off("exit", q.onExit); q.onExit = null; }
+  PENDING.delete(file);
 }
 
 /** The ledger for this process's environment. */

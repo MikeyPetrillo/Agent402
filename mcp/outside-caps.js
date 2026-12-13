@@ -22,11 +22,9 @@
 // for this wallet until a server takes them over, are counted here too.
 // A payment whose outcome is unknown is counted as spent (the safe direction).
 import { maxOf } from "./spread-safe.js";
-import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ensureConfigDir } from "./config-dir.js";
-import { writeFileStaged } from "./staged-write.js";
-import { dayKey, nextDayStart, lockFile } from "./spend-ledger.js";
+import { dayKey, nextDayStart, readSpendFile, withPendingChanges, updateSpendFile } from "./spend-ledger.js";
 import { otherServersHeld } from "./mpp-session-pay.js";
 
 export const OUTSIDE_ENV = Object.freeze({
@@ -75,10 +73,9 @@ export class OutsideCaps {
 
   /** The file's `outside` block for today: { totalMicro, sellers }. Throws when the file cannot be read. */
   _today(ms = this.now()) {
-    let doc = {};
-    try { doc = JSON.parse(readFileSync(this.file, "utf8")); } catch (e) {
-      if (e?.code !== "ENOENT") throw new Error(`the spend ledger at ${this.file} cannot be read, so the outside-seller caps cannot be checked; fix or remove that file`);
-      doc = {};
+    let doc;
+    try { doc = withPendingChanges(this.file, readSpendFile(this.file)); } catch {
+      throw new Error(`the spend ledger at ${this.file} cannot be read, so the outside-seller caps cannot be checked; fix or remove that file`);
     }
     const o = doc && typeof doc === "object" ? doc.outside : null;
     if (!o || o.day !== dayKey(ms)) return { totalMicro: 0, sellers: {} };
@@ -210,18 +207,15 @@ export class OutsideCaps {
   _record(micro, keys, ms = this.now()) {
     if (!(micro > 0)) return;
     ensureConfigDir(dirname(this.file));
-    const unlock = lockFile(this.file);
-    try {
-      let doc = {};
-      try { doc = JSON.parse(readFileSync(this.file, "utf8")); } catch (e) { if (e?.code !== "ENOENT") return; }
-      if (!doc || typeof doc !== "object" || Array.isArray(doc)) return;
+    // Under the spend file's lock; a change that waits for it is counted here
+    // at once and written as soon as the lock is free (./spend-ledger.js).
+    updateSpendFile(this.file, (doc) => {
       const day = dayKey(ms);
       const prev = doc.outside && doc.outside.day === day ? doc.outside : { day, totalMicro: 0, sellers: {} };
       const sellers = { ...(prev.sellers || {}) };
       for (const k of keys) sellers[k] = (Number(sellers[k]) || 0) + micro;
-      const out = { version: 1, unit: "micro-USD", ...doc, outside: { day, totalMicro: (Number(prev.totalMicro) || 0) + micro, sellers } };
-      writeFileStaged(this.file, JSON.stringify(out) + "\n");
-    } finally { unlock(); }
+      return { version: 1, unit: "micro-USD", ...doc, outside: { day, totalMicro: (Number(prev.totalMicro) || 0) + micro, sellers } };
+    });
   }
 }
 

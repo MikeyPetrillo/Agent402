@@ -2,12 +2,13 @@
 // register() is what OpenClaw's loader calls - several times per gateway start
 // (discovery, activation, per session), so registration is idempotent and the
 // proxy is started once as a plugin service.
-import { existsSync, readFileSync, mkdirSync, writeFileSync, chmodSync } from "node:fs";
+import { mkdirSync, openSync, writeSync, fchmodSync, closeSync, constants as fsConstants } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { buildProvider, setActiveProxy, setCachedRoutes, DEFAULT_PORT, PLUGIN_ID } from "./provider.js";
 import { startProxy, loadRoutes, DEFAULT_UPSTREAM } from "./proxy.js";
 import { stripTrailingSlashes } from "./models.js";
+import { readOwnFile } from "./staged-write.js";
 import { acceptUsd, acceptAmount, guardSignedAmount, acceptValidityTooLong, MAX_VALIDITY_SECONDS } from "./known-assets.js";
 export { acceptUsd, acceptAmount, signedPaymentProblem, signedValidityProblem, KNOWN_ASSETS, MAX_VALIDITY_SECONDS } from "./known-assets.js";
 
@@ -42,14 +43,21 @@ export async function createWalletFile(file) {
   const { generatePrivateKey, privateKeyToAccount } = accounts;
   const pk = generatePrivateKey();
   mkdirSync(join(file, ".."), { recursive: true, mode: 0o700 });
+  let fd;
   try {
-    writeFileSync(file, pk + "\n", { mode: 0o600, flag: "wx" }); // never overwrite an existing key
+    // Created only when missing (never an existing file, never through a link).
+    fd = openSync(file, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | (fsConstants.O_NOFOLLOW || 0), 0o600);
   } catch (e) {
     if (e?.code !== "EEXIST") throw e;
-    const held = readFileSync(file, "utf8").trim();
+    const held = readOwnFile(file).trim();
     return WALLET_KEY_SHAPE.test(held) ? { address: privateKeyToAccount(held).address, file, created: false } : null;
   }
-  try { chmodSync(file, 0o600); } catch { /* best effort (a filesystem without modes) */ }
+  try {
+    try { fchmodSync(fd, 0o600); } catch { /* best effort (a filesystem without modes) */ }
+    const buf = Buffer.from(pk + "\n", "utf8");
+    let off = 0;
+    while (off < buf.length) off += writeSync(fd, buf, off, buf.length - off);
+  } finally { closeSync(fd); }
   return { address: privateKeyToAccount(pk).address, file, created: true };
 }
 
@@ -63,7 +71,8 @@ export function resolveWalletKey(pluginConfig = {}) {
     (process.env.AGENT402_WALLET_KEY || "").trim(),
   ];
   for (const f of [WALLET_KEY_FILE(), CONFIG_WALLET_KEY_FILE()]) {
-    try { if (existsSync(f)) cands.push(readFileSync(f, "utf8").trim()); } catch { /* unreadable */ }
+    // Read only a plain file this user owns (./staged-write.js readOwnFile).
+    try { cands.push(readOwnFile(f).trim()); } catch { /* missing or refused */ }
   }
   return cands.find((k) => WALLET_KEY_SHAPE.test(k)) || null;
 }
@@ -74,7 +83,7 @@ export function resolveCreditsKey(pluginConfig = {}) {
   if (fromCfg) return fromCfg;
   const fromEnv = (process.env.AGENT402_CREDITS_KEY || "").trim();
   if (fromEnv) return fromEnv;
-  try { if (existsSync(CREDITS_KEY_FILE())) return readFileSync(CREDITS_KEY_FILE(), "utf8").trim(); } catch { /* unreadable */ }
+  try { return readOwnFile(CREDITS_KEY_FILE()).trim(); } catch { /* missing or refused */ }
   return null;
 }
 
