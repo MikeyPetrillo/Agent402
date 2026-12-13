@@ -1563,12 +1563,20 @@ export function externalReturnRate({ days = 60, minPaidDays = 3, now = Date.now(
 // seven-day windows, counted over every rail together and per rail (the
 // settlement network, or the wire for a sale with none). Our own wallets are
 // left out by address as well as by the internal mark. Read a page at a time
-// (one row per payer, day and network), like the return rate above.
+// (one row per payer, day and network), like the return rate above. `byRoute`
+// lists the routes the wallets steady in all paid in the window: per slug, how
+// many of them paid it and their paid calls (counts only, never an address).
 const qPayerDayNetworkPage = db.prepare(`
   SELECT DISTINCT payer, CAST(ts / 86400000 AS INTEGER) AS day, CAST((? - ts) / 604800000 AS INTEGER) AS week, network, rail
   ${WINDOW_PAGE} AND internal = 0 AND rail IN ${PAYING_RAILS_SQL} AND payer IS NOT NULL AND ts <= ?`);
 // A rail's key: the friendly chain name (every Solana network reads solana,
 // every Stellar network stellar), else the network as recorded.
+// The same window's paid calls per payer and route, for `byRoute`: the
+// routes the steady wallets paid (counts only, never an address).
+const qPayerSlugPage = db.prepare(`
+  SELECT payer, slug, COUNT(*) AS calls
+  ${WINDOW_PAGE} AND internal = 0 AND rail IN ${PAYING_RAILS_SQL} AND payer IS NOT NULL AND ts <= ?
+  GROUP BY payer, slug`);
 const steadyRailKey = (network) => { const c = String(canonRail(network)); return /^solana:/i.test(c) ? "solana" : /^stellar:/i.test(c) ? "stellar" : /^algorand:/i.test(c) ? "algorand" : c; };
 function* steadyExternalPayersSteps({ weeks = 2, minDays = 2, now = Date.now() } = {}) {
   const w = Math.max(1, Math.min(8, Math.floor(Number(weeks) || 2)));
@@ -1583,6 +1591,8 @@ function* steadyExternalPayersSteps({ weeks = 2, minDays = 2, now = Date.now() }
     if (!weeksOf) byKey.set(key, (weeksOf = Array.from({ length: w }, () => new Set())));
     weeksOf[week].add(day);
   };
+  // payer -> slug -> paid calls in the window
+  const routesOf = new Map();
   yield* windowPages(since, (a, b) => {
     // Each sale is placed in its week by its own time (week 0 ends now).
     for (const r of qPayerDayNetworkPage.all(now, a, b, since, now)) {
@@ -1591,17 +1601,34 @@ function* steadyExternalPayersSteps({ weeks = 2, minDays = 2, now = Date.now() }
       note(r.payer, "all", k, r.day);
       note(r.payer, steadyRailKey(r.network || r.rail), k, r.day);
     }
+    for (const r of qPayerSlugPage.all(a, b, since, now)) {
+      if (BURNERS.has(r.payer) || BURNERS.has(String(r.payer).toLowerCase())) continue;
+      let slugs = routesOf.get(r.payer);
+      if (!slugs) routesOf.set(r.payer, (slugs = new Map()));
+      slugs.set(r.slug, (slugs.get(r.slug) || 0) + Number(r.calls || 0));
+    }
   });
   let steady = 0;
   const byRail = {};
-  for (const byKey of seen.values()) {
+  // slug -> { steadyPayers, calls }, over the wallets steady in all only
+  const routes = new Map();
+  for (const [payer, byKey] of seen) {
     for (const [key, weeksOf] of byKey) {
       if (!weeksOf.every((days) => days.size >= need)) continue;
-      if (key === "all") steady++;
-      else byRail[key] = (byRail[key] || 0) + 1;
+      if (key === "all") {
+        steady++;
+        for (const [slug, calls] of routesOf.get(payer) || []) {
+          const row = routes.get(slug) || { slug, steadyPayers: 0, calls: 0 };
+          row.steadyPayers++;
+          row.calls += calls;
+          routes.set(slug, row);
+        }
+      } else byRail[key] = (byRail[key] || 0) + 1;
     }
   }
-  return { weeks: w, minDaysPerWeek: need, windowEnd: new Date(now).toISOString(), steadyPayers: steady, byRail: Object.fromEntries(Object.entries(byRail).sort(([a], [b]) => (a < b ? -1 : 1))), payersSeen: seen.size };
+  // Most wallets first, then most calls, then the slug: a stable order.
+  const byRoute = [...routes.values()].sort((x, y) => y.steadyPayers - x.steadyPayers || y.calls - x.calls || (x.slug < y.slug ? -1 : x.slug > y.slug ? 1 : 0));
+  return { weeks: w, minDaysPerWeek: need, windowEnd: new Date(now).toISOString(), steadyPayers: steady, byRail: Object.fromEntries(Object.entries(byRail).sort(([a], [b]) => (a < b ? -1 : 1))), byRoute, payersSeen: seen.size };
 }
 /** Outside wallets that paid on `minDays`+ distinct days in each of the last
  *  `weeks` weeks, in all and by rail (operator only), spread over turns. */
