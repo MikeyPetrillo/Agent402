@@ -299,7 +299,7 @@ ${aws ? section("aws", `
   ${eyebrow(`${num()} / AWS MARKETPLACE`)}
   ${h2(`${AWS_BILL_HEADING}.`)}
   ${p(`Agent402 tools are also sold in AWS Marketplace. An agent on Amazon Bedrock AgentCore pays per call in US dollars through AgentCore Payments with the AWS Billing connector, and the charges arrive on your AWS invoice beside your other AWS charges. No wallet and no stablecoin.`)}
-  ${p(`No subscription is needed. Connect the AWS Billing connector in AgentCore Payments and call the tools under ${code("/aws/<tool>")}: the first answer is a 402 with one offer in US dollars, AgentCore Payments pays it, and the same request sent again gets the answer. The ${link(aws.guidePath, "setup guide")} lists every tool sold there with its price, a first call, billing and refunds.`)}
+  ${p(`No subscription is needed: your agent pays for each call as it makes it. Connect the AWS Billing connector in AgentCore Payments and call the tools under ${code("/aws/<tool>")}: the first answer is a 402 with one offer in US dollars, AgentCore Payments pays it, and the same request sent again gets the answer. The ${link(aws.guidePath, "setup guide")} lists every tool sold there with its price, a first call, billing and refunds.`)}
   <div style="display:flex;gap:11px;flex-wrap:wrap;margin:0 0 18px;"><a class="btn btn-primary" id="hp-aws-guide" href="${esc(aws.guidePath)}">Setup guide</a><a class="btn btn-secondary" id="hp-aws-listing" href="${esc(aws.listingUrl)}" rel="noopener">View on AWS Marketplace</a></div>
   <p style="font-size:var(--fs-sm);line-height:1.55;color:var(--faint);max-width:820px;margin:0;">${esc(AWS_MARK_NOTICE)}</p>
 `) : ""}
