@@ -52,6 +52,24 @@ const gated = new Set((await envGatedTools()).map((t) => t.slug));
 ok([...COMPANIES_HOUSE_SLUGS].every((s) => gated.has(s)), "the route lists count the tools as key-gated (published-slugs envGatedTools)");
 ok(companiesHouseEnabled({ COMPANIES_HOUSE_API_KEY: "k" }) && !companiesHouseEnabled({}) && !companiesHouseEnabled({ COMPANIES_HOUSE_API_KEY: "  " }), "the switch is on only with a non-blank key");
 
+// ---- /privacy reads the switch ---------------------------------------------------
+// The sentences naming Companies House (what the tools return, what they send
+// it, the public-register basis) are on the page only while the tools are
+// offered; the X posts and the legal basis for them stay either way.
+{
+  const { privacyPage } = await import("../src/privacy.js");
+  const text = (html) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  const before = process.env.COMPANIES_HOUSE_API_KEY;
+  process.env.COMPANIES_HOUSE_API_KEY = "";
+  const off = text(privacyPage("https://agent402.example"));
+  process.env.COMPANIES_HOUSE_API_KEY = "test-key";
+  const on = text(privacyPage("https://agent402.example"));
+  if (before === undefined) delete process.env.COMPANIES_HOUSE_API_KEY; else process.env.COMPANIES_HOUSE_API_KEY = before;
+  ok(!/Companies House|uk-company|register entries/.test(off), "privacy: with no key the page names neither Companies House nor its tools");
+  ok(/persons with significant control on the UK Companies House register/.test(on) && /send the company number or search text to the Companies House API/.test(on) && /public posts and public register entries about people/.test(on), "privacy: with the key the page names the register data, what the tools send and its legal basis");
+  ok(/legitimate interest in giving access to public information, for the public posts/.test(off) && /such as posts on X/.test(off), "control: the X posts and their legal basis are on the page either way");
+}
+
 // ---- company numbers -----------------------------------------------------------
 ok(takeCompanyNumber("445790") === "00445790" && takeCompanyNumber(6) === "00000006" && takeCompanyNumber("sc 1234") === "SC001234" && takeCompanyNumber("OC123456") === "OC123456", "numbers are zero-padded and upper-cased");
 await rejects(call(ukCompany, { number: "../search" }), 400, "a path in the number is refused before any read");

@@ -22,6 +22,7 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
   ok(JSON.stringify(dir(priv, "script-src")) === "[\"'self'\"]" && !priv.includes("cloudflareinsights"), "CSP: a bearer-link or operator page's policy names no beacon host (its URL is a credential)");
   const ga = contentSecurityPolicy({ analytics: true });
   ok(JSON.stringify(dir(ga, "script-src")) === JSON.stringify(["'self'", CDN_RUM_SCRIPT_HOST, "https://www.googletagmanager.com"]), "CSP: the analytics policy adds its tag host beside them and nothing else");
+  ok(JSON.stringify(dir(ga, "connect-src").filter((v) => /google/.test(v))) === JSON.stringify(["https://*.google-analytics.com", "https://*.analytics.google.com"]), `CSP: the analytics policy's report hosts are the two documented patterns (${dir(ga, "connect-src").join(" ")})`);
 }
 
 // PORT=0: the kernel picks the port and the child's listening line names it.
@@ -167,13 +168,53 @@ const done = (code) => { try { child.kill("SIGKILL"); } catch { /* */ } process.
     const homePage = await fetch(`${base}/`);
     const homeHtml = await homePage.text();
     ok(homeHtml.includes("/js/ga-loader.js") && scriptSrc(homePage) === "'self' https://static.cloudflareinsights.com https://www.googletagmanager.com", `a public page with the GA loader allows its one script host (${scriptSrc(homePage)})`);
-    for (const p of ["/r/cs_test_abc", "/m/mr_test", "/credits/thanks", "/monitors/manage", "/reports/public/rp_test", "/__operator/login", "/__operator"]) {
+    for (const p of ["/r/cs_test_abc", "/m/mr_test", "/credits/thanks", "/credits/low-balance/off?key=ck_x&k=sig", "/credits/account/verify?t=tok", "/notify/stop?t=x&s=y", "/monitors/manage", "/reports/public/rp_test", "/__operator/login", "/__operator"]) {
       const r = await fetch(`${base}${p}`, { redirect: "manual" });
       const body = await r.text();
       const src = scriptSrc(r);
       ok(src === null || src === "'self'", `${p} carries no third-party script host (${r.status}, script-src ${src})`);
       ok(!body.includes("/js/ga-loader.js"), `${p} carries no GA loader`);
     }
+  }
+
+  // The CDN's page-speed beacon by region (src/consent-region.js): a visitor
+  // the CDN places in the EU, the EEA, the UK or Switzerland (or a country it
+  // could not name) gets a page policy that names no beacon host; a visitor
+  // elsewhere gets both beacon hosts, and that answer is kept out of the CDN's
+  // cache so a cached copy never reaches an ask-first visitor; a request with
+  // no country header (no CDN in front) is answered as before; a bearer link
+  // names no beacon host from any country.
+  {
+    const csp = (r) => r.headers.get("content-security-policy") || "";
+    const beacon = (r) => /static\.cloudflareinsights\.com/.test(csp(r)) || /cloudflareinsights\.com/.test(csp(r));
+    for (const cc of ["DE", "FR", "IE", "GB", "NO", "IS", "LI", "CH", "GI", "JE", "XX", "T1", "de"]) {
+      const r = await fetch(`${base}/pricing`, { headers: { "cf-ipcountry": cc } });
+      await r.arrayBuffer();
+      ok(r.status === 200 && csp(r) && !beacon(r), `${cc}: the page policy names no beacon host (${r.status})`);
+    }
+    for (const cc of ["US", "CA", "JP"]) {
+      const r = await fetch(`${base}/pricing`, { headers: { "cf-ipcountry": cc } });
+      await r.arrayBuffer();
+      ok(r.status === 200 && beacon(r) && r.headers.get("cdn-cache-control") === "no-store", `control ${cc}: the page policy names the beacon and the answer stays out of the CDN's cache (${r.headers.get("cdn-cache-control")})`);
+    }
+    {
+      const r = await fetch(`${base}/pricing`, { headers: { "cf-ipcountry": "DE" } });
+      await r.arrayBuffer();
+      ok(!r.headers.get("cdn-cache-control"), "an ask-first visitor's copy, which names no beacon, stays cacheable at the CDN");
+      const none = await fetch(`${base}/pricing`);
+      await none.arrayBuffer();
+      ok(beacon(none) && !none.headers.get("cdn-cache-control"), "control: with no country header (no CDN in front) the page is answered as before");
+      const asset = await fetch(`${base}/js/ga-loader.js`, { headers: { "cf-ipcountry": "US" } });
+      await asset.arrayBuffer();
+      ok(asset.status === 200 && !asset.headers.get("cdn-cache-control"), "control: a script asset stays cacheable at the CDN whatever the country");
+    }
+    for (const p of ["/credits/low-balance/off?key=ck_x&k=sig", "/credits/account/verify?t=tok", "/notify/stop?t=x&s=y", "/followups/stop?id=x&k=y", "/r/cs_test_abc", "/__operator/login"]) {
+      const r = await fetch(`${base}${p}`, { headers: { "cf-ipcountry": "US" }, redirect: "manual" });
+      await r.arrayBuffer();
+      ok(!beacon(r), `${p}: a bearer link names no beacon host for a US visitor either (${r.status})`);
+    }
+    const { cdnBeaconAllowed } = await import("../src/security-headers.js");
+    ok(!cdnBeaconAllowed("/", "SE") && !cdnBeaconAllowed("/", "CH") && cdnBeaconAllowed("/", "US") && cdnBeaconAllowed("/", "") && !cdnBeaconAllowed("/credits/low-balance/off", "US"), "cdnBeaconAllowed reads the region and the path");
   }
 
   // F10: the retired waitlist page serves no form at all (a 301 to /tollbooth),

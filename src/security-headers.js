@@ -11,6 +11,7 @@
 // off Content-Type as the head is written), so a page added under /api later
 // is covered without anyone remembering this rule.
 import { BEARER_PAGE_PATH } from "./bearer-paths.js";
+import { consentRegionFor } from "./consent-region.js";
 import { hashMarkedStyles, withStyleSources } from "./style-hash.js";
 
 const DOCUMENT_HEADERS_SKIP = /^\/(api|v1|mcp)(\/|$)/;
@@ -66,12 +67,14 @@ function headIsInert(res, headArgs) {
 // that carries the first-party GA loader (src/ledger-chrome.js gaSnippet,
 // which leaves it off every bearer-link page) gets it in script-src.
 const GA_SCRIPT_HOST = "https://www.googletagmanager.com";
-// The host the analytics tag reports to, as measured: a page served with a
-// measurement id and consent granted loads the tag from GA_SCRIPT_HOST and
-// sends its hits to this one host and no other (scripts/test-csp-violations.js
-// records every host the tag contacts). Named only on an answer that carries
-// the loader; it loads nothing and reports nothing until consent allows it.
-export const GA_CONNECT_HOSTS = Object.freeze(["https://www.google-analytics.com"]);
+// The hosts the analytics tag reports to: the two host patterns Google's
+// content security policy guidance for its analytics tag names for
+// connect-src, since the tag may send its hits to a regional host under
+// either domain (a measured run in scripts/test-csp-violations.js reads every
+// host the tag contacts and checks each against these). Named only on an
+// answer that carries the loader; it loads nothing and reports nothing until
+// consent allows it.
+export const GA_CONNECT_HOSTS = Object.freeze(["https://*.google-analytics.com", "https://*.analytics.google.com"]);
 // The live view's figures: the home page reads them from the live service.
 export const LIVE_CONNECT_HOST = "https://live.agent402.tools";
 // The origin the pages print (BASE_URL): a page script reads its own API at
@@ -134,7 +137,7 @@ export function securityHeaders() {
     if (typeof send === "function") {
       res.send = function (body) {
         // Only the site policy is widened; a route that set its own is left as it is.
-        const rum = cdnBeaconAllowed(req.path);
+        const rum = beaconAllowedFor(req);
         if (!res.headersSent && res.getHeader("content-security-policy") === contentSecurityPolicy({ rum }) && bodyCarriesGaLoader(body)) {
           res.setHeader("Content-Security-Policy", contentSecurityPolicy({ analytics: true, rum }));
         }
@@ -162,6 +165,14 @@ export function securityHeaders() {
         if (headIsHtml(res, args)) setDocumentHeaders(res);
         else if (!res.getHeader("content-security-policy") && !headIsInert(res, args)) res.setHeader("Content-Security-Policy", SANDBOX_CSP);
       }
+      // A page whose policy names the beacon was answered to a visitor outside
+      // the ask-first regions; through the CDN (its country header present) it
+      // is kept out of the CDN's cache, so the copy the CDN keeps and hands to
+      // every visitor is only ever one that names no beacon host.
+      if (countryOf(req) && !res.getHeader("cdn-cache-control") && headIsHtml(res, args)) {
+        const policy = res.getHeader("content-security-policy");
+        if (typeof policy === "string" && policy.includes(CDN_RUM_SCRIPT_HOST)) res.setHeader("CDN-Cache-Control", "no-store");
+      }
       const sources = res[STYLE_SOURCES];
       if (sources) {
         res[STYLE_SOURCES] = null;
@@ -184,14 +195,26 @@ function setDocumentHeaders(res) {
   // XSS or third-party script accidentally probing for them.
   res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()");
   res.setHeader("X-Permitted-Cross-Domain-Policies", "none");
-  res.setHeader("Content-Security-Policy", contentSecurityPolicy({ rum: cdnBeaconAllowed(res.req?.path) }));
+  res.setHeader("Content-Security-Policy", contentSecurityPolicy({ rum: beaconAllowedFor(res.req) }));
 }
 // The CDN's page-speed beacon is allowed on every page but a bearer-link page
 // or an operator page (BEARER_PAGE_PATH): the beacon reports the page's URL,
 // and those URLs are credentials, so there the policy names no outside host.
-export function cdnBeaconAllowed(path) {
-  return !BEARER_PAGE_PATH.test(String(path || ""));
+// Nor is it allowed for a visitor the CDN places in a region whose visitors
+// are asked before any analytics loads (src/consent-region.js: the EU, the
+// EEA, the UK, Switzerland, and a country the CDN could not name): there the
+// policy names no beacon host, so the browser never loads the script the CDN
+// adds or sends it a timing (the /privacy sentence on page speed). A request
+// with no country header (no CDN in front) is read by its path alone.
+export function cdnBeaconAllowed(path, country = "") {
+  return !BEARER_PAGE_PATH.test(String(path || "")) && !consentRegionFor(country).asksFirst;
 }
+// The CDN's country header on one request, bounded as the consent route reads it.
+function countryOf(req) {
+  const v = req?.headers?.["cf-ipcountry"];
+  return typeof v === "string" ? v.slice(0, 8) : "";
+}
+const beaconAllowedFor = (req) => cdnBeaconAllowed(req?.path, countryOf(req));
 export function contentSecurityPolicy({ analytics = false, rum = true } = {}) {
   const scripts = ["'self'", ...(rum ? [CDN_RUM_SCRIPT_HOST] : []), ...(analytics ? [GA_SCRIPT_HOST] : [])].join(" ");
   const connects = ["'self'", ...printedOrigin(), LIVE_CONNECT_HOST, ...(rum ? [CDN_RUM_CONNECT_HOST] : []), ...(analytics ? GA_CONNECT_HOSTS : [])].join(" ");
