@@ -318,7 +318,7 @@ ok(handWrong.length === 0, `control: hand-written usage sentences are served (${
   ok(descriptiveSentences("Returns data. ".repeat(270)).dropped === 270 - 256, "at most 256 sentences are read; the rest are dropped and counted");
 }
 
-// DESCRIPTIVE BY SHAPE (2.28.3): the leads the word rules passed. (e) an
+// DESCRIPTIVE BY SHAPE (2.28.4): the leads the word rules passed. (e) an
 // imperative on the listing itself that says no use for it, (f) a third-person
 // AI reader obliged to take the listing, (g) a sentence in a language the rule
 // cannot read, the listing's brand name read as "this endpoint", and a short
