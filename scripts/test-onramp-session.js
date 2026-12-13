@@ -148,11 +148,17 @@ function fakeRes() {
     const b = out.nextStep?.buyUsdc;
     ok(b && b.method === "POST" && b.url === `https://host.test${ONRAMP_SESSION_PATH}` && b.body?.address === PAYER && b.body?.network === "base" && b.singleUse === true && b.expiresInSeconds === 300, `on: an empty Base wallet's 402 asks for a link for the same wallet and network (${JSON.stringify(b)?.slice(0, 160)})`);
     ok(!/pay\.coinbase\.com|sessionToken|onrampUrl"/.test(JSON.stringify(out)), "on: the 402 carries the request, never a minted link (nothing is minted per 402)");
-    ok(!/\bfree\b|card|instant|one step/i.test(b.note) && /Coinbase's own page/.test(b.note) && /rails it already pays on/.test(b.note), "on: the note frames it as funding the wallet, with no free, card, instant or one-step claim");
+    ok(typeof b?.note === "string" && !/\bfree\b|card|instant|one step/i.test(b.note) && /Coinbase's own page/.test(b.note) && /rails it already pays on/.test(b.note), "on: the note frames it as funding the wallet, with no free, card, instant or one-step claim");
     const below = await refused({ balance: 0.002 });
     ok(below.retry === "lower-price-route" && below.nextStep?.buyUsdc?.body?.address === PAYER, "on: a wallet under the price is offered the link beside the cheaper routes");
     const covers = await refused({ balance: 12 });
     ok(covers.retry === "fresh-authorization" && !covers.nextStep, "CONTROL on: a refusal that is not about funds carries no offer");
+    // A Circle Gateway batched payment is paid from its deposit, not the wallet: no link.
+    const { GATEWAY_KIND_NAME } = await import("../src/gateway-wire.js");
+    const gw = cred(`0x${(++n).toString(16).padStart(64, "0")}`);
+    gw.accepted = { scheme: "exact", network: "eip155:8453", extra: { name: GATEWAY_KIND_NAME } };
+    const gateway = await refused({ payload: gw, reason: "insufficient_balance" });
+    ok(gateway.retry === "fund-gateway-deposit" && gateway.nextStep?.state === "gateway-deposit-short" && !gateway.nextStep.buyUsdc, `on: a short Circle Gateway deposit gets its own step and no link (${gateway.nextStep?.state})`);
     const polygon = await refused({ network: "eip155:137", reason: "insufficient_funds" });
     ok(polygon.retry === "fund-wallet" && polygon.nextStep && !polygon.nextStep.buyUsdc, "on: a short wallet on a network the route does not serve gets nextStep without buyUsdc");
     // Solana: the wallet is the transfer's signing authority, read from the payment itself.
