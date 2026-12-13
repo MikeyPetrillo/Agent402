@@ -563,6 +563,12 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
   ok(fi.maskCardValue("hi​ there 4111​1111 1111 1111 bye") === `hi​ there ${fi.CARD_MASK} bye` && fi.maskCardValue("Ｉ ４１１１ １１１１ １１１１ １１１１ ok") === `Ｉ ${fi.CARD_MASK} ok`, "every character outside a mask is kept as sent (zero-width and full-width forms included)");
   ok(fi.maskCardValue(`I read ${fi.CARD_MASK} on your page`) === `I read ${fi.CARD_MASK} on your page` && !fi.maskCardPost([`I read ${fi.CARD_MASK}`]).masked, "the mask's own words typed by a visitor are kept and mark nothing masked");
   ok(fi.maskCardValue("4111 1111 1111 1111 and 5555 5555 5555 4444") === `${fi.CARD_MASK} and ${fi.CARD_MASK}`, "every card in a value is masked, each in its place");
+  // Across fields the read repeats on what the masks leave: a card in two
+  // boxes around a decoy card in two boxes is masked too, once the decoy is.
+  const decoy = fi.maskCardPost(["41111111", "55555555", "55554444", "11111111"]);
+  ok([...fi.cardPartFields(["41111111", "55555555", "55554444", "11111111"])].join() === "1,2" && decoy.masked && decoy.values.every((v) => v === fi.CARD_MASK), "a card in boxes around a decoy card in boxes is masked once the decoy is (the first read names only the decoy)");
+  // A card starting 8 is read when an issuer publishes its range (RuPay 81, 82).
+  ok(fi.cardInValue("8212 3456 7890 1238") && fi.maskCardValue("ref 8212345678901238") === `ref ${fi.CARD_MASK}` && !fi.cardInValue("8312 3456 7890 1237"), "a RuPay card starting 82 is masked (control: a Luhn-valid 83xx number is no card)");
   // Linear on long hostile values: 20 fields of 5000 characters each.
   const hostile = [((nest + " x ").repeat(30)).slice(0, 5000), "4111 1111 1111 1111 ".repeat(250), "4 ".repeat(2500), "4̇".repeat(2500), "٤١١١-".repeat(1000), "41 11 ".repeat(830), (fi.CARD_MASK + "4111 ").repeat(120), "4" + " ".repeat(4998) + "1", "4x".repeat(2500)];
   fi.maskCardPost(Array(20).fill(hostile[0]));
