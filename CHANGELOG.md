@@ -113,8 +113,7 @@ MCP:
   so the link stays a link. A hard link at one of those names is refused the
   same way. Two copies of the server write the spend file only under its lock,
   and a confirmed payment that waits for the lock is counted at once and
-  written once the lock is free. The lock names its holder: it is taken over
-  only when that server has stopped or has held it for ten minutes, a server
+  written once the lock is free. The lock names its holder and when that server started: it is taken over only when that server has stopped (its process is gone, or its process id now belongs to another process), never from a running server however long it holds the lock, a server
   whose lock was taken over writes nothing, and a folder at its name ends
   the wait with a refusal instead of holding the server. The outside-seller caps
   count a seller's host in one spelling (case, trailing dots, port and
@@ -135,7 +134,7 @@ Packages:
   `openclaw.json` through the same kind of temp file, and reads its spend
   record and keys only when each is a plain file this user owns. A spend
   record that cannot be read refuses the payment rather than counting the day
-  from zero, and its lock is taken over only when its holder has stopped or has held it for ten minutes.
+  from zero, and its lock is taken over only when its holder has stopped, never from a running proxy however long it holds the lock (the payment is refused while it waits).
 - agent402-tollbooth 0.14.4's Docker image installs @x402 2.34.0.
 
 ### 2026-12-12 (Settlements by chain, markdown docs and guides)
