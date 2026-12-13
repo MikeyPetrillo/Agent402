@@ -253,10 +253,7 @@ export function canonicalizePaymentHeaders(req) {
     // A transaction a rail would decode to other bytes than we do is refused
     // here, as a header that does not decode is (transactionEncodingFault).
     const fault = payload ? transactionEncodingFault(payload) : null;
-    if (fault) {
-      markPaymentRefusal(req, TRANSACTION_ENCODING_REASON);
-      Object.defineProperty(req, "__paymentTransactionEncodingFault", { value: fault, configurable: true, enumerable: false, writable: true });
-    }
+    if (fault) markPaymentRefusal(req, TRANSACTION_ENCODING_REASON);
     if (!payload || fault) {
       Object.defineProperty(req, "__paymentHeaderAsSent", { value: String(raw), configurable: true, enumerable: false, writable: true });
       Object.defineProperty(req, "__paymentHeaderAsSentName", { value: name, configurable: true, enumerable: false, writable: true });

@@ -27,9 +27,20 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 const ROUTE = { method: "POST", path: "/api/hash", body: { text: "hello" } };
 const decode = (h) => JSON.parse(Buffer.from(h, "base64").toString("utf8"));
 const encode = (o) => Buffer.from(JSON.stringify(o), "utf8").toString("base64");
-// One character inserted in the middle of the text.
+// Second spellings of the same length class as the text, so only the
+// alphabet rule can refuse them: one character replaced by the code unit 0x100
+// above it (the low-byte reader reads the same bytes, Node 24.24.0 skips it),
+// a "+" or "/" in its URL-safe spelling (Node reads both alike), four line
+// breaks, and "====" inside the text.
+const mid = (t) => t.length >> 1;
+const SPELLINGS = [
+  ["a code unit past 0xFF", (t) => t.slice(0, mid(t)) + String.fromCharCode(0x100 | t.charCodeAt(mid(t))) + t.slice(mid(t) + 1)],
+  ["a URL-safe character", (t) => (/[+/]/.test(t) ? t.replace(/[+/]/, (c) => (c === "+" ? "-" : "_")) : null)],
+  ["line breaks", (t) => t.slice(0, mid(t)) + "\n\n\n\n" + t.slice(mid(t))],
+  ["an inner '===='", (t) => t.slice(0, mid(t)) + "====" + t.slice(mid(t))],
+];
+// The Tempo exploit: one character inserted in the middle.
 const insert = (t, c) => t.slice(0, t.length >> 1) + c + t.slice(t.length >> 1);
-const SPELLINGS = [["a code unit past 0xFF", "\u0155"], ["a URL-safe '-'", "-"], ["a space", " "], ["an inner '='", "="]];
 
 try {
   rig = await bootPaidWires({ label: "tx-encoding" });
@@ -37,9 +48,9 @@ try {
   const counts = () => ({ verifies: rig.st.verifies, settleAttempts: rig.st.settleAttempts, settled: rig.st.settled });
 
   const respell = {
-    avm: (p, c) => ({ ...p, payload: { ...p.payload, paymentGroup: p.payload.paymentGroup.map((e) => insert(e, c)) } }),
-    svm: (p, c) => ({ ...p, payload: { ...p.payload, transaction: insert(p.payload.transaction, c) } }),
-    stellar: (p, c) => ({ ...p, payload: { ...p.payload, transaction: insert(p.payload.transaction, c) } }),
+    avm: (p, f) => { const e = f(p.payload.paymentGroup[0]); return e == null ? null : { ...p, payload: { ...p.payload, paymentGroup: [e] } }; },
+    svm: (p, f) => { const t = f(p.payload.transaction); return t == null ? null : { ...p, payload: { ...p.payload, transaction: t } }; },
+    stellar: (p, f) => { const t = f(p.payload.transaction); return t == null ? null : { ...p, payload: { ...p.payload, transaction: t } }; },
   };
   let refusedSoFar = 0;
   for (const wire of ["avm", "svm", "stellar"]) {
@@ -50,11 +61,13 @@ try {
     const good = await rig.pay(cw, ROUTE);
     ok(good.status === 200 && rig.outcomesOf(cw).settled === 1 && rig.st.verifies > c0.verifies, `${wire}: control: a canonical payment is verified, settled and served (${good.status}, ${JSON.stringify(rig.outcomesOf(cw))})`);
 
-    for (const [label, ch] of SPELLINGS) {
+    for (const [label, f] of SPELLINGS) {
       const w = await rig.wallet(wire);
       rig.fund(w, (await rig.priceOf(w, ROUTE)) * 10n);
-      const cred = await rig.credentialFor(w, ROUTE);
-      const spelled = respell[wire](decode(cred["payment-signature"]), ch);
+      let spelled = null;
+      // A fresh signature until the text holds what the spelling replaces.
+      for (let i = 0; i < 8 && !spelled; i++) spelled = respell[wire](decode((await rig.credentialFor(w, ROUTE))["payment-signature"]), f);
+      if (!spelled) { ok(false, `${wire}: ${label}: no signed text held a character to respell`); continue; }
       const before = counts();
       const r = await rig.send(ROUTE, { "payment-signature": encode(spelled) });
       const after = counts();
