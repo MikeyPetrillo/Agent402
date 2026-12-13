@@ -471,12 +471,16 @@ ok(!/t\.seller !== LOCAL_SELLER && looksLikeListingInjection/.test(src),
 // The verdict is remembered by its exact text (screenedInjection, 2026-10-30),
 // so a rebuilt tool with the same text reuses it; the memo itself must call the
 // same screen on a miss, or the memo could hide a listing from the check.
-// Since 2.28.0 the memo keeps one verdict for the row's two texts (the scored
-// text and its slug and route), under the text digest, and screens both on a miss.
+// Since 2.28.0 the memo keeps one verdict for the row's texts under the text
+// digest, and screens them all on a miss; since 2.28.3 the texts are the
+// shared row reading's (rowInstructionTexts: the scored text, its slug and
+// route, and its fields' routing-directive texts), read by rowTextsInstruct.
 // The digest is injectionKeyOf, the one key the screen pool seeds verdicts under too.
-ok(/injected: screenedInjection\(hay, `\$\{slug\} \$\{sellerText\(t\.route\)\}`\)/.test(src)
-  && /const injectionKeyOf = \(a, b\) => textDigest\(`\$\{a\.length\}:\$\{a\}\|\$\{b\}`\);/.test(src)
-  && /function screenedInjection\(text, also\) \{[\s\S]*?injectionVerdicts\.read\(injectionKeyOf\(a, b\), \(\) => looksLikeListingInjection\(a\) \|\| looksLikeListingInjection\(b\)\)/.test(src)
+ok(/injected: rowReadsAsInstruction\(t\),/.test(src)
+  && /export function rowReadsAsInstruction\(t\) \{\s*if \(screenedInjection\(injectionTextsOf\(t\)\)\) return true;/.test(src)
+  && /const injectionTextsOf = \(t\) => rowInstructionTexts\(t\);/.test(src)
+  && /const injectionKeyOf = \(texts\) => textDigest\(texts\.map\(\(x\) => \(x == null \? "-" : `\$\{x\.length\}:\$\{x\}`\)\)\.join\("\|"\)\);/.test(src)
+  && /function screenedInjection\(texts\) \{\s*return injectionVerdicts\.read\(injectionKeyOf\(texts\), \(\) => rowTextsInstruct\(texts\)\);/.test(src)
   && /if \(st\.injected\) (?:continue|return);/.test(src),
   "router drops any listing that trips the injection check - it runs against every row, ours included");
 // The memo's key tells every two texts apart: a lone surrogate is written as

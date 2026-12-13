@@ -112,9 +112,9 @@ ok(sliced <= LIMIT.ms, `sliced, the longest turn is ${sliced.toFixed(1)} ms of C
   await new Promise((r) => setImmediate(r));
   await toolFor(tools).handler({ origin: "big.example" });
   alive = false;
-  // The rows' screens read it first (twice: the served screen and the
-  // router's row rule); the composition's reads come after.
-  ok(reads.length >= 3 && reads.at(-1) > reads[0] && reads[1] === reads[0], `the composition reads the last row in a later turn than its screens (turns ${reads.join(", ")})`);
+  // The row's served screen reads it first; the listing screens and the
+  // composition's reads come after, in later turns.
+  ok(reads.length >= 3 && reads.at(-1) > reads[0] && reads[1] > reads[0], `the composition reads the last row in a later turn than its screens (turns ${reads.join(", ")})`);
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);
