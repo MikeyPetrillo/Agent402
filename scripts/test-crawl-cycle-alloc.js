@@ -44,7 +44,15 @@ import { join } from "node:path";
 import { childJson } from "./lib/child-json.js";
 
 const CYCLE_KB_PER_ROW = Number(process.env.CRAWL_ALLOC_CYCLE_KB || 48);
-const READERS_KB_PER_ROW = Number(process.env.CRAWL_ALLOC_READERS_KB || 5.8);
+// The readers' phase counts the directory rebuild a stale read starts (it is
+// awaited inside the phase). This was a measurement change, not a looser
+// bound: the bound was 5.8 KB a row while that rebuild ran on past the phase's
+// end and was mostly not counted (the merge head read 123 MB, 2.7 KB a row,
+// and 404 MB once its readers took more turns, only because more of the same
+// rebuild fell inside the window). Counted whole, on the same 45,806 rows:
+// the merge head (a5b4d25df) 1,218 MB, 27 KB a row; the tree 1,297 MB, 29 KB a
+// row (every row's serve screen reads its sentences since the timing merge).
+const READERS_KB_PER_ROW = Number(process.env.CRAWL_ALLOC_READERS_KB || 34);
 const CLASSIFY_KB_PER_ROW = Number(process.env.CRAWL_ALLOC_CLASSIFY_KB || 90);
 
 let n = 0;
@@ -248,6 +256,9 @@ const readers = async () => {
   await idx.indexRowsReady({}); await idx._indexRowsSettledForTest();
   await idx.allIndexedToolsAsync({}); await idx.indexedToolCategoriesAsync(""); await idx.allPayToOriginsAsync(); await idx.allPayToPricesAsync(); await idx.ecosystemMarket({});
   for (const q of ["weather forecast json", "convert csv to json", "token price quote"]) await idx.routeQueryAsyncInThread({ ...readerCtx, query: q });
+  // The directory rebuild a stale read starts in the background is counted
+  // whole: ended inside the phase, not wherever the phase's length cut it.
+  await idx._indexRowsSettledForTest();
 };
 // The first read and its readers fill the kept answers as a running server holds them.
 await runAsJob("x402-index-crawl", () => idx.__runCrawlCycleForTest());

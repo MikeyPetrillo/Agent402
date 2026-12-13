@@ -169,5 +169,33 @@ ok(idx._injectionOffloadStatsForTest().refused > refusedBefore && v3.differ === 
   } finally { performance.now = real; delete process.env.INDEX_INJECTION_OFFLOAD; }
   ok(drained, `on a clock that reads past every slice's bound at once, the route index drain still indexes a ${rows.length}-row entry (${turns} turns)`);
 }
+// 5. a pool job carries at most 1.5M characters (a large entry split across
+// jobs), and a job that waits in the pool past the drain's deadline is given
+// up: the rows are read inline and the entry is indexed with the same verdicts.
+{
+  const O = "https://long-rows.example";
+  const long = "Forecast rows for a city, with hourly temperature, wind and rain. ".repeat(100); // about 6,500 characters
+  const rows = Array.from({ length: 600 }, (_, i) => ({ seller: O, method: "GET", route: `/api/long-${i}`, slug: `long-${i}`, name: `long ${i}`, description: `${long} ${i}`, price: "$0.01", networks: ["eip155:8453"], payToByNetwork: { "eip155:8453": `0x${"b".repeat(40)}` } }));
+  const jobs = [];
+  idx.__setInjectionScreenForTest(async (fn, texts) => { jobs.push(texts.reduce((a, t) => a + t.length, 0)); return texts.map((t) => looksLikeListingInjection(t)); });
+  cache.set(O, { manifest: { name: "long", homepage: O }, tools: rows, fetchedAt: Date.now(), error: null, history: [1, 1, 1] });
+  for (;;) { const st = idx._routeIndexStatsForTest(); if (!st.pending && !st.partial) break; await new Promise((r) => setTimeout(r, 1)); }
+  idx.__setInjectionScreenForTest(null);
+  const total = jobs.reduce((a, b) => a + b, 0);
+  ok(jobs.length >= 2 && jobs.every((c) => c <= 1_500_000) && total > 3_000_000, `a ${(total / 1e6).toFixed(1)}M-character entry goes to the pool in ${jobs.length} jobs of at most 1.5M characters (${jobs.map((c) => (c / 1e6).toFixed(2)).join(", ")}M)`);
+  // A pool that never answers: the drain gives the job up at its deadline.
+  const O2 = "https://stalled-pool.example";
+  idx.__setInjectionScreenForTest(() => new Promise(() => {}));
+  idx.__setInjectionWaitMsForTest(50);
+  const refused0 = idx._injectionOffloadStatsForTest().refused;
+  cache.set(O2, { manifest: { name: "stalled", homepage: O2 }, tools: rows.map((t, i) => ({ ...t, seller: O2, description: `${t.description} stalled ${i}` })), fetchedAt: Date.now(), error: null, history: [1, 1, 1] });
+  const t0 = performance.now();
+  let drained = false;
+  while (performance.now() - t0 < 30_000) { const st = idx._routeIndexStatsForTest(); if (!st.pending && !st.partial) { drained = true; break; } await new Promise((r) => setTimeout(r, 5)); }
+  idx.__setInjectionScreenForTest(null); idx.__setInjectionWaitMsForTest(null);
+  const stalled = cache.get(O2).tools;
+  const same = stalled.every((t) => { const [a, b] = idx._injectionTextsForTest(t); return Boolean(idx._screenedInjectionForTest(a, b)) === Boolean(looksLikeListingInjection(a) || looksLikeListingInjection(b)); });
+  ok(drained && idx._injectionOffloadStatsForTest().refused > refused0 && same, `a job the pool never answers is given up at the drain's deadline: the entry is indexed inline with the same verdicts`);
+}
 console.log(`test-index-injection-offload: ${n} passed`);
 process.exit(0);

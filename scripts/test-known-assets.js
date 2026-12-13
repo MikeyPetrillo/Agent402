@@ -47,10 +47,11 @@ for (const p of COPIES) {
 }
 
 // The stdio MCP package screens seller-written names with the hosted
-// connector's own serve-time rule: src/listing-text.js and the three modules it
-// imports ship in mcp/ byte-identical, and each copy imports only the others.
+// connector's own serve-time rule: src/listing-text.js and the modules it
+// imports ship in mcp/ byte-identical, and each copy imports only the others
+// (spread-safe.js: the screen's bounded max and push, a leaf of its own).
 {
-  const LEAVES = ["listing-text.js", "listing-screen.js", "hidden-chars.js", "seller-text.js"];
+  const LEAVES = ["listing-text.js", "listing-screen.js", "hidden-chars.js", "seller-text.js", "spread-safe.js"];
   const pkg = JSON.parse(readFileSync(join(ROOT, "mcp/package.json"), "utf8"));
   for (const f of LEAVES) {
     const src = readFileSync(join(ROOT, "src", f), "utf8");

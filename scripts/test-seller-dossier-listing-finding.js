@@ -81,10 +81,10 @@ const widen = (n) => Array.from({ length: n }, (_, j) => ({ name: `tool ${j}`, d
 {
   const s = sellerOf(widen(1000)); // past what is read
   const d = flagOf(await viaHandler(s));
-  ok(d.injected && d.finding === "oversized" && d.unscreened && !d.pattern, `a listing past what is read is reported unscreened, never as a match (${JSON.stringify(d)})`);
+  ok(d.injected === false && d.finding === "oversized" && d.unscreened && !d.pattern, `a listing past what is read is reported unscreened, never as a match, and does not read as injected (${JSON.stringify(d)})`);
   const one = sellerOf(widen(2), "An honest description. ".repeat(400)); // one field past 8,000 characters
   const e = flagOf(compose(one));
-  ok(e.injected && e.finding === "oversized" && e.unscreened && !e.pattern, "a single field past 8,000 characters stays flagged, as unscreened");
+  ok(e.injected === false && e.finding === "oversized" && e.unscreened && !e.pattern, "a single field past 8,000 characters is reported unscreened (finding oversized), not as injected");
   const honest = flagOf(await viaHandler(sellerOf(widen(300))));
   ok(!honest.injected && !honest.unscreened && !honest.pattern && honest.finding === null, "a 300-tool honest listing (600,000 characters) carries no flag");
 }

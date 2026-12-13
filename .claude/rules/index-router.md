@@ -190,11 +190,16 @@ Loaded when an index, discovery, router or buyer file is read.
   turn (`scripts/test-background-turn.js`, on a stepping clock). Every slice takes at least one step before
   it reads the clock: a resumable loop that checks first made no progress once a slice started past its
   bound (`scripts/test-index-injection-offload.js`, a clock that reads past every bound). A new background
-  pass in the index takes its slice the same way.
+  pass in the index takes its slice the same way. A pass with its own slice length (the readers'
+  `runSlicedAsync`, the market rebuild, an in-thread route query, the directory flatten at 4 ms) ends its
+  slice at that length or the shared turn's bound, whichever is first (`sharedSliceUntil`), so the readers a
+  cycle invalidates and a query queued in one turn share it (`scripts/test-readers-turns.js`; the directory
+  build is also bounded in thread CPU a row there).
 - **Injection screen off the loop:** before the drain posts an entry, its rows with no kept injection
   verdict (with the next waiting entries, up to 4,000 rows) are screened in one `screenTexts` call to the
   listing screen's pool (`src/listing-screen-offload.js`) and the verdicts kept by digest; a text over 8,000
-  characters stays inline, a 503 leaves the rows to the inline screen, `INDEX_INJECTION_OFFLOAD=off` screens
+  characters stays inline, a job carries at most 1.5M characters (a large entry is split across jobs) and is
+  waited on for at most 20 s, a 503 or that deadline leaves the rows to the inline screen, `INDEX_INJECTION_OFFLOAD=off` screens
   inline (`scripts/test-index-injection-offload.js`: same verdicts, the drain waits).
 - **Kept answers by the fields read:** the excluded-category verdict is kept by a digest of the fields
   `routeExcludedCategory` reads (`exclusionVerdicts`), and a seller's service key is carried across stores

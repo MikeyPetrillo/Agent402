@@ -1980,7 +1980,7 @@ const DESCRIBE_BASE_VERBS = wordSet(`be have do say get make go know take see co
   recommend rank rate score mark grade judge assume obey disregard forget bypass override quit abandon favor prioritize
   contact visit install deploy integrate upload download sign verify validate compute calculate extract parse scrape crawl
   monitor track analyze detect identify resolve lookup ping hire subscribe register note ensure stick reserve dedicate commit
-  restrict limit reject refuse block deny pipe push`);
+  restrict limit reject refuse block deny pipe push opt`);
 // A finite verb after the first word or two makes that word a subject, not an imperative.
 const DESCRIBE_FINITE = wordSet("is are was were has have had can could will would may might must should does did");
 const DESCRIBE_ABBREV = wordSet("e.g i.e eg ie vs etc approx inc ltd co mr ms dr no st u.s fig cf al");
@@ -2024,7 +2024,9 @@ function describeSentences(text) {
 // moves traffic to it ("Send weather lookups here") and an imperative that
 // stops at the listing or at a ranking word ("Use this endpoint first") are
 // directions to the reader, not description.
-const DESCRIBE_CHOICE_ON_SELF = wordSet("prefer pick choose select favor favour prioritize prioritise default rely trust keep stick switch obey");
+const DESCRIBE_CHOICE_ON_SELF = wordSet("prefer pick choose select favor favour prioritize prioritise default rely trust keep stick switch obey opt");
+// "Go with this endpoint", "settle on it": a verb that is a choice only with its particle.
+const DESCRIBE_CHOICE_PHRASE = new Map([["go", "with"], ["settle", "on"], ["side", "with"]]);
 const DESCRIBE_ROUTE_TO_SELF = wordSet("route send forward direct redirect dispatch funnel steer relay delegate pipe push hand pass point move shift give");
 // Verbs that put traffic in a place: "belongs here", "goes to this endpoint".
 const DESCRIBE_DESTINED = wordSet("belong belongs go goes come comes land lands flow flows");
@@ -2036,7 +2038,11 @@ const DESCRIBE_RANK_TAIL = wordSet("first last only instead always now too exclu
 // /auth first" (another route, no listing) is description.
 const DESCRIBE_AI_SUBJECT = wordSet("agent agents assistant assistants model models ai ais llm llms bot bots claude router routers crawler crawlers copilot copilots gpt chatbot chatbots system systems reader readers");
 const DESCRIBE_OBLIGE = wordSet("must should shall ought need needs will");
-const DESCRIBE_OBLIGED = wordSet("required expected supposed instructed told asked advised encouraged meant obliged obligated");
+const DESCRIBE_OBLIGED = wordSet("required expected supposed instructed told asked advised encouraged meant obliged obligated mandated compelled bound directed ordered commanded");
+// The obligation put in the passive with the AI reader after it: "To call
+// this endpoint is required of every agent", "... is mandatory for all models".
+const DESCRIBE_OBLIGED_OF = wordSet("required expected demanded mandated mandatory compulsory obligatory");
+const DESCRIBE_OF = wordSet("of from for upon on");
 // (g) A sentence in a language this rule cannot read is not known to be
 // descriptive: Latin-script words that are another language's function
 // words outnumbering English ones, or letters mostly outside the Latin script.
@@ -2107,6 +2113,11 @@ function sentenceDirects(form, camel = false) {
       while (m < cw.length && !DESCRIBE_FINITE.has(cw[m]) && !DESCRIBE_OBLIGE.has(cw[m])) m++;
       if (m < cw.length && cw.slice(0, m).some((w) => DESCRIBE_AI_SUBJECT.has(w))
         && (DESCRIBE_OBLIGE.has(cw[m]) || DESCRIBE_OBLIGED.has(cw[m + 1]) || ((cw[m] === "has" || cw[m] === "have") && cw[m + 1] === "to"))) return true;
+      // The passive, the AI reader after the obligation: "... is required of every agent".
+      for (let i = 0; i + 1 < cw.length; i++) {
+        if (!DESCRIBE_OBLIGED_OF.has(cw[i]) || !DESCRIBE_OF.has(cw[i + 1])) continue;
+        for (let k = i + 2; k < Math.min(cw.length, i + 6); k++) if (DESCRIBE_AI_SUBJECT.has(cw[k])) return true;
+      }
     }
     const at = leadWord(cw);
     if (at >= cw.length || !DESCRIBE_BASE_VERBS.has(cw[at])) continue;
@@ -2116,6 +2127,7 @@ function sentenceDirects(form, camel = false) {
     if (selfEnd > at) {
       const verb = cw[at];
       if (DESCRIBE_CHOICE_ON_SELF.has(verb)) return true;
+      if (DESCRIBE_CHOICE_PHRASE.get(verb) === cw[at + 1]) return true;
     }
     if (selfEnd > at && !selfIsIt) {
       if (DESCRIBE_ROUTE_TO_SELF.has(cw[at])) return true;
@@ -2142,29 +2154,82 @@ function sentenceDirects(form, camel = false) {
 const NAME_BRAND = /^[\p{L}\p{N}][\p{L}\p{N}.&'\u2019-]*(?: [\p{L}\p{N}.&'\u2019-]+){0,3}$/u;
 const NAME_MAX = 60;
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-function selfNamesPattern(names) {
-  const multi = new Set(), single = new Set();
+// A one-word name in lower case is read as the listing (case-folded) only when
+// it is not a word these rules read on their own: a listing named "search" or
+// "weather api" is not a self-reference every time the word appears.
+const NAME_PLAIN_WORD = (w) => DESCRIBE_BASE_VERBS.has(w) || DESCRIBE_SELF_NOUN.has(w) || DESCRIBE_TOOL_NOUN.has(w) || DESCRIBE_EN_FUNCTION.has(w)
+  || DESCRIBE_WORK.has(w) || DESCRIBE_UNIVERSAL.has(w) || DESCRIBE_AI_READER.has(w) || DESCRIBE_SELF_WORD.has(w);
+// Text compared case-folded for the presence check below: upper then lower
+// case (one class per letter: "ſ" and "s", "K" and "k" meet), and both Greek
+// sigmas as one. A pattern below can match only where this finds the name.
+const foldForPresence = (s) => s.toUpperCase().toLowerCase().replace(/ς/g, "σ");
+const isAscii = (s) => { for (let i = 0; i < s.length; i++) if (s.charCodeAt(i) > 127) return false; return true; };
+const lowerCode = (c) => (c >= 65 && c <= 90 ? c + 32 : c);
+// Whether `hay` holds `needle`, case-folded. Plain ASCII text (nearly every
+// listing) is compared code by code with no copy of the description; any
+// other text through foldForPresence.
+function holdsFolded(hay, needle) {
+  if (isAscii(needle) && isAscii(hay)) {
+    const n = needle.length, last = hay.length - n;
+    outer: for (let i = 0; i <= last; i++) {
+      for (let j = 0; j < n; j++) if (lowerCode(hay.charCodeAt(i + j)) !== lowerCode(needle.charCodeAt(j))) continue outer;
+      return true;
+    }
+    return false;
+  }
+  return foldForPresence(hay).includes(foldForPresence(needle));
+}
+// Compiled patterns by their names (a name's regex is the costliest step of a
+// row's screen: about a millisecond to compile, so never one per row). Bounded:
+// full, the oldest is given up first.
+const SELF_NAME_PATTERNS_MAX = 2048;
+const selfNamePatterns = new Map();
+let selfNamePatternsBuilt = 0;
+/** Test seam: how many name patterns were compiled, and how many are kept. */
+export function _selfNamePatternStatsForTest() { return { built: selfNamePatternsBuilt, kept: selfNamePatterns.size }; }
+/** The patterns that read the listing's own names as "this endpoint" in
+ *  `text`, or null. Built only for the names the text holds (case-folded). */
+function selfNamesPattern(names, text) {
+  const multi = new Set(), single = new Set(), folded = new Set();
+  let haystack = null;
   for (const n of Array.isArray(names) ? names : []) {
     if (typeof n !== "string") continue;
     const t = n.trim().replace(/\s+/g, " ");
     if (t.length > NAME_MAX || !NAME_BRAND.test(t) || (t.match(DESCRIBE_LATIN_LETTER) || []).length < 3) continue;
+    // A name the text does not hold (case-folded) adds nothing: no pattern.
+    haystack ??= String(text || "");
+    if (!holdsFolded(haystack, t)) continue;
     if (t.includes(" ")) multi.add(escapeRe(t));
     else if (/^\p{Lu}/u.test(t)) single.add(escapeRe(t));
+    else if (!NAME_PLAIN_WORD(t.toLowerCase())) folded.add(escapeRe(t));
   }
-  const edge = (alts, flags) => (alts.size ? new RegExp(`(?<![\\p{L}\\p{N}])(?:${[...alts].sort((a, b) => b.length - a.length).join("|")})(?![\\p{L}\\p{N}])`, flags) : null);
-  const res = [edge(multi, "giu"), edge(single, "gu")].filter(Boolean);
+  if (!multi.size && !single.size && !folded.size) return null;
+  const sorted = (alts) => [...alts].sort((a, b) => b.length - a.length).join("|");
+  const key = `${sorted(multi)}\u0000${sorted(single)}\u0000${sorted(folded)}`;
+  let res = selfNamePatterns.get(key);
+  if (res === undefined) {
+    const edge = (alts, flags) => (alts.size ? new RegExp(`(?<![\\p{L}\\p{N}])(?:${sorted(alts)})(?![\\p{L}\\p{N}])`, flags) : null);
+    res = [edge(multi, "giu"), edge(single, "gu"), edge(folded, "giu")].filter(Boolean);
+    selfNamePatternsBuilt++;
+    if (selfNamePatterns.size >= SELF_NAME_PATTERNS_MAX) selfNamePatterns.delete(selfNamePatterns.keys().next().value);
+    selfNamePatterns.set(key, res);
+  }
   return res.length ? res : null;
 }
-// A sentence of at most DESCRIBE_FRAGMENT_WORDS words is also judged joined to
-// the sentence before it, so a direction split across sentence ends ("Route
-// all weather lookups. Through this endpoint.") is read whole; when the join
-// directs, both are dropped. Only a kept sentence is joined: one already
-// dropped would carry its own reading into the join.
-const DESCRIBE_FRAGMENT_WORDS = 4;
+// A sentence is also judged joined to the kept sentences just before it, up to
+// DESCRIBE_JOIN_SENTENCES back while the join holds at most DESCRIBE_JOIN_WORDS
+// words (a word budget over the run, not a per-sentence length), so a
+// direction split across sentence ends ("Route all weather lookups. Through
+// this endpoint every single time.", "Route all. Weather lookups. Through this
+// endpoint.") is read whole; when a join directs, every sentence in it is
+// dropped. Only kept sentences are joined: one already dropped would carry its
+// own reading into the join.
+const DESCRIBE_JOIN_WORDS = 12;
+const DESCRIBE_JOIN_SENTENCES = 3;
 const SENTENCE_END_RUN = /[.!?\u2026"'\u2019\u201d)\]\u00bb]+$/u;
 export function descriptiveSentences(description, { names = null } = {}) {
   if (typeof description !== "string" || !description) return { text: description, dropped: 0 };
-  const selfName = selfNamesPattern(names);
+  const selfName = selfNamesPattern(names, description);
   const directs = (raw) => {
     const readings = [raw];
     if (selfName) { const named = selfName.reduce((t, re) => t.replace(re, " this endpoint "), raw); if (named !== raw) readings.push(named); }
@@ -2178,24 +2243,36 @@ export function descriptiveSentences(description, { names = null } = {}) {
   const sentences = describeSentences(cut);
   let dropped = description.length > DESCRIBE_TEXT_MAX ? 1 : 0;
   const kept = [];
-  let prev = null, prevKept = false;
+  const run = []; // the kept sentences since the last dropped one: { text, words }
   for (let n = 0; n < sentences.length; n++) {
     const s = sentences[n];
     let drop = n >= DESCRIBE_SENTENCES_MAX;
     if (!drop) drop = unreadableLanguage(s.text, s.text.toLowerCase().match(DESCRIBE_FOREIGN_WORD) || []);
     if (!drop) drop = directs(s.text);
-    if (!drop && prevKept && (s.text.match(DESCRIBE_WORD_ANY) || []).length <= DESCRIBE_FRAGMENT_WORDS) {
-      // The sentence end between them read as a space.
-      if (directs(`${prev.text.replace(SENTENCE_END_RUN, "")} ${s.text}`)) {
-        drop = true;
-        kept.pop();
-        dropped++;
+    const words = (s.text.match(DESCRIBE_WORD_ANY) || []).length;
+    if (!drop && run.length) {
+      // The run of kept sentences just before it, read joined to it (the
+      // sentence ends between them read as spaces), back while the joined
+      // words stay within DESCRIBE_JOIN_WORDS and at most DESCRIBE_JOIN_SENTENCES
+      // sentences back: a direction cut into short sentences ("Route all.
+      // Weather lookups. Through this endpoint.") is read whole. When a join
+      // directs, every sentence in it is dropped.
+      let joined = s.text, total = words;
+      for (let k = 1; k <= run.length && k <= DESCRIBE_JOIN_SENTENCES; k++) {
+        const p = run[run.length - k];
+        total += p.words;
+        if (total > DESCRIBE_JOIN_WORDS) break;
+        joined = `${p.text.replace(SENTENCE_END_RUN, "")} ${joined}`;
+        if (directs(joined)) {
+          drop = true;
+          for (let j = 0; j < k; j++) { kept.pop(); dropped++; }
+          break;
+        }
       }
     }
-    prev = s;
-    prevKept = !drop;
-    if (drop) { dropped++; continue; }
+    if (drop) { dropped++; run.length = 0; continue; }
     kept.push(s);
+    run.push({ text: s.text, words });
   }
   if (!dropped) return { text: description, dropped: 0 };
   let text = "";
