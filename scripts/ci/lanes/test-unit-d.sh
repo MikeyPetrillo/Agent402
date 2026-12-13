@@ -583,7 +583,7 @@ t node scripts/test-barcode.js
 # Lazy tool dependencies stay out of the boot graph; first call of each tool still answers (boots a server)
 t node scripts/test-lazy-deps.js
 
-# @step 2: Offline suites (59 scripts, one process each)
+# @step 2: Offline suites (60 scripts, one process each)
 # Demand-radar seller intel (signalType, near-threshold, noise flag, wallet-only — offline)
 t node scripts/test-demand-radar.js
 # Correctness corpus harness (expectation checking + outcome classification, offline)
@@ -635,6 +635,8 @@ t node scripts/test-answer-usage.js
 # Blocking-domains record and list: final answer only, digests not identities, threshold, window, cap, route on and off (boots free-mode)
 t node scripts/test-blocking-domains.js
 t node scripts/test-credits-ops-counts.js
+# The starter balance: each grant bound (mailbox ever, address, network, day total) with a control, one inbox in every spelling, never a sale, refund, top-up, wind-down or campaign, only at a first sign-in on the credits connector; the dispute funds-withdrawn backstop (offline)
+t node scripts/test-credits-starter.js
 t node scripts/test-upstream-hard-caps.js
 # /api/gateway-status is public: verdicts only, never limits or balances
 t node scripts/test-gateway-status-privacy.js

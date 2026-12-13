@@ -654,7 +654,12 @@ Actions secrets), never in the repo. Rollout switches are generally "key present
 answers 415 and no listing or changelog line offers HEIC (image-exif reads its EXIF either way). `CREDITS_PERSONAL_US=on` (`src/credits-sales.js`)
 sells credits for personal use to US buyers; unset, credits are sold for business and builder use only. `CREDITS_PERSONAL_ALL=on` (with it)
 offers personal use everywhere outside sanctioned regions, with Stripe Tax computing the tax inside the price at checkout; unset, personal use stays US only. `LINK_IDENTITY_PERK=on`
-(`src/link-identity.js`) lets a verified Link agent attestation token claim the first-call allowance under its own per-address count; unset, the header is not read or moved and no surface mentions it. `CREDITS_PROMO_CODES=on`
+(`src/link-identity.js`) lets a verified Link agent attestation token claim the first-call allowance under its own per-address count; unset, the header is not read or moved and no surface mentions it. `CREDITS_STARTER_BALANCE` (a runtime switch,
+`src/feature-flags.js`; on by default, `off` turns it off; `src/credits-starter.js`) gives a one-time $0.25 starter balance
+of promotional credit at a first email sign-in on the credits connector, while credits are on sale and `MCP_OAUTH` is on:
+once per mailbox ever, per client address and per network within windows, and a $2 service-wide day total, in one shared
+document; never at `/mcp/claude` or to an email holding a key. Its debits book no sale (no `onDebit`; stats `starter`),
+and it is never refunded, topped up, wound down or moved to a campaign. `CREDITS_PROMO_CODES=on`
 (`src/credits-sales.js`) lets the credits checkouts take a Stripe promotion code (made in the dashboard) while credits are on sale; money figures follow the amount paid. `CREDITS_CRYPTO=on` (`src/credits-sales.js`) lets those checkouts offer the Stripe account's stablecoin method and every surface that says how credits are bought says card or crypto (USDC); unset, the checkouts exclude it and the copy says card. `AWS_MARKETPLACE_LISTING_URL`
 (`src/aws-presence.js`; an https address on aws.amazon.com under `/marketplace/`) names the public AWS Marketplace listing: set, while the /aws gate is on, `/aws/start` is indexed and links it, and the pay surfaces link `/aws/start`; unset or unusable, none of them names it. `UPSTREAM_KEY=on`
 (`src/upstream-key.js`) turns bring your own key on; unset, no route takes a key and no surface mentions it. `PAID_ANSWER_CONTRACT=on`

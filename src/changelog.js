@@ -8,6 +8,7 @@ import { DEFAULT_WITHHELD_USER_AGENT_PREFIXES, mppOfferGateEnabled } from "./mpp
 import { mppMethodsSummary, visaCliMppSentence } from "./mpp-offers.js";
 import { creditsSalesEnabled, creditsConnectorOn, creditsPersonalUsOn, creditsPromoCodesOn, creditsPersonalAllOn, creditsCryptoOn } from "./credits-sales.js";
 import { awsListingNamed } from "./aws-presence.js";
+import { starterOffered } from "./credits-starter.js";
 import { cashcatAcceptOn } from "./cashcat-accept.js";
 import { jobNotifyEnabled } from "./job-notify.js";
 import { mppSessionsConfigured } from "./mpp-sessions.js";
@@ -87,6 +88,15 @@ const WEBHOOK_PER_WALLET = priceWebhookMaxPerRegistrant();
 // The Onramp link route is registered only while its own key is set (server.js).
 const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
+  {
+    date: "2026-12-13",
+    title: "Starter balance at the connector sign-in",
+    shownWhen: starterOffered,
+    items: [
+      "Credits: On a server that sells credits with the connector sign-in on, a first sign-in by email at the credits connector may come with a one-time $0.25 starter balance of promotional credit, with the current weather suggested as a first call. It is given once per inbox (spellings that reach one inbox count as one), within limits per client address and network and a daily allowance; it is never given at the directory connector or to an email that already holds a balance. It has no cash value: it is never refunded, paid out, topped up or counted as a sale, and when it runs out the app asks for a card. `CREDITS_STARTER_BALANCE=off` turns it off.",
+      "Credits: A credits key is frozen when Stripe reports a disputed payment's funds withdrawn before the dispute itself reached the server, as the dispute would freeze it.",
+    ],
+  },
   {
     date: "2026-12-13",
     title: "UK company register",

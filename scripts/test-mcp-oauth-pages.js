@@ -163,6 +163,8 @@ const OL = guardsTable().mcpOAuth;
 const srv = await bootPaidServer({ label: "mcp-oauth-pages", args: ["--import", "./scripts/lib/stripe-stub-preload.js"], env: {
   STRIPE_SECRET_KEY: "sk_test_stub", STRIPE_STUB_PORT: String(stripeStub.address().port), STRIPE_WEBHOOK_SECRET: "",
   CREDITS_SALES: "on", MCP_OAUTH: "on", CREDITS_GUARDS_JSON: process.env.CREDITS_GUARDS_JSON,
+  // The pages are read from an email with no balance; the starter balance has its own suite.
+  CREDITS_STARTER_BALANCE: "off",
   ZEPTOMAIL_URL: `http://127.0.0.1:${mailSink.address().port}/send`, ZEPTOMAIL_TOKEN: "t", RESEND_API_KEY: "", EMAIL_FROM: "credits@agent402.tools", COMPANY_POSTAL_ADDRESS: "PO Box 1, Test Town, NC 00000",
   BASE_URL: "https://agent402.tools", AGENT402_MCP_MAX_PER_MIN: "999999", AGENT402_MCP_MAX_PER_HOUR: "9999999",
   // One trusted hop, as in production, so a test browser can stand at an address of its own.

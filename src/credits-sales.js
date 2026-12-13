@@ -72,14 +72,19 @@ export const CREDITS_HELP_EMAIL = COMPANY_MAILBOXES.operator;
  *  (src/credits.js status "blocked"), on the key route and the balance page:
  *  nothing was sent and a person takes it from there. It names no reason. */
 export const REFUND_HELD_SENTENCE = `This refund cannot be sent from here, so nothing was sent; the balance is closed. Write to ${COMPANY_MAILBOXES.operator} about it.`;
+/** What a starter balance (src/credits-starter.js) is worth in money: the
+ *  sentence every surface that names one carries. Kept here, a leaf module,
+ *  so the refund answers below read it. */
+export const STARTER_NO_CASH_SENTENCE = "A starter balance is promotional credit: it has no cash value and is never refunded, paid out, transferred or exchanged for money. Credits you buy are refundable as our terms describe.";
 /** POST /api/credits/refund's answer for a refund request's outcome (src/credits.js
  *  requestRefund): its HTTP status and body. Every status the request can
  *  answer is mapped; anything else is a 500. */
-const KEY_REFUND_HTTP = Object.freeze({ refunded: 200, nothing_to_refund: 200, pending: 202, in_flight: 409, disputed: 409, blocked: 403, unknown: 401, malformed: 401 });
+const KEY_REFUND_HTTP = Object.freeze({ refunded: 200, nothing_to_refund: 200, promotional: 200, pending: 202, in_flight: 409, disputed: 409, blocked: 403, unknown: 401, malformed: 401 });
 export function keyRefundAnswer(r) {
   const said = {
     refunded: () => `The unspent balance was refunded to the payment method that bought this key ($${Number(r.refundedUsd || 0).toFixed(2)}); the key is disabled.`,
     nothing_to_refund: () => "This key holds no unspent balance; nothing was refunded.",
+    promotional: () => `${STARTER_NO_CASH_SENTENCE} Nothing was refunded, and the key keeps working.`,
     pending: () => `The refund of $${Number(r.refundUsd || 0).toFixed(2)} is recorded and the key is disabled, but the refund has not gone through yet. Send this request again to retry; if it still cannot be sent, we refund it by hand.`,
     in_flight: () => "A call on this key is still running; send the request again when it ends. Nothing moved.",
     disputed: () => "The payment that bought this key is under a dispute, so the dispute settles what goes back to the card; no refund can be requested with the key while it is open.",
@@ -151,7 +156,7 @@ export const personalUseTerms = () => {
 
 // The terms version a credits checkout records (the date printed on /terms;
 // scripts/test-nc-sales-tax.js checks they match).
-export const TERMS_VERSION = "2026-12-12";
+export const TERMS_VERSION = "2026-12-13";
 
 // Hard ceilings in code: credits stay a small, closed-loop balance spent only
 // on our own services whatever the settings say. A setting may lower either
@@ -199,7 +204,7 @@ export const creditsBalanceMaxCents = () => {
 // and this one (never a day after today, UTC), and a credits checkout records
 // that printed date as the terms version the buyer accepted. With sales off
 // the pages keep their own dates.
-export const CREDITS_SALES_TERMS_DATE = "2026-11-30";
+export const CREDITS_SALES_TERMS_DATE = "2026-12-13";
 export function creditsLegalDate(own, today = new Date().toISOString().slice(0, 10)) {
   if (!creditsSalesEnabled()) return own;
   return CREDITS_SALES_TERMS_DATE > own && CREDITS_SALES_TERMS_DATE <= today ? CREDITS_SALES_TERMS_DATE : own;

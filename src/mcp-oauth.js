@@ -56,8 +56,9 @@ import { noteCreditsOps } from "./credits-ops-counts.js";
 import { shared, createMemoryLimits } from "./shared-limits.js";
 import { envPositive } from "./env-num.js";
 import { escapeHtml, headerText } from "./email-text.js";
-import { creditsSalesEnabled, creditsHoldersServed, creditsSalesSwitch, creditsBalanceMaxCents, mcpOAuthSwitch, mcpOAuthGuards, CONNECTED_APP_KEEP_DAYS, CREDITS_CONNECTOR_PATH } from "./credits-sales.js";
+import { creditsSalesEnabled, creditsHoldersServed, creditsSalesSwitch, creditsBalanceMaxCents, mcpOAuthSwitch, mcpOAuthGuards, CONNECTED_APP_KEEP_DAYS, CREDITS_CONNECTOR_PATH, sanctionedCountry } from "./credits-sales.js";
 import { saleLocationOf } from "./buyer-location.js";
+import { starterOffered, STARTER_READY_TEXT, STARTER_CENTS, STARTER_USD, STARTER_NO_CASH_SENTENCE } from "./credits-starter.js";
 import { limiterKey, wideNetworkKey, retryAfterSecondsOf } from "./rate-limit.js";
 import { sellablePacks } from "./credits.js";
 import { normEmail, validEmail, sameOriginWrite, readCookie, ACCOUNT_PATH, ACCOUNT_COOKIE } from "./credits-account.js";
@@ -226,9 +227,9 @@ export function buildCodeEmail({ code, appName }) {
 
 /** The notice sent once an app is connected: a record of what was allowed
  *  and where to undo it. */
-export function buildConnectedEmail({ appName, capUsd, manageUrl }) {
+export function buildConnectedEmail({ appName, capUsd, manageUrl, starter = false }) {
   const subject = "An app was connected to your Agent402 credits";
-  const lead = `${appName} can now pay for Agent402 tool calls from the credits balance on this email, up to $${Number(capUsd).toFixed(2)} a day, only when a call succeeds.`;
+  const lead = `${appName} can now pay for Agent402 tool calls from the credits balance on this email, up to $${Number(capUsd).toFixed(2)} a day, only when a call succeeds.${starter ? ` It is your ${STARTER_USD} starter balance: try a first call such as the current weather anywhere (the weather.current tool). ${STARTER_NO_CASH_SENTENCE}` : ""}`;
   const manage = `Change its daily cap or disconnect it at any time on your balance page: ${manageUrl}`;
   const why = "You are getting this because this email's sign-in code was used to connect the app. If that was not you, disconnect it on the balance page; a disconnected app stops paying at once.";
   // design-tokens: literal-start (email HTML)
@@ -245,9 +246,10 @@ export function buildConnectedEmail({ appName, capUsd, manageUrl }) {
  * @param {object} d.store          a json-document for grants, their codes and tokens
  * @param {object} [d.clientStore]  a json-document for registered apps (default: d.store)
  * @param {object} [d.requestStore] a json-document for pending sign-ins (default: d.store)
+ * @param {object} [d.starter]      createStarterGrants() (src/credits-starter.js); none = no starter balance is given
  * @param {Buffer|string} d.secret
  */
-export function createMcpOAuth({ credits, account = null, store, clientStore = null, requestStore = null, secret, baseUrl, sendEmail, limits = shared, now = () => Date.now(), log = console.log }) {
+export function createMcpOAuth({ credits, account = null, store, clientStore = null, requestStore = null, starter = null, secret, baseUrl, sendEmail, limits = shared, now = () => Date.now(), log = console.log }) {
   const local = createMemoryLimits({ keyCap: 20_000 });
   // Its own key, derived from the one handed in, so no other surface's token verifies here.
   const own = secret ? createHmac("sha256", secret).update("mcp-oauth").digest() : null;
@@ -573,6 +575,28 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
     const sent = await sendEmail({ to: email, subject: headerText(m.subject), html: m.html, text: m.text }).catch(() => false);
     if (!sent) log("[mcp-oauth] a sign-in code email was not sent");
     return sent;
+  }
+
+  // ---- the starter balance (src/credits-starter.js) ----------------------------
+  // At a first sign-in by email on the credits connector (never the directory
+  // connector): an email that holds no credits key of any kind, from a
+  // country not under comprehensive US sanctions, may be given a starter
+  // balance; the grant's own bounds (mailbox, address, network, the day's
+  // total) are decided in one write by `starter.claim`. Answers true when a
+  // balance was given. A key that could not be written gives its claim back.
+  async function offerStarter(email, ip, req, resource) {
+    if (!starter || !credits || typeof credits.issueStarter !== "function") return false;
+    if (resourceGroupOf(resource) !== "connector" || !starterOffered()) return false;
+    if (sanctionedCountry(saleLocationOf(req).buyerCountry)) return false;
+    const held = await credits.balancesForEmail(email);
+    if (!Array.isArray(held) || held.length) return false;
+    const c = await starter.claim({ email, ip });
+    if (!c?.ok) return false;
+    let made = null;
+    try { made = await credits.issueStarter({ email, cents: STARTER_CENTS }); } catch (e) { log(`[mcp-oauth] a starter balance could not be written: ${String(e?.message || e).slice(0, 120)}`); }
+    if (made?.status !== "issued") { await starter.release(c.claim).catch(() => false); return false; }
+    noteCreditsOps("starterGranted");
+    return true;
   }
 
   function mount(app, { express, clientIp }) {
@@ -901,7 +925,10 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
         if (verdict === "error") return errPage(res, 503, "Sign-in is unavailable", "Try again in a moment.");
         const again = await pending(req, rid);
         if (!again) return expired(res);
-        if (verdict === "ok") return render(res, rid, again);
+        if (verdict === "ok") {
+          const given = await offerStarter(otp.email, ip, req, again.r.resource).catch((e) => { log(`[mcp-oauth] starter balance skipped: ${String(e?.message || e).slice(0, 120)}`); return false; });
+          return render(res, rid, again, given ? { message: STARTER_READY_TEXT } : {});
+        }
         return render(res, rid, again, { error: verdict === "spent" ? "That code no longer works. Ask for a new one." : "That code did not match.", status: 400 });
       }
       if (action === "buy") {
@@ -963,7 +990,7 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
         // A record for the person, sent after the grant is made; a send that
         // fails never holds up or undoes the sign-in.
         try {
-          const m = buildConnectedEmail({ appName: headerText(String(rr.clientName || "An app")).slice(0, 80), capUsd: cap, manageUrl: `${baseUrl}${ACCOUNT_PATH}` });
+          const m = buildConnectedEmail({ appName: headerText(String(rr.clientName || "An app")).slice(0, 80), capUsd: cap, manageUrl: `${baseUrl}${ACCOUNT_PATH}`, starter: b0.starter === true });
           Promise.resolve(sendEmail({ to: r.email, subject: headerText(m.subject), html: m.html, text: m.text })).catch(() => {});
         } catch { /* a notice never breaks a sign-in */ }
         return redirectWith(res, r.redirectUri, { code, state: r.state, iss: baseUrl });

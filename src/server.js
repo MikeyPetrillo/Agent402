@@ -23,6 +23,7 @@ import { redisSharedSettled, createUnpaidQuoteBudget, looksLikePayment, unpaidQu
 import { createPaidQuoteTrust, paidAndSettled } from "./paid-quote-trust.js";
 import { stripMcpMarker, watchLoopbackOutcome, loopbackCallCut, noteLoopbackCounted, loopbackGrantOf, noteGrantCharge, noteGrantHold, grantCallVoided } from "./mcp-loopback.js";
 import { createMcpOAuth } from "./mcp-oauth.js";
+import { createStarterGrants } from "./credits-starter.js";
 import { createCreditsJobs, creditsRunChargeOf } from "./credits-jobs.js";
 import { createMcpX402Gate, mcpX402PaymentSpecs } from "./mcp-x402-routes.js";
 import { canonicalizePaymentHeaders, decodePaymentHeader, encodePaymentHeader } from "./payment-header.js";
@@ -4434,6 +4435,9 @@ try {
     store: createCreditsAccountStore({ name: "mcp-oauth", file: joinPath(_credits._dir, "_mcp-oauth.json"), log: () => {} }),
     clientStore: createCreditsAccountStore({ name: "mcp-oauth-clients", file: joinPath(_credits._dir, "_mcp-oauth-clients.json"), log: () => {} }),
     requestStore: createCreditsAccountStore({ name: "mcp-oauth-requests", file: joinPath(_credits._dir, "_mcp-oauth-requests.json"), log: () => {} }),
+    // The starter balance's grants (src/credits-starter.js): one document,
+    // a row of the state database, so every replica reads one set of bounds.
+    starter: createStarterGrants({ store: createCreditsAccountStore({ name: "credits-starter", file: joinPath(_credits._dir, "_starter.json"), log: () => {} }), secret: acct }),
   }) : null;
 } catch (e) { console.warn("[mcp-oauth] init failed:", String(e?.message || e).slice(0, 200)); _mcpOAuth = null; }
 // Manage/cancel bearer for monitor subscribers: a keyed token over the report
@@ -13004,7 +13008,9 @@ app.use((req, res, next) => {
         // "usdc" is the ELSE branch, so any free path that forgets to name
         // itself here is booked as a sale. A trial moves no money.
         // FREE_MODE serves without any payment gate: booked as "free", never as a sale.
-        const method = isHeartbeat ? "heartbeat" : powAccepted ? "pow" : trialAccepted ? "trial" : req.creditsSettled ? "credits" : FREE_MODE ? "free" : "usdc";
+        // A call a starter balance paid (src/credits-starter.js) is promotional
+        // credit: counted as "starter", never as a paid call or a sale.
+        const method = isHeartbeat ? "heartbeat" : powAccepted ? "pow" : trialAccepted ? "trial" : req.creditsSettled ? (req.creditsStarter === true ? "starter" : "credits") : FREE_MODE ? "free" : "usdc";
         // A client the free search refused earlier today that completes a
         // tool call (src/discovery-refusals.js): a Map lookup, marked only
         // for a tracked client. Never our own probes or FREE_MODE.
@@ -13040,7 +13046,7 @@ app.use((req, res, next) => {
         // Funnel stage 3 — the gate accepted payment and the tool answered.
         // Mirrors the stats attribution above. Skipped in FREE_MODE — nothing
         // was paid, so a "settlement" event would be a lie.
-        if (!FREE_MODE) whenTempoLedgerPayerKnown(req, "sales", () => {
+        if (!FREE_MODE && method !== "starter") whenTempoLedgerPayerKnown(req, "sales", () => {
           const rail = method;
           const network = method === "usdc" ? networkFor() : method === "credits" ? "stripe" : null;
           // An x402 settle books what moved on its chain (premium, floor);
