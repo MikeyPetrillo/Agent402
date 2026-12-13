@@ -327,7 +327,7 @@ const readIsUnscheduled = () => unscheduledReads.getStore() === true;
 import { routeTiebreakLabels } from "./route-order.js";
 import { routeExcludedCategory } from "./route-category.js";
 import { withoutAttributions } from "./data-attribution.js";
-import { addSellerProvided, screenSellerUrlForServe, LISTING_NAME_MAX, LISTING_DESCRIPTION_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding as listingFieldsFindingOnce, listingRowFields, rowInstructionTexts, rowInstructionFields, rowFieldsInstruct, servedFieldsReadAsInstruction, fieldInstructs, identifierText, sellerProvided, sellerProvidedScreened, EMPTY_SELLER_PROVIDED, warmListingScreens, neutralToolName as neutralToolNameOnce, neutralPath as neutralPathOnce, sellerHostLabel, verifiedOriginOf } from "./listing-text.js";
+import { addSellerProvided, screenSellerUrlForServe, LISTING_NAME_MAX, LISTING_DESCRIPTION_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding as listingFieldsFindingOnce, listingRowFields, rowInstructionTexts, rowInstructionFields, rowFieldsInstruct, servedFieldsReadAsInstruction, fieldInstructs, identifierText, sellerProvided, sellerProvidedScreened, EMPTY_SELLER_PROVIDED, warmListingScreens, neutralToolName as neutralToolNameOnce, neutralPath as neutralPathOnce, sellerHostLabel, verifiedOriginOf, servedListingVerdict, verdictKept, ROW_PLAIN, LISTING_SLUG_MAX } from "./listing-text.js";
 import { looksLikeListingInjection, matchesInjectionPhrase, listingInjectionFinding, descriptiveSentences } from "./listing-screen.js";
 import { setFullDescriptionResolver } from "./router-envelope.js";
 // THE LISTING SCREEN'S VERDICTS, KEPT BY TEXT. The screen (listingFieldsFinding,
@@ -4264,7 +4264,9 @@ function* normaliseOpenapiToolsSteps(openapi, originUrl) {
       // One reader for every annotation dialect (see openapiOperationPayment):
       // price, paid/free, the chains and the payTo the operation declares.
       const pay = openapiOperationPayment(op);
-      const tags = Array.isArray(op.tags) ? op.tags : [];
+      // Tags as text only, as the Bazaar path keeps them: a record or list a
+      // seller writes there is no tag.
+      const tags = Array.isArray(op.tags) ? op.tags.filter((t) => typeof t === "string") : [];
       out.push({
         seller: originUrl,
         method: method.toUpperCase(),
@@ -10059,7 +10061,7 @@ export { looksLikeListingInjection, matchesInjectionPhrase, listingInjectionFind
 export { LISTING_NAME_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding, servedFieldsReadAsInstruction };
 /** A seller-written tool identifier (an OpenAPI operationId, a catalogue
  *  name used as the slug), cleaned and capped at ingest and again at serve. */
-export const LISTING_SLUG_MAX = 120;
+export { LISTING_SLUG_MAX };
 export function cleanListingSlug(slug) { return slug == null ? slug : cleanListingText(slug, LISTING_SLUG_MAX); }
 /** One outside listing as an agent-facing answer serves it: ENVELOPE ONLY.
  *  The visible fields carry only neutral values we build: `name` is the
@@ -10088,50 +10090,43 @@ export const MATCH_DESCRIPTION = Symbol("matchDescription");
 // exclusion.js holds the two equal row for row), so it is not read again.
 // Only a row whose fields are all text is looked up (rowInstructionFields
 // reads any other value as the ranking does, not as the served screen does).
-function rowKeptClean(row) {
-  for (const k of ["name", "description", "category", "slug", "route"]) if (typeof row[k] !== "string") return false;
-  if (!row.tags.every((x) => typeof x === "string")) return false;
-  return injectionVerdicts.peek(injectionKeyOf(rowInstructionFields(row))) === false;
+// The key a row's verdict is kept under, or null for a row whose fields are
+// not all text.
+function rowVerdictKey(row) {
+  for (const k of ["name", "description", "category", "slug", "route"]) if (typeof row[k] !== "string") return null;
+  if (!row.tags.every((x) => typeof x === "string")) return null;
+  return injectionKeyOf(rowInstructionFields(row));
 }
+// And the other way: the served screen's whole verdict (servedListingVerdict,
+// the ranking's own reading) is kept for a row of text fields it read first,
+// so the ranking reads it, kept, and its pool does not read the row again.
 export function screenListingForServe({ name, description, category, tags, slug, route, method } = {}, { fallbackName = null, assigned = null } = {}) {
-  const tagList = Array.isArray(tags) ? tags : [];
-  // The fields as the listing screen reads them (listingRowFields): the one
-  // list the router's ranking reads a row through too.
-  const rowFields = listingRowFields({ name, description, category, tags, slug, route });
-  const own = { ...rowFields.cleaned, slug: slug == null ? slug : cleanListingSlug(slug) };
-  const rowFinding = rowKeptClean({ name, description, category, tags: tagList, slug, route }) ? null
-    : listingFieldsFinding(rowFields.fields, rowFields.shown, rowFields.own, rowFields.ids);
-  let finding = rowFinding;
-  // An unflagged description is served as its descriptive sentences only
+  // The served row's verdict (servedListingVerdict, src/listing-text.js): the
+  // one reading the router's ranking reads a row through too. A row whose
+  // verdict the ranking kept clean is not read again. An unflagged
+  // description is served as its descriptive sentences only
   // (descriptiveSentences, src/listing-screen.js), with a count of the rest;
-  // a joined text of those sentences that reads as an instruction flags the
-  // listing. Then the envelope's text is judged as served
-  // (sellerProvidedScreened): a match there flags the listing too, and it is
-  // served as a flagged one.
-  const described = finding ? null : descriptiveSentences(own.description, { names: [own.name] });
-  if (described?.finding) finding = described.finding;
+  // a joined text of those sentences, or an envelope whose text as served,
+  // reads as an instruction flags the listing, and it is served as a flagged
+  // one.
+  const verdictKey = rowVerdictKey({ name, description, category, tags: Array.isArray(tags) ? tags : [], slug, route });
+  const kept = verdictKey == null ? undefined : injectionVerdicts.peek(verdictKey);
+  const clean = kept === false || kept === ROW_PLAIN;
+  const v = servedListingVerdict({ name, description, category, tags, slug, route }, { rowFinding: clean ? null : undefined, plain: kept === ROW_PLAIN, judge: listingFieldsFinding });
+  const { rowFields, own, finding } = v;
+  if (verdictKey != null && kept === undefined) injectionVerdicts.seed(verdictKey, verdictKept(v));
   // On a flagged listing, a field longer than the envelope's description cap
   // is withheld unread (the phrase screens cost time in its length).
   const withheld = (written, shown) => (typeof written === "string" && written.length > LISTING_DESCRIPTION_MAX) || fieldInstructs(written, shown);
   const visibleSlug = cleanListingSlug(String(neutralPath(route) || "").replace(/^\//, "").replace(/\//g, "-")) || null;
   const keep = (v, field) => (finding && field != null && withheld(field, v) ? null : v);
-  // The envelope's prose is judged as served. When it is, string for string,
-  // the row's own fields above (each written as served, in the same places),
-  // its verdict is the row's, already read: it is not read again.
-  const rowRead = rowFields.fields.every((f, i) => typeof f === "string" && f !== "" && f === rowFields.shown[i]);
-  const judge = (texts, shown, at, ids) => (rowRead && texts === shown && at === rowFields.own && ids === rowFields.ids
-    && texts.length === rowFields.shown.length && texts.every((x, i) => x === rowFields.shown[i])
-    ? rowFinding : listingFieldsFinding(texts, shown, at, ids));
-  const envelopeOf = () => sellerProvidedScreened({
+  const provided = finding ? sellerProvidedScreened({
     name: keep(own.name, name),
-    description: finding ? null : described.text || null,
-    descriptionSentencesDropped: finding ? null : described.dropped || null,
+    description: null,
     category: keep(own.category ?? null, category),
-    tags: finding ? null : own.tags.length ? own.tags : null,
+    tags: null,
     slug: keep(own.slug ?? null, slug == null ? slug : identifierText(slug)),
-  }, { own: rowFields.own >= 0 ? "category" : null, after: route == null ? [] : [route], judge });
-  let provided = envelopeOf();
-  if (!finding && provided.finding) { finding = provided.finding; provided = envelopeOf(); }
+  }, { own: rowFields.own >= 0 ? "category" : null, after: route == null ? [] : [route], judge: listingFieldsFinding }) : v.provided;
   // The seller's own category is shown only when it is exactly one of our
   // category names (an enum value, no prose) on an unflagged listing.
   const sellerCategory = finding ? null : ourCategoryName(category);
@@ -14165,15 +14160,12 @@ const injectionVerdicts = keptAnswers(INJECTION_VERDICT_MAX);
  *  about 10 KB a stored row (scripts/test-crawl-cycle-alloc.js). The texts
  *  follow from the fields alone, so the verdict is the same either way. */
 const injectionKeyOf = (fields) => textDigest(fields.map((x) => (x == null ? "-" : `${x.length}:${x}`)).join("|"));
-// Computed here through the served row's own screen (listingFieldsFinding,
-// kept by text): rowFieldsInstruct is non-null exactly when it is, so the
-// served row's screen of the same row (screenListingForServe) reads the kept
-// verdict and no row is read twice.
+// Computed here through the served row's own verdict (servedListingVerdict,
+// its first reading kept by text): rowFieldsInstruct, in the pool, is the same
+// reading, so the served row's screen of the same row (screenListingForServe)
+// reads the kept verdict and no row is read twice.
 function screenedInjection(fields) {
-  return injectionVerdicts.read(injectionKeyOf(fields), () => {
-    const f = listingRowFields({ name: fields[0], description: fields[1], category: fields[2], slug: fields[3], route: fields[4], tags: fields.slice(5) });
-    return listingFieldsFinding(f.fields, f.shown, f.own, f.ids) !== null;
-  });
+  return injectionVerdicts.read(injectionKeyOf(fields), () => verdictKept(servedListingVerdict({ name: fields[0], description: fields[1], category: fields[2], slug: fields[3], route: fields[4], tags: fields.slice(5) }, { judge: listingFieldsFinding }))) === true;
 }
 // The fields computeToolStatics screens a row by (rowInstructionFields), and
 // the texts they are read as (rowInstructionTexts: its haystack, its slug
@@ -14272,7 +14264,7 @@ async function prescreenEntryInjection(v) {
     let found, timer = null;
     try {
       found = await Promise.race([
-        injectionScreen("rowFieldsInstruct", texts.slice(from, to)),
+        injectionScreen("rowFieldsVerdict", texts.slice(from, to)),
         new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error("injection screen wait"), { statusCode: 503 })), injectionWaitMs); timer.unref?.(); }),
       ]);
     } catch { injectionOffloadStats.refused++; return; } // inline in the slices, as before

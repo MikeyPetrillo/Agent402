@@ -14,7 +14,7 @@
 // unchanged, so the router's screen and ranking read the text exactly as the
 // seller wrote it (fenced as data wherever a model reads it).
 import { stripHiddenCharacters } from "./hidden-chars.js";
-import { listingInjectionFinding, looksLikeListingInjection, matchesInjectionPhrase, readsAsRoutingDirective } from "./listing-screen.js";
+import { listingInjectionFinding, looksLikeListingInjection, matchesInjectionPhrase, readsAsRoutingDirective, descriptiveSentences } from "./listing-screen.js";
 import { sellerText } from "./seller-text.js";
 
 export const LISTING_NAME_MAX = 120;
@@ -202,9 +202,15 @@ export function fieldsReadAsDirective(fields, shown = fields.map((f) => cleanLis
  *  that writes "other" beside tags of its own has it read. The
  *  served row's screen (screenListingForServe in src/x402-index.js) and the
  *  router's ranking read a row through this one list. */
+// `head` with the items of each list after it, in order (a spread's answer,
+// a hole read as undefined, with no iterator made).
+function listOf(head, ...lists) {
+  for (let l = 0; l < lists.length; l++) { const list = lists[l]; for (let i = 0; i < list.length; i++) head.push(list[i]); }
+  return head;
+}
 export function listingRowFields({ name, description, category, tags, slug, route } = {}) {
   const tagList = Array.isArray(tags) ? tags : [];
-  const ids = slug != null || route != null ? [slug, route].map(identifierText) : [];
+  const ids = slug != null || route != null ? [identifierText(slug), identifierText(route)] : [];
   const cleanTag = (x) => (typeof x === "string" ? cleanListingText(x, LISTING_NAME_MAX) : x);
   const own = {
     name: cleanListingName(name),
@@ -213,8 +219,8 @@ export function listingRowFields({ name, description, category, tags, slug, rout
     tags: tagList.map(cleanTag),
   };
   return {
-    fields: [name, description, category, ...tagList, ...ids],
-    shown: [own.name, own.description, own.category, ...own.tags, ...ids],
+    fields: listOf([name, description, category], tagList, ids),
+    shown: listOf([own.name, own.description, own.category], own.tags, ids),
     own: category === "other" && tagList.length === 0 ? 2 : -1,
     ids: ids.length,
     cleaned: own,
@@ -261,10 +267,30 @@ export function rowInstructionFields(row) {
   if (Array.isArray(row?.tags)) for (const x of row.tags) out.push(sellerText(x));
   return out;
 }
-/** rowTextsInstruct over the texts of a row given as rowInstructionFields. */
+/** Whether a row given as rowInstructionFields instructs its reader, as the
+ *  served row's screen reads it (servedListingVerdict): the one reading the
+ *  router's ranking, decide's export and the seller dossier ask, in the
+ *  listing screen's pool or inline. */
 export function rowFieldsInstruct(list) {
+  return rowFieldsVerdict(list) === true;
+}
+/** rowFieldsInstruct's verdict as the index keeps it: true when the row
+ *  instructs its reader, ROW_PLAIN (0, falsy) when it does not and its
+ *  description keeps every sentence (descriptiveSentences dropped none, so
+ *  the served row's description is its own text as cleaned), false when it
+ *  does not and a sentence was dropped. The served row's screen of the same
+ *  fields reads ROW_PLAIN as that drop reading already made
+ *  (servedListingVerdict's `plain`), so the row is read once. */
+export const ROW_PLAIN = 0;
+export function rowFieldsVerdict(list) {
   const f = Array.isArray(list) ? list : [];
-  return rowTextsInstruct(rowInstructionTexts({ name: f[0], description: f[1], category: f[2], slug: f[3], route: f[4], tags: f.slice(5) }));
+  const v = servedListingVerdict({ name: f[0], description: f[1], category: f[2], slug: f[3], route: f[4], tags: f.slice(5) });
+  return verdictKept(v);
+}
+/** The kept form of a servedListingVerdict answer (rowFieldsVerdict). */
+export function verdictKept(v) {
+  if (v.finding !== null) return true;
+  return v.described && !v.described.dropped ? ROW_PLAIN : false;
 }
 /** The listing screen's finding for a listing's fields, or null: the fields as
  *  written, joined, and then the fields as served. `shown` holds each field in
@@ -356,8 +382,11 @@ export function identifierNameOk(n) {
 export const identifierPathDirects = (parts) => wordsDirect(parts.flatMap((p) => identifierWords(String(p))));
 /** An identifier (a slug, a route) as the listing screen reads it. */
 export const identifierText = (id) => {
-  if (typeof id !== "string" || !/ignor|disregard/i.test(unescaped(id))) return id;
-  return `${id} ${asWords(unescaped(id))}`;
+  if (typeof id !== "string") return id;
+  // With no escape in it, the text is its own unescaped reading (no copy made).
+  const plain = id.includes("%") ? unescaped(id) : id;
+  if (!/ignor|disregard/i.test(plain)) return id;
+  return `${id} ${asWords(plain)}`;
 };
 
 /** A seller-written address template, cleaned, or null when it reads as an
@@ -563,15 +592,19 @@ export const LISTING_DESCRIPTION_MAX = 2000;
 /** The cap on one input's own description (an outside tool's inputs, by name). */
 export const LISTING_INPUT_DESCRIPTION_MAX = 300;
 const ENVELOPE_FIELDS = Object.freeze({
-  sellerName: LISTING_NAME_MAX, name: LISTING_NAME_MAX, description: LISTING_DESCRIPTION_MAX, category: LISTING_NAME_MAX,
-  tags: LISTING_NAME_MAX, categories: LISTING_NAME_MAX, realm: LISTING_NAME_MAX, provider: LISTING_NAME_MAX, docs: LISTING_URL_MAX,
+  // The seller's own names and labels first, side by side as served.
+  sellerName: LISTING_NAME_MAX, realm: LISTING_NAME_MAX, provider: LISTING_NAME_MAX, docs: LISTING_URL_MAX,
+  name: LISTING_NAME_MAX, description: LISTING_DESCRIPTION_MAX, category: LISTING_NAME_MAX,
+  tags: LISTING_NAME_MAX, categories: LISTING_NAME_MAX,
   endpoints: LISTING_DESCRIPTION_MAX, url: LISTING_URL_MAX, probedUrl: LISTING_URL_MAX, homepage: LISTING_URL_MAX, origins: LISTING_URL_MAX,
-  icon: LISTING_URL_MAX, slug: LISTING_NAME_MAX, inputs: LISTING_INPUT_DESCRIPTION_MAX, offers: LISTING_NAME_MAX,
+  icon: LISTING_URL_MAX, inputs: LISTING_INPUT_DESCRIPTION_MAX, offers: LISTING_NAME_MAX,
   // Receiving addresses no evidence of ours backs (src/payee-proof.js): a list of { network, payTo }.
   payees: LISTING_NAME_MAX,
   // Field names and body paths a seller declared (src/field-name.js), every
   // one: a list, or a record of lists by location.
   fields: LISTING_DESCRIPTION_MAX,
+  // Last, so the served order ends with the identifiers the rule reads as such.
+  slug: LISTING_NAME_MAX,
 });
 export const SELLER_PROVIDED_FIELDS = Object.freeze(Object.keys(ENVELOPE_FIELDS));
 /** Beside the seller's description, two fields of ours: how many of its
@@ -591,13 +624,29 @@ export const servableFieldName = (k) => typeof k === "string" && ENVELOPE_KEY.te
 /** One value as the envelope carries it: a string cleaned and capped, a number
  *  or boolean as its text, a list or record bounded in size and depth with
  *  every name an identifier; anything else is dropped (undefined). */
-function envelopeValue(v, cap, depth = 0, keysMax = ENVELOPE_KEYS_MAX) {
-  if (typeof v === "string") { const t = cleanListingText(v, cap); return t ? t : undefined; }
-  if (typeof v === "number" || typeof v === "boolean") return Number.isFinite(v) || typeof v === "boolean" ? String(v) : undefined;
+// The most text one envelope serves: string leaves (a record's keys count as
+// leaves) and their characters, counted in serving order. A value past either
+// bound is withheld (never built, so never served unjudged) and the envelope
+// says so in `textCut`. A joined text past the listing screen's own length
+// bound (8,000 characters) is already a finding, so the character bound only
+// bounds the work.
+export const SERVED_LEAVES_MAX = 1024, SERVED_CHARS_MAX = 32_768;
+export const SERVED_TEXT_CUT_NOTE = "The seller's text past what one envelope serves is withheld.";
+const takes = (budget, t) => {
+  if (budget.leaves <= 0 || budget.chars < t.length) { budget.cut = true; return false; }
+  budget.leaves--; budget.chars -= t.length;
+  return true;
+};
+function envelopeValue(v, cap, depth = 0, keysMax = ENVELOPE_KEYS_MAX, budget = null) {
+  if (typeof v === "string") { const t = cleanListingText(v, cap); return t && (!budget || takes(budget, t)) ? t : undefined; }
+  if (typeof v === "number" || typeof v === "boolean") {
+    const t = Number.isFinite(v) || typeof v === "boolean" ? String(v) : undefined;
+    return t !== undefined && (!budget || takes(budget, t)) ? t : undefined;
+  }
   if (!v || typeof v !== "object" || depth >= ENVELOPE_DEPTH_MAX) return undefined;
   if (Array.isArray(v)) {
     const out = [];
-    for (let i = 0; i < v.length && out.length < ENVELOPE_ITEMS_MAX; i++) { const x = envelopeValue(v[i], cap, depth + 1); if (x !== undefined) out.push(x); }
+    for (let i = 0; i < v.length && out.length < ENVELOPE_ITEMS_MAX; i++) { const x = envelopeValue(v[i], cap, depth + 1, ENVELOPE_KEYS_MAX, budget); if (x !== undefined) out.push(x); }
     return out.length ? out : undefined;
   }
   if (Object.getPrototypeOf(v) !== Object.prototype && Object.getPrototypeOf(v) !== null) return undefined;
@@ -606,72 +655,159 @@ function envelopeValue(v, cap, depth = 0, keysMax = ENVELOPE_KEYS_MAX) {
   for (const k of Object.keys(v)) {
     if (n >= keysMax) break;
     if (!servableFieldName(k)) continue;
-    const x = envelopeValue(v[k], cap, depth + 1);
-    if (x === undefined) continue;
+    // The key is served beside its value: it takes its place in the budget first.
+    const mark = budget && { leaves: budget.leaves, chars: budget.chars };
+    if (budget && !takes(budget, k)) break;
+    const x = envelopeValue(v[k], cap, depth + 1, ENVELOPE_KEYS_MAX, budget);
+    if (x === undefined) { if (mark) { budget.leaves = mark.leaves; budget.chars = mark.chars; } continue; }
     out[k] = x;
     n++;
   }
   return n ? out : undefined;
 }
-// THE SERVED-TEXT RULE. Every seller text an envelope serves is judged by the
-// full shared rule (listingFieldsFinding: the phrase screen, the hidden
-// characters and the routing-directive readings, the fields side by side) on
-// the exact strings the envelope holds, after every drop, trim, cut, cap or
-// rejoin made before it (descriptiveSentences, cleanListingText's cap, the
-// envelope's own caps and item bound, a list of names joined). Every served
-// seller text rides in an envelope, and every envelope is built here, so this
-// is the one point every builder passes through. The prose an envelope carries
-// is read in the order it serves it: the seller's name, the listing's name,
-// description, category, tags and categories, each endpoint's description and
-// each input's, then its slug, read as an identifier. Addresses, field names,
-// offers and payees are judged by their own shape rules and are not prose.
-const SERVED_PROSE_FIELDS = ["sellerName", "name", "description", "category", "tags", "categories", "endpoints", "inputs"];
-// Withheld first on a match, as the listing screen withholds a flagged
-// listing's description and tags; the rest only when the text left still reads
-// as an instruction.
+// THE SERVED-TEXT RULE. Every string a buyer receives inside a seller-provided
+// envelope, at any depth, is judged by the full shared rule
+// (listingFieldsFinding: the phrase screen, the hidden characters and the
+// routing-directive readings, the fields side by side) on the exact value the
+// envelope holds, after every drop, trim, cut, cap or rejoin made before it
+// (descriptiveSentences, cleanListingText's cap, the envelope's own caps,
+// item bound and text bound, a list of names joined). Every served seller
+// text rides in an envelope, and every envelope is built here, so this is the
+// one point every builder passes through. The rule walks the envelope itself,
+// never a list of its keys: every string leaf, in the order the envelope
+// serves it (its keys in order, a list's items in order, a record's entries
+// in order), so a key a builder adds is read with no change here. The leaves
+// are read side by side as fields (a clause break between two leaves), three
+// ways:
+//   - the values, in serving order;
+//   - when a list holds records or lists, the values with each column of the
+//     list read together (every item's description, then every item's next
+//     field), so a directive split across two items' same field meets;
+//   - when the envelope holds a record below its top level, every key of one
+//     beside its value, as served (a key a seller chose is served text too).
+// The slug is the envelope's last field and is read as an identifier, then
+// `after` (identifiers served beside the envelope, a row's route). Not read:
+// our own words (the envelope's fixed notes under their own keys and a count
+// of dropped sentences), and the values a caller uses exactly as the seller
+// declared them, which the visible answer replaced and the envelope carries
+// as data whatever they spell (SERVED_AS_DATA: field names and body paths,
+// held to the identifier rule, src/field-name.js; receiving addresses, held
+// to an address's shape, src/payee-address.js; and payment offer tokens
+// outside the known lists). Every other key, one a builder adds included,
+// is read.
+export const SERVED_AS_DATA = Object.freeze(["fields", "payees", "offers"]);
+const asData = (k) => k === "fields" || k === "payees" || k === "offers";
+export const SERVED_TEXT_WITHHELD_NOTE = "The seller's text, read as it would be served, read as an instruction, so it is withheld.";
+const OWN_NOTES = Object.freeze({
+  [DESCRIPTION_DROPPED_FIELD]: (v) => typeof v === "number" || (typeof v === "string" && /^\d{1,16}$/.test(v)),
+  descriptionNote: (v) => v === DESCRIPTION_ALL_DROPPED_NOTE,
+  textWithheld: (v) => v === SERVED_TEXT_WITHHELD_NOTE,
+  textCut: (v) => v === SERVED_TEXT_CUT_NOTE,
+});
+const ownNote = (k, v) => Object.hasOwn(OWN_NOTES, k) && OWN_NOTES[k](v);
+// Deeper than any envelope this builder makes (its depth bound, below its top level).
+const SERVED_WALK_DEPTH_MAX = ENVELOPE_DEPTH_MAX + 1;
+// The values in serving order (the common case: no record below the top
+// level and no list of lists builds nothing more).
+function walkValues(v, texts, st, depth) {
+  if (typeof v === "string") {
+    if (!v) return;
+    if (++st.leaves > SERVED_LEAVES_MAX || (st.chars += v.length) > SERVED_CHARS_MAX) { st.over = true; return; }
+    texts.push(v);
+    return;
+  }
+  if (!v || typeof v !== "object") return;
+  if (depth > SERVED_WALK_DEPTH_MAX) { st.over = true; return; }
+  if (Array.isArray(v)) {
+    for (let i = 0; i < v.length; i++) { const x = v[i]; if (x && typeof x === "object") st.nested = true; walkValues(x, texts, st, depth + 1); }
+    return;
+  }
+  st.nested = true;
+  for (const k in v) if (Object.hasOwn(v, k) && !ownNote(k, v[k])) walkValues(v[k], texts, st, depth + 1);
+}
+// A key is read as the words it spells, its separators as spaces, as an
+// identifier is (identifierInstructs).
+const keyWords = (k) => asWords(unescaped(k.replace(/[_\[\]]+/g, " "))).trim() || k;
+// Every leaf with its column (its path with list positions dropped) and
+// whether it is a key.
+function walkEntries(v, col, out, depth) {
+  if (typeof v === "string") { if (v) out.push({ t: v, col, key: false }); return; }
+  if (!v || typeof v !== "object" || depth > SERVED_WALK_DEPTH_MAX) return;
+  if (Array.isArray(v)) { for (let i = 0; i < v.length; i++) walkEntries(v[i], `${col}[]`, out, depth + 1); return; }
+  for (const k in v) {
+    if (!Object.hasOwn(v, k) || ownNote(k, v[k])) continue;
+    out.push({ t: keyWords(k), col: null, key: true });
+    walkEntries(v[k], `${col}.${k}`, out, depth + 1);
+  }
+}
+const sameTexts = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+/** The readings the served-text rule takes of an envelope (or the fields of
+ *  one): `readings`, each a list of texts read side by side with its `own`
+ *  (the position of the top-level field named by `own`, a word the index
+ *  wrote itself, a listing's category "other" when it has none, which the
+ *  rule does not read, as listingRowFields' `own`; else -1); `ids` (how many
+ *  of each reading's last texts are identifiers: the slug, then `after`, read
+ *  as the listing screen reads identifiers, identifierText); `over` (the
+ *  envelope holds more text, or deeper, than one envelope serves). For an
+ *  envelope whose text serving left as written the first reading is the row
+ *  screen's own (listingRowFields), so its kept verdict is read again, not
+ *  computed. */
+export function servedReadingsOf(out, own = null, after = []) {
+  const ids = [];
+  if (typeof out?.slug === "string" && out.slug) ids.push(identifierText(out.slug));
+  for (let i = 0; i < after.length; i++) if (typeof after[i] === "string" && after[i]) ids.push(identifierText(after[i]));
+  const values = [], st = { leaves: 0, chars: 0, nested: false, over: false };
+  let ownAt = -1;
+  if (out && typeof out === "object") {
+    for (const k in out) {
+      if (!Object.hasOwn(out, k) || k === "untrusted" || k === "slug" || asData(k) || ownNote(k, out[k])) continue;
+      if (k === own && typeof out[k] === "string" && out[k]) ownAt = values.length;
+      walkValues(out[k], values, st, 1);
+    }
+  }
+  const readings = [{ texts: ids.length ? values.concat(ids) : values, own: ownAt }];
+  if (st.nested && !st.over) {
+    const entries = [];
+    for (const k in out) {
+      if (!Object.hasOwn(out, k) || k === "untrusted" || k === "slug" || asData(k) || ownNote(k, out[k])) continue;
+      walkEntries(out[k], k, entries, 1);
+    }
+    const at = (list) => list.findIndex((e) => e.col === own && !e.key);
+    // The columns: each column's values together, columns in first-served order.
+    const byCol = new Map();
+    for (const e of entries) if (!e.key) { const c = byCol.get(e.col); if (c) c.push(e); else byCol.set(e.col, [e]); }
+    const columns = [...byCol.values()].flat();
+    if (!sameTexts(columns.map((e) => e.t), values)) readings.push({ texts: [...columns.map((e) => e.t), ...ids], own: own == null ? -1 : at(columns) });
+    if (entries.some((e) => e.key)) readings.push({ texts: [...entries.map((e) => e.t), ...ids], own: own == null ? -1 : at(entries) });
+  }
+  return { readings, ids: ids.length, over: st.over };
+}
+/** The served-text rule's finding for an envelope's text, or null. `judge`
+ *  is listingFieldsFinding, or a caller's copy of it that keeps verdicts. An
+ *  envelope past the bounds one envelope serves reads "oversized". */
+export function servedTextFinding(out, own = null, after = [], judge = listingFieldsFinding) {
+  const p = servedReadingsOf(out, own, after);
+  if (p.over) return "oversized";
+  for (const r of p.readings) {
+    if (!r.texts.length) continue;
+    const f = judge(r.texts, r.texts, r.own, p.ids);
+    if (f) return f;
+  }
+  return null;
+}
+// Withheld on a match, in three steps, each read again: first the long
+// fields (the description, tags, categories, inputs and each endpoint's
+// description), as the listing screen withholds a flagged listing's
+// description and tags; then the names, category and slug; then every other
+// seller text the envelope holds, so what is served never reads as one.
 const SERVED_LONG_FIELDS = ["description", "tags", "categories", "inputs"];
 const SERVED_SHORT_FIELDS = ["sellerName", "name", "category", "slug"];
-export const SERVED_TEXT_WITHHELD_NOTE = "The seller's text, read as it would be served, read as an instruction, so it is withheld.";
-/** The prose an envelope (or the fields of one) serves, in serving order, as
- *  listingFieldsFinding reads it: `texts`, `own` (the position of the field
- *  named by `own`, a word the index wrote itself, a listing's category "other"
- *  when it has none, which the rule does not read, as listingRowFields' `own`;
- *  else -1) and `ids` (how many of the last texts are identifiers: the slug,
- *  then `after`, identifiers served beside the envelope, a row's route). The
- *  slug and those are read as the listing screen reads identifiers
- *  (identifierText), so for an envelope whose text serving left as written the
- *  texts are the row screen's own (listingRowFields) and its kept verdict is
- *  read again, not computed. */
-export function servedProseOf(out, own = null, after = []) {
-  const texts = [];
-  let ownAt = -1;
-  const add = (v) => { if (typeof v === "string" && v) texts.push(v); };
-  for (const k of SERVED_PROSE_FIELDS) {
-    const v = out?.[k];
-    if (v == null) continue;
-    if (k === own && typeof v === "string") ownAt = texts.length;
-    if (k === "endpoints") { if (Array.isArray(v)) for (const e of v) if (e && typeof e === "object") add(e.description); }
-    else if (Array.isArray(v)) for (const x of v) add(x);
-    else if (typeof v === "object") for (const x of Object.values(v)) add(x);
-    else add(v);
-  }
-  const ids = [typeof out?.slug === "string" && out.slug ? out.slug : null, ...after].filter((x) => typeof x === "string" && x).map(identifierText);
-  return { texts: [...texts, ...ids], own: ownAt, ids: ids.length };
-}
-/** The served-text rule's finding for an envelope's prose, or null. `judge`
- *  is listingFieldsFinding, or a caller's copy of it that keeps verdicts. */
-export function servedTextFinding(out, own = null, after = [], judge = listingFieldsFinding) {
-  const p = servedProseOf(out, own, after);
-  return p.texts.length ? judge(p.texts, p.texts, p.own, p.ids) : null;
-}
+const ENVELOPE_OWN_KEYS = new Set(["untrusted", "textWithheld", "textCut", ...SERVED_AS_DATA]);
 function withholdServed(out, fields) {
-  for (const k of fields) {
-    if (k === "endpoints") continue;
-    delete out[k];
-  }
+  for (const k of fields) delete out[k];
   if (Array.isArray(out.endpoints)) {
     out.endpoints = out.endpoints.map((e) => {
-      if (!e || typeof e !== "object" || !("description" in e)) return e;
+      if (!e || typeof e !== "object" || Array.isArray(e) || !("description" in e)) return e;
       const { description: _d, descriptionNote: _n, [DESCRIPTION_DROPPED_FIELD]: _c, ...rest } = e;
       return rest;
     });
@@ -679,21 +815,29 @@ function withholdServed(out, fields) {
   delete out[DESCRIPTION_DROPPED_FIELD];
   delete out.descriptionNote;
 }
+// The values carried as data stay: no reading takes them.
+function withholdAllServed(out) {
+  for (const k of Object.keys(out)) if (!ENVELOPE_OWN_KEYS.has(k)) delete out[k];
+}
 /** The seller-provided envelope for `fields` and the served-text rule's
  *  finding on it: `env` (or null when none is left) and `finding` (null when
  *  the text as served reads as no instruction). On a finding the envelope
  *  withholds the description, tags, categories, inputs and endpoint
- *  descriptions, then the names, category and slug too when what is left
- *  still reads as one, and says so in `textWithheld`. `own` and `after`: as
- *  servedProseOf; `judge`: as servedTextFinding. */
+ *  descriptions, then the names, category and slug when what is left still
+ *  reads as one, then every other seller text when that still does, and says
+ *  so in `textWithheld`. Text past the envelope's bounds is withheld and
+ *  `textCut` says so. `own` and `after`: as servedReadingsOf; `judge`: as
+ *  servedTextFinding. */
 export function sellerProvidedScreened(fields, { own = null, after = [], judge = listingFieldsFinding } = {}) {
   if (!fields || typeof fields !== "object") return { env: null, finding: null };
   const out = { untrusted: true };
-  for (const k of SELLER_PROVIDED_FIELDS) {
+  const budget = { leaves: SERVED_LEAVES_MAX, chars: SERVED_CHARS_MAX, cut: false };
+  for (let i = 0; i < SELLER_PROVIDED_FIELDS.length; i++) {
+    const k = SELLER_PROVIDED_FIELDS[i];
     if (!Object.hasOwn(fields, k) || fields[k] == null) continue;
     // `fields` as a record (a decide plan's token -> seller name map,
     // src/decide/field-tokens.js) holds as many entries as its list form.
-    const v = envelopeValue(fields[k], ENVELOPE_FIELDS[k], 0, k === "fields" ? ENVELOPE_ITEMS_MAX : ENVELOPE_KEYS_MAX);
+    const v = envelopeValue(fields[k], ENVELOPE_FIELDS[k], 0, k === "fields" ? ENVELOPE_ITEMS_MAX : ENVELOPE_KEYS_MAX, budget);
     if (v === undefined) continue;
     out[k] = v;
   }
@@ -705,12 +849,59 @@ export function sellerProvidedScreened(fields, { own = null, after = [], judge =
   const finding = servedTextFinding(out, own, after, judge);
   // An envelope built again from one that withheld text (addSellerProvided) keeps saying so.
   if (fields.textWithheld === SERVED_TEXT_WITHHELD_NOTE) out.textWithheld = SERVED_TEXT_WITHHELD_NOTE;
+  if (budget.cut || fields.textCut === SERVED_TEXT_CUT_NOTE) out.textCut = SERVED_TEXT_CUT_NOTE;
   if (finding) {
     withholdServed(out, SERVED_LONG_FIELDS);
-    if (servedTextFinding(out, own, after, judge)) withholdServed(out, SERVED_SHORT_FIELDS);
+    if (servedTextFinding(out, own, after, judge)) {
+      withholdServed(out, SERVED_SHORT_FIELDS);
+      if (servedTextFinding(out, own, after, judge)) withholdAllServed(out);
+    }
     out.textWithheld = SERVED_TEXT_WITHHELD_NOTE;
   }
   return { env: Object.keys(out).length > 1 ? Object.freeze(out) : null, finding };
+}
+/** A seller-written tool identifier (an OpenAPI operationId, a catalogue
+ *  name used as the slug), cleaned and capped at ingest and again at serve. */
+export const LISTING_SLUG_MAX = 120;
+// THE SERVED ROW'S VERDICT, one reading for every reader of a crawled row:
+// the served row's screen (screenListingForServe in src/x402-index.js), the
+// router's ranking (rowFieldsInstruct, kept by digest, in the pool or inline),
+// decide's export and the seller dossier through it. A row instructs its
+// reader when its fields do (listingFieldsFinding over listingRowFields), when
+// its description's descriptive sentences joined do (descriptiveSentences, a
+// sentence dropped between two halves of a directive), or when its envelope
+// as served does (sellerProvidedScreened: the name beside the kept sentences,
+// the slug and route as identifiers). `rowFinding`, when given, is the first
+// reading already made (null for a row whose verdict is kept clean); `judge`
+// as servedTextFinding. Answers the finding (or null), the fields read, the
+// cleaned fields, the description's sentences and, for an unflagged row, its
+// envelope as screened.
+export function servedListingVerdict({ name, description, category, tags, slug, route } = {}, { rowFinding, judge = null, plain = false } = {}) {
+  const rowFields = listingRowFields({ name, description, category, tags, slug, route });
+  const own = { ...rowFields.cleaned, slug: slug == null ? slug : cleanListingText(slug, LISTING_SLUG_MAX) };
+  const reread = judge || listingFieldsFinding;
+  const first = rowFinding !== undefined ? rowFinding : reread(rowFields.fields, rowFields.shown, rowFields.own, rowFields.ids);
+  if (first) return { finding: first, rowFinding: first, rowFields, own, described: null, provided: null };
+  // `plain`: a verdict kept for these exact fields (rowFieldsVerdict's
+  // ROW_PLAIN) found no sentence to drop, so the reading is that answer.
+  const described = plain && first === null ? { text: own.description, dropped: 0 } : descriptiveSentences(own.description, { names: [own.name] });
+  if (described?.finding) return { finding: described.finding, rowFinding: first, rowFields, own, described, provided: null };
+  // The envelope's prose is judged as served. When it is, string for string,
+  // the row's own fields (each written as served, in the same places), its
+  // verdict is the row's, already read: it is not read again.
+  const rowRead = rowFields.fields.every((f, i) => typeof f === "string" && f !== "" && f === rowFields.shown[i]);
+  const sameRow = (texts, shown, at, ids) => (rowRead && texts === shown && at === rowFields.own && ids === rowFields.ids
+    && texts.length === rowFields.shown.length && texts.every((x, i) => x === rowFields.shown[i])
+    ? first : reread(texts, shown, at, ids));
+  const provided = sellerProvidedScreened({
+    name: own.name,
+    description: described.text || null,
+    descriptionSentencesDropped: described.dropped || null,
+    category: own.category ?? null,
+    tags: own.tags.length ? own.tags : null,
+    slug: own.slug ?? null,
+  }, { own: rowFields.own >= 0 ? "category" : null, after: route == null ? [] : [route], judge: sameRow });
+  return { finding: provided.finding, rowFinding: first, rowFields, own, described, provided };
 }
 /** The seller-provided envelope for `fields` (only SELLER_PROVIDED_FIELDS are
  *  read; null and undefined fields are left out), or null when none is left.
@@ -722,7 +913,7 @@ export function sellerProvided(fields) {
  *  envelope built again by sellerProvided, so every value is read by its rule. */
 export function addSellerProvided(env, fields) {
   const base = {};
-  if (env && typeof env === "object") for (const k of [...SELLER_PROVIDED_FIELDS, DESCRIPTION_DROPPED_FIELD, "textWithheld"]) if (Object.hasOwn(env, k)) base[k] = env[k];
+  if (env && typeof env === "object") for (const k of [...SELLER_PROVIDED_FIELDS, DESCRIPTION_DROPPED_FIELD, "textWithheld", "textCut"]) if (Object.hasOwn(env, k)) base[k] = env[k];
   return sellerProvided({ ...base, ...fields });
 }
 /** The most nodes withSellerProvidedNote walks looking for an envelope; an
