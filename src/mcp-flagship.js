@@ -692,13 +692,20 @@ export function clipToolDescription(text, max = TOOL_DESCRIPTION_MAX) {
   return head.slice(0, sp > 0 ? sp : max - 1).replace(/[,;:\-\s]+$/, "") + ".";
 }
 
+/** The Claude Code line that adds the npm server, with `env` passed as -e
+ *  flags (the credits key setup on /start); no env gives claudeCodeNpm. */
+export function claudeCodeNpmCommand(env = {}) {
+  const flags = Object.entries(env).map(([k, v]) => ` -e ${k}=${v}`).join("");
+  return `claude mcp add agent402 -s user${flags} -- npx -y agent402-mcp@${AGENT402_MCP_VERSION}`;
+}
+
 export function mcpInstallHints(baseUrl) {
   const hosted = `${baseUrl}/mcp`;
   return {
     hostedUrl: hosted,
     claudeCodeHosted: `claude mcp add --transport http -s user agent402 ${hosted}`,
     walletWarning: "Use a new wallet holding only a few dollars of USDC. Never your main wallet.",
-    claudeCodeNpm: `claude mcp add agent402 -s user -- npx -y agent402-mcp@${AGENT402_MCP_VERSION}`,
+    claudeCodeNpm: claudeCodeNpmCommand(),
     cursorMcpJson: {
       mcpServers: {
         agent402: { url: hosted },
