@@ -2812,7 +2812,7 @@ export function revenuePage(baseUrl, snap) {
   // credit pack), counted once (cardSales). A call paid from credits spends a
   // pack already counted here, so it is not a payment on this line.
   const card = snap.card?.allTimeCount ? `<strong style="color:var(--ink);">${Number(snap.card.allTimeCount).toLocaleString()}</strong> card payment${snap.card.allTimeCount === 1 ? "" : "s"} ($${Number(snap.card.allTimeUsd).toFixed(2)}), not on-chain` : "";
-  const throughputLine = throughput ? `<strong style="color:var(--ink);">${throughput.toLocaleString()}</strong> settled transaction${throughput === 1 ? "" : "s"} through our rails (x402 + MPP${Number(at.lightning?.byWire?.l402?.count || 0) > 0 ? " + L402" : ""}), our own test purchases included` : "";
+  const throughputLine = throughput ? `<strong style="color:var(--ink);">${throughput.toLocaleString()}</strong> settled transaction${throughput === 1 ? "" : "s"}, ours included` : "";
   const secondary = [throughputLine, card].filter(Boolean).join(" · ");
   const hero = throughput || extCount ? `
     <div class="ml-2col" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;margin:22px 0 14px;max-width:720px;">
@@ -2826,7 +2826,7 @@ export function revenuePage(baseUrl, snap) {
     <section data-rv-live="head">
     <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;"><code>$ GET /api/revenue</code></div>
     <h1 class="ml-h1-display">Transactions.</h1>
-    <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0;">Payments through our rails and card sales, each one counted once.</p>
+    <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0;">Payments through our rails and card sales, each counted once.</p>
     ${hero}
     <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-lg);letter-spacing:-.01em;margin:22px 0 6px;">How these are counted</h2>
     <p style="font-size:var(--fs-md);line-height:1.6;color:var(--muted);max-width:76ch;margin:0 0 6px;">Every payment through our rails on both wires (<strong>x402</strong> and <strong>MPP</strong>), read from the chain, plus card payments (reports, monitor invoices and credit packs, each counted once and left out when refunded or disputed) from our card processor's records; revenue counts only money from others, throughput our own canary and volume runs too.${lnSold ? " Lightning payments, which no chain we read carries, are counted once each from our sale records." : ""}${awsSold ? " AWS Marketplace sales, paid on the buyer's AWS bill, are counted once each from our sale records." : ""}</p>

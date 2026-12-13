@@ -86,7 +86,7 @@ async function boot(query = { range: "7d" }) {
   await check("the big live figure is external payments; throughput is the line under it", () => {
     const head = w.document.querySelector('[data-rv-live="head"]');
     assert.match(head.querySelector("#rvExternal").textContent, /^\s*4\s+external payments/);
-    assert.match(head.querySelector("#rvThroughput").textContent, /^14 settled transactions through our rails \(x402 \+ MPP\), our own test purchases included/);
+    assert.match(head.querySelector("#rvThroughput").textContent, /^14 settled transactions, ours included/);
     assert.ok(head.innerHTML.indexOf('id="rvExternal"') < head.innerHTML.indexOf('id="rvThroughput"'), "external leads, throughput follows");
   });
   await check("a tick swaps in new figures; the series is read every fifth minute for the same window", async () => {
