@@ -1,9 +1,9 @@
 // Speech and transcription models a buyer can name, beside the default chains.
 //
-// Each is a newer model from a provider this server already sends speech or
-// transcription to. None is in a default chain: a call reaches one only by
-// naming it in `model`, and the route's own chain or model still serves every
-// other call.
+// Each is a speech or transcription model OpenRouter serves (the Cohere
+// transcribers are the one provider here that no chain uses). None is in a
+// default chain: a call reaches one only by naming it in `model`, and the
+// route's own chain or model still serves every other call.
 //
 // THE GATE. A model here is served, and listed, only while ALL THREE hold:
 //   1. NAMED_AUDIO_MODELS names it (a comma list of model ids, or `all`;
@@ -84,15 +84,21 @@ export const STT_ADDITIONS = Object.freeze([
   Object.freeze({ id: "mistralai/voxtral-mini-transcribe-3-0", aliases: Object.freeze(["voxtral-mini-transcribe-3-0", "voxtral-mini-transcribe"]), listedPer: "second" }),
   Object.freeze({ id: "mistralai/voxtral-small-transcribe-3-0", aliases: Object.freeze(["voxtral-small-transcribe-3-0", "voxtral-small-transcribe"]), listedPer: "second" }),
   Object.freeze({ id: "microsoft/mai-transcribe-2", aliases: Object.freeze(["mai-transcribe-2"]), listedPer: "hour" }),
-  // PENDING (no `listedPer`): listed upstream 2026-12-08 (cohere) and carried
-  // from that week (mai-transcribe-2.5), not yet measured by a supervised
-  // paid call. A model without a measured unit is never served or listed,
+  // Measured 2026-12-13 by supervised paid calls (two clips each):
+  // mai-transcribe-2.5's listing is per audio hour, billed per audio second (a
+  // part second bills as a whole one), as mai-transcribe-2's is; the two Cohere
+  // models' listing is per audio second, billed on the exact duration. The
+  // Cohere models list no ZDR endpoint, so they are sent without `zdr` (the
+  // flag would refuse every call); `data_collection: "deny"` still goes on
+  // every request (src/openrouter-audio-policy.js).
+  Object.freeze({ id: "microsoft/mai-transcribe-2.5", aliases: Object.freeze(["mai-transcribe-2.5"]), listedPer: "hour" }),
+  Object.freeze({ id: "cohere/transcribe-2", aliases: Object.freeze(["cohere-transcribe-2"]), listedPer: "second", zdr: false }),
+  Object.freeze({ id: "cohere/transcribe-2-nano", aliases: Object.freeze(["cohere-transcribe-2-nano"]), listedPer: "second", zdr: false }),
+  // A model added here without `listedPer` is PENDING: never served or listed,
   // whatever NAMED_AUDIO_MODELS says (`all` included), and its row is not a
-  // required key yet: the call that measures it declares `listedPer` here and
-  // adds `sttPerMinute.<id>` to the table and to REQUIRED in the same change.
-  Object.freeze({ id: "microsoft/mai-transcribe-2.5", aliases: Object.freeze(["mai-transcribe-2.5"]) }),
-  Object.freeze({ id: "cohere/transcribe-2", aliases: Object.freeze(["cohere-transcribe-2"]) }),
-  Object.freeze({ id: "cohere/transcribe-2-nano", aliases: Object.freeze(["cohere-transcribe-2-nano"]) }),
+  // required key, until the supervised call that measures it declares
+  // `listedPer` and adds `sttPerMinute.<id>` to the table and to REQUIRED in
+  // the same change.
 ]);
 
 /** The listing units `listedPer` may name, as audio minutes per unit. */
@@ -107,6 +113,10 @@ export const PENDING_STT_IDS = Object.freeze(STT_ADDITIONS.filter((m) => !sttMea
 /** Every servable model id here (the audio policy, NAMED_AUDIO_MODELS and
  *  the live guard read it); a pending model is not one. */
 export const ADDITION_MODEL_IDS = Object.freeze([...SPEECH_ADDITIONS.map((m) => m.id), ...STT_ADDITIONS.filter(sttMeasured).map((m) => m.id)]);
+/** The servable additions sent under zdr:true: every one but those marked
+ *  `zdr: false` (a model with any non-ZDR endpoint, which the flag would
+ *  refuse; the live guard holds both sides to the listing). */
+export const ADDITION_ZDR_IDS = Object.freeze([...SPEECH_ADDITIONS, ...STT_ADDITIONS.filter(sttMeasured)].filter((m) => m.zdr !== false).map((m) => m.id));
 /** The private cost rows the servable additions read, as [section, key] (a
  *  pending model's row is not read, so it is not listed). */
 export const ADDITION_COST_KEYS = Object.freeze([

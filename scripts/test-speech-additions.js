@@ -55,7 +55,7 @@ const speechListed = () => G.modelsList().data.filter((m) => m.x402?.tier === "v
 // ---- the registry ---------------------------------------------------------------
 {
   ok(A.ADDITION_MARGIN === G.MARGIN && A.ADDITION_MARGIN === S.STT_MARGIN, "the additions hold the same margin as the gateway and the transcribe tiers");
-  ok(A.SPEECH_ADDITIONS.length === 2 && STT_IDS.length === 3 && A.PENDING_STT_IDS.length === 3 && A.STT_ADDITIONS.length === 6, "two speech and three measured transcription models, three more pending");
+  ok(A.SPEECH_ADDITIONS.length === 2 && STT_IDS.length === 6 && A.PENDING_STT_IDS.length === 0 && A.STT_ADDITIONS.length === 6, "two speech and six measured transcription models, none pending");
   for (const a of A.SPEECH_ADDITIONS) {
     ok(G.OPENAI_SPEECH_VOICES.every((v) => a.voices.has(a.map[v])), `${a.id} maps every OpenAI voice name to one of its own voices`);
     ok(!CHAIN.includes(a.id), `${a.id} is not a default chain link`);
@@ -64,11 +64,18 @@ const speechListed = () => G.modelsList().data.filter((m) => m.x402?.tier === "v
   const before = new Set(G.SPEECH_MODELS.flatMap((m) => [...m.voices]));
   const added = A.SPEECH_ADDITIONS.flatMap((a) => [...a.voices]).filter((v) => !before.has(v));
   ok(new Set(added).size >= 50, `the two models bring voices the chain does not have (${new Set(added).size})`);
-  for (const id of A.ADDITION_MODEL_IDS) ok(AUDIO_ZDR_MODELS.has(id) && audioProviderPolicy(id).zdr === true && audioProviderPolicy(id).data_collection === "deny", `${id} is sent under the zdr data policy`);
-  ok(A.ADDITION_COST_KEYS.length === 5 && A.ADDITION_COST_KEYS.every(([sec]) => sec === "speech" || sec === "sttPerMinute"), "one cost row per model");
+  const NO_ZDR = ["cohere/transcribe-2", "cohere/transcribe-2-nano"];
+  ok(A.ADDITION_ZDR_IDS.join() === A.ADDITION_MODEL_IDS.filter((id) => !NO_ZDR.includes(id)).join(), "every servable addition but the two Cohere models is a zdr one");
+  for (const id of A.ADDITION_MODEL_IDS) {
+    const zdr = !NO_ZDR.includes(id);
+    ok(AUDIO_ZDR_MODELS.has(id) === zdr && (audioProviderPolicy(id).zdr === true) === zdr && audioProviderPolicy(id).data_collection === "deny", zdr ? `${id} is sent under the zdr data policy` : `${id} lists no ZDR endpoint: sent with data_collection deny and without zdr, which would refuse it`);
+  }
+  ok(A.ADDITION_COST_KEYS.length === 8 && A.ADDITION_COST_KEYS.every(([sec]) => sec === "speech" || sec === "sttPerMinute"), "one cost row per model");
   ok(A.speechAdditionNamed("ELEVEN-V3-CONVERSATIONAL")?.id === EL && A.sttAdditionNamed(" mai-transcribe-2 ")?.id === "microsoft/mai-transcribe-2" && A.speechAdditionNamed("nope") === null && A.sttAdditionNamed("") === null, "names and aliases resolve without regard to case");
   ok(A.STT_ADDITIONS.every((m) => m.listedPer === undefined || Object.hasOwn(A.LISTED_UNIT_MINUTES, m.listedPer)), "a declared listing unit is one the live guard can convert");
   ok(A.STT_ADDITIONS.every((m) => typeof m.listedPer === "string" || A.PENDING_STT_IDS.includes(m.id)), "every transcription model declares its measured listing unit (so the live guard holds its row) or is pending");
+  ok(A.sttAdditionNamed("mai-transcribe-2.5")?.listedPer === "hour" && A.sttAdditionNamed("cohere-transcribe-2")?.listedPer === "second" && A.sttAdditionNamed("cohere-transcribe-2-nano")?.listedPer === "second", "measured 2026-12-13: mai-transcribe-2.5 is listed per audio hour, the two Cohere models per audio second");
+  ok(["microsoft/mai-transcribe-2.5", "cohere/transcribe-2", "cohere/transcribe-2-nano"].every((id) => A.ADDITION_COST_KEYS.some(([sec, k]) => sec === "sttPerMinute" && k === id)), "the three measured models' rows are cost keys the additions read");
   ok(A.sttAdditionNamed("voxtral-mini-transcribe")?.listedPer === "second" && A.sttAdditionNamed("voxtral-small-transcribe")?.listedPer === "second", "the two Voxtral models' measured listing unit is per audio second");
   ok(A.sttAdditionNamed("mai-transcribe-2")?.listedPer === "hour" && A.LISTED_UNIT_MINUTES.hour === 60 && A.LISTED_UNIT_MINUTES.second * 60 === 1, "mai-transcribe-2's measured listing unit is per audio hour, so the live guard holds its row to it");
   ok(A.withinMargin(10, 1, 100) && !A.withinMargin(10, 8, 100) && !A.withinMargin(10, undefined, 100) && !A.withinMargin(10, 0, 100) && !A.withinMargin(10, NaN, 100) && !A.withinMargin(0, 1, 100), "the bound needs a positive cap, rate and price");
@@ -90,7 +97,7 @@ const speechListed = () => G.modelsList().data.filter((m) => m.x402?.tier === "v
   const [MINI] = STT_IDS;
   const rows = () => install({ speech: { [EL]: speechRate(0.5, EL), [VOX]: speechRate(0.5) }, stt: Object.fromEntries(STT_IDS.map((id) => [id, minOf(Object.keys(S.STT_TIERS).map((t) => sttRate(t, 0.5)))])) });
   rows();
-  ok(G.speechAdditions().length === 2 && S.sttAdditions("transcribe").length === 3, "control: with the switch on all and every row inside the bound, every model is served");
+  ok(G.speechAdditions().length === 2 && S.sttAdditions("transcribe").length === STT_IDS.length, "control: with the switch on all and every row inside the bound, every model is served");
   for (const off of [undefined, "", "off", "none-of-these", "gpt-transcribe"]) {
     if (off === undefined) delete process.env.NAMED_AUDIO_MODELS; else process.env.NAMED_AUDIO_MODELS = off;
     ok(G.speechAdditions().length === 0 && Object.keys(S.STT_TIERS).every((t) => S.sttAdditions(t).length === 0), `NAMED_AUDIO_MODELS ${JSON.stringify(off)}: no model is served, rows or not`);
@@ -103,26 +110,16 @@ const speechListed = () => G.modelsList().data.filter((m) => m.x402?.tier === "v
   process.env.NAMED_AUDIO_MODELS = "all";
 }
 
-// ---- pending: listed upstream, not measured: never served, whatever the switch says ------
+// ---- pending: a model without a measured listing unit is never served --------------------
 {
-  const P = A.PENDING_STT_IDS;
-  ok(P.join() === "microsoft/mai-transcribe-2.5,cohere/transcribe-2,cohere/transcribe-2-nano" && P.every((id) => A.sttAdditionNamed(id)?.listedPer === undefined), "the pending models are the three not yet measured, each without a listing unit");
-  ok(P.every((id) => !A.ADDITION_MODEL_IDS.includes(id) && !A.ADDITION_COST_KEYS.some(([, k]) => k === id) && !AUDIO_ZDR_MODELS.has(id)), "a pending model is not a servable id, its row is not a required key, and it is not in the audio data policy");
-  const rowsAll = (ids) => install({ stt: Object.fromEntries(ids.map((id) => [id, minOf(Object.keys(S.STT_TIERS).map((t) => sttRate(t, 0.5)))])) });
-  rowsAll([...STT_IDS, ...P]);
-  for (const sw of ["all", P.join(","), ` ${P[0].toUpperCase()} `]) {
-    process.env.NAMED_AUDIO_MODELS = sw;
-    ok(Object.keys(S.STT_TIERS).every((t) => S.sttAdditions(t).every((m) => !P.includes(m.id))), `NAMED_AUDIO_MODELS ${JSON.stringify(sw)} with every row inside the bound: no pending model is served`);
-    ok(P.every((id) => thrown(() => S.sttModelOf({ model: id }, "transcribe"))?.statusCode === 400) && thrown(() => S.sttModelOf({ model: "cohere-transcribe-2" }, "transcribe"))?.statusCode === 400, `NAMED_AUDIO_MODELS ${JSON.stringify(sw)}: a pending model named by id or alias is refused before any fetch`);
-    ok(P.every((id) => !JSON.stringify(S.sttModelProperty("transcribe")).includes(id)), `NAMED_AUDIO_MODELS ${JSON.stringify(sw)}: no pending model is listed`);
-  }
-  process.env.NAMED_AUDIO_MODELS = "all";
-  ok(STT_IDS.every((id) => S.sttAdditions("transcribe").some((m) => m.id === id)), "control: the measured models are served from the same table under all");
+  ok(A.PENDING_STT_IDS.length === 0, "no transcription model is pending today");
+  const unmeasured = { id: "example/unmeasured-transcribe", aliases: [] };
+  ok(!A.sttMeasured(unmeasured) && !A.sttMeasured({ ...unmeasured, listedPer: "day" }) && A.sttMeasured({ ...unmeasured, listedPer: "second" }), "a model is measured only once it declares a listing unit the live guard can convert");
   U.setUpstreamCostsForTest(EXAMPLE);
-  ok(U.upstreamCostsGaps().length === 0, "control: the example table is complete with the pending placeholders beside it");
-  const noPending = { ...EXAMPLE, sttPerMinute: Object.fromEntries(Object.entries(EXAMPLE.sttPerMinute).filter(([k]) => !P.includes(k))) };
-  U.setUpstreamCostsForTest(noPending);
-  ok(U.upstreamCostsGaps().length === 0 && U.upstreamCostsStatus() !== "partial", "a table without the pending rows is not partial: production reads complete until a model is measured");
+  ok(U.upstreamCostsGaps().length === 0, "control: the example table is complete");
+  const without = { ...EXAMPLE, sttPerMinute: Object.fromEntries(Object.entries(EXAMPLE.sttPerMinute).filter(([k]) => k !== "cohere/transcribe-2-nano")) };
+  U.setUpstreamCostsForTest(without);
+  ok(U.upstreamCostsGaps().includes("sttPerMinute.cohere/transcribe-2-nano") && U.upstreamCostsStatus() === "partial", "a measured model's row is a required key: a table without it reads partial");
 }
 
 // ---- no row: not served, not listed ---------------------------------------------
@@ -281,6 +278,37 @@ const speechListed = () => G.modelsList().data.filter((m) => m.x402?.tier === "v
       ok(calls.length === 1 && new URL(calls[0].url).pathname === "/api/v1/audio/transcriptions" && calls[0].fields.model === MAI && calls[0].fields.response_format === "json" && !("diarize" in calls[0].fields), `${slug}: mai-transcribe-2 goes once to the transcription wire by its id, with no speaker-label fields`);
       ok(JSON.parse(calls[0].fields.provider).zdr === true, `${slug}: under the zdr data policy`);
       ok(out.model === MAI && out.text === "hi, this is the agent" && out.duration === 2, `${slug}: the answer names the model, and its duration is the local probe's when the upstream reports none`);
+    }
+  } finally { globalThis.fetch = realFetch; S.__setMeasureForTest(null); process.env.NAMED_AUDIO_MODELS = prevSwitch; }
+}
+
+// ---- a Cohere model by name: sent with data_collection deny and without zdr ----------------
+{
+  const CO = "cohere/transcribe-2", NANO = "cohere/transcribe-2-nano", MAI25 = "microsoft/mai-transcribe-2.5";
+  const prevSwitch = process.env.NAMED_AUDIO_MODELS;
+  process.env.NAMED_AUDIO_MODELS = `${CO},${NANO},${MAI25}`;
+  const tiers = Object.keys(S.STT_TIERS);
+  install({ stt: Object.fromEntries([CO, NANO, MAI25].map((id) => [id, minOf(tiers.map((t) => sttRate(t, 0.5)))])) });
+  ok(S.sttAdditions("transcribe").map((m) => m.id).join() === [MAI25, CO, NANO].join(), "named with rows inside the bound, the three measured models are served, and no other named model is");
+  const sr = 8000, n = sr * 2, wav = Buffer.alloc(44 + n, 0x80);
+  wav.write("RIFF", 0); wav.writeUInt32LE(36 + n, 4); wav.write("WAVE", 8); wav.write("fmt ", 12); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(sr, 24); wav.writeUInt32LE(sr, 28); wav.writeUInt16LE(1, 32); wav.writeUInt16LE(8, 34); wav.write("data", 36); wav.writeUInt32LE(n, 40);
+  const AUDIO_URL = "http://93.184.216.34/co.wav";
+  const calls = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    if (String(url).startsWith(AUDIO_URL)) return new Response(wav, { status: 200, headers: { "content-type": "audio/wav" } });
+    if (!(init?.body instanceof FormData)) throw new Error(`unexpected fetch in an offline suite: ${String(url).slice(0, 60)}`);
+    calls.push({ fields: Object.fromEntries([...init.body.entries()].filter(([, v]) => typeof v === "string")) });
+    return new Response(JSON.stringify({ text: "four score", usage: { seconds: 2 } }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  S.__setMeasureForTest(async (b) => ({ seconds: (b.length - 44) / sr }));
+  try {
+    for (const [name, id, zdr] of [["cohere-transcribe-2", CO, false], ["cohere-transcribe-2-nano", NANO, false], ["mai-transcribe-2.5", MAI25, true]]) {
+      calls.length = 0;
+      const out = await S.STT_TOOLS.find((t) => t.slug === "transcribe").handler({ url: AUDIO_URL, model: name });
+      const policy = calls.length === 1 ? JSON.parse(calls[0].fields.provider) : null;
+      ok(calls[0]?.fields.model === id && policy?.data_collection === "deny" && ("zdr" in policy) === zdr && out.model === id, `${name}: sent by its id with data_collection deny${zdr ? " and zdr" : ", without zdr (no ZDR endpoint)"}`);
     }
   } finally { globalThis.fetch = realFetch; S.__setMeasureForTest(null); process.env.NAMED_AUDIO_MODELS = prevSwitch; }
 }
