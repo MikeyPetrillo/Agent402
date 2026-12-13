@@ -117,7 +117,7 @@
     "@modelcontextprotocol/client": {
       "zod": "4.6.7"
     },
-    "ox": "0.14.67"
+    "ox": "0.14.71"
   },
   "types": "index.d.ts",
   "devDependencies": {

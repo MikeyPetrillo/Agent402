@@ -94,7 +94,7 @@
     "marked": "^18.4.0",
     "mppx": "0.22.13",
     "music-metadata": "^12.8.1",
-    "ox": "0.14.67",
+    "ox": "0.14.71",
     "pdf-lib": "^1.17.1",
     "pdf-parse": "^2.4.5",
     "pg": "^8.23.1",
@@ -145,7 +145,7 @@
     "jimp": {
       "zod": "4.6.7"
     },
-    "ox": "0.14.67"
+    "ox": "0.14.71"
   },
   "devDependencies": {
     "@modelcontextprotocol/client": "2.5.0",

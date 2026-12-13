@@ -41,10 +41,43 @@ ok(proj.variables?.managed === false, "variables are unmanaged: no service varia
 ok(Object.keys(byName).sort().join(",") === "agent402-facilitator,agent402-worker", `it declares exactly the two services (${Object.keys(byName).join(", ")})`);
 ok(!proj.resources.some((r) => r.type !== "service"), "it declares no database, volume or bucket");
 
-// Railway stops reading Config as Code files on 2027-01-01; none is tracked
-// here, so no service can read one from this repository.
-for (const file of ["railway.facilitator.json", "railway.worker.json", "railway.json", "railway.toml"]) {
-  ok(!existsSync(join(ROOT, file)), `${file} is not in the repository`);
+// Railway stops reading Config as Code files on 2027-01-01, and a new service
+// cannot opt into one; none is tracked here, in any folder, so no service can
+// read one from this repository. A config file is named railway.json,
+// railway.toml or railway.<anything>.json/.toml, or names Railway's schema, or
+// sits in a folder named railway (the railway/ folder once held two).
+const isConfigFileName = (base) => /^railway(\.[^/]+)?\.(json|toml)$/i.test(base);
+const isRetiredConfig = (rel, text) => {
+  const parts = rel.split("/");
+  const base = parts[parts.length - 1];
+  if (isConfigFileName(base)) return true;
+  if (/\.(json|toml)$/i.test(base) && parts.slice(0, -1).some((d) => d.toLowerCase() === "railway")) return true;
+  return /\.(json|toml)$/i.test(base) && /railway\.(com|app)\/railway\.schema\.json/.test(text);
+};
+{
+  const { execFileSync } = await import("node:child_process");
+  let tracked = [];
+  try {
+    tracked = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).split("\0").filter(Boolean);
+  } catch (e) { ok(false, `git ls-files lists the repository (${e.message})`); }
+  ok(tracked.length > 100, `the walk reads the repository's files (${tracked.length})`);
+  const found = tracked.filter((rel) => {
+    if (!/\.(json|toml)$/i.test(rel) || rel.split("/").includes("node_modules")) return false;
+    let text = "";
+    try { text = readFileSync(join(ROOT, rel), "utf8"); } catch { return isRetiredConfig(rel, ""); }
+    return isRetiredConfig(rel, text);
+  });
+  ok(found.length === 0, `no Railway config file anywhere in the repository${found.length ? ` (found: ${found.join(", ")})` : ""}`);
+  for (const file of ["railway.facilitator.json", "railway.worker.json", "railway.json", "railway.toml", "railway/facilitator.json", "railway/worker.json"]) {
+    ok(!existsSync(join(ROOT, file)), `${file} is not in the repository`);
+  }
+  // Controls: the rule catches every shape a config file has taken, and
+  // passes the IaC folder's own package files and ordinary JSON.
+  const caught = ["railway.json", "railway.toml", "railway.worker.json", "deploy/railway.facilitator.toml", "railway/facilitator.json", "railway/worker.json", "Railway/x.toml", "infra/svc.json"];
+  const texts = { "infra/svc.json": '{ "$schema": "https://railway.com/railway.schema.json" }' };
+  ok(caught.every((f) => isRetiredConfig(f, texts[f] || "{}")), "control: the rule catches root, nested, railway/ folder and schema-named config files");
+  const passed = [".railway/package.json", ".railway/package-lock.json", "package.json", "scripts/repeat-use-shapes.json", "docs/railway-iac-migration.md", "railway-notes.json"];
+  ok(passed.every((f) => !isRetiredConfig(f, "{}")), "control: the IaC folder's package files and other JSON pass");
 }
 const runbook = readFileSync(join(ROOT, "docs/railway-iac-migration.md"), "utf8");
 const row = (label) => (runbook.split("\n").find((l) => l.startsWith(`| ${label} |`)) || "").split("|").map((c) => c.trim());
@@ -55,6 +88,7 @@ for (const [name, col] of [["agent402-facilitator", 2], ["agent402-worker", 3]])
   ok(typeof build.dockerfilePath === "string" && existsSync(join(ROOT, build.dockerfilePath)), `${name}: the Dockerfile path exists (${build.dockerfilePath})`);
   ok(deploy.restartPolicyType === "ON_FAILURE" && deploy.restartPolicyMaxRetries === 5, `${name}: restart policy ON_FAILURE with 5 retries`);
   ok(deploy.numReplicas === 1, `${name}: one replica`);
+  ok(JSON.stringify(deploy.multiRegionConfig) === JSON.stringify({ "us-west2": { numReplicas: 1 } }), `${name}: one replica in us-west2 (${JSON.stringify(deploy.multiRegionConfig)})`);
   ok(deploy.healthcheckPath === "/health" && Number.isInteger(deploy.healthcheckTimeout) && deploy.healthcheckTimeout > 0, `${name}: healthcheck /health (${deploy.healthcheckTimeout} s)`);
   ok(!("env" in cfg) && !("variables" in cfg), `${name}: declares no variables`);
   // The runbook table is the record of the service's settings: each value the
@@ -66,6 +100,7 @@ for (const [name, col] of [["agent402-facilitator", 2], ["agent402-worker", 3]])
   ok(row("Healthcheck")[col] === `\`${deploy.healthcheckPath}\`, ${deploy.healthcheckTimeout} s`, `${name}: the runbook records the healthcheck (${row("Healthcheck")[col]})`);
   ok(row("Restart policy")[col] === `\`${deploy.restartPolicyType}\`, ${deploy.restartPolicyMaxRetries} retries`, `${name}: the runbook records the restart policy`);
   ok(row("Replicas")[col] === String(deploy.numReplicas), `${name}: the runbook records the replica count`);
+  ok(row("Region")[col] === Object.keys(deploy.multiRegionConfig || {}).map((r) => `\`${r}\``).join(", "), `${name}: the runbook records the region (${row("Region")[col]})`);
 }
 
 const fac = byName["agent402-facilitator"]?.config || {};
@@ -95,16 +130,17 @@ ok(lock.packages?.["node_modules/typescript"]?.version === pkg.devDependencies?.
 
 // The cutoff date and the CLI floor the runbook and the IaC file state: the
 // date the platform now gives for legacy config files, and the first CLI
-// release whose cutover is the one the steps below describe.
+// release whose cutover is the one the steps below describe (5.80.0 also
+// switches off a service with no stored config path).
 {
-  const CUTOFF = "2027-01-01", SUPERSEDED = "2026-12-01", CLI_FLOOR = "5.76.2";
+  const CUTOFF = "2027-01-01", SUPERSEDED = "2026-12-01", CLI_FLOOR = "5.80.0";
   ok(runbook.includes(`Railway stops reading Config as Code files on\n${CUTOFF}`) && runbook.includes(`## Owner steps before ${CUTOFF}`), `the runbook gives the ${CUTOFF} cutoff in its lead and its steps heading`);
   ok(src.includes(`Config as Code files on ${CUTOFF}`), `.railway/railway.ts gives the ${CUTOFF} cutoff`);
   ok(!runbook.includes(SUPERSEDED) && !src.includes(SUPERSEDED), `neither names the superseded ${SUPERSEDED} date`);
   const cli = /Railway CLI (\d+\.\d+\.\d+) or newer/.exec(runbook)?.[1] || "";
   const atLeast = (v, floor) => { const a = v.split(".").map(Number), b = floor.split(".").map(Number); for (let k = 0; k < 3; k++) { if (a[k] !== b[k]) return a[k] > b[k]; } return true; };
   ok(cli !== "" && atLeast(cli, CLI_FLOOR), `the runbook asks for Railway CLI ${CLI_FLOOR} or newer (it says ${cli || "none"})`);
-  ok(atLeast("5.76.2", CLI_FLOOR) && atLeast("5.77.1", CLI_FLOOR) && atLeast("6.0.0", CLI_FLOOR) && !atLeast("5.71.0", CLI_FLOOR) && !atLeast("5.76.1", CLI_FLOOR), "control: the version comparison admits the floor and later, not an earlier release");
+  ok(atLeast("5.80.0", CLI_FLOOR) && atLeast("5.80.5", CLI_FLOOR) && atLeast("6.0.0", CLI_FLOOR) && !atLeast("5.76.2", CLI_FLOOR) && !atLeast("5.79.0", CLI_FLOOR), "control: the version comparison admits the floor and later, not an earlier release");
 }
 
 // The runbook names each owner step.

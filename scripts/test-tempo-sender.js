@@ -31,6 +31,11 @@
 //      resting on its own key (or on an inline authorization that key signed)
 //      only while it is not retired: retired is refused uncharged, unreadable
 //      leaves the sender unverified (a spending route answers 503).
+//   H. High-s secp256k1 signatures (ox 0.14.71): a proof made with a low-s
+//      signature verifies and its high-s twin, which recovers to the same
+//      signer, is refused by every verify the payer proofs make (the sender's
+//      own signature, an access key's, an inline key authorization and a
+//      configurable account's owner approvals); p256 proofs are unchanged.
 //   D. The real server: an unproven credential on route-execute and on
 //      seller-payability is refused before any relay call; a proven one
 //      (plain key, an access key the stubbed RPC reports active, or a new
@@ -372,6 +377,75 @@ const TX_FIRST_USE_OX = await firstUse(oxAgent, oxKeyAuthorization({ address: ox
 }
 
 // ---------------------------------------------------------------------------
+// H. High-s secp256k1 signatures. ox 0.14.71 refuses a high-s signature when
+// it verifies against an address (Secp256k1.verify, and so
+// SignatureEnvelope.verify in ox/tempo), as it already did against a public
+// key. Recovery still accepts one, so each proof below is checked for the
+// same signer with and without its twin: the low-s proof verifies, the twin
+// recovers to the same address and is refused.
+// ---------------------------------------------------------------------------
+{
+  const HALF_N = SECP_N >> 1n;
+  const payloadOf = (raw) => TxEnvelopeTempo.getSignPayload(TxEnvelopeTempo.from(TxEnvelopeTempo.deserialize(raw)));
+  // ox itself, on one payload, both paths.
+  {
+    const payload = Hash.keccak256(Hex.fromString("agent402 high-s"));
+    const low = Secp256k1.sign({ payload, privateKey: plainKey });
+    const high = flipS(low);
+    ok(low.s <= HALF_N && high.s > HALF_N, "H: (fixture) the twin's s is above half the curve order, the original's is not");
+    ok(lc(Secp256k1.recoverAddress({ payload, signature: high })) === lc(plain.address), "H: control: the high-s twin still recovers to the signer");
+    ok(Secp256k1.verify({ address: plain.address, payload, signature: low }) === true, "H: a low-s signature verifies against the signer's address");
+    ok(Secp256k1.verify({ address: plain.address, payload, signature: high }) === false, "H: its high-s twin is refused against the same address");
+    const publicKey = Secp256k1.recoverPublicKey({ payload, signature: low });
+    ok(Secp256k1.verify({ publicKey, payload, signature: low }) === true && Secp256k1.verify({ publicKey, payload, signature: high }) === false, "H: control: the public-key path agrees (low-s verifies, high-s refused)");
+    ok(SignatureEnvelope.verify(SignatureEnvelope.from(low), { address: plain.address, payload }) === true && SignatureEnvelope.verify(SignatureEnvelope.from(high), { address: plain.address, payload }) === false, "H: SignatureEnvelope.verify from ox/tempo refuses the high-s twin and keeps the original");
+  }
+  // The sender's own signature (inspectTempoSender's primitive path).
+  {
+    const low = inspectTempoSender(credential(TX_PLAIN));
+    const high = inspectTempoSender(credential(TX_PLAIN_HIGH_S));
+    ok(low.verified === lc(plain.address) && low.reason === "signature", `H: a low-s sender signature proves its sender (${low.reason})`);
+    ok(lc(SignatureEnvelope.extractAddress({ payload: payloadOf(TX_PLAIN_HIGH_S), signature: TxEnvelopeTempo.deserialize(TX_PLAIN_HIGH_S).signature })) === lc(plain.address), "H: control: the twin transaction's signature recovers to the same sender");
+    ok(high.claimed === lc(plain.address) && high.verified === null && high.booking === null && high.keychain === null, `H: its high-s twin proves no sender and is booked against no signer (${high.reason})`);
+    ok(tempoSenderOf(credential(TX_PLAIN_HIGH_S)) === null && tempoSenderOf(credential(TX_PLAIN)) === lc(plain.address), "H: tempoSenderOf returns the sender for the original only");
+  }
+  // An access key's signature (keychain envelope).
+  {
+    const low = inspectTempoSender(credential(TX_AGENT));
+    const high = inspectTempoSender(credential(TX_AGENT_HIGH_S));
+    ok(low.keychain?.accessKey === agentKeyAddress, `H: a low-s access key signature yields its key for the on-chain check (${low.reason})`);
+    ok(high.keychain === null && high.verified === null && high.reason === "the access key signature does not verify", `H: its high-s twin yields no key (${high.reason})`);
+  }
+  // An inline key authorization the account signs (first use of an access key).
+  {
+    const flipKa = (ka) => KeyAuthorization.from(KeyAuthorization.from({ ...ka, signature: undefined }), { signature: SignatureEnvelope.from(flipS(ka.signature.signature)) });
+    const lowAgent = freshAgent();
+    const lowKa = oxKeyAuthorization({ address: lowAgent.accessKeyAddress, chainId: 4217n, type: "secp256k1", expiry: EXPIRY_S }, rootKey);
+    const highAgent = freshAgent();
+    const highKa = flipKa(oxKeyAuthorization({ address: highAgent.accessKeyAddress, chainId: 4217n, type: "secp256k1", expiry: EXPIRY_S }, rootKey));
+    ok(highKa.signature.signature.s > HALF_N && lc(SignatureEnvelope.extractAddress({ payload: KeyAuthorization.getSignPayload(highKa), signature: highKa.signature })) === lc(root.address), "H: (fixture) the flipped authorization is high-s and still recovers to the account");
+    const low = inspectTempoSender(credential(await firstUse(lowAgent, lowKa)));
+    const high = inspectTempoSender(credential(await firstUse(highAgent, highKa)));
+    ok(low.keychain?.inlineAuthorization === true, `H: a low-s inline authorization proves the account authorized the key (${low.reason})`);
+    ok(high.keychain?.accessKey === lc(highAgent.accessKeyAddress) && high.keychain?.inlineAuthorization === false, `H: a high-s inline authorization does not (${high.reason})`);
+  }
+  // A configurable account's owner approvals.
+  {
+    const base = TxEnvelopeTempo.from(TX);
+    const config = { version: 0n, threshold: 2, owners: msOwners.map((o) => ({ owner: o.a, weight: 1 })) };
+    const digest = AccountConfig.getSignPayload({ account: msAccount, config, payload: TxEnvelopeTempo.getSignPayload(base) });
+    const approvals = msOwners.map((o) => Secp256k1.sign({ payload: digest, privateKey: o.k }));
+    const build = (sigs) => TxEnvelopeTempo.serialize(base, { signature: SignatureEnvelope.from({ account: msAccount, config, signatures: sigs.map((x) => SignatureEnvelope.from(x)) }) });
+    const low = inspectTempoSender(credential(build(approvals)));
+    const high = inspectTempoSender(credential(build([approvals[0], flipS(approvals[1])])));
+    ok(low.booking?.commitment === lc(AccountConfig.getCommitment(config)), `H: low-s owner approvals verify and carry the config's commitment (${low.reason})`);
+    ok(high.booking?.ledger === "unverified" && high.booking?.commitment === null, `H: one high-s owner approval leaves the approvals unverified (${high.reason})`);
+  }
+  // p256 proofs carry no s bound: unchanged.
+  ok(inspectTempoSender(credential(TX_P256)).verified === lc(p256Root.address) && inspectTempoSender(credential(TX_WEBAUTHN)).verified === lc(webAuthnRoot.address), "H: control: p256 and webAuthn senders are proven as before");
+}
+
+// ---------------------------------------------------------------------------
 // B. The on-chain access-key read, against a stubbed RPC.
 // ---------------------------------------------------------------------------
 const NOW_S = Math.floor(Date.now() / 1000);
@@ -604,9 +678,9 @@ async function listen(app) {
   // before any claim, nothing charged; on an ordinary route too.
   {
     const twin = TxEnvelopeTempo.deserialize(TX_PLAIN_HIGH_S);
-    ok(lc(twin.from) === lc(plain.address) && SignatureEnvelope.verify(twin.signature, { address: plain.address, payload: TxEnvelopeTempo.getSignPayload(TxEnvelopeTempo.from(twin)) })
+    ok(lc(twin.from) === lc(plain.address) && lc(SignatureEnvelope.extractAddress({ payload: TxEnvelopeTempo.getSignPayload(TxEnvelopeTempo.from(twin)), signature: twin.signature })) === lc(plain.address)
       && TxEnvelopeTempo.hash(TxEnvelopeTempo.from(twin)) !== TxEnvelopeTempo.hash(TxEnvelopeTempo.from(TxEnvelopeTempo.deserialize(TX_PLAIN))),
-      "C: control: the high-s twin verifies for the same sender and hashes differently (what makes it a second credential)");
+      "C: control: the high-s twin recovers to the same sender and hashes differently (what makes it a second credential; ox's verify refuses it, section H)");
     ok(tempoHighSSignature(TX_PLAIN_HIGH_S) && tempoHighSSignature(TX_AGENT_HIGH_S) && !tempoHighSSignature(TX_PLAIN) && !tempoHighSSignature(TX_AGENT) && !tempoHighSSignature(TX_P256_FORGED) && !tempoHighSSignature("0x00"),
       "C: tempoHighSSignature reads the sender's and an access key's secp256k1 s, and not a low-s, p256 or undecodable one");
     for (const [path, raw] of [["/spend", TX_PLAIN_HIGH_S], ["/plain", TX_PLAIN_HIGH_S], ["/plain", TX_AGENT_HIGH_S]]) {
