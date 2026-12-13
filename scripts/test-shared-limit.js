@@ -150,5 +150,37 @@ const makeStore = () => {
     `a refused call returns on a SHORT deadline, not the connect timeout (waited ${out.waitedMs}ms)`);
 }
 
+// --- SHARED_LIMITS_PREFIX: two runs on one Redis keep their own counters -----
+// The trial counters key under the deployment's prefix, like every other shared
+// counter (src/shared-limits.js), so a reused Redis never carries one run's
+// trial into the next; an unset prefix keeps the key production has always used.
+{
+  const saved = process.env.SHARED_LIMITS_PREFIX;
+  const bucket = Math.floor(Date.now() / 1000 / 3600);
+  try {
+    delete process.env.SHARED_LIMITS_PREFIX;
+    ok(windowKey("trial-ip", "2001:db8:7:1::/64", 3600) === `rl:trial-ip:2001:db8:7:1::/64:${bucket}`, "no prefix: the key is the unprefixed one production uses");
+    process.env.SHARED_LIMITS_PREFIX = "  ";
+    ok(windowKey("trial-tool", "k|hash", 3600) === `rl:trial-tool:k|hash:${bucket}`, "a blank prefix is no prefix");
+    process.env.SHARED_LIMITS_PREFIX = "run:A*1";
+    ok(windowKey("trial-tool", "k|hash", 3600) === `rl:runA1:trial-tool:k|hash:${bucket}`, "the prefix is normalized as the other shared counters normalize it");
+
+    const store = makeStore();
+    __setTestClient(store);
+    process.env.SHARED_LIMITS_PREFIX = "runA";
+    const a1 = await spend("trial-tool", "ip|hash", 1, 3600);
+    const a2 = await spend("trial-tool", "ip|hash", 1, 3600);
+    process.env.SHARED_LIMITS_PREFIX = "runB";
+    const b1 = await spend("trial-tool", "ip|hash", 1, 3600);
+    ok(a1.limited === false && a2.limited === true, "CONTROL: inside one run the cap of 1 still holds (second call refused)");
+    ok(b1.limited === false, "a second run on the same store does not see the first run's trial count");
+    ok(Number(store._dump.get(`rl:runA:trial-tool:ip|hash:${bucket}`)) === 1 && Number(store._dump.get(`rl:runB:trial-tool:ip|hash:${bucket}`)) === 1 && !store._dump.has(`rl:trial-tool:ip|hash:${bucket}`), "each run counts under its own prefixed key, none under the bare key");
+    await refund("trial-tool", "ip|hash", 3600);
+    ok(Number(store._dump.get(`rl:runB:trial-tool:ip|hash:${bucket}`)) === 0 && Number(store._dump.get(`rl:runA:trial-tool:ip|hash:${bucket}`)) === 1, "a refund gives back the current run's count only");
+  } finally {
+    if (saved === undefined) delete process.env.SHARED_LIMITS_PREFIX; else process.env.SHARED_LIMITS_PREFIX = saved;
+  }
+}
+
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
