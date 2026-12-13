@@ -808,7 +808,7 @@ ${mppSessionsConfigured() ? `- [/guides/${MPP_SESSIONS_GUIDE_SLUG}](${baseUrl}/g
   - Cursor: add to \`~/.cursor/mcp.json\` → \`{"mcpServers":{"agent402":{"url":"${baseUrl}/mcp"}}}\`
   - Codex: \`codex mcp add agent402 --url ${baseUrl}/mcp\`; OpenCode: ${baseUrl}/start#opencode
   - ${connectorPayShort()}
-  - Every host, verified config blocks (Claude Code, Cursor, VS Code, Windsurf, Cline, Roo Code, OpenAI Codex CLI, Gemini CLI, Continue, ElizaOS, Bedrock AgentCore, any OpenAI or Anthropic SDK): [/guides/agent-hosts](${baseUrl}/guides/agent-hosts). Shortlinks: agent402.sh/claude, /cursor, /vscode, /windsurf, /cline, /roo, /codex, /gemini. Install script: \`curl -fsSL agent402.sh/install | sh\`
+  - Every host, verified config blocks (Claude Code, Cursor, VS Code, Windsurf, Cline, Roo Code, OpenAI Codex CLI, Gemini CLI, Continue, ElizaOS, Amazon Bedrock AgentCore, any OpenAI or Anthropic SDK): [/guides/agent-hosts](${baseUrl}/guides/agent-hosts). Shortlinks: agent402.sh/claude, /cursor, /vscode, /windsurf, /cline, /roo, /codex, /gemini. Install script: \`curl -fsSL agent402.sh/install | sh\`
 - [agent402-mcp](https://www.npmjs.com/package/agent402-mcp): npm MCP server with payment underneath (\`npx -y agent402-mcp@0.23.4\`; \`init\` sets up Claude Code, Claude Desktop, Codex, Cursor, OpenCode; optional \`AGENT_KEY\` for USDC via x402 or \`AGENT402_CREDITS_KEY\` for a prepaid credits key${creditsKeyQualifier()}). Claude Code: \`claude mcp add agent402 -s user -- npx -y agent402-mcp@0.23.4\`${payerLlmsTail(baseUrl)}
 ${listedPlatformIntegrations().map((p) => `- [${p.name}](${baseUrl}/integrations/${p.slug}): ${p.llms}`).join("\n")}
 
@@ -1100,7 +1100,7 @@ ${[
     // Nothing about own keys while no tool takes one (the switch on with no tool advertises nothing).
     upstreamKeyAnyTool() ? upstreamKeyBrief(catalog) : "",
     // The AWS line keeps what it is and where to start (the guide is a path on the Base URL).
-    awsPresence() ? `**${AWS_BILL_HEADING}.** Agent402 tools are also sold in AWS Marketplace, paid per call through AgentCore Payments on your AWS bill. Setup guide: ${awsPresence().guidePath}.` : "",
+    awsPresence() ? `**${AWS_BILL_HEADING}.** Agent402 tools are also sold in AWS Marketplace, paid per call through Amazon Bedrock AgentCore Payments on your AWS bill. Setup guide: ${awsPresence().guidePath}.` : "",
     // Ads in tool search (src/sponsored-listing.js): only while the switch is on.
     sponsoredLlmsParagraph(baseUrl, process.env, { short: true }),
     ...sections,

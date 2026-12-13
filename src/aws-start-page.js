@@ -139,7 +139,7 @@ ${listingUrl ? `<div class="aw-actions"><a class="btn btn-primary" id="aws-listi
 
 <h2 id="setup">Set up</h2>
 <ol>
-  <li><b>Find the listing.</b> ${listingUrl ? `Open the <a href="${esc(listingUrl)}" rel="noopener">Agent402 listing in AWS Marketplace</a>` : "Open the Agent402 listing in AWS Marketplace"} to see the tools, their prices and the terms. No subscription is needed: your agent pays for each call as it makes it.</li>
+  <li><b>Find the listing.</b> ${listingUrl ? `Open the <a href="${esc(listingUrl)}" rel="noopener">Agent402 listing in AWS Marketplace</a>` : "Open the Agent402 listing in AWS Marketplace"} to see the tools, their prices and the terms. No subscription is needed: your agent pays for each call as it makes it. Its first paid call creates an AWS Marketplace agreement between your AWS account and Agent402, and later calls are tracked against it. If your organization uses a Private Marketplace, your agent can buy only the products it allows.</li>
   <li><b>Connect payments.</b> In Amazon Bedrock AgentCore Payments, give your agent a payment connection that uses the AWS Billing connector, and set the most its payment session may spend (<a href="${AWS_PAYMENTS_DOC}" rel="noopener">AgentCore Payments documentation</a>).</li>
   <li><b>Call a tool.</b> Your agent sends its request to <code>${esc(endpoint)}/&lt;tool&gt;</code>. The first answer is <code>402 Payment Required</code> with one x402 offer: scheme <code>exact</code> on network <code>${esc(AWS_NETWORK)}</code>, priced in US dollars, with a quote we sign (its keys are at the JWKS address below).</li>
   <li><b>Get the answer.</b> AgentCore Payments pays the offer and your agent sends the same request again with the payment. The answer is the tool's JSON.</li>

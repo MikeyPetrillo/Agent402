@@ -39,6 +39,13 @@ ok(read("wiki/_Footer.md").includes(GENERAL), "the wiki footer carries the line 
 
 // Pages whose owners publish the notice they ask for.
 ok(read("wiki/AWS-Bedrock-AgentCore.md").includes(AWS_MARK_NOTICE) && !/snaps into AgentCore|first-class tool source/.test(read("wiki/AWS-Bedrock-AgentCore.md")), "wiki AgentCore page: AWS notice, no embellished relationship");
+// AWS trademark guidelines s.7: no AWS mark abbreviated. /llms.txt names AgentCore
+// only as Amazon Bedrock AgentCore; the control proves the scan reads a bare one.
+{
+  const bareAgentCore = (t) => [...t.matchAll(/(?<!Amazon Bedrock )AgentCore/g)].length;
+  ok(bareAgentCore("through AgentCore Payments") === 1 && bareAgentCore("through Amazon Bedrock AgentCore Payments") === 0, "control: the AgentCore scan reads a bare mark and passes the full one");
+  ok(bareAgentCore(read("src/seo.js")) === 0, "src/seo.js (/llms.txt) names AgentCore only as Amazon Bedrock AgentCore");
+}
 for (const f of ["wiki/Arc.md", "wiki/Circle-Gateway.md"]) ok(read(f).includes("trademarks of Circle Internet Group, Inc. and/or its affiliates"), `${f}: Circle attribution`);
 ok(read("wiki/Stellar.md").includes("is a trademark of the Stellar Development Foundation") && read("wiki/Stellar.md").includes("not affiliated with, sponsored or endorsed by the Stellar Development Foundation"), "wiki/Stellar.md: the SDF sentences");
 ok(/^# Using Agent402 with Cloudflare Agents$/m.test(read("docs/cloudflare-agents.md")), "the Cloudflare guide leads with our name in a relational title");

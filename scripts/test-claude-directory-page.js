@@ -54,6 +54,9 @@ const { served } = directoryEntries(catalog, { identityBound });
 ok(served.length === DIRECTORY_TOOLS.length, `setup: every allowlisted tool is served over this catalog (${served.length})`);
 
 const html = claudeDirectoryPage(BASE, catalog, { identityBound });
+// No directory listing exists yet: the page says to add a custom connector and
+// never to find Agent402 among Claude's listed connectors.
+ok(/In Claude's connector settings, add a custom connector with the address/.test(html) && !/Add Agent402 in Claude's connector settings/.test(html), "the connect step names the custom connector, not a directory listing");
 const text = pageText(html);
 
 // ---- the name: referential, never "<product> for Claude" ------------------------

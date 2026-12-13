@@ -101,6 +101,7 @@ try {
   // The page.
   const html = await page.text();
   ok(page.status === 200 && /text\/html/.test(page.headers.get("content-type") || ""), "/aws/start renders");
+  ok(/first paid call creates an AWS Marketplace agreement between your AWS account and Agent402/.test(html) && /uses a Private Marketplace, your agent can buy only the products it allows/.test(html), "/aws/start says the first paid call creates an agreement and a Private Marketplace can restrict it");
   ok(/noindex/.test(page.headers.get("x-robots-tag") || "") && /<meta name="robots" content="noindex/.test(html), "/aws/start is not indexed (header and meta)");
   const anchors = [...html.matchAll(/<a\b[^>]*\bhref="([^"]*)"/g)].map((m) => m[1].replace(/&amp;/g, "&"));
   const allowedAnchor = (h) => h.startsWith("#") || h.startsWith(`${origin}/aws/`) || h === `${origin}/aws` || /^mailto:(?:help|security)@agent402\.tools$/.test(h) || h.startsWith("https://docs.aws.amazon.com/");
