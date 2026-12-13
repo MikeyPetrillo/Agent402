@@ -19,7 +19,10 @@
 // figures; calls in flight hold their amount in this process until they end,
 // and the session deposits another live server on this computer holds in an
 // open channel (its rows in sessions.json), and those a stopped server left
-// for this wallet until a server takes them over, are counted here too.
+// for this wallet until a server takes them over, are counted here too, as are
+// the outside payments another server sent and has not booked yet (its rows
+// in spend.json's `held`, ./held-payments.js), running or stopped, until they
+// expire.
 // A payment whose outcome is unknown is counted as spent (the safe direction).
 import { maxOf } from "./spread-safe.js";
 import { dirname, join } from "node:path";
@@ -66,7 +69,7 @@ export class OutsideCaps {
   constructor({ file, env = process.env, now = () => Date.now(), warn = () => {}, externalHolds = () => [] }) {
     this.file = file;
     this.now = now;
-    this.externalHolds = externalHolds; // () => [{ usd, payTo, host }]: amounts other live servers hold
+    this.externalHolds = externalHolds; // () => [{ usd, payTo, host } | { usd, keys }]: amounts other servers hold
     this.caps = Object.fromEntries(Object.keys(OUTSIDE_ENV).map((k) => [k, outsideCapOf(env, k, warn)]));
     this.inflight = new Set(); // { micro, keys }
   }
@@ -86,7 +89,7 @@ export class OutsideCaps {
     let total = 0, seller = 0;
     let others = [];
     try { others = this.externalHolds() || []; } catch { others = []; }
-    const held = [...this.inflight, ...others.map((o) => ({ micro: Math.max(0, toMicro(o.usd)), keys: sellerKeys(o) }))];
+    const held = [...this.inflight, ...others.map((o) => ({ micro: Math.max(0, toMicro(o.usd)), keys: Array.isArray(o.keys) ? o.keys : sellerKeys(o) }))];
     for (const h of held) {
       total += h.micro;
       if (keys && h.keys.some((k) => keys.includes(k))) seller += h.micro;
@@ -220,6 +223,7 @@ export class OutsideCaps {
 }
 
 /** The caps for this process's environment, kept in the config folder's spend.json. */
-export function outsideCapsFromEnv({ env = process.env, dir, warn = () => {}, payer = null } = {}) {
-  return new OutsideCaps({ file: join(dir, "spend.json"), env, warn, externalHolds: () => otherServersHeld({ dir, payer }) });
+export function outsideCapsFromEnv({ env = process.env, dir, warn = () => {}, payer = null, heldRows = null } = {}) {
+  const held = () => { try { return typeof heldRows === "function" ? heldRows() || [] : []; } catch { return []; } };
+  return new OutsideCaps({ file: join(dir, "spend.json"), env, warn, externalHolds: () => [...otherServersHeld({ dir, payer }), ...held()] });
 }

@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { payFetchDescription } from "./pay-any.js";
-import { otherServersHeld, SESSIONS_FILE } from "./mpp-session-pay.js";
+import { otherServersHeld, createSessionStore, SESSION_RUN, SESSIONS_FILE } from "./mpp-session-pay.js";
 import { outsideCapsFromEnv } from "./outside-caps.js";
 
 let pass = 0;
@@ -75,6 +75,15 @@ try {
     ok(otherServersHeld({ dir, payer: WALLET }).length === 1, "a stopped server's row naming this wallet is counted");
     ok(Math.abs(outsideCapsFromEnv({ env, dir, payer: () => WALLET }).leftFor(seller) - 0.5) < 1e-9, "and the outside caps hold it");
     ok(otherServersHeld({ dir, payer: "0x" + "34".repeat(20) }).length === 0, "control: another wallet's stopped row is not counted");
+    // A row under this process's pid from another run is a stopped server's
+    // whose pid this process now has: counted for this wallet; this run's own
+    // row is held in memory and is not read here (control).
+    const reused = withRows([row({ pid: process.pid, payer: WALLET })]);
+    ok(otherServersHeld({ dir: reused, payer: WALLET }).length === 1, "a row under this pid written by another run (a reused pid) is counted for this wallet");
+    const mineNow = withRows([row({ pid: process.pid, run: SESSION_RUN, payer: WALLET })]);
+    ok(otherServersHeld({ dir: mineNow, payer: WALLET }).length === 0, "control: this run's own row is not counted as another's");
+    const store = createSessionStore({ dir: reused });
+    ok(store.hasOrphans(WALLET) === true && createSessionStore({ dir: mineNow }).hasOrphans(WALLET) === false, "the reused pid's row is an orphan to take over; this run's own row is not");
     const own = withRows([row({ own: true })]);
     ok(otherServersHeld({ dir: own }).length === 0 && otherServersHeld({ dir: own, includeOwn: true }).length === 1, "a live server's own-host channel counts only where asked (the daily cap), never against the outside caps");
   }

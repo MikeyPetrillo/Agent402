@@ -164,7 +164,7 @@ const ADDRESS_SHAPE = (caip, a) => (caip.startsWith("eip155:") ? /^0x[0-9a-fA-F]
  *   kept here against generalAllowance
  * @param {(usd: number) => void} [d.onSpent]
  * @param {(usd: number, untilMs: number|null) => void} [d.onHeld]
- * @param {(usd: number, untilMs: number|null) => (() => void)} [d.onSent] a payment about to be sent: kept until the returned function runs
+ * @param {(usd: number, untilMs: number|null, meta: { seller: object|null }) => (() => void)} [d.onSent] a payment about to be sent: kept until the returned function runs (`seller` set for an outside seller)
  * @param {(host: string) => Promise<string[]>} [d.resolve]
  * @param {(challenge: object, o: { recipient: string, amount: string }) => Promise<string>} [d.tempoCredential]
  *                                         mints a Tempo pull credential from the local EVM key (./mpp-pay.js)
@@ -496,7 +496,7 @@ export function createPayAny(d) {
     // booked below, so a restart in between holds it again (d.onSent).
     const sentExp = chosen.kind === "tempo" ? now() + TEMPO_HOLD_MS : (() => { const e = signedExpirySeconds(signed.payload); return e ? e * 1000 : null; })();
     let sentRow = null;
-    try { sentRow = d.onSent?.(chosen.usd, sentExp) || null; } catch { sentRow = null; }
+    try { sentRow = d.onSent?.(chosen.usd, sentExp, { seller: own ? null : seller }) || null; } catch { sentRow = null; }
     let res, answer = null;
     try { res = await send(url, req, signed.headers); answer = await readBody(res); } catch { res = null; }
     let settled = false, transaction = null, settledUsd = null;
