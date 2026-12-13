@@ -13,7 +13,7 @@
 import { maxOf, minOf } from "./spread-safe.js";
 import { fitTitle, META_TITLE_MAX } from "./seo-meta.js";
 import { moveStyleAttributes } from "./style-attributes.js";
-import { ledgerShell, ledgerFooterCompact, decideLive, esc, safeHref, breadcrumbNavFromLd, codeBlock, breadcrumbLd, HOME_CRUMB } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, markExternalLinks, decideLive, esc, safeHref, breadcrumbNavFromLd, codeBlock, breadcrumbLd, HOME_CRUMB } from "./ledger-chrome.js";
 import { x402RailsFor, RAILS } from "./rails.js";
 import { noSignupSentence } from "./credits-sales.js";
 import { onGatedRailOffered } from "./gated-rails.js";
@@ -1519,7 +1519,9 @@ function* marketPageAllSteps(baseUrl, { snapshot, leaderboardSnap, economySnap, 
   const styleRules = new Map();
   const movedRows = [];
   for (let i = 0; i < rowParts.length; i++) {
-    movedRows.push(moveStyleAttributes(rowParts[i], styleRules).html);
+    // The shell's off-site link pass too, row by row: the rows take their
+    // place after the shell's passes (ledgerShell's splice).
+    movedRows.push(markExternalLinks(moveStyleAttributes(rowParts[i], styleRules).html, baseUrl));
     if (i % PAGE_YIELD_ROWS === PAGE_YIELD_ROWS - 1) yield;
   }
   const rows = movedRows.join("");
@@ -1737,10 +1739,9 @@ function* marketPageAllSteps(baseUrl, { snapshot, leaderboardSnap, economySnap, 
 </div>
 ${ledgerFooterCompact()}`;
   // The rest of the page is moved apart from the rows (a comment passes
-  // through the move), then the moved rows take the mark's place.
+  // through the move); the shell puts the moved rows in the mark's place.
   const movedBody = moveStyleAttributes(body, styleRules).html;
   yield;
-  const pageBody = movedBody.split(ROWS_MARK).join(rows);
 
   return ledgerShell({
     // A search result's title and snippet: what a builder finds here first.
@@ -1751,9 +1752,10 @@ ${ledgerFooterCompact()}`;
     activePath: "/marketplace",
     jsonLd,
     extraCss: `${ROSTER_CSS}\n@media (max-width: 900px) { .ml-4col { grid-template-columns: repeat(2,1fr) !important; } }`,
-    body: pageBody,
+    body: movedBody,
     styleRules,
     stylesMoved: true,
+    splice: { mark: ROWS_MARK, html: rows },
   });
 }
 

@@ -1967,7 +1967,13 @@ function alternateLinks(alternates) {
   if (!Array.isArray(alternates)) return "";
   return alternates.filter((a) => a && a.href && a.type).map((a) => `<link rel="alternate" type="${esc(a.type)}" href="${esc(a.href)}">\n`).join("");
 }
-export function ledgerShell({ title: rawTitle, description: rawDescription, canonical, baseUrl, activePath = "", ogImage, jsonLd, extraCss = "", body, robots = "index, follow, max-image-preview:large", mpp = mppOffered(), article = null, minimal = false, credits = true, alternates = [], styleRules: movedRules = null, stylesMoved = false }) {
+export function ledgerShell({ title: rawTitle, description: rawDescription, canonical, baseUrl, activePath = "", ogImage, jsonLd, extraCss = "", body, robots = "index, follow, max-image-preview:large", mpp = mppOffered(), article = null, minimal = false, credits = true, alternates = [], styleRules: movedRules = null, stylesMoved = false, splice = null }) {
+  // `splice` ({ mark, html }): a large part of the body a page built in steps.
+  // The body carries `mark` in its place and the shell's passes run over the
+  // body alone; the part takes the mark's place after them, so the passes
+  // never hold the loop over it. The page has already put the part through
+  // the same passes (moveStyleAttributes with the page's rules,
+  // markExternalLinks), and it sits after the page head.
   // The snippet is derived here, once, for every page (see seo-meta.js): a
   // page author writes the paragraph, the shell serves what a search result
   // and a link preview can actually show.
@@ -2051,7 +2057,9 @@ export function ledgerShell({ title: rawTitle, description: rawDescription, cano
   // is taken as it is.
   const styleRules = stylesMoved && movedRules instanceof Map ? movedRules : new Map();
   const moved = stylesMoved ? rawContent : moveStyleAttributes(rawContent, styleRules).html;
-  const content = minimal || operatorPage ? moved : markExternalLinks(markPageHead(moved, { trailBefore: !!autoCrumbs }), baseUrl);
+  const passed = minimal || operatorPage ? moved : markExternalLinks(markPageHead(moved, { trailBefore: !!autoCrumbs }), baseUrl);
+  const spliceAt = splice && splice.mark ? passed.indexOf(splice.mark) : -1;
+  const content = spliceAt < 0 ? passed : passed.slice(0, spliceAt) + String(splice.html ?? "") + passed.slice(spliceAt + splice.mark.length);
   const afterMain = stylesMoved ? rawAfterMain : moveStyleAttributes(rawAfterMain, styleRules).html;
   return `<!DOCTYPE html>
 <html lang="en">
