@@ -889,10 +889,22 @@ try {
   ok(r.status === 400 && !r.headers.get("location"), "an unknown client is never redirected to");
   r = await get(authUrl({ code_challenge: p1.c, resource: "https://other.example/mcp" }));
   ok(refusedHere(r) && /invalid_target/.test(await r.text()), "a resource that is not this connector is refused on an error page");
+  // A resource probe that starts a sign-in declines it at once, as a person
+  // would: a started sign-in holds a place under the per-address cap
+  // (pendingPerAddress, as low as 2 in a random table), and the consent flow
+  // below starts its own from this same address.
+  const decline = async (a) => {
+    const cookie = (a.headers.get("set-cookie") || "").split(";")[0];
+    const rid = new URL(a.headers.get("location") || "", B).searchParams.get("rid");
+    const html = await (await get(`${B}/oauth/consent?rid=${rid}`, { cookie })).text();
+    const csrf = (/name="csrf" value="([^"]+)"/.exec(html) || [])[1];
+    const d = await fetch(`${B}/oauth/consent`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", cookie, ...same }, body: new URLSearchParams({ rid, csrf, action: "deny" }).toString() });
+    return d.status === 303 && new URL(d.headers.get("location") || "", B).searchParams.get("error") === "access_denied";
+  };
   r = await get(authUrl({ code_challenge: p1.c, resource: `${SITE}/mcp?tool_names=underscore` }));
-  ok(r.status === 303 && /\/oauth\/consent\?rid=/.test(r.headers.get("location") || ""), `the plain-names connector URL (/mcp?tool_names=underscore) is this connector's resource (${r.status})`);
+  ok(r.status === 303 && /\/oauth\/consent\?rid=/.test(r.headers.get("location") || "") && await decline(r), `the plain-names connector URL (/mcp?tool_names=underscore) is this connector's resource, and its sign-in can be declined (${r.status})`);
   r = await get(authUrl({ code_challenge: p1.c, resource: `${SITE}/mcp/claude` }));
-  ok(r.status === 303 && /\/oauth\/consent\?rid=/.test(r.headers.get("location") || ""), `the directory connector's URL (/mcp/claude) is a resource of this server (${r.status})`);
+  ok(r.status === 303 && /\/oauth\/consent\?rid=/.test(r.headers.get("location") || "") && await decline(r), `the directory connector's URL (/mcp/claude) is a resource of this server, and its sign-in can be declined (${r.status})`);
   r = await get(authUrl({ code_challenge: p1.c, resource: `${SITE}/mcp/claude/x` }));
   ok(refusedHere(r) && /invalid_target/.test(await r.text()), "a path under it is not");
   r = await get(authUrl({ code_challenge: p1.c, resource: `${SITE}/mcp?tool_names=other` }));
