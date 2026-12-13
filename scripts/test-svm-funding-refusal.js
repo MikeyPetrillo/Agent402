@@ -442,8 +442,11 @@ try {
     const before = verifyLines.length;
     const hostilePayer = await send({ x402Version: 2, resource: offer.resource, accepted: evmAccept, payload: auth({ toString: 1 }) });
     const hostileNetwork = await send({ x402Version: 2, resource: offer.resource, accepted: { ...evmAccept, network: { toString: 1 } }, payload: auth(EVM_PAYER) });
+    // A transaction that is not base64 text is refused at intake (transaction-encoding), unverified.
     const hostileSvm = await send({ x402Version: 2, resource: solAccept.__resource, accepted: (({ __resource, ...a }) => a)(solAccept), payload: { transaction: { toString: 1 } } });
-    ok(hostilePayer === 402 && hostileNetwork === 402 && hostileSvm === 402, `a hostile payer, network or transaction is still a 402 (${hostilePayer}, ${hostileNetwork}, ${hostileSvm})`);
+    // Strict base64 that holds no transaction reaches verify with a payer nothing can read.
+    const unreadableSvm = await send({ x402Version: 2, resource: solAccept.__resource, accepted: (({ __resource, ...a }) => a)(solAccept), payload: { transaction: "AAAA" } });
+    ok(hostilePayer === 402 && hostileNetwork === 402 && hostileSvm === 402 && unreadableSvm === 402, `a hostile payer, network or transaction is still a 402 (${hostilePayer}, ${hostileNetwork}, ${hostileSvm}, ${unreadableSvm})`);
     const l = await verifyLine((x) => verifyLines.indexOf(x) >= before && x.includes("route=hash payer=?: "));
     ok(!!l, `the refusal of a payer that cannot be read is logged with payer=? (${verifyLines.slice(before).join(" | ")})`);
     ok((await fetch(`${B}/health`)).ok, "the server keeps answering");

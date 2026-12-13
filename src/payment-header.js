@@ -7,6 +7,9 @@
 // library's, sees the same bytes. A header that does not decode is removed,
 // and the paywall answers its ordinary 402.
 
+import { isStrictBase64Text } from "./base64-bytes.js";
+import { markPaymentRefusal } from "./refusal-mark.js";
+
 export const PAYMENT_HEADER_NAMES = Object.freeze(["payment-signature", "x-payment"]);
 
 const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
@@ -153,6 +156,39 @@ export function parsePaymentHeaderVariant(value) {
   return inner && isWellFormedPayment(inner) ? { payload: inner, variant: "url-encoded" } : null;
 }
 
+// A payment whose signed transaction is base64 text (Solana and Stellar
+// `payload.transaction`, Algorand every `payload.paymentGroup` entry) is
+// verified and settled by a rail that decodes that text itself, so the text
+// must read as one byte string to every decoder: ours (the payer, the
+// sanctions screen, the spend ceiling, the expiry and replay readers) and the
+// rail's. Decoders differ on anything outside the strict alphabet (Node
+// 24.24.0 skips a code unit past 0xFF that our replay reader takes by its low
+// byte; some decoders read "-" or an inner "=" and others refuse it), so such a
+// payment is refused at intake, before any verify or settle: nothing is
+// charged. Read only on a payment that names a network outside the EVM
+// families; an EVM verifier never reads these fields. Hex fields (Tempo's
+// signed transaction) are read by one decoder that refuses a non-hex
+// character, so they are not in this rule.
+export const TRANSACTION_ENCODING_REASON = "transaction-encoding";
+/** The field of a decoded payment whose transaction text is not strict
+ *  base64 ("payload.transaction" or "payload.paymentGroup"), or null. Pure. */
+export function transactionEncodingFault(decoded) {
+  const inner = decoded?.payload;
+  if (!inner || typeof inner !== "object" || Array.isArray(inner)) return null;
+  const named = [decoded?.accepted?.network, decoded?.network, inner.network].filter((n) => n !== undefined && n !== null);
+  if (!named.some((n) => !isEvmNetworkName(n))) return null;
+  if (Object.hasOwn(inner, "transaction") && inner.transaction !== undefined && inner.transaction !== null && !isStrictBase64Text(inner.transaction)) return "payload.transaction";
+  if (Object.hasOwn(inner, "paymentGroup") && Array.isArray(inner.paymentGroup)) {
+    for (const entry of inner.paymentGroup) if (!isStrictBase64Text(entry)) return "payload.paymentGroup";
+  }
+  return null;
+}
+/** What to send instead, for a payment refused for its transaction text. */
+export function transactionEncodingDetail(field) {
+  const where = field === "payload.paymentGroup" ? "Every payload.paymentGroup entry" : "payload.transaction";
+  return `${where} must be the signed transaction in standard base64: only A-Z, a-z, 0-9, + and /, with = padding only at the end, and no whitespace or other character. This payment was refused before it was verified, so it was not settled. Encode the signed transaction's bytes with standard base64, as an x402 client does, and send the payment again.`;
+}
+
 /** The canonical header value for a decoded payload: base64 of its JSON. */
 export function encodePaymentHeader(payload) {
   return Buffer.from(JSON.stringify(payload), "utf8").toString("base64");
@@ -214,7 +250,11 @@ export function canonicalizePaymentHeaders(req) {
     const parsed = typeof raw === "string" ? (parsePaymentHeader(raw) || parsePaymentHeaderVariant(raw)?.payload || null) : null;
     if (parsed) noteRemovedBlocks(parsed);
     const payload = parsed ? dropUnsignedAuthorization(parsed) : null;
-    if (!payload) {
+    // A transaction a rail would decode to other bytes than we do is refused
+    // here, as a header that does not decode is (transactionEncodingFault).
+    const fault = payload ? transactionEncodingFault(payload) : null;
+    if (fault) markPaymentRefusal(req, TRANSACTION_ENCODING_REASON);
+    if (!payload || fault) {
       Object.defineProperty(req, "__paymentHeaderAsSent", { value: String(raw), configurable: true, enumerable: false, writable: true });
       Object.defineProperty(req, "__paymentHeaderAsSentName", { value: name, configurable: true, enumerable: false, writable: true });
       for (const n of PAYMENT_HEADER_NAMES) delete headers[n];

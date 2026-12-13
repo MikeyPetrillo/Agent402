@@ -1461,7 +1461,13 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   JSON) only when they hold a well-formed payment (`isWellFormedPayment`: x402Version 1 or 2, a
   `payload` object, scheme and network as text) and rewrites them to the canonical base64, so every
   later reader sees the standard bytes; a standard header is untouched
-  (`scripts/test-payment-header-shape.js`). Every other field and the header are unchanged
+  (`scripts/test-payment-header-shape.js`). A payment that names a non-EVM network and whose signed transaction text
+  (`payload.transaction`, each `payload.paymentGroup` entry) is not strict base64 (`isStrictBase64Text`,
+  `src/base64-bytes.js`: A-Z a-z 0-9 + /, end padding only) is removed at intake the same way and
+  answered `reason: transaction-encoding` (`transactionEncodingFault`), before any verify: decoders
+  disagree on such text, so a reader could name other bytes than the rail settles. The Algorand payer
+  and expiry readers decode as `@x402/avm` does (`scripts/test-transaction-encoding-intake.js`,
+  `scripts/test-base64-reader-spellings.js`). Every other field and the header are unchanged
   (`scripts/test-payment-guide.js`). Rollback lever:
   `PAYMENT_GUIDE_402=off`.
 - **Funding next step:** `src/next-step.js`: a refusal the verify hint answers with `fund-wallet`,

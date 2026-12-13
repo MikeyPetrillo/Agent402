@@ -14,7 +14,6 @@
 // decode/algod failure defers to the facilitator's verify as the authority.
 
 import algosdk from "algosdk";
-import { base64BytesOf } from "./base64-bytes.js";
 import { paymentHeaderOf } from "./payer.js";
 import { ALGORAND_ALGOD_BASES, getJsonAcross } from "./revenue-live.js";
 import { decodePaymentHeader } from "./payment-header.js";
@@ -88,11 +87,15 @@ export function lastValidFromPayload(payload) {
     const group = payload?.payload?.paymentGroup;
     if (!Array.isArray(group) || group.length === 0) return null;
     const idx = Number.isInteger(payload?.payload?.paymentIndex) ? payload.payload.paymentIndex : 0;
-    // The bytes the replay key reads (base64BytesOf), so every spelling of
-    // one transaction reads one lastValid.
-    const raw = base64BytesOf(group[idx] ?? group[0]);
-    if (!raw) return null;
-    const bytes = new Uint8Array(raw);
+    // Decoded exactly as the rail decodes it (@x402/avm decodeTransaction:
+    // new Uint8Array(Buffer.from(encoded, "base64"))), so the lastValid read
+    // here is the one of the transaction the facilitator verifies. Intake
+    // refuses a group entry that is not strict base64
+    // (src/payment-header.js transactionEncodingFault).
+    const text = group[idx] ?? group[0];
+    if (typeof text !== "string" || !text) return null;
+    const bytes = new Uint8Array(Buffer.from(text, "base64"));
+    if (!bytes.length) return null;
     // The buyer's txn in the group is signed; a sponsored fee-payer txn is not.
     try {
       return algosdk.decodeSignedTransaction(bytes).txn.lastValid ?? null;
