@@ -114,7 +114,7 @@ function fakeRes() {
 // --- the 402 offer (src/verify-hint.js, src/onramp-offer.js) ---------------------------
 {
   const { noteVerifyFailure, verifyHintMiddleware, _testResetForTest } = await import("../src/verify-hint.js");
-  const { buyUsdcOffer, buyUsdcGuide, onrampNetworkOf, BUY_USDC_LINE, BUY_USDC_GUIDE_PATH } = await import("../src/onramp-offer.js");
+  const { buyUsdcOffer, buyUsdcGuide, onrampNetworkOf, BUY_USDC_LINE, BUY_USDC_GUIDE_PATH, BUY_USDC_TERMS } = await import("../src/onramp-offer.js");
   const { emptyWalletGuide } = await import("../src/next-step.js");
   const PAYER = "0xc59e74eD6386B2a12d892fFf2509A6965a0498DC";
   const REVERT = "[CDP (Base)] invalid_payload: contract call failed: unable to call contract: execution reverted";
@@ -149,6 +149,7 @@ function fakeRes() {
     ok(b && b.method === "POST" && b.url === `https://host.test${ONRAMP_SESSION_PATH}` && b.body?.address === PAYER && b.body?.network === "base" && b.singleUse === true && b.expiresInSeconds === 300, `on: an empty Base wallet's 402 asks for a link for the same wallet and network (${JSON.stringify(b)?.slice(0, 160)})`);
     ok(!/pay\.coinbase\.com|sessionToken|onrampUrl"/.test(JSON.stringify(out)), "on: the 402 carries the request, never a minted link (nothing is minted per 402)");
     ok(typeof b?.note === "string" && !/\bfree\b|card|instant|one step/i.test(b.note) && /Coinbase's own page/.test(b.note) && /rails it already pays on/.test(b.note), "on: the note frames it as funding the wallet, with no free, card, instant or one-step claim");
+    ok(b.note.includes(BUY_USDC_TERMS) && !/may ask/i.test(b.note), "on: the note says Coinbase asks for a Coinbase account (sign in or create one), its fees and the country caveat, never \"may ask\"");
     const below = await refused({ balance: 0.002 });
     ok(below.retry === "lower-price-route" && below.nextStep?.buyUsdc?.body?.address === PAYER, "on: a wallet under the price is offered the link beside the cheaper routes");
     const covers = await refused({ balance: 12 });
@@ -189,7 +190,10 @@ function fakeRes() {
 
 // --- booted, off and on -----------------------------------------------------------------
 const BASE_ENV = { FREE_MODE: "true", NODE_ENV: "test", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off", AGENT402_MCP_MAX_PER_MIN: "999999", AGENT402_MCP_MAX_PER_HOUR: "9999999" };
-const { BUY_USDC_LINE, BUY_USDC_GUIDE_PATH } = await import("../src/onramp-offer.js");
+const { BUY_USDC_LINE, BUY_USDC_GUIDE_PATH, BUY_USDC_TERMS } = await import("../src/onramp-offer.js");
+// The account sentence every surface that describes the hosted buy carries (whitespace folded for HTML).
+const ACCOUNT = "Coinbase asks you to sign in to a Coinbase account, or to create one";
+const folded = (t) => String(t).replace(/\s+/g, " ");
 // Every surface the offer is named on, and what each serves as text.
 const SURFACES = ["/llms.txt", "/llms-full.txt", "/openapi.json", "/api/pricing", "/start", "/how-to-pay", "/quickstart", "/docs", "/guides", "/sitemap.xml", "/privacy", "/terms"];
 const readAll = async (srv) => {
@@ -247,6 +251,10 @@ const NAMES = [ONRAMP_SESSION_PATH, LINE, BUY_USDC_GUIDE_PATH, "buyUsdc", "Get a
     ok(guide.status === 200 && guideText.includes(BUY_USDC_LINE) && guideText.includes(`${srv.url}${ONRAMP_SESSION_PATH}`), `on: ${BUY_USDC_GUIDE_PATH} is served with the line and this origin's route (${guide.status})`);
     const texts = await readAll(srv);
     const has = (p, x) => texts[p].includes(x);
+    ok(folded(guideText).includes(ACCOUNT) && !/may ask/i.test(guideText), "on: the guide says Coinbase asks for a Coinbase account, never \"may ask\"");
+    for (const p of ["/llms-full.txt", "/openapi.json", "/api/pricing", "payment.info"]) ok(has(p, BUY_USDC_TERMS), `on: ${p} carries the account, fees and country sentence`);
+    for (const p of ["/privacy", "/terms"]) ok(folded(texts[p]).includes(ACCOUNT), `on: ${p} says Coinbase asks for a Coinbase account`);
+    for (const p of ["/llms-full.txt", "/openapi.json", "/privacy", "/terms"]) ok(!/buy(ing)? (it|the )?usdc[^.]{0,200}may ask/i.test(folded(texts[p])), `on: ${p} never says Coinbase \"may ask\" about the hosted buy`);
     ok(has("/llms.txt", `${LINE}: ${BUY_USDC_GUIDE_PATH}`), "on: /llms.txt carries the line and the guide");
     ok(has("/llms-full.txt", BUY_USDC_LINE) && has("/llms-full.txt", "nextStep.buyUsdc"), "on: /llms-full.txt carries the line and the 402 field");
     const spec = JSON.parse(texts["/openapi.json"]);

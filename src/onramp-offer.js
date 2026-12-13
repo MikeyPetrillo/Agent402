@@ -15,9 +15,11 @@
 //
 // Coinbase is named as a fact about where the link goes, in plain text: no
 // logo, no "powered by", no partnership or endorsement wording (the CDP
-// terms' public-statement and marks clauses). The buyer may need a Coinbase
-// account, payment methods vary by country and Coinbase charges its own fees,
-// so no surface says "card", "one step", "instant" or "free" about the buy.
+// terms' public-statement and marks clauses). Coinbase's hosted page needs a
+// Coinbase account (its docs), payment methods vary by country and Coinbase
+// charges its own fees, so every surface that describes the buy says so in
+// BUY_USDC_TERMS, and none says "card", "one step", "instant" or "free".
+// (onramp-link, a paid tool on another Coinbase API, keeps "may ask".)
 import { onrampConfig, ONRAMP_SESSION_PATH } from "./onramp-session.js";
 
 export const BUY_USDC_GUIDE_SLUG = "buy-usdc";
@@ -25,6 +27,8 @@ export const BUY_USDC_GUIDE_PATH = `/guides/${BUY_USDC_GUIDE_SLUG}`;
 /** The one line every page, index and package shows while the route is on. */
 export const BUY_USDC_LINE = "Short on USDC? Get a one-time link to buy it on Coinbase.";
 export const BUY_USDC_EXPIRES_SECONDS = 300;
+/** What the buy is, on every surface that describes it: the account, fees and country caveats. */
+export const BUY_USDC_TERMS = "Coinbase asks you to sign in to a Coinbase account, or to create one. Coinbase sells the USDC under its own terms and fees; payment methods depend on where you live, and it is not offered in every country.";
 
 /** The CAIP-2 networks the route makes a link for, and the name it takes. */
 export const ONRAMP_NETWORK_BY_CAIP2 = Object.freeze({
@@ -43,7 +47,7 @@ export function onrampNetworkOf(caip2) {
   return typeof caip2 === "string" && Object.prototype.hasOwnProperty.call(ONRAMP_NETWORK_BY_CAIP2, caip2) ? ONRAMP_NETWORK_BY_CAIP2[caip2] : null;
 }
 
-const NOTE = `Funds the paying wallet for the rails it already pays on. POST this body and the answer's onrampUrl opens Coinbase's own page to buy USDC for this wallet's address; give it to the wallet's owner to open in a browser. The link works once and expires in ${BUY_USDC_EXPIRES_SECONDS / 60} minutes, so ask for one only when someone will use it. Coinbase sells the USDC under its own terms and fees; Agent402 never receives the money and keeps no record of the address. Once the USDC arrives, sign a new payment.`;
+const NOTE = `Funds the paying wallet for the rails it already pays on. POST this body and the answer's onrampUrl opens Coinbase's own page to buy USDC for this wallet's address; give it to the wallet's owner to open in a browser. The link works once and expires in ${BUY_USDC_EXPIRES_SECONDS / 60} minutes, so ask for one only when someone will use it. ${BUY_USDC_TERMS} Agent402 never receives the money and keeps no record of the address. Once the USDC arrives, sign a new payment.`;
 
 /**
  * The `buyUsdc` block of one refused payment's 402: how to ask for a link for

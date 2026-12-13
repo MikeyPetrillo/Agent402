@@ -44,7 +44,7 @@ import { cashcatGuidanceSentence } from "./cashcat-accept.js";
 import { defHasLastingEffect } from "./hangup-forgiveness.js";
 import { mppOffersFor, mppRailsPhrase, mppOfferShortProse, mppOfferGateClauseIfOffered, mppOfferGateSentenceIfOffered } from "./mpp-offers.js";
 import { mppSessionRouteOffers, MPP_SESSIONS_GUIDE_SLUG } from "./mpp-sessions.js";
-import { onrampOffered, BUY_USDC_LINE, BUY_USDC_EXPIRES_SECONDS, BUY_USDC_GUIDE_PATH } from "./onramp-offer.js";
+import { onrampOffered, BUY_USDC_LINE, BUY_USDC_EXPIRES_SECONDS, BUY_USDC_GUIDE_PATH, BUY_USDC_TERMS } from "./onramp-offer.js";
 import { ONRAMP_SESSION_PATH } from "./onramp-session.js";
 import { tempoOfferedFor, tempoDiscoveryInfo } from "./mpp-tempo.js";
 import { WALLET_ONLY_POLICY_REASON, powCostPhrase } from "./pow.js";
@@ -1801,7 +1801,7 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
       operationId: "createOnrampSession",
       security: [],
       summary: "A one-time link to buy USDC for a wallet",
-      description: `${BUY_USDC_LINE} For a wallet short of funds on Base or Solana: answers a link to Coinbase's own page to buy USDC for that one address, to fund the wallet for the rails it already pays on. Open it in a browser (not a frame). The link works once and expires in ${BUY_USDC_EXPIRES_SECONDS / 60} minutes, so ask for one only when someone will use it. Coinbase sells the USDC under its own terms and fees; Agent402 never receives the money and keeps no record of the address. A refused payment's 402 carries nextStep.buyUsdc with this request for the paying wallet. JSON only; not served to pages on other sites. Guide: ${BUY_USDC_GUIDE_PATH}.`,
+      description: `${BUY_USDC_LINE} For a wallet short of funds on Base or Solana: answers a link to Coinbase's own page to buy USDC for that one address, to fund the wallet for the rails it already pays on. Open it in a browser (not a frame). The link works once and expires in ${BUY_USDC_EXPIRES_SECONDS / 60} minutes, so ask for one only when someone will use it. ${BUY_USDC_TERMS} Agent402 never receives the money and keeps no record of the address. A refused payment's 402 carries nextStep.buyUsdc with this request for the paying wallet. JSON only; not served to pages on other sites. Guide: ${BUY_USDC_GUIDE_PATH}.`,
       tags: ["payment"],
       requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["address"], properties: { address: { type: "string", maxLength: 64, description: "The wallet's public address: 0x-prefixed on base, base58 on solana." }, network: { type: "string", enum: ["base", "solana"], default: "base" } } }, example: { address: "0x000000000000000000000000000000000000dEaD", network: "base" } } } },
       responses: {

@@ -21,7 +21,8 @@ Surfaces:
 - On such a server, /start, /how-to-pay, the setup pages, /llms.txt,
   /openapi.json, /api/pricing (`payment.buyUsdc`) and the hosted connector's
   `payment.info` say "Short on USDC? Get a one-time link to buy it on
-  Coinbase.", and the guide /guides/buy-usdc says how to ask for one.
+  Coinbase.", and the guide /guides/buy-usdc says how to ask for one and that
+  Coinbase asks the buyer to sign in to a Coinbase account, or to create one.
 Privacy:
 - On such a server, /privacy and /terms cover a link asked for by anyone, not
   only the local install: the wallet's address, its network and the asset go to

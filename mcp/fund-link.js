@@ -13,7 +13,7 @@ export const FUND_NETWORKS = Object.freeze({ "eip155:8453": "base", "solana:5eyk
 export const FUND_CAIP_BY_NETWORK = Object.freeze(Object.fromEntries(Object.entries(FUND_NETWORKS).map(([caip, n]) => [n, caip])));
 
 /** The note every link carries (no "card", "instant" or "free" about the buy). */
-export const FUND_NOTE = "Opens Coinbase's own page to buy USDC for this wallet's address, to fund it for the payments it already makes; Coinbase sells it under its own terms and fees and may ask you to sign in. The link works once and expires within minutes, so open it in a browser now.";
+export const FUND_NOTE = "Opens Coinbase's own page to buy USDC for this wallet's address, to fund it for the payments it already makes; Coinbase asks you to sign in to a Coinbase account, or to create one, and sells the USDC under its own terms and fees; payment methods depend on where you live, and it is not offered in every country. The link works once and expires within minutes, so open it in a browser now.";
 
 /**
  * Ask `base` for a link for `address` on the network `caip` names.

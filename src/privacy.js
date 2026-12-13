@@ -274,8 +274,9 @@ ${onrampConfig() !== null ? `<li id="onramp-session">a request for a one-time li
     carries one wallet's public address and its network. We pass that address, the network and the asset (USDC) to
     Coinbase only to make the link, and send Coinbase nothing else about you, not your IP address. We do not keep the
     address: it is not logged, counted or stored. A refused payment's answer that offers the link repeats the paying
-    wallet's address to the caller that sent the payment and is not kept either. What you enter on Coinbase's page is
-    covered by Coinbase's own privacy policy;</li>` : ""}
+    wallet's address to the caller that sent the payment and is not kept either. Coinbase asks you to sign in to a
+    Coinbase account, or to create one; that account and what you enter on Coinbase's page are covered by Coinbase's
+    own privacy policy;</li>` : ""}
     <li id="local-card">card payments you turn on in our local install run through your own Link account on your
     computer, and no card or Link account detail reaches us;</li>
     <li>for a decision bought on <code>/api/decide</code>, we keep the task you describe, the plan we

@@ -508,11 +508,11 @@ const text = (result) => result.content?.map((c) => (c.type === "text" ? c.text 
   try {
     await session(async (c) => {
       const short = await call(c);
-      if (!short.isError || !/Short on USDC\? A one-time link to buy it on Coinbase for this wallet/.test(text(short)) || !text(short).includes("https://pay.coinbase.com/") || /\bcard\b/i.test(text(short))) fail(`a refusal for this wallet's funds carries a one-time Buy USDC link and no card claim (${text(short).slice(0, 400)})`);
+      if (!short.isError || !/Short on USDC\? A one-time link to buy it on Coinbase for this wallet/.test(text(short)) || !text(short).includes("https://pay.coinbase.com/") || /\bcard\b/i.test(text(short)) || !text(short).includes("Coinbase asks you to sign in to a Coinbase account, or to create one") || /may ask/i.test(text(short))) fail(`a refusal for this wallet's funds carries a one-time Buy USDC link, the Coinbase account sentence and no card claim (${text(short).slice(0, 400)})`);
       if (st.mints.length !== 1 || st.mints[0].address !== wallet || st.mints[0].network !== "base" || Object.keys(st.mints[0]).length !== 2) fail(`the link is asked for this wallet's address and network only, once (${JSON.stringify(st.mints)})`);
       const info = await c.callTool({ name: "payment.info", arguments: {} });
       const sc = info.structuredContent || JSON.parse(text(info));
-      if (sc.buyUsdc?.line !== "Short on USDC? Get a one-time link to buy it on Coinbase." || JSON.stringify(sc.buyUsdc.networks) !== "[\"base\"]") fail(`payment.info says how a short wallet is offered the link (${JSON.stringify(sc.buyUsdc)})`);
+      if (sc.buyUsdc?.line !== "Short on USDC? Get a one-time link to buy it on Coinbase." || JSON.stringify(sc.buyUsdc.networks) !== "[\"base\"]" || !sc.buyUsdc.how.includes("Coinbase asks you to sign in to a Coinbase account, or to create one")) fail(`payment.info says how a short wallet is offered the link (${JSON.stringify(sc.buyUsdc)})`);
       st.named = "0x000000000000000000000000000000000000bEEF";
       const other = await call(c);
       if (!other.isError || /pay\.coinbase\.com/.test(text(other)) || st.mints.length !== 1) fail(`CONTROL: a 402 naming another wallet gets no link and mints nothing (${st.mints.length})`);

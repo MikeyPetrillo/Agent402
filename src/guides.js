@@ -1019,9 +1019,9 @@ wallet, send its address with \`"network":"solana"\`.
 
 ## On Coinbase's page
 
-Coinbase sells the USDC under its own terms. It may ask you to sign in or
-create a Coinbase account, the payment methods depend on where you live, it
-charges its own fees, and it is not offered in every country. Agent402 is not a party to that purchase and never receives the money.
+Coinbase asks you to sign in to a Coinbase account, or to create one.
+Coinbase sells the USDC under its own terms and fees; payment methods depend
+on where you live, and it is not offered in every country. Agent402 is not a party to that purchase and never receives the money.
 
 ## What is sent, and what is kept
 
