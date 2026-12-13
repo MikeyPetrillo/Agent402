@@ -13,6 +13,7 @@ import { awsPresence } from "./aws-presence.js";
 import { AWS_MARK_NOTICE } from "./mark-notices.js";
 import { moveStyleAttributes, styleRulesCss } from "./style-attributes.js";
 import { STYLE_OPEN } from "./style-hash.js";
+import { htmlTagReader, textOutsideTags, textPartsOutsideTags } from "./html-tags.js";
 // The path of the request a page is being rendered for. A page's canonical is
 // its SECTION (/reports for a paid report at /r/<id>), so analytics decisions
 // that depend on the URL being a bearer link read this instead (server.js runs
@@ -1745,23 +1746,25 @@ function readPageHead(s, trailBefore) {
   }
   // The text between the trail and the h1: a page whose h1 is not right under its trail is left as it is.
   let gapText = 0;
-  for (const part of s.slice(trailEnd, h1At).split(/<[^>]*>/)) { gapText += part.replace(/&[a-z#0-9]+;/gi, " ").trim().length; if (gapText > HEAD_GAP_TEXT_MAX) return null; }
-  const TAG = /<!--[\s\S]*?-->|<(\/?)([a-zA-Z][a-zA-Z0-9-]*)\b(?:"[^"]*"|'[^']*'|[^'">])*>/g;
+  for (const part of textPartsOutsideTags(s.slice(trailEnd, h1At))) { gapText += part.replace(/&[a-z#0-9]+;/gi, " ").trim().length; if (gapText > HEAD_GAP_TEXT_MAX) return null; }
+  const tags = htmlTagReader(s);
   const lower = s.toLowerCase();
   const root = { name: "#root" };
   const stack = [];
   const outs = [];
   const between = [];
   let trailAncestors = trailBefore ? new Set() : null;
-  let t;
-  while ((t = TAG.exec(s)) && t.index < h1At) {
-    if (!t[2]) continue;
-    const name = t[2].toLowerCase();
-    if (!t[1]) {
+  let t, from = 0;
+  while ((t = tags.nextTag(from)) && t.index < h1At) {
+    from = t.end;
+    if (!t.name) continue;
+    const name = t.name.toLowerCase();
+    const tag = s.slice(t.index, t.end);
+    if (!t.closing) {
       if (t.index === trailStart) trailAncestors = new Set(stack);
-      if (RAW_TAGS.has(name)) { const end = lower.indexOf(`</${name}`, TAG.lastIndex); if (end < 0) return null; TAG.lastIndex = end; continue; }
-      if (VOID_TAGS.has(name) || t[0].endsWith("/>")) continue;
-      stack.push({ name, at: t.index, tag: t[0], parent: stack[stack.length - 1] || root });
+      if (RAW_TAGS.has(name)) { const end = lower.indexOf(`</${name}`, from); if (end < 0) return null; from = end; continue; }
+      if (VOID_TAGS.has(name) || tag.endsWith("/>")) continue;
+      stack.push({ name, at: t.index, tag, parent: stack[stack.length - 1] || root });
       continue;
     }
     let i = stack.length - 1;
@@ -1770,7 +1773,7 @@ function readPageHead(s, trailBefore) {
     for (const el of stack.splice(i)) {
       if (el.name !== name) continue;
       if (trailAncestors && trailAncestors.has(el) && t.index >= trailEnd) outs.push(el);
-      else if (trailAncestors && el.at >= trailEnd) between.push({ ...el, end: t.index + t[0].length });
+      else if (trailAncestors && el.at >= trailEnd) between.push({ ...el, end: t.end });
     }
   }
   if (!trailAncestors) return null;
@@ -1785,7 +1788,7 @@ function readPageHead(s, trailBefore) {
 const HEAD_META = /\bclass="[^"]*(?:date|updated|meta)/i;
 const PHONE_COL_EXEMPT = /<div class="[^"]*\bs101-wrap\b/;
 function moveAboveH1(s, head) {
-  const textOf = (el) => s.slice(el.at, el.end).replace(/<[^>]*>/g, "").trim();
+  const textOf = (el) => textOutsideTags(s.slice(el.at, el.end)).trim();
   // A bare number (an error page's status code over its h1) is the head itself and stays; a date moves.
   if (head.siblings.some((el) => /^\d{1,4}$/.test(textOf(el)))) return s;
   const moving = head.siblings.filter((el) => textOf(el).length <= 80);
@@ -1827,7 +1830,7 @@ export function markPageHead(html, { trailBefore = false } = {}) {
     // the shell's own trail does), the ones inside it add nothing.
     marks.push([head.trailStart, s.slice(head.trailStart, s.indexOf(">", head.trailStart) + 1), "ml-ph-trail"]);
     const before = head.trailAncestors.filter((el) => !SURFACE_TAG.test(el.tag));
-    if (before.length === head.trailAncestors.length && !s.slice(0, head.trailStart).replace(/<[^>]*>/g, "").trim()) before.forEach((el, i) => marks.push([el.at, el.tag, i === 0 ? "ml-ph-top" : "ml-ph-top0"]));
+    if (before.length === head.trailAncestors.length && !textOutsideTags(s.slice(0, head.trailStart)).trim()) before.forEach((el, i) => marks.push([el.at, el.tag, i === 0 ? "ml-ph-top" : "ml-ph-top0"]));
   }
   // On a phone the h1 starts on the gutter the brand sits on: the outermost
   // column the h1 sits in takes the gutter and the columns inside it no side
@@ -1853,10 +1856,11 @@ export function markPageHead(html, { trailBefore = false } = {}) {
     if (!lede) {
       const own = /^(\s*)(<(div|span)\b[^>]*\bclass="[^"]*(?:date|updated|meta)[^"]*"[^>]*>)/i.exec(s.slice(at, at + 4096));
       if (own) {
-        const tagRe = new RegExp(`<(/?)${own[3]}\\b[^>]*>`, "gi");
-        tagRe.lastIndex = at + own[0].length;
-        let depth = 1, m, end = -1;
-        while (depth && (m = tagRe.exec(s)) && m.index < at + 4096) { depth += m[1] ? -1 : 1; if (!depth) end = m.index + m[0].length; }
+        // The meta line's own element (div or span) is matched as a fixed name, never a pattern built from the page.
+        const name = own[3].toLowerCase() === "div" ? "div" : "span";
+        const tags = htmlTagReader(s);
+        let depth = 1, m, from = at + own[0].length, end = -1;
+        while (depth && (m = tags.nextOpenOrClose(name, from)) && m.index < at + 4096) { from = m.end; depth += m.closing ? -1 : 1; if (!depth) end = m.end; }
         const p = end > 0 ? /^\s*(<p(?=[\s>])[^>]*>)/i.exec(s.slice(end, end + 512)) : null;
         if (p) {
           if (!/\bml-ph-meta\b/.test(own[2])) marks.push([at + own[1].length, own[2], "ml-ph-meta"]);
@@ -1869,12 +1873,14 @@ export function markPageHead(html, { trailBefore = false } = {}) {
       marks.push([at + lede[0].length - lede[5].length, lede[5], "ml-ph-lede"]);
     }
   }
-  // One edit per tag (a tag may take two marks), applied from the end.
+  // One edit per tag (a tag may take two marks), joined in page order.
   const byAt = new Map();
   for (const [at, tag, cls] of marks) { const m = byAt.get(at); if (m) m.cls.push(cls); else byAt.set(at, { tag, cls: [cls] }); }
-  let out = s;
-  for (const at of [...byAt.keys()].sort((a, b) => b - a)) { const { tag, cls } = byAt.get(at); out = out.slice(0, at) + withClass(tag, cls.join(" ")) + out.slice(at + tag.length); }
-  return out;
+  const parts = [];
+  let last = 0;
+  for (const at of [...byAt.keys()].sort((a, b) => a - b)) { const { tag, cls } = byAt.get(at); parts.push(s.slice(last, at), withClass(tag, cls.join(" "))); last = at + tag.length; }
+  parts.push(s.slice(last));
+  return parts.join("");
 }
 // External links (DESIGN.md "Controls and focus", the spec's content rule 4):
 // a link in a page body that leaves this site carries the arrow (↗, after
@@ -1887,8 +1893,6 @@ export function markPageHead(html, { trailBefore = false } = {}) {
 // (an absolute link a module typed for production); a subdomain such as the
 // live view is another site.
 const OWN_HOSTS = new Set(["agent402.tools", "www.agent402.tools"]);
-const EXT_SKIP = /<(script|style|textarea|title|pre)\b[^>]*>[\s\S]*?<\/\1\s*>|<!--[\s\S]*?-->/gi;
-const ANCHOR_OPEN = /<a\b(?:"[^"]*"|'[^']*'|[^'">])*>/gi;
 function hostOf(href) { try { return new URL(href).hostname.toLowerCase(); } catch { return ""; } }
 export function markExternalLinks(html, baseUrl = "") {
   const s = String(html ?? "");
@@ -1897,26 +1901,29 @@ export function markExternalLinks(html, baseUrl = "") {
   const base = hostOf(baseUrl);
   if (base) own.add(base);
   const lower = s.toLowerCase();
+  const tags = htmlTagReader(s);
   const skips = [];
-  for (const m of s.matchAll(EXT_SKIP)) skips.push([m.index, m.index + m[0].length]);
-  let out = "", last = 0, k = 0;
-  for (const m of s.matchAll(ANCHOR_OPEN)) {
+  for (let r, from = 0; (r = tags.nextRawOrComment(from)); from = r.end) skips.push([r.index, r.end]);
+  let out = "", last = 0, k = 0, noAnchorClose = Infinity;
+  for (let a, from = 0; (a = tags.nextAnchor(from)); from = a.end) {
+    const m = { index: a.index };
     while (k < skips.length && skips[k][1] <= m.index) k++;
     if (k < skips.length && skips[k][0] <= m.index) continue;
-    const tag = m[0];
+    const tag = s.slice(a.index, a.end);
     const href = (tag.match(/\shref="(https?:\/\/[^"]*)"/i) || [])[1];
     if (!href) continue;
     const host = hostOf(href.replace(/&amp;/g, "&"));
     if (!host || own.has(host)) continue;
-    const close = lower.indexOf("</a>", m.index + tag.length);
-    if (close < 0) continue;
+    // No "</a>" after one anchor means none after any later one.
+    const close = m.index < noAnchorClose ? lower.indexOf("</a>", m.index + tag.length) : -1;
+    if (close < 0) { noAnchorClose = Math.min(noAnchorClose, m.index); continue; }
     let inner = s.slice(m.index + tag.length, close);
     const relM = tag.match(/\srel="([^"]*)"/i);
     const newTag = relM ? (/\bnoopener\b/i.test(relM[1]) ? tag : tag.replace(relM[0], ` rel="${relM[1].trim() ? `${relM[1].trim()} ` : ""}noopener"`)) : tag.replace(/^<a\b/i, '<a rel="noopener"');
     // A link that ends in the on-site arrow (→) trades it for the off-site one.
     const trail = /(?:\s|&#160;|&nbsp;)*(?:→|&rarr;|&#8594;)(\s*(?:<\/[a-z]+>\s*)*)$/i.exec(inner);
     if (trail) inner = inner.slice(0, trail.index) + trail[1];
-    const arrow = /↗|&#8599;|&#x2197;|<img\b|<svg\b/i.test(inner) || !inner.replace(/<[^>]*>/g, "").trim() ? "" : '<span class="ml-out" aria-hidden="true">&#160;↗</span>';
+    const arrow = /↗|&#8599;|&#x2197;|<img\b|<svg\b/i.test(inner) || !textOutsideTags(inner).trim() ? "" : '<span class="ml-out" aria-hidden="true">&#160;↗</span>';
     out += s.slice(last, m.index) + newTag + inner + arrow;
     last = close;
   }

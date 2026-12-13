@@ -204,7 +204,7 @@ export function htmlToMarkdown(html, { baseUrl = "", pagePath = "/" } = {}) {
       const rows = [];
       const walk = (x) => { for (const c of x.children) if (typeof c !== "string" && !skipped(c)) { if (c.tag === "tr") rows.push(c); else if (c.tag !== "table") walk(c); } };
       walk(n);
-      const cells = rows.map((r) => r.children.filter((c) => typeof c !== "string" && (c.tag === "td" || c.tag === "th")).map((c) => clean(inline(c.children, ctx)).replace(/\s*\n\s*/g, " ").replace(/\|/g, "\\|")));
+      const cells = rows.map((r) => r.children.filter((c) => typeof c !== "string" && (c.tag === "td" || c.tag === "th")).map((c) => clean(inline(c.children, ctx)).replace(/\s*\n\s*/g, " ").replace(/[\\|]/g, "\\$&")));
       const width = Math.max(0, maxOf(cells.map((r) => r.length)));
       if (!width) return "";
       const line = (r) => `| ${Array.from({ length: width }, (_, k) => r[k] || "").join(" | ")} |`;

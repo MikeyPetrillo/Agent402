@@ -25,6 +25,7 @@
 //   node scripts/test-tool-markdown.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readdirSync } from "node:fs";
+import { stripTags } from "./lib/html-text.js";
 import { bootServer } from "./lib/boot-server.js";
 import { TOOL_MD_BUDGET_BYTES } from "../src/tool-markdown.js";
 import { RETIRED_TOOLS } from "../src/retired-tools.js";
@@ -304,7 +305,8 @@ try {
       const ft = await f.text();
       const h = await get(p, BROWSER);
       const ht = await h.text();
-      const h1 = /<h1[^>]*>([\s\S]*?)<\/h1>/.exec(ht.slice(ht.indexOf("<main")))?.[1].replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").trim();
+      const h1Html = /<h1[^>]*>([\s\S]*?)<\/h1>/.exec(ht.slice(ht.indexOf("<main")))?.[1];
+      const h1 = h1Html === undefined ? undefined : stripTags(h1Html, "").replace(/&amp;/g, "&").trim();
       if (f.status !== 200 || !isMd(f) || !/public/.test(f.headers.get("cache-control") || "")) cbad.push(`${p} file ${f.status}`);
       if (!h1 || !ft.startsWith(`# ${h1}`)) cbad.push(`${p} title (${h1})`);
       if (!ft.endsWith(`Page: ${SITE}${p}\n`)) cbad.push(`${p} page line`);
@@ -338,6 +340,12 @@ try {
     ].join("\n\n"), `the converter keeps text, links, code, tables and lists and drops navigation, controls, scripts and skipped parts:\n${md}`);
     ok(pageMarkdownCopy(SITE, "/docs/t", "<main><p>no title</p></main>", "Fallback") === `# Fallback\n\nno title\n\nPage: ${SITE}/docs/t\n`, "a page with no h1 is titled by its caller");
     ok(htmlToMarkdown('<main><a href="javascript:alert(1)">x</a><p>unclosed <b>bold</main>') === "x\n\nunclosed **bold**", "a script link is kept as its text, and an unclosed tag ends with its parent");
+    {
+      // A cell's backslash is escaped with its pipe, so "a\|b" stays one cell (a lone backslash before an
+      // escaped pipe would turn the pipe back into a column edge); control: a cell with neither is unchanged.
+      const t = htmlToMarkdown("<main><table><tr><th>k</th><th>v</th></tr><tr><td>a\\|b</td><td>C:\\x</td></tr><tr><td>plain</td><td>row</td></tr></table></main>");
+      ok(t === "| k | v |\n| --- | --- |\n| a\\\\\\|b | C:\\\\x |\n| plain | row |", `a table cell escapes its backslashes with its pipes:\n${t}`);
+    }
   }
 
   // --- llms.txt ----------------------------------------------------------------------

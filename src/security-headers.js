@@ -171,7 +171,7 @@ export function securityHeaders() {
       // page the CDN does not keep follows the country rule.
       if (headIsHtml(res, args)) {
         const policy = res.getHeader("content-security-policy");
-        if (typeof policy === "string" && policy.includes(CDN_RUM_SCRIPT_HOST) && edgeCacheable(res, args)) res.setHeader("Content-Security-Policy", withoutBeacon(policy));
+        if (typeof policy === "string" && namesBeacon(policy) && edgeCacheable(res, args)) res.setHeader("Content-Security-Policy", withoutBeacon(policy));
       }
       const sources = res[STYLE_SOURCES];
       if (sources) {
@@ -234,6 +234,11 @@ export function edgeCacheable(res, args = []) {
   return true;
 }
 // The page policy with the beacon's two hosts taken out, nothing else changed.
+// Whether a policy names the beacon's script host as a source: a whole
+// source token, never a substring of another host or path.
+function namesBeacon(policy) {
+  return String(policy).split(";").some((d) => d.split(" ").includes(CDN_RUM_SCRIPT_HOST));
+}
 export function withoutBeacon(policy) {
   return String(policy).split(";").map((d) => d.split(" ").filter((t) => t !== CDN_RUM_SCRIPT_HOST && t !== CDN_RUM_CONNECT_HOST).join(" ")).join(";");
 }
