@@ -179,6 +179,11 @@ Index:
 - On a full MPP submission list, a submitted origin whose last good probe is
   older than `INDEX_RELEASE_AFTER_DAYS` and whose latest probe failed gives
   its slot to a new registration, as on the x402 side.
+- An outside seller's text in `sellerProvided` is read as it is served: after
+  sentences are left out, after fields are cut or joined, and beside the
+  seller's other fields. Text that reads as an instruction there is withheld,
+  and `sellerProvided.textWithheld` says so; a description whose remaining
+  sentences read as one together is withheld whole and its listing is marked.
 
 ### 2026-12-12 (MPP sessions on polling tools)
 Payments:

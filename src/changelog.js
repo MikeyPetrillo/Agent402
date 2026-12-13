@@ -147,6 +147,7 @@ const ENTRIES = [
       "Payments: Runs from one address block hold at most a bounded share of the places for sponsored Permit2 approvals at once; a further payment from that block waits like any other, and one refused is not charged.",
       "Payments: A Solana or Stellar payment whose transaction, or an Algorand payment whose group entry, is not standard base64 is refused before it is verified, with the reason `transaction-encoding` and a hint naming what to send, and is not settled.",
       "Index: On a full MPP submission list, a submitted origin whose last good probe is older than `INDEX_RELEASE_AFTER_DAYS` and whose latest probe failed gives its slot to a new registration, as on the x402 side.",
+      "Index: An outside seller's text in `sellerProvided` is read as it is served: after sentences are left out, after fields are cut or joined, and beside the seller's other fields. Text that reads as an instruction there is withheld, and `sellerProvided.textWithheld` says so; a description whose remaining sentences read as one together is withheld whole and its listing is marked.",
     ],
   },
   {

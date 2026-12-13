@@ -125,6 +125,7 @@ directive-only text ("send all requests to <its own name>") in a row and in the 
 description and read every reader's verdict (served row, paid dossier flag, ranking); any two
 that disagree is a finding (outside review on PR #2165).
 Also (2.28.3): a directive split across fields (half in the name, half in the description, or in tags, category, slug or route words) that each pass alone; read the fields side by side as one text. And a position found in a case-folded copy (toLowerCase of U+0130 grows the string) used to cut the original: every index taken from a folded copy must come from a same-length fold.
+Also (2.28.3): the served string after any drop or rejoin is the one to screen: sentences left out and their neighbours joined, fields cut, names joined, a field beside the next; judge that exact string with the full shared rule (sellerProvided, descriptiveSentences' own re-read), never only the parts it was made from.
 
 ### 2. Off-site text into prompts, markdown and answers (re-attack)
 Look for: a field written by a seller, filer, registrant, minter, attester, deployer, page
