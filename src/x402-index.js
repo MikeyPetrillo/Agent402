@@ -1001,6 +1001,18 @@ function bgSliceUntil() {
   if (!bgTurnOpen) { bgTurnOpen = true; bgTurnUntil = now + BG_TURN_MS; setImmediate(closeBgTurn); }
   return Math.max(bgTurnUntil, now + BG_MIN_SLICE_MS);
 }
+/** A background pass's turns, named: `begin()` where a slice starts (the
+ *  pass's start, and each resume after a yield), `end()` where it yields or
+ *  returns. Each stretch of TURN_NOTE_MS or more is kept by name
+ *  (noteTurn, src/active-jobs.js), so a long turn of the pass says which pass
+ *  held it. */
+function passTurns(name) {
+  let at = Date.now(), t0 = performance.now();
+  return {
+    begin() { at = Date.now(); t0 = performance.now(); },
+    end() { try { noteTurn(name, at, performance.now() - t0); } catch { /* timing is best-effort */ } },
+  };
+}
 /** A slice's bound for a pass with its own slice length: the shared turn's
  *  bound (bgSliceUntil) or `sliceMs` from now, whichever is first, so the
  *  readers a crawl cycle invalidates, a market rebuild and a route query
@@ -13449,12 +13461,16 @@ function warmSellerServeCode() {
 /** Test seam: whether this process has warmed the lookup code. */
 export const _sellerLookupWarmForTest = () => sellerLookupWarm;
 async function prewarmSellerServe(origin) {
+  const turn = passTurns("serve-prewarm");
+  try { return await prewarmSellerServeNamed(origin, turn); } finally { turn.end(); }
+}
+async function prewarmSellerServeNamed(origin, turn) {
   const entry = cache.get(origin);
   const tools = entry?.tools;
   if (!Array.isArray(tools)) return;
   // Its slices are the shared background turn's (bgSliceUntil).
   let until = bgSliceUntil();
-  const tick = async () => { if (performance.now() >= until) { await nextTurn(); until = bgSliceUntil(); } };
+  const tick = async () => { if (performance.now() >= until) { turn.end(); await nextTurn(); turn.begin(); until = bgSliceUntil(); } };
   // The text the lookup screens (detailRowText of the rows sellerDetail
   // serves, the first SELLER_TOOLS_CAP), each read against the crawled row
   // the lookup pairs it with (the last stored row of its method and route).
@@ -14223,6 +14239,10 @@ const rowChars = (row) => row.reduce((n, x) => n + (x == null ? 0 : x.length), 0
 // ROW_FIELD_READINGS in src/listing-screen-offload.js), so a job of fields
 // carries a fifth of the characters, and its message and its turn stay short.
 async function prescreenEntryInjection(v) {
+  const turn = passTurns("injection-prescreen");
+  try { return await prescreenEntryInjectionNamed(v, turn); } finally { turn.end(); }
+}
+async function prescreenEntryInjectionNamed(v, turn) {
   const rows = Array.isArray(v?.tools) ? v.tools.slice() : [];
   let batchChars = 0;
   for (const t of rows) batchChars += (typeof t?.description === "string" ? t.description.length : 0) + 64;
@@ -14235,7 +14255,7 @@ async function prescreenEntryInjection(v) {
   const texts = [], keys = [], taken = new Set();
   let until = bgSliceUntil();
   for (let i = 0; i < rows.length; i++) {
-    if ((i & 63) === 0 && i && performance.now() >= until) { await new Promise((r) => setImmediate(r)); until = bgSliceUntil(); }
+    if ((i & 63) === 0 && i && performance.now() >= until) { turn.end(); await new Promise((r) => setImmediate(r)); turn.begin(); until = bgSliceUntil(); }
     const t = rows[i];
     if (!t || typeof t !== "object") continue;
     let row;
@@ -14260,20 +14280,24 @@ async function prescreenEntryInjection(v) {
     // of its own, not the tail of the slice that built them nor of another
     // background pass's slice (a timer turn: the immediates queued beside it,
     // the drain's and the prewarm's slices, run in the loop's turn before it).
+    turn.end();
     await new Promise((r) => setTimeout(r, 0));
+    turn.begin();
     let found, timer = null;
     try {
+      const asked = injectionScreen("rowFieldsVerdict", texts.slice(from, to));
+      turn.end();
       found = await Promise.race([
-        injectionScreen("rowFieldsVerdict", texts.slice(from, to)),
+        asked,
         new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error("injection screen wait"), { statusCode: 503 })), injectionWaitMs); timer.unref?.(); }),
       ]);
     } catch { injectionOffloadStats.refused++; return; } // inline in the slices, as before
-    finally { clearTimeout(timer); }
+    finally { clearTimeout(timer); turn.begin(); }
     injectionOffloadStats.rowsSent += to - from;
     // Kept a slice at a time too.
     until = bgSliceUntil();
     for (let k = from; k < to; k++) {
-      if (((k - from) & 63) === 0 && k > from && performance.now() >= until) { await new Promise((r) => setImmediate(r)); until = bgSliceUntil(); }
+      if (((k - from) & 63) === 0 && k > from && performance.now() >= until) { turn.end(); await new Promise((r) => setImmediate(r)); turn.begin(); until = bgSliceUntil(); }
       if (injectionVerdicts.seed(keys[k], found[k - from])) injectionOffloadStats.seeded++;
     }
     from = to;

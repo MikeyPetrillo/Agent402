@@ -29,6 +29,7 @@ import { servedFieldsReadAsInstruction, rowTextsInstruct, rowFieldsInstruct, row
 import { createPoolAdmission, poolCaller } from "./pool-admission.js";
 import { threadEnv } from "./tools/child-env.js";
 import { trackWorker } from "./memory-stores.js"; // the memory read asks each pool thread for its heap
+import { timeSpan } from "./active-jobs.js";
 
 /** Characters of screen work read inline; more goes to the worker pool. */
 export const SCREEN_INLINE_MAX_CHARS = 8192;
@@ -107,13 +108,15 @@ function goIdle(slot) {
 
 function spawnSlot() {
   const slot = { worker: trackWorker("listing-screen", new Worker(WORKER, { env: threadEnv(), resourceLimits: { maxOldGenerationSizeMb: HEAP_MB, maxYoungGenerationSizeMb: 32 } })), job: null, idleTimer: null };
-  slot.worker.on("message", (msg) => {
+  // A pool answer's turn (its settle, the next job's message) is named, so a
+  // long one says what it was (src/active-jobs.js).
+  slot.worker.on("message", (msg) => timeSpan("listing-screen-pool", () => {
     if (!slot.job || msg.id !== slot.job.id) return;
     if (msg.error) settle(slot, slot.job.reject, unavailable("The listing screen could not read this text on our side, so there is no verdict"));
     else settle(slot, slot.job.resolve, msg.results);
     goIdle(slot);
     pump();
-  });
+  }));
   const die = (message) => {
     settle(slot, slot.job?.reject, unavailable(message));
     retire(slot);
@@ -161,7 +164,7 @@ export async function screenTexts(fn, texts) {
   // A list of fields holding a value that is not text is read here, as it is
   // (the worker would receive a copy, not the value).
   const plainFields = list.every((t) => !Array.isArray(t) || t.every((f) => f == null || typeof f === "string"));
-  if (!isMainThread || chars <= inlineMax || list.length === 0 || !plainFields) return list.map((t) => screen[fn](t));
+  if (!isMainThread || chars <= inlineMax || list.length === 0 || !plainFields) return timeSpan("listing-screen-inline", () => list.map((t) => screen[fn](t)));
   // The screen reads String(text || ""), so the worker gets that string.
   const sent = list.map((t) => (Array.isArray(t) ? t : String(t || "")));
   const who = poolCaller();
@@ -173,7 +176,7 @@ export async function screenTexts(fn, texts) {
     let held = true;
     const done = (f) => (v) => { if (held) { held = false; admission.free(who); } f(v); };
     queue.push({ id: nextJobId++, fn, texts: sent, bytes: chars * 2, who, resolve: done(resolve), reject: done(reject), timer: null });
-    pump();
+    timeSpan("listing-screen-pool", pump);
   });
 }
 
