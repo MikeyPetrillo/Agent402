@@ -13,10 +13,13 @@ let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 
 const B = "https://agent402.tools";
-const CRUMB_RE = /<nav class="ml-crumb ml-crumb-nav" aria-label="Breadcrumb">([\s\S]*?)<\/nav>/;
+// The shared shell (markPageHead) may add its ml-ph-* marks to the trail and
+// the head; the structure and the text are held exactly either way.
+const CRUMB_RE = /<nav class="(?:ml-ph-trail )?ml-crumb ml-crumb-nav" aria-label="Breadcrumb">([\s\S]*?)<\/nav>/;
 const trailOf = (html) => (CRUMB_RE.exec(html) || [])[1] || null;
 const h1Count = (html) => (html.match(/<h1[\s>]/g) || []).length;
-const headAt = (html) => html.indexOf('<header class="page-head"');
+const headAt = (html) => html.search(/<header class="(?:ml-ph-in ml-ph-col0 )?page-head"/);
+const hasH1 = (html, h1) => html.includes(`<h1>${h1}</h1>`) || html.includes(`<h1 class="ml-ph-h1">${h1}</h1>`);
 const { PAGE_HEAD_CSS, REPORTS_CSS } = await import("../src/human-reports-page.js");
 
 // --- the credits balance and spend pages (Dan D-14) ---------------------------
@@ -30,7 +33,7 @@ const { PAGE_HEAD_CSS, REPORTS_CSS } = await import("../src/human-reports-page.j
   ]) {
     const trail = trailOf(html);
     ok(trail && trail.includes('href="/"') && trail.includes('href="/credits"') && trail.includes(current), `${label}: breadcrumb Home / Credits / ${current}`);
-    ok(h1Count(html) === 1 && html.includes(`<h1>${h1}</h1>`) && headAt(html) > html.indexOf('aria-label="Breadcrumb"'), `${label}: one h1 in the page head, after the trail`);
+    ok(h1Count(html) === 1 && hasH1(html, h1) && headAt(html) > html.indexOf('aria-label="Breadcrumb"'), `${label}: one h1 in the page head, after the trail`);
     ok(!/<section class="hero">/.test(html) && !/<h1>[^<]*<em>/.test(html), `${label}: no serif hero heading`);
     ok(html.includes("padding-top:var(--head-top)"), `${label}: the column opens at the page-head step`);
   }
@@ -82,11 +85,11 @@ try {
     const html = await res.text();
     const trail = trailOf(html);
     ok(res.status === status && trail && trail.includes(`href="${parent}"`) && trail.includes(h1), `${label}: notice with breadcrumb Home / ${parent.slice(1)} / ${h1}`);
-    ok(h1Count(html) === 1 && html.includes(`<h1>${h1}</h1>`) && headAt(html) > html.indexOf('aria-label="Breadcrumb"') && html.includes(".page-head h1{"), `${label}: one h1 in the page head on the template scale`);
+    ok(h1Count(html) === 1 && hasH1(html, h1) && headAt(html) > html.indexOf('aria-label="Breadcrumb"') && html.includes(".page-head h1{"), `${label}: one h1 in the page head on the template scale`);
   }
   // Control: a page outside these families is unchanged by them.
   const home = await (await fetch(`${srv.url}/`)).text();
-  ok(!home.includes("Your monitor report") && !home.includes('<header class="page-head"><h1>Contact support'), "control: the home page carries none of these heads");
+  ok(!home.includes("Your monitor report") && !/<header class="(?:ml-ph-in ml-ph-col0 )?page-head"><h1(?: class="ml-ph-h1")?>Contact support/.test(home), "control: the home page carries none of these heads");
 } finally {
   await srv.stop();
 }
