@@ -621,7 +621,7 @@ ${walletSignInOn ? `  <li id="wallet-sign-in"><b>Wallet sign-in.</b> You can sig
   <li>Hosting is on Railway, and the nightly backups described below are stored in object storage there.
   Requests to the site pass through Cloudflare, which sees each request and its answer, with the
   caller's IP address and request headers, on the way to and from our server.
-  Outside the European Union, the European Economic Area, the United Kingdom and Switzerland, Cloudflare also measures how fast our pages load, with a script that sets no cookie and stores nothing in your browser; it does not run on a page whose address is a private link.
+  On a page Cloudflare does not keep in its cache, and never for a visitor in the European Union, the European Economic Area, the United Kingdom or Switzerland, Cloudflare also measures how fast the page loads, with a script that sets no cookie and stores nothing in your browser; it does not run on a page whose address is a private link.
   Email you send us, including a data or rights request, is received and kept in our mailbox at Zoho Mail.
   On-chain settlement is on Base (Coinbase CDP facilitator) and the other
   per-chain facilitators${gatewayBatched ? "; Circle Gateway batched payments settle off chain at Circle Gateway" : ""}.</li>${directUpstreamParty ? `

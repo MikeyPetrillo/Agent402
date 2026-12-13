@@ -165,13 +165,13 @@ export function securityHeaders() {
         if (headIsHtml(res, args)) setDocumentHeaders(res);
         else if (!res.getHeader("content-security-policy") && !headIsInert(res, args)) res.setHeader("Content-Security-Policy", SANDBOX_CSP);
       }
-      // A page whose policy names the beacon was answered to a visitor outside
-      // the ask-first regions; through the CDN (its country header present) it
-      // is kept out of the CDN's cache, so the copy the CDN keeps and hands to
-      // every visitor is only ever one that names no beacon host.
-      if (countryOf(req) && !res.getHeader("cdn-cache-control") && headIsHtml(res, args)) {
+      // A page the CDN may keep in its cache is handed to every visitor from
+      // there, whatever country the request that filled it came from, so its
+      // policy names no beacon host for anyone (edgeCacheable below). Only a
+      // page the CDN does not keep follows the country rule.
+      if (headIsHtml(res, args)) {
         const policy = res.getHeader("content-security-policy");
-        if (typeof policy === "string" && policy.includes(CDN_RUM_SCRIPT_HOST)) res.setHeader("CDN-Cache-Control", "no-store");
+        if (typeof policy === "string" && policy.includes(CDN_RUM_SCRIPT_HOST) && edgeCacheable(res, args)) res.setHeader("Content-Security-Policy", withoutBeacon(policy));
       }
       const sources = res[STYLE_SOURCES];
       if (sources) {
@@ -205,9 +205,37 @@ function setDocumentHeaders(res) {
 // EEA, the UK, Switzerland, and a country the CDN could not name): there the
 // policy names no beacon host, so the browser never loads the script the CDN
 // adds or sends it a timing (the /privacy sentence on page speed). A request
-// with no country header (no CDN in front) is read by its path alone.
+// with no country header (no CDN in front) is read by its path alone. A page
+// the CDN may cache names no beacon host for anyone (edgeCacheable), so this
+// rule decides only for pages the CDN does not keep.
 export function cdnBeaconAllowed(path, country = "") {
   return !BEARER_PAGE_PATH.test(String(path || "")) && !consentRegionFor(country).asksFirst;
+}
+// Whether the CDN may keep this answer: true unless its Cache-Control says
+// no-store or private, or its CDN-Cache-Control (RFC 9213, read by the CDN)
+// or Cloudflare-CDN-Cache-Control says no-store, private or no-cache. An
+// answer with no Cache-Control counts as cacheable (a cache rule at the edge
+// may keep it), so the beacon is named only where the answer itself keeps it
+// out of every shared cache.
+const HEAD_NAMES = ["cache-control", "cdn-cache-control", "cloudflare-cdn-cache-control"];
+function headValue(res, args, name) {
+  for (const a of args) {
+    if (a && typeof a === "object" && !Array.isArray(a)) {
+      for (const [k, v] of Object.entries(a)) if (k.toLowerCase() === name) return String(v);
+    }
+  }
+  const v = res.getHeader(name);
+  return v == null ? "" : String(v);
+}
+export function edgeCacheable(res, args = []) {
+  const [cc, cdn, cf] = HEAD_NAMES.map((n) => headValue(res, args, n).toLowerCase());
+  if (/(?:^|[\s,])(?:no-store|private)(?:[\s,=]|$)/.test(cc)) return false;
+  if (/(?:^|[\s,])(?:no-store|private|no-cache)(?:[\s,=]|$)/.test(cdn) || /(?:^|[\s,])(?:no-store|private|no-cache)(?:[\s,=]|$)/.test(cf)) return false;
+  return true;
+}
+// The page policy with the beacon's two hosts taken out, nothing else changed.
+export function withoutBeacon(policy) {
+  return String(policy).split(";").map((d) => d.split(" ").filter((t) => t !== CDN_RUM_SCRIPT_HOST && t !== CDN_RUM_CONNECT_HOST).join(" ")).join(";");
 }
 // The CDN's country header on one request, bounded as the consent route reads it.
 function countryOf(req) {
