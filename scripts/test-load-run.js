@@ -461,7 +461,11 @@ async function stubRun(env, opts = {}) {
   const net = inputs.network;
   ok(net && net.type === "choice" && net.default === "base" && JSON.stringify(net.options) === JSON.stringify(["base", "solana", "both"]) && run.env.LOAD_NETWORK === "${{ inputs.network }}", "the network input: base, solana or both, default base, passed through env");
   const install = job.steps.find((s) => /npm ci/.test(s.run || ""));
-  ok(install.env?.NETWORK === "${{ inputs.network }}" && /"\$NETWORK" = "solana" \] \|\| \[ "\$NETWORK" = "both"/.test(install.run) && /@x402\/svm@2\.32\.0 "@solana\/kit@\$SOLKIT"/.test(install.run) && !/\$\{\{\s*inputs\./.test(install.run), "a Solana share installs the SVM client pinned as the paid canary pins it");
+  // The SVM client's pin: the paid canary's, which is the lockfile's version.
+  const canaryPin = (readFileSync(new URL("../.github/workflows/paid-canary.yml", import.meta.url), "utf8").match(/@x402\/svm@(\d+\.\d+\.\d+)/) || [])[1];
+  const lockPin = JSON.parse(readFileSync(new URL("../package-lock.json", import.meta.url), "utf8")).packages?.["node_modules/@x402/svm"]?.version;
+  ok(canaryPin && canaryPin === lockPin, `the paid canary pins the SVM client at the lockfile's version (${canaryPin}, lockfile ${lockPin})`);
+  ok(install.env?.NETWORK === "${{ inputs.network }}" && /"\$NETWORK" = "solana" \] \|\| \[ "\$NETWORK" = "both"/.test(install.run) && install.run.includes(`@x402/svm@${canaryPin} "@solana/kit@$SOLKIT"`) && !/\$\{\{\s*inputs\./.test(install.run), `a Solana share installs the SVM client pinned as the paid canary pins it (${canaryPin})`);
   ok(!/\$\{\{\s*inputs\./.test(run.run), "inputs reach the script through env, never the shell text");
   ok(run.env.LOAD_RAMP_SECONDS === "${{ inputs.ramp_seconds }}", "ramp_seconds reaches the script as LOAD_RAMP_SECONDS, validated there like the other inputs");
 }
