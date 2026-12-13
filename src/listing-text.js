@@ -764,6 +764,32 @@ function envelopeValue(v, cap, depth = 0, keysMax = ENVELOPE_KEYS_MAX, budget = 
 // is read.
 export const SERVED_AS_DATA = Object.freeze(["fields", "payees", "offers"]);
 const asData = (k) => k === "fields" || k === "payees" || k === "offers";
+// THE DATA SHAPE. The exemption above holds by construction, not by trust in
+// each builder: every string a SERVED_AS_DATA value carries is held, as the
+// envelope is built (sellerProvidedScreened, the one point every builder
+// passes through), to a token's shape: an identifier, a dotted or indexed
+// path, a CAIP network or an address (letters, digits and _ . : @ $ - [ ],
+// no space, at most 256 characters). The shape, not the words: a field name
+// a caller must send is carried as written whatever it spells, one token that
+// is not prose. A value of any other shape is never served: it is dropped and
+// the envelope's finding is set, so the listing is flagged.
+const SERVED_DATA_TOKEN = /^[A-Za-z0-9_$@][A-Za-z0-9_.:@$\-\[\]]{0,255}$/;
+/** A value an envelope may carry as data (SERVED_AS_DATA), or null. */
+export const servedDataToken = (v) => (typeof v === "string" && SERVED_DATA_TOKEN.test(v) ? v : null);
+// `v` with every string leaf that is not a data token left out (each one
+// counted in `st.dropped`); numbers and booleans are kept, as their text is a token.
+function dataTokensOf(v, st, depth = 0) {
+  if (typeof v === "string") { if (servedDataToken(v) !== null) return v; st.dropped++; return undefined; }
+  if (typeof v === "number" || typeof v === "boolean") return v;
+  if (!v || typeof v !== "object" || depth > ENVELOPE_DEPTH_MAX) return undefined;
+  if (Array.isArray(v)) { const out = []; for (const x of v) { const y = dataTokensOf(x, st, depth + 1); if (y !== undefined) out.push(y); } return out.length ? out : undefined; }
+  if (Object.getPrototypeOf(v) !== Object.prototype && Object.getPrototypeOf(v) !== null) return undefined;
+  const out = {};
+  for (const k of Object.keys(v)) { const y = dataTokensOf(v[k], st, depth + 1); if (y !== undefined) out[k] = y; }
+  return Object.keys(out).length ? out : undefined;
+}
+/** The finding an envelope carries when a data value was dropped for its shape. */
+export const DATA_SHAPE_FINDING = "data-shape";
 export const SERVED_TEXT_WITHHELD_NOTE = "The seller's text, read as it would be served, read as an instruction, so it is withheld.";
 const OWN_NOTES = Object.freeze({
   [DESCRIPTION_DROPPED_FIELD]: (v) => typeof v === "number" || (typeof v === "string" && /^\d{1,16}$/.test(v)),
@@ -952,12 +978,16 @@ export function sellerProvidedScreened(fields, { own = null, after = [], judge =
   if (!fields || typeof fields !== "object") return { env: null, finding: null };
   const out = { untrusted: true };
   const budget = { leaves: SERVED_LEAVES_MAX, chars: SERVED_CHARS_MAX, cut: false };
+  const shape = { dropped: 0 };
   for (let i = 0; i < SELLER_PROVIDED_FIELDS.length; i++) {
     const k = SELLER_PROVIDED_FIELDS[i];
     if (!Object.hasOwn(fields, k) || fields[k] == null) continue;
+    // A value carried as data is held to a token's shape here (THE DATA SHAPE).
+    const given = asData(k) ? dataTokensOf(fields[k], shape) : fields[k];
+    if (given === undefined) continue;
     // `fields` as a record (a decide plan's token -> seller name map,
     // src/decide/field-tokens.js) holds as many entries as its list form.
-    const v = envelopeValue(fields[k], ENVELOPE_FIELDS[k], 0, k === "fields" ? ENVELOPE_ITEMS_MAX : ENVELOPE_KEYS_MAX, budget);
+    const v = envelopeValue(given, ENVELOPE_FIELDS[k], 0, k === "fields" ? ENVELOPE_ITEMS_MAX : ENVELOPE_KEYS_MAX, budget);
     if (v === undefined) continue;
     out[k] = v;
   }
@@ -966,11 +996,14 @@ export function sellerProvidedScreened(fields, { own = null, after = [], judge =
     out[DESCRIPTION_DROPPED_FIELD] = dropped;
     if (out.description === undefined) out.descriptionNote = DESCRIPTION_ALL_DROPPED_NOTE;
   }
-  const finding = servedTextFinding(out, own, after, judge);
+  const textFinding = servedTextFinding(out, own, after, judge);
+  // A data value dropped for its shape flags the listing; the text, read
+  // clean, is not withheld for it (no text of that value is served).
+  const finding = textFinding || (shape.dropped ? DATA_SHAPE_FINDING : null);
   // An envelope built again from one that withheld text (addSellerProvided) keeps saying so.
   if (fields.textWithheld === SERVED_TEXT_WITHHELD_NOTE) out.textWithheld = SERVED_TEXT_WITHHELD_NOTE;
   if (budget.cut || fields.textCut === SERVED_TEXT_CUT_NOTE) out.textCut = SERVED_TEXT_CUT_NOTE;
-  if (finding) {
+  if (textFinding) {
     withholdServed(out, SERVED_LONG_FIELDS);
     if (servedTextFinding(out, own, after, judge)) {
       withholdServed(out, SERVED_SHORT_FIELDS);
