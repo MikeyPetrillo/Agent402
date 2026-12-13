@@ -26,11 +26,11 @@ export function formInboxPrivacyItem(env = process.env) {
   value in it, to the email the owner signed in with to buy credits. To limit how often one network address can post (at most ${PER_ADDRESS_PER_DAY} a day),
   we read the visitor's address and keep only a keyed hash of its network, in memory, for at most a day; the address itself is never stored. With
   each submission we keep a 16-bit tag of a keyed hash of the visitor's network, which cannot name an address, only so one network holds at most
-  ${MAX_POSTS_PER_NETWORK} of an inbox's places; nothing else about the visitor is kept. A form inbox refuses fields that ask for passwords, payment card numbers or government id numbers. A number in a post that
-  looks like a payment card number, in one field or split across fields, is replaced with a note saying it was removed before the post is stored, and
-  the visitor's confirmation says so; the number itself is never stored. A post holding a value shaped as a US social security number, a private key
-  (an armored key, or a wallet's secret key in hex or base58, so a transaction hash or signature of that length is refused too) or a wallet recovery
-  phrase, read in each field and across the post's fields, is refused and not stored. If the owner turned on a
+  ${MAX_POSTS_PER_NETWORK} of an inbox's places; nothing else about the visitor is kept. A form inbox refuses fields that ask for passwords, payment card numbers or government id numbers. Text in a post that
+  looks like a payment card number, a US social security number, a private key (an armored key, or a wallet's secret key in hex or base58, so a
+  transaction hash or signature of that length too) or a wallet recovery phrase, read in each field and across the post's fields, is replaced with a
+  note saying what kind of text was removed before the post is stored, and the visitor's confirmation says so; the removed text itself is never
+  stored, logged or emailed, and the owner's daily count says only how many posts had text removed. If the owner turned on a
   bot check, the visitor's check token goes to Cloudflare, under the owner's own Turnstile account, to verify it; the visitor's address is not sent
   with it. The owner's Turnstile secret is kept encrypted and is never shown again. A visitor who wants a submission removed should ask the site that
   showed the form; if that site cannot be reached, write to us at the address below with the form's address and the time you submitted, and we

@@ -16,7 +16,7 @@
 // "form-inbox-post") before anything is read, and read the inbox once per
 // request (lookup(), which answers a well-formed id with no inbox from a
 // short memory, MISS_CACHE_MS), shared by the CORS headers and the post.
-import { formInboxes, FORM_INBOX_SLUG, MAX_POST_BYTES, PAGE_DEFAULT, CARD_MASK_NOTE } from "./form-inbox.js";
+import { formInboxes, FORM_INBOX_SLUG, MAX_POST_BYTES, PAGE_DEFAULT, removedNote } from "./form-inbox.js";
 import { formInboxEnabled, formInboxDataServed } from "./form-inbox-switch.js";
 
 const NOT_OFFERED = { ok: false, error: "not-offered", slug: FORM_INBOX_SLUG, message: "This tool is not currently offered on this server." };
@@ -80,11 +80,13 @@ export function mountFormInboxRoutes(app, { express, clientIp, operatorAuthed, o
     res.set("Cache-Control", "no-store");
     try {
       const out = await service().post(String(req.params.id), { origin: String(req.headers.origin || ""), ip: ipOf(req), body: req.body, rec });
-      // A post whose card number was masked is delivered; its confirmation
-      // says so in one line (the owner's own page, after a redirect, does not).
+      // A post with something masked is delivered; its confirmation names
+      // what was removed in one line, and a redirect to the owner's page
+      // carries the kinds in REMOVED_PARAM (post() adds it) for that page to show.
+      const note = out.masked ? removedNote(out.removed || []) : "";
       if (!json && out.redirect) return res.redirect(303, out.redirect);
-      if (json) return res.status(200).json(out.masked ? { ok: true, masked: true, note: CARD_MASK_NOTE } : { ok: true });
-      return res.status(200).type("text/plain; charset=utf-8").send(`Thanks, your message was sent.\n${out.masked ? `${CARD_MASK_NOTE}\n` : ""}`);
+      if (json) return res.status(200).json(out.masked ? { ok: true, masked: true, removed: out.removed, note } : { ok: true });
+      return res.status(200).type("text/plain; charset=utf-8").send(`Thanks, your message was sent.\n${note ? `${note}\n` : ""}`);
     } catch (e) {
       return sendError(res, e, { json });
     }

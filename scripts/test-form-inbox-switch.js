@@ -154,14 +154,15 @@ try {
       const rb = await read.json().catch(() => ({}));
       ok(read.status === 200 && rb.submissions?.[0]?.fields?.name === "Ada", `the read key reads it back (${read.status})`);
       // A card number is masked, never refused: the post is stored and its
-      // answer says a number was removed; an SSN is still refused.
+      // answer says a number was removed; an SSN is masked the same way.
       const card = await postJson(srv.url, `/forms/${mb.id}`, { name: "Cy", email: "x@y.co", message: "4111 1111 1111 1111" }, { origin: "https://shop.test" });
       const cb = await card.json().catch(() => ({}));
       const back = await (await fetch(`${srv.url}/api/form-inbox/${mb.id}/submissions`, { headers: { authorization: `Bearer ${mb.readKey}` } })).json().catch(() => ({}));
       const kept = (back.submissions || []).find((x) => x.fields?.name === "Cy");
       ok(card.status === 200 && cb.masked === true && /card number was removed/.test(cb.note || "") && kept?.fields?.message === "[removed: looked like a card number]" && !JSON.stringify(back).includes("4111"), `a card number in a post is masked and the post stored (${card.status})`);
       const cred = await postJson(srv.url, `/forms/${mb.id}`, { name: "x", email: "x@y.co", message: "my ssn is 123-45-6789" }, { origin: "https://shop.test" });
-      ok(cred.status === 422, `control: an SSN in a post is still refused 422 (${cred.status})`);
+      const credBody = await cred.json().catch(() => ({}));
+      ok(cred.status === 200 && credBody.masked === true && JSON.stringify(credBody.removed) === '["ssn"]' && /Social Security number was removed/.test(credBody.note || ""), `an SSN in a post is masked and the post stored, never refused (${cred.status})`);
     } catch (e) {
       fail++; console.error(`FAIL - ${e?.stack || e}`); console.error(srv.log().split("\n").slice(-30).join("\n"));
     } finally { await srv.stop(); }

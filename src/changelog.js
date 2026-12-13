@@ -89,11 +89,12 @@ const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
     date: "2026-12-13",
-    title: "Card numbers in form posts",
+    title: "What a form post holds",
     shownWhen: formInboxOffered,
     items: [
-      "Tools: On a server that sets `FORM_INBOX=on`, a form inbox no longer refuses a post holding a card number: each number that looks like a payment card number, in one field or split across fields, is replaced with `[removed: looked like a card number]` before the post is stored, and the visitor's confirmation adds a line saying so.",
-      "Tools: A form inbox reads RuPay, Elo and Verve card numbers as card numbers, and a field holding a letter between a card's boxes does not hide it.",
+      "Tools: On a server that sets `FORM_INBOX=on`, a form inbox no longer refuses a post for what it holds: text that looks like a payment card number, a US social security number, a private key or a wallet recovery phrase, in one field or split across fields, is replaced with a marker naming its kind (for example `[removed: looked like a card number]`) before the post is stored, and the visitor's confirmation adds a line naming what was removed.",
+      "Tools: A form inbox that sends visitors to the owner's page adds `form_removed` with the kinds removed to that page's address, and the owner's daily email counts posts with text removed by kind.",
+      "Tools: A form inbox reads RuPay, Elo and Verve card numbers as card numbers, and a card split across fields is read when a field holding a letter stands between its boxes or holds a box beside a word.",
     ],
   },
   {

@@ -1,11 +1,13 @@
 // Form inboxes (src/form-inbox.js, src/tools/form-inbox-kit.js,
 // src/form-inbox-routes.js, src/form-inbox-copy.js), offline. Every rule here
-// has a control that is accepted beside the case that is refused.
+// has a control that is accepted (or kept as sent) beside the case that is
+// refused (or masked).
 //
 //   1. The switch: on exactly with a usable key; closing keeps data served.
-//   2. The refusal lists: credential-shaped field names (create) and values
-//      (post), each with names and values that pass; card numbers are masked,
-//      never refused (the post is stored with CARD_MASK in their place).
+//   2. The refusal list of credential-shaped field names (create) and the
+//      masks of posted values: a card, an SSN, a private or wallet key and a
+//      recovery phrase are replaced by their kind's mask (MASKS) and the post
+//      is stored, never refused; each with names and values kept as sent.
 //   3. The spec: origins, redirect, retention, field types, a password field.
 //   4. Create: the documentation example is answered and stored nowhere; a
 //      real one needs a credits key with a proven email; it is kept only when
@@ -13,8 +15,8 @@
 //      a pending one nothing settled.
 //   5. The bot-check secret: stored encrypted, never returned, never logged.
 //   6. Posts: origin, honeypot, the address limits (no address stored),
-//      credential refusal stores nothing, a card is masked and the post
-//      stored, the bot check (pass, fail, outage),
+//      what a post holds is masked by kind and the post stored (never
+//      refused), the bot check (pass, fail, outage),
 //      capacity, the post period.
 //   7. Reads: the key (and nobody else) reads, filters, pages with a cursor
 //      and exports CSV with formula cells neutralized.
@@ -27,7 +29,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { serverSource } from "./lib/server-source.js";
 import { mkdtempSync, readdirSync, readFileSync, statSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { randomBytes } from "node:crypto";
+import { randomBytes, createHash } from "node:crypto";
 import { join } from "node:path";
 import { oursMs } from "./lib/ours-clock.js";
 
@@ -61,15 +63,18 @@ const wrongName = acceptedNames.filter((n) => fi.credentialFieldRule(n));
 ok(wrongName.length === 0, `control: ordinary field names pass (${acceptedNames.length}; refused: ${wrongName.join(", ") || "none"})`);
 // PEM armor lines are built at run time: no literal private-key header sits in this file.
 const PEM = (label) => "-----" + ["BEGIN", label].join(" ") + "-----";
-// A card is masked, never refused: cardInValue reads it, maskCardValue
-// replaces it, and credentialValueRule (the refusal) never names one.
-const flagged = (v, o) => fi.credentialValueRule(v, o) || (fi.cardInValue(v) ? "a card" : null);
+// Nothing is refused for what a value holds: maskValue replaces each card,
+// SSN, key and phrase with its kind's mask. `flagged` is a value maskValue
+// changes, and what it leaves must read clean (a leftover fails the case).
+// credentialValueRule names the kinds other than a card; cardInValue a card.
+const leftover = (m, o) => fi.credentialValueRule(m, o) || fi.cardInValue(m);
+const flagged = (v, o) => { const m = fi.maskValue(v, o); return m === String(v) ? null : leftover(m, o) ? null : "masked"; };
 const cardValues = ["4111 1111 1111 1111", "card 4111-1111-1111-1111 exp", "5555555555554444"];
 const refusedValues = ["my ssn is 123-45-6789", PEM("PRIVATE KEY") + "\nMIIE", PEM("RSA PRIVATE KEY")];
 const acceptedValues = ["call me at (704) 555-0100", "4111 1111 1111 1112", "order 1234567890123", "2026-12-11", "000-12-3456", "1111111111111111", "Hello, I would like a quote for 12 rooms.", "-----BEGIN PUBLIC KEY-----"];
-ok(cardValues.every((v) => fi.cardInValue(v) && !fi.credentialValueRule(v)), `a card number is read as a card and never refused (${cardValues.length})`);
+ok(cardValues.every((v) => fi.cardInValue(v) && !fi.credentialValueRule(v) && fi.maskValue(v).includes(fi.CARD_MASK)), `a card number is read as a card and masked with the card mask (${cardValues.length})`);
 ok(fi.maskCardValue("card 4111-1111-1111-1111 exp") === `card ${fi.CARD_MASK} exp` && fi.maskCardValue("hello") === "hello", "a card is replaced by the mask and the rest of the value is kept (control: a value with none is unchanged)");
-ok(refusedValues.every((v) => fi.credentialValueRule(v)), `every other credential-shaped value is refused (${refusedValues.length})`);
+ok(refusedValues.every((v) => fi.credentialValueRule(v) && flagged(v)) && fi.maskValue(refusedValues[0]) === `my ssn is ${fi.MASKS.ssn}` && fi.maskValue(refusedValues[1]) === fi.MASKS.private_key, `every other credential-shaped value is masked by its kind, never refused (${refusedValues.length})`);
 const wrongVal = acceptedValues.filter((v) => flagged(v));
 ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.length}; flagged: ${wrongVal.join(" | ") || "none"})`);
 // The same values in the forms a visitor's keyboard or a copy from a page gives:
@@ -80,12 +85,12 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
     "my ssn is 123 45 6789", "my ssn is 123456789", "SSN: 123456789", "social security 123456789", "my ssn is 123–45–6789", "123−45−6789", "１２３-45-6789",
     "-----begin " + "private key-----\nMIIE", "-----Begin " + "Rsa Private Key-----"];
   const missed = spaced.filter((v) => !flagged(v));
-  ok(missed.length === 0, `credential values in other separator, digit and case forms are read (cards masked, the rest refused) (${spaced.length}; missed: ${missed.join(" | ") || "none"})`);
-  ok(fi.credentialValueRule("123456789", { fieldName: "taxpayerSsn" }) === "a social security number", "a bare nine-digit number in a field named for an SSN is refused");
+  ok(missed.length === 0, `credential values in other separator, digit and case forms are read (each masked by its kind) (${spaced.length}; missed: ${missed.join(" | ") || "none"})`);
+  ok(fi.credentialValueRule("123456789", { fieldName: "taxpayerSsn" }) === "a social security number" && fi.maskValue("123456789", { fieldName: "taxpayerSsn" }) === fi.MASKS.ssn, "a bare nine-digit number in a field named for an SSN is masked");
   const plain = ["order 123456789", "invoice 987654321 is late", "tracking 123456789012", "123 45 6789 0", "1 123 45 6789", "123-45-6789-1", "4111.1111.1111.1112", "call 704 555 0100", "v1.2.3 build 4.5.6", "room 12. 2 nights. 3 guests.", "-----begin public key-----", "１２３４５"];
   const wrong = plain.filter((v) => flagged(v));
-  ok(wrong.length === 0, `control: nine-digit order numbers and other ordinary values pass (${plain.length}; refused: ${wrong.join(" | ") || "none"})`);
-  ok(fi.credentialValueRule("123456789", { fieldName: "orderNumber" }) === null, "control: a bare nine-digit number in an ordinary field passes");
+  ok(wrong.length === 0, `control: nine-digit order numbers and other ordinary values are kept as sent (${plain.length}; masked: ${wrong.join(" | ") || "none"})`);
+  ok(fi.credentialValueRule("123456789", { fieldName: "orderNumber" }) === null, "control: a bare nine-digit number in an ordinary field is kept");
   ok(fi.valueForRules("４ –") === "4 -", "the rules read NFKC with every space and dash form folded");
 }
 // Generated: every separator run, every format character and every script's
@@ -112,7 +117,7 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
   for (const z of zeros.slice(0, 40)) controls.push(inScript("order 123456789", z), inScript("2026-12-11 10:30:45", z), inScript("call 704 555 0100", z));
   controls.push("2026-12-11 10:30:45", "2026/12/11 10:30:45 UTC", "12/11/2026 at 10:30", "Mon 2026-12-11, 10:00-12:30, 14:00-16:30", "-----begin public key-----", "----BEGIN CERTIFICATE----", "room 2, floor 3, desk 45", "IP 192.168.100.200");
   const wrongC = controls.filter((v) => flagged(v));
-  ok(controls.length > 250 && wrongC.length === 0, `generated control: dates, times, order, phone and tracking numbers in the same forms pass (${controls.length}; refused ${wrongC.length}: ${wrongC.slice(0, 5).map((v) => JSON.stringify(v)).join(" | ") || "none"})`);
+  ok(controls.length > 250 && wrongC.length === 0, `generated control: dates, times, order, phone and tracking numbers in the same forms are kept as sent (${controls.length}; masked ${wrongC.length}: ${wrongC.slice(0, 5).map((v) => JSON.stringify(v)).join(" | ") || "none"})`);
   ok(fi.valueForRules("٤١​१") === "411", "valueForRules maps every script's digits to ASCII and drops format characters");
   const t0 = oursMs();
   fi.maskCardValue("4/".repeat(2500)); fi.maskCardValue("4111/".repeat(1000)); fi.credentialValueRule("4111/".repeat(1000)); fi.credentialValueRule("123/45/".repeat(700)); fi.credentialValueRule("​".repeat(5000)); fi.credentialValueRule("٤".repeat(5000)); fi.credentialValueRule("---- begin ".repeat(450));
@@ -123,12 +128,11 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
 // separator stripped; a wallet's secret key in hex (with or without 0x), in
 // base58 (64 bytes decoded) or as a 64-byte array; a recovery phrase of BIP-39
 // English words; an unarmored private key header. Controls: dates, phones,
-// order numbers, short hex ids, prose. A 64-hex transaction hash is refused
+// order numbers, short hex ids, prose. A 64-hex transaction hash is masked
 // like a key in any field (no field name or nearby word exempts it).
 // Keys, phrases and armor are built at run time: none sits in this file.
+const { BIP39_ENGLISH } = await import("../src/bip39-english.js");
 {
-  const { BIP39_ENGLISH } = await import("../src/bip39-english.js");
-  const { createHash } = await import("node:crypto");
   ok(BIP39_ENGLISH.length === 2048 && createHash("sha256").update(BIP39_ENGLISH.join("\n") + "\n").digest("hex") === "2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda", "the shipped word list is the BIP-39 English standard file");
   const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
   const b58 = (buf) => { let n = BigInt("0x" + buf.toString("hex")); let out = ""; while (n > 0n) { out = B58[Number(n % 58n)] + out; n /= 58n; } for (const x of buf) { if (x === 0) out = "1" + out; else break; } return out; };
@@ -142,14 +146,14 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
     ["0x" + hex()], [hex()], [`my key is ${hex()} thanks`], [b58(randomBytes(64))], [`[${Array.from(randomBytes(64)).join(",")}]`],
     // A hash and a key have one shape, and the owner names the field while the
     // visitor writes the words beside it: a 64-hex or base58 64-byte value is
-    // refused in any field after any word (these passed before as hashes).
+    // masked in any field after any word (these passed before as hashes).
     ["0x" + hex(), "txHash"], [hex(), "transactionId"], ["0x" + hex(), "blockHash"], [hex(), "tx_id"], [`tx hash: 0x${hex()}`], [`sha256 ${hex()}`], [`receipt ${hex()}`],
     [b58(randomBytes(64)), "txSignature"], [b58(randomBytes(64)), "transaction"], [`signature ${b58(randomBytes(64))}`],
     [phrase(12)], [phrase(24)], [phrase(12, ", ")], [Array.from({ length: 12 }, (_, i) => `${i + 1}. ${BIP39_ENGLISH[(i * 97) % 2048]}`).join("\n")],
     [`${begin("RSA PRIVATE KEY")} ${"MIIEowIBAAKCAQEA"}`], [`${begin("OPENSSH PRIVATE KEY")}\n${"b3BlbnNzaC1rZXktdjE"}`],
   ];
   const missedNew = refusedNew.filter(([v, f = "message"]) => !flagged(v, { fieldName: f }));
-  ok(missedNew.length === 0, `cards (masked) and SSNs with any repeated separator, wallet keys in hex, base58 and bytes, recovery phrases and unarmored key headers are refused (${refusedNew.length}; missed: ${missedNew.map(([v]) => JSON.stringify(v.slice(0, 40))).join(" | ") || "none"})`);
+  ok(missedNew.length === 0, `cards (masked) and SSNs with any repeated separator, wallet keys in hex, base58 and bytes, recovery phrases and unarmored key headers are masked by kind, never refused (${refusedNew.length}; missed: ${missedNew.map(([v]) => JSON.stringify(v.slice(0, 40))).join(" | ") || "none"})`);
   const passedNew = [
     ["Order 4111-2231-0042"], ["+1 (704) 555-0182"], ["2026-12-11"], ["Mon 2026-12-11, 10:00-12:30, 14:00-16:30"], ["call 704 555 0182 or 704 555 0183"],
     ["IP 192.168.100.200"], ["room 2, floor 3, desk 45"], ["123 or 45 or 6789"], ["4111x1111"],
@@ -161,11 +165,11 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
     [`[${Array.from(createHash("sha256").update("form-inbox list 0").digest()).join(",")}]`], // fixed: lists are read in bulk below
   ];
   const wrongNew = passedNew.filter(([v, f = "message"]) => flagged(v, { fieldName: f }));
-  ok(wrongNew.length === 0, `control: dates, phones, order numbers, ids, short hex ids, prose and public keys pass (${passedNew.length}; refused: ${wrongNew.map(([v]) => JSON.stringify(v.slice(0, 50))).join(" | ") || "none"})`);
+  ok(wrongNew.length === 0, `control: dates, phones, order numbers, ids, short hex ids, prose and public keys are kept as sent (${passedNew.length}; masked: ${wrongNew.map(([v]) => JSON.stringify(v.slice(0, 50))).join(" | ") || "none"})`);
   // Ids and order codes (a fixed pseudo-random set, so the run is the same
-  // every time): none refused. A full 64-hex transaction hash is no longer a
-  // control: it is refused like a key, in a hash-named field too.
-  // None is refused. One masked: an order code whose run of 13 to 19 digits
+  // every time): none masked off the card rule. A full 64-hex transaction
+  // hash is no longer a control: it is masked like a key, in a hash-named
+  // field too. One masked: an order code whose run of 13 to 19 digits
   // touches a letter is read as a card when the run passes the card check
   // ("D4C3580301644942": "x4111111111111111" is a card too), the cost of
   // reading a card written against a letter; held to at most 3 of 6000.
@@ -177,23 +181,23 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
       if (fi.credentialValueRule(v)) wrongRandom++;
       else if (fi.cardInValue(v)) { if (longRunPasses(v)) maskedRandom++; else wrongRandom++; }
     }
-    if (i < 300 && !fi.credentialValueRule("0x" + h, { fieldName: "txHash" })) hashPassed++;
+    if (i < 300 && fi.maskValue("0x" + h, { fieldName: "txHash" }) !== fi.MASKS.private_key) hashPassed++;
   }
-  ok(wrongRandom === 0 && maskedRandom <= 3, `control: 3000 ids and order codes pass (${wrongRandom} refused or masked off the rule; ${maskedRandom} masked for a 13-to-19-digit run that passes the card check, at most 3)`);
+  ok(wrongRandom === 0 && maskedRandom <= 3, `control: 3000 ids and order codes are kept (${wrongRandom} masked off the rule; ${maskedRandom} masked for a 13-to-19-digit run that passes the card check, at most 3)`);
   // Lists of numbers ("218,96,189,78,..."): a card in a run is read only in
   // groups of one printed size (one, two or four digits), so a list of mixed
-  // lengths is not a card (about one 32-byte list in five was refused before).
-  // What is still refused is a list whose first or last seven or more numbers
+  // lengths is not a card (about one 32-byte list in five was read as one before).
+  // What is still masked is a list whose first or last seven or more numbers
   // are all two digits and pass the card check: the card-in-pairs shape itself
-  // ("41 11 11 11 11 11 11 11"), kept refused at this cost.
+  // ("41 11 11 11 11 11 11 11"), kept masked at this cost.
   let listRefused = 0;
   for (let i = 0; i < 2000; i++) {
     const bytes = createHash("sha256").update(`form-inbox list ${i}`).digest();
     if (flagged(`[${Array.from(bytes).join(",")}]`)) listRefused++;
     if (flagged(Array.from(bytes.subarray(0, 12)).join(", "))) listRefused++;
   }
-  ok(listRefused <= 20, `control: 4000 lists of numbers pass but for the card-in-pairs shape (${listRefused} refused, at most 20)`);
-  ok(hashPassed === 0, `a 64-hex value in a field named for a transaction hash is refused (${hashPassed} of 300 passed)`);
+  ok(listRefused <= 20, `control: 4000 lists of numbers are kept but for the card-in-pairs shape (${listRefused} masked, at most 20)`);
+  ok(hashPassed === 0, `a 64-hex value in a field named for a transaction hash is masked as a key (${hashPassed} of 300 kept)`);
   // A whole post: every kept value in field order, joined with one space, read
   // by the key, armor and phrase rules, so a value the owner's layout splits
   // across fields is read as one and refused. A card number is never refused
@@ -227,8 +231,18 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
       ["a hex key in two halves", (() => { const k = hex(); return { left: k.slice(0, 32), right: k.slice(32) }; })()],
       ["a base58 key in two halves", (() => { const k = b58(randomBytes(64)); return { left: k.slice(0, 40), right: k.slice(40) }; })()],
     ];
-    const through = split.filter(([, body]) => { const e = post(body); return !(e?.statusCode === 422 && e.error === "credential_refused"); });
-    ok(through.length === 0, `a value split across fields is refused 422 (${split.length}; stored: ${through.map(([n]) => n).join(" | ") || "none"})`);
+    // Delivered with every part masked by its kind's mask: each part field
+    // reads exactly that mask, every other field as sent, and the result
+    // read again holds nothing to mask.
+    const partsMasked = (body, kind, partNames = Object.keys(body)) => {
+      let r;
+      try { r = screen(body); } catch { return false; }
+      const m = fi.MASKS[kind];
+      return r.masked && r.kinds.includes(kind) && Object.entries(body).every(([n, v]) => (partNames.includes(n) ? r.fields[n] === m : r.fields[n] === v)) && !fi.maskPost(Object.values(r.fields)).masked;
+    };
+    const splitKinds = ["recovery_phrase", "recovery_phrase", "ssn", "private_key", "private_key"];
+    const through = split.filter(([, body], i) => post(body) !== null || !partsMasked(body, splitKinds[i]));
+    ok(through.length === 0, `a value split across fields is delivered with every part masked by its kind, never refused (${split.length}; not masked: ${through.map(([n]) => n).join(" | ") || "none"})`);
     ok(deliveredMasked({ a: "4111", b: "1111", c: "1111", d: "1111" }, "4111111111111111") && post({ a: "4111", b: "1111", c: "1111", d: "1111" }) === null, "a card in four fields of four is delivered with every box masked, never refused");
     const masked4 = screen({ name: "Dana", a: "4111", b: "1111", c: "1111", d: "1111", note: "thanks" });
     ok(masked4.fields.name === "Dana" && masked4.fields.note === "thanks" && [masked4.fields.a, masked4.fields.b, masked4.fields.c, masked4.fields.d].every((v) => v === fi.CARD_MASK), "the masked post keeps every other field as sent; each box reads the mask");
@@ -261,8 +275,12 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
       ["a base58 key in two halves, a message between", { left: s58.slice(0, 40), note: "see attached please", right: s58.slice(40) }],
       ["an SSN 3-2-4 in three fields, a name between", { a: "123", holder: "Jane", b: "45", c: "6789" }],
     ];
-    const hidden = between.filter(([, body]) => { const e = post(body); return !(e?.statusCode === 422 && e.error === "credential_refused"); });
-    ok(hidden.length === 0, `parts with an ordinary field between them are refused 422 (${between.length}; stored: ${hidden.map(([n]) => n).join(" | ") || "none"})`);
+    const betweenParts = [
+      ["recovery_phrase", words.map((_, i) => `word${i + 1}`)], ["recovery_phrase", ["part1", "part2"]], ["recovery_phrase", ["a", "b", "c", "d"]],
+      ["private_key", ["k1", "k2"]], ["private_key", ["k1", "k2", "k3", "k4"]], ["private_key", ["left", "right"]], ["ssn", ["a", "b", "c"]],
+    ];
+    const hidden = between.filter(([, body], i) => post(body) !== null || !partsMasked(body, ...betweenParts[i]));
+    ok(hidden.length === 0, `parts with an ordinary field between them are masked and the post delivered with that field as sent (${between.length}; not masked: ${hidden.map(([n]) => n).join(" | ") || "none"})`);
     const cardsBetween = [
       ["a card in four fields, a name after the second", { n1: "4111", n2: "1111", holder: "Jane", n3: "1111", n4: "1111" }, "4111111111111111"],
       ["a card 4-6-5 in three fields, an email between", { a: "3782", email: "jane@mail.test", b: "822463", c: "10005" }, "378282246310005"],
@@ -578,6 +596,128 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
   ok(ms < 1500, `masking stays linear on ${hostile.length} posts of 20 long hostile fields (${Math.round(ms)} ms)`);
 }
 
+// Every kind masked, never refused (owner decision 2026-12-13): an SSN, a
+// private or wallet key and a recovery phrase get the same reading as a
+// card: split across fields, beside decoys, in other scripts' digits and
+// look-alike letters, with zero-width characters. Each case is delivered
+// with its kind's mask and no part of the secret left in any field (the
+// result read again masks nothing); honest posts are delivered as sent.
+{
+  const spec = (names) => fi.parseInboxSpec({ fields: names.map((name) => ({ name, maxLength: 5000 })), allowedOrigins: ["https://shop.test"] });
+  const screen = (body) => fi.screenPost(spec(Object.keys(body)), body);
+  const key = createHash("sha256").update("every kind key").digest("hex");
+  const words = BIP39_ENGLISH.slice(300, 312), ph = words.join(" ");
+  const B58A = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+  const b58 = (buf) => { let n = BigInt("0x" + buf.toString("hex")); let out = ""; while (n > 0n) { out = B58A[Number(n % 58n)] + out; n /= 58n; } return out; };
+  const sk = b58(Buffer.concat([createHash("sha512").update("every kind b58").digest()]));
+  const cyr = (s) => s.replace(/a/g, "а").replace(/o/g, "о").replace(/e/g, "е").replace(/c/g, "с");
+  const fw = (s) => s.replace(/[0-9a-z]/g, (c) => String.fromCodePoint(c.charCodeAt(0) + 0xFEE0));
+  const deva = (s) => s.replace(/[0-9]/g, (d) => String.fromCodePoint(0x0966 + Number(d)));
+  const zw = (s, every = 3) => [...s].map((c, i) => (i && i % every === 0 ? `​${c}` : c)).join("");
+  // [label, body, kind, secret digits or text that must be gone]
+  const cases = [
+    ["ssn in a sentence", { message: "my ssn is 123-45-6789 thanks" }, "ssn", "123456789"],
+    ["ssn devanagari digits", { message: `ssn ${deva("123-45-6789")}` }, "ssn", "123456789"],
+    ["ssn zero-width", { message: `ssn ${zw("123-45-6789", 2)}` }, "ssn", "123456789"],
+    ["ssn full-width", { message: `my ssn ${fw("123-45-6789")}` }, "ssn", "123456789"],
+    ["ssn bare beside the word", { message: "my ssn: 123456789" }, "ssn", "123456789"],
+    ["ssn three boxes", { a: "123", b: "45", c: "6789" }, "ssn", "123456789"],
+    ["ssn three boxes, a name between", { a: "123", name: "Jane", b: "45", c: "6789" }, "ssn", "123456789"],
+    // Digits joined to a card by a separator go with the card's mask.
+    ["ssn beside a decoy card", { message: "123-45-6789 / 4111 1111 1111 1111" }, "card_number", "123456789"],
+    ["ssn and a card, words between", { message: "ssn 123-45-6789 and card 4111 1111 1111 1111" }, "ssn", "123456789"],
+    ["hex key", { message: `key ${key}` }, "private_key", key],
+    ["hex key, Cyrillic look-alikes", { message: cyr(key) }, "private_key", key],
+    ["hex key, full-width", { message: fw(key) }, "private_key", key],
+    ["hex key, zero-width every 3", { message: zw(key) }, "private_key", key],
+    ["hex key in halves, a hex-letter word between", { a: key.slice(0, 32), name: "Dee", b: key.slice(32) }, "private_key", key],
+    ["hex key in four fields, an email between", { k1: key.slice(0, 16), email: "j@x.co", k2: key.slice(16, 32), k3: key.slice(32, 48), k4: key.slice(48) }, "private_key", key],
+    ["hex key, a word before one half", { a: `key ${key.slice(0, 32)}`, b: key.slice(32) }, "private_key", key],
+    ["base58 key", { message: `secret ${sk}` }, "private_key", sk],
+    ["base58 key in three fields, a name between", { a: sk.slice(0, 30), name: "Jo", b: sk.slice(30, 60), c: sk.slice(60) }, "private_key", sk],
+    ["byte-array key", { message: `[${Array.from(createHash("sha512").update("bytes").digest()).join(",")}]` }, "private_key", Array.from(createHash("sha512").update("bytes").digest()).join(",")],
+    ["armor block", { message: `here -----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBg\n-----END PRIVATE KEY----- ok` }, "private_key", "MIIEvQIBADANBg"],
+    ["armor, no end line", { message: `-----begin openssh private key-----\nb3BlbnNzaC1rZXktdjE` }, "private_key", "b3BlbnNzaC1rZXktdjE"],
+    ["armor split across fields", { a: "-----BEGIN PRIVATE", b: "KEY-----\nMIIEvQIBADANBg" }, "private_key", "MIIEvQIBADANBg"],
+    ["phrase", { message: `my words: ${ph}.` }, "recovery_phrase", ph],
+    ["phrase numbered", { message: words.map((w, i) => `${i + 1}. ${w}`).join("\n") }, "recovery_phrase", ph],
+    ["phrase Cyrillic look-alikes", { message: cyr(ph) }, "recovery_phrase", ph],
+    ["phrase full-width", { message: fw(ph) }, "recovery_phrase", ph],
+    ["phrase zero-width", { message: zw(ph, 2) }, "recovery_phrase", ph],
+    ["phrase one word per field", Object.fromEntries(words.map((w, i) => [`w${i}`, w])), "recovery_phrase", ph],
+    ["phrase in halves, an email between", { a: words.slice(0, 6).join(" "), email: "j@x.co", b: words.slice(6).join(" ") }, "recovery_phrase", ph],
+    ["phrase, a decoy card inside", { message: `${words.slice(0, 6).join(" ")} 4111 1111 1111 1111 ${words.slice(6).join(" ")}` }, "recovery_phrase", ph],
+  ];
+  const gone = (vals, secret) => {
+    const folded = fi.valueForRules(vals.join(" ")).toLowerCase();
+    if (/^[0-9]+$/.test(secret)) return !folded.replace(/[^0-9]/g, "").includes(secret);
+    if (secret === ph) return !words.some((w, i) => i > 0 && folded.includes(`${words[i - 1]} ${w}`)) && !words.slice(0, 3).every((w) => folded.includes(w));
+    return !fi.valueForRules(vals.join("")).toLowerCase().replace(/\s/g, "").includes(secret.toLowerCase().slice(0, 24));
+  };
+  const bad = cases.filter(([, body, kind, secret]) => {
+    let r;
+    try { r = screen(body); } catch { return true; }
+    const vals = Object.values(r.fields);
+    return !r.masked || !r.kinds.includes(kind) || !vals.some((v) => v.includes(fi.MASKS[kind])) || !gone(vals, secret) || fi.maskPost(vals).masked;
+  });
+  ok(bad.length === 0, `every kind is masked by its own mask and delivered: split, decoys, other scripts, look-alike letters, zero-width (${cases.length}; not: ${bad.map(([n]) => n).join(" | ") || "none"})`);
+  // The marker names the kind; a visitor who types one keeps it as typed.
+  ok(fi.maskValue("a 123-45-6789 b") === `a ${fi.MASKS.ssn} b` && fi.maskValue(`x ${key} y`) === `x ${fi.MASKS.private_key} y` && fi.maskValue(`${ph}!`) === `${fi.MASKS.recovery_phrase}!`, "each kind's marker names it, the rest of the value as sent");
+  const typed = `I saw ${fi.MASKS.ssn} and ${fi.MASKS.private_key} in my last reply`;
+  ok(fi.maskValue(typed) === typed && !fi.maskPost([typed]).masked, "control: markers a visitor types are kept as typed and count as nothing removed");
+  // Honest posts: nine-digit order numbers, zip+4, phones, 40-hex and 32-hex
+  // hashes, a 0x address, UUIDs, base58 of 32 bytes (a public address), and
+  // ordinary twelve- and twenty-four-word English sentences.
+  const honest = [
+    { order: "123456789", message: "order 987654321 has not arrived" }, { zip: "28202-1234", phone: "(704) 555-0182" },
+    { phone: "+1 704 555 0100", alt: "704.555.0101", fax: "704-555-0102" },
+    { commit: createHash("sha1").update("c").digest("hex"), digest: createHash("md5").update("d").digest("hex") },
+    { wallet: "0x" + createHash("sha1").update("w").digest("hex"), note: `tx ${createHash("md5").update("t").digest("hex")}` },
+    { ref: "9e956a58-e19a-4626-8597-27388d0df35a", id: "550e8400-e29b-41d4-a716-446655440000" },
+    { address: b58(createHash("sha256").update("pub").digest()) },
+    { message: "I would like to book a table for six people this Friday evening near the window please" },
+    { message: "We had a great time at your hotel last week and the staff were very kind to our children, thank you so much for everything you did for us" },
+    { message: "please call me about the order today if you can because my family will travel soon and need help" },
+    { message: "Our team will review the budget and the draft plan at the board meeting, then send a summary to every member before the holiday break." },
+  ];
+  const changed = honest.filter((b) => { try { const r = screen(b); return r.masked || JSON.stringify(r.fields) !== JSON.stringify(b); } catch { return true; } });
+  ok(changed.length === 0, `control: order numbers, zip+4, phones, short hashes, addresses, UUIDs and ordinary English sentences are delivered as sent (${honest.length}; changed: ${changed.map((b) => JSON.stringify(b).slice(0, 60)).join(" | ") || "none"})`);
+  // A card split across fields where a box also holds a word: the digits a
+  // mixed field ends with (four or more, no letter after them) start a card
+  // and the digits a field starts with end one. Ends of fewer digits ("v1",
+  // "Plan 2", "12 Elm St") stay outside any card.
+  const mixed = [
+    ["a word, then the first half", { a: "card 4111 1111", b: "1111 1111" }],
+    ["the second half, then a word", { a: "4111 1111", b: "1111 1111 thanks" }],
+    ["both ends mixed, a name between", { a: "my card 4111 1111", name: "Dana", b: "1111 1111 thanks" }],
+    ["a mixed end, two boxes", { a: "card: 4111", b: "1111", c: "1111", d: "1111" }],
+  ];
+  const leftMixed = mixed.filter(([, body]) => { const r = screen(body); const v = Object.values(r.fields); return !r.masked || fi.valueForRules(v.join("")).replace(/[^0-9]/g, "").includes("41111111") || fi.maskPost(v).masked; });
+  ok(leftMixed.length === 0, `a card split across fields where a box also holds a word is masked (${mixed.length}; missed: ${leftMixed.map(([n]) => n).join(" | ") || "none"})`);
+  const kept = screen({ a: "card 4111 1111", b: "1111 1111 thanks", name: "Dana" });
+  ok(kept.fields.a === `card ${fi.CARD_MASK}` && kept.fields.b === `${fi.CARD_MASK} thanks` && kept.fields.name === "Dana", "only the digits of a mixed field are masked; its words are kept");
+  const decoys = [{ a: "v1", b: "Plan 2", c: "12 Elm St", d: "28202" }, { street: "12 Elm St", zip: "28202", guests: "4", time: "10:30" }, { a: "order 4111", b: "item 12" }, { plan: "Plan 2", year: "2026", ver: "v1" }];
+  const wrongDecoy = decoys.filter((b) => { const r = screen(b); return r.masked || JSON.stringify(r.fields) !== JSON.stringify(b); });
+  ok(wrongDecoy.length === 0, `control: "v1", "Plan 2", "12 Elm St" and short mixed ends add no card part (${decoys.length}; masked: ${wrongDecoy.map((b) => JSON.stringify(b)).join(" | ") || "none"})`);
+  // The confirmation line names each kind removed.
+  ok(fi.removedNote(["card_number"]) === fi.CARD_MASK_NOTE && /card number was removed/.test(fi.CARD_MASK_NOTE) && fi.removedNote(["recovery_phrase", "ssn", "card_number"]) === "Text that looked like a card number, a Social Security number and a recovery phrase was removed before your message was stored." && fi.removedNote([]) === "", "the confirmation line names what was removed, in a fixed order");
+  // The redirect after a masked post carries the kinds in form_removed, the
+  // owner's own query and fragment kept; nothing removed, it is unchanged.
+  ok(fi.REMOVED_PARAM === "form_removed" && fi.redirectWithRemoved("https://shop.test/thanks?src=ad#top", ["ssn", "card_number"]) === "https://shop.test/thanks?src=ad&form_removed=ssn%2Ccard_number#top" && fi.redirectWithRemoved("https://shop.test/thanks", []) === "https://shop.test/thanks" && fi.redirectWithRemoved(null, ["ssn"]) === null, "a redirect names the kinds removed in form_removed and is unchanged when nothing was");
+  // Linear: every reader on long hostile values, twenty fields of each.
+  const L = 5000;
+  const hostile = ["abandon ".repeat(L / 8), "abandon zzz ".repeat(L / 12), "a".repeat(L), ("a".repeat(63) + " ").repeat(L / 64), "2".repeat(L), ("2".repeat(85) + " ").repeat(L / 86),
+    "-----BEGIN PRIVATE KEY-----".repeat(L / 27), "begin private key ".repeat(L / 18), "[" + "1,".repeat(L / 2 - 1) + "1]", "123-45-6789 ".repeat(L / 12), "ssn 123 45 678 ".repeat(L / 15),
+    "4111 abandon 123-45-6789 ".repeat(L / 25), cyr("abandon ").repeat(L / 8), zw("123-45-6789 ", 2).repeat(L / 20)];
+  const t0 = oursMs();
+  for (const h of hostile) fi.maskPost(Array(20).fill(h.slice(0, L)));
+  const full = oursMs() - t0;
+  const t1 = oursMs();
+  for (const h of hostile) fi.maskPost(Array(20).fill(h.slice(0, L / 4)));
+  const quarter = oursMs() - t1;
+  ok(full < 3000 && full < 8 * quarter + 100, `every reader stays linear on long hostile values, twenty fields of each (${hostile.length} shapes: ${Math.round(full)} ms at ${L} characters, ${Math.round(quarter)} ms at a quarter)`);
+}
+
 // ---- 3. the spec ----
 const SPEC = { name: "Contact", fields: [{ name: "name", required: true }, { name: "email", type: "email", required: true }, { name: "message", maxLength: 2000 }, { name: "topic", type: "choice", options: ["sales", "support"] }], allowedOrigins: ["https://shop.test"] };
 const specErr = (b) => { try { fi.parseInboxSpec(b); return null; } catch (e) { return e; } };
@@ -686,18 +826,26 @@ let tsId = null;
   ok((await rejects(post({ name: "x", email: "x@y.co" }, { origin: "https://evil.test" })))?.statusCode === 403, "a post from another origin is refused 403");
   const hp = await post({ name: "bot", email: "b@b.co", _hp: "filled" });
   ok(hp.ok === true && hp.stored === false && (await store.countSubs(ID)) === 0, "a filled honeypot is answered as a success and stores nothing");
-  const cred = await rejects(post({ name: "x", email: "x@y.co", message: "my ssn is 123-45-6789" }));
-  ok(cred?.statusCode === 422 && cred.field === "message" && (await store.countSubs(ID)) === 0, "a credential-shaped value is refused 422 naming the field, and nothing of the post is stored");
-  // A card is masked, never refused: the post is delivered with the number
-  // replaced, the answer says so, and the number is in no stored record, no
-  // log line and no email.
-  const before = (await svc.status()).counts.maskedCard;
-  const card = await post({ name: "Cara", email: "cara@y.co", message: "my card 4111 1111 1111 1111, call me" });
+  // Nothing is refused for what a post holds (owner decision 2026-12-13): a
+  // card, an SSN, a private or wallet key and a recovery phrase are each
+  // replaced by their kind's mask, the post is delivered, the answer names
+  // the kinds, and none of them is in a stored record, a log line or an email.
+  const before = (await svc.status()).counts;
+  const ssnPost = await post({ name: "x", email: "x@y.co", message: "my ssn is 123-45-6789" });
+  const [ssnSub] = await store.pageSubs(ID, {});
+  ok(ssnPost.ok === true && ssnPost.stored === true && ssnPost.masked === true && JSON.stringify(ssnPost.removed) === '["ssn"]' && ssnSub.fields.message === `my ssn is ${fi.MASKS.ssn}`, "an SSN in a post is masked and the post delivered, never refused; the answer names the kind");
+  await svc.deleteSubmission(ID, RK, ssnSub.id);
+  const key = createHash("sha256").update("section 6 key").digest("hex");
+  const words12 = BIP39_ENGLISH.slice(100, 112).join(" ");
+  const card = await post({ name: "Cara", email: "cara@y.co", message: `my card 4111 1111 1111 1111, key ${key}, words ${words12}; thanks` });
   const [cardSub] = await store.pageSubs(ID, {});
   const storedAll = JSON.stringify([await store.listInboxes(), await store.pageSubs(ID, { limit: 500 })]);
-  ok(card.ok === true && card.stored === true && card.masked === true && cardSub.fields.message === `my card ${fi.CARD_MASK}, call me` && cardSub.fields.name === "Cara", "a post holding a card number is delivered with the number masked and every other word as sent, and the answer says so");
-  ok(!/4111.?1111.?1111.?1111/.test(storedAll) && !logged.join("\n").includes("4111") && !JSON.stringify(sent).includes("4111"), "the card number is in no stored record, log line or email");
-  ok(before === 0 && (await svc.status()).counts.maskedCard === 1, "the masked post is counted");
+  ok(card.ok === true && card.stored === true && card.masked === true && JSON.stringify(card.removed) === '["card_number","private_key","recovery_phrase"]' && cardSub.fields.message === `my card ${fi.CARD_MASK}, key ${fi.MASKS.private_key}, words ${fi.MASKS.recovery_phrase}; thanks` && cardSub.fields.name === "Cara", "a post holding a card, a key and a phrase is delivered with each masked by its kind and every other word as sent, and the answer names the kinds");
+  const leaked = (t) => /4111.?1111.?1111.?1111/.test(t) || t.includes("123-45-6789") || t.includes(key) || t.includes(words12);
+  ok(!leaked(storedAll) && !leaked(logged.join("\n")) && !leaked(JSON.stringify(sent)), "none of them is in a stored record, log line or email");
+  const after = (await svc.status()).counts;
+  ok(before.masked === 0 && after.masked === 2 && after.maskedKinds.ssn === 1 && after.maskedKinds.card_number === 1 && after.maskedKinds.private_key === 1 && after.maskedKinds.recovery_phrase === 1 && !("refusedCredential" in after), "the masked posts are counted by kind; no post is counted as refused for its content");
+  ok((await store.getInbox(ID)).removedSinceDigest?.ssn === 1 && (await store.getInbox(ID)).removedSinceDigest?.card_number === 1, "the inbox keeps counts by kind for the owner's digest, never a value");
   await svc.deleteSubmission(ID, RK, cardSub.id);
   ok((await rejects(post({ name: "x", email: "not-an-email" })))?.field === "email", "a field of the wrong type is refused naming it");
   ok((await rejects(post({ email: "x@y.co" })))?.field === "name", "a missing required field is refused naming it");
@@ -747,9 +895,9 @@ let tsId = null;
   ok((await W.post(idA, { origin: ORIGIN, ip: "203.0.113.200", body: { name: "Real", email: "r@y.co", "cf-turnstile-response": "good" } })).stored === true, "a real visitor after them is stored: refused posts never spend the inbox-wide minute");
   // the same 60 refused through a bad field, a credential value and the honeypot
   for (let i = 0; i < 20; i++) await rejects(W.post(idA, { origin: ORIGIN, ip: `198.19.${i}.1`, body: { email: "x@y.co" } }));
-  for (let i = 0; i < 20; i++) await rejects(W.post(idA, { origin: ORIGIN, ip: `198.19.${i}.2`, body: { name: "x", email: "x@y.co", message: "my ssn is 123-45-6789", "cf-turnstile-response": "good" } }));
+  for (let i = 0; i < 20; i++) await rejects(W.post(idA, { origin: ORIGIN, ip: `198.19.${i}.2`, body: { name: "x", email: "not-an-email", "cf-turnstile-response": "good" } }));
   for (let i = 0; i < 20; i++) await W.post(idA, { origin: ORIGIN, ip: `198.19.${i}.3`, body: { name: "x", email: "x@y.co", _hp: "bot" } });
-  ok((await W.post(idA, { origin: ORIGIN, ip: "203.0.113.201", body: { name: "Real", email: "r@y.co", "cf-turnstile-response": "good" } })).stored === true, "nor do posts refused for a missing field, a credential value or a filled honeypot");
+  ok((await W.post(idA, { origin: ORIGIN, ip: "203.0.113.201", body: { name: "Real", email: "r@y.co", "cf-turnstile-response": "good" } })).stored === true, "nor do posts refused for a missing field, a mistyped field or a filled honeypot");
   // control: accepted posts still meet the inbox-wide minute
   let inboxLimited = null;
   for (let i = 0; i < fi.PER_INBOX_PER_MINUTE + 2 && !inboxLimited; i++) { const e = await rejects(W.post(idA, { origin: ORIGIN, ip: `100.64.${i}.9`, body: { name: `ok${i}`, email: "a@y.co", "cf-turnstile-response": "good" } })); if (e) inboxLimited = e; }
@@ -906,10 +1054,18 @@ let tsId = null;
   await svc.sweep();
   const digest = sent.find((m) => m.subject.includes("Leads"));
   ok(digest && digest.to === "owner@shop.test", "the digest goes to the email of the credits key that paid");
-  ok(digest && !digest.text.includes("Secret Person") && !digest.text.includes("private words") && !digest.html.includes("<b>") && /1 new submission/.test(digest.text), "the digest counts and links; it carries no submitted value and escapes the inbox name");
+  ok(digest && !digest.text.includes("Secret Person") && !digest.text.includes("private words") && !digest.html.includes("<b>") && /1 new submission/.test(digest.text) && !/removed/.test(digest.text), "the digest counts and links; it carries no submitted value and escapes the inbox name (control: no removed line when nothing was masked)");
   sent.length = 0;
   await svc.sweep();
   ok(!sent.some((m) => m.subject.includes("Leads")), "no second digest without new submissions");
+  // Masked posts: the next digest counts them by kind, never a value, then clears.
+  await svc.post(r.answer.id, { origin: ORIGIN, ip: "192.0.2.132", body: { name: "M1", email: "m@x.co", message: "ssn 123-45-6789, card 4111 1111 1111 1111" } });
+  await svc.post(r.answer.id, { origin: ORIGIN, ip: "192.0.2.133", body: { name: "M2", email: "m@x.co", message: "card 5555 5555 5555 4444" } });
+  sent.length = 0;
+  clock += DAY + 1000;
+  await svc.sweep();
+  const md = sent.find((m) => m.subject.includes("Leads"));
+  ok(md && /2 new submissions/.test(md.text) && md.text.includes("where it looked like a card number (2) or a Social Security number (1)") && !/4111|5555|6789/.test(md.text + md.html) && !("removedSinceDigest" in (await store.getInbox(r.answer.id))), `the digest counts masked posts by kind and clears the counts once sent (${md?.text.split("\n").find((l) => /removed/.test(l))})`);
   const o = await svc.create({ ...SPEC, name: "Other" }, { owner: "k_gone", ownerEmail: "gone@shop.test" });
   await o.settle(true);
   await svc.post(o.answer.id, { origin: ORIGIN, ip: "192.0.2.131", body: { name: "a", email: "a@b.co" } });
@@ -1006,6 +1162,10 @@ let tsId = null;
     const id = c.answer.id;
     const form = await fetch(`${base}/forms/${id}`, { method: "POST", redirect: "manual", headers: { origin: ORIGIN, "content-type": "application/x-www-form-urlencoded", "x-test-ip": "192.0.2.150" }, body: "name=Ada&email=ada%40x.co&message=hello" });
     ok(form.status === 303 && form.headers.get("location") === "https://shop.test/thanks" && form.headers.get("access-control-allow-origin") === ORIGIN, "a form post is stored and redirected (303) to the owner's page, with CORS for its origin");
+    // A redirected post with something masked: the 303 names the kinds in
+    // form_removed for the owner's page; the post is stored with the masks.
+    const formMasked = await fetch(`${base}/forms/${id}`, { method: "POST", redirect: "manual", headers: { origin: ORIGIN, "content-type": "application/x-www-form-urlencoded", "x-test-ip": "192.0.2.170" }, body: "name=Ada&email=ada%40x.co&message=ssn%20123-45-6789%20card%204111%201111%201111%201111" });
+    ok(formMasked.status === 303 && formMasked.headers.get("location") === "https://shop.test/thanks?form_removed=card_number%2Cssn", `a redirected post with something masked names the kinds in form_removed (${formMasked.headers.get("location")})`);
     const js = await fetch(`${base}/forms/${id}`, { method: "POST", headers: { origin: ORIGIN, "content-type": "application/json", "x-test-ip": "192.0.2.151" }, body: JSON.stringify({ name: "Bo", email: "bo@x.co" }) });
     const jsBody = await js.json();
     ok(js.status === 200 && jsBody.ok === true && !("masked" in jsBody) && !("note" in jsBody), "a fetch() JSON post is answered JSON");
@@ -1015,13 +1175,16 @@ let tsId = null;
     const jsCard = await fetch(`${base}/forms/${plain.answer.id}`, { method: "POST", headers: { origin: ORIGIN, "content-type": "application/json", "x-test-ip": "192.0.2.160" }, body: JSON.stringify({ name: "Bo", email: "bo@x.co", message: "4111 1111 1111 1111" }) });
     const jsCardBody = await jsCard.json();
     ok(jsCard.status === 200 && jsCardBody.ok === true && jsCardBody.masked === true && jsCardBody.note === fi.CARD_MASK_NOTE && !JSON.stringify(jsCardBody).includes("4111"), "a JSON post with a card number is stored and answered with the note that a number was removed");
+    const jsKey = await fetch(`${base}/forms/${plain.answer.id}`, { method: "POST", headers: { origin: ORIGIN, "content-type": "application/json", "x-test-ip": "192.0.2.163" }, body: JSON.stringify({ name: "Bo", email: "bo@x.co", message: `my ssn is 123-45-6789 and ${BIP39_ENGLISH.slice(40, 52).join(" ")}` }) });
+    const jsKeyBody = await jsKey.json();
+    ok(jsKey.status === 200 && jsKeyBody.masked === true && JSON.stringify(jsKeyBody.removed) === '["ssn","recovery_phrase"]' && jsKeyBody.note === fi.removedNote(["ssn", "recovery_phrase"]) && !JSON.stringify(jsKeyBody).includes("6789"), "a JSON post with an SSN and a phrase is stored and answered with the kinds and a note naming them, never 422");
     const txCard = await fetch(`${base}/forms/${plain.answer.id}`, { method: "POST", headers: { origin: ORIGIN, "content-type": "application/x-www-form-urlencoded", "x-test-ip": "192.0.3.161" }, body: "name=Ada&email=ada%40x.co&message=4111%201111%201111%201111" });
     const txText = await txCard.text();
     ok(txCard.status === 200 && txText === `Thanks, your message was sent.\n${fi.CARD_MASK_NOTE}\n` && !txText.includes("4111"), "a form post with a card number is answered with one added line saying a number was removed");
     const txPlain = await fetch(`${base}/forms/${plain.answer.id}`, { method: "POST", headers: { origin: ORIGIN, "content-type": "application/x-www-form-urlencoded", "x-test-ip": "192.0.4.162" }, body: "name=Ada&email=ada%40x.co&message=hello" });
     ok((await txPlain.text()) === "Thanks, your message was sent.\n", "control: a post with no card number is answered without that line");
     const kept = (await rsvc.read(plain.answer.id, plain.answer.readKey, {})).submissions.map((x) => x.fields.message);
-    ok(kept.filter((m) => m === fi.CARD_MASK).length === 2 && kept.includes("hello"), "both card posts are stored with the mask (control: the plain post as sent)");
+    ok(kept.filter((m) => m === fi.CARD_MASK).length === 2 && kept.includes("hello") && kept.includes(`my ssn is ${fi.MASKS.ssn} and ${fi.MASKS.recovery_phrase}`), "the masked posts are stored with their masks (control: the plain post as sent)");
     const mp = await fetch(`${base}/forms/${id}`, { method: "POST", headers: { origin: ORIGIN, "content-type": "multipart/form-data; boundary=x" }, body: "--x--" });
     ok(mp.status === 415, "a multipart (file) post is refused 415");
     const evil = await fetch(`${base}/forms/${id}`, { method: "POST", headers: { origin: "https://evil.test", "content-type": "application/json" }, body: JSON.stringify({ name: "x", email: "x@y.co" }) });
