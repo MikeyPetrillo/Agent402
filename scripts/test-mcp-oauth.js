@@ -799,7 +799,7 @@ try {
     ok(dirPrm.resource_documentation === `${SITE}/connectors/claude` && conPrm.resource_documentation === `${SITE}/llms.txt`, `the directory connector's metadata names its own documentation page; /mcp keeps /llms.txt (${dirPrm.resource_documentation}, ${conPrm.resource_documentation})`);
     const docs = await fetch(`${B}/connectors/claude`);
     const docsHtml = await docs.text();
-    ok(docs.status === 200 && /noindex/.test(docs.headers.get("x-robots-tag") || "") && /<meta name="robots" content="noindex/.test(docsHtml) && /Agent402 for Claude/.test(docsHtml), `GET /connectors/claude is served noindex (${docs.status}, ${docs.headers.get("x-robots-tag")})`);
+    ok(docs.status === 200 && /noindex/.test(docs.headers.get("x-robots-tag") || "") && /<meta name="robots" content="noindex/.test(docsHtml) && /Using Agent402 in Claude/.test(docsHtml), `GET /connectors/claude is served noindex (${docs.status}, ${docs.headers.get("x-robots-tag")})`);
     for (const p of ["/llms.txt", "/llms-full.txt", "/sitemap.xml", "/start", "/integrations"]) {
       const r = await fetch(B + p);
       const t = await r.text();

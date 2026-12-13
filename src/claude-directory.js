@@ -202,7 +202,7 @@ export function searchDirectory(entries, query, limit = 10) {
 /** What the directory connector says about itself at initialize. */
 export function directoryInstructions(baseUrl, { names = [] } = {}) {
   return [
-    "Agent402 for Claude: live data and document tools, each one named for its job.",
+    "Using Agent402 in Claude: live data and document tools, each one named for its job.",
     names.length ? `Tools: ${names.join(", ")}.` : "",
     `Paid tools draw on this account's prepaid Agent402 credits under the daily cap set at sign-in, and each answer states what it charged. ${DIRECTORY_SEARCH_NAME} finds a tool by keyword; credits.balance shows the balance and today's spend against the cap.`,
     `Change the cap or disconnect this app: ${baseUrl}/credits/account.`,
