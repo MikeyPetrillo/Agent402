@@ -108,6 +108,59 @@ try {
     ok(rpcSeen.includes("eth_sendRawTransaction"), "the seller verified the credential and broadcast it to its (local) chain client");
   }
 
+  // 2b. The credential the buyer signs in production (defaultCredentialFactory:
+  //     mppx's own client, tempo.charge in pull mode, the checked recipient
+  //     expected), built here with a throwaway key and a local chain client:
+  //     the reference seller serves it, and payTempo's signed-value check
+  //     passes it. This is the shape outside sellers receive from us, so a
+  //     seller-side rule change in mppx is met here before it is met live.
+  {
+    const { Mppx: ClientMppx, tempo: clientTempo } = await import("mppx/client");
+    const { privateKeyToAccount, generatePrivateKey } = await import("viem/accounts");
+    const acct = privateKeyToAccount(generatePrivateKey());
+    const buyerRpc = [];
+    const buyerClient = createClient({ chain: tempoChain, transport: custom({
+      async request({ method }) {
+        buyerRpc.push(method);
+        if (method === "eth_chainId") return `0x${TEMPO_CHAIN_ID.toString(16)}`;
+        if (method === "eth_call") return "0x";
+        if (method === "eth_estimateGas") return "0x186a0";
+        if (method === "eth_maxPriorityFeePerGas" || method === "eth_gasPrice") return "0x1";
+        if (method === "eth_getBlockByNumber") return { number: "0x1", baseFeePerGas: "0x1", timestamp: `0x${Math.floor(Date.now() / 1000).toString(16)}`, hash: "0x" + "ab".repeat(32) };
+        if (method === "eth_getTransactionCount") return "0x0";
+        throw new Error(`unexpected buyer RPC method ${method}`);
+      },
+    }) });
+    const client = ClientMppx.create({ methods: [clientTempo.charge({ account: acct, mode: "pull", expectedRecipients: [RECIPIENT], getClient: () => buyerClient })], polyfill: false });
+    let minted = null;
+    const before = served;
+    const r = await payTempo(URL_, { method: "POST", body: { q: "y" }, maxAtomic: 5000n, createCredential: async (res402) => (minted = await client.createCredential(res402)), proof: proofOk, onSigned: () => null });
+    ok(minted && served === before + 1 && /paid content/.test(JSON.stringify(r.result)), "a credential from mppx's own client (the production factory's shape) is paid and served by the reference seller");
+    const { Credential, Challenge } = await import("mppx");
+    const { Attribution } = await import("mppx/tempo");
+    const { TxEnvelopeTempo } = await import("ox/tempo");
+    const { decodeFunctionData } = await import("viem");
+    const { Abis } = await import("viem/tempo");
+    const cred = Credential.deserialize(minted);
+    const [call] = TxEnvelopeTempo.deserialize(cred.payload.signature).calls;
+    const { functionName, args } = decodeFunctionData({ abi: Abis.tip20, data: call.data });
+    ok(functionName === "transferWithMemo" && String(args[2]).toLowerCase() === Attribution.encode({ challengeId: cred.challenge.id, serverId: cred.challenge.realm }).toLowerCase() && Challenge.verify(cred.challenge, { secretKey: SECRET }), "its one transfer carries mppx's attribution memo bound to the seller's own challenge");
+  }
+
+  // 2c. The rule the seller added in mppx 0.22.4: an unsponsored pull
+  //     credential whose transfer carries no attribution memo bound to the
+  //     challenge is refused. Our buyer reports it as a failed purchase that
+  //     stays booked against the wallet (committed, at the signed amount):
+  //     the credential was handed over, and nothing here proves it unused.
+  {
+    const before = served;
+    let err = null;
+    try {
+      await payTempo(URL_, { method: "POST", body: {}, maxAtomic: 5000n, createCredential: (res402) => mintTempoTestCredential(res402, { override: { memo: "0x" + "00".repeat(32) } }), proof: proofOk, onSigned: () => null });
+    } catch (e) { err = e; }
+    ok(served === before && err && err.statusCode === 502 && err.committed === true && err.signedUsd === 0.002, `a credential without the challenge-bound memo is refused by the seller and kept committed at its signed amount (${err?.statusCode}, committed ${err?.committed}, ${err?.signedUsd})`);
+  }
+
   // 3. The same signed transaction again: the reference seller's replay store refuses it.
   {
     const before = served;
