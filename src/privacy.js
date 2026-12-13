@@ -269,10 +269,13 @@ so every claim below is verifiable in code.</p>
     our product analytics (PostHog) with the kind of check and a one-way digest of the id, never the seller looked
     up, so we can tell whether an install is used on more than one day. Setting <code>AGENT402_TELEMETRY=off</code>
     means the id is never made or sent. The record of payments that install makes stays on your computer;</li>
-${onrampConfig() !== null ? `<li id="onramp-session">when a payment our local install makes fails because its wallet holds too little, it sends
-    that wallet's public address to <code>/api/onramp-session</code>; we pass the address to Coinbase only to make a
-    one-time link to buy USDC for it, send Coinbase nothing else about you, and do not keep the address. What you enter
-    on Coinbase's page is covered by Coinbase's own privacy policy;</li>` : ""}
+${onrampConfig() !== null ? `<li id="onramp-session">a request for a one-time link to buy USDC, sent to <code>/api/onramp-session</code> by you,
+    your agent or our local install (a payment refused because its wallet holds too little, and our pages, offer it),
+    carries one wallet's public address and its network. We pass that address, the network and the asset (USDC) to
+    Coinbase only to make the link, and send Coinbase nothing else about you, not your IP address. We do not keep the
+    address: it is not logged, counted or stored. A refused payment's answer that offers the link repeats the paying
+    wallet's address to the caller that sent the payment and is not kept either. What you enter on Coinbase's page is
+    covered by Coinbase's own privacy policy;</li>` : ""}
     <li id="local-card">card payments you turn on in our local install run through your own Link account on your
     computer, and no card or Link account detail reaches us;</li>
     <li>for a decision bought on <code>/api/decide</code>, we keep the task you describe, the plan we

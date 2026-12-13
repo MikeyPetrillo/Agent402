@@ -27,6 +27,7 @@ import { HUMAN_PRODUCTS, humanCheckoutEnabled } from "./human-checkout.js";
 import { cardReportPriceRange } from "./report-tiers.js";
 import { BASE_NO_GAS_PLAIN } from "./base-no-gas.js";
 import { WALLET_NEW_COMMAND, RECEIPTS_COMMAND } from "./get-a-wallet.js";
+import { buyUsdcHtml } from "./onramp-offer.js";
 import { CHAIN_PAGES } from "./market-page.js";
 import { qrSvg } from "./qr-svg.js";
 import { COMPANY_MAILBOXES } from "./company.js";
@@ -241,10 +242,13 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
     credits ? `<li><strong>Credits by ${creditsPayShort()}.</strong> Prepaid credits at <a href="/credits" ${A}>/credits</a>: ${viaCredits ? "the connector above pays from your balance after an email sign-in, and " : ""}a credits key pays for most paid tools with no wallet.</li>` : "",
   ].filter(Boolean).join("\n        ");
 
+  // The one-time Buy USDC line, only while its route is on (src/onramp-offer.js).
+  const buyLine = buyUsdcHtml({ link: (href, label) => `<a href="${esc(href)}" ${A}>${esc(label)}</a>` });
   const walletSection = `<section id="fund" style="margin-bottom:24px;">
       <h2 ${H2}>Pay from a wallet</h2>
       <p class="ml-measure" ${P}>A wallet pays through the Agent402 npm server, which runs on your computer and needs Node.js. ${esc(wallet.warning)}</p>
       <p class="ml-measure" ${P}>No wallet yet? Run ${code(WALLET_NEW_COMMAND)} on your computer: it makes one, stores the key (never shown) and prints the address to fund.</p>
+      ${buyLine ? `<p class="ml-measure" ${P} data-buy-usdc>${buyLine}</p>` : ""}
       <ol class="ml-measure" style="padding-left:22px;margin:0 0 16px;color:var(--ink);font-size:var(--fs-base);line-height:1.6;">
         <li style="margin:0 0 8px;">Create a new wallet in a wallet app and copy its private key.</li>
         <li style="margin:0 0 8px;">Buy USDC on Base and send it to that wallet's address. Where you buy it, choose Base as the network.</li>

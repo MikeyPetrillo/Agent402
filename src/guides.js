@@ -23,6 +23,8 @@ import { routingProofSentence, routerRankingSentence } from "./routing-proof.js"
 import { mppEvmDiscoveryRails } from "./mpp-shim.js";
 import { mppOfferGateSentenceIfOffered } from "./mpp-offers.js";
 import { mppSessionsConfigured, mppSessionConfig, MPP_SESSIONS_GUIDE_SLUG } from "./mpp-sessions.js";
+import { onrampOffered, BUY_USDC_GUIDE_SLUG, BUY_USDC_LINE, BUY_USDC_EXPIRES_SECONDS } from "./onramp-offer.js";
+import { ONRAMP_SESSION_PATH } from "./onramp-session.js";
 import { FLAGSHIP_SLUGS, FLAGSHIP_MCP_NAMES } from "./mcp-flagship.js";
 import { creditsSalesEnabled, creditsPrepaymentPhrase, creditsPayPhrase, creditsPayShort } from "./credits-sales.js";
 import { TYPICAL_PRICE_RANGE } from "./typical-price-range.js";
@@ -207,6 +209,7 @@ const GUIDE_LINES = {
   "x402-seller-reliability": "Read a seller's reputation words before paying: what each metric means and how the router uses it.",
   "charge-ai-crawlers": "Put agent402-tollbooth in front of a site: people browse free, AI crawlers pay per request or solve a proof-of-work.",
   "usdc-model-gateway": "Call third-party models on the OpenAI-compatible wire format and pay each call in USDC, with no API key.",
+  [BUY_USDC_GUIDE_SLUG]: "A one-time link to buy USDC on Coinbase for the wallet your agent pays from.",
   "x402-vs-mpp": "What each protocol is, where they differ on the wire, and when the choice matters.",
   "buying-at-volume": "The limits and their Retry-After, retries that never pay twice, spend caps, job links and the errors to handle.",
   "content-pipeline": "Research, script, speech, images, transcripts, subtitles and dubbing, each stage one paid call from one wallet.",
@@ -968,6 +971,69 @@ accepts of a 402 only. An MPP challenge, the session challenge included, is
 bound by its own HMAC id per challenge and is not part of the signed offer.
 `;
     },
+  },
+  {
+    slug: "buy-usdc",
+    // BUY_USDC_GUIDE_SLUG (src/onramp-offer.js), written out so the page is
+    // dated by its own text (scripts/gen-page-dates.js entrySpans). Listed,
+    // linked and served only while the Onramp link route is on (the three
+    // CDP_ONRAMP_* settings).
+    shown: () => onrampOffered(),
+    metaDescription: "Short on USDC? Get a one-time link to buy it on Coinbase for the wallet your agent pays from, then pay on the same rails as before.",
+    title: "Buy USDC for the wallet your agent pays from",
+    description:
+      "Short on USDC? Get a one-time link to buy it on Coinbase for the wallet your agent pays from: how to ask for one, where it is offered, and what is sent.",
+    md: (baseUrl = "") => `
+${BUY_USDC_LINE}
+
+A paid call here is paid from a wallet, over the rails its 402 lists. When
+that wallet holds too little USDC on Base or Solana, this server makes a
+one-time link to Coinbase's own page to buy USDC for that one address. The
+link only funds the wallet: once the USDC arrives, you pay as before, on the
+same rails.
+
+## Ask for a link
+
+\`\`\`bash
+curl -X POST ${baseUrl}${ONRAMP_SESSION_PATH} \\
+  -H 'Content-Type: application/json' \\
+  -d '{"address":"0xYourWalletAddress","network":"base"}'
+\`\`\`
+
+The answer carries \`onrampUrl\`. Open it in a browser tab: Coinbase's page
+does not run inside a frame or an app's embedded web view. For a Solana
+wallet, send its address with \`"network":"solana"\`.
+
+- The link works once and expires in ${BUY_USDC_EXPIRES_SECONDS / 60} minutes, so ask for one only when someone will open it.
+- The request is JSON, is not served to pages on other sites, and is limited per caller.
+
+## Where it is offered
+
+- A paid call refused because the paying wallet holds too little on Base or
+  Solana: the 402 carries \`nextStep.buyUsdc\`, this same request filled in
+  for that wallet and network.
+- The npm server (\`agent402-mcp\`): when a payment from its own wallet is
+  refused for funds, its answer carries \`fundWallet.onrampUrl\`.
+- \`/api/pricing\` (\`payment.buyUsdc\`), \`/openapi.json\` and the
+  connector's \`payment.info\` describe the request.
+
+## On Coinbase's page
+
+Coinbase sells the USDC under its own terms. It may ask you to sign in or
+create a Coinbase account, the payment methods depend on where you live, it
+charges its own fees, and it is not offered in every country. Agent402 is not a party to that purchase and never receives the money.
+
+## What is sent, and what is kept
+
+We send Coinbase the wallet's public address, the network and the asset
+(USDC), and nothing else about you. We do not keep the address. More in our
+[privacy notice](/privacy#onramp-session).
+
+## Next
+
+- [How to pay](/how-to-pay): every way to pay a call.
+- [Fund a first wallet](/start#fund).
+`,
   },
   {
     slug: "x402-vs-mpp",
@@ -3736,7 +3802,7 @@ ${ledgerFooterCompact()}`;
 export function guideMarkdown(baseUrl, slug, catalog = null) {
   const found = visibleGuides().find((x) => x.slug === slug);
   if (!found) return null;
-  const md = typeof found.md === "function" ? found.md() : found.md;
+  const md = typeof found.md === "function" ? found.md(baseUrl) : found.md;
   const title = resolveRailCountTokens(found.title);
   const description = resolveGuideTokens(found.description, catalog);
   const body = String(resolveGuideTokens(md, catalog)).replace(/\]\(\/(?!\/)/g, `](${baseUrl}/`).trim();
@@ -3748,7 +3814,7 @@ export function guidePage(baseUrl, slug, catalog = null) {
   if (!found) return null;
   // A guide whose text reads a runtime switch (receipts, MPP) gives md as a
   // function, read at render, when the gates are mounted.
-  const md = typeof found.md === "function" ? found.md() : found.md;
+  const md = typeof found.md === "function" ? found.md(baseUrl) : found.md;
   const g = { ...found, title: resolveRailCountTokens(found.title), md: resolveGuideTokens(md, catalog), description: resolveGuideTokens(found.description, catalog) };
 
   const title = fitTitle([`${g.title} - Agent402`, g.seoTitle ? `${g.seoTitle} - Agent402` : "", g.seoTitle || g.title]);

@@ -31,6 +31,7 @@ import { classifySvmLayoutRefusal } from "./svm-layout-refusal.js";
 import { classifySettlementPending, isGatewayBatchedPayment, isGatewayBatchedRequest, PENDING_RETRY_AFTER_SECONDS, SETTLEMENT_FAILED_DETAIL, SETTLEMENT_PENDING_DETAIL } from "./gateway-wire.js";
 import { decodePaymentHeader } from "./payment-header.js";
 import { nextStepForRefusal } from "./next-step.js";
+import { buyUsdcOffer, onrampOffered, onrampNetworkOf } from "./onramp-offer.js";
 import { RAILS, GATED_RAILS } from "./rails.js";
 import { ALGORAND_MAINNET_LEGACY_CAIP2 } from "./avm-network.js";
 import { isNonDollarAsset } from "./non-dollar-assets.js";
@@ -444,6 +445,23 @@ export function hintForCredential(key, { now = Date.now } = {}) {
   return h;
 }
 
+/** The `buyUsdc` block for one refused payment's wallet, or null: off, a
+ *  Gateway deposit (funded by a deposit, not the wallet), a network the
+ *  route does not serve, or no payer read from the credential. The payer is
+ *  read from the request's own header at answer time; the hint store never
+ *  holds the address. */
+function buyUsdcFor(header, h, state, origin) {
+  if (state === "gateway-deposit-short" || !onrampOffered()) return null;
+  const p = decodePaymentHeader(typeof header === "string" ? header : "");
+  const caip2 = (typeof h?.network === "string" && h.network) || p?.accepted?.network || p?.network || "";
+  const network = onrampNetworkOf(caip2);
+  if (!network || !p) return null;
+  const address = network === "base"
+    ? p?.payload?.authorization?.from
+    : fundingPayerOf(p, { feePayer: p?.accepted?.extra?.feePayer });
+  return buyUsdcOffer({ origin: origin || "", caip2, address });
+}
+
 /** Express middleware: a 402 answered to a request that CARRIED the exact
  *  credential that failed gets its hint merged into the JSON body and a
  *  Retry-After that slows a loop. Requests with no payment header, a
@@ -523,6 +541,12 @@ export function verifyHintMiddleware({ origin = process.env.BASE_URL || null } =
           // A wallet that cannot cover the call: the same advice as fields (src/next-step.js).
           const nextStep = nextStepForRefusal(h);
           if (nextStep) req.__paymentNextStepState = nextStep.state; // for the funnel
+          // While the Onramp link route is on, a wallet short on Base or
+          // Solana is told how to ask for a one-time link to buy USDC for the
+          // same wallet on the same network (src/onramp-offer.js): an
+          // instruction, never a minted link.
+          const buyUsdc = nextStep ? buyUsdcFor(header, h, nextStep.state, origin) : null;
+          if (buyUsdc) nextStep.buyUsdc = buyUsdc;
           return origJson({ ...body, ...(h.reasonClass ? { reason: h.reasonClass } : {}), hint, retry: h.retry, ...(h.requote ? { requote: true } : {}), ...(h.needs ? { needs: h.needs } : {}), ...(h.balanceUsd != null ? { payerUsdcOnBase: Number(h.balanceUsd.toFixed(6)) } : {}), ...(nextStep ? { nextStep } : {}) });
         }
         // No facilitator hint means the payment never REACHED the facilitator:

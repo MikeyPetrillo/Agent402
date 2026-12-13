@@ -339,9 +339,10 @@ sanctions and other laws that apply to your payments. The default spend caps are
 off, and you are responsible for what your wallet signs. Credits and the hosted connector never pay another seller.
 If you turn it on, the local install can also pay a seller that takes cards through your own Link account: you approve
 each payment in Link, Link and Stripe process it under their own terms, and Agent402 never sees your card details.${onrampConfig() !== null ? ` When
-a payment fails because your wallet holds too little, the local install may show a link to Coinbase's own page to buy
-USDC for that wallet; Coinbase sells it to you under its own terms, and Agent402 is not a party to that purchase and
-never receives the money.` : ""}</p>
+a wallet holds too little USDC, the service, its answers and the local install may offer a one-time link to Coinbase's
+own page to buy USDC for that wallet. The link only funds the wallet you pay from. Coinbase sells the USDC to you under
+its own terms and fees, and may not offer it where you are; Agent402 is not a party to that purchase, never receives the
+money and does not refund it.` : ""}</p>
 <h2 id="refunds">Refunds</h2>
 <p><b>Refunds on-chain.</b> ${clause("ordinary-failure")} ${clause("charged-but-failed")} ${clause("unused-quote")}
 ${clause("repayment-process")} ${clause("repayment-proof")}

@@ -13,14 +13,22 @@
 //     minted, a limited caller a 429 with Retry-After, a failed mint a 503 that
 //     names no address, and a good one the hosted page URL; the address is
 //     never logged or echoed.
+// The Buy USDC offer (src/onramp-offer.js), offline:
+//   - a refused payment whose Base or Solana wallet is short carries
+//     nextStep.buyUsdc for the SAME wallet and network: an instruction to POST
+//     the route, never a minted link; nothing is minted per 402;
+//   - off, another network, a Gateway deposit and a refusal that is not about
+//     funds carry none (controls beside each).
 // Booted (FREE_MODE, port 0), twice:
-//   - off: the path is a 404, and /llms.txt, /openapi.json and /api/pricing read
-//     byte for byte as they do on;
-//   - on (a throwaway key): the route answers 400 for a bad address.
+//   - off: the path is a 404, and no page, index, openapi, pricing or
+//     payment.info answer names the route, the line or the guide;
+//   - on (a throwaway key): the route answers 400 for a bad address, and every
+//     surface carries the line once, the guide is served, and nothing grants a
+//     wildcard origin.
 //
 //   node scripts/test-onramp-session.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { generateKeyPairSync, createHash } from "node:crypto";
+import { generateKeyPairSync } from "node:crypto";
 import { bootServer } from "./lib/boot-server.js";
 
 const { onrampConfig, mintOnrampToken, createOnrampSessionRoute, onrampUrl, ONRAMP_ENV, ONRAMP_SESSION_PATH } = await import("../src/onramp-session.js");
@@ -103,15 +111,94 @@ function fakeRes() {
   ok(logs.length === 1 && !logs[0].includes(ADDR) && !logs[0].includes(ADDR.slice(2)), `a failed mint is logged without the address (${logs[0]})`);
 }
 
+// --- the 402 offer (src/verify-hint.js, src/onramp-offer.js) ---------------------------
+{
+  const { noteVerifyFailure, verifyHintMiddleware, _testResetForTest } = await import("../src/verify-hint.js");
+  const { buyUsdcOffer, buyUsdcGuide, onrampNetworkOf, BUY_USDC_LINE, BUY_USDC_GUIDE_PATH } = await import("../src/onramp-offer.js");
+  const { emptyWalletGuide } = await import("../src/next-step.js");
+  const PAYER = "0xc59e74eD6386B2a12d892fFf2509A6965a0498DC";
+  const REVERT = "[CDP (Base)] invalid_payload: contract call failed: unable to call contract: execution reverted";
+  const SIG = "0x" + "11".repeat(65);
+  const cred = (nonce, network = "eip155:8453") => ({ x402Version: 2, scheme: "exact", network, accepted: { scheme: "exact", network }, payload: { signature: SIG, authorization: { from: PAYER, to: "0x000000000000000000000000000000000000dEaD", value: "5000", validAfter: "0", validBefore: "9999999999", nonce } } });
+  const toHeader = (c) => Buffer.from(JSON.stringify(c)).toString("base64");
+  const mkRes = (status) => ({ statusCode: status, headersSent: false, headers: {}, out: null, setHeader(k, v) { this.headers[k] = v; }, json(b) { this.out = b; return this; } });
+  const REQS = (network = "eip155:8453") => ({ scheme: "exact", network, asset: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", amount: "5000", payTo: "0x000000000000000000000000000000000000dEaD" });
+  const withEnv = async (env, fn) => {
+    const prior = Object.fromEntries(Object.values(ONRAMP_ENV).map((k) => [k, process.env[k]]));
+    for (const k of Object.values(ONRAMP_ENV)) { if (env[k] === undefined) delete process.env[k]; else process.env[k] = env[k]; }
+    try { return await fn(); } finally { for (const [k, v] of Object.entries(prior)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } }
+  };
+  let n = 0;
+  const refused = async ({ network = "eip155:8453", reason = REVERT, balance = 0, payload } = {}) => {
+    const C = payload || cred(`0x${(++n).toString(16).padStart(64, "0")}`, network);
+    await noteVerifyFailure({ paymentPayload: C, network, reason, priceUsd: 0.005, requirements: REQS(network), now: () => Date.now(), balanceReader: async () => balance });
+    const r = mkRes(402); verifyHintMiddleware({ origin: "https://host.test" })({ headers: { "payment-signature": toHeader(C) } }, r, () => {}); r.json({ x402Version: 2, accepts: [] });
+    return r.out;
+  };
+  _testResetForTest();
+  ok(onrampNetworkOf("eip155:8453") === "base" && onrampNetworkOf("solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp") === "solana" && onrampNetworkOf("eip155:137") === null && onrampNetworkOf("constructor") === null, "the offer's networks: Base and Solana mainnet only");
+  await withEnv({}, async () => {
+    const out = await refused();
+    ok(out.nextStep?.state === "wallet-empty" && !("buyUsdc" in out.nextStep), "off: a short Base wallet's 402 carries nextStep and no buyUsdc");
+    ok(!JSON.stringify(out).includes("onramp") && !JSON.stringify(out).includes("Coinbase"), "off: the 402 names neither the route nor Coinbase");
+    ok(buyUsdcOffer({ caip2: "eip155:8453", address: PAYER }) === null && buyUsdcGuide("https://host.test") === null && !("buyUsdc" in emptyWalletGuide("https://host.test")), "off: no offer, no guide block, payment.info's emptyWallet unchanged");
+  });
+  await withEnv(ON, async () => {
+    const out = await refused();
+    const b = out.nextStep?.buyUsdc;
+    ok(b && b.method === "POST" && b.url === `https://host.test${ONRAMP_SESSION_PATH}` && b.body?.address === PAYER && b.body?.network === "base" && b.singleUse === true && b.expiresInSeconds === 300, `on: an empty Base wallet's 402 asks for a link for the same wallet and network (${JSON.stringify(b)?.slice(0, 160)})`);
+    ok(!/pay\.coinbase\.com|sessionToken|onrampUrl"/.test(JSON.stringify(out)), "on: the 402 carries the request, never a minted link (nothing is minted per 402)");
+    ok(!/\bfree\b|card|instant|one step/i.test(b.note) && /Coinbase's own page/.test(b.note) && /rails it already pays on/.test(b.note), "on: the note frames it as funding the wallet, with no free, card, instant or one-step claim");
+    const below = await refused({ balance: 0.002 });
+    ok(below.retry === "lower-price-route" && below.nextStep?.buyUsdc?.body?.address === PAYER, "on: a wallet under the price is offered the link beside the cheaper routes");
+    const covers = await refused({ balance: 12 });
+    ok(covers.retry === "fresh-authorization" && !covers.nextStep, "CONTROL on: a refusal that is not about funds carries no offer");
+    const polygon = await refused({ network: "eip155:137", reason: "insufficient_funds" });
+    ok(polygon.retry === "fund-wallet" && polygon.nextStep && !polygon.nextStep.buyUsdc, "on: a short wallet on a network the route does not serve gets nextStep without buyUsdc");
+    // Solana: the wallet is the transfer's signing authority, read from the payment itself.
+    const kit = await import("@solana/kit");
+    const u32 = (x) => { const a = new Uint8Array(4); new DataView(a.buffer).setUint32(0, x, true); return a; };
+    const u64 = (x) => { const a = new Uint8Array(8); new DataView(a.buffer).setBigUint64(0, BigInt(x), true); return a; };
+    const buyer = await kit.generateKeyPairSigner(), feePayer = await kit.generateKeyPairSigner(), dest = await kit.generateKeyPairSigner(), src = await kit.generateKeyPairSigner();
+    const ixs = [
+      { programAddress: kit.address("ComputeBudget111111111111111111111111111111"), accounts: [], data: new Uint8Array([2, ...u32(20000)]) },
+      { programAddress: kit.address("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"), accounts: [
+        { address: src.address, role: kit.AccountRole.WRITABLE },
+        { address: kit.address("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"), role: kit.AccountRole.READONLY },
+        { address: dest.address, role: kit.AccountRole.WRITABLE },
+        { address: buyer.address, role: kit.AccountRole.READONLY_SIGNER, signer: buyer },
+      ], data: new Uint8Array([12, ...u64(5000), 6]) },
+    ];
+    const msg = kit.pipe(kit.createTransactionMessage({ version: 0 }), (m) => kit.setTransactionMessageFeePayer(feePayer.address, m), (m) => kit.setTransactionMessageLifetimeUsingBlockhash({ blockhash: kit.blockhash("11111111111111111111111111111111"), lastValidBlockHeight: 0n }, m), (m) => kit.appendTransactionMessageInstructions(ixs, m));
+    const tx = kit.getBase64EncodedWireTransaction(await kit.partiallySignTransactionMessageWithSigners(msg));
+    const SOLNET = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp";
+    const solPayload = { x402Version: 2, accepted: { scheme: "exact", network: SOLNET, extra: { feePayer: feePayer.address } }, payload: { transaction: tx } };
+    const sol = await refused({ network: SOLNET, reason: "transaction_simulation_failed: Error processing Instruction 1: custom program error: 0x1 (insufficient funds)", payload: solPayload });
+    ok(sol.retry === "fund-wallet" && sol.nextStep?.buyUsdc?.body?.network === "solana" && sol.nextStep.buyUsdc.body.address === buyer.address, `on: a short Solana wallet is offered the link for its signing authority, never the fee payer (${JSON.stringify(sol.nextStep?.buyUsdc?.body)})`);
+    const g = buyUsdcGuide("https://host.test/");
+    ok(g && g.line === BUY_USDC_LINE && g.guide === `https://host.test${BUY_USDC_GUIDE_PATH}` && emptyWalletGuide("https://host.test").buyUsdc?.url === `https://host.test${ONRAMP_SESSION_PATH}`, "on: payment.info's emptyWallet carries the general request and the guide");
+    ok(buyUsdcOffer({ caip2: "eip155:8453", address: "not-an-address" }) === null && buyUsdcOffer({ caip2: SOLNET, address: PAYER }) === null, "on: an address that is not the network's shape gets no offer");
+  });
+}
+
 // --- booted, off and on -----------------------------------------------------------------
-const BASE_ENV = { FREE_MODE: "true", NODE_ENV: "test", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off" };
-const read = async (srv) => {
+const BASE_ENV = { FREE_MODE: "true", NODE_ENV: "test", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off", AGENT402_MCP_MAX_PER_MIN: "999999", AGENT402_MCP_MAX_PER_HOUR: "9999999" };
+const { BUY_USDC_LINE, BUY_USDC_GUIDE_PATH } = await import("../src/onramp-offer.js");
+// Every surface the offer is named on, and what each serves as text.
+const SURFACES = ["/llms.txt", "/llms-full.txt", "/openapi.json", "/api/pricing", "/start", "/how-to-pay", "/quickstart", "/docs", "/guides", "/sitemap.xml", "/privacy", "/terms"];
+const readAll = async (srv) => {
   const out = {};
-  // Each boot listens on its own port, which every surface names: read as one host.
-  for (const p of ["/llms.txt", "/openapi.json", "/api/pricing"]) out[p] = createHash("sha256").update((await (await fetch(`${srv.url}${p}`)).text()).split(srv.url).join("BASE").split(srv.url.replace(/^http:\/\//, "")).join("HOST")).digest("hex");
+  for (const p of SURFACES) out[p] = await (await fetch(`${srv.url}${p}`, { headers: { accept: "text/html,application/json,text/plain" } })).text();
+  const r = await fetch(`${srv.url}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "payment.info", arguments: {} } }) });
+  const t = await r.text();
+  const line = t.split("\n").find((l) => l.startsWith("data:"));
+  const rpc = JSON.parse(line ? line.slice(5) : t);
+  out["payment.info"] = JSON.stringify(rpc?.result?.structuredContent || rpc?.result?.content?.[0]?.text || "");
   return out;
 };
-let offSurfaces = null;
+// The line without its period: the short index ends it with the guide path.
+const LINE = BUY_USDC_LINE.replace(/\.$/, "");
+const NAMES = [ONRAMP_SESSION_PATH, LINE, BUY_USDC_GUIDE_PATH, "buyUsdc", "Get a one-time link"];
 {
   const env = { ...BASE_ENV };
   for (const k of Object.values(ONRAMP_ENV)) env[k] = "";
@@ -119,7 +206,13 @@ let offSurfaces = null;
   try {
     const r = await fetch(`${srv.url}${ONRAMP_SESSION_PATH}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ address: ADDR, network: "base" }) });
     ok(r.status === 404, `off: POST ${ONRAMP_SESSION_PATH} is a 404 (${r.status})`);
-    offSurfaces = await read(srv);
+    const g = await fetch(`${srv.url}${BUY_USDC_GUIDE_PATH}`);
+    ok(g.status === 404, `off: ${BUY_USDC_GUIDE_PATH} is a 404 (${g.status})`);
+    const texts = await readAll(srv);
+    for (const [p, text] of Object.entries(texts)) {
+      const named = NAMES.filter((x) => text.includes(x));
+      ok(text.length > 200 && named.length === 0, `off: ${p} names none of the offer's words${named.length ? ` (found ${named.join(", ")})` : ""}`);
+    }
   } finally { await srv.stop(); }
 }
 {
@@ -143,8 +236,27 @@ let offSurfaces = null;
     ok(own.status === 400, `CONTROL: after the refused cross-site calls, this address's own call is judged, not rate-limited (${own.status})`);
     const ctl = await fetch(`${srv.url}/api/pricing`, { headers: { origin: "https://other.example" } });
     ok(ctl.headers.get("access-control-allow-origin") === "*", "CONTROL: a public read route still answers every origin");
-    const on = await read(srv);
-    for (const p of Object.keys(on)) ok(on[p] === offSurfaces[p], `${p} reads byte for byte the same on and off`);
+    const guide = await fetch(`${srv.url}${BUY_USDC_GUIDE_PATH}`, { headers: { origin: "https://other.example" } });
+    const guideText = await guide.text();
+    ok(guide.status === 200 && guideText.includes(BUY_USDC_LINE) && guideText.includes(`${srv.url}${ONRAMP_SESSION_PATH}`), `on: ${BUY_USDC_GUIDE_PATH} is served with the line and this origin's route (${guide.status})`);
+    const texts = await readAll(srv);
+    const has = (p, x) => texts[p].includes(x);
+    ok(has("/llms.txt", `${LINE}: ${BUY_USDC_GUIDE_PATH}`), "on: /llms.txt carries the line and the guide");
+    ok(has("/llms-full.txt", BUY_USDC_LINE) && has("/llms-full.txt", "nextStep.buyUsdc"), "on: /llms-full.txt carries the line and the 402 field");
+    const spec = JSON.parse(texts["/openapi.json"]);
+    ok(spec.paths?.[ONRAMP_SESSION_PATH]?.post?.description?.startsWith(BUY_USDC_LINE) && spec.paths[ONRAMP_SESSION_PATH].post.security?.length === 0, "on: /openapi.json describes the route, opening with the line");
+    const pricing = JSON.parse(texts["/api/pricing"]);
+    ok(pricing.payment?.buyUsdc?.line === BUY_USDC_LINE && pricing.payment.buyUsdc.url === `${srv.url}${ONRAMP_SESSION_PATH}`, "on: /api/pricing names payment.buyUsdc");
+    for (const p of ["/start", "/how-to-pay", "/quickstart", "/docs"]) ok(has(p, `href="${BUY_USDC_GUIDE_PATH}"`) && has(p, "Get a one-time link</a> to buy it on Coinbase."), `on: ${p} carries the line, linked to the guide`);
+    ok(has("/guides", BUY_USDC_GUIDE_PATH) && has("/sitemap.xml", `${BUY_USDC_GUIDE_PATH}<`), "on: the guide is listed on /guides and in the sitemap");
+    ok(has("payment.info", "buyUsdc") && has("payment.info", ONRAMP_SESSION_PATH), "on: the hosted payment.info carries emptyWallet.buyUsdc");
+    ok(has("/privacy", 'id="onramp-session"') && /not logged, counted or stored/.test(texts["/privacy"]) && /does not refund it/.test(texts["/terms"]), "on: /privacy and /terms say what goes to Coinbase and what is not kept");
+    // Factual mention only: no logo, no partnership wording, no wildcard origin on the route.
+    for (const [p, text] of Object.entries(texts)) {
+      const partner = /powered by coinbase|in partnership with coinbase|coinbase partner|official coinbase|integrated with coinbase|coinbase-logo|coinbase\.svg|coinbase\.png/i.exec(text);
+      ok(!partner, `on: ${p} carries no Coinbase logo or partnership wording${partner ? ` (${partner[0]})` : ""}`);
+    }
+    for (const p of ["/llms.txt", "/start", "/how-to-pay"]) ok(!/(buy|buying) (it|usdc)[^.]{0,40}\b(free|instantly|in one step|with a card)\b/i.test(texts[p]), `on: ${p} makes no free, instant, one-step or card claim about the buy`);
   } finally { await srv.stop(); }
 }
 
