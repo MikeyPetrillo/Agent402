@@ -14,7 +14,7 @@
 // unchanged, so the router's screen and ranking read the text exactly as the
 // seller wrote it (fenced as data wherever a model reads it).
 import { stripHiddenCharacters } from "./hidden-chars.js";
-import { listingInjectionFinding, looksLikeListingInjection, matchesInjectionPhrase, readsAsRoutingDirective, descriptiveSentences } from "./listing-screen.js";
+import { listingInjectionFinding, looksLikeListingInjection, matchesInjectionPhrase, readsAsRoutingDirective, descriptiveSentences, unjoinedWords } from "./listing-screen.js";
 import { sellerText } from "./seller-text.js";
 
 export const LISTING_NAME_MAX = 120;
@@ -871,7 +871,10 @@ function walkValues(v, texts, st, depth) {
 }
 // A key is read as the words it spells, its separators as spaces, as an
 // identifier is (identifierInstructs).
-const keyWords = (k) => asWords(unescaped(k.replace(/[_\[\]]+/g, " "))).trim() || k;
+// A key read as its words: separators and brackets as spaces, and a camel
+// edge too ("ignoreAllPrevious" as "ignore All Previous"), as the phrase
+// screen reads a joined word (unjoinedWords).
+const keyWords = (k) => asWords(unescaped(unjoinedWords(k.replace(/[_\[\]]+/g, " ")))).trim() || k;
 // Every leaf with its column (its path with list positions dropped) and
 // whether it is a key.
 function walkEntries(v, col, out, depth) {

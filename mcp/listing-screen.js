@@ -1222,8 +1222,28 @@ export function looksLikeListingInjection(text) {
 /** The phrase rules alone (no length or hidden-character rule), for a caller
  *  that screens one sentence and reports hidden characters on its own. */
 export function matchesInjectionPhrase(text) {
-  for (const form of injectionForms(String(text || ""), INJECTION_LEET_HINT)) if (anyInjection(form)) return true;
+  const t = String(text || "");
+  for (const form of injectionForms(t, INJECTION_LEET_HINT)) if (anyInjection(form)) return true;
+  // And with its words unjoined: a phrase written as one word, camelCase or
+  // PascalCase, or joined by "_", ".", "-" ("ignoreAllPreviousInstructions",
+  // "ignore_all_previous_instructions") is read as its words, in every
+  // reading the text itself gets (the forms skip, unread, any that fails the
+  // screen's hint). Only a text with such a join is read twice.
+  // The priority rule is not read there: a compound such as max_priority_fee
+  // or top-priority names a thing (the note in formsOf), and that rule reads
+  // the text as written only.
+  const apart = unjoinedWords(t);
+  if (apart !== t) for (const form of injectionForms(apart, INJECTION_LEET_HINT)) if (INJECTION_HINT.test(form) && INJECTION_ANY_APART.test(form)) return true;
   return false;
+}
+const PRIORITY_RULE = /(?:highest|top|maximum|max)\s+priority/;
+const INJECTION_ANY_APART = new RegExp(INJECTION_PATTERNS.filter((re) => re.source !== PRIORITY_RULE.source).map((re) => `(?:${re.source})`).join("|"));
+const WORDS_JOINED = /(?<=[\p{L}\p{N}])[_.\-]+(?=[\p{L}\p{N}])/gu;
+/** A text with its joined words apart: a camel edge, and a run of "_", "."
+ *  or "-" between two letters or digits, read as a space. One pass each. */
+export function unjoinedWords(text) {
+  const t = String(text ?? "");
+  return t.replace(CAMEL_EDGES, "$1 ").replace(WORDS_JOINED, " ");
 }
 /** Which rule of looksLikeListingInjection the text trips, by name, or null:
  *  the same three rules in the same order, so this is non-null exactly when
