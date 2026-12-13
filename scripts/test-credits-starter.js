@@ -211,8 +211,18 @@ const rf2 = await cr.requestRefundFor(made.keyId, "promo@example.com");
 ok(rf2.status === "promotional" && !stripeCalls.some(([k]) => k === "refund"), "the balance page's refund request answers the same");
 ok(cr.authorize(KEY, 0.01).ok === true, "and the key keeps working after it");
 // never topped up
-let topErr = null; try { await cr.createTopupCheckout(made.keyId, "credits-20", { email: "promo@example.com" }); } catch (e) { topErr = e; }
-ok(topErr && !stripeCalls.some(([k]) => k === "checkout"), `a starter balance cannot be topped up: no checkout is opened (${topErr?.message?.slice(0, 60)})`);
+let topErr = null; try { await cr.createTopupCheckout(made.keyId, "promo@example.com", "credits-20"); } catch (e) { topErr = e; }
+ok(topErr && /starter balance cannot be topped up/.test(topErr.message) && topErr.message.includes(STARTER_NO_CASH_SENTENCE) && !stripeCalls.some(([k]) => k === "checkout"), `a starter balance cannot be topped up: no checkout is opened (${topErr?.message?.slice(0, 60)})`);
+{
+  // control: a bought balance on the same account opens its top-up checkout
+  let ctlErr = null; try { await cr.createTopupCheckout(bought.keyId, "buyer@example.com", "credits-20"); } catch (e) { ctlErr = e; }
+  ok(!ctlErr && stripeCalls.some(([k]) => k === "checkout"), `control: a bought balance's top-up opens a checkout (${ctlErr?.message?.slice(0, 60) || "opened"})`);
+  // a paid top-up session that names a starter key (made before it was one, or forged) adds nothing and is refunded in full
+  sessions.cs_topup_starter = { id: "cs_topup_starter", mode: "payment", payment_status: "paid", payment_intent: "pi_ts", amount_total: 2000, customer_details: { email: "promo@example.com" }, metadata: { credits_pack: "credits-20", credits_topup: made.keyId, credits_account: "promo@example.com" } };
+  const before = cr.balance(KEY).balanceUsd;
+  const t = await cr.claim("cs_topup_starter");
+  ok(t.status !== "topped_up" && cr.balance(KEY).balanceUsd === before && stripeCalls.some(([k, a]) => k === "refund" && a.payment_intent === "pi_ts"), `a paid top-up of a starter balance adds nothing and is refunded in full (${t.status})`);
+}
 // never wound down, never paid share
 const plan = await cr.windDownPlan();
 ok(!plan.some((p) => p.keyId === made.keyId) && plan.some((p) => p.keyId === bought.keyId), "the wind-down plan never pays a starter balance (control: a bought balance is in it)");
@@ -266,6 +276,14 @@ ok(out.ok === false && out.reason === "insufficient" && out.starter === true, "a
   recordServedCall("weather-current", "usdc");
   const ctl = getStats({ wallet: "0x0", network: "base", toolCount: 1, baseUrl: "", prices: {} }).toolCallsServed;
   ok(ctl.viaUSDC === before.viaUSDC + 1 && getDailyCalls().reduce((s, d) => s + d.usdc, 0) === daily0 + 1, "control: the counters read here do move for a paid call (the method before this change fell through to viaUSDC)");
+  // The served-call writer in server.js names the method from the gate's mark,
+  // and the settlement block (PostHog settlement, route-purchase attribution,
+  // the sales ledger) is skipped for it: read from the source the server runs.
+  const { readFileSync } = await import("node:fs");
+  const srv = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  ok(/req\.creditsSettled \? \(req\.creditsStarter === true \? "starter" : "credits"\)/.test(srv) && /if \(!FREE_MODE && method !== "starter"\) whenTempoLedgerPayerKnown\(req, "sales"/.test(srv), "server.js books a starter call as method starter and skips its settlement and sale block");
+  const tc = readFileSync(new URL("../src/traffic-classifier.js", import.meta.url), "utf8");
+  ok(/const paidReceipt = res\.statusCode < 300 && req\.creditsStarter !== true && /.test(tc), "the traffic classifier never reads a starter call as a paid receipt");
   const { settledResponse } = await import("../src/funnel.js");
   const res = { statusCode: 200, getHeader: (k) => (k === "x-credits-balance" ? "0.24" : null) };
   ok(settledResponse({ creditsSettled: true, creditsStarter: true }, res) === false && settledResponse({ creditsSettled: true }, res) === true, "the funnel never reads a starter call as settled (control: a bought one is)");
