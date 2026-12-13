@@ -148,7 +148,7 @@ try {
       const between = html.slice(crumbEnd + 6, headAt);
       const head = html.slice(headAt, html.indexOf("</header>", headAt));
       ok(crumbEnd > 0 && headAt > 0 && /^\s*<div (?:class="[^"]*" )?id="app"[^>]*>$/.test(between), `${product}: the page head follows the breadcrumb with nothing between (${JSON.stringify(between.slice(0, 80))})`);
-      ok(/<div class="rpt-meta">/.test(head) && /<p class="lede">A real [^<]*generated for "/.test(head), `${product}: the page head holds the meta row and the lede`);
+      ok(/<div class="(?:ml-ph-meta )?rpt-meta">/.test(head) && /<p class="(?:ml-ph-lede )?lede">A real [^<]*generated for "/.test(head), `${product}: the page head holds the meta row and the lede`);
       ok(headAt > 0 && headAt < html.indexOf('class="report-actions') && html.indexOf('class="report-actions') < html.indexOf('id="report-body"'), `${product}: the actions and the document come after the page head`);
       ok(html.includes(`<div class="rpt-title rpt-title-print" aria-hidden="true">${escapeHtml(s.title)}</div>`) && !html.includes('<h1 class="rpt-title">'), `${product}: the document card keeps its title for print only`);
     }

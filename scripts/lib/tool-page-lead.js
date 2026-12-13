@@ -46,7 +46,8 @@ export function leadFaults(lead, about = "") {
 }
 
 const paragraphText = (html, cls) => {
-  const m = new RegExp(`<p class="${cls}"[^>]*>([\\s\\S]*?)</p\\s*>`, "i").exec(String(html ?? ""));
+  // The shell's page head pass (markPageHead) puts its ml-ph-* marks ahead of the page's own class.
+  const m = new RegExp(`<p class="(?:ml-ph-[\\w-]+ )*${cls}"[^>]*>([\\s\\S]*?)</p\\s*>`, "i").exec(String(html ?? ""));
   if (!m) return "";
   return stripTags(m[1], "").replace(/&nbsp;|&#160;/g, " ").replace(/&#39;|&rsquo;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 };

@@ -60,7 +60,8 @@ export function requiredLines(description) {
 }
 const flat = (s) => String(s || "").replace(/\s+/g, " ").trim();
 const blockText = (html, cls) => {
-  const m = new RegExp(`<p class="${cls}"[^>]*>([\\s\\S]*?)</p\\s*>`, "i").exec(html);
+  // The shell's page head pass (markPageHead) puts its ml-ph-* marks ahead of the page's own class.
+  const m = new RegExp(`<p class="(?:ml-ph-[\\w-]+ )*${cls}"[^>]*>([\\s\\S]*?)</p\\s*>`, "i").exec(html);
   return m ? flat(decodeEntities(stripTags(m[1], ""))) : "";
 };
 /** The description text a tool page shows: its lead and the paragraph under
@@ -86,7 +87,8 @@ ok(new Set(PAGE_SUMMARY).size === PAGE_SUMMARY.length, `the page-summary list na
   ok(requiredLines("Hashes a string.").length === 0, "control: a description with no credit or marking requires none");
   ok(pageDescriptionText('<p class="tp-lead">One two three four...</p><h2>Details</h2><p class="tp-sub tp-about">One two three four five. Six &amp; seven.</p>') === "One two three four five. Six & seven."
     && pageDescriptionText('<p class="tp-lead">One two three.</p><p class="tp-sub tp-about">Four <code>five</code>.</p>') === "One two three. Four five."
-    && pageDescriptionText('<p class="tp-lead">Only this.</p>') === "Only this.", "control: the page text is the lead and the Details paragraph, a cut lead read whole from Details");
+    && pageDescriptionText('<p class="tp-lead">Only this.</p>') === "Only this."
+    && pageDescriptionText('<p class="ml-ph-lede tp-lead">Marked lead.</p><p class="tp-sub tp-about">Then more.</p>') === "Marked lead. Then more.", "control: the page text is the lead and the Details paragraph, a cut lead read whole from Details, a lead the shell marked read the same");
 }
 // 3. The list is the set of tools that set the field.
 {
