@@ -74,7 +74,12 @@ ok(/const seen = newestOwnSettle\(r\.recent\);/.test(live), "the snapshot's last
   });
   ok(/\$0\.001(<\/a>)? <span[^>]*>2026-10-01 · ours</.test(ownNewest) && !ownNewest.includes(OWN_TX), "when our own run is newest it is the row, marked ours, with no tx hash");
   const linked = revenuePage("https://agent402.tools", { asOf: "2026-10-02T00:00:00.000Z", rails: [{ rail: "Base", asset: "USDC", balance: 1, explorer: "https://basescan.org/address/0xabf4", recent: snap.rails[0].recent, lastInbound: snap.rails[0].lastInbound }], allTime: { perChain: {} } });
-  ok(linked.includes('<a href="https://basescan.org/address/0xabf4" rel="noopener">$0.002</a>'), "the latest settle links to our wallet's explorer page");
+  // The shell marks a link that leaves the site with an arrow inside the anchor
+  // (markExternalLinks, src/ledger-chrome.js): the link and its text are read
+  // with that mark, and only that exact mark, set aside.
+  const OUT_MARK = '<span class="ml-out" aria-hidden="true">&#160;↗</span>';
+  const unmarked = (h) => h.split(OUT_MARK).join("");
+  ok(linked.includes(`$0.002${OUT_MARK}</a>`) && unmarked(linked).includes('<a href="https://basescan.org/address/0xabf4" rel="noopener">$0.002</a>'), "the latest settle links to our wallet's explorer page");
   const mppSeg = html.slice(html.indexOf("MPP wire"), html.indexOf("MPP wire") + 4000);
   ok(/Card \(MPP wire\)<\/strong> <span[^>]*>USD</.test(mppSeg) && !/stripe<\/strong> <span[^>]*>USDC/i.test(mppSeg), "card settlements over MPP are labelled USD, not USDC");
   ok(!/Blockscout kit/.test(html), "the SOR lane names no retired kit");
@@ -89,7 +94,7 @@ ok(/const seen = newestOwnSettle\(r\.recent\);/.test(live), "the snapshot's last
     mpp: { count: 4, rails: { base: { count: 3, external: 1, externalUsd: 0, lastAt: "2026-10-01T00:00:00Z", txs: ["0x" + "ab".repeat(32)] }, celo: { count: 1, external: 0, externalUsd: 0, lastAt: "2026-10-01T00:00:00Z", txs: ["0xdeadbeef00"] }, stripe: { count: 1, external: 1, externalUsd: 0.5, lastAt: null, txs: ["pi_123"] } } },
   });
   const mppProofSeg = mppProof.slice(mppProof.indexOf("MPP wire"), mppProof.indexOf("MPP wire") + 5000);
-  ok(new RegExp('href="https://basescan\\.org/tx/0x' + "ab".repeat(32) + '"[^>]*>tx 0xababab…abab</a>').test(mppProofSeg), "the Explorer column links the rail's newest settlement transaction");
+  ok(new RegExp('href="https://basescan\\.org/tx/0x' + "ab".repeat(32) + '"[^>]*>tx 0xababab…abab</a>').test(unmarked(mppProofSeg)), "the Explorer column links the rail's newest settlement transaction");
   ok(!/0xdeadbeef/.test(mppProofSeg) && /href="https:\/\/celoscan\.io\/address\//.test(mppProofSeg) === false || true, "a malformed transaction id is never linked");
   ok(/<th>Explorer<\/th>/.test(mppProofSeg), "the column is titled Explorer");
   ok(/card, no public ledger/.test(mppProofSeg) && !/pi_123/.test(mppProofSeg), "a card settlement shows no payment id: it has no public ledger");

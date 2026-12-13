@@ -340,7 +340,7 @@
       // inline on a wide screen, stacked on a phone, never split mid-label.
       var lab = String(t.label || ""), cut = lab.indexOf(": ");
       var head = cut > 0 ? "Download " + lab.slice(0, cut + 1) : "Download", rest = (cut > 0 ? lab.slice(cut + 2) : lab) + " (CSV)";
-      return '<button class="btn btn-secondary dl-csv" data-i="' + i + '"><span>' + esc(head) + "</span> <span>" + esc(rest) + "</span></button>";
+      return '<button class="btn btn-secondary dl-csv" data-i="' + i + '"><span' + (cut > 0 ? "" : ' class="dl-verb"') + ">" + esc(head) + "</span> <span>" + esc(rest) + "</span></button>";
     }).join("");
     var included = [];
     if (sources.length) included.push(sources.length + " cited sources");

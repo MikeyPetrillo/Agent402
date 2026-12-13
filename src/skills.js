@@ -2995,7 +2995,7 @@ const SKILLS_CSS = `
 /* The two-way comparison keeps every label and figure on one line; on a phone its cells take a narrower inset so the three columns fit. */
 .sk-cmp th, .sk-cmp td { white-space:nowrap; }
 @media (max-width:600px){ .sk-cmp th, .sk-cmp td { padding-left:8px !important; padding-right:8px !important; } .sk-cmp th:first-child, .sk-cmp td:first-child { padding-left:16px !important; } }
-.sk-cardgrid { display:grid; grid-template-columns:repeat(3,1fr); gap:1px; background:var(--hairline); border:1px solid var(--hairline); }
+.sk-cardgrid { display:grid; grid-template-columns:repeat(3,1fr); gap:1px; background:var(--hairline); border:1px solid var(--hairline); border-radius:var(--radius); overflow:hidden; }
 @media (max-width:900px){ .sk-cardgrid { grid-template-columns:repeat(2,1fr); } }
 @media (max-width:640px){ .sk-cardgrid { grid-template-columns:1fr; } }
 .sk-flagship { display:flex; flex-direction:column; gap:11px; padding:24px; background:var(--card); color:inherit; text-decoration:none; }
@@ -3174,7 +3174,7 @@ export function skillsIndex(baseUrl) {
   </div>
   <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);max-width:700px;margin:0 0 28px;">Every pack publishes its tool sequence before you pay: the same inputs run the same steps in the same order.</p>
   <div class="sk-cardgrid">${flagshipCardsHtml}</div>
-  <div style="border:1px solid var(--hairline);border-top:none;background:var(--footer-bg);padding:22px 24px;">
+  <div style="border:1px solid var(--hairline);border-radius:var(--radius);background:var(--footer-bg);padding:22px 24px;margin-top:var(--sp-4);">
     <div class="ml-meta" style="font-size:var(--fs-2xs);letter-spacing:.14em;text-transform:uppercase;color:var(--faint);margin:0 0 14px;"><span>${rest.length} more</span></div>
     <div class="sk-rest-grid" style="display:flex;flex-wrap:wrap;gap:8px;">${restChipsHtml}</div>
   </div>

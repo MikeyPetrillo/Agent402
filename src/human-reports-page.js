@@ -51,7 +51,8 @@ export const PAGE_HEAD_CSS = `
   .page-head h1{font-family:var(--font-body);font-weight:800;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.02em;margin:0;color:var(--ink);text-wrap:balance}
   .page-head .rpt-meta{margin-top:12px}
   .page-head .lede{font-size:var(--fs-base);margin-top:12px}
-  @media (max-width:600px){.page-head h1{font-size:var(--fs-2xl)}}
+  /* On a phone the meta items stack, one per row: the page head's wider column left a report's date alone on a second row. */
+  @media (max-width:600px){.page-head h1{font-size:var(--fs-2xl)}.page-head .rpt-meta{flex-direction:column;align-items:flex-start}}
 `;
 export const REPORTS_CSS = `
   .wrap{max-width:940px;margin:0 auto;padding:0 var(--gutter)}
@@ -105,7 +106,7 @@ export const REPORTS_CSS = `
   .report h1{font-weight:800;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.02em;margin:0 0 6px;color:var(--ink)}.report h2{font-weight:700;font-size:var(--fs-xl);letter-spacing:-.02em;margin:28px 0 8px;color:var(--ink)}.report h3{font-weight:600;font-size:var(--fs-lg);margin:20px 0 6px;color:var(--ink)}
   .report p{color:var(--muted);margin:0 0 14px;line-height:1.65}.report a{word-break:break-word;color:var(--accent)}
   .report ol,.report ul{color:var(--muted);line-height:1.6}
-  .cite{font-family:var(--font-mono);font-size:var(--fs-code-inline);font-weight:500;color:var(--accent);vertical-align:super}
+  .cite{font-family:var(--font-mono);font-size:var(--fs-xs);font-weight:500;color:var(--accent);vertical-align:super}
   @keyframes sp{to{transform:rotate(360deg)}}
   .spin{display:inline-block;width:16px;height:16px;border:2px solid var(--dash);border-top-color:var(--ink);border-radius:50%;animation:sp var(--dur-spin) linear infinite;vertical-align:-3px;margin-right:8px}
   .status{background:var(--card);border:1px solid var(--hairline);border-radius:var(--radius);padding:44px 34px;text-align:center;margin-top:24px}
@@ -114,7 +115,7 @@ export const REPORTS_CSS = `
   /* Below a wide screen the actions fill their rows, so a row of one is a full-width action, never one left stranded. */
   @media (max-width:900px){.report-actions>*{flex:1 1 auto;justify-content:center}}
   .dl-csv>span{white-space:nowrap}
-  @media (max-width:600px){.report h1{font-size:var(--fs-2xl)}.dl-csv{display:inline-flex;flex-direction:column;align-items:flex-start;text-align:left}.report{padding:22px 18px}.report ol,.report ul{padding-left:22px}}
+  @media (max-width:600px){.report h1{font-size:var(--fs-2xl)}.dl-csv:has(>.dl-verb){display:inline-flex}.dl-csv:not(:has(>.dl-verb)){display:inline-flex;flex-direction:column;align-items:flex-start;text-align:left}.dl-csv>.dl-verb{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}.report{padding:22px 18px}.report ol,.report ul{padding-left:22px}}
   .keep-hint{color:var(--muted);font-size:var(--fs-sm);margin-top:8px;line-height:1.5}
 ${PAGE_HEAD_CSS}
   /* The document's own title prints in its letterhead; on a page with a page head it is shown only on paper. */

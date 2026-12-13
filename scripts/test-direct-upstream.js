@@ -850,7 +850,8 @@ const stop = (b) => b.srv.stop();
     ok(r.status === 200 && j.configured === true && j.upstreams?.direct && /no-store/.test(r.headers.get("cache-control") || ""), "with the token: the report, never cached");
     const html = await (await realFetch(`${b.url}/privacy`)).text();
     ok(html.includes("direct inference provider") && html.includes("Zero data retention is requested on every such call") && html.includes("calls to listed models") && !/open-weight/i.test(html), "/privacy carries the sentence while configured, naming listed models (the switch takes any id)");
-    const item = (html.match(/<li id="direct-inference">([\s\S]*?)<\/li>/) || [])[1] || "";
+    // The shell marks an off-site link with its arrow (markExternalLinks, src/ledger-chrome.js): read the item without it.
+    const item = ((html.match(/<li id="direct-inference">([\s\S]*?)<\/li>/) || [])[1] || "").replace(/<span class="ml-out" aria-hidden="true">&#160;↗<\/span>/g, "");
     ok(item.includes("Example &lt;Inference&gt; &amp; Co") && item.includes('<a href="https://example.com/privacy?a=1&amp;b=2" rel="noopener">its privacy policy</a>') && /zero data retention is requested on every such call/.test(item) && !html.includes("<Inference>"), `/privacy Third parties names the provider, escaped, with its policy link (${item.slice(0, 80)})`);
     ok(/processed and stored there, except where a provider listed under Third parties operates elsewhere, and AI model requests/.test(html) && !/as noted there/.test(html), "/privacy: the location sentence carries its exception while configured, pointing at nothing the item does not say");
     ok(/Zero data retention is requested on every such call\./.test(html) && !/the provider's gateway stores no prompts|keep no prompts or outputs|or refuses it/.test(html), "/privacy claims the zero-retention request and nothing about how the provider serves or refuses");

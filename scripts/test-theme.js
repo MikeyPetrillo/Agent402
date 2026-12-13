@@ -71,7 +71,7 @@ ok(!/<html[^>]*data-theme/.test(html) && !/<body[^>]*data-theme/.test(html), "th
 const siteChromeJs = readFileSync(new URL("../assets/js/site-chrome.js", import.meta.url), "utf8");
 const headOnly = html.slice(html.indexOf("<head>"), html.indexOf("</head>"));
 const themeInitJs = readFileSync(new URL("../assets/js/theme-init.js", import.meta.url), "utf8");
-ok(/<script src="\/js\/theme-init\.js\?v=[a-z0-9]+"><\/script>/.test(headOnly) && headOnly.indexOf("theme-init.js") < headOnly.indexOf("<style>"), "theme-init.js is in <head>, synchronous and before the styles, so the stored theme applies before first paint");
+ok(/<script src="\/js\/theme-init\.js\?v=[a-z0-9]+"><\/script>/.test(headOnly) && headOnly.indexOf("<style") > 0 && headOnly.indexOf("theme-init.js") < headOnly.indexOf("<style"), "theme-init.js is in <head>, synchronous and before the styles, so the stored theme applies before first paint");
 ok(/<script src="\/js\/site-chrome\.js\?v=[a-z0-9]+" defer><\/script>/.test(headOnly), "site-chrome.js loads deferred (it never blocks the first paint)");
 ok(/localStorage\.getItem\('a402-theme'\)/.test(themeInitJs) && /setAttribute\('data-theme','dark'\)/.test(themeInitJs) && themeInitJs.length < 1200, "theme-init.js reads the stored choice and stamps dark, nothing else");
 // Run theme-init.js for real: a stored choice wins; with none stored, the OS

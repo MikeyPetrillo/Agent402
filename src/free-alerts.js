@@ -415,7 +415,7 @@ export function alertFormHtml({ kind, target, source = "" } = {}) {
   const def = ALERT_KINDS[kind];
   if (!def || !target) return "";
   const fid = `al-${kind}-${String(target).replace(/[^a-z0-9]/gi, "").slice(0, 24)}`;
-  return `<form class="al-form" data-kind="${esc(kind)}" data-target="${esc(target)}" data-source="${esc(source)}" style="margin:22px 0 6px;padding:16px 18px;border:1px solid var(--hairline);background:var(--card);">
+  return `<form class="al-form" data-kind="${esc(kind)}" data-target="${esc(target)}" data-source="${esc(source)}" style="margin:22px 0 6px;padding:16px 18px;border:1px solid var(--hairline);border-radius:4px;background:var(--card);">
   <div style="font-family:var(--font-mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);margin-bottom:8px;">free alert</div>
   <label for="${fid}" style="display:block;font-weight:600;margin:0 0 10px;">${esc(def.cta(target))}</label>
   <div style="display:flex;gap:8px;flex-wrap:wrap;">

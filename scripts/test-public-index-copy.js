@@ -103,8 +103,12 @@ for (const value of ["robinhood", " Robinhood ,solana", "robinhood,stellar"]) {
 // --- name and policy URL: escaped, and linked only as a parsed https URL -----
 {
   let r = render({ FACILITATOR_PUBLIC_INDEX_CHAINS: "robinhood", ROBINHOOD_FACILITATOR_URL: "https://first.example.test", FACILITATOR_PUBLIC_INDEX_NAME: "Example Relay", FACILITATOR_PUBLIC_INDEX_POLICY_URL: "https://first.example.test/privacy" });
-  ok(r.p.includes('the facilitator that settles the payment (Example Relay, first.example.test, <a href="https://first.example.test/privacy" rel="noopener">its privacy policy</a>) publishes'), "name, host and policy link render beside each other");
-  ok(r.pt.replace(/ \)/g, ")").includes(`(Example Relay, first.example.test, its privacy policy) ${FIELDS}`), "the paragraph text with all three (the text reader spaces inline links)");
+  // The shell marks a link that leaves the site with an arrow inside the anchor
+  // (markExternalLinks, src/ledger-chrome.js): the link is read with that mark,
+  // and only that exact mark, set aside, and the text without its arrow.
+  const OUT_MARK = '<span class="ml-out" aria-hidden="true">&#160;↗</span>';
+  ok(r.p.includes(`its privacy policy${OUT_MARK}</a>`) && r.p.split(OUT_MARK).join("").includes('the facilitator that settles the payment (Example Relay, first.example.test, <a href="https://first.example.test/privacy" rel="noopener">its privacy policy</a>) publishes'), "name, host and policy link render beside each other");
+  ok(r.pt.replace(/ ?(?:&#160;|\u00a0)↗/g, "").replace(/ \)/g, ")").includes(`(Example Relay, first.example.test, its privacy policy) ${FIELDS}`), "the paragraph text with all three (the text reader spaces inline links)");
   r = render({ FACILITATOR_PUBLIC_INDEX_CHAINS: "robinhood", ROBINHOOD_FACILITATOR_URL: "https://first.example.test", FACILITATOR_PUBLIC_INDEX_NAME: '<img src=x onerror=alert(1)>"Relay"', FACILITATOR_PUBLIC_INDEX_POLICY_URL: "javascript:alert(1)" });
   const li = r.p.slice(r.p.indexOf('id="public-settlement-index"'), r.p.indexOf('id="public-settlement-index"') + 1200);
   ok(!li.includes("<img") && li.includes("&lt;img src=x onerror=alert(1)&gt;&quot;Relay&quot;") && !li.includes("javascript:") && !li.includes("<a "), "the name is escaped; a javascript: URL is not linked");

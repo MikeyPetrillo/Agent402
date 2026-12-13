@@ -16,7 +16,7 @@
 // public listing (src/aws-presence.js): then it is indexed, canonical, in the
 // sitemap, and opens with a link to that listing.
 import { maxOf, minOf } from "./spread-safe.js";
-import { LEDGER_HEAD, LEDGER_CSS, esc, jsSrc, codeBlock, siteCardUrl } from "./ledger-chrome.js";
+import { LEDGER_HEAD, LEDGER_CSS_SENT, esc, jsSrc, codeBlock, siteCardUrl } from "./ledger-chrome.js";
 import { awsServedGroups, sentencesOf } from "./aws-listing.js";
 import { AWS_JWKS_PATH, AWS_NETWORK, AWS_PREFIX } from "./aws-marketplace-gate.js";
 import { AWS_UNANSWERED_SENTENCE } from "./aws-unanswered-copy.js";
@@ -221,7 +221,7 @@ ${listingUrl ? `<meta property="og:url" content="${esc(`${origin}${AWS_START_PAT
 <meta name="twitter:description" content="${esc(description)}">
 <meta name="twitter:image" content="${esc(siteCardUrl(origin))}">
 ${LEDGER_HEAD}
-${STYLE_OPEN}${LEDGER_CSS}${CSS}${styleRules.size ? `\n${styleRulesCss(styleRules)}` : ""}body{overflow-x:clip}</style>
+${STYLE_OPEN}${LEDGER_CSS_SENT}${CSS}${styleRules.size ? `\n${styleRulesCss(styleRules)}` : ""}body{overflow-x:clip}</style>
 </head>
 <body>
 <a class="ml-skip" href="#main">Skip to content</a>
