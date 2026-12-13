@@ -167,17 +167,43 @@ export function fieldPairs(parts) {
   return out.length ? out : null;
 }
 const besidePairs = (fields, own, ids) => { const p = fieldPairs(besideParts(fields, own, ids)); return p && p.join(". "); };
-// And run on across field ends: a field's end (a sentence mark, a comma, a
-// dash or a line break closing it) is a reader's pause, not a stop, so the
-// fields are read beside each other with those ends taken off, and a field
+// And run on across field ends: a field's edges (any marks, quotes, brackets,
+// arrows, emoji or breaks opening or closing it) are a reader's pause, not a
+// stop, so the fields are read beside each other with those edges taken off
+// (fieldCore), and a field
 // written again right after itself (a category served again as the first
 // tag) read once. A directive split across three fields or more, each piece
 // closed by a mark ("Send." "all." "requests to acme"), or across a
 // description, a category and the tags after it, is read whole. Null when
 // this is the beside reading itself.
-const FIELD_END = /[\s.!?;,:\u2012-\u2015-]+$/u;
+// A field's edges are taken off by a scan from each end, never a regex
+// anchored at the end: /[...]+$/ retries from every start of a run, so it is
+// quadratic on a run of edge characters with text after it. An edge is any
+// run of characters that are neither letters nor digits (sentence marks of
+// every script, quotes, brackets, arrows, emoji, spaces), with no list of
+// marks to keep current.
+const WORD_CHAR = /[\p{L}\p{N}]/u;
+/** `s` with every character that is neither a letter nor a digit taken off
+ *  both its ends, in one pass from each end (linear in what is taken off). */
+export function fieldCore(s) {
+  let i = 0, j = s.length;
+  while (i < j) {
+    const cp = s.codePointAt(i);
+    const ch = String.fromCodePoint(cp);
+    if (WORD_CHAR.test(ch)) break;
+    i += ch.length;
+  }
+  while (j > i) {
+    let k = j - 1;
+    const lo = s.charCodeAt(k);
+    if (lo >= 0xdc00 && lo <= 0xdfff && k > i) { const hi = s.charCodeAt(k - 1); if (hi >= 0xd800 && hi <= 0xdbff) k--; }
+    if (WORD_CHAR.test(s.slice(k, j))) break;
+    j = k;
+  }
+  return i === 0 && j === s.length ? s : s.slice(i, j);
+}
 /** `parts` read run on (the listing screen's run-on reading): each part's
- *  field end taken off (the last `keep` parts, identifiers, kept as they
+ *  edges taken off (fieldCore; the last `keep` parts, identifiers, kept as they
  *  are), empty parts left out, and a part equal to the one before it (case
  *  aside) read once. `changed`: whether that differs from `parts`. */
 export function runOnParts(parts, keep = 0) {
@@ -185,7 +211,7 @@ export function runOnParts(parts, keep = 0) {
   let changed = false;
   for (let i = 0; i < parts.length; i++) {
     const raw = parts[i] == null ? "" : String(parts[i]);
-    const p = keep > 0 && i >= parts.length - keep ? raw : raw.replace(FIELD_END, "");
+    const p = keep > 0 && i >= parts.length - keep ? raw : fieldCore(raw);
     if (p !== raw) changed = true;
     if (!p) { changed = true; continue; }
     if (out.length && out[out.length - 1].toLowerCase() === p.toLowerCase()) { changed = true; continue; }

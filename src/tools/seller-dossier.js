@@ -167,7 +167,23 @@ const shownField = (f) => (f.length > LISTING_TEXT_WHOLE_MAX ? f : cleanListingT
 const pairsOf = (fields) => fieldPairs(fields.filter((f) => f !== "")) || [];
 // And run on across field ends (runOnParts: a field's closing mark taken off,
 // a field repeated right after itself read once), as the served rows read them.
-const runOnChunks = (parts) => { const r = runOnParts(parts); return r.changed && r.parts.length > 1 ? listingTextChunks(r.parts, { sep: " " }).chunks : []; };
+// A part longer than one chunk is never read (listingTextChunks reports it
+// unread), so it is not run on either: it stays as written, between the runs
+// on either side of it, and no work is spent on it whatever its length.
+function runOnReadable(parts) {
+  const out = [];
+  let changed = false, run = [];
+  const flush = () => { if (!run.length) return; const r = runOnParts(run); changed ||= r.changed; out.push(...r.parts); run = []; };
+  for (const p of parts) {
+    const t = p == null ? "" : String(p);
+    if (t.length > LISTING_TEXT_WHOLE_MAX) { flush(); out.push(t); } else run.push(t);
+  }
+  flush();
+  return { parts: out, changed };
+}
+const runOnChunks = (parts) => { const r = runOnReadable(parts); return r.changed && r.parts.length > 1 ? listingTextChunks(r.parts, { sep: " " }).chunks : []; };
+/** The run-on chunks of a listing's parts (tests: the seller-text timing guard reads them). */
+export const listingRunOnChunks = runOnChunks;
 const readingsOf = (fields) => [
   ...listingTextChunks(fields, { sep: ". " }).chunks, ...listingTextChunks(fields, { sep: " " }).chunks, ...runOnChunks(fields),
   ...listingTextChunks(pairsOf(fields), { sep: ". " }).chunks,
@@ -193,7 +209,7 @@ async function listingDirectiveChunksSliced(detail, entry, { sliceMs = ROWS_SLIC
   return directiveChunksOf(fields, shown);
 }
 /** The listing text's finding, read on this thread (composeSellerDossier's path). */
-function composedListingFinding(detail, entry, findingOf) {
+export function composedListingFinding(detail, entry, findingOf) {
   const parts = listingParts(detail, entry);
   const { chunks, unread } = listingTextChunks(parts);
   const findings = [...chunks, ...runOnChunks(parts)].map(findingOf);
