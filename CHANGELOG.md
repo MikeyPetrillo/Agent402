@@ -161,16 +161,18 @@ Index:
 - An outside seller's text in `sellerProvided` is read as it is served, every
   string at any depth (a nested record's keys and values, an MPP listing's
   realm, docs and provider labels, an endpoint's payment and example input):
-  after sentences are left out, after fields are cut or joined, and beside the
-  strings served next to it. A listing whose text reads as an instruction
-  there is marked and its description and tags are withheld, as for any marked
-  listing; elsewhere, such as sellers' names joined into one field, the text
-  is withheld and `sellerProvided.textWithheld` says so; a description whose
-  remaining sentences read as one together is withheld whole and its listing
-  is marked. Text past what one envelope serves is withheld and
-  `sellerProvided.textCut` says so; field names, receiving addresses and
-  payment offer tokens are carried as written, as data. The router's ranking
-  and decide's export leave out every listing the served screen marks.
+  after sentences are left out, after fields are cut or joined, beside the
+  strings served next to it, and run on across field ends (a closing mark or
+  line break taken off, a category served again as the first tag read once). A
+  listing whose text reads as an instruction there is marked and its
+  description and tags are withheld, as for any marked listing; elsewhere,
+  such as sellers' names joined into one field, the text is withheld and
+  `sellerProvided.textWithheld` says so; a description whose remaining
+  sentences read as one together is withheld whole and its listing is marked.
+  Text past what one envelope serves is withheld and `sellerProvided.textCut`
+  says so; field names, receiving addresses and payment offer tokens are
+  carried as written, as data. The router's ranking and decide's export leave
+  out every listing the served screen marks.
 
 ### 2026-12-13 (MPP sessions on polling tools)
 Payments:
