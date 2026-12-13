@@ -206,8 +206,6 @@ LLC: credit the entity, never a personal name.
   the main server signs requests to it over private networking; `.claude/rules/payments.md`).
 - `facilitator/`: self-hosted Stellar facilitator (own lockfile; redeploys only on
   `facilitator/**` changes).
-- `railway/`: the facilitator's and worker's Railway settings as config files (in effect once a
-  service's config-file path names one; `scripts/test-railway-config.js`). No variables or secrets.
 - `scripts/`: tests and ops (canaries, sweeps, corpus, refunds, backups).
 - `mcp/` (`agent402-mcp`), `tollbooth/`, `client/`, `adapters/`, `openclaw/` (`agent402-model-provider`):
   published packages. A package name starts with `agent402-` and carries no other party's mark; a

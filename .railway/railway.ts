@@ -19,6 +19,9 @@ import type { IntentServiceConfig } from "railway/iac";
 
 export const partial = "agent402";
 
+// Both services run one replica in this region.
+export const REGION = "us-west2";
+
 // Self-hosted Stellar facilitator. Redeploys only when its own tree or
 // Dockerfile changes (watch patterns).
 export const facilitatorConfig = {
@@ -34,6 +37,7 @@ export const facilitatorConfig = {
     restartPolicyType: "ON_FAILURE",
     restartPolicyMaxRetries: 5,
     numReplicas: 1,
+    multiRegionConfig: { [REGION]: { numReplicas: 1 } },
   },
 } satisfies IntentServiceConfig;
 
@@ -50,6 +54,7 @@ export const workerConfig = {
     restartPolicyType: "ON_FAILURE",
     restartPolicyMaxRetries: 5,
     numReplicas: 1,
+    multiRegionConfig: { [REGION]: { numReplicas: 1 } },
     sleepApplication: true,
   },
 } satisfies IntentServiceConfig;
