@@ -567,7 +567,7 @@ ${sepRowCss(".ml-meta", 10, { balance: true })}
 .ml-ph-in.ml-ph-in { padding-top: 0 !important; margin-top: 0 !important; }
 .ml-ph-h1.ml-ph-h1 { margin-top: 0 !important; margin-bottom: var(--h1-gap) !important; line-height: 1.02 !important; }
 .ml-ph-lede.ml-ph-lede { margin-top: 0 !important; }
-.ml-ph-meta.ml-ph-meta { margin-top: 0 !important; margin-bottom: var(--h1-gap) !important; padding-top: 0 !important; padding-bottom: 0 !important; }
+.ml-ph-meta.ml-ph-meta { margin-top: 0 !important; margin-bottom: var(--h1-gap) !important; }
 :where(span, time).ml-ph-meta { display: block; }
 .ml-ph-kept.ml-ph-kept { margin-top: 0 !important; margin-bottom: var(--crumb-gap) !important; padding-top: 0 !important; padding-bottom: 0 !important; }
 @media (max-width: 600px) {
@@ -1824,7 +1824,23 @@ export function markPageHead(html, { trailBefore = false } = {}) {
     // The lede is the paragraph under the h1, after a date or meta line that sits between them (its
     // text, or a row of spans); that line is marked too, so h1 to meta and meta to lede are each --h1-gap.
     const at = close + 5;
-    const lede = /^(\s*)(?:(<(span|div|time|p)\b[^>]*\bclass="[^"]*(?:date|updated|meta)[^"]*"[^>]*>)(?:[^<]|<(span|time|b|strong|em)\b[^>]*>[^<]*<\/\4>)*<\/\3>\s*)?(<p(?=[\s>])[^>]*>)/i.exec(s.slice(at, at + 2048));
+    let lede = /^(\s*)(?:(<(span|div|time|p)\b[^>]*\bclass="[^"]*(?:date|updated|meta)[^"]*"[^>]*>)(?:[^<]|<(span|time|b|strong|em)\b[^>]*>[^<]*<\/\4>)*<\/\3>\s*)?(<p(?=[\s>])[^>]*>)/i.exec(s.slice(at, at + 2048));
+    // A meta line with deeper markup (a row of chips), or one a module names itself with ml-ph-meta (a
+    // price badge): its close is found by depth, and it is marked like the simple line above.
+    if (!lede) {
+      const own = /^(\s*)(<(div|span)\b[^>]*\bclass="[^"]*(?:date|updated|meta)[^"]*"[^>]*>)/i.exec(s.slice(at, at + 4096));
+      if (own) {
+        const tagRe = new RegExp(`<(/?)${own[3]}\\b[^>]*>`, "gi");
+        tagRe.lastIndex = at + own[0].length;
+        let depth = 1, m, end = -1;
+        while (depth && (m = tagRe.exec(s)) && m.index < at + 4096) { depth += m[1] ? -1 : 1; if (!depth) end = m.index + m[0].length; }
+        const p = end > 0 ? /^\s*(<p(?=[\s>])[^>]*>)/i.exec(s.slice(end, end + 512)) : null;
+        if (p) {
+          if (!/\bml-ph-meta\b/.test(own[2])) marks.push([at + own[1].length, own[2], "ml-ph-meta"]);
+          marks.push([end + p[0].length - p[1].length, p[1], "ml-ph-lede"]);
+        }
+      }
+    }
     if (lede) {
       if (lede[2]) marks.push([at + lede[1].length, lede[2], "ml-ph-meta"]);
       marks.push([at + lede[0].length - lede[5].length, lede[5], "ml-ph-lede"]);

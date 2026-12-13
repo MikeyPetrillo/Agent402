@@ -76,7 +76,10 @@ async function pagesToRead() {
   const mapped = Object.keys(PAGE_SOURCES).filter((p) => !NOT_A_PAGE.test(p) && inSitemap.has(p));
   const families = [...FAMILY_SOURCES.map(([prefix]) => prefix), "/tools/", "/tools/category/", "/docs/", "/reports/sample/"];
   const samples = families.map((prefix) => listed.find((p) => p.startsWith(prefix) && !p.slice(prefix.length).includes("/") && !mapped.includes(p))).filter(Boolean);
-  return [...new Set([...mapped, ...samples])];
+  // Named templates a family sample may miss: the dossier (a report whose head carries a meta line and
+  // cited sources) is read on every run.
+  const named = ["/reports/sample/dossier"].filter((p) => inSitemap.has(p));
+  return [...new Set([...mapped, ...samples, ...named])];
 }
 
 // Runs in the page. Returns { sizes, colors, problems } for one layout.
@@ -308,6 +311,9 @@ function audit() {
       while (next && !shown(next) && !next.matches("p")) next = next.nextElementSibling;
       const meta = next && next.classList.contains("ml-ph-meta") && shown(next) ? next : null;
       const lede = meta ? meta.nextElementSibling : next;
+      // One line set between the h1 and a paragraph (a date row, a price badge) is the head's meta line and
+      // is marked as one, so its gaps are read too.
+      if (!meta && next && !next.matches("p") && shown(next) && next.getBoundingClientRect().height <= 120 && next.nextElementSibling && next.nextElementSibling.matches("p") && shown(next.nextElementSibling)) note("page-head", `a ${next.tagName.toLowerCase()} between the h1 and its lede is not marked as the head's meta line`, next);
       const gapOf = (a, b) => Math.round(b.getBoundingClientRect().top - a.getBoundingClientRect().bottom);
       if (meta && Math.abs(gapOf(hh, meta) - h1GapPx) > 2) note("page-head", `h1 to meta ${gapOf(hh, meta)}px (want ${h1GapPx})`, meta);
       if (lede && lede.matches("p") && shown(lede)) {
