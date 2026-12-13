@@ -1269,7 +1269,7 @@ jobs:
       - name: Offline suites (37 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a3 1
 
-      - name: Offline suites (58 scripts, one process each)
+      - name: Offline suites (59 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a3 2
 
   test-unit-a2:
@@ -1634,7 +1634,7 @@ jobs:
           SOCKET_API_TOKEN: ${{ secrets.SOCKET_API_TOKEN }}
         run: node scripts/socket-check.js
 
-      - name: Offline suites (57 scripts, one process each)
+      - name: Offline suites (58 scripts, one process each)
         env:
           # scripts/test-package-registry-sync.js: an npm version this run publishes is pending, not owed.
           AGENT402_PUBLISH_RUN: ${{ needs.markers.outputs.publish == 'true' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'publish') }}
