@@ -4,6 +4,7 @@
 // and the /mcp CORS stays wildcard-but-credential-free.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { spawn } from "node:child_process";
+import { request as httpRequest } from "node:http";
 import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, fail = 0;
@@ -208,6 +209,65 @@ const done = (code) => { try { child.kill("SIGKILL"); } catch { /* */ } process.
     for (const p of ["/credits/low-balance/off?key=ck_x&k=sig", "/credits/account/verify?t=tok", "/notify/stop?t=x&s=y", "/followups/stop?id=x&k=y", "/r/cs_test_abc", "/__operator/login"]) {
       const r = await get(p, "US");
       ok(!beacon(r), `${p}: a bearer link names no beacon host for a US visitor either (${r.status})`);
+    }
+    // A 304 revalidates the 200 a shared cache holds, and a cache may fold the
+    // 304's headers into that stored answer; Express removes Content-Type from
+    // the 304. So a conditional GET (If-None-Match with the 200's ETag, and
+    // If-Modified-Since with its Last-Modified) and a HEAD answer with exactly
+    // the 200's policy, for a visitor asked first and one who is not: no beacon
+    // host on a cached page, the region rule on a page the CDN does not keep.
+    // node:http, not fetch: fetch adds Cache-Control: no-cache to a request
+    // that carries a conditional header, and a server then never answers 304.
+    const rawAt = (origin) => (p, headers = {}, method = "GET") => new Promise((resolve, reject) => {
+      const rq = httpRequest(`${origin}${p}`, { method, headers }, (rs) => { rs.resume(); rs.on("end", () => resolve({ status: rs.statusCode, headers: { get: (n) => { const v = rs.headers[n.toLowerCase()]; return v == null ? null : String(v); } } })); });
+      rq.on("error", reject);
+      rq.end();
+    });
+    const raw = rawAt(base);
+    const fetchWith = (p, cc, extra = {}, method = "GET") => raw(p, { "cf-ipcountry": cc, ...extra }, method);
+    for (const [p, cached] of [["/", true], ["/pricing", true], ["/privacy", true], ["/tools/hash", false]]) {
+      for (const cc of ["DE", "GB", "US"]) {
+        const full = await fetchWith(p, cc);
+        const etag = full.headers.get("etag");
+        const lm = full.headers.get("last-modified");
+        const named = !cached && cc === "US";
+        ok(full.status === 200 && csp(full) && beacon(full) === named, `${p} 200, ${cc}: beacon ${named ? "named" : "not named"} (the rule the 304 must match)`);
+        const byTag = await fetchWith(p, cc, { "if-none-match": etag });
+        ok(etag && byTag.status === 304 && !byTag.headers.get("content-type") && csp(byTag) === csp(full), `${p} 304 on If-None-Match, ${cc}: the same policy as its 200 (${byTag.status}, beacon ${beacon(byTag)})`);
+        if (lm) {
+          const bySince = await fetchWith(p, cc, { "if-modified-since": lm });
+          ok(bySince.status === 304 && csp(bySince) === csp(full), `${p} 304 on If-Modified-Since, ${cc}: the same policy as its 200 (${bySince.status}, beacon ${beacon(bySince)})`);
+        }
+        const head = await fetchWith(p, cc, {}, "HEAD");
+        ok(head.status === 200 && csp(head) === csp(full), `${p} HEAD, ${cc}: the same policy as its 200 (beacon ${beacon(head)})`);
+      }
+    }
+    ok(!!(await fetchWith("/privacy", "US")).headers.get("last-modified"), "control: /privacy carries Last-Modified, so the If-Modified-Since case above ran");
+    // In process: a 304 is read as the type its 200 had, not as a page by
+    // default. A cacheable JSON answer on a page path keeps the policy its 200
+    // had (the strip is for documents), its 304 the same; an HTML page under
+    // /api gets the document headers on its 304 as on its 200.
+    {
+      const { default: express } = await import("express");
+      const { securityHeaders } = await import("../src/security-headers.js");
+      const app = express();
+      app.use(securityHeaders());
+      app.get("/x-data", (_q, r) => { r.set("Cache-Control", "public, max-age=60"); r.json({ a: 1 }); });
+      app.get("/api/x-page", (_q, r) => { r.set("Cache-Control", "public, max-age=60"); r.type("html").send("<!doctype html><title>t</title>"); });
+      const srv = app.listen(0);
+      await new Promise((r) => srv.once("listening", r));
+      const at = `http://127.0.0.1:${srv.address().port}`;
+      const rawLocal = rawAt(at);
+      const pair = async (p) => {
+        const a = await rawLocal(p, { "cf-ipcountry": "US" });
+        const b = await rawLocal(p, { "cf-ipcountry": "US", "if-none-match": a.headers.get("etag") });
+        return [a, b];
+      };
+      const [j200, j304] = await pair("/x-data");
+      ok(j200.status === 200 && beacon(j200) && j304.status === 304 && csp(j304) === csp(j200), `a cacheable JSON answer on a page path: its 304 carries its 200's policy (${j304.status}, beacon ${beacon(j304)})`);
+      const [h200, h304] = await pair("/api/x-page");
+      ok(h200.status === 200 && csp(h200) && !beacon(h200) && h304.status === 304 && csp(h304) === csp(h200) && h304.headers.get("x-frame-options") === h200.headers.get("x-frame-options"), `an HTML page under /api: its 304 carries its 200's document headers (${h304.status}, ${h304.headers.get("x-frame-options")})`);
+      await new Promise((r) => srv.close(r));
     }
     const { cdnBeaconAllowed, edgeCacheable, withoutBeacon, contentSecurityPolicy } = await import("../src/security-headers.js");
     ok(!cdnBeaconAllowed("/", "SE") && !cdnBeaconAllowed("/", "CH") && cdnBeaconAllowed("/", "US") && cdnBeaconAllowed("/", "") && !cdnBeaconAllowed("/credits/low-balance/off", "US"), "cdnBeaconAllowed reads the region and the path");
