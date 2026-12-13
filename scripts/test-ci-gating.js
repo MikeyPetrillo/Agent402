@@ -698,6 +698,11 @@ ok(!(jobs.publish?.steps || []).some((x) => /mcp-publisher/.test(String(x.run ||
   ok(/mcp-find-latest-version\.js --name "\$SERVER_NAME"/.test(run), "the latest version is read from our own entries, never another publisher's");
   ok(/nextCursor/.test(run) && /for page in 1 2 3 4 5/.test(run), "the registry walk reads every page (bounded)");
   ok(/head -60/.test(run) && /status --status deprecated/.test(run) && /::warning::failed to deprecate/.test(run) && run.indexOf("status --status deprecated") > run.indexOf("mcp-publisher publish"), "the deprecations run after the publish, at most 60 a run, each failure a warning");
+  // --skip-existing only where the fetched publisher lists it (an older pinned
+  // release would refuse an unknown flag), and the npm propagation 404 retry stays.
+  const code = run.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
+  ok(/if \.\.\/mcp-publisher publish --help 2>&1 \| grep -q -- '--skip-existing'; then skip="--skip-existing"; fi/.test(code) && /\$\(\.\.\/mcp-publisher publish \$skip 2>&1\)/.test(code) && !/mcp-publisher publish --skip-existing/.test(code), "the publish passes --skip-existing only when the publisher's own help lists it");
+  ok(/for attempt in 1 2 3 4 5 6 7 8 9/.test(code) && /grep -q "was not found \(status: 404\)"/.test(code), "the npm propagation 404 retry is kept beside it");
 }
 
 // THE REGISTRY STEP'S GITHUB API READS. The publisher's latest tag and its
