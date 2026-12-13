@@ -31,6 +31,44 @@ const isApiPath = (path) => {
   return EXTRA_API_PREFIXES.some((x) => p === x || p.startsWith(`${x}/`));
 };
 const HTML_TYPE_RE = /^\s*text\/html\b/i;
+// A 304 revalidates the 200 a cache holds, and its headers may be folded into
+// that stored answer, so it is decided as that 200 is. Express and the static
+// file server remove Content-Type before a bodiless 304 goes out; the type the
+// answer had at that moment is kept here (trackRemovedType below), so a 304 of
+// a page is read as the page. HEAD keeps its Content-Type and needs nothing.
+const REMOVED_TYPE = Symbol("removedContentType");
+function trackRemovedType(res) {
+  const removeHeader = res.removeHeader;
+  if (typeof removeHeader !== "function") return;
+  res.removeHeader = function (name) {
+    try {
+      if (typeof name === "string" && name.toLowerCase() === "content-type" && !res.headersSent) {
+        const v = res.getHeader("content-type");
+        if (v != null && v !== "") res[REMOVED_TYPE] = String(v);
+      }
+    } catch { /* the header goes either way */ }
+    return removeHeader.apply(this, arguments);
+  };
+}
+const headStatus = (res, headArgs) => (typeof headArgs[0] === "number" ? headArgs[0] : res.statusCode);
+// The answer's type as written, or, on a 304 that carries none, the type the
+// answer had before it was made bodiless ("" when none was ever set).
+function revalidatedType(res, headArgs) {
+  const now = headContentType(res, headArgs);
+  if (now || headStatus(res, headArgs) !== 304) return now;
+  return typeof res[REMOVED_TYPE] === "string" ? res[REMOVED_TYPE] : "";
+}
+// Whether the answer is a document: a 304 counts as the 200 it revalidates.
+function answerIsHtml(res, headArgs) {
+  return headIsHtml(res, headArgs) || HTML_TYPE_RE.test(revalidatedType(res, headArgs));
+}
+// Whether a policy naming the beacon must lose it: on a document the CDN may
+// keep, and on a 304 of one. A 304 whose type was never known is read as a
+// page (nothing in src answers one by hand today); the strip only narrows it.
+function beaconStripApplies(res, headArgs) {
+  if (headStatus(res, headArgs) === 304 && !revalidatedType(res, headArgs)) return edgeCacheable(res, headArgs);
+  return answerIsHtml(res, headArgs) && edgeCacheable(res, headArgs);
+}
 function headIsHtml(res, headArgs) {
   if (HTML_TYPE_RE.test(String(res.getHeader("content-type") || ""))) return true;
   for (const a of headArgs) {
@@ -59,7 +97,7 @@ function headContentType(res, headArgs) {
   return String(res.getHeader("content-type") || "");
 }
 function headIsInert(res, headArgs) {
-  const status = typeof headArgs[0] === "number" ? headArgs[0] : res.statusCode;
+  const status = headStatus(res, headArgs);
   if (status === 204 || status === 304) return true;
   return INERT_TYPE_RE.test(headContentType(res, headArgs));
 }
@@ -159,19 +197,22 @@ export function securityHeaders() {
       };
     }
     const api = isApiPath(req.path);
+    trackRemovedType(res);
     const writeHead = res.writeHead;
     res.writeHead = function (...args) {
       if (api) {
-        if (headIsHtml(res, args)) setDocumentHeaders(res);
+        if (answerIsHtml(res, args)) setDocumentHeaders(res);
         else if (!res.getHeader("content-security-policy") && !headIsInert(res, args)) res.setHeader("Content-Security-Policy", SANDBOX_CSP);
       }
       // A page the CDN may keep in its cache is handed to every visitor from
       // there, whatever country the request that filled it came from, so its
       // policy names no beacon host for anyone (edgeCacheable below). Only a
-      // page the CDN does not keep follows the country rule.
-      if (headIsHtml(res, args)) {
+      // page the CDN does not keep follows the country rule. A 304 is decided
+      // as the 200 it revalidates (beaconStripApplies), never by the
+      // Content-Type it no longer carries.
+      {
         const policy = res.getHeader("content-security-policy");
-        if (typeof policy === "string" && namesBeacon(policy) && edgeCacheable(res, args)) res.setHeader("Content-Security-Policy", withoutBeacon(policy));
+        if (typeof policy === "string" && namesBeacon(policy) && beaconStripApplies(res, args)) res.setHeader("Content-Security-Policy", withoutBeacon(policy));
       }
       const sources = res[STYLE_SOURCES];
       if (sources) {
