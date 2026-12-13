@@ -34,7 +34,7 @@
 // unfunded throwaway key (signing is local); nothing is paid.
 //
 //   node mcp/test-held-payments.js   (also run by mcp/test.js)
-import { mkdtempSync, rmSync, readFileSync, writeFileSync, statSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, readFileSync, writeFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { createServer } from "node:http";
@@ -42,7 +42,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { createHeldPayments, HELD_UNKNOWN_MAX_MS, ROWS_MAX } from "./held-payments.js";
-import { SpendLedger } from "./spend-ledger.js";
+import { SpendLedger, lockFile } from "./spend-ledger.js";
 import { OutsideCaps, sellerKeys } from "./outside-caps.js";
 import { spawn } from "node:child_process";
 import { Challenge } from "mppx";
@@ -157,6 +157,30 @@ const GONE = 2 ** 31 - 2;
   writeFileSync(file, "{ not json");
   ok(createHeldPayments({ file }).full(), "a file that cannot be read counts as full: nothing is sent it cannot count");
   console.log("held payments: takeover books outside rows, and no unexpired row is dropped ✓");
+}
+
+// ---- 1c) a lock another server holds, on a long path --------------------------
+// The warning keeps the first 160 characters of the reason, so the reason says
+// what to do before it names the path: on a long macOS path (a home folder
+// under /Users plus a nested config folder) the instruction is still read.
+{
+  const base = tmp();
+  const dir = join(base, "Library", "Application Support", "agent402-mcp-config-folder-with-a-long-name", "profiles", "work-account-with-a-long-name");
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, "spend.json");
+  ok(file.length > 160, `control: the path is longer than the warning keeps (${file.length} characters)`);
+  const warnings = [];
+  const store = createHeldPayments({ file, warn: (m) => warnings.push(m), alive: () => true });
+  const hold = lockFile(file);
+  ok(typeof hold === "function", "control: the test holds the file's lock");
+  try {
+    ok(Array.isArray(store.adopt()) && warnings.length === 1, `a takeover that cannot take the lock warns once (${warnings.length})`);
+    const reason = /\((.*)\); they are held in this process only$/.exec(warnings[0] || "")?.[1] || "";
+    ok(/^locked by another server; if no other copy is running, delete /.test(reason), `the kept reason says what to do before the path (${reason.slice(0, 80)})`);
+    ok(warnings[0].includes(file), "the warning names the file whole");
+  } finally { hold(); }
+  // Control: the same store with the lock free writes and warns nothing more.
+  ok(store.add(0.01, Date.now() + 60_000) && warnings.length === 1, "control: with the lock free the row is written and nothing more is warned");
 }
 
 // ---- stubs for the spawned server ------------------------------------------

@@ -98,7 +98,8 @@ export function createSpendBook({ file = null, now = () => Date.now() } = {}) {
       return { ok: true, spent };
     }
     const release = lockFile(file);
-    if (!release) throw new Error(`the spend record is locked by another writer (${file}.lock); if no other copy is running, delete that file. The payment was not sent.`);
+    // The instruction before the path, so a reader that shortens the message keeps it.
+    if (!release) throw new Error(`the payment was not sent: the spend record is locked by another writer; if no other copy is running, delete ${file}.lock`);
     try {
       const doc = readDoc();
       const cur = stateOf(doc);
