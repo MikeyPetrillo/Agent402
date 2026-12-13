@@ -20,9 +20,10 @@
 //
 //   node scripts/test-canary-leg-prices.js
 import "./lib/offline-stores.js";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { serverSource } from "./lib/server-source.js";
 
 const { costsOrStandIn } = await import("./lib/stand-in-costs.js");
 costsOrStandIn("test-canary-leg-prices");
@@ -59,7 +60,7 @@ for (const f of readdirSync(join(ROOT, "src", "tools")).filter((f) => f.endsWith
 }
 // The inline CATALOG entries of src/server.js: `"POST /api/render": {` then the
 // entry's own price line before the next entry starts.
-const serverSrc = readFileSync(join(ROOT, "src", "server.js"), "utf8");
+const serverSrc = serverSource();
 export function inlineCatalogPrices(src) {
   const out = new Map();
   const re = /^ {2}"((?:GET|POST) \/[^"\s]+)": \{\n((?:(?! {2}"(?:GET|POST) \/)[\s\S]){0,4000}?)^ {4}price: "([^"]+)"/gm;
