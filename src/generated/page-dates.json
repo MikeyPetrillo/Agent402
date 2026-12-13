@@ -10,7 +10,7 @@
     "src/aws-listing.js": "2026-12-04",
     "src/aws-start-page.js": "2026-12-12",
     "src/base-no-gas.js": "2026-12-12",
-    "src/blog.js": "2026-12-12",
+    "src/blog.js": "2026-12-13",
     "src/changelog.js": "2026-12-13",
     "src/coding-harness-pages.js": "2026-12-12",
     "src/company.js": "2026-12-12",
@@ -20,15 +20,15 @@
     "src/decide-page.js": "2026-12-12",
     "src/free-tool-pages.js": "2026-12-13",
     "src/glossary.js": "2026-12-12",
-    "src/guides.js": "2026-12-12",
+    "src/guides.js": "2026-12-13",
     "src/help-pages.js": "2026-12-12",
-    "src/how-to-pay.js": "2026-12-12",
+    "src/how-to-pay.js": "2026-12-13",
     "src/human-reports-page.js": "2026-12-12",
     "src/index-tools-page.js": "2026-12-12",
-    "src/integration-pages.js": "2026-12-12",
-    "src/learn.js": "2026-12-12",
+    "src/integration-pages.js": "2026-12-13",
+    "src/learn.js": "2026-12-13",
     "src/ledger-catalog.js": "2026-12-13",
-    "src/ledger-docs.js": "2026-12-12",
+    "src/ledger-docs.js": "2026-12-13",
     "src/ledger-home.js": "2026-12-12",
     "src/ledger-integrations.js": "2026-12-12",
     "src/ledger-leaderboard.js": "2026-12-12",
@@ -38,7 +38,7 @@
     "src/markets.js": "2026-12-12",
     "src/monitors-page.js": "2026-12-12",
     "src/mpp-market-page.js": "2026-12-11",
-    "src/pages.js": "2026-12-12",
+    "src/pages.js": "2026-12-13",
     "src/playground.js": "2026-12-12",
     "src/press-page.js": "2026-12-12",
     "src/programmatic-pages.js": "2026-12-12",
@@ -55,11 +55,11 @@
     "src/search-page.js": "2026-12-10",
     "src/security-page.js": "2026-12-12",
     "src/sell.js": "2026-12-12",
-    "src/seo.js": "2026-12-12",
+    "src/seo.js": "2026-12-13",
     "src/server.js": "2026-12-13",
-    "src/skill-md.js": "2026-12-12",
+    "src/skill-md.js": "2026-12-13",
     "src/skill-page-copy.js": "2026-12-11",
-    "src/skills.js": "2026-12-12",
+    "src/skills.js": "2026-12-13",
     "src/speech-page.js": "2026-12-12",
     "src/stable-error-code.js": "2026-12-11",
     "src/start-page.js": "2026-12-13",
@@ -203,7 +203,7 @@
     "src/tools/markdown-worker.js": "2026-12-07",
     "src/tools/market-calendar-data.js": "2026-11-24",
     "src/tools/market-computed.js": "2026-12-01",
-    "src/tools/mcp-package-kit.js": "2026-12-12",
+    "src/tools/mcp-package-kit.js": "2026-12-13",
     "src/tools/media-kit.js": "2026-12-12",
     "src/tools/memory.js": "2026-12-12",
     "src/tools/mev-and-l2-kit.js": "2026-12-11",
@@ -430,7 +430,7 @@
     },
     "/blog/pay-per-call-tools-on-arc": {
       "published": "2026-10-21",
-      "modified": "2026-12-12"
+      "modified": "2026-12-13"
     },
     "/blog/proof-of-work-free-tier": {
       "published": "2026-06-23",
@@ -446,7 +446,7 @@
     },
     "/guides/agent-hosts": {
       "published": "2026-08-27",
-      "modified": "2026-12-12"
+      "modified": "2026-12-13"
     },
     "/guides/agent-to-agent-payments": {
       "published": "2026-11-27",
@@ -534,7 +534,7 @@
     },
     "/guides/x402-in-5-minutes": {
       "published": "2026-06-13",
-      "modified": "2026-12-12"
+      "modified": "2026-12-13"
     },
     "/guides/x402-payments-toolkit": {
       "published": "2026-06-14",
@@ -586,7 +586,7 @@
     },
     "/integrations/mcp": {
       "published": "2026-09-24",
-      "modified": "2026-12-12"
+      "modified": "2026-12-13"
     },
     "/integrations/openai": {
       "published": "2026-09-24",
@@ -626,7 +626,7 @@
     },
     "/learn/mcp-payments": {
       "published": "2026-09-24",
-      "modified": "2026-12-12"
+      "modified": "2026-12-13"
     },
     "/learn/mpp": {
       "published": "2026-09-24",
