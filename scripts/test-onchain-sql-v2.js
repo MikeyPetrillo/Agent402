@@ -123,6 +123,26 @@ const w1 = await v1(WALK);
 ok(w1.windowed?.by === "day" && w1.rows.every((r) => r.stack_height === "2") && !("integerColumns" in w1), "control: onchain-sql's day walk answers as before");
 globalThis.fetch = async () => reply();
 
+// A result too large to send: the row-size measure runs (its own columns:
+// n, big, maxRow) and finds no row over the limit, then the small re-run
+// answers no rows. With no row to match, the measure's column types must not
+// be read as the buyer's: they are never kept on the call.
+const MEASURE = { result: [{ n: "0", big: "0", maxRow: "10" }], schema: { columns: [{ name: "n", type: "UInt64" }, { name: "big", type: "UInt64" }, { name: "maxRow", type: "UInt64" }] } };
+const tooLargeThen = (rerun) => { const sent = []; globalThis.fetch = async (url, init = {}) => {
+  const q = String(JSON.parse(init.body || "{}").sql || ""); sent.push(q);
+  if (/countIf\(/.test(q)) return J(200, MEASURE);
+  return sent.length === 1 ? J(500, { errorMessage: "internal" }) : J(200, rerun);
+}; return sent; };
+const ROWSQL = { sql: "SELECT block_number FROM base.blocks WHERE block_number < 0" };
+let sentQ = tooLargeThen({ result: [] });
+const empty = await v2(ROWSQL);
+ok(sentQ.some((q) => /countIf\(/.test(q)), `setup: the row-size measure ran (${sentQ.length} queries)`);
+ok(Array.isArray(empty.rows) && empty.rows.length === 0 && empty.integerColumns.length === 0 && empty.columnTypesRead === false, `zero rows after a measure: the measure's columns are not read as the buyer's (${JSON.stringify(empty.integerColumns)})`);
+sentQ = tooLargeThen({ result: [], schema: { columns: [{ name: "block_number", type: "UInt64" }] } });
+const emptyTyped = await v2(ROWSQL);
+ok(sentQ.some((q) => /countIf\(/.test(q)) && emptyTyped.rows.length === 0 && JSON.stringify(emptyTyped.integerColumns) === '["block_number"]' && emptyTyped.columnTypesRead === true, `CONTROL: zero rows with the buyer's own column types reads those (${JSON.stringify(emptyTyped.integerColumns)})`);
+globalThis.fetch = async () => reply();
+
 // The lean v2 refusal points at the v2 routes; v1's still at v1's.
 reply = () => J(500, { errorMessage: "internal" });
 const e2 = await lean2({ sql: "SELECT block_number FROM base.blocks" }).catch((x) => x);
