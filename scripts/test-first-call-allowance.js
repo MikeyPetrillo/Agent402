@@ -251,7 +251,12 @@ try {
   const conc = await Promise.all([0, 1, 2, 3, 4].map((i) => payCall(B, "hash", wC, { ip: `10.3.0.${i + 1}` })));
   const nGranted = conc.filter(granted).length;
   ok(conc.every((r) => r.status === 200) && nGranted === 1 && settles === s3 + 4, `concurrent first calls from one wallet: exactly one grant (granted ${nGranted}, settled ${settles - s3}, statuses ${conc.map((r) => r.status).join(",")})`);
-  ok(((await denied())["wallet already granted"] || 0) >= 5, "the losers (and the first wallet's later calls) were refused as already granted");
+  // A loser is refused before its claim either as already granted or, when
+  // its claim is read after another loser's settled sale is booked, as paid
+  // before (src/first-call-allowance.js reads the sales ledger first): both
+  // refuse the grant, so the count is the two together.
+  const d3 = await denied();
+  ok((d3["wallet already granted"] || 0) + (d3["paid before"] || 0) >= 5, `the losers (and the first wallet's later calls) were refused as already granted or paid before (${JSON.stringify(d3)})`);
   grants++; grantUsd += 0.001;
 
   // 4. A handler 4xx: no grant consumed, not charged; the next call is granted.
@@ -306,8 +311,9 @@ try {
   ok(r5b.status === 200 && !granted(r5b) && settles === s5 + expect5 + 1, `a route not listed settles normally (status ${r5b.status})`);
   // r5b booked a sale for 0xe2: its first hash call is not new.
   ok(await waitUntil(async () => ((await opJson(B, "/__operator/sales.json")).totals?.byRail?.["external:usdc"] ?? 0) >= salesBase + (settles - settlesBase), { stepMs: 100 }), "r5b's sale is booked inside the 60 s deadline");
+  const paidBefore5c = (await denied())["paid before"] || 0;
   const r5c = await payCall(B, "hash", wallet(0xe2), { ip: "10.5.0.3" });
-  ok(r5c.status === 200 && !granted(r5c) && settles === s5 + expect5 + 2 && (await denied())["paid before"] === 1, `a wallet with a prior paid sale gets no grant (status ${r5c.status})`);
+  ok(r5c.status === 200 && !granted(r5c) && settles === s5 + expect5 + 2 && (await denied())["paid before"] === paidBefore5c + 1, `a wallet with a prior paid sale gets no grant (status ${r5c.status})`);
   const ours = [...OUR_EVM_WALLETS][0];
   const r5d = await payCall(B, "hash", ours, { ip: "10.5.0.4" });
   ok(r5d.status === 200 && !granted(r5d) && settles === s5 + expect5 + 3 && (await denied())["own wallet"] === 1, `our own wallet gets no grant (status ${r5d.status})`);
