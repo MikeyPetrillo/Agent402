@@ -16,6 +16,22 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { htmlTagReader, textOutsideTags, textPartsOutsideTags, trailingArrow } from "../src/html-tags.js";
 import { markPageHead, markExternalLinks } from "../src/ledger-chrome.js";
 import { timeOurs } from "./lib/ours-clock.js";
+// The reference for the text readers: the pieces between tag spans, a span
+// being a "<" to the first ">" after it (what /<[^>]*>/g matched), read by a
+// scan of the string rather than a pattern replace.
+function tagSpansCut(s) {
+  const parts = [];
+  let piece = "", i = 0;
+  while (i < s.length) {
+    if (s[i] === "<") {
+      const close = s.indexOf(">", i + 1);
+      if (close >= 0) { parts.push(piece); piece = ""; i = close + 1; continue; }
+    }
+    piece += s[i++];
+  }
+  parts.push(piece);
+  return parts;
+}
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -50,8 +66,8 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
       const got = []; for (let t, f = from; (t = r.nextOpenOrClose(name, f)); f = t.end) got.push(`${t.index},${t.end},${t.closing}`);
       if (exp.join("|") !== got.join("|")) miss.openOrClose++;
     }
-    if (textOutsideTags(s) !== s.replace(/<[^>]*>/g, "")) miss.text++;
-    if (JSON.stringify(textPartsOutsideTags(s)) !== JSON.stringify(s.split(/<[^>]*>/))) miss.parts++;
+    if (textOutsideTags(s) !== tagSpansCut(s).join("")) miss.text++;
+    if (JSON.stringify(textPartsOutsideTags(s)) !== JSON.stringify(tagSpansCut(s))) miss.parts++;
   }
   // The trailing arrow a link trades for the off-site one.
   const ARROW = /(?:\s|&#160;|&nbsp;)*(?:→|&rarr;|&#8594;)(\s*(?:<\/[a-z]+>\s*)*)$/i;

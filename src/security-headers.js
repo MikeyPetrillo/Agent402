@@ -237,7 +237,7 @@ export function edgeCacheable(res, args = []) {
 // Whether a policy names the beacon's script host as a source: a whole
 // source token, never a substring of another host or path.
 function namesBeacon(policy) {
-  return String(policy).split(";").some((d) => d.split(" ").includes(CDN_RUM_SCRIPT_HOST));
+  return String(policy).split(";").some((d) => d.split(" ").some((token) => token === CDN_RUM_SCRIPT_HOST));
 }
 export function withoutBeacon(policy) {
   return String(policy).split(";").map((d) => d.split(" ").filter((t) => t !== CDN_RUM_SCRIPT_HOST && t !== CDN_RUM_CONNECT_HOST).join(" ")).join(";");
