@@ -63,7 +63,8 @@ ok(slugs.includes("Getting-Started"), "a known real doc slug (Getting-Started) i
   const sub = docsPage(BASE_URL, "Getting-Started");
   ok(sub != null, "docsPage resolves a real slug");
   for (const html of [home, sub]) {
-    ok(html.includes('class="ml-docs-layout"'), "renders the shared docs layout wrapper");
+    // The shell may add its page head column class (ml-ph-col*) beside it.
+    ok(/<div class="(?:[^"]* )?ml-docs-layout(?: [^"]*)?"/.test(html), "renders the shared docs layout wrapper");
     ok(html.includes('id="ml-docs-side"'), "renders the shared sidebar container");
     ok(html.includes('id="ml-docs-mobile-toggle"'), "renders the mobile sidebar toggle button");
     ok(html.includes('id="ml-docs-search-input"'), "renders the sidebar search/filter input");
