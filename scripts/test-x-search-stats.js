@@ -306,6 +306,40 @@ try {
     stats._resetXSearchStats();
   }
 
+  // A status read that starts before the test reset and lands after it never
+  // writes into the state after the reset: not its failure count, not the
+  // day's figure (the next request reads the store anew). Held with a gate,
+  // released by hand: no timer decides the order.
+  {
+    const noon2 = Date.parse(`${new Date().toISOString().slice(0, 10)}T12:00:00.000Z`);
+    stats._resetXSearchStats();
+    const ds = stats._xSearchStatsDoc();
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    ds.read = () => gate.then(() => { throw new Error("statement timeout"); });
+    const staleStatus = stats.xSearchAuthorsStatus({ now: noon2 });
+    const staleRead = stats._xSearchStatusReadForTest();
+    stats._resetXSearchStats();
+    const dn = stats._xSearchStatsDoc();
+    const realReadN = dn.read.bind(dn);
+    let newReads = 0;
+    dn.read = (...a) => { newReads++; return realReadN(...a); };
+    release();
+    await staleRead;
+    await staleStatus;
+    const counts = stats.xSearchReadFailures();
+    ok(counts.counts.error === 0 && counts.counts.deadline === 0 && counts.recent.length === 0, `a read started before the reset and failing after it is not counted in the new state (${JSON.stringify(counts.counts)})`);
+    const fresh = await stats.xSearchAuthorsStatus({ now: noon2, full: true });
+    ok(newReads === 1 && fresh.scope === "stored", `after a stale read lands, the next request reads the store anew (${newReads} read, ${fresh.scope})`);
+    // Control: a read that starts after the reset and fails is counted.
+    stats._resetXSearchStats();
+    const dc2 = stats._xSearchStatsDoc();
+    dc2.read = () => Promise.reject(new Error("statement timeout"));
+    await stats.xSearchAuthorsStatus({ now: noon2 });
+    ok(stats.xSearchReadFailures().counts.error === 1, `control: a read started after the reset that fails is counted (${JSON.stringify(stats.xSearchReadFailures().counts)})`);
+    stats._resetXSearchStats();
+  }
+
   // A flush keeps the flushed reads in the word: no alert -> ok -> alert flap.
   {
     const day = Date.parse(`${new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10)}T12:00:00.000Z`);

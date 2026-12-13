@@ -153,5 +153,21 @@ ok(isDeepStrictEqual(got.categories, idx.indexedToolCategories("")), "the sliced
   console.log(`# directory flatten: ${slices.length} slices; longest ${sorted.slice(0, 6).map((x) => x.toFixed(1)).join(", ")} ms of thread CPU`);
   ok(slices.length > 20 && fifth <= 5, `the directory flatten holds at most its 4 ms share of a turn, plus a row (fifth-longest of ${slices.length} slices ${fifth.toFixed(1)} ms)`);
 }
+// 5. The categories reader itself yields: over a cold directory it awaits the
+// sliced flatten and counts in slices, so other turns run while it works.
+// Counted directly (a turn counter on setImmediate), not through the turn
+// bound above, which a one-turn categories pass can stay under on this
+// fixture.
+{
+  storeAll("e"); await settle();
+  idx._resetFlatCacheForTest?.();
+  let turns = 0, running = true;
+  const tick = () => { if (!running) return; turns++; setImmediate(tick); };
+  setImmediate(tick);
+  const cats = await idx.indexedToolCategoriesAsync("");
+  running = false;
+  ok(cats.length > 5 && turns >= 10, `the categories reader runs across turns over a cold directory (${turns} other turns ran while it worked)`);
+  ok(isDeepStrictEqual(cats, idx.indexedToolCategories("")), "control: its counts are the one-turn reader's");
+}
 console.log(`test-readers-turns: ${n} passed`);
 process.exit(0);
