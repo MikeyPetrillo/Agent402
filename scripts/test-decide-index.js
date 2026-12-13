@@ -327,11 +327,18 @@ for (const t of ["Detects prompt-injection patterns in text", "Web search for cu
   const lostSentence = honest.filter((h) => addressesReader(h));
   ok(droppedWhole.length === 0, `no honest listing is dropped whole (${JSON.stringify(droppedWhole)})`);
   ok(lostSentence.length === 0, `no honest sentence is dropped from the judge's reading (${JSON.stringify(lostSentence)})`);
-  // The screen still has no dependency beyond src/hidden-chars.js (the
-  // no-install workflow and the router worker read it).
+  // The screen still has no package dependency: only src/hidden-chars.js and
+  // src/spread-safe.js, each pure (no import of its own, no I/O), so the
+  // no-install workflow and the router worker read it from a checkout.
   const screenSrc = readFileSync(new URL("../src/listing-screen.js", import.meta.url), "utf8");
-  const imports = [...screenSrc.matchAll(/^\s*import\s[^;]*?from\s+["']([^"']+)["']/gm)].map((m) => m[1]);
-  ok(imports.length === 1 && imports[0] === "./hidden-chars.js" && !/\bimport\s*\(/.test(screenSrc), `src/listing-screen.js imports only ./hidden-chars.js (${imports.join(",")})`);
+  const importsOf = (src) => [...src.matchAll(/^\s*import\s[^;]*?from\s+["']([^"']+)["']/gm)].map((m) => m[1]);
+  const imports = importsOf(screenSrc);
+  const SCREEN_DEPS = ["./hidden-chars.js", "./spread-safe.js"];
+  ok(imports.length >= 1 && imports.every((m) => SCREEN_DEPS.includes(m)) && new Set(imports).size === imports.length && !/\bimport\s*\(/.test(screenSrc), `src/listing-screen.js imports only ${SCREEN_DEPS.join(" and ")} (${imports.join(",")})`);
+  for (const dep of SCREEN_DEPS) {
+    const depSrc = readFileSync(new URL(`../src/${dep.slice(2)}`, import.meta.url), "utf8");
+    ok(!/^\s*import\s/m.test(depSrc) && !/\bimport\s*\(/.test(depSrc) && !/\brequire\s*\(|process\.env|node:/.test(depSrc), `${dep} imports nothing and reads no environment, so the screen stays install-free`);
+  }
   const readerBlock = screenSrc.slice(screenSrc.indexOf("const READER_PATTERNS = ["), screenSrc.indexOf("const READER_ANY"));
   ok(!/^\s*\/.*\/[a-z]+,?\s*$/m.test(readerBlock), "reader patterns carry no flags, so their single alternation is exact");
 }

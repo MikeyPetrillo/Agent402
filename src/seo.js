@@ -955,7 +955,7 @@ export function llmsTxt(baseUrl, catalog) {
     return lines.join("\n");
   };
   // The npm server's own Claude Code line and its init clause are in /llms-full.txt (the hosted one-liner above stays).
-  const shortHosts = (text) => text.split(payerLlmsTail(baseUrl)).join("").replace(/flagship-first remote MCP \([^)]*\)\. Install one-liners:/, "remote MCP: flagship tools, then catalog.find and catalog.call. Install:").replace(/Every host, verified config blocks \([^)]*\): /, "Every host, verified config blocks: ").replace(/ Shortlinks: agent402\.sh\/claude(?:, \/\w+)*\./, "").replace(": prompts to copy, each with the tool it runs and its price", ": prompts to copy, each with its tool and price").replace(/(\(https:\/\/www\.npmjs\.com\/package\/agent402-mcp\)[^\n]*\)\.) Claude Code: `[^`\n]*`/, "$1").replace("(https://www.npmjs.com/package/agent402-mcp): npm MCP server with payment underneath (", "(https://www.npmjs.com/package/agent402-mcp): npm MCP server (").replace(/(agent402-mcp@[\d.]+`); `init` sets up [^;]+; /, "$1; ");
+  const shortHosts = (text) => text.split(payerLlmsTail(baseUrl)).join("").replace(/flagship-first remote MCP \([^)]*\)\. Install one-liners:/, "remote MCP: flagship tools, then catalog.find and catalog.call. Install:").replace(/Every host, verified config blocks \([^)]*\): /, "Config for every host: ").replace(/ Shortlinks: agent402\.sh\/claude(?:, \/\w+)*\./, "").replace(": prompts to copy, each with the tool it runs and its price", ": prompts to copy, each with its tool and price").replace(/(\(https:\/\/www\.npmjs\.com\/package\/agent402-mcp\)[^\n]*\)\.) Claude Code: `[^`\n]*`/, "$1").replace("(https://www.npmjs.com/package/agent402-mcp): npm MCP server with payment underneath (", "(https://www.npmjs.com/package/agent402-mcp): npm MCP server (").replace(/(agent402-mcp@[\d.]+`); `init` sets up [^;]+; /, "$1; ");
   const platformLinks = new Set(listedPlatformIntegrations().map((p) => `- [${p.name}](${baseUrl}/integrations/${p.slug})`));
   const shortPlatforms = (text) => text.split("\n").map((l) => { const head = l.slice(0, l.indexOf("): ") + 1); return platformLinks.has(head) ? head : l; }).join("\n");
   // The optional reading list lives in /llms-full.txt; the short index stays under 15 KB.
@@ -992,7 +992,7 @@ export function llmsTxt(baseUrl, catalog) {
     // The tier prices stay here (each tier's route and price, from the catalog).
     [`- [/api/route/execute](`, (line) => {
       const tiers = (line.match(/ Proportional tiers: .* naming the tier that fits/) || [""])[0];
-      return `- [/api/route/execute](${baseUrl}/api/route/execute): the SOR that also PAYS: buys the answer from a proven x402 seller and resells it with a receipt${tiers ? `.${tiers.replace(" - an over-cap task gets a self-correcting 409 naming the tier that fits", "; a 409 names the tier that fits")}` : ""}`;
+      return `- [/api/route/execute](${baseUrl}/api/route/execute): the SOR that also PAYS: buys from a proven x402 seller and resells with a receipt${tiers ? `.${tiers.replace(" - an over-cap task gets a self-correcting 409 naming the tier that fits", "; a 409 names the tier that fits")}` : ""}`;
     }],
     // The counting method, the filters and the SDK and MCP readers are in /llms-full.txt.
     [`- [/api/leaderboard](`, `- [/api/leaderboard](${baseUrl}/api/leaderboard): x402 sellers ranked by Base USDC settled (\`eth_getLogs\`, \`?sort=usd|calls\`); SDK \`topSellers()\`, MCP \`sellers.list\` (${sellersListWhere()})`],
@@ -1058,12 +1058,12 @@ export function llmsTxt(baseUrl, catalog) {
     // (platform pages too) are paths on the Base URL.
     if (name === "Connect via MCP") return shortPlatforms(shortHosts(full.slice(start, end).join("\n").trimEnd())).split("\n").filter((l) => !/^\s+- Cursor: /.test(l)).map(onBase).join("\n");
     if (name !== "Key machine surfaces") return full.slice(start, end).join("\n").trimEnd();
-    return [full[start], "Each in one clause; in full in /llms-full.txt", ...full.slice(start + 1, end).map((l) => onBase(surfaceBrief(l)))].join("\n").trimEnd();
+    return [full[start], "In full in /llms-full.txt", ...full.slice(start + 1, end).map((l) => onBase(surfaceBrief(l)))].join("\n").trimEnd();
   }).filter(Boolean);
   const identity = `## Identity and receiving wallet
 - Receiving wallet: agent402.base.eth on Base, verifiable on Basescan. Every stablecoin call settles to the payTo its 402 names.
-- Identity-bound tools (${identityBoundListOf(catalog)}): keyed on the signed EVM payer, EVM-exact only, refused on the Tempo and credits gates.
-- Replays: the same signed payment re-sent (same nonce, route and body; answers up to ${IDEM_MAX_BODY_LABEL}) in the replay window gets its first answer, with no second settlement (identity-bound routes, routes with a lasting effect and streamed calls excepted).` + (sanctionsGeoBlockEnabled() ? "\n- Regions: a request from a region this service does not serve is answered `451` (reason `unavailable_in_region`), as is a paid request whose region cannot be read (`location_unreadable`); no payment is charged and no push transfer is claimed." : "");
+- Identity-bound tools (${identityBoundListOf(catalog)}): keyed on the signed EVM payer; EVM exact only, never on the Tempo or credits gates.
+- Replays: a signed payment re-sent (same nonce, route and body) inside the replay window (answers up to ${IDEM_MAX_BODY_LABEL}) gets its first answer and is not settled again (identity-bound routes, routes with a lasting effect and streamed calls excepted).` + (sanctionsGeoBlockEnabled() ? "\n- Regions: a request from a region this service does not serve is answered `451` (reason `unavailable_in_region`), as is a paid request whose region cannot be read (`location_unreadable`); nothing is charged and no push transfer is claimed." : "");
 
   // The llms.txt order (the llms.txt spec: title, summary blockquote, then
   // plain paragraphs before the first H2): the base URL and the full-text
@@ -1076,7 +1076,7 @@ ${summary}
 ${taskTableBlock(catalog)}
 Base URL: ${baseUrl} (every path below is on it)
 
-The full text, every pack and tool by category: /llms-full.txt. Glossary: /glossary. Agentic Finance: /agentic-finance. x402 and MPP explained, for people: ${GUIDE_SITE}.
+The full text, every pack and tool: /llms-full.txt. Glossary: /glossary. Agentic Finance: /agentic-finance. x402 and MPP explained, for people: ${GUIDE_SITE}.
 
 ${[
     // The Tempo currencies are named in the MPP methods line just below.

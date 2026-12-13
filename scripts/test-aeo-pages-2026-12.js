@@ -21,7 +21,7 @@ const canonOf = (html) => (html.match(/<link rel="canonical" href="([^"]*)"/) ||
 function proseOf(html, wrapClass) {
   // The wrap class may carry others beside it ("sl-wrap ml-col"); a page
   // without it is no prose at all, never the whole page.
-  const start = html.search(new RegExp(`class="${wrapClass}[" ]`));
+  const start = html.search(new RegExp(`class="(?:[^"]* )?${wrapClass}[" ]`));
   if (start < 0) return "";
   const end = html.indexOf("<footer", start);
   const part = stripElements(html.slice(start, end > start ? end : undefined), ["script", "style", "pre"]);
