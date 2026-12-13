@@ -10135,10 +10135,11 @@ export function screenListingForServe({ name, description, category, tags, slug,
   const provided = finding ? sellerProvidedScreened({
     name: keep(own.name, name),
     description: null,
-    category: keep(own.category ?? null, category),
+    // The index's own "other" is not served as the seller's (servedListingVerdict).
+    category: rowFields.own >= 0 ? null : keep(own.category ?? null, category),
     tags: null,
     slug: keep(own.slug ?? null, slug == null ? slug : identifierText(slug)),
-  }, { own: rowFields.own >= 0 ? "category" : null, after: route == null ? [] : [route], judge: listingFieldsFinding }) : v.provided;
+  }, { after: route == null ? [] : [route], judge: listingFieldsFinding }) : v.provided;
   // The seller's own category is shown only when it is exactly one of our
   // category names (an enum value, no prose) on an unflagged listing.
   const sellerCategory = finding ? null : ourCategoryName(category);

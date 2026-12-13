@@ -1104,10 +1104,13 @@ export function servedListingVerdict({ name, description, category, tags, slug, 
     name: own.name,
     description: described.text || null,
     descriptionSentencesDropped: described.dropped || null,
-    category: own.category ?? null,
+    // The index's own "other" is not the seller's text: it is not served in
+    // the seller's envelope (where a reader would read it beside the
+    // description), as it is not read (rowFields.own).
+    category: rowFields.own >= 0 ? null : own.category ?? null,
     tags: own.tags.length ? own.tags : null,
     slug: own.slug ?? null,
-  }, { own: rowFields.own >= 0 ? "category" : null, after: route == null ? [] : [route], judge: sameRow });
+  }, { after: route == null ? [] : [route], judge: sameRow });
   return { finding: provided.finding, rowFinding: first, rowFields, own, described, provided };
 }
 /** The seller-provided envelope for `fields` (only SELLER_PROVIDED_FIELDS are
