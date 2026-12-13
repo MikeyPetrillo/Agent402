@@ -73,6 +73,17 @@ const PLAIN = /^[a-zA-Z0-9_-]{1,113}$/; // the tool name rule Claude Managed Age
   // The agent definition: the connector on the plain-names URL, a matching toolset, plain names only.
   eq(def.mcp_servers[0].url, connectorUrl(BASE), "the agent names the connector's plain-names URL");
   ok(connectorUrl(BASE) === `${BASE}/mcp?tool_names=${PLAIN_TOOL_NAMES_VALUE}`, "the URL carries the connector's own query value");
+  // Least privilege: no agent toolset (no sandbox bash, file or web tools),
+  // only the connector's toolset and the host's paid-call tool; catalog_call
+  // keeps the always_ask default and only the discovery tools are allowed.
+  eq(JSON.stringify(def.tools.map((x) => x.type)), JSON.stringify(["mcp_toolset", "custom"]), "the agent declares only the connector toolset and the paid-call tool");
+  ok(!JSON.stringify(def).includes("agent_toolset"), "no agent toolset anywhere in the definition");
+  const tsLp = def.tools.find((x) => x.type === "mcp_toolset");
+  ok(tsLp.default_config?.enabled === false, "connector tools are off unless named");
+  const callCfg = tsLp.configs.find((c) => c.name === "catalog_call");
+  ok(callCfg && callCfg.enabled === true && !callCfg.permission_policy, "catalog_call stays behind approval (no allow override)");
+  ok(tsLp.configs.filter((c) => c.permission_policy?.type === "always_allow").every((c) => DISCOVERY_TOOLS.map(plainToolName).includes(c.name)), "only the discovery tools run without approval");
+  ok(/no bash, file or web tools/.test(t), "the page says the agent has no sandbox tools");
   const ts = def.tools.find((x) => x.type === "mcp_toolset");
   ok(ts && ts.mcp_server_name === SERVER_NAME && def.mcp_servers[0].name === SERVER_NAME, "the toolset references the declared server");
   const names = ts.configs.map((c) => c.name);

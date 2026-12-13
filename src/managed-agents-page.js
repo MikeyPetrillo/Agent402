@@ -18,7 +18,10 @@
 // and the session went idle at end_turn. That run found one defect, fixed
 // here: an apostrophe in a JSON value closed the shell's single-quoted body
 // (scripts/test-managed-agents-page.js now parses every command in bash).
-// The paid path (HOST_LOOP) was not run live: it pays from a wallet.
+// A second session the same day ran the narrowest agent the API accepts (no
+// agent toolset: its stored tools read back as mcp_toolset and custom only)
+// through the same calls and ended the same way. The paid path (HOST_LOOP)
+// was not run live: it pays from a wallet.
 //
 // Every figure is read from the code that decides it: the free tools' count
 // and test (isComputePayable over the live catalog), the connector's per-client
@@ -71,9 +74,10 @@ const code = (s) => `<code style="font-family:var(--font-mono);font-size:var(--f
 const pre = (text) => codeBlock(`<code>${esc(text)}</code>`, { html: true, style: "margin:0 0 14px" });
 const docLink = (href, text) => `<a href="${esc(href)}" rel="noopener" ${A}>${esc(text)}</a>`;
 
-/** The agent definition the page sends: the connector, its discovery tools
- *  allowed, catalog_call at the documented always_ask default, and the host's
- *  paid-call tool. */
+/** The agent definition the page sends, the narrowest that works: no agent
+ *  toolset (no bash, file or web tools in the sandbox), the connector with
+ *  only its discovery tools allowed and catalog_call at the documented
+ *  always_ask default, and the host's paid-call tool. */
 export function agentDefinition(baseUrl) {
   return {
     name: "Agent402 tools",
@@ -81,7 +85,6 @@ export function agentDefinition(baseUrl) {
     system: "Find Agent402 tools with catalog_find, run free ones with catalog_call, and run a paid one with agent402_paid_call.",
     mcp_servers: [{ type: "url", name: SERVER_NAME, url: connectorUrl(baseUrl) }],
     tools: [
-      { type: "agent_toolset_20260401", configs: [{ name: "web_search", enabled: false }, { name: "web_fetch", enabled: false }] },
       {
         type: "mcp_toolset",
         mcp_server_name: SERVER_NAME,
@@ -203,6 +206,7 @@ export function managedAgentsPage(baseUrl, catalog = {}, { env = process.env } =
       <p ${P}>With ${code(`?tool_names=${PLAIN_TOOL_NAMES_VALUE}`)} the connector lists every tool under a name of letters, digits, ${code("_")} and ${code("-")} (${code("catalog_search")} for ${code("catalog.search")}), the form a managed agent session accepted when this page was checked; it skipped the dotted names. Either spelling runs the same tool.</p>
       <p ${P}>The connector takes no credential, so the session names no vault. ${docLink(DOCS.mcp, "Anthropic's documentation")} says a server with no matching vault credential is connected unauthenticated, that an ${code("mcp_toolset")} defaults to the ${code("always_ask")} permission policy, and that with ${code("limited")} networking, ${code("allow_mcp_servers")} lets a session start whose agent declares an MCP server outside the environment's ${code("allowed_hosts")}.</p>
       <p ${P}>The agent above allows the four discovery tools (${DISCOVERY_TOOLS.map((n) => code(plainToolName(n))).join(", ")}), which take no payment and write nothing on this connector, and leaves ${code("catalog_call")} at ${code("always_ask")}. ${docLink(DOCS.permissions, "Permission policies")} covers the other choices.</p>
+      <p ${P}>It declares no ${code("agent_toolset_20260401")}, so it has no bash, file or web tools in its sandbox: it can call only the connector tools enabled above and ${code(PAID_TOOL_NAME)}. A session through this definition ran the free tools below when this page was checked.</p>
     </section>
 
     <section id="run" style="margin-bottom:34px;">
@@ -225,7 +229,7 @@ export function managedAgentsPage(baseUrl, catalog = {}, { env = process.env } =
       <ul style="padding-left:20px;margin:0;">
         <li ${LI}>Free calls: ${MAX_CALLS_PER_BURST} a minute and ${MAX_CALLS_PER_WINDOW} an hour per client address on the connector.</li>
         <li ${LI}>A paid call through ${code(PAID_TOOL_NAME)} is capped by your own ${code("maxPerCallUsd")}, and spends only what your wallet holds.</li>
-        <li ${LI}>${docLink(DOCS.mcp, "Anthropic's documentation")} says an MCP tool output over 100,000 characters is written to a file in the sandbox and the model gets a preview with its path.</li>
+        <li ${LI}>${docLink(DOCS.mcp, "Anthropic's documentation")} says an MCP tool output over 100,000 characters is written to a file in the sandbox and the model gets a preview with its path; this agent has no file tools, so it works from that preview.</li>
         <li ${LI}>Claude Managed Agents is a beta: ${docLink(DOCS.overview, "its overview")} lists the models and platforms it runs on.</li>
       </ul>
     </section>
