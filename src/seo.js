@@ -42,6 +42,7 @@ import { mppMethodsProse, mppMethodsSummary, visaCliMppSentence } from "./mpp-of
 import { mppOfferGateClause, mppOfferGateSentence } from "./mpp-offer-gate.js";
 import { leadSentence, SUPPORT_LINE } from "./positioning.js";
 import { frontDoorLead, cardPaySentence, FEATURED_TOOLS } from "./front-door-copy.js";
+import { OWN_SURFACE_SOURCES } from "./sale-source.js";
 import { DEFAULT_PAYER_SHORT, LOCAL_WALLET_ID } from "./default-payer.js";
 /** The npm server line's default-payer tail (/llms-full.txt only: the short index drops it to stay under its bound). */
 const payerLlmsTail = (baseUrl) => ` ${DEFAULT_PAYER_SHORT} (\`pay.fetch\`, local install only: ${baseUrl}/start#${LOCAL_WALLET_ID})`;
@@ -698,7 +699,7 @@ function llmsFullBody(baseUrl, catalog) {
 
   return `# Agent402.Tools
 
-> ${frontDoorLead({ mpp: mppMethodsSummary().enabled })}${cardPaySentence(baseUrl) ? ` ${cardPaySentence(baseUrl)}` : ""} ${leadSentence({ mpp: mppMethodsSummary().enabled, receipts: receiptsServed() })} ${SUPPORT_LINE} The applied layer of Agentic Finance (explainer: /agentic-finance). ${leadCapabilities(catalog)} Call an endpoint, receive an HTTP 402 carrying ${mppMethodsSummary().enabled ? "both offers (x402 PAYMENT-REQUIRED and MPP WWW-Authenticate: Payment)" : "the x402 offer (PAYMENT-REQUIRED)"}, and settle from your own wallet - USDC via x402${mppRailsProse()}${stripeEnabled() ? ", or by **card** on premium tools >= $0.50 (a card payment token over MPP's \`stripe\` charge method - no wallet, no stablecoin)" : ""} - or, on ${powCount} of the ${tools.length} tools, pay with proof-of-work (CPU) and skip the wallet entirely. ${noSignupSentence("No human, no signup, no API key: the payment is the identity.")} Per-call prices from $0.001 (the metered gateway quotes each request from its body) - most tools ${TYPICAL_PRICE_RANGE.text}, with premium AI and media tiers higher and multi-tool packs ${PACK_PRICE_RANGE.text}; every price is in /api/pricing and quoted in the 402.
+> ${frontDoorLead({ mpp: mppMethodsSummary().enabled })}${cardPaySentence(baseUrl, { source: OWN_SURFACE_SOURCES.llmsTxt }) ? ` ${cardPaySentence(baseUrl, { source: OWN_SURFACE_SOURCES.llmsTxt })}` : ""} ${leadSentence({ mpp: mppMethodsSummary().enabled, receipts: receiptsServed() })} ${SUPPORT_LINE} The applied layer of Agentic Finance (explainer: /agentic-finance). ${leadCapabilities(catalog)} Call an endpoint, receive an HTTP 402 carrying ${mppMethodsSummary().enabled ? "both offers (x402 PAYMENT-REQUIRED and MPP WWW-Authenticate: Payment)" : "the x402 offer (PAYMENT-REQUIRED)"}, and settle from your own wallet - USDC via x402${mppRailsProse()}${stripeEnabled() ? ", or by **card** on premium tools >= $0.50 (a card payment token over MPP's \`stripe\` charge method - no wallet, no stablecoin)" : ""} - or, on ${powCount} of the ${tools.length} tools, pay with proof-of-work (CPU) and skip the wallet entirely. ${noSignupSentence("No human, no signup, no API key: the payment is the identity.")} Per-call prices from $0.001 (the metered gateway quotes each request from its body) - most tools ${TYPICAL_PRICE_RANGE.text}, with premium AI and media tiers higher and multi-tool packs ${PACK_PRICE_RANGE.text}; every price is in /api/pricing and quoted in the 402.
 ${taskTableBlock(catalog)}
 Base URL: ${baseUrl}
 
@@ -934,7 +935,7 @@ export function llmsTxt(baseUrl, catalog) {
     // (every price is in /api/pricing and quoted in the 402).
     .replace(` ${leadSentence({ mpp: mppMethodsSummary().enabled, receipts: receiptsServed() })}`, "")
     .replace(" The applied layer of Agentic Finance (explainer: /agentic-finance).", "")
-    .replace(cardPaySentence(baseUrl) || "\u0000", cardPaySentence(baseUrl, { short: true }))
+    .replace(cardPaySentence(baseUrl, { source: OWN_SURFACE_SOURCES.llmsTxt }) || "\u0000", cardPaySentence(baseUrl, { short: true, source: OWN_SURFACE_SOURCES.llmsTxt }))
     .replace(" Then the rest via `/api/find`: deterministic utilities, metered model tiers and report products (model-backed).", " The rest via `/api/find`.")
     .replace(/, or by \*\*card\*\* on premium tools >= \$[\d.]+ \(a card payment token over MPP's `stripe` charge method - no wallet, no stablecoin\)/, "")
     .replace(" (CPU) and skip the wallet entirely.", ".")

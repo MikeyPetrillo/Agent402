@@ -445,9 +445,9 @@ ${onrampConfig() !== null ? `<li id="onramp-session">when a payment our local in
   sent through a transactional email provider (ZeptoMail, with Resend as a fallback). Stripe keeps the
   email address with your payment; the report record on our server holds the session id, your input, the
   finished report and the signed receipt we issued for it at delivery (SHA-256 digests of the request and of
-  the report, the price and Stripe's payment id), not the email. When the link that brought you here names the site it came from
+  the report, the price and Stripe's payment id), not the email. When the link that brought you here names the site, or the page of ours, it came from
   (a <code>utm_source</code> tag), a card checkout you start carries that name: Stripe's record of the checkout and our sales ledger keep it with
-  the sale, so we can count card sales by source (a credits sign-in started from such a link holds the name with the sign-in until it ends, so a purchase made after the emailed link is counted the same way). It is the name of a site we list, never anything about you, and nothing is kept in your browser
+  the sale, so we can count card sales by source (a credits sign-in started from such a link holds the name with the sign-in until it ends, so a purchase made after the emailed link is counted the same way). It is the name of a site we list or of one of our own surfaces (/llms.txt, a 402 answer or /pricing), never anything about you, and nothing is kept in your browser
   for it: the page's links to the report, monitor and credits storefronts carry the tag in their address. The email is kept in the follow-up and monitor records described here,
   and a report that failed on its input (an unknown ticker or company, or an input that is not valid) is counted against a keyed hash of the address (never the address) for 24 hours so
   repeated failures for one buyer stop further charges; a report that failed on our side or at a data source is not counted. Prepaid credits ${creditsSalesEnabled() ? "are sold at /credits, by card or another payment method Stripe offers at checkout" : "are not currently sold"}; for each key

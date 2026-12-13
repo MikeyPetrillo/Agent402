@@ -18,7 +18,8 @@ import { lightningListing } from "./lightning-pay-copy.js";
 // exactly this class only inspected meta descriptions, not page bodies.
 import { reportLadderProse } from "./report-tiers.js";
 import { meteredTimeoutSentence } from "./metered-lead.js";
-import { creditsKeyQualifier, creditsSalesEnabled } from "./credits-sales.js";
+import { creditsKeyQualifier, creditsSalesEnabled, creditsPayShort } from "./credits-sales.js";
+import { OWN_SURFACE_SOURCES, creditsUrlFrom } from "./sale-source.js";
 import { MONITOR_PRODUCTS } from "./stripe-subscriptions.js";
 import { leadForSurface, FOLD_MARKER } from "./positioning.js";
 import { awsPresence } from "./aws-presence.js";
@@ -57,10 +58,14 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
   // on sale, "by card" linked to /credits; MPP named only while this instance
   // sends MPP challenges (the home page reads the same switch).
   const wires = mpp ? "x402 or MPP" : "x402";
-  const payHtml = esc(leadForSurface({ cards: credits, mpp }).pay).replace("by card", '<a id="pricing-card-path" href="/credits" style="color:var(--ink);">by card</a>');
+  const payHtml = esc(leadForSurface({ cards: credits, mpp }).pay).replace("by card", `<a id="pricing-card-path" href="${creditsUrlFrom("", OWN_SURFACE_SOURCES.pricing)}" style="color:var(--ink);">by card</a>`);
 
   const canonical = baseUrl + "/pricing";
-  const title = `Pricing - x402 pay-per-call, ${fmtNum(totalCount)} tools | Agent402`;
+  // The card path is in the title only while credits are on sale (worded by
+  // creditsPayShort: crypto only while CREDITS_CRYPTO is on).
+  const title = credits
+    ? `Pricing - pay per call by ${creditsPayShort()} or x402, ${fmtNum(totalCount)} tools | Agent402`
+    : `Pricing - x402 pay-per-call, ${fmtNum(totalCount)} tools | Agent402`;
   const description = `Two ways to pay: free via proof-of-work, or ${RAILS_SHORT} from ${floor}/call over ${wires}. No signup${credits ? " to pay from a wallet" : ""}, no minimum; card welcome for reports; monitors are the one subscription. ${fmtNum(freeCount)} tools free, all ${fmtNum(totalCount)} tools from ${floor}.`;
 
   // -- feature-list helpers --------------------------------------------------
