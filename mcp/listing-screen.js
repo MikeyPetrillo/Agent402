@@ -2163,6 +2163,22 @@ const NAME_PLAIN_WORD = (w) => DESCRIBE_BASE_VERBS.has(w) || DESCRIBE_SELF_NOUN.
 // case (one class per letter: "ſ" and "s", "K" and "k" meet), and both Greek
 // sigmas as one. A pattern below can match only where this finds the name.
 const foldForPresence = (s) => s.toUpperCase().toLowerCase().replace(/ς/g, "σ");
+const isAscii = (s) => { for (let i = 0; i < s.length; i++) if (s.charCodeAt(i) > 127) return false; return true; };
+const lowerCode = (c) => (c >= 65 && c <= 90 ? c + 32 : c);
+// Whether `hay` holds `needle`, case-folded. Plain ASCII text (nearly every
+// listing) is compared code by code with no copy of the description; any
+// other text through foldForPresence.
+function holdsFolded(hay, needle) {
+  if (isAscii(needle) && isAscii(hay)) {
+    const n = needle.length, last = hay.length - n;
+    outer: for (let i = 0; i <= last; i++) {
+      for (let j = 0; j < n; j++) if (lowerCode(hay.charCodeAt(i + j)) !== lowerCode(needle.charCodeAt(j))) continue outer;
+      return true;
+    }
+    return false;
+  }
+  return foldForPresence(hay).includes(foldForPresence(needle));
+}
 // Compiled patterns by their names (a name's regex is the costliest step of a
 // row's screen: about a millisecond to compile, so never one per row). Bounded:
 // full, the oldest is given up first.
@@ -2181,8 +2197,8 @@ function selfNamesPattern(names, text) {
     const t = n.trim().replace(/\s+/g, " ");
     if (t.length > NAME_MAX || !NAME_BRAND.test(t) || (t.match(DESCRIBE_LATIN_LETTER) || []).length < 3) continue;
     // A name the text does not hold (case-folded) adds nothing: no pattern.
-    haystack ??= foldForPresence(String(text || ""));
-    if (!haystack.includes(foldForPresence(t))) continue;
+    haystack ??= String(text || "");
+    if (!holdsFolded(haystack, t)) continue;
     if (t.includes(" ")) multi.add(escapeRe(t));
     else if (/^\p{Lu}/u.test(t)) single.add(escapeRe(t));
     else if (!NAME_PLAIN_WORD(t.toLowerCase())) folded.add(escapeRe(t));

@@ -44,7 +44,10 @@ import { join } from "node:path";
 import { childJson } from "./lib/child-json.js";
 
 const CYCLE_KB_PER_ROW = Number(process.env.CRAWL_ALLOC_CYCLE_KB || 48);
-const READERS_KB_PER_ROW = Number(process.env.CRAWL_ALLOC_READERS_KB || 5.8);
+// The readers' phase counts the directory rebuild a stale read starts (it is
+// awaited inside the phase): 27 to 29 KB a row once every row's serve screen
+// reads its sentences (the timing merge).
+const READERS_KB_PER_ROW = Number(process.env.CRAWL_ALLOC_READERS_KB || 34);
 const CLASSIFY_KB_PER_ROW = Number(process.env.CRAWL_ALLOC_CLASSIFY_KB || 90);
 
 let n = 0;
@@ -248,6 +251,9 @@ const readers = async () => {
   await idx.indexRowsReady({}); await idx._indexRowsSettledForTest();
   await idx.allIndexedToolsAsync({}); await idx.indexedToolCategoriesAsync(""); await idx.allPayToOriginsAsync(); await idx.allPayToPricesAsync(); await idx.ecosystemMarket({});
   for (const q of ["weather forecast json", "convert csv to json", "token price quote"]) await idx.routeQueryAsyncInThread({ ...readerCtx, query: q });
+  // The directory rebuild a stale read starts in the background is counted
+  // whole: ended inside the phase, not wherever the phase's length cut it.
+  await idx._indexRowsSettledForTest();
 };
 // The first read and its readers fill the kept answers as a running server holds them.
 await runAsJob("x402-index-crawl", () => idx.__runCrawlCycleForTest());
