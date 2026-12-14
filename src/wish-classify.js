@@ -78,6 +78,12 @@ function questionsFor() {
   };
 }
 
+// Batching (read against TypeSafe's parallel-questions guidance, 2026-12-13):
+// a request takes one `state`, and batching saves by asking every question
+// about that one state in one call. Each call here already does: the state holds
+// one buyer text and the questions hold every question asked of it. Several rows
+// in one state would put one buyer's text into another's judgment and void
+// the threshold measured on one text per call, so rows stay one call each.
 async function judge(text, fetchImpl = fetch) {
   const request = { state: String(text).slice(0, 1_000), model: MODEL, questions: questionsFor() };
   // The wire puts a noul probability under a key NAMED FOR THE TYPE:

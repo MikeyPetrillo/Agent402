@@ -181,7 +181,12 @@ export const IMAGE_TIERS = {
   // listed edit model fits under this price's bound, so an outage is a 503
   // (not charged). Re-read 2026-11-12: black-forest-labs/flux-3-image takes
   // reference images but lists above this bound at every resolution, so it
-  // is not a link at this price.
+  // is not a link at this price. Read 2026-12-13: google/gemini-nano-banana-3
+  // edits well (two supervised calls, 1024x1024 JPEG in about 8 s) but bills
+  // reasoning tokens beside its image tokens, and the images wire takes no
+  // cap on them, so it has no worst case to hold to a bound. Each measured
+  // call sat far above this price's bound and just under the pro edit's,
+  // with nothing left for longer reasoning or more references. Not a link.
   "v1-images-edit": {
     path: IMAGES_EDIT_PATH,
     price: 0.02,
