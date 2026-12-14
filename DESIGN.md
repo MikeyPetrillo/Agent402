@@ -347,7 +347,9 @@ lower counts; no count may exceed main's copy).
 - **Words stay whole**: a hyphenated word of 24 characters or less in prose never splits at its
   hyphen (site-chrome.js puts a word joiner after each of its hyphens; a copy drops it), and a
   word or figure never splits inside itself (`$304,196,58|1`): a figure tile steps its size down
-  on a phone instead.
+  on a phone instead. A literal in prose of 24 characters or less (`?key=...`, `0x0...0`, `NY.GDP.MKTP.CD`)
+  stays whole the same way, outside a laid-out table; a longer list of names joined by slashes may
+  break after a slash.
 - **Captions are prose**: a note of more than one line is set in the body face at `--fs-sm`,
   never small mono (small mono is for one-line labels).
 - **Placeholders fit**: a placeholder is a short example that fits its field at 360 px

@@ -298,12 +298,38 @@ var a402CellMeasure=function(root){try{var cells=(root||document).querySelectorA
 /* A short hyphenated word in prose ("proof-of-work", "pay-per-call") or a short range ("$0.001-$0.005") stays on one
    line: a word joiner (U+2060) after each hyphen or dash of one of 24 characters or less takes away the break it offers. A longer
    compound, code, and form fields keep their breaks. Copied text drops the joiners (the copy handler below). */
+/* In a table set as rows of cards (a phone), a balanced cell whose names are held whole (a code name on one line) can
+   take a line more than its words need laid in order: such a cell of three lines or more fills its lines in order
+   instead, when that takes fewer. */
+var a402CellFill=function(root){try{var cs=(root||document).querySelectorAll('td');
+  var cnt=function(c){var r=document.createRange();r.selectNodeContents(c);var rs=r.getClientRects(),tops=[];for(var k=0;k<rs.length;k++){if(!rs[k].height)continue;var y=rs[k].top,h=rs[k].height/2,f=false;for(var q=0;q<tops.length;q++)if(Math.abs(tops[q]-y)<h){f=true;break;}if(!f)tops.push(y);}return tops.length;};
+  /* Every cell is read before any is changed; only the cells of three lines or more are tried. */
+  var try_=[];for(var i=0;i<cs.length;i++){var c=cs[i];if(!c.querySelector('code')||c.style.textWrapStyle)continue;var tb=c.closest('table');if(!tb||getComputedStyle(tb).display==='table')continue;var st=getComputedStyle(c);if(!/balance/.test(st.textWrapStyle||st.textWrap||''))continue;var n0=cnt(c);if(n0>=3)try_.push([c,n0]);}
+  for(var j=0;j<try_.length;j++){var c=try_[j][0];c.style.textWrapStyle='auto';if(cnt(c)<try_[j][1]){(function(c){a402Undo.push(function(){c.style.textWrapStyle='';});})(c);}else c.style.textWrapStyle='';}
+}catch(e){}};
 var a402HoldHyphens=function(root){var tw=null,done=false;
   var SKIP='code,pre,kbd,samp,script,style,textarea,input,select,option,svg,[data-wrap="off"]';
+  var TOK=/(^|\s)(\S+)(?=\s|$)/g;
   var RE=/(^|[^\p{L}\p{N}_\-\u2013\u2060$])([\p{L}\p{N}$][\p{L}\p{N}$_.,]*(?:[\-\u2013][\p{L}\p{N}$][\p{L}\p{N}$_.,]*)+)(?![\p{L}\p{N}_\-\u2013\u2060])/gu;
   return function(until){try{if(done)return false;if(!tw)tw=document.createTreeWalker(root&&root!==document?root:document.body,NodeFilter.SHOW_TEXT);
-    for(var n=tw.nextNode();n;n=tw.nextNode()){var d=n.data;if(d.indexOf('-')<0)continue;var pe=n.parentElement;if(!pe||pe.closest(SKIP))continue;
-      var next=d.replace(RE,function(m,pre,w){return w.replace(/[.,]+$/,'').length>24?m:pre+w.replace(/([\-\u2013])/g,'$1\u2060');});
+    for(var n=tw.nextNode();n;n=tw.nextNode()){var d=n.data;if(!/[\-\u2013?=\u2026:\[\]{}*|\/._]/.test(d))continue;var pe=n.parentElement;if(!pe||pe.closest(SKIP))continue;
+      var next=!/[\-\u2013]/.test(d)?d:d.replace(RE,function(m,pre,w){return w.replace(/[.,]+$/,'').length>24?m:pre+w.replace(/([\-\u2013])/g,'$1\u2060');});
+      /* A literal in prose (a query such as ?key=..., a value such as 0x0...0, a shape such as tools:[...], a pattern such as
+         convert-*, a series id such as NY.GDP.MKTP.CD) of 24 characters or less stays whole; words joined by a slash
+         alone (crypto/x402) may still break after it, as a list does: a joiner sits at each seam where a mark meets a letter. */
+      /* Not in a laid-out table: a longer unbroken piece there moves every column's edge; a table set as rows of cards (a
+         phone) is read as prose. */
+      var cell=pe.closest('td,th'),tbl=cell&&cell.closest('table');if(!tbl||getComputedStyle(tbl).display!=='table')next=next.replace(TOK,function(m,pre,t){var a=t.match(/^[(\["']*/)[0],z=t.slice(a.length).match(/[.,;)'"]*$/)[0],c=t.slice(a.length,t.length-z.length);
+        /* A list of names joined by slashes too long for one hold (Base/Polygon/Arbitrum One/OP Mainnet/...) may break after
+           each slash, as a list breaks after its commas; a path or an address is left as it is. */
+        if(c.length>24&&/^[\p{L}\p{N}]/u.test(c)&&c.indexOf('://')<0&&(c.match(/[\p{L}\p{N}]\/[\p{L}\p{N}]/gu)||[]).length>=2)return pre+a+c.replace(/([\p{L}\p{N}])\/(?=[\p{L}\p{N}])/gu,'$1/\u200B')+z;
+        if(c.length<3||c.length>24||!(/[?=\u2026:\[\]{}*|]/.test(c.slice(1,-1))||/-[^\p{L}\p{N}\u2060]/u.test(c)||/\p{L}[._]\p{L}/u.test(c)))return m;
+        var o='';for(var i=0;i<c.length;i++){o+=c.charAt(i);var x=c.charAt(i),y=c.charAt(i+1);if(y&&x!=='\u2060'&&y!=='\u2060'&&(!/[\p{L}\p{N}]/u.test(x)||!/[\p{L}\p{N}]/u.test(y)))o+='\u2060';}
+        return pre+a+o+z;});
+      /* Two literals joined by "or" or "and" (?country=FR&q=... or ?country=NO&q=...): the word stays with the first. */
+      next=next.replace(/(\S*[?=]\u2060\S*) (or|and) (?=\S*[?=]\u2060)/g,'$1\u00A0$2 ');
+      /* An ellipsis between two names ("message_start ... message_stop") stays with both. */
+      next=next.replace(/ \u2026 /g,'\u00A0\u2026\u00A0');
       /* A suffix after a code name ("<code>POW_SECRET</code>-signed") stays with the name. */
       if(/^[\-\u2013][\p{L}\p{N}]/u.test(next)&&n.previousSibling&&n.previousSibling.nodeType===1)next=next.charAt(0)+'\u2060'+next.slice(1);
       if(next!==d){(function(node,was,now){node.data=now;a402Undo.push(function(){if(node.data===now)node.data=was;});})(n,d,next);}
@@ -373,7 +399,12 @@ var a402FixRags=function(root){var els=null,i=0;
   /* A cell keeps its box: a hold that moves a column's edge would reflow every other cell of the table. */
   var sameBox=function(el,r0){var r=el.getBoundingClientRect();return Math.abs(r.left-r0.left)<0.5&&Math.abs(r.width-r0.width)<0.5;};
   /* The held words sit on one line: a tail too wide for a line would be split inside a word instead. */
-  var whole=function(a,b){var r=document.createRange();r.setStart(a.n,a.a);r.setEnd(b.n,b.e);var rs=r.getClientRects(),t=null;for(var k=0;k<rs.length;k++){if(!rs[k].height)continue;var m=(rs[k].top+rs[k].bottom)/2;if(t!==null&&Math.abs(m-t)>rs[k].height/2)return false;t=m;}return true;};
+  var whole=function(a,b){var r=document.createRange();r.setStart(a.n,a.a);r.setEnd(b.n,b.e);var rs=r.getClientRects(),t=null,one=true;for(var k=0;k<rs.length;k++){if(!rs[k].height)continue;var m=(rs[k].top+rs[k].bottom)/2;if(t!==null&&Math.abs(m-t)>rs[k].height/2){one=false;break;}t=m;}if(one)return true;
+    /* Across lines, every line may only end after a hyphen of a long name (a word of more than 24 characters may break
+       there): any other break would be inside a word. */
+    var el0=r.commonAncestorContainer;if(el0.nodeType===3)el0=el0.parentNode;var tw=document.createTreeWalker(el0,NodeFilter.SHOW_TEXT),on=false,prev=null,pc='';for(var n=tw.nextNode();n;n=tw.nextNode()){if(n===a.n)on=true;if(!on)continue;
+      var s0i=n===a.n?a.a:0,e0i=n===b.n?b.e:n.data.length;for(var i=s0i;i<e0i;i++){var c=n.data.charAt(i);if(/\s/.test(c)&&c!=='\u00A0'){pc=c;continue;}var q=document.createRange();q.setStart(n,i);q.setEnd(n,i+1);var x=q.getClientRects()[0];if(!x||!x.height){pc=c;continue;}var y=(x.top+x.bottom)/2;if(prev!==null&&Math.abs(y-prev)>x.height/2&&pc!=='-'&&pc!=='\u2013')return false;prev=y;pc=c;}
+      if(n===b.n)break;}return true;};
   /* The last word is alone when its middle and the word before it are more than half an em apart: a superscript citation rides on its line.
      A sliver is read against 27% of the widest line, a margin over DESIGN.md's quarter: these line boxes hold a word's trailing space.
      A fix that leaves the first line under two fifths of the widest in a block of four words or more (a heading opening on one
@@ -443,7 +474,7 @@ var a402FixRags=function(root){var els=null,i=0;
            travels with the word before it), then as it is. */
         if(!bal){var held=[],t2=s0.rag?tokens(el):[],ed2=t2.length>=3?gap(el,t2[1],t2[0]):null;
           if(ed2)for(var y=ed2.length-1;y>=0;y--){var g=ed2[y],was=g.n.data,now=was.slice(0,g.s)+g.t+was.slice(g.e);g.n.data=now;held.push([g.n,was,now]);}
-          if(held.length&&reflow(el,cs,s0,er0,tb,s0.rag&&e0)){for(var u=0;u<held.length;u++)(function(x){a402Undo.push(function(){if(x[0].data===x[2])x[0].data=x[1];});})(held[u]);}
+          if(held.length&&reflow(el,cs,s0,er0,tb,s0.rag&&e0)&&whole(t2[1],t2[0])){for(var u=0;u<held.length;u++)(function(x){a402Undo.push(function(){if(x[0].data===x[2])x[0].data=x[1];});})(held[u]);}
           else{for(var u=held.length-1;u>=0;u--)if(held[u][0].data===held[u][2])held[u][0].data=held[u][1];reflow(el,cs,s0,er0,tb,s0.rag&&e0);}}}}
     return false;}catch(e){return false;}};};
 /* Card names in one row break alike. A name's closing parenthetical (its tier or wire, .ml-name-q) is one unit; where it takes a
@@ -466,7 +497,7 @@ var a402EvenHeads=function(root){try{var qs=(root||document).querySelectorAll('.
 var a402Busy=false,a402Queue=[];
 var a402BindNow=function(root){if(root&&root!==document){if(a402Busy){if(a402Queue.indexOf(root)<0)a402Queue.push(root);return;}a402CellMeasure(root);if(window.a402BreakCode)window.a402BreakCode(root);a402HoldHyphens(root)(0);a402HoldPhrases(root)(0);a402HoldPhrases(root)(0);a402FixRags(root)(0);a402FixRags(root)(0);return;}
   var run=++a402Run;
-  a402Turns(run,[function(){a402CellMeasure(document);return false;},function(){if(window.a402BreakCode)window.a402BreakCode(document);return false;},a402HoldHyphens(document),a402HoldPhrases(document),a402HoldPhrases(document),a402FixRags(document),a402FixRags(document),function(){a402EvenHeads(document);return false;}]);};
+  a402Turns(run,[function(){a402CellMeasure(document);return false;},function(){if(window.a402BreakCode)window.a402BreakCode(document);return false;},function(){a402CellFill(document);return false;},a402HoldHyphens(document),a402HoldPhrases(document),a402HoldPhrases(document),a402FixRags(document),a402FixRags(document),function(){a402EvenHeads(document);return false;}]);};
 /* Run `steps` in order in short turns. A step is called with the turn's end (a clock time) and says whether it has more to do; 'fonts' waits for
    the web fonts before the next step. A newer run (a402Run) ends this one where it stands. When the last step ends, the parts that waited
    for the pass are bound (one no longer in the page is dropped). */
@@ -485,7 +516,7 @@ var a402Stale=[];
 window.a402Rebind=function(){var run=++a402Run;a402Stale=a402Stale.concat(a402Undo);a402Undo=[];
   var steps=[function(u){while(a402Stale.length){if(performance.now()>=u)return true;try{a402Stale.pop()();}catch(e){}}return false;},
     function(){void document.documentElement.offsetHeight;return document.fonts&&document.fonts.status!=='loaded'&&document.fonts.ready?'fonts':false;},
-    function(){a402CellMeasure(document);if(window.a402BreakCode)window.a402BreakCode(document);return false;},a402HoldHyphens(document),a402HoldPhrases(document),a402HoldPhrases(document),a402FixRags(document),a402FixRags(document),function(){a402EvenHeads(document);return false;}];
+    function(){a402CellMeasure(document);if(window.a402BreakCode)window.a402BreakCode(document);a402CellFill(document);return false;},a402HoldHyphens(document),a402HoldPhrases(document),a402HoldPhrases(document),a402FixRags(document),a402FixRags(document),function(){a402EvenHeads(document);return false;}];
   a402Turns(run,steps);};
 (function(){var w=window.innerWidth,t=null;var later=function(){if(window.innerWidth===w)return;clearTimeout(t);t=setTimeout(function(){if(window.innerWidth===w)return;w=window.innerWidth;window.a402Rebind();},200);};window.addEventListener('resize',later);window.addEventListener('orientationchange',later);})();
 /* A day strip (/status .bars) reads on touch too: a tap or click on the strip writes the nearest bar's title (its date and probe count) into a line under it, read out by a screen reader. */

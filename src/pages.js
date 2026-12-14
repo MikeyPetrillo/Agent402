@@ -461,7 +461,8 @@ export function paramLimits(v, exampleValue) {
   if (Number.isFinite(lo) && Number.isFinite(hi)) out.push(`From ${e(String(lo))} to ${e(String(hi))}.`);
   else if (Number.isFinite(lo)) out.push(`At least ${e(String(lo))}.`);
   else if (Number.isFinite(hi)) out.push(`At most ${e(String(hi))}.`);
-  if (Number.isFinite(v.maxLength)) out.push(`Up to ${e(String(v.maxLength))} characters.`);
+  // A limit the description already states ("max 500 chars") is not said twice.
+  if (Number.isFinite(v.maxLength) && !new RegExp(`\\b${v.maxLength}\\b`).test(String(v.description || ""))) out.push(`Up to ${e(String(v.maxLength))} characters.`);
   if (Number.isFinite(v.maxItems)) out.push(`Up to ${e(String(v.maxItems))} items.`);
   if (typeof v.format === "string") out.push(`Format ${lit(v.format)}.`);
   if (exampleValue !== undefined && exampleValue !== null && typeof exampleValue !== "object" && String(exampleValue).length <= 48 && !en) out.push(`The example sends ${lit(exampleValue)}.`);
@@ -661,7 +662,8 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
     if (sample === null) sample = objectFieldsSample(v);
     else if (sample && sample.length > 80) sample = sample.slice(0, 77) + "...";
     // A string of several lines (a report, a document) is quoted as the literal it is, not set as running text.
-    const literal = typeof v === "string" && v.includes("\n");
+    // An expression (a call such as sha256(...)) in one sentence is quoted as code too.
+    const literal = typeof v === "string" && (v.includes("\n") || (/[A-Za-z_$][\w$]*\([^()]*/.test(v) && /[=;]/.test(v) && !/[.!?]\s+[A-Z]/.test(v)));
     return `<tr><td><code>${e(k)}</code></td><td>${e(exampleValueType(v))}</td><td>${respRequired.has(k) ? "yes" : "no"}</td><td>${literal ? `<code>${e(sample ?? "")}</code>` : e(sample ?? "")}</td></tr>`;
   }), ...optionalOut.map(([k, v]) => `<tr><td><code>${e(k)}</code></td><td>${e(String(v?.type || ""))}</td><td>no</td><td>${e(String(v?.description || ""))}</td></tr>`)].join("\n");
 
@@ -780,6 +782,9 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   .tp-wrap { max-width:1180px; margin:0 auto; padding:var(--sp-8) var(--sp-6); }
   .tp-h1 { font-family:var(--font-body); font-weight:800; font-size:var(--fs-3xl); line-height:1; letter-spacing:-.02em; margin-bottom:var(--sp-2); text-wrap:balance; }
   @media (max-width:640px){ .tp-h1 { font-size:var(--fs-2xl); line-height:1.1; } }
+  /* A tool name is a label: on a narrow phone it takes the next step down, so a long name with its tier or wire in
+     parentheses sets in two lines, never a word a line. */
+  @media (max-width:420px){ .tp-h1 { font-size:var(--fs-xl); line-height:1.15; } }
   @media (max-width:600px){ .tp-wrap { padding-left:var(--sp-4); padding-right:var(--sp-4); } }
   .tp-badge { display:inline-block; max-width:100%; background:var(--panel); color:var(--on-panel); font-family:var(--font-mono); font-size:var(--fs-sm); padding:var(--sp-2) var(--sp-4); margin:var(--sp-2) 0 var(--sp-1); }
   .tp-badge-row { display:flex; flex-wrap:wrap; row-gap:var(--sp-1); }
@@ -788,11 +793,25 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   .tp-badge-row > span::before { color:var(--on-panel-dim); }
   .tp-sub { color:var(--muted); font-size:var(--fs-lg); line-height:1.6; max-width:var(--measure); }
   .tp-lead { color:var(--ink); font-size:var(--fs-lg); line-height:1.6; max-width:var(--measure); margin:var(--sp-3h) 0 var(--sp-1); }
+  /* On a phone the lead is balanced (as the home lead is), so a list of names never leaves one alone on its last line. */
+  @media (max-width:600px){ .tp-lead { text-wrap:balance; text-wrap-style:balance; } }
   .tp-sub code, .tp-lead code, .tp-facts code { background:var(--card); border:1px solid var(--hairline); font-family:var(--font-mono); padding:var(--sp-0h) var(--sp-1); font-size:var(--fs-code-inline);border-radius:var(--radius); }
   .tp-h2 { font-weight:700; font-size:var(--fs-xl); margin:var(--sp-7) 0 var(--sp-2); letter-spacing:-.01em; }
   .tp-table { border-collapse:collapse; width:100%; font-size:var(--fs-md); }
   .tp-table td, .tp-table th { border:1px solid var(--hairline); padding:var(--sp-2) var(--sp-3); text-align:left; vertical-align:top; }
   .tp-table th { background:var(--card); }
+  /* On a phone a row is a card: its short cells (name, type, required) on one line, and its long last cell (a description,
+     or the example's value) the full width under them, so a sentence or a list of field names is never kept to a quarter
+     of the screen. */
+  @media (max-width:600px){
+    .tp-table, .tp-table > tbody { display:block; }
+    .tp-table tr { display:grid; grid-template-columns:minmax(0,max-content) max-content minmax(max-content,1fr); border:1px solid var(--hairline); border-top:0; }
+    .tp-table tr:first-child { border-top:1px solid var(--hairline); }
+    .tp-table td, .tp-table th { border:0; }
+    .tp-table tr > :last-child { grid-column:1 / -1; border-top:1px solid var(--hairline); }
+    .tp-table th { background:none; }
+    .tp-table tr:first-child { background:var(--card); }
+  }
   .tp-hash { overflow-wrap:anywhere; }
   @media (max-width:600px){ .tp-hash { word-break:break-all; } }
   .tp-tw { overflow-x:auto; }

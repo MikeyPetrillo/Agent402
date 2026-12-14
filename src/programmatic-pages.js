@@ -734,7 +734,7 @@ export function fundPage({ slug, data, baseUrl, degraded = false }) {
   const table = holdings.length
     ? `<div class="pg-table-wrap"><table class="pg-table">
 <thead><tr><th>#</th><th>Issuer</th><th>Class</th><th>CUSIP</th><th>Value</th><th>Shares</th><th>Weight</th></tr></thead>
-<tbody>${holdings.map((h, i) => `<tr><td class="num">${i + 1}</td><td class="who ml-nowrap">${esc(h.issuer || "")}</td><td>${esc(h.titleOfClass || "")}</td><td class="num">${esc(h.cusip || "")}</td><td class="num">${esc(fmtUsd(h.valueUsd))}</td><td class="num">${esc(fmtInt(h.shares))}</td><td class="num">${esc(fmtPct(h.weight))}</td></tr>`).join("")}</tbody></table></div>`
+<tbody>${holdings.map((h, i) => `<tr><td class="num">${i + 1}</td><td class="who ml-nowrap">${esc(h.issuer || "")}</td><td class="ml-nowrap">${esc(h.titleOfClass || "")}</td><td class="num">${esc(h.cusip || "")}</td><td class="num">${esc(fmtUsd(h.valueUsd))}</td><td class="num">${esc(fmtInt(h.shares))}</td><td class="num">${esc(fmtPct(h.weight))}</td></tr>`).join("")}</tbody></table></div>`
     : `<div class="pg-empty">${degraded || !data ? "SEC EDGAR could not be read for this manager just now. Try again shortly, or buy the full report, which reads the filing at request time." : esc(data.holdingsNote || "No holdings table was available for this filing.")}</div>`;
   const body = `
 <section class="hero">
