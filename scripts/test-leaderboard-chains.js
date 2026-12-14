@@ -10,6 +10,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { chainScanConfig, rankableChains, baseUsdcPayToFromItem } from "../src/leaderboard.js";
 import { NETWORKS } from "../src/payments.js";
 import { EVM } from "../src/revenue-live.js";
+import { RETIRED_RAILS, isRetiredNetwork } from "../src/rails.js";
 
 let pass = 0, fail = 0;
 const check = (n, c) => { if (c) { pass++; console.log(`ok - ${n}`); } else { fail++; console.error(`FAIL - ${n}`); } };
@@ -17,7 +18,18 @@ const check = (n, c) => { if (c) { pass++; console.log(`ok - ${n}`); } else { fa
 // ── Config integrity ────────────────────────────────────────────────────────
 {
   const chains = rankableChains();
-  check("every EVM rail we settle on is rankable", chains.length === Object.keys(EVM).length);
+  // A retired rail (src/rails.js RETIRED_RAILS) takes no new payment: it is
+  // not a rail we settle on, so its outside-seller board is not read (the
+  // boards cover rails we accept, src/evm-chain-boards.js). Its read config
+  // stays in EVM for our own history (revenue ledger, refunds), where its past
+  // sales show in the folded Retired networks row; it is still a valid scan
+  // config, never silently another chain's.
+  const settled = Object.keys(EVM).filter((k) => !isRetiredNetwork(k));
+  check("every EVM rail we settle on is rankable", chains.length === settled.length && settled.length > 0 && chains.every((c) => settled.includes(c.key)));
+  const retiredKeys = Object.keys(EVM).filter((k) => isRetiredNetwork(k));
+  check(`no retired rail is ranked, and each keeps a valid scan config (${retiredKeys.join(", ")})`, retiredKeys.length === RETIRED_RAILS.length
+    && !chains.some((c) => isRetiredNetwork(c.key) || isRetiredNetwork(c.caip2))
+    && retiredKeys.every((k) => { const c = chainScanConfig(k); return c && RETIRED_RAILS.some((r) => r.caip2 === c.caip2) && c.caip2 === NETWORKS[k]; }));
   check("base is present and first-class", chains.some((c) => c.key === "base"));
 
   for (const c of chains) {
