@@ -146,21 +146,17 @@ const besideParts = (fields, own, ids) => fields
 // is left.
 const SEAM_MARK = /[.!?;](?=\s|$)|\n/g;
 // The text after the last seam mark, trimmed (the field itself when it has
-// none): read back from the end, with no match objects. `max`: null instead
-// when that text is longer, read back only that far.
-const isSpaceUnit = (c) => c === 32 || (c >= 9 && c <= 13) || (c > 127 && /\s/.test(String.fromCharCode(c)));
+// none); `max`: null instead when that text is longer. The marks are found
+// by the global expression's test, which moves lastIndex past each one and
+// makes no match object (a long field is scanned natively, once).
 function seamTail(f, max = Infinity) {
-  let end = f.length;
-  while (end > 0 && isSpaceUnit(f.charCodeAt(end - 1))) end--;
-  let start = end; // the first non-space unit of the tail so far
-  for (let i = f.length - 1; i >= 0; i--) {
-    const c = f.charCodeAt(i);
-    // A seam mark: a line break, or . ! ? ; before a space or the end.
-    if (c === 10 || ((c === 46 || c === 33 || c === 63 || c === 59) && (i + 1 === f.length || isSpaceUnit(f.charCodeAt(i + 1))))) return start < end ? f.slice(start, end) : "";
-    if (!isSpaceUnit(c)) { start = i; if (end - start > max) return null; }
-  }
-  // No seam mark: the field as written.
-  return f.length > max ? null : f;
+  let end = -1;
+  SEAM_MARK.lastIndex = 0;
+  while (SEAM_MARK.test(f)) end = SEAM_MARK.lastIndex;
+  SEAM_MARK.lastIndex = 0;
+  if (end < 0) return f.length > max ? null : f;
+  const t = f.slice(end).trim();
+  return t.length > max ? null : t;
 }
 /** Test seam: seamTail. */
 export const __seamTailForTest = (f, max) => seamTail(f, max);
@@ -294,6 +290,12 @@ export function fieldOpenEnds(fields, own = -1, ids = 0, half = 0) {
 // pushed again: it is read there); `out`.
 function openEndsInto(out, fields, own = -1, ids = 0) {
   const n = fields.length;
+  // A row's few fields are looked up in the list itself; a long list (the
+  // seller dossier reads every tool's fields at once) through a set, so the
+  // lookups stay linear in the list.
+  const seen = n > OPEN_ENDS_LIST_SCAN_MAX ? new Set(out) : null;
+  const has = (t) => (seen ? seen.has(t) : out.includes(t));
+  const add = (t) => { out.push(t); if (seen) seen.add(t); };
   for (let i = 0; i < n; i++) {
     if (i === own || (ids > 0 && i >= n - ids) || typeof fields[i] !== "string") continue;
     // Its open end, when that is short enough to cut (seamTail's `max`).
@@ -310,12 +312,13 @@ function openEndsInto(out, fields, own = -1, ids = 0) {
     for (let k = 0; k < OPEN_END_WORDS; k++) {
       tail = withoutLastWord(tail);
       if (tail === "") break;
-      if (!out.includes(tail)) out.push(tail);
+      if (!has(tail)) add(tail);
     }
   }
   return out;
 }
 const OPEN_END_WORDS = 3;
+const OPEN_ENDS_LIST_SCAN_MAX = 16;
 const OPEN_END_CUT_MAX = 2 * SEAM_CHARS;
 // The text before its last word, with the marks and spaces before that word
 // taken off too, when that word is a joining word (one to five lowercase
