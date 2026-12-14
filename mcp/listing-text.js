@@ -132,7 +132,6 @@ function seamEnds(f) {
 const besideParts = (fields, own, ids) => fields
   .map((f, i) => (i === own ? "" : ids > 0 && i >= fields.length - ids ? idWords(f) : seamEnds(f)))
   .filter((f) => f != null && f !== "");
-const besideAll = (fields, own, ids) => besideParts(fields, own, ids).join(" ");
 // And seam by seam: where each field meets the next (empty ones skipped), the
 // first field's last sentence beside the next one's first sentence, each seam
 // ended as a clause. The run-on reading carries a directive split across two
@@ -179,7 +178,6 @@ export function fieldPairs(parts) {
   }
   return out.length ? out : null;
 }
-const besidePairs = (fields, own, ids) => { const p = fieldPairs(besideParts(fields, own, ids)); return p && p.join(". "); };
 // And run on across field ends: a field's edges (any marks, quotes, brackets,
 // arrows, emoji or breaks opening or closing it) are a reader's pause, not a
 // stop, so the fields are read beside each other with those edges taken off
@@ -232,11 +230,24 @@ export function runOnParts(parts, keep = 0) {
   }
   return { parts: out, changed };
 }
-// Read over the listing's own words only: a slug or a route read as words is
-// the beside readings' and the identifier reading's, never run on here.
-function besideRunOn(fields, own, ids) {
-  const { parts, changed } = runOnParts(besideParts(ids > 0 ? fields.slice(0, Math.max(0, fields.length - ids)) : fields, own, 0));
-  return changed && parts.length > 1 ? parts.join(" ") : null;
+// The beside readings of one list, its parts made once: all its parts beside
+// each other, seam by seam (fieldPairs), and run on. The run-on reading is
+// over the listing's own words only: a slug or a route read as words is the
+// beside readings' and the identifier reading's, never run on. The parts of
+// the whole list are the own fields' parts followed by the identifiers read
+// as words, empty ones left out.
+function besideReadings(fields, own, ids) {
+  const n = ids > 0 ? Math.max(0, fields.length - ids) : fields.length;
+  const head = besideParts(n < fields.length ? fields.slice(0, n) : fields, own, 0);
+  let all = head;
+  if (n < fields.length) {
+    const idParts = [];
+    for (let i = n; i < fields.length; i++) { const p = i === own ? "" : idWords(fields[i]); if (p != null && p !== "") idParts.push(p); }
+    if (idParts.length) all = head.concat(idParts);
+  }
+  const pairs = fieldPairs(all);
+  const { parts, changed } = runOnParts(head);
+  return [all.join(" "), pairs && pairs.join(". "), changed && parts.length > 1 ? parts.join(" ") : null];
 }
 // The length of the fields joined by one character, read without joining them.
 const joinedLength = (fields) => fields.reduce((n, f) => n + (f == null ? 0 : typeof f === "string" ? f.length : String(f).length), fields.length ? fields.length - 1 : 0);
@@ -255,9 +266,8 @@ export const servingChanges = (fields, shown) => joinedLength(shown) !== joinedL
  *  decide's export) asks the same question of the same texts. */
 export function directiveTextsOf(fields, shown = fields.map((f) => cleanListingText(f)), own = -1, ids = 0) {
   const changes = servingChanges(fields, shown);
-  const out = [clauses(fields, own), changes ? clauses(shown, own) : null, besideAll(fields, own, ids), changes ? besideAll(shown, own, ids) : null,
-    besidePairs(fields, own, ids), changes ? besidePairs(shown, own, ids) : null,
-    besideRunOn(fields, own, ids), changes ? besideRunOn(shown, own, ids) : null];
+  const w = besideReadings(fields, own, ids), s = changes ? besideReadings(shown, own, ids) : null;
+  const out = [clauses(fields, own), changes ? clauses(shown, own) : null, w[0], s ? s[0] : null, w[1], s ? s[1] : null, w[2], s ? s[2] : null];
   openEndsInto(out, fields, own, ids);
   if (changes) openEndsInto(out, shown, own, ids);
   return out;
