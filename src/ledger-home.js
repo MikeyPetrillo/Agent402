@@ -189,7 +189,14 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
   // here?": the pay line's words stay, unlinked; the doors, the nav and the
   // footer reach /credits and /what-is-x402.
   const payHtml = esc(lead.pay);
-  const leadHtml = `${leadActionsHtml(tools)} ${esc(LEAD_FRESH)}`;
+  // Each sentence of the lead starts its own line and balances inside it, so
+  // a line never ends inside a phrase ("one call / at a time").
+  // The first sentence's last clause (", or ...") is held whole on a wide
+  // screen, so the sentence breaks at its comma; words unchanged.
+  const actions = leadActionsHtml(tools);
+  const cut = actions.lastIndexOf(", or ");
+  const actionsHtml = cut > 0 ? `${actions.slice(0, cut + 1)} <span class="hm-lead-tail">${actions.slice(cut + 2)}</span>` : actions;
+  const leadHtml = `<span class="hm-lead-s">${actionsHtml}</span> <span class="hm-lead-s">${esc(LEAD_FRESH)}</span>`;
   const doorLink = 'class="hm-paydoor-link ml-tap" style="font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1px solid var(--dash);white-space:nowrap;"';
   const cardDoorHtml = lead.card ? `<div class="hm-card hm-paydoor" id="hm-pay-card">
             <h2 class="hm-paydoor-h">${esc(PAY_BY_CARD_DOOR)}</h2>
@@ -198,9 +205,13 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
           </div>` : "";
   const walletDoorHtml = `<div class="hm-card hm-paydoor" id="hm-pay-wallet">
             <h2 class="hm-paydoor-h">${esc(PAY_FROM_WALLET_DOOR)}</h2>
-            <p>Your agent pays each call from its own wallet over ${mpp ? "x402 or MPP" : "x402"}, with no API key. An x402 payment settles after a successful answer.${SETTLE_FIRST_SENTENCE ? ` ${SETTLE_FIRST_SENTENCE}` : ""}</p>
+            <p>Your agent pays each call from its own wallet over ${mpp ? "x402 or MPP" : "x402"}, with no API key. An x402 payment settles after a successful answer.</p>
             <div class="hm-paydoor-act"><a data-a402-door="wallet" class="btn btn-primary" href="/start">Add to your agent</a><a ${doorLink} data-a402-door="local" href="/start#${LOCAL_WALLET_ID}">Install a local wallet</a></div>
           </div>`;
+  // The exception to the wallet door's settle line, as one note under both
+  // doors: the shared sentence (src/settle-first-copy.js), whole.
+  const settleNoteHtml = SETTLE_FIRST_SENTENCE ? `
+        <p id="hm-settle-note" class="hm-note">${SETTLE_FIRST_SENTENCE}</p>` : "";
   const viaPow = Number(served.viaProofOfWork) || 0;
   const rails = railsByVolume(stats);
   // One noun on every surface: the x402 chains, plus Tempo over MPP when it is
@@ -289,11 +300,15 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
 /* The hero lead wraps pretty; on a phone it is balanced, so its lines
    never end on a short pair of words. */
 #hm-lead { text-wrap: pretty; }
+.hm-lead-s { display: block; }
+@media (min-width: 700px) { .hm-lead-tail { white-space: nowrap; } }
+.hm-note { margin: -12px 0 0; font-size: var(--fs-sm); line-height: 1.5; color: var(--muted); max-width: var(--measure); }
 @media (max-width: 600px) { #hm-lead { text-wrap: balance; } }
 .hm-claim { padding: 22px 24px; display: flex; flex-direction: column; gap: 8px; }
 .hm-claim h3 { font-weight: 600; font-size: var(--fs-lg); line-height: 1.3; letter-spacing: -.01em; margin: 0; color: var(--ink); text-wrap: balance; }
 .hm-claim p { font-size: var(--fs-md); line-height: 1.55; color: var(--muted); margin: 0; font-weight: 300; text-wrap: pretty; }
-.hm-claim p.hm-claim-note { font-size: var(--fs-sm); }
+/* The note is a sentence, read at the card's own size. Under 1200px the three claims stack, so no heading wraps beside a one-line one. */
+@media (max-width: 1199px) { .hm-claims { grid-template-columns: minmax(0,1fr); } }
 .hm-claim a { display: inline-flex; align-items: flex-end; min-height: 24px; margin-top: auto; font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--ink); text-decoration: none; border-bottom: 1px solid var(--dash); align-self: flex-start; white-space: nowrap; }
 .hm-door { padding: 32px; display: flex; flex-direction: column; gap: 16px; }
 .hm-door p { margin: 0; font-size: var(--fs-base); line-height: 1.55; font-weight: 400; text-wrap: pretty; }
@@ -367,7 +382,7 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
         <div class="hm-paydoors" style="--hm-doors-n:${lead.card ? 2 : 1};">
           ${cardDoorHtml}
           ${walletDoorHtml}
-        </div>${aws ? `
+        </div>${settleNoteHtml}${aws ? `
         <p id="hm-pay-aws" style="margin:-12px 0 0;font-size:var(--fs-sm);line-height:1.5;color:var(--muted);">Or pay <a href="${esc(aws.guidePath)}" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--dash);white-space:nowrap;">on your AWS bill</a> through AWS Marketplace.</p>` : ""}
         <div class="ml-items" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);gap:8px 18px;align-items:center;">
           ${railCountLabel ? `<span style="display:inline-flex;align-items:center;gap:10px;white-space:nowrap;"><span class="ml-dot"></span>${railCountLabel}</span>` : ""}
