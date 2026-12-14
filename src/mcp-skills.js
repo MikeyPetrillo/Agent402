@@ -15,6 +15,7 @@
 // The prompts path (prompts/list, prompts/get) is unchanged either way.
 //
 // Rollout switch: MCP_SKILLS=on (src/mcp-skills-switch.js); off by default.
+import { pushAll } from "./spread-safe.js";
 import { createHash } from "node:crypto";
 import { SKILL_PACKS } from "./skills.js";
 import { packAttributions } from "./data-attribution.js";
@@ -107,7 +108,9 @@ function skillBody(pack, { freeSlugs, priceOf, toolOf }) {
   // (src/data-attribution.js).
   const attributions = packAttributions(pack.toolSlugs, toolOf);
   if (attributions.length) lines.push("", "## Data sources", "", attributions.join(" "));
-  lines.push("", "## Example request", "", ...String(pack.claudePrompt).split("\n").map((l) => `> ${l}`), "");
+  lines.push("", "## Example request", "");
+  pushAll(lines, String(pack.claudePrompt).split("\n").map((l) => `> ${l}`));
+  lines.push("");
   return lines.join("\n");
 }
 

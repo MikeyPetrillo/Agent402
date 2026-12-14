@@ -17,7 +17,7 @@
 //
 //   node scripts/test-tool-error-redaction.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { leastOurs } from "./lib/ours-clock.js";
+import { oursMs, leastOurs } from "./lib/ours-clock.js";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -148,9 +148,9 @@ const OP_TOKEN = ["op", "Canary", "Token", RUN].join("");
   {
     const hostile = ["_RPC".repeat(20000), "RPCS_".repeat(20000), "_URL_RPC_URLS".repeat(8000) + "x", "R".repeat(100000), "_".repeat(100000) + "RPC"];
     for (const [i, name] of hostile.entries()) process.env[`PROBE_H${i}${name}`] = "plain-value-here";
-    const t0 = performance.now();
+    const t0 = oursMs();
     for (let i = 0; i < 20; i++) r(`line ${i} ordinary words`);
-    const ms = performance.now() - t0;
+    const ms = oursMs() - t0;
     for (const [i, name] of hostile.entries()) delete process.env[`PROBE_H${i}${name}`];
     ok(ms < 1500, `20 redactions with five 100 KB variable names take ${ms.toFixed(0)} ms (under 1500)`);
   }

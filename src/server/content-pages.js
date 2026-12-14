@@ -10,6 +10,7 @@
 // scripts/lib/server-source.js.
 import { adapterDocsIndex, adapterRedirectTarget } from "../adapter-docs.js";
 import { scriptPage, SCRIPT_PAGE_PATH } from "../script-page.js";
+import { registerConvertedPage } from "../page-markdown.js";
 import { apiExplorerPage } from "../api-explorer.js";
 import { badgeSvg } from "../badges.js";
 import { BLOG_FEED_PATH, blogIndex, blogPost, blogRss } from "../blog.js";
@@ -92,7 +93,7 @@ app.get(/^\/docs\/[^/]+$/i, (req, res, next) => {
   const q = req.originalUrl.indexOf("?");
   res.redirect(301, target + (q >= 0 ? req.originalUrl.slice(q) : ""));
 });
-app.get("/docs/api/explorer", (_req, res) => htmlCache(res, 300, 900).send(apiExplorerPage(BASE_URL)));
+registerConvertedPage(app, { path: "/docs/api/explorer", baseUrl: BASE_URL, htmlCache, render: () => apiExplorerPage(BASE_URL) });
 app.get("/blog", (_req, res) => htmlCache(res, 300, 900).send(blogIndex(BASE_URL)));
 app.get(BLOG_FEED_PATH, (_req, res) => { res.setHeader("Cache-Control", "public, max-age=600"); res.type("application/rss+xml").send(blogRss(BASE_URL)); });
 app.get(WEB_MANIFEST_PATH, (_req, res) => { res.setHeader("Cache-Control", "public, max-age=86400"); res.type("application/manifest+json").send(JSON.stringify(webManifest())); });
@@ -123,9 +124,11 @@ app.get("/uptime", (_req, res) => res.redirect(301, "/status"));
 // because READMEs elsewhere embed them.
 app.get("/badges", (_req, res) => res.redirect(301, "/docs#badges"));
 app.get("/badges/:style.svg", (req, res) => { const svg = badgeSvg(req.params.style); if (!svg) return res.status(404).json({ error: "unknown badge style" }); res.setHeader("Cache-Control", "public, max-age=3600").type("image/svg+xml").send(svg); });
-app.get("/docs/adapters", (_req, res) => htmlCache(res, 300, 900).send(adapterDocsIndex(BASE_URL)));
-app.get(SCRIPT_PAGE_PATH, (_req, res) => htmlCache(res, 300, 900).send(scriptPage(BASE_URL, CATALOG)));
-app.get("/docs/webhooks", (_req, res) => htmlCache(res, 300, 900).send(webhooksPage(BASE_URL)));
+// Each docs page rendered here has a markdown copy at its path plus `.md`,
+// also answered at the page URL by Accept (src/page-markdown.js).
+registerConvertedPage(app, { path: "/docs/adapters", baseUrl: BASE_URL, htmlCache, render: () => adapterDocsIndex(BASE_URL) });
+registerConvertedPage(app, { path: SCRIPT_PAGE_PATH, baseUrl: BASE_URL, htmlCache, render: () => scriptPage(BASE_URL, CATALOG) });
+registerConvertedPage(app, { path: "/docs/webhooks", baseUrl: BASE_URL, htmlCache, render: () => webhooksPage(BASE_URL) });
 // One page per framework adapter: /integrations/<slug>. The old docs path moves there.
 app.get("/docs/adapters/:slug", (req, res) => { const to = adapterRedirectTarget(req.params.slug); if (!to) return notFoundPage(res, { what: "Adapter", href: "/docs/adapters", label: "All adapters" }); res.redirect(301, to); });
 app.get("/changelog.xml", (_req, res) => { res.setHeader("Cache-Control", "public, max-age=600"); res.type("application/rss+xml").send(changelogRss(BASE_URL)); });

@@ -27,6 +27,7 @@
 // are strings that state their own scope (a boolean cannot), and the phrasings
 // that were wrong are forbidden outright in served copy.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { minOf, pushAll } from "./lib/spread-safe.js";
 import { readFileSync, readdirSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { RAILS } from "../src/rails.js";
@@ -468,7 +469,7 @@ function sentenceAround(text, at, len) {
   const start = Math.max(before.lastIndexOf(". "), before.lastIndexOf("; "), before.lastIndexOf("? ")) + 1;
   const rest = text.slice(at + len);
   const ends = [rest.indexOf(". "), rest.indexOf("; "), rest.indexOf("? ")].filter((x) => x >= 0);
-  const end = ends.length ? at + len + Math.min(...ends) : text.length;
+  const end = ends.length ? at + len + minOf(ends) : text.length;
   // Within the sentence, a scope word counts only near the claim: "...by card"
   // closing a long list is about something else.
   return text.slice(Math.max(start, at - 80), Math.min(end, at + len + 80));
@@ -531,8 +532,8 @@ const control = sweep([["<control>", "Only sellers with proven on-chain settleme
                        ["<control>", "Every tool is deterministic."],
                        ["<control>", "If it was, the charge is recorded as owed and refunded automatically."],
                        ["<control>", "500+ pay-per-call tools. Every one deterministic, priced, and settled on chain."],
-                       ["<control>", "Pay in USDC on Base + 9 more chains, or USDG on Robinhood Chain (10 chains total)."],
-                       ["<control>", "over x402 (USDC on 10 chains) or MPP"],
+                       ["<control>", "Pay in USDC on Base + 12 more chains, or USDG on Robinhood Chain (14 chains total)."],
+                       ["<control>", "over x402 (USDC on 13 chains) or MPP"],
                        ["<control>", "500+ strong: 400+ pay-per-call tools (x402 or MPP) + 70+ skill packs"],
                        ["<control>", "Text-to-video over x402 - one clip. The call returns when ready; a failed or timed-out generation is never charged."],
                        ["<control>", "Why pay here (a failed call is not charged and the receipt proves it, keyed retries never pay twice, one key for tools + models + reports, or a report by card)"],
@@ -1081,7 +1082,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     "src/mcp-oauth.js": "d6e99eb92b8e",
     "src/mcp-tasks.js": "b47407f605f5",
     "src/model-catalog.js": "f96f3dd01c15",
-    "src/mpp-stripe.js": "ba4249c26124",
+    "src/mpp-stripe.js": "343ce1f0a63b",
     "src/mpp-subscriptions.js": "ce60c531e336",
     "src/mpp-tempo.js": "797013141e0e",
     "src/not-charged.js": "fc818bcb71aa",
@@ -1395,7 +1396,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     for (const rel of ["src/changelog.js", "CHANGELOG.md"]) {
       const entry = newestEntry(rel);
       if (!entry) unscoped.push(`${rel}: no newest entry read`);
-      unscoped.push(...unscopedIn(rel, entry.replace(/\s*\n\s*/g, " ")));
+      pushAll(unscoped, unscopedIn(rel, entry.replace(/\s*\n\s*/g, " ")));
     }
     ok(unscoped.length === 0, `the newest changelog entry scopes every "charges nothing" to its paid-first exception (${unscoped.join(" | ") || "all scoped"})`);
     ok(unscopedIn("x", "Tools: a step that fails charges nothing. Next.").length === 1 && unscopedIn("x", "A page that fails charges nothing, except a run paid before it ran, which is owed.").length === 0, "control: an unscoped claim is read, a scoped one is not");
@@ -1413,12 +1414,37 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     ok(/before any payment\b/i.test("refused with a 429 before any payment is settled.") && !/before any payment\b/i.test("refused with a 429 that says when to retry."), "control: the configuration claim rule reads the settled spelling");
     ok(lineOf("REPLAY_CLAIM_OP_MS") !== "" && !/payment is taken|charged/i.test(lineOf("REPLAY_CLAIM_OP_MS")) && claims.length === 0, `no configuration line claims a refusal takes no payment (${claims.join(", ") || "none"})`);
   }
+  // The read set of the two settle-first description checks below is built
+  // from the set server.js arms (settleFirstSlugs), never a second hand-kept
+  // list: the four tool lists AND every skill pack that inherits settle-first
+  // from a step. A slug armed but not read fails here, so a new armed family
+  // (packs, aliases) cannot fall outside the guard again.
+  let readSetOnce = null;
+  const settleFirstReadSet = () => (readSetOnce ||= buildSettleFirstReadSet());
+  async function buildSettleFirstReadSet() {
+    const sft = await import("../src/settle-first-tools.js");
+    const { buildSkillTools } = await import("../src/tools/skill-runner.js");
+    const armed = sft.settleFirstSlugs(sft.SETTLE_FIRST_GATEWAY_TOOLS);
+    const listed = [...sft.SETTLE_FIRST_GATEWAY_TOOLS, ...sft.SETTLE_FIRST_SHARED_TOOLS, ...sft.SETTLE_FIRST_CATALOG_TOOLS, ...sft.SETTLE_FIRST_REPORT_TOOLS];
+    const built = buildSkillTools({ getCatalog: () => ({}) });
+    const packs = built.filter((p) => armed.has(p.slug));
+    const read = [...listed, ...packs];
+    const readSlugs = new Set(read.map((t) => t.slug));
+    // A pack this build does not serve (an unlisted family, such as the stock
+    // packs while their provider is off) has no description to read.
+    const builtSlugs = new Set(built.map((p) => p.slug));
+    const { packRouteSlugs } = await import("../src/pack-step-guards.js");
+    const unserved = packRouteSlugs().filter((slug) => !builtSlugs.has(slug));
+    const unread = [...armed].filter((slug) => !readSlugs.has(slug) && !unserved.includes(slug));
+    ok(packs.length >= 10 && unread.length === 0, `the settle-first copy checks read every armed slug, packs included (${readSlugs.size} read, ${packs.length} packs, ${unserved.length} pack(s) not served on this build${unread.length ? `; armed but unread: ${unread.slice(0, 6).join(", ")}` : ""})`);
+    return read;
+  }
   // The tools that settle first (src/settle-first-tools.js, the lists
   // server.js arms from): a description that says a failure is not charged
   // carries the sentence too.
   {
     const sft = await import("../src/settle-first-tools.js");
-    const tools = [...sft.SETTLE_FIRST_GATEWAY_TOOLS, ...sft.SETTLE_FIRST_SHARED_TOOLS, ...sft.SETTLE_FIRST_CATALOG_TOOLS, ...sft.SETTLE_FIRST_REPORT_TOOLS];
+    const tools = await settleFirstReadSet();
     const srv = serverSource();
     ok(/const SETTLE_FIRST_SLUGS = settleFirstSlugs\(GATEWAY_TOOLS_ENABLED\);/.test(srv) && /settleFirstCountedSlugs\(GATEWAY_TOOLS_ENABLED\)/.test(srv)
       && ["v1-images-edit", "dub", "research", "dossier", "linkedin-article"].every((slug) => tools.some((t) => t.slug === slug)) && !tools.some((t) => t.slug === "decide-execute"),
@@ -1431,8 +1457,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
   // field's description is read by the same agents as the description): a
   // field that says a call is not charged carries the sentence beside it.
   {
-    const sft = await import("../src/settle-first-tools.js");
-    const tools = [...sft.SETTLE_FIRST_GATEWAY_TOOLS, ...sft.SETTLE_FIRST_SHARED_TOOLS, ...sft.SETTLE_FIRST_CATALOG_TOOLS, ...sft.SETTLE_FIRST_REPORT_TOOLS];
+    const tools = await settleFirstReadSet();
     const bareFields = [];
     let fieldClaims = 0;
     const walk = (o, path, depth) => {

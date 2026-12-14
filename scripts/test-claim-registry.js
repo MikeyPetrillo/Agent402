@@ -196,7 +196,7 @@ const BASELINE = {
   "mcp/README.md": 4,
   "openclaw/README.md": 2,
   "src/crawler-page.js": 1,
-  "src/docs.js": 1,
+  "src/docs.js": 0,
   "src/glossary.js": 0,
   "src/guides.js": 9,
   "src/how-to-pay.js": 3,

@@ -11,6 +11,7 @@
 // All tools are wallet-only (every call egresses). Offline coverage:
 // scripts/test-derivatives-kit.js (stubbed fetch).
 
+import { maxOf, minOf } from "../spread-safe.js";
 import { upstreamFetch, bodyUnderDeadline, underBudgetAll, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
 import { sourceField } from "./source-field.js";
 import { hlSharedInfo, labelHlStaleness, HL_HISTORY_TTL_MS, __hlShared } from "./hyperliquid-shared.js";
@@ -420,8 +421,8 @@ const DERIVATIVES_TOOLS_RAW = [
           avgHourly: avg == null ? null : round(avg, 8),
           avgPer8h: avg == null ? null : round(avg * 8, 8),
           avgAprPct: avg == null ? null : round(avg * HOURS_PER_YEAR * 100, 4),
-          minHourly: rates.length ? round(Math.min(...rates), 8) : null,
-          maxHourly: rates.length ? round(Math.max(...rates), 8) : null,
+          minHourly: rates.length ? round(minOf(rates), 8) : null,
+          maxHourly: rates.length ? round(maxOf(rates), 8) : null,
           positiveSharePct: rates.length ? round((rates.filter((r) => r > 0).length / rates.length) * 100, 2) : null,
         },
         fetchedAt: nowIso(),
@@ -601,8 +602,8 @@ const DERIVATIVES_TOOLS_RAW = [
           open,
           close,
           changePct: open ? round(((close - open) / open) * 100, 4) : null,
-          high: Math.max(...candles.map((c) => c.h ?? -Infinity)),
-          low: Math.min(...candles.map((c) => c.l ?? Infinity)),
+          high: maxOf(candles.map((c) => c.h ?? -Infinity)),
+          low: minOf(candles.map((c) => c.l ?? Infinity)),
           volume: round(candles.reduce((a, c) => a + (c.v ?? 0), 0), 6),
         };
       }

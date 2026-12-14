@@ -267,4 +267,4 @@ const res = await openai.chat.completions.create({ model: "gpt-6-luna", tools, m
 
 Already a Claude/MCP user? `agent402-mcp` is still the better path - paste `https://agent402.tools/mcp` into your client. The adapters are for direct API integrations where MCP isn't available. Sources: [`adapters/`](https://github.com/MikeyPetrillo/Agent402/tree/main/adapters).
 
-**OpenClaw agents:** drop in [`skills/openclaw/agent402/SKILL.md`](https://github.com/MikeyPetrillo/Agent402/blob/main/skills/openclaw/agent402/SKILL.md) - teaches an OpenClaw agent to find, pay (x402 USDC on Base, twelve other chains accepted, or free proof-of-work), and call any of the 500+ tools and packs.
+**OpenClaw agents:** drop in [`skills/openclaw/agent402/SKILL.md`](https://github.com/MikeyPetrillo/Agent402/blob/main/skills/openclaw/agent402/SKILL.md) - teaches an OpenClaw agent to find, pay (x402 on Base and ten other chains, or free proof-of-work), and call any of the 500+ tools and packs.

@@ -6,6 +6,7 @@
 // value, every tagged field's length, and the signature: the payee key is
 // recovered from it and, where the invoice names one (`n`), must equal it.
 // It returns null on anything it cannot read; it never throws.
+import { pushAll } from "./spread-safe.js";
 import { createHash } from "node:crypto";
 import { recoverPublicKey, signCompact, publicKeyOf } from "./secp256k1-recover.js";
 
@@ -172,7 +173,7 @@ export function encodeBolt11({ network = "regtest", amountMsat, timestamp = Math
   if (!prefix) throw new Error(`unknown network ${network}`);
   const hrp = `ln${prefix}${amountMsat == null ? "" : encodeAmount(amountMsat)}`;
   const data = [...intToWords(timestamp, 7)];
-  const field = (name, words) => { data.push(TAG[name], ...intToWords(words.length, 2), ...words); };
+  const field = (name, words) => { data.push(TAG[name]); pushAll(data, intToWords(words.length, 2)); pushAll(data, words); };
   field("p", bytesToWords(Buffer.from(paymentHash, "hex")));
   if (paymentSecret) field("s", bytesToWords(Buffer.from(paymentSecret, "hex")));
   if (descriptionHash) field("h", bytesToWords(Buffer.from(descriptionHash, "hex")));

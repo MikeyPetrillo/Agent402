@@ -45,7 +45,6 @@ export const SEARCH_LANDING_PATHS = ["/pay-per-call-api", "/paid-mcp-tools", "/c
 
 const CSS = `
 .sl-wrap{max-width:900px;margin:0 auto;padding:50px 30px 64px}
-.sl-wrap h1{font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:1.02;margin:0 0 18px}
 .sl-lead{color:var(--ink);font-size:var(--fs-lg);line-height:1.6;margin:0 0 30px;max-width:760px}
 .sl-wrap h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);letter-spacing:-.02em;margin:34px 0 12px}
 .sl-wrap p,.sl-wrap li{color:var(--muted);font-size:var(--fs-base);line-height:1.65;max-width:760px}
@@ -68,7 +67,6 @@ const CSS = `
 .sl-points b{color:var(--ink);display:block;margin-bottom:4px}
 @media(max-width:720px){
 .sl-wrap{padding:34px 16px 48px}
-.sl-wrap h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl)}
 .sl-table,.sl-table tbody,.sl-table tr,.sl-table td{display:block;width:100%}
 .sl-table thead{display:none}
 .sl-table tr{border-bottom:1px solid var(--hairline);padding:8px 0}
@@ -88,7 +86,7 @@ function page(baseUrl, { path, title, description, h1, crumb, body }) {
   return ledgerShell({
     title, description, canonical, baseUrl, activePath: "__none__", extraCss: CSS,
     jsonLd: [articleLd, crumbs.ld], article: dates,
-    body: `<div class="sl-wrap ml-col">${crumbs.nav}<h1>${esc(h1)}</h1>${body}</div>${ledgerFooterCompact()}`,
+    body: `<div class="sl-wrap ml-col">${crumbs.nav}<h1 class="ml-h1-display">${esc(h1)}</h1>${body}</div>${ledgerFooterCompact()}`,
   });
 }
 

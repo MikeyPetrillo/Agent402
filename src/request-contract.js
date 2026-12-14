@@ -58,13 +58,16 @@ function requiredBodyPaths(schema, prefix = "", depth = 0, out = [], state = { t
     // Kept when it fits the identifier charset; served visibly or in the
     // sellerProvided envelope by the field-name rule (unpackRequestContract).
     const name = storableName(typeof raw === "string" ? raw.trim() : "");
-    if (!name) continue;
+    // A required name we will not keep is evidence we did not relay: the
+    // contract reads partial, as a refused parameter name does, never
+    // declared (or absent) on a short list.
+    if (!name) { state.refused = true; continue; }
     const child = props[name];
     const path = prefix ? `${prefix}.${name}` : name;
     out.push(path);
     if (isRecord(child) && typesOf(child).has("object")) requiredBodyPaths(child, path, depth + 1, out, state);
   }
-  return { paths: out, truncated: state.truncated };
+  return { paths: out, truncated: state.truncated, refused: !!state.refused };
 }
 
 // Optional inputs a buyer MAY send, by location: query parameters and the
@@ -139,8 +142,8 @@ export function requestContractOf(operation) {
       partial = true;
     } else {
       const walk = requiredBodyPaths(schema);
-      if (walk.truncated) partial = true;
-      else if (walk.paths.length) required.body = walk.paths;
+      if (walk.truncated || walk.refused) partial = true;
+      if (!walk.truncated && walk.paths.length) required.body = walk.paths;
       const opt = optionalBodyNames(schema, Array.isArray(schema.required) ? schema.required : []);
       if (opt.length) optional.body = opt;
     }
@@ -190,8 +193,8 @@ export function requestContractFromInputSchema(schema, method = "POST") {
     if (names.length) required.query = names;
   } else {
     const walk = requiredBodyPaths(schema);
-    if (walk.truncated) partial = true;
-    else if (walk.paths.length) required.body = walk.paths;
+    if (walk.truncated || walk.refused) partial = true;
+    if (!walk.truncated && walk.paths.length) required.body = walk.paths;
   }
   const any = Object.keys(required).length > 0;
   return screened({ state: any ? (partial ? "partial" : "declared") : (partial ? "partial" : "absent"), source: "seller_manifest", required, ...(optional ? { optional } : {}), runtimeVerified: false });

@@ -335,7 +335,7 @@ ok(rewritePort("sudo dmesg | x || true\n  sudo -n ls", 1) === "sudo -n dmesg | x
   ok(schedstatRequired({ ci: "true", platform: "linux" }) && !schedstatRequired({ ci: "true", platform: "darwin" }) && !schedstatRequired({ ci: "", platform: "linux" }) && !schedstatRequired({ ci: undefined, platform: "darwin" }), "the clock requires schedstat under CI on Linux, and nowhere else");
   const r = spawnSync(process.execPath, ["--input-type=module", "-e", `const m = await import(${JSON.stringify(new URL("./lib/ours-clock.js", import.meta.url).href)}); console.log(m.OURS_READING);`], { env: { ...process.env, CI: "true" }, encoding: "utf8" });
   ok(r.status === 0 && r.stdout.trim() === OURS_READING, `with CI set the clock loads on this host (${process.platform}) and reads ${r.stdout.trim() || r.stderr.slice(0, 120)}`);
-  const users = ["test-stall-routes.js", "test-route-query-async.js"].filter((f) => { const s = readFileSync(join(ROOT, "scripts", f), "utf8"); return /if \(schedstatRequired\(\)\) assert\.ok\(SCHEDSTAT/.test(s) && !/if \(process\.env\.CI\) assert\.ok\(SCHEDSTAT/.test(s); });
+  const users = ["test-stall-routes.js", "test-route-query-async.js"].filter((f) => { const s = readFileSync(join(ROOT, "scripts", f), "utf8"); return /if \(schedstatRequired\(\)\) assert\.ok\((?:SCHEDSTAT|OURS_READING === "wall time less run-queue wait")/.test(s) && !/if \(process\.env\.CI\) assert\.ok\(SCHEDSTAT/.test(s); });
   ok(users.length === 2, `the suites that read schedstat themselves follow the same rule (${users.join(", ")})`);
 }
 

@@ -4,6 +4,7 @@
 // before the call, which is final when sent. Every published sentence that
 // says a repeat's payment "is not charged" names that exception.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { pushAll } from "./lib/spread-safe.js";
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -14,7 +15,7 @@ let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.log(`FAIL - ${m}`); } };
 
 const files = [join(ROOT, "README.md")];
-for (const d of ["src", "wiki", "docs", "mcp", "client", "openclaw"]) { try { files.push(...walk(join(ROOT, d)).filter((f) => /\.(js|md)$/.test(f))); } catch { /* absent */ } }
+for (const d of ["src", "wiki", "docs", "mcp", "client", "openclaw"]) { try { pushAll(files, walk(join(ROOT, d)).filter((f) => /\.(js|md)$/.test(f))); } catch { /* absent */ } }
 
 const missing = [];
 for (const f of files) {

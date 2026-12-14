@@ -734,8 +734,8 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   // --- MCP usage.
   const mcpArgs = JSON.stringify({ slug: tool.slug, params: input }, null, 2);
   const mcpNote = computePayable
-    ? `Hosted connector (<code>${e(baseUrl)}/mcp</code>): free, rate-limited. Stdio package: <code>npx -y agent402-mcp@0.23.3</code>.`
-    : `Hosted connector (<code>${e(baseUrl)}/mcp</code>): paid in the call. Stdio package (<code>npx -y agent402-mcp@0.23.3</code>): pays from a wallet${tool.identityBound || paysThirdParty(tool) ? "" : creditsSalesEnabled() ? " or <code>AGENT402_CREDITS_KEY</code>" : " or an <code>AGENT402_CREDITS_KEY</code> issued earlier"}.`;
+    ? `Hosted connector (<code>${e(baseUrl)}/mcp</code>): free, rate-limited. Stdio package: <code>npx -y agent402-mcp@0.23.4</code>.`
+    : `Hosted connector (<code>${e(baseUrl)}/mcp</code>): paid in the call. Stdio package (<code>npx -y agent402-mcp@0.23.4</code>): pays from a wallet${tool.identityBound || paysThirdParty(tool) ? "" : creditsSalesEnabled() ? " or <code>AGENT402_CREDITS_KEY</code>" : " or an <code>AGENT402_CREDITS_KEY</code> issued earlier"}.`;
 
   const aliases = (Array.isArray(tool.aliases) ? tool.aliases : []).filter((a) => a && a !== tool.slug);
   const tagsLine = (tool.tags || []).length ? (tool.tags || []).slice(0, 8).map((t) => `<code>${e(t)}</code>`).join(" ") : "";
@@ -816,7 +816,7 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   // this route (creditsPay); a wallet pays every route.
   const byCard = creditsPay && creditsSalesEnabled();
   const cardLink = `<a class="tp-card-path" href="/credits" style="color:var(--on-panel);">card</a>`;
-  const badgeHtml = `<div class="tp-badge"><div class="tp-badge-row">${
+  const badgeHtml = `<div class="tp-badge ml-ph-meta"><div class="tp-badge-row">${
     computePayable
       ? `<span><span class="tp-free">FREE</span> <span style="color:var(--on-panel-dim);">with proof-of-work</span></span><span style="color:var(--on-panel-muted);">or ${e(pw.short)} ${byCard ? `by ${cardLink} or USDC` : "in USDC"}</span>`
       : `<span style="color:var(--on-panel);">${e(pw.long)}</span><span style="color:var(--on-panel-dim);">${byCard ? `${cardLink} or x402` : "USDC via x402"}</span>`
@@ -1147,7 +1147,7 @@ export function faqPage(baseUrl) {
   const body = `<div style="max-width:1180px;margin:0 auto;padding:56px 30px;">
   <section>
   <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:10px;">FAQ</div>
-  <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:.96;margin-bottom:14px;">Frequently asked questions</h1>
+  <h1 class="ml-h1-display">Frequently asked questions</h1>
   <p style="color:var(--muted);font-size:var(--fs-lg);line-height:1.6;max-width:720px;margin-bottom:32px;">Agent402 is the open-source payment and trust layer for x402 and MPP, with 500+ ready tools an AI agent pays for per call.</p>
   </section>
   ${groups}

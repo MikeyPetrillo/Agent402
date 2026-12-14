@@ -12,6 +12,7 @@
 // module owns the *claims*, not the storytelling.
 
 import { gatedRailOffered } from "./gated-rails.js";
+import { capDropReport } from "./accepts-cap.js";
 import { ALGORAND_MAINNET_CAIP2 } from "./avm-network.js";
 import { BNB_CAIP2, bnbToken } from "./bnb-rail.js";
 
@@ -22,15 +23,48 @@ export const RAILS = [
   { name: "Arbitrum One", key: "arbitrum", asset: "USDC", caip2: "eip155:42161", chainId: 42161 },
   { name: "Monad", asset: "USDC", caip2: "eip155:143", chainId: 143 },
   { name: "Celo", asset: "USDC", caip2: "eip155:42220", chainId: 42220 },
-  { name: "Avalanche C-Chain", key: "avalanche", asset: "USDC", caip2: "eip155:43114", chainId: 43114 },
-  { name: "Sei", asset: "USDC", caip2: "eip155:1329", chainId: 1329 },
-  { name: "OP Mainnet", key: "optimism", asset: "USDC", caip2: "eip155:10", chainId: 10 },
   { name: "Arc", asset: "USDC", caip2: "eip155:5042", chainId: 5042 },
   { name: "Ink", asset: "USDC", caip2: "eip155:57073", chainId: 57073 },
   { name: "Stellar", asset: "USDC", caip2: "stellar:pubnet" },
   { name: "Algorand", asset: "USDC", caip2: ALGORAND_MAINNET_CAIP2 },
   { name: "Robinhood Chain", asset: "USDG", caip2: "eip155:4663", chainId: 4663 },
 ];
+
+// Rails this server no longer offers (owner decision, 2026-12-14): never in a
+// 402 or in copy that says what is accepted, whatever PAYMENT_NETWORKS lists
+// (src/payments.js RETIRED_PAYMENT_NETWORKS). Kept so a past sale on one of
+// them is still named, looked up and refunded (scripts/refund-run.js
+// withRetiredRails reads its payTo and USDC here, since the live 402 no
+// longer carries them; revenue history).
+export const RETIRED_RAILS = Object.freeze([
+  { name: "Avalanche C-Chain", key: "avalanche", asset: "USDC", caip2: "eip155:43114", chainId: 43114 },
+  { name: "Sei", asset: "USDC", caip2: "eip155:1329", chainId: 1329 },
+  { name: "OP Mainnet", key: "optimism", asset: "USDC", caip2: "eip155:10", chainId: 10 },
+]);
+
+// How public per-network breakdowns (/revenue, /api/revenue, its daily
+// series) show past sales on RETIRED_RAILS: "folded" into one row keyed
+// RETIRED_NETWORKS_KEY and named RETIRED_NETWORKS_LABEL (owner decision,
+// 2026-12-14), or "own" (each chain its own row, as before). Totals are the
+// same either way; operator views keep per-chain detail.
+export const RETIRED_RAILS_PRESENTATION = "folded";
+export const RETIRED_NETWORKS_KEY = "retired";
+export const RETIRED_NETWORKS_LABEL = "Retired networks";
+let retiredNames = null;
+/** True when a chain key, CAIP-2 id or display name names a retired rail. */
+export function isRetiredNetwork(n) {
+  retiredNames ||= new Set(RETIRED_RAILS.flatMap((r) => [railKey(r), r.caip2, r.name.toLowerCase()]));
+  // A trailing "(...)" qualifier is cut by index, not by a backtracking pattern.
+  let s = String(n ?? "").slice(0, 200).trim().toLowerCase();
+  const open = s.endsWith(")") ? s.indexOf("(") : -1;
+  if (open >= 0) s = s.slice(0, open).trimEnd();
+  return retiredNames.has(s);
+}
+/** The key a public breakdown shows a chain under: RETIRED_NETWORKS_KEY for a
+ *  retired rail while folded, else the chain's own key. */
+export function publicChainKey(n, presentation = RETIRED_RAILS_PRESENTATION) {
+  return presentation === "folded" && isRetiredNetwork(n) ? RETIRED_NETWORKS_KEY : n;
+}
 
 // Gated rails (src/gated-rails.js): settleable by src/payments.js but kept out
 // of RAILS, so no static copy names them. A runtime surface lists one only
@@ -150,7 +184,7 @@ export const railKey = (r) => r.key || r.name.replace(/ Chain$/, "").toLowerCase
 /** Display name for a chain slug ("robinhood" -> "Robinhood Chain"): the
  *  rail's own name (listed or gated), Tempo (MPP, not an x402 rail), else the
  *  slug capitalized. One map for every page that names a chain by its slug. */
-const CHAIN_DISPLAY = new Map([...RAILS, ...GATED_RAILS].map((r) => [railKey(r), r.name]).concat([["tempo", "Tempo"]]));
+const CHAIN_DISPLAY = new Map([...RAILS, ...GATED_RAILS, ...RETIRED_RAILS].map((r) => [railKey(r), r.name]).concat([["tempo", "Tempo"], [RETIRED_NETWORKS_KEY, RETIRED_NETWORKS_LABEL]]));
 export const chainDisplayName = (slug) => {
   const k = String(slug || "");
   return CHAIN_DISPLAY.get(k) || (k ? k[0].toUpperCase() + k.slice(1) : k);
@@ -172,7 +206,10 @@ export function x402EvmOnly(item) {
  *  narrows them, exactly as RAILS_OR does for the whole catalog). */
 export function x402RailsFor(item) {
   const only = Array.isArray(item?.onlyNetworks) && item.onlyNetworks.length ? new Set(item.onlyNetworks) : null;
-  return RAILS.filter((r) => (!x402EvmOnly(item) || r.caip2.startsWith("eip155:")) && (!only || only.has(r.caip2)));
+  // A network the 16-accept cap leaves out of this route's own 402
+  // (src/accepts-cap.js, computed by the paywall) is not named for it.
+  const cut = typeof item?.route === "string" ? capDropReport()?.routeNetworksCut?.get?.(item.route) : null;
+  return RAILS.filter((r) => (!x402EvmOnly(item) || r.caip2.startsWith("eip155:")) && (!only || only.has(r.caip2)) && !(Array.isArray(cut) && cut.includes(r.caip2)));
 }
 
 /** RAILS_OR phrasing for one route's own rails, e.g. "USDC on Base, Polygon,

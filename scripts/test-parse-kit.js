@@ -12,6 +12,7 @@ import { PARSE_TOOLS, _test as parseTest } from "../src/tools/parse-kit.js";
 import { KIT } from "../src/tools/kit.js";
 import { FREE_TIER_SLUGS } from "../src/free-tier.js";
 import { WALLET_ONLY_SLUGS } from "../src/pow.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -349,7 +350,7 @@ await refuses("json-lint", { json: { a: 1 } }, "json", "an object");
   for (const [tz, unit] of [["America/New_York", "2026-11-02 14:03:07 x\n"], ["Asia/Kolkata", "Nov  2 14:05:11 host a\n"]]) {
     const text = unit.repeat(Math.floor(95_000 / unit.length));
     let best = Infinity, r = null;
-    for (let i = 0; i < 3; i++) { const t = performance.now(); r = lt.handler({ text, assumeZone: tz, year: 2026 }); best = Math.min(best, performance.now() - t); }
+    for (let i = 0; i < 3; i++) { const t = oursMs(); r = lt.handler({ text, assumeZone: tz, year: 2026 }); best = Math.min(best, oursMs() - t); }
     ok(r.count > 4000 && best < 120, `log-timestamps: ${r.count} stamps in ${tz} in ${best.toFixed(0)} ms (under 120)`);
   }
   // json-lint: a long key does not repeat into every duplicate's path.
@@ -382,15 +383,15 @@ await refuses("json-lint", { json: { a: 1 } }, "json", "an object");
 {
   const errOf = (fn) => { try { fn(); return null; } catch (e) { return e; } };
   const many = `g,${"x".repeat(90_000)}\n` + Array.from({ length: 1000 }, (_, i) => `k${i},1`).join("\n");
-  const t0 = performance.now();
+  const t0 = oursMs();
   const e1 = errOf(() => tool("csv-aggregate").handler({ csv: many, groupBy: "g", limit: 1000 }));
-  ok(e1 && e1.statusCode === 413 && /answer would be/.test(e1.message) && performance.now() - t0 < 200, `csv-aggregate: a long column name over 1,000 groups answers 413 before it is built (${e1?.statusCode}: ${e1?.message?.slice(0, 120)})`);
+  ok(e1 && e1.statusCode === 413 && /answer would be/.test(e1.message) && oursMs() - t0 < 200, `csv-aggregate: a long column name over 1,000 groups answers 413 before it is built (${e1?.statusCode}: ${e1?.message?.slice(0, 120)})`);
   const small = tool("csv-aggregate").handler({ csv: `g,${"x".repeat(2_000)}\n` + Array.from({ length: 50 }, (_, i) => `k${i},1`).join("\n"), groupBy: "g", limit: 1000 });
   ok(small.groups.length === 50, "csv-aggregate: the same shape at a modest size is answered");
   const wide = Array.from({ length: 2000 }, (_, i) => `column_name_${i}`).join(",") + "\n" + "1\n".repeat(2000);
-  const t1 = performance.now();
+  const t1 = oursMs();
   const e2 = errOf(() => tool("csv-to-json").handler({ csv: wide }));
-  ok(e2 && e2.statusCode === 413 && /answer would be/.test(e2.message) && performance.now() - t1 < 200, `csv-to-json: a wide header over many rows answers 413 before it is built (${e2?.statusCode}: ${e2?.message?.slice(0, 120)})`);
+  ok(e2 && e2.statusCode === 413 && /answer would be/.test(e2.message) && oursMs() - t1 < 200, `csv-to-json: a wide header over many rows answers 413 before it is built (${e2?.statusCode}: ${e2?.message?.slice(0, 120)})`);
   const rows = tool("csv-to-json").handler({ csv: wide, header: false });
   ok(rows.count === 2001, "csv-to-json: the same CSV without header objects is answered");
   // Names are measured as they are written in JSON: a control character
@@ -418,9 +419,9 @@ ok(tool("log-timestamps").description.startsWith("Find each timestamp in the for
   let body = header + "\n";
   for (let i = 0; body.length < 99_000; i++) body += `k${i}\n`;
   global.gc?.();
-  const h0 = process.memoryUsage().heapUsed, t0 = performance.now();
+  const h0 = process.memoryUsage().heapUsed, t0 = oursMs();
   const e = errOf(() => tool("csv-aggregate").handler({ csv: body, groupBy: "g", limit: 1 }));
-  const ms = performance.now() - t0, grew = process.memoryUsage().heapUsed - h0;
+  const ms = oursMs() - t0, grew = process.memoryUsage().heapUsed - h0;
   ok(e && e.statusCode === 413 && ms < 150 && grew < 64 * 1024 * 1024, `csv-aggregate: a distinct group per row over 199 columns answers 413 before it allocates (${e?.statusCode ?? "answered"}, ${ms.toFixed(0)} ms, heap +${Math.round(grew / 1e6)} MB)`);
   const ragged = header + "\n" + "x,1\n".repeat(24_000);
   const e2 = errOf(() => tool("csv-aggregate").handler({ csv: ragged }));
@@ -435,9 +436,9 @@ ok(tool("log-timestamps").description.startsWith("Find each timestamp in the for
   const md = KIT2.find((t) => t.slug === "csv-to-md");
   const errOf = (fn) => { try { fn(); return null; } catch (e) { return e; } };
   const wide = Array.from({ length: 2000 }, (_, i) => `column_name_${i}`).join(",") + "\n" + "1\n".repeat(2000);
-  const t0 = performance.now();
+  const t0 = oursMs();
   const e = errOf(() => md.handler({ csv: wide }));
-  const ms = performance.now() - t0;
+  const ms = oursMs() - t0;
   ok(e && e.statusCode === 413 && ms < 50, `csv-to-md: 2,000 columns over 2,000 rows answers 413 before it pads them (${e?.statusCode ?? "answered"}, ${ms.toFixed(1)} ms)`);
   let dg = ["g", ...Array.from({ length: 199 }, (_, i) => `c${i}`)].join(",") + "\n";
   for (let i = 0; dg.length < 95_000; i++) dg += `k${i}\n`;

@@ -30,6 +30,7 @@
 //
 // THE ALARM. With alerts and no usable read for DARK_MS, every run throws, so
 // `containedTurns` on /api/gateway-status reads repeating (src/contained-turn.js).
+import { minOf } from "./spread-safe.js";
 import { randomBytes } from "node:crypto";
 import { createJsonDocument, SKIP_UPDATE } from "./json-document.js";
 import { leased } from "./state-db.js";
@@ -175,7 +176,7 @@ export function createCoinAlerts({ doc, now = () => Date.now(), read = readPrice
   /** How long the watched alerts have had no usable reading, in ms. */
   const darkFor = (body, t) => {
     const watched = watchedIn(body, t);
-    return watched.length ? t - Math.max(bootedAt, Number(body.readAt) || 0, Math.min(...watched.map((s) => s.at))) : 0;
+    return watched.length ? t - Math.max(bootedAt, Number(body.readAt) || 0, minOf(watched.map((s) => s.at))) : 0;
   };
 
   /** The source read for `ids`, or null. A failed read is logged, never thrown. */

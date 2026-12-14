@@ -159,7 +159,7 @@ t node scripts/test-operator-seed.js
 # "MPP self-registration probe hint (optional path/method: validated, probed, kept only on success, persisted with the seed - offline)"
 t node scripts/test-mpp-index-hint.js
 
-# @step 3: Offline suites (183 scripts, one process each)
+# @step 3: Offline suites (195 scripts, one process each)
 # Tollbooth CLI settles x402 + MPP from env (real CLI process vs stub facilitator; mppx + @x402/fetch buys settle once each; misconfig fails closed)
 t node scripts/test-tollbooth-cli.js
 # Tollbooth init: one command writes a 0600 config (fresh secret and admin token, refusals for a payTo without a facilitator and a root listing) that boots with --config (bots 402, browsers proxied free, the environment wins); a listed gate serves /.well-known/x402, answers the index probe and router 402, and the index's manifest reader lists it (real CLI process vs stub facilitator)
@@ -211,6 +211,8 @@ DECIDE_TEST_PG_URL=postgres://decide@127.0.0.1:5432/decide_test t node scripts/t
 t node scripts/test-image-gen-kit.js
 # Leaderboard chain config (right token on the right rail; testnets excluded — offline)
 t node scripts/test-leaderboard-chains.js
+# /x402-stats settlements by chain: every rail a row, the other EVM rails read by src/evm-chain-boards.js (offline)
+t node scripts/test-evm-chain-boards.js
 # Discovery strict-source filters (testnet + junk origins)
 t node scripts/test-discovery-filter.js
 # Registry discovery folds each page as it arrives: same published maps as the whole-list fold, a failed walk publishes nothing, lower peak heap (offline)
@@ -268,6 +270,16 @@ t node scripts/test-index-ndjson-warmstart.js
 t node scripts/test-index-parts.js
 t node scripts/test-stall-profiler.js
 t node scripts/test-crawl-pass-alloc.js
+# A crawl cycle whose every document changed, and the readers after it, allocate under a bound per stored row; the classifier, the reference resolver, the kept exclusion verdicts and the route index heap figure pinned (offline; a child with --trace-gc-nvp)
+t node scripts/test-crawl-cycle-alloc.js
+# The route index screens an entry's rows for injection in the listing screen's pool before posting it: same verdicts as inline, less main-thread CPU, a 503 falls back inline (offline; worker threads)
+t node scripts/test-index-injection-offload.js
+# A seller's service key is carried across stores by a digest of the fields it reads and built afresh on any change, a row re-priced in place included (offline)
+t node scripts/test-service-key-carry.js
+# The readers a crawl cycle invalidates rebuild from all-new rows with no long turn of our own work, and the sliced categories reader answers the one-turn one's counts (offline)
+t node scripts/test-readers-turns.js
+# The directory's sliced walk reads each origin's entry when it reaches it, so rows stored during a walk are screened once, not walked in their replaced form and screened again (offline)
+t node scripts/test-flatten-current-entry.js
 t node scripts/test-offload-stalls.js
 # A registry-fallback crawl of a 77k-row seller takes its whole-list passes across turns (offline)
 t node scripts/test-fallback-crawl-turn.js
@@ -304,6 +316,18 @@ t node scripts/test-ci-shards.js
 # The local runner of deploy.yml's test job plans every step that calls a test, skips only by a listed rule (offline)
 t node scripts/test-run-test-job.js
 t node scripts/test-port-hygiene.js
+# No suite judges its own work on the wall clock: spans on the ours clock, a short reasoned list where wall time is measured (offline)
+t node scripts/test-wall-clock-timing.js
+# The listing screen's costliest input stays within a CPU bound beside a fresh baseline, and its reading count is pinned (offline)
+t node scripts/test-listing-screen-cost.js
+# Long listing-screen work runs in its worker pool with the same verdicts over a corpus, frees the loop, answers busy past its queue (offline)
+t node scripts/test-listing-screen-offload.js
+# seller-dossier screens its rows in slices on the largest seller: the same answer, no long turn (offline)
+t node scripts/test-seller-dossier-turns.js
+# seller-dossier reads a long listing in chunks: unchanged verdicts up to 8,000 characters, unscreened never printed as a match (offline)
+t node scripts/test-seller-dossier-listing-finding.js
+# one question, one answer: a row's seller text instructs its reader by one reading (served screen, ranking, dossier flag) (offline)
+t node scripts/test-seller-dossier-row-exclusion.js
 # A whole-suite skip fails under CI when its dependency is missing; a split suite runs its rate-free checks without the table (offline)
 t node scripts/test-no-silent-skips.js
 # A suite starts this Node (process.execPath), never the first node on PATH (offline)

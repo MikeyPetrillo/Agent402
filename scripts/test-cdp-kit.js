@@ -6,7 +6,8 @@
 //
 //   node scripts/test-cdp-kit.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { leastOurs } from "./lib/ours-clock.js";
+import { maxOf } from "./lib/spread-safe.js";
+import { oursMs, leastOurs } from "./lib/ours-clock.js";
 import { generateKeyPairSync, createVerify, verify as edVerify } from "node:crypto";
 import { runAsRouteCall } from "../src/not-charged.js";
 import { serverSource } from "./lib/server-source.js";
@@ -29,7 +30,7 @@ const rejects = async (fn, status, msg) => {
 };
 
 // --- kit shape ---------------------------------------------------------------
-ok(CDP_TOOLS.length === 6 && !CDP_TOOLS.some((t) => ["onchain-sql-week", "onchain-sql-range"].includes(t.slug)), "kit exports 6 tools (onchain-sql-week and -range retired 2026-11-23; onchain-sql-lean added)");
+ok(CDP_TOOLS.length === 8 && !CDP_TOOLS.some((t) => ["onchain-sql-week", "onchain-sql-range"].includes(t.slug)), "kit exports 8 tools (onchain-sql-week and -range retired 2026-11-23; onchain-sql-lean added; onchain-sql-v2 and onchain-sql-lean-v2 added)");
 for (const t of CDP_TOOLS) {
   ok(t.route && t.slug && t.price && t.discovery?.inputSchema && typeof t.handler === "function", `${t.slug} has the full tool contract`);
 }
@@ -322,7 +323,11 @@ await rejects(() => tool("onramp-link").handler({ address: "0x111111111111111111
         // past the budget log a head with the length and hash, whole again
         // the next minute.
         {
-          const { FAILED_QUERY_LOG_BYTES_PER_MIN, _resetFailedQueryLogBudgetForTest } = await import("../src/tools/cdp-kit.js");
+          const { FAILED_QUERY_LOG_BYTES_PER_MIN, _resetFailedQueryLogBudgetForTest, _setFailedQueryLogClockForTest } = await import("../src/tools/cdp-kit.js");
+          // The budget is per wall-clock minute: the run is read on a clock
+          // held mid-minute, so it never straddles a minute's edge by chance.
+          let fakeNow = Math.floor(Date.now() / 60_000) * 60_000 + 30_000;
+          _setFailedQueryLogClockForTest(() => fakeNow);
           _resetFailedQueryLogBudgetForTest(); _resetCdpLogThrottleForTest();
           const warned4 = []; console.warn = (m) => warned4.push(String(m));
           calls = []; reply = () => J(400, { errorMessage: "Query scanned more data than the per-query limit allows" });
@@ -334,6 +339,14 @@ await rejects(() => tool("onramp-link").handler({ address: "0x111111111111111111
           const whole = lines.filter((w) => !/head only/.test(w)), headOnly = lines.filter((w) => /head only/.test(w));
           const bytes = whole.reduce((s, w) => s + w.length, 0);
           ok(lines.length === n && whole.length >= 1 && headOnly.length >= 2 && bytes <= FAILED_QUERY_LOG_BYTES_PER_MIN + 4096 && headOnly.every((w) => w.length < 1500 && /50\d\d\d chars, sha256 [0-9a-f]{16}/.test(w)), `distinct large failed queries log whole until the minute's byte budget, then a head with length and hash (${whole.length} whole, ${headOnly.length} head-only, ${bytes} bytes)`);
+          // The next minute the budget is whole again.
+          fakeNow += 60_000;
+          const warned5 = []; console.warn = (m) => warned5.push(String(m));
+          await tool("onchain-sql").handler({ sql: bigQ(n) }).catch(() => {});
+          console.warn = realWarn;
+          const next = warned5.filter((w) => w.startsWith("[cdp] failed buyer query"));
+          ok(next.length === 1 && !/head only/.test(next[0]) && next[0].includes("-- " + n), `the next minute a large failed query logs whole again (${next.length} lines${next[0] && /head only/.test(next[0]) ? ", head only" : ""})`);
+          _setFailedQueryLogClockForTest(null);
           _resetFailedQueryLogBudgetForTest(); _resetCdpLogThrottleForTest();
         }
       }
@@ -609,7 +622,7 @@ await rejects(() => tool("onramp-link").handler({ address: "0x111111111111111111
         globalThis.fetch = async () => { realSent.push(Date.now()); return J(200, { result: [{ x: 1 }] }); };
         const began = Date.now();
         await Promise.all([sqlRun(), sqlRun(), sqlRun(), sqlRun()]);
-        ok(realSent.length === 4 && Math.max(...realSent) - began >= 2 * 150 - 5, `on the real clock the fourth of four is sent two gaps after the calls began or later (${Math.max(...realSent) - began} ms)`);
+        ok(realSent.length === 4 && maxOf(realSent) - began >= 2 * 150 - 5, `on the real clock the fourth of four is sent two gaps after the calls began or later (${maxOf(realSent) - began} ms)`);
         // A send waits for its slot as many slots out as 3 s holds at the
         // default gap (four), at any gap in force: at two replicas (one gap
         // per send) five queries at once are each sent, the fifth four gaps
@@ -1093,9 +1106,9 @@ await rejects(() => tool("onramp-link").handler({ address: "0x111111111111111111
         const hostile = ["'" + "\\'".repeat(SQL_MAX_CHARS / 2), "(".repeat(SQL_MAX_CHARS), "(SELECT ".repeat(Math.floor(SQL_MAX_CHARS / 8)), "limit ".repeat(SQL_MAX_CHARS / 6), "/**/".repeat(SQL_MAX_CHARS / 4),
           // An unterminated literal of escaped quotes ending in a lone backslash: the shape that was quadratic.
           "SELECT 1 FROM solana.instructions WHERE block_time >= \"" + "\\\"".repeat(SQL_MAX_CHARS / 2 - 40) + "\\", "'" + "\\'".repeat(SQL_MAX_CHARS / 2 - 1) + "\\", "`" + "\\`".repeat(SQL_MAX_CHARS / 2 - 1) + "\\"];
-        const t0 = performance.now();
+        const t0 = oursMs();
         for (const h of hostile) { sqlCode(h); subqueryDepth(h); cappedSql(h); hasOuterOrderBy(h); solanaRangeRefusal(h); }
-        const took = performance.now() - t0;
+        const took = oursMs() - t0;
         ok(took < 400, `the query readers stay linear on eight hostile queries at the cap (${took.toFixed(0)} ms)`);
       }
       ok(cappedSql(deep + " LIMIT" + " ".repeat(60) + "5000").sql === deep + " LIMIT" + " ".repeat(60) + String(SQL_MAX_ROWS + 1) && cappedSql(deep + " LIMIT\n\n  5000").sql === deep + ` LIMIT\n\n  ${SQL_MAX_ROWS + 1}`, "a count far from its LIMIT (spaces, lines) is still the outer LIMIT");

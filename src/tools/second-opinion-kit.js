@@ -28,6 +28,7 @@
 // spent, plus that call's worst case, is inside the gateway's margin share of
 // the list price less one settlement (marginBudgetUsd); a call that reported no
 // cost counts at its worst case.
+import { maxOf } from "../spread-safe.js";
 import { countTokens } from "gpt-tokenizer/model/gpt-4o";
 import { TIERS, assertOpenRouterConfigured, costFor, marginBudgetUsd, stripBilling, upstreamUserId, worstCaseUpstreamCost } from "./llm-gateway-kit.js";
 import { reportChat, reportReasoning, stoppedForLength, textOf } from "../report-synthesis.js";
@@ -104,7 +105,7 @@ const combineCall = (m, question, replies, extra = "") => priced(m.model, COMBIN
 /** The worst case of asking `panel` and combining once, before anything is sent. */
 export function worstCaseRunUsd(question, panel = PANEL) {
   const toRead = Math.ceil(panel.length * REPLY_MAX_TOKENS * RETOKENIZED);
-  const combine = Math.max(...panel.slice(0, 2).map((m) => priced(m.model, COMBINE_RULES, question, COMBINED_MAX_TOKENS, toRead).worstUsd));
+  const combine = maxOf(panel.slice(0, 2).map((m) => priced(m.model, COMBINE_RULES, question, COMBINED_MAX_TOKENS, toRead).worstUsd));
   return panel.reduce((sum, m) => sum + replyCall(m, question).worstUsd, combine);
 }
 

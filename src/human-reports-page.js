@@ -4,6 +4,7 @@
 // footer, tokens, fonts and SEO head like every other page; the page-level
 // classes below are consumed by assets/js/reports.js and report-view.js
 // (keep the class names stable - the scripts select on them).
+import { maxOf, minOf } from "./spread-safe.js";
 import { monitorSalesEnabled } from "./wind-down.js";
 import { HUMAN_PRODUCTS } from "./human-checkout.js";
 import { MONITOR_PRODUCTS } from "./stripe-subscriptions.js";
@@ -11,7 +12,7 @@ import { sampleLinkFor, SAMPLES } from "./sample-reports.js";
 // A long unbroken input (a token mint, a wallet) shows as head…tail in the
 // samples list, so it never breaks mid-string; the sample page shows it whole.
 const shortInput = (v) => (/^\S{25,}$/.test(String(v)) ? `${String(v).slice(0, 6)}…${String(v).slice(-4)}` : String(v));
-import { ledgerShell, ledgerFooterCompact, esc, breadcrumbNavFromLd, breadcrumbTrail, HOME_CRUMB, sepRowCss } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, breadcrumbNav, breadcrumbNavFromLd, breadcrumbTrail, HOME_CRUMB, sepRowCss } from "./ledger-chrome.js";
 import { monitorMapJson } from "./report-upgrade.js";
 import { priceUsdFor } from "./report-tiers.js";
 import { INSIDER_TIERS, INSIDER_DEFAULT_DAYS } from "./tools/insider-flow-kit.js";
@@ -41,14 +42,33 @@ const RECALL_PER_FEED = RECALL_TIERS["recall-report"].perFeed;
 const CONTRACTOR_TOP_AWARDS = CONTRACTOR_TIERS["contractor-report"].topAwards;
 
 // Shared by /reports, /r/:id, /m/:id and the monitors pages.
+/** The detail page head (DESIGN.md page templates: crumb, h1, meta, lede): a
+ *  sample or shared report page, the purchase confirmations, the credits
+ *  balance and spend pages, the connector sign-in and the email notices.
+ *  Part of REPORTS_CSS; a page without that stylesheet takes it alone. */
+export const PAGE_HEAD_CSS = `
+  .page-head{margin:0}
+  .page-head h1{font-family:var(--font-body);font-weight:800;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.02em;margin:0;color:var(--ink);text-wrap:balance}
+  .page-head .rpt-meta{margin-top:12px}
+  .page-head .lede{font-size:var(--fs-base);margin-top:12px}
+  /* On a phone the meta items stack, one per row: the page head's wider column left a report's date alone on a second row. */
+  @media (max-width:600px){.page-head h1{font-size:var(--fs-2xl)}.page-head .rpt-meta{flex-direction:column;align-items:flex-start}}
+`;
 export const REPORTS_CSS = `
-  .wrap{max-width:940px;margin:0 auto;padding:0 26px}
+  .wrap{max-width:940px;margin:0 auto;padding:0 var(--gutter)}
+  /* Classes the page scripts write (assets/js/credits-thanks.js, monitor-thanks.js,
+     report-view.js): the page policy applies no style attribute. */
+  .status-left{text-align:left}.status-h1-near{margin-top:var(--sp-3)}.status-act{margin-top:var(--sp-4)}
+  .mono{font-family:var(--font-mono)}.mono-wrap{overflow-wrap:anywhere}.break-all{word-break:break-all}.receipt-code{font-size:var(--fs-xs)}
+  .key-box{background:var(--panel);color:var(--on-panel);padding:var(--sp-3) var(--sp-4);border-radius:var(--radius);font-family:var(--font-mono);font-size:var(--fs-sm);overflow:auto;margin:var(--sp-4) 0;user-select:all}
+  .sample-buy{display:flex;gap:var(--sp-2);flex-wrap:wrap;align-items:center;margin:var(--sp-3) 0 var(--sp-5)}.sample-input{flex:1 1 240px}.sample-err{color:var(--muted);font-size:var(--fs-sm)}
+  .rpt-img-prev{max-width:100%;height:auto;border:1px solid var(--hairline)}
   @media screen{#app[data-api]{min-height:100vh}}
   .eyebrow{font-family:var(--font-mono);font-size:var(--fs-xs);font-weight:500;letter-spacing:.16em;text-transform:uppercase;color:var(--faint)}
   .eyebrow-tags{display:flex;flex-wrap:wrap;row-gap:4px}.eyebrow-tags>span{white-space:nowrap}${sepRowCss(".eyebrow-tags", 10, { balance: true })}
   .samples-list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:8px 28px;font-size:var(--fs-md);line-height:1.45}
   .samples-list a{color:var(--ink);text-decoration:none;overflow-wrap:anywhere}.samples-list a:hover{color:var(--accent)}.samples-list b{font-weight:600}
-  .hero{padding:64px 0 20px}.hero h1{font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:1.02;margin:14px 0 0;color:var(--ink);text-wrap:balance}.hero h1 em{font-style:normal;color:var(--faint)}
+  .hero{padding:64px 0 20px}.hero h1 em{font-style:normal;color:var(--faint)}
   .lede{font-size:var(--fs-lg);line-height:1.5;color:var(--muted);max-width:76ch;margin:16px 0 0;font-weight:300}.lede b{color:var(--ink);font-weight:500}
   .products{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:18px;margin-top:8px}
   /* Cards are a flex column so the buy button sits on one baseline across a
@@ -86,22 +106,31 @@ export const REPORTS_CSS = `
   .report h1{font-weight:800;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.02em;margin:0 0 6px;color:var(--ink)}.report h2{font-weight:700;font-size:var(--fs-xl);letter-spacing:-.02em;margin:28px 0 8px;color:var(--ink)}.report h3{font-weight:600;font-size:var(--fs-lg);margin:20px 0 6px;color:var(--ink)}
   .report p{color:var(--muted);margin:0 0 14px;line-height:1.65}.report a{word-break:break-word;color:var(--accent)}
   .report ol,.report ul{color:var(--muted);line-height:1.6}
-  .cite{font-family:var(--font-mono);font-size:var(--fs-code-inline);font-weight:500;color:var(--accent);vertical-align:super}
+  .cite{font-family:var(--font-mono);font-size:var(--fs-xs);font-weight:500;color:var(--accent);vertical-align:super}
   @keyframes sp{to{transform:rotate(360deg)}}
   .spin{display:inline-block;width:16px;height:16px;border:2px solid var(--dash);border-top-color:var(--ink);border-radius:50%;animation:sp var(--dur-spin) linear infinite;vertical-align:-3px;margin-right:8px}
   .status{background:var(--card);border:1px solid var(--hairline);border-radius:var(--radius);padding:44px 34px;text-align:center;margin-top:24px}
   .status h1{font-weight:800;font-size:var(--fs-xl);letter-spacing:-.02em;margin:0 0 10px;color:var(--ink)}.status h2{font-weight:700;font-size:var(--fs-xl);letter-spacing:-.02em;margin:0 0 10px;color:var(--ink)}.status p{color:var(--muted);max-width:460px;margin:0 auto 8px;line-height:1.55}
   .report-actions{display:flex;gap:10px;align-items:center;margin:22px 0 4px;flex-wrap:wrap}
+  /* Below a wide screen the actions fill their rows, so a row of one is a full-width action, never one left stranded. */
+  @media (max-width:900px){.report-actions>*{flex:1 1 auto;justify-content:center}}
   .dl-csv>span{white-space:nowrap}
-  @media (max-width:600px){.report h1{font-size:var(--fs-2xl)}.dl-csv{display:inline-flex;flex-direction:column;align-items:flex-start;text-align:left}.report{padding:22px 18px}.report ol,.report ul{padding-left:22px}}
+  @media (max-width:600px){.report h1{font-size:var(--fs-2xl)}.dl-csv:has(>.dl-verb){display:inline-flex}.dl-csv:not(:has(>.dl-verb)){display:inline-flex;flex-direction:column;align-items:flex-start;text-align:left}.dl-csv>.dl-verb{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}.report{padding:22px 18px}.report ol,.report ul{padding-left:22px}}
   .keep-hint{color:var(--muted);font-size:var(--fs-sm);margin-top:8px;line-height:1.5}
+${PAGE_HEAD_CSS}
+  /* The document's own title prints in its letterhead; on a page with a page head it is shown only on paper. */
+  .rpt-title-print{display:none}
   .keep-hint ul{margin:6px 0 0;padding-left:18px}
   .rpt-head{border-bottom:1px solid var(--ink);padding-bottom:18px;margin-bottom:26px}
   .rpt-brand{display:flex;align-items:baseline;gap:9px;font-family:var(--font-mono);margin-bottom:14px}
   .rpt-brand .n{font-weight:500;color:var(--ink);font-size:var(--fs-base)}.rpt-brand .s{font-size:var(--fs-2xs);letter-spacing:.16em;text-transform:uppercase;color:var(--faint)}
   .rpt-title{font-weight:500;font-size:var(--fs-3xl);letter-spacing:-.03em;line-height:1.08;margin:0;color:var(--ink);text-wrap:balance}
   .rpt-rest{margin-top:26px;border-top:1px solid var(--hairline)}
-  .rpt-rest>summary{cursor:pointer;padding:14px 0;min-height:44px;font-weight:600;color:var(--accent)}
+  /* The disclosure mark sits in the summary's own padding, so the label's two words per line
+     balance in the width it really has (a list-item marker takes room the box does not show). */
+  .rpt-rest>summary{cursor:pointer;padding:var(--sp-3) 0 var(--sp-3) 1.25em;min-height:44px;font-weight:600;color:var(--accent);list-style:none;position:relative}
+  .rpt-rest>summary::-webkit-details-marker{display:none}
+  .rpt-rest>summary::before{content:"\\25B8";position:absolute;left:0;transition:transform var(--dur-fast) ease}.rpt-rest[open]>summary::before{transform:rotate(90deg)}
   .cite-run{white-space:nowrap}
   @media (max-width:600px){.cite-run{white-space:normal}.cite-gap::after{content:"\\200b"}}
   .report .rpt-note{font-size:var(--fs-sm);line-height:1.5;color:var(--muted);margin:12px 0 0;max-width:76ch}.report .rpt-note+.rpt-note{margin-top:4px}
@@ -121,6 +150,8 @@ export const REPORTS_CSS = `
     .rpt-head{border-bottom-color:#111315;margin-bottom:22px}
     .rpt-brand .n{color:#111315}.rpt-brand .s,.rpt-meta{color:#626970}
     .rpt-title,.report h1,.report h2,.report h3{color:#111315}
+    .rpt-title-print{display:block}
+    .page-head{display:none}
     .report p,.report ol,.report ul,.report .rpt-note{color:#3A3F45}
     .cite{color:#0F5E43}
     .report a{color:#0F5E43;text-decoration:none}
@@ -134,7 +165,7 @@ export const REPORTS_CSS = `
 function monitorPriceLabel() {
   const cents = Object.values(MONITOR_PRODUCTS || {}).map((m) => Number(m?.price)).filter((n) => Number.isFinite(n) && n > 0);
   if (!cents.length) return "Monthly";
-  const lo = Math.min(...cents);
+  const lo = minOf(cents);
   return `${lo % 100 === 0 ? `$${lo / 100}` : `$${(lo / 100).toFixed(2)}`} a month`;
 }
 
@@ -144,9 +175,9 @@ export function humanReportsPage(baseUrl) {
   // $1.10" for a full day after the 2026-08-23 repricing, because prices moved
   // in three places and the prose that quotes them was not one of them.
   const cardCents = Object.values(HUMAN_PRODUCTS).map((p) => p.price).filter((n) => Number.isFinite(n));
-  const cardLo = Math.min(...cardCents) / 100, cardHi = Math.max(...cardCents) / 100;
+  const cardLo = minOf(cardCents) / 100, cardHi = maxOf(cardCents) / 100;
   const agent = Object.values(HUMAN_PRODUCTS).map((p) => priceUsdFor(p.slug)).filter((n) => Number.isFinite(n));
-  const agentLo = Math.min(...agent).toFixed(2), agentHi = Math.max(...agent).toFixed(2);
+  const agentLo = minOf(agent).toFixed(2), agentHi = maxOf(agent).toFixed(2);
   const R = HUMAN_PRODUCTS;
     // Price on the BUTTON, from the product table. A card with a single tier had
   // no price anywhere until the Stripe page, which is the worst place to learn
@@ -162,7 +193,7 @@ export function humanReportsPage(baseUrl) {
   </div>
   <section class="hero">
     <div class="eyebrow eyebrow-tags"><span>one price per report</span></div>
-    <h1>Cited reports</h1>
+    <h1 class="ml-h1-display">Cited reports</h1>
     <p class="lede">Research, company due diligence, 13F breakdowns and domain audits from live data, cited to their sources, in ${REPORT_TURNAROUND}. <b>Pay once by card, nothing recurring.</b></p>
     <div class="trust"><span><span class="dot"></span> Auto-refunded if a report fails</span><span><span class="dot"></span> Secure card checkout</span><span><span class="dot"></span> PDF and data tables</span></div>
     <p class="note" id="model-note" style="margin-top:12px;max-width:76ch;">${esc(REPORT_MODEL_NOTE)}</p>
@@ -320,14 +351,14 @@ const sampleLink = (slug) => { const p = sampleLinkFor(slug); return p ? `<a hre
 
 // #app reserves a viewport of height while the report loads client-side, so
 // the blocks below it (alert form, note, footer) do not jump when it lands.
-export function reportDeliveryPage(sessionId, { api = "/api/r/", waitCopy = `Reports take ${REPORT_TURNAROUND}. Keep this page open, it appears here automatically.`, baseUrl = "https://agent402.tools", robots = "noindex, nofollow", title = "Your report - Agent402", description = "Your Agent402 report.", canonical = `${baseUrl}/reports`, note = "Your report is yours to keep - bookmark this page or use the link we emailed you.", jsonLd, extraHtml = "", extraScripts = "", record = null } = {}) {
+export function reportDeliveryPage(sessionId, { api = "/api/r/", waitCopy = `Reports take ${REPORT_TURNAROUND}. Keep this page open, it appears here automatically.`, baseUrl = "https://agent402.tools", robots = "noindex, nofollow", title = "Your report - Agent402", description = "Your Agent402 report.", canonical = `${baseUrl}/reports`, note = "Your report is yours to keep - bookmark this page or use the link we emailed you.", jsonLd, extraHtml = "", extraScripts = "", record = null, crumbs = null } = {}) {
   const monitors = monitorMapJson();
   const drawn = record && record.status === "done"
     ? reportDoneHtml(record, { modelNote: REPORT_MODEL_NOTE, codeKinds: CODE_WRITTEN_REPORT_KINDS, monitors: JSON.parse(monitors), origin: baseUrl })
     : null;
   const body = `
-<div class="wrap ml-col" style="padding-top:28px;">
-  ${jsonLd ? breadcrumbNavFromLd(baseUrl, jsonLd) : ""}
+<div class="wrap ml-col" style="padding-top:var(--head-top);">
+  ${jsonLd ? breadcrumbNavFromLd(baseUrl, jsonLd) : crumbs ? breadcrumbNav(crumbs) : ""}
   <div id="app" data-session="${esc(sessionId)}" data-api="${esc(api)}" data-monitors="${esc(monitors)}" data-model-note="${esc(REPORT_MODEL_NOTE)}" data-code-kinds="${esc(CODE_WRITTEN_REPORT_KINDS.join(","))}"${drawn ? ` data-rendered="1">${drawn}</div>` : `><div class="status">${/^index/.test(robots) ? `<h1>${esc(title)}</h1><p><span class="spin"></span>${esc(waitCopy)}</p>` : `<h2><span class="spin"></span>Preparing your report…</h2><p>${esc(waitCopy)}</p>`}<p id="rv-elapsed" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);"></p></div></div>`}
   ${extraHtml}
   ${note ? `<p class="note no-print">${esc(note)}</p>` : ""}

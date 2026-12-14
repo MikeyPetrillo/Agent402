@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (36 scripts, one process each)
+# @step 1: Offline suites (37 scripts, one process each)
 # /api/route neutral cross-seller router envelope (per-row shape, include filter, missing-query)
 t node scripts/test-route-envelope.js
 # Tool correctness regressions (20 wrong-answer bugs from the review; boots free-mode, TZ=UTC)
@@ -72,12 +72,14 @@ t node scripts/test-mcp-oauth-pages.js
 t node scripts/test-mcp-credits-connector.js
 # Directory connector (/mcp/claude): the allowlist cleared and inside the directory policy, a tool of each denied class refused even when the allowlist names it, the served list, instructions and search held to it, each allowed tool served and charged from credits, a denied slug, a catch-all call, an unlisted input and a payment in the call refused with nothing charged (real kit definitions, real connector and credits gate, port 0)
 t node scripts/test-claude-directory.js
+# Directory connector's documentation page (/connectors/claude): the served tool list and prices derived, the model-backed tool marked, sign-in, credits, cap, data handling and support named, no wallet or crypto wording whatever CREDITS_CRYPTO says, noindex (offline)
+t node scripts/test-claude-directory-page.js
 # Credits connector descriptions: no tool, catalog.search or catalog.find row an app signed in to credits reads tells a wallet how to pay, the wallet connector keeps the catalog's text, and every catalog description is clean after the rewrite (offline connector, then one free-mode boot)
 t node scripts/test-credits-description.js
 # Class guard, per-key limits: every spelling of an address or mailbox is one key, every limiter in src/ registered with its identity, and the limiters batches 6 and 7 touched hold their bound rotated across a /64, a /48, mailbox spellings and payment headers, sequentially and in parallel (offline, bare express, port 0)
 t node scripts/test-limiter-identity.js
 
-# @step 2: Offline suites (58 scripts, one process each)
+# @step 2: Offline suites (60 scripts, one process each)
 # /llms.txt content lock (tool count + discovery URLs + PoW/MCP/wallet signals)
 t node scripts/test-llms-txt.js
 # Every HTML page names /llms.txt (head link + Link header); /api/pricing and the x402 manifest name EVM-only routes
@@ -136,6 +138,8 @@ t env AGENT402_SHOW_ROUTER=1 node scripts/test-listing-text-serve.js
 t node scripts/test-listing-agent-imperatives.js
 # Seller text reaches agents only inside the sellerProvided envelope on every surface (rows, detail, snapshot, MPP, sellers.list fenced text, decide prompts)
 t env AGENT402_SHOW_ROUTER=1 node scripts/test-seller-provided-envelope.js
+# Seller text is judged as served, after every drop, cut and join: joined sentences, joined names, fields side by side; every envelope is built by sellerProvided (offline)
+t node scripts/test-served-text-screen.js
 t node scripts/test-router-envelope-readback.js
 # No seller-text screen (aim, name, address, listing, MPP) holds the loop on 1,990 to 100,000-character hostile text, ASCII or not (offline)
 t node scripts/test-redos-seller-text.js
@@ -157,6 +161,8 @@ t node scripts/test-seller-owner-proof.js
 t node scripts/test-reputation-wording.js
 # The listing screen's necessary-word hints answer exactly as the unhinted reading (implication per pattern on a generated corpus, agreement on the honest fixture; offline)
 t node scripts/test-listing-screen-hints.js
+# The listing screen's one-pass digit reading answers exactly as the per-word replace (generated and red-team corpora; offline)
+t node scripts/test-listing-fold-leet.js
 # Well-known store (operator-published domain-verification docs; traversal impossible, reserved names refused, no shadowing of /.well-known/x402 — offline)
 t node scripts/test-well-known-store.js
 # Official packages and endpoints: the list equals the repository's published packages, /company, /.well-known/x402 and README carry it; the MCP Registry proof route follows its setting (boots free-mode)

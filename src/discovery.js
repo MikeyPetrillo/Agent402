@@ -15,6 +15,7 @@
 //
 // Both are pure functions of already-computed state - no network, no secrets.
 
+import { maxOf, minOf } from "./spread-safe.js";
 import { monitorSalesEnabled } from "./wind-down.js";
 import { frontDoorOneLine } from "./front-door.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
@@ -73,8 +74,8 @@ function exactUsd(n) {
 function priceRange(prices) {
   const nums = prices.filter((n) => n > 0);
   if (!nums.length) return null;
-  const lo = Math.min(...nums);
-  const hi = Math.max(...nums);
+  const lo = minOf(nums);
+  const hi = maxOf(nums);
   const fmt = exactUsd;
   return lo === hi ? fmt(lo) : `${fmt(lo)}–${fmt(hi)}`;
 }
@@ -115,7 +116,7 @@ function resourceUrls(catalog, baseUrl) {
   return byUrl;
 }
 
-export function serviceManifest({ baseUrl, network, networks, wallet, walletName, payToByNetwork = null, payToByRoute = null, catalog, toolCount, powSlugs, powDifficulty, prices }) {
+export function serviceManifest({ baseUrl, network, networks, wallet, walletName, payToByNetwork = null, payToByRoute = null, catalog, toolCount, powSlugs, powDifficulty, prices, capDropped = null }) {
   const powEligible = [...powSlugs];
   // The chains this instance takes, from the networks it enabled at boot (not
   // the full rail table): a self-host on one chain names one chain.
@@ -214,6 +215,11 @@ export function serviceManifest({ baseUrl, network, networks, wallet, walletName
         version: 2,
         currency: "USDC",
         networks,
+        // The payment options the 16-accept cap leaves out of some routes'
+        // 402 (src/public-networks.js capDroppedManifestBlock): the networks
+        // those routes lose, each option with how it was cut. Absent when
+        // every 402 carries every option.
+        ...(capDropped ? { capDropped } : {}),
         primaryNetwork: network,
         priceRange: priceRange(Object.values(prices)),
         payTo: wallet || null,

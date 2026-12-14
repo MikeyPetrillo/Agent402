@@ -22,6 +22,7 @@
 //        "operational" — silence is not health.
 //     3. Percentages always carry their observation count, because 100% of
 //        three probes and 100% of three thousand are different claims.
+import { minOf } from "./spread-safe.js";
 import { ledgerShell, ledgerFooterCompact, esc } from "./ledger-chrome.js";
 import {
   probeRows, probeCounts, latestByComponent, latestBySource, earliestObservation, totalObservations, statusPersistent,
@@ -29,6 +30,7 @@ import {
 } from "./status-store.js";
 import { RAILS, GATED_RAILS, liveRails, railKey } from "./rails.js";
 import { cashcatAcceptOn } from "./cashcat-accept.js";
+import { batchOfferedNetworks } from "./batch-settlement.js";
 import { mppLightningEnabled } from "./lightning-config.js";
 import { mppSessionsConfigured, mppSessionCurrencyLabels } from "./mpp-sessions.js";
 import { mppShimEnabled, challengeEnabledForChain } from "./mpp-shim.js";
@@ -146,6 +148,16 @@ export const SWITCHED_RAIL_COMPONENTS = Object.freeze([
     on: () => mppShimEnabled() && challengeEnabledForChain(42220),
   }),
   Object.freeze({
+    // x402 payment channels on Base (src/batch-settlement.js), keyed to the
+    // canary's channel leg (scripts/canary-batch-leg.js), shown while offered.
+    key: "rail_base-batch",
+    label: "Base (payment channel)",
+    blurb: "Real USDC settlement on Base through an x402 payment channel, proven daily by the paid canary.",
+    asset: "USDC",
+    staleAfterMs: DAILY,
+    on: () => batchOfferedNetworks().includes("eip155:8453"),
+  }),
+  Object.freeze({
     key: "rail_lightning",
     label: "Lightning (bitcoin)",
     blurb: "Real bitcoin settlement over Lightning, proven daily by the paid canary.",
@@ -176,6 +188,7 @@ export function switchedRailKeysOn() {
 export const CANARY_LEGS_NOT_ROWS = Object.freeze({
   "metered-upto": "the upto scheme on the metered model route, paid in USDC on Base: a scheme check on the rail the Base row already proves",
   "lightning-lnbtc": "the x402 lnbtc wire over Lightning, paid by the Lightning leg's own wallet in the same job: a wire check on the rail the Lightning row already proves",
+  "offered-options": "the audit that every option the probe route's 402 offers is in the live 402 and has a leg: a check across the rows, not a way to pay",
   "lightning-l402": "the L402 wire over Lightning, paid by the Lightning leg's own wallet in the same job: a wire check on the rail the Lightning row already proves",
 });
 
@@ -210,7 +223,7 @@ export const BEHIND_PEERS = "behind its peers";
 export function markRailsBehindPeers(rails, lagMs = RAIL_PEER_LAG_MS) {
   const aged = rails.filter((c) => c.current && c.current.state !== "unknown" && Number.isFinite(c.current.ageMs));
   if (aged.length < 2) return rails;
-  const peerAgeMs = Math.min(...aged.map((c) => c.current.ageMs));
+  const peerAgeMs = minOf(aged.map((c) => c.current.ageMs));
   for (const c of aged) {
     if (c.current.ageMs - peerAgeMs > lagMs) {
       c.current = { state: "unknown", reason: BEHIND_PEERS, ageMs: c.current.ageMs, peerAgeMs, lastState: c.current.state, detail: c.current.detail ?? null };
@@ -557,7 +570,6 @@ ${incidents
 
 const CSS = `
 .st-wrap{max-width:1180px;margin:0 auto;padding:56px 30px}
-.st-h1{font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.98;margin:0 0 10px}
 .st-sub{color:var(--muted);margin:0 0 26px;font-size:var(--fs-base);line-height:1.55}
 .st-sub a{color:var(--accent);text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px;}
 .st-sub a:hover{text-decoration:underline}
@@ -638,7 +650,7 @@ h2{font-family:var(--font-body);font-size:var(--fs-xl);font-weight:700;letter-sp
    deliberately stay ABOVE a hairline - the strip exists so that a bad day
    is visible, and one that fits by collapsing to invisible lines passes
    an overflow check while failing the reader. */
-@media(max-width:640px){table.rails td.rail-bars{width:auto}.st-h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl)}.st-wrap{padding:36px 18px}.bars{height:26px;gap:1px}.bars .b{min-width:1.5px}.comp-s{margin-left:0;width:100%}
+@media(max-width:640px){table.rails td.rail-bars{width:auto}.st-wrap{padding:36px 18px}.bars{height:26px;gap:1px}.bars .b{min-width:1.5px}.comp-s{margin-left:0;width:100%}
 /* Incidents reflow to stacked cards on phones: no 520px min-width, no
    left-right scrolling - each row becomes a bordered card with per-cell
    labels (data-l), the timestamp wraps instead of forcing width. */
@@ -699,7 +711,7 @@ export function statusPage(baseUrl, stats, snap) {
 <div class="st-wrap">
 
 <section>
-<h1 class="st-h1">Service status</h1>
+<h1 class="ml-h1-display st-h1">Service status</h1>
 <p class="st-sub">Measured from outside this server. <a href="${esc(HEARTBEAT_RUNS)}" rel="noopener">Every heartbeat run is public</a>.</p>
 
 <div class="hero">

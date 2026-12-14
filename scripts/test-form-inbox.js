@@ -27,6 +27,7 @@ import { mkdtempSync, readdirSync, readFileSync, statSync, rmSync } from "node:f
 import { tmpdir } from "node:os";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
+import { oursMs } from "./lib/ours-clock.js";
 
 const KEY = "5a".repeat(32);
 process.env.FORM_INBOX = "on";
@@ -105,9 +106,9 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
   const wrongC = controls.filter((v) => fi.credentialValueRule(v));
   ok(controls.length > 250 && wrongC.length === 0, `generated control: dates, times, order, phone and tracking numbers in the same forms pass (${controls.length}; refused ${wrongC.length}: ${wrongC.slice(0, 5).map((v) => JSON.stringify(v)).join(" | ") || "none"})`);
   ok(fi.valueForRules("٤١​१") === "411", "valueForRules maps every script's digits to ASCII and drops format characters");
-  const t0 = performance.now();
+  const t0 = oursMs();
   fi.credentialValueRule("4/".repeat(2500)); fi.credentialValueRule("4111/".repeat(1000)); fi.credentialValueRule("123/45/".repeat(700)); fi.credentialValueRule("​".repeat(5000)); fi.credentialValueRule("٤".repeat(5000)); fi.credentialValueRule("---- begin ".repeat(450));
-  ok(performance.now() - t0 < 200, `the widened rules stay linear on long hostile values (${Math.round(performance.now() - t0)} ms)`);
+  ok(oursMs() - t0 < 200, `the widened rules stay linear on long hostile values (${Math.round(oursMs() - t0)} ms)`);
 }
 // Any separator, any key form: a card or an SSN written with any repeated
 // separator of up to four characters (a letter at most) is read with every
@@ -199,12 +200,17 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
     ok(through.length === 0, `a value split across fields is refused 422 (${split.length}; stored: ${through.map(([n]) => n).join(" | ") || "none"})`);
     const honest = [
       { name: "Dana Reyes", email: "dana@shop.test", phone: "(704) 555-0182", date: "2026-12-11", order: "123456789", message: "Please call about order 4111-2231-0042." },
-      { first: "Sam", last: "Lee", street: "12 Elm St", zip: "28202", guests: "4", time: "10:30", nights: "2", room: "45" },
       { year: "2026", month: "12", day: "11", hour: "10", minute: "30", contact: "Sam", phone: "704 555 0100", ext: "12" },
       { qty: "1", sku: "AB-1234", note: "I would like to book a table for six people this Friday evening, ideally near the window." },
     ];
     const wrongPost = honest.filter((b) => post(b));
     ok(wrongPost.length === 0, `control: honest multi-field posts pass (${honest.length}; refused: ${wrongPost.map((b) => post(b).message).join(" | ") || "none"})`);
+    // The owner's rule has a cost it accepts: three or more adjacent digit
+    // boxes whose digits pass the card check are refused whatever they are.
+    // A booking post whose zip, guests, time, nights and room join to
+    // 2820241030245 (13 digits that pass) is refused, and says so.
+    const costPost = post({ first: "Sam", last: "Lee", street: "12 Elm St", zip: "28202", guests: "4", time: "10:30", nights: "2", room: "45" });
+    ok(costPost?.statusCode === 422 && costPost.error === "credential_refused", "the accepted cost: five adjacent booking boxes whose digits pass the card check are refused 422");
     // Parts read by shape: an ordinary field the owner places between the
     // parts (an email box, a name, a hidden input) does not hide them. The
     // phrase counts the words of every field whose every word is on the list;
@@ -243,24 +249,43 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
     // order number of four to eight digits, a date and a quantity side by
     // side. Reading every digit field joined as one text refused about one in
     // five of these; read by printed card groups, none.
+    // An independent read of the owner's 3-box rule: whether some run of three
+    // or more adjacent fields holding a digit (letters in none) joins to 13 to
+    // 19 digits starting 2 to 6 that pass the Luhn check.
+    const luhnOk = (d) => [...d].reverse().reduce((s, c, i) => { let x = +c; if (i % 2) { x *= 2; if (x > 9) x -= 9; } return s + x; }, 0) % 10 === 0;
+    const longLuhnRun = (vals) => {
+      const dv = vals.filter((v) => /[0-9]/.test(v)).map((v) => (/\p{L}/u.test(v) ? null : v.replace(/[^0-9]/g, "")));
+      for (let i = 0; i < dv.length; i++) {
+        let d = "";
+        for (let j = i; j < dv.length && dv[j] !== null; j++) { d += dv[j]; if (d.length > 19) break; if (j - i >= 2 && d.length >= 13 && /^[2-6]/.test(d) && !/^(\d)\1+$/.test(d) && luhnOk(d)) return true; }
+      }
+      return false;
+    };
     let seed = 7;
     const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
     const dig = (n) => Array.from({ length: n }, () => rnd(10)).join("");
-    let genRefused = 0;
+    // The owner's rule refuses any three or more adjacent boxes whose digits
+    // pass the card check, so these posts (zip, order, date and quantity side
+    // by side) are refused at about the Luhn rate of their 3-box runs. Held
+    // to the rule: every refusal is a 3-or-more-box run that passes the check
+    // or a pair whose box carries phone or date marks beside an issuer's
+    // digits (pairRefused, under 1%), and the total stays under 15%.
+    let genRefused = 0, genPair = 0;
     for (let i = 0; i < 5000; i++) {
       const b = { name: "Dana", email: "d@x.test", phone: `(${2 + rnd(8)}${dig(2)}) ${dig(3)}-${dig(4)}`, zip: dig(5), order: dig(4 + rnd(5)), date: `2026-${String(1 + rnd(12)).padStart(2, "0")}-${String(1 + rnd(28)).padStart(2, "0")}`, qty: String(1 + rnd(9)), message: "please call me about the order" };
-      if (fi.credentialPostRule(Object.values(b))) genRefused++;
+      const vals = Object.values(b);
+      if (fi.credentialPostRule(vals)) { genRefused++; if (!longLuhnRun(vals)) genPair++; }
     }
-    ok(genRefused === 0, `control: 5000 generated contact posts with a phone, zip, order number and date pass (${genRefused} refused)`);
+    ok(genRefused / 5000 < 0.15 && genPair / 5000 < 0.01, `control: 5000 generated contact posts are refused only by the owner's rule (${genRefused} refused, ${(100 * genRefused / 5000).toFixed(2)}%, under 15%; ${genPair} with no 3-box run that passes, under 1%)`);
     // The digit-field shape read is linear: twelve fields of digits that end
     // in a letter (a pattern with a digit between two open runs backtracks
     // over each one). Read once to warm, then timed as a mean of five.
     {
       const longVals = Array.from({ length: 12 }, () => "1".repeat(4999) + "a");
       fi.credentialPartsRule(longVals);
-      const t2 = performance.now();
+      const t2 = oursMs();
       for (let i = 0; i < 5; i++) fi.credentialPartsRule(longVals);
-      const per = (performance.now() - t2) / 5;
+      const per = (oursMs() - t2) / 5;
       ok(per < 20, `twelve 5000-character digit fields ending in a letter are read in under 20 ms a post (${per.toFixed(2)} ms)`);
     }
     // A card split across adjacent digit-only boxes in the layouts card forms
@@ -281,10 +306,94 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
     ];
     const boxStored = boxes.filter(([, num, sizes]) => { const e = post(splitAt(num, sizes)); return !(e?.statusCode === 422 && e.error === "credential_refused"); });
     ok(boxStored.length === 0, `a card in adjacent digit boxes of any card layout is refused 422 (${boxes.length}; stored: ${boxStored.map(([n]) => n).join(" | ") || "none"})`);
-    // Controls for the two-or-three-box read: a phone (any format), a zip (5
-    // or 9 digits) and a date with separators beside other numbers are each
+    // Boxes with a filler field between them (a field with no digit: "-", " ",
+    // "x", an email), boxes of mixed sizes in any number, and a part shaped
+    // like a bare phone: adjacency counts only the fields that hold a digit, and
+    // a run of boxes of mixed sizes is a card when it is an issuer's number
+    // (prefix and length) passing the Luhn check.
+    {
+      const withFill = (num, sizes, fill) => { const out = {}; let i = 0; sizes.forEach((n, j) => { out[`c${j}`] = num.slice(i, i + n); i += n; if (fill != null && j < sizes.length - 1) out[`f${j}`] = fill; }); return out; };
+      const filled = [];
+      for (const sizes of [[8, 8], [6, 10], [4, 12], [4, 4, 8], [8, 4, 4], [3, 5, 8], [2, 3, 4, 7], [5, 3, 4, 4], [1, 2, 3, 4, 6]]) for (const fill of [null, "-", " ", "x", "a@b.example"]) filled.push([`${sizes.join("+")} filler ${JSON.stringify(fill)}`, withFill("4111111111111111", sizes, fill)]);
+      filled.push(["6+10, the tail a bare phone", withFill("4111112345678909", [6, 10], null)]);
+      filled.push(["10+6, the head a bare phone", withFill("4111112345678909", [10, 6], "-")]);
+      filled.push(["3+5+8 Mastercard", withFill("5555555555554444", [3, 5, 8], " ")]);
+      filled.push(["4+6+5 Amex, filler", withFill("378282246310005", [4, 6, 5], "x")]);
+      const fillStored = filled.filter(([, body]) => { const e = post(body); return !(e?.statusCode === 422 && e.error === "credential_refused"); });
+      ok(fillStored.length === 0, `a card in boxes with filler fields between them or in mixed sizes is refused 422 (${filled.length}; stored: ${fillStored.map(([n]) => n).join(" | ") || "none"})`);
+      // Up to three adjacent boxes are read on the Luhn check alone, whatever
+      // the issuer (a number from a range the issuer list does not name, such
+      // as 60xx or 50xx, split 8+8, 6+10 or 4-4-8), and a box shaped like an
+      // amount does not excuse a run that passes it.
+      const unlisted = [
+        ["60xx 8+8", { a: "60702100", b: "00000007" }],
+        ["60xx 6+10", { a: "607021", b: "0000000007" }],
+        ["50xx 8+8", { a: "50909100", b: "00000000" }],
+        ["60xx 4-4-8", { a: "6070", b: "2100", c: "00000007" }],
+        ["60xx 4-4-8, filler", { a: "6070", f: "-", b: "2100", c: "00000007" }],
+        ["an amount-shaped box", { account: "411111111111", amount: "1,111.00" }],
+        // Any number of plain boxes, a range no issuer names (a Snare round):
+        // four or more mixed boxes, a head shaped like ten digits that no phone
+        // is (exchange 021), and a box of 00000 that no zip is.
+        ["56xx four mixed boxes", { a: "5600", b: "00", c: "123456", d: "7890" }],
+        ["60xx 2-6-4-4", { a: "60", b: "702100", c: "0000", d: "0007" }],
+        ["60xx 3-5-5-3", { a: "607", b: "02100", c: "00000", d: "007" }],
+        ["60xx 10+6, the head no phone", { a: "6070210000", b: "000007" }],
+        ["60xx 6-5-5, the middle no zip", { a: "607021", b: "00000", c: "00007" }],
+      ];
+      const unlistedStored = unlisted.filter(([, b]) => { const e = post(b); return !(e?.statusCode === 422 && e.error === "credential_refused"); });
+      ok(unlistedStored.length === 0, `a Luhn-valid number in plain boxes is refused 422 whatever its prefix and width, an amount shape included (${unlisted.length}; stored: ${unlistedStored.map(([n]) => n).join(" | ") || "none"})`);
+      // The owner's rule (a Snare round): a contact's box excuses only a pair,
+      // ten bare digits are a card box and not a phone, and a box carrying
+      // phone or date marks never excuses an issuer's digits.
+      const ownerRule = [
+        ["56xx 10+6, the head ten bare digits", { a: "5612221111", b: "111119" }],
+        ["60xx 10+6, the head ten bare digits with a phone's area code and exchange", { a: "6072345678", b: "123455" }],
+        ["Visa beside a marked phone", { order: "411112", phone: "(704) 555-0182" }],
+        ["Visa with phone marks 10+6", { a: "453-201-5812", b: "345673" }],
+        ["Mastercard with phone marks 10+6", { a: "(552) 345-6789", b: "012342" }],
+        ["Visa with date marks 8+8", { a: "4532-01-58", b: "12345673" }],
+        ["60xx 6-5-5, the middle a zip", { a: "607021", b: "28374", c: "65916" }],
+        ["63xx 5-5-6, the head a zip", { a: "63636", b: "81234", c: "567894" }],
+        ["50xx 5-6-5, zips both ends", { a: "50609", b: "912345", c: "67895" }],
+        ["60xx 5-2-2-2-2-3, the head a zip", { a: "60702", b: "12", c: "83", d: "74", e: "65", f: "916" }],
+      ];
+      const ownerStored = ownerRule.filter(([, b]) => { const e = post(b); return !(e?.statusCode === 422 && e.error === "credential_refused"); });
+      ok(ownerStored.length === 0, `a card a contact's box would have excused is refused 422: three or more boxes, ten bare digits, or marks beside an issuer's digits (${ownerRule.length}; stored: ${ownerStored.map(([n]) => n).join(" | ") || "none"})`);
+      // Controls: an amount whose run fails the Luhn check, a marked phone
+      // beside an order whose digits are no issuer's (prefix 56), and a bare
+      // zip beside eleven digits that make a Visa number with it (the
+      // accepted cost of contact posts).
+      const notCard = [
+        { account: "411111111111", amount: "1,111.01" },
+        { order: "560009", phone: "(704) 555-0182" },
+        { account: "41111111111", zip: "10006" },
+      ];
+      const notCardRefused = notCard.filter((b) => post(b));
+      ok(notCardRefused.length === 0, `control: an amount that fails the check, a marked phone beside an order of no issuer and a bare zip beside eleven digits are stored (${notCardRefused.map((b) => JSON.stringify(b)).join(" | ") || "none"})`);
+      // The false refusal rate on honest pairs (fixed seed), held under bounds:
+      // an order number of 6 to 12 digits beside a quantity, and a 12-digit
+      // account beside a 4-digit number (the one pair shape a 12+4 card
+      // layout shares). Two or three boxes are read on the Luhn check alone,
+      // so these are the rates of that rule: about one Luhn pass in ten among
+      // runs that start 2 to 6, and none shaped as a contact's field.
+      let seed3 = 99;
+      const rnd3 = (n) => { seed3 = (seed3 * 1103515245 + 12345) % 2147483648; return Math.floor(seed3 / 65536) % n; };
+      const dig3 = (n) => Array.from({ length: n }, () => rnd3(10)).join("");
+      let oq = 0, a12 = 0;
+      for (let i = 0; i < 20000; i++) {
+        if (fi.credentialPostRule(["Dana", dig3(6 + rnd3(7)), String(1 + rnd3([9, 99, 999, 9999][rnd3(4)]))])) oq++;
+        if (fi.credentialPostRule(["Dana", dig3(12), dig3(4)])) a12++;
+      }
+      ok(oq / 20000 < 0.025 && a12 / 20000 < 0.08, `control: honest pairs are refused at the Luhn rule's rate, no more (order + quantity ${(100 * oq / 20000).toFixed(2)}%, under 2.5%; 12-digit account + 4 digits ${(100 * a12 / 20000).toFixed(2)}%, under 8%)`);
+    }
+    // Controls for the pair read: a phone written as one, a zip (5 or 9
+    // digits) and a date with separators beside one other number are each
     // read as what they are, not as a card's part. Each pair joins to 13 to
-    // 19 digits that pass the card check, and every one is stored.
+    // 19 digits that pass the card check and is no issuer's number beside a
+    // marked box (a marked phone's area code starts 2 or 3, so phone and
+    // quantity, 13 digits, are no issuer's; an order starting 2 beside a date
+    // is 15 digits, no issuer's), and every one is stored.
     const cardLike = (d) => d.length >= 13 && d.length <= 19 && /^[2-6]/.test(d) && [...d].reverse().reduce((s, c, i) => { let x = +c; if (i % 2) { x *= 2; if (x > 9) x -= 9; } return s + x; }, 0) % 10 === 0;
     const besideOk = [];
     for (let i = 0; besideOk.length < 40 && i < 100000; i++) {
@@ -292,9 +401,9 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
       const ph = `${2 + (+h[0] % 4)}${h.slice(1, 3)}${2 + (+h[3] % 7)}${h.slice(4, 10)}`;
       const kinds = [
         { name: "Dana", phone: ph, zip: h.slice(10, 15) },
-        { name: "Dana", phone: `(${ph.slice(0, 3)}) ${ph.slice(3, 6)}-${ph.slice(6)}`, qty: h.slice(10, 13) },
+        { name: "Dana", phone: `(${2 + (+h[0] % 2)}${ph.slice(1, 3)}) ${ph.slice(3, 6)}-${ph.slice(6)}`, qty: h.slice(10, 13) },
         { name: "Dana", zip: `${h.slice(10, 15)}-${h.slice(15, 19)}`, order: `${2 + (+h[0] % 4)}${h.slice(1, 7)}` },
-        { name: "Dana", order: `${2 + (+h[0] % 4)}${h.slice(1, 8)}`, date: `2026-${String(1 + (+h[9] % 9)).padStart(2, "0")}-1${h[10]}`, qty: h.slice(11, 13) },
+        { name: "Dana", order: `2${h.slice(1, 7)}`, date: `2026-${String(1 + (+h[9] % 9)).padStart(2, "0")}-1${h[10]}` },
       ];
       const b = kinds[i % kinds.length];
       if (cardLike(Object.values(b).slice(1).join("").replace(/[^0-9]/g, ""))) besideOk.push(b);
@@ -304,7 +413,9 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
     // 20,000 generated contact posts (fixed seed): a phone in seven formats, a
     // zip of 5 or 9 digits, an order number, a date with separators and a
     // quantity, a quarter of them in shuffled order and a third with a text
-    // field between: none refused.
+    // field between: refused only by the owner's rule, as above (every
+    // refusal a 3-or-more-box run that passes the check, or a marked box
+    // beside an issuer's digits, under 1%), under 6% in all.
     let seed2 = 12345;
     const rnd2 = (n) => { seed2 = (seed2 * 1103515245 + 12345) % 2147483648; return Math.floor(seed2 / 65536) % n; };
     const dig2 = (n) => Array.from({ length: n }, () => rnd2(10)).join("");
@@ -312,30 +423,30 @@ ok(wrongVal.length === 0, `control: ordinary values pass (${acceptedValues.lengt
     const area2 = () => { let a; do { a = `${2 + rnd2(8)}${rnd2(9)}${rnd2(10)}`; } while (/^.11$/.test(a)); return a; };
     const phone2 = () => { const a = area2(), e = `${2 + rnd2(8)}${dig2(2)}`, l = dig2(4); return pick2([`(${a}) ${e}-${l}`, `${a}-${e}-${l}`, `${a}${e}${l}`, `${a} ${e} ${l}`, `+1 ${a} ${e} ${l}`, `1${a}${e}${l}`, `${a}.${e}.${l}`]); };
     const date2 = () => { const y = 2020 + rnd2(8), m = String(1 + rnd2(12)).padStart(2, "0"), d = String(1 + rnd2(28)).padStart(2, "0"); return pick2([`${y}-${m}-${d}`, `${m}/${d}/${y}`, `${+m}/${+d}/${String(y).slice(2)}`, `${m}.${d}.${y}`]); };
-    let gen2Refused = 0;
+    let gen2Refused = 0, gen2Pair = 0;
     for (let i = 0; i < 20000; i++) {
       const df = [phone2(), pick2([dig2(5), dig2(5), `${dig2(5)}-${dig2(4)}`, dig2(9)]), pick2([dig2(4 + rnd2(9)), `#${dig2(6 + rnd2(5))}`, `${dig2(3)}-${dig2(7)}`]), date2(), String(1 + rnd2(pick2([9, 20, 250])))];
       if (rnd2(4) === 0) for (let k = df.length - 1; k > 0; k--) { const j = rnd2(k + 1); [df[k], df[j]] = [df[j], df[k]]; }
       const vals = ["Dana Reyes", "dana@mail.test", ...df, "please call me about the order"];
       if (rnd2(3) === 0) vals.splice(3 + rnd2(4), 0, "Denver");
-      if (fi.credentialPostRule(vals)) gen2Refused++;
+      if (fi.credentialPostRule(vals)) { gen2Refused++; if (!longLuhnRun(vals)) gen2Pair++; }
     }
-    ok(gen2Refused === 0, `control: 20000 generated contact posts in seven phone formats, shuffled, pass (${gen2Refused} refused)`);
-    const t1 = performance.now();
+    ok(gen2Refused / 20000 < 0.06 && gen2Pair / 20000 < 0.01, `control: 20000 generated contact posts in seven phone formats, shuffled, are refused only by the owner's rule (${gen2Refused} refused, ${(100 * gen2Refused / 20000).toFixed(2)}%, under 6%; ${gen2Pair} with no 3-box run that passes, under 1%)`);
+    const t1 = oursMs();
     post(Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`f${i}`, "4111 // ".repeat(600)])));
     post(Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`f${i}`, "abandon ".repeat(600)])));
-    ok(performance.now() - t1 < 800, `the whole-post read stays linear on 20 long hostile values (${Math.round(performance.now() - t1)} ms)`);
+    ok(oursMs() - t1 < 800, `the whole-post read stays linear on 20 long hostile values (${Math.round(oursMs() - t1)} ms)`);
   }
   ok(fi.credentialValueRule("0x" + hex(), { fieldName: "message" }) === "a wallet secret key" && fi.credentialValueRule(phrase(12)) === "a wallet recovery phrase", "the refusal names the kind");
-  const t0 = performance.now();
+  const t0 = oursMs();
   for (const s of ["4x".repeat(2500), "4111 // ".repeat(600), "123a45a".repeat(700), "abandon ".repeat(600), "1".repeat(5000), "a".repeat(5000), "[1,".repeat(1600), "begin ".repeat(800), "9 ".repeat(2500), ("A".repeat(85) + " ").repeat(55)]) fi.credentialValueRule(s);
-  ok(performance.now() - t0 < 400, `the added rules stay linear on long hostile values (${Math.round(performance.now() - t0)} ms)`);
+  ok(oursMs() - t0 < 400, `the added rules stay linear on long hostile values (${Math.round(oursMs() - t0)} ms)`);
 }
 {
-  const t0 = performance.now();
+  const t0 = oursMs();
   fi.credentialValueRule("4".repeat(5000)); fi.credentialValueRule("1-".repeat(2500)); fi.credentialValueRule("-----BEGIN ".repeat(450));
   fi.credentialValueRule("4" + " ".repeat(4998) + "1"); fi.credentialValueRule("4 .-".repeat(1250)); fi.credentialValueRule("ssn " + "1".repeat(4996)); fi.credentialValueRule("ﷺ".repeat(5000));
-  ok(performance.now() - t0 < 200, "the value rules stay linear on long hostile values");
+  ok(oursMs() - t0 < 200, "the value rules stay linear on long hostile values");
 }
 
 // ---- 3. the spec ----
@@ -604,9 +715,9 @@ let tsId = null;
     const plain = ["hello = world", "a+b", "user@example.com", " plain text", "1-2", "\uff21bc", ""];
     const touched = plain.filter((v) => fi.csvCell(v).startsWith(`"'`));
     ok(touched.length === 0, `controls: text with a formula sign later on, or none, is left as written (${JSON.stringify(touched)})`);
-    const t0 = performance.now();
+    const t0 = oursMs();
     fi.csvCell(" ".repeat(100_000) + "x");
-    ok(performance.now() - t0 < 50, "a long run of spaces is read in linear time");
+    ok(oursMs() - t0 < 50, "a long run of spaces is read in linear time");
   }
   const since = await svc.read(ID, RK, { since: new Date(clock + 1000).toISOString() });
   ok(since.submissions.length === 0, "since filters by arrival time");

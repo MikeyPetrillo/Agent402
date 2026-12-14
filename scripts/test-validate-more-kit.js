@@ -3,6 +3,7 @@
 //
 //   node scripts/test-validate-more-kit.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { oursMs } from "./lib/ours-clock.js";
 
 const { VALIDATE_MORE_TOOLS, _test } = await import("../src/tools/validate-more-kit.js");
 const { FREE_TIER_SLUGS } = await import("../src/free-tier.js");
@@ -241,7 +242,7 @@ for (const t of ["__proto__", "constructor", "toString", "hasOwnProperty", "valu
 {
   let best = Infinity;
   const log = "a\n".repeat(49_999);
-  for (let i = 0; i < 3; i++) { const t = performance.now(); _test.buildLogTriage({ log }); best = Math.min(best, performance.now() - t); }
+  for (let i = 0; i < 3; i++) { const t = oursMs(); _test.buildLogTriage({ log }); best = Math.min(best, oursMs() - t); }
   ok(best < 40, `build-log-triage: 49,999 repeated lines in under 40 ms (${best.toFixed(1)} ms)`);
 }
 

@@ -55,9 +55,6 @@ const PAGES = [
   { path: "/skills",      titleSubstr: "skill" },
   { path: "/robinhood",   titleSubstr: "Robinhood" },
   { path: "/celo",        titleSubstr: "Celo" },
-  { path: "/avalanche",   titleSubstr: "Avalanche" },
-  { path: "/sei",         titleSubstr: "Sei" },
-  { path: "/optimism",    titleSubstr: "OP Mainnet" },
   { path: "/revenue",     titleSubstr: "Transactions" },
   { path: "/what-is-mpp", titleSubstr: "MPP" },
   { path: "/how-to-pay",  titleSubstr: "How to pay" },
@@ -147,6 +144,12 @@ try {
   // Legacy marketplace surfaces must 301 straight to /marketplace — same
   // assertions as scripts/test-redirects.js, folded here so a regression
   // fails CI (test-redirects.js stays as a standalone prod probe).
+  // A retired rail's chain page (src/rails.js RETIRED_RAILS) moves to the
+  // marketplace, which still lists that chain's outside sellers.
+  for (const path of ["/sei", "/optimism", "/avalanche"]) {
+    const res = await fetch(`${BASE}${path}`, { redirect: "manual" });
+    ok(res.status === 301 && res.headers.get("location") === "/marketplace", `${path} (a retired rail) → 301 /marketplace (got ${res.status} ${res.headers.get("location")})`);
+  }
   for (const path of ["/index", "/marketplaces"]) {
     const res = await fetch(`${BASE}${path}`, { redirect: "manual" });
     ok(res.status === 301, `${path} → 301 (got ${res.status})`);
@@ -589,6 +592,38 @@ const MOVED = { "/use-cases": "/docs#examples", "/badges": "/docs#badges", "/com
   ok(walked > 150 && blocks > 200, `the code-block walk read ${walked} pages holding ${blocks} code blocks`);
   ok(multi.length === 0, `every multi-line code block carries the shared copy button${multi.length ? ` (${multi.length} do not: ${multi.slice(0, 8).join(" | ")})` : ""}`);
   ok(bad.length === 0, `every one-line code block is the shared component too${bad.length ? ` (${bad.length} are not: ${bad.slice(0, 8).join(" | ")})` : ""}`);
+}
+
+// --- page heads on the confirmations and the error pages --------------------
+// The purchase confirmations open like every detail page: the trail (Home /
+// the product / this page), then the one h1, before the box their script
+// swaps; the script's states use h2, so the page never holds two h1s. The
+// error pages (the catch-all 404, a section's 404) carry the trail too.
+{
+  const trailOf = (html) => { const m = /<nav class="(?:ml-ph-trail )?ml-crumb ml-crumb-nav" aria-label="Breadcrumb">([\s\S]*?)<\/nav>/.exec(html); return m ? m[1] : null; };
+  for (const [p, parent, h1] of [["/credits/thanks?session=cs_test_x", "/credits", "Your credits key"], ["/monitors/thanks?session=cs_test_x", "/monitors", "Your monitor subscription"]]) {
+    const res = await fetch(`${BASE}${p}`);
+    const html = await res.text();
+    const trail = trailOf(html);
+    ok(res.status === 200 && trail && trail.includes('href="/"') && trail.includes(`href="${parent}"`), `${p}: a breadcrumb through ${parent}`);
+    const h1s = html.match(/<h1[\s>]/g) || [];
+    // The shell's page head pass (markPageHead) may mark the head and its h1.
+    const headAt = /<header class="(?:ml-ph-in ml-ph-col0 )?page-head"><h1(?: class="ml-ph-h1")?>([^<]*)<\/h1><\/header>/.exec(html);
+    const at = headAt && headAt[1] === h1 ? headAt.index : -1;
+    ok(h1s.length === 1 && at > html.indexOf('ml-crumb ml-crumb-nav"') && html.indexOf('ml-crumb ml-crumb-nav"') > 0 && at < html.indexOf('id="app"'), `${p}: one h1 in the page head, after the trail and before the swapped box (${h1s.length} h1)`);
+  }
+  for (const f of ["assets/js/credits-thanks.js", "assets/js/monitor-thanks.js"]) {
+    const src = (await import("node:fs")).readFileSync(join(ROOT, f), "utf8");
+    ok(!/<h1[\s>]/.test(src) && /<h2>/.test(src), `${f}: the states it draws use h2 under the page's h1`);
+  }
+  for (const [p, status] of [["/nonexistent-page-audit-404", 404], ["/reports/sample/not-a-product", 404]]) {
+    const res = await fetch(`${BASE}${p}`);
+    const html = await res.text();
+    const trail = trailOf(html);
+    ok(res.status === status && trail && trail.includes('href="/"') && trail.includes("Not found"), `${p}: ${status} with the breadcrumb Home / Not found`);
+  }
+  const home = await (await fetch(`${BASE}/`)).text();
+  ok(!/class="ml-gone"/.test(home), "control: the home page is not an error page");
 }
 
 // --- the weekly digest is retired ----------------------------------------------

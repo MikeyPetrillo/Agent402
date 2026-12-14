@@ -286,7 +286,7 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
 
   const body = `
   <div style="max-width:1180px;margin:0 auto;padding:50px 30px 64px;">
-    <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:1.02;margin:0 0 16px;text-wrap:balance;">${esc(START_TITLE)}</h1>
+    <h1 class="ml-h1-display">${esc(START_TITLE)}</h1>
     <p class="ml-measure st-foryou" style="color:var(--ink);font-size:var(--fs-lg);line-height:1.55;margin:0 0 ${credits ? 16 : 32}px;text-wrap:pretty;">${esc(FOR_YOU_LINE)}</p>
 
     ${credits ? `<p class="ml-measure st-card-path" style="color:var(--ink);font-size:var(--fs-base);line-height:1.6;margin:0 0 32px;text-wrap:pretty;"><strong>${esc(PAY_BY_CARD_DOOR)}.</strong> ${esc(viaCredits ? CONNECTOR_SIGN_IN_LINE : "Prepaid credits pay for most paid tools.")} <a href="/credits" ${A}>${viaCredits ? "Go to credits" : "Buy credits"}</a></p>` : ""}

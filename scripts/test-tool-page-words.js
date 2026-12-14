@@ -57,6 +57,8 @@ const REPORT = process.argv.includes("--report");
   const c = toolPageWords(page);
   ok(c.lead === 46 && c.body === 250 && c.about === 3, `control: lead and body split at the first h2, the description apart, the footer left out (${JSON.stringify(c)})`);
   ok(aboutMaxFor(PAGE_SUMMARY[0]) === ABOUT_MAX_SUMMARY && aboutMaxFor("hash") === ABOUT_MAX_DESCRIPTION && ABOUT_MAX_SUMMARY === 130 && ABOUT_MAX_SUMMARY < ABOUT_MAX_DESCRIPTION, `control: a tool with a page summary gets the shorter Details budget (${ABOUT_MAX_SUMMARY} against ${ABOUT_MAX_DESCRIPTION})`);
+  const marked = toolPageWords(page.replace('<div class="tp-wrap">', '<div class="ml-ph-top ml-ph-col tp-wrap">'));
+  ok(marked && marked.lead === c.lead && marked.body === c.body && marked.about === c.about, "control: a column the shell's page head marks with classes of its own is still read");
   const long = toolPageWords(`<div class="tp-wrap"><h1>N</h1><p>lead</p><h2>Details</h2><p class="tp-sub tp-about">${"d ".repeat(ABOUT_MAX_SUMMARY + 1)}</p></div>`);
   ok(long.about === ABOUT_MAX_SUMMARY + 1 && long.about > aboutMaxFor(PAGE_SUMMARY[0]) && long.about <= aboutMaxFor("hash"), "control: a Details paragraph one word over the summary budget is over for a summarized tool only");
   ok(proseWords("<p>webhook&#39;s &lt;t&gt;.&lt;body&gt; &amp; more</p>").length === 3, "control: an entity reads as the character it shows");

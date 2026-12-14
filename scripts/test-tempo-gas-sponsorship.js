@@ -33,6 +33,10 @@ const sponsorAcct = privateKeyToAccount(SPONSOR_KEY);
 // The stub chain: answers the sponsor's PathUSD balance, records every
 // method, and answers a raw send with a transaction hash.
 let balanceMicro = 10_000_000n; // $10
+let usdcMicro = 0n;
+let ousdMicro = 0n;
+const USDC_E = "0x20c000000000000000000000b9537d11c60e8b50";
+const OUSD = "0x20c0000000000000000000006a37da5c996874be";
 const rpcSeen = [];
 const rpc = createServer((req, res) => {
   let body = "";
@@ -42,7 +46,11 @@ const rpc = createServer((req, res) => {
     rpcSeen.push(j.method);
     res.setHeader("content-type", "application/json");
     let result = "0x" + "ab".repeat(32);
+    // The sponsor holds PathUSD only (and USDC.e when a case sets it), with no fee-token preference.
     if (j.method === "eth_call" && String(j.params?.[0]?.to).toLowerCase() === PATH_USD) result = "0x" + balanceMicro.toString(16).padStart(64, "0");
+    else if (j.method === "eth_call" && String(j.params?.[0]?.to).toLowerCase() === USDC_E) result = "0x" + usdcMicro.toString(16).padStart(64, "0");
+    else if (j.method === "eth_call" && String(j.params?.[0]?.to).toLowerCase() === OUSD) result = "0x" + ousdMicro.toString(16).padStart(64, "0");
+    else if (j.method === "eth_call") result = "0x" + "0".repeat(64);
     else if (j.method === "eth_chainId") result = "0x1079";
     res.end(JSON.stringify({ jsonrpc: "2.0", id: j.id, result }));
   });
@@ -74,6 +82,7 @@ const C = await import("../src/tempo-charge-sponsor.js");
 const T = await import("../src/mpp-tempo.js");
 const { confirmTempoSettlement } = await import("../src/tempo-confirm.js");
 const { subscriptionFeePayerStatus } = await import("../src/mpp-subscriptions.js");
+const { resetSponsorReadCache } = await import("../src/tempo-sponsor-fee-token.js");
 
 const reqOf = (ip = "203.0.113.7", ua = "agent/1.0") => ({ method: "POST", path: "/api/hash", ip, headers: { "user-agent": ua } });
 // The 402 appender on the caller path: what WWW-Authenticate a request gets.
@@ -113,6 +122,7 @@ await C._resetChargeSponsor();
   ok(Challenge.verify(ch, { secretKey: SECRET }) && ch.request.recipient === TREASURY && ch.request.amount === "10000", "it is HMAC-bound with the same amount and recipient");
 
   balanceMicro = 1_500_000n; // $1.50, under the $2 reserve
+  resetSponsorReadCache();
   await C.refreshChargeSponsorState();
   ok(!sponsoredOf(await challengeFor(reqOf())) && C.chargeSponsorshipPause() === "reserve", "a sponsor balance under the subscription reserve: ordinary challenge");
   const st = await subscriptionFeePayerStatus();
@@ -120,7 +130,55 @@ await C._resetChargeSponsor();
   delete process.env.TEMPO_GAS_SPONSORSHIP;
   ok((await subscriptionFeePayerStatus()).status === "ok", "CONTROL with the switch off the same balance reads ok (the subscription mark alone)");
   process.env.TEMPO_GAS_SPONSORSHIP = "on";
-  balanceMicro = 10_000_000n;
+  // Subscriptions: mppx makes the sponsor pay fees in USDC.e when it holds any
+  // (src/tempo-sponsor-fee-token.js), and moves on to PathUSD once USDC.e runs
+  // under a send's budget, so the subscription line holds what mppx can draw
+  // across both and names USDC.e as the asset. Charges: the method pins
+  // PathUSD, so the reserve and the charge half of the word read PathUSD alone.
+  usdcMicro = 20_000n; balanceMicro = 4_000_000n; // a few cents of USDC.e beside $4 of PathUSD
+  resetSponsorReadCache();
+  const dust = await subscriptionFeePayerStatus();
+  ok(dust.status === "ok" && dust.asset === "USDC.e", `a few cents of USDC.e sent to the sponsor does not read the wallet low (${JSON.stringify(dust)})`);
+  await C.refreshChargeSponsorState();
+  ok(C.chargeSponsorshipPause() === null && sponsoredOf(await challengeFor(reqOf())), `...nor pause per-call sponsorship as reserve (${C.chargeSponsorshipPause()})`);
+  usdcMicro = 900_000n; balanceMicro = 500_000n; // $0.90 of USDC.e and $0.50 of PathUSD: $1.40 in all
+  resetSponsorReadCache();
+  const realLow = await subscriptionFeePayerStatus();
+  ok(realLow.status === "low" && realLow.asset === "PathUSD", `CONTROL: PathUSD under the reserve reads low and names PathUSD (${JSON.stringify(realLow)})`);
+  await C.refreshChargeSponsorState();
+  ok(C.chargeSponsorshipPause() === "reserve", "CONTROL: ...and pause sponsorship as reserve");
+  balanceMicro = 1_500_000n; // $2.40 in all, but only $1.50 of it PathUSD
+  resetSponsorReadCache();
+  const mixed = await subscriptionFeePayerStatus();
+  ok(mixed.status === "low" && mixed.asset === "PathUSD", `a total over the reserve with PathUSD under it reads low while charges are sponsored: they can spend PathUSD only (${JSON.stringify(mixed)})`);
+  delete process.env.TEMPO_GAS_SPONSORSHIP;
+  ok((await subscriptionFeePayerStatus()).status === "ok", "CONTROL: with the switch off the same wallet reads ok (the subscription line draws every token)");
+  process.env.TEMPO_GAS_SPONSORSHIP = "on";
+
+  // The finding: USDC.e or OUSD sent to the public sponsor address must not
+  // keep charge sponsorship on, or the word quiet, once its PathUSD is spent.
+  usdcMicro = 50_000_000n; ousdMicro = 50_000_000n; balanceMicro = 1_000_000n; // $100 of the others, $1 of PathUSD
+  resetSponsorReadCache();
+  await C.refreshChargeSponsorState();
+  ok(C.chargeSponsorshipPause() === "reserve" && !sponsoredOf(await challengeFor(reqOf())), `PathUSD under the reserve beside plenty of USDC.e and OUSD: sponsorship pauses as reserve (${C.chargeSponsorshipPause()})`);
+  const pinned = await subscriptionFeePayerStatus();
+  ok(pinned.status === "low" && pinned.asset === "PathUSD" && pinned.chargeSponsorship === "paused", `...and the low-water word reads low naming PathUSD (${JSON.stringify(pinned)})`);
+  ok((await C.tempoGasSponsorshipReport()).balanceBucket === "under-reserve", "...and the operator view's bucket reads under the reserve");
+  balanceMicro = 0n; // PathUSD gone entirely
+  resetSponsorReadCache();
+  await C.refreshChargeSponsorState();
+  ok(C.chargeSponsorshipPause() === "reserve", "PathUSD empty beside the others: still paused");
+  balanceMicro = 2_500_000n; // CONTROL: enough PathUSD
+  resetSponsorReadCache();
+  await C.refreshChargeSponsorState();
+  ok(C.chargeSponsorshipPause() === null && sponsoredOf(await challengeFor(reqOf())), `CONTROL: PathUSD over the reserve keeps sponsorship on (${C.chargeSponsorshipPause()})`);
+  const enough = await subscriptionFeePayerStatus();
+  ok(enough.status === "ok" && enough.chargeSponsorship === "on", `CONTROL: ...and the word reads ok (${JSON.stringify(enough)})`);
+  ousdMicro = 0n;
+  usdcMicro = 0n; balanceMicro = 10_000_000n;
+  resetSponsorReadCache();
+  const back = await subscriptionFeePayerStatus();
+  ok(back.status === "ok" && back.asset === "PathUSD", `CONTROL with no USDC.e the word reads PathUSD again (${JSON.stringify(back)})`);
   await C.refreshChargeSponsorState();
   ok(sponsoredOf(await challengeFor(reqOf())), "refilled: sponsored again");
 

@@ -60,7 +60,8 @@ export function requiredLines(description) {
 }
 const flat = (s) => String(s || "").replace(/\s+/g, " ").trim();
 const blockText = (html, cls) => {
-  const m = new RegExp(`<p class="${cls}"[^>]*>([\\s\\S]*?)</p\\s*>`, "i").exec(html);
+  // The shell's page head pass (markPageHead) puts its ml-ph-* marks ahead of the page's own class.
+  const m = new RegExp(`<p class="(?:ml-ph-[\\w-]+ )*${cls}"[^>]*>([\\s\\S]*?)</p\\s*>`, "i").exec(html);
   return m ? flat(decodeEntities(stripTags(m[1], ""))) : "";
 };
 /** The description text a tool page shows: its lead and the paragraph under
@@ -86,7 +87,8 @@ ok(new Set(PAGE_SUMMARY).size === PAGE_SUMMARY.length, `the page-summary list na
   ok(requiredLines("Hashes a string.").length === 0, "control: a description with no credit or marking requires none");
   ok(pageDescriptionText('<p class="tp-lead">One two three four...</p><h2>Details</h2><p class="tp-sub tp-about">One two three four five. Six &amp; seven.</p>') === "One two three four five. Six & seven."
     && pageDescriptionText('<p class="tp-lead">One two three.</p><p class="tp-sub tp-about">Four <code>five</code>.</p>') === "One two three. Four five."
-    && pageDescriptionText('<p class="tp-lead">Only this.</p>') === "Only this.", "control: the page text is the lead and the Details paragraph, a cut lead read whole from Details");
+    && pageDescriptionText('<p class="tp-lead">Only this.</p>') === "Only this."
+    && pageDescriptionText('<p class="ml-ph-lede tp-lead">Marked lead.</p><p class="tp-sub tp-about">Then more.</p>') === "Marked lead. Then more.", "control: the page text is the lead and the Details paragraph, a cut lead read whole from Details, a lead the shell marked read the same");
 }
 // 3. The list is the set of tools that set the field.
 {
@@ -101,7 +103,7 @@ ok(new Set(PAGE_SUMMARY).size === PAGE_SUMMARY.length, `the page-summary list na
   ok(keys + generated.length === PAGE_SUMMARY.length, `every pageSummary in src/tools is on the list (${keys} keys and ${generated.length} set per tier, ${PAGE_SUMMARY.length} listed)`);
 }
 
-const srv = await bootServer({ stores: "description-length", env: { FREE_MODE: "true", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off", FREE_ALERTS: "off", FOLLOWUPS: "off", KALSHI_TOOLS: "on", RUGCHECK_TOOLS: "on", FORM_INBOX: "on", FORM_INBOX_KEY: "3c".repeat(32), CREDITS_SALES: "on" } });
+const srv = await bootServer({ stores: "description-length", env: { FREE_MODE: "true", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off", FREE_ALERTS: "off", FOLLOWUPS: "off", KALSHI_TOOLS: "on", RUGCHECK_TOOLS: "on", FORM_INBOX: "on", FORM_INBOX_KEY: "3c".repeat(32), CREDITS_SALES: "on", COMPANIES_HOUSE_API_KEY: "offline-placeholder" } });
 try {
   const pricingText = await (await fetch(`${srv.url}/api/pricing`)).text();
   const tools = JSON.parse(pricingText).endpoints || [];

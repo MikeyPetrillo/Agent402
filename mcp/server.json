@@ -3,7 +3,7 @@
   "name": "tools.agent402/agent402",
   "title": "Agent402.Tools: payments and trust for AI agents",
   "description": "Agentic Finance: your AI acts on live pages, market data, images and voice, paid by card or x402/MPP",
-  "version": "0.23.3",
+  "version": "0.23.4",
   "repository": {
     "url": "https://github.com/MikeyPetrillo/Agent402",
     "source": "github"
@@ -20,14 +20,14 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "agent402-mcp",
-      "version": "0.23.3",
+      "version": "0.23.4",
       "transport": {
         "type": "stdio"
       },
       "environmentVariables": [
         {
           "name": "AGENT_KEY",
-          "description": "Hex private key of an EVM wallet funded with USDC on any EVM rail the server offers (Base, Polygon, Arbitrum One, Monad, Celo, Avalanche C-Chain, Sei, OP Mainnet, Arc, Ink) or USDG on Robinhood Chain; use SOLANA_AGENT_KEY for Solana. Stellar and Algorand are not signed by this package. Unset = proof-of-work mode (free pure-CPU tools).",
+          "description": "Hex private key of an EVM wallet funded with USDC on any EVM rail the server offers (Base, Polygon, Arbitrum One, Monad, Celo, Arc, Ink) or USDG on Robinhood Chain; use SOLANA_AGENT_KEY for Solana. Stellar and Algorand are not signed by this package. Unset = proof-of-work mode (free pure-CPU tools).",
           "isRequired": false,
           "isSecret": true
         },
@@ -213,7 +213,7 @@
         "server.describe",
         "weather.current"
       ],
-      "toolsDigest": "sha256:83b9ee286c22a8928508f80294dc245c1fb664718d019a8dcc460d611c29c217"
+      "toolsDigest": "sha256:38d9290e54cd560c3845667c11a7777562c188071ad29b8961c15efb027af318"
     }
   }
 }

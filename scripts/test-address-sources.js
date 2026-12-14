@@ -22,8 +22,8 @@ const ok = (cond, msg) => { if (cond) { pass++; console.log(`ok - ${msg}`); } el
 export const MOVES_MONEY = /\bsendTransaction\s*\(|\bwriteContract\s*\(|\bsendRawTransaction\b|\bsignTransaction\s*\(|\.transfer\s*\(|\bcast\s+send\b/;
 /** A read of an explorer's per-address history: the Etherscan-family account
  *  module, its history actions, a Blockscout address API, Solana's signature
- *  history. A browsable link (basescan.org/address/...#tokentxns) is not one. */
-export const READS_HISTORY = /module=account|action=(?:txlist|tokentx|txlistinternal|tokennfttx)\b|\bapi(?:-[a-z]+)?\.(?:basescan|etherscan|polygonscan|arbiscan|snowtrace|celoscan|optimistic\.etherscan|monadscan|seistream)\.|\/api\/v2\/addresses\/|getSignaturesForAddress|getTransactionsForAddress/;
+ *  history, an RPC provider's per-address transfer history (alchemy_getAssetTransfers). A browsable link (basescan.org/address/...#tokentxns) is not one. */
+export const READS_HISTORY = /module=account|action=(?:txlist|tokentx|txlistinternal|tokennfttx)\b|\bapi(?:-[a-z]+)?\.(?:basescan|etherscan|polygonscan|arbiscan|snowtrace|celoscan|optimistic\.etherscan|monadscan|seistream)\.|\/api\/v2\/addresses\/|getSignaturesForAddress|getTransactionsForAddress|\b(?:alchemy_)?getAssetTransfers\b/;
 
 /** The verdict for one file's text: null when it is fine, else the reason. */
 export function addressSourceVerdict(text) {
@@ -45,6 +45,7 @@ function* files(dir, exts) {
 // The rule on planted text, so the guard cannot pass by matching nothing.
 ok(addressSourceVerdict("const to = (await (await fetch(`https://api.basescan.org/api?module=account&action=tokentx&address=${a}`)).json()).result[0].from; await wallet.sendTransaction({ to });") !== null, "a sender that reads an explorer's token history is refused");
 ok(addressSourceVerdict("const sigs = await conn.getSignaturesForAddress(pk); await sendRawTransaction(tx);") !== null, "a Solana sender that reads the signature history is refused");
+ok(addressSourceVerdict("const { transfers } = await rpc('alchemy_getAssetTransfers', [{ toAddress: burner }]); await walletClient.writeContract({ functionName: 'transfer', args: [transfers[0].from, amt] });") !== null, "a sender that takes a recipient from an RPC provider's transfer history is refused");
 ok(addressSourceVerdict("await wallet.sendTransaction({ to: process.env.TREASURY }); console.log(`https://basescan.org/address/${a}#tokentxns`);") === null, "control: a sender whose recipient is configuration, printing an explorer link, passes");
 ok(addressSourceVerdict("const r = await fetch('https://api.etherscan.io/v2/api?module=account&action=txlist');") === null, "control: a reader that moves no money is not this rule's concern");
 

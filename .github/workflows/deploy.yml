@@ -313,7 +313,7 @@ jobs:
         with:
           node-version-file: .nvmrc
       - name: Install dependencies
-        run: npm ci --ignore-scripts && npm install --no-save --ignore-scripts @x402/fetch@2.32.0 viem@2.52.2
+        run: npm ci --ignore-scripts && npm install --no-save --ignore-scripts @x402/fetch@2.34.0 viem@2.52.2
 
       # Run FIRST (before the slow faucet-funding E2E) for fast iteration. Live
       # proof of the agent402-client 402-inspection preflight (v0.6.0): a real Base
@@ -586,7 +586,7 @@ jobs:
         with:
           node-version-file: .nvmrc
       - name: Install dependencies
-        run: npm ci --ignore-scripts && npm install --no-save --ignore-scripts @x402/fetch@2.32.0 @x402/core@2.32.0 @x402/evm@2.32.0 @x402/svm@2.32.0 @solana/kit@8.6.0 viem@2.52.2
+        run: npm ci --ignore-scripts && npm install --no-save --ignore-scripts @x402/fetch@2.34.0 @x402/core@2.34.0 @x402/evm@2.34.0 @x402/svm@2.34.0 @solana/kit@8.6.0 viem@2.52.2
       - name: Sweep the catalog via Solana settlement
         env:
           SOLANA_BURNER_KEY: ${{ secrets.SOLANA_BURNER_KEY }}
@@ -611,7 +611,7 @@ jobs:
         with:
           node-version-file: .nvmrc
       - name: Install dependencies
-        run: npm ci --ignore-scripts && npm install --no-save --ignore-scripts @x402/fetch@2.32.0 @x402/core@2.32.0 @x402/evm@2.32.0 viem@2.52.2
+        run: npm ci --ignore-scripts && npm install --no-save --ignore-scripts @x402/fetch@2.34.0 @x402/core@2.34.0 @x402/evm@2.34.0 viem@2.52.2
       - name: Refresh stale Bazaar listings
         env:
           BURNER_KEY: ${{ secrets.BURNER_KEY }}
@@ -649,7 +649,7 @@ jobs:
         with:
           node-version-file: .nvmrc
       - name: Install dependencies
-        run: npm ci --ignore-scripts && npm install --no-save --ignore-scripts @x402/fetch@2.32.0 @x402/core@2.32.0 @x402/evm@2.32.0 viem@2.52.2
+        run: npm ci --ignore-scripts && npm install --no-save --ignore-scripts @x402/fetch@2.34.0 @x402/core@2.34.0 @x402/evm@2.34.0 viem@2.52.2
       - name: Register missing Bazaar routes
         env:
           BURNER_KEY: ${{ secrets.BURNER_KEY }}
@@ -683,7 +683,7 @@ jobs:
         with:
           node-version-file: .nvmrc
       - name: Install dependencies
-        run: npm ci --ignore-scripts && npm install --no-save --ignore-scripts @x402/fetch@2.32.0 @x402/core@2.32.0 @x402/evm@2.32.0 viem@2.52.2
+        run: npm ci --ignore-scripts && npm install --no-save --ignore-scripts @x402/fetch@2.34.0 @x402/core@2.34.0 @x402/evm@2.34.0 viem@2.52.2
       - name: Sweep the catalog via Base settlement (4 batches)
         env:
           BURNER_KEY: ${{ secrets.BURNER_KEY }}
@@ -711,7 +711,7 @@ jobs:
         with:
           node-version-file: .nvmrc
       - name: Install dependencies
-        run: npm ci --ignore-scripts && npm install --no-save --ignore-scripts @x402/fetch@2.32.0 @x402/core@2.32.0 @x402/evm@2.32.0 viem@2.52.2
+        run: npm ci --ignore-scripts && npm install --no-save --ignore-scripts @x402/fetch@2.34.0 @x402/core@2.34.0 @x402/evm@2.34.0 viem@2.52.2
       - name: Drain the burner into the revenue wallet via paid tool calls
         env:
           BURNER_KEY: ${{ secrets.BURNER_KEY }}
@@ -824,7 +824,7 @@ jobs:
         with:
           node-version-file: .nvmrc
       - name: Install dependencies
-        run: npm ci --ignore-scripts && npm install --no-save --ignore-scripts @x402/fetch@2.32.0 viem@2.52.2
+        run: npm ci --ignore-scripts && npm install --no-save --ignore-scripts @x402/fetch@2.34.0 viem@2.52.2
       - name: Run the demo (real paid buys from the burner)
         env:
           AGENT_KEY: ${{ secrets.BURNER_KEY }}
@@ -1224,7 +1224,7 @@ jobs:
           FRED_API_KEY: ""
           FRED_API_KEY_V2: ""
           COINGECKO_API_KEY: ""
-        run: npm install --no-save --ignore-scripts --no-audit --no-fund @x402/mcp@2.32.0
+        run: npm install --no-save --ignore-scripts --no-audit --no-fund @x402/mcp@2.34.0
       # Owner decision (D15): one tiny live purchase per run through the hosted
       # connector's x402 MCP wire, made by the official client installed above
       # from the burner wallet (scripts/mcp-live-purchase.js): one listing, one
@@ -1266,10 +1266,10 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (36 scripts, one process each)
+      - name: Offline suites (37 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a3 1
 
-      - name: Offline suites (58 scripts, one process each)
+      - name: Offline suites (60 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a3 2
 
   test-unit-a2:
@@ -1374,7 +1374,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (25 scripts, one process each)
+      - name: Offline suites (26 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a2 1
 
       # The live-catalog guard (scripts/test-gateway-model-ids.js) runs every 6
@@ -1625,7 +1625,7 @@ jobs:
 
       - name: OCR language data for the OCR suites (pinned, hash-checked; the server never downloads it)
         run: node scripts/fetch-tessdata.js tessdata eng spa fra deu
-      - name: Offline suites (49 scripts, one process each)
+      - name: Offline suites (58 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a4 3
 
       - name: Socket supply-chain scan (dependency behaviour, not just versions)
@@ -1634,7 +1634,7 @@ jobs:
           SOCKET_API_TOKEN: ${{ secrets.SOCKET_API_TOKEN }}
         run: node scripts/socket-check.js
 
-      - name: Offline suites (54 scripts, one process each)
+      - name: Offline suites (58 scripts, one process each)
         env:
           # scripts/test-package-registry-sync.js: an npm version this run publishes is pending, not owed.
           AGENT402_PUBLISH_RUN: ${{ needs.markers.outputs.publish == 'true' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'publish') }}
@@ -1912,7 +1912,7 @@ jobs:
       - name: Tool-count sync (static surfaces match the live catalog total — no count drift)
         run: node scripts/sync-count.js --check
 
-      - name: Offline suites (40 scripts, one process each)
+      - name: Offline suites (42 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b3 2
       - name: Runner kills and memory (on failure)
         if: failure()
@@ -2143,7 +2143,7 @@ jobs:
         if: matrix.shard == 1
         run: X402_INDEX_CRAWL=off node scripts/test-crawl-robots.js
 
-      - name: Offline suites (183 scripts, one process each)
+      - name: Offline suites (195 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b4 3
 
   test-unit-d:
@@ -2228,7 +2228,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (297 scripts, one process each)
+      - name: Offline suites (301 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-d 1
 
       - name: Search-kit tests (Brave web/news/images/suggest — validation always runs; live calls opt-in via BRAVE_LIVE_TEST=1, otherwise paid-canary covers post-deploy)
@@ -2237,7 +2237,7 @@ jobs:
         env:
           BRAVE_API_KEY: ${{ secrets.BRAVE_API_KEY }}
 
-      - name: Offline suites (57 scripts, one process each)
+      - name: Offline suites (59 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-d 2
 
       - name: Crawl revalidates instead of re-downloading (ETag/If-None-Match, 304 is success not an upstream error - offline)
@@ -2263,7 +2263,7 @@ jobs:
         if: matrix.shard == 2
         run: STATS_ALLOW_EPHEMERAL=true node scripts/test-charged-failure-honesty.js
 
-      - name: Offline suites (11 scripts, one process each)
+      - name: Offline suites (12 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-d 4
 
       - name: Multi-agent coordination demo (two wallets, one namespace)
@@ -2377,7 +2377,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             AGENT402_SHOW_ROUTER=1 X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (24 scripts, one process each)
+      - name: Offline suites (27 scripts, one process each)
         run: bash scripts/ci/run-step.sh test 1
 
       - name: Previously-orphaned kit suites (offline, no upstream spend)
@@ -2859,7 +2859,7 @@ jobs:
           node mcp/test.js
 
 
-      - name: Offline suites (48 scripts, one process each)
+      - name: Offline suites (50 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-paid2 1
 
 
@@ -3239,7 +3239,11 @@ jobs:
           # every tool (production keeps the default 20/min, 120/hr).
           # Failed upstream requests are logged for the live public-data check
           # (upstream-failure-log-preload.js, scripts/live-public-data-check.js).
-          AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
+          # The run's own operator token: the CSP check loads the operator pages with it.
+          token=$(openssl rand -hex 24)
+          echo "::add-mask::$token"
+          echo "SWEEP_OPERATOR_TOKEN=$token" >> "$GITHUB_ENV"
+          AGENT402_OPERATOR_TOKEN="$token" AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node --import ./scripts/lib/upstream-failure-log-preload.js src/server.js > "$RUNNER_TEMP/sweep-server.log" 2>&1 &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
       - name: Exercise tools against live sites
@@ -3365,8 +3369,8 @@ jobs:
       - name: Browser tools' published examples load this server's own pages, never production's (real Chromium, refusing proxy)
         run: node scripts/test-own-examples-browser.js
 
-      - name: CSP violations sitewide (real browser, every distinct page template + real interactions on click-gated pages - script-src has no 'unsafe-inline' since 2026-08-16)
-        run: TARGET_URL=http://127.0.0.1:3000 node scripts/test-csp-violations.js
+      - name: CSP violations sitewide (real browser, every sitemap page, private-link and operator pages + real interactions on click-gated pages; no 'unsafe-inline' in script-src or style-src)
+        run: TARGET_URL=http://127.0.0.1:3000 OPERATOR_TOKEN="$SWEEP_OPERATOR_TOKEN" node scripts/test-csp-violations.js
 
       - name: Static asset caching (versioned /js immutable, other /js short; fonts immutable woff2 behind an allowlist)
         run: TARGET_URL=http://127.0.0.1:3000 node scripts/test-static-asset-cache.js
@@ -3401,6 +3405,12 @@ jobs:
       - name: Tool page run control (free call solved in the page, a paid page shows its 402 quote; real browser, own paid-mode boot)
         run: node scripts/test-tool-run-button.js
 
+      - name: Google Analytics never loads on private-link pages (/r/, /m/; loads where consent allows; real browser, own port-0 boot)
+        run: node scripts/test-ga-bearer-browser.js
+
+      - name: Consent strip (a New York time zone placed in Germany by cf-ipcountry is asked first; real browser, own port-0 boot)
+        run: node scripts/test-consent-strip-browser.js
+
       - name: Input labels (every text input has an accessible name; session replay stays off)
         run: TARGET_URL=http://127.0.0.1:3000 node scripts/test-input-labels.js
 
@@ -3419,6 +3429,12 @@ jobs:
       # violation fails; a missing axe-core fails too.
       - name: Accessibility (axe-core, WCAG 2.2 AA, 1440 light + 375 dark; real browser)
         run: TARGET_URL=http://127.0.0.1:3000 node scripts/test-axe.js
+
+      # Page-speed budget: home, /pricing, a tool page and /start read as a phone
+      # (390 px, 4x CPU, slow 4G), LCP and total blocking time under budget, and
+      # nothing render-blocking in the head beyond the theme setter.
+      - name: Page-speed budget (LCP and TBT on a throttled phone; real browser)
+        run: TARGET_URL=http://127.0.0.1:3000 node scripts/test-page-speed-budget.js
 
       # No page sets a short column beside a much taller one at 1440 px (the home
       # start band and /decide hero class); /decide is rendered from its module
@@ -3696,6 +3712,22 @@ jobs:
 
       - name: Offline suites (8 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-c 1
+      # The media suites again (test-unit-d runs them on the runner's ffmpeg), inside the Dockerfile's own runtime base with the
+      # ffmpeg its apt installs (scripts/ci/image-ffmpeg.sh): the runner's ffmpeg is
+      # Ubuntu's, and a join that passed on it answered 422 on the image's.
+      # The build is an apt install, so it is a step of its own with every
+      # job-level secret blanked; the suites' step only runs the built image.
+      - name: Build the image's ffmpeg (secretless)
+        timeout-minutes: 10
+        env:
+          UPSTREAM_COSTS_JSON: ""
+          BRAVE_API_KEY: ""
+          FRED_API_KEY: ""
+          FRED_API_KEY_V2: ""
+        run: bash scripts/ci/image-ffmpeg.sh build
+      - name: Media suites on the image's ffmpeg (5 scripts, one process each)
+        timeout-minutes: 15
+        run: bash scripts/ci/run-step.sh test-unit-c 2
       - name: Runner kills and memory (on failure)
         if: failure()
         run: |
@@ -3761,7 +3793,7 @@ jobs:
           for i in $(seq 1 40); do curl -sf http://127.0.0.1:3000/health >/dev/null 2>&1 && break; sleep 1; done
           curl -sf http://127.0.0.1:3000/health >/dev/null || { echo "server never became healthy"; tail -40 /tmp/unit-c-srv.log; exit 1; }
 
-      - name: Offline suites (37 scripts, one process each)
+      - name: Offline suites (38 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-c2 1
 
       # The publish gate's package audit, as a dry run on every dev-branch push

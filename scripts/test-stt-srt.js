@@ -9,6 +9,8 @@
 //   - without the option nothing changes: the default path, no `srt`.
 // Offline: fetch is a stub; no vendor is called.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf } from "./lib/spread-safe.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 process.env.OPENAI_API_KEY = "sk-test-not-real";
 process.env.OPENROUTER_API_KEY = "or-test-not-real";
@@ -45,7 +47,7 @@ const secs = (t) => { const [h, m, s] = t.replace(",", ".").split(":").map(Numbe
   const many = Array.from({ length: 120 }, (_, i) => w(`word${i}`, i * 0.3, i * 0.3 + 0.25));
   const cues = wordsToCues(many);
   const lines = cues.flatMap((c) => c.text.split("\n"));
-  ok(cues.length > 5 && cues.every((c) => c.text.split("\n").length <= SRT_MAX_LINES) && lines.every((l) => l.length <= SRT_LINE_CHARS), `no cue passes ${SRT_MAX_LINES} lines of ${SRT_LINE_CHARS} characters (${cues.length} cues, longest line ${Math.max(...lines.map((l) => l.length))})`);
+  ok(cues.length > 5 && cues.every((c) => c.text.split("\n").length <= SRT_MAX_LINES) && lines.every((l) => l.length <= SRT_LINE_CHARS), `no cue passes ${SRT_MAX_LINES} lines of ${SRT_LINE_CHARS} characters (${cues.length} cues, longest line ${maxOf(lines.map((l) => l.length))})`);
   ok(cues.every((c) => c.end - c.start <= SRT_MAX_CUE_SECONDS + 1e-9), "no cue runs past the cue limit");
   ok(cues.map((c) => c.text.replace(/\n/g, " ")).join(" ") === many.map((x) => x.word).join(" "), "every word is in exactly one cue, in order");
   const slow = wordsToCues(Array.from({ length: 12 }, (_, i) => w(`w${i}`, i * 1.2, i * 1.2 + 1.0)));
@@ -69,7 +71,7 @@ const secs = (t) => { const [h, m, s] = t.replace(",", ".").split(":").map(Numbe
   ok(wordsToSrt([w("no", null, null), w("times", null, null)], { duration: null }) === "1\n00:00:00,000 --> 00:00:01,000\nno times\n", "...and one second when the duration is unknown too");
   ok(!/\n\n\n|\r/.test(wordsToSrt([w("a\n\nb", 0, 1), w("c\r\nd.", 1, 2)])) && parse(wordsToSrt([w("a\n\nb", 0, 1), w("c\r\nd.", 1, 2)])).every(Boolean), "a line break inside a word never makes a blank line in a cue");
   const big = Array.from({ length: 60_000 }, (_, i) => w(i % 9 ? "word" : "word.", i * 0.2, i * 0.2 + 0.15, i % 400 < 200 ? 0 : 1));
-  const t0 = performance.now(); const out = wordsToSrt(big); const ms = performance.now() - t0;
+  const t0 = oursMs(); const out = wordsToSrt(big); const ms = oursMs() - t0;
   ok(out.length > 100_000 && ms < 2000, `bounded on a three-hour word list (${ms.toFixed(0)} ms)`);
 }
 

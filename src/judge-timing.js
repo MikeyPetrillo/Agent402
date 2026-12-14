@@ -10,6 +10,7 @@
 // and per walk, and counters. No payer, no input, no answer. Read on the
 // operator view (/__operator/judge-timing.json); once an hour, while calls
 // arrive, the same figures go to the log, so they outlive a deploy.
+import { maxOf } from "./spread-safe.js";
 export const JUDGE_TIMING_SAMPLES = 500;
 export const JUDGE_TIMING_LOG_EVERY_MS = 60 * 60_000;
 export const JUDGE_BACKENDS = Object.freeze(["jev", "jev-openrouter", "decision-one", "gemini", "luna-openrouter", "luna"]);
@@ -29,7 +30,7 @@ function percentile(samples, p) {
   const sorted = [...samples].sort((a, b) => a - b);
   return sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1))];
 }
-const figures = (r) => ({ n: r.samples.length, total: r.total, p50Ms: percentile(r.samples, 50), p95Ms: percentile(r.samples, 95), maxMs: r.samples.length ? Math.max(...r.samples) : null });
+const figures = (r) => ({ n: r.samples.length, total: r.total, p50Ms: percentile(r.samples, 50), p95Ms: percentile(r.samples, 95), maxMs: r.samples.length ? maxOf(r.samples) : null });
 
 let backends = new Map(); // backend -> { ring, outcomes }
 let walks = { ring: ring(), served: 0, notServed: 0, fallbackServed: 0, byBackendsTried: {}, fallbacks: {} };

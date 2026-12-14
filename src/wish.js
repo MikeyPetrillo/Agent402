@@ -10,6 +10,7 @@
 // SILENT — losing wish history on a restart is an acceptable tradeoff for a
 // demand-signal feature, unlike payment counters or PoW replay state, so
 // there's no production hard-stop here.
+import { minOf } from "./spread-safe.js";
 import { dataRoot } from "./data-root.js";
 import {
   existsSync, readFileSync, fstatSync, readSync, closeSync,
@@ -791,7 +792,7 @@ export function getWishesAggregate({ limit = 200, detailed = false, staleDays, o
 }
 
 // --- rotation -----------------------------------------------------------------
-const minPositive = (...xs) => { const v = xs.map(Number).filter((x) => x > 0); return v.length ? Math.min(...v) : 0; };
+const minPositive = (...xs) => { const v = xs.map(Number).filter((x) => x > 0); return v.length ? minOf(v) : 0; };
 /** Fold `recs` (the lines to delete) into the rollup `base` (a plain object of hash -> entry). */
 function foldIntoRollup(base, recs) {
   const out = { ...base };

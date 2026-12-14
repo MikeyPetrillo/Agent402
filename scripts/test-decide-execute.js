@@ -4,6 +4,7 @@
 //   node scripts/test-decide-execute.js
 
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { pushAll } from "./lib/spread-safe.js";
 import { fileURLToPath } from "node:url";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -874,7 +875,7 @@ await throwsWith(() => exec({ decisionId: "nope" }, mkReq()), 404, "Unknown deci
   const obs = [];
   const realFetch2 = globalThis.fetch;
   process.env.DECIDE_SERVICE_URL = "http://127.0.0.1:1"; process.env.DECIDE_INTERNAL_TOKEN = "t".repeat(32);
-  globalThis.fetch = async (u, init) => { if (String(u).includes("/internal/observations")) obs.push(...JSON.parse(init.body).observations); return new Response("{}", { status: 200 }); };
+  globalThis.fetch = async (u, init) => { if (String(u).includes("/internal/observations")) pushAll(obs, JSON.parse(init.body).observations); return new Response("{}", { status: 200 }); };
   const out = await execReal({ decisionId: "dReal", creditToken: c.token }, req);
   await new Promise((r) => setTimeout(r, 20));
   globalThis.fetch = realFetch2;

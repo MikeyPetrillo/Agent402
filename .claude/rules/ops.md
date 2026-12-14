@@ -190,6 +190,20 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   database ping, lease release) in loop time: a deadline re-arms once for time the loop was held
   and expires only after a poll phase, so an answer that landed during boot work is read, not
   booked as a store that did not answer (`scripts/test-loop-deadline.js`, `test-loop-deadline-sites.js`).
+- **Heap ceiling set twice:** production builds from the root `Dockerfile` (no Railway or Railpack
+  config file for the main service), whose `ENV NODE_OPTIONS` sets `--max-semi-space-size=64
+  --max-old-space-size=6144`; the Railway variable `NODE_OPTIONS` carries the same flags. Both stay
+  (the variable wins at run time); change them together (`scripts/test-heap-headroom.js`).
+- **Memory read by counts:** `/__operator/memory.json` (`src/process-memory.js`) is the read to take on
+  production after a deploy: `process.memoryUsage()`, `v8.getHeapStatistics()` and each V8 space, every
+  registered store's entry count (`memoryStoreCounts` in `src/memory-stores.js`: a collection's own size, or
+  the store's `count` function with an optional fixed `bytesPerEntry`; a store with only a sampling `figure`
+  is listed without a count), the index's counts (`indexMemoryFigures()` without sampled bytes), each pool
+  worker's own heap (`trackWorker` in the router, HTML, image, office and markdown pools) and child
+  processes' RSS from `/proc` (Linux; a browser or ffmpeg sits outside this process's RSS). One step per
+  store, no heap walk, sampler or snapshot (`scripts/test-process-memory.js` scans for them and bounds its
+  CPU on a production-sized index); private, no-store. A new long-lived store registers with
+  `registerMemoryStore`, and a store whose figure samples adds a `count`.
 - **Heap attribution:** `HEAP_SAMPLING=on` (exactly "on"; off by default) starts V8's sampling heap
   profiler at the first import (`src/boot-profile.js`); `/__operator/heap-sampling.json` reports
   live sampled bytes by function and file. A read holds the loop about a second on a large heap
@@ -572,7 +586,10 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   bounded at `X_SEARCH_STATUS_READ_MS` (400 ms of loop time). A read that fails or runs past it
   keeps the last good read's figure (plus this process's own counts) for up to
   `X_SEARCH_STATUS_LAST_GOOD_MS` (5 min; scope `last-good` on the operator view) and is retried
-  after 5 s; past that age, or with no good read since boot, the word reads `unknown`.
+  after 5 s; past that age, or with no good read since boot, the word reads `unknown`. A status
+  request waits on that read only when it has no standing figure (boot, or past the last-good age);
+  otherwise the read runs in the background and the request answers at once from the figure it has
+  (`scripts/test-x-search-stats.js` "under load").
   An alarm only: no call is refused or capped for it. Paged under "X search author reads OVER the
   daily alert", closed on `ok` (`scripts/test-x-search-stats.js`, `scripts/test-status-word-pagers.js`).
 - **Router per-minute spend word:** `routerSpendWindow` carries the same words (`over` serves,

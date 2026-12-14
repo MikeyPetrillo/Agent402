@@ -157,7 +157,20 @@ export function priceToMicroUsd(p) {
     return priceToMicroUsd(p.display ?? p.price ?? amount ?? null);
   }
   if (typeof p !== "string") return null;
-
+  // A price text is read the same way every time: the few thousand distinct
+  // texts the index holds ("$0.005") are read once each, not once per row per
+  // pass (the crawl's quote passes read every row's price on every cycle).
+  const kept = microByText.get(p);
+  if (kept !== undefined) return kept;
+  const micro = stringPriceToMicroUsd(p);
+  if (microByText.size >= MICRO_BY_TEXT_MAX) microByText.clear();
+  if (p.length <= MICRO_TEXT_KEY_MAX) microByText.set(p, micro);
+  return micro;
+}
+const microByText = new Map();
+const MICRO_BY_TEXT_MAX = 8192;
+const MICRO_TEXT_KEY_MAX = 64; // a longer text is a sentence, read each time and never kept
+function stringPriceToMicroUsd(p) {
   // Strip currency and separators, then require the remainder to be ONE number.
   // The old rule deleted every non-digit and parsed whatever was left, so
   // "$free (since 2026-09-02)" became 20260902 - a date welded into a price,

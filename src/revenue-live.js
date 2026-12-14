@@ -8,6 +8,7 @@
 // instant and public RPCs see at most one scan a minute; a flaky chain shows
 // "unavailable" for that rail instead of breaking the page. Balances and
 // transfers are public on-chain data — this page just saves the tab-cycling.
+import { minOf, pushAll } from "./spread-safe.js";
 import { dataRoot } from "./data-root.js";
 import { tempoSelfRecipient, tempoDiscoveryInfo } from "./mpp-tempo.js";
 import { tempoTokenLabel } from "./tempo-currencies.js";
@@ -21,7 +22,7 @@ import { standingBand } from "./standing.js";
 import { join } from "node:path";
 import { ONFINALITY_RPCS, PUBLICNODE_RPCS } from "./rpc-terms.js";
 import { ledgerShell, ledgerFooterCompact, codeBlock, sepRowCss } from "./ledger-chrome.js";
-import { RAILS, RAILS_AMP, GATED_RAILS, liveRails, railKey, chainDisplayName } from "./rails.js";
+import { RAILS, RAILS_AMP, GATED_RAILS, liveRails, railKey, chainDisplayName, isRetiredNetwork, RETIRED_RAILS_PRESENTATION, RETIRED_NETWORKS_KEY, RETIRED_NETWORKS_LABEL } from "./rails.js";
 import { onGatedRailOffered } from "./gated-rails.js";
 import { BNB_CAIP2, bnbToken } from "./bnb-rail.js";
 import { unitsToUsd } from "./rail-decimals.js";
@@ -345,6 +346,7 @@ import { SOLANA_ACTIVITY_STATE_VERSION, SOLANA_ACTIVITY_MAX_ENTRIES } from "./so
 import { setEvmActivityUidBlocks } from "./evm-activity-store.js";
 import { REVENUE_SNAPSHOT_TTL_MS, revenueSnapshotCadence, revenueLedgerCadence } from "./refresh-cadence.js";
 import { registerMemoryStore } from "./memory-stores.js";
+import { STYLE_OPEN } from "./style-hash.js";
 export { SOLANA_RPCS };
 
 // Stellar/Algorand REST endpoints. Alchemy doesn't serve these chains, so each
@@ -616,7 +618,7 @@ export async function recentInbound(c, wallet, latest, { prior = null, chainKey 
         // are the answer, as in a full scan, and cost no more than one.
         if (fresh.length >= RECENT_ROWS) break;
         freshLo = Math.max(resumeFrom, to - chunk + 1);
-        fresh.push(...await readChunk(freshLo, to));
+        pushAll(fresh, await readChunk(freshLo, to));
       }
       if (freshLo > resumeFrom) { rows = fresh; coveredLo = freshLo; }
       else {
@@ -633,7 +635,7 @@ export async function recentInbound(c, wallet, latest, { prior = null, chainKey 
     if (rows) {
       for (let to = coveredLo - 1; rows.length < RECENT_ROWS && to >= lowest && Date.now() < deadline; to -= chunk) {
         const from = Math.max(lowest, to - chunk + 1);
-        try { rows.push(...await readChunk(from, to)); coveredLo = from; }
+        try { pushAll(rows, await readChunk(from, to)); coveredLo = from; }
         catch (e) { missed++; noteFailure(e); break; }
       }
     }
@@ -650,7 +652,7 @@ export async function recentInbound(c, wallet, latest, { prior = null, chainKey 
       attempted++;
       const from = Math.max(0, plan.floor, to - chunk + 1);
       try {
-        rows.push(...await readChunk(from, to));
+        pushAll(rows, await readChunk(from, to));
         if (contiguous) coveredLo = from;
       } catch (e) {
         missed++;
@@ -855,8 +857,57 @@ export function railDisplayName(label) {
   return key ? chainDisplayName(key) : label;
 }
 
+/** The EVM read-configs whose chains are still scanned: a retired rail
+ *  (src/rails.js RETIRED_RAILS) takes no new payment, so its read-config is
+ *  kept only to name and count its past sales (the ledger's history and
+ *  totals read every key of EVM; nothing scans a retired chain again). */
+export function scannedEvmKeys() { return Object.keys(EVM).filter((k) => !isRetiredNetwork(k)); }
+
+/** A public per-chain map ({ chain: figures }) with the retired rails folded
+ *  into one RETIRED_NETWORKS_KEY row while RETIRED_RAILS_PRESENTATION is
+ *  "folded": counts and dollars summed, so every total is unchanged. */
+export function foldRetiredPerChain(per, presentation = RETIRED_RAILS_PRESENTATION) {
+  if (!per || typeof per !== "object" || presentation !== "folded") return per;
+  let folded = null;
+  const out = {};
+  for (const [k, v] of Object.entries(per)) {
+    if (!isRetiredNetwork(k)) { out[k] = v; continue; }
+    folded ||= { externalUsd: 0, externalCount: 0, inboundUsd: 0, inboundCount: 0, caughtUp: true, syncedAt: null, oldestSyncedAt: null, retired: true, name: RETIRED_NETWORKS_LABEL };
+    folded.externalUsd += Number(v?.externalUsd) || 0;
+    folded.externalCount += Number(v?.externalCount) || 0;
+    folded.inboundUsd += Number(v?.inboundUsd) || 0;
+    folded.inboundCount += Number(v?.inboundCount) || 0;
+  }
+  if (folded) {
+    folded.externalUsd = Number(folded.externalUsd.toFixed(6));
+    folded.inboundUsd = Number(folded.inboundUsd.toFixed(6));
+    out[RETIRED_NETWORKS_KEY] = folded;
+  }
+  return out;
+}
+
+/** The public daily series ({ days: [{ day, chain, ...figures }] }) with the
+ *  retired rails' rows folded into one RETIRED_NETWORKS_KEY row per day while
+ *  folded: every numeric field summed, so each day's total is unchanged. */
+export function foldRetiredDays(daily, presentation = RETIRED_RAILS_PRESENTATION) {
+  if (presentation !== "folded" || !daily || !Array.isArray(daily.days)) return daily;
+  const out = [];
+  const byDay = new Map();
+  for (const row of daily.days) {
+    if (!row || !isRetiredNetwork(row.chain)) { out.push(row); continue; }
+    let f = byDay.get(row.day);
+    if (!f) { f = { day: row.day, chain: RETIRED_NETWORKS_KEY }; byDay.set(row.day, f); out.push(f); }
+    for (const [k, v] of Object.entries(row)) if (k !== "day" && k !== "chain" && typeof v === "number") f[k] = (f[k] || 0) + v;
+  }
+  for (const f of byDay.values()) for (const [k, v] of Object.entries(f)) if (typeof v === "number") f[k] = /Usd$/.test(k) ? Number(v.toFixed(6)) : v;
+  out.sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : String(a.chain).localeCompare(String(b.chain))));
+  return { ...daily, days: out };
+}
+
 export function publicRevenueSnapshot(snap) {
   if (!snap || !Array.isArray(snap.rails)) return snap;
+  const withFold = (o) => (o.allTime?.perChain ? { ...o, allTime: { ...o.allTime, perChain: foldRetiredPerChain(o.allTime.perChain) } } : o);
+  snap = withFold({ ...snap, rails: snap.rails.filter((r) => !(r && isRetiredNetwork(railKeyOfLabel(r.rail) || r.rail))) });
   const rails = snap.rails.map((r) => {
     if (!r || typeof r !== "object") return r;
     const { recent, balance, staleBalance, balanceAsOf, ...rest } = r;
@@ -2110,7 +2161,7 @@ function sharedSnapshotFresh(s, now) {
 /** The rail labels the live scan reads now: every active EVM read-config
  *  (a gated rail once offered) plus the three non-EVM rails. */
 export function liveScanRailLabels() {
-  return [...Object.values(EVM).map((c) => c.label), "Solana", "Stellar", "Algorand"];
+  return [...scannedEvmKeys().map((k) => EVM[k].label), "Solana", "Stellar", "Algorand"];
 }
 /** Whether a snapshot carries a row for every rail the scan reads now. One
  *  taken before a rail was offered (a saved copy adopted at boot, or this
@@ -2258,7 +2309,7 @@ async function refreshSnapshot({ walletAddress, solanaWallet }) {
   // Every EVM rail with an active read-config is read, a gated rail included
   // once it is offered (GATED_EVM above): the scan reads exactly the set
   // liveScanRailLabels() says a snapshot must cover.
-  const evmKeys = Object.keys(EVM);
+  const evmKeys = scannedEvmKeys();
   const [evmRows, solana, stellar, algorand] = await Promise.all([
     Promise.all(evmKeys.map(evm)),
     bounded("Solana", solanaRail(solanaWallet)),
@@ -2573,9 +2624,11 @@ export function revenueChartSection(range = null) {
   const rangeAttrs = w ? ` data-from="${esc(w.from)}" data-to="${esc(w.to)}" data-preset="${esc(w.preset || "")}" data-first="${esc(range.firstDay || "")}" data-today="${esc(range.today || "")}"` : "";
   // Each chain's official name (src/rails.js), read by the chart's legend and
   // table; the series stay keyed on the chain key.
-  const chainNames = Object.fromEntries(liveRails().map((r) => [railKey(r), r.name]));
+  // Past sales on a retired rail arrive as one "retired" row while folded
+  // (foldRetiredDays), named here like any chain.
+  const chainNames = { ...Object.fromEntries(liveRails().map((r) => [railKey(r), r.name])), [RETIRED_NETWORKS_KEY]: RETIRED_NETWORKS_LABEL };
   return `
-  <style>
+  ${STYLE_OPEN}
   /* design-tokens: off-start (categorical chart series, a data-viz palette pinned by test-theme.js) */
   .rvz{--s1:#3987e5;--s2:#d95926;--s3:#199e70;--s4:#c98500;--s5:#d55181;--s6:#008300;--s7:#9085e9;--s8:#e66767;--sfree:#9aa0aa;--stempo:#0ea5b8;--snewbuyers:#199e70;--sretbuyers:#9085e9;--scumbuyers:#3987e5;--vsurf:var(--card)}
   /* design-tokens: off-end */
@@ -2586,6 +2639,10 @@ export function revenueChartSection(range = null) {
   .rvz-legend{display:flex;gap:12px;flex-wrap:wrap;font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin:10px 0 0}
   .rvz-legend span{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
   .rvz-legend i{width:10px;height:10px;display:inline-block}
+  .rvz-tip-sw{display:inline-block;width:var(--sp-2);height:var(--sp-2);margin-right:var(--sp-1)}
+  .rvz-tip-sub{padding-left:var(--sp-3);color:var(--muted)}
+  .rvz-tip-total{border-top:1px dashed var(--panel-rule-2);margin-top:var(--sp-1)}
+  .rvz-muted{color:var(--muted)}
   .rvz-tip{position:absolute;pointer-events:none;background:var(--panel);color:var(--on-panel);border:1px solid var(--hairline);font-family:var(--font-mono);font-size:var(--fs-xs);line-height:1.6;padding:8px 11px;display:none;z-index:5;max-width:260px;border-radius:var(--radius);}
   .rvz-wrap{position:relative}
   .rvz-empty{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);padding:30px 0;text-align:center}
@@ -2597,6 +2654,8 @@ export function revenueChartSection(range = null) {
   .rvz th:first-child,.rvz td:first-child{text-align:left}${w ? `
   .rvr{display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin:12px 0 10px}
   .rvr-chips{display:flex;gap:8px;flex-wrap:wrap}
+  /* A phone has no room for the five ranges on one row: three to a row, so the last row holds two, never one alone. */
+  @media (max-width:560px){.rvr-chips{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}.rvr-chip{justify-content:center}}
   .rvr-chip{padding:6px 12px}
   .rvr-chip[aria-current="true"]{border-color:var(--ink);box-shadow:inset 0 -2px 0 var(--accent);font-weight:600}
   .rvr-chip:focus-visible,.rvr-custom input:focus-visible,.rvr-custom button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
@@ -2676,7 +2735,12 @@ export function revenuePage(baseUrl, snap) {
   const description =
     "External payments and revenue on the Agent402 rails over x402 and MPP, with every settlement through our rails counted. Each figure links to its proof.";
   const chainKeyByLabel = { ...Object.fromEntries(Object.entries(EVM).map(([k, c]) => [c.label, k])), Solana: "solana", Stellar: "stellar", Algorand: "algorand" };
-  const at = snap.allTime || {};
+  const at0 = snap.allTime || {};
+  // Past sales on a retired rail (src/rails.js RETIRED_RAILS): one "Retired
+  // networks" row while folded (RETIRED_RAILS_PRESENTATION), else a row per
+  // chain; no retired rail is scanned, so its row carries no status.
+  const at = at0.perChain ? { ...at0, perChain: foldRetiredPerChain(at0.perChain) } : at0;
+  snap = { ...snap, rails: snap.rails.filter((r) => !(r && isRetiredNetwork(chainKeyByLabel[r.rail] || r.rail))) };
   const perChainOf = (r) => at.perChain?.[chainKeyByLabel[r.rail]];
   // One row per x402 rail. Transactions (ours included) is the liveness
   // signal; external count + dollars is the revenue signal; the newest
@@ -2722,8 +2786,8 @@ export function revenuePage(baseUrl, snap) {
   // The figures come from the ledger, which reads each chain on its own
   // cycle; the oldest chain's read time is when every figure was current.
   // snap.asOf is only the rail scan behind the Status column.
-  const synced = Object.values(at.perChain || {}).map((c) => Number(c?.oldestSyncedAt ?? c?.syncedAt)).filter((n) => n > 0);
-  const ledgerAsOf = synced.length ? new Date(Math.min(...synced) * 1000).toISOString() : null;
+  const synced = Object.entries(at.perChain || {}).filter(([k]) => k !== RETIRED_NETWORKS_KEY && !isRetiredNetwork(k)).map(([, c]) => c).map((c) => Number(c?.oldestSyncedAt ?? c?.syncedAt)).filter((n) => n > 0);
+  const ledgerAsOf = synced.length ? new Date(minOf(synced) * 1000).toISOString() : null;
   const railsSorted = [...snap.rails].sort((a, b) => (Number(perChainOf(b)?.inboundCount) || 0) - (Number(perChainOf(a)?.inboundCount) || 0));
   // Lightning over x402 (the lnbtc accept): a rail beside the chains, labeled
   // from the sale records, since there is no chain to read. Ranked among the
@@ -2757,6 +2821,20 @@ export function revenuePage(baseUrl, snap) {
     </tr>`;
   const withSplit = (r) => (rhSplit && chainKeyByLabel[r.rail] === "robinhood" ? railRow(r) + rhSplit.map(assetSubRow).join("") : railRow(r));
   const x402Rows = railsSorted.map((r) => ({ n: Number(perChainOf(r)?.inboundCount) || 0, html: withSplit(r) }));
+  const retiredRow = (key, c) => `<tr data-rail="${esc(key)}">
+      <td><strong>${esc(key === RETIRED_NETWORKS_KEY ? RETIRED_NETWORKS_LABEL : chainDisplayName(key))}</strong> <span style="color:var(--muted);">USDC</span></td>
+      <td class="num">${Number(c.inboundCount || 0).toLocaleString()}</td>
+      <td class="num">${Number(c.externalCount || 0).toLocaleString()}</td>
+      <td class="num">${esc(usdCell(c.externalUsd))}</td>
+      <td><span style="color:var(--muted);">past sales</span></td>
+      <td><span style="color:var(--muted);">no longer offered</span></td>
+      <td>-</td>
+    </tr>`;
+  for (const [key, c] of Object.entries(at.perChain || {})) {
+    if (key !== RETIRED_NETWORKS_KEY && !isRetiredNetwork(key)) continue;
+    if (!(Number(c?.inboundCount) > 0)) continue;
+    x402Rows.push({ n: Number(c.inboundCount) || 0, html: retiredRow(key, c) });
+  }
   if (lnX402) {
     const at2 = x402Rows.findIndex((x) => x.n < Number(lnX402.count || 0));
     x402Rows.splice(at2 < 0 ? x402Rows.length : at2, 0, { n: Number(lnX402.count || 0), html: lightningRow(lnX402) });
@@ -2804,7 +2882,7 @@ export function revenuePage(baseUrl, snap) {
   // credit pack), counted once (cardSales). A call paid from credits spends a
   // pack already counted here, so it is not a payment on this line.
   const card = snap.card?.allTimeCount ? `<strong style="color:var(--ink);">${Number(snap.card.allTimeCount).toLocaleString()}</strong> card payment${snap.card.allTimeCount === 1 ? "" : "s"} ($${Number(snap.card.allTimeUsd).toFixed(2)}), not on-chain` : "";
-  const throughputLine = throughput ? `<strong style="color:var(--ink);">${throughput.toLocaleString()}</strong> settled transaction${throughput === 1 ? "" : "s"} through our rails (x402 + MPP${Number(at.lightning?.byWire?.l402?.count || 0) > 0 ? " + L402" : ""}), our own test purchases included` : "";
+  const throughputLine = throughput ? `<strong style="color:var(--ink);">${throughput.toLocaleString()}</strong> settled transaction${throughput === 1 ? "" : "s"}, ours included` : "";
   const secondary = [throughputLine, card].filter(Boolean).join(" · ");
   const hero = throughput || extCount ? `
     <div class="ml-2col" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;margin:22px 0 14px;max-width:720px;">
@@ -2817,7 +2895,8 @@ export function revenuePage(baseUrl, snap) {
   <div class="ml-col ml-col-1100">
     <section data-rv-live="head">
     <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;"><code>$ GET /api/revenue</code></div>
-    <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:1.05;margin:0 0 8px;color:var(--ink);">Transactions.</h1>
+    <h1 class="ml-h1-display">Transactions.</h1>
+    <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0;">Payments through our rails and card sales, each counted once.</p>
     ${hero}
     <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-lg);letter-spacing:-.01em;margin:22px 0 6px;">How these are counted</h2>
     <p style="font-size:var(--fs-md);line-height:1.6;color:var(--muted);max-width:76ch;margin:0 0 6px;">Every payment through our rails on both wires (<strong>x402</strong> and <strong>MPP</strong>), read from the chain, plus card payments (reports, monitor invoices and credit packs, each counted once and left out when refunded or disputed) from our card processor's records; revenue counts only money from others, throughput our own canary and volume runs too.${lnSold ? " Lightning payments, which no chain we read carries, are counted once each from our sale records." : ""}${awsSold ? " AWS Marketplace sales, paid on the buyer's AWS bill, are counted once each from our sale records." : ""}</p>

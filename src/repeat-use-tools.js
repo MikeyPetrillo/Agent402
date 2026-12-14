@@ -22,8 +22,9 @@ export const REPEAT_USE_SLUGS = Object.freeze([
   "perp-klines", "perp-orderbook", "perp-basis",
   // The decision-ready signal over the perp legs (src/tools/signal-feed-kit.js).
   "perp-signal",
-  // Onchain SQL, run in bursts by analytics loops, and its lean tier.
-  "onchain-sql", "onchain-sql-lean",
+  // Onchain SQL, run in bursts by analytics loops, and its lean tier; the v2
+  // routes give integer columns as JSON numbers (the v1 answers stay as pinned).
+  "onchain-sql", "onchain-sql-lean", "onchain-sql-v2", "onchain-sql-lean-v2",
   // Crypto and token prices.
   "crypto-price", "coin-price-by-contract", "sol-price",
   // The chat tiers an agent pays on every turn.

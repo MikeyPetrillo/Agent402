@@ -12,6 +12,7 @@
 // descriptions, and routes stay accurate even as tools evolve. If a pack
 // references a tool that's been removed, the page surfaces a "missing" placeholder
 // rather than crashing, useful for catching dead references in the test suite.
+import { maxOf, minOf } from "./spread-safe.js";
 import { siteOrgLd, mppOffered } from "./site-org.js";
 import { stripHiddenCharacters, quotedCallerText } from "./hidden-chars.js";
 import { ledgerShell, ledgerFooterCompact, esc as ledgerEsc, breadcrumbTrail, codeBlock, sepRowCss, HOME_CRUMB } from "./ledger-chrome.js";
@@ -2155,10 +2156,11 @@ const SKILL_PACKS_ALL = [
         photoAnswer: { answer: "yes", confidence: "high", image: "https://agent402.tools/fixtures/sample-kitchen.png" },
         photoShared: false,
       }],
-      resortFee: { state: "not_on_this_page", scope: "page" },
-      parking: { state: "none", quote: "Free parking.", scope: "page" },
+      resortFee: { state: "not_on_this_page", scope: "page", evidence: "not_listed" },
+      parking: { state: "none", quote: "Free parking.", scope: "page", evidence: "listed" },
       rateOptions: [],
       discounts: [],
+      evidenceScale: [["listed"], ["photo_yes", "photo_no"], ["inferred"], ["not_listed"]],
       structuredRooms: [
         { name: "Garden Studio", type: "HotelRoom", occupancy: "2", beds: "1 Queen", amenities: ["Full kitchen", "Free parking"] },
         { name: "Harbor Suite", type: "Suite", occupancy: "4", beds: "1 King; 1 Sleeper sofa", rooms: "1" },
@@ -2973,7 +2975,7 @@ export const SKILL_PACKS = SKILL_PACKS_ALL.map((p) => packAsListed(p)).filter(Bo
 if (STOCK_ON) for (const slug of STOCK_SERVED_PACK_SLUGS) if (Number.isFinite(PACK_PRICE_TABLE[slug])) PACK_PRICES[slug] = PACK_PRICE_TABLE[slug];
 // Derived once from the table over the listed packs: the honest range for every
 // surface that quotes it.
-export const PACK_PRICE_RANGE = (() => { const v = SKILL_PACKS.map((p) => PACK_PRICES[p.slug]).filter((n) => Number.isFinite(n)); return { min: Math.min(...v), max: Math.max(...v), text: `$${fmtPackUsd(Math.min(...v))} to $${fmtPackUsd(Math.max(...v))}` }; })();
+export const PACK_PRICE_RANGE = (() => { const v = SKILL_PACKS.map((p) => PACK_PRICES[p.slug]).filter((n) => Number.isFinite(n)); return { min: minOf(v), max: maxOf(v), text: `$${fmtPackUsd(minOf(v))} to $${fmtPackUsd(maxOf(v))}` }; })();
 
 // Build a quick { slug → toolDef } map from the CATALOG. CATALOG is keyed by
 // "METHOD /path", so we have to scan entries. Prefer `def.route` when present;
@@ -2993,7 +2995,7 @@ const SKILLS_CSS = `
 /* The two-way comparison keeps every label and figure on one line; on a phone its cells take a narrower inset so the three columns fit. */
 .sk-cmp th, .sk-cmp td { white-space:nowrap; }
 @media (max-width:600px){ .sk-cmp th, .sk-cmp td { padding-left:8px !important; padding-right:8px !important; } .sk-cmp th:first-child, .sk-cmp td:first-child { padding-left:16px !important; } }
-.sk-cardgrid { display:grid; grid-template-columns:repeat(3,1fr); gap:1px; background:var(--hairline); border:1px solid var(--hairline); }
+.sk-cardgrid { display:grid; grid-template-columns:repeat(3,1fr); gap:1px; background:var(--hairline); border:1px solid var(--hairline); border-radius:var(--radius); overflow:hidden; }
 @media (max-width:900px){ .sk-cardgrid { grid-template-columns:repeat(2,1fr); } }
 @media (max-width:640px){ .sk-cardgrid { grid-template-columns:1fr; } }
 .sk-flagship { display:flex; flex-direction:column; gap:11px; padding:24px; background:var(--card); color:inherit; text-decoration:none; }
@@ -3129,7 +3131,7 @@ export function skillsIndex(baseUrl) {
     ${crumbs.nav}
     <div class="sk-hero" style="grid-template-columns:1.05fr .95fr;gap:50px;align-items:start;">
       <div>
-        <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.96;margin:0 0 20px;color:var(--ink);">Skill packs</h1>
+        <h1 class="ml-h1-display">Skill packs</h1>
         <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);margin:0 0 16px;">Auditing a domain takes seven tools: run them yourself and that is seven payments, seven round trips and seven failure modes.</p>
         <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--faint);margin:0 0 30px;">A skill pack runs the sequence server-side: one request, one settlement, one response with every step in it. <strong style="color:var(--ink);font-weight:700;">${packCount} packs, ${PACK_PRICE_RANGE.text}, none priced above the sum of its tools.</strong></p>
         <div style="display:flex;flex-wrap:wrap;gap:11px;">
@@ -3172,30 +3174,30 @@ export function skillsIndex(baseUrl) {
   </div>
   <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);max-width:700px;margin:0 0 28px;">Every pack publishes its tool sequence before you pay: the same inputs run the same steps in the same order.</p>
   <div class="sk-cardgrid">${flagshipCardsHtml}</div>
-  <div style="border:1px solid var(--hairline);border-top:none;background:var(--footer-bg);padding:22px 24px;">
+  <div style="border:1px solid var(--hairline);border-radius:var(--radius);background:var(--footer-bg);padding:22px 24px;margin-top:var(--sp-4);">
     <div class="ml-meta" style="font-size:var(--fs-2xs);letter-spacing:.14em;text-transform:uppercase;color:var(--faint);margin:0 0 14px;"><span>${rest.length} more</span></div>
     <div class="sk-rest-grid" style="display:flex;flex-wrap:wrap;gap:8px;">${restChipsHtml}</div>
   </div>
 </section>
 
 <section style="max-width:1180px;margin:0 auto;padding:56px 30px 0;">
-  <div class="sk-2col" style="grid-template-columns:1fr 1fr;border:1px solid var(--hairline);">
-    <div style="padding:28px;border-right:1px solid var(--hairline);background:var(--card);">
+  <div class="sk-2col ml-pair" style="grid-template-columns:1fr 1fr;gap:var(--sp-4);">
+    <div style="padding:28px;background:var(--card);">
       <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:14px;">IN CODE</div>
       <h2 style="font-weight:700;font-size:var(--fs-xl);margin:0 0 14px;color:var(--ink);">One POST, over x402 or MPP</h2>
       <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 16px;">The pack quotes its price in the 402 challenge, your client signs once, and the response carries every step. Nothing to install and no key to rotate.</p>
       ${codeBlock(`curl -X POST \\
   https://agent402.tools/api/skill/security-audit \\
   -H 'content-type: application/json' \\
-  -d '{"domain":"example.com"}'`, { name: "the request", html: true, wrap: true, size: "xs", style: "margin:0" })}
+  -d '{"domain":"example.com"}'`, { name: "the request", html: true, wrap: true, style: "margin:0" })}
     </div>
     <div style="padding:28px;background:var(--card);">
       <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:14px;">IN CLAUDE</div>
       <h2 style="font-weight:700;font-size:var(--fs-xl);margin:0 0 14px;color:var(--ink);">One tool call, payment handled</h2>
       <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 16px;">Through MCP a pack is a single tool the model can pick. Ask for the job in words - the connector chooses the pack, settles the payment, and returns the ledger.</p>
-      ${codeBlock(`claude mcp add agent402 -s user -- npx -y agent402-mcp@0.23.3
+      ${codeBlock(`claude mcp add agent402 -s user -- npx -y agent402-mcp@0.23.4
 
-<span style="color:var(--on-panel-faint);">"run a security audit on example.com"</span>`, { name: "the install command", html: true, wrap: true, size: "xs", style: "margin:0" })}
+<span style="color:var(--on-panel-faint);">"run a security audit on example.com"</span>`, { name: "the install command", html: true, wrap: true, style: "margin:0" })}
     </div>
   </div>
 </section>
@@ -3402,7 +3404,7 @@ ${packTool ? `
 ${codeBlock(`${e(packClientSnippet(packTool.slug, packSnippetArgs(pack)))}`, { name: "the client code", html: true, style: "margin-top:12px" })}` : ""}
 
 <h2 style="font-weight:700;font-size:var(--fs-xl);margin-top:40px;letter-spacing:-.01em;">Run it in Claude</h2>
-${codeBlock(`claude mcp add agent402 -s user -- npx -y agent402-mcp@0.23.3`, { name: "the install command", html: true, style: "margin-top:12px" })}
+${codeBlock(`claude mcp add agent402 -s user -- npx -y agent402-mcp@0.23.4`, { name: "the install command", html: true, style: "margin-top:12px" })}
 <p style="color:var(--muted);font-size:var(--fs-base);margin-top:12px;">Then paste this prompt:</p>
 ${codeBlock(pack.claudePrompt, { name: "the prompt", wrap: true, style: "margin:14px 0" })}
 

@@ -59,9 +59,9 @@
     bind(root);
     // A buyer who tapped a pack is still buying it: the page says which one,
     // only for a pack on sale now (the list the server put on the page).
-    var pack = listedPack(chosenPack), h1 = document.querySelector(".hero h1"), lede = document.querySelector(".hero .lede");
+    var pack = listedPack(chosenPack), h1 = document.querySelector(".page-head h1"), lede = document.querySelector(".page-head .lede");
     if (pack && h1 && lede) {
-      h1.textContent = "Buy $" + Number(pack.usd) + " of credits.";
+      h1.textContent = "Buy $" + Number(pack.usd) + " of credits";
       lede.textContent = "Sign in with your email, then pay by " + (root.getAttribute("data-pay") || "card") + ".";
     }
     var form = document.getElementById("acct-signin-form");

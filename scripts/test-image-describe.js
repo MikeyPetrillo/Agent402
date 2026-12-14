@@ -25,6 +25,7 @@ import { roomRows, photosFor, photoQuestion, roomTypesAnswer, structuredRooms, R
 import { SETTLE_FIRST_SHARED_TOOLS } from "../src/settle-first-tools.js";
 import { WALLET_ONLY_SLUGS } from "../src/pow.js";
 import { picturesAsked } from "../src/find.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -87,6 +88,12 @@ const K = "https://h.example/kitchen.png", B = "https://h.example/bed.png";
   ok(readReply("I think yes") === null && readReply('{"answer":{}}') === null && readReply("") === null && readReply('{"answer":"yes","confidence":0.93}').confidence === "low", "a reply that is not the JSON asked for is no answer, and an unknown confidence is low");
   const r = (answer, confidence = "high", image = "a") => ({ answer, confidence, image });
   ok(overallOf([r(CANT_TELL), r("no", "medium"), r("yes", "medium", "b")]).image === "b" && overallOf([r(CANT_TELL), r("no")]).answer === "no" && overallOf([r(CANT_TELL)]).answer === CANT_TELL && overallOf([r("a red door")]) === null, "overall: yes when any picture shows it, else no, else can't tell, and none for a free answer");
+  // Crown Reef Premium suite, real-model run 2026-12-12: the kitchen far in a
+  // bedroom's background read a medium "no" while the kitchen's own photo still
+  // could not tell after its closer look; that "no" does not stand.
+  const unresolved = { answer: CANT_TELL, confidence: "medium", image: "kitchen", closerLook: { region: "lower part", answer: CANT_TELL } };
+  ok(overallOf([r(CANT_TELL), r("no", "medium", "bedroom"), unresolved]).answer === CANT_TELL && overallOf([r("no", "low", "bedroom"), unresolved]).answer === CANT_TELL, "a medium or low no does not stand against a picture of the place that stays can't tell after its closer look");
+  ok(overallOf([r("no", "high", "kitchen"), unresolved]).answer === "no" && overallOf([r("no", "medium"), r(CANT_TELL)]).answer === "no" && overallOf([r("yes", "medium", "y"), unresolved]).answer === "yes" && overallOf([r("no", "medium"), { ...unresolved, closerLook: { region: "lower part", answer: "no" } }]).answer === "no", "controls: a high no stands (Oceanfront 1BR), a no with no unresolved view stands, a yes stands, a closer look that answered is resolved");
   reply = () => "no json here";
   const e = await thrown(() => run({ question: Q, imageUrl: K }));
   ok(e?.statusCode === 502 && sent.map((b) => b.model).join() === VISION_MODELS.join(), `an unreadable reply is asked of the next image-reading model, then is an error (${e?.statusCode}, ${sent.map((b) => b.model)})`);
@@ -152,9 +159,9 @@ const K = "https://h.example/kitchen.png", B = "https://h.example/bed.png";
   ok(rows.map((r) => r.name).join() === "Sea Suite,Garden Room" && rows.every((r) => r.sourcePage === "https://h.example/rooms" && ROW_FIELDS.every((f) => typeof r[f] === "string" && r[f])), `one row per type, each naming its source page (${rows.map((r) => r.name)})`);
   ok(rows[0].dishwasher === "no" && rows[0].features.dishwasher.quote === "No dishwasher." && rows[0].washerDryer === NOT_LISTED && rows[0].parking === NOT_LISTED && rows[1].kitchen === NOT_LISTED && rows[1].parking === "Free parking" && rows[1].washerDryer === NOT_LISTED, `a value is read from the page's own words (kept in the feature's quote), a hair dryer is no dryer, and nothing leaks from another section (${JSON.stringify(rows[0])})`);
   ok(roomRows({ text: "Lovely place. Dishwasher and washer.", title: "Loft 9", sourcePage: "u" }).rows[0].washerDryer === "yes" && roomRows({ text: "", title: "", sourcePage: "u" }).rows.length === 0, "a page with no type headings whose title names a type is one row; an empty one has no row");
-  const t0 = performance.now();
+  const t0 = oursMs();
   roomRows({ text: `### Suite\n${"king bed up to ".repeat(2_700)}`, title: "x", sourcePage: "u" }); roomRows({ text: "### King suite\n".repeat(2_600), title: "x", sourcePage: "u" }); roomRows({ text: "9".repeat(40_000), title: "x", sourcePage: "u" });
-  ok(performance.now() - t0 < 250, `hostile page text is read in bounded time (${Math.round(performance.now() - t0)} ms)`);
+  ok(oursMs() - t0 < 250, `hostile page text is read in bounded time (${Math.round(oursMs() - t0)} ms)`);
   const img = (url, over = {}) => ({ url, alt: "", width: 800, height: 500, inGallery: false, foundIn: "img", ...over });
   const picked = photosFor([img("logo.png", { alt: "Logo" }), img("thin.png", { width: 1200, height: 90 }), img("small.png", { width: 80 }), ...Array.from({ length: 9 }, (_, i) => img(`p${i}`)), img("g", { inGallery: true })]);
   ok(picked.length === PHOTOS_MAX && picked[0].url === "g" && !picked.some((p) => /logo|thin|small/.test(p.url)), "a question is asked of gallery photos first, never of logos, strips or icons");

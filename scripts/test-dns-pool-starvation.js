@@ -15,6 +15,7 @@
 //
 //   node scripts/test-dns-pool-starvation.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 import dgram from "node:dgram";
 import dns from "node:dns";
 import dnsPromises from "node:dns/promises";
@@ -167,7 +168,7 @@ ok(sf?.statusCode === 503 && !osLookups.has("servfail.pool.test"), `a SERVFAIL i
 
 // The slow names end at their bound as the retryable 503, the pool still full.
 const ended = await Promise.all(slow);
-ok(ended.every((r) => r.e?.statusCode === 503 && r.e.message === LOOKUP_UNAVAILABLE && r.ms < 3000), `eight unanswered names are each a 503 at the bound (${ended.map((r) => r.e?.statusCode ?? "ok").join(",")}; slowest ${Math.round(Math.max(...ended.map((r) => r.ms || 0)))} ms)`);
+ok(ended.every((r) => r.e?.statusCode === 503 && r.e.message === LOOKUP_UNAVAILABLE && r.ms < 3000), `eight unanswered names are each a 503 at the bound (${ended.map((r) => r.e?.statusCode ?? "ok").join(",")}; slowest ${Math.round(maxOf(ended.map((r) => r.ms || 0)))} ms)`);
 const dupEnded = await Promise.all(dup);
 ok(dupEnded.every((e) => e?.statusCode === 503), "fifty checks of one unanswered name all end as the 503");
 ok(![...osLookups.keys()].some((h) => h.startsWith("slow")), `a timed-out query never falls back to the OS resolver (${[...osLookups.keys()].join(",")})`);

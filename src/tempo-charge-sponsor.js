@@ -21,7 +21,8 @@
 //     sponsored transaction itself, so it screens it as direct mode does
 //     (src/sanctions-screen.js), and without a list it would refuse it;
 //   - the sponsor's PathUSD balance, read in the background, is at or above
-//     TEMPO_GAS_SPONSOR_RESERVE_USD (default 2). That floor is held for the
+//     TEMPO_GAS_SPONSOR_RESERVE_USD (default 2). PathUSD alone: the method
+//     pins its fee token to it, so no other token in the wallet counts. That floor is held for the
 //     subscription rail: subscription activations and renewals keep the
 //     wallet's first dollars, and charge sponsorship stops before it can
 //     spend them. An unread balance counts as under the floor.
@@ -51,6 +52,7 @@ import { sponsoredFeeBound, sponsorCeilingWord } from "./tempo-sponsor-ceiling.j
 import { signingHalted } from "./signing-halt.js";
 import { sanctionsScreenStatus } from "./sanctions-screen.js";
 import { clientFingerprint } from "./mpp-fallback.js";
+import { readSponsorFeeTokens, sponsorTokenUsd } from "./tempo-sponsor-fee-token.js";
 
 export const PATH_USD_ADDRESS = "0x20c0000000000000000000000000000000000000";
 export const SPONSOR_WINDOW_MS = 24 * 3_600_000;
@@ -111,22 +113,18 @@ const counts = { offered: 0, declined: 0, booked: 0, unproven: 0, bookFailures: 
 const declinedBy = {};
 let timer = null;
 let local = createMemoryLimits();
+let generation = 0; // bumped by the test seam: a read begun before a reset never lands after it
 
-async function readBalanceUsd(address, env = process.env) {
-  const rpcUrl = String(env.TEMPO_RPC_URL || "https://rpc.tempo.xyz").trim();
-  const data = "0x70a08231" + address.toLowerCase().slice(2).padStart(64, "0");
-  try {
-    // TEMPO_RPC_URL, an operator setting.
-    const res = await fetch(rpcUrl, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_call", params: [{ to: PATH_USD_ADDRESS, data }, "latest"] }),
-      signal: AbortSignal.timeout(8000),
-    });
-    const hex = (await res.json())?.result;
-    if (typeof hex !== "string" || !/^0x[0-9a-fA-F]*$/.test(hex)) return null;
-    return Number(BigInt(hex === "0x" ? "0x0" : hex)) / 1e6;
-  } catch { return null; }
+// The sponsor's PathUSD, the one token a sponsored charge can pay its fee in:
+// the sponsored method pins `feeToken` to it (src/mpp-tempo.js sponsorMethod,
+// SPONSOR_FEE_TOKEN), and mppx's charge method uses a pinned token as given
+// (tempo/server/Charge.js). Null when it cannot be known; 0 when it does not
+// cover a send. USDC.e or OUSD in the wallet is never counted here: anyone can
+// send them to the public address, and they keep only the subscription rail,
+// which resolves its token among all three (src/tempo-sponsor-fee-token.js),
+// funded, never a charge.
+export async function readChargeSponsorBalanceUsd(address, env = process.env) {
+  return sponsorTokenUsd(await readSponsorFeeTokens(address, env), PATH_USD_ADDRESS);
 }
 async function readWindow(key, now) {
   let r = await shared.windowRead(NAME, key, { windowMs: SPONSOR_WINDOW_MS, now });
@@ -138,11 +136,13 @@ async function readWindow(key, now) {
 export async function refreshChargeSponsorState({ now = Date.now(), env = process.env } = {}) {
   const acct = chargeSponsorAccount(env);
   if (!acct) { state.at = now; state.balanceUsd = null; return { ...state }; }
+  const gen = generation;
   const [balanceUsd, globalMicro, subCeiling] = await Promise.all([
-    readBalanceUsd(acct.address, env),
+    readChargeSponsorBalanceUsd(acct.address, env),
     readWindow(ALL, now).catch(() => null),
     sponsorCeilingWord({ now, env }).catch(() => "unknown"),
   ]);
+  if (gen !== generation) return { ...state };
   state.balanceUsd = balanceUsd;
   if (globalMicro !== null) state.globalMicro = globalMicro;
   state.subCeiling = subCeiling;
@@ -331,8 +331,12 @@ export async function _resetChargeSponsor(seed = null) {
   for (const k of Object.keys(declinedBy)) delete declinedBy[k];
   local = createMemoryLimits();
   await shared.windowClear(NAME, ALL);
+  generation++;
   Object.assign(state, { at: 0, balanceUsd: null, globalMicro: 0, subCeiling: "unknown", reading: null }, seed || {});
-  if (timer) { clearInterval(timer); timer = null; }
+  if (timer) { if (typeof timer !== "boolean") clearInterval(timer); timer = null; }
+  // A seeded state is the state under test: no background read starts to replace it
+  // (the stale-state path still kicks one, as in production).
+  if (seed) timer = true;
 }
 /** Test seam: clear one payer's shared window. */
 export async function _clearPayerWindow(payer) { await shared.windowClear(NAME, `payer:${String(payer).toLowerCase()}`); }

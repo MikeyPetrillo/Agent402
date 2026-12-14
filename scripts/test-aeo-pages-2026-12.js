@@ -21,7 +21,7 @@ const canonOf = (html) => (html.match(/<link rel="canonical" href="([^"]*)"/) ||
 function proseOf(html, wrapClass) {
   // The wrap class may carry others beside it ("sl-wrap ml-col"); a page
   // without it is no prose at all, never the whole page.
-  const start = html.search(new RegExp(`class="${wrapClass}[" ]`));
+  const start = html.search(new RegExp(`class="(?:[^"]* )?${wrapClass}[" ]`));
   if (start < 0) return "";
   const end = html.indexOf("<footer", start);
   const part = stripElements(html.slice(start, end > start ? end : undefined), ["script", "style", "pre"]);
@@ -29,7 +29,7 @@ function proseOf(html, wrapClass) {
 }
 const words = (s) => s.split(/\s+/).filter(Boolean).length;
 
-const GUIDES = ["pay-for-an-api-without-signing-up", "verify-signed-receipts", "x402-seller-reliability", "charge-ai-crawlers", "usdc-model-gateway", "x402-vs-mpp"];
+const GUIDES = ["pay-for-an-api-without-signing-up", "verify-signed-receipts", "x402-seller-reliability", "charge-ai-crawlers", "usdc-model-gateway", "x402-vs-mpp", "proof-of-work-free-tier"];
 const CLAUDE_PAGE = "/sec-filings-and-crypto-stats-for-claude";
 
 const srv = await bootServer({
@@ -47,7 +47,7 @@ try {
   // are in /llms-full.txt, the /guides index and the sitemap.
   const llms = (await get("/llms.txt")).text;
   const llmsFull = (await get("/llms-full.txt")).text;
-  ok(llms.includes(`${SITE}/guides)`) && llmsFull.includes(`${SITE}/guides)`), "/llms.txt and /llms-full.txt link the guides index");
+  ok(llms.includes("- [/guides](/guides)") && llmsFull.includes(`${SITE}/guides)`), "/llms.txt and /llms-full.txt link the guides index");
   const index = (await get("/guides")).text;
 
   for (const slug of GUIDES) {
@@ -72,6 +72,28 @@ try {
     const prose = proseOf(html, "gp-wrap");
     ok(/pay per request from its own wallet, over x402( or MPP)?, with no account and no API key/.test(prose), "the answer page leads with the answer");
     ok(prose.includes(`costs ${price.get("extract")} a call`), "the answer page quotes extract at its catalog price");
+    // The refreshed text: the offer's amount read in base units, the price check before signing, and the client's cap.
+    const units = String(Math.round(Number(price.get("extract").slice(1)) * 1e6));
+    ok(prose.includes(`so ${units} is ${price.get("extract")}`), `the answer page reads the offer's amount in base units (${units})`);
+    ok(/Read the price: the 402 names the amount, asset and network before anything is signed/.test(prose) && /refuses any quote above maxPerCallUsd before it signs/.test(prose), "the answer page says to read the price and names the client's cap");
+    ok(/Payment also works inside MCP\. Add https:\/\/agent402\.tools\/mcp as a remote MCP server/.test(prose), "the answer page's MCP section names the remote server");
+  }
+  // The five-minute guide: the accepts entry explained, a spend ceiling set in the library, and a recap.
+  {
+    const html = (await get("/guides/x402-in-5-minutes")).text;
+    const prose = proseOf(html, "gp-wrap");
+    const units = String(Math.round(Number(price.get("extract").slice(1)) * 1e6));
+    ok(/^An autonomous agent cannot sign up for an API key in the middle of a task\./.test(prose.replace(/^.*?(An autonomous agent)/, "$1")) && /open-source \(AGPL-3\.0-or-later\) x402 server/.test(prose), "the five-minute guide leads with the refreshed text");
+    ok(prose.includes(`so ${units} is ${price.get("extract")}`) && /Each entry in accepts is one way to pay/.test(prose), "the five-minute guide explains an accepts entry and reads its amount from the catalog price");
+    ok(html.includes('client.setSpendControls({ maxAmountPerPayment: &quot;$0.05&quot; })') || html.includes('client.setSpendControls({ maxAmountPerPayment: "$0.05" })'), "the five-minute guide sets a spend ceiling in the client");
+    ok(/Recap/.test(prose) && /Sign with a client that enforces your own spend ceiling/.test(prose), "the five-minute guide ends its steps with a recap");
+  }
+  // The proof-of-work free tier guide quotes the difficulty and its cost from the code.
+  {
+    const { POW_DIFFICULTY, powCostPhrase } = await import("../src/pow.js");
+    const prose = proseOf((await get("/guides/proof-of-work-free-tier")).text, "gp-wrap");
+    ok(prose.includes(`At the current difficulty of ${POW_DIFFICULTY} bits that is ${powCostPhrase()}`), "the free tier guide quotes the difficulty and its cost from pow.js");
+    ok(/\d+ pure-CPU tools? on Agent402/.test(prose) && /X-Pow-Solution/.test(prose) && /single-use and scoped to one tool/.test(prose) && /computePayable: true/.test(prose), "the free tier guide counts the tools from the catalog and names the header, the single-use rule and the pricing flag");
   }
   // Receipts: this FREE_MODE boot signs nothing, and the guide says so.
   {

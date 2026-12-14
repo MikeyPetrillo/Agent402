@@ -16,6 +16,7 @@
 // stub HTTP server playing the Bazaar and a Base RPC for the end-to-end scans,
 // and a booted free server for the operator lever. Nothing is spent.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf, minOf } from "./lib/spread-safe.js";
 import { createServer } from "node:http";
 import { mkdtempSync, writeFileSync, rmSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -632,7 +633,7 @@ ok(ev[SIB_A].callsSettled === 8 && ev[SIB_A].selfFundedCalls === 0 && ev[SIB_A].
   const grouped = [...gRound.wallets.values()].flatMap((ws) => ws.hp).filter((g) => g.g).length;
   const g2 = await scanOnce({ sellers: gSells, pays: gp, outs: [], state: gRound, latest: latest + 1_800, span: SPAN, historyFrom: 2_797_221, rpcOpts: gRpc, now: NOW + 3_600_000, readOpts: { walletChunk: 40 } });
   const g2Hist = g2.calls.filter((c) => Array.isArray(c.topics[2]));
-  const widest = Math.max(...g2Hist.map((c) => c.topics[1].length));
+  const widest = maxOf(g2Hist.map((c) => c.topics[1].length));
   ok(g1.stats.history.calls === 2 && g1.calls[0]?.topics[1].length === 37 && groups.size === 3 && grouped === 37,
     `two calls: the job of 37 and its half holding the heavy wallet are refused; the 37 wallets' reads are kept in ${groups.size} groups, through the volume`);
   const lightCalls = g2Hist.filter((c) => gLights.some((w) => c.topics[1].includes(topic(w)))).length;
@@ -676,7 +677,7 @@ ok(ev[SIB_A].callsSettled === 8 && ev[SIB_A].selfFundedCalls === 0 && ev[SIB_A].
   const sc = [];
   const sg = await readFundingGaps({ rpc: fakeRpc([...gOuts, ...gPays.map(payLog)], { calls: sc }), token: USDC, state: stale, wallets: [G], windowStartBlock: 49_000, now: NOW + 90_000_000 });
   const need = Math.floor((sw.through + 1) / 1e6);
-  ok(sg.stats.resumed === 0 && sc.length && Math.min(...sc.map((c) => parseInt(c.fromBlock, 16))) === need && !sw.hp.some((g) => g.h === 777),
+  ok(sg.stats.resumed === 0 && sc.length && minOf(sc.map((c) => parseInt(c.fromBlock, 16))) === need && !sw.hp.some((g) => g.h === 777),
     `progress kept for another gap (it started at block 777) is dropped: the gap is read from its own start, block ${need}`);
 
   // A STALE EPISODE starts over: one that nothing was charged to for a day

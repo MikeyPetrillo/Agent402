@@ -91,7 +91,7 @@ export function cardOption(c) {
 
 /**
  * Why a signed tempo pull credential does not pay exactly what was checked,
- * or null when it does: one call, to USDC.e, a transfer or transferWithMemo
+ * or null when it does: on Tempo mainnet, one call, to USDC.e, a transfer or transferWithMemo
  * of exactly `amount` to `recipient`, with no native value (the server-side
  * buyer's rule, src/tempo-buyer.js credentialPaymentRefusal).
  */
@@ -104,6 +104,7 @@ export async function tempoCredentialProblem(credential, { amount, recipient }) 
     const { TxEnvelopeTempo } = await import("ox/tempo");
     tx = TxEnvelopeTempo.deserialize(payload.signature);
   } catch { return "the credential does not decode"; }
+  if (Number(tx?.chainId) !== TEMPO_CHAIN_ID) return "the credential's transaction is for another chain than Tempo mainnet";
   const calls = Array.isArray(tx?.calls) ? tx.calls : [];
   if (calls.length !== 1) return `the credential carries ${calls.length} calls, not one transfer`;
   const [call] = calls;

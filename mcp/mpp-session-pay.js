@@ -24,6 +24,8 @@
 // Every value read here is a number, an address or an identifier of a fixed
 // shape; no text the seller wrote is passed on.
 import { join } from "node:path";
+import { randomBytes } from "node:crypto";
+import { writeFileStaged, readOwnFile } from "./staged-write.js";
 import { TEMPO_CHAIN_ID, TEMPO_CAIP2, TEMPO_USDC } from "./mpp-pay.js";
 
 export const SESSION_DECIMALS = 6;
@@ -41,6 +43,12 @@ export const SESSION_IDLE_MS = 5 * 60_000;
 export const DEFAULT_DEPOSIT_CALLS = 10;
 
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
+// A lock is held for one read and one write; a stopped holder's is taken over
+// at once, and one naming no holder once it is ten seconds old
+// (./spend-ledger.js lockFile), so this wait outlasts any such lock. A live
+// holder's (a paused server) is never taken over: the write throws at the
+// wait's end and the channel is kept in this process (./pay-any.js keep).
+const SESSION_LOCK_WAIT_MS = 11_000;
 const INTEGER = /^[0-9]{1,30}$/;
 const lower = (s) => String(s || "").toLowerCase();
 
@@ -214,20 +222,61 @@ export async function credentialProblem(credential, plan) {
 // request a close is sent with keeps no header but the user agent, content
 // type, accept and accept-language.
 export const SESSIONS_FILE = "sessions.json";
+// This process's run, written beside its pid in every row it keeps: a row
+// under this pid from another run is a stopped server's whose pid this
+// process now has (a pid is reused), never this process's own.
+export const SESSION_RUN = randomBytes(8).toString("hex");
+const ownRow = (r, pid, run) => r.pid === pid && r.run === run;
+/** A row a stopped server left: another pid that is not alive, or this pid
+ *  written by another run. */
+const leftRow = (r, pid, run, alive) => (r.pid === pid ? r.run !== run : !alive(r.pid));
 const KEPT_HEADERS = new Set(["user-agent", "content-type", "accept", "accept-language"]);
 const pidAlive = (pid) => {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try { process.kill(pid, 0); return true; } catch (e) { return e?.code === "EPERM"; }
 };
 
+/**
+ * The deposits other servers on this computer still hold in open channels,
+ * read from the sessions file: [{ usd, payTo, host, own }], one per row kept
+ * by another process that is alive, and one per row of this wallet (`payer`,
+ * when given) that a stopped server left and no live server has taken over
+ * yet (its deposit is still in the channel; the next payment on any server
+ * takes it over and holds it in memory there, ./pay-any.js adoptOrphans).
+ * This process's own rows are held in its memory and are not read here. A
+ * channel to Agent402's own host is left out unless `includeOwn` (the outside
+ * caps never hold it; the package's daily cap does). Read on every cap check,
+ * so two servers on one wallet never spend one remainder twice. [] when the
+ * file is missing or does not read.
+ */
+export function otherServersHeld({ dir, pid = process.pid, run = SESSION_RUN, alive = pidAlive, readFile = null, includeOwn = false, payer = null } = {}) {
+  if (!dir) return [];
+  let doc;
+  try {
+    const read = readFile || ((f) => readOwnFile(f));
+    doc = JSON.parse(read(join(dir, SESSIONS_FILE)));
+  } catch { return []; }
+  const rows = Array.isArray(doc?.channels) ? doc.channels : [];
+  const wallet = typeof payer === "function" ? payer() : payer;
+  const out = [];
+  for (const r of rows) {
+    if (!r || typeof r !== "object" || (r.own && !includeOwn) || ownRow(r, pid, run)) continue;
+    const left = leftRow(r, pid, run, alive);
+    if (left && !(wallet && String(r.payer || "").toLowerCase() === String(wallet).toLowerCase())) continue;
+    const held = /^[0-9]{1,30}$/.test(String(r.heldRaw ?? "")) ? toUsd(String(r.heldRaw)) : 0;
+    if (held > 0 && ADDRESS.test(String(r.recipient || ""))) out.push({ usd: held, payTo: r.recipient, host: String(r.host || ""), own: Boolean(r.own) });
+  }
+  return out;
+}
+
 /** The row kept for one channel: every amount in base units, as a string. */
-export function sessionRowOf(ch, pid = process.pid) {
+export function sessionRowOf(ch, pid = process.pid, run = SESSION_RUN) {
   const headers = {};
   for (const [k, v] of Object.entries(ch.req?.headers || {})) if (KEPT_HEADERS.has(k.toLowerCase()) && typeof v === "string") headers[k.toLowerCase()] = v;
   const descriptor = ch.client?.entry?.()?.descriptor || ch.descriptor || null;
   const heldRaw = ch.atRiskBooked ? ch.depositRaw - ch.signedRaw : ch.depositRaw - ch.servedRaw;
   return {
-    key: ch.key, pid, payer: ch.payer || null, channelId: ch.channelId || null,
+    key: ch.key, pid, run, payer: ch.payer || null, channelId: ch.channelId || null,
     origin: ch.origin, url: ch.url, method: ch.req?.method || "GET", headers, body: typeof ch.req?.body === "string" ? ch.req.body : null,
     host: ch.host, own: Boolean(ch.own), recipient: ch.recipient, escrow: ch.escrow,
     priceRaw: String(ch.priceRaw), depositRaw: String(ch.depositRaw), signedRaw: String(ch.signedRaw), servedRaw: String(ch.servedRaw),
@@ -251,11 +300,11 @@ export function sessionRowRead(r) {
 
 /** The sessions file in `dir`: rows are written under a lock, merged with the
  *  rows other servers on this computer keep there. */
-export function createSessionStore({ dir, pid = process.pid, alive = pidAlive, lock, ensureDir, warn = () => {} }) {
+export function createSessionStore({ dir, pid = process.pid, run = SESSION_RUN, alive = pidAlive, lock, ensureDir, warn = () => {} }) {
   const file = join(dir, SESSIONS_FILE);
   const readRows = (fs) => {
     let doc;
-    try { doc = JSON.parse(fs.readFileSync(file, "utf8")); } catch (e) {
+    try { doc = JSON.parse(readOwnFile(file)); } catch (e) {
       if (e?.code === "ENOENT") return [];
       // An unreadable file is kept aside, never overwritten: its rows may
       // still name a channel holding a deposit.
@@ -268,34 +317,54 @@ export function createSessionStore({ dir, pid = process.pid, alive = pidAlive, l
   async function update(fn) {
     const fs = await import("node:fs");
     ensureDir?.(dir);
-    const unlock = lock ? lock(file) : () => {};
+    // Under the file's lock (./spend-ledger.js lockFile): a lock another
+    // server holds is waited for, without holding the event loop, for as long
+    // as a lock can be held; a write that still cannot take it throws (the
+    // caller names it), never written without the lock.
+    let unlock = lock ? lock(file, { waitMs: 10 }) : () => {};
+    for (const until = Date.now() + SESSION_LOCK_WAIT_MS; !unlock && Date.now() < until;) {
+      await new Promise((r) => setTimeout(r, 25 + Math.floor(Math.random() * 25)));
+      unlock = lock(file, { waitMs: 10 });
+    }
+    // The instruction before the path, so a reader that shortens the message keeps it.
+    if (!unlock) throw new Error(`locked by another server; if no other copy is running, delete ${file}.lock`);
     try {
       const rows = fn(readRows(fs));
-      const tmp = `${file}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify({ version: 1, unit: "base units", channels: rows }) + "\n", { mode: 0o600 });
-      if (process.platform !== "win32") { try { fs.chmodSync(tmp, 0o600); } catch { /* umask applied */ } }
-      fs.renameSync(tmp, file);
+      if (typeof unlock.held === "function" && !unlock.held()) throw new Error(`${file} lock was taken over by another server`);
+      writeFileStaged(file, JSON.stringify({ version: 1, unit: "base units", channels: rows }) + "\n");
     } finally { unlock(); }
   }
   return {
     file,
     /** Write (or replace) this channel's row. */
-    put: (ch) => update((rows) => [...rows.filter((r) => r.key !== ch.key), sessionRowOf(ch, pid)]),
+    put: (ch) => update((rows) => [...rows.filter((r) => r.key !== ch.key), sessionRowOf(ch, pid, run)]),
     /** Remove a channel's row (the chain shows it closed). */
     remove: (key) => update((rows) => rows.filter((r) => r.key !== key)),
+    /** Whether a stopped server (another pid, not alive, or this pid from
+     *  another run) left a row for this wallet that nobody has taken over: a
+     *  read, no lock, no write. */
+    hasOrphans: (payer) => {
+      let doc;
+      try { doc = JSON.parse(readOwnFile(file)); } catch { return false; }
+      const rows = Array.isArray(doc?.channels) ? doc.channels : [];
+      return rows.some((r) => r && typeof r === "object" && String(r.payer || "").toLowerCase() === String(payer || "").toLowerCase() && leftRow(r, pid, run, alive));
+    },
     /** The rows a stopped server left for this wallet: taken over by this
-     *  process in the same step, so two servers never close one channel. */
-    adopt: async (payer) => {
+     *  process in the same step, so two servers never close one channel.
+     *  `atStart` (the default) also takes rows under this pid: run once at
+     *  start, before this process writes a row, such a row is a stopped
+     *  server's whose pid was reused. Later (a server on this computer
+     *  stopped while this one runs) only rows of another pid or another run
+     *  are taken, never this process's own. */
+    adopt: async (payer, { atStart = true } = {}) => {
       let taken = [];
       await update((rows) => rows.map((r) => {
         const mine = String(r.payer || "").toLowerCase() === String(payer || "").toLowerCase();
-        // Run once at start, before this process writes a row: a row under this
-        // pid is a stopped server's whose pid was reused.
-        if (!mine || (r.pid !== pid && alive(r.pid))) return r;
+        if (!mine || (r.pid !== pid && alive(r.pid)) || (!atStart && ownRow(r, pid, run))) return r;
         const read = sessionRowRead(r);
         if (!read) return r;
         taken.push(read);
-        return { ...r, pid };
+        return { ...r, pid, run };
       }));
       return taken;
     },

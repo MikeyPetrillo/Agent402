@@ -35,6 +35,7 @@
 //    under its own ceiling (LOAD_TIMEOUT_MS). Nothing the caller sent is read
 //    before "started", so no input can spend the load allowance.
 import { Worker } from "node:worker_threads";
+import { trackWorker } from "../memory-stores.js"; // the memory read asks each pool worker for its heap
 import { threadEnv } from "./child-env.js";
 import { fileURLToPath } from "node:url";
 import { assertDeclaredWithinPixelCap, FREE_MAX_SRC_PIXELS } from "./image-ops.js";
@@ -104,7 +105,7 @@ function goIdle(slot) {
 function spawnSlot() {
   // resourceLimits: a decoder that outgrows the limit dies in its own thread
   // (terminate + 503) instead of taking the process down with it.
-  const slot = { worker: new Worker(workerPath, { env: threadEnv(IMAGE_WORKER_ENV), resourceLimits: { maxOldGenerationSizeMb: 512, maxYoungGenerationSizeMb: 64 } }), job: null, idleTimer: null };
+  const slot = { worker: trackWorker("image-pool", new Worker(workerPath, { env: threadEnv(IMAGE_WORKER_ENV), resourceLimits: { maxOldGenerationSizeMb: 512, maxYoungGenerationSizeMb: 64 } })), job: null, idleTimer: null };
   slot.worker.on("message", (msg) => {
     if (!slot.job || msg.id !== slot.job.id) return; // stale reply from a job we already gave up on
     if (msg.started) { armJob(slot, slot.job, slot.job.timeoutMs); return; } // modules loaded: the job's own deadline runs from here

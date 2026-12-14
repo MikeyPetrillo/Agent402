@@ -12,6 +12,7 @@
 // (src/data-attribution.js): Open-Meteo's license asks for a link to it and to
 // the license beside its data, and the Copernicus and ECMWF sentences ride with
 // the tools that read them.
+import { minOf } from "./spread-safe.js";
 import { ledgerShell, ledgerFooterCompact, esc, codeBlock, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { siteOrgRef } from "./site-org.js";
 import { toolList, toolLine, priceWords, displayPrice } from "./pages.js";
@@ -115,7 +116,7 @@ export function weatherLead(catalog) {
 /** The lowest price among the listed tools, as the catalog states it. */
 export function weatherFloor(catalog) {
   const nums = weatherTools(catalog).map((t) => usdOf(t.price)).filter((n) => n > 0);
-  return nums.length ? usd(Math.min(...nums)) : "";
+  return nums.length ? usd(minOf(nums)) : "";
 }
 
 /** One request as a command, from the same input object the tests check. */
@@ -154,7 +155,7 @@ export function weatherPage(baseUrl, catalog, { mpp = mppMethodsSummary().enable
         <p class="wx-ask">&ldquo;${esc(j.ask)}&rdquo;</p>
         <ul class="ml-ticks">${j.calls.map((c) => `<li><a href="${toolHref(c.tool)}" ${A}>${esc(c.slug)}</a> ${esc(c.says)}</li>`).join("")}</ul>
       </div>
-      ${codeBlock(j.calls.map((c) => weatherCurl(baseUrl, c.tool, c.input)).join("\n\n"), { name: `the ${j.h.toLowerCase()} requests`, wrap: true, size: "xs", style: "margin:0" })}
+      ${codeBlock(j.calls.map((c) => weatherCurl(baseUrl, c.tool, c.input)).join("\n\n"), { name: `the ${j.h.toLowerCase()} requests`, wrap: true, style: "margin:0" })}
     </article>`;
 
   const row = (t) => `<a class="wx-row" href="${toolHref(t)}"><span class="wx-slug">${esc(t.slug)}</span><span class="wx-price">${isComputePayable(t) ? "free" : esc(priceWords(t).short)}</span><p class="wx-line">${esc(toolLine(t))}</p></a>`;
@@ -212,14 +213,14 @@ export function weatherPage(baseUrl, catalog, { mpp = mppMethodsSummary().enable
 <header style="border-bottom:1px solid var(--hairline);">
   <div style="max-width:1180px;margin:0 auto;padding:52px 30px 44px;">
     ${crumbs.nav}
-    <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.98;margin:0 0 18px;color:var(--ink);text-wrap:balance;">${lead ? esc(WEATHER_LEAD_HEADING) : "Weather tools for agents"}</h1>
+    <h1 class="ml-h1-display">${lead ? esc(WEATHER_LEAD_HEADING) : "Weather tools for agents"}</h1>
     <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);margin:0 0 22px;">${lead ? `One call to ${code(lead.tool.slug)} reads the week ahead and the air quality now for up to ${lead.maxSites} sites, scores each 0 to 100 from the signals present (frost, heat, gusts, rain, snow, poor air) and ranks them, at ${esc(lead.price)}. ` : ""}Other weather tools answer one question at a time, from ${esc(floor)}. Pay per call over x402${mpp ? " or MPP" : ""}, with no API key.</p>
     <div style="display:flex;gap:11px;flex-wrap:wrap;">${lead ? `<a class="btn btn-primary" href="${toolHref(lead.tool)}">Rank your sites</a>` : ""}<a class="btn btn-secondary" href="#tools">See the tools</a></div>
     <p style="font-size:var(--fs-sm);color:var(--muted);margin:22px 0 0;"><a href="${OPEN_METEO_SITE_URL}" rel="noopener" ${A}>Weather data by Open-Meteo.com</a> (<a href="${CC_BY_4_URL}" rel="noopener license" ${A}>CC BY 4.0</a>)</p>
   </div>
 </header>
 ${jobs.length ? section("jobs", "Jobs an agent can run today", jobs.map(jobHtml).join("\n")) : ""}
-${ways.length ? section("call", "Call them", `<div class="wx-ways">${ways.map((w) => `<div class="wx-way"><h3>${w.h}</h3><p>${w.p}</p>${codeBlock(w.code, { name: w.name, wrap: true, size: "xs", style: "margin:auto 0 0" })}</div>`).join("")}</div>
+${ways.length ? section("call", "Call them", `<div class="wx-ways">${ways.map((w) => `<div class="wx-way"><h3>${w.h}</h3><p>${w.p}</p>${codeBlock(w.code, { name: w.name, wrap: true, style: "margin:auto 0 0" })}</div>`).join("")}</div>
   <p class="ml-measure" style="font-size:var(--fs-md);line-height:1.6;color:var(--muted);margin:16px 0 0;">${esc(failedCallFootnote())}</p>`) : ""}
 ${section("tools", "The weather tools", `<div class="wx-groups">${WEATHER_GROUPS.map(groupHtml).join("")}</div>`)}
 ${section("limits", "What it does not do", `<ul class="ml-measure" style="margin:0;padding-left:20px;font-size:var(--fs-base);line-height:1.6;color:var(--muted);">${limits.map((l) => `<li style="margin:0 0 8px;">${l}</li>`).join("")}</ul>`)}

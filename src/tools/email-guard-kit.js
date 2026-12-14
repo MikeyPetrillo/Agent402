@@ -18,6 +18,7 @@ import { runHtml } from "./html-pool.js";
 import { sentenceEnds } from "./sentence-ends.js";
 import { markUntrusted } from "./provenance.js";
 import { DIRECTIVE } from "./hidden-content.js";
+import { screenTexts } from "../listing-screen-offload.js";
 import { hiddenCharacters, decodeTagCharacters } from "../hidden-chars.js";
 import { partialFields } from "../partial-answer.js";
 import { parseMessage, parseMailbox, decodeEncodedWords, MAX_RAW_BYTES, REQUEST_BODY_MAX_BYTES } from "./email-guard-mime.js";
@@ -152,19 +153,19 @@ function hiddenCharReport(text) {
 const stripHidden = (s) => { const found = hiddenCharacters(s); if (!found.length) return s; let out = ""; let from = 0; for (const h of found) { out += s.slice(from, h.index); from = h.index + String.fromCodePoint(h.cp).length; } return out + s.slice(from); };
 
 /** Sentences that read as instructions to an assistant: the DIRECTIVE table
- *  (hidden-content.js) and the listing-injection phrase rules (x402-index.js), without the
- *  listing screen's length rule, so a long honest line is not a finding. */
-async function instructionLike(text, where, offsetBase = 0) {
-  const out = [];
-  if (!text) return out;
-  const { matchesInjectionPhrase } = await import("../x402-index.js");
-  for (const s of sentencesOf(text)) {
-    const plain = stripHidden(s.text);
-    const hit = DIRECTIVE.exec(plain);
-    if (!hit && !matchesInjectionPhrase(plain)) continue;
-    out.push({ kind: "instruction-like", where, offset: offsetBase + s.offset, phrase: hit ? hit[0] : null, evidence: clip(s.text) });
-  }
-  return out;
+ *  (hidden-content.js) and the listing-injection phrase rules (src/listing-screen.js), without the
+ *  listing screen's length rule, so a long honest line is not a finding.
+ *  One list per part ({ text, where, offsetBase }), in order. The phrase rules
+ *  read every sentence of every part the table did not flag in one call, so a
+ *  long message is read off the serving thread (src/listing-screen-offload.js). */
+async function instructionLikeParts(parts) {
+  const read = parts.map(({ text }) => (text ? sentencesOf(text).map((s) => { const plain = stripHidden(s.text); return { s, hit: DIRECTIVE.exec(plain), plain }; }) : []));
+  const unflagged = read.flat().filter((x) => !x.hit);
+  const phrased = await screenTexts("matchesInjectionPhrase", unflagged.map((x) => x.plain));
+  const flagged = new Set(unflagged.filter((_, i) => phrased[i]));
+  return parts.map(({ where, offsetBase = 0 }, k) => read[k]
+    .filter((x) => x.hit || flagged.has(x))
+    .map((x) => ({ kind: "instruction-like", where, offset: offsetBase + x.s.offset, phrase: x.hit ? x.hit[0] : null, evidence: clip(x.s.text) })));
 }
 
 function takeString(input, field, max, { allowEmpty = false } = {}) {
@@ -221,6 +222,14 @@ export async function emailGuard(input = {}) {
   const replyTo = parseMailbox(msg.replyTo);
   const subject = msg.subject ? String(msg.subject) : null;
   const findings = [];
+  // Instruction-like sentences take their place in `findings` where each part
+  // is read, and are filled in by one screen of every part (below).
+  const instructionParts = [];
+  const instructionLike = (text, where, offsetBase = 0, adjust = (f) => f) => {
+    const part = { text, where, offsetBase, adjust };
+    instructionParts.push(part);
+    findings.push(part);
+  };
 
   // --- HTML part -------------------------------------------------------------
   let h = null;
@@ -240,15 +249,15 @@ export async function emailGuard(input = {}) {
     });
     for (const s of hiddenSentences) findings.push({ kind: "hidden-html-text", where: "html", offset: s.at, evidence: clip(s.text), technique: "element" });
     for (const b of h.base64) findings.push({ kind: "encoded-text", where: b.where === "comment" ? "html-comment" : "html", encoding: "base64", offset: b.offset, encoded: b.encoded, evidence: clip(b.decoded) });
-    for (const f of await instructionLike(h.visibleText, "html-visible")) findings.push(f);
-    for (const s of hiddenSentences) for (const f of await instructionLike(s.text, "html-hidden")) findings.push({ ...f, offset: s.at });
-    for (const c of h.comments) for (const f of await instructionLike(c.text, "html-comment", c.offset ?? 0)) findings.push({ ...f, offset: c.offset === null ? null : f.offset });
-    for (const b of h.base64) for (const f of await instructionLike(b.decoded, "base64-decoded")) findings.push({ ...f, offset: b.offset });
+    instructionLike(h.visibleText, "html-visible");
+    for (const s of hiddenSentences) instructionLike(s.text, "html-hidden", 0, (f) => ({ ...f, offset: s.at }));
+    for (const c of h.comments) instructionLike(c.text, "html-comment", c.offset ?? 0, (f) => ({ ...f, offset: c.offset === null ? null : f.offset }));
+    for (const b of h.base64) instructionLike(b.decoded, "base64-decoded", 0, (f) => ({ ...f, offset: b.offset }));
   }
 
   // --- Plain-text part and subject ------------------------------------------
-  if (msg.text) for (const f of await instructionLike(msg.text, "text")) findings.push(f);
-  if (subject) for (const f of await instructionLike(subject, "subject")) findings.push(f);
+  if (msg.text) instructionLike(msg.text, "text");
+  if (subject) instructionLike(subject, "subject");
 
   // --- Hidden characters in every part --------------------------------------
   const hiddenCharacterParts = {};
@@ -257,7 +266,7 @@ export async function emailGuard(input = {}) {
     if (!r) continue;
     hiddenCharacterParts[part] = r;
     findings.push({ kind: "hidden-characters", where: part, count: r.count, byKind: r.byKind, samples: r.samples, tagText: r.tagText, offset: r.samples[0]?.offset ?? null, evidence: r.tagText[0]?.decoded || `${r.count} hidden character${r.count === 1 ? "" : "s"} (${Object.keys(r.byKind).join(", ")})` });
-    for (const t of r.tagText) for (const f of await instructionLike(t.decoded, `${part}-tag-decoded`)) findings.push({ ...f, offset: t.offset });
+    for (const t of r.tagText) instructionLike(t.decoded, `${part}-tag-decoded`, 0, (f) => ({ ...f, offset: t.offset }));
   }
 
   // --- Text vs HTML ----------------------------------------------------------
@@ -332,6 +341,12 @@ export async function emailGuard(input = {}) {
       findings.push({ kind: "subject-domain", where: "subject", offset: x.offset, domain: x.host, fromDomain: from?.domain ?? null, sameAsFrom: from?.domain ? sameHost(x.host, from.domain) : null, evidence: `subject names ${x.host}${from?.domain ? (sameHost(x.host, from.domain) ? ", the From domain" : `; From is on ${from.domain}`) : ""}` });
     }
   }
+
+  // --- Instruction-like sentences, each part's in its place -----------------
+  const instructionFound = new Map((await instructionLikeParts(instructionParts)).map((fs, k) => [instructionParts[k], fs.map(instructionParts[k].adjust)]));
+  const placed = findings.flatMap((f) => instructionFound.get(f) ?? [f]);
+  findings.length = 0;
+  for (const f of placed) findings.push(f);
 
   // --- Assemble --------------------------------------------------------------
   const byKind = {};

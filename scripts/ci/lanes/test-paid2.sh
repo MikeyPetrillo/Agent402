@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (48 scripts, one process each)
+# @step 1: Offline suites (50 scripts, one process each)
 # Native MPP on /mcp (stock MCP SDK client + mppx McpClient pays a wallet-only tool via the real gates; stub facilitator; -32042 wire; RFC 9457 problem on tamper - offline)
 t node scripts/test-mcp-mpp.js
 # A binary tool answer through a real MCP tools/call on both result paths
@@ -41,6 +41,8 @@ t node scripts/test-settle-first-routes.js
 t node scripts/test-provider-regions.js
 # The refusal record for the gates that answer on their own: a Tempo credential, a credits key and an x402 settle refusal, one count each; a clean paid call records nothing (paid-wires rig)
 t node scripts/test-payment-refusals-gates.js
+# A payment whose signed transaction text (Solana and Stellar payload.transaction, Algorand paymentGroup) is not strict base64 is refused at intake as transaction-encoding before any verify, never settled or served, and recorded; Tempo's hex transaction is refused by its decoder; canonical payments on every rail and an EVM payment are served as before (paid-wires rig)
+t node scripts/test-transaction-encoding-intake.js
 # A Tempo push transfer is paid before its handler: its run is never answered the SEC pace's 503, a pull request is, a missing, forged or claimed credential never reaches the handler, and the mark is not kept by a keep-alive socket (paid-wires rig)
 t node scripts/test-tempo-push-pace.js
 # A header a handler set for its answer is not sent on a refusal: dub on Tempo pull, MPP evm and x402 (boots a paid server - offline)
@@ -100,3 +102,5 @@ t node scripts/test-mcp-fingerprints.js
 t node scripts/test-trust-surfaces.js
 # Prepared Railway IaC file carries the facilitator and worker service settings as a named partial with unmanaged variables
 t node scripts/test-railway-iac.js
+# The published packages stage every file through the one exclusive, no-follow helper (mcp/staged-write.js, openclaw/staged-write.js): no temp name from the process id, no writeFileSync then rename outside it
+t node scripts/test-staged-writes.js

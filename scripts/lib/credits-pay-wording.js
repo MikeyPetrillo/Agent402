@@ -9,7 +9,7 @@ export const CREDIT_COPY_MODULES = Object.freeze([
   "src/ledger-docs.js", "src/phone-ready.js", "src/company.js", "src/discovery.js", "src/pages.js",
   // The credits pages' browser scripts: what a buyer reads after the page loads.
   "assets/credits/account.js", "assets/credits/spend.js", "assets/js/credits.js", "assets/js/credits-thanks.js",
-  "src/credits-account-page.js", "src/credits-account.js",
+  "src/credits-account-page.js", "src/credits-account.js", "src/claude-directory-page.js",
   // Wiki pages are static: they cannot follow the switch, so they say neither.
   "wiki/Paying-with-x402.md", "wiki/Sessions-and-Channels.md", "wiki/Getting-Started.md", "wiki/Reports-and-Monitors.md",
 ]);

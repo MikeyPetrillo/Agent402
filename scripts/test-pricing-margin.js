@@ -13,6 +13,7 @@
 //
 //   node scripts/test-pricing-margin.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { waitUntil } from "./lib/wait-until.js";
@@ -279,7 +280,7 @@ console.log("\n# /v1/images/generations - per-link bounds");
     const b = linkBounds(link);
     ok(b && withinMargin(IMAGES_PRICE, b.worstCaseUsd) && b.listedMaxUsd > 0 && link.provider, `images link ${link.model}: bound within ${MARGIN} x $${IMAGES_PRICE}, provider-pinned, live price re-checked`);
   }
-  const worst = Math.max(...tierLinks(tier).map((l) => linkBounds(l)?.worstCaseUsd ?? Infinity));
+  const worst = maxOf(tierLinks(tier).map((l) => linkBounds(l)?.worstCaseUsd ?? Infinity));
   table.push({ tier: "v1-images", price: IMAGES_PRICE, worst, model: tier.chain[0].model });
 
   // Cap-before-spend: over-cap prompt throws with zero fetches.
@@ -581,7 +582,7 @@ console.log("\n# cost floor rule: worst case plus a settlement, within the margi
 
   // X data tools: the kit's own worst cases, expansions billed.
   const { X_DATA_TOOLS, xToolWorstCases } = await import("../src/tools/x-data-kit.js");
-  const xWorst = (slug) => Math.max(...xToolWorstCases(slug).map((c) => c.usd));
+  const xWorst = (slug) => maxOf(xToolWorstCases(slug).map((c) => c.usd));
   const xTool = (slug) => X_DATA_TOOLS.find((t) => t.slug === slug);
   for (const slug of ["x-user-tweets", "x-users-lookup"]) pinned(slug, priceOf(xTool(slug)), xWorst(slug));
   for (const slug of ["x-user", "x-tweet"]) fits(slug, xWorst(slug), priceOf(xTool(slug)));
@@ -647,7 +648,7 @@ console.log("\n# cost floor rule: worst case plus a settlement, within the margi
     for (const slug of ["transcribe", "v1-audio-transcriptions"]) {
       const tool = S.STT_TOOLS.find((x) => x.slug === slug);
       ok(same(priceOf(tool), t.priceUsd), `${slug}: the catalog price is the tier's price`);
-      fits(slug, Math.max(...costs), priceOf(tool), S.STT_MARGIN);
+      fits(slug, maxOf(costs), priceOf(tool), S.STT_MARGIN);
     }
     const listed = JSON.stringify(S.STT_TOOLS.find((x) => x.slug === "transcribe").discovery.inputSchema);
     const dropped = A.STT_ADDITIONS.filter((m) => Number.isFinite(S.upstreamUsdPerMinute(m.id)) && !admitted.some((x) => x.id === m.id));
@@ -898,7 +899,7 @@ console.log("\n# image-describe - worst-case upstream vs its price, per model");
   ok(PHOTOS_MAX * cost(D.VISION_MODELS[0]) + fee < PACK_PRICES["room-types"] * MARGIN, `room-types: ${PHOTOS_MAX} pictures plus one settlement are inside the margin share of the pack's price`);
   ok(PHOTOS_MAX * cost(D.VISION_MODELS.at(-1)) + fee < PACK_PRICES["room-types"], "room-types: the same pictures on the second model are under the pack's price");
   // closerLook: a picture may be asked once more (an enlarged crop) on the model that answered it.
-  const dearest = Math.max(...D.VISION_MODELS.map(cost));
+  const dearest = maxOf(D.VISION_MODELS.map(cost));
   ok(D.VISION_MODELS.reduce((n, m) => n + cost(m), 0) + dearest + fee < D.PRICE_PER_IMAGE_USD * MARGIN, "image-describe: every model asked once, a closer look on the dearest, plus one settlement, is inside the margin share of the price");
   const { ROOM_TYPES_VISION_MODEL } = await import("../src/tools/room-rows.js");
   ok(PHOTOS_MAX * 2 * cost(ROOM_TYPES_VISION_MODEL) + fee < PACK_PRICES["room-types"] * MARGIN, `room-types: ${PHOTOS_MAX} pictures each with a closer look on the pinned model, plus one settlement, are inside the margin share of the pack's price`);

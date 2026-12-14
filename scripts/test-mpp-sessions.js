@@ -25,6 +25,7 @@ import { Session } from "mppx/tempo";
 import { privateKeyToAccount, generatePrivateKey } from "viem/accounts";
 import { sessionEnv, clientOn, makeBuyer, makeApp, createFakeTempo, TREASURY, SECRET } from "./lib/mpp-session-rig.js";
 import { waitUntil } from "./lib/wait-until.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 const SUITE_STORE = String(process.env.MPP_SESSION_SUITE_STORE || "memory");
 const { env, operatorKey } = sessionEnv(SUITE_STORE === "memory" ? { MPP_SESSION_STORE: "memory" } : {});
@@ -196,9 +197,9 @@ await test("the challenge carries the request mppx's own hook resolves", async (
   assert.notEqual(m2, m1);
   assert.ok(Date.parse(Challenge.deserializeList(m2)[0].expires) - (t0 + 21_000) >= 299_000, "a reused challenge has nearly its whole life left");
   for (let i = 0; i < 300; i++) sessions.mintSessionChallenge({ priceUsd: 0.5, description: "d", realm: "localhost", secretKey: SECRET, now: t0 + 21_000 });
-  const N = 100_000; let t = process.hrtime.bigint();
+  const N = 100_000; let t = oursMs();
   for (let i = 0; i < N; i++) sessions.mintSessionChallenge({ priceUsd: 0.5, description: "d", realm: "localhost", secretKey: SECRET, now: t0 + 21_000 });
-  const us = Number(process.hrtime.bigint() - t) / 1e3 / N;
+  const us = (oursMs() - t) * 1e3 / N;
   assert.ok(us < 10, `a reused challenge costs ${us.toFixed(2)} us`);
   // A 402 whose headers are nearly full keeps its other offers and leaves the session one out.
   const big = await fetch(`${s.app.base}/api/big`);
@@ -1486,6 +1487,46 @@ await test("a kept call whose acceptance record cannot be removed is never given
   assert.equal((await channelOf(s, id)).spent, U(0.02), "and stays charged once its leftover record leaves");
   assert.deepEqual(await acceptsOf(store, id), [], "the leftover record leaves the books");
   assert.deepEqual(s.refused, []);
+  await s.app.close();
+});
+
+// The operator's low word reads the one token its fees are paid in. Its
+// settle and close name no fee token and are not TIP-20 transfers, so the
+// chain charges its fee-manager preference, else PathUSD; the suite's session
+// currency (USDC.e), which anyone can send to the operator, never counts.
+await test("the operator's low word reads its fee token, never the session currency", async () => {
+  const PATH = "0x20c0000000000000000000000000000000000000", USDC = "0x20c000000000000000000000b9537d11c60e8b50", FEE_MANAGER = "0xfeec000000000000000000000000000000000000";
+  const fake = createFakeTempo();
+  const bal = { [PATH]: 0n, [USDC]: U(100) };
+  let pref = 0n;
+  const word = (v) => `0x${BigInt(v).toString(16).padStart(64, "0")}`;
+  const chain = { ...fake, transport: () => {
+    const inner = fake.transport();
+    return (opts) => {
+      const t = inner(opts);
+      return { ...t, request: async (args) => {
+        if (args.method === "eth_call") {
+          const to = String(args.params?.[0]?.to || "").toLowerCase();
+          if (to === FEE_MANAGER) return word(pref);
+          if (to in bal) return word(bal[to]);
+        }
+        return t.request(args);
+      } };
+    };
+  } };
+  const s = await scene({ chain });
+  await sessions.runMppSessionSweep({ log: () => {} });
+  assert.deepEqual(sessions.mppSessionStatus({ full: true }).reasons, ["operator-low"], "no PathUSD beside $100 of USDC.e: operator-low");
+  bal[PATH] = U(5);
+  await sessions.runMppSessionSweep({ log: () => {} });
+  assert.equal(sessions.mppSessionStatus().status, "ok", "CONTROL: PathUSD over the line reads ok");
+  pref = BigInt(USDC);
+  bal[PATH] = 0n;
+  await sessions.runMppSessionSweep({ log: () => {} });
+  assert.equal(sessions.mppSessionStatus().status, "ok", "CONTROL: an operator that prefers USDC.e pays in it, so its USDC.e is what counts");
+  bal[USDC] = 0n; bal[PATH] = U(5);
+  await sessions.runMppSessionSweep({ log: () => {} });
+  assert.deepEqual(sessions.mppSessionStatus({ full: true }).reasons, ["operator-low"], "...and with that preference, PathUSD alone does not keep it quiet");
   await s.app.close();
 });
 

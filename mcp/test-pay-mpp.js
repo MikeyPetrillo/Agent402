@@ -184,7 +184,8 @@ routes.set("/t-bad", { challenges: [tempoCh()] });
 {
   const wrongAmount = async (challenge) => mintTempoTestCredential(new Response(null, { status: 402, headers: { "www-authenticate": Challenge.serialize(challenge) } }), { override: { amount: "90000" } });
   const wrongTo = async (challenge) => mintTempoTestCredential(new Response(null, { status: 402, headers: { "www-authenticate": Challenge.serialize(challenge) } }), { override: { recipient: LISTED } });
-  for (const [label, mint] of [["more than approved", wrongAmount], ["another recipient", wrongTo]]) {
+  const wrongChain = async (challenge) => mintTempoTestCredential(new Response(null, { status: 402, headers: { "www-authenticate": Challenge.serialize(challenge) } }), { override: { chainId: 42431 } });
+  for (const [label, mint] of [["more than approved", wrongAmount], ["another recipient", wrongTo], ["on another chain", wrongChain]]) {
     const p = payer({ tempoCredential: mint });
     const a = await p.payFetch({ url: `${SELLER}/t-bad` });
     ok(a.status === "refused" && a.reason === "not-signed" && /spending guard/.test(a.message) && !seen.paid.length, `a credential moving ${label} is never sent (${a.message})`);

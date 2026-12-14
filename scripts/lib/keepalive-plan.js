@@ -71,7 +71,10 @@ export function exemptKind(row) {
  *    unless it holds only "steps" (each on that list, by slug) and "params"
  *    keyed by step number, step 1's among them: no decisionId, creditToken, replan, budget, run
  *    key or seller id. The answer must say status complete, with every step
- *    ok, first-party and on the list, and nothing paid to an outside seller. */
+ *    ok, first-party and on the list, and nothing paid to an outside seller.
+ *    price-webhook, coin-alert, policy-alert: the body's "url" is an https
+ *    documentation host (example.com), for which the server stores and sends
+ *    nothing; the answer must say registered false and delivers false. */
 export const DECIDE_EXECUTE_CLEANUP_SLUGS = Object.freeze(["markdown-to-html", "html-strip"]);
 const isPlainObject = (v) => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const onDecideList = (slug) => typeof slug === "string" && DECIDE_EXECUTE_CLEANUP_SLUGS.includes(slug);
@@ -90,6 +93,31 @@ function decideExecuteAnswerClean(json) {
   const c = json.charges;
   return isPlainObject(c) && c.passThroughUsd === 0 && c.resaleMarginUsd === 0 && (c.uncertainUsd === undefined || c.uncertainUsd === 0);
 }
+// The alert registrations (price-webhook, coin-alert, policy-alert) keep a
+// subscription and deliver to it later, except at a documentation host: the
+// server answers that registration in full and stores and sends nothing
+// (src/price-webhooks.js, isDocumentationHost and parseTarget, which this
+// mirrors without importing it; scripts/test-keepalive-plan.js holds the two
+// equal). Each one's published example names https://example.com/.
+const DOC_HOST_RE = /^(?:example\.(?:com|org|net)|(?:[a-z0-9-]+\.)*example)$/i;
+/** The host of an https URL the server would read as a documentation host, or null. */
+export function documentationHostOf(raw) {
+  const text = typeof raw === "string" ? raw.trim() : "";
+  if (!text || text.length > 2048) return null;
+  let u;
+  try { u = new URL(text); } catch { return null; }
+  if (u.protocol !== "https:" || u.username || u.password) return null;
+  const host = u.hostname.toLowerCase();
+  return DOC_HOST_RE.test(host) ? host : null;
+}
+/** A registration the server stores nothing for: its body names a
+ *  documentation host as "url". */
+const docHostRequestClean = (body) => isPlainObject(body) && documentationHostOf(body.url) !== null;
+/** The answer says nothing was stored or will be sent, for a documentation host. */
+const docHostAnswerClean = (json) => isPlainObject(json) && json.registered === false && json.delivers === false && documentationHostOf(json.url) !== null;
+const DOC_HOST_REGISTRATION = Object.freeze({ requestClean: docHostRequestClean, answerClean: docHostAnswerClean });
+/** The lasting-effect routes bought through the documentation-host rule. */
+export const DOC_HOST_CLEANUP_SLUGS = Object.freeze(["price-webhook", "coin-alert", "policy-alert"]);
 export const CLEANUP_BUYS = Object.freeze({
   "browser-session": Object.freeze({
     requestClean: (body) => Boolean(body) && typeof body === "object" && !Array.isArray(body) && body.action === "goto" && body.close === true && (body.sessionId === undefined || body.sessionId === null || body.sessionId === ""),
@@ -99,6 +127,9 @@ export const CLEANUP_BUYS = Object.freeze({
     requestClean: decideExecuteRequestClean,
     answerClean: decideExecuteAnswerClean,
   }),
+  "price-webhook": DOC_HOST_REGISTRATION,
+  "coin-alert": DOC_HOST_REGISTRATION,
+  "policy-alert": DOC_HOST_REGISTRATION,
 });
 /** The cleanup rule for a slug, or null when it has none. */
 export const cleanupBuyOf = (slug) => (typeof slug === "string" && Object.hasOwn(CLEANUP_BUYS, slug) ? CLEANUP_BUYS[slug] : null);

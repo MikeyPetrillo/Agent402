@@ -11,6 +11,7 @@
 //
 // So the required set is DERIVED from the source, never listed. Anything src/,
 // worker/ or start.js reaches for under scripts/ must be copied.
+import "./lib/offline-stores.js"; // a stats store of its own (scripts/test-stats-store-hygiene.js)
 import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
 
 let pass = 0, fail = 0;
@@ -122,6 +123,31 @@ for (const queue = marked.map((f) => `scripts/${f}`); queue.length;) {
     const name = spec.startsWith("@") ? spec.split("/").slice(0, 2).join("/") : spec.split("/")[0];
     ok(prodDeps.has(name), `${file} imports the package ${name}, which is not a production dependency (the image installs with --omit=dev)`);
   }
+}
+// The hosted service builds from this Dockerfile, and its build context is
+// the repository less what .dockerignore names: a COPY of an ignored file
+// fails the build. A marked operator script, a runtime script or a scripts/
+// file either imports must not be ignored there. Patterns read as
+// .dockerignore reads them: a path, a directory and everything under it,
+// * within one segment, ** across any, ! taking a path back.
+{
+  const lines = readFileSync(new URL(".dockerignore", root), "utf8").split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
+  const reOf = (g) => new RegExp(`^${g.replace(/^\/+|\/+$/g, "").split("**").map((p) => p.split("*").map((x) => x.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join("[^/]*")).join(".*")}(/.*)?$`);
+  const excluded = (path) => {
+    let out = false;
+    for (const l of lines) { const neg = l.startsWith("!"); if (reOf(neg ? l.slice(1) : l).test(path)) out = !neg; }
+    return out;
+  };
+  const shipped = [...operatorClosure].filter((f) => f.startsWith("scripts/")).concat([...needed.keys()].map((f) => `scripts/${f}`));
+  const left = shipped.filter(excluded);
+  ok(shipped.length >= 4 && left.length === 0, `.dockerignore leaves out of the build context a script the image must carry: ${left.join(", ")}`);
+  ok(excluded("node_modules/x.js") && excluded("docs/runbook.md") && !excluded("src/server.js"), "control: the .dockerignore reader leaves out node_modules and docs, and keeps src/");
+}
+// The command each operator script's header gives runs on that image: it
+// names the script itself, and gosu, which the Dockerfile installs.
+for (const f of marked) {
+  const head = readFileSync(new URL(`scripts/${f}`, root), "utf8").split("\n").slice(0, 60).join("\n");
+  ok(head.includes(`gosu node node scripts/${f}`) && /apt-get install[^\n]*\bgosu\b/.test(dockerfile), `scripts/${f}'s header gives the command the image runs it with (gosu node node scripts/${f}), and the Dockerfile installs gosu`);
 }
 // Mutation control for the closure: a script importing a scripts/lib file
 // the image lacks, or a dev-only package, would be caught.

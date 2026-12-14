@@ -18,6 +18,7 @@
 // marking window (the control reads it so).
 //   STATE_DATABASE_URL=postgres://... node scripts/test-index-warm-start-turns-pg.js
 import "./lib/own-stats.js"; // a stats store of this suite's own (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -69,7 +70,7 @@ async function warmStart(label) {
   await sampler.stop();
   const sampled = worstLessSampled(gaps.long, sampler);
   realLog(`# ${label}: ${logs.find((l) => l.includes("warm-started")) || "(no warm-start line)"}`);
-  realLog(`# ${label}: longest gap less the sampled collector ${Math.round(sampled.worst.own)} ms (read ${Math.round(sampled.worst.reading)} ms, collector ${Math.round(sampled.worst.collector)} ms sampled of ${sampled.worst.samples} samples${sampled.worst.marking ? ", while marking" : ""}); ${sampled.windows.length} marking windows, ${sampled.inMarking.length} gaps of 5 ms or more inside one${sampled.inMarking.length ? ` (longest read ${Math.round(Math.max(...sampled.inMarking.map((g) => g.reading)))} ms)` : ""}`);
+  realLog(`# ${label}: longest gap less the sampled collector ${Math.round(sampled.worst.own)} ms (read ${Math.round(sampled.worst.reading)} ms, collector ${Math.round(sampled.worst.collector)} ms sampled of ${sampled.worst.samples} samples${sampled.worst.marking ? ", while marking" : ""}); ${sampled.windows.length} marking windows, ${sampled.inMarking.length} gaps of 5 ms or more inside one${sampled.inMarking.length ? ` (longest read ${Math.round(maxOf(sampled.inMarking.map((g) => g.reading)))} ms)` : ""}`);
   return { n, gaps, sampled, timing: x._warmStartTimingForTest(), line: logs.find((l) => l.includes("warm-started")) || "" };
 }
 

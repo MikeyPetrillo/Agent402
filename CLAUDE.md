@@ -27,7 +27,7 @@ LLC: credit the entity, never a personal name.
 - `src/credits-jobs.js`: long tools paid from credits on the connector, as a job with a private link (`.claude/rules/mcp.md`).
 - `src/claude-directory.js`: the directory connector at `/mcp/claude` (signed in like `/mcp/credits`): a named allowlist of
   cleared tools held to the connector directory's policy, its search and credits.balance; unlisted on /start and
-  /llms.txt (`.claude/rules/mcp.md`). `src/credits-description.js`: catalog text as a signed-in app reads it (no wallet pay wording).
+  /llms.txt; its docs page is `src/claude-directory-page.js` (`/connectors/claude`, noindex) (`.claude/rules/mcp.md`). `src/credits-description.js`: catalog text as a signed-in app reads it (no wallet pay wording).
 - `src/mcp-mpp.js`, `src/mcp-tasks.js`, `src/mcp-skills.js`, `src/mcp-x402.js`, `src/mcp-x402-routes.js`:
   connector payments, long calls as tasks, skill packs, the x402 MCP codec and the internal x402 twins of
   flagships (both wired to `/mcp` through `x402Loopback`, off in FREE_MODE; see `.claude/rules/mcp.md`).
@@ -458,7 +458,9 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
   refused unless its body closes, and fails unless the answer confirms it; decide-execute, whose
   fromInput is a plan sketch of our own pure-CPU tools: the buy is refused unless every step is on
   `DECIDE_EXECUTE_CLEANUP_SLUGS`, and fails unless the run is complete on those tools alone, with
-  nothing paid to an outside seller). Any other lasting-effect
+  nothing paid to an outside seller; price-webhook, coin-alert and policy-alert, whose examples name a
+  documentation host as the receiver: the buy is refused unless its `url` is one, and fails unless the
+  answer says `registered: false` and `delivers: false`). Any other lasting-effect
   route is logged as not buyable here and never pages. A route priced above the ceiling is a second buy in a process of its own,
   refused whole over three routes or over the repo variable `BAZAAR_PRESENCE_ABOVE_CEILING_MAX_USD`
   (unset: the default in `scripts/lib/keepalive-plan.js`), which is also the most that process may
@@ -645,7 +647,7 @@ Actions secrets), never in the repo. Rollout switches are generally "key present
 (for example `MPP_SECRET_KEY`, `TEMPO_API_KEY`, `STRIPE_SECRET_KEY`, `OPENROUTER_API_KEY`,
 `X_BEARER_TOKEN`). `STOCK_DATA_PROVIDER` (`off` default, `databento`) selects the stock data adapter
 (`src/tools/stock-provider.js`); it is active only with its own key, else the stock tools and packs are unlisted. `KALSHI_TOOLS=on`
-(`src/kalshi-switch.js`) lists the Kalshi tools; unset, they are unlisted and answer 503. `CONTRACTOR_REPORT=on`
+(`src/kalshi-switch.js`) lists the Kalshi tools; unset, they are unlisted and answer 503. `COMPANIES_HOUSE_API_KEY` set = the five uk-company tools are listed; unset, they are unlisted and answer a free 503 (`src/companies-house-switch.js`). `CONTRACTOR_REPORT=on`
 (`src/contractor-report-switch.js`) offers the federal contractor report; unset, it is unlisted, unsold and answers 503. `FORM_INBOX=on`
 (`src/form-inbox-switch.js`, with `FORM_INBOX_KEY`) offers hosted form inboxes, paid from a credits key with a proven email only; `closing` keeps owner reads and deletes; unset, the tool is unlisted, unsold and every form inbox route answers 503; `FORM_INBOX_MAX` (default 500) caps the inboxes the server holds, `FORM_INBOX_MAX_PER_OWNER` (default 20) those one credits key holds, and `FORM_INBOX_DIR` (unset = `form-inbox` under the data root) holds them on a build with no state database. `HEIC_DECODE=on`
 (`src/heic-switch.js`) decodes HEIC photos for the image tools when the optional decoder package is installed; unset, no HEVC decoder runs, a HEIC photo
@@ -660,7 +662,11 @@ offers personal use everywhere outside sanctioned regions, with Stripe Tax compu
 host and key header for `COINGECKO_API_KEY` (`src/tools/coingecko-endpoint.js`, the only file
 that names them): a paid key needs `pro`, and a keyless call uses the public host whatever the
 tier. `OPEN_METEO_API_KEY` present = the weather tools read Open-Meteo's keyed
-hosts; unset = its public hosts. `RESEARCH_SUBQUESTION_RERANK` (a runtime switch, `src/feature-flags.js`; off by
+hosts; unset = its public hosts. `EVM_CHAIN_BOARDS=on` (`src/evm-chain-boards.js`) reads, at the board slots, 7-day per-call
+USDC transfers into indexed sellers' payout addresses on every EVM rail other than Base for the
+/x402-stats per-chain split; unset, those chains read `counted: false` and no chain read is made. Its
+reading is the state database row `evm-chain-boards.json`, else `EVM_CHAIN_BOARDS_FILE` (default
+`/data/evm-chain-boards.json`). `RESEARCH_SUBQUESTION_RERANK` (a runtime switch, `src/feature-flags.js`; off by
 default) ranks research-pro's and research-max's sources per sub-question and takes turns across them;
 off, every source is ranked against the question. Per-variable notes and thresholds live in `CLAUDE.local.md`. The backup
 bucket credentials (`BACKUP_S3_*`) live on Railway only, shown by `railway bucket credentials` and pasted by the operator

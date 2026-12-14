@@ -3,6 +3,7 @@
 // seller origin's /favicon.ico) is fetched: never an arbitrary URL a caller
 // names. Public addresses only, one redirect at most (re-checked), images
 // only, 100 KB cap. Served with a sandbox CSP so an SVG logo cannot run.
+import { maxOf, pushAll } from "./spread-safe.js";
 import { lookup as dnsLookup } from "node:dns/promises";
 import net from "node:net";
 import https from "node:https";
@@ -40,7 +41,7 @@ export function iconLinksFromHtml(html, baseUrl) {
     try { url = new URL(href, baseUrl); } catch { continue; }
     if (url.protocol !== "https:") continue;
     const sizes = /\bsizes\s*=\s*["']?([^"'>]+)/i.exec(tag)?.[1] || "";
-    const px = Math.max(0, ...sizes.split(/\s+/).map((x) => parseInt(x, 10) || 0));
+    const px = Math.max(0, maxOf(sizes.split(/\s+/).map((x) => parseInt(x, 10) || 0)));
     const svg = /\.svg(\?|$)/i.test(url.pathname) || /image\/svg/i.test(tag);
     const score = rel.includes("apple-touch-icon") ? 1000 : svg ? 900 : px || 16;
     out.push({ url: url.toString(), score });
@@ -203,7 +204,7 @@ export function makeLogoCache({ fetchImpl = defaultFetch } = {}) {
       // then the conventional paths.
       const candidates = [seller?.icon];
       if (seller?.origin) {
-        candidates.push(...await homepageIcons(seller.origin));
+        pushAll(candidates, await homepageIcons(seller.origin));
         candidates.push(`${seller.origin}/apple-touch-icon.png`, `${seller.origin}/favicon.ico`);
       }
       for (const c of [...new Set(candidates.filter(Boolean))]) {

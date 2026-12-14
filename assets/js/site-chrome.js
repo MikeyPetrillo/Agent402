@@ -43,6 +43,9 @@ document.addEventListener('DOMContentLoaded', function(){
   // Header dropdowns (a disclosure, groupTriggerHtml in ledger-chrome.js): the
   // section word is a link; the caret button beside it opens its panel on a
   // click, Enter or Space, and ArrowDown opens it and moves to its first link.
+  // The caret is out of the Tab order (tabindex -1, so the bar is one stop
+  // per section and main is reached in fewer presses): ArrowDown on the
+  // section word opens the panel and moves to its first link, as on the caret.
   // Hover shows the panel too (CSS); focus alone never does. The button's
   // aria-expanded follows whether the panel shows. Escape closes an open panel
   // and returns focus to the button (a hovered panel stays shut until the
@@ -64,13 +67,16 @@ document.addEventListener('DOMContentLoaded', function(){
     }
     g.a402Close = function(){ if (g.classList.contains('mlnav-open')) { g.classList.remove('mlnav-open'); sync(); } };
     t.addEventListener('click', function(){ if (g.classList.contains('mlnav-open')) close(); else open(); });
-    t.addEventListener('keydown', function(e){
+    function openToFirst(e){
       if (e.key !== 'ArrowDown') return;
       e.preventDefault();
       open();
       var first = dd.querySelector('a[href]');
       if (first) first.focus();
-    });
+    }
+    t.addEventListener('keydown', openToFirst);
+    var word = t.previousElementSibling;
+    if (word && word.tagName === 'A') word.addEventListener('keydown', openToFirst);
     g.addEventListener('mouseenter', function(){ g.classList.remove('mlnav-shut'); later(); });
     g.addEventListener('mouseleave', function(){ g.classList.remove('mlnav-shut'); later(); });
     g.addEventListener('focusout', function(e){
@@ -86,6 +92,19 @@ document.addEventListener('DOMContentLoaded', function(){
   document.addEventListener('click', function(e){
     groups.forEach(function(g){ if (!g.contains(e.target) && g.a402Close) g.a402Close(); });
   });
+  // Tab bars that scroll sideways (spec C-9): a bar holding more than it shows
+  // fades at the edge that hides items (ml-cue-r, ml-cue-l), so a reader sees
+  // there is more; the classes follow the scroll and the width.
+  try {
+    var cueBars = Array.prototype.slice.call(document.querySelectorAll('.ml-tabs-in, .ml-seg, .ml-strip, .mfb-tabs, [data-scroll-cue]'));
+    var cue = function(el){
+      var more = el.scrollWidth - el.clientWidth > 1;
+      el.classList.toggle('ml-cue-l', more && el.scrollLeft > 1);
+      el.classList.toggle('ml-cue-r', more && el.scrollLeft < el.scrollWidth - el.clientWidth - 1);
+    };
+    cueBars.forEach(function(el){ cue(el); el.addEventListener('scroll', function(){ cue(el); }, { passive: true }); });
+    window.addEventListener('resize', function(){ cueBars.forEach(cue); }, { passive: true });
+  } catch (e) {}
   // Section tabs: on a phone the strip scrolls sideways; bring the current tab
   // into view without moving the page.
   try {
@@ -268,7 +287,7 @@ var a402HoldHyphens=function(root){var tw=null,done=false;
    before its last word is made a no-break space, then the next, up to ten, and each try is read back. A try is kept
    only when the last line then holds two words or more and a quarter of the block, the held words share one line,
    the block and its table are no wider, and no other line ends under 60% of the widest one that did not before; otherwise every edit of the try is taken back. Only those blocks are read
-   twice, so no line is ever pulled short to hold a tail. */
+   twice, so no line is ever pulled short to hold a tail. A block no hold mends, and one with a line that ends early, reflows whole (reflow, below). */
 var a402FixRags=function(root){var els=null,i=0;
   var BLOCK=/^(block|list-item|table-cell|table-caption|flow-root|inline-block)$/;
   var SKIP='pre,code,kbd,samp,script,style,textarea,select,option,svg,button,.btn,nav,[data-wrap="off"]';
@@ -280,28 +299,78 @@ var a402FixRags=function(root){var els=null,i=0;
     var out=[];for(var k=ns.length-1;k>=0&&out.length<12;k--){var d=ns[k].data,re=/[^\s]+/g,m,arr=[];while((m=re.exec(d)))arr.push(m);
       for(var z=arr.length-1;z>=0&&out.length<12;z--){if(!/[\p{L}\p{N}]/u.test(arr[z][0]))continue;out.push({n:ns[k],a:arr[z].index,e:arr[z].index+arr[z][0].length});}}return out;};
   var top=function(t){var r=document.createRange();r.setStart(t.n,t.a);r.setEnd(t.n,t.e);var rs=r.getClientRects();for(var k=0;k<rs.length;k++)if(rs[k].height)return (rs[k].top+rs[k].bottom)/2;return 0;};
+  /* A cell keeps its box: a hold that moves a column's edge would reflow every other cell of the table. */
+  var sameBox=function(el,r0){var r=el.getBoundingClientRect();return Math.abs(r.left-r0.left)<0.5&&Math.abs(r.width-r0.width)<0.5;};
   /* The held words sit on one line: a tail too wide for a line would be split inside a word instead. */
   var whole=function(a,b){var r=document.createRange();r.setStart(a.n,a.a);r.setEnd(b.n,b.e);var rs=r.getClientRects(),t=null;for(var k=0;k<rs.length;k++){if(!rs[k].height)continue;var m=(rs[k].top+rs[k].bottom)/2;if(t!==null&&Math.abs(m-t)>rs[k].height/2)return false;t=m;}return true;};
+  /* The last word is alone when its middle and the word before it are more than half an em apart: a superscript citation rides on its line.
+     A sliver is read against 27% of the widest line, a margin over DESIGN.md's quarter: these line boxes hold a word's trailing space. */
   var shape=function(el){var L=lines(el);if(L.length<2)return null;var w=0;for(var k=0;k<L.length;k++)w=Math.max(w,L[k].r-L[k].l);
     var short=0;for(var k=0;k<L.length-1;k++)if(L[k].r-L[k].l<0.6*w)short++;var last=L[L.length-1],tk=tokens(el);
-    var one=tk.length>=3&&tk[0].n&&Math.abs(top(tk[0])-top(tk[1]))>2;return {rag:last.r-last.l<0.25*w||one,short:short,n:L.length};};
+    var one=tk.length>=3&&tk[0].n&&Math.abs(top(tk[0])-top(tk[1]))>0.5*parseFloat(getComputedStyle(el).fontSize);return {rag:last.r-last.l<0.27*w||one,short:short,n:L.length};};
   /* The edits that make the gap between token b (earlier) and token a (later) a no-break: every space in the text
      between them, when that text holds no letter or digit (spaces, a bracket, an arrow) and at least one space. */
   var gap=function(el,b,a){var segs=[],tw=document.createTreeWalker(el,NodeFilter.SHOW_TEXT),on=false;
     for(var n=tw.nextNode();n;n=tw.nextNode()){if(n===b.n){on=true;segs.push([n,b.e,n===a.n?a.a:n.data.length]);if(n===a.n)break;continue;}if(!on)continue;if(n===a.n){segs.push([n,0,a.a]);break;}segs.push([n,0,n.data.length]);}
     var txt='';for(var k=0;k<segs.length;k++)txt+=segs[k][0].data.slice(segs[k][1],segs[k][2]);if(!/[ \t\n\r]/.test(txt)||/[\p{L}\p{N}]/u.test(txt))return null;
     var ed=[];for(var k=0;k<segs.length;k++){var x=segs[k],mid=x[0].data.slice(x[1],x[2]);if(!/[ \t\n\r]/.test(mid))continue;ed.push({n:x[0],s:x[1],e:x[2],t:mid.replace(/[ \t\n\r]+/g,'\u00A0')});}return ed;};
+  /* A line that ends early: under 60% of the block's widest line although the next line's first word would fit on it (the
+     shape text-wrap: pretty leaves when it pulls words down to fill a last line, or a unit held whole, such as a command,
+     moves down entire). Read the way DESIGN.md "Wrap" reads it, a word at a time; a balanced block (a heading, a cell, a
+     label) evens its lines on purpose and is never read for it. */
+  /* Every word's boxes, a word being a run of non-space text (a held space still parts two words). */
+  var words=function(el){var B=[],tw=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);
+    for(var n=tw.nextNode();n;n=tw.nextNode()){var re=/\S+/g,m;while((m=re.exec(n.data))){var r=document.createRange();r.setStart(n,m.index);r.setEnd(n,m.index+m[0].length);
+      var rs=r.getClientRects();for(var q=0;q<rs.length;q++)if(rs[q].width>0&&rs[q].height>0)B.push({t:rs[q].top,b:rs[q].bottom,l:rs[q].left,r:rs[q].right});}}return B;};
+  /* The lines a balanced block's words fill when laid one after another (their own widths, the gaps the lines show, the
+     median gap at a break): a balanced block may use as many lines as that and no more, so a hold there never adds one. */
+  var greedy=function(el,cs){var bs=words(el).sort(function(a,b){return ((a.t+a.b)-(b.t+b.b))/2||a.l-b.l;}),gs=[],k;
+    for(k=1;k<bs.length;k++)if(Math.abs(bs[k].t-bs[k-1].t)<2)gs.push(Math.max(0,bs[k].l-bs[k-1].r));
+    var gp=gs.length?gs.sort(function(a,b){return a-b;})[gs.length>>1]:parseFloat(cs.fontSize)*0.32,cw=el.clientWidth-parseFloat(cs.paddingLeft)-parseFloat(cs.paddingRight),n=1,cur=0;
+    for(k=0;k<bs.length;k++){var w=bs[k].r-bs[k].l,g=k&&Math.abs(bs[k].t-bs[k-1].t)<2?Math.max(0,bs[k].l-bs[k-1].r):gp;if(k&&cur+g+w>cw-1){n++;cur=w;}else cur+=(k?g:0)+w;}return n;};
+  var early=function(el,cs){if(/balance/.test(cs.textWrapStyle||cs.textWrap||'')||/pre|nowrap/.test(cs.whiteSpace)||el.querySelector('br'))return false;
+    var L0=lines(el);if(L0.length<2)return false;var w0=0,k;for(k=0;k<L0.length;k++)w0=Math.max(w0,L0[k].r-L0[k].l);
+    var any=false;for(k=0;k<L0.length-1;k++)if(L0[k].r-L0[k].l<0.6*w0){any=true;break;}if(!any)return false;
+    var B=words(el);B.sort(function(a,b){return (a.t+a.b)-(b.t+b.b);});var L=[];
+    for(k=0;k<B.length;k++){var x=B[k],mid=(x.t+x.b)/2,f=null;for(var z=0;z<L.length;z++)if(mid>=L[z].t&&mid<=L[z].b){f=L[z];break;}
+      if(f){if(x.l<f.l){f.fw=x.r-x.l;f.l=x.l;}f.r=Math.max(f.r,x.r);f.t=Math.min(f.t,x.t);f.b=Math.max(f.b,x.b);}else L.push({t:x.t,b:x.b,l:x.l,r:x.r,fw:x.r-x.l});}
+    L.sort(function(a,b){return a.t-b.t;});var w=0;for(k=0;k<L.length;k++)w=Math.max(w,L[k].r-L[k].l);
+    var fs=parseFloat(cs.fontSize),cw=el.clientWidth-parseFloat(cs.paddingLeft)-parseFloat(cs.paddingRight);
+    for(k=0;k<L.length-1;k++){var lw=L[k].r-L[k].l;if(lw<0.6*w&&lw+fs*0.32+L[k+1].fw<cw-2&&L[k+1].fw<cw*0.9)return true;}return false;};
+  /* A block the holds above do not mend, or one with a line that ends early, reflows whole instead: first with plain line
+     filling in place of text-wrap: pretty (a block that ends early only because pretty filled its last line), then narrowed
+     a step of 2.5% at a time up to a fifth of its width, in either filling, the way pretty reflows a paragraph's end. The
+     first shape whose last line holds two words or more and a quarter of the block, with no line ending early (a ragged
+     block that already had one may keep it), no more lines ending short and at most a tenth more lines (one, in a block
+     of under ten), is kept (through the style object; undone with the other edits when the
+     width changes); otherwise the block is left as it was. A block in a table keeps its width (the table would change). */
+  var reflow=function(el,cs,s0,er0,tb,wasEarly){var mw=el.style.maxWidth,tws=el.style.textWrapStyle,good=function(){var s1=shape(el);return s1&&!s1.rag&&s1.short<=s0.short&&s1.n<=s0.n+Math.max(1,Math.ceil(s0.n/10))&&(wasEarly||!early(el,getComputedStyle(el)));};
+    var keep=function(){(function(e,a,b){a402Undo.push(function(){e.style.maxWidth=a;e.style.textWrapStyle=b;});})(el,mw,tws);return true;};
+    var pretty=/pretty/.test(cs.textWrapStyle||cs.textWrap||'');var fills=pretty?['','auto']:[''];
+    for(var f=0;f<fills.length;f++){el.style.textWrapStyle=fills[f]?fills[f]:tws;if(fills[f]&&good())return keep();if(tb)continue;
+      for(var k=1;k<=8;k++){el.style.maxWidth=Math.floor(er0.width*(1-0.025*k))+'px';if(good())return keep();}el.style.maxWidth=mw;}
+    el.style.maxWidth=mw;el.style.textWrapStyle=tws;return false;};
   return function(until){try{if(!els)els=(root&&root!==document?root:document.body).querySelectorAll('p,li,dd,dt,td,th,h1,h2,h3,h4,h5,h6,figcaption,blockquote,label,div,span');
     for(;i<els.length;i++){if(until&&performance.now()>=until)return true;var el=els[i];if(el.closest(SKIP)||!el.closest('main,footer'))continue;var cs=getComputedStyle(el);
-      if(!BLOCK.test(cs.display)||/pre|nowrap/.test(cs.whiteSpace))continue;var own=false;for(var c=el.firstChild;c;c=c.nextSibling){if(c.nodeType===3&&/\S/.test(c.data)){own=true;break;}}if(!own)continue;
+      if(!BLOCK.test(cs.display)||/pre|nowrap/.test(cs.whiteSpace))continue;var own=false;for(var c=el.firstChild;c;c=c.nextSibling){if(c.nodeType===3&&/\S/.test(c.data)){own=true;break;}if(c.nodeType===1&&!c.matches(SKIP)&&/\S/.test(c.textContent)&&getComputedStyle(c).display==='inline'){own=true;break;}}if(!own)continue;
       var kids=el.children,blocky=false;for(var k=0;k<kids.length;k++){var d=getComputedStyle(kids[k]).display;if(d!=='inline'&&d!=='none'&&!/^inline-/.test(d)){blocky=true;break;}}if(blocky)continue;
-      var s0=shape(el);if(!s0||!s0.rag)continue;var tk=tokens(el),undo=[],ok=false,tb=el.closest('table'),tw0=tb?tb.getBoundingClientRect().width:0,er0=el.getBoundingClientRect();
-      for(var j=1;j<tk.length&&j<=10;j++){var ed=gap(el,tk[j],tk[j-1]);if(!ed)break;
+      var s0=shape(el);if(!s0)continue;var e0=early(el,cs);if(!s0.rag&&!e0)continue;
+      var tk=tokens(el),undo=[],ok=false,tb=el.closest('table'),tw0=tb?tb.getBoundingClientRect().width:0,er0=el.getBoundingClientRect();
+      /* A balanced block (a cell, a label) evens its lines on purpose: a hold there is also kept when it ends the rag without a
+         line more than its words need laid one after another. */
+      var bal=/balance/.test(cs.textWrapStyle||cs.textWrap||'');
+      for(var j=1;s0.rag&&j<tk.length&&j<=10;j++){var ed=gap(el,tk[j],tk[j-1]);if(!ed)break;
         for(var y=ed.length-1;y>=0;y--){var g=ed[y],was=g.n.data,now=was.slice(0,g.s)+g.t+was.slice(g.e);g.n.data=now;undo.push([g.n,was,now]);
           var dl=now.length-was.length;for(var q=j-1;q>=0;q--)if(tk[q].n===g.n&&tk[q].a>=g.e){tk[q].a+=dl;tk[q].e+=dl;}}
-        var s1=shape(el);if(s1&&!s1.rag&&s1.short<=s0.short&&s1.n<=s0.n+1&&whole(tk[j],tk[0])&&(!tb||tb.getBoundingClientRect().width<=tw0+0.5)&&el.getBoundingClientRect().right<=er0.right+0.5){ok=true;break;}}
+        var s1=shape(el);if(s1&&!s1.rag&&(s1.short<=s0.short&&s1.n<=s0.n+1&&(bal||e0||!early(el,cs))||bal&&s1.n<=s0.n&&greedy(el,cs)>=s1.n)&&whole(tk[j],tk[0])&&(!tb||tb.getBoundingClientRect().width<=tw0+0.5&&sameBox(el,er0))&&el.getBoundingClientRect().right<=er0.right+0.5){ok=true;break;}}
       if(ok){for(var u=0;u<undo.length;u++)(function(x){a402Undo.push(function(){if(x[0].data===x[2])x[0].data=x[1];});})(undo[u]);}
-      else for(var u=undo.length-1;u>=0;u--)if(undo[u][0].data===undo[u][2])undo[u][0].data=undo[u][1];}
+      else{for(var u=undo.length-1;u>=0;u--)if(undo[u][0].data===undo[u][2])undo[u][0].data=undo[u][1];
+        /* A ragged block reflows first with its last two words held together (a long last word, such as a path, then
+           travels with the word before it), then as it is. */
+        if(!bal){var held=[],t2=s0.rag?tokens(el):[],ed2=t2.length>=3?gap(el,t2[1],t2[0]):null;
+          if(ed2)for(var y=ed2.length-1;y>=0;y--){var g=ed2[y],was=g.n.data,now=was.slice(0,g.s)+g.t+was.slice(g.e);g.n.data=now;held.push([g.n,was,now]);}
+          if(held.length&&reflow(el,cs,s0,er0,tb,s0.rag&&e0)){for(var u=0;u<held.length;u++)(function(x){a402Undo.push(function(){if(x[0].data===x[2])x[0].data=x[1];});})(held[u]);}
+          else{for(var u=held.length-1;u>=0;u--)if(held[u][0].data===held[u][2])held[u][0].data=held[u][1];reflow(el,cs,s0,er0,tb,s0.rag&&e0);}}}}
     return false;}catch(e){return false;}};};
 /* The whole document runs in turns of about 12 ms, the browser given the thread between them (a402Turns), so a long page never holds it.
    A part of the page drawn after load (a report, an account panel) runs at once, unless a pass over the document is running (the first

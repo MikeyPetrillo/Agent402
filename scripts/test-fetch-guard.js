@@ -67,6 +67,32 @@ await withMockedFetch(fakeResponse({ status: 404, body: "not found" }), async ()
 });
 ok("upstream 404 → our 422 with actionable message");
 
+// A bot challenge the headers declare (src/page-status.js CHALLENGE_HEADERS):
+// the status the site sent is kept, the error says challenge, and a status
+// that reads ok (AWS WAF's 202) is still no page. Never by body text alone.
+{
+  const withHeaders = (status, h, body = "<html>Just a moment...</html>") => ({ ...fakeResponse({ status, contentType: "text/html", body }), headers: { get: (k) => (k.toLowerCase() === "content-type" ? "text/html" : h[k.toLowerCase()] ?? null) } });
+  const read = async (r) => { let e = null, out = null; await withMockedFetch(r, async () => { try { out = await safeFetch(PUBLIC); } catch (x) { e = x; } }); return { e, out }; };
+  for (const [status, h] of [[403, { "cf-mitigated": "challenge" }], [403, { "x-vercel-mitigated": "challenge" }], [202, { "x-amzn-waf-action": "challenge" }], [405, { "x-amzn-waf-action": "captcha" }]]) {
+    const { e } = await read(withHeaders(status, h));
+    if (!(e?.challenge === true && e.hint === "bot-challenge" && e.upstreamStatus === status && e.statusCode === 422)) fail(`HTTP ${status} with ${JSON.stringify(h)} must be a bot challenge keeping its status; got ${JSON.stringify(e && { c: e.challenge, s: e.upstreamStatus, code: e.statusCode })}`);
+  }
+  const plain = await read(withHeaders(403, {}));
+  if (plain.e?.challenge || plain.e?.upstreamStatus !== 403) fail("control: a 403 with no challenge header is a plain refusal");
+  const bodyOnly = await read(withHeaders(200, {}, "<html><title>Just a moment...</title></html>"));
+  if (bodyOnly.e || !bodyOnly.out) fail("control: challenge-looking body text alone is never read as a challenge here");
+  const other = await read(withHeaders(200, { "cf-mitigated": "none", "x-amzn-waf-action": "allow" }));
+  if (other.e) fail("control: other values of those headers are not a challenge");
+}
+ok("a bot challenge declared by cf-mitigated, x-vercel-mitigated or x-amzn-waf-action keeps its status and says so");
+{
+  // The browser read (page-images) passes a lower-cased header record.
+  const { challengeByHeaders } = await import("../src/page-status.js");
+  const rec = (h) => (n) => h[n];
+  if (!challengeByHeaders(rec({ "cf-mitigated": "challenge" })) || challengeByHeaders(rec({ server: "cloudflare" })) || challengeByHeaders(null)) fail("challengeByHeaders reads a header record and nothing else");
+}
+ok("the same header rule reads the browser's header record");
+
 // upstream 410 → 422 (other caller-attributable codes)
 await withMockedFetch(fakeResponse({ status: 410 }), async () => {
   try { await safeFetch(PUBLIC); fail("expected throw on upstream 410"); }

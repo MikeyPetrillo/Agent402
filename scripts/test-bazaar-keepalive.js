@@ -226,44 +226,93 @@ try {
      "the old always-fails message is gone");
 }
 
-// An upto buy needs the paying wallet's USDC approved to Permit2 on Base, a
-// one-time on-chain approval this script never sends. The pay client reads
-// the allowance before an upto signature: under the amount (or unread) the
-// buy is aborted unsigned, and the route fails once, with that reason, never
-// retried. An exact buy reads nothing.
+// An upto buy needs the paying wallet's Permit2 allowance on Base to cover
+// the amount. The pay client reads it before an upto signature: under the
+// amount with no eip2612GasSponsoring declared, the buy is aborted unsigned
+// and the route fails once, with that reason, never retried; with it
+// declared, the sponsored permit is signed; unread, the Permit2
+// authorization is signed alone (an approved wallet pays; the seller refuses
+// an unapproved one, uncharged). An exact buy reads nothing.
 {
   const { generatePrivateKey } = await import("viem/accounts");
-  const { buildPayClient, buyMissingRoute, signedSpendBudget, PERMIT2_ADDRESS, PERMIT2_MISSING } = await import("./refresh-bazaar.js");
-  const USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bda02913";
-  const offer = (scheme) => ({ x402Version: 2, resource: { url: "https://agent402.tools/api/x" }, accepts: [{ scheme, network: "eip155:8453", asset: USDC, amount: "10000", payTo: "0x1111111111111111111111111111111111111111", maxTimeoutSeconds: 300, extra: { name: "USD Coin", version: "2", facilitatorAddress: "0x2222222222222222222222222222222222222222" } }] });
-  const attempt = async (scheme, allowance) => {
+  const { buildPayClient, buyMissingRoute, signedSpendBudget, PERMIT2_ADDRESS, PERMIT2_MISSING, PERMIT2_NO_SPONSORING } = await import("./refresh-bazaar.js");
+  const { verifyTypedData, getAddress } = await import("viem");
+  const { privateKeyToAccount } = await import("viem/accounts");
+  const USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+  const offer = (scheme, extensions) => ({ x402Version: 2, resource: { url: "https://agent402.tools/api/x" }, ...(extensions ? { extensions } : {}), accepts: [{ scheme, network: "eip155:8453", asset: USDC, amount: "10000", payTo: "0x1111111111111111111111111111111111111111", maxTimeoutSeconds: 300, extra: { name: "USD Coin", version: "2", facilitatorAddress: "0x2222222222222222222222222222222222222222" } }] });
+  const attempt = async (scheme, allowance, extensions, nonce = 3n) => {
     const reads = [];
+    const nonceReads = [];
     let signed = 0;
+    const key = generatePrivateKey();
     const readAllowance = async (a) => { reads.push(a); if (allowance instanceof Error) throw allowance; return allowance; };
-    const client = await buildPayClient(null, { key: generatePrivateKey(), readAllowance });
+    const readNonce = async (a) => { nonceReads.push(a); if (nonce instanceof Error) throw nonce; return nonce; };
+    const client = await buildPayClient(null, { key, readAllowance, readNonce });
     client.onAfterPaymentCreation(async () => { signed++; });
-    try { await client.createPaymentPayload(offer(scheme)); return { ok: true, reads, signed }; }
-    catch (e) { return { ok: false, message: e.message, reads, signed }; }
+    try { const payload = await client.createPaymentPayload(offer(scheme, extensions)); return { ok: true, reads, nonceReads, signed, payload, owner: privateKeyToAccount(key).address }; }
+    catch (e) { return { ok: false, message: e.message, reads, nonceReads, signed }; }
   };
   const none = await attempt("upto", 0n);
-  ok(!none.ok && none.message.includes(PERMIT2_MISSING) && none.signed === 0, `an upto buy with no Permit2 allowance is refused unsigned (${none.message})`);
+  ok(!none.ok && none.message.includes(PERMIT2_NO_SPONSORING) && none.signed === 0, `an upto buy with no Permit2 allowance and no sponsoring declared is refused unsigned, saying so (${none.message})`);
   ok(none.reads.length === 1 && none.reads[0].spender === PERMIT2_ADDRESS && none.reads[0].token === USDC && /^0x[0-9a-fA-F]{40}$/.test(none.reads[0].owner), "the allowance read is the paying wallet's USDC to the canonical Permit2 address");
   const short = await attempt("upto", 9999n);
   ok(!short.ok && short.message.includes(PERMIT2_MISSING), "an allowance under the accept's amount is refused");
   const unread = await attempt("upto", new Error("rpc down"));
-  ok(!unread.ok && unread.message.includes(PERMIT2_MISSING) && unread.signed === 0, "an allowance that cannot be read refuses the buy unsigned");
+  ok(unread.ok && unread.signed === 1 && !unread.payload?.extensions?.eip2612GasSponsoring?.info?.signature, `an allowance that cannot be read signs the Permit2 authorization alone, no permit (${unread.message || "signed"})`);
+  const { readErrorClass } = await import("./refresh-bazaar.js");
+  const rpcErr = Object.assign(new Error("HTTP request failed. URL: https://rpc.example/v2/SECRETKEY"), { status: 429 });
+  ok(readErrorClass(rpcErr) === "HTTP 429" && !/SECRET/.test(readErrorClass(new Error("https://rpc.example/SECRETKEY"))), "an unread allowance is logged by its HTTP status or class, never the RPC error's text");
   const enough = await attempt("upto", 10000n);
   ok(enough.ok && enough.signed === 1, "CONTROL: an allowance at the amount signs the upto buy");
   const exact = await attempt("exact", 0n);
   ok(exact.ok && exact.reads.length === 0, "CONTROL: an exact buy reads no allowance and signs");
+  // The 402 declares eip2612GasSponsoring (production's upto-only routes do):
+  // a wallet with no allowance signs the package's sponsored EIP-2612 permit
+  // (mcp/x402-schemes.js uptoClientOf), Permit2 as its only spender, beside
+  // the Permit2 authorization for the accept's amount, and the buy goes on.
+  const PERMIT_TYPES = { Permit: [{ name: "owner", type: "address" }, { name: "spender", type: "address" }, { name: "value", type: "uint256" }, { name: "nonce", type: "uint256" }, { name: "deadline", type: "uint256" }] };
+  const SPONSOR = { eip2612GasSponsoring: { info: { description: "permit", version: "1" } } };
+  const sp = await attempt("upto", 0n, SPONSOR);
+  const info = sp.payload?.extensions?.eip2612GasSponsoring?.info || {};
+  ok(sp.ok && sp.signed === 1 && info.signature, `no allowance, eip2612GasSponsoring declared: the upto buy signs a permit and pays (${sp.message || "signed"})`);
+  ok(String(sp.payload?.payload?.permit2Authorization?.permitted?.amount) === "10000", "the Permit2 authorization beside the permit is for the accept's amount, the figure the caps hold");
+  // The permit's value is the package's choice (uptoClientOf), not asserted here.
+  ok(sp.ok && getAddress(info.spender) === getAddress(PERMIT2_ADDRESS) && getAddress(info.from) === getAddress(sp.owner) && /^\d+$/.test(String(info.amount)), "the permit approves Permit2, from the paying wallet");
+  ok(sp.ok && await verifyTypedData({ address: sp.owner, domain: { name: "USD Coin", version: "2", chainId: 8453, verifyingContract: USDC }, types: PERMIT_TYPES, primaryType: "Permit", message: { owner: sp.owner, spender: PERMIT2_ADDRESS, value: BigInt(info.amount), nonce: 3n, deadline: BigInt(info.deadline) }, signature: info.signature }), "the permit's signature verifies for Permit2, its stated value and the nonce read");
+  ok(sp.nonceReads.length === 1 && sp.reads.length >= 1 && sp.reads.every((r) => r.spender === PERMIT2_ADDRESS), "the allowance and the permit nonce come from the injected readers (no chain read)");
+  const spOk = await attempt("upto", 10000n, SPONSOR);
+  ok(spOk.ok && !spOk.payload?.extensions?.eip2612GasSponsoring?.info?.signature && spOk.nonceReads.length === 0, "CONTROL: sponsoring declared with the allowance in place signs no permit");
+  const approveOnly = await attempt("upto", 0n, { erc20ApprovalGasSponsoring: { info: { description: "approve", version: "1" } } });
+  ok(!approveOnly.ok && approveOnly.message.includes(PERMIT2_NO_SPONSORING) && approveOnly.signed === 0, "CONTROL: only the raw approve sponsoring declared is refused unsigned");
+  const spUnread = await attempt("upto", new Error("rpc down"), SPONSOR);
+  ok(spUnread.ok && spUnread.signed === 1 && !spUnread.payload?.extensions?.eip2612GasSponsoring?.info?.signature && spUnread.nonceReads.length === 0, "sponsoring declared but the allowance unread: the Permit2 authorization alone, no permit");
+  const spNonce = await attempt("upto", 0n, SPONSOR, new Error("http://rpc.example/SECRET"));
+  ok(!spNonce.ok && spNonce.signed === 0 && !/SECRET/.test(spNonce.message), "a permit nonce that cannot be read signs nothing and never quotes the RPC's error");
   // The route fails once with the reason: the next attempt would meet the same refusal.
   const results = { ok: 0, fail: 0, errors: [], bought: new Set(), failedPaths: [] };
   let buys = 0;
   await buyMissingRoute({ method: "POST", path: "/api/room-types-batch", slug: "room-types-batch" }, {
     payFetch: null, examples: new Map(), budget: signedSpendBudget(1), results, warn: () => {}, log: () => {}, sleep: async () => {},
-    buy: async () => { buys++; throw new Error(`Failed to create payment payload: Payment creation aborted: ${PERMIT2_MISSING}`); },
+    buy: async () => { buys++; throw new Error(`Failed to create payment payload: Payment creation aborted: ${PERMIT2_NO_SPONSORING}`); },
   });
-  ok(buys === 1 && results.fail === 1 && results.errors[0] === `/api/room-types-batch: ${PERMIT2_MISSING}`, `a route refused for no Permit2 allowance fails once with that reason (${results.errors[0]}, ${buys} attempt)`);
+  ok(buys === 1 && results.fail === 1 && results.errors[0] === `/api/room-types-batch: ${PERMIT2_NO_SPONSORING}`, `a route refused for no Permit2 allowance fails once with that reason (${results.errors[0]}, ${buys} attempt)`);
+}
+
+// --- the sweep leaves out routes whose effect outlives the answer, as the presence buys do ---
+{
+  const { sweepExemption } = await import("./refresh-bazaar.js");
+  const { LASTING_EFFECT_SLUG_LIST } = await import("../src/lasting-effect-slugs.js");
+  const { CLEANUP_BUYS } = await import("./lib/keepalive-plan.js");
+  const r = (slug, extra = {}) => ({ slug, method: "POST", path: `/api/${slug}`, priceUsd: 0.01, ...extra });
+  const screened = LASTING_EFFECT_SLUG_LIST.filter((x) => !Object.hasOwn(CLEANUP_BUYS, x));
+  ok(screened.length >= 10 && screened.every((x) => sweepExemption(r(x)) !== null), `every lasting-effect route with no cleanup rule is left out of the sweep (${screened.length}, among them memory-write: ${sweepExemption(r("memory-write"))})`);
+  ok(sweepExemption(r("route-execute-pro")) === "route-execute", "a route-execute tier is left out");
+  ok(sweepExemption(r("own-tool", { spendsOwnWallet: true })) === "lasting-effect" && sweepExemption(r("own-tool", { paysThirdPartySeller: true })) === "lasting-effect" && sweepExemption(r("own-tool", { lastingEffect: true })) === "lasting-effect", "a row the server flags as spending our wallet, paying an outside seller or lasting is left out");
+  ok(Object.keys(CLEANUP_BUYS).every((x) => sweepExemption(r(x)) === null), `a lasting-effect route with a cleanup rule stays in, held to its rule by buyMissingRoute (${Object.keys(CLEANUP_BUYS).join(", ")})`);
+  ok(sweepExemption(r("hash")) === null && sweepExemption(r("brief", { quoted: true, fromInput: null })) === null, "control: an ordinary route, and a quoted one (its own handling), are swept as before");
+  const src = await readFile(new URL("./refresh-bazaar.js", import.meta.url), "utf8");
+  ok(/\.filter\(\(t\) => !sweep \|\| !sweepExemption\(t\)\)/.test(src), "the sweep's route selection applies the screen");
+  ok(/lastingEffect: t\.lastingEffect === true,/.test(src) && /spendsOwnWallet: t\.spendsOwnWallet === true,/.test(src) && /paysThirdPartySeller: t\.paysThirdPartySeller === true,/.test(src), "the catalog rows keep the server's lasting-effect flags for the screen");
 }
 
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);

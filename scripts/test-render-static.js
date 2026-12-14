@@ -10,6 +10,7 @@ import dnsP from "node:dns/promises";
 import {
   STATIC_MIN_WORDS, STATIC_JS_NOTICE_MAX_WORDS, STATIC_SCAN_MAX_CHARS, renderWithStaticRead, staticReadEnabled, staticReadVerdict,
 } from "../src/tools/render-static.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? "ok" : "FAIL"} - ${m}`); };
@@ -118,9 +119,9 @@ function harness({ html = page("<article>text</article>"), words = 400, fetchErr
   };
   let worst = 0, worstName = "";
   for (const [name, html] of Object.entries(crafted)) {
-    const t = performance.now();
+    const t = oursMs();
     staticReadVerdict({ html, article: art(100) });
-    const ms = performance.now() - t;
+    const ms = oursMs() - t;
     if (ms > worst) { worst = ms; worstName = name; }
     ok(ms < 250, `crafted page (${name}, ${html.length} chars): the verdict takes ${ms.toFixed(1)} ms on the main thread`);
   }

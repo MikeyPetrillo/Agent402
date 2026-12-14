@@ -519,8 +519,12 @@ jobs:
 
       # PayAI credit watch. PayAI bills settlements in credits weighted per
       # chain against an allowance per receiving wallet that does not reset.
-      # PayAI is first-tried only for Avalanche, Sei and BNB Chain (while that
-      # rail is on), so those rails draw it down; fallback hops onto PayAI are not visible here (a lower bound).
+      # PayAI is first-tried only for BNB Chain (while that rail is on); the
+      # allowance never resets, so past settlements on the retired rails it was
+      # first-tried for (Avalanche and Sei, src/rails.js RETIRED_RAILS) still
+      # count. /api/revenue/daily shows the retired rails as one "retired" row,
+      # weighted at the higher of their two weights (an upper bound for that
+      # row); fallback hops onto PayAI are not visible here (a lower bound).
       # Counted from the on-chain ledger since the pricing start. A missing or
       # unparseable field is logged loudly, never treated as "fine".
       - name: PayAI credit watch (allowance per receiving wallet)
@@ -537,20 +541,21 @@ jobs:
           PAYAI_FALLBACK_WEIGHTS: ${{ vars.PAYAI_FALLBACK_WEIGHTS }}
         run: |
           CUT=2026-09-21
-          # CAIP-2 ids of the rails PayAI is first-tried on. BNB Chain is off by
-          # default, so its weight may be absent (0) without skipping the watch.
+          # CAIP-2 ids of the rails PayAI is or was first-tried on. BNB Chain is
+          # off by default, so its weight may be absent (0) without skipping.
           LIVE=$(curl -s --max-time 15 -H 'Accept: application/json' https://facilitator.payai.network/pricing | jq -ce \
             '[.rates[]? | select(.scheme=="exact" and (.transferMethod // "eip3009")=="eip3009")] as $r
              | {avalanche: ($r[] | select(.network=="eip155:43114") | .credits | tonumber),
                 sei: ($r[] | select(.network=="eip155:1329") | .credits | tonumber),
                 bnb: ([$r[] | select(.network=="eip155:56") | .credits | tonumber] | first // 0)}
-             | select(.avalanche != null and .sei != null and .avalanche > 0 and .sei > 0)' 2>/dev/null | head -1 || true)
+             | select(.avalanche != null and .sei != null and .avalanche > 0 and .sei > 0)
+             | . + {retired: ([.avalanche, .sei] | max)}' 2>/dev/null | head -1 || true)
           if [ -n "$LIVE" ]; then WEIGHTS="$LIVE"; SRC=live
-          elif [ -n "$PAYAI_FALLBACK_WEIGHTS" ] && echo "$PAYAI_FALLBACK_WEIGHTS" | jq -e '(.avalanche > 0) and (.sei > 0)' >/dev/null 2>&1; then WEIGHTS="$PAYAI_FALLBACK_WEIGHTS"; SRC=fallback; echo "::warning::PayAI live pricing table unreadable - using the PAYAI_FALLBACK_WEIGHTS repo variable"
+          elif [ -n "$PAYAI_FALLBACK_WEIGHTS" ] && echo "$PAYAI_FALLBACK_WEIGHTS" | jq -e '(.avalanche > 0) and (.sei > 0)' >/dev/null 2>&1; then WEIGHTS=$(echo "$PAYAI_FALLBACK_WEIGHTS" | jq -c '. + {retired: ([.avalanche, .sei] | max)}'); SRC=fallback; echo "::warning::PayAI live pricing table unreadable - using the PAYAI_FALLBACK_WEIGHTS repo variable"
           else echo "::warning::PayAI credit watch skipped - the live pricing table is unreadable and no PAYAI_FALLBACK_WEIGHTS repo variable is set. Investigate."; exit 0; fi
           echo "PayAI credit weights ($SRC): read"
           CREDITS=$(curl -s --max-time 20 "$PROD/api/revenue/daily" | jq -e --arg cut "$CUT" --argjson w "$WEIGHTS" \
-            '[.days[] | select(.day >= $cut) | select(.chain=="avalanche" or .chain=="sei" or .chain=="bnb") | (.extTx + .intTx) * ($w[.chain] // 0)] | add // 0 | . * 100 | round / 100') \
+            '[.days[] | select(.day >= $cut) | select(.chain=="retired" or .chain=="avalanche" or .chain=="sei" or .chain=="bnb") | (.extTx + .intTx) * ($w[.chain] // 0)] | add // 0 | . * 100 | round / 100') \
             || { echo "::warning::PayAI credit watch UNREADABLE - /api/revenue/daily missing or unparseable. NOT skipping silently: investigate."; exit 0; }
           if awk -v c="$CREDITS" -v t="$THRESH" 'BEGIN { exit !(c >= t) }'; then echo "PayAI weighted credits since $CUT: at or over the warn mark"; else echo "PayAI weighted credits since $CUT: under the warn mark"; fi
           TITLE="Scheduled check needs review: facilitator-allowance"
@@ -1212,6 +1217,28 @@ jobs:
             gh issue close "$EXISTING" --repo "$GITHUB_REPOSITORY" --comment "Closed by the scheduled check at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" || true
           fi
 
+      # The accepts cap (src/accepts-cap.js): a 402 holds at most 16 payment
+      # options. tail-cut = some route lost an option no owner order names, so
+      # a buyer on it is turned away; by-order and none never page; off is
+      # FREE_MODE. The status Worker runs the same check under the same title.
+      - name: Payment options cut from a 402
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          STATUS=$(curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r '.capDropped.status // "unknown"' 2>/dev/null || echo unknown)
+          echo "payment options cap: $STATUS"
+          TITLE="Scheduled check needs review: payment-options-cap"
+          EXISTING=$(ISSUE_TITLE="$TITLE" ISSUE_OWNER="${GITHUB_REPOSITORY%%/*}" gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "$TITLE in:title" --json number,title,author --jq '[.[] | select(.title == env.ISSUE_TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions" or $a == (env.ISSUE_OWNER | ascii_downcase))][0].number // empty' 2>/dev/null || echo "")
+          if [ "$STATUS" = "tail-cut" ]; then
+            if [ -z "$EXISTING" ]; then
+              node scripts/check-issue.js --title "$TITLE" --trust-owner || true
+            fi
+          elif { [ "$STATUS" = "none" ] || [ "$STATUS" = "by-order" ] || [ "$STATUS" = "off" ]; } && [ -n "$EXISTING" ]; then
+            gh issue close "$EXISTING" --repo "$GITHUB_REPOSITORY" --comment "Closed by the scheduled check at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" || true
+          fi
+
       - name: Algorand upstream buyer wallet check (alarm on low AVM spending balance)
         if: always()
         continue-on-error: true
@@ -1472,11 +1499,12 @@ jobs:
             gh issue close "$OPEN" --repo "$GITHUB_REPOSITORY" --comment "Closed by the scheduled check at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           fi
 
-      # Subscription gas sponsor - watches PATHUSD, not USDC.e. A sponsored
-      # Tempo transaction pays its fee in the default token, so a sponsor full
-      # of USDC.e and empty of PathUSD is EMPTY for this purpose and the chain
-      # says "insufficient funds ... have 0". Funding the wrong token looks
-      # exactly like having no wallet, which is why this alarm names the token.
+      # Subscription gas sponsor - watches the token the sponsor pays fees in
+      # (src/tempo-sponsor-fee-token.js, mppx's own order: PathUSD while the
+      # wallet holds only PathUSD). A sponsor full of a token mppx passes over
+      # is EMPTY for this purpose and the chain says "insufficient funds ...
+      # have 0". Funding the wrong token looks exactly like having no wallet,
+      # which is why the status names the token (asset).
       # It matters more than it looks: an empty sponsor fails ACTIVATIONS loudly
       # (402, nobody charged) but silently sends RENEWALS past_due, so existing
       # subscribers keep being served for free until their grace window ends.

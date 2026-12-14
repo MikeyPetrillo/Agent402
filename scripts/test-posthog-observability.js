@@ -8,6 +8,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { serverSource } from "./lib/server-source.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 // A configured secret the scrubber must take out of any message.
 const SECRET = "sk-or-v1-" + "a1b2c3d4e5f6a7b8c9d0".repeat(3);
@@ -63,9 +64,9 @@ const keysOnlyFrom = (o, allowed) => Object.keys(o).every((k) => allowed.include
   ok(leaks(fr).length === 0, "no home or user directory in a frame");
   const hostile = new Error("y");
   hostile.stack = "Error\n" + `    at ${"(".repeat(5000)} (/a.js:1:1)\n`.repeat(200);
-  const t0 = performance.now(); obs.exceptionEventOf(hostile); const ms = performance.now() - t0;
+  const t0 = oursMs(); obs.exceptionEventOf(hostile); const ms = oursMs() - t0;
   ok(ms < 200, `a hostile stack parses in bounded time (${ms.toFixed(1)} ms)`);
-  const t1 = performance.now(); obs.scrubErrorMessage("@".repeat(1_000_000) + "a".repeat(100_000)); const ms2 = performance.now() - t1;
+  const t1 = oursMs(); obs.scrubErrorMessage("@".repeat(1_000_000) + "a".repeat(100_000)); const ms2 = oursMs() - t1;
   ok(ms2 < 200, `a hostile message scrubs in bounded time (${ms2.toFixed(1)} ms)`);
 }
 

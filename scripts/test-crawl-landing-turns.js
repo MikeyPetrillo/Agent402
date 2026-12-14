@@ -20,6 +20,7 @@
 // Offline: no network, no server.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import "./lib/guard-dns-offline.js"; // the guard's name lookups answer here, not from the machine's resolver (see the file)
+import { maxOf, minOf } from "./lib/spread-safe.js";
 import { ownStoreEnv } from "./lib/own-stores.js";
 Object.assign(process.env, ownStoreEnv("crawl-landing-turns"));
 process.env.X402_INDEX_CRAWL = "off";
@@ -170,19 +171,19 @@ try {
     lateLandings += sentTo(HUB, mid);
     const readToday = turnOrigins.filter((o) => entry(o)?.fetchedAt === today);
     const n = readToday.length, got = new Set(readToday);
-    const newestRead = Math.max(...readToday.map((o) => last.get(o)));
-    const oldestWaiting = Math.min(...turnOrigins.filter((o) => !got.has(o)).map((o) => last.get(o)));
+    const newestRead = maxOf(readToday.map((o) => last.get(o)));
+    const oldestWaiting = minOf(turnOrigins.filter((o) => !got.has(o)).map((o) => last.get(o)));
     if (newestRead > oldestWaiting) outOfTurn++;
     cutShort = Math.max(cutShort, [...hops.keys()].filter((o) => !got.has(o)).length);
     for (const o of readToday) { reads.get(o).push(day); last.set(o, day); }
     perDayMin = Math.min(perDayMin, n); perDayMax = Math.max(perDayMax, n);
     worstLanded = Math.max(worstLanded, await sellerLoad.landedToday(HUB));
     const counts = turnOrigins.map(count);
-    if (Math.min(...counts) === 0 && Math.max(...counts) > 1) twiceBeforeOnce++;
-    if (!firstRoundDays && Math.min(...counts) >= 1) firstRoundDays = day;
+    if (minOf(counts) === 0 && maxOf(counts) > 1) twiceBeforeOnce++;
+    if (!firstRoundDays && minOf(counts) >= 1) firstRoundDays = day;
   }
   const gaps = turnOrigins.flatMap((o) => { const r = reads.get(o); return r.slice(1).map((d, i) => d - r[i]); });
-  const maxWait = Math.max(...gaps), round = Math.ceil(TURNS / perDayMin);
+  const maxWait = maxOf(gaps), round = Math.ceil(TURNS / perDayMin);
   console.log(`# ${TURNS} origins behind one host, ${BUDGET} landings a day: ${perDayMin}-${perDayMax} origins read a day, all read once by day ${firstRoundDays}, four times by day ${day}; longest wait between two reads ${maxWait} days`);
   ok(turnOrigins.every((o) => count(o) >= 4), `every one of the ${TURNS} origins is read, again and again (${turnOrigins.filter((o) => count(o) < 4).length} not four times in ${day} days)`);
   ok(twiceBeforeOnce === 0 && firstRoundDays > 1, `no origin is read twice before another is read once (${twiceBeforeOnce} days; the first round took ${firstRoundDays})`);

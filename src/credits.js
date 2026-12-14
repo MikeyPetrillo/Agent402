@@ -41,6 +41,7 @@
 // directory once. While the directory exists, every row write is also written
 // to the key's file (best effort, never the verdict), so a rollback to the
 // previous build reads current balances.
+import { maxOf } from "./spread-safe.js";
 import { dataRoot } from "./data-root.js";
 import { chargeWaived } from "./charge-waiver.js";
 import { existsSync, readdirSync, statSync, unlinkSync } from "node:fs";
@@ -1033,7 +1034,9 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // anything not on its list is dropped here, before the session is made.
   // `country`: the buyer's proven country (src/buyer-location.js); a buyer in
   // the US may also pick personal use (src/credits-sales.js personalUseOffered).
-  async function createCheckout(packKey, { email = null, ip = null, returnTo = null, revealDigest = null, source = null, country = null } = {}) {
+  // `noCrypto`: the checkout never offers the stablecoin method, whatever
+  // CREDITS_CRYPTO says (the directory connector's sign-in, src/mcp-oauth.js).
+  async function createCheckout(packKey, { email = null, ip = null, returnTo = null, revealDigest = null, source = null, country = null, noCrypto = false } = {}) {
     const from = cleanSaleSource(source);
     const personal = personalUseOffered(country);
     const p = Object.hasOwn(CREDIT_PACKS, String(packKey)) ? CREDIT_PACKS[packKey] : null;
@@ -1059,7 +1062,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       mode: "payment",
       ...(email ? { customer_email: email } : {}),
       payment_method_options: guard.payment_method_options,
-      ...creditsCheckoutMethodFields(),
+      ...creditsCheckoutMethodFields({ noCrypto }),
       line_items: [{ quantity: 1, price_data: { currency: "usd", unit_amount: p.cents, ...lineTaxFields(), product_data: creditsProductData(p, { personal, taxedAtSale: creditsPersonalAllOn() }) } }],
       // A billing location sources sales tax (src/nc-sales-tax.js); a business
       // may add its tax ID; the buyer confirms business or builder use and
@@ -3927,7 +3930,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     if (!rec || typeof rec !== "object" || moneyOpen(rec)) return null;
     const last = creditRecordLastActivity(rec);
     if (!last) return null;
-    const remitAt = Math.max(0, ...(Array.isArray(rec.remitted) ? rec.remitted.map((r) => msOf(r?.at)) : []));
+    const remitAt = Math.max(0, maxOf((Array.isArray(rec.remitted) ? rec.remitted.map((r) => msOf(r?.at)) : [])));
     if (last <= yearsBack(t, CREDITS_STUB_YEARS) && remitAt <= yearsBack(t, CREDITS_REMIT_KEEP_YEARS)) return "delete";
     // A remitted balance keeps its owner's identity (email and digest) on the
     // record until CREDITS_REMIT_KEEP_YEARS after the report: the state can

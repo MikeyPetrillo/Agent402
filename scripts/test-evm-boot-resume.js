@@ -15,6 +15,7 @@
 // File stores by default; scripts/test-evm-boot-resume-pg.js runs the same
 // against a real state database. Prints both boots' calls by caller.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { minOf } from "./lib/spread-safe.js";
 import { mkdtempSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -48,13 +49,14 @@ const SLOT_ENV = quietSlotEnv(Number(T0));
   const at = [];
   for (const h of [0, 8, 9, 10, 20, 21, 22, 23]) for (let s = -120; s <= 120; s++) at.push(day + h * 3_600_000 + s * 1000);
   for (let m = 0; m < 24 * 60; m++) at.push(day + m * 60_000);
-  const worst = Math.min(...at.map((t) => slotDistanceMs(quietSlotHours(t), t)));
+  const worst = minOf(at.map((t) => slotDistanceMs(quietSlotHours(t), t)));
   ok(worst >= 3 * 3_600_000, `the test slot hours are at least 3 h from the clock at every instant checked (closest ${Math.round(worst / 60_000)} min)`);
 }
 // Chain heads the stub starts from (its HEAD0 table): the revenue ledger
 // starts a few thousand blocks below, so its first boot is short.
 const HEADS = { base: 40_000_000, arbitrum: 300_000_000, polygon: 70_000_000, monad: 40_000_000, celo: 40_000_000, avalanche: 60_000_000, sei: 160_000_000, optimism: 140_000_000, arc: 30_000_000, ink: 62_000_000, robinhood: 50_000_000 };
-const CHART_CHAINS = ["base", "polygon", "arbitrum", "optimism", "avalanche", "celo", "monad", "arc", "ink", "sei"];
+// Retired rails (src/rails.js RETIRED_RAILS) have no chain page.
+const CHART_CHAINS = ["base", "polygon", "arbitrum", "celo", "monad", "arc", "ink"];
 const files = {
   REVENUE_LEDGER_DB: join(dir, "revenue-ledger.db"),
   REVENUE_WINDOW_SCAN_FILE: join(dir, "revenue-window-scan.json"),

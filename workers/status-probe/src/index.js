@@ -516,14 +516,14 @@ export const ALARMS = [
   },
   {
     title: "Scheduled check needs review: subscription-gas-sponsor",
-    // Watches PATHUSD, not USDC.e: a sponsored transaction pays its fee in
-    // Tempo's default token, so a sponsor full of USDC.e and empty of PathUSD
-    // is EMPTY for this purpose. An empty sponsor fails activations loudly but
+    // Watches the token the sponsor pays fees in (src/tempo-sponsor-fee-token.js:
+    // mppx's own order, PathUSD while the wallet holds only PathUSD), never a
+    // token mppx passes over. An empty sponsor fails activations loudly but
     // sends RENEWALS to past_due - existing subscribers are served for free
     // until their grace window ends.
     verdict: ({ gateway: b }) => lowOk(b.subscriptionFeePayer?.status),
     body: () =>
-      "The Tempo subscription gas sponsor (TEMPO_SUBSCRIPTION_FEE_PAYER_KEY) is below the low-water mark (TEMPO_SUBSCRIPTION_FEE_PAYER_LOW_USD, default $0.25) in PATHUSD - the token Tempo charges sponsored fees in, NOT the USDC.e the products are priced in. An empty sponsor fails subscription activations loudly (402, nobody charged) but sends RENEWALS to past_due, so existing subscribers keep being served for free until their grace window ends. Top up with fund-tempo-fee-payer.yml and token=pathusd.",
+      "The Tempo subscription gas sponsor (TEMPO_SUBSCRIPTION_FEE_PAYER_KEY) is below the low-water mark (TEMPO_SUBSCRIPTION_FEE_PAYER_LOW_USD, default $0.25) in the token it pays sponsored fees in (the asset /api/gateway-status names; PathUSD while it holds only PathUSD; mppx pays from USDC.e or OUSD first when the wallet holds them). An empty sponsor fails subscription activations loudly (402, nobody charged) but sends RENEWALS to past_due, so existing subscribers keep being served for free until their grace window ends. Top up with fund-tempo-fee-payer.yml and token=pathusd.",
   },
   {
     title: "Scheduled check needs review: subscription-gas-sponsor-limit",
@@ -1133,6 +1133,16 @@ Read /__operator/backup.json (lastError, lastHeld, lastHeldState) and the [backu
     verdict: ({ gateway: b }) => wordVerdict(b.xDataSpend?.status, ["over", "capped"], ["ok", "off"]),
     body: () =>
       "`/api/gateway-status.xDataSpend` reports **over** or **capped**. On **over** the day's booked spend on the X data tools passed `X_DATA_DAILY_MAX_USD` and every call is still served (each one is paid for by its buyer). On **capped** a call that would take the day past `X_DATA_DAILY_HARD_MAX_USD` was refused 503 (not charged on x402) within the last hour, or the day's spend reached that ceiling; a call that fits under it is still served, and the day's count starts again at 00:00 UTC. Read the day's X calls on the operator view, check the prepaid balance in the upstream's console, then raise the ceilings on Railway or leave them. Closes when the word reads ok or off: an hour after the last refusal when the day's spend is under `X_DATA_DAILY_MAX_USD`, otherwise the next UTC day.",
+  },
+  {
+    title: "Scheduled check needs review: payment-options-cap",
+    // The accepts cap (src/accepts-cap.js): a 402 holds at most 16 payment
+    // options. tail-cut: some route's 402 lost an option that no owner order
+    // names, so a buyer on it is turned away. by-order (an option the owner
+    // chose to drop) and none do not page; off is FREE_MODE.
+    verdict: ({ gateway: b }) => wordVerdict(b.capDropped?.status, ["tail-cut"], ["none", "by-order", "off"]),
+    body: () =>
+      "/api/gateway-status reports capDropped.status=tail-cut: at least one route's 402 would carry more than 16 payment options, and the cap removed an option from the end of its list that no owner order names (src/accepts-cap.js CAP_DROP_FIRST is the order; ACCEPTED_TAIL_CUTS lists accepted cuts). A buyer who pays only on that option is turned away on that route. The routes and options cut are on the operator view of /api/gateway-status (capDropped, operator token) and in the boot log line. Turn off a rail, add it to the drop order, or accept the cut in code. Auto-closes when the word reads none or by-order.",
   },
   {
     title: "Scheduled check needs review: router-spend",

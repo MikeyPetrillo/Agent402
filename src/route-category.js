@@ -78,6 +78,9 @@ export const SEGMENT_BREAK = /[,;|]+|(?<![.!?])[.!?]+(?=\s|$)/;
 const OPENER = /[\p{Ps}\p{Pi}<]/u;
 const CLOSER = /[\p{Pe}\p{Pf}>]/u;
 const LOW_QUOTE = /[„‚]/;
+// Held once: a regular expression literal is a new object each time it is
+// evaluated, and this one was read per character of every route's text.
+const INITIAL_QUOTE = /\p{Pi}/u;
 const WORD_CHAR = /[\p{L}\p{N}]/u;
 const SPACE = /\s/;
 const PUNCT = /\p{P}/u;
@@ -100,7 +103,7 @@ function pairedBrackets(text) {
       else if (canOpen) stack.push(i);
       continue;
     }
-    if (/\p{Pi}/u.test(ch) && stack.length && LOW_QUOTE.test(text[stack[stack.length - 1]])) close(i);
+    if (INITIAL_QUOTE.test(ch) && stack.length && LOW_QUOTE.test(text[stack[stack.length - 1]])) close(i);
     else if (OPENER.test(ch)) stack.push(i);
     else if (CLOSER.test(ch) && stack.length) close(i);
   }
@@ -126,12 +129,25 @@ function bracketReadings(seg, from, pairs, wordsOf) {
   let aside = "";
   let depth = 0;
   const asides = [];
+  // A run of plain characters is appended as one slice when the next bracket
+  // or unpaired mark ends it (the same text as one character at a time,
+  // without a string per character).
+  let run = 0;
+  const flush = (i) => {
+    if (i > run) {
+      const piece = seg.slice(run, i);
+      if (depth === 0) { outer += piece; inline += piece; } else aside += piece;
+    }
+    run = i + 1;
+  };
   for (let i = 0; i < seg.length; i++) {
     const ch = seg[i];
     if (pairs.opens.has(from + i)) {
+      flush(i);
       if (depth === 0) { outer += " "; inline += " "; } else aside += " ";
       depth++;
     } else if (pairs.closes.has(from + i)) {
+      flush(i);
       depth--;
       if (depth > 0) { aside += " "; continue; }
       const w = wordsOf(aside);
@@ -142,9 +158,11 @@ function bracketReadings(seg, from, pairs, wordsOf) {
       aside = "";
     } else if (ch !== "\u2019" && (OPENER.test(ch) || CLOSER.test(ch))) {
       // An unpaired bracket is a space (an apostrophe stays for wordsOf).
+      flush(i);
       if (depth === 0) { outer += " "; inline += " "; } else aside += " ";
-    } else if (depth === 0) { outer += ch; inline += ch; } else aside += ch;
+    }
   }
+  flush(seg.length);
   const out = [wordsOf(outer)];
   if (asides.length) out.push(wordsOf(inline));
   return out.concat(asides);

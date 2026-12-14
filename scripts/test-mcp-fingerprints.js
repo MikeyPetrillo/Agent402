@@ -236,7 +236,7 @@ try {
   ok(describeData.toolFingerprints === `${base}/mcp/fingerprints.json`, `server.describe links the fingerprints route (${describeData.toolFingerprints})`);
   const cardLine = first.llmsFull.split("\n").find((l) => l.startsWith("- [/mcp/server-card]("));
   ok(Boolean(cardLine) && cardLine.includes(`[/mcp/fingerprints.json](${base}/mcp/fingerprints.json)`) && cardLine.includes(FINGERPRINT_META_KEY), "/llms-full.txt's server card line links the fingerprints route and names the _meta key");
-  ok(first.llms.includes(`${base}/mcp/server-card`) && first.llmsCard.body?._meta?.["tools.agent402/catalog"]?.fingerprints === `${base}/mcp/fingerprints.json`, "the short /llms.txt links the server card, and the card links the fingerprints route");
+  ok(first.llms.includes("- [/mcp/server-card](/mcp/server-card)") && first.llmsCard.body?._meta?.["tools.agent402/catalog"]?.fingerprints === `${base}/mcp/fingerprints.json`, "the short /llms.txt links the server card, and the card links the fingerprints route");
   ok(Buffer.byteLength(first.llms) < 16_384, `/llms.txt stays under its 16,384-byte bound (${Buffer.byteLength(first.llms)})`);
 
   // A restart with a receipt key: the same fingerprints, now signed.

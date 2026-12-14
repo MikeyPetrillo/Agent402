@@ -24,7 +24,7 @@ const descOf = (html) => decode((html.match(/<meta name="description" content="(
 function proseOf(html, wrapClass) {
   // The wrap class may carry others beside it ("sl-wrap ml-col"); a page
   // without it is no prose at all, never the whole page.
-  const start = html.search(new RegExp(`class="${wrapClass}[" ]`));
+  const start = html.search(new RegExp(`class="(?:[^"]* )?${wrapClass}[" ]`));
   if (start < 0) return "";
   const end = html.indexOf("<footer", start);
   const part = stripElements(html.slice(start, end > start ? end : undefined), ["script", "style", "pre"]);
@@ -52,7 +52,7 @@ try {
   // (scripts/test-front-door.js holds the short one to its byte budget).
   const llms = (await get("/llms.txt")).text;
   const llmsFull = (await get("/llms-full.txt")).text;
-  ok(llms.includes(`${SITE}/guides)`) && llmsFull.includes(`${SITE}/guides)`), "/llms.txt and /llms-full.txt link the guides index");
+  ok(llms.includes("- [/guides](/guides)") && llmsFull.includes(`${SITE}/guides)`), "/llms.txt and /llms-full.txt link the guides index");
   const inSitemap = (p) => sitemaps.includes(`<loc>${SITE}${p}</loc>`);
 
   // --- /insider-trades-api ------------------------------------------------
@@ -65,7 +65,7 @@ try {
     ok(canonOf(html) === `${SITE}${path}`, `${path} is canonical to itself (${canonOf(html)})`);
     ok(/Form 4/.test(descOf(html)) && /Information only/.test(descOf(html)), `${path} meta description names Form 4 and says information only (${descOf(html)})`);
     const prose = proseOf(html, "sl-wrap");
-    const lead = leadOf(html, /<p class="sl-lead">([\s\S]*?)<\/p>/);
+    const lead = leadOf(html, /<p class="(?:[^"]* )?sl-lead">([\s\S]*?)<\/p>/);
     ok(lead && words(lead) <= 50, `${path} lead is at most 50 words (${words(lead)})`);
     ok(words(prose) <= 1000, `${path} body is at most 1,000 prose words (${words(prose)})`);
     ok(/Agent402 is not affiliated with or endorsed by the SEC\./.test(prose), `${path} says Agent402 is not affiliated with or endorsed by the SEC`);

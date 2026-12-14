@@ -15,7 +15,8 @@ const R = await import("../src/privacy-representatives.js");
 const { privacyPage } = await import("../src/privacy.js");
 const { dpaPage } = await import("../src/dpa.js");
 const BASE = "https://agent402.tools";
-const text = (html) => stripTags(html, "").replace(/\s+/g, " ");
+// The pages' reading text: style and script blocks (the shell's CSS comments) are not copy.
+const text = (html) => stripTags(html.replace(/<(style|script)\b[^>]*>[\s\S]*?<\/\1>/gi, " "), "").replace(/\s+/g, " ");
 const EU = { name: "Example EU Rep Ltd", address: "1 Example Street, Dublin, Ireland", email: "eu-rep@example.com", since: "2026-12-20" };
 const UK = { name: "Example UK Rep Ltd", address: "2 Example Road, London, United Kingdom", email: "uk-rep@example.com" };
 const KEYS = ["PRIVACY_EU_REPRESENTATIVE", "PRIVACY_UK_REPRESENTATIVE"];

@@ -247,7 +247,7 @@ export function ledgerLeaderboardPage(baseUrl, snapshot, { stats, walletAddress,
       ${crumbs.nav}
       <div class="lb-2col" style="display:grid;grid-template-columns:1.15fr .85fr;gap:50px;align-items:start;">
         <div>
-          <h1 class="lb-h1" style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.95;margin:0 0 22px;color:var(--ink);">The <span style="color:var(--accent);">x402</span> seller leaderboard</h1>
+          <h1 class="ml-h1-display lb-h1">The <span style="color:var(--accent);">x402</span> seller leaderboard</h1>
           <p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 18px;">The x402 sellers we can crawl, ranked by <strong style="color:var(--ink);font-weight:700;">real Base USDC settled on chain</strong>, read from event logs, refreshed ${leaderboardCadence()} and free to query.</p>
           <p style="font-size:var(--fs-base);line-height:1.6;color:var(--faint);margin:0 0 24px;">Agent402 is excluded from this ranking by default; our own figures are published separately below.</p>
           ${partialNote ? `<p style="font-size:var(--fs-sm);font-family:var(--font-mono);color:var(--accent);max-width:76ch;margin:0 0 20px;">${esc(partialNote)}</p>` : ""}
@@ -286,8 +286,8 @@ ${standingBand(standing || {})}
 ${solanaSectionHtml(solana)}
 
   <section style="max-width:1180px;margin:0 auto;padding:56px 30px 0;">
-    <div class="lb-2col" style="display:grid;grid-template-columns:1fr 1fr;gap:0;border:1px solid var(--hairline);">
-      <div style="padding:28px;border-right:1px solid var(--hairline);background:var(--card);">
+    <div class="lb-2col ml-pair" style="display:grid;grid-template-columns:1fr 1fr;gap:var(--sp-4);">
+      <div style="padding:28px;background:var(--card);">
         <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:14px;">OUR OWN ROW, DISCLOSED</div>
         <h2 style="font-weight:700;font-size:var(--fs-xl);margin:0 0 14px;color:var(--ink);">Agent402, for comparison</h2>
         <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 18px;">We run the index, so we keep ourselves out of the ranking above. Here are our own figures instead, from our sales ledger: settlements and rails count paid settlements from outside buyers only, and the proof-of-work row is a lifetime count of free calls, excluding our own monitoring probes.</p>

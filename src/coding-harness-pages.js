@@ -80,7 +80,6 @@ export const isCodingHarnessSlug = (slug) => Object.prototype.hasOwnProperty.cal
 
 export const HARNESS_CSS = `
 .hp-wrap{max-width:980px;margin:0 auto;padding:50px 30px 64px;}
-.hp-h1{font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:1.02;margin:0 0 10px;}
 .hp-notice{color:var(--faint);font-size:var(--fs-xs);margin:0 0 18px;max-width:760px;}
 .hp-lead{color:var(--muted);font-size:var(--fs-lg);line-height:1.7;margin:0 0 34px;max-width:760px;}
 .hp-sec{margin-bottom:34px;}
@@ -114,7 +113,7 @@ export function codingHarnessPage(baseUrl, slug) {
   const body = `
   <div class="hp-wrap ml-col">
     ${crumbs.nav}
-    <h1 class="hp-h1">Agent402 models in ${esc(platform.name)}</h1>
+    <h1 class="ml-h1-display hp-h1">Agent402 models in ${esc(platform.name)}</h1>
     <p class="hp-notice ml-mark-notice">${esc(setup.notice)}</p>
     <p class="hp-lead">${esc(`${platform.name} takes a custom ${setup.wire} base URL. Point it at ${PROVIDER_PACKAGE}, a proxy on your own machine: it pays each model call to Agent402's metered routes in USDC over x402, from a spending wallet it creates on first run, under a per-call and a daily cap.`)}</p>
 

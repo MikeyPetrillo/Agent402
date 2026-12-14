@@ -1,5 +1,7 @@
+import { pushAll } from "./spread-safe.js";
 import { isRepeatUseSlug, baseSolanaFirst } from "./repeat-use-tools.js";
-import { MAX_ACCEPTS_PER_402, CAP_DROP_FIRST, capAccepts } from "./accepts-cap.js";
+import { MAX_ACCEPTS_PER_402, CAP_DROP_FIRST, capAccepts, summarizeCapDrops, setCapDropReport, capDropReport, capDroppedLogClause } from "./accepts-cap.js";
+import { LNBTC_MAINNET } from "./x402-lnbtc.js";
 export { MAX_ACCEPTS_PER_402, CAP_DROP_FIRST, capAccepts };
 import { withoutReadTimeOutput } from "./read-time.js";
 import { usdToBaseUnits } from "./base-units.js";
@@ -47,7 +49,7 @@ import {
 } from "@x402/extensions/builder-code";
 import { declarePaymentIdentifierExtension, PAYMENT_IDENTIFIER } from "@x402/extensions/payment-identifier";
 import { normalizePayerAddress, paymentSchemeOf } from "./payer.js";
-import { x402EvmOnly, RAILS, GATED_RAILS, railKey } from "./rails.js";
+import { x402EvmOnly, RAILS, GATED_RAILS, RETIRED_RAILS, railKey } from "./rails.js";
 import { isUnreadShareSlug } from "./tools/crawl-large-price.js";
 import { networkPriceFloors, applyNetworkFloor, networkFloorUsd, robinhoodRelayerMinPriceUsd, inkRelayerMinPriceUsd, ownRelayerMinPriceUsd } from "./network-floors.js";
 import { installFacilitatorDiagnostics, labelFacilitatorErrors } from "./facilitator-diagnostics.js";
@@ -60,7 +62,8 @@ import { returningWalletEnabled, returningWalletRouteRefusal, returningWalletQuo
 import { NOT_CHARGED } from "./not-charged.js";
 import { cheaperRetryEnabled, cheaperRetryRouteRefusal, cheaperRetryQuote, cheaperRetrySettleDecision, CHEAPER_RETRY_MISMATCH } from "./cheaper-retry.js";
 import { upstreamKeyOffered, upstreamKeyQuoteOf } from "./upstream-key.js";
-import { lateSettleCandidates, registerLateSettleHook } from "./late-settlements.js";
+import { registerLateSettleHook, settleMayStillLand } from "./late-settlements.js";
+import { base64BytesOf } from "./base64-bytes.js";
 import { RAW_SETTLE_RECEIPT } from "./settle-fault.js";
 import { chargeCancelledForClientGone, registerSettleSentHook, settleSentWhileConnected, CLIENT_GONE_TEXT } from "./hangup-settlement.js";
 import { markCoveredRunSettled } from "./inflight-cover.js";
@@ -552,6 +555,13 @@ function startLateSettleReconcile() {
     if (typeof t.unref === "function") t.unref();
   })().catch((e) => console.warn(`[late-settle] reconcile did not start: ${String(e?.message || e).slice(0, 120)}`));
 }
+// Networks this server no longer offers (owner decision, 2026-12-14): an
+// entry for one in PAYMENT_NETWORKS is dropped here and logged once as
+// removed by code, so no 402 offers it whatever the variable lists. Their
+// NETWORKS entries stay: a past sale on one is still read and refunded.
+// Derived from src/rails.js RETIRED_RAILS, the one list of retired rails.
+export const RETIRED_PAYMENT_NETWORKS = Object.freeze(Object.keys(NETWORKS).filter((n) => RETIRED_RAILS.some((r) => r.caip2 === NETWORKS[n])));
+let warnedRetired = false;
 export function enabledNetworks(network) {
   const requested = (process.env.PAYMENT_NETWORKS || network)
     .split(",")
@@ -562,7 +572,12 @@ export function enabledNetworks(network) {
   if (!NETWORKS[network]) {
     throw new Error(`Unsupported primary network "${network}". Known: ${Object.keys(NETWORKS).join(", ")}`);
   }
-  const names = [network, ...requested.filter((n) => n !== network)];
+  const retired = requested.filter((n) => RETIRED_PAYMENT_NETWORKS.includes(n) && n !== network);
+  if (retired.length && !warnedRetired) {
+    warnedRetired = true;
+    console.warn(`PAYMENT_NETWORKS lists ${retired.join(", ")}: removed by code, not offered (no longer payment networks; delete them from the variable).`);
+  }
+  const names = [network, ...requested.filter((n) => n !== network && !RETIRED_PAYMENT_NETWORKS.includes(n))];
   // Arc's switch is the Circle key: set, it joins a multi-chain list without a
   // PAYMENT_NETWORKS edit; unset, Arc is not even configured (an explicit `arc`
   // entry is ignored), so /api/rails and the rail self-heal never count a rail
@@ -831,7 +846,14 @@ export function offersUpto(item) {
 
 
 
-export function acceptsForItem(item, rails) {
+export function acceptsForItem(item, rails) { return buildAcceptsForItem(item, rails, capAccepts); }
+
+/** A route's accepts BEFORE the cap (MAX_ACCEPTS_PER_402): what the route
+ *  announces. Read only to say what the cap removes (summarizeCapDrops); no
+ *  402 is ever built from it. */
+export function announcedAcceptsForItem(item, rails) { return buildAcceptsForItem(item, rails, (list) => list); }
+
+function buildAcceptsForItem(item, rails, cap) {
   const { evmCaip2, svmCaip2, stellarCaip2, avmCaip2, solanaWallet, stellarWallet, algorandWallet } = rails;
   const payToFor = (caip2) => payToForRoute(item.slug, caip2, rails);
   // A tool with a `quote` (the metered gateway tier) is priced PER REQUEST:
@@ -998,7 +1020,7 @@ export function acceptsForItem(item, rails) {
   // x402EvmOnly (src/rails.js) is this same rule, read by the docs surfaces.
   // The batched accept is an EVM exact authorization with a longer window, so
   // it stays on these routes.
-  if (x402EvmOnly(item)) return capAccepts(uptoFirst ? [...upto, ...evm, ...batched] : [...evm, ...batched]);
+  if (x402EvmOnly(item)) return cap(uptoFirst ? [...upto, ...evm, ...batched] : [...evm, ...batched]);
   // x402 `batch-settlement` (src/batch-settlement.js, off unless
   // X402_BATCH_SETTLEMENT_NETWORKS lists a network the boot gate kept): a
   // channel accept on each kept network, at the same price, to the treasury
@@ -1015,7 +1037,7 @@ export function acceptsForItem(item, rails) {
   // order below. Nothing is added or removed, and every other route's list
   // is the one this builder always made.
   const order = isRepeatUseSlug(item.slug) ? baseSolanaFirst : (list) => list;
-  return order(capAccepts([
+  return order(cap([
     ...(uptoFirst ? [...upto, ...evm] : [...evm, ...upto]),
     ...(solanaWallet ? svmCaip2.map((caip2) => ({ scheme: "exact", payTo: payToFor(caip2), price: priceOf(caip2), network: caip2 })) : []),
     ...(stellarWallet ? stellarCaip2.map((caip2) => ({ scheme: "exact", payTo: payToFor(caip2), price: priceOf(caip2), network: caip2 })) : []),
@@ -1655,17 +1677,17 @@ export const BAZAAR_DESCRIPTIONS = Object.freeze({
   "v1-images-pro": "Higher-fidelity text-to-image on the OpenAI images wire: a prompt in, one 1024x1024 image out as inline base64, served by a pro-grade diffusion model in about ten seconds. Use it when an agent needs a finished picture for a page, a post or a product and quality matters more than the cheapest draft.",
   // 2026-09-22: the metered wires. The feed shows the last buyer's quote as
   // if it were a fixed price, so the copy states the rule.
-  "v1-chat-metered": "OpenAI-compatible chat completions priced from the request itself: the 402 quotes this exact body, from $0.001, and a buyer on the upto scheme settles the tokens actually used under that quote. Use it when an agent sends large or variable prompts and wants to pay for what it sends, not a flat tier.",
+  "v1-chat-metered": "OpenAI-compatible LLM chat completions priced from the request: the 402 quotes this exact body, from $0.001, and a buyer on the upto scheme settles the tokens it actually used under that quote. Use it when an agent sends large or variable prompts and wants to pay for what it sends, not a flat tier.",
   "v1-chat-metered-messages": "The Anthropic Messages wire priced from the request itself: the 402 quotes this exact body, from $0.001, with upto buyers settling actual usage plus the per-request fixed part the quote carries. Use it when an agent built on the Anthropic SDK, or Claude Code, needs any supported model paid per call with no account.",
   "v1-chat-metered-responses": "The OpenAI Responses wire priced from the request itself: each 402 quotes this exact body, from $0.001, and upto buyers settle actual usage plus the per-request fixed part the quote carries. Use it when an agent built on the Responses API or the OpenAI Agents SDK wants per-call payment sized to what it sends.",
   "v1-chat-metered-gemini": "Google's generateContent wire priced from the request itself: the 402 quotes this exact body, from $0.001, with upto buyers settling actual usage plus the per-request fixed part the quote carries. Use it when an agent built on the Gemini SDK needs a supported model paid per call without an API key.",
   "x402-trending": "Momentum across x402 sellers: which sellers are gaining settlements and buyers hour over hour on Base, graded for wash-trade resistance from the on-chain leaderboard. Use it when an agent is routing spend, researching the ecosystem, or deciding which sellers are worth a look this week.",
   // Market-data front door (/markets), 2026-08-27: every keyless market tool gets purpose-written copy.
   "perp-funding-screener": "Every listed perpetual ranked by current funding rate, the most positive and most negative N with open interest and 24h volume beside each, from a live venue feed. Use it when an agent is screening for carry, basis or crowded positioning across the whole perp market in one call instead of polling each contract.",
-  "perp-open-interest": "Open interest for one perpetual in coins and USD notional with its share of the venue total, or the top N contracts ranked by open interest plus the venue total. Use it when an agent needs positioning size for a market or a leaderboard of where leverage is concentrated right now.",
+  "perp-open-interest": "Perp open interest for one perpetual in coins and USD notional with its share of the venue total, or the top N contracts ranked by open interest plus the venue total. Use it when an agent needs positioning size for a market or a leaderboard of where leverage is concentrated right now.",
   "perp-klines": "OHLCV candles for one perpetual at any interval from 1 minute to 1 month, up to the venue's history, with a window summary of open, close, change, high, low and volume. Use it when an agent needs price history for a chart, a backtest or an indicator without an exchange account or API key.",
-  "perp-orderbook": "The live level-2 order book for one perpetual: best bid and ask, mid, spread in basis points, up to 20 levels a side with cumulative depth and bid/ask imbalance. Use it when an agent is sizing an order, checking liquidity before a trade or measuring book pressure at a point in time.",
-  "perp-basis": "Basis for one perpetual: mark versus oracle premium in percent and basis points, impact premium, current funding and the predicted next funding per venue. Use it when an agent is evaluating a cash-and-carry, comparing funding across venues or deciding whether a perp is trading rich or cheap to spot.",
+  "perp-orderbook": "The live level-2 perp order book for one market: best bid and ask, mid, spread in basis points, up to 20 levels a side with cumulative depth and bid/ask imbalance. Use it when an agent is sizing an order, checking liquidity before a trade or measuring book pressure at a point in time.",
+  "perp-basis": "Perp premium and predicted funding (the basis) for one perpetual: mark versus oracle premium in percent and basis points, impact premium, current funding and the next funding per venue. Use it when an agent is evaluating a cash-and-carry, comparing funding across venues or deciding whether a perp is trading rich or cheap to spot.",
   "crypto-indicators": "RSI, MACD, EMA 20/50/200, SMA 20/50, Bollinger bands, ATR and VWAP computed deterministically from live candles for one coin and interval, with the latest series points and a one-line summary of trend, RSI zone and MACD cross. Use it when an agent needs standard technical indicators without fetching candles and computing them itself.",
   "crypto-market-pulse": "The whole crypto perp market in one call: advancers versus decliners, mean, median and volume-weighted 24h change, total open interest and volume, top contracts by volume, the day's gainers and losers, funding extremes and BTC and ETH at a glance. Use it when an agent needs a market snapshot before deciding what to look at next.",
   // 2026-11-16: the computed market answers. Each leads with what is worked
@@ -1691,7 +1713,8 @@ export const BAZAAR_DESCRIPTIONS = Object.freeze({
   "search-lite": "A quick, low-cost web search sample as clean JSON: up to five ranked results with title, URL and snippet from an independent search index. Use it when an agent wants a first look at what a query returns, to check a topic has coverage or to pick one page to read, before paying for a full result page with freshness filtering. Each answer marks its results as untrusted external content.",
   "answer": "One call returns a direct answer to a natural-language question, written by a model from a live web search, with numbered source citations (URL, snippet) and a citation count. Use it when an agent needs a current answer plus the receipts to verify or follow up, instead of searching and reading several pages itself.",
   "search-news": "One call returns up to 50 recent news articles as clean JSON (title, URL, snippet, age, publish date, publisher, breaking flag). Use it for current events and headlines where a general web index lags.",
-  "extract": "Read one known URL: the main article content as clean markdown with title, byline, excerpt and word count, boilerplate removed. Use it when an agent already has a URL and needs the text; for JavaScript-rendered pages that return an empty shell, use a browser render instead.",
+  "unit-convert": "Unit convert in one call: a value between units of length, mass, temperature, volume, area, speed, time, data, pressure, energy, power, angle and frequency, metric, US and imperial alike, from miles, kilograms and fahrenheit to psi, kilowatt-hours, btu and horsepower, plus historic Russian units such as versts and poods. Use it when an agent needs an exact conversion it can show rather than an estimate.",
+  "extract": "Scrape URL to markdown: the main article content of one known URL with title, byline, excerpt and word count, boilerplate removed. Use it when an agent already has a URL and needs the text; for JavaScript-rendered pages that return an empty shell, use a browser render instead.",
   // The catalog text's first sentences alone are the cut it would get.
   "page-images": "One call lists the photos on a public web page, sliders and lightbox galleries included, each with its largest srcset URL, alt text, size in pixels where known and position, loading the page in headless Chromium and clicking its \"Next\" and \"view photos\" buttons. Use it for a gallery's pictures: tracking pixels, logos, icons and navigation images are left out, each named with its reason, and a lazy loader's real address is read. Addresses only: no image is stored. Deterministic code, no model.",
   "render": "One call returns a page's main content as clean markdown with the title, a word count and a report of any text the page hides from a reader, loading it in a real headless Chromium browser with JavaScript executed when the page needs it. Use it for single-page apps and JavaScript-heavy sites where a plain fetch returns an empty shell; a page whose served HTML already carries its content is read without the browser.",
@@ -1707,7 +1730,7 @@ export const BAZAAR_DESCRIPTIONS = Object.freeze({
   // 2026-11-12: the typed-judgment routes. Each listing reads whole beside
   // its input schema (the model enum on judge) and its sample-answer pointer
   // inside the per-route 402 budget (scripts/test-bazaar-descriptions.js).
-  "judge": "Ask typed questions about any content and get answers your code can branch on, not prose. Send state (a string or object) and up to 8 questions keyed by your own ids: choice returns the pick, probabilities and confidence, score a fractional level index with probabilities, noul the probability of yes. Use it for routing, triage, classification and gating. Served by jev-latest with fallbacks; name one first with model. Model-backed, not deterministic.",
+  "judge": "Typed judgment on any content: ask typed questions and get answers your code can branch on, not prose. Send state (a string or object) and up to 8 questions keyed by your own ids: choice returns the pick, probabilities and confidence, score a fractional level index with probabilities, noul the probability of yes. Use it for routing, triage, classification and gating. Served by jev-latest with fallbacks; name one first with model. Model-backed, not deterministic.",
   "loop-gate": "Should an agent loop run another iteration? Send the goal, the last output and its iteration, plus optional maxIterations, budget, history and constraints; get back decision (continue, stop or escalate), reason, confidence (0 to 1), the checks behind it and a next step. Budget and iteration limits are checked in code first, with no model call; otherwise a judgment model answers. Use it between iterations.",
   // Under the 402 budget's description cut: the word cut of the catalog text
   // would leave a fragment.
@@ -1717,7 +1740,7 @@ export const BAZAAR_DESCRIPTIONS = Object.freeze({
   // 2026-08-22 additions: the new families' flagships. Bazaar is the one surface
   // where a buyer-side agent browses by DESCRIPTION rather than by name, so each
   // says what it answers and when to reach for it.
-  "perp-funding": "Current and historical funding rate for one perpetual futures market, from a live derivatives venue: hourly rate, the 8-hour and annualized equivalents, the mark-vs-oracle premium, and a window of past prints with average, minimum, maximum and the share that were positive. Use it when an agent needs to know what holding a leveraged position costs right now, or wants to detect a funding regime flip before sizing a trade.",
+  "perp-funding": "Perp funding rate and history for one perpetual futures market, from a live derivatives venue: hourly rate, the 8-hour and annualized equivalents, the mark-vs-oracle premium, and a window of past prints with average, minimum, maximum and the share of prints that were positive. Use it when an agent needs to know what holding a leveraged position costs right now, or wants to detect a funding regime flip before sizing a trade.",
   "perp-markets": "Every listed perpetual futures market in one call: mark, oracle and mid price, 24-hour change, funding (hourly, 8-hour, annualized), open interest in coins and dollars, 24-hour notional volume and max leverage, sortable by volume, open interest, funding or change. Use it as the one-shot market map before drilling into a single symbol.",
   "sol-price": "USD prices for up to 50 Solana token mints in one call, each computed here from a liquidity pool account read on chain, with the pool, quote token, decimals and slot, plus depth and 24h momentum bands. Use it to price a wallet or a watchlist; a mint that cannot be priced is listed with the reason.",
   "sol-trending": "What Solana tokens are being pushed right now, computed over a public DEX pair index's top boosted tokens (paid promotion, a signal of marketing spend, not quality) and its newest token profiles, Solana only: each boost's rank, share of spend and band, link completeness, takeovers and overlap. Use it to find mints to check, then read their markets with sol-token-pairs.",
@@ -2679,7 +2702,7 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
       const dropUnadvertised = (list) => {
         const dropped = list.filter((c) => !advertisedExact.has(c));
         if (dropped.length) {
-          if (failedReads.length) droppedOnFailedRead.push(...dropped);
+          if (failedReads.length) pushAll(droppedOnFailedRead, dropped);
           for (const c of dropped) railDropWords.set(c, dropWord);
           console.warn(
             `WARNING: dropping ${dropped.join(", ")} from the offered networks (${dropWord}) - no reachable ` +
@@ -3253,8 +3276,10 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   registerLateSettleHook(server, lateSettleBook);
   // A sponsored approval's settle that failed and that nothing recovered
   // (after every recovering hook): booked when it may still land, its
-  // approval perhaps submitted; otherwise its place is given back.
-  server.onSettleFailure(passingHook(HOOK_NAMES.uptoGasEnd, uptoGasSettleFailed({ budget: uptoGasBudget, mayHaveLanded: (ctx) => lateSettleCandidates(ctx).length > 0 })));
+  // approval perhaps submitted (an entry for the late-settlement book, or a
+  // settlement_pending answer a pending book reconciles later); otherwise its
+  // place is given back.
+  server.onSettleFailure(passingHook(HOOK_NAMES.uptoGasEnd, uptoGasSettleFailed({ budget: uptoGasBudget, mayHaveLanded: settleMayStillLand })));
   startLateSettleReconcile();
   // The settle deadlines' chain check reads the payment's settle context
   // (src/settle-deadlines.js). A note only: it never ends the chain.
@@ -3289,10 +3314,9 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   // chain page, nav, live revenue read) only now, from the FINAL offer.
   if (offeredCaip2.has(ARC_CAIP2)) { markGatedRailOffered(ARC_CAIP2); void recordGatedRailOffered(ARC_CAIP2); }
   for (const r of GATED_RAILS) if (r.caip2 !== ARC_CAIP2 && offeredCaip2.has(r.caip2)) { markGatedRailOffered(r.caip2); void recordGatedRailOffered(r.caip2); }
-  console.log(
-    `Accepting USDC on: ${offeredNames.join(", ")} (${[...offeredCaip2].join(", ")})` +
-      (robinhoodEnabled ? " - note: robinhood settles USDG, not USDC" : "")
-  );
+  // Printed once the routes are built (below), with what the cap removes.
+  const acceptingLine = `Accepting USDC on: ${offeredNames.join(", ")} (${[...offeredCaip2].join(", ")})` +
+    (robinhoodEnabled ? " - note: robinhood settles USDG, not USDC" : "");
 
   const solanaWallet = (process.env.SOLANA_WALLET_ADDRESS || "").trim();
   if (svmCaip2.length && solanaWallet) {
@@ -3339,7 +3363,11 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   // (not judged) offers none of them: fail closed.
   const gatewayExtraFit = new WeakMap();
   const GATEWAY_JUDGING = Symbol("judging");
-  const acceptsFor = (item) => {
+  const acceptsFor = (item) => acceptsWith(item, acceptsForItem);
+  // The same list before the cap (announcedAcceptsForItem): what the route
+  // announces, read only to say what the cap removes (refreshCapDrops below).
+  const announcedFor = (item) => acceptsWith(item, announcedAcceptsForItem);
+  const acceptsWith = (item, build) => {
     let rails = railsNow();
     if (rails.gatewayKinds instanceof Map && rails.gatewayKinds.size && gatewayExtraFit.get(item) !== GATEWAY_JUDGING && [...rails.gatewayKinds.keys()].some((c) => !GATEWAY_BUDGET_FREE_CAIP2.has(c))) {
       const fit = gatewayExtraFit.get(item);
@@ -3348,9 +3376,9 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
     if (batchWithheld.has(item)) { const { batchCaip2: _withheld, ...rest } = rails; rails = rest; }
     if (bnbWithheld.has(item)) rails = { ...rails, evmCaip2: rails.evmCaip2.filter((c) => c !== BNB_CAIP2) };
     if (cashcatWithheld.has(item)) rails = { ...rails, cashcatWithheld: true };
-    if (!uptoWithheld.has(item)) return acceptsForItem(item, rails);
+    if (!uptoWithheld.has(item)) return build(item, rails);
     const kept = uptoNetworkKept(rails.uptoCaip2);
-    return acceptsForItem(item, { ...rails, uptoCaip2: kept ? [kept] : [] });
+    return build(item, { ...rails, uptoCaip2: kept ? [kept] : [] });
   };
   // Read at call time, like acceptsFor: a rail dropped or joined after boot
   // is reflected in what discovery publishes as well as in the 402.
@@ -3604,6 +3632,40 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
     };
   }
 
+  // ---- What the cap removes from each route's 402 (src/accepts-cap.js) ----
+  // Every route's announced list (before the cap, plus the x402 lnbtc entry a
+  // GET route gets while that rail offers it: src/x402-lnbtc.js appends it
+  // after the paywall and caps again) against the list its 402 carries; one
+  // summary per distinct shape. Run now and again whenever the accepts are
+  // rebuilt (applyOffer below), and when the Lightning predicate is set.
+  const capDropRoute = (route) => (Object.prototype.hasOwnProperty.call(catalog, route) ? catalog[route] : Object.prototype.hasOwnProperty.call(extraRoutes, route) ? extraRoutes[route] : null);
+  const refreshCapDrops = () => {
+    try {
+      const LN = { scheme: "exact", network: LNBTC_MAINNET };
+      const entries = [];
+      for (const route of acceptsBuilders.keys()) {
+        const item = capDropRoute(route);
+        const offered = routes[route]?.accepts;
+        if (!item || !Array.isArray(offered)) continue;
+        let ln = false;
+        try { ln = lnbtcRouteOffered(route, item) === true; } catch { ln = false; }
+        entries.push({ route, announced: ln ? [...announcedFor(item), LN] : announcedFor(item), offered: ln ? capAccepts([...offered, LN]) : offered });
+      }
+      const report = summarizeCapDrops(entries, { isCashcat: isCashcatOption });
+      setCapDropReport(report);
+      return report;
+    } catch (e) {
+      console.warn(`[payments] cap-dropped: the report could not be built (${String(e?.message || e).slice(0, 160)})`);
+      return null;
+    }
+  };
+  refreshCapDropsNow = refreshCapDrops;
+  {
+    const report = refreshCapDrops();
+    console.log(`${acceptingLine} - ${capDroppedLogClause(report, capDropNetworkName)}`);
+    if (report?.tail.some((r) => !r.accepted)) console.warn(`WARNING: the ${MAX_ACCEPTS_PER_402}-accept cap cuts accepts beyond its drop order from some 402s (${capDroppedLogClause({ ...report, byOrder: [], tail: report.tail.filter((r) => !r.accepted) }, capDropNetworkName)}); /api/gateway-status capDropped reads tail-cut.`);
+  }
+
   // Every HTTP resource server over the core server above is built here, and
   // each carries the settle-once echo: the core's verified-payment stash lets
   // a run settle before its upstream work (src/settle-first.js), so the
@@ -3769,6 +3831,8 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
     avmCaip2 = configuredRails.avm.filter((c) => live.has(c));
     for (const [route, build] of acceptsBuilders) routes[route].accepts = build();
     for (const [route, build] of mcpAcceptsBuilders) mcpRouteConfigs[route].accepts = build();
+    const report = refreshCapDrops();
+    if (report) console.log(`[payments] rail re-read: ${capDroppedLogClause(report, capDropNetworkName)}`);
   };
   const restoreRail = (caip2, { client, label, supported }) => {
     if (caip2 === ARC_CAIP2) return false;
@@ -4511,6 +4575,22 @@ export function lastResortFallbackOverrides({ networks, payAiClient, solvadorCli
 // GET /api/rails can report the difference. Read-only: it observes the
 // decision, it never influences it.
 let railsConfigured = [];
+// The Lightning half of the cap report: whether a route's 402 gets the x402
+// lnbtc entry (set by server.js where the Lightning rail is built; false while
+// it is off). Setting it after the paywall is built runs the report again.
+let lnbtcRouteOffered = () => false;
+let refreshCapDropsNow = null;
+export function setCapDropLnbtcRoutes(fn) {
+  lnbtcRouteOffered = typeof fn === "function" ? fn : () => false;
+  return refreshCapDropsNow ? refreshCapDropsNow() : null;
+}
+/** A network's public name for the cap report ("optimism", "lightning"). */
+export function capDropNetworkName(caip2) {
+  const id = String(caip2 || "");
+  if (id.startsWith("lnbtc:")) return "lightning";
+  return Object.keys(NETWORKS).find((n) => NETWORKS[n] === id) || id;
+}
+export { capDropReport };
 let railsOffered = [];
 // Why a rail the boot read dropped is not offered, by CAIP-2: probe-timeout
 // (our read got no answer within our limit), read-failed (the facilitator or
@@ -5492,10 +5572,11 @@ async function stellarAuthExpiryLedgerOf(payload) {
     const xdr = payload?.payload?.transaction;
     if (typeof xdr !== "string" || !xdr || xdr.length > 40_000) return null;
     const sdk = await import("@stellar/stellar-sdk");
-    // Node's base64 reader, as stellar-sdk 16 decoded it (17 refuses a
-    // character outside the alphabet; the other Stellar readers decode the same way).
-    const bytes = Buffer.from(xdr, "base64");
-    if (!bytes.length) return null;
+    // This server's one reader of an encoded transaction (base64BytesOf), as
+    // the replay key reads it, so every spelling of one envelope reads one
+    // expiry (stellar-sdk 17's own reader refuses a character outside the alphabet).
+    const bytes = base64BytesOf(xdr);
+    if (!bytes) return null;
     const env = sdk.xdr.TransactionEnvelope.fromXdr(bytes);
     const kind = env.type;
     const inner = kind === "envelopeTypeTxFeeBump" ? env.feeBump.tx.innerTx : null;

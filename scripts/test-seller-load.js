@@ -11,6 +11,8 @@
 //   - a shared store that does not answer leaves this process deciding.
 // Offline, on the memory store, with an injected clock.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf, minOf } from "./lib/spread-safe.js";
+import { oursMs } from "./lib/ours-clock.js";
 const { createSellerLoad, revisitIntervalMs, bodyHash, REVISIT_CAP_MS, DAILY_BUDGET, THROTTLE_DEFAULT_MS, THROTTLE_MAX_MS, landingGate, runAsRegistrant, REGISTRATION_HOURLY_MAX, REGISTRATION_HOST_HOURLY_MAX, REGISTRATION_PACE_MS } = await import("../src/seller-load.js");
 const { operatorKey } = await import("../src/operator-key.js");
 const { createMemoryLimits } = await import("../src/shared-limits.js");
@@ -250,8 +252,8 @@ function fresh(opts = {}) {
   const turns = [];
   for (let run = 0; run < 3; run++) {
     const reader = createSellerLoad({ store, now: () => t });
-    let max = 0, last = performance.now(), done = false;
-    const tick = () => { const n = performance.now(); max = Math.max(max, n - last); last = n; if (!done) setImmediate(tick); };
+    let max = 0, last = oursMs(), done = false;
+    const tick = () => { const n = oursMs(); max = Math.max(max, n - last); last = n; if (!done) setImmediate(tick); };
     setImmediate(tick);
     const r = await reader.prefetch(origins, { waitMs: 60_000 });
     done = true;
@@ -262,7 +264,7 @@ function fresh(opts = {}) {
         "control: the prefetch read every origin's state (hold, back-off, count)");
     }
   }
-  const best = Math.min(...turns);
+  const best = minOf(turns);
   ok(best < MAX_TURN_MS, `the prefetch of ${N} origins holds the event loop at most ${best.toFixed(1)} ms in one turn (runs ${turns.map((x) => x.toFixed(1)).join(", ")} ms; limit ${MAX_TURN_MS})`);
 }
 
@@ -351,7 +353,7 @@ function fresh(opts = {}) {
   for (let i = 0; i < 12; i++) out.push(await runAsRegistrant(`198.51.100.${i}`, () => load.takeBudget(`${H}/r${i}/.well-known/x402`, "crawler", { essential: true, unscheduled: true })));
   const held = out.filter((b) => b.ok === false && b.heldBy === "registration-pace");
   ok(held.length > 0 && held.every((b) => b.retryAfterSeconds > 0), `past the lead a read is held with when to retry (${held.length} held)`);
-  ok(pending.every((ms) => ms <= 120_000), `no queued read waits longer than the lead (longest ${Math.max(0, ...pending)} ms)`);
+  ok(pending.every((ms) => ms <= 120_000), `no queued read waits longer than the lead (longest ${Math.max(0, maxOf(pending))} ms)`);
   ok((load.status().budget.refused["crawler:registration-pace"] || 0) === held.length, "each held read is counted in the operator view");
 }
 

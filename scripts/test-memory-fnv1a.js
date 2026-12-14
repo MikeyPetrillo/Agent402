@@ -7,6 +7,7 @@
 // bound, never for as long as the caller says it is.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { fnv1a } from "../src/tools/memory.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -18,12 +19,12 @@ for (const [s, h] of KNOWN) ok(fnv1a(s) === h, `hash unchanged for ${JSON.string
 
 ok(fnv1a(123) === fnv1a("123"), "a number is hashed as its string form");
 ok(fnv1a(null) === fnv1a("null") && fnv1a(undefined) === fnv1a("undefined"), "null and undefined are hashed as their string forms");
-const t0 = Date.now();
+const t0 = oursMs();
 const huge = fnv1a({ length: 1e12, toString: () => "small" });
-ok(huge === fnv1a("small") && Date.now() - t0 < 1000, "an object claiming a huge length is hashed as its string form, at once");
+ok(huge === fnv1a("small") && oursMs() - t0 < 1000, "an object claiming a huge length is hashed as its string form, at once");
 const long = "q".repeat(3 * 1024 * 1024);
-const t1 = Date.now();
-ok(Number.isInteger(fnv1a(long)) && Date.now() - t1 < 2000, "an oversized string is read up to the bound");
+const t1 = oursMs();
+ok(Number.isInteger(fnv1a(long)) && oursMs() - t1 < 2000, "an oversized string is read up to the bound");
 
 console.log(`\ntest-memory-fnv1a: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

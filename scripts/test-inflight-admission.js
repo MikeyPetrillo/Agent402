@@ -25,6 +25,7 @@
 //   - a Circle Gateway batched payment is judged on the signer's Gateway
 //     balance; the EVM chain table comes from the rails table.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports
+import { maxOf } from "./lib/spread-safe.js";
 import { admitCoveredRun, KEPT_AT_ONCE_MS, coverageReadsWord, coverageReadsVerdict, _ageUnreadDecisionsForTest, _ageKeptReadsForTest, coverTermsOfRequest, coveredRunStateOf, inflightCoverStatus, CHAIN_BY_CAIP2, _setBalanceReaderForTest, _resetInflightCoverForTest } from "../src/inflight-cover.js";
 import { hasPaidRecord, notePaidSettlement, setPaidRecordLedger, _setPaidRecordForTest, _resetPaidRecordForTest } from "../src/paid-record.js";
 import { readRailBalance, _setGatewayBalanceClientForTest, noteTempoMultisigSettled, withdrawTempoMultisigProof, tempoMultisigProven, MULTISIG_PROOF_MS, _resetTempoMultisigProofsForTest } from "../src/rail-cover.js";
@@ -409,7 +410,7 @@ const fresh = () => { _resetInflightCoverForTest(); _resetPaidRecordForTest(); }
   ok(one.filter((x) => x.release).length === 1 && ms >= 1900 && ms < 3500, `report or media route, a wallet holding one price, a 2 s read: the read is waited for and one of 40 calls runs (${one.filter((x) => x.release).length}; ${ms} ms)`);
   ok(one.filter((x) => x.err).every((x) => x.err.statusCode === 429 && x.err.retryAfter === 30 && /does not cover this one as well/.test(x.err.message)), "the rest answer 429 with Retry-After 30, in the words they always had");
   ok(funded.every((x) => x.release), `report or media route, a funded wallet, a 2 s read: 24 at once are all admitted (${funded.filter((x) => x.release).length})`);
-  ok(other.filter((x) => x.release).length === 4 && other.every((x) => x.ms < 1600) && other.filter((x) => x.err).every((x) => /could not be read/.test(x.err.message) && x.err.retryAfter === 5), `every other route, the same wallet and read: the read is left after about a second and the allowance of four applies (${other.filter((x) => x.release).length} admitted, the slowest answer ${Math.max(...other.map((x) => x.ms))} ms)`);
+  ok(other.filter((x) => x.release).length === 4 && other.every((x) => x.ms < 1600) && other.filter((x) => x.err).every((x) => /could not be read/.test(x.err.message) && x.err.retryAfter === 5), `every other route, the same wallet and read: the read is left after about a second and the allowance of four applies (${other.filter((x) => x.release).length} admitted, the slowest answer ${maxOf(other.map((x) => x.ms))} ms)`);
   ok(otherFunded.filter((x) => x.release).length === 4 && otherFunded.every((x) => x.ms < 1600), `every other route, a funded wallet whose read takes 2 s: four admitted and the rest refused (${otherFunded.filter((x) => x.release).length}); the one place a wallet that could pay is refused`);
   for (const x of [...one, ...funded, ...other, ...otherFunded]) x.release?.();
   await sleep(1200); // the reads left behind end
@@ -845,7 +846,7 @@ for (const readMs of [600, 450]) {
   const t1 = Date.now();
   const ten = await Promise.all(Array.from({ length: 10 }, () => admit(W(0xf3)).then((x) => ({ ...x, ms: Date.now() - t1 }))));
   const ran = ten.filter((x) => x.release), out = ten.filter((x) => x.err);
-  ok(held.release && ran.length === 4 && ran.every((x) => x.ms < 150) && out.length === 6 && out.every((x) => x.err.coverRefusal === "kept" && x.ms >= 900), `a kept read of five prices with one run in flight: four of ten admitted at once, the six it does not cover wait for the read and are refused as before (${ran.length} at once, refused by ${Math.max(...out.map((x) => x.ms))} ms)`);
+  ok(held.release && ran.length === 4 && ran.every((x) => x.ms < 150) && out.length === 6 && out.every((x) => x.err.coverRefusal === "kept" && x.ms >= 900), `a kept read of five prices with one run in flight: four of ten admitted at once, the six it does not cover wait for the read and are refused as before (${ran.length} at once, refused by ${maxOf(out.map((x) => x.ms))} ms)`);
   for (const x of [held, ...ran]) x.release();
   // The one-price mirror: a kept read of one price and a run in flight is not judged at once.
   fresh();

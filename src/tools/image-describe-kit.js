@@ -23,6 +23,7 @@ import { safeFetch } from "./fetch-guard.js";
 import { assertRobotsAllow } from "./robots-gate.js";
 import { runImageOffThread, LARGE_JOB_TIMEOUT_MS } from "./image-pool.js";
 import { mapLimit } from "./map-limit.js";
+import { overallOf } from "./photo-overall.js";
 import { reserveFetchedBytes } from "../dispatch-caller.js";
 import { readInlineImage, isDataUrl, sniffImageFormat, inlineImageDimensions, INLINE_IMAGE_MIME } from "../inline-image.js";
 import { modelHere, modelBlockedHere } from "../provider-regions.js";
@@ -193,16 +194,9 @@ export function readReply(content) {
   return { answer, confidence: ["high", "medium", "low"].includes(j.confidence) ? j.confidence : "low", reason: clip(j.reason ?? "", 300), inView: j.subjectInView === true || j.subjectInView === "true" };
 }
 
-/** One yes or no over every picture: yes when any shows it, no when one shows
- *  it is not there, else can't tell. Null for any other kind of answer. Pure. */
-export function overallOf(results) {
-  const got = results.filter((r) => r.answer);
-  if (!got.length || !got.every((r) => ["yes", "no", CANT_TELL].includes(r.answer))) return null;
-  const pick = ["yes", "no"].find((a) => got.some((r) => r.answer === a && r.confidence !== "low")) || ["yes", "no"].find((a) => got.some((r) => r.answer === a));
-  const order = { high: 0, medium: 1, low: 2 };
-  const from = pick ? got.filter((r) => r.answer === pick).sort((a, b) => order[a.confidence] - order[b.confidence])[0] : null;
-  return { answer: pick || CANT_TELL, confidence: from?.confidence || "high", image: from?.image || null };
-}
+// overallOf, one yes or no over every picture (src/tools/photo-overall.js):
+// the one combining rule, shared with the room types pack.
+export { overallOf };
 
 async function ask(question, dataUrl, until, { pinned = null, only = false } = {}) {
   // A model the caller names is asked first where its company serves the

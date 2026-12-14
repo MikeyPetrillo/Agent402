@@ -22,7 +22,7 @@ const decode = (s) => s.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/
 const titleOf = (html) => decode((html.match(/<title>([^<]*)<\/title>/) || [])[1] || "");
 const canonOf = (html) => (html.match(/<link rel="canonical" href="([^"]*)"/) || [])[1] || null;
 const descOf = (html) => decode((html.match(/<meta name="description" content="([^"]*)"/) || [])[1] || "");
-const mainOf = (html) => { const start = html.search(/class="sl-wrap[" ]/); if (start < 0) return ""; const end = html.indexOf("<footer", start); return html.slice(start, end > start ? end : undefined); };
+const mainOf = (html) => { const start = html.search(/class="(?:[^"]* )?sl-wrap[" ]/); if (start < 0) return ""; const end = html.indexOf("<footer", start); return html.slice(start, end > start ? end : undefined); };
 /** The page's own prose: the main column with code blocks, scripts and styles removed. */
 const proseOf = (html) => decode(stripTags(stripElements(mainOf(html), ["script", "style", "pre"]), " ")).replace(/\s+/g, " ").trim();
 const words = (s) => s.split(/\s+/).filter(Boolean).length;
@@ -49,7 +49,7 @@ try {
   ok(desc.length >= 120 && desc.length <= 155, `${PATH} meta description is 120 to 155 characters (${desc.length})`);
   ok(/computed/.test(desc) && /Not a price feed\./.test(desc) && /Information only\./.test(desc), `${PATH} meta description says computed, not a price feed, information only (${desc})`);
   ok(canonOf(html) === `${SITE}${PATH}`, `${PATH} is canonical to itself (${canonOf(html)})`);
-  const lead = decode(stripTags((html.match(/<p class="sl-lead">([\s\S]*?)<\/p>/) || [])[1] || "", " ")).replace(/\s+/g, " ").trim();
+  const lead = decode(stripTags((html.match(/<p class="(?:[^"]* )?sl-lead">([\s\S]*?)<\/p>/) || [])[1] || "", " ")).replace(/\s+/g, " ").trim();
   ok(lead && words(lead) <= 50, `${PATH} lead is at most 50 words (${words(lead)})`);
   ok(words(prose) <= 1000, `${PATH} body is at most 1,000 prose words (${words(prose)})`);
 
@@ -59,7 +59,8 @@ try {
   ok(!/historical data api/i.test(`${title} ${desc} ${prose}`), `${PATH} never calls itself a historical data API`);
   ok(!/consolidated/i.test(prose), `${PATH} does not say consolidated`);
   // The source's credit, with its link, in the body beside the routes, and once more under Source and use.
-  const credit = 'Powered by <a href="https://www.coingecko.com/en/api" rel="noopener">CoinGecko</a>';
+  // The shell marks the off-site link with its arrow inside the anchor.
+  const credit = 'Powered by <a href="https://www.coingecko.com/en/api" rel="noopener">CoinGecko<span class="ml-out" aria-hidden="true">&#160;↗</span></a>';
   ok(main.split(credit).length - 1 === 2, `${PATH} carries the linked credit twice (${main.split(credit).length - 1})`);
   ok(main.indexOf('<p class="sl-credit">') > 0 && main.indexOf('<p class="sl-credit">') < main.indexOf("<h2"), `${PATH} shows the credit before the first section`);
   ok(/Agent402 is not affiliated with or endorsed by CoinGecko\./.test(prose), `${PATH} says Agent402 is not affiliated with or endorsed by the source`);
@@ -111,7 +112,8 @@ try {
   const sitemaps = (await Promise.all(["/sitemap.xml", "/sitemap-pages.xml", "/sitemap-guides.xml"].map(get))).map((x) => x.text).join("\n");
   ok(sitemaps.includes(`<loc>${SITE}${PATH}</loc>`), `${PATH} is in the sitemap`);
   // The short index keeps what the page is and the credit; the full one adds the not-advice words.
-  const lineOf = (text) => text.split("\n").find((l) => l.startsWith(`- [${PATH}](${SITE}${PATH})`)) || "";
+  // The short index links the page as a path on its Base URL; the full one keeps the origin.
+  const lineOf = (text) => text.split("\n").find((l) => l.startsWith(`- [${PATH}](${SITE}${PATH})`) || l.startsWith(`- [${PATH}](${PATH})`)) || "";
   const short = lineOf((await get("/llms.txt")).text), full = lineOf((await get("/llms-full.txt")).text);
   const CREDIT = /Powered by CoinGecko \(https:\/\/www\.coingecko\.com\/en\/api\)/;
   ok(CREDIT.test(short) && /not a price series/.test(short), `${PATH} is listed in /llms.txt with what it is and the credit (${short})`);

@@ -217,5 +217,24 @@ const NOTICE_2026_12_11 = {
   }
   console.log(`markdown "served as itself until" sentences read: ${seen}`);
 }
+// A proxy tool's description names, for each retired id it still accepts, the
+// successor its own RETIRING table serves, and no other model in that place:
+// "served by <names>" after an id is read and every name must be a successor
+// the table maps one of those ids to (the gateway's -pro successors are not
+// what the /api/llm-* proxy sends).
+{
+  const P = await import("../src/tools/llm-kit.js");
+  const served = new Set(Object.values(P.RETIRING).map((e) => e.use));
+  for (const t of P.LLM_TOOLS) {
+    const d = String(t.description || "");
+    for (const m of d.matchAll(/ids? (?:are|is) still accepted by name and (?:are|is) served by ([^,;)]+)/g)) {
+      const names = m[1].replace(/ and /g, " ").split(/\s+/).filter((w) => /\d/.test(w));
+      for (const n of names) {
+        if (served.has(n)) pass++;
+        else { fail++; console.log(`FAIL ${t.slug} description says retired ids are served by ${n}; llm-kit RETIRING serves ${[...served].join(", ")}`); }
+      }
+    }
+  }
+}
 console.log(`${pass} retirement checks clean, ${fail} failing`);
 process.exit(fail ? 1 : 0);

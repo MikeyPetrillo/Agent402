@@ -8,6 +8,7 @@
 // src/upstream-buyer-status.js). Every buy is a spend-BEFORE-our-settle: a failed buyer
 // settlement can cost us the one upstream payment (the LLM-gateway risk class),
 // so the margin guard below refuses any upstream quote over the caller's cap.
+import { maxOf, minOf } from "./spread-safe.js";
 import { assertPublicUrl, ssrfDispatcher, freshSsrfDispatcher } from "./tools/fetch-guard.js";
 import { isAbortError, isNameNotFound, isOurResolverFailure } from "./upstream-deadline.js";
 import { fetchAgent } from "./fetch-dispatcher.js";
@@ -485,8 +486,8 @@ function foldShared(map, key, r) {
   if (!r?.ok) return;
   const entries = Array.isArray(r.entries) ? r.entries : [];
   if (!r.count) { if (local?.shared) map.delete(key); return; }
-  const at = entries.length ? Math.max(...entries.map((e) => e.score)) : (local?.at || Date.now());
-  const firstAt = entries.length ? Math.min(...entries.map((e) => e.score)) : (local?.firstAt || at);
+  const at = entries.length ? maxOf(entries.map((e) => e.score)) : (local?.at || Date.now());
+  const firstAt = entries.length ? minOf(entries.map((e) => e.score)) : (local?.firstAt || at);
   const latest = entries.find((e) => e.score === at);
   if (local && local.at >= at && (local.strikes || 0) >= r.count) return;
   map.set(key, { ...(local || {}), at: Math.max(at, local?.at || 0), firstAt: Math.min(firstAt, local?.firstAt || firstAt), status: latest && latest.weight ? latest.weight : (local?.status ?? null), strikes: Math.max(r.count, local?.strikes || 0), shared: true });

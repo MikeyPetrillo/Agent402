@@ -16,6 +16,7 @@ import { parseLlmsExamples, attachInputExamples, adaptParamsToExample, fetchLlms
 import { tempoCatalog } from "../src/tempo-sellers.js";
 import { buildRouteExecuteTool, EXEC_TIERS } from "../src/tools/route-execute.js";
 import { TEMPO_USDC, TEMPO_CAIP2 } from "../src/tempo-buyer.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 let pass = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { console.error("FAIL:", m); process.exit(1); } };
@@ -76,9 +77,9 @@ ok(parseLlmsExamples("## POST /a\n```json\n{\"ignore\":1,\"all\":1,\"previous\":
 }
 ok(parseLlmsExamples(null).size === 0 && parseLlmsExamples(42).size === 0, "a non-string body is empty, never a throw");
 {
-  const t0 = Date.now();
+  const t0 = oursMs();
   parseLlmsExamples(("## POST /a\n```json\n" + "{".repeat(4000) + "\n").repeat(50));
-  ok(Date.now() - t0 < 500, "a hostile nested body parses in bounded time");
+  ok(oursMs() - t0 < 500, "a hostile nested body parses in bounded time");
 }
 
 // ---- fetch: guarded fetcher, never throws, cached ----

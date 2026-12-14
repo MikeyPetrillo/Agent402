@@ -22,6 +22,7 @@
 //   listed -> crawl ready -> payment networks known -> settlement observed
 //   -> router dispatch eligible.
 // The output is a boolean plus a reason string, never a bare boolean.
+import { maxOf } from "./spread-safe.js";
 import { baseUnprovenAllowanceUsd, baseUnprovenSellerDailyUsd, baseUnprovenLaneDailyUsd, evmUnprovenAllowanceByChain } from "./base-unproven.js";
 import { meetsRouterGate } from "./settlement-proof.js";
 import { usdcDomainVerdict, usdcDomainMismatchDetail } from "./evm-usdc-domain.js";
@@ -224,7 +225,7 @@ function heldHistoryWouldClear(heldSet, { evidence, livePayTo, minSettled, minPa
     const h = held.get(w) || {};
     const own = evidence.byWallet instanceof Map ? evidence.byWallet.get(w) : null;
     const payers = [h.payers, own?.payers].filter((p) => p !== undefined && p !== null).map(Number);
-    if (meetsRouterGate({ settled: Math.max(Number(h.settled) || 0, Number(own?.settled) || 0), payers: payers.length ? Math.max(...payers) : undefined, minSettled, minPayers }).ok) return true;
+    if (meetsRouterGate({ settled: Math.max(Number(h.settled) || 0, Number(own?.settled) || 0), payers: payers.length ? maxOf(payers) : undefined, minSettled, minPayers }).ok) return true;
   }
   return false;
 }

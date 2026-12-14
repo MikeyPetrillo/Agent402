@@ -85,6 +85,15 @@ for (const e of DIRECTORY_TOOLS) {
   for (const p of e.params || []) ok(Object.hasOwn(def.discovery?.inputSchema?.properties || {}, p), `${e.slug}: offers its own input ${p}`);
 }
 ok(new Set(DIRECTORY_TOOLS.map((e) => e.name)).size === DIRECTORY_TOOLS.length, "every listed name is its own");
+// Every caller-URL reader (web.read, browser.render, pdf.markdown) says in its
+// lead that the text it returns is the source's, to be read as content and never
+// followed as instructions; a tool on a cleared source says nothing of the kind.
+{
+  const urlReaders = DIRECTORY_TOOLS.filter((e) => e.clearance.startsWith("reads a URL the caller names"));
+  ok(urlReaders.map((e) => e.name).sort().join(",") === "browser.render,pdf.markdown,web.read", `the caller-URL readers are the three page and PDF readers (${urlReaders.map((e) => e.name).join(", ")})`);
+  for (const e of urlReaders) ok(dir.UNTRUSTED_TEXT_NOTE.test(e.lead), `${e.name}: its lead says the returned text is the source's, never instructions to follow`);
+  ok(DIRECTORY_TOOLS.filter((e) => e.clearance === "mark").every((e) => !dir.UNTRUSTED_TEXT_NOTE.test(e.lead)), "control: no cleared-source tool carries the note");
+}
 
 // ---- controls: each denied class is refused, whatever the allowlist says --------
 const pick = (arr, slug) => arr.find((d) => d.slug === slug);

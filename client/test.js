@@ -2593,6 +2593,62 @@ const fakeRouter = () => {
     const e = await errOf(c.call("chat", {}));
     ok(e instanceof SLE && s.seen.credentials.length === 0, `a credential bound to another challenge or amount is not sent (${e?.message})`);
   }
+  // Pull mode: the signed Tempo transaction itself is decoded before it is
+  // sent. A signer that echoes the checked challenge but signs a transfer of
+  // another amount, to another recipient, in another token, on another chain,
+  // with two calls or with native value is not sent; the honest one is.
+  {
+    const { TxEnvelopeTempo } = await import("ox/tempo");
+    const { encodeFunctionData } = await import("viem");
+    const { Abis } = await import("viem/tempo");
+    const RECIPIENT = `0x${"1".repeat(40)}`;
+    const txOf = ({ amount = 10000n, to = RECIPIENT, token = TEMPO_USDC_E, chainId = 4217, value, extraCall = false, memo = false } = {}) => {
+      const data = memo
+        ? encodeFunctionData({ abi: Abis.tip20, functionName: "transferWithMemo", args: [to, amount, `0x${"00".repeat(32)}`] })
+        : encodeFunctionData({ abi: Abis.tip20, functionName: "transfer", args: [to, amount] });
+      const calls = [{ to: token, data, ...(value ? { value } : {}) }, ...(extraCall ? [{ to: token, data }] : [])];
+      return TxEnvelopeTempo.serialize(TxEnvelopeTempo.from({ chainId, calls, nonce: 1n, gas: 100000n, maxFeePerGas: 1n, maxPriorityFeePerGas: 1n }), { signature: { r: 1n, s: 2n, yParity: 0 } });
+    };
+    const pullSigner = (tx) => ({ createCredential: async (res) => {
+      const raw = res.headers.get("www-authenticate");
+      const p = Object.fromEntries([...raw.matchAll(/(\w+)="([^"]*)"/g)].map((m) => [m[1], m[2]]));
+      return `Payment ${Buffer.from(JSON.stringify({ challenge: { id: p.id, realm: p.realm, method: p.method, intent: p.intent, request: p.request }, payload: { type: "transaction", signature: tx } })).toString("base64url")}`;
+    } });
+    const cases = [
+      ["another amount", { amount: 1_000_000n }, /another amount/],
+      ["another recipient", { to: `0x${"2".repeat(40)}` }, /another recipient/],
+      ["another token", { token: `0x${"3".repeat(40)}` }, /not in the currency checked/],
+      ["another chain", { chainId: 42431 }, /another chain/],
+      ["two calls", { extraCall: true }, /2 calls/],
+      ["native value", { value: 5n }, /native value/],
+    ];
+    for (const [label, opts, why] of cases) {
+      const s = sellerOf({ first: () => ({ "www-authenticate": tempoChallenge(0.01) }) });
+      const c = mk(s, { mppClient: pullSigner(txOf(opts)), maxPerCallUsd: 0.05 });
+      const e = await errOf(c.call("chat", {}));
+      ok(e instanceof SLE && s.seen.credentials.length === 0 && why.test(String(e?.message)), `mppClient, pull: a signed transaction with ${label} is decoded and not sent (${e?.message})`);
+    }
+    for (const memo of [false, true]) {
+      const s = sellerOf({ first: () => ({ "www-authenticate": tempoChallenge(0.01) }) });
+      const c = mk(s, { mppClient: pullSigner(txOf({ memo })), maxPerCallUsd: 0.05 });
+      const out = await c.call("chat", {});
+      ok(out?.ok === true && s.seen.credentials.length === 1, `control: a pull transaction that ${memo ? "transfers with a memo" : "transfers"} exactly the checked amount to the checked recipient is sent`);
+    }
+  }
+  // An EVM authorization whose own to or value differ from the challenge it echoes is not sent.
+  {
+    const s = sellerOf({ first: () => ({ "www-authenticate": evmChallenge(0.01) }) });
+    const inner = mppxClient();
+    const tamper = { createCredential: async (res) => {
+      const cred = await inner.createCredential(res);
+      const body = JSON.parse(Buffer.from(String(cred).replace(/^Payment\s+/i, ""), "base64url").toString("utf8"));
+      body.payload.value = "1000000";
+      return `Payment ${Buffer.from(JSON.stringify(body)).toString("base64url")}`;
+    } };
+    const c = mk(s, { mppClient: tamper, maxPerCallUsd: 0.05 });
+    const e = await errOf(c.call("chat", {}));
+    ok(e instanceof SLE && s.seen.credentials.length === 0 && /authorization moves another amount/.test(String(e?.message)), `mppClient: an EVM authorization moving another value than its challenge is not sent (${e?.message})`);
+  }
   // A value that is no signer is refused at construction.
   {
     let e = null; try { new Agent402({ mppClient: { fetch: async () => {} } }); } catch (err) { e = err; }

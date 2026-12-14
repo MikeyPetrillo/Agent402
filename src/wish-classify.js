@@ -29,7 +29,7 @@
 // this data, and the docs are explicit that typed output guarantees the
 // interface, not the truth.
 import { logSafe } from "./log-safe.js";
-import { looksLikeListingInjection } from "./x402-index.js";
+import { screenTexts } from "./listing-screen-offload.js";
 import { stripFormattingCarriers } from "./hidden-chars.js";
 import { askOpenRouterJudge, openRouterJudgeModels } from "./decision-one.js";
 
@@ -142,13 +142,20 @@ export function verdictOf({ advertises }) {
 export async function classifyWishes(rows, { fetchImpl = fetch, max = MAX_ROWS, now = Date.now() } = {}) {
   if (!wishClassifyEnabled() || !Array.isArray(rows) || !rows.length) return rows;
   let spent = 0;
-  for (const row of rows) {
-    // Buyer text: formatting carriers dropped first (see discovery-rerank).
-    const text = stripFormattingCarriers(String(row?.text || ""));
+  // Buyer text: formatting carriers dropped first (see discovery-rerank).
+  const texts = rows.map((row) => stripFormattingCarriers(String(row?.text || "")));
+  // See the note in discovery-rerank: attacker-controlled text is screened
+  // with the crawler's own detector before we pay to judge it, every row in
+  // one call (a long board is read off the serving thread; busy, it throws
+  // before any row is judged).
+  const injected = new Map();
+  const toScreen = [...new Set(texts.filter(Boolean))];
+  const verdicts = await screenTexts("looksLikeListingInjection", toScreen);
+  toScreen.forEach((t, i) => injected.set(t, verdicts[i]));
+  for (const [k, row] of rows.entries()) {
+    const text = texts[k];
     if (!text) continue;
-    // See the note in discovery-rerank: attacker-controlled text is screened
-    // with the crawler's own detector before we pay to judge it.
-    if (looksLikeListingInjection(text)) { row.intent = { kind: "unscreened", p: null }; continue; }
+    if (injected.get(text)) { row.intent = { kind: "unscreened", p: null }; continue; }
     const hit = cache.get(text);
     if (hit && now - hit.at < CACHE_TTL_MS) { if (hit.verdict) row.intent = hit.verdict; continue; }
     if (spent >= max) continue;              // bound the spend, leave the rest bare

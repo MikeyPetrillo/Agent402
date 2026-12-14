@@ -66,7 +66,7 @@ function defOf(catalog, slug) {
   return null;
 }
 
-export function howToPayPage(baseUrl, catalog = null, { networks = null } = {}) {
+export function howToPayPage(baseUrl, catalog = null, { networks = null, capDropped = "" } = {}) {
   // The chains this instance takes, from the networks enabled at boot (the
   // same filter /.well-known/x402 applies); without the list, the full table.
   const enabledSet = Array.isArray(networks) ? new Set(networks.map((n) => String(n).toLowerCase())) : null;
@@ -194,7 +194,7 @@ console.log(res.status, res.headers.get("payment-receipt"), await res.json());`;
     ${crumbs.nav}
     <div class="hp-2col" style="display:grid;grid-template-columns:1.1fr .9fr;gap:50px;align-items:start;">
       <div>
-        <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.94;margin:0 0 24px;color:var(--ink);text-wrap:balance;">How to pay for <span style="color:var(--accent);">one call</span></h1>
+        <h1 class="ml-h1-display">How to pay for <span style="color:var(--accent);">one call</span></h1>
         <p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 20px;"><strong style="color:var(--ink);font-weight:700;">Every paid route answers an unpaid request with a 402 naming the price and every way to pay it.</strong> Pay with a stablecoin from a wallet over ${link("/what-is-x402", "x402")} or ${link("/what-is-mpp", "MPP")}${ln ? `, in bitcoin over ${link("#lightning", "Lightning")}` : ""}, with a card where the price allows it, with ${creditsOn ? "a prepaid key" : "a prepaid key bought earlier"}${aws ? `, on your ${link("#aws", "AWS bill")} through AWS Marketplace` : ""}, or with a solved puzzle on the pure-CPU tools. Same URL, same answer, same receipt.</p>
         <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0;">New to x402 or MPP? ${guideLink(GUIDE_SITE, GUIDE_SITE_NAME)} explains both.</p>
       </div>
@@ -216,7 +216,7 @@ ${section("rule", `
 ${section("x402", `
   ${eyebrow(`${num()} / X402`)}
   ${h2("x402: a stablecoin from your own wallet.")}
-  ${p(`x402 is served on every paid route. This server settles it on ${railCount} chain${rails.length === 1 ? "" : "s"}: ${esc(railPhrase)}.`)}
+  ${p(`x402 is served on every paid route. This server settles it on ${railCount} chain${rails.length === 1 ? "" : "s"}: ${esc(railPhrase)}.${capDropped ? ` ${esc(capDropped)}` : ""}`)}
   ${h3("What you need")}
   ${p(`A private key for a wallet that holds a little of the stablecoin on one chain from the table. The key never leaves your process: the client signs an authorization for exactly the quoted amount, and the facilitator moves the funds. ${evmOnlyCount ? `${evmOnlyCount} routes (the identity-bound ones such as memory, and the long-running report routes) take an EVM authorization only; ${link("/api/pricing", "/api/pricing")} lists each route's networks and its 402 offers only those.` : ""}`)}
   ${p(getWalletHtml({ link, code }))}
@@ -299,7 +299,7 @@ ${aws ? section("aws", `
   ${eyebrow(`${num()} / AWS MARKETPLACE`)}
   ${h2(`${AWS_BILL_HEADING}.`)}
   ${p(`Agent402 tools are also sold in AWS Marketplace. An agent on Amazon Bedrock AgentCore pays per call in US dollars through AgentCore Payments with the AWS Billing connector, and the charges arrive on your AWS invoice beside your other AWS charges. No wallet and no stablecoin.`)}
-  ${p(`Subscribe to the listing, connect the AWS Billing connector in AgentCore Payments, and call the tools under ${code("/aws/<tool>")}: the first answer is a 402 with one offer in US dollars, AgentCore Payments pays it, and the same request sent again gets the answer. The ${link(aws.guidePath, "setup guide")} lists every tool sold there with its price, a first call, billing and refunds.`)}
+  ${p(`No subscription is needed: your agent pays for each call as it makes it. Connect the AWS Billing connector in AgentCore Payments and call the tools under ${code("/aws/<tool>")}: the first answer is a 402 with one offer in US dollars, AgentCore Payments pays it, and the same request sent again gets the answer. The ${link(aws.guidePath, "setup guide")} lists every tool sold there with its price, a first call, billing and refunds.`)}
   <div style="display:flex;gap:11px;flex-wrap:wrap;margin:0 0 18px;"><a class="btn btn-primary" id="hp-aws-guide" href="${esc(aws.guidePath)}">Setup guide</a><a class="btn btn-secondary" id="hp-aws-listing" href="${esc(aws.listingUrl)}" rel="noopener">View on AWS Marketplace</a></div>
   <p style="font-size:var(--fs-sm);line-height:1.55;color:var(--faint);max-width:820px;margin:0;">${esc(AWS_MARK_NOTICE)}</p>
 `) : ""}
@@ -340,11 +340,11 @@ claude mcp add --transport http -s user agent402 ${baseUrl}/mcp
 # npm server with a funded EVM key: every paid tool over x402
 # Use a new wallet holding only a few dollars of USDC. Never your main wallet.
 # setup asks for the key once (hidden) and stores it in the OS keychain
-npx -y agent402-mcp@0.23.3 setup
-claude mcp add agent402 -s user -- npx -y agent402-mcp@0.23.3
+npx -y agent402-mcp@0.23.4 setup
+claude mcp add agent402 -s user -- npx -y agent402-mcp@0.23.4
 
 # a credits key${creditsKeyQualifier()} works there too
-claude mcp add agent402 -s user -e AGENT402_CREDITS_KEY=a402_YOUR_KEY -- npx -y agent402-mcp@0.23.3`)}
+claude mcp add agent402 -s user -e AGENT402_CREDITS_KEY=a402_YOUR_KEY -- npx -y agent402-mcp@0.23.4`)}
   ${p(`Every host's verified config block is in the ${link("/guides/agent-hosts", "agent-hosts guide")}; ${link("/quickstart", "/quickstart")} has the same first call for curl, JavaScript and the model gateway.`)}
 `)}
 

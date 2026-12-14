@@ -8,6 +8,7 @@
 // ended up priced under their own worst case.
 //
 // The kits keep owning their tier config; this only collects it.
+import { maxOf, minOf } from "./spread-safe.js";
 import { RESEARCH_TIERS } from "./tools/research-deep-kit.js";
 import { DOSSIER_TIERS } from "./tools/dossier-kit.js";
 import { FUND_TIERS } from "./tools/fund-report-kit.js";
@@ -82,8 +83,8 @@ export function reportLadderProse({ humanProducts = null, monitorProducts = null
   ].filter((p) => /\$/.test(p));
 
   const cardCents = Object.values(humanProducts || {}).map((p) => Number(p?.price)).filter((n) => Number.isFinite(n) && n > 0);
-  const cardLo = cardCents.length ? usd(Math.min(...cardCents) / 100) : null;
-  const cardHi = cardCents.length ? usd(Math.max(...cardCents) / 100) : null;
+  const cardLo = cardCents.length ? usd(minOf(cardCents) / 100) : null;
+  const cardHi = cardCents.length ? usd(maxOf(cardCents) / 100) : null;
   const monCents = [...new Set(Object.values(monitorProducts || {}).map((p) => Number(p?.price)).filter((n) => Number.isFinite(n) && n > 0))];
   const monthly = monCents.length === 1 ? usd(monCents[0] / 100) : monCents.map((c) => usd(c / 100)).sort().join("/");
 

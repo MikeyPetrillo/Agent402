@@ -48,6 +48,8 @@
 //
 //   FREE_MODE=true PORT=3000 node src/server.js
 //   TARGET_URL=http://127.0.0.1:3000 node scripts/test-phone-ux.js
+import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (it renders a code block from src/ in process)
+import { maxOf, pushAll } from "./lib/spread-safe.js";
 import { chromium } from "playwright";
 import { readFileSync } from "node:fs";
 import jsQR from "jsqr";
@@ -106,10 +108,62 @@ try {
     ok(small.length === 0, `${path} at 375 px: every arrow link is a 24 px tap target${small.length ? ` (${JSON.stringify(small.slice(0, 5))})` : ""}`);
     await p.close();
   }
+  // Code and addresses at 390 px (an iPhone 13's width): a URL or code token
+  // wraps only at its seams (after / . and the like) or scrolls inside its
+  // own box; no word of it is split across two lines, and no block widens the
+  // page. A hash or address of hex digits has no words and may break anywhere.
+  const splitWords = () => {
+    const out = [];
+    const hashLike = (w) => /^0x[0-9a-f]+$/i.test(w) || (w.length > 24 && w.replace(/[^0-9]/g, "").length * 10 >= w.length);
+    for (const el of document.querySelectorAll("main pre, main code")) {
+      if (el.closest("pre") !== el && el.tagName === "CODE" && el.closest("pre")) continue;
+      const cs = getComputedStyle(el);
+      if (cs.display === "none" || !el.getClientRects().length) continue;
+      const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let n = tw.nextNode(); n; n = tw.nextNode()) {
+        for (const m of n.data.matchAll(/[A-Za-z0-9]{2,}/g)) {
+          if (hashLike(m[0])) continue;
+          const rg = document.createRange(); rg.setStart(n, m.index); rg.setEnd(n, m.index + m[0].length);
+          const tops = new Set([...rg.getClientRects()].filter((q) => q.width > 0).map((q) => Math.round(q.top)));
+          if (tops.size > 1) out.push(m[0]);
+        }
+      }
+    }
+    return { split: out.slice(0, 6), sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth };
+  };
+  for (const path of ["/tools/weather-current", "/tools/image-thumbnail", "/start", "/quickstart", "/integrations/openai", "/docs/Getting-Started", "/sell", "/"]) {
+    const p = await open(path, 390);
+    const r = await p.evaluate(splitWords);
+    ok(r.split.length === 0 && r.sw <= r.cw + 1, `${path} at 390 px: no code or URL word splits across lines and the page does not scroll sideways (${JSON.stringify(r)})`);
+    await p.close();
+  }
+  {
+    // The component itself, with the long address production prints (the signed-in connector's): a block
+    // that is one URL breaks only at its seams, and a plain block holding a long unbroken command scrolls
+    // inside its box; neither splits a word or widens the page, even inside a grid column.
+    const { codeBlock } = await import("../src/ledger-chrome.js");
+    const url = codeBlock("https://agent402.tools/mcp/credits/connector-address-for-a-signed-in-app", { name: "the connector address" });
+    const cmd = codeBlock("npx-y-agent402-mcp-at-a-version-with-a-very-long-unbroken-command-token-here", { name: "a command" });
+    const p = await open("/start", 390);
+    // The blocks go in as an argument, never spliced into code.
+    await p.evaluate((blocks) => { const m = document.querySelector("main"); const g = document.createElement("div"); g.style.cssText = "display:grid;grid-template-columns:1fr"; g.innerHTML = `<div>${blocks}</div>`; m.prepend(g); }, url + cmd);
+    const r = await p.evaluate(splitWords);
+    ok(/<wbr>/.test(url) && /ml-code-wrap/.test(url) && r.split.length === 0 && r.sw <= r.cw + 1, `the code block at 390 px: a long URL breaks at its seams and a long command scrolls in its box, no word split, no sideways page (${JSON.stringify(r)})`);
+    await p.close();
+  }
+  {
+    // Control: an address forced to break anywhere in a narrow box is reported.
+    const p = await open("/start", 390);
+    await p.evaluate(() => { const m = document.querySelector("main"); const pre = document.createElement("pre"); pre.style.cssText = "width:120px;white-space:pre-wrap;word-break:break-all"; pre.textContent = "https://agent402.tools/mcp/credits"; m.prepend(pre); });
+    const r = await p.evaluate(splitWords);
+    ok(r.split.length > 0, `control: an address split mid-word in a narrow box is reported (${JSON.stringify(r.split)})`);
+    await p.close();
+  }
   for (const path of ["/reports", "/credits"]) {
     const p = await open(path);
-    const r = await p.evaluate(() => { const h = document.querySelector(".hero h1"); const probe = document.createElement("span"); probe.style.fontSize = "var(--fs-4xl)"; document.body.appendChild(probe); return { h: h ? getComputedStyle(h).fontSize : null, want: getComputedStyle(probe).fontSize, sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth }; });
-    ok(r.h && r.h === r.want && r.sw <= r.cw + 1, `${path} at 375 px: the hero h1 is --fs-4xl (${r.h}, want ${r.want}) and the page does not scroll sideways`);
+    const r = await p.evaluate(() => { const h = document.querySelector(".hero h1"); const probe = document.createElement("span"); probe.style.fontSize = "var(--fs-3xl)"; document.body.appendChild(probe); return { ff: h ? getComputedStyle(h).fontFamily : "", h: h ? getComputedStyle(h).fontSize : null, want: getComputedStyle(probe).fontSize, sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth }; });
+    // The phone h1 step (DESIGN.md "One h1 scale"): Geist 800 at --fs-3xl, the serif never under --fs-4xl.
+    ok(r.h && r.h === r.want && /^"?Geist/.test(r.ff) && r.sw <= r.cw + 1, `${path} at 375 px: the hero h1 is Geist at --fs-3xl (${r.h}, want ${r.want}) and the page does not scroll sideways`);
     await p.close();
   }
   {
@@ -193,8 +247,9 @@ try {
     ok(r.rows > 0 && r.shown.length === 0, `${path} at ${width}px: no row of tags begins with its dot (${r.rows} rows)${r.shown.length ? `: ${r.shown.join("; ")}` : ""}`);
     ok(r.text.length === 0, `${path} at ${width}px: no line of text begins with a separator dot or a period${r.text.length ? `: ${r.text.join("; ")}` : ""}`);
     if (path === "/sell") {
-      // Control: with the pull-back margin removed, the same measure finds the dots.
-      const seen = await p.evaluate(() => { const st = document.createElement("style"); st.textContent = ".ml-meta>span{margin-left:0 !important}"; document.head.append(st); let n = 0; for (const el of document.querySelectorAll("main .ml-meta > span")) { const prev = el.previousElementSibling, b = el.getBoundingClientRect(), a = el.parentElement.getBoundingClientRect(); if (prev && b.top > prev.getBoundingClientRect().top + 4 && b.left + parseFloat(getComputedStyle(el).paddingLeft) > a.left + 1) n++; } return n; });
+      // Control: with the pull-back margin removed, the same measure finds the dots. Removed through
+      // the style object: the page policy refuses a <style> element a script adds.
+      const seen = await p.evaluate(() => { for (const sp of document.querySelectorAll(".ml-meta>span")) sp.style.setProperty("margin-left", "0", "important"); let n = 0; for (const el of document.querySelectorAll("main .ml-meta > span")) { const prev = el.previousElementSibling, b = el.getBoundingClientRect(), a = el.parentElement.getBoundingClientRect(); if (prev && b.top > prev.getBoundingClientRect().top + 4 && b.left + parseFloat(getComputedStyle(el).paddingLeft) > a.left + 1) n++; } return n; });
       ok(seen > 0, `control: without the pull-back a wrapped tag shows its dot (${seen})`);
     }
     await p.close();
@@ -356,10 +411,35 @@ document.addEventListener('DOMContentLoaded',function(){
     }
     for (const width of [390, 1440]) {
       const p = await browser.newPage({ viewport: { width, height: 900 }, hasTouch: true });
-      await p.addInitScript(() => { window.__first = []; new PerformanceObserver((l) => { for (const e of l.getEntries()) window.__first.push(e.duration); }).observe({ type: "longtask", buffered: true }); });
+      // Each task on the page's main thread is read from a trace of the load,
+      // by its thread time (tdur: the CPU the renderer's main thread spent in
+      // it), not its wall length: a runner that takes the core away mid-task
+      // lengthens the wall reading and not the work the page asked of the
+      // thread. A task that blocks the thread waiting is not this page's (its
+      // script makes no synchronous request), and a pass that binds the whole
+      // page in one task is CPU from end to end, so it still reads whole.
+      const trace = await p.context().newCDPSession(p);
+      const traced = [];
+      trace.on("Tracing.dataCollected", (d) => pushAll(traced, d.value));
+      const traceDone = new Promise((r) => trace.once("Tracing.tracingComplete", r));
+      await trace.send("Tracing.start", { traceConfig: { includedCategories: ["devtools.timeline", "disabled-by-default-devtools.timeline", "toplevel"] }, transferMode: "ReportEvents" });
       await p.goto(`${BASE}/changelog/archive`, { waitUntil: "load" });
       await settled(p);
-      const longest = await p.evaluate(() => Math.round(Math.max(0, ...window.__first)));
+      await trace.send("Tracing.end"); await traceDone; await trace.detach();
+      const pagePid = (traced.find((e) => e.name === "ParseHTML" && String(e.args?.beginData?.url || "").includes("/changelog/archive")) || {}).pid;
+      const mainTid = (traced.find((e) => e.ph === "M" && e.name === "thread_name" && e.pid === pagePid && e.args?.name === "CrRendererMain") || {}).tid;
+      const tasks = traced.filter((e) => e.pid === pagePid && e.tid === mainTid && e.ph === "X" && /RunTask/.test(e.name) && Number.isFinite(e.tdur));
+      // Each task is read less the HTML parse inside it: the parse of this
+      // long document is the browser's work, fixed by the page's length, and
+      // no binding decides it; every other part of a task (script, style,
+      // layout, the binding's own relayout) stays counted. A binding pass in
+      // one task is script and relayout, so it reads whole.
+      const parses = traced.filter((e) => e.pid === pagePid && e.tid === mainTid && e.ph === "X" && e.name === "ParseHTML" && Number.isFinite(e.tdur));
+      const ownMs = (t) => (t.tdur - parses.filter((x) => x.ts >= t.ts && x.ts < t.ts + t.dur).reduce((a, x) => a + x.tdur, 0)) / 1000;
+      const longest = Math.round(Math.max(0, maxOf(tasks.map(ownMs))));
+      const longestWall = Math.round(Math.max(0, maxOf(tasks.map((e) => e.dur / 1000))));
+      const longestAny = Math.round(Math.max(0, maxOf(tasks.map((e) => e.tdur / 1000))));
+      ok(pagePid !== undefined && mainTid !== undefined && tasks.length > 20, `/changelog/archive at ${width}px: the load's main-thread tasks are read from its trace (${tasks.length} tasks)`);
       const edits = await p.evaluate(() => (document.querySelector("main").innerHTML.match(/\u2060|\u00A0|<wbr>/g) || []).length);
       const inTurns = await snap(p);
       const once = await p.evaluate(() => {
@@ -374,15 +454,20 @@ document.addEventListener('DOMContentLoaded',function(){
       // The longest task on load also holds the browser's own parse, style and
       // layout of this long page, so a fixed bar reads the runner's speed. The
       // bar is the unbroken pass timed on the same page and runner (from the
-      // undone page, the relayout it leaves included). A first binding made
-      // one unbroken pass (site-chrome.js mutated so) was a load task of about
-      // 0.6 to 1.3 times this figure across the two widths in local runs, so a
-      // third of it still fails that defect with room, while the shipped
-      // turns' longest load task stays well under it; 150 ms is the floor a
-      // fast runner's short pass cannot push the bar below.
+      // undone page, the relayout it leaves included).
+      // Read on thread time, the bar no longer has to absorb a runner that
+      // deschedules the renderer. Measured 2026-12-12 over four local runs: the
+      // shipped turns' longest load task 42 to 69 ms of thread time at either
+      // width; a first binding planted as one unbroken pass (site-chrome.js
+      // a402Turns given an endless slice) 155 to 191 ms at 390px and 276 to
+      // 289 ms at 1440px, against unbroken passes of 133 to 154 ms and 214 to
+      // 253 ms. The bar is 60% of the unbroken pass on the same page and
+      // runner, held between 100 and 150 ms: the planted pass fails it by half
+      // again at 390px and twice at 1440px, and the real turns pass it with
+      // half again to spare; both figures scale with the runner's speed.
       const unbrokenMs = once ? once.ms : 0;
-      const bar = Math.max(150, Math.round(unbrokenMs / 3));
-      ok(edits >= 500 && once !== null && longest < bar, `/changelog/archive at ${width}px: the first binding of a long page runs in short turns (${edits} edits; the longest task on load ${longest} ms, under ${bar} ms: a third of the unbroken pass of ${unbrokenMs} ms, at least 150)`);
+      const bar = Math.min(150, Math.max(100, Math.round(unbrokenMs * 0.6)));
+      ok(edits >= 500 && once !== null && longest < bar, `/changelog/archive at ${width}px: the first binding of a long page runs in short turns (${edits} edits; the longest task on load ${longest} ms of thread time less its HTML parse (${longestAny} ms with it, ${longestWall} ms of wall time), under ${bar} ms: 60% of the unbroken pass of ${unbrokenMs} ms, held to 100 to 150)`);
       ok(atOnce !== null && inTurns === atOnce, `/changelog/archive at ${width}px: bound in turns, the text is bound as one unbroken pass binds it`);
       await p.close();
     }

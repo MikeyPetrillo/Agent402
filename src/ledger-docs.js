@@ -30,6 +30,7 @@ import { meteredTimeoutSentence } from "./metered-lead.js";
 import { creditsSalesEnabled } from "./credits-sales.js";
 import { lightningAnyEnabled } from "./lightning-config.js";
 import { cashcatBuyerSentence } from "./cashcat-accept.js";
+import { markdownAlternate } from "./markdown-negotiation.js";
 
 // A link in the docs page's own style (the get-a-wallet step).
 const DOC_LINK = (href, label) => `<a href="${esc(href)}" style="color:var(--ink);text-decoration:underline;text-underline-offset:3px;">${esc(label)}</a>`;
@@ -121,7 +122,7 @@ export function ledgerDocsPage(baseUrl, catalog) {
   const STEP = (n, html, last = false) => `<div style="display:grid;grid-template-columns:44px 1fr;gap:16px;padding:18px 20px;${last ? "" : "border-bottom:1px solid var(--hairline);"}"><span style="font-family:var(--font-mono);font-weight:700;color:var(--accent);font-size:var(--fs-lg);">${n}</span><span style="font-size:var(--fs-base);line-height:1.5;color:var(--muted);">${html}</span></div>`;
   const main = `
       <section>
-      <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.96;margin:0 0 14px;">Docs</h1>
+      <h1 class="ml-h1-display">Docs</h1>
       <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:76ch;margin:0 0 30px;">Add ${fmtNum(totalCount)} tools, the cross-seller index and router, and an OpenAI-compatible /v1 gateway to your agent. Start free with proof-of-work, then pay per call over ${creditsSalesEnabled() ? `x402, MPP or <a id="docs-credits" href="/credits" style="color:var(--ink);text-decoration:underline;text-underline-offset:3px;">prepaid credits</a>` : "x402 or MPP"}.</p>
 
       <div id="quickstart">${codeBlock(`<span style="color:var(--on-panel-faint);"># one file, no install - pays with COMPUTE (no wallet)
@@ -160,8 +161,8 @@ node demo.js`, { label: "terminal", name: "the terminal commands", html: true, w
 <span style="color:var(--on-panel-faint);"># Claude Code - npm server with a funded EVM key (paid tools settle via x402)
 # Use a new wallet holding only a few dollars of USDC. Never your main wallet.
 # setup asks for the key once (hidden) and stores it in the OS keychain
-</span>npx -y agent402-mcp@0.23.3 setup
-claude mcp add agent402 -s user -- npx -y agent402-mcp@0.23.3
+</span>npx -y agent402-mcp@0.23.4 setup
+claude mcp add agent402 -s user -- npx -y agent402-mcp@0.23.4
 
 <span style="color:var(--on-panel-faint);"># Cursor - ~/.cursor/mcp.json
 </span>{
@@ -263,5 +264,6 @@ ${gateway.rows}
     jsonLd,
     extraCss,
     body,
+    alternates: markdownAlternate(baseUrl, "/docs"),
   });
 }

@@ -9,8 +9,10 @@
 //
 // Refused under CI: it reads the live card processor.
 //
-// Runs in the production image (Dockerfile): an operator shell on the service
-// runs it in place as the node user (`gosu node node scripts/card-reversal-backfill.js ...`).
+// Runs in the production image (the root Dockerfile, which the hosted service
+// builds from): an operator shell on the service runs it in place as the node
+// user (`gosu node node scripts/card-reversal-backfill.js ...`), against the service's own
+// variables (scripts/test-image-runtime-scripts.js).
 const args = process.argv.slice(2);
 const write = args.includes("--write");
 const li = args.indexOf("--limit");

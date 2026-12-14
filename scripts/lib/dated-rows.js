@@ -8,6 +8,7 @@
 //                     failed; from the day on it is reported as code to remove.
 //   kind "renewal":   an account step due that day. Warned WARN_DAYS before
 //                     and until the row's date moves; never failed.
+import { pushAll } from "./spread-safe.js";
 export const DAY_MS = 24 * 3600_000;
 export const WARN_DAYS = 90;
 export const FAIL_DAYS = 30;
@@ -54,7 +55,7 @@ export async function datedRows() {
   for (const until of new Set(Object.values(img.RETIRED_IMAGE_MODELS).map((e) => e.until))) {
     rows.push({ id: `image models retired ${until}`, kind: "gate", date: until, action: "Drop the rows of RETIRED_IMAGE_MODELS that carry this date (src/tools/image-gen-kit.js)." });
   }
-  rows.push(...ACCOUNT_ROWS);
+  pushAll(rows, ACCOUNT_ROWS);
   return rows;
 }
 

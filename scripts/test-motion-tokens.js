@@ -18,6 +18,7 @@
 // Run: node scripts/test-motion-tokens.js             (repo tree)
 //      node scripts/test-motion-tokens.js --self-test (proves it can fail)
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { pushAll } from "./lib/spread-safe.js";
 import { readFileSync, readdirSync } from "node:fs";
 import { srcFiles } from "./lib/src-files.js";
 
@@ -170,8 +171,8 @@ if (process.argv.includes("--self-test")) {
   const problems = [];
   for (const rel of modules()) {
     const src = read(rel);
-    problems.push(...scanLiterals(rel, src));
-    if (rel.startsWith("assets/")) problems.push(...scriptMotionProblems(rel, src));
+    pushAll(problems, scanLiterals(rel, src));
+    if (rel.startsWith("assets/")) pushAll(problems, scriptMotionProblems(rel, src));
   }
   ok(problems.length === 0, `motion stays on the DESIGN.md tokens (${problems.length} problems)\n  ${problems.join("\n  ")}`);
 }

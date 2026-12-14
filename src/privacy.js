@@ -42,6 +42,7 @@ import { taskRetentionPublic } from "./mcp-tasks.js";
 import { solanaActivityStoreEnabled, solanaActivityMaxWallets, SOLANA_ACTIVITY_KEEP_DAYS } from "./solana-activity-store.js";
 import { evmActivityStoreEnabled, evmActivityMaxWallets, EVM_ACTIVITY_KEEP_DAYS } from "./evm-activity-store.js";
 import { oneHopPublicBounds } from "./sanctions-screen.js";
+import { companiesHouseEnabled } from "./companies-house-switch.js";
 import { sanctionsGeoBlockEnabled } from "./sanctioned-regions.js";
 import { providerRegionsEnabled } from "./provider-regions.js";
 import { lightningAnyEnabled } from "./lightning-config.js";
@@ -96,6 +97,9 @@ export function privacyPage(baseUrl) {
   // appendPeriodReceipt): the same words on the card and the MPP record.
   const periodReceipts = `the signed receipts of its ${SUBSCRIPTION_RECEIPTS_KEPT} most recent paid periods (each a record of SHA-256 digests, the amount and the payment reference, kept with the period's statement, which names the subject and the period)`;
   const walletSignInOn = walletSignInEnabled();
+  // The UK company register tools (src/companies-house-switch.js): the
+  // sentences naming Companies House appear only while the tools are offered.
+  const companiesHouseOn = companiesHouseEnabled();
   // PostHog model-call and error events (src/posthog-observability.js): each
   // sentence renders only while its switch is on.
   const aiEventsOn = aiEventsEnabled();
@@ -152,8 +156,6 @@ export function privacyPage(baseUrl) {
 
   const extraCss = `
 .pv-wrap{max-width:760px;margin:0 auto;padding:56px 30px}
-.pv-eyebrow{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:18px}
-.pv-h1{font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.96;margin:0 0 14px}
 .pv-updated{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);margin:0 0 32px}
 .pv-body p,.pv-body li{font-size:var(--fs-prose);line-height:1.6;color:var(--muted)}
 .pv-body p{margin:0 0 14px}
@@ -165,15 +167,13 @@ export function privacyPage(baseUrl) {
 .pv-body b,.pv-body strong{color:var(--ink);font-weight:600}
 .pv-body i{font-style:italic}
 .pv-body code{font-family:var(--font-mono);font-size:var(--fs-sm);background:var(--panel);color:var(--on-panel);padding:2px 7px;border:1px solid var(--hairline)}
-@media(max-width:600px){.pv-h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl) !important}}
 `;
 
   const body = `
 <div class="pv-wrap ml-col">
 <section>
-<div class="pv-eyebrow">$ GET /privacy</div>
-<h1 class="pv-h1">Privacy policy</h1>
-<p class="pv-updated">Agent402 (agent402.tools) - last updated 2026-12-11.</p>
+<h1 class="ml-h1-display pv-h1">Privacy policy</h1>
+<p class="pv-updated">Agent402 (agent402.tools) - last updated 2026-12-13.</p>
 <!--lg-top-->
 </section>
 
@@ -609,7 +609,7 @@ ${walletSignInOn ? `  <li id="wallet-sign-in"><b>Wallet sign-in.</b> You can sig
   the result to you, that seller receives the request it needs to answer, sent and paid for by us.
   A candidate seller may receive a request's inputs unpaid before we pay it, sometimes more than once:
   to check that it can serve the request and to read its price.</li>
-  <li>Some tools return public information about people, such as posts on X. We keep those answers only in the short caches described above. If
+  <li>Some tools return public information about people, such as posts on X${companiesHouseOn ? ", or the officers and persons with significant control on the UK Companies House register (as the register publishes them, with a month and year of birth and never a day). The <code>uk-company</code> tools send the company number or search text to the Companies House API" : ""}. We keep those answers only in the short caches described above. If
   you appear in one and want to object, write to <a href="mailto:help@agent402.tools">help@agent402.tools</a>.</li>
   <li>Card payments and subscriptions are processed by Stripe; transactional email (report links,
   monitor and free alerts) is sent through ZeptoMail, with Resend as a fallback. Report products read public sources named in each
@@ -621,6 +621,7 @@ ${walletSignInOn ? `  <li id="wallet-sign-in"><b>Wallet sign-in.</b> You can sig
   <li>Hosting is on Railway, and the nightly backups described below are stored in object storage there.
   Requests to the site pass through Cloudflare, which sees each request and its answer, with the
   caller's IP address and request headers, on the way to and from our server.
+  On a page Cloudflare does not keep in its cache, and never for a visitor in the European Union, the European Economic Area, the United Kingdom or Switzerland, Cloudflare also measures how fast the page loads, with a script that sets no cookie and stores nothing in your browser; it does not run on a page whose address is a private link.
   Email you send us, including a data or rights request, is received and kept in our mailbox at Zoho Mail.
   On-chain settlement is on Base (Coinbase CDP facilitator) and the other
   per-chain facilitators${gatewayBatched ? "; Circle Gateway batched payments settle off chain at Circle Gateway" : ""}.</li>${directUpstreamParty ? `
@@ -669,7 +670,7 @@ hourly count of refusals made before a payment was verified, or that name an add
 kept privately for ten years, as US sanctions rules require. A record of each payment we refuse on a paid
 route (the day, the first and last time, the tool, the payment rail and network, the refusal's reason code,
 the HTTP status, the price quoted, how many times it repeated that day, for a payment header we could not read
-a one-word description of its format and a band for its length, and for one we could not read or refused for its version the names of the fields it was built of, its x402 version, scheme and network (never the header itself, a signature, an amount or any other value in it), and the
+a one-word description of its format and a band for its length, and for one we could not read, or refused for its version or its transaction's encoding, the names of the fields it was built of, its x402 version, scheme and network (never the header itself, a signature, an amount or any other value in it), and the
 paying wallet only when its payment verified on that request; no IP address, request body or signature) is kept privately for
 ${PAYMENT_REFUSAL_RETENTION_DAYS} days, so we can tell why a payment did not go through after our logs expire. A route-and-execute call's record (the payer's wallet address or credits key id, the outcome and the seller host) is kept privately for ${routerCallKeepDays()} days. The consent a card checkout records (that you accepted
 the terms, asked us to start at once and, for a monitor, agreed to the automatic renewal at the price shown, with the
@@ -686,7 +687,9 @@ the record within ${backupKeepDays()} days.</p>
 on this page is <strong>${LEGAL_ENTITY_NAME}</strong> (formerly ${FORMER_LEGAL_NAME})
 (see <a href="/company">/company</a>).${representatives ? ` ${representatives}` : ""} Our legal bases are: the contract you enter by paying, for a paid
 call or a purchase, a receipt and a refund; our legitimate interest in running and protecting the service, for the operational logs, the record of refused payments,
-rate limiting, abuse control and, outside the regions above, the page counters; our legal obligations and our
+rate limiting, abuse control and, outside the regions above, the page counters; our legitimate interest in giving access to
+public information, for the public posts${companiesHouseOn ? " and public register entries" : ""} about people that some tools return, which come from public sources and which
+anyone named in them can object to; our legal obligations and our
 legitimate interest in not dealing with sanctioned parties, for sanctions screening and the records it keeps;
 and your consent, for the analytics counters and for email alerts,
 which you can withdraw at any time ("analytics choices" at the foot of the page, or the unsubscribe link
@@ -719,14 +722,15 @@ an email address or other information, write to the address below and we will de
 <h2 id="abuse">Abuse &amp; legal requests</h2>
 <p>Wallet addresses associated with <a href="/terms">terms</a> violations may be blocked and retained
 on a blocklist for as long as needed to enforce the block. We disclose information and preserve
-records in response to valid legal process, and report content where the law requires it. When a model
+records in response to valid legal process, and report content where the law requires it. We act on abuse
+reports, including reports from the model providers we use. When a model
 provider refuses an image or video request in a category about minors, or someone reports such content to
 us, we keep a private record for a person to review: the route, the paying wallet or key, the network
 address the request came from, the time, the settlement transaction if any, and the request's text and any
 link it named (no image or other media is kept). The record is kept for one year, or one year from a report
-we make, and the wallet on a reported record is blocked. Requests
+we make, or longer while a legal hold applies, and the wallet on a reported record is blocked. Requests
 and abuse reports: <a href="mailto:help@agent402.tools">help@agent402.tools</a>. Report child sexual exploitation to
-<a href="mailto:safety@agent402.tools">safety@agent402.tools</a>.</p>
+<a href="mailto:safety@agent402.tools">safety@agent402.tools</a>. A report is most useful with the time of the request, the paying wallet or transaction, and the route it used. Never send a wallet key, a password, or a copy of an image or file showing child sexual exploitation: describe it and tell us where you saw it.</p>
 
 <h2 id="contact">Operator &amp; contact</h2>
 <p>Agent402.Tools is operated by <strong><a href="https://havok.holdings" rel="noopener">${LEGAL_ENTITY_NAME}</a></strong> (formerly ${FORMER_LEGAL_NAME}). Contact: <a href="mailto:help@agent402.tools">help@agent402.tools</a>,

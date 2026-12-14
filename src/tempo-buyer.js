@@ -79,6 +79,16 @@ export function methodDetailsRefusal(req) {
     const named = unknown.slice(0, 3).map(plainName).filter(Boolean);
     return `Seller's challenge carries a method detail this wallet does not know${named.length ? ` (${named.join(", ")})` : ""}; nothing was signed`;
   }
+  // Pull only (defaultCredentialFactory): a challenge with no pull mode is
+  // refused here, before any read or signing, whatever mppx's client would
+  // say of it (0.22.3 threw "does not support pull mode"; 0.22.13 skips the
+  // challenge at selection, "No method found"). Absent modes mean mppx's
+  // default, which includes pull; the agent402-mcp wallet reads them the same.
+  const modes = md.supportedModes;
+  if (modes !== undefined && modes !== null) {
+    if (!Array.isArray(modes)) return "Seller's challenge carries unreadable payment modes; nothing was signed";
+    if (!modes.includes("pull")) return "Seller accepts only push-mode Tempo payment, which this wallet does not send; nothing was signed";
+  }
   return null;
 }
 

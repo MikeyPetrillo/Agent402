@@ -17,7 +17,6 @@ export function accessibilityPage(baseUrl) {
   const extraCss = `
 .ac-wrap{max-width:760px;margin:0 auto;padding:56px 30px}
 .ac-eyebrow{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:18px}
-.ac-h1{font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.96;margin:0 0 14px}
 .ac-updated{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);margin:0 0 32px}
 .ac-body p,.ac-body li{font-size:var(--fs-prose);line-height:1.6;color:var(--muted)}
 .ac-body p{margin:0 0 14px}
@@ -27,13 +26,12 @@ export function accessibilityPage(baseUrl) {
 .ac-body a{color:var(--accent);text-decoration:none}
 .ac-body a:hover{text-decoration:underline}
 .ac-body b{color:var(--ink);font-weight:600}
-@media(max-width:600px){.ac-h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl) !important}}
 `;
   const body = `
 <div class="ac-wrap ml-col">
 <section>
 <div class="ac-eyebrow">$ GET /accessibility</div>
-<h1 class="ac-h1">Accessibility statement</h1>
+<h1 class="ml-h1-display ac-h1">Accessibility statement</h1>
 <p class="ac-updated">Agent402 - updated ${ACCESSIBILITY_STATEMENT_DATE}.</p>
 </section>
 <section>

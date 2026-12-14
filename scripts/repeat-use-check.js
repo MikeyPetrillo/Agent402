@@ -18,6 +18,7 @@
 //
 //   BURNER_KEY=0x... POW_SECRET=... node scripts/repeat-use-check.js
 import "../src/tls-distrust-boot.js"; // refuse TLS chains through a distrusted intermediate CA
+import { pushAll } from "./lib/spread-safe.js";
 import { createHmac } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { assertOwnPaidTarget, guardCappedSigning, capFromEnv, checkAccept } from "./lib/buyer-guard.js";
@@ -62,7 +63,7 @@ export function degradedPaths(example, answer, { mayBeNull = [] } = {}, p = "") 
   if (typeOf(example) !== typeOf(answer)) return [`${p || "(answer)"}: ${typeOf(answer)} where the example has ${typeOf(example)}`];
   if (Array.isArray(example)) {
     if (example.length && !answer.length) return [`${p}: empty`];
-    if (example.length && answer.length) out.push(...degradedPaths(example[0], answer[0], { mayBeNull }, `${p}[]`));
+    if (example.length && answer.length) pushAll(out, degradedPaths(example[0], answer[0], { mayBeNull }, `${p}[]`));
     return out;
   }
   if (typeof example === "object") {
@@ -72,7 +73,7 @@ export function degradedPaths(example, answer, { mayBeNull = [] } = {}, p = "") 
       const sub = p ? `${p}.${k}` : k;
       let a = answer[k];
       if (a === undefined && v && typeof v === "object" && !Array.isArray(v) && Object.keys(example).length === 1 && Object.keys(answer).length) a = Object.values(answer)[0];
-      out.push(...degradedPaths(v, a, { mayBeNull }, sub));
+      pushAll(out, degradedPaths(v, a, { mayBeNull }, sub));
     }
   }
   return out;
@@ -141,6 +142,14 @@ async function loadDefs() {
   return kits.flat().filter((t) => t && typeof t.slug === "string" && typeof t.route === "string");
 }
 
+/** The run's exit code from its verdicts: 1 when any tool FAILed (or none
+ *  was checked: a run that read nothing proves nothing), else 0. The workflow's
+ *  buy step exits with it, so a FAIL line ends the job failed. */
+export function exitCodeFor(results) {
+  const list = Array.isArray(results) ? results : [];
+  return !list.length || list.some((r) => !r || r.ok !== true) ? 1 : 0;
+}
+
 async function main() {
   const TARGET = assertOwnPaidTarget(process.env.TARGET_URL || "https://agent402.tools", "repeat-use-check");
   const RUN_MAX = capFromEnv("REPEAT_USE_CHECK_MAX_USD", RUN_MAX_USD_DEFAULT, { script: "repeat-use-check" });
@@ -194,7 +203,7 @@ async function main() {
   }
   const failed = results.filter((r) => !r.ok);
   console.log(`\n${results.length - failed.length} of ${results.length} repeat-use tools answered whole; signed ${(Number(runCap.spentAtomic()) / 1e6).toFixed(3)} USD of a ${RUN_MAX} USD cap`);
-  process.exit(failed.length ? 1 : 0);
+  process.exit(exitCodeFor(results));
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

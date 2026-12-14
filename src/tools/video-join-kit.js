@@ -13,8 +13,9 @@
 // "burn" (drawn into the picture, offered only while VIDEO_JOIN_BURN=on).
 //
 // NO VIDEO DECODER ON THE COPY PATH. Joining is a stream copy: each clip is
-// remuxed (demuxer named: mov) into an MPEG-TS segment at its offset, the
-// segments are concatenated as bytes here, and one mux writes the MP4. Every
+// remuxed (demuxer named: mov) into an MP4 segment, and one mux writes the
+// MP4 from the segments in order through the concat demuxer (an ffconcat list
+// of relative names, its segments readable only as MP4). Every
 // ffmpeg call names the demuxer it reads and passes the audio-only decoder
 // list (media-kit AUDIO_DECODERS) before each -i, so a clip's video stream is
 // copied as packets and never decoded (scripts/test-ffmpeg-novideo.js). The
@@ -36,7 +37,7 @@
 // the one answered busy), each waiting at most QUEUE_WAIT_MS. Every ffmpeg run
 // has a deadline that kills it; each clip's copy is held to its own length
 // (-t) and to what is left of the answer cap (-fs), sized before it is joined
-// and appended by stream, never read whole; the final output is held to the
+// and joined by ffmpeg, never read into memory; the final output is held to the
 // answer cap with -fs and sized before it is read (answer-cap.js).
 //
 // PAYMENT. The clips are read and checked before the voiceover's model call,
@@ -46,9 +47,7 @@
 // not charged (x402 settles after the handler).
 import { execFile } from "node:child_process";
 import { mkdtemp, writeFile, rm, stat } from "node:fs/promises";
-import { createReadStream } from "node:fs";
-import { privateWriteStream } from "../private-file.js";
-import { pipeline } from "node:stream/promises";
+import { privateWriteAtomicAsync } from "../private-file.js";
 import { createCallerTurns, TurnRefused } from "../caller-turns.js";
 import { placeKeysOf, createCallerPlaces, withNetworkKeys, isUnsignedPlaceKey } from "../caller-places.js";
 import { admissionCallerOf, reserveFetchedBytes, currentCallerLeftSignal, ANONYMOUS_CALLER, IN_PROCESS_CALLER } from "../dispatch-caller.js";
@@ -230,13 +229,24 @@ export function __setClipReaderForTest(fn) { readClip = fn || defaultReadClip; }
 let speak = makeTtsHandler(VOICE_TIER);
 export function __setSpeakForTest(fn) { speak = fn || makeTtsHandler(VOICE_TIER); }
 
+/** The line of ffmpeg's stderr that names why a run failed: the first one
+ *  that is not the decoder list refusing a video decoder (expected on every
+ *  copy run) or a repeat count, with its "[muxer @ 0x...]" prefix dropped.
+ *  The last line alone is often a bare summary ("Error initializing output
+ *  stream 0:0 -- ") that hides the cause printed before it. */
+export function ffmpegCause(stderr) {
+  const lines = String(stderr || "").split("\n").map((l) => l.trim()).filter(Boolean)
+    .filter((l) => !/not on whitelist|^Last message repeated/.test(l));
+  return (lines[0] || "").replace(/^\[[^\]]{1,40} @ 0x[0-9a-f]{1,16}\]\s*/i, "");
+}
+
 function runFfmpeg(args, label) {
   return new Promise((resolve, reject) => {
     execImpl("ffmpeg", args, { timeout: RUN_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024, env: childEnv() }, (err, stdout, stderr) => {
       if (!err) return resolve({ stdout, stderr });
       if (err.code === "ENOENT") return reject(bad("ffmpeg is not installed on this server; the video tools are unavailable here", 503));
       if (err.killed || err.signal) return reject(bad(`The ${label} did not finish within ${RUN_TIMEOUT_MS / 1000} s; send fewer or shorter clips.`, 422));
-      reject(bad(`The ${label} could not be written from these clips (${String(stderr || "").split("\n").filter(Boolean).slice(-1)[0]?.slice(0, 160) || "ffmpeg failed"}).`, 422));
+      reject(bad(`The ${label} could not be written from these clips (${ffmpegCause(stderr).slice(0, 160) || "ffmpeg failed"}).`, 422));
     });
   });
 }
@@ -306,7 +316,8 @@ async function probeClip(path, bytes, i) {
   if (v.codec !== "h264") throw bad(`"clips[${i}]" is ${v.codec} video; clips must be H.264 MP4 (the format the video routes make)`, 422);
   if (!(v.width > 0 && v.height > 0)) throw bad(`"clips[${i}]" does not state its picture size`, 422);
   if (!(s.durationSec > 0)) throw bad(`"clips[${i}]" does not state its length`, 422);
-  return { seconds: s.durationSec, width: v.width, height: v.height, aac: (s.streams || []).some((x) => x.type === "audio" && x.codec === "aac") };
+  const a = (s.streams || []).find((x) => x.type === "audio" && x.codec === "aac");
+  return { seconds: s.durationSec, width: v.width, height: v.height, aac: Boolean(a), audioRate: a?.sampleRate ?? null, audioChannels: a?.channels ?? null };
 }
 
 // ---- captions ----------------------------------------------------------------------
@@ -422,32 +433,41 @@ export async function joinClips(input) {
       voice = { path, model: spoken.model || null, voice: spoken.voice || req.voiceover.voice, chars: spoken.chars ?? req.voiceover.text.length, seconds: voiceSeconds };
     }
 
-    // 3. Each clip as an MPEG-TS segment at its offset, video copied as packets.
+    // 3. Each clip as an MP4 segment, video copied as packets on one 90 kHz
+    // timescale, then the segments in order through ffmpeg's concat demuxer.
+    // The demuxer takes the picture size from the first segment's own header,
+    // so the mux never needs a video decoder to learn it: an MPEG-TS
+    // intermediate does (ffmpeg 5.1, the image's, writes no MP4 from it with
+    // the decoder refused: "dimensions not set"). Its auto_convert puts each
+    // segment's own SPS and PPS in band, so clips from different encoders
+    // join. Clip sound is copied when every clip has the same AAC layout (the
+    // demuxer needs one time base per stream), else encoded once to one.
     const keepClipAudio = !voice && clips.every((c) => c.aac);
-    const joined = join(dir, "joined.ts");
-    // One private stream (0600, created new) takes every segment in turn.
-    const joinedOut = privateWriteStream(joined);
-    let offset = 0, joinedBytes = 0;
+    const sameAudio = keepClipAudio && clips.every((c) => c.audioRate === first.audioRate && c.audioChannels === first.audioChannels);
+    const segAudio = !keepClipAudio ? ["-an"] : sameAudio ? ["-map", "0:a:0", "-c:a", "copy"] : ["-map", "0:a:0", "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "128k"];
+    const joined = join(dir, "joined.ffconcat");
+    const list = ["ffconcat version 1.0"];
+    let joinedBytes = 0;
     const tooLarge = () => bad(`The joined video would be larger than the ${capText(ANSWER_MAX_BYTES)} answer limit; send fewer or shorter clips`, 413);
-    try {
     for (let i = 0; i < clips.length; i++) {
-      const seg = join(dir, `s${i}.ts`);
+      const name = `s${i}.mp4`;
+      const seg = join(dir, name);
       // Each copy is held to its clip's own length and to what is left of the
       // answer cap: a clip whose samples repeat one large frame stops there.
       const room = ANSWER_MAX_BYTES - joinedBytes;
       await runFfmpeg(["-hide_banner", "-nostdin", "-v", "error", "-codec_whitelist", AUDIO_DECODERS, "-protocol_whitelist", "file", "-f", "mov", "-i", clips[i].path,
-        "-map", "0:v:0", ...(keepClipAudio ? ["-map", "0:a:0", "-c:a", "copy"] : ["-an"]), "-sn", "-dn", "-map_metadata", "-1",
-        "-c:v", "copy", "-bsf:v", "h264_mp4toannexb", "-output_ts_offset", String(offset), "-muxdelay", "0",
-        "-t", String(clips[i].seconds), "-fs", String(room + 1), "-f", "mpegts", seg], "join");
+        "-map", "0:v:0", ...segAudio, "-sn", "-dn", "-map_metadata", "-1",
+        "-c:v", "copy", "-video_track_timescale", "90000",
+        "-t", String(clips[i].seconds), "-fs", String(room + 1), "-f", "mp4", seg], "join");
       const segBytes = (await stat(seg)).size;
       if (segBytes > room) throw tooLarge();
-      await pipeline(createReadStream(seg), joinedOut, { end: false });
       joinedBytes += segBytes;
-      await rm(seg, { force: true });
-      offset += clips[i].seconds;
+      list.push(`file ${name}`, `duration ${clips[i].seconds}`);
     }
-    } catch (e) { joinedOut.destroy(); throw e; }
-    await new Promise((resolve, reject) => { joinedOut.once("error", reject); joinedOut.end(resolve); });
+    await privateWriteAtomicAsync(joined, list.join("\n") + "\n");
+    // The joined input of the mux below: the concat demuxer (relative names
+    // only, -safe 1) over the segments, which may only be read as MP4
+    // (format_whitelist; the decoder and protocol lists reach each segment too).
 
     // 4. Captions.
     let cues = req.captions?.cues || null;
@@ -458,7 +478,7 @@ export async function joinClips(input) {
     // 5. The one mux.
     const out = join(dir, "out.mp4");
     const tail = ["-t", String(seconds), "-movflags", "+faststart", "-fs", String(ANSWER_MAX_BYTES + 1), "-f", "mp4", out];
-    const audioArgs = voice ? ["-map", "1:a:0", "-c:a", "aac", "-b:a", "128k"] : keepClipAudio ? ["-map", "0:a:0", "-c:a", "copy", "-bsf:a", "aac_adtstoasc"] : ["-an"];
+    const audioArgs = voice ? ["-map", "1:a:0", "-c:a", "aac", "-b:a", "128k"] : keepClipAudio ? ["-map", "0:a:0", "-c:a", "copy"] : ["-an"];
     const voiceIn = voice ? ["-codec_whitelist", AUDIO_DECODERS, "-protocol_whitelist", "file", "-f", "mp3", "-i", voice.path] : [];
     // A voiceover is synthetic speech: the file itself says so (src/ai-generated.js).
     const aiMark = voice ? aiMp4MetadataArgs() : [];
@@ -476,7 +496,7 @@ export async function joinClips(input) {
         graph += `${graph ? ";" : ""}[${last}][${base + i}:v]overlay=x=(W-w)/2:y=H-h-H/20:enable='between(t,${c.start},${c.end})'[${outLabel}]`;
         last = outLabel;
       });
-      await runFfmpeg(["-hide_banner", "-nostdin", "-v", "error", "-codec_whitelist", BURN_DECODERS, "-protocol_whitelist", "file", "-f", "mpegts", "-i", joined, ...voiceIn,
+      await runFfmpeg(["-hide_banner", "-nostdin", "-v", "error", "-codec_whitelist", BURN_DECODERS, "-format_whitelist", "concat,mov", "-protocol_whitelist", "file", "-f", "concat", "-safe", "1", "-i", joined, ...voiceIn,
         ...pngs.flatMap((p) => ["-codec_whitelist", "png", "-protocol_whitelist", "file", "-f", "png_pipe", "-i", p]),
         "-filter_complex", graph, "-map", "[v]", ...audioArgs, "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-threads", "2", "-sn", "-dn", "-map_metadata", "-1", ...aiMark, ...tail], "join");
     } else {
@@ -484,7 +504,7 @@ export async function joinClips(input) {
       let subIn = [];
       if (soft) { const p = join(dir, "c.vtt"); await writeFile(p, vtt); subIn = ["-codec_whitelist", "webvtt", "-protocol_whitelist", "file", "-f", "webvtt", "-i", p]; }
       const subIndex = voice ? 2 : 1;
-      await runFfmpeg(["-hide_banner", "-nostdin", "-v", "error", "-codec_whitelist", AUDIO_DECODERS, "-protocol_whitelist", "file", "-f", "mpegts", "-i", joined, ...voiceIn, ...subIn,
+      await runFfmpeg(["-hide_banner", "-nostdin", "-v", "error", "-codec_whitelist", AUDIO_DECODERS, "-format_whitelist", "concat,mov", "-protocol_whitelist", "file", "-f", "concat", "-safe", "1", "-i", joined, ...voiceIn, ...subIn,
         "-map", "0:v:0", "-c:v", "copy", ...audioArgs, ...(soft ? ["-map", `${subIndex}:s:0`, "-c:s", "mov_text"] : ["-sn"]), "-dn", "-map_metadata", "-1", ...aiMark, ...tail], "join");
     }
     const bytes = await readFileWithin(out, ANSWER_MAX_BYTES, "The joined video", { hint: "send fewer or shorter clips" });

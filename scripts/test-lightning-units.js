@@ -22,6 +22,7 @@
 import "./lib/offline-stores.js";
 import { waitUntil } from "./lib/wait-until.js";
 import { randomBytes, randomInt, createHash } from "node:crypto";
+import { oursMs } from "./lib/ours-clock.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -642,9 +643,9 @@ const L = await import("../src/lightning-rail.js");
       return { status: r.status === 0 && w.status === 0, value, file: join(buyTemp, "lightning-leg-result.txt") };
     };
     const readOrNull = (file) => { try { return LR.readLightningLegResult(file); } catch { return null; } };
-    const t0 = Date.now();
+    const t0 = oursMs();
     const stopped = drive(hang) === 0 ? readOrNull(join(dir, "lightning-leg-result.txt")) : null;
-    ok(stopped?.kind === "warn" && /did not finish/.test(stopped.detail) && Date.now() - t0 < 10_000, `a leg past its deadline is stopped and read as a warn, and the step still ends green (${JSON.stringify(stopped)})`);
+    ok(stopped?.kind === "warn" && /did not finish/.test(stopped.detail) && oursMs() - t0 < 10_000, `a leg past its deadline is stopped and read as a warn, and the step still ends green (${JSON.stringify(stopped)})`);
     const warnHand = handOver();
     ok(warnHand.status && readOrNull(warnHand.file)?.kind === "warn", "the warn reaches the buy job through the job output, whole");
     ok(drive(bad) === 0 && throwsWith(join(dir, "lightning-leg-result.txt"), /without a result/), "a leg that ends with no result leaves none, and the canary reads it as errored");

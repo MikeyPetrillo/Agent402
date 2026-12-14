@@ -12,6 +12,7 @@
 //
 //   node scripts/test-licensed-media.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { pushAll } from "./lib/spread-safe.js";
 import { stubGuardResolver, offlineGuardAnswer } from "./lib/guard-resolver-stub.js";
 import { LICENSED_MEDIA_TOOLS, SEARCH_REST, licenseClassOf, MEDIA_MAX_FILES } from "../src/tools/licensed-media-kit.js";
 import { WALLET_ONLY_SLUGS } from "../src/pow.js";
@@ -98,7 +99,7 @@ try {
     let offset = 0, pages = 0;
     for (;;) {
       const r = await run({ license, limit: 1, offset });
-      seen.push(...r.files.map((f) => f.title));
+      pushAll(seen, r.files.map((f) => f.title));
       pages++;
       if (r.nextOffset === undefined) break;
       ok(r.truncated === true && r.matched > r.returned && r.nextOffset > offset, `${license}: a short page says more is there (${r.nextOffset})`);

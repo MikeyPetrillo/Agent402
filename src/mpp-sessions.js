@@ -92,6 +92,7 @@ import { Session } from "mppx/tempo";
 import { mppProblem, markMppProblem, sendMppProblem, PROBLEM_CONTENT_TYPE } from "./mpp-problem.js";
 import { createSessionStore, sessionStoreMode } from "./mpp-session-store.js";
 import { resolveTempoCurrency, tempoTokenLabel, TEMPO_PATH_USD_ADDRESS } from "./tempo-currencies.js";
+import { FEE_MANAGER_USER_TOKENS_ABI, TEMPO_FEE_MANAGER_ADDRESS, selfPaidFeeToken } from "./tempo-sponsor-fee-token.js";
 import { usdToBaseUnits, usdToTokenDecimalString, baseUnitsToDecimalString } from "./base-units.js";
 import { relayPayerScreen } from "./payer-screen-rails.js";
 import { signingHalted } from "./signing-halt.js";
@@ -99,6 +100,7 @@ import { mppChallengesSuppressed } from "./mpp-fallback.js";
 import { clientGoneBeforeFirstByte } from "./hangup-settlement.js";
 import { NOT_CHARGED } from "./not-charged.js";
 import { responseOnce } from "./response-events.js";
+import { isMppSessionPollingSlug } from "./mpp-session-slugs.js";
 
 export const MPP_SESSION_WIRE = "mpp-session";
 /** The guide page for buyers (src/guides.js), served while sessions are configured. */
@@ -375,12 +377,13 @@ export function mppSessionOfferPublic() {
 // The offer: a tempo/session challenge per currency.
 // ---------------------------------------------------------------------------
 /** Whether a route takes session payments: priced, marked eligible by the
- *  caller, under the per-channel cap, and on the allowlist when one is set. */
+ *  caller, under the per-channel cap, and, when MPP_SESSION_SLUGS is set, on
+ *  that list or on the named polling list (src/mpp-session-slugs.js). */
 export function mppSessionOfferedFor(item, cfg = mppSessionConfig()) {
   if (!item || item.sessionEligible !== true) return false;
   const price = Number(item.priceUsd);
   if (!(price > 0) || price > cfg.channelMaxUsd) return false;
-  if (cfg.slugs.length && !cfg.slugs.includes(item.slug)) return false;
+  if (cfg.slugs.length && !cfg.slugs.includes(item.slug) && !isMppSessionPollingSlug(item.slug)) return false;
   return true;
 }
 
@@ -1577,15 +1580,17 @@ export async function runMppSessionSweep({ log = console.warn, onUnrecovered = (
     // The shared total follows what the channels say (holds in flight on other
     // replicas are counted again as they end, so it never reads low for long).
     await tallySet(unsettled);
-    // The operator's fee funds, in the first currency it could pay fees in.
+    // The operator's fee funds, in the one token its fees are paid in. The
+    // settle and close it sends name no fee token and are not TIP-20
+    // transfers, so the chain charges them in the operator's fee-manager
+    // preference when it has one, else PathUSD (selfPaidFeeToken). A session
+    // currency the fee is never paid in (USDC.e, which anyone can send to the
+    // operator's public address) must not keep this alarm quiet.
     try {
       const { readContract } = await import("viem/actions");
-      let best = 0n;
-      for (const token of currenciesOf()) {
-        const bal = await readContract(client, { address: token, abi: ERC20_BALANCE_OF, functionName: "balanceOf", args: [e.account.address] });
-        if (bal > best) best = bal;
-      }
-      health.operatorLow = best < usdToBaseUnits(cfg.operatorLowUsd, DECIMALS);
+      const pref = await readContract(client, { address: TEMPO_FEE_MANAGER_ADDRESS, abi: FEE_MANAGER_USER_TOKENS_ABI, functionName: "userTokens", args: [e.account.address] });
+      const bal = await readContract(client, { address: selfPaidFeeToken(pref), abi: ERC20_BALANCE_OF, functionName: "balanceOf", args: [e.account.address] });
+      health.operatorLow = bal < usdToBaseUnits(cfg.operatorLowUsd, DECIMALS);
     } catch { /* an unread balance changes nothing */ }
     if (failed) health.sweepFailures++; else health.sweepFailures = 0;
     if (supervision.complete && !failed) { health.lastSweepOk = now; health.settleFailures = 0; }

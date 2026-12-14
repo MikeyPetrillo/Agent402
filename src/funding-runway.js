@@ -59,6 +59,7 @@
 // the report once its newest reading is older than the window: it is not
 // reported, not loaded from the stored document, and deleted from that
 // document by the next write. Its "unknown" never holds the whole word.
+import { minOf } from "./spread-safe.js";
 
 export const RUNWAY_WINDOW_MS = 24 * 3600_000; // the trailing window a spend is fitted over
 export const RUNWAY_SAMPLE_MS = 30 * 60_000; // at most one kept reading per wallet per this
@@ -135,10 +136,10 @@ export function projectRunway(samples, line, {
   if (run.length >= minReadings && runSpan >= minSpanMs) {
     const half = pts[k][0] + runSpan / 2;
     const fits = [run, run.filter((p) => p[0] <= half), run.filter((p) => p[0] >= half)].map(slopeOf);
-    if (!fits.some((x) => x === null)) running = Math.min(...fits.map((x) => -x));
+    if (!fits.some((x) => x === null)) running = minOf(fits.map((x) => -x));
   }
   // Rule 4: a held word is judged on the whole window's fit, a new one on rules 2 and 3.
-  const spendPerDay = Math.max(0, wasSoon ? -slopes[0] : Math.max(running, Math.min(...slopes.map((x) => -x)))) * DAY_MS;
+  const spendPerDay = Math.max(0, wasSoon ? -slopes[0] : Math.max(running, minOf(slopes.map((x) => -x)))) * DAY_MS;
   const base = { readings, spanHours, spendPerDay: round(spendPerDay, 4) };
   if (spendPerDay <= 0) return { status: "ok", ...base, daysLeft: null };
   const daysLeft = (latest - line) / spendPerDay;

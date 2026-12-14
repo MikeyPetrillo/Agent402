@@ -6,6 +6,7 @@
 // answered and run exactly as before: a place, a company or a country a
 // query names is a value the tool takes, never a reason to call it a miss.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { oursMs } from "./lib/ours-clock.js";
 const { routeQuery, routeQueryAsync, _cacheForTests } = await import("../src/x402-index.js");
 const { capabilityGap, gapNamedBy, CAPABILITY_GAPS, handOffGap, handOffFamilyOf } = await import("../src/capability-gaps.js");
 const { findTools } = await import("../src/find.js");
@@ -402,9 +403,9 @@ ok(POSITIVE.length >= 25 && NEGATIVE.length >= 25 && new Set([...POSITIVE, ...NE
   }
   cache.clear();
   for (const s of [`price of ${"bitcoin ".repeat(60)}on ${"a ".repeat(100)}date`, `${"historical ".repeat(40)}coin price`, `${"2021 01 ".repeat(60)}btc price`, `coin price ${"on the given ".repeat(35)}day`]) {
-    const t0 = performance.now();
+    const t0 = oursMs();
     capabilityGap(s); gapNamedBy(COIN, s, s);
-    ok(performance.now() - t0 < 50, `a ${s.length}-character hostile coin query is read in bounded time`);
+    ok(oursMs() - t0 < 50, `a ${s.length}-character hostile coin query is read in bounded time`);
   }
 }
 
@@ -599,15 +600,15 @@ ok(POSITIVE.length >= 25 && NEGATIVE.length >= 25 && new Set([...POSITIVE, ...NE
       }
     }
     for (const s of [`${"stock ".repeat(120)}price`, `${"current ".repeat(80)}stock quote`, `aapl ${"price ".repeat(120)}`]) {
-      const t0 = performance.now();
+      const t0 = oursMs();
       capabilityGap(s); gapNamedBy(QUOTE, s, s);
-      ok(performance.now() - t0 < 50, `a ${s.length}-character hostile stock price query is read in bounded time`);
+      ok(oursMs() - t0 < 50, `a ${s.length}-character hostile stock price query is read in bounded time`);
     }
   }
   for (const s of [`${"stock ".repeat(80)}price history`, `${"historical ".repeat(40)}stock price`, `aapl ${"price ".repeat(90)}history`, `stock price history ${"of the ".repeat(60)}`]) {
-    const t0 = performance.now();
+    const t0 = oursMs();
     capabilityGap(s); gapNamedBy(STOCK, s, s);
-    ok(performance.now() - t0 < 50, `a ${s.length}-character hostile stock query is read in bounded time`);
+    ok(oursMs() - t0 < 50, `a ${s.length}-character hostile stock query is read in bounded time`);
   }
 }
 
@@ -618,9 +619,9 @@ for (const [slug, name, want] of [["ip-geolocation", "IP geolocation", true], ["
 }
 // Bounded on hostile text.
 for (const s of [`where is ${"a ".repeat(240)}ip`, `${"where is ".repeat(60)}ip for`, `${" ip ".repeat(120)}location`, "1.1.1.".repeat(90), `${"country of an ".repeat(40)}ip`, `ip ${"to ".repeat(200)}city`]) {
-  const t0 = performance.now();
+  const t0 = oursMs();
   capabilityGap(s); gapNamedBy(CAPABILITY_GAPS[0], s, s);
-  ok(performance.now() - t0 < 50, `a ${s.length}-character hostile query is read in bounded time`);
+  ok(oursMs() - t0 < 50, `a ${s.length}-character hostile query is read in bounded time`);
 }
 
 // ---- tasks whose data or delivery this host does not sell ----
@@ -897,9 +898,9 @@ for (const s of [`where is ${"a ".repeat(240)}ip`, `${"where is ".repeat(60)}ip 
   }
   // Bounded on hostile text.
   for (const s of [`${"send a ".repeat(80)}sms`, `${"youtube ".repeat(80)}transcript`, `${"make an ".repeat(70)}phone call`, `${"find the ".repeat(70)}work email of`, `${"enrich ".repeat(80)}person`, `send ${"a ".repeat(200)}letter`, `${"track a ".repeat(60)}package`, `track ${"my ".repeat(160)}package`, `${"flight ".repeat(70)}status`, `${"price of the ".repeat(38)}hotel`, `${"search for ".repeat(45)}flights`, `${"google ".repeat(90)}maps`]) {
-    const t0 = performance.now();
+    const t0 = oursMs();
     capabilityGap(s); for (const g of CAPABILITY_GAPS) gapNamedBy(g, s, s);
-    ok(performance.now() - t0 < 50, `a ${s.length}-character hostile query is read in bounded time`);
+    ok(oursMs() - t0 < 50, `a ${s.length}-character hostile query is read in bounded time`);
   }
 }
 

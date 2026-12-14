@@ -21,6 +21,7 @@ const fail = (msg) => { console.error("FAIL:", msg); process.exit(1); };
 const ok = (cond, msg) => { if (!cond) fail(msg); pass++; };
 const text = (r) => r.content?.map((c) => (c.type === "text" ? c.text : `<${c.type}>`)).join("\n") ?? "";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (fn, ms = 20_000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await fn()) return true; await sleep(20); } return false; };
 const dirs = [];
 const tmp = () => { const d = mkdtempSync(join(tmpdir(), "a402-race-")); dirs.push(d); return d; };
 
@@ -33,7 +34,7 @@ const offer = (path, amount) => Buffer.from(JSON.stringify({
 const row = (slug) => ({ slug, method: "POST", path: `/api/${slug}`, price: "$0.01", description: slug, category: "util", computePayable: false });
 const SLUGS = ["cred", "cred-drop", "cred-502", "cred-502-nc", "pay", "charged-first"];
 
-const seen = { credDebits: 0, credDrop: 0, cred502: 0, paySigned: 0, fetchPaid: 0, chargedSigs: [] };
+const seen = { credDebits: 0, credDrop: 0, cred502: 0, paySigned: 0, fetchPaid: 0, chargedSigs: [], holdFetch: false, heldFetch: [] };
 const SETTLED = Buffer.from(JSON.stringify({ success: true, transaction: "0x" + "cd".repeat(32), network: "eip155:8453" })).toString("base64");
 let resendArrived, releaseResend;
 const resetResend = () => {
@@ -50,7 +51,14 @@ const stub = createServer((req, res) => {
   if (path === "/api/skill-packs.json") return send(200, { packs: [] });
   // pay.fetch to Agent402's own origin: an x402 route that answers paid after 250 ms.
   if (path.startsWith("/fetch/")) {
-    if (req.headers["payment-signature"] || req.headers["x-payment"]) { seen.fetchPaid++; return setTimeout(() => { res.writeHead(200, { "Content-Type": "application/json", "PAYMENT-RESPONSE": SETTLED }); res.end(JSON.stringify({ ok: true })); }, 250); }
+    if (req.headers["payment-signature"] || req.headers["x-payment"]) {
+      seen.fetchPaid++;
+      const answer = () => { res.writeHead(200, { "Content-Type": "application/json", "PAYMENT-RESPONSE": SETTLED }); res.end(JSON.stringify({ ok: true })); };
+      // A held path answers only once the test lets it, so its payment is in
+      // flight for as long as the test needs, whatever the machine's load.
+      if (seen.holdFetch) { seen.heldFetch.push(answer); return; }
+      return setTimeout(answer, 250);
+    }
     res.writeHead(402, { "Content-Type": "application/json", "PAYMENT-REQUIRED": offer(path, 10000) }); return res.end("{}");
   }
   const slug = path.slice(5);
@@ -224,10 +232,15 @@ try {
     // A catalog.call made while pay.fetch payments are in flight counts them.
     const c = await connect({ AGENT_KEY: "0x" + "11".repeat(32), AGENT402_BUDGET: "0.02" });
     try {
-      seen.fetchPaid = 0; seen.paySigned = 0;
+      seen.fetchPaid = 0; seen.paySigned = 0; seen.holdFetch = true; seen.heldFetch = [];
       const pf = [0, 1].map((i) => c.callTool({ name: "pay.fetch", arguments: { url: `${STUB}/fetch/m${i}` } }));
-      await sleep(150);
+      // Both payments have reached the seller, which holds its answers: both
+      // are in flight when the catalog call is made.
+      const inFlight = await until(() => seen.heldFetch.length === 2);
+      ok(inFlight, `control: both pay.fetch payments reach the seller (${seen.heldFetch.length})`);
       const cc = await call(c, "pay");
+      seen.holdFetch = false;
+      for (const answer of seen.heldFetch.splice(0)) answer();
       const out = await Promise.all(pf);
       ok(out.every((r) => statusOf(r) === "paid") && seen.fetchPaid === 2, `control: both pay.fetch calls are paid (${out.map(statusOf)})`);
       ok(cc.isError && /session budget exhausted/.test(text(cc)) && seen.paySigned === 0, `a catalog.call made while pay.fetch holds the budget is refused unsigned: ${text(cc).slice(0, 200)}`);

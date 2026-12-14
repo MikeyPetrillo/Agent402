@@ -20,12 +20,34 @@
 // navigation), and an image on a host that is neither the page's own site nor
 // a host the page itself loads its pictures from. The page's own main picture
 // (its og:image) is never a logo or a banner.
+import { maxOf } from "./spread-safe.js";
 
 export const PAGE_STATUSES = Object.freeze(["ok", "blocked", "rate_limited", "server_error", "not_found", "http_error", "timeout", "dns", "unreachable"]);
 const STATUS_SET = new Set(PAGE_STATUSES);
 export const isPageStatus = (v) => typeof v === "string" && STATUS_SET.has(v);
 
 export const SKIP_REASONS = Object.freeze(["tracking_pixel", "beacon", "below_min_width", "logo", "banner", "off_host"]);
+
+// A bot challenge the answer's own headers declare, never guessed from body
+// text: a narrow named list of the edge services that say so in a header.
+// Cloudflare sets cf-mitigated: challenge; Vercel's firewall sets
+// x-vercel-mitigated: challenge; AWS WAF sets x-amzn-waf-action: challenge or
+// captcha (that one answers 202, so an "ok" status can be a challenge too).
+export const CHALLENGE_HEADERS = Object.freeze([
+  ["cf-mitigated", /^challenge$/i],
+  ["x-vercel-mitigated", /^challenge$/i],
+  ["x-amzn-waf-action", /^(?:challenge|captcha)$/i],
+]);
+/** True when a response's headers declare a bot challenge. `get(name)` reads
+ *  one header (a Fetch Headers' get, or a lower-cased record's lookup). */
+export function challengeByHeaders(get) {
+  if (typeof get !== "function") return false;
+  return CHALLENGE_HEADERS.some(([name, re]) => {
+    let v = null;
+    try { v = get(name); } catch { v = null; }
+    return typeof v === "string" && re.test(v.trim());
+  });
+}
 
 // Why a site refused a page (pageStatus blocked), in one fixed word.
 export const BLOCKED_REASONS = Object.freeze(["http_401", "http_403", "bot_check", "robots_txt"]);
@@ -209,7 +231,7 @@ export function cdnHostsOf(rows, pageSites) {
     if (h && !pageSites.has(siteOf(h))) count.set(h, (count.get(h) || 0) + 1);
   }
   const total = rows.length;
-  const top = Math.max(0, ...count.values());
+  const top = Math.max(0, maxOf(count.values()));
   const ownMost = rows.filter((r) => pageSites.has(siteOf(hostOf(r.url)))).length;
   return [...count].filter(([, n]) => n >= 2 && (n * 4 >= total || (n === top && n > ownMost))).map(([h]) => h).sort();
 }

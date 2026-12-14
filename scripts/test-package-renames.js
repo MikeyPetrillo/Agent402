@@ -12,6 +12,7 @@
 //  - the publish job publishes the forwarding releases after every new name and
 //    its trusted-publisher probe reads renamed/.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 import { readFileSync, readdirSync, existsSync, mkdtempSync, mkdirSync, symlinkSync, rmSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { join } from "node:path";
@@ -169,7 +170,7 @@ for (const r of PACKAGE_RENAMES) {
   const steps = wf.jobs?.publish?.steps || [];
   const names = steps.map((s) => String(s.name || ""));
   const fwd = names.findIndex((n) => /forwarding releases to npm$/.test(n));
-  const lastNew = Math.max(...PACKAGE_RENAMES.filter((r) => r.registry === "npm").map((r) => names.indexOf(`Publish ${r.name} to npm`)));
+  const lastNew = maxOf(PACKAGE_RENAMES.filter((r) => r.registry === "npm").map((r) => names.indexOf(`Publish ${r.name} to npm`)));
   ok(PACKAGE_RENAMES.filter((r) => r.registry === "npm").every((r) => names.includes(`Publish ${r.name} to npm`)), "the publish job publishes every new name");
   ok(fwd > lastNew && lastNew >= 0, `the forwarding releases publish after every new name (${fwd} > ${lastNew})`);
   const run = String(steps[fwd]?.run || "");

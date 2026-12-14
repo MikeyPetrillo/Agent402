@@ -17,6 +17,7 @@ import {
   bundleLegAnswer, bundleOutageVerdict, declaresUpstreamHosts, legRefusalStatus,
   hollowAnswerVerdict, HOLLOW_READS, declaredSourceVerdict, RUNNER_SOURCE_READS, packOutageVerdict, packUpstreamHosts,
   directReadWithin, timeoutDeadlineMs, upstreamDnsForSlug, declaresUpstreamDns, runnerDnsRead, RUNNER_PUBLIC_RESOLVERS, serverLogStepVerdict,
+  isMarkedOutage, MARKED_SOURCE_READS, directMarkedReadFails,
 } from "./lib/upstream-outage.js";
 import { certLogTimeoutMessage, CERT_LOG_WINDOW_MS } from "../src/tools/network-kit2.js";
 import { createPackGrader } from "./lib/pack-sweep-grade.js";
@@ -79,6 +80,69 @@ try {
     ok(v6.verdict === "upstream" && /an object, not a list/.test(v6.evidence), `a 200 that is not a list to the runner is excused (${v6.evidence || v6.reason})`);
     const v7 = await ct({ body: empty, readFails: statusOnly, readAnswer: answer(404, "<html>502 Bad Gateway</html>") });
     ok(v7.verdict === "upstream", `crt.sh's mislabelled 404 to the runner is excused (${v7.evidence || v7.reason})`);
+  }
+
+  // ---- a marked source outage (sourceOutage on the answer): read by the runner's own call
+  {
+    const { toolErrorFields } = await import("../src/tool-error-fields.js");
+    const marked = (statusCode, extra = {}) => toolErrorFields(Object.assign(new Error("x"), { statusCode, sourceOutage: true, ...extra }));
+    ok(marked(502).sourceOutage === true && marked(503).sourceOutage === true && marked(504).sourceOutage === true, "an error marked sourceOutage answers the field on a 502, 503 or 504");
+    ok(!("sourceOutage" in marked(500)) && !("sourceOutage" in marked(400)) && !("sourceOutage" in toolErrorFields(Object.assign(new Error("x"), { statusCode: 503 }))) && !("sourceOutage" in toolErrorFields(Object.assign(new Error("x"), { statusCode: 503, sourceOutage: "yes" }))), "control: a 500, a 400, an unmarked 503 or a mark that is not true answers no field");
+    // The tools mark only their source's failure, never a request of ours.
+    const sol = readFileSync(join(ROOT, "src", "tools", "solana-intel-kit.js"), "utf8");
+    ok(sol.includes("...(why === \"deadline\" || why === \"unreachable\" ? { sourceOutage: true } : {})") && sol.includes("const why = stage1.unread.get(poolKeys[0]);"), "sol-price marks its lane's outage only when the lane did not answer or could not be reached (a refused read covers a request we built)");
+    const media = readFileSync(join(ROOT, "src", "tools", "licensed-media-kit.js"), "utf8");
+    ok(media.includes("PARAMETER_ERROR.test(code) ? {} : { sourceOutage: true }"), "licensed-media-search marks a refused search unless its code names a parameter");
+    const enrich = readFileSync(join(ROOT, "src", "tools", "enrich-kit.js"), "utf8");
+    ok(/if \(res\.status >= 500\) throw outage\(/.test(enrich) && /if \(res\.status === 429\) throw outage\(/.test(enrich) && /throw bad\(`\$\{upstream\} refused the request \(HTTP 403\)`, 502\);/.test(enrich), "the Wikimedia read marks its source's 5xx and 429, never its plain 403");
+    ok(declaresUpstreamHosts("sol-price") && upstreamHostsForSlug("sol-price").has("solana-rpc.publicnode.com") && Object.hasOwn(MARKED_SOURCE_READS, "solana-rpc.publicnode.com"), "sol-price declares the keyless Solana lane, which has a runner read");
+    ok(declaresUpstreamHosts("licensed-media-search") && upstreamHostsForSlug("licensed-media-search").has("commons.wikimedia.org") && Object.hasOwn(MARKED_SOURCE_READS, "commons.wikimedia.org"), "licensed-media-search declares Commons, which has a runner read");
+    const { PUBLICNODE_RPCS } = await import("../src/rpc-terms.js");
+    const { COMMONS_API } = await import("../src/tools/enrich-kit.js");
+    ok(MARKED_SOURCE_READS["solana-rpc.publicnode.com"].url === PUBLICNODE_RPCS.solana && MARKED_SOURCE_READS["commons.wikimedia.org"].url.startsWith(`${COMMONS_API}?`), "the runner reads the same keyless lane and the same API the tools read");
+    ok(isMarkedOutage(503, { error: "x", sourceOutage: true }) && !isMarkedOutage(500, { sourceOutage: true }) && !isMarkedOutage(503, { error: "x" }) && !isMarkedOutage(503, { sourceOutage: "true" }), "a marked outage is a 502, 503 or 504 that carries sourceOutage: true");
+    let calls = 0;
+    const read = (fails) => async (entry) => { calls++; ok(typeof entry?.url === "string" && typeof entry.answers === "function", "the runner's read is a listed entry"); return fails; };
+    const solBody = { error: "Solana token prices could not be computed: the Solana RPC did not answer within its deadline - retry shortly", sourceOutage: true };
+    const mediaBody = { error: "Wikimedia Commons could not run this search - retry shortly", sourceOutage: true };
+    const verdictOf = (o) => upstreamOutageVerdict({ slug: "sol-price", status: 503, body: solBody, t0: 900, t1: 1100, logPath: join(work, "no-such-log.jsonl"), ...o });
+    let v = await verdictOf({ readMarkedFails: read(true) });
+    ok(v.verdict === "upstream" && /solana-rpc\.publicnode\.com/.test(v.evidence) && /getSlot/.test(v.evidence), `sol-price's marked outage while the node fails the runner's own call too: excused (${v.evidence || v.reason})`);
+    v = await verdictOf({ readMarkedFails: read(false) });
+    ok(v.verdict === "fail" && /answers the runner's own JSON-RPC getSlot call/.test(v.reason), `control: the same answer while the node answers the runner FAILS (${v.reason})`);
+    v = await verdictOf({ slug: "licensed-media-search", status: 502, body: mediaBody, readMarkedFails: read(true) });
+    ok(v.verdict === "upstream" && /commons\.wikimedia\.org/.test(v.evidence), `licensed-media-search's marked refusal while Commons fails the runner's own search too: excused (${v.evidence || v.reason})`);
+    v = await verdictOf({ slug: "licensed-media-search", status: 502, body: mediaBody, readMarkedFails: read(false) });
+    ok(v.verdict === "fail" && /commons\.wikimedia\.org answers the runner's own GET read/.test(v.reason), `control: the same answer while Commons answers the runner FAILS (${v.reason})`);
+    calls = 0;
+    v = await verdictOf({ slug: "licensed-media-search", status: 502, body: { error: mediaBody.error }, readMarkedFails: read(true) });
+    ok(v.verdict === "fail" && v.reason === "not an upstream-error answer" && calls === 0, `control: the same words with no mark FAIL without a read, whatever the source does (${v.reason})`);
+    v = await verdictOf({ body: { error: "Internal error", sourceOutage: true }, status: 500, readMarkedFails: read(true) });
+    ok(v.verdict === "fail" && calls === 0, "control: a marked 500 FAILS while the source fails the runner");
+    v = await verdictOf({ slug: "sol-token-pairs", readMarkedFails: read(true) });
+    ok(v.verdict === "fail" && calls === 0, `control: a marked answer from a tool that declares no host the runner reads FAILS (${v.reason})`);
+    // A stub tree: the mark never excuses a tool that does not declare the source.
+    const markRoot = join(work, "mark-root");
+    mkdirSync(join(markRoot, "src", "tools"), { recursive: true });
+    writeFileSync(join(markRoot, "src", "tools", "sol-stub-kit.js"), `export const T = [{ route: "POST /api/sol-price", slug: "sol-price", upstreamHosts: ["api.dexscreener.com"], handler: () => read() }, { route: "POST /api/x-media", slug: "x-media", handler: () => read("https://commons.wikimedia.org/w/api.php") }];\n`);
+    v = await verdictOf({ root: markRoot, readMarkedFails: read(true) });
+    ok(v.verdict === "fail" && /declares no host the runner can read/.test(v.reason) && calls === 0, `control: a definition that does not declare the source FAILS (${v.reason})`);
+    v = await verdictOf({ root: markRoot, slug: "x-media", status: 502, body: mediaBody, readMarkedFails: read(true) });
+    ok(v.verdict === "fail" && /declares no upstream host/.test(v.reason) && calls === 0, `control: a host only named in the handler, not declared, FAILS (${v.reason})`);
+    // The runner's reads themselves, against loopback stubs.
+    const node = (status, text) => listen((req, res) => { let b = ""; req.on("data", (c) => { b += c; }); req.on("end", () => { node.last = { method: req.method, body: b }; res.writeHead(status, { "content-type": "application/json" }); res.end(text); }); });
+    const live = await node(200, '{"jsonrpc":"2.0","result":123456,"id":1}');
+    const sick = await node(200, '{"jsonrpc":"2.0","error":{"code":-32005,"message":"behind"},"id":1}');
+    const gone = await node(503, "busy");
+    const rpcAt = (s2) => ({ ...MARKED_SOURCE_READS["solana-rpc.publicnode.com"], url: `http://127.0.0.1:${s2.address().port}/` });
+    ok(!(await directMarkedReadFails(rpcAt(live))) && node.last?.method === "POST" && JSON.parse(node.last.body).method === "getSlot", "the runner's JSON-RPC read (a POST of getSlot) of a node that answers a slot does not fail");
+    ok(await directMarkedReadFails(rpcAt(sick)) && await directMarkedReadFails(rpcAt(gone)) && await directMarkedReadFails({ ...rpcAt(live), url: "http://127.0.0.1:1/" }), "a JSON-RPC error with no result, a 503 or no answer fails the runner's read");
+    const apiUp = await node(200, '{"batchcomplete":true,"query":{"search":[{"title":"File:Lighthouse.jpg"}]}}');
+    const apiErr = await node(200, '{"error":{"code":"internal_api_error_Elastica","info":"search backend"}}');
+    const apiAt = (s2) => ({ ...MARKED_SOURCE_READS["commons.wikimedia.org"], url: `http://127.0.0.1:${s2.address().port}/w/api.php?action=query` });
+    ok(!(await directMarkedReadFails(apiAt(apiUp))) && node.last?.method === "GET", "the runner's Commons read (a GET) of an API that answers a search does not fail");
+    ok(await directMarkedReadFails(apiAt(apiErr)) && await directMarkedReadFails(apiAt(gone)) && await directMarkedReadFails(apiAt(live)), "an API error answer, a 503, or a 200 that holds no search fails the runner's read");
+    for (const s2 of [live, sick, gone, apiUp, apiErr]) s2.close();
   }
 
   // ---- keyed requests are never re-read

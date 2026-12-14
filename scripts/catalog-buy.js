@@ -87,6 +87,7 @@
 // The pure parts (catalog, plan, rotation, grading, exit code, summary) are
 // exported and unit-tested offline by scripts/test-catalog-buy.js against a stub
 // server and a fake payer; importing this module never spends anything.
+import { maxOf } from "./lib/spread-safe.js";
 import { createHmac } from "node:crypto";
 import { appendFileSync, writeFileSync, realpathSync, mkdirSync } from "node:fs";
 import { join, dirname } from "node:path";
@@ -356,7 +357,7 @@ const sortRows = (rows) => [...rows].sort((a, b) => rank(a) - rank(b) || a.slug.
 export function summaryTable(results) {
   const rows = sortRows(results).map((r) => [r.slug, usd(r.usd), r.status == null ? "-" : String(r.status), r.grade, r.ms == null ? "-" : String(r.ms)]);
   const head = ["slug", "price", "status", "grade", "ms"];
-  const w = head.map((h, i) => Math.max(h.length, ...rows.map((r) => r[i].length)));
+  const w = head.map((h, i) => Math.max(h.length, maxOf(rows.map((r) => r[i].length))));
   const line = (cells) => cells.map((c, i) => (i === 1 || i === 4 ? c.padStart(w[i]) : c.padEnd(w[i]))).join("  ");
   return [line(head), line(w.map((n) => "-".repeat(n))), ...rows.map(line)].join("\n");
 }

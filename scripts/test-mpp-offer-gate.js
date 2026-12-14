@@ -32,6 +32,7 @@ import { Challenge } from "mppx";
 import { readFileSync } from "node:fs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 let pass = 0;
 let srv = null;
@@ -308,9 +309,9 @@ try {
     ok(mppOffersWithheldFor(req(HTTPX, { "accept-payment": v })) === true, `Accept-Payment: ${JSON.stringify(v.length > 40 ? `${v.slice(0, 20)}... (${v.length})` : v)} does not opt in`);
   }
   {
-    const t0 = performance.now();
+    const t0 = oursMs();
     for (const v of ["a/".repeat(40000), `${" ".repeat(40000)}a`, `${"a".repeat(40000)} /`, `a/a;${"q=".repeat(20000)}`, `${",".repeat(40000)}x`]) requestOptsIntoMppOffers({ headers: { "accept-payment": v } });
-    const ms = performance.now() - t0;
+    const ms = oursMs() - t0;
     ok(ms < 200, `five 40k-character hostile Accept-Payment values are read in ${ms.toFixed(1)} ms`);
   }
   ok(mppOffersWithheldFor(req(HTTPX, { authorization: "Payment abc" })) === false, "a request carrying an MPP credential is not withheld");

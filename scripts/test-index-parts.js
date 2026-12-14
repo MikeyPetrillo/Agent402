@@ -11,6 +11,7 @@
 //   - parts from another save (a hash the header does not name, or a stored
 //     hash that is not the named one) are refused, never mixed in.
 import "./lib/offline-stores.js"; // per-process backends whatever the caller exports
+import { maxOf } from "./lib/spread-safe.js";
 import { PART_TOOLS, PARTS_COLLECTION, splitEntry, assembleEntry, changedPartHashes, orphanPartIds, isParted, isPartedHeader, headerPartIds, partId, parsePartId, partHash, canonicalJson } from "../src/index-parts.js";
 import { deepStrictEqual } from "node:assert";
 
@@ -55,7 +56,7 @@ ok(parts.every((p) => p.hash === partHash(canonicalJson(JSON.parse(p.text).tools
   ok(r.header.parts.hashes.join() === o.header.parts.hashes.join() && JSON.stringify(reordered[0]) !== JSON.stringify(tools[0]), "a copy read back with its keys reordered hashes as the same parts");
   ok(canonicalJson({ b: 1, a: [{ d: 1, c: 2 }] }) === '{"a":[{"c":2,"d":1}],"b":1}' && canonicalJson([1, , 3]) === "[1,null,3]", "the canonical text sorts keys at every depth and writes a hole as null");
 }
-const largest = Math.max(...parts.map((p) => p.text.length));
+const largest = maxOf(parts.map((p) => p.text.length));
 ok(largest < 8 * 1_048_576, `the largest part row is ${(largest / 1_048_576).toFixed(1)} MB of text, far under the large-row limit`);
 const stored = new Map(parts.map((p) => [p.hash, asStored(JSON.parse(p.text))]));
 const assembled = assembleEntry(ORIGIN, asStored(header), stored);

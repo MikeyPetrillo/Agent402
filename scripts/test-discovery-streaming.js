@@ -16,6 +16,7 @@
 //      processes and requires the streaming path to hold materially less.
 // Offline: the discovery fetcher is replaced through its test seam.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { pushAll } from "./lib/spread-safe.js";
 import { spawnSync } from "node:child_process";
 import { childJson } from "./lib/child-json.js";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -88,7 +89,7 @@ function stubRegistry({ total, version = 1, failAtOffset = -1, origins = 3000, o
     if (offset === failAtOffset) throw Object.assign(new Error("Upstream returned HTTP 502"), { statusCode: 502 });
     const items = [];
     for (let i = offset; i < Math.min(total, offset + limit); i++) items.push(makeItem(i, { version, origins }));
-    if (extra && offset === 0) items.push(...extra);
+    if (extra && offset === 0) pushAll(items, extra);
     // Parsed from text, as the real fetcher does.
     return JSON.parse(JSON.stringify({ x402Version: 2, items, pagination: { limit, offset, total } }));
   };

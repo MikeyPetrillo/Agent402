@@ -2,6 +2,7 @@
 // A report synthesis that stops for length is retried once inside the budget
 // and, failing that, trimmed to a complete block and marked. Offline.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 import { readFileSync, readdirSync } from "node:fs";
 import { REPORT_TIERS } from "../src/report-tiers.js";
 import { LINKEDIN_WORDS } from "../src/tools/linkedin-article-kit.js";
@@ -48,7 +49,7 @@ ok(trimToCompleteBlock("only a partial line with no break") === "only a partial 
 // LinkedIn article takes a length option, so its longest target is the one
 // checked.
 const wordsOf = (w) => Number(String(w ?? "").replace(/[^0-9]/g, ""));
-const tierWords = (slug, t) => (t.words ? wordsOf(t.words) : slug === "linkedin-article" ? Math.max(...Object.values(LINKEDIN_WORDS).map(wordsOf)) : 0);
+const tierWords = (slug, t) => (t.words ? wordsOf(t.words) : slug === "linkedin-article" ? maxOf(Object.values(LINKEDIN_WORDS).map(wordsOf)) : 0);
 const reportSlugs = Object.keys(REPORT_TIERS);
 ok(reportSlugs.length >= 18, `the report-tier registry lists every priced report (${reportSlugs.length})`);
 for (const [slug, t] of Object.entries(REPORT_TIERS)) {

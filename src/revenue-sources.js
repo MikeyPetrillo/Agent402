@@ -30,7 +30,7 @@
 // Every counted row (src/paid-rails.js COUNTED_RAILS) lands in exactly one
 // source, so the breakdown's total is the public sales total
 // (salesSummary's external revenueUsd) for the same window.
-import { RAILS, GATED_RAILS, railKey, chainDisplayName } from "./rails.js";
+import { RAILS, GATED_RAILS, RETIRED_RAILS, railKey, chainDisplayName } from "./rails.js";
 import { NON_DOLLAR_ASSET_META } from "./non-dollar-assets.js";
 import { isCountedRail } from "./paid-rails.js";
 import { cashcatAcceptOn } from "./cashcat-accept.js";
@@ -85,7 +85,8 @@ export function awsSourceShown({ offered = awsMarketplaceOffered(), sales = 0 } 
 export function _forgetAwsSalesForTest() { awsSalesSeen = false; }
 export const SOURCES_NOTE = "Each sale is counted once, under one source, at the price its buyer paid; the total is the same sales total /api/sales reports for the window.";
 
-const ALL_RAILS = [...RAILS, ...GATED_RAILS];
+// Retired rails stay here so a past sale on one still maps to its chain.
+const ALL_RAILS = [...RAILS, ...GATED_RAILS, ...RETIRED_RAILS];
 const RAIL_BY_CAIP = new Map(ALL_RAILS.map((r) => [String(r.caip2 || "").toLowerCase(), r]));
 const RAIL_BY_KEY = new Map(ALL_RAILS.map((r) => [railKey(r), r]));
 

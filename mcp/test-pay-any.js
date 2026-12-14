@@ -18,7 +18,7 @@ import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { createPayAny, privateAddress } from "./pay-any.js";
-import { OutsideCaps, outsideCapOf } from "./outside-caps.js";
+import { OutsideCaps, outsideCapOf, sellerKeys, canonicalHost } from "./outside-caps.js";
 import { checkSeller } from "./seller-check.js";
 import { readReceipts } from "./receipt-log.js";
 import { SpendLedger } from "./spend-ledger.js";
@@ -267,6 +267,17 @@ routes.set("/c", { version: 2, amount: 15000 });
   routes.set("/c3", { version: 2, amount: 15000, payTo: PAYTO2 });
   // The same host under a new payTo is still the same seller.
   ok((await sel.payFetch({ url: `${SELLER}/c3` })).setting === "AGENT402_OUTSIDE_MAX_PER_SELLER_DAY", "a new payTo on the same host does not reset the seller's day");
+  // One seller however its host is spelled: case, trailing dots, a port, an IDN.
+  {
+    const spellings = ["seller.example", "SELLER.example.", "seller.example..", "seller.example:443", "seller.example.:8443"];
+    ok(spellings.every((h) => sellerKeys({ payTo: "0xaa", host: h })[1] === "host:seller.example"), `every spelling of a host is one per-seller key (${spellings.map((h) => canonicalHost(h)).join(", ")})`);
+    ok(canonicalHost("bücher.example") === canonicalHost("xn--bcher-kva.example") && canonicalHost("other.example") !== canonicalHost("seller.example"), "an IDN and its punycode are one seller; control: another host is another seller");
+    const dotCaps = new OutsideCaps({ file: join(tmp(), "spend.json"), env: {} });
+    for (let i = 0; i < 4; i++) { const r = dotCaps.reserve(0.5, { payTo: "0x" + "1".repeat(40), host: "seller.example" }); dotCaps.finish(r.hold, { spent: true }); }
+    const dot = dotCaps.reserve(0.5, { payTo: "0x" + "3".repeat(40), host: "seller.example." });
+    ok(dot.refusal?.setting === "AGENT402_OUTSIDE_MAX_PER_SELLER_DAY", "a trailing-dot host with a new payTo is refused by the per-seller day the host already used");
+    ok(!dotCaps.reserve(0.5, { payTo: "0x" + "3".repeat(40), host: "other.example" }).refusal, "control: another host still fits");
+  }
   const warned = [];
   const bad = outsideCapOf({ AGENT402_OUTSIDE_MAX_PER_CALL: "lots" }, "perCall", (m) => warned.push(m));
   ok(bad.usd === 0.5 && warned.length === 1, "a malformed value keeps the default and is named");

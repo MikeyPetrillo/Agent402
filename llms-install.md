@@ -14,7 +14,7 @@ section below and apply the config.
 ## One command (Claude Code, Codex, Cursor, OpenCode)
 
 ```bash
-npx -y agent402-mcp@0.23.3 init --yes
+npx -y agent402-mcp@0.23.4 init --yes
 ```
 
 It adds the server to every one of those clients it finds, backs up any file
@@ -28,7 +28,7 @@ free proof-of-work call to prove the setup. It makes no wallet unless
 Run once in the user's project directory:
 
 ```bash
-claude mcp add agent402 -- npx -y agent402-mcp@0.23.3
+claude mcp add agent402 -- npx -y agent402-mcp@0.23.4
 ```
 
 To use the hosted server instead of the npm package:
@@ -47,7 +47,7 @@ add to `mcpServers`:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.23.3"]
+      "args": ["-y", "agent402-mcp@0.23.4"]
     }
   }
 }
@@ -65,7 +65,7 @@ Open the Cline MCP Servers panel and add:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.23.3"],
+      "args": ["-y", "agent402-mcp@0.23.4"],
       "disabled": false,
       "autoApprove": []
     }
@@ -82,7 +82,7 @@ Settings → MCP → Add new MCP server:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.23.3"]
+      "args": ["-y", "agent402-mcp@0.23.4"]
     }
   }
 }
@@ -93,7 +93,7 @@ Settings → MCP → Add new MCP server:
 Run once:
 
 ```bash
-codex mcp add agent402 -- npx -y agent402-mcp@0.23.3
+codex mcp add agent402 -- npx -y agent402-mcp@0.23.4
 ```
 
 Or add to `~/.codex/config.toml`:
@@ -101,7 +101,7 @@ Or add to `~/.codex/config.toml`:
 ```toml
 [mcp_servers.agent402]
 command = "npx"
-args = ["-y", "agent402-mcp@0.23.3"]
+args = ["-y", "agent402-mcp@0.23.4"]
 ```
 
 For the hosted server instead: `codex mcp add agent402 --url https://agent402.tools/mcp`.
@@ -115,7 +115,7 @@ Add to `~/.config/opencode/opencode.json`:
   "mcp": {
     "agent402": {
       "type": "local",
-      "command": ["npx", "-y", "agent402-mcp@0.23.3"],
+      "command": ["npx", "-y", "agent402-mcp@0.23.4"],
       "enabled": true
     }
   }
@@ -133,7 +133,7 @@ Add to `.vscode/mcp.json` in the workspace, or to the user-level `mcp.json`:
   "servers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.23.3"]
+      "args": ["-y", "agent402-mcp@0.23.4"]
     }
   }
 }
@@ -173,7 +173,7 @@ math, validators, converters, geo math) are free via proof-of-work and
 need no wallet; `GET /api/pow` lists them. Paid tools (browser rendering,
 web search, PDF tooling, live data, crypto reads) start at $0.001 per call
 in USDC over x402 on Base or any other chain the 402 lists (Solana, Polygon,
-Arbitrum One, Monad, Celo, Avalanche C-Chain, Sei, OP Mainnet, Arc, Ink, Stellar, Algorand,
+Arbitrum One, Monad, Celo, Arc, Ink, Stellar, Algorand,
 and USDG on Robinhood Chain), over MPP, or from a prepaid card credits key.
 Multi-tool skill packs cost the sum of the tools they run, less a bundle
 discount. The finished report products under `/v1` (deep research, company

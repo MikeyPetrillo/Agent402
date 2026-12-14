@@ -32,6 +32,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { waitUntil } from "./lib/wait-until.js";
 import { bootServer } from "./lib/boot-server.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -95,9 +96,9 @@ try {
   ok(ch.difficulty === 12, `challenge difficulty=12 (got ${ch.difficulty})`);
 
   // 3. Solve + local verify (catches solver-formula drift before any network).
-  const t0 = Date.now();
+  const t0 = oursMs();
   const nonce = solve(ch.challenge, ch.difficulty);
-  const solveMs = Date.now() - t0;
+  const solveMs = oursMs() - t0;
   ok(typeof nonce === "number" && nonce >= 0, `nonce found in ${solveMs}ms (nonce=${nonce})`);
   const verifyHash = createHash("sha256").update(ch.challenge + ":" + nonce).digest();
   ok(leadingZeroBits(verifyHash) >= ch.difficulty, `local verify: >= ${ch.difficulty} leading zero bits (got ${leadingZeroBits(verifyHash)})`);

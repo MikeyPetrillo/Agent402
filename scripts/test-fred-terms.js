@@ -5,6 +5,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { MACRO_TOOLS, fredCopyrightOf } from "../src/tools/macro-kit.js";
 import * as DA from "../src/data-attribution.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 let fail = 0, pass = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`ASSERT FAIL - ${m}`); } };
@@ -24,9 +25,9 @@ const OWNERS = [
 for (const [notes, owner] of OWNERS) ok(fredCopyrightOf(notes)?.owner === owner, `the notice names its owner: ${owner} (got ${JSON.stringify(fredCopyrightOf(notes))})`);
 ok(fredCopyrightOf("Copyright.")?.owner === null && fredCopyrightOf("see the copyright 2020")?.owner === null, "a notice that names no owner still reads as third-party, owner null");
 {
-  const t0 = Date.now();
+  const t0 = oursMs();
   fredCopyrightOf(`Copyright ${"2020 ".repeat(200_000)}`); fredCopyrightOf("copyright".repeat(200_000)); fredCopyrightOf(`©${" ,".repeat(300_000)}`);
-  ok(Date.now() - t0 < 500, `a hostile notes text is read in bounded time (${Date.now() - t0} ms)`);
+  ok(oursMs() - t0 < 500, `a hostile notes text is read in bounded time (${oursMs() - t0} ms)`);
 }
 
 // --- no tool serves FRED data ------------------------------------------------------

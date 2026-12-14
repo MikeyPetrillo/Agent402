@@ -6,7 +6,7 @@ import { leastOurs } from "./lib/ours-clock.js";
 import {
   validateOriginInput, registerMppOrigin, mppIndexSnapshot, parseMppScanOrigins, parseMppScanList, probeTargetFromDiscovery, seedFromOrigins, discoverFromX402Crawl,
   __testResetSubmitted, __testSetSubmittedCap, __testReset, screenMppSellerForServe, mppIndexServed, verifyMppSeller, __testSetRegistryRow, MPP_LABEL_FIELDS_MAX,
-  mppVisiblePath, parseOffers,
+  mppVisiblePath, MPP_SCREEN_ENDPOINTS_MAX, parseOffers, __testSeedMppEntry, selectReleasableMppSeeds, mergeSubmittedSeedRows,
 } from "../src/mpp-index.js";
 import { isMppChallenge } from "../src/x402-index.js";
 
@@ -59,6 +59,42 @@ r = await registerMppOrigin("https://cap-second.example", { verify: capVerify })
 ok(r.listed === false, "cap: new origin at cap is not listed");
 ok(typeof r.error === "string" && /full/i.test(r.error), "cap: error is an honest capacity message");
 ok(verified.length === verifiedBefore, "cap: rejected origin is never verified");
+
+// A full list frees a slot: an origin whose latest probe failed and whose
+// last good probe is past the window gives it to the new registration. Its
+// control: a failing origin inside the window keeps its slot.
+{
+  const DAY = 86_400_000, t = Date.now();
+  // cap-first is verified (ok now); add a second listed origin under cap 2.
+  __testSetSubmittedCap(2);
+  ok((await registerMppOrigin("https://cap-dead.example", { verify: capVerify })).listed === true, "release: a second origin lists under cap 2");
+  const failing = (o, lastOkAgo) => __testSeedMppEntry(o, { origin: o, verified: false, verifiedAt: null, lastProbeAt: t, lastProbeOk: false, lastProbeError: "gone" });
+  // Control: failing, but its stored last good probe (set at registration) is recent.
+  failing("https://cap-dead.example");
+  __testSeedMppEntry("https://cap-first.example", { origin: "https://cap-first.example", verified: true, verifiedAt: t, lastProbeAt: t, lastProbeOk: true });
+  // A third live origin keeps the outage guard satisfied (most latest probes ok).
+  r = await registerMppOrigin("https://cap-third.example", { verify: capVerify });
+  ok(r.listed === false && /full/.test(r.error) && /days after/.test(r.error), "release: a failing origin inside the window keeps its slot; the full answer says when one frees");
+  // Past the window: the same registration takes the dead origin's slot.
+  ok(selectReleasableMppSeeds({ submitted: ["https://x.example", "https://y.example", "https://z.example"], entryOf: (o) => ({ lastProbeAt: t, lastProbeOk: o !== "https://x.example", verifiedAt: null }), okAtOf: (o) => (o === "https://x.example" ? t - 31 * DAY : t), now: t }).join() === "https://x.example",
+    "release: an origin failing now with its last good probe 31 days ago is releasable");
+  ok(selectReleasableMppSeeds({ submitted: ["https://x.example", "https://y.example"], entryOf: () => ({ lastProbeAt: t, lastProbeOk: false }), okAtOf: () => t - 90 * DAY, now: t }).length === 0,
+    "release: nothing is released while most latest probes fail (the failure is likely ours)");
+  ok(selectReleasableMppSeeds({ submitted: ["https://x.example", "https://y.example"], entryOf: (o) => (o === "https://x.example" ? null : { lastProbeAt: t, lastProbeOk: true }), okAtOf: () => t - 90 * DAY, now: t }).length === 0,
+    "release: an origin not probed since boot is not released");
+  const realNow = Date.now;
+  Date.now = () => t + 31 * DAY;
+  try {
+    __testSeedMppEntry("https://cap-first.example", { origin: "https://cap-first.example", verified: true, verifiedAt: t + 31 * DAY, lastProbeAt: t + 31 * DAY, lastProbeOk: true });
+    r = await registerMppOrigin("https://cap-third.example", { verify: async (o) => ({ origin: o, name: "Third", verified: true, verifiedAt: t + 31 * DAY }) });
+  } finally { Date.now = realNow; }
+  ok(r.listed === true, `release: past the window the new origin takes the dead origin's slot (${r.error || "listed"})`);
+  const snapAfter = mppIndexSnapshot();
+  ok(JSON.stringify(snapAfter).includes("cap-third.example"), "release: the new origin is served");
+  // A merge with the stored row does not bring a released origin back, and the later okAt wins.
+  const merged = mergeSubmittedSeedRows(["https://gone.example", { origin: "https://kept.example", okAt: 5 }], [{ origin: "https://kept.example", okAt: 9 }], new Set(["https://gone.example"]));
+  ok(merged.length === 1 && merged[0].origin === "https://kept.example" && merged[0].okAt === 9, "release: the stored row's merge drops a released origin and keeps the later last good probe");
+}
 
 __testSetSubmittedCap();
 __testResetSubmitted();
@@ -215,7 +251,9 @@ ok("discoveryMppScan" in mppIndexSnapshot(), "snapshot exposes the MPPScan disco
   const { sellerProvided: env, ...vis } = out;
   ok(out.offers[0].method === "tempo" && out.offers[0].intent === null && out.offers[0].currency === null && !JSON.stringify(vis).includes(INTENT) && !JSON.stringify(vis).includes(CUR),
     `an offer's intent and currency outside the known lists are null visibly (${JSON.stringify(out.offers[0])})`);
-  ok(env?.offers?.[0]?.intent === INTENT && env.offers[0].currency === CUR, `...and ride in the envelope as written (${JSON.stringify(env?.offers)})`);
+  // Read as words, both are prose (a payment value of three words or more; a
+  // currency of none of a currency's shapes): dropped, and the listing flagged.
+  ok(!JSON.stringify(env || {}).includes(INTENT) && !JSON.stringify(env || {}).includes(CUR) && out.untrustedContent === true, `...and, as prose, are not carried in the envelope either; the listing is flagged (${JSON.stringify(env?.offers)})`);
   for (const [intent, currency] of [["charge", "0x" + "cd".repeat(20)], ["session", "USDC"], ["subscription", "pathusd"]]) {
     const ctl = screenMppSellerForServe({ origin: "https://tokens-mpp.example", name: "Tokens", endpoints: [], tags: [], categories: [], offers: [{ method: "tempo", intent, currency, chainId: 4217, amount: "1" }] });
     ok(ctl.offers[0].intent === intent && ctl.offers[0].currency !== null && !ctl.sellerProvided?.offers, `control: a known intent and currency are served (${intent}, ${currency})`);
@@ -264,6 +302,20 @@ ok("discoveryMppScan" in mppIndexSnapshot(), "snapshot exposes the MPPScan disco
   ok(plain.description === "Hourly weather for any city. Forecasts for ten days." && !("descriptionSentencesDropped" in plain) && !("descriptionNote" in plain),
     "control: a descriptive seller description is served whole with no count");
   ok(seller.description === desc && seller.endpoints[0].description === desc, "the snapshot row keeps the whole text for search and routing");
+}
+
+// --- a registry row's lists are capped at ingest and the listing marked cut ---
+{
+  const O = "https://mpp-wide.example";
+  __testSetRegistryRow(O, { serviceUrl: O, name: "Weather", description: "Weather.", tags: Array.from({ length: 5000 }, () => "wx"), endpoints: [{ method: "GET", path: "/w", description: "Weather." }, ...new Array(5000).fill(0)] });
+  const e = await verifyMppSeller(O, { probe: async (t) => ({ ok: true, status: 402, url: t.url, at: Date.now(), offers: [], retryAfter: null, error: null }), fetchText: async () => { throw new Error("none"); } });
+  ok(e.endpoints.length === MPP_SCREEN_ENDPOINTS_MAX + 1 && e.tags.length === MPP_SCREEN_ENDPOINTS_MAX + 1 && e.listingCut === true, `a row of 5,001 endpoints and 5,000 tags is kept at ${MPP_SCREEN_ENDPOINTS_MAX + 1} each and marked cut`);
+  const served = screenMppSellerForServe(e);
+  ok(served.contentFinding === "oversized" && served.sellerProvided?.textCut, "a cut listing is served oversized, none of its text read");
+  const P = "https://mpp-narrow.example";
+  __testSetRegistryRow(P, { serviceUrl: P, name: "Weather", description: "Weather.", tags: ["wx"], endpoints: [{ method: "GET", path: "/w", description: "Weather." }] });
+  const p = await verifyMppSeller(P, { probe: async (t) => ({ ok: true, status: 402, url: t.url, at: Date.now(), offers: [], retryAfter: null, error: null }), fetchText: async () => { throw new Error("none"); } });
+  ok(!("listingCut" in p) && p.endpoints.length === 1 && !screenMppSellerForServe(p).untrustedContent, "control: a row inside the bound is kept whole and served unflagged");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

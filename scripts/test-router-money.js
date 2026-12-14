@@ -483,6 +483,10 @@ const json200 = () => new Response(JSON.stringify({ ok: true }), { status: 200, 
   ok(minted === 0, "none of them minted a credential");
   // CONTROL: plain values are still named, so the refusal stays useful.
   ok(/\(feeToken\)/.test(methodDetailsRefusal({ methodDetails: { feeToken: "0x1" } }) || ""), "CONTROL: a plain detail key is still named");
+  // Pull only, decided by our own read of the modes whatever mppx's client
+  // would throw for them (its 0.22.13 skips a push-only challenge at selection).
+  ok(/push-mode/.test(methodDetailsRefusal({ methodDetails: { supportedModes: ["push"] } }) || "") && /push-mode/.test(methodDetailsRefusal({ methodDetails: { supportedModes: [] } }) || "") && /unreadable payment modes/.test(methodDetailsRefusal({ methodDetails: { supportedModes: "push" } }) || ""), "a challenge with no pull mode, or unreadable modes, is refused before signing");
+  ok(methodDetailsRefusal({ methodDetails: { supportedModes: ["pull", "push"] } }) === null && methodDetailsRefusal({ methodDetails: { supportedModes: ["pull"] } }) === null && methodDetailsRefusal({ methodDetails: { chainId: 4217 } }) === null && methodDetailsRefusal({ methodDetails: { supportedModes: null } }) === null, "CONTROL: a pull-capable challenge, or one naming no modes (mppx's default includes pull), passes");
   const other = "0x" + "9".repeat(40);
   const plain = await relay(mk({ amount: "2000", currency: other, recipient: "0x" + "1".repeat(40) }));
   ok(plain.message.includes(other), "CONTROL: a currency that is a token address is still named");

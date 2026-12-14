@@ -22,6 +22,7 @@
 //     write the same statements are replayed into the SQLite file (when its
 //     directory exists; best effort, never the verdict), so a rollback to the
 //     file-only build serves current memory. Reads stay on Postgres.
+import { maxOf } from "../spread-safe.js";
 import { dataRoot } from "../data-root.js";
 import Database from "better-sqlite3";
 import { openPrivateDatabase } from "../private-file.js";
@@ -820,7 +821,7 @@ function pgBackend() {
   // grants and docs upsert; chain rows insert where absent, so the chain
   // continues from the file's last hash. Idempotent, so two containers may
   // both run it.
-  const fileMtimeMs = () => Math.max(...[DB_FILE, `${DB_FILE}-wal`].map((f) => { try { return statSync(f).mtimeMs; } catch { return 0; } }));
+  const fileMtimeMs = () => maxOf([DB_FILE, `${DB_FILE}-wal`].map((f) => { try { return statSync(f).mtimeMs; } catch { return 0; } }));
   async function rollForwardIfFileNewer() {
     if (!existsSync(DB_FILE)) return null;
     const mtime = fileMtimeMs();

@@ -80,6 +80,7 @@
 // RETENTION. pruneSanctionsEvents removes events older than ten years
 // (SANCTIONS_EVENTS_RETENTION_YEARS, never less than 10), dry run by default;
 // an unfiled reportable event is never removed.
+import { pushAll } from "./spread-safe.js";
 import { dataRoot } from "./data-root.js";
 import { privateAppend, privateReadText, privateWriteAtomic } from "./private-file.js";
 import { join } from "node:path";
@@ -472,7 +473,7 @@ function loadFile() {
         try { const r = JSON.parse(line); if (r && typeof r.id === "string") byId.set(r.id, r); } catch { /* a torn line is skipped */ }
       }
       // A row written twice (a write retried after it landed) is read once, as last written.
-      fileRows.push(...byId.values());
+      pushAll(fileRows, byId.values());
     }
   } catch (e) { console.warn(`[sanctions-events] could not read ${f}: ${String(e?.message || e).slice(0, 120)}`); }
   return fileRows;

@@ -103,7 +103,10 @@
     if (!el) return;
     el.classList.add('is-cursor');
     el.tabIndex = 0;
-    if (!opts || opts.focus !== false) el.focus({ preventScroll: virtual });
+    // Only a keyboard move scrolls: the first selection on load (focus:false)
+    // marks the cursor row and leaves the page where the reader is.
+    if (opts && opts.focus === false) return;
+    el.focus({ preventScroll: virtual });
     if (!virtual && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' });
   }
 

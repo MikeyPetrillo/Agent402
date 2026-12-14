@@ -17,6 +17,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { readFileSync } from "node:fs";
 import { stubGuardResolver } from "./lib/guard-resolver-stub.js";
 import { serverSource } from "./lib/server-source.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -96,9 +97,9 @@ try {
   _resetOpenMeteoStatus({ logs: true }); fetched.length = 0; reply = GOOD;
   {
     const timers = [];
-    const s0 = Date.now();
+    const s0 = oursMs();
     const t = scheduleOpenMeteoBootRead({ freeMode: false, setTimer: (fn, ms) => { const h = { fn, ms, unrefd: false, unref() { this.unrefd = true; return this; } }; timers.push(h); return h; } });
-    ok(t !== null && Date.now() - s0 < 50 && fetched.length === 0 && timers.length === 1 && timers[0].ms === OPEN_METEO_BOOT_READ_DELAY_MS && timers[0].unrefd, "scheduling returns at once with one unref'd timer at the boot delay and reads nothing");
+    ok(t !== null && oursMs() - s0 < 50 && fetched.length === 0 && timers.length === 1 && timers[0].ms === OPEN_METEO_BOOT_READ_DELAY_MS && timers[0].unrefd, "scheduling returns at once with one unref'd timer at the boot delay and reads nothing");
     await timers[0].fn();
     ok(fetched.length === 1 && word() === "ok" && timers.length === 1, "the timer's run makes the one read, and a success arms no retry");
   }

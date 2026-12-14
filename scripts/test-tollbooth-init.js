@@ -30,6 +30,7 @@ import { fileURLToPath } from "node:url";
 import { buildInitConfig, parseConfig, discoveryDocument, runInit, LISTING_AGENT_TOKENS, DISCOVERY_PATH } from "../tollbooth/init.js";
 import { normaliseManifestTools } from "../src/x402-index.js";
 import { PROBE_UA, ROUTER_UA } from "../src/user-agents.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 const CLI = fileURLToPath(new URL("../tollbooth/index.js", import.meta.url));
 let pass = 0, fail = 0;
@@ -69,13 +70,13 @@ const BROWSER = { "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) Ap
   runInit(["--out", "t.env"], { cwd: "/srv/site///", write: (p) => { wrote = p; }, exists: () => false });
   ok(wrote === "/srv/site/t.env", `a relative --out joins the working directory with one slash (${wrote})`);
   const N = 50_000, hostile = "/".repeat(N) + "x";
-  const t0 = performance.now();
+  const t0 = oursMs();
   const u = entry(buildInitConfig({ upstream: `https://site.example${hostile}` }), "TOLLBOOTH_UPSTREAM");
   const pu = entry(buildInitConfig({ "public-url": `https://gate.example${hostile}` }), "TOLLBOOTH_RESOURCE_BASE");
   const o = discoveryDocument({ base: hostile, paths: [], price: "$0.001", network: "base", payTo: PAYTO }).origin;
   let hw = null;
   runInit(["--out", "t.env"], { cwd: hostile, write: (p) => { hw = p; }, exists: () => false });
-  const ms = performance.now() - t0;
+  const ms = oursMs() - t0;
   ok(u === `https://site.example${hostile}` && pu === `https://gate.example${hostile}` && o === hostile && hw === `${hostile}/t.env`, "a value ending in a non-slash after a long slash run is kept whole");
   ok(ms < 250, `${N} slashes then one character: all four trims run in linear time (${ms.toFixed(1)} ms, bound 250)`);
 }

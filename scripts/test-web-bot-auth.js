@@ -14,6 +14,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { createHash, generateKeyPairSync, sign as cryptoSign, createPublicKey, verify as cryptoVerify, randomBytes } from "node:crypto";
 import * as wba from "../src/web-bot-auth.js";
 import { bootPaidServer } from "./lib/paid-boot.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log("ok -", m); } else { fail++; console.error("FAIL -", m); } };
@@ -107,9 +108,9 @@ function signed({ path = "/api/pricing", host = "agent402.example.test", agent =
   let calls = 0, release;
   const gate = new Promise((r) => { release = r; });
   const v = wba.createWebBotAuth({ now, fetchDirectory: async () => { calls++; await gate; return DIRECTORY; }, note: () => {} });
-  const t0 = performance.now();
+  const t0 = oursMs();
   for (let i = 0; i < 50; i++) v.check(signed({ agent: `"https://a${i}.example.test"` }));
-  ok(performance.now() - t0 < 500, "checks never wait on a directory fetch");
+  ok(oursMs() - t0 < 500, "checks never wait on a directory fetch");
   await new Promise((r) => setTimeout(r, 10));
   ok(calls === 4, `at most 4 directory fetches at once (${calls})`);
   release();
@@ -134,9 +135,9 @@ function signed({ path = "/api/pricing", host = "agent402.example.test", agent =
 {
   // Header readers are bounded on hostile input.
   const big = "a=(" + '"x" '.repeat(30_000) + ")";
-  const t0 = performance.now();
+  const t0 = oursMs();
   for (const v of [big, "(".repeat(100_000), '"'.repeat(100_000), "sig1=:" + "A".repeat(100_000), "a=1;" + "b;".repeat(50_000)]) wba.readSignatureHeaders({ "signature-input": v, signature: v, "signature-agent": v });
-  ok(performance.now() - t0 < 200, "hostile header values are read in bounded time");
+  ok(oursMs() - t0 < 200, "hostile header values are read in bounded time");
 }
 
 // --- switch-off identity of the public surfaces -----------------------------------

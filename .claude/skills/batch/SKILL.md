@@ -184,6 +184,7 @@ Result: the log has one row per finding with its fixing commit and, for a repeat
 guard or skill step added.
 
 ## Common misses
+- A payment field read with a different decoder than the rail verifier uses (base64 low-byte reader versus Node's decoder, number parsing, address case): our screen or cap reads one transaction while the rail settles another. Refuse non-canonical text at intake on every rail (Snare class 21).
 - A serial local full suite run before the push: the push-event CI run is the full suite; locally, run commit framing (`COMMIT_RANGE=origin/main..HEAD node scripts/test-commit-message-framing.js`) and one lane to reproduce a CI failure.
 - A dependency or version bump without regenerating what it feeds: THIRD_PARTY_NOTICES.txt, the plugin manifests' version, docs/configuration.md.
 - A piece that pins hashes or snapshots of shared chrome (nav, footer) before another piece changes that chrome: re-pin after the merge.
@@ -218,3 +219,39 @@ guard or skill step added.
   `pageSummary` (`scripts/test-bazaar-listing-parity.js`).
 - A new refusal or miss rule that is not a narrow named list with controls proving every
   other request is answered as before.
+- A new gate line, refusal branch or clause that no test fails without: the author and each
+  reviewer delete or invert every new gate line in a copy (`copyModuleTree`, never a stash) and
+  name the suite that went red; a line no suite catches gets its case before the gate closes.
+- A guard whose read set is narrower than what the feature arms (tool lists read where packs,
+  aliases or connector names are armed too): build the guard's list from the same source the
+  feature reads, never a second hand-kept list.
+- A new kept field, header part, log line or store without its /privacy line: for every value
+  the change writes to a store or log, name the /privacy sentence that covers it, or add one.
+- A screen or matcher tuned on invented text: judge it on real seller listings and real buyer
+  queries, with honest controls that must still be served, before it ships.
+- A public sentence broader than the code (every, never, any, all, each): read the code path
+  for every case the sentence covers, and scope the sentence to what the code does.
+- A money promise (a refund, a claim window, a hold, a payout) on any surface without the matching
+  /terms clause, its alarm and its expiry: add all three in the same change.
+- A rename or switch change that updates the code and misses the copy: grep the old word across
+  src/, wiki/, docs/, the package READMEs, llms.txt and the changelog before closing the piece.
+- An unpaid surface beyond the free tools (a lookup, a board, a warm start) whose CPU grows with
+  input or stored rows: time its first and repeat reads at the largest stored size; the free-tier
+  ReDoS suite reads tools only.
+- A screen decided by a closed word list (aimed phrasing, seller names, directives): the next
+  spelling beats it; serve seller text as values we build (allowlists, decoded fields, an
+  envelope), as `scripts/test-seller-text-structural.js` does.
+- A capped map, slot set or pool with no eviction, or freed only on a long timer: say how a full
+  cap recovers and test that a new key gets a slot once the cap is full; a refuse-when-full
+  site is listed with its recovery in `scripts/test-capped-maps.js`.
+- A shared unpaid pool or queue one caller can fill (several cheap keys, rotation inside a
+  block): bound each caller's share of it and test one caller holding many keys.
+- An identity, ownership or "self" read from a seller-written field (payTo, url, homepage, a
+  registry host): identity comes from a proof we check (a signature, a served secret), never
+  from text the seller wrote.
+- A name for something of ours (a reviewer, a flag, a package, a module) that is another party's
+  mark: search the name before it is used; a mark found later is renamed and added to
+  `OUTSIDE_MARK_HASHES` (`scripts/test-no-third-party-names.js`).
+- A price, count or label typed in a script, test or page beside the catalog value it copies
+  (canary legs, floors, pack prices): read it from the catalog source, or hold it there with a
+  test such as `scripts/test-canary-leg-prices.js`.

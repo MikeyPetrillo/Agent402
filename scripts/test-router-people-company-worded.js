@@ -17,6 +17,7 @@
 //
 //   node scripts/test-router-people-company-worded.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { oursMs } from "./lib/ours-clock.js";
 delete process.env.OPENROUTER_API_KEY; delete process.env.DECIDE_OPENROUTER_API_KEY; delete process.env.FREE_MODE;
 const { routeExcludedCategory, peopleAdjacent } = await import("../src/route-category.js");
 const { scanPersonData, peopleDataBarred, __resetPeopleDeliveryForTests } = await import("../src/router-people-delivery.js");
@@ -124,9 +125,9 @@ for (const [i, a] of CONTROLS.entries()) ok(scanPersonData(a) === null, `control
 // body cap) costs its size.
 {
   const big = { rows: Array.from({ length: 8_000 }, (_, i) => ({ name: `Product ${i}`, title: `Listing ${i}`, position: i })) };
-  const t0 = process.hrtime.bigint();
+  const t0 = oursMs();
   const r = scanPersonData(big);
-  const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+  const ms = (oursMs() - t0);
   ok(r === null && ms < 400, `8,000 name and title records that are not people scan in bounded time and pass (${ms.toFixed(1)} ms)`);
 }
 

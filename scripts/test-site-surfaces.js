@@ -180,7 +180,7 @@ try {
     const sup = await text("/support");
     ok(sup.r.status === 200 && /<h1[^>]*>Support\.<\/h1>/.test(sup.body), `/support answers a page (${sup.r.status})`);
     // The page header carries its style as data-style once served (src/style-attributes.js).
-    const headAt = sup.body.search(/<header\s(?:data-)?style=/);
+    const headAt = sup.body.search(/<header\s(?:class="[^"]*"\s)?(?:data-)?style=/);
     ok(headAt > 0, `control: /support's page header is found (${headAt})`);
     const main = sup.body.slice(headAt, sup.body.lastIndexOf("<footer"));
     const links = [...new Set([...main.matchAll(/href="(\/[^"#]*)(?:#[^"]*)?"/g)].map((m) => m[1]))].filter((h) => h !== "/");

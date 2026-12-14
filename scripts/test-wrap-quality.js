@@ -69,6 +69,7 @@
 //   WRAP_DATA=0 ...                                   (skip the seeded-data pass)
 //   WRAP_VERBOSE=1 ...                                (also print the findings the baseline holds)
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf, pushAll } from "./lib/spread-safe.js";
 import { readdirSync, readFileSync, writeFileSync, mkdtempSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
@@ -460,7 +461,8 @@ function audit({ exclude, width, ragFrac, ragWords, ellipsisOk }) {
     rows.sort((a, b) => a.top - b.top);
     if (rows.length < 2) continue;
     const counts = rows.map((r) => r.n);
-    const max = Math.max(...counts);
+    // Runs inside the browser page (page.evaluate), where no module is imported: a loop, not maxOf.
+    const max = counts.reduce((m, n) => (n > m ? n : m), 0);
     if (max < 2) continue; // one column: a stack, not a row
     const cw = el.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight);
     const lastKid = vis[vis.length - 1];
@@ -610,7 +612,7 @@ async function pageList() {
   const chosen = [];
   for (const [fam, list] of byFamily) {
     if (ONLY_FAMILIES.length && !ONLY_FAMILIES.includes(fam)) continue;
-    if (fam === "pages" || WRAP_ALL || list.length <= SAMPLE) { chosen.push(...list); continue; }
+    if (fam === "pages" || WRAP_ALL || list.length <= SAMPLE) { pushAll(chosen, list); continue; }
     // The sample leads with the pages most likely to wrap badly: the longest
     // h1, then the longest code token (a parameter name), then a fixed hash order.
     const scored = await mapLimit(list, 16, async (p) => {
@@ -618,7 +620,7 @@ async function pageList() {
       try {
         const html = await (await fetch(`${BASE}${p}`)).text();
         const m = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i); if (m) h1 = stripTags(m[1], "").trim().length;
-        for (const c of html.matchAll(/<code[^>]*>([^<]{1,200})<\/code>/gi)) code = Math.max(code, ...c[1].split(/\s+/).map((w) => w.length));
+        for (const c of html.matchAll(/<code[^>]*>([^<]{1,200})<\/code>/gi)) code = Math.max(code, maxOf(c[1].split(/\s+/).map((w) => w.length)));
       } catch {}
       return { p, h1, code };
     });
@@ -629,7 +631,7 @@ async function pageList() {
     take(scored.slice().sort((a, b) => b.code - a.code || (a.p < b.p ? -1 : 1)), third);
     take(scored.slice().sort((a, b) => (hashOrder(a.p) < hashOrder(b.p) ? -1 : 1)), SAMPLE);
     for (const p of PINNED) if (list.includes(p)) pick.add(p);
-    chosen.push(...list.filter((p) => pick.has(p)));
+    pushAll(chosen, list.filter((p) => pick.has(p)));
   }
   return chosen;
 }

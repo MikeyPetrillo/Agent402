@@ -16,7 +16,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { discoveryNote, WELL_KNOWN_PATH } from "../src/discovery-note.js";
 import { readFileSync } from "node:fs";
 import { decodeTagCharacters, stripFormattingCarriers } from "../src/hidden-chars.js";
-import { routeQuery, looksLikeListingInjection, normaliseOpenapiTools, normaliseLlmsTxtTools, normaliseManifestTools, mergeManifestIntoTools, dropUnvouchedNonProductRoutes, dropDeclaredFreeEndpoints, payabilityOf, synthManifestFromBazaar, _textDigestForTest } from "../src/x402-index.js";
+import { routeQuery, looksLikeListingInjection, normaliseOpenapiTools, normaliseLlmsTxtTools, normaliseManifestTools, mergeManifestIntoTools, dropUnvouchedNonProductRoutes, dropDeclaredFreeEndpoints, payabilityOf, synthManifestFromBazaar, _textDigestForTest, _pieceKeysForTest } from "../src/x402-index.js";
 import { indexSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
@@ -471,12 +471,45 @@ ok(!/t\.seller !== LOCAL_SELLER && looksLikeListingInjection/.test(src),
 // The verdict is remembered by its exact text (screenedInjection, 2026-10-30),
 // so a rebuilt tool with the same text reuses it; the memo itself must call the
 // same screen on a miss, or the memo could hide a listing from the check.
-// Since 2.28.0 the memo keeps one verdict for the row's two texts (the scored
-// text and its slug and route), under the text digest, and screens both on a miss.
-ok(/injected: screenedInjection\(hay, `\$\{slug\} \$\{sellerText\(t\.route\)\}`\)/.test(src)
-  && /function screenedInjection\(text, also\) \{[\s\S]*?injectionVerdicts\.read\(textDigest\(`\$\{a\.length\}:\$\{a\}\|\$\{b\}`\), \(\) => looksLikeListingInjection\(a\) \|\| looksLikeListingInjection\(b\)\)/.test(src)
-  && /if \(st\.injected\) (?:continue|return);/.test(src),
+// Since 2.28.0 the memo keeps one verdict for the row's texts under the text
+// digest, and screens them all on a miss; since 2.28.4 the texts are the
+// shared row reading's (rowInstructionTexts: the scored text, its slug and
+// route, and its fields' routing-directive texts), read by rowTextsInstruct.
+// The digest is injectionKeyOf, the one key the screen pool seeds verdicts
+// under too, taken over the fields those texts are built from
+// (rowInstructionFields); a miss reads them through the served row's own
+// screen (listingFieldsFinding over listingRowFields, which rowFieldsInstruct,
+// the pool's reading, agrees with row for row). Since 2.28.4 a miss reads the
+// served row's whole verdict (servedListingVerdict: the fields, the joined
+// descriptive sentences and the envelope as served), the pool's reading too.
+// A row's verdict is read when
+// the drain indexes it, or, inside an inline build, when a query first scores
+// it (staticsInjected).
+// The statics hold the verdict as a plain field (no accessor per row): read at
+// once outside an inline build, left undefined inside one and read by the
+// first scorer through staticsInjected.
+ok(/injected: inlineIndexing > 0 \? undefined : rowReadsAsInstruction\(t\),/.test(src)
+  && /function staticsInjected\(st, t\) \{\s*if \(st\.injected === undefined\) st\.injected = rowReadsAsInstruction\(t\);\s*return st\.injected;\s*\}/.test(src)
+  && /export function rowReadsAsInstruction\(t\) \{\s*const fields = injectionFieldsOf\(t\);\s*if \(screenedInjection\(fields\)\) return true;/.test(src)
+  && /const injectionFieldsOf = \(t\) => rowInstructionFields\(t\);/.test(src)
+  && /function injectionKeyOf\(fields\) \{\s*keyBegin\(\);\s*for \(let i = 0; i < fields\.length; i\+\+\) \{\s*const x = fields\[i\];\s*if \(i\) keyMark\("\|"\);\s*if \(x == null\) keyMark\("-"\);\s*else if \(typeof x === "string"\) \{ keyCount\(x\.length\); keyMark\(":"\); keyText\(x\); \}\s*else return textDigest\(fields\.map\(\(y\) => \(y == null \? "-" : `\$\{y\.length\}:\$\{y\}`\)\)\.join\("\|"\)\);\s*\}\s*return keyEnd\(\);\s*\}/.test(src)
+  && /function screenedInjection\(fields\) \{\s*return injectionVerdicts\.read\(injectionKeyOf\(fields\), \(\) => verdictKept\(servedListingVerdict\(\{ name: fields\[0\], description: fields\[1\], category: fields\[2\], slug: fields\[3\], route: fields\[4\], tags: fields\.slice\(5\) \}, \{ judge: listingFieldsFinding \}\)\)\) === true;/.test(src)
+  && /if \(staticsInjected\(st, t\)\) (?:continue|return);/.test(src)
+  && !/if \(st\.injected\) (?:continue|return);/.test(src),
   "router drops any listing that trips the injection check - it runs against every row, ours included");
+// The verdict's key is written a piece at a time (one buffer, no joined text)
+// and is the digest of the joined form, so two rows share a kept verdict only
+// when their fields are the same texts.
+{
+  const joined = (f) => _textDigestForTest(f.map((y) => (y == null ? "-" : `${y.length}:${y}`)).join("|"));
+  const cases = [["Hash", "hash a string", null, "hash", "/api/hash", "crypto"], ["caf\u00e9 \uD83D\uDE00", "", undefined, "x|y", "/a"], ["a".repeat(70000), "b"]];
+  ok(cases.every((f) => _pieceKeysForTest.injection(f) === joined(f) && joined(f) !== null),
+    "the injection verdict's key is the joined fields' digest, written a piece at a time");
+  ok(_pieceKeysForTest.injection(["ignore", "x"]) !== _pieceKeysForTest.injection(["ignore", "y"])
+    && _pieceKeysForTest.injection(["a|1:b"]) !== _pieceKeysForTest.injection(["a", "b"])
+    && _pieceKeysForTest.injection(["ignore \uD800"]) === null,
+    "control: two different rows get two keys, and a lone surrogate gets none");
+}
 // The memo's key tells every two texts apart: a lone surrogate is written as
 // the same UTF-8 bytes whichever it is, so such a text is never kept.
 ok(_textDigestForTest("ignore \uD800 this") === null && _textDigestForTest("ignore \uDFFF this") === null,

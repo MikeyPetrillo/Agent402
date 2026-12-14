@@ -1,5 +1,6 @@
 // Per-route timing + in-flight list + the [loop-stats] minute line, offline.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { pushAll } from "./lib/spread-safe.js";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import http from "node:http";
@@ -188,7 +189,7 @@ ok(loopLagStatus().lastMinute && typeof loopLagStatus().lastMinute.p99 === "numb
   walk(root);
   let sites = 0;
   const unmarked = [];
-  for (const f of files) { const r = unmarkedIn(readFileSync(f, "utf8"), f.slice(root.length)); sites += r.sites; unmarked.push(...r.out); }
+  for (const f of files) { const r = unmarkedIn(readFileSync(f, "utf8"), f.slice(root.length)); sites += r.sites; pushAll(unmarked, r.out); }
   ok(sites >= 6 && unmarked.length === 0, `every 503 that says a store is still loading is marked warming in code (${sites} sites${unmarked.length ? `; unmarked: ${unmarked.join(", ")}` : ""})`);
 }
 

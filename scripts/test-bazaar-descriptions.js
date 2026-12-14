@@ -9,6 +9,7 @@ import { RUGCHECK_SLUGS, rugcheckEnabled } from "../src/tools/solana-intel-kit.j
 import { JUDGE_TOOLS, judgeEnabled } from "../src/tools/judge-kit.js";
 import { STOCK_SLUGS, stockToolServed } from "../src/tools/stock-provider.js";
 import { KALSHI_SLUGS, kalshiToolsEnabled } from "../src/kalshi-switch.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log("ok -", m); } else { fail++; console.log("FAIL -", m); } };
@@ -72,10 +73,10 @@ for (const must of ["search", "answer", "extract", "render", "vin-decode", "geo-
     "an attribution tail after spaces": `${" ".repeat(N)}This product uses the FRED(R) API but is not endorsed or certified by the Federal Reserve Bank of St. Louis.`,
   };
   for (const [name, text] of Object.entries(hostile)) {
-    const t0 = performance.now();
+    const t0 = oursMs();
     bazaarCapDescription(text);
     bazaarCapDescription(text, CHALLENGE_SHORT_DESCRIPTION_MAX);
-    const ms = performance.now() - t0;
+    const ms = oursMs() - t0;
     ok(ms < BOUND_MS, `cap: ${name} (${text.length} chars) is cut in ${ms.toFixed(1)} ms (under ${BOUND_MS})`);
   }
 }

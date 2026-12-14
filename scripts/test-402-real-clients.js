@@ -42,6 +42,7 @@
 // with a note elsewhere.
 //   node scripts/test-402-real-clients.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:net";
 import { createServer as createHttpServer, request, maxHeaderSize } from "node:http";
@@ -227,7 +228,12 @@ async function clientRun(kind, reqs, env) {
 // ---------------------------------------------------------------------------
 // The paid server
 // ---------------------------------------------------------------------------
-const EVM_KINDS = ["eip155:8453", "eip155:137", "eip155:42161", "eip155:143", "eip155:42220", "eip155:43114", "eip155:1329", "eip155:10", "eip155:57073", "eip155:4663"];
+const EVM_KINDS = ["eip155:8453", "eip155:137", "eip155:42161", "eip155:143", "eip155:42220", "eip155:57073", "eip155:4663", "eip155:56"];
+// Production's other options, so a route's full header still reaches the
+// compact ceiling and both branches below are read on real routes: Arc through
+// Circle's facilitator, and the Circle Gateway batched option on Base and Arc,
+// reached through the upstream stub (UPSTREAM_STUB_HOSTS, paid-wires-preload).
+const CIRCLE_USDC = { "eip155:8453": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", "eip155:5042": "0x3600000000000000000000000000000000000000" };
 const NON_EVM_KINDS = [
   { x402Version: 2, scheme: "exact", network: "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp", extra: { feePayer: "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM" } },
   { x402Version: 2, scheme: "exact", network: "stellar:pubnet", extra: { areFeesSponsored: true } },
@@ -237,6 +243,8 @@ fac = createHttpServer((req, res) => {
   req.resume();
   req.on("end", () => {
     const reply = (s, o) => { res.writeHead(s, { "content-type": "application/json" }); res.end(JSON.stringify(o)); };
+    if (req.url.startsWith("/up/api.circle.com/v1/facilitator/x402/supported")) return reply(200, { kinds: [{ x402Version: 2, scheme: "exact", network: "eip155:5042", asset: CIRCLE_USDC["eip155:5042"], extra: { name: "USDC", version: "2" } }], extensions: [], signers: {} });
+    if (req.url.startsWith("/up/gateway-api.circle.com/v1/x402/supported")) return reply(200, { kinds: ["eip155:8453", "eip155:5042"].map((network) => ({ x402Version: 2, scheme: "exact", network, extra: { name: "GatewayWalletBatched", version: "1", verifyingContract: "0x000000000000000000000000000000000000bEEF", minValiditySeconds: 604800, assets: [{ symbol: "USDC", address: CIRCLE_USDC[network], decimals: 6 }] } })), extensions: [], signers: {} });
     if (req.url === "/supported") return reply(200, { kinds: [...EVM_KINDS.map((network) => ({ x402Version: 2, scheme: "exact", network })), { x402Version: 2, scheme: "upto", network: "eip155:8453" }, ...NON_EVM_KINDS], extensions: [], signers: {} });
     if (req.url === "/rpc") return reply(200, { jsonrpc: "2.0", id: 1, result: "0x0" });
     reply(404, {});
@@ -246,11 +254,12 @@ await new Promise((r) => fac.listen(0, "127.0.0.1", r));
 const F = `http://127.0.0.1:${fac.address().port}`;
 const env = { ...process.env };
 for (const k of ["TARGET_URL", "SOLVADOR_KEY", "ROBINHOOD_RELAYER_KEY", "NETWORK_PRICE_FLOORS", "NETWORK_PRICE_PREMIUMS", "MPP_CHALLENGE_NETWORKS", "ACCEPT_OUTPUT_SCHEMA", "TEMPO_API_KEY", "CIRCLE_FACILITATOR_API_KEY", "PAYMENT_REQUIRED_BODY", "PAYMENT_REQUIRED_COMPACT"]) delete env[k];
-proc = spawn(process.execPath, ["--import", "./scripts/lib/loopback-only-preload.js", "src/server.js"], {
+proc = spawn(process.execPath, ["--import", "./scripts/lib/loopback-only-preload.js", "--import", "./scripts/lib/paid-wires-preload.js", "src/server.js"], {
   env: {
-    ...env, ...ownStoreEnv("real-clients"), PORT: "0", FREE_MODE: "", NODE_ENV: "test", BASE_URL: "https://agent402.test", RAILS_TEST_GRADUATE: "ink",
+    ...env, ...ownStoreEnv("real-clients"), PORT: "0", FREE_MODE: "", NODE_ENV: "test", BASE_URL: "https://agent402.test", RAILS_TEST_GRADUATE: "ink,bnb", BNB_RAIL: "on", BNB_PAYMENT_TOKENS: "usd1",
     WALLET_ADDRESS: "0x000000000000000000000000000000000000dEaD", NETWORK: "base",
-    PAYMENT_NETWORKS: "base,polygon,arbitrum,monad,celo,avalanche,sei,optimism,ink,robinhood,solana,stellar,algorand", X402_UPTO_NETWORKS: "eip155:8453",
+    PAYMENT_NETWORKS: "base,polygon,arbitrum,monad,celo,ink,robinhood,arc,bnb,solana,stellar,algorand",
+    CIRCLE_FACILITATOR_API_KEY: "real-clients-placeholder", GATEWAY_NANOPAYMENTS: "on", UPSTREAM_STUB_HOSTS: "api.circle.com,gateway-api.circle.com", UPSTREAM_STUB_URL: F, X402_UPTO_NETWORKS: "eip155:8453",
     CELO_FACILITATOR_KEY: "real-clients-placeholder", SOLVADOR_KEY: "real-clients-placeholder", SOLVADOR_FACILITATOR_URL: F,
     SOLANA_WALLET_ADDRESS: "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM", STELLAR_WALLET_ADDRESS: "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7",
     STELLAR_FACILITATOR_URL: F, STELLAR_FACILITATOR_KEY: "real-clients-placeholder", ALGORAND_WALLET_ADDRESS: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAY5HFKQ", ALGORAND_FACILITATOR_URL: F,
@@ -299,10 +308,10 @@ const measured = [];
       const e = q.shift();
       let r; try { r = await rawRead(e.path, e.method); } catch { continue; }
       if (r.status !== 402 || !r.pr) continue;
-      const longest = Math.max(...r.pairs.map(([k, v]) => lineBytes(k, v)));
+      const longest = maxOf(r.pairs.map(([k, v]) => lineBytes(k, v)));
       // The 402 a line-capped client asks for, on the same route.
       let compactLongest = null;
-      try { const c = await rawRead(e.path, e.method, { [COMPACT_REQUEST_HEADER]: "1" }); if (c.status === 402) compactLongest = Math.max(...c.pairs.map(([k, v]) => lineBytes(k, v))); } catch { /* counted below */ }
+      try { const c = await rawRead(e.path, e.method, { [COMPACT_REQUEST_HEADER]: "1" }); if (c.status === 402) compactLongest = maxOf(c.pairs.map(([k, v]) => lineBytes(k, v))); } catch { /* counted below */ }
       measured.push({ ...e, pr: r.pr, prLine: lineBytes("PAYMENT-REQUIRED", r.pr), longest, compactLongest, head: headBytes(r.pairs) });
     }
   }));
@@ -318,7 +327,7 @@ const over = measured.filter((e) => e.longest > AIOHTTP_DEFAULT_LINE_BYTES);
 console.log(`   ${over.length} of ${measured.length} default 402s have a header line over ${AIOHTTP_DEFAULT_LINE_BYTES} bytes (every one is PAYMENT-REQUIRED: ${over.every((e) => e.prLine === e.longest)})`);
 ok(over.every((e) => e.prLine === e.longest), `the only header line over ${AIOHTTP_DEFAULT_LINE_BYTES} bytes on any default 402 is PAYMENT-REQUIRED (a line-capped client's way around it is the compact header)`);
 const compactOver = measured.filter((e) => !(e.compactLongest > 0 && e.compactLongest <= AIOHTTP_DEFAULT_LINE_BYTES));
-ok(compactOver.length === 0, `with ${COMPACT_REQUEST_HEADER}: 1, every header line of every route's 402 is ${AIOHTTP_DEFAULT_LINE_BYTES} bytes or less (longest ${Math.max(...measured.map((e) => e.compactLongest || 0))})${compactOver.length ? `: ${compactOver.slice(0, 3).map((e) => `${e.slug} ${e.compactLongest ?? "unread"}`).join(", ")}` : ""}`);
+ok(compactOver.length === 0, `with ${COMPACT_REQUEST_HEADER}: 1, every header line of every route's 402 is ${AIOHTTP_DEFAULT_LINE_BYTES} bytes or less (longest ${maxOf(measured.map((e) => e.compactLongest || 0))})${compactOver.length ? `: ${compactOver.slice(0, 3).map((e) => `${e.slug} ${e.compactLongest ?? "unread"}`).join(", ")}` : ""}`);
 const asReq = (e, headers = {}) => ({ method: e.method, url: `${B}${e.path}`, headers: { ...(e.method === "POST" ? { "content-type": "application/json" } : {}), ...headers }, body: e.method === "POST" ? (/^\/v1\//.test(e.path) ? GW : "{}") : null });
 
 // ---------------------------------------------------------------------------

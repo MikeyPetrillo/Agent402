@@ -2,8 +2,9 @@
 // storefront and the /monitors/thanks confirmation. Rendered through the
 // shared ledger shell (2026-08-22 redesign); shares REPORTS_CSS with the
 // one-shot reports pages. External JS (site CSP drops inline script).
+import { maxOf, minOf } from "./spread-safe.js";
 import { MONITOR_PRODUCTS, RENEWAL_TERMS, CANCEL_EFFECT } from "./stripe-subscriptions.js";
-import { ledgerShell, ledgerFooterCompact, esc, codeBlock } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, codeBlock, breadcrumbNav, HOME_CRUMB } from "./ledger-chrome.js";
 import { REPORTS_CSS, cardField, cardError, NO_SCRIPT_CHECKOUT } from "./human-reports-page.js";
 import { MAX_FULL_PER_SUB_30D, MIN_FULL_GAP_MS } from "./monitor-scheduler.js";
 import { monitorSalesEnabled, MONITORS_CLOSED } from "./wind-down.js";
@@ -39,7 +40,7 @@ export function monitorsPage(baseUrl = "https://agent402.tools", prefill = null,
   // month" for a full day after the 2026-08-23 repricing moved every monitor to
   // $5, because the prose that quotes a price is not where prices live.
   const monthly = Object.values(MONITOR_PRODUCTS).map((p) => p.price / 100).filter((n) => Number.isFinite(n));
-  const monthlyLo = Math.min(...monthly), monthlyHi = Math.max(...monthly);
+  const monthlyLo = minOf(monthly), monthlyHi = maxOf(monthly);
   const wanted = prefill && Object.hasOwn(MONITOR_PRODUCTS, String(prefill.product || "")) ? String(prefill.product) : null;
   const wantedTarget = wanted ? String(prefill.target ?? "").trim().slice(0, 200) : "";
   const cards = Object.entries(MONITOR_PRODUCTS).map(([key, p]) => `
@@ -67,7 +68,7 @@ export function monitorsPage(baseUrl = "https://agent402.tools", prefill = null,
 <div class="wrap ml-col">
   <section class="hero">
     <div class="eyebrow eyebrow-tags"><span>Recurring monitoring</span><span>cancel anytime</span></div>
-    <h1>Set it once. <em>We watch it for you.</em></h1>
+    <h1 class="ml-h1-display">Set it once. <em>We watch it for you.</em></h1>
     <p class="lede">Standing reports that re-run on their own and email you when something changes. <b>No account</b> beyond your card${wallet ? " or wallet" : ""}, self-serve cancel any time.</p>
   </section>
   <section>
@@ -109,7 +110,7 @@ function monitorsClosedPage(baseUrl) {
 <div class="wrap ml-col">
   <section class="hero">
     <div class="eyebrow">Recurring monitoring</div>
-    <h1>Monitors are <em>closed.</em></h1>
+    <h1 class="ml-h1-display">Monitors are <em>closed.</em></h1>
     <p class="lede">${esc(MONITORS_CLOSED)}</p>
   </section>
   <section class="manage" id="manage">
@@ -140,8 +141,10 @@ const THANKS_CSS = `
 `;
 export function monitorThanksPage(sessionId, baseUrl = "https://agent402.tools") {
   const body = `
-<div class="wrap ml-col" style="padding-top:28px;">
-  <div id="app" data-session="${esc(sessionId)}"><div class="status"><h1><span class="spin"></span>Confirming your subscription…</h1><p>One moment.</p></div></div>
+<div class="wrap ml-col" style="padding-top:var(--head-top);">
+  ${breadcrumbNav([HOME_CRUMB, ["Monitors", "/monitors"], ["Your subscription", "/monitors/thanks"]])}
+  <header class="page-head"><h1>Your monitor subscription</h1></header>
+  <div id="app" data-session="${esc(sessionId)}"><div class="status"><h2><span class="spin"></span>Confirming your subscription…</h2><p>One moment.</p></div></div>
   <p class="renew-after">${esc(RENEWAL_TERMS)} ${esc(CANCEL_EFFECT)} <a href="/terms">Terms</a></p>
 </div>
 ${ledgerFooterCompact()}

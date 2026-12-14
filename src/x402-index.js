@@ -23,6 +23,7 @@
 //   • Failed crawls log a stale marker; they never crash the process.
 //   • The router uses the same lexical scoring shape as /api/find so rankings
 //     are consistent whether a buyer searches local-only or cross-seller.
+import { pushAll, unshiftAll } from "./spread-safe.js";
 import { resolveLocalRefs } from "./openapi-deref.js";
 import { manifestEntryExample, openapiOperationExample, openapiQueryExample, probeQueryFromExample, noteProbeExample, probeExampleFor, mergeProbeExamples, ProbeExampleMemo, MAX_EXAMPLES as MAX_PROBE_EXAMPLES, MAX_EXAMPLE_BYTES as MAX_PROBE_EXAMPLE_BYTES, boundedProbeExample } from "./probe-example.js";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
@@ -203,7 +204,7 @@ import { requestContractOf, requestContractFromInputSchema, packRequestContract,
 import { toolList } from "./pages.js";
 import { walkBazaarPages, isBazaarDiscoveryUrl } from "./bazaar-pager.js";
 import { RAILS } from "./rails.js";
-import { CHAIN_PAGES } from "./market-page.js";
+import { CHAIN_PAGES, RETIRED_CHAIN_PAGES } from "./market-page.js";
 import { TESTNET_NET_RE, TESTNET_CAIP2, dropTestnetOnlyRows, testnetOnlyRow, TESTNET_ONLY_ERROR } from "./testnet-networks.js";
 import { WELL_KNOWN_PATH, discoveryNote } from "./discovery-note.js";
 import { judgeFreeResponse } from "./tool-judge.js";
@@ -215,7 +216,8 @@ export { priceToMicroUsd };
 import { queryTerms, withoutFiller, isCjkTerm, splitTokens, caseRuns, substringMatcher, arithmeticAsk } from "./query-terms.js";
 import { phraseAliasHits } from "./phrase-aliases.js";
 import { canonicalHost, getLeaderboardSnapshot, getLeaderboardCircularWallets } from "./leaderboard.js";
-import { routeExecuteHint } from "./tools/route-execute.js";
+import { routeExecuteCovers, routeExecuteHint } from "./tools/route-execute.js";
+import { screenTexts, ROW_FIELD_READINGS } from "./listing-screen-offload.js";
 import { payeeAddressOk, solanaAddressOk, stellarAddressOk, algorandAddressOk } from "./payee-address.js";
 import { servePayeeFields } from "./payee-proof.js";
 import { recordSellerRegistrationSeen, getSellerRegistrations, deleteSellerRegistration, ensureSellerRegistrations } from "./stats.js";
@@ -325,7 +327,8 @@ const readIsUnscheduled = () => unscheduledReads.getStore() === true;
 import { routeTiebreakLabels } from "./route-order.js";
 import { routeExcludedCategory } from "./route-category.js";
 import { withoutAttributions } from "./data-attribution.js";
-import { addSellerProvided, screenSellerUrlForServe, LISTING_NAME_MAX, LISTING_DESCRIPTION_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding as listingFieldsFindingOnce, servedFieldsReadAsInstruction, fieldInstructs, identifierText, sellerProvided, EMPTY_SELLER_PROVIDED, warmListingScreens, neutralToolName as neutralToolNameOnce, neutralPath as neutralPathOnce, sellerHostLabel, verifiedOriginOf } from "./listing-text.js";
+import { servedSellerName } from "./mpp-seller-screen.js";
+import { addSellerProvided, screenSellerUrlForServe, LISTING_NAME_MAX, LISTING_DESCRIPTION_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding as listingFieldsFindingOnce, listingRowFields, rowInstructionTexts, rowInstructionFields, rowFieldsInstruct, servedFieldsReadAsInstruction, fieldInstructs, identifierText, sellerProvided, sellerProvidedScreened, EMPTY_SELLER_PROVIDED, warmListingScreens, neutralToolName as neutralToolNameOnce, neutralPath as neutralPathOnce, sellerHostLabel, verifiedOriginOf, servedListingVerdict, verdictKept, ROW_PLAIN, LISTING_SLUG_MAX, cleaningJoins } from "./listing-text.js";
 import { looksLikeListingInjection, matchesInjectionPhrase, listingInjectionFinding, descriptiveSentences } from "./listing-screen.js";
 import { setFullDescriptionResolver } from "./router-envelope.js";
 // THE LISTING SCREEN'S VERDICTS, KEPT BY TEXT. The screen (listingFieldsFinding,
@@ -375,6 +378,24 @@ function keptAnswers(max) {
       m.set(key, v === undefined ? null : v);
       return v;
     },
+    /** Whether `key` holds a kept answer (nothing counted). */
+    has: (key) => key != null && bound > 0 && m.has(key),
+    /** The kept answer for `key`, or undefined (nothing counted, nothing run). */
+    peek: (key) => (key != null && bound > 0 ? m.get(key) : undefined),
+    /** Keep `v` for `key`, as read() keeps a computed answer (a screen run
+     *  elsewhere, for a key that holds none): true when kept. `runs` counts
+     *  the screens run here only. */
+    seed(key, v) {
+      if (key == null || bound <= 0 || m.has(key)) return false;
+      while (m.size >= bound) {
+        oldest ||= m.keys();
+        const next = oldest.next();
+        if (next.done) { oldest = null; continue; }
+        m.delete(next.value);
+      }
+      m.set(key, v === undefined ? null : v);
+      return true;
+    },
     stats: () => ({ runs, hits, kept: m.size }),
     reset() { m.clear(); oldest = null; runs = 0; hits = 0; },
   };
@@ -385,6 +406,39 @@ function keptAnswers(max) {
 // surrogate as the same replacement bytes, so two different texts would share
 // one digest and one would be answered with the other's verdict.
 function textDigest(s) { return s.isWellFormed() ? digestOf("sha256", s, "latin1") : null; }
+// The same digest of a key written a piece at a time: each piece's UTF-8 bytes
+// go into one reused buffer and the buffer is hashed, so a key over a row's
+// fields builds no joined text (a crawl cycle built one per row for each kept
+// store, the row's description copied whole each time,
+// scripts/test-crawl-cycle-alloc.js). The bytes are the joined text's own, so
+// the digest is textDigest's of it, null when any text piece is not well
+// formed (every piece is written between ASCII marks, so no surrogate pair
+// spans two pieces). A key past the buffer goes on as a joined text.
+const KEY_BYTES = Buffer.allocUnsafeSlow(1 << 16);
+let keyAt = 0, keySpill = null, keyBad = false;
+function keyBegin() { keyAt = 0; keySpill = null; keyBad = false; }
+function keyMark(s) { // an ASCII mark: a separator, a tag, a number's digits
+  if (keySpill === null && keyAt + s.length <= KEY_BYTES.length) { keyAt += KEY_BYTES.latin1Write(s, keyAt); return; }
+  keySpillOver(); keySpill += s;
+}
+function keyCount(n) { // a length, as its decimal digits
+  if (keySpill !== null || keyAt + 16 > KEY_BYTES.length) { keySpillOver(); keySpill += String(n); return; }
+  if (n === 0) { KEY_BYTES[keyAt++] = 48; return; }
+  let end = keyAt, m = n;
+  while (m > 0) { end++; m = Math.floor(m / 10); }
+  keyAt = end;
+  for (m = n; m > 0; m = Math.floor(m / 10)) KEY_BYTES[--end] = 48 + (m % 10);
+}
+function keyText(s) {
+  if (!keyBad && !s.isWellFormed()) keyBad = true;
+  if (keySpill === null && keyAt + s.length * 3 <= KEY_BYTES.length) { keyAt += KEY_BYTES.utf8Write(s, keyAt); return; }
+  keySpillOver(); keySpill += s;
+}
+function keySpillOver() { if (keySpill === null) keySpill = KEY_BYTES.toString("utf8", 0, keyAt); }
+function keyEnd() {
+  if (keyBad) return null;
+  return keySpill !== null ? textDigest(keySpill) : digestOf("sha256", KEY_BYTES.subarray(0, keyAt), "latin1");
+}
 /** Test seam: the key a text's verdict is kept under (null: not kept). */
 export function _textDigestForTest(s) { return textDigest(s); }
 const listingVerdicts = keptAnswers(LISTING_VERDICTS_MAX); // digest -> finding (a rule name) or null
@@ -396,17 +450,36 @@ function verdictPart(v) {
   if (typeof v === "boolean") return v ? "t|" : "f|";
   return null;
 }
-function listingVerdictKey(fields, shown, own) {
-  let s = `${Number(own)}|${fields.length}|`;
-  for (const v of fields) { const p = verdictPart(v); if (p === null) return null; s += p; }
-  s += `${shown.length}|`;
-  for (const v of shown) { const p = verdictPart(v); if (p === null) return null; s += p; }
-  return textDigest(s);
+// A shown field identical to the written one in its place is keyed "=|" (no
+// other part starts with "="), so the key does not hold each text twice.
+// verdictPart written into the key buffer (keyBegin): false where it is null.
+function keyVerdictPart(v) {
+  if (v === undefined) keyMark("u|");
+  else if (v === null) keyMark("n|");
+  else if (typeof v === "string") { keyMark("s"); keyCount(v.length); keyMark(":"); keyText(v); keyMark("|"); }
+  else if (typeof v === "number") keyMark(`d${Object.is(v, -0) ? "-0" : String(v)}|`);
+  else if (typeof v === "boolean") keyMark(v ? "t|" : "f|");
+  else return false;
+  return true;
 }
+function listingVerdictKey(fields, shown, own, ids) {
+  keyBegin();
+  keyMark(`${Number(own)}|${Number(ids)}|`); keyCount(fields.length); keyMark("|");
+  for (const v of fields) if (!keyVerdictPart(v)) return null;
+  keyCount(shown.length); keyMark("|");
+  for (let i = 0; i < shown.length; i++) {
+    const v = shown[i];
+    if (typeof v === "string" && i < fields.length && v === fields[i]) { keyMark("=|"); continue; }
+    if (!keyVerdictPart(v)) return null;
+  }
+  return keyEnd();
+}
+/** Test seam: the key a listing's fields verdict is kept under. */
+export const _listingVerdictKeyForTest = (fields, shown, own, ids) => listingVerdictKey(fields, shown, own, ids);
 /** listingFieldsFinding, kept by text (see above). Same arguments and answer. */
-function listingFieldsFinding(fields, shown = fields.map((f) => cleanListingText(f)), own = -1) {
-  const key = listingVerdicts.max > 0 && Array.isArray(fields) && Array.isArray(shown) ? listingVerdictKey(fields, shown, own) : null;
-  return listingVerdicts.read(key, () => listingFieldsFindingOnce(fields, shown, own));
+function listingFieldsFinding(fields, shown = fields.map((f) => cleanListingText(f)), own = -1, ids = 0) {
+  const key = listingVerdicts.max > 0 && Array.isArray(fields) && Array.isArray(shown) ? listingVerdictKey(fields, shown, own, ids) : null;
+  return listingVerdicts.read(key, () => listingFieldsFindingOnce(fields, shown, own, ids));
 }
 /** Test seam: how many screens ran, how many verdicts were reused, how many are kept. */
 export function _listingVerdictStatsForTest() { return listingVerdicts.stats(); }
@@ -430,16 +503,16 @@ export function _resetListingVerdictsForTest() { listingVerdicts.reset(); }
 /** Test seam: the kept route labels, category verdicts and injection verdicts. */
 export function _keptAnswersStatsForTest() {
   const p = pathLabels.stats(), t = toolLabels.stats();
-  return { labels: { runs: p.runs + t.runs, hits: p.hits + t.hits, kept: p.kept + t.kept }, categories: categoryVerdicts.stats(), injection: injectionVerdicts.stats() };
+  return { labels: { runs: p.runs + t.runs, hits: p.hits + t.hits, kept: p.kept + t.kept }, categories: categoryVerdicts.stats(), injection: injectionVerdicts.stats(), exclusion: exclusionVerdicts.stats() };
 }
 /** Test seam: set every kept-answer store's bound (0 keeps nothing); answers the earlier bounds. */
 export function __setKeptAnswersMaxForTest(max) {
-  const stores = [["paths", pathLabels], ["labels", toolLabels], ["categories", categoryVerdicts], ["injection", injectionVerdicts]];
+  const stores = [["paths", pathLabels], ["labels", toolLabels], ["categories", categoryVerdicts], ["injection", injectionVerdicts], ["exclusion", exclusionVerdicts]];
   const was = Object.fromEntries(stores.map(([k, st]) => [k, st.max]));
   for (const [k, st] of stores) st.max = typeof max === "object" && max ? max[k] : max;
   return was;
 }
-export function _resetKeptAnswersForTest() { pathLabels.reset(); toolLabels.reset(); categoryVerdicts.reset(); injectionVerdicts.reset(); }
+export function _resetKeptAnswersForTest() { pathLabels.reset(); toolLabels.reset(); categoryVerdicts.reset(); injectionVerdicts.reset(); exclusionVerdicts.reset(); }
 import { sellerDocsUrlFor, sellerDocsFieldOf, storedSellerDocsField, SELLER_DOCS_URL_MAX, SELLER_DOCS_URL_LEGEND } from "./seller-docs-url.js";
 export { sellerDocsUrlFor, SELLER_DOCS_URL_MAX, SELLER_DOCS_URL_LEGEND };
 import { timSortSteps } from "./timsort-steps.js";
@@ -935,6 +1008,7 @@ const INTERN_MAX_CHARS = 256;
 // INDEX_ROW_INTERN=off stores rows as parsed (no text sharing).
 const INTERN_ROW_TEXTS = String(process.env.INDEX_ROW_INTERN || "").trim().toLowerCase() !== "off";
 const INTERN_DEPTH = 3;
+const INTERN_STEP_ROWS = 8;
 function internRowTexts(x, pool, depth) {
   if (Array.isArray(x)) {
     if (Object.isFrozen(x)) return;
@@ -961,20 +1035,63 @@ function internRowTexts(x, pool, depth) {
 // 96-name contracts: the drain's 12 ms slice, the sharing's 4 ms and the
 // prewarm's 4 ms ran back to back, a 14 to 17 ms turn of thread CPU locally and
 // 19.5 ms on CI against a 20 ms bound. Now the first slice of a turn opens
-// BG_TURN_MS for every slice in that turn (a setImmediate queued then closes
+// BG_TURN_MS for every slice in that turn (a timer queued then closes
 // it before the next turn's slices run), and a later slice in the same turn
 // still gets BG_MIN_SLICE_MS of its own, so each pass moves forward every turn
-// and no pass waits behind another for good. A slice that starts outside the
-// check phase (a timer) opens a turn that the same iteration's check phase
-// closes.
-const BG_TURN_MS = 8;
+// and no pass waits behind another for good. The turn is one iteration of the
+// loop: a timer closes it, so it ends at the next iteration's timers phase. A
+// slice that starts in a timer, a pool answer or a microtask (the injection
+// prescreen's) opens the turn that the same iteration's check phase shares;
+// closed by a setImmediate instead, that check phase opened a second whole
+// turn in the same iteration, and the drain's worst turn read 17 ms of its
+// own work on CI against a 16 ms bound (scripts/test-index-injection-offload.js).
+// 6 ms, not 8: a turn is the shared slice, the last unit's overrun (one
+// row's statics, up to 2 ms) and whatever young collection lands in it (3 to
+// 4 ms on the fixture), and at 8 ms the worst turns of an all-new cycle's
+// drain read 13 ms (scripts/test-index-injection-offload.js).
+const BG_TURN_MS = 6;
 const BG_MIN_SLICE_MS = 1;
-let bgTurnUntil = 0, bgTurnOpen = false;
-const closeBgTurn = () => { bgTurnOpen = false; };
+// The turn's 6 ms count from the start of the loop's iteration, not from the
+// first slice: the work the iteration ran before that slice (a young
+// collection the loop runs as a task between its phases, 1.5 to 2 ms on the
+// readers fixture, or another callback) is the same turn's, so the slices get
+// what is left of it. Read as the time since the turn before closed (its
+// timer, at this iteration's start) less the time the loop sat idle waiting
+// since then, so a loop that waited for work opens a whole turn. Work over a
+// whole turn before the first slice (another iteration's, or one long
+// collection) opens a whole turn after it, as before.
+let bgTurnUntil = 0, bgTurnOpen = false, bgTurnClosedAt = -Infinity, bgIdleAtClose = 0;
+const loopIdleMs = () => performance.eventLoopUtilization().idle;
+const closeBgTurn = () => { bgTurnOpen = false; bgTurnClosedAt = performance.now(); bgIdleAtClose = loopIdleMs(); };
 function bgSliceUntil() {
   const now = performance.now();
-  if (!bgTurnOpen) { bgTurnOpen = true; bgTurnUntil = now + BG_TURN_MS; setImmediate(closeBgTurn); }
+  if (!bgTurnOpen) {
+    let spent = now - bgTurnClosedAt;
+    if (spent < BG_TURN_MS) spent -= loopIdleMs() - bgIdleAtClose;
+    bgTurnOpen = true;
+    bgTurnUntil = now + (spent > 0 && spent < BG_TURN_MS ? BG_TURN_MS - spent : BG_TURN_MS);
+    setTimeout(closeBgTurn, 0).unref?.();
+  }
   return Math.max(bgTurnUntil, now + BG_MIN_SLICE_MS);
+}
+/** A background pass's turns, named: `begin()` where a slice starts (the
+ *  pass's start, and each resume after a yield), `end()` where it yields or
+ *  returns. Each stretch of TURN_NOTE_MS or more is kept by name
+ *  (noteTurn, src/active-jobs.js), so a long turn of the pass says which pass
+ *  held it. */
+function passTurns(name) {
+  let at = Date.now(), t0 = performance.now();
+  return {
+    begin() { at = Date.now(); t0 = performance.now(); },
+    end() { try { noteTurn(name, at, performance.now() - t0); } catch { /* timing is best-effort */ } },
+  };
+}
+/** A slice's bound for a pass with its own slice length: the shared turn's
+ *  bound (bgSliceUntil) or `sliceMs` from now, whichever is first, so the
+ *  readers a crawl cycle invalidates, a market rebuild and a route query
+ *  queued in one turn share it rather than each taking a whole slice. */
+function sharedSliceUntil(sliceMs) {
+  return Math.min(bgSliceUntil(), performance.now() + sliceMs);
 }
 /** Test seam: the shared turn's length and each slice's floor (ms). */
 export const BG_TURN_LIMITS = Object.freeze({ turnMs: BG_TURN_MS, minSliceMs: BG_MIN_SLICE_MS });
@@ -987,10 +1104,14 @@ const internQueue = []; // { origin, tools, i, pool }
 let internPumping = false, internIdle = null;
 function internPump() {
   const until = bgSliceUntil();
-  while (internQueue.length && performance.now() < until) {
+  // At least one step per slice (as the route index drain): a slice left only
+  // its floor could read past it at its first check and share nothing.
+  for (let first = true; internQueue.length && (first || performance.now() < until); first = false) {
     const job = internQueue[0];
     if (cache.get(job.origin)?.tools !== job.tools) { internQueue.shift(); continue; }
-    const end = Math.min(job.tools.length, job.i + 64);
+    // A clock read every INTERN_STEP_ROWS rows: 64 rows of nested payment
+    // objects ran a slice 2 to 4 ms past its turn's bound.
+    const end = Math.min(job.tools.length, job.i + INTERN_STEP_ROWS);
     for (; job.i < end; job.i++) {
       const t = job.tools[job.i];
       if (t && typeof t === "object") { try { internRowTexts(t, job.pool, 1); } catch { /* a field that cannot be read: left as is */ } }
@@ -1166,13 +1287,14 @@ class IndexCache extends Map {
       cacheVersion++;
       routeIndexNoteSet(origin, super.get(origin), null);
       decoratedByOrigin.delete(origin);
+      serviceKeyCarry.delete(origin);
       if (replicaObserver) replicaObserver("cache", "delete", origin);
     }
     const had = super.delete(origin);
     if (had && listings) listingsChanged(origin);
     return had;
   }
-  clear() { cacheVersion++; servePrewarmQueue.clear(); super.clear(); routeIndexReset(); decoratedByOrigin.clear(); if (replicaObserver) replicaObserver("cache", "clear"); }
+  clear() { cacheVersion++; servePrewarmQueue.clear(); super.clear(); routeIndexReset(); decoratedByOrigin.clear(); serviceKeyCarry.clear(); if (replicaObserver) replicaObserver("cache", "clear"); }
 }
 const cache = new IndexCache();
 // The Bazaar maps the router reads, observed the same way (keyed by name so
@@ -2791,7 +2913,7 @@ async function registerOriginNow(origin, { crawl, replaces = null, deadlineAt = 
     return { listed: false, origin, error: `submission list is full - a slot frees up ${Math.round(RELEASE_AFTER_MS / 86400000)} days after its origin's last successful probe (${Math.round(SETTLED_RELEASE_AFTER_MS / 86400000)} for a seller that has settled payments, ${Math.round(TUNNEL_RELEASE_AFTER_MS / 86400000)} for a quick tunnel); open a GitHub issue to get seeded sooner` };
   }
   // One registrant sends a host at most an hour's ceiling of registration
-  // reads (src/seller-load.js), whichever origins on it it registers: past it
+  // reads (src/seller-load.js), whichever of its origins it registers: past it
   // that registrant is told when to retry, and nothing is sent.
   const heldFor = await sellerLoad.registrationHeldFor(origin);
   if (heldFor > 0) return registrationHeld(origin, heldFor);
@@ -3482,7 +3604,7 @@ function priceRank(p) {
 // "solana"), ~72 of 1,000 sampled discovery resources affected. Built from CHAIN_PAGES itself (networkParam -> that
 // chain's real mainnet id) rather than a hand-maintained list, so a future
 // chain addition is covered automatically with no second edit required here.
-const NETWORK_SHORTHAND = new Map(Object.values(CHAIN_PAGES).map((C) => [C.networkParam, C.acceptNetwork]));
+const NETWORK_SHORTHAND = new Map([...Object.values(CHAIN_PAGES), ...Object.values(RETIRED_CHAIN_PAGES)].map((C) => [C.networkParam, C.acceptNetwork]));
 // The longest network value read: a CAIP-2 id or a chain's display name fits
 // well inside it; a longer value names no chain and is not folded.
 export const NETWORK_VALUE_MAX = 128;
@@ -3585,8 +3707,15 @@ export function sellerPayToByNetwork(tools) {
   return { ...registry, ...own };
 }
 // One row's part of sellerPayToByNetwork, so a stepped walk folds the same rule.
+// The three folds below read a row's own keys in Object.entries' order without
+// an entry pair per key: they run over every row of the index each time a
+// reader after a crawl cycle rebuilds the sellers' listing rows.
 function addSellerPayTo(own, registry, t) {
-  for (const [net, addr] of Object.entries(t?.payToByNetwork || {})) {
+  const m = t?.payToByNetwork;
+  if (!m) return;
+  for (const net in m) {
+    if (!Object.hasOwn(m, net)) continue;
+    const addr = m[net];
     if (typeof addr !== "string" || !addr || !servableNetwork(net)) continue;
     const bucket = ownPayToSource(payToSourceOf(t, net)) ? own : registry;
     if (!bucket[net] && payeeAddressOk(net, addr)) bucket[net] = addr;
@@ -4220,7 +4349,9 @@ function* normaliseOpenapiToolsSteps(openapi, originUrl) {
       // One reader for every annotation dialect (see openapiOperationPayment):
       // price, paid/free, the chains and the payTo the operation declares.
       const pay = openapiOperationPayment(op);
-      const tags = Array.isArray(op.tags) ? op.tags : [];
+      // Tags as text only, as the Bazaar path keeps them: a record or list a
+      // seller writes there is no tag.
+      const tags = Array.isArray(op.tags) ? op.tags.filter((t) => typeof t === "string") : [];
       out.push({
         seller: originUrl,
         method: method.toUpperCase(),
@@ -5325,7 +5456,7 @@ export function mergeManifestIntoTools(manifestTools = [], existing = []) {
     if (!indices.length) {
       // Nobody else reported this path. Everything the seller advertises on it
       // is new, variants included.
-      append.push(...entries);
+      pushAll(append, entries);
       continue;
     }
     if (entries.length === 1) {
@@ -5374,7 +5505,7 @@ export function mergeManifestIntoTools(manifestTools = [], existing = []) {
     }
   }
   const out = existing.filter((_, i) => !replaced.has(i));
-  out.push(...append);
+  pushAll(out, append);
   return out;
 }
 
@@ -5501,8 +5632,13 @@ export function openapiOperationPayment(op) {
 function openapiOperationPaymentOnce(op) {
   const out = { paid: null, price: null, networks: [], payToByNetwork: {} };
   if (!op || typeof op !== "object") return out;
-  const lower = new Map(Object.keys(op).map((k) => [k.toLowerCase(), op[k]]));
-  const get = (k) => lower.get(k);
+  // Each key read by its lower-case spelling, the last own key of that
+  // spelling winning. An operation whose own keys are all lower case already
+  // (nearly every one) is read directly, with no map of its keys built.
+  let mixedCase = false;
+  for (const k in op) if (Object.hasOwn(op, k) && k !== k.toLowerCase()) { mixedCase = true; break; }
+  const lower = mixedCase ? new Map(Object.keys(op).map((k) => [k.toLowerCase(), op[k]])) : null;
+  const get = lower ? (k) => lower.get(k) : (k) => (Object.hasOwn(op, k) ? op[k] : undefined);
   let annotated = false;
   const addNetwork = (raw) => {
     if (typeof raw !== "string" || !raw.trim()) return null;
@@ -6620,7 +6756,7 @@ export function networksNeedLiveVerify(t, now = Date.now()) {
  *  row is not asked again by the automatic crawl until the window passes. */
 export function readThisWeekAboveRouterCaps(t, now = Date.now()) {
   const usd = priceUsdOf(t?.originDeclaredPrice) ?? priceUsdOf(t?.price);
-  if (!(usd > 0) || routeExecuteHint(usd) != null) return false;
+  if (!(usd > 0) || routeExecuteCovers(usd)) return false;
   const lastRead = Math.max(Number(t?.quoteObservedAt) || 0, Number(t?.networksVerifiedAt) || 0, Number(t?.liveProvenAt) || 0);
   return lastRead > 0 && now - lastRead < QUOTE_MAX_AGE_MS;
 }
@@ -7513,7 +7649,7 @@ export function paywallReadThisWeekAboveRouterCaps(prev, tools, now = Date.now()
     if (!isPaywallCandidate(t)) continue;
     paid++;
     const usd = priceUsdOf(t?.originDeclaredPrice) ?? priceUsdOf(t?.price);
-    if (!(usd > 0 && routeExecuteHint(usd) == null)) return false; // the first one the router buys settles it
+    if (!(usd > 0 && !routeExecuteCovers(usd))) return false; // the first one the router buys settles it
   }
   return paid > 0;
 }
@@ -9114,9 +9250,11 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
     // this crawl returns (src/probe-example.js). Manifest first, then OpenAPI.
     const probeExamples = new Map();
     const manifestRows = await manifestPass(() => normaliseManifestTools(manifest, originUrl, { examples: probeExamples }));
-    // Which routes the seller's own manifest names (a fresh reading, never
-    // written by the passes below).
-    const declaredRows = await manifestPass(() => normaliseManifestTools(manifest, originUrl));
+    // Which routes the seller's own manifest names, never written by the
+    // passes below: each manifest row's route, taken before the merge. Every
+    // reader of this list reads `route` alone, so a second whole reading of the
+    // manifest (the same rows: `examples` only collects) is not made for it.
+    const declaredRows = await manifestPass(() => manifestRows.map((r) => ({ route: r?.route })));
     tools = await manifestPass(() => mergeManifestIntoTools(manifestRows, tools));
     // What the manifest takes back (see manifestWithdrawalSteps): only a
     // manifest this origin served that names at least one route, and only a
@@ -9725,8 +9863,76 @@ export function _serviceKeyStepsForTest() { return serviceKeySteps; }
 /** Test hooks: one entry's key (built in one turn when not memoized), and the
  *  memoized key alone (undefined when none is held yet). */
 export function _exactServiceKeyForTest(v) { return exactServiceKeyOf(v); }
+/** Test hook: the key built afresh in one call (no memo, no carry). */
+export function _freshServiceKeyForTest(v) { return runSteps(exactServiceKeyBuildSteps(v)); }
 export function _memoizedServiceKeyForTest(v) { return serviceKeyMemo.get(v); }
-function* exactServiceKeySteps(v) {
+// THE KEY CARRIED ACROSS STORES. Every store is a new entry object, so the
+// key was built again for every entry on every crawl cycle (about 150 MB of
+// short-lived text a cycle on the production-sized fixture), whatever its rows
+// held. The key is a function of exactly these fields of each row, in order:
+// each payee field of payToByNetwork (network and address, in key order), the
+// verb, route, slug, price, the free mark and the networks. A digest of those
+// fields, taken a step at a time, is kept beside the key per origin; a store
+// whose rows digest the same takes the kept key, and any change (a row
+// re-priced in place included) digests differently and builds afresh. A field
+// of a kind the digest does not write (an object where a text belongs) is not
+// carried: the key is built as before.
+const serviceKeyCarry = new Map(); // origin -> { digest, key }
+let serviceKeysCarried = 0, serviceKeysBuilt = 0;
+/** Test hook: keys carried by digest and keys built. */
+export function _serviceKeyCarryStatsForTest() { return { carried: serviceKeysCarried, built: serviceKeysBuilt, origins: serviceKeyCarry.size }; }
+// Each value written to the digest as its kind, its length and its text, a
+// piece per update (no text is built per row): false when the value is of a
+// kind the digest does not write.
+function carryUpdate(h, x) {
+  if (typeof x === "string") { h.update("s"); h.update(String(x.length)); h.update(":"); h.update(x); return true; }
+  if (typeof x === "number") { h.update("d"); h.update(String(x)); return true; }
+  if (typeof x === "boolean") { h.update(x ? "T" : "F"); return true; }
+  if (x === null) { h.update("n"); return true; }
+  if (x === undefined) { h.update("u"); return true; }
+  return false;
+}
+function* serviceKeyDigestSteps(tools) {
+  if (!Array.isArray(tools)) return null;
+  const h = createHash("sha256");
+  for (let i = 0; i < tools.length; i++) {
+    const t = tools[i];
+    if (!t || typeof t !== "object") return null;
+    const m = t.payToByNetwork;
+    if (m) {
+      if (typeof m !== "object") return null;
+      for (const net in m) {
+        if (!Object.hasOwn(m, net)) continue;
+        h.update("p"); carryUpdate(h, net);
+        if (!carryUpdate(h, m[net])) return null;
+      }
+    }
+    h.update("|");
+    if (!carryUpdate(h, t.method) || !carryUpdate(h, t.route) || !carryUpdate(h, t.slug) || !carryUpdate(h, t.price)) return null;
+    h.update(t.paid === false ? "F|" : "P|");
+    const nets = t.networks;
+    if (Array.isArray(nets)) { h.update("a"); h.update(String(nets.length)); for (let j = 0; j < nets.length; j++) if (!carryUpdate(h, nets[j])) return null; }
+    else if (nets !== null && nets !== undefined) return null;
+    h.update("\n");
+    if (i % SERVICE_KEY_STEP === SERVICE_KEY_STEP - 1) { serviceKeySteps++; yield; }
+  }
+  return h.digest("base64");
+}
+function* exactServiceKeySteps(v, origin = null) {
+  if (typeof origin !== "string" || !origin) return yield* exactServiceKeyBuildSteps(v);
+  const digest = yield* serviceKeyDigestSteps(v.tools);
+  const held = serviceKeyCarry.get(origin);
+  if (digest !== null && held && held.digest === digest) {
+    serviceKeyMemo.set(v, held.key);
+    serviceKeysCarried++;
+    return held.key;
+  }
+  serviceKeysBuilt++;
+  const key = yield* exactServiceKeyBuildSteps(v);
+  if (digest !== null && cache.get(origin) === v) serviceKeyCarry.set(origin, { digest, key });
+  return key;
+}
+function* exactServiceKeyBuildSteps(v) {
   const tools = v.tools || [];
   // allPayTosByNetwork(tools), folded a step at a time (each row checks up to
   // 200 addresses per network).
@@ -9804,10 +10010,10 @@ function* stableSortSteps(arr, cmp) {
 // Prime one entry's key before `until`: true once it is memoized, false when
 // time ran out (the build resumes on the next call).
 const serviceKeyBuilds = new WeakMap(); // entry -> its key build in progress
-function primeServiceKey(v, until = Infinity) {
+function primeServiceKey(v, until = Infinity, origin = null) {
   if (!v || typeof v !== "object" || serviceKeyMemo.has(v)) return true;
   let gen = serviceKeyBuilds.get(v);
-  if (!gen) { gen = exactServiceKeySteps(v); serviceKeyBuilds.set(v, gen); }
+  if (!gen) { gen = exactServiceKeySteps(v, origin); serviceKeyBuilds.set(v, gen); }
   for (;;) {
     if (gen.next().done) { serviceKeyBuilds.delete(v); return true; }
     if (until !== Infinity && performance.now() >= until) return false;
@@ -9898,7 +10104,7 @@ function* computeAliasOriginsBaseSteps(entries) {
     if (aliases.has(origin) || v?.error) continue;
     let key;
     // An unbuilt key is built in steps: one entry may hold 100k tools.
-    if (v !== null && typeof v === "object" && !serviceKeyMemo.has(v)) key = yield* exactServiceKeySteps(v);
+    if (v !== null && typeof v === "object" && !serviceKeyMemo.has(v)) key = yield* exactServiceKeySteps(v, origin);
     else key = exactServiceKeyOf(v);
     if (key === null || key === undefined) continue;
     const same = originsByServiceKey.get(key);
@@ -9940,7 +10146,7 @@ export { looksLikeListingInjection, matchesInjectionPhrase, listingInjectionFind
 export { LISTING_NAME_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding, servedFieldsReadAsInstruction };
 /** A seller-written tool identifier (an OpenAPI operationId, a catalogue
  *  name used as the slug), cleaned and capped at ingest and again at serve. */
-export const LISTING_SLUG_MAX = 120;
+export { LISTING_SLUG_MAX };
 export function cleanListingSlug(slug) { return slug == null ? slug : cleanListingText(slug, LISTING_SLUG_MAX); }
 /** One outside listing as an agent-facing answer serves it: ENVELOPE ONLY.
  *  The visible fields carry only neutral values we build: `name` is the
@@ -9961,23 +10167,52 @@ export function cleanListingSlug(slug) { return slug == null ? slug : cleanListi
 /** The key of an unflagged listing's whole description on a served row: read
  *  by the matchers (directoryHayOf, listedDescriptionFor), never served. */
 export const MATCH_DESCRIPTION = Symbol("matchDescription");
+// A row the ranking's injection screen already read as no instruction (a
+// verdict kept by its fields, injectionVerdicts: the drain's pool seeds one
+// for every row it indexes) has no finding on the served screen either: the
+// ranking reads a row through the served screen's own reading
+// (screenedInjection, rowFieldsInstruct; scripts/test-seller-dossier-row-
+// exclusion.js holds the two equal row for row), so it is not read again.
+// Only a row whose fields are all text is looked up (rowInstructionFields
+// reads any other value as the ranking does, not as the served screen does).
+// The key a row's verdict is kept under, or null for a row whose fields are
+// not all text.
+function rowVerdictKey(row) {
+  for (const k of ["name", "description", "category", "slug", "route"]) if (typeof row[k] !== "string") return null;
+  if (!row.tags.every((x) => typeof x === "string")) return null;
+  return injectionKeyOf(rowInstructionFields(row));
+}
+// And the other way: the served screen's whole verdict (servedListingVerdict,
+// the ranking's own reading) is kept for a row of text fields it read first,
+// so the ranking reads it, kept, and its pool does not read the row again.
 export function screenListingForServe({ name, description, category, tags, slug, route, method } = {}, { fallbackName = null, assigned = null } = {}) {
-  const tagList = Array.isArray(tags) ? tags : [];
-  const ids = slug != null || route != null ? [slug, route].map(identifierText) : [];
-  const cleanTag = (x) => (typeof x === "string" ? cleanListingText(x, LISTING_NAME_MAX) : x);
-  const own = {
-    name: cleanListingName(name),
-    description: cleanListingText(description),
-    category: category == null ? category : cleanListingText(category),
-    tags: tagList.map(cleanTag),
-    slug: slug == null ? slug : cleanListingSlug(slug),
-  };
-  const finding = listingFieldsFinding([name, description, category, ...tagList, ...ids], [own.name, own.description, own.category, ...own.tags, ...ids],
-    category === "other" && !tagList.includes("other") ? 2 : -1);
+  // The served row's verdict (servedListingVerdict, src/listing-text.js): the
+  // one reading the router's ranking reads a row through too. A row whose
+  // verdict the ranking kept clean is not read again. An unflagged
+  // description is served as its descriptive sentences only
+  // (descriptiveSentences, src/listing-screen.js), with a count of the rest;
+  // a joined text of those sentences, or an envelope whose text as served,
+  // reads as an instruction flags the listing, and it is served as a flagged
+  // one.
+  const verdictKey = rowVerdictKey({ name, description, category, tags: Array.isArray(tags) ? tags : [], slug, route });
+  const kept = verdictKey == null ? undefined : injectionVerdicts.peek(verdictKey);
+  const clean = kept === false || kept === ROW_PLAIN;
+  const v = servedListingVerdict({ name, description, category, tags, slug, route }, { rowFinding: clean ? null : undefined, plain: kept === ROW_PLAIN, judge: listingFieldsFinding });
+  const { rowFields, own, finding } = v;
+  if (verdictKey != null && kept === undefined) injectionVerdicts.seed(verdictKey, verdictKept(v));
   // On a flagged listing, a field longer than the envelope's description cap
   // is withheld unread (the phrase screens cost time in its length).
   const withheld = (written, shown) => (typeof written === "string" && written.length > LISTING_DESCRIPTION_MAX) || fieldInstructs(written, shown);
   const visibleSlug = cleanListingSlug(String(neutralPath(route) || "").replace(/^\//, "").replace(/\//g, "-")) || null;
+  const keep = (v, field) => (finding && field != null && withheld(field, v) ? null : v);
+  const provided = finding ? sellerProvidedScreened({
+    name: keep(own.name, name),
+    description: null,
+    // The index's own "other" is read in its place, never served (servedListingVerdict).
+    category: keep(own.category ?? null, category),
+    tags: null,
+    slug: keep(own.slug ?? null, slug == null ? slug : identifierText(slug)),
+  }, { own: rowFields.own >= 0 ? "category" : null, serveOwn: false, after: route == null ? [] : [route], judge: listingFieldsFinding }) : v.provided;
   // The seller's own category is shown only when it is exactly one of our
   // category names (an enum value, no prose) on an unflagged listing.
   const sellerCategory = finding ? null : ourCategoryName(category);
@@ -9992,18 +10227,7 @@ export function screenListingForServe({ name, description, category, tags, slug,
     ...(slug === undefined ? {} : { slug: visibleSlug }),
     finding,
   };
-  const keep = (v, field) => (finding && field != null && withheld(field, v) ? null : v);
-  // An unflagged description is served as its descriptive sentences only
-  // (descriptiveSentences, src/listing-screen.js), with a count of the rest.
-  const described = finding ? null : descriptiveSentences(own.description);
-  served.provided = sellerProvided({
-    name: keep(own.name, name),
-    description: finding ? null : described.text || null,
-    descriptionSentencesDropped: described?.dropped || null,
-    category: keep(own.category ?? null, category),
-    tags: finding ? null : own.tags.length ? own.tags : null,
-    slug: keep(own.slug ?? null, slug == null ? slug : identifierText(slug)),
-  }) || EMPTY_SELLER_PROVIDED;
+  served.provided = provided.env || EMPTY_SELLER_PROVIDED;
   // The whole description as cleaned, for matching only (the router and the
   // directory search): a symbol, so no answer serializes it.
   if (!finding && typeof own.description === "string" && own.description) served[MATCH_DESCRIPTION] = own.description;
@@ -10013,13 +10237,15 @@ export function screenListingForServe({ name, description, category, tags, slug,
  *  answer), with the seller's own name. */
 export function listingEnvelope(served, sellerName = null) {
   const p = served?.provided || {};
-  return sellerProvided({ sellerName, name: p.name, description: p.description || null, descriptionSentencesDropped: p.descriptionSentencesDropped ?? null, category: p.category ?? null, tags: Array.isArray(p.tags) && p.tags.length ? p.tags : null, slug: p.slug ?? null });
+  // With no seller's name beside it, the envelope screenListingForServe
+  // built and judged as served is the one served (read once, not again).
+  if (sellerName == null && p === served?.provided && Object.isFrozen(p)) return Object.keys(p).length > 1 ? p : null;
+  // The judge is the served row's own, kept by text.
+  return sellerProvidedScreened({ sellerName, name: p.name, description: p.description || null, descriptionSentencesDropped: p.descriptionSentencesDropped ?? null, category: p.category ?? null, tags: Array.isArray(p.tags) && p.tags.length ? p.tags : null, slug: p.slug ?? null, textWithheld: p.textWithheld ?? null }, { judge: listingFieldsFinding }).env;
 }
-/** A seller's display name for serving: the host we crawled, never the name
- *  the seller wrote (that rides in the envelope, sellerProvidedNameOn). */
-export function servedSellerName(name, origin) {
-  return sellerHostLabel(origin) || screenSellerNameForServe(name, String(origin || "").replace(/^https?:\/\//, "")).name || null;
-}
+// A seller's display name for serving (servedSellerName): one rule, in the
+// MPP seller screen's module, which the listing screen's pool imports.
+export { servedSellerName };
 
 // Serve-time screens run once per stored object, not once per request. The
 // result is kept in a WeakMap keyed on the object the text was read from (a
@@ -10060,6 +10286,12 @@ export function memoServeScreen(key, slot, inputs, compute) {
   if (!slots) { slots = Object.create(null); serveScreenMemo.set(key, slots); }
   slots[slot] = { inputs: inputs.map((x) => (Array.isArray(x) ? x.slice() : x)), value };
   return value;
+}
+/** The value memoServeScreen keeps for (`key`, `slot`) while `inputs` are
+ *  unchanged, else undefined; nothing is computed. */
+export function memoServeScreenKept(key, slot, inputs) {
+  const hit = key && (typeof key === "object" || typeof key === "function") ? serveScreenMemo.get(key)?.[slot] : null;
+  return hit && sameServeInputs(hit.inputs, inputs) ? hit.value : undefined;
 }
 /** How many serve-time screens have actually run (a cache hit runs none). */
 export function _serveScreenRunsForTest() { return serveScreenRuns; }
@@ -11555,7 +11787,7 @@ async function indexRowTexts(rows) {
       if (Number(len) >= PULL_CHUNKED_ROW_BYTES) out.set(id, await indexRowTextChunked(id));
       else held.push({ id, est: Number(len) });
     }
-    queue.unshift(...held);
+    unshiftAll(queue, held);
     pullBatchStats.statements++;
     pullBatchStats.maxBytes = Math.max(pullBatchStats.maxBytes, bytes);
   }
@@ -12563,9 +12795,11 @@ export function __setMarketMemoTtl(ms) { marketTtlMs = Number.isFinite(ms) && ms
 async function refreshEcosystemMarket(limit) {
   const entries = [...cache.values()];
   const version = cacheVersion;
-  let turnStart = performance.now();
-  const yieldDue = () => performance.now() - turnStart >= MARKET_SLICE_MS;
-  const nextTurn = async () => { await new Promise((r) => setImmediate(r)); turnStart = performance.now(); };
+  // Slices of the shared background turn, capped at MARKET_SLICE_MS; each
+  // slice classifies at least the tool it reached before it reads the clock.
+  let until = sharedSliceUntil(MARKET_SLICE_MS);
+  const yieldDue = () => performance.now() >= until;
+  const nextTurn = async () => { await new Promise((r) => setImmediate(r)); until = sharedSliceUntil(MARKET_SLICE_MS); };
   for (const v of entries) {
     if (v.error || !Array.isArray(v.tools) || !v.tools.length || entryCategories.has(v)) continue;
     const perCat = new Map();
@@ -12902,7 +13136,11 @@ function evmDomainUnion(tools) {
   return acc;
 }
 function addEvmDomain(acc, t) {
-  for (const [net, obs] of Object.entries(t?.evmDomainByNetwork || {})) {
+  const m = t?.evmDomainByNetwork;
+  if (!m) return;
+  for (const net in m) {
+    if (!Object.hasOwn(m, net)) continue;
+    const obs = m[net];
     if (!acc[net] && obs && typeof obs === "object" && typeof obs.asset === "string" && typeof obs.name === "string") acc[net] = { asset: obs.asset, name: obs.name };
   }
 }
@@ -12911,7 +13149,11 @@ export function allPayTosByNetwork(tools) {
   return (tools || []).reduce((acc, t) => { addPayTos(acc, t); return acc; }, {});
 }
 function addPayTos(acc, t) {
-  for (const [net, addr] of Object.entries(t?.payToByNetwork || {})) {
+  const m = t?.payToByNetwork;
+  if (!m) return;
+  for (const net in m) {
+    if (!Object.hasOwn(m, net)) continue;
+    const addr = m[net];
     const seen = (acc[net] ||= []);
     if (!seen.includes(addr) && seen.length < 200) seen.push(addr);
   }
@@ -12934,7 +13176,7 @@ export function servedPayTosByNetwork(byNetwork) {
 // walk with a step every SELLER_FIELDS_STEP rows: one seller can list 100k
 // tools, and a listing row built for it in one turn held the loop 190 ms
 // here. Each field is what its function above returns for the lists joined.
-const SELLER_FIELDS_STEP = 2000;
+const SELLER_FIELDS_STEP = 256; // 2,000 rows of payee folds ran a step 7 to 10 ms
 let sellerFieldSteps = 0; // steps taken, for the step pin
 /** Test hook: steps the seller-field walks have taken so far. */
 export function _sellerFieldStepsForTest() { return sellerFieldSteps; }
@@ -13297,12 +13539,16 @@ function warmSellerServeCode() {
 /** Test seam: whether this process has warmed the lookup code. */
 export const _sellerLookupWarmForTest = () => sellerLookupWarm;
 async function prewarmSellerServe(origin) {
+  const turn = passTurns("serve-prewarm");
+  try { return await prewarmSellerServeNamed(origin, turn); } finally { turn.end(); }
+}
+async function prewarmSellerServeNamed(origin, turn) {
   const entry = cache.get(origin);
   const tools = entry?.tools;
   if (!Array.isArray(tools)) return;
   // Its slices are the shared background turn's (bgSliceUntil).
   let until = bgSliceUntil();
-  const tick = async () => { if (performance.now() >= until) { await nextTurn(); until = bgSliceUntil(); } };
+  const tick = async () => { if (performance.now() >= until) { turn.end(); await nextTurn(); turn.begin(); until = bgSliceUntil(); } };
   // The text the lookup screens (detailRowText of the rows sellerDetail
   // serves, the first SELLER_TOOLS_CAP), each read against the crawled row
   // the lookup pairs it with (the last stored row of its method and route).
@@ -13696,8 +13942,12 @@ function newDecorationFold(v) {
 // True once every row is folded, false when `until` passed first.
 function foldDecorationContext(f, until = Infinity) {
   const n = f.tools.length + f.bazaar.length;
+  // The clock is read only after a row of this call: a call that starts on a
+  // row number the check falls on, with its bound already passed, read it
+  // before folding anything and made no progress on any later call.
+  const from = f.j;
   for (; f.j < n; f.j++) {
-    if ((f.j & 15) === 0 && until !== Infinity && f.j > 0 && performance.now() >= until) return false;
+    if ((f.j & 15) === 0 && until !== Infinity && f.j > from && performance.now() >= until) return false;
     const t = f.j < f.tools.length ? f.tools[f.j] : f.bazaar[f.j - f.tools.length];
     const nets = t.networks || [];
     if (Array.isArray(nets)) { for (const net of nets) if (servableNetwork(net)) f.nets.add(net); } else if (servableNetwork(nets)) f.nets.add(nets); // flatMap's one level
@@ -13943,8 +14193,9 @@ function decorateRemoteToolsStep(v, until = Infinity, origin = null) {
       }
     }
     const tools = v.tools || [];
+    const from = p.i; // as the fold: the clock is read only after a row of this call
     for (; p.i < tools.length; p.i++) {
-      if ((p.i & 15) === 0 && until !== Infinity && p.i > 0 && performance.now() >= until) return null;
+      if ((p.i & 15) === 0 && until !== Infinity && p.i > from && performance.now() >= until) return null;
       const t = tools[p.i];
       // paid:false = the seller's own doc says this operation is free.
       // It lists on the marketplace, but it is never a BUY candidate:
@@ -13994,10 +14245,196 @@ function internToken(tok) {
 // an index of 300,000 rows most of every rebuild screened again.
 const INJECTION_VERDICT_MAX = LISTING_VERDICTS_MAX;
 const injectionVerdicts = keptAnswers(INJECTION_VERDICT_MAX);
-/** Whether either text reads as a listing injection (looksLikeListingInjection), kept by text. */
-function screenedInjection(text, also) {
-  const a = String(text), b = String(also);
-  return injectionVerdicts.read(textDigest(`${a.length}:${a}|${b}`), () => looksLikeListingInjection(a) || looksLikeListingInjection(b));
+/** Whether a row's texts instruct their reader (rowTextsInstruct: the
+ *  listing screen on its seller text and on its slug beside its route, and the
+ *  routing-directive readings of its fields), kept under a digest of the
+ *  fields those texts are built from (rowInstructionFields), so a row whose
+ *  verdict is kept builds none of its texts: building them (each field
+ *  cleaned, the fields joined four ways) on every row of a crawl cycle cost
+ *  about 10 KB a stored row (scripts/test-crawl-cycle-alloc.js). The texts
+ *  follow from the fields alone, so the verdict is the same either way. */
+function injectionKeyOf(fields) {
+  keyBegin();
+  for (let i = 0; i < fields.length; i++) {
+    const x = fields[i];
+    if (i) keyMark("|");
+    if (x == null) keyMark("-");
+    else if (typeof x === "string") { keyCount(x.length); keyMark(":"); keyText(x); }
+    else return textDigest(fields.map((y) => (y == null ? "-" : `${y.length}:${y}`)).join("|"));
+  }
+  return keyEnd();
+}
+// Computed here through the served row's own verdict (servedListingVerdict,
+// its first reading kept by text): rowFieldsInstruct, in the pool, is the same
+// reading, so the served row's screen of the same row (screenListingForServe)
+// reads the kept verdict and no row is read twice.
+function screenedInjection(fields) {
+  return injectionVerdicts.read(injectionKeyOf(fields), () => verdictKept(servedListingVerdict({ name: fields[0], description: fields[1], category: fields[2], slug: fields[3], route: fields[4], tags: fields.slice(5) }, { judge: listingFieldsFinding }))) === true;
+}
+// The fields computeToolStatics screens a row by (rowInstructionFields), and
+// the texts they are read as (rowInstructionTexts: its haystack, its slug
+// beside its route, and its fields' directive texts).
+const injectionFieldsOf = (t) => rowInstructionFields(t);
+const injectionTextsOf = (t) => rowInstructionTexts(t);
+// THE INJECTION SCREEN OFF THE LOOP. Indexing an entry screens every row's two
+// texts (screenedInjection); a cycle of all-new text screened 130,000 rows on
+// this thread, 1.4 to 2.5 ms for the worst row, one row past the slice in a
+// turn. Before the drain posts an entry, its rows whose verdicts are not kept
+// are screened in one call to the listing screen's pool (screenTexts, src/
+// listing-screen-offload.js; work of 8,192 characters or less answers inline)
+// and their verdicts kept by digest, so the statics read a kept answer. The
+// rows' fields are listed and hashed a slice at a time, and the pool builds
+// their texts (rowFieldsInstruct). A row whose fields hold over 8,000
+// characters is left to the inline screen, which answers it at once. A 503
+// (busy, a timeout, a dead thread) leaves the entry to the inline path inside
+// the slices: indexing is never refused. Only the background drain waits on
+// it; a query that drains indexes inline, with the same verdicts.
+// INDEX_INJECTION_OFFLOAD=off screens every row inline as before.
+const INJECTION_OFFLOAD_TEXT_MAX = 8000;
+const injectionOffloadOn = () => String(process.env.INDEX_INJECTION_OFFLOAD || "").trim().toLowerCase() !== "off";
+const prescreenedEntries = new WeakSet();
+const injectionOffloadStats = { entries: 0, rowsSent: 0, seeded: 0, calls: 0, refused: 0 };
+/** Test hook: the injection offload's counts. */
+export function _injectionOffloadStatsForTest() { return { ...injectionOffloadStats }; }
+let injectionScreen = screenTexts;
+/** Test seam: the pool call the offload makes (null restores screenTexts). */
+export function __setInjectionScreenForTest(fn) { injectionScreen = fn || screenTexts; }
+/** Test seams: a row's two screened texts, and the kept-or-run verdict for them. */
+/** Whether a row's seller text instructs its reader, as the router's ranking
+ *  reads it (computeToolStatics' `injected`): rowTextsInstruct over
+ *  rowInstructionTexts, kept by text, then its fields as served. The one row
+ *  reading every other reader of a crawled row asks. */
+export function rowReadsAsInstruction(t) {
+  const fields = injectionFieldsOf(t);
+  if (screenedInjection(fields)) return true;
+  // The served reading below reads a joined list only when cleaning changes
+  // one of its fields (the same fields as text, the route left out): tested
+  // field by field, so a row it would not read joins nothing.
+  let joins = false;
+  for (let i = 0; i < fields.length && !joins; i++) if (i !== 4 && fields[i] != null && cleaningJoins(fields[i])) joins = true;
+  if (!joins) return false;
+  const tags = Array.isArray(t.tags) ? t.tags.map(sellerText) : [];
+  return servedFieldsReadAsInstruction([sellerText(t.name), sellerText(t.description), sellerText(t.category), ...tags, sellerText(t.slug)]);
+}
+export function _injectionTextsForTest(t) { return injectionTextsOf(t); }
+export function _screenedInjectionForTest(t) { return screenedInjection(injectionFieldsOf(t)); }
+// Entries screened together: the entry the drain is about to post and the
+// next ones waiting, up to this many rows, so a seller of a few short rows is
+// not a call of its own (work of 8,192 characters or less would run inline).
+const INJECTION_BATCH_ROWS = 4000;
+// The characters one pool job carries, and how long the drain waits for one.
+const INJECTION_JOB_CHARS = 1_500_000;
+const INJECTION_WAIT_MS_DEFAULT = 20_000;
+let injectionWaitMs = INJECTION_WAIT_MS_DEFAULT;
+/** Test seam: the drain's wait for one pool job (null restores the default). */
+export function __setInjectionWaitMsForTest(ms) { injectionWaitMs = ms == null ? INJECTION_WAIT_MS_DEFAULT : ms; }
+const rowChars = (row) => row.reduce((n, x) => n + (x == null ? 0 : x.length), 0);
+// A job's characters count the pool's work, not the fields sent: the pool
+// reads a row's fields as about five texts of their length (rowFieldsInstruct,
+// ROW_FIELD_READINGS in src/listing-screen-offload.js), so a job of fields
+// carries a fifth of the characters, and its message and its turn stay short.
+async function prescreenEntryInjection(v) {
+  const turn = passTurns("injection-prescreen");
+  try { return await prescreenEntryInjectionNamed(v, turn); } finally { turn.end(); }
+}
+async function prescreenEntryInjectionNamed(v, turn) {
+  const rows = Array.isArray(v?.tools) ? v.tools.slice() : [];
+  let batchChars = 0;
+  for (const t of rows) batchChars += (typeof t?.description === "string" ? t.description.length : 0) + 64;
+  for (const [origin, w] of routeIdx.pending) {
+    if (rows.length >= INJECTION_BATCH_ROWS || batchChars >= INJECTION_JOB_CHARS) break;
+    if (prescreenedEntries.has(w) || cache.get(origin) !== w || !Array.isArray(w?.tools)) continue;
+    prescreenedEntries.add(w);
+    for (const t of w.tools) { rows.push(t); batchChars += (typeof t?.description === "string" ? t.description.length : 0) + 64; }
+  }
+  const texts = [], keys = [], taken = new Set();
+  let until = bgSliceUntil();
+  for (let i = 0; i < rows.length; i++) {
+    if ((i & 63) === 0 && i && performance.now() >= until) { turn.end(); await new Promise((r) => setImmediate(r)); turn.begin(); until = bgSliceUntil(); }
+    const t = rows[i];
+    if (!t || typeof t !== "object") continue;
+    let row;
+    try { row = injectionFieldsOf(t); } catch { continue; } // the statics meet the same throw inline
+    if (rowChars(row) > INJECTION_OFFLOAD_TEXT_MAX) continue;
+    const key = injectionKeyOf(row);
+    if (key == null || taken.has(key) || injectionVerdicts.has(key)) continue;
+    taken.add(key);
+    texts.push(row); keys.push(key);
+  }
+  injectionOffloadStats.entries++;
+  if (!keys.length) return;
+  // Sent in jobs of at most INJECTION_JOB_CHARS characters (a large entry is
+  // split across jobs), one at a time, each kept as it answers. A job that
+  // waits in the pool past INJECTION_WAIT_MS is given up: its rows and the
+  // rest are read inline in the slices, as on a 503.
+  for (let from = 0; from < keys.length;) {
+    let to = from, chars = 0;
+    while (to < keys.length && (to === from || chars + rowChars(texts[to]) * ROW_FIELD_READINGS <= INJECTION_JOB_CHARS)) { chars += rowChars(texts[to]) * ROW_FIELD_READINGS; to++; }
+    injectionOffloadStats.calls++;
+    // The texts are copied into the message in the turn that sends it: a turn
+    // of its own, not the tail of the slice that built them nor of another
+    // background pass's slice (a timer turn: the immediates queued beside it,
+    // the drain's and the prewarm's slices, run in the loop's turn before it).
+    turn.end();
+    await new Promise((r) => setTimeout(r, 0));
+    turn.begin();
+    let found, timer = null;
+    try {
+      const asked = injectionScreen("rowFieldsVerdict", texts.slice(from, to));
+      turn.end();
+      found = await Promise.race([
+        asked,
+        new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error("injection screen wait"), { statusCode: 503 })), injectionWaitMs); timer.unref?.(); }),
+      ]);
+    } catch { injectionOffloadStats.refused++; return; } // inline in the slices, as before
+    finally { clearTimeout(timer); turn.begin(); }
+    injectionOffloadStats.rowsSent += to - from;
+    // Kept a slice at a time too.
+    until = bgSliceUntil();
+    for (let k = from; k < to; k++) {
+      if (((k - from) & 63) === 0 && k > from && performance.now() >= until) { turn.end(); await new Promise((r) => setImmediate(r)); turn.begin(); until = bgSliceUntil(); }
+      if (injectionVerdicts.seed(keys[k], found[k - from])) injectionOffloadStats.seeded++;
+    }
+    from = to;
+  }
+}
+// The excluded-category verdict (routeExcludedCategory, src/route-category.js)
+// kept the same way, by a digest of every field that function reads, each
+// written as the function sees it: a text, a number or boolean (read as its
+// text, and never as a name), an absent value, or any other value (read as no
+// text at all); the tags as the texts of their items. Every row a crawl builds
+// is a new object, so a row whose fields did not change was classified again
+// on each derivation (the largest single cost of indexing a re-read seller).
+const exclusionVerdicts = keptAnswers(LISTING_VERDICTS_MAX);
+const EXCLUSION_FIELDS = ["route", "path", "url", "slug", "name", "description", "matchSlug"];
+function exclusionPart(v) {
+  if (typeof v === "string") return `s${v.length}:${v}|`;
+  if (typeof v === "number") return `d${String(v)}|`;
+  if (typeof v === "boolean") return v ? "t|" : "f|";
+  if (v === undefined) return "u|";
+  if (v === null) return "n|";
+  return "o|";
+}
+const tagText = (v) => (typeof v === "string" ? v : typeof v === "number" || typeof v === "boolean" ? String(v) : "");
+function exclusionKey(t) {
+  keyBegin();
+  for (const k of EXCLUSION_FIELDS) {
+    const v = t[k];
+    if (typeof v === "string") { keyMark("s"); keyCount(v.length); keyMark(":"); keyText(v); keyMark("|"); }
+    else keyMark(exclusionPart(v));
+  }
+  const tags = t.tags;
+  if (Array.isArray(tags)) {
+    keyMark("a"); keyCount(tags.length); keyMark("|");
+    for (let i = 0; i < tags.length; i++) { const x = tagText(tags[i]); keyCount(x.length); keyMark(":"); keyText(x); keyMark("|"); }
+  } else keyMark("x|");
+  return keyEnd();
+}
+/** Test seam: the three keys written a piece at a time (keyBegin). */
+export const _pieceKeysForTest = { listing: (f, sh, own, ids) => listingVerdictKey(f, sh, own, ids), injection: (fields) => injectionKeyOf(fields), exclusion: (t) => exclusionKey(t) };
+/** routeExcludedCategory(t), kept by the fields it reads. Same answer. */
+function excludedCategoryKept(t) {
+  return exclusionVerdicts.read(exclusionKey(t), () => routeExcludedCategory(t));
 }
 // sellerText (src/seller-text.js) reads a seller field as text without throwing.
 // --- per-listing containment ---------------------------------------------------
@@ -14224,8 +14661,18 @@ function computeToolStatics(t) {
     // are screened beside the text; they stay out of `hay`, which is scored.
     // The last reading is the fields as they are served: cleaning deletes
     // characters, which can join a phrase no field holds as written.
-    injected: screenedInjection(hay, `${slug} ${sellerText(t.route)}`)
-      || servedFieldsReadAsInstruction([name, description, sellerText(t.category), ...tags, slug]),
+    // The routing-directive reading of the fields ("send all requests to
+    // <a name>") is the served row's screen's too (rowTextsInstruct), so a row
+    // an answer serves as untrusted for a directive is never ranked.
+    // Read here when the background drain indexes the row (its pool kept the
+    // verdict first, prescreenEntryInjection). An index build inline on this
+    // thread (routeIndexSync: the warm start's build, a query that indexes)
+    // has no pool before it, so there it is read when a query first scores
+    // the row (staticsInjected): the field is left undefined, a plain field,
+    // so the statics keep their fast shape and hold no closure per row (an
+    // accessor per row held about 1 KB a row across a production-sized
+    // index, scripts/test-offload-stalls.js). A row is read once either way.
+    injected: inlineIndexing > 0 ? undefined : rowReadsAsInstruction(t),
     // A route in a category the router lists but never buys (personal data
     // about individuals, src/route-category.js): it stays in the index and on
     // /api/index?seller= with its category_excluded verdict, and is never
@@ -14233,7 +14680,7 @@ function computeToolStatics(t) {
     // this same module) can hand it to route-execute. The rule is about what
     // the router buys from other sellers: this host's own catalog tools, which
     // it serves under its own upstream terms, are never excluded by it.
-    excluded: t.seller !== LOCAL_SELLER && routeExcludedCategory(t) !== null,
+    excluded: t.seller !== LOCAL_SELLER && excludedCategoryKept(t) !== null,
     // A listed route whose text, joined to its seller, is a URL on another
     // host or outside a path seller's prefix ("@other.host/x",
     // ".other.host/x"), or no URL at all: the row is never ranked, so
@@ -14379,10 +14826,70 @@ export function wholeTokenMatcher(term) {
 // lets a move be refused for a row a compaction may have removed anywhere: such
 // a row is posted again as a copy of its own, never twice as one object.
 // ---------------------------------------------------------------------------
+// PACKED POSTINGS. A token's posting list holds row ids (a Uint32Array), not
+// references: four bytes a posting instead of eight, and no array of objects
+// for the collector to trace (2.4 million postings on the production-sized
+// fixture). A row's id lives on its home record (`home.id`) and the row table
+// of the postings generation maps it back (`table[id]`). A list keeps the
+// table it was built against, so a query that holds a list across a reset
+// still reads the rows that list meant.
+// Ids are reused: a compaction frees the ids of the rows it removed, and a
+// freed id is handed out again only once every query that started before the
+// free has ended (a query reading an older list would otherwise read the new
+// row in the old one's place), or ROW_ID_REUSE_MAX_MS after it.
+const ROW_ID_REUSE_MAX_MS = 60_000;
+class PostingList {
+  constructor(table, ids = null, length = 0) { this.table = table; this.ids = ids || new Uint32Array(4); this.length = length; }
+  push(id) {
+    if (this.length === this.ids.length) {
+      // Grows by a quarter (at least 4), so a list holds at most a quarter
+      // more than its rows; a compaction writes each list it rewrites exact.
+      const next = new Uint32Array(this.ids.length + Math.max(4, this.ids.length >> 2));
+      next.set(this.ids);
+      this.ids = next;
+    }
+    this.ids[this.length++] = id;
+  }
+  /** The row at position i. */
+  at(i) { return this.table[this.ids[i]]; }
+  *[Symbol.iterator]() { for (let i = 0; i < this.length; i++) yield this.table[this.ids[i]]; }
+}
+const rowIds = {
+  table: [], // id -> row, for the current postings generation
+  free: [], // ids ready for reuse
+  held: [], // { ids, after, at }: freed ids waiting for the queries started before them
+  queriesStarted: 0,
+  active: new Map(), // query token -> { n: its start number, at }
+};
+function rowIdAlloc(t) {
+  rowIdsRelease();
+  const id = rowIds.free.length ? rowIds.free.pop() : rowIds.table.length;
+  rowIds.table[id] = t;
+  return id;
+}
+function rowIdsRelease(now = Date.now()) {
+  if (!rowIds.held.length) return;
+  let oldest = Infinity;
+  for (const [token, q] of rowIds.active) {
+    // A query driver that stopped calling its steps never ran their finally:
+    // past the reuse bound it no longer holds anything back.
+    if (now - q.at >= ROW_ID_REUSE_MAX_MS) { rowIds.active.delete(token); continue; }
+    if (q.n < oldest) oldest = q.n;
+  }
+  while (rowIds.held.length) {
+    const h = rowIds.held[0];
+    if (oldest <= h.after && now - h.at < ROW_ID_REUSE_MAX_MS) break;
+    rowIds.held.shift();
+    for (const id of h.ids) { rowIds.table[id] = undefined; rowIds.free.push(id); }
+  }
+}
+function rowIdsReset() { rowIds.table = []; rowIds.free = []; rowIds.held = []; }
+/** Test hook: the row id table's figures. */
+export function _rowIdStatsForTest() { return { table: rowIds.table.length, free: rowIds.free.length, held: rowIds.held.reduce((a, h) => a + h.ids.length, 0), active: rowIds.active.size }; }
 const ROUTE_INDEX_REBUILD_STALE_SHARE = 0.15;
 const ROUTE_INDEX_TERM_CACHE_MAX = 4096;
 const routeIdx = {
-  postings: new Map(), // token -> tool[] (decorated remote pool objects)
+  postings: new Map(), // token -> PostingList of row ids (decorated remote pool objects, through rowIds.table)
   indexed: new WeakSet(), // entries whose pool is in `postings`
   indexedTools: 0, // rows counted under an entry in rowsOf (live and stale)
   staleTools: 0, // of those, rows counted under a replaced or deleted entry
@@ -14446,9 +14953,12 @@ let routeDrainScheduled = false;
 const ROUTE_INDEX_DRAIN_THREW = "indexing threw outside the entry step";
 const drainSlice = contained("route-index-drain", () => {
   const until = bgSliceUntil();
-  let clean = false;
+  let clean = false, waiting = false;
   try {
-    while (performance.now() < until) {
+    // At least one step per slice, whatever the clock read: a slice that a
+    // turn's earlier slices left only its floor (BG_MIN_SLICE_MS) read past it
+    // at its first check on a coarse clock and indexed nothing, turn after turn.
+    for (let first = true; first || performance.now() < until; first = false) {
       if (!routeIdx.partial) {
         const first = routeIdx.pending.entries().next().value;
         if (!first) break;
@@ -14456,13 +14966,23 @@ const drainSlice = contained("route-index-drain", () => {
         routeIdx.pending.delete(origin);
         if (cache.get(origin) !== v || routeIdx.indexed.has(v) || isBrokenEntry(v)) continue;
         routeIdx.partial = { origin, v, pos: 0 };
+        // Its rows' injection screen first, off the loop (see above): the
+        // drain waits for it and is scheduled again when it answers.
+        if (injectionOffloadOn() && !prescreenedEntries.has(v)) {
+          prescreenedEntries.add(v);
+          const p = routeIdx.partial;
+          p.screening = true;
+          prescreenEntryInjection(v).catch(() => {}).finally(() => { p.screening = false; routeIndexScheduleDrain(); });
+        }
       }
+      if (routeIdx.partial.screening) { waiting = true; break; }
       if (!routeIndexAdvancePartial(until)) break; // out of time inside one seller
     }
     clean = true;
   } finally {
     if (!clean && routeIdx.partial) { const p = routeIdx.partial; routeIdx.partial = null; brokenEntries.add(p.v); noteBrokenListing(p.origin, ROUTE_INDEX_DRAIN_THREW); }
-    if (routeIdx.partial || routeIdx.pending.size) setImmediate(drainSlice);
+    if (waiting && routeIdx.partial?.screening) routeDrainScheduled = false; // its screen's answer schedules the drain
+    else if (routeIdx.partial || routeIdx.pending.size) setImmediate(drainSlice);
     else { routeDrainScheduled = false; routeIndexCompactIfStale(); }
   }
 });
@@ -14473,6 +14993,7 @@ function routeIndexScheduleDrain() {
 }
 function routeIndexReset() {
   routeIdx.postings = new Map();
+  rowIdsReset();
   routeIdx.indexed = new WeakSet();
   routeIdx.indexedTools = 0;
   routeIdx.staleTools = 0;
@@ -14503,6 +15024,14 @@ function routeIndexAdvancePartial(until = Infinity) {
 // time check sits inside the entry because one seller can carry thousands of
 // tools: the production stall profiler caught a single 4,000-tool entry
 // holding the loop for 1.3 s (2026-09-25).
+/** Test hook: the route index's posting lists. */
+export function _routeIndexPostingListsForTest() { return [...routeIdx.postings.values()]; }
+function postRowToken(postings, tok, rowId) {
+  let list = postings.get(tok);
+  if (!list) postings.set(tok, (list = new PostingList(rowIds.table)));
+  else if (list.length && list.ids[list.length - 1] === rowId) return;
+  list.push(rowId);
+}
 function routeIndexAddEntry(origin, v, from = 0, until = Infinity) {
   const pool = decorateRemoteToolsStep(v, until, origin);
   if (!pool) return from; // decoration ran out of time: resume here next slice
@@ -14542,21 +15071,24 @@ function routeIndexAddEntry(origin, v, from = 0, until = Infinity) {
       t = pool[pos] = copy;
       routeIdx.rowsCopied++;
     }
-    if (!setHidden(t, TOOL_HOME, { origin, v, pos, gen })) continue;
+    if (!setHidden(t, TOOL_HOME, { origin, v, pos, gen, id: -1 })) continue;
+    const rowId = (t[TOOL_HOME].id = rowIdAlloc(t));
     // Tokens of the haystack (name, description, category, tags) plus those
     // of every scored name (slug, aliases, name-as-slug), deduplicated per
     // tool so one tool sits once in each posting.
-    const seen = new Set(splitTokens(st.hay));
-    for (const toks of st.nameToks) for (const tok of toks) seen.add(tok);
-    for (const tok of seen) {
-      const list = postings.get(tok);
-      if (list) list.push(t); else postings.set(tok, [t]);
-    }
+    // One set for every row, emptied per row (insertion order is the order a
+    // new set per row read), instead of a set per row of the whole index.
+    // A token is posted once per row: in the order of its first appearance,
+    // the haystack's tokens then each scored name's (the order a set of them
+    // read), and a list whose last id is this row's already holds it (a row's
+    // ids are pushed together, and no list holds an id that is free to take).
+    for (const tok of splitTokens(st.hay)) postRowToken(postings, tok, rowId);
+    for (const toks of st.nameToks) for (const tok of toks) postRowToken(postings, tok, rowId);
     routeIdx.rowsPosted++;
   }
   // Primes the alias-set memo off the query path, inside the same time budget:
   // out of time, the entry resumes past its last tool and finishes the key.
-  if (!primeServiceKey(v, until)) return pool.length;
+  if (!primeServiceKey(v, until, origin)) return pool.length;
   routeIdx.indexed.add(v);
   return -1;
 }
@@ -14567,6 +15099,30 @@ function routeIndexAddEntry(origin, v, from = 0, until = Infinity) {
  *  warm start, past the post-listen stall. Idempotent: a built index is a
  *  no-op here, and a later mutation still drains on the next query. */
 export function warmRouteIndex() { routeIndexSync({ sync: true }); return routeIdx.indexedTools; }
+// TEST ONLY: a test's inline build, its rows' injection verdicts read the way
+// production reads them. Production indexes through the drain, whose rows the
+// listing screen's pool reads first (prescreenEntryInjection); a test that
+// builds the index inline (warmRouteIndex) calls this after it, so its queries
+// meet kept verdicts as production's do, not each row read on a query's turn.
+// Every cached entry's rows go to the pool in batches of up to
+// INJECTION_BATCH_ROWS rows, sliced like the index's other background work.
+export async function _prescreenCacheRowsForTest() {
+  if (!injectionOffloadOn() || !isMainThread) return;
+  let batch = [], n = 0;
+  const send = async () => { if (!batch.length) return; const tools = batch; batch = []; n = 0; try { await prescreenEntryInjection({ tools }); } catch { /* read inline on first score */ } };
+  const turn = passTurns("injection-prescreen");
+  let until = bgSliceUntil();
+  for (const v of [...cache.values()]) {
+    if (performance.now() >= until) { turn.end(); await new Promise((r) => setImmediate(r)); turn.begin(); until = bgSliceUntil(); }
+    if (!v || typeof v !== "object" || !Array.isArray(v.tools) || prescreenedEntries.has(v)) continue;
+    prescreenedEntries.add(v);
+    for (const t of v.tools) batch.push(t);
+    n += v.tools.length;
+    if (n >= INJECTION_BATCH_ROWS) { turn.end(); await send(); turn.begin(); until = bgSliceUntil(); }
+  }
+  turn.end();
+  await send();
+}
 // A pool this small rebuilds inline (a few ms); a larger one is compacted in
 // the background, in slices, while the current index keeps answering.
 const ROUTE_INDEX_INLINE_REBUILD_MAX_TOOLS = 20000;
@@ -14585,6 +15141,19 @@ const ROUTE_INDEX_INLINE_REBUILD_MAX_TOOLS = 20000;
 // Test hook: the next compaction's finish throws this once.
 let shadowFinishFaultForTest = null;
 export function _setShadowFinishFaultForTest(err) { shadowFinishFaultForTest = err || null; }
+// The kept ids of the list a compaction is rewriting: one buffer, reused for
+// every list (a compaction rewrites one list at a time), grown to the list's
+// length and copied out exact when the list is done. An array of ids per
+// rewritten list was most of what a compaction allocated.
+let compactScratch = new Uint32Array(1024);
+function compactKeep(atLeast, held = null, n = 0) {
+  if (compactScratch.length < atLeast || compactScratch === held && n >= compactScratch.length) {
+    const next = new Uint32Array(Math.max(atLeast, compactScratch.length * 2));
+    if (held) next.set(held.subarray(0, n));
+    compactScratch = next;
+  }
+  return compactScratch;
+}
 function routeIndexStartShadow() {
   if (routeIdx.shadow) return;
   // The entries whose rows this pass removes: replaced or deleted ones whose
@@ -14595,7 +15164,7 @@ function routeIndexStartShadow() {
     if (isBrokenEntry(v) || (cache.get(rec.origin) !== v && !routeIndexAwaiting(rec.origin))) drop.add(v);
   }
   for (const v of drop) routeIdx.unmovable.add(v);
-  const shadow = { drop, tokens: [...routeIdx.postings.keys()], i: 0, cur: null };
+  const shadow = { drop, tokens: [...routeIdx.postings.keys()], i: 0, cur: null, freed: new Set(), table: rowIds.table };
   routeIdx.shadow = shadow;
   // Each slice runs contained: a throw abandons the pass (the lists it
   // rewrote stay rewritten, the entries it was removing stay unmovable and the
@@ -14612,19 +15181,22 @@ function routeIndexStartShadow() {
           const tok = shadow.tokens[shadow.i];
           const list = postings.get(tok);
           if (!list) { shadow.i++; continue; }
-          shadow.cur = { tok, list, j: 0, out: null };
+          shadow.cur = { tok, list, j: 0, out: null, n: 0 };
         }
         const c = shadow.cur;
         // A long list runs across slices; the drain may append to it between
         // them (live rows), and those are read too.
         for (; c.j < c.list.length; c.j++) {
-          const t = c.list[c.j];
-          if (drop.has(t[TOOL_HOME]?.v)) { if (!c.out) c.out = c.list.slice(0, c.j); }
-          else if (c.out) c.out.push(t);
-          if ((++checks & 4095) === 0 && performance.now() >= until) { c.j++; break; }
+          const id = c.list.ids[c.j], t = c.list.table[id];
+          if (drop.has(t[TOOL_HOME]?.v)) { if (!c.out) { c.out = compactKeep(c.list.length); c.out.set(c.list.ids.subarray(0, c.j)); c.n = c.j; } shadow.freed.add(id); }
+          else if (c.out) { if (c.n === c.out.length) c.out = compactKeep(c.list.length, c.out, c.n); c.out[c.n++] = id; }
+          // A clock read every 512 ids: at 4,096 a long list's slice ran
+          // several milliseconds past the turn's bound.
+          if ((++checks & 511) === 0 && performance.now() >= until) { c.j++; break; }
         }
         if (c.j < c.list.length) break; // out of time inside this list
-        if (c.out && postings.get(c.tok) === c.list) { if (c.out.length) postings.set(c.tok, c.out); else postings.delete(c.tok); }
+        // The kept ids, written exactly to their count.
+        if (c.out && postings.get(c.tok) === c.list) { if (c.n) postings.set(c.tok, new PostingList(c.list.table, c.out.slice(0, c.n), c.n)); else postings.delete(c.tok); }
         shadow.cur = null; shadow.i++;
         if (performance.now() >= until) break;
       }
@@ -14633,6 +15205,9 @@ function routeIndexStartShadow() {
       if (!clean && routeIdx.shadow === shadow) routeIdx.shadow = null;
     }
     if (shadow.cur || shadow.i < shadow.tokens.length) { setImmediate(step); return; }
+    // The finish runs in a turn of its own: after the last list's slice it
+    // added the freed ids and the removed entries' counts to that turn.
+    if (!shadow.finishing) { shadow.finishing = true; setImmediate(step); return; }
     // The finish: the removed entries leave the counts. A throw here abandons
     // the pass and clears routeIdx.shadow, which gates every later pass: left
     // set, no compaction would ever start again. contained() counts it.
@@ -14644,6 +15219,9 @@ function routeIndexStartShadow() {
         if (rec) { routeIdx.indexedTools -= rec.n; if (rec.dead) routeIdx.staleTools -= rec.n; routeIdx.rowsOf.delete(v); }
         routeIdx.unmovable.delete(v);
       }
+      // The removed rows' ids, held until every query that started before now
+      // has ended (a reset since the pass began made a new table: nothing to free).
+      if (shadow.freed.size && shadow.table === rowIds.table) rowIds.held.push({ ids: [...shadow.freed], after: rowIds.queriesStarted, at: Date.now() });
     } catch (e) {
       if (routeIdx.shadow === shadow) routeIdx.shadow = null;
       throw e;
@@ -14667,7 +15245,20 @@ function routeIndexCompactIfStale() {
   const total = routeIdx.indexedTools;
   if (routeIdx.staleTools > 0 && routeIdx.staleTools >= total * ROUTE_INDEX_REBUILD_STALE_SHARE) routeIndexStartShadow();
 }
-function routeIndexSync({ sync = false, drain = true } = {}) {
+// Inside an inline index build (routeIndexSync), a row's injection verdict is
+// read when a query first scores the row (computeToolStatics).
+let inlineIndexing = 0;
+/** A row's injection verdict from its statics, read now when an inline build
+ *  left it for its first reader. */
+function staticsInjected(st, t) {
+  if (st.injected === undefined) st.injected = rowReadsAsInstruction(t);
+  return st.injected;
+}
+function routeIndexSync(opts) {
+  inlineIndexing++;
+  try { routeIndexSyncOnce(opts); } finally { inlineIndexing--; }
+}
+function routeIndexSyncOnce({ sync = false, drain = true } = {}) {
   const total = routeIdx.indexedTools;
   if (routeIdx.staleTools > 0 && routeIdx.staleTools >= total * ROUTE_INDEX_REBUILD_STALE_SHARE) {
     if (sync || total <= ROUTE_INDEX_INLINE_REBUILD_MAX_TOOLS) {
@@ -14742,7 +15333,8 @@ export function _routeIndexStatsForTest() {
 export function _routeIndexAuditForTest() {
   let refs = 0, duplicates = 0, staleRefs = 0, homeless = 0, missing = 0, liveRows = 0;
   const member = new Map();
-  for (const [tok, list] of routeIdx.postings) {
+  for (const [tok, posting] of routeIdx.postings) {
+    const list = [...posting];
     const set = new Set(list);
     duplicates += list.length - set.size;
     refs += list.length;
@@ -14793,6 +15385,35 @@ function localPoolFor(args) {
   return built;
 }
 
+// OUR OWN ROWS' STATICS, READ BEFORE THE FIRST QUERY. Every row of our
+// catalog is scored by every query that includes it, and its statics read
+// the served row's verdict (rowReadsAsInstruction) the first time: about
+// half a second for the whole catalog, which the first /api/route or site
+// search after a boot spent in its own turn and charged to the shared
+// discovery budget. The server reads them here once at boot, in background
+// slices, with the arguments its queries pass (indexCtx), so the pool's memo
+// is the one a query finds. A query that arrives while the pass runs waits
+// for it (routeQueryAsyncInThread) rather than reading the rest in its own
+// slices. Answers how many rows were read.
+let localStaticsWarm = null;
+export function warmLocalRouteStatics(args) {
+  const run = warmLocalRouteStaticsRun(args);
+  localStaticsWarm = run.catch(() => 0).finally(() => { if (localStaticsWarm === pending) localStaticsWarm = null; });
+  const pending = localStaticsWarm;
+  return run;
+}
+async function warmLocalRouteStaticsRun(args) {
+  const turn = passTurns("local-route-statics");
+  try {
+    const { pool } = localPoolFor(args);
+    let until = bgSliceUntil(), n = 0;
+    for (let i = 0; i < pool.length; i++) {
+      if (i && performance.now() >= until) { turn.end(); await new Promise((r) => setImmediate(r)); turn.begin(); until = bgSliceUntil(); }
+      try { staticsInjected(toolStatics(pool[i]), pool[i]); n++; } catch { /* scored as before on the first query */ }
+    }
+    return n;
+  } finally { turn.end(); }
+}
 // Most rows one /api/route answer carries. A ranking, so a ceiling is right;
 // publishing it beside the rows is what stops the ceiling reading as the count.
 export const ROUTE_TOP_MAX = 25;
@@ -14937,16 +15558,23 @@ const yieldToLoop = () => new Promise((r) => setImmediate(r));
 let routeQueryViews = 0;
 export function _routeQueryStepsForTest(args) { return { steps: routeQuerySteps({ ...args, drainBacklog: false }), views: () => routeQueryViews }; }
 export async function routeQueryAsyncInThread(args, { sliceMs = 8, onBusy = null } = {}) {
+  // Our own rows' statics are being read at boot (warmLocalRouteStatics): wait
+  // for that pass, off this query's slices, rather than read them here.
+  if (localStaticsWarm && args?.include !== "external") await localStaticsWarm;
   // In this thread a backlog is scanned, never indexed inline (see routeIndexSync).
   const steps = routeQuerySteps({ ...args, drainBacklog: false });
-  let sliceStart = performance.now();
+  // A slice ends at sliceMs or at the shared background turn's bound,
+  // whichever is first (sharedSliceUntil): a query's slice and the index's
+  // background slices queued in the same turn no longer add up. A slice
+  // always takes the step it started with.
+  let sliceStart = performance.now(), until = sharedSliceUntil(sliceMs);
   let r = steps.next();
   while (!r.done) {
     const now = performance.now();
-    if (now - sliceStart >= sliceMs) {
+    if (now >= until) {
       if (onBusy) onBusy(now - sliceStart);
       await yieldToLoop();
-      sliceStart = performance.now();
+      sliceStart = performance.now(); until = sharedSliceUntil(sliceMs);
     }
     r = steps.next();
   }
@@ -14960,10 +15588,19 @@ export async function routeQueryAsyncInThread(args, { sliceMs = 8, onBusy = null
 const ROUTE_SCORE_YIELD_ROWS = 256;
 // Posting rows walked between chances to yield while candidates are collected
 // (a power of two minus one, for a mask test), and the time one decoration
-// slice of an unindexed entry may take.
-const ROUTE_COLLECT_YIELD_MASK = 4095;
+// slice of an unindexed entry may take. 1,023, not 4,095: over the rows a
+// store of all-new rows leaves, 4,096 postings walked (each tested, deduped
+// and filed by seller) were a step of 1 to 1.8 ms on a laptop, and a step is
+// what a slice overruns its share of the turn by (scripts/test-readers-
+// turns.js; a CI runner reads about twice that).
+const ROUTE_COLLECT_YIELD_MASK = 1023;
+// Scored rows read between chances to yield in the passes after the sort
+// (the capability-gap split, the sellers count): 2,048 a step were 0.8 ms.
+const ROUTE_PASS_YIELD_MASK = 511;
 // Rows of an unindexed entry tested between chances to yield.
 const ROUTE_CANDIDATE_YIELD_MASK = 15;
+// Candidate rows put in listed order between chances to yield.
+const ROUTE_ORDER_YIELD_ROWS = 2048;
 let candidateYields = 0;
 /** Test hook: yields taken while unindexed rows were tested. */
 export function _routeCandidateYieldsForTest() { return candidateYields; }
@@ -14987,7 +15624,14 @@ function rowNamedForGap(gap, t) {
   return v;
 }
 
-function* routeQuerySteps({ query, top, include, networkFilter, strictNetwork = false, baseUrl, catalog, prices, network, toolCount, walletName, scoredMemo = null, drainBacklog = true }) {
+// Every query is counted while it runs, so a freed row id is not handed out
+// again under a list it may still be reading (rowIdsRelease).
+function* routeQuerySteps(args) {
+  const token = {};
+  rowIds.active.set(token, { n: ++rowIds.queriesStarted, at: Date.now() });
+  try { return yield* routeQueryStepsRun(args); } finally { rowIds.active.delete(token); }
+}
+function* routeQueryStepsRun({ query, top, include, networkFilter, strictNetwork = false, baseUrl, catalog, prices, network, toolCount, walletName, scoredMemo = null, drainBacklog = true }) {
   if (routeQueryFaultForTest) { const e = routeQueryFaultForTest; routeQueryFaultForTest = null; throw e; }
   const q = String(query || "").slice(0, 500);
   // Unicode-aware (src/query-terms.js): a CJK query used to tokenize to
@@ -15105,7 +15749,7 @@ function* routeQuerySteps({ query, top, include, networkFilter, strictNetwork = 
     if (!netOk(t)) return;
     const st = toolStatics(t);
     if (st.broken) { brokenToolsSkipped++; return; } // its statics threw: never scored
-    if (st.injected) return;
+    if (staticsInjected(st, t)) return;
     if (st.offSeller) return;
     const { name, hay, names, nameToks, nameParts } = st;
     const partsOnly = st.partsOnly ?? -1;
@@ -15208,7 +15852,7 @@ function* routeQuerySteps({ query, top, include, networkFilter, strictNetwork = 
         const n = list.length;
         for (let i = 0; i < n; i++) {
           if ((++visited & ROUTE_COLLECT_YIELD_MASK) === 0) yield;
-          const t = list[i];
+          const t = list.at(i);
           const home = t[TOOL_HOME];
           if (!home || seen.has(t)) continue;
           seen.add(t);
@@ -15260,11 +15904,18 @@ function* routeQuerySteps({ query, top, include, networkFilter, strictNetwork = 
       if (arr.length) byEntry.set(v, arr);
     }
     if (byEntry.size) {
+      // Each entry's rows in their listed order, a yield every
+      // ROUTE_ORDER_YIELD_ROWS rows sorted: over a whole directory of
+      // candidates these sorts ran in one step of 2 to 7 ms.
       const ordered = [];
+      let sortedSinceYield = 0;
       for (const v of liveOrder) {
         const arr = byEntry.get(v);
         if (!arr) continue;
-        if (arr.length > 1 && !unindexed.has(v)) arr.sort((a, b) => a[TOOL_HOME].pos - b[TOOL_HOME].pos);
+        if (arr.length > 1 && !unindexed.has(v)) {
+          arr.sort((a, b) => a[TOOL_HOME].pos - b[TOOL_HOME].pos);
+          if ((sortedSinceYield += arr.length) >= ROUTE_ORDER_YIELD_ROWS) { sortedSinceYield = 0; yield; }
+        }
         ordered.push(arr);
       }
       let sinceYield = 0;
@@ -15334,7 +15985,7 @@ function* routeQuerySteps({ query, top, include, networkFilter, strictNetwork = 
     const named = [], rest = [];
     for (let i = 0; i < scored.length; i++) {
       (rowNamedForGap(gap, scored[i][1]) ? named : rest).push(scored[i]);
-      if ((i & 2047) === 2047) yield;
+      if ((i & ROUTE_PASS_YIELD_MASK) === ROUTE_PASS_YIELD_MASK) yield;
     }
     gapNamed = named.length;
     if (gapNamed) ranked = named.concat(rest);
@@ -15387,7 +16038,13 @@ function* routeQuerySteps({ query, top, include, networkFilter, strictNetwork = 
   // reading `sellers: 16` beside `count: 25` took 16 for the sellers that can
   // serve the task. The same misreading as the 250-of-4,473 index page, one
   // field over.
-  const sellersScored = new Set(scored.map((e) => e[1].seller));
+  // Counted in steps: over about 31,000 scored rows this one pass held a
+  // step of 2.5 ms on a laptop and 12 ms on a loaded host.
+  const sellersScored = new Set();
+  for (let i = 0; i < scored.length; i++) {
+    sellersScored.add(scored[i][1].seller);
+    if ((i & ROUTE_PASS_YIELD_MASK) === ROUTE_PASS_YIELD_MASK) yield;
+  }
   // The diversity cap SUPPRESSES higher-scoring rows on purpose (a single
   // domain owned 77.5% of a real registry's results, which is why it exists).
   // That is a reordering the caller cannot see and would not expect from a
@@ -15919,10 +16576,11 @@ export async function indexRowsReady({ ourTools = [], excludeOrigin = "" } = {})
 // cannot drift apart.
 function runSteps(gen) { let r = gen.next(); while (!r.done) r = gen.next(); return r.value; }
 async function runSlicedAsync(gen, sliceMs = DIRECTORY_SLICE_MS) {
-  let until = performance.now() + sliceMs;
+  // Slices of the shared background turn, capped at sliceMs (sharedSliceUntil).
+  let until = sharedSliceUntil(sliceMs);
   let r = gen.next();
   while (!r.done) {
-    if (performance.now() >= until) { await yieldToLoop(); until = performance.now() + sliceMs; }
+    if (performance.now() >= until) { await yieldToLoop(); until = sharedSliceUntil(sliceMs); }
     r = gen.next();
   }
   return r.value;
@@ -16021,6 +16679,12 @@ export function _interleaveStepsForTest(rows) { return interleaveSteps(rows); }
 let flatRowsByOrigin = new Map();
 let flatRowsKept = 0; // test counter
 function flatRowsForEntry(origin, v, self, seen, out, next = null) {
+  runSteps(flatRowsForEntrySteps(origin, v, self, seen, out, next));
+}
+// One step per row, so the background flatten can yield inside a seller with
+// tens of thousands of rows (each row is screened for serving, flatRowOf), not
+// only between sellers.
+function* flatRowsForEntrySteps(origin, v, self, seen, out, next = null) {
   // Same bar as /api/index/register.
   if (!directoryListsEntry(origin, v, self)) return;
   const sellerName = servedSellerNameOn(v, v?.manifest?.name, origin);
@@ -16035,6 +16699,7 @@ function flatRowsForEntry(origin, v, self, seen, out, next = null) {
     if (w && sameValue(w, row)) { row = w; flatRowsKept++; }
     mine.push(row);
     out.push(row);
+    yield;
   }
   if (next && mine.length) next.set(origin, mine);
 }
@@ -16183,6 +16848,11 @@ function finishFlat(out, self, next) {
   return out;
 }
 // The same flatten, yielding the event loop every few milliseconds.
+const FLATTEN_SLICE_MS = 4;
+let flattenSliceObserver = null;
+/** Test seam: called with "start" and "end" around each slice of the background flatten, and
+ *  "step" after each step it takes (a row, or a seller's close) before it reads the clock. */
+export function __setFlattenSliceObserverForTest(fn) { flattenSliceObserver = typeof fn === "function" ? fn : null; }
 let flatRebuild = null;
 function flattenedThirdPartyToolsAsync(excludeOrigin = "") {
   if (flatRebuild) return flatRebuild;
@@ -16192,11 +16862,28 @@ function flattenedThirdPartyToolsAsync(excludeOrigin = "") {
       const out = [];
       const seen = new Set();
       const next = new Map();
-      let until = performance.now() + 8;
-      for (const [origin, v] of [...cache.entries()]) {
-        flatRowsForEntry(origin, v, self, seen, out, next);
-        if (performance.now() >= until) { await yieldToLoop(); until = performance.now() + 8; }
+      // Slices of the shared background turn, at most FLATTEN_SLICE_MS of it
+      // (sharedSliceUntil): a route query or a reader queued in the same turn
+      // keeps room in it. Each slice takes at least one step (a row) before it
+      // reads the clock.
+      let until = sharedSliceUntil(FLATTEN_SLICE_MS);
+      flattenSliceObserver?.("start");
+      const next_ = async () => { flattenSliceObserver?.("end"); await yieldToLoop(); until = sharedSliceUntil(FLATTEN_SLICE_MS); flattenSliceObserver?.("start"); };
+      // The origins are read once, each origin's entry when the walk reaches
+      // it: a store while the walk runs replaces the entry, and a walk over a
+      // copy of the entries screened the replaced rows (each screen memoized
+      // on its row, so the next build screened the stored ones again).
+      for (const origin of [...cache.keys()]) {
+        const v = cache.get(origin);
+        if (v === undefined) continue; // gone from the cache since the walk began
+        for (const _ of flatRowsForEntrySteps(origin, v, self, seen, out, next)) {
+          flattenSliceObserver?.("step");
+          if (performance.now() >= until) await next_();
+        }
+        flattenSliceObserver?.("step");
+        if (performance.now() >= until) await next_();
       }
+      flattenSliceObserver?.("end");
       await yieldToLoop();
       return finishFlat(out, self, next);
     } finally { flatRebuild = null; }
@@ -16219,10 +16906,36 @@ export function indexedToolCategories(excludeOrigin = "") {
   return value.map((c) => ({ ...c }));
 }
 
-/** indexedToolCategories, from the database-backed directory when it is on. */
+/** indexedToolCategories, from the database-backed directory when it is on.
+ *  Never a whole flatten or a whole count in one turn: with no fresh rows the
+ *  rows come from the sliced flatten (flattenedThirdPartyToolsAsync), and the
+ *  rows are counted in slices of the shared background turn. The same counts
+ *  in the same order as indexedToolCategories. (A readers pass after a crawl
+ *  cycle flattened the whole directory here in one turn: 126 to 137 ms.) */
 export async function indexedToolCategoriesAsync(excludeOrigin = "") {
   if (listingsOn()) return listings.categories(excludeOrigin);
-  return indexedToolCategories(excludeOrigin);
+  const self = String(excludeOrigin || "").replace(/\/+$/, "").toLowerCase();
+  let rows;
+  if (flatCache.self === self && flatCache.rows.length && (Date.now() - flatCache.at < FLAT_TTL_MS || flatCache.rows.length > INDEX_ROWS_INLINE_MAX)) {
+    rows = flattenedThirdPartyTools(excludeOrigin); // fresh, or large and stale: served as held (a rebuild starts in the background)
+  } else {
+    await flattenedThirdPartyToolsAsync(excludeOrigin);
+    rows = flatCache.self === self && flatCache.rows.length ? flatCache.rows : flattenedThirdPartyTools(excludeOrigin);
+  }
+  if (categoriesMemo.rows === rows) return categoriesMemo.value.map((c) => ({ ...c }));
+  const counts = await runSlicedAsync(categoryCountSteps(rows));
+  const value = [...counts.entries()].map(([category, count]) => ({ category, count })).sort((a, b) => b.count - a.count);
+  categoriesMemo = { rows, value };
+  return value.map((c) => ({ ...c }));
+}
+function* categoryCountSteps(rows) {
+  const counts = new Map();
+  for (let i = 0; i < rows.length; i++) {
+    const t = rows[i];
+    counts.set(t.category, (counts.get(t.category) || 0) + 1);
+    if (i % 2000 === 1999) yield;
+  }
+  return counts;
 }
 
 // ---------------------------------------------------------------------------
@@ -16407,6 +17120,8 @@ export function _listingRowsForOriginForTest(origin) { return listingRowsForOrig
 export function _listingRowsForOriginSlicedForTest(origin, sliceMs) { return listingRowsForOriginSliced(origin, sliceMs); }
 /** How many times the in-memory flattened directory was built (the store keeps it at zero). */
 export function _flatBuildsForTest() { return flatBuilds; }
+/** The directory's flattened rows as last built (tests). */
+export function _flatRowsForTest() { return flatCache.rows; }
 
 export function _resetFlatCacheForTest() { flatCache = { at: 0, rows: [], self: "" }; categoriesMemo = { rows: null, value: null }; }
 export function _resetIndexRowsForTest() { indexRowsMemo = { key: null, at: 0, rows: null }; }
@@ -16424,18 +17139,33 @@ export function _resetIndexRowsForTest() { indexRowsMemo = { key: null, at: 0, r
 
 // Operator heap read (/__operator/heap.json `stores`): what this module holds.
 registerMemoryStore("x402-index.entries", () => cache, { note: "crawled seller entries (tools, manifests, packed docs)" });
+// Measured 2026-12-12 (Node 24): a Map of 100,000 token keys to lists of four
+// ids held about 340 bytes a token, the key text and the four ids included.
+const ROUTE_INDEX_TOKEN_BYTES = 320;
 registerMemoryStore("x402-index.routeIndex", null, {
   note: "route index: token postings over decorated tool records",
   figure: () => {
-    let refs = 0;
+    let refs = 0, idBytes = 0;
     const sample = [];
     for (const list of routeIdx.postings.values()) {
       refs += list.length;
-      if (sample.length < 48 && list.length) sample.push(list[(refs * 7) % list.length]);
+      idBytes += list.ids.byteLength;
+      if (sample.length < 48 && list.length) sample.push(list.at((refs * 7) % list.length));
     }
     const perTool = sample.length ? sample.reduce((s, t) => s + approxBytes(t), 0) / sample.length : 0;
-    const bytes = refs * 8 + routeIdx.postings.size * 64 + routeIdx.indexedTools * perTool;
-    return { rows: routeIdx.indexedTools, mb: bytes / 1048576, detail: { tokens: routeIdx.postings.size, postingRefs: refs, termCache: routeIdx.termCache.size, pending: routeIdx.pending.size } };
+    // A posting is a 4-byte row id in its list's Uint32Array, counted at the
+    // array's length (a list holds up to a quarter more than its rows); each
+    // token's list costs about ROUTE_INDEX_TOKEN_BYTES beside its ids (the Map
+    // slot, the list object and its typed array's header); the row table holds
+    // one 8-byte slot per row id.
+    const bytes = idBytes + routeIdx.postings.size * ROUTE_INDEX_TOKEN_BYTES + rowIds.table.length * 8 + routeIdx.indexedTools * perTool;
+    return { rows: routeIdx.indexedTools, mb: bytes / 1048576, detail: { tokens: routeIdx.postings.size, postingRefs: refs, postingBytes: idBytes, rowTable: rowIds.table.length, termCache: routeIdx.termCache.size, pending: routeIdx.pending.size } };
+  },
+  // Counts only (memory.json): one length read per token's list, no record read.
+  count: () => {
+    let refs = 0;
+    for (const list of routeIdx.postings.values()) refs += list.length;
+    return { entries: routeIdx.indexedTools, detail: { tokens: routeIdx.postings.size, postingRefs: refs, staleTools: routeIdx.staleTools, termCache: routeIdx.termCache.size, pending: routeIdx.pending.size } };
   },
 });
 registerMemoryStore("x402-index.directory", () => flatCache.rows, { note: "flattened tool directory rows" });
@@ -16466,13 +17196,31 @@ registerMemoryStore("x402-index.bazaarTools", null, {
     const bytes = 32 + 24 * bazaarToolsByOrigin.size + bazaarToolsByOrigin.size * 16 + rows * (8 + perRow);
     return { rows: bazaarToolsByOrigin.size, mb: bytes / 1048576, detail: { registryRows: rows, largestOriginRows: largest } };
   },
+  count: () => {
+    let rows = 0;
+    for (const arr of bazaarToolsByOrigin.values()) rows += Array.isArray(arr) ? arr.length : 0;
+    return { entries: bazaarToolsByOrigin.size, detail: { registryRows: rows } };
+  },
 });
 registerMemoryStore("x402-index.sideSynced", () => sideSynced, { note: "side-store rows last synced (JSON per key)" });
 registerMemoryStore("x402-index.docs", () => docs, { note: "state documents held by the index" });
 registerMemoryStore("x402-index.probeExamples", null, {
   note: "probe examples by origin",
   figure: () => { const s = probeExampleMemo.stats(); return { rows: s.origins, mb: s.bytes / 1048576 }; },
+  count: () => { const s = probeExampleMemo.stats(); return { entries: s.origins, mb: s.bytes / 1048576 }; },
 });
+// The kept-answer stores (keptAnswers): entry counts, each at about 72 bytes an
+// entry (a 32-character digest key or the label key, its slot in the Map and a
+// shared value; measured 2026-12-12 on the production-sized fixture: 544,000
+// entries held 38 MB).
+const KEPT_ANSWER_BYTES = 72;
+for (const [name, st, note] of [["listingVerdicts", listingVerdicts, "listing screen verdicts by text"], ["pathLabels", pathLabels, "route path labels"], ["toolLabels", toolLabels, "route tool labels"], ["categoryVerdicts", categoryVerdicts, "category verdicts by text"], ["injectionVerdicts", injectionVerdicts, "injection verdicts by text"], ["exclusionVerdicts", exclusionVerdicts, "excluded-category verdicts by the fields read"]]) {
+  registerMemoryStore(`x402-index.${name}`, null, {
+    note: `${note} (bounded at ${LISTING_VERDICTS_MAX})`,
+    figure: () => { const k = st.stats().kept; return { rows: k, mb: (k * KEPT_ANSWER_BYTES) / 1048576 }; },
+    count: () => ({ entries: st.stats().kept, bytesPerEntry: KEPT_ANSWER_BYTES }),
+  });
+}
 registerMemoryStore("x402-index.removedOrigins", () => removedOrigins, { note: "removed origins" });
 registerMemoryStore("x402-index.goneRoutes", () => goneRoutes, { note: "retired seller routes" });
 registerMemoryStore("x402-index.robotsCache", () => robotsCache, { note: "robots.txt reads" });

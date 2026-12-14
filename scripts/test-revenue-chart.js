@@ -39,8 +39,8 @@ const REV_DAYS = [
   { day: "2026-06-21", chain: "solana", extUsd: 0.5, intUsd: 0, extTx: 2, intTx: 0, extMppUsd: 0, intMppUsd: 0, extMppTx: 0, intMppTx: 0, extSorUsd: 0, extSorTx: 0, intSorUsd: 0, intSorTx: 0 },
   // Internal-only canary buys on rails outside the 8 named palette slots —
   // they fold into "Other" on the chart but must stay itemized there.
-  { day: "2026-06-21", chain: "sei", extUsd: 0, intUsd: 0.003, extTx: 0, intTx: 3, extMppUsd: 0, intMppUsd: 0, extMppTx: 0, intMppTx: 0, extSorUsd: 0, extSorTx: 0, intSorUsd: 0, intSorTx: 0 },
-  { day: "2026-06-21", chain: "optimism", extUsd: 0, intUsd: 0.002, extTx: 0, intTx: 2, extMppUsd: 0, intMppUsd: 0, extMppTx: 0, intMppTx: 0, extSorUsd: 0, extSorTx: 0, intSorUsd: 0, intSorTx: 0 },
+  { day: "2026-06-21", chain: "retired", extUsd: 0, intUsd: 0.003, extTx: 0, intTx: 3, extMppUsd: 0, intMppUsd: 0, extMppTx: 0, intMppTx: 0, extSorUsd: 0, extSorTx: 0, intSorUsd: 0, intSorTx: 0 },
+  { day: "2026-06-21", chain: "monad", extUsd: 0, intUsd: 0.002, extTx: 0, intTx: 2, extMppUsd: 0, intMppUsd: 0, extMppTx: 0, intMppTx: 0, extSorUsd: 0, extSorTx: 0, intSorUsd: 0, intSorTx: 0 },
 ];
 const BUYER_DAYS = [
   { day: "2026-06-20", buyers: 3, newBuyers: 3, returningBuyers: 0, cumulative: 3, unattributed: 0 },
@@ -79,7 +79,7 @@ check("the chart reads each chain's official name from the page (src/rails.js)",
   const m = sec.match(/id="rvz"[^>]*data-chains="([^"]*)"/);
   if (!m) throw new Error("#rvz carries no data-chains map");
   const map = JSON.parse(m[1].replace(/&quot;/g, '"').replace(/&amp;/g, "&"));
-  if (map.optimism !== "OP Mainnet" || map.arbitrum !== "Arbitrum One" || map.avalanche !== "Avalanche C-Chain" || map.robinhood !== "Robinhood Chain") throw new Error(`names map: ${m[1].slice(0, 200)}`);
+  if (map.retired !== "Retired networks" || map.arbitrum !== "Arbitrum One" || map.robinhood !== "Robinhood Chain" || "optimism" in map || "sei" in map || "avalanche" in map) throw new Error(`names map: ${m[1].slice(0, 200)}`);
 });
 
 check("Robinhood has its own chart color and Arbitrum folds into Other", () => {
@@ -155,7 +155,7 @@ console.log("revenue chart — free-tier lane");
     const m = html.match(/background:\s*([^;"]+)/);
     assert.ok(m, "legend swatch has no colour");
     // --sfree resolves to the neutral grey, never a chain slot colour.
-    assert.ok(!/#2a78d6|#eb6834|#1baf7a/i.test(html), "free lane used a chain colour");
+    assert.ok(!/#2a78d6|#eb6834|#1baf7a|rgb\(42, 120, 214\)|rgb\(235, 104, 52\)|rgb\(27, 175, 122\)/i.test(html), "free lane used a chain colour");
   });
 
   check("switching back to Revenue $ forces traffic back to Paid", () => {
@@ -226,9 +226,9 @@ console.log("revenue chart — free-tier lane");
     const rows = [...w.document.querySelectorAll("#rvzTable tr")].slice(1);
     assert.equal(rows.length, 1, `two June days in one ISO week must render one weekly row, got ${rows.length}`);
     assert.ok(rows[0].textContent.includes("2026-06-15"), `weekly row keyed on the Monday: ${rows[0].textContent}`);
-    // Sei 3 + OP Mainnet 2 internal tx on 06-21 stay itemized under Other.
+    // Retired networks 3 + Monad 2 internal tx on 06-21 stay itemized under Other.
     const html = w.document.getElementById("rvzTable").innerHTML;
-    assert.ok(/Sei/.test(html) && /OP Mainnet/.test(html) && !/Optimism/.test(html), "folded chains stay itemized in the weekly table, by official name");
+    assert.ok(/Retired networks/.test(html) && /Monad/.test(html) && !/>retired</.test(html), "folded chains stay itemized in the weekly table, by official name");
     click(w, "rvzScope", "ext");
     click(w, "rvzMode", "daily");
   });
@@ -242,7 +242,7 @@ console.log("revenue chart — free-tier lane");
     assert.ok(rows[0].textContent.includes("2026-06-01"), `monthly row keyed on the first: ${rows[0].textContent}`);
     const html = w.document.getElementById("rvzTable").innerHTML;
     assert.ok(/month/.test(html), "the table names the bucket it is showing");
-    assert.ok(/Sei/.test(html) && /OP Mainnet/.test(html), "folded chains stay itemized in the monthly table");
+    assert.ok(/Retired networks/.test(html) && /Monad/.test(html), "folded chains stay itemized in the monthly table");
     click(w, "rvzScope", "ext");
     click(w, "rvzMode", "daily");
   });
@@ -382,25 +382,25 @@ console.log("revenue chart — settled-to (SOR) lane");
     click(w, "rvzScope", "int");
     const l = legend(w);
     assert.ok(l.includes("Other"), "Other lane missing from the legend");
-    assert.ok(l.includes("OP Mainnet") && l.includes("Sei") && !l.includes("Optimism"), `legend must name the folded chains by official name: ${l}`);
+    assert.ok(l.includes("Retired networks") && l.includes("Monad") && !l.includes("retired,"), `legend must name the folded chains by official name: ${l}`);
   });
 
   check("table breaks Other down per chain without double counting the total", () => {
     const tb = w.document.getElementById("rvzTable");
-    assert.ok(tb.textContent.includes("· OP Mainnet") && tb.textContent.includes("· Sei"), "Other sub-columns missing");
+    assert.ok(tb.textContent.includes("· Retired networks") && tb.textContent.includes("· Monad"), "Other sub-columns missing");
     const rows = tb.querySelectorAll("tr");
     const cells = [...rows[rows.length - 1].querySelectorAll("td")].map((t) => t.textContent);
-    // day, Base, Other, · Optimism, · Sei, total (cumulative int tx; Solana
+    // day, Base, Other, · Monad, · Retired networks, total (cumulative int tx; Solana
     // has no internal rows so its column drops out under this scope)
     assert.equal(cells[2], "5", `Other aggregate should be 5 (got ${cells[2]})`);
-    assert.equal(cells[3], "2", `Optimism sub-column should be 2 (got ${cells[3]})`);
-    assert.equal(cells[4], "3", `Sei sub-column should be 3 (got ${cells[4]})`);
+    assert.equal(cells[3], "2", `Monad sub-column should be 2 (got ${cells[3]})`);
+    assert.equal(cells[4], "3", `Retired networks sub-column should be 3 (got ${cells[4]})`);
     assert.equal(cells[cells.length - 1], "6", `sub-columns must not inflate the total (got ${cells[cells.length - 1]})`);
   });
 
   check("internal-only folded chains never leak into the external view", () => {
     click(w, "rvzScope", "ext");
-    assert.ok(!legend(w).includes("Sei"), "internal-only Sei leaked into the external legend");
+    assert.ok(!legend(w).includes("Retired networks"), "internal-only retired networks leaked into the external legend");
   });
 }
 
@@ -417,8 +417,11 @@ console.log("revenue chart — Tempo lane (second data source, real dollars)");
 
   check("Tempo lane carries its own colour, not a chain hue or the free grey", () => {
     const html = w.document.getElementById("rvzLegend").innerHTML;
-    // --stempo resolves to a teal not used by any chain slot or --sfree.
-    assert.ok(html.includes("#0ea5b8"), `Tempo swatch should use --stempo, got: ${html}`);
+    // --stempo resolves to a teal not used by any chain slot or --sfree. The
+    // swatch takes it through the style object (the page policy applies no
+    // style attribute), which reads it back as rgb().
+    const sw = w.document.querySelector('#rvzLegend i[data-s="tempo"]');
+    assert.ok(sw && /^(#0ea5b8|rgb\(14, 165, 184\))$/.test(sw.style.background), `Tempo swatch should use --stempo, got: ${html}`);
   });
 
   check("cumulative external Tempo revenue is the running sum ($0.40 then $1.00)", () => {

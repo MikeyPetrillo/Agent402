@@ -5,7 +5,7 @@
 // down the CHAIN_PAGES entries added alongside them. No server, no network.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { moveStyleAttributes } from "../src/style-attributes.js";
-import { marketSellers, marketSellersAll, marketPage, marketPanelHtml, CHAIN_PAGES, marketFilterBar, sellParagraphHtml, dispatchBadge, routerChainsProse, withPremium } from "../src/market-page.js";
+import { marketSellers, marketSellersAll, marketPage, marketPanelHtml, CHAIN_PAGES, RETIRED_CHAIN_PAGES, marketFilterBar, sellParagraphHtml, dispatchBadge, routerChainsProse, withPremium } from "../src/market-page.js";
 import { sitemapPages, sitemapXml, llmsTxt } from "../src/seo.js";
 import { serviceManifest } from "../src/discovery.js";
 import { readFileSync } from "node:fs";
@@ -35,15 +35,16 @@ const NEW_CHAINS = [
   { key: "polygon", network: "eip155:137", offNetwork: "eip155:80002", asset: "USDC", explorer: "polygonscan.com", wallet: "0x2222222222222222222222222222222222222222" },
   { key: "arbitrum", network: "eip155:42161", offNetwork: "eip155:421614", asset: "USDC", explorer: "arbiscan.io", wallet: "0x3333333333333333333333333333333333333333" },
   { key: "celo", network: "eip155:42220", offNetwork: "eip155:11142220", asset: "USDC", explorer: "celoscan.io", wallet: "0x5555555555555555555555555555555555555555" },
-  { key: "avalanche", network: "eip155:43114", offNetwork: "eip155:43113", asset: "USDC", explorer: "snowtrace.io", wallet: "0x6666666666666666666666666666666666666666" },
-  { key: "sei", network: "eip155:1329", offNetwork: "eip155:1328", asset: "USDC", explorer: "seiscan.io", wallet: "0x7777777777777777777777777777777777777777" },
-  { key: "optimism", network: "eip155:10", offNetwork: "eip155:11155420", asset: "USDC", explorer: "optimistic.etherscan.io", wallet: "0x9999999999999999999999999999999999999999" },
   { key: "robinhood", network: "eip155:4663", offNetwork: "eip155:99999", asset: "USDG", explorer: "robinhoodchain.blockscout.com", wallet: "0x4444444444444444444444444444444444444444" },
 ];
 
 // 1. Every rail has a chain page in CHAIN_PAGES.
 ok(Object.keys(CHAIN_PAGES).length === RAILS.length && RAILS.every((r) => CHAIN_PAGES[railKey(r)]), `CHAIN_PAGES has one entry per rail (got ${Object.keys(CHAIN_PAGES).length} of ${RAILS.length})`);
 for (const c of NEW_CHAINS) ok(!!CHAIN_PAGES[c.key], `CHAIN_PAGES has a "${c.key}" entry`);
+// Retired rails (src/rails.js RETIRED_RAILS) have no page and no tab; their
+// entries stay only so the index reads other sellers' network values.
+for (const k of ["avalanche", "sei", "optimism"]) ok(!CHAIN_PAGES[k] && RETIRED_CHAIN_PAGES[k]?.isNetwork(RETIRED_CHAIN_PAGES[k].caip2), `${k}: no chain page, its network still read`);
+ok(!/data-chain-tab="(avalanche|sei|optimism)"/.test(marketFilterBar(null, "")), "the chain tabs name no retired rail");
 
 for (const c of NEW_CHAINS) {
   const EXT = { origin: "https://ext1.example", displayName: "Ext One", homepage: "https://ext1.example", local: false, toolCount: 3, routable: true, networks: [c.network] };
@@ -405,7 +406,7 @@ for (const c of NEW_CHAINS) {
   }
   // llms.txt is a machine surface too — it must not point agents at the 301s.
   const llms = llmsTxt(BASE, {});
-  ok(!llms.includes(`${BASE}/index)`) && !llms.includes(`${BASE}/marketplaces)`), "llms.txt: no links to the legacy /index or /marketplaces URLs");
+  ok(![`${BASE}/index)`, `${BASE}/marketplaces)`, "](/index)", "](/marketplaces)"].some((l) => llms.includes(l)), "llms.txt: no links to the legacy /index or /marketplaces URLs");
 
   // The all-chains view is self-canonical to /marketplace; per-chain pages
   // stay self-canonical (spot-check /base).
@@ -590,15 +591,15 @@ for (const c of NEW_CHAINS) {
   const { marketOperatorCount } = await import("../src/market-page.js");
   const G = "0x" + "9".repeat(40);
   const mk = (host, nets, wallet) => ({ origin: `https://${host}`, displayName: host, homepage: `https://${host}`, local: false, toolCount: 2, routable: true, networks: nets, payToByNetwork: Object.fromEntries(nets.map((n) => [n, wallet])) });
-  const LOC = { ...LOCAL, networks: ["eip155:8453", "eip155:10"] };
+  const LOC = { ...LOCAL, networks: ["eip155:8453", "eip155:137"] };
   const sellers = [LOC,
-    mk("o1.example", ["eip155:10"], G), mk("o2.example", ["eip155:10"], G), mk("o3.example", ["eip155:10"], G),
+    mk("o1.example", ["eip155:137"], G), mk("o2.example", ["eip155:137"], G), mk("o3.example", ["eip155:137"], G),
     mk("b1.example", ["eip155:8453"], G), mk("b2.example", ["eip155:8453"], G), mk("b3.example", ["eip155:8453"], "0x" + "8".repeat(40))];
   const snapshot = { sellers };
   const lb = { leaderboard: [{ wallet: G, callsSettled: 9, totalUsd: 1, uniqueBuyers: 2 }] };
   const all = marketPage(null, "https://agent402.tools", { snapshot, leaderboardSnap: lb });
   const gridCount = (slug) => { const m = all.match(new RegExp(`href="/${slug}" title=[\\s\\S]*?tabular-nums;">([\\d,]+)</span>`)); return m ? Number(m[1].replace(/,/g, "")) : NaN; };
-  for (const [slug, want] of [["optimism", 3], ["base", 2]]) {
+  for (const [slug, want] of [["polygon", 3], ["base", 2]]) {
     const page = marketPage(slug, "https://agent402.tools", { snapshot, leaderboardSnap: lb });
     const card = Number((page.match(/SELLERS LISTED<\/div><div[^>]*>([\d,]+)</) || [])[1]);
     const term = page.match(/data-t-count>([^<]+)</)?.[1];
@@ -632,9 +633,9 @@ for (const c of NEW_CHAINS) {
   // The 402's per-chain premium is in every price the page quotes.
   ok(withPremium(0.001, 0.001) === 0.002 && withPremium(3.3, 0) === 3.3, "withPremium adds micro-dollars exactly");
   const tools = [{ slug: "a", price: 0.001, category: "x" }, { slug: "b", price: 3.3, category: "x" }];
-  const op = marketPage("optimism", "https://agent402.tools", { snapshot: { sellers: [{ ...LOCAL, tools }] }, premiumUsd: 0.001 });
-  ok(/from \$0\.002 to \$3\.301 a call/.test(op), "optimism: the price range carries the premium the 402 adds");
-  ok(/settlement premium is in the price/.test(op), "optimism: the manifest says the buyer pays a settlement premium");
+  const op = marketPage("polygon", "https://agent402.tools", { snapshot: { sellers: [{ ...LOCAL, tools }] }, premiumUsd: 0.001 });
+  ok(/from \$0\.002 to \$3\.301 a call/.test(op), "polygon (with a premium): the price range carries the premium the 402 adds");
+  ok(/settlement premium is in the price/.test(op), "polygon (with a premium): the manifest says the buyer pays a settlement premium");
   const rh = marketPage("robinhood", "https://agent402.tools", { snapshot: { sellers: [{ ...LOCAL, tools }] }, floorUsd: 0.006 });
   ok(/from \$0\.006 to \$3\.30 a call/.test(rh) && /no call on Robinhood Chain is priced below \$0\.006, as its 402 states/.test(rh), "robinhood: the price range starts at the floor its 402 quotes, and says so");
   const plain = marketPage("base", "https://agent402.tools", { snapshot: { sellers: [{ ...LOCAL, tools }] } });

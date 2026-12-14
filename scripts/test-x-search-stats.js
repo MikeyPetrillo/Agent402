@@ -22,6 +22,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import express from "express";
+import { waitUntil } from "./lib/wait-until.js";
 
 const dir = mkdtempSync(join(tmpdir(), "a402-x-search-stats-"));
 const STATS_FILE = join(dir, "x-search-author-stats.json");
@@ -177,17 +178,22 @@ try {
     const first = await Promise.all(Array.from({ length: 200 }, () => stats.xSearchAuthorsStatus({ now: noon })));
     ok(reads === 1 && first.every((x) => x.status === "ok"), `200 concurrent status requests make one store read (${reads})`);
     const lapsed = await Promise.all(Array.from({ length: 200 }, () => stats.xSearchAuthorsStatus({ now: noon + 31_000 })));
+    await (stats._xSearchStatusReadForTest?.() ?? Promise.resolve());
     ok(reads === 2 && lapsed.every((x) => x.status === "ok"), `after the 30 s reuse, 200 concurrent requests make one more read (${reads})`);
     d.read = () => new Promise(() => {});
     const t0 = Date.now();
     const hung = await Promise.race([stats.xSearchAuthorsStatus({ now: noon + 62_000 }), new Promise((r) => setTimeout(() => r({ status: "still waiting" }), 3_000).unref())]);
     ok(hung.status === "ok" && Date.now() - t0 < 2_000, `a store read that never answers is cut at its deadline; the good read 31 s before still stands (${hung.status}, ${Date.now() - t0} ms)`);
+    // The status request did not wait for it: the read runs in the background
+    // while a good figure stands, and is cut at its deadline there.
+    await (stats._xSearchStatusReadForTest?.() ?? Promise.resolve());
     let full = await stats.xSearchAuthorsStatus({ now: noon + 63_000, full: true });
     ok(full.status === "ok" && full.scope === "last-good" && full.lastGoodAgeMs === 32_000, `the operator view names the last good read and its age (${JSON.stringify(full)})`);
     // A failed read is asked again after the short retry, not the 30 s reuse.
     let tries = 0;
     d.read = () => { tries++; return Promise.reject(new Error("statement timeout")); };
     await stats.xSearchAuthorsStatus({ now: noon + 62_000 + stats.X_SEARCH_STATUS_RETRY_MS + 1 });
+    await (stats._xSearchStatusReadForTest?.() ?? Promise.resolve());
     ok(tries === 1, `a failed read is retried after ${stats.X_SEARCH_STATUS_RETRY_MS} ms (${tries})`);
     // A landed batch and unflushed counts still add to the last good figure.
     stats.noteXSearchAuthorReads({ authors: 3, now: noon });
@@ -199,11 +205,56 @@ try {
     // Past the last good read's age the word reads unknown.
     const stale = await stats.xSearchAuthorsStatus({ now: noon + 31_000 + stats.X_SEARCH_STATUS_LAST_GOOD_MS + 1, full: true });
     ok(stale.status === "unknown" && stale.scope === "unread", `a last good read older than ${stats.X_SEARCH_STATUS_LAST_GOOD_MS} ms no longer stands (${stale.status})`);
+    // Under load: a store that takes a second to answer (a pool full of other
+    // statements) never holds a status request while a good figure stands.
+    // The request answers from that figure at once and the read lands in the
+    // background; only a request with no standing figure waits, bounded.
+    {
+      stats._resetXSearchStats();
+      const dl = stats._xSearchStatsDoc();
+      dl.read = realRead;
+      ok((await stats.xSearchAuthorsStatus({ now: noon })).status === "ok", "under load: a good first read");
+      let slowReads = 0;
+      dl.read = (...a) => { slowReads++; return new Promise((r) => setTimeout(r, 1_000)).then(() => realRead(...a)); };
+      const t1 = performance.now();
+      const loaded = await Promise.all(Array.from({ length: 200 }, () => stats.xSearchAuthorsStatus({ now: noon + 31_000 })));
+      const loadedMs = performance.now() - t1;
+      ok(loaded.every((x) => x.status === "ok") && loadedMs < 200 && slowReads === 1, `under load: 200 status requests over a store that answers in 1 s answer in ${loadedMs.toFixed(0)} ms from the standing figure, with one read in the background (${slowReads})`);
+      await (stats._xSearchStatusReadForTest?.() ?? Promise.resolve());
+      const after = await stats.xSearchAuthorsStatus({ now: noon + 32_000, full: true });
+      ok(after.scope === "last-good" && after.readFailures.counts.deadline === 1, `under load: the background read past its deadline is recorded as before, and the figure stands as the last good one (${after.scope}, ${JSON.stringify(after.readFailures.counts)})`);
+      stats._resetXSearchStats();
+      const dc = stats._xSearchStatsDoc();
+      dc.read = (...a) => new Promise((r) => setTimeout(r, 50)).then(() => realRead(...a));
+      const t2 = performance.now();
+      const cold = await stats.xSearchAuthorsStatus({ now: noon });
+      ok(cold.status === "ok" && performance.now() - t2 >= 45, `control: with no standing figure (a fresh process) the request waits for the read (${(performance.now() - t2).toFixed(0)} ms)`);
+      dc.read = realRead;
+    }
     // With no good read since boot a failed read reads unknown.
     stats._resetXSearchStats();
     const d0 = stats._xSearchStatsDoc();
     d0.read = () => Promise.reject(new Error("statement timeout"));
     ok((await stats.xSearchAuthorsStatus({ now: noon })).status === "unknown", "with no good read since boot, a failed read reads unknown");
+    // The first read after boot opens the store's connection: it alone gets
+    // the cold budget, so a first read slower than the warm deadline still
+    // answers from the store instead of unknown; a later read as slow is cut.
+    stats._resetXSearchStats();
+    const dc = stats._xSearchStatsDoc();
+    const slow = (ms) => (...a) => new Promise((r) => setTimeout(r, ms)).then(() => realRead(...a));
+    dc.read = slow(stats.X_SEARCH_STATUS_READ_MS + 600);
+    const cold = await stats.xSearchAuthorsStatus({ now: noon, full: true });
+    ok(stats.X_SEARCH_STATUS_COLD_READ_MS > stats.X_SEARCH_STATUS_READ_MS + 600 && cold.status === "ok" && cold.scope === "stored",
+      `the first read after a cold start, slower than the warm deadline, answers from the store (${cold.status}, ${cold.scope})`);
+    // A later read runs in the background while the request answers from the
+    // standing figure; wait for that read's outcome, then read the word again.
+    const standing = await stats.xSearchAuthorsStatus({ now: noon + 31_000, full: true });
+    ok(standing.status === "ok" && standing.scope === "stored", `control: the later request answers from the standing figure while its read runs (${standing.status}, ${standing.scope})`);
+    const cut = await waitUntil(() => stats.xSearchReadFailures().counts.deadline === 1, { deadlineMs: 10_000 });
+    await stats._xSearchStatusReadForTest();
+    ok(cut, "the later read's outcome lands");
+    const warm = await stats.xSearchAuthorsStatus({ now: noon + 31_001, full: true });
+    ok(warm.status === "ok" && warm.scope === "last-good" && warm.readFailures.counts.deadline === 1, `control: a later read as slow is cut at the warm deadline; the cold read stands (${warm.scope}, ${JSON.stringify(warm.readFailures.counts)})`);
     // Control: a good read after failures returns the stored scope.
     d0.read = realRead;
     stats._resetXSearchStats();
@@ -252,6 +303,40 @@ try {
     const g = stats.xSearchReadFailures();
     ok(g.recent.length === stats.READ_FAILURES_KEEP && g.counts.error === 2 + stats.READ_FAILURES_KEEP + 5 && g.recent.at(-1).errorClass === "other", `the last ${stats.READ_FAILURES_KEEP} failures are kept, the counts run on (${g.recent.length}, ${g.counts.error})`);
     d.read = realRead;
+    stats._resetXSearchStats();
+  }
+
+  // A status read that starts before the test reset and lands after it never
+  // writes into the state after the reset: not its failure count, not the
+  // day's figure (the next request reads the store anew). Held with a gate,
+  // released by hand: no timer decides the order.
+  {
+    const noon2 = Date.parse(`${new Date().toISOString().slice(0, 10)}T12:00:00.000Z`);
+    stats._resetXSearchStats();
+    const ds = stats._xSearchStatsDoc();
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    ds.read = () => gate.then(() => { throw new Error("statement timeout"); });
+    const staleStatus = stats.xSearchAuthorsStatus({ now: noon2 });
+    const staleRead = stats._xSearchStatusReadForTest();
+    stats._resetXSearchStats();
+    const dn = stats._xSearchStatsDoc();
+    const realReadN = dn.read.bind(dn);
+    let newReads = 0;
+    dn.read = (...a) => { newReads++; return realReadN(...a); };
+    release();
+    await staleRead;
+    await staleStatus;
+    const counts = stats.xSearchReadFailures();
+    ok(counts.counts.error === 0 && counts.counts.deadline === 0 && counts.recent.length === 0, `a read started before the reset and failing after it is not counted in the new state (${JSON.stringify(counts.counts)})`);
+    const fresh = await stats.xSearchAuthorsStatus({ now: noon2, full: true });
+    ok(newReads === 1 && fresh.scope === "stored", `after a stale read lands, the next request reads the store anew (${newReads} read, ${fresh.scope})`);
+    // Control: a read that starts after the reset and fails is counted.
+    stats._resetXSearchStats();
+    const dc2 = stats._xSearchStatsDoc();
+    dc2.read = () => Promise.reject(new Error("statement timeout"));
+    await stats.xSearchAuthorsStatus({ now: noon2 });
+    ok(stats.xSearchReadFailures().counts.error === 1, `control: a read started after the reset that fails is counted (${JSON.stringify(stats.xSearchReadFailures().counts)})`);
     stats._resetXSearchStats();
   }
 

@@ -12,6 +12,7 @@
 // settle order, while the first one logs every check); the split's fee payer
 // list and the payments.js tick wiring.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { pushAll } from "./lib/spread-safe.js";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 
@@ -191,15 +192,15 @@ try {
     const NET = "eip155:4663";
     const row = (facilitator, status, extra = {}) => ({ network: NET, facilitator, signer: "0x" + "ab".repeat(20), status, runway: status === "ok" ? 5000 : 0, ...extra });
     const lines = [];
-    for (let i = 0; i < 6; i++) lines.push(...evmGasLogLines([row("first.example", "ok"), row("spare.example", "low")], { network: NET, primary: "first.example", seen }));
+    for (let i = 0; i < 6; i++) pushAll(lines, evmGasLogLines([row("first.example", "ok"), row("spare.example", "low")], { network: NET, primary: "first.example", seen }));
     assert.equal(lines.length, 1, `the dry spare logs once across six checks: ${lines.join(" | ")}`);
     assert.match(lines[0], /spare\.example signer .* low \(runway 0 settlements\)/);
-    lines.push(...evmGasLogLines([row("spare.example", "unread", { error: "rpc down" })], { network: NET, primary: "first.example", seen }));
-    lines.push(...evmGasLogLines([row("spare.example", "ok")], { network: NET, primary: "first.example", seen }));
-    lines.push(...evmGasLogLines([row("spare.example", "ok")], { network: NET, primary: "first.example", seen }));
+    pushAll(lines, evmGasLogLines([row("spare.example", "unread", { error: "rpc down" })], { network: NET, primary: "first.example", seen }));
+    pushAll(lines, evmGasLogLines([row("spare.example", "ok")], { network: NET, primary: "first.example", seen }));
+    pushAll(lines, evmGasLogLines([row("spare.example", "ok")], { network: NET, primary: "first.example", seen }));
     assert.equal(lines.length, 3, "unread and back to ok log once each");
     const firstLines = [];
-    for (let i = 0; i < 3; i++) firstLines.push(...evmGasLogLines([row("first.example", "low")], { network: NET, primary: "first.example", seen }));
+    for (let i = 0; i < 3; i++) pushAll(firstLines, evmGasLogLines([row("first.example", "low")], { network: NET, primary: "first.example", seen }));
     assert.equal(firstLines.length, 3, "the first in order logs every low check");
     const own = evmGasLogLines([row("own relayer", "low", { own: true }), { network: NET, facilitator: "price floor", status: "low" }], { network: NET, primary: "first.example", seen });
     assert.equal(own.length, 1, "our own relayer logs every low check; the price floor row is not a signer line");

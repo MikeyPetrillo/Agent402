@@ -26,6 +26,7 @@
 // Read-only: about 40 GETs and one MCP initialize, one at a time. Not a public
 // tool and not in CI against production; scripts/test-ai-visibility.js runs it
 // against a local stub site. Exit 1 when any row reads FAIL.
+import { maxOf, pushAll } from "./lib/spread-safe.js";
 import { parseRobots, robotsAllowsForToken } from "../src/tools/kit.js";
 import { sitemapTexts } from "../src/tools/sitemap-scan.js";
 import { MCP_REGISTRY_ENTRY_URL, MCP_REGISTRY_NAME } from "../src/org-profiles.js";
@@ -111,7 +112,7 @@ export async function runChecks({ base = PRODUCTION, fetchImpl = globalThis.fetc
   if (robots.status !== 200) rows.push(row("robots.txt", "read", "FAIL", statusText(robots)));
   else {
     rows.push(row("robots.txt", "read", "ok", `${robots.bytes} bytes`));
-    rows.push(...robotsRows(robots.text));
+    pushAll(rows, robotsRows(robots.text));
     declared = [...robots.text.matchAll(/^\s*sitemap\s*:\s*(\S+)/gim)].map((m) => m[1]);
     rows.push(row("robots.txt", "Sitemap lines", declared.length ? "ok" : "warn", declared.join(" ") || "none declared"));
   }
@@ -211,7 +212,7 @@ export async function runChecks({ base = PRODUCTION, fetchImpl = globalThis.fetc
 /** A fixed-width table, one line per row. */
 export function renderTable(rows) {
   const cols = ["area", "check", "result", "detail"];
-  const w = cols.map((c) => Math.min(c === "detail" ? 200 : 48, Math.max(c.length, ...rows.map((r) => String(r[c]).length))));
+  const w = cols.map((c) => Math.min(c === "detail" ? 200 : 48, Math.max(c.length, maxOf(rows.map((r) => String(r[c]).length)))));
   const line = (r) => cols.map((c, i) => String(r[c]).slice(0, w[i]).padEnd(w[i])).join("  ").trimEnd();
   return [line({ area: "AREA", check: "CHECK", result: "RESULT", detail: "DETAIL" }), w.map((n) => "-".repeat(n)).join("  "), ...rows.map(line)].join("\n");
 }

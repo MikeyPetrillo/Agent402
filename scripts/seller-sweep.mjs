@@ -24,6 +24,7 @@
 // Runs OUT OF TREE (copied to a temp dir by its workflow), so no import from src/:
 // the vendor client default since @x402/core 2.23 is a $1 pegged-assets cap and
 // this script bounds spend itself; the same line src/x402-spend-controls.js wraps.
+import { pushAll } from "./lib/spread-safe.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { privateKeyToAccount } from "viem/accounts";
 import { readOutputContract, verdictFor, acceptFilterFor, VERDICTS } from "./seller-verify-core.mjs";
@@ -63,7 +64,7 @@ for (let p = 0; ; p++) {
   const r = await fetch(`${TARGET}/api/index?page=${p}&limit=250`, { signal: AbortSignal.timeout(60_000) });
   const d = await r.json();
   const s = d.sellers || [];
-  sellers.push(...s);
+  pushAll(sellers, s);
   if (!s.length || d.complete || p >= (d.lastPage ?? 0)) break;
 }
 // Route rows live on the seller DETAIL projection, not the list page, so

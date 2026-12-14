@@ -227,7 +227,7 @@ table{border-collapse:collapse;width:100%}
     ${crumbs.nav}
     <div class="sl-hero" style="display:grid;grid-template-columns:1.1fr .9fr;gap:52px;align-items:start;">
       <div>
-        <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.94;margin:0 0 22px;color:var(--ink);">Sell your API to AI agents</h1>
+        <h1 class="ml-h1-display">Sell your API to AI agents</h1>
         <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 30px;">Answer 402 with your price, register your origin, and agents pay your wallet per call; to charge AI crawlers on a site instead, use the tollbooth.</p>
         <div style="display:flex;flex-wrap:wrap;gap:11px;">
           <a class="btn btn-primary" href="#register">List an x402 API →</a>
@@ -246,14 +246,14 @@ table{border-collapse:collapse;width:100%}
 <section id="register" style="max-width:1180px;margin:0 auto;padding:60px 30px 0;">
   <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">$ POST /api/index/register</div>
   ${h2("Five steps, no account", 26)}
-  <div class="sl-2col" style="display:grid;grid-template-columns:1.05fr .95fr;gap:0;border:1px solid var(--hairline);">
+  <div class="sl-2col ml-pair" style="display:grid;grid-template-columns:1.05fr .95fr;gap:var(--sp-4);">
     <ol style="margin:0;padding:0;list-style:none;background:var(--card);">${registerStepsHtml}</ol>
     <div style="background:var(--footer-bg);padding:22px;">
       <div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.14em;text-transform:uppercase;color:var(--faint);margin-bottom:12px;">One-liner, from a shell</div>
       ${codeBlock(`curl -X POST \\
   https://agent402.tools/api/index/register \\
   -H 'content-type: application/json' \\
-  -d '{"origin":"https://seller.example"}'`, { name: "the register call", html: true, wrap: true, size: "xs", style: "margin:0 0 18px" })}
+  -d '{"origin":"https://seller.example"}'`, { name: "the register call", html: true, wrap: true, style: "margin:0 0 18px" })}
       ${formHtml}
     </div>
   </div>
@@ -267,7 +267,7 @@ table{border-collapse:collapse;width:100%}
     <summary>Manifest format, with an example</summary>
     <div class="sl-2col" style="display:grid;grid-template-columns:1fr 1fr;gap:28px;align-items:start;padding:18px;border-top:1px solid var(--hairline);">
       <div>${MANIFEST_RULES.map((p) => `<p class="ml-measure" style="font-size:var(--fs-md);line-height:1.6;color:var(--muted);margin:0 0 16px;">${esc(p)}</p>`).join("")}</div>
-      ${codeBlock(MANIFEST_EXAMPLE, { label: "/.well-known/x402", name: "an example manifest", size: "xs", style: "margin:0" })}
+      ${codeBlock(MANIFEST_EXAMPLE, { label: "/.well-known/x402", name: "an example manifest", style: "margin:0" })}
     </div>
   </details>
 </section>

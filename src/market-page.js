@@ -10,9 +10,10 @@
 // seller, "unavailable" rather than zeros on a failed scan, truncation
 // floors, javascript: href neutralization, testnet exclusion, >12-seller
 // compact roster, per-seller activity switching via ?seller=.
+import { maxOf, minOf } from "./spread-safe.js";
 import { fitTitle, META_TITLE_MAX } from "./seo-meta.js";
 import { moveStyleAttributes } from "./style-attributes.js";
-import { ledgerShell, ledgerFooterCompact, decideLive, esc, safeHref, breadcrumbNavFromLd, codeBlock, breadcrumbLd, HOME_CRUMB } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, markExternalLinks, decideLive, esc, safeHref, breadcrumbNavFromLd, codeBlock, breadcrumbLd, HOME_CRUMB } from "./ledger-chrome.js";
 import { x402RailsFor, RAILS } from "./rails.js";
 import { noSignupSentence } from "./credits-sales.js";
 import { onGatedRailOffered } from "./gated-rails.js";
@@ -207,58 +208,6 @@ export const CHAIN_PAGES = {
     honestyNetworkPhrase: "the Celo network",
     sellExtraHtml: `Use <a href="https://www.npmjs.com/package/@x402/evm" rel="noopener"><code>@x402/evm</code></a> for the server-side scheme, or <a href="/tollbooth"><code>agent402-tollbooth</code></a> to paywall an existing site.`,
   },
-  avalanche: {
-    chainName: "Avalanche C-Chain",
-    ticker: "AVAX",
-    tickerLabel: "AVALANCHE · C-CHAIN",
-    caip2: "eip155:43114",
-    asset: "USDC",
-    settledBy: "an x402 facilitator",
-    explorerUrl: "snowtrace.io",
-    explorerWalletUrl: (wallet) => `https://snowtrace.io/address/${wallet}`,
-    networkParam: "avalanche",
-    acceptNetwork: "eip155:43114",
-    // Avalanche C-Chain CAIP-2 is "eip155:43114"; Fuji testnet is a different
-    // chain id ("eip155:43113"), so an exact match can't be fooled.
-    isNetwork: (n) => n === "eip155:43114",
-    honestyNetworkPhrase: "the Avalanche C-Chain network",
-    sellExtraHtml: `Use <a href="https://www.npmjs.com/package/@x402/evm" rel="noopener"><code>@x402/evm</code></a> for the server-side scheme, or <a href="/tollbooth"><code>agent402-tollbooth</code></a> to paywall an existing site.`,
-  },
-  sei: {
-    chainName: "Sei",
-    ticker: "SEI",
-    tickerLabel: "SEI · PACIFIC-1",
-    caip2: "eip155:1329",
-    asset: "USDC",
-    settledBy: "an x402 facilitator",
-    explorerUrl: "seiscan.io",
-    explorerWalletUrl: (wallet) => `https://seiscan.io/address/${wallet}?chain=pacific-1`,
-    networkParam: "sei",
-    acceptNetwork: "eip155:1329",
-    // Sei mainnet (pacific-1) CAIP-2 is "eip155:1329"; testnets are different
-    // chain ids, so an exact match can't be fooled.
-    isNetwork: (n) => n === "eip155:1329",
-    honestyNetworkPhrase: "the Sei network",
-    sellExtraHtml: `Use <a href="https://www.npmjs.com/package/@x402/evm" rel="noopener"><code>@x402/evm</code></a> for the server-side scheme, or <a href="/tollbooth"><code>agent402-tollbooth</code></a> to paywall an existing site.`,
-  },
-  optimism: {
-    chainName: "OP Mainnet",
-    ticker: "OP",
-    tickerLabel: "OP MAINNET",
-    caip2: "eip155:10",
-    asset: "USDC",
-    settledBy: "an x402 facilitator",
-    explorerUrl: "optimistic.etherscan.io",
-    explorerWalletUrl: (wallet) => `https://optimistic.etherscan.io/address/${wallet}#tokentxns`,
-    networkParam: "optimism",
-    acceptNetwork: "eip155:10",
-    // OP mainnet CAIP-2 is "eip155:10"; OP Sepolia is a different chain id
-    // ("eip155:11155420"), so an exact match can't be fooled. Settles native
-    // Circle USDC (standard "USD Coin" v2 domain, EIP-3009 verified on-chain).
-    isNetwork: (n) => n === "eip155:10",
-    honestyNetworkPhrase: "the OP Mainnet network",
-    sellExtraHtml: `Use <a href="https://www.npmjs.com/package/@x402/evm" rel="noopener"><code>@x402/evm</code></a> for the server-side scheme, or <a href="/tollbooth"><code>agent402-tollbooth</code></a> to paywall an existing site.`,
-  },
   arc: {
     chainName: "Arc Network",
     markNotice: "Arc is a trademark of Circle Internet Group, Inc. and/or its affiliates. Agent402 is independent and is not affiliated with or endorsed by Circle.",
@@ -356,6 +305,65 @@ export const CHAIN_PAGES = {
   },
 };
 
+// Chains that are no longer payment networks here (src/rails.js
+// RETIRED_RAILS, 2026-12-14). They have no page; their entries stay so the
+// x402 index still reads other sellers' network values for them
+// (src/x402-index.js NETWORK_SHORTHAND) exactly as before.
+export const RETIRED_CHAIN_PAGES = {
+  avalanche: {
+    chainName: "Avalanche C-Chain",
+    ticker: "AVAX",
+    tickerLabel: "AVALANCHE · C-CHAIN",
+    caip2: "eip155:43114",
+    asset: "USDC",
+    settledBy: "an x402 facilitator",
+    explorerUrl: "snowtrace.io",
+    explorerWalletUrl: (wallet) => `https://snowtrace.io/address/${wallet}`,
+    networkParam: "avalanche",
+    acceptNetwork: "eip155:43114",
+    // Avalanche C-Chain CAIP-2 is "eip155:43114"; Fuji testnet is a different
+    // chain id ("eip155:43113"), so an exact match can't be fooled.
+    isNetwork: (n) => n === "eip155:43114",
+    honestyNetworkPhrase: "the Avalanche C-Chain network",
+    sellExtraHtml: `Use <a href="https://www.npmjs.com/package/@x402/evm" rel="noopener"><code>@x402/evm</code></a> for the server-side scheme, or <a href="/tollbooth"><code>agent402-tollbooth</code></a> to paywall an existing site.`,
+  },
+  sei: {
+    chainName: "Sei",
+    ticker: "SEI",
+    tickerLabel: "SEI · PACIFIC-1",
+    caip2: "eip155:1329",
+    asset: "USDC",
+    settledBy: "an x402 facilitator",
+    explorerUrl: "seiscan.io",
+    explorerWalletUrl: (wallet) => `https://seiscan.io/address/${wallet}?chain=pacific-1`,
+    networkParam: "sei",
+    acceptNetwork: "eip155:1329",
+    // Sei mainnet (pacific-1) CAIP-2 is "eip155:1329"; testnets are different
+    // chain ids, so an exact match can't be fooled.
+    isNetwork: (n) => n === "eip155:1329",
+    honestyNetworkPhrase: "the Sei network",
+    sellExtraHtml: `Use <a href="https://www.npmjs.com/package/@x402/evm" rel="noopener"><code>@x402/evm</code></a> for the server-side scheme, or <a href="/tollbooth"><code>agent402-tollbooth</code></a> to paywall an existing site.`,
+  },
+  optimism: {
+    chainName: "OP Mainnet",
+    ticker: "OP",
+    tickerLabel: "OP MAINNET",
+    caip2: "eip155:10",
+    asset: "USDC",
+    settledBy: "an x402 facilitator",
+    explorerUrl: "optimistic.etherscan.io",
+    explorerWalletUrl: (wallet) => `https://optimistic.etherscan.io/address/${wallet}#tokentxns`,
+    networkParam: "optimism",
+    acceptNetwork: "eip155:10",
+    // OP mainnet CAIP-2 is "eip155:10"; OP Sepolia is a different chain id
+    // ("eip155:11155420"), so an exact match can't be fooled. Settles native
+    // Circle USDC (standard "USD Coin" v2 domain, EIP-3009 verified on-chain).
+    isNetwork: (n) => n === "eip155:10",
+    honestyNetworkPhrase: "the OP Mainnet network",
+    sellExtraHtml: `Use <a href="https://www.npmjs.com/package/@x402/evm" rel="noopener"><code>@x402/evm</code></a> for the server-side scheme, or <a href="/tollbooth"><code>agent402-tollbooth</code></a> to paywall an existing site.`,
+  },
+};
+
 // Chain pages for gated rails (src/gated-rails.js). Not in CHAIN_PAGES, so no
 // nav, sitemap or /<chain> route names them, until src/payments.js reports the
 // rail in the live offer; then the entry joins CHAIN_PAGES and every surface
@@ -411,7 +419,7 @@ export const LEADERBOARD_CHAIN = "base";
 // outside seller from the chain the buyer paid on, so this list is passed in
 // by the server from the same configured set the router reads.
 const SPEND_CHAIN_NAMES = { base: "Base", solana: "Solana", algorand: "Algorand", tempo: "Tempo" };
-export const spendChainName = (c) => SPEND_CHAIN_NAMES[c] || CHAIN_PAGES[c]?.chainName || String(c);
+export const spendChainName = (c) => SPEND_CHAIN_NAMES[c] || CHAIN_PAGES[c]?.chainName || RETIRED_CHAIN_PAGES[c]?.chainName || String(c);
 
 export function routerChainsProse(routerChains) {
   const list = (Array.isArray(routerChains) && routerChains.length ? routerChains : ["base"]).map(spendChainName);
@@ -717,7 +725,7 @@ export function marketActivityHtml(chainKey, activity, selected) {
   <p style="color:var(--muted);font-size:var(--fs-md);margin:0;">${why} - settlements remain independently verifiable on ${esc(C.explorerUrl)}</p>`;
   }
   const bars = (key) => {
-    const max = Math.max(...activity.buckets.map((b) => Number(b[key]) || 0));
+    const max = maxOf(activity.buckets.map((b) => Number(b[key]) || 0));
     return `<div style="display:flex;align-items:flex-end;gap:2px;height:46px;margin-top:12px;">${activity.buckets
       .map((b) => {
         const v = Number(b[key]) || 0;
@@ -985,8 +993,8 @@ function* marketPageChainSteps(chainKey, baseUrl, opts = {}) {
   const floor = Number(floorUsd) > 0 ? Number(floorUsd) : 0;
   const onChain = (p) => { const v = withPremium(p, premiumUsd); return Number.isFinite(v) ? Math.max(v, floor) : v; };
   const prices = tools.map((t) => onChain(Number(t.price))).filter((n) => Number.isFinite(n) && n > 0);
-  const low = prices.length ? Math.min(...prices) : onChain(0.001);
-  const high = prices.length ? Math.max(...prices) : onChain(0.5);
+  const low = prices.length ? minOf(prices) : onChain(0.001);
+  const high = prices.length ? maxOf(prices) : onChain(0.5);
   const premiumNote = (Number(premiumUsd) > 0 ? ` (each price includes a ${usd(premiumUsd)} settlement premium on ${esc(C.chainName)}, as its 402 states)` : "")
     + (floor > 0 ? ` (no call on ${esc(C.chainName)} is priced below ${usd(floor)}, as its 402 states)` : "");
   const groups = categoryGroups(tools);
@@ -1196,7 +1204,7 @@ function* marketPageChainSteps(chainKey, baseUrl, opts = {}) {
   <span style="color:var(--on-panel-faint);">"amount"</span>: "${sampleAmount(C.decimals)}",
   <span style="color:var(--on-panel-faint);">"asset"</span>: "&lt;${esc(C.asset)} token ${C.caip2.startsWith("algorand:") ? "ASA id" : C.caip2.startsWith("solana:") ? "mint" : "contract address"}&gt;",
   <span style="color:var(--on-panel-faint);">"payTo"</span>: "&lt;your wallet&gt;"
-}`, { name: "the accept", html: true, wrap: true, size: "xs", style: "margin:0;border:0" })}
+}`, { name: "the accept", html: true, wrap: true, style: "margin:0;border:0" })}
       <p style="margin:0;padding:0 18px 14px;font-family:var(--font-mono);font-size:var(--fs-2xs);line-height:1.6;color:var(--on-panel-faint);">For a live accept on this chain: <code style="display:block;margin-top:4px;font:inherit;color:var(--on-panel);background:none;padding:0;">curl -i ${esc(baseUrl)}/api/hash?text=hi</code></p>
     </div>
   </div>`;
@@ -1241,6 +1249,8 @@ ${ledgerFooterCompact()}`;
     jsonLd,
     extraCss: ROSTER_CSS + TERMINAL_CSS,
     body,
+    // A seller-scoped view is a variant of the chain page: never indexed.
+    ...(selHost ? { robots: SELLER_VIEW_ROBOTS } : {}),
   });
 }
 
@@ -1323,6 +1333,22 @@ async function runSlicedAsync(gen) {
   }
   return r.value;
 }
+/** What a `?seller=` request on a chain page reads, whichever page answers it
+ *  (the seller view, the plain page a name with no listed seller resolves
+ *  to, the busy note): the meta and the X-Robots-Tag header (server.js). */
+export const SELLER_VIEW_ROBOTS = "noindex, follow";
+const ROBOTS_META_OPEN = '<meta name="robots" content="';
+/** A rendered page with its robots meta set to SELLER_VIEW_ROBOTS: a string
+ *  edit found with indexOf (one pass), so the plain page's memo is reused. */
+export function withSellerViewRobots(html) {
+  const s = String(html);
+  const at = s.indexOf(ROBOTS_META_OPEN);
+  if (at < 0) return s;
+  const from = at + ROBOTS_META_OPEN.length;
+  const end = s.indexOf('"', from);
+  if (end < 0) return s;
+  return s.slice(0, from) + SELLER_VIEW_ROBOTS + s.slice(end);
+}
 /** The plain chain page with one line saying the asked-for seller view is
  *  busy and linking to it again: what a ?seller= request gets when the build
  *  cap is full (server.js). A string edit of an already rendered page, so it
@@ -1330,7 +1356,7 @@ async function runSlicedAsync(gen) {
  *  header takes it at the top of <main>. */
 export function sellerViewBusyPage(plainHtml, { chainName, sellerHost, retryHref }) {
   const note = `<p class="ml-seller-busy" role="status" style="margin:0 0 16px;padding:10px 14px;border:1px solid var(--hairline);background:var(--card);font-size:var(--fs-sm);color:var(--muted);border-radius:var(--radius);">The seller view for ${esc(sellerHost)} is busy, so this is the plain ${esc(chainName)} page. <a href="${esc(retryHref)}" rel="nofollow">Retry the seller view</a></p>`;
-  const html = String(plainHtml);
+  const html = withSellerViewRobots(plainHtml);
   const header = html.indexOf('<div class="ml-2col"');
   if (header >= 0) return html.slice(0, header) + note + html.slice(header);
   // The first <main> tag, found with indexOf: one pass over the page.
@@ -1500,7 +1526,9 @@ function* marketPageAllSteps(baseUrl, { snapshot, leaderboardSnap, economySnap, 
   const styleRules = new Map();
   const movedRows = [];
   for (let i = 0; i < rowParts.length; i++) {
-    movedRows.push(moveStyleAttributes(rowParts[i], styleRules).html);
+    // The shell's off-site link pass too, row by row: the rows take their
+    // place after the shell's passes (ledgerShell's splice).
+    movedRows.push(markExternalLinks(moveStyleAttributes(rowParts[i], styleRules).html, baseUrl));
     if (i % PAGE_YIELD_ROWS === PAGE_YIELD_ROWS - 1) yield;
   }
   const rows = movedRows.join("");
@@ -1605,13 +1633,13 @@ function* marketPageAllSteps(baseUrl, { snapshot, leaderboardSnap, economySnap, 
   <p style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-top:12px;">The Smart Order Router can buy from outside sellers on ${esc(routerChainsProse(routerChains))}, paying on the chain you paid us on, and relays the result.</p>`;
 
   const routerAndMethodSection = `
-  <div class="ml-2col" style="display:grid;grid-template-columns:1fr 1fr;gap:0;border:1px solid var(--hairline);margin-top:48px;">
-    <div style="padding:26px;border-right:1px solid var(--hairline);background:var(--card);">
+  <div class="ml-2col ml-pair" style="display:grid;grid-template-columns:1fr 1fr;gap:var(--sp-4);margin-top:48px;">
+    <div style="padding:26px;background:var(--card);">
       <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:14px;">$ GET /api/route</div>
       <h2 style="font-weight:700;font-size:var(--fs-xl);margin:0 0 14px;color:var(--ink);">Route a task instead</h2>
       <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 16px;">Describe the task and the Smart Order Router resolves it to a tool - from this index, ours or anyone else's - then runs it. Candidates are ranked by how well they match, then crawl health, buyers and price; a model can make the final pick (<a href="/guides/smart-order-router" style="color:var(--muted);">the full rule</a>). It buys from external sellers and resells the result to you.</p>
       ${codeBlock(`<span style="color:var(--on-panel-faint);"># free to resolve; running a result costs the router price in its executeVia
-</span>curl 'https://agent402.tools/api/route?q=ocr+an+image'`, { name: "the route call", html: true, wrap: true, size: "xs", style: "margin:0 0 14px" })}
+</span>curl 'https://agent402.tools/api/route?q=ocr+an+image'`, { name: "the route call", html: true, wrap: true, style: "margin:0 0 14px" })}
       <a href="/guides/smart-order-router" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1.5px solid var(--accent);padding:6px 0 1px;margin-top:-6px;">how the router ranks →</a>
     </div>
     <div style="padding:26px;background:var(--card);">
@@ -1718,10 +1746,9 @@ function* marketPageAllSteps(baseUrl, { snapshot, leaderboardSnap, economySnap, 
 </div>
 ${ledgerFooterCompact()}`;
   // The rest of the page is moved apart from the rows (a comment passes
-  // through the move), then the moved rows take the mark's place.
+  // through the move); the shell puts the moved rows in the mark's place.
   const movedBody = moveStyleAttributes(body, styleRules).html;
   yield;
-  const pageBody = movedBody.split(ROWS_MARK).join(rows);
 
   return ledgerShell({
     // A search result's title and snippet: what a builder finds here first.
@@ -1732,9 +1759,10 @@ ${ledgerFooterCompact()}`;
     activePath: "/marketplace",
     jsonLd,
     extraCss: `${ROSTER_CSS}\n@media (max-width: 900px) { .ml-4col { grid-template-columns: repeat(2,1fr) !important; } }`,
-    body: pageBody,
+    body: movedBody,
     styleRules,
     stylesMoved: true,
+    splice: { mark: ROWS_MARK, html: rows },
   });
 }
 

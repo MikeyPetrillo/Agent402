@@ -24,6 +24,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { ownStoreEnv } from "./lib/own-stores.js";
 import { readFileSync } from "node:fs";
+import { oursMs } from "./lib/ours-clock.js";
 Object.assign(process.env, ownStoreEnv("template-route-merge"));
 process.env.X402_INDEX_CRAWL = "off";
 process.env.SELLER_PROBE_DAILY_BUDGET = "off";
@@ -71,9 +72,9 @@ const SOL = "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T";
   for (const [input, want] of cases) ok(unescapeTemplateSegments(input) === want, `rule: ${input.slice(0, 60)} -> ${want.slice(0, 60)} (got ${unescapeTemplateSegments(input).slice(0, 60)})`);
   ok(unescapeTemplateSegments(undefined) === "" && unescapeTemplateSegments(null) === "", "rule: a missing path reads as empty");
   const long = "/%7B".repeat(200_000);
-  const t0 = performance.now();
+  const t0 = oursMs();
   unescapeTemplateSegments(long);
-  ok(performance.now() - t0 < 500, "rule: a long hostile path is read in linear time");
+  ok(oursMs() - t0 < 500, "rule: a long hostile path is read in linear time");
 }
 
 // The crawl, with stub documents.
@@ -131,11 +132,8 @@ const ctx = { baseUrl: "https://agent402.tools", catalog: {}, prices: {}, networ
   ok(listed.length > 0 && !listed.some((t) => /%7b/i.test(String(t.route || t.url || ""))), `/api/index/tools rows: none on the escaped path (${listed.length})`);
   ok(listed.filter((t) => String(t.route || "").split("?")[0] === PAY_PATH).length <= 1, "and at most one on the template");
   await new Promise((r) => setTimeout(r, 5));
-  for (let i = 0; i < 20000; i++) {
-    await new Promise((r) => setImmediate(r));
-    const st = idx._routeIndexStatsForTest();
-    if (!st.pending && !st.partial && !st.rebuilding) break;
-  }
+  // Bounded by the clock, not a count of turns (scripts/lib/route-index-settle.js).
+  { const r = await (await import("./lib/route-index-settle.js")).routeIndexSettled(idx); if (!r.settled) throw new Error(`the route index did not settle in ${r.ms.toFixed(0)} ms: ${JSON.stringify(r.stats)}`); }
   const routed = (idx.routeQuery({ query: "orders pay", top: 50, include: "external", ...ctx }).results || []).filter((r) => r.seller === O);
   ok(!routed.some((r) => /%7b/i.test(String(r.url || r.route || ""))), `the router lists no row on the escaped path (${routed.length} rows)`);
 }

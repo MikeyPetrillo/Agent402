@@ -74,6 +74,16 @@ try {
   await new Promise((r) => setTimeout(r, 500));
   const shedPage = await fetch(`${srv.url}/terms`);
   ok(shedPage.status === 503, `under load an unprotected page is shed (${shedPage.status})`);
+  // The catalog's dated changes, never read since boot (a cold read): its rows
+  // were built as the server started listening, so a filtered read is served
+  // under load, never shed (production answered such a cold read 503 once).
+  const CC = "/api/catalog-changes?since=2026-12-01";
+  const ccLoad = await fetch(`${srv.url}${CC}`);
+  const ccLoadBody = await ccLoad.text();
+  ok(ccLoad.status === 200 && /"document":"agent402-catalog-changes"/.test(ccLoadBody), `under load a first read of ${CC} answers 200 from the rows built at listen (${ccLoad.status} ${ccLoadBody.slice(0, 120)})`);
+  ok((await fetch(`${srv.url}/api/catalog-changes?since=not-a-date`)).status === 400, "under load a malformed catalog-changes query is still refused 400");
+  ok((await fetch(`${srv.url}/api/catalog-changes`, { method: "HEAD" })).status === 503, "control: under load a HEAD of it is shed as before (GET only)");
+  ok((await fetch(`${srv.url}/api/catalog-changes-x`)).status === 503, "control: under load a neighboring path is shed as before");
   for (const p of DOCS) {
     const r = await fetch(`${srv.url}${p}`);
     const body = await r.text();
@@ -81,6 +91,10 @@ try {
   }
   const withQuery = await fetch(`${srv.url}/openapi.json?x=1`);
   ok(withQuery.status === 503, `a document asked with a query is shed as before (${withQuery.status})`);
+  for (const r of held.splice(0)) { try { r.destroy(); } catch { /* closed */ } }
+  await new Promise((r) => setTimeout(r, 300));
+  const ccIdle = await fetch(`${srv.url}${CC}`);
+  ok(ccIdle.status === 200 && (await ccIdle.text()) === ccLoadBody, `...and that answer equals the idle answer, byte for byte (${ccIdle.status})`);
 } finally {
   for (const r of held) { try { r.destroy(); } catch { /* closed */ } }
   await srv.stop();

@@ -7,6 +7,7 @@
 // the page cannot drift from /api/pricing (the rule test-price-prose enforces
 // on the product pages). Deliberately narrow: an agent that lands here should
 // leave with one curl, not a catalog.
+import { maxOf, minOf } from "./spread-safe.js";
 import { ledgerShell, ledgerFooterCompact, esc, codeBlock, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { failedCallFootnote } from "./settlement-footnote.js";
 import { toolLine } from "./pages.js";
@@ -48,8 +49,8 @@ export function marketsPage(baseUrl, catalog) {
   const bySlug = new Map(tools.map((t) => [t.slug, t]));
   const hero = bySlug.get(MARKETS_HERO_SLUG);
   const prices = tools.map(priceNum).filter((n) => n > 0);
-  const lo = prices.length ? Math.min(...prices) : 0;
-  const hi = prices.length ? Math.max(...prices) : 0;
+  const lo = prices.length ? minOf(prices) : 0;
+  const hi = prices.length ? maxOf(prices) : 0;
   const canonical = `${baseUrl}/markets`;
   const title = "Crypto market data for agents, one call at a time";
   const description = `${tools.length} keyless market-data calls - perps, DeFi, stablecoins and indicators - ${fmtUsd(lo)} to ${fmtUsd(hi)} each, paid per request in USDC over x402 or MPP. No API key, no account.`;
@@ -96,7 +97,7 @@ export function marketsPage(baseUrl, catalog) {
     ${crumbs.nav}
     <div class="mk-hero">
       <div>
-        <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:.98;margin:0 0 18px;color:var(--ink);">Crypto market data</h1>
+        <h1 class="ml-h1-display">Crypto market data</h1>
         <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);margin:0 0 18px;">${esc(hero?.name || "Market pulse")} returns breadth, volume, open interest, funding extremes, the day's gainers and losers and BTC and ETH at a glance, in one request at ${esc(hero?.price || "")}. ${tools.length - 1} more calls below cover perps, indicators, DeFi and stablecoins at ${esc(fmtUsd(lo))} to ${esc(fmtUsd(hi))} each.</p>
         <p style="font-size:var(--fs-md);line-height:1.6;color:var(--muted);margin:0 0 22px;">Pay per request in USDC over <a href="/what-is-x402" style="color:var(--ink);">x402</a> or <a href="/what-is-mpp" style="color:var(--ink);">MPP</a> from any wallet. ${esc(failedCallFootnote())}</p>
         <div style="display:flex;gap:11px;flex-wrap:wrap;">
@@ -117,7 +118,7 @@ ${groupsHtml}
     <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 22px;max-width:640px;">Add the hosted MCP connector and these calls appear as tools, or call the routes directly with an x402 client.</p>
     <div style="display:flex;gap:11px;flex-wrap:wrap;">
       <a class="btn btn-primary" href="/start">Add to your agent →</a>
-      <a href="/tools/category/crypto" style="background:transparent;border:1.5px solid var(--panel-rule-2);color:var(--on-panel);font-family:var(--font-mono);font-weight:700;font-size:var(--fs-md);text-decoration:none;padding:13px 24px;">EVERY CRYPTO TOOL</a>
+      <a class="btn btn-secondary on-panel" href="/tools/category/crypto">Every crypto tool</a>
     </div>
   </div>
 </section>

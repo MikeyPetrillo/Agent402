@@ -43,6 +43,7 @@ const catalog = { object: "list", data: [
 const OFFER = { x402Version: 2, resource: { url: "https://agent402.tools/v1/metered/chat/completions", mimeType: "application/json" }, accepts: [{ scheme: "exact", network: "eip155:8453", amount: "10000", asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", payTo: "0x000000000000000000000000000000000000dEaD", maxTimeoutSeconds: 300, extra: { name: "USD Coin", version: "2", outputSchema: { type: "object", properties: { choices: { type: "array" } } } } }], extensions: { bazaar: { info: { input: { type: "http", method: "POST", body: { messages: [] } } }, schema: { type: "object" } } } };
 const REFUSED_HINT = { hint: "0x0000...00a1 holds too little USDC on Base for this call. Fund the wallet, then sign a NEW authorization.", retry: "fund-wallet", payerUsdcOnBase: 0, ...OFFER };
 const REFUSED_PROBLEM = { type: "https://paymentauth.org/problems/invalid-challenge", title: "Invalid Challenge", status: 402, detail: "Challenge is invalid: not issued by this server or tampered.", hint: "Request a fresh challenge.", ...OFFER };
+const PATCH_TEXT = "*** Begin Patch\n*** Add File: a.txt\n+hello \"world\"\n*** End Patch";
 const PLAIN_400 = '{"error": "bad input", "expected": {"messages": "array"}}';
 const stub = createServer((req, res) => {
   let raw = "";
@@ -56,6 +57,30 @@ const stub = createServer((req, res) => {
     if (req.headers.authorization === "Bearer refuse-problem") { res.writeHead(402, { "content-type": "application/problem+json" }); return res.end(JSON.stringify(REFUSED_PROBLEM)); }
     if (req.headers.authorization === "Bearer plain-400") { res.writeHead(400, { "content-type": "application/json" }); return res.end(PLAIN_400); }
     if (req.headers.authorization === "Bearer a402_deadkey00000000000000") { res.writeHead(402, { "content-type": "application/json" }); return res.end(JSON.stringify({ error: "Insufficient credits", reason: "insufficient", balanceUsd: 0 })); }
+    // A Responses answer that calls a function the request named apply_patch
+    // (a custom tool the proxy sent up as a function) and a plain function.
+    if (/\/responses$/.test(req.url) && Array.isArray(body.tools) && body.tools.some((t) => t.name === "apply_patch")) {
+      const args = JSON.stringify({ input: PATCH_TEXT });
+      const fc = { type: "function_call", id: "fc_1", call_id: "call_1", name: "apply_patch", arguments: args, status: "completed" };
+      const plain = { type: "function_call", id: "fc_2", call_id: "call_2", name: "shell", arguments: '{"command":["ls"]}', status: "completed" };
+      if (!body.stream) { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify({ id: "resp_1", object: "response", output: [fc, plain] })); }
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      const ev = (o) => `event: ${o.type}\ndata: ${JSON.stringify(o)}\n\n`;
+      const half = Math.floor(args.length / 2);
+      res.write(ev({ type: "response.output_item.added", output_index: 0, item: { ...fc, arguments: "", status: "in_progress" } }) + ev({ type: "response.function_call_arguments.delta", item_id: "fc_1", output_index: 0, delta: args.slice(0, half) }).slice(0, 30));
+      setTimeout(() => {
+        res.write(ev({ type: "response.function_call_arguments.delta", item_id: "fc_1", output_index: 0, delta: args.slice(0, half) }).slice(30)
+          + ev({ type: "response.function_call_arguments.delta", item_id: "fc_1", output_index: 0, delta: args.slice(half) })
+          + ev({ type: "response.function_call_arguments.done", item_id: "fc_1", output_index: 0, arguments: args })
+          + ev({ type: "response.output_item.done", output_index: 0, item: fc })
+          + ev({ type: "response.output_item.added", output_index: 1, item: { ...plain, arguments: "" } })
+          + ev({ type: "response.function_call_arguments.delta", item_id: "fc_2", output_index: 1, delta: plain.arguments })
+          + ev({ type: "response.function_call_arguments.done", item_id: "fc_2", output_index: 1, arguments: plain.arguments })
+          + ev({ type: "response.completed", response: { id: "resp_1", object: "response", output: [fc, plain] } }));
+        res.end();
+      }, 20);
+      return;
+    }
     if (body.stream) {
       res.writeHead(200, { "content-type": "text/event-stream", "x-credits-balance": "19.99" });
       res.write('data: {"choices":[{"delta":{"content":"O"}}]}\n\n');
@@ -494,6 +519,60 @@ await p.close();
   rmSync(home, { recursive: true, force: true });
 }
 
+// ---- staged writes never follow a planted link (./staged-write.js) ----------
+// Another local user who can write the state folder may plant a symbolic link
+// where a writer used to stage (`<file>.<pid>.tmp`) or at the file itself: the
+// link's target keeps its content and mode, and the write still lands as a
+// private plain file.
+if (process.platform !== "win32") {
+  const { lstatSync, readdirSync } = await import("node:fs");
+  const { createSpendBook } = await import("./spend.js");
+  const { writeFileStaged } = await import("./staged-write.js");
+  const victimOf = (d) => { const v = join(d, "victim.txt"); writeFileSync(v, "victim\n"); chmodSync(v, 0o644); return v; };
+  const untouched = (v) => readFileSync(v, "utf8") === "victim\n" && (statSync(v).mode & 0o777) === 0o644;
+  const noTemps = (d) => readdirSync(d).filter((n) => n.endsWith(".tmp") && !lstatSync(join(d, n)).isSymbolicLink()).length === 0;
+  // The day's spend record, with a link at the old staging name.
+  {
+    const d = mkdtempSync(join(tmpdir(), "a402-oc-stage-"));
+    const v = victimOf(d);
+    const sf = join(d, "spend.json");
+    symlinkSync(v, `${sf}.${process.pid}.tmp`);
+    const r = createSpendBook({ file: sf }).reserve(0.25, 10);
+    const doc = JSON.parse(readFileSync(sf, "utf8"));
+    ok(r.ok && untouched(v) && !lstatSync(sf).isSymbolicLink() && doc.signedUsd === 0.25 && (statSync(sf).mode & 0o777) === 0o600 && noTemps(d), "the spend record is written as a private plain file; a link at <file>.<pid>.tmp is not followed (its target keeps content and mode)");
+    rmSync(d, { recursive: true, force: true });
+  }
+  // A guessed staging name that already exists is refused; nothing is written through it.
+  {
+    const d = mkdtempSync(join(tmpdir(), "a402-oc-stage-"));
+    const v = victimOf(d);
+    const f = join(d, "f.json");
+    writeFileSync(f, "old\n", { mode: 0o600 });
+    symlinkSync(v, join(d, "guessed.tmp"));
+    let code = null;
+    try { writeFileStaged(f, "new\n", { stagingName: "guessed.tmp" }); } catch (e) { code = e?.code; }
+    ok(code === "EEXIST" && untouched(v) && readFileSync(f, "utf8") === "old\n" && lstatSync(join(d, "guessed.tmp")).isSymbolicLink(), "a staging name that already exists (a guessed name) is refused: the target and the file keep their content, and the planted link is left as it was");
+    writeFileStaged(f, "new\n");
+    ok(readFileSync(f, "utf8") === "new\n" && (statSync(f).mode & 0o777) === 0o600 && noTemps(d), "control: a plain staged write replaces the file at 0600 and leaves no temp file");
+    writeFileStaged(f, "kept mode\n", { mode: 0o640 });
+    ok((statSync(f).mode & 0o777) === 0o640, "control: a staged write keeps the mode it is given");
+    rmSync(d, { recursive: true, force: true });
+  }
+  // `setup --credits-key`: a link planted at credits.key is replaced, not written through.
+  {
+    const home = mkdtempSync(join(tmpdir(), "a402-oc-stage-"));
+    const v = victimOf(home);
+    mkdirSync(join(home, "agent402"), { recursive: true });
+    symlinkSync(v, join(home, "agent402", "credits.key"));
+    const env = { ...process.env, AGENT402_OPENCLAW_HOME: home, AGENT402_UPSTREAM: upstream };
+    delete env.AGENT402_CREDITS_KEY;
+    const r = await run(["cli.js", "setup", "--credits-key", key, "--write"], env);
+    const kf = join(home, "agent402", "credits.key");
+    ok(r.status === 0 && untouched(v) && !lstatSync(kf).isSymbolicLink() && readFileSync(kf, "utf8").trim() === key && (statSync(kf).mode & 0o777) === 0o600 && (statSync(join(home, "openclaw.json")).mode & 0o777) === 0o600 && noTemps(join(home, "agent402")) && noTemps(home), `setup stores the credits key as a private plain file over a planted link, whose target keeps content and mode (${r.status} ${r.stderr.slice(0, 200)})`);
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+
 
 // ---- proxy: browser-hostile on loopback, Idempotency-Key passthrough ----------
 {
@@ -761,6 +840,59 @@ await p.close();
       let lockErr = null; try { createSpendBook({ file: SPEND_FILE() }).reserve(0.1, 10); } catch (e) { lockErr = e; }
       ok(lockErr && /locked/.test(lockErr.message), `a record locked by another writer refuses (${lockErr?.message})`);
       rmSync(`${SPEND_FILE()}.lock`);
+      // A lock naming a stopped holder is taken over at once; a folder at the
+      // lock's name refuses at the wait's end, never a spin.
+      writeFileSync(`${SPEND_FILE()}.lock`, JSON.stringify({ pid: 2 ** 31 - 2, run: "gone", token: "t" }));
+      ok(createSpendBook({ file: SPEND_FILE() }).reserve(0.1, 10).ok === true && !existsSync(`${SPEND_FILE()}.lock`), "a lock naming a stopped holder is taken over and the payment counted");
+      // A live holder (another proxy, paused) keeps its lock however old it is:
+      // the payment is refused, nothing is written over its record, and once
+      // the holder has stopped its lock is taken over and the payment counted.
+      {
+        const { utimesSync } = await import("node:fs");
+        const lockPath = `${SPEND_FILE()}.lock`;
+        const holderSrc = `import { lockBeside } from ${JSON.stringify(new URL("./staged-write.js", import.meta.url).href)};
+          const r = lockBeside(${JSON.stringify(SPEND_FILE())}); process.stdout.write(r ? "locked\\n" : "no\\n"); setInterval(() => {}, 1000);`;
+        const holder = spawn(process.execPath, ["--input-type=module", "-e", holderSrc], { stdio: ["ignore", "pipe", "ignore"] });
+        const reap = () => { try { process.kill(holder.pid, "SIGKILL"); } catch { /* gone */ } };
+        process.on("exit", reap);
+        await new Promise((r) => holder.stdout.on("data", (b) => { if (String(b).includes("locked")) r(); }));
+        process.kill(holder.pid, "SIGSTOP");
+        const theirs = readFileSync(lockPath, "utf8");
+        const recBefore = readFileSync(SPEND_FILE(), "utf8");
+        const refusedHere = () => { let err = null; try { createSpendBook({ file: SPEND_FILE() }).reserve(0.1, 10); } catch (e) { err = e; } return err; };
+        // Held now: refused, naming the lock file and the way out.
+        const nowErr = refusedHere();
+        ok(JSON.parse(theirs).pid === holder.pid && nowErr && /^the payment was not sent: the spend record is locked by another writer; if no other copy is running, delete .+\.lock$/.test(nowErr.message) && readFileSync(lockPath, "utf8") === theirs && readFileSync(SPEND_FILE(), "utf8") === recBefore, `a lock held by a live, paused proxy refuses the payment, names the lock file and leaves the record as it is (${nowErr?.message})`);
+        const old = (Date.now() - 11 * 60_000) / 1000;
+        utimesSync(lockPath, old, old);
+        if (typeof JSON.parse(theirs).start === "string") {
+          // Its start time can be read (Linux): never taken over by age.
+          const pausedErr = refusedHere();
+          ok(pausedErr && /locked/.test(pausedErr.message) && readFileSync(lockPath, "utf8") === theirs && readFileSync(SPEND_FILE(), "utf8") === recBefore, `a lock held eleven minutes by a live, paused proxy whose start time is read is never taken over (${pausedErr?.message})`);
+        } else {
+          // No start time to compare (macOS, Windows): the pid may be a later
+          // process's, so past ten minutes the lock is taken over.
+          const late = createSpendBook({ file: SPEND_FILE() }).reserve(0.1, 10);
+          ok(late.ok === true && !existsSync(lockPath) && JSON.parse(readFileSync(SPEND_FILE(), "utf8")).signedUsd > JSON.parse(recBefore).signedUsd, "a lock naming a live pid with no start time is taken over once it is past ten minutes old");
+          writeFileSync(lockPath, theirs);
+        }
+        process.kill(holder.pid, "SIGKILL");
+        await new Promise((r) => holder.on("exit", r));
+        process.off("exit", reap);
+        const counted = createSpendBook({ file: SPEND_FILE() }).reserve(0.1, 10);
+        ok(counted.ok === true && !existsSync(lockPath) && JSON.parse(readFileSync(SPEND_FILE(), "utf8")).signedUsd > JSON.parse(recBefore).signedUsd, "control: once that proxy has stopped, its lock is taken over and the payment counted");
+      }
+      mkdirSync(`${SPEND_FILE()}.lock`);
+      const t0 = Date.now();
+      let dirErr = null; try { createSpendBook({ file: SPEND_FILE() }).reserve(0.1, 10); } catch (e) { dirErr = e; }
+      ok(dirErr && /locked/.test(dirErr.message) && Date.now() - t0 < 5_000, `a folder at the lock's name refuses within the wait (${Date.now() - t0} ms)`);
+      rmSync(`${SPEND_FILE()}.lock`, { recursive: true, force: true });
+      // A record that exists but cannot be read refuses; it is never counted from zero or written over.
+      const before = readFileSync(SPEND_FILE(), "utf8");
+      writeFileSync(SPEND_FILE(), "{ not json");
+      let badErr = null; try { createSpendBook({ file: SPEND_FILE() }).reserve(0.1, 10); } catch (e) { badErr = e; }
+      ok(badErr && /not valid JSON/.test(badErr.message) && readFileSync(SPEND_FILE(), "utf8") === "{ not json" && createSpendBook({ file: SPEND_FILE() }).spentToday() === null, `an unreadable record refuses the payment and is left as it is (${badErr?.message})`);
+      writeFileSync(SPEND_FILE(), before);
     } finally { if (prevHome === undefined) delete process.env.AGENT402_HOME; else process.env.AGENT402_HOME = prevHome; }
   }
 
@@ -792,6 +924,46 @@ await p.close();
     ok(r3.status === 200 && seen[before + 2]?.url === "/v1/nano/responses", "a flat-tier model goes to its tier's Responses route");
     const r4 = await fetch(`${rp.baseUrl}/v1/responses`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: "nope/model", input: "hi" }) });
     ok(r4.status === 400 && (await r4.json()).error?.code === "model_not_found" && seen.length === before + 3, "an unknown model on the Responses wire is refused before anything is forwarded");
+
+    // Tool types beyond functions (./responses-tools.js). A custom (freeform)
+    // tool is served: it goes up as a one-string function, and its call comes
+    // back as a custom_tool_call, streamed or not; a plain function beside it
+    // is untouched.
+    const postR = (body) => fetch(`${rp.baseUrl}/v1/responses`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const CUSTOM = { type: "custom", name: "apply_patch", description: "Edit files.", format: { type: "grammar", syntax: "lark", definition: "start: begin_patch hunk+ end_patch" } };
+    const SHELL = { type: "function", name: "shell", parameters: { type: "object", properties: { command: { type: "array", items: { type: "string" } } } } };
+    const history = [{ type: "message", role: "user", content: "add a.txt" }, { type: "custom_tool_call", id: "ctc_0", call_id: "call_0", name: "apply_patch", input: "*** Begin Patch\n*** End Patch" }, { type: "custom_tool_call_output", call_id: "call_0", output: "Done" }];
+    const at = seen.length;
+    const c1 = await postR({ model: "openai/gpt-5", input: history, tools: [CUSTOM, SHELL], tool_choice: { type: "custom", name: "apply_patch" } });
+    const c1j = await c1.json();
+    const upT = seen[at]?.body?.tools || [];
+    ok(upT[0]?.type === "function" && upT[0].name === "apply_patch" && JSON.stringify(upT[0].parameters?.required) === '["input"]' && /lark grammar:\nstart: begin_patch/.test(upT[0].description) && JSON.stringify(upT[1]) === JSON.stringify(SHELL), "a custom tool goes up as a function taking one string, its grammar in the description; a function tool beside it goes up as sent");
+    const upIn = seen[at]?.body?.input || [];
+    ok(upIn[1]?.type === "function_call" && upIn[1].call_id === "call_0" && JSON.parse(upIn[1].arguments).input === "*** Begin Patch\n*** End Patch" && upIn[2]?.type === "function_call_output" && upIn[2].output === "Done" && JSON.stringify(seen[at].body.tool_choice) === '{"type":"function","name":"apply_patch"}', "the custom call and its output in the history go up as their function twins, and the tool choice with them");
+    ok(c1.status === 200 && c1j.output?.[0]?.type === "custom_tool_call" && c1j.output[0].input === PATCH_TEXT && c1j.output[0].call_id === "call_1" && !("arguments" in c1j.output[0]) && c1j.output[1]?.type === "function_call" && c1j.output[1].arguments === '{"command":["ls"]}', "the answer's call to the custom tool comes back as a custom_tool_call with the raw input; the function call is untouched");
+    const s1 = await postR({ model: "openai/gpt-5", input: "add a.txt", stream: true, tools: [CUSTOM, SHELL] });
+    const events = (await s1.text()).split("\n\n").filter(Boolean).map((b) => { const ln = b.split("\n"); return { event: (ln.find((l) => l.startsWith("event: ")) || "").slice(7), data: JSON.parse((ln.find((l) => l.startsWith("data: ")) || "data: null").slice(6)) }; });
+    const types = events.map((e) => e.data?.type);
+    const inDelta = events.filter((e) => e.data?.type === "response.custom_tool_call_input.delta");
+    const inDone = events.find((e) => e.data?.type === "response.custom_tool_call_input.done");
+    const done0 = events.find((e) => e.data?.type === "response.output_item.done" && e.data.output_index === 0);
+    const completed = events.find((e) => e.data?.type === "response.completed");
+    ok(s1.status === 200 && events.every((e) => e.event === e.data?.type) && !events.some((e) => /function_call_arguments/.test(e.data?.type) && e.data.item_id === "fc_1"), `streamed: the custom tool's argument events are replaced, each event line names its data's type (${types.join(",")})`);
+    ok(inDelta.length === 1 && inDelta[0].data.delta === PATCH_TEXT && inDone?.data.input === PATCH_TEXT && inDone.data.item_id === "fc_1" && done0?.data.item.type === "custom_tool_call" && done0.data.item.input === PATCH_TEXT && events[0].data.item.type === "custom_tool_call" && events[0].data.item.input === "", "streamed: the input arrives as one custom input delta and its done event, and the item as a custom_tool_call (empty input when added)");
+    ok(events.filter((e) => e.data?.item_id === "fc_2").map((e) => e.data.type).join() === "response.function_call_arguments.delta,response.function_call_arguments.done" && completed?.data.response.output[0].type === "custom_tool_call" && completed.data.response.output[1].type === "function_call", "streamed: the plain function's events pass as sent, and response.completed lists the custom call as a custom_tool_call");
+
+    // A tool type the gateway has no route for: a 400 naming the type and the
+    // tool, before anything is forwarded or paid. The controls above (custom,
+    // function) and below (no tools) are forwarded.
+    for (const t of [{ type: "web_search_preview" }, { type: "local_shell" }, { type: "image_generation" }, { type: "mcp", server_label: "x", name: "remote" }, { type: "something_new" }]) {
+      const n0 = seen.length;
+      const r = await postR({ model: "openai/gpt-5", input: "hi", tools: [SHELL, t] });
+      const j = await r.json();
+      ok(r.status === 400 && j.error?.code === "unsupported_tool_type" && j.error.message.includes(`"${t.type}"`) && j.error.message.startsWith("tools[1]") && (t.name ? j.error.message.includes(`("${t.name}")`) : true) && seen.length === n0, `a "${t.type}" tool is answered 400 naming its type, and nothing is forwarded (${j.error?.message?.slice(0, 90)})`);
+    }
+    const n1 = seen.length;
+    const plainR = await postR({ model: "openai/gpt-5", input: "hi", tools: [SHELL] });
+    ok(plainR.status === 200 && seen.length === n1 + 1 && JSON.stringify(seen[n1].body.tools) === JSON.stringify([SHELL]), "control: a request with function tools only is forwarded as sent");
     const models = await (await fetch(`${rp.baseUrl}/v1/models`)).json();
     ok(models.data[0]?.id === DEFAULT_MODEL_ALIAS && models.data[0].agent402.alias === "openai/gpt-5", "GET /v1/models lists the alias first, naming the model it stands for");
   } finally { await rp.close(); }

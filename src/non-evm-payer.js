@@ -43,7 +43,15 @@ export async function avmSender(payload) {
     if (typeof raw !== "string" || !raw) return null;
     const { default: algosdk } = await import("algosdk");
     // Only a SIGNED transaction names its signer; a sponsored fee txn is unsigned.
-    const stx = algosdk.decodeSignedTransaction(new Uint8Array(Buffer.from(raw, "base64")));
+    // Decoded exactly as the rail decodes it (@x402/avm decodeTransaction:
+    // new Uint8Array(Buffer.from(encoded, "base64"))), so the payer read here
+    // is the sender of the transaction the facilitator verifies and settles.
+    // Intake refuses a group entry that is not strict base64
+    // (src/payment-header.js transactionEncodingFault), on which this and the
+    // replay key's reader agree anyway.
+    const bytes = new Uint8Array(Buffer.from(raw, "base64"));
+    if (!bytes.length) return null;
+    const stx = algosdk.decodeSignedTransaction(bytes);
     if (!stx?.sig && !stx?.msig && !stx?.lsig) return null;
     const s = stx.txn?.sender;
     const addr = s == null ? null : (typeof s === "string" ? s : s.toString());

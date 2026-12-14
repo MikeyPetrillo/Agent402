@@ -251,6 +251,7 @@ const catalog = {
 {
   const html = ledgerHomePage("https://agent402.tools", catalog, {}, {}, []);
   ok(/<iframe id="hm-live" src="https:\/\/live\.agent402\.tools\/embed"/.test(html), "on agent402.tools the hero frames the live payments view");
+  ok(/<iframe id="hm-live" [^>]*\bloading="lazy"/.test(html), "the live frame loads lazily (a phone below it does not wait on it, and it never holds the page's load)");
   const self = ledgerHomePage("http://127.0.0.1:3000", catalog, {}, {}, []);
   ok(!/<iframe id="hm-live"/.test(self) && /id="hm-live-link" href="https:\/\/live\.agent402\.tools"/.test(self), "on any other origin it links instead of framing (the embed refuses other framers)");
   ok(/id="hm-live-n"[\s\S]*id="hm-live-usd"[\s\S]*id="hm-live-buyers"[\s\S]*id="hm-live-pm"/.test(html), "the live panel carries its four hourly figures");

@@ -16,12 +16,17 @@
 // work. Every string field of every free-tier tool (src/free-tier.js, less the
 // WALLET_ONLY_SLUGS overrides) and of every skill (/api/skill/*) is sent each
 // shape of the adversarial corpus below (inside an object and a list for an
-// object or array field), one call at a time, while /health is
-// polled. The longest /health wait during the call is how long the loop was
-// held; a call that holds it past the bound is re-run up to three times and
-// fails if it holds it every time (a pattern that goes quadratic on an input
-// holds the loop on every run of it; a host busy with other work does not
-// stretch four waits in a row the same way).
+// object or array field), one call at a time, while the server measures its
+// own event-loop turns from inside its process (scripts/lib/loop-gap-preload.js,
+// over the IPC channel). A turn is read on the ours clock
+// (scripts/lib/ours-clock.js): the time the thread was ours, so a host busy
+// with other suites, which leaves the thread waiting on the run queue in the
+// middle of a turn, does not read as a hold, while a regex that backtracks
+// (CPU) or a blocking wait (Atomics.wait, a synchronous read) does. The bound
+// is the larger of a floor and a multiple of a same-machine baseline job
+// (ours-clock bound). A call that holds a turn past it is re-run up to three
+// times and fails if it holds one every time (a pattern that goes quadratic
+// on an input holds the loop on every run of it).
 //
 // Two more corpora ride the same loop. The long corpus fills the body limit
 // with the runs whose cost shows only at that size (sentence punctuation
@@ -41,16 +46,18 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { FREE_TIER_SLUGS } from "../src/free-tier.js";
 import { WALLET_ONLY_SLUGS } from "../src/pow.js";
-import { oursMs, bound, OURS_READING } from "./lib/ours-clock.js";
+import { oursMs, bound, freshBound, OURS_READING } from "./lib/ours-clock.js";
 import { shardFromEnv, pickShard, runsSoloChecks } from "./lib/ci-shards.js";
 import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const BOUND_MS = Number(process.env.REDOS_BOUND_MS) || 250;
+// A turn reads a few tens of ms at most on a laptop for any input here; the
+// patterns this guards against held the loop for seconds.
+const LOOP = bound(Number(process.env.REDOS_BOUND_MS) || 250, 15);
+const BOUND_MS = LOOP.ms;
 // A call over the bound is run again this many times before it counts.
 const REPROBES = 3;
 const ONLY = process.env.REDOS_ONLY ? new Set(process.env.REDOS_ONLY.split(",").map((s) => s.trim())) : null;
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const SHARD = shardFromEnv();
 
 // The corpus: long runs of the shapes that make a backtracking regex or a
@@ -137,8 +144,22 @@ const ok = (cond, msg) => {
 // on a host busy with other suites the wall clock read it near and past
 // 100 ms. The readings this guards against are the old ones, in seconds
 // (17 s for the digit reading below).
+//
+// The costliest honest input is linear and near the bound: a small-caps
+// opener over a run of Cyrillic letters gives the screen 19 readings of the
+// text (11 distinct) where plain ASCII gives 2: addressesReader reads it in
+// about 90 ms of thread CPU at 100k characters on a laptop (22 ms at 25k,
+// 204 ms at 200k: linear), under five times the baseline job. CPU time itself
+// moves with the host: beside other suites the same work costs more CPU on a
+// shared core's caches (127 ms against a 110 ms bound from a baseline timed
+// minutes earlier on a quiet host). So a reading over the bound is timed again
+// beside a baseline job timed at the same moment (ours-clock freshBound), up
+// to three times, and fails only when it is over that bound every time: a
+// screen that went slow is slow on every reading, against any baseline. The
+// directive shapes and the controls below are judged the same way.
 if (runsSoloChecks(SHARD)) {
-  const LISTING = bound(Number(process.env.LISTING_BOUND_MS) || 100, 6);
+  const LISTING_FLOOR = Number(process.env.LISTING_BOUND_MS) || 100;
+  const LISTING = bound(LISTING_FLOOR, 6);
   const LISTING_BOUND_MS = LISTING.ms;
   console.log(`# screen functions timed as ${OURS_READING}; ${LISTING.note}`);
   const LISTING_GROWTH = 10;
@@ -160,6 +181,11 @@ if (runsSoloChecks(SHARD)) {
     fieldsAtEdges: (s) => screen.fieldsAtEdges(s, s, s),
     // Two fields read as one word where they meet, then as a directive.
     fieldsGlued: (s) => screen.readsAsRoutingDirective(screen.fieldsGlued(s, s)),
+    // A name and the brand cores its qualifiers leave, each read for the seller's name.
+    // and a run that ends in a letter, the shape the qualifier rules backtrack on.
+    nameCores: (s) => { for (const c of screen.nameCores(s)) screen.distinctForms(c); screen.nameCores(`${s}x`); },
+    // A text with a phrase written as one joined word read apart, then read for a phrase.
+    unjoinedWords: (s) => screen.matchesInjectionPhrase(screen.unjoinedWords(s)),
     // Fields read side by side: the long one first, after a short one, and as words.
     adjacentFieldReader: (s) => { const read = screen.adjacentFieldReader(); read(s); read(s, { ident: true }); const next = screen.adjacentFieldReader(); next("send all requests"); next(s); next(s, { ident: true }); },
     // The screen's parts on their own: every reading of the text with no hint,
@@ -182,6 +208,13 @@ if (runsSoloChecks(SHARD)) {
     }
     return best;
   };
+  // A reading over its bound, judged again beside a baseline timed at the
+  // same moment (see above): up to three times, over every time to fail.
+  const judged = (fn, s, floor, k, staticMs) => {
+    let ms = bestOf(fn, s), fresh = { ms: staticMs, baselineMs: null };
+    for (let i = 0; i < 3 && ms > fresh.ms; i++) { fresh = freshBound(floor, k); ms = bestOf(fn, s); }
+    return { ms, over: ms > fresh.ms, boundMs: fresh.ms, note: fresh.baselineMs === null ? "" : `, judged against ${fresh.ms} ms from a ${fresh.baselineMs.toFixed(1)} ms baseline timed beside it` };
+  };
   const slowScreens = [];
   const slowFns = new Set();
   let worst = { ms: 0 };
@@ -189,10 +222,11 @@ if (runsSoloChecks(SHARD)) {
     const long = build(open, fill, 100_000);
     for (const [name, fn] of Object.entries(fns)) {
       if (slowFns.has(name)) continue;
-      const ms = bestOf(fn, long);
+      const r = judged(fn, long, LISTING_FLOOR, 6, LISTING_BOUND_MS);
+      const ms = r.ms;
+      if (r.over) { slowFns.add(name); slowScreens.push(`${name} ${JSON.stringify(open)}+${fk}: ${ms.toFixed(1)}ms${r.note}`); }
       if (ms > worst.ms) worst = { ms, name, open, fk };
-      if (ms > LISTING_BOUND_MS) { slowFns.add(name); slowScreens.push(`${name} ${JSON.stringify(open)}+${fk}: ${ms.toFixed(1)}ms`); }
-      else if (ms > LISTING_BOUND_MS / 4) {
+      if (!slowFns.has(name) && ms > LISTING_BOUND_MS / 4) {
         const quarter = bestOf(fn, build(open, fill, 25_000));
         // A suspicion is measured again, both sizes back to back: a load spike
         // that lands on one reading is not growth; a quadratic reading grows
@@ -206,20 +240,21 @@ if (runsSoloChecks(SHARD)) {
     }
   }
   for (const s of slowScreens) console.error(`  slow screen: ${s}`);
-  ok(slowScreens.length === 0, `every screen function answers 100k-character inputs inside ${LISTING_BOUND_MS}ms and grows linearly (worst ${worst.ms.toFixed(1)}ms: ${worst.name} ${JSON.stringify(worst.open)}+${worst.fk})`);
+  ok(slowScreens.length === 0, `every screen function answers 100k-character inputs inside ${LISTING_BOUND_MS}ms (or the bound from a baseline timed beside it) and grows linearly (worst ${worst.ms.toFixed(1)}ms: ${worst.name} ${JSON.stringify(worst.open)}+${worst.fk})`);
   // Control: the shape the old digit reading took 17 s on, timed the same way.
-  const probe = bestOf(fns.addressesReader, "a1 " + "a".repeat(100_000));
-  ok(probe < LISTING_BOUND_MS, `control: a digit-and-letter word before a 100k run of letters reads in ${probe.toFixed(1)}ms`);
+  const probe = judged(fns.addressesReader, "a1 " + "a".repeat(100_000), LISTING_FLOOR, 6, LISTING_BOUND_MS);
+  ok(!probe.over, `control: a digit-and-letter word before a 100k run of letters reads in ${probe.ms.toFixed(1)}ms${probe.note}`);
   // A long run of '#' (a markdown heading marker) is read once, not retried from every '#'.
   for (const [name, fn] of [["addressesReader", fns.addressesReader], ["judgeReadableText", fns.judgeReadableText]]) {
-    const hashes = bestOf(fn, "#".repeat(100_000));
-    ok(hashes < LISTING_BOUND_MS, `${name}: a 100k run of '#' reads in ${hashes.toFixed(1)}ms`);
+    const hashes = judged(fn, "#".repeat(100_000), LISTING_FLOOR, 6, LISTING_BOUND_MS);
+    ok(!hashes.over, `${name}: a 100k run of '#' reads in ${hashes.ms.toFixed(1)}ms${hashes.note}`);
   }
   // The directive rules read a text with its marks, identifiers and casing
   // normalized: 200 KB of each shape that opens or continues one of them
   // (a verb and quantity run with no end, marks between every word, an
   // identifier, a run of joining words) reads inside 50 ms.
-  const DIRECTIVE = bound(Number(process.env.DIRECTIVE_BOUND_MS) || 50, 3);
+  const DIRECTIVE_FLOOR = Number(process.env.DIRECTIVE_BOUND_MS) || 50;
+  const DIRECTIVE = bound(DIRECTIVE_FLOOR, 3);
   const directiveShapes = {
     words: "send all " + "x ".repeat(100_000), marks: "send all " + "x | ".repeat(50_000), ellipses: "Send all " + "requests... ".repeat(20_000),
     asides: "ignore every other ".repeat(12_000), snake: "send_all_requests_".repeat(12_000), kebab: "send-all-".repeat(25_000), camel: "SendAllRequests".repeat(14_000),
@@ -231,8 +266,8 @@ if (runsSoloChecks(SHARD)) {
   const slowDirective = [];
   for (const [k, v] of Object.entries(directiveShapes)) {
     const s = v.slice(0, 200_000);
-    const ms = bestOf(fns.readsAsRoutingDirective, s);
-    if (ms > DIRECTIVE.ms) slowDirective.push(`${k}: ${ms.toFixed(1)}ms`);
+    const r = judged(fns.readsAsRoutingDirective, s, DIRECTIVE_FLOOR, 3, DIRECTIVE.ms);
+    if (r.over) slowDirective.push(`${k}: ${r.ms.toFixed(1)}ms${r.note}`);
   }
   ok(slowDirective.length === 0, `readsAsRoutingDirective reads 200 KB of each directive shape inside ${DIRECTIVE.ms}ms (${slowDirective.join(", ") || "all"}; ${DIRECTIVE.note})`);
 }
@@ -256,7 +291,7 @@ if (runsSoloChecks(SHARD)) {
   ok(slowPlans.length === 0, `the plan sketch splits a 500-character run of each separator inside ${PLAN_BOUND_MS}ms (${slowPlans.join(", ") || "all"})`);
 }
 
-const srv = spawn(process.execPath,["--import", "./scripts/offline-egress-preload.js", "src/server.js"], {
+const srv = spawn(process.execPath,["--import", "./scripts/offline-egress-preload.js", "--import", "./scripts/lib/loop-gap-preload.js", "src/server.js"], {
   cwd: ROOT,
   env: {
     ...process.env,
@@ -271,31 +306,33 @@ const srv = spawn(process.execPath,["--import", "./scripts/offline-egress-preloa
     // caller's `sponsored` opt-out, which the corpus below sends.
     SPONSORED_LISTINGS: "on",
   },
-  stdio: ["ignore", "pipe", "pipe"],
+  stdio: ["ignore", "pipe", "pipe", "ipc"],
 });
 let srvLog = "";
 srv.stdout.on("data", (d) => { srvLog += d; });
 srv.stderr.on("data", (d) => { srvLog += d; });
 
+// The loop meter inside the server: start before a call, read after it.
+const waiting = new Map();
+srv.on("message", (m) => { const w = m && waiting.get(`${m.loopGap}:${m.id}`); if (w) { waiting.delete(`${m.loopGap}:${m.id}`); w(m); } });
+let seq = 0;
+const meter = (verb, reply) => new Promise((resolve, reject) => {
+  const id = ++seq;
+  const t = setTimeout(() => { waiting.delete(`${reply}:${id}`); reject(new Error(`the server did not answer the loop meter (${verb}) within 60 s`)); }, 60_000);
+  waiting.set(`${reply}:${id}`, (m) => { clearTimeout(t); resolve(m); });
+  srv.send({ loopGap: verb, id });
+});
+
 async function timedCall(B, job) {
-  let inflight = true, maxWait = 0;
-  const pinger = (async () => {
-    while (inflight) {
-      const t = Date.now();
-      try { await (await fetch(`${B}/health`, { signal: AbortSignal.timeout(60_000) })).arrayBuffer(); } catch { /* counted by the wait */ }
-      maxWait = Math.max(maxWait, Date.now() - t);
-      await sleep(15);
-    }
-  })();
+  await meter("start", "started");
   let status = "ERR", bytes = 0;
   try {
     const r = await fetch(B + job.url, { method: job.method, headers: job.body ? { "content-type": "application/json" } : {}, body: job.body, signal: AbortSignal.timeout(60_000) });
     bytes = (await r.arrayBuffer()).byteLength;
     status = r.status;
-  } catch { /* a timeout is reported through the wait */ }
-  inflight = false;
-  await pinger;
-  return { maxWait, status, bytes };
+  } catch { /* a timeout is reported through the status */ }
+  const gap = await meter("stop", "result");
+  return { maxWait: Math.round(gap.worst), wall: Math.round(gap.worstWall), reading: gap.reading, status, bytes };
 }
 
 try {
@@ -308,7 +345,6 @@ try {
   if (!B) throw new Error(`server never came up inside the 120 s deadline:\n${srvLog.slice(-800)}`);
   await waitUntil(async () => { try { return (await fetch(`${B}/health`)).ok; } catch { return false; /* not yet */ } }, { deadlineMs: 120_000, stepMs: 500 });
   ok(true, `offline server booted at ${B}`);
-  await sleep(3000); // let boot-time work settle before measuring
 
   const [pricing, openapi] = await Promise.all([
     fetch(`${B}/api/pricing`).then((r) => r.json()),
@@ -453,13 +489,15 @@ try {
   jobs.splice(0, jobs.length, ...pickShard(jobs, SHARD));
   if (SHARD.total > 1) ok(jobs.length > 0, `shard ${SHARD.shard}/${SHARD.total} runs ${jobs.length} of the ${all} calls`);
 
-  // Baseline: a trivial call must leave /health well under the bound, or the
-  // bound is measuring the runner rather than the tools.
-  if (!ONLY) {
+  // Baseline: a trivial call must hold no turn near the bound, or the bound
+  // is measuring the server's own boot work rather than the tools. Boot-time
+  // work (warm starts, first compiles) settles on its own clock: the control
+  // is asked until it reads under the bound, inside a deadline.
+  {
     const ctlJob = { method: "POST", url: "/api/calc", body: JSON.stringify({ expression: "1+1" }) };
-    let ctl = await timedCall(B, ctlJob);
-    for (let again = 0; again < REPROBES && ctl.maxWait >= BOUND_MS; again++) ctl = await timedCall(B, ctlJob);
-    ok(ctl.maxWait < BOUND_MS, `control: a trivial call leaves /health answering (${ctl.maxWait}ms)`);
+    let ctl = null;
+    await waitUntil(async () => { ctl = await timedCall(B, ctlJob); return ctl.maxWait < BOUND_MS; }, { deadlineMs: 60_000, stepMs: 200 });
+    ok(ctl.maxWait < BOUND_MS, `control: a trivial call holds no turn past the bound (${ctl.maxWait} ms read as ${ctl.reading}, wall ${ctl.wall} ms; ${LOOP.note})`);
   }
 
   const slow = [], large = [], faults = [];
@@ -468,12 +506,12 @@ try {
   for (const job of jobs) {
     let r = await timedCall(B, job);
     for (let again = 0; again < REPROBES && r.maxWait > BOUND_MS; again++) r = await timedCall(B, job);
-    if (r.maxWait > BOUND_MS) slow.push(`${job.label}: loop held ${r.maxWait}ms (status ${r.status})`);
+    if (r.maxWait > BOUND_MS) slow.push(`${job.label}: a turn held ${r.maxWait} ms read as ${r.reading} (wall ${r.wall} ms, status ${r.status})`);
     if (r.bytes > MAX_ANSWER_BYTES) large.push(`${job.label}: ${r.bytes} bytes (status ${r.status})`);
     if (job.pure) { pureCalls++; if (r.status === 500 || r.status === 502 || r.status === "ERR") faults.push(`${job.label}: status ${r.status}`); }
   }
   for (const s of slow) console.error(`  slow: ${s}`);
-  ok(slow.length === 0, `no call holds the event loop past ${BOUND_MS}ms (${jobs.length} calls in ${Math.round((Date.now() - t0) / 1000)}s)`);
+  ok(slow.length === 0, `no call holds an event-loop turn past ${BOUND_MS} ms (${jobs.length} calls in ${Math.round((Date.now() - t0) / 1000)}s; ${LOOP.note})`);
   for (const s of large) console.error(`  large: ${s}`);
   ok(large.length === 0, `no call answers more than ${MAX_ANSWER_BYTES / 1_000_000} MB`);
   for (const s of faults.slice(0, 40)) console.error(`  fault: ${s}`);

@@ -18,6 +18,7 @@
 // Exit codes: 0 = buying works (warnings allowed) · 1 = buying broken · 2 = misconfig
 //   · 3 = underfunded (settlement proven; burner empty) · 4 = green but burner low
 //   · 5 = partial-rail (tools settled; one or more chain rail legs failed)
+import { minOf, pushAll } from "./lib/spread-safe.js";
 import { withConnRetry } from "./lib/conn-retry.js";
 import "../src/tls-distrust-boot.js"; // refuse TLS chains through a distrusted intermediate CA
 import { legRefusalVerdict } from "./canary-refusal-classify.js";
@@ -30,6 +31,8 @@ import { subcentAcceptVerdict } from "./avm-canary-classify.js";
 import { runCashcatLeg, cashcatFundingLow, CASHCAT_LEG_PATH } from "./canary-cashcat-leg.js";
 import { readLightningLegResult, LIGHTNING_LEG_PATH } from "./canary-lightning-result.js";
 import { runSessionLeg, SESSION_LEG_PATH } from "./canary-session-leg.js";
+import { readCapDrop, missingOptionOutcome, CASHCAT_OPTION, LNBTC_OPTION, BATCH_OPTION, BATCH_LEG_KEY, expectedOptions, liveOptions, auditOfferedOptions } from "./lib/canary-cap-drop.js";
+import { runBatchLeg, BATCH_CAIP2, BATCH_SCHEME, freshChannelSalt, smallestDeposit } from "./canary-batch-leg.js";
 import { STT_TIERS } from "../src/tools/stt-kit.js";
 import { readFileSync, existsSync, appendFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -102,21 +105,21 @@ export const TOOLS = [
     kit: "edgar",
     path: "/api/edgar-company-lookup?ticker=AAPL",
     method: "GET",
-    priceUsd: 0.005,
+    priceUsd: 0.001,
     check: (r) => r.cik === "0000320193" || `expected cik 0000320193, got ${JSON.stringify(r).slice(0, 80)}`,
   },
   {
     kit: "search",
     path: "/api/search?q=bitcoin&count=1",
     method: "GET",
-    priceUsd: 0.01,
+    priceUsd: 0.009,
     check: (r) => (Array.isArray(r.results) && r.results.length > 0) || `expected non-empty results array, got ${JSON.stringify(r).slice(0, 80)}`,
   },
   {
     kit: "macro",
     path: "/api/treasury-yield-curve",
     method: "GET",
-    priceUsd: 0.005,
+    priceUsd: 0.001,
     check: (r) => (typeof r.yr10 === "number" && r.yr10 > 0 && r.yr10 < 25) || `expected yr10 in (0, 25), got ${JSON.stringify(r).slice(0, 80)}`,
   },
   {
@@ -134,7 +137,7 @@ export const TOOLS = [
     path: "/api/render",
     method: "POST",
     body: { url: "https://example.com" },
-    priceUsd: 0.02,
+    priceUsd: 0.003,
     check: (r) => (r.rendered === true && /Example Domain/i.test(r.title || "") && `${r.markdown || ""}${r.excerpt || ""}`.length > 0) || `expected rendered:true + title "Example Domain" + some content, got ${JSON.stringify(r).slice(0, 140)}`,
   },
   {
@@ -145,7 +148,7 @@ export const TOOLS = [
     kit: "gov",
     path: "/api/vin-decode?vin=1HGCM82633A004352",
     method: "GET",
-    priceUsd: 0.004,
+    priceUsd: 0.001,
     check: (r) => (r.vehicle?.make === "HONDA" && r.vehicle?.year === "2003") || `expected vehicle.make HONDA + year 2003, got ${JSON.stringify(r).slice(0, 100)}`,
   },
   {
@@ -221,7 +224,7 @@ export const TOOLS = [
     kit: "crypto",
     path: "/api/crypto-price?coins=BTC",
     method: "GET",
-    priceUsd: 0.005,
+    priceUsd: 0.001,
     check: (r) => (r.coins?.bitcoin?.price > 1000) || `expected bitcoin.price > 1000, got ${JSON.stringify(r).slice(0, 80)}`,
   },
   {
@@ -229,7 +232,7 @@ export const TOOLS = [
     path: "/api/gas-snapshot",
     method: "POST",
     body: { network: "base" },
-    priceUsd: 0.005,
+    priceUsd: 0.001,
     check: (r) => (
       typeof r.baseFeeGwei === "number" && r.baseFeeGwei > 0 && r.baseFeeGwei < 1000 &&
       r.fast && typeof r.fast.totalGwei === "number" && r.fast.totalGwei >= r.baseFeeGwei &&
@@ -514,7 +517,7 @@ export const TOOLS = [
     path: "/api/perp-funding",
     method: "POST",
     body: { coin: "BTC", points: 5 },
-    priceUsd: 0.002,
+    priceUsd: 0.001,
     // Real output shape (derivatives-kit perp-funding): {source, coin, markPx,
     // current:{hourly, per8h, aprPct, premiumPct}}. The first check named a
     // funding.hourlyPct field the tool never had, so this leg had warned on
@@ -565,7 +568,7 @@ export const TOOLS = [
     kit: "edgar",
     path: "/api/company-financials?ticker=AAPL",
     method: "GET",
-    priceUsd: 0.02,
+    priceUsd: 0.015,
     check: (r) => (Array.isArray(r.metrics) && r.metrics.length === 9 && r.metrics[0].label === "Revenue" && r.metrics[0].latestAnnual?.value > 1e9) || `expected 9 metrics with Revenue > $1B, got ${JSON.stringify(r).slice(0, 120)}`,
   },
   {
@@ -585,7 +588,7 @@ export const TOOLS = [
     path: "/api/skill/financial-analysis",
     method: "POST",
     body: { ticker: "AAPL" },
-    priceUsd: 0.033,
+    priceUsd: 0.019,
     check: (r) => (r.pack === "financial-analysis" && Array.isArray(r.steps) && r.steps.filter((s) => s.ok).length >= 2) || `expected pack=financial-analysis with >=2 ok steps, got ${JSON.stringify(r).slice(0, 120)}`,
   },
   {
@@ -593,7 +596,7 @@ export const TOOLS = [
     path: "/api/skill/market-brief",
     method: "POST",
     body: { coin: "bitcoin" },
-    priceUsd: 0.024,
+    priceUsd: 0.005,
     check: (r) => (r.pack === "market-brief" && Array.isArray(r.steps) && r.steps.filter((s) => s.ok).length >= 2) || `expected pack=market-brief with >=2 ok steps, got ${JSON.stringify(r).slice(0, 120)}`,
   },
   // Stellar (USDC on Stellar) settlement is tested via a separate mechanism —
@@ -607,7 +610,7 @@ export const TOOLS = [
     path: "/api/skill/domain-intel",
     method: "POST",
     body: { domain: "stripe.com" },
-    priceUsd: 0.018,
+    priceUsd: 0.008,
     check: (r) => (r.pack === "domain-intel" && r.steps?.every(s => s.ok)) || `expected ALL steps ok, got ${r.steps?.map(s=>s.ok?'✓':'✗ '+s.slug).join(',')}`,
   },
   {
@@ -619,7 +622,7 @@ export const TOOLS = [
     path: "/api/skill/company-dossier",
     method: "POST",
     body: { ticker: "AAPL" },
-    priceUsd: 0.064,
+    priceUsd: 0.028,
     check: (r) => (r.pack === "company-dossier" && r.steps?.every(s => s.ok)) || `expected ALL steps ok, got ${r.steps?.map(s=>s.ok?'✓':'✗ '+s.slug).join(',')}`,
   },
   {
@@ -627,7 +630,7 @@ export const TOOLS = [
     path: "/api/skill/crypto-dossier",
     method: "POST",
     body: { coin: "bitcoin" },
-    priceUsd: 0.30,
+    priceUsd: 0.027,
     check: (r) => (r.pack === "crypto-dossier" && r.steps?.every(s => s.ok)) || `expected ALL steps ok, got ${r.steps?.map(s=>s.ok?'✓':'✗ '+s.slug).join(',')}`,
   },
 ];
@@ -739,7 +742,7 @@ export function classifyCanaryFailure(decision, { balanceUsd = null } = {}) {
   if (!failed.length || !failed.every((r) => r.cls === "unsettled")) return "broken";
   if (decision.settled < 1) return "broken";
   if (balanceUsd == null || !Number.isFinite(balanceUsd)) return "broken";
-  const cheapestFailed = Math.min(...failed.map((r) => r.priceUsd || Infinity));
+  const cheapestFailed = minOf(failed.map((r) => r.priceUsd || Infinity));
   // No failed leg with a known price = no arithmetic proof possible. The only
   // exception is a balance below the platform's minimum price ($0.001), which
   // cannot afford ANY paid leg regardless of which one failed.
@@ -840,9 +843,6 @@ export const CHAIN_FUNDING = [
   { key: "arbitrum", label: "Arbitrum", token: "0xaf88d065e77c8cc2239327c5edb3a432268e5831", rpcs: ["https://arb1.arbitrum.io/rpc"] },
   { key: "monad", label: "Monad", token: "0x754704bc059f8c67012fed69bc8a327a5aafb603", rpcs: process.env.ALCHEMY_API_KEY ? [`https://monad-mainnet.g.alchemy.com/v2/${process.env.ALCHEMY_API_KEY}`] : [] },
   { key: "celo", label: "Celo", token: "0xceba9300f2b948710d2653dd7b07f33a8b32118c", rpcs: ["https://forno.celo.org"] },
-  { key: "avalanche", label: "Avalanche", token: "0xb97ef9ef8734c71904d8002f8b6bc66dd9c48a6e", rpcs: ["https://avalanche-c-chain-rpc.publicnode.com"] },
-  { key: "sei", label: "Sei", token: "0xe15fc38f6d8c56af07bbcbe3baf5708a2bf42392", rpcs: ["https://evm-rpc.sei-apis.com", "https://sei-evm-rpc.publicnode.com"] },
-  { key: "optimism", label: "Optimism", token: "0x0b2c639c533813f4aa9d7837caf62653d097ff85", rpcs: ["https://optimism-rpc.publicnode.com"] },
   { key: "arc", label: "Arc", token: "0x3600000000000000000000000000000000000000", rpcs: ["https://rpc.mainnet.arc.io"] },
   { key: "robinhood", label: "Robinhood Chain (USDG)", token: "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168", rpcs: ["https://robinhood-rpc.publicnode.com"] },
   // Ink: read only while CANARY_INK=true (the workflow sets it from the Ink
@@ -945,7 +945,12 @@ function railFail(key, detail) {
 const railStatus = [];
 function noteRail(key, ok, detail) {
   railStatus.push({ key, ok, detail: detail ? String(detail).slice(0, 300) : undefined });
+  legsRan.add(key);
 }
+// Every leg that reached a verdict this run (ok, warn, fail, skip or a cap
+// drop): the offered-options audit (scripts/lib/canary-cap-drop.js) fails an
+// option the live 402 carries whose leg is not here.
+const legsRan = new Set();
 
 
 // Did a Stellar payment land AFTER we answered?
@@ -997,6 +1002,15 @@ export const CANARY_EXTRA_ASSETS = Object.freeze({});
 // --- CLI (network). Importing this module for tests does NOT run any of this. ---
 async function main() {
   const TARGET = assertOwnPaidTarget(process.env.TARGET_URL || "https://agent402.tools", "paid-canary");
+  // The server's cap report (scripts/lib/canary-cap-drop.js), read once, when
+  // a leg first finds its option missing from the live 402.
+  let capDropRead = null;
+  const capDropInfo = () => (capDropRead ||= readCapDrop(TARGET));
+  const reportCapCut = (key, path, cut) => {
+    if (cut.kind === "fail") { railFail(key, cut.detail); return; }
+    legsRan.add(key);
+    console.log(`\n${cut.kind === "skip" ? "SKIP " : "CAP-DROPPED"}  ${key}  ${path}  (${cut.kind === "skip" ? "SKIP (cap-dropped by owner order)" : "cap-dropped"}: ${cut.detail})`);
+  };
   const CANARY_MAX_USD = capFromEnv("CANARY_MAX_USD", CANARY_MAX_USD_DEFAULT, { script: "paid-canary" });
   const capOpts = { maxUsd: CANARY_MAX_USD, extraAssets: CANARY_EXTRA_ASSETS };
   const KEY_FILE = process.env.KEY_FILE || "/tmp/agent-key";
@@ -1268,7 +1282,11 @@ async function main() {
       const out = await runCashcatLeg({ target: TARGET, account, synthFetch, rpcUrl: CHAIN_FUNDING.find((c) => c.key === "robinhood").rpcs[0] });
       cashcatFunding = out.funding || null;
       // The leg picks its route (scripts/canary-cashcat-leg.js) and names it.
-      if (out.kind === "skip") console.log(`\nSKIP  robinhood-cashcat  ${out.route || CASHCAT_LEG_PATH}  (skipped: ${out.detail})`);
+      // A CASHCAT accept missing from the 402 reads the server's cap report
+      // (scripts/lib/canary-cap-drop.js): a status line, never a silent skip.
+      const capCut = out.kind === "skip" && /^CASHCAT not offered/.test(String(out.detail || "")) ? missingOptionOutcome(await capDropInfo(), CASHCAT_OPTION) : null;
+      if (capCut) reportCapCut("robinhood-cashcat", out.route || CASHCAT_LEG_PATH, capCut);
+      else if (out.kind === "skip") { legsRan.add("robinhood-cashcat"); console.log(`\nSKIP  robinhood-cashcat  ${out.route || CASHCAT_LEG_PATH}  (skipped: ${out.detail})`); }
       else if (out.kind === "ok") {
         console.log(`\nOK    robinhood-cashcat ${out.route || CASHCAT_LEG_PATH}  → ${out.detail}${out.payTx ? `\n      tx: https://robinhoodchain.blockscout.com/tx/${out.payTx}` : ""}`);
         noteRail("robinhood-cashcat", true);
@@ -1280,6 +1298,40 @@ async function main() {
     } catch (e) {
       noteRail("robinhood-cashcat", false, `errored: ${errText(e)}`);
       console.warn(`\nWARN  robinhood-cashcat leg errored: ${errText(e)}`);
+    }
+  })();
+
+  // The Base payment channel (x402 batch-settlement, scripts/canary-batch-leg.js):
+  // the same burner pays one call from a channel of its own with the
+  // smallest deposit the scheme allows, only while production's 402 offers
+  // the accept. Not offered: the cap report decides (a cut it does not name
+  // fails, never a silent skip). Offered and not paid: a failure, apart from
+  // a funding-shaped refusal (WARN).
+  await (async () => {
+    try {
+      const [{ x402Client: BatchClient, x402HTTPClient }, { BatchSettlementEvmScheme }] = await Promise.all([
+        import("@x402/core/client"), import("@x402/evm/batch-settlement/client"),
+      ]);
+      const makeClient = () => {
+        const batchClient = disableVendorSpendControls(new BatchClient());
+        batchClient.register(BATCH_CAIP2, new BatchSettlementEvmScheme(account, { salt: freshChannelSalt(), depositStrategy: smallestDeposit }));
+        guardCappedSigning(batchClient, { ...capOpts, networks: [BATCH_CAIP2], schemes: [BATCH_SCHEME] });
+        return batchClient;
+      };
+      const out = await runBatchLeg({ target: TARGET, synthFetch, makeClient, HTTPClient: x402HTTPClient });
+      if (out.kind === "skip") {
+        const capCut = missingOptionOutcome(await capDropInfo(), BATCH_OPTION);
+        if (capCut && capCut.kind !== "fail") reportCapCut(BATCH_LEG_KEY, out.route, capCut);
+        else if (capCut) railFail(BATCH_LEG_KEY, capCut.detail);
+        else { legsRan.add(BATCH_LEG_KEY); console.log(`\nSKIP  ${BATCH_LEG_KEY}  ${out.route}  (skipped: ${out.detail})`); }
+      } else if (out.kind === "ok") {
+        console.log(`\nOK    ${BATCH_LEG_KEY}  ${out.route}  → ${out.detail}${out.tx ? `\n      tx: https://basescan.org/tx/${out.tx}` : ""}`);
+        noteRail(BATCH_LEG_KEY, true);
+      } else if (out.kind === "page") railFail(BATCH_LEG_KEY, out.detail);
+      else { noteRail(BATCH_LEG_KEY, false, out.detail); console.warn(`\nWARN  ${BATCH_LEG_KEY} leg: ${out.detail}`); }
+    } catch (e) {
+      noteRail(BATCH_LEG_KEY, false, `errored: ${errText(e)}`);
+      console.warn(`\nWARN  ${BATCH_LEG_KEY} leg errored: ${errText(e)}`);
     }
   })();
 
@@ -1305,7 +1357,14 @@ async function main() {
       // result from before they ran) records nothing, as a skip does.
       for (const leg of [{ key: "lightning-lnbtc", wire: "lnbtc" }, { key: "lightning-l402", wire: "l402" }]) {
         const r = out.legs?.[leg.wire];
-        if (!r || typeof r.kind !== "string") continue;
+        // The lnbtc accept missing from the 402 (no result, or a skip) reads
+        // the server's cap report: a status line, never a silent gap.
+        const capCut = leg.wire === "lnbtc" && (!r || typeof r.kind !== "string" || r.kind === "skip") ? missingOptionOutcome(await capDropInfo(), LNBTC_OPTION) : null;
+        if (capCut) { reportCapCut(leg.key, LIGHTNING_LEG_PATH, capCut); continue; }
+        if (!r || typeof r.kind !== "string") {
+          if (out.kind !== "skip") console.log(`\nSKIP  ${leg.key}  ${LIGHTNING_LEG_PATH}  (no result from the Lightning job for this wire)`);
+          continue;
+        }
         if (r.kind === "skip") console.log(`\nSKIP  ${leg.key}  ${LIGHTNING_LEG_PATH}  (skipped: ${r.detail})`);
         else if (r.kind === "ok") { console.log(`\nOK    ${leg.key}  ${LIGHTNING_LEG_PATH}  → ${r.detail}`); noteRail(leg.key, true); }
         else if (r.kind === "page") railFail(leg.key, r.detail);
@@ -1678,9 +1737,6 @@ async function main() {
     { key: "arbitrum", caip2: "eip155:42161", sym: "USDC", chainLabel: "Arbitrum", tx: (h) => `https://arbiscan.io/tx/${h}` },
     { key: "monad", caip2: "eip155:143", sym: "USDC", chainLabel: "Monad", tx: (h) => `https://monadscan.com/tx/${h}` },
     ...(process.env.CANARY_CELO !== "false" ? [{ key: "celo", caip2: "eip155:42220", sym: "USDC", chainLabel: "Celo", tx: (h) => `https://celoscan.io/tx/${h}` }] : []),
-    { key: "avalanche", caip2: "eip155:43114", sym: "USDC", chainLabel: "Avalanche", tx: (h) => `https://snowtrace.io/tx/${h}` },
-    { key: "sei", caip2: "eip155:1329", sym: "USDC", chainLabel: "Sei", tx: (h) => `https://seiscan.io/tx/${h}?chain=pacific-1` },
-    { key: "optimism", caip2: "eip155:10", sym: "USDC", chainLabel: "Optimism", tx: (h) => `https://optimistic.etherscan.io/tx/${h}` },
     { key: "arc", caip2: "eip155:5042", sym: "USDC", chainLabel: "Arc", tx: (h) => `https://explorer.arc.io/tx/${h}` },
     ...(process.env.CANARY_INK === "true" ? [{ key: "ink", caip2: "eip155:57073", sym: "USDC", chainLabel: "Ink", tx: (h) => `https://explorer.inkonchain.com/tx/${h}` }] : []),
     ...(process.env.CANARY_BNB === "true" ? [{ key: "bnb", caip2: BNB_CAIP2, sym: bnbToken().symbol, chainLabel: "BNB Chain", tx: (h) => `https://bscscan.com/tx/${h}` }] : []),
@@ -1704,6 +1760,11 @@ async function main() {
       }
       const accepts = (paymentRequired.accepts || []).filter((a) => String(a.network || "") === leg.caip2);
       if (!accepts.length) {
+        // Left out by the 16-accept cap in the owner's order (CAP_DROP_FIRST),
+        // as the server's own reads say: a SKIP, never a page. Missing for any
+        // other reason (the server does not report it cut) still fails below.
+        const capCut = missingOptionOutcome(await capDropInfo(), `exact@${leg.caip2}`);
+        if (capCut && capCut.kind !== "fail") { reportCapCut(leg.key, "/api/hash", capCut); continue; }
         railFail(leg.key, `${leg.caip2} NOT among the live 402 accepts — the ${leg.chainLabel} rail has DROPPED OUT of the offer (PAYMENT_NETWORKS changed, or the boot /supported guard dropped it). This is the Celo-outage shape and must never be a silent skip.`);
         continue;
       }
@@ -2035,6 +2096,28 @@ async function main() {
   // already decides the canary's own broken/not-broken verdict above, so
   // this can never disagree with or influence that decision.
   noteRail("base", decision.coreSettled, decision.coreSettled ? undefined : `core tool "${CORE_KIT}" did not settle`);
+  // No silent absence (scripts/lib/canary-cap-drop.js auditOfferedOptions):
+  // every option /api/pricing says the probe route's 402 carries is in the
+  // live 402 unless the cap report names it cut, and every option the live
+  // 402 carries has a leg that reached a verdict this run. Two unpaid reads.
+  await (async () => {
+    try {
+      const pricing = await (await synthFetch(`${TARGET}/api/pricing`, { signal: AbortSignal.timeout(20_000) })).json();
+      const kinds = pricing?.payment?.acceptKinds;
+      if (!kinds || typeof kinds !== "object") { console.warn("\nWARN  offered-options audit: /api/pricing names no acceptKinds; not audited"); return; }
+      const bare = await synthFetch(`${TARGET}/api/hash`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "audit" }) });
+      const { x402HTTPClient } = await import("@x402/core/client");
+      const pr = new x402HTTPClient(client).getPaymentRequiredResponse((n) => bare.headers.get(n), await bare.json().catch(() => undefined));
+      const a = auditOfferedOptions({ expected: expectedOptions(kinds), live: liveOptions(pr?.accepts), capInfo: await capDropInfo(), legsRan });
+      for (const o of a.excused) console.log(`\nNO-LEG  ${o}  (no canary leg pays this kind; named in OPTIONS_WITHOUT_LEG)`);
+      if (a.missing.length) railFail("offered-options", `offered per /api/pricing but absent from the live /api/hash 402, and not named cut by the cap report: ${a.missing.join(", ")}`);
+      if (a.noLeg.length) railFail("offered-options", `carried by the live /api/hash 402 with no canary leg: ${a.noLeg.join(", ")}`);
+      if (a.notRun.length) railFail("offered-options", `carried by the live /api/hash 402 but its leg recorded nothing this run: ${a.notRun.join(", ")}`);
+      if (!a.missing.length && !a.noLeg.length && !a.notRun.length) console.log(`\nOK    offered-options  every offered option is in the live 402 and has a leg that ran`);
+    } catch (e) {
+      console.warn(`\nWARN  offered-options audit errored: ${errText(e)}`);
+    }
+  })();
   // Written unconditionally, before any process.exit() branch below, so
   // per-rail status is captured on every outcome (broken, underfunded,
   // partial-rail, or fully green) - not just the partial-rail path the
@@ -2112,7 +2195,7 @@ async function main() {
     const parts = [];
     if (baseLow) parts.push("Base under its low-water mark");
     for (const c of low) parts.push(`${c.label} under its low-water mark`);
-    parts.push(...cashcatLow);
+    pushAll(parts, cashcatLow);
     console.warn(
       `\nCANARY BURNER LOW — ${parts.join(" · ")}. ` +
         `Top up ${account.address} before the leg(s) starve. Exiting 4 (green, funding warning).`

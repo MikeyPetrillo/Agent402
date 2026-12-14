@@ -2,7 +2,7 @@
 // Every accept of every paid route's 402 asks the amount the machine price
 // surfaces publish: list (or the quoted range) plus the chain's settlement
 // premium, raised to the chain's floor, both read from /api/pricing. Boots
-// the real server on three rails (Base, Optimism with a premium, Robinhood
+// the real server on three rails (Base, Polygon with a premium, Robinhood
 // Chain with no floor, the default) against a local /supported stub; no
 // payment is made. A second, short boot sets ROBINHOOD_MIN_PRICE_USD and
 // reads that the floor comes back exactly where it was.
@@ -13,7 +13,7 @@ import { createServer } from "node:http";
 import { bootServer } from "./lib/boot-server.js";
 import { NETWORKS } from "../src/payments.js";
 
-const OP = "eip155:10", RH = "eip155:4663", BASE_NET = "eip155:8453";
+const OP = "eip155:137", RH = "eip155:4663", BASE_NET = "eip155:8453";
 const PREMIUM_USD = 0.001;
 const CONCURRENCY = 12;
 let base = "";
@@ -43,7 +43,7 @@ async function boot(label, extraEnv = {}) {
     stores: label,
     env: {
       FREE_MODE: "", NODE_ENV: "test",
-      NETWORK: "base", PAYMENT_NETWORKS: "base,optimism,robinhood",
+      NETWORK: "base", PAYMENT_NETWORKS: "base,polygon,robinhood",
       WALLET_ADDRESS: "0x000000000000000000000000000000000000dEaD",
       FACILITATOR_URL: stub, SOLVADOR_KEY: "test-key", SOLVADOR_FACILITATOR_URL: stub, ROBINHOOD_FACILITATOR_URL: stub,
       NETWORK_PRICE_PREMIUMS: `${OP}=${PREMIUM_USD}`,
@@ -78,9 +78,9 @@ try {
   if (endpoints.length < 400) throw new Error(`/api/pricing listed ${endpoints.length} endpoints`);
   const premiums = pricing.payment?.premiumUsdByNetwork || {};
   const floors = pricing.payment?.minPriceUsdByNetwork || {};
-  if (JSON.stringify(premiums) !== JSON.stringify({ optimism: PREMIUM_USD })) fail("/api/pricing", `payment.premiumUsdByNetwork is ${JSON.stringify(premiums)}, expected the configured premium under its public name`);
+  if (JSON.stringify(premiums) !== JSON.stringify({ polygon: PREMIUM_USD })) fail("/api/pricing", `payment.premiumUsdByNetwork is ${JSON.stringify(premiums)}, expected the configured premium under its public name`);
   if (Object.keys(floors).length) fail("/api/pricing", `payment.minPriceUsdByNetwork names a floor with none set (${JSON.stringify(floors)})`);
-  if (!Array.isArray(pricing.payment?.networks) || !["base", "optimism", "robinhood"].every((n) => pricing.payment.networks.includes(n))) {
+  if (!Array.isArray(pricing.payment?.networks) || !["base", "polygon", "robinhood"].every((n) => pricing.payment.networks.includes(n))) {
     throw new Error(`the boot does not offer all three rails (${JSON.stringify(pricing.payment?.networks)}): ${main.log.split("\n").filter((l) => /dropped|WARNING/.test(l)).slice(0, 6).join(" | ")}`);
   }
 
@@ -131,17 +131,17 @@ try {
   // The same premium on the prose and document surfaces.
   const llms = await (await fetch(`${base}/llms.txt`)).text();
   // Chain bullets stay bare (chain: asset (CAIP-2)); the premium and the floor are stated once in the x402 paragraph.
-  if (!/on OP Mainnet every call quotes \$0\.001 above its list price/.test(llms)) fail("/llms.txt", "the x402 paragraph does not name the Optimism premium");
+  if (!/on Polygon every call quotes \$0\.001 above its list price/.test(llms)) fail("/llms.txt", "the x402 paragraph does not name the Polygon premium");
   if (/every call costs at least \$/.test(llms)) fail("/llms.txt", "names a floor with none set");
-  if (/\[OP Mainnet\]\([^)]*\): USDC \(`eip155:10`\);/.test(llms)) fail("/llms.txt", "a chain bullet carries a clause");
+  if (/\[Polygon\]\([^)]*\): USDC \(`eip155:137`\);/.test(llms)) fail("/llms.txt", "a chain bullet carries a clause");
   const llmsFull = await (await fetch(`${base}/llms-full.txt`)).text();
-  if (!/on OP Mainnet every call quotes \$0\.001 above its list price/.test(llmsFull) || !/premiumUsdByNetwork/.test(llmsFull)) fail("/llms-full.txt", "does not name the Optimism premium and the /api/pricing field");
+  if (!/on Polygon every call quotes \$0\.001 above its list price/.test(llmsFull) || !/premiumUsdByNetwork/.test(llmsFull)) fail("/llms-full.txt", "does not name the Polygon premium and the /api/pricing field");
   const openapi = await (await fetch(`${base}/openapi.json`)).json();
   if (!/premiumUsdByNetwork/.test(String(openapi?.info?.["x-guidance"] || ""))) fail("/openapi.json", "info.x-guidance does not name payment.premiumUsdByNetwork");
   const op = openapi?.paths?.["/api/hash"]?.post?.["x-payment-info"];
-  if (JSON.stringify(op?.premiumUsdByNetwork) !== JSON.stringify({ optimism: PREMIUM_USD })) fail("/openapi.json", `POST /api/hash x-payment-info.premiumUsdByNetwork is ${JSON.stringify(op?.premiumUsdByNetwork)}`);
+  if (JSON.stringify(op?.premiumUsdByNetwork) !== JSON.stringify({ polygon: PREMIUM_USD })) fail("/openapi.json", `POST /api/hash x-payment-info.premiumUsdByNetwork is ${JSON.stringify(op?.premiumUsdByNetwork)}`);
   const mcp = await (await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "payment.info", arguments: {} } }) })).text();
-  if (!/on OP Mainnet every call quotes \$0\.001 above its list price/.test(mcp) || !/premiumUsdByNetwork/.test(mcp)) fail("/mcp payment.info", "does not name the Optimism premium and the /api/pricing field");
+  if (!/on Polygon every call quotes \$0\.001 above its list price/.test(mcp) || !/premiumUsdByNetwork/.test(mcp)) fail("/mcp payment.info", "does not name the Polygon premium and the /api/pricing field");
 
   // A $0.001 route asks 1000 USDG base units on Robinhood, exactly what it
   // asks on Base (no floor).

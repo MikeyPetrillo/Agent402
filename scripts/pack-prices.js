@@ -20,6 +20,7 @@
 // to six photos) counts its price that many times.
 //
 //   TARGET_URL=http://127.0.0.1:PORT node scripts/pack-prices.js [--write] [--quiet]
+import { maxOf, minOf } from "./lib/spread-safe.js";
 import { pathToFileURL } from "node:url";
 import { readFileSync, writeFileSync } from "node:fs";
 import { ALL_SKILL_PACKS as SKILL_PACKS, PACK_PRICE_TABLE as PACK_PRICES, PACK_PRICES_WITHOUT_STOCK, STOCK_TRIMMED_PACK_SLUGS } from "../src/skills.js";
@@ -82,7 +83,7 @@ async function main() {
   for (const slug of Object.keys(PACK_PRICES_WITHOUT_STOCK)) if (!STOCK_TRIMMED_PACK_SLUGS.has(slug)) { drift++; console.error(`${slug}: priced without a stock step but it has none to remove`); }
   if (!quiet) {
     for (const r of [...rows, ...offRows.map((o) => ({ ...o, slug: `${o.slug} (no stock)` }))]) if (r.have === undefined || Math.abs(r.have - r.want) > 1e-9) console.log(`${r.slug.padEnd(26)} parts $${fmt(r.parts).padEnd(7)} ${String(r.have === undefined ? "-" : "$" + fmt(r.have)).padEnd(8)} -> $${fmt(r.want)}${r.unit ? ` per ${r.unit}` : ""}`);
-    const min = Math.min(...rows.map((r) => r.want)), max = Math.max(...rows.map((r) => r.want));
+    const min = minOf(rows.map((r) => r.want)), max = maxOf(rows.map((r) => r.want));
     console.log(`\n${rows.length} packs, ${drift} off the rule, ${unknown} with an unknown tool; derived range $${fmt(min)} to $${fmt(max)}`);
   }
   if (unknown) process.exit(1);

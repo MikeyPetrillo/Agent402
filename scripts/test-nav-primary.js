@@ -56,7 +56,7 @@ for (const decide of [false, true]) {
   ok(/^<nav aria-label="Main"/.test(page.nav), `the header landmark is labeled Main${tag}`);
   // Each dropdown is a disclosure: the section word is a plain link to its
   // index, followed by a named button that names its panel and starts collapsed.
-  const triggers = [...page.desktop.matchAll(/<a class="ml-nav-link[^"]*" href="[^"]+"[^>]*>(?:(?!<\/a>)[\s\S])*<\/a><button type="button" class="mlnav-toggle" aria-expanded="false" aria-controls="([^"]+)" aria-label="[^"]+ menu">/g)].map((m) => m[1]);
+  const triggers = [...page.desktop.matchAll(/<a class="ml-nav-link[^"]*" href="[^"]+"[^>]*>(?:(?!<\/a>)[\s\S])*<\/a><button type="button" class="mlnav-toggle" tabindex="-1" aria-expanded="false" aria-controls="([^"]+)" aria-label="[^"]+ menu">/g)].map((m) => m[1]);
   const panels = (page.desktop.match(/class="mlnav-dd"/g) || []).length;
   ok(panels > 0 && triggers.length === panels && triggers.every((id) => page.desktop.includes(`<span class="mlnav-dd" id="${id}">`)), `every dropdown word is followed by a named button carrying aria-expanded="false" and aria-controls naming its panel${tag} (${triggers.join(", ")}; ${panels} panels)`);
   ok(!/<a class="ml-nav-link[^"]*"[^>]*aria-expanded/.test(page.desktop), `no section word carries aria-expanded: the link only navigates${tag}`);

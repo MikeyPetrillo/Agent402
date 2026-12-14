@@ -29,6 +29,7 @@
 // handler reaches its input checks here whether or not the shell or the CI
 // job carries a cost table or a key. Nothing leaves the process.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 import { kitTools, goOffline, stringFields, measuredCap, declaredCapHolds, refusedMembers, pinConfiguration, readUpstream, outcomeOf, LONG } from "./lib/input-caps.js";
 
 pinConfiguration();
@@ -122,7 +123,7 @@ try {
         enums++; members += listed.length;
         const refused = await refusedMembers(tool, name, listed);
         if (refused?.length) badMembers.push(`${key} refuses its published ${refused.map((x) => JSON.stringify(x)).join(", ")}`);
-        const longest = Math.max(0, ...listed.map((x) => x.length));
+        const longest = Math.max(0, maxOf(listed.map((x) => x.length)));
         if (schema.maxLength !== undefined && schema.maxLength < longest) badMembers.push(`${key} declares maxLength ${schema.maxLength} beside a member ${longest} long`);
       }
       // A published enum is the field's limit: its length is not measured.

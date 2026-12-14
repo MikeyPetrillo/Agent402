@@ -17,6 +17,7 @@ owner plans and applies it by hand with the steps below.
 | Healthcheck | `/health`, 60 s | `/health`, 90 s |
 | Restart policy | `ON_FAILURE`, 5 retries | `ON_FAILURE`, 5 retries |
 | Replicas | 1 | 1 |
+| Region | `us-west2` | `us-west2` |
 | Source | this repository, `main` | none (deployed by upload) |
 | Sleep when idle | unchanged (off) | on |
 
@@ -30,9 +31,10 @@ IaC file and keeps the retired config files out of the repository.
 ## Owner steps before 2027-01-01
 
 Run from a clone of `main` linked to the production environment
-(`railway link`), with the Railway CLI 5.76.2 or newer (`railway --version`;
-it has `railway config migrate status` and `cutover`, and its cutover keeps a
-cleared build command and the stored config path). Every
+(`railway link`), with the Railway CLI 5.80.0 or newer (`railway --version`;
+it has `railway config migrate status` and `cutover`, its cutover keeps a
+cleared build command and the stored config path, and it also switches off a
+service that has no stored config path). Every
 command below up to step 5 only reads; steps 5 and 6 write. Do the writes right
 after a merge has deployed, never while a deploy.yml run is in progress.
 

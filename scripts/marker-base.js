@@ -98,7 +98,7 @@ async function main() {
     for (let page = 1; page <= JOB_PAGES; page++) {
       const j = await getJson(`${base}/runs/${encodeURIComponent(String(run.id))}/jobs?per_page=100&page=${page}`, token);
       const got = Array.isArray(j.jobs) ? j.jobs : [];
-      all.push(...got);
+      for (const g of got) all.push(g); // a loop: one API page, but no spread into a call
       if (got.length < 100) break;
     }
     return all;

@@ -298,7 +298,7 @@ ok(titleName("Hash", 2) === "Ha" && titleName("One two", 5) === "One", "titleNam
   }
   // A lead cut to its budget ends at a clause boundary, with every parenthesis closed, never inside a phrase.
   {
-    const leadOfPage = (description) => decode(stripTags((toolPage("https://example.test", { ...plain, description }, []).match(/<p class="tp-lead">([\s\S]*?)<\/p>/) || [])[1] || ""));
+    const leadOfPage = (description) => decode(stripTags((toolPage("https://example.test", { ...plain, description }, []).match(/<p class="(?:ml-ph-[\w-]+ )*tp-lead">([\s\S]*?)<\/p>/) || [])[1] || ""));
     const long = "OpenAI-compatible chat completions, base tier: point any OpenAI SDK at base_url https://agent402.tools/v1 and pay per call over x402 or MPP (the 402 lists every accepted rail), no API key, no signup, no card on file, no monthly plan, no minimum spend and no contract of any kind at all.";
     const lead = leadOfPage(long);
     ok(/\.\.\.$/.test(lead) && /(accepted rail\)|no API key|no signup|no card on file|no monthly plan)\.\.\.$/.test(lead), `a cut lead ends at a clause boundary (${lead.slice(-50)})`);

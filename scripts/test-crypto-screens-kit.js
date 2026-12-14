@@ -1,4 +1,5 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 // scripts/test-crypto-screens-kit.js
 // Offline tests for src/tools/crypto-screens-kit.js. No network and no key:
 // globalThis.fetch is a stub that answers each upstream path from a small
@@ -23,6 +24,7 @@ import { COINGECKO_CREDIT, COINGECKO_API_URL, attributionTailOf } from "../src/d
 import { METERED_SLUGS } from "../src/metered-slugs.js";
 import { RAW_MARKET_FIELDS } from "../src/resale-terms.js";
 import { cgDayCaps } from "../src/tools/coingecko-rate.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`ASSERT FAIL - ${m}`); } };
@@ -98,7 +100,7 @@ ok(ADVICE.test("a strong buy") && ADVICE.test("an arbitrage opportunity") && !AD
 ok(KEY_ONLY_SCREEN_SLUGS.length === 2 && KEY_ONLY_SCREEN_SLUGS.every((s) => METERED_SLUGS.has(s)), "the two key-only pool tools are in METERED_SLUGS (CI holds no key)");
 ok(SLUGS.filter((s) => !KEY_ONLY_SCREEN_SLUGS.includes(s)).every((s) => !METERED_SLUGS.has(s)), "the keyless tools are not in METERED_SLUGS");
 const MINUTE = 60_000;
-ok(SCREENS_MAX_TTL_MS === 30 * MINUTE && SCREENS_MAX_TTL_MS === Math.max(...Object.entries(SCREEN_TTL).filter(([k]) => k !== "chainPlatforms").map(([, ms]) => ms)), "the oldest market reading the kit reports is its longest market-data window (the chain list, reference data, is kept longer)");
+ok(SCREENS_MAX_TTL_MS === 30 * MINUTE && SCREENS_MAX_TTL_MS === maxOf(Object.entries(SCREEN_TTL).filter(([k]) => k !== "chainPlatforms").map(([, ms]) => ms)), "the oldest market reading the kit reports is its longest market-data window (the chain list, reference data, is kept longer)");
 // Each tool's documents are kept for as long as the data behind them moves, and
 // the windows together fit the key's daily budget: one caller per tool polling
 // without pause spends (documents read) x (1440 / window minutes) reads a day.
@@ -232,8 +234,8 @@ reset();
     for (let k = 0; big.length < 40_000; k++) big.push(perp(`Venue ${k % 90} "Pro" {x}`, `C${k}USDT`, `C${k % 400}`, (k % 7) / 100, 150_000 + k, 0.05, { price: "12345.678901", price_percentage_change_24h: 1.2345678, index: 12345.678, spread: 0.0001234, last_traded_at: 1763300000 + k, note: "a string with ] } [ { and a \\\" quote \\\\" }));
     const text = JSON.stringify(big);
     const whole = __test.reducePerps.fn(JSON.parse(text));
-    let worst = 0, last = performance.now();
-    const tick = setInterval(() => { const now = performance.now(); worst = Math.max(worst, now - last); last = now; }, 1);
+    let worst = 0, last = oursMs();
+    const tick = setInterval(() => { const now = oursMs(); worst = Math.max(worst, now - last); last = now; }, 1);
     // Counted, not only timed: the largest text handed to JSON.parse, and how often the loop was yielded.
     const realParse = JSON.parse, realImmediate = globalThis.setImmediate;
     let largestParsed = 0, yields = 0;
@@ -244,7 +246,7 @@ reset();
     JSON.parse = realParse; globalThis.setImmediate = realImmediate;
     ok(largestParsed > 0 && largestParsed < 4096 && yields >= Math.floor(text.length / __test.LIST_SLICE_CHARS) - 1, `the body is never parsed whole: the largest text parsed is one row (${largestParsed} characters), and the loop is yielded once a slice (${yields} times)`);
     const took = performance.now() - started;
-    worst = Math.max(worst, performance.now() - last); // a read that never yielded is one turn, ending here
+    worst = Math.max(worst, oursMs() - last); // a read that never yielded is one turn, ending here
     clearInterval(tick);
     ok(text.length > 11_000_000 && JSON.stringify(sliced) === JSON.stringify(whole) && sliced.rows.length === 40_000 && sliced.next === false, `a ${(text.length / 1e6).toFixed(1)} MB document read in slices reduces to the same rows as a whole parse (${sliced.length})`);
     console.log(`# sliced reduce of ${(text.length / 1e6).toFixed(1)} MB: ${took.toFixed(0)} ms in all, longest event-loop turn ${worst.toFixed(1)} ms`);

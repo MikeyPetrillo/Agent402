@@ -34,6 +34,7 @@
 // appear), restore the full scan (perf bound), reorder the sort keys (golden).
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import "./lib/uncapped-sellers.js"; // every seeded tool is kept: the large sellers here are the point
+import { maxOf, minOf } from "./lib/spread-safe.js";
 process.env.X402_INDEX_CRAWL = "off";
 import { oursMs, bound, gapMeter, timeOurs, leastOurs } from "./lib/ours-clock.js";
 import { readFileSync } from "node:fs";
@@ -170,6 +171,21 @@ const cache = _cacheForTests();
   const firstOurs = oursMs() - twOurs;
   console.log(`# first query (index build + decoration of every entry): ${(performance.now() - tw).toFixed(0)} ms`);
   ok(firstOurs < FIRST_QUERY.ms, `the first query, index build and decoration of every row, is ${firstOurs.toFixed(0)} ms (${FIRST_QUERY.note})`);
+  // The inline build leaves each row's injection verdict to the first query
+  // that scores it; production's rows reach the index through the drain,
+  // whose rows the listing screen's pool reads first. So the fixture's rows
+  // are read in the pool here (_prescreenCacheRowsForTest), as production's
+  // are, before the timed queries. Without it, a query of common words that
+  // met ten thousand rows read each verdict on its own turn (about 0.4 s
+  // locally). The bounds below are the query's own work on that index.
+  {
+    const { _prescreenCacheRowsForTest, _injectionOffloadStatsForTest } = await import("../src/x402-index.js");
+    const t1 = performance.now();
+    await _prescreenCacheRowsForTest();
+    const st = _injectionOffloadStatsForTest();
+    console.log(`# verdict pass after the inline build: ${(performance.now() - t1).toFixed(0)} ms, ${st.rowsSent} rows to the pool in ${st.calls} jobs`);
+    ok(st.rowsSent > totalRemoteTools / 2 && st.refused === 0, `the inline build's verdicts are read in the pool after it (${st.rowsSent} rows, ${st.calls} jobs, ${st.refused} refused)`);
+  }
   const stats = _routeIndexStatsForTest();
   ok(stats.indexedTools === totalRemoteTools && stats.vocabulary > 3000, `index covers every remote row (${stats.indexedTools}) over a ${stats.vocabulary}-token vocabulary`);
 
@@ -188,7 +204,7 @@ const cache = _cacheForTests();
     ok(same, `ranking unchanged vs the full-scan golden: "${q}"${same ? "" : ` (got ${got.slice(0, 3).join(" ; ")} ...)`}`);
     ok(med < ROUTE_PERF_BOUND_MS, `"${q}" median of 5 = ${med.toFixed(1)} ms < ${ROUTE_PERF_BOUND_MS} ms`);
   }
-  console.log(`# medians: min ${Math.min(...worst).toFixed(1)} ms, max ${Math.max(...worst).toFixed(1)} ms`);
+  console.log(`# medians: min ${minOf(worst).toFixed(1)} ms, max ${maxOf(worst).toFixed(1)} ms`);
   // Incremental maintenance on the big pool: ONE re-crawled seller is far
   // under the rebuild share, so its old rows go stale (skipped, still counted)
   // and its new rows are indexed on the next query with no rebuild.
@@ -323,13 +339,16 @@ const cache = _cacheForTests();
     cache.delete(big); cache.delete(big2);
   }
 
-  // Waits for the drain and any compaction it starts.
+  // Waits for the drain and any compaction it starts, under a deadline rather
+  // than a count of turns: the drain screens rows whose verdicts no query has
+  // read in the listing screen's pool (prescreenEntryInjection), which answers
+  // on its own clock.
   const settled = async () => {
     await new Promise((r) => setTimeout(r, 5)); // the drain's turn, which may start a compaction
-    for (let i = 0; i < 20000; i++) {
+    for (const until = Date.now() + 120_000; Date.now() < until;) {
       const s = _routeIndexStatsForTest();
       if (!s.pending && !s.partial && !s.rebuilding) return s;
-      await new Promise((r) => setImmediate(r));
+      await new Promise((r) => setTimeout(r, 2));
     }
     return _routeIndexStatsForTest();
   };

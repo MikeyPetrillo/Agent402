@@ -115,7 +115,6 @@ export function workflowsPage(baseUrl, catalog = {}) {
   const extraCss = `
 .wf-wrap{max-width:960px;margin:0 auto;padding:56px 30px}
 .wf-eyebrow{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:18px}
-.wf-h1{font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.96;margin:0 0 14px}
 .wf-intro{max-width:760px;font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0 0 40px}
 .wf-grid{display:flex;flex-direction:column;gap:20px;margin-bottom:48px}
 .wf-card{background:var(--card);border:1px solid var(--hairline);padding:24px 26px;border-radius:var(--radius);}
@@ -134,7 +133,6 @@ export function workflowsPage(baseUrl, catalog = {}) {
 .wf-cta a{display:inline-block;background:var(--accent);color:var(--on-accent);font-family:var(--font-mono);font-weight:700;text-decoration:none;font-size:var(--fs-md);padding:14px 30px;border:1.5px solid var(--accent)}
 .wf-cta a:hover{opacity:.88}
 @media(max-width:740px){
-  .wf-h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl) !important}
   .wf-flow{flex-direction:column;align-items:stretch}
   .wf-step{max-width:none;flex-direction:row;gap:12px;justify-content:flex-start}
   .wf-step-desc{text-align:left}
@@ -146,7 +144,7 @@ export function workflowsPage(baseUrl, catalog = {}) {
 <div class="wf-wrap ml-col">
 <section>
 <div class="wf-eyebrow">$ GET /workflows</div>
-<h1 class="wf-h1">Workflows</h1>
+<h1 class="ml-h1-display wf-h1">Workflows</h1>
 <p class="wf-intro">Agent402 tools are designed to chain together. Each workflow below shows a multi-step pipeline an agent can run end-to-end, with its per-run cost: the sum of each step's list price from the live catalog.</p>
 </section>
 <section>

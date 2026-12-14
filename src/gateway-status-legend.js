@@ -74,6 +74,7 @@ export const STATUS_FIELD_WORDS = Object.freeze({
   receiptPostQuantum: { status: ["off", "verify-only", "on", "attention", "unknown"] },
   svmStructure: { status: ["off", "observe", "refuse", "unknown"], alert: ["ok", "disagreed"] },
   creditsGuards: { status: ["ok", "attention"] },
+  capDropped: { status: ["off", "none", "by-order", "tail-cut"] },
   lightning: { status: ["ok", "starting", "attention", "unavailable", "unknown"] },
   lightningRate: { status: ["fresh", "stale", "unknown"] },
   lightningBalance: { status: ["ok", "sweep_due", "unknown"] },
@@ -195,6 +196,8 @@ export const STATUS_WORD_LEGEND = Object.freeze({
   repeating: "A scheduled task failed several times in a row; we are looking at it.",
   widespread: "Many listings broke at once, which points at our code; we are looking at it.",
   relayer: "Our own relayer settles in place of the usual settler for now.",
+  "by-order": "Some payment options are left out of a full payment challenge in our stated order; every other way to pay is offered and the network lists mark the ones left out.",
+  "tail-cut": "A full payment challenge leaves out options past our stated order; we are looking at it, and the network lists mark the ones left out.",
   unconfirmed: "A renewal's payment is not yet confirmed; it is not sent again.",
   high: "Today's spend passed the level that alerts us; every call is still served.",
   unanswered: "An upstream did not answer for several callers within our limit.",
@@ -205,6 +208,9 @@ export const STATUS_WORD_LEGEND = Object.freeze({
 /** A word whose meaning on one field is its own: the legend carries the
  *  field's sentence under "<field>.<word>" beside the word's general one. */
 export const FIELD_WORD_LEGEND = Object.freeze({
+  capDropped: Object.freeze({
+    none: "Every route's 402 carries every payment option the route offers.",
+  }),
   refundsOwed: Object.freeze({
     overdue: "A refund we owe is past the point at which we review it and close to the review time the failed-call sentence promises; it is reviewed before that time passes.",
   }),

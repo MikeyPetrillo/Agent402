@@ -8,6 +8,7 @@
 // When analytics is disabled (no ANALYTICS_DATABASE_URL / DATABASE_URL) the
 // page renders a clean empty state explaining how to enable it on a self-hosted
 // instance — same fail-soft behavior as /api/analytics.
+import { maxOf } from "./spread-safe.js";
 import { ledgerShell, ledgerFooterCompact, esc, codeBlock } from "./ledger-chrome.js";
 
 import { REPO_URL } from "./repo-link.js";
@@ -35,7 +36,7 @@ const fmtTs = (ts) => {
 function sparkline(series, { width = 720, height = 80 } = {}) {
   const pts = (series || []).map((r) => Number(r.calls || 0));
   if (!pts.length) return "";
-  const max = Math.max(1, ...pts);
+  const max = Math.max(1, maxOf(pts));
   const stepX = pts.length > 1 ? width / (pts.length - 1) : 0;
   const path = pts
     .map((v, i) => `${(i * stepX).toFixed(1)},${(height - (v / max) * (height - 4) - 2).toFixed(1)}`)
@@ -48,7 +49,6 @@ function sparkline(series, { width = 720, height = 80 } = {}) {
 
 const AN_EXTRA_CSS = `
 .an-wrap{max-width:1180px;margin:0 auto;padding:56px 30px}
-.an-h1{font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.96;margin:0 0 6px}
 .an-sub{color:var(--muted);margin:0 0 22px;font-size:var(--fs-base);max-width:680px;line-height:1.55}
 .an-sub b{color:var(--ink);font-weight:600}
 .an-grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));margin:0 0 22px}
@@ -82,7 +82,6 @@ code{font-family:var(--font-mono);font-size:var(--fs-xs);background:var(--panel)
 .an-winbar a{padding:6px 12px;border:1px solid var(--hairline);font-family:var(--font-mono);color:var(--faint);text-decoration:none;font-size:var(--fs-sm)}
 .an-winbar a.active{color:var(--accent);border-color:var(--accent)}
 .an-winbar a:hover{color:var(--ink)}
-@media(max-width:600px){.an-h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl) !important}}
 `;
 
 export function analyticsPage(data, { baseUrl, toolHrefFor = null } = {}) {
@@ -234,7 +233,7 @@ export function analyticsPage(data, { baseUrl, toolHrefFor = null } = {}) {
   <div class="an-ph"><h2>What's recorded</h2><div class="an-pn">Privacy-by-default: aggregate counters only.</div></div>
   <div style="padding:14px 18px;">
     <p class="an-foot" style="margin:0 0 8px;">Each tool call records five fields after responding: <code>slug</code>, <code>latency_ms</code>, <code>cached</code> (Redis hit), <code>errored</code>, and the HTTP <code>status</code> (so 4xx caller errors and 5xx handler/upstream failures can be told apart). No caller identity, wallet, payment, input, output, or IP is logged. The dashboard reflects exactly what's in the table.</p>
-    ${codeBlock(`curl -s ${baseUrl}/api/analytics?hours=24&top=25`, { size: "xs", style: "margin:0" })}
+    ${codeBlock(`curl -s ${baseUrl}/api/analytics?hours=24&top=25`, { style: "margin:0" })}
   </div>
 </div>`;
 
@@ -248,7 +247,7 @@ function renderShell({ baseUrl, windowHuman, hours, includeSynthetic, syntheticH
 <div class="an-wrap">
 
 <section>
-<h1 class="an-h1">Analytics</h1>
+<h1 class="ml-h1-display an-h1">Analytics</h1>
 <p class="an-sub">Live, public usage data for Agent402. Every tool call records four aggregate fields after responding - slug, latency, cache flag, error flag - with no PII. Window: <b>${esc(windowHuman)}</b>.</p>
 
 <div class="an-winbar">

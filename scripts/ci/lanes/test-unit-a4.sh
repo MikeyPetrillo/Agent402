@@ -276,7 +276,7 @@ t node scripts/test-leaderboard-page.js
 # MPP index self-serve registration + snapshot honesty tests (offline)
 t node scripts/test-mpp-index.js
 
-# @step 3: Offline suites (49 scripts, one process each)
+# @step 3: Offline suites (58 scripts, one process each)
 # Ledger-backed rail transfers (empty ledger must fall back, never render zero)
 t node scripts/test-ledger-recent.js
 # The shared HTML escapers escape the single quote; leaderboard notes are escaped per note
@@ -332,6 +332,22 @@ t node scripts/test-canary-coverage.js
 t node scripts/test-canary-refusal-classify.js
 # Paid canary Tempo leg: a credential the public RPC refuses by HTTP status is retried on a longer ladder; any other error keeps its one retry, and a refusal that outlasts the ladder still fails the leg (offline)
 t node scripts/test-canary-tempo-credential.js
+# Every paid-canary leg's typed priceUsd equals the catalog's price for its route: kits, inline server.js entries and PACK_PRICES (offline)
+t node scripts/test-canary-leg-prices.js
+# An analytics library is loaded only by a named consent-gated loader on every surface we serve (main site, live page, any later service), and each loader gates on consent and Global Privacy Control (offline)
+t node scripts/test-analytics-loaders.js
+# No tracked file types a real home directory (macOS, Linux, Windows and the dashed project-folder form); placeholders only (offline)
+t node scripts/test-no-home-paths.js
+# Public text carries no doubled word and no sentence said twice in one markdown paragraph (offline)
+t node scripts/test-garbled-copy.js
+# No changelog entry (src/changelog.js, CHANGELOG.md and its archive) is dated after today in US Eastern time (offline)
+t node scripts/test-changelog-dates-not-ahead.js
+# Every paid curl example to a slow route on a page, doc or README is accepted by the route's own sync-window rule (offline)
+t node scripts/test-page-curl-examples.js
+# Every refuse-when-full capped map in src/, mcp/ and services/ is listed with how a full cap recovers (offline)
+t node scripts/test-capped-maps.js
+# No list of unknown length is spread into Math.max/min, push, unshift or String.fromCharCode/fromCodePoint; bounded sites listed with a reason (offline)
+t node scripts/test-no-unbounded-spread.js
 # Self-listing exclusion (crawled agent402.tools origin never appears as an "external" seller — offline)
 t node scripts/test-self-listing-exclusion.js
 # OCR crash containment (A402-10 malformed image returns clean error, no uncaughtException — tesseract worker)
@@ -368,11 +384,13 @@ t node scripts/test-mpp-subscription-retired-key.js
 t node scripts/test-tempo-sponsor-ceiling.js
 # Tempo gas sponsorship for per-call payments: decided per challenge, every limit yields the ordinary challenge, unproven senders declined, sends booked (offline, stub RPC)
 t node scripts/test-tempo-gas-sponsorship.js
+# Tempo gas sponsor fee token: the alarm and the reserve read the token the installed mppx makes the sponsor pay with (mppx resolveFeeToken against a stub chain, held equal case by case; offline)
+t node scripts/test-tempo-sponsor-fee-token.js
 # Tempo buyer: a minted credential must move exactly the capped quote to the checked recipient, refused before it is sent; our paying scripts sign tempo/charge under the per-call
 t node scripts/test-tempo-credential-check.js
 t node scripts/test-mpp-interop-reference-seller.js
 
-# @step 4: Offline suites (54 scripts, one process each)
+# @step 4: Offline suites (58 scripts, one process each)
 # MPP leaderboard (live-offer recipients via mppx codec, one batched Tempo getLogs per chunk, grouping/ranking/priming, split-on-error + stale-keeps-previous, page badges - offline)
 t node scripts/test-mpp-leaderboard.js
 # Agent-kit tests (token-count, text-chunk, json-validate, jsonl)
@@ -381,6 +399,12 @@ t node scripts/test-agent-kit.js
 t node scripts/test-bestsellers.js
 # Nav chain roster (every live rail in dropdown + mobile menu — offline)
 t node scripts/test-nav-chains.js
+# External links in page bodies: every off-site link carries the arrow and rel=noopener, no on-site link the arrow (the shell's pass, through ledgerShell, and the rendered pages of a port-0 free-mode boot)
+t node scripts/test-external-links.js
+# The shell's tag readers (src/html-tags.js): each answers what the expression it stands for answers over short strings, and hostile pages (unclosed comments, quotes, tags, raw elements, anchors, a deep meta line) are marked in bounded time with the marks still made (offline)
+t node scripts/test-html-tags.js
+# Folded copies keep their indexes: a search in a lower-cased copy that slices the original goes through lowerSameLength (src/text-fold.js); U+0130 and other odd letters in a page read as a plain letter does, and a scan of the trees finds no other such search (offline)
+t node scripts/test-case-fold-indexes.js
 # Sell hub page tests (offline, fixture snapshot)
 t node scripts/test-sell-page.js
 # Marketplace index page tests (offline, fixture snapshot)
@@ -454,6 +478,8 @@ t node scripts/test-coding-harness-pages.js
 # Published packages against their registries: a repo version the registry lacks fails on main without its release tag or a publish run (warns elsewhere); every agent402-client floor is at the supported client (bounded reads; an unread registry is not measured)
 t node scripts/test-package-registry-sync.js
 t node scripts/test-pack-copy-retired.js
+# No shipped text (page modules, wiki, listing copy, package READMEs, plugins) links a retired tool, pack or docs page; a retired doc is not a wiki page again (offline)
+t node scripts/test-retired-hrefs.js
 # Retired hosted tollbooth: no surface offers it; retired URLs 301, the intake 410s; the operator leads page is gone (boots a server)
 t node scripts/test-tollbooth-cloud-retired.js
 t node scripts/test-sitemap-superset.js

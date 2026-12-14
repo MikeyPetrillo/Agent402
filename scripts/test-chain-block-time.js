@@ -12,6 +12,7 @@
 // An optional live read of Base Sepolia block times runs outside CI only and
 // is skipped when unreachable; nothing here depends on it.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -234,7 +235,7 @@ for (const [name, forkOffset, wantMs] of [["before Denim", null, 2000], ["after 
     await RL.syncEvmChain("base", wallet, { maxChunks: 50 });
   } finally { globalThis.fetch = realFetch; }
   const margin = Math.ceil(10_000 / wantMs);
-  const lastTo = Math.max(...ranges.map((r) => r[1]));
+  const lastTo = maxOf(ranges.map((r) => r[1]));
   eq(Math.round(T.blockMsMeasurement("base")?.ms / 10) * 10, wantMs, `${name}: the sync measured ${wantMs} ms from the chain's own headers`);
   eq(lastTo, c.head - margin, `${name}: the scan stops ${margin} blocks (10 s) short of the head`);
   ok(ranges.every(([f, t]) => t - f + 1 <= 9000), `${name}: every getLogs range stays inside 9,000 blocks (${ranges.length} reads)`);

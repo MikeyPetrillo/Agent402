@@ -332,6 +332,71 @@ export function solanaRpcConfig(raw) {
   return u.protocol === "https:" ? { rpcUrl: v } : undefined;
 }
 
+/** How long one read blockhash is reused: well inside its life of about 60 s
+ *  (150 slots), so a payment signed against it still lands at settlement. */
+export const BLOCKHASH_REUSE_MS = 20_000;
+
+/** One recent blockhash shared by every Solana call of a run, so the run's own
+ *  RPC reads stay a handful whatever its pace (the scheme otherwise reads one
+ *  per payment, which the 12-11 run lost 47 calls to). `fetchLatest()` gives
+ *  { blockhash, lastValidBlockHeight }. A value is reused for `reuseMs`
+ *  from the moment its read began; past that one read is made, and calls
+ *  that arrive meanwhile wait on the same read. A refused read is retried with
+ *  backoff, then thrown (that call fails; the next call reads again). */
+export function sharedBlockhash({ fetchLatest, reuseMs = BLOCKHASH_REUSE_MS, now = Date.now, attempts = 3, backoffMs = 1_000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+  let cached = null;
+  let pending = null;
+  const read = async () => {
+    let err;
+    for (let a = 0; a < attempts; a++) {
+      const at = now();
+      try {
+        const v = await fetchLatest();
+        const blockhash = typeof v?.blockhash === "string" ? v.blockhash : "";
+        const height = String(v?.lastValidBlockHeight ?? "");
+        if (!blockhash || !/^\d+$/.test(height)) throw new Error("unreadable blockhash");
+        cached = { at, value: { blockhash, lastValidBlockHeight: height } };
+        return cached.value;
+      } catch (e) {
+        err = e;
+        if (a < attempts - 1) await sleep(backoffMs * 2 ** a);
+      }
+    }
+    throw err;
+  };
+  return async () => {
+    if (cached && now() - cached.at < reuseMs) return cached.value;
+    if (!pending) pending = read().finally(() => { pending = null; });
+    return pending;
+  };
+}
+
+/** A Solana scheme that signs against the shared blockhash: `inner` (one
+ *  ExactSvmScheme for the whole run, so its mint read is cached too) gets the
+ *  accept with the blockhash in its extra, which it reads in place of its own
+ *  RPC read. The accept the payment names (`accepted`) is the one selected,
+ *  unchanged; an accept that already carries a blockhash is passed through. */
+export function withSharedBlockhash(inner, blockhash) {
+  return {
+    scheme: inner.scheme,
+    ...(typeof inner.findDefaultAsset === "function" ? { findDefaultAsset: (...a) => inner.findDefaultAsset(...a) } : {}),
+    async createPaymentPayload(version, req, ctx) {
+      const given = req?.extra?.recentBlockhash;
+      if (typeof given === "string" && given) return inner.createPaymentPayload(version, req, ctx);
+      const bh = await blockhash();
+      return inner.createPaymentPayload(version, { ...req, extra: { ...(req?.extra || {}), recentBlockhash: bh.blockhash, lastValidBlockHeight: bh.lastValidBlockHeight } }, ctx);
+    },
+  };
+}
+
+/** Null when the key's address is the expected payer (exact, never
+ *  case-folded) or none is expected, else the refusal. */
+export function payerMismatch(expected, actual) {
+  const want = String(expected ?? "").trim();
+  if (!want) return null;
+  return want === String(actual ?? "") ? null : "SOLANA_BURNER_KEY is not the key of LOAD_SOLANA_PAYER";
+}
+
 /** The class a call's answer is counted under. */
 export function statusClass(status) {
   if (!Number.isInteger(status)) return "transport";
@@ -591,14 +656,21 @@ export async function main(env = process.env) {
       const [kit, { ExactSvmScheme }] = await Promise.all([import("@solana/kit"), import("@x402/svm/exact/client")]);
       const bytes = solRaw.startsWith("[") ? Uint8Array.from(JSON.parse(solRaw)) : new Uint8Array(kit.getBase58Encoder().encode(solRaw));
       signer = await kit.createKeyPairSignerFromBytes(bytes);
-      // The scheme reads the mint and a recent blockhash for every payment; the
-      // public RPC refuses that pace, so a run reads SOLANA_RPC_URL when set.
+      // The scheme reads the mint and a recent blockhash for every payment;
+      // the run shares one scheme (the mint read once) and one blockhash
+      // (sharedBlockhash), read through SOLANA_RPC_URL when set.
       const svmConfig = solanaRpcConfig(env.SOLANA_RPC_URL);
-      registerByNetwork[SOLANA] = (client) => client.register(SOLANA, new ExactSvmScheme(signer, svmConfig));
+      const { createRpcClient } = await import("@x402/svm");
+      const rpc = createRpcClient(SOLANA, svmConfig?.rpcUrl);
+      const blockhash = sharedBlockhash({ fetchLatest: async () => (await rpc.getLatestBlockhash().send()).value });
+      const scheme = withSharedBlockhash(new ExactSvmScheme(signer, svmConfig), blockhash);
+      registerByNetwork[SOLANA] = (client) => client.register(SOLANA, scheme);
     } catch {
       console.error("load-run: SOLANA_BURNER_KEY could not be read as a Solana key, or the Solana client is not installed; nothing is paid");
       return 2;
     }
+    const wrongPayer = payerMismatch(env.LOAD_SOLANA_PAYER, signer.address);
+    if (wrongPayer) { console.error(`load-run: ${wrongPayer}; nothing is paid`); return 2; }
   }
   const callOnce = makeCallOnce({ x402Client, wrapFetchWithPayment, fetchImpl: marked, examples, target, registerByNetwork, payToByNetwork: payTos });
   const readHealth = async () => healthVerdict(await readJson(`${target}/health`, marked), await readJson(`${target}/api/gateway-status`, marked));

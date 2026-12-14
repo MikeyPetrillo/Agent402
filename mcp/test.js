@@ -91,6 +91,14 @@ await import("./test-upto-sponsored.js");
 await import("./test-solana-rpc.js");
 // 0-session) pay.fetch pays MPP sessions: open, vouchers, close, under the caps (./test-mpp-session.js).
 await import("./test-mpp-session.js");
+// 0-surface) pay.fetch's description names every way it pays; another live server's session holds count against the caps (./test-pay-fetch-surface.js).
+await import("./test-pay-fetch-surface.js");
+// 0-held) payments sent with no booked outcome stay held across a restart (./test-held-payments.js).
+await import("./test-held-payments.js");
+// 0-stage) files staged in the config folder never follow a planted link (./test-staged-write.js).
+await import("./test-staged-write.js");
+// 0-files-own) config-folder files are read and appended only as plain files this user owns; the spend file is written only under its lock, and two servers lose no record (./test-config-files.js).
+await import("./test-config-files.js");
 // 0-mpp) pay.fetch pays MPP Tempo charges, card charges through Link (opt-in), and links funding when short (./test-pay-mpp.js).
 await import("./test-pay-mpp.js");
 // 0-bundle) the one-click desktop bundle and its manifest (./test-bundle.js).
@@ -1500,7 +1508,10 @@ try {
       await c.connect(new StdioClientTransport({
         command: process.execPath,
         args: [join(ROOT, "mcp", "index.js")],
-        env: { ...process.env, AGENT402_URL: STUB, AGENT_KEY: "", SOLANA_AGENT_KEY: "", AGENT402_CREDITS_KEY: "", AGENT402_BUDGET: "", ...env },
+        // Each server a config folder of its own: holds on sent payments are
+        // kept across restarts (./held-payments.js), so one server's holds
+        // would count against the next server's budget in a shared folder.
+        env: { ...process.env, AGENT402_URL: STUB, AGENT_KEY: "", SOLANA_AGENT_KEY: "", AGENT402_CREDITS_KEY: "", AGENT402_BUDGET: "", AGENT402_CONFIG_DIR: (await import("node:fs")).mkdtempSync(join((await import("node:os")).tmpdir(), "a402-mcp-q-")), ...env },
       }));
       return c;
     };
@@ -1707,7 +1718,7 @@ globalThis.fetch = async (input, init) => {
         await c.connect(new StdioClientTransport({
           command: process.execPath,
           args: ["--import", pathToFileURL(preload).href, join(ROOT, "mcp", "index.js")],
-          env: { ...process.env, AGENT402_URL: origin, AGENT_KEY: "0x" + "11".repeat(32), SOLANA_AGENT_KEY: "", AGENT402_CREDITS_KEY: "", AGENT402_MAX_PER_CALL: "off", AGENT402_BUDGET: "0.015", HOLD_TEST_ORIGINS: JSON.stringify({ [new URL(origin).origin]: STUB }), HOLD_TEST_CLOCK: clock },
+          env: { ...process.env, AGENT402_URL: origin, AGENT_KEY: "0x" + "11".repeat(32), SOLANA_AGENT_KEY: "", AGENT402_CREDITS_KEY: "", AGENT402_MAX_PER_CALL: "off", AGENT402_BUDGET: "0.015", AGENT402_CONFIG_DIR: join(dir, `cfg-${new URL(origin).host}`), HOLD_TEST_ORIGINS: JSON.stringify({ [new URL(origin).origin]: STUB }), HOLD_TEST_CLOCK: clock },
         }));
         try {
           seen.failsPaidSigned = 0;

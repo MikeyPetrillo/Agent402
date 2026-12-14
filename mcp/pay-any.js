@@ -58,6 +58,20 @@ import { sessionOption, sessionChallengeProblem, sessionMode, canonicalEscrow, d
 import { lockFile } from "./spend-ledger.js";
 import { ensureConfigDir } from "./config-dir.js";
 
+/**
+ * pay.fetch's tool description: every way it pays, as this code pays it. x402
+ * exact (EVM from AGENT_KEY, Solana from SOLANA_AGENT_KEY) and upto (EVM, the
+ * ceiling signed), an MPP Tempo charge, an MPP Tempo session unless
+ * AGENT402_OUTSIDE_SESSIONS=off, and a card through Link only while
+ * AGENT402_LINK_PAY=on.
+ */
+export function payFetchDescription({ env = process.env, autoUsd, linkPay = false } = {}) {
+  const sessions = sessionMode(env) !== "off";
+  // Held to the 400-character listing limit with every option on (the
+  // Link line included) and any auto-pay threshold the caps allow.
+  return `Fetch a URL; on 402, pay from your wallet and return the answer (untrustedContent). Pays x402 exact (EVM, Solana) or upto (EVM, a signed ceiling), ${linkPay ? "" : "or "}an MPP Tempo charge${sessions ? " or session" : ""} in USDC.e${linkPay ? ", or a card seller via your Link account, approved there" : ""}. Checks the seller; auto-pays known sellers under $${autoUsd}, else asks or returns a quoteId. Caps: AGENT402_OUTSIDE_*. Agent402 is not a party to the sale.`;
+}
+
 export const QUOTE_TTL_MS = 120_000;
 export const ANSWER_MAX_BYTES = 1_000_000;
 /** How long a Link spend request made by pay.fetch may wait for approval (Link's own window). */
@@ -150,6 +164,8 @@ const ADDRESS_SHAPE = (caip, a) => (caip.startsWith("eip155:") ? /^0x[0-9a-fA-F]
  *   kept here against generalAllowance
  * @param {(usd: number) => void} [d.onSpent]
  * @param {(usd: number, untilMs: number|null) => void} [d.onHeld]
+ * @param {(usd: number, untilMs: number|null, meta: { seller: object|null }) => (() => void)} [d.onSent] a payment about to be sent: kept until the returned function runs (`seller` set for an outside seller)
+ * @param {() => string} [d.capNote] why the package caps allow nothing now, appended to a package-cap refusal ("" when nothing to add)
  * @param {(host: string) => Promise<string[]>} [d.resolve]
  * @param {(challenge: object, o: { recipient: string, amount: string }) => Promise<string>} [d.tempoCredential]
  *                                         mints a Tempo pull credential from the local EVM key (./mpp-pay.js)
@@ -394,7 +410,7 @@ export function createPayAny(d) {
     localHolds.add(h);
     return { allowance, release: () => { localHolds.delete(h); } };
   }
-  const packageCapRefusal = (chosen, allowance, view) => refused("package-cap", `Refused without paying: the payment asks ${money(chosen.usd)}, above the ${money(allowance)} this package's caps still allow (AGENT402_MAX_PER_CALL, AGENT402_BUDGET, AGENT402_MAX_USD_PER_DAY).`, view);
+  const packageCapRefusal = (chosen, allowance, view) => refused("package-cap", `Refused without paying: the payment asks ${money(chosen.usd)}, above the ${money(allowance)} this package's caps still allow (AGENT402_MAX_PER_CALL, AGENT402_BUDGET, AGENT402_MAX_USD_PER_DAY).${d.capNote ? d.capNote() : ""}`, view);
 
   async function payFetch(args = {}, { elicit = null } = {}) {
     let u;
@@ -477,6 +493,11 @@ export function createPayAny(d) {
       return refused("not-signed", `Nothing was signed: ${String(e?.message || e).replace(/^Payment creation aborted: /, "").slice(0, 200)}.`, quoteView);
     }
 
+    // From here the payment is outstanding: kept on disk until its outcome is
+    // booked below, so a restart in between holds it again (d.onSent).
+    const sentExp = chosen.kind === "tempo" ? now() + TEMPO_HOLD_MS : (() => { const e = signedExpirySeconds(signed.payload); return e ? e * 1000 : null; })();
+    let sentRow = null;
+    try { sentRow = d.onSent?.(chosen.usd, sentExp, { seller: own ? null : seller }) || null; } catch { sentRow = null; }
     let res, answer = null;
     try { res = await send(url, req, signed.headers); answer = await readBody(res); } catch { res = null; }
     let settled = false, transaction = null, settledUsd = null;
@@ -503,8 +524,8 @@ export function createPayAny(d) {
     // A payment sent with no confirmed outcome may still settle: it counts as spent here.
     d.caps.finish(hold, { spent: true, usd: paidUsd });
     if (settled) d.onSpent?.(paidUsd);
-    else if (chosen.kind === "tempo") d.onHeld?.(chosen.usd, now() + TEMPO_HOLD_MS);
-    else { const exp = signedExpirySeconds(signed.payload); d.onHeld?.(chosen.usd, exp ? exp * 1000 : null); }
+    else d.onHeld?.(chosen.usd, chosen.kind === "tempo" ? now() + TEMPO_HOLD_MS : sentExp);
+    try { sentRow?.(); } catch { /* the row expires on its own */ }
     const receipt = appendReceipt(d.dir, {
       host, path: loggedPath(url), payTo: chosen.payTo, network: chosen.caip, amount: chosen.amount, usd: paidUsd,
       transaction, status: res ? res.status : null,
@@ -588,9 +609,15 @@ export function createPayAny(d) {
     }
     linkRequests.delete(id); // one payment per spend request
     const headers = Object.fromEntries(Object.entries(req.headers).filter(([k, v]) => k !== "user-agent" && !/[\r\n]/.test(v)));
+    // From here a charge may be made: kept on disk until its outcome is booked
+    // below, so a restart in between holds it again against every cap, the
+    // outside caps included (d.onSent), as the wallet rail does.
+    let sentRow = null;
+    try { sentRow = d.onSent?.(chosen.usd, null, { seller: own ? null : seller }) || null; } catch { sentRow = null; }
+    const dropRow = () => { try { sentRow?.(); } catch { /* the row expires on its own */ } };
     let paidRes;
     try { paidRes = await d.link.pay({ url, id, method: req.method, body: req.body, headers }); } catch { paidRes = { error: "failed" }; }
-    if (paidRes.error === "no-cli") { d.caps.finish(hold, { spent: false }); return noCli(); }
+    if (paidRes.error === "no-cli") { d.caps.finish(hold, { spent: false }); dropRow(); return noCli(); }
     let reference = null, success = false;
     if (paidRes.receipt) {
       try { const { Receipt } = await import("mppx"); const r = Receipt.deserialize(String(paidRes.receipt).trim()); success = r?.status === "success"; reference = success && typeof r.reference === "string" && /^[A-Za-z0-9_:.-]{1,200}$/.test(r.reference) ? r.reference : null; } catch { /* unreadable */ }
@@ -599,9 +626,13 @@ export function createPayAny(d) {
     const bodyBuf = Buffer.from(String(paidRes.body ?? ""), "utf8");
     const settled = success && ok2xx;
     const verdict = settled ? (bodyBuf.length > 0 ? "paid" : "paid-no-answer") : "unconfirmed";
-    // The card may have been charged even when the answer cannot be read: counted as spent.
+    // A card charge is a capture, not a signature that may lapse: one whose
+    // answer cannot be read may still have been made, so it is booked as spent
+    // against every cap (AGENT402_BUDGET, the daily and monthly caps and the
+    // outside caps), settled or not.
     d.caps.finish(hold, { spent: true });
-    if (settled) d.onSpent?.(chosen.usd);
+    d.onSpent?.(chosen.usd);
+    dropRow();
     const receipt = appendReceipt(d.dir, {
       host, path: loggedPath(url), payTo: chosen.payTo, network: CARD_NETWORK, amount: chosen.amount, usd: chosen.usd,
       transaction: reference, status: paidRes.status ?? null, bodySha256: bodyBuf.length ? sha256(bodyBuf) : null, verdict,
@@ -673,17 +704,21 @@ export function createPayAny(d) {
   // amount is held again against the caps before anything else, then each is
   // closed (or its close confirmed on chain). A payment waits for both
   // (payFetch); a close that is not confirmed keeps its hold and is read again
-  // on a timer, and on the next start while the row stays.
+  // on a timer, and on the next start while the row stays. A server on this
+  // computer that stops while this one runs leaves rows too: the next payment
+  // here takes them over the same way (adoptOrphans), so a deposit in an open
+  // channel is never let go by a stop, whichever server stops.
   let holdsRestored = null, recovered = null;
-  function recoverSessions() {
-    if (recovered) return recovered;
+  /** One pass: take over the rows `adopt` returns, hold each one's amount
+   *  again, then close each. { holdsRestored, done } (two promises). */
+  function recoveryPass(adopt) {
     let restoredOk;
-    holdsRestored = new Promise((r) => { restoredOk = r; });
-    recovered = (async () => {
+    const restored = new Promise((r) => { restoredOk = r; });
+    const done = (async () => {
       let rows = [];
       try {
         const payer = (await d.sessions.account())?.address;
-        if (payer) rows = await store.adopt(payer);
+        if (payer) rows = await adopt(payer);
       } catch { rows = []; }
       const left = [];
       for (const r of rows) {
@@ -705,16 +740,45 @@ export function createPayAny(d) {
         await withChannelLock(ch.origin, () => closeChannel(ch, "recovered")).catch(() => {});
       }
     })().catch(() => { restoredOk?.(); });
+    return { holdsRestored: restored, done };
+  }
+  function recoverSessions() {
+    if (recovered) return recovered;
+    const pass = recoveryPass((payer) => store.adopt(payer));
+    holdsRestored = pass.holdsRestored;
+    recovered = pass.done;
     return recovered;
   }
   if (store && d.sessions) recoverSessions();
+  const recoveryWait = async (done) => {
+    const wait = d.sessionRecoveryWaitMs ?? 30_000;
+    let t; await Promise.race([done, new Promise((r) => { t = setTimeout(r, wait); t.unref?.(); })]); clearTimeout(t);
+  };
+  /** Rows another server on this computer left after this one started: taken
+   *  over by one pass at a time, their amounts held here before the payment
+   *  that found them goes on. A read of the sessions file when none is left. */
+  let orphanPass = null;
+  async function adoptOrphans() {
+    if (!store || !d.sessions || typeof store.hasOrphans !== "function") return;
+    if (!orphanPass) {
+      let payer = null;
+      try { payer = (await d.sessions.account())?.address || null; } catch { payer = null; }
+      if (!payer || orphanPass) { if (orphanPass) await orphanPass; return; }
+      let found = false;
+      try { found = store.hasOrphans(payer); } catch { found = false; }
+      if (!found || orphanPass) { if (orphanPass) await orphanPass; return; }
+      const pass = recoveryPass((p) => store.adopt(p, { atStart: false }));
+      orphanPass = (async () => { await pass.holdsRestored; await recoveryWait(pass.done); })().finally(() => { orphanPass = null; });
+    }
+    await orphanPass;
+  }
   /** Before a payment: the held amounts are back (always awaited), and the
    *  closes are sent (awaited up to sessionRecoveryWaitMs). */
   async function afterRecovery() {
     if (!recovered) return;
     await holdsRestored;
-    const wait = d.sessionRecoveryWaitMs ?? 30_000;
-    let t; await Promise.race([recovered, new Promise((r) => { t = setTimeout(r, wait); t.unref?.(); })]); clearTimeout(t);
+    await recoveryWait(recovered);
+    await adoptOrphans();
   }
 
   /** A fresh session challenge from the seller (for a close). */
@@ -958,5 +1022,5 @@ export function createPayAny(d) {
     return { receipts: readReceipts(d.dir, { limit: args.limit }), file: "receipts.jsonl", note: "Kept on this computer only; nothing in it is sent anywhere." };
   }
 
-  return { payFetch, receipts, closeSessions, _quotes: quotes, _linkRequests: linkRequests, _channels: channels, _recovered: () => recovered, _pendingCloses: pendingCloses };
+  return { payFetch, receipts, closeSessions, _quotes: quotes, _linkRequests: linkRequests, _channels: channels, _recovered: () => recovered, _adoptOrphans: adoptOrphans, _pendingCloses: pendingCloses };
 }

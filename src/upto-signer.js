@@ -16,6 +16,7 @@
 // address outside the published list, or an answer with no list, is left
 // exactly as the facilitator sent it. EVM addresses compare case-insensitively;
 // base58 and every other family compare and sort exactly as written.
+import { pushAll } from "./spread-safe.js";
 
 const PINNED_FIELDS = ["facilitatorAddress", "feePayer"];
 
@@ -25,7 +26,7 @@ function signersFor(signers, network) {
   const out = [];
   for (const [key, list] of Object.entries(signers)) {
     if (!Array.isArray(list)) continue;
-    if (key === network || key === `${family}:*`) out.push(...list.filter((a) => typeof a === "string"));
+    if (key === network || key === `${family}:*`) pushAll(out, list.filter((a) => typeof a === "string"));
   }
   return out;
 }

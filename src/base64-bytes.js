@@ -9,7 +9,33 @@
  * many texts spell one transaction, and only the decoded bytes are its
  * identity: a size cap, a hash or a decode is applied to these bytes, never to
  * the text's own length or characters.
+ *
+ * Since a payment whose transaction text holds any character outside the
+ * strict alphabet is refused at intake (isStrictBase64Text, read by
+ * src/payment-header.js before any verify or settle), every transaction text a
+ * reader sees is canonical ASCII, on which this reader, Node's own decoder on
+ * every version and the rails' decoders yield the same bytes. This reader
+ * stays for the replay key and the readers no rail consumes, where collapsing
+ * spellings is the point; a reader whose answer must name what a rail
+ * verifies (the Algorand payer and expiry) decodes the way that rail does.
  */
+
+// Standard base64 only: A-Z a-z 0-9 + /, then at most two "=" at the end. No
+// rail this server accepts encodes a transaction in base64url, and no
+// whitespace, "-", "_", inner "=" or character past 0x7F is ever read.
+const STRICT_BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+/**
+ * Whether `text` is a transaction's base64 in the one spelling every decoder
+ * reads alike: a non-empty string of the standard alphabet, padded to a
+ * multiple of four when it carries "=", and never one character past a
+ * multiple of four (which spells no byte). Pure.
+ * @param {unknown} text
+ * @returns {boolean}
+ */
+export function isStrictBase64Text(text) {
+  if (typeof text !== "string" || !text || !STRICT_BASE64.test(text)) return false;
+  return text.includes("=") ? text.length % 4 === 0 : text.length % 4 !== 1;
+}
 
 /**
  * The decoded bytes of `text`, or null when it is not a non-empty string or

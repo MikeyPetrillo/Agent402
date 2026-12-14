@@ -27,6 +27,7 @@
 // fails is not paid, so the next seller is tried only when the failed attempt
 // never committed a payment; one that took the money and then failed ends the
 // call (uncharged to the buyer) rather than paying a second seller.
+import { maxOf, minOf } from "../spread-safe.js";
 import { markUntrusted } from "./provenance.js";
 import { evmCredentialBudgetMs, evmCredentialSettleableMs, evmSellerSignBy, EVM_SELLER_ALLOWANCE_MS } from "../evm-validity.js";
 import { maySpend as realMaySpend, noteSpend as realNoteSpend, adjustSpend as realAdjustSpend, reserveSpend as realReserveSpend, composeReserve, spendRefusalFields } from "../external-spend-guard.js";
@@ -169,7 +170,7 @@ export function normalizeFareSearch(data, params) {
     currency: s(data?.search_parameters?.currency, 8) || "USD",
     offerCount: offers.length,
     offers,
-    lowestPrice: n(insights.lowest_price) ?? (offers.length ? Math.min(...offers.map((o) => o.price)) : null),
+    lowestPrice: n(insights.lowest_price) ?? (offers.length ? minOf(offers.map((o) => o.price)) : null),
     typicalPriceRange: Array.isArray(insights.typical_price_range) ? insights.typical_price_range.map(n).filter((x) => x != null).slice(0, 2) : null,
     priceLevel: s(insights.price_level, 20),
     ...(data.unreadable ? { unreadable: true, note: "the flight data seller's answer could not be read" } : {}),
@@ -281,7 +282,7 @@ export function buildFlightTools({ sellers, pay, now = () => Date.now(), maySpen
   function make(kind) {
     const list = sellers[kind] || [];
     if (!list.length) return null;
-    const worst = Math.max(...list.map((x) => x.maxUsd));
+    const worst = maxOf(list.map((x) => x.maxUsd));
     return async (input, req) => {
       const params = kind === "search" ? validateSearch(input, now()) : validateStatus(input, now());
       const spendPayer = payerFromRequest(req) || (req?.mppTempoSender ? `tempo:${req.mppTempoSender}` : null) || (req?.ip ? `ip:${req.ip}` : null);

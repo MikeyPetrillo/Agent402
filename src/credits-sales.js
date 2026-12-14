@@ -99,10 +99,19 @@ export const creditsFeedbackHref = (keyId) => `mailto:${CREDITS_HELP_EMAIL}?subj
 // only. A payment made with it is handled whichever way the switch reads
 // (src/credits.js walletOfCharge).
 export const creditsCryptoOn = () => creditsSalesEnabled() && String(process.env.CREDITS_CRYPTO || "").trim() === "on";
-/** How credits are bought, as every surface that says it words it. */
-export const creditsPayPhrase = () => (creditsCryptoOn() ? "card or crypto (USDC)" : "card");
-/** The short form, for labels and headings ("card" or "card or crypto"). */
-export const creditsPayShort = () => (creditsCryptoOn() ? "card or crypto" : "card");
+/** The words for every method the pack and top-up checkouts offer beyond the
+ *  card and the stablecoin switch: the account's payment method settings
+ *  decide them (wallets and Link among them; pay later is always excluded,
+ *  creditsCheckoutMethodFields), so no sentence names them one by one or
+ *  says card alone. */
+export const CREDITS_OTHER_METHODS = "another method the checkout offers";
+/** How credits are bought, as every surface that says it words it. `noCrypto`
+ *  for a checkout that excludes the stablecoin method whatever the switch
+ *  says (the directory connector's sign-in). */
+export const creditsPayPhrase = ({ noCrypto = false } = {}) => (creditsCryptoOn() && !noCrypto ? `card, crypto (USDC) or ${CREDITS_OTHER_METHODS}` : `card or ${CREDITS_OTHER_METHODS}`);
+/** The short form, for buttons and headings ("Buy by card"): it names the
+ *  first method only, and the sentence beside it is the long form. */
+export const creditsPayShort = ({ noCrypto = false } = {}) => (creditsCryptoOn() && !noCrypto ? "card or crypto" : "card");
 /** Buy now, pay later methods a credits checkout never offers: stored value
  *  bought on a pay-later plan is barred by those providers and invites
  *  disputes. Every pay-later type Stripe's Checkout accepts in
@@ -114,8 +123,10 @@ export const creditsPayShort = () => (creditsCryptoOn() ? "card or crypto" : "ca
 export const CREDITS_EXCLUDED_PAY_LATER = Object.freeze(["affirm", "afterpay_clearpay", "alma", "billie", "klarna", "scalapay", "sequra", "sunbit", "zip"]);
 /** What a pack or top-up checkout sends Stripe about payment methods: the pay
  *  later methods are always excluded; off, the stablecoin method is excluded
- *  too, so no checkout offers what no page says. */
-export const creditsCheckoutMethodFields = () => ({ excluded_payment_method_types: [...(creditsCryptoOn() ? [] : ["crypto"]), ...CREDITS_EXCLUDED_PAY_LATER] });
+ *  too, so no checkout offers what no page says. `noCrypto` excludes it
+ *  whatever the switch says: the directory connector's sign-in, whose page
+ *  names card only (src/mcp-oauth-page.js cardOnly). */
+export const creditsCheckoutMethodFields = ({ noCrypto = false } = {}) => ({ excluded_payment_method_types: [...(creditsCryptoOn() && !noCrypto ? [] : ["crypto"]), ...CREDITS_EXCLUDED_PAY_LATER] });
 /** Whether a checkout offers personal use: the switch, and a buyer the CDN
  *  places in the US (src/buyer-location.js); with CREDITS_PERSONAL_ALL, any
  *  buyer the CDN does not place in a sanctioned region. */
@@ -140,7 +151,7 @@ export const personalUseTerms = () => {
 
 // The terms version a credits checkout records (the date printed on /terms;
 // scripts/test-nc-sales-tax.js checks they match).
-export const TERMS_VERSION = "2026-12-10";
+export const TERMS_VERSION = "2026-12-12";
 
 // Hard ceilings in code: credits stay a small, closed-loop balance spent only
 // on our own services whatever the settings say. A setting may lower either

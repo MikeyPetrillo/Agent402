@@ -70,7 +70,6 @@ export function operatorPage(baseUrl, data) {
 
   const extraCss = `
 .op-wrap{max-width:1180px;margin:0 auto;padding:56px 30px}
-.op-h1{font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.96;margin:0 0 6px}
 .op-sub{color:var(--muted);margin:0 0 22px;font-size:var(--fs-md);line-height:1.55}
 .op-sub a{color:var(--accent);text-decoration:none}
 .op-sub a:hover{text-decoration:underline}
@@ -97,6 +96,8 @@ td.op-pow{color:var(--t-cyan)}
 td.op-hb{color:var(--t-violet)}
 td.op-rev{color:var(--accent);font-weight:600}
 td.op-muted{color:var(--on-panel-dim)}
+td.op-empty{padding:var(--sp-5);text-align:center}
+.op-empty-li{text-align:center;color:var(--on-panel-dim);padding:var(--sp-4)}
 td a{color:var(--on-panel);text-decoration:none}
 td a:hover{color:var(--accent)}
 .op-tbody-scroll{max-height:560px;overflow:auto}
@@ -109,7 +110,6 @@ td a:hover{color:var(--accent)}
 .op-badge{display:inline-block;font-family:var(--font-mono);font-size:var(--fs-2xs);font-weight:600;padding:1px 6px;margin-left:6px;letter-spacing:.04em;vertical-align:middle}
 .op-badge-pow{background:rgba(124,179,224,.12);color:var(--t-cyan);border:1px solid rgba(124,179,224,.3)}
 .op-badge-wallet{background:rgba(111,174,141,.12);color:var(--ok);border:1px solid rgba(111,174,141,.3)}
-@media(max-width:600px){.op-h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl) !important}}
 `;
 
   // Auth is the /__operator session cookie (set by the POST login form),
@@ -119,7 +119,7 @@ td a:hover{color:var(--accent)}
   const body = `
 <div class="op-wrap">
 
-<h1 class="op-h1">Operator dashboard</h1>
+<h1 class="ml-h1-display op-h1">Operator dashboard</h1>
 <p class="op-sub">Per-tool usage, settlement split, and live activity. Auto-refreshes every 10s. Not public - gated by <code>AGENT402_OPERATOR_TOKEN</code>. <a href="/__operator/wishes">Agent demand</a> · <a href="/__operator/revenue-by-source">Revenue by source</a> · <form method="POST" action="/__operator/logout" style="display:inline;margin:0"><button type="submit" style="background:none;border:0;padding:0;color:var(--accent);font:inherit;cursor:pointer">Log out</button></form></p>
 
 <div class="op-grid">

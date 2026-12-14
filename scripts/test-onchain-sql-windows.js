@@ -14,7 +14,9 @@
 //
 //   node scripts/test-onchain-sql-windows.js     (offline)
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { minOf } from "./lib/spread-safe.js";
 import { generateKeyPairSync } from "node:crypto";
+import { oursMs } from "./lib/ours-clock.js";
 
 const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
 process.env.CDP_API_KEY_ID = "organizations/test/apiKeys/test";
@@ -64,7 +66,7 @@ globalThis.fetch = async (url, init = {}) => {
   if (failDay === day) return new Promise((r) => setTimeout(() => r(J(502, { errorMessage: "Bad Gateway" })), 60));
   const desc = /ORDER BY "?block_time"? DESC/i.test(q);
   const limits = [...q.matchAll(/\bLIMIT (\d+)/g)].map((m) => Number(m[1]));
-  const cap = limits.length ? Math.min(...limits) : Infinity;
+  const cap = limits.length ? minOf(limits) : Infinity;
   const rows = [];
   for (let i = 0; i < rowsPerDay; i++) rows.push({ block_time: new Date(from + Math.floor((i + 0.5) * DAY / rowsPerDay)).toISOString(), day });
   if (desc) rows.reverse();
@@ -226,7 +228,7 @@ try {
       `SELECT ${id}( FROM solana.instructions WHERE block_time > now() - INTERVAL 5 DAY`,
     ];
     let worst = 0;
-    for (const q of hostile) { let best = Infinity; for (let i = 0; i < 3; i++) { const t = performance.now(); dayWindowPlan(q); best = Math.min(best, performance.now() - t); } worst = Math.max(worst, best); }
+    for (const q of hostile) { let best = Infinity; for (let i = 0; i < 3; i++) { const t = oursMs(); dayWindowPlan(q); best = Math.min(best, oursMs() - t); } worst = Math.max(worst, best); }
     ok(worst < 50, `a ${id.length.toLocaleString("en-US")}-character identifier is planned in under 50 ms (worst ${worst.toFixed(1)} ms)`);
     ok(dayWindowPlan(`SELECT tx_id FROM solana.instructions WHERE block_time > now() - INTERVAL 5 DAY AND welchttest(a, b) > 0`) === null && dayWindowPlan(`SELECT ${"f".repeat(70)}(x) FROM solana.instructions WHERE block_time > now() - INTERVAL 5 DAY`) === null, "an aggregate named on the list, and a function name too long to read, are not split");
     ok(dayWindowPlan("SELECT tx_id, lower(tx_signer) FROM solana.instructions WHERE block_time > now() - INTERVAL 5 DAY") !== null, "an ordinary function call is still split");
@@ -287,9 +289,9 @@ try {
   {
     reset();
     const longName = `SELECT ${"a".repeat(59_000)}test(tx_id) FROM solana.instructions WHERE block_time > now() - INTERVAL ${SQL_WINDOW_MAX_DAYS} DAY`;
-    const t0 = performance.now();
+    const t0 = oursMs();
     const p = dayWindowPlan(longName, Date.now());
-    const planMs = performance.now() - t0;
+    const planMs = oursMs() - t0;
     ok(planMs < 250, `a 59,000-character identifier is read in bounded time (${planMs.toFixed(1)} ms)`);
     const t1 = performance.now();
     const r = await sql(longName).catch((x) => x);
@@ -302,9 +304,9 @@ try {
       `SELECT ${id}( FROM solana.instructions WHERE block_time > now() - INTERVAL ${SQL_WINDOW_MAX_DAYS} DAY`,
     ]) {
       reset();
-      const t = performance.now();
+      const t = oursMs();
       const plan = dayWindowPlan(q);
-      const planMs = performance.now() - t;
+      const planMs = oursMs() - t;
       const out = await sql(q).catch((x) => x);
       const walked = !!out?.windowed;
       ok(planMs < 50 && (walked ? out.windowed.daysRead >= 1 && sent.length <= SQL_WINDOW_MAX_QUERIES && sortedAsc(out.rows) : out?.statusCode === 422 && sent.length === 1), `a ${id.length.toLocaleString("en-US")}-character identifier: planned in ${planMs.toFixed(1)} ms, ${walked ? `walked ${out.windowed.daysRead} days in order` : "answered as onchain-sql"} (${sent.length} queries)`);

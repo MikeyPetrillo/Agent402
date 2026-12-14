@@ -20,6 +20,7 @@
 //   { payments, totalUsd, external: [{ when, usd, payer, tx }] }
 //
 // Best-effort: flaky public RPCs → empty result, exit 0 (never fail the heartbeat).
+import { pushAll } from "./lib/spread-safe.js";
 import { fileURLToPath } from "node:url";
 import { blocksForSeconds, blockTimeChanges, refreshBlockMs } from "../src/chain-block-time.js";
 import { rpcHeaderReader } from "../src/block-clock.js";
@@ -263,7 +264,7 @@ async function main() {
         address: USDC,
         topics: [TRANSFER, null, pad(WALLET)],
       }]);
-      if (Array.isArray(part)) logs.push(...part);
+      if (Array.isArray(part)) pushAll(logs, part);
     } catch (e) {
       missedChunks++;
       log(`getLogs chunk ${i + 1}/${LOG_CHUNKS} failed (continuing): ${e.message}`);

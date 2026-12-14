@@ -62,7 +62,7 @@ const kind = { name: "GatewayWalletBatched", version: "1", verifyingContract: "0
 const wallets = { walletAddress: "0x" + "ab".repeat(20), solanaWallet: "So1ana1111111111111111111111111111111111111", stellarWallet: "G" + "A".repeat(55), algorandWallet: "A".repeat(58) };
 const prodRails = { ...wallets, evmCaip2: EVM, svmCaip2: [SOL], stellarCaip2: [XLM], avmCaip2: [ALGO], uptoCaip2: [BASE], gatewayKinds: new Map([[BASE, kind], [ARC, kind]]) };
 const widest = { ...wallets, evmCaip2: [...EVM, BNB], svmCaip2: [SOL], stellarCaip2: [XLM], avmCaip2: [ALGO], uptoCaip2: [...EVM, BNB], gatewayKinds: new Map([...EVM, BNB].map((c) => [c, kind])), batchCaip2: [...EVM, BNB] };
-ok(EVM.length === 11, `production's EVM rail set has 11 chains (${EVM.length})`);
+ok(EVM.length === 8 && !["eip155:10", "eip155:1329", "eip155:43114"].some((c) => EVM.includes(c)), `production's EVM rail set has 8 chains, none of the removed three (${EVM.length})`);
 
 const label = (a) => `${a.scheme}${a.extra?.name === "GatewayWalletBatched" ? "(gateway)" : ""}@${a.network}`;
 for (const [name, rails] of [["production's rails", prodRails], ["the widest rail set", widest]]) {
@@ -79,21 +79,27 @@ for (const [name, rails] of [["production's rails", prodRails], ["the widest rai
 // Production's rails, route by route.
 {
   const qr = acceptsForItem(defs.find((d) => d.slug === "qr"), prodRails);
-  ok(qr.length === 16 && !qr.some((a) => a.scheme === "upto"), `a fixed-price route offers 16 accepts and no upto (${qr.length}: ${qr.map(label).join(" ")})`);
+  ok(qr.length === 13 && !qr.some((a) => a.scheme === "upto"), `a fixed-price route offers 13 accepts and no upto (${qr.length}: ${qr.map(label).join(" ")})`);
   ok(qr.filter((a) => a.extra?.name === "GatewayWalletBatched").length === 2, "and keeps both Gateway batched accepts");
   ok([SOL, XLM, ALGO].every((n) => qr.some((a) => a.network === n)), "and every non-EVM rail");
   const chat = acceptsForItem(defs.find((d) => d.slug === "v1-chat"), prodRails);
-  ok(chat.length === 16 && chat.some((a) => a.scheme === "upto" && a.network === BASE), `a /v1 chat route keeps upto on Base within 16 (${chat.length}: ${chat.map(label).join(" ")})`);
+  ok(chat.length === 14 && chat.some((a) => a.scheme === "upto" && a.network === BASE), `a /v1 chat route keeps upto on Base (${chat.length}: ${chat.map(label).join(" ")})`);
   ok(chat.filter((a) => a.extra?.name === "GatewayWalletBatched").length === 2, "and keeps both Gateway batched accepts (Base and Arc)");
-  ok(!chat.some((a) => a.scheme === "exact" && a.network === "eip155:10" && !a.extra?.verifyingContract), "and gives up OP Mainnet's plain exact accept first (CAP_DROP_FIRST, the owner's choice)");
-  ok(qr.some((a) => a.scheme === "exact" && a.network === "eip155:10"), "control: a fixed-price route at 16 keeps OP Mainnet");
-  // The Lightning entry is added AFTER the paywall builds its list
-  // (src/x402-lnbtc.js); the final header is held to the cap too.
+  // The drop-first mechanism stays (CAP_DROP_FIRST is empty since
+  // 2026-12-14): a list over the cap gives up a named plain accept first,
+  // keeps a Gateway accept on the same network, then cuts the tail.
   {
-    const { capAccepts } = await import("../src/accepts-cap.js");
+    const { capAccepts, CAP_DROP_FIRST } = await import("../src/accepts-cap.js");
+    ok(Array.isArray(CAP_DROP_FIRST) && CAP_DROP_FIRST.length === 0, "CAP_DROP_FIRST is empty");
+    const filler = Array.from({ length: 15 }, (_, i) => ({ scheme: "exact", network: `eip155:${900000 + i}` }));
+    const named = { scheme: "exact", network: "eip155:900003" };
+    const list = [...filler, { scheme: "exact", network: "eip155:900003", extra: { verifyingContract: "0xbe" } }, { scheme: "exact", network: "tail:1" }];
+    const out = capAccepts(list, [named]);
+    ok(out.length === 16 && !out.some((a) => a.network === named.network && !a.extra) && out.some((a) => a.network === named.network && a.extra) && out.some((a) => a.network === "tail:1"), "control: a named drop-first accept goes first and the tail is kept");
+    ok(capAccepts(list).length === 16 && !capAccepts(list).some((a) => a.network === "tail:1"), "with nothing named, the tail is cut");
     const ln = { scheme: "exact", network: "lnbtc:000000000019d6689c085ae165831e93" };
     const withLn = capAccepts([...qr, ln]);
-    ok(withLn.length === 16 && withLn.some((a) => a.network === ln.network) && !withLn.some((a) => a.network === "eip155:10" && !a.extra?.verifyingContract), `a 16-accept route plus the Lightning entry stays at 16, keeps Lightning and gives up OP Mainnet's plain accept (${withLn.length})`);
+    ok(withLn.length === qr.length + 1 && withLn.some((a) => a.network === ln.network), `a fixed-price route plus the Lightning entry keeps every accept (${withLn.length})`);
     const lnSrc = readFileSync(new URL("../src/x402-lnbtc.js", import.meta.url), "utf8");
     ok(/capAccepts\(\[\.\.\.pr\.accepts, offer\.__lnbtcAccept\]\)/.test(lnSrc), "src/x402-lnbtc.js caps the list after adding its entry");
   }
@@ -116,6 +122,7 @@ for (const [name, rails] of [["production's rails", prodRails], ["the widest rai
   keep("v1-chat-auto-gemini", "its handler names the metered amount");
   keep("image-describe", "priced per request: quote");
   keep("onchain-sql", "an unread share is charged less");
+  keep("onchain-sql-v2", "an unread share is charged less");
   keep("funding-screener", "an unread share is charged less");
   // chargesActualSpend, as decide-execute declares it (built only with the
   // decide service configured; the boot below reads the live route).
@@ -135,6 +142,56 @@ for (const [name, rails] of [["production's rails", prodRails], ["the widest rai
   for (const slug of ["qr", "whois", "v1-embeddings", "v1-images", "uuid"]) {
     const d = defs.find((x) => x.slug === slug);
     ok(d && !offersUpto(d), `${slug} (fixed price) does not offer upto`);
+  }
+}
+
+// ---- 2b. production's switches cut nothing -----------------------------------
+// With the switches production sets (the Base channel accept, X402_BATCH_
+// SETTLEMENT_NETWORKS=eip155:8453; CASHCAT; the x402 lnbtc entry on GET
+// routes) every route's announced list fits the cap: the report the paywall
+// logs and serves (summarizeCapDrops) reads none. A tail cut would need its
+// accept named in ACCEPTED_TAIL_CUTS (src/accepts-cap.js), empty today.
+{
+  const { announcedAcceptsForItem, enabledNetworks, RETIRED_PAYMENT_NETWORKS } = await import("../src/payments.js");
+  const { summarizeCapDrops, ACCEPTED_TAIL_CUTS, capAccepts } = await import("../src/accepts-cap.js");
+  const { setCashcatAccept, isCashcatOption } = await import("../src/cashcat-accept.js");
+  const { lightningOfferRefusal } = await import("../src/lightning-rail.js");
+  const { hasLastingEffect } = await import("../src/hangup-forgiveness.js");
+  const { LNBTC_MAINNET } = await import("../src/x402-lnbtc.js");
+  const LN = { scheme: "exact", network: LNBTC_MAINNET };
+  const priceUsd = (d) => Number(String(d.price ?? "").replace(/[^0-9.]/g, "")) || 0;
+  const lnbtcFor = (d) => typeof d.route === "string" && d.route.startsWith("GET ") && typeof d.quote !== "function" && priceUsd(d) > 0
+    && !lightningOfferRefusal({ priceUsd: priceUsd(d), slug: d.slug, identityBound: !!d.identityBound, longRunning: !!d.longRunning, lastingEffect: hasLastingEffect(d.slug), paysThirdParty: !!d.paysThirdPartySeller }, { path: d.route.slice(4) });
+  const reportFor = (rails, { lnbtc } = {}) => {
+    let max = 0;
+    const r = summarizeCapDrops(defs.map((d) => {
+      const ln = lnbtc && lnbtcFor(d);
+      const announced = ln ? [...announcedAcceptsForItem(d, rails), LN] : announcedAcceptsForItem(d, rails);
+      max = Math.max(max, announced.length);
+      return { route: d.route, announced, offered: ln ? capAccepts([...acceptsForItem(d, rails), LN]) : acceptsForItem(d, rails) };
+    }), { isCashcat: isCashcatOption });
+    return { ...r, max };
+  };
+  setCashcatAccept({ quoter: { kick() {} }, treasury: wallets.walletAddress });
+  try {
+    const channelOn = { ...prodRails, batchCaip2: [BASE] };
+    const prod = reportFor(channelOn, { lnbtc: true });
+    ok(ACCEPTED_TAIL_CUTS.length === 0, "ACCEPTED_TAIL_CUTS is empty");
+    ok(prod.status === "none" && prod.routesCut === 0 && !prod.byOrder.length && !prod.tail.length, `production's switches: the cap cuts nothing on any route (${prod.status}, ${prod.routesCut} of ${prod.routes} routes cut)`);
+    ok(prod.max === MAX_ACCEPTS_PER_402, `the longest announced list is exactly ${MAX_ACCEPTS_PER_402} (${prod.max})`);
+    // The control: the rail set before 2026-12-14 (with OP Mainnet, Sei and
+    // Avalanche) is over the cap with the same switches, so the report and
+    // this guard do see a cut when there is one.
+    const old = reportFor({ ...channelOn, evmCaip2: [...EVM, "eip155:43114", "eip155:1329", "eip155:10"] }, { lnbtc: true });
+    ok(old.status === "tail-cut" && old.tail.length > 0 && old.tail.every((r) => !r.accepted) && old.max > MAX_ACCEPTS_PER_402, `control: with the three removed rails the same switches cut past the order (${old.tail.map((r) => `${r.key} x${r.routes}`).join(", ")}; longest ${old.max})`);
+    // The removed networks are dropped by code whatever PAYMENT_NETWORKS lists.
+    const prior = process.env.PAYMENT_NETWORKS;
+    process.env.PAYMENT_NETWORKS = "base,polygon,sei,optimism,avalanche,celo";
+    const nets = enabledNetworks("base");
+    if (prior === undefined) delete process.env.PAYMENT_NETWORKS; else process.env.PAYMENT_NETWORKS = prior;
+    ok(JSON.stringify(RETIRED_PAYMENT_NETWORKS) === JSON.stringify(["avalanche", "sei", "optimism"]) && !nets.some((n) => RETIRED_PAYMENT_NETWORKS.includes(n)) && nets.includes("polygon") && nets.includes("celo"), `a PAYMENT_NETWORKS that still lists sei, optimism and avalanche configures neither of them (${nets.join(",")}); the others stand`);
+  } finally {
+    setCashcatAccept(null);
   }
 }
 
@@ -173,7 +230,7 @@ try {
     timeoutMs: 90_000,
     env: {
       FREE_MODE: "", NODE_ENV: "test", NETWORK: "base", BASE_URL: "https://agent402.tools",
-      PAYMENT_NETWORKS: "base,polygon,arbitrum,monad,avalanche,sei,optimism,robinhood,celo,ink,arc,solana,stellar,algorand",
+      PAYMENT_NETWORKS: "base,polygon,arbitrum,monad,avalanche,sei,optimism,robinhood,celo,ink,arc,solana,stellar,algorand", // the variable as production sets it today: the removed three are dropped by code
       WALLET_ADDRESS: "0x000000000000000000000000000000000000dEaD",
       SOLANA_WALLET_ADDRESS: "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin",
       STELLAR_WALLET_ADDRESS: stellarSdk.Keypair.random().publicKey(),
@@ -204,10 +261,10 @@ const acceptsOn = async (method, path) => {
 if (srv) {
   try {
     const named = [
-      ["GET", "/api/qr?data=x", 16, false],
-      ["GET", "/api/whois?domain=example.com", 16, false],
-      ["GET", "/api/screenshot?url=https://example.com", 16, false],
-      ["POST", "/v1/chat/completions", 16, true],
+      ["GET", "/api/qr?data=x", 13, false],
+      ["GET", "/api/whois?domain=example.com", 13, false],
+      ["GET", "/api/screenshot?url=https://example.com", 13, false],
+      ["POST", "/v1/chat/completions", 14, true],
       // Sold on upto alone (a multi-page run is settled for the pages read).
       ["POST", "/api/room-types-batch", null, true],
       ["POST", "/api/decide/execute", null, true],
@@ -233,12 +290,32 @@ if (srv) {
         if (!accepts) continue;
         read.push(t.slug);
         if (accepts.length > MAX_ACCEPTS_PER_402) over.push(`${t.slug}=${accepts.length}`);
-        if (accepts.some((a) => a.scheme === "upto") && !t.quoted && !/^v1-chat|^embed|^transcribe|^v1-audio-transcriptions|^tts|^onchain-sql$|^funding-screener$|^decide-execute$|^room-types-batch$|^image-describe$|^site-crawl-large$/.test(t.slug)) fixedUpto.push(t.slug);
+        if (accepts.some((a) => a.scheme === "upto") && !t.quoted && !/^v1-chat|^embed|^transcribe|^v1-audio-transcriptions|^tts|^onchain-sql$|^onchain-sql-v2$|^funding-screener$|^decide-execute$|^room-types-batch$|^image-describe$|^site-crawl-large$/.test(t.slug)) fixedUpto.push(t.slug);
       }
     }));
     ok(read.length >= 400, `read ${read.length} unpaid 402s`);
     ok(over.length === 0, `every 402 holds at most ${MAX_ACCEPTS_PER_402} accepts${over.length ? ` (${over.slice(0, 10).join(", ")})` : ""}`);
     ok(fixedUpto.length === 0, `no fixed-price route's 402 offers upto${fixedUpto.length ? ` (${fixedUpto.slice(0, 10).join(", ")})` : ""}`);
+
+    // Nothing is cut and the removed networks are nowhere: the variable
+    // still lists them, the boot drops them by code and says so.
+    const log = srv.log();
+    const line = (log.match(/Accepting USDC on: [^\n]*/) || [""])[0];
+    ok(/ - cap-dropped: none$/.test(line) && !/\b(sei|optimism|avalanche)\b/.test(line), `the boot line offers none of the three and the cap drops nothing (${line.slice(-160)})`);
+    ok(/PAYMENT_NETWORKS lists avalanche, sei, optimism: removed by code, not offered/.test(log), "the boot log names them removed by code");
+    const gs = await (await fetch(`${srv.url}/api/gateway-status`)).json();
+    ok(gs.capDropped?.status === "none" && Object.keys(gs.capDropped).length === 1, `/api/gateway-status capDropped reads none (${JSON.stringify(gs.capDropped)})`);
+    const wk = await (await fetch(`${srv.url}/.well-known/x402`)).json();
+    ok(!wk.payment?.x402?.capDropped && !wk.payment.x402.networks.some((n) => ["sei", "optimism", "avalanche"].includes(n)), `/.well-known/x402 lists none of them and no cap block (${wk.payment.x402.networks.join(",")})`);
+    ok(!pricing.payment?.capDroppedNetworks && !pricing.payment.networks.some((n) => ["sei", "optimism", "avalanche"].includes(n)), "/api/pricing payment lists none of them");
+    const llms = await (await fetch(`${srv.url}/llms.txt`)).text();
+    ok(!/left out of the 402/.test(llms), "/llms.txt carries no cap sentence");
+    const gone = [];
+    for (const [method, path] of [["POST", "/v1/chat/completions"], ["GET", "/api/qr?data=x"]]) {
+      const { accepts } = await acceptsOn(method, path);
+      if (accepts.some((a) => ["eip155:10", "eip155:1329", "eip155:43114"].includes(a.network))) gone.push(path);
+    }
+    ok(gone.length === 0, `no 402 offers eip155:10, eip155:1329 or eip155:43114${gone.length ? ` (${gone.join(", ")})` : ""}`);
   } finally {
     try { srv.child.kill("SIGKILL"); } catch { /* gone */ }
   }

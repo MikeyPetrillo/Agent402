@@ -223,11 +223,21 @@ export const X_SEARCH_STATUS_READ_MS = 400;
 // store is asked again after X_SEARCH_STATUS_RETRY_MS instead of the 30 s reuse.
 // Past that age, or with no good read since boot, the word reads unknown.
 export const X_SEARCH_STATUS_LAST_GOOD_MS = 5 * 60_000;
+// The first read after boot opens the store's connection (a pool connection,
+// a TLS handshake), which a warm read never waits on, so it alone is given
+// X_SEARCH_STATUS_COLD_READ_MS: the first word after a cold start is read from
+// the store instead of reading unknown because the connection was still
+// opening. Every later read keeps X_SEARCH_STATUS_READ_MS.
+export const X_SEARCH_STATUS_COLD_READ_MS = 2_500;
+let coldReadDone = false;
 export const X_SEARCH_STATUS_RETRY_MS = 5_000;
 let storedToday = { day: null, reads: 0, at: 0, ok: false, landed: new Set() };
 // The last read the store answered: its time, each day's stored reads and the batch ids it listed.
 let lastGood = null;
 let statusRead = null;
+// Bumped by the test reset: a read started before a reset never writes into
+// the state after it.
+let generation = 0;
 const readsOf = (day) => LANES.reduce((a, l) => a + (Number(day?.[l]?.authorReads) || 0), 0);
 
 // Day d's figure from a read's stored days, with each batch this process
@@ -293,10 +303,14 @@ function refreshStoredToday(d, now) {
   const elu0 = performance.eventLoopUtilization();
   const { promise, timing } = measureStateDbRead(() => docOf().read({ quiet: true }));
   let thrown = null;
-  statusRead = withLoopDeadline(promise, X_SEARCH_STATUS_READ_MS, DEADLINE)
+  const budget = coldReadDone ? X_SEARCH_STATUS_READ_MS : X_SEARCH_STATUS_COLD_READ_MS;
+  coldReadDone = true;
+  const gen = generation;
+  const read = withLoopDeadline(promise, budget, DEADLINE)
     .catch((e) => { thrown = e; return null; })
     .then((r) => {
-      statusRead = null;
+      if (gen !== generation) return;
+      if (statusRead === read) statusRead = null;
       if (r === DEADLINE || !r?.ok) {
         const elu = performance.eventLoopUtilization(elu0);
         noteReadFailure({
@@ -329,7 +343,8 @@ function refreshStoredToday(d, now) {
       const { reads, landed } = storedFigure(readsByDay, ids, d);
       storedToday = { day: d, reads, at: now, ok: true, landed };
     });
-  return statusRead;
+  statusRead = read;
+  return read;
 }
 
 /**
@@ -343,7 +358,18 @@ function refreshStoredToday(d, now) {
 export async function xSearchAuthorsStatus({ now = Date.now(), full = false } = {}) {
   const d = utcDay(now);
   const reuse = storedToday.ok && !storedToday.lastGoodAt ? STATUS_READ_TTL_MS : X_SEARCH_STATUS_RETRY_MS;
-  if (storedToday.day !== d || now - storedToday.at >= reuse) await refreshStoredToday(d, now);
+  if (storedToday.day !== d || now - storedToday.at >= reuse) {
+    // A status request waits on the store only when it has no figure to
+    // answer with: today's figure from a good read, or from the last good
+    // read inside X_SEARCH_STATUS_LAST_GOOD_MS. Otherwise the read runs in the
+    // background and this request answers from the figure it has (the stored
+    // figure only grows within a day, and this process's own counts are added
+    // below), so a store that is slow under load never holds a status request
+    // (it read 400 ms deadlines under load, 2026-12-11).
+    const standing = storedToday.ok && storedToday.day === d && now - (storedToday.lastGoodAt ?? storedToday.at) <= X_SEARCH_STATUS_LAST_GOOD_MS;
+    const read = refreshStoredToday(d, now);
+    if (!standing) await read;
+  }
   // A batch being written counts too (the alarm errs toward alert while a
   // write is in flight), so a flush never dips the figure.
   const inflight = inflightId && !(storedToday.ok && storedToday.landed.has(inflightId)) ? readsOf(inflightBatch?.[d]) : 0;
@@ -355,7 +381,9 @@ export async function xSearchAuthorsStatus({ now = Date.now(), full = false } = 
   return { status, authorReadsToday: reads, alertAbove: mark, scope, ...(scope === "last-good" ? { lastGoodAgeMs: Math.max(0, now - storedToday.lastGoodAt) } : {}), readFailures: xSearchReadFailures() };
 }
 
+/** Test seam: the status read in flight, if any (resolves when it has landed). */
+export function _xSearchStatusReadForTest() { return statusRead || Promise.resolve(); }
 /** Test seam. */
-export function _resetXSearchStats() { readFailures.counts = { deadline: 0, error: 0 }; readFailures.recent = []; pending = {}; inflightBatch = null; inflightId = null; landedLocal.clear(); statusRead = null; lastGood = null; if (timer) { clearInterval(timer); timer = null; } doc = null; storedToday = { day: null, reads: 0, at: 0, ok: false, landed: new Set() }; }
+export function _resetXSearchStats() { generation++; readFailures.counts = { deadline: 0, error: 0 }; readFailures.recent = []; pending = {}; inflightBatch = null; inflightId = null; landedLocal.clear(); statusRead = null; lastGood = null; coldReadDone = false; if (timer) { clearInterval(timer); timer = null; } doc = null; storedToday = { day: null, reads: 0, at: 0, ok: false, landed: new Set() }; }
 /** Test seam: the document the module reads and writes. */
 export function _xSearchStatsDoc() { return docOf(); }

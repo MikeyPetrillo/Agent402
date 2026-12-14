@@ -16,6 +16,7 @@
 //   - a change that throws, or edits an entry in place, fails alone.
 // Requires STATE_DATABASE_URL (CI fails without it).
 import "./lib/own-stats.js"; // a stats store of this suite's own (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 import { spawn, fork, execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, mkdirSync, symlinkSync, rmSync } from "node:fs";
@@ -215,8 +216,8 @@ try {
     for (let i = 0; i < 9; i++) { const e = intentOf(); const t0 = performance.now(); await lean.intent(e); times.push(performance.now() - t0); sizes.push(lean.writeStats().bytes); }
     const per = sizes.map((x, i) => x - (i ? sizes[i - 1] : sizes[0])).slice(1);
     times.sort((a, b) => a - b);
-    console.log(`  (a write at ${lean.size()} entries: ${Math.max(...per)} bytes at most, median ${times[4].toFixed(1)} ms)`);
-    ok(lean.size() === 2000 && per.every((b) => b > 0 && b < 2048), `as shipped, a paid call's write at 2,000 open entries carries its own entry only (${Math.max(...per)} bytes at most, not the whole book)`);
+    console.log(`  (a write at ${lean.size()} entries: ${maxOf(per)} bytes at most, median ${times[4].toFixed(1)} ms)`);
+    ok(lean.size() === 2000 && per.every((b) => b > 0 && b < 2048), `as shipped, a paid call's write at 2,000 open entries carries its own entry only (${maxOf(per)} bytes at most, not the whole book)`);
     const head = (await sdb.documents.get(SIZE_DOC))?.body || {};
     ok(!Object.hasOwn(head, ROWS_MARK) && REFERRAL_BOOK_PARTS.every((p) => !Object.hasOwn(head, p)), `as shipped, the head holds no mirror of the book (keys: ${Object.keys(head).join(",")})`);
   }

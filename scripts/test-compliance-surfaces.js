@@ -11,7 +11,10 @@
 //     renewal until canceled and the online cancel path, and the thanks page
 //     shows the same renewal sentence as the storefront;
 //   - copyright: /terms names a designated agent (email, phone, postal
-//     address when set) and the notice and counter-notice steps.
+//     address when set) and the notice and counter-notice steps;
+//   - abuse reports: /terms Enforcement and /privacy Abuse say what a report
+//     needs and what never to send, and /privacy says provider reports are
+//     acted on, each inside its own section.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -40,6 +43,18 @@ const sec = await import("../src/security-headers.js");
 const strip = (h) => stripScripts(h).replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ");
 const terms = termsPage(BASE), termsText = strip(terms);
 const privacy = privacyPage(BASE), privacyText = strip(privacy);
+
+// Abuse reports: the reporting guidance, inside each page's own section.
+{
+  const GUIDE = "A report is most useful with the time of the request, the paying wallet or transaction, and the route it used. Never send a wallet key, a password, or a copy of an image or file showing child sexual exploitation: describe it and tell us where you saw it.";
+  const section = (text, from, to) => { const i = text.indexOf(from), j = text.indexOf(to, i + 1); return i >= 0 && j > i ? text.slice(i, j) : ""; };
+  const enforcement = section(termsText, "Enforcement We may refuse service", "The published index");
+  const abuse = section(privacyText, "Abuse & legal requests Wallet addresses associated", "Operator & contact");
+  ok(enforcement.length > 0 && abuse.length > 0, "control: the terms Enforcement and privacy Abuse sections are found");
+  ok(enforcement.includes(GUIDE), "terms Enforcement: what a report needs and what never to send");
+  ok(abuse.includes(GUIDE), "privacy Abuse: what a report needs and what never to send");
+  ok(abuse.includes("We act on abuse reports, including reports from the model providers we use."), "privacy Abuse: reports from the model providers we use are acted on");
+}
 
 // 1. Age
 ok(/<style\b/.test(terms) && /--brand-mark/.test(terms) && !/--brand-mark/.test(termsText), "control: the shell's style text is in the page and out of its text");
@@ -79,7 +94,7 @@ for (const [name, html] of [["/terms", terms], ["/privacy", privacy], ["/monitor
 for (const analytics of [false, true]) {
   const csp = sec.contentSecurityPolicy({ analytics });
   ok(/(^|; )font-src 'self'(;|$)/.test(csp), `CSP (analytics ${analytics}): font-src is 'self' only`);
-  ok(/(^|; )style-src 'self' 'unsafe-inline'(;|$)/.test(csp), `CSP (analytics ${analytics}): style-src names no outside host`);
+  ok(/(^|; )style-src 'self'(;|$)/.test(csp), `CSP (analytics ${analytics}): style-src names no outside host and allows no inline style`);
 }
 
 // 3. Page analytics

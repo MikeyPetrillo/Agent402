@@ -393,7 +393,7 @@ ok(/the key's record also keeps the amount refunded, when you asked, and Stripe'
   const on = skillMd("https://agent402.tools", {});
   delete process.env.CREDITS_SALES;
   const off = skillMd("https://agent402.tools", {});
-  ok(/\(new keys are sold by card at https:\/\/agent402\.tools\/credits\)/.test(on) && !/new credits are not on sale/.test(on), "SKILL.md (on) says new keys are sold at /credits");
+  ok(/\(new keys are sold by card or another method the checkout offers at https:\/\/agent402\.tools\/credits\)/.test(on) && !/new credits are not on sale/.test(on), "SKILL.md (on) says new keys are sold at /credits");
   ok(/\(new credits are not on sale\)/.test(off) && !/new keys are sold by card/.test(off), "SKILL.md (off) keeps saying new credits are not on sale");
   // The on-sale lines that name where a key pays name the routes that refuse one.
   const learnSrc = readFileSync(new URL("../src/learn.js", import.meta.url), "utf8"), pagesSrc = readFileSync(new URL("../src/pages.js", import.meta.url), "utf8");

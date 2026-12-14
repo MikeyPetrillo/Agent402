@@ -3,6 +3,7 @@
 // tools via the playground's PoW solver.
 
 import { ledgerShell, ledgerFooterCompact, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
+import { markdownAlternate } from "./markdown-negotiation.js";
 
 export function apiExplorerPage(baseUrl) {
   const canonical = `${baseUrl}/docs/api/explorer`;
@@ -44,12 +45,12 @@ export function apiExplorerPage(baseUrl) {
   const body = `
 <div class="ae-wrap">
 ${crumbs.nav}
-<div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:14px;">$ GET /docs/api/explorer</div>
-<h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.96;margin:0 0 14px;">API Explorer.</h1>
+<div data-md="skip" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:14px;">$ GET /docs/api/explorer</div>
+<h1 class="ml-h1-display">API Explorer.</h1>
 <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:620px;margin:0 0 30px;">Browse every endpoint and inspect its input schema; the free proof-of-work tools open straight in the playground. Data from <a href="/openapi.json" style="color:var(--accent);text-decoration:underline;text-underline-offset:3px;">/openapi.json</a>.</p>
-<input class="ae-search" id="aeSearch" type="text" placeholder="Search endpoints..." autocomplete="off" aria-label="Search endpoints..."><span class="ae-count" id="aeCount"></span>
-<div class="ae-cats" id="aeCats"></div>
-<div id="aeList" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);">Loading...</div>
+<input data-md="skip" class="ae-search" id="aeSearch" type="text" placeholder="Search endpoints..." autocomplete="off" aria-label="Search endpoints..."><span data-md="skip" class="ae-count" id="aeCount"></span>
+<div data-md="skip" class="ae-cats" id="aeCats"></div>
+<div data-md="skip" id="aeList" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);">Loading...</div>
 </div>
 
 <section style="max-width:1180px;margin:0 auto;padding:56px 30px 64px;">
@@ -58,5 +59,5 @@ ${crumbs.nav}
 ${ledgerFooterCompact()}
 <script src="/js/api-explorer.js"></script>`;
 
-  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/docs", extraCss, jsonLd: crumbs.ld, body });
+  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/docs", extraCss, jsonLd: crumbs.ld, body, alternates: markdownAlternate(baseUrl, "/docs/api/explorer") });
 }

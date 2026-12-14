@@ -42,7 +42,7 @@ export const BLOG_POSTS = [
 <h2>Paying from your agent</h2>
 
 <ul>
-  <li><strong>MCP:</strong> <code>npx -y agent402-mcp@0.23.3</code> gives Claude, Cursor or any MCP client the catalog with a wallet. Set <code>AGENT402_NETWORKS=arc</code> and it pays the Arc offer.</li>
+  <li><strong>MCP:</strong> <code>npx -y agent402-mcp@0.23.4</code> gives Claude, Cursor or any MCP client the catalog with a wallet. Set <code>AGENT402_NETWORKS=arc</code> and it pays the Arc offer.</li>
   <li><strong>SDK:</strong> <code>agent402-client</code> wraps <code>fetch</code>: it reads the 402, signs the offer on your chosen chain and retries. <code>arc</code> is a network name it accepts.</li>
   <li><strong>Any x402 client:</strong> the offer is a standard x402 v2 <code>exact</code> accept on <code>eip155:5042</code>, so a stock x402 client that signs EVM transfers pays it as is.</li>
 </ul>
@@ -401,7 +401,6 @@ export function blogIndex(baseUrl) {
   const extraCss = `
 .bl-wrap{max-width:1180px;margin:0 auto;padding:56px 30px;}
 .bl-eyebrow{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:10px;}
-.bl-wrap h1{font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.96;margin:0 0 14px;}
 .bl-desc{font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0 0 14px;max-width:640px;}
 .bl-rss{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);text-decoration:none;display:inline-block;margin-bottom:32px;}
 .bl-rss:hover{text-decoration:underline;}
@@ -414,7 +413,6 @@ export function blogIndex(baseUrl) {
 .blog-card h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-lg);line-height:1.15;letter-spacing:-.02em;margin:4px 0 12px;color:var(--ink);}
 .blog-excerpt{font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0 0 14px;}
 .blog-read{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);font-weight:700;}
-@media(max-width:600px){.bl-wrap h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl);}}
 `;
 
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Blog", "/blog"]]);
@@ -422,7 +420,7 @@ export function blogIndex(baseUrl) {
   ${crumbs.nav}
   <section>
   <div class="bl-eyebrow">$ GET /blog</div>
-  <h1>Blog</h1>
+  <h1 class="ml-h1-display">Blog</h1>
   <p class="bl-desc">${esc(pageDesc)}</p>
   <a class="bl-rss" href="${BLOG_FEED_PATH}">RSS feed</a>
   </section>

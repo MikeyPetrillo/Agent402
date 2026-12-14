@@ -23,6 +23,7 @@
 //
 //   node scripts/test-response-listeners.js
 import "./lib/file-mode.js";
+import { maxOf } from "./lib/spread-safe.js";
 import { EventEmitter } from "node:events";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
@@ -176,7 +177,7 @@ if (srv) {
     const top = rows.sort((x, y) => y[1] - x[1]);
     ok(paths.every((p) => rows.some(([k]) => k.startsWith("finish") && k.endsWith(" " + p)) && rows.some(([k]) => k.startsWith("close") && k.endsWith(" " + p))), `the report covers finish and close on every driven route (${rows.length} rows)`);
     ok(top.length && top[0][1] <= BOUND, `no paid response holds more than ${BOUND} finish or close listeners (most: ${top.slice(0, 4).map(([k, v]) => `${k} ${v}`).join("; ")})`);
-    const worst = Math.max(0, ...Object.values(report.max));
+    const worst = Math.max(0, maxOf(Object.values(report.max)));
     ok(worst <= BOUND, `no response the server answered holds more than ${BOUND} (most ${worst})`);
     ok(report.warnings.length === 0, `no MaxListenersExceededWarning (${report.warnings.slice(0, 2).join(" | ") || "none"})`);
   }

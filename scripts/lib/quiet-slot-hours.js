@@ -6,9 +6,9 @@
 // so the suite's result never depends on the time of day it runs.
 import { nextSlotAt, lastSlotAt } from "../../src/board-refresh-slots.js";
 
-const OFFSETS = { base: [4, 16], solana: [5, 17], mpp: [6, 18] };
+const OFFSETS = { base: [4, 16], solana: [5, 17], mpp: [6, 18], evm: [7, 19] };
 
-/** { base: [h, h], solana: [...], mpp: [...] } for the UTC hour of nowMs. */
+/** { base: [h, h], solana: [...], mpp: [...], evm: [...] } for the UTC hour of nowMs. */
 export function quietSlotHours(nowMs = Date.now()) {
   const h = new Date(nowMs).getUTCHours();
   return Object.fromEntries(Object.entries(OFFSETS).map(([b, offs]) => [b, offs.map((o) => (h + o) % 24)]));

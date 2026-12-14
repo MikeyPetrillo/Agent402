@@ -19,6 +19,7 @@
 //    answer goes through mcpErrorText (a source scan, so a new answer site
 //    that quotes err.message raw fails here).
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { oursMs } from "./lib/ours-clock.js";
 process.env.FREE_MODE = "true";
 process.env.AGENT402_MCP_MAX_PER_MIN = "1000000";
 process.env.AGENT402_MCP_MAX_PER_HOUR = "1000000";
@@ -208,9 +209,9 @@ try {
   const head = FAKE_KEY.slice(0, 19);
   const big = `${head} `.repeat(Math.ceil((1 << 20) / (head.length + 1)));
   redactSecrets("warm up"); // the secret list is built once, outside the timing
-  const t0 = performance.now();
+  const t0 = oursMs();
   const out = redactSecrets(big);
-  const ms = performance.now() - t0;
+  const ms = oursMs() - t0;
   ok(!out.includes(head) && out.startsWith("[redacted] [redacted]"), "every cut-short copy of the key in a megabyte is redacted");
   // Runs in about 20 ms here; the bound leaves room for a loaded CI host and
   // still fails a per-match rebuild (seconds on this input).

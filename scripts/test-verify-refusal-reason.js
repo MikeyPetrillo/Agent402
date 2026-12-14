@@ -13,6 +13,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { verifyFailureLine, shortPayer, safeLogToken, safeLogText, payerNamedBy } from "../src/verify-failure-log.js";
 import { hintFor, noteVerifyFailure, needsOf, assetDecimalsFor, verifyHintMiddleware, _testResetForTest } from "../src/verify-hint.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 let pass = 0, failed = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { failed++; console.error(`FAIL - ${m}`); } };
@@ -71,9 +72,9 @@ const B58 = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU"; // mixed case
   ok(/route=g{64} payer=7xKX: line one line two three\?four z+$/.test(long), "the slug and payer come before the reason, so a cut never drops them");
   ok(safeLogToken("a b\nc") === "a?b?c" && safeLogToken(12) === "12" && safeLogToken("") === "?" && safeLogText("  a \n b  ") === "a b", "tokens and text are flattened");
   // Linear on a hostile string.
-  const t0 = process.hrtime.bigint();
+  const t0 = oursMs();
   for (let i = 0; i < 200; i++) verifyFailureLine({ network: " ".repeat(100_000), scheme: "\n".repeat(100_000), reason: " \n".repeat(100_000), slug: "a ".repeat(50_000), payer: "A".repeat(100_000) });
-  ok(Number(process.hrtime.bigint() - t0) / 1e6 < 5_000, "200 lines over 100,000-character hostile fields finish well inside a bound no quadratic scan would");
+  ok((oursMs() - t0) < 5_000, "200 lines over 100,000-character hostile fields finish well inside a bound no quadratic scan would");
 }
 {
   // The payer a refused payment names, read without coercing anything.
@@ -99,13 +100,13 @@ const ALGO_PAYER = "A".repeat(58), ALGO_PAYTO = "B".repeat(58);
 {
   // EVM off Base: the balance is not read, so the refusal never says the wallet covers the price.
   const REVERT = "invalid_payload: contract call failed: unable to call contract: execution reverted";
-  const h = hintFor({ reason: REVERT, balanceUsd: null, priceUsd: 0.005, network: "eip155:10", payer: "0x00000000000000000000000000000000000000a1" });
+  const h = hintFor({ reason: REVERT, balanceUsd: null, priceUsd: 0.005, network: "eip155:137", payer: "0x00000000000000000000000000000000000000a1" });
   ok(h.retry === "fresh-authorization" && !/covers/.test(h.hint) && /holds less of the asset than this call costs/.test(h.hint) && /\$0\.0050/.test(h.hint) && /Nothing was charged\./.test(h.hint), `EVM, balance unread: both readings, the amount, never "covers" (${h.hint})`);
   ok(/covers \$0\.0050/.test(hintFor({ reason: REVERT, balanceUsd: 1, priceUsd: 0.005, network: "eip155:8453", payer: "0x00000000000000000000000000000000000000a1" }).hint), "EVM on Base with a balance read that covers the price keeps its wording");
-  const f = hintFor({ reason: "invalid_exact_evm_insufficient_balance", balanceUsd: null, priceUsd: 0.005, network: "eip155:10", payer: "0x00000000000000000000000000000000000000a1" });
-  ok(f.reason === "insufficient-funds" && f.retry === "fund-wallet" && /holds less of the asset than this call costs \(\$0\.0050\) on OP Mainnet\./.test(f.hint), `EVM, the facilitator's own balance code: insufficient-funds with the amount (${f.hint})`);
+  const f = hintFor({ reason: "invalid_exact_evm_insufficient_balance", balanceUsd: null, priceUsd: 0.005, network: "eip155:137", payer: "0x00000000000000000000000000000000000000a1" });
+  ok(f.reason === "insufficient-funds" && f.retry === "fund-wallet" && /holds less of the asset than this call costs \(\$0\.0050\) on Polygon\./.test(f.hint), `EVM, the facilitator's own balance code: insufficient-funds with the amount (${f.hint})`);
   // A message about the submitter's gas is not the buyer's balance.
-  const g = hintFor({ reason: "invalid_exact_evm_transaction_simulation_failed", detail: "insufficient funds for gas * price + value", balanceUsd: null, priceUsd: 0.005, network: "eip155:10" });
+  const g = hintFor({ reason: "invalid_exact_evm_transaction_simulation_failed", detail: "insufficient funds for gas * price + value", balanceUsd: null, priceUsd: 0.005, network: "eip155:137" });
   ok(g.reason !== "insufficient-funds", "an EVM message is not read for balance words (it can be the submitter's gas)");
 }
 {
@@ -140,12 +141,12 @@ const ALGO_PAYER = "A".repeat(58), ALGO_PAYTO = "B".repeat(58);
   }
   ok(threw === 0, `hintFor reads a value that cannot be coerced as absent (${threw} threw)`);
   // Linear on long hostile text.
-  const t0 = process.hrtime.bigint();
+  const t0 = oursMs();
   for (const text of ["trustline ".repeat(200_000), "asset 1 missing from ".repeat(100_000), "Error(Contract, ".repeat(100_000), "insufficient ".repeat(150_000)]) {
     hintFor({ reason: "invalid_exact_stellar_payload_simulation_failed", detail: text, balanceUsd: null, priceUsd: 0.005, network: STELLAR });
     hintFor({ reason: text, detail: text, balanceUsd: null, priceUsd: 0.005, network: ALGO, payTo: ALGO_PAYTO });
   }
-  ok(Number(process.hrtime.bigint() - t0) / 1e6 < 5_000, "megabyte refusal texts are classified inside a bound no quadratic scan would meet");
+  ok((oursMs() - t0) < 5_000, "megabyte refusal texts are classified inside a bound no quadratic scan would meet");
 }
 
 // ---- needs: what the call asked for, from our own requirements ---------------------------

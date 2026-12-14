@@ -122,6 +122,7 @@ import { screenAddresses, screenFunding, maskAddress, TEMPO_SCREEN_REFUSED_DETAI
 import { blockedWalletAmong, WALLET_BLOCKED_DETAIL } from "./wallet-blocklist-extra.js";
 import { recordSanctionsEvent } from "./sanctions-events.js";
 import { TEMPO_PATH_USD_ADDRESS, resolveTempoCurrency } from "./tempo-currencies.js";
+import { readSponsorFeeTokens, sponsorDrawableUsd, sponsorTokenUsd } from "./tempo-sponsor-fee-token.js";
 import { noteFundingReading } from "./funding-runway.js";
 import { windDownOn } from "./wind-down.js";
 import { assertReportSoldHere } from "./report-sale-region.js";
@@ -552,12 +553,13 @@ export function subscriptionFeePayerPolicy() {
 /**
  * Low-water status for the gas sponsor, for `/api/gateway-status` + heartbeat.
  *
- * Watches PATHUSD, not USDC.e, and that distinction is the whole point: a
- * sponsored transaction pays its fee in Tempo's default token, so a sponsor
- * holding plenty of USDC.e and no PathUSD is EMPTY for this purpose and the
- * chain reports it as `insufficient funds ... have 0`. Funding the wrong token
- * is the mistake this alarm exists to catch, because it looks identical to
- * having no wallet at all.
+ * Watches what mppx can draw for the sponsor's fees (src/tempo-sponsor-fee-token.js):
+ * the allowed fee tokens' balances together, each counted once it covers a
+ * send, and names the token it pays with now as the asset. A token mppx does
+ * not allow is EMPTY for this purpose and the chain reports it as
+ * `insufficient funds ... have 0`. Funding the wrong token is
+ * the mistake this alarm exists to catch, because it looks identical to
+ * having no wallet at all. No token covering a send reads "low".
  *
  * An empty sponsor does not error loudly: activations fail 402 (nobody is
  * charged, fine) but RENEWALS just go past_due, which means existing
@@ -568,41 +570,42 @@ export function subscriptionFeePayerPolicy() {
  * follows, because a balance we cannot read is its own alarm.
  *
  * The same wallet sponsors per-call Tempo fees while TEMPO_GAS_SPONSORSHIP is
- * on (src/tempo-charge-sponsor.js). Subscriptions keep priority: charge
- * sponsorship stops while the balance is under TEMPO_GAS_SPONSOR_RESERVE_USD,
- * and while it is on this word reads "low" under that reserve too (whichever
- * is higher), so the wallet is refilled before the subscription share is
- * reached. `chargeSponsorship` is that rail's word: off, on or paused.
+ * on (src/tempo-charge-sponsor.js). That rail's method pins its fee token to
+ * PathUSD, so it is held against PathUSD alone: charge sponsorship stops while
+ * the PathUSD balance is under TEMPO_GAS_SPONSOR_RESERVE_USD, and while it is
+ * on this word reads "low" under that reserve too and names PathUSD, so the
+ * token the charges spend is refilled before the subscription share is
+ * reached. The subscription line stays on the total mppx can draw for it.
+ * USDC.e or OUSD sent to the public address never quiets the charge half.
+ * `chargeSponsorship` is that rail's word: off, on or paused.
  */
 export async function subscriptionFeePayerStatus() {
   const acct = subscriptionFeePayer();
   if (!acct) return { status: "unconfigured" };
   const lowSetting = Number(process.env.TEMPO_SUBSCRIPTION_FEE_PAYER_LOW_USD ?? 0.25);
   const reserve = chargeSponsorReserveUsd();
-  const low = reserve === null ? lowSetting : Math.max(lowSetting, reserve);
   const charge = { chargeSponsorship: chargeSponsorshipWord() };
-  const rpcUrl = (process.env.TEMPO_RPC_URL || "https://rpc.tempo.xyz").trim();
+  const chain = `eip155:${TEMPO_MAINNET_CHAIN_ID}`;
+  const word = (status, asset) => (async () => ({ status, ceiling: await sponsorCeilingWord(), asset, chain, ...charge }))();
   try {
-    const data = "0x70a08231" + acct.address.toLowerCase().slice(2).padStart(64, "0");
-    const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), 8000);
-    let hex;
-    try {
-      const res = await fetch(rpcUrl, {
-        method: "POST", signal: ctrl.signal,
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_call", params: [{ to: PATH_USD_ADDRESS, data }, "latest"] }),
-      });
-      const j = await res.json();
-      hex = j?.result;
-    } finally { clearTimeout(t); }
-    if (typeof hex !== "string" || !hex.startsWith("0x")) return { status: "unknown", ceiling: await sponsorCeilingWord(), asset: "PathUSD", chain: `eip155:${TEMPO_MAINNET_CHAIN_ID}`, ...charge };
-    const usd = Number(BigInt(hex)) / 1e6;
-    noteFundingReading("subscription-sponsor", usd, low);
-    // Bucketed, never the number: this rides a PUBLIC surface.
-    return { status: usd < low ? "low" : "ok", ceiling: await sponsorCeilingWord(), asset: "PathUSD", chain: `eip155:${TEMPO_MAINNET_CHAIN_ID}`, ...charge };
+    const read = await readSponsorFeeTokens(acct.address);
+    const paying = read?.paying ?? null;
+    // Subscriptions: the total mppx can draw across its fee tokens, not the
+    // paying token alone: dust of an earlier token is spent first and then
+    // passed over.
+    const drawable = sponsorDrawableUsd(paying, lowSetting);
+    // Charges (while on): PathUSD only, the token that method pins.
+    const pathUsd = reserve === null ? null : sponsorTokenUsd(read, PATH_USD_ADDRESS);
+    if (drawable === null || (reserve !== null && pathUsd === null)) return word("unknown", "PathUSD");
+    noteFundingReading("subscription-sponsor", drawable, lowSetting);
+    if (reserve !== null) noteFundingReading("charge-sponsor", pathUsd, reserve);
+    // Bucketed, never the number: this rides a PUBLIC surface. No token
+    // covering a send reads low and names PathUSD, the token we fund; so does
+    // the charge half's PathUSD under its reserve.
+    if (reserve !== null && pathUsd < reserve) return word("low", "PathUSD");
+    return word(paying.none || drawable < lowSetting ? "low" : "ok", paying.label || "PathUSD");
   } catch {
-    return { status: "unknown", ceiling: await sponsorCeilingWord(), asset: "PathUSD", chain: `eip155:${TEMPO_MAINNET_CHAIN_ID}`, ...charge };
+    return word("unknown", "PathUSD");
   }
 }
 

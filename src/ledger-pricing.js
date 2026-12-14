@@ -2,6 +2,7 @@
 // Two-plan split (FREE / PAID), price-by-category receipt table, "beat the
 // token math" comparison card, CTA, compact footer.
 
+import { maxOf, minOf } from "./spread-safe.js";
 import { monitorSalesEnabled } from "./wind-down.js";
 import { ledgerShell, ledgerFooterCompact, esc, fmtNum } from "./ledger-chrome.js";
 import { toolList } from "./pages.js";
@@ -34,7 +35,7 @@ const fmtUsd = (n) => { const s3 = n.toFixed(3); return `$${s3.endsWith("0") ? n
 function priceLabel(tools, pred) {
   const v = tools.filter(pred).map(priceNum).filter((n) => Number.isFinite(n) && n > 0);
   if (!v.length) return null;
-  const lo = Math.min(...v), hi = Math.max(...v);
+  const lo = minOf(v), hi = maxOf(v);
   return lo === hi ? fmtUsd(lo) : `from ${fmtUsd(lo)}`;
 }
 
@@ -43,7 +44,7 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
   const totalCount = tools.length;
   // The paid plan's floor, read from the catalog like every row below.
   const floorPrices = tools.map(priceNum).filter((n) => Number.isFinite(n) && n > 0);
-  const floor = floorPrices.length ? fmtUsd(Math.min(...floorPrices)) : "$0.001";
+  const floor = floorPrices.length ? fmtUsd(minOf(floorPrices)) : "$0.001";
   const freeCount = tools.filter(isComputePayable).length;
   // Tools keyed on the signed payer are sold on the EVM rails alone (src/payments.js).
   const identityCount = tools.filter(isIdentityBoundRoute).length;
@@ -131,7 +132,7 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
   <!-- HEAD -->
   <section style="max-width:1180px;margin:0 auto;padding:56px 30px 30px;">
     <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:14px;">$ GET /pricing</div>
-    <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.96;margin:0 0 14px;">Pricing</h1>
+    <h1 class="ml-h1-display">Pricing</h1>
     <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:76ch;margin:0;">${payHtml} A wallet settles micro-amounts per call in <a href="#chains" style="color:var(--ink);">${esc(RAILS_COUNT)}</a>, and the free tools take a proof-of-work puzzle instead. No minimum; ${credits ? "" : "card welcome at "}<a href="/reports" style="color:var(--ink);">${credits ? "finished reports by card" : "/reports"}</a>${monitorSalesEnabled() ? `, and monitors are the one subscription (${MONITOR_MONTHLY}, cancel anytime)` : ""}.</p>${awsPresence() ? `
     <p id="pricing-aws" style="font-size:var(--fs-base);line-height:1.55;color:var(--muted);max-width:76ch;margin:14px 0 0;">Agent402 tools are also sold in AWS Marketplace at the same per-call prices, paid on your AWS bill through Amazon Bedrock AgentCore Payments: <a href="${esc(awsPresence().guidePath)}" style="color:var(--ink);">setup guide</a>.</p>` : ""}
   </section>

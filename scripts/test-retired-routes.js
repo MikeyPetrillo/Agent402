@@ -4,6 +4,7 @@
 //
 //   node scripts/test-retired-routes.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { pushAll } from "./lib/spread-safe.js";
 import { bootServer } from "./lib/boot-server.js";
 import { RETIRED_TOOLS, RETIRED_PACKS, RETIRED_CONVERTERS_AT, retiredEntryFor, retiredEntryForSlug, assertRetiredRegistryConsistent, retirementHeaders } from "../src/retired-tools.js";
 import { execFileSync } from "node:child_process";
@@ -12,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadSnapshot, envGatedSegments, segmentsOf, accountFor, historySegments, historyPaths } from "./published-slugs.js";
 import { serverSource } from "./lib/server-source.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 let pass = 0;
 let proc = null; // the booted server, stopped on a failure so it never outlives the test
@@ -155,9 +157,9 @@ ok(retiredEntryFor("/v1/judge/vision")?.slug === "judge-vision" && retiredEntryF
 {
   // A long run of interior slashes is read in linear time (no end-anchored regex backtracking).
   const hostile = `/v1${"/".repeat(100000)}x`;
-  const t0 = process.hrtime.bigint();
+  const t0 = oursMs();
   const got = retiredEntryFor(hostile);
-  const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+  const ms = (oursMs() - t0);
   ok(got === null && ms < 200, `a path with 100k interior slashes resolves fast (${ms.toFixed(1)} ms)`);
   ok(retiredEntryFor(`/v1/judge/vision${"/".repeat(50000)}`)?.slug === "judge-vision", "a long trailing-slash run still resolves the retired route");
 }
@@ -333,7 +335,7 @@ const wholeWord = (slug) => new RegExp(`(?<![a-z0-9/-])${escRe(slug)}(?![a-z0-9-
   const SINCE = "2026-11-16";
   const items = CHANGELOG_ENTRIES.filter((entry) => entry.date >= SINCE).flatMap((entry) => entry.items).filter((item) => /\bretired and answers? 410\b/.test(item));
   const covered = new Set(), problems = [];
-  for (const item of items) { const r = problemsIn(item, RETIRED_TOOLS); r.mentioned.forEach((slug) => covered.add(slug)); problems.push(...r.problems); }
+  for (const item of items) { const r = problemsIn(item, RETIRED_TOOLS); r.mentioned.forEach((slug) => covered.add(slug)); pushAll(problems, r.problems); }
   const due = Object.entries(RETIRED_TOOLS).filter(([, e]) => e.retiredAt >= SINCE);
   const unsaid = due.filter(([slug]) => !covered.has(slug)).map(([slug]) => slug);
   const pointers = due.filter(([, e]) => e.replacement).length;
@@ -568,6 +570,25 @@ try {
     const packMoved = await fetch(`${base}/skills/fred-snapshot`, { redirect: "manual" });
     ok(packMoved.status === 301 && packMoved.headers.get("location") === "/skills/macro-snapshot", `a retired pack whose replacement is a pack: 301 to the pack page (got ${packMoved.status} ${packMoved.headers.get("location")})`);
     for (const p of ["/tools/nope-nope", "/skills/nope-nope"]) ok((await fetch(`${base}${p}`, { redirect: "manual" })).status === 404, `control: ${p} never existed and is still 404`);
+    // A docs page removed with what it described (RETIRED_DOCS) is a 410 on
+    // its page, any case of its slug, its .md path and by Accept.
+    {
+      const { RETIRED_DOCS } = await import("../src/retired-tools.js");
+      const docBad = [];
+      for (const [slug, e] of Object.entries(RETIRED_DOCS)) {
+        const page = await fetch(`${base}/docs/${slug}`, { redirect: "manual" });
+        const html = await page.text();
+        if (page.status !== 410 || !html.includes(`<code>${slug}</code> was retired on ${e.retiredAt}.`) || !html.includes('href="/docs"') || !/noindex/.test(html) || !pastSunset(page, e.retiredAt)) docBad.push(`${slug} page ${page.status}`);
+        if ((await fetch(`${base}/docs/${slug.toLowerCase()}`, { redirect: "manual" })).status !== 410) docBad.push(`${slug} lowercase`);
+        const md = await fetch(`${base}/docs/${slug}.md`, { redirect: "manual" });
+        const mdt = await md.text();
+        if (md.status !== 410 || !/^text\/markdown/.test(md.headers.get("content-type") || "") || !mdt.includes("/docs.md")) docBad.push(`${slug} .md ${md.status}`);
+        const neg = await fetch(`${base}/docs/${slug}`, { headers: { accept: "text/markdown" }, redirect: "manual" });
+        if (neg.status !== 410 || !/^text\/markdown/.test(neg.headers.get("content-type") || "")) docBad.push(`${slug} negotiated ${neg.status}`);
+      }
+      ok(Object.keys(RETIRED_DOCS).length > 0 && docBad.length === 0, `every retired docs page answers 410 on its page, in any case, on its .md path and by Accept (${docBad.join(", ") || "all"})`);
+      ok((await fetch(`${base}/docs/No-Such-Doc-Here`, { redirect: "manual" })).status === 404, "control: a docs page that never existed is still 404");
+    }
     const live = new Set(((await (await fetch(`${base}/api/pricing`)).json()).endpoints || []).map((e) => e.slug).filter(Boolean));
     const pagesBad = [];
     let moved = 0, gone = 0;

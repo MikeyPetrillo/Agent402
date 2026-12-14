@@ -34,12 +34,11 @@ import { safeFetch, probePublicUrl } from "./tools/fetch-guard.js";
 import { CRAWLER_UA } from "./user-agents.js";
 import { sellerLoad, landingGate, RequestHeld, SLOW_READ_INTERVAL_MS, runAsRegistrant } from "./seller-load.js";
 import { isSlowOrigin } from "./crawl-cadence.js";
-import { validateOriginInput, isMppChallenge, mppDualStackOrigins, listingFieldsFinding, servedSellerName, cleanListingText, untrustedMarker, LISTING_NAME_MAX, memoServeScreen } from "./x402-index.js";
-import { wordsDirect, neutralPath, screenSellerNameForServe, screenSellerTemplateForServe, sellerProvided, servableFieldName, verifiedOriginOf, LISTING_URL_MAX, LISTING_DESCRIPTION_MAX, DESCRIPTION_DROPPED_FIELD, DESCRIPTION_ALL_DROPPED_NOTE } from "./listing-text.js";
-import { descriptiveSentences } from "./listing-screen.js";
+import { validateOriginInput, isMppChallenge, mppDualStackOrigins, memoServeScreen, memoServeScreenKept } from "./x402-index.js";
+import { screenMppSellerText, mppSellerScreenInput, mppSellerScreenWork, mppSellerMeasured, MPP_SCREEN_WORK_MAX, MPP_SCREEN_ENDPOINTS_MAX } from "./mpp-seller-screen.js";
+import { screenText } from "./listing-screen-offload.js";
+import { contained } from "./contained-turn.js";
 import { registerMemoryStore } from "./memory-stores.js";
-import { nameWords, NAME_MAX_WORDS } from "./request-contract.js";
-import { evmAddressOk, solanaAddressOk } from "./payee-address.js";
 import { fetchLlmsExamples, attachInputExamples } from "./mpp-input-examples.js";
 import { sellerText, firstSellerText } from "./seller-text.js";
 
@@ -100,6 +99,16 @@ const submittedSeeds = new Set();
 // Persisted with the seed; a hint is only ever recorded once it verified.
 const submittedHints = new Map();
 const DEFAULT_MAX_SUBMITTED_SEEDS = 2000; // same ceiling/reasoning as the x402 side
+// A full list frees slots, as the x402 side does: a submitted origin whose
+// last successful probe is older than MPP_RELEASE_AFTER_MS, and whose latest
+// probe failed, gives its slot to a new registration. The last good probe
+// rides in the stored seed row (okAt), written at most once a day per origin,
+// so a restart keeps it. Released origins are remembered for this process so
+// a merge with the stored row does not bring them back.
+const MPP_RELEASE_AFTER_MS = (() => { const d = Number(process.env.INDEX_RELEASE_AFTER_DAYS); return (Number.isFinite(d) && d > 0 ? d : 30) * 86_400_000; })();
+const OK_AT_WRITE_EVERY_MS = 86_400_000;
+const submittedOkAt = new Map();
+const releasedSeeds = new Set();
 
 /** Validate a submitter-supplied probe path/method. Pure; exported for tests. */
 export function validateProbeHint({ path, method } = {}) {
@@ -143,9 +152,12 @@ function applySubmittedSeeds(arr) {
       if (submittedSeeds.size >= submittedSeedsCap) break;
       // Two on-disk shapes: the original bare origin string, and (since the
       // probe hint landed) { origin, path?, method? }. Both load.
-      if (typeof o === "string") { submittedSeeds.add(o); discoveredSeeds.add(o); continue; }
+      if (typeof o === "string") { if (releasedSeeds.has(o)) continue; submittedSeeds.add(o); discoveredSeeds.add(o); continue; }
       if (o && typeof o.origin === "string") {
+        if (releasedSeeds.has(o.origin)) continue;
         submittedSeeds.add(o.origin); discoveredSeeds.add(o.origin);
+        const at = Number(o.okAt);
+        if (Number.isFinite(at) && at > (submittedOkAt.get(o.origin) || 0)) submittedOkAt.set(o.origin, at);
         const h = validateProbeHint(o);
         if (!h.error && (h.path || h.method)) submittedHints.set(o.origin, h);
       }
@@ -157,11 +169,41 @@ let submittedUnsaved = false;
 const seedOriginOf = (row) => (typeof row === "string" ? row : row && typeof row.origin === "string" ? row.origin : null);
 /** The stored list with this container's submissions merged in: a seed (or
  *  hint) another container stored is kept, never replaced by this one's set. */
-export function mergeSubmittedSeedRows(stored, local) {
+export function mergeSubmittedSeedRows(stored, local, released = new Set()) {
   const out = new Map();
-  for (const row of Array.isArray(stored) ? stored : []) { const o = seedOriginOf(row); if (o && !out.has(o)) out.set(o, row); }
-  for (const row of local) { const o = seedOriginOf(row); if (!o) continue; if (!out.has(o) || typeof row !== "string") out.set(o, row); }
+  for (const row of Array.isArray(stored) ? stored : []) { const o = seedOriginOf(row); if (o && !released.has(o) && !out.has(o)) out.set(o, row); }
+  for (const row of local) {
+    const o = seedOriginOf(row); if (!o) continue;
+    const held = out.get(o);
+    // The later last-good-probe stamp wins, whichever container wrote it.
+    const okAt = Math.max(Number(held?.okAt) || 0, Number(row?.okAt) || 0);
+    if (!held || typeof row !== "string") out.set(o, okAt && typeof row === "object" ? { ...row, okAt } : row);
+  }
   return [...out.values()];
+}
+/** Submitted origins a full list may release (pure; exported for tests): the
+ *  latest probe failed and the last good one (the stored okAt, or the probe
+ *  stamp the cache holds) is older than the window. Nothing is released while
+ *  most submitted origins' latest probes failed (the failure is likely ours),
+ *  or for an origin the cache does not hold (not probed since boot). */
+export function selectReleasableMppSeeds({ submitted, entryOf, okAtOf, now = Date.now(), maxIdleMs = MPP_RELEASE_AFTER_MS }) {
+  let probed = 0, okNow = 0;
+  for (const o of submitted) { const e = entryOf(o); if (e && e.lastProbeAt) { probed++; if (e.lastProbeOk) okNow++; } }
+  if (!probed || okNow / probed < 0.5) return [];
+  const out = [];
+  for (const o of submitted) {
+    const e = entryOf(o);
+    if (!e || !e.lastProbeAt || e.lastProbeOk) continue;
+    const lastOk = Math.max(Number(okAtOf(o)) || 0, Number(e.verifiedAt) || 0);
+    if (lastOk && now - lastOk >= maxIdleMs) out.push(o);
+  }
+  return out;
+}
+function releaseOneMppSeed() {
+  const [o] = selectReleasableMppSeeds({ submitted: submittedSeeds, entryOf: (x) => cache.get(x), okAtOf: (x) => submittedOkAt.get(x) });
+  if (!o) return false;
+  submittedSeeds.delete(o); submittedHints.delete(o); submittedOkAt.delete(o); releasedSeeds.add(o);
+  return true;
 }
 // Saves started without a caller waiting on them (a registration's seed and
 // listing, a crawl's merged save). mppIndexSavesSettled() resolves once every
@@ -178,17 +220,20 @@ export async function mppIndexSavesSettled() {
 }
 function persistSubmittedSeeds() {
   try {
-    const rows = [...submittedSeeds].map((origin) => (submittedHints.has(origin) ? { origin, ...submittedHints.get(origin) } : origin));
+    const rows = [...submittedSeeds].map((origin) => {
+      const hint = submittedHints.get(origin), okAt = submittedOkAt.get(origin);
+      return hint || okAt ? { origin, ...(hint || {}), ...(okAt ? { okAt } : {}) } : origin;
+    });
     const d = docFor(MPP_SUBMITTED_SEEDS_FILE);
     if (d.backend === "pg" && (d.loadState === "loading" || d.loadState === "failed")) { submittedUnsaved = true; return; }
     // A read-modify-write of the row: two containers taking submissions at
     // once each keep the other's.
-    void trackSave(d.update((stored) => mergeSubmittedSeedRows(stored, rows), { fallback: [] }).then((r) => { if (!r.ok) submittedUnsaved = true; else applySubmittedSeeds(r.body); }));
+    void trackSave(d.update((stored) => mergeSubmittedSeedRows(stored, rows, releasedSeeds), { fallback: [] }).then((r) => { if (!r.ok) submittedUnsaved = true; else applySubmittedSeeds(r.body); }));
   } catch { /* best-effort - no volume in local/dev */ }
 }
 
 /** Test hook: clear submitted-seed state between test cases. */
-export function __testResetSubmitted() { submittedSeeds.clear(); submittedHints.clear(); }
+export function __testResetSubmitted() { submittedSeeds.clear(); submittedHints.clear(); submittedOkAt.clear(); releasedSeeds.clear(); }
 
 // ---------------------------------------------------------------------------
 // Registry discovery
@@ -528,7 +573,10 @@ export async function parseOffers(wwwAuth) {
       return {
         method: String(c?.method || ""), intent: String(c?.intent || ""),
         recipient,
-        currency: typeof r.currency === "string" ? r.currency.toLowerCase() : null,
+        // An EVM token address is lower-cased (readers compare hex without
+        // case); every other currency is kept as written: a Solana mint is
+        // base58 and a Stellar issuer is base32, never case-folded.
+        currency: typeof r.currency === "string" ? (/^0x[0-9a-fA-F]{40}$/.test(r.currency) ? r.currency.toLowerCase() : r.currency) : null,
         chainId: Number.isFinite(Number(chainId)) ? Number(chainId) : null,
         amount: typeof r.amount === "string" || typeof r.amount === "number" ? String(r.amount) : null,
       };
@@ -537,6 +585,24 @@ export async function parseOffers(wwwAuth) {
 }
 
 const HEALTH_WINDOW = 5;
+
+// A listing's lists as kept: at most MPP_SCREEN_ENDPOINTS_MAX + 1 endpoints,
+// tags and categories each (one past the bound, so the screen sees it was
+// passed); `listingCut` when any list was longer. The screen serves a cut
+// listing as oversized (src/mpp-seller-screen.js).
+const LIST_KEEP = MPP_SCREEN_ENDPOINTS_MAX + 1;
+function capListing({ endpoints, tags, categories }) {
+  const list = (v) => (Array.isArray(v) ? v : []);
+  const e = list(endpoints), t = list(tags), c = list(categories);
+  const listingCut = e.length > LIST_KEEP || t.length > LIST_KEEP || c.length > LIST_KEEP;
+  return { endpoints: e.slice(0, LIST_KEEP), tags: t.slice(0, LIST_KEEP), categories: c.slice(0, LIST_KEEP), listingCut };
+}
+// A stored entry (a warm start or a pull), capped the same way.
+function capStored(v) {
+  const c = capListing(v || {});
+  if (!c.listingCut) return { ...v };
+  return { ...v, endpoints: c.endpoints, tags: c.tags, categories: c.categories, listingCut: true };
+}
 
 /** Verify one origin (registry-sourced or self-submitted). Updates `cache`
  *  in place. Never throws - a failed probe just leaves `verified: false` with
@@ -561,13 +627,24 @@ export async function verifyMppSeller(origin, { probe, fetchText, fetchDoc, gate
   }
   noteHold(target.url, Number(result?.status), result?.retryAfter ?? null, gate);
   noteProbeOutcome(origin, result.ok);
+  // A submitted origin's last good probe, kept in its stored seed row (written
+  // at most once a day per origin) so a full list can release a dead one.
+  if (result.ok && submittedSeeds.has(origin)) {
+    const at = Number(result.at) || Date.now();
+    const was = submittedOkAt.get(origin) || 0;
+    if (at > was) { submittedOkAt.set(origin, at); if (at - was >= OK_AT_WRITE_EVERY_MS) persistSubmittedSeeds(); }
+  }
   const prior = cache.get(origin);
   const history = [...(prior?.history || []), result.ok ? 1 : 0].slice(-HEALTH_WINDOW);
   const scan = svc ? null : mppScanByOrigin.get(origin) || null;
   // Request-example key shapes from the seller's llms.txt, read only for a
   // seller that just verified and lists endpoints (src/mpp-input-examples.js:
   // guarded fetch, capped, cached an hour; key names and shapes only).
-  let endpoints = Array.isArray(svc?.endpoints) ? svc.endpoints : [];
+  // Capped at ingest (capListing): a row past the screen's endpoint bound is
+  // kept at MPP_SCREEN_ENDPOINTS_MAX + 1 and marked cut, so it is served
+  // oversized and no serving path walks the rest.
+  const listed = capListing({ endpoints: svc?.endpoints, tags: svc?.tags, categories: svc?.categories });
+  let endpoints = listed.endpoints;
   if (result.ok && endpoints.length) endpoints = attachInputExamples(endpoints, await fetchLlmsExamples(origin, { timeoutMs: PROBE_TIMEOUT_MS, ...(fetchText ? { fetchText } : {}) }));
   const entry = {
     origin,
@@ -575,8 +652,9 @@ export async function verifyMppSeller(origin, { probe, fetchText, fetchDoc, gate
     url: svc?.url || scan?.url || origin,
     serviceUrl: origin,
     description: svc?.description || scan?.description || null,
-    categories: Array.isArray(svc?.categories) ? svc.categories : [],
-    tags: Array.isArray(svc?.tags) ? svc.tags : [],
+    categories: listed.categories,
+    tags: listed.tags,
+    ...(listed.listingCut ? { listingCut: true } : {}),
     docs: svc?.docs || null,
     icon: svc?.icon || scan?.logoUrl || null,
     realm: svc?.realm || null,
@@ -599,6 +677,7 @@ export async function verifyMppSeller(origin, { probe, fetchText, fetchDoc, gate
     fromX402Crawl: seedSource.get(origin) === "x402-crawl",
   };
   cache.set(origin, entry);
+  queueMppSellerScreen(entry);
   return entry;
 }
 
@@ -615,9 +694,9 @@ export async function registerMppOrigin(origin, { registrant = null, ...opts } =
 }
 async function registerMppOriginNow(origin, { verify, path, method } = {}) {
   const existing = cache.get(origin);
-  if (existing?.verified) return { listed: true, origin, seller: mppSellerSummary(existing) };
-  if (!submittedSeeds.has(origin) && submittedSeeds.size >= submittedSeedsCap) {
-    return { listed: false, origin, error: "submission list is full - open a GitHub issue to get seeded" };
+  if (existing?.verified) return { listed: true, origin, seller: await mppSellerSummaryScreened(existing) };
+  if (!submittedSeeds.has(origin) && submittedSeeds.size >= submittedSeedsCap && !releaseOneMppSeed()) {
+    return { listed: false, origin, error: `submission list is full - a slot frees up ${Math.round(MPP_RELEASE_AFTER_MS / 86400000)} days after a listed origin's last successful probe; open a GitHub issue to get seeded sooner` };
   }
   const hint = validateProbeHint({ path, method });
   if (hint.error) return { listed: false, origin, error: hint.error };
@@ -645,15 +724,24 @@ async function registerMppOriginNow(origin, { verify, path, method } = {}) {
   // "registerMppOrigin succeeded" must always mean "the snapshot can see it").
   cache.set(origin, { ...entry, origin });
   if (entry?.verified) {
+    releasedSeeds.delete(origin);
     submittedSeeds.add(origin);
+    submittedOkAt.set(origin, Number(entry.verifiedAt) || Date.now());
     discoveredSeeds.add(origin);
     persistSubmittedSeeds();
     // The listing itself reaches the other container's pull now, not after
     // the next crawl (merged by origin: nothing the other one stored is lost).
     void persistMppIndexCacheMerged();
-    return { listed: true, origin, seller: mppSellerSummary(cache.get(origin)) };
+    return { listed: true, origin, seller: await mppSellerSummaryScreened(cache.get(origin)) };
   }
   return { listed: false, origin, error: entry?.lastProbeError || "no MPP challenge (WWW-Authenticate: Payment) found on the probed endpoint" };
+}
+
+// The registration answer waits for the seller's screen in the pool, so it
+// is served from the kept verdict (mppSellerForServe).
+async function mppSellerSummaryScreened(v) {
+  try { await screenMppSellerOffThread(v); } catch { /* served without its text (textPending) */ }
+  return mppSellerSummary(v);
 }
 
 function mppRegistrationHeld(origin, secs, heldBy = "registration-hour") {
@@ -666,7 +754,7 @@ function mppRegistrationHeld(origin, secs, heldBy = "registration-hour") {
 // (screenMppSellerForServe): its host as the name, and its own words, with
 // any marker, only in sellerProvided.
 function mppSellerSummary(v) {
-  const s = screenMppSellerForServe(v) || {};
+  const s = mppSellerForServe(v) || {};
   return {
     name: s.name ?? null,
     description: null,
@@ -782,7 +870,8 @@ export async function pullMppIndexChanges(file = MPP_INDEX_CACHE_FILE) {
         const [origin, v] = e;
         const cur = cache.get(origin);
         if (cur && probeStamp(cur) >= probeStamp(v)) continue;
-        cache.set(origin, cur ? { ...v } : { ...v, warmStarted: true });
+        cache.set(origin, cur ? capStored(v) : { ...capStored(v), warmStarted: true });
+        queueMppSellerScreen(cache.get(origin));
         discoveredSeeds.add(origin);
         n++;
       }
@@ -817,7 +906,8 @@ function applyMppIndexCache(parsed) {
       // Warm-started rows are shown as last-known-verified, never re-labelled
       // fresh - the next crawl cycle re-probes and either confirms or corrects
       // this within one interval, same posture as the x402 side's warmStarted flag.
-      cache.set(origin, { ...v, warmStarted: true });
+      cache.set(origin, { ...capStored(v), warmStarted: true });
+      queueMppSellerScreen(cache.get(origin));
       discoveredSeeds.add(origin);
       n++;
     }
@@ -893,204 +983,102 @@ export function __testReset() {
  *  unchanged. */
 export function screenMppSellerForServe(s) {
   if (!s || typeof s !== "object") return s;
-  const endpoints = Array.isArray(s.endpoints) ? s.endpoints : [];
-  const tags = Array.isArray(s.tags) ? s.tags : [];
-  const categories = Array.isArray(s.categories) ? s.categories : [];
   // The screened fields are memoized on the cache entry (memoServeScreen), so
   // a repeated /api/mpp-index read does no screening work; every other field
   // is spread from the entry as it is now.
-  const screened = memoServeScreen(s, "mppSeller", [s.name, s.description, s.origin, s.url, s.icon, s.realm, s.docs, s.provider, s.probedUrl, tags, categories, endpoints,
-    endpoints.map((e) => e?.description), endpoints.map((e) => e?.method), endpoints.map((e) => e?.path), endpoints.map((e) => e?.payment), endpoints.map((e) => e?.inputExample), s.offers],
-  () => screenMppSellerText(s, endpoints, tags, categories));
+  const screened = memoServeScreen(s, MPP_SCREEN_SLOT, mppScreenInputs(s), () => screenMppSellerText(s));
   return { ...s, ...screened };
 }
-// A seller-written address in the envelope: cleaned, whole, or null when it
-// reads as an instruction.
-const ownAddress = (u) => (typeof u === "string" && u.length <= LISTING_URL_MAX && /^https?:\/\//i.test(u) ? screenSellerTemplateForServe(u) : null);
-/** The most string fields of one docs or provider record the envelope carries. */
-export const MPP_LABEL_FIELDS_MAX = 16;
-// The fields a docs or provider record is carried with: any other field name
-// a seller writes is left out, unread.
-export const MPP_DOCS_FIELDS = Object.freeze(["title", "label", "name", "url", "homepage", "llmsTxt", "apiReference", "openapi"]);
-export const MPP_PROVIDER_FIELDS = Object.freeze(["name", "label", "title", "url", "homepage"]);
-// The fields an endpoint is served with; any other field a registry row
-// carries is left out, and a field of another shape is null.
-const ENDPOINT_FIELDS = ["method", "path", "description", "payment", "inputExample"];
-const HTTP_METHOD = /^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|QUERY)$/i;
-/** An endpoint's method: an HTTP method token, else null. */
-export const mppMethodForServe = (m) => (typeof m === "string" && HTTP_METHOD.test(m.trim()) ? m.trim().toUpperCase() : null);
-/** An endpoint's path as the envelope carries it: one that starts with "/",
- *  holds only the characters a URL path and query are written in (no space, no
- *  line break), at most LISTING_URL_MAX characters and reading as no
- *  instruction, else null. A registry's endpoint path is the seller's writing:
- *  the visible endpoint carries none (null). */
-const PATH_CHARS = /^\/[A-Za-z0-9\-._~!$&'()*+,;=:@%/{}?]*$/;
-// The visible path of an MPP endpoint: a neutral path (neutralPath) with no
-// percent escape and no host in it, so a path that spells a sentence or names
-// another party rides only in the envelope.
-const PATH_HOST = /[A-Za-z0-9-]\.(?:com|net|org|io|ai|xyz|app|dev|co|shop|biz|info|me|tools|example|test)(?![A-Za-z0-9])/i;
-// Each segment is read as words, as a request field name is (nameWords: split
-// at separators, digits and case changes) and held to the identifier rule: a
-// segment of more than NAME_MAX_WORDS words, or whose words direct by the
-// rule's word lists (wordsDirect), makes the path envelope-only; neutralPath
-// reads the whole path by the same lists.
-const segmentReadsAsWords = (seg) => { const w = nameWords(seg); return w.length > NAME_MAX_WORDS || wordsDirect(w); };
-export const mppVisiblePath = (p) => {
-  const n = neutralPath(p);
-  if (!n || n.includes("%") || PATH_HOST.test(n)) return null;
-  return n.split("?")[0].split("/").some(segmentReadsAsWords) ? null : n;
-};
-export const mppPathForServe = (p) => (typeof p === "string" && p.length <= LISTING_URL_MAX && PATH_CHARS.test(p) ? screenSellerTemplateForServe(p) : null);
-// Seller-written records (an endpoint's payment terms, the key shapes of its
-// request example): at most MPP_RECORD_KEYS fields of MPP_RECORD_SCAN read, two
-// levels deep, each name an identifier that reads as no instruction, in the
-// envelope only: a number or boolean as written, a string cleaned and capped
-// (null when the listing screen withholds it).
-const MPP_RECORD_KEYS = 16, MPP_RECORD_SCAN = 64, MPP_RECORD_DEPTH = 2;
-function mppRecordForServe(rec, label, depth = 0) {
-  if (!rec || typeof rec !== "object" || Array.isArray(rec)) return null;
-  const out = {};
-  let seen = 0, kept = 0;
-  for (const k in rec) {
-    if (++seen > MPP_RECORD_SCAN || kept >= MPP_RECORD_KEYS) break;
-    if (!Object.hasOwn(rec, k) || !servableFieldName(k)) continue;
-    const v = rec[k];
-    let shown = null;
-    if (typeof v === "number") shown = Number.isFinite(v) ? v : null;
-    else if (typeof v === "boolean") shown = v;
-    else if (typeof v === "string") shown = label(v);
-    else if (Array.isArray(v)) shown = v.filter((x) => typeof x === "string").slice(0, MPP_RECORD_KEYS).map(label).filter((x) => x != null);
-    else if (v && typeof v === "object" && depth + 1 < MPP_RECORD_DEPTH) shown = mppRecordForServe(v, label, depth + 1);
-    out[k] = shown;
-    kept++;
-  }
-  return out;
+const MPP_SCREEN_SLOT = "mppSeller";
+// What the kept screen is compared on: a seller edited in place is read again.
+function mppScreenInputs(s) {
+  const endpoints = Array.isArray(s.endpoints) ? s.endpoints : [];
+  const tags = Array.isArray(s.tags) ? s.tags : [];
+  const categories = Array.isArray(s.categories) ? s.categories : [];
+  return [s.name, s.description, s.origin, s.url, s.icon, s.realm, s.docs, s.provider, s.probedUrl, s.listingCut, tags, categories, endpoints,
+    endpoints.map((e) => e?.description), endpoints.map((e) => e?.method), endpoints.map((e) => e?.path), endpoints.map((e) => e?.payment), endpoints.map((e) => e?.inputExample), s.offers];
 }
-// `label` null: the record (its field names are the seller's too) is served
-// as null, and carried in the envelope.
-const endpointForServe = (e, description, label, path) => {
-  if (!e || typeof e !== "object" || Array.isArray(e)) return null;
-  const out = {};
-  for (const k of ENDPOINT_FIELDS) if (k in e) out[k] = null;
-  if ("method" in e) out.method = mppMethodForServe(e.method);
-  if ("path" in e) out.path = path(e.path);
-  if ("description" in e) out.description = description(e.description);
-  if ("payment" in e) out.payment = label ? mppRecordForServe(e.payment, label) : null;
-  if ("inputExample" in e) out.inputExample = label ? mppRecordForServe(e.inputExample, label) : null;
-  return out;
-};
-// An endpoint in the envelope with its description cut to its descriptive
-// sentences, the count of the rest and, when none is left, the fixed note.
-const describedEndpoint = (out) => {
-  if (!out || typeof out.description !== "string") return out;
-  const d = descriptiveSentences(out.description);
-  if (!d.dropped) return out;
-  return { ...out, description: d.text || null, [DESCRIPTION_DROPPED_FIELD]: d.dropped, ...(d.text ? {} : { descriptionNote: DESCRIPTION_ALL_DROPPED_NOTE }) };
-};
-/** A docs or provider record in the envelope: its allowlisted fields only,
- *  each an address carried whole or a label like the seller's name, at most
- *  MPP_LABEL_FIELDS_MAX of them. */
-function labelRecordForEnvelope(rec, fields, own) {
-  const provided = {};
-  let strings = 0;
-  for (const f of fields) {
-    if (!Object.hasOwn(rec, f)) continue;
-    const v = rec[f];
-    if (typeof v !== "string" || ++strings > MPP_LABEL_FIELDS_MAX) continue;
-    provided[f] = /^[a-z][a-z0-9+.-]*:/i.test(v) ? ownAddress(v) : own(v);
-  }
-  return provided;
+
+// SERVED FROM THE KEPT SCREEN. The serving paths (/api/mpp-index, the market
+// page and the registration answer) never read a long listing on the request
+// path: a seller is screened when it is listed (a crawl's verify, a
+// registration, a warm start or a pull) in the listing screen's pool
+// (screenMppSellerOffThread), and served from the kept verdict. A seller
+// whose screen is not kept yet is read inline only while its work, and the
+// work of every seller read inline in the same answer, is within
+// MPP_SERVE_INLINE_WORK; any other is served with none of its text
+// (mppSellerMeasured, textPending) and its screen is started.
+export const MPP_SERVE_INLINE_WORK = 4096;
+const MPP_SCREEN_RETRY_MS = 10 * 60_000;
+const screenInFlight = new WeakMap();
+const screenFailedAt = new WeakMap();
+/** One seller as a serving path answers it (see above); `turn.left` is the
+ *  inline work this answer may still spend. */
+export function mppSellerForServe(s, turn = { left: MPP_SERVE_INLINE_WORK }) {
+  if (!s || typeof s !== "object") return s;
+  const inputs = mppScreenInputs(s);
+  const kept = memoServeScreenKept(s, MPP_SCREEN_SLOT, inputs);
+  if (kept !== undefined) return { ...s, ...kept };
+  const work = mppSellerScreenWork(s);
+  // Past the budget the screen reads nothing (the oversized answer).
+  if (work > MPP_SCREEN_WORK_MAX) return screenMppSellerForServe(s);
+  if (work <= turn.left) { turn.left -= work; return screenMppSellerForServe(s); }
+  // Started in a turn of its own: a serving path never screens, not even
+  // the inline part of the pool's call (screenTexts reads short work inline).
+  setImmediate(contained("mpp-seller-screen-start", () => { screenMppSellerOffThread(s).catch(() => {}); }));
+  return { ...s, ...mppSellerMeasured(s), textPending: true };
 }
-function screenMppSellerText(s, endpoints, tags, categories) {
-  const text = (xs) => xs.filter((x) => typeof x === "string");
-  const short = text([s.name, ...categories, ...tags]), long = text([s.description, ...endpoints.map((e) => e?.description)]);
-  const finding = listingFieldsFinding([...short, ...long], [...short.map((x) => cleanListingText(x, LISTING_NAME_MAX)), ...long.map((x) => cleanListingText(x))]);
-  const host = String(s.origin || "").replace(/^https?:\/\//, "") || null;
-  const origin = verifiedOriginOf(s.origin);
-  // Visible: values we measured. The name is the host we probed, the url and
-  // the probed address that origin.
-  const out = { name: servedSellerName(s.name, s.origin) };
-  if (s.url) out.url = origin || null;
-  if (s.icon) out.icon = null;
-  // The address our probe requested is served as the origin we probed: its
-  // path came from the seller's listing, so it rides in the envelope whole.
-  if ("probedUrl" in s) out.probedUrl = origin;
-  if (s.realm) out.realm = null;
-  if (s.docs) out.docs = null;
-  if (s.provider) out.provider = null;
-  // The offers our probe read from the challenge: tokens and amounts only.
-  if (Array.isArray(s.offers)) out.offers = s.offers.map(offerForServe);
-  const offerEnv = Array.isArray(s.offers) ? s.offers.map((o, i) => offerTokensForEnvelope(o, out.offers[i])) : [];
-  // The seller's own words, in the envelope only.
-  const own = (v) => (typeof v === "string" ? screenSellerNameForServe(v, host).shown : null);
-  const provided = { sellerName: own(s.name) };
-  if (offerEnv.some(Boolean)) provided.offers = offerEnv.filter(Boolean);
-  if (typeof s.probedUrl === "string" && ownAddress(s.probedUrl) !== out.probedUrl) provided.probedUrl = ownAddress(s.probedUrl);
-  if (s.url && s.url !== out.url) provided.url = ownAddress(s.url);
-  if (s.icon) provided.icon = ownAddress(s.icon);
-  if (s.realm) provided.realm = own(s.realm);
-  for (const [k, fields] of [["docs", MPP_DOCS_FIELDS], ["provider", MPP_PROVIDER_FIELDS]]) {
-    if (s[k] && typeof s[k] === "object" && !Array.isArray(s[k])) provided[k] = labelRecordForEnvelope(s[k], fields, own);
-    else if (typeof s[k] === "string") provided[k] = own(s[k]);
-  }
-  // The description, tags, categories and endpoint descriptions are carried
-  // as strings or not at all: a value of another shape is never read by the
-  // screen above, so it is never served either. Cut at LISTING_DESCRIPTION_MAX.
-  const descOf = (d) => (typeof d === "string" ? cleanListingText(d, LISTING_DESCRIPTION_MAX) : null);
-  out.description = null;
-  out.tags = [];
-  out.categories = [];
-  // An endpoint's path is the address a caller needs: shown by the rule an
-  // x402 row's tool label is (neutralPath), and on a flagged listing only in
-  // the envelope; its description only in the envelope.
-  out.endpoints = endpoints.map((e) => endpointForServe(e, () => null, null, finding ? () => null : mppVisiblePath));
-  if (!finding) {
-    // The seller's description and each endpoint's are served as their
-    // descriptive sentences only (descriptiveSentences, src/listing-screen.js),
-    // as an x402 row's is, with a count of the rest and a note when none is
-    // left; search and routing read the snapshot's whole text.
-    const described = descriptiveSentences(descOf(s.description));
-    Object.assign(provided, {
-      description: described.text || null, [DESCRIPTION_DROPPED_FIELD]: described.dropped || null,
-      tags: text(tags).map((x) => cleanListingText(x, LISTING_NAME_MAX)), categories: text(categories).map((x) => cleanListingText(x, LISTING_NAME_MAX)),
-      endpoints: endpoints.map((e) => describedEndpoint(endpointForServe(e, descOf, own, ownPath))).filter(Boolean),
-    });
-    const env = sellerProvided(provided);
-    return env ? { ...out, sellerProvided: env } : out;
-  }
-  provided.endpoints = endpoints.map((e) => endpointForServe(e, () => null, own, ownPath)).filter(Boolean);
-  const env = sellerProvided(provided);
-  return { ...out, ...untrustedMarker(finding), ...(env ? { sellerProvided: env } : {}) };
+/** Screen one seller in the listing screen's pool and keep the verdict on the
+ *  entry (memoServeScreen); resolves the served seller. One job per entry at
+ *  a time; a failed one is tried again after MPP_SCREEN_RETRY_MS (one the
+ *  pool refused as busy, on the next read). */
+export function screenMppSellerOffThread(s) {
+  if (!s || typeof s !== "object") return Promise.resolve(s);
+  const inputs = mppScreenInputs(s);
+  if (memoServeScreenKept(s, MPP_SCREEN_SLOT, inputs) !== undefined) return Promise.resolve(screenMppSellerForServe(s));
+  const running = screenInFlight.get(s);
+  if (running) return running;
+  const failed = screenFailedAt.get(s);
+  if (failed && Date.now() - failed < MPP_SCREEN_RETRY_MS) return Promise.reject(Object.assign(new Error("the seller's screen failed on our side; it is read again later"), { statusCode: 503 }));
+  const job = screenText("mppSellerScreen", mppSellerScreenInput(s)).then((screened) => {
+    // Kept under the inputs it was read from: an entry edited since is read again.
+    memoServeScreen(s, MPP_SCREEN_SLOT, inputs, () => screened);
+    return { ...s, ...screenMppSellerForServe(s) };
+  }, (e) => {
+    // The pool busy is no failure of this seller's screen: it is started
+    // again on the next read. Only a screen that failed waits.
+    if (!/busy/i.test(String(e?.message || ""))) screenFailedAt.set(s, Date.now());
+    throw e;
+  }).finally(() => screenInFlight.delete(s));
+  screenInFlight.set(s, job);
+  return job;
 }
-// One payment offer as served: its method and intent from the MPP
-// enumerations, its recipient as an address, its currency as an address or a
-// known currency code, its chain id and amount as numbers; any other value is
-// null, and the value as the seller wrote it rides in the envelope (offers).
-export const MPP_OFFER_METHODS = Object.freeze(["tempo", "stripe", "lightning", "evm", "solana", "card"]);
-export const MPP_OFFER_INTENTS = Object.freeze(["charge", "session", "subscription"]);
-export const MPP_OFFER_CURRENCY_CODES = Object.freeze(["usd", "eur", "gbp", "jpy", "cad", "aud", "btc", "sat", "sats", "msat", "usdc", "usdc.e", "usdt", "pathusd", "usdg", "eurc", "pyusd"]);
-// A currency written as an address: an EVM token (0x and 40 hex) or a Solana
-// mint (base58 of exactly 32 bytes), decoded, never a charset match alone.
-const offerAddress = (v) => evmAddressOk(v) || solanaAddressOk(v);
-const fromList = (list) => (v) => (typeof v === "string" && list.includes(v.toLowerCase()) ? v.toLowerCase() : null);
-const offerMethod = fromList(MPP_OFFER_METHODS), offerIntent = fromList(MPP_OFFER_INTENTS);
-const offerCurrency = (v) => (typeof v === "string" && offerAddress(v) ? v : fromList(MPP_OFFER_CURRENCY_CODES)(v));
-const offerForServe = (o) => (o && typeof o === "object" ? {
-  method: offerMethod(o.method), intent: offerIntent(o.intent),
-  recipient: typeof o.recipient === "string" && /^0x[0-9a-f]{40}$/.test(o.recipient) ? o.recipient : null,
-  currency: offerCurrency(o.currency),
-  chainId: Number.isFinite(o.chainId) ? o.chainId : null,
-  amount: typeof o.amount === "string" && /^\d{1,40}(?:\.\d{1,40})?$/.test(o.amount) ? o.amount : null,
-} : null);
-// The offer tokens the visible offer did not carry, as the seller wrote them,
-// for the envelope; null when every one was served.
-const offerTokensForEnvelope = (o, shown) => {
-  if (!o || typeof o !== "object" || !shown) return null;
-  const out = {};
-  for (const k of ["method", "intent", "currency"]) if (o[k] != null && shown[k] === null && typeof o[k] === "string") out[k] = o[k];
-  return Object.keys(out).length ? out : null;
-};
-const ownPath = mppPathForServe;
+// Listed sellers screened one at a time in the background, in the order they
+// were listed, so a crawl or a warm start holds one pool job at a time.
+const screenQueue = [];
+let screenDraining = false;
+function queueMppSellerScreen(s) {
+  if (!s?.verified || typeof s !== "object") return;
+  screenQueue.push(s);
+  if (screenDraining) return;
+  screenDraining = true;
+  void (async () => {
+    try {
+      while (screenQueue.length) {
+        const v = screenQueue.shift();
+        if (cache.get(v.origin) !== v) continue;
+        try { await screenMppSellerOffThread(v); } catch { /* served without its text; read again on a later listing or read */ }
+      }
+    } finally { screenDraining = false; }
+  })();
+}
+/** Test-only: resolves once the background screens have drained. */
+export async function __testMppScreensDrained() {
+  while (screenDraining || screenQueue.length) await new Promise((r) => setTimeout(r, 5));
+}
+// The screen itself (screenMppSellerText, its helpers and its work budget)
+// lives in src/mpp-seller-screen.js, pure, so the listing screen's pool runs it.
+export { MPP_LABEL_FIELDS_MAX, MPP_DOCS_FIELDS, MPP_PROVIDER_FIELDS, mppMethodForServe, mppVisiblePath, mppPathForServe, MPP_OFFER_METHODS, MPP_OFFER_INTENTS, MPP_OFFER_CURRENCY_CODES, MPP_SCREEN_WORK_MAX, MPP_SCREEN_READINGS, MPP_SCREEN_ENDPOINTS_MAX, mppSellerScreenWork } from "./mpp-seller-screen.js";
 
 export function mppIndexSnapshot() {
   const all = [...cache.values()];
@@ -1106,10 +1094,11 @@ export function mppIndexSnapshot() {
   };
 }
 
-/** The snapshot as every public reader serves it (screenMppSellerForServe). */
+/** The snapshot as every public reader serves it (mppSellerForServe). */
 export function mppIndexServed() {
   const snap = mppIndexSnapshot();
-  return { ...snap, sellers: snap.sellers.map(screenMppSellerForServe) };
+  const turn = { left: MPP_SERVE_INLINE_WORK };
+  return { ...snap, sellers: snap.sellers.map((v) => mppSellerForServe(v, turn)) };
 }
 
 // Operator heap read (/__operator/heap.json `stores`).

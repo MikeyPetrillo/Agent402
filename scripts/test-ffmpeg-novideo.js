@@ -107,6 +107,10 @@ __setExecFileForTest(null);
   const copyRuns = literal.filter((a) => !/BURN_DECODERS/.test(a));
   ok(copyRuns.length === 2 && copyRuns.every((a) => /"-c:v", "copy"/.test(a) && !/libx264|-vcodec/.test(a) && !/BURN_DECODERS/.test(a)), "video-join: the copy runs copy the picture and never re-encode it");
   ok(VJ.BURN_DECODERS.split(",").every((d) => ["h264", "png"].includes(d)) && /burnEnabled\(\)/.test(joinSrc), "video-join: the burn run's list is h264 and png only, behind its switch");
+  // The two mux runs read the segments through the concat demuxer, whose
+  // nested inputs take the run's lists: each segment may only open as MP4.
+  const concatRuns = literal.filter((a) => /"-f", "concat"/.test(a));
+  ok(concatRuns.length === 2 && concatRuns.every((a) => /"-format_whitelist", "concat,mov", "-protocol_whitelist", "file", "-f", "concat", "-safe", "1", "-i", joined/.test(a)), "video-join: the concat input names its formats (concat, mov), file reads only and relative names only");
   const seen = [];
   const stub = (bin, args, opts, cb) => { seen.push(args); cb(Object.assign(new Error("stub"), { code: 1 }), "", ""); };
   VJ.__setExecFileForTest(stub);

@@ -20,9 +20,14 @@
 // record), and every proxy that shares it (the plugin and `start`) reads,
 // checks and raises the total in one step under a lock beside the file: the
 // file, not a process's memory, holds the day. Keys another writer put in the
-// document are kept. A lock that cannot be taken refuses the payment.
-import { readFileSync, writeFileSync, renameSync, mkdirSync, chmodSync, openSync, closeSync, unlinkSync, statSync } from "node:fs";
+// document are kept. A lock that cannot be taken refuses the payment, and so
+// does a record that exists but cannot be read (never counted from zero). The
+// record is read only when it is a plain file this user owns
+// (./staged-write.js readOwnFile): a link, a FIFO or a folder at its name is
+// refused at once.
+import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
+import { writeFileStaged, readOwnFile, lockBeside } from "./staged-write.js";
 import { knownAsset, signedAmountOf, signedPaymentProblem, signedValidityProblem } from "./known-assets.js";
 
 /** The per-call cap every entry point applies unless told otherwise (USD). */
@@ -44,34 +49,34 @@ export function capValue(v) {
 const dayOf = (ms) => new Date(ms).toISOString().slice(0, 10);
 const LOCK_WAIT_MS = 2_000;
 const LOCK_STALE_MS = 10_000;
-const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
-/** An exclusive lock beside `file` (`<file>.lock`, made with O_EXCL); returns
- *  the release, or null when it cannot be taken inside LOCK_WAIT_MS. A lock
- *  older than LOCK_STALE_MS (a writer that died) is taken over. */
+/** An exclusive lock beside `file` (./staged-write.js lockBeside); returns the
+ *  release, or null when it cannot be taken inside LOCK_WAIT_MS (the payment
+ *  is then refused). Taken over from a holder that has stopped (its pid gone,
+ *  or reused: the start time differs); never from a live holder whose start
+ *  time matches, however long it is paused; from a live pid whose start time
+ *  cannot be compared (this package reads it on Linux only and starts no
+ *  process to read it elsewhere) once the lock is older than ten minutes
+ *  (LOCK_UNCOMPARED_STALE_MS) or dated in the future; and from a lock naming
+ *  no holder once it is older than LOCK_STALE_MS or dated in the future. */
 function lockFile(file) {
-  const lock = `${file}.lock`;
-  const until = Date.now() + LOCK_WAIT_MS;
-  try { mkdirSync(dirname(file), { recursive: true, mode: 0o700 }); } catch { /* the open below says */ }
-  for (;;) {
-    try { closeSync(openSync(lock, "wx", 0o600)); return () => { try { unlinkSync(lock); } catch { /* gone */ } }; }
-    catch (e) {
-      if (e?.code !== "EEXIST") return null;
-      try { if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) { unlinkSync(lock); continue; } } catch { continue; }
-      if (Date.now() > until) return null;
-      sleepSync(10);
-    }
-  }
+  try { mkdirSync(dirname(file), { recursive: true, mode: 0o700 }); } catch { /* the lock says */ }
+  return lockBeside(file, { waitMs: LOCK_WAIT_MS, staleMs: LOCK_STALE_MS });
 }
 
 /** The day's signed total, kept in `file` (or memory when file is null). */
 export function createSpendBook({ file = null, now = () => Date.now() } = {}) {
   let state = { day: dayOf(now()), signedUsd: 0 };
+  // No record yet starts at zero for today. A record that exists but cannot
+  // be read (not JSON, not a plain file this user owns) throws: a day's total
+  // that cannot be counted is never started again from zero or written over.
   const readDoc = () => {
-    try {
-      const j = JSON.parse(readFileSync(file, "utf8"));
-      return j && typeof j === "object" && !Array.isArray(j) ? j : {};
-    } catch { return {}; } // no record yet, or unreadable: start at zero for today
+    let text;
+    try { text = readOwnFile(file); } catch (e) { if (e?.code === "ENOENT") return {}; throw new Error(`the spend record ${file} cannot be read (${e?.code || e?.message || e}); fix or remove it`); }
+    let j;
+    try { j = JSON.parse(text); } catch { throw new Error(`the spend record ${file} is not valid JSON; fix or remove it`); }
+    if (!j || typeof j !== "object" || Array.isArray(j)) throw new Error(`the spend record ${file} is not a JSON object; fix or remove it`);
+    return j;
   };
   const stateOf = (doc) => {
     const d = dayOf(now());
@@ -79,10 +84,7 @@ export function createSpendBook({ file = null, now = () => Date.now() } = {}) {
   };
   const writeDoc = (doc) => {
     mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-    const tmp = `${file}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(doc) + "\n", { mode: 0o600 });
-    try { chmodSync(tmp, 0o600); } catch { /* best effort */ }
-    renameSync(tmp, file);
+    writeFileStaged(file, JSON.stringify(doc) + "\n");
   };
   const roll = () => { const d = dayOf(now()); if (state.day !== d) state = { day: d, signedUsd: 0 }; };
   /** Check `usd` against what `dailyUsd` leaves and raise the total, in one
@@ -98,21 +100,27 @@ export function createSpendBook({ file = null, now = () => Date.now() } = {}) {
       return { ok: true, spent };
     }
     const release = lockFile(file);
-    if (!release) throw new Error("the spend record is locked by another writer; the payment was not sent");
+    // The instruction before the path, so a reader that shortens the message keeps it.
+    if (!release) throw new Error(`the payment was not sent: the spend record is locked by another writer; if no other copy is running, delete ${file}.lock`);
     try {
       const doc = readDoc();
       const cur = stateOf(doc);
       if (cur.signedUsd + usd > dailyUsd) { state = cur; return { ok: false, spent: cur.signedUsd }; }
-      state = { day: cur.day, signedUsd: Math.round((cur.signedUsd + usd) * 1e9) / 1e9 };
-      writeDoc({ ...doc, day: state.day, signedUsd: state.signedUsd });
+      const next = { day: cur.day, signedUsd: Math.round((cur.signedUsd + usd) * 1e9) / 1e9 };
+      // A hold another proxy took over (this one was paused past every bound) writes nothing.
+      if (!release.held()) throw new Error("the spend record's lock was taken over by another writer; the payment was not sent");
+      writeDoc({ ...doc, day: next.day, signedUsd: next.signedUsd });
+      state = next;
       return { ok: true, spent: cur.signedUsd };
     } finally { release(); }
   };
   return {
     file,
+    /** The day's signed total; null when the record cannot be read (a
+     *  payment is then refused by reserve). */
     spentToday() {
       if (!file) { roll(); return state.signedUsd; }
-      state = stateOf(readDoc());
+      try { state = stateOf(readDoc()); } catch { return null; }
       return state.signedUsd;
     },
     reserve,

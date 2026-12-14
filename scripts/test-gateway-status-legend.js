@@ -14,6 +14,7 @@
 //
 //   node scripts/test-gateway-status-legend.js
 import "./lib/file-mode.js"; // file backends: never the caller's database or Redis
+import { pushAll } from "./lib/spread-safe.js";
 import { serverSource } from "./lib/server-source.js";
 import { bootServer } from "./lib/boot-server.js";
 import { STATUS_FIELD_WORDS, STATUS_WORD_LEGEND, NON_WORD_FIELDS, WORD_KEYS, legendFor, unexplainedWords, wordsIn } from "../src/gateway-status-legend.js";
@@ -120,7 +121,7 @@ if (srv) {
     seen.add(w.status); seenCard.add(w.cardWord);
     const body = { refundsOwed: { status: w.status, ledger: c.ledger.status, card: w.cardWord, ...(c.aws ? { aws: c.aws.status === "unknown" ? "unknown" : c.aws.status === "none" ? "none" : "owed" } : {}) } };
     const un = unexplainedWords(body);
-    if (un.length) bad.push(...un);
+    if (un.length) pushAll(bad, un);
     const legend = lf(body);
     if (!legend[w.status]) bad.push(`no sentence for ${w.status}`);
     if (w.status === "overdue" && legend["refundsOwed.overdue"] !== fwl.refundsOwed.overdue) bad.push("overdue lacks the refunds sentence");

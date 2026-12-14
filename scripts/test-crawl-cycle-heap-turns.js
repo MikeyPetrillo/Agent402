@@ -52,6 +52,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import "./lib/loopback-only-preload.js"; // nothing here reaches a real host
 import "./lib/guard-dns-offline.js"; // the MPP probe's name checks answer from this process
+import { maxOf, minOf } from "./lib/spread-safe.js";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdtempSync } from "node:fs";
@@ -294,12 +295,14 @@ let phase = "setup", recording = false;
 }
 const phaseHeap = [];
 const namedBars = []; // { label, ms, baselineMs } per phase
+// The young generation's size (two semi-spaces of the flag's size, 16 MB each by default).
+const YOUNG_MB = (() => { const f = process.execArgv.concat(String(process.env.NODE_OPTIONS || "").split(" ")).find((a) => a.startsWith("--max-semi-space-size=")); return f ? Number(f.split("=")[1]) : 16; })();
 const sampler = collectorMeter({ intervalUs: 1000 }); // the collector's share of each turn, sampled while a phase is measured
 async function measured(label, fn) {
   await sampler.start();
   await new Promise((r) => setTimeout(r, 5));
   phase = label; recording = true;
-  const t0 = Date.now();
+  const t0 = Date.now(), phaseStart = performance.now();
   const value = await within(fn(), label);
   await new Promise((r) => setTimeout(r, 5)); // the last stretch ends in the microtasks that resolved it
   recording = false;
@@ -310,7 +313,13 @@ async function measured(label, fn) {
   for (const t of mine) t.namedMs = bar.ms;
   namedBars.push({ label, ms: bar.ms, baselineMs: bar.baselineMs });
   const worst = mine.reduce((a, t) => Math.max(a, t.ms), 0);
-  phaseHeap.push({ label, heapMb: v8.getHeapStatistics().used_heap_size / MB, rssMb: process.memoryUsage().rss / MB });
+  // What the phase allocated, read from the collections it caused: each young
+  // collection empties the young generation, so their count times its size
+  // bounds what the phase allocated in short-lived objects; full collections
+  // are counted with their longest pause.
+  const inPhase = gcs.filter((g) => g.at >= phaseStart && g.at <= performance.now());
+  const young = inPhase.filter((g) => g.kind === 1).length, full = inPhase.filter((g) => g.kind === 4);
+  phaseHeap.push({ label, heapMb: v8.getHeapStatistics().used_heap_size / MB, rssMb: process.memoryUsage().rss / MB, young, full: full.length, fullLongest: full.reduce((a, g) => Math.max(a, g.ms), 0), youngMb: young * YOUNG_MB });
   log(`# ${label}: ${Date.now() - t0} ms; longest turn ${worst.toFixed(0)} ms (${OURS_READING}); turns of ${TURN_NOTE_MS} ms or more: ${mine.length}`);
   return value;
 }
@@ -465,11 +474,21 @@ cache.set = realSet;
 gcObserver.disconnect();
 
 // ---- the ranked list ----------------------------------------------------------------
+const { constants: PERF_KINDS } = await import("node:perf_hooks");
 const gcIn = (t) => gcs.reduce((a, g) => a + Math.max(0, Math.min(t.to, g.at + g.ms) - Math.max(t.from, g.at)), 0);
 // The collector's share of a turn is what the sampled meter found in it
 // (scripts/lib/ours-clock.js, collectorMeter): the reported pauses, and the
 // marking steps no gc entry reports. `paused` is the reported part, for the log.
-for (const t of turns) { const s = sampler.share(t.from, t.to, t.ms); t.gc = Math.min(t.ms, s.ms); t.samples = s.samples; t.paused = Math.min(t.ms, gcIn(t)); }
+// A reported pause counts too, whatever the samples found: a gc entry of a
+// young, full or incremental collection is a stretch the collector held this
+// thread with no script running, so subtracting it cannot hide a hold of our
+// own. It matters on a loaded host, where the sampling thread is starved and
+// a turn that was one 329 ms full-collection pause read 0 samples (a starved
+// turn reads no sampled share at all, the stricter reading). The turn is read
+// less the larger of the two, never their sum (the samples count the pause).
+const PAUSE_KINDS = new Set([PERF_KINDS.NODE_PERFORMANCE_GC_MAJOR, PERF_KINDS.NODE_PERFORMANCE_GC_MINOR, PERF_KINDS.NODE_PERFORMANCE_GC_INCREMENTAL]);
+const pausedIn = (t) => gcs.reduce((a, g) => a + (PAUSE_KINDS.has(g.kind) ? Math.max(0, Math.min(t.to, g.at + g.ms) - Math.max(t.from, g.at)) : 0), 0);
+for (const t of turns) { const s = sampler.share(t.from, t.to, t.ms); t.sampled = Math.min(t.ms, s.ms); t.paused = Math.min(t.ms, gcIn(t)); t.gc = Math.min(t.ms, Math.max(t.sampled, pausedIn(t))); t.samples = s.samples; }
 await sampler.close();
 // MARKING, for the log only. While a full collection is marking (from its
 // start, a gc entry of the incremental kind, to the pause that ends it), V8
@@ -527,7 +546,7 @@ const ranked = [...turns].sort((a, b) => b.ms - a.ms);
 log(`# turns of ${TURN_NOTE_MS} ms or more: ${turns.length}; the longest ${Math.min(ranked.length, Number(process.env.CRAWL_HEAP_RANK || 25))}:`);
 for (const t of ranked.slice(0, Number(process.env.CRAWL_HEAP_RANK || 25))) {
   const f = frames ? frames(t) : null;
-  log(`#   ${t.ms.toFixed(0)} ms (collector ${t.gc.toFixed(0)} ms sampled of ${t.samples} samples, ${t.paused.toFixed(0)} ms reported${t.marking ? ", while marking" : ""}) | ${t.phase} | named: ${t.named.join(", ") || "nothing"}${f ? ` | in: ${f.own} | leaf: ${f.leaf}` : ""}`);
+  log(`#   ${t.ms.toFixed(0)} ms (collector ${t.gc.toFixed(0)} ms: ${t.sampled.toFixed(0)} ms sampled of ${t.samples} samples, ${t.paused.toFixed(0)} ms reported${t.marking ? ", while marking" : ""}) | ${t.phase} | named: ${t.named.join(", ") || "nothing"}${f ? ` | in: ${f.own} | leaf: ${f.leaf}` : ""}`);
 }
 // Grouped: which stretch, how often, how long at most.
 {
@@ -546,7 +565,7 @@ for (const t of ranked.slice(0, Number(process.env.CRAWL_HEAP_RANK || 25))) {
   const major = gcs.filter((g) => g.kind === 4 || g.kind === 2), minor = gcs.filter((g) => g.kind === 1);
   const sum = (a) => a.reduce((x, g) => x + g.ms, 0), max = (a) => a.reduce((x, g) => Math.max(x, g.ms), 0);
   log(`# collector: ${minor.length} young collections (longest ${max(minor).toFixed(0)} ms, total ${sum(minor).toFixed(0)} ms), ${major.length} full (longest ${max(major).toFixed(0)} ms, total ${sum(major).toFixed(0)} ms), ${gcs.length - major.length - minor.length} marking steps (longest ${max(gcs.filter((g) => g.kind !== 1 && g.kind !== 4 && g.kind !== 2)).toFixed(0)} ms)`);
-  for (const p of phaseHeap) log(`#   after ${p.label}: heap ${p.heapMb.toFixed(0)} MB, rss ${p.rssMb.toFixed(0)} MB`);
+  for (const p of phaseHeap) log(`#   after ${p.label}: heap ${p.heapMb.toFixed(0)} MB, rss ${p.rssMb.toFixed(0)} MB; ${p.young} young collections (about ${p.youngMb} MB allocated short-lived), ${p.full} full (longest pause ${p.fullLongest.toFixed(0)} ms)`);
 }
 
 if (phaseFailure) throw phaseFailure;
@@ -562,7 +581,7 @@ log(`# collector samples: ${sampler.stats().collectorSamples} of ${sampler.stats
 const ours = turns;
 for (const label of phaseHeap.map((p) => p.label)) {
   const worst = ours.filter((t) => t.phase === label).reduce((a, t) => (t.ms - t.gc > (a ? a.ms - a.gc : 0) ? t : a), null);
-  ok(!worst || worst.ms - worst.gc <= LIMIT.ms, `${label}: no turn held the loop past ${LIMIT.ms} ms less the sampled collector (longest ${worst ? (worst.ms - worst.gc).toFixed(0) : 0} ms${worst ? `, read ${worst.ms.toFixed(0)} ms, collector ${worst.gc.toFixed(0)} ms${worst.marking ? ", while marking" : ""}, named: ${worst.named.join(", ") || "nothing"}` : ""})`);
+  ok(!worst || worst.ms - worst.gc <= LIMIT.ms, `${label}: no turn held the loop past ${LIMIT.ms} ms less the collector (sampled, or its reported pauses) (longest ${worst ? (worst.ms - worst.gc).toFixed(0) : 0} ms${worst ? `, read ${worst.ms.toFixed(0)} ms, collector ${worst.gc.toFixed(0)} ms${worst.marking ? ", while marking" : ""}, named: ${worst.named.join(", ") || "nothing"}` : ""})`);
 }
 // A turn of our own work says what it was in the [loop-lag] line: a crawl's
 // turn names a span (the job covers the whole cycle, so it says nothing about
@@ -571,7 +590,7 @@ for (const label of phaseHeap.map((p) => p.label)) {
 log(`# naming bars: ${namedBars.map((b) => `${b.label} ${b.ms} ms (baseline ${b.baselineMs.toFixed(1)} ms)`).join("; ")}`);
 ok(namedBars.length > 0 && namedBars.every((b) => b.ms >= NAMED_FLOOR_MS), `every phase's naming bar is at least the ${NAMED_FLOOR_MS} ms floor`);
 const unnamed = ours.filter((t) => t.ms - t.gc >= t.namedMs && !t.named.length && !/^readers/.test(t.phase) && (/^(crawl cycle|discovery)/.test(t.phase) || !t.jobs.length));
-ok(unnamed.length === 0, `every turn past its phase's naming bar (${Math.min(...namedBars.map((b) => b.ms))} to ${Math.max(...namedBars.map((b) => b.ms))} ms) of our own work names a span or its job (${unnamed.length} did not${unnamed[0] ? `; first: ${(unnamed[0].ms - unnamed[0].gc).toFixed(0)} ms less the sampled collector (read ${unnamed[0].ms.toFixed(0)} ms${unnamed[0].marking ? ", while marking" : ""}) in ${unnamed[0].phase}, bar ${unnamed[0].namedMs} ms` : ""})`);
+ok(unnamed.length === 0, `every turn past its phase's naming bar (${minOf(namedBars.map((b) => b.ms))} to ${maxOf(namedBars.map((b) => b.ms))} ms) of our own work names a span or its job (${unnamed.length} did not${unnamed[0] ? `; first: ${(unnamed[0].ms - unnamed[0].gc).toFixed(0)} ms less the collector (read ${unnamed[0].ms.toFixed(0)} ms${unnamed[0].marking ? ", while marking" : ""}) in ${unnamed[0].phase}, bar ${unnamed[0].namedMs} ms` : ""})`);
 // The walk and parse spans name no seller: a count or a kind only (the
 // manifest passes' span is named with the host, as scripts/test-loop-lag.js pins).
 const names = turns.flatMap((t) => t.named).filter((x) => !x.startsWith("crawl-manifest-passes ")).join(" ");

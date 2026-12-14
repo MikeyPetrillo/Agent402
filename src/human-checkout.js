@@ -51,6 +51,7 @@
 // database on imports the directory once. While the directory exists, every
 // row write is also written to its file (best effort, never the verdict), so
 // a rollback to the previous build reads current claims and reports.
+import { pushAll } from "./spread-safe.js";
 import { dataRoot } from "./data-root.js";
 import Stripe from "stripe";
 import { existsSync, unlinkSync, readdirSync, statSync } from "node:fs";
@@ -1197,7 +1198,7 @@ export function createHumanCheckout({ stripe, generate, baseUrl, storeDir, onSal
         if (USE_PG) await patchIndex(INFLIGHT, sessionId, now()); else patchIndex(INFLIGHT, sessionId, now());
         const failKey = failKeyOf(session), legacyKey = legacyFailKeyOf(session);
         const failures = USE_PG ? await recentFailures(failKey) : recentFailures(failKey);
-        if (legacyKey && legacyKey !== failKey) failures.push(...(USE_PG ? await recentFailures(legacyKey) : recentFailures(legacyKey)));
+        if (legacyKey && legacyKey !== failKey) pushAll(failures, (USE_PG ? await recentFailures(legacyKey) : recentFailures(legacyKey)));
         let generated = false;
         try {
           if (failures.length >= FAIL_MAX) {

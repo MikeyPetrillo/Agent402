@@ -40,7 +40,7 @@ import { faqPage } from "../pages.js";
 import { pressPage } from "../press-page.js";
 import { privacyPage } from "../privacy.js";
 import { proofPage } from "../proof.js";
-import { publicNetworks } from "../public-networks.js";
+import { publicNetworks, capDroppedSentence } from "../public-networks.js";
 import { quickstartPage } from "../quickstart.js";
 import { createLimiter as createRateLimiter, limitedWithRetryAfter } from "../rate-limit.js";
 import { RECIPES_PATH, recipesPage } from "../recipes-page.js";
@@ -89,7 +89,7 @@ app.get("/what-is-x402", (_req, res) => htmlCache(res, 300, 900).send(whatIsX402
 })));
 app.get("/what-is-mpp", (_req, res) => htmlCache(res, 300, 900).send(whatIsMppPage(BASE_URL, CATALOG)));
 // The buyer path per rail (x402, MPP, credits, proof-of-work); prices from the live catalog.
-app.get("/how-to-pay", (_req, res) => htmlCache(res, 300, 900).send(howToPayPage(BASE_URL, CATALOG, { networks: publicNetworks() })));
+app.get("/how-to-pay", (_req, res) => htmlCache(res, 300, 900).send(howToPayPage(BASE_URL, CATALOG, { networks: publicNetworks(), capDropped: capDroppedSentence() })));
 // The speech tools; prices and the served routes from the live catalog.
 app.get("/speech", (_req, res) => htmlCache(res, 300, 900).send(speechPage(BASE_URL, CATALOG)));
 // The weather tools; prices and the served tools from the live catalog.

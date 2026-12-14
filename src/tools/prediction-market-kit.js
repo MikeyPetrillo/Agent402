@@ -16,6 +16,7 @@
 //
 // Covered by scripts/test-prediction-market-kit.js (offline + opt-in live).
 
+import { maxOf, minOf } from "../spread-safe.js";
 import { noteSourceRead } from "../read-time.js";
 import { upstreamFetch, bodyUnderDeadline, underBudgetAll, PAYMENT_WINDOW_BUDGET_MS, budgetSpent, currentBudget } from "../upstream-deadline.js";
 import { upstreamErrorText } from "./redact.js";
@@ -477,8 +478,8 @@ async function kalshiWeatherIndex({ city, lastSec, from, to, detailed, includeCa
     count: points.length,
     totalInWindow: all.length,
     latest: points.length ? points[points.length - 1] : null,
-    minF: values.length ? Math.min(...values) : null,
-    maxF: values.length ? Math.max(...values) : null,
+    minF: values.length ? minOf(values) : null,
+    maxF: values.length ? maxOf(values) : null,
     points,
     ...(points.length ? {} : { note: "No index points in this window. Minutes where the station quorum failed carry no value and are never returned, so an empty window is a real gap, not an outage." }),
     source: "kalshi",

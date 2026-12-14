@@ -43,6 +43,7 @@ function bad(message, statusCode = 400) {
   return Object.assign(new Error(message), { statusCode });
 }
 
+import { maxOf, minOf, pushAll } from "../spread-safe.js";
 import { cgBase, cgKeyHeaders } from "./coingecko-endpoint.js";
 import { sourceField, sourceList } from "./source-field.js";
 import { notChargedHere } from "../not-charged.js";
@@ -1029,7 +1030,7 @@ export const CRYPTO_MARKETS_TOOLS = [
       // Each category's cap, volume and 24h cap change are read to compute
       // the columns and are not answered.
       const caps = data.map((c) => num(c.market_cap)), moves = data.map((c) => num(c.market_cap_change_24h));
-      const largest = Math.max(0, ...caps.filter((x) => x != null));
+      const largest = Math.max(0, maxOf(caps.filter((x) => x != null)));
       const places = placesOf(moves), median = medianOf(moves);
       // The three strongest and weakest categories of some size (0.1% of the
       // largest or more) by 24h move are flagged.
@@ -1621,7 +1622,7 @@ export function rwaPerpsBoard(rows, id, limit) {
     summary: {
       venues: kept.length, hhi: hhiOf(ois), topVenueOiSharePct: withOi.length ? sharePct(withOi[0].oi, oiTotal) : null,
       oiWeightedBasisBps: basisOiTotal > 0 ? round(sum(basisOi.map((r) => r.basisBps * r.oi)) / basisOiTotal, 2) : null,
-      basisRangeBps: basisVals.length ? round(Math.max(...basisVals) - Math.min(...basisVals), 2) : null,
+      basisRangeBps: basisVals.length ? round(maxOf(basisVals) - minOf(basisVals), 2) : null,
       positiveFundingOiSharePct: oiShareWhere((r) => r.funding != null && r.funding > 0),
       underlyingOiSharePct: oiShareWhere((r) => !r.token),
       perpTurnover: ratioOf(volTotal, oiTotal),
@@ -1698,7 +1699,7 @@ const RWA_TOOLS = [
       const markets = shaped.map((m, k) => ({ capRank: places[k], capSharePct: sharePct(caps[k], capTotal), volumeSharePct: sharePct(vols[k], volTotal), ...rwaComputed(m, spot) }));
       return {
         source: SOURCE, fetchedAt, cached, currency, type, ids, q, order, page, perPage, count: markets.length,
-        summary: { rowsRead: markets.length, hhi: hhiOf(caps), topCapSharePct: sharePct(Math.max(0, ...caps.map((v) => v ?? 0)), capTotal), advancingSharePct: upShare(shaped.map((m) => m.change24hPct)) },
+        summary: { rowsRead: markets.length, hhi: hhiOf(caps), topCapSharePct: sharePct(Math.max(0, maxOf(caps.map((v) => v ?? 0))), capTotal), advancingSharePct: upShare(shaped.map((m) => m.change24hPct)) },
         markets,
         method: RWA_METHOD, withdrawn: RWA_WITHDRAWN,
       };
@@ -1872,7 +1873,7 @@ const RWA_TOOLS = [
     },
   },
 ];
-CRYPTO_MARKETS_TOOLS.push(...RWA_TOOLS);
+pushAll(CRYPTO_MARKETS_TOOLS, RWA_TOOLS);
 // Every tool here reads CoinGecko, whose terms require the attribution (see
 // COINGECKO_ATTRIBUTION in coingecko-rate.js), in the description and as the
 // `credit` field of every answer.

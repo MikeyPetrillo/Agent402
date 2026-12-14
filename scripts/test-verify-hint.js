@@ -375,7 +375,7 @@ ok(r5.out.hint === undefined, "no remembered failure for this credential -> no h
     ["Base balance read short", { reason: REV, balanceUsd: 0.001, network: "eip155:8453" }, name("eip155:8453")],
     ["Base balance read empty", { reason: REV, balanceUsd: 0, network: "eip155:8453" }, name("eip155:8453")],
     ["Base balance read covers", { reason: REV, balanceUsd: 5, network: "eip155:8453" }, name("eip155:8453")],
-    ["EVM revert, no read", { reason: REV, network: "eip155:10" }, name("eip155:10")],
+    ["EVM revert, no read", { reason: REV, network: "eip155:137" }, name("eip155:137")],
     ["unlisted network, no read", { reason: REV, network: "eip155:84532" }, "eip155:84532"],
     ["unlisted network, long id", { reason: "invalid_exact_evm_insufficient_balance", network: LONG }, LONG.slice(0, 80)],
   ];

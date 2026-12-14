@@ -13,8 +13,8 @@
 //   node scripts/gateway-withdraw.js --from arc --to base  # move the Arc-domain balance to Base
 //   node scripts/gateway-withdraw.js --from base --amount 12.5 --recipient 0x... --execute
 //
-// Flags: --from <network> (source domain, a name GATEWAY_NETWORK_NAMES lists:
-// arc, base, polygon, arbitrum, optimism, avalanche, sei; default: every
+// Flags: --from <network> (source domain, a name GATEWAY_WITHDRAW_NETWORK_NAMES lists:
+// arc, base, polygon, arbitrum, and the retired optimism, avalanche, sei; default: every
 // domain with a balance, one transfer each), --to <network> (destination
 // chain, the same names; default: the source chain), --amount <usd> (requires --from: an amount names one source domain,
 // never every domain at once; default: the whole available balance of the
@@ -59,7 +59,7 @@ import { pathToFileURL } from "node:url";
 import { privateKeyToAccount } from "viem/accounts";
 import { createPublicClient, createWalletClient, http, pad, parseUnits, formatUnits, zeroAddress, encodeFunctionData } from "viem";
 import { randomBytes } from "node:crypto";
-import { GATEWAY_API_BASE, GATEWAY_DOMAINS, GATEWAY_NETWORK_NAMES, GatewayNanopaymentsClient, DEFAULT_WITHDRAW_ALERT_USD } from "../src/gateway-nanopayments.js";
+import { GATEWAY_API_BASE, GATEWAY_DOMAINS, GATEWAY_WITHDRAW_NETWORK_NAMES, GatewayNanopaymentsClient, DEFAULT_WITHDRAW_ALERT_USD } from "../src/gateway-nanopayments.js";
 import { evmRpcFor } from "../src/evm-rpcs.js";
 import { USDC_DOMAIN_BY_NETWORK } from "../src/evm-usdc-domain.js";
 import { ownWalletMatch } from "../src/own-wallets.js";
@@ -70,8 +70,8 @@ const GATEWAY_WALLET = "0x77777777Dcc4d5A8B6E418Fd04D8997ef11000eE";
 const GATEWAY_MINTER = "0x2222222d7164433c4C09B0b0D809a9b52C04C205";
 // Derived from the Gateway networks and the chain-checked USDC table, so a
 // network added there is withdrawn from and minted on with its own USDC.
-export const USDC = Object.freeze(Object.fromEntries(Object.values(GATEWAY_NETWORK_NAMES).map((n) => [n, USDC_DOMAIN_BY_NETWORK[n]?.asset])));
-const CHAIN_ID = Object.freeze(Object.fromEntries(Object.values(GATEWAY_NETWORK_NAMES).map((n) => [n, Number(n.split(":")[1])])));
+export const USDC = Object.freeze(Object.fromEntries(Object.values(GATEWAY_WITHDRAW_NETWORK_NAMES).map((n) => [n, USDC_DOMAIN_BY_NETWORK[n]?.asset])));
+const CHAIN_ID = Object.freeze(Object.fromEntries(Object.values(GATEWAY_WITHDRAW_NETWORK_NAMES).map((n) => [n, Number(n.split(":")[1])])));
 
 export const DEFAULT_EXPIRY_BLOCKS = 10_000n;
 /** The --max-fee default: 1% of the default withdraw alert (see Fee above). */
@@ -105,7 +105,7 @@ export function redactRpcText(text, env = process.env) {
   try {
     let s = String(text ?? "");
     const pieces = new Set();
-    for (const net of Object.values(GATEWAY_NETWORK_NAMES)) {
+    for (const net of Object.values(GATEWAY_WITHDRAW_NETWORK_NAMES)) {
       const rpc = evmRpcFor(net, env);
       if (!rpc) continue;
       pieces.add(rpc);
@@ -131,7 +131,7 @@ export function redactRpcText(text, env = process.env) {
 const errorText = (e) => String(e?.shortMessage || e?.message || e);
 
 const b32 = (addr) => pad(addr.toLowerCase(), { size: 32 });
-const domainNames = () => Object.entries(GATEWAY_NETWORK_NAMES).map(([name, caip2]) => `${name} (Gateway domain ${GATEWAY_DOMAINS[caip2]})`).join(", ");
+const domainNames = () => Object.entries(GATEWAY_WITHDRAW_NETWORK_NAMES).map(([name, caip2]) => `${name} (Gateway domain ${GATEWAY_DOMAINS[caip2]})`).join(", ");
 
 /** The source chain's current block number (eth_blockNumber on its RPC). Throws when unreadable. */
 export async function currentBlock(network, { fetchImpl = (...a) => globalThis.fetch(...a), env = process.env, timeoutMs = 10_000 } = {}) {
@@ -171,11 +171,11 @@ async function withdraw({ argv, env, fetchImpl, log, error }) {
   const flag = (name, dflt = null) => { const i = argv.indexOf(`--${name}`); return i >= 0 ? (argv[i + 1] ?? "") : dflt; };
   const has = (name) => argv.includes(`--${name}`);
   const execute = has("execute");
-  const netOf = (name) => (name ? GATEWAY_NETWORK_NAMES[String(name).toLowerCase()] || null : null);
+  const netOf = (name) => (name ? GATEWAY_WITHDRAW_NETWORK_NAMES[String(name).toLowerCase()] || null : null);
   const fromNet = netOf(flag("from"));
   const toNet = netOf(flag("to")) || fromNet;
-  if (flag("from") && !fromNet) { error(`--from must be one of ${Object.keys(GATEWAY_NETWORK_NAMES).join(", ")}`); return 2; }
-  if (flag("to") && !toNet) { error(`--to must be one of ${Object.keys(GATEWAY_NETWORK_NAMES).join(", ")}`); return 2; }
+  if (flag("from") && !fromNet) { error(`--from must be one of ${Object.keys(GATEWAY_WITHDRAW_NETWORK_NAMES).join(", ")}`); return 2; }
+  if (flag("to") && !toNet) { error(`--to must be one of ${Object.keys(GATEWAY_WITHDRAW_NETWORK_NAMES).join(", ")}`); return 2; }
   const amountFlag = flag("amount");
   // An amount without a source would be spent from EVERY domain with a
   // balance, once each: refused, and the domains it would spend from named.

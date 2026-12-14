@@ -1,6 +1,7 @@
 // Kit 2 — 39 more pure-CPU tools (free via proof-of-work). All deterministic,
 // no network, ~zero cost to serve, and each covered by an exact-output test in
 // scripts/test-kit2.js.
+import { pushAll } from "../spread-safe.js";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 import zlib from "node:zlib";
@@ -818,7 +819,7 @@ const conversion = [
           case "SEQUENCE": ev.sequence = Number.parseInt(p.value, 10); if (!Number.isFinite(ev.sequence)) ev.sequence = null; break;
           case "ORGANIZER": ev.organizer = { name: p.params.CN || null, uri: p.value.trim() }; break;
           case "ATTENDEE": if (ev.attendees.length < 50) ev.attendees.push({ name: p.params.CN || null, uri: p.value.trim(), role: p.params.ROLE || null, status: p.params.PARTSTAT || null }); break;
-          case "CATEGORIES": ev.categories.push(...unescapeIcsText(p.value).split(",").map((s) => s.trim()).filter(Boolean).slice(0, 20)); break;
+          case "CATEGORIES": pushAll(ev.categories, unescapeIcsText(p.value).split(",").map((s) => s.trim()).filter(Boolean).slice(0, 20)); break;
           case "DTSTART": ev.start = parseIcsDate(p.value, p.params); break;
           case "DTEND": ev.end = parseIcsDate(p.value, p.params); break;
           case "RRULE": ev.rrule = parseIcsRrule(p.value); break;

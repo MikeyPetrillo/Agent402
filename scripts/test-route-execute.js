@@ -1,9 +1,11 @@
 // Offline unit tests for the route-and-execute tool (src/tools/route-execute.js).
 // Uses a miniature catalog — no server boot, no network.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 import { createHash } from "node:crypto";
 import { buildRouteExecuteTool, contractFieldsMissing } from "../src/tools/route-execute.js";
 import { unpackRequestContract } from "../src/request-contract.js";
+import { oursMs } from "./lib/ours-clock.js";
 // A request contract as /api/route serves it: its body names only in its
 // sellerProvided envelope (built by the same unpack the index serves through).
 const servedContract = (body) => unpackRequestContract({ requestContract: ["declared", { body }] });
@@ -347,7 +349,7 @@ await expectErr({ slug: "broken-tool", params: {} }, 422, "underlying tool 422 p
       // Linear in the text: 100,000 characters of each hostile shape, timed
       // with a bound far above a linear pass and one retry under load.
       const HOSTILE = ["a".repeat(100_000) + " b", " ".repeat(100_000) + "b", "a ".repeat(50_000) + "b", ("a" + " ".repeat(300)).repeat(330) + "b", "-".repeat(100_000) + " b"];
-      const timeAll = () => { const t0 = performance.now(); for (const h of HOSTILE) closedSentence(h); return performance.now() - t0; };
+      const timeAll = () => { const t0 = oursMs(); for (const h of HOSTILE) closedSentence(h); return oursMs() - t0; };
       let ms = timeAll(); if (ms >= 50) ms = timeAll();
       ok(ms < 50 && closedSentence(HOSTILE[0]) === `${"a".repeat(100_000)}...` && closedSentence(HOSTILE[4]) === `${"-".repeat(100_000)} b...`, `closing a 100,000-character text is a linear pass (${ms.toFixed(1)} ms for ${HOSTILE.length} shapes)`);
     }
@@ -495,7 +497,7 @@ await expectErr({ slug: "broken-tool", params: {} }, 422, "underlying tool 422 p
 {
   const { BUYER_LOW_DEFAULT_USD } = await import("../src/upstream-buyer-status.js");
   const { EXEC_TIERS: TIERS } = await import("../src/tools/route-execute.js");
-  const biggest = Math.max(...TIERS.map((t) => t.underlyingMaxUsd));
+  const biggest = maxOf(TIERS.map((t) => t.underlyingMaxUsd));
   ok(BUYER_LOW_DEFAULT_USD >= biggest,
     `the upstream buyer low-water default ($${BUYER_LOW_DEFAULT_USD}) covers the largest tier's underlying spend ($${biggest}) - otherwise "ok" can mean "cannot fund one call"`);
 }

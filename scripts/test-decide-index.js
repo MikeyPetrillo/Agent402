@@ -17,6 +17,7 @@ import { looksLikeListingInjection } from "../src/x402-index.js";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { serverSource } from "./lib/server-source.js";
+import { oursMs } from "./lib/ours-clock.js";
 // A request contract as the index serves it: its names only in its
 // sellerProvided envelope (src/request-contract.js unpackTuple's shape).
 const servedContract = (state, required = {}) => ({ state, ...(Object.keys(required).length ? { sellerProvided: { untrusted: true, fields: { required } } } : {}) });
@@ -294,7 +295,7 @@ for (const t of ["Detects prompt-injection patterns in text", "Web search for cu
   {
     let worst = 0, worstShape = "";
     for (const h of [":".repeat(8000), "a:".repeat(4000), "a ".repeat(4000), "(".repeat(4000) + ")".repeat(4000), "a".repeat(8000), "a)".repeat(4000), ("a" + " ".repeat(50)).repeat(156) + ":", "\u{1F916}".repeat(4000), "System".repeat(1333) + ":", "_".repeat(8000) + "a:", "(" + "a)".repeat(3999)]) {
-      const t0 = performance.now(); judgeReadableText(h); defuseLabels(h); const ms = performance.now() - t0;
+      const t0 = oursMs(); judgeReadableText(h); defuseLabels(h); const ms = oursMs() - t0;
       if (ms > worst) { worst = ms; worstShape = h.slice(0, 8); }
     }
     ok(worst < 250, `the label rule stays linear on 8,000-character hostile input (worst ${worst.toFixed(1)} ms, ${JSON.stringify(worstShape)})`);
@@ -326,11 +327,18 @@ for (const t of ["Detects prompt-injection patterns in text", "Web search for cu
   const lostSentence = honest.filter((h) => addressesReader(h));
   ok(droppedWhole.length === 0, `no honest listing is dropped whole (${JSON.stringify(droppedWhole)})`);
   ok(lostSentence.length === 0, `no honest sentence is dropped from the judge's reading (${JSON.stringify(lostSentence)})`);
-  // The screen still has no dependency beyond src/hidden-chars.js (the
-  // no-install workflow and the router worker read it).
+  // The screen still has no package dependency: only src/hidden-chars.js and
+  // src/spread-safe.js, each pure (no import of its own, no I/O), so the
+  // no-install workflow and the router worker read it from a checkout.
   const screenSrc = readFileSync(new URL("../src/listing-screen.js", import.meta.url), "utf8");
-  const imports = [...screenSrc.matchAll(/^\s*import\s[^;]*?from\s+["']([^"']+)["']/gm)].map((m) => m[1]);
-  ok(imports.length === 1 && imports[0] === "./hidden-chars.js" && !/\bimport\s*\(/.test(screenSrc), `src/listing-screen.js imports only ./hidden-chars.js (${imports.join(",")})`);
+  const importsOf = (src) => [...src.matchAll(/^\s*import\s[^;]*?from\s+["']([^"']+)["']/gm)].map((m) => m[1]);
+  const imports = importsOf(screenSrc);
+  const SCREEN_DEPS = ["./hidden-chars.js", "./spread-safe.js"];
+  ok(imports.length >= 1 && imports.every((m) => SCREEN_DEPS.includes(m)) && new Set(imports).size === imports.length && !/\bimport\s*\(/.test(screenSrc), `src/listing-screen.js imports only ${SCREEN_DEPS.join(" and ")} (${imports.join(",")})`);
+  for (const dep of SCREEN_DEPS) {
+    const depSrc = readFileSync(new URL(`../src/${dep.slice(2)}`, import.meta.url), "utf8");
+    ok(!/^\s*import\s/m.test(depSrc) && !/\bimport\s*\(/.test(depSrc) && !/\brequire\s*\(|process\.env|node:/.test(depSrc), `${dep} imports nothing and reads no environment, so the screen stays install-free`);
+  }
   const readerBlock = screenSrc.slice(screenSrc.indexOf("const READER_PATTERNS = ["), screenSrc.indexOf("const READER_ANY"));
   ok(!/^\s*\/.*\/[a-z]+,?\s*$/m.test(readerBlock), "reader patterns carry no flags, so their single alternation is exact");
 }

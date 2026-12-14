@@ -1,6 +1,7 @@
 // MPP on Tempo: USDC.e transfers to the recipients MPP sellers are paid at
 // (read from their live 402s by the MPP index). The recipient list comes from
 // the directory and refreshes with it.
+import { pushAll } from "./spread-safe.js";
 import { TRANSFER_TOPIC, TEMPO, MAX_PAYMENT_USD } from "./chains.js";
 import { makeRpc, hexToBig, toHex, topicAddr, addrTopic } from "./rpc.js";
 
@@ -28,7 +29,7 @@ export function startTempo({ recipients, onEvents, onStatus = () => {}, rpc = ma
   async function logsFor(from, to, topics) {
     const logs = [];
     for (let i = 0; i < topics.length; i += RECIPIENT_CHUNK) {
-      logs.push(...await rpc("eth_getLogs", [{ fromBlock: toHex(from), toBlock: toHex(to), address: TEMPO.usdc, topics: [TRANSFER_TOPIC, null, topics.slice(i, i + RECIPIENT_CHUNK)] }]));
+      pushAll(logs, await rpc("eth_getLogs", [{ fromBlock: toHex(from), toBlock: toHex(to), address: TEMPO.usdc, topics: [TRANSFER_TOPIC, null, topics.slice(i, i + RECIPIENT_CHUNK)] }]));
     }
     return logs;
   }
@@ -65,7 +66,7 @@ export function startTempo({ recipients, onEvents, onStatus = () => {}, rpc = ma
         const from = last + 1, to = Math.min(head, last + MAX_RANGE);
         const logs = [];
         for (let i = 0; i < topics.length; i += RECIPIENT_CHUNK) {
-          logs.push(...await rpc("eth_getLogs", [{ fromBlock: toHex(from), toBlock: toHex(to), address: TEMPO.usdc, topics: [TRANSFER_TOPIC, null, topics.slice(i, i + RECIPIENT_CHUNK)] }]));
+          pushAll(logs, await rpc("eth_getLogs", [{ fromBlock: toHex(from), toBlock: toHex(to), address: TEMPO.usdc, topics: [TRANSFER_TOPIC, null, topics.slice(i, i + RECIPIENT_CHUNK)] }]));
         }
         const evs = tempoEvents(logs, set);
         const now = Date.now();

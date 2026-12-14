@@ -43,7 +43,8 @@ process.env.TOLLBOOTH_SECRET = "tollbooth-landing-test-secret";
 const pkg = readFileSync(new URL("../tollbooth/index.js", import.meta.url), "utf8");
 const html = tollboothLandingPage("https://agent402.tools");
 // The page's own content (the shared nav, footer and site JSON-LD name every rail).
-const own = html.slice(html.indexOf('<div class="tb-wrap">'), html.indexOf("<script src=\"/js/tollbooth-snippet.js\">"));
+// The wrapper is matched by class token: the shell adds its own head marks to the class list.
+const own = html.slice(html.search(/<div class="(?:[^"]*\s)?tb-wrap(?:\s[^"]*)?">/), html.indexOf("<script src=\"/js/tollbooth-snippet.js\">"));
 ok(own.length > 1000, "found the page's own content block");
 const text = decodeEntities(stripTags(stripInlineTags(own))).replace(/\s+/g, " ");
 

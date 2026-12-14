@@ -1,6 +1,6 @@
 {
   "name": "agent402-mcp",
-  "version": "0.23.3",
+  "version": "0.23.4",
   "mcpName": "tools.agent402/agent402",
   "author": "Havok Holdings LLC (formerly CardHavok LLC) <mike@agent402.tools> (https://agent402.tools)",
   "homepage": "https://agent402.tools",
@@ -9,7 +9,7 @@
     "url": "git+https://github.com/MikeyPetrillo/Agent402.git",
     "directory": "mcp"
   },
-  "description": "Agentic Finance MCP server: your AI acts on live pages, market data, barcodes, images and voice, paid per call by card or over x402 and MPP. Agent402 is the payment and trust layer for agentic commerce: agents find, pay for and verify paid calls to Agent402, across x402 and MPP, with signed receipts on successful direct calls. 500+ ready tools on the same rails: skill packs too, USDC or USDG on 14 chains, or free via proof-of-work. Catalog: live pages, market data, barcodes, images and voice, PDFs, US macro series, weather, chain reads, live crypto data, deterministic stats & forecasting, compression, payments. Open source, self-hostable.",
+  "description": "Agentic Finance MCP server: your AI acts on live pages, market data, barcodes, images and voice, paid per call by card or over x402 and MPP. Agent402 is the payment and trust layer for agentic commerce: agents find, pay for and verify paid calls to Agent402, across x402 and MPP, with signed receipts on successful direct calls. 500+ ready tools on the same rails: skill packs too, USDC or USDG on 11 chains, or free via proof-of-work. Catalog: live pages, market data, barcodes, images and voice, PDFs, US macro series, weather, chain reads, live crypto data, deterministic stats & forecasting, compression, payments. Open source, self-hostable.",
   "type": "module",
   "bin": {
     "agent402-mcp": "index.js"
@@ -29,6 +29,7 @@
     "config-dir.js",
     "spend-ledger.js",
     "key-store.js",
+    "staged-write.js",
     "media-output.js",
     "local-files.js",
     "setup.js",
@@ -39,6 +40,7 @@
     "pow-solver.js",
     "listing-text.js",
     "listing-screen.js",
+    "spread-safe.js",
     "hidden-chars.js",
     "seller-text.js",
     "tool-fingerprint.js",
@@ -53,7 +55,8 @@
     "link-pay.js",
     "x402-schemes.js",
     "solana-rpc.js",
-    "mpp-session-pay.js"
+    "mpp-session-pay.js",
+    "held-payments.js"
   ],
   "engines": {
     "node": ">=22"
@@ -89,11 +92,11 @@
   "dependencies": {
     "@modelcontextprotocol/server": "2.5.0",
     "@solana/kit": "8.6.0",
-    "@x402/core": "2.32.0",
-    "@x402/evm": "2.32.0",
-    "@x402/fetch": "2.32.0",
-    "@x402/svm": "2.32.0",
-    "mppx": "0.22.3",
+    "@x402/core": "2.34.0",
+    "@x402/evm": "2.34.0",
+    "@x402/fetch": "2.34.0",
+    "@x402/svm": "2.34.0",
+    "mppx": "0.22.13",
     "viem": "2.58.10"
   },
   "overrides": {
@@ -114,7 +117,7 @@
     "@modelcontextprotocol/client": {
       "zod": "4.6.7"
     },
-    "ox": "0.14.67"
+    "ox": "0.14.71"
   },
   "types": "index.d.ts",
   "devDependencies": {

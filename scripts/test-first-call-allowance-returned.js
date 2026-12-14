@@ -23,11 +23,13 @@
 // idx_sales_payer per pair and holds the event loop briefly, never one scan
 // of the outside sales per grant.
 import "./lib/offline-stores.js";
+import { minOf } from "./lib/spread-safe.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 import { serverSource } from "./lib/server-source.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 delete process.env.STATE_DATABASE_URL;
 delete process.env.FIRST_CALL_ALLOWANCE;
@@ -59,7 +61,7 @@ function stubLedger(sales) {
     const out = new Map();
     for (const g of grants) {
       const hits = sales.filter((s) => s.payer === g.payer && !s.internal && s.ts > g.grantedAtMs).map((s) => s.ts);
-      if (hits.length) out.set(g.payer, Math.min(...hits));
+      if (hits.length) out.set(g.payer, minOf(hits));
     }
     return out;
   };
@@ -255,8 +257,8 @@ const insRaw = raw.prepare("INSERT INTO sales (ts, slug, price_usd, rail, networ
     ...Array.from({ length: HEAVY }, (_, w) => ({ payer: `0x${w.toString(16).padStart(40, "9")}`, grantedAtMs: T1 - DAY })),
     ...Array.from({ length: ledger.FIRST_PAID_AFTER_CHUNK * 2 - HEAVY }, (_, i) => ({ payer: "0x" + (i * 7).toString(16).padStart(40, "7"), grantedAtMs: T1 + ROUND / 2 })),
   ];
-  let worst = 0, last = performance.now(), live = true;
-  const tick = () => { const t = performance.now(); worst = Math.max(worst, t - last); last = t; if (live) setImmediate(tick); };
+  let worst = 0, last = oursMs(), live = true;
+  const tick = () => { const t = oursMs(); worst = Math.max(worst, t - last); last = t; if (live) setImmediate(tick); };
   setImmediate(tick);
   const t0 = performance.now();
   const found = await ledger.firstPaidSaleAfterAsync(big);

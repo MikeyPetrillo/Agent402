@@ -135,7 +135,8 @@ try {
   {
     const company = await (await get(off, "/company")).text();
     const section = (company.match(/<section id="official"[\s\S]*?<\/section>/) || [""])[0];
-    const shown = text(section);
+    // The text a reader sees: the shell's off-site mark (an aria-hidden arrow after a link) is not wording.
+    const shown = text(section.replace(/<span class="ml-out" aria-hidden="true">[^<]*<\/span>/g, ""));
     ok(section.length > 0 && shown.includes(OFFICIAL_SENTENCE), "/company has the official packages section, opening with the statement");
     // The page names the current packages. An earlier name is not printed or
     // linked there: it stays in the data and the README, and the page says so.
@@ -158,7 +159,7 @@ try {
     // README; one in the domain's own namespace is shown on the page.
     const inAccountNamespace = fresh.mcpRegistryName.toLowerCase().startsWith(`${REPO_NAMESPACE.toLowerCase()}/`);
     ok(inAccountNamespace ? !new RegExp(`\\b${REPO_SLUG.split("/")[0]}\\b`, "i").test(shown) : shown.includes(fresh.mcpRegistryName), `/company ${inAccountNamespace ? "prints no repository account name as text" : "shows the domain-namespace MCP Registry name"}`);
-    ok((section.match(/<h2[ >]/g) || []).length === 1 && !/#[0-9a-fA-F]{3,8}\b|font-size:\s*\d/.test(section), "the section has one heading and uses design tokens only");
+    ok((section.match(/<h2[ >]/g) || []).length === 1 && !/(?<!&)#[0-9a-fA-F]{3,8}\b|font-size:\s*\d/.test(section), "the section has one heading and uses design tokens only");
     for (const path of ["/security", "/docs"]) {
       const html = await (await get(off, path)).text();
       ok(html.includes(`href="${OFFICIAL_PAGE_PATH}"`), `${path} links the official packages list (${OFFICIAL_PAGE_PATH})`);

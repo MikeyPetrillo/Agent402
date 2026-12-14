@@ -21,6 +21,7 @@ import { KIT } from "../src/tools/kit.js";
 import { KIT2 } from "../src/tools/kit2.js";
 import { STATS_TOOLS } from "../src/tools/stats-kit.js";
 import { serverSource } from "./lib/server-source.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -63,7 +64,7 @@ for (const q of ["get price step 1: and   first and get price authen", "get pric
   const slow = [];
   for (const [name, q] of [["spaces", "a" + " ".repeat(498) + "b"], ["tabs", "a" + "\t".repeat(498) + "b"], ["spaces before and", "get x" + " ".repeat(480) + " and"], ["comma runs", "get x" + " ,".repeat(240) + " and get y"], ["ands", "get x" + " and ".repeat(98)]]) {
     let best = Infinity;
-    for (let i = 0; i < 5; i++) { const t = performance.now(); splitSteps(q); best = Math.min(best, performance.now() - t); }
+    for (let i = 0; i < 5; i++) { const t = oursMs(); splitSteps(q); best = Math.min(best, oursMs() - t); }
     if (best > 3) slow.push(`${name}: ${best.toFixed(1)}ms`);
   }
   ok(slow.length === 0, `a 500-character whitespace run splits inside 3ms (${slow.join(", ") || "all"})`);

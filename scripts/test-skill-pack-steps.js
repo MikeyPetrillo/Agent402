@@ -21,6 +21,7 @@ import assert from "node:assert/strict";
 // Every pack, listed or not: the packs that run a stock tool are listed only
 // with a stock provider, and must be ready to sell the moment one is active.
 import { ALL_SKILL_PACKS as SKILL_PACKS, PACK_PRICES, STOCK_TRIMMED_PACK_SLUGS, packWithoutStock } from "../src/skills.js";
+import { oursMs } from "./lib/ours-clock.js";
 const LISTED_PACKS = SKILL_PACKS.map(packWithoutStock).filter(Boolean);
 import { PACK_STEPS, __test } from "../src/tools/skill-runner.js";
 const { getStepConfig } = __test;
@@ -316,11 +317,11 @@ console.log("model-backed pack derivation checked");
   ok(lp.principal === 300000 && Math.abs(lp.annualRate - 0.065) < 1e-12 && lp.termYears === 30, "loan-comparison: principal, rate and term parse as before");
   const huge = npv.mapInput({ loanA: "$1 at 1% for 999999999 years" }, { "loan-payment": { payment: 1 } });
   ok(huge.cashflows.length === 1, `loan-comparison: a term past a century builds no payment stream (got ${huge.cashflows.length})`);
-  const t = Date.now();
+  const t = oursMs();
   for (const pv of ["1".repeat(20000) + "x", "$" + "1,".repeat(10000) + "x", "1".repeat(20000) + "%x", "retire".repeat(4000)]) {
     step("loan-comparison", "loan-payment").mapInput({ loanA: pv });
   }
-  const ms = Date.now() - t;
+  const ms = oursMs() - t;
   ok(ms < 100, `scenario parsers stay fast on long digit runs (${ms}ms)`);
   const late = step("loan-comparison", "loan-payment").mapInput({ loanA: `${"x".repeat(600)} $300,000 at 6.5% for 30 years` });
   ok(!(late.principal > 0) && !(late.termYears > 0), `the parsers read only the first 500 characters of a scenario (got principal ${late.principal}, term ${late.termYears})`);

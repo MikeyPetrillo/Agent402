@@ -13,6 +13,7 @@ import { htmlToArticle } from "../src/tools/extract.js";
 import { pageContent } from "../src/tools/crawl-kit.js";
 import * as kit from "../src/tools/kit.js";
 import * as htmlKit from "../src/tools/html-kit.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -96,9 +97,9 @@ const SAMPLE = `<html><head><style>.tab-x{display:none}</style></head><body>
   // bounded, and past its budget the report says backgrounds were not resolved.
   const rules = Array.from({ length: 50 }, (_, i) => `.bg${i} .x div{background:#123}`).join("");
   const page = `<style>${rules}</style>` + ("<div><div><div><span style=\"color:#fff\">w</span></div></div></div>").repeat(3000);
-  const t0 = performance.now();
+  const t0 = oursMs();
   const r = scrubHidden(docOf(page));
-  const ms = performance.now() - t0;
+  const ms = oursMs() - t0;
   ok(r.styleRuleCoverage?.backgroundsResolved === false && r.styleRuleCoverage.coversAll === false, `past the background budget the report says so (${JSON.stringify(r.styleRuleCoverage)})`);
   ok(ms < 5000, `the bounded check finishes promptly (${Math.round(ms)} ms)`);
 }

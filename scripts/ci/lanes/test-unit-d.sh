@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (297 scripts, one process each)
+# @step 1: Offline suites (301 scripts, one process each)
 # The example sweeps wait a browser-pool call out to the pool's own bound (offline)
 t node scripts/test-browser-call-budget.js
 # Buyer contact points by product: counts only, an unread store never reads empty, operator route on the app (offline)
@@ -76,6 +76,7 @@ t node scripts/test-stock-token-price.js
 # Wallet positions and PnL (model chain: multicall batches, pool prices, Aave and LP reads, average-cost ledger, log walk splits and budget, lanes never PublicNode - offline)
 t node scripts/test-wallet-portfolio.js
 t node scripts/test-company-registry.js
+t node scripts/test-companies-house.js
 t node scripts/test-named-entities.js
 # Stock token swap bars (Swap log decode both orders, UTC day and hour edges, resume after restart with no double count or gap, bounded reads per tick and day, the lease, history partial fields, 24-hour fields null with the reason - offline)
 t node scripts/test-stock-token-history.js
@@ -106,6 +107,8 @@ t node scripts/test-chain-page-cache.js
 t node scripts/test-chain-seller-view-memo.js
 # Operator heap read names every large store: sizes track the heap, the read stays bounded at production scale, operator-only (free-mode boot, offline)
 t node scripts/test-memory-stores.js
+# Operator memory read by counts: process and V8 figures, store entry counts, pool workers, child processes; no heap walk, sampler or snapshot; bounded CPU at production scale (free-mode boot, offline)
+t node scripts/test-process-memory.js
 # Operator demand-board page tests (verdict rendering, no double-escape, robots disallow — offline)
 t node scripts/test-operator-wishes.js
 # Rail self-heal (the facilitator map cannot silently drift)
@@ -312,6 +315,8 @@ t node scripts/test-refund-run-self-funding.js
 t node scripts/test-refund-run-chains.js
 # Refund job receipt hosts: REFUND_RPC_<id> first, an empty receipt read again, then the next host; no URL in any reason or log line; the real job proving a Celo receipt (stubs only, offline)
 t node scripts/test-refund-receipt-hosts.js
+# Refund job on the retired rails (OP Mainnet, Avalanche, Sei): the treasury and pinned USDC stand in for the live 402, proof and transfer per chain, unknown network still refused (stub RPC, offline)
+t node scripts/test-refund-retired-rails.js
 t node scripts/test-asn-resolver-fallback.js
 # Payment-header precedence (attribution must follow the header the middleware SETTLES from — offline)
 t node scripts/test-payer-header-order.js
@@ -347,6 +352,8 @@ t node scripts/test-invariants.js
 t node scripts/test-cdp-kit.js
 # onchain-sql-lean: one query sent at most, the lean row cap, the same input refusals as onchain-sql (offline, stubbed service)
 t node scripts/test-onchain-sql-lean.js
+# onchain-sql-v2 and onchain-sql-lean-v2: integer columns as JSON numbers by the service's column types, a value past 2^53 - 1 kept as text, the v1 answers unchanged (offline, stubbed service)
+t node scripts/test-onchain-sql-v2.js
 # onchain-sql day windows for a long-range select, against a stub query service (offline)
 t node scripts/test-onchain-sql-windows.js
 # onchain SQL reads sign with their own CDP key pair, the main pair when it is unset (offline)
@@ -578,7 +585,7 @@ t node scripts/test-barcode.js
 # Lazy tool dependencies stay out of the boot graph; first call of each tool still answers (boots a server)
 t node scripts/test-lazy-deps.js
 
-# @step 2: Offline suites (57 scripts, one process each)
+# @step 2: Offline suites (59 scripts, one process each)
 # Demand-radar seller intel (signalType, near-threshold, noise flag, wallet-only — offline)
 t node scripts/test-demand-radar.js
 # Correctness corpus harness (expectation checking + outcome classification, offline)
@@ -691,6 +698,10 @@ t node scripts/test-decision-one.js
 t node scripts/test-wish-hygiene.js
 # The seller index's background passes share one event-loop turn: their slices together stay within it, on a stepping clock (offline)
 t node scripts/test-background-turn.js
+# The seller index's retained heap, postings and vocabulary stay flat across repeated crawl cycles once its bounded stores are full (offline)
+t node scripts/test-index-cycle-growth.js
+# The route index's packed postings (row ids in typed arrays) answer a 1,788-answer corpus as the reference lists did; a freed id waits for the queries before it (offline)
+t node scripts/test-route-index-packed.js
 
 # @step 3: Offline suites (4 scripts, one process each)
 # Chain names (a rail we take money on must not report as a hex id)
@@ -702,7 +713,9 @@ t node scripts/test-metered-upstreams.js
 # Router gate needs breadth, not just a manufacturable count
 t node scripts/test-sor-breadth.js
 
-# @step 4: Offline suites (11 scripts, one process each)
+# @step 4: Offline suites (12 scripts, one process each)
+# The media suites' image-ffmpeg run builds on exactly the Dockerfile's runtime base and its apt ffmpeg, refuses an unpinned base and a missing engine (offline, recording docker)
+t node scripts/test-image-ffmpeg.js
 # Rate limits are per-process; replicas must not multiply them
 t node scripts/test-limiter-replicas.js
 # Every test script is wired into CI (no orphaned suites)

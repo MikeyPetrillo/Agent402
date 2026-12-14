@@ -25,7 +25,7 @@
 // the payment actually reached it.
 
 import { paymentHeaderShapeOf } from "./payment-header-shape.js";
-import { decodePaymentHeader, parsePaymentHeaderVariant } from "./payment-header.js";
+import { decodePaymentHeader, parsePaymentHeaderVariant, transactionEncodingFault, transactionEncodingDetail } from "./payment-header.js";
 
 /** The retry verbs a 402 body carries while the payment's settlement is not
  *  decided: same-payment (a payment not checked, a Gateway batched payment
@@ -69,6 +69,7 @@ const sameInteger = (a, b) => { const x = asBig(a), y = asBig(b); return x != nu
  */
 export const REJECTION_REASONS = Object.freeze([
   { reason: "malformed-header", means: "The PAYMENT-SIGNATURE header could not be read as a payment. Send base64 of the payment's JSON (standard or URL-safe alphabet, padded or not); JSON sent as is, or percent-escaped, is read only when it is a complete payment. The refusal names the shape the header read as (raw-json, url-encoded, hex, jwt-like and so on), never its contents." },
+  { reason: "transaction-encoding", means: "The signed transaction (Solana or Stellar payload.transaction, or an Algorand payload.paymentGroup entry) is not standard base64: it holds a character outside A-Z, a-z, 0-9, + and / or padding other than at most two = at the end, or its length is not a multiple of four when padded or is one past a multiple of four when not. Refused before it is verified, so nothing settles; encode the transaction's bytes with standard base64 and send it again." },
   { reason: "version-mismatch", means: "The payload declares one x402Version and the route serves another. An x402 v1 client against a v2 resource is the common case." },
   { reason: "malformed-payload", means: "It decoded, but names no scheme or network. Copy both verbatim from one accepts entry." },
   { reason: "unsupported-scheme", means: "The scheme is not one this route offers. The refusal names the schemes that are." },
@@ -476,6 +477,12 @@ export function classifyPaymentRejection({ paymentHeader, paymentRequiredHeader,
     if (!payload) {
       return { reason: "malformed-header", retry: "rebuild-payment", headerShape: paymentHeaderShapeOf(paymentHeader),
         detail: malformedHeaderDetail(paymentHeader) };
+    }
+    // Refused at intake for its transaction text (src/payment-header.js), so
+    // it is named for that, never compared against the offer.
+    const encodingFault = transactionEncodingFault(payload);
+    if (encodingFault) {
+      return { reason: "transaction-encoding", retry: "rebuild-payment", field: encodingFault, detail: transactionEncodingDetail(encodingFault) };
     }
     const { accepts, x402Version } = advertisedAccepts(paymentRequiredHeader);
     if (!accepts.length) return null; // nothing to compare against - stay quiet

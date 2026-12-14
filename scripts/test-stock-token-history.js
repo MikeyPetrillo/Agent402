@@ -22,6 +22,7 @@
 //   * stock-token-price: 24-hour fields from the hourly bars when coverage
 //     spans the window, null with the reason otherwise; the status word.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -337,7 +338,7 @@ const kitPools = [{ pool: POOLS[0].pool, fee: 500 }, { pool: POOLS[1].pool, fee:
 {
   const body = globalThis.__fullBody;
   const h = historyFromBody(body, kitPools, { days: 7, nowTs: NOW_TS });
-  const maxVol = Math.max(...h.pools.map((x) => x.volumeQuote));
+  const maxVol = maxOf(h.pools.map((x) => x.volumeQuote));
   ok(h.pool && h.pools.find((x) => x.pool === h.pool.pool).volumeQuote === maxVol && h.pools.some((x) => x.volumeQuote < maxVol), `the pool with the most quote volume in the window is chosen (${h.pool?.pool.slice(0, 6)})`);
   ok(h.coveredDays === 7 && h.coversWindow, "a window inside coverage is fully covered");
   ok(!h.bars.some((b) => b.date === QUIET_DAY) && h.bars.length === 6, `no bar for the quiet day (${h.bars.length} bars for 7 days)`);

@@ -78,7 +78,9 @@ async function checkTitle(pathPrefix, slug, escapedName) {
     found++;
     const html = await res.text();
     unclipped(html, `/guides/${slug}`);
-    ok(/<h1 title="([^"]*)">/.test(html), `/guides/${slug}: full title in the H1's title attribute`);
+    // The shell's page-head mark may sit beside the title attribute; the attribute must hold the H1's whole text.
+    const h1 = /<h1\b[^>]*\stitle="([^"]+)"[^>]*>([^<]+)<\/h1>/.exec(html);
+    ok(h1 && h1[1] === h1[2], `/guides/${slug}: full title in the H1's title attribute`);
   }
   ok(found >= 3, `enough real guide slugs resolved to make this check non-vacuous (got ${found}/${slugs.length})`);
 }

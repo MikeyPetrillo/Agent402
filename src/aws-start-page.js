@@ -15,12 +15,15 @@
 // reads every href). Not indexed until AWS_MARKETPLACE_LISTING_URL names the
 // public listing (src/aws-presence.js): then it is indexed, canonical, in the
 // sitemap, and opens with a link to that listing.
-import { LEDGER_HEAD, LEDGER_CSS, esc, jsSrc, codeBlock } from "./ledger-chrome.js";
+import { maxOf, minOf } from "./spread-safe.js";
+import { LEDGER_HEAD, LEDGER_CSS_SENT, esc, jsSrc, codeBlock, siteCardUrl } from "./ledger-chrome.js";
 import { awsServedGroups, sentencesOf } from "./aws-listing.js";
 import { AWS_JWKS_PATH, AWS_NETWORK, AWS_PREFIX } from "./aws-marketplace-gate.js";
 import { AWS_UNANSWERED_SENTENCE } from "./aws-unanswered-copy.js";
 import { ELIGIBILITY_SENTENCE, AGE_SENTENCE } from "./eligibility-copy.js";
 import { AWS_MARK_NOTICE } from "./mark-notices.js";
+import { moveStyleAttributes, styleRulesCss } from "./style-attributes.js";
+import { STYLE_OPEN } from "./style-hash.js";
 
 export const AWS_START_PATH = `${AWS_PREFIX}/start`;
 export const AWS_OPENAPI_PATH = `${AWS_PREFIX}/openapi.json`;
@@ -99,8 +102,8 @@ export function awsStartPage({ baseUrl, defs, config, describe = (d) => d?.descr
   const served = [...(defs?.keys?.() || [])];
   const groups = awsServedGroups(served);
   const prices = served.map((s) => Number(String(defs.get(s).price).replace(/[^0-9.]/g, ""))).filter((n) => n > 0);
-  const lo = prices.length ? Math.min(...prices) : 0;
-  const hi = prices.length ? Math.max(...prices) : 0;
+  const lo = prices.length ? minOf(prices) : 0;
+  const hi = prices.length ? maxOf(prices) : 0;
   // Dollars as the catalog writes them: at least two decimals ($0.10, $0.001).
   const usd = (n) => { const [i, d = ""] = String(Number(n.toFixed(8))).split("."); return `$${i}.${d.padEnd(2, "0")}`; };
   const retryMax = Number(config?.retryMax ?? 0);
@@ -136,7 +139,7 @@ ${listingUrl ? `<div class="aw-actions"><a class="btn btn-primary" id="aws-listi
 
 <h2 id="setup">Set up</h2>
 <ol>
-  <li><b>Subscribe.</b> ${listingUrl ? `Open the <a href="${esc(listingUrl)}" rel="noopener">Agent402 listing in AWS Marketplace</a>` : "Open the Agent402 listing in AWS Marketplace"} and subscribe.</li>
+  <li><b>Find the listing.</b> ${listingUrl ? `Open the <a href="${esc(listingUrl)}" rel="noopener">Agent402 listing in AWS Marketplace</a>` : "Open the Agent402 listing in AWS Marketplace"} to see the tools, their prices and the terms. No subscription is needed: your agent pays for each call as it makes it.</li>
   <li><b>Connect payments.</b> In Amazon Bedrock AgentCore Payments, give your agent a payment connection that uses the AWS Billing connector, and set the most its payment session may spend (<a href="${AWS_PAYMENTS_DOC}" rel="noopener">AgentCore Payments documentation</a>).</li>
   <li><b>Call a tool.</b> Your agent sends its request to <code>${esc(endpoint)}/&lt;tool&gt;</code>. The first answer is <code>402 Payment Required</code> with one x402 offer: scheme <code>exact</code> on network <code>${esc(AWS_NETWORK)}</code>, priced in US dollars, with a quote we sign (its keys are at the JWKS address below).</li>
   <li><b>Get the answer.</b> AgentCore Payments pays the offer and your agent sends the same request again with the payment. The answer is the tool's JSON.</li>
@@ -191,6 +194,9 @@ ${groups.map(table).join("\n")}
 <p>Questions, billing and failed calls: <a href="mailto:${AWS_SUPPORT_EMAIL}">${AWS_SUPPORT_EMAIL}</a>. Security reports: <a href="mailto:${AWS_SECURITY_EMAIL}">${AWS_SECURITY_EMAIL}</a>.</p>
 </div>`;
 
+  // The body's style attributes become rules in the stylesheet (src/style-attributes.js).
+  const styleRules = new Map();
+  const movedBody = moveStyleAttributes(body, styleRules).html;
   const title = "Agent402 on AWS Marketplace";
   const description = "Set up Agent402 tools bought through AWS Marketplace: endpoints, tools, prices, data handling and refunds.";
   return `<!DOCTYPE html>
@@ -203,12 +209,23 @@ ${groups.map(table).join("\n")}
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(description)}">
 ${listingUrl ? `<meta name="robots" content="index, follow">\n<link rel="canonical" href="${esc(`${origin}${AWS_START_PATH}`)}">` : `<meta name="robots" content="noindex, nofollow">`}
+<meta property="og:type" content="website">
+${listingUrl ? `<meta property="og:url" content="${esc(`${origin}${AWS_START_PATH}`)}">\n` : ""}<meta property="og:site_name" content="Agent402">
+<meta property="og:title" content="${esc(title)}">
+<meta property="og:description" content="${esc(description)}">
+<meta property="og:image" content="${esc(siteCardUrl(origin))}">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="${esc(title)}">
+<meta name="twitter:description" content="${esc(description)}">
+<meta name="twitter:image" content="${esc(siteCardUrl(origin))}">
 ${LEDGER_HEAD}
-<style>${LEDGER_CSS}${CSS}</style>
+${STYLE_OPEN}${LEDGER_CSS_SENT}${CSS}${styleRules.size ? `\n${styleRulesCss(styleRules)}` : ""}body{overflow-x:clip}</style>
 </head>
-<body style="overflow-x:clip;">
+<body>
 <a class="ml-skip" href="#main">Skip to content</a>
-<main id="main" tabindex="-1">${body}</main>
+<main id="main" tabindex="-1">${movedBody}</main>
 </body>
 </html>`;
 }

@@ -11,6 +11,8 @@
 // off Content-Type as the head is written), so a page added under /api later
 // is covered without anyone remembering this rule.
 import { BEARER_PAGE_PATH } from "./bearer-paths.js";
+import { consentRegionFor } from "./consent-region.js";
+import { hashMarkedStyles, withStyleSources } from "./style-hash.js";
 
 const DOCUMENT_HEADERS_SKIP = /^\/(api|v1|mcp)(\/|$)/;
 // Path prefixes a deployment adds to the JSON API class at boot (the referral
@@ -29,6 +31,44 @@ const isApiPath = (path) => {
   return EXTRA_API_PREFIXES.some((x) => p === x || p.startsWith(`${x}/`));
 };
 const HTML_TYPE_RE = /^\s*text\/html\b/i;
+// A 304 revalidates the 200 a cache holds, and its headers may be folded into
+// that stored answer, so it is decided as that 200 is. Express and the static
+// file server remove Content-Type before a bodiless 304 goes out; the type the
+// answer had at that moment is kept here (trackRemovedType below), so a 304 of
+// a page is read as the page. HEAD keeps its Content-Type and needs nothing.
+const REMOVED_TYPE = Symbol("removedContentType");
+function trackRemovedType(res) {
+  const removeHeader = res.removeHeader;
+  if (typeof removeHeader !== "function") return;
+  res.removeHeader = function (name) {
+    try {
+      if (typeof name === "string" && name.toLowerCase() === "content-type" && !res.headersSent) {
+        const v = res.getHeader("content-type");
+        if (v != null && v !== "") res[REMOVED_TYPE] = String(v);
+      }
+    } catch { /* the header goes either way */ }
+    return removeHeader.apply(this, arguments);
+  };
+}
+const headStatus = (res, headArgs) => (typeof headArgs[0] === "number" ? headArgs[0] : res.statusCode);
+// The answer's type as written, or, on a 304 that carries none, the type the
+// answer had before it was made bodiless ("" when none was ever set).
+function revalidatedType(res, headArgs) {
+  const now = headContentType(res, headArgs);
+  if (now || headStatus(res, headArgs) !== 304) return now;
+  return typeof res[REMOVED_TYPE] === "string" ? res[REMOVED_TYPE] : "";
+}
+// Whether the answer is a document: a 304 counts as the 200 it revalidates.
+function answerIsHtml(res, headArgs) {
+  return headIsHtml(res, headArgs) || HTML_TYPE_RE.test(revalidatedType(res, headArgs));
+}
+// Whether a policy naming the beacon must lose it: on a document the CDN may
+// keep, and on a 304 of one. A 304 whose type was never known is read as a
+// page (nothing in src answers one by hand today); the strip only narrows it.
+function beaconStripApplies(res, headArgs) {
+  if (headStatus(res, headArgs) === 304 && !revalidatedType(res, headArgs)) return edgeCacheable(res, headArgs);
+  return answerIsHtml(res, headArgs) && edgeCacheable(res, headArgs);
+}
 function headIsHtml(res, headArgs) {
   if (HTML_TYPE_RE.test(String(res.getHeader("content-type") || ""))) return true;
   for (const a of headArgs) {
@@ -57,7 +97,7 @@ function headContentType(res, headArgs) {
   return String(res.getHeader("content-type") || "");
 }
 function headIsInert(res, headArgs) {
-  const status = typeof headArgs[0] === "number" ? headArgs[0] : res.statusCode;
+  const status = headStatus(res, headArgs);
   if (status === 204 || status === 304) return true;
   return INERT_TYPE_RE.test(headContentType(res, headArgs));
 }
@@ -65,6 +105,26 @@ function headIsInert(res, headArgs) {
 // that carries the first-party GA loader (src/ledger-chrome.js gaSnippet,
 // which leaves it off every bearer-link page) gets it in script-src.
 const GA_SCRIPT_HOST = "https://www.googletagmanager.com";
+// The hosts the analytics tag reports to: the two host patterns Google's
+// content security policy guidance for its analytics tag names for
+// connect-src, since the tag may send its hits to a regional host under
+// either domain (a measured run in scripts/test-csp-violations.js reads every
+// host the tag contacts and checks each against these). Named only on an
+// answer that carries the loader; it loads nothing and reports nothing until
+// consent allows it.
+export const GA_CONNECT_HOSTS = Object.freeze(["https://*.google-analytics.com", "https://*.analytics.google.com"]);
+// The live view's figures: the home page reads them from the live service.
+export const LIVE_CONNECT_HOST = "https://live.agent402.tools";
+// The origin the pages print (BASE_URL): a page script reads its own API at
+// that address, which is this origin unless the page was opened at another
+// of the server's hostnames. Named when it is an https origin.
+const printedOrigin = () => { try { const u = new URL(process.env.BASE_URL || ""); return u.protocol === "https:" ? [u.origin] : []; } catch { return []; } };
+// The CDN's cookieless page-speed beacon (its web analytics, injected at the
+// edge): the script's one host, and the one host it posts its timings to. The
+// connect host is named on its own so the policy states it whatever else
+// connect-src allows (scripts/test-security-headers.js pins both).
+export const CDN_RUM_SCRIPT_HOST = "https://static.cloudflareinsights.com";
+export const CDN_RUM_CONNECT_HOST = "https://cloudflareinsights.com";
 const GA_LOADER_MARK = "/js/ga-loader.js";
 function bodyCarriesGaLoader(body) {
   if (typeof body === "string") return body.includes(GA_LOADER_MARK);
@@ -115,34 +175,123 @@ export function securityHeaders() {
     if (typeof send === "function") {
       res.send = function (body) {
         // Only the site policy is widened; a route that set its own is left as it is.
-        if (!res.headersSent && res.getHeader("content-security-policy") === contentSecurityPolicy() && bodyCarriesGaLoader(body)) {
-          res.setHeader("Content-Security-Policy", contentSecurityPolicy({ analytics: true }));
+        const rum = beaconAllowedFor(req);
+        if (!res.headersSent && res.getHeader("content-security-policy") === contentSecurityPolicy({ rum }) && bodyCarriesGaLoader(body)) {
+          res.setHeader("Content-Security-Policy", contentSecurityPolicy({ analytics: true, rum }));
+        }
+        // The stylesheets this server wrote are named by hash in the policy
+        // as the head is written (src/style-hash.js); their mark leaves here.
+        if (!res.headersSent) {
+          const text = Buffer.isBuffer(body) && body.includes(STYLE_MARK_PROBE) ? body.toString("utf8") : body;
+          if (typeof text === "string") {
+            const { html, hashes } = hashMarkedStyles(text);
+            if (hashes.length) {
+              res[STYLE_SOURCES] = hashes;
+              const args = [...arguments];
+              args[0] = Buffer.isBuffer(body) ? Buffer.from(html, "utf8") : html;
+              return send.apply(this, args);
+            }
+          }
         }
         return send.apply(this, arguments);
       };
     }
-    if (isApiPath(req.path)) {
-      const writeHead = res.writeHead;
-      res.writeHead = function (...args) {
-        if (headIsHtml(res, args)) setDocumentHeaders(res);
+    const api = isApiPath(req.path);
+    trackRemovedType(res);
+    const writeHead = res.writeHead;
+    res.writeHead = function (...args) {
+      if (api) {
+        if (answerIsHtml(res, args)) setDocumentHeaders(res);
         else if (!res.getHeader("content-security-policy") && !headIsInert(res, args)) res.setHeader("Content-Security-Policy", SANDBOX_CSP);
-        return writeHead.apply(this, args);
-      };
-      return next();
-    }
+      }
+      // A page the CDN may keep in its cache is handed to every visitor from
+      // there, whatever country the request that filled it came from, so its
+      // policy names no beacon host for anyone (edgeCacheable below). Only a
+      // page the CDN does not keep follows the country rule. A 304 is decided
+      // as the 200 it revalidates (beaconStripApplies), never by the
+      // Content-Type it no longer carries.
+      {
+        const policy = res.getHeader("content-security-policy");
+        if (typeof policy === "string" && namesBeacon(policy) && beaconStripApplies(res, args)) res.setHeader("Content-Security-Policy", withoutBeacon(policy));
+      }
+      const sources = res[STYLE_SOURCES];
+      if (sources) {
+        res[STYLE_SOURCES] = null;
+        const policy = res.getHeader("content-security-policy");
+        if (typeof policy === "string") res.setHeader("Content-Security-Policy", withStyleSources(policy, sources));
+      }
+      return writeHead.apply(this, args);
+    };
+    if (api) return next();
     setDocumentHeaders(res);
     next();
   };
 }
+// The per-answer list of stylesheet hashes, read once as the head is written.
+const STYLE_SOURCES = Symbol("styleSources");
+const STYLE_MARK_PROBE = "data-own-style=";
 function setDocumentHeaders(res) {
   res.setHeader("X-Frame-Options", "SAMEORIGIN");
   // Disable browser features we never use — defense-in-depth against any future
   // XSS or third-party script accidentally probing for them.
   res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()");
   res.setHeader("X-Permitted-Cross-Domain-Policies", "none");
-  res.setHeader("Content-Security-Policy", contentSecurityPolicy());
+  res.setHeader("Content-Security-Policy", contentSecurityPolicy({ rum: beaconAllowedFor(res.req) }));
 }
-export function contentSecurityPolicy({ analytics = false } = {}) {
+// The CDN's page-speed beacon is allowed on every page but a bearer-link page
+// or an operator page (BEARER_PAGE_PATH): the beacon reports the page's URL,
+// and those URLs are credentials, so there the policy names no outside host.
+// Nor is it allowed for a visitor the CDN places in a region whose visitors
+// are asked before any analytics loads (src/consent-region.js: the EU, the
+// EEA, the UK, Switzerland, and a country the CDN could not name): there the
+// policy names no beacon host, so the browser never loads the script the CDN
+// adds or sends it a timing (the /privacy sentence on page speed). A request
+// with no country header (no CDN in front) is read by its path alone. A page
+// the CDN may cache names no beacon host for anyone (edgeCacheable), so this
+// rule decides only for pages the CDN does not keep.
+export function cdnBeaconAllowed(path, country = "") {
+  return !BEARER_PAGE_PATH.test(String(path || "")) && !consentRegionFor(country).asksFirst;
+}
+// Whether the CDN may keep this answer: true unless its Cache-Control says
+// no-store or private, or its CDN-Cache-Control (RFC 9213, read by the CDN)
+// or Cloudflare-CDN-Cache-Control says no-store, private or no-cache. An
+// answer with no Cache-Control counts as cacheable (a cache rule at the edge
+// may keep it), so the beacon is named only where the answer itself keeps it
+// out of every shared cache.
+const HEAD_NAMES = ["cache-control", "cdn-cache-control", "cloudflare-cdn-cache-control"];
+function headValue(res, args, name) {
+  for (const a of args) {
+    if (a && typeof a === "object" && !Array.isArray(a)) {
+      for (const [k, v] of Object.entries(a)) if (k.toLowerCase() === name) return String(v);
+    }
+  }
+  const v = res.getHeader(name);
+  return v == null ? "" : String(v);
+}
+export function edgeCacheable(res, args = []) {
+  const [cc, cdn, cf] = HEAD_NAMES.map((n) => headValue(res, args, n).toLowerCase());
+  if (/(?:^|[\s,])(?:no-store|private)(?:[\s,=]|$)/.test(cc)) return false;
+  if (/(?:^|[\s,])(?:no-store|private|no-cache)(?:[\s,=]|$)/.test(cdn) || /(?:^|[\s,])(?:no-store|private|no-cache)(?:[\s,=]|$)/.test(cf)) return false;
+  return true;
+}
+// The page policy with the beacon's two hosts taken out, nothing else changed.
+// Whether a policy names the beacon's script host as a source: a whole
+// source token, never a substring of another host or path.
+function namesBeacon(policy) {
+  return String(policy).split(";").some((d) => d.split(" ").some((token) => token === CDN_RUM_SCRIPT_HOST));
+}
+export function withoutBeacon(policy) {
+  return String(policy).split(";").map((d) => d.split(" ").filter((t) => t !== CDN_RUM_SCRIPT_HOST && t !== CDN_RUM_CONNECT_HOST).join(" ")).join(";");
+}
+// The CDN's country header on one request, bounded as the consent route reads it.
+function countryOf(req) {
+  const v = req?.headers?.["cf-ipcountry"];
+  return typeof v === "string" ? v.slice(0, 8) : "";
+}
+const beaconAllowedFor = (req) => cdnBeaconAllowed(req?.path, countryOf(req));
+export function contentSecurityPolicy({ analytics = false, rum = true } = {}) {
+  const scripts = ["'self'", ...(rum ? [CDN_RUM_SCRIPT_HOST] : []), ...(analytics ? [GA_SCRIPT_HOST] : [])].join(" ");
+  const connects = ["'self'", ...printedOrigin(), LIVE_CONNECT_HOST, ...(rum ? [CDN_RUM_CONNECT_HOST] : []), ...(analytics ? GA_CONNECT_HOSTS : [])].join(" ");
   return (
     // script-src drops 'unsafe-inline' (2026-08-16): every page-behavior
     // script site-wide now lives in a real file under /js/:file (strict
@@ -159,13 +308,25 @@ export function contentSecurityPolicy({ analytics = false } = {}) {
     // an answer whose body carries the GA loader (see securityHeaders); it
     // serves the Google Analytics tag loaded by assets/js/ga-loader.js when
     // GA_MEASUREMENT_ID is set, and its collection requests ride the
-    // existing connect-src/img-src https:.
+    // img-src https: and the hosts in GA_CONNECT_HOSTS, named in connect-src
+    // only on that answer.
     // form-action: a form submits only to this origin, or to mailto: (the
     // /company contact form opens the visitor's email app). Card checkout is
     // a redirect, never a form post to another origin.
     // scripts/test-csp-form-action.js keeps every form in the tree inside it.
-    "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self'; connect-src 'self' https:; frame-src 'self' https://live.agent402.tools; object-src 'none'; base-uri 'self'; form-action 'self' mailto:; frame-ancestors 'self'"
-  ).replace("script-src 'self';", analytics ? `script-src 'self' ${GA_SCRIPT_HOST};` : "script-src 'self';");
+    // The CDN's page-speed beacon adds its script host to script-src and its
+    // collection host to connect-src (CDN_RUM_*), nothing wider.
+    // connect-src names the hosts the pages read (2026-12-12): this origin,
+    // the live view's service, the beacon's host and, with the analytics
+    // loader, its report hosts; no other host (scripts/test-csp-violations.js
+    // loads every page and reads each request a page makes to another host).
+    // Inline style is allowed by hash only (2026-12-12): style-src names 'self' here, and
+    // the send above adds the hash of each stylesheet this server wrote into
+    // the answer (src/style-hash.js), so no style attribute and no <style>
+    // element that reached a page some other way is applied. Scripts set
+    // el.style, which a policy never refuses.
+    `default-src 'self'; img-src 'self' data: https:; style-src 'self'; font-src 'self'; script-src ${scripts}; connect-src ${connects}; frame-src 'self' https://live.agent402.tools; object-src 'none'; base-uri 'self'; form-action 'self' mailto:; frame-ancestors 'self'`
+  );
 }
 
 export { DOCUMENT_HEADERS_SKIP, setDocumentHeaders, headIsHtml, headIsInert, SANDBOX_CSP, ALWAYS_HEADERS };

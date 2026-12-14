@@ -54,7 +54,7 @@
         "rowCount": "number",
         "rows": "array",
         "rows[]": "object",
-        "rows[].txs": "number",
+        "rows[].txs": "string",
         "truncated": "boolean"
       }
     },
@@ -62,6 +62,42 @@
       "route": "POST /api/onchain-sql-lean",
       "fields": {
         "complete": "boolean",
+        "matched": "number",
+        "maxRows": "number",
+        "returned": "number",
+        "rowCount": "number",
+        "rows": "array",
+        "rows[]": "object",
+        "rows[].txs": "string",
+        "truncated": "boolean"
+      }
+    },
+    "onchain-sql-lean-v2": {
+      "route": "POST /api/onchain-sql-lean-v2",
+      "fields": {
+        "columnTypesRead": "boolean",
+        "complete": "boolean",
+        "integerColumns": "array",
+        "integerColumns[]": "string",
+        "integersAsText": "array",
+        "matched": "number",
+        "maxRows": "number",
+        "returned": "number",
+        "rowCount": "number",
+        "rows": "array",
+        "rows[]": "object",
+        "rows[].txs": "number",
+        "truncated": "boolean"
+      }
+    },
+    "onchain-sql-v2": {
+      "route": "POST /api/onchain-sql-v2",
+      "fields": {
+        "columnTypesRead": "boolean",
+        "complete": "boolean",
+        "integerColumns": "array",
+        "integerColumns[]": "string",
+        "integersAsText": "array",
         "matched": "number",
         "maxRows": "number",
         "returned": "number",

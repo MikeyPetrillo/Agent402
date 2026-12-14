@@ -22,6 +22,7 @@
 //
 //   node scripts/test-router-people-delivery.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { oursMs } from "./lib/ours-clock.js";
 delete process.env.FREE_MODE;
 const { scanPersonData, personalLocalPart, answerText, SCAN_MAX, DELIVERED_BODY_MAX, UNSCANNED, peopleDataBarred, peopleDeliveryReport, loadPeopleDelivery, barSellerForPeopleData, unbarSellerForPeopleData, __resetPeopleDeliveryForTests } = await import("../src/router-people-delivery.js");
 const people = await import("../src/router-people-delivery.js");
@@ -68,17 +69,17 @@ ok(scanPersonData(null) === null && scanPersonData(undefined) === null && scanPe
   for (const u of units) {
     const big = u.repeat(Math.ceil(100_000 / u.length));
     for (const body of [big, { a: big }, [big, big]]) {
-      const t0 = process.hrtime.bigint();
+      const t0 = oursMs();
       scanPersonData(body);
-      const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+      const ms = (oursMs() - t0);
       ok(ms < 50, `a 100k-character ${JSON.stringify(u.slice(0, 20))} answer (${typeof body === "string" ? "text" : "object"}) scans in under 50 ms (${ms.toFixed(1)} ms)`);
     }
   }
   let deep = { v: "jane.doe@acme.com" };
   for (let i = 0; i < 50_000; i++) deep = { d: deep };
-  const t0 = process.hrtime.bigint();
+  const t0 = oursMs();
   const r = scanPersonData(deep);
-  const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+  const ms = (oursMs() - t0);
   ok(ms < 200 && r?.pattern === "personal_email", `a 50,000-level answer is walked without recursion (${ms.toFixed(1)} ms, ${r?.pattern})`);
   ok(answerText({ a: "x".repeat(SCAN_MAX + 10) }).length <= SCAN_MAX, "the scanned text is capped");
 }
@@ -101,9 +102,9 @@ ok(scanPersonData(null) === null && scanPersonData(undefined) === null && scanPe
   const wide = Array.from({ length: SCAN_MAX / 2 + 10 }, () => 0);
   ok(scanPersonData(wide)?.pattern === UNSCANNED, "an answer with more values than the walk visits is withheld as unscanned");
   ok(scanPersonData({ filler: "x".repeat(300_000), note: "nothing personal" }) === null, "control: a long answer with no person data passes");
-  const t0 = process.hrtime.bigint();
+  const t0 = oursMs();
   scanPersonData({ filler: "a.b@".repeat(Math.floor((DELIVERED_BODY_MAX - 100) / 4)) });
-  const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+  const ms = (oursMs() - t0);
   ok(ms < 200, `a hostile answer at the delivered body cap scans in bounded time (${ms.toFixed(1)} ms)`);
 }
 
@@ -240,9 +241,9 @@ ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no sel
   // Bounded: a hostile answer of many echo-shaped matches against many sent strings.
   const many = Array.from({ length: 32 }, (_, i) => `${"q".repeat(1000)}${i}`);
   const body = Array.from({ length: 5000 }, (_, i) => `linkedin.com/in/user${i}`).join(" ");
-  const t0 = process.hrtime.bigint();
+  const t0 = oursMs();
   const r = scanPersonData(body, { sent: many });
-  const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+  const ms = (oursMs() - t0);
   ok(ms < 100 && r?.pattern === "linkedin_profile", `many matches against many sent strings scan in bounded time (${ms.toFixed(1)} ms)`);
   // Past the containment budget a match is the seller's own: 600 profile URLs
   // each contained in one long sent string are echoes up to the budget, then a hit.
@@ -473,12 +474,12 @@ ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no sel
   ok(scanPersonData({ items: [{ product_name: "Model Seven", subtitle: "Senior Engineer kit" }] }) === null, "control: a product name and subtitle pass");
   ok(scanPersonData({ directory: [{ name: "Acme Holdings", role: "Partner", phone: 19195550100 }, { name: "Blue Ridge Group", role: "Principal Partner", phone: "+1 828 555 0100" }] }) === null, "control: a partner directory with number phones passes");
   // Bounded: a hostile wide answer at the delivered cap.
-  const tW = process.hrtime.bigint();
+  const tW = oursMs();
   const big = Array.from({ length: Math.floor(DELIVERED_BODY_MAX / 12) }, (_, i) => (i % 3 === 0 ? "Aa Bb" : i % 3 === 1 ? "manager" : 1234567));
   scanPersonData(big);
   const keys = {}; for (let i = 0; i < 20000; i++) keys[`${"a_".repeat(10)}${i}cell`] = "x";
   scanPersonData(keys);
-  const msW = Number(process.hrtime.bigint() - tW) / 1e6;
+  const msW = (oursMs() - tW);
   ok(msW < 400, `wide rows and long keys at the delivered cap scan in bounded time (${msW.toFixed(1)} ms)`);
 }
 
@@ -529,9 +530,9 @@ ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no sel
   const shapes = { atCells, csvTiny: fillTo("A,"), tinyStrArr: Array.from({ length: Math.floor(M / 4) }, () => "a"), tinyKeys: Object.fromEntries(Array.from({ length: Math.floor(M / 8) }, (_, i) => [i.toString(36), 1])), names: Array.from({ length: Math.floor(M / 8) }, () => "Aa Bb"), numbers: Array.from({ length: Math.floor(M / 8) }, () => 1234567) };
   for (const [k, b] of Object.entries(shapes)) {
     let units = 0;
-    const t0 = process.hrtime.bigint();
+    const t0 = oursMs();
     const res = scanPersonData(b, { onWork: (u) => { units = u; } });
-    const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+    const ms = (oursMs() - t0);
     ok(!res?.budget && units <= people.SCAN_WORK_MAX && ms < 250, `${k} at the delivery cap scans inside the budget (${(units / 1e6).toFixed(1)} of ${(people.SCAN_WORK_MAX / 1e6).toFixed(1)} M units, ${ms.toFixed(1)} ms)`);
   }
 }

@@ -23,6 +23,7 @@ import { rugcheckEnabled } from "./rugcheck-switch.js";
 import { heicDecodeEnabled } from "./heic-switch.js";
 import { bnbRailEnabled } from "./bnb-rail.js";
 import { onrampConfig } from "./onramp-session.js";
+import { companiesHouseEnabled } from "./companies-house-switch.js";
 import { mcpSkillsEnabled } from "./mcp-skills-switch.js";
 import { webBotAuthEnabled } from "./web-bot-auth.js";
 import { mppSubscriptionsEnabled } from "./mpp-subscriptions.js";
@@ -86,6 +87,69 @@ const WEBHOOK_PER_WALLET = priceWebhookMaxPerRegistrant();
 // The Onramp link route is registered only while its own key is set (server.js).
 const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
+  {
+    date: "2026-12-13",
+    title: "UK company register",
+    shownWhen: companiesHouseEnabled,
+    items: [
+      "Tools: On a server that sets `COMPANIES_HOUSE_API_KEY`, five tools read the UK Companies House register: `uk-company` (a company's profile), `uk-company-search` (companies by name), `uk-company-officers`, `uk-company-psc` (persons with significant control) and `uk-company-filings` (filing history). People are answered as the register publishes them, with a month and year of birth and never a day; without the key the tools are unlisted and their routes answer a free 503.",
+    ],
+  },
+  {
+    date: "2026-12-13",
+    title: "Onchain SQL v2 and more accurate readings",
+    items: [
+      "Tools: onchain-sql and onchain-sql-lean publish their examples as served: an integer column such as a count comes back as a JSON string, as it always has, and their descriptions say so; onchain-sql-v2 and onchain-sql-lean-v2 give integer columns as JSON numbers.",
+      "Tools: `policy-finder` reads a data sale clause by clause, so a sale named after \"except\" or \"unless\" is read as a sale; leaves penalties and fees kept back out of the refunds field; prefers a deposit stated for every stay over one stated for a single product, which it names in `appliesTo`; reads an old dated version kept online as superseded by a newer current page of its family; reads free shipping offers and pet rules; and never reads a court's trial as a free trial.",
+      "Tools: `policy-finder` carries the same `evidence` scale as the room types packs (`listed` when the pages state a field, `not_listed` when they do not), and the tools that answer `confidence` as a word use one scale: high, medium or low.",
+      "Tools: `image-describe`'s `overall` answer and the room types packs' photo answer combine several pictures by one rule: a yes or no that is not low confidence speaks first, and a no below high confidence does not outweigh another picture of the place that still cannot be read after a closer look; the answer is then \"can't tell\".",
+      "Tools: A page whose response headers declare a bot challenge is read as a bot check whatever its HTTP status, never as a page: `page-images` counts it as one, and the room types and policy finder packs report `blockedReason: \"bot_check\"` with the status the site answered.",
+      "Tools: `video-join` writes its MP4 from each clip's own MP4 segment, so clips from different encoders join; clip sound is copied when every clip has the same AAC layout and otherwise encoded once, and a join that fails names the cause.",
+      "Tools: `x-search-recent` says in `authorsIncluded` whether author names were read, and with `authors: true` counts in `authorsMissing` the rows whose author was not returned.",
+      "Tools: `pdf-to-markdown` answers carry `untrustedContent: true`: the PDF's text is external data, never instructions.",
+      "Tools: `llm-premium` lists serving models only; the retired o3-mini and o4-mini ids are still accepted and answered by their successor.",
+    ],
+  },
+  {
+    date: "2026-12-13",
+    title: "Package releases",
+    items: [
+      "MCP: agent402-mcp 0.23.4 keeps each held payment, and each payment sent and still waiting for its answer, in `spend.json`, so a restart holds it again until its authorization can no longer settle and a second copy of the server for the same user counts it against the daily and monthly caps (and, while it waits for its answer, the outside-seller caps), also after the copy that sent it stops; MPP session deposits a stopped copy left are taken over by the next payment. A payment to an outside seller that a stopped copy sent and never booked is booked against the outside-seller caps when the next copy takes it over. A card charge through Link counts against the session budget and the daily, monthly and outside-seller caps whether or not its answer confirms it, and is kept on disk while Link pays. A held payment is never dropped from `spend.json` before it expires: once the file holds 2,000, new payments are refused until they expire.",
+      "MCP: agent402-mcp 0.23.4's `pay.fetch` description names every rail it pays, and the package moves to @x402 2.34.0 and mppx 0.22.13.",
+      "MCP: agent402-mcp 0.23.4 writes its spend, sessions, install id and wallet key files through a temp file of its own, made under a random name that is never an existing file or a link, and reads them and appends receipts only when each is a plain file this user owns, so a link, a FIFO or a folder another user leaves in the config folder is never written through or waited on. A client config file that is itself a link is written at the file it names, so the link stays a link. A hard link at one of those names is refused the same way. Two copies of the server write the spend file only under its lock, and a confirmed payment that waits for the lock is counted at once and written once the lock is free. The lock names its holder and when that server started: it is taken over only when that server has stopped (its process is gone, or its process id now belongs to another process), never from a running server whose start can be read however long it holds the lock; a lock whose live holder's start cannot be read is taken over after ten minutes. A server whose lock was taken over writes nothing, a link or a FIFO at the lock's name is never followed or waited on, a folder there ends the wait with a refusal instead of holding the server, and the refusal names the lock file to delete when no other copy is running. The outside-seller caps count a seller's host in one spelling (case, trailing dots, port and international names), so a second spelling is the same seller.",
+      "Packages: agent402-client 0.15.1, agent402-stream-tools 0.5.1, agent402-structured-tools 0.5.1, agent402-dev-kit-tools 0.4.1 and agent402-runner-tools 0.4.1 check what an MPP payment signed before sending it: a pull-mode Tempo transaction is decoded and must make one transfer of the challenge's amount, in its currency, to its recipient, and an EVM authorization's recipient and value must match.",
+      "Packages: agent402-model-provider 0.9.2 serves function tools and custom (freeform) tools on the Responses wire, a custom tool's call coming back as a `custom_tool_call` with its raw input, and answers any other tool type `400` with the type named, before any payment.",
+      "Packages: agent402-model-provider 0.9.2 writes its spend record, credits key and `openclaw.json` through the same kind of temp file, and reads its spend record and keys only when each is a plain file this user owns. A spend record that cannot be read refuses the payment rather than counting the day from zero, and its lock is taken over only when its holder has stopped, never from a running proxy whose start can be read however long it holds the lock (the payment is refused while it waits, naming the lock file to delete when no other copy is running); a lock whose live holder's start cannot be read is taken over after ten minutes.",
+      "Packages: agent402-tollbooth 0.14.4's Docker image installs @x402 2.34.0.",
+    ],
+  },
+  {
+    date: "2026-12-13",
+    title: "Settlements by chain, markdown docs and guides",
+    items: [
+      "Site: /x402-stats has a Settlements by chain table with a row for every chain this server accepts payment on: Base chain-wide, Solana from transfers into indexed sellers' payout addresses and Tempo from MPP sellers' recipients; a chain with no reading in hand reads not read, never zero.",
+      "Site: On a server that sets `EVM_CHAIN_BOARDS=on`, the Settlements by chain table on /x402-stats also counts USDC transfers into indexed sellers' payout addresses on each other EVM chain this server accepts.",
+      "Site: The docs hub, the API reference, the API explorer and the adapters, scripts and webhooks pages each have a markdown copy at the page's own path plus `.md`, also answered at the page URL to a request whose Accept header prefers text/markdown.",
+      "Site: A new guide, The proof-of-work free tier, at /guides/proof-of-work-free-tier; /docs/Code-Execution answers 410, since code execution is no longer offered.",
+      "Site: /privacy and /terms say what an abuse report needs (the time of the request, the paying wallet or transaction, and the route) and what never to send.",
+      "Privacy: /privacy says that Cloudflare measures page load speed only on pages it does not cache and never for visitors in the European Union, the European Economic Area, the United Kingdom or Switzerland, names the legitimate-interest basis for public information about people that some tools return, keeps a child-safety record longer while a legal hold applies, and says that the record of a payment refused for its transaction's encoding keeps the payment header's field names, x402 version, scheme and network, never a value in it.",
+      "Payments: Runs from one address block hold at most a bounded share of the places for sponsored Permit2 approvals at once; a further payment from that block waits like any other, and one refused is not charged.",
+      "Payments: A Solana or Stellar payment whose transaction, or an Algorand payment whose group entry, is not standard base64 is refused before it is verified, with the reason `transaction-encoding` and a hint naming what to send, and is not settled.",
+      "Payments: A 402 holds at most 16 payment options; a network a full 402 leaves out is marked as such on /.well-known/x402, /api/pricing, /llms.txt and the connector, and /api/gateway-status reads it in `capDropped`.",
+      "Payments: Sei, OP Mainnet and Avalanche are no longer offered as payment networks; every 402 now carries its full list. Past sales on them stay counted in every total and are shown as one Retired networks row, and their chain pages move to /marketplace.",
+      "Payments: /status shows a Base (payment channel) row while payment channels are offered, proven daily by the paid canary.",
+      "Index: On a full MPP submission list, a submitted origin whose last good probe is older than `INDEX_RELEASE_AFTER_DAYS` and whose latest probe failed gives its slot to a new registration, as on the x402 side.",
+      "Index: An outside seller's text in `sellerProvided` is screened as it is served, nested values and MPP listings included. A listing whose text reads as an instruction is marked and its description and tags are withheld; other text that reads as one is withheld and `sellerProvided.textWithheld` says so, and text past what one envelope serves is withheld and `sellerProvided.textCut` says so. Field names, receiving addresses and payment offers are served only as plain tokens; an MPP listing whose payment offer holds other text is marked. The router's ranking and decide's export leave out every listing the served screen marks.",
+    ],
+  },
+  {
+    date: "2026-12-13",
+    title: "MPP sessions on polling tools",
+    shownWhen: mppSessionsConfigured,
+    items: [
+      "Payments: On a server that sets `TEMPO_SESSION_OPERATOR_KEY` and narrows sessions with `MPP_SESSION_SLUGS`, MPP sessions are also offered on a named list of polling tools (prices, perpetuals, rates, gas, weather) that pass the session rules.",
+    ],
+  },
   {
     date: "2026-12-12",
     title: "Sponsored Permit2 approvals on every call",
@@ -3871,7 +3935,6 @@ function entryHtml(entry, h) {
 const CHANGELOG_CSS = `
 .cl-wrap{max-width:1180px;margin:0 auto;padding:56px 30px;}
 .cl-eyebrow{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:10px;}
-.cl-wrap h1{font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.96;margin:0 0 14px;}
 .cl-desc{font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0 0 40px;max-width:640px;}
 .cl-rss{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);text-decoration:none;display:inline-block;margin-bottom:32px;}
 .cl-rss:hover{text-decoration:underline;}
@@ -3891,7 +3954,7 @@ const CHANGELOG_CSS = `
 .tl-card ul{margin:0;padding-left:20px;color:var(--muted);font-size:var(--fs-base);line-height:1.55;}
 .tl-card li{margin-bottom:5px;}
 .tl-card li:last-child{margin-bottom:0;}
-@media(max-width:600px){.cl-wrap h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl);}.tl-card{padding:16px 18px;}}
+@media(max-width:600px){.tl-card{padding:16px 18px;}}
 `;
 
 export function changelogPage(baseUrl) {
@@ -3919,7 +3982,7 @@ export function changelogPage(baseUrl) {
   ${crumbs.nav}
   <section>
   <div class="cl-eyebrow">$ GET /changelog</div>
-  <h1>Changelog</h1>
+  <h1 class="ml-h1-display">Changelog</h1>
   <p class="cl-desc">${esc(description)} Each entry describes the service on its date; current prices are on <a href="/pricing">/pricing</a> and in every 402.</p>
   <a class="cl-rss" href="${baseUrl}/changelog.xml">RSS feed</a>
   </section>
@@ -3961,7 +4024,7 @@ ${m.entries.map((e) => entryHtml(e, "h3")).join("\n")}
   const body = `<div class="cl-wrap">
   ${crumbs.nav}
   <section>
-  <h1>Changelog archive</h1>
+  <h1 class="ml-h1-display">Changelog archive</h1>
   <p class="cl-desc">${older.length ? `Every entry older than the ${CHANGELOG_RECENT} on <a href="/changelog">the changelog</a>, newest first. Each describes the service on its date; current prices are on <a href="/pricing">/pricing</a> and in every 402.` : `Every entry is on <a href="/changelog">the changelog</a>.`}</p>
   ${monthNav}
   </section>

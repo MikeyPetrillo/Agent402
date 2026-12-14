@@ -53,7 +53,8 @@ try {
     const r = await fetch(`${srv.url}${path}`, { redirect: "manual", headers: from ? { "X-Forwarded-For": from } : {} });
     return { r, html: await r.text() };
   };
-  const mainOf = (html) => html.slice(html.indexOf('<div class="sp-wrap">'), html.lastIndexOf("<footer"));
+  // Matched by class token: the shell adds its own head marks to the class list.
+  const mainOf = (html) => html.slice(html.search(/<div class="(?:[^"]*\s)?sp-wrap(?:\s[^"]*)?">/), html.lastIndexOf("<footer"));
   const noScript = (html) => stripScripts(mainOf(html), "");
   const groupOf = (html, label) => (noScript(html).match(new RegExp(`<section class="sp-group" aria-label="${label}">[\\s\\S]*?</section>`)) || [""])[0];
   const robotsOf = (html) => (html.match(/<meta name="robots" content="([^"]*)">/) || [])[1] || "";
@@ -107,7 +108,7 @@ try {
   ok(!xss.html.includes("<script>alert(1)") && !xss.html.includes("<img src=x") && !/value="[^"]*"><script/.test(xss.html), "the query is never echoed as markup");
   const escaped = "&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;&lt;img src=x onerror=alert(2)&gt;&#39;";
   ok((xss.html.match(/<title>([^<]*)<\/title>/) || [])[1]?.includes("&lt;script&gt;"), "the title echoes it escaped");
-  ok(xss.html.includes(`<h1 class="sp-h1">Search: ${escaped}</h1>`), "the heading echoes it escaped");
+  ok(new RegExp(`<h1 class="(?:[^"]*\\s)?sp-h1(?:\\s[^"]*)?">Search: ${escaped.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}</h1>`).test(xss.html), "the heading echoes it escaped");
   ok(xss.html.includes(`value="${escaped}"`), "the field echoes it escaped");
   const long = await page(`${SEARCH_PATH}?q=${"a".repeat(3000)}`);
   const echoed = (long.html.match(/<input id="sp-q" name="q" type="search" value="([^"]*)"/) || [])[1] || "";

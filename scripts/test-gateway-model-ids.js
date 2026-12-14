@@ -32,6 +32,7 @@
 // a provider that leaves a model's endpoint list for a few days no longer
 // turns a correct row stale high. Unset, it grades this read alone.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import {
   TIERS, AUTO_RANKINGS, SPEECH_MODELS, RETIRING_MODELS, retirementPending, flexModelIds, reasoningRows, reasoningRowMatches, costFor, tierFor, tierAllows, STEALTH_MODEL_IDS, modelsList, PRIORITY_PRICE_FACTOR,
@@ -192,7 +193,7 @@ for (const e of TTS_BACKUP_ENTRIES) {
     const headline = Number(speech.find((m) => m.id === link.id)?.pricing?.prompt);
     if (Number.isFinite(headline)) prices.push(headline);
     if (!prices.length) continue; // liveness already asserted above; an unpriced row is not an under-count
-    const live = Math.max(...prices);
+    const live = maxOf(prices);
     const row = upstreamCosts().speech[link.id];
     if (row == null) { under.push(`${link.id} (no private speech row)`); continue; }
     if (live > row) under.push(brief(link.id, `${link.id}: row ${row} < dearest live endpoint ${live}/char (${prices.length} price(s) read)`));
@@ -211,7 +212,7 @@ for (const e of TTS_BACKUP_ENTRIES) {
   const dearest = async (id) => {
     const j = await (await fetch(`https://openrouter.ai/api/v1/models/${id}/endpoints`, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(30_000) })).json().catch(() => null);
     const p = (j?.data?.endpoints || []).map((e) => { const r = Number(e?.pricing?.prompt); const d = Number(e?.pricing?.discount) || 0; return d > 0 && d < 1 ? r / (1 - d) : r; }).filter(Number.isFinite);
-    return p.length ? Math.max(...p) : null;
+    return p.length ? maxOf(p) : null;
   };
   for (const id of Object.values(TTS_TIERS).filter((x) => x.provider === "elevenlabs").flatMap((x) => x.chain)) {
     const m = all.find((x) => x.id === id);
@@ -245,7 +246,7 @@ for (const e of TTS_BACKUP_ENTRIES) {
     const row = upstreamCosts().speech[a.id];
     const j = await (await fetch(`https://openrouter.ai/api/v1/models/${a.id}/endpoints`, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(30_000) })).json().catch(() => null);
     const prices = (j?.data?.endpoints || []).map((e) => { const r = Number(e?.pricing?.prompt); const d = Number(e?.pricing?.discount) || 0; return d > 0 && d < 1 ? r / (1 - d) : r; }).filter(Number.isFinite);
-    const live = prices.length ? Math.max(...prices) : null;
+    const live = prices.length ? maxOf(prices) : null;
     ok(live !== null && Number.isFinite(row) && row >= live - 1e-12, brief(a.id, `${a.id}: private row ${row} covers the dearest endpoint ${live}/char`));
   }
   for (const a of STT_ADDITIONS) {
@@ -254,7 +255,7 @@ for (const e of TTS_BACKUP_ENTRIES) {
     const perUnit = LISTED_UNIT_MINUTES[a.listedPer];
     const j = await (await fetch(`https://openrouter.ai/api/v1/models/${a.id}/endpoints`, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(30_000) })).json().catch(() => null);
     const prices = (j?.data?.endpoints || []).map((e) => { const r = Number(e?.pricing?.prompt); const d = Number(e?.pricing?.discount) || 0; return d > 0 && d < 1 ? r / (1 - d) : r; }).filter(Number.isFinite);
-    const live = prices.length ? Math.max(...prices) : null, row = upstreamCosts().sttPerMinute[a.id];
+    const live = prices.length ? maxOf(prices) : null, row = upstreamCosts().sttPerMinute[a.id];
     ok(Number.isFinite(perUnit) && live !== null && Number.isFinite(row) && row * perUnit >= live - 1e-12, brief(a.id, `${a.id}: private per-minute row ${row} covers the dearest endpoint ${live}/${a.listedPer}`));
   }
 }
@@ -398,7 +399,7 @@ let overridesGraded = 0;
 // so it is never under what a long-context tier's dearer rate admits.
 const admittedTokensFor = (tier, row, m, eps) => {
   const ctxs = [Number(m.context_length), ...(eps || []).map((e) => e.ctx)].filter((n) => Number.isFinite(n) && n > 0);
-  const ctx = ctxs.length ? Math.max(...ctxs) : Infinity;
+  const ctx = ctxs.length ? maxOf(ctxs) : Infinity;
   const usd = tier.metered ? tier.maxQuoteUsd / (meterMarkup() || 1) : tier.price * MARGIN;
   const rate = tier.metered || !tier.maxPrice ? row.prompt : Math.min(row.prompt, tier.maxPrice.prompt);
   return Math.min(ctx, rate > 0 && Number.isFinite(usd) ? (usd / rate) * 1e6 : Infinity);
@@ -436,13 +437,13 @@ const admittedTokensFor = (tier, row, m, eps) => {
       }
       if (!prices.length && !priorityPrices.length) continue;
       const table = costFor(m.id);
-      if (!table) { under.push(brief(`${m.id} (no MODEL_COST entry)`, `${m.id} (no MODEL_COST entry; dearest routable endpoint $${Math.max(...prices.map((e) => e.p))}/$${Math.max(...prices.map((e) => e.c))})`)); continue; }
+      if (!table) { under.push(brief(`${m.id} (no MODEL_COST entry)`, `${m.id} (no MODEL_COST entry; dearest routable endpoint $${maxOf(prices.map((e) => e.p))}/$${maxOf(prices.map((e) => e.c))})`)); continue; }
       // What this row must cover for this model on this tier: the dearest
       // routable endpoint, and a priority endpoint divided by the factor the
       // priority tiers price it at.
       noteOwnedPrice(owned, rowKeyOf(table), table, m.id, {
-        prompt: Math.max(...prices.map((e) => e.p), ...priorityPrices.map((e) => e.p / PRIORITY_PRICE_FACTOR)),
-        completion: Math.max(...prices.map((e) => e.c), ...priorityPrices.map((e) => e.c / PRIORITY_PRICE_FACTOR)),
+        prompt: Math.max(maxOf(prices.map((e) => e.p)), maxOf(priorityPrices.map((e) => e.p / PRIORITY_PRICE_FACTOR))),
+        completion: Math.max(maxOf(prices.map((e) => e.c)), maxOf(priorityPrices.map((e) => e.c / PRIORITY_PRICE_FACTOR))),
       });
       if (tier.metered) {
         // The metered tier sends the row itself as provider.max_price, so an
@@ -455,7 +456,7 @@ const admittedTokensFor = (tier, row, m, eps) => {
         if (v.fit < v.routable) meteredLeftOut++;
         if (!v.serviceable) under.push(brief(`${m.id} (${slug}: ${v.reasons.join(", ")})`, `${m.id} (${slug}): ${v.fit} of ${v.routable} endpoint(s) fit under the row it sends as provider.max_price (${v.reasons.join(", ")})`));
       } else if (prices.length) {
-        const p = Math.max(...prices.map((e) => e.p)), c = Math.max(...prices.map((e) => e.c));
+        const p = maxOf(prices.map((e) => e.p)), c = maxOf(prices.map((e) => e.c));
         if (p > table.prompt + 1e-9 || c > table.completion + 1e-9) {
           const dearP = prices.find((e) => e.p === p)?.tag, dearC = prices.find((e) => e.c === c)?.tag;
           under.push(brief(`${m.id} (${slug})`, `${m.id} dearest routable endpoint $${p} (${dearP}) / $${c} (${dearC}) vs table $${table.prompt}/$${table.completion} (${slug}; ${prices.length} endpoint price(s) read)`));
@@ -752,7 +753,7 @@ for (const [requested, succ] of Object.entries(AVAILABILITY_SUCCESSORS).flatMap(
   });
   const priceOf = (e, k) => Number(e?.pricing?.[k]) * 1e6;
   const within = (e, r) => ["prompt", "completion"].every((k) => !Number.isFinite(priceOf(e, k)) || priceOf(e, k) <= r[k] + 1e-9);
-  const dear = (k) => Math.max(...graded.map((e) => priceOf(e, k)).filter(Number.isFinite));
+  const dear = (k) => maxOf(graded.map((e) => priceOf(e, k)).filter(Number.isFinite));
   ok(graded.length > 0, `${succ}: at least one endpoint is routable on a tier that serves ${requested} (${graded.length} of ${succEps.length})`);
   const cheaper = graded.every((e) => within(e, row));
   if (cheaper) {

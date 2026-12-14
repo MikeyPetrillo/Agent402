@@ -126,7 +126,9 @@ for (const p of PAGES) {
   ok(/<title>Agent402: let your AI act on the world, one call at a time<\/title>/.test(onPages["/"].html), "home: the title is the lead's");
   const t = firstScreen(onPages["/tools/render"].html), tOff = firstScreen(offPages["/tools/render"].html);
   ok(/<a class="tp-card-path" href="\/credits"[^>]*>card<\/a> or x402/.test(t) && !/tp-card-path/.test(tOff) && /USDC via x402/.test(textOf(tOff)), "tool page: the price line offers card (linked to /credits) or a wallet over x402 only while credits are on sale; x402 stays named either way");
-  ok(/data-name="the connector address"[\s\S]*?<pre>[^<]*\/mcp\/credits<\/pre>/.test(t) && /data-name="the connector address"[\s\S]*?<pre>[^<]*\/mcp<\/pre>/.test(tOff), "tool page: the address to paste is the credits connector while the sign-in is on, else the hosted connector");
+  // A one-address block marks its seams with <wbr> (codeBlock's urlSeams, ledger-chrome.js): read the address without them.
+  const seamless = (h) => h.replace(/<wbr>/g, "");
+  ok(/data-name="the connector address"[\s\S]*?<pre>[^<]*\/mcp\/credits<\/pre>/.test(seamless(t)) && /data-name="the connector address"[\s\S]*?<pre>[^<]*\/mcp<\/pre>/.test(seamless(tOff)), "tool page: the address to paste is the credits connector while the sign-in is on, else the hosted connector");
 }
 
 console.log(`\n${pass} passed, ${failed} failed`);

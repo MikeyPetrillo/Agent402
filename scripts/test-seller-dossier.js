@@ -24,9 +24,14 @@ import { baseUnprovenAllowanceUsd } from "../src/base-unproven.js";
 import { EXEC_TIERS } from "../src/tools/route-execute.js";
 
 let passed = 0, failed = 0;
+// A check whose body is async (the tool's handler is) is awaited where it is called.
 const check = (name, fn) => {
-  try { fn(); passed++; console.log(`ok - ${name}`); }
-  catch (e) { failed++; console.error(`FAIL - ${name}\n      ${e.message}`); }
+  const pass = () => { passed++; console.log(`ok - ${name}`); };
+  const fail = (e) => { failed++; console.error(`FAIL - ${name}\n      ${e.message}`); };
+  let r;
+  try { r = fn(); } catch (e) { fail(e); return; }
+  if (r && typeof r.then === "function") return r.then(pass, fail);
+  pass();
 };
 
 const NOW = Date.parse("2026-09-08T02:00:00.000Z");
@@ -275,7 +280,8 @@ check("crawl failure, robots block, failed paywall probe and injected listing te
   assert.ok(r.flags.some((f) => /did not respond/.test(f)));
   assert.ok(r.flags.some((f) => /paywall probe failed/.test(f)));
   assert.ok(r.flags.some((f) => /crawl health 0\.20/.test(f)));
-  assert.ok(r.flags.some((f) => /imperative-instruction pattern/.test(f) && /excluded from routing/.test(f)));
+  // The manifest description matched, no row did: the flag says no row shown is marked.
+  assert.ok(r.flags.some((f) => /imperative-instruction pattern/.test(f) && /none of the \d+ rows shown matches the listing screen on its own text/.test(f) && !/marked untrustedContent/.test(f)), r.flags.join(" | "));
   assert.equal(r.identity.listingTextLooksInjected, true);
   assert.equal(r.identity.robotsBlocked, true);
 });
@@ -325,41 +331,41 @@ check("the tool is a POST at $0.05 in the x402 category with a JSON body schema 
   assert.deepEqual(t.discovery.inputSchema.required, ["origin"]);
   assert.equal(t.discovery.bodyType, "json");
 });
-check("a missing or non-host origin is a 400 naming the field", () => {
+await check("a missing or non-host origin is a 400 naming the field", async () => {
   const t = build();
   for (const input of [{}, { origin: "" }, { origin: "nothost" }]) {
     let err = null;
-    try { t.handler(input); } catch (e) { err = e; }
+    try { await t.handler(input); } catch (e) { err = e; }
     assert.ok(err && err.statusCode === 400 && /origin/.test(err.message), `expected 400 naming origin for ${JSON.stringify(input)}`);
   }
 });
-check("a URL, a bare host and a host with a path all resolve to the same dossier", () => {
+await check("a URL, a bare host and a host with a path all resolve to the same dossier", async () => {
   const t = build();
-  const a = t.handler({ origin: "https://seller.example/anything" });
-  const b = t.handler({ origin: "SELLER.example" });
+  const a = await t.handler({ origin: "https://seller.example/anything" });
+  const b = await t.handler({ origin: "SELLER.example" });
   assert.equal(a.origin, "https://seller.example");
   assert.equal(b.origin, "https://seller.example");
   assert.equal(a.delivery.routesObserved, 1, "delivery observations are looked up per catalog row");
 });
-check("an unknown host through the builder is the unindexed shape and never calls the evidence accessors that need a detail", () => {
+await check("an unknown host through the builder is the unindexed shape and never calls the evidence accessors that need a detail", async () => {
   let entryCalls = 0;
   const t = build({ getSellerEntry: () => { entryCalls++; return ENTRY; }, getDispatchRow: () => { throw new Error("must not be called"); } });
-  const r = t.handler({ origin: "nobody.example" });
+  const r = await t.handler({ origin: "nobody.example" });
   assert.equal(r.listed, false);
   assert.equal(entryCalls, 0);
 });
-check("self host is labelled self through the builder", () => {
+await check("self host is labelled self through the builder", async () => {
   const t = build({ getSellerDetail: () => ({ ...DETAIL, origin: "https://agent402.tools" }) });
-  const r = t.handler({ origin: "agent402.tools" });
+  const r = await t.handler({ origin: "agent402.tools" });
   assert.equal(r.self, true);
 });
-check("self host with NO crawl entry (every CI boot) is still labelled self, not 'never crawled'", () => {
+await check("self host with NO crawl entry (every CI boot) is still labelled self, not 'never crawled'", async () => {
   const t = build({ getSellerDetail: () => null });
-  const r = t.handler({ origin: "agent402.tools" });
+  const r = await t.handler({ origin: "agent402.tools" });
   assert.equal(r.listed, false);
   assert.equal(r.self, true);
   assert.match(r.reason, /local catalog/);
-  const other = t.handler({ origin: "nobody.example" });
+  const other = await t.handler({ origin: "nobody.example" });
   assert.ok(!("self" in other));
 });
 check("composeSellerDossier is pure: same inputs, same output", () => {
@@ -415,10 +421,10 @@ check("hostOf is linear on a pathological input", () => {
 // crawl. Sold at $0.05 that is a wrong answer about a seller we crawl every
 // thirty minutes. A >= 400 cancels settlement, so the refusal is free to the
 // buyer - and it is exactly what a mutation removing it must fail.
-check("a still-loading index refuses the PAID path instead of selling never-crawled", () => {
+await check("a still-loading index refuses the PAID path instead of selling never-crawled", async () => {
   const t = build({ getIndexReadiness: () => ({ ready: false, state: "first-crawl", retryAfterSeconds: 60 }) });
   let err = null;
-  try { t.handler({ origin: "unknown.example" }); } catch (e) { err = e; }
+  try { await t.handler({ origin: "unknown.example" }); } catch (e) { err = e; }
   assert.ok(err, "the paid path refuses while the index is loading");
   assert.equal(err.statusCode, 503);
   assert.equal(err.retryAfter, 60);
@@ -427,30 +433,30 @@ check("a still-loading index refuses the PAID path instead of selling never-craw
   assert.ok(!/never crawled/i.test(String(err.message)));
 });
 
-check("the loading refusal says nothing was charged on a route call only", () => {
+await check("the loading refusal says nothing was charged on a route call only", async () => {
   // The HTTP route passes the request as the second argument; a decide or
   // route-execute step runs the handler request-less inside a charged answer.
   const t = build({ getIndexReadiness: () => ({ ready: false, state: "first-crawl", retryAfterSeconds: 60 }) });
   let onRoute = null, step = null;
-  try { t.handler({ origin: "unknown.example" }, { headers: {} }); } catch (e) { onRoute = e; }
-  try { t.handler({ origin: "unknown.example" }); } catch (e) { step = e; }
+  try { await t.handler({ origin: "unknown.example" }, { headers: {} }); } catch (e) { onRoute = e; }
+  try { await t.handler({ origin: "unknown.example" }); } catch (e) { step = e; }
   assert.equal(onRoute?.statusCode, 503);
   assert.match(String(onRoute.message), /Nothing was charged\. Retry in 60s\.$/);
   assert.equal(step?.statusCode, 503);
   assert.ok(!/charged/i.test(String(step.message)), step?.message);
 });
 
-check("a seller we DO hold is answered normally while the index loads", () => {
+await check("a seller we DO hold is answered normally while the index loads", async () => {
   // The refusal is scoped to the absence, not to the request: withholding a
   // record we already have would be its own overreach.
   const t = build({ getIndexReadiness: () => ({ ready: false, state: "warm-start", retryAfterSeconds: 5 }) });
-  const r = t.handler({ origin: "seller.example" });
+  const r = await t.handler({ origin: "seller.example" });
   assert.equal(r.listed, true);
 });
 
-check("the operator gets the record plus the caveat as a field, never the 503", () => {
+await check("the operator gets the record plus the caveat as a field, never the 503", async () => {
   const t = build({ getIndexReadiness: () => ({ ready: false, state: "first-crawl", retryAfterSeconds: 60 }) });
-  const r = t.handler({ origin: "unknown.example" }, { operator: true });
+  const r = await t.handler({ origin: "unknown.example" }, { operator: true });
   assert.equal(r.listed, false);
   assert.equal(r.indexLoading, true);
   assert.equal(r.indexState, "first-crawl");
@@ -461,19 +467,19 @@ check("the operator gets the record plus the caveat as a field, never the 503", 
   assert.ok(!/never crawled/i.test(String(r.reason)));
 });
 
-check("the operator flag is NOT reachable from the request body", () => {
+await check("the operator flag is NOT reachable from the request body", async () => {
   // If a buyer could set it they would pay $0.05 for the hollow answer this
   // refusal exists to stop them being sold.
   const t = build({ getIndexReadiness: () => ({ ready: false, state: "first-crawl", retryAfterSeconds: 60 }) });
   let err = null;
-  try { t.handler({ origin: "unknown.example", __operator: true, operator: true }); } catch (e) { err = e; }
+  try { await t.handler({ origin: "unknown.example", __operator: true, operator: true }); } catch (e) { err = e; }
   assert.ok(err, "a body flag does not buy the operator path");
   assert.equal(err.statusCode, 503);
 });
 
-check("a ready index still says never-crawled, so the refusal did not replace the answer", () => {
+await check("a ready index still says never-crawled, so the refusal did not replace the answer", async () => {
   const t = build({ getIndexReadiness: () => ({ ready: true, state: "ready", retryAfterSeconds: 0 }) });
-  const r = t.handler({ origin: "unknown.example" });
+  const r = await t.handler({ origin: "unknown.example" });
   assert.equal(r.listed, false);
   assert.match(String(r.reason), /not in our index/i);
   assert.ok(!r.indexLoading);
@@ -481,8 +487,8 @@ check("a ready index still says never-crawled, so the refusal did not replace th
 
 // No readiness source injected at all (an older wiring): the tool must answer
 // exactly as it always did rather than refusing everything.
-check("with no readiness source the tool answers as before", () => {
-  const r = build().handler({ origin: "unknown.example" });
+await check("with no readiness source the tool answers as before", async () => {
+  const r = await build().handler({ origin: "unknown.example" });
   assert.equal(r.listed, false);
   assert.match(String(r.reason), /not in our index/i);
 });

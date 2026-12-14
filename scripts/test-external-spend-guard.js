@@ -6,6 +6,7 @@
 // buyer charged nothing. Self-dealt - one wallet listing the seller and buying
 // from it - every drained dollar returns to the attacker.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 import {
   maySpend, noteSpend, adjustSpend, resolveSpend, payerExposureUsd, exposureSnapshot, __reset,
 } from "../src/external-spend-guard.js";
@@ -139,7 +140,7 @@ const A = "0xAbCdEf0123456789AbCdEf0123456789AbCdEf01";
   __reset();
   const { EXEC_TIERS } = await import("../src/tools/route-execute.js");
   const { __config } = await import("../src/external-spend-guard.js");
-  const biggest = Math.max(...EXEC_TIERS.map((t) => t.underlyingMaxUsd));
+  const biggest = maxOf(EXEC_TIERS.map((t) => t.underlyingMaxUsd));
   ok(__config.DEFAULT_MAX_UNSETTLED_USD >= biggest,
     `the unsettled ceiling ($${__config.DEFAULT_MAX_UNSETTLED_USD}) covers the largest tier's underlying cap ($${biggest}) - otherwise that tier can never run`);
   ok(maySpend("0x1111111111111111111111111111111111111111", biggest).ok,
@@ -344,7 +345,7 @@ const noEnv = () => { for (const k of Object.keys(process.env)) if (k.startsWith
   // The default ceiling must clear a single largest-tier call, or that tier is
   // dead on arrival for every buyer (the same coupling as the unsettled ceiling).
   const { EXEC_TIERS } = await import("../src/tools/route-execute.js");
-  const biggest = Math.max(...EXEC_TIERS.map((t) => t.underlyingMaxUsd));
+  const biggest = maxOf(EXEC_TIERS.map((t) => t.underlyingMaxUsd));
   ok(__config.DEFAULT_WALLET_DAILY_MAX_USD >= biggest,
     `the default daily wallet ceiling ($${__config.DEFAULT_WALLET_DAILY_MAX_USD}) covers the largest tier's underlying cap ($${biggest})`);
 }

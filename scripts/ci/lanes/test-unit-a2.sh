@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (25 scripts, one process each)
+# @step 1: Offline suites (26 scripts, one process each)
 # /.well-known/x402 manifest contract (envelope + payment + capabilities + discovery)
 t node scripts/test-x402-manifest.js
 # MPP subscription rail-canary gate (canary product is never advertised and is mintable only for a heartbeat-token caller; boots a real server, spends nothing)
@@ -38,6 +38,8 @@ t node scripts/test-ai-visibility.js
 t node scripts/test-page-change-kit.js
 # policy-finder (offline stub site: discovery on one domain, dates, the version current as of a date, conflicts, per-page price)
 t node scripts/test-policy-finder.js
+# one evidence scale and one confidence scale across the extraction packs (offline: examples, the answer paths, the source's confidence words)
+t node scripts/test-evidence-scale.js
 # policy change alerts (offline: the baseline read, daily checks, one signed POST per change, the shared store's cap and cancel)
 t node scripts/test-policy-alerts.js
 # robots.txt gate for caller-named URLs: the rule, its cache, every gated route against a stubbed robots.txt, and no kept page content (boots free mode on port 0, offline)
@@ -179,6 +181,8 @@ t node scripts/test-index-stamp-only-pg.js
 t node scripts/test-index-persist-slices-pg.js
 # A row of tens of megabytes is written and warm-started under a statement limit it outlasts (the one-row fallback)
 t node scripts/test-index-large-row-pg.js
+# The state database's warm start and pull screen each folded row's request contracts before any lookup (counted)
+t node scripts/test-contract-prewarm-pg.js
 # A 77k-tool seller is stored as a header and parts
 t node scripts/test-index-parts-pg.js
 # The boot's warm start at production size (9,881 sellers, about 358k tools, parted rows) never holds the loop past the offload bound; its log reports the hold
@@ -193,6 +197,8 @@ t node scripts/test-index-side-stores-pg.js
 t node scripts/test-leaderboard-peer-adopt-pg.js
 # Two containers, one chain scan per cadence on the Base, Solana and MPP boards
 t node scripts/test-board-scan-once-pg.js
+# The other-chain boards keep their reading in the state database and serve it after a restart
+t node scripts/test-evm-chain-boards-pg.js
 # Two containers, one live rail scan: the real lease lets one scan, the snapshot is saved as a state document and adopted by the other and by a boot
 t node scripts/test-revenue-shared-scan-pg.js
 # The seller-funding operator switch set on one container applies on the other after one re-read.

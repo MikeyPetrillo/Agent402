@@ -166,9 +166,10 @@ ok(/payerBalanceBucket/.test(posthog) && /coarse balance bucket/.test(privacy), 
 
 // CSP: no inline script on pages, except the one sandbox route the page names.
 {
-  const headers = src("src/security-headers.js");
-  const csp = (headers.match(/"default-src[^"]*; (script-src [^;"]*)/) || [])[1] || "";
-  ok(csp && !/unsafe-inline/.test(csp), `the page CSP's script-src allows no inline script (${csp})`);
+  const { contentSecurityPolicy } = await import("../src/security-headers.js");
+  const scriptSrc = (c) => (c.match(/(?:^|; )(script-src [^;]*)/) || [])[1] || "";
+  const csp = [contentSecurityPolicy(), contentSecurityPolicy({ rum: false }), contentSecurityPolicy({ analytics: true })].map(scriptSrc);
+  ok(csp.every((c) => c && !/unsafe-inline|unsafe-eval/.test(c)), `the page CSP's script-src allows no inline script (${csp.join(" | ")})`);
   ok(/sandboxed, network-less frame of the SDK playground/.test(security), "/security names the one route with its own looser CSP");
   ok(/sdk-playground\/sandbox[\s\S]{0,900}default-src 'none'/.test(src("src/server.js")), "control: that route's CSP denies every network fetch");
 }
@@ -231,7 +232,7 @@ ok(/\?trial=1/.test(terms) && /\?trial=1/.test(privacy), "/terms and /privacy bo
   const { llmsTxt } = await import("../src/seo.js");
   const { CHAIN_PAGES } = await import("../src/market-page.js");
   const llms = llmsTxt("https://agent402.tools", {});
-  const lines = Object.entries(CHAIN_PAGES).map(([key, c]) => llms.split("\n").find((l) => l.startsWith(`- [${c.chainName}](https://agent402.tools/${key})`)) || "");
+  const lines = Object.entries(CHAIN_PAGES).map(([key, c]) => llms.split("\n").find((l) => l.startsWith(`- [${c.chainName}](/${key})`)) || "");
   ok(lines.every((l) => /^- \[[^\]]+\]\([^)]+\): [A-Z.]+ \(`[^`]+`\)$/.test(l)), `every llms.txt settlement line is chain: asset (CAIP-2) only (${lines.filter((l) => !/^- \[[^\]]+\]\([^)]+\): [A-Z.]+ \(`[^`]+`\)$/.test(l)).slice(0, 2).join(" | ") || "all clean"})`);
   const labels = [...new Set(Object.values(CHAIN_PAGES).map((c) => c.facilitatorLabel).filter(Boolean))];
   // The chain table no longer carries a settler label at all; if one comes

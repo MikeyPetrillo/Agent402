@@ -367,5 +367,36 @@ echo x >> "$STUB_DIR/sleeps"
   ok(r.code === 1 && !r.merged && /review 12 by member/.test(r.out), "outside review: a clean outside summary does not clear a person's changes requested on the head SHA");
 }
 
+// The pre-push hook (.githooks/pre-push) on the sync's own push: the sync moves
+// the dev branch to main's head, commits main's CI already checked, so the hook
+// lets it through without running the tree checks. Before, the hook ran them
+// against the working tree, and a checkout whose node_modules lagged the tree
+// threw importing a tool kit (scripts/test-no-third-party-names.js) and refused
+// the sync. Here the names check is a stub that throws as that import did; a
+// push of a commit main lacks still runs it and is refused (the control).
+{
+  const r = repo();
+  const HOOK = fileURLToPath(new URL("../.githooks/pre-push", import.meta.url));
+  const hooks = join(r.root, "hooks"); mkdirSync(hooks);
+  copyFileSync(HOOK, join(hooks, "pre-push")); chmodSync(join(hooks, "pre-push"), 0o755);
+  r.g("config", "core.hooksPath", hooks);
+  mkdirSync(join(r.root, "work", "scripts"));
+  // Untracked stubs in the working tree, where the hook reads them.
+  writeFileSync(join(r.root, "work", "scripts", "test-commit-message-framing.js"), "process.exit(0);\n");
+  writeFileSync(join(r.root, "work", "scripts", "test-no-third-party-names.js"), "await import('./no-such-kit-dependency.js');\n");
+  r.g("push", "-q", "--no-verify", "origin", DEV);
+  r.g("checkout", "-q", "main"); r.commit("m.txt", "main\n", "main moves on");
+  execFileSync("git", ["push", "-q", "--no-verify", "origin", "main"], { cwd: join(r.root, "work"), stdio: "ignore" });
+  const out = r.run();
+  ok(/fast-forwarded/.test(out) && r.remote(DEV) === r.remote("main"), `pre-push: the sync's push of main's head passes the hook while the tree's name check throws (${out.slice(0, 300)})`);
+  r.g("checkout", "-q", DEV); r.g("merge", "-q", "--ff-only", "origin/main");
+  r.commit("n.txt", "new\n", "new work");
+  let refused = "";
+  try { execFileSync("git", ["push", "origin", DEV], { cwd: join(r.root, "work"), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }); } catch (e) { refused = `${e.stdout}${e.stderr}`; }
+  ok(/third-party name check failed/.test(refused) && r.remote(DEV) === r.remote("main"), `control: a push of a commit main lacks still runs the checks and is refused (${refused.split("\n").filter(Boolean).slice(-1)[0] || "pushed"})`);
+  ok((() => { try { execFileSync("git", ["push", "-q", "origin", `:refs/heads/${DEV}`], { cwd: join(r.root, "work"), stdio: "ignore" }); return true; } catch { return false; } })(), "a branch deletion sends no commit and passes the hook");
+  rmSync(r.root, { recursive: true, force: true });
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

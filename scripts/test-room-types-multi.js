@@ -115,11 +115,12 @@ const pageHtml = (url) => (url.includes("oceanfront") ? PAGES.oceanfront : url.i
 
 // Every step stubbed. `blocked` / `failed` name the URLs whose page-images read is refused.
 const reads = [];
-const stubs = { blocked: new Set(), failed: new Set() };
+const stubs = { blocked: new Set(), failed: new Set(), challenged: new Set() };
 const inlineHandlers = {
   "page-images": async (input) => {
     reads.push(input);
     if (stubs.blocked.has(input.url)) throw Object.assign(new Error(`The site answered HTTP 403 to ${input.url}`), { statusCode: 502, pageStatus: "blocked", upstreamStatus: 403 });
+    if (stubs.challenged.has(input.url)) throw Object.assign(new Error(`The page is a bot check, so it was not read (blocked)`), { statusCode: 422, pageStatus: "blocked", upstreamStatus: 403, hint: "bot-challenge" });
     if (stubs.failed.has(input.url)) throw Object.assign(new Error(`The site answered HTTP 500 to ${input.url}`), { statusCode: 502, pageStatus: "server_error", upstreamStatus: 500 });
     return pageOf(pageHtml(input.url), input.url);
   },
@@ -236,6 +237,20 @@ for (const label of ["upto", "credits"]) {
   ok(Math.abs(c.amount - two) < 1e-9 && c.header === two.toFixed(6) && (label === "credits" ? c.override === null : c.override?.amount === `$${two.toFixed(6)}`), `${label}: settled for exactly 2 x ${PRICE} = $${two}, not the $${quote} ceiling (${JSON.stringify(c)})`);
 }
 ok(listRefunds().length === 0, `no owed row anywhere: the refund ledger is empty (${listRefunds().length})`);
+
+// ---- 3b. a bot check names itself and keeps the status the site sent ----
+{
+  stubs.blocked = new Set(); stubs.failed = new Set(); stubs.challenged = new Set(urls("premium"));
+  const req = mkReq({ scheme: "upto", quote: Math.round(2 * PRICE * 1e6) / 1e6 });
+  const out = await call({ urls: urls("oceanfront", "premium") }, req);
+  const pg = (out.pages || out.pageStatuses).find((p) => p.pageStatus === "blocked");
+  ok(pg?.blockedReason === "bot_check" && pg.upstreamStatus === 403, `a bot check reads blockedReason bot_check with HTTP 403 kept (${JSON.stringify(pg && { b: pg.blockedReason, s: pg.upstreamStatus })})`);
+  stubs.challenged = new Set(); stubs.blocked = new Set(urls("premium"));
+  const plain = await call({ urls: urls("oceanfront", "premium") }, mkReq({ scheme: "upto", quote: Math.round(2 * PRICE * 1e6) / 1e6 }));
+  const pp = (plain.pages || plain.pageStatuses).find((p) => p.pageStatus === "blocked");
+  ok(pp?.blockedReason === "http_403" && !("upstreamStatus" in pp), `control: a plain 403 reads http_403 as before (${JSON.stringify(pp && { b: pp.blockedReason })})`);
+  stubs.blocked = new Set();
+}
 
 // ---- 4. exact (final before the run) is refused before anything runs ----
 {

@@ -9,7 +9,7 @@
 //                                              print the address to fund and the caps, then run
 //                                              the proxy (OpenAI chat, Responses and Messages wires)
 //   doctor                                     show what is configured and whether the gateway answers
-import { mkdirSync, writeFileSync, readFileSync, existsSync, chmodSync, statSync, realpathSync, renameSync } from "node:fs";
+import { mkdirSync, readFileSync, existsSync, statSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -18,6 +18,7 @@ import { startProxy, loadRoutes, DEFAULT_UPSTREAM, DEFAULT_MODEL_ALIAS } from ".
 import { capValue } from "./spend.js";
 import { providerModelsConfig, stripTrailingSlashes, defaultPrimary, AUTO_ID, OPENCLAW_MIN_INPUT_CHARS } from "./models.js";
 import { DEFAULT_PORT, PLUGIN_ID, PROVIDER_ID } from "./provider.js";
+import { writeFileStaged, readPlainFile } from "./staged-write.js";
 
 const args = process.argv.slice(2);
 const cmd = args[0] || "help";
@@ -93,8 +94,7 @@ async function main() {
     if (key) {
       if (!/^a402_[A-Za-z0-9_-]{16,80}$/.test(key)) { console.error("that does not look like an Agent402 credits key (a402_...)"); return 2; }
       mkdirSync(STATE_DIR(), { recursive: true });
-      writeFileSync(CREDITS_KEY_FILE(), key + "\n", { mode: 0o600 });
-      try { chmodSync(CREDITS_KEY_FILE(), 0o600); } catch { /* best effort */ }
+      writeFileStaged(CREDITS_KEY_FILE(), key + "\n", { mode: 0o600 });
       out(`stored credits key at ${CREDITS_KEY_FILE()} (0600)`);
     } else if (!resolveCreditsKey() && !resolveWalletKey()) {
       // No payment method at all: mint a wallet right here, print the address,
@@ -128,7 +128,7 @@ async function main() {
     if (has("--write")) {
       let existing = {};
       if (existsSync(cfgPath)) {
-        try { existing = JSON.parse(readFileSync(cfgPath, "utf8")); }
+        try { existing = JSON.parse(readPlainFile(cfgPath, { encoding: "utf8" })); }
         catch { console.error(`${cfgPath} is not plain JSON (JSON5 comments?); not touching it. Merge this block by hand:`); out(JSON.stringify(block, null, 2)); return 2; }
       }
       mkdirSync(join(cfgPath, ".."), { recursive: true });
@@ -136,10 +136,7 @@ async function main() {
       // is often 0600); a fresh file is created 0600. Never loosen it.
       let mode = 0o600;
       try { if (existsSync(cfgPath)) mode = statSync(cfgPath).mode & 0o777; } catch { /* keep 0600 */ }
-      const tmp = `${cfgPath}.${process.pid}.tmp`;
-      writeFileSync(tmp, JSON.stringify(mergeInto(existing, block, { port }), null, 2) + "\n", { mode });
-      try { chmodSync(tmp, mode); } catch { /* best effort */ }
-      renameSync(tmp, cfgPath);
+      writeFileStaged(cfgPath, JSON.stringify(mergeInto(existing, block, { port }), null, 2) + "\n", { mode });
       out(`wrote provider "${PROVIDER_ID}" + primary model ${primary} into ${cfgPath}; run: openclaw gateway restart`);
     } else {
       out(`add to ${cfgPath} (or rerun with --write):`);
@@ -178,7 +175,7 @@ async function main() {
     const daily = dailyLimitUsd(cfg, cmd === "start" ? DEFAULT_DAILY_LIMIT_USD : Infinity);
     const p = await startProxy({ upstream, creditsKey, payFetch, port, pricing, log, maxPerCallUsd: perCall, dailyLimitUsd: daily, spendFile: Number.isFinite(daily) ? SPEND_FILE() : null });
     if (p.mode === "x402") {
-      out(`spending cap: ${usd(perCall)} per call and ${usd(daily)} per UTC day, on the amount the wallet signs (today so far: $${p.signedTodayUsd()}). Set them with --max-per-call and --daily-limit (USD; 0 or off removes one).`);
+      out(`spending cap: ${usd(perCall)} per call and ${usd(daily)} per UTC day, on the amount the wallet signs (today so far: ${p.signedTodayUsd() == null ? "unreadable, so paid calls are refused" : `$${p.signedTodayUsd()}`}). Set them with --max-per-call and --daily-limit (USD; 0 or off removes one).`);
       if (payFetch.walletAddress) out(`paying from ${payFetch.walletAddress} (USDC on Base)`);
     }
     if (cmd === "start") {

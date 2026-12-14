@@ -9,6 +9,7 @@
 //
 // Exit 0 with the summary; exit 1 when a surface cannot be read (the summary
 // is still printed, with that surface named under `unreadable`).
+import { maxOf, minOf } from "./lib/spread-safe.js";
 import { writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -57,7 +58,7 @@ export function summarize(base, bodies, unreadable = []) {
       proofOfWorkEligible: endpoints.filter((e) => e.computePayable === true).length,
       quoted: endpoints.filter((e) => e.quoted === true).length,
       categories: Object.fromEntries(Object.entries(byCategory).sort(([a], [b]) => a.localeCompare(b))),
-      priceUsd: prices.length ? { min: Math.min(...prices), median: median(prices), max: Math.max(...prices) } : null,
+      priceUsd: prices.length ? { min: minOf(prices), median: median(prices), max: maxOf(prices) } : null,
     },
     payment: {
       protocol: pricing.payment?.protocol ?? null,

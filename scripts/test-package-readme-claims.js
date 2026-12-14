@@ -166,5 +166,16 @@ for (const f of ["CHANGELOG.md", "src/changelog.js"]) {
   ok(!/only the button stops the mail/.test(t) && /a mail app's one-click unsubscribe still works/.test(t), `${f}: the stop-link line names both ways the mail stops`);
 }
 
+// 5. agent402-mcp's kept held payments: with no readable expiry a row is kept
+//    at most HELD_UNKNOWN_MAX_MS (mcp/held-payments.js), which the README
+//    states in days and minutes, and names the release that brought it.
+{
+  const { HELD_UNKNOWN_MAX_MS } = await import("../mcp/held-payments.js");
+  const t = read("mcp/README.md").replace(/\s+/g, " ");
+  const m = /at most a day and (\d+) minutes when no expiry is readable/.exec(t);
+  ok(m && 86_400_000 + Number(m[1]) * 60_000 === HELD_UNKNOWN_MAX_MS, `mcp/README.md states the longest a held payment with no readable expiry is kept, as held-payments.js holds it (${m ? m[0] : "no such sentence"}; ${HELD_UNKNOWN_MAX_MS} ms)`);
+  ok(/Since 0\.23\.4 each held payment/.test(t), "mcp/README.md names 0.23.4 as the release that keeps held payments across restarts");
+}
+
 console.log(`\ntest-package-readme-claims: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

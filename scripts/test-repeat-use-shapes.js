@@ -104,12 +104,14 @@ for (const slug of Object.keys(tools)) ok(REPEAT_USE_SLUGS.includes(slug), `${sl
         default: return J(422, "bad type");
       }
     }
-    if (u.includes("/platform/v2/data/query/run")) return J(200, { result: [{ txs: 123456 }] });
+    // The query service's own form: a 64-bit count as JSON text, typed in
+    // schema.columns (a number here hid the text form that broke the v1 pins).
+    if (u.includes("/platform/v2/data/query/run")) return J(200, { result: [{ txs: "123456" }], schema: { columns: [{ name: "txs", type: "UInt64" }] } });
     throw new Error(`unexpected egress in test: ${u}`);
   };
   const cdp = await import("../src/tools/cdp-kit.js");
   cdp._resetSqlPacerForTest(0);
-  const offline = ["perp-markets", "perp-funding", "perp-funding-screener", "perp-open-interest", "perp-klines", "perp-orderbook", "perp-basis", "perp-signal", "onchain-sql", "onchain-sql-lean"];
+  const offline = ["perp-markets", "perp-funding", "perp-funding-screener", "perp-open-interest", "perp-klines", "perp-orderbook", "perp-basis", "perp-signal", "onchain-sql", "onchain-sql-lean", "onchain-sql-v2", "onchain-sql-lean-v2"];
   for (const slug of offline) {
     const def = defs.find((t) => t.slug === slug);
     const pin = tools[slug];

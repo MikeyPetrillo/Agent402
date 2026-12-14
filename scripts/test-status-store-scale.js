@@ -27,7 +27,7 @@
 //
 // Run: node scripts/test-status-store-scale.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { leastOurs } from "./lib/ours-clock.js";
+import { oursMs, leastOurs } from "./lib/ours-clock.js";
 import Database from "better-sqlite3";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -65,7 +65,7 @@ const TARGET_ROWS = 2_000_000;
 process.env.STATUS_DB_PATH = DB;
 const { RAIL_COMPONENTS } = await import("../src/status.js");
 {
-  const t0 = performance.now();
+  const t0 = oursMs();
   const g = new Database(DB);
   g.pragma("journal_mode = OFF");
   g.pragma("synchronous = OFF");
@@ -119,7 +119,7 @@ const { RAIL_COMPONENTS } = await import("../src/status.js");
     }
   })();
   g.close();
-  console.log(`       (laid down ${n.toLocaleString()} rows in ${Math.round(performance.now() - t0)} ms)`);
+  console.log(`       (laid down ${n.toLocaleString()} rows in ${Math.round(oursMs() - t0)} ms)`);
 }
 
 // ── The store adopts the table, then the observers keep writing ─────────────
@@ -212,7 +212,7 @@ check("the compared page carries incidents and a full strip", snapNew.incidents.
   // Measured about 0.1 ms here; the whole-table reads took about 780 ms.
   check(`history-independent reads on ${refCount().toLocaleString()} rows stay under 25 ms (median ${median.toFixed(2)} ms)`, median < 25);
   const snapMs = [];
-  for (let i = 0; i < 3; i++) { const t = performance.now(); statusSnapshot({ baseUrl: "https://example.test", nowMs: NOW, live }); snapMs.push(performance.now() - t); }
+  for (let i = 0; i < 3; i++) { const t = oursMs(); statusSnapshot({ baseUrl: "https://example.test", nowMs: NOW, live }); snapMs.push(oursMs() - t); }
   snapMs.sort((a, b) => a - b);
   // Both builds run here, on the same table: the ratio holds on any machine.
   check(`the snapshot builds at least 5x faster than from the whole-table reads (${snapMs[1].toFixed(0)} ms vs ${tRef.toFixed(0)} ms)`, snapMs[1] * 5 < tRef);

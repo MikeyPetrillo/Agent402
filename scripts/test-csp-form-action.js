@@ -20,7 +20,7 @@ const directives = Object.fromEntries(csp.split(";").map((d) => d.trim()).filter
 ok(Array.isArray(directives["form-action"]), `the document CSP sets form-action (${csp.slice(0, 60)}...)`);
 const fa = directives["form-action"] || [];
 ok(fa.includes("'self'") && fa.every((s) => s === "'self'" || s === "mailto:"), `form-action allows only 'self' and mailto: (${fa.join(" ")})`);
-ok((directives["style-src"] || []).includes("'unsafe-inline'") && (directives["script-src"] || []).every((s) => s !== "'unsafe-inline'"), "the other directives are unchanged (style-src keeps 'unsafe-inline', script-src has none)");
+ok((directives["style-src"] || []).every((s) => s !== "'unsafe-inline'") && (directives["script-src"] || []).every((s) => s !== "'unsafe-inline'"), "the other directives are unchanged (neither style-src nor script-src allows inline)");
 
 // Every form in the shipped tree submits inside form-action.
 const ROOT = fileURLToPath(new URL("..", import.meta.url));

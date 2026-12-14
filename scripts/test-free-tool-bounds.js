@@ -16,6 +16,7 @@
 //
 //   node scripts/test-free-tool-bounds.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 import { API_TOOLS, RESOLVE_REFS_MAX_BYTES } from "../src/tools/api-kit.js";
 import { KIT2 } from "../src/tools/kit2.js";
 import { KIT, JSON_TO_CSV_MAX_CELLS, JSON_TO_CSV_MAX_BYTES } from "../src/tools/kit.js";
@@ -58,8 +59,8 @@ const bestOf = async (fn) => {
 const loopHold = async (fn) => {
   let best = null;
   for (let attempt = 0; attempt < 3; attempt++) {
-    let hold = 0, turns = 0, last = performance.now(), running = true;
-    const tick = () => { if (!running) return; const now = performance.now(); hold = Math.max(hold, now - last); last = now; turns++; setImmediate(tick); };
+    let hold = 0, turns = 0, last = oursMs(), running = true;
+    const tick = () => { if (!running) return; const now = oursMs(); hold = Math.max(hold, now - last); last = now; turns++; setImmediate(tick); };
     setImmediate(tick);
     const t = performance.now();
     let out, err;
@@ -712,7 +713,7 @@ function rng(seed) {
   // No ordinary render held a worker past the budget (three times it allows
   // for a late timer), and every one past it moved.
   const ordinaryRuns = events.filter((e) => e.type === "ended" && startOf(e) && !startOf(e).costly).map((e) => ({ how: e.how, ms: e.at - startOf(e).at }));
-  const longest = Math.max(...ordinaryRuns.map((r) => r.ms));
+  const longest = maxOf(ordinaryRuns.map((r) => r.ms));
   const movedCount = events.filter((e) => e.type === "moved").length;
   ok(ordinaryRuns.length > 100 && longest < 3 * ORDINARY_BUDGET_MS && movedCount >= 41 && ordinaryRuns.filter((r) => r.how === "moved").length === movedCount, "markdown-to-html: the longest of " + ordinaryRuns.length + " ordinary renders held its worker " + longest.toFixed(0) + "ms against a budget of " + ORDINARY_BUDGET_MS + "ms; " + movedCount + " moved");
   // The ordinary lane takes a spare the moment a worker is ended: the render

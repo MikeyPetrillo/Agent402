@@ -34,11 +34,10 @@ const TIERS = {
   // both tiers until its 2027-01-14 shutdown was scheduled.
   llm:           { defaultModel: "gpt-6-luna", prefixes: ["gpt-6-luna", "gpt-4o-mini"], maxInputChars: 16_000, maxTokens: 4096 },
   "llm-pro":     { defaultModel: "gpt-6-luna", prefixes: ["gpt-6.1-sol", "gpt-6-luna", "gpt-4o", "gpt-4.1"], maxInputChars: 16_000, maxTokens: 2048 },
-  // o3-mini and o4-mini are still accepted by name: OpenAI retired both, and
-  // RETIRING serves them as gpt-5.6-terra, so an agent with an older id is answered.
-  // The o3 family left this list ahead of its 2026-12-11 shutdown; RETIRING's
-  // keepOn keeps it admitted here (as itself until then, gpt-6.1-sol after).
-  "llm-premium": { defaultModel: "gpt-5.6-terra", prefixes: ["gpt-5.6-terra", "o3-mini", "o4-mini"], maxInputChars: 32_000, maxTokens: 2048 },
+  // The list names serving models only. The retired o3, o3-mini and o4-mini
+  // ids are still accepted by name: RETIRING's keepOn keeps each admitted here,
+  // served by its successor, so an agent with an older id is answered.
+  "llm-premium": { defaultModel: "gpt-5.6-terra", prefixes: ["gpt-5.6-terra"], maxInputChars: 32_000, maxTokens: 2048 },
 };
 
 // OpenAI rates per 1M tokens, from the private table (src/upstream-costs.js,
@@ -84,8 +83,8 @@ export const RETIRING = Object.freeze({
   "gpt-4o": { until: "2027-01-14", use: "gpt-6.1-sol" },
   "gpt-4.1-mini": { until: "2027-01-14", use: "gpt-6-luna" },
   "gpt-4.1": { until: "2027-01-14", use: "gpt-6.1-sol" },
-  "o3-mini": { until: "2026-10-27", use: "gpt-5.6-terra" },
-  "o4-mini": { until: "2026-10-27", use: "gpt-5.6-terra" },
+  "o3-mini": { until: "2026-10-27", use: "gpt-5.6-terra", keepOn: "llm-premium" },
+  "o4-mini": { until: "2026-10-27", use: "gpt-5.6-terra", keepOn: "llm-premium" },
   // o3 and o3-pro shut down 2026-12-11 (notice of 2026-06-11). OpenAI's
   // deprecations page names gpt-6.1-sol for both (pro mode for o3-pro), so a
   // call naming either is served by it from that day, on the tier that
@@ -456,7 +455,7 @@ export const LLM_TOOLS = [
     category: "ai",
     price: "$0.500",
     description:
-      "LLM inference proxy (Premium tier) - gpt-5.6-terra reasoning model (the older o3 and o3-pro ids are still accepted and are served by gpt-6.1-sol once OpenAI retires them; o3-mini and o4-mini are served by gpt-5.6-terra). Supports vision (up to 2 image URLs) and structured output (response_format: json_object or json_schema). No API key needed; pay per call via x402. Input capped at 32k chars, output at 2048 tokens.",
+      "LLM inference proxy (Premium tier) - gpt-5.6-terra reasoning model (the retired o3 and o3-pro ids are still accepted by name and are served by gpt-6.1-sol, their named successor; o3-mini and o4-mini are served by gpt-5.6-terra). Supports vision (up to 2 image URLs) and structured output (response_format: json_object or json_schema). No API key needed; pay per call via x402. Input capped at 32k chars, output at 2048 tokens.",
     tags: [...SHARED_TAGS, "gpt-5.6-terra", "reasoning", "vision", "json-mode"],
     discovery: {
       bodyType: "json",
@@ -467,7 +466,7 @@ export const LLM_TOOLS = [
       input: { model: "gpt-5.6-terra", messages: [{ role: "user", content: "Say hello in one sentence." }], max_tokens: 64 },
       inputSchema: {
         properties: {
-          model: { type: "string", description: "Model ID: gpt-5.6-terra (the default). The older o3 and o3-pro ids are still accepted and are served by gpt-6.1-sol once OpenAI retires them; o3-mini and o4-mini are served by gpt-5.6-terra." },
+          model: { type: "string", description: "Model ID: gpt-5.6-terra (the default). The retired o3 and o3-pro ids are still accepted and are served by gpt-6.1-sol; o3-mini and o4-mini are served by gpt-5.6-terra." },
           messages: { type: "array", description: "Array of {role, content} objects. content can be a string or array of {type:'text',text} and {type:'image_url',image_url:{url,detail}} blocks" },
           max_tokens: { type: "number", description: "Max output tokens (default 1024, cap 2048)" },
           response_format: { type: "object", description: 'Optional: {type:"json_object"} or {type:"json_schema",json_schema:{name,schema}}' },

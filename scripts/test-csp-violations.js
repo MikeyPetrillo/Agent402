@@ -1,48 +1,57 @@
-// Sitewide CSP regression test — the payoff of the 2026-08-16 CSP hardening
-// pass (script-src dropped 'unsafe-inline'; every page-behavior script now
-// lives in a real file under /js/:file or a dedicated scoped-CSP route).
-// A static grep for "<script>" catches an inline block existing in the
-// TEMPLATE SOURCE; it cannot catch a real browser actually refusing to run
-// something, which is the only thing that matters to a visitor. This drives
-// a real Chromium instance (Playwright) over every distinct page template
-// on the site (deduped from the live sitemap.xml, not a hand-maintained
-// list that goes stale) and asserts ZERO CSP violations fire, on load AND
-// across a set of real user interactions on the pages known to gate
-// behavior behind a click (the playground's Run button, the SDK
-// playground's eval sandbox, docs sidebar search, market filter bar sort/
-// search, the homepage's live PoW demo, the tollbooth configurator,
-// api-explorer's search/expand) — page-load-only coverage would miss a
-// violation that only fires once a user actually does something.
+// Sitewide CSP regression test. script-src has no 'unsafe-inline' since
+// 2026-08-16 (every page-behavior script lives in a real file under /js/:file
+// or a dedicated scoped-CSP route), and style-src has none since 2026-12-12:
+// the site's own stylesheets are named by hash (src/style-hash.js) and no
+// style attribute is applied. A static grep for "<script>" or "style=" in the
+// TEMPLATE SOURCE cannot catch a real browser refusing something, which is the
+// only thing that matters to a visitor. This drives a real Chromium instance
+// (Playwright) over every page in the live sitemap.xml (the EDGAR-built report
+// families one per template, below), the pages a sitemap never lists (the
+// legal pages, the 404 page, each private-link class and every operator page
+// that answers HTML) and asserts ZERO CSP violations fire (securitypolicyviolation
+// events and the console's refusals), on load AND across a set of real user
+// interactions on the pages known to gate behavior behind a click (the
+// playground's Run button, the SDK playground's eval sandbox, docs sidebar
+// search, market filter bar sort/search, the homepage's live polls, the API
+// explorer's search/expand) - page-load-only coverage would miss a violation
+// that only fires once a user actually does something.
 //
-//   FREE_MODE=true PORT=3000 node src/server.js
-//   TARGET_URL=http://127.0.0.1:3000 node scripts/test-csp-violations.js
+// The served markup of every page loaded is read too: it holds no style
+// attribute (the policy would refuse it) and never the stylesheet mark
+// (src/style-hash.js strips it on the way out; a page that leaked it would let
+// injected text forge an allowed stylesheet).
+//
+//   FREE_MODE=true AGENT402_OPERATOR_TOKEN=<t> PORT=3000 node src/server.js
+//   TARGET_URL=http://127.0.0.1:3000 OPERATOR_TOKEN=<t> node scripts/test-csp-violations.js
+//   CSP_TEMPLATES_ONLY=1 ...   (one page per template family, a quick local run)
 import { chromium } from "playwright";
+import { styleAttributesIn, STYLE_MARK_NAME } from "./lib/served-style-attributes.js";
+import { bootServer } from "./lib/boot-server.js";
+import { directReadFails } from "./lib/upstream-outage.js";
+import { analyticsTagVerdict } from "./lib/analytics-tag-verdict.js";
 
 const BASE = process.env.TARGET_URL || "http://127.0.0.1:3000";
 let pass = 0, fail = 0;
 const ok = (cond, msg) => { if (cond) { pass++; console.log(`ok - ${msg}`); } else { fail++; console.error(`FAIL - ${msg}`); } };
 
-// Dynamic-slug route families collapse to ONE representative sample each,
-// so this test tracks the sitemap (self-maintaining) without visiting
-// hundreds of near-identical tool/skill/doc pages that share one template.
-// The programmatic SEC pages belong here for the same reason every other family
-// does: /reports/insider/:ticker is ONE template with 100 seeded slugs, not 100
-// templates. Leaving them out meant a CSP run loaded 250 of them to re-test
-// three page shapes - and because each builds from EDGAR behind a 2-concurrent
-// gate, that was also 250 EDGAR-backed page builds per CI run, which is load on
-// somebody else's service to learn nothing we did not already know from the
-// first one.
-const DYNAMIC_PREFIXES = [
-  "/tools/category/", "/tools/", "/skills/", "/blog/", "/docs/adapters/", "/docs/", "/guides/",
-  "/reports/insider/", "/reports/fund/", "/reports/dossier/",
-];
+// Every sitemap page is loaded, except the programmatic SEC pages: each family
+// (/reports/insider/:ticker and its siblings) is ONE template with 100 seeded
+// slugs, and each builds from EDGAR behind a 2-concurrent gate, so loading all
+// of them would be 250 EDGAR-backed page builds per CI run, load on somebody
+// else's service to learn nothing the first one does not show. Those families
+// collapse to one representative each. CSP_TEMPLATES_ONLY=1 collapses every
+// dynamic family (a quick local run).
+const TEMPLATES_ONLY = process.env.CSP_TEMPLATES_ONLY === "1";
+const DYNAMIC_PREFIXES = TEMPLATES_ONLY
+  ? ["/tools/category/", "/tools/", "/skills/", "/blog/", "/docs/adapters/", "/docs/", "/guides/", "/reports/insider/", "/reports/fund/", "/reports/dossier/"]
+  : ["/reports/insider/", "/reports/fund/", "/reports/dossier/"];
 function shapeOf(path) {
   for (const p of DYNAMIC_PREFIXES) {
     if (path.startsWith(p) && path.length > p.length && !path.slice(p.length).includes("/")) return p;
   }
   return path;
 }
-const NON_HTML_RE = /\.(svg|png|ico|json|xml|txt|rss)(\?|$)/i;
+const NON_HTML_RE = /\.(svg|png|ico|json|xml|txt|rss|md)(\?|$)/i;
 
 const sitemapXml = await (await fetch(`${BASE}/sitemap.xml`)).text();
 const sitemapPaths = [...sitemapXml.matchAll(/<loc>([^<]+)<\/loc>/g)]
@@ -71,11 +80,39 @@ for (const chain of ["base", "solana", "polygon", "arbitrum", "monad", "celo", "
 // sitemap is a page this test has never once loaded. Found by planting an
 // inline script on /terms to check the detector still worked after this file
 // was parallelised: the run stayed green, because /terms was never visited.
-// All three are linked from every footer.
-for (const p of ["/terms", "/privacy", "/transparency"]) seenShapes.set(p, p);
+// The legal pages are linked from every footer; the 404 page answers any
+// unknown path; each private-link class (BEARER_PAGE_PATH, src/bearer-paths.js)
+// is loaded at an id that holds nothing, which draws its own page.
+for (const p of ["/terms", "/privacy", "/transparency", "/no-such-page-csp-check"]) seenShapes.set(p, p);
+const PRIVATE_LINK_PAGES = [
+  "/r/csp-check-0000000000", "/m/csp-check-0000000000", "/reports/public/csp-check-0000000000",
+  "/answers/csp-check-0000000000", "/alerts/csp-check-0000000000", "/followups/csp-check-0000000000",
+  "/credits/thanks?session=cs_test_csp_check", "/monitors/manage?session=cs_test_csp_check",
+  "/monitors/thanks?session=cs_test_csp_check", "/digest/csp-check-0000000000",
+];
+for (const p of PRIVATE_LINK_PAGES) seenShapes.set(p, p);
 const pages = [...new Set(seenShapes.values())];
-ok(pages.length >= 30, `deduped to a substantial distinct-template set (got ${pages.length})`);
-console.log(`  crawling ${pages.length} distinct page templates for CSP violations...`);
+ok(pages.length >= 30, `a substantial page set (got ${pages.length})`);
+
+// Operator pages: every GET route the operator router lists that answers HTML,
+// loaded with the operator token. Under CI the token is required (a run that
+// cannot read them would silently drop the class).
+const OPERATOR_TOKEN = process.env.OPERATOR_TOKEN || process.env.SWEEP_OPERATOR_TOKEN || process.env.AGENT402_OPERATOR_TOKEN || "";
+const operatorPages = [];
+if (OPERATOR_TOKEN) {
+  const r = await fetch(`${BASE}/__operator/routes.json`, { headers: { "X-Operator-Token": OPERATOR_TOKEN } });
+  const routes = r.ok ? (await r.json()).routes || [] : [];
+  for (const { method, path } of routes) {
+    if (method !== "GET" || path.includes(":") || /\.(json|csv|txt)$/.test(path)) continue;
+    const head = await fetch(`${BASE}${path}`, { headers: { "X-Operator-Token": OPERATOR_TOKEN }, signal: AbortSignal.timeout(20000) }).catch(() => null);
+    if (head && head.ok && /text\/html/.test(head.headers.get("content-type") || "")) operatorPages.push(path);
+    if (head) await head.body?.cancel().catch(() => {});
+  }
+  ok(operatorPages.length >= 2, `the operator router lists HTML pages to load (got ${operatorPages.length}: ${operatorPages.join(", ")})`);
+} else {
+  ok(!process.env.CI, "the operator token is set (required under CI: without it no operator page is loaded)");
+}
+console.log(`  loading ${pages.length} pages and ${operatorPages.length} operator pages for CSP violations...`);
 
 const browser = await chromium.launch();
 
@@ -84,8 +121,8 @@ const browser = await chromium.launch();
 // plus console messages Chrome itself logs for a CSP refusal (a redundant
 // backstop - some violation shapes log to console without firing the DOM
 // event, e.g. a refused <script src> before the document element exists).
-async function freshPage() {
-  const page = await browser.newPage();
+async function freshPage({ operator = false } = {}) {
+  const page = await browser.newPage(operator ? { extraHTTPHeaders: { "X-Operator-Token": OPERATOR_TOKEN } } : {});
   const violations = [];
   await page.exposeFunction("__cspReport", (v) => violations.push(v));
   await page.addInitScript(() => {
@@ -95,6 +132,7 @@ async function freshPage() {
         blockedURI: e.blockedURI,
         sourceFile: e.sourceFile,
         lineNumber: e.lineNumber,
+        sample: e.sample,
       });
     });
   });
@@ -105,6 +143,28 @@ async function freshPage() {
     }
   });
   return { page, violations };
+}
+
+// The network log: every host another than this origin a page connects to
+// (fetch, XHR, an event stream, a socket, a beacon), and the policies served.
+// connect-src names hosts, never a whole scheme: the log is the list it needs.
+const CONNECT_TYPES = new Set(["fetch", "xhr", "eventsource", "websocket", "ping"]);
+const connectHosts = new Map();
+const policies = new Set();
+function readConnect(r) {
+  if (!CONNECT_TYPES.has(r.resourceType())) return;
+  let u; try { u = new URL(r.url()); } catch { return; }
+  if (u.origin === new URL(BASE).origin) return;
+  connectHosts.set(u.origin, (connectHosts.get(u.origin) || 0) + 1);
+}
+
+// The served markup of each page loaded: style attributes and a leaked mark.
+const markupFindings = [];
+function readMarkup(path, html) {
+  if (typeof html !== "string") return;
+  const attrs = styleAttributesIn(html);
+  if (attrs.length) markupFindings.push(`${path}: ${attrs.length} style attribute(s), first ${attrs[0]}`);
+  if (html.includes(STYLE_MARK_NAME)) markupFindings.push(`${path}: the stylesheet mark left the server`);
 }
 
 const allViolations = [];
@@ -164,14 +224,16 @@ const t0 = Date.now();
 // with the requests still open when the wait ran out, which is what names
 // the cause.
 const unloaded = [];
-const loadPage = async (path, navTimeoutMs) => {
-  const { page, violations } = await freshPage();
+const loadPage = async (path, navTimeoutMs, opts = {}) => {
+  const { page, violations } = await freshPage(opts);
   const open = new Set();
-  page.on("request", (r) => open.add(r));
+  page.on("request", (r) => { open.add(r); readConnect(r); });
   page.on("requestfinished", (r) => open.delete(r));
   page.on("requestfailed", (r) => open.delete(r));
   try {
-    await page.goto(`${BASE}${path}`, { waitUntil: "networkidle", timeout: navTimeoutMs });
+    const res = await page.goto(`${BASE}${path}`, { waitUntil: "networkidle", timeout: navTimeoutMs });
+    if (res) policies.add(res.headers()["content-security-policy"] || "");
+    if (res && /text\/html/i.test(res.headers()["content-type"] || "")) readMarkup(path, await res.text().catch(() => null));
     await page.waitForTimeout(300); // let any deferred/polling script fire once
   } catch (e) {
     unloaded.push({ path, error: String(e && e.message || e).split("\n")[0], open: [...open].map((r) => `${r.method()} ${r.url()}`) });
@@ -182,12 +244,38 @@ const loadPage = async (path, navTimeoutMs) => {
 
 const perPage = await runPool(ungated, LOAD_CONCURRENCY, (path) => loadPage(path, NAV_TIMEOUT_MS));
 const perGated = await runPool(gated, EDGAR_CONCURRENCY, (path) => loadPage(path, EDGAR_NAV_TIMEOUT_MS));
-for (const list of [...perPage, ...perGated]) for (const v of list) allViolations.push(v);
-console.log(`  load pass: ${ungated.length} templates at concurrency ${LOAD_CONCURRENCY}, ` +
-  `${gated.length} EDGAR-backed at ${EDGAR_CONCURRENCY}, in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
-ok(allViolations.length === 0, `zero CSP violations across ${pages.length} page loads (got ${allViolations.length})`);
+const perOperator = await runPool(operatorPages, 2, (path) => loadPage(path, NAV_TIMEOUT_MS, { operator: true }));
+for (const list of [...perPage, ...perGated, ...perOperator]) for (const v of list) allViolations.push(v);
+console.log(`  load pass: ${ungated.length} pages at concurrency ${LOAD_CONCURRENCY}, ` +
+  `${gated.length} EDGAR-backed at ${EDGAR_CONCURRENCY}, ${operatorPages.length} operator pages, in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+const loaded = pages.length + operatorPages.length;
+ok(allViolations.length === 0, `zero CSP violations across ${loaded} page loads (got ${allViolations.length})`);
 ok(unloaded.length === 0, `every page reached network idle within its deadline (${unloaded.length} did not)`);
 for (const u of unloaded) console.error(`  ${u.path}: ${u.error}; requests still open: ${u.open.length ? u.open.join(", ") : "none"}`);
+ok(markupFindings.length === 0, `no served page carries a style attribute or the stylesheet mark (${markupFindings.length} do)`);
+console.log(`  hosts the pages connect to beyond this origin: ${[...connectHosts].map(([h, n]) => `${h} (${n})`).join(", ") || "none"}`);
+const connectSrc = [...policies].map((p) => (p.split(";").find((d) => /^\s*connect-src\b/.test(d)) || "").trim()).filter(Boolean);
+ok(connectSrc.length > 0 && connectSrc.every((d) => !/\s(https?:|\*)(\s|$)/.test(d)), `connect-src names hosts, never a whole scheme or a wildcard (${[...new Set(connectSrc)].join(" | ")})`);
+for (const m of markupFindings.slice(0, 40)) console.error(`  ${m}`);
+
+// Control: the detector reads a refused style. A page whose policy allows no
+// inline style, with a <style> element and a style attribute, reports both.
+{
+  const { page, violations } = await freshPage();
+  await page.route("**/__csp-control", (route) => route.fulfill({
+    status: 200,
+    headers: { "content-type": "text/html", "content-security-policy": "style-src 'self'" },
+    body: '<!doctype html><style>p{color:red}</style><p style="color:blue">x</p>',
+  }));
+  await page.goto(`${BASE}/__csp-control`, { waitUntil: "load" });
+  await page.waitForTimeout(200);
+  await page.close();
+  const dirs = violations.filter((v) => v.directive !== "(console)").map((v) => v.directive);
+  ok(dirs.some((d) => /style-src-elem/.test(d)) && dirs.some((d) => /style-src-attr/.test(d)), `control: a refused <style> and a refused style attribute are both reported (${dirs.join(", ")})`);
+  const before = markupFindings.length;
+  readMarkup("/control", '<script>var a = \'<b style="x">\';</script><p title="style=x" style="color:red">x</p>');
+  ok(markupFindings.length === before + 1 && /1 style attribute/.test(markupFindings.pop()), "control: the markup reader finds a served style attribute, and not text inside a script or another attribute");
+}
 
 // --- Interaction pass: pages whose scripts gate real behavior behind a
 // click/input, not just page load. -------------------------------------------
@@ -293,6 +381,69 @@ for (const { path, run } of interactions) {
   // reported as that, not as a violation.
   ok(notRun === null, `${path}: the page loaded and the interaction ran${notRun ? ` (${notRun})` : ""}`);
   ok(violations.length === 0, `${path}: zero CSP violations after interacting with the page`);
+}
+
+// --- Analytics pass: the pages that carry the analytics loader, with consent
+// granted. A server of its own runs with a placeholder measurement id, and a
+// US time zone starts consent granted (assets/js/analytics-consent.js), so the
+// tag loads and reports. Every host it contacts is recorded; the policy names
+// exactly those (src/security-headers.js GA_SCRIPT_HOST, GA_CONNECT_HOSTS) and
+// no load is refused.
+{
+  const ga = await bootServer({ stores: "csp-violations-ga", env: { FREE_MODE: "true", X402_SYNC_ON_START: "false", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", X402_PAYWALL_PROBES_PER_CYCLE: "0", GA_MEASUREMENT_ID: "G-TEST000000" } });
+  const gaOrigin = new URL(ga.url).origin;
+  const ctx = await browser.newContext({ timezoneId: "America/New_York" });
+  const seen = new Map(), refused = [];
+  let policy = "";
+  try {
+    for (const path of ["/", "/pricing", "/credits"]) {
+      const page = await ctx.newPage();
+      await page.exposeFunction("__cspReport", (v) => refused.push({ path, ...v }));
+      await page.addInitScript(() => document.addEventListener("securitypolicyviolation", (e) => window.__cspReport({ directive: e.violatedDirective, blockedURI: e.blockedURI })));
+      page.on("console", (m) => { if (/Content Security Policy|Refused to (execute|load|apply|connect)/i.test(m.text())) refused.push({ path, directive: "(console)", blockedURI: m.text() }); });
+      page.on("request", (r) => { let u; try { u = new URL(r.url()); } catch { return; } if (/^https?:$/.test(u.protocol) && u.origin !== gaOrigin) seen.set(`${r.resourceType()} ${u.origin}`, (seen.get(`${r.resourceType()} ${u.origin}`) || 0) + 1); });
+      const res = await page.goto(`${ga.url}${path}`, { waitUntil: "networkidle", timeout: NAV_TIMEOUT_MS });
+      if (path === "/pricing" && res) policy = res.headers()["content-security-policy"] || "";
+      await page.waitForTimeout(2000);
+      await page.close();
+    }
+  } finally {
+    await ctx.close();
+    await ga.stop();
+  }
+  console.log(`  hosts the analytics pages contact: ${[...seen].map(([k, n]) => `${k} (${n})`).join(", ") || "none"}`);
+  ok(/script-src[^;]* https:\/\/www\.googletagmanager\.com/.test(policy) && /connect-src[^;]* https:\/\/\*\.google-analytics\.com https:\/\/\*\.analytics\.google\.com/.test(policy), "analytics pass: the page policy names the tag's script host and its report host patterns");
+  ok(refused.length === 0, `analytics pass: zero CSP violations on /, /pricing and /credits with the tag loaded and consent granted (${refused.length}${refused.length ? `: ${refused.slice(0, 3).map((v) => `${v.path} [${v.directive}] ${v.blockedURI}`).join("; ")}` : ""})`);
+  // A source names the origin exactly, or as a host pattern (https://*.<domain>)
+  // that covers it: the CSP rule, where the wildcard stands for one or more labels.
+  const covers = (source, origin) => {
+    if (source === origin) return true;
+    const m = /^https:\/\/\*\.([a-z0-9.-]+)$/.exec(source);
+    return !!m && origin.startsWith("https://") && origin.slice(8).endsWith(`.${m[1]}`);
+  };
+  ok(covers("https://*.google-analytics.com", "https://region1.google-analytics.com") && !covers("https://*.google-analytics.com", "https://google-analytics.com") && !covers("https://*.google-analytics.com", "https://evilgoogle-analytics.com"), "control: a host pattern covers a subdomain only");
+  const named = (type, origin) => { const d = (policy.split(";").find((x) => new RegExp(`^\\s*${type}\\b`).test(x)) || ""); return d.split(/\s+/).some((src) => covers(src, origin)); };
+  const outside = [...seen.keys()].filter((k) => { const [type, origin] = k.split(" "); return /google/.test(origin) && !named(type === "script" ? "script-src" : type === "image" ? "img-src" : "connect-src", origin) && !(type === "image" && /img-src[^;]* https:/.test(policy)); });
+  ok(outside.length === 0, `analytics pass: every host the tag contacted is named in the matching directive (${outside.join(", ") || "all named"})`);
+  // The pass reads the policy only when the tag actually loaded and reported.
+  // A run where it did not checks less, so it fails, unless the runner's own
+  // direct read of the tag's host fails too (scripts/lib/upstream-outage.js):
+  // then the host was out for everyone, and the run says so by name.
+  const loaded = seen.has("script https://www.googletagmanager.com");
+  const reported = [...seen.keys()].some((k) => /^https:\/\/([a-z0-9-]+\.)+(google-analytics\.com|analytics\.google\.com)$/.test(k.split(" ")[1] || ""));
+  const v = await analyticsTagVerdict({ loaded, reported, readFails: directReadFails });
+  if (v.excuse) console.log(`  ${v.excuse}`);
+  ok(v.pass, v.line);
+  // Controls: a blocked tag with a failing direct read is excused by name and
+  // passes; a blocked tag with a direct read that answers fails; a direct
+  // read is never made when the tag loaded and reported.
+  const blockedOut = await analyticsTagVerdict({ loaded: true, reported: false, readFails: async () => true });
+  ok(blockedOut.pass && blockedOut.excused && /^EXCUSED - /.test(blockedOut.excuse || ""), `control: a blocked tag with a failing direct read is excused and named (${blockedOut.excuse})`);
+  const blockedUp = await analyticsTagVerdict({ loaded: false, reported: false, readFails: async () => false });
+  ok(!blockedUp.pass && !blockedUp.excuse && /not excused/.test(blockedUp.line), "control: a blocked tag with a direct read that answers fails");
+  let read = false;
+  const fine = await analyticsTagVerdict({ loaded: true, reported: true, readFails: async () => { read = true; return true; } });
+  ok(fine.pass && !fine.excused && !read, "control: a tag that loaded and reported passes with no direct read");
 }
 
 await browser.close();

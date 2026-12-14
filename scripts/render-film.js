@@ -27,6 +27,7 @@
 //   node scripts/render-film.js --receipts=sign       (its boot signs receipts with a throwaway key)
 //   TARGET_URL=http://127.0.0.1:3000 node scripts/render-film.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { pushAll } from "./lib/spread-safe.js";
 import { spawn, execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -163,7 +164,7 @@ function filmDoc(ctx) {
   const call = callScene({ t0: 4.6, ...ctx.call });
   body += `<div class="l" id="call">${call.body}</div><div class="l mono" id="callh" style="left:64px;top:96px;font-size:22px;color:#9EF0B0">Watch a call get paid</div>`;
   layers.push({ id: "call", from: 4.6, to: call.end, rise: false }, { id: "callh", from: 4.6, to: call.end }, ...call.layers);
-  cap.push(...call.caps);
+  pushAll(cap, call.caps);
   // 3. The catalog.
   const t3 = call.end;
   body += `<div class="l serif" id="h3" style="left:64px;top:104px;font-size:58px">500+ tools</div><div class="l grid" id="grid">${ctx.tools.map((x, i) => `<div class="cell" id="c${i}"><div class="n">${esc(x.name)}</div><div class="p">${esc(x.price)}</div></div>`).join("")}</div>`;
@@ -190,7 +191,7 @@ function clipDoc(c) {
   layers.push({ id: "ttl", from: 0.1, to: null });
   const call = callScene({ t0: 0.4, ...c });
   body += call.body;
-  layers.push(...call.layers);
+  pushAll(layers, call.layers);
   const capL = captions(call.caps);
   return { html: doc(body + capL.html, [...layers, ...capL.layers], call.steps), duration: call.end, cues: call.caps };
 }
