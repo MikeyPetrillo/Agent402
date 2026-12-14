@@ -29,6 +29,9 @@ import { styleAttributesIn, STYLE_MARK_NAME } from "./lib/served-style-attribute
 import { bootServer } from "./lib/boot-server.js";
 import { directReadFails } from "./lib/upstream-outage.js";
 import { analyticsTagVerdict } from "./lib/analytics-tag-verdict.js";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const BASE = process.env.TARGET_URL || "http://127.0.0.1:3000";
 let pass = 0, fail = 0;
@@ -468,6 +471,56 @@ for (const { path, run } of interactions) {
   let read = false;
   const fine = await analyticsTagVerdict({ loaded: true, reported: true, readFails: async () => { read = true; return true; } });
   ok(fine.pass && !fine.excused && !read, "control: a tag that loaded and reported passes with no direct read");
+}
+
+// --- SVG card pass: the social cards opened directly in the browser. Each
+// embeds its brand fonts as data: URLs and is served on a page path, so it is
+// read under the page policy; the fonts must load and nothing is refused. A
+// server of its own holds one shared answer, so /answers/<id>/card.svg draws
+// a real card (the main server holds none).
+{
+  const shareDir = mkdtempSync(join(tmpdir(), "csp-answer-share-"));
+  const shareId = "cspcheckcardsvg000000000";
+  const now = Date.now();
+  writeFileSync(join(shareDir, `${shareId}.json`), JSON.stringify({ v: 1, id: shareId, question: "What is the boiling point of water at sea level?", answer: "100 degrees Celsius [1].", citations: [{ url: "https://example.com/water", snippet: "Water boils at 100 C.", number: 1 }], createdAt: now, expiresAt: now + 86_400_000 }), { mode: 0o600 });
+  const cards = await bootServer({ stores: "csp-violations-cards", env: { FREE_MODE: "true", X402_SYNC_ON_START: "false", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", X402_PAYWALL_PROBES_PER_CYCLE: "0", ANSWER_SHARE_DIR: shareDir } });
+  const fontsOf = (page) => page.evaluate(async () => {
+    await document.fonts.ready;
+    // Each face the card names is asked for, so one the policy refuses reads "error".
+    await Promise.all([...document.fonts].map((f) => f.load().catch(() => null)));
+    return [...document.fonts].map((f) => `${f.family} ${f.weight} ${f.status}`);
+  });
+  try {
+    for (const path of [`/answers/${shareId}/card.svg`, "/card.svg", "/x-header.svg", "/og/docs.svg"]) {
+      const { page, violations } = await freshPage();
+      let status = 0, type = "", fonts = [];
+      try {
+        const res = await page.goto(`${cards.url}${path}`, { waitUntil: "load", timeout: NAV_TIMEOUT_MS });
+        status = res?.status() || 0;
+        type = res?.headers()["content-type"] || "";
+        fonts = await fontsOf(page);
+        await page.waitForTimeout(200);
+      } finally { await page.close(); }
+      ok(status === 200 && /image\/svg\+xml/.test(type), `${path}: the card is served as SVG (${status} ${type})`);
+      ok(fonts.length >= 2 && fonts.every((f) => f.endsWith(" loaded")), `${path}: every embedded font loads under the served policy (${fonts.join(", ") || "none"})`);
+      ok(violations.length === 0, `${path}: zero CSP violations opening the card directly (${violations.map((v) => `[${v.directive}] ${String(v.blockedURI).slice(0, 60)}`).join("; ") || "none"})`);
+    }
+    // Control: the same card under a policy whose font-src names only 'self'
+    // reports the refused fonts, so the pass above can see one.
+    {
+      const body = await (await fetch(`${cards.url}/card.svg`)).text();
+      const { page, violations } = await freshPage();
+      await page.route("**/__csp-font-control.svg", (route) => route.fulfill({ status: 200, headers: { "content-type": "image/svg+xml", "content-security-policy": "default-src 'self'; style-src 'unsafe-inline'; font-src 'self'" }, body }));
+      await page.goto(`${cards.url}/__csp-font-control.svg`, { waitUntil: "load" });
+      const fonts = await fontsOf(page);
+      await page.waitForTimeout(200);
+      await page.close();
+      ok(violations.some((v) => /font-src/.test(v.directive) || /font-src/.test(String(v.blockedURI))) && fonts.some((f) => f.endsWith(" error")), `control: a card under font-src 'self' reports refused fonts (${violations.length} violation(s); ${fonts.join(", ")})`);
+    }
+  } finally {
+    await cards.stop();
+    rmSync(shareDir, { recursive: true, force: true });
+  }
 }
 
 await browser.close();

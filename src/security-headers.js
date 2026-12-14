@@ -170,6 +170,29 @@ export function answerClientError(err, socket) {
   } catch { /* the socket is closed below either way */ }
   socket.destroy(err);
 }
+// A request with more than one Host field is refused with 400 (RFC 9112
+// section 3.2): Node keeps the first and drops the rest, so two readers of the
+// same request (this server and a proxy or cache in front of it) could each act
+// on a different host. Counted from the raw header list, any case. Mounted as
+// the app's first middleware, so no reader runs on such a request; the answer
+// carries the three headers every answer carries and closes the connection.
+export function hostFieldCount(rawHeaders) {
+  if (!Array.isArray(rawHeaders)) return 0;
+  let n = 0;
+  for (let i = 0; i < rawHeaders.length; i += 2) if (typeof rawHeaders[i] === "string" && rawHeaders[i].length === 4 && rawHeaders[i].toLowerCase() === "host") n++;
+  return n;
+}
+export function refuseRepeatedHost() {
+  return (req, res, next) => {
+    if (hostFieldCount(req.rawHeaders) <= 1) return next();
+    for (const [name, value] of ALWAYS_HEADERS) res.setHeader(name, value);
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Connection", "close");
+    res.statusCode = 400;
+    res.setHeader("Content-Type", "text/plain; charset=utf-8");
+    res.end("Bad Request: more than one Host header\n");
+  };
+}
 export function securityHeaders() {
   return (req, res, next) => {
     for (const [name, value] of ALWAYS_HEADERS) res.setHeader(name, value);
@@ -227,6 +250,15 @@ export function securityHeaders() {
         res[STYLE_SOURCES] = null;
         const policy = res.getHeader("content-security-policy");
         if (typeof policy === "string") res.setHeader("Content-Security-Policy", withStyleSources(policy, sources));
+      }
+      // An SVG on a page path (the social cards: /card.svg, /og/<section>.svg,
+      // /answers/<id>/card.svg) carries its brand fonts inline as data: URLs,
+      // so opened directly it is read under this policy: its font-src names
+      // data: too, and the card renders as it does as an image. Nothing else
+      // on the answer changes; an API path's SVG keeps the sandboxed policy.
+      if (!api && SVG_TYPE_RE.test(revalidatedType(res, args))) {
+        const policy = res.getHeader("content-security-policy");
+        if (typeof policy === "string") res.setHeader("Content-Security-Policy", withFontDataSource(policy));
       }
       return writeHead.apply(this, args);
     };
@@ -305,6 +337,15 @@ export function edgeCacheable(res, args = []) {
   if (/(?:^|[\s,])(?:no-store|private)(?:[\s,=]|$)/.test(cc)) return false;
   if (/(?:^|[\s,])(?:no-store|private|no-cache)(?:[\s,=]|$)/.test(cdn) || /(?:^|[\s,])(?:no-store|private|no-cache)(?:[\s,=]|$)/.test(cf)) return false;
   return true;
+}
+const SVG_TYPE_RE = /^\s*image\/svg\+xml\s*(?:;|$)/i;
+/** `policy` with data: added to its font-src directive (a policy with none, or one that names it, is returned as it is). */
+export function withFontDataSource(policy) {
+  const parts = String(policy).split(";");
+  const i = parts.findIndex((p) => /^\s*font-src(\s|$)/i.test(p));
+  if (i < 0 || parts[i].trim().split(/\s+/).includes("data:")) return policy;
+  parts[i] = `${parts[i].replace(/\s+$/, "")} data:`;
+  return parts.join(";");
 }
 // The page policy with the beacon's two hosts taken out, nothing else changed.
 // Whether a policy names the beacon's script host as a source: a whole
