@@ -8,7 +8,7 @@
 //   node scripts/test-egress-proxy.js
 import net from "node:net";
 import { stubGuardResolver, stubGuardLookup, resolverError } from "./lib/guard-resolver-stub.js";
-import { resolvePinned, startEgressProxy } from "../worker/egress-proxy.js";
+import { resolvePinned, startEgressProxy, parseConnectTarget, CONNECT_PORTS } from "../worker/egress-proxy.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? "ok" : "FAIL"} - ${m}`); };
@@ -73,7 +73,57 @@ const blocked = async (host) => { try { await resolvePinned(host); return false;
   ok(/403/.test(await connectResult("127.0.0.1:80")), "CONNECT to loopback is refused (403)");
   ok(/403/.test(await connectResult("10.0.0.1:5432")), "CONNECT to an RFC1918 host (e.g. an internal DB) is refused (403)");
   ok(/403/.test(await connectResult("169.254.169.254:80")), "CONNECT to the metadata endpoint is refused (403)");
+  ok(/403/.test(await connectResult("[::1]:443")) && /403/.test(await connectResult("[fd00::1]:443")), "CONNECT to a bracketed private IPv6 literal is refused (403)");
   await proxy.close();
+}
+
+// --- 3. CONNECT reaches ports 80 and 443 only ---------------------------------
+// A loopback fixture stands in for a public host (the test resolver, as the
+// render suites use); the port rule is decided before any lookup.
+{
+  ok(CONNECT_PORTS.length === 2 && CONNECT_PORTS.includes(80) && CONNECT_PORTS.includes(443), `the tunnel ports are 80 and 443 (${CONNECT_PORTS.join(",")})`);
+  const t = (x) => JSON.stringify(parseConnectTarget(x));
+  ok(t("a.example:443") === '{"host":"a.example","port":443}' && t("[2606:4700::1]:443") === '{"host":"2606:4700::1","port":443}', "parseConnectTarget reads host:port and [v6]:port");
+  ok(["a.example", "a.example:", "a.example:0", "a.example:65536", "a:b:443", "[::1:443", "a.example:44x", ""].every((x) => parseConnectTarget(x) === null), "parseConnectTarget refuses a target with no valid port or a bare IPv6");
+  const fixture = net.createServer((sock) => { sock.end("FIXTURE"); });
+  await new Promise((r) => fixture.listen(0, "127.0.0.1", r));
+  const fport = fixture.address().port;
+  let lookups = 0;
+  const resolve = async () => { lookups++; return { address: "127.0.0.1", family: 4 }; };
+  const tunnel = (proxy, target) => new Promise((resolveLine) => {
+    const s = net.connect(proxy.port, "127.0.0.1", () => s.write(`CONNECT ${target} HTTP/1.1\r\nHost: ${target}\r\n\r\n`));
+    let buf = "";
+    s.on("data", (d) => { buf += d; if (buf.includes("FIXTURE") || /403/.test(buf.split("\r\n")[0])) { resolveLine(buf); s.destroy(); } });
+    s.on("error", () => resolveLine("ERROR"));
+    setTimeout(() => { resolveLine(buf || "TIMEOUT"); try { s.destroy(); } catch { /* */ } }, 4000);
+  });
+  const strict = await startEgressProxy({ resolve });
+  for (const target of [`public.example:${fport}`, "public.example:22", "public.example:25", "public.example:6379", "93.184.215.14:8443"]) {
+    const before = lookups;
+    const got = await tunnel(strict, target);
+    ok(/^HTTP\/1\.1 403/.test(got) && got.includes("blocked by the egress policy") && lookups === before, `CONNECT ${target.replace(String(fport), "<fixture>")} is refused before any lookup (${got.split("\r\n")[0]})`);
+  }
+  await strict.close();
+  // Control: the same tunnel opens when the port is one the proxy carries.
+  const open = await startEgressProxy({ resolve, connectPorts: [...CONNECT_PORTS, fport] });
+  const through = await tunnel(open, `public.example:${fport}`);
+  ok(/^HTTP\/1\.1 200/.test(through) && through.includes("FIXTURE"), `control: a tunnel to a carried port opens and relays (${through.split("\r\n")[0]})`);
+  await open.close();
+  fixture.close();
+}
+
+// --- 4. A host with only IPv6 addresses is pinned to its checked AAAA ---------
+{
+  const restoreResolver = stubGuardResolver((h, family) => {
+    if (h === "v6only.egress.test") return family === 6 ? ["2606:2800:21f:cb07:6820:80da:af6b:8b2c"] : Promise.reject(resolverError("ENODATA", h));
+    if (h === "v6priv.egress.test") return family === 6 ? ["fd00::5"] : Promise.reject(resolverError("ENODATA", h));
+    return Promise.reject(resolverError("ENOTFOUND", h));
+  });
+  const p6 = await resolvePinned("v6only.egress.test").catch((e) => e);
+  ok(p6?.family === 6 && p6.address === "2606:2800:21f:cb07:6820:80da:af6b:8b2c", `an IPv6-only name is pinned to its AAAA (${JSON.stringify(p6)})`);
+  ok(await blocked("v6priv.egress.test"), "an IPv6-only name with a private AAAA is refused");
+  ok(await blocked("2001:4:112::1") && await blocked("192.175.48.6"), "the AS112 blocks are refused as literals");
+  restoreResolver();
 }
 
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);

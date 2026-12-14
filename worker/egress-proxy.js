@@ -44,9 +44,28 @@ export async function resolvePinned(host) {
   return addrs[0]; // pinned: connect to this exact validated IP, no re-resolution
 }
 
+// The ports a CONNECT tunnel may reach: HTTPS (443) and a WebSocket upgrade
+// to plain HTTP's port (80). Chromium tunnels only https and ws(s) through
+// CONNECT (plain http goes on the absolute-form path above), and a page that
+// redirects the browser to host:22, :25 or :6379 on a public address gets the
+// one refusal, so the browser is never a raw TCP relay to another service.
+export const CONNECT_PORTS = Object.freeze([80, 443]);
+
+// "host:port" or "[v6]:port" from a CONNECT request line; null when it is
+// neither (a bare host, a port that is not 1 to 65535 in digits).
+export function parseConnectTarget(target) {
+  const m = /^(?:\[([0-9A-Fa-f:.]+)\]|([^\s:\[\]]+)):(\d{1,5})$/.exec(String(target || ""));
+  if (!m) return null;
+  const port = Number(m[3]);
+  if (port < 1 || port > 65535) return null;
+  return { host: m[1] ?? m[2], port };
+}
+
 // `resolve` replaces the validating resolver; only test suites pass one (to
-// treat a loopback fixture as a public host), never a serving path.
-export function startEgressProxy({ port = 0, resolve: resolveHost = resolvePinned } = {}) {
+// treat a loopback fixture as a public host), never a serving path. Nor do
+// they pass `connectPorts` but to reach a fixture's own port.
+export function startEgressProxy({ port = 0, resolve: resolveHost = resolvePinned, connectPorts = CONNECT_PORTS } = {}) {
+  const tunnelPorts = new Set(connectPorts);
   const server = http.createServer((req, res) => {
     // Plain HTTP proxying (absolute-form request URL) — rare from Chromium.
     (async () => {
@@ -69,11 +88,14 @@ export function startEgressProxy({ port = 0, resolve: resolveHost = resolvePinne
   // we resolve+validate, then TCP-connect to the pinned IP and blindly tunnel.
   server.on("connect", (req, clientSocket, head) => {
     (async () => {
-      const [host, portStr] = String(req.url).split(":");
-      const port = Number(portStr) || 443;
+      const refuseTunnel = () => { try { clientSocket.write(`HTTP/1.1 403 Forbidden\r\nContent-Length: ${Buffer.byteLength(EGRESS_REFUSAL)}\r\n\r\n${EGRESS_REFUSAL}`); } catch { /* */ } clientSocket.destroy(); };
+      const target = parseConnectTarget(req.url);
+      // A port outside the list is refused before any lookup, with the same text.
+      if (!target || !tunnelPorts.has(target.port)) return refuseTunnel();
+      const { host, port } = target;
       let pinned;
       try { pinned = await resolveHost(host); }
-      catch { try { clientSocket.write(`HTTP/1.1 403 Forbidden\r\nContent-Length: ${Buffer.byteLength(EGRESS_REFUSAL)}\r\n\r\n${EGRESS_REFUSAL}`); } catch { /* */ } clientSocket.destroy(); return; }
+      catch { return refuseTunnel(); }
       const upstream = net.connect({ host: pinned.address, port, family: pinned.family }, () => {
         clientSocket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
         if (head && head.length) upstream.write(head);
