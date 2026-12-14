@@ -56,7 +56,6 @@ import { readBytesCapped, readTextCapped, declaredLength, discardBody, decodeUtf
 import { shared, sharedLimitsEnabled, sharedWrite, noteSharedLimitsDegraded } from "./shared-limits.js";
 import { spendWindowCeilings, noteSpendWindowOver, noteSpendWindowRefused } from "./router-spend-window.js";
 import { reserveUnprovenSellerSpend, releaseUnprovenSellerSpend, unprovenAllowanceAtomicFor } from "./base-unproven.js";
-import { usdFigure } from "./price-usd.js";
 import { EVM_BUYER_CHAINS, isEvmBuyerChain, evmBuyerChainEnabled, evmAcceptDomainCheck } from "./evm-buyer-chains.js";
 import { markNotSellerBody } from "./response-observation.js";
 import { spendRefusalFields } from "./refusal-reason.js";
@@ -64,12 +63,12 @@ import { noteSellerDeliveryOutcome } from "./seller-reputation.js";
 import { noteFundingReading } from "./funding-runway.js";
 import { paymentIdentifierPlan, withPaymentIdentifier, paymentIdentifierOf, newPaymentId } from "./payment-identifier-buyer.js";
 
-/** The buyer-visible 409 when a Base unproven daily cap refuses: every figure
- *  through usdFigure, as the lane's other sentences print them. */
+/** The buyer-visible 409 when a Base unproven daily cap refuses. It names which
+ *  cap and never a figure: neither the cap nor what the lane has spent. */
 const capChainName = (chain) => String(chain || "base").replace(/^./, (c) => c.toUpperCase());
 export function unprovenCapMessage(payTo, capped, chain = "base") {
   const which = capped.code === "unproven_lane_daily_cap" ? "daily cap across all sellers" : "daily cap per seller";
-  return `Seller ${String(payTo).slice(0, 10)}… is below the ${capChainName(chain)} settlement floor and has reached the unproven lane's ${which} (${usdFigure(capped.spentUsd)} of ${usdFigure(capped.capUsd)} in 24 h) - not paid`;
+  return `Seller ${String(payTo).slice(0, 10)}… is below the ${capChainName(chain)} settlement floor and has reached the unproven lane's ${which} - not paid`;
 }
 
 function bad(message, statusCode = 400) {

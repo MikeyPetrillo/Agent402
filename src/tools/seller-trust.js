@@ -53,9 +53,9 @@ export function assessSeller({ origin, detail, settledCalls, sorThreshold, sorCa
     hasToolWithinRouterCap: withinCap,
   };
   const blockers = [];
-  if (!meetsThreshold) blockers.push(`fewer than ${sorThreshold} settled calls observed on-chain`);
+  if (!meetsThreshold) blockers.push("settled calls observed on-chain are below the router's settlement floor (routerGate.settlementThreshold)");
   if (!advertisesRequired) blockers.push(`does not advertise ${requireNetwork} on any indexed resource`);
-  if (!withinCap) blockers.push(`no paid resource at or under the router's $${sorCap} underlying cap`);
+  if (!withinCap) blockers.push("no paid resource at or under the router's underlying cap (routerGate.routerUnderlyingCapUsd)");
   return {
     advertisedNetworks,
     paidToolCount: paidTools.length,
@@ -105,7 +105,7 @@ export function buildSellerTrustTool({ getSellerDetail, getSettledCalls, getGate
     category: "x402",
     price: "$0.005",
     description:
-      "Trust evidence for any x402 seller origin: is it indexed, does its manifest parse, how many tools does it publish, which chains does it actually advertise, how many settled calls has it been observed receiving on-chain, and would our own Smart Order Router spend buyer money on it, in either of its two lanes: as a proven seller, or through the Base unproven lane (a seller below the settlement floor, tried after every proven candidate under a small per-call ceiling, paid only at the wallet its own live 402 names and flagged unproven on the receipt). routableByOurRouter is true when either lane can pay; routableAsProven is true when some route-execute tier pays it as a proven seller. Each lane names the route-execute tiers whose underlying cap covers its routes (lanes.proven.tiers, cheapestTier), with its blockers, so a refusal is explainable. Never fetches the seller at call time: this is our accumulated crawl and settlement evidence, not a liveness probe.",
+      "Trust evidence for any x402 seller origin: is it indexed, does its manifest parse, how many tools does it publish, which chains does it actually advertise, how many settled calls has it been observed receiving on-chain, and would our own Smart Order Router spend buyer money on it, in either of its two lanes: as a proven seller, or through the Base unproven lane (a seller below the settlement floor, paid under a small per-call ceiling, only at the wallet its own live 402 names and flagged unproven on the receipt). routableByOurRouter is true when either lane can pay; routableAsProven is true when some route-execute tier pays it as a proven seller. Each lane names the route-execute tiers whose underlying cap covers its routes (lanes.proven.tiers, cheapestTier), with its blockers, so a refusal is explainable. Never fetches the seller at call time: this is our accumulated crawl and settlement evidence, not a liveness probe.",
     tags: ["x402", "seller", "trust", "reputation", "verify", "due-diligence", "counterparty",
       "safety", "policy", "allowlist", "settled", "proven", "index", "discovery",
       "is this seller real", "has anyone paid this seller", "check a seller before paying",
@@ -139,14 +139,14 @@ export function buildSellerTrustTool({ getSellerDetail, getSettledCalls, getGate
           settledCallsObserved: 3,
           routerGate: { settledCalls: 3, settlementThreshold: 50, meetsSettlementThreshold: false, advertisesSettlementNetwork: true, cheapestPaidToolUsd: 0.005, routerUnderlyingCapUsd: 0.005, hasToolWithinRouterCap: true, measuredAtWallet: "0x1111111111111111111111111111111111111111", crawledPayTo: "0x1111111111111111111111111111111111111111", measuredAtCrawledPayTo: true, crawledPayToSettledCalls: 3 },
           lanes: {
-            proven: { eligible: false, chain: "base", toolCount: 0, cheapestUsd: null, cheapestTier: null, tiers: [], blockers: ["fewer than 50 settled calls observed on-chain"] },
+            proven: { eligible: false, chain: "base", toolCount: 0, cheapestUsd: null, cheapestTier: null, tiers: [], blockers: ["settled calls observed on-chain are below the router's settlement floor (routerGate.settlementThreshold)"] },
             unproven: exampleUnprovenLane({ priceUsd: 0.005, execTiers }),
           },
           routableByOurRouter: true,
           routableAsProven: false,
           routableVia: "unproven",
           blockers: [],
-          provenBlockers: ["fewer than 50 settled calls observed on-chain"],
+          provenBlockers: ["settled calls observed on-chain are below the router's settlement floor (routerGate.settlementThreshold)"],
           caveats: ["settledCallsObserved counts on-chain payments we have observed to this seller's payTo; it is a floor, not a total"],
           evidenceSource: "x402 seller crawl + on-chain settlement counts + the router's per-route dispatch verdicts",
         },
@@ -250,7 +250,7 @@ export function buildSellerTrustTool({ getSellerDetail, getSettledCalls, getGate
           "advertisedNetworks is what the seller publishes, which is not proof it settles there",
           "no liveness probe is performed at call time - a listed seller can still be down right now; `paywall` is from the last crawl, and null means not yet probed rather than healthy",
           "healthScore measures whether the manifest parsed, NOT whether paid routes work - read it with `paywall`, never instead of it",
-          "routableByOurRouter is true when either lane can pay; the unproven lane read here is the Base one, tried after every proven seller for the task, and flagged unproven on the buyer's receipt - read routableAsProven for the proven-only answer",
+          "routableByOurRouter is true when either lane can pay; the unproven lane read here is the Base one, bounded by its ceiling and daily caps, and flagged unproven on the buyer's receipt - read routableAsProven for the proven-only answer",
           "routerGate.routerUnderlyingCapUsd is the cheapest route-execute tier's cap; lanes.proven.tiers lists every tier that can pay a proven route",
           ...(typeof getGateEvidence === "function" ? ["routerGate.settledCalls was measured at routerGate.measuredAtWallet; routerGate.crawledPayTo is the Base payTo the seller's 402 named at our last crawl, and the router reads the live 402 again before it pays"] : []),
         ],

@@ -100,14 +100,14 @@ check("a proven in-cap Base seller is routable", () => {
   assert.deepEqual(r.blockers, []);
 });
 
-check("under the settlement threshold is not proven, says so numerically, and is routable through the unproven lane", () => {
+check("under the settlement threshold is not proven, carries the figure in routerGate (never in the blocker text), and is routable through the unproven lane", () => {
   const t = build([PROVEN], { "https://proven.example": 49 });
   const r = t.handler({ origin: "proven.example" });
   assert.equal(r.routableAsProven, false);
   assert.equal(r.routerGate.meetsSettlementThreshold, false);
   assert.equal(r.routerGate.settlementThreshold, 50);
-  assert.ok(r.provenBlockers.some((b) => /50 settled/.test(b)), `expected a numeric blocker, got ${r.provenBlockers}`);
-  assert.ok(r.lanes.proven.blockers.some((b) => /50 settled/.test(b)));
+  assert.ok(r.provenBlockers.some((b) => /below the router's settlement floor \(routerGate\.settlementThreshold\)/.test(b)) && !r.provenBlockers.some((b) => /\b50\b/.test(b)), `expected the blocker to name the field and not the figure, got ${r.provenBlockers}`);
+  assert.ok(r.lanes.proven.blockers.some((b) => /below the router's settlement floor/.test(b)));
   // the $0.002 route is below the floor with nothing else wrong: unproven lane
   assert.equal(r.lanes.unproven.eligible, true);
   assert.equal(r.routableByOurRouter, true);
@@ -289,20 +289,22 @@ check("without a payTo-evidence source the field is omitted, not faked", () => {
     assert.equal(r.lanes.unproven.toolCount, 1);
     assert.equal(r.lanes.unproven.cheapestUsd, 0.005);
     assert.equal(r.lanes.unproven.cheapestTier, tierFor(0.005).slug, "the unproven lane names the cheapest tier covering its cheapest route");
-    assert.match(r.lanes.unproven.note, /after every proven seller for the task, only at the wallet its own live 402 names/);
+    assert.match(r.lanes.unproven.note, /only at the wallet its own live 402 names/);
+    assert.doesNotMatch(r.lanes.unproven.note, /after every proven|\$\d/, "the note states neither the router's order nor a figure");
     assert.match(r.lanes.unproven.note, /flagged unproven on the buyer's receipt/);
     assert.equal(r.routableByOurRouter, true);
     assert.equal(r.routableVia, "unproven");
     assert.deepEqual(r.blockers, []);
   });
 
-  check("real rows: a $0.02-only seller below the floor is routable through neither lane, and the ceiling is named", () => {
+  check("real rows: a $0.02-only seller below the floor is routable through neither lane, and the ceiling is named by its field, never its figure", () => {
     const r = realBuild({ [PRICEY2]: 3 }).handler({ origin: "example.org" });
     assert.equal(r.lanes.proven.eligible, false);
     assert.equal(r.lanes.unproven.eligible, false);
     assert.equal(r.routableByOurRouter, false);
     assert.equal(r.routableVia, null);
-    assert.match(r.lanes.unproven.reason, /above the \$0\.01 unproven ceiling/);
+    assert.match(r.lanes.unproven.reason, /above the unproven ceiling \(cheapest \$0\.02; the ceiling is maxUsd\)/);
+    assert.equal(r.lanes.unproven.maxUsd, 0.01);
     assert.ok(r.blockers.some((b) => /^unproven lane: /.test(b)), JSON.stringify(r.blockers));
   });
 
@@ -381,7 +383,7 @@ check("the example's unproven lane equals the live lane under the default env", 
     }).unproven;
     assert.deepEqual(u, live);
     assert.match(u.note, /lane's daily total/);
-    assert.match(u.note, /a day in all/);
+    assert.doesNotMatch(u.note, /\$\d|a day in all/, "the example's note quotes no cap figure");
     assert.equal(u.cheapestTier, TIERS_ASC.find((t) => u.cheapestUsd <= t.underlyingMaxUsd).slug);
   } finally {
     for (const k of keys) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
