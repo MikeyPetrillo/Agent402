@@ -23,10 +23,12 @@ t node scripts/test-mcp-call-tool-contract.js
 t node scripts/test-mcp-server-version.js
 # Exposure hardening (A402-11/12/13 no X-Powered-By; security.txt; health gates flags; credential-free MCP CORS — spawns child)
 t node scripts/test-security-headers.js
-# Document headers: pages always, JSON API paths never, an HTML answer under /api again (offline, in-process)
+# Document headers: pages always, JSON API paths never, an HTML answer under /api again; COOP and CORP by answer (offline, in-process)
 t node scripts/test-security-headers-unit.js
 # Security header set per surface class: page, API 200, 402, 404, operator 404, /mcp, static documents, redirects, parser-refused requests (boots paid-mode on port 0)
 t node scripts/test-security-header-surfaces.js
+# www and platform-host redirects decide on Host; a forged X-Forwarded-Host changes nothing (offline, in-process)
+t node scripts/test-host-redirects.js
 t node scripts/test-algorand-page-deadline.js
 # crawl kit (offline)
 t node scripts/test-crawl-kit.js

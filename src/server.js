@@ -5,6 +5,7 @@ import "./tls-distrust-boot.js"; // refuse TLS chains through a distrusted inter
 import { SERVER_VERSION } from "./server-version.js";
 import { mtaStsPolicy } from "./mta-sts.js";
 import { securityHeaders, answerClientError, addApiHeaderPrefix } from "./security-headers.js";
+import { platformHostRedirect, wwwHostRedirect } from "./host-redirects.js";
 import { cdnStatusRemap } from "./cdn-status-remap.js";
 import { STYLE_OPEN } from "./style-hash.js";
 import { lastModifiedMiddleware } from "./last-modified.js";
@@ -3840,24 +3841,9 @@ function CATALOG_BY_SLUG_FOR_REFUSALS() {
   if (!catalogBySlugForRefusals) { catalogBySlugForRefusals = new Map(); for (const d of Object.values(CATALOG)) if (d?.slug && !catalogBySlugForRefusals.has(d.slug)) catalogBySlugForRefusals.set(d.slug, d); }
   return catalogBySlugForRefusals;
 }
-app.use((req, res, next) => {
-  const host = String(req.hostname || "").toLowerCase();
-  if (CANONICAL_HOST && host === `www.${CANONICAL_HOST}` && !req.headers["payment-signature"] && !req.headers["x-payment"] && !req.__paymentHeaderAsSent && !req.headers.authorization) {
-    // 308 FOR ANYTHING WITH A BODY. RFC 7231 permits a client to turn a 301
-    // into a GET and drop the body; 308 requires method and body to survive.
-    // The payment-header guard above is not enough on its own, because the
-    // FIRST call of every x402 flow carries no credential - it is the bare
-    // POST that earns the 402 - so a buyer who starts on www would arrive
-    // here as a bodiless GET and get a 400 about a missing field they sent.
-    // Reported from outside 2026-09-12 against the platform's own http->https
-    // redirect (Railway's edge, not ours, and not fixable here); this is the
-    // same defect in the one redirect we do own. GET/HEAD keep 301: there is
-    // no body to lose and the permanent-canonical signal is what it is for.
-    const keepMethod = !["GET", "HEAD"].includes(req.method);
-    return res.redirect(keepMethod ? 308 : 301, `${BASE_URL.replace(/\/$/, "")}${req.originalUrl}`);
-  }
-  next();
-});
+// The www twin 301s (308 with a body) to the canonical host, decided on the
+// Host header, never X-Forwarded-Host (src/host-redirects.js).
+app.use(wwwHostRedirect(BASE_URL, CANONICAL_HOST));
 
 // Trailing slash on a page URL: 301 to the slashless form, query kept. Pages
 // only (GET/HEAD); machine routes answer where they are called. A path that
@@ -5030,23 +5016,8 @@ app.use(requestIdMiddleware());
 // pages without changing risk meaningfully.
 // Redirect the Railway-generated hostname to the canonical custom domain.
 // The old hostname created a duplicate listing on agentic.market / Bazaar.
-if (BASE_URL.includes("agent402.tools")) {
-  app.use((req, res, next) => {
-    const host = req.hostname || req.headers.host?.split(":")[0] || "";
-    if (host.endsWith(".up.railway.app")) {
-      // 308 for anything with a body, same rule and same reason as the www
-      // redirect below: RFC 7231 lets a client turn a 301 into a GET and drop
-      // the body, and the first call of every x402 flow is a bare POST with no
-      // credential on it. A buyer who reaches us on the platform hostname would
-      // otherwise arrive as a bodiless GET and be told a field they sent was
-      // missing. Found 2026-09-12 while checking an outside report about the
-      // www redirect - this second one had the same defect and was missed on
-      // the first pass.
-      return res.redirect(["GET", "HEAD"].includes(req.method) ? 301 : 308, `${BASE_URL}${req.originalUrl}`);
-    }
-    next();
-  });
-}
+// Decided on the Host header, never X-Forwarded-Host (src/host-redirects.js).
+if (BASE_URL.includes("agent402.tools")) app.use(platformHostRedirect(BASE_URL));
 
 
 // Set by shutdown() on SIGTERM. Declared HERE, above the first middleware that
