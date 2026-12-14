@@ -16,7 +16,8 @@
 // list has no size cap: it grows by one row per verified stop link. A read
 // that fails is treated as "stopped" by the sender: no mail goes out on an
 // unread list.
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac } from "node:crypto";
+import { secretEqual } from "./secret-equal.js";
 import { ensurePrivateDirAsync, privateReadFileAsync, privateWriteAtomicAsync } from "./private-file.js";
 import { join } from "node:path";
 import { records, stateDbEnabled } from "./state-db.js";
@@ -49,7 +50,7 @@ export function stopLinkParts(signingKey, address) {
 function macOk(signingKey, t, s) {
   const want = stopMacFor(signingKey, t);
   if (!want || typeof s !== "string" || !/^[0-9a-f]{64}$/.test(s)) return false;
-  return timingSafeEqual(Buffer.from(want), Buffer.from(s));
+  return secretEqual(want, s);
 }
 
 /** The keyed row store: { get(t) -> bool (throws when unreadable), put(t) }. */

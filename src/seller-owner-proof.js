@@ -29,7 +29,8 @@
 // answer by then reads as no marker), so one caller naming sellers whose
 // origins hang cannot hold the pool, and the map holds at most MAX_ENTRIES
 // sellers.
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash } from "node:crypto";
+import { secretEqual } from "./secret-equal.js";
 import { limitedWithRetryAfter, wideNetworkKey } from "./rate-limit.js";
 
 export const OWNER_PROOF_PATH = "/.well-known/agent402-owner";
@@ -65,7 +66,7 @@ export function markerNames(doc, digest) {
   const v = doc && typeof doc === "object" && !Array.isArray(doc) ? doc[OWNER_PROOF_FIELD] : null;
   const list = Array.isArray(v) ? v.slice(0, 8) : [v];
   const want = Buffer.from(digest, "hex");
-  return list.some((x) => typeof x === "string" && DIGEST_RE.test(x.trim().toLowerCase()) && timingSafeEqual(Buffer.from(x.trim().toLowerCase(), "hex"), want));
+  return list.some((x) => typeof x === "string" && DIGEST_RE.test(x.trim().toLowerCase()) && secretEqual(Buffer.from(x.trim().toLowerCase(), "hex"), want));
 }
 
 /**

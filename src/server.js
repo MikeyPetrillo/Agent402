@@ -1317,7 +1317,8 @@ import { recordRefundOwedVerdict } from "./refund-ledger.js";
 import { refundsOwedWord } from "./refunds-owed-word.js";
 import { lastReportCutoff, unclaimedReportWordShared } from "./refund-dormancy.js";
 import { recordServedCall, recordChargedFailure, networkFromPaymentResponse, decodeSettleReceipt, CAIP2_NAMES, getStats, getOperatorBreakdown, dbHealthy, statsPersistent, getDailyCalls, dailyCallsRecordingSince, getDailyUpstreamCalls, getSellerRegistrations, getDailyUpstreamSpend, chargedFailuresGenuineSince, statsFlush, recordReferralAnswer, referralAnswersByDay, recordFreeRoutingAnswer, freeRoutingUsage } from "./stats.js";
-import { timingSafeEqual, createHash, createHmac, randomUUID, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomUUID, randomBytes } from "node:crypto";
+import { secretEqual } from "./secret-equal.js";
 import { registerMemoryStore, memoryStoreFigures } from "./memory-stores.js";
 import { publicIndexBootWarnings } from "./facilitator-public-index.js";
 import { directUpstreamBootWarnings, directUpstreamReport } from "./gateway-direct-upstream.js";
@@ -4478,8 +4479,8 @@ const _manageKeys = () => [...(process.env.MONITOR_MANAGE_SECRET ? [`${process.e
 const _manageTokenWith = (key, reportId) => createHmac("sha256", key).update(String(reportId)).digest("base64url").slice(0, 32);
 const _manageToken = (reportId) => _manageTokenWith(_manageKeys()[0], reportId);
 const _manageTokenOk = (reportId, k) => {
-  const got = Buffer.from(String(k || ""));
-  return _manageKeys().some((key) => { const want = Buffer.from(_manageTokenWith(key, reportId)); return want.length === got.length && timingSafeEqual(want, got); });
+  const got = String(k || "");
+  return _manageKeys().some((key) => secretEqual(_manageTokenWith(key, reportId), got));
 };
 if (_subs) {
   app.post("/api/stripe/webhook", express.raw({ type: "application/json", limit: "1mb" }), async (req, res) => {
@@ -6964,9 +6965,7 @@ const OPERATOR_TOKEN = process.env.AGENT402_OPERATOR_TOKEN || "";
 const OPERATOR_COOKIE = "a402_op";
 const operatorTokenOk = (t) => {
   if (!OPERATOR_TOKEN || typeof t !== "string") return false;
-  const a = Buffer.from(t);
-  const b = Buffer.from(OPERATOR_TOKEN);
-  return a.length === b.length && timingSafeEqual(a, b);
+  return secretEqual(t, OPERATOR_TOKEN);
 };
 // Minimal cookie reader (no cookie-parser dependency): pull one named cookie
 // out of the raw Cookie header.
@@ -7005,12 +7004,10 @@ function readCookie(req, name) {
 const STATUS_PROBE_TOKEN = process.env.STATUS_PROBE_TOKEN || "";
 const statusProbeTokenOk = (t) => {
   if (!STATUS_PROBE_TOKEN || typeof t !== "string" || !t) return false;
-  const a = Buffer.from(t);
-  const b = Buffer.from(STATUS_PROBE_TOKEN);
-  return a.length === b.length && timingSafeEqual(a, b);
+  return secretEqual(t, STATUS_PROBE_TOKEN);
 };
 if (STATUS_PROBE_TOKEN) {
-  if (OPERATOR_TOKEN && STATUS_PROBE_TOKEN === OPERATOR_TOKEN) {
+  if (OPERATOR_TOKEN && secretEqual(STATUS_PROBE_TOKEN, OPERATOR_TOKEN)) {
     console.warn("[status-probe] STATUS_PROBE_TOKEN is the SAME VALUE as AGENT402_OPERATOR_TOKEN - that defeats the entire point of it; mint a distinct random value");
   } else if (STATUS_PROBE_TOKEN.length < 24) {
     console.warn(`[status-probe] STATUS_PROBE_TOKEN is only ${STATUS_PROBE_TOKEN.length} characters and gates a public endpoint - use 32+ random characters`);

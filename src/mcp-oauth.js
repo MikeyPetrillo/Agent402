@@ -49,7 +49,8 @@
 // a refusal never says which check refused.
 import { mailboxKey } from "./mailbox-key.js";
 import { PLAIN_TOOL_NAMES_VALUE } from "./mcp-flagship.js";
-import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
+import { secretEqual } from "./secret-equal.js";
 import { createCodeAttempts, newEmailCode } from "./email-code.js";
 import { SKIP_UPDATE } from "./json-document.js";
 import { noteCreditsOps } from "./credits-ops-counts.js";
@@ -152,7 +153,7 @@ export function ownRow(bag, key) {
   return bag && typeof bag === "object" && Object.hasOwn(bag, key) ? bag[key] : undefined;
 }
 const b64url = (buf) => Buffer.from(buf).toString("base64url");
-const sameBytes = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && timingSafeEqual(x, y); };
+const sameBytes = (a, b) => secretEqual(String(a), String(b));
 const hex = (n) => randomBytes(n).toString("hex");
 const s256 = (verifier) => createHash("sha256").update(String(verifier)).digest("base64url");
 const str = (v, max = 2000) => (typeof v === "string" && v.length <= max ? v : null);

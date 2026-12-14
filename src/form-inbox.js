@@ -51,7 +51,8 @@
 // VALUES ARE TEXT. Nothing a visitor sends is run, rendered or fetched: the
 // read answers mark it untrustedContent, the CSV export prefixes a cell that
 // a spreadsheet would read as a formula, and the post answer is fixed text.
-import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from "node:crypto";
+import { secretEqual } from "./secret-equal.js";
 import { join } from "node:path";
 import { readdirSync, unlinkSync } from "node:fs";
 import { ensurePrivateDir, privateReadFile, privateWriteAtomic } from "./private-file.js";
@@ -990,8 +991,7 @@ export const newFormInboxId = (env = process.env) => newInboxId(env);
 export function genuineInboxId(id, env = process.env) {
   const s = String(id);
   if (!ID_RE.test(s)) return false;
-  const want = Buffer.from(idTag(s.slice(3, 19), env)), got = Buffer.from(s.slice(19));
-  return want.length === got.length && timingSafeEqual(want, got);
+  return secretEqual(idTag(s.slice(3, 19), env), s.slice(19));
 }
 // A submission id starts with its time in ms, base 36; this process never
 // gives two the same ms, so ids sort in arrival order and a cursor is stable.
@@ -1000,9 +1000,7 @@ const newSubId = (t) => { const ms = Math.max(Math.floor(t), lastSubMs + 1); las
 /** True when `key` is this inbox's read key (compared as digests, in constant time). */
 export function readKeyMatches(inbox, key) {
   if (!inbox || typeof key !== "string" || !READ_KEY_RE.test(key) || typeof inbox.readKeyDigest !== "string") return false;
-  const want = Buffer.from(inbox.readKeyDigest, "hex");
-  const got = digestOf(key);
-  return want.length === got.length && timingSafeEqual(want, got);
+  return secretEqual(Buffer.from(inbox.readKeyDigest, "hex"), digestOf(key));
 }
 /** m***@example.com: enough for the owner to know which address, nothing more. */
 export const maskEmail = (email) => { const [u, d] = String(email || "").split("@"); return u && d ? `${u.slice(0, 1)}***@${d}` : null; };

@@ -78,6 +78,8 @@ t node scripts/test-search-page.js
 t node scripts/test-thin-canonical.js
 # Operator auth (A402-07 no ?token= query; session cookie + header; hardened cookie flags — spawns child)
 t node scripts/test-operator-auth.js
+# Secret compares: every token, secret, signature and MAC compare in src/ goes through src/secret-equal.js (SHA-256 of both sides, then timingSafeEqual, so the time says nothing about either length); the scan fails timingSafeEqual elsewhere, a === with a secret-named operand, and a digest compared with === (offline)
+t node scripts/test-secret-equal.js
 # Every route the booted router registers under /__operator refuses a caller without the token
 t node scripts/test-operator-routes-refuse.js
 # Paid router call report: outcomes, totals per outcome and seller, ours vs outside, no payer whole, operator only (seeded, then booted)

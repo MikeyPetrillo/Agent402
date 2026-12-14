@@ -38,7 +38,8 @@
 // 409 `refund: "held"`, the status read says held (the refund run reads it and
 // leaves the row out), and the send route refuses it. The operator lists them:
 //   GET /__operator/lightning/held.json?limit=<n>
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac } from "node:crypto";
+import { secretEqual } from "./secret-equal.js";
 import express from "express";
 import { decodeBolt11, paymentHashOfPreimage } from "./bolt11.js";
 import { isHeldRow } from "./lightning-invoices.js";
@@ -62,7 +63,7 @@ export function lightningRefundToken(paymentHash, secret = process.env.MPP_SECRE
 export function offerProofMatches(proof, row, secret = process.env.MPP_SECRET_KEY || "") {
   if (!secret || typeof proof !== "string" || !proof || proof.length > 6000) return false;
   const digest = (v) => createHmac("sha256", secret).update(v).digest();
-  const same = (want) => typeof want === "string" && want !== "" && timingSafeEqual(digest(proof), digest(want));
+  const same = (want) => typeof want === "string" && want !== "" && secretEqual(digest(proof), digest(want));
   if (same(row.challengeId) || same(lightningRefundToken(row.paymentHash, secret))) return true;
   // The macaroon's own expiry ends its use as a payment, not the claim (now: 0).
   const m = verifyL402Macaroon(proof, { rootKey: l402RootKey(secret), now: 0 });

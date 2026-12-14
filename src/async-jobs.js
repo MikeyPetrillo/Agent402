@@ -35,7 +35,8 @@
 // sink registered for this job and keyed on the loopback request; any other
 // route reports elapsed time against its typical run, labeled estimated.
 // GET /api/jobs/:id sets Retry-After on every state that is not final.
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
+import { secretEqual } from "./secret-equal.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 import { carriesPaymentAttempt } from "./payment-attempt.js";
 import { NOT_CHARGED } from "./not-charged.js";
@@ -105,8 +106,8 @@ function decodeReceipt(b64) {
   try { return JSON.parse(Buffer.from(String(b64), "base64").toString("utf8")); } catch { return null; }
 }
 const sameToken = (a, b) => {
-  const x = Buffer.from(String(a || "")), y = Buffer.from(String(b || ""));
-  return x.length === y.length && x.length > 0 && timingSafeEqual(x, y);
+  const x = String(a || ""), y = String(b || "");
+  return x.length > 0 && secretEqual(x, y);
 };
 
 // The loopback tokens of this process's job runners, so a middleware mounted

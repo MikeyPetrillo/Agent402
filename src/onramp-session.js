@@ -45,7 +45,8 @@
 import { browserCrossSite } from "./own-origin-only.js";
 import { mintCdpJwt } from "./tools/cdp-kit.js";
 import { readTextCapped } from "./capped-body.js";
-import { createHash, createHmac, createPublicKey, randomBytes, timingSafeEqual, verify as cryptoVerify } from "node:crypto";
+import { createHash, createHmac, createPublicKey, randomBytes, verify as cryptoVerify } from "node:crypto";
+import { secretEqual } from "./secret-equal.js";
 import { getAddress, recoverMessageAddress } from "viem";
 import { getBase58Encoder } from "@solana/kit";
 
@@ -157,8 +158,7 @@ export async function verifyOnrampProof({ config, origin, network, address, mess
   let addr;
   try { addr = proofAddress(network, address); } catch { return { refused: refusal(400, "bad_address", "the address is not a wallet address") }; }
   const expHex = nonce.slice(0, 8), rand = nonce.slice(8, 24), mac = nonce.slice(24);
-  const want = Buffer.from(nonceMac(challengeKeyOf(config), network, addr, expHex, rand), "utf8");
-  if (!timingSafeEqual(want, Buffer.from(mac, "utf8"))) return { refused: refusal(401, "wrong_challenge", "the challenge was not issued by this server for this address and network; ask for a new one") };
+  if (!secretEqual(nonceMac(challengeKeyOf(config), network, addr, expHex, rand), mac)) return { refused: refusal(401, "wrong_challenge", "the challenge was not issued by this server for this address and network; ask for a new one") };
   const expSeconds = parseInt(expHex, 16);
   if (!(expSeconds * 1000 > now)) return { refused: refusal(401, "expired", "the challenge has expired; ask for a new one") };
   if (expSeconds * 1000 > now + CHALLENGE_TTL_SECONDS * 1000 + SKEW_MS) return { refused: refusal(401, "bad_time", "the challenge expires too far ahead; ask for a new one") };

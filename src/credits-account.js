@@ -40,7 +40,8 @@
 // No key is needed to manage a balance and no key is ever put in a URL: the
 // page acts on the key id, and a new key is answered once in a POST response.
 import { mailboxKey } from "./mailbox-key.js";
-import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
+import { secretEqual } from "./secret-equal.js";
 import { readFileSync } from "node:fs";
 import { SKIP_UPDATE } from "./json-document.js";
 import { cleanSaleSource } from "./sale-source.js";
@@ -88,7 +89,7 @@ export const validEmail = (e) => e.length <= 254 && EMAIL_RE.test(e);
 const digest = (s) => createHash("sha256").update(String(s)).digest("hex");
 const b64 = (s) => Buffer.from(s).toString("base64url");
 const unb64 = (s) => { try { return Buffer.from(String(s), "base64url").toString("utf8"); } catch { return ""; } };
-const sameBytes = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && timingSafeEqual(x, y); };
+const sameBytes = (a, b) => secretEqual(String(a), String(b));
 
 /** The signing key the page's tokens use, derived from the card processor's secret (no extra variable to set). */
 export const accountSecretFrom = (stripeSecret) => (stripeSecret ? createHmac("sha256", String(stripeSecret)).update("credits-account-signing").digest() : null);
