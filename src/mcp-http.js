@@ -2371,7 +2371,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           });
         }
         if (name === "decide.feedback" && decideFeedback) {
-          try { return mcpJsonResult(decideFeedback(args, { ip })); }
+          try { return mcpJsonResult(await decideFeedback(args, { ip })); }
           catch (err) { return { content: [{ type: "text", text: err.statusCode && err.statusCode < 500 ? mcpErrorText(err) : "feedback failed" }], isError: true }; }
         }
         if (name === "sellers.list" && sellersListed && args.wire === "mpp") {

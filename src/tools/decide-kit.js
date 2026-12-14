@@ -1077,6 +1077,19 @@ export function makeExecuteHandler({ ledger, getCatalog, bookUnspent = async (ro
 
 const OUTCOMES = new Set(["success", "failure"]);
 
+/** The HTTP answer to POST /api/decide/feedback: the handler awaited (the
+ *  state database's ledger answers in promises), a refusal answered with its
+ *  own status, anything else a 500 with no detail. Never rejects, so a refused
+ *  verdict is the buyer's 403, not an unhandled rejection with a 200 `{}`. */
+export async function decideFeedbackAnswer(feedback, body) {
+  try {
+    return { status: 200, body: await feedback(body) };
+  } catch (e) {
+    const own = e?.statusCode && e.statusCode < 500;
+    return { status: own ? e.statusCode : 500, body: { error: own ? String(e.message) : "feedback failed" } };
+  }
+}
+
 /** Free: a buyer's verdict on one step of a decision they bought. */
 export function makeFeedbackHandler({ ledger, send = callService, now = () => Date.now() }) {
   const refusal = () => bad("decisionId and feedbackToken do not match a decision", 403);
