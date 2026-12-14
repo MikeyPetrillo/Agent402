@@ -35,6 +35,9 @@ Older releases, v2.11.0 and earlier, are in
   rows of cards with the description at full width, a long tool name steps
   its size down, and a query, value or series id in a sentence stays whole.
   A holding's class label stays on one line.
+- The header reaches a page's own content in fewer than 15 Tab presses:
+  Company and Status are rows of the tap menu and links in every page's
+  footer, and Pricing and Live close the bar.
 
 ## v2.28.4 - 2026-12-13
 

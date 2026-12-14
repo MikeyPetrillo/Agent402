@@ -1,6 +1,8 @@
-// The shared header: Pricing, Company and Status as plain top-level links,
-// exactly one primary action, and every destination the header and footer
-// linked before still linked from the same place.
+// The shared header: Pricing as a plain top-level link, Company and Status as
+// tap-menu rows and footer links (the bar holds the keyboard budget, counted
+// in scripts/test-a11y-controls.js), exactly one primary action, and every
+// destination the header and footer linked before still linked from the same
+// place.
 //
 // Offline: renders the shell (src/ledger-chrome.js); no server, no network.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
@@ -28,9 +30,11 @@ const primaries = (s) => [...s.matchAll(/<a class="btn btn-primary[^"]*" href="(
 
 // The header and footer destinations at the batch base (8e2677602), with the
 // decide tools live (their superset). Each must still be linked from the same
-// region: the desktop bar or its panels, the tap menu, the footer.
+// region: the desktop bar or its panels, the tap menu, the footer. /status
+// left the desktop region for the bar's keyboard budget; the footer links it
+// on every page and the tap menu keeps it (checked below).
 const BEFORE = {
-  desktop: ["/", "/101", "/agentic-finance", "/blog", "/changelog", "/contribute", "/decide", "/docs", "/glossary", "/guides", "/guides/smart-order-router", "/how-to-pay", "/integrations", "/leaderboard", "/llms.txt", "/marketplace", "/marketplace/tools", "/markets", "/mpp-marketplace", "/playground", "/pricing", "/proof", "/quickstart", "/reports", "/revenue", "/sell", "/skills", "/speech", "/status", "/tollbooth", "/tools", "/tools/category/crypto", "/tools/category/llm", "/what-is-mpp", "/what-is-x402", "/x402-test", "https://live.agent402.tools"],
+  desktop: ["/", "/101", "/agentic-finance", "/blog", "/changelog", "/contribute", "/decide", "/docs", "/glossary", "/guides", "/guides/smart-order-router", "/how-to-pay", "/integrations", "/leaderboard", "/llms.txt", "/marketplace", "/marketplace/tools", "/markets", "/mpp-marketplace", "/playground", "/pricing", "/proof", "/quickstart", "/reports", "/revenue", "/sell", "/skills", "/speech", "/tollbooth", "/tools", "/tools/category/crypto", "/tools/category/llm", "/what-is-mpp", "/what-is-x402", "/x402-test", "https://live.agent402.tools"],
   mobile: ["/101", "/agentic-finance", "/blog", "/changelog", "/contribute", "/decide", "/docs", "/glossary", "/guides", "/guides/smart-order-router", "/how-to-pay", "/integrations", "/leaderboard", "/llms.txt", "/marketplace", "/marketplace/tools", "/markets", "/mpp-marketplace", "/playground", "/pricing", "/proof", "/quickstart", "/reports", "/revenue", "/sell", "/skills", "/speech", "/status", "/tollbooth", "/tools", "/tools/category/crypto", "/tools/category/llm", "/what-is-mpp", "/what-is-x402", "/x402-test", "https://live.agent402.tools"],
   footer: ["/", "/.well-known/x402", "/SKILL.md", "/api/pricing", "/api/stats", "/api/status", "/crawler", "/decide", "/docs", "/docs/webhooks", "/llms.txt", "/marketplace", "/monitors", "/openapi.json", "/pricing", "/privacy", "/reports", "/revenue", "/security", "/sell", "/status", "/terms", "/tools", "/transparency", "/x402-test", "https://havok.holdings", "https://x.com/Agent402Tools", "mailto:help@agent402.tools"],
 };
@@ -40,18 +44,20 @@ for (const decide of [false, true]) {
   const tag = decide ? " (decide live)" : "";
   const page = render("/quickstart");
 
-  // Pricing, Company, Status: plain links in the desktop link row, in that order.
+  // Pricing: the last plain link in the desktop link row. Company and Status
+  // are not bar words (the keyboard budget); the tap menu and the footer link both.
   const row = linkRow(page.desktop);
   const plain = [...row.matchAll(/<a class="ml-nav-link[^"]*" href="([^"]+)">([^<]+)<\/a>/g)].map((m) => `${m[2]} ${m[1]}`);
-  const want = ["Pricing /pricing", "Company /company", "Status /status"];
-  const at = plain.indexOf(want[0]);
-  ok(at >= 0 && want.every((w, i) => plain[at + i] === w), `the bar lists Pricing, Company, Status as plain links${tag} (plain links: ${plain.join(", ")})`);
-  ok(["/pricing", "/company", "/status"].every((h) => hrefs(page.mobile).has(h)), `the tap menu lists them too${tag}`);
-  // The live payments view is a top-level link in the bar, right after Status, and stays in the tap menu.
+  const at = plain.indexOf("Pricing /pricing");
+  ok(at >= 0 && at === plain.length - 1, `the bar lists Pricing as its last plain link${tag} (plain links: ${plain.join(", ")})`);
+  ok(!hrefs(page.desktop).has("/company") && !hrefs(page.desktop).has("/status"), `the bar and its panels leave Company and Status to the tap menu and the footer${tag}`);
+  ok(["/pricing", "/company", "/status"].every((h) => hrefs(page.mobile).has(h)), `the tap menu lists Pricing, Company and Status${tag}`);
+  ok(["/company", "/status"].every((h) => hrefs(page.footer).has(h)), `the footer links Company and Status on every page${tag}`);
+  // The live payments view is a top-level link in the bar, right after Pricing, and stays in the tap menu.
   const items = [...row.slice(0, row.indexOf("</div>")).matchAll(/<a class="(ml-nav-link[^"]*)" href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)].map((m) => ({ cls: m[1], href: m[2], text: stripTags(m[3]).trim() }));
-  const st = items.findIndex((i) => i.href === "/status");
+  const st = items.findIndex((i) => i.href === "/pricing");
   const live = items[st + 1];
-  ok(st >= 0 && live && live.href === "https://live.agent402.tools" && live.text.replace(/\s*↗$/, "") === "Live" && /ml-nav-live/.test(live.cls), `the bar's link row carries Live (live.agent402.tools) right after Status${tag} (row: ${items.map((i) => i.text).join(", ")})`);
+  ok(st >= 0 && live && live.href === "https://live.agent402.tools" && live.text.replace(/\s*↗$/, "") === "Live" && /ml-nav-live/.test(live.cls), `the bar's link row carries Live (live.agent402.tools) right after Pricing${tag} (row: ${items.map((i) => i.text).join(", ")})`);
   ok(hrefs(page.mobile).has("https://live.agent402.tools"), `the tap menu keeps the live payments view${tag}`);
   ok(/^<nav aria-label="Main"/.test(page.nav), `the header landmark is labeled Main${tag}`);
   // Each dropdown is a disclosure: the section word is a plain link to its
@@ -87,11 +93,14 @@ for (const decide of [false, true]) {
   const onlyDesktop = [...hrefs(page.desktop)].filter((h) => h !== "/" && !hrefs(page.mobile).has(h));
   ok(hrefs(page.desktop).size > 30 && onlyDesktop.length === 0, `every desktop destination is in the tap menu${tag} (missing: ${onlyDesktop.join(", ") || "none"})`);
 
-  // A page in the new links lights only its own link, not a panel trigger too.
+  // A page in the plain links lights only its own link, not a panel trigger
+  // too; Company and Status light their own tap-menu row and nothing in the bar.
   for (const [path, label] of [["/pricing", "Pricing"], ["/status", "Status"], ["/company", "Company"]]) {
     const p = render(path);
     const on = [...p.desktop.matchAll(/class="ml-nav-link ml-nav-link-on[^"]*" href="([^"]+)"/g)].map((m) => m[1]);
-    ok(on.length === 1 && on[0] === path, `${label} lights its own link alone${tag} (lit: ${on.join(", ") || "none"})`);
+    const menuOn = new RegExp(`<a href="${path}" aria-current="page" class="ml-mm-link ml-mm-active ml-mm-top">${label}</a>`).test(p.mobile);
+    const want = path === "/pricing" ? [path] : [];
+    ok(on.length === want.length && on.every((h, i) => h === want[i]) && menuOn, `${label} lights its own link alone${tag} (bar lit: ${on.join(", ") || "none"}; tap menu row lit: ${menuOn})`);
   }
 }
 
@@ -112,7 +121,7 @@ for (const decide of [false, true]) {
       const plain = [...row.matchAll(/<a class="ml-nav-link[^"]*" href="([^"]+)">([^<]+)<\/a>/g)].map((m) => `${m[2]} ${m[1]}`);
       const at = plain.indexOf("Pricing /pricing");
       if (sales) {
-        ok(at > 0 && plain[at - 1] === "Credits /credits" && plain[at + 1] === "Company /company" && plain[at + 2] === "Status /status", `sales on${tag}: the bar lists Credits as a plain link just before Pricing, Company, Status (plain links: ${plain.join(", ")})`);
+        ok(at > 0 && plain[at - 1] === "Credits /credits" && at === plain.length - 1, `sales on${tag}: the bar lists Credits as a plain link just before Pricing, its last (plain links: ${plain.join(", ")})`);
         ok(/<a href="\/credits" class="ml-mm-link ml-mm-top">Credits<\/a>/.test(page.mobile), `sales on${tag}: the tap menu lists Credits, labeled as in the bar`);
         ok(/<a href="\/credits"[^>]*>credits<\/a><a href="\/pricing"/.test(page.footer), `sales on${tag}: the footer links credits beside pricing`);
         ok(new Set(primaries(page.nav).map((p) => p.href)).size === 1 && !primaries(page.nav).some((p) => p.href === "/credits"), `sales on${tag}: Credits is a link, and the header keeps its one primary action`);

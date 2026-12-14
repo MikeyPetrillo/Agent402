@@ -191,7 +191,10 @@ token value, so an unstyled control or a bare `<small>` fails as a literal would
   and moves nothing; an inline-block or chip states its own 24px size instead.
 - **Menus open on purpose.** A header dropdown is a disclosure: the section word is a plain link to
   its index page and the caret beside it is a button (`aria-expanded`, `aria-controls`) out of the
-  Tab order (`tabindex="-1"`), so Tab walks the bar one stop per section. Click, Enter, Space or
+  Tab order (`tabindex="-1"`), so Tab walks the bar one stop per section. From a fresh load, raw Tab reaches a
+  page's own content in fewer than 15 presses with every switch on (Decide live, credits on sale),
+  so a new bar word takes a stop from somewhere else: Company and Status are tap-menu rows and
+  footer links, not bar words. Click, Enter, Space or
   ArrowDown on the button, ArrowDown on the section word, or hover, opens the panel; focus alone
   never does. Escape closes it and returns focus to the button; focus
   leaving the group or a click outside closes it. The tap menu closes on Escape (focus back on the
@@ -199,7 +202,7 @@ token value, so an unstyled control or a bare `<small>` fails as a literal would
 - **One menu, two widths.** The header's panels and the tap menu render the same rows
   (`navPanels()` in ledger-chrome.js): same sentence-case labels, same order. In the tap menu a
   dropdown word is a `<details>` group (the current section's open) and every row is at least
-  44px tall. A destination is listed once: Pricing and Status are header links, so no panel
+  44px tall. A destination is listed once: Pricing and Status are header or tap-menu links, so no panel
   repeats them. A link off this site carries ` ↗` and `rel="noopener"`; a link on it never
   carries the arrow (`scripts/test-nav-chains.js`). In a page body the shell adds both to every
   off-site link a module writes (`markExternalLinks`; a trailing `→` becomes the `↗`), so no

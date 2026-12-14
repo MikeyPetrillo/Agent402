@@ -1149,12 +1149,16 @@ const NAV_ZONES = [
   // The plain links after the dropdowns, in this order: Credits (the card path
   // for a caller with no wallet, only while credits are on sale: an item marked
   // `sales` is read from creditsSalesEnabled() on every render), Pricing,
-  // Company, Status and Live. They are header words only; no panel repeats them.
+  // Company, Status and Live. No panel repeats them. Company and Status
+  // (`menu`) are rows of the tap menu and links in every page's footer, not
+  // words in the desktop bar: the bar holds the keyboard budget, fewer than 15
+  // Tab presses from a fresh load to the page's own content with every switch
+  // on (scripts/test-a11y-controls.js counts it with Decide live and credits on sale).
   [
     { href: "/credits", label: "Credits", sales: true },
     { href: "/pricing", label: "Pricing" },
-    { href: "/company", label: "Company" },
-    { href: "/status", label: "Status" },
+    { href: "/company", label: "Company", menu: true },
+    { href: "/status", label: "Status", menu: true },
     // The live payments view (its own host): every x402 and MPP settlement as it lands.
     { href: "https://live.agent402.tools", label: "Live", live: true },
   ],
@@ -1238,7 +1242,7 @@ function chainRowHtml(c, live) {
 // tap menu render the same rows, in the same order, with the same sentence-case
 // labels, so the two never drift. A row is [href, label, note, { sep }]; a link
 // off this site carries an arrow (↗) and rel="noopener". Each destination is
-// listed once: Pricing and Status are header links, so no panel repeats them,
+// listed once: Pricing and Status are header or tap-menu links, so no panel repeats them,
 // and a panel's index page is its first row, not a second footer link.
 const OFF_SITE = /^https?:\/\//i;
 const extMark = (href) => (OFF_SITE.test(href) ? `<span class="ml-ext" aria-hidden="true"> ↗</span>` : "");
@@ -1492,13 +1496,13 @@ function mobileMenuHtml(activePath, credits = true) {
 }
 
 // The header: Tools, Reports, Marketplace | Sell, Docs | Credits (while on
-// sale), Pricing, Company, Status, then the one primary action
+// sale), Pricing, Live, then the one primary action
 // (NAV_PRIMARY_ACTION), which the home page leaves to its hero. `credits`
 // false drops the Credits link on a page whose route credits do not pay.
 function nav(activePath, credits = true) {
   const zone1 = (DECIDE_LIVE ? [DECIDE_NAV_ITEM, ...NAV_ZONES[0]] : NAV_ZONES[0]).map((item) => navItemHtml(item, activePath)).join("\n      ");
   const zone2 = NAV_ZONES[1].map((item) => navItemHtml(item, activePath)).join("\n      ");
-  const zone3 = NAV_ZONES[2].filter((item) => !item.sales || (credits && creditsSalesEnabled())).map((item) => navItemHtml(item, activePath)).join("\n      ");
+  const zone3 = NAV_ZONES[2].filter((item) => !item.menu && (!item.sales || (credits && creditsSalesEnabled()))).map((item) => navItemHtml(item, activePath)).join("\n      ");
   const cta = activePath === "" ? "" : `<a class="btn btn-primary btn-sm ml-nav-cta" href="${esc(NAV_PRIMARY_ACTION.href)}">${esc(NAV_PRIMARY_ACTION.label)}</a>`;
   const divider = `<span class="mlc-divider"></span>`;
 
@@ -1568,7 +1572,7 @@ export function ledgerFooterCompact({ credits = true } = {}) {
       <span class="ml-foot-legal"><span>© 2026 <a href="https://havok.holdings" rel="noopener" class="mlc-fl-u">Havok Holdings LLC<span class="ml-ext" aria-hidden="true"> ↗</span></a></span></span>
       <span class="mlc-fgroups">
         <span class="mlc-fg"><span class="mlc-foot-kicker">help</span><span class="ml-foot-links"><a href="mailto:help@agent402.tools" class="mlc-fl">contact</a><a href="/support" class="mlc-fl">support</a><a href="/refunds" class="mlc-fl">refunds</a><a href="/status" class="mlc-fl">status</a></span></span>
-        <span class="mlc-fg"><span class="mlc-foot-kicker">trust</span><span class="ml-foot-links"><a href="/security" class="mlc-fl">security</a><a href="/trust" class="mlc-fl">trust</a><a href="/transparency" class="mlc-fl">transparency</a><a href="/scorecard" class="mlc-fl">scorecard</a></span></span>
+        <span class="mlc-fg"><span class="mlc-foot-kicker">trust</span><span class="ml-foot-links"><a href="/company" class="mlc-fl">company</a><a href="/security" class="mlc-fl">security</a><a href="/trust" class="mlc-fl">trust</a><a href="/transparency" class="mlc-fl">transparency</a><a href="/scorecard" class="mlc-fl">scorecard</a></span></span>
         <span class="mlc-fg"><span class="mlc-foot-kicker">legal</span><span class="ml-foot-links"><a href="/privacy" class="mlc-fl">privacy</a><a href="/terms" class="mlc-fl">terms</a><a href="/terms#trademarks" class="mlc-fl">trademarks</a><a href="/accessibility" class="mlc-fl">accessibility</a><button type="button" data-analytics-choices hidden>analytics choices</button></span></span>
         <span class="mlc-fg"><span class="mlc-foot-kicker">source</span><span class="ml-foot-links">${RUNNING_SOURCE ? `<a href="${RUNNING_SOURCE}" rel="noopener" title="Source of this version" class="mlc-fl">this version<span class="ml-ext" aria-hidden="true"> ↗</span></a>` : ""}<a href="${REPO_URL}" rel="noopener" class="mlc-fl mlc-fl-icon">${GITHUB_ICON_SVG}<span>repository</span><span class="ml-ext" aria-hidden="true"> ↗</span></a><a href="https://x.com/Agent402Tools" rel="noopener" class="mlc-fl mlc-fl-icon">${X_ICON_SVG}<span>X</span><span class="ml-ext" aria-hidden="true"> ↗</span></a></span></span>
       </span>
