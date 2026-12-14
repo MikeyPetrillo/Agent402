@@ -1,6 +1,6 @@
 # Operations
 
-> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402 - see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
+> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402; see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
 
 Deploys and production probes run through GitHub Actions (`deploy.yml` and `heartbeat.yml` are the two described here; the repository carries others for canaries, refunds and listings); production runs on Railway: the main service (one or more replicas) with a Postgres state database, plus the render worker, the Stellar facilitator and the decide service as their own services.
 
@@ -12,7 +12,7 @@ Jobs are selected by commit-message markers or `workflow_dispatch`; every push t
 
 | Job | What it proves |
 |---|---|
-| `test` | Boots the server in free mode and runs the full gauntlet: unit tests for memory/kit2/PDF/media/conversions, **every endpoint called with its own documented example** (500+ calls), live-site exercises, the SSRF guard (metadata endpoint must be blocked), PoW gate with payments enabled, MCP server e2e, the remote `/mcp` connector e2e - then polls **production** post-deploy: catalog size, 402 on unpaid calls, SEO surfaces, a real PoW-settled call, and the live `/mcp` endpoint |
+| `test` | Boots the server in free mode and runs the full gauntlet: unit tests for memory/kit2/PDF/media/conversions, **every endpoint called with its own documented example** (500+ calls), live-site exercises, the SSRF guard (metadata endpoint must be blocked), PoW gate with payments enabled, MCP server e2e, the remote `/mcp` connector e2e, then polls **production** post-deploy: catalog size, 402 on unpaid calls, SEO surfaces, a real PoW-settled call, and the live `/mcp` endpoint |
 | `deploy` | Railway via GraphQL: find/create project + service, domains, env vars, trigger the image build, redeploy the render worker and the decide service when their code changed |
 | `publish` | Every published package to npm over OIDC trusted publishing (`agent402-mcp`, the tollbooth, the client, the OpenClaw plugin and the framework adapters), then the official MCP Registry via GitHub OIDC |
 | `paytest` | Funded-wallet end-to-end buys against production |
@@ -26,17 +26,17 @@ Jobs are selected by commit-message markers or `workflow_dispatch`; every push t
 
 ## Heartbeat (`.github/workflows/heartbeat.yml`)
 
-- **Every 15 min (scheduled):** probe production - `/health`, catalog ≥400, a real PoW-paid call, MCP `initialize`. Three consecutive failures → a `Scheduled check needs review: availability` issue (auto-closed on recovery).
+- **Every 15 min (scheduled):** probe production: `/health`, catalog ≥400, a real PoW-paid call, MCP `initialize`. Three consecutive failures → a `Scheduled check needs review: availability` issue (auto-closed on recovery).
 
 ## Observability: attribution by payment path
 
 `/api/stats` (`toolCallsServed`) breaks served calls down by how they were paid, so a maintainer can see real external demand at a glance, not just total volume. The main rows:
 
-- **USDC** - settled on-chain (x402, or MPP through the same settlement); the settlement receipt on the response is authoritative. Carries a per-network split and the MPP-wire subset.
-- **Proof-of-work** - the PoW gate accepted a valid `X-Pow-Solution`; the operator sees how much of the free-tier traffic is real.
-- **Heartbeat** - Agent402's own 15-minute production probe. Gated on a `POW_SECRET`-signed `X-Heartbeat-Token` (HMAC of the current UTC minute, ±5 min skew) so it can't be impersonated by a spoofed User-Agent. Lets the operator subtract internal noise from external demand.
+- **USDC**: settled on-chain (x402, or MPP through the same settlement); the settlement receipt on the response is authoritative. Carries a per-network split and the MPP-wire subset.
+- **Proof-of-work**: the PoW gate accepted a valid `X-Pow-Solution`; the operator sees how much of the free-tier traffic is real.
+- **Heartbeat**: Agent402's own 15-minute production probe. Gated on a `POW_SECRET`-signed `X-Heartbeat-Token` (HMAC of the current UTC minute, ±5 min skew) so it can't be impersonated by a spoofed User-Agent. Lets the operator subtract internal noise from external demand.
 
-There's also a **charged-but-failed** counter: any non-200 response that carried a settlement receipt is recorded - the buyer paid on-chain but the handler errored and repaid through the refund ledger.
+There's also a **charged-but-failed** counter: any non-200 response that carried a settlement receipt is recorded: the buyer paid on-chain but the handler errored and repaid through the refund ledger.
 
 ## Production
 

@@ -1,9 +1,9 @@
 # Robinhood Chain (USDG)
 
-> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402 - see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
+> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402; see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
 
 Agent402 settles x402 payments in **USDG (Global Dollar)** on **Robinhood
-Chain** - an Arbitrum Orbit L2, chain id **4663**. The rail is re-proven
+Chain**: an Arbitrum Orbit L2, chain id **4663**. The rail is re-proven
 daily by an automated on-chain canary purchase. Everything below is also on the live
 [/robinhood](https://agent402.tools/robinhood) page and in the
 [full guide](https://agent402.tools/guides/usdg-payments-robinhood-chain).
@@ -15,7 +15,7 @@ daily by an automated on-chain canary purchase. Everything below is also on the 
 | Chain id | 4663 (CAIP-2 `eip155:4663`) |
 | RPC | `https://rpc.mainnet.chain.robinhood.com` |
 | Explorer | `robinhoodchain.blockscout.com` |
-| Stablecoin | USDG (Global Dollar) - `0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168`, 6 decimals |
+| Stablecoin | USDG (Global Dollar): `0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168`, 6 decimals |
 | EIP-712 domain | name `"Global Dollar"`, version `"1"` |
 
 ## Buy in USDG
@@ -31,7 +31,7 @@ import { withNetworkPreference } from "agent402-client";
 withNetworkPreference(x402client, ["robinhood"]); // or ["eip155:4663"]
 ```
 
-Agent402's 402 lists Base first, so pinning the chain is required - an
+Agent402's 402 lists Base first, so pinning the chain is required: an
 unmodified client that takes the first accept it can pay settles on Base. The preference throws
 **before** paying if the seller doesn't offer the chain.
 
@@ -39,7 +39,7 @@ unmodified client that takes the first accept it can pay settles on Base. The pr
 
 - **Agent402 server**: `PAYMENT_NETWORKS=…,robinhood` +
   `ROBINHOOD_FACILITATOR_URL=<an x402 facilitator that settles eip155:4663>`.
-  If the facilitator URL is unset the rail is omitted gracefully - every other
+  If the facilitator URL is unset the rail is omitted gracefully: every other
   chain keeps serving. See [[Self-Hosting]].
 - **Settle fallback**: the variable also takes an ordered, comma-separated
   list, `ROBINHOOD_FACILITATOR_URL=<primary-url>,<fallback-url>`. The first
@@ -86,7 +86,7 @@ unmodified client that takes the first accept it can pay settles on Base. The pr
 ## Find other sellers on the chain
 
 The neutral router takes a network filter:
-`GET /api/route?q=<task>&network=robinhood` - only sellers whose crawled 402
+`GET /api/route?q=<task>&network=robinhood`: only sellers whose crawled 402
 advertises `eip155:4663` are ranked (sellers with unknown accepts are kept;
 the filter excludes sellers known *not* to settle there).
 
@@ -101,7 +101,7 @@ example: [`0xae8e3e40…f826`](https://robinhoodchain.blockscout.com/tx/0xae8e3e
 ## Ops notes
 
 - The **paid canary** makes one real $0.001 USDG settlement daily (pinned to
-  the chain via accepts filtering - no silent Base fallback).
+  the chain via accepts filtering, no silent Base fallback).
 - While a route's 402 on Robinhood Chain also offers CASHCAT, the same
   canary pays one call in CASHCAT through Permit2 and reads the transfer to
   the treasury on chain; on a day it is not offered, the leg is skipped.

@@ -17,15 +17,15 @@ The answer says what changed:
 
 `field` is the request field that was changed (`reasoning.effort` or `reasoning.max_tokens` on chat completions and Responses, `effort` or `thinking.budget_tokens` on Messages), `requested` is your value (`"default"` when you set none and the retry lowered the model's own default), `used` is what was sent (an effort name, a token budget, or `"disabled"` for thinking switched off), and `reason` is the cap field's name (`max_tokens`, `max_output_tokens`) for a fit before the call or `empty_answer_retry` for the retry. A streamed answer carries the same object as JSON in the `X-Agent402-Reasoning-Adjusted` response header. The field is absent when nothing was changed.
 
-## The auto tier - routing without picking a model
+## The auto tier: routing without picking a model
 
-Send messages with **no `model` field** (or `model: "auto"`) and the gateway routes the prompt to the top-ranked model for its task type. Routing is fully deterministic - lexical classification (code / reasoning / long-context / general) against a fixed, eval-derived ranking table; no LLM in the routing path, identical requests always route identically.
+Send messages with **no `model` field** (or `model: "auto"`) and the gateway routes the prompt to the top-ranked model for its task type. Routing is fully deterministic: lexical classification (code / reasoning / long-context / general) against a fixed, eval-derived ranking table; no LLM in the routing path, identical requests always route identically.
 
 An optional `quality` field picks the ranking band at the **same flat price** (a per-request price cannot exist under x402's fixed per-route quote):
 
-- `"fast"` - cheapest/snappiest serving, right for loop turns
-- `"balanced"` - the default
-- `"best"` - the strongest models the price still covers
+- `"fast"`: cheapest/snappiest serving, right for loop turns
+- `"balanced"`: the default
+- `"best"`: the strongest models the price still covers
 
 The response discloses the decision alongside the standard `model` field:
 
@@ -33,14 +33,14 @@ The response discloses the decision alongside the standard `model` field:
 "agent402_router": { "category": "code", "quality": "balanced", "served": "deepseek/deepseek-v4.1-flash" }
 ```
 
-Each ranking doubles as a failover chain: if a provider returns 502/503/504, the gateway walks down the list instead of charging you for an upstream error - every chain ends in the model the daily paid canary proves alive.
+Each ranking doubles as a failover chain: if a provider returns 502/503/504, the gateway walks down the list instead of charging you for an upstream error. Every chain ends in the model the daily paid canary proves alive.
 
 ## Response caching
 
-Two policies over one cache (10-minute TTL, served **before** the paywall - a hit costs nothing):
+Two policies over one cache (10-minute TTL, served **before** the paywall: a hit costs nothing):
 
-- **Chat tiers - opt-in.** LLM output is sampled, and a resend usually wants a fresh sample, so nothing is cached unless the request carries `cache: true`. A byte-identical opted-in repeat that carries your payment returns the stored response with `X-Cache: hit`, and the payment is not charged (a Tempo transfer sent before the call is final when sent, so it counts); without a payment the request gets the usual 402.
-- **Embeddings - default-on.** Embeddings are deterministic per model, so an identical repeat from the payer that paid for it is free automatically: it carries your payment as usual and the payment is not charged (a Tempo transfer sent before the call is final when sent, so it counts). Opt out with `cache: false`.
+- **Chat tiers: opt-in.** LLM output is sampled, and a resend usually wants a fresh sample, so nothing is cached unless the request carries `cache: true`. A byte-identical opted-in repeat that carries your payment returns the stored response with `X-Cache: hit`, and the payment is not charged (a Tempo transfer sent before the call is final when sent, so it counts); without a payment the request gets the usual 402.
+- **Embeddings: default-on.** Embeddings are deterministic per model, so an identical repeat from the payer that paid for it is free automatically: it carries your payment as usual and the payment is not charged (a Tempo transfer sent before the call is final when sent, so it counts). Opt out with `cache: false`.
 
 Keys are computed over the *normalized* body (model aliases and field order collapse; every sampling-relevant field is included), so equivalent requests share one entry, and each entry belongs to the payer that paid for it. An entry is stored, and a repeat served from it, only where that payer is proved before the paywall: an x402 v2 `exact` payment to this server whose EIP-3009 authorization is signed by the paying wallet's own key, inside its validity window, with a fresh authorization each time (one already used reads nothing); a Tempo payment from the same verified sender; or the same credits key. A request from another payer, or paid any other way (x402 v1, Permit2 or `upto`, a smart-contract wallet's signature, a non-EVM network, a card), is a fresh call and is charged as usual, repeats included.
 
@@ -62,7 +62,7 @@ The same five tiers also speak the Anthropic Messages wire: `POST /v1/nano/messa
 
 ## OpenAI Responses wire format
 
-The same five tiers also speak the OpenAI Responses wire: `POST /v1/nano/responses`, `/v1/auto/responses`, `/v1/responses`, `/v1/pro/responses`, `/v1/premium/responses`. Point `responses.create()` (or the OpenAI Agents SDK) at `https://agent402.tools/v1` (or a tier prefix) through an x402-paying fetch. `input` as a string or item list, `instructions`, function tools, `text.format`, `reasoning`, streaming (`response.created` … `response.completed`) all work; server-side tools (web search, file search, computer use, MCP) are not served, and there is no stored conversation state (`store` is always false, `previous_response_id` is refused) - send the full input each call.
+The same five tiers also speak the OpenAI Responses wire: `POST /v1/nano/responses`, `/v1/auto/responses`, `/v1/responses`, `/v1/pro/responses`, `/v1/premium/responses`. Point `responses.create()` (or the OpenAI Agents SDK) at `https://agent402.tools/v1` (or a tier prefix) through an x402-paying fetch. `input` as a string or item list, `instructions`, function tools, `text.format`, `reasoning`, streaming (`response.created` … `response.completed`) all work; server-side tools (web search, file search, computer use, MCP) are not served, and there is no stored conversation state (`store` is always false, `previous_response_id` is refused): send the full input each call.
 
 ## Grounded answers (web search)
 

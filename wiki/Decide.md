@@ -76,7 +76,7 @@ One formula for every seller, ours included: fit to the step, observed reliabili
 - [[MCP Connector]]: `decide.plan`, `decide.execute` and `decide.feedback` on the hosted connector.
 - [[Tool Catalog]]
 
-## Decide - describe the job, get the plan
+## Decide: describe the job, get the plan
 
 `POST /api/decide` turns a task description into a call-ready plan: which tools, from this
 catalog and from outside x402 sellers whose 402 was verified in the last week, in what order, with

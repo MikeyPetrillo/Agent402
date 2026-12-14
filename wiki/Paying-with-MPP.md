@@ -2,7 +2,7 @@
 
 **MPP** (Machine Payments Protocol) is an open, IETF-track HTTP payment scheme: the server answers `402` with `WWW-Authenticate: Payment`, the client replies with `Authorization: Payment`, and a settled response carries a signed `Payment-Receipt`. Spec and tooling: [tempoxyz/mpp](https://github.com/tempoxyz/mpp) · [mpp.dev](https://mpp.dev) · client/server library [`mppx`](https://www.npmjs.com/package/mppx).
 
-Every paid endpoint on Agent402.Tools is **dual-stack**: the same 402 carries an x402 offer *and* an MPP challenge (a `python-httpx` client gets the x402 offer alone unless it asks for MPP; see [which routes offer which method](#which-routes-offer-which-method-and-in-what-order)). Same URL, same price - the buyer's client picks the wire. MPP is one of the two wires underneath [[Agentic Finance]], agents that pay and get paid on their own; Agent402 is its applied layer.
+Every paid endpoint on Agent402.Tools is **dual-stack**: the same 402 carries an x402 offer *and* an MPP challenge (a `python-httpx` client gets the x402 offer alone unless it asks for MPP; see [which routes offer which method](#which-routes-offer-which-method-and-in-what-order)). Same URL, same price: the buyer's client picks the wire. MPP is one of the two wires underneath [[Agentic Finance]], agents that pay and get paid on their own; Agent402 is its applied layer.
 
 ## What settles, where
 
@@ -71,6 +71,6 @@ If you already speak x402, MPP can be added without touching settlement: emit an
 
 ## Related
 
-- [[Paying with x402]] - the other wire on the same 402
-- [[Paying with Compute]] - the free proof-of-work tier
-- [MPP on Agent402](https://agent402.tools/what-is-mpp) - how an MPP payment works here
+- [[Paying with x402]]: the other wire on the same 402
+- [[Paying with Compute]]: the free proof-of-work tier
+- [MPP on Agent402](https://agent402.tools/what-is-mpp): how an MPP payment works here

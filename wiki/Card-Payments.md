@@ -1,6 +1,6 @@
 # Card payments (operator setup)
 
-> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402 - see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
+> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402; see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
 
 People without a wallet buy report products and monitors by card at `/reports` and `/monitors`; an agent can pay a card over the MPP wire on the routes that offer it. This page is for running the card side on your own server; the buyer side is in [[Reports and Monitors|Reports-and-Monitors]].
 

@@ -2,11 +2,11 @@
 
 Amazon Web Services, AWS, AWS Marketplace and Amazon Bedrock AgentCore are trademarks of Amazon.com, Inc. or its affiliates. Agent402 is not affiliated with or endorsed by AWS.
 
-> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402 - see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
+> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402; see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
 
-[Amazon Bedrock AgentCore Payments](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/payments.html) is a fully-managed orchestrator for **x402** - the same protocol [Agent402](https://agent402.tools) speaks natively. Because both speak x402, an AgentCore agent can call Agent402 tools with **no protocol bridging code**: AgentCore handles the wallet and the signing, Agent402 supplies the catalog and serves the 402 challenges.
+[Amazon Bedrock AgentCore Payments](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/payments.html) is a fully-managed orchestrator for **x402**: the same protocol [Agent402](https://agent402.tools) speaks natively. Because both speak x402, an AgentCore agent can call Agent402 tools with **no protocol bridging code**: AgentCore handles the wallet and the signing, Agent402 supplies the catalog and serves the 402 challenges.
 
-This page is a 5-minute recipe to wire the two together - buy side (let an AgentCore agent call Agent402 tools) and sell side (charge AgentCore agents that crawl *your* site, using `agent402-tollbooth`).
+This page is a 5-minute recipe to wire the two together: buy side (let an AgentCore agent call Agent402 tools) and sell side (charge AgentCore agents that crawl *your* site, using `agent402-tollbooth`).
 
 <!-- aws-presence -->
 ## Pay on your AWS bill: Agent402 in AWS Marketplace
@@ -22,7 +22,7 @@ The setup guide at [agent402.tools/aws/start](https://agent402.tools/aws/start) 
 
 ## The live-proven path: AgentCore Payments plugin
 
-AWS ships an agent-side **Payments plugin** that reads an x402 `402 Payment Required`, authorizes a USDC micropayment from an AgentCore-managed wallet, and retries the request with the payment proof. The agent code holds no keys and no payment logic, and spend is bounded by the Payment Session limit you set. It speaks both **x402 and MPP** - exactly the two wires every Agent402 endpoint serves.
+AWS ships an agent-side **Payments plugin** that reads an x402 `402 Payment Required`, authorizes a USDC micropayment from an AgentCore-managed wallet, and retries the request with the payment proof. The agent code holds no keys and no payment logic, and spend is bounded by the Payment Session limit you set. It speaks both **x402 and MPP**: exactly the two wires every Agent402 endpoint serves.
 
 We publish a runnable sample: [`examples/agentcore-x402-buyer`](https://github.com/MikeyPetrillo/Agent402/tree/main/examples/agentcore-x402-buyer). It has a deterministic proof loop (`direct_buy.py`: fetch → 402 → sign → retry → verify the paid sha256 answer) and a Strands-agent showcase (`agent_buy.py`: Apple's latest 10-K filings, then its filed revenue and total assets, each paid from the wallet), with the full testnet (Base Sepolia faucet) → mainnet (Base USDC) path in its README. Validated live: an AgentCore agent bought `POST /api/hash` from agent402.tools for $0.001, settled on Base mainnet.
 
@@ -30,7 +30,7 @@ We publish a runnable sample: [`examples/agentcore-x402-buyer`](https://github.c
 >
 > **To pay over MPP on Tempo,** send the header `X-Payment-Offers: mpp` with the request, hold a Tempo stablecoin the `402` offers on Tempo mainnet (the live list is under `mpp` in [`/.well-known/x402`](https://agent402.tools/.well-known/x402)), and configure the Payments plugin with `network_preferences_config=["tempo:4217", "eip155:4217"]` (Tempo first) and `buyer_pays_gas_fees=True`. The `402` then carries the MPP challenges, Tempo first, exactly as every other client gets them; the sample's [`tempo-mpp-probe/mpp_tempo_buy.py`](https://github.com/MikeyPetrillo/Agent402/tree/main/examples/agentcore-x402-buyer/tempo-mpp-probe) shows the configuration. See [[Paying with MPP]].
 
-> **Where payment happens matters:** AgentCore Gateway cannot pay a 402 on the Gateway→target hop - payment is an agent-side capability. Use Gateway for tool discovery, and the Payments plugin (or the adapters below) for settlement.
+> **Where payment happens matters:** AgentCore Gateway cannot pay a 402 on the Gateway→target hop: payment is an agent-side capability. Use Gateway for tool discovery, and the Payments plugin (or the adapters below) for settlement.
 
 ## What you get out of the box
 
@@ -44,7 +44,7 @@ We publish a runnable sample: [`examples/agentcore-x402-buyer`](https://github.c
 The fastest path for the free tier. Agent402 exposes a hosted [MCP](https://modelcontextprotocol.io) endpoint at `https://agent402.tools/mcp`; point AgentCore Gateway at it and the catalog shows up in your agent.
 
 1. **Gateway target:** in AgentCore Gateway, add an MCP target with URL `https://agent402.tools/mcp` (auth: none).
-2. **Done.** Your agent sees Agent402's flagship-first MCP surface (~15 tools): PDF to markdown, US economic series and current weather, plus render/stock/transcribe/memory, meta tools (`catalog.search`, `catalog.find`, `catalog.call`, `server.describe`, …), and via `catalog.call` the full 500+ tool catalog. The pure-CPU tools run free on the connector (rate-limited per client) - no wallet anywhere.
+2. **Done.** Your agent sees Agent402's flagship-first MCP surface (~15 tools): PDF to markdown, US economic series and current weather, plus render/stock/transcribe/memory, meta tools (`catalog.search`, `catalog.find`, `catalog.call`, `server.describe`, …), and via `catalog.call` the full 500+ tool catalog. The pure-CPU tools run free on the connector (rate-limited per client), no wallet anywhere.
 
 For **wallet-only (paid) tools**, remember the Gateway cannot settle a 402 on the Gateway→target hop: pay agent-side with the Payments plugin (sample above). A client that speaks x402 or MPP over MCP can also pay wallet-only tools directly on the connector: `/mcp` answers with the x402 PaymentRequired as JSON in the tool result's first text block (payment back in `_meta["x402/payment"]`) and the MPP challenges in `_meta["org.paymentauth/payment-required"]`. See [[MCP Connector]] and [[Paying with MPP]].
 
@@ -52,7 +52,7 @@ For **wallet-only (paid) tools**, remember the Gateway cannot settle a 402 on th
 
 ## Option 2: Strands adapter (curated tool subset, embedded in the agent)
 
-When you want to ship a small, curated set of tools rather than the whole catalog - better tool-selection accuracy, smaller token cost. Use [`agent402-agent-loop-tools`](https://www.npmjs.com/package/agent402-agent-loop-tools), the drop-in adapter:
+When you want to ship a small, curated set of tools rather than the whole catalog: better tool-selection accuracy, smaller token cost. Use [`agent402-agent-loop-tools`](https://www.npmjs.com/package/agent402-agent-loop-tools), the drop-in adapter:
 
 ```bash
 npm install agent402-agent-loop-tools @strands-agents/sdk zod
@@ -86,9 +86,9 @@ const { tools } = await agent402Tools({
 
 More wallet-only tools (extract, render, screenshot and most of the catalog) go in the same `slugs` list beside `freeOnly: false`.
 
-That's the whole adapter. It has the same shape as the [OpenAI](https://www.npmjs.com/package/agent402-function-calling), [Anthropic](https://www.npmjs.com/package/agent402-messages-tools) and [LlamaIndex](https://www.npmjs.com/package/agent402-function-tools) adapters; the [LangChain](https://www.npmjs.com/package/agent402-structured-tools) and [Vercel AI SDK](https://www.npmjs.com/package/agent402-stream-tools) adapters register four meta tools instead (see [[Adapters]]) - pick the one your code already uses.
+That's the whole adapter. It has the same shape as the [OpenAI](https://www.npmjs.com/package/agent402-function-calling), [Anthropic](https://www.npmjs.com/package/agent402-messages-tools) and [LlamaIndex](https://www.npmjs.com/package/agent402-function-tools) adapters; the [LangChain](https://www.npmjs.com/package/agent402-structured-tools) and [Vercel AI SDK](https://www.npmjs.com/package/agent402-stream-tools) adapters register four meta tools instead (see [[Adapters]]): pick the one your code already uses.
 
-## Option 3: Sell side - charge AgentCore agents with `agent402-tollbooth`
+## Option 3: Sell side, charge AgentCore agents with `agent402-tollbooth`
 
 AgentCore Payments doesn't just spend; it also identifies AI traffic. If you run a site or API, [`agent402-tollbooth`](https://www.npmjs.com/package/agent402-tollbooth) is an open-source pay-per-crawl gate that fits the other half of the loop. With an x402 settlement middleware wired in, an agent pays it the same way it pays anything else over x402.
 
@@ -144,7 +144,7 @@ Adaptive proof-of-work means cash-poor agents can still pay in CPU. Edge-deploya
 └──────────────────────────────────────────────────────────────┘
 ```
 
-No bridging code, no protocol translation - x402 on both ends.
+No bridging code, no protocol translation: x402 on both ends.
 
 ## Why this works without glue
 
@@ -154,11 +154,11 @@ No bridging code, no protocol translation - x402 on both ends.
 
 ## See also
 
-- [`examples/agentcore-x402-buyer`](https://github.com/MikeyPetrillo/Agent402/tree/main/examples/agentcore-x402-buyer) - the live-proven Payments-plugin buyer sample
-- [[Adapters]] - sibling adapters for OpenAI, Anthropic, Vercel AI SDK, LangChain, LlamaIndex
-- [[MCP Connector]] - the hosted MCP path used in Option 1
-- [[Pay-per-crawl]] - `agent402-tollbooth` deep dive (deploy templates, modes, dashboard)
-- [[Paying with x402]] · [[Paying with Compute]] - the two payment paths
+- [`examples/agentcore-x402-buyer`](https://github.com/MikeyPetrillo/Agent402/tree/main/examples/agentcore-x402-buyer): the live-proven Payments-plugin buyer sample
+- [[Adapters]]: sibling adapters for OpenAI, Anthropic, Vercel AI SDK, LangChain, LlamaIndex
+- [[MCP Connector]]: the hosted MCP path used in Option 1
+- [[Pay-per-crawl]]: `agent402-tollbooth` deep dive (deploy templates, modes, dashboard)
+- [[Paying with x402]] · [[Paying with Compute]]: the two payment paths
 - [AWS docs: AgentCore Payments overview](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/payments.html)
 - [AWS docs: AgentCore Identity (credential providers)](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/identity.html)
 - [x402 protocol](https://x402.org) · [Strands Agents](https://strandsagents.com)

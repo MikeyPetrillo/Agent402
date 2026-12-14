@@ -1,6 +1,6 @@
 # Tempo (operator setup)
 
-> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402 - see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
+> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402; see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
 
 Tempo payments arrive over the MPP wire: a `tempo/charge` challenge on the same 402 as the x402 offer, paid in a TIP-20 stablecoin and settled natively on Tempo. The buyer side is in [[Paying with MPP]]; this page is for running it on your own server.
 

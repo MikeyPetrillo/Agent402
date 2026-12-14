@@ -1,6 +1,6 @@
 # LLM Gateway Models
 
-> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402 - see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
+> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402; see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
 
 Typed judgment, image and speech generation, the OpenClaw provider plugin and the model lifecycle of the [[LLM Gateway (OpenAI /v1)|LLM-Gateway]]. Request options are on [[LLM Gateway Options|LLM-Gateway-Options]].
 
@@ -17,7 +17,7 @@ Questions your code can branch on instead of prose to parse. Model-backed, walle
 
 ## Image generation
 
-`POST /v1/images/generations` speaks the OpenAI images wire - any OpenAI SDK's `images.generate()` works by changing `base_url`. Send `{"prompt": "..."}` (up to 4,000 chars) and get `{created, model, data: [{b64_json, media_type}]}` back - one image per call at a flat $0.08, `n` locked to 1, `response_format` is always inline `b64_json` (nothing is hosted). `zdr: true` works here too. The model is FLUX.2 Pro (MAI-Image-2.6 Flash as the failover), each pinned to one provider with a per-image bound and a live price re-check.
+`POST /v1/images/generations` speaks the OpenAI images wire: any OpenAI SDK's `images.generate()` works by changing `base_url`. Send `{"prompt": "..."}` (up to 4,000 chars) and get `{created, model, data: [{b64_json, media_type}]}` back: one image per call at a flat $0.08, `n` locked to 1, `response_format` is always inline `b64_json` (nothing is hosted). `zdr: true` works here too. The model is FLUX.2 Pro (MAI-Image-2.6 Flash as the failover), each pinned to one provider with a per-image bound and a live price re-check.
 
 ## Text-to-speech
 

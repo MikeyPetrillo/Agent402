@@ -1,6 +1,6 @@
 # Upgrading a self-hosted server
 
-> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402 - see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
+> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402; see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
 
 1. **Read what changed.** [CHANGELOG.md](https://github.com/MikeyPetrillo/Agent402/blob/main/CHANGELOG.md) lists the recent versions' changes and [CHANGELOG-archive.md](https://github.com/MikeyPetrillo/Agent402/blob/main/CHANGELOG-archive.md) the older ones, and each version has a [GitHub release](https://github.com/MikeyPetrillo/Agent402/releases) cut from its changelog section.
 2. **Pull and install with the lockfile.**

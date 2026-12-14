@@ -1,8 +1,8 @@
 # Memory and Coordination
 
-> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402 - see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
+> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402; see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
 
-The retention product. Agent sessions are ephemeral - the container is gone an hour later. `/api/memory` is durable state where **the paying wallet is the identity**: no API key to store, leak, or rotate. Write from one machine today, read from another next week, with nothing but the same private key.
+The retention product. Agent sessions are ephemeral: the container is gone an hour later. `/api/memory` is durable state where **the paying wallet is the identity**: no API key to store, leak, or rotate. Write from one machine today, read from another next week, with nothing but the same private key.
 
 All memory tools are wallet-only (payment = authentication, so there's no proof-of-work mode).
 
@@ -21,11 +21,11 @@ POST /api/memory/incr       {"key":"jobs-done","by":3}
 POST /api/memory/cas        {"key":"locks/import","expected":null,"value":"agent-7","ttlSeconds":30}
 ```
 
-Namespaces are isolated per wallet: only the wallet that wrote a key can read it - unless it grants access.
+Namespaces are isolated per wallet: only the wallet that wrote a key can read it, unless it grants access.
 
 ### Distributed locks & safe updates (`/api/memory/cas`)
 
-Compare-and-set writes (or, with no `value`, deletes) a key **only if its current value equals `expected`** - the building block multi-agent coordination needs:
+Compare-and-set writes (or, with no `value`, deletes) a key **only if its current value equals `expected`**: the building block multi-agent coordination needs:
 
 ```bash
 # acquire a lock: succeeds only if the key is unset/expired, with a TTL lease
@@ -89,7 +89,7 @@ Both quotas are read at call time, so an operator can change them without a rede
 
 ## Properties
 
-- **Durable:** stored in the state database (Postgres on the hosted instance; SQLite on a persistent volume when self-hosted without one) - survives redeploys and restarts.
+- **Durable:** stored in the state database (Postgres on the hosted instance; SQLite on a persistent volume when self-hosted without one): survives redeploys and restarts.
 - **Private by default:** wallet-scoped; grants are explicit, revocable, and logged.
 - **Cheap:** $0.001–$0.003 per call.
 - **Identity without accounts:** the x402 payment on each request proves control of the wallet; there is no signup surface to attack.

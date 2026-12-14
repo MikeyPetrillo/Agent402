@@ -1,6 +1,6 @@
 # Stellar Facilitator
 
-> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402 - see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
+> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402; see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
 
 `facilitator/` in the repository is a self-hostable x402 facilitator for Stellar: it verifies and settles `exact`-scheme USDC payments on Soroban and confirms each settlement on chain. It joins the official `@x402/core` orchestration to the official `@x402/stellar` scheme; it is glue, not a second implementation of the protocol. The hosted service runs it for its own Stellar rail (see [[Stellar (USDC)|Stellar]]).
 

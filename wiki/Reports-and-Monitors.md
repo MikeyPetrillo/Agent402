@@ -1,10 +1,10 @@
 # Reports and Monitors
 
-> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402 - see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
+> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402; see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
 
 Beside the 500+ per-call tools, Agent402 sells **outcome-priced report products** (one payment, one finished report) and **monthly monitors** that re-run a report when something changes. The same report endpoint serves two front doors:
 
-- **Agents** call the `/v1/...` route directly and pay on the 402 - USDC over x402 or MPP.
+- **Agents** call the `/v1/...` route directly and pay on the 402: USDC over x402 or MPP.
 - **People** buy the same report by card at [`/reports`](https://agent402.tools/reports) or subscribe to a monitor at [`/monitors`](https://agent402.tools/monitors).
 
 A prepaid credits key also pays the agent routes (see "Credits keys" below).
@@ -115,7 +115,7 @@ enables it with `STRIPE_SECRET_KEY`, otherwise these pages simply do not mount):
 
 | Page | What you get |
 |---|---|
-| [agent402.tools/reports](https://agent402.tools/reports) | Buy any finished report from the table above by card (`POST /api/buy`) for $2 to $5 (the deepest tiers and the ticker pack sit at the top of that range; current prices on the page), delivered at `/r/<session>` - no wallet, no account. The card price includes payment processing; an agent paying per call pays the lower tool price for the same report. A report is generated only against a Stripe-verified paid session, once; a failed generation is refunded automatically. |
+| [agent402.tools/reports](https://agent402.tools/reports) | Buy any finished report from the table above by card (`POST /api/buy`) for $2 to $5 (the deepest tiers and the ticker pack sit at the top of that range; current prices on the page), delivered at `/r/<session>`, no wallet, no account. The card price includes payment processing; an agent paying per call pays the lower tool price for the same report. A report is generated only against a Stripe-verified paid session, once; a failed generation is refunded automatically. |
 | [agent402.tools/monitors](https://agent402.tools/monitors) | $5/month subscriptions that re-run a report when something changes and email you (up to 4 full reports in any 30 days; a change past that arrives as an alert email): **domain security monitor** (free daily re-probe, full paid re-run on a security change, a certificate inside 14 days of expiry, or every 30 days), **SEC filing watch** (new filing), **Solana token facts watch** (changed on-chain facts, available while its data source answers), **fund 13F watch** (new filing), **FDA recall watch** (new recall number), **insider flow watch** (new Form 4), **research question watch** (your question researched again about once a week), **IPO pipeline watch** (a weekly email). Reports land at `/m/<id>`; manage or cancel through the Stripe Customer Portal at `/monitors/manage`. |
 | [agent402.tools/credits](https://agent402.tools/credits) | Prepaid credits: a prepayment for Agent402's own services, for business and builder use (the page says whether packs are on sale and whether buyers in the US can also buy for personal use). A key (`a402_…`) sent as `Authorization: Bearer a402_…` pays a priced route; how it is debited, its balance and the routes it does not pay are under [Credits keys](#credits-keys). |
 

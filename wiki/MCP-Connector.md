@@ -1,10 +1,10 @@
 # MCP Connector
 
-> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402 - see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
+> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402; see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
 
 Agent402 speaks [MCP](https://modelcontextprotocol.io) two ways. Both are published for the [official MCP Registry](https://registry.modelcontextprotocol.io/v0/servers?search=tools.agent402/agent402) under `tools.agent402/agent402`, a name the registry verifies against the agent402.tools domain. The earlier name stays resolvable there and is being marked deprecated with a pointer to this one.
 
-## 1. Hosted connector - zero install (the free tier)
+## 1. Hosted connector: zero install (the free tier)
 
 Add **`https://agent402.tools/mcp`** as a remote MCP server:
 
@@ -16,7 +16,7 @@ Add **`https://agent402.tools/mcp`** as a remote MCP server:
 - **OpenCode:** add `{ "mcp": { "agent402": { "type": "remote", "url": "https://agent402.tools/mcp", "enabled": true } } }` to `~/.config/opencode/opencode.json`, its global config file.
 - **ChatGPT (on the web):** Plugins → + → *Add custom MCP server* → a name, that URL, no auth → *Create as a plugin* (where your plan offers custom MCP servers).
 - **VS Code (GitHub Copilot Chat with MCP):** *MCP: Add Server* → HTTP → `https://agent402.tools/mcp`.
-- Any client speaking **streamable HTTP** (the endpoint is stateless - every JSON-RPC message is self-contained).
+- Any client speaking **streamable HTTP** (the endpoint is stateless: every JSON-RPC message is self-contained).
 
 It exposes a **flagship-first** tools/list (~15 tools, each with titles + safety annotations). The flagships are PDF to markdown, US economic series, current weather, render, speech-to-text and memory; the long catalog (500+ tools) stays behind `catalog.find` / `catalog.search` / `catalog.call`. Tool names are **dotted** (`namespace.verb`); the earlier snake_case names (`search_tools`, `find_tool`, `call_tool`, `get_payment_info`, `describe_server`, `list_top_sellers`, `request_tool`, `search_web`, `answer_question`, `render_page`, …) still work as CallTool aliases but are not listed. The web search, news and cited-answer tools run through `catalog.call` (slugs `search`, `search-news`, `answer`); their earlier listed names (`web.search`, `web.news`, `web.answer`) still work as CallTool aliases.
 
@@ -28,7 +28,7 @@ It exposes a **flagship-first** tools/list (~15 tools, each with titles + safety
 | `browser.render` | Headless Chromium render → markdown |
 | `audio.transcribe` | Speech-to-text |
 | `memory.read` / `memory.write` | Durable wallet-keyed memory |
-| `catalog.find` | Describe a task; returns the best-matching tool(s) **ready to call** - slug, price, input schema, an example, and the exact `catalog.call` invocation |
+| `catalog.find` | Describe a task; returns the best-matching tool(s) **ready to call**: slug, price, input schema, an example, and the exact `catalog.call` invocation |
 | `catalog.search` | Browse the long catalog by description; returns slugs + input schemas (plus matching skill packs) |
 | `catalog.call` | Execute any catalog tool by slug. Pure-CPU tools run **free** here (rate-limited: 20/min, 120/hr per client); wallet-only tools are payable right here over x402 or MPP (below) or return paid-path instructions |
 | `decide.plan` | (When Decide is enabled on the instance.) Describe a job; returns a call-ready plan over this catalog and outside x402 sellers: tools in order, fallbacks, validated params, chained steps. See [[Decide]] |
@@ -53,7 +53,7 @@ Without an MPP or x402 client, flagship tools that need egress or durable state 
 
 **Job-done notices on tasks.** On a server that sets `JOB_NOTIFY=on` (off by default), a call that runs as an MCP task can name `_meta["org.agent402/notify-url"]` (an https URL for one signed `POST`) to be told when the task ends. The `CreateTaskResult` carries `_meta["org.agent402/notify"]` with the webhook's signing secret. A job-done email goes only to the address on a prepaid credits balance that pays the call, and a task is paid from a wallet, so an email asked for on a task (`notifyEmail` among the tool's arguments, or `_meta["org.agent402/notify-email"]`) is refused before anything runs, naming no address. A refused URL ends the call the same way. The rules are those of the HTTP jobs (see [[API Reference|API-Reference]], Job-done notices).
 
-## 2. `agent402-mcp` (npm) - the full catalog, payment underneath
+## 2. `agent402-mcp` (npm): the full catalog, payment underneath
 
 One command sets it up for Claude Code, Claude Desktop, Codex, Cursor and OpenCode, then proves it with one free proof-of-work call through the server:
 
@@ -111,7 +111,7 @@ Other env knobs: `AGENT402_URL` (target service), `AGENT402_TOOLS` (override the
 | **`catalog.call` says a field is missing / "must be a number"** | Pass `params` as a JSON object, e.g. `{"slug":"unit-convert","params":{"value":42,"from":"kilometers","to":"miles"}}`. A stringified object (`"{\"value\":42}"`) is also accepted. |
 | **A tool returns "wallet required" / paid-path guidance** | That flagship (live search, browser render, STT, durable memory, …) isn't free on the authless hosted connector. Pay it in the call with an x402 MCP client (`_meta["x402/payment"]`) or an mppx MCP client, run the npm server `npx -y agent402-mcp@0.23.4` with `AGENT_KEY` (funded wallet) or `AGENT402_CREDITS_KEY` (a prepaid credits key, where sold or already issued), or call it over HTTP with any x402 client. |
 | **"Free-tier rate limit reached"** | The hosted connector is capped at 20 calls/min, 120/hour per client, shared across replicas. Wait, pay that call over x402 in the call (the limit answer carries the tool's x402 offer; send the signed payment in `_meta["x402/payment"]`), or use the npm server with a wallet (or a prepaid credits key) for the paid path. |
-| **Finding the right tool** | Call `catalog.find` with a task description - it returns the best match ready to call (slug + example + the exact `catalog.call` invocation). `catalog.search` is the broader, lower-level browse. |
+| **Finding the right tool** | Call `catalog.find` with a task description: it returns the best match ready to call (slug + example + the exact `catalog.call` invocation). `catalog.search` is the broader, lower-level browse. |
 | **My client still sends `find_tool` / `call_tool`** | Those names remain CallTool aliases and keep working; only the listing moved to the dotted names. |
 
 More: [[Paying with x402]] · [[Paying with Compute]] · [Open an issue](https://github.com/MikeyPetrillo/Agent402/issues).

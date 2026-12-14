@@ -1,6 +1,6 @@
 # Model Provider
 
-> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402 - see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
+> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402; see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
 
 `agent402-model-provider` makes Agent402 a model provider for use with OpenClaw. Agent402 is not affiliated with or endorsed by the OpenClaw project. The plugin starts a proxy on loopback (`127.0.0.1:8412`) that pays Agent402 for each call and forwards it, so the host only ever sees a local OpenAI-compatible address. The gateway behind it is model-backed.
 
