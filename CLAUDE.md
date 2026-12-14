@@ -57,6 +57,7 @@ LLC: credit the entity, never a personal name.
   and the router's own paid calls; never a payment, buyer or settlement count. A seller whose origin
   serves the digest of its secret at `/.well-known/agent402-owner` reads its own paid detail free at
   `/api/reputation/owner` (`src/seller-owner-proof.js`, read like the succession markers).
+- `src/seller-eye.js`: each seller's `?seller=` record against the documents the crawl holds (`sellerEyeEvidence`, no seller request), sliced on the shared turn; counts on `/__operator/seller-eye.json`, word `sellerEye` (`SELLER_EYE=off`, `SELLER_EYE_RULES_OFF`).
 - `src/find.js` (`/api/find`), `src/discovery.js` (`/.well-known/x402`, `/api/reliability`),
   `src/x402-index.js` (crawled seller index), `src/dispatch-eligibility.js` (router labels).
   Submissions, parts, tool cap and the paywall probe: `.claude/rules/index-router.md`.

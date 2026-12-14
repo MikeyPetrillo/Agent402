@@ -7,6 +7,20 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
+## Unreleased
+
+### Seller records checked against sellers' own documents
+Index:
+- A scheduled check reads each seller's record as the seller sees it on
+  `GET /api/index?seller=` and compares it with the documents our crawler
+  already holds for that seller (its manifest, the rows read from its OpenAPI,
+  its published examples, its MPP challenge), with no new request to the
+  seller: every declared route is listed and a withdrawn one is not, each
+  verb's price and per-request pricing match the seller's own word, its
+  networks and documentation links are kept, its text is its own, and the
+  router labels agree with what we hold. `/api/gateway-status` carries one
+  word for it, `sellerEye`, with its legend line.
+
 ## v2.28.4 - 2026-12-13
 
 ### 2026-12-13 (UK company register)
