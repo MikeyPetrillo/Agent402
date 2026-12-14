@@ -7,6 +7,17 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
+## Unreleased
+
+### 2026-12-14 (Weekly outside reads)
+Operations:
+- A weekly read-only check compares what outside graders and directories
+  publish about our listing with the last week's reading, and pages on a new
+  warning or failure or a lower score.
+- A weekly read-only check compares the x402 and MPP specifications and SDK
+  releases with the versions we pin and state, and pages on a new release,
+  extension or scheme.
+
 ## v2.28.4 - 2026-12-13
 
 ### 2026-12-13 (UK company register)

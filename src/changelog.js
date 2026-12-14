@@ -88,6 +88,14 @@ const WEBHOOK_PER_WALLET = priceWebhookMaxPerRegistrant();
 const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
+    date: "2026-12-14",
+    title: "Weekly outside reads",
+    items: [
+      "Operations: A weekly read-only check compares what outside graders and directories publish about our listing with the last week's reading, and pages on a new warning or failure or a lower score.",
+      "Operations: A weekly read-only check compares the x402 and MPP specifications and SDK releases with the versions we pin and state, and pages on a new release, extension or scheme.",
+    ],
+  },
+  {
     date: "2026-12-13",
     title: "UK company register",
     shownWhen: companiesHouseEnabled,

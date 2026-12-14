@@ -508,6 +508,13 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
   (`scripts/bazaar-rank-monitor.js`) and keeps one issue open naming each absent query; a query
   text in the repo variable `BAZAAR_RANK_ACK` (comma list, unset by default) does not page, and a
   week whose search cannot be read records "not measured" and never pages or closes the issue.
+- `outside-graders.yml` reads weekly what each outside grader in the Actions secret `OUTSIDE_GRADERS_JSON`
+  (labels and addresses, never in a tracked file) says of our listing (`scripts/outside-graders.js`: two reads a host,
+  twenty a run, no redirects) and pages one issue on a new warn or fail or a lower score against last week's
+  cached items; unreadable three runs in a row pages; unset reads nothing (`scripts/test-outside-graders.js`).
+- `protocol-drift.yml` reads weekly the x402 specification folder, the MPP library's latest release and the npm
+  latest of every pinned `@x402/*` package and `mppx` (`scripts/protocol-drift.js`), and pages one issue on a release
+  above our pin, a specification version above the one we state or a new extension or scheme name not seen last week.
 - Other workflows gate on their own `.github/trigger-*` path filters, independent of deploy.yml.
 
 ## Splitting work across agents
