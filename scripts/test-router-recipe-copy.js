@@ -17,7 +17,7 @@
 //   - src/server.js: SOR_MIN_SETTLED_TX and SOR_MIN_DISTINCT_PAYERS defaults
 //     (read from the source: importing server.js boots the app).
 //
-// Seven checks:
+// Eight checks:
 //   1. every page module and every tracked markdown tree, as text: a sentence
 //      that talks about routing and carries one of the figures fails;
 //   2. no page module reads the figures' getters or the leaderboard's floor
@@ -30,7 +30,9 @@
 //      floor, ceiling or cap (their numeric fields carry them);
 //   6. DISPATCH_REASONS, DISPATCH_DETAILS and the lane terms state no figure,
 //      count or order;
-//   7. /terms says only that the router chooses among the sellers listed.
+//   7. no page, markdown file or package description spells out the ranking
+//      order (why.tiebreaks is the contract field that carries it);
+//   8. /terms says only that the router chooses among the sellers listed.
 // Controls: the scanner flags the copy this guard replaced, and passes the
 // wording that replaced it.
 import "./lib/offline-stores.js";
@@ -261,12 +263,39 @@ const stringsOf = (v, out = []) => {
   ok(legendRouter.length >= 5 && legendHits.length === 0, `the router fields' legend states no order and no strike count${legendHits.length ? `: ${legendHits.join(", ")}` : ""}`);
 }
 
-// --- 7. /terms: the router chooses among listed sellers, nothing more ---------
+// --- 7. no ranking order in page prose ---------------------------------------
+// The order /api/route compares candidates in is a contract field
+// (why.tiebreaks, src/route-order.js), never page prose: a page, a markdown
+// file, a package's tool description or the connector says only that the
+// router chooses among the sellers listed for the task (routerChoiceSentence).
+const OLD_RANKING = [
+  "Candidates are shortlisted by how well they match the task, then ordered by crawl health, by how many distinct buyers pay the seller, by price, by a discovery listing's curated flag and by slug length, shorter first; a judgment model can then pick the one that does the job from that shortlist, or decline them all.",
+  "Routes a task across every x402 seller in the ecosystem (not just Agent402), ranked by health then price.",
+  "Ranked by match score; ties break on health, then buyer count, then price.",
+  "Filters out unhealthy sellers, tiebreaks on health then price.",
+  "at equal match score, healthier sellers rank first, then sellers more distinct buyers pay, then the cheaper one",
+  "ranked by match score, then health, then how many distinct buyers pay the seller, then price, then the curated flag",
+  "Healthier sellers also break ties at equal match score and price, so flaky-but-cheap sellers lose to reliable ones.",
+  "How the router ranks sellers. When a route buys from an outside seller for you, the router ranks the sellers that offer the task.",
+];
+const RANKING = /\bthen ordered by\b|\bshortlisted by\b|\branks? the sellers\b|\bproven (?:sellers? )?first\b|\branked by (?:match|health|price)|\bmatch score, then\b|\bat equal match score\b|\bties? breaks? on\b|\btiebreaks? on\b|\bhealth(?:ier)?\b[^.;]{0,30}\bthen\b[^.;]{0,40}\b(?:price|cheap(?:er|est)?)\b|\b(?:in|by) the order above\b/i;
 {
-  const RANKING = /\bthen ordered\b|\bshortlisted by\b|\branks the sellers\b|\bproven (?:sellers? )?first\b/i;
-  const { routerRankingSentence } = await import("../src/routing-proof.js");
-  const oldParagraph = `How the router ranks sellers. When a route buys from an outside seller for you, the router ranks the sellers that offer the task. ${routerRankingSentence()}`;
-  ok(RANKING.test(oldParagraph), "control: the terms scan flags the old ranking paragraph");
+  ok(OLD_RANKING.every((t) => RANKING.test(t)), "control: the ranking scan flags every form of the ranking sentence it replaced");
+  const { routerChoiceSentence } = await import("../src/routing-proof.js");
+  ok(!RANKING.test(routerChoiceSentence()) && !RANKING.test("Default - include everything (local + crawled remotes), pick the cheapest healthy match") && !RANKING.test("sellers whose last few crawls errored are excluded from the router"),
+     `control: the ranking scan passes the replacement sentence and unordered words (${routerChoiceSentence()})`);
+  const PACKAGE_COPY = tracked.filter((f) => /^(?:adapters\/[^/]+\/index\.js|mcp\/index\.js|client\/index\.js|src\/mcp-http\.js|src\/seo\.js|src\/front-door-copy\.js)$/.test(f));
+  const rankHits = [];
+  for (const f of [...new Set([...scanned, ...PACKAGE_COPY])]) {
+    const text = f.endsWith(".js") ? codeText(read(f)) : read(f);
+    for (const s of sentencesOf(text, { markdown: f.endsWith(".md") })) if (RANKING.test(s)) rankHits.push(`${f}: "${s.trim().slice(0, 200)}"`);
+  }
+  ok(PACKAGE_COPY.some((f) => f.startsWith("adapters/")) && rankHits.length === 0, `no page, markdown file or package description spells out the router's ranking order${rankHits.length ? `:\n  ${rankHits.join("\n  ")}` : ""}`);
+}
+
+// --- 8. /terms: the router chooses among listed sellers, nothing more ---------
+{
+  ok(RANKING.test(OLD_RANKING.at(-1) + " " + OLD_RANKING[0]), "control: the terms scan flags the old ranking paragraph");
   const ODD = { SOR_BASE_UNPROVEN_MAX_USD: "0.07", SOR_BASE_UNPROVEN_SELLER_DAILY_USD: "0.33", SOR_BASE_UNPROVEN_DAILY_USD: "7.7", SOR_SVM_UNPROVEN_MAX_USD: "0.09" };
   const before = Object.fromEntries(Object.keys(ODD).map((k) => [k, process.env[k]]));
   Object.assign(process.env, ODD);
