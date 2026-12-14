@@ -99,6 +99,8 @@ await import("./test-held-payments.js");
 await import("./test-staged-write.js");
 // 0-files-own) config-folder files are read and appended only as plain files this user owns; the spend file is written only under its lock, and two servers lose no record (./test-config-files.js).
 await import("./test-config-files.js");
+// 0-durable) a confirmed spend record survives kill -9, a stale lock is taken over by one waiter only, a lock with a second name keeps its holder, and a ledger that went missing refuses paid calls (./test-spend-durable.js).
+await import("./test-spend-durable.js");
 // 0-mpp) pay.fetch pays MPP Tempo charges, card charges through Link (opt-in), and links funding when short (./test-pay-mpp.js).
 await import("./test-pay-mpp.js");
 // 0-bundle) the one-click desktop bundle and its manifest (./test-bundle.js).
