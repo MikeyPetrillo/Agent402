@@ -103,8 +103,20 @@ ok(blockedPayerFromPayload(pay(OTHER)) === null, "a not-reportable event blocks 
 const r3 = await C.recordChildSafetyEvent({ kind: "operator", note: "seen", clientIp: "198.51.100.1" }, { now: t });
 ok((await C.pruneChildSafetyEvents({ now: t + 1000 })) === 0, "nothing is pruned inside the year");
 const pruned = await C.pruneChildSafetyEvents({ now: t + C.CHILD_SAFETY_PRESERVE_MS + 1000 });
-const left = (await C.childSafetyOperatorView(t)).rows.map((r) => r.id);
-ok(pruned === 2 && left.length === 1 && left[0] === r3.id, `past the year the decided rows are pruned and a new row never is (${pruned}, ${left.join()})`);
+const view1 = await C.childSafetyOperatorView(t);
+const left = view1.rows.map((r) => r.id).sort();
+ok(pruned === 2 && left.length === 2 && left.includes(r3.id) && left.includes(row.id) && !left.includes(r2.id), `past the year the decided rows are pruned and a new row never is (${pruned}, ${left.join()})`);
+// The reported row's wallet block outlives its record: the row is reduced to
+// the wallet, the report id and the dates, nothing about the request.
+{
+  const rec = view1.rows.find((r) => r.id === row.id);
+  ok(rec.retained === "wallet-block" && rec.payer === WALLET.toLowerCase() && rec.reportId === "CT-1" && rec.preserveUntil === null, "the reported row is reduced to its block record");
+  ok(!("input" in rec) && !("clientIp" in rec) && !("route" in rec) && !("tx" in rec) && !("note" in rec) && !("history" in rec), `the block record keeps nothing about the request (${Object.keys(rec).join()})`);
+  ok(!readFileSync(process.env.CHILD_SAFETY_EVENTS_FILE, "utf8").includes("bad prompt") && !readFileSync(process.env.CHILD_SAFETY_EVENTS_FILE, "utf8").includes("203.0.113.9"), "the prompt and the client address are gone from the store");
+  ok(view1.blockRecords === 1 && view1.prune.reduced === 1 && view1.prune.removed === 1, `the operator view counts the block record and the last prune (${JSON.stringify(view1.prune)})`);
+  ok((await C.pruneChildSafetyEvents({ now: t + 5 * C.CHILD_SAFETY_PRESERVE_MS })) === 0, "a block record is never pruned again");
+  ok(blockedPayerFromPayload(pay(WALLET)) === WALLET.toLowerCase(), "the wallet stays refused after the reduction");
+}
 
 // A legal hold keeps a decided row past its preserve date; a release lets
 // the next prune remove it. Every mark, hold and release is in the history.
@@ -148,7 +160,28 @@ ok(pruned === 2 && left.length === 1 && left[0] === r3.id, `past the year the de
   C.__resetChildSafetyForTests();
   ok(blockedPayerFromPayload(pay(OTHER)) === null, "setup: a fresh process starts with no run-time block");
   const boot = await C.startChildSafetyEvents({ pruneEveryMs: 1e9 });
-  ok(boot.blocked === 1 && blockedPayerFromPayload(pay(OTHER)) === OTHER, "the boot blocks the reported wallet again");
+  ok(boot.blocked === 2 && blockedPayerFromPayload(pay(OTHER)) === OTHER && blockedPayerFromPayload(pay(WALLET)) === WALLET.toLowerCase(), `the boot blocks the reported wallets again, the block record's included (${boot.blocked})`);
+}
+
+// The boot prunes at once: a deploy restarts the daily timer, so without the
+// boot run a server deployed more often than daily would never prune.
+{
+  const year = C.CHILD_SAFETY_PRESERVE_MS, now = Date.now();
+  const old1 = await C.recordChildSafetyEvent({ kind: "abuse-report", note: "old decided", clientIp: "198.51.100.21" }, { now: now - 2 * year });
+  await C.markChildSafetyEvent(old1.id, { status: "not-reportable", reason: "no apparent violation" }, { now: now - 2 * year });
+  const BOOTW = "0x5555555555555555555555555555555555555555";
+  const old2 = await C.recordChildSafetyEvent({ kind: "operator", note: "old reported", payer: BOOTW, clientIp: "198.51.100.22" }, { now: now - 2 * year });
+  await C.markChildSafetyEvent(old2.id, { status: "reported", reportId: "CT-OLD" }, { now: now - 2 * year });
+  const young = await C.recordChildSafetyEvent({ kind: "abuse-report", note: "recent decided", clientIp: "198.51.100.23" }, { now: now - 1000 });
+  await C.markChildSafetyEvent(young.id, { status: "not-reportable", reason: "no apparent violation" }, { now: now - 1000 });
+  X.__resetRuntimeBlockedWallets();
+  C.__resetChildSafetyForTests();
+  const boot = await C.startChildSafetyEvents({ pruneEveryMs: 1e9 });
+  const ids = (await C.childSafetyOperatorView()).rows.map((r) => r.id);
+  ok(boot.pruned >= 2 && !ids.includes(old1.id) && ids.includes(old2.id), `the boot prune removes the old decided row and reduces the old reported one (${boot.pruned})`);
+  ok(ids.includes(young.id), "CONTROL: a decided row inside its year stays through the boot prune");
+  ok(blockedPayerFromPayload(pay(BOOTW)) === BOOTW, "the reduced row's wallet is blocked by the boot read");
+  C.stopChildSafetyBlockRefresh();
 }
 if (prevList === undefined) delete process.env.WALLET_BLOCKLIST; else process.env.WALLET_BLOCKLIST = prevList;
 

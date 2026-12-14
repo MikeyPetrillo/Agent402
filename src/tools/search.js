@@ -26,6 +26,7 @@ import { wikipediaSuggestions } from "./wikipedia-suggest.js";
 import { attribute, creditAnswers, licensedAnswers, WIKIPEDIA_CREDIT, WIKIPEDIA_LICENSE_FIELDS } from "../data-attribution.js";
 import { markResaleBarred, WIKIMEDIA_API_RESALE_REASON } from "../resale-terms.js";
 import { noteAnswerUsage, answerUsageSummary } from "../answer-usage.js";
+import { countTokens } from "gpt-tokenizer/model/gpt-4o";
 import { sourceField, sourceFieldMissing } from "./source-field.js";
 
 // THE SETTLE POINT (src/settle-first.js): a run the server armed has its
@@ -97,7 +98,7 @@ export function answerUsageReport() {
   const rows = getDailyUpstreamSpend().filter((r) => r.source === ANSWER_SPEND_SOURCE);
   const row = (n, micro) => ({ calls: n, averageUsd: n ? +(micro / n / 1e6).toFixed(6) : null });
   const sum = (k) => rows.reduce((a, r) => a + r[k], 0);
-  return { ...row(sum("n"), sum("usd_micro")), daily: rows.map((r) => ({ day: r.day, ...row(r.n, r.usd_micro) })) };
+  return { ...row(sum("n"), sum("usd_micro")), cutsSinceBoot: { ...answerCuts }, daily: rows.map((r) => ({ day: r.day, ...row(r.n, r.usd_micro) })) };
 }
 
 // THE PRICE FLOOR. The route sells at its list price unless the operator sets
@@ -182,18 +183,45 @@ function takeQuery(raw, { wordLimit = true } = {}) {
 }
 
 // The answer route's output range: max_tokens is clamped into it, and the
-// worst case below prices the top of it. The upstream's Answers reference
-// documents no output cap (it lists max_completion_tokens as accepted and
-// ignored, and no max_tokens), so the cap is held HERE: the stream is read
-// to its end (its usage tag comes last), and answer text past the cap is
-// left out of what is kept and served (braveAnswerPost). Tokens are counted
-// at ANSWER_CHARS_PER_TOKEN characters each.
+// worst case below prices the top of it. The cap is held here, not upstream
+// (THE OUTPUT CEILING below).
 export const ANSWER_MIN_TOKENS = 64;
 export const ANSWER_MAX_TOKENS = 4096;
-export const ANSWER_CHARS_PER_TOKEN = 4;
 // Input tokens priced per answer call: the query at its character cap, at two
 // tokens per character (the densest text a BPE tokenizer meets).
 export const ANSWER_INPUT_TOKENS_BOUND = QUERY_MAX_CHARS * 2;
+
+// THE OUTPUT CEILING, held here. The upstream documents no field that caps
+// the answer's length: its reference lists max_completion_tokens as "accepted
+// for OpenAI SDK compatibility and currently ignored", and max_tokens not at
+// all (read 2026-12-14). Both are still sent, in case either is honored. The
+// stream itself is what we bound: each delta's text is counted in tokens
+// (gpt-tokenizer, o200k, summed per delta, which never counts fewer than the
+// joined text) and scaled by ANSWER_TOKENIZER_FACTOR for a tokenizer that
+// spends more tokens on the same text than o200k does, and on generation that
+// runs on between our cut and the upstream seeing the connection close. At
+// ANSWER_CUT_TOKENS so counted, at most ANSWER_MAX_TOKENS once scaled (the
+// output the worst case below prices), the stream is cancelled and the answer
+// so far is served, cut at a word and without a half-written tag. A caller's
+// max_tokens below it cuts there instead (its documented meaning). A cut
+// answer keeps its fields and says so in two more (truncated, maxTokens: the
+// cap it was cut at); the operator report counts the cuts (answerUsageReport).
+export const ANSWER_TOKENIZER_FACTOR = 1.5;
+export const ANSWER_CUT_TOKENS = Math.floor(ANSWER_MAX_TOKENS / ANSWER_TOKENIZER_FACTOR);
+const answerCuts = { ceiling: 0, caller: 0 };
+/** Text cut at the stream's end: no half-written tag, and at a word. */
+export function closeCutAnswer(text) {
+  let t = String(text || "");
+  for (const tagName of ["citation", "usage", "enum_item"]) {
+    const open = t.lastIndexOf(`<${tagName}>`);
+    if (open >= 0 && t.indexOf(`</${tagName}>`, open) < 0) t = t.slice(0, open);
+  }
+  // A partial opening tag at the very end ("<cita").
+  t = t.replace(/<[a-z_]{0,12}$/i, "");
+  const ws = t.search(/\s\S*$/);
+  if (ws > 0 && t.length - ws < 60 && !/[>.!?]$/.test(t)) t = t.slice(0, ws);
+  return t.trimEnd();
+}
 
 /** Worst-case upstream spend of one call, from the private table's search
  *  plan rates (src/upstream-costs.js vendor.search): a web request for search,
@@ -201,9 +229,9 @@ export const ANSWER_INPUT_TOKENS_BOUND = QUERY_MAX_CHARS * 2;
  *  answer request plus the input bound and the output cap in tokens for
  *  answer. For answer this is a LOWER bound, not a ceiling: the upstream's
  *  own search context is billed on top and has no documented maximum, and
- *  the output cap is the one this server serves (the upstream documents no
- *  request option that caps what it generates, so output past the cap may
- *  still be billed). What bounds the call's spend is the stream deadline,
+ *  the output cap is the one this server holds by cancelling the stream (the
+ *  upstream documents no request option that caps what it generates; see
+ *  THE OUTPUT CEILING). What bounds the call's spend is the stream deadline,
  *  the daily call ceiling (hardCapHold), and the measured usage record that
  *  sets the price floor (answerFloorReport). null without the rows.
  *  scripts/test-pricing-margin.js holds each route's list price against it. */
@@ -267,50 +295,6 @@ export function withDomainFilter(q, i) {
   return { q: full, domainFilter: { includeDomains: include, excludeDomains: exclude } };
 }
 
-/** One stream delta's text split into the upstream's structural tags (kept
- *  whole) and the answer text between them. */
-const ANSWER_TAG_RE = /<(citation|usage|enum_item|entity|progress)>[\s\S]*?<\/\1>/g;
-function answerSegments(delta) {
-  const out = [];
-  let last = 0;
-  for (const m of delta.matchAll(ANSWER_TAG_RE)) {
-    if (m.index > last) out.push({ text: delta.slice(last, m.index) });
-    out.push({ tag: m[1], raw: m[0] });
-    last = m.index + m[0].length;
-  }
-  if (last < delta.length) out.push({ text: delta.slice(last) });
-  return out;
-}
-/** The served-length cap over a streamed answer: answer text is kept up to
- *  `maxChars` (cut at the last space inside it when there is one), citations
- *  are kept only while the text is, and usage tags are always kept, so the
- *  usage record still reads the upstream's final figures. Exported for the
- *  offline test. */
-export function answerAccumulator(maxChars) {
-  let content = "", textChars = 0, truncated = false;
-  return {
-    push(delta) {
-      for (const seg of answerSegments(delta)) {
-        if (seg.tag) {
-          if (seg.tag === "usage" || !truncated) content += seg.raw;
-          continue;
-        }
-        if (truncated) continue;
-        const room = maxChars - textChars;
-        if (seg.text.length <= room) { content += seg.text; textChars += seg.text.length; continue; }
-        let cut = seg.text.slice(0, room);
-        const sp = cut.lastIndexOf(" ");
-        if (sp > 0 && textChars + sp > maxChars * 0.8) cut = cut.slice(0, sp);
-        content += cut;
-        textChars += cut.length;
-        truncated = true;
-      }
-    },
-    get content() { return content; },
-    get truncated() { return truncated; },
-  };
-}
-
 // Answers is a different shape: POST to an OpenAI-compatible /chat/completions
 // endpoint, streamed SSE, with citations embedded as <citation>...</citation>
 // tags inside the assistant content. We accumulate the stream, then parse out
@@ -353,10 +337,13 @@ async function braveAnswerPost(query, opts = {}) {
         enable_entities: false,
         // research mode can take minutes — incompatible with a tool budget.
         enable_research: false,
-        // The reference documents no output cap (max_completion_tokens is
-        // listed as ignored, max_tokens not at all): sent as a hint only.
-        // The cap that holds is the served one below (answerAccumulator).
-        max_tokens: opts.maxTokens || ANSWER_MAX_TOKENS,
+        // The caller's length (default 1024). The upstream documents no field
+        // that caps the answer (see THE OUTPUT CEILING): the stream loop below
+        // holds the cost ceiling and the caller's cap whatever is honored here.
+        max_tokens: opts.maxTokens || 1024,
+        // The documented spelling of the same request; documented as ignored
+        // today. The cut in the stream loop below is the bound that holds.
+        max_completion_tokens: opts.maxTokens || 1024,
         country: opts.country || "us",
         language: opts.language || "en",
       }),
@@ -370,9 +357,13 @@ async function braveAnswerPost(query, opts = {}) {
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buf = "";
-  const kept = answerAccumulator((opts.maxTokens || ANSWER_MAX_TOKENS) * ANSWER_CHARS_PER_TOKEN);
+  let content = "";
   let upstreamError = false;
+  // The output ceiling (ANSWER_CUT_TOKENS above), or the caller's own cap below it.
+  const cutAt = Math.min(ANSWER_CUT_TOKENS, Number.isFinite(opts.maxTokens) ? opts.maxTokens : Infinity);
+  let counted = 0, cut = false;
   for (;;) {
+    if (cut) break;
     const { done, value } = await bodyUnderDeadline(reader.read(), ctx);
     if (done) break;
     buf += decoder.decode(value, { stream: true });
@@ -387,15 +378,27 @@ async function braveAnswerPost(query, opts = {}) {
         const chunk = JSON.parse(data);
         if (chunk?.error) upstreamError = true;
         const delta = chunk?.choices?.[0]?.delta?.content;
-        if (typeof delta === "string") kept.push(delta);
+        if (typeof delta === "string") {
+          // A delta that would take the count past the cut is not kept.
+          const t = countTokens(delta);
+          if (counted + t > cutAt) { cut = true; break; }
+          content += delta;
+          counted += t;
+        }
       } catch { /* ignore malformed chunks — Brave occasionally emits keep-alives */ }
     }
   }
-  const content = kept.content;
+  if (cut) {
+    // Stop the upstream: the connection closes, so the answer is not generated
+    // past the ceiling on our account. A cut call carries no usage tag.
+    try { await reader.cancel(); } catch { /* already closed */ }
+    if (cutAt < ANSWER_CUT_TOKENS) answerCuts.caller++; else answerCuts.ceiling++;
+    content = closeCutAnswer(content);
+  }
   meterAnswerUsage(content);
   // An error event in the stream, or no answer text at all, is not an answer.
   if (upstreamError || !content.trim()) throw bad("Web answer upstream returned no answer - retry", 502);
-  return { content, truncated: kept.truncated };
+  return { content, truncated: cut, cutAt };
 }
 
 // Pull the embedded <citation>...</citation> JSON blobs out of the raw answer
@@ -872,7 +875,7 @@ export const SEARCH_TOOLS = [
           q: { type: "string", description: "Natural-language question (max 400 chars)" },
           country: { type: "string", description: "Optional 2-letter country code (default us)" },
           language: { type: "string", description: "Optional 2-letter language code (default en)" },
-          max_tokens: { type: "integer", description: "Optional cap on the served answer length in tokens, counted at four characters per token (default and max 4096, min 64). A longer answer is cut at the cap and the answer carries truncated: true." },
+          max_tokens: { type: "integer", description: `Optional cap on the answer length in tokens (default 1024, min 64, max 4096). The route also holds its own output ceiling of ${ANSWER_CUT_TOKENS} tokens: an answer that reaches the lower of the two is cut at a word and carries truncated: true and maxTokens, the cap it was cut at.` },
           ...(SHARE_OFFERED ? { share: { type: "boolean", description: `Optional (default false). true adds share: { url, cardUrl, expiresAt }: a public page on this origin with the question, the answer and its sources, plus a 1200x630 card image, kept ${SHARE_TTL_DAYS} days. Created only after the call settles; the price is the same.` } } : {}),
         },
         required: ["q"],
@@ -905,18 +908,19 @@ export const SEARCH_TOOLS = [
       const country = typeof i.country === "string" && /^[A-Za-z]{2}$/.test(i.country) ? i.country.toLowerCase() : undefined;
       const language = typeof i.language === "string" && /^[A-Za-z]{2}$/.test(i.language) ? i.language.toLowerCase() : undefined;
       // Clamp caller-supplied max_tokens into a sane range. 64 floor prevents
-      // useless one-sentence answers; 4096 is the most this route serves.
-      // Anything non-numeric falls back to that most (ANSWER_MAX_TOKENS).
+      // useless one-sentence answers; 4096 is the most asked of the upstream,
+      // and the output ceiling (ANSWER_CUT_TOKENS) cuts lower whatever is asked.
+      // Anything non-numeric sends the default request (1024) under that ceiling.
       let maxTokens;
       if (Number.isFinite(i.max_tokens)) {
         maxTokens = Math.max(ANSWER_MIN_TOKENS, Math.min(ANSWER_MAX_TOKENS, Math.floor(i.max_tokens)));
       }
-      const { content: raw, truncated } = await braveAnswerPost(q, { country, language, maxTokens });
+      const { content: raw, truncated, cutAt } = await braveAnswerPost(q, { country, language, maxTokens });
       const { answer, citations } = parseAnswer(raw);
       if (!answer) throw bad("Web answer upstream returned no content", 502);
       const out = { query: q, answer, citations, citationCount: citations.length };
       // Cut at the served cap: said in fields, never only in prose.
-      if (truncated) Object.assign(out, { truncated: true, maxTokens: maxTokens || ANSWER_MAX_TOKENS });
+      if (truncated) Object.assign(out, { truncated: true, maxTokens: cutAt });
       // The link is reserved here and written only on a settled 200 (src/answer-share.js);
       // null when no link could be kept (no outcome to watch, an allowance grant).
       if (share) out.share = prepareShare(req, { query: q, answer, citations });

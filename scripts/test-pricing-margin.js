@@ -543,6 +543,9 @@ console.log("\n# X data tools: worst-case reads, expansions included, vs price")
         table.push({ tier: t.slug, price: casePrice, worst: c.usd, model: `X reads ${JSON.stringify(c.body)}` });
       }
     }
+    // The reply watch's full-archive search is priced as post reads per item, like the recent search.
+    const { estimateXReadUsd } = await import("../src/tools/x-data-kit.js");
+    ok(estimateXReadUsd("/tweets/search/all", { max_results: 100 }) === estimateXReadUsd("/tweets/search/recent", { max_results: 100 }) && estimateXReadUsd("/tweets/search/all", { max_results: 100 }) > estimateXReadUsd("/tweets/search/all", { max_results: 10 }), "x data: a full-archive search is priced per post it may return, as the recent search is");
   }
 }
 
@@ -886,6 +889,19 @@ console.log("\n# summarize - worst-case upstream vs its own price, per failover 
     }
     if (name === "prose") ok(fit.shrunk === false, "summarize: ordinary prose at the full input size is not cut");
   }
+  // Read in parts: every part and the final call, each on every link, together
+  // inside the budget; the final call fitted on the longest summaries a part may
+  // return stays inside what the plan held for it.
+  for (const [name, text] of Object.entries(docs)) {
+    const plan = S.planSummary(text, 500);
+    if (plan.mode !== "parts") continue;
+    const partUsd = (p, n) => Math.max(...chain.map((m) => worstCaseUpstreamCost({ ...S.partBody(p, n + 1, plan.parts.length), model: m }, TIERS["v1-chat"], 0).totalUsd));
+    const total = plan.parts.reduce((n, p, i) => n + partUsd(p, i), 0) + plan.reserveUsd;
+    ok(total <= budget + 1e-12 && total + fee < price, `summarize in parts (${name}): every part and the final call on the dearest link, plus one settlement, are under the list price, with the margin`);
+    const fitted = S.fitReduce(plan.parts.map(() => denseText(S.PART_MAX_OUTPUT_TOKENS * 6)), 500, plan.reserveUsd);
+    ok(chain.every((m) => worstCaseUpstreamCost({ ...fitted, model: m }, TIERS["v1-chat"], 0).totalUsd <= plan.reserveUsd + 1e-12), `summarize in parts (${name}): the final call on dense summaries is fitted inside what the plan held`);
+  }
+  ok(S.planSummary(docs.prose, 500).mode === "parts" && S.planSummary(docs.prose, 500).docChars > clipForSummary(docs.prose).clipped.length, "summarize: a full-size prose text is read in parts, further than one call reads");
   // The published example's size of call is far inside the budget on every link.
   const small = S.fitSummaryToPrice("word ".repeat(1500), def.discovery.input.maxWords);
   ok(small.shrunk === false && chain.every((m) => worstCaseUpstreamCost({ ...small.body, model: m }, TIERS["v1-chat"], 0).totalUsd <= budget / 2), "summarize: a page of the published example's size costs at most half the budget on every link, uncut");

@@ -199,10 +199,11 @@ Gateway:
   /v1/premium is priced at the rate of that model's dearest priority endpoint,
   so a long prompt there may get a smaller max_tokens.
 Tools:
-- `answer` holds `max_tokens` itself: an answer longer than the cap (counted at
-  four characters per token, at most 4096 tokens) is cut at a word boundary and
-  carries `truncated: true` and `maxTokens`, and a citation past the cut is left
-  out; an answer under the cap is served as before.
+- `answer` holds its length itself: the answer is counted in tokens as it
+  streams and stopped at the caller's `max_tokens` or at the route's own output
+  ceiling, whichever is lower; a cut answer ends at a word, carries
+  `truncated: true` and `maxTokens` (the cap it was cut at), and leaves out a
+  citation past the cut; an answer under the cap is served as before.
 
 ### 2026-12-13 (Spend records that survive a crash)
 Packages:

@@ -612,6 +612,8 @@ t node scripts/test-x-data-kit.js
 t node scripts/test-x-search-stats.js
 # x-data daily ceilings: served past the alarm ceiling, refused at the hard one, 0 refuses all, both observers page (offline)
 t node scripts/test-x-data-ceilings.js
+# X reply watch: replies to our posts by conversation, problem and question rows kept for the operator, bounded spend, once a day (offline)
+t node scripts/test-x-reply-watch.js
 # Router per-minute spend ceilings: a purchase past the alarm ceiling is made and the word reads over, the stop refuses 429 before signing, the word clears after its hold, 0 refuses
 t node scripts/test-router-spend-window.js
 # b2b-enrich kit (offline)
@@ -636,6 +638,8 @@ t node scripts/test-upstream-budgets.js
 t node scripts/test-upstream-call-days.js
 # Web answer usage record (figures only, kept across a restart) and its boot-time price floor (offline)
 t node scripts/test-answer-usage.js
+# Web answer output ceiling: an upstream that ignores every cap is cut at the priced output, shape kept (offline)
+t node scripts/test-answer-ceiling.js
 # Blocking-domains record and list: final answer only, digests not identities, threshold, window, cap, route on and off (boots free-mode)
 t node scripts/test-blocking-domains.js
 t node scripts/test-credits-ops-counts.js

@@ -92,6 +92,11 @@ LLC: credit the entity, never a personal name.
   that fails open to the voice tables), `src/report-synth-model.js` (the report kits' synthesis
   model, the newer one only with its own cost row),
   `src/feature-flags.js` (runtime switches: a flag provider, then the variable, then the default).
+- `src/x-reply-watch.js` (`/__operator/x-replies.json`, off unless `X_REPLY_WATCH=on`, never in FREE_MODE: once a day
+  the replies to our own X posts, read by conversation on the full-archive search through the X data kit's read and
+  ceilings, a run's own spend bound `X_REPLY_WATCH_MAX_USD` (default 2); problem and question rows kept for the
+  operator `X_REPLY_WATCH_KEEP_DAYS` (default 30); never posts and never opens an issue; `X_REPLY_WATCH_HANDLE`,
+  `X_REPLY_WATCH_SEARCH` (`recent` for the 7-day search), `X_REPLY_WATCH_LOOKBACK_DAYS`, `X_REPLY_WATCH_FILE`).
 - `src/coin-alerts.js` (one signed POST when a coin's price crosses a level; a second store of
   `src/price-webhooks.js` with one shared price read; `.claude/rules/cdn.md`).
 - `src/policy-alerts.js` + `src/tools/policy-alert-kit.js` (`policy-alert`: a signed POST when a watched policy field
@@ -722,6 +727,8 @@ refuses, caps or reroutes a call.
 `BATCH_JOBS=on` (`src/tools/batch-kit.js`) lists `batch` (`POST /api/batch`: one fixed-price JSON tool on many inputs for
 one payment, quoted up front as the tool's list price times the inputs, answered whole or not charged); unset, it is unlisted and
 answers a free 503. `BATCH_MAX_ITEMS` (default 20, at most 100) is the most inputs one call takes.
+`X_REPLY_WATCH=on` (`src/x-reply-watch.js`, with `X_BEARER_TOKEN`) reads the replies to our own X posts once a day for the
+operator; unset, nothing is read and /privacy says nothing of it (on, /privacy prints its item, dated `X_REPLY_WATCH_PRIVACY_DATE`).
 `SPONSORED_LISTINGS=on` (`src/sponsored-switch.js`) turns sponsored listings on; unset, no surface adds an ad row and no
 copy mentions ads; `SPONSORED_LISTINGS_FILE` (unset = memory) holds the campaign document on a build with no state database.
 `CDP_ONRAMP_PROJECT_ID`, `CDP_ONRAMP_API_KEY_ID` and `CDP_ONRAMP_API_KEY_SECRET` (`src/onramp-session.js`; an
