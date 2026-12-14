@@ -1033,6 +1033,16 @@ Auto-closes when nothing is owed.`,
     body: () => "/api/gateway-status reports brokenListings.status=widespread: inside the last 15 minutes the seller listings of many distinct origins (past a floor and a share of the indexed origins) threw while they were read and were dropped, which one seller's bad data does not do; a code bug in how listings are read is emptying external routing while the process stays up. The origins and counts are on the operator endpoint, /__operator/perf.json (brokenListings, operator token). Auto-closes after two ok reads in a row.",
   },
   {
+    // A seller's record differs from the documents the crawl holds for it,
+    // on two checks of that seller in a row (sellerEye, src/seller-eye.js):
+    // attention pages, ok and off clear, idle and unknown do neither. The
+    // sellers, rules and routes are on the operator route only; this text
+    // names none of them. Title matches heartbeat.yml's.
+    title: "Scheduled check needs review: seller-eye",
+    verdict: ({ gateway: b }) => wordVerdict(b.sellerEye?.status, ["attention"], ["ok", "off"]),
+    body: () => "/api/gateway-status reports sellerEye.status=attention: the seller's-eye check read at least one seller's record (as GET /api/index?seller= serves it) differing from the documents the crawl already holds for that seller, on two checks of it in a row. The sellers, rules and example routes are on the operator endpoint, /__operator/seller-eye.json (operator token). Fix the cause in the index, or name a rule in SELLER_EYE_RULES_OFF if it misreads. Auto-closes when the word is ok or off.",
+  },
+  {
     // A top outside payer's verified paid calls are failing
     // (topBuyerFailures, src/top-buyer-failures.js): alert pages, ok clears,
     // unknown and off do neither. The payer, the tools and our error text are
