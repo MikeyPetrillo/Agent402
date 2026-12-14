@@ -88,6 +88,13 @@ const WEBHOOK_PER_WALLET = priceWebhookMaxPerRegistrant();
 const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
+    date: "2026-12-14",
+    title: "A starting body for every speech tier",
+    items: [
+      "API: A route priced per request whose list price is a floor no request reaches (`tts` and `tts-hd`, where the floor is the empty text) publishes a `fromInput` on `/api/pricing` with `fromInputQuoteUsd` beside it: the exact amount its 402 asks for that body, at or under the route's `quoteRange` ceiling.",
+    ],
+  },
+  {
     date: "2026-12-13",
     title: "UK company register",
     shownWhen: companiesHouseEnabled,

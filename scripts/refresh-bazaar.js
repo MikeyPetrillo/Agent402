@@ -107,7 +107,7 @@ import { readFileSync, existsSync, appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { chainOf, routeSellsOn, walkAgreed, BAZAAR_REGISTRY_URL } from "./listing-coverage.js";
 import { requestExampleOf, multipartBodyFrom, MULTIPART_TYPE } from "../src/openapi-request.js";
-import { usdMicros, passMicros, spendCapVerdict, fromInputOf, cleanupBuyOf, exemptKind, batchSignCapMicros, stalestFirst } from "./lib/keepalive-plan.js";
+import { usdMicros, passMicros, spendCapVerdict, fromInputOf, buyPriceUsd, cleanupBuyOf, exemptKind, batchSignCapMicros, stalestFirst } from "./lib/keepalive-plan.js";
 import { selectMcpListings, isMcpFeedRow, mcpOfferProblems, mcpListingSlugOf, publishedPayTo, usdText, MCP_LISTING_TOOLS } from "./lib/mcp-listings.js";
 import { connectMcp, askMcpOffer, buyMcpListing } from "./lib/mcp-x402-client.js";
 import { slowPreferOf, RESPOND_ASYNC } from "./lib/slow-route-buy.js";
@@ -302,7 +302,10 @@ async function loadCatalog() {
     method: (t.method || "GET").toUpperCase(),
     path: t.path,
     price: t.price,
-    priceUsd: priceToUsd(t.price),
+    // What one buy may pay: the list price, or a quoted route's published
+    // fromInput quote above it (keepalive-plan.js buyPriceUsd). The price
+    // filters, the pass estimate and each signature's cap all read it.
+    priceUsd: fromInputOf(t) ? buyPriceUsd(t) : priceToUsd(t.price),
     // A slow route (its row's async block) is paid with Prefer: respond-async
     // up front: sent bare, it signs a payment the 400 throws away, and the
     // signed-spend budget, which counts every signature, refuses the retry.

@@ -570,6 +570,12 @@ const quotedFields = (tierSlug) => ({
   quoteMaxUsd: ttsQuoteUsd(tierSlug, TIERS[tierSlug].maxChars),
   quoteFormula: ttsQuoteFormula(tierSlug),
   validateInput: (input) => { validateInput(input, tierSlug); },
+  // The list price is the empty text's floor, which no request reaches (an
+  // empty text is refused), so the keep-alive body is a two-character text
+  // quoted just above it; server.js publishes that quote beside it
+  // (fromInputQuoteUsd) and the keep-alive pays it and no more.
+  fromInput: { text: "Hi", voice: "alloy", format: "mp3" },
+  fromInputQuoted: true,
 });
 
 // The lite price, read by the /api/tts description so it is never typed twice.

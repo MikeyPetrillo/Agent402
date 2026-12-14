@@ -7,6 +7,16 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
+## Unreleased
+
+### 2026-12-14 (A starting body for every speech tier)
+API:
+- A route priced per request whose list price is a floor no request reaches
+  (`tts` and `tts-hd`, where the floor is the empty text) publishes a
+  `fromInput` on `/api/pricing` with `fromInputQuoteUsd` beside it: the exact
+  amount its 402 asks for that body, at or under the route's `quoteRange`
+  ceiling.
+
 ## v2.28.4 - 2026-12-13
 
 ### 2026-12-13 (UK company register)

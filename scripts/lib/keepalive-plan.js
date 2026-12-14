@@ -38,6 +38,21 @@ export function fromInputOf(row) {
   return v && typeof v === "object" && !Array.isArray(v) ? v : null;
 }
 
+/** What one keep-alive buy of a row may pay, in micro-USD: the list price,
+ *  or, for a quoted route whose fromInput the server publishes with its own
+ *  quote above the list price (`fromInputQuoteUsd`: a list price that is a
+ *  floor no request reaches, as tts's empty text), that quote. A quote above
+ *  the row's own ceiling (quoteRange.maxUsd) is not read: the list price
+ *  stands. Every pass sizes, filters and caps each signature by it. */
+export function buyMicros(row) {
+  const list = usdMicros(row?.price);
+  if (!fromInputOf(row)) return list;
+  const q = usdMicros(row?.fromInputQuoteUsd);
+  const ceiling = usdMicros(row?.quoteRange?.maxUsd);
+  return q > list && ceiling > 0 && q <= ceiling ? q : list;
+}
+export const buyPriceUsd = (row) => microsToUsd(buyMicros(row));
+
 /** Why a route is never bought by these passes, or null. A quoted route's list
  *  price is a floor (its 402 asks what the input costs), so one is bought only
  *  with its fromInput, a body quoted inside the list price; a model-priced route's
@@ -146,7 +161,7 @@ export function aboveCeilingRoutes(pricing, { ceilingUsd = KEEPALIVE_CEILING_USD
   const ceiling = usdMicros(ceilingUsd);
   return rowsOf(pricing)
     .filter((r) => typeof r.path === "string")
-    .map((r) => ({ slug: r.slug, path: r.path, method: String(r.method || "GET").toUpperCase(), micros: usdMicros(r.price), exempt: exemptKind(r) }))
+    .map((r) => ({ slug: r.slug, path: r.path, method: String(r.method || "GET").toUpperCase(), micros: buyMicros(r), exempt: exemptKind(r) }))
     .filter((r) => r.micros > ceiling && !r.exempt)
     .sort((a, b) => a.micros - b.micros || a.slug.localeCompare(b.slug));
 }

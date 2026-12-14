@@ -144,7 +144,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { walkAgreed, BAZAAR_REGISTRY_URL } from "./listing-coverage.js";
 import {
-  exemptKind, cleanupBuyOf, aboveCeilingRoutes, usdMicros, microsToUsd, passMicros, spendCapVerdict, routeCountVerdict, capOr,
+  exemptKind, cleanupBuyOf, aboveCeilingRoutes, usdMicros, buyMicros, microsToUsd, passMicros, spendCapVerdict, routeCountVerdict, capOr,
   PRESENCE_MAX_SPEND_USD, PRESENCE_MAX_ROUTES, PRESENCE_ABOVE_CEILING_MAX_SPEND_USD, PRESENCE_ABOVE_CEILING_MAX_ROUTES,
 } from "./lib/keepalive-plan.js";
 import { validateOne } from "./bazaar-validate.js";
@@ -221,7 +221,10 @@ export function catalogRows(pricing) {
     const key = `${method} ${r.path}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push({ row: r, key, slug: typeof r.slug === "string" ? r.slug : "", path: r.path, method, micros: usdMicros(r.price) });
+    // A quoted route's buy price is its published fromInput quote when one
+    // stands above its list price (keepalive-plan.js buyMicros), so the
+    // max_price this check hands the buy step admits the route.
+    out.push({ row: r, key, slug: typeof r.slug === "string" ? r.slug : "", path: r.path, method, micros: buyMicros(r) });
   }
   return out;
 }
