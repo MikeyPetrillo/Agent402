@@ -24,13 +24,6 @@ if (!process.env.REDIS_URL) {
 }
 
 const { createReplayGuard, paymentReplayKey } = await import("../src/replay-guard.js");
-// The earlier key names end on dates (LEGACY_NONCE_TWIN_ENDS,
-// LEGACY_BARE_ENTRY_ENDS). This suite's deploy-window cases read them
-// against a clock before both (scripts/test-replay-guard.js drives it across each).
-{
-  const { setLegacyNameClockForTest, LEGACY_NONCE_TWIN_ENDS } = await import("../src/replay-guard.js");
-  setLegacyNameClockForTest(() => Date.parse(LEGACY_NONCE_TWIN_ENDS) - 1);
-}
 const { getSharedRedisClient, __setTestClient } = await import("../src/shared-limit.js");
 
 let pass = 0, fail = 0;
@@ -98,8 +91,9 @@ const key = (suffix) => `replay-guard-redis-test:${runId}:${suffix}`;
 // --- 4b. Every consumed mark expires: its TTL is its hold, never a persistent key
 // A settled payment's mark is held while its authorization stays valid, which
 // a client can sign a century out. Whatever the hold, the key is written with
-// an expiry equal to it (TTL -1 would be a key the store keeps for good), and
-// so is its twin under the earlier key name.
+// an expiry equal to it (TTL -1 would be a key the store keeps for good). A
+// nonce key writes nothing under its earlier name; a header-hash family key
+// ("p2:") writes its tagged twin there with an expiry too.
 {
   const R = await import("../src/replay-guard.js");
   const fakeReq = (cred) => ({ header: (n) => (String(n).toLowerCase() === "x-payment" ? cred : undefined) });
@@ -122,9 +116,17 @@ const key = (suffix) => `replay-guard-redis-test:${runId}:${suffix}`;
     await guard.begin(rk);
     const now = Date.now();
     await guard.settle(rk, now, { validBeforeMs: validForS === null ? null : now + validForS * 1000, settled });
-    const ttl = await client.ttl(`replay:c:n2:${m[1]}`), twin = await client.ttl(`replay:c:n:${m[2]}`);
+    const ttl = await client.ttl(`replay:c:n2:${m[1]}`), earlier = await client.ttl(`replay:c:n:${m[2]}`);
     const near = (got, want) => got > 0 && got <= want + 1 && got >= want - 10;
-    ok(ttl !== -1 && twin !== -1 && near(ttl, holdS) && near(twin, twinS), `${label}: the mark's TTL is its hold and so is its twin's, neither key persistent (mark ${ttl} s of ${holdS}, twin ${twin} s of ${twinS})`);
+    ok(ttl !== -1 && near(ttl, holdS) && earlier === -2, `${label}: the mark's TTL is its hold, not persistent, and nothing is written under the nonce's earlier name (mark ${ttl} s of ${holdS}, earlier name ${earlier})`);
+    const { createHash } = await import("node:crypto");
+    const h = (x) => createHash("sha256").update(`${runId} ${n} ${x}`).digest("hex");
+    const pk = `p2:${h("payload")}:${h("header")}`;
+    await guard.begin(pk);
+    const at = Date.now();
+    await guard.settle(pk, at, { validBeforeMs: validForS === null ? null : at + validForS * 1000, settled });
+    const pMark = await client.ttl(`replay:c:p2:${h("payload")}`), twin = await client.ttl(`replay:c:c:${h("header")}`);
+    ok(pMark !== -1 && twin !== -1 && near(pMark, holdS) && near(twin, twinS), `${label}, header-hash family: the mark's TTL is its hold and so is its twin's, neither key persistent (mark ${pMark} s of ${holdS}, twin ${twin} s of ${twinS})`);
   }
   // The store's own answer for a key with no expiry, so the check above can fail.
   const bare = `replay-guard-redis-test:${runId}:no-expiry`;
@@ -213,7 +215,8 @@ const key = (suffix) => `replay-guard-redis-test:${runId}:${suffix}`;
 
 // --- Payer- and network-scoped keys on the real store, and the deploy window --
 // Two wallets that sign the same nonce are two payments; an earlier build's
-// nonce-only key ("n:" + legacy hash, a bare timestamp) is still honored.
+// long-held consumed mark at the nonce-only key ("n:" + legacy hash, a bare
+// timestamp) is still honored, and this build writes nothing there.
 {
   const reqOf = (o) => {
     const cred = Buffer.from(JSON.stringify({ network: o.network || "eip155:8453", payload: { authorization: { nonce: o.nonce, from: o.from } } })).toString("base64");
@@ -235,12 +238,19 @@ const key = (suffix) => `replay-guard-redis-test:${runId}:${suffix}`;
   await client.set(legacy, String(Date.now()), { EX: 60 });
   ok(await gA.begin(kl) === "consumed", "real redis: a payment an earlier build consumed under the nonce-only key is refused");
   await client.del(legacy);
+  // Control: a payment recorded under the current form only is refused on
+  // replay on another replica and on a fresh process (a restart).
+  const kr = paymentReplayKey(reqOf({ nonce: nonce + "2", from: A }));
+  ok(await gA.begin(kr) === "ok", "real redis: a fresh payment is claimed");
+  await gA.settle(kr);
+  ok(!(await client.get("replay:c:n:" + kr.split(":")[2])) && !(await client.get("replay:f:n:" + kr.split(":")[2])), "real redis: nothing is written at the nonce-only key");
+  ok(await gB.begin(kr) === "consumed" && await createReplayGuard().begin(kr) === "consumed", "real redis: its replay is refused on another replica and after a restart");
 }
 
 // --- Stellar: one signed entry, two encodings, two replicas ------------------
 // paymentReplayKeyAsync keys a Stellar payment on (network, signer, nonce) of
 // the payer's signed entry, so a re-encoded copy on another replica is
-// refused; an earlier build's raw-header claim on the same header is honored.
+// refused; an untagged raw-header claim on the same header holds nothing.
 {
   const { paymentReplayKeyAsync } = await import("../src/replay-guard.js");
   const sdk = await import("@stellar/stellar-sdk");
@@ -269,7 +279,8 @@ const key = (suffix) => `replay-guard-redis-test:${runId}:${suffix}`;
   // A fresh identity (another signer) under an earlier build's raw-header claim.
   const kd = kc.replace(/^s2:[0-9a-f]{64}:/, "s2:" + "0".repeat(64) + ":");
   await client.set(legacy, String(Date.now()), { EX: 60 });
-  ok(await gA.begin(kd) === "inflight", "real redis: an earlier build's raw-header claim on the same header is honored");
+  ok(await gA.begin(kd) === "ok", "real redis: an untagged raw-header claim on the same header does not refuse it");
+  await gA.release(kd);
   await client.del(legacy);
   // A build that derives this family's identity another way tags the same
   // header hash with its own primary: its claim and its mark hold this header
@@ -305,9 +316,9 @@ const key = (suffix) => `replay-guard-redis-test:${runId}:${suffix}`;
   const kl = paymentReplayKey(reqOf("0x" + runId + "e"));
   const legacyC = "replay:c:n:" + kl.split(":")[2], legacyF = "replay:f:n:" + kl.split(":")[2];
   await client.set(legacyF, String(Date.now()), { EX: 60 });
-  ok(await gB.held(kl) === "inflight", "real redis: held() honors an earlier build's untagged claim at the legacy name");
-  await client.set(legacyF, "v2|n2:" + "0".repeat(64), { EX: 60 });
-  ok(await gB.held(kl) === null, "real redis: held() skips another payment's tagged claim at the legacy name");
+  ok(await gB.held(kl) === null, "real redis: held() does not read a claim at a nonce's earlier name");
+  await client.set(legacyC, "v2|n2:" + "0".repeat(64), { EX: 60 });
+  ok(await gB.held(kl) === null, "real redis: held() skips another payment's tagged mark at the legacy name");
   await client.set(legacyC, String(Date.now()), { EX: 60 });
   ok(await gB.held(kl) === "consumed", "real redis: held() honors an earlier build's consumed mark at the legacy name");
   await client.del(legacyC); await client.del(legacyF);

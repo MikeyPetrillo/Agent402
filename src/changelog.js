@@ -98,6 +98,13 @@ const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
     date: "2026-12-14",
+    title: "Replay guard's earlier key names",
+    items: [
+      "Payments: The replay guard no longer writes or reads a nonce payment's earlier key name, except for a consumed mark the build before the key change held to its authorization's expiry, read until that mark expires on its own; a replayed payment is refused as before, across replicas and restarts.",
+    ],
+  },
+  {
+    date: "2026-12-14",
     title: "UK company register fixes",
     shownWhen: companiesHouseEnabled,
     items: [
