@@ -7,12 +7,12 @@
 // credit, the token brief, is listed) and reads /api/pricing, the surface
 // agents and the MCP packages read.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { spawn } from "node:child_process";
 import { EVM_RUN_SECONDS, runTimeNote } from "../src/evm-validity.js";
 import { settleFirstSlugs } from "../src/settle-first-tools.js";
 import { SETTLE_FIRST_SENTENCE } from "../src/settle-first-copy.js";
 import { ATTRIBUTIONS, attributionTailOf, beforeAttributions } from "../src/data-attribution.js";
 import { waitUntil } from "./lib/wait-until.js";
+import { bootServer } from "./lib/boot-server.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -22,13 +22,12 @@ ok(beforeAttributions("What it does. ", "Takes a while.") === "What it does. Tak
 ok(beforeAttributions(`What it does. ${ATTRIBUTIONS.coingecko}`, "Takes a while.") === `What it does. Takes a while. ${ATTRIBUTIONS.coingecko}`, "a note is added before a source credit, which stays last");
 ok(beforeAttributions(`What it does. ${ATTRIBUTIONS.nvd} ${ATTRIBUTIONS.coingecko}`, "Takes a while.") === `What it does. Takes a while. ${ATTRIBUTIONS.nvd} ${ATTRIBUTIONS.coingecko}`, "a run of two credits stays whole after the note");
 
-const PORT = 3074;
-const proc = spawn(process.execPath, ["src/server.js"], {
-  env: { ...process.env, FREE_MODE: "true", RUGCHECK_TOOLS: "on", PORT: String(PORT), X402_SYNC_ON_START: "false", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off" },
-  stdio: "ignore",
-});
+// On port 0, the port read back from the child's own listening line
+// (bootServer): a fixed port is answered by whatever else already holds it.
+const srv = await bootServer({ stores: false, readyPath: null, env: { FREE_MODE: "true", RUGCHECK_TOOLS: "on", X402_SYNC_ON_START: "false", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off" } });
+const proc = srv.child;
 try {
-  const B = `http://127.0.0.1:${PORT}`;
+  const B = srv.url;
   await waitUntil(async () => { try { return (await fetch(`${B}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
   const j = await (await fetch(`${B}/api/pricing`)).json();
   const eps = j.endpoints || j;

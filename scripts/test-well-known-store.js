@@ -10,9 +10,9 @@
 //
 //   node scripts/test-well-known-store.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { spawn } from "node:child_process";
 import { registerWellKnown, removeWellKnown, getWellKnown, validWellKnownPath, listWellKnown } from "../src/well-known-store.js";
 import { waitUntil } from "./lib/wait-until.js";
+import { bootServer } from "./lib/boot-server.js";
 
 let passed = 0, failed = 0;
 const ok = (cond, msg) => {
@@ -61,11 +61,12 @@ for (let i = 0; i < 16; i++) removeWellKnown(`fill/${i}`);
 ok(listWellKnown().length === 0, "store drains clean");
 
 // --- caller path: booted server --------------------------------------------
-const PORT = 3187, B = `http://127.0.0.1:${PORT}`, OP = "test-operator-token";
-const proc = spawn(process.execPath, ["src/server.js"], {
-  env: { ...process.env, FREE_MODE: "true", PORT: String(PORT), X402_INDEX_CRAWL: "off", AGENT402_OPERATOR_TOKEN: OP },
-  stdio: ["ignore", "pipe", "pipe"],
-});
+// On port 0, the port read back from the child's own listening line
+// (bootServer): a fixed port is answered by whatever else already holds it.
+const OP = "test-operator-token";
+const srv = await bootServer({ stores: false, readyPath: null, env: { FREE_MODE: "true", X402_INDEX_CRAWL: "off", AGENT402_OPERATOR_TOKEN: OP } });
+const proc = srv.child;
+const B = srv.url;
 try {
   const up = await waitUntil(async () => { try { return (await fetch(`${B}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
   ok(up, "free-mode server booted inside the 120 s deadline");

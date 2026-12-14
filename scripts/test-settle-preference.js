@@ -21,7 +21,6 @@
 //
 //   node scripts/test-settle-preference.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -29,6 +28,7 @@ import {
   runWithSettlePreference, settlePreferenceMiddleware, settleViaOf,
 } from "../src/settle-preference.js";
 import { waitUntil } from "./lib/wait-until.js";
+import { bootServer } from "./lib/boot-server.js";
 
 const SOL = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp";
 const BASE = "eip155:8453";
@@ -129,12 +129,14 @@ function stubFacilitator(feePayer) {
 
 const first = await stubFacilitator(FEE_A);
 const second = await stubFacilitator(FEE_B);
-const PORT = 3973;
-const B = `http://127.0.0.1:${PORT}`;
-const log = { text: "" };
-proc = spawn(process.execPath, ["src/server.js"], {
+// On port 0, the port read back from the child's own listening line
+// (bootServer, which passes this environment on): a fixed port is answered by
+// whatever else already holds it.
+const booted = await bootServer({
+  stores: false,
+  readyPath: null,
   env: {
-    ...process.env, PORT: String(PORT), FREE_MODE: "",
+    FREE_MODE: "",
     WALLET_ADDRESS: TREASURY, NETWORK: "base", PAYMENT_NETWORKS: "base,solana",
     SOLANA_WALLET_ADDRESS: SOL_PAYTO,
     CDP_API_KEY_ID: "", CDP_API_KEY_SECRET: "", FACILITATOR_URL: "",
@@ -147,10 +149,10 @@ proc = spawn(process.execPath, ["src/server.js"], {
     X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", X402_PAYWALL_PROBES_PER_CYCLE: "0",
     SOLANA_TOKEN_ACCOUNT_CHECK: "off",
   },
-  stdio: ["ignore", "pipe", "pipe"],
 });
-proc.stdout.on("data", (c) => { log.text += c; });
-proc.stderr.on("data", (c) => { log.text += c; });
+proc = booted.child;
+const B = booted.url;
+const log = { get text() { return booted.log(); } };
 {
   let up = false;
   await waitUntil(async () => {

@@ -9,16 +9,14 @@
 //
 //   node scripts/test-cache-hygiene.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { spawn } from "node:child_process";
 import { waitUntil } from "./lib/wait-until.js";
+import { bootServer } from "./lib/boot-server.js";
 
-const PORT = 3091;
-const B = `http://127.0.0.1:${PORT}`;
-const proc = spawn(process.execPath, ["src/server.js"], {
-  env: { ...process.env, FREE_MODE: "true", PORT: String(PORT),
-    AGENT402_MCP_MAX_PER_MIN: "999999", AGENT402_MCP_MAX_PER_HOUR: "9999999" },
-  stdio: "ignore",
-});
+// On port 0, the port read back from the child's own listening line
+// (bootServer): a fixed port is answered by whatever else already holds it.
+const srv = await bootServer({ stores: false, readyPath: null, env: { FREE_MODE: "true", AGENT402_MCP_MAX_PER_MIN: "999999", AGENT402_MCP_MAX_PER_HOUR: "9999999" } });
+const proc = srv.child;
+const B = srv.url;
 let passed = 0, failed = 0;
 const ok = (c, m) => { if (c) { passed++; console.log(`ok - ${m}`); } else { failed++; console.error(`FAIL - ${m}`); } };
 const cc = (r) => (r.headers.get("cache-control") || "").toLowerCase();

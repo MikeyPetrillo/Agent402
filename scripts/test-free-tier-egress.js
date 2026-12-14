@@ -25,7 +25,6 @@
 // invariant is: zero attributed egress. A tool that legitimately needs the
 // network belongs in WALLET_ONLY_SLUGS, which is the fix - not an exemption here.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { spawn } from "node:child_process";
 import { readFileSync, existsSync, unlinkSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -33,10 +32,9 @@ import { fileURLToPath } from "node:url";
 import { WALLET_ONLY_SLUGS } from "../src/pow.js";
 import { METERED_SLUGS } from "../src/metered-slugs.js";
 import { waitUntil } from "./lib/wait-until.js";
+import { bootServer } from "./lib/boot-server.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const PORT = Number(process.env.EGRESS_TEST_PORT) || 3231;
-const B = `http://127.0.0.1:${PORT}`;
 const LOG = join(mkdtempSync(join(tmpdir(), "a402-egress-")), "egress.jsonl");
 
 let passed = 0, failed = 0;
@@ -46,22 +44,23 @@ const ok = (cond, msg) => {
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const srv = spawn(process.execPath, ["--import", "./scripts/egress-probe-preload.js", "src/server.js"], {
-  cwd: ROOT,
+// On port 0, the port read back from the child's own listening line
+// (bootServer, which passes this environment on): a fixed port is answered by
+// whatever else already holds it.
+const booted = await bootServer({
+  stores: false,
+  readyPath: null,
+  args: ["--import", "./scripts/egress-probe-preload.js"],
   env: {
-    ...process.env,
     FREE_MODE: "true",
-    PORT: String(PORT),
     EGRESS_LOG: LOG,
     X402_INDEX_CRAWL: "off",
     AGENT402_MCP_MAX_PER_MIN: "999999",
     AGENT402_MCP_MAX_PER_HOUR: "9999999",
   },
-  stdio: ["ignore", "pipe", "pipe"],
 });
-let srvLog = "";
-srv.stdout.on("data", (d) => { srvLog += d; });
-srv.stderr.on("data", (d) => { srvLog += d; });
+const srv = booted.child;
+const B = booted.url;
 
 const readLog = () => (existsSync(LOG) ? readFileSync(LOG, "utf8").split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean) : []);
 
@@ -70,8 +69,8 @@ try {
     try { return (await fetch(`${B}/health`)).ok; } catch { return false; /* not yet */ }
   }, { deadlineMs: 120_000, stepMs: 500 });
   ok(up, "instrumented server booted inside the 120 s deadline");
-  if (!up) throw new Error(`server never came up:\n${srvLog.slice(-800)}`);
-  ok(/\[index\] crawler off/.test(srvLog), "the index crawler is off, so background egress cannot mask a leak");
+  if (!up) throw new Error(`server never came up:\n${booted.log().slice(-800)}`);
+  ok(/\[index\] crawler off/.test(booted.log()), "the index crawler is off, so background egress cannot mask a leak");
 
   // Sanity check FIRST: the probe must be able to SEE egress, or a clean run
   // below would prove nothing. http-check is the control because it fetches a

@@ -18,13 +18,11 @@
 // below (integration through the dispatcher).
 
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { spawn } from "node:child_process";
 import { setTimeout as wait } from "node:timers/promises";
 import { waitUntil } from "./lib/wait-until.js";
+import { bootServer } from "./lib/boot-server.js";
 
 const POW_SECRET = "test-synthetic-marker-secret";
-const PORT = 4747;
-const BASE = `http://127.0.0.1:${PORT}`;
 
 const fail = (m) => { console.error("FAIL:", m); process.exit(1); };
 const ok = (c, m) => { if (!c) fail(m); };
@@ -45,9 +43,7 @@ async function get(path, headers = {}) {
 }
 
 const env = {
-  ...process.env,
   FREE_MODE: "true",
-  PORT: String(PORT),
   POW_SECRET,
   // Deliberately leave ANALYTICS_DATABASE_URL / DATABASE_URL UNSET.
   // The synthetic detection runs regardless; analytics queries return
@@ -56,10 +52,12 @@ const env = {
   DATABASE_URL: "",
 };
 
-const server = spawn(process.execPath, ["src/server.js"], { env, stdio: ["ignore", "pipe", "pipe"] });
-let bootLog = "";
-server.stdout.on("data", (b) => { bootLog += b.toString(); });
-server.stderr.on("data", (b) => { bootLog += b.toString(); });
+// On port 0, the port read back from the child's own listening line
+// (bootServer, which passes this environment on): a fixed port is answered by
+// whatever else already holds it.
+const srv = await bootServer({ stores: false, readyPath: null, env });
+const server = srv.child;
+const BASE = srv.url;
 
 try {
   // Wait for the listener. /health is a free, unpaywalled endpoint that
@@ -70,7 +68,7 @@ try {
       return r.ok;
     } catch { /* not yet */ return false; }
   }, { deadlineMs: 120_000, stepMs: 250 });
-  ok(booted, `server did not boot inside the 120 s deadline. log tail:\n${bootLog.slice(-1500)}`);
+  ok(booted, `server did not boot inside the 120 s deadline. log tail:\n${srv.log().slice(-1500)}`);
 
   // 1. Analytics endpoint exists, defaults to hiding synthetic.
   {

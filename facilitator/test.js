@@ -51,6 +51,7 @@
 // (native, friendbot-fundable, zero manual steps), so those accounts are
 // generated fresh and funded automatically on every run.
 import { spawn } from "node:child_process";
+import { createServer as createNetServer } from "node:net";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import {
@@ -67,10 +68,10 @@ import { installRpcFailover, isTransportFailure, resolveFallbackUrls, DEFAULT_FA
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const NETWORK = "stellar:testnet";
-const PORT = 4099;
-const AUTH_PORT = 4100;
-const BASE_URL = `http://localhost:${PORT}`;
-const AUTH_BASE_URL = `http://localhost:${AUTH_PORT}`;
+// A loopback port the OS picks, released just before the facilitator binds it
+// (index.js prints the PORT it was given, so a PORT=0 boot could not be read
+// back). A fixed port is answered by whatever else already holds it.
+const freeLoopbackPort = () => new Promise((r) => { const s = createNetServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => r(p)); }); });
 const USDC_ISSUER = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"; // Circle testnet USDC
 const USDC_ASSET = new Asset("USDC", USDC_ISSUER);
 const AMOUNT = "10000"; // 0.001 USDC at 7 decimals
@@ -1156,6 +1157,8 @@ const payerSigner = createEd25519Signer(payerKp.secret(), NETWORK);
 // only what is left). A testnet settle takes 8 to 25 s, so two can pass the
 // 25 s production default; this server gets room for two. The deadline itself
 // is tested against stub nodes above and the 1 ms server below.
+const PORT = await freeLoopbackPort();
+const BASE_URL = `http://127.0.0.1:${PORT}`;
 const proc = spawn(process.execPath, [join(ROOT, "index.js")], {
   cwd: ROOT,
   env: { ...process.env, FACILITATOR_STELLAR_SECRET: facilitatorKp.secret(), PORT: String(PORT), FACILITATOR_SETTLE_TIMEOUT_MS: "60000" },
@@ -1282,6 +1285,8 @@ const hardenedFacilitatorKp = Keypair.random();
 await friendbotFund(hardenedFacilitatorKp.publicKey());
 await waitForRpcAccount(hardenedFacilitatorKp.publicKey());
 const AUTH_TOKEN = "test-secret-token-do-not-use-in-prod";
+const AUTH_PORT = await freeLoopbackPort();
+const AUTH_BASE_URL = `http://127.0.0.1:${AUTH_PORT}`;
 const authProc = spawn(process.execPath, [join(ROOT, "index.js")], {
   cwd: ROOT,
   env: {
@@ -1338,11 +1343,11 @@ authProc.kill("SIGKILL");
 // deliberately absurd timeout (1ms) guarantees a REAL, valid settle call
 // cannot possibly finish in time - no fault injection or mocked hang
 // needed, since a real Stellar round-trip is always slower than 1ms.
-const IMPATIENT_PORT = 4101;
-const IMPATIENT_BASE_URL = `http://localhost:${IMPATIENT_PORT}`;
 const impatientKp = Keypair.random();
 await friendbotFund(impatientKp.publicKey());
 await waitForRpcAccount(impatientKp.publicKey());
+const IMPATIENT_PORT = await freeLoopbackPort();
+const IMPATIENT_BASE_URL = `http://127.0.0.1:${IMPATIENT_PORT}`;
 const impatientProc = spawn(process.execPath, [join(ROOT, "index.js")], {
   cwd: ROOT,
   env: {

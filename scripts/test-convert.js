@@ -19,13 +19,13 @@
 // (base-convert, unit-convert, timezone-convert) are NOT caught by the
 // retirement pattern.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import * as gen from "../src/tools/convert-gen.js";
 import { KIT2 } from "../src/tools/kit2.js";
 import { CATALOG_FLOOR } from "./sync-count.js";
 import { waitUntil } from "./lib/wait-until.js";
+import { bootServer } from "./lib/boot-server.js";
 
 const { UNIT_CATEGORIES, convertAnyUnit } = gen;
 
@@ -135,14 +135,12 @@ catch (e) { ok(e.statusCode === 400 && e.message.includes("length") && e.message
 // Booted-server section: graceful retirement of the pairwise convert routes.
 // ---------------------------------------------------------------------------
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const PORT = 3097;
-const BASE = `http://127.0.0.1:${PORT}`;
 
-const proc = spawn(process.execPath, [join(ROOT, "src", "server.js")], {
-  cwd: ROOT,
-  env: { ...process.env, FREE_MODE: "true", PORT: String(PORT), X402_SYNC_ON_START: "false" },
-  stdio: "ignore",
-});
+// On port 0, the port read back from the child's own listening line
+// (bootServer): a fixed port is answered by whatever else already holds it.
+const srv = await bootServer({ stores: false, readyPath: null, env: { FREE_MODE: "true", X402_SYNC_ON_START: "false" } });
+const proc = srv.child;
+const BASE = srv.url;
 
 // A retired-route request we CAN answer must be transparently served: 200 with
 // the real conversion (same math + result shape as POST /api/unit-convert)
