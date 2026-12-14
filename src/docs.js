@@ -326,7 +326,9 @@ export const DOCS_LAYOUT_CSS = `
   .ml-docs-pn-a:hover { border-color:var(--accent);text-decoration:none; }
   .ml-docs-pn-label { font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.1em;text-transform:uppercase;color:var(--faint); }
   .ml-docs-pn-title { color:var(--ink);font-weight:700;font-size:var(--fs-base); }
-  @media (min-width:900px) {
+  /* The sidebar column from 1200px: under it the page's tables and prose take the full width, and the
+     sidebar opens from its toggle (a 1024px laptop window kept a 680px column beside it). */
+  @media (min-width:1200px) {
     .ml-docs-layout { display:grid;grid-template-columns:240px 1fr;gap:44px;align-items:start; }
     .ml-docs-side { display:block;position:sticky;top:92px;max-height:calc(100vh - 100px);overflow-y:auto;padding-right:8px; }
     .ml-docs-mobile-toggle { display:none; }

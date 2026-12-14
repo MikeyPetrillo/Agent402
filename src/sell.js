@@ -198,6 +198,7 @@ table{border-collapse:collapse;width:100%}
 .sl-faq>summary::-webkit-details-marker{display:none}
 .sl-faq-mark{font-family:var(--font-mono);font-size:var(--fs-lg);color:var(--accent);line-height:1;flex:none;transition:transform var(--dur-fast) ease}
 .sl-faq[open] .sl-faq-mark{transform:rotate(45deg)}
+.sl-faq-src a{text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px;text-decoration-skip-ink:auto}
 @media (max-width:900px){.sl-2col,.sl-hero{grid-template-columns:minmax(0,1fr)!important}}
 `;
 
@@ -217,7 +218,7 @@ table{border-collapse:collapse;width:100%}
   // Each answer is one click away; the #earn answer, which the cost panel
   // links, is served open.
   const faqHtml = FAQS.map(({ id, q, a, links }) =>
-    `<article${id ? ` id="${id}"` : ""} style="border-bottom:1px solid var(--hairline);"><details class="sl-faq"${id === "earn" ? " open" : ""}><summary><h3 style="font-weight:600;font-size:var(--fs-lg);margin:0;color:var(--ink);">${esc(q)}</h3><span class="sl-faq-mark" aria-hidden="true">+</span></summary><p style="font-size:var(--fs-base);line-height:1.65;color:var(--muted);margin:0;padding:0 0 22px;">${esc(a)}</p>${links ? `<p class="ml-meta" style="font-family:var(--font-mono);font-size:var(--fs-xs);margin:-12px 0 0;padding:0 0 22px;">${links.map(([href, label]) => `<span><a href="${esc(href)}"${href.startsWith("http") ? ' rel="noopener"' : ""} class="ml-tap" style="color:var(--muted);">${esc(label)} ${href.startsWith("http") ? "↗" : "→"}</a></span>`).join("")}</p>` : ""}</details></article>`
+    `<article${id ? ` id="${id}"` : ""} style="border-bottom:1px solid var(--hairline);"><details class="sl-faq"${id === "earn" ? " open" : ""}><summary><h3 style="font-weight:600;font-size:var(--fs-lg);margin:0;color:var(--ink);">${esc(q)}</h3><span class="sl-faq-mark" aria-hidden="true">+</span></summary><p style="font-size:var(--fs-base);line-height:1.65;color:var(--muted);margin:0;padding:0 0 22px;">${esc(a)}</p>${links ? `<p class="ml-meta sl-faq-src" style="font-family:var(--font-body);font-size:var(--fs-sm);margin:-12px 0 0;padding:0 0 22px;">${links.map(([href, label]) => `<span><a href="${esc(href)}"${href.startsWith("http") ? ' rel="noopener"' : ""} class="ml-tap" style="color:var(--muted);">${esc(label)} ${href.startsWith("http") ? "↗" : "→"}</a></span>`).join("")}</p>` : ""}</details></article>`
   ).join("");
   const h2 = (text, mb = 16) => `<h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 ${mb}px;color:var(--ink);">${text}</h2>`;
 
@@ -310,7 +311,7 @@ table{border-collapse:collapse;width:100%}
 
 <section id="faq" style="max-width:1180px;margin:0 auto;padding:60px 30px 56px;">
   ${h2("Seller questions", 26)}
-  <div style="display:flex;flex-direction:column;gap:0;border-top:1px solid var(--hairline);max-width:900px;">${faqHtml}</div>
+  <div style="display:flex;flex-direction:column;gap:0;border-top:1px solid var(--hairline);">${faqHtml}</div>
 </section>
 ${ledgerFooterCompact()}`;
 

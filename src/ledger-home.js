@@ -486,7 +486,7 @@ ${paidCallHtml ? `<section id="paid-call" style="max-width:1180px;margin:0 auto;
 
 <section style="max-width:1180px;margin:0 auto;padding:64px 30px 64px;">
   <h2 class="hm-h2" style="margin:0 0 22px;">Questions.</h2>
-  <div style="display:flex;flex-direction:column;gap:0;border-top:1px solid var(--hairline);max-width:900px;">${faqHtml}</div>
+  <div style="display:flex;flex-direction:column;gap:0;border-top:1px solid var(--hairline);">${faqHtml}</div>
   <p style="font-size:var(--fs-base);color:var(--muted);margin:20px 0 0;">More on <a href="/faq" style="color:var(--accent);font-weight:500;font-family:var(--font-mono);">/faq</a>, and what agentic finance means on <a href="/agentic-finance" style="color:var(--accent);font-weight:500;font-family:var(--font-mono);">/agentic-finance</a>.</p>
   ${STYLE_OPEN}section details > summary::-webkit-details-marker{display:none;} section details[open] .ml-faq-mark{transform:rotate(45deg);} .ml-faq-mark{transition:transform var(--dur-fast) ease;display:inline-block;}</style>
 </section>

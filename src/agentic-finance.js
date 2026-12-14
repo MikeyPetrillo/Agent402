@@ -77,7 +77,7 @@ export function agenticFinancePage(baseUrl) {
 
 <section id="faq" style="max-width:1180px;margin:0 auto;padding:56px 30px 0;">
   <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 20px;color:var(--ink);">Questions</h2>
-  <div style="max-width:900px;border-top:1px solid var(--hairline);">${faqHtml}</div>
+  <div style="border-top:1px solid var(--hairline);">${faqHtml}</div>
 </section>
 
 <section style="max-width:1180px;margin:0 auto;padding:56px 30px 56px;">

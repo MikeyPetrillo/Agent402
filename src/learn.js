@@ -444,10 +444,10 @@ export function learnIndex(baseUrl) {
     ${crumbs.nav}
     <h1 class="ml-h1-display">How agents pay for APIs</h1>
     <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);max-width:720px;margin:0 0 34px;">Six explainers, each with a working example. For one-paragraph definitions of every term, see the <a href="/glossary" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">glossary</a>; to wire payments into a framework, see <a href="/integrations" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">integrations</a>. For an explainer on x402 and MPP, read ${guideLink(GUIDE_SITE, GUIDE_SITE_NAME)}.</p>
-    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px;">
+    <div class="lr-cards" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;">
 ${cards}
     </div>
   </section>
   ${ledgerFooterCompact()}`;
-  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/agentic-finance", jsonLd: [crumbs.ld, listLd], body });
+  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/agentic-finance", extraCss: "@media (max-width:700px){.lr-cards{grid-template-columns:minmax(0,1fr) !important}}", jsonLd: [crumbs.ld, listLd], body });
 }

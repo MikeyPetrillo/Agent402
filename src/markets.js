@@ -64,9 +64,9 @@ export function marketsPage(baseUrl, catalog) {
   })) };
 
   const extraCss = `
-.mk-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px}
+.mk-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}
 /* A group whose count leaves one card alone on a row of three takes four across instead. */
-.mk-grid.mk-4{grid-template-columns:repeat(auto-fill,minmax(240px,1fr))}
+.mk-grid.mk-4{grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}
 .mk-card{display:block;background:var(--card);border:1px solid var(--hairline);padding:16px 18px;text-decoration:none;color:var(--ink);border-radius:var(--radius);}
 .mk-card:hover{border-color:var(--accent)}
 .mk-card .mk-name{font-family:var(--font-mono);font-size:var(--fs-sm);font-weight:700;margin:0 0 6px;display:flex;justify-content:space-between;gap:10px}

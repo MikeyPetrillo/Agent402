@@ -66,14 +66,15 @@ export const REPORTS_CSS = `
   @media screen{#app[data-api]{min-height:100vh}}
   .eyebrow{font-family:var(--font-mono);font-size:var(--fs-xs);font-weight:500;letter-spacing:.16em;text-transform:uppercase;color:var(--faint)}
   .eyebrow-tags{display:flex;flex-wrap:wrap;row-gap:4px}.eyebrow-tags>span{white-space:nowrap}${sepRowCss(".eyebrow-tags", 10, { balance: true })}
-  .samples-list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:8px 28px;font-size:var(--fs-md);line-height:1.45}
+  .samples-list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 28px;font-size:var(--fs-md);line-height:1.45}
   .samples-list li{min-width:0}
   /* One line per entry: a long title is cut at the column's end, whole in the link's title and on the sample page. */
   .samples-list a{color:var(--ink);text-decoration:none;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   @media (max-width:600px){.samples-list a{white-space:normal}}.samples-list a:hover{color:var(--accent)}.samples-list b{font-weight:600}
   .hero{padding:64px 0 20px}.hero h1 em{font-style:normal;color:var(--faint)}
   .lede{font-size:var(--fs-lg);line-height:1.5;color:var(--muted);max-width:76ch;margin:16px 0 0;font-weight:300}.lede b{color:var(--ink);font-weight:500}
-  .products{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:18px;margin-top:8px}
+  .products{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin-top:8px}
+  @media (max-width:700px){.products,.samples-list{grid-template-columns:minmax(0,1fr)}}
   /* Cards are a flex column so the buy button sits on one baseline across a
      grid row however long the copy above it runs (the error slot takes the
      slack); the grid already stretches cards to equal height. */
@@ -295,7 +296,7 @@ ${R["token-brief"] ? `
       </div>
       <div class="pcard receipt" data-kind="linkedin">
         <div class="k">Professional article</div>
-        <h3>A publish-ready professional article, with the images</h3>
+        <h3>A publish-ready article, with images</h3>
         <p>Grounded research with cited sources, three headline options, a hook-first body with facts linked to their sources, key takeaways, a companion post with hashtags, and generated images in the sizes LinkedIn uses: cover 1920x1080, link-share 1200x627, feed square and portrait. Formatted for posting on LinkedIn; not affiliated with LinkedIn.</p>
         <form class="pcard-form" data-kind="linkedin" novalidate>${cardField("linkedin", "Topic", "e.g. agent payments")}
         <div class="gets"><b>What you get:</b> the article, three headline options, key takeaways, a companion post and cover plus inline images cut to the sizes LinkedIn uses.</div>
