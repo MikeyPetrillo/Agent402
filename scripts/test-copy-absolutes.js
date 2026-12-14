@@ -589,8 +589,8 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     ok(/marked unproven on the buyer's receipt/.test(line) && !/\$\d/.test(line),
        "README's seller line names the unproven tier and quotes none of its ceilings or caps");
   }
-  ok(/after every proven candidate/.test(live) && /flagged unproven/.test(live),
-     "...and says the two things that make the exception bounded: ordering and the receipt flag");
+  ok(/small per-call ceiling/.test(live) && /flagged unproven/.test(live) && !/after every proven|proven (?:candidates?|sellers?) first/.test(live),
+     "...and says the two things that make the exception bounded, the ceiling and the receipt flag, never the router's order");
   ok(/\bBase\b/.test(live) && /\bSolana\b/.test(live), "both chains' tiers are named while both are on");
 
   process.env.SOR_SVM_UNPROVEN_MAX_USD = "off";
@@ -849,7 +849,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
   ];
   const MUST_PASS = [
     "On Base we route ONLY to sellers with proven settled volume",
-    "Sellers are routable on proven on-chain settlement, with one exception: a Solana seller with no settlement history yet is tried only after every proven candidate.",
+    "Sellers are routable on proven on-chain settlement, with one exception: a Solana seller with no settlement history yet can also be paid, under a small per-call ceiling.",
     "no LLM in the serving path of the utility tools - the same input always yields the same output",
     "The deterministic tools run no model in their serving path",
     "the leaderboard ranks sellers by settlements actually observed on chain",

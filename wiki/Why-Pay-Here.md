@@ -44,7 +44,7 @@ Company dossiers, insider flow, 13F holdings, filing reports, IPO digests, domai
 
 ## 06 / Routing: We source from other sellers.
 
-Route-and-execute resolves a task to the best seller across the whole ecosystem, ours or anyone else's, buys the result from that seller with our own wallet and sells it to the agent under one receipt. Sellers are routable on proven on-chain settlement, with one exception: on Base and Solana, a seller with no settlement history yet is tried only after every proven candidate, under a small per-call ceiling, and flagged unproven on the receipt.
+Route-and-execute resolves a task to the best seller across the whole ecosystem, ours or anyone else's, buys the result from that seller with our own wallet and sells it to the agent under one receipt. Sellers are routable on proven on-chain settlement, with one exception: on Base and Solana, a seller with no settlement history yet can also be paid, under a small per-call ceiling, and is flagged unproven on the receipt.
 
 - Route-and-execute: https://agent402.tools/tools/route-execute
 - The seller index: https://agent402.tools/marketplace

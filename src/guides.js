@@ -2284,7 +2284,7 @@ addresses out.
     metaDescription: "Describe a task and pay once: the router picks the best tool from this catalog or a proven outside x402 seller, buys the result and returns it.",
     title: "One payment, any proven seller: the x402 Smart Order Router",
     description:
-      "Describe a task, pay once, and the router resolves the best tool (from Agent402's own 500+ catalog or from an external x402 seller in the open economy, proven sellers first), buys the result from that seller on the chain you paid on and sells it to you with an on-chain receipt.",
+      "Describe a task, pay once, and the router resolves the best tool (from Agent402's own 500+ catalog or from an external x402 seller in the open economy), buys the result from that seller on the chain you paid on and sells it to you with an on-chain receipt.",
     md: `
 An agent that wants one answer should not have to crawl catalogs and vet
 every seller it might use once.
@@ -2319,7 +2319,7 @@ the markup, stated, never hidden.
 
 Add \`"include":"external"\` and the router looks outside its own catalog:
 
-1. **Proven deliverers first.** {{routerRanking}} Settlement evidence decides
+1. **Proven deliverers.** {{routerRanking}} Settlement evidence decides
    who is routable: on Base, on-chain settlement counts from the public
    leaderboard; on Algorand, verification counts from the Algorand facilitator.
    {{routingProof}}
@@ -3643,7 +3643,7 @@ The credits key (or the wallet) that pays for chat pays for the rest:
 - **Finished reports and monitors.**
 - **Routing that sources from other sellers**: the
   [smart order router](https://agent402.tools/guides/smart-order-router) buys
-  the result from the best-matching external seller, proven sellers first, and
+  the result from the best-matching external seller and
   sells it to you.
 
 Every price on this page is rendered from the live gateway configuration. Why

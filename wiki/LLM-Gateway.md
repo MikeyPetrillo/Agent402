@@ -232,8 +232,8 @@ Two companion tools close the loop: `POST /api/route/execute` ($0.01, with
 best tool and runs it in one paid call, including, with `include:"external"`,
 tools sold by **other x402 sellers** (it routes on proven on-chain settled
 volume, with one exception: a Base or Solana seller with no history yet is
-tried only after every proven candidate, under a small per-call ceiling (on Base,
-also a daily cap per seller), and flagged unproven on the receipt: buys the result from them **on the chain you paid
+can also be paid, under a small per-call ceiling (on Base,
+also a daily cap per seller), and is flagged unproven on the receipt: buys the result from them **on the chain you paid
 on** (Base, Solana, Algorand or Tempo) and sells it to you; see the
 [Smart Order Router guide](https://agent402.tools/guides/smart-order-router)), and
 `POST /api/my-usage` ($0.005) returns the **paying wallet's own** purchase

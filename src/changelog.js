@@ -3116,7 +3116,7 @@ const ENTRIES = [
     title: "Payment libraries on x402 2.30, a wider unproven lane, one spend workflow",
     items: [
       "Payments: the x402 libraries are 2.30.0 and mppx 0.17.1. A money or identity check that runs before verify or settle and fails refuses the payment with a 402 and charges nothing; a Tempo charge whose broadcast is rejected as a replay recovers its receipt instead of answering a new 402.",
-      "Router: on Base an unproven seller is tried at a higher per-call ceiling, only after every proven candidate, paid at its own live 402's payTo, under a daily cap per seller and one across all unproven sellers.",
+      "Router: on Base an unproven seller is tried at a higher per-call ceiling, paid at its own live 402's payTo, under a daily cap per seller and one across all unproven sellers.",
       "Router: the unproven lane's terms name only the daily caps that are switched on, and the seller-trust and seller-dossier examples show the lane as the tool answers on a default host.",
       "Tools: linkedin-article takes images only from fast-tier links its resizer can read; the fast tier still serves WebP to buyers.",
       "Router: the per-seller unproven cap keys a path-scoped seller on its origin plus prefix, so tenants on one host keep their own day; each cap window keeps a running sum, rebuilt from the window when invalid and at least daily, so an older build during a deploy overlap cannot drift the cap.",
@@ -3525,7 +3525,7 @@ const ENTRIES = [
     date: "2026-09-30",
     title: "New Base sellers can be routed before they have settlement history",
     items: [
-      "The router pays Base sellers with settlement history above the floor. A seller below it is now tried too, under a small per-call ceiling, only after every proven seller for the task, only at the wallet its own live 402 names, and flagged unproven on the buyer's receipt. Solana has had the same tier since 2026-09-01.",
+      "The router pays Base sellers with settlement history above the floor. A seller below it is now tried too, under a small per-call ceiling, only at the wallet its own live 402 names, and flagged unproven on the buyer's receipt. Solana has had the same tier since 2026-09-01.",
       "The index shows it: a Base verdict of settlement_required carries unprovenTier when the floor is the only thing in the way and the route's price is within the ceiling.",
       "When a seller's manifest cannot be read and the crawl falls back to its OpenAPI, `agents.json` or `llms.txt`, the seller record now names each file that gave nothing and why (fallbackErrors).",
       "/revenue: the MPP table shows outside dollars per rail. Base and Celo MPP payments settle as x402 USDC and are counted in the x402 table.",
