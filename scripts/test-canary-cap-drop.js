@@ -17,6 +17,12 @@
 //      402 and not named cut, a live option with no leg, and one whose leg
 //      did not run are each named; a Gateway accept is listed as having no
 //      leg; with everything present and run, nothing is named.
+//   6. The rail plan (scripts/lib/canary-rail-plan.js): a leg the run skips
+//      by design (Celo off the one-a-day run) is listed as skipped with its
+//      reason, never as not run; with the switch on the same absence is
+//      still not run (the control), and a rail that is not set up (Ink with
+//      no switch) is never excused. paid-canary's legs and its audit read
+//      the one plan.
 //
 //   node scripts/test-canary-cap-drop.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
@@ -24,6 +30,7 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { readCapDrop, capDropVerdict, missingOptionOutcome, CASHCAT_OPTION, LNBTC_OPTION, BATCH_OPTION, BATCH_LEG_KEY, expectedOptions, liveOptions, legFor, auditOfferedOptions, OPTIONS_WITHOUT_LEG } from "./lib/canary-cap-drop.js";
 import { CAP_DROP_FIRST, ACCEPTED_TAIL_CUTS } from "../src/accepts-cap.js";
+import { canaryRailPlan, CELO_SKIP_REASON } from "./lib/canary-rail-plan.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.log(`FAIL - ${m}`); } };
@@ -117,9 +124,35 @@ const info = (word, options) => ({ word, options });
   ok(auditOfferedOptions({ expected, live, capInfo: info("none", []), legsRan: ran.filter((k) => k !== BATCH_LEG_KEY) }).notRun.join() === BATCH_OPTION, "the channel in the live 402 with no verdict from its leg: not run");
   ok(auditOfferedOptions({ expected, live: new Set([...live, "foo@eip155:8453"]), capInfo: info("none", []), legsRan: ran }).noLeg.join() === "foo@eip155:8453", "an option no leg pays and no reason excuses: no leg");
   const src = readFileSync(new URL("./paid-canary.js", import.meta.url), "utf8");
-  ok(/auditOfferedOptions\(\{ expected: expectedOptions\(kinds\), live: liveOptions\(pr\?\.accepts\), capInfo: await capDropInfo\(\), legsRan \}\)/.test(src), "paid-canary runs the audit on the live /api/hash 402 against /api/pricing's acceptKinds");
+  ok(/auditOfferedOptions\(\{ expected: expectedOptions\(kinds\), live: liveOptions\(pr\?\.accepts\), capInfo: await capDropInfo\(\), legsRan, skippedByDesign: RAIL_PLAN\.skippedByDesign \}\)/.test(src), "paid-canary runs the audit on the live /api/hash 402 against /api/pricing's acceptKinds");
   for (const k of ["missing", "noLeg", "notRun"]) ok(new RegExp(`if \\(a\\.${k}\\.length\\) railFail\\("offered-options"`).test(src), `paid-canary fails the run on ${k}`);
   ok(/legsRan\.add\(key\);\n\}/.test(src), "every noteRail verdict counts as a leg that ran");
+}
+
+// ---- 6. the rail plan ------------------------------------------------------
+{
+  const CELO = "exact@eip155:42220", INK = "exact@eip155:57073";
+  const expected = new Set(["exact@eip155:8453", CELO, INK]);
+  const live = new Set(expected);
+  const ran = ["base"];
+  const off = canaryRailPlan({ CANARY_CELO: "false", CANARY_INK: "false" });
+  ok(off.due("celo") === false && off.due("mpp-celo") === false && off.due("base") === true && off.due("polygon") === true, "plan: CANARY_CELO=false turns both Celo legs off and leaves every other leg due");
+  ok(off.skippedByDesign.celo === CELO_SKIP_REASON && off.skippedByDesign["mpp-celo"] === CELO_SKIP_REASON, "plan: the Celo skip carries its reason");
+  ok(!("ink" in off.skippedByDesign) && off.due("ink") === false, "plan: Ink with no switch is off but never a skip by design");
+  const a = auditOfferedOptions({ expected, live, capInfo: info("none", []), legsRan: ran, skippedByDesign: off.skippedByDesign });
+  ok(!a.notRun.includes(CELO) && a.skipped.length === 1 && a.skipped[0].option === CELO && a.skipped[0].leg === "celo" && a.skipped[0].reason === CELO_SKIP_REASON, "audit: Celo in the live 402 on a run that skips it by design is skipped with the reason, not not-run (run 49325821312's false failure)");
+  ok(a.notRun.join() === INK, "audit: Ink offered with no switch is still not run (a rail with no leg is never excused)");
+  const on = canaryRailPlan({});
+  ok(on.due("celo") && on.due("mpp-celo") && !Object.keys(on.skippedByDesign).length, "control: unset switches (a hand run) run every by-design leg and skip nothing");
+  const b = auditOfferedOptions({ expected, live, capInfo: info("none", []), legsRan: ran, skippedByDesign: on.skippedByDesign });
+  ok(b.notRun.includes(CELO) && !b.skipped.length, "control: Celo due and silent is still not run");
+  ok(auditOfferedOptions({ expected, live, capInfo: info("none", []), legsRan: [...ran, "celo"], skippedByDesign: off.skippedByDesign }).skipped.length === 0, "a leg that ran is never reported skipped");
+  ok(auditOfferedOptions({ expected, live, capInfo: info("none", []), legsRan: ran, skippedByDesign: { celo: "" } }).notRun.includes(CELO), "a skip with no reason excuses nothing");
+  const src = readFileSync(new URL("./paid-canary.js", import.meta.url), "utf8");
+  ok(/const RAIL_PLAN = canaryRailPlan\(process\.env\);/.test(src), "paid-canary builds the one plan from the workflow's switches");
+  ok(/\]\.filter\(\(leg\) => RAIL_PLAN\.due\(leg\.key\)\)\) \{/.test(src) && /const CELO_DUE = RAIL_PLAN\.due\("mpp-celo"\);/.test(src), "the pinned legs and the MPP Celo leg run from the plan");
+  ok(/skippedByDesign: RAIL_PLAN\.skippedByDesign \}\)/.test(src), "the audit reads the same plan's skips");
+  ok(!/process\.env\.CANARY_(CELO|INK|BNB)/.test(src), "no leg reads a rail switch around the plan");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
