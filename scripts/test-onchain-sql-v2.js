@@ -14,9 +14,11 @@
 //   - no column types for the rows: nothing read, columnTypesRead false;
 //   - the type read: sent only after an answered query with integer text,
 //     inside the call's budget, reading no rows; kept per query text; its
-//     failure serves the rows as sent; the lean tier sends none;
+//     failure serves the rows as sent; the lean tier sends the same one
+//     read and no more;
 //   - the v1 routes' answers to the same replies unchanged, field for field;
-//   - the catalog entries (prices equal to v1, wallet-only, metered,
+//   - the catalog entries (onchain-sql-v2 at onchain-sql's price,
+//     onchain-sql-lean-v2 at its own price for a query and a type read, wallet-only, metered,
 //     repeat-use, the unread share under their own slug).
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { generateKeyPairSync } from "node:crypto";
@@ -42,7 +44,7 @@ const v1 = tool("onchain-sql"), v2 = tool("onchain-sql-v2"), lean1 = tool("oncha
 const d1 = def("onchain-sql"), d2 = def("onchain-sql-v2"), l1 = def("onchain-sql-lean"), l2 = def("onchain-sql-lean-v2");
 ok(d2?.route === "POST /api/onchain-sql-v2" && l2?.route === "POST /api/onchain-sql-lean-v2", "the v2 routes are served beside the v1 routes");
 ok(d1?.route === "POST /api/onchain-sql" && l1?.route === "POST /api/onchain-sql-lean", "control: the v1 routes are where they were");
-ok(d2.price === d1.price && l2.price === l1.price, `v2 sells at the v1 prices (${d2.price}, ${l2.price})`);
+ok(d2.price === d1.price && l1.price === kit.SQL_LEAN_PRICE && l2.price === kit.SQL_LEAN_V2_PRICE && l2.price !== l1.price, `onchain-sql-v2 sells at onchain-sql's price; onchain-sql-lean-v2 at its own price, not the v1 lean price (${d2.price}, ${l2.price})`);
 for (const s of ["onchain-sql-v2", "onchain-sql-lean-v2"]) {
   ok(WALLET_ONLY_SLUGS.has(s) && METERED_SLUGS.has(s) && isRepeatUseSlug(s) && !isComputePayable(def(s)), `${s}: wallet-only, kept out of the keyless sweeps, a repeat-use tool, no proof-of-work tier`);
 }
@@ -126,11 +128,21 @@ sent = [];
 const leanKept = await lean2(SQL);
 ok(leanKept.rows[0].txs === 123456 && leanKept.columnTypesRead === true && leanKept.maxRows === SQL_LEAN_MAX_ROWS && sent.length === 1, "onchain-sql-lean-v2: reads types kept from onchain-sql-v2's read of the same query, still one query sent");
 
-// The lean tier sends one query: with no kept types its rows are served as sent.
+// The lean tier sends the buyer's query once and, with no kept types, the
+// same one type read as onchain-sql-v2.
 fresh();
 const b2 = await lean2(SQL);
-ok(kit.SQL_LEAN_V2_TYPE_READS === 0 && sent.length === 1 && b2.rows[0].txs === "123456" && b2.columnTypesRead === false && b2.integerColumns.length === 0, `onchain-sql-lean-v2: no kept types, no second query, rows as sent and columnTypesRead false (${sent.length} sent)`);
-ok(/sends no query beyond its one/.test(def("onchain-sql-lean-v2").description) && /one more query inside the call's query budget/.test(def("onchain-sql-v2").description), "the descriptions say how each v2 tier reads the column types");
+ok(kit.SQL_LEAN_V2_TYPE_READS === 1 && sent.length === 2 && !isTypeRead(sent[0]) && isTypeRead(sent[1]) && b2.rows[0].txs === 123456 && b2.columnTypesRead === true && JSON.stringify(b2.integerColumns) === '["txs","big"]' && b2.maxRows === SQL_LEAN_MAX_ROWS, `onchain-sql-lean-v2: no kept types, one type read, a count as a number (${sent.length} sent, ${JSON.stringify(b2.rows[0].txs)})`);
+sent = [];
+const b2again = await lean2(SQL);
+ok(b2again.rows[0].txs === 123456 && b2again.columnTypesRead === true && sent.length === 1, `onchain-sql-lean-v2: the same query again reads its kept types, one query sent (${sent.length})`);
+fresh(); types = () => J(503, { errorMessage: "unavailable" });
+const b2failed = await lean2(SQL);
+ok(b2failed.rows[0].txs === "123456" && b2failed.columnTypesRead === false && b2failed.integerColumns.length === 0 && sent.length === 2, `onchain-sql-lean-v2: a failed type read serves the rows as sent and sends nothing more (${sent.length} sent)`);
+fresh(); data = () => J(422, { errorMessage: "Syntax error" });
+const b2refused = await lean2(SQL).catch((x) => x);
+ok(b2refused?.statusCode === 422 && sent.length === 1, `onchain-sql-lean-v2: a refused buyer query sends no type read (${sent.length} sent)`);
+ok(def("onchain-sql-lean-v2").description.includes("one more query inside the call's query budget") && def("onchain-sql-v2").description.includes("one more query inside the call's query budget") && !/sends no query beyond its one/.test(def("onchain-sql-lean-v2").description), "both v2 descriptions say the column types are read with one more query");
 
 // The type read fails: the answer is served as the service sent it.
 for (const [label, reply] of [["refused 422", () => J(422, { errorMessage: "Unknown function toTypeName" })], ["a 503", () => J(503, { errorMessage: "unavailable" })], ["missing a column", () => J(200, { result: [{ agent402_type_0: "UInt64" }] })], ["no rows", () => J(200, { result: [] })]]) {

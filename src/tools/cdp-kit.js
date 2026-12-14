@@ -547,7 +547,6 @@ const SQL_V2_TYPE_READ = "The query service sends rows without column types, so 
 // The column types of one query text are kept this long (sqlColumnTypes).
 const SQL_TYPE_CACHE_HOURS = 6;
 export const SQL_TYPE_CACHE_MS = SQL_TYPE_CACHE_HOURS * 60 * 60 * 1000;
-const SQL_LEAN_V2_TYPE_READ = `The query service sends rows without column types, and this tier sends no query beyond its one: it reads the column types kept from an onchain-sql-v2 read of the same query text in the last ${SQL_TYPE_CACHE_HOURS} hours, else it serves the rows as the service sent them with columnTypesRead false.`;
 const SQL_WINDOW_SENTENCE = `A plain row select on solana.instructions over more than a day whose whole range runs past the query service's time window is read one UTC day at a time and merged in order, at most ${SQL_WINDOW_MAX_QUERIES} queries per call including the whole-range send, so up to ${SQL_WINDOW_DAYS_PER_CALL} ${SQL_WINDOW_DAYS_PER_CALL === 1 ? "day" : "days"} per call; windowed.stoppedBy and the note give the next block_time range to send.`;
 // What a day-by-day read is charged, stated wherever a buyer reads before buying.
 // The page's short form of the rule (the full one is in the description).
@@ -1626,6 +1625,10 @@ function sqlRun(route) {
 // cost floor rule for one query (scripts/test-pricing-margin.js).
 export const SQL_LEAN_MAX_ROWS = 100;
 export const SQL_LEAN_PRICE = "$0.015";
+// onchain-sql-lean-v2 sends the buyer's query once and, like onchain-sql-v2,
+// one type read when its rows hold integer-looking text, so its price is held
+// to two queries plus a settlement (scripts/test-pricing-margin.js).
+export const SQL_LEAN_V2_PRICE = "$0.030";
 const leanRefusal = (why, queries, names = LEAN_V1) => {
   const e = bad(`${why} ${names.self} sends one query and returns at most ${SQL_LEAN_MAX_ROWS} rows: narrow the query (a LIMIT, fewer or narrower columns, a shorter block_time range), or send it to ${names.full}, which can recover a large result and read a long solana.instructions range a day at a time.${notChargedHere()}`, 422);
   e.hint = "narrow-query"; e.leanLimit = true;
@@ -1768,11 +1771,11 @@ export const SQL_TYPE_READ_MS = 6_000;
 const SQL_TYPE_CACHE_MAX = 500;
 const SQL_TYPE_READ_MAX_COLUMNS = 200;
 const SQL_TYPE_ALIAS = "agent402_type_";
-// onchain-sql-lean-v2 sends this many type reads beyond its one query. At 0
-// it reads only types kept from an earlier read of the same query text: a
-// second send per call is a price decision (scripts/test-pricing-margin.js
-// holds the lean tier to one query).
-export const SQL_LEAN_V2_TYPE_READS = 0;
+// onchain-sql-lean-v2 sends this many type reads beyond its one query: the
+// one type read sqlColumnTypes sends for onchain-sql-v2. Its price is held to
+// that count (SQL_LEAN_V2_PRICE, scripts/test-pricing-margin.js), so a change
+// here is a price decision.
+export const SQL_LEAN_V2_TYPE_READS = 1;
 const sqlTypeCache = new Map(); // digest -> { at, columns }
 export function _clearSqlTypeCacheForTest() { sqlTypeCache.clear(); }
 /** The row keys in column order (the first row's order, then any others). */
@@ -2133,16 +2136,16 @@ export const CDP_TOOLS = [
     name: "Onchain SQL lean v2 (integer columns as numbers)",
     slug: "onchain-sql-lean-v2",
     category: "wallet",
-    price: SQL_LEAN_PRICE,
+    price: SQL_LEAN_V2_PRICE,
     description:
-      `Version 2 of onchain-sql-lean: one query sent to the query service and up to ${SQL_LEAN_MAX_ROWS} rows per call, with integer columns given as JSON numbers. ${SQL_V2_NUMBERS} ${SQL_LEAN_V2_TYPE_READS ? SQL_V2_TYPE_READ : SQL_LEAN_V2_TYPE_READ} The same read-only SQL over indexed, decoded Base and Solana data (base.events, base.transactions, base.blocks, base.decoded_user_operations, base.transaction_attributions, solana.instructions filtered by block_time); a larger result is cut at ${SQL_LEAN_MAX_ROWS} and says so. No recovery runs and no day windows: a query that would need one is answered 422 with what to change. For larger results or long solana.instructions ranges, use onchain-sql-v2.`,
+      `Version 2 of onchain-sql-lean: the query sent once to the query service and up to ${SQL_LEAN_MAX_ROWS} rows per call, with integer columns given as JSON numbers. ${SQL_V2_NUMBERS} ${SQL_V2_TYPE_READ} The same read-only SQL over indexed, decoded Base and Solana data (base.events, base.transactions, base.blocks, base.decoded_user_operations, base.transaction_attributions, solana.instructions filtered by block_time); a larger result is cut at ${SQL_LEAN_MAX_ROWS} and says so. No recovery runs and no day windows: a query that would need one is answered 422 with what to change. For larger results or long solana.instructions ranges, use onchain-sql-v2.`,
     tags: [...SHARED_TAGS, "sql", "analytics", "onchain-data", "base", "solana", "clickhouse", "lean", "v2"],
     discovery: {
       bodyType: "json",
       input: { sql: "SELECT COUNT(*) AS txs FROM base.transactions WHERE block_number > 0 LIMIT 1" },
       inputSchema: {
         properties: {
-          sql: { type: "string", maxLength: 60000, description: `Read-only SELECT (ClickHouse dialect, max ${SQL_MAX_CHARS.toLocaleString("en-US")} chars), the same tables and rules as onchain-sql (fetch onchain-sql-schema once). Returns up to ${SQL_LEAN_MAX_ROWS} rows; a larger result is cut and marked truncated. One query is sent. Integer columns come back as JSON numbers (integerColumns names them); a column holding a value past 2^53 - 1 comes back as exact text in every row (integersAsText names it).` },
+          sql: { type: "string", maxLength: 60000, description: `Read-only SELECT (ClickHouse dialect, max ${SQL_MAX_CHARS.toLocaleString("en-US")} chars), the same tables and rules as onchain-sql (fetch onchain-sql-schema once). Returns up to ${SQL_LEAN_MAX_ROWS} rows; a larger result is cut and marked truncated. The query is sent once, with no recovery run. Integer columns come back as JSON numbers (integerColumns names them); a column holding a value past 2^53 - 1 comes back as exact text in every row (integersAsText names it).` },
           cacheSeconds: { type: "number", description: "Accept cached results up to this old (max 900)." },
         },
         required: ["sql"],
