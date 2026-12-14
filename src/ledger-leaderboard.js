@@ -224,7 +224,7 @@ export function ledgerLeaderboardPage(baseUrl, snapshot, { stats, walletAddress,
     })
     .join("\n      ");
 
-  const warmingHtml = `<div style="padding:40px 20px;text-align:center;color:var(--on-panel-faint);font-family:var(--font-mono);font-size:var(--fs-sm);">Warming up - first snapshot in progress. Refresh in a few seconds.</div>`;
+  const warmingHtml = `<div style="padding:40px 20px;text-align:center;color:var(--on-panel-faint);font-family:var(--font-mono);font-size:var(--fs-sm);">Warming up: first snapshot in progress. Refresh in a few seconds.</div>`;
 
   const metaRowsHtml = meta
     .map(([label, value]) => `<tr style="border-bottom:1px solid var(--panel-rule);"><th scope="row" style="text-align:left;font-weight:400;padding:10px 18px;color:var(--on-panel-faint);">${esc(label)}</th><td style="padding:10px 18px;text-align:right;color:var(--on-panel);">${esc(value)}</td></tr>`)
@@ -328,7 +328,7 @@ ${solanaSectionHtml(solana)}
         <h2 class="lb-h2" style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 14px;color:var(--on-panel);">Want a row here?</h2>
         <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 26px;max-width:64ch;">Serve x402 challenges, register your origin, and the crawler picks you up on the next pass. Listing is free and nothing is deducted from your price.</p>
         <div style="display:flex;gap:11px;flex-wrap:wrap;">
-          <a class="btn btn-primary on-panel ml-cta" href="/sell">List your API - free →</a>
+          <a class="btn btn-primary on-panel ml-cta" href="/sell">List your API free →</a>
           <a class="btn btn-secondary on-panel ml-cta" href="/what-is-x402">x402 and MPP on Agent402</a>
         </div>
       </div>

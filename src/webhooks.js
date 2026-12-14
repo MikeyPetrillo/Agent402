@@ -60,7 +60,7 @@ export function webhooksPage(baseUrl) {
         </div>
         <div style="background:var(--card);border:1px solid var(--hairline);padding:20px 22px;border-radius:var(--radius);">
           <h3 style="font-weight:600;font-size:var(--fs-lg);margin:0 0 8px;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;">Wallet-keyed state <span style="display:inline-block;background:var(--panel);color:var(--accent-lit);font-size:var(--fs-xs);font-weight:700;padding:2px 8px;font-family:var(--font-mono);">Available</span></h3>
-          <p style="color:var(--muted);font-size:var(--fs-md);line-height:1.6;margin:0;">Use the memory tools (<code style="font-family:var(--font-mono);background:var(--paper);padding:1px 5px;font-size:var(--fs-code-inline);">memory-write</code>, <code style="font-family:var(--font-mono);background:var(--paper);padding:1px 5px;font-size:var(--fs-code-inline);">memory-read</code>) to persist intermediate results across tool calls. Your wallet address is your identity - no accounts needed.</p>
+          <p style="color:var(--muted);font-size:var(--fs-md);line-height:1.6;margin:0;">Use the memory tools (<code style="font-family:var(--font-mono);background:var(--paper);padding:1px 5px;font-size:var(--fs-code-inline);">memory-write</code>, <code style="font-family:var(--font-mono);background:var(--paper);padding:1px 5px;font-size:var(--fs-code-inline);">memory-read</code>) to persist intermediate results across tool calls. Your wallet address is your identity, no accounts needed.</p>
         </div>
       </div>
 
@@ -117,9 +117,9 @@ await paid.call("memory-write", { key: "example-title", value: page.title });`, 
 
       <h2 id="related" style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);letter-spacing:-.02em;margin:0 0 12px;">Related</h2>
       <p style="color:var(--muted);line-height:1.7;margin:0;">
-        <a href="/workflows" style="color:var(--accent);text-decoration:underline;text-underline-offset:3px;">Workflow examples</a> - see how tools chain together<br>
-        <a href="/quickstart" style="color:var(--accent);text-decoration:underline;text-underline-offset:3px;">Quickstart</a> - get your first call working in 60 seconds<br>
-        <a href="/docs" style="color:var(--accent);text-decoration:underline;text-underline-offset:3px;">Documentation</a> - full API reference
+        <a href="/workflows" style="color:var(--accent);text-decoration:underline;text-underline-offset:3px;">Workflow examples</a>: see how tools chain together<br>
+        <a href="/quickstart" style="color:var(--accent);text-decoration:underline;text-underline-offset:3px;">Quickstart</a>: get your first call working in 60 seconds<br>
+        <a href="/docs" style="color:var(--accent);text-decoration:underline;text-underline-offset:3px;">Documentation</a>: full API reference
       </p>
     </div>
   </div>

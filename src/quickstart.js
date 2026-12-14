@@ -97,7 +97,7 @@ ${CLAUDE_CODE_ADD_COMMAND}</code></pre></div>
 <!-- Panel: curl / HTTP -->
 <div class="qs-panel" id="panel-curl" role="tabpanel">
 <h2>Call any tool with curl</h2>
-<p class="qs-oneliner">Standard HTTP - send JSON, get JSON back. No SDK required.</p>
+<p class="qs-oneliner">Standard HTTP: send JSON, get JSON back. No SDK required.</p>
 
 <span class="qs-label">Web search, then a cited answer: see each 402 quote (free)</span>
 <div class="ml-code" style="margin:0 0 20px"><pre><code>curl -i "https://agent402.tools/api/search?q=x402+payment+protocol+adoption&amp;count=5"
@@ -236,7 +236,7 @@ const { tools, execute } = await agent402Toolkit({ slugs: ["hash", "markdown-to-
 <!-- Panel: Pay with USDC -->
 <div class="qs-panel" id="panel-usdc" role="tabpanel">
 <h2>Pay directly with USDC (x402)</h2>
-<p class="qs-oneliner">Use the x402 protocol for on-chain payment - no API keys, no accounts. This snippet pays on Base or any EVM rail the 402 offers; Solana, Stellar and Algorand need their own scheme (see <a href="/docs/Paying-with-x402">Paying with x402</a>).</p>
+<p class="qs-oneliner">Use the x402 protocol for on-chain payment, no API keys, no accounts. This snippet pays on Base or any EVM rail the 402 offers; Solana, Stellar and Algorand need their own scheme (see <a href="/docs/Paying-with-x402">Paying with x402</a>).</p>
 
 <span class="qs-label">Install</span>
 <div class="ml-code" style="margin:0 0 20px"><pre><code>npm install @x402/fetch @x402/core @x402/evm viem</code></pre></div>

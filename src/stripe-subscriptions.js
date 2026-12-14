@@ -63,7 +63,7 @@ export const MONITOR_PRODUCTS_ALL = {
   "insider-monitor": {
     label: "Insider flow watch", price: 500, kind: "insider", slug: "insider-report",
     inputField: "ticker", inputLabel: "a US stock ticker",
-    blurb: "We watch Form 4 filings against this company every day and email you a fresh insider-flow report - buys, sells, who and how much - when a new filing lands.",
+    blurb: "We watch Form 4 filings against this company every day and email you a fresh insider-flow report (buys, sells, who and how much) when a new filing lands.",
   },
   "research-monitor": {
     label: "Research question watch", price: 500, kind: "research", slug: "research",

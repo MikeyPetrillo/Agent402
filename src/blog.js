@@ -110,7 +110,7 @@ export const BLOG_POSTS = [
 <ul>
   <li><strong>Agentic payments</strong> is the plumbing: a wire format that lets one program pay another per request. HTTP 402 names a price, the client answers with a signed stablecoin payment, the server verifies, settles and delivers. <a href="/what-is-x402">x402</a> and <a href="/what-is-mpp">MPP</a> are the two open, HTTP-native standards for it.</li>
   <li><strong>Agentic commerce</strong> is the whole market of agents paying for what they use: goods, services, tools and data. It runs from a shopping assistant completing a checkout a person asked for to an agent paying per call, over x402 or MPP, for one tool run or one piece of data. Agent402 serves the per-call part: tools and data an agent pays for one request at a time.</li>
-  <li><strong>Agentic finance</strong> is the applied finance layer of agentic commerce: the machine-to-machine economy that forms on top of the plumbing once thousands of agents and sellers transact: price discovery, routing between competing sellers, reliability signals, spend controls, receipts, and transparent revenue - operated by and for autonomous software.</li>
+  <li><strong>Agentic finance</strong> is the applied finance layer of agentic commerce: the machine-to-machine economy that forms on top of the plumbing once thousands of agents and sellers transact: price discovery, routing between competing sellers, reliability signals, spend controls, receipts, and transparent revenue, operated by and for autonomous software.</li>
 </ul>
 
 <p>The practical test, borrowed from <a href="/what-is-x402#agentic">the x402 explainer</a>: could the software complete the purchase with no human awake? If a human has to approve, register, or paste a key, it is not agentic. Agentic finance is the same test applied to a whole market rather than to one payment.</p>
@@ -119,7 +119,7 @@ export const BLOG_POSTS = [
 
 <p>An agent working a real task needs something it cannot answer from memory: a live page, a filing, a conversion, an address on a chain. It sends a plain HTTP request. The server answers <code>402 Payment Required</code> and, in the response headers, quotes a price: which asset, which chain, which recipient, how much, valid until when. On x402 that quote is a <code>PAYMENT-REQUIRED</code> header; on MPP it is a <code>WWW-Authenticate: Payment</code> challenge. A dual-stack server carries both on the same 402 at the same price.</p>
 
-<p>The agent's wallet signs an authorization for exactly that amount - on the EVM rails an <a href="/glossary#eip-3009">EIP-3009</a> authorization, so it pays no gas and its key never leaves the client - and repeats the identical request with the credential attached. The server verifies it, runs the tool, settles the payment on chain through a <a href="/glossary#facilitator">facilitator</a> (or, for MPP's native Tempo method, through Tempo's relay), and returns the answer with a <a href="/glossary#payment-receipt">receipt</a> that ties this payment to this response.</p>
+<p>The agent's wallet signs an authorization for exactly that amount: on the EVM rails an <a href="/glossary#eip-3009">EIP-3009</a> authorization, so it pays no gas and its key never leaves the client, and repeats the identical request with the credential attached. The server verifies it, runs the tool, settles the payment on chain through a <a href="/glossary#facilitator">facilitator</a> (or, for MPP's native Tempo method, through Tempo's relay), and returns the answer with a <a href="/glossary#payment-receipt">receipt</a> that ties this payment to this response.</p>
 
 <p>Two round trips, a couple of seconds, a fraction of a cent. Nothing to sign up for means nothing to leak, and one receipt per call means an agent's spend is legible line by line.</p>
 
@@ -152,7 +152,7 @@ export const BLOG_POSTS = [
 
 <ul>
   <li>The <a href="/agentic-finance">Agentic Finance (AIFI)</a> category page, with the definition and where Agent402 sits.</li>
-  <li>The <a href="/glossary">glossary</a>: every term above - 402, facilitator, EIP-3009, receipt, settlement, rails, dual-stack, PoW tier, SOR, tollbooth - defined once, each with its own anchor.</li>
+  <li>The <a href="/glossary">glossary</a>: every term above (402, facilitator, EIP-3009, receipt, settlement, rails, dual-stack, PoW tier, SOR, tollbooth), defined once, each with its own anchor.</li>
   <li><a href="/what-is-x402">x402 and MPP on Agent402</a> and <a href="/what-is-mpp">MPP on Agent402</a> for the two wires in depth.</li>
   <li><a href="/docs#add">Add Agent402 to your agent</a>, or <a href="/sell">put a price on your own API</a>. Both are free to start.</li>
 </ul>`,
@@ -161,12 +161,12 @@ export const BLOG_POSTS = [
     slug: "why-we-built-agent402",
     date: "2026-06-23",
     title: "Why we built Agent402",
-    excerpt: "Agents need deterministic tools they can trust. We built Agent402 to give them exactly that - no API keys, no per-key quotas, just x402 micropayments for every call.",
+    excerpt: "Agents need deterministic tools they can trust. We built Agent402 to give them exactly that, no API keys, no per-key quotas, just x402 micropayments for every call.",
     body: `<p><em>Correction (2026-10-02): this post described the catalog as it stood in June 2026. It now also sells model-backed products (the /v1 model gateway, the report products, media and answer tools), each marked <code>modelBacked</code> on <a href="/api/pricing">/api/pricing</a>; the determinism described below is true of the utility tools.</em></p>
 
 <p>Most tool APIs were designed for human developers: sign up, get an API key, read the docs, handle auth, manage quotas. That friction is invisible to a person, but it's a wall for an autonomous agent.</p>
 
-<p>We built Agent402 around a simple idea: <strong>every tool should be callable with a single HTTP request and a micropayment</strong>. No registration, no API keys, no OAuth flows. The x402 protocol makes this possible - the agent's wallet <em>is</em> its identity, and payment <em>is</em> authorization.</p>
+<p>We built Agent402 around a simple idea: <strong>every tool should be callable with a single HTTP request and a micropayment</strong>. No registration, no API keys, no OAuth flows. The x402 protocol makes this possible: the agent's wallet <em>is</em> its identity, and payment <em>is</em> authorization.</p>
 
 <h2>Why deterministic?</h2>
 
@@ -185,7 +185,7 @@ export const BLOG_POSTS = [
   <li><strong>Micropayments that actually work.</strong> A stablecoin payment on Base, or on any of the other chains listed at <a href="/api/rails">/api/rails</a>, settles in seconds for fractions of a cent in gas. <em>(Chain list updated 2026-10-11: it now points at the live rail list rather than naming chains, which were added after this post.)</em></li>
 </ul>
 
-<p>The result: an agent with a funded wallet can discover Agent402 tools via MCP, call them, and pay - all without a human ever creating an account.</p>
+<p>The result: an agent with a funded wallet can discover Agent402 tools via MCP, call them, and pay, all without a human ever creating an account.</p>
 
 <h2>Open source, self-hostable</h2>
 
@@ -200,7 +200,7 @@ export const BLOG_POSTS = [
     excerpt: "Most pure-CPU tools on Agent402 are free if you solve a small proof-of-work challenge. Here's how it works, why we built it, and what it means for agents.",
     body: `<p><em>Correction (2026-10-02): the catalog is 500+ tools, not over a thousand; free-tier tools are listed at their USDC price on <a href="/api/pricing">/api/pricing</a> with <code>computePayable: true</code>, not at $0.000; and <code>agent402-client</code> solves the challenge with <code>node:crypto</code>, not Web Crypto.</em></p>
 
-<p>Agent402 has 500+ tools, and many of them are pure CPU - no external API calls, no network I/O, just computation. Things like JSON formatting, hash generation, regex matching, unit conversion, and text analysis.</p>
+<p>Agent402 has 500+ tools, and many of them are pure CPU, no external API calls, no network I/O, just computation. Things like JSON formatting, hash generation, regex matching, unit conversion, and text analysis.</p>
 
 <p>For these tools, we offer a <strong>proof-of-work free tier</strong>: instead of paying USDC, the caller solves a small computational challenge. It's the same idea as Hashcash (the precursor to Bitcoin mining), adapted for API access control.</p>
 
@@ -212,7 +212,7 @@ export const BLOG_POSTS = [
   <li><strong>Submit the solution.</strong> The client re-sends the original request with the solution in an <code>X-Pow-Solution: &lt;token&gt;:&lt;nonce&gt;</code> header. The server verifies the solution (instant) and serves the result.</li>
 </ol>
 
-<p>Each solution is <strong>single-use and slug-scoped</strong> - it can only be used once, and only for the specific tool it was issued for. This prevents replay attacks and solution-sharing across tools.</p>
+<p>Each solution is <strong>single-use and slug-scoped</strong>: it can only be used once, and only for the specific tool it was issued for. This prevents replay attacks and solution-sharing across tools.</p>
 
 <h2>Why proof-of-work?</h2>
 
@@ -226,7 +226,7 @@ export const BLOG_POSTS = [
 
 <h2>Browser-side solving</h2>
 
-<p>The PoW challenge is plain sha256, so it is solvable anywhere: the <a href="/playground">playground</a> solves it in the browser with Web Crypto, and the <code>agent402-client</code> SDK solves it in Node with <code>node:crypto</code>. The SDK handles this automatically - it detects a 402 response, solves the challenge, and retries, all transparently. For agents using the MCP integration, the hosted server at <code>/mcp</code> handles PoW internally.</p>
+<p>The PoW challenge is plain sha256, so it is solvable anywhere: the <a href="/playground">playground</a> solves it in the browser with Web Crypto, and the <code>agent402-client</code> SDK solves it in Node with <code>node:crypto</code>. The SDK handles this automatically: it detects a 402 response, solves the challenge, and retries, all transparently. For agents using the MCP integration, the hosted server at <code>/mcp</code> handles PoW internally.</p>
 
 <h2>Which tools are free?</h2>
 
@@ -236,7 +236,7 @@ export const BLOG_POSTS = [
     slug: "catalog-milestone",
     date: "2026-06-23",
     title: "500+ tools and counting",
-    excerpt: "The Agent402 catalog passed the 500-tool mark - every one priced per call and callable with one HTTP request. What categories exist, how we got here, and what's coming next.",
+    excerpt: "The Agent402 catalog passed the 500-tool mark: every one priced per call and callable with one HTTP request. What categories exist, how we got here, and what's coming next.",
     body: `<p><em>Correction (2026-10-02): this post called every tool deterministic. The utility tools are; the catalog also holds model-backed tools (the /v1 model gateway, report products, media and answer tools), each marked <code>modelBacked</code> on <a href="/api/pricing">/api/pricing</a>.</em></p>
 
 <p>The Agent402 catalog passed the 500-tool mark. Each tool is priced per call and callable with a single HTTP request, and every tool CI can run without a third-party key is tested against its own example on every CI run. Here's a look at what's in the box.</p>
@@ -247,7 +247,7 @@ export const BLOG_POSTS = [
 
 <p><em>Updated 2026-10-11: the list below is rewritten to name only tools in the catalog today; several tools this post first listed have since been retired.</em></p>
 
-<p>The catalog spans 20+ categories, grouped into "kits" - each kit is a focused collection of related tools:</p>
+<p>The catalog spans 20+ categories, grouped into "kits": each kit is a focused collection of related tools:</p>
 
 <ul>
   <li><strong>Data processing:</strong> JSON (format, validate, query, diff, merge, flatten), CSV, XML and YAML conversion and validation</li>
@@ -269,7 +269,7 @@ export const BLOG_POSTS = [
 
 <h2>How we got here</h2>
 
-<p>We started with 50 tools in the first week. The approach was simple: pick a category, build 5-10 tools that cover the common tasks, write the CI test for each, and ship. Each kit follows the same pattern - a single file that exports an array of tool definitions with handlers.</p>
+<p>We started with 50 tools in the first week. The approach was simple: pick a category, build 5-10 tools that cover the common tasks, write the CI test for each, and ship. Each kit follows the same pattern: a single file that exports an array of tool definitions with handlers.</p>
 
 <p>The constraint that kept quality high: <strong>every tool CI can run without spending upstream must answer its own example input correctly in CI</strong>. If a tool can't pass that bar, it doesn't ship. (The metered tools, which need third-party keys, are covered by input probes instead.)</p>
 
@@ -293,10 +293,10 @@ export const BLOG_POSTS = [
 <p>The simplest way to connect: point your MCP client at <code>https://agent402.tools/mcp</code>. This endpoint exposes catalog tools plus a set of flagship tools:</p>
 
 <ul>
-  <li><strong>catalog.search</strong> - find tools by keyword or task description</li>
-  <li><strong>catalog.find</strong> - resolve a task to the best-matching tool</li>
-  <li><strong>catalog.call</strong> - execute any tool with input parameters</li>
-  <li><strong>server.describe</strong> - get platform info and capabilities</li>
+  <li><code>catalog.search</code>: find tools by keyword or task description</li>
+  <li><code>catalog.find</code>: resolve a task to the best-matching tool</li>
+  <li><code>catalog.call</code>: execute any tool with input parameters</li>
+  <li><code>server.describe</code>: get platform info and capabilities</li>
 </ul>
 
 <p>The hosted endpoint handles PoW challenges internally, so pure-CPU tools are effectively free through MCP. A wallet-only tool called on the connector without payment answers with a readable tool result that carries the MPP challenges in <code>_meta["org.paymentauth/payment-required"]</code>; an MPP client pays it by retrying with the credential in the call's <code>_meta["org.paymentauth/credential"]</code>. <em>(Updated 2026-10-11 to the connector's current answer; see <a href="/learn/mcp-payments">MCP payments</a>.)</em> <em>(Updated 2026-11-16: the same answer now carries an x402 payment offer as well, and an x402 MCP client pays it with the signed payment in the call's <code>_meta["x402/payment"]</code>.)</em></p>
@@ -328,7 +328,7 @@ export const BLOG_POSTS = [
 }</code></pre>
 <p><strong>Use a new wallet holding only a few dollars of USDC. Never your main wallet.</strong> ${getWalletHtml()}</p>
 
-<p>The npm package reads the live catalog from agent402.tools at startup and sends each call to the hosted API, signing the payment from your wallet underneath. It works with any MCP client that supports stdio transport - Claude Code, Cline, Continue, and others.</p>
+<p>The npm package reads the live catalog from agent402.tools at startup and sends each call to the hosted API, signing the payment from your wallet underneath. It works with any MCP client that supports stdio transport: Claude Code, Cline, Continue, and others.</p>
 
 <h2>Framework adapters</h2>
 
@@ -368,7 +368,7 @@ ${items}
 export function blogIndex(baseUrl) {
   const canonical = `${baseUrl}/blog`;
   const pageTitle = "Blog - Agent402";
-  const pageDesc = "News, deep-dives, and announcements from the Agent402 project - tools, models, x402 payments, and MCP integrations for autonomous agents.";
+  const pageDesc = "News, deep-dives, and announcements from the Agent402 project: tools, models, x402 payments, and MCP integrations for autonomous agents.";
 
   const jsonLd = {
     "@context": "https://schema.org",

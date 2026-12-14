@@ -204,14 +204,14 @@ const out = await a.call("hash", { text: "hello", algo: "sha256" });`, { name: "
 
       <!-- FREE -->
       <section>
-      ${H2("free", "Free tier - proof-of-work.")}
+      ${H2("free", "Free tier: proof-of-work.")}
       ${P(`The ${fmtNum(freeCount)} pure-CPU tools need no wallet: your machine solves a short sha256 puzzle instead of paying. Details: ${DOC_LINK("/docs/Paying-with-Compute", "Paying with compute")}.`)}
       <div style="border:1px solid var(--hairline);background:var(--card);font-family:var(--font-mono);font-size:var(--fs-sm);margin-bottom:44px;border-radius:var(--radius);"><div class="ml-ref-row"><span style="color:var(--ok);font-weight:700;">GET</span><span style="color:var(--ink);text-decoration:underline;text-underline-offset:3px;">/api/pow/challenge?slug=&lt;tool&gt;</span><span style="color:var(--faint);">solve, then resend with X-Pow-Solution</span></div></div>
       </section>
 
       <!-- GATEWAY -->
       <section>
-      ${H2("gateway", "/v1 - OpenAI-compatible LLM gateway.")}
+      ${H2("gateway", "/v1: OpenAI-compatible LLM gateway.")}
       ${P(`Point any OpenAI SDK at <code>base_url https://agent402.tools/v1</code> and pay per call, with no API key. These routes are model-backed. ${gatewayProductHtml({ receipts: receiptsServed() })} ${esc(meteredTimeoutSentence())} Wires: ${DOC_LINK("/docs/LLM-Gateway", "LLM Gateway")}.`)}
       <details class="doc-more"><summary>The /v1 routes and their prices</summary>
       <div style="font-family:var(--font-mono);font-size:var(--fs-sm);">
@@ -222,7 +222,7 @@ ${gateway.rows}
 
       ${catalog["POST /api/decide"] ? (() => { const c = decideConfig(); return `<!-- DECIDE -->
       <section>
-      ${H2("decide", "Decide - a plan for any job.")}
+      ${H2("decide", "Decide: a plan for any job.")}
       ${P(`Describe a job and get a call-ready plan, each step with its tool, price and fallbacks; third-party steps cost the seller's price plus a ${c.resaleMarginPct}% markup. Rules: ${DOC_LINK("/docs/Decide", "Decide")}.`)}
       <div style="border:1px solid var(--hairline);background:var(--card);font-family:var(--font-mono);font-size:var(--fs-sm);margin-bottom:44px;border-radius:var(--radius);">
         <div class="ml-ref-row" style="border-bottom:1px solid var(--hairline);"><span style="color:var(--accent);font-weight:700;">POST</span><span>/api/decide</span><span style="color:var(--faint);">quick $${c.prices.quick} &middot; plan $${c.prices.plan} &middot; full $${c.prices.full}</span></div>

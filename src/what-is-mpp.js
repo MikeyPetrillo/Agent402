@@ -25,8 +25,8 @@ const STEPS = [
 
 const FAQS = [
   { q: "What is the Machine Payments Protocol (MPP)?", a: "MPP is an open protocol, published as an IETF Internet-Draft, that lets software pay for web services per request using HTTP's standard authentication mechanism. A paid endpoint answers an unpaid request with status 402 and a WWW-Authenticate: Payment challenge naming a price; the client answers with a signed stablecoin payment in an Authorization: Payment header; the server verifies it, runs the request, settles the payment on-chain, and returns the result with a Payment-Receipt header naming the settlement." },
-  { q: "How is MPP different from x402?", a: "They are two dialects of the same idea - pay-per-request over HTTP 402, settled in stablecoins. x402 (from Coinbase) carries payment terms in a PAYMENT-REQUIRED header and the payment in a PAYMENT-SIGNATURE header; MPP carries the same handshake through the web's standard auth headers (WWW-Authenticate / Authorization, defined in RFC 9110). A server can speak both from the same URL at the same price." },
-  { q: "Is MPP a finished standard?", a: "It is published as an IETF Internet-Draft and in active development - the Payment HTTP authentication scheme is documented at paymentauth.org with the reference implementation in the tempoxyz/mpp repository. Live services accept MPP payments on mainnet today; as with any draft-stage protocol, details can still evolve." },
+  { q: "How is MPP different from x402?", a: "They are two dialects of the same idea: pay-per-request over HTTP 402, settled in stablecoins. x402 (from Coinbase) carries payment terms in a PAYMENT-REQUIRED header and the payment in a PAYMENT-SIGNATURE header; MPP carries the same handshake through the web's standard auth headers (WWW-Authenticate / Authorization, defined in RFC 9110). A server can speak both from the same URL at the same price." },
+  { q: "Is MPP a finished standard?", a: "It is published as an IETF Internet-Draft and in active development: the Payment HTTP authentication scheme is documented at paymentauth.org with the reference implementation in the tempoxyz/mpp repository. Live services accept MPP payments on mainnet today; as with any draft-stage protocol, details can still evolve." },
   // gated: the answer says what every 402 carries, so the offer gate's
   // sentence (src/mpp-offer-gate.js) is added to it at render time.
   { gated: true, q: "Where can I see MPP working right now?", a: "Every paid endpoint on Agent402.Tools is dual-stack: the same 402 response carries both an x402 offer and a WWW-Authenticate: Payment challenge, a stock mppx client works unmodified (the wallet-identity routes, such as memory, and the long-running report routes take its evm method only), and settled responses return a Payment-Receipt naming the settlement transaction. A real purchase settles over the native MPP wire daily as part of the service's paid canary." },
@@ -175,7 +175,7 @@ ${startHere}
     <div style="padding:26px;background:var(--card);display:flex;flex-direction:column;">
       <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:16px;">BUY</div>
       <h3 style="font-weight:600;font-size:var(--fs-xl);margin:0 0 12px;color:var(--ink);">Pay in either dialect</h3>
-      <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 18px;flex:1;">An mppx client and an @x402/fetch client both work unmodified against every paid route on Agent402 - the buyer's client picks.</p>
+      <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 18px;flex:1;">An mppx client and an @x402/fetch client both work unmodified against every paid route on Agent402: the buyer's client picks.</p>
       <a class="btn btn-secondary btn-sm" href="/start" style="align-self:flex-start;">Add to your agent →</a>
     </div>
   </div>

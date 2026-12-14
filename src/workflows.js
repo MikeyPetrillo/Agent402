@@ -26,7 +26,7 @@ export function workflowCost(steps, catalog) {
 export const WORKFLOWS = [
   {
     title: "Research a company",
-    description: "Search the web for a company, read its homepage as clean markdown, pull its reported XBRL facts, and retrieve its recent SEC filings - all in one chain.",
+    description: "Search the web for a company, read its homepage as clean markdown, pull its reported XBRL facts, and retrieve its recent SEC filings: all in one chain.",
     steps: [
       { slug: "search", label: "Search the web for the company" },
       { slug: "extract", label: "Read the homepage as markdown" },
@@ -67,7 +67,7 @@ export const WORKFLOWS = [
   },
   {
     title: "Build a macro dashboard",
-    description: "Assemble a US economic snapshot from official government feeds: CPI, unemployment, Fed funds rate, and the Treasury yield curve - paid per call from a wallet.",
+    description: "Assemble a US economic snapshot from official government feeds: CPI, unemployment, Fed funds rate, and the Treasury yield curve, paid per call from a wallet.",
     steps: [
       { slug: "cpi-yoy", label: "Fetch CPI year-over-year rate" },
       { slug: "unemployment-rate", label: "Get current unemployment rate" },

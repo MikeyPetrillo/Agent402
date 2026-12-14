@@ -123,17 +123,17 @@ export function resolveRailCountTokens(text) {
     .replace(/\{\{railsMoreThan3\}\}/g, String(c.n - 3))
     .replace(/\{\{usdcRailsAnd\}\}/g, usdc.length > 1 ? `${usdc.slice(0, -1).join(", ")} and ${usdc.at(-1)}` : usdc.join(""))
     .replace(/\{\{usdcRailsButBase\}\}/g, usdc.filter((n) => n !== "Base").join(", "))
-    .replace(/\{\{gatedRailBullets\}\}\n?/g, gated.map((r) => `- **${r.name}** - ${r.asset}, through the facilitator that settles that network.\n`).join(""));
+    .replace(/\{\{gatedRailBullets\}\}\n?/g, gated.map((r) => `- **${r.name}**: ${r.asset}, through the facilitator that settles that network.\n`).join(""));
 }
 
 const usdc = RAILS.filter((r) => r.asset === "USDC").map((r) => r.name);
 const others = RAILS.filter((r) => r.asset !== "USDC");
-const usdcAmp = `${usdc.slice(0, -1).join(", ")} & ${usdc.at(-1)}`;
+const usdcAmp = `${usdc.slice(0, -1).join(", ")} and ${usdc.at(-1)}`;
 const usdcOr = `${usdc.slice(0, -1).join(", ")}, or ${usdc.at(-1)}`;
-const othersDash = others.map((o) => ` - or ${o.asset} on ${o.name}`).join("");
-const othersPlus = others.map((o) => ` - plus ${o.asset} on ${o.name}`).join("");
+const othersDash = others.map((o) => `, or ${o.asset} on ${o.name}`).join("");
+const othersPlus = others.map((o) => `, plus ${o.asset} on ${o.name}`).join("");
 
-/** "USDC on Base, Solana, Polygon, Arbitrum & Stellar — plus USDG on Robinhood Chain" */
+/** "USDC on Base, Solana, Polygon, Arbitrum and Stellar, plus USDG on Robinhood Chain" */
 export const RAILS_AMP = `USDC on ${usdcAmp}${othersPlus}`;
 
 /** "USDC or USDG on thirteen chains": the short form an opening or an aside
@@ -144,10 +144,10 @@ export const RAILS_COUNT = `${assets.length > 1 ? `${assets.slice(0, -1).join(",
 export const RAILS_CHAINS_ANCHOR = "/pricing#chains";
 export const RAILS_COUNT_MD = `[${RAILS_COUNT}](${RAILS_CHAINS_ANCHOR})`;
 
-/** "USDC on Base, Solana, Polygon, Arbitrum, or Stellar — or USDG on Robinhood Chain" */
+/** "USDC on Base, Solana, Polygon, Arbitrum, or Stellar, or USDG on Robinhood Chain" */
 export const RAILS_OR = `USDC on ${usdcOr}${othersDash}`;
 
-/** "USDC on Base (or Solana, Polygon, Arbitrum, Stellar — or USDG on Robinhood Chain)" —
+/** "USDC on Base (or Solana, Polygon, Arbitrum, Stellar, or USDG on Robinhood Chain)":
  *  the "primary chain first" phrasing used in buyer-facing prose. */
 export const RAILS_PAREN = `USDC on ${usdc[0]} (or ${usdc.slice(1).join(", ")}${othersDash})`;
 
@@ -171,8 +171,8 @@ export const RAILS_TICKER = [...RAILS.map((r) => r.name.replace(/ Chain$/, "")),
 /** Manifest note — settlement summary for discovery agents. */
 export const RAILS_NOTE =
   `x402 settlements use USDC on ${usdcOr}` +
-  others.map((o) => ` - plus ${o.asset} (${o.asset === "USDG" ? "Global Dollar" : o.asset}) on ${o.name}`).join("") +
-  ". Gas is sponsored by the facilitator on EVM chains - callers need only the stablecoin.";
+  others.map((o) => `, plus ${o.asset} (${o.asset === "USDG" ? "Global Dollar" : o.asset}) on ${o.name}`).join("") +
+  ". Gas is sponsored by the facilitator on EVM chains, so callers need only the stablecoin.";
 
 /** Short display key for a rail: "Robinhood Chain" -> "robinhood". Used for
  *  ?network= query params and CSS-class-safe identifiers. */
@@ -213,13 +213,13 @@ export function x402RailsFor(item) {
 }
 
 /** RAILS_OR phrasing for one route's own rails, e.g. "USDC on Base, Polygon,
- *  or Optimism - or USDG on Robinhood Chain". Equals RAILS_OR for a route that
+ *  or Optimism, or USDG on Robinhood Chain". Equals RAILS_OR for a route that
  *  takes every rail. */
 export function railsOrFor(item) {
   const rails = x402RailsFor(item);
   const u = rails.filter((r) => r.asset === "USDC").map((r) => r.name);
   const o = rails.filter((r) => r.asset !== "USDC").map((r) => `${r.asset} on ${r.name}`);
   const list = u.length <= 1 ? u.join("") : u.length === 2 ? `${u[0]} or ${u[1]}` : `${u.slice(0, -1).join(", ")}, or ${u.at(-1)}`;
-  if (!u.length) return o.join(" - or ");
-  return `USDC on ${list}${o.map((t) => ` - or ${t}`).join("")}`;
+  if (!u.length) return o.join(", or ");
+  return `USDC on ${list}${o.map((t) => `, or ${t}`).join("")}`;
 }

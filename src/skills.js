@@ -1942,7 +1942,7 @@ const SKILL_PACKS_ALL = [
     tagline:
       "SSL audit skill: one parallel call returns the site's SSL details (issuer, expiry, names), its HTTP security headers and the CAA DNS records that say who may issue for it.",
     useCase:
-      "Verifying a domain's TLS posture - cert validity, security headers, and who's authorized to issue certs.",
+      "Verifying a domain's TLS posture: cert validity, security headers, and who's authorized to issue certs.",
     promptArgs: [
       { name: "domain", description: "Domain to audit (e.g. example.com)", required: true, substitute: "agent402.tools" },
     ],
@@ -3056,7 +3056,7 @@ const ILLUSTRATIVE_RUN = [
   ["1", "cert-transparency", "14 certificates logged, none unexpected", true],
   ["2", "dns-lookup", "apex A + CAA and three subdomains resolved", true],
   ["3", "spf-check", "single include, hard fail policy", true],
-  ["4", "dmarc-check", "p=none - reporting only, no enforcement", true],
+  ["4", "dmarc-check", "p=none: reporting only, no enforcement", true],
   ["5", "http-headers", "HSTS present, CSP missing", true],
   ["6", "tls-cert", "handshake timed out after 5s", false],
   ["7", "tech-stack", "nginx, Cloudflare, Next.js", true],
@@ -3074,7 +3074,7 @@ function freePackSentence() {
 const SKILLS_FAQS = [
   { q: "What is a skill pack?", a: "A multi-tool workflow that runs server-side in one request: one call to POST /api/skill/{slug}, one payment, every step back in one response." },
   { q: "What happens if one step fails?", a: "You get a partial-success envelope rather than an error: every step that succeeded returns its result, and the failed step is marked with its reason." },
-  { q: "How is a pack priced?", a: `A pack costs the sum of the tools it runs minus a 10% bundle discount, rounded up to the $0.001 settlement floor, so a pack of the cheapest tools can land at the sum itself - ${PACK_PRICE_RANGE.text} today, recomputed from the live catalog whenever a tool is repriced.` },
+  { q: "How is a pack priced?", a: `A pack costs the sum of the tools it runs minus a 10% bundle discount, rounded up to the $0.001 settlement floor, so a pack of the cheapest tools can land at the sum itself: ${PACK_PRICE_RANGE.text} today, recomputed from the live catalog whenever a tool is repriced.` },
   { q: "Can I see which tools a pack will run before paying?", a: "Yes. Every pack publishes its fixed tool sequence on its own page and in /api/skill-packs.json: the same inputs run the same steps in the same order." },
   { q: "Which chains can I pay a pack on?", a: `The same rails as any other call: ${RAILS_SHORT}. Gas is sponsored on EVM chains, so you need only the stablecoin. ${freePackSentence()}` },
 ];
@@ -3159,7 +3159,7 @@ export function skillsIndex(baseUrl) {
       <thead><tr style="border-bottom:1.5px solid var(--panel-rule-2);font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--on-panel-faint);"><th scope="col" style="text-align:left;font-weight:700;padding:12px 18px;width:44px;">step</th><th scope="col" style="text-align:left;font-weight:700;padding:12px 18px;">tool</th><th scope="col" style="text-align:left;font-weight:700;padding:12px 18px;">outcome</th><th scope="col" style="text-align:right;font-weight:700;padding:12px 18px;">status</th></tr></thead>
       <tbody>
         ${illustrativeRowsHtml}
-        <tr style="border-top:1.5px solid var(--panel-rule-2);"><td style="padding:16px 18px;"></td><th scope="row" style="text-align:left;font-weight:700;padding:16px 18px;color:var(--on-panel);font-family:var(--font-mono);font-size:var(--fs-sm);">charged</th><td style="padding:16px 18px;color:var(--on-panel-muted);font-size:var(--fs-md);line-height:1.5;">One settlement for the run. Six of seven steps returned data, and you have the reason for the seventh - no second payment to find out.</td><td style="padding:16px 18px;text-align:right;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent-lit);white-space:nowrap;">1 payment</td></tr>
+        <tr style="border-top:1.5px solid var(--panel-rule-2);"><td style="padding:16px 18px;"></td><th scope="row" style="text-align:left;font-weight:700;padding:16px 18px;color:var(--on-panel);font-family:var(--font-mono);font-size:var(--fs-sm);">charged</th><td style="padding:16px 18px;color:var(--on-panel-muted);font-size:var(--fs-md);line-height:1.5;">One settlement for the run. Six of seven steps returned data, and you have the reason for the seventh, no second payment to find out.</td><td style="padding:16px 18px;text-align:right;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent-lit);white-space:nowrap;">1 payment</td></tr>
       </tbody>
     </table>
   </div>
@@ -3194,7 +3194,7 @@ export function skillsIndex(baseUrl) {
     <div style="padding:28px;background:var(--card);">
       <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:14px;">IN CLAUDE</div>
       <h2 style="font-weight:700;font-size:var(--fs-xl);margin:0 0 14px;color:var(--ink);">One tool call, payment handled</h2>
-      <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 16px;">Through MCP a pack is a single tool the model can pick. Ask for the job in words - the connector chooses the pack, settles the payment, and returns the ledger.</p>
+      <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 16px;">Through MCP a pack is a single tool the model can pick. Ask for the job in words: the connector chooses the pack, settles the payment, and returns the ledger.</p>
       ${codeBlock(`claude mcp add agent402 -s user -- npx -y agent402-mcp@0.23.4
 
 <span style="color:var(--on-panel-faint);">"run a security audit on example.com"</span>`, { name: "the install command", html: true, wrap: true, style: "margin:0" })}

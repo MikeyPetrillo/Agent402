@@ -68,7 +68,7 @@ export const SLIDES = [
     <div class="s101-out" id="s101-receipts" aria-live="polite"><span class="s101-muted">loading the latest settlements&hellip;</span></div>
   </div>
 </div>`,
-    notes: "Click step 1. Read the decoded 402 out loud: 'the server says: this costs a tenth of a cent, pay in USDC, on any of these chains, to this address, valid for five minutes.' Point out the two headers: same offer, two dialects (x402 and MPP). Click step 2: 'this browser has no wallet, so it pays with a fraction of a second of work instead of money' - the tool answers. Then step 3: a real payment on a public ledger; click it.",
+    notes: "Click step 1. Read the decoded 402 out loud: 'the server says: this costs a tenth of a cent, pay in USDC, on any of these chains, to this address, valid for five minutes.' Point out the two headers: same offer, two dialects (x402 and MPP). Click step 2: 'this browser has no wallet, so it pays with a fraction of a second of work instead of money.' The tool answers. Then step 3: a real payment on a public ledger; click it.",
   },
   {
     id: "recap", kicker: "04 / what just happened",
