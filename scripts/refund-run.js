@@ -86,6 +86,8 @@ import { pathToFileURL } from "node:url";
 import { createHash, createHmac } from "node:crypto";
 import { hasLastingEffect } from "../src/hangup-forgiveness.js";
 import { EVM_RPCS } from "../src/evm-rpcs.js";
+import { RETIRED_RAILS } from "../src/rails.js";
+import { USDC_DOMAIN_BY_NETWORK } from "../src/evm-usdc-domain.js";
 import { usdToBaseUnits } from "../src/base-units.js";
 import { BNB_CAIP2, BNB_TOKENS } from "../src/bnb-rail.js";
 import { alchemyRpcFor } from "../src/rpc-terms.js";
@@ -567,7 +569,26 @@ async function liveAcceptsByNetwork() {
   // Tempo is offered over MPP, not in the x402 accepts: its payTo and
   // currencies come from the same 402's tempo challenges.
   try { const t = await parseTempoOffer(www); if (t && !byNet[TEMPO_NETWORK]) byNet[TEMPO_NETWORK] = t; } catch { /* no Tempo offer: its rows hold unverified */ }
-  return byNet;
+  return withRetiredRails(byNet);
+}
+
+/** The accepts a retired rail (src/rails.js RETIRED_RAILS: no longer offered,
+ *  so absent from the live 402) had, for its past sales' refunds: the EVM
+ *  rails' one receiving wallet (Base's live payTo) and the rail's USDC from
+ *  the pinned domain table (src/evm-usdc-domain.js). A network the live 402
+ *  carries keeps its live accept; a network that is neither live nor retired
+ *  gets nothing and its rows still hold. Pure. */
+export function withRetiredRails(byNet) {
+  const out = { ...(byNet || {}) };
+  const payTo = out["eip155:8453"]?.payTo;
+  if (!/^0x[0-9a-fA-F]{40}$/.test(String(payTo || ""))) return out;
+  for (const r of RETIRED_RAILS) {
+    if (out[r.caip2]) continue;
+    const usdc = USDC_DOMAIN_BY_NETWORK[r.caip2];
+    if (!/^0x[0-9a-fA-F]{40}$/.test(String(usdc?.asset || ""))) continue;
+    out[r.caip2] = { scheme: "exact", network: r.caip2, payTo, asset: usdc.asset, extra: { name: usdc.name, version: usdc.version }, retired: true };
+  }
+  return out;
 }
 
 // payTo is per-SLUG, not per-network. The self-funding routes (route-execute,

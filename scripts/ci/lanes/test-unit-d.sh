@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (300 scripts, one process each)
+# @step 1: Offline suites (301 scripts, one process each)
 # The example sweeps wait a browser-pool call out to the pool's own bound (offline)
 t node scripts/test-browser-call-budget.js
 # Buyer contact points by product: counts only, an unread store never reads empty, operator route on the app (offline)
@@ -315,6 +315,8 @@ t node scripts/test-refund-run-self-funding.js
 t node scripts/test-refund-run-chains.js
 # Refund job receipt hosts: REFUND_RPC_<id> first, an empty receipt read again, then the next host; no URL in any reason or log line; the real job proving a Celo receipt (stubs only, offline)
 t node scripts/test-refund-receipt-hosts.js
+# Refund job on the retired rails (OP Mainnet, Avalanche, Sei): the treasury and pinned USDC stand in for the live 402, proof and transfer per chain, unknown network still refused (stub RPC, offline)
+t node scripts/test-refund-retired-rails.js
 t node scripts/test-asn-resolver-fallback.js
 # Payment-header precedence (attribution must follow the header the middleware SETTLES from — offline)
 t node scripts/test-payer-header-order.js
