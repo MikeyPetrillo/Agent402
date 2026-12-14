@@ -3386,7 +3386,9 @@ app.disable("x-powered-by");
 // the CDN replaces a 502 or 504 with its own page and passes a 503 through, so
 // the caller keeps our body and headers, with `originalStatus` saying which.
 // Mounted first, so its writeHead hook is the innermost: every other reader
-// in this process keeps the status the handler set.
+// in this process keeps the status the handler set. It reads a request only
+// when a head is written (cf-ray and the replay verdict, by name), so the
+// upstream key intake below still takes the key before any reader sees it.
 app.use(cdnStatusRemap());
 // The compact PAYMENT-REQUIRED header (src/payment-required-compact.js): its
 // writeHead hook is mounted FIRST so it runs LAST, after every other reader of
