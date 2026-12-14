@@ -324,7 +324,7 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
 .hm-door-people .hm-door-act { margin-top: 0; }
 .hm-door .ml-ticks { margin: 0; }
 .hm-marks { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3h); margin-top: var(--sp-4h); color: var(--muted); }
-.hm-marks a { color: var(--muted); display: inline-flex; padding: var(--sp-0h) var(--sp-2); margin-block: -1px; border: 1px solid var(--hairline); font-family: var(--font-mono); font-size: var(--fs-xs); text-decoration: none; white-space: nowrap; }
+.hm-marks a { color: var(--muted); display: inline-flex; align-items: center; min-height: 24px; box-sizing: border-box; padding: var(--sp-0h) var(--sp-2); margin-block: -1px; border: 1px solid var(--hairline); font-family: var(--font-mono); font-size: var(--fs-xs); text-decoration: none; white-space: nowrap; }
 .hm-marks a:hover { color: var(--ink); }
 .hm-marks .hm-marks-k { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--faint); letter-spacing: .14em; text-transform: uppercase; }
 @media (max-width: 900px) { .hm-hero { grid-template-columns: minmax(0,1fr) !important; } .hm-h2 { font-size: var(--fs-2xl); } }

@@ -922,7 +922,7 @@ p a:not([class]):not([style*="border"]):not([data-style*="border"]), li a:not([c
 .ml-meta a.ml-tap { display: inline-flex; align-items: center; min-height: 24px; padding-block: 0; margin-block: 0; }
 /* A link in a table head is set in the head's 2xs type: it fills the 24px floor itself. */
 th a.ml-tap { display: inline-flex; align-items: center; min-height: 24px; padding-block: 0; margin-block: 0; }
-.ml-tap-up { padding-top: var(--sp-1); margin-top: -6px; }
+.ml-tap-up { padding-top: calc(var(--sp-1) + var(--sp-0h)); margin-top: -6px; }
 /* A FAQ list that spans its column: the question on the left, the answer at a
    reading measure on the right; one column under 900px. */
 .ml-faq-row { display: grid; grid-template-columns: minmax(0, 320px) minmax(0, 1fr); gap: var(--sp-2) var(--sp-7); padding: var(--sp-5) 0; border-bottom: 1px solid var(--hairline); }
