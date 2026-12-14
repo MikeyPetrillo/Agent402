@@ -171,7 +171,10 @@ export function withoutPaymentRequired(doc) {
  *  this request asked for one that is shorter than the full header. */
 export function headerNoteFor(req, headerValue, statusCode) {
   const pr = statusCode === 402 && wantsCompactHeader(req) ? decodePaymentRequired(headerValue) : null;
-  const c = pr ? compactPaymentRequired(pr) : null;
+  // A tailored 402 (src/network-hint.js) keeps the hinted network's exact
+  // accept as the compact header's first one.
+  const hinted = typeof req?.__a402NetworkHint === "string" ? req.__a402NetworkHint : undefined;
+  const c = pr ? compactPaymentRequired(pr, undefined, hinted ? { primaryNetwork: hinted } : undefined) : null;
   const note = { bytes: (c ? c.value : headerValue).length, compact: !!c };
   if (c) Object.assign(note, { acceptsInHeader: c.doc.accepts.length, acceptsInBody: pr.accepts.length });
   note.compactRequest = COMPACT_REQUEST_EXAMPLE;

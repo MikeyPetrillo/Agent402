@@ -1,6 +1,7 @@
 import { pushAll } from "./spread-safe.js";
 import { isRepeatUseSlug, baseSolanaFirst } from "./repeat-use-tools.js";
 import { MAX_ACCEPTS_PER_402, CAP_DROP_FIRST, capAccepts, summarizeCapDrops, setCapDropReport, capDropReport, capDroppedLogClause } from "./accepts-cap.js";
+import { installNetworkHintTailor, tagTailorSource } from "./network-hint.js";
 import { LNBTC_MAINNET } from "./x402-lnbtc.js";
 export { MAX_ACCEPTS_PER_402, CAP_DROP_FIRST, capAccepts };
 import { withoutReadTimeOutput } from "./read-time.js";
@@ -3023,6 +3024,12 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
       console.log(`Algorand sub-cent offer gate: on (sponsorship status re-read every ${Math.round(AVM_SPONSORSHIP_REFRESH_MS / 1000)} s; AVM_SUBCENT_GATE=off disarms)`);
     }
   }
+  // The tailored 402 (src/network-hint.js): a request that names its
+  // wallet's network (X-Agent402-Network) gets that network's accepts first.
+  // Installed LAST, so it is the outermost wrapper: every option filter above
+  // reads the tailored list, and a request with no hint reaches them with the
+  // route's own options array, unchanged.
+  installNetworkHintTailor(x402ResourceServer);
   // A second facilitator on Solana mainnet (SOLANA_FACILITATOR_URL, ordered
   // list; SOLANA_FACILITATOR_SHARE, percent of Solana quotes, default 50):
   // each 402 names one facilitator's fee payer, and a paid x402 Solana
@@ -3557,7 +3564,9 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
       // The first accept declares the extension's typed output schema (one
       // copy - the buyer echoes its chosen accept back in the payment).
       const firstAcceptSchema = acceptOutputSchemaEnabled() ? outputSchemaFromExtensions(ext) : null;
-      acceptsBuilders.set(route, () => withOutputSchemaOnFirstAccept(acceptsFor(item), firstAcceptSchema));
+      // Tagged for the tailored 402 (src/network-hint.js): a request that names
+      // its wallet's network reads the route's announced list through the tag.
+      acceptsBuilders.set(route, () => tagTailorSource(withOutputSchemaOnFirstAccept(acceptsFor(item), firstAcceptSchema), () => announcedFor(item)));
       // Permit2 gas sponsorship: a metered /v1 route, or a route that takes
       // only upto for some bodies, that offers upto
       // (src/upto-gas-sponsoring.js declaresUptoGasSponsoring). Top level, one copy per 402.
@@ -3620,9 +3629,9 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   // untouched. `bazaar: false` on the caller's side keeps the discovery
   // extension off, which is also what x402 wants for `*` patterns.
   for (const [route, cfg] of Object.entries(extraRoutes)) {
-    acceptsBuilders.set(route, () => acceptsFor(cfg));
+    acceptsBuilders.set(route, () => tagTailorSource(acceptsFor(cfg), () => announcedFor(cfg)));
     routes[route] = {
-      accepts: acceptsFor(cfg),
+      accepts: acceptsBuilders.get(route)(),
       description: capDesc(cfg.description),
       serviceName: "Agent402.tools",
       tags: sanitizeTags([cfg.category, "agents", "x402", "tools"]),
