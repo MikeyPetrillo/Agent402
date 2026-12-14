@@ -103,7 +103,7 @@ import { armSettleFirst, disarmSettleFirst, settleFirstStarted, markSettledFirst
 import { RETRY_SAME_PAYMENT } from "./payment-reject.js";
 import { admitServedFirst, noteUnsettledRunCost, runUpstreamUsdOf, bindRunScope } from "./settle-first-meter.js";
 import { installSettledFirstBody } from "./settle-first-body.js";
-import { settleFirstPaymentKindOf, settleVerifiedPaymentFirst, exactPaymentRequiredAnswer, blockedPayerFromPayload } from "./payments.js";
+import { settleFirstPaymentKindOf, settleVerifiedPaymentFirst, exactPaymentRequiredAnswer, blockedPayerFromPayload, routeOffersUpto } from "./payments.js";
 import { allowanceOf } from "./allowance-state.js";
 // Single-upstream-call routes that run long (40 s+): EVM exact only, like the
 // composites (settle-after on SVM/AVM/Tempo is work done, never charged), but
@@ -10954,6 +10954,11 @@ app.get("/api/pricing", (_req, res) => {
         // 402 itself is unchanged). Absent on routes every rail can pay.
         ...(x402EvmOnly(def) ? { networks: pricingNetworksFor(def) } : {}),
         ...(def.identityBound ? { identityBound: true } : {}),
+        // Its 402 offers the upto accept, on the networks payment.acceptKinds
+        // lists it for (src/payments.js routeOffersUpto). Absent on every other
+        // route, which offers exact only: the presence check reads a listed
+        // card's upto against it (scripts/lib/card-drift.js).
+        ...(routeOffersUpto(def) ? { upto: true } : {}),
         // Paid from a prepaid credits key only (src/tools/form-inbox-kit.js):
         // its 402 offers no x402, MPP or Lightning payment.
         ...(def.creditsOnly === true ? { paymentMethods: ["credits"] } : {}),
