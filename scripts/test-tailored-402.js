@@ -24,6 +24,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { createServer } from "node:http";
 import { randomBytes, generateKeyPairSync } from "node:crypto";
 import { bootServer } from "./lib/boot-server.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.log(`FAIL - ${m}`); } };
@@ -45,9 +46,9 @@ const req = (v, extra = {}) => ({ headers: { ...(v === undefined ? {} : { [NETWO
   ok(networkHintRaw(req("eip155:42220")) === "eip155:42220" && networkHintRaw(req("  celo ")) === "celo" && networkHintRaw(req(["base", "celo"])) === "base", "a hint is read trimmed, the first value of a repeated header");
   const garbage = [undefined, "", "   ", "x".repeat(NETWORK_HINT_MAX_CHARS + 1), "a".repeat(100_000), "base;q=1", "base,celo", "eip155:8453 extra", "<script>", "é", "\u0000base", 42, null, {}, "../etc"];
   ok(garbage.every((v) => networkHintRaw(req(v)) === null), "absent, empty, overlong, multi-entry, non-string and odd-character hints read as none");
-  const t0 = process.hrtime.bigint();
+  const t0 = oursMs(); // our own time, not the host's queue (scripts/test-wall-clock-timing.js)
   for (let i = 0; i < 200; i++) networkHintRaw(req(`${"a:".repeat(40_000)}!`));
-  ok(Number(process.hrtime.bigint() - t0) / 1e6 < 200, "a hostile header value is refused in bounded time (length checked before any character)");
+  ok(oursMs() - t0 < 200, "a hostile header value is refused in bounded time (length checked before any character)");
 
   const offered = new Set([BASE, POLY, CELO, SOL]);
   ok(resolveNetworkHint("celo", offered) === CELO && resolveNetworkHint("CELO", offered) === CELO && resolveNetworkHint(CELO, offered) === CELO && resolveNetworkHint("EIP155:42220", offered) === CELO, "a rail key or a CAIP-2 id names a network the route offers (key and namespace without case)");

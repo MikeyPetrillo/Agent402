@@ -17,6 +17,7 @@
 // No network and no paid upstream.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { isHost, urlMatches } from "./lib/url-host.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 process.env.OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY || "test-key-not-real";
 const R = await import("../src/research-retrieval.js");
@@ -61,9 +62,9 @@ const FACT = "The Kestrel bridge opened in 1931 at a cost of 4.2 million dollars
   ok(none.text === page.slice(0, BODY_CHARS).trim() || page.startsWith(none.text.slice(0, BODY_CHARS - 10)), "control: with no term of the question in the page, the opening is answered as before");
   // Bounded work on a page far past the scan cap.
   const huge = "word ".repeat(400_000);
-  const t0 = performance.now();
+  const t0 = oursMs(); // our own time, not the host's queue (scripts/test-wall-clock-timing.js)
   R.selectPassages(huge, "word kestrel", BODY_CHARS);
-  const ms = performance.now() - t0;
+  const ms = oursMs() - t0;
   ok(ms < 2000, `a 2 MB page is read within its scan cap quickly (${ms.toFixed(0)} ms)`);
 }
 
