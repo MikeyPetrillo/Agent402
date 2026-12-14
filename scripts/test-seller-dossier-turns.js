@@ -83,10 +83,12 @@ async function longestTurn(t) {
   return worst;
 }
 // The index's background passes take 8 ms a turn (DIRECTORY_SLICE_MS,
-// LISTINGS_ROWS_SLICE_MS in src/x402-index.js); the rows' slices start no row
-// past 6 ms, and the answer is composed in a turn of its own, so every turn
-// stays inside that budget on this thread's CPU clock. CPU, not wall time:
-// a loaded host stretches wall time, not the work a turn holds.
+// LISTINGS_ROWS_SLICE_MS in src/x402-index.js). The rows and the listing text
+// are read in slices of work (ROWS_SLICE_CHARS and SLICE_CHARS in
+// src/tools/seller-dossier.js), not of time, and the answer is composed in a
+// turn of its own, so every turn stays inside that budget on this thread's
+// CPU clock. CPU, not wall time: a loaded host stretches wall time, not the
+// work a turn holds.
 const LIMIT = { ms: Number(process.env.DOSSIER_TURN_MS) || 8 };
 LIMIT.note = `bound ${LIMIT.ms} ms of this thread's CPU, the index's background turn budget`;
 const t = toolFor(sellers["the tool cap, long descriptions"]);
