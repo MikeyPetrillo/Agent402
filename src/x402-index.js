@@ -1833,15 +1833,7 @@ export function stampDeclared(tools, declaredRoutes = []) {
 // The same stamp in steps of FALLBACK_STEP_ROWS rows, for the crawl's lane.
 function* stampDeclaredSteps(tools, declaredRoutes = []) {
   if (!Array.isArray(tools)) return tools;
-  const exact = new Set();
-  const templates = [];
-  for (const d of declaredRoutes || []) {
-    const r = pathOf(d?.route);
-    if (!r) continue;
-    exact.add(r);
-    if (r.includes("{")) templates.push(r);
-  }
-  const index = templateIndex(templates);
+  const { exact, index } = yield* declaredPathsSteps(declaredRoutes);
   for (let i = 0; i < tools.length; i++) {
     if (i && i % FALLBACK_STEP_ROWS === 0) yield;
     const t = tools[i];
@@ -1850,6 +1842,23 @@ function* stampDeclaredSteps(tools, declaredRoutes = []) {
     t.declared = exact.has(r) || !templatesMatching(index, r).next().done;
   }
   return tools;
+}
+// The paths a list of rows names, exact and as templates, a step of rows at a
+// time: a seller's documents can declare 180,000 routes (a 90,000-operation
+// OpenAPI, its route list and the manifest), and one pass over them held the
+// loop for 50 ms or more in the first step of the walk that asked.
+function* declaredPathsSteps(rows) {
+  const exact = new Set();
+  const templates = [];
+  let n = 0;
+  for (const d of rows || []) {
+    if (++n % FALLBACK_STEP_ROWS === 0) yield;
+    const r = pathOf(d?.route);
+    if (!r) continue;
+    exact.add(r);
+    if (r.includes("{")) templates.push(r);
+  }
+  return { exact, index: templateIndex(templates) };
 }
 
 // WHAT A SELLER'S MANIFEST TAKES BACK. Every crawl rebuilds a seller's rows
@@ -1914,15 +1923,11 @@ export function manifestReadComplete(manifest) {
 /** A matcher for the paths a list of rows names: exact, or an instance of a
  *  template one of them is. */
 function namedPathsMatcher(rows) {
-  const exact = new Set();
-  const templates = [];
-  for (const d of rows || []) {
-    const r = pathOf(d?.route);
-    if (!r) continue;
-    exact.add(r);
-    if (r.includes("{")) templates.push(r);
-  }
-  const index = templateIndex(templates);
+  return runSteps(namedPathsMatcherSteps(rows));
+}
+// The same matcher in steps of FALLBACK_STEP_ROWS rows, for the crawl's lane.
+function* namedPathsMatcherSteps(rows) {
+  const { exact, index } = yield* declaredPathsSteps(rows);
   return { exact, named: (route) => { const r = pathOf(route); return exact.has(r) || !templatesMatching(index, r).next().done; } };
 }
 /** Does this read take back the row `t` of the entry `prev`? `named` is the
@@ -1947,8 +1952,8 @@ function withdrawnByRead(t, prev, named, declaredNow, prevListed = null) {
  *  part) only lifts. `current`, when given, is this read's merged rows: a
  *  path none of them holds is left unmarked. */
 export function* manifestWithdrawalSteps(originUrl, prev, manifestRows, declaredRows = null, { withdraw = true, current = null, prevListed = null } = {}) {
-  const { exact, named } = namedPathsMatcher(manifestRows);
-  const declaredNow = Array.isArray(declaredRows) ? namedPathsMatcher(declaredRows).named : null;
+  const { exact, named } = yield* namedPathsMatcherSteps(manifestRows);
+  const declaredNow = Array.isArray(declaredRows) ? (yield* namedPathsMatcherSteps(declaredRows)).named : null;
   let lifted = 0, withdrawn = 0, i = 0;
   for (const p of exact) {
     if (++i % FALLBACK_STEP_ROWS === 0) yield;
@@ -2043,7 +2048,7 @@ function* carryManifestListedSteps(tools, prev) {
  *  read still knows it. */
 function* stampManifestListedSteps(tools, manifestRows, keep = null) {
   if (!Array.isArray(tools)) return tools;
-  const { named } = namedPathsMatcher(manifestRows);
+  const { named } = yield* namedPathsMatcherSteps(manifestRows);
   const kept = keep ? yield* manifestListedPathsSteps(keep) : new Set();
   for (let i = 0; i < tools.length; i++) {
     if (i && i % FALLBACK_STEP_ROWS === 0) yield;
