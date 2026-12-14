@@ -767,7 +767,8 @@ no key, so earlier calls stay counted there.
 `FACILITATOR_HOST_KEYS` (Railway; unset = none; `src/facilitator-host-keys.js`) is a comma list of `host=key`: every request
 this server makes to an x402 facilitator (verify, settle and `/supported` on every client, the settle fallback chain and the
 Solana listed facilitator included, and the facilitator health and gas reads) whose URL host name equals a listed host, in any
-case and never by suffix or subdomain, carries `x-api-key: <key>`; a client that sends its own x-api-key keeps it. Every client
+case and never by suffix or subdomain, carries `x-api-key: <key>` and never follows a redirect (a 3xx is a facilitator failure);
+a client that sends its own x-api-key keeps it. Every client
 is built from `FacilitatorClient` there, never the stock one (`scripts/test-facilitator-host-keys.js`). The key is never printed:
 a malformed entry warns at boot by position only, and a listed key a facilitator echoes is scrubbed from its answers and the
 diagnostics log.

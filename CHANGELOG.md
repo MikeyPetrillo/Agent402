@@ -15,7 +15,8 @@ Operations:
   `FACILITATOR_HOST_KEYS`, a comma list of `host=key`, adds an `x-api-key`
   header to every verify, settle and `/supported` request (and to the
   facilitator health and gas reads) whose host name matches a listed host
-  exactly, in any case. No other host is sent a key, and unset changes nothing.
+  exactly, in any case, and such a request never follows a redirect. No other
+  host is sent a key, and unset changes nothing.
   The key is never printed: a malformed entry is named by its position only.
 
 ### 2026-12-14 (Security headers and outbound checks)

@@ -2083,7 +2083,10 @@ await check("switch off: no batched accept anywhere, no option on the surfaces, 
     const flat = async (path) => (await (await fetch(`${base}${path}`)).text()).replace(/<[^>]*>/g, " ").replace(/[<>]/g, " ").replace(/\s+/g, " ");
     const pages = { "/privacy": await flat("/privacy"), "/terms": await flat("/terms"), "/how-to-pay": await flat("/how-to-pay"), "/llms.txt": await flat("/llms.txt"), "/api/pricing": JSON.stringify(pricing) };
     for (const [path, text] of Object.entries(pages)) assert.doesNotMatch(text, /Circle Gateway|Gateway batched|batched payment|Batched option|GatewayWalletBatched/, `${path}: no batched text with the switch off`);
-    assert.ok(pages["/terms"].includes("Paid calls settle on public blockchains - USDC"), "terms: the on-chain sentence reads as before");
+    // The sentence's punctuation is the page's own (a colon since the
+    // 2026-12-14 dash cleanup); what is pinned is that, switch off, it
+    // carries no batched exception before the USDC list.
+    assert.ok(pages["/terms"].includes("Paid calls settle on public blockchains: USDC"), "terms: the on-chain sentence reads as before, with no batched exception");
     assert.match(pages["/privacy"], /the payment's nonce and network \(as an idempotency key for a re-sent payment, held with the cached answer for up to \d+ minutes\)/, "privacy names the nonce read");
     const xm = await (await fetch(`${base}/.well-known/x402`)).json();
     assert.ok(xm.payment.dataHandling.readsOnly.some((r) => /^the payment's nonce and network: as an idempotency key for a re-sent payment, held with the cached answer for up to \d+ minutes$/.test(r)), "readsOnly names the nonce read");
