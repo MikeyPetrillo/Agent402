@@ -321,5 +321,56 @@ ok(chatToGemini({}, M).candidates[0].finishReason === "FINISH_REASON_UNSPECIFIED
   });
 }
 
+// ---- every metered fromInput names its model and reasons at most "minimal" ----
+// Not mandatory is not enough: the chat, Messages and Responses wires' fromInput
+// took the tier default (Claude Haiku 5.5, adaptive thinking) at one token, and
+// the gateway sent it the tier's lowest effort, "low" (chat), or left it its
+// own depth (Messages). Reasoning spent the cap and both answered an empty 502
+// in the 2026-12-14 listing refresh, reproduced locally the same day; the
+// bodies below answered 200. So each fromInput names its model (a tier default
+// change cannot move it), the link reasons at most "minimal", and the cap
+// leaves room for an answer.
+{
+  const { METERED_FROM_INPUT, modelOf } = await import("../src/tools/llm-gemini-kit.js");
+  const { LLM_GATEWAY_TOOLS, METERED_CHAT_FROM_INPUT, defaultReasoningFor, meteredQuoteUsd } = await import("../src/tools/llm-gateway-kit.js");
+  const { LLM_MESSAGES_TOOLS, METERED_MESSAGES_FROM_INPUT, meteredMessagesQuoteUsd } = await import("../src/tools/llm-messages-kit.js");
+  const { LLM_RESPONSES_TOOLS, METERED_RESPONSES_FROM_INPUT, meteredResponsesQuoteUsd } = await import("../src/tools/llm-responses-kit.js");
+  const T = "v1-chat-metered";
+  // What one wire sends for its fromInput: the model, the cap and the reasoning.
+  const wireOf = {
+    chat: (b) => ({ model: b.model, cap: b.max_tokens, sent: b.reasoning ?? defaultReasoningFor(b.model ?? TIERS[T].defaultModel, T, b.max_tokens) }),
+    responses: (b) => ({ model: b.model, cap: b.max_output_tokens, sent: b.reasoning ?? defaultReasoningFor(b.model ?? TIERS[T].defaultModel, T, b.max_output_tokens) }),
+    // The Messages wire injects nothing on this tier: the body's own effort is what is sent.
+    messages: (b) => ({ model: b.model, cap: b.max_tokens, sent: b.effort !== undefined ? { effort: b.effort } : b.thinking?.type === "disabled" ? { enabled: false } : "model-default" }),
+    gemini: (b) => ({ model: b.model, cap: b.generationConfig?.maxOutputTokens, sent: defaultReasoningFor(modelOf(b, T), T, b.generationConfig?.maxOutputTokens) }),
+  };
+  const fits = (w) => typeof w.model === "string" && w.model !== "" && Number.isInteger(w.cap) && w.cap >= 16
+    && (w.sent === null || w.sent?.enabled === false || w.sent?.effort === "minimal" || w.sent?.effort === "none");
+  const rows = [
+    ["v1-chat-metered", "chat", LLM_GATEWAY_TOOLS, METERED_CHAT_FROM_INPUT, (b) => meteredQuoteUsd(b)],
+    ["v1-chat-metered-messages", "messages", LLM_MESSAGES_TOOLS, METERED_MESSAGES_FROM_INPUT, (b) => meteredMessagesQuoteUsd(b)],
+    ["v1-chat-metered-responses", "responses", LLM_RESPONSES_TOOLS, METERED_RESPONSES_FROM_INPUT, (b) => meteredResponsesQuoteUsd(b)],
+    ["v1-chat-metered-gemini", "gemini", LLM_GEMINI_TOOLS, METERED_FROM_INPUT, (b) => meteredGeminiQuoteUsd(b)],
+  ];
+  for (const [slug, wire, tools, body, quote] of rows) {
+    const t = tools.find((x) => x.slug === slug);
+    ok(t?.fromInput === body, `${slug} carries its named fromInput`);
+    const w = wireOf[wire](body);
+    ok(fits(w), `${slug}: its fromInput names ${w.model}, sends ${JSON.stringify(w.sent)} and a ${w.cap}-token cap (room to answer)`);
+    COSTS.rate(`${slug} fromInput quotes inside the list price`, () => {
+      const q = quote(body);
+      ok(!q.invalid && q.usd <= TIERS[T].price + 1e-12, `${slug}: the fromInput quotes inside the list price (else the boot drops it and no keep-alive buys the route)`);
+    });
+  }
+  // Every metered fromInput in the catalog is one of the four above.
+  const all = [...LLM_GATEWAY_TOOLS, ...LLM_MESSAGES_TOOLS, ...LLM_RESPONSES_TOOLS, ...LLM_GEMINI_TOOLS].filter((t) => t.fromInput).map((t) => t.slug).sort();
+  ok(all.join() === rows.map((r) => r[0]).sort().join(), `every LLM fromInput is held to the rule (${all.join(", ")})`);
+  // Controls: the bodies the 2026-12-14 refresh bought fail the rule.
+  ok(!fits(wireOf.chat({ messages: [{ role: "user", content: "hi" }], max_tokens: 1 })), "control: the replaced chat body (tier default, one token, effort low) fails the rule");
+  ok(!fits(wireOf.messages({ messages: [{ role: "user", content: "hi" }], max_tokens: 1 })), "control: the replaced Messages body (tier default at its own depth, one token) fails the rule");
+  ok(!fits(wireOf.responses({ input: "hi", max_output_tokens: 16 })), "control: the replaced Responses body (tier default, effort low) fails the rule");
+  ok(!fits(wireOf.chat({ model: "google/gemini-3.1-flash-lite", messages: [], max_tokens: 1 })), "control: a one-token cap fails the rule on its own");
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
