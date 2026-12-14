@@ -108,5 +108,19 @@ try { await bootServer({ entry: crash, stores: false, timeoutMs: 30_000 }); } ca
 ok(err && /exited before listening/.test(err.message) && /boom: planted crash/.test(err.message), "a child that dies before listening rejects with its log tail");
 ok(Date.now() - t0 < 10_000, "the rejection comes from the exit, not the deadline");
 
+// `unset` leaves a name the parent holds out of the child's environment, and
+// never PORT; a name it does not list still arrives. The child prints what it
+// sees, then exits, so the rejection carries its log.
+{
+  const peek = join(dir, "peek.js");
+  writeFileSync(peek, 'console.log("seen " + JSON.stringify({ gone: process.env.BOOT_TEST_GONE ?? null, kept: process.env.BOOT_TEST_KEPT ?? null, port: process.env.PORT ?? null })); process.exit(4);\n');
+  process.env.BOOT_TEST_GONE = "parent-value";
+  process.env.BOOT_TEST_KEPT = "parent-kept";
+  let seen = null;
+  try { await bootServer({ entry: peek, stores: false, timeoutMs: 30_000, unset: ["BOOT_TEST_GONE", "PORT"] }); } catch (e) { seen = JSON.parse((/seen (\{.*\})/.exec(e.message) || [])[1] || "null"); }
+  delete process.env.BOOT_TEST_GONE; delete process.env.BOOT_TEST_KEPT;
+  ok(seen && seen.gone === null && seen.kept === "parent-kept" && seen.port === "0", `unset leaves a listed name out of the child's environment, keeps the rest, and never removes PORT (${JSON.stringify(seen)})`);
+}
+
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
