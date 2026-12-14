@@ -9,10 +9,11 @@
 // list is held to it (capAccepts below; scripts/test-accepts-cap.js).
 export const MAX_ACCEPTS_PER_402 = 16;
 
-/** The plain accepts a list over the cap gives up first, in order (owner's
- *  choice, 2026-12-11): OP Mainnet's plain exact accept, which no outside buyer
- *  has used. Only when the list is still over the cap is the tail cut. */
-export const CAP_DROP_FIRST = Object.freeze([{ scheme: "exact", network: "eip155:10" }]);
+/** The plain accepts a list over the cap gives up first, in order. Empty
+ *  since 2026-12-14 (OP Mainnet, its one entry, is no longer a payment
+ *  network, and every list fits the cap); kept as the mechanism for a list
+ *  that outgrows it. Only when the list is still over the cap is the tail cut. */
+export const CAP_DROP_FIRST = Object.freeze([]);
 
 /** A route's accepts held to MAX_ACCEPTS_PER_402. A list over the cap first
  *  loses the accepts named in CAP_DROP_FIRST (a plain exact accept only; a
@@ -20,9 +21,9 @@ export const CAP_DROP_FIRST = Object.freeze([{ scheme: "exact", network: "eip155
  *  then its tail: every
  *  optional accept is built LAST (the Gateway batched accepts, the channel,
  *  CASHCAT), so a cut keeps every plain accept a stock client takes first. */
-export function capAccepts(list) {
+export function capAccepts(list, dropFirst = CAP_DROP_FIRST) {
   let out = list;
-  for (const d of CAP_DROP_FIRST) {
+  for (const d of dropFirst) {
     if (out.length <= MAX_ACCEPTS_PER_402) break;
     const i = out.findIndex((a) => a && a.scheme === d.scheme && a.network === d.network && !a.extra?.verifyingContract);
     if (i >= 0) out = [...out.slice(0, i), ...out.slice(i + 1)];
@@ -44,8 +45,8 @@ export function capAccepts(list) {
 /** Tail cuts accepted on purpose: an accept named here (by acceptKey) may be
  *  cut by the cap without failing scripts/test-accepts-cap.js. Each one is a
  *  payment option some routes' 402 does not carry, so the list stays short. */
-// Cut while the Base channel is on; owner decision pending.
-export const ACCEPTED_TAIL_CUTS = Object.freeze(["cashcat@eip155:4663", "exact@lnbtc:000000000019d6689c085ae165831e93", "batch-settlement@eip155:8453"]);
+// Empty: with production's switches every 402 fits the cap (2026-12-14).
+export const ACCEPTED_TAIL_CUTS = Object.freeze([]);
 
 /** A stable name for one accept: `<kind>@<network>`, where kind is the scheme,
  *  `gateway` for a Gateway batched accept, or `cashcat` for the CASHCAT accept

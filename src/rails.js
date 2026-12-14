@@ -23,15 +23,22 @@ export const RAILS = [
   { name: "Arbitrum One", key: "arbitrum", asset: "USDC", caip2: "eip155:42161", chainId: 42161 },
   { name: "Monad", asset: "USDC", caip2: "eip155:143", chainId: 143 },
   { name: "Celo", asset: "USDC", caip2: "eip155:42220", chainId: 42220 },
-  { name: "Avalanche C-Chain", key: "avalanche", asset: "USDC", caip2: "eip155:43114", chainId: 43114 },
-  { name: "Sei", asset: "USDC", caip2: "eip155:1329", chainId: 1329 },
-  { name: "OP Mainnet", key: "optimism", asset: "USDC", caip2: "eip155:10", chainId: 10 },
   { name: "Arc", asset: "USDC", caip2: "eip155:5042", chainId: 5042 },
   { name: "Ink", asset: "USDC", caip2: "eip155:57073", chainId: 57073 },
   { name: "Stellar", asset: "USDC", caip2: "stellar:pubnet" },
   { name: "Algorand", asset: "USDC", caip2: ALGORAND_MAINNET_CAIP2 },
   { name: "Robinhood Chain", asset: "USDG", caip2: "eip155:4663", chainId: 4663 },
 ];
+
+// Rails this server no longer offers (owner decision, 2026-12-14): never in a
+// 402 or in copy that says what is accepted, whatever PAYMENT_NETWORKS lists
+// (src/payments.js RETIRED_PAYMENT_NETWORKS). Kept so a past sale on one of
+// them is still named, looked up and refunded (refund run, revenue history).
+export const RETIRED_RAILS = Object.freeze([
+  { name: "Avalanche C-Chain", key: "avalanche", asset: "USDC", caip2: "eip155:43114", chainId: 43114 },
+  { name: "Sei", asset: "USDC", caip2: "eip155:1329", chainId: 1329 },
+  { name: "OP Mainnet", key: "optimism", asset: "USDC", caip2: "eip155:10", chainId: 10 },
+]);
 
 // Gated rails (src/gated-rails.js): settleable by src/payments.js but kept out
 // of RAILS, so no static copy names them. A runtime surface lists one only
@@ -151,7 +158,7 @@ export const railKey = (r) => r.key || r.name.replace(/ Chain$/, "").toLowerCase
 /** Display name for a chain slug ("robinhood" -> "Robinhood Chain"): the
  *  rail's own name (listed or gated), Tempo (MPP, not an x402 rail), else the
  *  slug capitalized. One map for every page that names a chain by its slug. */
-const CHAIN_DISPLAY = new Map([...RAILS, ...GATED_RAILS].map((r) => [railKey(r), r.name]).concat([["tempo", "Tempo"]]));
+const CHAIN_DISPLAY = new Map([...RAILS, ...GATED_RAILS, ...RETIRED_RAILS].map((r) => [railKey(r), r.name]).concat([["tempo", "Tempo"]]));
 export const chainDisplayName = (slug) => {
   const k = String(slug || "");
   return CHAIN_DISPLAY.get(k) || (k ? k[0].toUpperCase() + k.slice(1) : k);
