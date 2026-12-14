@@ -54,7 +54,11 @@ let retiredNames = null;
 /** True when a chain key, CAIP-2 id or display name names a retired rail. */
 export function isRetiredNetwork(n) {
   retiredNames ||= new Set(RETIRED_RAILS.flatMap((r) => [railKey(r), r.caip2, r.name.toLowerCase()]));
-  return retiredNames.has(String(n ?? "").trim().toLowerCase().replace(/\s*\(.*\)\s*$/, ""));
+  // A trailing "(...)" qualifier is cut by index, not by a backtracking pattern.
+  let s = String(n ?? "").slice(0, 200).trim().toLowerCase();
+  const open = s.endsWith(")") ? s.indexOf("(") : -1;
+  if (open >= 0) s = s.slice(0, open).trimEnd();
+  return retiredNames.has(s);
 }
 /** The key a public breakdown shows a chain under: RETIRED_NETWORKS_KEY for a
  *  retired rail while folded, else the chain's own key. */
