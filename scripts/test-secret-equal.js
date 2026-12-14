@@ -20,7 +20,9 @@
 //      the like, process.env of one, or a secret-named variable such as
 //      `secret`, `mac`, `apiKey`); no digest is compared with === (a named
 //      exception below says why it is not a secret); and the operator and
-//      status probe token checks in server.js call secretEqual.
+//      status probe token checks in server.js call secretEqual. The services
+//      (deployed on their own, outside src/) never check a raw length before
+//      timingSafeEqual and never compare a secret-named operand with ===.
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, dirname, relative } from "node:path";
@@ -105,6 +107,21 @@ export function scanText(text, file) {
   ok(files.length > 100 && found.length === 0, `no direct secret compare in src/ (${files.length} files; ${found.join("; ") || "none"})`);
   ok(readFileSync(join(ROOT, HELPER), "utf8").includes("timingSafeEqual(digestOf(a), digestOf(b))"), "the helper compares the two SHA-256 digests");
   for (const [file] of DIGEST_EXCEPTIONS) ok(/\.digest\([^)]*\)\s*[!=]==/.test(readFileSync(join(ROOT, file), "utf8")), `the digest exception for ${file} is still needed (remove it when it is not)`);
+  // The services deploy on their own and cannot import src/: each compares
+  // with timingSafeEqual itself, never after a length check of the raw values
+  // (hash both sides first) and never with a secret-named === operand.
+  const svcFiles = [];
+  const walkSvc = (d) => { for (const f of readdirSync(d)) { if (f === "node_modules") continue; const p = join(d, f); if (statSync(p).isDirectory()) walkSvc(p); else if (f.endsWith(".js")) svcFiles.push(p); } };
+  walkSvc(join(ROOT, "services"));
+  const lengthFirst = /\.length\s*[!=]==[^;]*timingSafeEqual|timingSafeEqual\([^;]*\.length\s*[!=]==/;
+  ok(lengthFirst.test("return got.length === want.length && timingSafeEqual(got, want);") && !lengthFirst.test("return timingSafeEqual(digest(a), digest(b));"), "the services scan catches a length check before timingSafeEqual (control: a digest compare passes)");
+  const svcFound = [];
+  for (const f of svcFiles) {
+    const text = readFileSync(f, "utf8");
+    text.split("\n").forEach((line, i) => { if (lengthFirst.test(line.replace(/\/\/.*$/, ""))) svcFound.push(`${relative(ROOT, f)}:${i + 1} a length check before timingSafeEqual`); });
+    for (const [n, why] of scanText(text, relative(ROOT, f))) if (!/timingSafeEqual outside/.test(why)) svcFound.push(`${relative(ROOT, f)}:${n} ${why}`);
+  }
+  ok(svcFiles.length > 5 && svcFound.length === 0, `no length-first or direct secret compare in services/ (${svcFiles.length} files; ${svcFound.join("; ") || "none"})`);
   const server = readFileSync(join(ROOT, "src", "server.js"), "utf8");
   const bodyOf = (name) => (new RegExp(`const ${name} = \\(t\\) => \\{([\\s\\S]*?)\\n\\};`).exec(server) || [])[1] || "";
   ok(/secretEqual\(t, OPERATOR_TOKEN\)/.test(bodyOf("operatorTokenOk")) && !/\.length/.test(bodyOf("operatorTokenOk")), "operatorTokenOk compares through secretEqual with no length check of its own");
