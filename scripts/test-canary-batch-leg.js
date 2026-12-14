@@ -113,6 +113,16 @@ const run = () => runBatchLeg({ target, synthFetch: fetch, makeClient, HTTPClien
   ok(/voucher claims/.test(channelDepositRefusal(pl("10000", "1001"), acc, lim) || ""), "a voucher claiming more than the call is refused");
 }
 
+// ---- 1c. the leg checks its own target ----------------------------------------
+{
+  const before = seen.length;
+  let refused = null;
+  let fetched = 0;
+  const countingFetch = (...a) => { fetched++; return fetch(...a); };
+  try { await runBatchLeg({ target: "https://seller.example", synthFetch: countingFetch, makeClient, HTTPClient: x402HTTPClient, env: {} }); } catch (e) { refused = e; }
+  ok(refused && /not our service/.test(refused.message) && fetched === 0 && seen.length === before, "a target that is not our service (nor loopback) is refused before anything is read or signed");
+}
+
 // ---- 2. not offered ---------------------------------------------------------
 {
   mode = "not-offered";

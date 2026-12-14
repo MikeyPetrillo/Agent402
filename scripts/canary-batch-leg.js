@@ -33,6 +33,7 @@
 import { randomBytes } from "node:crypto";
 import { legRefusalVerdict } from "./canary-refusal-classify.js";
 import { treasuryFor } from "./canary-cashcat-leg.js";
+import { assertOwnPaidTarget } from "./lib/buyer-guard.js";
 
 export const BATCH_LEG_PATH = "/api/hash";
 export const BATCH_CAIP2 = "eip155:8453";
@@ -80,7 +81,10 @@ function settleReceiptOf(headers) {
  * x402Client with the batch scheme registered, HTTPClient (x402HTTPClient) }.
  * Returns { kind: "ok"|"skip"|"warn"|"page", detail, route, tx? }.
  */
-export async function runBatchLeg({ target, synthFetch, makeClient, HTTPClient, route = BATCH_LEG_PATH }) {
+export async function runBatchLeg({ target, synthFetch, makeClient, HTTPClient, route = BATCH_LEG_PATH, env = process.env }) {
+  // Signs only for our own service (or the explicit override), checked here as
+  // well as by the caller, so no other caller can point this leg elsewhere.
+  assertOwnPaidTarget(target, "canary-batch-leg", { throwOnRefuse: true, env });
   const reqInit = { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "batch-canary" }) };
   const bare = await synthFetch(`${target}${route}`, reqInit);
   if (bare.status !== 402) return { kind: "page", detail: `expected a 402 challenge from ${route}, got HTTP ${bare.status}; the leg proved nothing`, route };
