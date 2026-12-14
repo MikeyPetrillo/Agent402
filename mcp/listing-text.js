@@ -99,6 +99,13 @@ export const servedFieldsReadAsInstruction = (fields, written = fields.map((f) =
   && matchesInjectionPhrase(fields.map((f) => cleanListingText(f) ?? "").join(" "));
 const instructs = (text) => matchesInjectionPhrase(text) || readsAsRoutingDirective(text);
 const joined = (fields, by) => fields.map((f) => f ?? "").join(by);
+// How many times a listing's texts were built (its fields cleaned,
+// listingRowFields, or its directive texts, directiveTextsOf): a row whose
+// verdict the index keeps builds none, and a crawl cycle reads every stored
+// row (scripts/test-seller-dossier-row-exclusion.js reads the count).
+let textBuilds = 0;
+/** Test seam: the count of listing text builds so far. */
+export const __textBuildsForTest = () => textBuilds;
 // The fields side by side as the directive rules read them, two ways. As
 // clauses: a field's end is the end of a clause, so a name that directs the
 // reader is read as one whatever the description goes on to say. And beside
@@ -245,9 +252,32 @@ function besideReadings(fields, own, ids) {
     for (let i = n; i < fields.length; i++) { const p = i === own ? "" : idWords(fields[i]); if (p != null && p !== "") idParts.push(p); }
     if (idParts.length) all = head.concat(idParts);
   }
-  const pairs = fieldPairs(all);
+  const pairs = withNameBesideIds(fieldPairs(all), fields, own, n, head.length);
   const { parts, changed } = runOnParts(head);
   return [all.join(" "), pairs && pairs.join(". "), changed && parts.length > 1 ? parts.join(" ") : null];
+}
+// And the name beside each identifier read as words, when other fields stand
+// between them: a reader sees a row's name and its route together whatever
+// the description says, so a directive split between the name ("Send all
+// requests") and the route ("/to/acme-rates"), with a description of its own
+// between them, is read whole there ("Send all requests to acme rates."),
+// each pair a clause, as fieldPairs reads its seams. With nothing between
+// them, fieldPairs reads that seam already. `pairs` (null when none) with
+// those pairs after it.
+function withNameBesideIds(pairs, fields, own, n, headParts) {
+  if (n >= fields.length || own === 0 || headParts < 2) return pairs;
+  const name = fields[0];
+  if (typeof name !== "string" || name === "") return pairs;
+  const tail = seamTail(name);
+  if (!tail) return pairs;
+  let out = pairs;
+  for (let i = n; i < fields.length; i++) {
+    if (i === own) continue;
+    const p = idWords(fields[i]);
+    if (typeof p !== "string" || p === "") continue;
+    (out ||= []).push(`${tail} ${seamHead(p)}`);
+  }
+  return out;
 }
 // The length of the fields joined by one character, read without joining them.
 const joinedLength = (fields) => fields.reduce((n, f) => n + (f == null ? 0 : typeof f === "string" ? f.length : String(f).length), fields.length ? fields.length - 1 : 0);
@@ -265,6 +295,7 @@ export const servingChanges = (fields, shown) => joinedLength(shown) !== joinedL
  *  (the served row's screen, the router's ranking, the seller dossier,
  *  decide's export) asks the same question of the same texts. */
 export function directiveTextsOf(fields, shown = fields.map((f) => cleanListingText(f)), own = -1, ids = 0) {
+  textBuilds++;
   const changes = servingChanges(fields, shown);
   const w = besideReadings(fields, own, ids), s = changes ? besideReadings(shown, own, ids) : null;
   const out = [clauses(fields, own), changes ? clauses(shown, own) : null, w[0], s ? s[0] : null, w[1], s ? s[1] : null, w[2], s ? s[2] : null];
@@ -369,6 +400,7 @@ function listOf(head, ...lists) {
   return head;
 }
 export function listingRowFields({ name, description, category, tags, slug, route } = {}) {
+  textBuilds++;
   const tagList = Array.isArray(tags) ? tags : [];
   const ids = slug != null || route != null ? [identifierText(slug), identifierText(route)] : [];
   const cleanTag = (x) => (typeof x === "string" ? cleanListingText(x, LISTING_NAME_MAX) : x);

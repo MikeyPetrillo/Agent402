@@ -287,6 +287,15 @@ Tools:
 - onchain-sql-lean-v2 now returns typed columns too: it reads the column types
   with the same one type read, and costs $0.030 a call (was $0.015).
 
+### 2026-12-14 (Listing screen reads the name beside the route)
+Index:
+- The listing screen reads a row's name beside its route, so an instruction
+  split between the two, with a description between them, is withheld and the
+  row is left out of the router's ranking.
+Tools:
+- seller-dossier marks and counts a row the router leaves out for an
+  instruction split through its category, a field the dossier does not show.
+
 ## v2.28.4 - 2026-12-13
 
 ### 2026-12-13 (UK company register)

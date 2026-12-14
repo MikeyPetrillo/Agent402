@@ -98,6 +98,14 @@ const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
     date: "2026-12-14",
+    title: "Listing screen reads the name beside the route",
+    items: [
+      "Index: The listing screen reads a row's name beside its route, so an instruction split between the two, with a description between them, is withheld and the row is left out of the router's ranking.",
+      "Tools: seller-dossier marks and counts a row the router leaves out for an instruction split through its category, a field the dossier does not show.",
+    ],
+  },
+  {
+    date: "2026-12-14",
     title: "Onchain SQL v2 reads its column types",
     items: [
       "Tools: onchain-sql-v2 gives integer columns such as a count as JSON numbers on the live query service, which sends rows without column types: when a row holds integer-looking text it reads the column types with one more query inside the call's query budget, and keeps them per query text for 6 hours; a failed type read serves the rows as sent with columnTypesRead false.",
