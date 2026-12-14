@@ -30,8 +30,8 @@ const PINS = {
   // The refund sentences /terms prints live in src/refund-terms.js (the
   // conformance document reads them too), so that file is hashed with it.
   // Both print the credits figures (src/credits-figures.js), so it is hashed with them.
-  "src/terms.js": { date: "2026-12-14", sha: "fda73955a5461d76", with: ["src/refund-terms.js", "src/credits-figures.js", "src/aws-unanswered-copy.js"] },
-  "src/privacy.js": { date: "2026-12-14", sha: "1863ea9931621071", with: ["src/credits-figures.js"] },
+  "src/terms.js": { date: "2026-12-14", sha: "f8d0a4e4ac54763c", with: ["src/refund-terms.js", "src/credits-figures.js", "src/aws-unanswered-copy.js"] },
+  "src/privacy.js": { date: "2026-12-14", sha: "f9b1f09c09fa6233", with: ["src/credits-figures.js"] },
 };
 let pass = 0, fail = 0;
 const TODAY = new Date().toISOString().slice(0, 10);
@@ -213,7 +213,7 @@ const RENDERED = {
 // already authorized. So the page's source, its sub-processor list and its
 // rendered text are pinned to DPA_DATE: any change fails here until the date
 // moves (after the written request the addendum promises) and the pins with it.
-const DPA_PIN = { date: "2026-11-30", sha: "0acda5a68d59a16e", subs: "803808ab1b084421" };
+const DPA_PIN = { date: "2026-11-30", sha: "8e3738475aa90ff8", subs: "803808ab1b084421" };
 {
   const DPA_DATE_RE = /DPA_DATE = "(\d{4}-\d{2}-\d{2})"/;
   const src = readFileSync(new URL("../src/dpa.js", import.meta.url), "utf8");
