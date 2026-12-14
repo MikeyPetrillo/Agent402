@@ -303,6 +303,12 @@ export function oneAttemptOnly(r) {
 
 /** Pure: may a buy that answered `status` be tried once more? */
 export const mayRetry = (r, status) => RETRY_STATUSES.includes(status) && !oneAttemptOnly(r);
+// A 502 or 504 reaches us through the CDN as 503 with X-Agent402-Original-Status
+// (src/cdn-status-remap.js): the retry rule reads the status the server wrote.
+export const statusAsWritten = (res) => {
+  const o = Number(res?.headers?.get?.("x-agent402-original-status"));
+  return o === 502 || o === 504 ? o : res?.status;
+};
 
 // --- slow routes ----------------------------------------------------------------
 // A slow route (its /api/pricing row carries an `async` block that is
@@ -790,7 +796,7 @@ export async function main(argv = process.argv.slice(2), env = process.env, deps
         }
         const named = !prefer && !asyncFallback ? asyncRefusalPreferOf(res.status, bytes?.length ? Buffer.from(bytes).toString("utf8") : "") : null;
         if (attempt < 2 && named) { prefer = named; asyncFallback = true; rec.error = `${rec.error} respond_async_required, retried with Prefer: ${named}`; writeRecords(); continue; }
-        if (attempt < 2 && mayRetry(r, res.status)) { writeRecords(); await sleep(5000); continue; }
+        if (attempt < 2 && mayRetry(r, statusAsWritten(res))) { writeRecords(); await sleep(5000); continue; }
         break;
       } catch (e) {
         // A request that threw (a timeout included) may still have settled

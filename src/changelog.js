@@ -88,6 +88,13 @@ const WEBHOOK_PER_WALLET = priceWebhookMaxPerRegistrant();
 const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
+    date: "2026-12-14",
+    title: "Failure answers arrive whole",
+    items: [
+      "API: A failed call reaches you with our own JSON answer and headers: a 502 or 504 is sent as a 503 that carries `originalStatus` (502 or 504) and the `X-Agent402-Original-Status` header, so the error fields, a charged failure's transaction and refund status link, and the payment receipt arrive intact.",
+    ],
+  },
+  {
     date: "2026-12-13",
     title: "UK company register",
     shownWhen: companiesHouseEnabled,

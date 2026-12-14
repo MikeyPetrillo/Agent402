@@ -400,10 +400,22 @@ async function markedOutageVerdict({ slug, root, readMarkedFails, markedReads })
   return { verdict: "fail", reason: `${slug} marks a source outage, but ${hosts.map((h) => `${h} answers the runner's own ${markedReadWords(markedReads[h])}`).join(", ")}` };
 }
 
+/** The status the server wrote: a 502 or 504 that reached the caller through
+ *  the CDN as 503 says which in its body's `originalStatus`
+ *  (src/cdn-status-remap.js), and every verdict here reads that one. */
+export function statusAsWritten(status, body) {
+  const o = body && typeof body === "object" ? body.originalStatus : null;
+  return status === 503 && (o === 502 || o === 504) ? o : status;
+}
+
 /** The verdict on a failed answer: { verdict: "upstream", evidence } when the
  *  conditions above hold (an outage, or an access refusal the runner is given
  *  too), else { verdict: "fail", reason }. */
-export async function upstreamOutageVerdict({ slug, shapeSlug = slug, status, body, refused = accessRefusalStatus(status, body), t0, t1, logPath = upstreamFailureLogPath(), readFails = directReadFails, readStatus = directReadStatus, readAnswer = directReadAnswer, root = ROOT, reads = RUNNER_SOURCE_READS, readMarkedFails = directMarkedReadFails, markedReads = MARKED_SOURCE_READS }) {
+export async function upstreamOutageVerdict(args) {
+  const st = statusAsWritten(args?.status, args?.body);
+  return verdictAsWritten(st === args?.status ? args : { ...args, status: st });
+}
+async function verdictAsWritten({ slug, shapeSlug = slug, status, body, refused = accessRefusalStatus(status, body), t0, t1, logPath = upstreamFailureLogPath(), readFails = directReadFails, readStatus = directReadStatus, readAnswer = directReadAnswer, root = ROOT, reads = RUNNER_SOURCE_READS, readMarkedFails = directMarkedReadFails, markedReads = MARKED_SOURCE_READS }) {
   if (!refused && isMarkedOutage(status, body)) return markedOutageVerdict({ slug, root, readMarkedFails, markedReads });
   if (!refused && !isUpstreamErrorShape(status, body)) return { verdict: "fail", reason: "not an upstream-error answer" };
   const hosts = upstreamHostsForSlug(slug, root);
@@ -841,7 +853,11 @@ export function packUpstreamHosts(pack, root = ROOT) {
 /** The verdict on a pack's all-steps-failed answer: null when the answer is
  *  not one (the caller grades it by its other rules), else
  *  { verdict: "upstream", evidence } or { verdict: "fail", reason }. */
-export async function packOutageVerdict({ pack, status, body, read = directReadAnswer, readWithin = directReadWithin, root = ROOT, t0, t1, logPath = upstreamFailureLogPath() }) {
+export async function packOutageVerdict(args) {
+  const st = statusAsWritten(args?.status, args?.body);
+  return packVerdictAsWritten(st === args?.status ? args : { ...args, status: st });
+}
+async function packVerdictAsWritten({ pack, status, body, read = directReadAnswer, readWithin = directReadWithin, root = ROOT, t0, t1, logPath = upstreamFailureLogPath() }) {
   const steps = body?.failedSteps;
   if (![502, 503, 504].includes(status) || typeof body?.pack !== "string" || !Array.isArray(steps) || !steps.length) return null;
   if (body.pack !== pack) return { verdict: "fail", reason: `the answer names the pack ${String(body.pack).slice(0, 40)}, not ${pack}` };

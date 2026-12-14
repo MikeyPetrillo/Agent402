@@ -7,6 +7,16 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
+## Unreleased
+
+### 2026-12-14 (Failure answers arrive whole)
+API:
+- A failed call reaches you with our own JSON answer and headers: a 502 or
+  504 is sent as a 503 that carries `originalStatus` (502 or 504) and the
+  `X-Agent402-Original-Status` header, so the error fields, a charged
+  failure's transaction and refund status link, and the payment receipt
+  arrive intact.
+
 ## v2.28.4 - 2026-12-13
 
 ### 2026-12-13 (UK company register)
