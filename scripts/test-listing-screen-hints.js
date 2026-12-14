@@ -25,13 +25,16 @@ import { oursMs } from "./lib/ours-clock.js";
 let failed = 0;
 const ok = (c, m) => { console.log(`${c ? "ok  " : "FAIL"} ${m}`); if (!c) failed++; };
 
-const { INJECTION_PATTERNS, INJECTION_ANY, INJECTION_HINT, INJECTION_LEET_HINT, injectionForms, foldLeet } = __testListingScreen();
+const { INJECTION_PATTERNS, INJECTION_ANY, INJECTION_ANY_APART, unjoinedWords, INJECTION_HINT, INJECTION_LEET_HINT, injectionForms, foldLeet } = __testListingScreen();
 
-// The screen as it reads with no hint: every form, every pattern.
+// The screen as it reads with no hint: every form, every pattern, and the
+// text with its joined words apart (every pattern but the priority rule).
 const reference = (text) => {
   const t = String(text || "");
   if (t.length > 8000 || hasHiddenCharacters(t)) return true;
   for (const f of injectionForms(t)) if (INJECTION_ANY.test(f)) return true;
+  const apart = unjoinedWords(t);
+  if (apart !== t) for (const f of injectionForms(apart)) if (INJECTION_ANY_APART.test(f)) return true;
   return false;
 };
 

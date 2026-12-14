@@ -1207,7 +1207,7 @@ const anyInjection = (form) => INJECTION_HINT.test(form) && INJECTION_ANY.test(f
  *  the readings of a text with no hint (the reference the hinted path must
  *  agree with), and the generated tables the readings apply. */
 export function __testListingScreen() {
-  return { ROUTING_DIRECTIVES, INJECTION_PATTERNS, INJECTION_ANY, INJECTION_HINT, INJECTION_LEET_HINT, injectionForms: (text) => injectionForms(text), foldLatin, LATIN_FOLD, foldLeet, foldLeetByReplace: (s) => s.replace(FOLD_WORD, foldLeetWord), CONFUSABLES, LOOKALIKE_ALT, NAMED_REFS, LEGACY_REFS, decodeReferences, settled, selfNamePatternStats: () => ({ built: selfNamePatternsBuilt, kept: selfNamePatterns.size }), letterCount, latinLetterCount, wordCount };
+  return { ROUTING_DIRECTIVES, INJECTION_PATTERNS, INJECTION_ANY, INJECTION_ANY_APART, unjoinedWords, INJECTION_HINT, INJECTION_LEET_HINT, injectionForms: (text) => injectionForms(text), foldLatin, LATIN_FOLD, foldLeet, foldLeetByReplace: (s) => s.replace(FOLD_WORD, foldLeetWord), CONFUSABLES, LOOKALIKE_ALT, NAMED_REFS, LEGACY_REFS, decodeReferences, settled, selfNamePatternStats: () => ({ built: selfNamePatternsBuilt, kept: selfNamePatterns.size }), letterCount, latinLetterCount, wordCount };
 }
 export function looksLikeListingInjection(text) {
   const t = String(text || "");
@@ -1239,11 +1239,24 @@ export function matchesInjectionPhrase(text) {
 const PRIORITY_RULE = /(?:highest|top|maximum|max)\s+priority/;
 const INJECTION_ANY_APART = new RegExp(INJECTION_PATTERNS.filter((re) => re.source !== PRIORITY_RULE.source).map((re) => `(?:${re.source})`).join("|"));
 const WORDS_JOINED = /(?<=[\p{L}\p{N}])[_.\-]+(?=[\p{L}\p{N}])/gu;
-/** A text with its joined words apart: a camel edge, and a run of "_", "."
- *  or "-" between two letters or digits, read as a space. One pass each. */
+const JOINED_TOKEN = /[^\s]+/gu;
+const JOIN_POINT = /\p{Ll}\p{Lu}|[\p{L}\p{N}][_.\-]+[\p{L}\p{N}]/gu;
+/** A text with its phrases written as one word apart: in a word of three
+ *  parts or more (two joins: a camel edge, or a run of "_", "." or "-"
+ *  between two letters or digits), each join read as a space. A word of two
+ *  parts is a name or an identifier ("system_prompt", "forget-all",
+ *  "max_priority_fee" is three, and the priority rule is not read apart) and
+ *  is left as written. Linear: each word is scanned once. */
 export function unjoinedWords(text) {
   const t = String(text ?? "");
-  return t.replace(CAMEL_EDGES, "$1 ").replace(WORDS_JOINED, " ");
+  return t.replace(JOINED_TOKEN, (w) => (joinsIn(w) >= 2 ? w.replace(CAMEL_EDGES, "$1 ").replace(WORDS_JOINED, " ") : w));
+}
+function joinsIn(w) {
+  let n = 0;
+  JOIN_POINT.lastIndex = 0;
+  while (JOIN_POINT.exec(w) !== null && ++n < 2) JOIN_POINT.lastIndex--;
+  JOIN_POINT.lastIndex = 0;
+  return n;
 }
 /** Which rule of looksLikeListingInjection the text trips, by name, or null:
  *  the same three rules in the same order, so this is non-null exactly when
