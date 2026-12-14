@@ -128,7 +128,7 @@ const scanDescriptions = (file, src) => {
 };
 ok(markdown.length >= 40 && pageModules.length >= 20 && kits.length >= 40, `read ${markdown.length} markdown files, ${pageModules.length} page modules and ${kits.length} tool kits`);
 const rel = (f) => relative(ROOT, f);
-ok(markdown.map(rel).includes("plugins/agent402/skills/agent402/SKILL.md") && markdown.map(rel).includes("plugins/agent402/README.md") && [".claude-plugin/marketplace.json", "plugins/agent402/.claude-plugin/plugin.json", ".codex-plugin/plugin.json", ".cursor-plugin/plugin.json", "openclaw/openclaw.plugin.json"].every((f) => manifests.map(rel).includes(f)), `...and the coding-agent plugins: the skill, the README and ${manifests.length} manifests`);
+ok(markdown.map(rel).includes("plugins/agent402/skills/agent402/SKILL.md") && markdown.map(rel).includes("plugins/agent402/README.md") && markdown.map(rel).includes("plugins/agent402-directory/README.md") && manifests.map(rel).includes("plugins/agent402-directory/.claude-plugin/plugin.json") && [".claude-plugin/marketplace.json", "plugins/agent402/.claude-plugin/plugin.json", ".codex-plugin/plugin.json", ".cursor-plugin/plugin.json", "openclaw/openclaw.plugin.json"].every((f) => manifests.map(rel).includes(f)), `...and the coding-agent plugins: the skill, the README and ${manifests.length} manifests`);
 // Controls: the scanner sees a British word in prose, in a description that
 // starts on the next line or is joined with +, and in a wiki sentence; it
 // ignores a comment, a quoted token and an object key.
