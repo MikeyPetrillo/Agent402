@@ -508,6 +508,13 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
   (`scripts/bazaar-rank-monitor.js`) and keeps one issue open naming each absent query; a query
   text in the repo variable `BAZAAR_RANK_ACK` (comma list, unset by default) does not page, and a
   week whose search cannot be read records "not measured" and never pages or closes the issue.
+- `buyer-journey.yml` walks a first-time buyer's path weekly from public surfaces only (`scripts/buyer-journey.js`):
+  pages in Chromium at 375 and 1440 px, the docs' snippets run as printed, the docs' example tool bought once
+  with each stock client the docs name (installed fresh, secretless) with its receipt verified, and `/api/find` on
+  the docs' tasks. Each buy is signed at list price and a run is refused whole over the repo variable
+  `BUYER_JOURNEY_MAX_USD` (counted in the burner low-water mark); the buying job joins the keep-alive group only
+  while no keep-alive pass or presence check holds the burner. A failed payment pages at once, another step on two
+  runs in a row (`scripts/lib/buyer-journey-result.js`; `scripts/test-buyer-journey.js`).
 - Other workflows gate on their own `.github/trigger-*` path filters, independent of deploy.yml.
 
 ## Splitting work across agents
