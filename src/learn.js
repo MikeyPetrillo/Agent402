@@ -273,7 +273,7 @@ export const LEARN = [
         P(`Agent payments replace the account with the payment. The price is stated in the response, the agent pays for that one request, and the payer address on the settled payment is the only identity involved.`),
       ]],
       ["The pieces", [
-        `<ul><li><strong>A price the agent can read.</strong> An HTTP 402 with machine-readable terms (x402's ${C("PAYMENT-REQUIRED")}, MPP's ${C("WWW-Authenticate: Payment")}), plus catalogs such as /api/pricing and /openapi.json that list prices up front.</li><li><strong>A way to pay.</strong> A stablecoin authorization signed by the agent's own key, a prepaid credits key sent as a Bearer token, or, for pure-CPU tools here, a short proof-of-work puzzle.</li><li><strong>A receipt.</strong> A header on the answer that names the settlement, so spend can be reconciled call by call.</li><li><strong>Limits.</strong> Per-call and daily ceilings enforced by the client before it signs anything.</li></ul>`,
+        `<ul><li><strong>A price the agent can read.</strong> An HTTP 402 with machine-readable terms (x402's ${C("PAYMENT-REQUIRED")}, MPP's ${C("WWW-Authenticate: Payment")}), plus catalogs such as <code>/api/pricing</code> and <code>/openapi.json</code> that list prices up front.</li><li><strong>A way to pay.</strong> A stablecoin authorization signed by the agent's own key, a prepaid credits key sent as a Bearer token, or, for pure-CPU tools here, a short proof-of-work puzzle.</li><li><strong>A receipt.</strong> A header on the answer that names the settlement, so spend can be reconciled call by call.</li><li><strong>Limits.</strong> Per-call and daily ceilings enforced by the client before it signs anything.</li></ul>`,
       ]],
       ["Limits belong in the client", [
         P(`An agent that can pay can overspend, so the checks that matter run before a payment is signed. The buyer SDK, the MCP server and the AgentKit and elizaOS integrations here take a per-call ceiling and a daily or per-session ceiling and refuse a 402 that asks for more; the buyer SDK also reserves the price of a call before sending it, so concurrent calls cannot overshoot.`),
@@ -299,7 +299,7 @@ export const LEARN = [
         P(`That shape suits callers whose usage is irregular or unpredictable, which describes most agents. It also suits sellers, because a stranger can buy a single call with no onboarding.`),
       ]],
       ["The price comes first", [
-        P(`Every priced route answers an unpaid request with a 402 carrying its price, so a caller always knows the cost before paying. Catalogs list the same prices ahead of time: /api/pricing and /openapi.json on this server, and ${C("/api/find")} returns the price with each match.`),
+        P(`Every priced route answers an unpaid request with a 402 carrying its price, so a caller always knows the cost before paying. Catalogs list the same prices ahead of time: <code>/api/pricing</code> and <code>/openapi.json</code> on this server, and ${C("/api/find")} returns the price with each match.`),
         { code: PRICING_ENTRY },
         P(`Some routes price a request by its size rather than a flat fee. The metered model routes quote each request from its body, and a buyer paying through a Permit2 allowance settles actual usage plus the per-request fixed part the quote carries (${PREPAID} is debited actual usage), under that quote.`),
       ]],

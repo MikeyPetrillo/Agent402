@@ -178,7 +178,7 @@ table{border-collapse:collapse;width:100%}
       <span style="font-family:var(--font-mono);color:var(--accent);padding:0 12px;display:flex;align-items:center;font-weight:700;">⌕</span>
       <input id="cat-search" type="text" placeholder="Search by task" style="flex:1;min-width:0;background:transparent;border:none;outline:none;color:var(--ink);font-family:var(--font-mono);font-size:var(--fs-md);padding:15px 0;" aria-label="Search tools by task">
     </div>
-    <p style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin:11px 0 0;">Searches every tool as you type: same free <span style="color:var(--muted);white-space:nowrap;">GET /api/find</span> agents call, no wallet.</p>
+    <p style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin:11px 0 0;">Searches every tool as you type: same free <span style="color:var(--muted);white-space:nowrap;"><code>GET /api/find</code></span> agents call, no wallet.</p>
     <p id="cat-find-status" role="status" aria-live="polite" style="display:none;max-width:760px;margin:14px 0 0;font-size:var(--fs-md);line-height:1.5;color:var(--muted);"></p>
     <div id="cat-results" style="display:none;max-width:760px;margin:14px 0 0;border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);"></div>
 
@@ -195,7 +195,7 @@ table{border-collapse:collapse;width:100%}
 ${filterHtml}
 
 <section style="max-width:1180px;margin:0 auto;padding:52px 30px 0;">
-  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">$ GET /api/pricing</div>
+  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">$ <code>GET /api/pricing</code></div>
   <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0;color:var(--ink);">Browse by category.</h2>
   <div class="ml-meta" style="margin:10px 0 14px;"><span>counts from the live catalog</span></div>
   <div class="cat-scroll" style="border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);">

@@ -36,6 +36,7 @@ import { mppSessionsConfigured, mppSessionCurrencyLabels } from "./mpp-sessions.
 import { mppShimEnabled, challengeEnabledForChain } from "./mpp-shim.js";
 
 import { REPO_URL } from "./repo-link.js";
+import { proseHtml } from "./prose-html.js";
 const REPO = REPO_URL;
 const HEARTBEAT_RUNS = `${REPO}/actions/workflows/heartbeat.yml`;
 const CANARY_RUNS = `${REPO}/actions/workflows/paid-canary.yml`;
@@ -471,7 +472,7 @@ function componentRow(c) {
     <span class="comp-n">${esc(c.label)}</span>
     <span class="comp-s ${DOT[c.current.state]}">${esc(WORD[c.current.state])}</span>
   </div>
-  <p class="comp-b">${esc(c.blurb)}</p>
+  <p class="comp-b">${proseHtml(c.blurb, esc)}</p>
   ${observerLines(c)}${staleLine(c)}
   ${
     c.observed > 0

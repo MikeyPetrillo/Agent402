@@ -13,6 +13,7 @@ import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, HOME_CRUMB } fr
 import { COMPANY_MAILBOXES } from "./company.js";
 import { REFUND_TERMS_PATH } from "./refund-terms-path.js";
 import { REPO_URL, repoUrl } from "./repo-link.js";
+import { proseHtml } from "./prose-html.js";
 
 export const REFUNDS_PATH = "/refunds";
 export const SUPPORT_PATH = "/support";
@@ -75,7 +76,7 @@ export function refundsPage(baseUrl, doc) {
       </form>`, [["/terms", "Terms of service"], [REFUND_TERMS_PATH, "These rules as data"], [SUPPORT_PATH, "Support"]]);
   const body = `${header(crumbs.nav, "Refunds.", `${esc(String(doc?.governs || "The terms of service govern."))} The paragraphs below are the refund clauses of the <a href="/terms" style="color:var(--ink);">terms of service</a>, word for word.`)}
 ${lookup}
-${groups.map((g) => section(g.section, g.clauses.map((c) => `<p style="${P}" data-clause="${esc(String(c.id || ""))}">${esc(c.text)}</p>`).join("\n      "))).join("")}
+${groups.map((g) => section(g.section, g.clauses.map((c) => `<p style="${P}" data-clause="${esc(String(c.id || ""))}">${proseHtml(c.text, esc)}</p>`).join("\n      "))).join("")}
 ${ledgerFooterCompact()}`;
   const jsonLd = [crumbs.ld, { "@type": "WebPage", "@id": canonical, name: title, description, publisher: siteOrgRef(baseUrl) }];
   return ledgerShell({ title, description, canonical, baseUrl, activePath: "__none__", extraCss: HELP_CSS, jsonLd, body });

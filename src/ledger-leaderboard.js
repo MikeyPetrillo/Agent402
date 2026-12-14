@@ -24,6 +24,7 @@ import { barChart, CHART_CSS } from "./svg-charts.js";
 import { hostRowHtml, wideLabel } from "./host-entry.js";
 
 import { leaderboardCadence, cadenceBadge, LEADERBOARD_REFRESH_MS } from "./refresh-cadence.js";
+import { proseHtml } from "./prose-html.js";
 const HTML_ROWS = 12;
 
 const fmtUsd = (n) =>
@@ -235,7 +236,7 @@ export function ledgerLeaderboardPage(baseUrl, snapshot, { stats, walletAddress,
     .join("");
 
   const faqHtml = faqs
-    .map((f) => `<article style="padding:24px 0;border-bottom:1px solid var(--hairline);"><h3 style="font-weight:600;font-size:var(--fs-lg);margin:0 0 10px;color:var(--ink);">${esc(f.q)}</h3><p style="font-size:var(--fs-base);line-height:1.65;color:var(--muted);margin:0;">${esc(f.a)}</p></article>`)
+    .map((f) => `<article style="padding:24px 0;border-bottom:1px solid var(--hairline);"><h3 style="font-weight:600;font-size:var(--fs-lg);margin:0 0 10px;color:var(--ink);">${esc(f.q)}</h3><p style="font-size:var(--fs-base);line-height:1.65;color:var(--muted);margin:0;">${proseHtml(f.a, esc)}</p></article>`)
     .join("");
 
   // --- Page body ---------------------------------------------------------------
