@@ -328,7 +328,7 @@ import { routeTiebreakLabels } from "./route-order.js";
 import { routeExcludedCategory } from "./route-category.js";
 import { withoutAttributions } from "./data-attribution.js";
 import { servedSellerName } from "./mpp-seller-screen.js";
-import { addSellerProvided, screenSellerUrlForServe, LISTING_NAME_MAX, LISTING_DESCRIPTION_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding as listingFieldsFindingOnce, listingRowFields, rowInstructionTexts, rowInstructionFields, rowFieldsInstruct, servedFieldsReadAsInstruction, fieldInstructs, identifierText, sellerProvided, sellerProvidedScreened, EMPTY_SELLER_PROVIDED, warmListingScreens, neutralToolName as neutralToolNameOnce, neutralPath as neutralPathOnce, sellerHostLabel, verifiedOriginOf, servedListingVerdict, verdictKept, ROW_PLAIN, LISTING_SLUG_MAX } from "./listing-text.js";
+import { addSellerProvided, screenSellerUrlForServe, LISTING_NAME_MAX, LISTING_DESCRIPTION_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding as listingFieldsFindingOnce, listingRowFields, rowInstructionTexts, rowInstructionFields, rowFieldsInstruct, servedFieldsReadAsInstruction, fieldInstructs, identifierText, sellerProvided, sellerProvidedScreened, EMPTY_SELLER_PROVIDED, warmListingScreens, neutralToolName as neutralToolNameOnce, neutralPath as neutralPathOnce, sellerHostLabel, verifiedOriginOf, servedListingVerdict, verdictKept, ROW_PLAIN, LISTING_SLUG_MAX, cleaningJoins } from "./listing-text.js";
 import { looksLikeListingInjection, matchesInjectionPhrase, listingInjectionFinding, descriptiveSentences } from "./listing-screen.js";
 import { setFullDescriptionResolver } from "./router-envelope.js";
 // THE LISTING SCREEN'S VERDICTS, KEPT BY TEXT. The screen (listingFieldsFinding,
@@ -406,6 +406,39 @@ function keptAnswers(max) {
 // surrogate as the same replacement bytes, so two different texts would share
 // one digest and one would be answered with the other's verdict.
 function textDigest(s) { return s.isWellFormed() ? digestOf("sha256", s, "latin1") : null; }
+// The same digest of a key written a piece at a time: each piece's UTF-8 bytes
+// go into one reused buffer and the buffer is hashed, so a key over a row's
+// fields builds no joined text (a crawl cycle built one per row for each kept
+// store, the row's description copied whole each time,
+// scripts/test-crawl-cycle-alloc.js). The bytes are the joined text's own, so
+// the digest is textDigest's of it, null when any text piece is not well
+// formed (every piece is written between ASCII marks, so no surrogate pair
+// spans two pieces). A key past the buffer goes on as a joined text.
+const KEY_BYTES = Buffer.allocUnsafeSlow(1 << 16);
+let keyAt = 0, keySpill = null, keyBad = false;
+function keyBegin() { keyAt = 0; keySpill = null; keyBad = false; }
+function keyMark(s) { // an ASCII mark: a separator, a tag, a number's digits
+  if (keySpill === null && keyAt + s.length <= KEY_BYTES.length) { keyAt += KEY_BYTES.latin1Write(s, keyAt); return; }
+  keySpillOver(); keySpill += s;
+}
+function keyCount(n) { // a length, as its decimal digits
+  if (keySpill !== null || keyAt + 16 > KEY_BYTES.length) { keySpillOver(); keySpill += String(n); return; }
+  if (n === 0) { KEY_BYTES[keyAt++] = 48; return; }
+  let end = keyAt, m = n;
+  while (m > 0) { end++; m = Math.floor(m / 10); }
+  keyAt = end;
+  for (m = n; m > 0; m = Math.floor(m / 10)) KEY_BYTES[--end] = 48 + (m % 10);
+}
+function keyText(s) {
+  if (!keyBad && !s.isWellFormed()) keyBad = true;
+  if (keySpill === null && keyAt + s.length * 3 <= KEY_BYTES.length) { keyAt += KEY_BYTES.utf8Write(s, keyAt); return; }
+  keySpillOver(); keySpill += s;
+}
+function keySpillOver() { if (keySpill === null) keySpill = KEY_BYTES.toString("utf8", 0, keyAt); }
+function keyEnd() {
+  if (keyBad) return null;
+  return keySpill !== null ? textDigest(keySpill) : digestOf("sha256", KEY_BYTES.subarray(0, keyAt), "latin1");
+}
 /** Test seam: the key a text's verdict is kept under (null: not kept). */
 export function _textDigestForTest(s) { return textDigest(s); }
 const listingVerdicts = keptAnswers(LISTING_VERDICTS_MAX); // digest -> finding (a rule name) or null
@@ -419,16 +452,27 @@ function verdictPart(v) {
 }
 // A shown field identical to the written one in its place is keyed "=|" (no
 // other part starts with "="), so the key does not hold each text twice.
+// verdictPart written into the key buffer (keyBegin): false where it is null.
+function keyVerdictPart(v) {
+  if (v === undefined) keyMark("u|");
+  else if (v === null) keyMark("n|");
+  else if (typeof v === "string") { keyMark("s"); keyCount(v.length); keyMark(":"); keyText(v); keyMark("|"); }
+  else if (typeof v === "number") keyMark(`d${Object.is(v, -0) ? "-0" : String(v)}|`);
+  else if (typeof v === "boolean") keyMark(v ? "t|" : "f|");
+  else return false;
+  return true;
+}
 function listingVerdictKey(fields, shown, own, ids) {
-  let s = `${Number(own)}|${Number(ids)}|${fields.length}|`;
-  for (const v of fields) { const p = verdictPart(v); if (p === null) return null; s += p; }
-  s += `${shown.length}|`;
+  keyBegin();
+  keyMark(`${Number(own)}|${Number(ids)}|`); keyCount(fields.length); keyMark("|");
+  for (const v of fields) if (!keyVerdictPart(v)) return null;
+  keyCount(shown.length); keyMark("|");
   for (let i = 0; i < shown.length; i++) {
     const v = shown[i];
-    if (typeof v === "string" && i < fields.length && v === fields[i]) { s += "=|"; continue; }
-    const p = verdictPart(v); if (p === null) return null; s += p;
+    if (typeof v === "string" && i < fields.length && v === fields[i]) { keyMark("=|"); continue; }
+    if (!keyVerdictPart(v)) return null;
   }
-  return textDigest(s);
+  return keyEnd();
 }
 /** Test seam: the key a listing's fields verdict is kept under. */
 export const _listingVerdictKeyForTest = (fields, shown, own, ids) => listingVerdictKey(fields, shown, own, ids);
@@ -1007,11 +1051,27 @@ function internRowTexts(x, pool, depth) {
 // drain read 13 ms (scripts/test-index-injection-offload.js).
 const BG_TURN_MS = 6;
 const BG_MIN_SLICE_MS = 1;
-let bgTurnUntil = 0, bgTurnOpen = false;
-const closeBgTurn = () => { bgTurnOpen = false; };
+// The turn's 6 ms count from the start of the loop's iteration, not from the
+// first slice: the work the iteration ran before that slice (a young
+// collection the loop runs as a task between its phases, 1.5 to 2 ms on the
+// readers fixture, or another callback) is the same turn's, so the slices get
+// what is left of it. Read as the time since the turn before closed (its
+// timer, at this iteration's start) less the time the loop sat idle waiting
+// since then, so a loop that waited for work opens a whole turn. Work over a
+// whole turn before the first slice (another iteration's, or one long
+// collection) opens a whole turn after it, as before.
+let bgTurnUntil = 0, bgTurnOpen = false, bgTurnClosedAt = -Infinity, bgIdleAtClose = 0;
+const loopIdleMs = () => performance.eventLoopUtilization().idle;
+const closeBgTurn = () => { bgTurnOpen = false; bgTurnClosedAt = performance.now(); bgIdleAtClose = loopIdleMs(); };
 function bgSliceUntil() {
   const now = performance.now();
-  if (!bgTurnOpen) { bgTurnOpen = true; bgTurnUntil = now + BG_TURN_MS; setTimeout(closeBgTurn, 0).unref?.(); }
+  if (!bgTurnOpen) {
+    let spent = now - bgTurnClosedAt;
+    if (spent < BG_TURN_MS) spent -= loopIdleMs() - bgIdleAtClose;
+    bgTurnOpen = true;
+    bgTurnUntil = now + (spent > 0 && spent < BG_TURN_MS ? BG_TURN_MS - spent : BG_TURN_MS);
+    setTimeout(closeBgTurn, 0).unref?.();
+  }
   return Math.max(bgTurnUntil, now + BG_MIN_SLICE_MS);
 }
 /** A background pass's turns, named: `begin()` where a slice starts (the
@@ -14193,7 +14253,17 @@ const injectionVerdicts = keptAnswers(INJECTION_VERDICT_MAX);
  *  cleaned, the fields joined four ways) on every row of a crawl cycle cost
  *  about 10 KB a stored row (scripts/test-crawl-cycle-alloc.js). The texts
  *  follow from the fields alone, so the verdict is the same either way. */
-const injectionKeyOf = (fields) => textDigest(fields.map((x) => (x == null ? "-" : `${x.length}:${x}`)).join("|"));
+function injectionKeyOf(fields) {
+  keyBegin();
+  for (let i = 0; i < fields.length; i++) {
+    const x = fields[i];
+    if (i) keyMark("|");
+    if (x == null) keyMark("-");
+    else if (typeof x === "string") { keyCount(x.length); keyMark(":"); keyText(x); }
+    else return textDigest(fields.map((y) => (y == null ? "-" : `${y.length}:${y}`)).join("|"));
+  }
+  return keyEnd();
+}
 // Computed here through the served row's own verdict (servedListingVerdict,
 // its first reading kept by text): rowFieldsInstruct, in the pool, is the same
 // reading, so the served row's screen of the same row (screenListingForServe)
@@ -14235,7 +14305,14 @@ export function __setInjectionScreenForTest(fn) { injectionScreen = fn || screen
  *  rowInstructionTexts, kept by text, then its fields as served. The one row
  *  reading every other reader of a crawled row asks. */
 export function rowReadsAsInstruction(t) {
-  if (screenedInjection(injectionFieldsOf(t))) return true;
+  const fields = injectionFieldsOf(t);
+  if (screenedInjection(fields)) return true;
+  // The served reading below reads a joined list only when cleaning changes
+  // one of its fields (the same fields as text, the route left out): tested
+  // field by field, so a row it would not read joins nothing.
+  let joins = false;
+  for (let i = 0; i < fields.length && !joins; i++) if (i !== 4 && fields[i] != null && cleaningJoins(fields[i])) joins = true;
+  if (!joins) return false;
   const tags = Array.isArray(t.tags) ? t.tags.map(sellerText) : [];
   return servedFieldsReadAsInstruction([sellerText(t.name), sellerText(t.description), sellerText(t.category), ...tags, sellerText(t.slug)]);
 }
@@ -14340,15 +14417,21 @@ function exclusionPart(v) {
 }
 const tagText = (v) => (typeof v === "string" ? v : typeof v === "number" || typeof v === "boolean" ? String(v) : "");
 function exclusionKey(t) {
-  let s = "";
-  for (const k of EXCLUSION_FIELDS) s += exclusionPart(t[k]);
+  keyBegin();
+  for (const k of EXCLUSION_FIELDS) {
+    const v = t[k];
+    if (typeof v === "string") { keyMark("s"); keyCount(v.length); keyMark(":"); keyText(v); keyMark("|"); }
+    else keyMark(exclusionPart(v));
+  }
   const tags = t.tags;
   if (Array.isArray(tags)) {
-    s += `a${tags.length}|`;
-    for (let i = 0; i < tags.length; i++) { const x = tagText(tags[i]); s += `${x.length}:${x}|`; }
-  } else s += "x|";
-  return textDigest(s);
+    keyMark("a"); keyCount(tags.length); keyMark("|");
+    for (let i = 0; i < tags.length; i++) { const x = tagText(tags[i]); keyCount(x.length); keyMark(":"); keyText(x); keyMark("|"); }
+  } else keyMark("x|");
+  return keyEnd();
 }
+/** Test seam: the three keys written a piece at a time (keyBegin). */
+export const _pieceKeysForTest = { listing: (f, sh, own, ids) => listingVerdictKey(f, sh, own, ids), injection: (fields) => injectionKeyOf(fields), exclusion: (t) => exclusionKey(t) };
 /** routeExcludedCategory(t), kept by the fields it reads. Same answer. */
 function excludedCategoryKept(t) {
   return exclusionVerdicts.read(exclusionKey(t), () => routeExcludedCategory(t));
@@ -15505,8 +15588,15 @@ export async function routeQueryAsyncInThread(args, { sliceMs = 8, onBusy = null
 const ROUTE_SCORE_YIELD_ROWS = 256;
 // Posting rows walked between chances to yield while candidates are collected
 // (a power of two minus one, for a mask test), and the time one decoration
-// slice of an unindexed entry may take.
-const ROUTE_COLLECT_YIELD_MASK = 4095;
+// slice of an unindexed entry may take. 1,023, not 4,095: over the rows a
+// store of all-new rows leaves, 4,096 postings walked (each tested, deduped
+// and filed by seller) were a step of 1 to 1.8 ms on a laptop, and a step is
+// what a slice overruns its share of the turn by (scripts/test-readers-
+// turns.js; a CI runner reads about twice that).
+const ROUTE_COLLECT_YIELD_MASK = 1023;
+// Scored rows read between chances to yield in the passes after the sort
+// (the capability-gap split, the sellers count): 2,048 a step were 0.8 ms.
+const ROUTE_PASS_YIELD_MASK = 511;
 // Rows of an unindexed entry tested between chances to yield.
 const ROUTE_CANDIDATE_YIELD_MASK = 15;
 // Candidate rows put in listed order between chances to yield.
@@ -15895,7 +15985,7 @@ function* routeQueryStepsRun({ query, top, include, networkFilter, strictNetwork
     const named = [], rest = [];
     for (let i = 0; i < scored.length; i++) {
       (rowNamedForGap(gap, scored[i][1]) ? named : rest).push(scored[i]);
-      if ((i & 2047) === 2047) yield;
+      if ((i & ROUTE_PASS_YIELD_MASK) === ROUTE_PASS_YIELD_MASK) yield;
     }
     gapNamed = named.length;
     if (gapNamed) ranked = named.concat(rest);
@@ -15953,7 +16043,7 @@ function* routeQueryStepsRun({ query, top, include, networkFilter, strictNetwork
   const sellersScored = new Set();
   for (let i = 0; i < scored.length; i++) {
     sellersScored.add(scored[i][1].seller);
-    if ((i & 2047) === 2047) yield;
+    if ((i & ROUTE_PASS_YIELD_MASK) === ROUTE_PASS_YIELD_MASK) yield;
   }
   // The diversity cap SUPPRESSES higher-scoring rows on purpose (a single
   // domain owned 77.5% of a real registry's results, which is why it exists).
