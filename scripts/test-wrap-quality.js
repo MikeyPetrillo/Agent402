@@ -267,13 +267,21 @@ function audit({ exclude, width, ragFrac, ragWords, ellipsisOk }) {
             // The lines this word touches: more than one is a word split inside itself.
             const mids = []; for (const x of rects) { const mid = (x.top + x.bottom) / 2; if (!mids.some((y) => Math.abs(y - mid) < x.height / 2)) mids.push(mid); }
             const split = mids.length > 1 && !punct ? m[0] : null;
-            rects.forEach((x, i) => boxes.push({ top: x.top, bottom: x.bottom, left: x.left, right: x.right, words: punct ? 0 : 1, frag: punct || (i > 0 && m[0].length > 24), code, split: i === 0 ? split : null }));
+            // A word that opens or closes an inline box with padding or a border (a code chip) takes that inset
+            // with it: the line holds the chip, not only its glyphs.
+            let padL = 0, padR = 0; const pe = c.parentElement;
+            if (pe && pe !== el && getComputedStyle(pe).display === "inline") {
+              const ps = getComputedStyle(pe), first = !t.slice(0, m.index).trim() && pe.firstChild === c, last = !t.slice(m.index + m[0].length).trim() && pe.lastChild === c;
+              if (first) padL = parseFloat(ps.paddingLeft) + parseFloat(ps.borderLeftWidth);
+              if (last) padR = parseFloat(ps.paddingRight) + parseFloat(ps.borderRightWidth);
+            }
+            rects.forEach((x, i) => boxes.push({ top: x.top, bottom: x.bottom, left: x.left - (i === 0 ? padL : 0), right: x.right + (i === rects.length - 1 ? padR : 0), words: punct ? 0 : 1, frag: punct || (i > 0 && m[0].length > 24), code, split: i === 0 ? split : null }));
           }
         } else if (c.nodeType === 1) {
           const s = getComputedStyle(c);
           if (s.display === "none" || s.position === "absolute" || s.position === "fixed") continue;
           if (c.matches("br, script, style, template, svg")) continue;
-          if (ATOMIC.has(s.display)) { const x = c.getBoundingClientRect(); if (x.width > 0 && x.height > 0 && (c.textContent.trim() || c.querySelector("svg, img"))) boxes.push({ top: x.top, bottom: x.bottom, left: x.left, right: x.right, words: c.textContent.trim() ? 1 : 0, atomic: true }); continue; }
+          if (ATOMIC.has(s.display)) { const x = c.getBoundingClientRect(); if (x.width > 0 && x.height > 0 && (c.textContent.trim() || c.querySelector("svg, img"))) boxes.push({ top: x.top, bottom: x.bottom, left: x.left, right: x.right, words: c.textContent.trim() ? c.textContent.trim().split(/\s+/).length : 0, atomic: true }); continue; }
           if (BLOCKISH.has(s.display)) continue; // its own block, measured on its own
           walk(c);
         }
@@ -383,8 +391,11 @@ function audit({ exclude, width, ragFrac, ragWords, ellipsisOk }) {
     const widest = Math.max(...lines.map((l) => l.w));
     const last = lines[lines.length - 1];
     const short = last.w < ragFrac * widest;
-    // One word alone on the last line of a block of 3+ words is a rag.
-    const few = last.words < ragWords && total >= 3;
+    // One word alone on the last line of a block of 3+ words is a rag. A row of
+    // items (.ml-meta, .ml-items) breaks only between its items, so a last line
+    // that is one whole item is judged by the row rules (lone, item), not here.
+    const itemRow = el.matches(".ml-meta, .ml-items") && [...el.children].length >= 2;
+    const few = last.words < ragWords && total >= 3 && !itemRow;
     // A last line holding 60%+ of the widest line has the mass of a line, not a
     // tail (a long URL or figure alone on it); and a line that is only the
     // continuation of one token broken mid-word (a URL or hash longer than the
@@ -573,7 +584,7 @@ function audit({ exclude, width, ragFrac, ragWords, ellipsisOk }) {
       if (ps.display === "none" || ps.position === "absolute") continue;
       if (ownOnly && !ownBlock(n, root)) continue;
       const re = /\S+/g; let m;
-      while ((m = re.exec(n.nodeValue))) { const r = document.createRange(); r.setStart(n, m.index); r.setEnd(n, m.index + m[0].length); for (const x of r.getClientRects()) if (x.width > 0 && x.height > 0) boxes.push({ top: x.top, bottom: x.bottom, word: m[0] }); }
+      while ((m = re.exec(n.nodeValue))) { const r = document.createRange(); r.setStart(n, m.index); r.setEnd(n, m.index + m[0].length); for (const x of r.getClientRects()) if (x.width > 0 && x.height > 0) boxes.push({ top: x.top, bottom: x.bottom, left: x.left, right: x.right, word: m[0] }); }
     }
     return boxes;
   };
@@ -600,13 +611,18 @@ function audit({ exclude, width, ragFrac, ragWords, ellipsisOk }) {
     }
   }
   for (const el of textBlocks) {
+    // A heading that names a step with a dot ("Step 1 · Pick a mode") is a title that wraps balanced, not a row.
+    if (/^H[1-6]$/.test(el.tagName)) continue;
     const boxes = textBoxes(el, true);
     if (!boxes.some((b) => b.word === "·")) continue;
     const phrases = [[]];
     for (const b of boxes) { if (b.word === "·") phrases.push([]); else phrases[phrases.length - 1].push(b); }
     // A meta row's items are short phrases; a sentence that uses one "·" is prose.
     if (phrases.some((ph) => ph.length > 8)) continue;
-    const bad = phrases.find((ph) => ph.length > 1 && lineCount(ph) > 1);
+    // A phrase wider than the whole line (its words side by side) cannot stay on one line; it breaks where it must.
+    const roomW = el.clientWidth - parseFloat(getComputedStyle(el).paddingLeft) - parseFloat(getComputedStyle(el).paddingRight);
+    const span = (ph) => ph.reduce((w, b) => w + (b.right - b.left), 0) + (ph.length - 1) * parseFloat(getComputedStyle(el).fontSize) * 0.25;
+    const bad = phrases.find((ph) => ph.length > 1 && lineCount(ph) > 1 && span(ph) <= roomW);
     if (bad) itemSplit(el, bad.map((b) => b.word).join(" "));
   }
   // 8. Side by side, a row of cards reads as a set: a short caption (13 px or
@@ -832,27 +848,28 @@ try {
         if (!caught || !clean) failures++;
       }
     }
-    // Self-test, the category page's own card grid (CATEGORY_GRID_CSS, read from
-    // src/pages.js) at a tablet and a desktop width with every card count from
-    // 3 to 9: no count leaves one card alone. The control is the same grid
-    // without its last-card rule, which must be flagged (4 and 7 cards at 1440,
-    // 3, 5, 7 and 9 at 768), so the check can fail.
+    // Self-test, the shared card grid (CARD_GRID_CSS, read from src/ledger-chrome.js:
+    // every row of cards on the site is an .ml-grid) at a tablet and a desktop width
+    // with every card count from 3 to 9, in its three- and four-column forms: no count
+    // leaves one card alone. The control is the same grid without its last-card rules,
+    // which must be flagged (three columns: 4 and 7 cards at 1440; four columns: 5 and
+    // 9; two columns at 768: 3, 5, 7 and 9), so the check can fail.
     {
-      const src = readFileSync(join(ROOT, "src", "pages.js"), "utf8");
-      const css = (src.match(/export const CATEGORY_GRID_CSS = `([\s\S]*?)`;/) || [])[1] || "";
-      const bare = css.replace(/\.cp-grid > :last-child:nth-child\([^)]*\) \{ grid-column:1\/-1; \}/g, "");
-      const lone = async (width, style) => {
+      const src = readFileSync(join(ROOT, "src", "ledger-chrome.js"), "utf8");
+      const css = (src.match(/export const CARD_GRID_CSS = `([\s\S]*?)`;/) || [])[1] || "";
+      const bare = css.replace(/[^{}]*:last-child:nth-child\([^)]*\) \{ grid-column:1 \/ -1; \}/g, "");
+      const lone = async (width, style, cls) => {
         const page = await browser.newPage({ viewport: { width, height: 900 } });
-        const grids = [3, 4, 5, 6, 7, 8, 9].map((n) => `<div class="cp-grid" id="g${n}">${"<div style=\"border:1px solid;padding:18px\"><h3>Card</h3><p>A tool.</p></div>".repeat(n)}</div>`).join("");
+        const grids = [3, 4, 5, 6, 7, 8, 9].map((n) => `<div class="${cls}" id="g${n}">${"<div class=\"ml-card\" style=\"border:1px solid;padding:18px\"><h3>Card</h3><p>A tool.</p></div>".repeat(n)}</div>`).join("");
         await page.setContent(`<!doctype html><style>${style}</style><body style="margin:0 30px"><main>${grids}</main></body>`);
         const found = await page.evaluate(audit, { exclude: EXCLUDE, width, ragFrac: RAG_MIN_FRACTION, ragWords: RAG_MIN_WORDS, ellipsisOk: ELLIPSIS_OK });
         await page.close();
         return found.filter((f) => ruleOf(f) === "lone").map((f) => f.path.match(/#g(\d)/)?.[1]).filter(Boolean).sort().join(",");
       };
-      for (const [width, want] of [[1440, "4,7"], [768, "3,5,7,9"]]) {
-        const shipped = await lone(width, css), control = await lone(width, bare);
+      for (const [width, cls, want] of [[1440, "ml-grid", "4,7"], [1440, "ml-grid ml-grid-4", "5,9"], [768, "ml-grid", "3,5,7,9"]]) {
+        const shipped = await lone(width, css, cls), control = await lone(width, bare, cls);
         const ok = css && shipped === "" && control === want;
-        console.log(`${ok ? "ok" : "FAIL"} - self-test category grid @${width}: no card count from 3 to 9 leaves one card alone (${shipped || "none"}), and without the last-card rule ${want} cards do (${control || "none"})`);
+        console.log(`${ok ? "ok" : "FAIL"} - self-test card grid (${cls}) @${width}: no card count from 3 to 9 leaves one card alone (${shipped || "none"}), and without the last-card rules ${want} cards do (${control || "none"})`);
         if (!ok) failures++;
       }
     }

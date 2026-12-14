@@ -227,13 +227,17 @@ window.a402BreakCode=function(root){try{
   var inHash=function(d,k){var a=k,b=k;while(a>0&&/[A-Za-z0-9]/.test(d.charAt(a-1)))a--;while(b<d.length&&/[A-Za-z0-9]/.test(d.charAt(b)))b++;return b-a>24&&hashLike(d.slice(a,b));};
   /* The width a token has to fit: its table's scroller less the cell's padding, else its block's measure. */
   var roomFor=function(el){var blk=el.parentElement;while(blk&&blk!==document.body&&/^inline/.test(getComputedStyle(blk).display))blk=blk.parentElement;if(!blk)return Infinity;var cs=getComputedStyle(blk),pad=parseFloat(cs.paddingLeft||0)+parseFloat(cs.paddingRight||0);for(var a=blk.parentElement;a&&a!==document.body;a=a.parentElement){var ox=getComputedStyle(a).overflowX;if(ox==='auto'||ox==='scroll')return a.clientWidth-pad;}return blk.clientWidth-pad;};
-  var els=(root||document).querySelectorAll('code,kbd,samp');
+  var els=(root||document).querySelectorAll('code,kbd,samp'),cellCodes=[];
   for(var i=0;i<els.length;i++){var el=els[i];if(el.closest('pre')||el.getAttribute('data-wbr'))continue;
     el.setAttribute('data-wbr','1');
     /* A token that is text only is put back whole before the next measure. */
     if(!el.children.length){(function(el,txt,ws){a402Undo.push(function(){if(!el.isConnected||el.textContent!==txt)return;el.textContent=txt;el.style.whiteSpace=ws;el.removeAttribute('data-wbr');});})(el,el.textContent,el.style.whiteSpace);}
-    /* In a table cell a name stays whole (a short token or phrase); a long one wraps like inline code, at its seams. */
-    if(el.closest('td,th')){var tx=el.textContent.trim();if(tx.length<=40){el.style.whiteSpace='nowrap';continue;}}
+    /* In a table cell a name stays whole (a short token or phrase), with a closing mark after it ("(or <code>NAME</code>)")
+       on its line; a long one wraps like inline code, at its seams. */
+    /* A phrase of code (it holds a space) in a cell that is a sentence (not a row of items joined by a dot) breaks at its
+       spaces like the words around it, never at a hyphen, so a line never ends early waiting for the whole phrase. */
+    var cellOf=el.closest('td,th');if(cellOf&&/\s/.test(el.textContent.trim())&&el.textContent.trim().length<=40&&cellOf.textContent.trim().length>el.textContent.trim().length+12&&cellOf.textContent.indexOf(' \u00b7 ')<0){if(!el.children.length)el.textContent=el.textContent.replace(/([\-\u2013])(?=\S)/g,'$1\u2060');continue;}
+    if(cellOf){var tx=el.textContent.trim();if(tx.length<=40){el.style.whiteSpace='nowrap';var nx=el.nextSibling;if(nx&&nx.nodeType===3&&/^[)\]},.;:!?]/.test(nx.data)){(function(t,was){t.data='\u2060'+was;a402Undo.push(function(){if(t.data==='\u2060'+was)t.data=was;});})(nx,nx.data);}if(!el.children.length&&/[\/_]/.test(tx))cellCodes.push(el);continue;}}
     var whole=el.textContent.trim();
     if(!el.children.length&&/^[A-Za-z0-9]{25,}$/.test(whole)&&(hashLike(whole)||!/[a-z0-9][A-Z][a-z]/.test(whole))){var hw=0,hr=el.getClientRects();for(var h=0;h<hr.length;h++)hw+=hr[h].width;if(hw>roomFor(el)){el.style.setProperty('word-break','break-all','important');(function(el){a402Undo.push(function(){el.style.removeProperty('word-break');});})(el);}continue;}
     var held=holdTail(el);
@@ -248,6 +252,22 @@ window.a402BreakCode=function(root){try{
       var f=document.createDocumentFragment();parts.forEach(function(x,j){if(j)f.appendChild(document.createElement('wbr'));f.appendChild(document.createTextNode(x));});
       t.parentNode.replaceChild(f,t);});
   }
+  /* A short name in a cell stays whole while its table fits. Where the table is wider than its scroller, a name
+     with a / or _ breaks after those (a <wbr>, so no hyphen is drawn) into pieces of 10 characters or more, and
+     its cell keeps at least 7em, so the table fits without one column narrowing to a word. All tables are read
+     before any is changed. */
+  var over=[];cellCodes.forEach(function(el){var sc=null;for(var a=el.closest('table');a&&a!==document.body;a=a.parentElement){var ox=getComputedStyle(a).overflowX;if(ox==='auto'||ox==='scroll'){sc=a;break;}}
+    /* Only a table in its own scroller: a table with none lays out as it always has. */
+    if(sc&&sc.scrollWidth>sc.clientWidth+1)over.push(el);});
+  over.forEach(function(el){var td=el.closest('td,th'),mw=td.style.minWidth;
+    var d=el.textContent,bits=d.replace(/([\/_])(?=[^\/_])/g,'$1\u0000').split('\u0000'),parts=[];
+    /* Pieces of 10 characters or more: a column never narrows to a short piece of a name. */
+    bits.forEach(function(x){if(parts.length&&parts[parts.length-1].length<10)parts[parts.length-1]+=x;else parts.push(x);});
+    if(parts.length>1&&parts[parts.length-1].length<10)parts[parts.length-2]+=parts.pop();if(parts.length<2)return;
+    /* Each piece stays whole (a name with a space, "POST /v1/fund", breaks only at its seams). */
+    var f=document.createDocumentFragment();parts.forEach(function(x,j){if(j)f.appendChild(document.createElement('wbr'));var sp=document.createElement('span');sp.style.whiteSpace='nowrap';sp.textContent=x;f.appendChild(sp);});
+    el.style.whiteSpace='';el.textContent='';el.appendChild(f);td.style.minWidth='7em';
+    a402Undo.push(function(){td.style.minWidth=mw;});});
 }catch(e){}};
 /* Cells and code seams are measured, so the passes wait for the web fonts (the fallback face measures differently).
    A font starts loading at the first layout that needs it, and before that layout document.fonts.status
@@ -264,24 +284,75 @@ var a402CellMeasure=function(root){try{var cells=(root||document).querySelectorA
   var phone=!!(window.matchMedia&&window.matchMedia('(max-width: 600px)').matches);
   var scrolls=function(e){for(var a=e.parentElement;a&&a!==document.body;a=a.parentElement){var ox=getComputedStyle(a).overflowX;if(ox==='auto'||ox==='scroll')return true;}return false;};
   var wraps=function(c){var r=document.createRange();r.selectNodeContents(c);var rs=r.getClientRects(),t=null;for(var k=0;k<rs.length;k++){if(!rs[k].height)continue;if(t!==null&&rs[k].top>t+rs[k].height/2)return true;t=t===null?rs[k].top:t;}return false;};
+  var linesOf=function(c){var r=document.createRange();r.selectNodeContents(c);var rs=r.getClientRects(),tops=[];for(var k=0;k<rs.length;k++){if(!rs[k].height)continue;var y=rs[k].top,h=rs[k].height/2,f=false;for(var q=0;q<tops.length;q++)if(Math.abs(tops[q]-y)<h){f=true;break;}if(!f)tops.push(y);}return tops.length;};
   var nowrap=[];
   for(var i=0;i<cells.length;i++){var c=cells[i];if(c.style.minWidth||c.style.whiteSpace||/(?:^|;)\s*(?:min-width|white-space)\s*:/.test(c.getAttribute('data-style')||'')||c.classList.contains('ml-codelist'))continue;var t=(c.textContent||'').replace(/\s+/g,' ').trim();
     var em=t.length>=48&&t.indexOf(' ')>0?(phone?20:14):t.length>=20&&t.split(' ').length>=4?(phone?14:10):0;if(!scrolls(c))continue;
-    if(em)todo.push([c,em]);else if(t.length<=24&&t.split(' ').length<=3&&!c.querySelector('code,pre,input,select,button')&&wraps(c))nowrap.push(c);}
+    /* A cell of more than six lines in a scrolling table is prose: pretty, not balanced (a balanced block that long
+       may take a line more than its words need). */
+    if(t.length>120&&!c.style.textWrapStyle&&linesOf(c)>6){(function(c){c.style.textWrapStyle='pretty';a402Undo.push(function(){c.style.textWrapStyle='';});})(c);}
+    if(em)todo.push([c,em]);else if(t.length<=24&&t.split(' ').length<=3&&!c.querySelector('pre,input,select,button')&&wraps(c))nowrap.push(c);}
   todo.forEach(function(x){x[0].style.minWidth=x[1]+'em';a402Undo.push(function(){x[0].style.minWidth='';});});
   nowrap.forEach(function(c){c.style.whiteSpace='nowrap';a402Undo.push(function(){c.style.whiteSpace='';});});
 }catch(e){}};
 /* A short hyphenated word in prose ("proof-of-work", "pay-per-call") or a short range ("$0.001-$0.005") stays on one
-   line: a word joiner (U+2060) after each hyphen or dash of one of 20 characters or less takes away the break it offers. A longer
+   line: a word joiner (U+2060) after each hyphen or dash of one of 24 characters or less takes away the break it offers. A longer
    compound, code, and form fields keep their breaks. Copied text drops the joiners (the copy handler below). */
 var a402HoldHyphens=function(root){var tw=null,done=false;
   var SKIP='code,pre,kbd,samp,script,style,textarea,input,select,option,svg,[data-wrap="off"]';
-  var RE=/(^|[^\p{L}\p{N}_\-\u2013\u2060$])([\p{L}\p{N}$][\p{L}\p{N}$.,]*(?:[\-\u2013][\p{L}\p{N}$][\p{L}\p{N}$.,]*)+)(?![\p{L}\p{N}_\-\u2013\u2060])/gu;
+  var RE=/(^|[^\p{L}\p{N}_\-\u2013\u2060$])([\p{L}\p{N}$][\p{L}\p{N}$_.,]*(?:[\-\u2013][\p{L}\p{N}$][\p{L}\p{N}$_.,]*)+)(?![\p{L}\p{N}_\-\u2013\u2060])/gu;
   return function(until){try{if(done)return false;if(!tw)tw=document.createTreeWalker(root&&root!==document?root:document.body,NodeFilter.SHOW_TEXT);
     for(var n=tw.nextNode();n;n=tw.nextNode()){var d=n.data;if(d.indexOf('-')<0)continue;var pe=n.parentElement;if(!pe||pe.closest(SKIP))continue;
-      var next=d.replace(RE,function(m,pre,w){return w.length>20?m:pre+w.replace(/([\-\u2013])/g,'$1\u2060');});
+      var next=d.replace(RE,function(m,pre,w){return w.replace(/[.,]+$/,'').length>24?m:pre+w.replace(/([\-\u2013])/g,'$1\u2060');});
+      /* A suffix after a code name ("<code>POW_SECRET</code>-signed") stays with the name. */
+      if(/^[\-\u2013][\p{L}\p{N}]/u.test(next)&&n.previousSibling&&n.previousSibling.nodeType===1)next=next.charAt(0)+'\u2060'+next.slice(1);
       if(next!==d){(function(node,was,now){node.data=now;a402Undo.push(function(){if(node.data===now)node.data=was;});})(n,d,next);}
       if(until&&performance.now()>=until)return true;}
+    done=true;return false;}catch(e){done=true;return false;}};};
+/* A short function word (an article, a preposition, a conjunction, a pronoun such as "its") never ends a line: where one
+   does, the space after it becomes a no-break space, so it moves to the next line with the word it introduces ("one call /
+   at a time" reads "one call at / a time"). Only the gaps where a line ends on one are changed, so every other line keeps
+   its shape; the pass runs twice, for a line that a first hold sent a function word to the end of. Prose only: code, form
+   fields and labels kept on one line keep their text. Copied text gets plain spaces back (the copy handler below).
+   DESIGN.md "Wrap": a line never ends on a function word. */
+var a402HoldPhrases=function(root){var tw=null,done=false,found=[],groups=null;
+  var SKIP='code,pre,kbd,samp,script,style,textarea,input,select,option,svg,button,.btn,[data-wrap="off"]';
+  /* Built at run time: an engine without lookbehind skips the pass instead of failing to parse this file. */
+  var RE=null;try{RE=new RegExp('(?<![\\p{L}\\p{N}_\\-\\u2060./@#&])(?:a|an|the|of|to|in|on|at|for|by|and|or|with|from|per|one|your|its|no|is|as|it|be|if|than|via|into|onto|over|our|we|each|every|any|not)( )(?=[^\\s])','giu');}catch(e){}
+  var mid=function(n,a,b,last){var r=document.createRange();r.setStart(n,a);r.setEnd(n,b);var rs=r.getClientRects(),x=null;for(var k=0;k<rs.length;k++)if(rs[k].height){x=rs[k];if(!last)break;}return x?(x.top+x.bottom)/2:null;};
+  /* A block's lines: how many, and how many end under 60% of the widest (a line pulled short). */
+  var blockOf=function(e){while(e&&e!==document.body&&/^inline/.test(getComputedStyle(e).display))e=e.parentElement;return e;};
+  var shape=function(el){var r=document.createRange();r.selectNodeContents(el);var rs=r.getClientRects(),L=[];
+    for(var k=0;k<rs.length;k++){var x=rs[k];if(!x.width||!x.height)continue;var m=(x.top+x.bottom)/2,f=null;for(var q=0;q<L.length;q++)if(Math.abs(L[q].m-m)<x.height/2){f=L[q];break;}
+      if(f){f.l=Math.min(f.l,x.left);f.r=Math.max(f.r,x.right);}else L.push({m:m,l:x.left,r:x.right});}
+    var w=0,k2;for(k2=0;k2<L.length;k2++)w=Math.max(w,L[k2].r-L[k2].l);L.sort(function(a,b){return a.m-b.m;});var sh=0,right=0;for(k2=0;k2<L.length-1;k2++)if(L[k2].r-L[k2].l<0.6*w)sh++;for(k2=0;k2<L.length;k2++)right=Math.max(right,L[k2].r);var lw=L.length?(L[L.length-1].r-L[L.length-1].l)/(w||1):1,fw=L.length?(L[0].r-L[0].l)/(w||1):1;return {n:L.length,short:sh,right:right,box:el.getBoundingClientRect().right,last:lw,first:fw};};
+  /* Words on a short block's last line (a block of three lines or fewer): a hold never leaves one word there alone. */
+  var lastWords=function(el){var tw2=document.createTreeWalker(el,NodeFilter.SHOW_TEXT),ys=[];for(var t=tw2.nextNode();t;t=tw2.nextNode()){var re=/\S+/g,m;while((m=re.exec(t.data))){if(!/[\p{L}\p{N}]/u.test(m[0]))continue;var r=document.createRange();r.setStart(t,m.index);r.setEnd(t,m.index+m[0].length);var rs=r.getClientRects();if(rs.length)ys.push((rs[rs.length-1].top+rs[rs.length-1].bottom)/2);}}
+    if(!ys.length)return 0;var y=Math.max.apply(null,ys),n=0;for(var k=0;k<ys.length;k++)if(Math.abs(ys[k]-y)<4)n++;return n;};
+  /* The held word and the word after it sit on one line: a pair too wide for a line would split inside the second word. */
+  var pair=function(x){var node=x[0],at=x[3],d=node.data,e=at+1;while(e<d.length&&!/[ \t\n\r]/.test(d.charAt(e)))e++;var st=at-1;while(st>0&&!/[ \t\n\r\u00A0]/.test(d.charAt(st-1)))st--;
+    var r=document.createRange();r.setStart(node,st);r.setEnd(node,e);var rs=r.getClientRects(),t=null;for(var k=0;k<rs.length;k++){if(!rs[k].height)continue;var m=(rs[k].top+rs[k].bottom)/2;if(t!==null&&Math.abs(m-t)>rs[k].height/2)return false;t=m;}return true;};
+  return function(until){try{if(done||!RE)return false;if(!tw)tw=document.createTreeWalker(root&&root!==document?root:document.body,NodeFilter.SHOW_TEXT);
+    for(var n=tw.nextNode();n;n=tw.nextNode()){var d=n.data;if(d.length<4||d.indexOf(' ')<0)continue;var pe=n.parentElement;if(!pe||pe.closest(SKIP))continue;
+      RE.lastIndex=0;var m;while((m=RE.exec(d))){var sp=m.index+m[0].length-1;var a=mid(n,m.index,sp,true),b=mid(n,sp+1,sp+2,false);
+        /* The word after the gap starts a new line: the line ends on the function word. */
+        if(a!==null&&b!==null&&b-a>2)found.push([n,sp]);}
+      if(until&&performance.now()>=until)return true;}
+    /* Every gap is read before any is changed, so no read sees another's edit. The blocks are then bound eight at a
+       time, in short turns: each group's shapes are read, its holds made, its shapes read again, and a block a hold gives a
+       line more, or that then has a line ending short (under 60% of its widest) or a line past its box, that grows wider (a
+       flex item), whose last line falls under a quarter of its widest or first line under two fifths (a heading opening on
+       one word), whose short last line is left one word alone, or where a held pair no longer fits a line, gets its holds
+       taken back: a hold never costs a block its shape. */
+    if(!groups){groups={blocks:[],edits:[],at:0};for(var k=0;k<found.length;k++){var bl=blockOf(found[k][0].parentElement);var gi=groups.blocks.indexOf(bl);if(gi<0){groups.blocks.push(bl);groups.edits.push([]);gi=groups.blocks.length-1;}groups.edits[gi].push(found[k]);}}
+    var undo=function(list){for(var u=list.length-1;u>=0;u--)if(list[u][0].data===list[u][2])list[u][0].data=list[u][1];};
+    while(groups.at<groups.blocks.length){var from=groups.at,to=Math.min(groups.blocks.length,from+8),bs=groups.blocks.slice(from,to);
+      var before=bs.map(function(bl){var x=shape(bl);x.lw=x.n<=3?lastWords(bl):9;return x;});
+      var applied=bs.map(function(bl,q){var done1=[];groups.edits[from+q].sort(function(x,y){return y[1]-x[1];}).forEach(function(e){var node=e[0],at=e[1],was=node.data;if(was.charAt(at)!==' ')return;var now=was.slice(0,at)+'\u00A0'+was.slice(at+1);node.data=now;done1.push([node,was,now,at]);});return done1;});
+      var bad=bs.map(function(bl,q){var s1=shape(bl),s0=before[q];return s1.n>s0.n||s1.short>0||(s1.right>s1.box+1&&s1.right>s0.right+1)||s1.box>s0.box+1||(s1.last<0.27&&s1.last<s0.last)||(s1.n>1&&s1.first<0.4&&s1.first<s0.first-0.01)||(s1.n<=3&&s1.n>1&&s0.lw>1&&lastWords(bl)<2)||!applied[q].every(pair);});
+      bs.forEach(function(bl,q){if(bad[q]){undo(applied[q]);return;}
+        applied[q].forEach(function(x){a402Undo.push(function(){if(x[0].data===x[2])x[0].data=x[1];});});});
+      groups.at=to;if(until&&performance.now()>=until&&groups.at<groups.blocks.length)return true;}
     done=true;return false;}catch(e){done=true;return false;}};};
 /* A block that still ends on one word or a sliver (under a quarter of its widest line) after the passes above: the gap
    before its last word is made a no-break space, then the next, up to ten, and each try is read back. A try is kept
@@ -304,15 +375,18 @@ var a402FixRags=function(root){var els=null,i=0;
   /* The held words sit on one line: a tail too wide for a line would be split inside a word instead. */
   var whole=function(a,b){var r=document.createRange();r.setStart(a.n,a.a);r.setEnd(b.n,b.e);var rs=r.getClientRects(),t=null;for(var k=0;k<rs.length;k++){if(!rs[k].height)continue;var m=(rs[k].top+rs[k].bottom)/2;if(t!==null&&Math.abs(m-t)>rs[k].height/2)return false;t=m;}return true;};
   /* The last word is alone when its middle and the word before it are more than half an em apart: a superscript citation rides on its line.
-     A sliver is read against 27% of the widest line, a margin over DESIGN.md's quarter: these line boxes hold a word's trailing space. */
+     A sliver is read against 27% of the widest line, a margin over DESIGN.md's quarter: these line boxes hold a word's trailing space.
+     A fix that leaves the first line under two fifths of the widest in a block of four words or more (a heading opening on one
+     word) is not kept. */
   var shape=function(el){var L=lines(el);if(L.length<2)return null;var w=0;for(var k=0;k<L.length;k++)w=Math.max(w,L[k].r-L[k].l);
     var short=0;for(var k=0;k<L.length-1;k++)if(L[k].r-L[k].l<0.6*w)short++;var last=L[L.length-1],tk=tokens(el);
-    var one=tk.length>=3&&tk[0].n&&Math.abs(top(tk[0])-top(tk[1]))>0.5*parseFloat(getComputedStyle(el).fontSize);return {rag:last.r-last.l<0.27*w||one,short:short,n:L.length};};
+    var one=tk.length>=3&&tk[0].n&&Math.abs(top(tk[0])-top(tk[1]))>0.5*parseFloat(getComputedStyle(el).fontSize);var nw=(el.textContent.match(/[\p{L}\p{N}]\S*/gu)||[]).length;return {rag:last.r-last.l<0.27*w||one,short:short,n:L.length,first:nw>=4?(L[0].r-L[0].l)/(w||1):1};};
   /* The edits that make the gap between token b (earlier) and token a (later) a no-break: every space in the text
      between them, when that text holds no letter or digit (spaces, a bracket, an arrow) and at least one space. */
   var gap=function(el,b,a){var segs=[],tw=document.createTreeWalker(el,NodeFilter.SHOW_TEXT),on=false;
     for(var n=tw.nextNode();n;n=tw.nextNode()){if(n===b.n){on=true;segs.push([n,b.e,n===a.n?a.a:n.data.length]);if(n===a.n)break;continue;}if(!on)continue;if(n===a.n){segs.push([n,0,a.a]);break;}segs.push([n,0,n.data.length]);}
-    var txt='';for(var k=0;k<segs.length;k++)txt+=segs[k][0].data.slice(segs[k][1],segs[k][2]);if(!/[ \t\n\r]/.test(txt)||/[\p{L}\p{N}]/u.test(txt))return null;
+    /* A gap with no breaking space (one an earlier pass held, or a code seam) needs no edit, and the words before it can still be held. */
+    var txt='';for(var k=0;k<segs.length;k++)txt+=segs[k][0].data.slice(segs[k][1],segs[k][2]);if(/[\p{L}\p{N}]/u.test(txt))return null;if(!/[ \t\n\r]/.test(txt))return [];
     var ed=[];for(var k=0;k<segs.length;k++){var x=segs[k],mid=x[0].data.slice(x[1],x[2]);if(!/[ \t\n\r]/.test(mid))continue;ed.push({n:x[0],s:x[1],e:x[2],t:mid.replace(/[ \t\n\r]+/g,'\u00A0')});}return ed;};
   /* A line that ends early: under 60% of the block's widest line although the next line's first word would fit on it (the
      shape text-wrap: pretty leaves when it pulls words down to fill a last line, or a unit held whole, such as a command,
@@ -344,11 +418,11 @@ var a402FixRags=function(root){var els=null,i=0;
      block that already had one may keep it), no more lines ending short and at most a tenth more lines (one, in a block
      of under ten), is kept (through the style object; undone with the other edits when the
      width changes); otherwise the block is left as it was. A block in a table keeps its width (the table would change). */
-  var reflow=function(el,cs,s0,er0,tb,wasEarly){var mw=el.style.maxWidth,tws=el.style.textWrapStyle,good=function(){var s1=shape(el);return s1&&!s1.rag&&s1.short<=s0.short&&s1.n<=s0.n+Math.max(1,Math.ceil(s0.n/10))&&(wasEarly||!early(el,getComputedStyle(el)));};
+  var reflow=function(el,cs,s0,er0,tb,wasEarly){var mw=el.style.maxWidth,tws=el.style.textWrapStyle,good=function(){var s1=shape(el);return s1&&!s1.rag&&!(s1.first<0.4&&s1.first<s0.first-0.01)&&s1.short<=s0.short&&s1.n<=s0.n+Math.max(1,Math.ceil(s0.n/10))&&(wasEarly||!early(el,getComputedStyle(el)));};
     var keep=function(){(function(e,a,b){a402Undo.push(function(){e.style.maxWidth=a;e.style.textWrapStyle=b;});})(el,mw,tws);return true;};
     var pretty=/pretty/.test(cs.textWrapStyle||cs.textWrap||'');var fills=pretty?['','auto']:[''];
     for(var f=0;f<fills.length;f++){el.style.textWrapStyle=fills[f]?fills[f]:tws;if(fills[f]&&good())return keep();if(tb)continue;
-      for(var k=1;k<=8;k++){el.style.maxWidth=Math.floor(er0.width*(1-0.025*k))+'px';if(good())return keep();}el.style.maxWidth=mw;}
+      for(var k=1;k<=8;k++){el.style.setProperty('max-width',Math.floor(er0.width*(1-0.025*k))+'px','important');if(good())return keep();}el.style.maxWidth=mw;}
     el.style.maxWidth=mw;el.style.textWrapStyle=tws;return false;};
   return function(until){try{if(!els)els=(root&&root!==document?root:document.body).querySelectorAll('p,li,dd,dt,td,th,h1,h2,h3,h4,h5,h6,figcaption,blockquote,label,div,span');
     for(;i<els.length;i++){if(until&&performance.now()>=until)return true;var el=els[i];if(el.closest(SKIP)||!el.closest('main,footer'))continue;var cs=getComputedStyle(el);
@@ -362,7 +436,7 @@ var a402FixRags=function(root){var els=null,i=0;
       for(var j=1;s0.rag&&j<tk.length&&j<=10;j++){var ed=gap(el,tk[j],tk[j-1]);if(!ed)break;
         for(var y=ed.length-1;y>=0;y--){var g=ed[y],was=g.n.data,now=was.slice(0,g.s)+g.t+was.slice(g.e);g.n.data=now;undo.push([g.n,was,now]);
           var dl=now.length-was.length;for(var q=j-1;q>=0;q--)if(tk[q].n===g.n&&tk[q].a>=g.e){tk[q].a+=dl;tk[q].e+=dl;}}
-        var s1=shape(el);if(s1&&!s1.rag&&(s1.short<=s0.short&&s1.n<=s0.n+1&&(bal||e0||!early(el,cs))||bal&&s1.n<=s0.n&&greedy(el,cs)>=s1.n)&&whole(tk[j],tk[0])&&(!tb||tb.getBoundingClientRect().width<=tw0+0.5&&sameBox(el,er0))&&el.getBoundingClientRect().right<=er0.right+0.5){ok=true;break;}}
+        var s1=shape(el);if(s1&&!s1.rag&&!(s1.first<0.4&&s1.first<s0.first-0.01)&&(s1.short<=s0.short&&s1.n<=s0.n+1&&(bal||e0||!early(el,cs))||bal&&s1.n<=s0.n&&greedy(el,cs)>=s1.n)&&whole(tk[j],tk[0])&&(!tb||tb.getBoundingClientRect().width<=tw0+0.5&&sameBox(el,er0))&&el.getBoundingClientRect().right<=er0.right+0.5){ok=true;break;}}
       if(ok){for(var u=0;u<undo.length;u++)(function(x){a402Undo.push(function(){if(x[0].data===x[2])x[0].data=x[1];});})(undo[u]);}
       else{for(var u=undo.length-1;u>=0;u--)if(undo[u][0].data===undo[u][2])undo[u][0].data=undo[u][1];
         /* A ragged block reflows first with its last two words held together (a long last word, such as a path, then
@@ -376,9 +450,9 @@ var a402FixRags=function(root){var els=null,i=0;
    A part of the page drawn after load (a report, an account panel) runs at once, unless a pass over the document is running (the first
    pass or a re-measure): it then waits in a402Queue and runs when that pass ends. A change of width while the turns run starts over (a402Rebind). */
 var a402Busy=false,a402Queue=[];
-var a402BindNow=function(root){if(root&&root!==document){if(a402Busy){if(a402Queue.indexOf(root)<0)a402Queue.push(root);return;}a402CellMeasure(root);if(window.a402BreakCode)window.a402BreakCode(root);a402HoldHyphens(root)(0);a402FixRags(root)(0);a402FixRags(root)(0);return;}
+var a402BindNow=function(root){if(root&&root!==document){if(a402Busy){if(a402Queue.indexOf(root)<0)a402Queue.push(root);return;}a402CellMeasure(root);if(window.a402BreakCode)window.a402BreakCode(root);a402HoldHyphens(root)(0);a402HoldPhrases(root)(0);a402HoldPhrases(root)(0);a402FixRags(root)(0);a402FixRags(root)(0);return;}
   var run=++a402Run;
-  a402Turns(run,[function(){a402CellMeasure(document);return false;},function(){if(window.a402BreakCode)window.a402BreakCode(document);return false;},a402HoldHyphens(document),a402FixRags(document),a402FixRags(document)]);};
+  a402Turns(run,[function(){a402CellMeasure(document);return false;},function(){if(window.a402BreakCode)window.a402BreakCode(document);return false;},a402HoldHyphens(document),a402HoldPhrases(document),a402HoldPhrases(document),a402FixRags(document),a402FixRags(document)]);};
 /* Run `steps` in order in short turns. A step is called with the turn's end (a clock time) and says whether it has more to do; 'fonts' waits for
    the web fonts before the next step. A newer run (a402Run) ends this one where it stands. When the last step ends, the parts that waited
    for the pass are bound (one no longer in the page is dropped). */
@@ -397,11 +471,11 @@ var a402Stale=[];
 window.a402Rebind=function(){var run=++a402Run;a402Stale=a402Stale.concat(a402Undo);a402Undo=[];
   var steps=[function(u){while(a402Stale.length){if(performance.now()>=u)return true;try{a402Stale.pop()();}catch(e){}}return false;},
     function(){void document.documentElement.offsetHeight;return document.fonts&&document.fonts.status!=='loaded'&&document.fonts.ready?'fonts':false;},
-    function(){a402CellMeasure(document);if(window.a402BreakCode)window.a402BreakCode(document);return false;},a402HoldHyphens(document),a402FixRags(document),a402FixRags(document)];
+    function(){a402CellMeasure(document);if(window.a402BreakCode)window.a402BreakCode(document);return false;},a402HoldHyphens(document),a402HoldPhrases(document),a402HoldPhrases(document),a402FixRags(document),a402FixRags(document)];
   a402Turns(run,steps);};
 (function(){var w=window.innerWidth,t=null;var later=function(){if(window.innerWidth===w)return;clearTimeout(t);t=setTimeout(function(){if(window.innerWidth===w)return;w=window.innerWidth;window.a402Rebind();},200);};window.addEventListener('resize',later);window.addEventListener('orientationchange',later);})();
 /* A day strip (/status .bars) reads on touch too: a tap or click on the strip writes the nearest bar's title (its date and probe count) into a line under it, read out by a screen reader. */
-document.addEventListener('click',function(e){try{var strip=e.target&&e.target.closest&&e.target.closest('.bars');if(!strip)return;var bars=strip.querySelectorAll('[title]');if(!bars.length)return;var r=strip.getBoundingClientRect();var i=Math.min(bars.length-1,Math.max(0,Math.floor((e.clientX-r.left)/r.width*bars.length)));var out=strip.nextElementSibling&&strip.nextElementSibling.classList.contains('bar-read')?strip.nextElementSibling:null;if(!out){out=document.createElement('p');out.className='bar-read';out.setAttribute('aria-live','polite');out.style.cssText='font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin:6px 0 0;';strip.parentNode.insertBefore(out,strip.nextSibling);}out.textContent=bars[i].getAttribute('title');}catch(err){}});
+document.addEventListener('click',function(e){try{var strip=e.target&&e.target.closest&&e.target.closest('.bars');if(!strip)return;var bars=strip.querySelectorAll('[title]');if(!bars.length)return;var r=strip.getBoundingClientRect();var i=Math.min(bars.length-1,Math.max(0,Math.floor((e.clientX-r.left)/r.width*bars.length)));var out=strip.nextElementSibling&&strip.nextElementSibling.classList.contains('bar-read')?strip.nextElementSibling:null;if(!out){out=document.createElement('p');out.className='bar-read';out.setAttribute('aria-live','polite');out.style.cssText='font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin:var(--sp-1) 0 0;';strip.parentNode.insertBefore(out,strip.nextSibling);}out.textContent=bars[i].getAttribute('title');}catch(err){}});
 /* Copied text reads as the page does: the joiners and no-break spaces in the text are layout, not text, so a copy drops the joiners and gives the spaces back. */
 document.addEventListener('copy',function(e){try{var sel=window.getSelection();if(!sel||sel.isCollapsed||!e.clipboardData)return;var t=sel.toString();if(!/[\u2060\u00A0]/.test(t))return;e.clipboardData.setData('text/plain',t.replace(/\u2060/g,'').replace(/\u00A0/g,' '));e.preventDefault();}catch(err){}});
 
