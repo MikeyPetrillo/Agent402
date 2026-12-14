@@ -192,6 +192,27 @@ for (const ip of ["192.88.98.1", "192.88.100.1", "192.89.99.1"]) ok(!isPrivateIp
   try { await assertPublicUrl(`http://192.88.99.1:${port}/`); } catch (e) { refused = e; }
   ok(refused?.statusCode === 400, `assertPublicUrl refuses 192.88.99.1 (${refused?.statusCode ?? "allowed"})`);
 }
+// The rest of the IANA special-purpose registries: AS112 and its direct
+// delegation, the AMT relay anycast, the IETF protocol block 2001::/23, the
+// second IPv6 documentation block, and everything outside 2000::/3 (site-local
+// fec0::/10, the dummy prefix, SRv6 SIDs), as themselves and inside a mapped
+// or 6to4 form. Controls beside each block stay public.
+for (const ip of [
+  "192.31.196.1", "192.31.196.255", "192.52.193.1", "192.175.48.6", "192.175.48.42", "::ffff:192.175.48.1", "2002:c01f:c401::1",
+  "2001:1::1", "2001:2::1", "2001:3::1", "2001:4:112::1", "2001:10::1", "2001:20::1", "2001:30::1", "2001:1ff::1",
+  "2620:4f:8000::1", "3fff::1", "3fff:fff::1", "fec0::1", "feff::1", "100:0:0:1::1", "5f00::1", "4000::1", "1::1", "::2:0:0:1",
+]) ok(isPrivateIp(ip), `isPrivateIp(${ip}) is true (special-purpose)`);
+for (const ip of [
+  "192.31.195.1", "192.31.197.1", "192.52.192.1", "192.52.194.1", "192.175.47.1", "192.175.49.1",
+  "2001:200::1", "2001:4860:4860::8888", "2620:4f:8001::1", "2620:fe::fe", "2606:4700:4700::1111", "3fff:1000::1", "2a00:1450:4001::1", "2c0f:fb50::1",
+]) ok(!isPrivateIp(ip), `isPrivateIp(${ip}) is false (public, beside a special block)`);
+{
+  let refused = null;
+  try { await assertPublicUrl(`http://[2001:4:112::1]:${port}/`); } catch (e) { refused = e; }
+  ok(refused?.statusCode === 400 && refused.message === UNRESOLVED_OR_PRIVATE, `assertPublicUrl refuses [2001:4:112::1] (${refused?.statusCode ?? "allowed"})`);
+  const d = await tryFetch(`http://192.175.48.6:${port}/`, ssrfDispatcher);
+  ok(d.err && isSsrfBlock(d.err), "the dispatcher refuses 192.175.48.6 at connect");
+}
 restoreOuterResolver(); restoreOuterLookup();
 ok(hits === 0, `the internal server was never reached (${hits} hits)`);
 srv.close(); if (v6ok) v6.close();
