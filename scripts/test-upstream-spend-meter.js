@@ -59,7 +59,7 @@ const T = {
   speech: { "hexgrad/kokoro-82m": 0.5, "elevenlabs/eleven-v4-turbo": 0.25, "x-ai/grok-voice-tts-1.0": 0.125, [SPEECH_FRONT]: 0.0625, "mistralai/voxtral-mini-tts-3-0": 0.03125, "elevenlabs/eleven-v3-conversational": 0.015625 },
   embeddings: { "text-embedding-3-small": 8, "text-embedding-3-large": 16 },
   openai: { "gpt-image-2.6-flare": { completion: 40, prompt: 5 }, "gpt-image-2.6-sunburst": { completion: 41, prompt: 6 }, "gpt-4o": { completion: 90, prompt: 10 } },
-  sttPerMinute: { "gpt-transcribe": 0.6, "elevenlabs/scribe-v2": 1.2, "mistralai/voxtral-mini-transcribe-3-0": 2.4, "mistralai/voxtral-small-transcribe-3-0": 4.8, "microsoft/mai-transcribe-2": 9.6 },
+  sttPerMinute: { "gpt-transcribe": 0.6, "elevenlabs/scribe-v2": 1.2, "mistralai/voxtral-mini-transcribe-3-0": 2.4, "mistralai/voxtral-small-transcribe-3-0": 4.8, "microsoft/mai-transcribe-2": 9.6, "microsoft/mai-transcribe-2.5": 9.6, "cohere/transcribe-2": 9.6, "cohere/transcribe-2-nano": 9.6 },
   media: { "fake/image-model": { worstCaseUsd: 1, listedMaxUsd: 1 }, "black-forest-labs/flux-3-image-klein": { worstCaseUsd: 1, listedMaxUsd: 1 }, "black-forest-labs/flux-3-1-image": { worstCaseUsd: 1, listedMaxUsd: 1 }, "microsoft/mai-image-2.7-flash": { worstCaseUsd: 1, listedMaxUsd: 1 }, "google/veo-3.1-lite:first-frame": { worstCaseUsd: 1, listedMaxUsd: 1 } },
   fees: { webSearchPerUse: 0.25, groundedPerCall: 0.125, rerankPerUnit: 5, settlementPerCall: 0.5 },
   meter: { markup: 1.25 },

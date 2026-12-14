@@ -671,7 +671,7 @@ hosts; unset = its public hosts. `EVM_CHAIN_BOARDS=on` (`src/evm-chain-boards.js
 USDC transfers into indexed sellers' payout addresses on every EVM rail other than Base for the
 /x402-stats per-chain split; unset, those chains read `counted: false` and no chain read is made. Its
 reading is the state database row `evm-chain-boards.json`, else `EVM_CHAIN_BOARDS_FILE` (default
-`/data/evm-chain-boards.json`). `RESEARCH_SUBQUESTION_RERANK` (a runtime switch, `src/feature-flags.js`; off by
+`/data/evm-chain-boards.json`). `RESEARCH_SUBQUESTION_RERANK` (a runtime switch, `src/feature-flags.js`; on by
 default) ranks research-pro's and research-max's sources per sub-question and takes turns across them;
 off, every source is ranked against the question. Per-variable notes and thresholds live in `CLAUDE.local.md`. The backup
 bucket credentials (`BACKUP_S3_*`) live on Railway only, shown by `railway bucket credentials` and pasted by the operator

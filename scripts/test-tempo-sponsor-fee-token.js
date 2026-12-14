@@ -16,12 +16,14 @@ import { tempo as tempoChain } from "viem/tempo/chains";
 import { privateKeyToAccount } from "viem/accounts";
 import { TEMPO_OUSD_ADDRESS, TEMPO_PATH_USD_ADDRESS, TEMPO_USDC_E_ADDRESS } from "../src/tempo-currencies.js";
 import { readFileSync } from "node:fs";
-import { SPONSOR_FEE_BUDGET_FLOOR_USD, SPONSOR_FEE_TOKEN_ORDER, TEMPO_FEE_MANAGER_ADDRESS, SPONSOR_READ_TTL_MS, readSponsorFeeTokens, readSponsorPayingToken, resetSponsorReadCache, selfPaidFeeToken, sponsorDrawableUsd, sponsorPayingToken, sponsorTokenUsd } from "../src/tempo-sponsor-fee-token.js";
+import { SPONSOR_FEE_BUDGET_FLOOR_USD, SPONSOR_SUBSCRIPTION_SEND_MAX_USD, SPONSOR_FEE_TOKEN_ORDER, TEMPO_FEE_MANAGER_ADDRESS, SPONSOR_READ_TTL_MS, readSponsorFeeTokens, readSponsorPayingToken, resetSponsorReadCache, selfPaidFeeToken, sponsorDrawableUsd, sponsorPayingToken, sponsorTokenUsd } from "../src/tempo-sponsor-fee-token.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 
 const mppxFeeToken = await import(new URL("../node_modules/mppx/dist/tempo/internal/fee-token.js", import.meta.url).href);
+const mppxFeePayer = await import(new URL("../node_modules/mppx/dist/tempo/internal/fee-payer.js", import.meta.url).href);
+const { subscriptionFeePayerPolicy } = await import("../src/mpp-subscriptions.js");
 const lc = (a) => String(a).toLowerCase();
 
 // The stub chain: each token's balance for the sponsor, and its fee-token preference.
@@ -88,7 +90,9 @@ try {
 
   // What the low word and the reserve hold: the total mppx can draw, not the paying token.
   const dust = await both("two cents of USDC.e beside $4 of PathUSD", { [TEMPO_PATH_USD_ADDRESS]: 4, [TEMPO_USDC_E_ADDRESS]: 0.02 });
-  ok(dust?.label === "USDC.e" && dust.usd === 0.02 && dust.totalUsd === 4.02 && sponsorDrawableUsd(dust, 2) === 4.02, `dust of the paying token: the asset is USDC.e, the drawable total is $4.02, over a $2 reserve (${JSON.stringify(dust)})`);
+  ok(dust?.label === "USDC.e" && dust.usd === 0.02 && dust.totalUsd === 4 && sponsorDrawableUsd(dust, 2) === 4, `dust of the paying token: the asset is USDC.e, and the drawable total counts only the $4 that covers any send, over a $2 reserve (${JSON.stringify(dust)})`);
+  const covers = await both("a nickel of USDC.e beside $4 of PathUSD", { [TEMPO_PATH_USD_ADDRESS]: 4, [TEMPO_USDC_E_ADDRESS]: SPONSOR_SUBSCRIPTION_SEND_MAX_USD });
+  ok(covers?.totalUsd === 4.05, `CONTROL: a token holding the largest send's budget counts in the total (${covers?.totalUsd})`);
   const tiny = await both("a token under one send's budget is not counted", { [TEMPO_PATH_USD_ADDRESS]: 4, [TEMPO_OUSD_ADDRESS]: 0.005 });
   ok(tiny?.totalUsd === 4, "a balance under one send's budget adds nothing mppx can draw");
   const low = await both("CONTROL: really low across both", { [TEMPO_PATH_USD_ADDRESS]: 0.1, [TEMPO_USDC_E_ADDRESS]: 0.05 });
@@ -137,6 +141,72 @@ try {
   const r4 = await readSponsorPayingToken(sponsor.address, { TEMPO_RPC_URL: RPC }, { now: Date.now() + SPONSOR_READ_TTL_MS + 1000 });
   ok(rpcCalls === 8 && r4?.usd === 1, "CONTROL: past the window the next caller reads the chain again");
   resetSponsorReadCache();
+
+  // SUBSCRIPTIONS, as the installed mppx's Subscription.js makes the choice:
+  // the fee tokens FeePayer.defaultAllowedFeeTokens names, as both the allowed
+  // and the candidate list, with minBalance the send's own budget: feeBudget
+  // over sponsoredPreflightGas under the subscription's policy (ours sets
+  // maxGas alone). Run over a renewal and an activation at low, typical and
+  // the policy's highest gas price, with OUSD and USDC.e dust on each side of
+  // that budget beside the PathUSD the sponsor is funded with.
+  {
+    ok(/const allowedFeeTokens = FeePayer\.defaultAllowedFeeTokens\(resolvedChainId\);/.test(mppxSub)
+      && /resolveFeeToken\(\{\s*account: feePayer\.address,\s*allowedTokens: allowedFeeTokens,\s*candidateTokens: allowedFeeTokens,\s*client,[\s\S]{0,120}minBalance: feeBudget\(\{\s*gas: FeePayer\.sponsoredPreflightGas\(/.test(mppxSub)
+      && !/prioritizeCandidates/.test(mppxSub.slice(mppxSub.indexOf("defaultAllowedFeeTokens(resolvedChainId)"), mppxSub.indexOf("defaultAllowedFeeTokens(resolvedChainId)") + 1500)),
+      "mppx's subscription sponsor picks its fee token with resolveFeeToken over defaultAllowedFeeTokens and the send's own fee budget (the call this section runs)");
+    const subAllowed = mppxFeePayer.defaultAllowedFeeTokens(tempoChain.id);
+    ok(subAllowed.map(lc).join(",") === allowed.map(lc).join(","), `the subscription's allowed fee tokens are the list this suite runs (${subAllowed.join(", ")})`);
+    const policy = subscriptionFeePayerPolicy();
+    ok(Object.keys(policy).join(",") === "maxGas", "our subscription policy sets maxGas alone, so mppx's maxTotalFee bounds each send's fee budget");
+    // The bound, read from the installed mppx: a gas price of one attodollar
+    // admits exactly maxTotalFee gas, and one more is refused.
+    const maxTotalFeeAtto = 50_000_000_000_000_000n;
+    const atCap = mppxFeePayer.sponsoredSimulationGas({ chainId: tempoChain.id, gas: maxTotalFeeAtto - 5_000n, maxFeePerGas: 1n }, { maxGas: 10n ** 30n });
+    let over = null;
+    try { mppxFeePayer.sponsoredSimulationGas({ chainId: tempoChain.id, gas: maxTotalFeeAtto + 1n, maxFeePerGas: 1n }, { maxGas: 10n ** 30n }); } catch (e) { over = e; }
+    ok(atCap === maxTotalFeeAtto && over !== null && Number(maxTotalFeeAtto / 10n ** 12n) / 1e6 === SPONSOR_SUBSCRIPTION_SEND_MAX_USD, `mppx's maxTotalFee is $${SPONSOR_SUBSCRIPTION_SEND_MAX_USD}, the largest budget the drawable total counts a token at`);
+    const budgetOf = (gas, maxFeePerGas) => mppxFeeToken.feeBudget({ gas: mppxFeePayer.sponsoredPreflightGas({ chainId: tempoChain.id, gas: gas + 5000n, maxFeePerGas }, policy), maxFeePerGas });
+    // A send whose gas at its price is over maxTotalFee is refused by the
+    // policy's preflight whatever token pays (an activation at a high price):
+    // it never spends, so only the sends the policy admits are run.
+    const sends = [];
+    for (const gas of [46_575n, 400_000n, 4_000_000n]) for (const price of [1_000_000_000n, 10_000_000_000n, 20_000_000_000n, 100_000_000_000n]) sends.push({ gas, price, admitted: (gas + 5000n) * price <= maxTotalFeeAtto, micro: budgetOf(gas, price) });
+    const budgets = sends.filter((b) => b.admitted);
+    ok(sends.some((b) => !b.admitted) && budgets.length >= 6, `CONTROL: some sends are past the policy and left out (${sends.filter((b) => !b.admitted).map((b) => `${b.gas}@${b.price / 1_000_000_000n}g`).join(", ")}), ${budgets.length} admitted`);
+    ok(budgets.every((b) => b.micro > 0n && b.micro <= micro(SPONSOR_SUBSCRIPTION_SEND_MAX_USD)), `every admitted send's budget is above zero and at most the policy's bound (${budgets.map((b) => `${b.gas}@${b.price / 1_000_000_000n}g=${Number(b.micro) / 1e6}`).join(", ")})`);
+    ok(budgets.some((b) => b.micro < micro(SPONSOR_FEE_BUDGET_FLOOR_USD)) && budgets.some((b) => b.micro > micro(SPONSOR_FEE_BUDGET_FLOOR_USD)), "CONTROL: budgets fall on both sides of the paying-token floor, so the dust bands below are both exercised");
+    const dustValues = [0.000001, 0.0005, 0.005, 0.0099, 0.011, 0.03, 0.049];
+    let cases = 0, coveredAlways = true, totalNeverOver = true, notes = [];
+    for (const b of budgets) {
+      for (const dustToken of [TEMPO_OUSD_ADDRESS, TEMPO_USDC_E_ADDRESS]) {
+        for (const d of dustValues) {
+          for (const pathUsd of [4, 0.3, 0.05]) {
+            const bal = { [lc(TEMPO_PATH_USD_ADDRESS)]: micro(pathUsd), [lc(dustToken)]: micro(d) };
+            chain = { balances: bal, pref: null, failToken: null };
+            const theirs = await mppxFeeToken.resolveFeeToken({ account: sponsor.address, allowedTokens: subAllowed, candidateTokens: subAllowed, client, minBalance: b.micro });
+            const paidWith = BigInt(bal[lc(theirs)] ?? 0n);
+            // (1) The dust never leaves a send on a token that cannot pay it
+            // while PathUSD covers the budget.
+            if (paidWith < b.micro) { coveredAlways = false; notes.push(`${b.gas}@${b.price}: ${d} of ${dustToken} chose ${theirs}`); }
+            // (2) What mppx can draw for THIS send, and our total: never over it.
+            const drawable = Object.values(bal).filter((v) => v >= b.micro).reduce((t, v) => t + Number(v), 0) / 1e6;
+            const ours = await readSponsorPayingToken(sponsor.address, { TEMPO_RPC_URL: RPC }, { maxAgeMs: 0 });
+            if (!(ours && ours.totalUsd <= drawable + 1e-9)) { totalNeverOver = false; notes.push(`${b.gas}@${b.price}: ${d} of ${dustToken}: ours ${ours?.totalUsd} > drawable ${drawable}`); }
+            cases++;
+          }
+        }
+      }
+    }
+    ok(coveredAlways, `OUSD or USDC.e dust never makes mppx pay a subscription send from a token under that send's budget while PathUSD covers it (${cases} cases${notes.length ? `: ${notes.slice(0, 4).join("; ")}` : ""})`);
+    ok(totalNeverOver, `the low-water total never counts more than mppx can draw for the costliest send, whatever the dust (${cases} cases${notes.length ? `: ${notes.slice(0, 4).join("; ")}` : ""})`);
+    // The question the dust raised, answered on mppx's own selection: two
+    // dust tokens just under the bound beside a nearly empty PathUSD read
+    // low, as an activation at the policy's highest price would find it.
+    chain = { balances: { [lc(TEMPO_PATH_USD_ADDRESS)]: micro(0.2), [lc(TEMPO_OUSD_ADDRESS)]: micro(0.049), [lc(TEMPO_USDC_E_ADDRESS)]: micro(0.049) }, pref: null, failToken: null };
+    const dusted = await readSponsorPayingToken(sponsor.address, { TEMPO_RPC_URL: RPC }, { maxAgeMs: 0 });
+    ok(dusted?.totalUsd === 0.2 && sponsorDrawableUsd(dusted, 0.25) < 0.25, `dust of two other tokens does not lift a low sponsor over a $0.25 line (${dusted?.totalUsd})`);
+    ok(dusted?.label === "USDC.e", "and the asset named is the one a cheap renewal pays with first (mppx's order)");
+  }
 
   const m = (o) => new Map(Object.entries(o).map(([a, v]) => [lc(a), v]));
   ok(sponsorPayingToken(m({ [TEMPO_USDC_E_ADDRESS]: 0, [TEMPO_OUSD_ADDRESS]: 0, [TEMPO_PATH_USD_ADDRESS]: 2 }))?.label === "PathUSD", "the pure rule: the first token that covers a send");

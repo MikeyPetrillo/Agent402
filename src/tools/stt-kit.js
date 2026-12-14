@@ -434,9 +434,11 @@ export async function prepareAudioWithinCap(buf, filename, tierSlug, req = null,
   const unreadableError = (reason, slug, r) => unreadableErrorFor(reason, slug, r, capMinutes, own?.model);
   const decoderBusyError = (reason, slug, r) => decoderBusyErrorFor(reason, slug, r, capMinutes, own?.model);
   const durationUnreadable = () => bad("Could not read the audio duration from the file - send a standard mp3, wav, m4a, ogg, flac, or webm file", 422);
-  // The header parser picks its reader from the file name, so bytes under the
-  // wrong name (an Ogg file named .m4a or .mp3) can declare nothing. Such a
-  // file is still measured by decoding: served only on a measured length, and
+  // The header parser (music-metadata 12.8.2 on) picks its reader from the
+  // bytes' signature before the file name, so a misnamed file (an Ogg named
+  // .m4a) declares its tracks and length and goes on the measured container's
+  // name (upstreamNameFor). Bytes it still cannot read declare nothing: such a
+  // file is still measured by decoding, served only on a measured length, and
   // as the decoded FLAC, since its track count is unknown. Unmeasured, it is
   // the 422 it always was.
   const declared = await probeContainer(buf, filename);

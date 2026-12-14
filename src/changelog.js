@@ -31,7 +31,7 @@ import { mppSubscriptionsEnabled } from "./mpp-subscriptions.js";
 import { walletSignInEnabled } from "./wallet-sign-in.js";
 import { crawlIntervalLabel, slowOriginIntervalLabel, spanLabel as span, LIVE_QUOTE_MAX_AGE_MS } from "./crawl-cadence.js";
 import { STT_TIERS, MAX_AUDIO_BYTES as STT_MAX_AUDIO_BYTES, TRANSCRIBE_LONG_RUN_SECONDS, sttLongEnabled, sttAdditions } from "./tools/stt-kit.js";
-import { speechAdditions } from "./tools/llm-gateway-kit.js";
+import { speechAdditions, tierAllows } from "./tools/llm-gateway-kit.js";
 import { CSV_ANSWER_MAX_BYTES } from "./tools/kit.js";
 import { returningWalletEnabled, WALLET_HINT_HEADER, WALLET_PROOF_HEADER } from "./returning-wallet.js";
 import { BOARD_REFRESH_MS } from "./refresh-cadence.js";
@@ -70,6 +70,14 @@ export const namedSpeechShown = () => process.env.OPENROUTER_TTS_ENABLED === "tr
 export const ELEVEN_V3_CONVERSATIONAL = "elevenlabs/eleven-v3-conversational";
 export const elevenV3ConversationalShown = () => namedSpeechShown() && speechAdditions().some((m) => m.id === ELEVEN_V3_CONVERSATIONAL);
 export const namedTranscriptionShown = () => Object.keys(STT_TIERS).some((slug) => (slug !== "transcribe-long" || sttLongEnabled()) && sttAdditions(slug).length > 0);
+// The transcription models measured 2026-12-13: their entry shows while this
+// server serves any of them on a tier it serves.
+export const NEWER_TRANSCRIBERS = Object.freeze(["microsoft/mai-transcribe-2.5", "cohere/transcribe-2", "cohere/transcribe-2-nano"]);
+export const newerTranscribersShown = () => Object.keys(STT_TIERS).some((slug) => (slug !== "transcribe-long" || sttLongEnabled()) && sttAdditions(slug).some((m) => NEWER_TRANSCRIBERS.includes(m.id)));
+// gpt-6.3-astra is served on premium only while the cost table carries its row
+// (ROW_GATED_IDS in llm-gateway-kit.js), so its entry reads the same gate.
+export const GPT_6_3_ASTRA = "openai/gpt-6.3-astra";
+export const gpt63AstraShown = () => tierAllows("v1-chat-premium", GPT_6_3_ASTRA);
 
 // The Tempo fee sponsorship entry: shown while this server offers Tempo and
 // sponsors its fee (src/tempo-charge-sponsor.js: the switch and the key).
@@ -140,6 +148,39 @@ const ENTRIES = [
     items: [
       "Credits: On a server that sells credits with the connector sign-in on, a first sign-in by email at the credits connector may come with a one-time $0.25 starter balance of promotional credit, with the current weather suggested as a first call. It is given once per inbox (spellings that reach one inbox count as one), within limits per client address and network and a daily allowance; it is never given at the directory connector or to an email that already holds a balance. It has no cash value: it is never refunded, paid out, topped up or counted as a sale, and when it runs out the app asks for a card. `CREDITS_STARTER_BALANCE=off` turns it off.",
       "Credits: A credits key is frozen when Stripe reports a disputed payment's funds withdrawn before the dispute itself reached the server, as the dispute would freeze it.",
+    ],
+  },
+  {
+    date: "2026-12-13",
+    title: "GPT-6.3 Astra on premium",
+    shownWhen: gpt63AstraShown,
+    items: [
+      "Gateway: The premium tier serves openai/gpt-6.3-astra beside gpt-6.2-astra.",
+    ],
+  },
+  {
+    date: "2026-12-13",
+    title: "Newer named transcription models",
+    shownWhen: newerTranscribersShown,
+    items: [
+      "Tools: On a server that lists them in `NAMED_AUDIO_MODELS`, microsoft/mai-transcribe-2.5, cohere/transcribe-2 and cohere/transcribe-2-nano (model-backed) can be named in `model` on the URL transcribe routes, at the tier's price and cap.",
+    ],
+  },
+  {
+    date: "2026-12-13",
+    title: "Research sources by sub-question",
+    items: [
+      "Tools: `research-pro` and `research-max` rank each search's sources against its own sub-question and take turns across the sub-questions, so every sub-question keeps sources in the report; a server that sets `RESEARCH_SUBQUESTION_RERANK=off` ranks every source against the question.",
+    ],
+  },
+  {
+    date: "2026-12-13",
+    title: "Judgment retry times, a private config folder",
+    items: [
+      "Tools: When every model behind `/v1/judge` or `/v1/decisions` is rate limiting, the 503 carries a `Retry-After` header with the soonest wait any of them named.",
+      "Tools: `office-create` keeps a cell's text that looks like an escape code, such as `_x0041_`, as typed in the spreadsheet it writes.",
+      "Packages: agent402-mcp keeps nothing in a config folder another user owns or can write to (no spend record, key file, receipt or session), and its spend caps refuse paid calls until the folder is made private or `AGENT402_CONFIG_DIR` names another.",
+      "Packages: agent402-mcp moves to mppx 0.22.14.",
     ],
   },
   {

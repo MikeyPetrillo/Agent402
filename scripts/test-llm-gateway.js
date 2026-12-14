@@ -2547,6 +2547,33 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
   ok(onNano(), "the row back: nano admits 3.5 again");
 }
 
+// gpt-6.3-astra on premium: admitted and advertised only while the table
+// carries its own row; its variants need rows of their own; 6.2-astra beside
+// it is unchanged either way. Its row is the switch, not a required key.
+{
+  const { setUpstreamCostsForTest, REQUIRED_MODEL_ROWS } = await import("../src/upstream-costs.js");
+  const { advertisedPrefixes, ROW_GATED_IDS, reasoningProfile } = await import("../src/tools/llm-gateway-kit.js");
+  const NEW = "openai/gpt-6.3-astra", PRO = "openai/gpt-6.3-astra-pro", OLD = "openai/gpt-6.2-astra";
+  const full = upstreamCosts();
+  // A row for the new ids: 6.2-astra's own, copied (no rate is typed here).
+  const ROWV = full.models.find(([p]) => p === OLD)?.[1];
+  ok(!!ROWV, "the table carries 6.2-astra's row to copy");
+  const on = () => tierAllows("v1-chat-premium", NEW) && advertisedPrefixes("v1-chat-premium").includes(NEW) && modelsList().data.some((m) => m.id === NEW && m.x402?.tier === "v1-chat-premium");
+  ok(ROW_GATED_IDS["v1-chat-premium"].includes(NEW) && !REQUIRED_MODEL_ROWS.includes(NEW), "premium gates gpt-6.3-astra on its own row, which is not a required key");
+  ok(reasoningProfile(NEW)?.prefix === NEW && reasoningProfile(NEW).mandatory === true && !reasoningProfile(NEW).efforts.includes("none"), "gpt-6.3-astra carries 6.2-astra's mandatory reasoning set");
+  setUpstreamCostsForTest({ ...full, models: full.models.filter(([p]) => p !== NEW && p !== PRO) });
+  try {
+    ok(!tierAllows("v1-chat-premium", NEW) && !advertisedPrefixes("v1-chat-premium").includes(NEW) && !modelsList().data.some((m) => m.id === NEW), "without its row (only openai/ answers it): premium neither admits nor advertises gpt-6.3-astra");
+    ok(!tierAllows("v1-chat-premium", PRO), "...nor its -pro variant");
+    ok(tierAllows("v1-chat-premium", OLD) && tierAllows("v1-chat-premium", `${OLD}-pro`) && advertisedPrefixes("v1-chat-premium").includes(OLD), "control: 6.2-astra and its -pro stay admitted and advertised");
+    setUpstreamCostsForTest({ ...full, models: [...full.models.filter(([p]) => p !== NEW && p !== PRO), [NEW, ROWV]] });
+    ok(on(), "with its row: premium admits and advertises gpt-6.3-astra");
+    ok(!tierAllows("v1-chat-premium", PRO), "...and the -pro variant stays out until a row of its own exact id");
+    setUpstreamCostsForTest({ ...full, models: [...full.models.filter(([p]) => p !== NEW && p !== PRO), [NEW, ROWV], [PRO, ROWV]] });
+    ok(tierAllows("v1-chat-premium", PRO), "control: with its own row the -pro variant is admitted");
+  } finally { setUpstreamCostsForTest(full); }
+}
+
 // deepseek-v4.1-flash holds every rung deepseek-chat held (2026-11-12), and a
 // caller naming deepseek-chat is still served: the id, bare or full, resolves
 // to itself on every tier that admitted it, and a failed deepseek-chat call

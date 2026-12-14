@@ -84,7 +84,7 @@ async function run(slug, env, opts) {
 const subsCovered = (out) => new Set(out.sources.map((s) => subOfUrl(s.url)));
 
 // ---- the switch is declared, off by default ----------------------------------
-ok(RUNTIME_FLAGS.RESEARCH_SUBQUESTION_RERANK?.default === false, "RESEARCH_SUBQUESTION_RERANK is a declared runtime switch, off by default");
+ok(RUNTIME_FLAGS.RESEARCH_SUBQUESTION_RERANK?.default === true, "RESEARCH_SUBQUESTION_RERANK is a declared runtime switch, on by default (research-max A/B, 2026-12-13)");
 ok(RESEARCH_TIERS["research-pro"].perSubRerank === true && RESEARCH_TIERS["research-max"].perSubRerank === true, "research-pro and research-max declare per-sub-question ranking");
 ok(!RESEARCH_TIERS.research.perSubRerank && !RESEARCH_TIERS["market-brief"].perSubRerank, "research and market-brief do not");
 const topK = RESEARCH_TIERS["research-pro"].topK;
@@ -92,16 +92,17 @@ ok(SUBS.length * PER_SEARCH > topK, `control: the fixture pools more sources (${
 
 // ---- control: switch off, ranked against the question -------------------------
 {
-  const { out, calls } = await run("research-pro", undefined);
-  ok(calls.rerank.length === 1 && calls.rerank[0].query === "What is the whole story?", `switch unset: one rerank call, against the question (${calls.rerank.length})`);
-  ok(out.sources.length === topK, `switch unset: topK sources kept (${out.sources.length})`);
+  const { out, calls } = await run("research-pro", "off");
+  ok(calls.rerank.length === 1 && calls.rerank[0].query === "What is the whole story?", `switch off: one rerank call, against the question (${calls.rerank.length})`);
+  ok(out.sources.length === topK, `switch off: topK sources kept (${out.sources.length})`);
   const covered = subsCovered(out);
   ok(covered.size < SUBS.length, `control: ranked against the question, ${SUBS.length - covered.size} sub-question(s) reach the report with no source (covered ${[...covered].sort().join(",")})`);
   ok(out.meta.source_ranking === "question", "meta names the question ranking");
 }
+// ---- unset: the default, on ------------------------------------------------------
 {
-  const { calls } = await run("research-pro", "off");
-  ok(calls.rerank.length === 1 && calls.rerank[0].query === "What is the whole story?", "switch off: the question ranking");
+  const { out, calls } = await run("research-pro", undefined);
+  ok(calls.rerank.length === SUBS.length && out.meta.source_ranking === "sub-question" && subsCovered(out).size === SUBS.length, `switch unset: the default ranks per sub-question (${calls.rerank.length} rerank calls)`);
 }
 
 // ---- on: per sub-question, by turns ---------------------------------------------

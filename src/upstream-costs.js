@@ -83,6 +83,9 @@ const REQUIRED = [
   ["sttPerMinute", "mistralai/voxtral-mini-transcribe-3-0"],
   ["sttPerMinute", "mistralai/voxtral-small-transcribe-3-0"],
   ["sttPerMinute", "microsoft/mai-transcribe-2"],
+  ["sttPerMinute", "microsoft/mai-transcribe-2.5"],
+  ["sttPerMinute", "cohere/transcribe-2"],
+  ["sttPerMinute", "cohere/transcribe-2-nano"],
   // The SQL query service, USD per query: every query cdp-kit.js's query run
   // sends for onchain-sql (the buyer's query and its recovery runs, at most
   // SQL_QUERY_BUDGET per call), which the margin test prices against the

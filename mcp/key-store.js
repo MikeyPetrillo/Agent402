@@ -14,7 +14,7 @@
 import { spawnSync } from "node:child_process";
 import { unlinkSync, statSync, lstatSync } from "node:fs";
 import { join } from "node:path";
-import { ensureConfigDir } from "./config-dir.js";
+import { ensureConfigDir, configDirProblem, CONFIG_DIR_SHARED } from "./config-dir.js";
 import { writeFileStaged, readOwnFile } from "./staged-write.js";
 
 export const KEY_SERVICE = "agent402-mcp";
@@ -97,14 +97,12 @@ export function storeKey(key, { kind, dir, run = runCommand, stagingName = null 
     return { stored: false, kind, reason: "the Secret Service keyring did not accept the key (is a keyring running?)" };
   }
   if (kind === "file") {
-    ensureConfigDir(dir);
     // A folder other local users can write to lets them plant or swap the
-    // file the key goes into, so the key is never kept there.
-    if (process.platform !== "win32") {
-      const st = statSync(dir);
-      const notMine = typeof process.getuid === "function" && st.uid !== process.getuid();
-      if (notMine || (st.mode & 0o022) !== 0) return { stored: false, kind, reason: `other users can write to the config folder ${dir}, so the key is not kept there; make it yours and private (chmod 700) or set AGENT402_CONFIG_DIR to a folder only you can write` };
-    }
+    // file the key goes into, so the key is never kept there (the rule every
+    // writer of the folder applies: ./config-dir.js configDirProblem).
+    const shared = { stored: false, kind, reason: `other users can write to the config folder ${dir}, so the key is not kept there; make it yours and private (chmod 700) or set AGENT402_CONFIG_DIR to a folder only you can write` };
+    try { ensureConfigDir(dir); } catch (e) { if (e?.code === CONFIG_DIR_SHARED) return shared; throw e; }
+    if (configDirProblem(dir)) return shared;
     const path = keyFile(dir);
     // Staged under a random name in the same folder, created exclusively
     // (never an existing file, never through a symlink) as 0600, then renamed

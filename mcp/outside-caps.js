@@ -27,7 +27,7 @@
 // A payment whose outcome is unknown is counted as spent (the safe direction).
 import { maxOf } from "./spread-safe.js";
 import { dirname, join } from "node:path";
-import { ensureConfigDir } from "./config-dir.js";
+import { ensureConfigDir, CONFIG_DIR_SHARED } from "./config-dir.js";
 import { dayKey, nextDayStart, readSpendFile, withPendingChanges, updateSpendFile } from "./spend-ledger.js";
 import { otherServersHeld } from "./mpp-session-pay.js";
 
@@ -88,7 +88,8 @@ export class OutsideCaps {
   /** The file's `outside` block for today: { totalMicro, sellers }. Throws when the file cannot be read. */
   _today(ms = this.now()) {
     let doc;
-    try { doc = withPendingChanges(this.file, readSpendFile(this.file)); } catch {
+    try { doc = withPendingChanges(this.file, readSpendFile(this.file)); } catch (e) {
+      if (e?.code === CONFIG_DIR_SHARED) throw new Error(`the spend ledger at ${this.file} is not trusted, so the outside-seller caps cannot be checked: ${e.message}`);
       throw new Error(`the spend ledger at ${this.file} cannot be read, so the outside-seller caps cannot be checked; fix or remove that file`);
     }
     const o = doc && typeof doc === "object" ? doc.outside : null;

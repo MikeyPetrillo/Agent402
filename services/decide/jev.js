@@ -19,7 +19,7 @@
 // own model name. Those two also serve alone when no TypeSafe key is set: the
 // planner already falls back to the model judge on null, so another backend
 // only adds answers.
-import { askDecisionOne, openRouterJudgeModels, decisionsRequestBytes, DECISION_ONE_MODEL } from "../../src/decision-one.js";
+import { askDecisionOne, openRouterJudgeModels, decisionsRequestBytes, DECISION_ONE_MODEL, upstreamRetryAfterSeconds } from "../../src/decision-one.js";
 import { upstreamCosts } from "../../src/upstream-costs.js";
 import { judgeText, promptIdentOk, promptIdents, promptFields, promptTool, outsideRow, neutralFields } from "./llm.js";
 import { addressesReader } from "../../src/listing-screen.js";
@@ -93,8 +93,14 @@ export function jevChoiceQuestions(items, textOf = judgeText) {
   return questions;
 }
 
-export function makeJevJudge({ apiKey = jevApiKey(), fetchImpl = fetch, decisionOneKey = decisionOneApiKey() } = {}) {
+export function makeJevJudge({ apiKey = jevApiKey(), fetchImpl = fetch, decisionOneKey = decisionOneApiKey(), now = () => Date.now() } = {}) {
   const spend = { day: "", tokens: 0 };
+  // RATE LIMIT. A 429 from TypeSafe that names a wait (its Retry-After, as
+  // TypeSafe's own SDKs follow it) holds the direct leg until then: the
+  // judgments in between go straight to the OpenRouter legs (or to the model
+  // judge, with none), so a throttled key is not asked again inside the wait
+  // it gave. A 429 that names no wait holds nothing.
+  let jevHeldUntil = 0;
   const roll = () => { const d = new Date().toISOString().slice(0, 10); if (spend.day !== d) { spend.day = d; spend.tokens = 0; } };
   // One request under the daily ceiling (Jev, then Jev over OpenRouter and
   // Decision-1 on a failure); the parsed body, or null. Never throws.
@@ -115,7 +121,10 @@ export function makeJevJudge({ apiKey = jevApiKey(), fetchImpl = fetch, decision
         promptTokens: input, completionTokens: Number(j?.usage?.output_tokens) || 0, cachedTokens: 0,
         costUsd: outcome === "ok" && rate !== null ? (input / 1e6) * rate : (outcome === "ok" ? null : 0) });
     };
-    if (apiKey) {
+    if (apiKey && now() < jevHeldUntil) {
+      noteFor(`typesafe/${MODEL()}`, usdPerMtok(), t0)("skipped_throttled", null);
+      if (!fallback) return null;
+    } else if (apiKey) {
       const note = noteFor(`typesafe/${MODEL()}`, usdPerMtok(), t0);
       const est = Buffer.byteLength(body);
       if (spend.tokens + est > cap) { note("skipped_ceiling", null); return null; }
@@ -127,7 +136,11 @@ export function makeJevJudge({ apiKey = jevApiKey(), fetchImpl = fetch, decision
           body,
           signal: AbortSignal.timeout(Math.max(500, timeoutMs)),
         });
-        if (!res.ok) note(`http_${res.status}`, null);
+        if (!res.ok) {
+          note(`http_${res.status}`, null);
+          const wait = res.status === 429 ? upstreamRetryAfterSeconds(res.headers?.get?.("retry-after"), now()) : null;
+          if (wait) jevHeldUntil = Math.max(jevHeldUntil, now() + wait * 1000);
+        }
         else {
           const j = await res.json();
           // Without a fallback the body is returned as before and the caller
@@ -233,5 +246,5 @@ export function makeJevJudge({ apiKey = jevApiKey(), fetchImpl = fetch, decision
     return Object.keys(out).length ? out : null;
   }
 
-  return { judge, choose, checkParams, status: () => { roll(); return { day: spend.day, bookedTokens: spend.tokens, capTokens: dailyMaxTokens() }; } };
+  return { judge, choose, checkParams, status: () => { roll(); return { day: spend.day, bookedTokens: spend.tokens, capTokens: dailyMaxTokens(), ...(now() < jevHeldUntil ? { jevHeldUntil: new Date(jevHeldUntil).toISOString() } : {}) }; } };
 }

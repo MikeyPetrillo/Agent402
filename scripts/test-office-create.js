@@ -79,6 +79,10 @@ const decodeXml = (s) => s.replace(/&(lt|gt|quot|apos|amp|#(\d+)|#x([0-9a-f]+));
 const texts = (xml, tag) => [...xml.matchAll(new RegExp(`<${tag}(?:\\s[^>]*)?>([^<]*)</${tag}>`, "g"))].map((m) => decodeXml(m[1]));
 const fileOf = (answer) => Buffer.from(answer[Object.keys(answer).find((k) => k.endsWith("Base64"))], "base64");
 
+// The format codes a spreadsheet knows by id (ECMA-376 Part 1, 18.8.30): a
+// writer may name a built-in code by its id instead of declaring it.
+const BUILTIN_NUM_FMTS = Object.freeze({ 0: "General", 1: "0", 2: "0.00", 3: "#,##0", 4: "#,##0.00", 9: "0%", 10: "0.00%", 11: "0.00E+00", 12: "# ?/?", 13: "# ??/??", 49: "@" });
+
 /** The cells of one xlsx sheet: { A1: { type, value, numFmt, bold, fill } }. */
 function readXlsx(buf) {
   const f = unzip(buf);
@@ -106,7 +110,7 @@ function readXlsx(buf) {
       cells[attr(a, "r")] = {
         type: t, formula: /<f[\s>]/.test(body),
         value: t === "s" ? shared[+v] : t === "inlineStr" ? texts(body, "t").join("") : t === "b" ? v === "1" : v === undefined ? null : Number(v),
-        numFmt: fmtId === "49" ? "@" : numFmts.get(fmtId) ?? (fmtId ? `builtin:${fmtId}` : "General"),
+        numFmt: numFmts.get(fmtId) ?? BUILTIN_NUM_FMTS[fmtId] ?? (fmtId ? `builtin:${fmtId}` : "General"),
         bold: /<b\/>|<b\s/.test(font), fill: fill.match(/<fgColor rgb="([0-9A-F]+)"/)?.[1] || null,
       };
     }
@@ -228,6 +232,38 @@ for (const t of OFFICE_TOOLS) {
   // Control characters an XML part cannot carry, and lone surrogates, never reach a part.
   const ctl = readXlsx((await buildHere("xlsx", { rows: [["a\u0001b\u0008c", "x\uD800y"]], header: false })).buf);
   ok(ctl.sheets.Sheet1.cells.A1.value === "abc" && /^x\uFFFD?y$/.test(ctl.sheets.Sheet1.cells.B1.value), "control characters and a lone surrogate never reach the XML");
+}
+
+// ----------------------------------------------------------------------------
+// xlsx round trips the writer's own releases have fixed: an empty sheet, a
+// date-shaped value, the frozen header pane, and text shaped like the format's
+// own _xHHHH_ escape (a spreadsheet reads _x0041_ in a string part as "A", so
+// the writer must escape the underscore for the text to read back as sent).
+// ----------------------------------------------------------------------------
+{
+  // ST_Xstring decoding, as a spreadsheet reads a string part.
+  const xstring = (s) => (typeof s === "string" ? s.replace(/_x([0-9A-Fa-f]{4})_/g, (_, h) => String.fromCharCode(parseInt(h, 16))) : s);
+  ok(xstring("_x0041_") === "A" && xstring("_x005F_x0041_") === "_x0041_", "control: the reader decodes _xHHHH_ as a spreadsheet does, and an escaped underscore reads back literally");
+
+  const empty = readXlsx((await buildHere("xlsx", { sheets: [{ name: "Empty", rows: [] }, { name: "Next", rows: [["a"], ["b"]] }] })).buf);
+  ok(empty.names.join("|") === "Empty|Next" && Object.values(empty.sheets.Empty.cells).every((c) => c.value === null) && empty.sheets.Next.cells.A2.value === "b", "an empty sheet is written and opens, and the sheet after it keeps its cells");
+  ok(!empty.sheets.Empty.frozen, "an empty sheet has no frozen header");
+
+  const dated = readXlsx((await buildHere("xlsx", { rows: [["when", "n"], ["2026-12-13", 46004], ["12/13/2026 10:30", 1]] })).buf).sheets.Sheet1.cells;
+  ok(dated.A2.type === "s" && xstring(dated.A2.value) === "2026-12-13" && dated.A2.numFmt === "General", "a date-shaped string stays the text sent, never a converted date");
+  ok(dated.A3.type === "s" && xstring(dated.A3.value) === "12/13/2026 10:30", "a date and time string stays text");
+  ok(dated.B2.type === "n" && dated.B2.value === 46004 && dated.B2.numFmt === "General", "a number that could be a date serial stays a plain number");
+
+  const frozen = readXlsx((await buildHere("xlsx", { rows: [["h1", "h2"], [1, 2], [3, 4]] })).buf).sheets.Sheet1.xml;
+  ok(/<pane\b[^>]*ySplit="1"[^>]*\/?>/.test(frozen) && /<pane\b[^>]*topLeftCell="A2"/.test(frozen) && /<pane\b[^>]*state="frozen"/.test(frozen), "the frozen header is one row: the pane splits at row 1 and scrolls from A2");
+  ok(!/<pane\b[^>]*xSplit="[1-9]/.test(frozen), "no column is frozen");
+  const unfrozen = readXlsx((await buildHere("xlsx", { rows: [["h1"], [1]], headerStyle: { freeze: false } })).buf).sheets.Sheet1.xml;
+  ok(!/<pane\b/.test(unfrozen), "control: freeze false writes no pane");
+
+  const shaped = ["_x0041_", "a_x000D_b", "_x005F_", "plain_x_text", "_X0041_"];
+  const esc = readXlsx((await buildHere("xlsx", { rows: [shaped], header: false })).buf).sheets.Sheet1.cells;
+  const back = ["A1", "B1", "C1", "D1", "E1"].map((r) => xstring(esc[r]?.value));
+  ok(back.every((v, i) => v === shaped[i]), `text shaped like an _xHHHH_ escape reads back as sent (${JSON.stringify(back)})`);
 }
 
 // ----------------------------------------------------------------------------

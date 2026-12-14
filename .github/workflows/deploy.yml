@@ -5908,9 +5908,14 @@ jobs:
           # The registry validates the npm version EXISTS before it registers
           # it, and npm takes ~a minute to serve a version it just accepted.
           # Retry only that propagation 404, never any other refusal, for up
-          # to ~3 minutes.
+          # to ~3 minutes. A publisher that knows --skip-existing (v1.8.27 and
+          # later) is given it, so a re-run whose version the registry already
+          # holds (the search above can lag a publish) ends as success; an
+          # older pinned publisher runs without it, as before.
+          skip=""
+          if ../mcp-publisher publish --help 2>&1 | grep -q -- '--skip-existing'; then skip="--skip-existing"; fi
           for attempt in 1 2 3 4 5 6 7 8 9; do
-            if out=$(../mcp-publisher publish 2>&1); then printf '%s\n' "$out"; break; fi
+            if out=$(../mcp-publisher publish $skip 2>&1); then printf '%s\n' "$out"; break; fi
             printf '%s\n' "$out"
             if [ "$attempt" = 9 ] || ! printf '%s' "$out" | grep -q "was not found (status: 404)"; then
               echo "::error::registry publish failed (attempt $attempt)"; exit 1

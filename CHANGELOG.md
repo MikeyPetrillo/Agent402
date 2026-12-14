@@ -87,6 +87,37 @@ Credits:
   withdrawn before the dispute itself reached the server, as the dispute
   would freeze it.
 
+### 2026-12-13 (GPT-6.3 Astra on premium)
+Gateway:
+- The premium tier serves openai/gpt-6.3-astra beside gpt-6.2-astra.
+
+### 2026-12-13 (Newer named transcription models)
+Tools:
+- On a server that lists them in `NAMED_AUDIO_MODELS`,
+  microsoft/mai-transcribe-2.5, cohere/transcribe-2 and cohere/transcribe-2-nano
+  (model-backed) can be named in `model` on the URL transcribe routes, at the
+  tier's price and cap.
+
+### 2026-12-13 (Research sources by sub-question)
+Tools:
+- `research-pro` and `research-max` rank each search's sources against its own
+  sub-question and take turns across the sub-questions, so every sub-question
+  keeps sources in the report; a server that sets
+  `RESEARCH_SUBQUESTION_RERANK=off` ranks every source against the question.
+
+### 2026-12-13 (Judgment retry times, a private config folder)
+Tools:
+- When every model behind `/v1/judge` or `/v1/decisions` is rate limiting, the
+  503 carries a `Retry-After` header with the soonest wait any of them named.
+- `office-create` keeps a cell's text that looks like an escape code, such as
+  `_x0041_`, as typed in the spreadsheet it writes.
+Packages:
+- agent402-mcp keeps nothing in a config folder another user owns or can write
+  to (no spend record, key file, receipt or session), and its spend caps refuse
+  paid calls until the folder is made private or `AGENT402_CONFIG_DIR` names
+  another.
+- agent402-mcp moves to mppx 0.22.14.
+
 ## v2.28.4 - 2026-12-13
 
 ### 2026-12-13 (UK company register)

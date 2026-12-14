@@ -22,7 +22,7 @@
 // confirmed payment's record is never written without the lock and never
 // dropped while the file can be read (updateSpendFile).
 import { dirname, join } from "node:path";
-import { ensureConfigDir } from "./config-dir.js";
+import { ensureConfigDir, assertPrivateConfigDir, CONFIG_DIR_SHARED } from "./config-dir.js";
 import { execFileSync } from "node:child_process";
 import { writeFileStaged, readOwnFile, lockBeside, processStartOf } from "./staged-write.js";
 
@@ -87,7 +87,7 @@ export class SpendLedger {
   /** The file's document; `{}` when it does not exist; throws when it exists but cannot be read. */
   _read() {
     let doc;
-    try { doc = readSpendFile(this.file); } catch { throw this._unreadable(); }
+    try { doc = readSpendFile(this.file); } catch (e) { throw e?.code === CONFIG_DIR_SHARED ? new Error(`the spend ledger at ${this.file} is not trusted, so the daily and monthly caps cannot be checked: ${e.message}`) : this._unreadable(); }
     return withPendingChanges(this.file, doc);
   }
   _unreadable() { return new Error(`the spend ledger at ${this.file} cannot be read, so the daily and monthly caps cannot be checked; fix or remove that file`); }
@@ -201,6 +201,9 @@ export function lockFile(file, { waitMs = LOCK_WAIT_MS, staleMs = LOCK_STALE_MS,
 /** The spend file's document: `{}` when it does not exist. Throws when it is
  *  not a plain file this user owns or is not a JSON object. */
 export function readSpendFile(file) {
+  // A folder other users can write to lets them remove this file, which
+  // would read as nothing spent (./config-dir.js).
+  assertPrivateConfigDir(dirname(file));
   let text;
   try { text = readOwnFile(file); } catch (e) { if (e?.code === "ENOENT") return {}; throw e; }
   const doc = JSON.parse(text);
