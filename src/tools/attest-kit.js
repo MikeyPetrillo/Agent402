@@ -152,7 +152,7 @@ export function normalizeTx(input) {
 let chainPromise = null;
 async function realChain() {
   const pk = (process.env.X402_UPSTREAM_BUYER_KEY || "").trim();
-  if (!pk) throw bad(`Attestations need the Base spending wallet (X402_UPSTREAM_BUYER_KEY), which is not configured on this server.${notChargedHere()}`, 503);
+  if (!pk) throw bad(`Attestations need the Base spending wallet, which is not configured on this server.${notChargedHere()}`, 503);
   chainPromise ??= (async () => {
     const [{ createPublicClient, createWalletClient, http, fallback, decodeEventLog }, { privateKeyToAccount }, { base }] = await Promise.all([
       import("viem"), import("viem/accounts"), import("viem/chains"),

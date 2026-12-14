@@ -197,7 +197,7 @@ export function validateInput(input, tierSlug) {
  *  walk onto a model this price does not cover. */
 async function callKokoro(text, voice, format, tierSlug) {
   const key = OPENROUTER_KEY();
-  if (!key) throw bad("Speech gateway not configured (OPENROUTER_API_KEY unset)", 503);
+  if (!key) throw bad("Speech gateway unavailable: this tool's upstream is not configured on this server", 503);
   await settleBeforeUpstream(); // the settle point (src/settle-first.js): after every input check, before the paid call
   const tier = TIERS[tierSlug];
   // OpenAI voice name -> Kokoro's own id, from the shared table.
@@ -370,7 +370,7 @@ async function callElevenLabs(text, voice, format, tierSlug, deadline) {
  *  (certainly unbilled: may try elsewhere) and `throttle` (429/401/403). */
 async function callSpeechModel(model, nativeVoice, text, format, timeoutMs) {
   const key = OPENROUTER_KEY();
-  if (!key) throw Object.assign(bad("Speech gateway not configured (OPENROUTER_API_KEY unset)", 503), { outage: true });
+  if (!key) throw Object.assign(bad("Speech gateway unavailable: this tool's upstream is not configured on this server", 503), { outage: true });
   // The settle point (src/settle-first.js): a run the server armed settles
   // here, once, before its first paid speech call; a backup link awaits the
   // same outcome. A payment that did not settle throws (no outage flag, so

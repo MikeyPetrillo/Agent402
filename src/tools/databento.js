@@ -91,7 +91,7 @@ export const databentoEnabled = () => !!keyOf();
 
 function auth() {
   const k = keyOf();
-  if (!k) throw bad("Market data is not configured on this server (DATABENTO_API_KEY unset).", 503);
+  if (!k) throw bad("Market data is not available here: this tool's upstream is not configured on this server.", 503);
   return "Basic " + Buffer.from(k + ":").toString("base64");
 }
 

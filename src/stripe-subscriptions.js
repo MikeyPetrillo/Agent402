@@ -575,7 +575,7 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
     const secrets = webhookSecrets();
     const now = new Date().toISOString();
     bump("received");
-    if (!secrets.length) { bump("unconfigured", { lastRejectAt: now, lastRejectReason: "unconfigured" }); const e = new Error("Webhook not configured (STRIPE_WEBHOOK_SECRET unset)"); e.statusCode = 401; throw e; }
+    if (!secrets.length) { bump("unconfigured", { lastRejectAt: now, lastRejectReason: "unconfigured" }); const e = new Error("Webhook not configured on this server"); e.statusCode = 401; throw e; }
     // A delivery is verified with the secret of the endpoint that sent it:
     // each configured secret is tried, and the first that verifies wins.
     let event, verified = false;

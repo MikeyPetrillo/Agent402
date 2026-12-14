@@ -525,7 +525,7 @@ export function isMppSessionCredential(authorizationHeader) {
  *  the host's check, and this is it. */
 export function sessionChallengeNotOurs(ch, { secretKey, realm, now = Date.now(), env = process.env } = {}) {
   if (!ch || ch.method !== "tempo" || ch.intent !== "session") return "not a tempo/session challenge";
-  if (!secretKey) return "server has no MPP_SECRET_KEY";
+  if (!secretKey) return "this server has no MPP secret configured";
   let verified = false;
   try { verified = Challenge.verify(ch, { secretKey }); } catch { verified = false; }
   if (!verified) return "challenge id does not HMAC-verify - not minted by this server";

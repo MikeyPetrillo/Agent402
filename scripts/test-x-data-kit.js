@@ -64,7 +64,7 @@ ok(xDataEnabled() === true, "xDataEnabled(): true with X_BEARER_TOKEN");
 delete process.env.X_BEARER_TOKEN;
 let fetchCalls = 0;
 globalThis.fetch = async () => { fetchCalls++; return jsonRes(200, {}); };
-await throws(h("x-search-recent")({ query: "x402" }), 503, "x-search-recent: 503 without bearer", /X_BEARER_TOKEN/);
+await throws(h("x-search-recent")({ query: "x402" }), 503, "x-search-recent: 503 without bearer", /^X data tools are not available here: this tool's upstream is not configured on this server$/);
 await throws(h("x-user")({ username: "coinbase" }), 503, "x-user: 503 without bearer");
 await throws(h("x-user-tweets")({ username: "coinbase" }), 503, "x-user-tweets: 503 without bearer");
 await throws(h("x-tweet")({ id: "1800000000000000000" }), 503, "x-tweet: 503 without bearer");

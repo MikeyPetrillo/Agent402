@@ -236,6 +236,24 @@ try {
     const { r } = await get("/health");
     ok(r.status === 200 && srv.exited() === null, "the server answers /health after the refused requests");
   }
+
+  // A request with more than one Host field (RFC 9112 section 3.2): 400 from
+  // the app's first middleware on every surface class, a paid route and /mcp
+  // included, with the always-on headers. The control: one Host field on the
+  // same paths is answered as before.
+  {
+    const J1 = '{"text":"a"}';
+    const jsonHead = (b) => `Content-Type: application/json\r\nContent-Length: ${Buffer.byteLength(b)}\r\n`;
+    for (const [method, path, extra, body] of [["GET", "/", "", ""], ["POST", "/api/hash", jsonHead(J1), J1], ["POST", "/api/hash", `${jsonHead(J1)}X-Payment: e30=\r\n`, J1], ["POST", "/mcp", jsonHead("{}"), "{}"], ["GET", "/__operator/routes.json", `X-Operator-Token: ${TOKEN}\r\n`, ""]]) {
+      const two = rawHeaders(await raw(`${method} ${path} HTTP/1.1\r\nHost: 127.0.0.1\r\nHost: evil.example\r\n${extra}Connection: close\r\n\r\n${body}`));
+      ok(two.status === 400 && missingAlways(two.get).length === 0 , `${method} ${path} with two Host fields: 400 with the always-on headers (${two.status}; missing: ${missingAlways(two.get).join(", ") || "none"})`);
+      ok(!two.get("payment-required") && !two.get("www-authenticate"), `${method} ${path} with two Host fields: no payment challenge is offered (${two.get("payment-required") ? "PAYMENT-REQUIRED" : "none"})`);
+    }
+    const one = rawHeaders(await raw(`POST /api/hash HTTP/1.1\r\nHost: 127.0.0.1\r\n${jsonHead(J1)}Connection: close\r\n\r\n${J1}`));
+    ok(one.status === 402 && !!one.get("payment-required"), `control: one Host field on a paid route answers its 402 challenge as before (${one.status})`);
+    const page = rawHeaders(await raw("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"));
+    ok(page.status === 200 && missingAlways(page.get).length === 0, `control: one Host field on a page answers 200 (${page.status})`);
+  }
 } catch (e) {
   failed++;
   console.error(`FAIL - ${e?.stack || e}`);

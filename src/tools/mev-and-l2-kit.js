@@ -65,7 +65,7 @@ function bad(message, statusCode = 400) {
 
 function requireAlchemyKey() {
   const key = process.env.ALCHEMY_API_KEY;
-  if (!key) throw bad("L2 gas / finality tools are not configured on this deployment (no ALCHEMY_API_KEY)", 503);
+  if (!key) throw bad("L2 gas / finality tools are not available here: this tool's upstream is not configured on this server", 503);
   return key;
 }
 

@@ -4,7 +4,7 @@ import { heapSamplingReport } from "./boot-profile.js"; // loop-lag monitor and 
 import "./tls-distrust-boot.js"; // refuse TLS chains through a distrusted intermediate CA, process-wide (see the file)
 import { SERVER_VERSION } from "./server-version.js";
 import { mtaStsPolicy } from "./mta-sts.js";
-import { securityHeaders, answerClientError, addApiHeaderPrefix } from "./security-headers.js";
+import { securityHeaders, answerClientError, addApiHeaderPrefix, refuseRepeatedHost } from "./security-headers.js";
 import { platformHostRedirect, wwwHostRedirect } from "./host-redirects.js";
 import { cdnStatusRemap } from "./cdn-status-remap.js";
 import { STYLE_OPEN } from "./style-hash.js";
@@ -3385,6 +3385,9 @@ const OFFER_SIGNING_ON = (() => {
 // Drop the Express fingerprint header (security audit A402-13): no reason to
 // advertise the stack to every caller.
 app.disable("x-powered-by");
+// A request with more than one Host header answers 400 before any other
+// middleware reads it (src/security-headers.js refuseRepeatedHost).
+app.use(refuseRepeatedHost());
 // A 502 or 504 that leaves through the CDN is sent as 503 (src/cdn-status-remap.js):
 // the CDN replaces a 502 or 504 with its own page and passes a 503 through, so
 // the caller keeps our body and headers, with `originalStatus` saying which.

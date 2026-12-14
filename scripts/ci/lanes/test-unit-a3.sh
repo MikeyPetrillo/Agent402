@@ -85,7 +85,7 @@ t node scripts/test-limiter-identity.js
 # Class guard, per-address keys: no key in src/ is built from the raw client address (a template, a Map, a counter or digest) unless folded through limiterKey, every handoff that keys on an address inside folds it, and the cheap ones are driven rotated across a /64 with another /64 and IPv4 as controls (offline)
 t node scripts/test-address-key-fold.js
 
-# @step 2: Offline suites (61 scripts, one process each)
+# @step 2: Offline suites (62 scripts, one process each)
 # /llms.txt content lock (tool count + discovery URLs + PoW/MCP/wallet signals)
 t node scripts/test-llms-txt.js
 # Every HTML page names /llms.txt (head link + Link header); /api/pricing and the x402 manifest name EVM-only routes
@@ -196,6 +196,8 @@ t node scripts/test-web-bot-auth.js
 t node scripts/test-visa-tap.js
 # Configuration reference: every environment variable src/ reads has a purpose line; docs/configuration.md is current (offline)
 t node scripts/test-config-reference.js
+# No buyer-facing error (a thrown handler error, a JSON error body) names a setting src/ reads; a short allowed list for boot and operator text (offline)
+t node scripts/test-buyer-error-env-names.js
 # Debug and test switches are never honored on a production boot (src/test-seams.js; offline)
 t node scripts/test-debug-off-in-production.js
 # Every declared package is imported (offline)

@@ -1270,7 +1270,7 @@ jobs:
       - name: Offline suites (39 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a3 1
 
-      - name: Offline suites (61 scripts, one process each)
+      - name: Offline suites (62 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a3 2
 
   test-unit-a2:
