@@ -25,6 +25,7 @@ import { upstreamFetch, bodyUnderDeadline } from "../upstream-deadline.js";
 import { readBytesCapped, declaredLength, discardBody, decodeUtf8 } from "../capped-body.js";
 import { evmRpcLanesFor } from "../evm-rpcs.js";
 import { PUBLICNODE_RPCS, CHAIN_OWN_RPCS, alchemyRpcFor, answerRpcLanes } from "../rpc-terms.js";
+import { markIfSourceOutage, isSourceFailureStatus } from "../source-outage.js";
 
 const bad = (message, statusCode = 400) => Object.assign(new Error(message), { statusCode });
 
@@ -171,11 +172,14 @@ export async function rpcBatch(state, calls, step, { lanes = state.lanes, timeou
     const ctx = { label: "Chain RPC", step, timeoutMs: Math.min(timeoutMs, left), tag: "[token-facts]" };
     try {
       const res = await upstreamFetch(url, { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(body) }, ctx);
-      if (!res.ok) { last = Object.assign(bad(`chain RPC answered HTTP ${res.status} for ${step}`, 502), { attribution: "upstream", upstreamStatus: res.status }); continue; }
+      // A lane's own failure (its 5xx or 429, no answer, no connection) is
+      // marked sourceOutage (src/source-outage.js); the walk's answer keeps
+      // the mark of its last lane.
+      if (!res.ok) { last = Object.assign(bad(`chain RPC answered HTTP ${res.status} for ${step}`, 502), { attribution: "upstream", upstreamStatus: res.status }, isSourceFailureStatus(res.status) ? { sourceOutage: true } : {}); continue; }
       // A body over the bound (declared, or counted as it arrives) is refused
       // and not passed to the next lane: its size follows the contract read.
       let j;
-      try { j = await readJsonCapped(res, maxBytes, ctx, `chain RPC answer for ${step}`); } catch (e) { if (e?.tooLarge) throw e; last = e?.statusCode ? e : Object.assign(bad(`chain RPC returned an unreadable body for ${step}`, 502), { attribution: "upstream" }); continue; }
+      try { j = await readJsonCapped(res, maxBytes, ctx, `chain RPC answer for ${step}`); } catch (e) { if (e?.tooLarge) throw e; last = e?.statusCode ? markIfSourceOutage(e) : Object.assign(bad(`chain RPC returned an unreadable body for ${step}`, 502), { attribution: "upstream" }); continue; }
       if (!Array.isArray(j) || j.length !== calls.length) { last = Object.assign(bad(`chain RPC did not answer the batch for ${step}`, 502), { attribution: "upstream" }); continue; }
       const byId = new Map(j.map((e) => [e?.id, e]));
       const out = calls.map((_, i) => byId.get(i + 1) || { error: { message: "missing" } });
@@ -183,7 +187,7 @@ export async function rpcBatch(state, calls, step, { lanes = state.lanes, timeou
       return out;
     } catch (e) {
       if (e?.tooLarge) throw e;
-      last = e;
+      last = markIfSourceOutage(e);
     }
   }
   if (keyedOnly && last && !last.budgetSpent) throw Object.assign(bad(`chain data is busy right now for ${step}; retry in ${SINGLE_LANE_RETRY_AFTER_S} s`, 503), { attribution: "upstream", retryAfter: SINGLE_LANE_RETRY_AFTER_S });
@@ -202,9 +206,10 @@ const callOf = (to, d, from) => ({ method: "eth_call", params: [{ ...(from ? { f
 export async function readSourcify(chainId, address) {
   const url = `https://sourcify.dev/server/v2/contract/${chainId}/${address}?fields=abi,proxyResolution,compilation,sources`;
   const ctx = { label: "Sourcify", step: "verification", timeoutMs: SOURCIFY_READ_MS, tag: "[token-facts]" };
-  const res = await upstreamFetch(url, { headers: { accept: "application/json" } }, ctx);
+  let res;
+  try { res = await upstreamFetch(url, { headers: { accept: "application/json" } }, ctx); } catch (e) { throw markIfSourceOutage(e); }
   if (res.status === 404) return { verified: false };
-  if (!res.ok) throw Object.assign(bad(`Sourcify answered HTTP ${res.status}`, 502), { attribution: "upstream", upstreamStatus: res.status });
+  if (!res.ok) throw Object.assign(bad(`Sourcify answered HTTP ${res.status}`, 502), { attribution: "upstream", upstreamStatus: res.status }, isSourceFailureStatus(res.status) ? { sourceOutage: true } : {});
   let j;
   try { j = await readJsonCapped(res, SOURCIFY_MAX_BYTES, ctx, "Sourcify answer"); } catch (e) { if (e?.statusCode) throw e; throw Object.assign(bad("Sourcify returned an unreadable body", 502), { attribution: "upstream" }); }
   const match = j?.match || j?.runtimeMatch || j?.creationMatch || null;
@@ -225,8 +230,9 @@ export async function probeDexPairs({ chain, address }) {
   const c = TOKEN_CHAINS[chain]?.dex;
   if (!c) throw bad(`DexScreener does not cover ${chain}`, 422);
   const ctx = { label: "DEX pairs source", step: "pairs", timeoutMs: DEX_READ_MS, tag: "[token-facts]" };
-  const res = await upstreamFetch(`https://api.dexscreener.com/token-pairs/v1/${c}/${address}`, { headers: { accept: "application/json" } }, ctx);
-  if (!res.ok) throw Object.assign(bad(`upstream HTTP ${res.status}`, res.status === 429 ? 503 : 502), { upstreamStatus: res.status, attribution: "upstream" });
+  let res;
+  try { res = await upstreamFetch(`https://api.dexscreener.com/token-pairs/v1/${c}/${address}`, { headers: { accept: "application/json" } }, ctx); } catch (e) { throw markIfSourceOutage(e); }
+  if (!res.ok) throw Object.assign(bad(`upstream HTTP ${res.status}`, res.status === 429 ? 503 : 502), { upstreamStatus: res.status, attribution: "upstream" }, isSourceFailureStatus(res.status) ? { sourceOutage: true } : {});
   let arr;
   try { arr = await readJsonCapped(res, DEX_MAX_BYTES, ctx, "DEX pairs answer"); } catch (e) { if (e?.statusCode) throw e; throw Object.assign(bad("DEX pairs source returned an unreadable body", 502), { attribution: "upstream" }); }
   const pairs = (Array.isArray(arr) ? arr : []).map((p) => ({

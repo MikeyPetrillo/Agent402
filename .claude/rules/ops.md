@@ -248,7 +248,9 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   server gets `COINGECKO_API_TIER=pro` and `COINGECKO_DAILY_MAX` = `CG_RUN_READ_CAP`
   (`CG_NIGHTLY_READ_CAP` nightly) from `scripts/test-non-metered-examples.js`;
   `--coingecko-run-check` fails a run that spent the cap or got a keyed 429
-  (`scripts/test-ci-secretless-install.js`).
+  (`scripts/test-ci-secretless-install.js`). The strict sweep's runner step also gets the CI CoinGecko
+  key, as `OUTAGE_READ_COINGECKO_API_KEY`, for its keyed outage read alone (one ping, only on a marked
+  CoinGecko outage; `keyedMarkedSourceReads` in `scripts/lib/upstream-outage.js`); every install step blanks it.
 - **Drain:** in-flight composites are aborted on SIGTERM (`src/drain-abort.js`); drain starts
   immediately (`scripts/test-drain-on-sigterm.js`). An uncaught exception stays fatal, so every
   scheduled turn that reads seller data (the route index drain and shadow rebuild, the crawl timers,

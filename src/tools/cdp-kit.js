@@ -1872,6 +1872,11 @@ export const CDP_TOOLS = [
     route: "GET /api/wallet-balances",
     name: "Wallet token balances (indexed)",
     slug: "wallet-balances",
+    // Its keyed lanes (src/tools/wallet-balances-rpc.js; the Solana lane is
+    // SOLANA_RPC_URL, the keyed provider's by default). A sweep excuses its
+    // marked outage only with a runner key of its own for the lanes
+    // (OUTAGE_READ_ALCHEMY_API_KEY, scripts/lib/upstream-outage.js).
+    upstreamHosts: ["base-mainnet.g.alchemy.com", "eth-mainnet.g.alchemy.com", "base-sepolia.g.alchemy.com", "solana-mainnet.g.alchemy.com", "solana-devnet.g.alchemy.com"],
     category: "wallet",
     price: "$0.001",
     description:

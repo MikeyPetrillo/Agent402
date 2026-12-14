@@ -12,7 +12,8 @@
 // below fails, so a new one is added here with its floor.
 // The keep-alive body: a quoted row's `fromInput`, when published, is quoted at
 // or under the list price by the live 402 (the Bazaar keep-alive pays with it
-// and never over list); a quoted route without one is named in NO_FROM_INPUT.
+// and never over list), or, where the row publishes `fromInputQuoteUsd` (a list
+// price no request reaches), at exactly that quote, which the keep-alive pays.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { minOf } from "./lib/spread-safe.js";
 import { createServer } from "node:http";
@@ -23,7 +24,7 @@ import { bootServer } from "./lib/boot-server.js";
 import { DEPTHS, priceForDepth } from "../src/decide/config.js";
 import { EXECUTE_QUOTE_FLOOR_USD } from "../src/tools/decide-kit.js";
 import { fromPriceLabel, fromUsdOf } from "../src/quoted-from.js";
-import { exemptKind } from "./lib/keepalive-plan.js";
+import { exemptKind, buyMicros, usdMicros } from "./lib/keepalive-plan.js";
 import { serverSource } from "./lib/server-source.js";
 
 let B = "";
@@ -144,17 +145,26 @@ try {
     ok(quotes.every((q) => q <= row.quoteRange.maxUsd + 1e-9), `${row.slug}: no quote passes the published ceiling`);
   }
 
-  // fromInput: every published one is quoted inside the list price.
-  // tts: any text quotes over its floor (the floor is the empty text, which is
-  // refused).
-  const NO_FROM_INPUT = new Set(["tts", "tts-hd"]);
+  // fromInput: every published one is quoted inside the list price, unless
+  // the row publishes its own quote beside it (fromInputQuoteUsd: tts and
+  // tts-hd, whose list price is the empty text's floor, which is refused).
+  // Then the live 402 asks exactly that quote, at or under the row's ceiling,
+  // and the keep-alive's buy price (buyMicros) is that quote.
+  const QUOTED_FROM_INPUT = new Set(["tts", "tts-hd"]);
   for (const row of quoted) {
     const list = Number(String(row.price).replace(/[^0-9.]/g, ""));
-    if (NO_FROM_INPUT.has(row.slug)) { ok(row.fromInput === undefined && exemptKind(row) !== null, `${row.slug}: no fromInput, so no keep-alive pass buys it`); continue; }
-    ok(row.fromInput && typeof row.fromInput === "object", `${row.slug}: publishes a fromInput (add one, or name it in NO_FROM_INPUT)`);
+    ok(row.fromInput && typeof row.fromInput === "object", `${row.slug}: publishes a fromInput`);
     if (!row.fromInput) continue;
     const q = await quote402(row.path, row.fromInput);
-    ok(q.status === 402 && q.usd !== null && q.usd <= list + 1e-9, `${row.slug}: its fromInput is quoted at or under the list price (${q.usd} vs ${list})`);
+    if (QUOTED_FROM_INPUT.has(row.slug)) {
+      ok(Number.isFinite(row.fromInputQuoteUsd) && row.fromInputQuoteUsd > list && row.fromInputQuoteUsd <= row.quoteRange.maxUsd, `${row.slug}: publishes its fromInput's quote above the list price, inside the ceiling (${row.fromInputQuoteUsd} vs ${list}..${row.quoteRange.maxUsd})`);
+      ok(q.status === 402 && q.usd !== null && Math.abs(q.usd - row.fromInputQuoteUsd) < 1e-9, `${row.slug}: the live 402 asks exactly the published fromInput quote (${q.usd} vs ${row.fromInputQuoteUsd})`);
+      ok(buyMicros(row) === usdMicros(row.fromInputQuoteUsd), `${row.slug}: the keep-alive buy price is the published quote`);
+    } else {
+      ok(row.fromInputQuoteUsd === undefined, `${row.slug}: no quote published beside a fromInput quoted inside the list price`);
+      ok(q.status === 402 && q.usd !== null && q.usd <= list + 1e-9, `${row.slug}: its fromInput is quoted at or under the list price (${q.usd} vs ${list})`);
+      ok(buyMicros(row) === usdMicros(row.price), `${row.slug}: the keep-alive buy price is the list price`);
+    }
     ok(exemptKind(row) === null || exemptKind(row) === "lasting-effect", `${row.slug}: with a fromInput the keep-alive passes may buy it (${exemptKind(row)})`);
   }
   // decide-execute: its fromInput (a sketch of two of our own pure-CPU tools)

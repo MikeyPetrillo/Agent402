@@ -37,6 +37,10 @@ import { STT_TIERS } from "../src/tools/stt-kit.js";
 import { readFileSync, existsSync, appendFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createHmac } from "node:crypto";
+import { canaryRailPlan } from "./lib/canary-rail-plan.js";
+// The run's one rail plan: the legs below and the offered-options audit
+// read it, so a leg this run skips by design is never graded as not run.
+const RAIL_PLAN = canaryRailPlan(process.env);
 // The Jev version the paid judge is pinned to (src/tools/judge-kit.js JEV_PINNED).
 const JEV_PINNED_VERSION = (process.env.JEV_MODEL || "jev-1.14.0").trim();
 
@@ -847,10 +851,10 @@ export const CHAIN_FUNDING = [
   { key: "robinhood", label: "Robinhood Chain (USDG)", token: "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168", rpcs: ["https://robinhood-rpc.publicnode.com"] },
   // Ink: read only while CANARY_INK=true (the workflow sets it from the Ink
   // facilitator Actions secret), so the leg and its balance check run together.
-  ...(process.env.CANARY_INK === "true" ? [{ key: "ink", label: "Ink", token: "0x2D270e6886d130D724215A266106e6832161EAEd", rpcs: ["https://rpc-qnd.inkonchain.com", "https://rpc-gel.inkonchain.com"] }] : []),
+  ...(RAIL_PLAN.due("ink") ? [{ key: "ink", label: "Ink", token: "0x2D270e6886d130D724215A266106e6832161EAEd", rpcs: ["https://rpc-qnd.inkonchain.com", "https://rpc-gel.inkonchain.com"] }] : []),
   // BNB Chain: read only while CANARY_BNB=true (the workflow sets it from the
   // BNB_RAIL repo variable). Its dollar tokens have 18 decimals.
-  ...(process.env.CANARY_BNB === "true" ? [{ key: "bnb", label: `BNB Chain (${bnbToken().symbol})`, token: bnbToken().asset, decimals: bnbToken().decimals, rpcs: [PUBLICNODE_RPCS.bsc] }] : []),
+  ...(RAIL_PLAN.due("bnb") ? [{ key: "bnb", label: `BNB Chain (${bnbToken().symbol})`, token: bnbToken().asset, decimals: bnbToken().decimals, rpcs: [PUBLICNODE_RPCS.bsc] }] : []),
   // Tempo: the 2-hourly tempo-volume.yml buys from this burner every day, so
   // its low-water is higher than the one-buy legs use. Funded in USDC.e since
   // 2026-08-19 (pays USDC.e-first challenges natively, no swap); PathUSD is the
@@ -1417,7 +1421,7 @@ async function main() {
   // is a genuine new $0.001 settlement, not a replay.
   const MPP_CANARY_ROUNDS = Number(process.env.MPP_CANARY_ROUNDS) || 2;
   // Unset (a local or hand run) means every leg runs.
-  const CELO_DUE = process.env.CANARY_CELO !== "false";
+  const CELO_DUE = RAIL_PLAN.due("mpp-celo");
   for (let mppRound = 1; mppRound <= MPP_CANARY_ROUNDS; mppRound++) {
   await (async () => {
     try {
@@ -1736,11 +1740,11 @@ async function main() {
     { key: "polygon", caip2: "eip155:137", sym: "USDC", chainLabel: "Polygon", tx: (h) => `https://polygonscan.com/tx/${h}` },
     { key: "arbitrum", caip2: "eip155:42161", sym: "USDC", chainLabel: "Arbitrum", tx: (h) => `https://arbiscan.io/tx/${h}` },
     { key: "monad", caip2: "eip155:143", sym: "USDC", chainLabel: "Monad", tx: (h) => `https://monadscan.com/tx/${h}` },
-    ...(process.env.CANARY_CELO !== "false" ? [{ key: "celo", caip2: "eip155:42220", sym: "USDC", chainLabel: "Celo", tx: (h) => `https://celoscan.io/tx/${h}` }] : []),
+    { key: "celo", caip2: "eip155:42220", sym: "USDC", chainLabel: "Celo", tx: (h) => `https://celoscan.io/tx/${h}` },
     { key: "arc", caip2: "eip155:5042", sym: "USDC", chainLabel: "Arc", tx: (h) => `https://explorer.arc.io/tx/${h}` },
-    ...(process.env.CANARY_INK === "true" ? [{ key: "ink", caip2: "eip155:57073", sym: "USDC", chainLabel: "Ink", tx: (h) => `https://explorer.inkonchain.com/tx/${h}` }] : []),
-    ...(process.env.CANARY_BNB === "true" ? [{ key: "bnb", caip2: BNB_CAIP2, sym: bnbToken().symbol, chainLabel: "BNB Chain", tx: (h) => `https://bscscan.com/tx/${h}` }] : []),
-  ]) {
+    { key: "ink", caip2: "eip155:57073", sym: "USDC", chainLabel: "Ink", tx: (h) => `https://explorer.inkonchain.com/tx/${h}` },
+    ...(RAIL_PLAN.due("bnb") ? [{ key: "bnb", caip2: BNB_CAIP2, sym: bnbToken().symbol, chainLabel: "BNB Chain", tx: (h) => `https://bscscan.com/tx/${h}` }] : []),
+  ].filter((leg) => RAIL_PLAN.due(leg.key))) {
     try {
       const { x402HTTPClient } = await import("@x402/core/client");
       const http = new x402HTTPClient(client);
@@ -2108,8 +2112,9 @@ async function main() {
       const bare = await synthFetch(`${TARGET}/api/hash`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "audit" }) });
       const { x402HTTPClient } = await import("@x402/core/client");
       const pr = new x402HTTPClient(client).getPaymentRequiredResponse((n) => bare.headers.get(n), await bare.json().catch(() => undefined));
-      const a = auditOfferedOptions({ expected: expectedOptions(kinds), live: liveOptions(pr?.accepts), capInfo: await capDropInfo(), legsRan });
+      const a = auditOfferedOptions({ expected: expectedOptions(kinds), live: liveOptions(pr?.accepts), capInfo: await capDropInfo(), legsRan, skippedByDesign: RAIL_PLAN.skippedByDesign });
       for (const o of a.excused) console.log(`\nNO-LEG  ${o}  (no canary leg pays this kind; named in OPTIONS_WITHOUT_LEG)`);
+      for (const o of a.skipped) console.log(`\nSKIP  ${o.option}  (leg ${o.leg} skipped by this run's rail plan: ${o.reason})`);
       if (a.missing.length) railFail("offered-options", `offered per /api/pricing but absent from the live /api/hash 402, and not named cut by the cap report: ${a.missing.join(", ")}`);
       if (a.noLeg.length) railFail("offered-options", `carried by the live /api/hash 402 with no canary leg: ${a.noLeg.join(", ")}`);
       if (a.notRun.length) railFail("offered-options", `carried by the live /api/hash 402 but its leg recorded nothing this run: ${a.notRun.join(", ")}`);

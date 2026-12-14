@@ -142,6 +142,23 @@ const ENTRIES = [
     items: [
       "API: Each `/api/pricing` endpoint row whose 402 offers the `upto` accept carries `upto: true`; every other route offers `exact` only.",
       "API: A scheduled check reads every discovery listing of our routes against the live offer. When a listing names an amount, network, asset or scheme its route no longer offers, the check pays for one call to that route, so the listing is read again from the live 402.",
+      "API: A daily check reads the outside copies of our listing (marketplace schemas, explorers, indexes, registry and package versions) against the live offer, and flags a stated price, network or scheme that no longer matches it.",
+      "API: The same daily check reads the pay skills listing's prices and networks and the model provider plugin's ClawHub review state, and flags any outside listing that still names a data source our tools no longer read.",
+    ],
+  },
+  {
+    date: "2026-12-14",
+    title: "A starting body for every speech tier",
+    items: [
+      "API: A route priced per request whose list price is a floor no request reaches (`tts` and `tts-hd`, where the floor is the empty text) publishes a `fromInput` on `/api/pricing` with `fromInputQuoteUsd` beside it: the exact amount its 402 asks for that body, at or under the route's `quoteRange` ceiling.",
+    ],
+  },
+  {
+    date: "2026-12-14",
+    title: "Weekly outside reads",
+    items: [
+      "Operations: A weekly read-only check compares what outside graders and directories publish about our listing with the last week's reading, and pages on a new warning or failure or a lower score.",
+      "Operations: A weekly read-only check compares the x402 and MPP specifications and SDK releases with the versions we pin and state, and pages on a new release, extension or scheme.",
     ],
   },
   {

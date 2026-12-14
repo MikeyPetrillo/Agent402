@@ -103,6 +103,7 @@ ok(/SLUGS:\s*\$\{\{\s*inputs\.slugs\s*\}\}/.test(wf), "a dispatch can name exact
   ok(!("Prefer" in js.init.headers), "a route the catalog does not mark slow carries no Prefer header");
   ok(/prefer: slowPreferOf\(t\.async, \{ method: t\.method \}\)/.test(src) && /maxSeconds: t\.asyncMaxSeconds/.test(src), "the catalog row's async advice is carried to the request and to the job's wait");
   ok(/budget\.forRoute\(t\.priceUsd\)/.test(src) && /fromInput: fromInputOf\(t\)/.test(src), "each buy is still held to the route's list price, and the catalog row's fromInput is carried to the request");
+  ok(/priceUsd: fromInputOf\(t\) \? buyPriceUsd\(t\) : priceToUsd\(t\.price\),/.test(src), "a route's buy price is its published fromInput quote when one stands above list (buyPriceUsd), else its list price");
   const day = 86400000;
   const fresh = new Map([["/a", 5 * day], ["/b", 20 * day], ["/c", 29 * day], ["/d", 19.9 * day]]);
   ok(JSON.stringify(atRiskFailures(["/a", "/b", "/c", "/d", "/unlisted"], fresh)) === JSON.stringify(["/b", "/c", "/unlisted"]), "a failed buy puts a listing at risk when it is unlisted or 20 days from its last settlement");

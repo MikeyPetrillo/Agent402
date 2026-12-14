@@ -26,6 +26,7 @@ import { safeFetch, retryTransient } from "./fetch-guard.js";
 import { markEndsAtCeiling, ceilingLeftMs } from "../run-ceiling.js";
 import { attribute, creditAnswers, ECB_ATTRIBUTION, US_AGENCIES_ATTRIBUTION, BLS_ATTRIBUTION, NYFED_ATTRIBUTION, WORLD_BANK_LICENSE, WORLD_BANK_LICENSE_URL, worldBankCredit } from "../data-attribution.js";
 import { notChargedOn, notChargedHere } from "../not-charged.js";
+import { markSourceOutage, isFetchSourceOutage } from "../source-outage.js";
 import { useHeldTreasuryYields, treasuryArchiveUrl, treasuryCsvDate, treasuryCsvHeader, usMacroSeries, unsupportedSeriesError, SUPPORTED_IDS as US_MACRO_SUPPORTED_IDS, SUPPORTED_FREQ as US_MACRO_SUPPORTED_FREQ, TERMS as US_MACRO_TERMS } from "./us-macro-series.js";
 import { ratesUrl, latestShape, seriesShape, isUnknownCurrency, ECB_FX_SOURCE, fxSourceUnavailable, ecbRateBasis } from "./frankfurter.js";
 import { markResaleCleared, markResaleBarred, NYFED_PASS_ON_RESALE_REASON } from "../resale-terms.js";
@@ -293,12 +294,19 @@ export function stopTreasuryYieldRefresh() {
   if (sw === "on" || (sw !== "off" && production && process.env.FREE_MODE !== "true")) startTreasuryYieldRefresh();
 }
 
+// The read's own budget passing (fetchTreasuryYields' deadline), never a
+// held copy past its age or a file with no usable rows.
+const TREASURY_BUDGET_PASSED = Symbol("treasuryBudgetPassed");
 function treasuryYieldUnavailable(cause) {
   console.warn(`[treasury-yield] answered 503 (${String(cause?.message || cause).slice(0, 120)})`);
-  return Object.assign(
+  const err = Object.assign(
     bad(`The U.S. Treasury yield curve file could not be read in time.${notChargedHere()} Retry in ${TREASURY_YIELD_RETRY_AFTER_S} s.`, 503),
     { retryAfter: TREASURY_YIELD_RETRY_AFTER_S, attribution: "upstream", upstreamFailure: "deadline" },
   );
+  // The Treasury host's own failure (its 5xx or 429, no answer, no
+  // connection) or no answer within the read's budget is marked
+  // sourceOutage (src/source-outage.js); a file we could not use is not.
+  return cause?.[TREASURY_BUDGET_PASSED] || isFetchSourceOutage(cause) ? markSourceOutage(err) : err;
 }
 
 // Business days of `year` up to `now`, less a margin for holidays: how many
@@ -338,7 +346,7 @@ async function fetchTreasuryYields(count = 1) {
       const missing = years.filter((y) => !treasuryYieldYears.get(y));
       if (!missing.length) break;
       if (!deadline) {
-        deadline = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`no answer within ${budget} ms`)), budget); timer.unref?.(); });
+        deadline = new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error(`no answer within ${budget} ms`), { [TREASURY_BUDGET_PASSED]: true })), budget); timer.unref?.(); });
       }
       try {
         await Promise.race([Promise.all(missing.map(readTreasuryYear)), deadline]);
@@ -398,6 +406,9 @@ let fxDashCache = null;
 export const MACRO_TOOLS = [
   {
     route: "GET /api/treasury-yield-curve", name: "US Treasury daily yield curve", slug: "treasury-yield-curve", category: "data", attribution: "us-treasury", price: "$0.001",
+    // The Treasury's yield curve files: a sweep reads the host's marked outage
+    // by its own read (scripts/lib/upstream-outage.js MARKED_SOURCE_READS).
+    upstreamHosts: ["home.treasury.gov"],
     description:
       "Latest US Treasury daily par yield curve in one object: recordDate plus mo1, mo3, mo6, yr1, yr2, yr3, yr5, yr7, yr10, yr20 and yr30, each a yield in percent, from the Treasury's Daily Treasury Par Yield Curve Rates (public domain). No params: always returns the most recent published curve, which trails today by a business day or two; for a date range use treasury-yield-history. Source: U.S. Treasury.",
     tags: ["treasury", "yield-curve", "interest-rates", "rates", "macro", "bonds", "fed", "10-year", "yields"],
@@ -415,6 +426,9 @@ export const MACRO_TOOLS = [
   },
   {
     route: "GET /api/treasury-yield-history", name: "US Treasury yield history", slug: "treasury-yield-history", category: "data", attribution: "us-treasury", price: "$0.005",
+    // The Treasury's yield curve files: a sweep reads the host's marked outage
+    // by its own read (scripts/lib/upstream-outage.js MARKED_SOURCE_READS).
+    upstreamHosts: ["home.treasury.gov"],
     description:
       "Daily history of US Treasury par yields over the last N business days, oldest first: one row per day with recordDate and each maturity's yield in percent, from the Treasury's Daily Treasury Par Yield Curve Rates (public domain). ?days=30 (1-250, default 30). Source: U.S. Treasury.",
     tags: ["treasury", "yield-curve", "history", "interest-rates", "rates", "macro", "bonds", "time-series"],
@@ -434,6 +448,9 @@ export const MACRO_TOOLS = [
   },
   {
     route: "GET /api/yield-curve-spread", name: "Treasury yield-curve spreads + inversion", slug: "yield-curve-spread", category: "data", attribution: "us-treasury", price: "$0.005",
+    // The Treasury's yield curve files: a sweep reads the host's marked outage
+    // by its own read (scripts/lib/upstream-outage.js MARKED_SOURCE_READS).
+    upstreamHosts: ["home.treasury.gov"],
     description:
       "Derived 2s10s and 3m10y Treasury yield-curve spreads (in basis points) plus a boolean flag per spread that is true when the curve is inverted. Computed from the Treasury's Daily Treasury Par Yield Curve Rates (public domain). No params. Source: U.S. Treasury.",
     tags: ["yield-curve", "spread", "2s10s", "3m10y", "inversion", "recession", "macro", "treasury", "rates", "bonds"],
@@ -599,6 +616,9 @@ export const MACRO_TOOLS = [
   },
   {
     route: "GET /api/fx-dashboard", name: "G10 FX dashboard vs USD", slug: "fx-dashboard", category: "data", attribution: "ecb", price: "$0.005",
+    // The ECB reference rates (src/tools/frankfurter.js): a sweep reads the
+    // host's marked outage by its own read (scripts/lib/upstream-outage.js).
+    upstreamHosts: ["api.frankfurter.dev"],
     description:
       "Snapshot of all G10 spot exchange rates quoted against USD (EUR, GBP, JPY, CHF, CAD, AUD, NZD, SEK, NOK) using European Central Bank reference rates. Includes the USD-strength index (simple geometric mean of inverse rates). No params.",
     tags: ["forex", "fx", "dashboard", "g10", "dxy", "usd-strength", "ecb", "macro"],

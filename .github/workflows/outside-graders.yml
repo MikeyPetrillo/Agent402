@@ -1,0 +1,87 @@
+# What outside graders say about our listing, every week (read only).
+#
+# scripts/outside-graders.js reads each grader in the Actions secret
+# OUTSIDE_GRADERS_JSON (labels and addresses, kept out of tracked files),
+# reduces each answer to verdict items, and compares them with the last run's
+# items, kept in the Actions cache. A new warn or fail, or a score that
+# dropped, opens or comments on ONE issue with the fixed text and the run
+# link; a grader not measured three runs in a row does too. A run with every
+# grader measured and no item at warn or fail closes it. Which grader, item or
+# level it was is in this job's log only. At most two reads of one host and
+# twenty in a run, no redirects, no key, spends nothing. Unset secret: nothing
+# is read and nothing pages.
+name: Outside graders read (weekly)
+
+on:
+  schedule:
+    - cron: "23 8 * * 2" # Tuesdays 08:23 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: outside-graders
+  cancel-in-progress: false
+
+jobs:
+  read:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      TITLE: "Scheduled check needs review: outside-graders"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: main
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Restore the last run's items
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .outside-graders
+          key: outside-graders-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: outside-graders-
+      - name: Read the graders (reads only, pays nothing)
+        id: read
+        env:
+          OUTSIDE_GRADERS_JSON: ${{ secrets.OUTSIDE_GRADERS_JSON }}
+        run: node scripts/outside-graders.js --state .outside-graders/state.json --out out
+      - name: Keep this run's items for the next run
+        if: always() && steps.read.outcome == 'success' && hashFiles('.outside-graders/state.json') != ''
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .outside-graders
+          key: outside-graders-${{ github.run_id }}-${{ github.run_attempt }}
+      # An open issue this check filed under a previous title gets the current
+      # one, so the lookup below finds it (scripts/adopt-issue-titles.js).
+      - name: Adopt an open issue filed under a previous title
+        continue-on-error: true
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/adopt-issue-titles.js
+      - name: Open, comment on or close the one issue
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          READ_OUTCOME: ${{ steps.read.outcome }}
+        run: |
+          DECISION=$(cat out/decision.txt 2>/dev/null || true)
+          # A read step that did not finish pages: a broken check is never silent.
+          if [ "$READ_OUTCOME" != "success" ]; then DECISION=page; fi
+          OPEN=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" --json number,title,author --jq '[.[] | select(.title == env.TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions")][0].number // empty')
+          if [ "$DECISION" = "page" ]; then
+            if [ -n "$OPEN" ]; then
+              gh issue comment "$OPEN" --repo "$GITHUB_REPOSITORY" --body "Still needs review at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            else
+              node scripts/check-issue.js --title "$TITLE"
+            fi
+          elif [ "$DECISION" = "close" ] && [ -n "$OPEN" ]; then
+            gh issue close "$OPEN" --repo "$GITHUB_REPOSITORY" --comment "Closed by the scheduled check at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          fi

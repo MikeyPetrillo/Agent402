@@ -3116,13 +3116,23 @@ for (const def of Object.values(CATALOG)) {
 // more than the list price and the keep-alive never pays over list. A body
 // that does not quote inside the list price is dropped here, so a published
 // one always does (scripts/test-quoted-from-price.js reads the live 402s).
+// A tool whose list price is a floor no request can reach (tts and tts-hd:
+// the floor is the empty text, which the handler refuses) declares
+// `fromInputQuoted: true`: its fromInput may quote above the list price, at
+// or under its quote ceiling, and that quote is published beside it
+// (`fromInputQuoteUsd`), so the keep-alive pays that quote and no more
+// (scripts/lib/keepalive-plan.js buyPriceUsd). Read once here: the tools that
+// declare it quote from their body alone.
 for (const def of Object.values(CATALOG)) {
   if (def.fromInput === undefined) continue;
   const list = Number(String(def.price ?? "").replace(/[^0-9.]/g, "")) || 0;
   let q = NaN;
   try { q = typeof def.quote === "function" && def.fromInput && typeof def.fromInput === "object" ? Number(def.quote(def.fromInput)) : NaN; } catch { q = NaN; }
+  const ceiling = Number(def.quoteRange?.maxUsd);
+  const aboveList = def.fromInputQuoted === true && Number.isFinite(q) && q > list + 1e-9 && Number.isFinite(ceiling) && q <= ceiling + 1e-9;
+  if (aboveList) { def.fromInputQuoteUsd = Math.round(q * 1e6) / 1e6; continue; }
   if (!(Number.isFinite(q) && q > 0 && q <= list + 1e-9)) {
-    console.warn(`[catalog] ${def.slug}: fromInput dropped (its quote is not inside the list price)`);
+    console.warn(`[catalog] ${def.slug}: fromInput dropped (its quote is not inside the ${def.fromInputQuoted === true ? "quote ceiling" : "list price"})`);
     delete def.fromInput;
   }
 }
@@ -10970,7 +10980,7 @@ app.get("/api/pricing", (_req, res) => {
     openapi: `${BASE_URL}/openapi.json`,
     categories: Object.fromEntries(Object.entries(CATEGORIES).map(([k, v]) => [k, v.label])),
     endpoints: Object.entries(CATALOG).map(([route, def]) => {
-      const { name, price, description, category, slug, tierQuote, quote, quoteRange, quoteFormula, fromInput } = def;
+      const { name, price, description, category, slug, tierQuote, quote, quoteRange, quoteFormula, fromInput, fromInputQuoteUsd } = def;
       const [method, path] = route.split(" ");
       return {
         method,
@@ -10994,8 +11004,10 @@ app.get("/api/pricing", (_req, res) => {
         // Said on the row so a consumer that budgets per route never takes the
         // floor for the price: the live 402 for a given body lands anywhere in
         // the range. Absent on fixed-price routes, whose 402 is the list price.
-        // fromInput, when the tool declares one: a body quoted at or under `price`.
-        ...(typeof quote === "function" && quoteRange ? { quoted: true, fromUsd: quoteRange.minUsd, quoteRange: { minUsd: quoteRange.minUsd, maxUsd: quoteRange.maxUsd }, ...(quoteFormula ? { quoteFormula } : {}), ...(fromInput ? { fromInput } : {}) } : {}),
+        // fromInput, when the tool declares one: a body quoted at or under `price`,
+        // or, with fromInputQuoteUsd beside it, at that quote (a floor no
+        // request reaches; still at or under quoteRange.maxUsd).
+        ...(typeof quote === "function" && quoteRange ? { quoted: true, fromUsd: quoteRange.minUsd, quoteRange: { minUsd: quoteRange.minUsd, maxUsd: quoteRange.maxUsd }, ...(quoteFormula ? { quoteFormula } : {}), ...(fromInput ? { fromInput } : {}), ...(fromInput && Number.isFinite(fromInputQuoteUsd) ? { fromInputQuoteUsd } : {}) } : {}),
         // Published per row because the doc's own description says these are
         // marked: a consumer that wants only deterministic code should be able
         // to FILTER for it rather than take a sentence's word for it.

@@ -120,25 +120,34 @@ export function legFor(option) {
 }
 
 /**
- * The audit: { missing, noLeg, notRun, excused }. `missing`: expected options
+ * The audit: { missing, noLeg, notRun, excused, skipped }. `missing`: expected options
  * absent from the live 402 that the cap report does not name cut by the order
  * or as an accepted tail cut. `noLeg`:
  * live options no leg pays and OPTIONS_WITHOUT_LEG does not excuse.
  * `notRun`: live options whose leg recorded nothing this run. `excused`:
- * live options OPTIONS_WITHOUT_LEG names. Pure.
+ * live options OPTIONS_WITHOUT_LEG names. `skipped`: live options whose leg
+ * did not run because the run's rail plan skips it by design
+ * (scripts/lib/canary-rail-plan.js `skippedByDesign`: leg key -> reason),
+ * each as { option, leg, reason }. Pure.
  */
-export function auditOfferedOptions({ expected, live, capInfo, legsRan, lists = undefined }) {
+export function auditOfferedOptions({ expected, live, capInfo, legsRan, skippedByDesign = {}, lists = undefined }) {
   const ran = new Set(legsRan || []);
+  const skippedLegs = skippedByDesign && typeof skippedByDesign === "object" ? skippedByDesign : {};
   // A cut the order or ACCEPTED_TAIL_CUTS names is the server's stated
   // choice; any other absence (a tail cut nobody accepted included) is missing.
   const stated = new Set(["by-order", "accepted-tail"]);
   const missing = [...expected].filter((o) => !live.has(o) && !stated.has(capDropVerdict(capInfo, o, lists)));
-  const noLeg = [], notRun = [], excused = [];
+  const noLeg = [], notRun = [], excused = [], skipped = [];
   for (const o of live) {
     const leg = legFor(o);
-    if (leg) { if (!ran.has(leg)) notRun.push(o); continue; }
+    if (leg) {
+      if (ran.has(leg)) continue;
+      const reason = Object.prototype.hasOwnProperty.call(skippedLegs, leg) ? skippedLegs[leg] : null;
+      if (typeof reason === "string" && reason) skipped.push({ option: o, leg, reason }); else notRun.push(o);
+      continue;
+    }
     const kind = o.slice(0, o.indexOf("@"));
     if (OPTIONS_WITHOUT_LEG[kind]) excused.push(o); else noLeg.push(o);
   }
-  return { missing, noLeg, notRun, excused };
+  return { missing, noLeg, notRun, excused, skipped };
 }

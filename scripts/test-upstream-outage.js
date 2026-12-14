@@ -17,8 +17,9 @@ import {
   bundleLegAnswer, bundleOutageVerdict, declaresUpstreamHosts, legRefusalStatus,
   hollowAnswerVerdict, HOLLOW_READS, declaredSourceVerdict, RUNNER_SOURCE_READS, packOutageVerdict, packUpstreamHosts,
   directReadWithin, timeoutDeadlineMs, upstreamDnsForSlug, declaresUpstreamDns, runnerDnsRead, RUNNER_PUBLIC_RESOLVERS, serverLogStepVerdict,
-  isMarkedOutage, MARKED_SOURCE_READS, directMarkedReadFails,
+  isMarkedOutage, MARKED_SOURCE_READS, directMarkedReadFails, keyedMarkedSourceReads, markedSourceReads, ALCHEMY_KEYED_LANES,
 } from "./lib/upstream-outage.js";
+import { evmBalancesUrl } from "../src/tools/wallet-balances-rpc.js";
 import { certLogTimeoutMessage, CERT_LOG_WINDOW_MS } from "../src/tools/network-kit2.js";
 import { createPackGrader } from "./lib/pack-sweep-grade.js";
 import { BUNDLE_LEGS } from "../src/tools/bundle-kit.js";
@@ -143,6 +144,97 @@ try {
     ok(!(await directMarkedReadFails(apiAt(apiUp))) && node.last?.method === "GET", "the runner's Commons read (a GET) of an API that answers a search does not fail");
     ok(await directMarkedReadFails(apiAt(apiErr)) && await directMarkedReadFails(apiAt(gone)) && await directMarkedReadFails(apiAt(live)), "an API error answer, a 503, or a 200 that holds no search fails the runner's read");
     for (const s2 of [live, sick, gone, apiUp, apiErr]) s2.close();
+  }
+
+  // ---- a marked outage of a tool that declares several readable sources: only the one the call failed on
+  {
+    const reads = [];
+    const read = (fails) => async (entry) => { reads.push(new URL(entry.url).hostname); return fails; };
+    const body = { error: "RPC upstream unavailable for base (HTTP 503 from upstream)", sourceOutage: true };
+    const log = join(work, "marked-lanes.jsonl");
+    const row = (host, extra = {}) => JSON.stringify({ t: 1000, host, method: "POST", keyed: /alchemy/.test(host), ...(/alchemy/.test(host) ? {} : { url: `https://${host}/` }), ...extra });
+    const bn = (o) => upstreamOutageVerdict({ slug: "block-number", status: 502, body, t0: 900, t1: 1100, logPath: log, ...o });
+    ok([...upstreamHostsForSlug("block-number")].filter((h) => Object.hasOwn(MARKED_SOURCE_READS, h)).length > 1, "block-number declares several lanes the runner can read");
+    writeFileSync(log, `${row("base-rpc.publicnode.com", { status: 503 })}\n`);
+    let v = await bn({ readMarkedFails: read(true) });
+    ok(v.verdict === "upstream" && v.hosts?.[0] === "base-rpc.publicnode.com" && reads.join() === "base-rpc.publicnode.com", `the lane the call failed on, failing the runner's own call too: excused, and only it is read (${v.evidence || v.reason})`);
+    reads.length = 0;
+    v = await bn({ readMarkedFails: read(false) });
+    ok(v.verdict === "fail" && /base-rpc\.publicnode\.com answers the runner's own JSON-RPC eth_chainId call/.test(v.reason), `control: the same lane answering the runner FAILS (${v.reason})`);
+    reads.length = 0;
+    writeFileSync(log, "");
+    v = await bn({ readMarkedFails: read(true) });
+    ok(v.verdict === "fail" && /no failed request to a declared host/.test(v.reason) && reads.length === 0, `control: no failed request recorded during the call FAILS without a read, whatever every lane does (${v.reason})`);
+    writeFileSync(log, `${row("base-mainnet.g.alchemy.com", { status: 503 })}\n${row("base-rpc.publicnode.com", { status: 503, t: 2000 })}\n${row("api.example.org", { error: "TimeoutError" })}\n`);
+    v = await bn({ readMarkedFails: read(true) });
+    ok(v.verdict === "fail" && reads.length === 0, `control: a failure on the keyed lane, one outside the call's window, or on a host it does not declare FAILS (${v.reason})`);
+    writeFileSync(log, `${row("mainnet.base.org", { status: 200 })}\n`);
+    v = await bn({ readMarkedFails: read(true) });
+    ok(v.verdict === "fail" && reads.length === 0, "control: a row that is no failure (a 200) is no evidence");
+    writeFileSync(log, `${row("mainnet.base.org", { error: "TimeoutError" })}\n`);
+    v = await bn({ readMarkedFails: read(true) });
+    ok(v.verdict === "upstream" && v.hosts?.[0] === "mainnet.base.org", "a lane that gave the call no answer counts as failed");
+    reads.length = 0;
+    v = await bn({ body: { error: body.error }, readMarkedFails: read(true) });
+    ok(v.verdict === "fail" && v.reason === "not an upstream-error answer" && reads.length === 0, "control: the same answer with no mark FAILS without a read");
+
+    // One readable source: the host is known, no row is needed.
+    const sanc = { error: "we could not load one or more lists, so this answer would be incomplete and is refused rather than reported as no match", sourceOutage: true };
+    v = await upstreamOutageVerdict({ slug: "sanctions-name", status: 503, body: sanc, t0: 900, t1: 1100, logPath: join(work, "no-such-log.jsonl"), readMarkedFails: read(true) });
+    ok(v.verdict === "upstream" && v.hosts?.[0] === "sanctionslistservice.ofac.treas.gov", `a single declared source failing the runner's own read: excused (${v.evidence || v.reason})`);
+    v = await upstreamOutageVerdict({ slug: "sanctions-name", status: 503, body: sanc, t0: 900, t1: 1100, logPath: join(work, "no-such-log.jsonl"), readMarkedFails: read(false) });
+    ok(v.verdict === "fail", `control: the source answering the runner FAILS (${v.reason})`);
+    // crypto-price declares CoinGecko's hosts by a spread beside its check's host: one of them the runner can read.
+    reads.length = 0;
+    v = await upstreamOutageVerdict({ slug: "crypto-price", status: 502, body: { error: "CoinGecko upstream HTTP 503 - try again later", sourceOutage: true }, t0: 900, t1: 1100, logPath: join(work, "no-such-log.jsonl"), readMarkedFails: read(true) });
+    ok(v.verdict === "upstream" && reads.join() === "api.coingecko.com", `crypto-price's marked CoinGecko outage is read on the keyless host alone (${v.evidence || v.reason})`);
+    // A tool whose only sources are keyed lanes: the mark never excuses it.
+    reads.length = 0;
+    v = await upstreamOutageVerdict({ slug: "wallet-balances", status: 502, body: { error: "Chain RPC error (HTTP 503)", sourceOutage: true }, t0: 900, t1: 1100, logPath: log, readMarkedFails: read(true) });
+    ok(v.verdict === "fail" && /declares no host the runner can read/.test(v.reason) && reads.length === 0, `control: a tool that reads keyed lanes only FAILS with its mark (${v.reason})`);
+
+    // The keyed lanes, read with a key of the RUNNER's own (never the server's).
+    const runnerKey = "runnerOwnKey0123456789";
+    const kenv = { OUTAGE_READ_ALCHEMY_API_KEY: runnerKey, OUTAGE_READ_COINGECKO_API_KEY: "cgRunnerKey0123456789" };
+    ok(Object.keys(keyedMarkedSourceReads({})).length === 0 && Object.keys(keyedMarkedSourceReads({ ALCHEMY_API_KEY: runnerKey, COINGECKO_API_KEY: runnerKey, SOLANA_RPC_URL: "https://solana-mainnet.g.alchemy.com/v2/x" })).length === 0,
+      "control: without a runner key of its own there is no keyed read, and the server's key variables are never read");
+    ok(Object.keys(keyedMarkedSourceReads({ OUTAGE_READ_ALCHEMY_API_KEY: "short", OUTAGE_READ_COINGECKO_API_KEY: "bad key\nx-other: 1" })).length === 0, "control: a key of another shape reads nothing");
+    const K = keyedMarkedSourceReads(kenv);
+    const wbHosts = [...upstreamHostsForSlug("wallet-balances")].sort();
+    ok(wbHosts.every((h) => Object.hasOwn(ALCHEMY_KEYED_LANES, h)) && wbHosts.every((h) => K[h]?.keyed === true), `every lane wallet-balances declares has a keyed read with the runner's key (${wbHosts.join(", ")})`);
+    ok(["base", "ethereum", "base-sepolia"].every((n) => { const u = evmBalancesUrl(n, { ALCHEMY_API_KEY: runnerKey }); return K[new URL(u).hostname]?.url === u && K[new URL(u).hostname].body?.method === "eth_chainId"; }),
+      "the EVM lane reads are the URLs wallet-balances builds (src/tools/wallet-balances-rpc.js evmBalancesUrl), with eth_chainId");
+    ok(K["solana-mainnet.g.alchemy.com"]?.body?.method === "getSlot" && K["solana-devnet.g.alchemy.com"]?.body?.method === "getSlot", "the Solana lanes are read with getSlot");
+    ok(K["pro-api.coingecko.com"]?.url === "https://pro-api.coingecko.com/api/v3/ping" && K["pro-api.coingecko.com"].headers?.["x-cg-pro-api-key"] === kenv.OUTAGE_READ_COINGECKO_API_KEY, "CoinGecko's keyed host is pinged with the runner's key in the pro header");
+    ok(!Object.keys(K).some((h) => Object.hasOwn(MARKED_SOURCE_READS, h)) && Object.keys(markedSourceReads(kenv)).length === Object.keys(MARKED_SOURCE_READS).length + Object.keys(K).length, "the keyed reads sit beside the keyless table, never in it");
+    const wlog = join(work, "keyed-lanes.jsonl");
+    writeFileSync(wlog, `${JSON.stringify({ t: 1000, host: "base-mainnet.g.alchemy.com", method: "POST", keyed: true, status: 503 })}\n`);
+    const wb = (o) => upstreamOutageVerdict({ slug: "wallet-balances", status: 502, body: { error: "Chain RPC error (HTTP 503)", sourceOutage: true }, t0: 900, t1: 1100, logPath: wlog, markedReads: markedSourceReads(kenv), ...o });
+    reads.length = 0;
+    v = await wb({ readMarkedFails: read(true) });
+    ok(v.verdict === "upstream" && v.hosts?.[0] === "base-mainnet.g.alchemy.com" && reads.join() === "base-mainnet.g.alchemy.com", `wallet-balances' marked outage on the lane the call failed on, failing the runner's keyed read too: excused (${v.evidence || v.reason})`);
+    ok(!String(v.evidence).includes(runnerKey) && /keyed JSON-RPC eth_chainId call/.test(v.evidence), "the verdict names the host and the kind of read, never the key");
+    v = await wb({ readMarkedFails: read(false) });
+    ok(v.verdict === "fail" && !String(v.reason).includes(runnerKey), `control: the lane answering the runner's keyed read FAILS (${v.reason})`);
+    writeFileSync(wlog, `${JSON.stringify({ t: 1000, host: "eth-mainnet.g.alchemy.com", method: "POST", keyed: true, status: 200 })}\n`);
+    reads.length = 0;
+    v = await wb({ readMarkedFails: read(true) });
+    ok(v.verdict === "fail" && reads.length === 0, `control: no failed request to a keyed lane during the call FAILS unread (${v.reason})`);
+    v = await upstreamOutageVerdict({ slug: "wallet-balances", status: 502, body: { error: "Chain RPC error (HTTP 503)", sourceOutage: true }, t0: 900, t1: 1100, logPath: wlog, markedReads: markedSourceReads({}), readMarkedFails: read(true) });
+    ok(v.verdict === "fail" && /declares no host the runner can read/.test(v.reason), "control: the same answer on a runner with no key of its own FAILS");
+    // The keyed read itself sends the key where the lane takes it, against a loopback stub.
+    const cgStub = await listen((req, res) => { cgStub.last = req.headers["x-cg-pro-api-key"]; res.writeHead(200, { "content-type": "application/json" }); res.end('{"gecko_says":"(V3) To the Moon!"}'); });
+    ok(!(await directMarkedReadFails({ ...K["pro-api.coingecko.com"], url: `http://127.0.0.1:${cgStub.address().port}/api/v3/ping` })) && cgStub.last === kenv.OUTAGE_READ_COINGECKO_API_KEY, "the runner's keyed ping carries its key header and passes on a ping answer");
+    cgStub.close();
+
+    // The runner's EVM lane read itself, against loopback stubs.
+    const lane = (status, text) => listen((req, res) => { let b = ""; req.on("data", (c) => { b += c; }); req.on("end", () => { lane.last = JSON.parse(b || "{}"); res.writeHead(status, { "content-type": "application/json" }); res.end(text); }); });
+    const evmUp = await lane(200, '{"jsonrpc":"2.0","id":1,"result":"0x2105"}');
+    const evmErr = await lane(200, '{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"header not found"}}');
+    const evmAt = (s2) => ({ ...MARKED_SOURCE_READS["mainnet.base.org"], url: `http://127.0.0.1:${s2.address().port}/` });
+    ok(!(await directMarkedReadFails(evmAt(evmUp))) && lane.last?.method === "eth_chainId", "the runner's lane read (a POST of eth_chainId) of a node that answers its chain id does not fail");
+    ok(await directMarkedReadFails(evmAt(evmErr)), "a JSON-RPC error with no result fails the runner's lane read");
+    for (const s2 of [evmUp, evmErr]) s2.close();
   }
 
   // ---- keyed requests are never re-read

@@ -88,6 +88,8 @@ const dayOld = (keys) => Object.fromEntries(keys.map((k) => [k, new Date(Date.no
   ok(d.state.missing["POST /api/quoted-one"] === "quoted", "an exempt route is still remembered, so a repeat miss pages");
   const tail = new Set(aboveCeilingRoutes(PRICING).map((r) => r.slug));
   ok(tail.has("report") && !tail.has("route-execute-max"), "control: the tail pass covers the report and not the route-execute tier");
+  const ttsRow = catalogRows({ endpoints: [{ slug: "tts", path: "/api/tts", method: "POST", price: "$0.005", quoted: true, fromInput: { text: "Hi" }, fromInputQuoteUsd: 0.006, quoteRange: { minUsd: 0.005, maxUsd: 0.12 } }] })[0];
+  ok(ttsRow.micros === 6000 && presenceExemption(ttsRow) === null, "a quoted route with a published fromInput quote is sized at that quote, so the buy step's max price admits it");
   const entry = catalogRows(PRICING).find((c) => c.slug === "report");
   ok(presenceExemption(entry) === null, "presenceExemption never exempts a route for its price alone");
   const atCeiling = decide({ reading: reading([without("at-ceiling"), without("at-ceiling")]), prev: null });

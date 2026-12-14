@@ -17,7 +17,7 @@ import { randomBytes } from "node:crypto";
 import { chmod } from "node:fs/promises";
 import { load } from "js-yaml";
 import {
-  KEEPALIVE_CEILING_USD, usdMicros, exemptKind, fromInputOf, aboveCeilingRoutes, passMicros, spendCapVerdict, routeCountVerdict,
+  KEEPALIVE_CEILING_USD, usdMicros, exemptKind, fromInputOf, buyMicros, buyPriceUsd, aboveCeilingRoutes, passMicros, spendCapVerdict, routeCountVerdict,
   priceSnapshot, changedPriceRoutes, burnerLowWaterUsd, PRICE_CHANGE_MAX_ROUTES,
   PRESENCE_MAX_SPEND_USD, PRESENCE_ABOVE_CEILING_MAX_SPEND_USD, REPEAT_USE_RUN_MAX_USD, CLEANUP_BUYS, DECIDE_EXECUTE_CLEANUP_SLUGS,
 } from "./lib/keepalive-plan.js";
@@ -75,6 +75,26 @@ const DOLLAR_FIGURE = /\$\s?\d/;
   ok(KEEPALIVE_CEILING_USD === 0.1 && usdMicros("$0.10") === 100_000 && usdMicros("free") === 0 && usdMicros(0.101) === 101_000, "prices read as integer micro-USD");
   const weekly = load(read(".github/workflows/bazaar-keepalive.yml"));
   ok(weekly.on.workflow_dispatch.inputs.max_price_usd.default === String(KEEPALIVE_CEILING_USD.toFixed(2)), `the tail starts where the weekly pass's ceiling ends (${weekly.on.workflow_dispatch.inputs.max_price_usd.default})`);
+}
+
+// --- the upto guard's Base reads use a permitted RPC, never viem's default --
+{
+  const src = read("scripts/refresh-bazaar.js");
+  ok(/export const BASE_READ_RPC_DEFAULT = PUBLICNODE_RPCS\.base;/.test(src) && /http\(process\.env\.BASE_RPC_URL \|\| BASE_READ_RPC_DEFAULT, /.test(src) && !/http\(process\.env\.BASE_RPC_URL \|\| undefined/.test(src), "the Permit2 allowance and nonce reads default to PublicNode's Base endpoint, never the chain's rate-limited default");
+}
+
+// --- the buy price: list, or a published fromInput quote above it ---------
+{
+  const tts = row("tts", "$0.005", { quoted: true, fromInput: { text: "Hi" }, fromInputQuoteUsd: 0.006, quoteRange: { minUsd: 0.005, maxUsd: 0.12 } });
+  ok(buyMicros(tts) === 6000 && buyPriceUsd(tts) === 0.006 && exemptKind(tts) === null, "a fromInput published with its own quote above list is bought at that quote");
+  ok(buyMicros({ ...tts, fromInputQuoteUsd: undefined }) === 5000, "control: with no published quote the buy price is the list price");
+  ok(buyMicros({ ...tts, fromInputQuoteUsd: 0.5 }) === 5000, "a published quote above the row's ceiling is not read: the list price stands");
+  ok(buyMicros({ ...tts, quoteRange: undefined }) === 5000, "a published quote with no ceiling on the row is not read");
+  ok(buyMicros({ ...tts, fromInputQuoteUsd: 0.004 }) === 5000, "a published quote under list never lowers the buy price");
+  ok(buyMicros({ ...tts, fromInput: undefined }) === 5000, "a quote with no fromInput is not read");
+  ok(buyMicros(row("x", "$0.20")) === 200000, "a fixed-price route's buy price is its list price");
+  const hd = row("tts-hd", "$0.110", { quoted: true, fromInput: { text: "Hi" }, fromInputQuoteUsd: 0.111, quoteRange: { minUsd: 0.11, maxUsd: 0.24 } });
+  ok(aboveCeilingRoutes({ endpoints: [hd] }).map((r) => r.micros).join() === "111000", "the tail pass sizes a route by its buy price");
 }
 
 // --- a quoted route with a fromInput is bought; one without is not ----------

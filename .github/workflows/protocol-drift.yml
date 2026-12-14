@@ -1,0 +1,87 @@
+# Protocol drift, every week (read only).
+#
+# scripts/protocol-drift.js reads the x402 specification folder (the newest
+# specification version, the extension and scheme names), the MPP client
+# library's latest release, and the npm latest release of every x402 SDK
+# package and the MPP library our package.json pins, and compares them with
+# our pins, the protocol version we state and the last run's reads (kept in
+# the Actions cache). Anything new opens or comments on ONE issue with the
+# fixed text and the run link; a source not measured three runs in a row does
+# too. A run that reads every source with every pin current and our stated
+# version newest closes it. Names and versions are in this job's log only.
+# Public reads with this job's read-only token, no install, spends nothing.
+name: Protocol drift read (weekly)
+
+on:
+  schedule:
+    - cron: "47 8 * * 2" # Tuesdays 08:47 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: protocol-drift
+  cancel-in-progress: false
+
+jobs:
+  read:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      TITLE: "Scheduled check needs review: protocol-drift"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: main
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Restore the last run's reads
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .protocol-drift
+          key: protocol-drift-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: protocol-drift-
+      - name: Read the protocol sources (reads only, pays nothing)
+        id: read
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/protocol-drift.js --state .protocol-drift/state.json --out out
+      - name: Keep this run's reads for the next run
+        if: always() && steps.read.outcome == 'success' && hashFiles('.protocol-drift/state.json') != ''
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .protocol-drift
+          key: protocol-drift-${{ github.run_id }}-${{ github.run_attempt }}
+      # An open issue this check filed under a previous title gets the current
+      # one, so the lookup below finds it (scripts/adopt-issue-titles.js).
+      - name: Adopt an open issue filed under a previous title
+        continue-on-error: true
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/adopt-issue-titles.js
+      - name: Open, comment on or close the one issue
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          READ_OUTCOME: ${{ steps.read.outcome }}
+        run: |
+          DECISION=$(cat out/decision.txt 2>/dev/null || true)
+          # A read step that did not finish pages: a broken check is never silent.
+          if [ "$READ_OUTCOME" != "success" ]; then DECISION=page; fi
+          OPEN=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" --json number,title,author --jq '[.[] | select(.title == env.TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions")][0].number // empty')
+          if [ "$DECISION" = "page" ]; then
+            if [ -n "$OPEN" ]; then
+              gh issue comment "$OPEN" --repo "$GITHUB_REPOSITORY" --body "Still needs review at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            else
+              node scripts/check-issue.js --title "$TITLE"
+            fi
+          elif [ "$DECISION" = "close" ] && [ -n "$OPEN" ]; then
+            gh issue close "$OPEN" --repo "$GITHUB_REPOSITORY" --comment "Closed by the scheduled check at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          fi

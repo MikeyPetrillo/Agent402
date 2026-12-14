@@ -1063,6 +1063,7 @@ jobs:
           OPEN_METEO_API_KEY: ""
           BLS_API_KEY: ""
           COINGECKO_API_KEY: ""
+          OUTAGE_READ_COINGECKO_API_KEY: ""
           TEST_PAYER_STELLAR_SECRET: ""
           CLAWHUB_TOKEN: ""
           RAILWAY_API_TOKEN: ""
@@ -3023,6 +3024,12 @@ jobs:
       # the lenient sweep touches that shared minute budget; then test-all hands
       # it every route it covers (TEST_ALL_SKIP_STRICT_COVERED) and sweeps the rest.
       - name: Non-metered paid examples (strict — 502/503/504 fail; NETWORK leniency hole)
+        # The runner's own key for its keyed outage read: one ping of CoinGecko's
+        # keyed host, made only when a tool marks a CoinGecko outage
+        # (scripts/lib/upstream-outage.js keyedMarkedSourceReads). Read under its
+        # own name, so nothing else in the runner reads it.
+        env:
+          OUTAGE_READ_COINGECKO_API_KEY: ${{ secrets.COINGECKO_CI_API_KEY }}
         run: TARGET_URL=http://127.0.0.1:3000 node scripts/test-non-metered-examples.js
 
       # Published examples fetch from agent402.tools or our /fixtures/, never
@@ -3796,7 +3803,7 @@ jobs:
           for i in $(seq 1 40); do curl -sf http://127.0.0.1:3000/health >/dev/null 2>&1 && break; sleep 1; done
           curl -sf http://127.0.0.1:3000/health >/dev/null || { echo "server never became healthy"; tail -40 /tmp/unit-c-srv.log; exit 1; }
 
-      - name: Offline suites (39 scripts, one process each)
+      - name: Offline suites (40 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-c2 1
 
       # The publish gate's package audit, as a dry run on every dev-branch push
@@ -3829,6 +3836,7 @@ jobs:
           OPEN_METEO_API_KEY: ""
           BLS_API_KEY: ""
           COINGECKO_API_KEY: ""
+          OUTAGE_READ_COINGECKO_API_KEY: ""
           TEST_PAYER_STELLAR_SECRET: ""
           CLAWHUB_TOKEN: ""
           RAILWAY_API_TOKEN: ""
@@ -3914,6 +3922,7 @@ jobs:
           OPEN_METEO_API_KEY: ""
           BLS_API_KEY: ""
           COINGECKO_API_KEY: ""
+          OUTAGE_READ_COINGECKO_API_KEY: ""
           TEST_PAYER_STELLAR_SECRET: ""
           CLAWHUB_TOKEN: ""
           RAILWAY_API_TOKEN: ""

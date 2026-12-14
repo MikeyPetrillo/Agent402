@@ -97,6 +97,7 @@ import { disableVendorSpendControls } from "../src/x402-spend-controls.js";
 import { assertOwnPaidTarget, guardCappedSigning, capFromEnv, signedEvmValueOf, signedAtomicOf } from "./lib/buyer-guard.js";
 import { knownAsset } from "../client/known-assets.js";
 import { createHmac } from "node:crypto";
+import { PUBLICNODE_RPCS } from "../src/rpc-terms.js";
 // The keep-alive pays production from our own burner. It sends the signed
 // X-Heartbeat-Token (when the job holds POW_SECRET) so every accounting
 // surface books these settlements as ours, not as outside demand.
@@ -110,7 +111,7 @@ import { readFileSync, existsSync, appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { chainOf, routeSellsOn, walkAgreed, BAZAAR_REGISTRY_URL } from "./listing-coverage.js";
 import { requestExampleOf, multipartBodyFrom, MULTIPART_TYPE } from "../src/openapi-request.js";
-import { usdMicros, passMicros, spendCapVerdict, fromInputOf, cleanupBuyOf, exemptKind, batchSignCapMicros, stalestFirst } from "./lib/keepalive-plan.js";
+import { usdMicros, passMicros, spendCapVerdict, fromInputOf, buyPriceUsd, cleanupBuyOf, exemptKind, batchSignCapMicros, stalestFirst } from "./lib/keepalive-plan.js";
 import { selectMcpListings, isMcpFeedRow, mcpOfferProblems, mcpListingSlugOf, publishedPayTo, usdText, MCP_LISTING_TOOLS } from "./lib/mcp-listings.js";
 import { connectMcp, askMcpOffer, buyMcpListing } from "./lib/mcp-x402-client.js";
 import { slowPreferOf, RESPOND_ASYNC } from "./lib/slow-route-buy.js";
@@ -308,7 +309,10 @@ async function loadCatalog() {
     method: (t.method || "GET").toUpperCase(),
     path: t.path,
     price: t.price,
-    priceUsd: priceToUsd(t.price),
+    // What one buy may pay: the list price, or a quoted route's published
+    // fromInput quote above it (keepalive-plan.js buyPriceUsd). The price
+    // filters, the pass estimate and each signature's cap all read it.
+    priceUsd: fromInputOf(t) ? buyPriceUsd(t) : priceToUsd(t.price),
     // A slow route (its row's async block) is paid with Prefer: respond-async
     // up front: sent bare, it signs a payment the 400 throws away, and the
     // signed-spend budget, which counts every signature, refuses the retry.
@@ -878,10 +882,17 @@ export const PERMIT2_MISSING = "Permit2 allowance missing for upto buys";
 export const PERMIT2_NO_SPONSORING = `${PERMIT2_MISSING}: the 402 declares no ${EIP2612_GAS_SPONSORING_KEY} on Base, so a one-time approval is needed`;
 const BASE_NETWORK = "eip155:8453";
 const NONCES_ABI = [{ type: "function", name: "nonces", stateMutability: "view", inputs: [{ name: "owner", type: "address" }], outputs: [{ type: "uint256" }] }];
+// The Base reads go to BASE_RPC_URL when set, else PublicNode's Base endpoint
+// (src/rpc-terms.js: terms that permit this use). Never viem's chain default:
+// that public endpoint is rate limited, and from the shared CI runners it
+// answered the allowance read with a body that is not JSON on every pass of
+// run 49297735752 ("could not be read (SyntaxError)"), so the guard never
+// knew the burner's allowance.
+export const BASE_READ_RPC_DEFAULT = PUBLICNODE_RPCS.base;
 async function baseReadClient() {
   const { createPublicClient, http, getAddress } = await import("viem");
   const { base } = await import("viem/chains");
-  const client = createPublicClient({ chain: base, transport: http(process.env.BASE_RPC_URL || undefined, { timeout: 15_000 }) });
+  const client = createPublicClient({ chain: base, transport: http(process.env.BASE_RPC_URL || BASE_READ_RPC_DEFAULT, { timeout: 15_000 }) });
   return { client, addr: (a) => getAddress(String(a).toLowerCase()) };
 }
 export async function readPermit2AllowanceOnBase({ token, owner, spender = PERMIT2_ADDRESS }) {

@@ -69,6 +69,7 @@
 import { pushAll } from "../spread-safe.js";
 import { noteSourceRead } from "../read-time.js";
 import { safeFetch, retryTransient } from "./fetch-guard.js";
+import { markIfSourceOutage } from "../source-outage.js";
 import { CAP_NAMES } from "../upstream-cap-refusals.js";
 import { notChargedHere } from "../not-charged.js";
 import zlib from "node:zlib";
@@ -267,7 +268,11 @@ export function _resetUsMacroForTest() { cache.clear(); inflight.clear(); blsDay
 
 // The publisher did not answer, or answered a refusal (a BLS daily threshold
 // on its side included): the upstream's outage, not ours.
-const busy = (what) => Object.assign(bad(`${what} did not answer or refused the read (the publisher's own limit or outage); retry shortly.${notChargedHere()}`, 503), { retryAfter: 60, attribution: "upstream" });
+// `cause` is the read's own error: when it is the publisher's host failing
+// (its 5xx or 429, no answer, no connection), the answer is marked
+// sourceOutage (src/source-outage.js); a refusal in its body, a file we could
+// not use or a 4xx it gave our request is not.
+const busy = (what, cause = null) => markIfSourceOutage(Object.assign(bad(`${what} did not answer or refused the read (the publisher's own limit or outage); retry shortly.${notChargedHere()}`, 503), { retryAfter: 60, attribution: "upstream" }), cause);
 
 // ---- BLS ---------------------------------------------------------------------
 /** One decade of a BLS series (startYear a multiple of 10), oldest first. */
@@ -287,7 +292,7 @@ async function blsDecade(id, startYear) {
       j = JSON.parse(html);
     } catch (e) {
       if (e?.statusCode && e.statusCode < 500 && e.statusCode !== 429) throw e;
-      throw busy("The U.S. Bureau of Labor Statistics API");
+      throw busy("The U.S. Bureau of Labor Statistics API", e);
     }
     if (j?.status !== "REQUEST_SUCCEEDED") throw busy("The U.S. Bureau of Labor Statistics API");
     const rows = [];
@@ -326,8 +331,8 @@ async function nyfedRates(path) {
     try {
       const { html } = await retryTransient(() => safeFetch(url, { timeoutMs: 15_000, maxBytes: 8 * 1024 * 1024, ownUpstream: true }));
       j = JSON.parse(html);
-    } catch {
-      throw busy("The New York Fed Markets Data API");
+    } catch (e) {
+      throw busy("The New York Fed Markets Data API", e);
     }
     const rows = (j?.refRates || [])
       .filter((r) => /^\d{4}-\d{2}-\d{2}$/.test(String(r.effectiveDate)) && Number.isFinite(Number(r.percentRate)))
@@ -375,8 +380,8 @@ async function treasuryDebtQuarterly() {
     try {
       const { html } = await retryTransient(() => safeFetch(url, { timeoutMs: 10_000, maxBytes: 4 * 1024 * 1024, ownUpstream: true }), { retries: 2, backoffMs: 400 });
       j = JSON.parse(html);
-    } catch {
-      throw busy("The U.S. Treasury Fiscal Data API");
+    } catch (e) {
+      throw busy("The U.S. Treasury Fiscal Data API", e);
     }
     const rows = [];
     for (const r of j?.data || []) {
@@ -490,8 +495,8 @@ function treasuryYieldsYear(year, real = false) {
     let html;
     try {
       ({ html } = await safeFetch(treasuryYieldsUrl(year, real), { timeoutMs: 45_000, maxBytes: 5 * 1024 * 1024, ownUpstream: true }));
-    } catch {
-      throw busy("The U.S. Treasury yield curve file");
+    } catch (e) {
+      throw busy("The U.S. Treasury yield curve file", e);
     }
     // A multi-year archive file holds other years too: this year's rows only.
     const rows = parseTreasuryYieldsCsv(html, real).filter((r) => r.date.startsWith(`${year}-`));
@@ -713,8 +718,8 @@ function frbRelease(rel, only, since = null) {
     let buffer;
     try {
       ({ buffer } = await retryTransient(() => safeFetch(r.url, { binary: true, timeoutMs: r.timeoutMs, maxBytes: r.zipMax, ownUpstream: true })));
-    } catch {
-      throw busy(r.what);
+    } catch (e) {
+      throw busy(r.what, e);
     }
     return keep(k, await readZipMember(buffer, r.member, frbXmlScanner(r.what, { only, since }), r.xmlMax, r.what), r.ttl);
   });
@@ -756,8 +761,8 @@ function beaNipaMonthly() {
     let html;
     try {
       ({ html } = await safeFetch(BEA_NIPA_M_URL, { timeoutMs: 60_000, maxBytes: 80 * 1024 * 1024, ownUpstream: true }));
-    } catch {
-      throw busy("The U.S. Bureau of Economic Analysis file");
+    } catch (e) {
+      throw busy("The U.S. Bureau of Economic Analysis file", e);
     }
     const codes = Object.fromEntries(Object.values(SERIES).filter((x) => x.source === "beaM").map((x) => [x.code, x.divisor]));
     const parsed = parseNipaMonthly(html, codes);
@@ -796,8 +801,8 @@ function beaNipa() {
     let html;
     try {
       ({ html } = await safeFetch(BEA_NIPA_Q_URL, { timeoutMs: 60_000, maxBytes: 64 * 1024 * 1024, ownUpstream: true }));
-    } catch {
-      throw busy("The U.S. Bureau of Economic Analysis file");
+    } catch (e) {
+      throw busy("The U.S. Bureau of Economic Analysis file", e);
     }
     const parsed = parseNipaQuarterly(html);
     if (!parsed.A191RC.length || !parsed.A191RX.length) throw busy("The U.S. Bureau of Economic Analysis file");

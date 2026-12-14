@@ -703,7 +703,10 @@ export const REFERRAL_PARITY_GRANDFATHERED = Object.freeze([]);
 /** A per-request priced tool's smallest request: its declared
  *  `discovery.startingInput`, else its `fromInput` (the body its 402 quotes
  *  at the list price, checked at boot in server.js). undefined when neither. */
-const startingInputOf = (def) => def?.discovery?.startingInput ?? def?.fromInput;
+// A fromInput published with its own quote above the list price
+// (fromInputQuoteUsd, server.js) is not quoted at the list price, so it is
+// never the starting input.
+const startingInputOf = (def) => def?.discovery?.startingInput ?? (Number.isFinite(def?.fromInputQuoteUsd) ? undefined : def?.fromInput);
 /** The input a request with no input runs: a per-request priced tool's
  *  smallest request (startingInputOf: the one quoted at its list price),
  *  else the published example. null when the tool has neither as a

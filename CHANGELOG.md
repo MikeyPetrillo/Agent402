@@ -63,6 +63,29 @@ API:
   live offer. When a listing names an amount, network, asset or scheme its
   route no longer offers, the check pays for one call to that route, so the
   listing is read again from the live 402.
+- A daily check reads the outside copies of our listing (marketplace schemas,
+  explorers, indexes, registry and package versions) against the live offer,
+  and flags a stated price, network or scheme that no longer matches it.
+- The same daily check reads the pay skills listing's prices and networks and
+  the model provider plugin's ClawHub review state, and flags any outside
+  listing that still names a data source our tools no longer read.
+
+### 2026-12-14 (A starting body for every speech tier)
+API:
+- A route priced per request whose list price is a floor no request reaches
+  (`tts` and `tts-hd`, where the floor is the empty text) publishes a
+  `fromInput` on `/api/pricing` with `fromInputQuoteUsd` beside it: the exact
+  amount its 402 asks for that body, at or under the route's `quoteRange`
+  ceiling.
+
+### 2026-12-14 (Weekly outside reads)
+Operations:
+- A weekly read-only check compares what outside graders and directories
+  publish about our listing with the last week's reading, and pages on a new
+  warning or failure or a lower score.
+- A weekly read-only check compares the x402 and MPP specifications and SDK
+  releases with the versions we pin and state, and pages on a new release,
+  extension or scheme.
 
 ### 2026-12-14 (Payment options led by the wallet's network)
 Payments:

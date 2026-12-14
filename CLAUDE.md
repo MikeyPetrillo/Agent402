@@ -260,7 +260,10 @@ LLC: credit the entity, never a personal name.
   neither list and fails one that egresses). A tool that reads its upstream through another module (a
   shared read helper, or other tools' handlers as a bundle product does) writes the hosts in its own
   definition as a literal `upstreamHosts: [...]`; a sweep excuses its upstream's refusal only against
-  the runner's direct read of a declared host (`scripts/lib/upstream-outage.js`). A tool whose data is a
+  the runner's direct read of a declared host (`scripts/lib/upstream-outage.js`). A keyed lane (the
+  keyed provider's RPC lanes, CoinGecko's keyed host) is read only with the runner's OWN key,
+  `OUTAGE_READ_ALCHEMY_API_KEY` and `OUTAGE_READ_COINGECKO_API_KEY` (unset = no keyed read; CI hands
+  the strict sweep's runner the CI CoinGecko key under the second name), never a server's. A tool whose data is a
   DNS zone it queries declares it as `upstreamDns: [...]`; a resolver failure is excused only when the
   runner's own read of the same name fails too.
 - A skill pack (`src/tools/skill-runner.js`) declares, as a literal `upstreamHosts` beside its mode, the hosts
@@ -519,6 +522,25 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
   (`scripts/bazaar-rank-monitor.js`) and keeps one issue open naming each absent query; a query
   text in the repo variable `BAZAAR_RANK_ACK` (comma list, unset by default) does not page, and a
   week whose search cannot be read records "not measured" and never pages or closes the issue.
+- `outside-graders.yml` reads weekly what each outside grader in the Actions secret `OUTSIDE_GRADERS_JSON`
+  (labels and addresses, never in a tracked file) says of our listing (`scripts/outside-graders.js`: two reads a host,
+  twenty a run, no redirects) and pages one issue on a new warn or fail or a lower score against last week's
+  cached items; unreadable three runs in a row pages; unset reads nothing (`scripts/test-outside-graders.js`).
+- `protocol-drift.yml` reads weekly the x402 specification folder, the MPP library's latest release and the npm
+  latest of every pinned `@x402/*` package and `mppx` (`scripts/protocol-drift.js`), and pages one issue on a release
+  above our pin, a specification version above the one we state or a new extension or scheme name not seen last week.
+- `outside-listings.yml` reads, once a day, every outside copy of what we sell against live production
+  (`scripts/outside-listings-check.js`: the AWS Marketplace listing's uploaded schema, the public
+  explorers' and indexes' records for our host, the MCP Registry entry, npm versions, the pay skills
+  listing's prices and networks, the plugin's ClawHub scan state and served version, and the MCP tool
+  listings from the presence check's saved state), each surface under its own request budget. A finding
+  is money (a price, network or scheme a buyer or spend policy reads differently), claim (a data source
+  we no longer read named in a listing, `RETIRED_SOURCE_NAMES`), listing (a ClawHub scan of suspicious or
+  malicious) or copy (logged only); one issue opens on a money, claim or listing finding read two runs in
+  a row or a surface not measured three in a row,
+  never on a skipped one. A key in the repo variable `OUTSIDE_LISTINGS_ACK` does not page. The AWS
+  surface reads only with the Actions secrets `AWS_MARKETPLACE_READ_KEY_ID`/`_SECRET` (a DescribeEntity-only
+  key, never the catalog write key) and the repo variable `AWS_MARKETPLACE_PRODUCT_ID`; unset, it is skipped.
 - Other workflows gate on their own `.github/trigger-*` path filters, independent of deploy.yml.
 
 ## Splitting work across agents

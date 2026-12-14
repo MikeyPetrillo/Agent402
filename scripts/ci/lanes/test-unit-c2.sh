@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (39 scripts, one process each)
+# @step 1: Offline suites (40 scripts, one process each)
 # Boot /supported guard (a dead facilitator costs ONE rail, not every paid route — the 2026-08-01 Celo outage; probe-driven drop, fail-open on total blindness, escape hatch — offline)
 t node scripts/test-supported-guard.js
 # A rail dropped at boot on a failed or slow /supported read is read again on a backoff and rejoins the 402 and every derived surface without a restart
@@ -21,11 +21,16 @@ t node scripts/test-load-run.js
 t node scripts/test-bazaar-presence.js
 # The presence check's card reading: a listed card whose amount, asset, network or scheme the route no longer offers is bought in the room the missing routes leave under the same caps, amount first, the rest queued; one issue on an amount card still stale two checks after its buy (offline, stubbed feed)
 t node scripts/test-bazaar-card-drift.js
+# The daily outside listings check: every surface on a stubbed fetch (the pay skills listing and ClawHub included), money, claim (a retired data source named), listing (a held ClawHub scan) and copy findings, a healthy control, per-surface request budgets, unreadable is not measured, a money finding pages on its second run in a row and not measured on the third, the SigV4 signer, the workflow (offline)
+t node scripts/test-outside-listings-check.js
 # MCP tool listings in the listing scripts: refresh-bazaar MODE=mcp buys an explicit slug list once each through the connector's x402 transport and refuses any other slug, its dry run prints each price and the total, an offer that is not the tool's MCP listing offer is never signed, a failed settle is not sent again, the presence check finds the listings and never buys one, bazaar-validate --mcp, the plan and the workflow (stub catalog, paid boot with a stub facilitator, throwaway key)
 t node scripts/test-mcp-listing-tools.js
 # Weekly check of our own Bazaar listing: query list from demand, ours by exact host and route, unreadable never pages, the one-issue page with an ack list (offline fixtures)
 t node scripts/test-bazaar-rank-monitor.js
 t node scripts/test-bazaar-rank-record.js
+# Weekly outside graders read and protocol drift read: a new warn, fail, dropped score, release, spec version or extension pages, an unchanged read does not, unreadable is not measured and pages on the third run, the read budget holds (offline, stub fetch)
+t node scripts/test-outside-graders.js
+t node scripts/test-protocol-drift.js
 # verify_failed carries a DERIVED payer id (never an address), so a retry loop can be told from many clients (offline)
 t node scripts/test-verify-failed-payer-key.js
 t node scripts/test-svm-payer.js
