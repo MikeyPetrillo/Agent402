@@ -13,6 +13,7 @@ import { isComputePayable, powCostPhrase } from "./pow.js";
 import { RAILS_OR } from "./rails.js";
 import { isPhoneReady, phoneReadyDefinition } from "./phone-ready.js";
 import { noSignupSentence, creditsConnectorOn } from "./credits-sales.js";
+import { proseHtml } from "./prose-html.js";
 
 /**
  * The tool filters a /tools query asks for, read strictly: `pay` is free or
@@ -163,7 +164,7 @@ table{border-collapse:collapse;width:100%}
   const weather = weatherTools(catalog);
   const weatherRow = weather.length ? [{ key: "weather", label: "Weather", blurb: "Rank sites by weather risk in one call; forecasts, history, air quality, alerts, solar and wind output, flood and climate risk.", count: weather.length, href: WEATHER_PATH, payLabel: weather.some(isComputePayable) ? "cpu + usdc" : "usdc", payColor: "var(--muted)" }] : [];
   const catRowsHtml = [...weatherRow, ...catData].map((c) =>
-    `<tr class="cat-row" data-cat="${esc(c.key)}" style="border-bottom:1px solid var(--hairline);"><th scope="row" style="text-align:left;font-weight:700;padding:14px 18px;color:var(--ink);font-size:var(--fs-base);"><a href="${esc(c.href)}" class="ml-tap" style="color:var(--ink);text-decoration:none;">${esc(c.label)}</a></th><td class="cat-blurb" style="padding:14px 18px;color:var(--muted);font-size:var(--fs-md);line-height:1.5;">${esc(c.blurb)}</td><td style="padding:14px 18px;text-align:right;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);font-variant-numeric:tabular-nums;">${fmtNum(c.count)}</td><td style="padding:14px 18px;text-align:right;font-family:var(--font-mono);font-size:var(--fs-xs);white-space:nowrap;"><span style="color:${c.payColor};">${esc(c.payLabel)}</span></td></tr>`
+    `<tr class="cat-row" data-cat="${esc(c.key)}" style="border-bottom:1px solid var(--hairline);"><th scope="row" style="text-align:left;font-weight:700;padding:14px 18px;color:var(--ink);font-size:var(--fs-base);"><a href="${esc(c.href)}" class="ml-tap" style="color:var(--ink);text-decoration:none;">${esc(c.label)}</a></th><td class="cat-blurb" style="padding:14px 18px;color:var(--muted);font-size:var(--fs-md);line-height:1.5;">${proseHtml(c.blurb, esc)}</td><td style="padding:14px 18px;text-align:right;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);font-variant-numeric:tabular-nums;">${fmtNum(c.count)}</td><td style="padding:14px 18px;text-align:right;font-family:var(--font-mono);font-size:var(--fs-xs);white-space:nowrap;"><span style="color:${c.payColor};">${esc(c.payLabel)}</span></td></tr>`
   ).join("");
 
   const body = `

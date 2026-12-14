@@ -67,6 +67,7 @@ import { monitorSalesEnabled } from "./wind-down.js";
 import { publicIndexNoSaleText } from "./facilitator-public-index.js";
 import { ATTRIBUTION_TAILS } from "./data-attribution.js";
 import { TOOL_LINES, TOOL_LINE_MAX_WORDS } from "./tool-lines.js";
+import { proseHtml, proseCodeHtml } from "./prose-html.js";
 
 // A price in base units of an offer's token (src/base-units.js), or null
 // when the price is not a dollar figure.
@@ -80,7 +81,7 @@ export const CATEGORIES = {
   payments: { label: "Payments and x402", blurb: "Non-custodial x402 tooling: decode HTTP 402 quotes, verify on-chain USDC settlements, read balances, tx status and gas across the EVM chains each tool lists, and build EIP-3009 transfer authorizations. The agent signs with its own key; these tools never touch funds." },
   conversion: { label: "Data conversion", blurb: "JSON ⇄ CSV/YAML/XML, markdown ⇄ HTML, diffs and queries: the formats agents juggle constantly." },
   text: { label: "Text processing", blurb: "Slugs, case conversion, diffs, regex, keywords, token estimates, edit distance, readability, PII redaction." },
-  math: { label: "Math and finance", blurb: `Safe expression calculator, statistics, unit conversion across ${Object.keys(UNIT_CATEGORIES).length} categories (${Object.keys(UNIT_CATEGORIES).slice(0, 3).join(", ")}, …) via POST /api/unit-convert, percentage/number formatting, CIDR subnets, compound interest and loan math.` },
+  math: { label: "Math and finance", blurb: `Safe expression calculator, statistics, unit conversion across ${Object.keys(UNIT_CATEGORIES).length} categories (${Object.keys(UNIT_CATEGORIES).slice(0, 3).join(", ")} and more) via POST /api/unit-convert, percentage/number formatting, CIDR subnets, compound interest and loan math.` },
   encoding: { label: "Encoding and crypto", blurb: "Hashes, HMAC signatures, base64/hex, JWT decoding, TOTP codes." },
   identifiers: { label: "Generators and IDs", blurb: "UUIDs, ULIDs, passwords, secure randomness, QR codes." },
   time: { label: "Time and scheduling", blurb: "Timezone-aware clocks, epoch conversion, cron parsing, durations." },
@@ -1020,7 +1021,7 @@ export function categoryPage(baseUrl, catalog, catKey) {
   const body = `<div style="max-width:1180px;margin:0 auto;padding:56px 30px;">
   ${crumbs.nav}
   <h1 style="font-family:var(--font-body);font-weight:800;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin-bottom:10px;">${e(cat.label)}</h1>
-  <p style="color:var(--muted);font-size:var(--fs-lg);line-height:1.6;max-width:720px;">${e(cat.blurb)}</p>
+  <p style="color:var(--muted);font-size:var(--fs-lg);line-height:1.6;max-width:720px;">${proseHtml(cat.blurb, e)}</p>
   <div style="background:var(--card);border:1px solid var(--hairline);padding:16px 20px;margin:18px 0;font-size:var(--fs-base);border-radius:var(--radius);"><b style="color:var(--accent);">${nTools}</b> in this category${freeCount ? `, <b style="color:var(--accent);">${freeCount} free</b> via proof-of-work` : ""}. <a href="/tools" class="ml-tap" style="color:var(--accent);">\u2190 All tools</a></div>
   <div class="cp-grid">${cards}</div>
 </div>
@@ -1134,7 +1135,7 @@ export function faqPage(baseUrl) {
   .fq-item code a { color:var(--accent-lit); }
   `;
 
-  const item = (it, open) => `<details class="fq-item"${open ? " open" : ""}><summary><span>${e(it.q)}</span><span class="fq-mark">+</span></summary><p>${it.a}</p></details>`;
+  const item = (it, open) => `<details class="fq-item"${open ? " open" : ""}><summary><span>${e(it.q)}</span><span class="fq-mark">+</span></summary><p>${proseCodeHtml(it.a)}</p></details>`;
   const groups = FAQ_GROUPS.map(([id, label], gi) => {
     const rows = FAQ_ITEMS.filter((it) => it.g === id);
     if (!rows.length) return "";

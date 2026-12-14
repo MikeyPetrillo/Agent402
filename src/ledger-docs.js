@@ -123,7 +123,7 @@ export function ledgerDocsPage(baseUrl, catalog) {
   const main = `
       <section>
       <h1 class="ml-h1-display">Docs</h1>
-      <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:76ch;margin:0 0 30px;">Add ${fmtNum(totalCount)} tools, the cross-seller index and router, and an OpenAI-compatible /v1 gateway to your agent. Start free with proof-of-work, then pay per call over ${creditsSalesEnabled() ? `x402, MPP or <a id="docs-credits" href="/credits" style="color:var(--ink);text-decoration:underline;text-underline-offset:3px;">prepaid credits</a>` : "x402 or MPP"}.</p>
+      <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:76ch;margin:0 0 30px;">Add ${fmtNum(totalCount)} tools, the cross-seller index and router, and an OpenAI-compatible <code>/v1</code> gateway to your agent. Start free with proof-of-work, then pay per call over ${creditsSalesEnabled() ? `x402, MPP or <a id="docs-credits" href="/credits" style="color:var(--ink);text-decoration:underline;text-underline-offset:3px;">prepaid credits</a>` : "x402 or MPP"}.</p>
 
       <div id="quickstart">${codeBlock(`<span style="color:var(--on-panel-faint);"># one file, no install - pays with COMPUTE (no wallet)
 </span>curl -s https://agent402.tools/demo.js -o demo.js
@@ -213,7 +213,7 @@ const out = await a.call("hash", { text: "hello", algo: "sha256" });`, { name: "
       <section>
       ${H2("gateway", "/v1: OpenAI-compatible LLM gateway.")}
       ${P(`Point any OpenAI SDK at <code>base_url https://agent402.tools/v1</code> and pay per call, with no API key. These routes are model-backed. ${gatewayProductHtml({ receipts: receiptsServed() })} ${esc(meteredTimeoutSentence())} Wires: ${DOC_LINK("/docs/LLM-Gateway", "LLM Gateway")}.`)}
-      <details class="doc-more"><summary>The /v1 routes and their prices</summary>
+      <details class="doc-more"><summary>The <code>/v1</code> routes and their prices</summary>
       <div style="font-family:var(--font-mono);font-size:var(--fs-sm);">
 ${gateway.rows}
       </div>

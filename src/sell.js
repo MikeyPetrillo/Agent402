@@ -213,7 +213,7 @@ table{border-collapse:collapse;width:100%}
     `<tr style="border-bottom:1px solid var(--hairline);"><th scope="row" style="text-align:left;font-weight:400;padding:14px 18px;vertical-align:top;"><a href="/tools/${slug}" class="ml-tap-up" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);white-space:nowrap;">${esc(slug)}</a></th><td style="padding:14px 18px;color:var(--muted);font-size:var(--fs-md);line-height:1.5;">${esc(what)}</td><td style="padding:14px 18px;text-align:right;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);white-space:nowrap;vertical-align:top;">${price(slug) ? esc(price(slug)) : ""}</td></tr>`
   ).join("");
   const verdictsHtml = NEW_SELLER_VERDICTS.map(([code, todo]) =>
-    `<tr style="border-bottom:1px solid var(--hairline);"><th scope="row" style="text-align:left;vertical-align:top;font-weight:400;padding:14px 18px;"><code style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--ink);background:var(--card-zebra);padding:4px 8px;white-space:nowrap;">${esc(code)}</code></th><td style="padding:14px 18px;color:var(--muted);font-size:var(--fs-sm);line-height:1.55;vertical-align:top;">${esc(DISPATCH_REASONS[code] || "")}</td><td style="padding:14px 18px;color:var(--ink);font-size:var(--fs-sm);line-height:1.55;vertical-align:top;">${esc(todo)}</td></tr>`
+    `<tr style="border-bottom:1px solid var(--hairline);"><th scope="row" style="text-align:left;vertical-align:top;font-weight:400;padding:14px 18px;"><code style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--ink);background:var(--card-zebra);padding:4px 8px;white-space:nowrap;">${esc(code)}</code></th><td style="padding:14px 18px;color:var(--muted);font-size:var(--fs-sm);line-height:1.55;vertical-align:top;">${esc(DISPATCH_REASONS[code] || "")}</td><td style="padding:14px 18px;color:var(--ink);font-size:var(--fs-sm);line-height:1.55;vertical-align:top;">${proseHtml(todo, esc)}</td></tr>`
   ).join("");
   // Each answer is one click away; the #earn answer, which the cost panel
   // links, is served open.
@@ -267,7 +267,7 @@ table{border-collapse:collapse;width:100%}
   <details class="sl-details" style="border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);">
     <summary>Manifest format, with an example</summary>
     <div class="sl-2col" style="display:grid;grid-template-columns:1fr 1fr;gap:28px;align-items:start;padding:18px;border-top:1px solid var(--hairline);">
-      <div>${MANIFEST_RULES.map((p) => `<p class="ml-measure" style="font-size:var(--fs-md);line-height:1.6;color:var(--muted);margin:0 0 16px;">${esc(p)}</p>`).join("")}</div>
+      <div>${MANIFEST_RULES.map((p) => `<p class="ml-measure" style="font-size:var(--fs-md);line-height:1.6;color:var(--muted);margin:0 0 16px;">${proseHtml(p, esc)}</p>`).join("")}</div>
       ${codeBlock(MANIFEST_EXAMPLE, { label: "/.well-known/x402", name: "an example manifest", style: "margin:0" })}
     </div>
   </details>

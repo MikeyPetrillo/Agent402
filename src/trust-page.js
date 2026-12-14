@@ -25,6 +25,7 @@ import { receiptsServed, RECEIPT_HEADER, RECEIPT_KEYS_PATH, RECEIPT_VERIFY_PATH,
 import { referralOffered } from "./referral-gate.js";
 import { OP_SESSION_TTL_MS, opSessionIdleMs, durationWords } from "./operator-session-limits.js";
 import { BREACH_NOTICE_SENTENCE } from "./breach-notice.js";
+import { proseHtml } from "./prose-html.js";
 export { BREACH_NOTICE_SENTENCE };
 
 /** The processors the server sends buyer data to, as the privacy policy names
@@ -116,7 +117,7 @@ export function trustPage(baseUrl) {
       h: "Subprocessors",
       p: [
         `These providers receive buyer data, each only for the purpose listed. The privacy policy describes each in full.`,
-        table(["Category", "Provider", "What it receives"], subs.map((s) => [esc(s.category), esc(s.name), esc(s.gets)])),
+        table(["Category", "Provider", "What it receives"], subs.map((s) => [esc(s.category), esc(s.name), proseHtml(s.gets, esc)])),
         `A tool that fetches a URL or reads a public data source sends that site what the lookup needs. When route-and-execute or a decision buys from an outside seller to resell its answer, that seller receives the request it needs to answer, sent and paid for by us.`,
         CHAIN_NODE_SENTENCE,
       ],

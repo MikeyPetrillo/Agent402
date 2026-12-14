@@ -11,6 +11,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { bootServer } from "./lib/boot-server.js";
 import { fragmentProseWords as proseWords } from "./lib/page-words.js";
+import { proseHtml } from "../src/prose-html.js";
 
 const { CHANGELOG_ENTRIES, CHANGELOG_RECENT, changelogSplit, changelogPage, changelogArchivePage } = await import("../src/changelog.js");
 const { PAGE_SOURCES } = await import("../src/page-dates.js");
@@ -27,7 +28,9 @@ ok(older.length > 0, "control: the changelog has entries older than the recent p
 
 const page = changelogPage(B);
 const archive = changelogArchivePage(B);
-const has = (html, e) => html.includes(`>${esc(e.title)}</h2>`) || html.includes(`>${esc(e.title)}</h3>`);
+// A title's routes and setting names are set as code (src/prose-html.js).
+const titleHtml = (t) => proseHtml(t, esc);
+const has = (html, e) => html.includes(`>${titleHtml(e.title)}</h2>`) || html.includes(`>${titleHtml(e.title)}</h3>`);
 // An item's backtick spans render as code, never as literal backticks.
 const itemHtml = (s) => esc(s).replace(/`([^`\n]+)`/g, "<code>$1</code>");
 const firstItem = (e) => `<li>${itemHtml(e.items[0])}</li>`;

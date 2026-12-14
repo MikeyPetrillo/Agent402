@@ -41,6 +41,7 @@ import { UPTO_GAS_SPONSOR_DEFAULTS } from "./upto-gas-budget.js";
 import { cheaperRetryEnabled } from "./cheaper-retry.js";
 import { burnEnabled } from "./tools/video-join-kit.js";
 import { REVISIT_CAP_MS, DAILY_BUDGET, REGISTRATION_HOURLY_MAX, REGISTRATION_HOST_HOURLY_MAX, REGISTRATION_PACE_MS, THROTTLE_DEFAULT_MS, THROTTLE_MAX_MS, REQUEST_LOG_KEEP_MS, revisitIntervalMs, probeShareLabel } from "./seller-load.js";
+import { proseHtml } from "./prose-html.js";
 
 // An entry about an offer that was removed before any server here sold it: kept
 // as CHANGELOG.md records it, shown nowhere.
@@ -87,6 +88,13 @@ const WEBHOOK_PER_WALLET = priceWebhookMaxPerRegistrant();
 // The Onramp link route is registered only while its own key is set (server.js).
 const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
+  {
+    date: "2026-12-14",
+    title: "Clearer page text",
+    items: [
+      "Site: Page and docs text reads more cleanly: dashes between words became colons, commas or two sentences, \"&\" is spelled \"and\", routes and setting names are set as code (also in this changelog), long introductions are split into short paragraphs, and the router's selection figures are no longer printed.",
+    ],
+  },
   {
     date: "2026-12-13",
     title: "UK company register",
@@ -3928,7 +3936,7 @@ function entryHtml(entry, h) {
             <div class="tl-dot"></div>
             <div class="tl-card">
               <span class="tl-date">${esc(entry.date)}</span>
-              <${h}>${esc(entry.title)}</${h}>
+              <${h}>${proseHtml(entry.title, esc)}</${h}>
               <ul>
               ${itemsHtml}
               </ul>
