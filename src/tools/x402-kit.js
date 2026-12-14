@@ -50,6 +50,8 @@ import { createPublicClient, custom } from "viem";
 import { mainnet } from "viem/chains";
 import { normalize as normalizeEns } from "viem/ens";
 import { notChargedHere } from "../not-charged.js";
+import { markSourceOutage, isSourceFailureStatus } from "../source-outage.js";
+import { X402_READ_HOSTS } from "./rpc-read-hosts.js";
 import { serveSellerRow, sellerRowMarker } from "../listing-text.js";
 
 // ENS (Ethereum mainnet) forward resolution goes through ENS's universal
@@ -217,8 +219,15 @@ async function rpc(net, method, params, { passes = 2, revertsAreAnswers = false 
   const lanes = x402RpcLanes(net.key);
   if (!lanes.length) throw bad(net.noLane?.reason || `${net.key} chain reads are not supported: no RPC lane serves it`, net.noLane?.status || 400);
   let lastErr, revert = null;
+  // Whether every lane failed on its own side (no answer, no connection, its
+  // 5xx or 429): then the answer is marked sourceOutage
+  // (src/source-outage.js). A JSON-RPC error answer, another status, a body
+  // over our cap or an unreadable one is an answer to the request we sent,
+  // and the walk's answer is not marked.
+  let sourceSide = true;
   for (let attempt = 0; attempt < passes && !revert; attempt++) {
     for (const url of lanes) {
+      let status = 0;
       try {
         const r = await fetch(url, {
           method: "POST",
@@ -227,22 +236,30 @@ async function rpc(net, method, params, { passes = 2, revertsAreAnswers = false 
           signal: AbortSignal.timeout(15000),
           dispatcher: ssrfDispatcher,
         });
+        status = r.status;
         const text = await boundedText(r);
-        let j; try { j = JSON.parse(text); } catch { lastErr = new Error(`${url}: non-JSON`); continue; }
+        let j; try { j = JSON.parse(text); } catch { lastErr = new Error(`${url}: non-JSON`); if (!isSourceFailureStatus(r.status)) sourceSide = false; continue; }
         if (j.result !== undefined) return j.result;
         if (revertsAreAnswers && j.error && (j.error.code === 3 || /revert/i.test(String(j.error.message || "")))) {
           revert = Object.assign(new Error(String(j.error.message || "execution reverted")), { code: j.error.code ?? 3, data: j.error.data });
           break;
         }
         lastErr = new Error(`${url}: ${JSON.stringify(j.error ?? j).slice(0, 120)}`);
-      } catch (e) { lastErr = e; }
+        if (!isSourceFailureStatus(r.status)) sourceSide = false;
+      } catch (e) {
+        lastErr = e;
+        // No answer or no connection is the lane's side; a body past our cap
+        // (boundedText's 502) after an answer is not.
+        if (status && !isSourceFailureStatus(status)) sourceSide = false;
+      }
     }
     if (!revert && attempt < passes - 1) await sleep(1000 * (attempt + 1));
   }
   if (revert) throw revert;
   // lastErr.message can embed the RPC URL, which for the Alchemy robinhood
   // endpoint carries ALCHEMY_API_KEY — redact before it reaches the buyer/log.
-  throw bad(`${net.key} RPC unavailable: ${redactSecrets(String(lastErr?.message ?? "")).slice(0, 200)}`, 502);
+  const unavailable = bad(`${net.key} RPC unavailable: ${redactSecrets(String(lastErr?.message ?? "")).slice(0, 200)}`, 502);
+  throw sourceSide && lastErr ? markSourceOutage(unavailable) : unavailable;
 }
 
 const NETWORK_PARAM = { type: "string", description: `chain: ${NETWORK_NAMES.join(" | ")} (default base)` };
@@ -398,6 +415,9 @@ export const X402_TOOLS = [
   },
   {
     route: "GET /api/usdc-balance", name: "USDC balance", slug: "usdc-balance", category: "payments", price: "$0.001",
+    // The lanes it reads (x402RpcLanes): a sweep reads a lane's marked outage by
+    // its own JSON-RPC call (scripts/lib/upstream-outage.js MARKED_SOURCE_READS).
+    upstreamHosts: X402_READ_HOSTS,
     description:
       "Read the USDC balance of any address on Base, Polygon, Arbitrum One, OP Mainnet, Ethereum, Celo, Avalanche C-Chain, Sei, or Arc (Monad has no read lane). Read-only on-chain call. The minimal single-token read for payment flows - for EVERY token a wallet holds in one call use wallet-balance. ?address=0x…&network=base",
     tags: ["usdc", "balance", "wallet", "erc20", "multichain"],
@@ -418,6 +438,9 @@ export const X402_TOOLS = [
   },
   {
     route: "GET /api/tx-status", name: "Transaction status", slug: "tx-status", category: "payments", price: "$0.001",
+    // The lanes it reads (x402RpcLanes): a sweep reads a lane's marked outage by
+    // its own JSON-RPC call (scripts/lib/upstream-outage.js MARKED_SOURCE_READS).
+    upstreamHosts: X402_READ_HOSTS,
     description:
       "Check the confirmation status of a transaction by hash on Base/Polygon/Arbitrum One/OP Mainnet/Ethereum/Celo/Avalanche C-Chain/Sei/Arc/Robinhood Chain (Monad has no read lane): success / failed / pending / not found, with block, from, to, gas used. Read-only. ?hash=0x…&network=base",
     tags: ["transaction", "status", "receipt", "confirmation", "multichain", "robinhood", "usdg"],
@@ -446,6 +469,9 @@ export const X402_TOOLS = [
   },
   {
     route: "GET /api/gas-estimate", name: "Gas price", slug: "gas-estimate", category: "payments", price: "$0.001",
+    // The lanes it reads (x402RpcLanes): a sweep reads a lane's marked outage by
+    // its own JSON-RPC call (scripts/lib/upstream-outage.js MARKED_SOURCE_READS).
+    upstreamHosts: X402_READ_HOSTS,
     description:
       "Current gas price on Base, Polygon, Arbitrum One, OP Mainnet, Ethereum, Celo, Avalanche C-Chain, Sei, Arc, or Robinhood Chain (Monad has no read lane) - for an agent budgeting a transaction: returns network, gasPriceGwei and gasPriceWei (decimal strings) from the chain's own eth_gasPrice, the node's suggested all-in price per gas unit. Multiply by the gas a transaction uses (21000 for a plain transfer) for its fee. Read-only. ?network=base",
     tags: ["gas", "gas-price", "fees", "gwei", "multichain", "robinhood", "usdg"],
@@ -463,6 +489,9 @@ export const X402_TOOLS = [
   },
   {
     route: "GET /api/x402-verify", name: "Verify x402 settlement", slug: "x402-verify", category: "payments", price: "$0.004",
+    // The lanes it reads (x402RpcLanes): a sweep reads a lane's marked outage by
+    // its own JSON-RPC call (scripts/lib/upstream-outage.js MARKED_SOURCE_READS).
+    upstreamHosts: X402_READ_HOSTS,
     description:
       "Confirm a USDC payment actually settled: given a tx hash (and network), returns whether it succeeded and the USDC transfers it contains (from, to, amount). Optionally check it paid a specific address at least a minimum amount. Read-only proof of payment. ?hash=0x…&network=base&to=0x…&min=0.001",
     tags: ["x402", "verify", "settlement", "receipt", "usdc", "proof", "multichain"],
@@ -550,6 +579,9 @@ export const X402_TOOLS = [
   },
   {
     route: "GET /api/ens-resolve", name: "ENS resolve", slug: "ens-resolve", category: "payments", price: "$0.001",
+    // The lanes it reads (x402RpcLanes): a sweep reads a lane's marked outage by
+    // its own JSON-RPC call (scripts/lib/upstream-outage.js MARKED_SOURCE_READS).
+    upstreamHosts: ["ethereum-rpc.publicnode.com", "eth-mainnet.g.alchemy.com"],
     description:
       "Resolve an ENS name (e.g. vitalik.eth) to its Ethereum address - so an agent can turn a human-readable recipient into a payable address. Read-only on Ethereum mainnet. ?name=vitalik.eth",
     tags: ["ens", "resolve", "ethereum", "name", "address", "lookup"],

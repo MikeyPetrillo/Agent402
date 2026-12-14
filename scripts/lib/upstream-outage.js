@@ -159,7 +159,7 @@ export function upstreamHostsForSlug(slug, root = ROOT) {
   const def = definitionOf(slug, root);
   if (!def) return new Set();
   const declared = DECLARED_HOSTS.exec(def.own);
-  if (declared) return hostsIn(declared[1] ?? namedHostList(declared[2], root));
+  if (declared) return declaredHosts(declared, root);
   const own = hostsIn(def.own);
   return own.size ? own : hostsIn(def.kit);
 }
@@ -172,6 +172,12 @@ export function upstreamHostsForSlug(slug, root = ROOT) {
 // exported list instead (`upstreamHosts: CG_API_HOSTS`): the list's literal,
 // `const CG_API_HOSTS = Object.freeze([...])` in src/tools/, is read the same way.
 const DECLARED_HOSTS = /\bupstreamHosts:\s*(?:\[([^\]]*)\]|([A-Z][A-Z0-9_]*)\b)/;
+const SPREAD_NAME = /\.\.\.([A-Z][A-Z0-9_]*)\b/g;
+/** The hosts a DECLARED_HOSTS match names: a literal list, which may spread
+ *  named ones (`[...CG_API_HOSTS, "x.example"]`), or a named list. */
+function declaredHosts(declared, root) {
+  return hostsIn(declared[1] !== undefined ? declared[1].replace(SPREAD_NAME, (_, name) => namedHostList(name, root)) : namedHostList(declared[2], root));
+}
 function namedHostList(name, root) {
   const re = new RegExp(`\\bconst ${name}\\s*=\\s*(?:Object\\.freeze\\()?\\[([^\\]]*)\\]`);
   for (const text of kits(root)) { const m = re.exec(text); if (m) return m[1]; }
@@ -344,15 +350,106 @@ export function readContentWords(status, text) {
 //   2. the tool's own definition declares its hosts (a literal
 //      `upstreamHosts`), and a declared host has a read in
 //      MARKED_SOURCE_READS;
-//   3. the runner's own keyless read of that host (a fixed, cheap request the
+//   3. the host is known: the one declared host the runner can read, or,
+//      when the tool declares several, a declared host the booted server
+//      recorded a failed request to (no answer, a 429, 500 and above) during
+//      the call (upstream-failure-log-preload.js), so a tool that reads one
+//      of many lanes is never excused by another lane being down;
+//   4. the runner's own keyless read of that host (a fixed, cheap request the
 //      host answers when it is up, never the tool's own request, so a request
 //      we built wrong is never excused by the host refusing it), right now,
 //      fails: no answer within 10 s, a 429, 500 and above, or an answer the
 //      entry's `answers` rule does not accept.
 //
 // If the source answers the runner, the tool failing is ours and it fails.
-// An answer without the mark is graded by the other rules here.
+// An answer without the mark is graded by the other rules here. A keyed
+// source (a provider's keyed lane) has no read here: the runner holds no key,
+// and a keyless read of a keyed host is refused by design, so a tool whose
+// only declared hosts are keyed is never excused by its mark.
+const jsonOf = (text) => { try { return JSON.parse(text); } catch { return undefined; } };
+/** A keyless EVM lane's read: a JSON-RPC eth_chainId POSTed to the lane, which
+ *  any EVM node answers with the chain's id. */
+const evmLaneRead = (url) => ({
+  url,
+  method: "POST",
+  body: { jsonrpc: "2.0", id: 1, method: "eth_chainId" },
+  answers: (text) => /^0x[0-9a-f]+$/i.test(String(jsonOf(text)?.result ?? "")),
+});
+// The keyless EVM lanes the chain, x402 and token tools read
+// (src/tools/chain-kit.js PUBLIC_RPCS, src/tools/x402-kit.js x402RpcLanes,
+// src/tools/token-facts.js tokenRpcLanes; scripts/test-upstream-outage.js
+// holds this list equal to theirs).
+export const EVM_LANE_URLS = Object.freeze([
+  "https://ethereum-rpc.publicnode.com", "https://base-rpc.publicnode.com", "https://polygon-bor-rpc.publicnode.com",
+  "https://arbitrum-one-rpc.publicnode.com", "https://optimism-rpc.publicnode.com", "https://bsc-rpc.publicnode.com",
+  "https://gnosis-rpc.publicnode.com", "https://avalanche-c-chain-rpc.publicnode.com", "https://sei-evm-rpc.publicnode.com",
+  "https://mainnet.base.org", "https://arb1.arbitrum.io/rpc", "https://forno.celo.org", "https://evm-rpc.sei-apis.com",
+  "https://rpc.mainnet.arc.io", "https://bsc-dataseed.bnbchain.org", "https://rpc.gnosischain.com",
+]);
 export const MARKED_SOURCE_READS = Object.freeze({
+  ...Object.fromEntries(EVM_LANE_URLS.map((u) => [new URL(u).hostname, evmLaneRead(u)])),
+  // search-suggest's opensearch API (src/tools/wikipedia-suggest.js): one title.
+  "en.wikipedia.org": {
+    url: "https://en.wikipedia.org/w/api.php?action=opensearch&format=json&formatversion=2&namespace=0&limit=1&search=light",
+    method: "GET",
+    answers: (text) => { const j = jsonOf(text); return Array.isArray(j) && Array.isArray(j[1]); },
+  },
+  // The ECB reference rates fx-dashboard and fx-rate read (src/tools/frankfurter.js ratesUrl).
+  "api.frankfurter.dev": {
+    url: "https://api.frankfurter.dev/v2/rates?providers=ecb&base=USD&quotes=EUR",
+    method: "GET",
+    answers: (text) => { const j = jsonOf(text); return Array.isArray(j) && j.some((r) => typeof r?.rate === "number"); },
+  },
+  // The Treasury's par yield curve archive (src/tools/us-macro-series.js
+  // treasuryArchiveUrl): the closed 2020-2023 file, which the host serves as
+  // is, never the current year's file it builds on request.
+  "home.treasury.gov": {
+    url: "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rate-archives/par-yield-curve-rates-2020-2023.csv",
+    method: "GET",
+    answers: (text) => /^\s*"?date"?\s*,/i.test(text),
+  },
+  // The SDN export's host (src/ofac-sdn.js): its latest delta file, small,
+  // served through the same redirect to the same storage as the export.
+  "sanctionslistservice.ofac.treas.gov": {
+    url: "https://sanctionslistservice.ofac.treas.gov/changes/latest",
+    method: "GET",
+    answers: (text) => /<sanctionsData\b/.test(text),
+  },
+  // CoinGecko's keyless host (src/tools/coingecko-endpoint.js CG_DEMO_BASE):
+  // its ping. The keyed host has no read (see above).
+  "api.coingecko.com": {
+    url: "https://api.coingecko.com/api/v3/ping",
+    method: "GET",
+    answers: (text) => typeof jsonOf(text)?.gecko_says === "string",
+  },
+  // The publishers us-macro-series reads (src/tools/us-macro-series.js). BLS
+  // and the New York Fed: the reads RUNNER_SOURCE_READS makes, judged the
+  // same way; the others, one small fixed read each.
+  "api.bls.gov": {
+    url: "https://api.bls.gov/publicAPI/v1/timeseries/data/LNS14000000",
+    method: "GET",
+    answers: (text) => jsonOf(text)?.status === "REQUEST_SUCCEEDED",
+  },
+  "markets.newyorkfed.org": {
+    url: `https://markets.newyorkfed.org/api/rates/unsecured/effr/search.json?startDate=2000-01-01&endDate=${new Date().toISOString().slice(0, 10)}`,
+    method: "GET",
+    answers: (text) => !nyFedRefuses(200, text),
+  },
+  "api.fiscaldata.treasury.gov": {
+    url: "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/debt_to_penny?sort=-record_date&page%5Bsize%5D=1",
+    method: "GET",
+    answers: (text) => { const d = jsonOf(text)?.data; return Array.isArray(d) && d.length > 0; },
+  },
+  "www.federalreserve.gov": {
+    url: "https://www.federalreserve.gov/releases/h15/",
+    method: "GET",
+    answers: (text) => /\bH\.15\b/.test(text),
+  },
+  "apps.bea.gov": {
+    url: "https://apps.bea.gov/national/Release/TXT/TablesRegister.txt",
+    method: "GET",
+    answers: (text) => /^\s*TableId,TableTitle/.test(text),
+  },
   // The public Solana lane sol-price reads with no key (src/rpc-terms.js
   // PUBLICNODE_RPCS.solana): a JSON-RPC getSlot, POSTed to the node's root.
   "solana-rpc.publicnode.com": {
@@ -390,10 +487,23 @@ export async function directMarkedReadFails(entry) {
     return true;
   }
 }
-async function markedOutageVerdict({ slug, root, readMarkedFails, markedReads }) {
+/** The declared hosts the booted server recorded a failed request to in
+ *  [t0, t1]: no answer, a 429, or 500 and above (keyed or not: the host is
+ *  the evidence, the runner's read is its own). */
+function failedHostsBetween(t0, t1, logPath) {
+  if (!Number.isFinite(t0) || !Number.isFinite(t1)) return new Set();
+  return new Set(failuresBetween(t0, t1, logPath).filter((r) => r.error || r.status >= 500 || r.status === 429).map((r) => String(r.host).toLowerCase()));
+}
+async function markedOutageVerdict({ slug, root, readMarkedFails, markedReads, t0, t1, logPath }) {
   if (!declaresUpstreamHosts(slug, root)) return { verdict: "fail", reason: `${slug} marks a source outage but declares no upstream host` };
-  const hosts = [...upstreamHostsForSlug(slug, root)].filter((h) => Object.hasOwn(markedReads, h));
+  let hosts = [...upstreamHostsForSlug(slug, root)].filter((h) => Object.hasOwn(markedReads, h));
   if (!hosts.length) return { verdict: "fail", reason: `${slug} marks a source outage but declares no host the runner can read` };
+  if (hosts.length > 1) {
+    // Several sources the runner can read: only one the call failed on.
+    const failed = failedHostsBetween(t0, t1, logPath);
+    hosts = hosts.filter((h) => failed.has(h));
+    if (!hosts.length) return { verdict: "fail", reason: `${slug} marks a source outage, but no failed request to a declared host the runner can read was recorded during the call` };
+  }
   for (const h of hosts) {
     if (await readMarkedFails(markedReads[h])) return { verdict: "upstream", hosts: [h], evidence: `${slug} marks its source's outage and declares ${h}, which fails the runner's own ${markedReadWords(markedReads[h])} too` };
   }
@@ -404,7 +514,7 @@ async function markedOutageVerdict({ slug, root, readMarkedFails, markedReads })
  *  conditions above hold (an outage, or an access refusal the runner is given
  *  too), else { verdict: "fail", reason }. */
 export async function upstreamOutageVerdict({ slug, shapeSlug = slug, status, body, refused = accessRefusalStatus(status, body), t0, t1, logPath = upstreamFailureLogPath(), readFails = directReadFails, readStatus = directReadStatus, readAnswer = directReadAnswer, root = ROOT, reads = RUNNER_SOURCE_READS, readMarkedFails = directMarkedReadFails, markedReads = MARKED_SOURCE_READS }) {
-  if (!refused && isMarkedOutage(status, body)) return markedOutageVerdict({ slug, root, readMarkedFails, markedReads });
+  if (!refused && isMarkedOutage(status, body)) return markedOutageVerdict({ slug, root, readMarkedFails, markedReads, t0, t1, logPath });
   if (!refused && !isUpstreamErrorShape(status, body)) return { verdict: "fail", reason: "not an upstream-error answer" };
   const hosts = upstreamHostsForSlug(slug, root);
   if (!hosts.size) return { verdict: "fail", reason: "no upstream host in the tool's definition" };
@@ -836,7 +946,7 @@ export function packUpstreamHosts(pack, root = ROOT) {
   if (at < 0) return new Set();
   const steps = text.indexOf("steps:", at);
   const declared = DECLARED_HOSTS.exec(text.slice(at, steps < 0 ? at + 400 : steps));
-  return declared && declared[1] != null ? hostsIn(declared[1]) : new Set();
+  return declared ? declaredHosts(declared, root) : new Set();
 }
 /** The verdict on a pack's all-steps-failed answer: null when the answer is
  *  not one (the caller grades it by its other rules), else

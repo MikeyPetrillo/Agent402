@@ -28,6 +28,7 @@ import { CAP_NAMES } from "../upstream-cap-refusals.js";
 import { SUGGEST_UA } from "../user-agents.js";
 import { noteHostRequest } from "../seller-load.js"; // the request log /crawler describes
 import { noteSourceRead } from "../read-time.js";
+import { markSourceOutage, markIfSourceOutage, isSourceFailureStatus } from "../source-outage.js";
 
 export const WIKIPEDIA_OPENSEARCH_URL = "https://en.wikipedia.org/w/api.php";
 /** The listed string (src/user-agents.js; /crawler renders it). */
@@ -167,12 +168,20 @@ async function readSuggestions(q) {
     url.search = new URLSearchParams({ action: "opensearch", format: "json", formatversion: "2", namespace: "0", limit: String(count), search: q }).toString();
     const ctx = { label: "Search suggestions", step: "opensearch", timeoutMs: TIMEOUT_MS, tag: "[search-suggest]" };
     noteHostRequest(url.href, "suggest");
-    const res = await upstreamFetch(url, { headers: { "User-Agent": SUGGEST_USER_AGENT, "Api-User-Agent": SUGGEST_USER_AGENT, Accept: "application/json" } }, ctx);
-    if (res.status === 429) throw busy(1, { ours: false });
-    if (!res.ok) throw bad(`Search suggestions upstream error (HTTP ${res.status})`, 502);
+    // The source's own failure (no answer, its 5xx, its 429) is marked
+    // sourceOutage (src/source-outage.js); any other status or an
+    // unreadable body is not.
+    let res;
+    try { res = await upstreamFetch(url, { headers: { "User-Agent": SUGGEST_USER_AGENT, "Api-User-Agent": SUGGEST_USER_AGENT, Accept: "application/json" } }, ctx); }
+    catch (err) { throw markIfSourceOutage(err); }
+    if (res.status === 429) throw markSourceOutage(busy(1, { ours: false }));
+    if (!res.ok) {
+      const err = bad(`Search suggestions upstream error (HTTP ${res.status})`, 502);
+      throw isSourceFailureStatus(res.status) ? markSourceOutage(err) : err;
+    }
     let data;
     try { data = await bodyUnderDeadline(res.json(), ctx); }
-    catch (err) { if (err?.statusCode) throw err; throw bad("Search suggestions upstream returned non-JSON", 502); }
+    catch (err) { if (err?.statusCode) throw markIfSourceOutage(err); throw bad("Search suggestions upstream returned non-JSON", 502); }
     const titles = Array.isArray(data) && Array.isArray(data[1]) ? data[1] : [];
     return titles.filter((s) => typeof s === "string").slice(0, count);
   });

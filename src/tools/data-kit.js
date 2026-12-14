@@ -174,6 +174,9 @@ export const DATA_TOOLS = [
   },
   {
     route: "GET /api/fx-rate", name: "Currency exchange rate", slug: "fx-rate", category: "data", attribution: "ecb", price: "$0.001",
+    // The ECB reference rates (src/tools/frankfurter.js): a sweep reads the
+    // host's marked outage by its own read (scripts/lib/upstream-outage.js).
+    upstreamHosts: ["api.frankfurter.dev"],
     description:
       "Live currency conversion using European Central Bank reference rates. Converts an amount between two currencies and returns the rate, its date, its source and its basis. ?from=USD&to=EUR&amount=100.",
     tags: ["currency", "forex", "fx", "exchange-rate", "convert", "ecb"],
