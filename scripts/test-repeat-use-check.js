@@ -18,6 +18,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { load } from "js-yaml";
 import { REPEAT_USE_SLUGS } from "../src/repeat-use-tools.js";
+import { repeatUseDefs } from "./lib/repeat-use-defs.js";
 import { TITLE_RE } from "./lib/monitor-issue-text.js";
 
 let pass = 0, fail = 0;
@@ -35,16 +36,7 @@ ok(degradedPaths(ex, { ...ex, coins: { ethereum: { price: 3 } } }).length === 0,
 ok(degradedPaths({ d: 1 }, { d: null }, { mayBeNull: ["d"] }).length === 0, "a documented optional field may be null");
 
 // ---------------------------------------------------------------- the plan
-const kits = await Promise.all([
-  import("../src/tools/derivatives-kit.js").then((m) => m.DERIVATIVES_TOOLS),
-  import("../src/tools/signal-feed-kit.js").then((m) => m.SIGNAL_FEED_TOOLS),
-  import("../src/tools/cdp-kit.js").then((m) => m.CDP_TOOLS),
-  import("../src/tools/crypto-kit.js").then((m) => m.CRYPTO_TOOLS),
-  import("../src/tools/crypto-markets-kit.js").then((m) => m.CRYPTO_MARKETS_TOOLS),
-  import("../src/tools/solana-intel-kit.js").then((m) => m.SOLANA_INTEL_TOOLS),
-  import("../src/tools/llm-gateway-kit.js").then((m) => m.LLM_GATEWAY_TOOLS),
-]);
-const defs = kits.flat();
+const defs = await repeatUseDefs(REPEAT_USE_SLUGS);
 const plan = checkPlan(defs);
 ok(plan.length === REPEAT_USE_SLUGS.length && plan.every((b) => !b.missing), `one buy per repeat-use tool (${plan.length})`);
 const price = (slug) => Number(String(defs.find((t) => t.slug === slug).price).replace(/[^0-9.]/g, ""));

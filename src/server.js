@@ -6124,7 +6124,9 @@ app.get("/__operator/revenue-by-source.json", (req, res) => {
 });
 // Steady outside buyers (operator only, never public): outside wallets that
 // paid on at least two distinct days in each of the last two weeks, in all
-// and by rail (src/sales-ledger.js steadyExternalPayers). `weeks` (1-8) and
+// and by rail, and the routes they paid (`byRoute`: per slug, wallets and
+// calls, no address; scripts/steady-routes-to-repeat-use.js reads it)
+// (src/sales-ledger.js steadyExternalPayers). `weeks` (1-8) and
 // `minDays` (1-7) may be set on the query.
 app.get("/__operator/steady-buyers.json", async (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);

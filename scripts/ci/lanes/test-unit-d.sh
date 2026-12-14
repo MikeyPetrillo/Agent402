@@ -585,7 +585,7 @@ t node scripts/test-barcode.js
 # Lazy tool dependencies stay out of the boot graph; first call of each tool still answers (boots a server)
 t node scripts/test-lazy-deps.js
 
-# @step 2: Offline suites (59 scripts, one process each)
+# @step 2: Offline suites (60 scripts, one process each)
 # Demand-radar seller intel (signalType, near-threshold, noise flag, wallet-only — offline)
 t node scripts/test-demand-radar.js
 # Correctness corpus harness (expectation checking + outcome classification, offline)
@@ -690,8 +690,10 @@ t node scripts/test-openai-upstream.js
 t node scripts/test-judge-timing.js
 # The returning-wallet price: settings, routes never discounted, price math, the payment signer decides (never the hint), settle check, bounded ledger read (offline)
 t node scripts/test-returning-wallet.js
-# Steady outside buyers: two paid days in each of two weeks, by rail, operator only (offline ledger)
+# Steady outside buyers: two paid days in each of two weeks, by rail and by route, operator only (offline ledger)
 t node scripts/test-steady-buyers.js
+# The routes steady wallets pay onto the repeat-use list: verdicts, edits, and --write in a copy of the tree (offline)
+t node scripts/test-steady-routes-to-repeat-use.js
 # Decision-1: the shared client, the internal fallback at every Jev call site, the third paid backend and its private-table bound (offline, stubbed)
 t node scripts/test-decision-one.js
 # Wish-board input hygiene (a client bug is not market demand)
