@@ -123,7 +123,7 @@ function costRow([label, value, tone]) {
 const formHtml = `
   <div id="list-api" style="border:1px solid var(--hairline);border-top:none;background:var(--paper);padding:var(--sp-4h) var(--sp-4h);border-radius:var(--radius);">
     <div style="font-weight:800;font-size:var(--fs-base);margin-bottom:var(--sp-2);color:var(--ink);">Register in one call</div>
-    <label for="reg-origin" style="display:block;font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);text-transform:uppercase;letter-spacing:.08em;margin-bottom:var(--sp-1);">Your API's origin, or its path for an app under one</label>
+    <label for="reg-origin" style="display:block;font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);text-transform:uppercase;letter-spacing:.08em;margin-bottom:var(--sp-1);">Your API's origin or app path</label>
     <div style="display:flex;gap:var(--sp-2);">
       <input id="reg-origin" type="url" placeholder="https://api.example.com" style="flex:1;font-family:var(--font-mono);font-size:var(--fs-sm);padding:var(--sp-2) var(--sp-3);border:1px solid var(--hairline);background:var(--paper);color:var(--ink);">
       <button class="btn btn-primary btn-sm" id="reg-go">Submit</button>

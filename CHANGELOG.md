@@ -1825,7 +1825,7 @@ Gateway:
   of theirs is refused before payment.
 Server:
 - The language model, embedding, transcription and GPT Image tools also run on
-  `OPENROUTER_API_KEY` alone, with `OPENAI_API_KEY` as the fallback.
+  `OPENROUTER_API_KEY` alone; where `OPENAI_API_KEY` is set too, it is the fallback.
 
 ### 2026-12-04 (Unusable outside answers)
 Router:

@@ -139,6 +139,6 @@ export const TOOL_PREVIEW_CSS = `
 .tpv-pre:last-child{margin-bottom:0}
 .tpv-note{font-size:var(--fs-xs);line-height:1.4;color:var(--faint);margin:var(--sp-3) 0 0}
 .tpv-img{display:block;width:128px;height:128px;margin:0 auto;border-radius:var(--radius);background:var(--card);image-rendering:pixelated}
-@media (max-width:900px){.tpv-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.tpv-grid>.tpv-card:last-child:nth-child(odd){grid-column:1 / -1}}
+@media (max-width:1199px){.tpv-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.tpv-grid>.tpv-card:last-child:nth-child(odd){grid-column:1 / -1}}
 @media (max-width:600px){.tpv-grid,.tpv-grid-2{grid-template-columns:minmax(0,1fr)}.tpv-out{min-height:0}}
 `;

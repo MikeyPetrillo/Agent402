@@ -122,7 +122,7 @@ console.log(await res.json());
 
 ## Batched option on Arc and Base (Circle Gateway)
 
-Where an instance turns it on (`GATEWAY_NANOPAYMENTS`, see [[Self-Hosting]]), the 402 on Arc and Base carries a second `exact` accept beside the plain one, at the same price and to the same payTo, whose `extra.name` is `GatewayWalletBatched` (with `extra.version` and `extra.verifyingContract`).
+Where an instance turns it on (`GATEWAY_NANOPAYMENTS`, see [[Self-Hosting]]), the 402 on Arc and Base carries a second `exact` accept beside the plain one, at the same price and to the same payTo, whose `extra.name` is `GatewayWalletBatched`, with an `extra.version` and an `extra.verifyingContract` beside it.
 
 The plain accept stays first, so a client that ignores `extra.name` keeps paying it. Whether it is on right now is machine-readable: `/api/pricing` (`payment.acceptKinds`, `payment.gatewayNanopayments`), `/.well-known/x402`, `/api/rails` (`gatewayBatched`) and `/llms.txt`.
 
