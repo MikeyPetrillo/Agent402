@@ -28,13 +28,13 @@
 // SPEND CAP. KNOWN_ANSWER_MAX_USD (default 3) bounds one run. Before each case
 // the spend so far is the larger of two figures: the sum of the list prices of
 // every call made so far (the catalog price, which every model-backed route
-// holds above its own upstream cost), and the audit key's own usage counter as
-// the upstream reports it (the key's counter: another user of the same key in
-// the same minutes counts against this run, the safe direction). A case whose
-// list prices would take that past the
-// cap is refused, with every case after it (cases run cheapest first). A run
-// whose usage counter cannot be read makes no call. The key's own remaining
-// limit, when it has one, lowers the cap.
+// holds above its own upstream cost: this is the bound that holds), and the
+// audit key's own usage counter as the upstream reports it (a backstop: read
+// 2026-12-14, that counter trailed calls by more than ten minutes, and another
+// user of the same key counts against this run, the safe direction). A case
+// whose list prices would take that past the cap is refused, with every case
+// after it (cases run cheapest first). A run whose usage counter cannot be read
+// makes no call. The key's own remaining limit, when it has one, lowers the cap.
 //
 // STATE. KNOWN_ANSWER_DIR holds state.json (each case's last result),
 // runs/<date>.json (each run) and, on a drop, drop-<date>.md; every file 0600.
@@ -359,7 +359,8 @@ export async function runKnownAnswer({ target, usageUrl, apiKey, maxUsd = 3, sta
     log(`${out.status.padEnd(7)} ${c.id.padEnd(22)} ${out.score === null ? "     " : out.score.toFixed(2)}  ${out.detail}`);
   }
 
-  // The upstream's counter can trail the last call by a few seconds.
+  // The upstream's counter trails the calls (minutes, not seconds): the last
+  // reading is a floor, and the list bound is the figure that bounds the run.
   if (settleMs > 0 && results.some((r) => r.listUsd)) await new Promise((r) => setTimeout(r, settleMs));
   let end = null;
   try { end = await readUsage(); measuredSpent = Math.max(measuredSpent, end.usage - start.usage); } catch { /* reported as the last reading */ }
@@ -380,14 +381,14 @@ export async function runKnownAnswer({ target, usageUrl, apiKey, maxUsd = 3, sta
     dropReport = join(stateDir, `drop-${day}.md`);
     writePrivate(dropReport, [
       `# Known-answer drop, ${day}`, "",
-      `${drops.length} case(s) dropped against the previous run. Spend this run: $${spend.measuredUsd.toFixed(6)} measured (list bound $${spend.listBoundUsd.toFixed(4)}, cap $${cap.toFixed(2)}).`, "",
+      `${drops.length} case(s) dropped against the previous run. Spend this run: list bound $${spend.listBoundUsd.toFixed(4)}, key counter moved $${spend.measuredUsd.toFixed(6)} (it trails; cap $${cap.toFixed(2)}).`, "",
       ...drops.map((d) => `- ${d.id}: ${d.why}`), "",
       "## Every case this run", "",
       ...results.map((r) => `- ${r.status} ${r.id} (${r.slugs.join(" + ")}): ${r.detail}`), "",
     ].join("\n"));
   }
   const counts = results.reduce((a, r) => ((a[r.status] = (a[r.status] || 0) + 1), a), {});
-  log(`\n${results.length} case(s): ${JSON.stringify(counts)}; spend $${spend.measuredUsd.toFixed(6)} measured${end ? "" : " (last reading failed)"}, $${spend.listBoundUsd.toFixed(4)} list bound, cap $${cap.toFixed(2)}`);
+  log(`\n${results.length} case(s): ${JSON.stringify(counts)}; spend: list bound $${spend.listBoundUsd.toFixed(4)}, key counter moved $${spend.measuredUsd.toFixed(6)}${end ? " (it trails)" : " (last reading failed)"}, cap $${cap.toFixed(2)}`);
   for (const d of drops) log(`DROP ${d.id}: ${d.why}`);
   return { results, drops, spend, dropReport, counts };
 }
