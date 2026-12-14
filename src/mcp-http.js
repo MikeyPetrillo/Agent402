@@ -492,6 +492,30 @@ export function legacyEnvelopeClaim(req) {
   const header = req.headers?.["mcp-protocol-version"];
   return typeof header !== "string" || header.trim() < MODERN_PROTOCOL_VERSION;
 }
+/** The last protocol revision with JSON-RPC batching: 2025-06-18 removed it. */
+export const LAST_BATCH_PROTOCOL_VERSION = "2025-03-26";
+export const BATCH_REFUSED_MESSAGE = `Invalid Request: JSON-RPC batches are not supported after protocol version ${LAST_BATCH_PROTOCOL_VERSION}; send one message per request`;
+/** null, or the JSON-RPC error a batch (an array body) is answered with when
+ *  the request's revision has no batching. The revision is the
+ *  MCP-Protocol-Version header, else the protocolVersion an initialize in the
+ *  batch asks for; a request naming neither is 2025-03-26 (what the spec has
+ *  a server assume with no header) and keeps its batch. A version this
+ *  transport does not serve negotiates to a later revision, so it is refused
+ *  too. The refusal is the transport's own shape for an invalid request
+ *  (400, -32600, id null), and the message never echoes the caller's value. */
+export function batchProtocolRefusal(req) {
+  const body = req?.body;
+  if (!Array.isArray(body)) return null;
+  const header = req.headers?.["mcp-protocol-version"];
+  let version = typeof header === "string" && header.trim() ? header.trim() : null;
+  if (!version) {
+    const init = body.find((m) => m && typeof m === "object" && m.method === "initialize");
+    const asked = init?.params?.protocolVersion;
+    if (typeof asked === "string" && asked.trim()) version = asked.trim();
+  }
+  if (!version || (SUPPORTED_PROTOCOL_VERSIONS.includes(version) && version <= LAST_BATCH_PROTOCOL_VERSION)) return null;
+  return { jsonrpc: "2.0", error: { code: -32600, message: BATCH_REFUSED_MESSAGE }, id: null };
+}
 export function eraProbeOf(req) {
   const headers = new Headers();
   for (const h of ERA_HEADERS) {
@@ -2953,6 +2977,12 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       res.setHeader("Retry-After", String(reqBudget.retryAfterSeconds));
       return res.status(429).json({ jsonrpc: "2.0", error: { code: -32000, message: reqLimitText(path, reqBudget.retryAfterSeconds, isAccountLimitKey(limitKey)) }, id: req.body?.id ?? null });
     }
+    // A JSON-RPC batch on a revision that removed batching (2025-06-18 and
+    // later) is refused whole, before any of its messages is read or run;
+    // a 2025-03-26 or earlier batch is served as before. Counted above, so a
+    // refused batch spends the caller's budget like any other request.
+    const batchRefused = batchProtocolRefusal(req);
+    if (batchRefused) return res.status(400).json(batchRefused);
     // A tool that mints on this server's own key (src/own-origin-only.js) is
     // called by no page on another site: refused before any payment is read.
     if (browserCrossSite(req, OWN_ORIGIN)) {

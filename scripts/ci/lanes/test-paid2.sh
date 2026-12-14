@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (52 scripts, one process each)
+# @step 1: Offline suites (53 scripts, one process each)
 # Native MPP on /mcp (stock MCP SDK client + mppx McpClient pays a wallet-only tool via the real gates; stub facilitator; -32042 wire; RFC 9457 problem on tamper - offline)
 t node scripts/test-mcp-mpp.js
 # A binary tool answer through a real MCP tools/call on both result paths
@@ -100,6 +100,8 @@ t node scripts/test-mcp-sec.js
 t node scripts/test-mcp-protocol-input-bound.js
 # MCP wire: every listed protocol version is served by header, _meta claim or envelope, with the same payment asks; a made-up version gets the documented refusals (boots a free server)
 t node scripts/test-mcp-protocol-versions.js
+# MCP wire: a JSON-RPC batch on 2025-06-18 or later is refused whole (400 -32600); a 2025-03-26 batch and single messages are served (boots a free server)
+t node scripts/test-mcp-batch-versions.js
 # MCP tool-definition fingerprints: tools/list _meta and /mcp/fingerprints.json agree, stay put across a restart, move on any covered edit, and sign with the receipt key (boots two free servers)
 t node scripts/test-mcp-fingerprints.js
 # Buyer-trust surfaces: the paid answer contract (402 field on and off, 502 on a route call that misses it, unlisted tools unchanged), catalog fingerprints at /api/tool-fingerprints, and the signed spend statement (boots two paid servers)
