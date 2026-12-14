@@ -9,6 +9,65 @@ Older releases, v2.11.0 and earlier, are in
 
 ## Unreleased
 
+### 2026-12-14 (Security review fixes)
+API:
+- Summarize and pdf-summarize send the page or the PDF to the model as quoted
+  data, never as instructions, and serve the summary with no image or raw HTML
+  and with links only to the read page's own host.
+- The MCP connector refuses a JSON-RPC batch on protocol 2025-06-18 or later,
+  which has no batches, and keeps serving batches on earlier versions.
+- The first-call allowance, the hang-up forgiveness budget and every other
+  per-address limit count all addresses in one IPv6 /64 as one client.
+- A request with more than one Host header is refused with 400.
+- An error from a tool that is not set up on this server says so without naming
+  the server's settings.
+Tools:
+- `sql-guard` no longer passes an UPDATE or DELETE bounded only by a one-sided
+  range or by a range spanning an integer type; it warns that the bound is not
+  proven.
+- `sql-guard` blocks reads of other sessions' activity, notifications, sleeps
+  and advisory locks, blocks lock-taking maintenance (LOCK, VACUUM FULL,
+  CLUSTER, REINDEX, CHECKPOINT), and warns on FOR UPDATE and FOR SHARE.
+- `onchain-sql` checks every table a query reads, refuses table functions that
+  reach files, addresses or other servers, and reads dollar-quoted strings as
+  strings.
+- PDF text extraction (`pdf`, `pdf-to-markdown`, `pdf-summarize`) refuses a
+  document whose compressed streams expand past the limit the PDF editing tools
+  apply.
+- `gunzip` and `brotli-decompress` refuse text that would be too large once
+  written as JSON, and suggest base64 output instead.
+- `images-to-pdf` refuses, before decoding, a set of PNG images too large to
+  finish inside the time limit.
+- `xml-to-json` keeps an element or attribute named `__proto__` in its output.
+Site:
+- A social card image opened directly in a browser shows its own fonts.
+- The revenue chart shows every chain name as plain text.
+Security:
+- Every token, signature and secret check compares digests of both values, so
+  its time says nothing about either length.
+
+### 2026-12-14 (Connector sign-in fixes; on a server with `MCP_OAUTH=on`)
+MCP:
+- On a server with `CREDITS_SALES=on`, `MCP_OAUTH=on` and its private credits
+  table set, the sign-in token endpoint counts an app's failed requests per
+  client network, so failures sent from other networks never stop that app from
+  refreshing its sign-in or finishing a new one.
+- On a server with `CREDITS_SALES=on`, `MCP_OAUTH=on` and its private credits
+  table set, only the credits balance that started a long run can cancel it;
+  anyone holding its link can still read it.
+
+### 2026-12-14 (Link agent tokens; on a server that sets `LINK_IDENTITY_PERK=on`)
+API:
+- On a server that sets `LINK_IDENTITY_PERK=on`, a Link agent attestation token
+  is marked spent by the token it decodes to, so the same token sent in another
+  spelling earns no second first call.
+
+### 2026-12-14 (Sponsored first calls per address; on a server that sets `SPONSORED_LISTINGS=on`)
+Search:
+- On a server that sets `SPONSORED_LISTINGS=on`, sponsored first calls are
+  limited per client address per day (`SPONSORED_ADDRESS_DAILY_MAX`), with an
+  IPv6 /64 counted as one address, and a call past that limit is paid as usual.
+
 ### 2026-12-14 (Security headers and outbound checks)
 Site:
 - Pages send `Cross-Origin-Opener-Policy: same-origin-allow-popups` (except the
