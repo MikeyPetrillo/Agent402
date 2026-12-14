@@ -1629,7 +1629,7 @@ await check("switch on: the 402 carries the batched accept on Arc and Base only,
     // Every surface that describes the implicit replay names the
     // identity-bound exclusion.
     assert.match(llmsFull, /Identity-bound routes and routes with a lasting effect \(such as memory writes, attest and the route-execute tiers\) offer the plain accept only/);
-    assert.match(llms, /\(identity-bound routes, routes with a lasting effect and streamed calls excepted\)/);
+    assert.match(llms, /\(except identity-bound, lasting-effect and streamed calls\)/); // the short index names the same three
     const depositSentence = "After a USDC deposit into Gateway (an on-chain transfer the buyer makes and pays gas for), each payment is a signature against that balance, with no gas per payment.";
     assert.ok(pricing.payment.gatewayNanopayments.buyerGas.includes(depositSentence), "the deposit sentence on /api/pricing");
     assert.ok(manifest.payment.x402.gatewayNanopayments.buyerGas.includes(depositSentence), "the deposit sentence on /.well-known/x402");
