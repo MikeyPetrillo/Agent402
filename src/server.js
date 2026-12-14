@@ -99,7 +99,7 @@ import { startSolanaLeaderboard, getSolanaLeaderboardSnapshot, solanaEvidenceByO
 import { creditFromTx as solanaCreditFromTx } from "./solana-buyer.js";
 import { historyAwareRpc, solanaHistoryStatus } from "./solana-history-rpc.js";
 import { evmLogsStatus } from "./evm-logs-rpc.js";
-import { compositeGuardBlocked, compositeGuardRetryAfterSeconds, compositeGuardAlarmStatus, recordCompositeSpendFailure, OWN_GLOBAL_BOUND_SLUGS, recordCompositeSpendSuccess, isExpensiveCompositeSlug, isLongRunningSlug, spendsBeforeSettlement, _compositeGuardState, compositeUsageSnapshot, withCompositeContext } from "./composite-spend-guard.js";
+import { compositeGuardBlocked, compositeGuardRetryAfterSeconds, compositeGuardAlarmStatus, recordCompositeSpendFailure, OWN_GLOBAL_BOUND_SLUGS, recordCompositeSpendSuccess, isExpensiveCompositeSlug, isSpendGuardedSlug, spentBeforeAnswer, isLongRunningSlug, spendsBeforeSettlement, _compositeGuardState, compositeUsageSnapshot, withCompositeContext } from "./composite-spend-guard.js";
 import { gatewaySettleBreakerCheck, gatewaySettleFailuresStatus, setGatewaySettleBreakerSalesLedger, gatewaySettleFirstPlan, noteSettleFirst, setUnsettledRunListener, setSettleFirstRouteReader } from "./gateway-settle-breaker.js";
 import { armSettleFirst, disarmSettleFirst, settleFirstStarted, markSettledFirst, settledFirstOf, setSettleFirstAmbient, setPaidBeforeRunAmbient, scopePaidBeforeRun, markFinalBeforeHandler, settleFirstRefusal, isSettleFirstRefusal, settleFirstRefusalOf, settleFirstFailedNote, markExactRequired, settledFirstResendOf, markSettledFirstResend, isSettleFirstFailedRefund, SETTLE_FIRST_RESEND_HOLD, resendSpentBody } from "./settle-first.js";
 import { RETRY_SAME_PAYMENT } from "./payment-reject.js";
@@ -1247,6 +1247,7 @@ import { svmBuyerConfigured, svmBuyerStatus, SOLANA_NETWORK_LABELS } from "./sol
 import { payTempo, tempoBuyerConfigured, tempoBuyerStatus, tempoRpc } from "./tempo-buyer.js";
 import { withCallerInputErrors, readableAsText } from "./caller-input-errors.js";
 import { withPaidAnswerContract, paidAnswerContractField } from "./paid-answer-contract.js";
+import { isChargeableAnswer } from "./chargeable-answer.js";
 import { catalogFingerprintsDocument, CATALOG_FINGERPRINTS_PATH } from "./mcp-fingerprints.js";
 import { buildCatalogChanges, catalogChangesAnswer, parseCatalogChangesQuery, CATALOG_CHANGES_PATH } from "./catalog-changes.js";
 import { createSpendStatement, SPEND_STATEMENT_PATH, STATEMENT_WALLET_HEADER, STATEMENT_PROOF_HEADER } from "./spend-statement.js";
@@ -13168,7 +13169,7 @@ app.use((req, res, next) => {
         // A session call that did not end 200: its hold is given back to the
         // channel by the gate (src/mpp-sessions.js), and a hold the channel
         // cannot take is booked as owed there (onCreditRefused).
-      } else if ((req.tempoSettled || req.stripeSettled) && res.statusCode >= 400 && !req.tempoPushRefunded) {
+      } else if ((req.tempoSettled || req.stripeSettled) && !isChargeableAnswer(res.statusCode) && !req.tempoPushRefunded) {
         // The MPP Tempo/Stripe gates settle BEFORE replaying the buffered
         // response and carry no PAYMENT-RESPONSE, so the branch above never saw
         // them: a replay that threw after settlement (the gate's own
@@ -14088,10 +14089,12 @@ for (const tool of ALL_KIT) {
       // run; record the outcome on finish (only a genuine spend counts as a fail,
       // a paid 200 is a settled outcome beside it). Registered before the handler so it fires even if
       // the handler throws. Same doctrine as the external-spend guard below.
-      if (isExpensiveCompositeSlug(tool.slug)) {
+      // The batch tool (SPEND_GUARD_ONLY_SLUGS) is held to the same per-buyer
+      // bound: a batch that fails after its inputs ran is unpaid work too.
+      if (isSpendGuardedSlug(tool.slug)) {
         // Belt for the global drain middleware: a composite that reaches the
         // dispatcher while draining is refused here too (503, not charged).
-        if (draining) {
+        if (draining && isExpensiveCompositeSlug(tool.slug)) {
           const e = new Error("This server is redeploying; premium report generation restarts on the new build in about a minute. Nothing was charged. Please retry.");
           e.statusCode = 503;
           throw e;
@@ -14107,7 +14110,7 @@ for (const tool of ALL_KIT) {
         // (unsettledReports on /api/gateway-status). The alarm is reported,
         // never consulted here: no buyer is refused a run for other buyers'
         // unsettled runs. The per-buyer bound below is the refusal.
-        const ownGlobalBound = OWN_GLOBAL_BOUND_SLUGS.has(tool.slug);
+        const ownGlobalBound = OWN_GLOBAL_BOUND_SLUGS.has(tool.slug) || !isExpensiveCompositeSlug(tool.slug);
         if (await compositeGuardBlocked(guardKey)) {
           const e = new Error("Too many recent failed settlements on this route from this buyer; blocked briefly to prevent upstream abuse. The block lifts on its own.");
           e.statusCode = 429;
@@ -14128,7 +14131,10 @@ for (const tool of ALL_KIT) {
             // settlement-failure rewrite) or a 5xx AFTER the run (empty
             // synthesis, upstream outage): both burned upstream with no revenue.
             // A 4xx input/evidence error happens before meaningful spend and is
-            // NOT counted - three typos must not block a legitimate buyer.
+            // NOT counted - three typos must not block a legitimate buyer -
+            // unless the handler marked that its paid work had started
+            // (spentBeforeAnswer: a batch whose inputs ran before one was
+            // refused), which is unpaid work like a 5xx.
             // A 402 from a FACILITATOR billing refusal counts here too: a
             // composite is EVM exact only (acceptsForItem), so the Algorand
             // sub-cent refusal the offer gate withdraws can never reach it,
@@ -14151,7 +14157,7 @@ for (const tool of ALL_KIT) {
             const receipt402 = st === 402 ? decodeSettleReceipt(res.getHeader("PAYMENT-RESPONSE") || res.getHeader("X-PAYMENT-RESPONSE")) : null;
             if (st === 200) recordCompositeSpendSuccess(guardKey);
             else if (st === 402 && (isGatewayPendingAnswer(req, receipt402) || isSettlementUnconfirmedReceipt(receipt402))) recordCompositeSpendFailure(null, { global: !ownGlobalBound });
-            else if (st === 402 || st >= 500) recordCompositeSpendFailure(guardKey, { global: !ownGlobalBound });
+            else if (st === 402 || st >= 500 || (st >= 400 && spentBeforeAnswer(req))) recordCompositeSpendFailure(guardKey, { global: !ownGlobalBound });
           } catch { /* never break a response */ }
         });
       }

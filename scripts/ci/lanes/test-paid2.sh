@@ -13,6 +13,12 @@ t node scripts/test-mcp-binary-e2e.js
 t node scripts/test-hangup-settlement.js
 # A granted call answered with any 2xx consumes its payment, so the same payment never runs twice (paid boot, stub facilitator - offline)
 t node scripts/test-replay-consumed-2xx.js
+# A primary facilitator's ambiguous settle failure (HTTP 500, a dropped connection, an HTML 502) is answered unconfirmed and the authorization booked; a resend settles nothing; a clear refusal books nothing (paid boot, stub facilitator - offline)
+t node scripts/test-primary-ambiguous-settle.js
+# A signed nonce not in its rail's shape is refused before verify, and the replay identity reads one spelling (paid boot, stub facilitator - offline)
+t node scripts/test-payment-nonce-shape.js
+# The batch on a paid boot: inputs checked before any runs, the spend guard bounds a reused failing payment, own-origin-only and lasting-effect tools refused (stub CDP origin - offline)
+t node scripts/test-batch-paid-guard.js
 # A settled answer arrives whole after a long settle: every byte of a large answer and its settlement header, once, on every gate (paid boot, stub facilitator - offline)
 t node scripts/test-avm-long-settle-answer.js
 # Circle Gateway batched option: the client against a stub (supported, verify, settle, pending resolved on the transfer record, no fallback for a batched payment, gateway-batched

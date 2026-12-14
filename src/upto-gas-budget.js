@@ -119,6 +119,7 @@ export const UPTO_GAS_ONE_AT_A_TIME = "gas_sponsoring_one_at_a_time";
 export const UPTO_GAS_USED_TODAY = "gas_sponsoring_used_today";
 export const UPTO_GAS_FULL_NOW = "gas_sponsoring_busy";
 export const UPTO_GAS_PERMIT_AMOUNT = "gas_sponsoring_permit_amount";
+export const UPTO_GAS_PERMIT_MISMATCH = "gas_sponsoring_permit_mismatch";
 /** Permit2's canonical address: the spender a wallet approves. */
 export const PERMIT2_ADDRESS = "0x000000000022D473030F116dDEE9F6B43aC78BA3";
 
@@ -139,26 +140,74 @@ export function uptoGasSponsorPerPayerDaily(env = process.env) {
   return raw && Number.isInteger(n) && n >= 0 ? n : UPTO_GAS_SPONSOR_DEFAULTS.perPayerDaily;
 }
 
-/** The amount a payment's Permit2 authorization permits (its
- *  permit2Authorization.permitted.amount, as a string), or null when it
- *  cannot be read. */
-const permittedAmountOf = (paymentPayload) => {
-  const a = paymentPayload?.payload?.permit2Authorization?.permitted?.amount;
-  return typeof a === "string" || typeof a === "number" || typeof a === "bigint" ? String(a) : null;
-};
-/** Whether a sponsored EIP-2612 permit is for an amount other than the one
- *  its payment's Permit2 authorization permits. The upto payment contract
- *  takes a permit only when its value equals that amount, so such a payment
- *  (agent402-mcp 0.23.2 signed the largest uint256) can never settle. Narrow:
- *  only an eip2612GasSponsoring info whose amount is a string and a payment
- *  whose permitted amount reads; everything else is judged as before. */
-export function sponsoredPermitAmountMismatch(paymentPayload) {
+/** A uint256 as a BigInt from any numeric form a field arrives in (a
+ *  decimal or 0x hex string, a safe integer, a BigInt), or null when it is
+ *  missing or not a whole number in range. An empty string is not zero. */
+export function uintOf(v) {
+  let n = null;
+  if (typeof v === "bigint") n = v;
+  else if (typeof v === "number") n = Number.isSafeInteger(v) ? BigInt(v) : null;
+  else if (typeof v === "string") {
+    const t = v.trim();
+    if (/^(?:0x[0-9a-fA-F]{1,64}|[0-9]{1,78})$/.test(t)) { try { n = BigInt(t); } catch { n = null; } }
+  }
+  return n !== null && n >= 0n && n < 2n ** 256n ? n : null;
+}
+const sameAddress = (a, b) => typeof a === "string" && typeof b === "string" && /^0x[0-9a-fA-F]{40}$/.test(a) && a.toLowerCase() === b.toLowerCase();
+const chainIdOf = (network) => { const m = /^eip155:(\d+)$/.exec(String(network || "")); return m ? BigInt(m[1]) : null; };
+
+/**
+ * The first field of a sponsored EIP-2612 permit that does not match the
+ * payment it rides with, or null. Checked before verification (and again at
+ * the place check, with the verified payer), uncharged, so a permit the
+ * payment contract or the token would refuse at settle is never served:
+ *   - amount: the permit's value equals the Permit2 authorization's permitted
+ *     amount, read in any numeric form (the upto payment contract takes a
+ *     permit only for that amount; agent402-mcp 0.23.2 signed the largest
+ *     uint256); missing or unreadable is a mismatch;
+ *   - spender: Permit2, the only spender the payment contract pulls through;
+ *   - from (the owner): the Permit2 authorization's own `from` when it names
+ *     one, and the verified payer when one is known;
+ *   - asset (the token): the authorization's permitted token when it names one;
+ *   - deadline: a whole number not already past;
+ *   - nonce: a whole number (its value is the token's to judge);
+ *   - chainId, when the permit carries one: the payment's network.
+ * A payment whose sponsoring key is not eip2612GasSponsoring, or that carries
+ * no signed permit field, is not read here.
+ */
+export function sponsoredPermitMismatch(paymentPayload, { now = Date.now(), payer = null, network = null } = {}) {
   const ext = extensionsOf(paymentPayload);
   const info = ext ? infoOf(ext, "eip2612GasSponsoring") : null;
-  if (!info || typeof info !== "object" || typeof info.amount !== "string") return false;
-  const permitted = permittedAmountOf(paymentPayload);
-  if (permitted === null) return false;
-  try { return BigInt(info.amount) !== BigInt(permitted); } catch { return true; }
+  if (!info || typeof info !== "object") return null;
+  if (!SPONSORED_APPROVAL_FIELDS.eip2612GasSponsoring.some((f) => Object.hasOwn(info, f) && given(info[f]))) return null;
+  const auth = paymentPayload?.payload?.permit2Authorization;
+  const permitted = auth && typeof auth === "object" ? auth.permitted : null;
+  const value = uintOf(info.amount);
+  if (value === null) return "amount";
+  if (permitted && given(permitted.amount)) {
+    const want = uintOf(permitted.amount);
+    if (want === null || want !== value) return "amount";
+  }
+  if (!sameAddress(info.spender, PERMIT2_ADDRESS)) return "spender";
+  if (!/^0x[0-9a-fA-F]{40}$/.test(String(info.from ?? ""))) return "from";
+  if (auth && given(auth.from) && !sameAddress(info.from, auth.from)) return "from";
+  if (payer && /^0x[0-9a-fA-F]{40}$/.test(String(payer)) && !sameAddress(info.from, payer)) return "from";
+  if (permitted && given(permitted.token) && !sameAddress(info.asset, permitted.token)) return "asset";
+  const deadline = uintOf(info.deadline);
+  if (deadline === null || deadline <= BigInt(Math.floor(now / 1000))) return "deadline";
+  if (uintOf(info.nonce) === null) return "nonce";
+  if (given(info.chainId)) {
+    const want = chainIdOf(network ?? paymentPayload?.accepted?.network);
+    const got = uintOf(info.chainId);
+    if (got === null || (want !== null && got !== want)) return "chainId";
+  }
+  return null;
+}
+/** Whether a sponsored EIP-2612 permit's amount differs from its payment's
+ *  permitted amount (or does not read). Kept for its readers; the full check
+ *  is sponsoredPermitMismatch. */
+export function sponsoredPermitAmountMismatch(paymentPayload) {
+  return sponsoredPermitMismatch(paymentPayload) === "amount";
 }
 
 // The signed fields each sponsoring key's info carries when a payment really
@@ -510,6 +559,7 @@ export const PERMIT2_ALLOWANCE_TERMS = `A sponsored approval lets Permit2 (${PER
 // enough allowance for a cheaper next call, which then carries no permit).
 const EACH_CALL = "Each call from a wallet that has not approved Permit2 itself takes its own sponsored approval when its Permit2 allowance is short; a wallet that approves Permit2 once from its own wallet needs none.";
 const PERMIT_AMOUNT_MESSAGE = `This payment's sponsored Permit2 approval is for an amount other than the payment's own, and the payment contract takes a permit only for the payment's own amount. ${NOT_CHARGED} agent402-mcp 0.23.3 signs the permit for the payment's own amount: update with npx -y agent402-mcp@latest. ${APPROVE_PERMIT2_HOW}`;
+const permitMismatchMessage = (field) => `This payment's sponsored Permit2 approval does not match the payment it rides with (its ${field}), so it could not settle. ${NOT_CHARGED} Sign the permit from the paying wallet, for Permit2 as spender, for the payment's own token and amount, with a deadline still ahead. ${APPROVE_PERMIT2_HOW}`;
 const NOT_OFFERED_MESSAGE = `This payment asks for its Permit2 approval's gas to be sponsored, which this server does not offer now. ${NOT_CHARGED} ${APPROVE_PERMIT2_HOW}`;
 const MALFORMED_MESSAGE = `This payment's sponsored Permit2 approval carries a signed field that is not a string. ${NOT_CHARGED} Send each signed field as a string. ${APPROVE_PERMIT2_HOW}`;
 const SPENT_MESSAGE = `Sponsored Permit2 approvals for today are used up. ${NOT_CHARGED} ${APPROVE_PERMIT2_HOW}`;
@@ -551,7 +601,9 @@ export function uptoGasVerifyCheck({ budget, declared, remember = null }) {
     if (!key) return undefined;
     if (sponsoredApprovalMalformed(ctx?.paymentPayload)) return refusal(ctx, UPTO_GAS_MALFORMED, MALFORMED_MESSAGE, remember);
     if (schemeOf(ctx) !== "upto" || !declared().includes(key)) return refusal(ctx, UPTO_GAS_NOT_OFFERED, NOT_OFFERED_MESSAGE, remember);
-    if (sponsoredPermitAmountMismatch(ctx?.paymentPayload)) return refusal(ctx, UPTO_GAS_PERMIT_AMOUNT, PERMIT_AMOUNT_MESSAGE, remember);
+    const off = sponsoredPermitMismatch(ctx?.paymentPayload, { network: ctx?.requirements?.network });
+    if (off === "amount") return refusal(ctx, UPTO_GAS_PERMIT_AMOUNT, PERMIT_AMOUNT_MESSAGE, remember);
+    if (off) return refusal(ctx, UPTO_GAS_PERMIT_MISMATCH, permitMismatchMessage(off), remember);
     if (!budget.open()) return refusal(ctx, UPTO_GAS_SPENT, SPENT_MESSAGE, remember);
     return undefined;
   };
@@ -576,7 +628,9 @@ export function uptoGasPlaceCheck({ budget, responseOnce, remember = null }) {
     const key = sponsoredApprovalOf(ctx?.paymentPayload);
     if (key && sponsoredApprovalMalformed(ctx?.paymentPayload)) return refusal(ctx, UPTO_GAS_MALFORMED, MALFORMED_MESSAGE, remember);
     if (!key || schemeOf(ctx) !== "upto") return undefined;
-    if (sponsoredPermitAmountMismatch(ctx?.paymentPayload)) return refusal(ctx, UPTO_GAS_PERMIT_AMOUNT, PERMIT_AMOUNT_MESSAGE, remember);
+    const off = sponsoredPermitMismatch(ctx?.paymentPayload, { payer: ctx.result.payer || null, network: ctx?.requirements?.network });
+    if (off === "amount") return refusal(ctx, UPTO_GAS_PERMIT_AMOUNT, PERMIT_AMOUNT_MESSAGE, remember);
+    if (off) return refusal(ctx, UPTO_GAS_PERMIT_MISMATCH, permitMismatchMessage(off), remember);
     const req = reqOf(ctx);
     const res = req?.res;
     // No request to follow: no place can be booked or given back, so none is admitted.

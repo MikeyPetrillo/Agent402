@@ -70,6 +70,7 @@ import { limiterKey } from "./rate-limit.js";
 import { chargeSponsorAccount, chargeSponsorPolicy, isSponsoredChallengeRequest, sponsorChargeFor, runWithSponsorContext, runSponsoredBroadcast, withholdSponsorshipForCurrentClient, withSponsorBooking, PATH_USD_ADDRESS as SPONSOR_FEE_TOKEN } from "./tempo-charge-sponsor.js";
 import { signingHalted } from "./signing-halt.js";
 import { TEMPO_USDC_E_ADDRESS, TEMPO_OUSD_ADDRESS, resolveTempoCurrency, tempoTokenLabel } from "./tempo-currencies.js";
+import { isChargeableAnswer } from "./chargeable-answer.js";
 
 const DEFAULT_DECIMALS = 6; // matches every other stablecoin rail this repo settles (unconfirmed specifically for pathUSD — decimals() unread, this is the USDC-family convention, not a live lookup)
 
@@ -2781,7 +2782,7 @@ export function createTempoGate({ validate = validateTempoCredential, broadcast 
 
       await endPromise; // resolves once the (buffered) handler tries to end its response
 
-      if (res.statusCode >= 400) {
+      if (!isChargeableAnswer(res.statusCode)) {
         // Handler failed — never broadcast, buyer was never going to be
         // charged, same invariant as every other rail.
         restore();

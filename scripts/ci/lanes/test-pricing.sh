@@ -76,6 +76,12 @@ t node scripts/test-upstream-buyer-identity.js
 # Bundle products: price derived per unit from the leg tools by the pack rule, quote capped, inputs refused before any read, computed rows, no partial 200 (offline, legs stubbed)
 t node scripts/test-bundle-products.js
 t node scripts/test-batch-kit.js
+# One chargeable answer on every rail (a final 200): the x402 hook cancels any other settle, and each rail reads the shared rule (offline)
+t node scripts/test-chargeable-answer.js
+# REFERRAL_SLUGS has one reader, normalized like the /ref gate, and no file reads it directly (offline)
+t node scripts/test-referral-slugs.js
+# Every tool that reaches an effect sink (a faucet, a chain write, a kept store) is on the lasting-effect list or reviewed (offline)
+t node scripts/test-lasting-effect-guard.js
 # Wholesale surface: v1 fields and error codes pinned, reliability bounded and honest, prices are the public ones, no licensed data listed, errorCode on tool errors (boots FREE_MODE, offline)
 t node scripts/test-wholesale.js
 # The holiday data credit and the wholesale compute family source say what is held.

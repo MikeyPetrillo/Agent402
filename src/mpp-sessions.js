@@ -101,6 +101,7 @@ import { clientGoneBeforeFirstByte } from "./hangup-settlement.js";
 import { NOT_CHARGED } from "./not-charged.js";
 import { responseOnce } from "./response-events.js";
 import { isMppSessionPollingSlug } from "./mpp-session-slugs.js";
+import { isChargeableAnswer } from "./chargeable-answer.js";
 
 export const MPP_SESSION_WIRE = "mpp-session";
 /** The guide page for buyers (src/guides.js), served while sessions are configured. */
@@ -748,7 +749,7 @@ export function mppSessionCallKept(req, res) {
   const call = mppSessionCallOf(req);
   if (!call) return false;
   if (call.state === "charged") return true;
-  return call.state === "held" && res?.statusCode === 200 && !isStoredAnswer(res) && !clientGoneBeforeFirstByte(req);
+  return call.state === "held" && isChargeableAnswer(res?.statusCode) && !isStoredAnswer(res) && !clientGoneBeforeFirstByte(req);
 }
 // An answer served again from the idempotency store (src/idempotency.js): the
 // first serving was the charge, so this one's hold goes back, as a credits
@@ -1403,7 +1404,7 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
     // The receipt rides a 200 only: on anything else the hold is given back.
     const origWriteHead = res.writeHead;
     res.writeHead = function mppSessionReceiptHead(...args) {
-      try { if (res.statusCode === 200 && receiptHeader && !res.headersSent && !isStoredAnswer(res)) res.setHeader("Payment-Receipt", receiptHeader); } catch { /* the answer goes out regardless */ }
+      try { if (isChargeableAnswer(res.statusCode) && receiptHeader && !res.headersSent && !isStoredAnswer(res)) res.setHeader("Payment-Receipt", receiptHeader); } catch { /* the answer goes out regardless */ }
       return origWriteHead.apply(this, args);
     };
     // One verdict for the hold, whichever ends the answer: "finish", or a
@@ -1435,7 +1436,7 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
       // A buyer gone before the first byte is the hang-up recorder's to
       // decide (mppSessionHungUp); a hold nobody decides is the sweep's.
       if (clientGoneBeforeFirstByte(req)) return;
-      if (res.statusCode === 200 && !isStoredAnswer(res)) {
+      if (isChargeableAnswer(res.statusCode) && !isStoredAnswer(res)) {
         call.state = "charged";
         // Kept only where no sweep took the hold first; one that did gave the
         // price back, so it is charged again before the hold leaves the books.
