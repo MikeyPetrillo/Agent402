@@ -1170,7 +1170,7 @@ holds it.
 | `REFERRAL_SETUP_URL` | The network's setup document (https), echoed in the 402. |  | `src/referral-gate.js` |
 | `REFERRAL_SHORT_NET_MAX` | Sales on one slug under that floor before new calls on it answer 503; a model-backed tool stops at one (0: never). |  | `src/referral-gate.js` |
 | `REFERRAL_SIGNER_KEY` | Dedicated key that signs referral facilitator requests and holds no funds (a credential, set on the host). |  | `src/referral-gate.js`, `src/router-pool.js` |
-| `REFERRAL_SLUGS` | Comma list of catalog slugs also served under /ref/<slug> (one of the eight settings the referral gate requires). |  | `src/referral-gate.js`, `src/returning-wallet.js`, `src/tools/batch-kit.js` and 1 more |
+| `REFERRAL_SLUGS` | Comma list of catalog slugs also served under /ref/<slug> (one of the eight settings the referral gate requires). |  | `src/referral-gate.js`, `src/referral-slugs.js` |
 | `REFERRAL_STORE_COOLDOWN_MS` | A store hold lasts this long (doubling to 10 minutes while failures stay in the window), then a probe write must stand. |  | `src/referral-gate.js` |
 | `REFERRAL_STORE_WINDOW_MS` | The window of intent-write failures (refused, or late): two in it hold paid calls before the handler. |  | `src/referral-gate.js` |
 | `REFERRAL_STORE_WRITE_MS` | An intent write to the settlement store that has not answered by then is given up (503, nothing settled). |  | `src/referral-gate.js` |
