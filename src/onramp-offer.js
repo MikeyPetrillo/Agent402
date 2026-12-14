@@ -70,7 +70,7 @@ export function buyUsdcOffer({ origin = "", caip2, address, env = process.env } 
   return {
     label: "Buy USDC",
     method: "POST",
-    url: `${String(origin || "").replace(/\/+$/, "")}${ONRAMP_SESSION_PATH}`,
+    url: `${String(origin || "").replace(/(?<!\/)\/+$/, "")}${ONRAMP_SESSION_PATH}`,
     contentType: "application/json",
     body: { address, network },
     signedBody: { address, network, message: "<challenge.message, unchanged>", signature: "<this wallet's signature of it>" },
@@ -83,7 +83,7 @@ export function buyUsdcOffer({ origin = "", caip2, address, env = process.env } 
 /** The same block in general terms, for payment.info (no payer in hand). */
 export function buyUsdcGuide(origin = "", env = process.env) {
   if (!onrampOffered(env)) return null;
-  const o = String(origin || "").replace(/\/+$/, "");
+  const o = String(origin || "").replace(/(?<!\/)\/+$/, "");
   return {
     label: "Buy USDC",
     line: BUY_USDC_LINE,
@@ -106,5 +106,5 @@ export function buyUsdcHtml({ link = (href, label) => `<a href="${href}">${label
 
 /** The line as markdown, or "" while off. */
 export function buyUsdcMarkdown(baseUrl = "", env = process.env) {
-  return onrampOffered(env) ? `Short on USDC? [Get a one-time link](${String(baseUrl || "").replace(/\/+$/, "")}${BUY_USDC_GUIDE_PATH}) to buy it on Coinbase.` : "";
+  return onrampOffered(env) ? `Short on USDC? [Get a one-time link](${String(baseUrl || "").replace(/(?<!\/)\/+$/, "")}${BUY_USDC_GUIDE_PATH}) to buy it on Coinbase.` : "";
 }

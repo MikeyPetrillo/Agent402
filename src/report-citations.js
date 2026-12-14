@@ -60,7 +60,7 @@ const figureKey = (f) => norm(f).replace(/^\$/, "").replace(/%$/, "").replace(/\
 function figuresOf(sentence) {
   const out = [];
   for (const m of sentence.replace(TAG_RE, " ").matchAll(FIGURE_RE)) {
-    const f = m[0].replace(/[,.]+$/, "");
+    const f = m[0].replace(/(?<![,.])[,.]+$/, "");
     const digits = f.replace(/\D/g, "");
     const marked = /[$%.]/.test(f);
     if (!marked && /^(?:19|20)\d\d$/.test(digits)) continue;   // a year
@@ -90,8 +90,10 @@ function sentencesOf(line) { return line.split(SENTENCE_SPLIT); }
 // around it ("text [4].", "**text [4].**"), else at its end.
 function withTags(sentence, tags) {
   const t = tags.map((n) => `[${n}]`).join("");
-  const m = /(?:\*\*|__|[*_])?[.!?:;]?(?:\*\*|__|[*_])?\s*$/.exec(sentence);
-  const tail = m ? m[0] : "";
+  // Trailing space is cut first, so the pattern reads a bounded tail (scripts/test-outside-text.js).
+  const body = sentence.trimEnd();
+  const m = /(?:\*\*|__|[*_])?[.!?:;]?(?:\*\*|__|[*_])?$/.exec(body);
+  const tail = (m ? m[0] : "") + sentence.slice(body.length);
   return `${sentence.slice(0, sentence.length - tail.length)} ${t}${tail}`;
 }
 
@@ -127,7 +129,8 @@ function densify(prose, sourceText, sourceCount) {
     const prev = parts[i - 2], cur = parts[i];
     if (!isList(cur) || isHeading(prev) || isTable(prev) || isList(prev)) continue;
     const lastLine = prev.split("\n").filter((l) => l.trim()).pop() || "";
-    if (!/:[ \t]*(?:\*\*|__)?[ \t]*$/.test(lastLine.replace(TAG_RE, "").trimEnd())) continue;
+    // Ends in ":" (then an optional closing "**" or "__"), spaces aside: read from the trimmed end, in one pass.
+    if (!lastLine.replace(TAG_RE, "").trimEnd().replace(/(?:\*\*|__)$/, "").trimEnd().endsWith(":")) continue;
     parts[i - 1] = "\n";
     joined++;
   }

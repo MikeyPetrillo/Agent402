@@ -95,7 +95,7 @@ export function starterMailboxKey(email) {
   const base = mailboxKey(raw.normalize("NFKC"));
   const at = base.lastIndexOf("@");
   if (at <= 0 || at === base.length - 1) return null;
-  let local = base.slice(0, at), domain = base.slice(at + 1).replace(/\.+$/, "");
+  let local = base.slice(0, at), domain = base.slice(at + 1).replace(/(?<!\.)\.+$/, "");
   if (PROTON.has(domain)) { domain = "proton.me"; local = local.replace(/[._-]/g, ""); }
   else if (YAHOO.has(domain)) { const dash = local.indexOf("-"); if (dash > 0) local = local.slice(0, dash); }
   else if (APPLE.has(domain)) domain = "icloud.com";

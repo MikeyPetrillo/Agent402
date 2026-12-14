@@ -30,7 +30,7 @@ export function canonicalUrl(raw) {
   const kept = [...u.searchParams.entries()].filter(([k]) => !TRACKING_PARAM_RE.test(k));
   kept.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
   const query = kept.length ? `?${new URLSearchParams(kept).toString()}` : "";
-  const path = u.pathname.replace(/\/+$/, "") || "";
+  const path = u.pathname.replace(/(?<!\/)\/+$/, "") || "";
   // http and https name one page for this purpose: a source listed twice
   // under both schemes is one source.
   return `${host}${port}${path}${query}`;

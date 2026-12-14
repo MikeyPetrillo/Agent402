@@ -853,7 +853,7 @@ export function checkCitedClaims(prose, sourceText, { cap = CITED_CLAIMS_CAP } =
       if (!tags.length) continue;
       const sets = tags.map(hay).filter(Boolean);
       if (!sets.length) continue;
-      const plain = raw.replace(/\[(\d{1,3})\]/g, " ").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^[\s>#*_\-+\d.)]+/, "").replace(/[*_`]/g, "");
+      const plain = raw.replace(/\[(\d{1,3})\]/g, " ").replace(/\[([^\][]*)\]\([^()]*\)/g, "$1").replace(/^[\s>#*_\-+\d.)]+/, "").replace(/[*_`]/g, "");
       const { names, dates } = claimsOfSentence(plain, lowerWords);
       if (!names.length && !dates.length) continue;
       checked++;
