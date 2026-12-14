@@ -856,16 +856,28 @@ const asData = (k) => k === "fields" || k === "payees" || k === "offers";
 const SERVED_DATA_TOKEN = /^[A-Za-z0-9_$@][A-Za-z0-9_.:@$\-\[\]]{0,255}$/;
 /** A value an envelope may carry as data (SERVED_AS_DATA), or null. */
 export const servedDataToken = (v) => (typeof v === "string" && SERVED_DATA_TOKEN.test(v) ? v : null);
+// A payment value (offers, payees: methods, intents, currencies, networks and
+// addresses) is held to more than the shape: a token longer than
+// VALUE_TOKEN_JOINED_MAX that joins words with "_", "." or "-" is prose
+// written as one token (an address is one run of letters and digits; a CAIP
+// id joins its parts with ":"), and a token whose words, split at those marks
+// and at case changes, read as an instruction or a directive is one too.
+// Field names keep the shape alone: the identifier rule reads them where
+// they are published (identifierInstructs).
+const VALUE_TOKEN_JOINED_MAX = 32;
+const valueWords = (s) => s.replace(/(\p{Ll})(?=\p{Lu})/gu, "$1 ").replace(/[_.\-:\[\]@$]+/g, " ");
+export const servedValueToken = (v) => (servedDataToken(v) !== null && !(v.length > VALUE_TOKEN_JOINED_MAX && /[_.\-]/.test(v)) && !instructs(valueWords(v)) ? v : null);
 // `v` with every string leaf that is not a data token left out (each one
-// counted in `st.dropped`); numbers and booleans are kept, as their text is a token.
-function dataTokensOf(v, st, depth = 0) {
-  if (typeof v === "string") { if (servedDataToken(v) !== null) return v; st.dropped++; return undefined; }
+// counted in `st.dropped`); numbers and booleans are kept, as their text is a
+// token. `token`: the test a leaf is held to (servedDataToken by default).
+function dataTokensOf(v, st, depth = 0, token = servedDataToken) {
+  if (typeof v === "string") { if (token(v) !== null) return v; st.dropped++; return undefined; }
   if (typeof v === "number" || typeof v === "boolean") return v;
   if (!v || typeof v !== "object" || depth > ENVELOPE_DEPTH_MAX) return undefined;
-  if (Array.isArray(v)) { const out = []; for (const x of v) { const y = dataTokensOf(x, st, depth + 1); if (y !== undefined) out.push(y); } return out.length ? out : undefined; }
+  if (Array.isArray(v)) { const out = []; for (const x of v) { const y = dataTokensOf(x, st, depth + 1, token); if (y !== undefined) out.push(y); } return out.length ? out : undefined; }
   if (Object.getPrototypeOf(v) !== Object.prototype && Object.getPrototypeOf(v) !== null) return undefined;
   const out = {};
-  for (const k of Object.keys(v)) { const y = dataTokensOf(v[k], st, depth + 1); if (y !== undefined) out[k] = y; }
+  for (const k of Object.keys(v)) { const y = dataTokensOf(v[k], st, depth + 1, token); if (y !== undefined) out[k] = y; }
   return Object.keys(out).length ? out : undefined;
 }
 /** The finding an envelope carries when a data value was dropped for its shape. */
@@ -1066,7 +1078,7 @@ export function sellerProvidedScreened(fields, { own = null, serveOwn = true, af
     const k = SELLER_PROVIDED_FIELDS[i];
     if (!Object.hasOwn(fields, k) || fields[k] == null) continue;
     // A value carried as data is held to a token's shape here (THE DATA SHAPE).
-    const given = asData(k) ? dataTokensOf(fields[k], shape) : fields[k];
+    const given = asData(k) ? dataTokensOf(fields[k], shape, 0, k === "fields" ? servedDataToken : servedValueToken) : fields[k];
     if (given === undefined) continue;
     // `fields` as a record (a decide plan's token -> seller name map,
     // src/decide/field-tokens.js) holds as many entries as its list form.
