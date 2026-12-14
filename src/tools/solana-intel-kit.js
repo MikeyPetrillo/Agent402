@@ -1541,7 +1541,7 @@ export const SOLANA_INTEL_TOOLS = [
       `USD prices for up to ${SOL_PRICE_MAX_MINTS} Solana token mints in one batch call, each computed here from a liquidity pool's own account read on chain, with the pool, the quote token, the mint's decimals and the slot (priceFrom names the method). A public pair index names the pools; its figures are answered only as depth and 24h momentum bands. The 24h change and, for some pool types, liquidityUsd are null (nullReasons says why). A mint that cannot be priced comes back under missing with the reason. Pass mint addresses, not tickers (resolve a ticker with sol-token-search first). SOL is ${MINTS.SOL}, USDC is ${MINTS.USDC}.`,
     tags: ["solana", "price", "token", "spl", "batch", "onchain"],
     // The pair index and the keyless chain lane (src/rpc-terms.js PUBLICNODE_RPCS.solana):
-    // a sweep reads the lane's outage by its own JSON-RPC call (scripts/lib/upstream-outage.js).
+    // a sweep reads the lane's marked outage by its own JSON-RPC call (scripts/lib/upstream-outage.js).
     upstreamHosts: ["api.dexscreener.com", "solana-rpc.publicnode.com"],
     discovery: {
       bodyType: "json",
@@ -1603,8 +1603,12 @@ export const SOLANA_INTEL_TOOLS = [
       }
       if (poolKeys.length && poolKeys.every((k) => stage1.unread.has(k))) {
         // No pool account was read at all: a 200 of nulls would read as "no
-        // such price". Answer the lane's outage (never charged).
-        throw Object.assign(bad(`Solana token prices could not be computed: ${CHAIN_WHY[stage1.unread.get(poolKeys[0])] || CHAIN_WHY.refused} - retry shortly`, 503), { retryAfter: 5 });
+        // such price". Answer the lane's outage (never charged). A lane that
+        // did not answer or could not be reached is marked sourceOutage (the
+        // answer's field, src/tool-error-fields.js); a refused read is not,
+        // since it also covers a JSON-RPC error to a request we built.
+        const why = stage1.unread.get(poolKeys[0]);
+        throw Object.assign(bad(`Solana token prices could not be computed: ${CHAIN_WHY[why] || CHAIN_WHY.refused} - retry shortly`, 503), { retryAfter: 5, ...(why === "deadline" || why === "unreachable" ? { sourceOutage: true } : {}) });
       }
       // 3) VAULT BALANCES for the constant-product pools, in one more stage.
       const vaultKeys = [...pools.values()].filter((p) => p?.kind === "vaults").flatMap((p) => [p.vaultA, p.vaultB]);

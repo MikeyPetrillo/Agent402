@@ -28,6 +28,10 @@ const PREVIEW_WIDTH = 640;
 
 // The robot policy: after a request that took more than a second, wait five
 // seconds before the next. Held for searches, which are the slow reads here.
+// The MediaWiki API's codes for a parameter it would not take (badvalue,
+// missingparam, paramvalidator-*, ...): the request is ours, never an outage.
+const PARAMETER_ERROR = /^(?:bad|invalid|missing|unknown|unrecognized|nosuch|toomany|mustbe|multival|paramvalidator)/i;
+
 export const SEARCH_REST = { slowMs: 1_000, restMs: 5_000 };
 let restUntil = 0;
 async function rested(read) {
@@ -140,8 +144,14 @@ async function licensedMediaSearch(input = {}) {
     iiextmetadatalanguage: "en", format: "json", formatversion: "2",
   });
   const { data } = await getJson(`${COMMONS_API}?${params}`, "Wikimedia Commons", {}, "search", { pace: rested });
-  // A refused search is an answer with an `error`, never an empty result.
-  if (data?.error) throw bad(`Wikimedia Commons could not run this search - retry shortly`, 502);
+  // A refused search is an answer with an `error`, never an empty result. It
+  // is marked sourceOutage (the answer's field, src/tool-error-fields.js)
+  // unless its code names a parameter the API would not take, which is a
+  // request of ours, not the source failing.
+  if (data?.error) {
+    const code = String(data.error?.code ?? "");
+    throw Object.assign(bad(`Wikimedia Commons could not run this search - retry shortly`, 502), PARAMETER_ERROR.test(code) ? {} : { sourceOutage: true });
+  }
   const pages = (Array.isArray(data?.query?.pages) ? data.query.pages : []).sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
 
   const files = [];
