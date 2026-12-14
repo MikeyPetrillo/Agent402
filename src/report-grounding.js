@@ -52,7 +52,7 @@
 // Conversions: scale words and suffixes, percent <-> fraction (12.5% vs
 // 0.125), basis points <-> percent (25 bps vs 0.25%), and sign ignored (a
 // fall written "down 3.2%" against "-3.2").
-// TWO DERIVED FORMS are traced too (counted in `supported` and in
+// DERIVED FORMS are traced too (counted in `supported` and in
 // `derivedSupported`), each narrow and checked only for a claim the plain
 // match did not support:
 //   - table scale: "$293,681 million" when the material carries an
@@ -65,10 +65,25 @@
 //     dates and citations aside);
 //     only for a figure with 4 or more significant digits that is not a
 //     percentage, a multiple or a round number, and the sums read are capped
-//     (SUM_BUDGET), so the walk is linear in the material.
-// Any other figure the writer derives (a ratio or a difference of two given
-// numbers) is not traced and is reported as unsupported: the field says the
-// number could not be traced, not that it is wrong.
+//     (SUM_BUDGET), so the walk is linear in the material;
+//   - group total: a figure of 3 significant digits written at a scale
+//     ("$3.98M") equal to the sum of one column over a whole group of 2 to 15
+//     rows of one shape carrying the same dates and citations (one filing's
+//     sales on one day), never a window inside a group;
+//   - share of a stated total: a percentage equal, rounded to its written
+//     precision, to one row's figure over its column's sum across a whole run
+//     of rows, when the material also states that sum and the report writes
+//     both figures ("92% by value": $28,725,781 of $31,380,781);
+//   - rest of a count: where the material writes "N of M" and the report
+//     writes both, M - N ("the 71 not shown" of "20 of 91") and either part as
+//     a percentage of M.
+// Any other figure the writer derives (a difference or a ratio of two figures
+// in general, a growth rate) is not traced and is reported as unsupported: the
+// field says the number could not be traced, not that it is wrong.
+// NOT A CLAIM either: a recommendation's own setting, a plain span of time of
+// at most three digits after "at", "every", "within", "after" or "by" in a
+// sentence that opens with an instruction verb ("Set a monitoring alert at 30
+// and 14 days"); the same span stated as a fact is a claim.
 import { partialFields } from "./partial-answer.js";
 import { stripHiddenCharacters } from "./hidden-chars.js";
 import { replaceLabelled, runTail } from "./linear-text.js";
@@ -139,6 +154,30 @@ function afterName(masked, index) {
   return lead.length > 0 && !/[.!?:;\n|#>-]$/.test(lead);
 }
 
+// A recommendation's own setting is not a figure about the data: a plain
+// integer of at most three digits that is a span of time after "at", "every",
+// "within", "after" or "by" ("alert at 30 and 14 days", "alerts at 30, 14, and
+// 7 days", "rotate every 90 days") in a sentence that opens with an
+// instruction verb ("Set a monitoring alert at 30 and 14 days."). The same
+// span stated as a fact ("The certificate expires in 30 days", "45 days
+// left") is a claim, and so is any currency, percentage, decimal or larger
+// figure in an instruction.
+const ADVICE_VERBS = new Set(("set add schedule configure enable alert monitor renew rotate review check plan "
+  + "consider use keep run repeat retest recheck revisit audit track remind allow wait aim target limit cap "
+  + "shorten extend").split(" "));
+const LIST_JOIN = "(?:,[ \\t]*(?:and|or)?|and|or|to|-|\\u2013)";
+const DURATION_AFTER = new RegExp(`^(?:[ \\t]*${LIST_JOIN}[ \\t]*\\d{1,3}(?![\\d.]|,\\d))*[ \\t]+(?:business[ \\t]+|calendar[ \\t]+)?(?:days?|weeks?|months?|hours?|minutes?)\\b(?![ \\t]+(?:left|remaining|ago|old)\\b)`, "i");
+const SETTING_BEFORE = new RegExp(`\\b(?:at|every|within|after|by)[ \\t]+(?:\\d{1,3}[ \\t]*${LIST_JOIN}[ \\t]*)*$`, "i");
+function adviceDuration(masked, start, end) {
+  if (end - start > 3 || !DURATION_AFTER.test(masked.slice(end, end + 120))) return false;
+  const before = masked.slice(Math.max(0, start - 400), start);
+  if (!SETTING_BEFORE.test(before)) return false;
+  const cut = Math.max(before.lastIndexOf("\n"), ...[". ", "! ", "? ", ": ", "; "].map((p) => { const i = before.lastIndexOf(p); return i < 0 ? -1 : i + 1; }));
+  const opener = before.slice(cut + 1).replace(/^[\s>*_\-+|]*(?:\d{1,3}[.)])?[\s*_]*/, "");
+  const verb = /^([A-Za-z]+)\b/.exec(opener);
+  return !!verb && /^[A-Z]/.test(verb[1]) && ADVICE_VERBS.has(verb[1].toLowerCase());
+}
+
 function suffixOf(raw) {
   const s = String(raw || "").trim().toLowerCase().replace(/\s+/g, " ");
   if (!s) return { kind: "plain", scale: 1 };
@@ -181,6 +220,7 @@ export function extractClaims(prose, limit = Infinity) {
     if (plain && Math.abs(base) <= SMALL_COUNT_MAX) continue;              // small tallied count
     if (plain && afterName(masked, m.index)) continue;                     // Microsoft 365, Route 53
     if (plain && /^\d{4}$/.test(digits) && base >= 1900 && base <= 2100) continue; // a year
+    if (plain && adviceDuration(masked, m.index, end)) continue;           // "Set an alert at 30 and 14 days"
     // The written precision: one unit of the last digit. A plain or currency
     // integer ending in two or more zeros (1,200; $50,000) reads as rounded to
     // that place, and takes half a unit either way, not truncation. A
@@ -306,7 +346,8 @@ const ROW_NUM = /(\d{1,3}(?:,\d{3})+(?!\d)|\d+)(\.\d+)?(\s?%)?/g;
 function rowNumbers(line) {
   if (line.length > SUM_LINE_MAX_CHARS || !/\d/.test(line)) return null;
   let t = line;
-  for (const re of ROW_NOISE) { re.lastIndex = 0; t = t.replace(re, " "); }
+  const labels = [];
+  for (const re of ROW_NOISE) { re.lastIndex = 0; t = t.replace(re, (x) => { labels.push(x.replace(/\s+/g, "")); return " "; }); }
   const nums = [];
   let shape = "";
   let at = 0;
@@ -321,25 +362,16 @@ function rowNumbers(line) {
   }
   if (nums.length < 2) return null;
   shape = (shape + t.slice(at)).replace(/\p{L}+/gu, "a").replace(/\s+/g, " ").trim();
-  return { nums, shape };
+  return { nums, shape, label: labels.join("|") };
 }
 
-// Which of `cands` ({ lo, hi }, sorted by lo) equal the sum of one column over
-// SUM_ROWS_MIN..SUM_ROWS_MAX consecutive rows of the same shape. Prefix sums
-// per run: each row costs its width times the rows behind it (at most
-// SUM_ROWS_MAX - 1), and SUM_BUDGET bounds the comparisons in all.
-function columnSumHits(parts, cands) {
-  const hit = new Set();
-  if (!cands.length) return hit;
-  const los = cands.map((c) => c.lo);
-  const span = cands.reduce((a, c) => Math.max(a, c.hi - c.lo), 0);
+// Every window of SUM_ROWS_MIN..SUM_ROWS_MAX consecutive rows of the same
+// shape, newest row last: `onWindow(sums)` gets the window's column sums and
+// stops the walk by answering true.
+// Prefix sums per run: each row costs its width times the rows behind it (at
+// most SUM_ROWS_MAX - 1), and SUM_BUDGET bounds the column sums read in all.
+function walkColumnWindows(parts, onWindow) {
   let budget = SUM_BUDGET;
-  const check = (s) => {
-    if (!Number.isFinite(s)) return;
-    let a = 0, b = los.length;
-    while (a < b) { const mid = (a + b) >> 1; if (los[mid] <= s) a = mid + 1; else b = mid; }
-    for (let k = a - 1; k >= 0 && los[k] >= s - span; k--) if (s < cands[k].hi) hit.add(k);
-  };
   for (const text of parts) {
     let prefix = [];   // prefix sums of the current run, the last SUM_ROWS_MAX + 1
     let width = 0;
@@ -358,13 +390,156 @@ function columnSumHits(parts, cands) {
       if (prefix.length > SUM_ROWS_MAX + 1) prefix.shift();
       for (let back = SUM_ROWS_MIN; back < prefix.length; back++) {
         const before = prefix[prefix.length - 1 - back];
-        for (let c = 0; c < width; c++) check(next[c] - before[c]);
+        if (onWindow(next.map((x, c) => x - before[c]))) return;
         budget -= width;
-        if (budget <= 0 || hit.size === cands.length) return hit;
+        if (budget <= 0) return;
       }
     }
   }
+}
+
+// A sorted lookup over candidates ({ lo, hi }, sorted by lo): the indexes of
+// the candidates whose range holds `s`.
+function rangeLookup(cands) {
+  const los = cands.map((c) => c.lo);
+  const span = cands.reduce((a, c) => Math.max(a, c.hi - c.lo), 0);
+  return (s, hit) => {
+    if (!Number.isFinite(s)) return;
+    let a = 0, b = los.length;
+    while (a < b) { const mid = (a + b) >> 1; if (los[mid] <= s) a = mid + 1; else b = mid; }
+    for (let k = a - 1; k >= 0 && los[k] >= s - span; k--) if (s < cands[k].hi) hit.add(k);
+  };
+}
+
+// Which of `cands` equal the sum of one column over a window of rows.
+function columnSumHits(parts, cands) {
+  const hit = new Set();
+  if (!cands.length) return hit;
+  const check = rangeLookup(cands);
+  walkColumnWindows(parts, (sums) => {
+    for (const s of sums) check(s, hit);
+    return hit.size === cands.length;
+  });
   return hit;
+}
+
+// Every whole group of consecutive rows (SUM_ROWS_MIN..SUM_ROWS_MAX rows of
+// one shape with the same `keyOf`, from its first row to its last, never a
+// window inside a group): `onGroup(sums, rows)` gets its column sums and its
+// rows, and stops the walk by answering true. A group longer than
+// SUM_ROWS_MAX is not read; SUM_BUDGET bounds the cells summed in all.
+function walkWholeGroups(parts, keyOf, onGroup) {
+  let budget = SUM_BUDGET;
+  for (const text of parts) {
+    let group = [];
+    let over = false;   // the group ran past SUM_ROWS_MAX rows: not read
+    let stop = false;
+    const close = () => {
+      if (!over && group.length >= SUM_ROWS_MIN) {
+        const width = group[0].nums.length;
+        const sums = new Array(width).fill(0);
+        for (const r of group) for (let c = 0; c < width; c++) sums[c] += r.nums[c];
+        budget -= group.length * width;
+        stop = onGroup(sums, group.map((r) => r.nums)) === true;
+      }
+      group = [];
+      over = false;
+    };
+    let from = 0;
+    while (from <= text.length && budget > 0 && !stop) {
+      let to = text.indexOf("\n", from);
+      if (to < 0) to = text.length;
+      const row = rowNumbers(text.slice(from, to));
+      from = to + 1;
+      if (!row || keyOf(row) == null) { close(); continue; }
+      if (group.length && (row.shape !== group[0].shape || keyOf(row) !== keyOf(group[0]))) close();
+      if (stop) return;
+      if (group.length < SUM_ROWS_MAX) group.push(row); else over = true;
+    }
+    if (!stop) close();
+    if (stop || budget <= 0) return;
+  }
+}
+
+// GROUP TOTAL: a figure of three significant digits written at a scale
+// ("$3.98M") is traced only as the total of one column over a whole group of
+// consecutive rows of one shape that carry the same dates and citations (the
+// sales one filing reports on one day), from its first row to its last: never
+// a window inside a group or across two. Four or more significant digits go
+// through the column sum above.
+export const GROUP_SIG_MIN = 3;
+function groupSumHits(parts, cands) {
+  const hit = new Set();
+  if (!cands.length) return hit;
+  const check = rangeLookup(cands);
+  walkWholeGroups(parts, (r) => r.label || null, (sums) => {
+    for (const s of sums) check(s, hit);
+    return hit.size === cands.length;
+  });
+  return hit;
+}
+const groupCandidate = (c) => (c.kind === "currency" || c.kind === "scaled") && c.scale >= 1e3 && !c.rounded && c.sigDigits === GROUP_SIG_MIN;
+
+// SHARE OF A STATED TOTAL: a percentage equal (rounded to its written
+// precision) to one row's figure over its column's total, where the rows are a
+// whole run of one shape (from its first row to its last), the total is itself
+// written in the material (a TOTALS line holds the sum of the per-person
+// rows), has SHARE_TOTAL_SIG_MIN or more significant digits, and is the sum of
+// two or more figures that are not zero; the report itself must write both the
+// row's figure and the total. A share of a total the material never states, of
+// a window inside a run, or of figures the report does not write, is not
+// traced.
+export const SHARE_TOTAL_SIG_MIN = 4;
+const sigDigitsOf = (x) => String(Math.abs(x)).replace(".", "").replace(/^0+/, "").replace(/0+$/, "").length;
+function shareHits(parts, cands, raw, written) {
+  const hit = new Set();
+  if (!cands.length) return hit;
+  const check = rangeLookup(cands);
+  walkWholeGroups(parts, () => "", (sums, rows) => {
+    for (let c = 0; c < sums.length; c++) {
+      const total = sums[c];
+      if (!(total > 0) || !Number.isFinite(total) || sigDigitsOf(total) < SHARE_TOTAL_SIG_MIN) continue;
+      if (rows.filter((r) => r[c] > 0).length < 2) continue;
+      const eps = total * 1e-9;
+      if (!written.has(total) || !anyIn(raw, total - eps, total + eps)) continue;
+      for (const r of rows) if (r[c] > 0 && written.has(r[c])) check((100 * r[c]) / total, hit);
+    }
+    return hit.size === cands.length;
+  });
+  return hit;
+}
+
+// Every number the report writes as digits, outside citations, code and
+// dates (the masked prose), at face value: the operands a share or a rest may
+// be derived from.
+function writtenNumbers(prose) {
+  const set = new Set();
+  const t = mask(String(prose || "").slice(0, PROSE_MAX_CHARS));
+  const re = /(\d{1,3}(?:,\d{3})+(?!\d)|\d+)(\.\d+)?/g;
+  let m;
+  while ((m = re.exec(t))) set.add(Number(m[1].replace(/,/g, "") + (m[2] || "")));
+  return set;
+}
+
+// PART OF A COUNT: the material writes "20 of 91" (records shown of those
+// matching): the rest (71) and either part as a percentage of the whole are
+// traced. Only "N of M" with digits on both sides, M larger than N, and both
+// written in the report too ("the 20 most recent of 91 ... the 71 not shown").
+const OF_PAIR_RE = /(?<![\w.,$\u2013-])(\d{1,3}(?:,\d{3})+|\d{1,9})[ \t]+(?:out[ \t]+)?of[ \t]+(\d{1,3}(?:,\d{3})+|\d{1,9})(?![\w.%]|,\d)/g;
+function ofPairValues(parts, written) {
+  const rest = [], pct = [];
+  for (const t of parts) {
+    OF_PAIR_RE.lastIndex = 0;
+    let m;
+    while ((m = OF_PAIR_RE.exec(t))) {
+      const n = Number(m[1].replace(/,/g, "")), total = Number(m[2].replace(/,/g, ""));
+      if (!(total > n) || n < 0 || !written.has(n) || !written.has(total)) continue;
+      rest.push(total - n);
+      pct.push((100 * n) / total, (100 * (total - n)) / total);
+    }
+  }
+  const sorted = (a) => { const f = Float64Array.from(a); f.sort(); return f; };
+  return { rest: sorted(rest), pct: sorted(pct) };
 }
 
 // A claim that may be a column sum: not a percentage, basis points or a
@@ -467,7 +642,8 @@ export function maskWithheldNames(prose, names) {
  */
 export function checkReportGrounding(prose, grounding, { cap = GROUNDING_CLAIM_CAP, withheldNames = null } = {}) {
   try {
-    const claims = extractClaims(withheldNames ? maskWithheldNames(prose, withheldNames) : prose, cap);
+    const scanned = withheldNames ? maskWithheldNames(prose, withheldNames) : prose;
+    const claims = extractClaims(scanned, cap);
     const found = claims.total;
     const { pool, raw, parts } = groundingIndex(grounding);
     // The plain match first; the derived forms only for what it left.
@@ -494,6 +670,43 @@ export function checkReportGrounding(prose, grounding, { cap = GROUNDING_CLAIM_C
           const summed = new Set([...hits].map((k) => cands[k].claim));
           left = left.filter((c) => !summed.has(c));
           derivedSupported += summed.size;
+        }
+      }
+      // A derived ratio or rest is read at the claim's written precision by
+      // rounding only: "92%" is 91.5 up to 92.5, "71" is 71.
+      const written = writtenNumbers(scanned);
+      const rounding = (c) => { const v = Math.abs(c.value); const eps = Math.max(v, 1) * 1e-9; return { lo: v - c.unit / 2 - eps, hi: v + c.unit / 2 + eps, claim: c }; };
+      const groups = left.filter(groupCandidate).map((c) => { const v = Math.abs(c.value); const eps = Math.max(v, 1) * 1e-9; return { lo: v - c.unit / 2 - eps, hi: v + c.unit + eps, claim: c }; });
+      if (groups.length) {
+        groups.sort((a, b) => a.lo - b.lo);
+        const hits = groupSumHits(parts, groups);
+        if (hits.size) {
+          const grouped = new Set([...hits].map((k) => groups[k].claim));
+          left = left.filter((c) => !grouped.has(c));
+          derivedSupported += grouped.size;
+        }
+      }
+      if (left.length) {
+        const pairs = ofPairValues(parts, written);
+        if (pairs.rest.length) {
+          const before = left.length;
+          left = left.filter((c) => {
+            const w = rounding(c);
+            if (c.kind === "pct") return !anyIn(pairs.pct, w.lo, w.hi);
+            if (c.kind === "plain" && c.base === Math.trunc(c.base)) return !anyIn(pairs.rest, w.lo, w.hi);
+            return true;
+          });
+          derivedSupported += before - left.length;
+        }
+      }
+      const shares = left.filter((c) => c.kind === "pct" && Math.abs(c.value) <= 100).map(rounding);
+      if (shares.length) {
+        shares.sort((a, b) => a.lo - b.lo);
+        const hits = shareHits(parts, shares, raw, written);
+        if (hits.size) {
+          const shared = new Set([...hits].map((k) => shares[k].claim));
+          left = left.filter((c) => !shared.has(c));
+          derivedSupported += shared.size;
         }
       }
     }
@@ -683,7 +896,7 @@ export function combineGrounding(parts) {
 /** Whether report pages show groundingNote to people. Off unless
  *  REPORT_GROUNDING_NOTE=on: the JSON field is always there for agents, and
  *  the sentence for people waits until the flag rate on real reports is known
- *  (a correct derived figure, such as a sum, is flagged too). */
+ *  (a correct figure derived another way, such as a difference, is listed too). */
 export function groundingNoteShown() { return String(process.env.REPORT_GROUNDING_NOTE || "").trim().toLowerCase() === "on"; }
 
 /** The note for a report page when REPORT_GROUNDING_NOTE is on, else null. */
@@ -691,17 +904,24 @@ export function shownGroundingNote(g) { return groundingNoteShown() ? groundingN
 
 /** The sentence a person reads under a report's title, or null when the
  *  check found nothing to say. Built from the field, so every surface that
- *  shows it says the same thing. */
+ *  shows it says the same thing. It says what the check reads: the figures
+ *  only (not names, dates or wording), each found as written or as one of the
+ *  derived forms the check recomputes (a column total, a share of a stated
+ *  total, the rest of a stated count, a table's stated unit); and that a
+ *  figure it could not find may be another calculation, a general fact (a
+ *  protocol's default) or an error. */
+export const GROUNDING_NOTE_SCOPE = "The check reads figures only, not names, dates or wording.";
 export function groundingNote(g) {
   if (!g || typeof g !== "object") return null;
   const n = Number(g.unsupportedCount) || 0;
   if (g.verdict === "unsupported_numbers" && n > 0) {
     const shown = (Array.isArray(g.unsupported) ? g.unsupported : []).slice(0, 5).map((u) => String(u?.text || "")).filter(Boolean);
     const list = shown.length ? `: ${shown.join(", ")}${n > shown.length ? ", and others" : ""}` : "";
-    return `An automatic check could not trace ${n === 1 ? "one figure" : `${n} figures`} in this report to the data it was written from${list}. ${n === 1 ? "It may be derived from that data or may be an error" : "They may be derived from that data or may be errors"}; check ${n === 1 ? "it" : "them"} against the sources before relying on ${n === 1 ? "it" : "them"}.`;
+    const one = n === 1;
+    return `An automatic check looked for each figure in this report in the data it was written from, as written or as a total, share, remainder or table unit it could recompute, and did not find ${one ? "one figure" : `${n} figures`}${list}. ${one ? "It may be" : "Each may be"} another calculation from that data, a general fact or an error; check ${one ? "it" : "them"} against the sources before relying on ${one ? "it" : "them"}. ${GROUNDING_NOTE_SCOPE}`;
   }
   if (g.verdict === "ok" && g.truncated === true && Number(g.checked) > 0) {
-    return `An automatic check traced the first ${g.checked} of ${g.claimsFound} figures in this report to the data it was written from; the rest were not checked.`;
+    return `An automatic check found the first ${g.checked} of ${g.claimsFound} figures in this report in the data it was written from; the rest were not checked. ${GROUNDING_NOTE_SCOPE}`;
   }
   return null;
 }

@@ -74,12 +74,17 @@ Site:
 
 ### 2026-12-13 (Report figures traced through totals and statement units)
 Reports:
-- A report's `grounding` check traces two kinds of derived figure to the
-  evidence: a total of one column over 2 to 15 consecutive rows (four or more
-  significant digits, never a percentage), and a figure written in millions,
-  billions or thousands that a statement table headed in that unit holds as
-  written. Both are counted in a new `derivedSupported` field; a ratio or a
-  difference of two figures is still listed as untraced.
+- A report's `grounding` check traces derived figures to the evidence: a total
+  of one column over 2 to 15 consecutive rows (four or more significant digits,
+  never a percentage), the total of one dated filing's rows written at a scale
+  ("$3.98M"), a figure written in millions, billions or thousands that a
+  statement table headed in that unit holds as written, a percentage share of
+  a total the evidence states, and the rest of a count the evidence writes as
+  "20 of 91". Each is counted in a new `derivedSupported` field; any other
+  ratio or difference is still listed as untraced.
+- A recommendation's own alert days ("set an alert at 30 and 14 days") are not
+  read as figures, and the note a report page can show says what the check
+  reads: figures only, as written or recomputed.
 
 ## v2.28.4 - 2026-12-13
 
