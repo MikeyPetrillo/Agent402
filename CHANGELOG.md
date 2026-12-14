@@ -259,6 +259,15 @@ Index:
   domain, or a note we name in our reply, served on the origin. An issue on
   our repository no longer asks for a removal.
 
+### 2026-12-14 (Payment options led by the wallet's network)
+Payments:
+- A wallet that names its network in the `X-Agent402-Network` request
+  header (a chain name such as `celo`, or a CAIP-2 id) gets a 402 whose
+  payment options lead with that network's, including one the 16-option limit
+  would leave out; a header that names no network the route offers is
+  ignored and the 402 is the standard one. agent402-client and agent402-mcp
+  send it on paid calls when they know the wallet's network.
+
 ## v2.28.4 - 2026-12-13
 
 ### 2026-12-13 (UK company register)

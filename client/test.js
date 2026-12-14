@@ -2097,6 +2097,38 @@ const fakeRouter = () => {
   ok(typedOnly.walletAddress === null, "a Gateway signer that cannot sign a message names no wallet");
 }
 
+// Offline: the wallet's network rides paid calls as X-Agent402-Network (the
+// server's tailored 402 leads with it). Never on a free read; the option, else
+// the first network withNetworkPreference set on the x402Client; a value that
+// is not a chain name or a CAIP-2 id is never sent.
+{
+  const { NETWORK_HINT_HEADER, networkHintValue, withNetworkPreference: prefer } = await import("./index.js");
+  const seen = [];
+  const grab = async (url, init) => { seen.push(init?.headers?.[NETWORK_HINT_HEADER] ?? null); return { ok: true, status: 200, json: async () => ({ endpoints: [] }), headers: new Headers() }; };
+  const cheap = () => new Map([["cheap", { method: "POST", path: "/api/cheap", computePayable: false, price: "$0.01" }]]);
+  ok(NETWORK_HINT_HEADER === "X-Agent402-Network", "the hint header's name");
+  ok(networkHintValue("Celo") === "celo" && networkHintValue("eip155:42220") === "eip155:42220" && networkHintValue(" solana ") === "solana", "a chain name is sent lowercase, a CAIP-2 id as given");
+  ok(["", "x".repeat(81), "base,celo", "base; q=1", "<x>", 7, null].every((v) => networkHintValue(v) === null), "a value that is not a chain name or an id is never sent");
+  const c = new Agent402({ baseUrl: "https://seller.example", cache: false, fetch: grab, fetchImpl: grab, network: "Celo" });
+  await c._loadCatalog();
+  ok(seen.length >= 1 && seen.every((v) => v === null), "a free read carries no network hint");
+  seen.length = 0;
+  c._catalog = cheap();
+  await c.call("cheap");
+  ok(seen.length >= 1 && seen.every((v) => v === "celo"), `every request of the paid call names the network (${JSON.stringify(seen)})`);
+  seen.length = 0;
+  const x402 = prefer({ createPaymentPayload: async (pr) => pr, registerPolicy() { return this; }, onBeforePaymentCreation() { return this; }, onAfterPaymentCreation() { return this; } }, ["ink", "base"]);
+  const viaPref = new Agent402({ baseUrl: "https://seller.example", cache: false, fetch: grab, fetchImpl: grab, x402Client: x402 });
+  viaPref._catalog = cheap();
+  await viaPref.call("cheap").catch(() => {});
+  ok(viaPref.networkHint === "ink" && seen.some((v) => v === "ink"), `withNetworkPreference's first network is the hint (${JSON.stringify(seen)})`);
+  seen.length = 0;
+  const none = new Agent402({ baseUrl: "https://seller.example", cache: false, fetch: grab, fetchImpl: grab });
+  none._catalog = cheap();
+  await none.call("cheap");
+  ok(none.networkHint === null && seen.every((v) => v === null), "with no network named the paid call carries no hint");
+}
+
 // Offline: a slow route (async.recommended on its /api/pricing row) is sent
 // with Prefer: respond-async and collected from its job link: 202, then
 // polling that honors Retry-After, then the route's 200 with its receipt

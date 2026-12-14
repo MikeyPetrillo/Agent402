@@ -39,6 +39,7 @@
 // and server.js mounts neither half; every text surface that describes the
 // compact header reads the same switch (paymentRequiredCompactEnabled).
 import { isGatewayBatchedPayment } from "./gateway-wire.js";
+import { NETWORK_HINT_HEADER } from "./network-hint.js";
 
 /** The request header that asks for the compact header. */
 export const COMPACT_REQUEST_HEADER = "X-Payment-Compact";
@@ -49,6 +50,9 @@ export const COMPACT_REQUEST_EXAMPLE = `${COMPACT_REQUEST_HEADER}: 1`;
 export const COMPACT_HEADER_MAX_BYTES = 7500;
 /** The request headers that decide which header a 402 carries. */
 export const COMPACT_VARY = Object.freeze([COMPACT_REQUEST_HEADER, "User-Agent"]);
+/** The request headers past COMPACT_VARY that choose a 402's accepts: the
+ *  wallet's network hint (src/network-hint.js). */
+export const NETWORK_HINT_VARY = Object.freeze([NETWORK_HINT_HEADER]);
 /** The primary network: Base. */
 export const PRIMARY_NETWORK = "eip155:8453";
 /** The extensions the compact header keeps: the Bazaar listing and the
@@ -90,12 +94,12 @@ const isPlainExact = (a) => isPlainObject(a) && a.scheme === "exact" && !isGatew
  * may still reach `maxBytes` when the primary accept alone does not fit; it is
  * then the smallest offer that can be paid from.
  */
-export function compactPaymentRequired(pr, maxBytes = COMPACT_HEADER_MAX_BYTES) {
+export function compactPaymentRequired(pr, maxBytes = COMPACT_HEADER_MAX_BYTES, { primaryNetwork = PRIMARY_NETWORK } = {}) {
   if (!isPlainObject(pr) || !Array.isArray(pr.accepts) || !isPlainObject(pr.resource)) return null;
   if (encode(pr).length < maxBytes) return null;
   const exact = pr.accepts.filter(isPlainExact);
   if (!exact.length) return null;
-  const primary = exact.find((a) => a.network === PRIMARY_NETWORK) || exact[0];
+  const primary = exact.find((a) => a.network === primaryNetwork) || exact.find((a) => a.network === PRIMARY_NETWORK) || exact[0];
   const ext = isPlainObject(pr.extensions) ? pr.extensions : {};
   const keptKeys = Object.keys(ext).filter((k) => KEPT_EXTENSIONS.includes(k));
   const extensions = keptKeys.length ? Object.fromEntries(keptKeys.map((k) => [k, ext[k]])) : undefined;
@@ -144,7 +148,9 @@ export function paymentRequiredCompactMiddleware() {
         if (!res.headersSent) {
           const current = res.getHeader("PAYMENT-REQUIRED");
           if (typeof current === "string" && current) {
-            res.setHeader("Vary", mergeVary(res.getHeader("Vary")));
+            // The tailored 402 (src/network-hint.js) is chosen by the network
+            // hint header too, so every 402 varies on it as well.
+            res.setHeader("Vary", mergeVary(mergeVary(res.getHeader("Vary")), NETWORK_HINT_VARY));
             const mark = res[COMPACT];
             const status = Number(args[0]) || res.statusCode;
             if (mark && status === 402 && mark.full === current && typeof mark.compact === "string" && mark.compact) {

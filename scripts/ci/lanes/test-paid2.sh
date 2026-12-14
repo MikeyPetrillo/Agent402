@@ -65,6 +65,8 @@ t node scripts/test-challenge-size-sessions.js
 t node scripts/test-402-header-budget.js
 # Every route's 402 holds at most 16 accepts (the x402 validator's cap) on production's rails and on the widest rail set, and upto is offered only where the settled amount can be lower than the signed one (boots a paid server - offline)
 t node scripts/test-accepts-cap.js
+# The tailored 402: a wallet that names its network (X-Agent402-Network) gets that network's accepts first, a rail the cap cuts offered to it and paid through a stub facilitator with and without the hint; no hint, garbage and retired hints get the standard 402 byte for byte; every 402 varies on the hint (boots a paid server - offline)
+t node scripts/test-tailored-402.js
 t node scripts/test-402-proxy-buffers.js
 # Naming Gateway batched networks past arc and base, with every rail on: no offer leaves any route, every other accept is unchanged, every 402 stays in budget (boots two paid servers - offline)
 t node scripts/test-gateway-extra-networks-402.js

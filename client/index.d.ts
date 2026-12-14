@@ -55,6 +55,8 @@ export interface Agent402Options {
   userAgent?: string;
   /** The signer of the EVM wallet this client pays from (a viem account: address and signMessage). Its address is sent as X-Agent402-Wallet on paid calls, with a fresh X-Agent402-Wallet-Proof signed for that host and route, so a seller can quote a returning wallet its price on that call. A Gateway signer that can sign a message is used when omitted. */
   walletSigner?: { address: string; signMessage(args: { message: string }): Promise<string> };
+  /** The network the wallet pays on (a chain name such as "celo", or a CAIP-2 id), sent as X-Agent402-Network on paid calls so the 402 leads with that network's accepts. Defaults to the first network withNetworkPreference set on x402Client. */
+  network?: string | null;
   /** Refuse a TLS chain through a distrusted intermediate CA (default true). */
   tlsDistrust?: boolean;
   /** Resend the SDK's own request once on a connection reset, and with x402Client a paid request with the payment already signed (default true). */
@@ -315,6 +317,10 @@ export class AsyncJobPendingError extends Agent402Error {
 export const WALLET_HINT_HEADER: "X-Agent402-Wallet";
 /** The request header that proves the named wallet: `<unix seconds>.<signature>`. */
 export const WALLET_PROOF_HEADER: "X-Agent402-Wallet-Proof";
+/** The request header a paid call names its wallet's network in. */
+export const NETWORK_HINT_HEADER: "X-Agent402-Network";
+/** The hint value sent for a chain name or CAIP-2 id, or null when it is not one. */
+export function networkHintValue(network: string): string | null;
 /** The text a wallet signs (EIP-191) to prove it for one host and route at `time` (unix seconds). */
 export function walletProofMessage(args: { host: string; route: string; wallet: string; time: string | number }): string;
 export const DEFAULT_BASE_URL: string;

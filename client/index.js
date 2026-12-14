@@ -149,6 +149,22 @@ const EVM_ADDR = /^0x[0-9a-fA-F]{40}$/;
 export const WALLET_HINT_HEADER = "X-Agent402-Wallet";
 /** The request header that proves the named wallet: `<unix seconds>.<signature>`. */
 export const WALLET_PROOF_HEADER = "X-Agent402-Wallet-Proof";
+/** The request header a paid call names its wallet's network in (a chain name
+ *  or a CAIP-2 id), so a server that tailors its 402 leads with that network's
+ *  accepts. A preference only: it names no wallet and changes no price. */
+export const NETWORK_HINT_HEADER = "X-Agent402-Network";
+// Where withNetworkPreference records the preference on the client it wraps,
+// so a client built over that x402Client sends the first one as the hint.
+const NETWORK_PREFERENCE = Symbol.for("agent402.networkPreference");
+/** The hint value for a chain name or CAIP-2 id: a known chain name as its
+ *  lowercase name, anything else as given; null when it is empty, longer than
+ *  80 characters or holds a character outside letters, digits, `:`, `-`, `_`. */
+export function networkHintValue(network) {
+  if (typeof network !== "string") return null;
+  const t = network.trim();
+  if (!t || t.length > 80 || !/^[A-Za-z0-9:_-]+$/.test(t)) return null;
+  return Object.prototype.hasOwnProperty.call(NETWORK_CAIP2, t.toLowerCase()) ? t.toLowerCase() : t;
+}
 /**
  * The text the wallet signs (EIP-191 personal_sign) for a proof: the server's
  * host name, the route as METHOD and path, the wallet in lowercase and the
@@ -334,7 +350,7 @@ export class Agent402 {
     maxPerCallUsd = undefined, dailyLimitUsd = null, maxPerHostUsd = null, maxTotalUsd = null, creditsKey = null, x402Client = null, mppClient = null, payNetworks = null,
     maxResponseBytes = DEFAULT_MAX_RESPONSE_BYTES, outputValidator = null,
     respondAsync = "auto", asyncTimeoutMs = DEFAULT_ASYNC_TIMEOUT_MS, onProgress = null, gateway = null, userAgent = null, retryResets = true,
-    timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS, walletSigner = null } = {}) {
+    timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS, walletSigner = null, network = null } = {}) {
     this.userAgent = userAgentOf(userAgent);
     this.respondAsync = respondAsync;
     this.gateway = normalizeGateway(gateway);
@@ -349,6 +365,10 @@ export class Agent402 {
     const canProve = (s) => !!s && typeof s.signMessage === "function" && EVM_ADDR.test(String(s.address || ""));
     this.walletSigner = canProve(walletSigner) ? walletSigner : (canProve(this.gateway?.signer) ? this.gateway.signer : null);
     this.walletAddress = this.walletSigner ? String(this.walletSigner.address) : null;
+    // The network the wallet pays on, named on paid calls (X-Agent402-Network):
+    // `network`, else the first network withNetworkPreference set on the
+    // x402Client. Never sent on a free read.
+    this.networkHint = networkHintValue(network ?? (Array.isArray(x402Client?.[NETWORK_PREFERENCE]) ? x402Client[NETWORK_PREFERENCE][0] : null));
     this.asyncTimeoutMs = numOrNull(asyncTimeoutMs) ?? DEFAULT_ASYNC_TIMEOUT_MS;
     this.onProgress = typeof onProgress === "function" ? onProgress : null;
     this.creditsKey = typeof creditsKey === "string" && /^a402_[A-Za-z0-9_-]{32,64}$/.test(creditsKey) ? creditsKey : null;
@@ -825,6 +845,7 @@ export class Agent402 {
       // send, whose signed retry resends them). A signer that cannot sign
       // sends neither.
       if (this.walletSigner && (paid || tool.computePayable === false)) Object.assign(headers, await this._walletProofHeaders(tool));
+      if (this.networkHint && (paid || tool.computePayable === false)) headers[NETWORK_HINT_HEADER] = this.networkHint;
       const { url, init: request } = requestOf(this.baseUrl, tool, params);
       if (request.headers) Object.assign(headers, request.headers);
       // A request that can carry a payment never follows a redirect: followed,
@@ -1879,6 +1900,7 @@ export function withNetworkPreference(client, networks) {
   // Every id each preference names, in preference order, once each.
   const prefs = [...new Set((networks || []).flatMap((n) => networkIdsOf(n)))];
   if (!prefs.length) return client;
+  try { client[NETWORK_PREFERENCE] = (networks || []).map(String); } catch { /* a frozen client sends no hint */ }
   const orig = client.createPaymentPayload.bind(client);
   client.createPaymentPayload = (paymentRequired) => {
     const list = Array.isArray(paymentRequired?.accepts) ? paymentRequired.accepts : [];

@@ -22,13 +22,25 @@ export const CAP_DROP_FIRST = Object.freeze([]);
  *  optional accept is built LAST (the Gateway batched accepts, the channel,
  *  CASHCAT), so a cut keeps every plain accept a stock client takes first. */
 export function capAccepts(list, dropFirst = CAP_DROP_FIRST) {
+  const max = capInForce();
   let out = list;
   for (const d of dropFirst) {
-    if (out.length <= MAX_ACCEPTS_PER_402) break;
+    if (out.length <= max) break;
     const i = out.findIndex((a) => a && a.scheme === d.scheme && a.network === d.network && !a.extra?.verifyingContract);
     if (i >= 0) out = [...out.slice(0, i), ...out.slice(i + 1)];
   }
-  return out.length > MAX_ACCEPTS_PER_402 ? out.slice(0, MAX_ACCEPTS_PER_402) : out;
+  return out.length > max ? out.slice(0, max) : out;
+}
+
+// A test seam, never read outside NODE_ENV=test: ACCEPTS_CAP_TEST_MAX (2 to
+// 16) lowers the cap, so a paid-mode boot can show what a cut does with the
+// rails a test can stand up (scripts/test-tailored-402.js). Read once.
+let capMemo = null;
+function capInForce() {
+  if (capMemo !== null) return capMemo;
+  const n = process.env.NODE_ENV === "test" ? Number(process.env.ACCEPTS_CAP_TEST_MAX) : NaN;
+  capMemo = Number.isInteger(n) && n >= 2 && n < MAX_ACCEPTS_PER_402 ? n : MAX_ACCEPTS_PER_402;
+  return capMemo;
 }
 
 // ---- What the cap removes, said out loud ------------------------------------
