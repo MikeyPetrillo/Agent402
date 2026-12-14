@@ -159,7 +159,7 @@ export function withCreditsCharge(out, line, { envelope = false } = {}) {
 /** The `_meta` key a paid result whose answer was streamed names its kept
  *  receipt's address under (GET answers the signed receipt). */
 export const MCP_RECEIPT_URL_META = "tools.agent402/receipt-url";
-import { exactUsd, mediaOf } from "./credits-jobs.js";
+import { exactUsd, mediaOf, mayCancel } from "./credits-jobs.js";
 import { packCoverageLines } from "./credits-coverage.js";
 import { mppMethodsSummary, mppOfferGateClauseIfOffered } from "./mpp-offers.js";
 import { decideUpgradeOffer } from "./tools/decide-kit.js";
@@ -2842,11 +2842,15 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
    * tasks/get, tasks/update and tasks/cancel, in the ext-tasks wire shape.
    * Returns a complete JSON-RPC response object (never throws).
    *
-   * Access control: this connector is authless, so there is no authorization
-   * context to bind a task to. The spec's instruction for exactly that case is
-   * a high-entropy task id treated as the bearer (24 random bytes here) plus a
+   * Access control: a task started without a sign-in has no authorization
+   * context to bind it to. The spec's instruction for exactly that case is a
+   * high-entropy task id treated as the bearer (24 random bytes here) plus a
    * short TTL - the same model as /r/:sessionId. The 2026-07-28 extension has
    * no tasks/list, so there is no enumeration surface to withhold.
+   * A long call paid from credits is started under a connector grant, and its
+   * id is also the result link the person may share: tasks/get reads it by id
+   * (what the link's page shows), and tasks/cancel is honored only from a
+   * grant on the key that started it (`mayCancel`, src/credits-jobs.js).
    */
   // tasks/get carries the job's progress (src/job-progress.js) in
   // _meta["org.agent402/progress"]: status queued|running|succeeded|failed,
@@ -2864,7 +2868,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     return out;
   }
 
-  async function handleTaskRpc(body) {
+  async function handleTaskRpc(body, req = null) {
     const id = body?.id ?? null;
     const err = (code, message, data) => ({ jsonrpc: "2.0", id, error: { code, message, ...(data ? { data } : {}) } });
     const okResult = (result) => ({ jsonrpc: "2.0", id, result });
@@ -2891,6 +2895,11 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
 
     if (body.method === "tasks/get") return okResult(withTaskProgress(detailedTask(rec), rec));
     if (body.method === "tasks/cancel") {
+      // A credits run is canceled only by the balance that started it: its
+      // link (the same id) is shared to show the result, never to end the run.
+      if (credits && !mayCancel(rec, creditsLoopback ? req?.mcpCreditsGrant || null : null)) {
+        return err(TASK_INVALID_PARAMS, "Failed to cancel task: only the account that started this run can cancel it");
+      }
       // Cooperative and eventually consistent: we abort the live run, which
       // makes the paid request a non-200 and CANCELS settlement.
       try { await (credits ? creditsJobs : tasks).cancel(taskId); } catch { return err(TASK_INTERNAL_ERROR, "Internal error canceling task"); }
@@ -3021,7 +3030,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       if (refusal) return writeWebResponse(res, refusal, lac.signal);
     }
     if (tasks && isTaskMethod(req.body?.method)) {
-      const handled = await handleTaskRpc(req.body);
+      const handled = await handleTaskRpc(req.body, req);
       // 2026-07-28 HTTP: a missing required client capability is a 400; every
       // other task answer, and every answer to a 2025-era request, is a 200.
       return res.status(modern && handled.error?.code === TASK_MISSING_CAPABILITY ? 400 : 200).json(handled);
