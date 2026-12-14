@@ -106,8 +106,8 @@ jobs:
           # out, because buying again would not give them a reading:
           #   - a rail never observed (a row whose switch just turned on, a leg
           #     that skips);
-          #   - a switched row (MPP on Base and on Celo, Lightning, MPP
-          #     sessions) that is behind its peers or has no recent
+          #   - a switched row (MPP on Base and on Celo, the Base payment channel,
+          #     Lightning, MPP sessions) that is behind its peers or has no recent
           #     observation: its leg skipped, and a buy does not fix a skip;
           #   - while a purchase settled within 18h, a failing rail that
           #     purchase already measured (its reading is not clearly older
@@ -116,7 +116,7 @@ jobs:
           #     attempt. A rail whose reading is older than the last purchase
           #     still buys.
           # The settlement reading comes from the same snapshot.
-          STALE_RAILS=$(printf '%s' "$SNAP" | jq -r '((.components[]? | select(.key == "settlement") | .current) // {}) as $s | (if $s.state == "operational" and ($s.ageMs | type) == "number" and $s.ageMs < 64800000 then $s.ageMs else null end) as $fresh | [.railComponents[]? | select(.current.state != "operational" and .current.reason != "never observed") | select(((.key | IN("rail_mpp", "rail_mpp-celo", "rail_lightning", "rail_mpp-session")) and .current.state == "unknown" and (.current.reason == "behind its peers" or .current.reason == "no recent observation")) | not) | select($fresh == null or ((.current.ageMs // 1e15) > $fresh + 3600000)) | .key] | join(",")' 2>/dev/null || echo none)
+          STALE_RAILS=$(printf '%s' "$SNAP" | jq -r '((.components[]? | select(.key == "settlement") | .current) // {}) as $s | (if $s.state == "operational" and ($s.ageMs | type) == "number" and $s.ageMs < 64800000 then $s.ageMs else null end) as $fresh | [.railComponents[]? | select(.current.state != "operational" and .current.reason != "never observed") | select(((.key | IN("rail_mpp", "rail_mpp-celo", "rail_base-batch", "rail_lightning", "rail_mpp-session")) and .current.state == "unknown" and (.current.reason == "behind its peers" or .current.reason == "no recent observation")) | not) | select($fresh == null or ((.current.ageMs // 1e15) > $fresh + 3600000)) | .key] | join(",")' 2>/dev/null || echo none)
           if [ -n "$STALE_RAILS" ] && [ "$STALE_RAILS" != "none" ]; then
             echo "rails not operational: $STALE_RAILS - this attempt will buy"
             # Each row's leg runs on this attempt: Celo's two (rail_celo and the
