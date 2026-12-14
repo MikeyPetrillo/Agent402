@@ -55,7 +55,7 @@ export const PAGE_HEAD_CSS = `
   @media (max-width:600px){.page-head h1{font-size:var(--fs-2xl)}.page-head .rpt-meta{flex-direction:column;align-items:flex-start}}
 `;
 export const REPORTS_CSS = `
-  .wrap{max-width:940px;margin:0 auto;padding:0 var(--gutter)}
+  .wrap{max-width:var(--container);margin:0 auto;padding:0 var(--gutter)}
   /* Classes the page scripts write (assets/js/credits-thanks.js, monitor-thanks.js,
      report-view.js): the page policy applies no style attribute. */
   .status-left{text-align:left}.status-h1-near{margin-top:var(--sp-3)}.status-act{margin-top:var(--sp-4)}
@@ -67,7 +67,10 @@ export const REPORTS_CSS = `
   .eyebrow{font-family:var(--font-mono);font-size:var(--fs-xs);font-weight:500;letter-spacing:.16em;text-transform:uppercase;color:var(--faint)}
   .eyebrow-tags{display:flex;flex-wrap:wrap;row-gap:4px}.eyebrow-tags>span{white-space:nowrap}${sepRowCss(".eyebrow-tags", 10, { balance: true })}
   .samples-list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:8px 28px;font-size:var(--fs-md);line-height:1.45}
-  .samples-list a{color:var(--ink);text-decoration:none;overflow-wrap:anywhere}.samples-list a:hover{color:var(--accent)}.samples-list b{font-weight:600}
+  .samples-list li{min-width:0}
+  /* One line per entry: a long title is cut at the column's end, whole in the link's title and on the sample page. */
+  .samples-list a{color:var(--ink);text-decoration:none;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  @media (max-width:600px){.samples-list a{white-space:normal}}.samples-list a:hover{color:var(--accent)}.samples-list b{font-weight:600}
   .hero{padding:64px 0 20px}.hero h1 em{font-style:normal;color:var(--faint)}
   .lede{font-size:var(--fs-lg);line-height:1.5;color:var(--muted);max-width:76ch;margin:16px 0 0;font-weight:300}.lede b{color:var(--ink);font-weight:500}
   .products{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:18px;margin-top:8px}
@@ -101,7 +104,8 @@ export const REPORTS_CSS = `
   .trust{display:flex;gap:20px;flex-wrap:wrap;color:var(--muted);font-size:var(--fs-md);margin-top:16px}
   .trust span{display:inline-flex;gap:7px;align-items:center;white-space:nowrap}
   .mon-offer{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px 20px;margin-top:18px;padding:14px 18px;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card)}
-  .mon-offer p{flex:1 1 380px;margin:0;font-size:var(--fs-md);line-height:1.5;color:var(--muted)}.mon-offer b{color:var(--ink);font-weight:600}.dot{width:5px;height:5px;border-radius:50%;background:var(--accent)}
+  .mon-offer p{flex:1 1 380px;margin:0;font-size:var(--fs-md);line-height:1.5;color:var(--muted);text-wrap:balance}
+  .note-items{display:block;text-wrap:balance}.note-items>span{white-space:nowrap}${sepRowCss(".note-items", 8, { balance: true })}.mon-offer b{color:var(--ink);font-weight:600}.dot{width:5px;height:5px;border-radius:50%;background:var(--accent)}
   .report{background:var(--card);border:1px solid var(--hairline);border-radius:var(--radius);padding:34px 38px;margin-top:24px}
   .report h1{font-weight:800;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.02em;margin:0 0 6px;color:var(--ink)}.report h2{font-weight:700;font-size:var(--fs-xl);letter-spacing:-.02em;margin:28px 0 8px;color:var(--ink)}.report h3{font-weight:600;font-size:var(--fs-lg);margin:20px 0 6px;color:var(--ink)}
   .report p{color:var(--muted);margin:0 0 14px;line-height:1.65}.report a{word-break:break-word;color:var(--accent)}
@@ -194,13 +198,13 @@ export function humanReportsPage(baseUrl) {
   <section class="hero">
     <div class="eyebrow eyebrow-tags"><span>one price per report</span></div>
     <h1 class="ml-h1-display">Cited reports</h1>
-    <p class="lede">Research, company due diligence, 13F breakdowns and domain audits from live data, cited to their sources, in ${REPORT_TURNAROUND}. <b>Pay once by card, nothing recurring.</b></p>
+    <p class="lede">Research, company due diligence, 13F breakdowns and domain audits from live data, cited to their sources. <span style="display:block">Ready in ${REPORT_TURNAROUND}. <b>Pay once by card, nothing recurring.</b></span></p>
     <div class="trust"><span><span class="dot"></span> Auto-refunded if a report fails</span><span><span class="dot"></span> Secure card checkout</span><span><span class="dot"></span> PDF and data tables</span></div>
-    <p class="note" id="model-note" style="margin-top:12px;max-width:76ch;">${esc(REPORT_MODEL_NOTE)}</p>
+    <p class="note" id="model-note" style="margin-top:12px;max-width:none;">${esc(REPORT_MODEL_NOTE)}</p>
     ${monitorSalesEnabled() ? `<div class="mon-offer"><p><b>Need it again when something changes?</b> A monitor watches one target and re-runs the report when the facts move. ${esc(monitorPriceLabel())}, cancel anytime.</p><a class="btn btn-secondary btn-sm" href="/monitors">See monitors →</a></div>` : ""}
     <div class="samples-strip" style="margin-top:18px;padding:14px 16px;border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);">
     <div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.08em;text-transform:uppercase;color:var(--faint);margin-bottom:8px;">read a real one first</div>
-    <ul class="samples-list">${Object.values(SAMPLES).map((x) => `<li><a href="/reports/sample/${esc(x.product)}"><b>${esc(x.label)}:</b> ${esc(shortInput(x.input))} →</a></li>`).join("")}</ul>
+    <ul class="samples-list">${Object.values(SAMPLES).map((x) => `<li><a href="/reports/sample/${esc(x.product)}" title="${esc(`${x.label}: ${x.input}`)}"><b>${esc(x.label)}:</b> ${esc(shortInput(x.input))}</a></li>`).join("")}</ul>
   </div>
 </section>
   <section>
@@ -330,8 +334,9 @@ ${R["token-brief"] ? `
         <div class="note" style="margin-top:10px;">${sampleLink("domain-audit")}<a href="/tools/domain-audit" style="color:var(--muted);">Sample output + API docs →</a></div>
       </div>
     </div>
-    <p class="note">One-time charge · card · no subscription, no auto-renew · agents buy the same reports over x402 / MPP in USDC${monitorSalesEnabled() ? ' · want it re-run on change? <a href="/monitors" style="color:var(--ink);">Monitors</a>' : ""}</p>
-    <p class="note">Free SEC filing pages, no card needed: <a href="/reports/insider" style="color:var(--ink);">insider filings by ticker</a> · <a href="/reports/fund" style="color:var(--ink);">13F holdings by fund</a> · <a href="/reports/dossier" style="color:var(--ink);">company profiles by ticker</a></p>
+    <p class="note note-items"><span>One-time card charge</span><span>no subscription, no auto-renew</span><span>agents buy the same reports over x402 or MPP in USDC</span>${monitorSalesEnabled() ? '<span><a href="/monitors" style="color:var(--ink);">Monitors</a> re-run one on change</span>' : ""}</p>
+    <p class="note">Free SEC filing pages, no card needed:</p>
+    <p class="note note-items" style="margin-top:4px;"><span><a href="/reports/insider" style="color:var(--ink);">insider filings by ticker</a></span><span><a href="/reports/fund" style="color:var(--ink);">13F holdings by fund</a></span><span><a href="/reports/dossier" style="color:var(--ink);">company profiles by ticker</a></span></p>
   </section>
 </div>
 ${ledgerFooterCompact()}
