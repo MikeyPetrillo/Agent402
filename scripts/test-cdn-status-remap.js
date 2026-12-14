@@ -56,6 +56,8 @@ async function read(r) {
     app.get("/rpc", (_req, res) => { res.status(504).json({ jsonrpc: "2.0", error: { code: -32603, message: "deadline" }, id: 7 }); });
     app.get("/reason", (_req, res) => { res.writeHead(502, "Bad Gateway", { "Content-Type": "text/plain" }); res.end("bad"); });
     app.get("/sent/:code", (req, res) => { res.status(Number(req.params.code)).json({ error: "control" }); });
+    // An async job's own loopback replay (its middleware marks the request and removes the token).
+    app.get("/replay", (req, res) => { req.asyncJobLoopback = true; res.status(502).json({ error: "replayed" }); });
     return app;
   };
   const listen = (app) => new Promise((r) => { const s = app.listen(0, "127.0.0.1", () => r(s)); });
@@ -83,6 +85,8 @@ async function read(r) {
       import("node:http").then(({ get: hget }) => hget(`${base}/reason`, { headers: CDN }, (res) => { res.resume(); res.on("end", () => resolve({ status: res.statusCode, message: res.statusMessage })); }));
     });
     ok(rr.status === 503 && rr.message === "Service Unavailable", `a reason phrase written for 502 is not sent with 503 (${rr.status} ${rr.message})`);
+    const rp = await get("/replay");
+    ok(rp.status === 502 && rp.headers.get(H) === null && rp.json?.originalStatus === undefined, `our own async job replay, even with CF-Ray: 502 as before, read in process (${rp.status})`);
     for (const code of [200, 400, 402, 404, 500, 503]) {
       const c = await get(`/sent/${code}`);
       ok(c.status === code && c.headers.get(H) === null && c.json?.originalStatus === undefined, `control ${code} through the CDN: unchanged (${c.status})`);

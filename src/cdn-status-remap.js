@@ -44,10 +44,17 @@ export function cdnStatusRemapMode(env = process.env) {
   return v === "all" || v === "off" ? v : "cdn";
 }
 
+// Our own loopback replay: the connector's marker (its verdict is kept on the
+// request), or an async job's token, which its middleware removes from the
+// headers once read and marks on the request instead.
+function ownReplay(req) {
+  if (req.asyncJobLoopback === true) return true;
+  try { return isOwnReplay(req); } catch { return true; }
+}
+
 /** Whether `req`'s answer passes through the CDN (and is not our own replay). */
 export function viaCdnRequest(req) {
-  if (!req || typeof req !== "object") return false;
-  try { if (isOwnReplay(req)) return false; } catch { return false; }
+  if (!req || typeof req !== "object" || ownReplay(req)) return false;
   return req.viaCdn === true || typeof req.headers?.["cf-ray"] === "string";
 }
 
@@ -67,7 +74,7 @@ export function withOriginalStatus(text, status) {
 /** The middleware. `applies(req)` decides per request, read when the head is written. */
 export function cdnStatusRemap({ env = process.env, applies = null } = {}) {
   const mode = cdnStatusRemapMode(env);
-  const decide = applies || (mode === "all" ? (req) => { try { return !isOwnReplay(req); } catch { return false; } } : viaCdnRequest);
+  const decide = applies || (mode === "all" ? (req) => !!req && typeof req === "object" && !ownReplay(req) : viaCdnRequest);
   return function cdnStatusRemapMiddleware(req, res, next) {
     if (mode === "off") return next();
     let verdict = null;
