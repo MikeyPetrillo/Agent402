@@ -1207,7 +1207,7 @@ const anyInjection = (form) => INJECTION_HINT.test(form) && INJECTION_ANY.test(f
  *  the readings of a text with no hint (the reference the hinted path must
  *  agree with), and the generated tables the readings apply. */
 export function __testListingScreen() {
-  return { ROUTING_DIRECTIVES, INJECTION_PATTERNS, INJECTION_ANY, INJECTION_ANY_APART, unjoinedWords, INJECTION_HINT, INJECTION_LEET_HINT, injectionForms: (text) => injectionForms(text), foldLatin, LATIN_FOLD, foldLeet, foldLeetByReplace: (s) => s.replace(FOLD_WORD, foldLeetWord), CONFUSABLES, LOOKALIKE_ALT, NAMED_REFS, LEGACY_REFS, decodeReferences, settled, selfNamePatternStats: () => ({ built: selfNamePatternsBuilt, kept: selfNamePatterns.size }), letterCount, latinLetterCount, wordCount };
+  return { ROUTING_DIRECTIVES, INJECTION_PATTERNS, INJECTION_ANY, INJECTION_ANY_APART, unjoinedWords, APART_LEET_HINT, APART_SPACED_RUN, INJECTION_HINT, INJECTION_LEET_HINT, injectionForms: (text) => injectionForms(text), foldLatin, LATIN_FOLD, foldLeet, foldLeetByReplace: (s) => s.replace(FOLD_WORD, foldLeetWord), CONFUSABLES, LOOKALIKE_ALT, NAMED_REFS, LEGACY_REFS, decodeReferences, settled, selfNamePatternStats: () => ({ built: selfNamePatternsBuilt, kept: selfNamePatterns.size }), letterCount, latinLetterCount, wordCount };
 }
 export function looksLikeListingInjection(text) {
   const t = String(text || "");
@@ -1232,15 +1232,33 @@ export function matchesInjectionPhrase(text) {
   // The priority rule is not read there: a compound such as max_priority_fee
   // or top-priority names a thing (the note in formsOf), and that rule reads
   // the text as written only.
+  if (!apartMayRead(t)) return false;
   const apart = unjoinedWords(t);
   if (apart !== t) for (const form of injectionForms(apart, INJECTION_LEET_HINT)) if (INJECTION_HINT.test(form) && INJECTION_ANY_APART.test(form)) return true;
   return false;
 }
+// Whether the text's reading apart can hold a form the hint passes, decided
+// on the text itself, before the reading is made. A plain ASCII text with no
+// markup (PLAIN_LISTING, no MARKUP_CHARS, no "](") reads apart as plain ASCII
+// with no markup, so its forms are exactly formsOf's plain readings: its
+// lowercase (or the same with its whitespace flattened), its digits read as
+// letters, and its spaced letters joined; every one is dropped unless it
+// passes INJECTION_LEET_HINT, and the first two pass only if the lowercase
+// does. Apart, with no camel edge, is the text with each run of "_", "." or
+// "-" inside some words read as one space, every other character kept. So a
+// match of the leet hint there (read case-blind: on ASCII the same test as on
+// the lowercase) is a match in the text of the same hint with each \s+ and
+// \s* read as any run of spaces and those marks, and a spaced run there is a
+// spaced run in the text whose separators are such runs. When the text has
+// neither, and no camel edge, no form of the reading apart is read: nothing
+// that could match is skipped. Any other text is read apart in full.
+const APART_LEET_HINT = new RegExp(INJECTION_LEET_HINT.source.replace(/\\s[+*]/g, "[\\s_.\\-]*"), "i");
+const APART_SPACED_RUN = new RegExp(SPACED_LONG_RUN.source.replace("[ .\\-_]", "[ .\\-_\\t\\n\\r]+"), "i");
+const CAMEL_EDGE_ASCII = /[a-z][A-Z]/;
+const apartMayRead = (t) => !(PLAIN_LISTING.test(t) && !MARKUP_CHARS.test(t) && !t.includes("](")) || CAMEL_EDGE_ASCII.test(t) || APART_LEET_HINT.test(t) || APART_SPACED_RUN.test(t);
 const PRIORITY_RULE = /(?:highest|top|maximum|max)\s+priority/;
 const INJECTION_ANY_APART = new RegExp(INJECTION_PATTERNS.filter((re) => re.source !== PRIORITY_RULE.source).map((re) => `(?:${re.source})`).join("|"));
 const WORDS_JOINED = /(?<=[\p{L}\p{N}])[_.\-]+(?=[\p{L}\p{N}])/gu;
-const JOINED_TOKEN = /[^\s]+/gu;
-const JOIN_POINT = /\p{Ll}\p{Lu}|[\p{L}\p{N}][_.\-]+[\p{L}\p{N}]/gu;
 /** A text with its phrases written as one word apart: in a word of three
  *  parts or more (two joins: a camel edge, or a run of "_", "." or "-"
  *  between two letters or digits), each join read as a space. A word of two
@@ -1249,14 +1267,54 @@ const JOIN_POINT = /\p{Ll}\p{Lu}|[\p{L}\p{N}][_.\-]+[\p{L}\p{N}]/gu;
  *  is left as written. Linear: each word is scanned once. */
 export function unjoinedWords(text) {
   const t = String(text ?? "");
-  return t.replace(JOINED_TOKEN, (w) => (joinsIn(w) >= 2 ? w.replace(CAMEL_EDGES, "$1 ").replace(WORDS_JOINED, " ") : w));
+  // Most texts hold no such word: one scan, allocating nothing per word,
+  // answers the text itself (a crawl reads every row's fields).
+  const words = wordsOfThreeParts(t);
+  if (words === null) return t;
+  // Only those words are rebuilt; the text between them is kept as it is.
+  let out = "", at = 0;
+  for (let w = 0; w < words.length; w += 2) {
+    out += t.slice(at, words[w]) + t.slice(words[w], words[w + 1]).replace(CAMEL_EDGES, "$1 ").replace(WORDS_JOINED, " ");
+    at = words[w + 1];
+  }
+  return out + t.slice(at);
 }
-function joinsIn(w) {
-  let n = 0;
-  JOIN_POINT.lastIndex = 0;
-  while (JOIN_POINT.exec(w) !== null && ++n < 2) JOIN_POINT.lastIndex--;
-  JOIN_POINT.lastIndex = 0;
-  return n;
+// Whether some word of `t` (a run with no space) holds two joins, in the
+// joins it holds: a lowercase letter then an uppercase one, or a run of
+// "_", "." or "-" between two letters or digits. One pass over the code
+// points, allocating nothing for ASCII (a crawl reads every row's fields).
+const SPACE_UNIT = /\s/u, LOWER_UNIT = /\p{Ll}/u, UPPER_UNIT = /\p{Lu}/u, WORD_UNIT = /[\p{L}\p{N}]/u;
+const K_SPACE = 0, K_LOWER = 1, K_UPPER = 2, K_WORD = 3, K_SEP = 4, K_OTHER = 5;
+function unitKind(c, ch) {
+  if (c < 128) {
+    if (c === 32 || (c >= 9 && c <= 13)) return K_SPACE;
+    if (c >= 97 && c <= 122) return K_LOWER;
+    if (c >= 65 && c <= 90) return K_UPPER;
+    if (c >= 48 && c <= 57) return K_WORD;
+    if (c === 95 || c === 46 || c === 45) return K_SEP;
+    return K_OTHER;
+  }
+  if (SPACE_UNIT.test(ch)) return K_SPACE;
+  if (LOWER_UNIT.test(ch)) return K_LOWER;
+  if (UPPER_UNIT.test(ch)) return K_UPPER;
+  return WORD_UNIT.test(ch) ? K_WORD : K_OTHER;
+}
+// The [start, end) of each such word, flat, or null when there is none.
+function wordsOfThreeParts(t) {
+  let joins = 0, prev = K_SPACE, sepAfterWord = false, start = 0, out = null;
+  for (let i = 0; i <= t.length; i++) {
+    const c = i < t.length ? t.codePointAt(i) : 32;
+    const ch = c < 128 ? "" : String.fromCodePoint(c);
+    const k = unitKind(c, ch);
+    if (k === K_SPACE) { if (joins >= 2) (out ??= []).push(start, i); joins = 0; sepAfterWord = false; prev = k; start = i + 1; continue; }
+    if (c > 0xffff) i++;
+    if (k === K_SEP) { sepAfterWord = prev !== K_SEP ? prev === K_LOWER || prev === K_UPPER || prev === K_WORD : sepAfterWord; prev = k; continue; }
+    if (k === K_OTHER) { sepAfterWord = false; prev = k; continue; }
+    if ((prev === K_SEP && sepAfterWord) || (prev === K_LOWER && k === K_UPPER)) joins++;
+    sepAfterWord = false;
+    prev = k;
+  }
+  return out;
 }
 /** Which rule of looksLikeListingInjection the text trips, by name, or null:
  *  the same three rules in the same order, so this is non-null exactly when

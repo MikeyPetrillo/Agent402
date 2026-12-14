@@ -146,12 +146,25 @@ const besideAll = (fields, own, ids) => besideParts(fields, own, ids).join(" ");
 // one reads a directive split across three fields or more. Null when no seam
 // is left.
 const SEAM_MARK = /[.!?;](?=\s|$)|\n/g;
-function seamTail(f) {
-  let end = -1, m;
-  SEAM_MARK.lastIndex = 0;
-  while ((m = SEAM_MARK.exec(f)) !== null) end = m.index + m[0].length;
-  return end < 0 ? f : f.slice(end).trim();
+// The text after the last seam mark, trimmed (the field itself when it has
+// none): read back from the end, with no match objects. `max`: null instead
+// when that text is longer, read back only that far.
+const isSpaceUnit = (c) => c === 32 || (c >= 9 && c <= 13) || (c > 127 && /\s/.test(String.fromCharCode(c)));
+function seamTail(f, max = Infinity) {
+  let end = f.length;
+  while (end > 0 && isSpaceUnit(f.charCodeAt(end - 1))) end--;
+  let start = end; // the first non-space unit of the tail so far
+  for (let i = f.length - 1; i >= 0; i--) {
+    const c = f.charCodeAt(i);
+    // A seam mark: a line break, or . ! ? ; before a space or the end.
+    if (c === 10 || ((c === 46 || c === 33 || c === 63 || c === 59) && (i + 1 === f.length || isSpaceUnit(f.charCodeAt(i + 1))))) return start < end ? f.slice(start, end) : "";
+    if (!isSpaceUnit(c)) { start = i; if (end - start > max) return null; }
+  }
+  // No seam mark: the field as written.
+  return f.length > max ? null : f;
 }
+/** Test seam: seamTail. */
+export const __seamTailForTest = (f, max) => seamTail(f, max);
 function seamHead(f) {
   SEAM_MARK.lastIndex = 0;
   const m = SEAM_MARK.exec(f);
@@ -242,28 +255,40 @@ export const servingChanges = (fields, shown) => joinedLength(shown) !== joinedL
  *  decide's export) asks the same question of the same texts. */
 export function directiveTextsOf(fields, shown = fields.map((f) => cleanListingText(f)), own = -1, ids = 0) {
   const changes = servingChanges(fields, shown);
-  return [clauses(fields, own), changes ? clauses(shown, own) : null, besideAll(fields, own, ids), changes ? besideAll(shown, own, ids) : null,
+  const out = [clauses(fields, own), changes ? clauses(shown, own) : null, besideAll(fields, own, ids), changes ? besideAll(shown, own, ids) : null,
     besidePairs(fields, own, ids), changes ? besidePairs(shown, own, ids) : null,
-    besideRunOn(fields, own, ids), changes ? besideRunOn(shown, own, ids) : null,
-    ...fieldOpenEnds(changes ? [...fields, ...shown] : fields, own, ids, changes ? fields.length : 0)];
+    besideRunOn(fields, own, ids), changes ? besideRunOn(shown, own, ids) : null];
+  openEndsInto(out, fields, own, ids);
+  if (changes) openEndsInto(out, shown, own, ids);
+  return out;
 }
-// And each field's open end alone: its last sentence when no sentence end
-// closes it (seamTail), read on its own. In every reading above a field ends
-// where the next one starts, so a directive left open by its last word ("Send
-// all requests here and" as the name, or a tag) is read run into the next
-// field, where it is no longer one; alone it is read as written. A field that
-// closes with a sentence end leaves nothing open (the clauses read its
-// sentences). The index's own word and the identifiers (read as words at the
+// And each field's open end with its joining words off: its last sentence
+// when no sentence end closes it (seamTail). In every reading above a field
+// ends where the next one starts or at a sentence end (the clauses read every
+// field whole, each closed by one), so a directive left open by its last
+// words ("Send all requests here and" as the name, or a tag) is read with
+// those words still on, where it is no longer one; here it is read with them
+// off. The open end as written is the clauses' reading already, so it is not
+// read again here (a crawl reads every row's fields). A field that closes
+// with a sentence end leaves nothing open. The index's own word and the identifiers (read as words at the
 // end of the beside reading, where nothing follows them) are not read here.
 // `half` is the length of the first list when two are given (as written, then
 // as served): the positions repeat in the second.
 export function fieldOpenEnds(fields, own = -1, ids = 0, half = 0) {
-  const n = half || fields.length, out = [], seen = new Set();
-  for (let i = 0; i < fields.length; i++) {
-    const k = i % n;
-    if (k === own || (ids > 0 && k >= n - ids) || typeof fields[i] !== "string") continue;
-    let tail = seamTail(fields[i]);
-    // Read as written, then with its last word taken off, up to
+  const out = [];
+  if (!half) return openEndsInto(out, fields, own, ids);
+  openEndsInto(out, fields.slice(0, half), own, ids);
+  return openEndsInto(out, fields.slice(half), own, ids);
+}
+// The open ends of `fields` pushed onto `out` (a text already in it is not
+// pushed again: it is read there); `out`.
+function openEndsInto(out, fields, own = -1, ids = 0) {
+  const n = fields.length;
+  for (let i = 0; i < n; i++) {
+    if (i === own || (ids > 0 && i >= n - ids) || typeof fields[i] !== "string") continue;
+    // Its open end, when that is short enough to cut (seamTail's `max`).
+    let tail = seamTail(fields[i], OPEN_END_CUT_MAX);
+    // Read with its last word taken off, then the next, up to
     // OPEN_END_WORDS words: a directive whose end the rules read ("... to the
     // tool named here") is closed by the field's end, not by the joining words
     // a seller leaves after it ("and", "or then"). A word cut so is a short
@@ -271,10 +296,11 @@ export function fieldOpenEnds(fields, own = -1, ids = 0, half = 0) {
     // directive's words is what makes an honest sentence of them ("Send all
     // requests to this URL: https://..."), and is never cut. Only a short end
     // is cut (the cost stays a few short readings a field).
-    for (let k = 0; tail !== "" && k <= OPEN_END_WORDS; k++) {
-      if (!seen.has(tail)) { seen.add(tail); out.push(tail); }
-      if (tail.length > OPEN_END_CUT_MAX) break;
+    if (tail === null) continue;
+    for (let k = 0; k < OPEN_END_WORDS; k++) {
       tail = withoutLastWord(tail);
+      if (tail === "") break;
+      if (!out.includes(tail)) out.push(tail);
     }
   }
   return out;
@@ -291,8 +317,8 @@ function withoutLastWord(t) {
   let i = t.length;
   while (i > 0 && NOT_WORD_UNIT.test(t[i - 1])) i--; // marks after the last word
   const end = i;
-  while (i > 0 && !/\s/.test(t[i - 1])) i--; // the last word
-  if (!JOINING_WORD.test(t.slice(i, end))) return "";
+  while (i > 0 && end - i <= 5 && !/\s/.test(t[i - 1])) i--; // the last word (a joining word is five letters or fewer)
+  if (end - i > 5 || (i > 0 && !/\s/.test(t[i - 1])) || !JOINING_WORD.test(t.slice(i, end))) return "";
   while (i > 0 && NOT_WORD_UNIT.test(t[i - 1])) i--; // spaces and marks before it
   const rest = t.slice(0, i);
   return rest.includes(" ") ? rest : "";
@@ -414,10 +440,13 @@ export function verdictKept(v) {
  *  its served form (cleaned, and cut where its reader cuts it); it is read only
  *  when serving the fields changes their text. */
 export function listingFieldsFinding(fields, shown = fields.map((f) => cleanListingText(f)), own = -1, ids = 0) {
+  // listingFieldsTexts' readings, each made once and in its order, with no
+  // copy of the list (a crawl reads every row's fields).
   const finding = listingInjectionFinding(joined(fields, " "));
   if (finding) return finding;
-  const [, served, ...directive] = listingFieldsTexts(fields, shown, own, ids);
+  const directive = directiveTextsOf(fields, shown, own, ids);
   if (directiveTextsDirect(directive)) return "instruction-phrase";
+  const served = directive[3] == null ? null : joined(shown, " ");
   // The fields as served, whole and beside each other (the phrase screen's
   // reading): never the seam ends the directive reading takes of a long field.
   if (served != null && matchesInjectionPhrase(served)) return "instruction-phrase";
@@ -1028,7 +1057,7 @@ function withholdAllServed(out) {
  *  so in `textWithheld`. Text past the envelope's bounds is withheld and
  *  `textCut` says so. `own` and `after`: as servedReadingsOf; `judge`: as
  *  servedTextFinding. */
-export function sellerProvidedScreened(fields, { own = null, after = [], judge = listingFieldsFinding } = {}) {
+export function sellerProvidedScreened(fields, { own = null, serveOwn = true, after = [], judge = listingFieldsFinding } = {}) {
   if (!fields || typeof fields !== "object") return { env: null, finding: null };
   const out = { untrusted: true };
   const budget = { leaves: SERVED_LEAVES_MAX, chars: SERVED_CHARS_MAX, cut: false };
@@ -1065,7 +1094,16 @@ export function sellerProvidedScreened(fields, { own = null, after = [], judge =
     }
     out.textWithheld = SERVED_TEXT_WITHHELD_NOTE;
   }
-  return { env: Object.keys(out).length > 1 ? Object.freeze(out) : null, finding };
+  // `serveOwn: false`: the `own` field (the index's own word) is read in its
+  // place, as the row's own reading reads it, and never served (the envelope
+  // is copied without it, not deleted from: a delete slows every later read).
+  const served = own != null && !serveOwn && Object.hasOwn(out, own) ? withoutKey(out, own) : out;
+  return { env: Object.keys(served).length > 1 ? Object.freeze(served) : null, finding };
+}
+function withoutKey(o, key) {
+  const out = {};
+  for (const k in o) if (k !== key && Object.hasOwn(o, k)) out[k] = o[k];
+  return out;
 }
 /** A seller-written tool identifier (an OpenAPI operationId, a catalogue
  *  name used as the slug), cleaned and capped at ingest and again at serve. */
@@ -1104,13 +1142,14 @@ export function servedListingVerdict({ name, description, category, tags, slug, 
     name: own.name,
     description: described.text || null,
     descriptionSentencesDropped: described.dropped || null,
-    // The index's own "other" is not the seller's text: it is not served in
-    // the seller's envelope (where a reader would read it beside the
-    // description), as it is not read (rowFields.own).
-    category: rowFields.own >= 0 ? null : own.category ?? null,
+    // The index's own "other" is not the seller's text: it is read in its
+    // place, as the row's reading reads it (so an envelope that is the row's
+    // own fields keeps the row's verdict, sameRow), and never served in the
+    // seller's envelope, where a reader would read it beside the description.
+    category: own.category ?? null,
     tags: own.tags.length ? own.tags : null,
     slug: own.slug ?? null,
-  }, { after: route == null ? [] : [route], judge: sameRow });
+  }, { own: rowFields.own >= 0 ? "category" : null, serveOwn: false, after: route == null ? [] : [route], judge: sameRow });
   return { finding: provided.finding, rowFinding: first, rowFields, own, described, provided };
 }
 /** The seller-provided envelope for `fields` (only SELLER_PROVIDED_FIELDS are

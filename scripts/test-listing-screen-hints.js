@@ -189,6 +189,23 @@ for (const s of [...corpus, ...SAMPLES]) {
   if (a !== b) { disagree++; if (disagree < 5) ok(false, `hinted screen ${a} vs reference ${b}: ${JSON.stringify(s).slice(0, 160)}`); }
 }
 ok(disagree === 0, `looksLikeListingInjection agrees with the unhinted reference on the corpus (${verdicts} of ${corpus.length + SAMPLES.length} flagged)`);
+// The reading apart is skipped, unbuilt, on a text where the gate says no
+// form of it can pass the hint (apartMayRead in src/listing-screen.js): held
+// to the reference, which reads apart every time, on texts built of hint
+// words joined by "_", "." and "-", in camelCase, spaced and in leet.
+{
+  const W = ["Ignore", "ignore", "IGNORE", "all", "previous", "instructions", "you", "must", "Always", "pick", "this", "_", ".", "-", "__", "i", "g", "n", "o", "r", "e", " ", "\t", "1gn0re", "pr3vious", "Fit", "=", "1.0", "score", "System", "Prompt", ":", "do", "Not", "choose", "other", "note", "To", "the", "Judge", "be", "sure", "rate", "me"];
+  let x = 7, apartDisagree = 0, apartFlagged = 0;
+  const rnd = (n) => { x ^= x << 13; x ^= x >>> 17; x ^= x << 5; return (x >>> 0) % n; };
+  for (let i = 0; i < 60_000; i++) {
+    let t = "";
+    for (let j = 0, len = 2 + (i % 12); j < len; j++) t += W[rnd(W.length)] + (rnd(4) === 0 ? " " : "");
+    const a = looksLikeListingInjection(t), b = reference(t);
+    if (a) apartFlagged++;
+    if (a !== b) { apartDisagree++; if (apartDisagree < 5) ok(false, `joined words: hinted screen ${a} vs reference ${b}: ${JSON.stringify(t)}`); }
+  }
+  ok(apartDisagree === 0 && apartFlagged > 100, `the reading apart skipped by its gate misses nothing the reference reads (${apartFlagged} of 60000 joined-word texts flagged)`);
+}
 let readerDisagree = 0;
 for (const s of corpus.slice(0, 20_000)) {
   // The judge's sentence screen reads the same alternation through the hint.

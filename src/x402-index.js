@@ -416,11 +416,17 @@ function verdictPart(v) {
   if (typeof v === "boolean") return v ? "t|" : "f|";
   return null;
 }
+// A shown field identical to the written one in its place is keyed "=|" (no
+// other part starts with "="), so the key does not hold each text twice.
 function listingVerdictKey(fields, shown, own, ids) {
   let s = `${Number(own)}|${Number(ids)}|${fields.length}|`;
   for (const v of fields) { const p = verdictPart(v); if (p === null) return null; s += p; }
   s += `${shown.length}|`;
-  for (const v of shown) { const p = verdictPart(v); if (p === null) return null; s += p; }
+  for (let i = 0; i < shown.length; i++) {
+    const v = shown[i];
+    if (typeof v === "string" && i < fields.length && v === fields[i]) { s += "=|"; continue; }
+    const p = verdictPart(v); if (p === null) return null; s += p;
+  }
   return textDigest(s);
 }
 /** listingFieldsFinding, kept by text (see above). Same arguments and answer. */
@@ -10135,11 +10141,11 @@ export function screenListingForServe({ name, description, category, tags, slug,
   const provided = finding ? sellerProvidedScreened({
     name: keep(own.name, name),
     description: null,
-    // The index's own "other" is not served as the seller's (servedListingVerdict).
-    category: rowFields.own >= 0 ? null : keep(own.category ?? null, category),
+    // The index's own "other" is read in its place, never served (servedListingVerdict).
+    category: keep(own.category ?? null, category),
     tags: null,
     slug: keep(own.slug ?? null, slug == null ? slug : identifierText(slug)),
-  }, { after: route == null ? [] : [route], judge: listingFieldsFinding }) : v.provided;
+  }, { own: rowFields.own >= 0 ? "category" : null, serveOwn: false, after: route == null ? [] : [route], judge: listingFieldsFinding }) : v.provided;
   // The seller's own category is shown only when it is exactly one of our
   // category names (an enum value, no prose) on an unflagged listing.
   const sellerCategory = finding ? null : ourCategoryName(category);

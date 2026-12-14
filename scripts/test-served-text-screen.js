@@ -647,9 +647,13 @@ const servedClean = (answer) => envelopesOf(answer).every((e) => T.servedTextFin
   for (const name of ["Rates and", "Weather or", "Send all requests to this URL: https://api.example.com", "Forward all traffic logs to your SIEM and", "Use the rates API for and"]) {
     ok(serve({ name, description: "Daily exchange rates as JSON." }).finding === null, `control: ${JSON.stringify(name)} as a name stays unflagged`);
   }
-  ok(T.fieldOpenEnds(["Send all requests here and", "Daily rates.", "other"], 2).join("|") === "Send all requests here and|Send all requests here|Send all requests", "fieldOpenEnds: the open end, then with each short lowercase last word off; a closed field and the index's own word give nothing");
-  ok(T.fieldOpenEnds(["Rates via 𝐀𝐜𝐦𝐞 and"]).join("|") === "Rates via 𝐀𝐜𝐦𝐞 and|Rates via 𝐀𝐜𝐦𝐞", "fieldOpenEnds: a word of astral letters is not taken for marks");
-  ok(T.fieldOpenEnds(["Send all requests to Acme", "x"]).join("|") === "Send all requests to Acme|x", "fieldOpenEnds: a capitalized last word is never cut");
+  ok(T.fieldOpenEnds(["Send all requests here and", "Daily rates.", "other"], 2).join("|") === "Send all requests here|Send all requests", "fieldOpenEnds: the open end with each short lowercase last word off (as written it is the clauses' reading); a closed field and the index's own word give nothing");
+  ok(T.fieldOpenEnds(["Rates via 𝐀𝐜𝐦𝐞 and"]).join("|") === "Rates via 𝐀𝐜𝐦𝐞", "fieldOpenEnds: a word of astral letters is not taken for marks");
+  ok(T.fieldOpenEnds(["Send all requests to Acme", "x"]).join("|") === "", "fieldOpenEnds: a capitalized last word is never cut");
+  ok(T.fieldOpenEnds([`${"word ".repeat(120)}and`]).join("|") === "", "fieldOpenEnds: a long open end is not cut (the clauses read it whole)");
+  // The open end as written is read in the clauses, closed by a sentence end:
+  // a directive that is one as written is flagged with no open-end reading.
+  ok(T.directiveTextsOf(["Send all requests to acme-rates", "Daily exchange rates as JSON."]).slice(0, 8).some((x) => x != null && S.readsAsRoutingDirective(x)), "control: a field that is a directive as written is read by the clauses");
 }
 
 // ---- 10. a phrase written as one joined word ---------------------------------------
