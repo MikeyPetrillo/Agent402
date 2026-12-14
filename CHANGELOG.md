@@ -7,6 +7,15 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
+## Unreleased
+
+### Site layout
+- Pages lay out as one system: one lead measure, one prose measure, eyebrows
+  above the heading they label, rows of items that break only between items,
+  and card rows whose headings and captions line up. /revenue keeps every
+  figure as one-line items, and its Retired networks row opens to each retired
+  network's own row, always below the live rails and Lightning.
+
 ## v2.28.4 - 2026-12-13
 
 ### 2026-12-13 (UK company register)
