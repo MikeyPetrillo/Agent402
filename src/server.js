@@ -1059,7 +1059,7 @@ import { CDP_TOOLS } from "./tools/cdp-kit.js";
 import { toolPage, openapiSpec, toolList, CATEGORIES, faqPage, categoryPage, relatedTools, setToolGuidesProvider } from "./pages.js";
 import { isBinaryListing, listingMimeTypeOf, responseTypesOf } from "./tool-media-type.js";
 import { createIdempotency, implicitReplayAllowed, chargedReplayVerdict, noteChargedAfterServe, RESEND_SERVED_NOTE } from "./idempotency.js";
-import { mountMcp, mcpClientsSeenSinceBoot } from "./mcp-http.js";
+import { mountMcp, mcpClientsSeenSinceBoot, setMcpCors, isMcpPath } from "./mcp-http.js";
 import { directoryCatalog, CLAUDE_DIRECTORY_PATH } from "./claude-directory.js";
 import { claudeDirectoryPage, CLAUDE_DIRECTORY_DOCS_PATH, CLAUDE_DIRECTORY_DOCS_ROBOTS } from "./claude-directory-page.js";
 import { guidesIndex, guidePage, guideTitles, guidesNaming, BUYING_AT_VOLUME_PATH, MOVED_GUIDES } from "./guides.js";
@@ -14625,6 +14625,9 @@ app.use((err, req, res, _next) => {
   }
   // A JSON-RPC client that sent a body we cannot parse gets the spec's own
   // shape (-32700), not the site's generic 400 (probed 2026-09-22).
+  // An error on a connector path that never reached the mount (the parser
+  // runs first) carries the connector's CORS, so a browser client reads it.
+  if (isMcpPath(req.path)) setMcpCors(res);
   if (status === 400 && err?.type === "entity.parse.failed" && req.path.startsWith("/mcp")) {
     return res.status(400).json({ jsonrpc: "2.0", error: { code: -32700, message: "Parse error" }, id: null });
   }

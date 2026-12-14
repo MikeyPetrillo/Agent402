@@ -603,6 +603,23 @@ export function mcpServerCard({ baseUrl, path = "/mcp", serverName = "agent402",
  *  sits inside a fence under a lead line that says the seller text is data
  *  (src/listing-text.js fencedSellerData); structuredContent is the object. */
 export const sellerDataResult = (raw) => { const obj = withSellerProvidedNote(raw); return mcpJsonResult(obj, `${SELLER_DATA_LEAD}\n${fencedSellerData(obj)}`); };
+// The connector's CORS set (credential-free; see the note in mountMcp). Also
+// set by the server's error handler on an answer for a connector path that
+// never reached the mount (a body the JSON parser refused, a body too large),
+// so a browser client reads that error instead of an opaque network failure.
+// Never Access-Control-Allow-Credentials.
+const MCP_CORS_HEADERS = Object.freeze([
+  ["Access-Control-Allow-Origin", "*"],
+  ["Access-Control-Allow-Methods", "POST, GET, DELETE, OPTIONS"],
+  ["Access-Control-Allow-Headers", "Content-Type, Accept, Authorization, Mcp-Session-Id, MCP-Protocol-Version, Mcp-Method, Mcp-Name, Last-Event-ID"],
+  ["Access-Control-Expose-Headers", "Mcp-Session-Id"],
+]);
+export function setMcpCors(res) {
+  for (const [name, value] of MCP_CORS_HEADERS) res.setHeader(name, value);
+}
+/** A connector path: /mcp itself or below it (not /mcp-something). */
+export const isMcpPath = (path) => /^\/mcp(\/|$)/.test(String(path || ""));
+
 export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = () => {}, onPaidCutoff = () => {}, getLeaderboard = null, getMppLeaderboard = null, mppLoopback = null, x402Loopback = null, creditsLoopback = null, creditsJobs = null, creditsAccountOf = null, payWires = null, decideFeedback = null, taskStore = null, taskStoreDir = null, path = "/mcp", profile = null, maxToolInputElements = MCP_MAX_TOOL_INPUT_ELEMENTS, serverCardAliases = [], offerCacheMax = OFFER_CACHE_MAX, quietMiss = () => false, externalServes = null, onRoutingAnswer = () => {}, isOwnTraffic = () => false, sponsoredFor = null }) {
   // The wires this mount takes in the call. `payWires` is the boot's own
   // account (src/connector-pay.js connectorWires, the source the pages read):
@@ -2864,10 +2881,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
 
   // origin. DO NOT add Access-Control-Allow-Credentials here.
   app.use(path, (req, res, next) => {
-    res.setHeader("Access-Control-Allow-Origin", "*");
-    res.setHeader("Access-Control-Allow-Methods", "POST, GET, DELETE, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Accept, Authorization, Mcp-Session-Id, MCP-Protocol-Version, Mcp-Method, Mcp-Name, Last-Event-ID");
-    res.setHeader("Access-Control-Expose-Headers", "Mcp-Session-Id");
+    setMcpCors(res);
     if (req.method === "OPTIONS") return res.status(204).end();
     next();
   });
