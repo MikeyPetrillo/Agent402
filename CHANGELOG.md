@@ -9,6 +9,33 @@ Older releases, v2.11.0 and earlier, are in
 
 ## Unreleased
 
+### 2026-12-14 (Security headers and outbound checks)
+Site:
+- Pages send `Cross-Origin-Opener-Policy: same-origin-allow-popups` (except the
+  connector sign-in pages, which an app may open as a popup) and
+  `Cross-Origin-Resource-Policy: same-site`; images, badges, fonts and API
+  answers stay loadable from any site. The live view sends the main site's
+  `Strict-Transport-Security` on every answer.
+- The www and platform-host redirects decide on the request's own Host header,
+  never a forwarded one.
+- The MTA-STS policy is cached for at least a week (`max_age: 604800`), up from
+  a day.
+API:
+- A request to `/mcp` whose body is not valid JSON gets its -32700 error with
+  the connector's CORS headers, so a browser client can read it.
+- Tools that fetch a URL refuse the remaining special-use address ranges (AS112,
+  the AMT relay block, the IPv6 protocol-assignment block, the second IPv6
+  documentation block and every IPv6 address outside global unicast), and reach
+  a host that has only IPv6 addresses under the same checks. The page renderer
+  opens tunnels to ports 80 and 443 only.
+Packages:
+- agent402-tollbooth 0.14.5: the Express middleware removes the same
+  client-forgeable trust headers the reverse proxy removes, and
+  `X-Forwarded-For`, before it hands a request on, unless the request came from
+  a proxy the app trusts.
+- agent402-mcp 0.23.5: a `pay.fetch` quote is bound to the payment asset too, so
+  an offer moved to another token after the quote is refused.
+
 ### 2026-12-14 (Site layout)
 Site:
 - Pages lay out as one system: one lead measure, one prose measure, eyebrows
