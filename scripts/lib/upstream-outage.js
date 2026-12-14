@@ -332,10 +332,69 @@ export function readContentWords(status, text) {
   } catch { return ", not JSON"; }
 }
 
+// A JSON-RPC SOURCE'S OUTAGE IS READ BY A JSON-RPC CALL OF THE RUNNER'S OWN.
+// A tool that reads a chain over JSON-RPC (a POST to the node's root) and
+// answers that node's silence in its own words is listed in RPC_OUTAGE_SHAPES
+// with those words, anchored. Such an answer is excused only when ALL of
+// these hold, and fails otherwise:
+//
+//   1. the answer is the tool's listed words for the node not answering
+//      within its deadline or not being reachable (its words for a refused
+//      read are never listed: they also cover a JSON-RPC error answer to a
+//      request we built);
+//   2. the tool's own definition declares the node's host (a literal
+//      `upstreamHosts`), and the host has a read in JSON_RPC_READS;
+//   3. the runner's own keyless JSON-RPC call to that host (a fixed, cheap
+//      method, POSTed to the node's root), right now, fails: no answer within
+//      10 s, a 429, 500 and above, or a 200 that holds no result.
+//
+// If the node answers the runner, the tool failing is ours and it fails.
+export const JSON_RPC_READS = Object.freeze({
+  // The public Solana lane sol-price reads with no key (src/rpc-terms.js PUBLICNODE_RPCS.solana).
+  "solana-rpc.publicnode.com": {
+    url: "https://solana-rpc.publicnode.com",
+    body: { jsonrpc: "2.0", id: 1, method: "getSlot" },
+    answers: (text) => { try { return Number.isInteger(JSON.parse(text)?.result); } catch { return false; } },
+  },
+});
+// The tool's own words, built from CHAIN_WHY in src/tools/solana-intel-kit.js
+// (deadline and unreachable only; scripts/test-upstream-outage.js holds them equal).
+export const RPC_OUTAGE_SHAPES = Object.freeze([
+  { slug: "sol-price", status: 503, re: /^Solana token prices could not be computed: the Solana RPC (?:did not answer within its deadline|could not be reached) - retry shortly$/ },
+]);
+/** True when `slug` answered its listed words for its JSON-RPC node's silence. */
+export function isRpcOutageShape(slug, status, body) {
+  const msg = String(body?.error || "");
+  return RPC_OUTAGE_SHAPES.some((x) => x.slug === slug && x.status === status && x.re.test(msg));
+}
+/** The runner's own keyless JSON-RPC call: true when it FAILS (no answer
+ *  within 10 s, 429, 500 and above, or a 200 with no result). */
+export async function directRpcReadFails(entry) {
+  try {
+    const res = await fetch(entry.url, { method: "POST", headers: { "User-Agent": RUNNER_UA, Accept: "application/json", "Content-Type": "application/json" }, body: JSON.stringify(entry.body), signal: AbortSignal.timeout(10_000) });
+    let text = "";
+    try { text = await res.text(); } catch { /* the status is still evidence */ }
+    if (res.status >= 500 || res.status === 429) return true;
+    return res.status === 200 && !entry.answers(text);
+  } catch {
+    return true;
+  }
+}
+async function rpcOutageVerdict({ slug, root, readRpcFails, rpcReads }) {
+  if (!declaresUpstreamHosts(slug, root)) return { verdict: "fail", reason: `${slug} declares no upstream host` };
+  const hosts = [...upstreamHostsForSlug(slug, root)].filter((h) => Object.hasOwn(rpcReads, h));
+  if (!hosts.length) return { verdict: "fail", reason: `${slug} declares no JSON-RPC host the runner can read` };
+  for (const h of hosts) {
+    if (await readRpcFails(rpcReads[h])) return { verdict: "upstream", hosts: [h], evidence: `${slug} declares ${h}, which fails the runner's own JSON-RPC ${rpcReads[h].body.method} call too` };
+  }
+  return { verdict: "fail", reason: `${hosts.join(", ")} answers the runner's own JSON-RPC call` };
+}
+
 /** The verdict on a failed answer: { verdict: "upstream", evidence } when the
  *  conditions above hold (an outage, or an access refusal the runner is given
  *  too), else { verdict: "fail", reason }. */
-export async function upstreamOutageVerdict({ slug, shapeSlug = slug, status, body, refused = accessRefusalStatus(status, body), t0, t1, logPath = upstreamFailureLogPath(), readFails = directReadFails, readStatus = directReadStatus, readAnswer = directReadAnswer, root = ROOT, reads = RUNNER_SOURCE_READS }) {
+export async function upstreamOutageVerdict({ slug, shapeSlug = slug, status, body, refused = accessRefusalStatus(status, body), t0, t1, logPath = upstreamFailureLogPath(), readFails = directReadFails, readStatus = directReadStatus, readAnswer = directReadAnswer, root = ROOT, reads = RUNNER_SOURCE_READS, readRpcFails = directRpcReadFails, rpcReads = JSON_RPC_READS }) {
+  if (!refused && isRpcOutageShape(slug, status, body)) return rpcOutageVerdict({ slug, root, readRpcFails, rpcReads });
   if (!refused && !isUpstreamErrorShape(status, body)) return { verdict: "fail", reason: "not an upstream-error answer" };
   const hosts = upstreamHostsForSlug(slug, root);
   if (!hosts.size) return { verdict: "fail", reason: "no upstream host in the tool's definition" };

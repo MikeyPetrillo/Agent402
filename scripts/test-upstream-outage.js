@@ -17,6 +17,7 @@ import {
   bundleLegAnswer, bundleOutageVerdict, declaresUpstreamHosts, legRefusalStatus,
   hollowAnswerVerdict, HOLLOW_READS, declaredSourceVerdict, RUNNER_SOURCE_READS, packOutageVerdict, packUpstreamHosts,
   directReadWithin, timeoutDeadlineMs, upstreamDnsForSlug, declaresUpstreamDns, runnerDnsRead, RUNNER_PUBLIC_RESOLVERS, serverLogStepVerdict,
+  isRpcOutageShape, JSON_RPC_READS, directRpcReadFails,
 } from "./lib/upstream-outage.js";
 import { certLogTimeoutMessage, CERT_LOG_WINDOW_MS } from "../src/tools/network-kit2.js";
 import { createPackGrader } from "./lib/pack-sweep-grade.js";
@@ -79,6 +80,51 @@ try {
     ok(v6.verdict === "upstream" && /an object, not a list/.test(v6.evidence), `a 200 that is not a list to the runner is excused (${v6.evidence || v6.reason})`);
     const v7 = await ct({ body: empty, readFails: statusOnly, readAnswer: answer(404, "<html>502 Bad Gateway</html>") });
     ok(v7.verdict === "upstream", `crt.sh's mislabelled 404 to the runner is excused (${v7.evidence || v7.reason})`);
+  }
+
+  // ---- a JSON-RPC node's silence (sol-price): read by the runner's own JSON-RPC call
+  {
+    const kit = readFileSync(join(ROOT, "src", "tools", "solana-intel-kit.js"), "utf8");
+    const why = (k) => new RegExp(`\\n  ${k}: "([^"]+)",`).exec(kit.slice(kit.indexOf("const CHAIN_WHY = Object.freeze({")))?.[1];
+    ok(kit.includes("bad(`Solana token prices could not be computed: ${CHAIN_WHY[stage1.unread.get(poolKeys[0])] || CHAIN_WHY.refused} - retry shortly`, 503)"), "sol-price's no-pool-read answer is built from CHAIN_WHY as the listed words expect");
+    const said = (k) => ({ error: `Solana token prices could not be computed: ${why(k)} - retry shortly` });
+    ok(why("deadline") && why("unreachable") && isRpcOutageShape("sol-price", 503, said("deadline")) && isRpcOutageShape("sol-price", 503, said("unreachable")), `sol-price's deadline and unreachable answers (503) are its listed JSON-RPC outage words (${why("deadline")}; ${why("unreachable")})`);
+    ok(why("refused") && !isRpcOutageShape("sol-price", 503, said("refused")) && !isRpcOutageShape("sol-price", 503, said("budget")) && !isRpcOutageShape("sol-price", 503, said("bounded")), "control: its refused read (which also covers a JSON-RPC error to a request we built), its spent budget and its bounded reads are not");
+    ok(!isRpcOutageShape("sol-price", 502, said("deadline")) && !isRpcOutageShape("sol-token-report", 503, said("deadline")) && !isRpcOutageShape("sol-price", 503, { error: "The pool listing gave no pools at all, so no price could be computed - retry shortly" }) && !isRpcOutageShape("sol-price", 503, { error: `x ${said("deadline").error}` }), "control: another status, another slug, another 503 text or an unanchored match is not");
+    ok(upstreamHostsForSlug("sol-price").has("solana-rpc.publicnode.com") && declaresUpstreamHosts("sol-price") && Object.hasOwn(JSON_RPC_READS, "solana-rpc.publicnode.com"), "sol-price declares the keyless Solana lane, which has a runner JSON-RPC read");
+    const { PUBLICNODE_RPCS } = await import("../src/rpc-terms.js");
+    ok(JSON_RPC_READS["solana-rpc.publicnode.com"].url === PUBLICNODE_RPCS.solana, "the runner reads the same keyless lane the tool reads");
+    let calls = 0;
+    const rpc = (fails) => async (entry) => { calls++; ok(entry.body?.method === "getSlot", "the runner's read is a JSON-RPC getSlot"); return fails; };
+    const sp = (o) => upstreamOutageVerdict({ slug: "sol-price", status: 503, body: said("deadline"), t0: 900, t1: 1100, logPath: join(work, "no-such-log.jsonl"), ...o });
+    let v = await sp({ readRpcFails: rpc(true) });
+    ok(v.verdict === "upstream" && /solana-rpc\.publicnode\.com/.test(v.evidence), `sol-price's RPC deadline while the node fails the runner's own JSON-RPC call too: excused (${v.evidence || v.reason})`);
+    v = await sp({ body: said("unreachable"), readRpcFails: rpc(true) });
+    ok(v.verdict === "upstream", `sol-price's unreachable RPC while the node fails the runner too: excused (${v.evidence || v.reason})`);
+    v = await sp({ readRpcFails: rpc(false) });
+    ok(v.verdict === "fail" && /answers the runner's own JSON-RPC call/.test(v.reason), `control: the same answer while the node answers the runner's call FAILS (${v.reason})`);
+    calls = 0;
+    v = await sp({ body: said("refused"), readRpcFails: rpc(true) });
+    ok(v.verdict === "fail" && v.reason === "not an upstream-error answer" && calls === 0, `control: its refused-read 503 FAILS without a read, whatever the node does (${v.reason})`);
+    v = await sp({ body: { error: "Internal error" }, status: 500, readRpcFails: rpc(true) });
+    ok(v.verdict === "fail" && calls === 0, "control: our 500 FAILS while the node fails the runner");
+    v = await sp({ slug: "sol-token-pairs", readRpcFails: rpc(true) });
+    ok(v.verdict === "fail" && calls === 0, "control: the same words from a tool not listed FAIL");
+    // A stub tree: the words alone never excuse a tool that does not declare the node.
+    const rpcRoot = join(work, "rpc-root");
+    mkdirSync(join(rpcRoot, "src", "tools"), { recursive: true });
+    writeFileSync(join(rpcRoot, "src", "tools", "sol-stub-kit.js"), `export const T = [{ route: "POST /api/sol-price", slug: "sol-price", upstreamHosts: ["api.dexscreener.com"], handler: () => read() }];\n`);
+    v = await sp({ root: rpcRoot, readRpcFails: rpc(true) });
+    ok(v.verdict === "fail" && /no JSON-RPC host/.test(v.reason) && calls === 0, `control: a definition that does not declare the node FAILS (${v.reason})`);
+    // The runner's read itself, against loopback stubs.
+    const node = (status, text) => listen((req, res) => { let b = ""; req.on("data", (c) => { b += c; }); req.on("end", () => { node.last = { method: req.method, body: b }; res.writeHead(status, { "content-type": "application/json" }); res.end(text); }); });
+    const live = await node(200, '{"jsonrpc":"2.0","result":123456,"id":1}');
+    const sick = await node(200, '{"jsonrpc":"2.0","error":{"code":-32005,"message":"behind"},"id":1}');
+    const gone = await node(503, "busy");
+    const entry = (s2) => ({ ...JSON_RPC_READS["solana-rpc.publicnode.com"], url: `http://127.0.0.1:${s2.address().port}/` });
+    ok(!(await directRpcReadFails(entry(live))) && node.last?.method === "POST" && JSON.parse(node.last.body).method === "getSlot", "the runner's JSON-RPC read (a POST of getSlot) of a node that answers a slot does not fail");
+    ok(await directRpcReadFails(entry(sick)) && await directRpcReadFails(entry(gone)) && await directRpcReadFails({ ...entry(live), url: "http://127.0.0.1:1/" }), "a JSON-RPC error with no result, a 503 or no answer fails the runner's read");
+    for (const s2 of [live, sick, gone]) s2.close();
   }
 
   // ---- keyed requests are never re-read

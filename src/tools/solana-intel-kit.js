@@ -1540,6 +1540,9 @@ export const SOLANA_INTEL_TOOLS = [
     description:
       `USD prices for up to ${SOL_PRICE_MAX_MINTS} Solana token mints in one batch call, each computed here from a liquidity pool's own account read on chain, with the pool, the quote token, the mint's decimals and the slot (priceFrom names the method). A public pair index names the pools; its figures are answered only as depth and 24h momentum bands. The 24h change and, for some pool types, liquidityUsd are null (nullReasons says why). A mint that cannot be priced comes back under missing with the reason. Pass mint addresses, not tickers (resolve a ticker with sol-token-search first). SOL is ${MINTS.SOL}, USDC is ${MINTS.USDC}.`,
     tags: ["solana", "price", "token", "spl", "batch", "onchain"],
+    // The pair index and the keyless chain lane (src/rpc-terms.js PUBLICNODE_RPCS.solana):
+    // a sweep reads the lane's outage by its own JSON-RPC call (scripts/lib/upstream-outage.js).
+    upstreamHosts: ["api.dexscreener.com", "solana-rpc.publicnode.com"],
     discovery: {
       bodyType: "json",
       input: { mints: [MINTS.JUP] },
