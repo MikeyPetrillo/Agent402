@@ -1508,7 +1508,7 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `SPONSORED_ADDRESS_DAILY_MAX` | Sponsored first calls one client address takes per UTC day (an IPv6 /64 counts as one address; a whole number of at least 1, anything else reads as the default). Past it the call is paid as usual. | `3` | `src/sponsored-listing.js` |
+| `SPONSORED_ADDRESS_DAILY_MAX` | Sponsored first calls one client address takes per UTC day (an IPv6 /64 counts as one address; a whole number of at least 1, anything else reads as the default). Past it the call is paid as usual. | `3` | `src/changelog.js`, `src/sponsored-listing.js` |
 | `SPONSORED_LISTINGS` | Set to on to show one labeled ad row on the search surfaces and fund its free first call (off by default; while off no surface adds a row or mentions ads). |  | `src/sponsored-listing.js`, `src/sponsored-switch.js` |
 | `SPONSORED_LISTINGS_FILE` | Sponsored listings store file path, used when no state database is set. |  | `src/sponsored-listing.js` |
 
