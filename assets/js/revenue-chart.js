@@ -43,6 +43,9 @@
     var CHAIN_NAMES={};try{CHAIN_NAMES=JSON.parse(document.getElementById("rvz").dataset.chains||"{}")}catch(e){}
     Object.keys(SLOTS).forEach(function(k){if(CHAIN_NAMES[k])NAMES[SLOTS[k]]=CHAIN_NAMES[k]});
     function chainName(c){return CHAIN_NAMES[c]||(c==="robinhood"?"Robinhood Chain":c.charAt(0).toUpperCase()+c.slice(1))}
+    // A chain key comes from the ledger's rows and a name from the page: both
+    // are text, escaped wherever markup is built from them.
+    function esc(t){return String(t).replace(/[&<>"']/g,function(ch){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]})}
     // Wire filter: MPP and x402 settle identically on-chain, so the MPP subset
     // is joined in by tx hash server-side. x402 is the remainder, never a
     // separate count - that keeps All === x402 + MPP exactly.
@@ -181,9 +184,9 @@
       svg.onmousemove=function(ev){var t=ev.target.closest("rect[data-i]");if(!t){tip.style.display="none";return}
         var d=data[+t.dataset.i],rows="",tot=0;
         for(var k=ORD.length-1;k>=0;k--){var s=ORD[k];var v=d.slots[s]||0;if(v<=0)continue;tot+=v;
-          rows+='<div><i class="rvz-tip-sw" data-s="'+s+'"></i>'+NAMES[s]+" "+fmt(v)+"</div>";
+          rows+='<div><i class="rvz-tip-sw" data-s="'+s+'"></i>'+esc(NAMES[s])+" "+fmt(v)+"</div>";
           if(s===8&&d.oth){Object.keys(d.oth).sort(othSort).forEach(function(c){if(d.oth[c]>0)
-            rows+='<div class="rvz-tip-sub">'+chainName(c)+" "+fmt(d.oth[c])+"</div>"})}}
+            rows+='<div class="rvz-tip-sub">'+esc(chainName(c))+" "+fmt(d.oth[c])+"</div>"})}}
         var edge=d.clipped?" (days in range only)":d.whole?" (whole "+(d.week?"week":"month")+", past the range edge)":"";
         tip.innerHTML="<b>"+(d.week?"week of "+d.day+(d.partial?" (in progress)":""):d.month?d.day.slice(0,7)+(d.partial?" (in progress)":""):d.day)+edge+"</b>"+rows+"<div class='rvz-tip-total'>total "+fmt(tot)+"</div>";swatch(tip);
         var wr=document.querySelector(".rvz-wrap").getBoundingClientRect();
@@ -192,9 +195,9 @@
       var lg="",present={},othChains={};data.forEach(function(d){for(var k=0;k<ORD.length;k++)if(d.slots[ORD[k]])present[ORD[k]]=1;
         if(d.oth)Object.keys(d.oth).forEach(function(c){if(d.oth[c]>0)othChains[c]=1})});
       Object.keys(present).forEach(function(s){
-        var label=NAMES[s];
+        var label=esc(NAMES[s]);
         // Name what "Other" holds - the fold is visual, never informational.
-        if(String(s)==="8"&&Object.keys(othChains).length)label+=" ("+Object.keys(othChains).sort(othSort).map(chainName).join(", ")+")";
+        if(String(s)==="8"&&Object.keys(othChains).length)label+=" ("+Object.keys(othChains).sort(othSort).map(function(c){return esc(chainName(c))}).join(", ")+")";
         lg+='<span><i data-s="'+s+'"></i>'+label+"</span>"});
       // An empty series under a wire filter is a real answer, not a broken
       // chart - say which filter emptied it rather than showing a blank grid.
@@ -233,8 +236,8 @@
       // "Other" gets one muted sub-column per folded chain (a subset of the
       // Other column, so they never add to the row total).
       var othList=Object.keys(othChains).sort(othSort);
-      var tb='<table><tr><th>'+(state.mode==="weekly"?"week of":state.mode==="monthly"?"month":"day")+'</th>';Object.keys(present).forEach(function(s){tb+="<th>"+NAMES[s]+"</th>";
-        if(String(s)==="8")othList.forEach(function(c){tb+='<th class="rvz-muted">· '+chainName(c)+"</th>"})});tb+="<th>total</th></tr>";
+      var tb='<table><tr><th>'+(state.mode==="weekly"?"week of":state.mode==="monthly"?"month":"day")+'</th>';Object.keys(present).forEach(function(s){tb+="<th>"+esc(NAMES[s])+"</th>";
+        if(String(s)==="8")othList.forEach(function(c){tb+='<th class="rvz-muted">· '+esc(chainName(c))+"</th>"})});tb+="<th>total</th></tr>";
       data.forEach(function(d){var tot=0;tb+="<tr><td>"+d.day+"</td>";Object.keys(present).forEach(function(s){var v=d.slots[s]||0;tot+=v;tb+="<td>"+fmt(v)+"</td>";
         if(String(s)==="8")othList.forEach(function(c){tb+='<td class="rvz-muted">'+fmt((d.oth||{})[c]||0)+"</td>"})});tb+="<td>"+fmt(tot)+"</td></tr>"});
       document.getElementById("rvzTable").innerHTML=tb+"</table>";
