@@ -29,7 +29,8 @@ import { hardCapHold } from "../upstream-hard-caps.js";
 import { notChargedHere } from "../not-charged.js";
 import { allowedModels, assertModelHere } from "../provider-regions.js";
 import { googleCloudOnly, refuseOffGoogleCloud } from "../google-cloud-only.js";
-import { upstreamUserId } from "./llm-gateway-kit.js";
+import { upstreamUserId, quoteTokenCount } from "./llm-gateway-kit.js";
+import { setActualCharge, chargesActualSpend } from "../actual-charge.js";
 
 // FOUR MODELS, one answer shape. On /v1/judge TypeSafe's Jev answers first,
 // then the same Jev version over OpenRouter (a second route to one model),
@@ -442,13 +443,31 @@ async function judgeUnderBudget(input, { fetchImpl = fetch, user = null, tier = 
 // again from its own body, so a payment signed for a shorter body's quote is
 // answered 402 for a longer one before any facilitator is asked.
 //
-// THE QUOTE is the worst case before the call, as on /v1/judge: one token per
-// byte of the body sent upstream, at most LONG_CONTEXT_TOKENS (a longer request
-// is refused by the model, unbilled, and answered 400 here, uncharged), priced
-// at the long-context row (vendor.decisions.jevLongContext, USD per 1M input
-// tokens) times the meter markup (meter.markup), rounded up to the micro-dollar,
-// and never under the list price. No row, no route: it is not listed or served
-// while the row, the markup or TypeSafe's key is missing.
+// THE PRICE is the billed input tokens wherever the payment lets the server
+// name the amount, and an estimate with margin where it does not. Every figure
+// is tokens at the long-context row (vendor.decisions.jevLongContext, USD per 1M
+// input tokens) times the meter markup (meter.markup), rounded up to the
+// micro-dollar, never under the list price. No row, no route: it is not listed
+// or served while the row, the markup or TypeSafe's key is missing.
+//
+//   upto (listed first, chargesActualSpend): the buyer signs the CEILING, one
+//     token per byte of the body sent upstream, at most LONG_CONTEXT_TOKENS (a longer request is refused by the model, unbilled,
+//     and answered 400 here, uncharged). A byte-level tokenizer reads at most
+//     one token per byte, so the ceiling holds whatever the content. The run
+//     settles usage.input_tokens, the tokens TypeSafe bills (src/actual-charge.js);
+//     prepaid credits are debited the same amount.
+//   exact, Tempo and card: the amount is fixed before the run, so they pay the
+//     ESTIMATE: the body's quote count (o200k in bounded pieces, the count the
+//     metered chat tier quotes from; taken before the gates without holding the
+//     loop, server.js) times LONG_TOKEN_MARGIN, never over the ceiling.
+//     Measured 2026-12-14 on one live call: a 320,628-byte prose body counted
+//     59,973 here and was billed 63,526 (1.06 times, the judgment's own prompt
+//     included). Across content classes two tokenizers of this kind read the
+//     same text up to 1.39 times apart (scripts/test-judge-long-context.js
+//     prints the measurement), so the margin is 1.5. The estimate follows the
+//     content: prose counts dense, and random letters, CJK and symbols count
+//     near one token per byte, as the ceiling does. A short body's prompt
+//     tokens are inside the list price.
 //
 // ONE BACKEND. The header is TypeSafe's own, so only Jev direct serves this
 // route (the pinned version; jev-preview is not offered): no fallback leg can
@@ -466,27 +485,44 @@ export const LONG_CONTEXT_PARSER_BYTES = 2 * 1024 * 1024;
 export const JUDGE_LONG_ROUTE = "POST /v1/judge/long-context";
 export const JUDGE_LONG_SLUG = "judge-long-context";
 const LONG_MODELS = new Set(["jev-latest"]);
+// The estimate's margin over the quote count (see THE PRICE above).
+export const LONG_TOKEN_MARGIN = 1.5;
 const jevLongContextRate = () => upstreamCosts().vendor?.decisions?.jevLongContext ?? null;
 const meterMarkup = () => upstreamCosts().meter?.markup ?? null;
 /** Whether the long-context route is offered: TypeSafe's key, the row and the markup. */
 export const judgeLongOffered = () => jevEnabled() && jevLongContextRate() != null && meterMarkup() != null;
 export const validateJudgeLongRequest = (input) => validateJudgeRequest(input, { limits: LONG_LIMITS, models: LONG_MODELS });
 const microUp = (usd) => Math.ceil(Math.round(usd * 1e9) / 1e3) / 1e6;
-/** The price of a long-context call of `tokens` worst-case input tokens. */
+/** The price of a long-context call of `tokens` input tokens. */
 export function judgeLongPriceUsd(tokens) {
   const rate = jevLongContextRate(), markup = meterMarkup();
   if (rate == null || markup == null) return JUDGE_PRICE_USD;
   return Math.max(JUDGE_PRICE_USD, microUp((Math.min(tokens, LONG_CONTEXT_TOKENS) * rate * markup) / 1e6));
 }
-/** The quote for a request body: its bytes as sent upstream, the tokens they
- *  are priced as, and the price. A body the route would refuse quotes the
- *  list price (the refusal is a 400, never charged). */
+/** The quote for a request body: its bytes as sent upstream, the estimate's
+ *  tokens and price (exact, Tempo, card, credits holds) and the ceiling's
+ *  tokens and price (upto). A body the route would refuse quotes the list
+ *  price (the refusal is a 400, never charged). */
 export function judgeLongQuote(input) {
-  let bytes;
-  try { bytes = Buffer.byteLength(JSON.stringify(validateJudgeLongRequest(input || {}))); }
-  catch { return { bytes: null, tokens: null, usd: JUDGE_PRICE_USD }; }
-  const tokens = Math.min(bytes, LONG_CONTEXT_TOKENS);
-  return { bytes, tokens, usd: judgeLongPriceUsd(tokens) };
+  let text;
+  try { text = JSON.stringify(validateJudgeLongRequest(input || {})); }
+  catch { return { bytes: null, tokens: null, ceilingTokens: null, usd: JUDGE_PRICE_USD, ceilingUsd: JUDGE_PRICE_USD }; }
+  const bytes = Buffer.byteLength(text);
+  const ceilingTokens = Math.min(bytes, LONG_CONTEXT_TOKENS);
+  const tokens = Math.min(ceilingTokens, Math.ceil(quoteTokenCount(text) * LONG_TOKEN_MARGIN));
+  return { bytes, tokens, ceilingTokens, usd: judgeLongPriceUsd(tokens), ceilingUsd: judgeLongPriceUsd(ceilingTokens) };
+}
+/** What a served call is charged: the billed input tokens' price on upto and
+ *  credits (never over what the payment authorized: src/actual-charge.js holds
+ *  the amount to the quote it signed), else the estimate the payment fixed. No
+ *  usable billed count settles the authorized amount. */
+function judgeLongCharge(quote, billed, req) {
+  const payment = req?.creditsSettled === true ? "credits" : chargesActualSpend(req) ? "upto" : "fixed";
+  const authorized = payment === "upto" ? quote.ceilingUsd : quote.usd;
+  const tokens = Number(billed);
+  if (payment === "fixed" || !Number.isFinite(tokens) || tokens < 0) return { payment, chargedUsd: authorized, lowered: false };
+  const chargedUsd = Math.min(authorized, judgeLongPriceUsd(Math.ceil(tokens)));
+  return { payment, chargedUsd, lowered: chargedUsd < authorized };
 }
 async function callJevLong(body, fetchImpl = fetch) {
   await settleBeforeUpstream();
@@ -495,22 +531,27 @@ async function callJevLong(body, fetchImpl = fetch) {
 export function judgeLong(input, opts = {}) {
   return currentBudget() ? judgeLongUnderBudget(input, opts) : withBudget(() => judgeLongUnderBudget(input, opts), handlerBudgetMs(PAYMENT_WINDOW_BUDGET_MS));
 }
-async function judgeLongUnderBudget(input, { fetchImpl = fetch } = {}) {
+async function judgeLongUnderBudget(input, { fetchImpl = fetch, req = null } = {}) {
   if (!judgeLongOffered()) { const e = new Error("Long-context judgment is not configured on this server."); e.statusCode = 503; throw e; }
   const body = validateJudgeLongRequest(input);
-  const { usd } = judgeLongQuote(input);
+  const quote = judgeLongQuote(input);
   const { backend, out } = await firstAnswer(["jev-long-context"], async () => {
     const j = await callJevLong(body, fetchImpl);
     return { j, answers: checkJev(j.answers, body), model: j.model || JEV_PINNED };
   });
-  recordJudgeSpend(JUDGE_LONG_SLUG, backend, out, usd);
-  return {
+  const billed = out.j.usage?.input_tokens;
+  const charge = judgeLongCharge(quote, billed, req);
+  recordJudgeSpend(JUDGE_LONG_SLUG, backend, out, charge.chargedUsd);
+  const answer = {
     model: out.model,
     longContext: true,
     answers: out.answers,
     usage: out.j.usage ? { input_tokens: out.j.usage.input_tokens, output_tokens: out.j.usage.output_tokens ?? 0 } : undefined,
+    pricing: { payment: charge.payment, tokensEstimated: quote.tokens, tokensCeiling: quote.ceilingTokens, tokensBilled: Number.isFinite(Number(billed)) ? Number(billed) : null, chargedUsd: charge.chargedUsd },
     note: JUDGE_NOTE,
   };
+  // Upto settles, and credits debit, the billed tokens' price (src/actual-charge.js).
+  return charge.lowered ? setActualCharge(answer, charge.chargedUsd, req, { credits: true }) : answer;
 }
 
 // ---- POST /v1/decisions: OpenAI's Decisions wire --------------------------
@@ -784,10 +825,14 @@ export const JUDGE_TOOLS = [{
   slug: JUDGE_LONG_SLUG,
   category: "ai",
   price: "$0.001",
-  description: `The typed judgment of judge over a much larger state: up to ${LONG_LIMITS.stateChars.toLocaleString("en-US")} characters, read in one call with Jev's long context (up to ${LONG_CONTEXT_TOKENS.toLocaleString("en-US")} tokens). Same request and answer: state plus questions (choice, score or noul) keyed by your own ids, up to ${LONG_LIMITS.questions} questions answered over one state. Priced per request from the body: one token per byte of the request at the per-token price, never under the list price; the 402 states this request's price. Served by the pinned Jev version only, with no fallback model; Jev gets slower and may be less accurate as a request grows, so judge a short state on judge. Model-backed, not deterministic.`,
+  description: `The typed judgment of judge over a much larger state: up to ${LONG_LIMITS.stateChars.toLocaleString("en-US")} characters, read in one call with Jev's long context (up to ${LONG_CONTEXT_TOKENS.toLocaleString("en-US")} tokens). Same request and answer: state plus questions (choice, score or noul) keyed by your own ids, up to ${LONG_LIMITS.questions} questions answered over one state. Priced per request at the per-token price, never under the list price: the 402 lists upto first, where you sign a ceiling of one token per byte of the request and are charged the input tokens the model bills (prepaid credits are debited the same); an exact payment pays an estimate from the request's token count with margin. The answer's pricing field gives the tokens estimated, billed and charged. Served by the pinned Jev version only, with no fallback model; Jev gets slower and may be less accurate as a request grows, so judge a short state on judge. Model-backed, not deterministic.`,
   tags: ["ai", "classify", "judgment", "long-context", "documents"],
+  // Settles the billed tokens (src/actual-charge.js): upto accepts first, at
+  // the ceiling (uptoQuote); exact, Tempo, card and credits at the estimate.
+  chargesActualSpend: true,
   quote: (body) => judgeLongQuote(body).usd,
-  quoteBasis: (body) => { const q = judgeLongQuote(body); return q.bytes == null ? null : { bytes: q.bytes, tokensPriced: q.tokens }; },
+  uptoQuote: (body) => judgeLongQuote(body).ceilingUsd,
+  quoteBasis: (body) => { const q = judgeLongQuote(body); return q.bytes == null ? null : { bytes: q.bytes, tokensPriced: q.tokens, tokensCeiling: q.ceilingTokens }; },
   quoteMinUsd: JUDGE_PRICE_USD,
   // The most one request can be priced at, read from the table at boot.
   get quoteMaxUsd() { return judgeLongPriceUsd(LONG_CONTEXT_TOKENS); },
@@ -824,9 +869,10 @@ export const JUDGE_TOOLS = [{
         },
       },
       usage: { input_tokens: 290, output_tokens: 19 },
+      pricing: { payment: "upto", tokensEstimated: 117, tokensCeiling: 381, tokensBilled: 290, chargedUsd: 0.001 },
       note: JUDGE_NOTE,
     } },
   },
   validateInput: (input) => { validateJudgeLongRequest(input); },
-  handler: (input) => judgeLong(input),
+  handler: (input, req) => judgeLong(input, { req }),
 }];

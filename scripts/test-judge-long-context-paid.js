@@ -2,14 +2,18 @@
 // POST /v1/judge/long-context on a booted PAID server: the wiring the kit
 // suite (test-judge-long-context.js) cannot see.
 //
-//   - the 402 on Base asks exactly this body's quote (judgeLongQuote), a small
-//     body the list price and a long one more, and /v1/judge's 402 still asks
-//     its one list price for any body it takes;
+//   - the 402 on Base asks exactly this body's quote (judgeLongQuote): upto
+//     first at the ceiling, exact at the estimate, a small body the list price
+//     on both and a long one more, and /v1/judge's 402 still asks its one list
+//     price for any body it takes;
+//   - an upto payment the SDK client signs at the ceiling settles the billed
+//     tokens' price (the stub bills 1,000), under the ceiling, and the sale is
+//     booked at that amount;
 //   - a body past the global 100 KB parser is read (the route's own parser)
 //     and quoted, never answered 413;
-//   - a payment at the quote is served and settled, the call reaches the
-//     upstream once with TypeSafe's long-context header, and the sale is
-//     booked at the quote;
+//   - an exact payment at the estimate is served and settled at it, the call
+//     reaches the upstream once with TypeSafe's long-context header, and the
+//     sale is booked at the estimate;
 //   - decided again at settlement: a payment signed for a short body's quote,
 //     sent with a long body, is answered 402 at the paywall, never verified,
 //     settled or sent upstream;
@@ -30,7 +34,7 @@ const EXAMPLE = fileURLToPath(new URL("../docs/example-upstream-costs.json", imp
 process.env.UPSTREAM_COSTS_FILE = EXAMPLE;
 delete process.env.UPSTREAM_COSTS_JSON;
 process.env.TYPESAFE_API_KEY = "test-typesafe-key";
-const { judgeLongQuote, LONG_CONTEXT_HEADER, JUDGE_PRICE_USD } = await import("../src/tools/judge-kit.js");
+const { judgeLongQuote, judgeLongPriceUsd, LONG_CONTEXT_HEADER, JUDGE_PRICE_USD } = await import("../src/tools/judge-kit.js");
 
 const PAYER = "0x00000000000000000000000000000000000000b4";
 const TREASURY = "0x000000000000000000000000000000000000dEaD";
@@ -50,12 +54,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const micro = (usd) => String(Math.round(usd * 1e6));
 
 let verifies = 0, settles = 0, txn = 0;
+const FAC_ADDR = "0x00000000000000000000000000000000000fAc01";
+const settled = [];
 facilitator = createServer((req, res) => {
   let body = ""; req.on("data", (c) => (body += c)); req.on("end", () => {
     const reply = (status, obj) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(obj)); };
-    if (req.url === "/supported") return reply(200, { kinds: [{ x402Version: 2, scheme: "exact", network: BASE_NET }], extensions: [], signers: {} });
-    if (req.url === "/verify") { verifies++; return reply(200, { isValid: true, payer: PAYER }); }
-    if (req.url === "/settle") { settles++; txn++; return reply(200, { success: true, transaction: "0x" + txn.toString(16).padStart(64, "0"), network: BASE_NET, payer: PAYER }); }
+    let b = {}; try { b = JSON.parse(body || "{}"); } catch { b = {}; }
+    const payer = b?.paymentPayload?.payload?.authorization?.from || b?.paymentPayload?.payload?.permit2Authorization?.from || PAYER;
+    if (req.url === "/supported") return reply(200, { kinds: [{ x402Version: 2, scheme: "exact", network: BASE_NET }, { x402Version: 2, scheme: "upto", network: BASE_NET, extra: { facilitatorAddress: FAC_ADDR } }], extensions: [], signers: {} });
+    if (req.url === "/verify") { verifies++; return reply(200, { isValid: true, payer }); }
+    if (req.url === "/settle") { settles++; txn++; settled.push({ scheme: b?.paymentRequirements?.scheme, amount: b?.paymentRequirements?.amount }); return reply(200, { success: true, transaction: "0x" + txn.toString(16).padStart(64, "0"), network: BASE_NET, payer }); }
     return reply(404, {});
   });
 });
@@ -83,7 +91,7 @@ const booting = bootServer({
   env: {
     ...STORES, FREE_MODE: "", NODE_ENV: "test",
     WALLET_ADDRESS: TREASURY, NETWORK: "base", PAYMENT_NETWORKS: "base",
-    FACILITATOR_URL: `http://127.0.0.1:${FAC_PORT}`, SOLVADOR_KEY: "", CDP_API_KEY_ID: "", CDP_API_KEY_SECRET: "", PAYAI_API_KEY_ID: "", PAYAI_API_KEY_SECRET: "", PAYAI_FACILITATOR_URL: `http://127.0.0.1:${FAC_PORT}`,
+    FACILITATOR_URL: `http://127.0.0.1:${FAC_PORT}`, PAYMENT_SETTLE_FALLBACK: "", CIRCLE_FACILITATOR_API_KEY: "", X402_UPTO_NETWORKS: BASE_NET, FIRST_CALL_ALLOWANCE: "", TRIAL_MODE: "", SOLVADOR_KEY: "", CDP_API_KEY_ID: "", CDP_API_KEY_SECRET: "", PAYAI_API_KEY_ID: "", PAYAI_API_KEY_SECRET: "", PAYAI_FACILITATOR_URL: `http://127.0.0.1:${FAC_PORT}`,
     NETWORK_PRICE_PREMIUMS: "", NETWORK_PRICE_FLOORS: "",
     OPENROUTER_API_KEY: "", OPENAI_API_KEY: "", MPP_SECRET_KEY: "", TEMPO_API_KEY: "", STRIPE_SECRET_KEY: "",
     TYPESAFE_API_KEY: "test-typesafe-key", TYPESAFE_API_URL: `http://127.0.0.1:${UP_PORT}/v1/systemone`,
@@ -100,7 +108,8 @@ const quoteOf = async (path, body) => {
   const r = await post(path, body);
   const pr = decode402(r);
   const base = (pr?.accepts || []).find((a) => a.scheme === "exact" && a.network === BASE_NET && !a.extra?.verifyingContract) || null;
-  return { status: r.status, pr, base };
+  const upto = (pr?.accepts || []).find((a) => a.scheme === "upto" && a.network === BASE_NET) || null;
+  return { status: r.status, pr, base, upto };
 };
 const credential = (pr, accepted, nonce) => Buffer.from(JSON.stringify({
   x402Version: 2, resource: pr.resource, accepted,
@@ -118,13 +127,40 @@ try {
   B = srv.url;
   ok((await fetch(`${B}/health`)).ok, "server booted (paid mode, stub facilitator, stub TypeSafe endpoint)");
 
-  // 1. the 402 asks this body's quote
+  // 1. the 402 asks this body's quote: upto first at the ceiling, exact at the estimate
   for (const n of [40, 50_000, 300_000]) {
     const r = await quoteOf(LONG, body(n));
-    const usd = judgeLongQuote(body(n)).usd;
-    ok(r.status === 402 && r.base?.amount === micro(usd), `${n} characters: the Base accept asks the quote $${usd} (${r.status}, ${r.base?.amount})`);
+    const { usd, ceilingUsd } = judgeLongQuote(body(n));
+    ok(r.status === 402 && r.base?.amount === micro(usd) && r.upto?.amount === micro(ceilingUsd) && r.pr.accepts[0].scheme === "upto",
+      `${n} characters: upto is listed first at the ceiling $${ceilingUsd} (${r.upto?.amount}), the Base exact accept asks the estimate $${usd} (${r.base?.amount})`);
   }
-  ok(judgeLongQuote(body(40)).usd === JUDGE_PRICE_USD && judgeLongQuote(body(300_000)).usd > JUDGE_PRICE_USD, "control: the small body quotes the list price, the long one more");
+  ok(judgeLongQuote(body(40)).usd === JUDGE_PRICE_USD && judgeLongQuote(body(40)).ceilingUsd === JUDGE_PRICE_USD && judgeLongQuote(body(300_000)).usd > JUDGE_PRICE_USD && judgeLongQuote(body(300_000)).ceilingUsd > judgeLongQuote(body(300_000)).usd, "control: the small body quotes the list price on both, the long one more, its ceiling over its estimate");
+
+  // 1b. upto: the SDK client signs the ceiling; the run settles the billed tokens' price
+  {
+    const { x402Client } = await import("@x402/core/client");
+    const { UptoEvmScheme } = await import("@x402/evm/upto/client");
+    const { wrapFetchWithPayment } = await import("@x402/fetch");
+    const { privateKeyToAccount, generatePrivateKey } = await import("viem/accounts");
+    const account = privateKeyToAccount(generatePrivateKey());
+    const signer = { ...account, readContract: async () => 10n ** 30n };
+    const client = new x402Client((_v, accepts) => accepts.find((a) => a.scheme === "upto" && a.network === BASE_NET) || accepts[0]);
+    client.register(BASE_NET, new UptoEvmScheme(signer));
+    const long = body(300_000);
+    const { ceilingUsd } = judgeLongQuote(long);
+    const n0 = settled.length, u0 = upstreamCalls.length;
+    const r = await wrapFetchWithPayment(fetch, client)(`${B}${LONG}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(long) });
+    const j = await r.json().catch(() => ({}));
+    const last = settled[settled.length - 1];
+    const billedUsd = Math.max(JUDGE_PRICE_USD, judgeLongPriceUsd(1000));
+    ok(r.status === 200 && j.pricing?.payment === "upto" && j.pricing?.tokensBilled === 1000 && j.pricing?.chargedUsd === billedUsd && upstreamCalls.length === u0 + 1,
+      `an upto call is served and names the billed tokens' price (${r.status}, ${JSON.stringify(j.pricing)})`);
+    ok(settled.length === n0 + 1 && last?.scheme === "upto" && last.amount === micro(billedUsd) && Number(last.amount) < Number(micro(ceilingUsd)) && r.headers.get("x-charged-usd") === billedUsd.toFixed(6),
+      `it settles the billed tokens' price, under the ceiling signed (settled ${last?.amount}, ceiling ${micro(ceilingUsd)})`);
+    const receiptU = (() => { try { return JSON.parse(Buffer.from(r.headers.get("payment-response") || "", "base64").toString("utf8")); } catch { return null; } })();
+    const saleU = await waitFor(() => saleByTx(receiptU?.transaction));
+    ok(saleU?.slug === "judge-long-context" && Math.abs(saleU.price_usd - billedUsd) < 1e-9, `the upto sale is booked at the amount settled ($${saleU?.price_usd})`);
+  }
   const plain = await quoteOf("/v1/judge", body(4_000));
   ok(plain.status === 402 && plain.base?.amount === micro(JUDGE_PRICE_USD), `control: /v1/judge asks its list price (${plain.base?.amount})`);
 
@@ -136,10 +172,11 @@ try {
   const paidBody = await paid.json().catch(() => ({}));
   const receipt = (() => { try { return JSON.parse(Buffer.from(paid.headers.get("payment-response") || "", "base64").toString("utf8")); } catch { return null; } })();
   const sent = upstreamCalls.slice(u0);
-  ok(paid.status === 200 && paidBody.longContext === true && paidBody.answers?.a?.noul === 0.7 && settles === 1, `a payment at the quote is served and settled (${paid.status}, settles ${settles})`);
+  const lastExact = settled[settled.length - 1];
+  ok(paid.status === 200 && paidBody.longContext === true && paidBody.answers?.a?.noul === 0.7 && paidBody.pricing?.payment === "fixed" && lastExact?.scheme === "exact" && lastExact.amount === micro(judgeLongQuote(long).usd), `an exact payment at the estimate is served and settled at it (${paid.status}, settled ${lastExact?.amount})`);
   ok(sent.length === 1 && sent[0].longContext === "true" && sent[0].stateChars === 300_000, `the upstream is called once, with ${LONG_CONTEXT_HEADER}: true and the whole state (${JSON.stringify(sent)})`);
   const sale = await waitFor(() => saleByTx(receipt?.transaction));
-  ok(sale?.slug === "judge-long-context" && Math.abs(sale.price_usd - judgeLongQuote(long).usd) < 1e-9, `the sale is booked at the quote ($${sale?.price_usd})`);
+  ok(sale?.slug === "judge-long-context" && Math.abs(sale.price_usd - judgeLongQuote(long).usd) < 1e-9, `the exact sale is booked at the estimate ($${sale?.price_usd})`);
 
   // 3. a short body's quote cannot pay for a long body
   const qs = await quoteOf(LONG, body(40));

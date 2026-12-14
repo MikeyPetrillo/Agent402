@@ -11249,10 +11249,11 @@ app.use((req, res, next) => {
 });
 // A large metered body's token count is taken here, in pieces that yield the
 // loop, before the gates price it synchronously (warmQuoteTokenCounts in
-// src/tools/llm-gateway-kit.js). A body under the smallest text worth warming
-// is never read; a failure leaves the gates to count in place, as before.
+// src/tools/llm-gateway-kit.js); the long-context judgment prices its estimate
+// from the same count. A body under the smallest text worth warming is never
+// read; a failure leaves the gates to count in place, as before.
 app.use(async (req, res, next) => {
-  if (req.method !== "POST" || !String(req.path).startsWith("/v1/metered/")) return next();
+  if (req.method !== "POST" || !(String(req.path).startsWith("/v1/metered/") || req.path === "/v1/judge/long-context")) return next();
   const def = CATALOG[`POST ${req.path}`];
   const quoteFn = priceFnOf(def);
   const declared = Number(req.headers["content-length"]);

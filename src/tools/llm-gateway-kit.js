@@ -1900,6 +1900,11 @@ export async function warmQuoteTokenCounts(quote) {
   }
   return counted;
 }
+/** A text's quote count (o200k in bounded pieces, at least one token per
+ *  QUOTE_MAX_CHARS_PER_TOKEN characters a piece), read from the warm counts
+ *  when warmQuoteTokenCounts took it: the count another quoted route prices
+ *  from (the long-context judgment, src/tools/judge-kit.js). */
+export const quoteTokenCount = (text) => countQuoteTokens(String(text));
 /** Test seam: the kept counts' size, and a clear. */
 export function _quoteWarmStats() { return { entries: warmCounts.size, chars: warmChars, hits: warmHits }; }
 export function _clearQuoteWarm() { warmCounts.clear(); warmChars = 0; warmHits = 0; }
