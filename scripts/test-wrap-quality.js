@@ -127,7 +127,17 @@ const familyOf = (path) => (FAMILIES.find(([, re]) => re.test(path.split("?")[0]
 // an address as a parameter's example value and a price badge that wraps on a
 // phone; a hash typed inside a parameter description; a six-word h1 whose
 // last two words fill a 360 px line.
-const PINNED = ["/tools/usdc-balance", "/tools/chain-storage", "/tools/edgar-13f-holdings"];
+// Each shape a full run (WRAP_ALL=1) has found wrapping badly on a generated page keeps one page here, so the default
+// run measures it: a long code list in a table cell, an expression as an example value, a model id cell, a long
+// parameter note, a query or value literal in a lead, a slash list of names, a long tool name, a tool argument in a
+// skill step, a short label cell in a holdings table, and a dossier's peer table.
+const PINNED = ["/tools/usdc-balance", "/tools/chain-storage", "/tools/edgar-13f-holdings",
+  "/tools/coin-history", "/tools/captcha-generate", "/tools/v1-chat", "/tools/v1-chat-messages", "/tools/image-describe",
+  "/tools/extract-entities", "/tools/feed-parse", "/tools/http-headers", "/tools/memory-read", "/tools/unit-convert",
+  "/tools/dex-pair", "/tools/mime", "/tools/lorem", "/tools/transfer-authorization", "/tools/edgar-xbrl-frame",
+  "/tools/openapi-required-params", "/tools/v1-images-fast", "/skills/world-data", "/skills/room-types",
+  "/reports/fund/renaissance-technologies", "/reports/fund/two-sigma-investments", "/reports/fund/lone-pine-capital",
+  "/reports/dossier/VZ"];
 // Sitemap entries that are data, not pages.
 const NOT_A_PAGE = /^\/(api\/|\.well-known\/)|\.(txt|md|json|xml)$/i;
 

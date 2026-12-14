@@ -31,6 +31,10 @@ Older releases, v2.11.0 and earlier, are in
   one row of cards break alike. The docs contents toggle sits in the docs
   navigation with the list it opens, whose column holds each page name on one
   line.
+- Tool, skill and fund report pages: on a phone a parameter table reads as
+  rows of cards with the description at full width, a long tool name steps
+  its size down, and a query, value or series id in a sentence stays whole.
+  A holding's class label stays on one line.
 
 ## v2.28.4 - 2026-12-13
 
