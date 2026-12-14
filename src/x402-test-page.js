@@ -73,7 +73,7 @@ export function x402TestPage(baseUrl) {
   <div class="xt-head-in">
     ${crumbs.nav}
     <h1 class="ml-h1-display xt-h1">Test your x402 client against a real endpoint.</h1>
-    <p class="xt-lede">Every refusal here tells you what was actually wrong: which field differs from what was advertised, which schemes and networks the route offers, whether the amount or the validity window is the problem. Refusals are free, because an error status cancels an x402 settlement. A call that works costs ${esc(PROBE_PRICE)}.</p>
+    <p class="xt-lede">Each refusal names the fault: a field that differs from the offer, the schemes and networks the route takes, a wrong amount or validity window. Refusals are free, since an error status cancels an x402 settlement; a call that works costs ${esc(PROBE_PRICE)}.</p>
   </div>
 </header>
 

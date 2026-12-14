@@ -51,7 +51,7 @@ export function wholesalePage(baseUrl, catalog = {}, powSlugs = new Set(), { tem
   <div style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-7);">
     ${crumbs.nav}
     <h1 class="ml-h1-display" style="max-width:900px;">Wholesale tool data.</h1>
-    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0;">Build a product on these tools: one versioned JSON read per tool family gives each tool's price, the credit to keep with its answers, its measured success rate and latency, and the error codes your integration can branch on. Start at <a href="${esc(index)}" style="color:var(--ink);">${esc(index)}</a>.</p>
+    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0;">Build on these tools: one versioned JSON read per tool family gives each tool's price, the credit to keep with its answers, its measured success rate and latency, and the error codes to branch on. Start at <a href="${esc(index)}" style="color:var(--ink);">${esc(index)}</a>.</p>
   </div>
 </header>
 ${section("Families", `${P(`Each family lists only sources whose answers may be passed on: public-domain government data, CC BY 4.0 weather data with its credit, and our own computation. Every tool row carries ${CODE("credit")}, each tool's credit line: keep it with every answer you pass on, beside any credit the answer itself carries (an answer that resolved a place name carries the GeoNames credit).`)}${families}`)}
