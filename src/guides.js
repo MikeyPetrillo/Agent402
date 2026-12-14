@@ -19,7 +19,7 @@ import { GUIDE_INTEGRATIONS, integrationBySlug } from "./integration-pages.js";
 import { RAILS_COUNT, RAILS_COUNT_MD, resolveRailCountTokens, chainDisplayName } from "./rails.js";
 import { routerPayChains } from "./tools/route-execute.js";
 import { TIERS, METERED_MAX_QUOTE_USD, EMBEDDINGS_PRICE, METERED_MAX_INPUT_CHARS_CEILING } from "./tools/llm-gateway-kit.js";
-import { routingProofSentence, routerRankingSentence } from "./routing-proof.js";
+import { routingProofSentence, routerChoiceSentence } from "./routing-proof.js";
 import { mppEvmDiscoveryRails } from "./mpp-shim.js";
 import { mppOfferGateSentenceIfOffered } from "./mpp-offers.js";
 import { mppSessionsConfigured, mppSessionConfig, MPP_SESSIONS_GUIDE_SLUG } from "./mpp-sessions.js";
@@ -177,7 +177,7 @@ function resolveGuideTokens(text, catalog) {
       return n ? `${n} pure-CPU tool${n === 1 ? "" : "s"}` : "The pure-CPU tools";
     })
     .replace(/\{\{routingProof\}\}/g, () => routingProofSentence())
-    .replace(/\{\{routerRanking\}\}/g, () => routerRankingSentence())
+    .replace(/\{\{routerChoice\}\}/g, () => routerChoiceSentence())
     // The router's other chains, read from route-execute (its fixed map plus
     // the EVM chains SOR_EVM_CHAINS lists), so the guide names every one.
     .replace(/\{\{routerOtherLegs\}\}/g, () => {
@@ -734,7 +734,7 @@ to ask for a fresh measurement of its own record.
 
 \`GET /api/index?seller=<host>\` adds the router's verdict for that seller on
 each chain it can pay on: whether it will buy from the seller now, and the
-reason when it will not. {{routerRanking}} Send the task to
+reason when it will not. {{routerChoice}} Send the task to
 \`POST /api/route/execute\` and the router picks, probes the seller's live
 402 and checks its price before any money moves.
 
@@ -2319,7 +2319,7 @@ the markup, stated, never hidden.
 
 Add \`"include":"external"\` and the router looks outside its own catalog:
 
-1. **Proven deliverers.** {{routerRanking}} Settlement evidence decides
+1. **Proven deliverers.** {{routerChoice}} Settlement evidence decides
    who is routable: on Base, on-chain settlement counts from the public
    leaderboard; on Algorand, verification counts from the Algorand facilitator.
    {{routingProof}}

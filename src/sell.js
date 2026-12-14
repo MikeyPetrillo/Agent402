@@ -17,7 +17,6 @@ import { RAILS, RAILS_AMP, chainDisplayName } from "./rails.js";
 import { crawlIntervalLabel } from "./crawl-cadence.js";
 import { routingProofSentence } from "./routing-proof.js";
 import { OWNER_PROOF_HOW } from "./seller-owner-proof.js";
-import { ROUTE_ORDER } from "./route-order.js";
 import { DISPATCH_REASONS } from "./dispatch-eligibility.js";
 import { routerPayChains } from "./tools/route-execute.js";
 
@@ -276,8 +275,7 @@ table{border-collapse:collapse;width:100%}
 <section style="max-width:1180px;margin:0 auto;padding:60px 30px 0;">
   <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">$ <code>POST /api/route</code></div>
   ${h2("How buyers reach you", 0)}
-  <div class="ml-meta" style="margin:10px 0 14px;">${ROUTE_ORDER.map((o) => `<span>${esc(o.short)}</span>`).join("")}<span>then judged fit</span></div>
-  <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0 0 28px;">Four places buyers find you; the router ranks matches in the order above.</p>
+  <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:10px 0 28px;">Four places buyers find you; the router chooses among the sellers listed for the task.</p>
   <div class="sl-scroll ml-rowlist" style="border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);">
     <table style="font-size:var(--fs-md);"><tbody>${surfacesHtml}</tbody></table>
   </div>

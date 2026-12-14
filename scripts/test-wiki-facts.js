@@ -18,7 +18,6 @@ import { MONITOR_PRODUCTS } from "../src/stripe-subscriptions.js";
 import { agentReportPriceRange, cardReportPriceRange, reportLadderProse } from "../src/report-tiers.js";
 import { PACK_PRICE_RANGE } from "../src/skills.js";
 import { TIERS } from "../src/tools/llm-gateway-kit.js";
-import { routeTiebreakProse } from "../src/route-order.js";
 import { IMAGE_TIERS } from "../src/tools/llm-images-fast-kit.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -157,11 +156,10 @@ for (const [f, text] of wiki) {
           `${f}: row ${slugs.slice(0, 3).join(", ")}${slugs.length > 3 ? ", ..." : ""} says $${range[1]} to $${range[2]}, the catalog spans $${minOf(ps)} to $${maxOf(ps)}`);
       }
     }
-    // 5. the router's order, wherever a page spells it out
-    if (/then ordered by crawl health/.test(line)) {
-      orderSeen++;
-      ok(line.includes(routeTiebreakProse()), `${f}: the router order names every step (${routeTiebreakProse()})`);
-    }
+    // 5. the router's order is never spelled out on a wiki page (it is the
+    // why.tiebreaks contract field; scripts/test-router-recipe-copy.js)
+    if (/chooses among the sellers listed for the task/.test(line)) orderSeen++;
+    if (/then ordered by crawl health|shortlisted by how well/.test(line)) ok(false, `${f}: a line spells out the router's order`);
   }
 }
 ok(cardSeen >= 3 && agentSeen >= 2 && monthSeen >= 3 && rowsSeen >= 10 && orderSeen >= 2,

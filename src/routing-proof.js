@@ -10,7 +10,6 @@
 // off. Derive both from the same function the router reads.
 import { svmUnprovenAllowanceAtomic } from "./solana-buyer.js";
 import { baseUnprovenAllowanceUsd, evmUnprovenAllowanceByChain } from "./base-unproven.js";
-import { ROUTE_ORDER, routeTiebreakProse } from "./route-order.js";
 
 /** The unproven-tier ceiling in dollars, or 0 when the tier is disabled. */
 export function unprovenAllowanceUsd() {
@@ -37,14 +36,12 @@ export function routingProofSentence() {
 }
 
 /**
- * How the router orders candidates, written once. The order is the comparator
- * in routeQuery (src/x402-index.js): lexical match score, then crawl health,
- * then distinct payers (src/route-order.js), then the cheapest known
- * price; a judgment model (src/tool-judge.js) may then pick one candidate from
- * that shortlist or decline them all, and when it is not consulted the
- * shortlist order stands. Pages used to type three different versions of this
- * ("health then price", "health x price", "match, health, price").
+ * How the router chooses a seller, as public text says it, written once. Pages
+ * say that the router chooses among the sellers listed for the task, never the
+ * order it compares them in: that order is a contract field of /api/route
+ * (why.tiebreaks, src/route-order.js), not page prose. A judgment model
+ * (src/tool-judge.js) may pick one candidate or decline them all.
  */
-export function routerRankingSentence() {
-  return `Candidates are shortlisted by ${ROUTE_ORDER[0].prose}, then ordered ${routeTiebreakProse()}; a judgment model can then pick the one that does the job from that shortlist, or decline them all, and when it is not consulted the shortlist order stands.`;
+export function routerChoiceSentence() {
+  return "The router chooses among the sellers listed for the task; a judgment model can pick the one that does the job, or decline them all.";
 }
