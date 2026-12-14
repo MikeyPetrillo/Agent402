@@ -55,7 +55,7 @@ curl -A "ClaudeBot/1.0" localhost:4021/article   # bot   -> 402 Payment Required
 ## How it works
 
 - **Who pays:** by default, requests whose `User-Agent` matches a known AI/LLM
-  crawler (GPTBot, ClaudeBot, CCBot, PerplexityBot, Bytespider, …).
+  crawler (GPTBot, ClaudeBot, CCBot, PerplexityBot, Bytespider and others).
   Google's AI training use is governed by the `Google-Extended` robots.txt
   token rather than a separate crawler user agent, so set that in robots.txt. Classic search indexers (Googlebot, Bingbot) are **not** charged, so SEO
   stays free. Override with `botUserAgents`, or a custom `charge(req)` predicate.

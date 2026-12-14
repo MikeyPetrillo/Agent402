@@ -893,7 +893,7 @@ export function hubPage({ kind, baseUrl }) {
   const canonical = `${baseUrl}/reports/${kind}`;
   const items = kind === "fund"
     ? SEED_MANAGERS.map((m) => ({ href: `/reports/fund/${m.slug}`, label: m.name, sub: "13F-HR" }))
-    : SEED_TICKERS.map((t) => ({ href: `/reports/${kind}/${t}`, label: t, sub: kind === "insider" ? "Form 4" : "EDGAR profile" }));
+    : SEED_TICKERS.map((t) => ({ href: `/reports/${kind}/${t}`, label: t, sub: "" }));
   const others = Object.keys(HUBS).filter((k) => k !== kind).map((k) => ({ href: `/reports/${k}`, label: HUBS[k].h1 }));
   const body = `
 <section class="hero">
@@ -902,7 +902,7 @@ export function hubPage({ kind, baseUrl }) {
   <p class="lede">${esc(h.lede)}</p>
 </section>
 <section>
-  <div class="pg-grid">${items.map((i) => `<a href="${esc(i.href)}">${esc(i.label)}<span>${esc(i.sub)}</span></a>`).join("")}</div>
+  <div class="pg-grid">${items.map((i) => `<a href="${esc(i.href)}">${esc(i.label)}${i.sub ? `<span>${esc(i.sub)}</span>` : ""}</a>`).join("")}</div>
   <div class="pg-buy" style="margin-top:30px;">
     <h2>Want the whole thing, not the teaser?</h2>
     <p>${esc(h.buy())}</p>

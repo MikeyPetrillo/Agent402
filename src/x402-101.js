@@ -30,7 +30,7 @@ export const SLIDES = [
     id: "cover", kicker: "x402 and MPP 101",
     headline: "How software pays for things.",
     body: `<p class="s101-lead">The two open protocols that let an AI agent pay for what it uses, per request, with no account. Slide 03 makes a real payment request on this server.</p>
-<p class="s101-hint">Presenter: <kbd>&rarr;</kbd> / <kbd>&larr;</kbd> to move, <kbd>N</kbd> for your speaker notes, <kbd>P</kbd> to print the deck as one page.</p>`,
+<p class="s101-hint"><kbd>&rarr;</kbd> <kbd>&larr;</kbd> move, <kbd>N</kbd> notes, <kbd>P</kbd> print</p>`,
     notes: "One problem, one old idea, one live demo, then what it means for them. If they know nothing about crypto payments, that is the right starting point: this is about HTTP.",
   },
   {

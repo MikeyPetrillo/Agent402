@@ -955,7 +955,7 @@ export const ENRICH_TOOLS = [
     category: "web",
     price: "$0.001",
     description:
-      "Fetch a site's favicon/logo: reads the page's declared <link rel=icon…> tags (all variants with their sizes and types), deterministically picks the largest declared icon (falling back to /favicon.ico), fetches it, and returns the bytes as a base64 data URI plus the resolved icon URL and content type. Icons over 256KB return the URL and metadata without the inline data URI. SSRF-guarded: private-network hosts are rejected. Sites with no reachable icon return {found:false}.",
+      "Fetch a site's favicon/logo: reads the page's declared icon link tags (all variants with their sizes and types), deterministically picks the largest declared icon (falling back to /favicon.ico), fetches it, and returns the bytes as a base64 data URI plus the resolved icon URL and content type. Icons over 256KB return the URL and metadata without the inline data URI. SSRF-guarded: private-network hosts are rejected. Sites with no reachable icon return {found:false}.",
     tags: ["web", "favicon", "icon", "logo", "enrichment", "domain", "brand"],
     discovery: {
       bodyType: "json",

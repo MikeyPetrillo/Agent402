@@ -105,13 +105,12 @@ ${contactRow}
 <section style="max-width:1180px;margin:0 auto;padding:40px 30px 48px;">
   <div class="co-2col" style="display:grid;grid-template-columns:220px 1fr;gap:30px;">
   <div class="co-form" style="grid-column:2;max-width:820px;background:var(--card);border:1px solid var(--hairline);padding:28px 28px 24px;border-radius:var(--radius);">
-    <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);margin:0 0 6px;">Send a message.</h2>
-    <p style="color:var(--muted);font-size:var(--fs-md);margin:0 0 20px;">Opens in your email app, pre-filled and ready to send.</p>
+    <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);margin:0 0 20px;">Send a message.</h2>
     <form id="contactForm" action="mailto:${esc(COMPANY_MAILBOXES.operator)}" method="POST" enctype="text/plain">
       <div class="co-field"><label for="ct-name">Name</label><input type="text" id="ct-name" name="name" required placeholder="Your name"></div>
       <div class="co-field"><label for="ct-email">Email</label><input type="email" id="ct-email" name="email" required placeholder="you@example.com"></div>
       <div class="co-field"><label for="ct-msg">Message</label><textarea id="ct-msg" name="message" required placeholder="What's on your mind?"></textarea></div>
-      <button type="submit" class="btn btn-secondary co-submit">Send message &rarr;</button>
+      <button type="submit" class="btn btn-secondary co-submit">Send from your email app &rarr;</button>
     </form>
   </div>
   </div>

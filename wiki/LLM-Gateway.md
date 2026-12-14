@@ -107,7 +107,7 @@ The field is absent when metered would not be materially cheaper, on the metered
 
 ## Streaming
 
-Add `stream: true` on any chat tier for standard OpenAI SSE framing (`data: {chunk}` … `data: [DONE]`). Payment settles before the first byte; `max_tokens` is clamped server-side so the stream stops at the tier cap. Streamed responses are not idempotency-replayable and never cached.
+Add `stream: true` on any chat tier for standard OpenAI SSE framing: `data: {chunk}` events, then `data: [DONE]`. Payment settles before the first byte; `max_tokens` is clamped server-side so the stream stops at the tier cap. Streamed responses are not idempotency-replayable and never cached.
 
 ## Judgment, media and model lifecycle
 

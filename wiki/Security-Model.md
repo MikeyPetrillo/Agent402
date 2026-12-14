@@ -18,7 +18,7 @@ There is nothing to sign up for, so there are no passwords, sessions, password r
 
 ## SSRF defense (the big one for a URL-fetching service)
 
-Tools that fetch user-supplied URLs (`extract`, `meta`, `render`, `screenshot`, `pdf`, …) are a classic SSRF target. Defenses (`src/tools/fetch-guard.js`):
+Tools that fetch user-supplied URLs (`extract`, `meta`, `render`, `screenshot`, `pdf` and others) are a classic SSRF target. Defenses (`src/tools/fetch-guard.js`):
 
 - DNS resolution is **pinned and validated**: the resolved IP is checked against private/internal ranges and the connection is made to the validated IP (no resolve-then-re-resolve gap).
 - The IPv6 filter handles the sneaky encodings: IPv4-mapped (`::ffff:10.0.0.1`), NAT64, 6to4, Teredo, link-local and ULA, **fail-closed** on anything unparseable.
