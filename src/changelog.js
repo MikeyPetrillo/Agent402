@@ -161,6 +161,15 @@ const ENTRIES = [
   },
   {
     date: "2026-12-13",
+    title: "Spend records that survive a crash",
+    items: [
+      "Packages: agent402-mcp keeps a confirmed spend record when the server is killed before the record is written: it is flushed to a journal beside the spend file first, counted by every read and folded in once.",
+      "Packages: agent402-mcp and agent402-model-provider take over a stale spend lock through a claim on that one lock, so two servers never both take it, and a lock caught mid-creation keeps its holder.",
+      "Packages: agent402-mcp refuses paid calls when a spend file it kept goes missing, instead of counting from zero, and says which mark file to delete to start again on purpose.",
+    ],
+  },
+  {
+    date: "2026-12-13",
     title: "Research retrieval",
     items: [
       "Tools: `research`, `research-pro`, `research-max` and `market-brief` (model-backed) give the report writer the passages of a long page that answer each sub-question, inside the same length, where they used to give only the page's opening; the source ranking reads each read page's best passage, at the same number of ranking calls.",

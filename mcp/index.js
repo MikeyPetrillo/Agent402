@@ -427,11 +427,13 @@ const otherServersHeldUsd = () => { let t = 0; try { for (const h of otherServer
 let heldFullWarned = false;
 const heldFull = () => {
   if (!HELD.full()) return false;
-  if (!heldFullWarned) { heldFullWarned = true; console.error(`[agent402-mcp] ${HELD_FULL_NOTE}`); }
+  if (!heldFullWarned) { heldFullWarned = true; console.error(`[agent402-mcp] ${heldFullNote()}`); }
   return true;
 };
-const HELD_FULL_NOTE = `the spend file (${joinPath(KEY_DIR, "spend.json")}) holds the most payments with no booked outcome it keeps, or cannot be read, so no new payment is sent until they expire (at most a day) or the file is fixed`;
-const capNote = () => (heldFull() ? ` Refused because ${HELD_FULL_NOTE}.` : "");
+const HELD_FULL_TEXT = `the spend file (${joinPath(KEY_DIR, "spend.json")}) holds the most payments with no booked outcome it keeps, or cannot be read, so no new payment is sent until they expire (at most a day) or the file is fixed`;
+// A spend file that went missing after it existed says how to start again.
+const heldFullNote = () => HELD.goneProblem() || HELD_FULL_TEXT;
+const capNote = () => (heldFull() ? ` Refused because ${heldFullNote()}.` : "");
 function signAllowance() {
   if (heldFull()) return 0;
   const own = signCtx.getStore() || null;
@@ -1064,7 +1066,7 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
     if (spentUsd + heldUsd + inFlight + price > BUDGET) {
       return { content: [{ type: "text", text: `Refused: session budget exhausted ($${spentUsd.toFixed(4)} of $${BUDGET} spent${heldUsd ? `, $${heldUsd.toFixed(4)} held for calls whose outcome is unknown` : ""}${inFlight ? `, $${inFlight.toFixed(4)} in flight` : ""}; "${tool.slug}" is quoted $${price} for this request). Raise AGENT402_BUDGET (or set it to off) on this MCP server to continue.` }], isError: true };
     }
-    if (heldFull()) return { content: [{ type: "text", text: `Refused without paying: ${HELD_FULL_NOTE}.` }], isError: true };
+    if (heldFull()) return { content: [{ type: "text", text: `Refused without paying: ${heldFullNote()}.` }], isError: true };
     // Other servers' held rows and open session deposits count against the
     // daily and monthly caps here as on the wallet path (signAllowance).
     const capRefusal = LEDGER.refusal(price, tool.slug, { otherUsd: heldUsd + inFlight + (Number.isFinite(ledgerLeft()) ? otherServersHeldUsd() : 0) });
