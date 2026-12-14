@@ -172,9 +172,12 @@ export function redactLiterals(text) {
 // its last character is taken by the `\\?` so the run ends there too, else
 // every quote position would rescan to the end (quadratic, measured 5 s on
 // 60,000 characters of escaped quotes ending in a backslash).
-const SQL_TOKENS = /('(?:[^'\\]|\\.)*\\?(?:'|$))|("(?:[^"\\]|\\.)*\\?(?:"|$)|`(?:[^`\\]|\\.)*\\?(?:`|$))|(\/\*[\s\S]*?(?:\*\/|$)|--[^\n]*|#[^\n]*)/g;
+// A heredoc ($$...$$ or $tag$...$tag$) is a string too, read to its own closing
+// tag or the end, so a quote inside one opens nothing. (Its tag is the second
+// group; the callbacks name it and pass it by.)
+const SQL_TOKENS = /('(?:[^'\\]|\\.)*\\?(?:'|$)|\$(\w*)\$[\s\S]*?(?:\$\2\$|$))|("(?:[^"\\]|\\.)*\\?(?:"|$)|`(?:[^`\\]|\\.)*\\?(?:`|$))|(\/\*[\s\S]*?(?:\*\/|$)|--[^\n]*|#[^\n]*)/g;
 export function sqlCode(sql) {
-  return String(sql || "").replace(SQL_TOKENS, (m, str, ident) => (str ? "'" + "_".repeat(Math.max(0, m.length - 2)) + m[m.length - 1].replace(/[^']/, "'") : ident ? m : m.replace(/[^\n]/g, " ")));
+  return String(sql || "").replace(SQL_TOKENS, (m, str, _tag, ident) => (str ? "'" + "_".repeat(Math.max(0, m.length - 2)) + m[m.length - 1].replace(/[^']/, "'") : ident ? m : m.replace(/[^\n]/g, " ")));
 }
 /** sqlCode with identifier quotes removed, for keyword and table checks
  *  (`solana`.`instructions` and "block_time" read as the plain names). */
@@ -185,7 +188,7 @@ export function sqlNorm(sql) {
  *  quotes kept, length kept), for reading clauses by position: a column
  *  named "a limit 5" is not a LIMIT and "(select" opens no subquery. */
 function sqlClauses(sql) {
-  return String(sql || "").replace(SQL_TOKENS, (m, str, ident) => {
+  return String(sql || "").replace(SQL_TOKENS, (m, str, _tag, ident) => {
     if (str) return "'" + "_".repeat(Math.max(0, m.length - 2)) + m[m.length - 1].replace(/[^']/, "'");
     if (ident) return m.length > 1 && m[m.length - 1] === m[0] ? m[0] + "_".repeat(m.length - 2) + m[0] : m[0] + "_".repeat(m.length - 1);
     return m.replace(/[^\n]/g, " ");
@@ -193,7 +196,7 @@ function sqlClauses(sql) {
 }
 /** The query with comments blanked and strings kept, for reading values. */
 function sqlNoComments(sql) {
-  return String(sql || "").replace(SQL_TOKENS, (m, str, ident) => (str || ident ? m : m.replace(/[^\n]/g, " ")));
+  return String(sql || "").replace(SQL_TOKENS, (m, str, _tag, ident) => (str || ident ? m : m.replace(/[^\n]/g, " ")));
 }
 
 /** A query's shape for a log line: length, tables, clauses. No literals. */
@@ -988,10 +991,14 @@ export function solanaRangeRefusal(sql) {
 // SELECT statement (its grammar ends at an optional `;`), at most
 // SQL_MAX_JOINS joins, and every table named with its network prefix, from
 // the tables it lists (src/tools/onchain-sql-schema.js; base_sepolia. holds
-// the base tables). A name this reader is not sure of is sent as written:
-// a CTE's name (also an unqualified one), a table function or subquery after
-// FROM, a quoted name it cannot read, FROM inside EXTRACT, TRIM, SUBSTRING,
-// OVERLAY or IS DISTINCT FROM, and the column list of an ARRAY JOIN.
+// the base tables). Every item of a FROM list is read, after FROM, JOIN or a
+// comma. Sent as written: a CTE's name (also an unqualified one), a subquery,
+// a table function that only generates rows (PURE_TABLE_FUNCTION), FROM
+// inside EXTRACT, TRIM, SUBSTRING, OVERLAY or IS DISTINCT FROM, and the
+// column list of an ARRAY JOIN. Any other table function (file, url, remote,
+// s3 and the rest name a file, an address or another server) and a quoted
+// name this reader cannot read are refused: no table the service holds is
+// either.
 export const SQL_MAX_JOINS = 12;
 const SQL_TABLES_BY_NETWORK = (() => {
   const base = new Set(), solana = new Set();
@@ -1004,8 +1011,41 @@ const SQL_TABLES_BY_NETWORK = (() => {
 const SQL_TABLE_LIST = ONCHAIN_SQL_SCHEMA.tables.map((t) => t.name).join(", ");
 // Functions whose arguments may hold FROM (a FROM there is no table).
 const FROM_TAKING_CALL = /(?:^|[^\w.])(?:extract|trim|substring|substr|overlay)\s*$/i;
+// A function whose arguments may hold IN (POSITION(needle IN haystack)).
+const IN_TAKING_CALL = /(?:^|[^\w.])position\s*$/i;
 const SQL_IDENT = String.raw`(?:"([A-Za-z_][\w]*)"|\x60([A-Za-z_][\w]*)\x60|([A-Za-z_][\w]*))`;
-const TABLE_AFTER = new RegExp(String.raw`\s+` + SQL_IDENT + String.raw`(?:\s*\.\s*` + SQL_IDENT + ")?" + String.raw`(?![\w"\x60.])(\s*\()?`, "y");
+const TABLE_AFTER = new RegExp(String.raw`\s*` + SQL_IDENT + String.raw`(?:\s*\.\s*` + SQL_IDENT + ")?" + String.raw`(?![\w"\x60.])(\s*\()?`, "y");
+// Table functions that generate rows and read nothing: no file, address, table or server is named in them.
+const PURE_TABLE_FUNCTION = /^(?:numbers(?:_mt)?|zeros(?:_mt)?|generate_?series|values)$/i;
+// Words that end a FROM list (where a comma no longer separates tables). A JOIN,
+// ARRAY JOIN or FROM starts its own reading.
+const FROM_LIST_END = new Set("where prewhere group order limit having union intersect except settings format window qualify into offset select join array from using".split(" "));
+
+/** The refusal for the FROM item at `at` (after FROM, JOIN or a comma), or null. */
+function fromItemRefusal(code, at, ctes) {
+  TABLE_AFTER.lastIndex = at;
+  const m = TABLE_AFTER.exec(code);
+  if (!m) {
+    // A subquery is read by its own FROM; a quoted name this reader cannot read names no table the service holds.
+    const quoted = /^\s*(["\x60])/.exec(code.slice(at, at + 200));
+    if (!quoted) return null;
+    return `"sql" reads a quoted table name this reader cannot read: name a table plainly, with its network prefix (${SQL_TABLE_LIST}; Base Sepolia under base_sepolia.). onchain-sql-schema lists each table's columns.${notChargedHere()}`;
+  }
+  const first = String(m[1] || m[2] || m[3]);
+  const second = m[4] || m[5] || m[6] ? String(m[4] || m[5] || m[6]) : null;
+  if (m[7]) {
+    if (!second && PURE_TABLE_FUNCTION.test(first)) return null;
+    return `"sql" reads from the table function "${second ? `${first}.${second}` : first}()", which the query service does not run for this tool: read its tables by name (${SQL_TABLE_LIST}; Base Sepolia under base_sepolia.). onchain-sql-schema lists each table's columns.${notChargedHere()}`;
+  }
+  if (!second) {
+    if (ctes.has(first.toLowerCase())) return null;
+    return `"sql" reads the table "${first}", which has no network prefix: the query service names every table with its network (${SQL_TABLE_LIST}; Base Sepolia under base_sepolia.). onchain-sql-schema lists each table's columns.${notChargedHere()}`;
+  }
+  const tables = SQL_TABLES_BY_NETWORK.get(first.toLowerCase());
+  if (tables && tables.has(second.toLowerCase())) return null;
+  return `"sql" reads the table "${first}.${second}", which the query service does not hold. Its tables: ${SQL_TABLE_LIST} (Base Sepolia under base_sepolia.). onchain-sql-schema lists each table's columns.${notChargedHere()}`;
+}
+
 export function sqlStatementRefusal(sql) {
   const code = sqlCode(sql); // strings and comments blanked, quoted names kept
   const clauses = sqlClauses(sql); // quoted names blanked too: keywords only
@@ -1015,32 +1055,58 @@ export function sqlStatementRefusal(sql) {
   // Names a CTE takes: `name AS (` and `name(col, ...) AS (`.
   const ctes = new Set();
   for (const m of code.matchAll(/(?:"([A-Za-z_]\w*)"|\x60([A-Za-z_]\w*)\x60|\b([A-Za-z_]\w*))\s*(?:\([^()]{0,2000}\)\s*)?as\s*(?:(?:not\s+)?materialized\s*)?\(/gi)) ctes.add(String(m[1] || m[2] || m[3]).toLowerCase());
-  // Which open parenthesis is a call whose arguments may hold FROM.
+  // Which open parenthesis is a call whose arguments may hold FROM, and where each closes.
   const fnParen = [];
+  const closeOf = new Map(), open = [];
+  for (let i = 0; i < clauses.length; i++) {
+    if (clauses[i] === "(") open.push(i);
+    else if (clauses[i] === ")" && open.length) closeOf.set(open.pop(), i);
+  }
+  const isAlias = (at) => /\bas\s+$/i.test(clauses.slice(Math.max(0, at - 20), at)); // the service takes a keyword as one
+  // The items after the first in a FROM list, each after a comma at the list's
+  // own depth; a parenthesis is passed whole, so each level is read once.
+  const listRefusal = (from) => {
+    const word = /[(),;]|[A-Za-z_]\w*/g;
+    word.lastIndex = from;
+    for (let w; (w = word.exec(clauses));) {
+      const t = w[0];
+      if (t === "(") { const end = closeOf.get(w.index); if (end === undefined) return null; word.lastIndex = end + 1; continue; }
+      if (t === ")" || t === ";") return null;
+      if (t === ",") { const refused = fromItemRefusal(code, w.index + 1, ctes); if (refused) return refused; continue; }
+      if (/[\w"`.$]/.test(clauses[w.index - 1] ?? "") || /\.\s*$/.test(clauses.slice(Math.max(0, w.index - 8), w.index))) continue;
+      const lower = t.toLowerCase();
+      if (!FROM_LIST_END.has(lower) || isAlias(w.index)) continue;
+      if (lower === "from" && /\b(?:distinct|fill)\s+$/i.test(clauses.slice(Math.max(0, w.index - 20), w.index))) continue; // IS DISTINCT FROM in a JOIN's ON
+      if (lower === "using" && /^\s*\(/.test(clauses.slice(w.index + 5, w.index + 200))) continue; // USING (a, b) and the list goes on
+      return null;
+    }
+    return null;
+  };
   for (let i = 0; i < clauses.length; i++) {
     const c = clauses[i];
-    if (c === "(") { fnParen.push(FROM_TAKING_CALL.test(clauses.slice(Math.max(0, i - 40), i))); continue; }
+    if (c === "(") { const call = clauses.slice(Math.max(0, i - 40), i); fnParen.push(FROM_TAKING_CALL.test(call) ? "from" : IN_TAKING_CALL.test(call) ? "in" : null); continue; }
     if (c === ")") { fnParen.pop(); continue; }
-    if ((c !== "f" && c !== "F" && c !== "j" && c !== "J") || (i > 0 && /[\w"`.$]/.test(clauses[i - 1]))) continue;
-    const kw = /^(from|join)\b/i.exec(clauses.slice(i, i + 5));
+    if (!"fFjJiI".includes(c) || (i > 0 && /[\w"`.$]/.test(clauses[i - 1]))) continue;
+    const kw = /^(from|join|in)\b/i.exec(clauses.slice(i, i + 5));
     if (!kw) continue;
-    if (fnParen.length && fnParen[fnParen.length - 1]) continue;
+    const inCall = fnParen.length ? fnParen[fnParen.length - 1] : null;
+    if (kw[1].toLowerCase() === "in") {
+      // x IN db.table reads the table; a name with no dot may be a CTE or an alias, a call an expression.
+      if (inCall === "in" || /\.\s*$/.test(clauses.slice(Math.max(0, i - 8), i))) continue;
+      TABLE_AFTER.lastIndex = i + 2;
+      const m = TABLE_AFTER.exec(code);
+      if (!m || m[7] || !(m[4] || m[5] || m[6])) continue;
+      const refused = fromItemRefusal(code, i + 2, ctes);
+      if (refused) return refused;
+      continue;
+    }
+    if (inCall === "from") continue;
     const before = clauses.slice(Math.max(0, i - 20), i);
-    if (/\bas\s+$/i.test(before)) continue; // an alias: the service takes a keyword as one
+    if (isAlias(i)) continue;
     if (kw[1].toLowerCase() === "from" && /\b(?:distinct|fill)\s+$/i.test(before)) continue;
     if (kw[1].toLowerCase() === "join" && /\barray\s+$/i.test(before)) continue;
-    TABLE_AFTER.lastIndex = i + kw[1].length;
-    const m = TABLE_AFTER.exec(code);
-    if (!m || m[7]) continue; // a subquery, a quoted name it cannot read, or a table function
-    const first = String(m[1] || m[2] || m[3]);
-    const second = m[4] || m[5] || m[6] ? String(m[4] || m[5] || m[6]) : null;
-    if (!second) {
-      if (ctes.has(first.toLowerCase())) continue;
-      return `"sql" reads the table "${first}", which has no network prefix: the query service names every table with its network (${SQL_TABLE_LIST}; Base Sepolia under base_sepolia.). onchain-sql-schema lists each table's columns.${notChargedHere()}`;
-    }
-    const tables = SQL_TABLES_BY_NETWORK.get(first.toLowerCase());
-    if (tables && tables.has(second.toLowerCase())) continue;
-    return `"sql" reads the table "${first}.${second}", which the query service does not hold. Its tables: ${SQL_TABLE_LIST} (Base Sepolia under base_sepolia.). onchain-sql-schema lists each table's columns.${notChargedHere()}`;
+    const refused = fromItemRefusal(code, i + kw[1].length, ctes) || listRefusal(i + kw[1].length);
+    if (refused) return refused;
   }
   return null;
 }
