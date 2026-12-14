@@ -16,6 +16,13 @@ process.env.X402_INDEX_CRAWL = "off";
 const DIR = mkdtempSync(join(tmpdir(), "index-side-pg-"));
 process.env.INDEX_CACHE_FILE = join(DIR, "x402-index-cache.json");
 process.env.REMOVED_ORIGINS_FILE = join(DIR, "removed-origins.json");
+// Every side store's file in this suite's own directory: a document with no
+// row imports its file once, so a /data left by another run (a container run
+// as root, where a file-mode suite could create it) would seed the fresh
+// schema with that run's submissions, marks and successions.
+process.env.SUBMITTED_SEEDS_FILE = join(DIR, "submitted-seeds.json");
+process.env.SUCCESSIONS_FILE = join(DIR, "origin-successions.json");
+process.env.GONE_ROUTES_FILE = join(DIR, "x402-gone-routes.json");
 
 const sdb = await import("../src/state-db.js");
 let pass = 0, fail = 0;

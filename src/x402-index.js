@@ -1323,7 +1323,7 @@ const discoveredSeeds = new GuardedSet();
 // so a submission survives redeploys; silent in-memory fallback without the
 // volume (same posture as stats). All probing goes through crawlSeller() —
 // this module never fetches a submitted origin directly.
-export const SUBMITTED_SEEDS_FILE = "/data/submitted-seeds.json";
+export const SUBMITTED_SEEDS_FILE = process.env.SUBMITTED_SEEDS_FILE || "/data/submitted-seeds.json";
 const submittedSeeds = new GuardedSet();
 
 // Manual-submission ceiling — a fetch-amplifier guard: every successful probe
@@ -1422,7 +1422,7 @@ function persistSubmittedSeeds() {
 // listing, the router's external pool and route queries in one move rather
 // than four. It stays resolvable by direct lookup and says where it went: an
 // old link should answer, not 404.
-export const SUCCESSIONS_FILE = "/data/origin-successions.json";
+export const SUCCESSIONS_FILE = process.env.SUCCESSIONS_FILE || "/data/origin-successions.json";
 const SUCCESSIONS_MAX = 2_000;
 const SUCCESSION_MAX_CHAIN = 16;
 const successions = new VersionedMap(); // old origin -> { to: new origin, at: recordedAt }
@@ -1493,7 +1493,7 @@ const SUCCESSIONS_ADAPTER = {
 // row on that path whatever its source, never lapses on the clock, outlives a
 // re-registration, and is cleared only when the seller's manifest lists the
 // path again.
-export const GONE_ROUTES_FILE = "/data/x402-gone-routes.json";
+export const GONE_ROUTES_FILE = process.env.GONE_ROUTES_FILE || "/data/x402-gone-routes.json";
 export const GONE_ROUTE_TTL_MS = 30 * 24 * 3600 * 1000;
 const GONE_ROUTES_MAX = 20_000;
 // The most withdrawn marks one party holds (its origins together, keyed on
