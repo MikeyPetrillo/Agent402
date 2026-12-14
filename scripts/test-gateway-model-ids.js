@@ -35,7 +35,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { maxOf } from "./lib/spread-safe.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import {
-  TIERS, AUTO_RANKINGS, SPEECH_MODELS, RETIRING_MODELS, retirementPending, flexModelIds, reasoningRows, reasoningRowMatches, costFor, tierFor, tierAllows, STEALTH_MODEL_IDS, modelsList, PRIORITY_PRICE_FACTOR,
+  TIERS, priorityFactorFor, AUTO_RANKINGS, SPEECH_MODELS, RETIRING_MODELS, retirementPending, flexModelIds, reasoningRows, reasoningRowMatches, costFor, tierFor, tierAllows, STEALTH_MODEL_IDS, modelsList, PRIORITY_PRICE_FACTOR,
   IMAGES_MODEL, AVAILABILITY_SUCCESSORS, MARGIN, PREFIX_CANONICAL, advertisedPrefixes, retiringModel, meteredRowFit, directMapGaps,
 } from "../src/tools/llm-gateway-kit.js";
 import { meterMarkup } from "../src/gateway-meter.js";
@@ -321,7 +321,7 @@ for (const e of TTS_BACKUP_ENTRIES) {
 //    2026-09-18 a wire sends service_tier "priority" ONLY through the shared
 //    serviceTierFor() helper, and only when validateServiceTier() accepted it
 //    on a tier flagged `priority: true` (pro, premium), where the clamp prices
-//    the row at PRIORITY_PRICE_FACTOR. So on those tiers a priority endpoint
+//    the row at priorityFactorFor(model). So on those tiers a priority endpoint
 //    inside the tier's max_price bound must bill at most factor x the row
 //    (checked below); on every other tier the priority endpoints bound
 //    nothing we serve and are excluded - a `:nitro` model's default attempt
@@ -442,8 +442,8 @@ const admittedTokensFor = (tier, row, m, eps) => {
       // routable endpoint, and a priority endpoint divided by the factor the
       // priority tiers price it at.
       noteOwnedPrice(owned, rowKeyOf(table), table, m.id, {
-        prompt: Math.max(maxOf(prices.map((e) => e.p)), maxOf(priorityPrices.map((e) => e.p / PRIORITY_PRICE_FACTOR))),
-        completion: Math.max(maxOf(prices.map((e) => e.c)), maxOf(priorityPrices.map((e) => e.c / PRIORITY_PRICE_FACTOR))),
+        prompt: Math.max(maxOf(prices.map((e) => e.p)), maxOf(priorityPrices.map((e) => e.p / priorityFactorFor(m.id, tier)))),
+        completion: Math.max(maxOf(prices.map((e) => e.c)), maxOf(priorityPrices.map((e) => e.c / priorityFactorFor(m.id, tier)))),
       });
       if (tier.metered) {
         // The metered tier sends the row itself as provider.max_price, so an
@@ -468,7 +468,7 @@ const admittedTokensFor = (tier, row, m, eps) => {
       {
         const overrides = [
           ...prices.flatMap((e) => e.o || []),
-          ...priorityPrices.flatMap((e) => (e.o || []).map((o) => ({ ...o, prompt: o.prompt / PRIORITY_PRICE_FACTOR, completion: o.completion / PRIORITY_PRICE_FACTOR }))),
+          ...priorityPrices.flatMap((e) => (e.o || []).map((o) => ({ ...o, prompt: o.prompt / priorityFactorFor(m.id, tier), completion: o.completion / priorityFactorFor(m.id, tier) }))),
         ];
         overridesGraded += overrides.length;
         const key = rowKeyOf(table);
@@ -480,8 +480,8 @@ const admittedTokensFor = (tier, row, m, eps) => {
       }
       for (const e of priorityPrices) {
         priorityChecked++;
-        if (e.p > table.prompt * PRIORITY_PRICE_FACTOR + 1e-9 || e.c > table.completion * PRIORITY_PRICE_FACTOR + 1e-9) {
-          under.push(brief(`${m.id} priority (${slug})`, `${m.id} PRIORITY endpoint ${e.tag} $${e.p}/$${e.c} over ${PRIORITY_PRICE_FACTOR}x the table row $${table.prompt}/$${table.completion} (${slug} sells service_tier priority at that factor)`));
+        if (e.p > table.prompt * priorityFactorFor(m.id, tier) + 1e-9 || e.c > table.completion * priorityFactorFor(m.id, tier) + 1e-9) {
+          under.push(brief(`${m.id} priority (${slug})`, `${m.id} PRIORITY endpoint ${e.tag} $${e.p}/$${e.c} over ${priorityFactorFor(m.id, tier)}x the table row $${table.prompt}/$${table.completion} (${slug} sells service_tier priority at that factor)`));
         }
       }
       }
@@ -489,7 +489,7 @@ const admittedTokensFor = (tier, row, m, eps) => {
   };
   await Promise.all(Array.from({ length: 6 }, worker));
 }
-console.log(`rule 4: ${admitted.length} admitted live models, ${endpointReads} endpoint lists read, ${headlineOnly} graded on the headline alone, ${priorityChecked} priority-tier endpoint(s) checked at ${PRIORITY_PRICE_FACTOR}x on the priority tiers, ${priorityExcluded} excluded elsewhere; metered: ${meteredGraded} graded for service under the row, ${meteredLeftOut} with an endpoint the row leaves out`);
+console.log(`rule 4: ${admitted.length} admitted live models, ${endpointReads} endpoint lists read, ${headlineOnly} graded on the headline alone, ${priorityChecked} priority-tier endpoint(s) checked at the model's priority factor (${PRIORITY_PRICE_FACTOR}x unless PRIORITY_FACTOR_BY_MODEL names it) on the priority tiers, ${priorityExcluded} excluded elsewhere; metered: ${meteredGraded} graded for service under the row, ${meteredLeftOut} with an endpoint the row leaves out`);
 ok(meteredGraded >= admitted.length / 2, `rule 4 graded the metered tier's rows for service (${meteredGraded} of ${admitted.length} admitted models); zero would mean the metered branch is blind`);
 ok(priorityChecked >= 3, `rule 4 checked priority endpoints on the priority tiers (${priorityChecked}; the 2026-09-18 read found openai/fast on sol, terra, astra and anthropic/fast on opus-5, google */priority on gemini-2.5-pro) - zero would mean the read is blind`);
 ok(endpointReads >= admitted.length / 2, `rule 4 read endpoint lists for most admitted models (${endpointReads} of ${admitted.length}); a headline-only run would be the old, weaker check`);
@@ -740,15 +740,18 @@ for (const [requested, succ] of Object.entries(AVAILABILITY_SUCCESSORS).flatMap(
   // (b) endpoints inside the requested row remain, with tools wherever the
   // requested model has them, for the metered cap to route to.
   // Priority endpoints are graded as rule 4 grades them: never routed on a
-  // tier without the priority knob, and divided by PRIORITY_PRICE_FACTOR on a
+  // tier without the priority knob, and divided by priorityFactorFor on a
   // tier with it, where the clamp prices the row at that factor.
   const row = costFor(requested);
   const succRow = costFor(succ);
-  const priorityShared = Object.keys(TIERS).some((t) => TIERS[t].priority === true && tierAllows(t, requested) && tierAllows(t, succ));
+  const sharedPriorityTiers = Object.keys(TIERS).filter((t) => TIERS[t].priority === true && tierAllows(t, requested) && tierAllows(t, succ));
+  const priorityShared = sharedPriorityTiers.length > 0;
+  // The strictest factor the requested model is priced at on a shared tier.
+  const sharedFactor = priorityShared ? Math.min(...sharedPriorityTiers.map((t) => priorityFactorFor(requested, TIERS[t]))) : PRIORITY_PRICE_FACTOR;
   const graded = succEps.flatMap((e) => {
     if (!PRIORITY_TAG.test(String(e?.tag || ""))) return [e];
     if (!priorityShared) return [];
-    const scaled = Object.fromEntries(["prompt", "completion"].map((k) => [k, Number(e?.pricing?.[k]) / PRIORITY_PRICE_FACTOR]));
+    const scaled = Object.fromEntries(["prompt", "completion"].map((k) => [k, Number(e?.pricing?.[k]) / sharedFactor]));
     return [{ ...e, pricing: { ...e.pricing, ...scaled } }];
   });
   const priceOf = (e, k) => Number(e?.pricing?.[k]) * 1e6;

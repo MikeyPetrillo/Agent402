@@ -68,7 +68,7 @@ The flat tiers: one price per call whatever the length, for a buyer who wants a 
 | `POST /v1/auto/chat/completions` | $0.01 | **model optional** - deterministic eval-ranked routing (see below) | 16k chars | 1,024 tokens |
 | `POST /v1/chat/completions` | $0.02 | Budget and mid models: gpt-6-luna (default), claude haiku, gemini flash-lite, gemini 4 hydrogen, deepseek, llama, mistral and qwen, qwen4-max included | 32k chars | 2,048 tokens |
 | `POST /v1/pro/chat/completions` | $0.10 | mid-frontier (gpt-6.1 terra by default, gpt-6 sol, gpt-6.2 sol, claude sonnet incl. sonnet-5.5, gemini pro and 3.x flash, gemini 4 argon, carbon and neon, grok) | 48k chars | 4,096 tokens |
-| `POST /v1/premium/chat/completions` | $0.50 | frontier (claude opus 5.5 by default, gpt-5.6 sol and terra, gpt-6.2 astra, claude fable 5.1 and 5.2, gemini 3.1 pro and gemini 4 argon) | 200k chars | 8,192 tokens |
+| `POST /v1/premium/chat/completions` | $0.50 | frontier (claude opus 5.5 by default, gpt-6.2 sol, gpt-5.6 terra, gpt-6.2 astra, claude fable 5.1 and 5.2, gemini 3.1 pro and gemini 4 argon) | 200k chars | 8,192 tokens |
 | `POST /v1/embeddings` | $0.002 | text-embedding-3-small (default), 3-large, ada-002 - batch up to 64 inputs | 16k chars | - |
 | `POST /v1/images/generations` | $0.08 | FLUX.2 Pro with MAI-Image-2.6 Flash as the failover - one 1024x1024 PNG per call, inline base64 out | 4k-char prompt | 1 image |
 | `POST /v1/audio/speech` | $0.06 | a five-model failover chain; raw mp3/pcm bytes out, the 11 OpenAI voice names plus each model's native voices | 2k-char input | - |
@@ -162,7 +162,7 @@ is charged without the answer (the charge is recorded as owed and reviewed for a
 | `POST /v1/auto/chat/completions` | $0.01 | **no model needed** - deterministic eval-ranked routing (code / reasoning / long / general), optional `quality: fast \| balanced \| best` at the same price, decision disclosed via `agent402_router` |
 | `POST /v1/chat/completions` | $0.02 | Budget and mid models: gpt-6-luna (default), claude haiku, gemini flash, deepseek, llama and more |
 | `POST /v1/pro/chat/completions` | $0.10 | mid-frontier (gpt-6.1 terra by default, gpt-6 sol and 6.2 sol, claude sonnet, gemini pro and 4 argon, carbon and neon, grok) |
-| `POST /v1/premium/chat/completions` | $0.50 | frontier (claude opus 5.5 by default, gpt-5.6 sol and terra, gpt-6.2 astra, claude fable 5.1 and 5.2, gemini 4 argon) |
+| `POST /v1/premium/chat/completions` | $0.50 | frontier (claude opus 5.5 by default, gpt-6.2 sol, gpt-5.6 terra, gpt-6.2 astra, claude fable 5.1 and 5.2, gemini 4 argon) |
 | `POST /v1/grounded/chat/completions` | $0.03 | the auto router plus a live web search on every call - answers carry OpenAI-wire `url_citation` annotations; never cached |
 | `POST /v1/{nano,auto,pro,premium}/messages`, `POST /v1/messages` | tier price | the **Anthropic Messages wire** on every tier (same allowlist, caps and failover as the chat route); `effort` (low to max) is the depth control on Claude 4.7+, older Claude takes `thinking.budget_tokens` |
 | `POST /v1/{nano,auto,pro,premium}/responses`, `POST /v1/responses` | tier price | the **OpenAI Responses wire** on every tier (function tools only, no server state) |

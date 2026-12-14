@@ -465,8 +465,8 @@ export const TIERS = {
       },
     },
     prefixes: [
-      // gpt-5.6-sol needs its own entry: prefix matching is boundary-aware
-      // (a gpt-5 family prefix matches gpt-5-*, not gpt-5.6-*). claude-opus covers
+      // Prefix matching is boundary-aware (a gpt-5 family prefix matches
+      // gpt-5-*, not gpt-5.6-*). claude-opus covers
       // claude-opus-5; the -fast ids left the catalog 2026-07-24.
       // openai/o4 (the never-released flagship prefix) retired 2026-09-02 ahead of its
       // 2026-10-23 removal; o4-mini left the upstream catalog 2026-10-27 and a
@@ -475,7 +475,10 @@ export const TIERS = {
       // their family prefixes left this list, and RETIRING_MODELS' keepOn keeps
       // both families admitted here (as themselves until that day, then served
       // by the gpt-6 successors OpenAI names, through tierAllows' `requested`).
-      "openai/gpt-5.6-sol", "openai/gpt-5.6-terra",
+      // gpt-6.2-sol (and its -pro twin) replaced gpt-5.6-sol here 2026-12-13,
+      // after an upstream repricing of 5.6-sol; RETIRING_MODELS
+      // serves the old ids by their 6.2 twins on the tiers that admitted them.
+      "openai/gpt-6.2-sol", "openai/gpt-5.6-terra",
       "anthropic/claude-opus",
       // Admitted 2026-09-18, both 1M context, both reasoning-mandatory
       // (REASONING_MODELS); the exact id for Fable keeps fable-5 (a different,
@@ -831,10 +834,12 @@ export const RETIRING_MODELS = Object.freeze({
   // Shut down 2026-07-23 (OpenAI's deprecations page, notice of 2026-04-22,
   // replacement gpt-5.6-sol) and gone from the upstream catalog; the premium
   // tier's openai/gpt-5 family prefix still admitted them by name.
-  // gpt-5-chat is the upstream catalog's id for gpt-5-chat-latest.
-  "openai/gpt-5-codex": { until: "2026-07-23", use: "openai/gpt-5.6-sol" },
-  "openai/gpt-5-chat-latest": { until: "2026-07-23", use: "openai/gpt-5.6-sol" },
-  "openai/gpt-5-chat": { until: "2026-07-23", use: "openai/gpt-5.6-sol" },
+  // gpt-5-chat is the upstream catalog's id for gpt-5-chat-latest. Served by
+  // gpt-6.2-sol since 2026-12-13, when gpt-5.6-sol itself left premium below
+  // (canonicalModel follows one entry, not a chain).
+  "openai/gpt-5-codex": { until: "2026-07-23", use: "openai/gpt-6.2-sol" },
+  "openai/gpt-5-chat-latest": { until: "2026-07-23", use: "openai/gpt-6.2-sol" },
+  "openai/gpt-5-chat": { until: "2026-07-23", use: "openai/gpt-6.2-sol" },
   // Gone from the upstream catalog 2026-10-27 (the live-catalog guard). Its
   // family successor on premium, the one the /api/llm-premium proxy already
   // serves for the retired o3-mini and o4-mini ids (llm-kit.js).
@@ -863,6 +868,14 @@ export const RETIRING_MODELS = Object.freeze({
   // agent402_model_substituted, on the tiers that admitted it.
   "openai/gpt-6-astra": { until: "2026-11-19", use: "openai/gpt-6.2-astra", keepOn: ["v1-chat-premium", "v1-chat-metered"] },
   "openai/gpt-6-astra-pro": { until: "2026-11-19", use: "openai/gpt-6.2-astra-pro", keepOn: ["v1-chat-premium", "v1-chat-metered"] },
+  // GPT-5.6 Sol and its -pro twin, replaced on the premium list by
+  // gpt-6.2-sol 2026-12-13 after an upstream repricing of 5.6-sol (the
+  // successor lists lower, with the same 1.05M context). Still listed
+  // upstream with no expiration date; as for gpt-6-astra, a call naming
+  // either is served by its 6.2 twin, disclosed in agent402_model_substituted,
+  // on the tiers that admitted it.
+  "openai/gpt-5.6-sol": { until: "2026-12-13", use: "openai/gpt-6.2-sol", keepOn: ["v1-chat-premium", "v1-chat-metered"] },
+  "openai/gpt-5.6-sol-pro": { until: "2026-12-13", use: "openai/gpt-6.2-sol-pro", keepOn: ["v1-chat-premium", "v1-chat-metered"] },
   "meta-llama/llama-3.2-1b-instruct": { until: "2026-11-20", use: "mistralai/ministral-3b-2512", asItselfUntil: true },
   "meta-llama/llama-3.2-3b-instruct": { until: "2026-11-20", use: "mistralai/ministral-3b-2512", asItselfUntil: true },
   // Gemini 4 Argon retires 2026-12-15 (Google's model deprecations page; the
@@ -2049,10 +2062,10 @@ export function worstCaseUpstreamCost(body, tier, imageCount = 0) {
   const row = atSize || tier.maxPrice;
   // A priority-tier request (service_tier "priority", pro/premium only) can be
   // served by the model's "*/fast" or "*/priority" endpoint, which bills a
-  // multiple of the default row (PRIORITY_PRICE_FACTOR, measured live); the
+  // multiple of the default row (priorityFactorFor, measured live); the
   // row is scaled BEFORE the max_price min because provider.max_price bounds
   // that endpoint exactly like every other one.
-  const factor = body.service_tier === "priority" ? PRIORITY_PRICE_FACTOR : 1;
+  const factor = body.service_tier === "priority" ? priorityFactorFor(body.model, tier) : 1;
   const listed = { prompt: row.prompt * factor, completion: row.completion * factor };
   // Flat tiers bound the provider price with `max_price` (tier.maxPrice), so
   // the worst case is the min of the two. The METERED tier quotes the model's
@@ -2690,7 +2703,7 @@ export function validateRequest(input, tierSlug, { clamp = true } = {}) {
 // 2026-09-24 with its Gemini model.) OPENROUTER_FLEX=off is the escape hatch.
 export const FLEX_MODELS = [
   "google/gemini-3.1-flash-lite", "google/gemini-3.5-flash-lite", "google/gemini-3.5-flash", "google/gemini-3.6-flash",
-  "openai/gpt-5.6-luna", "openai/gpt-5.6-sol", "openai/gpt-5.6-terra",
+  "openai/gpt-5.6-luna", "openai/gpt-5.6-terra",
   // Both carry an "openai/flex" endpoint tag (live endpoints 2026-09-24).
   "openai/gpt-6-luna", "openai/gpt-6-sol",
   // openai/flex endpoint tag on gpt-6.1-sol (live endpoints 2026-10-06).
@@ -2761,6 +2774,29 @@ export function flexAttempts(chain) {
 // and priority is served only when a buyer asked for it on a tier that
 // prices it.
 export const PRIORITY_PRICE_FACTOR = 2;
+/** Models whose dearest priority endpoint bills more than PRIORITY_PRICE_FACTOR
+ *  times the default row: gpt-6.2-sol (and -pro) lists an "openai/ultrafast"
+ *  endpoint at three times its default endpoints (live endpoints 2026-12-13).
+ *  A narrow named list: every other model keeps the one factor. */
+export const PRIORITY_FACTOR_BY_MODEL = Object.freeze([
+  Object.freeze({ prefix: "openai/gpt-6.2-sol", factor: 3 }),
+]);
+/** The multiple of a model's default row its priority endpoints can bill on
+ *  `tier`. A listed model's dearer endpoint counts only where the tier's
+ *  provider.max_price admits it on both units (above it on either, upstream
+ *  never routes to it): so on premium gpt-6.2-sol is priced at 3, and on pro,
+ *  whose bound leaves that endpoint out, at the one factor. The live guard
+ *  (scripts/test-gateway-model-ids.js) holds every priority endpoint the
+ *  tier's bound admits to this factor x row. */
+export function priorityFactorFor(model, tier) {
+  const id = String(model || "").toLowerCase();
+  const listed = PRIORITY_FACTOR_BY_MODEL.find((r) => id === r.prefix || id.startsWith(r.prefix + "-") || id.startsWith(r.prefix + ":"));
+  if (!listed || listed.factor <= PRIORITY_PRICE_FACTOR) return PRIORITY_PRICE_FACTOR;
+  const row = costFor(id);
+  const bound = tier?.maxPrice;
+  if (row && bound && (row.prompt * listed.factor > bound.prompt + 1e-9 || row.completion * listed.factor > bound.completion + 1e-9)) return PRIORITY_PRICE_FACTOR;
+  return listed.factor;
+}
 /** The buyer spellings that request the priority tier, per the live docs. */
 export const PRIORITY_SERVICE_TIER_VALUES = ["priority", "fast"];
 /** Which routes offer the priority tier - for self-explaining 400s. */
@@ -2849,7 +2885,11 @@ export const REASONING_MODELS = [
   // "none") with a 400, so a caller that wants the least reasoning sends the
   // lowest listed effort instead (reasoningOffFor). The live guard holds the
   // flag to the catalog's `mandatory` both ways.
-  { prefix: "openai/gpt-5.6-", efforts: ["none", "low", "medium", "high", "xhigh", "max"] },
+  // The gpt-5.6 family by member: sol left on 2026-12-13 (RETIRING_MODELS
+  // serves it by gpt-6.2-sol), so no row names it; each prefix keeps its -pro.
+  { prefix: "openai/gpt-5.6-luna", efforts: ["none", "low", "medium", "high", "xhigh", "max"] },
+  { prefix: "openai/gpt-5.6-terra", efforts: ["none", "low", "medium", "high", "xhigh", "max"] },
+  { prefix: "openai/gpt-5.6-cyber", efforts: ["none", "low", "medium", "high", "xhigh", "max"] },
   { id: "google/gemini-3.1-flash-lite", efforts: ["minimal", "low", "medium", "high"] },
   { id: "google/gemini-3.5-flash-lite", efforts: ["minimal", "low", "medium", "high"], mandatory: true },
   { id: "google/gemini-3.5-flash", efforts: ["minimal", "low", "medium", "high"], mandatory: true },
@@ -5436,7 +5476,7 @@ export const LLM_GATEWAY_TOOLS = [
     category: "llm",
     price: "$0.50",
     description:
-      "OpenAI-compatible chat completions, premium tier: claude opus 5.5 (the default), gpt-5.6 sol and terra, gpt-6.2 astra, claude fable 5.1 and 5.2, gemini 4 argon - paid per call in USDC over x402. Same wire format as /v1/chat/completions with the largest caps (85k chars in, 8192 tokens out).",
+      "OpenAI-compatible chat completions, premium tier: claude opus 5.5 (the default), gpt-6.2 sol, gpt-5.6 terra, gpt-6.2 astra, claude fable 5.1 and 5.2, gemini 4 argon - paid per call in USDC over x402. Same wire format as /v1/chat/completions with the largest caps (85k chars in, 8192 tokens out).",
     tags: SHARED_TAGS,
     discovery: { bodyType: "json", input: { ...EXAMPLE, model: "anthropic/claude-opus-5.5" }, inputSchema: INPUT_SCHEMA, output: { example: { ...EXAMPLE_OUT, model: "anthropic/claude-opus-5.5" } } },
     handler: makeHandler("v1-chat-premium"),
