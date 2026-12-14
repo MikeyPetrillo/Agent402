@@ -9,6 +9,19 @@ Older releases, v2.11.0 and earlier, are in
 
 ## Unreleased
 
+### 2026-12-14 (Payment networks follow the facilitators)
+Operations:
+- A payment network now follows what its facilitators confirm while the server
+  runs. Every facilitator's `/supported` is read again every 10 minutes (at
+  most six reads an hour each, longer waits after a failed read). A configured
+  network one of them lists rejoins every 402, `/.well-known/x402`,
+  `/api/pricing` and `/openapi.json` with no restart, and an offered network
+  none of them confirms leaves them, so no 402 offers a network nothing can
+  settle. A round in which no facilitator answers changes nothing.
+  `/api/gateway-status` reports it as `railWatch` (ok, dropped, unread or
+  off); `X402_RAIL_WATCH_MS` sets the interval (`off` turns it off) and
+  `X402_RAIL_WATCH_MAX_READS_PER_HOUR` the hourly bound.
+
 ### 2026-12-14 (Facilitator keys by host)
 Operations:
 - A server can send an API key to the x402 facilitators it settles through:

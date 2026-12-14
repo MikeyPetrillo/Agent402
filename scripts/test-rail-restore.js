@@ -14,7 +14,8 @@
 //   C. it fails at boot, then answers WITHOUT Celo: Celo never joins, and the
 //      re-read ends;
 //   D. it answers at boot without Celo: Celo is dropped, nothing is re-read,
-//      and a later listing does not add it (a restart reads it).
+//      and a later listing does not add it (with the rail watch off; the
+//      watch, which re-admits it, is scripts/test-rail-watch.js).
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { createServer } from "node:http";
 import { bootServer } from "./lib/boot-server.js";
@@ -228,6 +229,9 @@ const boot = (label, extra = {}) => bootServer({
     // A premium on Celo: /api/pricing and /openapi.json quote a chain's premium only while it is offered.
     NETWORK_PRICE_PREMIUMS: `${CELO}=0.001`, NETWORK_PRICE_FLOORS: "",
     X402_RAIL_RECHECK_MS: String(RECHECK_MS), X402_RAIL_RECHECK_MAX_MS: String(RECHECK_MS * 2),
+    // The scheduled rail watch (scripts/test-rail-watch.js) is off here, so
+    // each leg reads the boot re-read alone.
+    X402_RAIL_WATCH_MS: "off",
     X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off", FREE_ALERTS: "off", FOLLOWUPS: "off",
     ...extra,
   },

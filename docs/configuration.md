@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1326 variables in 128 groups.
+1328 variables in 128 groups.
 
 ## Contents
 
@@ -1809,6 +1809,8 @@ holds it.
 | `X402_PAYWALL_SCORING_PER_CYCLE` | Paywall reads per crawl cycle for sellers whose reputation record holds fewer paywall readings than it scores (each read at most once a day; 0 stops them). |  | `src/crawl-cadence.js` |
 | `X402_RAIL_RECHECK_MAX_MS` | X402 rail recheck maximum, in milliseconds. |  | `src/rail-recheck.js` |
 | `X402_RAIL_RECHECK_MS` | X402 rail recheck, in milliseconds. |  | `src/rail-recheck.js` |
+| `X402_RAIL_WATCH_MAX_READS_PER_HOUR` | Most /supported reads the rail watch makes of one facilitator in an hour (1 to 60). |  | `src/changelog.js`, `src/rail-watch.js` |
+| `X402_RAIL_WATCH_MS` | Rail watch interval, in milliseconds: how often every facilitator's /supported is read so a confirmed rail rejoins the offer and an unconfirmed one leaves it (off disables). |  | `src/changelog.js`, `src/rail-watch.js` |
 | `X402_SUPPORTED_BOOT_MS` | X402 supported boot, in milliseconds. |  | `src/boot-supported-read.js` |
 | `X402_SUPPORTED_GUARD` | X402 supported guard. |  | `src/payments.js` |
 | `X402_SUPPORTED_TRY_MS` | X402 supported try, in milliseconds. |  | `src/boot-supported-read.js` |

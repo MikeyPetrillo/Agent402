@@ -1114,9 +1114,26 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   awaiting facilitators). `/api/rails`, `/.well-known/x402`, `/api/pricing`, the cached
   `/openapi.json` and the nav follow (`onRailRestored`). A facilitator leaves the list as soon as
   it answers, so a network it does not list stays dropped, and one dropped while every
-  facilitator answered is never re-read. Left for the next restart: Arc (fails closed on Circle's
+  facilitator answered is never re-read by this loop. Left for the next restart: Arc (fails closed on Circle's
   own read; its contract-wallet gate is registered only with Arc in the boot offer) and, on a
   restored network, the `upto` and Gateway batched accepts (`scripts/test-rail-restore.js`).
+- **Rail watch (the offer follows the facilitators):** `src/rail-watch.js` reads every routing
+  facilitator's `/supported` once a round (`X402_RAIL_WATCH_MS`, default 600000; `off` disables),
+  each read under 6 s, a failed one's next read twice as far off up to six rounds, never more than
+  `X402_RAIL_WATCH_MAX_READS_PER_HOUR` (default 6) reads of one facilitator in an hour. A CONFIGURED
+  network (the boot's `configuredRails`; a retired or unlisted one never) that is not offered and that
+  an answering facilitator lists `exact` on goes through `restoreRail` (the re-read's restore; with
+  `listers`, a lookup entry left from a facilitator that no longer lists it is replaced; Arc only when it
+  was in the boot offer). An offered network that no answering facilitator lists for 2 rounds in a row
+  (`not-advertised`), or that cannot be confirmed for 3 rounds because the facilitators that listed it do
+  not answer (`read-failed`), goes through `dropRail`: the offered list and every route's `accepts` in one
+  turn (so the 402, its Bazaar listing, `/.well-known/x402`, `/api/pricing`, `/openapi.json` and the nav,
+  through `onRailRestored`, read the same set), never the last offered network and never one whose
+  removal would leave a route with no accept; the scheme and lookup entries stay. A round in which no
+  facilitator answers changes nothing (the boot guard's fail-open rule). `railWatch` on
+  `/api/gateway-status`: ok, dropped, unread, off; the status Worker and `heartbeat.yml` page on
+  `dropped` ("Scheduled check needs review: payment-rail-watch") and close on ok or off
+  (`scripts/test-rail-watch.js`).
 - **First init after boot** (`src/payments.js`, before `createGuardedInit`): a facilitator whose boot
   `/supported` read got no answer is passed over in the first init attempt only if it cannot win an
   offered (network, scheme) pair. Its read is put back after the attempt and the rail re-read restores

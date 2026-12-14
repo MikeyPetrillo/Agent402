@@ -793,7 +793,7 @@ import { settlePreferenceMiddleware } from "./settle-preference.js";
 import { fromUsdOf } from "./quoted-from.js";
 import { setCapDropLnbtcRoutes, capDropNetworkName } from "./payments.js";
 import { capDroppedStatus } from "./accepts-cap.js";
-import { svmSplitStatus, NETWORKS as PAY_NETWORKS, priceForNetwork, buildPaymentMiddleware, enabledNetworks, isIdentityBoundRoute, railStatus, gatewayBatchedRailStatus, onRailRestored, circlePendingStatus, circlePendingBookForOperator, lateSettleBookForOperator, robinhoodOrderView, robinhoodSettlerStatus, publicBazaarOf, facilitatorSupportReport, facilitatorsByNetworkPublic, setComputePayablePaths, parseNetworkPremiums, paymentRailsLive, payToOverridesForItem, gatewayPendingStatus, gatewayPendingBookForOperator } from "./payments.js";
+import { svmSplitStatus, NETWORKS as PAY_NETWORKS, priceForNetwork, buildPaymentMiddleware, enabledNetworks, isIdentityBoundRoute, railStatus, railWatchStatus, gatewayBatchedRailStatus, onRailRestored, circlePendingStatus, circlePendingBookForOperator, lateSettleBookForOperator, robinhoodOrderView, robinhoodSettlerStatus, publicBazaarOf, facilitatorSupportReport, facilitatorsByNetworkPublic, setComputePayablePaths, parseNetworkPremiums, paymentRailsLive, payToOverridesForItem, gatewayPendingStatus, gatewayPendingBookForOperator } from "./payments.js";
 import { GATEWAY_WIRE, gatewayBalanceStatus, gatewayOfferPublic, gatewayOfferNetworkNames, gatewayOfferedOn, isGatewayBatchedRequest } from "./gateway-nanopayments.js";
 import { isGatewayWire, isGatewayPendingAnswer } from "./gateway-wire.js";
 import { isSettlementUnconfirmedReceipt } from "./payment-reject.js";
@@ -5534,6 +5534,10 @@ app.get("/api/gateway-status", async (req, res) => {
     // (it cuts further accepts too) / off (no paywall). One word publicly;
     // the operator view names what is cut and on how many routes.
     capDropped: statusWord(capDroppedStatus, { full, nameOf: capDropNetworkName }),
+    // The rail watch (src/rail-watch.js): every facilitator's /supported read
+    // on a schedule; a configured rail one lists rejoins the offer, an offered
+    // rail none confirms leaves it. ok / dropped / unread / off; one word.
+    railWatch: statusWord(railWatchStatus),
     // Form inbox retention (src/form-inbox.js): operator view only; stale
     // while inboxes are stored and no sweep finished in three sweep periods.
     // The blocking-domains record (src/blocking-domains.js): operator view
