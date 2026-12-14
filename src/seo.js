@@ -27,6 +27,8 @@ import { BLOG_POSTS } from "./blog.js";
 import { integrationSlugs } from "./integration-pages.js";
 import { listedPlatformIntegrations } from "./platform-integrations.js";
 import { awsPresence, awsBillSentence, AWS_BILL_HEADING } from "./aws-presence.js";
+import { onrampOffered, BUY_USDC_LINE, BUY_USDC_EXPIRES_SECONDS, BUY_USDC_GUIDE_PATH, BUY_USDC_TERMS } from "./onramp-offer.js";
+import { ONRAMP_SESSION_PATH } from "./onramp-session.js";
 import { LEARN, learnSlugs } from "./learn.js";
 import { RAILS, RAILS_OR, countWord } from "./rails.js";
 import { IDEM_MAX_BODY_LABEL } from "./idempotency-limits.js";
@@ -612,6 +614,15 @@ export function leadCapabilities(catalog, { cards = creditsSalesEnabled() } = {}
   return `**Start with** ${parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0]}. Then ${rest}.`;
 }
 
+/** The Buy USDC line (one paragraph), or "" while the Onramp link route is off (src/onramp-offer.js). */
+function buyUsdcLlmsLine(baseUrl, { short = false } = {}) {
+  if (!onrampOffered()) return "";
+  const how = `\`POST ${ONRAMP_SESSION_PATH}\` with \`{"address", "network": "base"|"solana"}\` answers a challenge message for that address (401); sign it with that wallet (EIP-191 on base, Ed25519 on solana) and POST \`{"address", "network", "message", "signature"}\` within ${BUY_USDC_EXPIRES_SECONDS / 60} minutes, and the answer is a link to Coinbase's own page to buy USDC for that wallet, to fund it for the rails it already pays on. A link is made only for a wallet that signs for it, and each challenge works once`;
+  // The short index keeps the line and the guide; the request is in /llms-full.txt and /openapi.json.
+  if (short) return `${BUY_USDC_LINE.replace(/\.$/, "")}: ${BUY_USDC_GUIDE_PATH}`;
+  return `**${BUY_USDC_LINE}** ${how}. A person opens it in a browser; it works once and expires in ${BUY_USDC_EXPIRES_SECONDS / 60} minutes, so ask for one only when someone will use it. A payment refused because the wallet holds too little on Base or Solana carries the same request for that wallet in \`nextStep.buyUsdc\`. ${BUY_USDC_TERMS} Agent402 never receives the money and keeps no record of the address. Guide: ${baseUrl}${BUY_USDC_GUIDE_PATH}.`;
+}
+
 /** The AWS bill line (one paragraph), or "" while no public listing is named (src/aws-presence.js). */
 function awsBillLine(baseUrl) {
   const aws = awsPresence();
@@ -714,7 +725,7 @@ Base URL: ${baseUrl}
 
 **No wallet? Pay with compute (proof-of-work).** ${powCount} of the ${tools.length} tools accept a sha256 proof-of-work puzzle (a fraction of a second of CPU) instead of USDC - no money and no AI tokens (no model in the serving path of these tools). Get a challenge at \`${baseUrl}/api/pow/challenge?slug=hash\`, find an integer nonce so that \`sha256(challenge + ":" + nonce)\` has at least ${POW_DIFFICULTY} leading zero bits, then resend the request with header \`X-Pow-Solution: <token>:<nonce>\`. **The response has two different fields and you use both: hash the \`challenge\` (32 hex chars), submit the \`token\` (the longer signed string).** Submitting the challenge you just hashed returns a 402 that looks exactly like an unpaid request, so this is the one step worth reading twice. The network / browser / storage tools that need wallet-bound identity or live egress stay wallet-only.
 
-**Pay with USDC (x402).** Wrap fetch with \`@x402/fetch\`, register the exact EVM scheme with your signer, and call normally - the 402 is decoded, paid, and the result returned. Settlement uses ${RAILS_OR}; gas is sponsored by the facilitator on EVM chains, so callers need only hold the stablecoin${floorClause() ? ` (${floorClause()})` : ""}.${premiumClause() ? ` A chain's settlement premium is in the 402 and in \`/api/pricing\` (\`payment.premiumUsdByNetwork\`): ${premiumClause()}.` : ""} Send an \`Idempotency-Key\` header for safe retries: replaying the same key with the same payment/PoW credential returns the original result (answers up to ${IDEM_MAX_BODY_LABEL}) without paying again.${gatewayNanopaymentsLine()}${paymentChannelsLine()}${signedOffersLine(baseUrl)}${(upstreamKeyAnyTool() ? upstreamKeyLine(catalog) : "")}${sponsoredLlmsParagraph(baseUrl) ? ` ${sponsoredLlmsParagraph(baseUrl)}` : ""}
+**Pay with USDC (x402).** Wrap fetch with \`@x402/fetch\`, register the exact EVM scheme with your signer, and call normally - the 402 is decoded, paid, and the result returned. Settlement uses ${RAILS_OR}; gas is sponsored by the facilitator on EVM chains, so callers need only hold the stablecoin${floorClause() ? ` (${floorClause()})` : ""}.${premiumClause() ? ` A chain's settlement premium is in the 402 and in \`/api/pricing\` (\`payment.premiumUsdByNetwork\`): ${premiumClause()}.` : ""} Send an \`Idempotency-Key\` header for safe retries: replaying the same key with the same payment/PoW credential returns the original result (answers up to ${IDEM_MAX_BODY_LABEL}) without paying again.${gatewayNanopaymentsLine()}${paymentChannelsLine()}${signedOffersLine(baseUrl)}${(upstreamKeyAnyTool() ? upstreamKeyLine(catalog) : "")}${sponsoredLlmsParagraph(baseUrl) ? ` ${sponsoredLlmsParagraph(baseUrl)}` : ""}${buyUsdcLlmsLine(baseUrl) ? `\n\n${buyUsdcLlmsLine(baseUrl)}` : ""}
 
 **${creditsSalesEnabled() ? "Pay with a prepaid credits key." : "Already hold a prepaid credits key?"}** ${creditsSalesEnabled() ? `Packs are sold by ${creditsPayPhrase()} at ${baseUrl}/credits${((l) => (l.length ? `; what each covers, from list prices: ${l.join("; ")}` : ""))(packCoverageLines(catalog))}. Check a balance any time at ${baseUrl}/credits/account.` : "New credits are not on sale; a key already issued keeps working."} Send it as \`Authorization: Bearer a402_...\` on any paid tool except the ones that buy from an outside seller (the router's execute tiers, seller-payability, decide-execute and the flight routes), which take a wallet payment - the list price is held before the call and debited only on a successful (200) response; \`X-Credits-Balance\` rides on every answer and \`GET ${baseUrl}/api/credits/balance\` reports the key. agent402-mcp (AGENT402_CREDITS_KEY) and agent402-client ({ creditsKey }) support it. Identity-bound tools (${identityBoundList}) still need an EVM x402 wallet - the payment is the identity there, so credits keys and Tempo are refused on them.${awsBillLine(baseUrl) ? `\n\n${awsBillLine(baseUrl)}` : ""}
 
@@ -1065,7 +1076,7 @@ export function llmsTxt(baseUrl, catalog) {
   const identity = `## Identity and receiving wallet
 - Receiving wallet: agent402.base.eth on Base, verifiable on Basescan. Every stablecoin call settles to the payTo its 402 names.
 - Identity-bound tools (${identityBoundListOf(catalog)}): keyed on the signed EVM payer; EVM exact only, never on the Tempo or credits gates.
-- Replays: a signed payment re-sent (same nonce, route and body) inside the replay window (answers up to ${IDEM_MAX_BODY_LABEL}) gets its first answer and is not settled again (identity-bound routes, routes with a lasting effect and streamed calls excepted).` + (sanctionsGeoBlockEnabled() ? "\n- Regions: a request from a region this service does not serve is answered `451` (reason `unavailable_in_region`), as is a paid request whose region cannot be read (`location_unreadable`); nothing is charged and no push transfer is claimed." : "");
+- Replays: a signed payment re-sent (same nonce, route and body) inside the replay window (answers up to ${IDEM_MAX_BODY_LABEL}) gets its first answer and is not settled again (except identity-bound, lasting-effect and streamed calls).` + (sanctionsGeoBlockEnabled() ? "\n- Regions: a request from a region this service does not serve, or a paid one whose region cannot be read, is answered `451` (`unavailable_in_region`, `location_unreadable`); nothing is charged and no push transfer is claimed." : "");
 
   // The llms.txt order (the llms.txt spec: title, summary blockquote, then
   // plain paragraphs before the first H2): the base URL and the full-text
@@ -1102,9 +1113,12 @@ ${[
     // Nothing about own keys while no tool takes one (the switch on with no tool advertises nothing).
     upstreamKeyAnyTool() ? upstreamKeyBrief(catalog) : "",
     // The AWS line keeps what it is and where to start (the guide is a path on the Base URL).
-    awsPresence() ? `**${AWS_BILL_HEADING}.** Agent402 tools are also sold in AWS Marketplace, paid per call through Amazon Bedrock AgentCore Payments on your AWS bill. Setup guide: ${awsPresence().guidePath}.` : "",
+    // The heading names the bill, so the sentence does not repeat it.
+    awsPresence() ? `**${AWS_BILL_HEADING}.** Agent402 tools sold in AWS Marketplace, paid per call through Amazon Bedrock AgentCore Payments. Guide: ${awsPresence().guidePath}.` : "",
     // Ads in tool search (src/sponsored-listing.js): only while the switch is on.
     sponsoredLlmsParagraph(baseUrl, process.env, { short: true }),
+    // The one-time Buy USDC link (src/onramp-offer.js): only while its route is on.
+    buyUsdcLlmsLine(baseUrl, { short: true }),
     ...sections,
     identity,
   ].map((b) => String(b || "").replace(/^\n+|\n+$/g, "")).filter(Boolean).join("\n\n")}

@@ -10,7 +10,7 @@
 //                            x402 loop safely (wallet-only: the faucet spends
 //                            a shared per-account CDP budget)
 //   onramp-link      $0.001  single-use Coinbase Onramp URL that lets a human
-//                            fund an agent's wallet with a card / Apple Pay
+//                            buy USDC on Coinbase's own page for an agent's wallet
 //   onchain-sql      $0.030  read-only ClickHouse-dialect SQL over Coinbase's
 //                            indexed DECODED chain data (Base events/txs/
 //                            blocks/user-ops/builder-code attributions,
@@ -1861,7 +1861,7 @@ export const CDP_TOOLS = [
   },
   {
     route: "POST /api/onramp-link",
-    name: "Onramp link (fund a wallet with a card)",
+    name: "Onramp link (fund a wallet)",
     slug: "onramp-link",
     // Mints an Onramp session on this server's key: answered to no page on
     // another site, on any surface (src/own-origin-only.js).
@@ -1869,8 +1869,8 @@ export const CDP_TOOLS = [
     category: "wallet",
     price: "$0.001",
     description:
-      "Generate a single-use hosted onramp URL that lets a human fund any wallet with a card or Apple Pay - the fastest way to put real USDC into an agent's wallet. Returns the ready-to-open URL, and a fee-inclusive quote when the onramp provides one. Networks: base, ethereum, polygon, arbitrum, optimism, solana.",
-    tags: [...SHARED_TAGS, "onramp", "fiat", "usdc", "fund-wallet", "apple-pay"],
+      "Generate a single-use link to the onramp provider's own page where a person buys USDC for any wallet, to fund an agent's wallet. Payment methods vary by country, the provider may ask the buyer to sign in, and it charges its own fees. Returns the ready-to-open URL, and a fee-inclusive quote when the provider gives one. Networks: base, ethereum, polygon, arbitrum, optimism, solana.",
+    tags: [...SHARED_TAGS, "onramp", "fiat", "usdc", "fund-wallet", "buy-usdc"],
     discovery: {
       bodyType: "json",
       input: { address: "0xaBF4FAbd7c416fB67202E5f9002389Fc75e2a9D0", network: "base", amount: "10" },

@@ -638,6 +638,7 @@ import { configureWalletSignIn, mountWalletSignIn, resolveRouteIdentity, memoryS
 import { initPostHog, capturePostHogWrongMethod, capturePostHogToolError, capturePostHogToolCall, telemetryKeyOf, capturePostHogDiscovery, capturePostHogPaywall, capturePostHogPowChallenge, capturePostHogSettlement, capturePostHogChargedFailure, capturePostHogSettleFailed, capturePostHogToolGone, toolGoneSourceOf, capturePostHogHumanFunnel, capturePostHogCardFunnel, capturePostHogPayerCheck, setKnownCreditPacks, shutdownPostHog, posthogEnabled } from "./posthog.js";
 import { createPayeeScreenRoute, PAYEE_SCREEN_PATH } from "./payee-screen.js";
 import { createOnrampSessionRoute, onrampConfig, ONRAMP_SESSION_PATH } from "./onramp-session.js";
+import { buyUsdcGuide } from "./onramp-offer.js";
 import { ownOriginOnlyPaths, ownOriginOnlyKey, ownOriginOnlyRequestRefusal } from "./own-origin-only.js";
 import { notePayerCheck } from "./payer-checks.js";
 import { analyticsPage } from "./analytics-page.js";
@@ -9499,7 +9500,21 @@ if (blockingDomainsEnabled()) {
 const ONRAMP_CONFIG = onrampConfig();
 if (ONRAMP_CONFIG) {
   const onrampLimiter = createRateLimiter("onramp-session", { perMin: 3, perHour: 20 });
-  app.post(ONRAMP_SESSION_PATH, createOnrampSessionRoute({ config: ONRAMP_CONFIG, ownOrigin: new URL(BASE_URL).origin, limit: (req) => onrampLimiter.check(clientIp(req)), log: (m) => console.warn(m) }));
+  const onrampChallengeLimiter = createRateLimiter("onramp-challenge", { perMin: 6, perHour: 40 });
+  // A link is minted only for a wallet that signed this server's challenge;
+  // each signed challenge is claimed once by its digest in the shared counter
+  // store (Redis when configured, else this process), kept until it expires.
+  app.post(ONRAMP_SESSION_PATH, createOnrampSessionRoute({
+    config: ONRAMP_CONFIG,
+    ownOrigin: new URL(BASE_URL).origin,
+    limit: (req) => onrampLimiter.check(clientIp(req)),
+    challengeLimit: (req) => onrampChallengeLimiter.check(clientIp(req)),
+    claim: async (digest, ttlMs) => {
+      const r = await sharedLimitsWrite("onramp-session", sharedLimits.counterAdd("onramp-nonce", digest, 1, ttlMs));
+      return r?.ok ? r.value === 1 : null;
+    },
+    log: (m) => console.warn(m),
+  }));
 }
 app.get("/api/reputation", (req, res) => {
   notePayerCheck(req, "reputation", capturePostHogPayerCheck);
@@ -10919,7 +10934,10 @@ app.get("/api/pricing", (_req, res) => {
       // x402 payment channels (batch-settlement) while offered; absent off.
       ...(batchOfferPublic() ? { paymentChannels: batchOfferPublic() } : {}),
       // MPP sessions (src/mpp-sessions.js) while offered; absent off.
-      ...(mppSessionOfferPublic() ? { mppSessions: mppSessionOfferPublic() } : {}) },
+      ...(mppSessionOfferPublic() ? { mppSessions: mppSessionOfferPublic() } : {}),
+      // The one-time Buy USDC link for a wallet short of funds, while its
+      // route is on (src/onramp-offer.js); absent off.
+      ...(buyUsdcGuide(BASE_URL) ? { buyUsdc: buyUsdcGuide(BASE_URL) } : {}) },
     altPayment: {
       protocol: "proof-of-work",
       summary: "No wallet? Solve a sha256 puzzle (a fraction of a second of CPU) instead - no money, no AI tokens, no model involved.",
