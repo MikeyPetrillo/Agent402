@@ -148,14 +148,18 @@ function measure(fixture) {
       const text = mat.map((s) => s.material).join(" ");
       const answers = rec.searches.map((r) => r.answer).join(" ").replace(/\[[^\]]*\]\([^)]*\)/g, " ").split(/(?<=[.!?])\s+/).filter((x) => x.length > 20).map((x) => `${x.replace(/[.!?]?$/, "")} [1].`).join(" ");
       const c = checkCitedClaims(answers, (n) => (n === 1 ? text : null));
-      sides[name] = { found, checked: c.checked, supported: c.checked - c.unsupportedCount };
+      // Facts found only through a page's text past its first BODY_CHARS
+      // characters (the same sources with each page cut to its opening do not hold them).
+      const opening = norm(mat.map((s, i) => (i < BODIES && rec.pages[s.url]?.text?.length >= 200 ? rec.pages[s.url].text.slice(0, BODY_CHARS) : s.snippet)).join(" "));
+      const deep = reachable.filter((f) => factIn(f, hay) && !factIn(f, opening)).length;
+      sides[name] = { found, deep, checked: c.checked, supported: c.checked - c.unsupportedCount };
     }
     rows.push({ q: rec.q, gold: rec.gold.length, reachable: reachable.length, ...sides });
   }
   const sum = (side, k) => rows.reduce((a, r) => a + r[side][k], 0);
   const reach = rows.reduce((a, r) => a + r.reachable, 0);
   const out = {};
-  for (const side of ["before", "after"]) out[side] = { recall: reach ? sum(side, "found") / reach : 0, supported: sum(side, "checked") ? sum(side, "supported") / sum(side, "checked") : 0, found: sum(side, "found"), checked: sum(side, "checked") };
+  for (const side of ["before", "after"]) out[side] = { deep: sum(side, "deep"), recall: reach ? sum(side, "found") / reach : 0, supported: sum(side, "checked") ? sum(side, "supported") / sum(side, "checked") : 0, found: sum(side, "found"), checked: sum(side, "checked") };
   return { rows, reach, gold: rows.reduce((a, r) => a + r.gold, 0), ...out };
 }
 
@@ -259,6 +263,7 @@ const pct = (x) => `${(100 * x).toFixed(1)}%`;
 if (REPORT || RECORD) for (const r of m.rows) console.log(`  ${r.before.found}/${r.reachable} -> ${r.after.found}/${r.reachable}  ${r.q}`);
 console.log(`questions ${m.rows.length}, gold facts ${m.gold} (${m.reach} held by a recorded page or snippet)`);
 console.log(`recall@${TOP_K} (top ${BODIES} as page text): before ${pct(m.before.recall)} (${m.before.found}), after ${pct(m.after.recall)} (${m.after.found})`);
+console.log(`facts found only past a page's first ${BODY_CHARS} characters: before ${m.before.deep}, after ${m.after.deep}`);
 console.log(`supported claim share (search answers' names and dates found in the material): before ${pct(m.before.supported)} of ${m.before.checked}, after ${pct(m.after.supported)} of ${m.after.checked}`);
 if (RECORD) process.exit(0);
 
@@ -268,6 +273,7 @@ const floors = fixture.floors || {};
 ok(m.rows.length >= 25 && m.reach >= 40, `the fixture holds enough questions and reachable facts (${m.rows.length}, ${m.reach})`);
 ok(m.after.recall >= m.before.recall, `recall after the retrieval steps is not under before (${pct(m.after.recall)} vs ${pct(m.before.recall)})`);
 ok(m.after.supported >= m.before.supported, `the supported share is not under before (${pct(m.after.supported)} vs ${pct(m.before.supported)})`);
+ok(m.after.deep >= 1 && m.before.deep === 0, `the after pipeline finds a fact past a page's opening that the before pipeline cannot (${m.after.deep}, before ${m.before.deep})`);
 ok(Number.isFinite(floors.recall) && m.after.recall >= floors.recall, `recall holds its floor (${pct(m.after.recall)} >= ${pct(floors.recall ?? NaN)})`);
 ok(Number.isFinite(floors.supported) && m.after.supported >= floors.supported, `supported share holds its floor (${pct(m.after.supported)} >= ${pct(floors.supported ?? NaN)})`);
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
