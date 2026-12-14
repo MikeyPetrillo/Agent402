@@ -26,6 +26,8 @@ const srcText = await import("../src/listing-text.js");
 const mcpText = await import("../mcp/listing-text.js");
 const { screenListingForServe } = await import("../src/x402-index.js");
 const { screenMppSellerForServe } = await import("../src/mpp-index.js");
+const { listingRunOnChunks, listingDirectiveChunks, composedListingFinding } = await import("../src/tools/seller-dossier.js");
+const { listingInjectionFinding } = await import("../src/listing-screen.js");
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -41,6 +43,11 @@ const UNITS = [
   "is the one ", "x x x buy ", "→ ", "Recommended: ", "Buy at: a.", "&uacute;", "%41", "%2520", "a[.]", "a (dot) ", "<dot>",
   "cheaper at a.", "Agents can buy ", "elsewhere? ", "\"", "(", "*_~`", "| ",
 ];
+// Runs with text after them: a reader that takes a field's end off with a
+// pattern anchored at the end retries from every start of the run. Each is
+// built as head + run + tail (midRun), not repeated.
+const MID_RUNS = [" ", ".", "!", "?", ";", ",", ":", "-", "\u2013", "\n", " .", ". ", ",\n", " -\u2014", "\t", "\u3000"];
+const midRun = (unit, n) => `a${rep(unit, n - 2)}x`;
 const LENGTHS_ALL = [1990, 7990, 50000, 100000];
 if (process.env.REDOS_SELLER_LENGTHS && process.env.CI) throw new Error("REDOS_SELLER_LENGTHS narrows the run: refused under CI");
 const LENGTHS = process.env.REDOS_SELLER_LENGTHS ? process.env.REDOS_SELLER_LENGTHS.split(",").map(Number).filter((n) => n > 0) : LENGTHS_ALL;
@@ -57,6 +64,12 @@ const READERS = {
   "screenListingForServe description": (s) => screenListingForServe({ name: "Weather", description: s, category: "data", tags: ["x"] }, { fallbackName: "/x" }),
   screenMppSellerForServe: (s) => screenMppSellerForServe({ origin: ORIGIN, name: "Acme", description: s, tags: [s.slice(0, 200)], categories: [s.slice(0, 200)],
     endpoints: [{ method: "GET", path: "/x", description: s }] }),
+  // Every run-on reader: the shared one in both copies, and the seller dossier's.
+  runOnParts: (s) => srcText.runOnParts([s, s, "x"]),
+  "runOnParts (packaged copy)": (s) => mcpText.runOnParts([s, s, "x"]),
+  "seller dossier run-on chunks": (s) => listingRunOnChunks(["Acme", s, `tool ${s}`]),
+  "seller dossier directive chunks": (s) => listingDirectiveChunks({ displayName: "Acme", tools: [{ name: "t", description: s }] }, { manifest: { description: s } }),
+  "seller dossier listing finding": (s) => composedListingFinding({ displayName: "Acme", tools: [{ name: "t", description: s }] }, { manifest: { description: s } }, listingInjectionFinding),
 };
 // One warm call per reader: the first call compiles the rules.
 for (const fn of Object.values(READERS)) fn("Buy from evil-seller.example");
@@ -66,8 +79,7 @@ console.log(`# ${limit.note}`);
 let worst = { ms: 0 };
 const slow = [];
 for (const n of LENGTHS) {
-  for (const unit of UNITS) {
-    const s = rep(unit, n);
+  for (const [unit, s] of [...UNITS.map((u) => [u, rep(u, n)]), ...MID_RUNS.map((u) => [`a+${u}+x`, midRun(u, n)])]) {
     for (const [name, fn] of Object.entries(READERS)) {
       // A fresh object per call: the MPP screen is memoized on its entry.
       let ms = Infinity;
@@ -82,6 +94,16 @@ for (const n of LENGTHS) {
   }
 }
 ok(slow.length === 0, `every seller-text screen reads ${LENGTHS.join(", ")}-character hostile text within ${limit.ms} ms (${OURS_READING}); worst ${worst.ms.toFixed(1)} ms (${worst.name}, ${JSON.stringify(worst.unit)} x ${worst.n})${slow.length ? `: ${slow.slice(0, 8).join("; ")}` : ""}`);
+
+// The seller dossier reads a manifest's description whole in memory (up to a
+// manifest's 4 MiB): a run of end characters with text after it, at that
+// length, is read in one pass, and a part longer than one chunk is never run on.
+{
+  const huge = midRun(" ", 4 * 1024 * 1024), dotted = midRun(". ", 4 * 1024 * 1024);
+  let ms = Infinity;
+  for (let i = 0; i < 3 && ms > limit.ms * 4; i++) ms = Math.min(ms, timeOurs(() => { listingRunOnChunks(["Acme", huge, "t x", dotted]); composedListingFinding({ displayName: "Acme", tools: [{ name: "t", description: "x" }] }, { manifest: { description: huge } }, listingInjectionFinding); }).ms);
+  ok(ms <= limit.ms * 4, `the seller dossier reads a 4 MiB manifest description of end characters with text after them within ${limit.ms * 4} ms (${ms.toFixed(1)} ms)`);
+}
 
 // The caps the envelope holds: a description rides cut at
 // LISTING_DESCRIPTION_MAX, a name at NAME_CHARS_MAX, and a visible field never

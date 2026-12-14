@@ -326,7 +326,8 @@ export function createSessionStore({ dir, pid = process.pid, run = SESSION_RUN, 
       await new Promise((r) => setTimeout(r, 25 + Math.floor(Math.random() * 25)));
       unlock = lock(file, { waitMs: 10 });
     }
-    if (!unlock) throw new Error(`${file} is locked by another server (${file}.lock); if no other copy is running, delete that file`);
+    // The instruction before the path, so a reader that shortens the message keeps it.
+    if (!unlock) throw new Error(`locked by another server; if no other copy is running, delete ${file}.lock`);
     try {
       const rows = fn(readRows(fs));
       if (typeof unlock.held === "function" && !unlock.held()) throw new Error(`${file} lock was taken over by another server`);

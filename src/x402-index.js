@@ -416,13 +416,21 @@ function verdictPart(v) {
   if (typeof v === "boolean") return v ? "t|" : "f|";
   return null;
 }
+// A shown field identical to the written one in its place is keyed "=|" (no
+// other part starts with "="), so the key does not hold each text twice.
 function listingVerdictKey(fields, shown, own, ids) {
   let s = `${Number(own)}|${Number(ids)}|${fields.length}|`;
   for (const v of fields) { const p = verdictPart(v); if (p === null) return null; s += p; }
   s += `${shown.length}|`;
-  for (const v of shown) { const p = verdictPart(v); if (p === null) return null; s += p; }
+  for (let i = 0; i < shown.length; i++) {
+    const v = shown[i];
+    if (typeof v === "string" && i < fields.length && v === fields[i]) { s += "=|"; continue; }
+    const p = verdictPart(v); if (p === null) return null; s += p;
+  }
   return textDigest(s);
 }
+/** Test seam: the key a listing's fields verdict is kept under. */
+export const _listingVerdictKeyForTest = (fields, shown, own, ids) => listingVerdictKey(fields, shown, own, ids);
 /** listingFieldsFinding, kept by text (see above). Same arguments and answer. */
 function listingFieldsFinding(fields, shown = fields.map((f) => cleanListingText(f)), own = -1, ids = 0) {
   const key = listingVerdicts.max > 0 && Array.isArray(fields) && Array.isArray(shown) ? listingVerdictKey(fields, shown, own, ids) : null;
@@ -1000,6 +1008,18 @@ function bgSliceUntil() {
   const now = performance.now();
   if (!bgTurnOpen) { bgTurnOpen = true; bgTurnUntil = now + BG_TURN_MS; setImmediate(closeBgTurn); }
   return Math.max(bgTurnUntil, now + BG_MIN_SLICE_MS);
+}
+/** A background pass's turns, named: `begin()` where a slice starts (the
+ *  pass's start, and each resume after a yield), `end()` where it yields or
+ *  returns. Each stretch of TURN_NOTE_MS or more is kept by name
+ *  (noteTurn, src/active-jobs.js), so a long turn of the pass says which pass
+ *  held it. */
+function passTurns(name) {
+  let at = Date.now(), t0 = performance.now();
+  return {
+    begin() { at = Date.now(); t0 = performance.now(); },
+    end() { try { noteTurn(name, at, performance.now() - t0); } catch { /* timing is best-effort */ } },
+  };
 }
 /** A slice's bound for a pass with its own slice length: the shared turn's
  *  bound (bgSliceUntil) or `sliceMs` from now, whichever is first, so the
@@ -10123,10 +10143,11 @@ export function screenListingForServe({ name, description, category, tags, slug,
   const provided = finding ? sellerProvidedScreened({
     name: keep(own.name, name),
     description: null,
+    // The index's own "other" is read in its place, never served (servedListingVerdict).
     category: keep(own.category ?? null, category),
     tags: null,
     slug: keep(own.slug ?? null, slug == null ? slug : identifierText(slug)),
-  }, { own: rowFields.own >= 0 ? "category" : null, after: route == null ? [] : [route], judge: listingFieldsFinding }) : v.provided;
+  }, { own: rowFields.own >= 0 ? "category" : null, serveOwn: false, after: route == null ? [] : [route], judge: listingFieldsFinding }) : v.provided;
   // The seller's own category is shown only when it is exactly one of our
   // category names (an enum value, no prose) on an unflagged listing.
   const sellerCategory = finding ? null : ourCategoryName(category);
@@ -13449,12 +13470,16 @@ function warmSellerServeCode() {
 /** Test seam: whether this process has warmed the lookup code. */
 export const _sellerLookupWarmForTest = () => sellerLookupWarm;
 async function prewarmSellerServe(origin) {
+  const turn = passTurns("serve-prewarm");
+  try { return await prewarmSellerServeNamed(origin, turn); } finally { turn.end(); }
+}
+async function prewarmSellerServeNamed(origin, turn) {
   const entry = cache.get(origin);
   const tools = entry?.tools;
   if (!Array.isArray(tools)) return;
   // Its slices are the shared background turn's (bgSliceUntil).
   let until = bgSliceUntil();
-  const tick = async () => { if (performance.now() >= until) { await nextTurn(); until = bgSliceUntil(); } };
+  const tick = async () => { if (performance.now() >= until) { turn.end(); await nextTurn(); turn.begin(); until = bgSliceUntil(); } };
   // The text the lookup screens (detailRowText of the rows sellerDetail
   // serves, the first SELLER_TOOLS_CAP), each read against the crawled row
   // the lookup pairs it with (the last stored row of its method and route).
@@ -14223,6 +14248,10 @@ const rowChars = (row) => row.reduce((n, x) => n + (x == null ? 0 : x.length), 0
 // ROW_FIELD_READINGS in src/listing-screen-offload.js), so a job of fields
 // carries a fifth of the characters, and its message and its turn stay short.
 async function prescreenEntryInjection(v) {
+  const turn = passTurns("injection-prescreen");
+  try { return await prescreenEntryInjectionNamed(v, turn); } finally { turn.end(); }
+}
+async function prescreenEntryInjectionNamed(v, turn) {
   const rows = Array.isArray(v?.tools) ? v.tools.slice() : [];
   let batchChars = 0;
   for (const t of rows) batchChars += (typeof t?.description === "string" ? t.description.length : 0) + 64;
@@ -14235,7 +14264,7 @@ async function prescreenEntryInjection(v) {
   const texts = [], keys = [], taken = new Set();
   let until = bgSliceUntil();
   for (let i = 0; i < rows.length; i++) {
-    if ((i & 63) === 0 && i && performance.now() >= until) { await new Promise((r) => setImmediate(r)); until = bgSliceUntil(); }
+    if ((i & 63) === 0 && i && performance.now() >= until) { turn.end(); await new Promise((r) => setImmediate(r)); turn.begin(); until = bgSliceUntil(); }
     const t = rows[i];
     if (!t || typeof t !== "object") continue;
     let row;
@@ -14260,20 +14289,24 @@ async function prescreenEntryInjection(v) {
     // of its own, not the tail of the slice that built them nor of another
     // background pass's slice (a timer turn: the immediates queued beside it,
     // the drain's and the prewarm's slices, run in the loop's turn before it).
+    turn.end();
     await new Promise((r) => setTimeout(r, 0));
+    turn.begin();
     let found, timer = null;
     try {
+      const asked = injectionScreen("rowFieldsVerdict", texts.slice(from, to));
+      turn.end();
       found = await Promise.race([
-        injectionScreen("rowFieldsVerdict", texts.slice(from, to)),
+        asked,
         new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error("injection screen wait"), { statusCode: 503 })), injectionWaitMs); timer.unref?.(); }),
       ]);
     } catch { injectionOffloadStats.refused++; return; } // inline in the slices, as before
-    finally { clearTimeout(timer); }
+    finally { clearTimeout(timer); turn.begin(); }
     injectionOffloadStats.rowsSent += to - from;
     // Kept a slice at a time too.
     until = bgSliceUntil();
     for (let k = from; k < to; k++) {
-      if (((k - from) & 63) === 0 && k > from && performance.now() >= until) { await new Promise((r) => setImmediate(r)); until = bgSliceUntil(); }
+      if (((k - from) & 63) === 0 && k > from && performance.now() >= until) { turn.end(); await new Promise((r) => setImmediate(r)); turn.begin(); until = bgSliceUntil(); }
       if (injectionVerdicts.seed(keys[k], found[k - from])) injectionOffloadStats.seeded++;
     }
     from = to;
@@ -14974,7 +15007,46 @@ function routeIndexAddEntry(origin, v, from = 0, until = Infinity) {
  *  outside review, 2026-09-18). startCrawler schedules it 30 s after the
  *  warm start, past the post-listen stall. Idempotent: a built index is a
  *  no-op here, and a later mutation still drains on the next query. */
-export function warmRouteIndex() { routeIndexSync({ sync: true }); return routeIdx.indexedTools; }
+export function warmRouteIndex() { routeIndexSync({ sync: true }); prescreenLiveAfterInlineBuild(); return routeIdx.indexedTools; }
+// AN INLINE BUILD'S VERDICTS, READ OFF THE LOOP AFTER IT. The warm start's
+// index is built on this thread with each row's injection verdict left to the
+// first query that scores the row (the statics' `injected`), so a query of
+// common words that met ten thousand rows not yet read spent about 0.4 s
+// reading them, on its own turn. After that build, every live entry's rows
+// are sent to the listing screen's pool (prescreenEntryInjection, the drain's
+// own call), in batches of up to INJECTION_BATCH_ROWS rows, and the verdicts
+// kept, so the statics read a kept answer. A busy pool leaves the rest to the
+// first query, as before. One pass at a time; a later build starts another.
+// Production indexes through the drain, whose rows the pool reads first; the
+// inline build is the router thread's and a test's warm start.
+let livePrescreenRun = null, livePrescreenAgain = false;
+function prescreenLiveAfterInlineBuild() {
+  // Off the main thread (the router's own thread) the pool is not there and
+  // the screen would read inline: the first query reads them, as before.
+  if (!injectionOffloadOn() || !isMainThread) return;
+  if (livePrescreenRun) { livePrescreenAgain = true; return; }
+  livePrescreenRun = (async () => {
+    do {
+      livePrescreenAgain = false;
+      let batch = [], n = 0;
+      const send = async () => { if (!batch.length) return; const tools = batch; batch = []; n = 0; try { await prescreenEntryInjection({ tools }); } catch { /* read inline on first score */ } };
+      const turn = passTurns("injection-prescreen");
+      let until = bgSliceUntil();
+      for (const v of [...cache.values()]) {
+        if (performance.now() >= until) { turn.end(); await new Promise((r) => setImmediate(r)); turn.begin(); until = bgSliceUntil(); }
+        if (!v || typeof v !== "object" || !Array.isArray(v.tools) || prescreenedEntries.has(v)) continue;
+        prescreenedEntries.add(v);
+        for (const t of v.tools) batch.push(t);
+        n += v.tools.length;
+        if (n >= INJECTION_BATCH_ROWS) { turn.end(); await send(); turn.begin(); until = bgSliceUntil(); }
+      }
+      turn.end();
+      await send();
+    } while (livePrescreenAgain);
+  })().finally(() => { livePrescreenRun = null; });
+}
+/** Test hook: resolves when the pass after an inline build has finished. */
+export const _livePrescreenSettledForTest = () => livePrescreenRun || Promise.resolve();
 // A pool this small rebuilds inline (a few ms); a larger one is compacted in
 // the background, in slices, while the current index keeps answering.
 const ROUTE_INDEX_INLINE_REBUILD_MAX_TOOLS = 20000;
@@ -15231,6 +15303,35 @@ function localPoolFor(args) {
   return built;
 }
 
+// OUR OWN ROWS' STATICS, READ BEFORE THE FIRST QUERY. Every row of our
+// catalog is scored by every query that includes it, and its statics read
+// the served row's verdict (rowReadsAsInstruction) the first time: about
+// half a second for the whole catalog, which the first /api/route or site
+// search after a boot spent in its own turn and charged to the shared
+// discovery budget. The server reads them here once at boot, in background
+// slices, with the arguments its queries pass (indexCtx), so the pool's memo
+// is the one a query finds. A query that arrives while the pass runs waits
+// for it (routeQueryAsyncInThread) rather than reading the rest in its own
+// slices. Answers how many rows were read.
+let localStaticsWarm = null;
+export function warmLocalRouteStatics(args) {
+  const run = warmLocalRouteStaticsRun(args);
+  localStaticsWarm = run.catch(() => 0).finally(() => { if (localStaticsWarm === pending) localStaticsWarm = null; });
+  const pending = localStaticsWarm;
+  return run;
+}
+async function warmLocalRouteStaticsRun(args) {
+  const turn = passTurns("local-route-statics");
+  try {
+    const { pool } = localPoolFor(args);
+    let until = bgSliceUntil(), n = 0;
+    for (let i = 0; i < pool.length; i++) {
+      if (i && performance.now() >= until) { turn.end(); await new Promise((r) => setImmediate(r)); turn.begin(); until = bgSliceUntil(); }
+      try { void toolStatics(pool[i]).injected; n++; } catch { /* scored as before on the first query */ }
+    }
+    return n;
+  } finally { turn.end(); }
+}
 // Most rows one /api/route answer carries. A ranking, so a ceiling is right;
 // publishing it beside the rows is what stops the ceiling reading as the count.
 export const ROUTE_TOP_MAX = 25;
@@ -15375,6 +15476,9 @@ const yieldToLoop = () => new Promise((r) => setImmediate(r));
 let routeQueryViews = 0;
 export function _routeQueryStepsForTest(args) { return { steps: routeQuerySteps({ ...args, drainBacklog: false }), views: () => routeQueryViews }; }
 export async function routeQueryAsyncInThread(args, { sliceMs = 8, onBusy = null } = {}) {
+  // Our own rows' statics are being read at boot (warmLocalRouteStatics): wait
+  // for that pass, off this query's slices, rather than read them here.
+  if (localStaticsWarm && args?.include !== "external") await localStaticsWarm;
   // In this thread a backlog is scanned, never indexed inline (see routeIndexSync).
   const steps = routeQuerySteps({ ...args, drainBacklog: false });
   // A slice ends at sliceMs or at the shared background turn's bound,

@@ -862,7 +862,7 @@ if (process.platform !== "win32") {
         const refusedHere = () => { let err = null; try { createSpendBook({ file: SPEND_FILE() }).reserve(0.1, 10); } catch (e) { err = e; } return err; };
         // Held now: refused, naming the lock file and the way out.
         const nowErr = refusedHere();
-        ok(JSON.parse(theirs).pid === holder.pid && nowErr && /locked by another writer \(.+\.lock\); if no other copy is running, delete that file\. The payment was not sent\./.test(nowErr.message) && readFileSync(lockPath, "utf8") === theirs && readFileSync(SPEND_FILE(), "utf8") === recBefore, `a lock held by a live, paused proxy refuses the payment, names the lock file and leaves the record as it is (${nowErr?.message})`);
+        ok(JSON.parse(theirs).pid === holder.pid && nowErr && /^the payment was not sent: the spend record is locked by another writer; if no other copy is running, delete .+\.lock$/.test(nowErr.message) && readFileSync(lockPath, "utf8") === theirs && readFileSync(SPEND_FILE(), "utf8") === recBefore, `a lock held by a live, paused proxy refuses the payment, names the lock file and leaves the record as it is (${nowErr?.message})`);
         const old = (Date.now() - 11 * 60_000) / 1000;
         utimesSync(lockPath, old, old);
         if (typeof JSON.parse(theirs).start === "string") {

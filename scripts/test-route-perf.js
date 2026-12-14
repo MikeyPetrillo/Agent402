@@ -171,6 +171,20 @@ const cache = _cacheForTests();
   const firstOurs = oursMs() - twOurs;
   console.log(`# first query (index build + decoration of every entry): ${(performance.now() - tw).toFixed(0)} ms`);
   ok(firstOurs < FIRST_QUERY.ms, `the first query, index build and decoration of every row, is ${firstOurs.toFixed(0)} ms (${FIRST_QUERY.note})`);
+  // The inline build leaves each row's injection verdict to a pass in the
+  // listing screen's pool after it (prescreenLiveAfterInlineBuild); production
+  // queries meet the index after that pass (the warm start runs 30 s before
+  // the crawler). Without it, a query of common words that met ten thousand
+  // rows read each verdict on its own turn (about 0.4 s locally). The bounds
+  // below are the query's own work on that index.
+  {
+    const { _livePrescreenSettledForTest, _injectionOffloadStatsForTest } = await import("../src/x402-index.js");
+    const t1 = performance.now();
+    await _livePrescreenSettledForTest();
+    const st = _injectionOffloadStatsForTest();
+    console.log(`# verdict pass after the inline build: ${(performance.now() - t1).toFixed(0)} ms, ${st.rowsSent} rows to the pool in ${st.calls} jobs`);
+    ok(st.rowsSent > totalRemoteTools / 2 && st.refused === 0, `the inline build's verdicts are read in the pool after it (${st.rowsSent} rows, ${st.calls} jobs, ${st.refused} refused)`);
+  }
   const stats = _routeIndexStatsForTest();
   ok(stats.indexedTools === totalRemoteTools && stats.vocabulary > 3000, `index covers every remote row (${stats.indexedTools}) over a ${stats.vocabulary}-token vocabulary`);
 

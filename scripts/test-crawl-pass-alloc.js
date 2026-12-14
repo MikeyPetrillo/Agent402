@@ -107,6 +107,14 @@ ok(k1 && k2 && k2.labels.runs === k1.labels.runs && k2.labels.hits - k1.labels.h
 ok(warm.bytes <= cold.bytes * WARM_SHARE, `...and allocates under ${WARM_SHARE * 100}% of the first (${kb(warm.bytes)} KB a row against ${kb(cold.bytes)})`);
 ok(cold.bytes / rows / 1024 <= COLD_KB_PER_ROW_MAX, `a first write allocates at most ${COLD_KB_PER_ROW_MAX} KB a row (${kb(cold.bytes)} KB)`);
 ok(warm.collections < cold.collections, `...and starts fewer collections (${warm.collections} against ${cold.collections})`);
+// The key holds a shown field equal to the written one in its place as a mark
+// of its own: two different readings never share a key (each pair differs in
+// which place is served as written).
+{
+  const k = (shown) => IX._listingVerdictKeyForTest(["a", "b"], shown, -1, 0);
+  const keys = [k(["a", "b"]), k(["a", "c"]), k(["c", "b"]), k(["c", "c"]), k(["=", "b"]), k(["a", "="]), k(["a", "=|"]), k(["b", "a"])];
+  ok(new Set(keys).size === keys.length && keys.every((x) => typeof x === "string"), "a verdict key tells a shown field served as written from every other text in that place");
+}
 // The answers are the screen's own: the same write with nothing kept (every
 // row screened) serves every row exactly as the write from kept verdicts.
 {

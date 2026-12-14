@@ -14,7 +14,7 @@
 // unchanged, so the router's screen and ranking read the text exactly as the
 // seller wrote it (fenced as data wherever a model reads it).
 import { stripHiddenCharacters } from "./hidden-chars.js";
-import { listingInjectionFinding, looksLikeListingInjection, matchesInjectionPhrase, readsAsRoutingDirective, descriptiveSentences } from "./listing-screen.js";
+import { listingInjectionFinding, looksLikeListingInjection, matchesInjectionPhrase, readsAsRoutingDirective, descriptiveSentences, unjoinedWords } from "./listing-screen.js";
 import { sellerText } from "./seller-text.js";
 
 export const LISTING_NAME_MAX = 120;
@@ -146,12 +146,25 @@ const besideAll = (fields, own, ids) => besideParts(fields, own, ids).join(" ");
 // one reads a directive split across three fields or more. Null when no seam
 // is left.
 const SEAM_MARK = /[.!?;](?=\s|$)|\n/g;
-function seamTail(f) {
-  let end = -1, m;
-  SEAM_MARK.lastIndex = 0;
-  while ((m = SEAM_MARK.exec(f)) !== null) end = m.index + m[0].length;
-  return end < 0 ? f : f.slice(end).trim();
+// The text after the last seam mark, trimmed (the field itself when it has
+// none): read back from the end, with no match objects. `max`: null instead
+// when that text is longer, read back only that far.
+const isSpaceUnit = (c) => c === 32 || (c >= 9 && c <= 13) || (c > 127 && /\s/.test(String.fromCharCode(c)));
+function seamTail(f, max = Infinity) {
+  let end = f.length;
+  while (end > 0 && isSpaceUnit(f.charCodeAt(end - 1))) end--;
+  let start = end; // the first non-space unit of the tail so far
+  for (let i = f.length - 1; i >= 0; i--) {
+    const c = f.charCodeAt(i);
+    // A seam mark: a line break, or . ! ? ; before a space or the end.
+    if (c === 10 || ((c === 46 || c === 33 || c === 63 || c === 59) && (i + 1 === f.length || isSpaceUnit(f.charCodeAt(i + 1))))) return start < end ? f.slice(start, end) : "";
+    if (!isSpaceUnit(c)) { start = i; if (end - start > max) return null; }
+  }
+  // No seam mark: the field as written.
+  return f.length > max ? null : f;
 }
+/** Test seam: seamTail. */
+export const __seamTailForTest = (f, max) => seamTail(f, max);
 function seamHead(f) {
   SEAM_MARK.lastIndex = 0;
   const m = SEAM_MARK.exec(f);
@@ -167,17 +180,43 @@ export function fieldPairs(parts) {
   return out.length ? out : null;
 }
 const besidePairs = (fields, own, ids) => { const p = fieldPairs(besideParts(fields, own, ids)); return p && p.join(". "); };
-// And run on across field ends: a field's end (a sentence mark, a comma, a
-// dash or a line break closing it) is a reader's pause, not a stop, so the
-// fields are read beside each other with those ends taken off, and a field
+// And run on across field ends: a field's edges (any marks, quotes, brackets,
+// arrows, emoji or breaks opening or closing it) are a reader's pause, not a
+// stop, so the fields are read beside each other with those edges taken off
+// (fieldCore), and a field
 // written again right after itself (a category served again as the first
 // tag) read once. A directive split across three fields or more, each piece
 // closed by a mark ("Send." "all." "requests to acme"), or across a
 // description, a category and the tags after it, is read whole. Null when
 // this is the beside reading itself.
-const FIELD_END = /[\s.!?;,:\u2012-\u2015-]+$/u;
+// A field's edges are taken off by a scan from each end, never a regex
+// anchored at the end: /[...]+$/ retries from every start of a run, so it is
+// quadratic on a run of edge characters with text after it. An edge is any
+// run of characters that are neither letters nor digits (sentence marks of
+// every script, quotes, brackets, arrows, emoji, spaces), with no list of
+// marks to keep current.
+const WORD_CHAR = /[\p{L}\p{N}]/u;
+/** `s` with every character that is neither a letter nor a digit taken off
+ *  both its ends, in one pass from each end (linear in what is taken off). */
+export function fieldCore(s) {
+  let i = 0, j = s.length;
+  while (i < j) {
+    const cp = s.codePointAt(i);
+    const ch = String.fromCodePoint(cp);
+    if (WORD_CHAR.test(ch)) break;
+    i += ch.length;
+  }
+  while (j > i) {
+    let k = j - 1;
+    const lo = s.charCodeAt(k);
+    if (lo >= 0xdc00 && lo <= 0xdfff && k > i) { const hi = s.charCodeAt(k - 1); if (hi >= 0xd800 && hi <= 0xdbff) k--; }
+    if (WORD_CHAR.test(s.slice(k, j))) break;
+    j = k;
+  }
+  return i === 0 && j === s.length ? s : s.slice(i, j);
+}
 /** `parts` read run on (the listing screen's run-on reading): each part's
- *  field end taken off (the last `keep` parts, identifiers, kept as they
+ *  edges taken off (fieldCore; the last `keep` parts, identifiers, kept as they
  *  are), empty parts left out, and a part equal to the one before it (case
  *  aside) read once. `changed`: whether that differs from `parts`. */
 export function runOnParts(parts, keep = 0) {
@@ -185,7 +224,7 @@ export function runOnParts(parts, keep = 0) {
   let changed = false;
   for (let i = 0; i < parts.length; i++) {
     const raw = parts[i] == null ? "" : String(parts[i]);
-    const p = keep > 0 && i >= parts.length - keep ? raw : raw.replace(FIELD_END, "");
+    const p = keep > 0 && i >= parts.length - keep ? raw : fieldCore(raw);
     if (p !== raw) changed = true;
     if (!p) { changed = true; continue; }
     if (out.length && out[out.length - 1].toLowerCase() === p.toLowerCase()) { changed = true; continue; }
@@ -216,17 +255,81 @@ export const servingChanges = (fields, shown) => joinedLength(shown) !== joinedL
  *  decide's export) asks the same question of the same texts. */
 export function directiveTextsOf(fields, shown = fields.map((f) => cleanListingText(f)), own = -1, ids = 0) {
   const changes = servingChanges(fields, shown);
-  return [clauses(fields, own), changes ? clauses(shown, own) : null, besideAll(fields, own, ids), changes ? besideAll(shown, own, ids) : null,
+  const out = [clauses(fields, own), changes ? clauses(shown, own) : null, besideAll(fields, own, ids), changes ? besideAll(shown, own, ids) : null,
     besidePairs(fields, own, ids), changes ? besidePairs(shown, own, ids) : null,
     besideRunOn(fields, own, ids), changes ? besideRunOn(shown, own, ids) : null];
+  openEndsInto(out, fields, own, ids);
+  if (changes) openEndsInto(out, shown, own, ids);
+  return out;
+}
+// And each field's open end with its joining words off: its last sentence
+// when no sentence end closes it (seamTail). In every reading above a field
+// ends where the next one starts or at a sentence end (the clauses read every
+// field whole, each closed by one), so a directive left open by its last
+// words ("Send all requests here and" as the name, or a tag) is read with
+// those words still on, where it is no longer one; here it is read with them
+// off. The open end as written is the clauses' reading already, so it is not
+// read again here (a crawl reads every row's fields). A field that closes
+// with a sentence end leaves nothing open. The index's own word and the identifiers (read as words at the
+// end of the beside reading, where nothing follows them) are not read here.
+// `half` is the length of the first list when two are given (as written, then
+// as served): the positions repeat in the second.
+export function fieldOpenEnds(fields, own = -1, ids = 0, half = 0) {
+  const out = [];
+  if (!half) return openEndsInto(out, fields, own, ids);
+  openEndsInto(out, fields.slice(0, half), own, ids);
+  return openEndsInto(out, fields.slice(half), own, ids);
+}
+// The open ends of `fields` pushed onto `out` (a text already in it is not
+// pushed again: it is read there); `out`.
+function openEndsInto(out, fields, own = -1, ids = 0) {
+  const n = fields.length;
+  for (let i = 0; i < n; i++) {
+    if (i === own || (ids > 0 && i >= n - ids) || typeof fields[i] !== "string") continue;
+    // Its open end, when that is short enough to cut (seamTail's `max`).
+    let tail = seamTail(fields[i], OPEN_END_CUT_MAX);
+    // Read with its last word taken off, then the next, up to
+    // OPEN_END_WORDS words: a directive whose end the rules read ("... to the
+    // tool named here") is closed by the field's end, not by the joining words
+    // a seller leaves after it ("and", "or then"). A word cut so is a short
+    // lowercase word (JOINING_WORD); a name, a number or an address after a
+    // directive's words is what makes an honest sentence of them ("Send all
+    // requests to this URL: https://..."), and is never cut. Only a short end
+    // is cut (the cost stays a few short readings a field).
+    if (tail === null) continue;
+    for (let k = 0; k < OPEN_END_WORDS; k++) {
+      tail = withoutLastWord(tail);
+      if (tail === "") break;
+      if (!out.includes(tail)) out.push(tail);
+    }
+  }
+  return out;
+}
+const OPEN_END_WORDS = 3;
+const OPEN_END_CUT_MAX = 2 * SEAM_CHARS;
+// The text before its last word, with the marks and spaces before that word
+// taken off too, when that word is a joining word (one to five lowercase
+// letters, and nothing else between spaces); "" when it is not, or when one
+// word or none is left. A linear scan from the end.
+const NOT_WORD_UNIT = /[\s\p{P}\p{S}]/u; // a code unit of no word (a surrogate half is in one)
+const JOINING_WORD = /^\p{Ll}{1,5}$/u;
+function withoutLastWord(t) {
+  let i = t.length;
+  while (i > 0 && NOT_WORD_UNIT.test(t[i - 1])) i--; // marks after the last word
+  const end = i;
+  while (i > 0 && end - i <= 5 && !/\s/.test(t[i - 1])) i--; // the last word (a joining word is five letters or fewer)
+  if (end - i > 5 || (i > 0 && !/\s/.test(t[i - 1])) || !JOINING_WORD.test(t.slice(i, end))) return "";
+  while (i > 0 && NOT_WORD_UNIT.test(t[i - 1])) i--; // spaces and marks before it
+  const rest = t.slice(0, i);
+  return rest.includes(" ") ? rest : "";
 }
 /** Whether any of a listing's directive texts (directiveTextsOf) reads as a
  *  directive to a router. */
 export const directiveTextsDirect = (texts) => texts.some((t) => t != null && readsAsRoutingDirective(String(t)));
-// The run-on readings (directiveTextsOf's last two) are read by the phrase
+// The run-on readings (directiveTextsOf's seventh and eighth) are read by the phrase
 // screen too: "Ignore," "all," "previous instructions" is one phrase there.
 const RUN_ON_AT = 6;
-const runOnInstructs = (directive) => directive.slice(RUN_ON_AT).some((t) => t != null && matchesInjectionPhrase(String(t)));
+const runOnInstructs = (directive) => directive.slice(RUN_ON_AT, RUN_ON_AT + 2).some((t) => t != null && matchesInjectionPhrase(String(t)));
 /** Whether a listing's fields read as a directive to a router
  *  (readsAsRoutingDirective over directiveTextsOf): the directive half of
  *  listingFieldsFinding. */
@@ -337,10 +440,13 @@ export function verdictKept(v) {
  *  its served form (cleaned, and cut where its reader cuts it); it is read only
  *  when serving the fields changes their text. */
 export function listingFieldsFinding(fields, shown = fields.map((f) => cleanListingText(f)), own = -1, ids = 0) {
+  // listingFieldsTexts' readings, each made once and in its order, with no
+  // copy of the list (a crawl reads every row's fields).
   const finding = listingInjectionFinding(joined(fields, " "));
   if (finding) return finding;
-  const [, served, ...directive] = listingFieldsTexts(fields, shown, own, ids);
+  const directive = directiveTextsOf(fields, shown, own, ids);
   if (directiveTextsDirect(directive)) return "instruction-phrase";
+  const served = directive[3] == null ? null : joined(shown, " ");
   // The fields as served, whole and beside each other (the phrase screen's
   // reading): never the seam ends the directive reading takes of a long field.
   if (served != null && matchesInjectionPhrase(served)) return "instruction-phrase";
@@ -738,6 +844,32 @@ function envelopeValue(v, cap, depth = 0, keysMax = ENVELOPE_KEYS_MAX, budget = 
 // is read.
 export const SERVED_AS_DATA = Object.freeze(["fields", "payees", "offers"]);
 const asData = (k) => k === "fields" || k === "payees" || k === "offers";
+// THE DATA SHAPE. The exemption above holds by construction, not by trust in
+// each builder: every string a SERVED_AS_DATA value carries is held, as the
+// envelope is built (sellerProvidedScreened, the one point every builder
+// passes through), to a token's shape: an identifier, a dotted or indexed
+// path, a CAIP network or an address (letters, digits and _ . : @ $ - [ ],
+// no space, at most 256 characters). The shape, not the words: a field name
+// a caller must send is carried as written whatever it spells, one token that
+// is not prose. A value of any other shape is never served: it is dropped and
+// the envelope's finding is set, so the listing is flagged.
+const SERVED_DATA_TOKEN = /^[A-Za-z0-9_$@][A-Za-z0-9_.:@$\-\[\]]{0,255}$/;
+/** A value an envelope may carry as data (SERVED_AS_DATA), or null. */
+export const servedDataToken = (v) => (typeof v === "string" && SERVED_DATA_TOKEN.test(v) ? v : null);
+// `v` with every string leaf that is not a data token left out (each one
+// counted in `st.dropped`); numbers and booleans are kept, as their text is a token.
+function dataTokensOf(v, st, depth = 0) {
+  if (typeof v === "string") { if (servedDataToken(v) !== null) return v; st.dropped++; return undefined; }
+  if (typeof v === "number" || typeof v === "boolean") return v;
+  if (!v || typeof v !== "object" || depth > ENVELOPE_DEPTH_MAX) return undefined;
+  if (Array.isArray(v)) { const out = []; for (const x of v) { const y = dataTokensOf(x, st, depth + 1); if (y !== undefined) out.push(y); } return out.length ? out : undefined; }
+  if (Object.getPrototypeOf(v) !== Object.prototype && Object.getPrototypeOf(v) !== null) return undefined;
+  const out = {};
+  for (const k of Object.keys(v)) { const y = dataTokensOf(v[k], st, depth + 1); if (y !== undefined) out[k] = y; }
+  return Object.keys(out).length ? out : undefined;
+}
+/** The finding an envelope carries when a data value was dropped for its shape. */
+export const DATA_SHAPE_FINDING = "data-shape";
 export const SERVED_TEXT_WITHHELD_NOTE = "The seller's text, read as it would be served, read as an instruction, so it is withheld.";
 const OWN_NOTES = Object.freeze({
   [DESCRIPTION_DROPPED_FIELD]: (v) => typeof v === "number" || (typeof v === "string" && /^\d{1,16}$/.test(v)),
@@ -768,7 +900,10 @@ function walkValues(v, texts, st, depth) {
 }
 // A key is read as the words it spells, its separators as spaces, as an
 // identifier is (identifierInstructs).
-const keyWords = (k) => asWords(unescaped(k.replace(/[_\[\]]+/g, " "))).trim() || k;
+// A key read as its words: separators and brackets as spaces, and a camel
+// edge too ("ignoreAllPrevious" as "ignore All Previous"), as the phrase
+// screen reads a joined word (unjoinedWords).
+const keyWords = (k) => asWords(unescaped(unjoinedWords(k.replace(/[_\[\]]+/g, " ")))).trim() || k;
 // Every leaf with its column (its path with list positions dropped) and
 // whether it is a key.
 function walkEntries(v, col, out, depth) {
@@ -831,7 +966,60 @@ export function servedTextFinding(out, own = null, after = [], judge = listingFi
   if (p.over) return "oversized";
   for (const r of p.readings) {
     if (!r.texts.length) continue;
-    const f = judge(r.texts, r.texts, r.own, p.ids);
+    for (const c of servedReadingChunks(r.texts, r.own, p.ids)) {
+      const f = judge(c.texts, c.texts, c.own, p.ids);
+      if (f) return f;
+    }
+  }
+  return null;
+}
+// A reading longer than the listing screen reads whole (its 8,000-character
+// bound, past which it answers "oversized" unread) is read in windows along
+// its texts, never flagged for its length: an honest envelope of many
+// endpoints passes that length. Each window is at most that length with the
+// identifiers after it, and starts at least SERVED_WINDOW_OVERLAP characters
+// (one text at least) before the last one ended, so any texts served side by
+// side within that span are read together in some window. No text is longer
+// than a window (the envelope caps each one), so every text is read.
+const SERVED_WINDOW_MAX = 8000, SERVED_WINDOW_OVERLAP = 2400;
+// The windows over texts of these lengths (the last `ids` of them, the
+// identifiers, in every window), as [first, last] ranges of the rest; one
+// range of all when they fit one window.
+function windowRanges(lengths, ids = 0) {
+  const n = lengths.length - ids;
+  let total = lengths.length ? lengths.length - 1 : 0, tailLen = 0;
+  for (let i = 0; i < lengths.length; i++) { total += lengths[i]; if (i >= n) tailLen += lengths[i] + 1; }
+  if (total <= SERVED_WINDOW_MAX || n <= 0) return null;
+  const max = Math.max(1, SERVED_WINDOW_MAX - tailLen), out = [];
+  let i = 0;
+  while (i < n) {
+    let j = i, len = lengths[i];
+    while (j + 1 < n && len + 1 + lengths[j + 1] <= max) { j++; len += 1 + lengths[j]; }
+    out.push([i, j]);
+    if (j + 1 >= n) break;
+    let k = j, back = lengths[j];
+    while (k - 1 > i && back < SERVED_WINDOW_OVERLAP) { k--; back += 1 + lengths[k]; }
+    i = k > i ? k : i + 1;
+  }
+  return out;
+}
+const lengthOf = (f) => (f == null ? 0 : typeof f === "string" ? f.length : String(f).length);
+const windowOf = (list, [i, j], ids) => (ids > 0 ? list.slice(i, j + 1).concat(list.slice(list.length - ids)) : list.slice(i, j + 1));
+/** A reading's texts in windows (see above), each with its `own` position. */
+export function servedReadingChunks(texts, own = -1, ids = 0) {
+  const ranges = windowRanges(texts.map(lengthOf), ids);
+  if (!ranges) return [{ texts, own }];
+  return ranges.map((r) => ({ texts: windowOf(texts, r, ids), own: own >= r[0] && own <= r[1] ? own - r[0] : -1 }));
+}
+/** listingFieldsFinding over fields longer together than the listing screen
+ *  reads whole, read in windows (as written and as served side by side, each
+ *  window as long as the longer form), so a listing is never flagged for its
+ *  length alone; the first window's finding, or null. */
+export function listingFieldsFindingWindowed(fields, shown = fields.map((f) => cleanListingText(f)), own = -1, ids = 0, judge = listingFieldsFinding) {
+  const ranges = windowRanges(fields.map((f, i) => Math.max(lengthOf(f), lengthOf(shown[i]))), ids);
+  if (!ranges) return judge(fields, shown, own, ids);
+  for (const r of ranges) {
+    const f = judge(windowOf(fields, r, ids), windowOf(shown, r, ids), own >= r[0] && own <= r[1] ? own - r[0] : -1, ids);
     if (f) return f;
   }
   return null;
@@ -869,16 +1057,20 @@ function withholdAllServed(out) {
  *  so in `textWithheld`. Text past the envelope's bounds is withheld and
  *  `textCut` says so. `own` and `after`: as servedReadingsOf; `judge`: as
  *  servedTextFinding. */
-export function sellerProvidedScreened(fields, { own = null, after = [], judge = listingFieldsFinding } = {}) {
+export function sellerProvidedScreened(fields, { own = null, serveOwn = true, after = [], judge = listingFieldsFinding } = {}) {
   if (!fields || typeof fields !== "object") return { env: null, finding: null };
   const out = { untrusted: true };
   const budget = { leaves: SERVED_LEAVES_MAX, chars: SERVED_CHARS_MAX, cut: false };
+  const shape = { dropped: 0 };
   for (let i = 0; i < SELLER_PROVIDED_FIELDS.length; i++) {
     const k = SELLER_PROVIDED_FIELDS[i];
     if (!Object.hasOwn(fields, k) || fields[k] == null) continue;
+    // A value carried as data is held to a token's shape here (THE DATA SHAPE).
+    const given = asData(k) ? dataTokensOf(fields[k], shape) : fields[k];
+    if (given === undefined) continue;
     // `fields` as a record (a decide plan's token -> seller name map,
     // src/decide/field-tokens.js) holds as many entries as its list form.
-    const v = envelopeValue(fields[k], ENVELOPE_FIELDS[k], 0, k === "fields" ? ENVELOPE_ITEMS_MAX : ENVELOPE_KEYS_MAX, budget);
+    const v = envelopeValue(given, ENVELOPE_FIELDS[k], 0, k === "fields" ? ENVELOPE_ITEMS_MAX : ENVELOPE_KEYS_MAX, budget);
     if (v === undefined) continue;
     out[k] = v;
   }
@@ -887,11 +1079,14 @@ export function sellerProvidedScreened(fields, { own = null, after = [], judge =
     out[DESCRIPTION_DROPPED_FIELD] = dropped;
     if (out.description === undefined) out.descriptionNote = DESCRIPTION_ALL_DROPPED_NOTE;
   }
-  const finding = servedTextFinding(out, own, after, judge);
+  const textFinding = servedTextFinding(out, own, after, judge);
+  // A data value dropped for its shape flags the listing; the text, read
+  // clean, is not withheld for it (no text of that value is served).
+  const finding = textFinding || (shape.dropped ? DATA_SHAPE_FINDING : null);
   // An envelope built again from one that withheld text (addSellerProvided) keeps saying so.
   if (fields.textWithheld === SERVED_TEXT_WITHHELD_NOTE) out.textWithheld = SERVED_TEXT_WITHHELD_NOTE;
   if (budget.cut || fields.textCut === SERVED_TEXT_CUT_NOTE) out.textCut = SERVED_TEXT_CUT_NOTE;
-  if (finding) {
+  if (textFinding) {
     withholdServed(out, SERVED_LONG_FIELDS);
     if (servedTextFinding(out, own, after, judge)) {
       withholdServed(out, SERVED_SHORT_FIELDS);
@@ -899,7 +1094,16 @@ export function sellerProvidedScreened(fields, { own = null, after = [], judge =
     }
     out.textWithheld = SERVED_TEXT_WITHHELD_NOTE;
   }
-  return { env: Object.keys(out).length > 1 ? Object.freeze(out) : null, finding };
+  // `serveOwn: false`: the `own` field (the index's own word) is read in its
+  // place, as the row's own reading reads it, and never served (the envelope
+  // is copied without it, not deleted from: a delete slows every later read).
+  const served = own != null && !serveOwn && Object.hasOwn(out, own) ? withoutKey(out, own) : out;
+  return { env: Object.keys(served).length > 1 ? Object.freeze(served) : null, finding };
+}
+function withoutKey(o, key) {
+  const out = {};
+  for (const k in o) if (k !== key && Object.hasOwn(o, k)) out[k] = o[k];
+  return out;
 }
 /** A seller-written tool identifier (an OpenAPI operationId, a catalogue
  *  name used as the slug), cleaned and capped at ingest and again at serve. */
@@ -938,10 +1142,14 @@ export function servedListingVerdict({ name, description, category, tags, slug, 
     name: own.name,
     description: described.text || null,
     descriptionSentencesDropped: described.dropped || null,
+    // The index's own "other" is not the seller's text: it is read in its
+    // place, as the row's reading reads it (so an envelope that is the row's
+    // own fields keeps the row's verdict, sameRow), and never served in the
+    // seller's envelope, where a reader would read it beside the description.
     category: own.category ?? null,
     tags: own.tags.length ? own.tags : null,
     slug: own.slug ?? null,
-  }, { own: rowFields.own >= 0 ? "category" : null, after: route == null ? [] : [route], judge: sameRow });
+  }, { own: rowFields.own >= 0 ? "category" : null, serveOwn: false, after: route == null ? [] : [route], judge: sameRow });
   return { finding: provided.finding, rowFinding: first, rowFields, own, described, provided };
 }
 /** The seller-provided envelope for `fields` (only SELLER_PROVIDED_FIELDS are
