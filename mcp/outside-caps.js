@@ -28,7 +28,7 @@
 import { maxOf } from "./spread-safe.js";
 import { dirname, join } from "node:path";
 import { ensureConfigDir, CONFIG_DIR_SHARED } from "./config-dir.js";
-import { dayKey, nextDayStart, readSpendFile, withPendingChanges, updateSpendFile } from "./spend-ledger.js";
+import { dayKey, nextDayStart, readSpendFile, withPendingChanges, recordOutsideSpent, bookOutsideSpent, SPEND_LEDGER_GONE } from "./spend-ledger.js";
 import { otherServersHeld } from "./mpp-session-pay.js";
 
 export const OUTSIDE_ENV = Object.freeze({
@@ -90,6 +90,7 @@ export class OutsideCaps {
     let doc;
     try { doc = withPendingChanges(this.file, readSpendFile(this.file)); } catch (e) {
       if (e?.code === CONFIG_DIR_SHARED) throw new Error(`the spend ledger at ${this.file} is not trusted, so the outside-seller caps cannot be checked: ${e.message}`);
+      if (e?.code === SPEND_LEDGER_GONE) throw e;
       throw new Error(`the spend ledger at ${this.file} cannot be read, so the outside-seller caps cannot be checked; fix or remove that file`);
     }
     const o = doc && typeof doc === "object" ? doc.outside : null;
@@ -222,23 +223,16 @@ export class OutsideCaps {
   _record(micro, keys, ms = this.now()) {
     if (!(micro > 0)) return;
     ensureConfigDir(dirname(this.file));
-    // Under the spend file's lock; a change that waits for it is counted here
-    // at once and written as soon as the lock is free (./spend-ledger.js).
-    updateSpendFile(this.file, (doc) => bookOutsideSpent(doc, micro, keys, ms));
+    // Appended to this process's journal (flushed), then folded in under the
+    // spend file's lock; one that waits for it is counted by every read at
+    // once and folded in as soon as the lock is free (./spend-ledger.js).
+    recordOutsideSpent(this.file, micro, keys, ms);
   }
 }
 
-/** `doc` (the spend file) with `micro` booked to today's outside totals under
- *  `keys`: the one way an outside amount is written as spent, by these caps
- *  and by a takeover of a stopped server's held row (./held-payments.js). */
-export function bookOutsideSpent(doc, micro, keys, ms) {
-  if (!(micro > 0)) return doc;
-  const day = dayKey(ms);
-  const prev = doc.outside && doc.outside.day === day ? doc.outside : { day, totalMicro: 0, sellers: {} };
-  const sellers = { ...(prev.sellers || {}) };
-  for (const k of keys) sellers[k] = (Number(sellers[k]) || 0) + micro;
-  return { version: 1, unit: "micro-USD", ...doc, outside: { day, totalMicro: (Number(prev.totalMicro) || 0) + micro, sellers } };
-}
+// `doc` with `micro` booked to today's outside totals (./spend-ledger.js,
+// where a journal's outside amount is folded in by it too).
+export { bookOutsideSpent };
 
 /** The caps for this process's environment, kept in the config folder's spend.json. */
 export function outsideCapsFromEnv({ env = process.env, dir, warn = () => {}, payer = null, heldRows = null } = {}) {
