@@ -991,12 +991,16 @@ function internRowTexts(x, pool, depth) {
 // 96-name contracts: the drain's 12 ms slice, the sharing's 4 ms and the
 // prewarm's 4 ms ran back to back, a 14 to 17 ms turn of thread CPU locally and
 // 19.5 ms on CI against a 20 ms bound. Now the first slice of a turn opens
-// BG_TURN_MS for every slice in that turn (a setImmediate queued then closes
+// BG_TURN_MS for every slice in that turn (a timer queued then closes
 // it before the next turn's slices run), and a later slice in the same turn
 // still gets BG_MIN_SLICE_MS of its own, so each pass moves forward every turn
-// and no pass waits behind another for good. A slice that starts outside the
-// check phase (a timer) opens a turn that the same iteration's check phase
-// closes.
+// and no pass waits behind another for good. The turn is one iteration of the
+// loop: a timer closes it, so it ends at the next iteration's timers phase. A
+// slice that starts in a timer, a pool answer or a microtask (the injection
+// prescreen's) opens the turn that the same iteration's check phase shares;
+// closed by a setImmediate instead, that check phase opened a second whole
+// turn in the same iteration, and the drain's worst turn read 17 ms of its
+// own work on CI against a 16 ms bound (scripts/test-index-injection-offload.js).
 // 6 ms, not 8: a turn is the shared slice, the last unit's overrun (one
 // row's statics, up to 2 ms) and whatever young collection lands in it (3 to
 // 4 ms on the fixture), and at 8 ms the worst turns of an all-new cycle's
@@ -1007,7 +1011,7 @@ let bgTurnUntil = 0, bgTurnOpen = false;
 const closeBgTurn = () => { bgTurnOpen = false; };
 function bgSliceUntil() {
   const now = performance.now();
-  if (!bgTurnOpen) { bgTurnOpen = true; bgTurnUntil = now + BG_TURN_MS; setImmediate(closeBgTurn); }
+  if (!bgTurnOpen) { bgTurnOpen = true; bgTurnUntil = now + BG_TURN_MS; setTimeout(closeBgTurn, 0).unref?.(); }
   return Math.max(bgTurnUntil, now + BG_MIN_SLICE_MS);
 }
 /** A background pass's turns, named: `begin()` where a slice starts (the
