@@ -2643,7 +2643,7 @@ export function revenueChartSection(range = null) {
   .rvz-tip-sub{padding-left:var(--sp-3);color:var(--muted)}
   .rvz-tip-total{border-top:1px dashed var(--panel-rule-2);margin-top:var(--sp-1)}
   .rvz-muted{color:var(--muted)}
-  .rvz-note{font-size:var(--fs-sm);line-height:1.5;color:var(--muted);margin:0 0 10px}
+  .rvz-note{font-size:var(--fs-sm);line-height:1.5;color:var(--muted);margin:0 0 10px;text-wrap:balance}
   .rvz-tip{position:absolute;pointer-events:none;background:var(--panel);color:var(--on-panel);border:1px solid var(--hairline);font-family:var(--font-mono);font-size:var(--fs-xs);line-height:1.6;padding:8px 11px;display:none;z-index:5;max-width:260px;border-radius:var(--radius);}
   .rvz-wrap{position:relative}
   .rvz-empty{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);padding:30px 0;text-align:center}
@@ -2934,7 +2934,7 @@ export function revenuePage(baseUrl, snap) {
     </table></div>
     <p style="font-size:var(--fs-sm);color:var(--muted);margin:8px 0 0;">Transactions count every settlement, ours included, and External only money from others; Latest settle is the rail's newest payment (marked ours for our own runs), linked to our wallet on the chain's explorer.${rhSplit && snap.rails.some((r) => chainKeyByLabel[r.rail] === "robinhood") ? ` Robinhood Chain's row reads USDG from the chain; the CASHCAT line under it counts outside sales paid in CASHCAT, from our sale records in dollars at the time of sale, and is not part of that row.` : ""}${lnX402 ? " Lightning has no chain to read: its row comes from our sale records, and it shows our own newest payment hash, with no explorer to link." : ""}</p>
     ${gwBatched ? `<p style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin:8px 0 0;">Circle Gateway batched: <strong style="color:var(--ink);">${Number(gwBatched.count).toLocaleString()}</strong> transaction${Number(gwBatched.count) === 1 ? "" : "s"}, ${Number(gwBatched.externalCount).toLocaleString()} external, ${esc(usdCell(gwBatched.externalUsd))} external. Settled off chain at Circle Gateway and withdrawn on chain separately, so they are not in the chain rows above; a withdrawal is not counted again.</p>` : ""}
-    ${partialNotes ? `<p style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin:8px 0 0;">${partialNotes} rail${partialNotes === 1 ? "" : "s"} read partially from public RPCs this refresh (the rail stays live; detail in <a href="/api/revenue">/api/revenue</a>).</p>` : ""}
+    ${partialNotes ? `<p style="font-size:var(--fs-sm);color:var(--muted);margin:8px 0 0;">${partialNotes} rail${partialNotes === 1 ? "" : "s"} read partially from public RPCs this refresh (the rail stays live; detail in <a href="/api/revenue">/api/revenue</a>).</p>` : ""}
     </section>
     <section data-rv-live="mpp">
     ${mppRailsSection(snap.mpp, { wallets: mppWallets(snap.rails) })}
@@ -2973,7 +2973,7 @@ ${sepRowCss(".rv-items", 8, { balance: true })}
 /* Past sales on retired networks: one row that opens to each network's own row (no script). */
 .rv-retired-chain{display:none}
 .rv-retired:has(details[open]) .rv-retired-chain{display:table-row}
-.rv-retired summary{cursor:pointer;list-style-position:outside}
+.rv-retired summary{cursor:pointer;list-style:none}.rv-retired summary::-webkit-details-marker{display:none}.rv-retired summary::before{content:"\\25B8";display:inline-block;width:1.2em;color:var(--muted)}.rv-retired details[open] summary::before{content:"\\25BE"}
 .rv-retired summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}`,
     body,
   });
