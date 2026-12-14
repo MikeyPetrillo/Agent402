@@ -3529,7 +3529,8 @@ app.use(sanctionedRegionsMiddleware({
 // Changes a killed process journaled and did not write: landed now, then while any remain.
 startSanctionsJournalReplay();
 // Child-safety events (src/child-safety-events.js): every wallet on a
-// reported event is blocked again, the word is read, and a daily prune runs.
+// reported event is blocked again, the word is read, and a prune runs at
+// boot and daily (a reported wallet's row is reduced to its block record).
 { const t = setTimeout(contained("child-safety-start", () => { startChildSafetyEvents().catch(() => {}); }), 2_000); t.unref?.(); }
 // Money records past their retention period (src/ledger-retention.js): sales
 // and resolved refunds at 7 years, sanctions events at 10. A daily leased pass,

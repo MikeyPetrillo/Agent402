@@ -2,7 +2,7 @@
 // Postgres (the records table, collection child-safety-events): a row lands,
 // the word reads pending then due, marking it reported blocks the wallet and
 // a fresh process blocks it again at boot, and the prune removes only rows
-// past their preserve date. Under CI a missing database fails (scripts/lib/test-pg.js).
+// past their preserve date (a reported wallet's row is reduced to its block record). Under CI a missing database fails (scripts/lib/test-pg.js).
 import "./lib/own-stats.js"; // a stats store of this suite's own (see the file)
 import { requireTestPg } from "./lib/test-pg.js";
 requireTestPg({ label: "test-child-safety-events-pg" });
@@ -38,9 +38,14 @@ ok(C.childSafetyReportStatus(t) === "clear", "reported: the word reads clear");
 X.__resetRuntimeBlockedWallets(); C.__resetChildSafetyForTests();
 ok(blockedPayerFromPayload(pay(WALLET)) === null && (await C.startChildSafetyEvents({ pruneEveryMs: 1e9 })).blocked === 1 && blockedPayerFromPayload(pay(WALLET)) === WALLET, "a fresh process blocks the reported wallet again from the table");
 const fresh = await C.recordChildSafetyEvent({ kind: "abuse-report", note: "mail" }, { now: t });
-ok((await C.pruneChildSafetyEvents({ now: t + C.CHILD_SAFETY_PRESERVE_MS + 1 })) === 1, "the prune removes the reported row past its year");
-const left = (await sdb.stateQuery(`SELECT id FROM ${S}.records WHERE collection = $1`, [C.CHILD_SAFETY_COLLECTION])).rows.map((r) => r.id);
-ok(left.length === 1 && left[0] === fresh.id, "a new row is never pruned");
+ok((await C.pruneChildSafetyEvents({ now: t + C.CHILD_SAFETY_PRESERVE_MS + 1 })) === 1, "the prune takes the reported row past its year");
+const leftRows = (await sdb.stateQuery(`SELECT body FROM ${S}.records WHERE collection = $1`, [C.CHILD_SAFETY_COLLECTION])).rows.map((r) => r.body);
+const rec = leftRows.find((b) => b.id === row.id);
+ok(leftRows.length === 2 && leftRows.some((b) => b.id === fresh.id), "a new row is never pruned");
+ok(rec?.retained === "wallet-block" && rec.payer === WALLET && rec.reportId === "CT-9" && !("input" in rec) && !("clientIp" in rec), `the reported row is reduced in the table to its wallet block record (${rec && Object.keys(rec).join()})`);
+X.__resetRuntimeBlockedWallets(); C.__resetChildSafetyForTests();
+ok((await C.startChildSafetyEvents({ pruneEveryMs: 1e9, now: t + 3 * C.CHILD_SAFETY_PRESERVE_MS })).blocked === 1 && blockedPayerFromPayload(pay(WALLET)) === WALLET, "a fresh process blocks the wallet from the block record, and its boot prune keeps the record");
+C.stopChildSafetyBlockRefresh();
 // A legal hold round-trips through the table and keeps a decided row past its year.
 {
   await C.markChildSafetyEvent(fresh.id, { status: "not-reportable", reason: "no apparent violation", reviewer: "reviewer-a" }, { now: t });
