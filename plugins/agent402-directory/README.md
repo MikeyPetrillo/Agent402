@@ -1,4 +1,4 @@
-# Agent402 for Claude
+# Agent402
 
 Agent402 gives Claude a set of live data and document tools, each named for its job. Live data comes straight from its source, with the time it was read.
 
@@ -39,12 +39,12 @@ Agent402 gives Claude a set of live data and document tools, each named for its 
 
 ## What it connects to
 
-The plugin adds one MCP server, https://agent402.tools/mcp/claude, run by Havok Holdings LLC. It runs no local code, hooks or scripts. Each tool call sends only that tool's inputs (a place, a link, a ticker, a search text) to agent402.tools, which reads the public source the tool names (for a transcript, a speech-to-text model) and answers. Nothing reads your conversation, files or memory.
+The plugin adds one MCP server, https://agent402.tools/mcp/claude, run by Havok Holdings LLC. It runs no local code, hooks or scripts. Each tool call sends only that tool's inputs (a place, a link, a ticker, a search text) to agent402.tools, which reads the public source the tool names and answers; for a transcript, agent402.tools sends the recording to a speech-to-text model run by an outside provider, as /privacy describes. Nothing reads your conversation, files or memory.
 
 ## How paying works
 
 Sign in with the email that holds your Agent402 credits and set a daily cap for this app. Each paid call is drawn from your prepaid credits under that cap, only when it succeeds, and each answer says what it charged; tools.search and credits.balance are free. Buy credits at https://agent402.tools/credits; change the cap or disconnect at https://agent402.tools/credits/account.
 
-## Privacy and license
+## Support, privacy and license
 
-Privacy policy: https://agent402.tools/privacy. Terms: https://agent402.tools/terms. AGPL-3.0-or-later. Published by Havok Holdings LLC.
+Support: help@agent402.tools. Security reports: security@agent402.tools. Privacy policy: https://agent402.tools/privacy. Terms: https://agent402.tools/terms. AGPL-3.0-or-later. Published by Havok Holdings LLC.

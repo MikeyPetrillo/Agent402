@@ -16,6 +16,12 @@
 //    DIRECTORY_TOOLS entry under its name and title, then tools.search and
 //    credits.balance, so an entry added to or dropped from the allowlist fails
 //    here until the README follows;
+//  - its manifest names the terms and a support page that shows the help and
+//    security addresses, its README names both addresses, and neither the
+//    description nor the README title says "for Claude" (the directory says
+//    where it runs; the name never implies a relationship);
+//  - its README says a recording sent to audio.transcribe goes to an outside
+//    provider's speech-to-text model;
 //  - the folder holds only the manifest, the icon, the MCP config and the
 //    README (the README says it runs no local code, hooks or scripts), and it
 //    is not on the Claude Code marketplace, whose plugin of the same name is
@@ -27,6 +33,8 @@ import { execFileSync } from "node:child_process";
 const { DIRECTORY_TOOLS, DIRECTORY_SEARCH_NAME, DIRECTORY_SERVER_NAME, CLAUDE_DIRECTORY_PATH, DIRECTORY_DENIED_TEXT, CRYPTO_WORDS } = await import("../src/claude-directory.js");
 const { ACCOUNT_MCP_NAMES } = await import("../src/mcp-flagship.js");
 const { TRADE_NAME } = await import("../src/legal-entity.js");
+const { SUPPORT_PATH } = await import("../src/help-pages.js");
+const { COMPANY_MAILBOXES } = await import("../src/company-mailboxes.js");
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? "ok" : "FAIL"} - ${m}`); };
@@ -70,6 +78,14 @@ ok(manifest.author?.name === TRADE_NAME && manifest.author?.url === `${HOST}/com
 ok(manifest.mcpServers === "./.mcp.json", `it names its own MCP config (${manifest.mcpServers})`);
 ok(manifest.icon === "./.claude-plugin/icon.png" && existsSync(new URL(`${DIR}/.claude-plugin/icon.png`, ROOT)), "its icon is in the folder");
 ok(manifest.privacyPolicyUrl === `${HOST}/privacy` && manifest.homepage === HOST && manifest.license === "AGPL-3.0-or-later", "its privacy policy, homepage and license");
+ok(manifest.termsOfServiceUrl === `${HOST}/terms` && manifest.supportUrl === `${HOST}${SUPPORT_PATH}`, `its terms and support pages (${manifest.termsOfServiceUrl}, ${manifest.supportUrl})`);
+{
+  const src = text("src/help-pages.js");
+  ok(src.includes("COMPANY_MAILBOXES.security") && src.includes("COMPANY_MAILBOXES.operator"), `the support page ${SUPPORT_PATH} prints the help and security addresses`);
+}
+const FOR_CLAUDE = /\bfor Claude\b/i;
+ok(FOR_CLAUDE.test("Agent402 for Claude") && !FOR_CLAUDE.test("Agent402 gives Claude a set of tools"), "control: the for-Claude rule flags the phrase and not a sentence that names Claude");
+ok(!FOR_CLAUDE.test(manifest.description) && !FOR_CLAUDE.test(text(`${DIR}/README.md`).split("\n")[0]), `neither the description nor the README title says "for Claude"`);
 ok(!("skills" in manifest) && !("hooks" in manifest) && !("commands" in manifest) && !("agents" in manifest), "it ships no skills, hooks, commands or agents");
 
 // ---- no denied class in the text the directory shows
@@ -77,6 +93,8 @@ ok(DIRECTORY_DENIED_TEXT.test("paid in USDC from a wallet") && DIRECTORY_DENIED_
 const manifestText = [manifest.description, ...(manifest.keywords || [])].join(" \n");
 ok(!DIRECTORY_DENIED_TEXT.test(manifestText) && !CRYPTO_WORDS.test(manifestText), `the manifest's description and keywords name no denied class`);
 const readme = text(`${DIR}/README.md`);
+ok(readme.includes(`Support: ${COMPANY_MAILBOXES.operator}.`) && readme.includes(`Security reports: ${COMPANY_MAILBOXES.security}.`), `the README names the support and security addresses (${COMPANY_MAILBOXES.operator}, ${COMPANY_MAILBOXES.security})`);
+ok(!readme.includes("audio.transcribe") || /recording to a speech-to-text model run by an outside provider/.test(readme), "the README says a recording goes to an outside provider's speech-to-text model");
 ok(!DIRECTORY_DENIED_TEXT.test(readme) && !CRYPTO_WORDS.test(readme), `the README names no denied class (${(readme.match(DIRECTORY_DENIED_TEXT) || readme.match(CRYPTO_WORDS) || ["none"])[0]})`);
 ok(!/\$\d/.test(readme + manifestText), "no price is typed (prices are read from the catalog)");
 ok(!/—/.test(readme + manifestText), "no em dash");
