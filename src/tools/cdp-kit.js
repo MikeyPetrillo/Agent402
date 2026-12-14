@@ -1035,7 +1035,7 @@ function fromItemRefusal(code, at, ctes) {
   const second = m[4] || m[5] || m[6] ? String(m[4] || m[5] || m[6]) : null;
   if (m[7]) {
     if (!second && PURE_TABLE_FUNCTION.test(first)) return null;
-    return `"sql" reads from the table function "${second ? `${first}.${second}` : first}()", which the query service does not run for this tool: read its tables by name (${SQL_TABLE_LIST}; Base Sepolia under base_sepolia.). onchain-sql-schema lists each table's columns.${notChargedHere()}`;
+    return `"sql" reads from the table function "${second ? `${first}.${second}` : first}()", which this tool does not send: read the query service's tables by name (${SQL_TABLE_LIST}; Base Sepolia under base_sepolia.). onchain-sql-schema lists each table's columns.${notChargedHere()}`;
   }
   if (!second) {
     if (ctes.has(first.toLowerCase())) return null;
