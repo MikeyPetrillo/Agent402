@@ -1,0 +1,6 @@
+{
+ "note": "Tap targets under 44 px each page has today at 390 px on a touch screen (scripts/test-tap-targets.js). Counts only go down.",
+ "counts": {
+
+ }
+}

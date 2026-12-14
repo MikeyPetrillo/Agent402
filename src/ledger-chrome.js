@@ -934,6 +934,11 @@ main:focus, main:focus-visible { outline: none !important; }
   .ml-taprow { row-gap: 0 !important; }
   .ml-taprow > a { display: inline-flex; align-items: flex-end; justify-content: center; min-height: var(--tap-min); min-width: var(--tap-min); }
   .ml-cell-link { display: inline-flex; align-items: center; min-height: var(--tap-min); }
+  /* A link that stands on its own (marked by site-chrome.js), and a disclosure row. */
+  .ml-tap44 { display: inline-flex !important; align-items: center; justify-content: center; min-height: var(--tap-min) !important; min-width: var(--tap-min); }
+  .ml-tap44b { display: flex !important; align-items: center; min-height: var(--tap-min) !important; min-width: var(--tap-min); }
+  summary { min-height: var(--tap-min); }
+  button { min-width: var(--tap-min); }
 }
 /* Home hero color field (assets/js/hero-aura.js): a canvas behind the hero,
    faded out toward the bottom so the hero meets the page ground without an

@@ -449,3 +449,10 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
 window.a402Source=function(){try{var v=new URLSearchParams(location.search).get('utm_source')||'';return /^[a-z0-9][a-z0-9_-]{0,31}$/.test(v)?v:'';}catch(e){return '';}};
 window.a402TagLinks=function(root){try{var s=window.a402Source();if(!s)return;var links=root.querySelectorAll('a[href]');for(var i=0;i<links.length;i++){var m=/^(\/(?:reports|monitors|credits)(?:\/[^?#]*)?)(#.*)?$/.exec(links[i].getAttribute('href')||'');if(m)links[i].setAttribute('href',m[1]+'?utm_source='+s+(m[2]||''));}}catch(e){}};
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){window.a402TagLinks(document);});else window.a402TagLinks(document);
+/* Tap targets on a touch screen (DESIGN.md "Controls and focus"): a link that stands on its own (its parent holds no
+   text of its own: a nav link, a link in a row of links, a link alone in a cell or an item) takes the 44px floor through
+   a class (.ml-tap44, .ml-tap44b for a block link); a link inside a sentence is pressed as part of its line and keeps
+   its box. Read once at load, on a coarse pointer only; scripts/test-tap-targets.js measures the result. */
+(function(){function own(el){if(!el)return false;for(var n=el.firstChild;n;n=n.nextSibling)if(n.nodeType===3&&/[A-Za-z0-9]/.test(n.nodeValue))return true;return false;}
+function run(){try{if(!window.matchMedia||!window.matchMedia('(pointer: coarse)').matches)return;var links=document.querySelectorAll('a[href]');for(var i=0;i<links.length;i++){var a=links[i],p=a.parentElement;if(!p||a.classList.contains('btn')||a.closest('pre,code'))continue;if(own(p))continue;if(p.parentElement&&getComputedStyle(p).display==='inline'&&own(p.parentElement))continue;var d=getComputedStyle(a).display;a.classList.add(d==='block'||d==='flex'||d==='list-item'?'ml-tap44b':'ml-tap44');}}catch(e){}}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',run);else run();})();

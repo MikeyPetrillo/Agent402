@@ -121,6 +121,7 @@ export const FREE_TOOL_CSS = `
 .ft-field textarea{font-family:var(--font-mono);font-size:var(--fs-sm);line-height:1.55;resize:vertical;}
 .ft-check{flex-direction:row;align-items:center;gap:10px;}
 .ft-check input{width:18px;height:18px;accent-color:var(--accent);}
+@media (pointer: coarse){.ft-check label{display:inline-flex;align-items:center;min-height:var(--tap-min);}}
 .ft-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center;}
 .ft-status{font-size:var(--fs-sm);color:var(--muted);margin:0;min-height:1.4em;}
 .ft-status.ft-bad{color:var(--bad);}
