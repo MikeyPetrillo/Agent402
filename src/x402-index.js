@@ -6028,7 +6028,12 @@ function* mergeOpenapiIntoBazaarSteps(openapiTools = [], bazaarTools = [], { all
   if (!bazaarTools.length) return openapiTools.slice();
   const exact = new Map();
   const byRoute = new Map();
+  // The operation maps are built a step of rows at a time too: one pass over
+  // a 90,000-operation document held the loop for 40 to 80 ms by itself, in
+  // the walk's first step, before any registry row was merged.
+  let n = 0;
   for (const o of openapiTools) {
+    if (++n % FALLBACK_STEP_ROWS === 0) yield;
     exact.set(`${o.method} ${o.route}`, o);
     // Route alone names an operation only while it has exactly one: the
     // first is kept, a second marks the route ambiguous (null) for good.
@@ -6175,7 +6180,11 @@ function* mergeOpenapiIntoBazaarSteps(openapiTools = [], bazaarTools = [], { all
     const row = mergeRow(bazaarTools[i]);
     if (row) merged.push(row);
   }
-  for (const o of openapiTools) if (!used.has(o)) merged.push(o);
+  n = 0;
+  for (const o of openapiTools) {
+    if (++n % FALLBACK_STEP_ROWS === 0) yield;
+    if (!used.has(o)) merged.push(o);
+  }
   return merged;
 }
 
