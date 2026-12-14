@@ -429,6 +429,8 @@ function listingVerdictKey(fields, shown, own, ids) {
   }
   return textDigest(s);
 }
+/** Test seam: the key a listing's fields verdict is kept under. */
+export const _listingVerdictKeyForTest = (fields, shown, own, ids) => listingVerdictKey(fields, shown, own, ids);
 /** listingFieldsFinding, kept by text (see above). Same arguments and answer. */
 function listingFieldsFinding(fields, shown = fields.map((f) => cleanListingText(f)), own = -1, ids = 0) {
   const key = listingVerdicts.max > 0 && Array.isArray(fields) && Array.isArray(shown) ? listingVerdictKey(fields, shown, own, ids) : null;
