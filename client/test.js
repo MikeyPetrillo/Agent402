@@ -47,7 +47,21 @@ const advisoryWarnings = [];
 // The poll is sent with redirect "manual"; a same-origin hop is followed by
 // hand, a hop to another host is refused before it is fetched.
 {
-  const { awaitJob, AsyncJobPendingError } = await import("./async-job.js");
+  const { awaitJob, AsyncJobPendingError, responseFromJob } = await import("./async-job.js");
+  // A failed job reads as the same call answered synchronously through the CDN:
+  // a 502 or 504 is 503 with originalStatus (src/cdn-status-remap.js).
+  {
+    const cur = responseFromJob({ state: "failed", error: { httpStatus: 503, originalStatus: 502, headers: { "x-agent402-original-status": "502" }, body: { error: "upstream down", originalStatus: 502 } } });
+    const old = responseFromJob({ state: "failed", error: { httpStatus: 504, message: "The run did not finish in time." } });
+    const none = responseFromJob({ state: "failed", message: "The job failed." });
+    const busy = responseFromJob({ state: "failed", error: { httpStatus: 503, body: { error: "busy" } } });
+    const refused = responseFromJob({ state: "failed", error: { httpStatus: 402, body: { error: "pay" } } });
+    const curJ = await cur.json(), oldJ = await old.json(), noneJ = await none.json(), busyJ = await busy.json();
+    ok(cur.status === 503 && cur.headers.get("x-agent402-original-status") === "502" && curJ.originalStatus === 502 && curJ.error === "upstream down", "a job recorded as 503 with originalStatus 502 is rebuilt as that 503");
+    ok(old.status === 503 && old.headers.get("x-agent402-original-status") === "504" && oldJ.originalStatus === 504 && /did not finish/.test(oldJ.error), "an older record of a 504 is rebuilt as 503 with originalStatus 504");
+    ok(none.status === 503 && noneJ.originalStatus === 502, "a failed job with no status reads as 503 with originalStatus 502");
+    ok(busy.status === 503 && !busy.headers.get("x-agent402-original-status") && busyJ.originalStatus === undefined && refused.status === 402, "a plain 503 and a 402 are rebuilt as they were");
+  }
   const BASE = "https://srv.example";
   const job202 = () => new Response(JSON.stringify({ statusUrl: "/api/jobs/j1", status: "working" }), { status: 202, headers: { "retry-after": "1" } });
   const done = () => new Response(JSON.stringify({ state: "succeeded", result: { httpStatus: 200, body: { ok: 1 } } }), { status: 200 });
@@ -2166,7 +2180,7 @@ const fakeRouter = () => {
     ok(seen.prefer[0]?.[1] === null, "respondAsync: false never asks for a job");
     jobFail = true; jobPlan = ["succeeded"];
     let e = null; try { await c.call("slow", { prompt: "y" }); } catch (x) { e = x; }
-    ok(e && e.status === 502 && /upstream down/.test(e.message) && e.paid === "unknown" && c.spendingSummary().dailyUsd === 0.51 && c.spendingSummary().heldUsd === 0.5, `a failed job is a failed call; its amount is held, not settled, since the payment fetch may have sent a payment (${e?.status} ${e?.paid} ${c.spendingSummary().heldUsd})`);
+    ok(e && e.status === 503 && /upstream down/.test(e.message) && e.paid === "unknown" && c.spendingSummary().dailyUsd === 0.51 && c.spendingSummary().heldUsd === 0.5, `a failed job (a 502, read as 503 as through the CDN) is a failed call; its amount is held, not settled, since the payment fetch may have sent a payment (${e?.status} ${e?.paid} ${c.spendingSummary().heldUsd})`);
     jobFail = false; jobPlan = ["running"];
     e = null; try { await c.call("slow", { prompt: "z" }, { asyncTimeoutMs: 4500 }); } catch (x) { e = x; }
     ok(e instanceof AsyncJobPendingError && e.jobUrl === `${base}/api/jobs/${"ab".repeat(24)}` && e.mayBeCharged === true, `a job past the timeout throws AsyncJobPendingError with its link (${e?.name})`);

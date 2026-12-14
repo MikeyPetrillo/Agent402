@@ -71,10 +71,40 @@ export function withOriginalStatus(text, status) {
   return JSON.stringify({ ...doc, [ORIGINAL_STATUS_FIELD]: status });
 }
 
+function deciderFor(mode) {
+  if (mode === "off") return () => false;
+  return mode === "all" ? (req) => !!req && typeof req === "object" && !ownReplay(req) : viaCdnRequest;
+}
+
+/** Whether an answer to `req` is sent remapped under the mode `env` sets. */
+export function remapAppliesTo(req, env = process.env) {
+  return deciderFor(cdnStatusRemapMode(env))(req);
+}
+
+/** A failed run's record ({ httpStatus, body?, headers?, message? }) as the
+ *  same call answered synchronously through the CDN reads: a 502 or 504 is
+ *  httpStatus 503 with `originalStatus`, the header, and `originalStatus` in a
+ *  JSON object body (never in a kept binary payload or a JSON-RPC body).
+ *  Anything else is returned as it is. An async job's record uses it
+ *  (src/async-jobs.js), so a job and a synchronous call agree. */
+export function presentedFailure(part) {
+  const status = Number(part?.httpStatus);
+  if (!remapped(status)) return part;
+  const b = part.body;
+  const jsonObject = !!b && typeof b === "object" && !Array.isArray(b) && !("jsonrpc" in b) && !(b.encoding === "base64" && typeof b.data === "string");
+  return {
+    ...part,
+    httpStatus: WIRE_STATUS,
+    [ORIGINAL_STATUS_FIELD]: status,
+    headers: { ...(part.headers && typeof part.headers === "object" ? part.headers : {}), [ORIGINAL_STATUS_HEADER.toLowerCase()]: String(status) },
+    ...(jsonObject ? { body: { ...b, [ORIGINAL_STATUS_FIELD]: status } } : {}),
+  };
+}
+
 /** The middleware. `applies(req)` decides per request, read when the head is written. */
 export function cdnStatusRemap({ env = process.env, applies = null } = {}) {
   const mode = cdnStatusRemapMode(env);
-  const decide = applies || (mode === "all" ? (req) => !!req && typeof req === "object" && !ownReplay(req) : viaCdnRequest);
+  const decide = applies || deciderFor(mode);
   return function cdnStatusRemapMiddleware(req, res, next) {
     if (mode === "off") return next();
     let verdict = null;

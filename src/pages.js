@@ -1197,7 +1197,7 @@ const ASYNC_JOB_SCHEMA = {
     statusUrl: { type: "string" }, message: { type: "string" }, pollIntervalSeconds: { type: "integer", description: "Seconds to wait before the next poll (also sent as Retry-After)." },
     createdAt: { type: "string" }, updatedAt: { type: "string" }, expiresAt: { type: "string" },
     result: { type: "object", description: "On completed (state succeeded): { httpStatus, headers (payment receipt), body }." },
-    error: { type: "object", description: "On failed: { httpStatus, body or message }." },
+    error: { type: "object", description: "On failed: { httpStatus, body or message }. A run that failed with 502 or 504 reads httpStatus 503 with originalStatus (502 or 504), as the same call answered synchronously does." },
   },
 };
 // A well-formed Base payment hash: a generator or sweep that sends the

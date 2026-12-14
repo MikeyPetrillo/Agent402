@@ -36,6 +36,12 @@ Loaded when an edge, job or fetch-guard file is read.
   `CDN_STATUS_REMAP`: unset = CDN requests only, `all`, `off`. A script reading production reads the written
   status through `originalStatus` or the header (`statusAsWritten` in `scripts/registry-listing-pass.js` and
   `scripts/lib/upstream-outage.js`). The `upstreamStatus` field stays the source's own status.
+  An async job created through the CDN records a failed run the same way (`presentedFailure`,
+  `remapAppliesTo` read at the 202): `error.httpStatus` 503, `error.originalStatus`, the header in
+  `error.headers` and the field in a JSON body; the charge booking reads the run's own status.
+  `client/async-job.js` and `mcp/async-job.js` `responseFromJob` rebuild that 503 (and read an older
+  502 or 504 record as the same 503). The connector's credits jobs (`src/credits-jobs.js`) answer MCP
+  text and are unchanged.
 - **Client address:** `trust proxy` is `TRUST_PROXY_HOPS` (`src/trust-proxy.js`): unset or invalid reads 0 with a boot warning (req.ip is the socket address and no X-Forwarded-For counts), production sets 1; with 0, a genuine loopback replay (MCP marker or async-job token) takes the buyer address it carries. `src/cdn-client-ip.js` redefines `req.ip` right after `trust proxy`: CF-Connecting-IP is the client only when the edge-reported peer is inside the embedded CDN ranges (plus `CF_IP_RANGES_EXTRA`) and the header parses as an address; from any other peer it is ignored. `CDN_PROXY` (`cloudflare` or `on`, default off) turns the resolver and the CDN sync window on, and while on a peer's CF-Connecting-IP counts (and the request is `req.viaCdn`) only when it also carries `CDN_ORIGIN_SECRET` in `X-Origin-Auth` (constant-time compare, stripped before handlers), so off or without the secret `req.ip` is the trust-proxy address. Read the client address only through `req.ip`.
   `cdnOrigin` on `/api/gateway-status` reads `unauthenticated` while a CDN-range peer reached the origin without the secret inside the window. Our own loopback replay (an async job's or the MCP connector's, proven by its per-process token or marker on a loopback socket: `isReplay` in `cdnClientIpMiddleware`) carries the buyer's address and no secret and is never counted.
 - **Large bodies:** `src/large-body-gate.js` sits before the parsers of the routes that take more

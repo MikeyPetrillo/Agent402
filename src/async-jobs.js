@@ -47,6 +47,7 @@ import { newRunKey } from "./mcp-tasks.js";
 import { viaPlaceHeaders } from "./provider-regions.js";
 import { jobNotices as defaultJobNotices, NOTIFY_HEADER, NOTIFY_EMAIL_HEADER, NOTIFY_EMAIL_FIELD } from "./job-notify.js";
 import { loopbackFetch } from "./loopback-dispatcher.js";
+import { remapAppliesTo, presentedFailure } from "./cdn-status-remap.js";
 
 /** What a failed run's job says about the charge. The loopback answer is the
  *  source, read at the top level and under `details` (the Tempo gate's
@@ -270,6 +271,11 @@ export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store,
     try { quotedUsd = Number(quoteOf(def, req)) || 0; } catch { quotedUsd = listPriceUsd(def); }
     const paidUsd = (receipt, meteredUsd) => { try { return paidOf({ basePriceUsd: quotedUsd, receipt, meteredUsd, req }); } catch { return quotedUsd; } };
 
+    // A job created through the CDN records a failed run as a synchronous
+    // call through it reads (src/cdn-status-remap.js): a 502 or 504 is 503
+    // with originalStatus. Only the record changes: the charge booking below
+    // reads the run's own status.
+    const present = remapAppliesTo(req) ? presentedFailure : (part) => part;
     (async () => {
       let r = null;
       // Progress stops before the terminal write, so a late update is never
@@ -290,8 +296,8 @@ export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store,
           const receipt = decodeReceipt(kept["payment-response"]);
           await store.complete(rec.taskId, { httpStatus: 200, headers: kept, body: payload }, { receipt, priceUsd: paidUsd(receipt, kept["x-metered-usd"] ?? kept["x-charged-usd"]) });
         } else {
-          await store.fail(rec.taskId, { httpStatus: r.status, body: payload, ...(Object.keys(kept).length ? { headers: kept } : {}) },
-            failedRunSummary(r.status, payload));
+          const part = present({ httpStatus: r.status, body: payload, ...(Object.keys(kept).length ? { headers: kept } : {}) });
+          await store.fail(rec.taskId, part, failedRunSummary(part.httpStatus, part.body));
         }
       } catch (e) {
         endProgress();
@@ -311,7 +317,7 @@ export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store,
           : booked
             ? "The call was paid and settled, but its answer could not be read. The charge is recorded as owed in our refund ledger and repaid."
             : "The call answered, but its answer could not be read. Quote this job id when asking about the charge.";
-        await store.fail(rec.taskId, { httpStatus: 504, message: aborted ? "The run did not finish in time." : "The run could not be completed." }, message);
+        await store.fail(rec.taskId, present({ httpStatus: 504, message: aborted ? "The run did not finish in time." : "The run could not be completed." }), message);
         log(`[async-jobs] ${def.slug} job ended without an answer (${aborted ? "timeout" : "error"}${r ? `, loopback ${r.status}` : ""}${booked ? ", recorded as owed" : ""})`);
       } finally { endProgress(); dec(ip); }
     })();

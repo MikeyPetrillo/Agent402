@@ -94,14 +94,24 @@ export function jobState(doc) {
   return STATUS_TO_STATE[s] || s || null;
 }
 
-/** An ordinary Response for a finished job's answer. */
+/** An ordinary Response for a finished job's answer. A failed run whose
+ *  status is 502 or 504 is answered 503 with `originalStatus` in a JSON object
+ *  body and the X-Agent402-Original-Status header, as the same call answered
+ *  synchronously through the CDN reads (a current server records it so; an
+ *  older record, or one with no status, is read the same way). */
 export function responseFromJob(doc) {
   const done = jobState(doc) === "succeeded";
   const part = done ? doc.result || {} : doc?.error || {};
-  const status = Number(part.httpStatus) || (done ? 200 : 502);
-  const body = part.body !== undefined ? part.body : done ? {} : { error: part.message || doc?.message || "The job failed." };
+  let status = Number(part.httpStatus) || (done ? 200 : 502);
+  let body = part.body !== undefined ? part.body : done ? {} : { error: part.message || doc?.message || "The job failed." };
   const headers = { "content-type": "application/json" };
   for (const [k, v] of Object.entries(part.headers || {})) if (typeof v === "string") headers[k.toLowerCase()] = v;
+  const original = !done && (status === 502 || status === 504) ? status : !done && status === 503 && (part.originalStatus === 502 || part.originalStatus === 504) ? part.originalStatus : null;
+  if (original) {
+    status = 503;
+    headers["x-agent402-original-status"] = String(original);
+    if (body && typeof body === "object" && !Array.isArray(body) && body.originalStatus === undefined) body = { ...body, originalStatus: original };
+  }
   if (!done && doc?.message) headers["x-agent402-job-message"] = String(doc.message).replace(/[^\x20-\x7e]/g, " ").slice(0, 300);
   return new Response(JSON.stringify(body), { status, headers });
 }

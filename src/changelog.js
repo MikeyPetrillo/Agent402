@@ -91,7 +91,7 @@ const ENTRIES = [
     date: "2026-12-14",
     title: "Failure answers arrive whole",
     items: [
-      "API: A failed call reaches you with our own JSON answer and headers: a 502 or 504 is sent as a 503 that carries `originalStatus` (502 or 504) and the `X-Agent402-Original-Status` header, so the error fields, a charged failure's transaction and refund status link, and the payment receipt arrive intact.",
+      "API: A failed call reaches you with our own JSON answer and headers: a 502 or 504 is sent as a 503 that carries `originalStatus` (502 or 504) and the `X-Agent402-Original-Status` header, so the error fields, a charged failure's transaction and refund status link, and the payment receipt arrive intact. A job's failed run records the same 503, and agent402-client rebuilds it so.",
     ],
   },
   {

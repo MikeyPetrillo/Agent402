@@ -15,7 +15,8 @@ API:
   504 is sent as a 503 that carries `originalStatus` (502 or 504) and the
   `X-Agent402-Original-Status` header, so the error fields, a charged
   failure's transaction and refund status link, and the payment receipt
-  arrive intact.
+  arrive intact. A job's failed run records the same 503, and agent402-client
+  rebuilds it so.
 
 ## v2.28.4 - 2026-12-13
 

@@ -1287,7 +1287,8 @@ curl -s https://agent402.tools/v1/models \\
 
 A 502 or 504 reaches you as a 503 that carries \`originalStatus\` (502 or
 504) in its JSON body and the \`X-Agent402-Original-Status\` header, with
-every other field and header as written: read the rows above by
+every other field and header as written, and a job whose run failed so
+records the same 503 in \`error\`: read the rows above by
 \`originalStatus\` when it is there.
 
 ${SETTLE_FIRST_SENTENCE}
