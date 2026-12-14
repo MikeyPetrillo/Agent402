@@ -181,6 +181,26 @@ try {
     ok(!h("content-security-policy") || framing(h("content-security-policy")), `${path}: any CSP it carries has frame-ancestors`);
   }
 
+  // Cross-origin policies: pages and own scripts are same-site resources and
+  // pages hold no opener handle; what other sites load (the logo, fonts) and
+  // what agents read (JSON, the 402) carry neither; the connector sign-in
+  // chain keeps its opener.
+  {
+    const coop = (r) => r.headers.get("cross-origin-opener-policy"), corp = (r) => r.headers.get("cross-origin-resource-policy");
+    for (const path of ["/", "/privacy", "/status", "/no-such-page-here"]) {
+      const { r } = await get(path, { headers: { accept: "text/html" } });
+      ok(coop(r) === "same-origin-allow-popups" && corp(r) === "same-site", `${path}: COOP same-origin-allow-popups and CORP same-site (${r.status}; ${coop(r)}, ${corp(r)})`);
+    }
+    const js = await get("/js/ga-loader.js");
+    ok(js.r.status === 200 && corp(js.r) === "same-site" && !coop(js.r), `/js/ga-loader.js: CORP same-site, no COOP (${corp(js.r)}, ${coop(js.r)})`);
+    const oauth = await get("/oauth/authorize", { headers: { accept: "text/html" } });
+    ok(!coop(oauth.r), `/oauth/authorize: no COOP, so an app's sign-in popup keeps its opener (${oauth.r.status}; ${coop(oauth.r)})`);
+    const unpaid = await get("/api/hash", { method: "POST", headers: J, body: JSON.stringify({ text: "x" }) });
+    for (const [label, r] of [["/logo.svg", (await get("/logo.svg")).r], ["/api/pricing", (await get("/api/pricing")).r], ["/llms.txt", (await get("/llms.txt")).r], ["the 402", unpaid.r]]) {
+      ok(!coop(r) && !corp(r), `${label}: no COOP and no CORP, loadable and readable from another site as before (${r.status}; ${coop(r)}, ${corp(r)})`);
+    }
+  }
+
   // The icon is the rasterized mark where the host can rasterize it and a
   // redirect to the SVG where it cannot: either answer carries the set.
   {

@@ -41,6 +41,22 @@ for (const [p, t] of Object.entries(INERT)) app.get(p, (_req, res) => res.type(t
 app.get("/api/sse", (_req, res) => { res.setHeader("Content-Type", "text/event-stream"); res.flushHeaders(); res.write("data: 1\n\n"); setTimeout(() => res.end(), 20); });
 app.get("/api/sse-svg-stream", (_req, res) => { res.setHeader("Content-Type", "image/svg+xml"); res.flushHeaders(); res.write(SVG); setTimeout(() => res.end(), 20); });
 app.get("/api/empty", (_req, res) => res.status(204).end());
+// Cross-origin policies: a page, an own script, an image other sites load, the
+// sign-in chain an app opens as a popup, a page in a mounted router, a 304 of a page.
+app.get("/js/site.js", (_req, res) => res.type("application/javascript").send("1"));
+app.get("/logo.svg", (_req, res) => res.type("image/svg+xml").send(SVG));
+app.get("/badge.png", (_req, res) => res.type("image/png").send(Buffer.from("x")));
+app.get("/fonts/a.woff2", (_req, res) => res.type("font/woff2").send(Buffer.from("x")));
+app.get("/oauth/authorize", (_req, res) => res.type("html").send("<p>sign in</p>"));
+app.get("/oauth/consent/bought", (_req, res) => res.type("html").send("<p>bought</p>"));
+app.get("/oauthish", (_req, res) => res.type("html").send("<p>not the sign-in chain</p>"));
+app.get("/page-own-coop", (_req, res) => res.set("Cross-Origin-Opener-Policy", "unsafe-none").set("Cross-Origin-Resource-Policy", "cross-origin").type("html").send("<p>own</p>"));
+{
+  const r = express.Router();
+  r.get("/consent", (_req, res) => res.type("html").send("<p>mounted</p>"));
+  app.use("/oauth", r);
+}
+app.get("/page-304", (_req, res) => { res.type("html"); res.status(304); res.removeHeader("content-type"); res.end(); });
 const server = app.listen(0, "127.0.0.1");
 await new Promise((r) => server.once("listening", r));
 const base = `http://127.0.0.1:${server.address().port}`;
@@ -77,6 +93,30 @@ for (const p of [...Object.keys(INERT), "/api/sse", "/api/empty", "/api/json", "
   ok(noDoc(h) && always(h), `${p} (${h.get("content-type") || "no type"}) keeps the lean set, no policy`);
 }
 ok(!(await head("/page")).get("content-security-policy").includes("sandbox"), "a page keeps the site policy");
+
+// Cross-Origin-Resource-Policy and Cross-Origin-Opener-Policy.
+{
+  const coop = (h) => h.get("cross-origin-opener-policy"), corp = (h) => h.get("cross-origin-resource-policy");
+  for (const p of ["/page", "/api/page", "/v1/page-writehead", "/oauthish"]) {
+    h = await head(p);
+    ok(coop(h) === "same-origin-allow-popups" && corp(h) === "same-site", `${p}: a document carries COOP same-origin-allow-popups and CORP same-site (${coop(h)}, ${corp(h)})`);
+  }
+  h = await head("/page-304");
+  ok(coop(h) === "same-origin-allow-popups" && corp(h) === "same-site", `a 304 of a page is decided as the page (${coop(h)}, ${corp(h)})`);
+  h = await head("/js/site.js");
+  ok(corp(h) === "same-site" && !coop(h), `an own page script carries CORP same-site and no COOP (${corp(h)}, ${coop(h)})`);
+  for (const p of ["/oauth/authorize", "/oauth/consent/bought", "/oauth/consent"]) {
+    h = await head(p);
+    ok(!coop(h) && corp(h) === "same-site" && allDoc(h), `${p}: the sign-in chain an app opens as a popup keeps its opener (no COOP), still CORP and the document set (${coop(h)})`);
+  }
+  h = await head("/page-own-coop");
+  ok(coop(h) === "unsafe-none" && corp(h) === "cross-origin", "a route's own COOP and CORP are left as they are");
+  // Controls: what other sites load and what agents read carry neither.
+  for (const p of ["/logo.svg", "/badge.png", "/fonts/a.woff2", "/api/json", "/api/png", "/api/svg", "/mcp", "/api/sse", "/api/empty"]) {
+    h = await head(p);
+    ok(!coop(h) && !corp(h), `${p} (${h.get("content-type") || "no type"}): no COOP, no CORP, so another site may still load it`);
+  }
+}
 
 const fake = { getHeader: () => "application/json" };
 ok(headIsHtml(fake, [200, { "content-type": "TEXT/HTML; charset=utf-8" }]), "headIsHtml reads a header object passed to writeHead, any case");
