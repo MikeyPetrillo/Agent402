@@ -13,6 +13,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { expandedDeployWorkflow } from "./lib/ci-workflow.js";
 
 const DIR = dirname(fileURLToPath(import.meta.url));
 let pass = 0, fail = 0;
@@ -155,6 +156,36 @@ const boundLiterals = (text) => {
   const seen = (src) => [...boundLiterals(src)].sort().join(",");
   ok(seen('function stubFacilitator(port, fee) {} await stubFacilitator(3971, A); const PORT = 3973, FAC_PORT = 3088; s.listen(3090); env = { PORT: String(3091) }; const boot = async (port) => 0; boot(3970);') === "3088,3090,3091,3970,3971,3973"
     && seen('s.listen(0, "127.0.0.1"); const REPORT = 3080; x.PORT = 3081; stub(3082); const PORT = Number(process.env.PORT) || 3083;\n// FREE_MODE=true PORT=3084 node src/server.js\nconst re = /PORT=3085 node/; t = "app.listen(3086);";') === "", "control: a literal bound through listen, a PORT name, a child's PORT or a port-taking helper is seen, and port 0, a REPORT name, a helper that takes no port, a comment, a pattern and a quoted snippet are not");
+}
+
+// A suite that reads a server at a fixed local address when TARGET_URL is
+// unset (`process.env.TARGET_URL || "http://localhost:3000"`) reads whatever
+// answers there: nothing on a developer's machine, so the suite fails for want
+// of a server, or another lane's server in a local full run. Such a suite is
+// given TARGET_URL on every line CI runs it with (its lane's own server, the
+// port run-test-job.js rewrites), or it boots its own server on port 0 when
+// TARGET_URL is unset (scripts/lib/target-or-boot.js). A fallback to port 0
+// names no server and is not read. (test-third-party-reports and
+// test-chain-namespace fell back to :3000 from a lane line with no TARGET_URL.)
+const FIXED_FALLBACK = /(?:\|\||\?\?)\s*["'`]https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):(?!0["'`/])\d+/;
+const ciLinesOf = (wfLines, f) => wfLines.filter((l) => new RegExp(`\\bnode\\s+(?:--\\S+\\s+)*scripts/${f.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w.-])`).test(l));
+const unaddressed = (wfLines, f) => ciLinesOf(wfLines, f).filter((l) => !/\bTARGET_URL=/.test(l));
+{
+  const wfLines = expandedDeployWorkflow().split("\n");
+  const implicit = [];
+  let fallbacks = 0;
+  for (const f of files) {
+    if (!FIXED_FALLBACK.test(readFileSync(join(DIR, f), "utf8"))) continue;
+    fallbacks++;
+    const bare = unaddressed(wfLines, f);
+    if (bare.length) implicit.push(`${f}: ${bare.length} CI line(s) with no TARGET_URL (${bare[0].trim().slice(0, 80)})`);
+  }
+  ok(fallbacks >= 10, `the fixed-fallback scan sees the suites that read TARGET_URL (${fallbacks})`);
+  ok(implicit.length === 0, `no suite falls back to a fixed local address on a CI line that gives it no TARGET_URL (give it TARGET_URL, or boot through targetOrBoot)${implicit.length ? `:\n  ${implicit.join("\n  ")}` : ""}`);
+  ok(FIXED_FALLBACK.test('const T = process.env.TARGET_URL || "http://localhost:3000";') && FIXED_FALLBACK.test("const B = (process.env.TARGET_URL ?? 'http://127.0.0.1:3000').replace(x);")
+    && !FIXED_FALLBACK.test('const base = srv?.url || "http://127.0.0.1:0";') && !FIXED_FALLBACK.test('const target = await targetOrBoot("x");'), "control: a fixed local fallback is seen, and a port-0 placeholder or a targetOrBoot read is not");
+  const planted = ["    TARGET_URL=http://127.0.0.1:3000 t node scripts/test-a.js", "    t node scripts/test-b.js", "    t node scripts/test-b.json.js"];
+  ok(unaddressed(planted, "test-a.js").length === 0 && unaddressed(planted, "test-b.js").length === 1 && ciLinesOf(planted, "test-b.js").length === 1, "control: a CI line with no TARGET_URL is seen, one with it is not, and a longer name is not the suite");
 }
 
 // The scan must be able to see an offender at all.
