@@ -198,8 +198,8 @@ const flat = (s) => { let out = "", inTag = false; for (const ch of s) { if (inT
   const { LEADERBOARD_DEFAULT_REFRESH_MS, cadenceWords } = await import("../src/refresh-cadence.js");
   // One line stays on the README's first screen; the index section's line
   // moved with that section to the wiki's x402-Index-and-Router page.
-  const readme = `${read("README.md")}\n${read("wiki/x402-Index-and-Router.md").slice(read("wiki/x402-Index-and-Router.md").indexOf("## x402 Index - Find"))}`;
-  ok(read("README.md").split("\n").some((l) => l.includes("/api/leaderboard") && /snapshot/i.test(l)) && read("wiki/x402-Index-and-Router.md").includes("## x402 Index - Find"), "the README's first screen and the wiki's index section each carry a leaderboard line");
+  const readme = `${read("README.md")}\n${read("wiki/x402-Index-and-Router.md").slice(read("wiki/x402-Index-and-Router.md").indexOf("## x402 Index: Find"))}`;
+  ok(read("README.md").split("\n").some((l) => l.includes("/api/leaderboard") && /snapshot/i.test(l)) && read("wiki/x402-Index-and-Router.md").includes("## x402 Index: Find"), "the README's first screen and the wiki's index section each carry a leaderboard line");
   const words = cadenceWords(LEADERBOARD_DEFAULT_REFRESH_MS);
   const lines = readme.split("\n").filter((l) => l.includes("/api/leaderboard") && /snapshot/i.test(l));
   ok(lines.length >= 2 && lines.every((l) => l.includes(`The snapshot refreshes ${words}`)), `README's leaderboard lines say the snapshot refreshes ${words} (${lines.length} lines)`);

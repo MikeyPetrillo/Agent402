@@ -39,7 +39,7 @@ catalog without that check.
   token's price history; whole-site crawling
   (`site-map` $0.005, `site-crawl` $0.02); and page change detection
   (`page-change` $0.004).
-- **Pay any way:** x402 (USDC on Base, Solana, Polygon, Arbitrum One, Monad, Celo, Arc, Ink, Stellar, Algorand; USDG on Robinhood Chain - 11 chains),
+- **Pay any way:** x402 (USDC on Base, Solana, Polygon, Arbitrum One, Monad, Celo, Arc, Ink, Stellar, Algorand; USDG on Robinhood Chain: 11 chains),
   MPP (Machine Payments Protocol) on the same 402 (Base/Celo, or natively on Tempo),
   free proof-of-work on the pure-CPU tools. A prepaid credits key, where sold or
   already issued (agent402.tools/credits says whether credits are on sale), pays Agent402's own
@@ -50,14 +50,14 @@ catalog without that check.
   an outside seller (the route-execute tiers, `seller-payability`, `decide-execute` and the flight routes)
   need a wallet payment.
 - **Report products** ($0.60 to $2.00 over x402/MPP, or $2 to $5 by card at
-  https://agent402.tools/reports - the card price includes payment processing,
+  https://agent402.tools/reports: the card price includes payment processing,
   an agent paying per call pays the lower tool price for the same report):
   deep research `POST /v1/research` (+ `/pro`, `/max`), market brief
   `/v1/research/market-brief`, company dossier `/v1/dossier` (+ `/max`), ticker
   pack `/v1/ticker-pack`, 13F fund report `/v1/fund` (+ `/max`), SEC filing report
   `/v1/filing-report`, domain audit `/v1/domain-audit` (+ `/pro`), FDA recall
   `/v1/recall-report`, insider flow `/v1/insider-report`, Solana token brief
-  `/v1/token-brief` (on a server that sets `RUGCHECK_TOOLS=on`, available while its data source answers), token risk `/v1/token-risk` (+ `/pro`) - $0.60 to $2.00 per
+  `/v1/token-brief` (on a server that sets `RUGCHECK_TOOLS=on`, available while its data source answers), token risk `/v1/token-risk` (+ `/pro`): $0.60 to $2.00 per
   call for an agent, $2 to $5 by card; current per-route prices at
   https://agent402.tools/pricing.
 - **Monitors** ($5/month each, card, https://agent402.tools/monitors): domain

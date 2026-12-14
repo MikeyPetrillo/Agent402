@@ -2,7 +2,7 @@
 
 Cloudflare is a trademark of Cloudflare, Inc. Agent402 is independent and is not affiliated with or endorsed by Cloudflare.
 
-Agent402 is an x402 seller - 500+ pay-per-call tools at
+Agent402 is an x402 seller: 500+ pay-per-call tools at
 `https://agent402.tools`. This guide shows how a Cloudflare Worker
 or Agent can discover and call Agent402 tools, paying per request in USDC.
 
@@ -49,7 +49,7 @@ interface Env {
 The Worker receives a 402 response from Agent402, signs a USDC payment on an
 EVM rail the 402 offers (the exact EVM scheme registered above; register the
 Solana, Stellar or Algorand schemes to pay on those chains), and replays the
-request with a valid payment header - all handled by `@x402/fetch`.
+request with a valid payment header: all handled by `@x402/fetch`.
 
 ---
 
@@ -95,9 +95,9 @@ Agent402 exposes a hosted MCP endpoint at:
 https://agent402.tools/mcp
 ```
 
-This is a streamable-HTTP MCP server. Four meta-tools drive it - `catalog.search`
+This is a streamable-HTTP MCP server. Four meta-tools drive it: `catalog.search`
 (browse candidates), `catalog.find` (resolve a task to one pick), `catalog.call`
-(run by slug) and `payment.info` (how paying and spend caps work) - alongside
+(run by slug) and `payment.info` (how paying and spend caps work): alongside
 `server.describe`, `demand.request` (`sellers.list` too when a wallet is set) and the flagship tools listed
 first-class by name (`pdf.markdown`, `macro.series`, `weather.current`, `browser.render`,
 `audio.transcribe`, `memory.read`, `memory.write`). A
@@ -107,7 +107,7 @@ Cloudflare Agent can connect to it as a remote MCP server:
 await this.addMcpServer("agent402", "https://agent402.tools/mcp");
 ```
 
-The MCP surface handles discovery and invocation - `catalog.call` solves
+The MCP surface handles discovery and invocation: `catalog.call` solves
 proof-of-work automatically for free-tier tools. Wallet-only tools (search,
 browser, PDF, memory) are payable on the connector in the call. Over x402,
 the connector's `isError` tool result carries the x402 PaymentRequired as JSON
@@ -123,14 +123,14 @@ npm package with a wallet key (or a prepaid credits key, where sold or already i
 
 ---
 
-## 4. Tollbooth - charge Workers that crawl your content
+## 4. Tollbooth: charge Workers that crawl your content
 
 Site owners who want to charge AI agents (including Cloudflare Workers) for
 crawling their content can deploy `agent402-tollbooth`. It is a lightweight
 middleware that returns a 402 challenge to bot traffic and settles USDC via
 x402, or over MPP on the same 402 (including natively on Tempo, with optional
 split payments), or lets a walletless crawler through on proof-of-work. Works
-with any origin - Express, Next.js, Cloudflare Workers, or Docker. See
+with any origin: Express, Next.js, Cloudflare Workers, or Docker. See
 [github.com/MikeyPetrillo/Agent402/tree/main/tollbooth](https://github.com/MikeyPetrillo/Agent402/tree/main/tollbooth)
 for the npm package and deploy templates.
 
@@ -153,6 +153,6 @@ dossier, fund, SEC filing, domain audit, token risk, recall, insider) run
 $0.60 to $2.00 over x402 or MPP, or $2 to $5 by card at
 https://agent402.tools/reports, where the price includes payment processing.
 Networks: Base, Solana, Polygon, Arbitrum One, Monad, Celo, Arc, Ink,
-Stellar and Algorand (USDC), plus Robinhood Chain (USDG) - 11 in total.
+Stellar and Algorand (USDC), plus Robinhood Chain (USDG): 11 in total.
 MPP (Machine Payments Protocol) is accepted on the same 402 (Base/Celo,
 or natively on Tempo).

@@ -9,7 +9,7 @@ import { markdownAlternate } from "./markdown-negotiation.js";
 import { REPO_URL } from "./repo-link.js";
 export function webhooksPage(baseUrl) {
   const canonical = `${baseUrl}/docs/webhooks`;
-  const title = "Webhooks & Callbacks - Agent402 Docs";
+  const title = "Webhooks and callbacks: Agent402 Docs";
   const description = "How to handle async workflows with Agent402: async jobs with a job link to poll, idempotent retries, chaining and planned callback delivery.";
 
   const extraCss = `
@@ -19,7 +19,7 @@ export function webhooksPage(baseUrl) {
   }
   .ml-wh-cards { display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;margin:14px 0 32px; }`;
 
-  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Docs", "/docs"], ["Webhooks & Callbacks", "/docs/webhooks"]]);
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Docs", "/docs"], ["Webhooks and callbacks", "/docs/webhooks"]]);
   const body = `
   <div class="ml-wh-grid" style="max-width:1180px;margin:0 auto;padding:50px 30px 64px;display:grid;grid-template-columns:200px minmax(0,1fr);gap:44px;align-items:start;">
 
@@ -39,7 +39,7 @@ export function webhooksPage(baseUrl) {
     <!-- CONTENT -->
     <div>
       ${crumbs.nav}
-      <h1 class="ml-h1-display">Webhooks &amp; Callbacks</h1>
+      <h1 class="ml-h1-display">Webhooks and callbacks</h1>
       <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:620px;margin:0 0 36px;">How to handle async workflows, retries, and long-running tool chains with Agent402.</p>
 
       <h2 id="patterns" style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);letter-spacing:-.02em;margin:0 0 12px;">Current async patterns</h2>
@@ -60,7 +60,7 @@ export function webhooksPage(baseUrl) {
         </div>
         <div style="background:var(--card);border:1px solid var(--hairline);padding:20px 22px;border-radius:var(--radius);">
           <h3 style="font-weight:600;font-size:var(--fs-lg);margin:0 0 8px;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;">Wallet-keyed state <span style="display:inline-block;background:var(--panel);color:var(--accent-lit);font-size:var(--fs-xs);font-weight:700;padding:2px 8px;font-family:var(--font-mono);">Available</span></h3>
-          <p style="color:var(--muted);font-size:var(--fs-md);line-height:1.6;margin:0;">Use the memory tools (<code style="font-family:var(--font-mono);background:var(--paper);padding:1px 5px;font-size:var(--fs-code-inline);">memory-write</code>, <code style="font-family:var(--font-mono);background:var(--paper);padding:1px 5px;font-size:var(--fs-code-inline);">memory-read</code>) to persist intermediate results across tool calls. Your wallet address is your identity - no accounts needed.</p>
+          <p style="color:var(--muted);font-size:var(--fs-md);line-height:1.6;margin:0;">Use the memory tools (<code style="font-family:var(--font-mono);background:var(--paper);padding:1px 5px;font-size:var(--fs-code-inline);">memory-write</code>, <code style="font-family:var(--font-mono);background:var(--paper);padding:1px 5px;font-size:var(--fs-code-inline);">memory-read</code>) to persist intermediate results across tool calls. Your wallet address is your identity, no accounts needed.</p>
         </div>
       </div>
 
@@ -117,9 +117,9 @@ await paid.call("memory-write", { key: "example-title", value: page.title });`, 
 
       <h2 id="related" style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);letter-spacing:-.02em;margin:0 0 12px;">Related</h2>
       <p style="color:var(--muted);line-height:1.7;margin:0;">
-        <a href="/workflows" style="color:var(--accent);text-decoration:underline;text-underline-offset:3px;">Workflow examples</a> - see how tools chain together<br>
-        <a href="/quickstart" style="color:var(--accent);text-decoration:underline;text-underline-offset:3px;">Quickstart</a> - get your first call working in 60 seconds<br>
-        <a href="/docs" style="color:var(--accent);text-decoration:underline;text-underline-offset:3px;">Documentation</a> - full API reference
+        <a href="/workflows" style="color:var(--accent);text-decoration:underline;text-underline-offset:3px;">Workflow examples</a>: see how tools chain together<br>
+        <a href="/quickstart" style="color:var(--accent);text-decoration:underline;text-underline-offset:3px;">Quickstart</a>: get your first call working in 60 seconds<br>
+        <a href="/docs" style="color:var(--accent);text-decoration:underline;text-underline-offset:3px;">Documentation</a>: full API reference
       </p>
     </div>
   </div>

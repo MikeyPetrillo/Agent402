@@ -541,7 +541,7 @@ const SQL_V1_TEXT = "Integer columns of 64 bits or wider (counts, sums of intege
 // The lean tier's form of it.
 const SQL_V1_LEAN_TEXT = "Integer columns of 64 bits or wider (counts, sums of integers, block numbers) come back as JSON strings, as the query service sends them; onchain-sql-lean-v2 gives them as JSON numbers.";
 // What the v2 routes do differently, in the words both descriptions use.
-const SQL_V2_NUMBERS = "Integer columns the query service types as integers (counts, sums of integers, block numbers) come back as JSON numbers, named in integerColumns; a column holding any value too large for an exact JSON number (past 2^53 - 1) comes back as exact text in every row and is named in integersAsText. Columns the service types as text, such as value, transaction hashes and addresses, stay text.";
+const SQL_V2_NUMBERS = "Integer columns the query service types as integers (counts, sums of integers, block numbers) come back as JSON numbers, named in integerColumns; a column holding any value too large for an exact JSON number (past 2^53-1) comes back as exact text in every row and is named in integersAsText. Columns the service types as text, such as value, transaction hashes and addresses, stay text.";
 // How the v2 routes learn the column types (the query service answers rows
 // only), in the words the descriptions use.
 const SQL_V2_TYPE_READ = "The query service sends rows without column types, so when a row holds integer-looking text the column types are read with one more query inside the call's query budget (no rows read where the query nests no subquery); a WITH query, a query nested two levels deep, a spent budget or a failed type read serves the rows as the service sent them with columnTypesRead false.";
@@ -1875,7 +1875,7 @@ export const CDP_TOOLS = [
     category: "wallet",
     price: "$0.001",
     description:
-      "All token balances for any address in one call, read from this service's own chain RPC - ERC-20 + native on EVM, SPL and Token-2022 + SOL on Solana; no per-token contract calls, no RPC wrangling. Networks: base, ethereum, base-sepolia, solana, solana-devnet. Symbols/decimals populated for listed tokens (USDC always included); other rows carry the contract and raw amount.",
+      "All token balances for any address in one call, read from this service's own chain RPC: ERC-20 + native on EVM, SPL and Token-2022 + SOL on Solana; no per-token contract calls, no RPC wrangling. Networks: base, ethereum, base-sepolia, solana, solana-devnet. Symbols/decimals populated for listed tokens (USDC always included); other rows carry the contract and raw amount.",
     tags: [...SHARED_TAGS, "balances", "erc-20", "spl", "base", "ethereum", "solana", "portfolio"],
     discovery: {
       input: { address: "0xaBF4FAbd7c416fB67202E5f9002389Fc75e2a9D0", network: "base" },
@@ -1916,7 +1916,7 @@ export const CDP_TOOLS = [
     category: "wallet",
     price: "$0.001",
     description:
-      "Fund any address with testnet money from a testnet faucet - USDC (1) or ETH (0.0001) on Base Sepolia, USDC (1) or SOL on Solana devnet - everything an agent needs to rehearse the complete x402 payment loop safely before moving real money. A tenth of a cent buys a full testnet dollar. Limits: 2 drips per address per day; the faucet enforces its own rolling caps on top.",
+      "Fund any address with testnet money from a testnet faucet: USDC (1) or ETH (0.0001) on Base Sepolia, USDC (1) or SOL on Solana devnet, everything an agent needs to rehearse the complete x402 payment loop safely before moving real money. A tenth of a cent buys a full testnet dollar. Limits: 2 drips per address per day; the faucet enforces its own rolling caps on top.",
     tags: [...SHARED_TAGS, "faucet", "testnet", "base-sepolia", "solana-devnet", "getting-started"],
     discovery: {
       bodyType: "json",
@@ -2063,7 +2063,7 @@ export const CDP_TOOLS = [
     category: "wallet",
     price: "$0.030",
     description:
-      `Run read-only SQL against indexed, DECODED blockchain data - base.events (decoded logs with parameters), base.transactions, base.blocks, base.decoded_user_operations, base.transaction_attributions (builder codes), plus solana.instructions (filter it by block_time). ClickHouse-dialect SELECTs, server-side grammar validation, up to 1,000 rows per call (a larger result is cut at 1,000 and says so). ${SQL_V1_TEXT} ${SQL_WINDOW_SENTENCE} ${SQL_WALK_CHARGE} Ask Base anything - token flows, event analytics, gas studies - in one call, no indexer to run.`,
+      `Run read-only SQL against indexed, DECODED blockchain data: base.events (decoded logs with parameters), base.transactions, base.blocks, base.decoded_user_operations, base.transaction_attributions (builder codes), plus solana.instructions (filter it by block_time). ClickHouse-dialect SELECTs, server-side grammar validation, up to 1,000 rows per call (a larger result is cut at 1,000 and says so). ${SQL_V1_TEXT} ${SQL_WINDOW_SENTENCE} ${SQL_WALK_CHARGE} Ask Base anything (token flows, event analytics, gas studies) in one call, no indexer to run.`,
     pageSummary:
       `Run read-only SQL against indexed, decoded Base and Solana data: base.events, base.transactions, base.blocks, base.decoded_user_operations, base.transaction_attributions and solana.instructions (filter by block_time). ClickHouse-dialect SELECTs, up to 1,000 rows per call (a larger result is cut and says so). A solana.instructions row select spanning more than a day is read one UTC day at a time, at most ${SQL_WINDOW_MAX_QUERIES} queries per call (${SQL_WINDOW_MAX_QUERIES - 1} days); windowed.stoppedBy names the next range. ${SQL_WALK_CHARGE_SHORT}`,
     tags: [...SHARED_TAGS, "sql", "analytics", "onchain-data", "base", "events", "clickhouse", "data-science", "solana", "instructions"],
@@ -2124,7 +2124,7 @@ export const CDP_TOOLS = [
       input: { sql: "SELECT COUNT(*) AS txs FROM base.transactions WHERE block_number > 0 LIMIT 1" },
       inputSchema: {
         properties: {
-          sql: { type: "string", maxLength: 60000, description: `Read-only SELECT (ClickHouse dialect, max ${SQL_MAX_CHARS.toLocaleString("en-US")} chars), the same tables and rules as onchain-sql (fetch onchain-sql-schema once). Returns up to 1,000 rows; a larger result is cut and marked truncated. Integer columns come back as JSON numbers (integerColumns names them); a column holding a value past 2^53 - 1 comes back as exact text in every row (integersAsText names it).` },
+          sql: { type: "string", maxLength: 60000, description: `Read-only SELECT (ClickHouse dialect, max ${SQL_MAX_CHARS.toLocaleString("en-US")} chars), the same tables and rules as onchain-sql (fetch onchain-sql-schema once). Returns up to 1,000 rows; a larger result is cut and marked truncated. Integer columns come back as JSON numbers (integerColumns names them); a column holding a value past 2^53-1 comes back as exact text in every row (integersAsText names it).` },
           cacheSeconds: { type: "number", description: "Accept cached results up to this old (max 900). Cheaper + faster for repeated analytics." },
         },
         required: ["sql"],
@@ -2149,7 +2149,7 @@ export const CDP_TOOLS = [
       input: { sql: "SELECT COUNT(*) AS txs FROM base.transactions WHERE block_number > 0 LIMIT 1" },
       inputSchema: {
         properties: {
-          sql: { type: "string", maxLength: 60000, description: `Read-only SELECT (ClickHouse dialect, max ${SQL_MAX_CHARS.toLocaleString("en-US")} chars), the same tables and rules as onchain-sql (fetch onchain-sql-schema once). Returns up to ${SQL_LEAN_MAX_ROWS} rows; a larger result is cut and marked truncated. The query is sent once, with no recovery run. Integer columns come back as JSON numbers (integerColumns names them); a column holding a value past 2^53 - 1 comes back as exact text in every row (integersAsText names it).` },
+          sql: { type: "string", maxLength: 60000, description: `Read-only SELECT (ClickHouse dialect, max ${SQL_MAX_CHARS.toLocaleString("en-US")} chars), the same tables and rules as onchain-sql (fetch onchain-sql-schema once). Returns up to ${SQL_LEAN_MAX_ROWS} rows; a larger result is cut and marked truncated. The query is sent once, with no recovery run. Integer columns come back as JSON numbers (integerColumns names them); a column holding a value past 2^53-1 comes back as exact text in every row (integersAsText names it).` },
           cacheSeconds: { type: "number", description: "Accept cached results up to this old (max 900)." },
         },
         required: ["sql"],
@@ -2167,7 +2167,7 @@ export const CDP_TOOLS = [
     category: "wallet",
     price: "$0.002",
     description:
-      "The table + column schema for the onchain-sql tool - every queryable table (base.events, base.transactions, base.blocks, base.decoded_user_operations, base.transaction_attributions, solana.instructions, …) with its columns and types, as this service maintains it (updated names the date it was last checked). Fetch once, then write SQL with confidence.",
+      "The table + column schema for the onchain-sql tool: every queryable table (base.events, base.transactions, base.blocks, base.decoded_user_operations, base.transaction_attributions, solana.instructions, …) with its columns and types, as this service maintains it (updated names the date it was last checked). Fetch once, then write SQL with confidence.",
     tags: [...SHARED_TAGS, "sql", "schema", "onchain-data", "reference"],
     discovery: {
       input: {},

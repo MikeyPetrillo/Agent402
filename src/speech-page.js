@@ -133,7 +133,8 @@ export function speechPage(baseUrl, catalog = null) {
       <div>
         <div class="ml-meta" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:18px;"><span>${chip("model-backed")}</span><span>${chip("pay per call")}</span><span>${chip("x402 or MPP")}</span></div>
         <h1 class="ml-h1-display">Speech: <span style="color:var(--accent);">text to voice</span>, voice to text</h1>
-        <p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0;"><strong style="color:var(--ink);font-weight:700;">Every tool on this page runs a speech model and is marked model-backed in the catalog.</strong> Send text and get audio back in the format you ask for; send audio and get a transcript, with speaker labels and word times when you want them. No API key and no account: each call is paid on its own 402 over ${link("/what-is-x402", "x402")} or ${link("/what-is-mpp", "MPP")}.</p>
+        <p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 var(--sp-3);"><strong style="color:var(--ink);font-weight:700;">Every tool on this page runs a speech model and is marked model-backed in the catalog.</strong> Send text and get audio back in the format you ask for; send audio and get a transcript, with speaker labels and word times when you want them.</p>
+<p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0;">No API key and no account: each call is paid on its own 402 over ${link("/what-is-x402", "x402")} or ${link("/what-is-mpp", "MPP")}.</p>
       </div>
       <div style="border:1px solid var(--hairline);background:var(--panel);border-radius:var(--radius);">
         <div style="padding:12px 18px;border-bottom:1px solid var(--panel-rule-2);${mono}font-size:var(--fs-2xs);letter-spacing:.08em;color:var(--on-panel-dim);">ON THIS PAGE</div>
@@ -146,7 +147,7 @@ export function speechPage(baseUrl, catalog = null) {
 ${section("tts", `
   ${eyebrow("01 / TEXT TO SPEECH")}
   ${h2("Three tiers, one request shape.")}
-  ${p(`Send ${code("text")}, an optional ${code("voice")} and an optional ${code("format")}; the answer is JSON with the audio base64-encoded and the model, voice and format that actually spoke. The three tiers differ in model, price and cap, not in interface, so a buyer moves between them by changing the path.${quotedTts.length ? ` ${listAnd(quotedTts.map((r) => r.def.route.split(" ")[1]))} ${quotedTts.length > 1 ? "are" : "is"} priced per request from the length of the text: ${quotedTts.map((r) => `${esc(r.def.route.split(" ")[1])} costs ${esc(r.live.quoteFormula)}`).join("; ")}.` : ""}`)}
+  ${p(`Send ${code("text")}, an optional ${code("voice")} and an optional ${code("format")}; the answer is JSON with the audio base64-encoded and the model, voice and format that actually spoke. The three tiers differ in model, price and cap, not in interface, so a buyer moves between them by changing the path.${quotedTts.length ? ` ${listAnd(quotedTts.map((r) => code(r.def.route.split(" ")[1])))} ${quotedTts.length > 1 ? "are" : "is"} priced per request from the length of the text: ${quotedTts.map((r) => `${code(r.def.route.split(" ")[1])} costs ${esc(r.live.quoteFormula)}`).join("; ")}.` : ""}`)}
   ${ttsTable}
   ${h3("Example call")}
   ${pre(`${ttsDef ? ttsDef.route : "POST /api/tts"}, paid over x402`, `# the first request answers 402 with the price; a paying client retries it
@@ -173,7 +174,7 @@ console.log(out.model, out.voice, out.chars);`)}
 ${section("voices", `
   ${eyebrow("02 / VOICES AND FORMATS")}
   ${h2("Ten standard names, and a longer list.")}
-  ${p(`The ${VOICES.size} standard voice names work on every tier. On ${esc(listAnd(ttsRows.filter((r) => r.tier.provider === "elevenlabs").map((r) => r.def.route.split(" ")[1])))} each name is its own voice, listed here; on the lite tier each maps to the nearest voice of its model and the answer names it.`)}
+  ${p(`The ${VOICES.size} standard voice names work on every tier. On ${listAnd(ttsRows.filter((r) => r.tier.provider === "elevenlabs").map((r) => code(r.def.route.split(" ")[1])))} each name is its own voice, listed here; on the lite tier each maps to the nearest voice of its model and the answer names it.`)}
   <div class="sp-2col" style="display:grid;grid-template-columns:1fr 1fr;gap:30px;align-items:start;max-width:820px;">
     <div>
       ${table(["standard name", "speaks as"], voiceRows)}
@@ -181,7 +182,7 @@ ${section("voices", `
     <div>
       <div style="${mono}font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin:0 0 12px;">${ELEVENLABS_VOICES.size} named voices</div>
       <div class="ml-meta" style="display:flex;flex-wrap:wrap;gap:8px;margin:0 0 18px;">${namedVoices.map((v) => `<span>${chip(v)}</span>`).join("")}</div>
-      <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 18px;">Name one directly as ${code("voice")}. On ${esc(ttsRows.find((r) => r.def.slug === "tts-hd")?.def.route.split(" ")[1] || "the HD tier")}, inline audio tags such as ${code("[whispering]")} are read as delivery cues.</p>
+      <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 18px;">Name one directly as ${code("voice")}. On ${ttsRows.find((r) => r.def.slug === "tts-hd") ? code(ttsRows.find((r) => r.def.slug === "tts-hd").def.route.split(" ")[1]) : "the HD tier"}, inline audio tags such as ${code("[whispering]")} are read as delivery cues.</p>
       <div style="${mono}font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin:0 0 12px;">formats</div>
       <div class="ml-meta" style="display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px;">${[...FORMATS].map((f) => `<span>${chip(f)}</span>`).join("")}</div>
       <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0;">${code("mp3")} is the default. The lite tier serves ${esc(listAnd([...LITE_FORMATS]))} only, and asks for another format with a 400 that names the tiers that serve it, never a silent downgrade.</p>

@@ -14,6 +14,7 @@ import { RAILS_OR } from "./rails.js";
 import { isPhoneReady, phoneReadyDefinition } from "./phone-ready.js";
 import { noSignupSentence, creditsConnectorOn } from "./credits-sales.js";
 import { previewGridHtml, CATALOG_PREVIEW_SLUGS, TOOL_PREVIEW_CSS } from "./tool-previews.js";
+import { proseHtml } from "./prose-html.js";
 
 /**
  * The tool filters a /tools query asks for, read strictly: `pay` is free or
@@ -168,7 +169,7 @@ ${TOOL_PREVIEW_CSS}`;
   const weather = weatherTools(catalog);
   const weatherRow = weather.length ? [{ key: "weather", label: "Weather", blurb: "Rank sites by weather risk in one call; forecasts, history, air quality, alerts, solar and wind output, flood and climate risk.", count: weather.length, href: WEATHER_PATH, payLabel: weather.some(isComputePayable) ? "cpu + usdc" : "usdc", payColor: "var(--muted)" }] : [];
   const catRowsHtml = [...weatherRow, ...catData].map((c) =>
-    `<tr class="cat-row" data-cat="${esc(c.key)}" style="border-bottom:1px solid var(--hairline);"><th scope="row" style="text-align:left;font-weight:700;padding:14px 18px;color:var(--ink);font-size:var(--fs-base);"><a href="${esc(c.href)}" class="ml-tap" style="color:var(--ink);text-decoration:none;">${esc(c.label)}</a></th><td class="cat-blurb" style="padding:14px 18px;color:var(--muted);font-size:var(--fs-md);line-height:1.5;">${esc(c.blurb)}</td><td style="padding:14px 18px;text-align:right;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);font-variant-numeric:tabular-nums;">${fmtNum(c.count)}</td><td style="padding:14px 18px;text-align:right;font-family:var(--font-mono);font-size:var(--fs-xs);white-space:nowrap;"><span style="color:${c.payColor};">${esc(c.payLabel)}</span></td></tr>`
+    `<tr class="cat-row" data-cat="${esc(c.key)}" style="border-bottom:1px solid var(--hairline);"><th scope="row" style="text-align:left;font-weight:700;padding:14px 18px;color:var(--ink);font-size:var(--fs-base);"><a href="${esc(c.href)}" class="ml-tap" style="color:var(--ink);text-decoration:none;">${esc(c.label)}</a></th><td class="cat-blurb" style="padding:14px 18px;color:var(--muted);font-size:var(--fs-md);line-height:1.5;">${proseHtml(c.blurb, esc)}</td><td style="padding:14px 18px;text-align:right;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);font-variant-numeric:tabular-nums;">${fmtNum(c.count)}</td><td style="padding:14px 18px;text-align:right;font-family:var(--font-mono);font-size:var(--fs-xs);white-space:nowrap;"><span style="color:${c.payColor};">${esc(c.payLabel)}</span></td></tr>`
   ).join("");
 
   const body = `
@@ -181,9 +182,8 @@ ${TOOL_PREVIEW_CSS}`;
     <div class="cat-search-wrap" style="display:flex;gap:0;background:var(--card);max-width:760px;margin:22px 0 0;">
       <label for="cat-search" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);">Search tools</label>
       <span style="font-family:var(--font-mono);color:var(--accent);padding:0 12px;display:flex;align-items:center;font-weight:700;">⌕</span>
-      <input id="cat-search" type="text" placeholder="Search by task" style="flex:1;min-width:0;background:transparent;border:none;outline:none;color:var(--ink);font-family:var(--font-mono);font-size:var(--fs-md);padding:15px 0;" aria-label="Search tools by task">
+      <input id="cat-search" type="text" placeholder="Search every tool by task" style="flex:1;min-width:0;background:transparent;border:none;outline:none;color:var(--ink);font-family:var(--font-mono);font-size:var(--fs-md);padding:15px 0;" aria-label="Search every tool by task, with the same free /api/find agents call">
     </div>
-    <p style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin:11px 0 0;">Searches every tool as you type - same free <span style="color:var(--muted);white-space:nowrap;">GET /api/find</span> agents call, no wallet.</p>
     <p id="cat-find-status" role="status" aria-live="polite" style="display:none;max-width:760px;margin:14px 0 0;font-size:var(--fs-md);line-height:1.5;color:var(--muted);"></p>
     <div id="cat-results" style="display:none;max-width:760px;margin:14px 0 0;border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);"></div>
 
@@ -205,7 +205,7 @@ ${previewGrid ? `<section id="answers" style="max-width:1180px;margin:0 auto;pad
 ` : ""}${filterHtml}
 
 <section style="max-width:1180px;margin:0 auto;padding:52px 30px 0;">
-  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">$ GET /api/pricing</div>
+  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">$ <code>GET /api/pricing</code></div>
   <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0;color:var(--ink);">Browse by category.</h2>
   <div class="ml-meta" style="margin:10px 0 14px;"><span>counts from the live catalog</span></div>
   <div class="cat-scroll" style="border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);">
@@ -221,7 +221,7 @@ ${previewGrid ? `<section id="answers" style="max-width:1180px;margin:0 auto;pad
       <tbody id="cat-body">${catRowsHtml}</tbody>
     </table>
   </div>
-  <p id="cat-empty" style="display:none;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);padding:20px 0;text-align:center;">No categories match "<span id="cat-empty-q"></span>" - try <a href="/api/find" style="color:var(--accent);">GET /api/find</a> for a task-level search across every tool.</p>
+  <p id="cat-empty" style="display:none;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);padding:20px 0;text-align:center;">No categories match "<span id="cat-empty-q"></span>". Try <a href="/api/find" style="color:var(--accent);"><code>GET /api/find</code></a> for a task-level search across every tool.</p>
   <p class="cat-note">A tool can appear under more than one category, so the column does not sum to ${fmtNum(count)}. <span style="color:var(--ok);">cpu</span> means every tool in it is payable in compute via proof-of-work; <span style="color:var(--accent);">usdc</span> means all of them cost real money; <span style="color:var(--muted);white-space:nowrap;">cpu + usdc</span> means the category mixes both.</p>
 </section>
 
@@ -230,7 +230,7 @@ ${previewGrid ? `<section id="answers" style="max-width:1180px;margin:0 auto;pad
     <div style="padding:28px;background:var(--footer-bg);">
       <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--ok);margin-bottom:14px;">FREE TIER</div>
       <h2 style="font-weight:700;font-size:var(--fs-2xl);margin:0 0 14px;color:var(--ink);">The proof-of-work free tier</h2>
-      <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 16px;">Every pure-CPU tool is payable in compute. Your machine solves a single-use sha256 puzzle - ${esc(powCostPhrase())} - and the call goes through. No wallet, no funding.</p>
+      <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 16px;">Every pure-CPU tool is payable in compute. Your machine solves a single-use sha256 puzzle (${esc(powCostPhrase())}) and the call goes through. No wallet, no funding.</p>
       ${codeBlock(`<span style="color:var(--on-panel-faint);"># the MCP connector solves it for you
 </span>claude mcp add --transport http -s user \
   agent402 https://agent402.tools/mcp`, { name: "the install command", html: true, wrap: true, style: "margin:0 0 16px" })}
@@ -239,7 +239,7 @@ ${previewGrid ? `<section id="answers" style="max-width:1180px;margin:0 auto;pad
     <div style="padding:28px;background:var(--footer-bg);">
       <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:14px;">PAID TOOLS</div>
       <h2 style="font-weight:700;font-size:var(--fs-2xl);margin:0 0 14px;color:var(--ink);">Prices</h2>
-      <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 16px;">Anything that costs us money to run - live search, browser rendering, inference, stored memory - is priced per call and states its price in the 402 challenge. A failed x402 call is not charged (a payment that lands late is repaid after on-chain proof), and there is no key to leak. x402 settles in ${esc(RAILS_OR)}. ${SETTLE_FIRST_SENTENCE}</p>
+      <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 16px;">Anything that costs us money to run (live search, browser rendering, inference, stored memory) is priced per call and states its price in the 402 challenge. A failed x402 call is not charged (a payment that lands late is repaid after on-chain proof), and there is no key to leak. x402 settles in ${esc(RAILS_OR)}. ${SETTLE_FIRST_SENTENCE}</p>
       ${codeBlock(`<span style="color:var(--on-panel-faint);"># price, asset and rail, before paying
 </span>curl -i "https://agent402.tools/api/search?q=x402+adoption"`, { name: "the price check", html: true, wrap: true, style: "margin:0 0 16px" })}
       <a href="/pricing" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1.5px solid var(--accent);padding:6px 0 1px;margin-top:-6px;">the full price list →</a>

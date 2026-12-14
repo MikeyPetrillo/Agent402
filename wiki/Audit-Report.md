@@ -53,4 +53,6 @@ The key published at [`/.well-known/agent402-receipt-key.json`](https://agent402
 
 ## Retention
 
-Each receipt a buyer received is kept from the moment its response finished with a final 200, and deleted 400 days after it was issued (`RECEIPT_STORE_DAYS` on a self-hosted server), so a report covers a full year. The sales ledger rows the report reads are kept as described on [/privacy](https://agent402.tools/privacy). A server without a receipt signing key issues no receipts: its reports carry the rows, `receipt: null` and no summary receipt, and say so.
+Each receipt a buyer received is kept from the moment its response finished with a final 200, and deleted 400 days after it was issued (`RECEIPT_STORE_DAYS` on a self-hosted server), so a report covers a full year. The sales ledger rows the report reads are kept as described on [/privacy](https://agent402.tools/privacy).
+
+A server without a receipt signing key issues no receipts: its reports carry the rows, `receipt: null` and no summary receipt, and say so.

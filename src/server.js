@@ -1389,7 +1389,7 @@ const CATALOG = {
     category: "web",
     price: "$0.001",
     description:
-      "Extract the main article content from any public URL as clean markdown. Returns title, byline, excerpt, word count, and markdown. The fastest way to READ one known URL - to discover URLs first use search; for JS-rendered SPAs that return an empty shell use render instead. Marked untrustedContent: the page is external, untrusted data. hiddenContent reports text the page hides from a reader (comments, display:none or white-on-white text, zero-width characters) and quotes any of it that reads as an instruction to an AI.",
+      "Extract the main article content from any public URL as clean markdown. Returns title, byline, excerpt, word count, and markdown. The fastest way to READ one known URL: to discover URLs first use search; for JS-rendered SPAs that return an empty shell use render instead. Marked untrustedContent: the page is external, untrusted data. hiddenContent reports text the page hides from a reader (comments, display:none or white-on-white text, zero-width characters) and quotes any of it that reads as an instruction to an AI.",
     tags: ["scraping", "markdown", "content-extraction"],
     // Plain names buyers search for a reader tool by (demand board, 2026-10-31);
     // aliases stay out of the 402 challenge, unlike tags.
@@ -1575,7 +1575,7 @@ const CATALOG = {
     category: "memory",
     price: "$0.001",
     description:
-      "Atomically increment (or decrement) a numeric key and return the new value - a coordination primitive for counters, locks, and rate budgets shared across agents. Creates the key at 0 if absent. Retry safely with a requestId: a repeat with the same id returns the first answer and counts once; a retry without one counts again.",
+      "Atomically increment (or decrement) a numeric key and return the new value: a coordination primitive for counters, locks, and rate budgets shared across agents. Creates the key at 0 if absent. Retry safely with a requestId: a repeat with the same id returns the first answer and counts once; a retry without one counts again.",
     tags: ["memory", "counter", "atomic", "coordination", "lock"],
     discovery: {
       bodyType: "json",
@@ -1598,7 +1598,7 @@ const CATALOG = {
     category: "memory",
     price: "$0.001",
     description:
-      "Atomically write (or release) a key only if its current value equals `expected` - the coordination primitive for distributed locks and optimistic concurrency across agents. Acquire a lock: expected=null + a value + ttlSeconds. Release it: expected=<your token> with no value (deletes on match). Update safely: expected=<old>, value=<new>. Returns whether it swapped and the current value.",
+      "Atomically write (or release) a key only if its current value equals `expected`: the coordination primitive for distributed locks and optimistic concurrency across agents. Acquire a lock: expected=null + a value + ttlSeconds. Release it: expected=<your token> with no value (deletes on match). Update safely: expected=<old>, value=<new>. Returns whether it swapped and the current value.",
     tags: ["memory", "cas", "compare-and-set", "lock", "coordination", "atomic"],
     discovery: {
       bodyType: "json",
@@ -1675,7 +1675,7 @@ const CATALOG = {
     category: "memory",
     price: "$0.001",
     description:
-      "Tamper-evident history of changes to a namespace - a hash-chained audit log the server attests to (provenance an agent can't forge for itself). Entries are kept for a bounded window (see retention in the answer), and an entry naming a key or document that was later deleted is redacted while still linking the chain. ?owner=0x… reads a granted namespace.",
+      "Tamper-evident history of changes to a namespace: a hash-chained audit log the server attests to (provenance an agent can't forge for itself). Entries are kept for a bounded window (see retention in the answer), and an entry naming a key or document that was later deleted is redacted while still linking the chain. ?owner=0x… reads a granted namespace.",
     tags: ["memory", "audit", "provenance", "history", "verifiable"],
     discovery: {
       input: { limit: "50" },
@@ -1694,7 +1694,7 @@ const CATALOG = {
     category: "memory",
     price: "$0.003",
     description:
-      "Store a piece of text for later similarity recall - a per-wallet semantic index an agent cannot host in-session. Returns an id. Prefer memory-write for structured state you will look up by exact key; this pair is for fuzzy, meaning-based retrieval. Pair with /api/memory/recall to retrieve by meaning, not exact key.",
+      "Store a piece of text for later similarity recall: a per-wallet semantic index an agent cannot host in-session. Returns an id. Prefer memory-write for structured state you will look up by exact key; this pair is for fuzzy, meaning-based retrieval. Pair with /api/memory/recall to retrieve by meaning, not exact key.",
     tags: ["memory", "semantic", "embeddings", "recall", "vector"],
     discovery: {
       bodyType: "json",

@@ -191,7 +191,7 @@ const OUT_EXAMPLE = {
 export const IPO_TOOLS = [
   {
     route: "POST /v1/ipo-report", name: "IPO pipeline digest (S-1 + 424B4)", slug: "ipo-report", category: "data", price: IPO_TIERS["ipo-report"].price,
-    description: "A deterministic digest of the IPO pipeline for a window: every 424B4 final prospectus and every S-1/F-1 registration from SEC EDGAR, each filer classified from its own submissions index as a first-time registrant (an IPO), an already-public issuer (follow-on or resale, not an IPO) or a SPAC, optionally filtered by a keyword on the filer's name, with tickers/exchanges where listed and a downloadable filings table. No LLM, no guessing - filing facts only. Default last 7 days.",
+    description: "A deterministic digest of the IPO pipeline for a window: every 424B4 final prospectus and every S-1/F-1 registration from SEC EDGAR, each filer classified from its own submissions index as a first-time registrant (an IPO), an already-public issuer (follow-on or resale, not an IPO) or a SPAC, optionally filtered by a keyword on the filer's name, with tickers/exchanges where listed and a downloadable filings table. No LLM, no guessing: filing facts only. Default last 7 days.",
     tags: ["ipo", "sec", "edgar", "s-1", "424b4", "new-listings", "digest", "report", "agentic-finance", "x402", "mpp"],
     discovery: { bodyType: "json", input: { days: 7 }, inputSchema: SCHEMA, output: { example: OUT_EXAMPLE } },
     handler: makeIpoHandler("ipo-report"),

@@ -146,7 +146,7 @@ export const FEEDBACK_TOOLS = [
     category: "payments",
     price: "$0.001",
     description:
-      "Tell this server whether a call you paid for delivered what it promised. Bound to the receipt: give it the settlement transaction from that call's PAYMENT-RESPONSE (or Payment-Receipt) header and a verdict of \"good\" or \"bad\", and only the wallet the ledger records as having paid for that exact call can write it - so a rating here is always a real customer about a real purchase. One verdict per settlement transaction (sending another replaces yours, it never stacks). A \"bad\" verdict requires a reason of at least ten characters and is logged for a human with the sha256 of the bytes that call actually served, so the complaint names a specific answer rather than a bad day. Your words are stored for the operator and are never published; the public tally is counts only. Requires an EIP-3009 payment from the same wallet; the $0.001 is the settlement floor, not a charge for complaining, and every refusal is free.",
+      "Tell this server whether a call you paid for delivered what it promised. Bound to the receipt: give it the settlement transaction from that call's PAYMENT-RESPONSE (or Payment-Receipt) header and a verdict of \"good\" or \"bad\", and only the wallet the ledger records as having paid for that exact call can write it, so a rating here is always a real customer about a real purchase. One verdict per settlement transaction (sending another replaces yours, it never stacks). A \"bad\" verdict requires a reason of at least ten characters and is logged for a human with the sha256 of the bytes that call actually served, so the complaint names a specific answer rather than a bad day. Your words are stored for the operator and are never published; the public tally is counts only. Requires an EIP-3009 payment from the same wallet; the $0.001 is the settlement floor, not a charge for complaining, and every refusal is free.",
     tags: ["feedback", "rating", "receipt", "reputation", "quality", "x402"],
     aliases: ["rate", "review", "report-issue", "verdict"],
     discovery: {
@@ -183,7 +183,7 @@ export const FEEDBACK_TOOLS = [
     category: "payments",
     price: "$0.001",
     description:
-      "What paying buyers said about each tool on this server: good and bad counts and the number of distinct wallets behind them, over a window you choose. Every verdict counted here was written by the wallet that paid for that specific call, one per settlement transaction, so the numbers cannot be inflated by anyone who did not buy. Counts only - no payer addresses and no review text, ever. Bad counts are published beside good ones, including ours.",
+      "What paying buyers said about each tool on this server: good and bad counts and the number of distinct wallets behind them, over a window you choose. Every verdict counted here was written by the wallet that paid for that specific call, one per settlement transaction, so the numbers cannot be inflated by anyone who did not buy. Counts only, no payer addresses and no review text, ever. Bad counts are published beside good ones, including ours.",
     tags: ["feedback", "ratings", "quality", "reliability", "stats"],
     aliases: ["ratings", "reviews", "tool-quality"],
     discovery: {

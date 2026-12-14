@@ -1,6 +1,6 @@
 # Sessions and Channels (one payment, many calls)
 
-> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402 - see [[Paying with x402]] and [[Paying with MPP]].
+> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402; see [[Paying with x402]] and [[Paying with MPP]].
 
 This page maps every way one payment can cover many calls, and every way a
 call can be charged up to a ceiling and settle what it used. Each option names

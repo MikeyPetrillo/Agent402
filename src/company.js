@@ -91,7 +91,8 @@ export function companyPage(baseUrl) {
   <div style="max-width:1180px;margin:0 auto;padding:52px 30px 44px;">
     ${crumbs.nav}
     <h1 class="ml-h1-display" style="max-width:900px;">Havok Holdings LLC, the company behind Agent402.</h1>
-    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:820px;margin:0;">Agent402.Tools, the payment and trust layer for agentic commerce, is built and operated by <a href="https://havok.holdings" rel="noopener" style="color:var(--ink);">${LEGAL_ENTITY_NAME}</a> (formerly ${FORMER_LEGAL_NAME}), a North Carolina company. We run the hosted service at agent402.tools, publish the server under AGPL-3.0 and the client packages under MIT, and settle paid calls on public blockchains, or by card through Stripe.</p>
+    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:820px;margin:0 0 12px;">Agent402.Tools, the payment and trust layer for agentic commerce, is built and operated by <a href="https://havok.holdings" rel="noopener" style="color:var(--ink);">${LEGAL_ENTITY_NAME}</a> (formerly ${FORMER_LEGAL_NAME}), a North Carolina company.</p>
+<p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:820px;margin:0;">We run the hosted service at agent402.tools, publish the server under AGPL-3.0 and the client packages under MIT, and settle paid calls on public blockchains, or by card through Stripe.</p>
   </div>
 </header>
 ${row("What we sell", `Per-call tools and metered models to AI agents, paid in USDC over ${mppOffered() ? "x402 and MPP" : "x402"}. Finished, cited reports (${esc(usd0(lo))} to ${esc(usd0(hi))}) and monitors (${esc(monUsd)} a month) to people, by card. An open-source pay-per-crawl gate, the tollbooth, for site owners who want to charge crawlers and agents for their content.`, [["/reports", "Reports"], ["/pricing", "Pricing"], ["/wholesale", "Wholesale"], ["/tollbooth", "Tollbooth"]])}
@@ -105,13 +106,12 @@ ${contactRow}
 <section style="max-width:1180px;margin:0 auto;padding:40px 30px 48px;">
   <div class="co-2col" style="display:grid;grid-template-columns:220px 1fr;gap:30px;">
   <div class="co-form" style="grid-column:2;max-width:820px;background:var(--card);border:1px solid var(--hairline);padding:28px 28px 24px;border-radius:var(--radius);">
-    <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);margin:0 0 6px;">Send a message.</h2>
-    <p style="color:var(--muted);font-size:var(--fs-md);margin:0 0 20px;">Opens in your email app, pre-filled and ready to send.</p>
+    <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);margin:0 0 20px;">Send a message.</h2>
     <form id="contactForm" action="mailto:${esc(COMPANY_MAILBOXES.operator)}" method="POST" enctype="text/plain">
       <div class="co-field"><label for="ct-name">Name</label><input type="text" id="ct-name" name="name" required placeholder="Your name"></div>
       <div class="co-field"><label for="ct-email">Email</label><input type="email" id="ct-email" name="email" required placeholder="you@example.com"></div>
       <div class="co-field"><label for="ct-msg">Message</label><textarea id="ct-msg" name="message" required placeholder="What's on your mind?"></textarea></div>
-      <button type="submit" class="btn btn-secondary co-submit">Send message &rarr;</button>
+      <button type="submit" class="btn btn-secondary co-submit">Send from your email app &rarr;</button>
     </form>
   </div>
   </div>

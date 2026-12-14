@@ -76,42 +76,44 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
     `<div style="display:flex;gap:9px;"><span style="color:var(--faint);font-family:var(--font-mono);font-weight:700;">\u00b7</span> <span style="color:var(--faint);">${esc(text)}</span></div>`;
 
   // -- price-by-category receipt rows ----------------------------------------
-  // "Name - what it covers": the name, then the note; on a phone the note takes
-  // a muted line of its own under the name instead of wrapping into it.
+  // "Name: what it covers": the name, then the note; on a phone the note takes
+  // a muted line of its own under the name instead of wrapping into it. A
+  // name that is a route reads as code.
   const rowLabel = (label) => {
-    const at = label.indexOf(" - ");
-    return at < 0 ? esc(label) : `${esc(label.slice(0, at))}<span class="pr-note"><span class="pr-sep"> - </span>${esc(label.slice(at + 3))}</span>`;
+    const at = label.indexOf(": ");
+    const name = (n) => (n.startsWith("/") ? `<code>${esc(n)}</code>` : esc(n));
+    return at < 0 ? name(label) : `${name(label.slice(0, at))}<span class="pr-note"><span class="pr-sep">: </span>${esc(label.slice(at + 2))}</span>`;
   };
   const receiptRow = (label, price, isLast) =>
     `<div class="pr-row" style="display:flex;align-items:baseline;gap:8px;padding:12px 18px;${isLast ? "" : "border-bottom:1px solid var(--hairline);"}"><span>${rowLabel(label)}</span><span style="flex:1;border-bottom:1.5px dotted var(--dash);transform:translateY(-4px);"></span><span style="font-weight:700;color:var(--accent);">${esc(price)}</span></div>`;
 
   const CHEAP_CATEGORIES = new Set(["text", "math", "encoding", "time", "validation", "conversion"]);
   const receiptRows = [
-    ["Most tools - text, math, encoding, time, validation, convert", priceLabel(tools, (t) => CHEAP_CATEGORIES.has(t.category))],
-    ["Agent memory - write, recall, grant, audit", priceLabel(tools, (t) => t.category === "memory")],
-    ["Payments & x402 - decode, verify, quote, audit", priceLabel(tools, (t) => t.category === "payments" || t.category === "x402")],
-    ["Article extract - clean markdown out", priceLabel(tools, (t) => t.slug === "extract")],
-    ["Headless browser - render & screenshot (real Chromium)", priceLabel(tools, (t) => t.slug === "render" || t.slug === "screenshot")],
-    ["Web search & cited answers - search, news, answer", priceLabel(tools, (t) => ["search", "search-news", "answer"].includes(t.slug))],
-    [`Market data - ${tools.some((t) => t.slug === "stock-quote") ? "stock and " : ""}crypto quotes, perp funding`, priceLabel(tools, (t) => ["stock-quote", "crypto-price", "perp-funding", "perp-basis"].includes(t.slug))],
-    ["Text to speech - three voice tiers", priceLabel(tools, (t) => ["tts-lite", "tts", "tts-hd"].includes(t.slug))],
-    ["Transcription - audio to text", priceLabel(tools, (t) => ["transcribe", "transcribe-pro"].includes(t.slug))],
+    ["Most tools: text, math, encoding, time, validation, convert", priceLabel(tools, (t) => CHEAP_CATEGORIES.has(t.category))],
+    ["Agent memory: write, recall, grant, audit", priceLabel(tools, (t) => t.category === "memory")],
+    ["Payments and x402: decode, verify, quote, audit", priceLabel(tools, (t) => t.category === "payments" || t.category === "x402")],
+    ["Article extract: clean markdown out", priceLabel(tools, (t) => t.slug === "extract")],
+    ["Headless browser: render and screenshot (real Chromium)", priceLabel(tools, (t) => t.slug === "render" || t.slug === "screenshot")],
+    ["Web search and cited answers: search, news, answer", priceLabel(tools, (t) => ["search", "search-news", "answer"].includes(t.slug))],
+    [`Market data: ${tools.some((t) => t.slug === "stock-quote") ? "stock and " : ""}crypto quotes, perp funding`, priceLabel(tools, (t) => ["stock-quote", "crypto-price", "perp-funding", "perp-basis"].includes(t.slug))],
+    ["Text to speech: three voice tiers", priceLabel(tools, (t) => ["tts-lite", "tts", "tts-hd"].includes(t.slug))],
+    ["Transcription: audio to text", priceLabel(tools, (t) => ["transcribe", "transcribe-pro"].includes(t.slug))],
   ].filter((r) => r[1]);
 
   // Prices read from the route itself; the metered route's catalog price is
   // its floor (the real price is quoted per request), hence "from".
   const gatewayPrice = (path, prefix = "") => { const p = priceLabel(tools, (t) => t.path === path); return p ? `${prefix}${p}` : null; };
   const gatewayRows = [
-    ["/v1/metered/chat/completions - quoted per request; upto settles actual usage plus the quote's fixed part", gatewayPrice("/v1/metered/chat/completions", "from ")],
-    ["/v1/metered/messages - Anthropic Messages wire, quoted per request", gatewayPrice("/v1/metered/messages", "from ")],
-    ["/v1/embeddings - default-on cache, same payer's repeat free", gatewayPrice("/v1/embeddings")],
-    ["/v1/nano/chat/completions - high-frequency agent loops", gatewayPrice("/v1/nano/chat/completions")],
-    ["/v1/auto/chat/completions - model optional, eval-ranked routing", gatewayPrice("/v1/auto/chat/completions")],
-    ["/v1/chat/completions - budget/mid models", gatewayPrice("/v1/chat/completions")],
-    ["/v1/images/generations - one image per call", gatewayPrice("/v1/images/generations")],
-    ["/v1/audio/speech - OpenAI TTS wire, mp3/pcm bytes out", gatewayPrice("/v1/audio/speech")],
-    ["/v1/pro/chat/completions - frontier models", gatewayPrice("/v1/pro/chat/completions")],
-    ["/v1/premium/chat/completions - the largest models", gatewayPrice("/v1/premium/chat/completions")],
+    ["/v1/metered/chat/completions: quoted per request; upto settles actual usage plus the quote's fixed part", gatewayPrice("/v1/metered/chat/completions", "from ")],
+    ["/v1/metered/messages: Anthropic Messages wire, quoted per request", gatewayPrice("/v1/metered/messages", "from ")],
+    ["/v1/embeddings: default-on cache, same payer's repeat free", gatewayPrice("/v1/embeddings")],
+    ["/v1/nano/chat/completions: high-frequency agent loops", gatewayPrice("/v1/nano/chat/completions")],
+    ["/v1/auto/chat/completions: model optional, eval-ranked routing", gatewayPrice("/v1/auto/chat/completions")],
+    ["/v1/chat/completions: budget/mid models", gatewayPrice("/v1/chat/completions")],
+    ["/v1/images/generations: one image per call", gatewayPrice("/v1/images/generations")],
+    ["/v1/audio/speech: OpenAI TTS wire, mp3/pcm bytes out", gatewayPrice("/v1/audio/speech")],
+    ["/v1/pro/chat/completions: frontier models", gatewayPrice("/v1/pro/chat/completions")],
+    ["/v1/premium/chat/completions: the largest models", gatewayPrice("/v1/premium/chat/completions")],
   ].filter((r) => r[1]);
 
   const extraCss = `
@@ -136,7 +138,7 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
   const body = `
   <!-- HEAD -->
   <section style="max-width:1180px;margin:0 auto;padding:56px 30px 30px;">
-    <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:14px;">$ GET /pricing</div>
+    <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:14px;">$ <code>GET /pricing</code></div>
     <h1 class="ml-h1-display">Pricing</h1>
     <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:76ch;margin:0;">${payHtml} A wallet settles micro-amounts per call in <a href="#chains" style="color:var(--ink);">${esc(RAILS_COUNT)}</a>, and the free tools take a proof-of-work puzzle instead. No minimum; ${credits ? "" : "card welcome at "}<a href="/reports" style="color:var(--ink);">${credits ? "finished reports by card" : "/reports"}</a>${monitorSalesEnabled() ? `, and monitors are the one subscription (${MONITOR_MONTHLY}, cancel anytime)` : ""}.</p>${awsPresence() ? `
     <p id="pricing-aws" style="font-size:var(--fs-base);line-height:1.55;color:var(--muted);max-width:76ch;margin:14px 0 0;">Agent402 tools are also sold in AWS Marketplace at the same per-call prices, paid on your AWS bill through Amazon Bedrock AgentCore Payments: <a href="${esc(awsPresence().guidePath)}" style="color:var(--ink);">setup guide</a>.</p>` : ""}
@@ -153,7 +155,7 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
           <span style="font-family:var(--font-body);font-weight:900;font-size:var(--fs-5xl);letter-spacing:-.03em;">$0.00</span>
           <span style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);">/ call</span>
         </div>
-        <p style="font-size:var(--fs-base);line-height:1.5;color:var(--muted);margin:0 0 20px;">Solve a short sha256 puzzle - ${esc(powCostPhrase())} - instead of paying. No wallet at all.</p>
+        <p style="font-size:var(--fs-base);line-height:1.5;color:var(--muted);margin:0 0 20px;">Solve a short sha256 puzzle (${esc(powCostPhrase())}) instead of paying. No wallet at all.</p>
         <div style="display:flex;flex-direction:column;gap:10px;font-size:var(--fs-md);border-top:1px solid var(--hairline);padding-top:18px;">
           ${check(`${fmtNum(freeCount)} pure-CPU tools`)}
           ${check("Nothing to fund")}
@@ -169,16 +171,16 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
         </div>
         <div style="display:flex;flex-wrap:wrap;align-items:baseline;gap:0 8px;margin-bottom:6px;">
           <span style="font-family:var(--font-body);font-weight:900;font-size:var(--fs-5xl);letter-spacing:-.03em;color:var(--on-panel);">${esc(floor)}</span>
-          <span style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--on-panel-dim);white-space:nowrap;">/ call &amp; up</span>
+          <span style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--on-panel-dim);white-space:nowrap;">/ call and up</span>
         </div>
         <p style="font-size:var(--fs-base);line-height:1.5;color:var(--on-panel-muted);margin:0 0 12px;">An ${esc(wires)} client signs the stablecoin payment from the agent's own wallet and retries, settling in seconds.</p>
         <p id="chains" style="font-size:var(--fs-sm);line-height:1.5;color:var(--on-panel-muted);margin:0 0 20px;">x402 takes ${esc(RAILS_OR)}${tempoEnabled() ? "; MPP also settles natively on Tempo" : ""}.</p>${lightning ? `
         <p id="lightning" style="font-size:var(--fs-sm);line-height:1.5;color:var(--on-panel-muted);margin:0 0 20px;">${lightning.pricing('style="color:var(--on-panel);"')}</p>` : ""}
         <div style="display:flex;flex-direction:column;gap:10px;font-size:var(--fs-md);color:var(--on-panel);border-top:1px solid var(--panel-rule-2);padding-top:18px;">
-          ${check(`All ${fmtNum(totalCount)} tools on an EVM chain, including browser & memory`, true)}
+          ${check(`All ${fmtNum(totalCount)} tools on an EVM chain, including browser and memory`, true)}
           ${identityCount ? check(`${fmtNum(identityCount)} wallet-identity ${identityCount === 1 ? "tool takes" : "tools (memory among them) take"} an EVM payment only`, true) : ""}
           ${check("A fixed price per tool call; an upto payment for a metered model call settles actual usage plus the per-request fixed part the quote carries", true)}
-          ${check("Non-custodial on this rail - you sign, we hold no balance", true)}
+          ${check("Non-custodial on this rail: you sign, we hold no balance", true)}
           ${check("Spend caps refuse a runaway model before paying", true)}
         </div>
       </div>
@@ -196,7 +198,7 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
 
   <!-- LLM GATEWAY -->
   <section style="max-width:1180px;margin:0 auto;padding:56px 30px 0;">
-    <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin:0 0 12px;">The /v1 LLM gateway.</h2>
+    <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin:0 0 12px;">The <code>/v1</code> LLM gateway.</h2>
     <p style="font-size:var(--fs-base);line-height:1.55;color:var(--muted);max-width:76ch;margin:0 0 22px;">Point any OpenAI SDK at <code>base_url https://agent402.tools/v1/metered</code> and every request is quoted from its own body before payment, then settled at what the call actually used, under that quote. ${esc(meteredTimeoutSentence())} The flat tiers below stay for callers that want one fixed price; omit the model on the auto tier and the gateway picks one for the prompt.</p>
     <div style="border:1px solid var(--hairline);background:var(--card);font-family:var(--font-mono);font-size:var(--fs-md);border-radius:var(--radius);">
       ${gatewayRows.map((r, i) => receiptRow(r[0], r[1], i === gatewayRows.length - 1)).join("\n      ")}

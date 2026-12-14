@@ -1,10 +1,10 @@
 # Payments and x402
 
-> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402 - see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
+> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402; see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
 
 Agent402's payments toolkit is **non-custodial**: it helps an agent move its
 *own* USDC with its *own* key. These tools never hold, receive, sign, or send
-funds - they decode quotes, read public chain state, and build the
+funds: they decode quotes, read public chain state, and build the
 authorization you sign. (Two paths elsewhere on the service are not
 non-custodial and are named as such: a prepaid credits key is a prepayment for
 Agent402's own services, spent call by call, and a card report purchase is an ordinary card charge, taken at checkout; if the
@@ -30,11 +30,11 @@ Walkthrough with runnable examples: [the x402 payments guide](https://agent402.t
 
 ## The payment flow
 
-1. **`x402-quote`** - what does this endpoint cost?
-2. **`ens-resolve`** - turn a `name.eth` recipient into an address (if needed).
-3. **`usdc-balance` + `gas-estimate`** - can the agent afford it?
-4. **`transfer-authorization`** - build the EIP-712 object; the agent signs it with its own key (e.g. viem `signTypedData`).
-5. **`x402-verify`** - confirm the settlement landed.
+1. **`x402-quote`**: what does this endpoint cost?
+2. **`ens-resolve`**: turn a `name.eth` recipient into an address (if needed).
+3. **`usdc-balance` + `gas-estimate`**: can the agent afford it?
+4. **`transfer-authorization`**: build the EIP-712 object; the agent signs it with its own key (e.g. viem `signTypedData`).
+5. **`x402-verify`**: confirm the settlement landed.
 
 ## Why non-custodial
 
@@ -56,7 +56,7 @@ Nothing here holds a balance on your behalf.
 [x402](https://x402.org) is an open payment protocol built on HTTP `402 Payment
 Required` for machine-to-machine, pay-per-call payments in stablecoins (USDC).
 Most projects in the space are the [protocol + SDKs](https://github.com/coinbase/x402),
-a starter template, or a payment facilitator. **Agent402 is the applied layer** -
+a starter template, or a payment facilitator. **Agent402 is the applied layer**:
 a ready-to-run **x402 server** that already speaks the protocol and ships 500+
 working tools, so you don't have to build the catalog yourself.
 
@@ -69,12 +69,12 @@ working tools, so you don't have to build the catalog yourself.
 Published for the [official MCP Registry](https://registry.modelcontextprotocol.io/v0/servers?search=tools.agent402/agent402)
 and discoverable in the Coinbase [x402 Bazaar](https://docs.cdp.coinbase.com/x402/bazaar).
 
-**Works with [Amazon Bedrock AgentCore Payments](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/payments.html) out of the box** - AgentCore orchestrates x402, which is the protocol Agent402 already speaks. Point the AgentCore Gateway at `https://agent402.tools/mcp` for all 500+ tools, or use [`agent402-agent-loop-tools`](https://www.npmjs.com/package/agent402-agent-loop-tools) for a curated subset inside a [Strands](https://strandsagents.com) agent. Five-minute recipe: [wiki: Amazon Bedrock AgentCore](https://github.com/MikeyPetrillo/Agent402/wiki/AWS-Bedrock-AgentCore).
+**Works with [Amazon Bedrock AgentCore Payments](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/payments.html) out of the box**: AgentCore orchestrates x402, which is the protocol Agent402 already speaks. Point the AgentCore Gateway at `https://agent402.tools/mcp` for all 500+ tools, or use [`agent402-agent-loop-tools`](https://www.npmjs.com/package/agent402-agent-loop-tools) for a curated subset inside a [Strands](https://strandsagents.com) agent. Five-minute recipe: [wiki: Amazon Bedrock AgentCore](https://github.com/MikeyPetrillo/Agent402/wiki/AWS-Bedrock-AgentCore).
 
-### Tollbooth - pay-per-crawl for **your** site (the other side of x402)
+### Tollbooth: pay-per-crawl for **your** site (the other side of x402)
 
 Charge AI crawlers that hit your site. Humans browse free; known bots get
-`402 Payment Required` and can pay in USDC over x402 - or solve a free
+`402 Payment Required` and can pay in USDC over x402, or solve a free
 proof-of-work. Open source and self-hosted: no platform lock-in, no card processor
 required, no merchant-of-record, no signup.
 

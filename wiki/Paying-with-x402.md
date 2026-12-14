@@ -1,15 +1,15 @@
 # Paying with x402 (USDC)
 
-[x402](https://x402.org) is an open HTTP payment standard (the `402 Payment Required` status, finally used). Settlement runs through x402 facilitators that verify and settle each payment on its chain, and stock client tooling pays it (`purl`, below, is one). x402 is one of the two wires underneath [[Agentic Finance]] - the other is [[MPP|Paying-with-MPP]], answered on the same 402.
+[x402](https://x402.org) is an open HTTP payment standard (the `402 Payment Required` status, finally used). Settlement runs through x402 facilitators that verify and settle each payment on its chain, and stock client tooling pays it (`purl`, below, is one). x402 is one of the two wires underneath [[Agentic Finance]]: the other is [[MPP|Paying-with-MPP]], answered on the same 402.
 
 ## The flow
 
 1. Client calls a paid endpoint.
 2. Server replies `402` with a machine-readable quote: price, asset (USDC), network (`eip155:8453` = Base mainnet), and the pay-to address.
-3. Client signs a USDC `transferWithAuthorization` from its own wallet (no gas needed - the facilitator sponsors it) and retries with the payment header.
+3. Client signs a USDC `transferWithAuthorization` from its own wallet (no gas needed: the facilitator sponsors it) and retries with the payment header.
 4. Facilitator verifies + settles on-chain; the server serves the result. End-to-end this is seconds.
 
-The payer needs **only USDC on Base, Solana, Polygon, Arbitrum One, Monad, Celo, Arc, Ink, Stellar, or Algorand** - no account, no API key. Agent402 also accepts **USDG on Robinhood Chain** (see [[Robinhood Chain (USDG)|Robinhood-Chain]]).
+The payer needs **only USDC on Base, Solana, Polygon, Arbitrum One, Monad, Celo, Arc, Ink, Stellar, or Algorand**, no account, no API key. Agent402 also accepts **USDG on Robinhood Chain** (see [[Robinhood Chain (USDG)|Robinhood-Chain]]).
 
 On Base, an x402 exact payment is a signature (EIP-3009): the facilitator submits it and pays the gas, so the paying wallet needs only USDC, no ETH.
 
@@ -110,14 +110,9 @@ console.log(await res.json());
 
 ## Batched option on Arc and Base (Circle Gateway)
 
-Where an instance turns it on (`GATEWAY_NANOPAYMENTS`, see [[Self-Hosting]]), the
-402 on Arc and Base carries a second `exact` accept beside the plain one, at the
-same price and to the same payTo, whose `extra.name` is `GatewayWalletBatched`
-(with `extra.version` and `extra.verifyingContract`). The plain accept stays
-first, so a client that ignores `extra.name` keeps paying it. Whether it is on
-right now is machine-readable: `/api/pricing` (`payment.acceptKinds`,
-`payment.gatewayNanopayments`), `/.well-known/x402`, `/api/rails`
-(`gatewayBatched`) and `/llms.txt`.
+Where an instance turns it on (`GATEWAY_NANOPAYMENTS`, see [[Self-Hosting]]), the 402 on Arc and Base carries a second `exact` accept beside the plain one, at the same price and to the same payTo, whose `extra.name` is `GatewayWalletBatched` (with `extra.version` and `extra.verifyingContract`).
+
+The plain accept stays first, so a client that ignores `extra.name` keeps paying it. Whether it is on right now is machine-readable: `/api/pricing` (`payment.acceptKinds`, `payment.gatewayNanopayments`), `/.well-known/x402`, `/api/rails` (`gatewayBatched`) and `/llms.txt`.
 
 - **Before the first call:** deposit USDC into Circle Gateway (an on-chain
   transfer the buyer makes and pays gas for).
@@ -138,16 +133,13 @@ right now is machine-readable: `/api/pricing` (`payment.acceptKinds`,
   `/api/decide/execute` and the flight routes, which buy from outside sellers)
   carry the plain accept only.
 
-`agent402-client` 0.8.20 and later pays the batched accept when constructed
-with `{ gateway: { signer } }` (an EIP-712 signer whose address holds a Gateway
-deposit; off by default, and a 402 with no batched accept falls back to the
-payment `fetch`); `agent402-mcp` and a stock x402 client pay the plain accept,
-the first one they can pay. The mechanism, the SDK option and the signing
-helpers are on [[Circle Gateway (batched USDC)|Circle-Gateway]].
+`agent402-client` 0.8.20 and later pays the batched accept when constructed with `{ gateway: { signer } }` (an EIP-712 signer whose address holds a Gateway deposit; off by default, and a 402 with no batched accept falls back to the payment `fetch`); `agent402-mcp` and a stock x402 client pay the plain accept, the first one they can pay.
+
+The mechanism, the SDK option and the signing helpers are on [[Circle Gateway (batched USDC)|Circle-Gateway]].
 
 ## Paying over MPP instead (dual-stack)
 
-Every paid endpoint also speaks **MPP** (Machine Payments Protocol - the
+Every paid endpoint also speaks **MPP** (Machine Payments Protocol: the
 IETF-track `Payment` HTTP auth scheme from [tempoxyz/mpp](https://github.com/tempoxyz/mpp)),
 and now offers TWO MPP methods: `evm` (below, same URL, same price, same
 on-chain USDC settlement as x402, just a different HTTP dialect) and `tempo`
@@ -176,7 +168,7 @@ The buyer's client picks the dialect: mppx prefers the native MPP challenge and
 pays via `Authorization: Payment`; x402 clients keep using `PAYMENT-SIGNATURE`.
 An MPP `evm`-method buyer and an x402 buyer settle the identical EIP-3009
 authorization; an MPP `tempo`-method buyer settles via Tempo's own relay
-instead - different mechanism, same price.
+instead: different mechanism, same price.
 
 ## Paying in bitcoin (`lnbtc`)
 
@@ -192,7 +184,7 @@ The outcome-priced report routes (`POST /v1/research`, `/v1/dossier`, `/v1/ticke
 
 ## Command line: Stripe's `purl`
 
-Stripe's open-source [purl](https://github.com/stripe/purl) ("curl for paid endpoints") works against Agent402 out of the box - a dispatchable CI job checks that it parses our 402 and, when its test wallet holds funds, pays one:
+Stripe's open-source [purl](https://github.com/stripe/purl) ("curl for paid endpoints") works against Agent402 out of the box: a dispatchable CI job checks that it parses our 402 and, when its test wallet holds funds, pays one:
 
 ```bash
 purl wallet add --name me --type evm -k 0xYOUR_KEY -p yourpass --set-active=true
@@ -209,4 +201,4 @@ Client-side caps belong on the buyer:
 
 ## Verifying you weren't cheated
 
-Every settled Base call on the plain accept is an on-chain USDC transfer to **`agent402.base.eth`** (a Base name resolving to the public revenue wallet, which also receives on the other EVM chains) - auditable by anyone at [Basescan](https://basescan.org/address/0xaBF4FAbd7c416fB67202E5f9002389Fc75e2a9D0#tokentxns). The receiving address for every other rail (Solana, Stellar, Algorand, Tempo) is in [`/.well-known/x402`](https://agent402.tools/.well-known/x402), and settled transactions by rail are on [`/revenue`](https://agent402.tools/revenue). A Circle Gateway batched payment settles off chain at Gateway, not as a transfer to that wallet: its receipt names Gateway's transfer id, and `/revenue` counts those sales from the sales ledger with that label. The service also publishes served-call counters at [`/api/stats`](https://agent402.tools/api/stats); the chain, not the counter, is the source of truth.
+Every settled Base call on the plain accept is an on-chain USDC transfer to **`agent402.base.eth`** (a Base name resolving to the public revenue wallet, which also receives on the other EVM chains): auditable by anyone at [Basescan](https://basescan.org/address/0xaBF4FAbd7c416fB67202E5f9002389Fc75e2a9D0#tokentxns). The receiving address for every other rail (Solana, Stellar, Algorand, Tempo) is in [`/.well-known/x402`](https://agent402.tools/.well-known/x402), and settled transactions by rail are on [`/revenue`](https://agent402.tools/revenue). A Circle Gateway batched payment settles off chain at Gateway, not as a transfer to that wallet: its receipt names Gateway's transfer id, and `/revenue` counts those sales from the sales ledger with that label. The service also publishes served-call counters at [`/api/stats`](https://agent402.tools/api/stats); the chain, not the counter, is the source of truth.

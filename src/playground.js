@@ -58,7 +58,7 @@ export function playgroundIndex(catalog) {
 export function playgroundPage(baseUrl, catalog, { variant = false, slug = null } = {}) {
   const freeCount = fmtNum(toolList(catalog).filter(isComputePayable).length);
   const title = "Playground - try Agent402 tools for free";
-  const description = `Try any of Agent402's ${freeCount} free-tier tools directly in your browser. No signup, no wallet - proof-of-work pays automatically.`;
+  const description = `Try any of Agent402's ${freeCount} free-tier tools directly in your browser. No signup, no wallet: proof-of-work pays automatically.`;
   const canonical = `${baseUrl}/playground`;
 
   // The page ships the picker's index and the one tool it opens on. Every
@@ -130,7 +130,7 @@ export function playgroundPage(baseUrl, catalog, { variant = false, slug = null 
 <div class="crumb">${crumbs.nav}</div>
 <div class="pg-title">
   <h1 class="ml-h1-display">Playground</h1>
-  <p>Try any of Agent402's ${freeCount} free-tier tools directly in your browser. No signup, no wallet - proof-of-work pays automatically.</p>
+  <p>Try any of Agent402's ${freeCount} free-tier tools directly in your browser. No signup, no wallet: proof-of-work pays automatically.</p>
 </div>
 </section>
 <section>

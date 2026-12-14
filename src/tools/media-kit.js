@@ -731,7 +731,7 @@ export const MEDIA_TOOLS = [
   {
     route: "POST /api/audio-convert", name: "Audio convert (to MP3)", slug: "audio-convert", category: "web", price: "$0.002",
     description:
-      `Extract/convert the audio track of any media URL (mp4, mov, wav, m4a, ogg…) to MP3 - the \"mp4 to mp3\" conversion, deterministic ffmpeg, no AI. Body: {\"url\":\"https://…/video.mp4\",\"bitrate\":\"192k\"?}. Returns the MP3 as base64, up to ${capText(AUDIO_ANSWER_MAX_BYTES)} (${AUDIO_MINUTES_AT_192K} minutes at 192k; a longer recording answers 413 before it is encoded, so send a lower bitrate or a shorter file).`,
+      `Extract/convert the audio track of any media URL (mp4, mov, wav, m4a, ogg…) to MP3: the \"mp4 to mp3\" conversion, deterministic ffmpeg, no AI. Body: {\"url\":\"https://…/video.mp4\",\"bitrate\":\"192k\"?}. Returns the MP3 as base64, up to ${capText(AUDIO_ANSWER_MAX_BYTES)} (${AUDIO_MINUTES_AT_192K} minutes at 192k; a longer recording answers 413 before it is encoded, so send a lower bitrate or a shorter file).`,
     tags: ["ffmpeg", "mp4-to-mp3", "audio", "convert", "mp3"],
     discovery: {
       bodyType: "json",
@@ -750,7 +750,7 @@ export const MEDIA_TOOLS = [
   {
     route: "POST /api/audio-normalize", name: "Audio normalize (EBU R128)", slug: "audio-normalize", category: "web", price: "$0.02",
     description:
-      `Loudness-normalize any audio/video URL to a target LUFS with ffmpeg's loudnorm (EBU R128) and return MP3 - consistent levels for podcasts, clips, and TTS output. Body: {\"url\":\"https://…/audio.wav\",\"targetLufs\":-16?}. The MP3 is 192k and up to ${capText(AUDIO_ANSWER_MAX_BYTES)} (${AUDIO_MINUTES_AT_192K} minutes; a longer recording answers 413 before it is encoded).`,
+      `Loudness-normalize any audio/video URL to a target LUFS with ffmpeg's loudnorm (EBU R128) and return MP3: consistent levels for podcasts, clips, and TTS output. Body: {\"url\":\"https://…/audio.wav\",\"targetLufs\":-16?}. The MP3 is 192k and up to ${capText(AUDIO_ANSWER_MAX_BYTES)} (${AUDIO_MINUTES_AT_192K} minutes; a longer recording answers 413 before it is encoded).`,
     tags: ["ffmpeg", "normalize", "loudnorm", "audio", "lufs"],
     discovery: {
       bodyType: "json",

@@ -1,15 +1,15 @@
 # x402 Leaderboard
 
-> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402 - see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
+> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402; see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
 
 `GET /api/leaderboard` is the **public, on-chain ranking of x402 sellers by
 Base USDC settled volume**. It answers with the **top N of that board and
-never the whole of it** - 25 rows by default, 50 the ceiling, with
+never the whole of it**: 25 rows by default, 50 the ceiling, with
 `totalSellers` in the response carrying how many are ranked in all, so a
 seller you cannot find in the rows you were served may simply rank below
 them. Only sellers that settled inside `windowServed` rank at all. It's the
 third surface in Agent402's open x402
-index - alongside [`/api/find`](https://agent402.tools/api/find) (resolve a
+index: alongside [`/api/find`](https://agent402.tools/api/find) (resolve a
 task to a tool) and [`/api/route`](https://agent402.tools/api/route) (the
 neutral Smart Order Router across every seller).
 
@@ -17,22 +17,22 @@ neutral Smart Order Router across every seller).
 |---|---|---|
 | `GET /api/find?q={task}` | ✅ | Best matching tools (route, price, schema, example) |
 | `POST /api/route {query, top, include}` | ✅ | Smart Order Router ranked over every x402 seller crawled (match → health → distinct payers → price); the response returns the top N and carries `matched` |
-| `GET /api/leaderboard?top=N&include=external\|all` | ✅ | Top N of the on-chain ranking of x402 sellers by Base USDC settled volume (`include=external`, the default, leaves out this host's own row) - 25 default, 50 ceiling, `totalSellers` for the full count (`?limit=` is accepted as an alias of `?top=`) |
+| `GET /api/leaderboard?top=N&include=external\|all` | ✅ | Top N of the on-chain ranking of x402 sellers by Base USDC settled volume (`include=external`, the default, leaves out this host's own row): 25 default, 50 ceiling, `totalSellers` for the full count (`?limit=` is accepted as an alias of `?top=`) |
 
 ## Why on-chain volume
 
 In an open marketplace, anyone can claim anything in a manifest. **What you
 can't fake is settlement on a public chain.** Every x402 paid call leaves a
-USDC `Transfer` log on Base. The leaderboard reads those logs directly - no
+USDC `Transfer` log on Base. The leaderboard reads those logs directly, no
 self-reports and no API keys involved: a snapshot of public chain data, refreshed every 12 hours, that anyone can re-read.
 
 ## Pipeline
 
-1. **Discovery** - walk every page of the x402 Bazaar discovery
+1. **Discovery**: walk every page of the x402 Bazaar discovery
    `discovery/resources` endpoint (`limit=1000`, page until `pagination.total`
    reached). Extract each seller's `payTo` wallet from listings whose `network`
    is Base mainnet (`eip155:8453` / `base`) and whose asset is USDC.
-2. **On-chain scan** - call Base USDC `eth_getLogs` in chunks (`CHUNK_BLOCKS`,
+2. **On-chain scan**: call Base USDC `eth_getLogs` in chunks (`CHUNK_BLOCKS`,
    default `9000` blocks per call; `WALLET_CHUNK`, default `200` wallets per
    call) for the `Transfer(_, payTo, _)` topic across the active window. The
    window is set by the operator's `LEADERBOARD_WINDOW_SECONDS` (the older `SPAN_BLOCKS` still works); the hosted instance runs a **7d**
@@ -42,16 +42,16 @@ self-reports and no API keys involved: a snapshot of public chain data, refreshe
    and the human label in `windowLabel` / `windowServed`. A chunk that fails
    after every RPC retry is skipped rather than aborting the scan; only an
    all-chunks-failed outage throws.
-3. **Per-call filter** - a transfer counts as a paid call when its value
+3. **Per-call filter**: a transfer counts as a paid call when its value
    matches a price the seller publishes, up to the price-match ceiling reported
    as `priceMatchMaxUsd` (`PRICE_MATCH_MAX_USD`, default **$25**), or when it
    is at or under the flat ceiling reported as `maxCallUsd` (`MAX_CALL_USD`,
    default **$0.75**). A transfer matching no published price above the flat
    ceiling, or matching one above the price-match ceiling, is funding, a swap,
    a gift card or a treasury move, and is skipped.
-4. **Aggregate** - for each seller: `callsSettled` (count), `totalUsd` (sum),
+4. **Aggregate**: for each seller: `callsSettled` (count), `totalUsd` (sum),
    `uniqueBuyers` (distinct `from` addresses).
-5. **Rank** - by `totalUsd` (then `callsSettled`, then seller name) and assign
+5. **Rank**: by `totalUsd` (then `callsSettled`, then seller name) and assign
    a `rank` 1..N.
 
 The snapshot **refreshes every 12 hours server-side**. Requests hit the cache; if the
@@ -136,7 +136,7 @@ Field notes that matter when you parse it:
 (`WALLET_ADDRESS`), because this host's own row is inflated by its canary and
 volume runs; `include=all` returns it, flagged `self: true`.
 
-## Tests & guarantees
+## Tests and guarantees
 
 - [`scripts/test-x402-leaderboard.js`](https://github.com/MikeyPetrillo/Agent402/blob/main/scripts/test-x402-leaderboard.js)
   - offline assertions covering the parsers, the asset/network filter, the
@@ -148,8 +148,8 @@ volume runs; `include=all` returns it, flagged `self: true`.
 
 ## Related
 
-- [[x402-Index-and-Router]] - Smart Order Router that uses the same discovery walk
-- [[Architecture]] - where the leaderboard sits relative to the indexer
-- [`/.well-known/x402`](https://agent402.tools/.well-known/x402) - the service
+- [[x402-Index-and-Router]]: Smart Order Router that uses the same discovery walk
+- [[Architecture]]: where the leaderboard sits relative to the indexer
+- [`/.well-known/x402`](https://agent402.tools/.well-known/x402): the service
   manifest advertises the leaderboard (`refreshSeconds.leaderboard = 3600`) in
   both its `machineReadable` and `discovery` blocks

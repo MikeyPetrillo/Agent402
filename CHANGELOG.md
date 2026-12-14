@@ -9,6 +9,13 @@ Older releases, v2.11.0 and earlier, are in
 
 ## Unreleased
 
+### 2026-12-14 (Clearer page text)
+Site:
+- Page and docs text reads more cleanly: dashes between words became colons,
+  commas or two sentences, "&" is spelled "and", routes and setting names are
+  set as code (also in this changelog), long introductions are split into short
+  paragraphs, and the router's selection figures are no longer printed.
+
 ### 2026-12-14 (Form inbox webhooks; on a server that sets `FORM_INBOX=on`)
 Tools:
 - A form inbox takes an optional `webhookUrl`: an https address that gets a

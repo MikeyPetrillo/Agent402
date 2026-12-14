@@ -1,12 +1,12 @@
-# Pay-per-crawl walkthrough - observe → bots → enforce in 30 minutes of work
+# Pay-per-crawl walkthrough: observe → bots → enforce in 30 minutes of work
 
-> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402 - see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
+> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402; see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
 
 A copy/paste recipe for taking a real site from **"I have no idea who's crawling me"** to **"AI agents pay me per request"** in three deploys. Hands-on time: ~30 minutes, plus the observation windows between phases; total written code: ~5 lines.
 
 This is the safe rollout. Each phase is reversible by changing one flag and redeploying.
 
-- **Phase 1 (10 min): Observe.** Deploy in observe mode - no enforcement, no risk. Watch the [dashboard](https://github.com/MikeyPetrillo/Agent402/tree/main/tollbooth#analytics) for 24h to see what's actually crawling you.
+- **Phase 1 (10 min): Observe.** Deploy in observe mode, no enforcement, no risk. Watch the [dashboard](https://github.com/MikeyPetrillo/Agent402/tree/main/tollbooth#analytics) for 24h to see what's actually crawling you.
 - **Phase 2 (10 min): Charge known bots.** Flip to `mode: "bots"`. Real AI crawlers get 402. Humans and search engines pass.
 - **Phase 3 (10 min): Charge everyone non-human.** Flip to `mode: "strict"` (or `"all"`, which charges browsers too) once your dashboard says it's safe.
 
@@ -14,13 +14,13 @@ This is the safe rollout. Each phase is reversible by changing one flag and rede
 
 ## Prereqs
 
-- A Node 22+ runtime in front of your site (`agent402-tollbooth` declares `engines.node >= 22`) (Express, or a Cloudflare Worker, or a Next.js middleware - all supported).
-- A wallet address to receive USDC on a chain your x402 facilitator settles. The reverse-proxy CLI builds settlement for USDC on Base, Polygon, Arbitrum One, OP Mainnet, Avalanche C-Chain, Celo, Sei and Monad; other rails take the library API with the matching x402 scheme. (Or skip it entirely and accept proof-of-work only - no wallet needed.)
+- A Node 22+ runtime in front of your site (`agent402-tollbooth` declares `engines.node >= 22`) (Express, or a Cloudflare Worker, or a Next.js middleware: all supported).
+- A wallet address to receive USDC on a chain your x402 facilitator settles. The reverse-proxy CLI builds settlement for USDC on Base, Polygon, Arbitrum One, OP Mainnet, Avalanche C-Chain, Celo, Sei and Monad; other rails take the library API with the matching x402 scheme. (Or skip it entirely and accept proof-of-work only, no wallet needed.)
 - ~30 minutes.
 
 ## Phase 1: Observe (10 minutes)
 
-Install the gate and put it in front of your routes - **observe mode means nothing gets blocked**. Every request is classified (`human` / `bot` / `paid` / `would-charge`) and counted, so you can see who's crawling you before you ever touch enforcement.
+Install the gate and put it in front of your routes: **observe mode means nothing gets blocked**. Every request is classified (`human` / `bot` / `paid` / `would-charge`) and counted, so you can see who's crawling you before you ever touch enforcement.
 
 ```bash
 npm install agent402-tollbooth
@@ -82,11 +82,13 @@ If instead you run the package as a **reverse proxy** (`TOLLBOOTH_UPSTREAM=https
 **Wait 24 hours.** Real traffic is louder than any synthetic test. You're looking for:
 - Is there *any* AI-bot traffic? (If your dashboard says zero would-charge after a day on real traffic, pay-per-crawl isn't worth deploying yet.)
 - Are humans getting misclassified as bots? (Should be near zero; investigate before flipping.)
-- Are there UAs you didn't expect - internal tools, vendor probes, monitoring bots - that need to be allow-listed?
+- Are there UAs you didn't expect (internal tools, vendor probes, monitoring bots) that need to be allow-listed?
 
 ## Phase 2: Charge known AI bots (10 minutes)
 
-Once Phase 1 shows realistic-looking numbers, flip one flag. The 28 user-agents in `AI_BOTS` get 402: GPTBot, OAI-SearchBot, ChatGPT-User, ClaudeBot, Claude-Web, Claude-User, anthropic-ai, PerplexityBot, Perplexity-User, CCBot, Bytespider, Google-Extended, Amazonbot, cohere-ai, Meta-ExternalAgent, Meta-ExternalFetcher, Applebot-Extended, Diffbot, Omgilibot, ImagesiftBot, YouBot, Timpibot, DuckAssistBot, PetalBot, FriendlyCrawler, AI2Bot, plus the generic scraper signatures Scrapy and python-requests. (Google-Extended and Applebot-Extended are robots.txt control tokens rather than crawler user agents: Google and Apple crawl with Googlebot and Applebot, which the gate lets through, so their AI-training use is governed by robots.txt, not by this list.) The live list is [`tollbooth/bots.js`](https://github.com/MikeyPetrillo/Agent402/blob/main/tollbooth/bots.js) (`AI_BOTS`); add your own with `botUserAgents: [...]`. Everyone else passes.
+Once Phase 1 shows realistic-looking numbers, flip one flag.
+
+The 28 user-agents in `AI_BOTS` get 402: GPTBot, OAI-SearchBot, ChatGPT-User, ClaudeBot, Claude-Web, Claude-User, anthropic-ai, PerplexityBot, Perplexity-User, CCBot, Bytespider, Google-Extended, Amazonbot, cohere-ai, Meta-ExternalAgent, Meta-ExternalFetcher, Applebot-Extended, Diffbot, Omgilibot, ImagesiftBot, YouBot, Timpibot, DuckAssistBot, PetalBot, FriendlyCrawler, AI2Bot, plus the generic scraper signatures Scrapy and python-requests. (Google-Extended and Applebot-Extended are robots.txt control tokens rather than crawler user agents: Google and Apple crawl with Googlebot and Applebot, which the gate lets through, so their AI-training use is governed by robots.txt, not by this list.) The live list is [`tollbooth/bots.js`](https://github.com/MikeyPetrillo/Agent402/blob/main/tollbooth/bots.js) (`AI_BOTS`); add your own with `botUserAgents: [...]`. Everyone else passes.
 
 ```js
 app.use(createTollbooth({
@@ -157,15 +159,15 @@ Read these two carefully, because the names are less intuitive than they look. F
 
 An explicit `charge(req)` / `free(req)` predicate wins over whichever mode is set, so client-specific allowlists do not require a mode change.
 
-**Backstop:** in either mode, the proof-of-work rail (on by default; `adaptive: true` raises its difficulty with load) means the page is still reachable for free; the cost is just CPU time. So you're not actually locking anyone out - you're just making cheap bulk scraping economically unattractive.
+**Backstop:** in either mode, the proof-of-work rail (on by default; `adaptive: true` raises its difficulty with load) means the page is still reachable for free; the cost is just CPU time. So you're not actually locking anyone out: you're just making cheap bulk scraping economically unattractive.
 
 ## Deploying somewhere other than Express
 
 The same gate runs **at the edge** with no Node, no servers:
 
-- **Cloudflare Workers** - see [`tollbooth/deploy/cloudflare/`](https://github.com/MikeyPetrillo/Agent402/tree/main/tollbooth/deploy/cloudflare). One `wrangler deploy`, KV namespace for durable stats and replay protection.
-- **Next.js middleware** - see [`tollbooth/deploy/nextjs/`](https://github.com/MikeyPetrillo/Agent402/tree/main/tollbooth/deploy/nextjs). One file, `middleware.js`.
-- **Docker reverse proxy** - see [`tollbooth/deploy/docker/`](https://github.com/MikeyPetrillo/Agent402/tree/main/tollbooth/deploy/docker). Wrap any backend regardless of language.
+- **Cloudflare Workers**; see [`tollbooth/deploy/cloudflare/`](https://github.com/MikeyPetrillo/Agent402/tree/main/tollbooth/deploy/cloudflare). One `wrangler deploy`, KV namespace for durable stats and replay protection.
+- **Next.js middleware**; see [`tollbooth/deploy/nextjs/`](https://github.com/MikeyPetrillo/Agent402/tree/main/tollbooth/deploy/nextjs). One file, `middleware.js`.
+- **Docker reverse proxy**; see [`tollbooth/deploy/docker/`](https://github.com/MikeyPetrillo/Agent402/tree/main/tollbooth/deploy/docker). Wrap any backend regardless of language.
 
 The Worker and Next.js templates share the edge build's Web-Crypto core; the Docker template runs the Node reverse proxy (`npx agent402-tollbooth`). All three follow the same observe → bots → all/strict flow.
 
@@ -176,7 +178,7 @@ The Worker and Next.js templates share the edge build's Web-Crypto core; the Doc
 | Dashboard says 0 would-charge after 24h on real traffic | UA matcher misses your traffic | Add custom UAs via `botUserAgents: [...]` |
 | Browsers being charged | `mode: "all"` charges every client. `strict` is the one that lets real browsers through | Use `mode: "strict"`, or roll back to `mode: "bots"` |
 | You set `mode: "observe"` and it charged anyway | Not a valid mode, so it fell through to the `bots` default | Use the separate `observe: true` boolean |
-| 402 with no PoW or USDC option | Missing `payTo` and `pow: false` | Set one or both - at least one rail must be on |
+| 402 with no PoW or USDC option | Missing `payTo` and `pow: false` | Set one or both: at least one rail must be on |
 | Dashboard/stats returns 401 | Token missing or wrong, or sent as `?token=` | Send `Authorization: Bearer <token>` or `X-Admin-Token: <token>`; the query-string form is not accepted |
 | Worker complains about KV | KV binding not wired | See [Cloudflare README](https://github.com/MikeyPetrillo/Agent402/tree/main/tollbooth/deploy/cloudflare) |
 
@@ -184,7 +186,7 @@ The Worker and Next.js templates share the edge build's Web-Crypto core; the Doc
 
 ## See also
 
-- [[Pay-per-crawl]] - full reference (modes, dashboards, deploy templates)
-- [[Amazon Bedrock AgentCore|AWS-Bedrock-AgentCore]] - the buy side: agents paying tollbooths over x402
-- [`tollbooth/demo.js`](https://github.com/MikeyPetrillo/Agent402/blob/main/tollbooth/demo.js) - `node demo.js` narrated end-to-end demo
-- [`examples/agentcore-tollbooth/`](https://github.com/MikeyPetrillo/Agent402/tree/main/examples/agentcore-tollbooth) - Strands agent paying a tollbooth
+- [[Pay-per-crawl]]: full reference (modes, dashboards, deploy templates)
+- [[Amazon Bedrock AgentCore|AWS-Bedrock-AgentCore]]: the buy side: agents paying tollbooths over x402
+- [`tollbooth/demo.js`](https://github.com/MikeyPetrillo/Agent402/blob/main/tollbooth/demo.js): `node demo.js` narrated end-to-end demo
+- [`examples/agentcore-tollbooth/`](https://github.com/MikeyPetrillo/Agent402/tree/main/examples/agentcore-tollbooth): Strands agent paying a tollbooth

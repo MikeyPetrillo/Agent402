@@ -5443,7 +5443,7 @@ export const METERED_CHAT_FROM_INPUT = Object.freeze({
 export const LLM_GATEWAY_TOOLS = [
   {
     route: "POST /v1/metered/chat/completions",
-    name: "Chat completions - metered (pay what the call costs)",
+    name: "Chat completions: metered (pay what the call costs)",
     slug: "v1-chat-metered",
     category: "llm",
     price: `$${METER_MIN_SETTLE_USD}`,
@@ -5461,24 +5461,24 @@ export const LLM_GATEWAY_TOOLS = [
   },
   {
     route: "POST /v1/nano/chat/completions",
-    name: "Chat completions - nano tier",
+    name: "Chat completions: nano tier",
     slug: "v1-chat-nano", aliases: ["chat-completions-nano-tier", "chat-completions-nano"],
     category: "llm",
     price: "$0.003",
     description:
-      "OpenAI-compatible chat completions, nano tier: gpt-6-luna (the default), gpt-5.6-luna, claude haiku 5.5, gemini flash-lite, small ministral, deepseek v4.1 flash, deepseek-chat - $0.003 per call in USDC over x402, priced for high-frequency agent loops. Same wire format as /v1/chat/completions with loop-sized caps (12k chars in, 768 tokens out). Streaming supported (stream: true). No API key, no signup.",
+      "OpenAI-compatible chat completions, nano tier: gpt-6-luna (the default), gpt-5.6-luna, claude haiku 5.5, gemini flash-lite, small ministral, deepseek v4.1 flash, deepseek-chat, $0.003 per call in USDC over x402, priced for high-frequency agent loops. Same wire format as /v1/chat/completions with loop-sized caps (12k chars in, 768 tokens out). Streaming supported (stream: true). No API key, no signup.",
     tags: SHARED_TAGS,
     discovery: { bodyType: "json", input: { ...EXAMPLE, model: "openai/gpt-5.6-luna" }, inputSchema: INPUT_SCHEMA, output: { example: { ...EXAMPLE_OUT, model: "openai/gpt-5.6-luna" } } },
     handler: makeHandler("v1-chat-nano"),
   },
   {
     route: "POST /v1/auto/chat/completions",
-    name: "Chat completions - auto tier (eval-ranked routing)",
+    name: "Chat completions: auto tier (eval-ranked routing)",
     slug: "v1-chat-auto",
     category: "llm",
     price: "$0.01",
     description:
-      'OpenAI-compatible chat completions with server-side model choice: omit "model" (or send "auto") and the gateway routes the prompt to the top-ranked model for its task type (code / reasoning / long-context / general) from a fixed eval-derived ranking - deterministic, no LLM in the routing path. An optional quality knob picks the band: "fast" (cheapest/snappiest), "balanced" (default), or "best" (strongest models the flat price covers) - same $0.01 either way. Provider errors fail over down the ranking automatically; the response adds agent402_router {category, quality, served} alongside the standard model field. Caps 16k chars in / 1024 tokens out. Streaming supported (stream: true). No API key, no signup.',
+      'OpenAI-compatible chat completions with server-side model choice: omit "model" (or send "auto") and the gateway routes the prompt to the top-ranked model for its task type (code / reasoning / long-context / general) from a fixed eval-derived ranking, deterministic, no LLM in the routing path. An optional quality knob picks the band: "fast" (cheapest/snappiest), "balanced" (default), or "best" (strongest models the flat price covers), same $0.01 either way. Provider errors fail over down the ranking automatically; the response adds agent402_router {category, quality, served} alongside the standard model field. Caps 16k chars in / 1024 tokens out. Streaming supported (stream: true). No API key, no signup.',
     tags: [...SHARED_TAGS, "router", "auto"],
     discovery: {
       bodyType: "json",
@@ -5495,7 +5495,7 @@ export const LLM_GATEWAY_TOOLS = [
     category: "llm",
     price: "$0.03",
     description:
-      'OpenAI-compatible chat completions GROUNDED in a live web search on every call: the gateway runs a live web search (up to 5 results) for the prompt, hands the results to the model, and returns the answer with url_citation annotations - $0.03 per call in USDC, no API key, no signup. Model is chosen server-side like the auto tier (omit "model" or send "auto"; explicit ranked models accepted); the response adds agent402_router {category, quality, served}. The sanctioned way to get live-web answers from the gateway (":online" model variants are refused elsewhere). Caps 16k chars in / 1024 tokens out. Streaming supported. Never cached - the web moves.',
+      'OpenAI-compatible chat completions GROUNDED in a live web search on every call: the gateway runs a live web search (up to 5 results) for the prompt, hands the results to the model, and returns the answer with url_citation annotations, $0.03 per call in USDC, no API key, no signup. Model is chosen server-side like the auto tier (omit "model" or send "auto"; explicit ranked models accepted); the response adds agent402_router {category, quality, served}. The sanctioned way to get live-web answers from the gateway (":online" model variants are refused elsewhere). Caps 16k chars in / 1024 tokens out. Streaming supported. Never cached: the web moves.',
     tags: [...SHARED_TAGS, "router", "grounded", "web-search", "citations"],
     discovery: {
       bodyType: "json",
@@ -5521,24 +5521,24 @@ export const LLM_GATEWAY_TOOLS = [
   },
   {
     route: "POST /v1/pro/chat/completions",
-    name: "Chat completions - pro tier",
+    name: "Chat completions: pro tier",
     slug: "v1-chat-pro",
     category: "llm",
     price: "$0.10",
     description:
-      "OpenAI-compatible chat completions, pro tier: gpt-6.1 terra (the default when model is omitted), gpt-6 sol, gpt-6.1 sol, gpt-6.2 sol, claude sonnet, gemini pro and flash, gemini 4 carbon and neon, grok, kimi k3.1 pro - paid per call in USDC over x402. Same wire format as /v1/chat/completions with higher input/output caps (48k chars in, 4096 tokens out). " + defaultModelCompatNote(TIERS["v1-chat-pro"]),
+      "OpenAI-compatible chat completions, pro tier: gpt-6.1 terra (the default when model is omitted), gpt-6 sol, gpt-6.1 sol, gpt-6.2 sol, claude sonnet, gemini pro and flash, gemini 4 carbon and neon, grok, kimi k3.1 pro, paid per call in USDC over x402. Same wire format as /v1/chat/completions with higher input/output caps (48k chars in, 4096 tokens out). " + defaultModelCompatNote(TIERS["v1-chat-pro"]),
     tags: SHARED_TAGS,
     discovery: { bodyType: "json", input: { ...EXAMPLE, model: "openai/gpt-6.1-terra" }, inputSchema: INPUT_SCHEMA, output: { example: { ...EXAMPLE_OUT, model: "openai/gpt-6.1-terra" } } },
     handler: makeHandler("v1-chat-pro"),
   },
   {
     route: "POST /v1/premium/chat/completions",
-    name: "Chat completions - premium tier",
+    name: "Chat completions: premium tier",
     slug: "v1-chat-premium", aliases: ["chat-completions-premium-tier", "chat-completions-premium"],
     category: "llm",
     price: "$0.50",
     description:
-      "OpenAI-compatible chat completions, premium tier: claude opus 5.5 (the default), gpt-6.2 sol, gpt-5.6 terra, gpt-6.2 astra, claude fable 5.1 and 5.2, gemini 3.1 pro - paid per call in USDC over x402. Same wire format as /v1/chat/completions with the largest caps (85k chars in, 8192 tokens out).",
+      "OpenAI-compatible chat completions, premium tier: claude opus 5.5 (the default), gpt-6.2 sol, gpt-5.6 terra, gpt-6.2 astra, claude fable 5.1 and 5.2, gemini 3.1 pro, paid per call in USDC over x402. Same wire format as /v1/chat/completions with the largest caps (85k chars in, 8192 tokens out).",
     tags: SHARED_TAGS,
     discovery: { bodyType: "json", input: { ...EXAMPLE, model: "anthropic/claude-opus-5.5" }, inputSchema: INPUT_SCHEMA, output: { example: { ...EXAMPLE_OUT, model: "anthropic/claude-opus-5.5" } } },
     handler: makeHandler("v1-chat-premium"),
@@ -5550,7 +5550,7 @@ export const LLM_GATEWAY_TOOLS = [
     category: "llm",
     price: "$0.002",
     description:
-      "OpenAI-compatible text embeddings over x402 - point any OpenAI SDK at base_url https://agent402.tools/v1 and pay $0.002 per call in USDC, no API key, no signup. Batch up to 64 inputs / 16k chars per request; text-embedding-3-small by default (3-large and ada-002 supported; dimensions and encoding_format pass through). Embeddings are deterministic, so a byte-identical repeat within 10 minutes from the payer that paid for it, on a fresh payment of its own (an x402 v2 exact payment signed by the paying wallet's own key, a verified Tempo sender, or the same credits key) is served FREE from cache and the payment is not charged, except a Tempo transfer you send before the call, which is final when sent (X-Cache: hit; opt out with cache:false). Other payers and payment methods are charged on each call.",
+      "OpenAI-compatible text embeddings over x402: point any OpenAI SDK at base_url https://agent402.tools/v1 and pay $0.002 per call in USDC, no API key, no signup. Batch up to 64 inputs / 16k chars per request; text-embedding-3-small by default (3-large and ada-002 supported; dimensions and encoding_format pass through). Embeddings are deterministic, so a byte-identical repeat within 10 minutes from the payer that paid for it, on a fresh payment of its own (an x402 v2 exact payment signed by the paying wallet's own key, a verified Tempo sender, or the same credits key) is served FREE from cache and the payment is not charged, except a Tempo transfer you send before the call, which is final when sent (X-Cache: hit; opt out with cache:false). Other payers and payment methods are charged on each call.",
     tags: ["embeddings", "vector", "rag", "semantic-search", ...SHARED_TAGS],
     discovery: {
       bodyType: "json",
@@ -5574,7 +5574,7 @@ export const LLM_GATEWAY_TOOLS = [
     category: "llm",
     price: "$0.002",
     description:
-      "Rerank documents against a query over x402 - the Cohere /rerank wire ({query, documents[], top_n} -> results with relevance_score), served by cohere/rerank-v3.5, $0.002 per call in USDC, no API key, no signup. Up to 50 documents (1,600 chars each, 40k total) and a 500-char query per call. Deterministic, so a byte-identical repeat within 10 minutes from the payer that paid for it, on a fresh payment of its own (an x402 v2 exact payment signed by the paying wallet's own key, a verified Tempo sender, or the same credits key) is served FREE from cache and the payment is not charged, except a Tempo transfer you send before the call, which is final when sent (X-Cache: hit; opt out with cache:false). Other payers and payment methods are charged on each call. The retrieval companion to /v1/embeddings - embed and recall, then rerank the top candidates.",
+      "Rerank documents against a query over x402: the Cohere /rerank wire ({query, documents[], top_n} -> results with relevance_score), served by cohere/rerank-v3.5, $0.002 per call in USDC, no API key, no signup. Up to 50 documents (1,600 chars each, 40k total) and a 500-char query per call. Deterministic, so a byte-identical repeat within 10 minutes from the payer that paid for it, on a fresh payment of its own (an x402 v2 exact payment signed by the paying wallet's own key, a verified Tempo sender, or the same credits key) is served FREE from cache and the payment is not charged, except a Tempo transfer you send before the call, which is final when sent (X-Cache: hit; opt out with cache:false). Other payers and payment methods are charged on each call. The retrieval companion to /v1/embeddings: embed and recall, then rerank the top candidates.",
     tags: ["rerank", "reranking", "retrieval", "rag", "semantic-search", "cohere", ...SHARED_TAGS],
     discovery: {
       bodyType: "json",
@@ -5599,7 +5599,7 @@ export const LLM_GATEWAY_TOOLS = [
     category: "llm",
     price: "$0.080",
     description:
-      `OpenAI-compatible image generation over x402 - point any OpenAI SDK's images.generate() at base_url https://agent402.tools/v1 and pay $0.08 per image in USDC, no API key, no signup. Served by FLUX.2 Pro with MAI-Image-2.6 Flash as the failover; prompt in (up to 4k chars), one 1024x1024 PNG out as inline base64 (response_format b64_json). One image per call (n locked to 1). Optional zdr:true routes only to zero-data-retention providers. Optional failover:false pins FLUX.2 Pro; format jpeg for a JPEG. ${IMAGE_UPSCALE_SENTENCE}`,
+      `OpenAI-compatible image generation over x402: point any OpenAI SDK's images.generate() at base_url https://agent402.tools/v1 and pay $0.08 per image in USDC, no API key, no signup. Served by FLUX.2 Pro with MAI-Image-2.6 Flash as the failover; prompt in (up to 4k chars), one 1024x1024 PNG out as inline base64 (response_format b64_json). One image per call (n locked to 1). Optional zdr:true routes only to zero-data-retention providers. Optional failover:false pins FLUX.2 Pro; format jpeg for a JPEG. ${IMAGE_UPSCALE_SENTENCE}`,
     tags: ["image-generation", "images", "text-to-image", "flux", "png", ...SHARED_TAGS],
     discovery: {
       bodyType: "json",

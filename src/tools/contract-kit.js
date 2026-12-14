@@ -762,7 +762,7 @@ export const CONTRACT_TOOLS = [
     category: "crypto",
     price: "$0.01",
     description:
-      "Deterministic static pattern scan of Solidity smart-contract source text - a fixed ruleset flagging tx.origin authentication, delegatecall, selfdestruct, unchecked low-level calls, unchecked .send(), floating pragmas, block-timestamp dependence, weak block-derived randomness, value-call reentrancy surface, inline assembly, ecrecover, and missing SPDX headers. Returns line-anchored findings with severities. This is a heuristic pattern check for triage - it is NOT a compiler, NOT a formal audit, and uses no AI. Pair with /api/contract-source to scan any verified contract.",
+      "Deterministic static pattern scan of Solidity smart-contract source text: a fixed ruleset flagging tx.origin authentication, delegatecall, selfdestruct, unchecked low-level calls, unchecked .send(), floating pragmas, block-timestamp dependence, weak block-derived randomness, value-call reentrancy surface, inline assembly, ecrecover, and missing SPDX headers. Returns line-anchored findings with severities. This is a heuristic pattern check for triage: it is NOT a compiler, NOT a formal audit, and uses no AI. Pair with /api/contract-source to scan any verified contract.",
     tags: ["crypto", "solidity", "smart-contract", "security", "audit", "auditor", "static-analysis", "contract", "scan", "evm"],
     discovery: {
       bodyType: "json",
@@ -972,7 +972,7 @@ export const CONTRACT_TOOLS = [
     category: "crypto",
     price: "$0.004",
     description:
-      "Simulate a transaction before sending it: a dry run of a smart-contract call that executes eth_call and eth_estimateGas against the latest block over a keyless multi-endpoint public node pool. Returns the return data and a gas estimate on success, or {success:false} with the revert reason when the call would fail. Strictly read-only - nothing is signed or broadcast.",
+      "Simulate a transaction before sending it: a dry run of a smart-contract call that executes eth_call and eth_estimateGas against the latest block over a keyless multi-endpoint public node pool. Returns the return data and a gas estimate on success, or {success:false} with the revert reason when the call would fail. Strictly read-only, nothing is signed or broadcast.",
     tags: ["crypto", "simulation", "eth_call", "gas", "transaction", "evm", "dry-run", "smart-contract"],
     discovery: {
       bodyType: "json",
@@ -1069,7 +1069,7 @@ export const CONTRACT_TOOLS = [
     category: "crypto",
     price: "$0.001",
     description:
-      "Label a known EVM address from a curated, committed dataset: major stablecoin + token contracts (the USDC and USDG contracts of every EVM chain we settle on, USDC on Ethereum, USDT, DAI, WETH, WBTC), DEX routers (Uniswap, 1inch, 0x), canonical L1↔L2 bridges, large exchange hot/cold wallets, and burn/system addresses. Deterministic and offline - the provenance field states the dataset revision. Unknown addresses return {found:false}, not an error.",
+      "Label a known EVM address from a curated, committed dataset: major stablecoin + token contracts (the USDC and USDG contracts of every EVM chain we settle on, USDC on Ethereum, USDT, DAI, WETH, WBTC), DEX routers (Uniswap, 1inch, 0x), canonical L1↔L2 bridges, large exchange hot/cold wallets, and burn/system addresses. Deterministic and offline: the provenance field states the dataset revision. Unknown addresses return {found:false}, not an error.",
     tags: ["crypto", "address", "label", "exchange", "bridge", "router", "token", "evm"],
     discovery: {
       bodyType: "json",

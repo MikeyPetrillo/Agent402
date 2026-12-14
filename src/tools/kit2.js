@@ -693,7 +693,7 @@ const conversion = [
   {
     route: "POST /api/srt-convert", name: "Subtitle convert (SRT/VTT)", slug: "srt-convert", category: "conversion", price: "$0.002",
     description:
-      "Convert subtitles between SRT, WebVTT, plain text, and JSON cues. Send SRT or VTT text (auto-detected) - or a JSON cues array [{start,end,text}] with times in ms - and the target format. Deterministic, pure CPU.",
+      "Convert subtitles between SRT, WebVTT, plain text, and JSON cues. Send SRT or VTT text (auto-detected) (or a JSON cues array [{start,end,text}] with times in ms) and the target format. Deterministic, pure CPU.",
     tags: ["srt", "vtt", "subtitles", "captions", "convert", "webvtt"],
     discovery: {
       bodyType: "json",
@@ -738,7 +738,7 @@ const conversion = [
   {
     route: "POST /api/ics-parse", name: "iCalendar parse (.ics)", slug: "ics-parse", category: "conversion", price: "$0.001",
     description:
-      "Parse iCalendar (.ics) text into structured JSON events: summary, start/end, location, organizer, attendees, status, and RRULE. Optional bounded recurrence expansion (expand:true, capped occurrences). Deterministic, pure CPU - send the ICS text, not a URL.",
+      "Parse iCalendar (.ics) text into structured JSON events: summary, start/end, location, organizer, attendees, status, and RRULE. Optional bounded recurrence expansion (expand:true, capped occurrences). Deterministic, pure CPU: send the ICS text, not a URL.",
     tags: ["ics", "icalendar", "calendar", "vevent", "rrule", "parse", "convert"],
     discovery: {
       bodyType: "json",
@@ -1134,7 +1134,7 @@ function percentile(sorted, p) {
 const math = [
   {
     route: "POST /api/calc", name: "Calculator", slug: "calc", aliases: ["add-two-numbers", "sum-two-numbers", "subtract", "divide", "fraction", "divided-by", "calculate", "calculator"], category: "math", price: "$0.001",
-    description: "Safely evaluate an arithmetic expression (+ - * / % ^ and parentheses). No code execution - a real parser, not eval.",
+    description: "Safely evaluate an arithmetic expression (+, -, *, /, %, ^ and parentheses). No code execution: a real parser, not eval.",
     tags: ["calc", "math", "expression", "arithmetic"],
     discovery: { bodyType: "json", input: { expr: "2 + 3 * (4 - 1) ^ 2" }, inputSchema: { properties: { expr: { type: "string", maxLength: 1000 } }, required: ["expr"] }, output: { example: { result: 29 } } },
     handler: (i) => {
@@ -1171,7 +1171,7 @@ const math = [
   },
   {
     route: "POST /api/unit-convert", name: "Unit convert", slug: "unit-convert", aliases: ["kilometres", "metres", "litres", "statute-miles", "horsepower", "kilowatts", "altitude", "elevation"], category: "math", price: "$0.001",
-    description: "Convert a value between units of length, mass, temperature, volume, area, speed, time, data, pressure, energy, power, angle, frequency - every unit the retired convert-* endpoints handled (e.g. miles, kilometers, kilograms, pounds, stones, us-gallons, liters, fahrenheit, psi, bar, kilopascals, kilowatt-hours, joules, btu, horsepower, and imperial Russian versts, sazhens, arshins, poods and funts).",
+    description: "Convert a value between units of length, mass, temperature, volume, area, speed, time, data, pressure, energy, power, angle, frequency: every unit the retired convert-* endpoints handled (e.g. miles, kilometers, kilograms, pounds, stones, us-gallons, liters, fahrenheit, psi, bar, kilopascals, kilowatt-hours, joules, btu, horsepower, and imperial Russian versts, sazhens, arshins, poods and funts).",
     // The category tags are joined by the most-queried unit words so lexical
     // search surfaces ("convert miles to kilometers" via /api/find and the MCP
     // search_tools) rank this tool where the retired pairwise convert-* slugs

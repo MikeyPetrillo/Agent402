@@ -1376,8 +1376,8 @@ export function fitChallenge(slim, description, declare, max = CHALLENGE_VARIABL
 // boundary first, then an aside the cut left open ("metered (pay") is dropped
 // whole, then a dangling separator or connective, and a cut inside a clause
 // backs off to its last connective ("guard with signed" -> "guard"), so
-// "Chat completions - metered (pay what the call costs)" reads
-// "Chat completions - metered".
+// "Chat completions: metered (pay what the call costs)" reads
+// "Chat completions: metered".
 export const SERVICE_NAME_MAX = 32;
 const cleanServiceName = (raw) => String(raw ?? "").replace(/[\u2192\u2794\u27a1]/g, "->").replace(/[^\x20-\x7e]/g, "").replace(/\s+/g, " ").trim();
 export function x402ServiceName(raw) {

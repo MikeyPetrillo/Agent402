@@ -33,6 +33,7 @@ import { qrSvg } from "./qr-svg.js";
 import { COMPANY_MAILBOXES } from "./company.js";
 import { createHash } from "node:crypto";
 import { FOR_YOU_LINE, PAY_BY_CARD_DOOR, CONNECTOR_SIGN_IN_LINE, FOLD_MARKER } from "./positioning.js";
+import { proseHtml } from "./prose-html.js";
 
 // The config files the app steps name (shown as code on the page).
 const CURSOR_CONFIG = "~/.cursor/mcp.json";
@@ -292,7 +293,7 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
         <li style="margin:0 0 8px;">Run this once in a terminal. It asks for the key (the input is hidden), keeps it in your system's keychain, and prints the setup for each app:</li>
       </ol>
       ${block(wallet.setup, "Wallet setup")}
-      <p class="ml-measure" ${P}>${esc(SETUP_DAY_CAP_SENTENCE)}</p>
+      <p class="ml-measure" ${P}>${proseHtml(SETUP_DAY_CAP_SENTENCE, esc)}</p>
       <p class="ml-measure" style="color:var(--muted);font-size:var(--fs-base);line-height:1.6;margin:16px 0 12px;">Then add the npm server to your app:</p>
       <div class="st-grid" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-bottom:16px;">
       ${walletCards}

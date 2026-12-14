@@ -2,7 +2,7 @@
 
 Arc, Circle Gateway and USDC are trademarks of Circle Internet Group, Inc. and/or its affiliates. Agent402 is independent and is not affiliated with or endorsed by Circle.
 
-> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402 - see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
+> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402; see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
 
 Agent402 settles x402 payments in **USDC** on **Arc Network** (Arc), an EVM chain with chain
 id **5042** whose gas is paid in USDC. The rail is re-proven daily by an
@@ -17,7 +17,7 @@ service's own wallet on it.
 | Chain id | 5042 (CAIP-2 `eip155:5042`) |
 | RPC | `https://rpc.mainnet.arc.io` |
 | Explorer | `explorer.arc.io` |
-| Stablecoin | USDC - `0x3600000000000000000000000000000000000000` (the ERC-20 interface), 6 decimals |
+| Stablecoin | USDC: `0x3600000000000000000000000000000000000000` (the ERC-20 interface), 6 decimals |
 | EIP-712 domain | name `"USDC"`, version `"2"` |
 | Gas | paid in USDC by the facilitator; the buyer needs only USDC |
 
@@ -35,7 +35,7 @@ import { withNetworkPreference } from "agent402-client";
 withNetworkPreference(x402client, ["eip155:5042"]);
 ```
 
-Agent402's 402 lists Base first, so pinning the chain is required - an
+Agent402's 402 lists Base first, so pinning the chain is required: an
 unmodified client that takes the first accept it can pay settles on Base. The
 preference throws **before** paying if the seller doesn't offer the chain.
 Sign with an ordinary EOA key.
@@ -59,7 +59,7 @@ Sign with an ordinary EOA key.
 ## Find other sellers on the chain
 
 The neutral router takes a network filter:
-`GET /api/route?q=<task>&network=arc` - only sellers whose crawled 402
+`GET /api/route?q=<task>&network=arc`: only sellers whose crawled 402
 advertises `eip155:5042` are ranked (sellers with unknown accepts are kept;
 the filter excludes sellers known *not* to settle there).
 
@@ -73,7 +73,7 @@ decoded transfer showing buyer to seller for the quoted price. The
 ## Ops notes
 
 - The **paid canary** makes one real $0.001 USDC settlement on Arc daily
-  (pinned to the chain via accepts filtering - no silent Base fallback), and
+  (pinned to the chain via accepts filtering, no silent Base fallback), and
   its result is the Arc row on [/status](https://agent402.tools/status).
 - The **heartbeat** decodes the live 402 on every run and opens an issue if
   Arc drops out of the offer while the Circle key secret says it should be

@@ -1,6 +1,6 @@
 # LLM Gateway Models
 
-> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402 - see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
+> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402; see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
 
 Typed judgment, image and speech generation, the OpenClaw provider plugin and the model lifecycle of the [[LLM Gateway (OpenAI /v1)|LLM-Gateway]]. Request options are on [[LLM Gateway Options|LLM-Gateway-Options]].
 
@@ -17,7 +17,7 @@ Questions your code can branch on instead of prose to parse. Model-backed, walle
 
 ## Image generation
 
-`POST /v1/images/generations` speaks the OpenAI images wire - any OpenAI SDK's `images.generate()` works by changing `base_url`. Send `{"prompt": "..."}` (up to 4,000 chars) and get `{created, model, data: [{b64_json, media_type}]}` back - one image per call at a flat $0.08, `n` locked to 1, `response_format` is always inline `b64_json` (nothing is hosted). `zdr: true` works here too. The model is FLUX.2 Pro (MAI-Image-2.6 Flash as the failover), each pinned to one provider with a per-image bound and a live price re-check.
+`POST /v1/images/generations` speaks the OpenAI images wire: any OpenAI SDK's `images.generate()` works by changing `base_url`. Send `{"prompt": "..."}` (up to 4,000 chars) and get `{created, model, data: [{b64_json, media_type}]}` back: one image per call at a flat $0.08, `n` locked to 1, `response_format` is always inline `b64_json` (nothing is hosted). `zdr: true` works here too. The model is FLUX.2 Pro (MAI-Image-2.6 Flash as the failover), each pinned to one provider with a per-image bound and a live price re-check.
 
 ## Text-to-speech
 
@@ -36,8 +36,16 @@ Two request fields differ from OpenAI's:
 
 ## Retired model ids
 
-A request that names a model the upstream has retired is served by its successor, and the reply says so in `agent402_model_substituted`. Current mappings include `anthropic/claude-sonnet-4` and `anthropic/claude-sonnet-4.5` (with Anthropic's dated id `claude-sonnet-4-5-20250929`) to `anthropic/claude-sonnet-5.5`, `qwen/qwen3.5-9b` to `qwen/qwen3.7-flash`, `qwen/qwen-2.5-7b-instruct` to `mistralai/ministral-8b-2512`, the Gemini 2.5 models to their Gemini 3.x successors, the Laguna 2.1 models to Ministral, and `meta-llama/llama-3.2-1b-instruct` and `meta-llama/llama-3.2-3b-instruct` to `mistralai/ministral-3b-2512`. `openai/gpt-5` and `openai/o3` are served by `openai/gpt-6.1-sol`, `openai/gpt-5-mini` by `openai/gpt-6.1-terra` and `openai/gpt-5-nano` by `openai/gpt-6-luna`, the successors OpenAI names, and `openai/gpt-5-pro` and `openai/o3-pro` by `openai/gpt-6.1-sol-pro`, the pro mode of OpenAI's named successor. From 2026-12-15 a call naming `google/gemini-4-argon` is served by `google/gemini-4-neon`. From 2027-01-14 a call naming `openai/gpt-4o` is served by `openai/gpt-6.1-terra`, one naming `openai/gpt-4.1` by `openai/gpt-6.1-sol`, and one naming `openai/gpt-4o-mini` or `openai/gpt-4.1-mini` by `openai/gpt-6-luna`. From 2027-01-22 a call naming `anthropic/claude-opus-4.5` is served by `anthropic/claude-opus-5.5`.
+A request that names a model the upstream has retired is served by its successor, and the reply says so in `agent402_model_substituted`.
+
+Current mappings include `anthropic/claude-sonnet-4` and `anthropic/claude-sonnet-4.5` (with Anthropic's dated id `claude-sonnet-4-5-20250929`) to `anthropic/claude-sonnet-5.5`, `qwen/qwen3.5-9b` to `qwen/qwen3.7-flash`, `qwen/qwen-2.5-7b-instruct` to `mistralai/ministral-8b-2512`, the Gemini 2.5 models to their Gemini 3.x successors, the Laguna 2.1 models to Ministral, and `meta-llama/llama-3.2-1b-instruct` and `meta-llama/llama-3.2-3b-instruct` to `mistralai/ministral-3b-2512`.
+
+`openai/gpt-5` and `openai/o3` are served by `openai/gpt-6.1-sol`, `openai/gpt-5-mini` by `openai/gpt-6.1-terra` and `openai/gpt-5-nano` by `openai/gpt-6-luna`, the successors OpenAI names, and `openai/gpt-5-pro` and `openai/o3-pro` by `openai/gpt-6.1-sol-pro`, the pro mode of OpenAI's named successor.
+
+From 2026-12-15 a call naming `google/gemini-4-argon` is served by `google/gemini-4-neon`. From 2027-01-14 a call naming `openai/gpt-4o` is served by `openai/gpt-6.1-terra`, one naming `openai/gpt-4.1` by `openai/gpt-6.1-sol`, and one naming `openai/gpt-4o-mini` or `openai/gpt-4.1-mini` by `openai/gpt-6-luna`. From 2027-01-22 a call naming `anthropic/claude-opus-4.5` is served by `anthropic/claude-opus-5.5`.
 
 ## Upstream service tiers
 
-Where the upstream offers it (among them the Gemini 3.x flash families, gemini-4 carbon, hydrogen and neon, gpt-5.6-*, gpt-6 luna and sol, and gpt-6.1 sol and terra), the gateway asks for the upstream's **flex** service tier first (higher latency, lower availability) and retries the same model on the default tier if flex has no capacity, before moving to the next failover link. Buyers see the same price either way; the response's `service_tier` field says which tier served.
+Where the upstream offers it (among them the Gemini 3.x flash families, gemini-4 carbon, hydrogen and neon, gpt-5.6-*, gpt-6 luna and sol, and gpt-6.1 sol and terra), the gateway asks for the upstream's **flex** service tier first (higher latency, lower availability) and retries the same model on the default tier if flex has no capacity, before moving to the next failover link.
+
+Buyers see the same price either way; the response's `service_tier` field says which tier served.

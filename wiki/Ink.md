@@ -1,6 +1,6 @@
 # Ink (USDC)
 
-> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402 - see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
+> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402; see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
 
 Agent402 settles x402 payments in **USDC** on **Ink**, an OP Stack L2 with
 chain id **57073**. The rail is re-proven daily by an automated on-chain
@@ -14,7 +14,7 @@ chain's sellers and the service's own wallet on it.
 | Chain id | 57073 (CAIP-2 `eip155:57073`) |
 | RPC | `https://rpc-gel.inkonchain.com` (also `https://rpc-qnd.inkonchain.com`) |
 | Explorer | `explorer.inkonchain.com` |
-| Stablecoin | USDC (native, 6 decimals) - `0x2D270e6886d130D724215A266106e6832161EAEd` |
+| Stablecoin | USDC (native, 6 decimals): `0x2D270e6886d130D724215A266106e6832161EAEd` |
 | EIP-712 domain | name `"USDC"`, version `"2"` |
 | Gas | paid in ETH by the facilitator; the buyer needs only USDC |
 
@@ -32,7 +32,7 @@ import { withNetworkPreference } from "agent402-client";
 withNetworkPreference(x402client, ["eip155:57073"]);
 ```
 
-Agent402's 402 lists Base first, so pinning the chain is required - an
+Agent402's 402 lists Base first, so pinning the chain is required: an
 unmodified client that takes the first accept it can pay settles on Base. The
 preference throws **before** paying if the seller doesn't offer the chain.
 
@@ -47,7 +47,7 @@ preference throws **before** paying if the seller doesn't offer the chain.
 ## Find other sellers on the chain
 
 The neutral router takes a network filter:
-`GET /api/route?q=<task>&network=ink` - only sellers whose crawled 402
+`GET /api/route?q=<task>&network=ink`: only sellers whose crawled 402
 advertises `eip155:57073` are ranked (sellers with unknown accepts are kept;
 the filter excludes sellers known *not* to settle there).
 

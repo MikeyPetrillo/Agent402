@@ -10,53 +10,36 @@
 // page that types the exception would be wrong the day the tier is switched
 // off. Derive both from the same function the router reads.
 import { svmUnprovenAllowanceAtomic } from "./solana-buyer.js";
-import { baseUnprovenAllowanceUsd, baseUnprovenSellerDailyUsd, baseUnprovenLaneDailyUsd, evmUnprovenAllowanceByChain } from "./base-unproven.js";
+import { baseUnprovenAllowanceUsd, evmUnprovenAllowanceByChain } from "./base-unproven.js";
 import { ROUTE_ORDER, routeTiebreakProse } from "./route-order.js";
-import { usdFigure } from "./price-usd.js";
 
 /** The unproven-tier ceiling in dollars, or 0 when the tier is disabled. */
 export function unprovenAllowanceUsd() {
   return Number(svmUnprovenAllowanceAtomic()) / 1e6;
 }
 
-const usd = usdFigure;
-
 /**
  * One sentence about what a seller must prove to be paid by our router.
- * Reads as an absolute only when the exception is actually switched off.
+ * Reads as an absolute only when the exception is actually switched off. It
+ * names the chains the unproven tier runs on, never its ceilings or caps: public
+ * text says that the tier is bounded, not the figures that bound it (a seller
+ * reads its own lane and cap on its seller-trust answer).
  */
 export function routingProofSentence() {
-  const sol = unprovenAllowanceUsd();
-  const base = baseUnprovenAllowanceUsd();
-  const baseDay = base > 0 ? baseUnprovenSellerDailyUsd() : null;
-  const baseLane = base > 0 ? baseUnprovenLaneDailyUsd() : null;
-  const tiers = [];
-  // One figure when both ceilings match ("$0.01 a call on Base and on Solana"),
-  // so the sentence does not read like a repeated typo. Base's per-seller
-  // daily cap rides with Base's figure.
-  if (base > 0 && sol > 0 && usd(base) === usd(sol) && !baseDay && !baseLane) tiers.push(`${usd(base)} a call on Base and on Solana`);
-  else {
-    // Base's daily caps ride with Base's figure: per seller, then the lane's total.
-    const caps = [baseDay ? `at most ${usd(baseDay)} a day per seller` : "", baseLane ? `${usd(baseLane)} a day in all` : ""].filter(Boolean).join(", ");
-    if (base > 0) tiers.push(`${usd(base)} a call on Base${caps ? ` (${caps})` : ""}`);
-    if (sol > 0) tiers.push(`${usd(sol)} a call on Solana`);
-  }
-  // The other EVM chains the operator lists share one ceiling and Base's
-  // daily caps (one day across chains).
-  const others = Object.entries(evmUnprovenAllowanceByChain());
-  if (others.length) {
-    const names = others.map(([c]) => c[0].toUpperCase() + c.slice(1));
-    const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0];
-    tiers.push(`${usd(others[0][1])} a call on ${list}`);
-  }
-  if (!tiers.length) return "Sellers are routable on proven on-chain settlement.";
-  return `Sellers are routable on proven on-chain settlement, with one exception: a seller with no settlement history yet is tried only after every proven candidate, capped at ${tiers.length > 2 ? `${tiers.slice(0, -1).join(", ")} and ${tiers[tiers.length - 1]}` : tiers.join(" and ")}, and flagged unproven on the receipt.`;
+  const chains = [];
+  if (baseUnprovenAllowanceUsd() > 0) chains.push("Base");
+  if (unprovenAllowanceUsd() > 0) chains.push("Solana");
+  // The other EVM chains the operator lists share Base's tier.
+  for (const [c] of Object.entries(evmUnprovenAllowanceByChain())) chains.push(c[0].toUpperCase() + c.slice(1));
+  if (!chains.length) return "Sellers are routable on proven on-chain settlement.";
+  const list = chains.length > 1 ? `${chains.slice(0, -1).join(", ")} and ${chains[chains.length - 1]}` : chains[0];
+  return `Sellers are routable on proven on-chain settlement, with one exception: on ${list}, a seller with no settlement history yet is tried only after every proven candidate, under a small per-call ceiling, and flagged unproven on the receipt.`;
 }
 
 /**
  * How the router orders candidates, written once. The order is the comparator
  * in routeQuery (src/x402-index.js): lexical match score, then crawl health,
- * then distinct payers measured over the last 30 days, then the cheapest known
+ * then distinct payers (src/route-order.js), then the cheapest known
  * price; a judgment model (src/tool-judge.js) may then pick one candidate from
  * that shortlist or decline them all, and when it is not consulted the
  * shortlist order stands. Pages used to type three different versions of this

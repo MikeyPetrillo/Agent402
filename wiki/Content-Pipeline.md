@@ -32,7 +32,9 @@ Prices and each route's chains are on [`/api/pricing`](https://agent402.tools/ap
 
 ## Slow stages
 
-A route runs as a job when its `/api/pricing` row has an `async` block (`src/slow-routes.js`, `src/async-jobs.js`). `research` requires `Prefer: respond-async` or `Prefer: wait=<maxSeconds>` and answers a paid call with neither 400 before payment. `v1-images-fast` and `v1-images-pro` take `Prefer: respond-async` on request. The other stages answer on the connection. agent402-client sends the header where the row recommends it and collects the job.
+A route runs as a job when its `/api/pricing` row has an `async` block (`src/slow-routes.js`, `src/async-jobs.js`). `research` requires `Prefer: respond-async` or `Prefer: wait=<maxSeconds>` and answers a paid call with neither 400 before payment. `v1-images-fast` and `v1-images-pro` take `Prefer: respond-async` on request.
+
+The other stages answer on the connection. agent402-client sends the header where the row recommends it and collects the job.
 
 ## Paying for a pipeline
 

@@ -54,10 +54,9 @@ Operated by [Havok Holdings LLC](https://havok.holdings) · [Live](https://agent
 > **Selling an x402 API?** List it on the index for free at
 > [`/sell`](https://agent402.tools/sell) (`POST /api/index/register`:
 > self-serve, no signup, 0% take). The router sends buyers to a seller once its
-> routes show settled payments from several independent buyers; calls priced at
-> $0.05 or less on Base (up to $0.25 a day per seller and $5.00 a day in all) or
-> $0.01 or less on Solana can be tried before that, marked unproven on the
-> buyer's receipt.
+> routes show settled payments from independent buyers; a low-priced call can be
+> tried before that, under a small cap and marked unproven on the buyer's
+> receipt.
 > Charging crawlers on your own site instead?
 > [`agent402-tollbooth`](tollbooth) puts a 402 gate in front of it.
 >
@@ -222,11 +221,11 @@ More: [Paying with MPP](https://github.com/MikeyPetrillo/Agent402/wiki/Paying-wi
 The long reference lives in the [wiki](https://github.com/MikeyPetrillo/Agent402/wiki), one page per subject:
 
 - **Catalog:** every tool category with example slugs, the proof-of-work tier and the catalog endpoints: [wiki/Tool-Catalog](https://github.com/MikeyPetrillo/Agent402/wiki/Tool-Catalog#whats-in-the-catalog-500-tools).
-- **LLM gateway (`/v1`):** The gateway is an Agent402 service: it prices each call before it runs (a flat tier price, or a quote from the request on the metered routes), routes `auto` chat calls to a model chosen for the task, falls back to the next model on a chat tier when one fails, and signs a receipt for each settled paid answer. Every route and price: [wiki/LLM-Gateway](https://github.com/MikeyPetrillo/Agent402/wiki/LLM-Gateway#llm-gateway-v1---chat-embeddings-rerank-images-speech--finished-reports-pay-per-call).
+- **LLM gateway (`/v1`):** The gateway is an Agent402 service: it prices each call before it runs (a flat tier price, or a quote from the request on the metered routes), routes `auto` chat calls to a model chosen for the task, falls back to the next model on a chat tier when one fails, and signs a receipt for each settled paid answer. Every route and price: [wiki/LLM-Gateway](https://github.com/MikeyPetrillo/Agent402/wiki/LLM-Gateway#llm-gateway-v1-chat-embeddings-rerank-images-speech-and-finished-reports-pay-per-call).
 - **Reports and monitors:** reports and recurring monitors sold by card: [wiki/Reports-and-Monitors](https://github.com/MikeyPetrillo/Agent402/wiki/Reports-and-Monitors#for-humans-reports-and-monitors).
-- **Decide:** describe a job, get a priced plan, run it: [wiki/Decide](https://github.com/MikeyPetrillo/Agent402/wiki/Decide#decide---describe-the-job-get-the-plan).
-- **Skill packs:** multi-tool workflows callable as one request or an MCP prompt: [wiki/Skill-Packs](https://github.com/MikeyPetrillo/Agent402/wiki/Skill-Packs#skill-packs---80-multi-tool-workflows).
-- **Index and router:** Find, Route and the seller leaderboard over the whole x402 ecosystem: [wiki/x402-Index-and-Router](https://github.com/MikeyPetrillo/Agent402/wiki/x402-Index-and-Router#x402-index---find--route--leaderboard).
+- **Decide:** describe a job, get a priced plan, run it: [wiki/Decide](https://github.com/MikeyPetrillo/Agent402/wiki/Decide#decide-describe-the-job-get-the-plan).
+- **Skill packs:** multi-tool workflows callable as one request or an MCP prompt: [wiki/Skill-Packs](https://github.com/MikeyPetrillo/Agent402/wiki/Skill-Packs#skill-packs-80-multi-tool-workflows).
+- **Index and router:** Find, Route and the seller leaderboard over the whole x402 ecosystem: [wiki/x402-Index-and-Router](https://github.com/MikeyPetrillo/Agent402/wiki/x402-Index-and-Router#x402-index-find--route--leaderboard).
 - **Live payments view:** the `services/live` settlement visualizer: [wiki/Architecture](https://github.com/MikeyPetrillo/Agent402/wiki/Architecture#live-payments-view-serviceslive).
 - **Adapters:** drop-in tools for the major agent frameworks: [wiki/Adapters](https://github.com/MikeyPetrillo/Agent402/wiki/Adapters#plug-into-your-agent-framework-zero-dep-adapters).
 - **Add a tool:** a tool definition in about 15 lines: [wiki/Contributing](https://github.com/MikeyPetrillo/Agent402/wiki/Contributing#add-your-own-tool-15-lines).

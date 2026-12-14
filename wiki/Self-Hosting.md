@@ -1,6 +1,6 @@
 # Self-Hosting
 
-> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402 - see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
+> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402; see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
 
 Run Agent402 on your own infrastructure for full control over pricing, data, rate limits, and uptime.
 
@@ -103,13 +103,13 @@ TARGET_URL=http://localhost:3000 node scripts/test-all.js
 
 ## Optional: charge per call with x402
 
-The same server can require payment per call - useful if you host a public
+The same server can require payment per call: useful if you host a public
 instance. Payments are the default posture: a bare `npm start` **fails closed**,
-exiting unless `WALLET_ADDRESS` is set - running without payments is the
+exiting unless `WALLET_ADDRESS` is set: running without payments is the
 explicit opt-in (`FREE_MODE=true npm start`). To charge, set `WALLET_ADDRESS`
 + CDP facilitator keys (free at [portal.cdp.coinbase.com](https://portal.cdp.coinbase.com))
 and agents pay in USDC on Base (or Solana, Polygon, Arbitrum One, Monad, Celo, Arc, Ink, Stellar,
-Algorand - or USDG on Robinhood Chain via `PAYMENT_NETWORKS=…,robinhood` +
+Algorand, or USDG on Robinhood Chain via `PAYMENT_NETWORKS=…,robinhood` +
 `ROBINHOOD_FACILITATOR_URL`) via standard x402 clients:
 
 Every 402 is valid under `@x402/core`'s own schemas (at most five tags, CI-checked
@@ -139,17 +139,17 @@ const res = await payFetch("https://agent402.tools/api/extract", {
 });
 ```
 
-**MPP dual-stack.** The paywall also speaks MPP (Machine Payments Protocol -
+**MPP dual-stack.** The paywall also speaks MPP (Machine Payments Protocol,
 the IETF-track `Payment` HTTP auth scheme from [tempoxyz/mpp](https://github.com/tempoxyz/mpp)):
 the same 402 carries a `WWW-Authenticate: Payment` challenge, `Authorization:
 Payment` credentials settle, and settled responses return a `Payment-Receipt`.
 MPP has two methods here: `evm` settles identically to x402 (EIP-3009 USDC,
 same facilitator, same price); `tempo` settles natively via
 [Tempo](https://tempo.com)'s own relay (TIP-1034/TIP-20, no x402 facilitator
-involved) - a genuinely separate settlement path, set `TEMPO_API_KEY` to
+involved), a genuinely separate settlement path; set `TEMPO_API_KEY` to
 enable it. An [`mppx`](https://www.npmjs.com/package/mppx) client works out
 of the box for either method; set `MPP_SECRET_KEY` to enable the shim on your
-own instance. Same URL either way - the buyer's client picks the dialect.
+own instance. Same URL either way: the buyer's client picks the dialect.
 
 Agents without a wallet still use every pure-CPU tool by solving a single-use
 sha256 proof-of-work (a fraction of a second on a laptop; the MCP servers do it automatically). Details:

@@ -30,6 +30,7 @@ const listJoin = (a) => (a.length < 2 ? a.join("") : `${a.slice(0, -1).join(", "
 const ROUTER_CHAIN_SENTENCE = `When the router buys from a seller to resell the result to an agent, it pays the seller on the chain the agent paid on, so it reaches you only on chains you accept; it holds spending wallets for ${listJoin(ROUTER_PAY_CHAINS)}.`;
 
 import { REPO_URL } from "./repo-link.js";
+import { proseHtml } from "./prose-html.js";
 const REPO = REPO_URL;
 
 const COSTS = [
@@ -123,12 +124,12 @@ function costRow([label, value, tone]) {
 const formHtml = `
   <div id="list-api" style="border:1px solid var(--hairline);border-top:none;background:var(--paper);padding:18px 20px;border-radius:var(--radius);">
     <div style="font-weight:800;font-size:var(--fs-base);margin-bottom:8px;color:var(--ink);">Register in one call</div>
-    <label for="reg-origin" style="display:block;font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);text-transform:uppercase;letter-spacing:.08em;margin-bottom:6px;">Your API's origin</label>
+    <label for="reg-origin" style="display:block;font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);text-transform:uppercase;letter-spacing:.08em;margin-bottom:6px;">Your API's origin, or its path for an app under one</label>
     <div style="display:flex;gap:10px;">
       <input id="reg-origin" type="url" placeholder="https://api.example.com" style="flex:1;font-family:var(--font-mono);font-size:var(--fs-sm);padding:9px 12px;border:1px solid var(--hairline);background:var(--paper);color:var(--ink);">
       <button class="btn btn-primary btn-sm" id="reg-go">Submit</button>
     </div>
-    <div id="reg-out" role="status" aria-live="polite" style="font-size:var(--fs-sm);line-height:1.5;color:var(--muted);margin-top:8px;">We probe your origin and list you if it answers; an app under a path registers with that path.</div>
+    <div id="reg-out" role="status" aria-live="polite" style="font-size:var(--fs-sm);line-height:1.5;color:var(--muted);margin-top:8px;"></div>
     <p style="font-size:var(--fs-sm);line-height:1.5;color:var(--faint);margin:10px 0 0;">Speak MPP? Register on the <a href="/mpp-marketplace#list-api" style="color:var(--muted);">MPP marketplace →</a></p>
   </div>
   <script src="/js/reg-form.js"></script>`;
@@ -203,21 +204,21 @@ table{border-collapse:collapse;width:100%}
 
   const costsHtml = COSTS.map(costRow).join("");
   const registerStepsHtml = REGISTER_STEPS.map(([n, t, b]) =>
-    `<li style="display:grid;grid-template-columns:52px 1fr;gap:14px;padding:20px 22px;border-bottom:1px solid var(--hairline);"><span style="font-family:var(--font-mono);font-weight:700;font-size:var(--fs-sm);color:var(--accent);">${esc(n)}</span><div><h3 style="font-weight:600;font-size:var(--fs-lg);margin:0 0 7px;color:var(--ink);">${esc(t)}</h3><p style="font-size:var(--fs-md);line-height:1.6;color:var(--muted);margin:0;">${esc(b)}</p></div></li>`
+    `<li style="display:grid;grid-template-columns:52px 1fr;gap:14px;padding:20px 22px;border-bottom:1px solid var(--hairline);"><span style="font-family:var(--font-mono);font-weight:700;font-size:var(--fs-sm);color:var(--accent);">${esc(n)}</span><div><h3 style="font-weight:600;font-size:var(--fs-lg);margin:0 0 7px;color:var(--ink);">${esc(t)}</h3><p style="font-size:var(--fs-md);line-height:1.6;color:var(--muted);margin:0;">${proseHtml(b, esc)}</p></div></li>`
   ).join("");
   const surfacesHtml = SURFACES.map(([t, b, ref]) =>
-    `<tr style="border-bottom:1px solid var(--hairline);"><th scope="row" style="text-align:left;font-weight:700;padding:16px 20px;color:var(--ink);width:220px;font-size:var(--fs-base);">${esc(t)}</th><td style="padding:16px 20px;color:var(--muted);font-size:var(--fs-md);line-height:1.55;">${esc(b)}</td><td style="padding:16px 20px;text-align:right;"><code style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--ink);background:var(--card-zebra);padding:5px 9px;white-space:nowrap;">${esc(ref)}</code></td></tr>`
+    `<tr style="border-bottom:1px solid var(--hairline);"><th scope="row" style="text-align:left;font-weight:700;padding:16px 20px;color:var(--ink);width:220px;font-size:var(--fs-base);">${esc(t)}</th><td style="padding:16px 20px;color:var(--muted);font-size:var(--fs-md);line-height:1.55;">${proseHtml(b, esc)}</td><td style="padding:16px 20px;text-align:right;"><code style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--ink);background:var(--card-zebra);padding:5px 9px;white-space:nowrap;">${esc(ref)}</code></td></tr>`
   ).join("");
   const sellerToolsHtml = SELLER_TOOLS.map(([slug, what]) =>
     `<tr style="border-bottom:1px solid var(--hairline);"><th scope="row" style="text-align:left;font-weight:400;padding:14px 18px;vertical-align:top;"><a href="/tools/${slug}" class="ml-tap-up" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);white-space:nowrap;">${esc(slug)}</a></th><td style="padding:14px 18px;color:var(--muted);font-size:var(--fs-md);line-height:1.5;">${esc(what)}</td><td style="padding:14px 18px;text-align:right;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);white-space:nowrap;vertical-align:top;">${price(slug) ? esc(price(slug)) : ""}</td></tr>`
   ).join("");
   const verdictsHtml = NEW_SELLER_VERDICTS.map(([code, todo]) =>
-    `<tr style="border-bottom:1px solid var(--hairline);"><th scope="row" style="text-align:left;vertical-align:top;font-weight:400;padding:14px 18px;"><code style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--ink);background:var(--card-zebra);padding:4px 8px;white-space:nowrap;">${esc(code)}</code></th><td style="padding:14px 18px;color:var(--muted);font-size:var(--fs-sm);line-height:1.55;vertical-align:top;">${esc(DISPATCH_REASONS[code] || "")}</td><td style="padding:14px 18px;color:var(--ink);font-size:var(--fs-sm);line-height:1.55;vertical-align:top;">${esc(todo)}</td></tr>`
+    `<tr style="border-bottom:1px solid var(--hairline);"><th scope="row" style="text-align:left;vertical-align:top;font-weight:400;padding:14px 18px;"><code style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--ink);background:var(--card-zebra);padding:4px 8px;white-space:nowrap;">${esc(code)}</code></th><td style="padding:14px 18px;color:var(--muted);font-size:var(--fs-sm);line-height:1.55;vertical-align:top;">${esc(DISPATCH_REASONS[code] || "")}</td><td style="padding:14px 18px;color:var(--ink);font-size:var(--fs-sm);line-height:1.55;vertical-align:top;">${proseHtml(todo, esc)}</td></tr>`
   ).join("");
   // Each answer is one click away; the #earn answer, which the cost panel
   // links, is served open.
   const faqHtml = FAQS.map(({ id, q, a, links }) =>
-    `<article${id ? ` id="${id}"` : ""} style="border-bottom:1px solid var(--hairline);"><details class="sl-faq"${id === "earn" ? " open" : ""}><summary><h3 style="font-weight:600;font-size:var(--fs-lg);margin:0;color:var(--ink);">${esc(q)}</h3><span class="sl-faq-mark" aria-hidden="true">+</span></summary><p style="font-size:var(--fs-base);line-height:1.65;color:var(--muted);margin:0;padding:0 0 22px;">${esc(a)}</p>${links ? `<p class="ml-meta" style="font-family:var(--font-mono);font-size:var(--fs-xs);margin:-12px 0 0;padding:0 0 22px;">${links.map(([href, label]) => `<span><a href="${esc(href)}"${href.startsWith("http") ? ' rel="noopener"' : ""} class="ml-tap" style="color:var(--muted);">${esc(label)} ${href.startsWith("http") ? "↗" : "→"}</a></span>`).join("")}</p>` : ""}</details></article>`
+    `<article${id ? ` id="${id}"` : ""} style="border-bottom:1px solid var(--hairline);"><details class="sl-faq"${id === "earn" ? " open" : ""}><summary><h3 style="font-weight:600;font-size:var(--fs-lg);margin:0;color:var(--ink);">${esc(q)}</h3><span class="sl-faq-mark" aria-hidden="true">+</span></summary><p style="font-size:var(--fs-base);line-height:1.65;color:var(--muted);margin:0;padding:0 0 22px;">${proseHtml(a, esc)}</p>${links ? `<p class="ml-meta" style="font-family:var(--font-mono);font-size:var(--fs-xs);margin:-12px 0 0;padding:0 0 22px;">${links.map(([href, label]) => `<span><a href="${esc(href)}"${href.startsWith("http") ? ' rel="noopener"' : ""} class="ml-tap" style="color:var(--muted);">${esc(label)} ${href.startsWith("http") ? "↗" : "→"}</a></span>`).join("")}</p>` : ""}</details></article>`
   ).join("");
   const h2 = (text, mb = 16) => `<h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 ${mb}px;color:var(--ink);">${text}</h2>`;
 
@@ -244,7 +245,7 @@ table{border-collapse:collapse;width:100%}
 </header>
 
 <section id="register" style="max-width:1180px;margin:0 auto;padding:60px 30px 0;">
-  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">$ POST /api/index/register</div>
+  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">$ <code>POST /api/index/register</code></div>
   ${h2("Five steps, no account", 26)}
   <div class="sl-2col ml-pair" style="display:grid;grid-template-columns:1.05fr .95fr;gap:var(--sp-4);">
     <ol style="margin:0;padding:0;list-style:none;background:var(--card);">${registerStepsHtml}</ol>
@@ -260,20 +261,20 @@ table{border-collapse:collapse;width:100%}
 </section>
 
 <section id="manifest" style="max-width:1180px;margin:0 auto;padding:60px 30px 0;">
-  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">$ GET /.well-known/x402</div>
+  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">$ <code>GET /.well-known/x402</code></div>
   ${h2("What the crawler reads", 16)}
-  <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0 0 22px;">Your x402 manifest at /.well-known/x402, the routes on the origin you register and their 402s; never your keys or funds. <a href="/crawler" style="color:var(--ink);">The crawler page</a> lists every read.</p>
+  <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0 0 22px;">Your x402 manifest at <code>/.well-known/x402</code>, the routes on the origin you register and their 402s; never your keys or funds. <a href="/crawler" style="color:var(--ink);">The crawler page</a> lists every read.</p>
   <details class="sl-details" style="border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);">
     <summary>Manifest format, with an example</summary>
     <div class="sl-2col" style="display:grid;grid-template-columns:1fr 1fr;gap:28px;align-items:start;padding:18px;border-top:1px solid var(--hairline);">
-      <div>${MANIFEST_RULES.map((p) => `<p class="ml-measure" style="font-size:var(--fs-md);line-height:1.6;color:var(--muted);margin:0 0 16px;">${esc(p)}</p>`).join("")}</div>
+      <div>${MANIFEST_RULES.map((p) => `<p class="ml-measure" style="font-size:var(--fs-md);line-height:1.6;color:var(--muted);margin:0 0 16px;">${proseHtml(p, esc)}</p>`).join("")}</div>
       ${codeBlock(MANIFEST_EXAMPLE, { label: "/.well-known/x402", name: "an example manifest", style: "margin:0" })}
     </div>
   </details>
 </section>
 
 <section style="max-width:1180px;margin:0 auto;padding:60px 30px 0;">
-  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">$ POST /api/route</div>
+  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">$ <code>POST /api/route</code></div>
   ${h2("How buyers reach you", 0)}
   <div class="ml-meta" style="margin:10px 0 14px;">${ROUTE_ORDER.map((o) => `<span>${esc(o.short)}</span>`).join("")}<span>then judged fit</span></div>
   <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0 0 28px;">Four places buyers find you; the router ranks matches in the order above.</p>
@@ -283,7 +284,7 @@ table{border-collapse:collapse;width:100%}
 </section>
 
 <section id="new-sellers" style="max-width:1180px;margin:0 auto;padding:60px 30px 0;">
-  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">$ GET /api/index?seller=&lt;your host&gt;</div>
+  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">$ <code>GET /api/index?seller=&lt;your host&gt;</code></div>
   ${h2("Listed, then paid")}
   <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0 0 28px;">Registering lists you at once. Router payment is the second gate, earned from real buyers past the <a href="#floor" style="color:var(--ink);">settlement floor</a> (see Get ranked); your seller-trust answer carries its exact gate.</p>
   <details class="sl-details" style="border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);">

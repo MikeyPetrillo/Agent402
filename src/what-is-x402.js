@@ -21,6 +21,7 @@ import { powCostPhrase } from "./pow.js";
 import { leaderboardCadence } from "./refresh-cadence.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 import { articleDates } from "./page-dates.js";
+import { proseHtml } from "./prose-html.js";
 const fmtUsd = (n) =>
   `$${Number(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -58,7 +59,7 @@ const FAQS = [
   ["What is the difference between x402 and MPP?", "They differ in wire format, not in economics. x402 carries payment requirements in a PAYMENT-REQUIRED header and the payment in a PAYMENT-SIGNATURE header; MPP uses standard HTTP authentication headers, WWW-Authenticate: Payment and Authorization: Payment, plus a Payment-Receipt on success. The price is the same either way, and Agent402 answers both on one route, so the buyer's client chooses."],
   ["What are agentic payments?", "Agentic payments are purchases made by software rather than people. An AI agent cannot sign up for twenty APIs, because it has no email, no credit card and no way to accept terms, but it can pay a fraction of a cent per call from its own wallet. The wallet is the identity, so there is nothing to register and no key to rotate."],
   ["Why was HTTP 402 unused for thirty years?", "HTTP reserved 402 Payment Required in 1997 as a placeholder for a digital cash system that never arrived. Card payments needed a redirect, a session and a human, none of which fit inside a single HTTP response. Stablecoins made a one-round-trip machine payment practical, so the status code finally has a payment system to describe."],
-  ["Do I need a wallet or crypto to call an x402 API?", `Not always. Some servers, including Agent402, offer a proof-of-work tier where your own machine solves a single-use sha256 puzzle instead of paying, costing ${powCostPhrase()}. On Agent402 that covers the tools marked computePayable on /api/pricing; every other tool is paid per call, and quotes its price in the 402 challenge before anything is charged.`],
+  ["Do I need a wallet or crypto to call an x402 API?", `Not always. Some servers, including Agent402, offer a proof-of-work tier where your own machine solves a single-use sha256 puzzle instead of paying, costing ${powCostPhrase()}. On Agent402 that covers the tools marked computePayable on <code>/api/pricing</code>; every other tool is paid per call, and quotes its price in the 402 challenge before anything is charged.`],
   ["Which blockchains settle x402 payments?", `It depends on the server. Agent402 settles x402 on ${RAIL_COUNT} chains: ${railList()}. Gas is sponsored by the facilitator on EVM chains, so callers need only the stablecoin.`],
   ["How do I sell an API over x402?", "Put an x402 paywall in front of your endpoint so unpaid requests answer 402 with your price and payment terms, then register the origin with a public index so buyers and routers can find you. See /sell for Agent402's own free, no-signup listing flow and how it prices routed calls."],
   ["Is an x402 payment refundable if the call fails?", `On a correctly implemented server the payment only completes alongside a successful response, so a failed x402 call is not charged; here a payment that lands late is repaid after on-chain proof. ${SETTLE_FIRST_SENTENCE}`],
@@ -153,7 +154,7 @@ table{border-collapse:collapse;width:100%}
   ).join("");
 
   const stepsHtml = STEPS.map(([n, t, b]) =>
-    `<div style="padding:22px 24px;border-bottom:1px solid var(--hairline);"><div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:9px;">${esc(n)}</div><h3 style="font-weight:600;font-size:var(--fs-lg);margin:0 0 8px;color:var(--ink);">${esc(t)}</h3><p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0;">${esc(b)}</p></div>`
+    `<div style="padding:22px 24px;border-bottom:1px solid var(--hairline);"><div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:9px;">${esc(n)}</div><h3 style="font-weight:600;font-size:var(--fs-lg);margin:0 0 8px;color:var(--ink);">${esc(t)}</h3><p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0;">${proseHtml(b, esc)}</p></div>`
   ).join("");
 
   const compareRowsHtml = COMPARE.map(([label, x, m]) =>
@@ -171,7 +172,7 @@ table{border-collapse:collapse;width:100%}
     : `<tr><td colspan="5" style="padding:20px 18px;color:var(--on-panel-faint);">unavailable: the leaderboard snapshot has not populated yet</td></tr>`;
 
   const faqHtml = FAQS.map(([q, a]) =>
-    `<article style="padding:26px 0;border-bottom:1px solid var(--hairline);"><h3 style="font-weight:600;font-size:var(--fs-lg);margin:0 0 12px;color:var(--ink);">${esc(q)}</h3><p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);margin:0;">${esc(a)}</p></article>`
+    `<article style="padding:26px 0;border-bottom:1px solid var(--hairline);"><h3 style="font-weight:600;font-size:var(--fs-lg);margin:0 0 12px;color:var(--ink);">${esc(q)}</h3><p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);margin:0;">${proseHtml(a, esc)}</p></article>`
   ).join("");
 
   const body = `
@@ -181,8 +182,10 @@ table{border-collapse:collapse;width:100%}
     <div class="wx-2col" style="display:grid;grid-template-columns:1.1fr .9fr;gap:50px;align-items:start;">
       <div>
         <h1 class="ml-h1-display">How <span style="color:var(--accent);">x402</span> settles a paid request</h1>
-        <p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 20px;"><strong style="color:var(--ink);font-weight:700;">x402 is an open protocol that lets software pay for a single HTTP request in stablecoins.</strong> The server answers <span style="font-family:var(--font-mono);font-size:var(--fs-lg);">402 Payment Required</span> with a price, the client signs a payment, and the same request completes. <strong style="color:var(--ink);font-weight:700;">MPP, the Machine Payments Protocol, is a second protocol for that same handshake</strong>, carried in standard HTTP authentication headers.</p>
-        <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0;">No subscription, no checkout page, no account. Both protocols are the wire underneath <a href="/agentic-finance" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">Agentic Finance</a>, agents that pay and get paid on their own; every term is defined in the <a href="/glossary" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">glossary</a>. New to all of it? Start with the <a href="/101" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">ten-minute 101</a>. For an explainer on each protocol, read ${guideLink(GUIDE_EXPLAINERS.x402, "What is x402?")} and ${guideLink(GUIDE_EXPLAINERS.mpp, "What is MPP?")} on ${GUIDE_SITE_NAME}.</p>
+        <p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 var(--sp-5);"><strong style="color:var(--ink);font-weight:700;">x402 is an open protocol that lets software pay for a single HTTP request in stablecoins.</strong> The server answers <span style="font-family:var(--font-mono);font-size:var(--fs-lg);">402 Payment Required</span> with a price, the client signs a payment, and the same request completes.</p>
+<p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 var(--sp-5);"><strong style="color:var(--ink);font-weight:700;">MPP, the Machine Payments Protocol, is a second protocol for that same handshake</strong>, carried in standard HTTP authentication headers.</p>
+        <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-3);">No subscription, no checkout page, no account. Both protocols are the wire underneath <a href="/agentic-finance" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">Agentic Finance</a>, agents that pay and get paid on their own; every term is defined in the <a href="/glossary" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">glossary</a>. New to all of it? Start with the <a href="/101" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">ten-minute 101</a>.</p>
+<p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0;">For an explainer on each protocol, read ${guideLink(GUIDE_EXPLAINERS.x402, "What is x402?")} and ${guideLink(GUIDE_EXPLAINERS.mpp, "What is MPP?")} on ${GUIDE_SITE_NAME}.</p>
       </div>
       <div style="border:1px solid var(--hairline);background:var(--panel);border-radius:var(--radius);">
         <div style="padding:12px 18px;border-bottom:1px solid var(--panel-rule-2);font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.08em;color:var(--on-panel-dim);">ON THIS PAGE</div>
@@ -247,7 +250,7 @@ PAYMENT-RESPONSE: eyJzdWNjZXNzIjp0cnVlLCJ0cmFuc2FjdGlvbiI6&hellip;
       <tbody>${railsRowsHtml}</tbody>
     </table>
   </div>
-  <p style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);margin:16px 0 0;">live from GET /api/stats · calls served for a stablecoin payment on each x402 chain, over either wire · the split by wire, and Tempo, are on <a href="/revenue" style="color:var(--muted);">/revenue</a></p>
+  <p style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);margin:16px 0 0;">live from <code>GET /api/stats</code> · calls served for a stablecoin payment on each x402 chain, over either wire · the split by wire, and Tempo, are on <a href="/revenue" style="color:var(--muted);">/revenue</a></p>
 </section>
 
 <section id="who" style="background:var(--panel);margin-top:64px;border-top:1px solid var(--hairline);border-bottom:1px solid var(--hairline);">

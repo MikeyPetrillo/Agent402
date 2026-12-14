@@ -2,6 +2,13 @@
   "note": "Purpose lines for docs/configuration.md (node scripts/gen-config-reference.js --write). vars: one line per environment variable src/ reads; notEnv: ALL_CAPS literals in src/ that are not settings this server reads, with the reason; patterns: names built at run time; defaults: the default the code falls back to where it is not a plain literal at the read site (a named constant, an expression or a branch), each checked against the code; withheldDefaults: variables whose default reads as a cost, printed as not listed; builtInDefaults: variables whose default is an outside party's endpoint, printed as built in. Never a configured value, a rate or a cost. Enforced by scripts/test-config-reference.js.",
   "scope": "the server that runs as node src/server.js (every file under src/). The facilitator service (facilitator/), the Cloudflare workers (workers/), the scripts and the published packages are separate programs with their own settings.",
   "notEnv": {
+    "AGENT402_ASYNC": "A setting of the agent402-mcp package, named in a changelog entry.",
+    "AGENT402_NETWORKS": "A setting of the agent402-mcp package, named in a changelog entry.",
+    "GATEWAY_VERIFYING_CONTRACTS": "A constant named in a changelog entry, not a setting.",
+    "THIRD_PARTY_NOTICES": "A file name in a changelog entry, not a setting.",
+    "TOLLBOOTH_FACILITATOR_URL": "A setting of the agent402-tollbooth package, named in a changelog entry and the tollbooth guides.",
+    "TOLLBOOTH_PAYTO": "A setting of the agent402-tollbooth package, named in a changelog entry and the tollbooth guides.",
+    "TOLLBOOTH_SHUTDOWN_GRACE_MS": "A setting of the agent402-tollbooth package, named in a changelog entry.",
     "VAR_RESET_ALL": "PostgreSQL parse tree term, read by sql-judge.js and sql-bound.js.",
     "AEXPR_BETWEEN": "PostgreSQL parse tree term, read by sql-judge.js and sql-bound.js.",
     "AEXPR_DISTINCT": "PostgreSQL parse tree term, read by sql-judge.js and sql-bound.js.",

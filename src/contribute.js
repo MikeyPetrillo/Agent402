@@ -46,9 +46,9 @@ export function contributePage(baseUrl) {
 <!-- Section 1: Add a tool kit -->
 <div class="ct-section">
 <h2>Add a tool kit</h2>
-<p>A tool kit is a JavaScript file in <code>src/tools/</code> that exports an array of tool objects. Each utility tool is a self-contained, deterministic function - no LLM in the serving path (the model-backed gateway and report kits are the exception and say so on their tool page).</p>
+<p>A tool kit is a JavaScript file in <code>src/tools/</code> that exports an array of tool objects. Each utility tool is a self-contained, deterministic function, no LLM in the serving path (the model-backed gateway and report kits are the exception and say so on their tool page).</p>
 
-<h3>Step 1 - Create the file</h3>
+<h3>Step 1: Create the file</h3>
 <p>Add a file in <code>src/tools/</code> that exports a named array of tool objects:</p>
 
 <span class="ct-label">src/tools/my-kit.js</span>
@@ -90,7 +90,7 @@ export const MY_TOOLS = [
   },
 ];</code></pre></div>
 
-<h3>Step 2 - Wire it into the server</h3>
+<h3>Step 2: Wire it into the server</h3>
 <p>Open <code>src/server.js</code>, add the import, and spread the array into <code>ALL_KIT</code>:</p>
 
 <span class="ct-label">src/server.js</span>
@@ -98,7 +98,7 @@ export const MY_TOOLS = [
 
 const ALL_KIT = [...KIT, ...KIT2, /* ... existing kits ... */ ...MY_TOOLS];</code></pre></div>
 
-<h3>Step 3 - Test</h3>
+<h3>Step 3: Test</h3>
 <p>Every tool must answer its own example in CI. Run the suite locally:</p>
 
 <div class="ml-code" style="margin:0 0 24px"><pre><code># Boot the server in free mode
@@ -107,7 +107,7 @@ FREE_MODE=true PORT=3000 node src/server.js
 # In another terminal, run all tool tests
 TARGET_URL=http://localhost:3000 node scripts/test-all.js</code></pre></div>
 
-<h3>Step 4 - Record the route</h3>
+<h3>Step 4: Record the route</h3>
 <p>Every route ever published is recorded so a retired one can answer 410 with its replacement. Record the new route, then run the two guards CI runs on it.</p>
 
 <div class="ml-code" style="margin:0 0 24px"><pre><code>node scripts/published-slugs.js --write
@@ -120,16 +120,16 @@ node scripts/test-retired-routes.js</code></pre></div>
 
 <h3>Tool object shape</h3>
 <ul>
-  <li><code>route</code> - HTTP method and path, e.g. <code>"POST /api/my-tool"</code></li>
-  <li><code>name</code> - human-readable name</li>
-  <li><code>slug</code> - URL-safe identifier, unique across the catalog</li>
-  <li><code>category</code> - one of the existing categories (text, data, web, finance, etc.)</li>
-  <li><code>price</code> - USDC price string, e.g. <code>"$0.001"</code></li>
-  <li><code>description</code> - what the tool does, one or two sentences</li>
-  <li><code>tags</code> - array of lowercase keyword strings for discovery</li>
-  <li><code>discovery.inputSchema</code> - JSON Schema describing the input</li>
-  <li><code>discovery.input</code> - example input (used by CI to test the tool)</li>
-  <li><code>handler(input)</code> - function that returns JSON or throws an <code>Error</code> with <code>.statusCode</code></li>
+  <li><code>route</code>: HTTP method and path, e.g. <code>"POST /api/my-tool"</code></li>
+  <li><code>name</code>: human-readable name</li>
+  <li><code>slug</code>: URL-safe identifier, unique across the catalog</li>
+  <li><code>category</code>: one of the existing categories (text, data, web, finance, etc.)</li>
+  <li><code>price</code>: USDC price string, e.g. <code>"$0.001"</code></li>
+  <li><code>description</code>: what the tool does, one or two sentences</li>
+  <li><code>tags</code>: array of lowercase keyword strings for discovery</li>
+  <li><code>discovery.inputSchema</code>: JSON Schema describing the input</li>
+  <li><code>discovery.input</code>: example input (used by CI to test the tool)</li>
+  <li><code>handler(input)</code>: function that returns JSON or throws an <code>Error</code> with <code>.statusCode</code></li>
 </ul>
 </div>
 
@@ -193,14 +193,14 @@ Use ## for top-level sections within the guide.
 
 <h3>Pack shape</h3>
 <ul>
-  <li><code>slug</code> - URL-safe identifier, e.g. <code>"security-audit"</code></li>
-  <li><code>title</code> - human-readable name</li>
-  <li><code>tagline</code> - one-sentence summary of what the pack solves</li>
-  <li><code>useCase</code> - when to reach for this pack</li>
-  <li><code>promptArgs</code> - the prompt arguments, each an object with <code>name</code>, <code>description</code>, <code>required</code> and <code>substitute</code></li>
-  <li><code>toolSlugs</code> - ordered array of tool slugs the pack orchestrates</li>
-  <li><code>workflow</code> - array of strings, one per step, describing what each tool contributes</li>
-  <li><code>claudePrompt</code> - a copy-pastable Claude prompt that exercises the pack</li>
+  <li><code>slug</code>: URL-safe identifier, e.g. <code>"security-audit"</code></li>
+  <li><code>title</code>: human-readable name</li>
+  <li><code>tagline</code>: one-sentence summary of what the pack solves</li>
+  <li><code>useCase</code>: when to reach for this pack</li>
+  <li><code>promptArgs</code>: the prompt arguments, each an object with <code>name</code>, <code>description</code>, <code>required</code> and <code>substitute</code></li>
+  <li><code>toolSlugs</code>: ordered array of tool slugs the pack orchestrates</li>
+  <li><code>workflow</code>: array of strings, one per step, describing what each tool contributes</li>
+  <li><code>claudePrompt</code>: a copy-pastable Claude prompt that exercises the pack</li>
 </ul>
 
 <span class="ct-label">Example skill pack in src/skills.js</span>

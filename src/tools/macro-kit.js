@@ -399,7 +399,7 @@ export const MACRO_TOOLS = [
   {
     route: "GET /api/treasury-yield-curve", name: "US Treasury daily yield curve", slug: "treasury-yield-curve", category: "data", attribution: "us-treasury", price: "$0.001",
     description:
-      "Latest US Treasury daily par yield curve in one object: recordDate plus mo1, mo3, mo6, yr1, yr2, yr3, yr5, yr7, yr10, yr20 and yr30, each a yield in percent, from the Treasury's Daily Treasury Par Yield Curve Rates (public domain). No params - always returns the most recent published curve, which trails today by a business day or two; for a date range use treasury-yield-history. Source: U.S. Treasury.",
+      "Latest US Treasury daily par yield curve in one object: recordDate plus mo1, mo3, mo6, yr1, yr2, yr3, yr5, yr7, yr10, yr20 and yr30, each a yield in percent, from the Treasury's Daily Treasury Par Yield Curve Rates (public domain). No params: always returns the most recent published curve, which trails today by a business day or two; for a date range use treasury-yield-history. Source: U.S. Treasury.",
     tags: ["treasury", "yield-curve", "interest-rates", "rates", "macro", "bonds", "fed", "10-year", "yields"],
     discovery: {
       input: {},
@@ -485,7 +485,7 @@ export const MACRO_TOOLS = [
   {
     route: "GET /api/treasury-avg-rates", name: "Average interest rates on Treasury securities", slug: "treasury-avg-rates", category: "data", price: "$0.005",
     description:
-      "Latest average interest rates the US Treasury is paying by security type (Bills, Notes, Bonds, TIPS, FRNs, marketable vs non-marketable). Public domain, no key. No params - returns the most recent reporting month.",
+      "Latest average interest rates the US Treasury is paying by security type (Bills, Notes, Bonds, TIPS, FRNs, marketable vs non-marketable). Public domain, no key. No params: returns the most recent reporting month.",
     tags: ["treasury", "interest-rates", "bills", "notes", "bonds", "tips", "frn", "macro", "cost-of-debt"],
     discovery: {
       input: {},
@@ -935,7 +935,7 @@ MACRO_TOOLS.push(
     route: "GET /api/cpi-yoy", name: "US CPI year-over-year inflation", slug: "cpi-yoy", aliases: ["us-cpi-year-over-year-inflation", "cpi-inflation", "inflation-rate"], category: "data", attribution: "bls", price: "$0.005",
     upstreamHosts: ["api.bls.gov"],
     description:
-      "Latest US Consumer Price Index year-over-year inflation rate (headline CPI-U, seasonally adjusted) plus the trailing 12 months of YoY readings - the headline inflation number. A month with no published value is listed in missingDates rather than dropped silently. Computed from the U.S. Bureau of Labor Statistics CPI-U index (series CUSR0000SA0). No params. Each answer carries the BLS retrieval date and the BLS statement on derived data.",
+      "Latest US Consumer Price Index year-over-year inflation rate (headline CPI-U, seasonally adjusted) plus the trailing 12 months of YoY readings: the headline inflation number. A month with no published value is listed in missingDates rather than dropped silently. Computed from the U.S. Bureau of Labor Statistics CPI-U index (series CUSR0000SA0). No params. Each answer carries the BLS retrieval date and the BLS statement on derived data.",
     tags: ["cpi", "inflation", "yoy", "consumer-price-index", "macro", "bls", "headline-inflation"],
     discovery: {
       input: {},

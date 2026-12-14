@@ -59,7 +59,7 @@ const decideKit = read("src/tools/decide-kit.js");
 const decideVars = [...decideKit.matchAll(/process\.env\.(DECIDE_[A-Z_]+)/g)].map((m) => m[1]);
 // The README's Decide section moved to the wiki's Decide page (the README links it).
 const decidePage = read("wiki/Decide.md");
-const decideAt = decidePage.indexOf("## Decide - describe the job");
+const decideAt = decidePage.indexOf("## Decide: describe the job");
 const decideNext = decidePage.indexOf("\n## ", decideAt + 5);
 const decideSection = decideAt < 0 ? "" : decidePage.slice(decideAt, decideNext < 0 ? undefined : decideNext);
 ok(decideVars.length >= 2 && decideVars.every((v) => decideSection.includes(`\`${v}\``)), `the Decide section the README links (wiki/Decide.md) names ${decideVars.join(" and ")}`);
@@ -107,7 +107,7 @@ ok(/start:decide/.test(decideSection) && /404/.test(decideSection), "it names th
   }
   ok(dead.length === 0, `every reference link resolves to a wiki file and a heading in it${dead.length ? `: ${dead.join("; ")}` : ""}`);
   // Moved sections stay moved: the heading is on the wiki page, not here.
-  const MOVED = { "What's in the catalog": "Tool-Catalog", "LLM gateway (`/v1`)": "LLM-Gateway", "For humans: reports and monitors": "Reports-and-Monitors", "Decide - describe the job": "Decide", "Skill packs - ": "Skill-Packs", "x402 Index - Find": "x402-Index-and-Router", "Live payments view": "Architecture", "Plug into your agent framework": "Adapters", "Add your own tool": "Contributing", "Optional: charge per call with x402": "Self-Hosting", "Why it's solid": "Security-Model", "Agent402 in the x402 ecosystem": "Payments-and-x402", "Repository map": "Architecture" };
+  const MOVED = { "What's in the catalog": "Tool-Catalog", "LLM gateway (`/v1`)": "LLM-Gateway", "For humans: reports and monitors": "Reports-and-Monitors", "Decide: describe the job": "Decide", "Skill packs: ": "Skill-Packs", "x402 Index: Find": "x402-Index-and-Router", "Live payments view": "Architecture", "Plug into your agent framework": "Adapters", "Add your own tool": "Contributing", "Optional: charge per call with x402": "Self-Hosting", "Why it's solid": "Security-Model", "Agent402 in the x402 ecosystem": "Payments-and-x402", "Repository map": "Architecture" };
   for (const [head, page] of Object.entries(MOVED)) {
     ok(!headings.some((h) => h.startsWith(head)) && read(`wiki/${page}.md`).split("\n").some((l) => l.startsWith(`## ${head}`)), `"${head}..." lives on wiki/${page}.md and the README links it`);
   }

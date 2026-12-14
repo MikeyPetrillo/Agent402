@@ -809,7 +809,7 @@ export const NETWORK_TOOLS2 = [
     upstreamHosts: ["crt.sh"],
     price: "$0.005",
     description:
-      "Search public Certificate Transparency logs for every cert issued to a domain. A public CT search service is queried first; a second, independent one is asked only where this deployment holds its key and only if the first is slow or fails, and `source` names the one that answered (their coverage windows differ). Returns the cert list plus a deduped subdomain set extracted from the SANs - the fastest way to enumerate subdomains for a security audit. No key required.",
+      "Search public Certificate Transparency logs for every cert issued to a domain. A public CT search service is queried first; a second, independent one is asked only where this deployment holds its key and only if the first is slow or fails, and `source` names the one that answered (their coverage windows differ). Returns the cert list plus a deduped subdomain set extracted from the SANs: the fastest way to enumerate subdomains for a security audit. No key required.",
     tags: ["security", "ssl", "tls", "certificates", "subdomain-discovery", "audit"],
     discovery: {
       bodyType: "json",
@@ -943,7 +943,7 @@ export const NETWORK_TOOLS2 = [
     category: "network",
     price: "$0.001",
     description:
-      "Look up the Autonomous System (ASN), its owner name, prefix, registry country, registry, and allocation date for an IPv4 address - or for a hostname (which is resolved first). Uses a free public DNS-based IP→ASN mapping service; no HTTPS upstream, no auth, no rate-limit headaches. The owner name is a second lookup with its own 3 second limit: when it cannot be read, owner is null and ownerUnavailable is true, and ownerLookup names the query.",
+      "Look up the Autonomous System (ASN), its owner name, prefix, registry country, registry, and allocation date for an IPv4 address, or for a hostname (which is resolved first). Uses a free public DNS-based IP→ASN mapping service; no HTTPS upstream, no auth, no rate-limit headaches. The owner name is a second lookup with its own 3 second limit: when it cannot be read, owner is null and ownerUnavailable is true, and ownerLookup names the query.",
     tags: ["security", "network", "asn"],
     discovery: {
       bodyType: "json",

@@ -76,7 +76,7 @@ const HTML_TOOL_DEFS = [
     route: "POST /api/html-select", name: "HTML select", slug: "html-select",
     category: "web", price: "$0.001",
     description:
-      "Run a CSS selector against an HTML string and return the matches (text, attrs, and optionally outerHTML for each). The deterministic alternative to regex when you already have the HTML and know the selector - pairs with /api/render or any page you've fetched yourself.",
+      "Run a CSS selector against an HTML string and return the matches (text, attrs, and optionally outerHTML for each). The deterministic alternative to regex when you already have the HTML and know the selector: pairs with /api/render or any page you've fetched yourself.",
     tags: ["html", "css-selector", "queryselector", "dom", "scrape", "extract"],
     discovery: {
       bodyType: "json",
@@ -348,7 +348,7 @@ const HTML_TOOL_DEFS = [
     route: "POST /api/html-meta", name: "HTML meta (from string)", slug: "html-meta",
     category: "web", price: "$0.001",
     description:
-      "Extract <title>, <meta description>, OpenGraph/Twitter cards, canonical URL, and JSON-LD blocks from an HTML string. Distinct from /api/meta which fetches a URL - feed this the HTML you already have (from /api/render, /api/extract.body, or your own fetch).",
+      "Extract <title>, <meta description>, OpenGraph/Twitter cards, canonical URL, and JSON-LD blocks from an HTML string. Distinct from /api/meta which fetches a URL: feed this the HTML you already have (from /api/render, /api/extract.body, or your own fetch).",
     tags: ["html", "meta", "opengraph", "twitter", "json-ld", "seo"],
     discovery: {
       bodyType: "json",

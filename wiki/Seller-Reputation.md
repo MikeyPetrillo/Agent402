@@ -1,6 +1,6 @@
 # Seller Reputation
 
-> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402 - see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
+> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402; see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
 
 Agent402 publishes a reputation record for each outside x402 seller in its
 index. Every figure in it is a measurement this server made itself: its crawl
@@ -41,18 +41,11 @@ the weights renormalized over the components that are scored. It is published
 only when both uptime metrics are scored. `age` gives when the record first saw
 the seller and `recordsSince`, the date the record began.
 
-`measurementIssue` lists the days left out of the crawl and paywall metrics
-because our own crawl cycle failed broadly on our side that day (see below),
-with the status "measurement issue on our side"; it is `null` when there are
-none. `lastRecheckedAt` is the newest crawl read after a re-check request, and
-`recheck` gives the newest request's time and its `status`: `none` (no
-request), `scheduled` (no crawl read since the request), `measured` (a crawl
-read and a paywall verdict, a 402 or a failure, both taken after the request),
-or `not-measured` (the crawl read the listing and no paywall verdict was taken
-since). A `not-measured` status carries `reason`: `probe_malformed` (the route
-refused our unpaid probe as not well formed, so no paywall was read),
-`probe_incomplete` (the probe did not complete) or `paywall_not_probed` (the
-paywall has not been probed since the request), and `reasonNote`, its sentence.
+`measurementIssue` lists the days left out of the crawl and paywall metrics because our own crawl cycle failed broadly on our side that day (see below), with the status "measurement issue on our side"; it is `null` when there are none.
+
+`lastRecheckedAt` is the newest crawl read after a re-check request, and `recheck` gives the newest request's time and its `status`: `none` (no request), `scheduled` (no crawl read since the request), `measured` (a crawl read and a paywall verdict, a 402 or a failure, both taken after the request), or `not-measured` (the crawl read the listing and no paywall verdict was taken since).
+
+A `not-measured` status carries `reason`: `probe_malformed` (the route refused our unpaid probe as not well formed, so no paywall was read), `probe_incomplete` (the probe did not complete) or `paywall_not_probed` (the paywall has not been probed since the request), and `reasonNote`, its sentence.
 
 ## What is left out
 

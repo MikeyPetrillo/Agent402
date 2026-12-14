@@ -552,6 +552,7 @@ export const PROGRAMMATIC_CSS = `
   @media (max-width:600px){.hero h1{font-size:var(--fs-2xl)}}
   .pg-agent{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);background:var(--chip-bg);border:1px solid var(--hairline);border-radius:var(--radius);padding:12px 14px;margin-top:16px;line-height:1.7;overflow-x:auto;display:block}
   .pg-agent>span{white-space:nowrap;display:block}
+  .pg-agent code{font:inherit;color:var(--ink);background:none;border:0;padding:0}
   .pg-links{display:flex;gap:10px;flex-wrap:wrap;margin-top:22px}
   @media (max-width:1023px){.pg-links{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.pg-links a:last-child:nth-child(odd){grid-column:1/-1}}
   @media (max-width:600px){.pg-links{grid-template-columns:minmax(0,1fr)}}
@@ -585,7 +586,7 @@ function buySection({ family, input, headline, blurb, alertKind = null }) {
   <p>${esc(blurb)}</p>
   <button class="btn btn-primary" data-buy-product="${esc(family.product)}" data-buy-input="${esc(input)}">Get the full report, $${esc(price)} →</button>
   <div class="err" id="err-buy"></div>
-  <div class="pg-agent"><span>agents: ${esc(family.route)}</span> <span>with ${esc(family.agentBody(input))}</span> <span>over x402 or MPP, ${esc(family.agentPrice())}</span></div>
+  <div class="pg-agent"><span>agents: <code>${esc(family.route)}</code></span> <span>with <code>${esc(family.agentBody(input))}</code></span> <span>over x402 or MPP, ${esc(family.agentPrice())}</span></div>
   <p class="note pg-meta-tags" style="margin-top:12px;"><span><a href="/tools/${esc(family.toolSlug)}" style="color:var(--muted);">Sample output and API docs</a></span><span><a href="/reports" style="color:var(--muted);">all reports</a></span></p>
 </div>`;
 }
@@ -892,7 +893,7 @@ export function hubPage({ kind, baseUrl }) {
   const canonical = `${baseUrl}/reports/${kind}`;
   const items = kind === "fund"
     ? SEED_MANAGERS.map((m) => ({ href: `/reports/fund/${m.slug}`, label: m.name, sub: "13F-HR" }))
-    : SEED_TICKERS.map((t) => ({ href: `/reports/${kind}/${t}`, label: t, sub: kind === "insider" ? "Form 4" : "EDGAR profile" }));
+    : SEED_TICKERS.map((t) => ({ href: `/reports/${kind}/${t}`, label: t, sub: "" }));
   const others = Object.keys(HUBS).filter((k) => k !== kind).map((k) => ({ href: `/reports/${k}`, label: HUBS[k].h1 }));
   const body = `
 <section class="hero">
@@ -901,12 +902,12 @@ export function hubPage({ kind, baseUrl }) {
   <p class="lede">${esc(h.lede)}</p>
 </section>
 <section>
-  <div class="pg-grid">${items.map((i) => `<a href="${esc(i.href)}">${esc(i.label)}<span>${esc(i.sub)}</span></a>`).join("")}</div>
+  <div class="pg-grid">${items.map((i) => `<a href="${esc(i.href)}">${esc(i.label)}${i.sub ? `<span>${esc(i.sub)}</span>` : ""}</a>`).join("")}</div>
   <div class="pg-buy" style="margin-top:30px;">
     <h2>Want the whole thing, not the teaser?</h2>
     <p>${esc(h.buy())}</p>
     <a class="btn btn-primary" href="/reports">Buy a report, $${esc(cardUsd(family.product))} →</a>
-    <div class="pg-agent"><span>agents: ${esc(family.route)}</span> <span>with ${esc(family.agentBody(kind === "fund" ? "Berkshire Hathaway" : "AAPL"))}</span> <span>over x402 or MPP, ${esc(family.agentPrice())}</span></div>
+    <div class="pg-agent"><span>agents: <code>${esc(family.route)}</code></span> <span>with <code>${esc(family.agentBody(kind === "fund" ? "Berkshire Hathaway" : "AAPL"))}</code></span> <span>over x402 or MPP, ${esc(family.agentPrice())}</span></div>
   </div>
   ${crossLinks([...others, ...(kind === "insider" ? [{ href: "/insider-trades-api", label: "Insider trades by API" }] : []), { href: "/reports", label: "All reports" }, ...(monitorSalesEnabled() ? [{ href: "/monitors", label: "Standing monitors" }] : [])])}
   <p class="pg-note">${esc(DISCLAIMER)}${h.offList ? ` ${esc(h.offList)}` : ""}</p>

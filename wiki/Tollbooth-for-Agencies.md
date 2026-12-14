@@ -1,10 +1,10 @@
 # Tollbooth for SEO agencies
 
-> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402 - see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
+> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402; see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
 
 A playbook for agencies (boutique → mid-market) that want to add **"we'll
 put a price on AI crawling of your site, and settle it straight to your
-wallet"** to their service menu - with an open-source gate you install and run
+wallet"** to their service menu, with an open-source gate you install and run
 yourself, not tied to any one host or CDN.
 
 > If you're a publisher with one or two sites, the install page at
@@ -32,7 +32,7 @@ Tollbooth is an open, self-hostable pay-per-crawl gate:
 Run [`agent402-tollbooth`](https://www.npmjs.com/package/agent402-tollbooth)
 in **observe mode** on each candidate site for 7-14 days. The gate
 classifies every request as human-vs-crawler and counts what *would* have
-been charged - but never returns 402. This gives you a real number to put
+been charged, but never returns 402. This gives you a real number to put
 in the client deck instead of an industry-average guess.
 
 ```js
@@ -40,7 +40,7 @@ import { createTollbooth } from "agent402-tollbooth";
 app.use(createTollbooth({ observe: true }));
 ```
 
-Or as a Cloudflare Worker / Next.js middleware - see
+Or as a Cloudflare Worker / Next.js middleware; see
 [Pay-per-crawl Walkthrough](Pay-per-crawl-Walkthrough). When you flip on
 enforcement, *the same code* starts returning 402; nothing about the
 classifier changes.
@@ -60,7 +60,7 @@ bot").
 
 ### Step 3 · One wallet per client, one shared stats sink
 
-Each client site sets its own `payTo` wallet - the USDC settles direct to
+Each client site sets its own `payTo` wallet: the USDC settles direct to
 the client, never to you. For multi-site rollup, point every site's
 `statsSink` at the same HTTP endpoint: an ingest service you run. The OSS
 gate ships both `kvStatsSink` (Cloudflare KV, per-Worker) and `httpStatsSink`
@@ -123,7 +123,7 @@ client's wallet history:
 | **Node / Express** | `app.use(createTollbooth(...))` directly. About 5 min. |
 | **Next.js** | `middleware.js` template at `tollbooth/deploy/nextjs`. About 5 min. |
 | **Anything behind Cloudflare** | Cloudflare Worker template at `tollbooth/deploy/cloudflare`. About 10 min, KV-backed, no origin change. |
-| **WordPress** | The Agent402 Tollbooth plugin (beta - see `tollbooth/deploy/wordpress`). Upload, activate and observe; to take USDC or proof-of-work, deploy the companion Worker the plugin README describes. |
+| **WordPress** | The Agent402 Tollbooth plugin (beta; see `tollbooth/deploy/wordpress`). Upload, activate and observe; to take USDC or proof-of-work, deploy the companion Worker the plugin README describes. |
 | **Any other backend** | Run the package as a reverse proxy: `TOLLBOOTH_UPSTREAM=https://origin.example.com npx agent402-tollbooth`. To settle x402, install `agent402-tollbooth @x402/express @x402/core @x402/evm` together and run it from that folder. Drop into a Docker compose. |
 | **Static (Netlify / Vercel)** | Sit a Cloudflare Worker in front. The Worker template works unchanged. |
 
@@ -150,8 +150,8 @@ target. What you sell is AI-crawl monetization that survives a hosting migration
 ---
 
 See also:
-- [Pay-per-crawl (the Tollbooth)](Pay-per-crawl) - protocol-level reference
-- [Pay-per-crawl Walkthrough](Pay-per-crawl-Walkthrough) - 30-minute install
+- [Pay-per-crawl (the Tollbooth)](Pay-per-crawl): protocol-level reference
+- [Pay-per-crawl Walkthrough](Pay-per-crawl-Walkthrough): 30-minute install
   guide for a single site
-- [Security Model](Security-Model) - what the gate does and doesn't
+- [Security Model](Security-Model): what the gate does and doesn't
   protect against

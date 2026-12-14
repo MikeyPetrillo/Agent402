@@ -327,7 +327,7 @@ export const DATA_TOOLS = [
   {
     route: "GET /api/country-info", name: "Country info", slug: "country-info", category: "data", price: "$0.001",
     description:
-      "Country facts by name or ISO code: official name, capital, region, currencies, languages, timezones, dialing code, TLD, and more. Committed open dataset (world-countries, ODbL, plus the IANA timezone country map) - offline and deterministic. ?name=Japan or ?code=JP",
+      "Country facts by name or ISO code: official name, capital, region, currencies, languages, timezones, dialing code, TLD, and more. Committed open dataset (world-countries, ODbL, plus the IANA timezone country map): offline and deterministic. ?name=Japan or ?code=JP",
     tags: ["country", "geography", "currency", "language", "timezone", "dialing-code", "iso-3166"],
     discovery: {
       input: { name: "Japan" },

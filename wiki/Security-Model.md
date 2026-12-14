@@ -1,8 +1,8 @@
 # Security Model
 
-> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402 - see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
+> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402; see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
 
-The whole server is open source - these claims are checkable in code.
+The whole server is open source: these claims are checkable in code.
 
 ## No accounts = no account attack surface
 
@@ -18,20 +18,20 @@ There is nothing to sign up for, so there are no passwords, sessions, password r
 
 ## SSRF defense (the big one for a URL-fetching service)
 
-Tools that fetch user-supplied URLs (`extract`, `meta`, `render`, `screenshot`, `pdf`, …) are a classic SSRF target. Defenses (`src/tools/fetch-guard.js`):
+Tools that fetch user-supplied URLs (`extract`, `meta`, `render`, `screenshot`, `pdf` and others) are a classic SSRF target. Defenses (`src/tools/fetch-guard.js`):
 
 - DNS resolution is **pinned and validated**: the resolved IP is checked against private/internal ranges and the connection is made to the validated IP (no resolve-then-re-resolve gap).
-- The IPv6 filter handles the sneaky encodings: IPv4-mapped (`::ffff:10.0.0.1`), NAT64, 6to4, Teredo, link-local, ULA - **fail-closed** on anything unparseable.
+- The IPv6 filter handles the sneaky encodings: IPv4-mapped (`::ffff:10.0.0.1`), NAT64, 6to4, Teredo, link-local and ULA, **fail-closed** on anything unparseable.
 - Cloud metadata (`169.254.169.254` and friends), localhost, and RFC1918 are unreachable. CI asserts this on every run.
 - **The browser is re-guarded per request**: Chromium does its own DNS, so the upfront check isn't enough (rebinding, redirects, subresources). Every request the page makes is re-validated against the same public-IP policy at request time and aborted if it targets private space.
 
 ## Why some tools are wallet-only
 
-Proof-of-work proves *effort*, not *cost coverage*. Anything that spends real resources per call - Chromium time, network egress, the paid search index, disk (memory), ffmpeg CPU - would otherwise be farmable through the free tier. So the free tier is an allowlist: `FREE_TIER_SLUGS` in `src/free-tier.js` names the pure-CPU tools that are free, a new tool is wallet-only until it is listed there, and `WALLET_ONLY_SLUGS` in `src/pow.js` is a reviewed override that wins over it. `scripts/test-free-tier-egress.js` proves every listed tool makes no outbound call.
+Proof-of-work proves *effort*, not *cost coverage*. Anything that spends real resources per call (Chromium time, network egress, the paid search index, disk for memory, ffmpeg CPU) would otherwise be farmable through the free tier. So the free tier is an allowlist: `FREE_TIER_SLUGS` in `src/free-tier.js` names the pure-CPU tools that are free, a new tool is wallet-only until it is listed there, and `WALLET_ONLY_SLUGS` in `src/pow.js` is a reviewed override that wins over it. `scripts/test-free-tier-egress.js` proves every listed tool makes no outbound call.
 
 ## Proof-of-work hardening
 
-- Challenges are HMAC-signed server-side, **single-use** (a replay table in the state database), short-lived, and scoped to exactly one tool slug - no wildcard tokens, no retargeting, no replay.
+- Challenges are HMAC-signed server-side, **single-use** (a replay table in the state database), short-lived, and scoped to exactly one tool slug, no wildcard tokens, no retargeting, no replay.
 - Difficulty (16 bits) prices abuse in CPU while keeping legitimate use sub-second.
 
 ## Free-tier abuse limits
@@ -42,7 +42,7 @@ Proof-of-work proves *effort*, not *cost coverage*. Anything that spends real re
 
 ## Payment safety (for buyers)
 
-- The server never sees a private key - buyers sign locally; the facilitator settles.
+- The server never sees a private key: buyers sign locally; the facilitator settles.
 - Client-side spend caps exist at every layer (see [[Paying with x402]]).
 - Settlement is on-chain and publicly auditable; the seller cannot inflate revenue claims.
 
@@ -52,28 +52,28 @@ When the server settles Tempo payments itself (`TEMPO_RELAY=off`), every party t
 
 ## Supply chain
 
-- `npm audit` is kept at zero known vulnerabilities - dependencies with unfixable advisories get removed along with their tools (this happened to the earlier Excel-reading tools: SheetJS prototype-pollution/ReDoS on untrusted input, no patched build installable - tools deleted rather than shipped vulnerable). The current `xlsx-create` only writes workbooks from validated rows, in a worker thread, and does not use SheetJS.
+- `npm audit` is kept at zero known vulnerabilities: dependencies with unfixable advisories get removed along with their tools (this happened to the earlier Excel-reading tools: SheetJS prototype-pollution/ReDoS on untrusted input and no patched build installable, so the tools were deleted rather than shipped vulnerable). The current `xlsx-create` only writes workbooks from validated rows, in a worker thread, and does not use SheetJS.
 - ffmpeg and all child processes run via `execFile` (no shell interpolation), with size and time limits.
 
 ## Why it's solid
 
-- **Everything is tested** - CI calls every tool that needs no third-party key
+- **Everything is tested**: CI calls every tool that needs no third-party key
   with its own documented example and blocks the release on any failure; the
   key-gated and model-backed tools are covered by input probes and a daily paid
   canary instead, because CI holds no third-party keys. Two independent probes outside
   production watch the live instance (one every 5 minutes, on separate infra from
   the other), and what they observe is public at
-  [`/status`](https://agent402.tools/status) - where a day with no observation
+  [`/status`](https://agent402.tools/status): where a day with no observation
   reads "no data", never uptime, because an outage is exactly when a probe
   cannot report.
-- **Hardened** - connect-time SSRF guard on every URL tool (DNS-rebind safe),
+- **Hardened**: connect-time SSRF guard on every URL tool (DNS-rebind safe),
   proof-of-work that's signed/single-use/slug-scoped, per-IP rate limits, and
   security headers. See [wiki: Security Model](https://github.com/MikeyPetrillo/Agent402/wiki/Security-Model).
-- **Deterministic utilities** - no model in the serving path of the utility tools: a pure-computation tool returns the same output for the same input, and a live-data tool returns its source's current reading, with full OpenAPI schemas.
-- **Auditable, on-chain revenue** - paid calls on Base settle in USDC to
+- **Deterministic utilities**, no model in the serving path of the utility tools: a pure-computation tool returns the same output for the same input, and a live-data tool returns its source's current reading, with full OpenAPI schemas.
+- **Auditable, on-chain revenue**: paid calls on Base settle in USDC to
   [`agent402.base.eth`](https://basescan.org/address/0xaBF4FAbd7c416fB67202E5f9002389Fc75e2a9D0#tokentxns)
   (a Base name resolving to the public receiving wallet); every other chain's
   receiving address is in the live 402 and at [`/.well-known/x402`](https://agent402.tools/.well-known/x402),
   so anyone can verify on chain; live counts at [`/api/stats`](https://agent402.tools/api/stats).
-- **AGPL-3.0 licensed, self-host-friendly** - clone it, strip what you don't need, add
+- **AGPL-3.0 licensed, self-host-friendly**: clone it, strip what you don't need, add
   what you do.

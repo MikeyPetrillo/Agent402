@@ -1,6 +1,6 @@
 # Lightning (bitcoin)
 
-> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402 - see [[Paying with x402]] and [[Paying with MPP]]. Lightning rides on both, and on L402.
+> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402; see [[Paying with x402]] and [[Paying with MPP]]. Lightning rides on both, and on L402.
 
 On a server that turns them on, Agent402 takes bitcoin over Lightning on three wires. Each one has its own switch and is off by default; a server offers a wire only while its switch is on, so a 402 with no Lightning option means that server does not take it for that call.
 
@@ -117,7 +117,7 @@ A proof refused by the region check is held, not owed: its claim answers 409 wit
 
 ## Related
 
-- [[Paying with MPP]] - the MPP methods and their order
-- [[Paying with x402]] - the x402 offer on the same 402
-- [[Sessions and Channels|Sessions-and-Channels]] - one payment for many calls
-- [How to pay](https://agent402.tools/how-to-pay) - every rail, with what happens to the money when a call fails
+- [[Paying with MPP]]: the MPP methods and their order
+- [[Paying with x402]]: the x402 offer on the same 402
+- [[Sessions and Channels|Sessions-and-Channels]]: one payment for many calls
+- [How to pay](https://agent402.tools/how-to-pay): every rail, with what happens to the money when a call fails
