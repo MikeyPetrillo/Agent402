@@ -101,6 +101,7 @@ export const PREVIOUS_TITLES = Object.freeze({
   "published-packages": ["Published npm package BROKEN against prod"],
   "query-service": ["onchainSqlBusy: a top paying buyer was told the query service is busy"],
   "rail-offers": ["Settlement rail DEGRADED"],
+  "referral-copies": [],
   "referral-settlement": ["referralSettlement: referral settlements need attention"],
   "receipt-second-signature": [],
   "refund-ledger": ["Refund ledger needs attention"],
