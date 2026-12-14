@@ -193,7 +193,7 @@ const def = {
   quote: batchQuote,
   quoteBasis: (body) => { try { const r = readBatch(body); return { tool: r.def.slug, items: r.inputs.length }; } catch { return null; } },
   quoteFormula: "the named tool's list price times the number of inputs",
-  description: `Run one catalog tool on up to ${BATCH_ITEMS_DEFAULT} inputs for one payment: name the tool's slug and send its inputs as a list. Priced up front from the body: the tool's own list price times the number of inputs, quoted in the 402 before anything runs. Answered whole: every input's answer in input order, or, when any input fails, one error naming the failed inputs, and a failed batch is not charged. For tools with one fixed price that answer JSON; tools free through proof of work, priced per request, model-backed or with a lasting effect are called one at a time.`,
+  description: `Run one catalog tool on up to ${BATCH_ITEMS_DEFAULT} inputs for one payment: name the tool's slug and send its inputs as a list. Priced up front from the body: the tool's own list price times the number of inputs, quoted in the 402 before anything runs. Answered whole: every input's answer in input order, or, when any input fails, one error naming the failed inputs, with no partial answer. For tools with one fixed price that answer JSON; tools free through proof of work, priced per request, model-backed or with a lasting effect are called one at a time.`,
   tags: ["batch", "bulk", "many inputs", "one payment", "jobs"],
   discovery: {
     bodyType: "json",
