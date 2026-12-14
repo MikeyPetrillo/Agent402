@@ -20,7 +20,7 @@
     "src/decide-page.js": "2026-12-12",
     "src/free-tool-pages.js": "2026-12-11",
     "src/glossary.js": "2026-12-12",
-    "src/guides.js": "2026-12-12",
+    "src/guides.js": "2026-12-13",
     "src/help-pages.js": "2026-12-12",
     "src/how-to-pay.js": "2026-12-12",
     "src/human-reports-page.js": "2026-12-12",
@@ -365,9 +365,9 @@
     "wiki/Image-Gen.md": "2026-12-04",
     "wiki/Ink.md": "2026-11-06",
     "wiki/Inline-Images.md": "2026-12-04",
-    "wiki/LLM-Gateway-Models.md": "2026-12-08",
+    "wiki/LLM-Gateway-Models.md": "2026-12-13",
     "wiki/LLM-Gateway-Options.md": "2026-12-04",
-    "wiki/LLM-Gateway.md": "2026-12-09",
+    "wiki/LLM-Gateway.md": "2026-12-13",
     "wiki/LLM-Proxy.md": "2026-12-12",
     "wiki/Lightning.md": "2026-12-09",
     "wiki/MCP-Connector.md": "2026-12-12",
@@ -478,7 +478,7 @@
     },
     "/guides/openclaw-model-provider": {
       "published": "2026-08-25",
-      "modified": "2026-12-12"
+      "modified": "2026-12-13"
     },
     "/guides/pay-for-an-api-without-signing-up": {
       "published": "2026-12-01",
