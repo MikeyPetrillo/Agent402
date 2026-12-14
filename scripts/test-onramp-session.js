@@ -244,6 +244,13 @@ function fakeRes() {
     ok((await claims("a", 1000)) === true && (await claims("a", 1000)) === false && (await claims("b", 1000)) === null, "the in-process record: first use, a repeat, and a full record refusing rather than forgetting");
     const later = createNonceClaims({ max: 1, now: () => 5000 });
     ok((await later("a", 1000)) === true, "CONTROL: an expired digest frees its place");
+    // A full record recovers on its own: once the digests it holds expire, a
+    // new one takes their place in the same record (scripts/test-capped-maps.js).
+    let t = 0;
+    const aging = createNonceClaims({ max: 2, now: () => t });
+    ok((await aging("a", 1000)) === true && (await aging("b", 1000)) === true && (await aging("c", 1000)) === null, "a full record refuses a new digest while every held one is live");
+    t = 1001;
+    ok((await aging("c", 1000)) === true && (await aging("a", 1000)) === true && (await aging("d", 1000)) === null, "once the held digests expire, new ones take their places and the cap holds again");
   }
   // The address is never kept: the record holds only the digest of the nonce.
   {
