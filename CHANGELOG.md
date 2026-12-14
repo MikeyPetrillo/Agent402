@@ -268,6 +268,15 @@ Payments:
   ignored and the 402 is the standard one. agent402-client and agent402-mcp
   send it on paid calls when they know the wallet's network.
 
+### 2026-12-14 (Listing cards match the live offer)
+API:
+- Each `/api/pricing` endpoint row whose 402 offers the `upto` accept carries
+  `upto: true`; every other route offers `exact` only.
+- A scheduled check reads every discovery listing of our routes against the
+  live offer. When a listing names an amount, network, asset or scheme its
+  route no longer offers, the check pays for one call to that route, so the
+  listing is read again from the live 402.
+
 ## v2.28.4 - 2026-12-13
 
 ### 2026-12-13 (UK company register)

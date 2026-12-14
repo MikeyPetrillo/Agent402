@@ -110,6 +110,27 @@
 //                         tool listings are not asked: the validator probes
 //                         an HTTP route for its 402, and a listing's offer
 //                         rides a tool result.
+//   stale cards           A card in the feed says what its route's 402 said at
+//                         the last settlement the facilitator observed. Each
+//                         card of ours is read against /api/pricing
+//                         (scripts/lib/card-drift.js): an amount that is no
+//                         price (class "amount": not a whole number, above a
+//                         hard ceiling, or far above the most the route can
+//                         ask on that network), an asset or a network not
+//                         offered or retired ("asset", "network"), a scheme the
+//                         route no longer offers ("scheme"). A route whose card
+//                         every pass that holds it reads stale is bought once
+//                         per episode through the same buy steps, in the room
+//                         the missing routes leave under the same caps, most
+//                         urgent class first, then the longest waiting; the
+//                         rest wait for a later check (a rolling queue). A buy
+//                         step that failed is sent once more. Exempt kinds are
+//                         named and never bought. The log names each stale
+//                         route and its fields, never an amount. ONE issue
+//                         (CARD_ISSUE_TITLE, the fixed neutral text) opens
+//                         when an "amount" card is still read stale
+//                         STALE_CARD_PAGE_AFTER checks after its buy, and
+//                         closes on a readable check with none.
 //   lost state            With no saved state and an issue open, a route the
 //                         issue already lists counts as a repeat miss (never
 //                         bought again, the issue updated), and the issue is
@@ -130,13 +151,14 @@
 // Env: TARGET_URL (default https://agent402.tools), BAZAAR_REGISTRY_URL,
 // STATE_FILE (read and rewritten), OUT_DIR (body.md), OPEN_ISSUE (the number
 // of the open issue, empty when none), OPEN_ISSUE_BODY_FILE (its body),
-// MCP_OPEN_ISSUE (the open MCP listing issue's number), HOLD_BUY,
+// MCP_OPEN_ISSUE (the open MCP listing issue's number), CARD_OPEN_ISSUE (the
+// open stale card issue's number), HOLD_BUY,
 // MAX_SPEND_USD, MAX_ROUTES, ABOVE_MAX_SPEND_USD, ABOVE_MAX_ROUTES,
 // MCP_MAX_SPEND_USD (each empty: its default), UNREADABLE_PAGE_AFTER,
 // READ_DEADLINE_MS, BAZAAR_MCP_KEEPALIVE ("on": the scheduled MCP listings
 // pass runs; the log says so). Writes out/body.md and out/mcp-body.md, and
-// slugs=, max_price=, above_slugs=, above_max_price=, above_cap=, mcp_slugs=,
-// mcp_cap=, action=, mcp_action= to $GITHUB_OUTPUT (a cap goes only to the
+// slugs=, max_price=, above_slugs=, above_max_price=, above_cap=, stale_slugs=,
+// mcp_slugs=, mcp_cap=, action=, mcp_action=, card_action= to $GITHUB_OUTPUT (a cap goes only to the
 // buy step's own setting, never to a log line).
 // Exit: 0 (a refusal and an unreadable listing included), 2 bad usage.
 import { readFileSync, writeFileSync, appendFileSync, mkdirSync } from "node:fs";
@@ -149,6 +171,7 @@ import {
 } from "./lib/keepalive-plan.js";
 import { validateOne } from "./bazaar-validate.js";
 import { mcpListingRoutes, mcpToolOfResource, mcpListingKey, mcpListingSlugOf, RETIRED_MCP_LISTING_TOOLS } from "./lib/mcp-listings.js";
+import { offerFromPricing, staleCardRoutes } from "./lib/card-drift.js";
 
 export const DEFAULT_MAX_ROUTES = PRESENCE_MAX_ROUTES;
 export const DEFAULT_MAX_SPEND_USD = PRESENCE_MAX_SPEND_USD;
@@ -166,7 +189,17 @@ export const PAGE_AFTER_ABSENT_MS = 24 * 60 * 60_000;
 // check that finds one still missing buys it once more ("bought-retry"), and
 // a retry that fails too ("retry-failed") is not bought again this absence.
 export const BUY_FAILED_NOTES = { bought: "buy-failed", "bought-retry": "retry-failed" };
+// A stale card's notes that mean a buy was attempted in this episode.
+const STALE_ATTEMPTED = { bought: 1, "bought-retry": 1, "buy-failed": 1, "retry-failed": 1 };
 export const ISSUE_TITLE = "Scheduled check needs review: listing-presence";
+// A card whose amount is no price (scripts/lib/card-drift.js class "amount")
+// still in the feed after STALE_CARD_PAGE_AFTER checks since its buy pages
+// under an issue of its own, with the fixed neutral text.
+export const CARD_ISSUE_TITLE = "Scheduled check needs review: listing-card";
+export const STALE_CARD_PAGE_AFTER = 2;
+// Log lines per check for stale cards of the classes that never page; every
+// "amount" card is always named.
+export const STALE_CARD_LOG_MAX = 40;
 // The MCP tool listings page under their own issue, never the route issue.
 export const MCP_ISSUE_TITLE = "Scheduled check needs review: mcp-listing-presence";
 /** The keys a retired MCP tool listing was read by, in any state an older check saved. */
@@ -337,7 +370,7 @@ export async function feedPendingRoutes({ reading, prev = null, target, validate
  *  their own issue, `mcpOpenIssue` whether it is open); `mcpKeepalive` (the
  *  scheduled MCP pass is on) changes only what the log says, never whether a
  *  listing counts. */
-export function decide({ reading, prev, now = Date.now(), pendingFeed = new Map(), openIssue = false, issueListed = new Set(), mcpOpenIssue = false, hold = false, mcpKeepalive = false, maxSpendUsd = DEFAULT_MAX_SPEND_USD, maxRoutes = DEFAULT_MAX_ROUTES, aboveMaxSpendUsd = DEFAULT_ABOVE_MAX_SPEND_USD, aboveMaxRoutes = DEFAULT_ABOVE_MAX_ROUTES, mcpMaxSpendUsd = "", unreadablePageAfter = UNREADABLE_PAGE_AFTER, pageAfterAbsentMs = PAGE_AFTER_ABSENT_MS }) {
+export function decide({ reading, prev, now = Date.now(), pendingFeed = new Map(), openIssue = false, issueListed = new Set(), mcpOpenIssue = false, cardOpenIssue = false, hold = false, mcpKeepalive = false, maxSpendUsd = DEFAULT_MAX_SPEND_USD, maxRoutes = DEFAULT_MAX_ROUTES, aboveMaxSpendUsd = DEFAULT_ABOVE_MAX_SPEND_USD, aboveMaxRoutes = DEFAULT_ABOVE_MAX_ROUTES, mcpMaxSpendUsd = "", unreadablePageAfter = UNREADABLE_PAGE_AFTER, pageAfterAbsentMs = PAGE_AFTER_ABSENT_MS }) {
   const lost = !prev || typeof prev !== "object";
   const prevMissing = prev && prev.missing && typeof prev.missing === "object" ? prev.missing : {};
   const prevStreak = Number.isInteger(prev?.unreadable) && prev.unreadable > 0 ? prev.unreadable : 0;
@@ -349,12 +382,13 @@ export function decide({ reading, prev, now = Date.now(), pendingFeed = new Map(
     for (const [k, v] of Object.entries(prev.absentSince)) { const t = Date.parse(v); if (typeof v === "string" && Number.isFinite(t) && t <= now) prevSince[k] = v; }
   }
   const prevMcpMissing = Array.isArray(prev?.mcpMissing) ? prev.mcpMissing.filter((k) => typeof k === "string" && !RETIRED_MCP_KEYS.has(k)) : [];
+  const prevStale = prev?.stale && typeof prev.stale === "object" && !Array.isArray(prev.stale) ? prev.stale : {};
   if (!reading) {
     const streak = prevStreak + 1;
     const page = streak >= unreadablePageAfter;
     return {
-      readable: false, buy: [], refused: null, unbuyable: [], aboveBuy: [], aboveRefused: null, aboveAsked: [], mcpBuy: [], mcpRefused: null, mcpHeld: [], mcpExempt: [], repeat: [], pendingFeed: [], exempt: [], newlyMissing: [], notYetListed: [], mcpMissing: [], mcpRepeat: [], mcpRetiredListed: [], mcpAction: "none", mcpKeepalive,
-      state: { missing: prevMissing, unreadable: streak, mcpSeen: prevSeen, mcpMissing: prevMcpMissing, absentSince: prevSince },
+      readable: false, buy: [], refused: null, unbuyable: [], stale: [], staleBuy: [], cardPaging: [], cardAction: "none", aboveBuy: [], aboveRefused: null, aboveAsked: [], mcpBuy: [], mcpRefused: null, mcpHeld: [], mcpExempt: [], repeat: [], pendingFeed: [], exempt: [], newlyMissing: [], notYetListed: [], mcpMissing: [], mcpRepeat: [], mcpRetiredListed: [], mcpAction: "none", mcpKeepalive,
+      state: { missing: prevMissing, unreadable: streak, mcpSeen: prevSeen, mcpMissing: prevMcpMissing, absentSince: prevSince, stale: prevStale },
       action: page && !openIssue ? "open" : "none", cause: page ? "unreadable" : null,
     };
   }
@@ -438,17 +472,61 @@ export function decide({ reading, prev, now = Date.now(), pendingFeed = new Map(
   const low = capped(wantLow, { maxRoutes, maxSpendUsd });
   const above = capped(wantAbove, { maxRoutes: aboveMaxRoutes, maxSpendUsd: aboveMaxSpendUsd });
   const mcp = capped(wantMcp, { maxSpendUsd: mcpCapUsd(reading.pricing, mcpMaxSpendUsd) });
-  const buy = low.buy, refused = low.refused;
+  // Stale cards (scripts/lib/card-drift.js): a route whose card is in the feed
+  // and says what the route no longer offers. Each is bought once per episode
+  // (and once more when that buy step failed), in the room the missing routes
+  // leave under the same caps, most urgent class first, then the longest
+  // waiting: a rolling queue, so the rest waits for the next check and no
+  // check makes one large buy. A route missing from the feed is the missing
+  // rule's, never a stale card.
+  const absentKeys2 = new Set(absentRoutes.map((m) => m.key));
+  const staleNow = staleCardRoutes(catalog, reading.passes, offerFromPricing(reading.pricing)).filter((m) => !absentKeys2.has(m.key));
+  const staleInfo = new Map();
+  for (const m of staleNow) {
+    const p = prevStale[m.key] && typeof prevStale[m.key] === "object" ? prevStale[m.key] : {};
+    const since = typeof p.since === "string" && Number.isFinite(Date.parse(p.since)) && Date.parse(p.since) <= now ? p.since : nowIso;
+    const attempted = Object.hasOwn(STALE_ATTEMPTED, p.note);
+    const why = presenceExemption(m);
+    staleInfo.set(m.key, { since, note: p.note, attempted, after: attempted ? (Number.isInteger(p.after) && p.after > 0 ? p.after : 0) + 1 : 0, why, retry: p.note === "buy-failed" });
+  }
+  const staleWant = staleNow
+    .filter((m) => { const i = staleInfo.get(m.key); return !i.why && (!i.attempted || i.retry); })
+    .sort((a, b) => a.rank - b.rank || (staleInfo.get(a.key).since < staleInfo.get(b.key).since ? -1 : staleInfo.get(a.key).since > staleInfo.get(b.key).since ? 1 : 0) || (a.key < b.key ? -1 : 1));
+  const fill = (base, cands, max, cap) => {
+    if (base.refused) return [];
+    const cur = [...base.buy], took = [];
+    for (const c of cands) {
+      const next = [...cur, c];
+      if ((max === null || routeCountVerdict(next, max).ok) && spendCapVerdict(next, cap).ok) { cur.push(c); took.push(c); }
+    }
+    return took;
+  };
+  const staleLow = held ? [] : fill(low, staleWant.filter((m) => !tailSlugs.has(m.slug)), maxRoutes, maxSpendUsd);
+  const staleAbove = held ? [] : fill(above, staleWant.filter((m) => tailSlugs.has(m.slug)), aboveMaxRoutes, aboveMaxSpendUsd);
+  const staleBuy = [...staleLow, ...staleAbove];
+  const staleHeld = held ? staleWant : [];
+  const stale = staleNow.map((m) => ({ ...m, ...staleInfo.get(m.key), bought: staleBuy.includes(m), held: staleHeld.includes(m) }));
+  // An "amount" card still in the feed STALE_CARD_PAGE_AFTER checks after its buy pages.
+  const cardPaging = stale.filter((m) => m.cls === "amount" && m.attempted && m.after >= STALE_CARD_PAGE_AFTER);
+  const cardAction = cardPaging.length ? (cardOpenIssue ? "none" : "open") : !cardOpenIssue ? "none" : lost && staleNow.some((m) => m.cls === "amount") ? "none" : "close";
+  const buy = [...low.buy, ...staleLow], refused = low.refused;
   // A held listing is not remembered as missing: the next check sees it as new and may buy it.
   const state = { at: nowIso, missing: {}, unreadable: 0, mcpSeen: [...seen].sort(), mcpMissing: mcpMissing.filter((m) => !mcpHeld.includes(m)).map((m) => m.key).sort(), absentSince };
   for (const m of repeat) state.missing[m.key] = Object.hasOwn(prevMissing, m.key) ? prevMissing[m.key] : "listed";
   for (const m of exempt) state.missing[m.key] = m.why;
   for (const m of unbuyable) state.missing[m.key] = "lasting-effect";
   // A held route is not remembered: the next check sees it as new and may buy it.
-  for (const m of [...buy, ...above.buy]) state.missing[m.key] = retry.includes(m) ? "bought-retry" : "bought";
+  for (const m of [...low.buy, ...above.buy]) state.missing[m.key] = retry.includes(m) ? "bought-retry" : "bought";
+  // The stale cards: each one's class, when it was first read stale, what was
+  // done about it, and how many checks have read it stale since its buy.
+  state.stale = {};
+  for (const m of stale) {
+    const note = m.bought ? (m.retry ? "bought-retry" : "bought") : m.why ? m.why : m.attempted ? m.note : "queued";
+    state.stale[m.key] = { cls: m.cls, since: m.since, note, after: m.bought ? 0 : m.after };
+  }
   // Which keys each buy step was handed, so a failed step marks only its own
   // (markBuyFailed, run after the buys).
-  state.lastBuy = { low: buy.map((m) => m.key).sort(), above: above.buy.map((m) => m.key).sort() };
+  state.lastBuy = { low: buy.map((m) => m.key).sort(), above: [...above.buy, ...staleAbove].map((m) => m.key).sort() };
   if (low.refused) for (const m of wantLow) state.missing[m.key] = "refused";
   if (above.refused) for (const m of wantAbove) state.missing[m.key] = "refused";
   // Opens or updates only on a repeat miss a day old. An open issue stays open
@@ -456,7 +534,7 @@ export function decide({ reading, prev, now = Date.now(), pendingFeed = new Map(
   // closes on a readable check with none. Never close on lost state while a
   // route is missing: the issue may be about it.
   const action = paging.length ? (openIssue ? "update" : "open") : !openIssue ? "none" : repeat.length ? "none" : lost && pagingMissing.length ? "none" : "close";
-  return { readable: true, buy, refused, unbuyable, aboveBuy: above.buy, aboveRefused: above.refused, aboveAsked, mcpBuy: mcp.buy, mcpRefused: mcp.refused, mcpHeld, mcpExempt, held: heldBuy, repeat, paging, retry, pendingFeed: pendingRoutes, exempt, newlyMissing, notYetListed, mcpMissing, mcpRepeat, mcpRetiredListed, mcpAction, mcpKeepalive, state, action, cause: paging.length ? "missing" : null };
+  return { readable: true, buy, refused, unbuyable, stale, staleBuy, cardPaging, cardAction, aboveBuy: [...above.buy, ...staleAbove], aboveRefused: above.refused, aboveAsked, mcpBuy: mcp.buy, mcpRefused: mcp.refused, mcpHeld, mcpExempt, held: heldBuy, repeat, paging, retry, pendingFeed: pendingRoutes, exempt, newlyMissing, notYetListed, mcpMissing, mcpRepeat, mcpRetiredListed, mcpAction, mcpKeepalive, state, action, cause: paging.length ? "missing" : null };
 }
 
 const NOTE = {
@@ -513,6 +591,30 @@ export function mcpIssueBody(runUrl = "") {
   ].join("\n") + run;
 }
 
+/** The stale-card lines of one decision: each route's path, its stale fields
+ *  and what this check did, never an amount. Every "amount" card is named;
+ *  of the others, the first STALE_CARD_LOG_MAX. */
+export function staleLogLines(d) {
+  const stale = d.stale || [];
+  if (!stale.length) return [];
+  const count = (cls) => stale.filter((m) => m.cls === cls).length;
+  const out = [`Listed routes whose card is stale: ${stale.length} (amount ${count("amount")}, asset or network ${count("asset") + count("network")}, scheme ${count("scheme")}); to buy now ${(d.staleBuy || []).length}, the rest wait for a later check.`];
+  let others = 0;
+  for (const m of stale) {
+    if (!PATH_RE.test(m.path)) continue;
+    if (m.cls !== "amount" && ++others > STALE_CARD_LOG_MAX) continue;
+    const fields = m.findings.map((f) => `${f.field} (${f.why})`).slice(0, 6).join("; ") + (m.findings.length > 6 ? `; and ${m.findings.length - 6} more` : "");
+    const status = m.bought ? (m.retry ? "its failed buy is sent once more" : "bought now")
+      : m.held ? "held: a keep-alive pass is running or queued, or the run is off main"
+      : m.why ? `not bought here: ${m.why}`
+      : m.attempted ? (m.note === "retry-failed" ? "a buy and its one retry failed; not bought again" : m.note === "buy-failed" ? "its failed buy waits for room under the caps" : `a buy was sent; read stale on ${m.after} check(s) since`)
+      : "waits for room under the caps";
+    out.push(`  stale card [${m.cls}] ${m.method} ${m.path}: ${fields}; ${status}${(d.cardPaging || []).includes(m) ? "; pages" : ""}`);
+  }
+  if (others > STALE_CARD_LOG_MAX) out.push(`  and ${others - STALE_CARD_LOG_MAX} more stale cards of the classes that do not page.`);
+  return out;
+}
+
 /** The log lines for one decision: counts, paths and words, never a figure. */
 export function logLines(d) {
   if (!d.readable) return [`The listing or the catalog could not be read; nothing bought. Unreadable checks in a row: ${d.state.unreadable}.`];
@@ -553,6 +655,7 @@ export function logLines(d) {
     }
     out.push(`::warning::MCP tool listings missing from the Bazaar listing: ${mcpMissing.filter((m) => PATH_RE.test(m.path)).map((m) => m.path).join(", ")}`);
   }
+  out.push(...staleLogLines(d));
   if ((d.mcpRetiredListed || []).length) out.push(`Retired MCP tool listings still in the Bazaar listing (expected after a flagship change; never counted, never paged): ${d.mcpRetiredListed.map((t) => mcpListingKey(t)).join(", ")}.`);
   if ((d.notYetListed || []).length) out.push(`MCP tool listings not yet listed (never seen in the listing, so not counted as missing): ${d.notYetListed.length}.`);
   if (d.refused) out.push(`Refusing the buy: ${d.refused}. Nothing bought.`);
@@ -621,9 +724,14 @@ export function markBuyFailed(state, groups) {
   const handed = new Set();
   for (const g of groups) for (const k of Array.isArray(state.lastBuy?.[g]) ? state.lastBuy[g] : []) handed.add(k);
   const marked = [];
+  const stale = state.stale && typeof state.stale === "object" ? state.stale : {};
   for (const k of handed) {
     const next = Object.hasOwn(BUY_FAILED_NOTES, state.missing[k]) ? BUY_FAILED_NOTES[state.missing[k]] : null;
-    if (next) { state.missing[k] = next; marked.push(k); }
+    if (next) { state.missing[k] = next; marked.push(k); continue; }
+    // A stale card the step was handed: its next check buys it once more.
+    const s = stale[k];
+    const sNext = s && typeof s === "object" && Object.hasOwn(BUY_FAILED_NOTES, s.note) ? BUY_FAILED_NOTES[s.note] : null;
+    if (sNext) { s.note = sNext; marked.push(k); }
   }
   return { state, marked };
 }
@@ -648,6 +756,7 @@ export async function run({ env = process.env, log = console.log, fetchJson = ge
   const prev = readState(env.STATE_FILE);
   const openIssue = /^\d+$/.test(String(env.OPEN_ISSUE || ""));
   const mcpOpenIssue = /^\d+$/.test(String(env.MCP_OPEN_ISSUE || ""));
+  const cardOpenIssue = /^\d+$/.test(String(env.CARD_OPEN_ISSUE || ""));
   let issueListed = new Set();
   if (openIssue) {
     try { issueListed = issueListedKeys(readFileSync(env.OPEN_ISSUE_BODY_FILE || "", "utf8")); } catch { issueListed = null; }
@@ -663,10 +772,11 @@ export async function run({ env = process.env, log = console.log, fetchJson = ge
   if (asked.asked || asked.skipped) log(`Asked CDP's validator about ${asked.asked} route(s) the feed lacks: ${asked.pending.size} indexed, ${asked.unreadable} not read (counted missing)${asked.skipped ? `; ${asked.skipped} not asked (per-run cap ${VALIDATE_MAX_PER_RUN}, counted missing)` : ""}.`);
   const pendingFeed = asked.pending;
   const mcpKeepalive = String(env.BAZAAR_MCP_KEEPALIVE || "").trim() === "on";
-  const d = decide({ reading, prev, pendingFeed, openIssue, issueListed, mcpOpenIssue, hold, mcpKeepalive, maxSpendUsd, maxRoutes, aboveMaxSpendUsd, aboveMaxRoutes, mcpMaxSpendUsd, unreadablePageAfter: pageAfter });
+  const d = decide({ reading, prev, pendingFeed, openIssue, issueListed, mcpOpenIssue, cardOpenIssue, hold, mcpKeepalive, maxSpendUsd, maxRoutes, aboveMaxSpendUsd, aboveMaxRoutes, mcpMaxSpendUsd, unreadablePageAfter: pageAfter });
   for (const l of logLines(d)) log(l);
   log(`Issue: ${d.action}.`);
   log(`MCP listing issue: ${d.mcpAction}.`);
+  log(`Stale card issue: ${d.cardAction}.`);
   if (env.STATE_FILE) writeFileSync(env.STATE_FILE, JSON.stringify({ v: 1, ...d.state }));
   if (env.OUT_DIR) {
     mkdirSync(env.OUT_DIR, { recursive: true });
@@ -685,12 +795,16 @@ export async function run({ env = process.env, log = console.log, fetchJson = ge
       `slugs=${d.buy.map((r) => r.slug).join(",")}`,
       `max_price=${d.buy.length ? microsToUsd(max(d.buy)) : ""}`,
       `above_slugs=${above.map((r) => r.slug).join(",")}`,
+      // The listed routes among the two buys' slugs whose card is stale: the
+      // buy takes them though the feed lists them (refresh-bazaar.js STALE_SLUGS).
+      `stale_slugs=${(d.staleBuy || []).map((r) => r.slug).join(",")}`,
       `above_max_price=${above.length ? microsToUsd(max(above)) : ""}`,
       `above_cap=${aboveCap}`,
       `mcp_slugs=${mcp.map((r) => r.slug).join(",")}`,
       `mcp_cap=${mcpCap}`,
       `action=${d.action}`,
       `mcp_action=${d.mcpAction}`,
+      `card_action=${d.cardAction}`,
     ].join("\n") + "\n");
   }
   return 0;
@@ -704,7 +818,7 @@ export function runMarkBuyFailed({ env = process.env, log = console.log } = {}) 
   const { state, marked } = markBuyFailed(prev, groups);
   writeFileSync(env.STATE_FILE, JSON.stringify(state));
   log(`A buy step did not succeed (${groups.join(", ")}): ${marked.length} route(s) marked; the next check that finds one still missing buys it once more, and a retry that fails is not sent again.`);
-  for (const k of marked) if (PATH_RE.test(k.split(" ")[1] || "")) log(`  ${k}: ${state.missing[k]}`);
+  for (const k of marked) if (PATH_RE.test(k.split(" ")[1] || "")) log(`  ${k}: ${state.missing[k] ?? state.stale?.[k]?.note}`);
   return 0;
 }
 

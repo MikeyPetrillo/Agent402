@@ -847,6 +847,17 @@ export function offersUpto(item) {
 
 
 
+/** Whether a route's 402 carries upto on the networks that offer it: what
+ *  buildAcceptsForItem below keeps of offersUpto. An identity-bound route keeps
+ *  exact only, and a route x402EvmOnly holds to EVM keeps upto only when it
+ *  settles what its run spent (its upto accepts lead). /api/pricing marks the
+ *  rows (`upto: true`); scripts/test-accepts-cap.js holds the mark to each
+ *  route's live 402. */
+export function routeOffersUpto(item) {
+  if (!offersUpto(item) || item.identityBound) return false;
+  return !x402EvmOnly(item) || item.chargesActualSpend === true;
+}
+
 export function acceptsForItem(item, rails) { return buildAcceptsForItem(item, rails, capAccepts); }
 
 /** A route's accepts BEFORE the cap (MAX_ACCEPTS_PER_402): what the route

@@ -71,6 +71,7 @@ export const PREVIOUS_TITLES = Object.freeze({
   "listing-keep-alive": ["Bazaar keep-alive FAILED - listings will age out"],
   "listing-keep-alive-upper": ["Bazaar keep-alive above the ceiling FAILED"],
   "listing-pass": ["Listing pass FAILED"],
+  "listing-card": [],
   "listing-presence": ["Bazaar presence check"],
   "listing-rank": ["Bazaar listing check"],
   "listing-rank-drop": [],

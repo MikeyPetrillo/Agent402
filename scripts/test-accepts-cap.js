@@ -280,7 +280,7 @@ if (srv) {
     const pricing = await (await fetch(`${srv.url}/api/pricing`)).json();
     const routes = (pricing.endpoints || pricing.tools || Object.values(pricing).find(Array.isArray) || []).filter((t) => t.path && t.method);
     ok(routes.length >= 400, `/api/pricing lists the catalog (${routes.length})`);
-    const over = [], read = [], fixedUpto = [];
+    const over = [], read = [], fixedUpto = [], markOff = [];
     let i = 0;
     await Promise.all(Array.from({ length: 12 }, async () => {
       while (i < routes.length) {
@@ -290,12 +290,16 @@ if (srv) {
         if (!accepts) continue;
         read.push(t.slug);
         if (accepts.length > MAX_ACCEPTS_PER_402) over.push(`${t.slug}=${accepts.length}`);
+        // The row's upto mark (read by the presence check's card reading,
+        // scripts/lib/card-drift.js) says exactly what the route's 402 offers.
+        if (accepts.some((a) => a.scheme === "upto") !== (t.upto === true)) markOff.push(`${t.slug}=${t.upto === true ? "marked" : "unmarked"}`);
         if (accepts.some((a) => a.scheme === "upto") && !t.quoted && !/^v1-chat|^embed|^transcribe|^v1-audio-transcriptions|^tts|^onchain-sql$|^onchain-sql-v2$|^funding-screener$|^decide-execute$|^room-types-batch$|^image-describe$|^site-crawl-large$/.test(t.slug)) fixedUpto.push(t.slug);
       }
     }));
     ok(read.length >= 400, `read ${read.length} unpaid 402s`);
     ok(over.length === 0, `every 402 holds at most ${MAX_ACCEPTS_PER_402} accepts${over.length ? ` (${over.slice(0, 10).join(", ")})` : ""}`);
     ok(fixedUpto.length === 0, `no fixed-price route's 402 offers upto${fixedUpto.length ? ` (${fixedUpto.slice(0, 10).join(", ")})` : ""}`);
+    ok(markOff.length === 0 && routes.filter((t) => t.upto === true).length >= 5, `/api/pricing marks upto on exactly the routes whose 402 offers it (${routes.filter((t) => t.upto === true).length} marked${markOff.length ? `; off: ${markOff.slice(0, 10).join(", ")}` : ""})`);
 
     // Nothing is cut and the removed networks are nowhere: the variable
     // still lists them, the boot drops them by code and says so.

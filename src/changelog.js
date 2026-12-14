@@ -98,6 +98,14 @@ const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
     date: "2026-12-14",
+    title: "Listing cards match the live offer",
+    items: [
+      "API: Each `/api/pricing` endpoint row whose 402 offers the `upto` accept carries `upto: true`; every other route offers `exact` only.",
+      "API: A scheduled check reads every discovery listing of our routes against the live offer. When a listing names an amount, network, asset or scheme its route no longer offers, the check pays for one call to that route, so the listing is read again from the live 402.",
+    ],
+  },
+  {
+    date: "2026-12-14",
     title: "Payment options led by the wallet's network",
     items: [
       "Payments: A wallet that names its network in the `X-Agent402-Network` request header (a chain name such as `celo`, or a CAIP-2 id) gets a 402 whose payment options lead with that network's, including one the 16-option limit would leave out; a header that names no network the route offers is ignored and the 402 is the standard one. agent402-client and agent402-mcp send it on paid calls when they know the wallet's network.",

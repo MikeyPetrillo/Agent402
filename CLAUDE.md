@@ -477,6 +477,12 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
   `BAZAAR_PRESENCE_MAX_USD` caps one run's buy (default 2; more than 10 routes also refuses).
   One issue opens on a route missing two checks in a row and absent 24 hours, or three unreadable checks in a row;
   a buy step that fails is retried once on the next check that finds the route still missing.
+  Each listed card is also read against /api/pricing (`scripts/lib/card-drift.js`): a card whose
+  amount is no price, or that names a retired or unoffered network or asset, or a scheme the route
+  no longer offers (an `upto` the row does not mark), is a stale card, bought once per episode
+  in the room the missing routes leave under the same caps (amount class first, the rest queued
+  for a later check); one issue under its own fixed title opens on an amount card still stale two
+  checks after its buy.
 - `bazaar-mcp-listings.yml` buys the hosted connector's MCP tool listings (the fixed-price
   flagship tools the catalog serves: pdf.markdown, macro.series, weather.current, browser.render,
   memory.read; `scripts/lib/mcp-listings.js`) through the connector's x402 transport, once each:
