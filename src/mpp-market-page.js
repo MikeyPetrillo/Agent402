@@ -31,7 +31,6 @@ const CSS = `
 .mkt-search-wrap:focus-within{border-color:var(--accent)}
 .mpr-proven{display:inline-flex;align-items:center;gap:6px;font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--ink);border:1px solid var(--ink);padding:2px 7px;margin-left:8px;white-space:nowrap}
 .mlb-scroll{overflow-x:auto}
-.mlb-facts{font-size:var(--fs-sm);color:var(--muted);margin:0 0 var(--sp-3);padding-left:var(--sp-4h);line-height:1.55}
 .mlb-scroll table{border-collapse:collapse;width:100%;min-width:860px;font-size:var(--fs-md)}
 .mlb-scroll th{font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.1em;text-transform:uppercase;color:var(--faint);font-weight:700;text-align:left;padding:10px 12px;border-bottom:1px solid var(--hairline)}
 .mlb-scroll td{padding:10px 12px;border-bottom:1px solid var(--hairline);vertical-align:top}
@@ -74,18 +73,13 @@ function leaderboardHtml(lb, host = null) {
   // Ranks are renumbered over what is shown, so no gap reveals where we sat.
   const rows = (Array.isArray(lb?.rows) ? lb.rows : []).filter((r) => !r.self);
   const active = rankedMppRows(lb);
-  const floor = lb?.provenFloor;
-  const minPayers = lb?.provenMinPayers;
-  // The router's own rule, stated as it is applied (tempo-buyer.js): the
-  // transfer floor AND distinct payers that are not the recipient itself, then
-  // a tempo/charge offer on the live challenge (the router pays charge only).
-  const ruleText = `at least ${floor ?? "-"} inbound transfers in the window${minPayers != null ? ` from at least ${minPayers} distinct payers other than the recipient` : ""}, plus a tempo/charge offer on the live challenge`;
+  // The router column shows its verdict per row (routable, session only, not
+  // proven), never the rule or thresholds behind it.
   const routerCell = (r) => {
     if (r.routable) return `<span class="mpr-proven">routable</span>`;
     const dim = (t, title = "") => `<span style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);white-space:nowrap;"${title ? ` title="${esc(title)}"` : ""}>${t}</span>`;
-    if (r.proven) return dim("session only", "On-chain floor met, but the live challenge offers no tempo/charge - the router pays charge only");
-    if (floor != null && r.transfers < floor) return dim(`below floor (${r.transfers.toLocaleString("en-US")} of ${floor} transfers)`);
-    if (minPayers != null && r.evidencePayers != null && r.evidencePayers < minPayers) return dim(`too few payers (${r.evidencePayers} of ${minPayers})`);
+    // The router's verdict only: the rule behind it (its thresholds) is not printed (owner decision, 2026-12-14).
+    if (r.proven) return dim("session only");
     return dim("not proven");
   };
   const hours = lb?.window?.approxHours;
@@ -141,12 +135,8 @@ function leaderboardHtml(lb, host = null) {
   return `
   <h2 id="leaderboard" style="font-size:var(--fs-xl);font-weight:700;margin:40px 0 6px;border-bottom:1px solid var(--hairline);padding-bottom:8px;">MPP leaderboard &middot; settled on Tempo</h2>
   ${staleNote ? `<p class="ml-meta" style="font-size:var(--fs-xs);margin:0 0 10px;">${staleNote}</p>` : ""}
-  <p style="font-size:var(--fs-sm);color:var(--muted);margin:0 0 8px;">Verified sellers ranked by inbound USDC.e transfers on Tempo (chain 4217) to the recipient their <em>live</em> MPP challenge names, ${windowSource}. Ranked by 7d, then window; our own recipient is not ranked and is disclosed below the table.</p>
-  <ul class="mlb-facts">
-    <li>A window, not lifetime. An inbound transfer is the same proxy the <a href="/guides/smart-order-router" style="color:var(--muted);">router</a> requires before it spends: <span class="mpr-proven" style="margin:0;">routable</span> means ${esc(ruleText)}.</li>${histNote ? `
-    <li>${histNote}</li>` : ""}
-    <li>Machine-readable: <a href="/api/mpp-leaderboard" style="color:var(--muted);"><code>/api/mpp-leaderboard</code></a>.</li>
-  </ul>
+  <p style="font-size:var(--fs-sm);color:var(--muted);margin:0 0 8px;">Verified sellers ranked by inbound USDC.e transfers on Tempo (chain 4217) to the recipient their <em>live</em> MPP challenge names, ${windowSource}. Ranked by 7d, then window; our own recipient is not ranked and is disclosed below the table. A window, not lifetime.${histNote ? ` ${histNote}` : ""}</p>
+  <p class="ml-meta" style="font-size:var(--fs-xs);margin:0 0 12px;"><span>machine-readable: <a href="/api/mpp-leaderboard" style="color:var(--muted);">/api/mpp-leaderboard</a></span></p>
   ${table}
   ${hostRowHtml(host)}
   ${zero > 0 ? `<p style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-top:10px;">${zero.toLocaleString("en-US")} more verified recipient${zero === 1 ? "" : "s"} with no inbound transfer observed (listed below, not ranked).</p>` : ""}`;
