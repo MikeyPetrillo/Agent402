@@ -72,6 +72,21 @@ Tools:
   too, and a person with significant control the register protects is answered
   with its statement in place of a name.
 
+### 2026-12-13 (Starter balance at the connector sign-in)
+Credits:
+- On a server that sells credits with the connector sign-in on, a first
+  sign-in by email at the credits connector may come with a one-time $0.25
+  starter balance of promotional credit, with the current weather suggested as
+  a first call. It is given once per inbox (spellings that reach one inbox
+  count as one), within limits per client address and network and a daily
+  allowance; it is never given at the directory connector or to an email that
+  already holds a balance. It has no cash value: it is never
+  refunded, paid out, topped up or counted as a sale, and when it runs out the
+  app asks for a card. `CREDITS_STARTER_BALANCE=off` turns it off.
+- A credits key is frozen when Stripe reports a disputed payment's funds
+  withdrawn before the dispute itself reached the server, as the dispute
+  would freeze it.
+
 ## v2.28.4 - 2026-12-13
 
 ### 2026-12-13 (UK company register)

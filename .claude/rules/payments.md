@@ -218,10 +218,20 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   (`refused-review`) and refunded in full. `fraudReviews` is on `/__operator/credits.json`. Stripe
   event ids are deduplicated in the shared store as well, and forgotten again when handling throws,
   so the redelivery is applied.
+- **Starter balance** (`src/credits-starter.js`, `CREDITS_STARTER_BALANCE`): a key record of its own with
+  `starter: { micro, at }`, no payments and `loadedMicro` 0, written only by `credits.issueStarter` after
+  `createStarterGrants().claim` decided the grant in one compare-and-swap of the `credits-starter` document
+  (keyed digests only). Every money reader treats it as promotional: `bookDebit` skips `onDebit` (no sale,
+  no tax, no revenue), the stats method is `starter` (`viaStarterCredit`, never the paid series), the funnel
+  and traffic classes never read it paid, `paidShareOf`/`cashValueMicroOf` are 0, a refund answers
+  `promotional`, wind-down, dormancy, top-up and campaign funding skip or refuse it, and the operator status
+  counts it apart from `outstandingUsd`. A new money reader of credits records checks `isStarterRec`.
 - **Stripe webhook events to subscribe** (the endpoint's event list in the Stripe dashboard; an event
   not subscribed never arrives): `checkout.session.completed`, `checkout.session.async_payment_succeeded` (a delayed payment
   method's success: the same issue-once claim), `checkout.session.async_payment_failed`, `payment_intent.payment_failed`,
-  `radar.early_fraud_warning.created`, `charge.dispute.created`, `charge.dispute.closed`,
+  `radar.early_fraud_warning.created`, `charge.dispute.created`, `charge.dispute.funds_withdrawn` (a
+  backstop: freezes the key when no dispute on its payment is recorded yet; the ledger is marked only by
+  the create and the close), `charge.dispute.closed`,
   `charge.refunded`, `refund.updated` and the subscription and invoice events the monitors read.
   A delivery verifies under `STRIPE_WEBHOOK_SECRET` or `STRIPE_WEBHOOK_SECRET_NEXT` (unset by default;
   set it to the new endpoint's secret while two endpoints deliver, then move it to the first).

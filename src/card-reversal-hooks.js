@@ -27,6 +27,13 @@ export function createCardReversalHooks({ markCardChargeReversed, markCardDisput
       const c = credits();
       return c ? c.disableByPaymentIntent(paymentIntent, disputed ? "disputed" : "refunded", reversal) : null;
     },
+    // charge.dispute.funds_withdrawn: the credits key is frozen when no
+    // dispute on the payment is recorded yet (a create that never arrived);
+    // the sale ledger is marked by the create and the close alone.
+    onDisputeFundsWithdrawn: async (paymentIntent, o) => {
+      const c = credits();
+      return c && typeof c.disputeFundsWithdrawn === "function" ? c.disputeFundsWithdrawn(paymentIntent, o) : null;
+    },
     onDisputeClosed: async (paymentIntent, outcome) => {
       try { await markCardDisputeClosed([paymentIntent, ...(outcome?.invoiceIds || [])], { won: outcome?.won === true }); } catch { /* accounting never breaks the webhook */ }
       const c = credits();

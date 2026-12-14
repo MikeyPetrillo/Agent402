@@ -211,7 +211,7 @@ const shapeTally = (t) => (t && typeof t === "object" ? { ...emptyTally(), ...t,
  *   while signing is off; called on invoice.paid with an amount paid, and the
  *   answer is kept on the record (`signedReceipts`, the newest last)
  */
-export function createStripeSubscriptions({ stripe, baseUrl, storePath, validateTarget = {}, onInvoicePaid, onPaymentSession, onChargeReversed, onDisputeClosed, onRefundUpdated, onFraudWarning = null, onPaymentFailed = null, onTaxIdUpdated = null, signPeriod = null }) {
+export function createStripeSubscriptions({ stripe, baseUrl, storePath, validateTarget = {}, onInvoicePaid, onPaymentSession, onChargeReversed, onDisputeClosed, onDisputeFundsWithdrawn = null, onRefundUpdated, onFraudWarning = null, onPaymentFailed = null, onTaxIdUpdated = null, signPeriod = null }) {
   const path = storePath || STORE_PATH();
   const doc = createJsonDocument({ file: path, log: () => {} });
   const tallyDoc = createJsonDocument({ file: path + TALLY_SUFFIX, log: () => {} });
@@ -803,6 +803,19 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
           const obj = event.data.object;
           const customer = idOf(obj?.customer);
           if (customer && typeof onTaxIdUpdated === "function") { try { await onTaxIdUpdated(customer); } catch { /* never fail the webhook on a hook */ } }
+          break;
+        }
+        case "charge.dispute.funds_withdrawn": {
+          // The disputed amount left our balance. A backstop for a create that
+          // never arrived: the credits key that payment loaded is frozen when
+          // no dispute on it is recorded yet (src/credits.js
+          // disputeFundsWithdrawn). A hook that throws leaves the event
+          // unacknowledged, so Stripe delivers it again.
+          const obj = event.data.object;
+          const pi = idOf(obj?.payment_intent);
+          if (pi && typeof onDisputeFundsWithdrawn === "function") {
+            try { await onDisputeFundsWithdrawn(pi, { disputeId: typeof obj?.id === "string" ? obj.id : null }); } catch { stored = false; }
+          }
           break;
         }
         case "charge.dispute.closed": {

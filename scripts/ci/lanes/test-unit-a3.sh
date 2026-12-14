@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (37 scripts, one process each)
+# @step 1: Offline suites (38 scripts, one process each)
 # /api/route neutral cross-seller router envelope (per-row shape, include filter, missing-query)
 t node scripts/test-route-envelope.js
 # Tool correctness regressions (20 wrong-answer bugs from the review; boots free-mode, TZ=UTC)
@@ -68,6 +68,8 @@ t node scripts/test-mcp-loopback-cut.js
 t node scripts/test-mcp-oauth.js
 # Connector sign-in pages as a person and a screen reader meet them: one h1 per step and on the error page, error lines with role=alert tied to their field and in the error color after the cascade, a lockout that disables the code form and offers a new code, Allow before Deny, the balance page linked, no key named (paid boot, Stripe stub, mail sink)
 t node scripts/test-mcp-oauth-pages.js
+# Starter balance never a sale, booted: a first connector sign-in's starter balance pays real credits calls (connector and direct key) that write no sales-ledger row, no PostHog settlement, no paid stats, funnel or traffic figure, with a bought balance as control (paid boot, Stripe stub, mail sink, port 0)
+t node scripts/test-credits-starter-boot.js
 # Credits connector: every answer paid from credits ends with what the debit took, never a balance, never a charge a header names; a long tool answers with a private link, held then debited only on success (real connector, loopback and credits gate over a file store, port 0)
 t node scripts/test-mcp-credits-connector.js
 # Directory connector (/mcp/claude): the allowlist cleared and inside the directory policy, a tool of each denied class refused even when the allowlist names it, the served list, instructions and search held to it, each allowed tool served and charged from credits, a denied slug, a catch-all call, an unlisted input and a payment in the call refused with nothing charged (real kit definitions, real connector and credits gate, port 0)

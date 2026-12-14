@@ -8,6 +8,7 @@ import { DEFAULT_WITHHELD_USER_AGENT_PREFIXES, mppOfferGateEnabled } from "./mpp
 import { mppMethodsSummary, visaCliMppSentence } from "./mpp-offers.js";
 import { creditsSalesEnabled, creditsConnectorOn, creditsPersonalUsOn, creditsPromoCodesOn, creditsPersonalAllOn, creditsCryptoOn } from "./credits-sales.js";
 import { awsListingNamed } from "./aws-presence.js";
+import { starterOffered } from "./credits-starter.js";
 import { cashcatAcceptOn } from "./cashcat-accept.js";
 import { jobNotifyEnabled } from "./job-notify.js";
 import { mppSessionsConfigured } from "./mpp-sessions.js";
@@ -130,6 +131,15 @@ const ENTRIES = [
       "Tools: On a server that sets `FORM_INBOX=on`, a form inbox no longer refuses a post for what it holds: text that looks like a payment card number, a US social security number, a private key or a wallet recovery phrase, in one field or split across fields, is replaced with a marker naming its kind (for example `[removed: looked like a card number]`) before the post is stored, and the visitor's confirmation adds a line naming what was removed.",
       "Tools: A form inbox that sends visitors to the owner's page adds `form_removed` with the kinds removed to that page's address, and the owner's daily email counts posts with text removed by kind.",
       "Tools: A form inbox reads RuPay, Elo and Verve card numbers as card numbers, and a card split across fields is read when a field holding a letter stands between its boxes or holds a box beside a word.",
+    ],
+  },
+  {
+    date: "2026-12-13",
+    title: "Starter balance at the connector sign-in",
+    shownWhen: starterOffered,
+    items: [
+      "Credits: On a server that sells credits with the connector sign-in on, a first sign-in by email at the credits connector may come with a one-time $0.25 starter balance of promotional credit, with the current weather suggested as a first call. It is given once per inbox (spellings that reach one inbox count as one), within limits per client address and network and a daily allowance; it is never given at the directory connector or to an email that already holds a balance. It has no cash value: it is never refunded, paid out, topped up or counted as a sale, and when it runs out the app asks for a card. `CREDITS_STARTER_BALANCE=off` turns it off.",
+      "Credits: A credits key is frozen when Stripe reports a disputed payment's funds withdrawn before the dispute itself reached the server, as the dispute would freeze it.",
     ],
   },
   {

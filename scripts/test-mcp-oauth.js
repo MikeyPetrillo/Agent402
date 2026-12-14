@@ -690,6 +690,9 @@ const envFor = (on) => ({ OPENAI_API_KEY: "",
   CREDITS_SALES: "on", MCP_OAUTH: on ? "on" : "", ...LIMITS, CREDITS_GUARDS_JSON: process.env.CREDITS_GUARDS_JSON,
   ZEPTOMAIL_URL: `http://127.0.0.1:${mailSink.address().port}/send`, ZEPTOMAIL_TOKEN: "t", RESEND_API_KEY: "", EMAIL_FROM: "credits@agent402.tools", COMPANY_POSTAL_ADDRESS: "PO Box 1, Test Town, NC 00000",
   BASE_URL: "https://agent402.tools", AGENT402_OPERATOR_TOKEN: OPERATOR, AGENT402_MCP_MAX_PER_MIN: "999999", AGENT402_MCP_MAX_PER_HOUR: "9999999",
+  // These flows start from an email with no balance; the starter balance
+  // (on by default) has its own boot below and scripts/test-credits-starter.js.
+  CREDITS_STARTER_BALANCE: "off",
 });
 const ARGS = ["--import", "./scripts/lib/stripe-stub-preload.js"];
 
@@ -1273,6 +1276,38 @@ try {
   console.error(`FAIL - crypto-on half threw: ${e?.stack || e}\n${cryptoSrv.log().slice(-3000)}`);
 } finally {
   await cryptoSrv.stop();
+}
+
+// The starter balance through the booted server (src/credits-starter.js wired
+// in server.js): a first sign-in at /mcp/credits is given one and told so, the
+// choose step lists it; a sign-in at /mcp/claude is given none.
+const starterSrv = await bootPaidServer({ label: "mcp-oauth-starter", env: { ...envFor(true), CREDITS_STARTER_BALANCE: "" }, args: ARGS });
+try {
+  const C = starterSrv.url, SITE = "https://agent402.tools", REDIRECT = "https://claude.ai/api/mcp/auth_callback";
+  const client = await (await fetch(`${C}/oauth/register`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ redirect_uris: [REDIRECT], client_name: "Claude" }) })).json();
+  const csrfIn = (html) => (/name="csrf" value="([^"]+)"/.exec(html) || [])[1];
+  async function signIn(resource, email, ip) {
+    const v = randomBytes(32).toString("base64url");
+    const hdr = { "x-forwarded-for": ip };
+    const a = await fetch(`${C}/oauth/authorize?${new URLSearchParams({ response_type: "code", client_id: client.client_id, redirect_uri: REDIRECT, state: "st-s", code_challenge_method: "S256", code_challenge: createHash("sha256").update(v).digest("base64url"), resource, scope: "credits:spend" })}`, { redirect: "manual", headers: hdr });
+    const s = { cookie: (a.headers.get("set-cookie") || "").split(";")[0], rid: new URL(a.headers.get("location") || "", C).searchParams.get("rid") };
+    const post = async (fields) => fetch(`${C}/oauth/consent`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", cookie: s.cookie, "sec-fetch-site": "same-origin", ...hdr }, body: new URLSearchParams({ rid: s.rid, ...fields }).toString() });
+    const emailStep = await (await fetch(`${C}/oauth/consent?rid=${s.rid}`, { headers: { cookie: s.cookie, ...hdr } })).text();
+    const codeStep = await (await post({ action: "email", email, csrf: csrfIn(emailStep) })).text();
+    const m = await waitMail(email, 1);
+    const code = (/\b(\d{6})\b/.exec(m?.text || "") || [])[1];
+    return (await post({ action: "code", code, csrf: csrfIn(codeStep) })).text();
+  }
+  const { STARTER_READY_TEXT } = await import("../src/credits-starter.js");
+  const first = await signIn(`${SITE}/mcp/credits`, "starter-first@example.com", "198.51.100.81");
+  ok(pageText(first).includes(STARTER_READY_TEXT.slice(0, 40)) && /Starter balance \(promotional credit\): \$0\.25/.test(pageText(first)), "booted: a first sign-in at /mcp/credits is given a $0.25 starter balance, told so, and the choose step lists it");
+  const dir = await signIn(`${SITE}/mcp/claude`, "starter-dir@example.com", "203.0.113.81");
+  ok(!pageText(dir).includes(STARTER_READY_TEXT.slice(0, 40)) && !/Starter balance/.test(pageText(dir)), "booted: a sign-in at /mcp/claude is given none");
+} catch (e) {
+  fail++;
+  console.error(`FAIL - starter half threw: ${e?.stack || e}\n${starterSrv.log().slice(-3000)}`);
+} finally {
+  await starterSrv.stop();
   stripeStub.close(); mailSink.close();
 }
 

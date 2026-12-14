@@ -19,7 +19,7 @@ export const CREDITS_OPS_DOC = "credits-ops-counts";
 export const CREDITS_OPS_KEEP_DAYS = 400;
 const FLUSH_MS = 60_000;
 /** The events counted, by the name each is served under. */
-export const CREDITS_OPS_EVENTS = Object.freeze(["checkoutsStarted", "checkoutsCompleted", "signInsGranted", "signInsRevoked", "dailyCapRefusals"]);
+export const CREDITS_OPS_EVENTS = Object.freeze(["checkoutsStarted", "checkoutsCompleted", "signInsGranted", "signInsRevoked", "dailyCapRefusals", "starterGranted", "starterCalls"]);
 const KNOWN = new Set(CREDITS_OPS_EVENTS);
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;

@@ -29,8 +29,8 @@ const PINS = {
   // conformance document reads them too), so that file is hashed with it.
   // Both print the credits figures (src/credits-figures.js), so it is hashed with them.
   // The router ranking paragraph prints routerRankingSentence (src/routing-proof.js over src/route-order.js).
-  "src/terms.js": { date: "2026-12-12", sha: "4366de661b4822a1", with: ["src/refund-terms.js", "src/credits-figures.js", "src/aws-unanswered-copy.js", "src/routing-proof.js", "src/route-order.js"] },
-  "src/privacy.js": { date: "2026-12-13", sha: "f60fff9408023337", with: ["src/credits-figures.js"] },
+  "src/terms.js": { date: "2026-12-13", sha: "b19358789ae01f78", with: ["src/refund-terms.js", "src/credits-figures.js", "src/aws-unanswered-copy.js", "src/routing-proof.js", "src/route-order.js"] },
+  "src/privacy.js": { date: "2026-12-13", sha: "d713505f24da0d35", with: ["src/credits-figures.js"] },
 };
 let pass = 0, fail = 0;
 const TODAY = new Date().toISOString().slice(0, 10);
@@ -114,7 +114,7 @@ const RENDERED = {
   // item and the /dpa clauses, which carry FORM_INBOX_TERMS_DATE.
   const FORM_INBOX_ON = { FORM_INBOX: "on", FORM_INBOX_KEY: "ab".repeat(32) };
   const VARIANTS = { off: {}, on: ALL_ON, credits: { CREDITS_SALES: "on" }, "bot-auth": { WEB_BOT_AUTH: "on" }, "upstream-key": { UPSTREAM_KEY: "on" }, referral: REFERRAL_ON, "on-referral": { ...ALL_ON, ...REFERRAL_ON }, lightning: LIGHTNING_ON, sponsored: { SPONSORED_LISTINGS: "on" }, onramp: ONRAMP_ON, "form-inbox": FORM_INBOX_ON, "blocking-domains": { BLOCKING_DOMAINS: "on" } };
-  const VARIANT_KEYS = [...SWITCHES, ...Object.keys(REFERRAL_ON), ...Object.keys(LIGHTNING_ON), ...Object.keys(ONRAMP_ON), ...Object.keys(FORM_INBOX_ON), "BLOCKING_DOMAINS", "BLOCKING_DOMAINS_MIN_CALLERS", "SPONSORED_LISTINGS", "STATE_DATABASE_URL", "NODE_ENV", "FREE_MODE"];
+  const VARIANT_KEYS = [...SWITCHES, ...Object.keys(REFERRAL_ON), ...Object.keys(LIGHTNING_ON), ...Object.keys(ONRAMP_ON), ...Object.keys(FORM_INBOX_ON), "BLOCKING_DOMAINS", "BLOCKING_DOMAINS_MIN_CALLERS", "SPONSORED_LISTINGS", "CREDITS_STARTER_BALANCE", "STATE_DATABASE_URL", "NODE_ENV", "FREE_MODE"];
   const keep = Object.fromEntries(VARIANT_KEYS.map((k) => [k, process.env[k]]));
   const { referralOffered } = await import("../src/referral-gate.js");
   const { lightningAnyEnabled } = await import("../src/lightning-config.js");
