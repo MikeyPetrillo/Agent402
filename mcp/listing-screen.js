@@ -1366,10 +1366,33 @@ export function wordReadingMarked(text) {
   if (t.includes("\u0001") || t.includes("\u0002")) t = t.replace(WR_MARKS, " ");
   if (INVIS_ANY.test(t)) t = t.replace(INVIS, "");
   if (TAG_ANY.test(t)) t = t.replace(TAG_ALL, "");
-  t = t.replace(WR_CAMEL, `$1$2${WR_CAMEL_MARK}`);
-  return t.replace(WR_GAP, (run, at, s) => (at === 0 || at + run.length === s.length ? ""
-    : WR_SPACE.test(run) ? run.replace(WR_SPACES, " ") : WR_APOSTROPHE.test(run) ? run
-    : (run === WR_CAMEL_MARK || WR_SEP_RUN.test(run)) && soleJoin(s, at, run.length) ? WR_PAIR : " ")).toLowerCase();
+  if (WR_CAMEL_ANY.test(t)) t = t.replace(WR_CAMEL, `$1$2${WR_CAMEL_MARK}`);
+  // Only the joiners (a run with no space between two word characters) are
+  // rewritten one by one; spaces are made one space in one pass, and the
+  // runs at the two ends are taken off.
+  t = t.replace(WR_JOINER, (run, at, s) => (WR_APOSTROPHE.test(run) ? run
+    : (run === WR_CAMEL_MARK || WR_SEP_RUN.test(run)) && soleJoin(s, at, run.length) ? WR_PAIR : " "));
+  if (WR_SPACE_ODD.test(t)) t = t.replace(WR_SPACES, " ");
+  return trimNonWord(t).toLowerCase();
+}
+const WR_JOINER = /(?<=[\p{L}\p{M}\p{N}])[^\p{L}\p{M}\p{N}\s]+(?=[\p{L}\p{M}\p{N}])/gu;
+const WR_SPACE_ODD = /\s\s|[^\S ]/u;
+const WR_LEAD = /^[^\p{L}\p{M}\p{N}]+/u;
+// The text with the characters that are neither letters, marks nor digits
+// taken off both ends (by code point from the end: linear in what is taken).
+function trimNonWord(t) {
+  if (t === "") return t;
+  let j = t.length;
+  while (j > 0) {
+    let k = j - 1;
+    const lo = t.charCodeAt(k);
+    if (lo >= 0xdc00 && lo <= 0xdfff && k > 0) { const hi = t.charCodeAt(k - 1); if (hi >= 0xd800 && hi <= 0xdbff) k--; }
+    if (WR_WORD_CH.test(t.slice(k, j))) break;
+    j = k;
+  }
+  const lead = WR_LEAD.exec(t);
+  const i = lead ? Math.min(lead[0].length, j) : 0;
+  return i === 0 && j === t.length ? t : t.slice(i, j);
 }
 export function wordReading(text) {
   const w = wordReadingMarked(text);
@@ -1382,6 +1405,25 @@ export function wordReading(text) {
 export function matchesInjectionPhraseApart(text) {
   for (const form of injectionForms(String(text ?? ""), INJECTION_LEET_HINT)) if (INJECTION_HINT.test(form) && INJECTION_ANY_APART.test(form)) return true;
   return false;
+}
+/** Both screens on a marked word reading, sharing its forms: the phrase
+ *  rules as a text read apart is read (a phrase inside one word of two parts
+ *  left to that word's name, phraseOutsidePairs) and the routing-directive
+ *  reading with every join a space. The forms the phrase screen reads are
+ *  among the directive reading's (the leet hint only skips forms no rule can
+ *  match), so the text is read into forms once. */
+export function readingInstructs(marked) {
+  const m = String(marked ?? "");
+  const pairs = m.includes(WR_PAIR);
+  const spaced = pairs ? m.replace(WR_PAIRS, " ") : m;
+  const forms = distinctForms(spaced);
+  for (const form of forms) {
+    if (INJECTION_HINT.test(form) && INJECTION_ANY_APART.test(form)) {
+      if (!pairs || phraseOutsidePairs(m)) return true;
+      break;
+    }
+  }
+  return directiveIn(spaced, forms);
 }
 /** The phrase screen on a marked word reading (wordReadingMarked): a phrase
  *  that lies inside one word of two parts (its letters between the word's
@@ -1420,9 +1462,11 @@ function insidePair(m, a, b) {
 }
 /** Whether a text's word reading can differ from the readings the screens
  *  already take of it in more than case and spacing: a mark or a reference
- *  between two word characters with no space beside it, or a case change
- *  inside a word. A text with none reads, word for word, as written. */
-const WR_JOIN = /[\p{L}\p{M}\p{N}](?!['\u2019][\p{L}\p{N}])[^\p{L}\p{M}\p{N}\s]+[\p{L}\p{N}]|\p{Ll}\p{Lu}|\p{Lu}\p{Lu}\p{Ll}|[%&]/u;
+ *  between two word characters with no space beside it (not between two
+ *  digits: "0.01" and "1.2.3" join no words), or a case change inside a
+ *  word. A text with none reads, word for word, as written. */
+export const WR_JOIN_SOURCE = "[\\p{L}\\p{M}](?!['\\u2019][\\p{L}\\p{N}])[^\\p{L}\\p{M}\\p{N}\\s]+[\\p{L}\\p{N}]|\\p{N}[^\\p{L}\\p{M}\\p{N}\\s]+\\p{L}|\\p{Ll}\\p{Lu}|\\p{Lu}\\p{Lu}\\p{Ll}|[%&]";
+const WR_JOIN = new RegExp(WR_JOIN_SOURCE, "u");
 export const wordReadingJoins = (text) => WR_JOIN.test(String(text ?? ""));
 
 /** Which rule of looksLikeListingInjection the text trips, by name, or null:

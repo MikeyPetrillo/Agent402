@@ -14,7 +14,7 @@
 // unchanged, so the router's screen and ranking read the text exactly as the
 // seller wrote it (fenced as data wherever a model reads it).
 import { stripHiddenCharacters } from "./hidden-chars.js";
-import { listingInjectionFinding, looksLikeListingInjection, matchesInjectionPhrase, readsAsRoutingDirective, descriptiveSentences, unjoinedWords, wordReadingMarked, wordReadingJoins, phraseOutsidePairs, WR_PAIR } from "./listing-screen.js";
+import { listingInjectionFinding, looksLikeListingInjection, matchesInjectionPhrase, readsAsRoutingDirective, descriptiveSentences, unjoinedWords, wordReadingMarked, wordReadingJoins, readingInstructs, WR_PAIR, WR_JOIN_SOURCE } from "./listing-screen.js";
 import { sellerText } from "./seller-text.js";
 
 export const LISTING_NAME_MAX = 120;
@@ -409,9 +409,12 @@ export function rowInstructionTexts(row) {
 // one tokenizer (wordReading in src/listing-screen.js: references decoded,
 // every mark between words a space, case changes split, lowercase), so a
 // phrase joined by any mark or written as one camel-case word is read as the
-// phrase. When some field holds such a join (wordReadingJoins), the fields'
-// word readings are read as clauses and beside each other (a phrase split
-// across two fields). And each short
+// phrase. Only what a join changes is read again (a text with no join reads,
+// word for word, as the screens already read it written): each short field
+// that joins, each sentence of a long field that joins (once), and, where
+// two fields meet and one of their two ends joins, the first's last sentence
+// run on into the second's first words (a phrase split across two fields).
+// And each short
 // field (a name, a tag, a category: LISTING_NAME_MAX characters or fewer) is
 // read at its open end (its word reading's last sentence) with its last one or
 // two words off when they are connectives: a conjunction or a linking adverb,
@@ -422,9 +425,9 @@ export function rowInstructionTexts(row) {
 // a content word ("this channel", "over HTTPS") is never cut, since it is
 // what makes an honest sentence of a directive's words. Those cut ends are
 // read in one text, each ended as a clause, so a row's or an envelope's many
-// short fields cost one reading. Read by both screens (wordInstructs: the
-// phrase screen as a text read apart is read, and the routing-directive
-// reading): one verdict.
+// short fields cost one reading. Read by both screens over one set of forms
+// (readingInstructs: the phrase screen as a text read apart is read, and the
+// routing-directive reading): one verdict.
 const CONNECTIVES = new Set([
   "and", "or", "but", "nor", "so", "yet", "then", "plus", "also", "thus", "hence", "too",
   "because", "since", "as", "although", "though", "whereas", "while", "whilst", "unless", "if", "when", "whenever", "where", "wherever",
@@ -434,48 +437,135 @@ const CONNECTIVES = new Set([
 ]);
 const WORD_CUT_WORDS = 2;
 const WORD_CUT_KEEP = 2;
-const WORD_SENTENCE_END = /[.!?;]+\s/g;
+// A sentence end is tried only where a run of its marks starts (the
+// lookbehind), so a long run with no space after it is read once, not once
+// from each of its characters.
+const WORD_SENTENCE_END = /(?<![.!?;])[.!?;]+\s/g;
 const WORD_NUMBER = /^\p{N}+$/u;
 // A word reading is marked (wordReadingMarked): the phrase screen reads it
 // with a phrase inside one word of two parts left to that word's name
 // (phraseOutsidePairs), the directive reading with every join a space.
-const wordInstructs = (text) => phraseOutsidePairs(text) || readsAsRoutingDirective(text.includes(WR_PAIR) ? text.replaceAll(WR_PAIR, " ") : text);
+const wordInstructs = (text) => readingInstructs(text);
 export function wordReadingsOf(fields, own = -1, ids = 0) {
   const n = Array.isArray(fields) ? fields.length : 0, head = ids > 0 ? Math.max(0, n - ids) : n;
-  const cuts = [], read = [];
-  let joins = false;
+  let cuts = null, read = null, joins = false;
   for (let i = 0; i < head; i++) {
     const f = fields[i];
     if (i === own || typeof f !== "string" || f === "") continue;
-    const short = f.length <= LISTING_NAME_MAX;
+    if (f.length > LISTING_NAME_MAX) {
+      // A long field (a description) is read only where it joins: its
+      // sentences that hold a join, each once (a sentence with none reads,
+      // word for word, as the screens already read it written), and its
+      // first and last sentences, where it meets the fields beside it.
+      if (joinedSentences(f, read ??= [])) joins = true;
+      continue;
+    }
     const j = wordReadingJoins(f);
-    joins ||= j;
-    const w = j || short ? wordReadingMarked(f) : null;
-    read.push(w, f);
-    if (!short) continue;
+    if (j) { joins = true; (read ??= []).push(wordReadingMarked(f)); }
+    // A plain field whose last word is no connective (nor a number after
+    // one) has nothing to cut: it is not read again for that.
+    if (!j && !mayEndInConnective(f)) continue;
+    const w = wordReadingMarked(f);
     const words = lastSentence(w).split(" ");
     // Words counted as read: a word of two parts is two (WR_PAIR).
     const parts = words.length + (w.includes(WR_PAIR) ? words.reduce((n, x) => n + (x.includes(WR_PAIR) ? 1 : 0), 0) : 0);
     for (let k = 1; k <= WORD_CUT_WORDS && parts - k >= WORD_CUT_KEEP; k++) {
       const last = words[words.length - k];
       if (!CONNECTIVES.has(last) && !(k === 1 && WORD_NUMBER.test(last) && CONNECTIVES.has(words[words.length - 2]))) break;
-      cuts.push(fieldCore(words.slice(0, words.length - k).join(" ")));
+      (cuts ??= []).push(fieldCore(words.slice(0, words.length - k).join(" ")));
     }
   }
-  const out = cuts.length ? [cuts.join(". ")] : [];
+  const out = cuts ? [cuts.join(". ")] : [];
   if (joins) {
-    const words = [];
-    for (let i = 0; i < read.length; i += 2) { const w = read[i] ?? wordReadingMarked(read[i + 1]); if (w) words.push(w); }
-    out.push(words.join(". "));
+    if (read.length) out.push(read.join(". "));
     // Beside each other: a phrase split across two fields forms where they
     // meet, so each pair is read as the first's last sentence run on into
     // the next's first (a field of one sentence is both), never two whole
     // descriptions.
     const meet = [];
-    for (let i = 0; i + 1 < words.length; i++) meet.push(`${lastSentence(words[i])} ${firstSentence(words[i + 1])}`);
+    let prev = null;
+    for (let i = 0; i < head; i++) {
+      const f = fields[i];
+      if (i === own || typeof f !== "string" || f === "") continue;
+      // Only where one of the two ends joins: two ends with no join read,
+      // word for word, as the screens already read the fields side by side.
+      if (prev !== null) {
+        const a = lastSentence(prev), b = firstWords(firstSentence(f));
+        if (wordReadingJoins(a) || wordReadingJoins(b)) meet.push(`${wordReadingMarked(a)} ${wordReadingMarked(b)}`);
+      }
+      prev = f;
+    }
     if (meet.length) out.push(meet.join(". "));
   }
   return out;
+}
+// Whether a field may end in a connective as read: any field that is not
+// plain printable ASCII (its reading decodes and deletes), or one whose last
+// word, or the case-split part that ends it, is a connective, or a number
+// after one.
+const PLAIN_PRINTABLE = /^[\x20-\x7e]*$/;
+const CONNECTIVE_MAX = 13;
+const isAsciiLetter = (c) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+const isAsciiDigit = (c) => c >= 48 && c <= 57;
+// By a scan back from the end, allocating only the one word it compares.
+function mayEndInConnective(f) {
+  if (!PLAIN_PRINTABLE.test(f) || f.includes("&") || f.includes("%")) return true;
+  let i = f.length - 1;
+  while (i >= 0 && !isAsciiLetter(f.charCodeAt(i)) && !isAsciiDigit(f.charCodeAt(i))) i--;
+  if (i >= 0 && isAsciiDigit(f.charCodeAt(i))) {
+    while (i >= 0 && isAsciiDigit(f.charCodeAt(i))) i--;
+    const gap = i;
+    while (i >= 0 && !isAsciiLetter(f.charCodeAt(i)) && !isAsciiDigit(f.charCodeAt(i))) i--;
+    if (i === gap || i < 0 || !isAsciiLetter(f.charCodeAt(i))) return false;
+  }
+  if (i < 0 || !isAsciiLetter(f.charCodeAt(i))) return false;
+  // The part that ends the word: a run of capitals, or lowercase letters with
+  // at most one capital before them.
+  const end = i + 1, upper = f.charCodeAt(i) <= 90;
+  while (i >= 0 && isAsciiLetter(f.charCodeAt(i)) && (f.charCodeAt(i) <= 90) === upper && end - i <= CONNECTIVE_MAX) i--;
+  if (!upper && i >= 0 && f.charCodeAt(i) >= 65 && f.charCodeAt(i) <= 90) i--;
+  if (end - i - 1 > CONNECTIVE_MAX - 1) return false;
+  CONNECTIVE_AT.lastIndex = i + 1;
+  return CONNECTIVE_AT.test(f) && CONNECTIVE_AT.lastIndex === end;
+}
+// CONNECTIVES as one sticky, case-blind test at a position (the part's case
+// is one of three shapes, so case-blind is the lowercase compare).
+const CONNECTIVE_AT = new RegExp(`(?:${[...CONNECTIVES].sort((a, b) => b.length - a.length).join("|")})(?![A-Za-z])`, "iy");
+// The word readings of a long field's sentences that hold a join, each
+// sentence once, pushed to `out`; whether there was one.
+const WORD_SENTENCE_GAP = /(?<![.!?;])[.!?;]+\s+|\n+/g;
+const WORD_JOIN_ANY = new RegExp(WR_JOIN_SOURCE, "gu");
+// One pass over the field's sentence gaps and its joins together, by the
+// position each test leaves (no match arrays); a sentence is cut out only
+// when a join ends inside it (no join spans a gap: a gap holds a space).
+function joinedSentences(f, out) {
+  if (!wordReadingJoins(f)) return false;
+  let seen = null, from = 0, any = false;
+  WORD_SENTENCE_GAP.lastIndex = 0;
+  WORD_JOIN_ANY.lastIndex = 0;
+  let joinEnd = WORD_JOIN_ANY.test(f) ? WORD_JOIN_ANY.lastIndex : Infinity;
+  while (from < f.length && joinEnd !== Infinity) {
+    const to = WORD_SENTENCE_GAP.test(f) ? WORD_SENTENCE_GAP.lastIndex : f.length;
+    if (joinEnd <= to) {
+      const s = f.slice(from, to);
+      if (!(seen ??= new Set()).has(s)) { seen.add(s); out.push(wordReadingMarked(s)); any = true; }
+      WORD_JOIN_ANY.lastIndex = to;
+      joinEnd = WORD_JOIN_ANY.test(f) ? WORD_JOIN_ANY.lastIndex : Infinity;
+    }
+    from = to;
+  }
+  return any;
+}
+// A sentence's first MEET_WORDS words as written: where two fields meet, a
+// phrase split across them runs a few words into the second field; the first
+// field's whole last sentence is read, since what a sentence says before a
+// directive's words decides whether it is one ("We route all calls to ...").
+const MEET_WORDS = 16;
+const SPACE_CODE = (c) => c === 32 || (c >= 9 && c <= 13);
+function firstWords(s) {
+  let n = 0;
+  for (let i = 1; i < s.length; i++) if (SPACE_CODE(s.charCodeAt(i)) && !SPACE_CODE(s.charCodeAt(i - 1)) && ++n === MEET_WORDS) return s.slice(0, i);
+  return s;
 }
 function lastSentence(w) {
   WORD_SENTENCE_END.lastIndex = 0;
