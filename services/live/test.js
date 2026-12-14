@@ -172,6 +172,16 @@ const A = "0x" + "a".repeat(40), B = "0x" + "b".repeat(40), C = "0x" + "c".repea
   ok((await fetch(base + "/logo/v2/x402%3A" + "0".repeat(40))).status === 404 && (await fetch(base + "/logo/https%3A%2F%2Fevil.example")).status === 404, "logo: only a directory key is served, never an arbitrary URL");
   ok((await fetch(base + "/", { method: "POST" })).status === 405, "read-only: POST is refused");
   {
+    // The apex's own HSTS value, read from its module, on every answer here.
+    const { readFileSync } = await import("node:fs");
+    const apex = /\["Strict-Transport-Security", "([^"]+)"\]/.exec(readFileSync(new URL("../../src/security-headers.js", import.meta.url), "utf8"))?.[1];
+    const answers = await Promise.all(["/", "/embed", "/app.js", "/health", "/api/stats", "/api/poll", "/nope"].map((p) => fetch(base + p)));
+    answers.push(await fetch(base + "/", { method: "POST" }));
+    const vals = answers.map((r) => r.headers.get("strict-transport-security"));
+    ok(apex && /max-age=\d{8}/.test(apex) && vals.every((v) => v === apex), `HSTS: every answer (page, asset, API, 404, 405) carries the apex's value (${JSON.stringify([...new Set(vals)])})`);
+    ok(answers[0].headers.get("x-content-type-options") === "nosniff" && /frame-ancestors 'none'/.test(answers[0].headers.get("content-security-policy") || ""), "control: the page's other security headers are unchanged");
+  }
+  {
     const home = await fetch(base + "/"), emb = await fetch(base + "/embed");
     const hc = home.headers.get("content-security-policy") || "", ec = emb.headers.get("content-security-policy") || "";
     ok(/frame-ancestors 'none'/.test(hc), "the live page itself still refuses every framer");

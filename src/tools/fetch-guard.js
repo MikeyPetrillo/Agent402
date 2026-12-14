@@ -217,6 +217,12 @@ function isPrivateV4(ip) {
     // gravatar.com, wordpress.com; blocking b===0 alone broke those).
     (a === 192 && b === 0 && (c === 0 || c === 2)) ||
     (a === 192 && b === 88 && c === 99) || // 6to4 relay anycast (deprecated, RFC 7526)
+    // The rest of the IANA IPv4 special-purpose registry: no site is served
+    // from them. AS112 sinks for private-range reverse DNS (RFC 7534) and its
+    // direct delegation (RFC 7535), and the AMT relay anycast (RFC 7450).
+    (a === 192 && b === 31 && c === 196) ||
+    (a === 192 && b === 52 && c === 193) ||
+    (a === 192 && b === 175 && c === 48) ||
     (a === 198 && (b === 18 || b === 19)) || // benchmarking
     (a === 198 && b === 51) || (a === 203 && b === 113) || // doc ranges
     a >= 224 // multicast, reserved, broadcast
@@ -273,6 +279,17 @@ export function isPrivateIp(ip) {
   if ((g[0] & 0xfe00) === 0xfc00) return true; // unique-local fc00::/7
   if (g[0] === 0x100 && g[1] === 0 && g[2] === 0 && g[3] === 0) return true; // discard 100::/64
   if ((g[0] & 0xff00) === 0xff00) return true; // multicast ff00::/8
+  // Only 2000::/3 is global unicast; everything else left (site-local
+  // fec0::/10, the dummy prefix 100:0:0:1::/64, SRv6 SIDs 5f00::/16, the
+  // unassigned space) is no public site.
+  if ((g[0] & 0xe000) !== 0x2000) return true;
+  // Inside it, the IANA IPv6 special-purpose registry: the IETF protocol
+  // block 2001::/23 (Teredo above, benchmarking, AMT, AS112, ORCHID, drone
+  // tags, the port-control and TURN anycasts), AS112's direct delegation
+  // 2620:4f:8000::/48 and the second documentation block 3fff::/20.
+  if (g[0] === 0x2001 && g[1] < 0x200) return true;
+  if (g[0] === 0x2620 && g[1] === 0x4f && g[2] === 0x8000) return true;
+  if (g[0] === 0x3fff && g[1] < 0x1000) return true;
   return false;
 }
 
@@ -420,14 +437,33 @@ export async function resolvePublicAddresses(host, { families = [4, 6] } = {}) {
   return entries;
 }
 
+// Whether a refusal says only that the name has no address of the family
+// asked (it exists: ENODATA), not that it is private or unknown.
+function noAddressOfFamily(err) {
+  return err?.code === SSRF_BLOCK_CODE && err.cause?.code === "ENODATA";
+}
+/**
+ * The addresses a connection is pinned to: the IPv4 ones when the name has
+ * any. A dual-stack host is connected over IPv4 only: the egress has had no
+ * working IPv6 route, and Node's happy-eyeballs raced the IPv6 address on a
+ * dual-stack host about 15% of the time, surfacing as UND_ERR_SOCKET / "could
+ * not connect" (the repeatable 4-7% 504s on treasury-debt/avg-rates, gov-data,
+ * fx, edgar). A name with no A record at all (it answered, with none) is read
+ * for its AAAA records under the same checks, so a host with only IPv6
+ * addresses resolves and is connected where the network allows it, instead of
+ * being refused as a name that does not resolve.
+ */
+export async function pinnedAddresses(hostname) {
+  try {
+    return await resolvePublicAddresses(hostname, { families: [4] });
+  } catch (err) {
+    if (!noAddressOfFamily(err)) throw err;
+    return resolvePublicAddresses(hostname, { families: [6] });
+  }
+}
+
 function guardedLookup(hostname, options, callback) {
-  // Force IPv4. Railway's egress has NO working IPv6 — every AAAA address is
-  // ENETUNREACH — and Node's happy-eyeballs races the IPv6 address on a dual-stack
-  // host ~15% of the time, surfacing as UND_ERR_SOCKET / "could not connect"
-  // (the repeatable ~4-7% 504s on treasury-debt/avg-rates, gov-data, fx, edgar).
-  // Resolving IPv4-only never attempts v6; an IPv6-only host is unreachable here
-  // anyway, so nothing is lost.
-  resolvePublicAddresses(hostname, { families: [4] }).then(
+  pinnedAddresses(hostname).then(
     (entries) => {
       if (options?.all) return process.nextTick(callback, null, entries);
       process.nextTick(callback, null, entries[0].address, entries[0].family);

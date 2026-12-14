@@ -44,6 +44,19 @@ export async function resolvePinned(host) {
   return addrs[0]; // pinned: connect to this exact validated IP, no re-resolution
 }
 
+// "host:port" or "[v6]:port" from a CONNECT request line, any port 1 to
+// 65535, as the fetch tools allow (the address checks are what keep a tunnel
+// off internal hosts, on every port); a bare host keeps the HTTPS port. null
+// when it is neither (an unbracketed IPv6 address, a port that is not digits
+// in that range).
+export function parseConnectTarget(target) {
+  const m = /^(?:\[([0-9A-Fa-f:.]+)\]|([^\s:\[\]]+))(?::(\d{1,5}))?$/.exec(String(target || ""));
+  if (!m) return null;
+  const port = m[3] === undefined ? 443 : Number(m[3]);
+  if (port < 1 || port > 65535) return null;
+  return { host: m[1] ?? m[2], port };
+}
+
 // `resolve` replaces the validating resolver; only test suites pass one (to
 // treat a loopback fixture as a public host), never a serving path.
 export function startEgressProxy({ port = 0, resolve: resolveHost = resolvePinned } = {}) {
@@ -69,11 +82,13 @@ export function startEgressProxy({ port = 0, resolve: resolveHost = resolvePinne
   // we resolve+validate, then TCP-connect to the pinned IP and blindly tunnel.
   server.on("connect", (req, clientSocket, head) => {
     (async () => {
-      const [host, portStr] = String(req.url).split(":");
-      const port = Number(portStr) || 443;
+      const refuseTunnel = () => { try { clientSocket.write(`HTTP/1.1 403 Forbidden\r\nContent-Length: ${Buffer.byteLength(EGRESS_REFUSAL)}\r\n\r\n${EGRESS_REFUSAL}`); } catch { /* */ } clientSocket.destroy(); };
+      const target = parseConnectTarget(req.url);
+      if (!target) return refuseTunnel();
+      const { host, port } = target;
       let pinned;
       try { pinned = await resolveHost(host); }
-      catch { try { clientSocket.write(`HTTP/1.1 403 Forbidden\r\nContent-Length: ${Buffer.byteLength(EGRESS_REFUSAL)}\r\n\r\n${EGRESS_REFUSAL}`); } catch { /* */ } clientSocket.destroy(); return; }
+      catch { return refuseTunnel(); }
       const upstream = net.connect({ host: pinned.address, port, family: pinned.family }, () => {
         clientSocket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
         if (head && head.length) upstream.write(head);

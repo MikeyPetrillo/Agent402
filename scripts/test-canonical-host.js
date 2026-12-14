@@ -30,8 +30,8 @@ ok(WWW_URL.test(`canonical: "https://www.agent402.tools/"`) && !WWW_URL.test(`ne
 
 const HOST = "agent402.test";
 const BASE = `http://${HOST}`;
-const get = (path, host = HOST) => new Promise((resolve, reject) => {
-  const r = httpRequest({ host: "127.0.0.1", port: PORT, path, method: "GET", headers: { Host: host, Accept: "*/*" } }, (res) => {
+const get = (path, host = HOST, extra = {}) => new Promise((resolve, reject) => {
+  const r = httpRequest({ host: "127.0.0.1", port: PORT, path, method: "GET", headers: { Host: host, Accept: "*/*", ...extra } }, (res) => {
     let body = ""; res.setEncoding("utf8"); res.on("data", (d) => { body += d; }); res.on("end", () => resolve({ status: res.statusCode, location: res.headers.location, type: String(res.headers["content-type"] || ""), body }));
   });
   r.on("error", reject); r.setTimeout(30000, () => r.destroy(new Error("timeout"))); r.end();
@@ -52,7 +52,7 @@ const offHost = (refs) => refs.filter(([, u]) => /agent402/i.test(u) && /^https?
 let srv = null, PORT = 0;
 const done = async (code) => { try { await srv?.stop(); } catch { /* */ } process.exit(code); };
 try {
-  srv = await bootServer({ env: { FREE_MODE: "true", BASE_URL: BASE, X402_SYNC_ON_START: "false" }, stores: "canonical-host" });
+  srv = await bootServer({ env: { FREE_MODE: "true", BASE_URL: BASE, X402_SYNC_ON_START: "false", TRUST_PROXY_HOPS: "1" }, stores: "canonical-host" });
   PORT = srv.port;
   ok(true, "server booted");
 
@@ -61,6 +61,10 @@ try {
   ok(apex.status === 200, `the BASE_URL host answers 200 (got ${apex.status})`);
   const twin = await get("/press?x=1", `www.${HOST}`);
   ok(twin.status === 301 && twin.location === `${BASE}/press?x=1`, `the www twin 301s to the BASE_URL host (got ${twin.status} ${twin.location})`);
+  // With trust proxy on (one hop, as production runs), a client's forged
+  // X-Forwarded-Host naming the www twin changes nothing on the apex.
+  const forged = await get("/", HOST, { "X-Forwarded-Host": `www.${HOST}` });
+  ok(forged.status === 200 && !forged.location, `a forged X-Forwarded-Host naming the www twin is not redirected (got ${forged.status} ${forged.location || ""})`);
 
   // Sitemaps and robots.
   const index = await get("/sitemapindex.xml");

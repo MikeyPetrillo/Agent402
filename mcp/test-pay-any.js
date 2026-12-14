@@ -40,8 +40,8 @@ const KEY = "0x" + "4c".repeat(32);
 const routes = new Map(); // path -> { version, amount, payTo, asset, desc, paid: (req) => {status, headers, body}, redirect }
 const seen = { paidHeaders: [] };
 const accept = (r, url) => ({
-  scheme: "exact", network: r.version === 1 ? "base" : "eip155:8453", ...(r.version === 1 ? { maxAmountRequired: String(r.amount), resource: url, description: r.desc || "", mimeType: "application/json" } : { amount: String(r.amount) }),
-  asset: r.asset || USDC, payTo: r.payTo || PAYTO, maxTimeoutSeconds: 60, extra: { name: "USD Coin", version: "2" },
+  scheme: "exact", network: r.network || (r.version === 1 ? "base" : "eip155:8453"), ...(r.version === 1 ? { maxAmountRequired: String(r.amount), resource: url, description: r.desc || "", mimeType: "application/json" } : { amount: String(r.amount) }),
+  asset: r.asset || USDC, payTo: r.payTo || PAYTO, maxTimeoutSeconds: 60, extra: r.extra || { name: "USD Coin", version: "2" },
 });
 const settleHeader = () => Buffer.from(JSON.stringify({ success: true, transaction: "0xabc123", network: "eip155:8453" })).toString("base64");
 const seller = createServer((req, res) => {
@@ -165,6 +165,22 @@ routes.set("/q", { version: 2, amount: 100000 });
   routes.set("/q", { version: 2, amount: 100000, payTo: PAYTO2 });
   const swap = await p.payFetch({ url: `${SELLER}/q`, quoteId: q4.quoteId });
   ok(swap.reason === "payto-changed", "a payTo swapped after the quote is refused");
+  // The asset is bound too: on a network with two known tokens, an offer moved
+  // to the other token at the same amount after the quote is refused, unpaid.
+  const USD1 = "0x8d0D000Ee44948FC98c9B98A4FA4921476f08B0d";
+  const UNITED = "0xcE24439F2D9C6a2289f741120FE202248B666666";
+  routes.set("/qa", { version: 2, amount: "100000000000000000", network: "eip155:56", asset: USD1, extra: { name: "World Liberty Financial USD", version: "1" } });
+  const qa = await p.payFetch({ url: `${SELLER}/qa` });
+  ok(qa.status === "quote" && qa.priceUsd === 0.1, `a $0.10 offer in USD1 gets a quote (${qa.status} ${qa.reason || ""})`);
+  routes.set("/qa", { version: 2, amount: "100000000000000000", network: "eip155:56", asset: UNITED, extra: { name: "United Stables", version: "1" } });
+  const moved = await p.payFetch({ url: `${SELLER}/qa`, quoteId: qa.quoteId });
+  ok(moved.status === "refused" && moved.reason === "asset-changed" && !paidOn("/qa"), `an asset swapped after the quote is refused, unpaid (${moved.reason})`);
+  // Control: an EVM token address written in another case is the same asset.
+  routes.set("/q", { version: 2, amount: 100000, asset: USDC.toLowerCase() });
+  const qc = await p.payFetch({ url: `${SELLER}/q` });
+  routes.set("/q", { version: 2, amount: 100000, asset: USDC });
+  const sameAsset = await p.payFetch({ url: `${SELLER}/q`, quoteId: qc.quoteId });
+  ok(sameAsset.status === "paid", `control: the same EVM asset in another case still pays (${sameAsset.status} ${sameAsset.reason || ""})`);
   routes.set("/q", { version: 2, amount: 100000 });
   const q5 = await p.payFetch({ url: `${SELLER}/q` });
   t += 121_000;

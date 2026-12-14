@@ -46,6 +46,7 @@ net.Socket.prototype.connect = function watchedConnect(...args) {
 // a public name the connection may use; every other name has no answer.
 const queries = new Map();
 const PUBLIC = "93.184.215.14";
+const PUBLIC6 = "2606:2800:21f:cb07:6820:80da:af6b:8b2c";
 const restoreResolver = stubGuardResolver((h, family) => {
   const name = h.toLowerCase().replace(/\.$/, "");
   const n = (queries.get(name) || 0) + 1;
@@ -56,6 +57,12 @@ const restoreResolver = stubGuardResolver((h, family) => {
   if (name.endsWith(".localhost")) return family === 4 ? ["127.0.0.1"] : ["::1"];
   // Public to the first query of each round, loopback after.
   if (name === "rebind.example") return v4(n === 1 ? PUBLIC : "127.0.0.1");
+  // IPv6: a host with only AAAA records, a dual-stack host, and the two
+  // mixes the checks must refuse.
+  if (name === "v6only.example") return family === 6 ? [PUBLIC6] : Promise.reject(resolverError("ENODATA", h));
+  if (name === "dual.example") return family === 4 ? [PUBLIC] : [PUBLIC6];
+  if (name === "v6private.example") return family === 6 ? ["fd00::1"] : Promise.reject(resolverError("ENODATA", h));
+  if (name === "v4private.example") return family === 4 ? ["10.0.0.7"] : [PUBLIC6];
   return Promise.reject(resolverError("ENOTFOUND", h));
 });
 const restoreLookup = stubGuardLookup((h) => { throw resolverError("ENOTFOUND", h); });
@@ -156,6 +163,39 @@ const realFetch = globalThis.fetch;
   const got = lookedUp.slice(before);
   ok(got.length >= 2 && got.every((a) => a === PUBLIC), `the socket is given the checked public address, first URL and hop (${got.join(",")})`);
   ok(got.every((a) => !isPrivateIp(a)), "no socket was given a private address");
+}
+
+// 6. A host with only IPv6 addresses resolves and its socket is given its
+// checked AAAA answer (stopped before connecting); a dual-stack host is still
+// connected over IPv4 alone; a private AAAA, or a private A beside a public
+// AAAA, is refused with the one 400 and no socket.
+{
+  const before = lookedUp.length;
+  const v6only = await attempt(() => safeFetch("https://v6only.example/", { timeoutMs: 2000 }));
+  const got6 = lookedUp.slice(before);
+  ok(!refusedAsPrivate(v6only) && got6.length >= 1 && got6.every((a) => a === PUBLIC6), `an IPv6-only host is pinned to its checked AAAA (${got6.join(",")}; ${v6only?.statusCode ?? ""} ${v6only?.message ?? ""})`);
+  const mid = lookedUp.length;
+  await attempt(() => safeFetch("https://dual.example/", { timeoutMs: 2000 }));
+  const gotDual = lookedUp.slice(mid);
+  ok(gotDual.length >= 1 && gotDual.every((a) => a === PUBLIC), `a dual-stack host is still connected over IPv4 only (${gotDual.join(",")})`);
+  const end = lookedUp.length;
+  for (const host of ["v6private.example", "v4private.example"]) {
+    const e = await attempt(() => safeFetch(`https://${host}/`, { timeoutMs: 2000 }));
+    ok(refusedAsPrivate(e), `${host}: refused with the one 400 (${e?.statusCode} ${e?.message})`);
+  }
+  ok(lookedUp.length === end, `the refused IPv6 mixes gave no socket an address (${lookedUp.slice(end).join(",")})`);
+  // The connect-time pin itself: the AAAA records are read only when the name
+  // answered with no A record, never after a private or unknown answer.
+  const { pinnedAddresses } = await import("../src/tools/fetch-guard.js");
+  queries.clear();
+  const pinned6 = await pinnedAddresses("v6only.example");
+  ok(pinned6.length === 1 && pinned6[0].address === PUBLIC6 && pinned6[0].family === 6, `pinnedAddresses: an IPv6-only name pins its AAAA (${JSON.stringify(pinned6)})`);
+  const pinnedDual = await pinnedAddresses("dual.example");
+  ok(pinnedDual.every((a) => a.family === 4), `pinnedAddresses: a dual-stack name pins IPv4 only (${JSON.stringify(pinnedDual)})`);
+  for (const host of ["v4private.example", "nowhere.example", "v6private.example"]) {
+    const e = await pinnedAddresses(host).then(() => null, (x) => x);
+    ok(isSsrfBlock(e), `pinnedAddresses refuses ${host}`);
+  }
 }
 
 net.Socket.prototype.connect = realConnect;

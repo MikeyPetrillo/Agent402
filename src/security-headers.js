@@ -202,6 +202,8 @@ export function securityHeaders() {
       };
     }
     const api = isApiPath(req.path);
+    // The path as the app saw it: a mounted router rewrites req.url before the head is written.
+    const entryPath = String(req.path || "");
     trackRemovedType(res);
     const writeHead = res.writeHead;
     res.writeHead = function (...args) {
@@ -209,6 +211,7 @@ export function securityHeaders() {
         if (answerIsHtml(res, args)) setDocumentHeaders(res);
         else if (!res.getHeader("content-security-policy") && !headIsInert(res, args)) res.setHeader("Content-Security-Policy", SANDBOX_CSP);
       }
+      setCrossOriginHeaders(entryPath, res, args);
       // A page the CDN may keep in its cache is handed to every visitor from
       // there, whatever country the request that filled it came from, so its
       // policy names no beacon host for anyone (edgeCacheable below). Only a
@@ -231,6 +234,30 @@ export function securityHeaders() {
     setDocumentHeaders(res);
     next();
   };
+}
+// Cross-origin isolation, decided as the head is written, by what the answer is.
+// Cross-Origin-Resource-Policy: same-site on a document (any path) and on our
+// own page scripts (/js/), so another site cannot pull either into its page as
+// a no-cors subresource; same-site keeps the live view (a subdomain) able to
+// read them. Images, fonts, media, the logo, the badges and every API answer
+// carry none, so the sites that load our images and the agents reading our
+// API are answered as before. A document is not framed by this header (only
+// a framer that asks for cross-origin isolation reads it on a frame).
+// Cross-Origin-Opener-Policy: same-origin-allow-popups on a document, so a
+// site that opens one of our pages keeps no handle to its window, while a
+// popup our page opens (a checkout) keeps working. Not on the connector sign-in chain
+// (/oauth/: authorize, consent, the card checkout's return), which an app may
+// open as a popup and keep a handle to until the redirect back reaches it: a
+// policy there would sever that handle and the app would read the sign-in as
+// closed. A route that set either header itself keeps its own value.
+export const CORP_VALUE = "same-site";
+export const COOP_VALUE = "same-origin-allow-popups";
+const OWN_SCRIPT_PATH = /^\/js\//;
+const OPENER_KEPT_PATH = /^\/oauth(\/|$)/i;
+function setCrossOriginHeaders(path, res, args) {
+  const html = answerIsHtml(res, args);
+  if ((html || OWN_SCRIPT_PATH.test(path)) && !res.getHeader("cross-origin-resource-policy")) res.setHeader("Cross-Origin-Resource-Policy", CORP_VALUE);
+  if (html && !OPENER_KEPT_PATH.test(path) && !res.getHeader("cross-origin-opener-policy")) res.setHeader("Cross-Origin-Opener-Policy", COOP_VALUE);
 }
 // The per-answer list of stylesheet hashes, read once as the head is written.
 const STYLE_SOURCES = Symbol("styleSources");

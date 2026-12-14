@@ -663,7 +663,12 @@ as drop-in copyable snippets.
   across isolates within its TTL.
 - **The reverse proxy pins the host** to your configured upstream (a client can't
   redirect it elsewhere) and **strips client-forged trust/forwarding headers**
-  (`X-Tollbooth-Paid`, `X-Forwarded-Host`, etc.) before forwarding.
+  (`X-Tollbooth-Paid`, `X-Forwarded-Host`, etc.) before forwarding. The
+  Express middleware removes the same headers, and `X-Forwarded-For`, before it
+  hands a request on, unless the request came from a proxy your app trusts
+  (Express's `trust proxy` setting): then only the gate's own `X-Tollbooth-*`
+  and `X-Pow-Error` headers are removed and the proxy's forwarding headers stay
+  for `req.ip` and `req.protocol`.
 - **UA matching is the default, not a security boundary** - a bot can forge a
   human UA to get the *same free access a human gets* (it gains nothing more). To
   stop relying on detection entirely, use `mode: "all"` / `mode: "strict"`, and
