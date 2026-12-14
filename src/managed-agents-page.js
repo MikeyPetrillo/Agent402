@@ -20,8 +20,15 @@
 // (scripts/test-managed-agents-page.js now parses every command in bash).
 // A second session the same day ran the narrowest agent the API accepts (no
 // agent toolset: its stored tools read back as mcp_toolset and custom only)
-// through the same calls and ended the same way. The paid path (HOST_LOOP)
-// was not run live: it pays from a wallet.
+// through the same calls and ended the same way. A supervised session on
+// 2026-12-14 ran HOST_LOOP against production: the agent found search with
+// catalog_find, called agent402_paid_call, and the host paid one x402 call on
+// Base with agent402-client (a signed receipt came back), then the agent
+// answered and went idle at end_turn. That run found one defect, fixed here:
+// a session that reached catalog_call (always_ask) stopped at requires_action
+// with nobody to answer it, so the loop waited forever; the loop now denies
+// that call and names the host's tool, and the agent ran the tool through it
+// (scripts/test-managed-agents-page.js runs the loop on a scripted stream).
 //
 // Every figure is read from the code that decides it: the free tools' count
 // and test (isComputePayable over the live catalog), the connector's per-client
@@ -158,6 +165,11 @@ loop: for await (const event of stream) {
     await client.beta.sessions.events.send(sessionId, {
       events: [{ type: "user.custom_tool_result", custom_tool_use_id: event.id, content: [{ type: "text", text }] }],
     });
+  } else if (event.type === "agent.mcp_tool_use" && event.evaluated_permission === "ask") {
+    // catalog_call waits for approval; this host runs every call itself, under its caps.
+    await client.beta.sessions.events.send(sessionId, {
+      events: [{ type: "user.tool_confirmation", tool_use_id: event.id, result: "deny", deny_message: "Run it with ${PAID_TOOL_NAME}." }],
+    });
   } else if (event.type === "session.status_idle" && event.stop_reason.type !== "requires_action") {
     break loop;
   }
@@ -221,6 +233,7 @@ export function managedAgentsPage(baseUrl, catalog = {}, { env = process.env } =
       <h3 ${H3}>A host-side paid-call tool</h3>
       <p ${P}>The agent above declares ${code(PAID_TOOL_NAME)} as a custom tool. ${docLink(DOCS.tools, "Anthropic's documentation")} says a custom tool call reaches your application as an ${code("agent.custom_tool_use")} event and your application answers with ${code("user.custom_tool_result")}. Here your host runs the call with <a href="/integrations/client" ${A}>agent402-client</a>, which pays the 402 from your wallet and caps each call, then hands the answer back:</p>
       ${pre(HOST_LOOP)}
+      <p ${P}>${code("catalog_call")} waits for approval, and this loop answers it with a deny that names ${code(PAID_TOOL_NAME)}, so every tool call runs on your host under your caps. A proof-of-work tool called through ${code(PAID_TOOL_NAME)} runs free, with no wallet charge.</p>
       <p ${P}>${esc(failedCallFootnote())}</p>
     </section>
 
