@@ -86,7 +86,9 @@ If instead you run the package as a **reverse proxy** (`TOLLBOOTH_UPSTREAM=https
 
 ## Phase 2: Charge known AI bots (10 minutes)
 
-Once Phase 1 shows realistic-looking numbers, flip one flag. The 28 user-agents in `AI_BOTS` get 402: GPTBot, OAI-SearchBot, ChatGPT-User, ClaudeBot, Claude-Web, Claude-User, anthropic-ai, PerplexityBot, Perplexity-User, CCBot, Bytespider, Google-Extended, Amazonbot, cohere-ai, Meta-ExternalAgent, Meta-ExternalFetcher, Applebot-Extended, Diffbot, Omgilibot, ImagesiftBot, YouBot, Timpibot, DuckAssistBot, PetalBot, FriendlyCrawler, AI2Bot, plus the generic scraper signatures Scrapy and python-requests. (Google-Extended and Applebot-Extended are robots.txt control tokens rather than crawler user agents: Google and Apple crawl with Googlebot and Applebot, which the gate lets through, so their AI-training use is governed by robots.txt, not by this list.) The live list is [`tollbooth/bots.js`](https://github.com/MikeyPetrillo/Agent402/blob/main/tollbooth/bots.js) (`AI_BOTS`); add your own with `botUserAgents: [...]`. Everyone else passes.
+Once Phase 1 shows realistic-looking numbers, flip one flag.
+
+The 28 user-agents in `AI_BOTS` get 402: GPTBot, OAI-SearchBot, ChatGPT-User, ClaudeBot, Claude-Web, Claude-User, anthropic-ai, PerplexityBot, Perplexity-User, CCBot, Bytespider, Google-Extended, Amazonbot, cohere-ai, Meta-ExternalAgent, Meta-ExternalFetcher, Applebot-Extended, Diffbot, Omgilibot, ImagesiftBot, YouBot, Timpibot, DuckAssistBot, PetalBot, FriendlyCrawler, AI2Bot, plus the generic scraper signatures Scrapy and python-requests. (Google-Extended and Applebot-Extended are robots.txt control tokens rather than crawler user agents: Google and Apple crawl with Googlebot and Applebot, which the gate lets through, so their AI-training use is governed by robots.txt, not by this list.) The live list is [`tollbooth/bots.js`](https://github.com/MikeyPetrillo/Agent402/blob/main/tollbooth/bots.js) (`AI_BOTS`); add your own with `botUserAgents: [...]`. Everyone else passes.
 
 ```js
 app.use(createTollbooth({

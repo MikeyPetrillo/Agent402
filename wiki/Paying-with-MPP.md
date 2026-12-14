@@ -15,7 +15,9 @@ Every paid endpoint on Agent402.Tools is **dual-stack**: the same 402 carries an
 
 ### Which routes offer which method, and in what order
 
-The 402 lists the challenges in a fixed order: `tempo` (one per currency, USDC.e first), then `evm` (Base, then Celo), then `stripe`, then `lightning` where it is on. A stock mppx client pays the first challenge it has a method for and does not fall back to the next one, so a wallet holding Tempo funds pays over Tempo. A client whose Tempo credential the server has just refused (an empty Tempo balance is the usual cause) sees the `evm` challenges first for a while, so it can pay on Base instead.
+The 402 lists the challenges in a fixed order: `tempo` (one per currency, USDC.e first), then `evm` (Base, then Celo), then `stripe`, then `lightning` where it is on. A stock mppx client pays the first challenge it has a method for and does not fall back to the next one, so a wallet holding Tempo funds pays over Tempo.
+
+A client whose Tempo credential the server has just refused (an empty Tempo balance is the usual cause) sees the `evm` challenges first for a while, so it can pay on Base instead.
 
 - `evm` is offered on every paid route.
 - `tempo` is offered on every paid route except the identity-bound ones (wallet-keyed memory, usage history, attestations, feedback), whose identity is the signed EIP-3009 payer, and the long-running ones (report products, video, the fast and pro image tiers, seller payability checks), which can outlive a Tempo credential.

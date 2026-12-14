@@ -133,7 +133,8 @@ export function speechPage(baseUrl, catalog = null) {
       <div>
         <div class="ml-meta" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:18px;"><span>${chip("model-backed")}</span><span>${chip("pay per call")}</span><span>${chip("x402 or MPP")}</span></div>
         <h1 class="ml-h1-display">Speech: <span style="color:var(--accent);">text to voice</span>, voice to text</h1>
-        <p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0;"><strong style="color:var(--ink);font-weight:700;">Every tool on this page runs a speech model and is marked model-backed in the catalog.</strong> Send text and get audio back in the format you ask for; send audio and get a transcript, with speaker labels and word times when you want them. No API key and no account: each call is paid on its own 402 over ${link("/what-is-x402", "x402")} or ${link("/what-is-mpp", "MPP")}.</p>
+        <p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 var(--sp-3);"><strong style="color:var(--ink);font-weight:700;">Every tool on this page runs a speech model and is marked model-backed in the catalog.</strong> Send text and get audio back in the format you ask for; send audio and get a transcript, with speaker labels and word times when you want them.</p>
+<p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0;">No API key and no account: each call is paid on its own 402 over ${link("/what-is-x402", "x402")} or ${link("/what-is-mpp", "MPP")}.</p>
       </div>
       <div style="border:1px solid var(--hairline);background:var(--panel);border-radius:var(--radius);">
         <div style="padding:12px 18px;border-bottom:1px solid var(--panel-rule-2);${mono}font-size:var(--fs-2xs);letter-spacing:.08em;color:var(--on-panel-dim);">ON THIS PAGE</div>
@@ -146,7 +147,7 @@ export function speechPage(baseUrl, catalog = null) {
 ${section("tts", `
   ${eyebrow("01 / TEXT TO SPEECH")}
   ${h2("Three tiers, one request shape.")}
-  ${p(`Send ${code("text")}, an optional ${code("voice")} and an optional ${code("format")}; the answer is JSON with the audio base64-encoded and the model, voice and format that actually spoke. The three tiers differ in model, price and cap, not in interface, so a buyer moves between them by changing the path.${quotedTts.length ? ` ${listAnd(quotedTts.map((r) => r.def.route.split(" ")[1]))} ${quotedTts.length > 1 ? "are" : "is"} priced per request from the length of the text: ${quotedTts.map((r) => `${code(r.def.route.split(" ")[1])} costs ${esc(r.live.quoteFormula)}`).join("; ")}.` : ""}`)}
+  ${p(`Send ${code("text")}, an optional ${code("voice")} and an optional ${code("format")}; the answer is JSON with the audio base64-encoded and the model, voice and format that actually spoke. The three tiers differ in model, price and cap, not in interface, so a buyer moves between them by changing the path.${quotedTts.length ? ` ${listAnd(quotedTts.map((r) => code(r.def.route.split(" ")[1])))} ${quotedTts.length > 1 ? "are" : "is"} priced per request from the length of the text: ${quotedTts.map((r) => `${code(r.def.route.split(" ")[1])} costs ${esc(r.live.quoteFormula)}`).join("; ")}.` : ""}`)}
   ${ttsTable}
   ${h3("Example call")}
   ${pre(`${ttsDef ? ttsDef.route : "POST /api/tts"}, paid over x402`, `# the first request answers 402 with the price; a paying client retries it

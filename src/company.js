@@ -91,7 +91,8 @@ export function companyPage(baseUrl) {
   <div style="max-width:1180px;margin:0 auto;padding:52px 30px 44px;">
     ${crumbs.nav}
     <h1 class="ml-h1-display" style="max-width:900px;">Havok Holdings LLC, the company behind Agent402.</h1>
-    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:820px;margin:0;">Agent402.Tools, the payment and trust layer for agentic commerce, is built and operated by <a href="https://havok.holdings" rel="noopener" style="color:var(--ink);">${LEGAL_ENTITY_NAME}</a> (formerly ${FORMER_LEGAL_NAME}), a North Carolina company. We run the hosted service at agent402.tools, publish the server under AGPL-3.0 and the client packages under MIT, and settle paid calls on public blockchains, or by card through Stripe.</p>
+    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:820px;margin:0 0 12px;">Agent402.Tools, the payment and trust layer for agentic commerce, is built and operated by <a href="https://havok.holdings" rel="noopener" style="color:var(--ink);">${LEGAL_ENTITY_NAME}</a> (formerly ${FORMER_LEGAL_NAME}), a North Carolina company.</p>
+<p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:820px;margin:0;">We run the hosted service at agent402.tools, publish the server under AGPL-3.0 and the client packages under MIT, and settle paid calls on public blockchains, or by card through Stripe.</p>
   </div>
 </header>
 ${row("What we sell", `Per-call tools and metered models to AI agents, paid in USDC over ${mppOffered() ? "x402 and MPP" : "x402"}. Finished, cited reports (${esc(usd0(lo))} to ${esc(usd0(hi))}) and monitors (${esc(monUsd)} a month) to people, by card. An open-source pay-per-crawl gate, the tollbooth, for site owners who want to charge crawlers and agents for their content.`, [["/reports", "Reports"], ["/pricing", "Pricing"], ["/wholesale", "Wholesale"], ["/tollbooth", "Tollbooth"]])}

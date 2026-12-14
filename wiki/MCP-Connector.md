@@ -18,7 +18,11 @@ Add **`https://agent402.tools/mcp`** as a remote MCP server:
 - **VS Code (GitHub Copilot Chat with MCP):** *MCP: Add Server* → HTTP → `https://agent402.tools/mcp`.
 - Any client speaking **streamable HTTP** (the endpoint is stateless: every JSON-RPC message is self-contained).
 
-It exposes a **flagship-first** tools/list (~15 tools, each with titles + safety annotations). The flagships are PDF to markdown, US economic series, current weather, render, speech-to-text and memory; the long catalog (500+ tools) stays behind `catalog.find` / `catalog.search` / `catalog.call`. Tool names are **dotted** (`namespace.verb`); the earlier snake_case names (`search_tools`, `find_tool`, `call_tool`, `get_payment_info`, `describe_server`, `list_top_sellers`, `request_tool`, `search_web`, `answer_question`, `render_page` and the rest) still work as CallTool aliases but are not listed. The web search, news and cited-answer tools run through `catalog.call` (slugs `search`, `search-news`, `answer`); their earlier listed names (`web.search`, `web.news`, `web.answer`) still work as CallTool aliases.
+It exposes a **flagship-first** tools/list (~15 tools, each with titles + safety annotations). The flagships are PDF to markdown, US economic series, current weather, render, speech-to-text and memory; the long catalog (500+ tools) stays behind `catalog.find` / `catalog.search` / `catalog.call`.
+
+Tool names are **dotted** (`namespace.verb`); the earlier snake_case names (`search_tools`, `find_tool`, `call_tool`, `get_payment_info`, `describe_server`, `list_top_sellers`, `request_tool`, `search_web`, `answer_question`, `render_page` and the rest) still work as CallTool aliases but are not listed.
+
+The web search, news and cited-answer tools run through `catalog.call` (slugs `search`, `search-news`, `answer`); their earlier listed names (`web.search`, `web.news`, `web.answer`) still work as CallTool aliases.
 
 | Tool | Does |
 |---|---|

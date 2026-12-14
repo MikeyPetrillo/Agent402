@@ -58,7 +58,11 @@ Under heavy load an uncached search may answer `503` with `Retry-After`.
 
 ### `POST /api/route`
 
-Cross-seller Smart Order Router. Ranks the tools that match a task across Agent402 and the x402 sellers it has indexed: candidates are shortlisted by how well they match the task, then ordered by crawl health, by how many distinct buyers pay the seller, by price, by a discovery listing's curated flag and by slug length, shorter first; a judgment model can then pick one from that shortlist or decline them all. Each row's `why.tiebreaks` names the order applied. The response returns the top N and carries `matched` for how many scored.
+Cross-seller Smart Order Router.
+
+Ranks the tools that match a task across Agent402 and the x402 sellers it has indexed: candidates are shortlisted by how well they match the task, then ordered by crawl health, by how many distinct buyers pay the seller, by price, by a discovery listing's curated flag and by slug length, shorter first; a judgment model can then pick one from that shortlist or decline them all.
+
+Each row's `why.tiebreaks` names the order applied. The response returns the top N and carries `matched` for how many scored.
 
 ```bash
 curl -X POST https://agent402.tools/api/route \
@@ -144,13 +148,9 @@ personal data): it answers 409 without a payment or a charge.
 
 ### Signed SQL check results
 
-`POST /api/sql-guard` ($0.004) reviews one SQL statement an agent is about to run
-and returns a verdict (`pass` / `warn` / `block`) with the risks named; on `pass`
-it also returns an Ed25519-signed check result (the `certificate` field) binding
-that verdict to the SHA-256 of the exact statement. `POST /api/sql-cert-verify` ($0.001) is the gate your database
-layer calls before it obeys the agent, checking the signature, the version, the
-expiry, and that the statement hash matches. See [[Tool Catalog]] for the full
-behavior and the honest scope of the check.
+`POST /api/sql-guard` ($0.004) reviews one SQL statement an agent is about to run and returns a verdict (`pass` / `warn` / `block`) with the risks named; on `pass` it also returns an Ed25519-signed check result (the `certificate` field) binding that verdict to the SHA-256 of the exact statement.
+
+`POST /api/sql-cert-verify` ($0.001) is the gate your database layer calls before it obeys the agent, checking the signature, the version, the expiry, and that the statement hash matches. See [[Tool Catalog]] for the full behavior and the honest scope of the check.
 
 ### Report products (`/v1`)
 
