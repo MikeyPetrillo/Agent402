@@ -3093,7 +3093,7 @@ jobs:
       # Rendered text contrast: every visible text vs its real backdrop, both themes, 390 + 1280 px (Chromium; a dark-surface token on a light surface is invisible in light mode, /sell 2026-09-10)
       - name: Text contrast (rendered, WCAG AA, both themes)
         run: TARGET_URL=http://127.0.0.1:3000 node scripts/test-text-contrast.js
-      # Wrap quality, measured: line boxes read back in Chromium at 1440, 768, 390 and 360 px;
+      # Wrap quality, measured: line boxes read back in Chromium at 1440, 1024, 768, 390 and 360 px;
       # rags, early breaks, split words and labels, long small-mono captions, lone
       # grid or row items, cut placeholders and ellipses, code names split mid-word
       # and text past the viewport are counted per page, width and rule against the
@@ -3104,8 +3104,14 @@ jobs:
       # crawlers off: the shared server on :3000 crawls live sellers, and their names
       # and counts change between runs, so the pages it measured were never the same
       # twice. The templates are what this guards; seller data is not in the repo.
-      - name: Wrap quality (rendered line boxes, 1440 + 768 + 390 + 360 px, sitemap + wiki, families sampled, shrink-only baseline)
+      - name: Wrap quality (rendered line boxes, 1440 + 1024 + 768 + 390 + 360 px, sitemap + wiki, families sampled, shrink-only baseline)
         run: node scripts/test-wrap-quality.js
+      # Tap targets, measured: every hand-written page and wiki page at 390 px on a
+      # touch screen (pointer: coarse); a standalone control (button, field,
+      # summary, a link not inside a sentence) under 44 x 44 px is counted per
+      # page against the shrink-only scripts/tap-target-baseline.json.
+      - name: Tap targets (rendered hit areas, 390 px touch, shrink-only baseline)
+        run: node scripts/test-tap-targets.js
       # Sticky chrome, measured: html and body are never scroll containers, and the
       # nav, docs TOC, playground panel and 101 bar hold their offsets after a scroll
       # (Chromium, 1440 + 390 px). Boots its own server like the wrap check.

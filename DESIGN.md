@@ -297,7 +297,7 @@ token value, so an unstyled control or a bare `<small>` fails as a literal would
 
 ## Wrap
 Measured, not eyeballed: `scripts/test-wrap-quality.js` lays out every page in the sitemap
-plus every `/docs/<wiki page>` in Chromium at 1440, 768, 390 and 360 px, reads each block's line
+plus every `/docs/<wiki page>` in Chromium at 1440, 1024, 768, 390 and 360 px, reads each block's line
 boxes (every block that holds text of its own, a div or span caption included) and counts the
 findings below per page, width and rule. CI runs every hand-written page and a fixed sample of 25
 per generated family (tool, category, skill pack and report pages, longest titles and code names
@@ -330,6 +330,11 @@ lower counts; no count may exceed main's copy).
   short label cell stays on one line. If a block still rags, shorten the words or widen the column.
 - **No early break**: a line never ends under 60% of its block although the next word would fit
   on it, and a balanced block never uses more lines than its words need.
+- **Rows break between items**: a row of items (a meta line, a row of links, short phrases joined
+  by "·") wraps only between two items, each item `white-space: nowrap` (`sepRowCss`, `.ml-meta`).
+- **Cards read as a set** (1000 px and up): a card's short caption stays within two lines, the
+  label headings of the cards in one row take the same number of lines, and a card grid spans the
+  column it sits in.
 - **Words stay whole**: a hyphenated word of 20 characters or less in prose never splits at its
   hyphen (site-chrome.js puts a word joiner after each of its hyphens; a copy drops it), and a
   word or figure never splits inside itself (`$304,196,58|1`): a figure tile steps its size down
