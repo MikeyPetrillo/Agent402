@@ -390,7 +390,9 @@ async function braveAnswerPost(query, opts = {}) {
   }
   if (cut) {
     // Stop the upstream: the connection closes, so the answer is not generated
-    // past the ceiling on our account. A cut call carries no usage tag.
+    // past the ceiling on our account. A cut call carries no usage tag, so the
+    // usage record (answerUsageReport's averages) never sees it; the cuts it
+    // leaves out are counted in cutsSinceBoot beside them.
     try { await reader.cancel(); } catch { /* already closed */ }
     if (cutAt < ANSWER_CUT_TOKENS) answerCuts.caller++; else answerCuts.ceiling++;
     content = closeCutAnswer(content);
