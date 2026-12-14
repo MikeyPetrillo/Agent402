@@ -177,13 +177,13 @@ ok(isDeepStrictEqual(got.categories, idx.indexedToolCategories("")), "the sliced
 // A flatten that took the whole 6 ms turn holds about 6 ms before its last step
 // (and its slices about 6 ms plus a step).
 {
-  const slices = [], before = [], steps = [];
-  let at = null, last = null, stepStart = null;
+  const slices = [], before = [], steps = [], beforeWall = [];
+  let at = null, last = null, stepStart = null, atW = null, lastW = null, stepStartW = null;
   idx.__setFlattenSliceObserverForTest((edge) => {
-    const c = threadCpuMs();
-    if (edge === "start") { at = last = c; stepStart = null; return; }
-    if (edge === "step") { if (last !== null) { steps.push(c - last); stepStart = last; } last = c; return; }
-    if (at !== null) { slices.push(c - at); before.push(stepStart === null ? 0 : stepStart - at); at = last = stepStart = null; }
+    const c = threadCpuMs(), w = performance.now();
+    if (edge === "start") { at = last = c; atW = lastW = w; stepStart = stepStartW = null; return; }
+    if (edge === "step") { if (last !== null) { steps.push(c - last); stepStart = last; stepStartW = lastW; } last = c; lastW = w; return; }
+    if (at !== null) { slices.push(c - at); before.push(stepStart === null ? 0 : stepStart - at); beforeWall.push(stepStartW === null ? 0 : stepStartW - atW); at = last = stepStart = atW = lastW = stepStartW = null; }
   });
   storeAll("d"); await settle();
   idx._resetFlatCacheForTest?.();
@@ -197,7 +197,13 @@ ok(isDeepStrictEqual(got.categories, idx.indexedToolCategories("")), "the sliced
   const limit = SHARE_MS + 1.5 * fifthStep;
   console.log(`# directory flatten: ${slices.length} slices; longest ${top(slices, 1)} ms of thread CPU (before the last step ${top(before, 2)} ms); ${steps.length} steps, longest ${top(steps, 2)} ms`);
   ok(steps.length > slices.length * 10 && fifthStep > 0 && before.length === slices.length, `control: the flatten's steps are read on the same clock (${steps.length} steps over ${slices.length} slices, fifth-longest step ${fifthStep.toFixed(2)} ms)`);
-  ok(slices.length > 20 && fifthBefore <= SHARE_MS + CLOCK_READ_MS, `the directory flatten's slices each stop at the first step past its 4 ms share (fifth-longest work before the last step ${fifthBefore.toFixed(2)} ms)`);
+  // Whether a slice stops at the first step past its share is a fact about the
+  // clock the slice reads (performance.now), so it is judged on that clock:
+  // a step begins only after a reading under the bound, every slice, with no
+  // allowance for a collection. Thread CPU (getrusage on Linux, which lags the
+  // running thread's last tick) bounds the whole slice above, not this edge.
+  const maxBeforeWall = beforeWall.reduce((m, x) => Math.max(m, x), 0);
+  ok(slices.length > 20 && beforeWall.length === slices.length && maxBeforeWall < SHARE_MS + CLOCK_READ_MS, `the directory flatten's slices each stop at the first step past its 4 ms share (longest wall time before the last step ${maxBeforeWall.toFixed(2)} ms; thread CPU fifth-longest ${fifthBefore.toFixed(2)} ms, not judged)`);
   ok(slices.length > 20 && fifth <= limit, `the directory flatten holds at most its 4 ms share of a turn, plus 1.5 times its fifth-longest step (fifth-longest of ${slices.length} slices ${fifth.toFixed(1)} ms, bound ${limit.toFixed(2)} ms)`);
 }
 // 5. The categories reader itself yields: over a cold directory it awaits the
