@@ -89,6 +89,15 @@ const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
     date: "2026-12-14",
+    title: "listing cards match the live offer",
+    items: [
+      "API: Each `/api/pricing` endpoint row whose 402 offers the `upto` accept carries `upto: true`; every other route offers `exact` only.",
+      "API: A scheduled check reads every discovery listing of our routes against the live offer. When a listing names an amount, network, asset or scheme its route no longer offers, the check pays for one call to that route, so the listing is read again from the live 402.",
+      "API: A daily check reads the outside copies of our listing (marketplace schemas, explorers, indexes, registry and package versions) against the live offer, and flags a stated price, network or scheme that no longer matches it.",
+    ],
+  },
+  {
+    date: "2026-12-14",
     title: "A starting body for every speech tier",
     items: [
       "API: A route priced per request whose list price is a floor no request reaches (`tts` and `tts-hd`, where the floor is the empty text) publishes a `fromInput` on `/api/pricing` with `fromInputQuoteUsd` beside it: the exact amount its 402 asks for that body, at or under the route's `quoteRange` ceiling.",

@@ -45,6 +45,9 @@
 //                     keep-alive passes its own, which admits priced routes
 //                     that bill upstream credit per call)
 //   SLUGS             comma-separated slug filter for missing-mode (register only these)
+//   STALE_SLUGS       missing-mode: slugs (each also in SLUGS) bought though their
+//                     card is listed, because what the card says is stale
+//                     (scripts/lib/card-drift.js; the presence check writes it)
 //   MISSING_CHAIN     missing-mode chain filter (alias or CAIP-2, e.g. "solana"),
 //     or --chain       a route is missing when no Bazaar row for it carries an
 //                     accept on that chain, and only routes sold on that chain
@@ -167,6 +170,9 @@ const UPSTREAM_FREE_EXTRA = new Set((process.env.UPSTREAM_FREE_EXTRA || "memory-
 const costsNothingUpstream = (t) =>
   t.computePayable || [...UPSTREAM_FREE_EXTRA].some((p) => t.slug === p || t.slug.startsWith(p));
 const SLUGS_FILTER = process.env.SLUGS ? new Set(process.env.SLUGS.split(",").map(s => s.trim())) : null;
+// Listed routes whose card is stale (the presence check's stale_slugs): bought
+// once like a missing route, and only when SLUGS names them too.
+const STALE_SLUGS = new Set((process.env.STALE_SLUGS || "").split(",").map((x) => x.trim()).filter(Boolean));
 // REQUIRE_SLUGS=1: a caller that passes a computed list (the tail pass, the
 // deploy job's price-change buy) refuses to run on an empty one, which would
 // otherwise mean "no filter" and sweep every route under the price ceiling.
@@ -501,7 +507,7 @@ export async function runMissingMode({ sweep = false } = {}) {
   // timeout.
   const missing = catalog
     .filter((t) => t.onChain)
-    .filter((t) => sweep || !registered.has(t.path))
+    .filter((t) => sweep || !registered.has(t.path) || STALE_SLUGS.has(t.slug))
     .filter((t) => !SLUGS_FILTER || SLUGS_FILTER.has(t.slug))
     .filter((t) => t.priceUsd <= MAX_PRICE_USD)
     .filter((t) => !UPSTREAM_FREE_ONLY || costsNothingUpstream(t))
@@ -522,7 +528,7 @@ export async function runMissingMode({ sweep = false } = {}) {
   console.log(
     sweep
       ? `Catalog: ${catalog.length} · sweeping ${missing.length} routes under the price ceiling via ${PAY_NETWORK}${batchNote}`
-      : `Catalog: ${catalog.length} · already on Bazaar: ${registered.size}${chainNote} · missing: ${missing.length}${batchNote}`
+      : `Catalog: ${catalog.length} · already on Bazaar: ${registered.size}${chainNote} · missing: ${missing.length}${STALE_SLUGS.size ? " (listed routes whose card is stale included)" : ""}${batchNote}`
   );
   if (!missing.length) {
     console.log("Nothing to register.");

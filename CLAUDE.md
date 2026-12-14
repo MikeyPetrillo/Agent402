@@ -475,6 +475,12 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
   `BAZAAR_PRESENCE_MAX_USD` caps one run's buy (default 2; more than 10 routes also refuses).
   One issue opens on a route missing two checks in a row and absent 24 hours, or three unreadable checks in a row;
   a buy step that fails is retried once on the next check that finds the route still missing.
+  Each listed card is also read against /api/pricing (`scripts/lib/card-drift.js`): a card whose
+  amount is no price, or that names a retired or unoffered network or asset, or a scheme the route
+  no longer offers (an `upto` the row does not mark), is a stale card, bought once per episode
+  in the room the missing routes leave under the same caps (amount class first, the rest queued
+  for a later check); one issue under its own fixed title opens on an amount card still stale two
+  checks after its buy.
 - `bazaar-mcp-listings.yml` buys the hosted connector's MCP tool listings (the fixed-price
   flagship tools the catalog serves: pdf.markdown, macro.series, weather.current, browser.render,
   memory.read; `scripts/lib/mcp-listings.js`) through the connector's x402 transport, once each:
@@ -518,6 +524,15 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
 - `protocol-drift.yml` reads weekly the x402 specification folder, the MPP library's latest release and the npm
   latest of every pinned `@x402/*` package and `mppx` (`scripts/protocol-drift.js`), and pages one issue on a release
   above our pin, a specification version above the one we state or a new extension or scheme name not seen last week.
+- `outside-listings.yml` reads, once a day, every outside copy of what we sell against live production
+  (`scripts/outside-listings-check.js`: the AWS Marketplace listing's uploaded schema, the public
+  explorers' and indexes' records for our host, the MCP Registry entry, npm versions, and the MCP tool
+  listings from the presence check's saved state), each surface under its own request budget. A finding
+  is money (a price, network or scheme a buyer or spend policy reads differently) or copy (logged only);
+  one issue opens on a money finding read two runs in a row or a surface not measured three in a row,
+  never on a skipped one. A key in the repo variable `OUTSIDE_LISTINGS_ACK` does not page. The AWS
+  surface reads only with the Actions secrets `AWS_MARKETPLACE_READ_KEY_ID`/`_SECRET` (a DescribeEntity-only
+  key, never the catalog write key) and the repo variable `AWS_MARKETPLACE_PRODUCT_ID`; unset, it is skipped.
 - Other workflows gate on their own `.github/trigger-*` path filters, independent of deploy.yml.
 
 ## Splitting work across agents

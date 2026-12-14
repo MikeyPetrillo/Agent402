@@ -7,7 +7,19 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
-## Unreleased
+## v2.28.5 - 2026-12-14
+
+### 2026-12-14 (listing cards match the live offer)
+API:
+- Each `/api/pricing` endpoint row whose 402 offers the `upto` accept carries
+  `upto: true`; every other route offers `exact` only.
+- A scheduled check reads every discovery listing of our routes against the
+  live offer. When a listing names an amount, network, asset or scheme its
+  route no longer offers, the check pays for one call to that route, so the
+  listing is read again from the live 402.
+- A daily check reads the outside copies of our listing (marketplace schemas,
+  explorers, indexes, registry and package versions) against the live offer,
+  and flags a stated price, network or scheme that no longer matches it.
 
 ### 2026-12-14 (A starting body for every speech tier)
 API:

@@ -1,0 +1,116 @@
+# The outside copies of what we sell, read once a day the way a buyer or a
+# marketplace reads them, against live production
+# (scripts/outside-listings-check.js): the AWS Marketplace listing's uploaded
+# schema, the two public explorers' records for our host, the 402 Index
+# entries, the MCP Registry entry and the npm versions, and the connector's MCP
+# tool listings from the state the presence check saved. Every request is
+# budgeted per surface; nothing is paid, submitted or written anywhere outside.
+#
+# Schedule and dispatch only, never on a push: an outside copy drifting is not
+# a defect in the change under review (scripts/test-outside-listings-check.js
+# runs the same check on stubs in the CI lane). Installs nothing; the one
+# secret pair is the AWS read-only catalog key (DescribeEntity only), handed to
+# the check step alone; without it the AWS surface is skipped and says which
+# secret to add.
+#
+# ONE issue under a fixed title. It opens on a money finding (a price, a
+# network or a scheme a buyer or a spend policy would read differently) read
+# on two runs in a row, or on a surface not measured three runs in a row; copy
+# findings are only in this log. The previous run's state is kept in the
+# Actions cache. A finding key in the repository variable OUTSIDE_LISTINGS_ACK
+# (comma list) never pages.
+name: Outside listings check (daily)
+
+on:
+  schedule:
+    - cron: "41 8 * * *" # daily, 08:41 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: outside-listings
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      TITLE: "Scheduled check needs review: outside-listings"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: main
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      # This check's own state from the run before (findings by key, the
+      # unreadable streak per surface).
+      - name: Restore the previous run's state
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .outside-listings
+          key: outside-listings-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: outside-listings-
+      # The presence check's latest saved state (bazaar-presence.yml), read
+      # only: the MCP tool listings and the stale-card counts it found.
+      - name: Restore the presence check's latest state
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .bazaar-presence
+          key: outside-listings-presence-read-${{ github.run_id }}
+          restore-keys: bazaar-presence-
+      - name: Read the outside listings (reads only, pays nothing)
+        id: check
+        timeout-minutes: 10
+        env:
+          OUTSIDE_LISTINGS_STATE: .outside-listings/state.json
+          OUTSIDE_LISTINGS_PRESENCE_STATE: .bazaar-presence/state.json
+          OUTSIDE_LISTINGS_ACK: ${{ vars.OUTSIDE_LISTINGS_ACK }}
+          AWS_MARKETPLACE_PRODUCT_ID: ${{ vars.AWS_MARKETPLACE_PRODUCT_ID }}
+          AWS_MARKETPLACE_READ_KEY_ID: ${{ secrets.AWS_MARKETPLACE_READ_KEY_ID }}
+          AWS_MARKETPLACE_READ_KEY_SECRET: ${{ secrets.AWS_MARKETPLACE_READ_KEY_SECRET }}
+        run: node scripts/outside-listings-check.js --out out
+      - name: Save this run's state
+        if: always() && steps.check.outcome == 'success'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .outside-listings
+          key: outside-listings-${{ github.run_id }}-${{ github.run_attempt }}
+      # An open issue this check filed under a previous title gets the current
+      # one, so the lookups below find it (scripts/adopt-issue-titles.js).
+      - name: Adopt an open issue filed under a previous title
+        continue-on-error: true
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/adopt-issue-titles.js
+
+      - name: Page (open / update / close the issue)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECKED: ${{ steps.check.outcome }}
+        run: |
+          # Only an open issue with exactly this title, opened by the workflow
+          # bot, is ours; an issue anyone else opens under it is ignored.
+          OPEN=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" --json number,title,author --jq '[.[] | select(.title == env.TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions")][0].number // empty')
+          ACTION=$(cat out/action.txt 2>/dev/null || true)
+          # The check itself failing to run is a reading this check cannot make: page.
+          if [ "$CHECKED" != "success" ]; then ACTION=page; fi
+          case "$ACTION" in
+            page) node scripts/check-issue.js --title "$TITLE" ;;
+            close)
+              if [ -n "$OPEN" ]; then
+                gh issue close "$OPEN" --repo "$GITHUB_REPOSITORY" --comment "Closed by the scheduled check at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+              fi ;;
+            *) echo "No change to the issue ($ACTION)." ;;
+          esac
+          echo "Outside listings: ${ACTION:-unread}." >> "$GITHUB_STEP_SUMMARY"
