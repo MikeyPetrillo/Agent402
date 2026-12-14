@@ -11358,6 +11358,12 @@ if (REFERRAL_GATE) {
   };
   app.get("/ref/:slug", referralRoute);
   app.post("/ref/:slug", referralRoute);
+  // The slugs this server copies under /ref, for the daily outside check
+  // (scripts/ref-check.js): slugs only, never a price, a host or a route, and
+  // not a /ref answer, so no referred buyer is pointed at it. Registered only
+  // while the gate is mounted; off, it is an unknown path like /ref itself.
+  const referralSlugList = Object.freeze([...REFERRAL_ROUTES.defs.keys()].sort());
+  app.get("/api/referral-routes", (_req, res) => { res.set("Cache-Control", "public, max-age=300"); res.json({ slugs: referralSlugList }); });
   // Open settlements are read against the chain at boot and every minute, under a lease.
   void startReferralBookSweep({ sweepOnce: () => REFERRAL_GATE.sweepOnce(), intervalMs: Math.max(1000, Number(process.env.REFERRAL_SWEEP_MS) || 60_000) });
 }

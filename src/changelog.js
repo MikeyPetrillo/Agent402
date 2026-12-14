@@ -30,6 +30,7 @@ import { mcpSkillsEnabled } from "./mcp-skills-switch.js";
 import { webBotAuthEnabled } from "./web-bot-auth.js";
 import { mppSubscriptionsEnabled } from "./mpp-subscriptions.js";
 import { walletSignInEnabled } from "./wallet-sign-in.js";
+import { referralOffered } from "./referral-gate.js";
 import { crawlIntervalLabel, slowOriginIntervalLabel, spanLabel as span, LIVE_QUOTE_MAX_AGE_MS } from "./crawl-cadence.js";
 import { STT_TIERS, MAX_AUDIO_BYTES as STT_MAX_AUDIO_BYTES, TRANSCRIBE_LONG_RUN_SECONDS, sttLongEnabled, sttAdditions } from "./tools/stt-kit.js";
 import { speechAdditions, tierAllows } from "./tools/llm-gateway-kit.js";
@@ -98,6 +99,14 @@ const WEBHOOK_PER_WALLET = priceWebhookMaxPerRegistrant();
 // The Onramp link route is registered only while its own key is set (server.js).
 const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
+  {
+    date: "2026-12-14",
+    title: "A daily check of referral links",
+    shownWhen: () => referralOffered(),
+    items: [
+      "Operations: On a server that sells tools through referral links, `GET /api/referral-routes` lists those tools by slug, and a scheduled check reads each one's payment request once a day, unpaid: the price matches the direct route's, the payment service it names answers, and the referral status reads ok; two failing runs in a row open an issue.",
+    ],
+  },
   {
     date: "2026-12-14",
     title: "Failure answers arrive whole",

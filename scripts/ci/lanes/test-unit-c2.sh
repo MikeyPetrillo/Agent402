@@ -31,6 +31,8 @@ t node scripts/test-bazaar-rank-record.js
 # Weekly outside graders read and protocol drift read: a new warn, fail, dropped score, release, spec version or extension pages, an unchanged read does not, unreadable is not measured and pages on the third run, the read budget holds (offline, stub fetch)
 t node scripts/test-outside-graders.js
 t node scripts/test-protocol-drift.js
+# The daily referral copies check: each /ref 402 against the public price and the setup document, the facilitator's kind and health, the status word, a failure class alone per control, the 80-read budget and two-in-a-row paging (stub production and network, offline)
+t node scripts/test-ref-check.js
 # verify_failed carries a DERIVED payer id (never an address), so a retry loop can be told from many clients (offline)
 t node scripts/test-verify-failed-payer-key.js
 t node scripts/test-svm-payer.js
