@@ -49,7 +49,7 @@
 - [[Pay-per-crawl Walkthrough]]: 5-min hands-on
 - [[Tollbooth for Agencies|Tollbooth-for-Agencies]]: many-site playbook
 
-**Website & Developer**
+**Website and Developer**
 - [Reports](https://agent402.tools/reports) · [Monitors](https://agent402.tools/monitors): by card
 - [Quickstart](https://agent402.tools/quickstart): first call in 60 seconds
 - [Playground](https://agent402.tools/playground): try tools in your browser

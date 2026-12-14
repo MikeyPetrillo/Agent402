@@ -136,7 +136,7 @@ Field notes that matter when you parse it:
 (`WALLET_ADDRESS`), because this host's own row is inflated by its canary and
 volume runs; `include=all` returns it, flagged `self: true`.
 
-## Tests & guarantees
+## Tests and guarantees
 
 - [`scripts/test-x402-leaderboard.js`](https://github.com/MikeyPetrillo/Agent402/blob/main/scripts/test-x402-leaderboard.js)
   - offline assertions covering the parsers, the asset/network filter, the

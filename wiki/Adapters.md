@@ -244,7 +244,7 @@ Point at your own Agent402 instance:
 const { tools } = await agent402Tools({ baseUrl: "https://agent402.example.com" });   // meta-tool adapters: const tools = await agent402Tools({ baseUrl })
 ```
 
-## Trust & `baseUrl`
+## Trust and `baseUrl`
 
 The catalog server you point `baseUrl` at controls the **name, description, and JSON Schema** of every generated catalog tool, and the results the meta tools return; both reach your LLM. Only point `baseUrl` at an Agent402 instance you operate or trust. The default (`https://agent402.tools`) is the maintained, open-source hosted instance. On the catalog-tools adapters, the catalog and pricing fetches are bounded by a 15s `AbortSignal.timeout()` to cap the discovery hang if a misconfigured `baseUrl` is unreachable.
 

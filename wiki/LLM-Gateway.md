@@ -144,7 +144,7 @@ These sections are on [[LLM Gateway Options|LLM-Gateway-Options]]:
 
 The paid canary buys from the gateway every day with real USDC: a nano completion (exercising the failover chain), a model-less auto completion (asserting the router disclosure), a live SSE stream, an embeddings vector, and both cache behaviors (paid once → the same wallet's identical repeat served free). If any of it breaks, an alarm issue opens on the repo.
 
-## LLM gateway (`/v1`): chat, embeddings, rerank, images, speech & finished reports, pay per call
+## LLM gateway (`/v1`): chat, embeddings, rerank, images, speech and finished reports, pay per call
 
 Every `/v1` route on one table; the metered route is the default way to call a model
 ([above](#call-a-model-metered-by-default); its Anthropic Messages and OpenAI Responses

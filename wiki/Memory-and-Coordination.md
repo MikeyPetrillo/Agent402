@@ -23,7 +23,7 @@ POST /api/memory/cas        {"key":"locks/import","expected":null,"value":"agent
 
 Namespaces are isolated per wallet: only the wallet that wrote a key can read it, unless it grants access.
 
-### Distributed locks & safe updates (`/api/memory/cas`)
+### Distributed locks and safe updates (`/api/memory/cas`)
 
 Compare-and-set writes (or, with no `value`, deletes) a key **only if its current value equals `expected`**: the building block multi-agent coordination needs:
 

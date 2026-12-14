@@ -1,4 +1,4 @@
-# x402 Index & Smart Order Router
+# x402 Index and Smart Order Router
 
 Agent402 is not only a seller of 500+ tools: it's also a **routing layer for
 the whole x402 ecosystem**. It crawls public x402 sellers, tracks their health,

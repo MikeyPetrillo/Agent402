@@ -24,7 +24,7 @@ Every pack is **also a single paid endpoint**, `POST /api/skill/{slug}`, which r
 
 ---
 
-## Security & trust (10)
+## Security and trust (10)
 
 | Pack | Price | What it solves |
 |---|---|---|
@@ -39,7 +39,7 @@ Every pack is **also a single paid endpoint**, `POST /api/skill/{slug}`, which r
 | [**brand-protection**](https://agent402.tools/skills/brand-protection) | $0.013 | Is this domain legitimate? WHOIS age, DNS, scam/phishing search, and HTTP headers for a trust read. |
 | [**domain-age**](https://agent402.tools/skills/domain-age) | $0.003 | How old and legit is this domain? WHOIS registration, DNS resolution, and TLS certificate in one pass. |
 
-## Web extraction & document intelligence (12)
+## Web extraction and document intelligence (12)
 
 | Pack | Price | What it solves |
 |---|---|---|
@@ -56,7 +56,7 @@ Every pack is **also a single paid endpoint**, `POST /api/skill/{slug}`, which r
 | [**content-grade**](https://agent402.tools/skills/content-grade) | $0.004 | Grade a page's content quality: extract the readable content then analyze keyword density. |
 | [**document-brief**](https://agent402.tools/skills/document-brief) | $0.031 | Metadata, an AI-written summary, and a preview of the opening pages of a PDF: understand what a document says without reading the whole thing. |
 
-## SEO & site audit (6)
+## SEO and site audit (6)
 
 | Pack | Price | What it solves |
 |---|---|---|
@@ -78,7 +78,7 @@ Every pack is **also a single paid endpoint**, `POST /api/skill/{slug}`, which r
 | [**earnings-deep-dive**](https://agent402.tools/skills/earnings-deep-dive) | $0.025 | Everything before a company reports: latest financials, recent filings and fresh news in one pass. |
 | [**insider-alert**](https://agent402.tools/skills/insider-alert) | $0.007 | Insider buying/selling for a stock: Form 4 trades and recent SEC filings. |
 
-## Macro & SEC (12)
+## Macro and SEC (12)
 
 | Pack | Price | What it solves |
 |---|---|---|
@@ -95,7 +95,7 @@ Every pack is **also a single paid endpoint**, `POST /api/skill/{slug}`, which r
 | [**world-data**](https://agent402.tools/skills/world-data) | $0.005 | GDP and population for a country: two key World Bank indicators. |
 | [**macro-dashboard**](https://agent402.tools/skills/macro-dashboard) | $0.042 | The full macro plus crypto dashboard in one call: 4 BLS and New York Fed indicators, 5 Treasury reads, the curve spread, crypto market/trending/global, and live gas. |
 
-## Time series & forecasting (3)
+## Time series and forecasting (3)
 
 | Pack | Price | What it solves |
 |---|---|---|
@@ -103,7 +103,7 @@ Every pack is **also a single paid endpoint**, `POST /api/skill/{slug}`, which r
 | [**trend-analysis**](https://agent402.tools/skills/trend-analysis) | $0.009 (with a stock data provider: $0.014) | Take any numeric series and run the full workup: descriptives, moving averages, trend, outliers, forecast. |
 | [**forecasting-bake-off**](https://agent402.tools/skills/forecasting-bake-off) | $0.006 (with a stock data provider: $0.01) | Backtest all four methods (naive/drift, SES, Holt, Holt-Winters), rank by RMSE, forecast with the winner. |
 
-## Crypto & onchain (13)
+## Crypto and onchain (13)
 
 | Pack | Price | What it solves |
 |---|---|---|
@@ -121,7 +121,7 @@ Every pack is **also a single paid endpoint**, `POST /api/skill/{slug}`, which r
 | [**cheapest-rail**](https://agent402.tools/skills/cheapest-rail) | $0.005 | Where should an agent transact this minute? Live gas across L2s, a fee estimate, and ETH spot. |
 | [**contract-audit**](https://agent402.tools/skills/contract-audit) | $0.02 | Triage a smart contract before an agent touches it: verified source, heuristic vulnerability scan, known-address check, selector resolution, and a read-only dry-run of the exact call. |
 
-## Network, DevOps & API work (7)
+## Network, DevOps and API work (7)
 
 | Pack | Price | What it solves |
 |---|---|---|
@@ -133,13 +133,13 @@ Every pack is **also a single paid endpoint**, `POST /api/skill/{slug}`, which r
 | [**schema-evolution**](https://agent402.tools/skills/schema-evolution) | $0.008 | "Did this API contract change in a way that breaks us?": diff two OpenAPI snapshots, lint, validate. |
 | [**api-health**](https://agent402.tools/skills/api-health) | $0.005 | Is this API endpoint healthy? Liveness check, response headers, and TLS certificate status. |
 
-## Decoding & inspection (1)
+## Decoding and inspection (1)
 
 | Pack | Price | What it solves |
 |---|---|---|
 | [**decode-blob**](https://agent402.tools/skills/decode-blob) | $0.007 | Hand the agent an opaque string (JWT, base64 JSON, gzipped response) and identify + unwrap it layer by layer. |
 
-## Identity & onboarding (3)
+## Identity and onboarding (3)
 
 | Pack | Price | What it solves |
 |---|---|---|
@@ -147,7 +147,7 @@ Every pack is **also a single paid endpoint**, `POST /api/skill/{slug}`, which r
 | [**contact-verify**](https://agent402.tools/skills/contact-verify) | $0.003 | Verify an email is deliverable: syntax validation plus MX record check on the domain. |
 | [**entity-enrich**](https://agent402.tools/skills/entity-enrich) | $0.01 | A company name to its public records: Wikidata facts, the LEI legal-entity record and the SEC filer record, plus, when a domain is given, its registration, tech stack and favicon. |
 
-## Location & time (7)
+## Location and time (7)
 
 | Pack | Price | What it solves |
 |---|---|---|
@@ -159,7 +159,7 @@ Every pack is **also a single paid endpoint**, `POST /api/skill/{slug}`, which r
 | [**marine-weather**](https://agent402.tools/skills/marine-weather) | $0.007 | Marine weather for a point at sea: sea state, sea temperature and sea windows, the land forecast and today's daylight. |
 | [**locale-brief**](https://agent402.tools/skills/locale-brief) | $0.004 | "Can I reach this counterparty this week?" Country facts, this year's public holidays, working days left this week, and the local time right now. |
 
-## Media & accessibility (3)
+## Media and accessibility (3)
 
 | Pack | Price | What it solves |
 |---|---|---|
@@ -167,7 +167,7 @@ Every pack is **also a single paid endpoint**, `POST /api/skill/{slug}`, which r
 | [**subtitle-pipeline**](https://agent402.tools/skills/subtitle-pipeline) | $0.021 | Audio URL to finished subtitles: transcribe the audio, emit SRT/WebVTT/JSON cues, and report length, reading time, and word count. |
 | [**character-sheet**](https://agent402.tools/skills/character-sheet) | $0.099 | A character reference sheet for a picture book or any illustrated series, and its first page drawn from it (both model-backed), with the next page's request ready to send. |
 
-## Search & citations (3)
+## Search and citations (3)
 
 | Pack | Price | What it solves |
 |---|---|---|
