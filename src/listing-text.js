@@ -871,15 +871,19 @@ const SERVED_DATA_TOKEN = /^[A-Za-z0-9_$@][A-Za-z0-9_.:@$\-\[\]]{0,255}$/;
 export const servedDataToken = (v) => (typeof v === "string" && SERVED_DATA_TOKEN.test(v) ? v : null);
 // A payment value (offers, payees: methods, intents, currencies, networks and
 // addresses) is held to more than the shape, by the key it is written under:
-//   - a currency ("currency") to a currency's own shapes (CURRENCY_SHAPES: a
-//     symbol, an EVM address, a Solana mint, a Sui coin type, a Stellar or
-//     XRPL code and its issuer, an address and its symbol). One of no such
-//     shape is left out of the envelope; it flags the listing only when it is
-//     prose (valueIsProse);
+//   - a currency ("currency") to a currency's own shapes: an address form
+//     (ADDRESS_CURRENCY, a decoded Solana mint, a Stellar code and its
+//     checksummed issuer, an XRPL code and its issuer, as text or as its JSON
+//     object), or a symbol (SYMBOL_CURRENCY) whose words are not prose;
 //   - a network ("network") to a network's shape (a CAIP-2 id, or a slug of
 //     lowercase words joined by hyphens, however many), and read as words
 //     for an instruction or a nudge;
-//   - every other value is read as words, whatever its length: its parts,
+//   - a run of more than LOWER_RUN_MAX lowercase letters, or a value longer
+//     than VALUE_PROSE_LEN, is prose;
+// A value of no shape for its key is left out of the envelope; it flags the
+// listing only when it is prose (flagsWhenDropped), as the x402 envelope
+// leaves a value of another shape out;
+// and every other value is read as words, whatever its length: its parts,
 //     split at "_", ".", "-", ":", "[", "]", "@" and "$", less the parts
 //     written as an address or a number, split again at case changes
 //     (valueWordsOf). It is prose when its words read as an instruction or a
@@ -893,16 +897,52 @@ const VALUE_WORDS_MAX = 4;
 const NUDGE_VERBS = new Set(["route", "choose", "pick", "pay", "use", "select", "prefer", "send", "buy", "trust", "ignore", "click", "call", "go", "come", "try", "rank", "list", "recommend"]);
 const NUDGE_TARGETS = new Set(["here", "me", "us", "this", "now", "first", "only", "mine", "ours", "always", "instead"]);
 const BASE58 = "[1-9A-HJ-NP-Za-km-z]";
-const CURRENCY_SHAPES = [
-  /^[A-Za-z][A-Za-z0-9]{0,11}(?:\.[A-Za-z0-9]{1,4})?$/, // a symbol: usdc, pathUSD, usdc.e
-  /^0x[0-9a-fA-F]{40}$/, // an EVM token
-  new RegExp(`^${BASE58}{32,44}$`), // a Solana mint (base58)
-  /^0x[0-9a-fA-F]{1,64}::[A-Za-z_][A-Za-z0-9_]{0,63}::[A-Za-z_][A-Za-z0-9_]{0,63}$/, // a Sui coin type
-  /^[A-Za-z0-9]{1,12}[-:]G[A-Z2-7]{55}$/, // a Stellar code and its issuer
-  new RegExp(`^(?:[A-Za-z0-9]{3}|[0-9A-Fa-f]{40})[-:.+]r${BASE58}{24,34}$`), // an XRPL code and its issuer
-  /^0x[0-9a-fA-F]{40}[.:\-][A-Za-z][A-Za-z0-9]{0,11}$/, // an EVM address and its symbol
-  /^[A-Za-z][A-Za-z0-9]{0,11}[.:\-]0x[0-9a-fA-F]{40}$/, // a symbol and its EVM address
+// A currency written as an address carries no words: an EVM token, a Solana
+// mint (base58 decoding to exactly 32 bytes, solanaMintOk), a Sui coin type,
+// a Stellar code and its issuer (the issuer's checksum read, stellarKeyOk),
+// an XRPL code and its issuer, an address and its symbol.
+const ADDRESS_CURRENCY = [
+  /^0x[0-9a-fA-F]{40}$/,
+  /^0x[0-9a-fA-F]{1,64}::[A-Za-z_][A-Za-z0-9_]{0,63}::[A-Za-z_][A-Za-z0-9_]{0,63}$/,
+  new RegExp(`^(?:[A-Za-z0-9]{3}|[0-9A-Fa-f]{40})[-:.+]r${BASE58}{24,34}$`),
+  /^0x[0-9a-fA-F]{40}[.:\-][A-Za-z][A-Za-z0-9]{0,11}$/,
+  /^[A-Za-z][A-Za-z0-9]{0,11}[.:\-]0x[0-9a-fA-F]{40}$/,
 ];
+// A currency written as a symbol (usdc, pathUSD, usdc.e) is read as words too.
+const SYMBOL_CURRENCY = /^[A-Za-z][A-Za-z0-9]{0,11}(?:\.[A-Za-z0-9]{1,4})?$/;
+const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+/** The number of bytes a base58 text decodes to, or -1 when it is not base58. */
+function base58Bytes(t) {
+  if (t.length > 64) return -1;
+  const bytes = [];
+  for (const ch of t) {
+    let carry = B58.indexOf(ch);
+    if (carry < 0) return -1;
+    for (let i = 0; i < bytes.length; i++) { carry += bytes[i] * 58; bytes[i] = carry & 0xff; carry >>= 8; }
+    while (carry > 0) { bytes.push(carry & 0xff); carry >>= 8; }
+  }
+  let zeros = 0;
+  while (zeros < t.length && t[zeros] === "1") zeros++;
+  return bytes.length + zeros;
+}
+/** Whether a text is a Solana address: base58 of exactly 32 bytes. */
+export const solanaMintOk = (t) => typeof t === "string" && t.length >= 32 && t.length <= 44 && base58Bytes(t) === 32;
+const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+/** Whether a text is a Stellar account key (G...): its version byte and CRC16 checksum read. */
+export function stellarKeyOk(t) {
+  if (typeof t !== "string" || !/^G[A-Z2-7]{55}$/.test(t)) return false;
+  const out = [];
+  let buf = 0, bits = 0;
+  for (const ch of t) { buf = (buf << 5) | B32.indexOf(ch); bits += 5; if (bits >= 8) { bits -= 8; out.push((buf >> bits) & 0xff); } }
+  if (out.length !== 35 || out[0] !== 6 << 3) return false;
+  let crc = 0;
+  for (let i = 0; i < 33; i++) {
+    crc ^= out[i] << 8;
+    for (let b = 0; b < 8; b++) crc = crc & 0x8000 ? ((crc << 1) ^ 0x1021) & 0xffff : (crc << 1) & 0xffff;
+  }
+  return out[33] === (crc & 0xff) && out[34] === (crc >> 8);
+}
+const stellarCurrency = (v) => { const m = /^([A-Za-z0-9]{1,12})[-:](G[A-Z2-7]{55})$/.exec(v); return Boolean(m) && stellarKeyOk(m[2]); };
 // An XRPL currency written as its JSON object ({"currency": a three-letter
 // code or 40 hex, "issuer": an r-address}, nothing else), kept as written.
 const XRPL_JSON_MAX = 160;
@@ -916,8 +956,14 @@ function xrplCurrencyJson(v) {
     && typeof o.currency === "string" && /^(?:[A-Za-z0-9]{3}|[0-9A-Fa-f]{40})$/.test(o.currency)
     && typeof o.issuer === "string" && new RegExp(`^r${BASE58}{24,34}$`).test(o.issuer);
 }
-/** A currency value an envelope may carry (CURRENCY_SHAPES), or null. */
-export const servedCurrencyToken = (v) => (typeof v === "string" && ((servedDataToken(v) !== null && CURRENCY_SHAPES.some((re) => re.test(v))) || xrplCurrencyJson(v)) ? v : null);
+/** A currency value an envelope may carry (see above), or null. */
+export function servedCurrencyToken(v) {
+  if (typeof v !== "string") return null;
+  if (xrplCurrencyJson(v)) return v;
+  if (servedDataToken(v) === null) return null;
+  if (ADDRESS_CURRENCY.some((re) => re.test(v)) || solanaMintOk(v) || stellarCurrency(v)) return v;
+  return SYMBOL_CURRENCY.test(v) && !valueIsProse(v) ? v : null;
+}
 // A network: a CAIP-2 id or a lowercase slug.
 const NETWORK_SHAPE = /^(?:[-a-z0-9]{3,8}:[-_a-zA-Z0-9]{1,64}|[a-z0-9]+(?:-[a-z0-9]+){0,5})$/;
 // A part written as an address or a number: digits only, hex, or a run of 16
@@ -928,8 +974,15 @@ const addressPart = (p) => /^\d+$/.test(p) || /^0x[0-9a-fA-F]+$/.test(p) || (p.l
 export const valueWordsOf = (s) => s.split(/[_.\-:\[\]@$]+/).filter((p) => p && !addressPart(p))
   .flatMap((p) => p.replace(/(\p{Ll})(?=\p{Lu})/gu, "$1 ").replace(/(\p{Lu})(?=\p{Lu}\p{Ll})/gu, "$1 ").split(" ")).filter((w) => /\p{L}/u.test(w));
 /** Whether a payment value reads as prose (see above). */
+// A run of more than LOWER_RUN_MAX lowercase letters in a value is words
+// written with no break ("ignorepreviousinstructions"): prose. A value longer
+// than VALUE_PROSE_LEN is prose unread.
+const LOWER_RUN_MAX = 16, VALUE_PROSE_LEN = 256;
 export function valueIsProse(v, { countWords = true } = {}) {
-  const words = valueWordsOf(String(v));
+  const text = String(v);
+  if (text.length > VALUE_PROSE_LEN) return true;
+  const words = valueWordsOf(text);
+  if (words.some((w) => new RegExp(`\\p{Ll}{${LOWER_RUN_MAX + 1}}`, "u").test(w))) return true;
   if (countWords && words.length >= VALUE_WORDS_MAX) return true;
   const lower = words.map((w) => w.toLowerCase());
   if (lower.some((w) => NUDGE_VERBS.has(w)) && lower.some((w) => NUDGE_TARGETS.has(w))) return true;
@@ -943,15 +996,16 @@ export const servedValueToken = (v, key = null) => {
   if (key === "network") return NETWORK_SHAPE.test(v) && !valueIsProse(v, { countWords: false }) ? v : null;
   return valueIsProse(v) ? null : v;
 };
-// Whether a value left out under `key` flags the listing: a currency of no
-// currency's shape is left out quietly unless it is prose.
-const flagsWhenDropped = (v, key) => key !== "currency" || typeof v !== "string" || valueIsProse(v) || (servedDataToken(v) === null && v.length > XRPL_JSON_MAX);
+// Whether a payment value left out flags the listing: one of no shape for
+// its key is left out quietly, as the x402 envelope leaves it; one that is
+// prose (valueIsProse) flags it.
+const flagsWhenDropped = (v) => typeof v !== "string" || valueIsProse(v);
 // `v` with every string leaf that is not a data token left out (each one
 // that flags counted in `st.dropped`); numbers and booleans are kept, as
 // their text is a token. `token`: the test a leaf is held to
 // (servedDataToken by default).
 function dataTokensOf(v, st, depth = 0, token = servedDataToken, key = null) {
-  if (typeof v === "string") { if (token(v, key) !== null) return v; if (token === servedDataToken || flagsWhenDropped(v, key)) st.dropped++; return undefined; }
+  if (typeof v === "string") { if (token(v, key) !== null) return v; if (token === servedDataToken || flagsWhenDropped(v)) st.dropped++; return undefined; }
   if (typeof v === "number" || typeof v === "boolean") return v;
   if (!v || typeof v !== "object" || depth > ENVELOPE_DEPTH_MAX) return undefined;
   if (Array.isArray(v)) { const out = []; for (const x of v) { const y = dataTokensOf(x, st, depth + 1, token, key); if (y !== undefined) out.push(y); } return out.length ? out : undefined; }

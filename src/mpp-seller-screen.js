@@ -35,7 +35,7 @@ const TEXT_UNITS_MAX = 2 * LISTING_DESCRIPTION_MAX;
 export const MPP_SCREEN_ENDPOINTS_MAX = 256;
 // The fields the screen reads (screenMppSellerText), and so the ones sent to
 // the pool: nothing else of a cache entry is read or copied.
-const SCREENED_FIELDS = ["name", "description", "origin", "url", "icon", "realm", "docs", "provider", "probedUrl", "tags", "categories", "endpoints", "offers"];
+const SCREENED_FIELDS = ["name", "description", "origin", "url", "icon", "realm", "docs", "provider", "probedUrl", "tags", "categories", "endpoints", "offers", "listingCut"];
 /** The fields of a seller the screen reads, as one plain record. */
 export function mppSellerScreenInput(s) {
   const out = {};
@@ -56,7 +56,7 @@ const OFFER_FIELDS = ["method", "intent", "currency", "recipient", "amount"];
 export function mppSellerScreenWork(s) {
   if (!s || typeof s !== "object") return 0;
   const endpoints = Array.isArray(s.endpoints) ? s.endpoints : [];
-  if (endpoints.length > MPP_SCREEN_ENDPOINTS_MAX) return MPP_SCREEN_WORK_MAX + 1;
+  if (endpoints.length > MPP_SCREEN_ENDPOINTS_MAX || s.listingCut === true) return MPP_SCREEN_WORK_MAX + 1;
   let n = strLen(s.name) + servedTextLen(s.description) + strLen(s.realm) + strLen(s.url) + strLen(s.icon) + strLen(s.probedUrl);
   for (const list of [s.tags, s.categories]) if (Array.isArray(list)) for (const x of list) n += strLen(x);
   for (const [k, fields] of [["docs", MPP_DOCS_FIELDS], ["provider", MPP_PROVIDER_FIELDS]]) {
@@ -215,7 +215,7 @@ export function screenMppSellerText(s) {
   const endpoints = Array.isArray(s.endpoints) ? s.endpoints : [];
   const tags = Array.isArray(s.tags) ? s.tags : [];
   const categories = Array.isArray(s.categories) ? s.categories : [];
-  if (endpoints.length > MPP_SCREEN_ENDPOINTS_MAX || mppSellerScreenWork(s) > MPP_SCREEN_WORK_MAX) return mppSellerOversized(s, endpoints);
+  if (endpoints.length > MPP_SCREEN_ENDPOINTS_MAX || s.listingCut === true || mppSellerScreenWork(s) > MPP_SCREEN_WORK_MAX) return mppSellerOversized(s, endpoints);
   return screenMppSellerTextRead(s, endpoints, tags, categories);
 }
 /** The seller as served with none of its text read: the values we measured
