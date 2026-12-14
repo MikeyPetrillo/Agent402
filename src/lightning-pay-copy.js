@@ -10,6 +10,7 @@
 // suite runs the change.
 import { mppLightningEnabled, x402LnbtcEnabled, l402Enabled, lightningAnyEnabled, lightningMinPriceUsd, lightningInvoiceExpirySeconds } from "./lightning-config.js";
 import { LNBTC_MAINNET } from "./x402-lnbtc.js";
+import { capDropReport, MAX_ACCEPTS_PER_402 } from "./accepts-cap.js";
 import { OFFER_PROOF } from "./lightning-refunds.js";
 import { LIGHTNING_CHARGE_NOTE } from "./lightning-rail.js";
 
@@ -21,6 +22,14 @@ export const LIGHTNING_EXAMPLE_SLUG = "x402-trending";
 export function usdText(n) {
   const s = String(Number(Number(n).toFixed(6)));
   return `$${(s.split(".")[1] || "").length >= 2 ? s : Number(n).toFixed(2)}`;
+}
+
+/** " ..." while the 16-accept cap leaves the lnbtc entry out of some 402s
+ *  (src/accepts-cap.js capDropReport), else "". */
+export function lnbtcCapNote() {
+  const r = capDropReport();
+  const cut = r && [...r.byOrder, ...r.tail].some((x) => String(x.network).startsWith("lnbtc:"));
+  return cut ? ` A 402 holds at most ${MAX_ACCEPTS_PER_402} \`accepts\` entries, and on routes whose list is already full this entry is left out; the other Lightning wires on the same 402 are not.` : "";
 }
 
 /** The wires that are on, in the order the pages list them. */
@@ -84,7 +93,7 @@ export function lightningListing(baseUrl = "") {
 export function lightningWireRows() {
   const rows = [];
   if (mppLightningEnabled()) rows.push({ key: "mpp", wire: "MPP lightning", offer: "`WWW-Authenticate: Payment` with `method=\"lightning\"`; its request holds `amount` (sats), `currency: \"sat\"` and `methodDetails` with the `invoice`, its `paymentHash` and the `network`.", send: "`Authorization: Payment`, a credential for that challenge with `payload: { preimage }`.", receipt: "`Payment-Receipt` with `method: \"lightning\"` and `reference`, the payment hash." });
-  if (x402LnbtcEnabled()) rows.push({ key: "lnbtc", wire: "x402 lnbtc", offer: `An \`accepts\` entry: \`scheme: "exact"\`, \`network: "${LNBTC_MAINNET}"\`, \`amount\` in millisats, \`asset: "BTC"\`, \`payTo\` (the key that signed the invoice) and \`extra\` with the \`invoice\`, \`paymentFlow: "upfront"\`, the \`requestHash\` it is bound to and a \`refundToken\`. Offered on GET requests with no body only, bound to that URL.`, send: "`PAYMENT-SIGNATURE`: base64 JSON `{ x402Version: 2, accepted, payload: { preimage } }`.", receipt: "`PAYMENT-RESPONSE` with `success`, `transaction` (the payment hash) and `network`, and no `payer`." });
+  if (x402LnbtcEnabled()) rows.push({ key: "lnbtc", wire: "x402 lnbtc", offer: `An \`accepts\` entry: \`scheme: "exact"\`, \`network: "${LNBTC_MAINNET}"\`, \`amount\` in millisats, \`asset: "BTC"\`, \`payTo\` (the key that signed the invoice) and \`extra\` with the \`invoice\`, \`paymentFlow: "upfront"\`, the \`requestHash\` it is bound to and a \`refundToken\`. Offered on GET requests with no body only, bound to that URL.${lnbtcCapNote()}`, send: "`PAYMENT-SIGNATURE`: base64 JSON `{ x402Version: 2, accepted, payload: { preimage } }`.", receipt: "`PAYMENT-RESPONSE` with `success`, `transaction` (the payment hash) and `network`, and no `payer`." });
   if (l402Enabled()) rows.push({ key: "l402", wire: "L402", offer: "`WWW-Authenticate: L402 macaroon=\"...\", invoice=\"...\"`, first in the header.", send: "`Authorization: L402 <macaroon>:<preimage>`.", receipt: "No receipt header: the macaroon and the preimage are your record." });
   return rows;
 }

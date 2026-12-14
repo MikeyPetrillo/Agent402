@@ -153,6 +153,9 @@ Payments:
   group entry, is not standard base64 is refused before it is verified, with the
   reason `transaction-encoding` and a hint naming what to send, and is not
   settled.
+- A 402 holds at most 16 payment options; a network a full 402 leaves out is
+  marked as such on /.well-known/x402, /api/pricing, /llms.txt and the
+  connector, and /api/gateway-status reads it in `capDropped`.
 
 Index:
 - On a full MPP submission list, a submitted origin whose last good probe is

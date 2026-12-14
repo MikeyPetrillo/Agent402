@@ -52,7 +52,7 @@ export function acpFeed({ baseUrl, catalog, powSlugs }) {
  * ACP service manifest — tells an ACP-aware agent who we are, what we sell,
  * and how to complete a purchase.
  */
-export function acpManifest({ baseUrl, network, networks, wallet, toolCount, powDifficulty }) {
+export function acpManifest({ baseUrl, network, networks, wallet, toolCount, powDifficulty, capDropped = {} }) {
   return {
     spec: "acp/1",
     merchant: {
@@ -74,6 +74,9 @@ export function acpManifest({ baseUrl, network, networks, wallet, toolCount, pow
       version: 2,
       currency: "USDC",
       networks,
+      // The networks the 16-accept cap leaves out of some routes' 402, with
+      // the note (src/public-networks.js capDroppedFields); absent otherwise.
+      ...(capDropped?.capDroppedNetworks?.length ? { cap_dropped_networks: capDropped.capDroppedNetworks, cap_dropped_note: capDropped.capDroppedNote } : {}),
       primary_network: network,
       pay_to: wallet || null,
       non_custodial: true,

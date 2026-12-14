@@ -167,7 +167,7 @@ import { networkFloorUsd, ROBINHOOD_CAIP2 } from "./network-floors.js";
 import { needsAsyncOrWait } from "./slow-sync-window.js";
 import { MCP_REQ_DEADLINE_MS, PAID_LOOPBACK_TIMEOUT_MS, isLongConnectorCall } from "./mcp-paid-wait.js";
 import { PUSH_EXCEPTION } from "./tempo-push-debts.js";
-import { publicPremiumClause as premiumClause } from "./public-networks.js";
+import { publicPremiumClause as premiumClause, capDroppedSentence } from "./public-networks.js";
 import { paidPriceUsd } from "./paid-price.js";
 import { creditsSalesEnabled, creditsKeyQualifier, creditsConnectorOn, CREDITS_CONNECTOR_PATH, noSignupSentence, creditsPayPhrase } from "./credits-sales.js";
 import { connectorNextStep, waitInWords, freeModeServer } from "./next-step-copy.js";
@@ -2359,6 +2359,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
                 tagline: p.tagline,
               })),
             },
+            ...(capDroppedSentence() ? { capDropped: capDroppedSentence() } : {}),
             paidAccess: `${cardPaySentence(baseUrl) ? `${cardPaySentence(baseUrl)} From a wallet: every` : "Every"} tool, no rate limit: pay per call in ${RAILS_PAREN} via the x402 protocol - npx agent402-mcp with AGENT_KEY (EVM) and/or SOLANA_AGENT_KEY (Solana), or a prepaid credits key${creditsKeyQualifier()} (AGENT402_CREDITS_KEY), or any x402 HTTP client - or over MPP (Machine Payments Protocol) with an mppx client, settling USDC on Base/Celo or ${tempoCurrencyPhrase()} natively on Tempo. Paying from a wallet needs no signup and no API key; most tools ${TYPICAL_PRICE_RANGE.text} per call${gatewayRange ? `, LLM gateway tiers ${gatewayRange}` : ""}, multi-tool skill packs ${PACK_PRICE_RANGE.text}.${creditsSalesEnabled() ? ` Prepaid credits are sold by ${creditsPayPhrase()} at ${baseUrl}/credits.` : ""}`,
             ...(sellersListed ? { ecosystem: "Call sellers.list to see which x402 sellers (any wallet, not just this host) are settling the most USDC (primarily on Base) in the last 24h, or sellers.list with wire=mpp for MPP sellers ranked by on-chain USDC.e transfers on Tempo - discovers the live economy beyond this catalog." } : {}),
             missingATool: "Call demand.request (or POST /api/wish) with what you needed. We cluster and track demand - repeated requests get built.",
@@ -2517,6 +2518,9 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
               model: "HTTP 402 + x402, settled in USDC on-chain, non-custodial (you hold the key)",
               mpp: `every paid endpoint also accepts MPP (Machine Payments Protocol, the Payment HTTP auth scheme): the same 402 carries a WWW-Authenticate: Payment challenge, an mppx client pays out of the box, settling USDC on Base/Celo or ${tempoCurrencyPhrase()} natively on Tempo - see ${baseUrl}/what-is-mpp${mppOfferGateClauseIfOffered({ code: (x) => x }) ? `; ${mppOfferGateClauseIfOffered({ code: (x) => x })}` : ""}`,
               rails: RAILS_PAREN,
+              // A network the 16-accept cap leaves out of some routes' 402
+              // (src/public-networks.js); absent while every 402 carries all.
+              ...(capDroppedSentence() ? { capDropped: capDroppedSentence() } : {}),
               baseGas: BASE_NO_GAS_SENTENCE,
               start: `${baseUrl}/start`,
               setup: `run the agent402-mcp npm server: \`npx agent402-mcp\` with ${npmEvmSetup} and/or SOLANA_AGENT_KEY=<base58 secret> for Solana. ${NPM_WALLET_WARNING} ${noSignupSentence("No signup, no API key.")}`,

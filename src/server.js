@@ -32,7 +32,7 @@ import { onGatedRailOffered } from "./gated-rails.js";
 // configured ones minus any gated rail that is not in the live offer.
 // Operator views read the full configured list (enabledNetworks) so a
 // dropped rail stays visible there.
-import { publicNetworks, publicPremiumUsdByNetwork, publicPrimaryNetwork } from "./public-networks.js";
+import { publicNetworks, publicPremiumUsdByNetwork, publicPrimaryNetwork, capDroppedFields, capDroppedManifestBlock, publicNetworksForRoute } from "./public-networks.js";
 // Railway's egress has NO working IPv6 (every AAAA is ENETUNREACH). Node's
 // happy-eyeballs races the IPv6 address on dual-stack upstreams and fails ~15% of
 // the time (UND_ERR_SOCKET / "could not connect"). Force IPv4 process-wide for the
@@ -786,6 +786,8 @@ const decideLedger = () => {
 if (stateDbEnabled()) decideLedger();
 import { settlePreferenceMiddleware } from "./settle-preference.js";
 import { fromUsdOf } from "./quoted-from.js";
+import { setCapDropLnbtcRoutes, capDropNetworkName } from "./payments.js";
+import { capDroppedStatus } from "./accepts-cap.js";
 import { svmSplitStatus, NETWORKS as PAY_NETWORKS, priceForNetwork, buildPaymentMiddleware, enabledNetworks, isIdentityBoundRoute, railStatus, gatewayBatchedRailStatus, onRailRestored, circlePendingStatus, circlePendingBookForOperator, lateSettleBookForOperator, robinhoodOrderView, robinhoodSettlerStatus, publicBazaarOf, facilitatorSupportReport, facilitatorsByNetworkPublic, setComputePayablePaths, parseNetworkPremiums, paymentRailsLive, payToOverridesForItem, gatewayPendingStatus, gatewayPendingBookForOperator } from "./payments.js";
 import { GATEWAY_WIRE, gatewayBalanceStatus, gatewayOfferPublic, gatewayOfferNetworkNames, gatewayOfferedOn, isGatewayBatchedRequest } from "./gateway-nanopayments.js";
 import { isGatewayWire, isGatewayPendingAnswer } from "./gateway-wire.js";
@@ -798,7 +800,7 @@ import { createLateWatchLedger, startLateWatchSweep } from "./tempo-late-watches
 import { offerKeys, offerPostQuantumKeys, offerJwks, offerDidDocument, offerForBody, checkOfferSubmission, didWebOf, OFFER_JWKS_PATH, OFFER_DID_PATH, OFFER_VERIFY_PATH } from "./offer-signing.js";
 import { createMppSessionChallengeAppender, createMppSessionGate, setMppSessionRouteEligibility, mppSessionCallOf, mppSessionCallKept, mppSessionHungUp, releaseMppSessionCall, mppSessionStatus, mppSessionOfferPublic, mppSessionStatement, mppSessionsRefusal, startMppSessionSweep, CHANNEL_ID_RE as MPP_SESSION_CHANNEL_ID_RE, MPP_SESSION_WIRE } from "./mpp-sessions.js";
 import { createStripeChallengeAppender, createStripeGate, stripeTxFromReceiptHeader, unconfirmedCaptureDebt } from "./mpp-stripe.js";
-import { createLightningRail } from "./lightning-rail.js";
+import { createLightningRail, lightningOfferRefusal } from "./lightning-rail.js";
 import { createMppLightningSurface, createMppLightningGate } from "./mpp-lightning.js";
 import { createLnbtcSurface, createLnbtcGate, lnbtcOfferMiddleware } from "./x402-lnbtc.js";
 import { createL402Surface, createL402Gate } from "./l402.js";
@@ -5504,6 +5506,11 @@ app.get("/api/gateway-status", async (req, res) => {
     // Our EU and UK data protection representatives (src/privacy-representatives.js):
     // operator view only; attention while either setting is unset.
     ...(full ? { privacyRepresentatives: privacyRepresentativesStatus() } : {}),
+    // The 16-accept cap (src/accepts-cap.js): none / by-order (only the
+    // accepts its drop order names are left out of some 402s) / tail-cut
+    // (it cuts further accepts too) / off (no paywall). One word publicly;
+    // the operator view names what is cut and on how many routes.
+    capDropped: statusWord(capDroppedStatus, { full, nameOf: capDropNetworkName }),
     // Form inbox retention (src/form-inbox.js): operator view only; stale
     // while inboxes are stored and no sweep finished in three sweep periods.
     // The blocking-domains record (src/blocking-domains.js): operator view
@@ -7322,7 +7329,7 @@ registerGuidePages(app, { BASE_URL, CATALOG, htmlCache, notFoundPage, retiredPag
 // Rebuilt once more when a gated rail (src/gated-rails.js) joins the live
 // offer, so its chain is named only after the boot offer kept it.
 const buildManifest = () => serviceManifest({
-  baseUrl: BASE_URL, network: publicPrimaryNetwork(NETWORK), networks: publicNetworks(),
+  baseUrl: BASE_URL, network: publicPrimaryNetwork(NETWORK), networks: publicNetworks(), capDropped: capDroppedManifestBlock(),
   // The x402 resources: a credits-only route takes no x402 payment.
   wallet: WALLET_ADDRESS, walletName: WALLET_ENS, catalog: x402CatalogOf(CATALOG),
   payToByNetwork: Object.fromEntries([
@@ -8955,7 +8962,8 @@ function ourToolsAsIndexRows() {
     // the external row by scripts/test-projection-parity.js.
     price: t.price ?? null,
     payable: "x402",   // every tool in our own catalog is priced and payable
-    networks: publicNetworks(),
+    // The networks this route's own 402 carries: the cap may leave one out.
+    networks: publicNetworksForRoute(`${t.method} ${t.path}`),
   }));
 }
 app.get("/marketplace/tools", async (req, res) => {
@@ -10543,7 +10551,7 @@ app.get("/api/stats", (req, res) => {
   if (ext && __settledMemo.at) base.settledExternal = { count: ext.count, asOf: new Date(__settledMemo.at).toISOString() };
   // Every chain this instance takes and the MPP methods its 402 offers, not
   // only the primary network (the same sources /api/pricing and the manifest read).
-  base.payment = { ...base.payment, networks: publicNetworks(), mpp: mppMethodsSummary() };
+  base.payment = { ...base.payment, networks: publicNetworks(), ...capDroppedFields(), mpp: mppMethodsSummary() };
   if (!operator && base.toolCallsServed) delete base.toolCallsServed.viaCreditsInternal;
   res.json(base);
 });
@@ -10861,7 +10869,7 @@ app.get("/api/pricing", (_req, res) => {
         .map((t) => ({ ...t, note: V1_TIER_NOTES[t.path] || undefined })),
       docs: `${BASE_URL}/tools/category/llm`,
     },
-    payment: { protocol: "x402", version: 2, network: publicPrimaryNetwork(NETWORK), currency: "USDC", networks: publicNetworks(),
+    payment: { protocol: "x402", version: 2, network: publicPrimaryNetwork(NETWORK), currency: "USDC", networks: publicNetworks(), ...capDroppedFields(),
       // The least one call costs on a chain with a price floor (its 402
       // quotes max(listed price, floor)); every other chain quotes the list.
       // Every offered chain with a floor (Robinhood's default, or one
@@ -11662,6 +11670,17 @@ if (!FREE_MODE) {
       if (!priceUsd) return null;
       return { priceUsd, slug: def.slug, identityBound: isIdentityBoundRoute(def), paysThirdParty: paysThirdParty(def), verifiedSenderRequired: spendsBeforeSettlement(def), longRunning: isLongRunningSlug(def.slug), lastingEffect: hasLastingEffect(def.slug) };
     };
+    // The cap report's Lightning half (src/payments.js setCapDropLnbtcRoutes):
+    // a GET route whose 402 the x402 lnbtc surface would extend, judged by
+    // the same refusal the rail applies, at the route's list price.
+    if (x402LnbtcEnabled()) setCapDropLnbtcRoutes((route) => {
+      if (!route.startsWith("GET ")) return false;
+      const def = CATALOG[route];
+      if (!def || typeof def.quote === "function") return false;
+      const priceUsd = Number(String(def.price ?? "").replace(/[^0-9.]/g, "")) || 0;
+      if (!priceUsd) return false;
+      return !lightningOfferRefusal({ priceUsd, slug: def.slug, identityBound: isIdentityBoundRoute(def), paysThirdParty: paysThirdParty(def), verifiedSenderRequired: spendsBeforeSettlement(def), longRunning: isLongRunningSlug(def.slug), lastingEffect: hasLastingEffect(def.slug) }, { path: route.slice(4) });
+    });
     const rate = lightningTestRate() || btcUsdRate();
     LIGHTNING_RAIL = createLightningRail({
       priceFor: lightningPriceFor,

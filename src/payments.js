@@ -1,6 +1,7 @@
 import { pushAll } from "./spread-safe.js";
 import { isRepeatUseSlug, baseSolanaFirst } from "./repeat-use-tools.js";
-import { MAX_ACCEPTS_PER_402, CAP_DROP_FIRST, capAccepts } from "./accepts-cap.js";
+import { MAX_ACCEPTS_PER_402, CAP_DROP_FIRST, capAccepts, summarizeCapDrops, setCapDropReport, capDropReport, capDroppedLogClause } from "./accepts-cap.js";
+import { LNBTC_MAINNET } from "./x402-lnbtc.js";
 export { MAX_ACCEPTS_PER_402, CAP_DROP_FIRST, capAccepts };
 import { withoutReadTimeOutput } from "./read-time.js";
 import { usdToBaseUnits } from "./base-units.js";
@@ -833,7 +834,14 @@ export function offersUpto(item) {
 
 
 
-export function acceptsForItem(item, rails) {
+export function acceptsForItem(item, rails) { return buildAcceptsForItem(item, rails, capAccepts); }
+
+/** A route's accepts BEFORE the cap (MAX_ACCEPTS_PER_402): what the route
+ *  announces. Read only to say what the cap removes (summarizeCapDrops); no
+ *  402 is ever built from it. */
+export function announcedAcceptsForItem(item, rails) { return buildAcceptsForItem(item, rails, (list) => list); }
+
+function buildAcceptsForItem(item, rails, cap) {
   const { evmCaip2, svmCaip2, stellarCaip2, avmCaip2, solanaWallet, stellarWallet, algorandWallet } = rails;
   const payToFor = (caip2) => payToForRoute(item.slug, caip2, rails);
   // A tool with a `quote` (the metered gateway tier) is priced PER REQUEST:
@@ -1000,7 +1008,7 @@ export function acceptsForItem(item, rails) {
   // x402EvmOnly (src/rails.js) is this same rule, read by the docs surfaces.
   // The batched accept is an EVM exact authorization with a longer window, so
   // it stays on these routes.
-  if (x402EvmOnly(item)) return capAccepts(uptoFirst ? [...upto, ...evm, ...batched] : [...evm, ...batched]);
+  if (x402EvmOnly(item)) return cap(uptoFirst ? [...upto, ...evm, ...batched] : [...evm, ...batched]);
   // x402 `batch-settlement` (src/batch-settlement.js, off unless
   // X402_BATCH_SETTLEMENT_NETWORKS lists a network the boot gate kept): a
   // channel accept on each kept network, at the same price, to the treasury
@@ -1017,7 +1025,7 @@ export function acceptsForItem(item, rails) {
   // order below. Nothing is added or removed, and every other route's list
   // is the one this builder always made.
   const order = isRepeatUseSlug(item.slug) ? baseSolanaFirst : (list) => list;
-  return order(capAccepts([
+  return order(cap([
     ...(uptoFirst ? [...upto, ...evm] : [...evm, ...upto]),
     ...(solanaWallet ? svmCaip2.map((caip2) => ({ scheme: "exact", payTo: payToFor(caip2), price: priceOf(caip2), network: caip2 })) : []),
     ...(stellarWallet ? stellarCaip2.map((caip2) => ({ scheme: "exact", payTo: payToFor(caip2), price: priceOf(caip2), network: caip2 })) : []),
@@ -3294,10 +3302,9 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   // chain page, nav, live revenue read) only now, from the FINAL offer.
   if (offeredCaip2.has(ARC_CAIP2)) { markGatedRailOffered(ARC_CAIP2); void recordGatedRailOffered(ARC_CAIP2); }
   for (const r of GATED_RAILS) if (r.caip2 !== ARC_CAIP2 && offeredCaip2.has(r.caip2)) { markGatedRailOffered(r.caip2); void recordGatedRailOffered(r.caip2); }
-  console.log(
-    `Accepting USDC on: ${offeredNames.join(", ")} (${[...offeredCaip2].join(", ")})` +
-      (robinhoodEnabled ? " - note: robinhood settles USDG, not USDC" : "")
-  );
+  // Printed once the routes are built (below), with what the cap removes.
+  const acceptingLine = `Accepting USDC on: ${offeredNames.join(", ")} (${[...offeredCaip2].join(", ")})` +
+    (robinhoodEnabled ? " - note: robinhood settles USDG, not USDC" : "");
 
   const solanaWallet = (process.env.SOLANA_WALLET_ADDRESS || "").trim();
   if (svmCaip2.length && solanaWallet) {
@@ -3344,7 +3351,11 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   // (not judged) offers none of them: fail closed.
   const gatewayExtraFit = new WeakMap();
   const GATEWAY_JUDGING = Symbol("judging");
-  const acceptsFor = (item) => {
+  const acceptsFor = (item) => acceptsWith(item, acceptsForItem);
+  // The same list before the cap (announcedAcceptsForItem): what the route
+  // announces, read only to say what the cap removes (refreshCapDrops below).
+  const announcedFor = (item) => acceptsWith(item, announcedAcceptsForItem);
+  const acceptsWith = (item, build) => {
     let rails = railsNow();
     if (rails.gatewayKinds instanceof Map && rails.gatewayKinds.size && gatewayExtraFit.get(item) !== GATEWAY_JUDGING && [...rails.gatewayKinds.keys()].some((c) => !GATEWAY_BUDGET_FREE_CAIP2.has(c))) {
       const fit = gatewayExtraFit.get(item);
@@ -3353,9 +3364,9 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
     if (batchWithheld.has(item)) { const { batchCaip2: _withheld, ...rest } = rails; rails = rest; }
     if (bnbWithheld.has(item)) rails = { ...rails, evmCaip2: rails.evmCaip2.filter((c) => c !== BNB_CAIP2) };
     if (cashcatWithheld.has(item)) rails = { ...rails, cashcatWithheld: true };
-    if (!uptoWithheld.has(item)) return acceptsForItem(item, rails);
+    if (!uptoWithheld.has(item)) return build(item, rails);
     const kept = uptoNetworkKept(rails.uptoCaip2);
-    return acceptsForItem(item, { ...rails, uptoCaip2: kept ? [kept] : [] });
+    return build(item, { ...rails, uptoCaip2: kept ? [kept] : [] });
   };
   // Read at call time, like acceptsFor: a rail dropped or joined after boot
   // is reflected in what discovery publishes as well as in the 402.
@@ -3609,6 +3620,40 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
     };
   }
 
+  // ---- What the cap removes from each route's 402 (src/accepts-cap.js) ----
+  // Every route's announced list (before the cap, plus the x402 lnbtc entry a
+  // GET route gets while that rail offers it: src/x402-lnbtc.js appends it
+  // after the paywall and caps again) against the list its 402 carries; one
+  // summary per distinct shape. Run now and again whenever the accepts are
+  // rebuilt (applyOffer below), and when the Lightning predicate is set.
+  const capDropRoute = (route) => (Object.prototype.hasOwnProperty.call(catalog, route) ? catalog[route] : Object.prototype.hasOwnProperty.call(extraRoutes, route) ? extraRoutes[route] : null);
+  const refreshCapDrops = () => {
+    try {
+      const LN = { scheme: "exact", network: LNBTC_MAINNET };
+      const entries = [];
+      for (const route of acceptsBuilders.keys()) {
+        const item = capDropRoute(route);
+        const offered = routes[route]?.accepts;
+        if (!item || !Array.isArray(offered)) continue;
+        let ln = false;
+        try { ln = lnbtcRouteOffered(route, item) === true; } catch { ln = false; }
+        entries.push({ route, announced: ln ? [...announcedFor(item), LN] : announcedFor(item), offered: ln ? capAccepts([...offered, LN]) : offered });
+      }
+      const report = summarizeCapDrops(entries, { isCashcat: isCashcatOption });
+      setCapDropReport(report);
+      return report;
+    } catch (e) {
+      console.warn(`[payments] cap-dropped: the report could not be built (${String(e?.message || e).slice(0, 160)})`);
+      return null;
+    }
+  };
+  refreshCapDropsNow = refreshCapDrops;
+  {
+    const report = refreshCapDrops();
+    console.log(`${acceptingLine} - ${capDroppedLogClause(report, capDropNetworkName)}`);
+    if (report?.tail.some((r) => !r.accepted)) console.warn(`WARNING: the ${MAX_ACCEPTS_PER_402}-accept cap cuts accepts beyond its drop order from some 402s (${capDroppedLogClause({ ...report, byOrder: [], tail: report.tail.filter((r) => !r.accepted) }, capDropNetworkName)}); /api/gateway-status capDropped reads tail-cut.`);
+  }
+
   // Every HTTP resource server over the core server above is built here, and
   // each carries the settle-once echo: the core's verified-payment stash lets
   // a run settle before its upstream work (src/settle-first.js), so the
@@ -3774,6 +3819,8 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
     avmCaip2 = configuredRails.avm.filter((c) => live.has(c));
     for (const [route, build] of acceptsBuilders) routes[route].accepts = build();
     for (const [route, build] of mcpAcceptsBuilders) mcpRouteConfigs[route].accepts = build();
+    const report = refreshCapDrops();
+    if (report) console.log(`[payments] rail re-read: ${capDroppedLogClause(report, capDropNetworkName)}`);
   };
   const restoreRail = (caip2, { client, label, supported }) => {
     if (caip2 === ARC_CAIP2) return false;
@@ -4516,6 +4563,22 @@ export function lastResortFallbackOverrides({ networks, payAiClient, solvadorCli
 // GET /api/rails can report the difference. Read-only: it observes the
 // decision, it never influences it.
 let railsConfigured = [];
+// The Lightning half of the cap report: whether a route's 402 gets the x402
+// lnbtc entry (set by server.js where the Lightning rail is built; false while
+// it is off). Setting it after the paywall is built runs the report again.
+let lnbtcRouteOffered = () => false;
+let refreshCapDropsNow = null;
+export function setCapDropLnbtcRoutes(fn) {
+  lnbtcRouteOffered = typeof fn === "function" ? fn : () => false;
+  return refreshCapDropsNow ? refreshCapDropsNow() : null;
+}
+/** A network's public name for the cap report ("optimism", "lightning"). */
+export function capDropNetworkName(caip2) {
+  const id = String(caip2 || "");
+  if (id.startsWith("lnbtc:")) return "lightning";
+  return Object.keys(NETWORKS).find((n) => NETWORKS[n] === id) || id;
+}
+export { capDropReport };
 let railsOffered = [];
 // Why a rail the boot read dropped is not offered, by CAIP-2: probe-timeout
 // (our read got no answer within our limit), read-failed (the facilitator or

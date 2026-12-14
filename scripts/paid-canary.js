@@ -31,6 +31,7 @@ import { subcentAcceptVerdict } from "./avm-canary-classify.js";
 import { runCashcatLeg, cashcatFundingLow, CASHCAT_LEG_PATH } from "./canary-cashcat-leg.js";
 import { readLightningLegResult, LIGHTNING_LEG_PATH } from "./canary-lightning-result.js";
 import { runSessionLeg, SESSION_LEG_PATH } from "./canary-session-leg.js";
+import { readCapDrop, missingOptionOutcome, CASHCAT_OPTION, LNBTC_OPTION } from "./lib/canary-cap-drop.js";
 import { STT_TIERS } from "../src/tools/stt-kit.js";
 import { readFileSync, existsSync, appendFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -998,6 +999,14 @@ export const CANARY_EXTRA_ASSETS = Object.freeze({});
 // --- CLI (network). Importing this module for tests does NOT run any of this. ---
 async function main() {
   const TARGET = assertOwnPaidTarget(process.env.TARGET_URL || "https://agent402.tools", "paid-canary");
+  // The server's cap report (scripts/lib/canary-cap-drop.js), read once, when
+  // a leg first finds its option missing from the live 402.
+  let capDropRead = null;
+  const capDropInfo = () => (capDropRead ||= readCapDrop(TARGET));
+  const reportCapCut = (key, path, cut) => {
+    if (cut.kind === "fail") { railFail(key, cut.detail); return; }
+    console.log(`\n${cut.kind === "skip" ? "SKIP " : "CAP-DROPPED"}  ${key}  ${path}  (${cut.kind === "skip" ? "SKIP (cap-dropped by owner order)" : "cap-dropped"}: ${cut.detail})`);
+  };
   const CANARY_MAX_USD = capFromEnv("CANARY_MAX_USD", CANARY_MAX_USD_DEFAULT, { script: "paid-canary" });
   const capOpts = { maxUsd: CANARY_MAX_USD, extraAssets: CANARY_EXTRA_ASSETS };
   const KEY_FILE = process.env.KEY_FILE || "/tmp/agent-key";
@@ -1269,7 +1278,11 @@ async function main() {
       const out = await runCashcatLeg({ target: TARGET, account, synthFetch, rpcUrl: CHAIN_FUNDING.find((c) => c.key === "robinhood").rpcs[0] });
       cashcatFunding = out.funding || null;
       // The leg picks its route (scripts/canary-cashcat-leg.js) and names it.
-      if (out.kind === "skip") console.log(`\nSKIP  robinhood-cashcat  ${out.route || CASHCAT_LEG_PATH}  (skipped: ${out.detail})`);
+      // A CASHCAT accept missing from the 402 reads the server's cap report
+      // (scripts/lib/canary-cap-drop.js): a status line, never a silent skip.
+      const capCut = out.kind === "skip" && /^CASHCAT not offered/.test(String(out.detail || "")) ? missingOptionOutcome(await capDropInfo(), CASHCAT_OPTION) : null;
+      if (capCut) reportCapCut("robinhood-cashcat", out.route || CASHCAT_LEG_PATH, capCut);
+      else if (out.kind === "skip") console.log(`\nSKIP  robinhood-cashcat  ${out.route || CASHCAT_LEG_PATH}  (skipped: ${out.detail})`);
       else if (out.kind === "ok") {
         console.log(`\nOK    robinhood-cashcat ${out.route || CASHCAT_LEG_PATH}  → ${out.detail}${out.payTx ? `\n      tx: https://robinhoodchain.blockscout.com/tx/${out.payTx}` : ""}`);
         noteRail("robinhood-cashcat", true);
@@ -1306,7 +1319,14 @@ async function main() {
       // result from before they ran) records nothing, as a skip does.
       for (const leg of [{ key: "lightning-lnbtc", wire: "lnbtc" }, { key: "lightning-l402", wire: "l402" }]) {
         const r = out.legs?.[leg.wire];
-        if (!r || typeof r.kind !== "string") continue;
+        // The lnbtc accept missing from the 402 (no result, or a skip) reads
+        // the server's cap report: a status line, never a silent gap.
+        const capCut = leg.wire === "lnbtc" && (!r || typeof r.kind !== "string" || r.kind === "skip") ? missingOptionOutcome(await capDropInfo(), LNBTC_OPTION) : null;
+        if (capCut) { reportCapCut(leg.key, LIGHTNING_LEG_PATH, capCut); continue; }
+        if (!r || typeof r.kind !== "string") {
+          if (out.kind !== "skip") console.log(`\nSKIP  ${leg.key}  ${LIGHTNING_LEG_PATH}  (no result from the Lightning job for this wire)`);
+          continue;
+        }
         if (r.kind === "skip") console.log(`\nSKIP  ${leg.key}  ${LIGHTNING_LEG_PATH}  (skipped: ${r.detail})`);
         else if (r.kind === "ok") { console.log(`\nOK    ${leg.key}  ${LIGHTNING_LEG_PATH}  → ${r.detail}`); noteRail(leg.key, true); }
         else if (r.kind === "page") railFail(leg.key, r.detail);
@@ -1705,6 +1725,11 @@ async function main() {
       }
       const accepts = (paymentRequired.accepts || []).filter((a) => String(a.network || "") === leg.caip2);
       if (!accepts.length) {
+        // Left out by the 16-accept cap in the owner's order (CAP_DROP_FIRST),
+        // as the server's own reads say: a SKIP, never a page. Missing for any
+        // other reason (the server does not report it cut) still fails below.
+        const capCut = missingOptionOutcome(await capDropInfo(), `exact@${leg.caip2}`);
+        if (capCut && capCut.kind !== "fail") { reportCapCut(leg.key, "/api/hash", capCut); continue; }
         railFail(leg.key, `${leg.caip2} NOT among the live 402 accepts — the ${leg.chainLabel} rail has DROPPED OUT of the offer (PAYMENT_NETWORKS changed, or the boot /supported guard dropped it). This is the Celo-outage shape and must never be a silent skip.`);
         continue;
       }
