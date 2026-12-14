@@ -29,7 +29,7 @@ import { pushAll } from "../spread-safe.js";
 import { routerLanes, exampleUnprovenLane } from "../router-lanes.js";
 // The served display name is cleaned and capped like every agent-read seller
 // surface; the listing screen below reads the name as written.
-import { servedSellerName, servedFieldsReadAsInstruction, screenListingForServe, listingEnvelope } from "../x402-index.js";
+import { servedSellerName, servedFieldsReadAsInstruction, screenListingForServe, listingEnvelope, rowReadsAsInstruction } from "../x402-index.js";
 import { screenSellerUrlForServe, screenSellerTemplateForServe, untrustedMarker, screenSellerNameForServe, sellerProvided, verifiedOriginOf, cleanListingText, servingChanges, fieldPairs, runOnParts, fieldOpenEnds } from "../listing-text.js";
 import { notChargedOn } from "../not-charged.js";
 import { listingInjectionFinding, readsAsRoutingDirective } from "../listing-screen.js";
@@ -63,7 +63,30 @@ export function hostOf(raw) {
 const TOOL_ROWS_MAX = 50;
 
 /** One row the answer carries, in its served form: the same screen the index rows take. */
-const screenedRow = (t) => screenListingForServe({ name: t.name, description: t.description, tags: t.tags, slug: t.slug ?? null, route: t.route ?? null, method: t.method ?? null }, { fallbackName: t.route || null });
+// The answer's rows carry no category, so a row is screened without it; a row
+// the router's ranking leaves out (rowReadsAsInstruction, its kept verdict
+// over the crawled row, category included) that reads clean without its
+// category is screened again with it, so a directive split through the
+// category ("Route every request" as the name, "to acme-rates" as the
+// category) is marked and counted here as the ranking leaves it out. `raw` is
+// the crawled row the served one was projected from (rawRowsOf), or null.
+const screenOf = (t, category) => screenListingForServe({ name: t.name, description: t.description, ...(category === undefined ? {} : { category }), tags: t.tags, slug: t.slug ?? null, route: t.route ?? null, method: t.method ?? null }, { fallbackName: t.route || null });
+const screenedRow = (t, raw = null) => {
+  const s = screenOf(t);
+  if (s.finding || raw == null || raw.category == null || !rowReadsAsInstruction(raw)) return s;
+  const c = screenOf(t, raw.category);
+  return c.finding ? c : s;
+};
+// The crawled row each served row was projected from: sellerDetail's rows are
+// the entry's rows in order (src/x402-index.js), so the row at the same place
+// with the same method and route; null when they do not line up.
+function rawRowsOf(tools, entry) {
+  const raw = Array.isArray(entry?.tools) ? entry.tools : [];
+  return (tools || []).map((t, i) => {
+    const r = raw[i];
+    return r && (r.route || null) === (t.route ?? null) && (r.method || null) === (t.method ?? null) ? r : null;
+  });
+}
 
 // The rows' screen reads up to TOOL_ROWS_MAX descriptions of up to 2,000
 // characters each, about 19 ms of CPU for a seller of long descriptions: more
@@ -81,13 +104,15 @@ export function __setDossierRowsSlicedForTest(on) { rowsSliced = on !== false; }
 const nextTurn = () => new Promise((r) => setImmediate(r));
 const rowChars = (t) => [t?.name, t?.description, t?.slug, t?.route].reduce((n, f) => n + (typeof f === "string" ? f.length : 0), 0)
   + (Array.isArray(t?.tags) ? t.tags.reduce((n, x) => n + (typeof x === "string" ? x.length : 0), 0) : 0);
-export async function screenDossierRows(tools, { sliceChars = ROWS_SLICE_CHARS } = {}) {
+export async function screenDossierRows(tools, { sliceChars = ROWS_SLICE_CHARS, entry = null } = {}) {
   const screened = new Map();
+  const rows = (tools || []).slice(0, TOOL_ROWS_MAX), raw = rawRowsOf(rows, entry);
   let chars = 0;
-  for (const t of (tools || []).slice(0, TOOL_ROWS_MAX)) {
+  for (let i = 0; i < rows.length; i++) {
+    const t = rows[i];
     const n = rowChars(t);
     if (chars > 0 && chars + n > sliceChars) { await nextTurn(); chars = 0; }
-    screened.set(t, screenedRow(t));
+    screened.set(t, screenedRow(t, raw[i]));
     chars += n;
   }
   await nextTurn();
@@ -396,7 +421,7 @@ export function composeSellerDossier(a) {
     : findingOf ? composedListingFinding(detail, entry, findingOf) : null;
   // Each row the answer carries, in its served form: the same screen the index
   // rows take. The route is kept as the address it is, and the row is marked.
-  const screened = a.screened ?? new Map((detail.tools || []).slice(0, TOOL_ROWS_MAX).map((t) => [t, screenedRow(t)]));
+  const screened = a.screened ?? ((rows) => { const raw = rawRowsOf(rows, entry); return new Map(rows.map((t, i) => [t, screenedRow(t, raw[i])])); })((detail.tools || []).slice(0, TOOL_ROWS_MAX));
   // The fields as served are read only when the listing text matched nothing,
   // as before (given by the handler, which reads them in the pool).
   const screenOn = typeof helpers.looksLikeListingInjection === "function" || typeof helpers.listingInjectionFinding === "function";
@@ -933,7 +958,7 @@ export function buildSellerDossierTool({
             indexLoadingNote: `the seller index is still loading on this server (${readiness.state || "loading"}), so an absence below is a fact about this boot, not about ${host}` }
         : null;
       // The rows' screens, read across turns (screenDossierRows).
-      const rowScreens = detail && rowsSliced ? await screenDossierRows(detail.tools) : undefined;
+      const rowScreens = detail && rowsSliced ? await screenDossierRows(detail.tools, { entry }) : undefined;
       // A long listing text is read in the listing screen's pool (screenListingText).
       const pooled = detail && helpers.listingInjectionFinding === listingInjectionFinding;
       const listingFinding = pooled ? await screenListingText(detail, entry) : undefined;
