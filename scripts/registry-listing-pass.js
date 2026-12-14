@@ -767,7 +767,9 @@ export async function main(argv = process.argv.slice(2), env = process.env, deps
         const res = first.status === 202 && prefer
           ? await awaitJob(first, { baseUrl: target, fetchImpl, sleep, slug: r.slug, timeoutMs: DEFAULT_ASYNC_TIMEOUT_MS, onProgress: (d) => { job = d; rec.job = { state: d?.state ?? d?.status ?? null }; } })
           : first;
-        rec.status = res.status;
+        // The status the server wrote: a 502 or 504 the CDN sent as 503 is
+        // recorded, reported and judged for a retry as the status it was.
+        rec.status = statusAsWritten(res);
         const receipt = receiptOf(res);
         // What came back, kept for grading: never a request header.
         rec.responseHeaders = identifyingHeaders(res.headers);
@@ -784,7 +786,7 @@ export async function main(argv = process.argv.slice(2), env = process.env, deps
         rec.chargeUnknown = false;
         if (res.status === 200 && receipt?.success === true && receipt.transaction) { rec.tx = receipt.transaction; rec.charged = true; break; }
         if (res.status === 200) { rec.error = "200 without a settlement receipt: served unpaid, no row"; break; }
-        rec.error = `HTTP ${res.status}${receipt?.errorReason ? ` ${receipt.errorReason}` : ""}`;
+        rec.error = `HTTP ${rec.status}${receipt?.errorReason ? ` ${receipt.errorReason}` : ""}`;
         if (job) {
           // A failed job is a failed buy, never retried. One that ended
           // without the route's own answer (a run that timed out or broke)
@@ -796,7 +798,7 @@ export async function main(argv = process.argv.slice(2), env = process.env, deps
         }
         const named = !prefer && !asyncFallback ? asyncRefusalPreferOf(res.status, bytes?.length ? Buffer.from(bytes).toString("utf8") : "") : null;
         if (attempt < 2 && named) { prefer = named; asyncFallback = true; rec.error = `${rec.error} respond_async_required, retried with Prefer: ${named}`; writeRecords(); continue; }
-        if (attempt < 2 && mayRetry(r, statusAsWritten(res))) { writeRecords(); await sleep(5000); continue; }
+        if (attempt < 2 && mayRetry(r, rec.status)) { writeRecords(); await sleep(5000); continue; }
         break;
       } catch (e) {
         // A request that threw (a timeout included) may still have settled

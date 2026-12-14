@@ -400,6 +400,12 @@ const cov = coverageFor({ pricing, payaiItems: [{ resource: "https://agent402.to
     const fail = (status) => () => new Response("", { status });
     const r502 = await runLeg(["--registry", "bazaar", "--chain", "base", "--live", "--include-upstream", "--only", "hash"], { env: ENV, answer: fail(502) });
     ok(r502.code === 1 && r502.buys.length === 1, `a 502 is not retried (${r502.buys.length} attempts)`);
+    {
+      const outFile = join(mkdtempSync(join(tmpdir(), "listing-cdn-")), "pass.json");
+      const r502cdn = await runLeg(["--registry", "bazaar", "--chain", "base", "--live", "--include-upstream", "--only", "hash", "--out", outFile], { env: ENV, answer: () => new Response("", { status: 503, headers: { "X-Agent402-Original-Status": "502" } }) });
+      const rec = JSON.parse(readFileSync(outFile, "utf8")).records[0];
+      ok(r502cdn.code === 1 && r502cdn.buys.length === 1 && rec?.status === 502 && /^HTTP 502/.test(rec?.error), `a 502 the CDN sent as 503 is recorded as the 502 it was and not retried (${r502cdn.buys.length} attempts, ${rec?.error})`);
+    }
     const r503 = await runLeg(["--registry", "bazaar", "--chain", "base", "--live", "--include-upstream", "--only", "hash"], { env: ENV, answer: fail(503) });
     ok(r503.code === 1 && r503.buys.length === 2, `a 503 on a cheap route is retried once (${r503.buys.length} attempts)`);
     const exec = await runLeg(["--registry", "bazaar", "--chain", "base", "--live", "--include-upstream", "--only", "route-execute-max,report"], { env: ENV, answer: fail(503) });
