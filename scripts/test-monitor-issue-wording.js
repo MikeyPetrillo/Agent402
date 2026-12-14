@@ -255,7 +255,7 @@ for (const f of withIssues) {
     check(Boolean(jq) && AUTHOR_SELECT.test(jq) && /--json [^ ]*\bauthor\b/.test(stmt), `${f}:${i + 1}: an issue lookup keeps only the bot's or the owner's issues`);
     if (!jq || !AUTHOR_SELECT.test(jq)) return;
     const title = "Scheduled check needs review: some-check";
-    const env = { ...process.env, ISSUE_TITLE: title, ALARM_NAME: title, TITLE: title, MCP_TITLE: title, ISSUE_OWNER: "owner", ALARM_OWNER: "owner" };
+    const env = { ...process.env, ISSUE_TITLE: title, ALARM_NAME: title, TITLE: title, MCP_TITLE: title, CARD_TITLE: title, ISSUE_OWNER: "owner", ALARM_OWNER: "owner" };
     const run = (rows) => { const r = spawnSync("jq", ["-r", jq], { input: JSON.stringify(rows), env, encoding: "utf8" }); return r.status === 0 ? r.stdout.trim() : `jq failed: ${r.stderr}`; };
     const row = (number, login) => ({ number, title, body: `b${number}`, author: { login } });
     const stranger = run([row(5, "stranger")]);
