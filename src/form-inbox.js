@@ -59,8 +59,10 @@ import { dataRoot } from "./data-root.js";
 import { stateDbEnabled, stateDbSchema, stateQuery, records, leased, withStateTx } from "./state-db.js";
 import { limiterKey, wideNetworkKey } from "./rate-limit.js";
 import { contained } from "./contained-turn.js";
-import { formInboxKeyOf, FORM_INBOX_SLUG } from "./form-inbox-switch.js";
+import { formInboxKeyOf, formInboxEnabled, FORM_INBOX_SLUG } from "./form-inbox-switch.js";
 import { BIP39_ENGLISH_SET } from "./bip39-english.js";
+import { assertPublicUrl } from "./tools/fetch-guard.js";
+import { parseWebhookUrl, webhookShown, buildDelivery, sendDelivery, createInflight, RETRY_DELAYS_MS as HOOK_RETRY_DELAYS_MS, QUEUE_MAX as HOOK_QUEUE_MAX, ATTEMPT_LEASE_MS as HOOK_LEASE_MS, PER_PASS_MAX as HOOK_PER_PASS } from "./form-inbox-webhook.js";
 
 export { FORM_INBOX_SLUG };
 /** Days an inbox takes posts: its price covers this period. */
@@ -1085,7 +1087,8 @@ export function parseInboxSpec(input) {
   }
   const digest = b.digest === undefined ? true : b.digest === true;
   if (b.digest !== undefined && typeof b.digest !== "boolean") throw bad('"digest" must be true or false');
-  return { name: name || null, fields, allowedOrigins: origins, retentionDays, honeypot, redirect, turnstileSecret, digest };
+  const webhook = parseWebhookUrl(b.webhookUrl);
+  return { name: name || null, fields, allowedOrigins: origins, retentionDays, honeypot, redirect, turnstileSecret, digest, webhook };
 }
 /** True for an inbox spec whose every origin is a documentation host: answered in full, nothing stored. */
 export const isDocumentationSpec = (spec) => spec.allowedOrigins.every((o) => DOC_ORIGIN.test(o));
@@ -1204,6 +1207,7 @@ export function createMemoryStore({ dir = null } = {}) {
     async listInboxes() { return [...inboxes.values()].map((r) => structuredClone(r)); },
     async addSub(id, sub) { const list = subs.get(id) || []; let i = list.length; while (i > 0 && list[i - 1].id > sub.id) i--; list.splice(i, 0, structuredClone(sub)); subs.set(id, list); save(id); return true; },
     async pageSubs(id, { after = "", limit = PAGE_DEFAULT } = {}) { return (subs.get(id) || []).filter((s) => s.id > after).slice(0, limit).map((s) => structuredClone(s)); },
+    async getSub(id, sid) { const s = (subs.get(id) || []).find((x) => x.id === sid); return s ? structuredClone(s) : null; },
     async delSub(id, sid) { const list = subs.get(id) || []; const i = list.findIndex((s) => s.id === sid); if (i < 0) return null; const [gone] = list.splice(i, 1); save(id); return gone; },
     async pruneSubs(id, before) { const list = subs.get(id) || []; const keep = list.filter((s) => s.at >= before); const gone = list.filter((s) => s.at < before); if (gone.length) { subs.set(id, keep); save(id); } return gone; },
     async countSubs(id) { return (subs.get(id) || []).length; },
@@ -1238,6 +1242,7 @@ export function createPgStore() {
     async listInboxes() { return (await records.list(INBOX_COLL, { limit: 100_000 })).map((x) => x.body).filter(Boolean); },
     async addSub(id, sub) { return records.put(subColl(id), sub.id, sub); },
     async pageSubs(id, { after = "", limit = PAGE_DEFAULT } = {}) { return (await records.list(subColl(id), { after, limit })).map((x) => x.body).filter(Boolean); },
+    async getSub(id, sid) { return records.get(subColl(id), sid); },
     async delSub(id, sid) {
       const r = await stateQuery(`DELETE FROM ${RT()} WHERE collection = $1 AND id = $2 RETURNING body`, [subColl(id), sid]);
       return r.rows[0]?.body || null;
@@ -1290,6 +1295,9 @@ export function createFormInboxes({
   ownerEmailOf = async () => null,
   sendEmail = async () => false,
   verifyBotCheck = verifyTurnstile,
+  checkWebhookUrl = (url) => assertPublicUrl(url),
+  sendWebhook = sendDelivery,
+  hookInflight = createInflight(),
   log = console.warn,
 } = {}) {
   if (!store) throw new Error("createFormInboxes needs a store");
@@ -1297,7 +1305,7 @@ export function createFormInboxes({
   const addrDay = windowLimiter({ max: PER_ADDRESS_PER_DAY, ms: DAY_MS, now });
   const inboxMinute = windowLimiter({ max: PER_INBOX_PER_MINUTE, ms: 60_000, maxKeys: 10_000, now });
   const readMinute = windowLimiter({ max: READS_PER_MINUTE, ms: 60_000, maxKeys: 10_000, now });
-  const counts = { posts: 0, masked: 0, maskedKinds: {}, honeypot: 0, botCheckFailed: 0, rateLimited: 0, full: 0, networkShare: 0, missCached: 0 };
+  const counts = { posts: 0, masked: 0, maskedKinds: {}, honeypot: 0, botCheckFailed: 0, rateLimited: 0, full: 0, networkShare: 0, missCached: 0, hookDelivered: 0, hookRetried: 0, hookDropped: 0, hookOff: 0, hookDeferred: 0 };
   // Well-formed ids with no inbox, read a moment ago: a form address that
   // names nothing is answered from here, so repeated posts and preflights to
   // it do not each reach the store. An id is new when made (random), so no
@@ -1352,6 +1360,7 @@ export function createFormInboxes({
       postsThisPeriod: rec.posts || 0,
       ...(count === null ? {} : { stored: count }),
       limits: { postsStored: MAX_POSTS_PER_INBOX, postsStoredPerNetwork: MAX_POSTS_PER_NETWORK, bytesStored: MAX_INBOX_BYTES, perAddressPerMinute: PER_ADDRESS_PER_MINUTE, perAddressPerDay: PER_ADDRESS_PER_DAY, perInboxPerMinute: PER_INBOX_PER_MINUTE },
+      webhook: webhookShown(rec),
       status: rec.disabled ? "disabled" : now() > postsUntil(rec) ? "closed" : "open",
       ...(rec.hold ? { recordsHold: true } : {}),
     };
@@ -1378,9 +1387,10 @@ export function createFormInboxes({
       retentionDays: spec.retentionDays, honeypot: spec.honeypot, redirect: spec.redirect, digest: spec.digest,
       readKeyDigest: digestOf(readKey).toString("hex"), owner, posts: 0, bytes: 0, newSinceDigest: 0, lastDigestAt: t,
       ...(spec.turnstileSecret ? { turnstile: sealSecret(spec.turnstileSecret, env) } : {}),
+      ...(spec.webhook ? { webhook: { url: spec.webhook.url, ...(spec.webhook.documentation ? { documentation: true } : {}) } } : {}),
     };
     const answerOf = (registered) => ({
-      ...shown(rec, { count: 0 }), readKey, ...howTo(rec, readKey),
+      ...shown(rec, { count: 0 }), webhook: webhookShown(rec, { key: formInboxKeyOf(env) }), readKey, ...howTo(rec, readKey),
       ownerEmail: ownerEmail ? maskEmail(ownerEmail) : null,
       registered,
       untrustedContent: true,
@@ -1391,6 +1401,10 @@ export function createFormInboxes({
     if (isDocumentationSpec(spec)) return { answer: answerOf(false), settle: async () => false };
     if (!owner) throw bad("A form inbox is paid from a prepaid credits key, whose signed-in email receives the inbox's digest: send the key as Authorization: Bearer <credits key>.", 403, { error: "credits_key_required" });
     if (!ownerEmail) throw bad("This credits key has no signed-in email on record to send the inbox's digest to; buy or top up credits signed in at /credits/account and use that key.", 403, { error: "owner_email_unproven" });
+    // A webhook names a public https address (the fetch guard's check, in the
+    // handler: a refusal is a 400 and nothing is charged); a documentation
+    // host is kept and never sent to.
+    if (spec.webhook && !spec.webhook.documentation) await checkWebhookUrl(spec.webhook.url);
     if (pending) rec.pending = t;
     // The caps are read and the record written as one step (createUnderCaps),
     // so concurrent creates cannot all pass a count taken before any wrote.
@@ -1422,7 +1436,7 @@ export function createFormInboxes({
 
   async function info(id, key) {
     const rec = await opened(id, key);
-    return { ...shown(rec, { count: await store.countSubs(id) }), untrustedContent: true };
+    return { ...shown(rec, { count: await store.countSubs(id) }), webhook: webhookShown(rec, { key: formInboxKeyOf(env) }), untrustedContent: true };
   }
 
   /** One page of submissions, oldest first, with the filters applied. */
@@ -1540,11 +1554,83 @@ export function createFormInboxes({
       cur.newSinceDigest = (cur.newSinceDigest || 0) + 1;
       // What was masked, by kind, for the owner's next digest (counts only).
       if (masked) { const r = cur.removedSinceDigest && typeof cur.removedSinceDigest === "object" ? cur.removedSinceDigest : {}; for (const k of kinds) r[k] = (r[k] || 0) + 1; cur.removedSinceDigest = r; }
+      // The webhook's delivery of this submission (src/form-inbox-webhook.js),
+      // queued with the post; the oldest goes past HOOK_QUEUE_MAX.
+      const hooked = hookLive(cur);
+      if (hooked) {
+        const q = Array.isArray(cur.hookQueue) ? cur.hookQueue : [];
+        q.push({ sid: sub.id, tries: 0, next: t, ...(masked ? { rm: kinds } : {}) });
+        while (q.length > HOOK_QUEUE_MAX) { q.shift(); cur.webhook.dropped = (Number(cur.webhook.dropped) || 0) + 1; counts.hookDropped++; }
+        cur.hookQueue = q;
+      }
       await store.putInbox(cur);
       counts.posts++;
       if (masked) { counts.masked++; for (const k of kinds) counts.maskedKinds[k] = (counts.maskedKinds[k] || 0) + 1; }
+      // The first attempt starts now, after the post is stored; the visitor's answer never waits on it.
+      if (hooked) Promise.resolve().then(() => deliverHooks(id)).catch(() => {});
       return { ok: true, stored: true, redirect: masked ? redirectWithRemoved(cur.redirect, kinds) : cur.redirect, ...(masked ? { masked: true, removed: kinds } : {}) };
     });
+  }
+
+  // ---- the webhook (src/form-inbox-webhook.js) ----
+  const hookLive = (rec) => Boolean(rec && rec.webhook && typeof rec.webhook === "object" && !rec.webhook.off && !rec.webhook.documentation);
+  /** Send this inbox's due webhook deliveries (at most HOOK_PER_PASS). The
+   *  queue is read and written under the inbox's chain; the requests are sent
+   *  outside it, each holding its place for HOOK_LEASE_MS, so a post to the
+   *  inbox never waits on a receiver. Never throws. */
+  async function deliverHooks(id) {
+    const key = formInboxKeyOf(env);
+    if (!key || !formInboxEnabled(env)) return { sent: 0 };
+    let picked = [];
+    let rec = null;
+    try {
+      picked = await serial(id, async () => {
+        const cur = await store.getInbox(id);
+        if (!cur || cur.pending || cur.disabled || cur.deleteRequested || !hookLive(cur) || !Array.isArray(cur.hookQueue) || !cur.hookQueue.length) return [];
+        const t = now();
+        const due = cur.hookQueue.filter((q) => q.next <= t).slice(0, HOOK_PER_PASS);
+        if (!due.length) return [];
+        for (const q of due) q.next = t + HOOK_LEASE_MS;
+        await store.putInbox(cur);
+        rec = cur;
+        return due.map((q) => ({ ...q }));
+      });
+    } catch { return { sent: 0 }; }
+    const outcomes = [];
+    for (const q of picked) {
+      if (!hookInflight.take()) { counts.hookDeferred++; outcomes.push({ sid: q.sid, deferred: true }); continue; }
+      try {
+        const sub = await store.getSub(id, q.sid);
+        if (!sub) { outcomes.push({ sid: q.sid, gone: true }); continue; }
+        const at = now();
+        const d = buildDelivery({ rec, sub, removed: Array.isArray(q.rm) ? q.rm : [], key, at, attempt: q.tries + 1 });
+        let status = 0;
+        try { status = Number((await sendWebhook(rec.webhook.url, d))?.status) || 0; } catch { status = 0; }
+        outcomes.push({ sid: q.sid, status });
+      } catch { outcomes.push({ sid: q.sid, status: 0 }); } finally { hookInflight.give(); }
+    }
+    if (!outcomes.length) return { sent: 0 };
+    await serial(id, async () => {
+      const cur = await store.getInbox(id);
+      if (!cur || !cur.webhook) return;
+      let q = Array.isArray(cur.hookQueue) ? cur.hookQueue : [];
+      const t = now();
+      for (const o of outcomes) {
+        const item = q.find((x) => x.sid === o.sid);
+        if (!item) continue;
+        if (o.deferred) { item.next = t; continue; }
+        if (o.gone || (o.status >= 200 && o.status < 300)) { q = q.filter((x) => x !== item); if (!o.gone) { counts.hookDelivered++; delete cur.webhook.failing; } continue; }
+        if (o.status === 410) { cur.webhook.off = "receiver answered 410"; q = []; counts.hookOff++; break; }
+        item.tries += 1;
+        cur.webhook.failing = true;
+        if (item.tries > HOOK_RETRY_DELAYS_MS.length) { q = q.filter((x) => x !== item); cur.webhook.dropped = (Number(cur.webhook.dropped) || 0) + 1; counts.hookDropped++; continue; }
+        item.next = t + HOOK_RETRY_DELAYS_MS[item.tries - 1];
+        counts.hookRetried++;
+      }
+      if (q.length) cur.hookQueue = q; else delete cur.hookQueue;
+      await store.putInbox(cur);
+    }).catch(() => {});
+    return { sent: outcomes.filter((o) => !o.deferred && !o.gone).length };
   }
 
   // ---- operator ----
@@ -1606,7 +1692,8 @@ export function createFormInboxes({
   // store (markSwept), which formInboxSweepWord reads.
   async function sweep({ deletionOnly = false } = {}) {
     const t = now();
-    const out = { prunedSubmissions: 0, deletedInboxes: 0, droppedPending: 0, digests: 0, digestSkipped: 0, digestFailed: 0 };
+    const out = { prunedSubmissions: 0, deletedInboxes: 0, droppedPending: 0, digests: 0, digestSkipped: 0, digestFailed: 0, hookDeliveries: 0 };
+    const hookDue = [];
     addrMinute.sweep(); addrDay.sweep(); inboxMinute.sweep(); readMinute.sweep();
     for (const rec of await store.listInboxes()) {
       await serial(rec.id, async () => {
@@ -1615,6 +1702,7 @@ export function createFormInboxes({
         if (cur.pending) { if (t - cur.pending >= PENDING_MS) { await store.delInbox(cur.id); out.droppedPending++; } return; }
         if (cur.hold) return; // a records hold suspends every deletion
         if (cur.deleteRequested || t >= endsAt(cur)) { await store.delInbox(cur.id); out.deletedInboxes++; return; }
+        if (!deletionOnly && hookLive(cur) && !cur.disabled && Array.isArray(cur.hookQueue) && cur.hookQueue.some((q) => q.next <= t)) hookDue.push(cur.id);
         const gone = await store.pruneSubs(cur.id, t - cur.retentionDays * DAY_MS);
         if (gone.length) {
           out.prunedSubmissions += gone.length;
@@ -1648,11 +1736,13 @@ export function createFormInboxes({
         }
       });
     }
+    // Webhook retries, one inbox after another (each holds at most HOOK_PER_PASS attempts).
+    for (const id of hookDue) out.hookDeliveries += (await deliverHooks(id)).sent;
     try { await store.markSwept(t); } catch { /* the word reads the last mark that landed */ }
     return out;
   }
 
-  return { create, info, read, toCsv, deleteSubmission, deleteInbox, post, lookup, operatorSet, operatorExport, operatorDeleteSubmission, status, sweep, shown, _store: store };
+  return { create, info, read, toCsv, deleteSubmission, deleteInbox, post, lookup, deliverHooks, operatorSet, operatorExport, operatorDeleteSubmission, status, sweep, shown, _store: store };
 }
 
 let instance = null;

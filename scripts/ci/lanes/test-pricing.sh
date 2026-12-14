@@ -91,6 +91,8 @@ t node scripts/test-contractor-report-switch.js
 t node scripts/test-form-inbox.js
 # The form inbox switch on booted servers: off unlisted and 503 everywhere; on, its example answers; paid mode takes a credits key only (offline)
 t node scripts/test-form-inbox-switch.js
+# Form inbox webhooks: https only, the fetch guard at create and send, the price webhooks' signature, masks kept, retries by the sweep, 410 off, queue and in-flight bounds (offline)
+t node scripts/test-form-inbox-webhook.js
 # Free email alerts engine: double opt-in, signed links, change-only daily email, caps (offline)
 t node scripts/test-free-alerts.js
 t node scripts/test-free-alert-probes.js
