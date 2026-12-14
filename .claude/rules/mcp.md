@@ -219,7 +219,7 @@ Loaded when a connector or front-door file is read.
   `0x` (`mcp/wallet-key.js`, the same file as `client/wallet-key.js`); unset, the key `npx agent402-mcp setup`
   (`mcp/setup.js`) stored is read from the OS store (`mcp/key-store.js`, `AGENT402_KEY_STORE`; the key always goes on
   stdin, never argv). `AGENT402_MAX_USD_PER_DAY` / `_PER_MONTH` are UTC caps kept in `spend.json` (0600) under
-  `AGENT402_CONFIG_DIR` (`mcp/spend-ledger.js`; only confirmed spend is written). A 2xx with
+  `AGENT402_CONFIG_DIR` (`mcp/spend-ledger.js`; only confirmed spend is written; one that waits for the lock is first flushed to a per-process journal beside it, folded in by id; a `spend.json` that went missing while its mark beside the config folder (`spendMarkerOf`) is there refuses paid calls; the lock is taken over through a claim on the one lock judged, `mcp/staged-write.js`; `mcp/test-spend-durable.js`). A 2xx with
   `X-Agent402-Allowance: first-call` and no `PAYMENT-RESPONSE` from the default host's exact origin is labeled
   "One-time free call" and not counted as spent, but its sent payment is held until the authorization expires (the
   client SDK does the same: `freeCalls`, `heldUsd`); from any other host the header alone is a paid call. The key file

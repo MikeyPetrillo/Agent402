@@ -9,6 +9,18 @@ Older releases, v2.11.0 and earlier, are in
 
 ## Unreleased
 
+### 2026-12-13 (Spend records that survive a crash)
+Packages:
+- agent402-mcp keeps a confirmed spend record when the server is killed before
+  the record is written: it is flushed to a journal beside the spend file first,
+  counted by every read and folded in once.
+- agent402-mcp and agent402-model-provider take over a stale spend lock
+  through a claim on that one lock, so two servers never both take it, and a
+  lock caught mid-creation keeps its holder.
+- agent402-mcp refuses paid calls when a spend file it kept goes missing,
+  instead of counting from zero, and says which mark file to delete to start
+  again on purpose.
+
 ### 2026-12-13 (Research retrieval)
 Tools:
 - `research`, `research-pro`, `research-max` and `market-brief` (model-backed)
