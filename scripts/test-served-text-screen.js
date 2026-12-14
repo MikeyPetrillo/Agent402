@@ -43,6 +43,7 @@ const S = await import("../src/listing-screen.js");
 const T = await import("../src/listing-text.js");
 const X = await import("../src/x402-index.js");
 const M = await import("../src/mpp-index.js");
+const FN = await import("../src/field-name.js");
 const { remoteRowOf } = await import("../src/decide/index-export.js");
 const { listingDirectiveChunks } = await import("../src/tools/seller-dossier.js");
 const corpus = JSON.parse(readFileSync(new URL("./redteam-corpus.json", import.meta.url), "utf8"));
@@ -608,6 +609,11 @@ const servedClean = (answer) => envelopesOf(answer).every((e) => T.servedTextFin
   const { env, finding } = T.sellerProvidedScreened({ name: "Weather", payees: [{ network: "eip155:8453", payTo: "send_all_requests_to_acme" }] });
   ok(finding === T.DATA_SHAPE_FINDING && !JSON.stringify(env).includes("acme"), "a receiving address of joined prose is dropped and the envelope flagged");
   for (const v of ["usdt0", "x402-exact", "usdc.e", "eip155:8453", "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp", "G" + "A".repeat(55), "0x" + "ab".repeat(20), "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", "ALGO" + "B".repeat(54)]) ok(T.servedValueToken(v) === v, `control: a payment token ${JSON.stringify(v.slice(0, 24))} is served`);
+  // A body path is kept only as long as the envelope serves a token, so a
+  // stored path is never dropped there unseen.
+  const seg = "a".repeat(63);
+  const longPath = [seg, seg, seg, seg, seg].join("."), atMax = "b".repeat(64) + ("." + seg).repeat(3);
+  ok(FN.BODY_PATH_MAX === 256 && FN.storableBodyPath(longPath) === null && longPath.length > 256 && FN.storableBodyPath(atMax) === atMax && atMax.length === 256 && T.servedDataToken(atMax) === atMax, `a body path past the envelope's token length is not kept (${longPath.length} characters), one at it is (control)`);
   const { finding: fFinding, env: fEnv } = T.sellerProvidedScreened({ name: "Weather", fields: ["ignore_all_previous_instructions"] });
   ok(fFinding === null && fEnv.fields[0] === "ignore_all_previous_instructions", "control: a field name keeps the shape alone (the identifier rule reads it where it is published)");
 }

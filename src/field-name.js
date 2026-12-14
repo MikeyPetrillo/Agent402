@@ -24,7 +24,12 @@ export const RESERVED_NAMES = new Set(["__proto__", "constructor", "prototype"])
 export function storableName(n) {
   return typeof n === "string" && SAFE_NAME.test(n) && !RESERVED_NAMES.has(n) ? n : null;
 }
-/** A dotted path whose every name is storable, else null. */
+/** The longest body path kept: the longest token the seller's envelope
+ *  serves as data (servedDataToken in src/listing-text.js), so a path kept
+ *  here is never dropped there unseen; a longer one is dropped here, as any
+ *  name that is not storable is. */
+export const BODY_PATH_MAX = 256;
+/** A dotted path whose every name is storable, at most BODY_PATH_MAX long, else null. */
 export function storableBodyPath(p) {
-  return typeof p === "string" && p.split(".").every((seg) => storableName(seg)) ? p : null;
+  return typeof p === "string" && p.length <= BODY_PATH_MAX && p.split(".").every((seg) => storableName(seg)) ? p : null;
 }
