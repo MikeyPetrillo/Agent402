@@ -1299,7 +1299,8 @@ let tsId = null;
   ok(fns.every((f) => f(on).length > 40) && fns.every((f) => f({ FORM_INBOX: "closing", FORM_INBOX_KEY: KEY }).length > 40), "on and closing: every legal text is present");
   ok(/processor/.test(copy.formInboxPrivacyItem(on)) && /controller/.test(copy.formInboxTermsItem(on)) && /deleted/.test(copy.formInboxRetentionSentence(on)) && /take down|disable/i.test(copy.formInboxTermsItem(on)), "the texts name the roles, the retention and the takedown path");
   ok(copy.formInboxPrivacyItem(on).replace(/\s+/g, " ").includes(`16-bit tag of a keyed hash of the visitor's network, which cannot name an address, only so one network holds at most ${fi.MAX_POSTS_PER_NETWORK} of an inbox's places`), "/privacy names the network tag kept with a submission and the share it counts");
-  ok(copy.withFormInboxDate("x last updated 2026-11-30. y", { env: on, today: "2026-12-11" }) === "x last updated 2026-12-11. y" && copy.withFormInboxDate("x last updated 2026-11-30. y", { env: off, today: "2026-12-11" }) === "x last updated 2026-11-30. y", "the printed date moves only while the text shows (control: off keeps it)");
+  const termsDay = copy.FORM_INBOX_TERMS_DATE;
+  ok(copy.withFormInboxDate("x last updated 2026-11-30. y", { env: on, today: termsDay }) === `x last updated ${termsDay}. y` && copy.withFormInboxDate("x last updated 2026-11-30. y", { env: off, today: termsDay }) === "x last updated 2026-11-30. y", "the printed date moves only while the text shows (control: off keeps it)");
   const all = fns.map((f) => f(on)).join(" ");
   ok(!/\u2014/.test(all), "no em dash in the legal texts");
 }

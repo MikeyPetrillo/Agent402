@@ -697,6 +697,9 @@ unset prints nothing (never a placeholder) and the operator view of `/api/gatewa
 The direct inference upstream's daily spend alarm reads `DIRECT_UPSTREAM_DAILY_ALERT_USD`
 (Railway; `0` or `off` turns it off; `src/direct-upstream-spend.js`): an alarm only, it never
 refuses, caps or reroutes a call.
+`BATCH_JOBS=on` (`src/tools/batch-kit.js`) lists `batch` (`POST /api/batch`: one fixed-price JSON tool on many inputs for
+one payment, quoted up front as the tool's list price times the inputs, answered whole or not charged); unset, it is unlisted and
+answers a free 503. `BATCH_MAX_ITEMS` (default 20, at most 100) is the most inputs one call takes.
 `SPONSORED_LISTINGS=on` (`src/sponsored-switch.js`) turns sponsored listings on; unset, no surface adds an ad row and no
 copy mentions ads; `SPONSORED_LISTINGS_FILE` (unset = memory) holds the campaign document on a build with no state database.
 `CDP_ONRAMP_PROJECT_ID`, `CDP_ONRAMP_API_KEY_ID` and `CDP_ONRAMP_API_KEY_SECRET` (`src/onramp-session.js`; an

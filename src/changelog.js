@@ -98,6 +98,14 @@ const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
     date: "2026-12-14",
+    title: "Form inbox webhooks",
+    shownWhen: formInboxOffered,
+    items: [
+      "Tools: A form inbox takes an optional `webhookUrl`: an https address that gets a signed POST (`X-Agent402-Signature`, the scheme price webhooks use; event `form.submitted`) for each stored submission, with any removed text already replaced by its marker. The signing secret is shown with the read key when the inbox is made and again to the read key's holder. The address is checked when the inbox is made, so a private or unresolvable one is refused before anything is charged; a delivery with no 2xx answer is retried three times over about seven hours, then dropped (the submission stays in the inbox), and a 410 answer turns the webhook off. The inbox's price is unchanged.",
+    ],
+  },
+  {
+    date: "2026-12-14",
     title: "Celo sellers on the index and the leaderboard",
     items: [
       "Index: Sellers listed in the Celo facilitator's discovery feed are crawled and listed.",

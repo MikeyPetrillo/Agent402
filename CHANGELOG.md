@@ -304,6 +304,18 @@ Site:
 - /leaderboard ranks Celo sellers by USDC settled, and
   /api/leaderboard?chain=celo serves the board.
 
+### 2026-12-14 (Form inbox webhooks; on a server that sets `FORM_INBOX=on`)
+Tools:
+- A form inbox takes an optional `webhookUrl`: an https address that gets a
+  signed POST (`X-Agent402-Signature`, the scheme price webhooks use; event
+  `form.submitted`) for each stored submission, with any removed text already
+  replaced by its marker. The signing secret is shown with the read key when
+  the inbox is made and again to the read key's holder. The address is checked
+  when the inbox is made, so a private or unresolvable one is refused before
+  anything is charged; a delivery with no 2xx answer is retried three times
+  over about seven hours, then dropped (the submission stays in the inbox),
+  and a 410 answer turns the webhook off. The inbox's price is unchanged.
+
 ## v2.28.4 - 2026-12-13
 
 ### 2026-12-13 (UK company register)

@@ -75,6 +75,7 @@ t node scripts/test-image-input-tokens.js
 t node scripts/test-upstream-buyer-identity.js
 # Bundle products: price derived per unit from the leg tools by the pack rule, quote capped, inputs refused before any read, computed rows, no partial 200 (offline, legs stubbed)
 t node scripts/test-bundle-products.js
+t node scripts/test-batch-kit.js
 # Wholesale surface: v1 fields and error codes pinned, reliability bounded and honest, prices are the public ones, no licensed data listed, errorCode on tool errors (boots FREE_MODE, offline)
 t node scripts/test-wholesale.js
 # The holiday data credit and the wholesale compute family source say what is held.
@@ -91,6 +92,8 @@ t node scripts/test-contractor-report-switch.js
 t node scripts/test-form-inbox.js
 # The form inbox switch on booted servers: off unlisted and 503 everywhere; on, its example answers; paid mode takes a credits key only (offline)
 t node scripts/test-form-inbox-switch.js
+# Form inbox webhooks: https only, the fetch guard at create and send, the price webhooks' signature, masks kept, retries by the sweep, 410 off, queue and in-flight bounds (offline)
+t node scripts/test-form-inbox-webhook.js
 # Free email alerts engine: double opt-in, signed links, change-only daily email, caps (offline)
 t node scripts/test-free-alerts.js
 t node scripts/test-free-alert-probes.js
