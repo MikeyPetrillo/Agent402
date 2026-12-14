@@ -238,8 +238,10 @@ export function renderSidebar(currentSlug) {
  * for. */
 export function docsLayoutHtml(currentSlug, mainHtml) {
   return `<div class="ml-docs-layout">
-    <button type="button" class="btn btn-secondary btn-sm ml-docs-mobile-toggle" id="ml-docs-mobile-toggle" aria-expanded="false" aria-controls="ml-docs-side">Browse docs &#9776;</button>
-    <aside class="ml-docs-side" id="ml-docs-side">${renderSidebar(currentSlug)}</aside>
+    <nav class="ml-docs-nav" aria-label="Docs">
+      <button type="button" class="btn btn-secondary btn-sm ml-docs-mobile-toggle" id="ml-docs-mobile-toggle" aria-expanded="false" aria-controls="ml-docs-side">Browse docs &#9776;</button>
+      <div class="ml-docs-side" id="ml-docs-side">${renderSidebar(currentSlug)}</div>
+    </nav>
     <div class="ml-docs-main">${mainHtml}</div>
   </div>`;
 }
@@ -295,7 +297,8 @@ export const DOCS_LAYOUT_CSS = `
   .ml-docs-search { margin-bottom:var(--sp-3h); }
   .ml-docs-search input { width:100%;box-sizing:border-box;background:var(--card);border:1px solid var(--control);color:var(--ink);font-family:var(--font-mono);font-size:var(--fs-md);padding:var(--sp-2) var(--sp-2);outline:none; }
   .ml-docs-search input:focus { border-color:var(--accent); }
-  /* The docs menu on a narrow screen: the shared secondary button across the column. */
+  /* The docs menu on a narrow screen: the shared secondary button across the column, inside the
+     docs navigation with the list it opens. */
   .ml-docs-mobile-toggle { display:flex;width:100%;justify-content:space-between;margin-bottom:var(--sp-4); }
   .ml-docs-side.ml-docs-side-open { display:block !important; }
   /* Reference rows: method, path, note. The note is prose in the body face, so it may wrap; at phone width it takes its own line under the path. */
@@ -328,9 +331,11 @@ export const DOCS_LAYOUT_CSS = `
   .ml-docs-pn-label { font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.1em;text-transform:uppercase;color:var(--faint); }
   .ml-docs-pn-title { color:var(--ink);font-weight:700;font-size:var(--fs-base); }
   /* The sidebar column from 1200px: under it the page's tables and prose take the full width, and the
-     sidebar opens from its toggle (a 1024px laptop window kept a 680px column beside it). */
+     sidebar opens from its toggle (a 1024px laptop window kept a 680px column beside it). The column
+     holds its longest page name on one line, as a nav link is a label. */
   @media (min-width:1200px) {
-    .ml-docs-layout { display:grid;grid-template-columns:240px 1fr;gap:var(--sp-7);align-items:start; }
+    .ml-docs-layout { display:grid;grid-template-columns:256px 1fr;gap:calc(var(--sp-5) + var(--sp-0h));align-items:start; }
+    .ml-docs-nav { align-self:stretch; }
     .ml-docs-side { display:block;position:sticky;top:92px;max-height:calc(100vh - 100px);overflow-y:auto;padding-right:var(--sp-2); }
     .ml-docs-mobile-toggle { display:none; }
   }
