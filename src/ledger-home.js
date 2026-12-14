@@ -312,9 +312,15 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
 .hm-door-agents strong { color: var(--on-panel); font-weight: 600; }
 .hm-door-people p { color: var(--muted); }
 .hm-door-people strong { color: var(--ink); font-weight: 600; }
-/* The right column holds the people card and the weather card beside the taller agents card; each takes its content's height. */
+/* The right column holds the people card and the weather card beside the agents card. From 1024px the agents card takes the
+   wider column, so the two columns run to about one height, and the last card of the right column takes what is left, so
+   neither column ends in a blank block. */
 .hm-door-side .hm-card { padding-top: var(--sp-5); padding-bottom: var(--sp-5); }
 .hm-door-side { display: flex; flex-direction: column; gap: var(--sp-4h); min-width: 0; }
+@media (min-width: 1024px) {
+  .hm-doors.ml-grid.ml-grid-2 { grid-template-columns: minmax(0, 1.2fr) minmax(0, .8fr); }
+  .hm-door-side > .hm-door:last-child { flex-grow: 1; }
+}
 .hm-door-people .hm-door-act { margin-top: 0; }
 .hm-door .ml-ticks { margin: 0; }
 .hm-marks { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3h); margin-top: var(--sp-4h); color: var(--muted); }
