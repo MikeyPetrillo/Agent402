@@ -172,6 +172,67 @@ const gaps = Object.keys(SETTLEMENT_READER_GAPS).sort();
   } finally { delete process.env.HARDCAP_ALCHEMY_CALLS; globalThis.fetch = realFetch; }
 }
 
+// --- the ranked chains (Celo): ranked on /leaderboard like Base -------------------------
+{
+  const CELO = "eip155:42220";
+  const all = B.evmBoardChains().chains;
+  ok(B.RANKED_EVM_CHAINS.includes(CELO) && all.some((c) => c.caip2 === CELO), "Celo is a ranked chain and a board chain");
+  ok(B.rankedChainEnabled(CELO, {}) === true && B.rankedChainEnabled(CELO, { CELO_BOARD: "off" }) === false && B.rankedChainEnabled("eip155:137", {}) === false, "a ranked chain is on unless its switch reads off; an unranked chain is never ranked");
+  const readOff = B.boardChainsToRead({ chains: all, env: {} });
+  ok(readOff.length === 1 && readOff[0].caip2 === CELO, `boards off: a rebuild reads the ranked chains alone (${readOff.map((c) => c.key).join(",")})`);
+  ok(B.boardChainsToRead({ chains: all, env: { CELO_BOARD: "off" } }).length === 0, "boards off and Celo off: nothing is read");
+  ok(B.boardChainsToRead({ chains: all, env: { EVM_CHAIN_BOARDS: "on" } }).length === all.length, "boards on: every chain is read once, Celo included (no second scan)");
+  ok(B.rankedBoardForQuery("celo", {}) === "celo" && B.rankedBoardForQuery("CELO", {}) === "celo" && B.rankedBoardForQuery("celo", { CELO_BOARD: "off" }) === false, "?chain=celo names the Celo board, and a 404 while its switch is off");
+  ok(B.rankedBoardForQuery("polygon", {}) === null && B.rankedBoardForQuery("base", {}) === null && B.rankedBoardForQuery("", {}) === null && B.rankedBoardForQuery("nope", {}) === null, "control: any other value serves Base as before");
+  ok(JSON.stringify(B.rankedBoardKeysOn({})) === JSON.stringify(["celo"]) && B.rankedBoardKeysOn({ CELO_BOARD: "off" }).length === 0, "the served ranked keys follow the switch");
+
+  B.__testReset();
+  ok(B.rankedEvmBoard("celo", {})?.warming === true && B.rankedEvmBoard("celo", {}).leaderboard.length === 0 && B.rankedEvmBoard("celo", {}).network === CELO, "before the first rebuild the Celo board is a warming placeholder");
+  ok(B.rankedEvmBoard("celo", { CELO_BOARD: "off" }) === null && B.rankedEvmBoard("polygon", {}) === null, "switched off, or not a ranked chain: no board");
+
+  const seller = "0x" + "b".repeat(40), seller2 = "0x" + "c".repeat(40), ourWallet = "0x" + "a".repeat(40);
+  const row = (w, rank, calls, usd) => ({ rank, name: `https://s${rank}.example`, wallet: w, wallets: [w], network: CELO, origins: [`https://s${rank}.example`], callsSettled: calls, totalUsd: usd, uniqueBuyers: Math.min(calls, 3) });
+  const scans = [];
+  const scan = async (opts) => {
+    const crawled = await opts.crawledWallets();
+    scans.push({ chain: opts.chain, wallets: [...crawled.keys()] });
+    return { asOf: "2026-12-14T11:00:00.000Z", windowSeconds: 7 * 86400, windowLabel: "7d", maxCallUsd: 0.75, priceMatchMaxUsd: 25, scannedSellers: 2, walletsQueried: crawled.size, scannedBlocks: 604800,
+      leaderboard: [row(seller, 1, 9, 0.09), row(seller2, 2, 0, 0)], walletEvidence: { [seller]: { callsSettled: 9 } }, rpcScan: { getLogsCalls: 68, failedCalls: 0, hosts: { "rpc.example": 68 } } };
+  };
+  const payTosFor = async () => new Map([[ourWallet, new Set(["https://us"])], [seller, new Set(["https://s1.example"])], [seller2, new Set(["https://s2.example"])]]);
+  const celoOnly = B.boardChainsToRead({ chains: all, env: {} });
+  await B.refreshEvmChainBoards({ payTosFor, own: new Set([ourWallet]), scan, chains: celoOnly, ranked: new Set([CELO]), log: () => {} });
+  ok(scans.length === 1 && scans[0].chain === "celo" && !scans[0].wallets.includes(ourWallet), "boards off: one scan, Celo's, with our own wallet left out");
+  const board = B.rankedEvmBoard("celo", {});
+  ok(board && !board.warming && board.leaderboard.length === 2 && board.leaderboard[0].wallet === seller && board.chain === "celo" && board.windowLabel === "7d" && board.maxCallUsd === 0.75, "the Celo board keeps the scan's ranked rows and the Base board's window and per-call fields");
+  ok(!("walletEvidence" in board) && !("rpcScan" in board) && !("routerFundingScan" in board), "the router's wallet evidence and the RPC figures are not on the served board");
+  const stats = B.evmChainBoardsSnapshot();
+  ok(stats.chains[CELO].transfers7d === 9 && !("boards" in stats) && !/0x[0-9a-f]{40}/i.test(JSON.stringify(stats)), "the stats reading counts Celo and still holds no address");
+  ok(Object.keys(stats.chains).length === 1, "a chain this rebuild did not read is not in the reading");
+  const celoRow = settlementChains({ evm: { enabled: false, snapshot: stats } }).find((r) => r.caip2 === CELO);
+  ok(celoRow.counted === true && celoRow.transfers7d === 9, "with the boards off, /x402-stats still counts Celo from its ranked board's scan");
+
+  const failing = async () => { throw new Error("all chunks failed"); };
+  await B.refreshEvmChainBoards({ payTosFor, scan: failing, chains: celoOnly, ranked: new Set([CELO]), log: () => {} });
+  const kept = B.rankedEvmBoard("celo", {});
+  ok(kept.leaderboard.length === 2 && /all chunks failed/.test(kept.cache.lastError || ""), "a failed rebuild keeps the last Celo board, marked with the error");
+
+  const many = Array.from({ length: B.RANKED_BOARD_ROWS_MAX + 7 }, (_, i) => row("0x" + i.toString(16).padStart(40, "0"), i + 1, 1, 0.01));
+  const capped = B.rankedBoardOf({ leaderboard: many }, { key: "celo", caip2: CELO, name: "Celo" });
+  ok(capped.leaderboard.length === B.RANKED_BOARD_ROWS_MAX && capped.rowsCapped === true && capped.rowsTotal === many.length, "a ranked board keeps at most RANKED_BOARD_ROWS_MAX rows and says how many there were");
+
+  const { rankedChainSectionHtml } = await import("../src/ledger-leaderboard.js");
+  const html = rankedChainSectionHtml(B.rankedEvmBoard("celo", {}));
+  ok(/id="celo"/.test(html) && html.includes("Celo, ranked by USDC settled.") && html.includes("/api/leaderboard?chain=celo") && html.includes("0xbbbb"), "the /leaderboard section ranks Celo's sellers and links its JSON");
+  ok(!html.includes("0xcccc"), "a seller with no settled call is not ranked on the page");
+  ok(rankedChainSectionHtml(null) === "" && rankedChainSectionHtml(B.rankedEvmBoard("celo", { CELO_BOARD: "off" })) === "", "switched off, the page has no Celo section");
+  const hostile = rankedChainSectionHtml({ chain: "celo", chainName: "Celo", windowLabel: "7d", leaderboard: [{ ...row(seller, 1, 2, 0.02), name: "<script>x</script>" }] });
+  ok(!hostile.includes("<script>x"), "a seller's own name is escaped");
+  B.__testReset();
+  const warmingHtml = rankedChainSectionHtml(B.rankedEvmBoard("celo", {}));
+  ok(/first scan of this chain is still running/.test(warmingHtml), "before the first rebuild the section says the scan is still running, never zero");
+}
+
 ok(B.evmChainBoardsEnabled({}) === false && B.evmChainBoardsEnabled({ EVM_CHAIN_BOARDS: "on" }) === true && B.evmChainBoardsEnabled({ EVM_CHAIN_BOARDS: "1" }) === false, "the boards run only with EVM_CHAIN_BOARDS=on");
 
 console.log(`\n${pass} passed, ${fail} failed`);

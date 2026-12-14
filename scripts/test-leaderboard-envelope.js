@@ -118,6 +118,20 @@ try {
     console.log("note: leaderboard empty (warming) — per-row shape lock skipped");
   }
 
+  // ?chain=celo: the Celo board (src/evm-chain-boards.js) in the same envelope,
+  // served under the same include, sort and top rules; /leaderboard renders it.
+  {
+    const celo = await (await fetch(`${BASE}/api/leaderboard?chain=celo&top=3&sort=calls`)).json();
+    ok(celo.spec === "x402-leaderboard/1" && celo.chain === "celo" && celo.network === "eip155:42220", `?chain=celo serves the Celo board (got chain=${celo.chain}, network=${celo.network})`);
+    ok(Array.isArray(celo.leaderboard) && celo.leaderboard.length <= 3 && typeof celo.warming === "boolean" && celo.include === "external" && celo.sortServed === "calls", "the Celo board takes the same include, sort and top rules");
+    ok(typeof celo.windowLabel === "string" && typeof celo.maxCallUsd === "number" && celo.cache && "cachedAt" in celo.cache, "the Celo board carries the envelope's window, ceiling and cache keys");
+    ok(/left out of this chain's scan/.test(celo.concentrationLegend?.selfRow || ""), "its legend says no row is ours");
+    const base = await (await fetch(`${BASE}/api/leaderboard?chain=nope`)).json();
+    ok(base.chain === undefined && base.spec === "x402-leaderboard/1", "control: an unknown chain value serves the Base board as before");
+    const page = await (await fetch(`${BASE}/leaderboard`)).text();
+    ok(/<section id="celo"/.test(page) && page.includes("/api/leaderboard?chain=celo"), "/leaderboard has the Celo section");
+  }
+
   console.log(`\n${pass} passed (warming=${body.warming}, rows=${body.leaderboard.length})`);
   proc.kill("SIGKILL");
   process.exit(0);
