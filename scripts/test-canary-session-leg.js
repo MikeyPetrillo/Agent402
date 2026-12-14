@@ -28,11 +28,12 @@ const EVM = 'Payment id="e", realm="t", method="evm", intent="charge", request="
 const receipt = () => Receipt.serialize(Receipt.from({ method: "tempo", status: "success", timestamp: new Date().toISOString(), reference: CH_ID }));
 
 // A site: the unpaid 402, the manifest, the statement.
-const site = ({ www = `${EVM}, ${challenge()}`, spent = "0.002", payTo = PAYTO, statementStatus = 200 } = {}) => {
+const site = ({ www = `${EVM}, ${challenge()}`, spent = "0.002", payTo = PAYTO, statementStatus = 200, sessionsOn = false } = {}) => {
   const calls = [];
   const f = async (url) => {
     calls.push(String(url));
     if (String(url).endsWith("/.well-known/x402")) return Response.json({ payment: { x402: { payTo } } });
+    if (String(url).endsWith("/api/gateway-status")) return Response.json(sessionsOn ? { mppSessions: { status: "ok" } } : {});
     if (String(url).includes("/api/mpp/session/")) return statementStatus === 200 ? Response.json({ channelId: CH_ID, spent }) : new Response("{}", { status: statementStatus });
     return new Response("{}", { status: 402, headers: { "www-authenticate": www } });
   };
@@ -83,6 +84,16 @@ ok(typeof stock.fetch === "function" && typeof stock.close === "function" && sto
 {
   const { out, mgr } = await run({ fetchImpl: site({ www: EVM }) });
   ok(out.kind === "skip" && mgr.paid === 0, "no session challenge: the leg skips and pays nothing");
+}
+{
+  const { out, mgr } = await run({ fetchImpl: site({ www: EVM, sessionsOn: true }) });
+  ok(out.kind === "warn" && /carries no tempo\/session challenge/.test(out.detail) && mgr.paid === 0, "sessions on but no offer on the leg's route: warns, pays nothing");
+}
+{
+  const { SESSION_LEG_PATH } = await import("./canary-session-leg.js");
+  const { MPP_SESSION_POLLING_SLUGS: list } = await import("../src/mpp-session-slugs.js").catch(() => ({}));
+  const slug = SESSION_LEG_PATH.split("?")[0].replace(/^\/api\//, "");
+  ok(!Array.isArray(list) || list.includes(slug), `the leg's route (${slug}) is on the session polling list`);
 }
 {
   const { out, mgr } = await run({ noKey: true });
