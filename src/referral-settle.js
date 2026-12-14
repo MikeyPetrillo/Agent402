@@ -31,6 +31,7 @@
 import { keccak256, concat, stringToHex, numberToHex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { redactSecrets } from "./tools/redact.js";
+import { facilitatorHostKeyHeaders } from "./facilitator-host-keys.js";
 
 const MAX_BODY_BYTES = 64 * 1024;
 export const REFERRAL_VERIFY_TIMEOUT_MS = 10_000;
@@ -160,6 +161,7 @@ export function createReferralSettler({ facilitatorUrl, signerKey, verifyTimeout
     }
     let res;
     try {
+      Object.assign(headers, facilitatorHostKeyHeaders(`${base}${path}`, headers));
       res = await fetchImpl(`${base}${path}`, { method: "POST", headers, body, redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
     } catch (e) {
       const name = String(e?.name || "");

@@ -477,6 +477,7 @@
     "EXTERNAL_MAX_UNSETTLED_USD": "External maximum unsettled, in USD.",
     "EXTERNAL_SPEND_EXEMPT": "External spend exempt.",
     "EXTERNAL_SPEND_STALE_MS": "External spend stale, in milliseconds.",
+    "FACILITATOR_HOST_KEYS": "Facilitator API keys by host, a comma list of host=key (a credential, set on the host): a facilitator request to a listed host name, matched exactly in any case, carries the key as x-api-key; unset sends none.",
     "FACILITATOR_FUNDS_WINDOW_MS": "Facilitator funds window, in milliseconds.",
     "FACILITATOR_GAS_CHECK": "Facilitator gas check.",
     "FACILITATOR_GAS_CHECK_MS": "Facilitator gas check, in milliseconds.",

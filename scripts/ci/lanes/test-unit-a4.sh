@@ -66,7 +66,7 @@ t node services/lightning-wallet/test.js
 # The wallet SDK and seed live in the wallet service only: no SDK in the root manifest or lockfile, none named under src/, the main image's context leaves the service out, the service pins the SDK exactly and builds from its lockfile (offline)
 t node scripts/test-lightning-wallet-isolation.js
 
-# @step 2: Offline suites (111 scripts, one process each)
+# @step 2: Offline suites (112 scripts, one process each)
 # images-fast kit (offline)
 t node scripts/test-images-fast-kit.js
 # Cheaper retry for regenerated clips: reused, other-payer, expired, other-prompt and forged tokens quoted list; the valid token's control; settle claims once (offline)
@@ -164,6 +164,8 @@ t node scripts/test-revenue-cold.js
 t node scripts/test-revenue-shared-scan.js
 # The paged Tempo read equals the one-query read it replaced: same rows once each, same sum, (ts, id) order, with ties across page boundaries (offline)
 t node scripts/test-tempo-paging-oracle.js
+# Facilitator keys by host: the listed host gets x-api-key on verify, settle and /supported (Robinhood list, Solana listed facilitator, gas and health probes, referral settler); an unlisted host in the same fallback chain and every lookalike host get nothing; unset sends byte-identical requests; malformed entries warn by position; the key is in no log line or served answer (paid-mode boot vs stub facilitators - offline)
+t node scripts/test-facilitator-host-keys.js
 # Settle-fallback chain (Solvador first on its advertised networks -> PayAI -> Solvador last resort; double-settle gate between fallbacks - offline)
 t node scripts/test-settle-fallback.js
 # A settle chain a fallback ends unconfirmed: 402 settlement-unconfirmed with no offer, the authorization booked (per-payer bound journaled), never counted against the wallet, the same payment answered again with no run (paid-mode boot vs stub facilitators - offline)

@@ -29,6 +29,7 @@
 import { FACILITATOR_BILLING_REFUSAL } from "./payment-reject.js";
 import { RAW_SETTLE_RECEIPT } from "./settle-fault.js";
 import { withoutElements, withoutTags } from "./linear-text.js";
+import { redactFacilitatorHostKeys } from "./facilitator-host-keys.js";
 /** Response headers worth having when an edge refuses us. Cloudflare's ray id
  *  and `cf-mitigated` identify a block; `retry-after` identifies a rate limit;
  *  `server` says whose edge answered at all. */
@@ -98,7 +99,9 @@ export function describeErrorResponse({ url, status, headers, body } = {}) {
   // an error page that echoes a request header or a signed payload would put a
   // credential there permanently. Nothing diagnostic is lost: a Cloudflare ray
   // id is short, and no failure has ever been explained by a 64-character blob.
-  const redacted = text
+  // A key FACILITATOR_HOST_KEYS lists is removed by its value first, whatever
+  // its shape (src/facilitator-host-keys.js).
+  const redacted = redactFacilitatorHostKeys(text)
     // JWT-shaped first: its segments are dot-separated and individually short,
     // so a plain "long run" rule walks straight past a whole bearer token.
     .replace(/\b[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, "[redacted]")

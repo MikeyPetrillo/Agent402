@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1325 variables in 128 groups.
+1326 variables in 128 groups.
 
 ## Contents
 
@@ -494,6 +494,7 @@ holds it.
 | `FACILITATOR_GAS_FRESH_MS` | Facilitator gas fresh, in milliseconds. |  | `src/robinhood-order.js`, `src/tool-failure-monitor.js` |
 | `FACILITATOR_GAS_MIN_SETTLEMENTS` | Facilitator gas minimum settlements. |  | `src/facilitator-gas.js` |
 | `FACILITATOR_GAS_PER_SETTLEMENT` | Facilitator gas per settlement. |  | `src/facilitator-gas.js` |
+| `FACILITATOR_HOST_KEYS` | Facilitator API keys by host, a comma list of host=key (a credential, set on the host): a facilitator request to a listed host name, matched exactly in any case, carries the key as x-api-key; unset sends none. |  | `src/changelog.js`, `src/facilitator-host-keys.js` |
 | `FACILITATOR_LOW_BALANCE_XLM` | The Stellar facilitator's low-water line in XLM, which the funding runway fits the facilitator's trail against (default 1, the facilitator's own default). |  | `src/stellar-facilitator-status.js` |
 | `FACILITATOR_PUBLIC_INDEX_CHAINS` | Facilitator public index chains. |  | `src/facilitator-public-index.js` |
 | `FACILITATOR_PUBLIC_INDEX_NAME` | Facilitator public index name. |  | `src/facilitator-public-index.js` |

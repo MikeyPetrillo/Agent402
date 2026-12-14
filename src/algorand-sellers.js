@@ -38,6 +38,7 @@
 // dispatched.
 
 import { algorandProofBinding } from "./dispatch-eligibility.js";
+import { facilitatorHostKeyHeaders } from "./facilitator-host-keys.js";
 
 const GP_BASE = (process.env.ALGORAND_FACILITATOR_URL || "https://facilitator.goplausible.xyz").replace(/\/+$/, "");
 const TTL_MS = Number(process.env.ALGORAND_SELLERS_TTL_MS || 30 * 60 * 1000);
@@ -79,7 +80,8 @@ export function algorandCatalogBuildInfo() {
 }
 
 async function getJson(path, timeoutMs = READ_TIMEOUT_MS) {
-  const res = await fetch(`${GP_BASE}${path}`, { signal: AbortSignal.timeout(timeoutMs), headers: { Accept: "application/json" } });
+  const url = `${GP_BASE}${path}`;
+  const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs), headers: { Accept: "application/json", ...facilitatorHostKeyHeaders(url) } });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.json();
 }

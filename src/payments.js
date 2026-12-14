@@ -15,7 +15,12 @@ import { paymentMiddlewareFromHTTPServer, x402HTTPResourceServer } from "@x402/e
 import { registerPhaseTimingHooks } from "./paid-phase-timing.js";
 import { createGuardedInit, withGuardedInit } from "./x402-boot-init.js";
 import { scheduleBazaarRouteCheck, withBazaarHidden } from "./bazaar-route-check.js";
-import { HTTPFacilitatorClient, x402ResourceServer, FacilitatorResponseError } from "@x402/core/server";
+import { x402ResourceServer, FacilitatorResponseError } from "@x402/core/server";
+// Every facilitator client is built from FacilitatorClient: the stock client
+// plus the per-host key FACILITATOR_HOST_KEYS names (none listed: the stock
+// client, unchanged). scripts/test-facilitator-host-keys.js fails a stock
+// client built anywhere else in src/.
+import { FacilitatorClient, facilitatorHostKeysBootLines } from "./facilitator-host-keys.js";
 import { settledFirstOf } from "./settle-first.js";
 import { installAcceptOutputSchema, withOutputSchemaOnFirstAccept, outputSchemaFromExtensions, acceptOutputSchemaEnabled } from "./accept-output-schema.js";
 import { isCashcatRequirement, cashcatOptionFor, installCashcatOptionFilter, cashcatBootGate, setCashcatAccept, cashcatAcceptRequested, cashcatAcceptOn, isCashcatOption, CASHCAT_ACCEPT_JSON_BYTES, cashcatSettleFloorUnits, setCashcatRouteCounter, underCashcatFloor } from "./cashcat-accept.js";
@@ -1870,6 +1875,9 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   // spent entirely on markup, and that is why 15 settle failures on
   // 2026-08-07 could not be told apart from an edge refusing our egress.
   const facilitatorUrls = [];
+  // FACILITATOR_HOST_KEYS: malformed entries by position, then a count of the
+  // listed hosts. Never a host or a key (src/facilitator-host-keys.js).
+  for (const line of facilitatorHostKeysBootLines()) (line.startsWith("WARNING") ? console.warn : console.log)(line);
   // caip2 -> the one routing client that may list it (chooseListedPrimary
   // with exclusive: true). Read at each /supported call; empty unless such a
   // rail is enabled, and then only its network is removed elsewhere.
@@ -1959,7 +1967,7 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   // stellar-confirm lesson). Both failure shapes are covered: the graceful
   // { success:false } return AND the thrown SettleError, because @x402/core
   // builds the buyer's 402 receipt from whichever one it gets.
-  class SvmClarifyingFacilitatorClient extends HTTPFacilitatorClient {
+  class SvmClarifyingFacilitatorClient extends FacilitatorClient {
     async settle(paymentPayload, paymentRequirements) {
       const network = paymentRequirements?.network;
       try {
@@ -1994,7 +2002,7 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   if (isMultiChain) {
     const cdpConfig = await resolveCdpFacilitatorConfig();
     if (cdpConfig) {
-      addFacilitator("CDP (Base)", new HTTPFacilitatorClient(cdpConfig), { labelOf: cdpLabelOf });
+      addFacilitator("CDP (Base)", new FacilitatorClient(cdpConfig), { labelOf: cdpLabelOf });
     } else {
       console.warn(
         "WARNING: multi-chain mode without CDP keys - Base will settle via PayAI and the " +
@@ -2021,7 +2029,7 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
     // and no ROBINHOOD_FACILITATOR_URL still takes the resolver path below,
     // preserving the pre-rename behavior.)
   } else {
-    addFacilitator(`primary (${network})`, new HTTPFacilitatorClient(await resolveFacilitatorConfig(network)));
+    addFacilitator(`primary (${network})`, new FacilitatorClient(await resolveFacilitatorConfig(network)));
   }
   // A rail settled through an operator-listed, ordered facilitator list
   // (ROBINHOOD_FACILITATOR_URL, INK_FACILITATOR_URL). Which listed facilitator
@@ -2037,7 +2045,7 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   // registers the chosen client (addFacilitator) between them, in the order
   // the boot always ran: choose, register, then the fallbacks.
   const chooseListedPrimary = async ({ caip2, chain, urls, publicIndexChain, exclusive = false }) => {
-    const entries = urls.map((url) => ({ url, client: new HTTPFacilitatorClient({ url }) }));
+    const entries = urls.map((url) => ({ url, client: new FacilitatorClient({ url }) }));
     let first = 0;
     let boot = null;
     if (entries.length > 1 && process.env.X402_SYNC_ON_START !== "false") {
@@ -2240,10 +2248,10 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
     evmCaip2 = evmCaip2.filter((c) => c !== MONAD_CAIP2);
   }
   if (monadEnabled) {
-    addFacilitator(`Monad (${MONAD_FACILITATOR_URL})`, new HTTPFacilitatorClient({ url: MONAD_FACILITATOR_URL }));
+    addFacilitator(`Monad (${MONAD_FACILITATOR_URL})`, new FacilitatorClient({ url: MONAD_FACILITATOR_URL }));
     console.log(`Monad: settling USDC via facilitator ${MONAD_FACILITATOR_URL}`);
   }
-  class NetworkFilteredFacilitatorClient extends HTTPFacilitatorClient {
+  class NetworkFilteredFacilitatorClient extends FacilitatorClient {
     constructor(cfg, networks) { super(cfg); this._only = new Set(networks); }
     async getSupported() {
       const s = await super.getSupported();
@@ -2289,7 +2297,7 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   }
   if (celoEnabled) {
     const celoAuthHeaders = { "X-API-Key": CELO_FACILITATOR_KEY };
-    celoClient = addFacilitator(`Celo (${CELO_FACILITATOR_URL})`, new HTTPFacilitatorClient({
+    celoClient = addFacilitator(`Celo (${CELO_FACILITATOR_URL})`, new FacilitatorClient({
       url: CELO_FACILITATOR_URL,
       createAuthHeaders: async () => ({ verify: celoAuthHeaders, settle: celoAuthHeaders, supported: celoAuthHeaders }),
     }));
@@ -2348,7 +2356,7 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   let solvadorClient = null;
   if (process.env.SOLVADOR_KEY) {
     const solvadorAuth = { "X-API-Key": process.env.SOLVADOR_KEY };
-    solvadorClient = new HTTPFacilitatorClient({
+    solvadorClient = new FacilitatorClient({
       url: process.env.SOLVADOR_FACILITATOR_URL || "https://api.solvador.com",
       createAuthHeaders: async () => ({ verify: solvadorAuth, settle: solvadorAuth, supported: solvadorAuth }),
     });
@@ -2477,9 +2485,9 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   const stellarFallbackUrl = (process.env.STELLAR_FALLBACK_FACILITATOR_URL || "").trim();
   const stellarFallbackKey = (process.env.STELLAR_FALLBACK_FACILITATOR_KEY || "").trim();
   const stellarFallbackClient = stellarFallbackUrl && stellarFallbackKey && stellarFallbackUrl !== stellarFacilitatorUrl
-    ? new HTTPFacilitatorClient({ url: stellarFallbackUrl, createAuthHeaders: async () => { const h = { Authorization: `Bearer ${stellarFallbackKey}` }; return { verify: h, settle: h, supported: h }; } })
+    ? new FacilitatorClient({ url: stellarFallbackUrl, createAuthHeaders: async () => { const h = { Authorization: `Bearer ${stellarFallbackKey}` }; return { verify: h, settle: h, supported: h }; } })
     : null;
-  class StellarConfirmingFacilitatorClient extends HTTPFacilitatorClient {
+  class StellarConfirmingFacilitatorClient extends FacilitatorClient {
     async settle(paymentPayload, paymentRequirements) {
       const startedAt = Date.now() - 5_000;   // skew allowance for Horizon clocks
       const payTo = paymentRequirements?.payTo || stellarWallet;
@@ -2564,7 +2572,7 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   const algorandWallet = (process.env.ALGORAND_WALLET_ADDRESS || "").trim();
   const algorandEnabled = !!(avmCaip2.length && algorandWallet);
   if (algorandEnabled) {
-    addFacilitator(`Algorand (${algorandFacilitatorUrl})`, new HTTPFacilitatorClient({ url: algorandFacilitatorUrl }));
+    addFacilitator(`Algorand (${algorandFacilitatorUrl})`, new FacilitatorClient({ url: algorandFacilitatorUrl }));
     console.log(`Algorand: settling USDC via facilitator ${algorandFacilitatorUrl} → ${algorandWallet}`);
   } else if (avmCaip2.length && !algorandWallet) {
     console.warn(
