@@ -133,6 +133,9 @@ LLC: credit the entity, never a personal name.
   `/.well-known/search`, answered by the `/api/find` serving path; `.claude/rules/mcp.md`),
   `src/router-listed-only.js` (hashed sellers the router lists and never buys from, plus
   `ROUTER_EXCLUDED_SELLER_HASHES`; `.claude/rules/index-router.md`).
+- `src/research-retrieval.js` (the research reports' retrieval steps: canonical URLs, a per-site cap, passages
+  of a long page scored against the sub-question, the recency window; pure code, measured offline by
+  `scripts/eval-research-retrieval.mjs` from its recorded fixture; `scripts/test-research-retrieval.js`).
 - `src/tools/summarize-kit.js` (`summarize`: a page or a text, model-backed, through the chat tier's
   handler in process); the `receipt-verify` tool (`src/tools/kit2.js`) and
   `POST /api/receipts/verify` share one check, `checkReceiptSubmission` (`src/receipt-signing.js`).
