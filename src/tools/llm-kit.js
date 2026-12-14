@@ -378,7 +378,7 @@ export const LLM_TOOLS = [
     category: "ai",
     price: "$0.010",
     description:
-      "LLM inference proxy - send an OpenAI-format chat/completions request and get a response from gpt-6-luna (the default; gpt-4o-mini by its id). Supports vision (up to 2 image URLs, low detail) and structured output (response_format: json_object or json_schema). No API key needed; pay per call via x402. Input capped at 16k chars, output at 4096 tokens.",
+      "LLM inference proxy: send an OpenAI-format chat/completions request and get a response from gpt-6-luna (the default; gpt-4o-mini by its id). Supports vision (up to 2 image URLs, low detail) and structured output (response_format: json_object or json_schema). No API key needed; pay per call via x402. Input capped at 16k chars, output at 4096 tokens.",
     // Named entities (companies, people, places) in free text are a model's
     // reading, asked for with a json_schema; no deterministic tool here does it
     // (extract-entities reads emails, URLs, mentions and hashtags only). An
@@ -419,7 +419,7 @@ export const LLM_TOOLS = [
     category: "ai",
     price: "$0.100",
     description:
-      "LLM inference proxy (Pro tier) - gpt-6-luna by default, or gpt-6.1-sol, GPT-4o or GPT-4.1 by its id. Supports vision (up to 2 image URLs) and structured output (response_format: json_object or json_schema). No API key needed; pay per call via x402. Input capped at 16k chars, output at 2048 tokens.",
+      "LLM inference proxy (Pro tier): gpt-6-luna by default, or gpt-6.1-sol, GPT-4o or GPT-4.1 by its id. Supports vision (up to 2 image URLs) and structured output (response_format: json_object or json_schema). No API key needed; pay per call via x402. Input capped at 16k chars, output at 2048 tokens.",
     tags: [...SHARED_TAGS, "gpt-6-luna", "gpt-6.1-sol", "vision", "json-mode"],
     discovery: {
       bodyType: "json",
@@ -455,7 +455,7 @@ export const LLM_TOOLS = [
     category: "ai",
     price: "$0.500",
     description:
-      "LLM inference proxy (Premium tier) - gpt-5.6-terra reasoning model (the retired o3 and o3-pro ids are still accepted by name and are served by gpt-6.1-sol, their named successor; o3-mini and o4-mini are served by gpt-5.6-terra). Supports vision (up to 2 image URLs) and structured output (response_format: json_object or json_schema). No API key needed; pay per call via x402. Input capped at 32k chars, output at 2048 tokens.",
+      "LLM inference proxy (Premium tier): gpt-5.6-terra reasoning model (the retired o3 and o3-pro ids are still accepted by name and are served by gpt-6.1-sol, their named successor; o3-mini and o4-mini are served by gpt-5.6-terra). Supports vision (up to 2 image URLs) and structured output (response_format: json_object or json_schema). No API key needed; pay per call via x402. Input capped at 32k chars, output at 2048 tokens.",
     tags: [...SHARED_TAGS, "gpt-5.6-terra", "reasoning", "vision", "json-mode"],
     discovery: {
       bodyType: "json",

@@ -286,7 +286,7 @@ export const FINANCE_MATH_TOOLS = [
     route: "POST /api/npv", name: "Net present value (NPV)", slug: "npv",
     category: "data", price: "$0.001",
     description:
-      "Compute the net present value of a stream of cashflows at a given discount rate. Index 0 is treated as t=0 (today, not discounted); indices 1..n are discounted by (1+rate)^t. Matches Excel's NPV but with the conventional t=0 treatment most finance textbooks use (Excel itself starts discounting at t=1 - see notes). Use for capital-budgeting decisions: positive NPV = creates value at the discount rate; negative = destroys value.",
+      "Compute the net present value of a stream of cashflows at a given discount rate. Index 0 is treated as t=0 (today, not discounted); indices 1..n are discounted by (1+rate)^t. Matches Excel's NPV but with the conventional t=0 treatment most finance textbooks use (Excel itself starts discounting at t=1, see notes). Use for capital-budgeting decisions: positive NPV = creates value at the discount rate; negative = destroys value.",
     tags: ["finance", "npv", "present-value", "cashflow", "capital-budgeting", "discount-rate"],
     discovery: {
       bodyType: "json",
@@ -336,7 +336,7 @@ export const FINANCE_MATH_TOOLS = [
     route: "POST /api/irr", name: "Internal rate of return (IRR)", slug: "irr",
     category: "data", price: "$0.001",
     description:
-      "Compute the internal rate of return (IRR) of a cashflow stream - the discount rate at which NPV = 0. Index 0 is treated as t=0 (typically the negative initial investment); indices 1..n are inflows in subsequent periods. Solved via Newton-Raphson with bisection fallback. Requires at least one positive and one negative cashflow (otherwise IRR is undefined). Multiple sign changes in the cashflows can produce multiple IRR roots - we return the first one found.",
+      "Compute the internal rate of return (IRR) of a cashflow stream: the discount rate at which NPV = 0. Index 0 is treated as t=0 (typically the negative initial investment); indices 1..n are inflows in subsequent periods. Solved via Newton-Raphson with bisection fallback. Requires at least one positive and one negative cashflow (otherwise IRR is undefined). Multiple sign changes in the cashflows can produce multiple IRR roots: we return the first one found.",
     tags: ["finance", "irr", "rate-of-return", "cashflow", "capital-budgeting"],
     discovery: {
       bodyType: "json",
@@ -457,7 +457,7 @@ export const FINANCE_MATH_TOOLS = [
     route: "POST /api/black-scholes", name: "Black-Scholes option price", slug: "black-scholes",
     category: "data", price: "$0.002",
     description:
-      "Price a European option (call or put) with the Black-Scholes-Merton model, plus the greeks (delta, gamma, vega, theta, rho). Continuous dividend yield supported. Greeks are per unit: theta is per year, vega per 1.00 change in volatility, rho per 1.00 change in rate. Deterministic - matches standard references to the cent.",
+      "Price a European option (call or put) with the Black-Scholes-Merton model, plus the greeks (delta, gamma, vega, theta, rho). Continuous dividend yield supported. Greeks are per unit: theta is per year, vega per 1.00 change in volatility, rho per 1.00 change in rate. Deterministic: matches standard references to the cent.",
     tags: ["finance", "options", "black-scholes", "derivatives", "greeks", "call", "put"],
     discovery: {
       bodyType: "json",
@@ -547,7 +547,7 @@ export const FINANCE_MATH_TOOLS = [
   // --- Bond yield to maturity from price (bisection) -------------------------
   {
     route: "POST /api/bond-ytm", name: "Bond yield to maturity", slug: "bond-ytm", aliases: ["bond-yield-to-maturity", "yield-to-maturity"], category: "data", price: "$0.002",
-    description: "Solve a bond's yield to maturity from its market price - the annual rate that present-values the coupons plus face to that price. Bracketed bisection root-find.",
+    description: "Solve a bond's yield to maturity from its market price: the annual rate that present-values the coupons plus face to that price. Bracketed bisection root-find.",
     tags: ["finance", "bond", "ytm", "yield", "fixed-income"],
     discovery: {
       bodyType: "json",
@@ -587,7 +587,7 @@ export const FINANCE_MATH_TOOLS = [
   // --- CAGR ------------------------------------------------------------------
   {
     route: "POST /api/cagr", name: "CAGR", slug: "cagr", category: "data", price: "$0.001",
-    description: "Compound annual growth rate between a beginning and ending value over N years: (end/begin)^(1/years) - 1. Also returns total growth over the whole period.",
+    description: "Compound annual growth rate between a beginning and ending value over N years: (end/begin)^(1/years)-1. Also returns total growth over the whole period.",
     tags: ["finance", "cagr", "growth", "return", "annualized"],
     discovery: {
       bodyType: "json",
@@ -613,7 +613,7 @@ export const FINANCE_MATH_TOOLS = [
   // --- Sharpe ratio ----------------------------------------------------------
   {
     route: "POST /api/sharpe-ratio", name: "Sharpe ratio", slug: "sharpe-ratio", category: "data", price: "$0.001",
-    description: "Risk-adjusted return: (mean return - risk-free rate) / sample standard deviation of returns (n-1). Pass periodsPerYear to also get the annualized ratio (× sqrt(periodsPerYear)).",
+    description: "Risk-adjusted return: (mean return minus risk-free rate) / sample standard deviation of returns (n-1). Pass periodsPerYear to also get the annualized ratio (× sqrt(periodsPerYear)).",
     tags: ["finance", "sharpe", "risk", "return", "volatility", "portfolio"],
     discovery: {
       bodyType: "json",
@@ -705,7 +705,7 @@ export const FINANCE_MATH_TOOLS = [
   // --- Effective annual rate (APR -> EAR/APY) --------------------------------
   {
     route: "POST /api/effective-annual-rate", name: "Effective annual rate", slug: "effective-annual-rate", category: "data", price: "$0.001",
-    description: "Convert a nominal annual rate (APR) compounded m times per year into the effective annual rate (EAR / APY): (1 + apr/m)^m - 1. Set continuous:true for e^apr - 1.",
+    description: "Convert a nominal annual rate (APR) compounded m times per year into the effective annual rate (EAR / APY): (1 + apr/m)^m-1. Set continuous:true for e^apr-1.",
     tags: ["finance", "ear", "apy", "apr", "interest", "effective-rate"],
     discovery: {
       bodyType: "json",

@@ -73,18 +73,18 @@ import { TOOL_LINES, TOOL_LINE_MAX_WORDS } from "./tool-lines.js";
 const baseUnitsOrNull = (usd, decimals) => { try { return String(usdToBaseUnits(usd, decimals)); } catch { return null; } };
 
 export const CATEGORIES = {
-  web: { label: "Web & documents", blurb: "Read the live web: browser rendering, screenshots, article extraction, PDFs, metadata." },
-  memory: { label: "Agent memory & coordination", blurb: "The stateful layer a stateless agent can't build for itself: durable wallet-keyed KV with TTL, atomic counters/locks, shared namespaces other agents can reach (grants), a tamper-evident audit log, and similarity recall. The payment is the identity - no signup." },
-  network: { label: "Network & domains", blurb: "DNS, TLS certificates, WHOIS/RDAP, uptime checks, robots.txt and sitemaps." },
+  web: { label: "Web and documents", blurb: "Read the live web: browser rendering, screenshots, article extraction, PDFs, metadata." },
+  memory: { label: "Agent memory and coordination", blurb: "The stateful layer a stateless agent can't build for itself: durable wallet-keyed KV with TTL, atomic counters/locks, shared namespaces other agents can reach (grants), a tamper-evident audit log, and similarity recall. The payment is the identity, so there is no signup." },
+  network: { label: "Network and domains", blurb: "DNS, TLS certificates, WHOIS/RDAP, uptime checks, robots.txt and sitemaps." },
   data: { label: "Live public data", blurb: "Keyless real-time government and market data: dataset search across data.gov, NWS weather alerts, USGS earthquakes, currency rates, barcode product lookup." },
-  payments: { label: "Payments & x402", blurb: "Non-custodial x402 tooling: decode HTTP 402 quotes, verify on-chain USDC settlements, read balances, tx status and gas across the EVM chains each tool lists, and build EIP-3009 transfer authorizations. The agent signs with its own key - these tools never touch funds." },
-  conversion: { label: "Data conversion", blurb: "JSON ⇄ CSV/YAML/XML, markdown ⇄ HTML, diffs and queries - formats agents juggle constantly." },
+  payments: { label: "Payments and x402", blurb: "Non-custodial x402 tooling: decode HTTP 402 quotes, verify on-chain USDC settlements, read balances, tx status and gas across the EVM chains each tool lists, and build EIP-3009 transfer authorizations. The agent signs with its own key; these tools never touch funds." },
+  conversion: { label: "Data conversion", blurb: "JSON ⇄ CSV/YAML/XML, markdown ⇄ HTML, diffs and queries: the formats agents juggle constantly." },
   text: { label: "Text processing", blurb: "Slugs, case conversion, diffs, regex, keywords, token estimates, edit distance, readability, PII redaction." },
-  math: { label: "Math & finance", blurb: `Safe expression calculator, statistics, unit conversion across ${Object.keys(UNIT_CATEGORIES).length} categories (${Object.keys(UNIT_CATEGORIES).slice(0, 3).join(", ")}, …) via POST /api/unit-convert, percentage/number formatting, CIDR subnets, compound interest and loan math.` },
-  encoding: { label: "Encoding & crypto", blurb: "Hashes, HMAC signatures, base64/hex, JWT decoding, TOTP codes." },
-  identifiers: { label: "Generators & IDs", blurb: "UUIDs, ULIDs, passwords, secure randomness, QR codes." },
-  time: { label: "Time & scheduling", blurb: "Timezone-aware clocks, epoch conversion, cron parsing, durations." },
-  validation: { label: "Validation & parsing", blurb: "Emails (with MX), URLs, IPs, user agents, colors, semver, IBAN, card numbers." },
+  math: { label: "Math and finance", blurb: `Safe expression calculator, statistics, unit conversion across ${Object.keys(UNIT_CATEGORIES).length} categories (${Object.keys(UNIT_CATEGORIES).slice(0, 3).join(", ")}, …) via POST /api/unit-convert, percentage/number formatting, CIDR subnets, compound interest and loan math.` },
+  encoding: { label: "Encoding and crypto", blurb: "Hashes, HMAC signatures, base64/hex, JWT decoding, TOTP codes." },
+  identifiers: { label: "Generators and IDs", blurb: "UUIDs, ULIDs, passwords, secure randomness, QR codes." },
+  time: { label: "Time and scheduling", blurb: "Timezone-aware clocks, epoch conversion, cron parsing, durations." },
+  validation: { label: "Validation and parsing", blurb: "Emails (with MX), URLs, IPs, user agents, colors, semver, IBAN, card numbers." },
   llm: { label: "LLM gateway", blurb: "An OpenAI-compatible API you pay per call, no account. Model-backed: third-party models answer, on flat quality tiers and a metered tier, plus embeddings and image generation, model-optional auto-routing, streaming, and a default-on prompt cache. See /v1 in the OpenAPI spec for the full wire format." },
   // Every category the catalog actually uses must have an entry here. This map
   // is the source for the /tools category pages, the /api/pricing categories
@@ -93,14 +93,14 @@ export const CATEGORIES = {
   // does not reconcile, and tools absent from the agent-readable catalog. It
   // was short by ten keys covering 195 entries (37% of the catalog), which is
   // why seller-trust and the chain-read primitives were invisible to agents.
-  crypto: { label: "Crypto & onchain data", blurb: "Keyless reads across chains: token prices and metadata, order books, stablecoin peg health, wallet balances and transaction history, NFT holdings and metadata, gas snapshots." },
-  chain: { label: "Sanctions & address screening", blurb: "Sanctions checks: screen any blockchain address against every digital currency address on the OFAC SDN list, or a person or company name against the list's entries, with the sanctioned entity named on a match." },
+  crypto: { label: "Crypto and onchain data", blurb: "Keyless reads across chains: token prices and metadata, order books, stablecoin peg health, wallet balances and transaction history, NFT holdings and metadata, gas snapshots." },
+  chain: { label: "Sanctions and address screening", blurb: "Sanctions checks: screen any blockchain address against every digital currency address on the OFAC SDN list, or a person or company name against the list's entries, with the sanctioned entity named on a match." },
   wallet: { label: "Wallet operations", blurb: "Multi-chain balance reads, testnet funding, onramp links, and SQL over onchain data. Non-custodial: the agent signs with its own key." },
-  ai: { label: "AI & compute", blurb: "Inference and generation priced per call: chat tiers, image generation, text-to-speech and speech-to-text." },
+  ai: { label: "AI and compute", blurb: "Inference and generation priced per call: chat tiers, image generation, text-to-speech and speech-to-text." },
   "skill-pack": { label: "Skill packs", blurb: "Multi-tool workflows that run server-side in one request: one payment, one settlement, and a single response with a partial-success envelope if a step fails. Cheaper to integrate than orchestrating the steps yourself." },
-  "date-time": { label: "Calendar & date math", blurb: "ISO weeks, leap years, day-of-year, epoch conversion, and movable-feast dates - the calendar edge cases that are easy to get subtly wrong." },
-  research: { label: "Market & demand research", blurb: "Analyzed reads over this catalog's own demand and the open x402 ecosystem: what agents ask for, what sells, and company research." },
-  agent: { label: "Routing & delegation", blurb: "The Smart Order Router: describe a task and it resolves the best-matching tool and runs it in one call, from this catalog or bought from an external x402 seller and resold to you, in tiers by underlying price." },
+  "date-time": { label: "Calendar and date math", blurb: "ISO weeks, leap years, day-of-year, epoch conversion, and movable-feast dates: the calendar edge cases that are easy to get subtly wrong." },
+  research: { label: "Market and demand research", blurb: "Analyzed reads over this catalog's own demand and the open x402 ecosystem: what agents ask for, what sells, and company research." },
+  agent: { label: "Routing and delegation", blurb: "The Smart Order Router: describe a task and it resolves the best-matching tool and runs it in one call, from this catalog or bought from an external x402 seller and resold to you, in tiers by underlying price." },
   api: { label: "API primitives", blurb: "Building blocks for services that front an agent: CAPTCHA generation and verification." },
   x402: { label: "x402 seller intelligence", blurb: "Evidence about other x402 sellers, at three depths: the router's own gate field by field (crawl health, advertised chains, observed settlement counts), the assembled record for one origin (price provenance, advertised wallets against the wallets actually paid, settlement evidence per source, the dispatch verdict per chain), and a live payability check that buys one real call and reports every leg." },
 };

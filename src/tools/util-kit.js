@@ -168,7 +168,7 @@ export const UTIL_TOOLS = [
   {
     route: "POST /api/jwt-sign", name: "JWT sign", slug: "jwt-sign", category: "encoding", price: "$0.001",
     description:
-      "Mint a signed JSON Web Token (HMAC: HS256 default, HS384, HS512) from a payload + secret. Pairs with jwt-decode/jwt-verify to complete the trio. Deterministic - same payload, secret, and alg always produce the same token.",
+      "Mint a signed JSON Web Token (HMAC: HS256 default, HS384, HS512) from a payload + secret. Pairs with jwt-decode/jwt-verify to complete the trio. Deterministic: same payload, secret, and alg always produce the same token.",
     tags: ["jwt", "jws", "hmac", "token", "auth"],
     discovery: {
       bodyType: "json",
@@ -199,7 +199,7 @@ export const UTIL_TOOLS = [
   {
     route: "POST /api/webhook-verify", name: "Webhook signature verify", slug: "webhook-verify", category: "validation", price: "$0.001",
     description:
-      "Verify a webhook's HMAC signature against the correct per-provider scheme: GitHub (X-Hub-Signature-256, sha256=hex), Stripe (Stripe-Signature t/v1 over \"<t>.<body>\" with replay tolerance), Shopify (X-Shopify-Hmac-Sha256, base64), Slack (X-Slack-Signature, v0:<ts>:<body> with replay tolerance). Constant-time comparison; the secret is never echoed. Pass the RAW request body string - signatures are over the raw bytes. Deterministic.",
+      "Verify a webhook's HMAC signature against the correct per-provider scheme: GitHub (X-Hub-Signature-256, sha256=hex), Stripe (Stripe-Signature t/v1 over \"<t>.<body>\" with replay tolerance), Shopify (X-Shopify-Hmac-Sha256, base64), Slack (X-Slack-Signature, v0:<ts>:<body> with replay tolerance). Constant-time comparison; the secret is never echoed. Pass the RAW request body string: signatures are over the raw bytes. Deterministic.",
     tags: ["webhook", "hmac", "signature", "security", "github", "stripe", "shopify", "slack"],
     discovery: {
       bodyType: "json",

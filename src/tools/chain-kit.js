@@ -390,7 +390,7 @@ export const CHAIN_TOOLS = [
     category: "crypto",
     price: "$0.002",
     description:
-      "Look up the native coin balance (ETH/MATIC) plus every ERC-20 holding for a wallet address on Ethereum, Base, Polygon, Arbitrum One, or OP Mainnet. Returns clean decimal balances (already scaled by token decimals) plus symbol and contract - ready to display in a UI or feed into a portfolio tool.",
+      "Look up the native coin balance (ETH/MATIC) plus every ERC-20 holding for a wallet address on Ethereum, Base, Polygon, Arbitrum One, or OP Mainnet. Returns clean decimal balances (already scaled by token decimals) plus symbol and contract: ready to display in a UI or feed into a portfolio tool.",
     tags: ["crypto", "wallet", "balance", "erc20", "evm", "base", "ethereum", "token", "balances"],
     discovery: {
       bodyType: "json",
@@ -551,7 +551,7 @@ export const CHAIN_TOOLS = [
     category: "crypto",
     price: "$0.001",
     description:
-      "Return the most recent asset transfers (incoming + outgoing) for a wallet address - native coin, ERC-20, ERC-721, ERC-1155 - already merged and sorted newest first. Each row carries the block, tx hash, counterparty, asset, and decimal value. Cap is 100 per direction; widen the window via `fromBlock` if you need deeper history.",
+      "Return the most recent asset transfers (incoming + outgoing) for a wallet address (native coin, ERC-20, ERC-721, ERC-1155) already merged and sorted newest first. Each row carries the block, tx hash, counterparty, asset, and decimal value. Cap is 100 per direction; widen the window via `fromBlock` if you need deeper history.",
     tags: ["crypto", "wallet", "transactions", "history", "transfers", "evm"],
     discovery: {
       bodyType: "json",
@@ -614,7 +614,7 @@ export const CHAIN_TOOLS = [
     category: "crypto",
     price: "$0.002",
     description:
-      "Return the NFTs owned by a wallet address on a given network. Each row carries the collection name, contract address, token ID, image URL (where available), and ERC-721 vs ERC-1155 standard. Up to 100 per call - paginate with `pageKey` from the previous response.",
+      "Return the NFTs owned by a wallet address on a given network. Each row carries the collection name, contract address, token ID, image URL (where available), and ERC-721 vs ERC-1155 standard. Up to 100 per call: paginate with `pageKey` from the previous response.",
     tags: ["crypto", "nft", "wallet", "erc721", "erc1155", "evm"],
     discovery: {
       bodyType: "json",
@@ -734,7 +734,7 @@ export const CHAIN_TOOLS = [
     category: "crypto",
     price: "$0.001",
     description:
-      "Live gas price snapshot for a chain - slow / standard / fast tiers in gwei, plus the latest base fee. Sampled from eth_feeHistory (last 4 blocks, 25th/50th/90th percentile priority fees). Use to estimate before broadcasting a transaction from another tool.",
+      "Live gas price snapshot for a chain: slow / standard / fast tiers in gwei, plus the latest base fee. Sampled from eth_feeHistory (last 4 blocks, 25th/50th/90th percentile priority fees). Use to estimate before broadcasting a transaction from another tool.",
     tags: ["crypto", "gas", "fees", "evm", "transaction"],
     discovery: {
       bodyType: "json",
@@ -791,7 +791,7 @@ export const CHAIN_TOOLS = [
     category: "crypto",
     price: "$0.002",
     description:
-      "Escape hatch for power users: forward an arbitrary read-only JSON-RPC method to Base (network \"base\"; other chains answer 400, use the named reads there). Method must be in our read-only whitelist (eth_call, eth_getLogs, eth_getBlockByNumber, eth_getTransactionReceipt, eth_chainId, eth_blockNumber, etc.). Mutating methods (eth_sendTransaction, eth_sendRawTransaction) are rejected - sign and broadcast through your own provider.",
+      "Escape hatch for power users: forward an arbitrary read-only JSON-RPC method to Base (network \"base\"; other chains answer 400, use the named reads there). Method must be in our read-only whitelist (eth_call, eth_getLogs, eth_getBlockByNumber, eth_getTransactionReceipt, eth_chainId, eth_blockNumber, etc.). Mutating methods (eth_sendTransaction, eth_sendRawTransaction) are rejected: sign and broadcast through your own provider.",
     tags: ["crypto", "rpc", "json-rpc", "evm", "eth-call", "advanced"],
     discovery: {
       bodyType: "json",
@@ -851,7 +851,7 @@ export const CHAIN_TOOLS = [
     category: "crypto",
     price: "$0.002",
     description:
-      "Read-only JSON-RPC against Base mainnet (network \"base\"), read through Base's own public endpoint; any other chain answers 400 naming Base - one paid call, no node or API key of your own. Prefer the named reads (block-number, chain-info, block-info, event-logs, erc721-owner, contract-code) for common tasks - they validate inputs and cost less; use this when you need a whitelisted method they do not wrap. Whitelisted methods only: eth_blockNumber, eth_gasPrice, eth_getBalance, eth_getTransactionCount, eth_getBlockByNumber, eth_getTransactionByHash, eth_getTransactionReceipt, eth_call, eth_getCode, eth_getStorageAt, eth_chainId, eth_feeHistory, net_version. Mutating, signing, subscription, and unbounded methods (eth_getLogs) are rejected. Results over 200KB serialized return 413 - narrow the query.",
+      "Read-only JSON-RPC against Base mainnet (network \"base\"), read through Base's own public endpoint; any other chain answers 400 naming Base: one paid call, no node or API key of your own. Prefer the named reads (block-number, chain-info, block-info, event-logs, erc721-owner, contract-code) for common tasks: they validate inputs and cost less; use this when you need a whitelisted method they do not wrap. Whitelisted methods only: eth_blockNumber, eth_gasPrice, eth_getBalance, eth_getTransactionCount, eth_getBlockByNumber, eth_getTransactionByHash, eth_getTransactionReceipt, eth_call, eth_getCode, eth_getStorageAt, eth_chainId, eth_feeHistory, net_version. Mutating, signing, subscription, and unbounded methods (eth_getLogs) are rejected. Results over 200KB serialized return 413: narrow the query.",
     tags: ["crypto", "rpc", "json-rpc", "evm", "base"],
     discovery: {
       bodyType: "json",
@@ -918,7 +918,7 @@ export const CHAIN_TOOLS = [
     category: "crypto",
     price: "$0.001",
     description:
-      "The latest block number on Ethereum, Base, Polygon, Arbitrum One, or OP Mainnet: returns network, blockNumber (integer) and hex. The cheapest possible on-chain read - the hello world of paid chain access. For block number plus chain id and gas price in one call use chain-info. Keyless multi-endpoint failover. ?network=base",
+      "The latest block number on Ethereum, Base, Polygon, Arbitrum One, or OP Mainnet: returns network, blockNumber (integer) and hex. The cheapest possible on-chain read: the hello world of paid chain access. For block number plus chain id and gas price in one call use chain-info. Keyless multi-endpoint failover. ?network=base",
     tags: ["crypto", "block", "number", "latest", "height", "rpc", "evm", "chain"],
     discovery: {
       input: { network: "base" },
@@ -1021,7 +1021,7 @@ export const CHAIN_TOOLS = [
     category: "crypto",
     price: "$0.002",
     description:
-      "Who owns this NFT? Calls ownerOf(tokenId) on any ERC-721 contract on Ethereum, Base, Polygon, Arbitrum One, or OP Mainnet. Complements nft-holdings (which lists a WALLET's NFTs) - this answers by TOKEN. Keyless multi-endpoint failover. ?contract=0x…&tokenId=123&network=ethereum",
+      "Who owns this NFT? Calls ownerOf(tokenId) on any ERC-721 contract on Ethereum, Base, Polygon, Arbitrum One, or OP Mainnet. Complements nft-holdings (which lists a WALLET's NFTs): this answers by TOKEN. Keyless multi-endpoint failover. ?contract=0x…&tokenId=123&network=ethereum",
     tags: ["crypto", "nft", "erc721", "owner", "ownerof", "token", "rpc", "evm"],
     discovery: {
       input: {
@@ -1104,7 +1104,7 @@ export const CHAIN_TOOLS = [
     category: "crypto",
     price: "$0.003",
     description:
-      "Fetch contract event logs (eth_getLogs) on Base (network \"base\"; other chains answer 400) - bounded so it always answers: block range capped at 2000 blocks (default: the last 100, auto-narrowed for busy contracts), at most 200 logs returned (truncated flag set if more matched). Filter by contract address and optional topic0 (event signature hash). Keyless multi-endpoint failover.",
+      "Fetch contract event logs (eth_getLogs) on Base (network \"base\"; other chains answer 400): bounded so it always answers: block range capped at 2000 blocks (default: the last 100, auto-narrowed for busy contracts), at most 200 logs returned (truncated flag set if more matched). Filter by contract address and optional topic0 (event signature hash). Keyless multi-endpoint failover.",
     tags: ["crypto", "event", "events", "logs", "getlogs", "transfer", "topic", "rpc", "evm"],
     discovery: {
       bodyType: "json",

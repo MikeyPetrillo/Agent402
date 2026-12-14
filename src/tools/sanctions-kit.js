@@ -273,11 +273,11 @@ const envelope = (matched) => (noteSourceRead(state.fetchedAt), {
 export const SANCTIONS_TOOLS = [
   {
     route: "GET /api/sanctions/wallet",
-    name: "Sanctions screening - crypto address",
+    name: "Sanctions screening: crypto address",
     slug: "sanctions-wallet",
     category: "chain",
     price: "$0.002",
-    description: "Is this blockchain address on the OFAC SDN list? Screens any address against every Digital Currency Address OFAC publishes (Bitcoin, Ethereum, Tron, USDT, USDC, Monero, Litecoin and more). A match names the sanctioned entity and its SDN id. A miss is reported as 'not on the lists checked, as of this date' and is never a clearance - the answer carries that caveat in the payload. Deterministic: a cached copy of the published list, no model in the path.",
+    description: "Is this blockchain address on the OFAC SDN list? Screens any address against every Digital Currency Address OFAC publishes (Bitcoin, Ethereum, Tron, USDT, USDC, Monero, Litecoin and more). A match names the sanctioned entity and its SDN id. A miss is reported as 'not on the lists checked, as of this date' and is never a clearance: the answer carries that caveat in the payload. Deterministic: a cached copy of the published list, no model in the path.",
     tags: ["sanctions", "ofac", "compliance", "screening", "wallet", "aml"],
     discovery: {
       inputSchema: { type: "object", properties: { address: { type: "string", maxLength: 120, description: "The blockchain address to screen" }, asset: { type: "string", description: "Optional asset hint (BTC, ETH, TRX...). Only affects case handling for chains whose addresses are case-sensitive" } }, required: ["address"] },
@@ -309,11 +309,11 @@ export const SANCTIONS_TOOLS = [
   },
   {
     route: "GET /api/sanctions/name",
-    name: "Sanctions screening - name",
+    name: "Sanctions screening: name",
     slug: "sanctions-name",
     category: "chain",
     price: "$0.004",
-    description: "Screen a person or company name against the OFAC SDN list. Returns exact and substring matches with the SDN entry id and type, so every hit can be checked against the published list itself. Matching is exact, substring, or all-tokens (every word of your query appears as a whole word in the entry, in any order - so 'Vladimir Putin' finds 'PUTIN, Vladimir Vladimirovich'). Never a fuzzy similarity score, because a confident near-miss on a common surname is a liability rather than an answer; each hit says which of the three it was. A miss is 'not on the lists checked, as of this date', never a clearance.",
+    description: "Screen a person or company name against the OFAC SDN list. Returns exact and substring matches with the SDN entry id and type, so every hit can be checked against the published list itself. Matching is exact, substring, or all-tokens (every word of your query appears as a whole word in the entry, in any order, so 'Vladimir Putin' finds 'PUTIN, Vladimir Vladimirovich'). Never a fuzzy similarity score, because a confident near-miss on a common surname is a liability rather than an answer; each hit says which of the three it was. A miss is 'not on the lists checked, as of this date', never a clearance.",
     tags: ["sanctions", "ofac", "compliance", "screening", "kyc", "aml"],
     discovery: {
       inputSchema: { type: "object", properties: { name: { type: "string", maxLength: 200, description: "Person or company name to screen" }, limit: { type: "number", description: "Max matches to return (default 25)" } }, required: ["name"] },

@@ -159,7 +159,7 @@ const SKILL_PACKS_ALL = [
     slug: "earnings-deep-dive",
     title: "Earnings deep-dive",
     tagline:
-      "Everything you need before a company reports: the latest financials, recent SEC filings, the latest close, and fresh analyst news - in one pass.",
+      "Everything you need before a company reports: the latest financials, recent SEC filings, the latest close, and fresh analyst news, in one pass.",
     useCase:
       "Prepping for an earnings call or positioning ahead of a print - you want the date, the fundamentals, any recent filings, the market's current read, and the news narrative without stitching five sources together by hand.",
     promptArgs: [
@@ -221,7 +221,7 @@ const SKILL_PACKS_ALL = [
     slug: "defi-protocol-scanner",
     title: "DeFi protocol scanner",
     tagline:
-      "Due-diligence a DeFi protocol in one workflow: checked token price, its place on the market board, the token's market position (dilution, circulating share, distance below the all-time high, links), and recent news - the market and off-chain picture together.",
+      "Due-diligence a DeFi protocol in one workflow: checked token price, its place on the market board, the token's market position (dilution, circulating share, distance below the all-time high, links), and recent news, the market and off-chain picture together.",
     useCase:
       "Evaluating a DeFi protocol or its token before allocating - you want the token price, its scale in the broader market, the token's dilution and supply profile, and the latest news, without hopping between explorers and aggregators.",
     promptArgs: [
@@ -300,7 +300,7 @@ const SKILL_PACKS_ALL = [
     slug: "market-brief",
     title: "Crypto market brief",
     tagline:
-      "Quick crypto market snapshot: checked price for a specific coin, the trending attention board, and global market structure (BTC dominance, breadth, turnover) - one call.",
+      "Quick crypto market snapshot: checked price for a specific coin, the trending attention board, and global market structure (BTC dominance, breadth, turnover), in one call.",
     useCase:
       "An agent needs to answer 'what's happening in crypto right now?' without making 3 separate calls. Covers the price-check + market-context combo agents buy most.",
     promptArgs: [
@@ -375,7 +375,7 @@ const SKILL_PACKS_ALL = [
     slug: "macro-economics",
     title: "Macro economics",
     tagline:
-      "Pull the canonical US macro dataset - the Treasury yield curve and its spreads, CPI, unemployment, fed funds, Sahm rule - no API key, each figure dated.",
+      "Pull the canonical US macro dataset: the Treasury yield curve and its spreads, CPI, unemployment, fed funds, Sahm rule, no API key, each figure dated.",
     useCase:
       "Producing a weekly macro note, charting a macro indicator dashboard, or feeding a model with the latest BLS, New York Fed and Treasury data.",
     promptArgs: [],
@@ -495,7 +495,7 @@ const SKILL_PACKS_ALL = [
     slug: "content-extraction",
     title: "Content extraction",
     tagline:
-      "Turn arbitrary URLs and PDFs into clean structured text - articles, page metadata, PDF pages, OCR'd images, browser-rendered SPAs.",
+      "Turn arbitrary URLs and PDFs into clean structured text: articles, page metadata, PDF pages, OCR'd images, browser-rendered SPAs.",
     useCase:
       "Building a RAG corpus, a daily newsletter from a list of source URLs, or extracting a table from a scanned PDF.",
     promptArgs: [
@@ -562,7 +562,7 @@ const SKILL_PACKS_ALL = [
     title: "Structured scrape",
     searchTags: ["web", "page", "structured", "json", "scrape"],
     tagline:
-      "Pull structured data out of any web page deterministically - articles to clean text, tables to JSON rows, specific elements via CSS selector - without writing regex against raw HTML.",
+      "Pull structured data out of any web page deterministically: articles to clean text, tables to JSON rows, specific elements via CSS selector, without writing regex against raw HTML.",
     useCase:
       "Extracting a product price, a sports stats table, a roster, a pricing tier, an outlink list - anything where the page has the data but no public API exposes it, and you need a repeatable deterministic answer instead of an LLM guess.",
     promptArgs: [
@@ -600,7 +600,7 @@ const SKILL_PACKS_ALL = [
     slug: "decode-blob",
     title: "Decode this blob",
     tagline:
-      "Hand the agent an opaque string - a JWT, a base64'd JSON payload, a gzip-encoded API response, a hex-encoded hash - and walk it through identifying what it is and unwrapping it layer by layer until it's human-readable.",
+      "Hand the agent an opaque string: a JWT, a base64'd JSON payload, a gzip-encoded API response, a hex-encoded hash, and walk it through identifying what it is and unwrapping it layer by layer until it's human-readable.",
     useCase:
       "You pulled a suspicious string out of a log, a webhook body, a network capture, a cookie, or an API response, and you need to know what's inside without writing a one-off Node script. The tools in this pack are all deterministic and pure-CPU - every step is free over the proof-of-work tier.",
     promptArgs: [
@@ -748,7 +748,7 @@ const SKILL_PACKS_ALL = [
     slug: "document-intel",
     title: "Document intelligence",
     tagline:
-      "Turn any PDF or image URL into structured data - metadata, extracted text, sliced page ranges, OCR for scanned docs, decoded barcodes / QR codes - without falling back to a vision LLM guess. Built for the messy 30% of documents where pdf-to-markdown alone returns nothing useful.",
+      "Turn any PDF or image URL into structured data: metadata, extracted text, sliced page ranges, OCR for scanned docs, decoded barcodes / QR codes, without falling back to a vision LLM guess. Built for the messy 30% of documents where pdf-to-markdown alone returns nothing useful.",
     useCase:
       "An agent gets a PDF link from a webhook (invoice, contract, receipt, regulatory filing) or an image URL (shipping label, scanned form, photographed ticket) and needs to extract structured fields deterministically. content-extraction handles the easy path; document-intel adds metadata inspection, page slicing, OCR fallback for scanned PDFs, embedded barcode / QR decoding, and PDF reassembly for downstream sharing.",
     promptArgs: [
@@ -792,7 +792,7 @@ const SKILL_PACKS_ALL = [
     slug: "document-brief",
     title: "Document brief",
     tagline:
-      "Metadata, an AI-written summary, and a preview of the opening pages of a PDF - understand what a document says without reading the whole thing. The catalog's first AI-summarization pack, complementary to document-intel's deterministic format extraction (no AI, no summarization there).",
+      "Metadata, an AI-written summary, and a preview of the opening pages of a PDF: understand what a document says without reading the whole thing. The catalog's first AI-summarization pack, complementary to document-intel's deterministic format extraction (no AI, no summarization there).",
     useCase:
       "An agent is handed a PDF link - a research paper, an earnings report, a whitepaper, a long contract - and needs the gist before deciding whether to read further or which section to pull next. document-intel answers \"what format is this and can I get the raw text out\"; document-brief answers \"what does this document actually say.\"",
     promptArgs: [
@@ -824,7 +824,7 @@ const SKILL_PACKS_ALL = [
     slug: "fraud-signals",
     title: "Fraud signals",
     tagline:
-      "Is this domain trustworthy, or is it a phishing site / typosquat / scam? Pull the reputation signals an analyst checks before clicking anything: domain age, cert issuance history, hosting reputation, DNS topology, tech-stack fingerprint, and page-content red flags. Different from a security audit - this is about whether the domain is what it claims to be.",
+      "Is this domain trustworthy, or is it a phishing site / typosquat / scam? Pull the reputation signals an analyst checks before clicking anything: domain age, cert issuance history, hosting reputation, DNS topology, tech-stack fingerprint, and page-content red flags. Different from a security audit: this is about whether the domain is what it claims to be.",
     useCase:
       "You got a link from email, a webhook, a referral, or a search result and you need to decide whether to trust it before authenticating, paying, or downloading. The security-audit pack tells you whether a domain you own is configured securely; fraud-signals tells you whether a domain you don't own is who it says it is. Newly registered domain + Let's Encrypt cert from yesterday + hosted on a bulletproof ASN + WordPress restaurant theme imitating a bank = the agent should refuse, not click.",
     promptArgs: [
@@ -1002,7 +1002,7 @@ const SKILL_PACKS_ALL = [
     slug: "trip-planner",
     title: "Multi-stop trip planner",
     tagline:
-      "Plan a multi-stop journey deterministically: resolve each stop to coordinates, sum the pairwise haversine distances, estimate arrival times by adding driving hours per leg, count business days from today to each arrival, and pull the daily weather forecast at every stop, anywhere in the world. Six tools - four pure-CPU (math + time), two egress (place lookup + weather) - covering the deterministic skeleton of every road-trip / sales-tour / delivery-route planning problem.",
+      "Plan a multi-stop journey deterministically: resolve each stop to coordinates, sum the pairwise haversine distances, estimate arrival times by adding driving hours per leg, count business days from today to each arrival, and pull the daily weather forecast at every stop, anywhere in the world. Six tools: four pure-CPU (math + time), two egress (place lookup + weather), covering the deterministic skeleton of every road-trip / sales-tour / delivery-route planning problem.",
     useCase:
       "Trip planning bounces between three or four single-purpose apps: a maps tool for distance, a calendar for business-day windows, a weather site per stop, a spreadsheet to add it all up. Each handoff is a place to copy a wrong number. This pack does the whole skeleton - locate, measure, time-shift, weather-check - as a single round-trip of tool calls so the final itinerary is reproducible and the agent can re-run a single step (e.g. shift the start date by a day) without re-doing the rest. Stops are city or town names, resolved worldwide; the weather forecast is global too.",
     toolSlugs: [
@@ -1044,7 +1044,7 @@ const SKILL_PACKS_ALL = [
     slug: "macro-context",
     title: "Macro backdrop snapshot",
     tagline:
-      "Macro backdrop snapshot: the 'is the economic backdrop you're modeling against still current?' pack. Pull the core US macro readings - CPI year-over-year, unemployment, fed funds, the Treasury yield curve, a G10 FX dashboard, and the Sahm Rule recession indicator - in one composed workflow. Seven egress tools, one composite snapshot, each figure with its as-of date and source, that the agent can cite in a forecast or an investment decision memo.",
+      "Macro backdrop snapshot: the 'is the economic backdrop you're modeling against still current?' pack. Pull the core US macro readings: CPI year-over-year, unemployment, fed funds, the Treasury yield curve, a G10 FX dashboard, and the Sahm Rule recession indicator, in one composed workflow. Seven egress tools, one composite snapshot, each figure with its as-of date and source, that the agent can cite in a forecast or an investment decision memo.",
     useCase:
       "Every finance/forecast pack in Agent402 assumes the macro backdrop is known. This pack makes that assumption explicit and dated. Before you NPV a 10-year cashflow or forecast a revenue series, pull this snapshot, cite the as-of dates, and pin the assumptions. The Sahm Rule and the yield-curve spreads are two published series read on the business cycle (BLS and Treasury data); CPI + fed funds gives the real-rate environment; the FX dashboard shows how far USD has moved against the other G10 currencies this year. It is the dated input a forecast, a cashflow model or an investment decision memo cites; the pack reports published series and makes no forecast. Pairs with loan-comparison and forecasting-bake-off - neither pack reads macro data itself.",
     toolSlugs: [
@@ -1269,7 +1269,7 @@ const SKILL_PACKS_ALL = [
     slug: "any-to-markdown",
     title: "Convert anything to markdown",
     tagline:
-      "Convert anything at a URL - HTML, PDF, or an image - to clean markdown. The 'I have a URL but it might be any content-type, give me markdown either way' workflow: HEAD-detect the content-type, branch to the right deterministic extractor (article extract for HTML, pdf-to-markdown for PDFs, OCR for images), and report token/word stats on the output so the caller can budget the result against an LLM context window.",
+      "Convert anything at a URL (HTML, PDF, or an image) to clean markdown. The 'I have a URL but it might be any content-type, give me markdown either way' workflow: HEAD-detect the content-type, branch to the right deterministic extractor (article extract for HTML, pdf-to-markdown for PDFs, OCR for images), and report token/word stats on the output so the caller can budget the result against an LLM context window.",
     useCase:
       "An agent is handed a URL by a user and needs LLM-clean text out - but the URL might point at an HTML article, a PDF whitepaper, or a JPG screenshot, and the naive single-tool approach (just call extract on everything) silently fails on PDFs (returns empty) and images (returns nothing at all). Agents currently hand-roll the content-type detection + branching, often badly: they call extract first, get an empty body, then guess at a PDF extractor. This pack hands them the canonical decision tree - HEAD probe → branch → extract → stat - as a single workflow. Output is markdown plus a {chars, words, est_tokens} block so the caller can decide whether to chunk before feeding an LLM. The same pattern powers any 'ingest the document at this URL' agent step: research assistants, RAG ingest pipelines, document QA bots, archive-to-knowledge-base scripts.",
     toolSlugs: [
@@ -1304,7 +1304,7 @@ const SKILL_PACKS_ALL = [
     slug: "status-snapshot",
     title: "Site status snapshot",
     tagline:
-      "The 'is this site healthy, addressable, and crawlable - right now?' workflow. DNS resolution → HTTP reachability → security headers → TLS certificate expiry → robots policy. Five tools, one structured status payload an operator (or an uptime bot, or a pre-flight check before an extract/crawl) can act on.",
+      "The 'is this site healthy, addressable, and crawlable right now?' workflow. DNS resolution → HTTP reachability → security headers → TLS certificate expiry → robots policy. Five tools, one structured status payload an operator (or an uptime bot, or a pre-flight check before an extract/crawl) can act on.",
     useCase:
       "An agent (or an on-call operator, or a crawler about to spend money on extract/render) needs a one-shot answer to 'can I talk to this site and should I?' The naive approach (one curl) tells you only that the door opened - not whether DNS is healthy, whether the cert expires next week, whether security headers are sane, or whether robots.txt actually allows the path you're about to crawl. This pack runs the canonical pre-flight in a fixed order: resolve DNS first (cheapest, fails earliest), then check HTTP reachability, then inspect security/cache headers, then verify the TLS cert isn't about to expire, then ask robots.txt whether the agent is allowed in. Output is a single status object with a top-level rollup (ok|warn|fail) plus per-step findings - usable as the gate condition before a paid extract, as the body of an uptime alert, or as the first step in a site-audit run.",
     toolSlugs: [
@@ -1484,7 +1484,7 @@ const SKILL_PACKS_ALL = [
     slug: "wallet-readiness",
     title: "Agent wallet readiness check",
     tagline:
-      "One call answers 'can this wallet pay right now?' - USDC balances on Base AND Solana, live Base gas, and a ready-to-share card onramp funding link if it's running dry.",
+      "One call answers 'can this wallet pay right now?': USDC balances on Base AND Solana, live Base gas, and a ready-to-share card onramp funding link if it's running dry.",
     useCase:
       "An agent (or the human operating it) is about to start a paid work session and needs to know the wallet is actually ready: does it hold USDC on the chains it pays on, what's gas doing, and - if the balance is low - where does a human top it up with a card? Checking each of those separately means three tools and a docs page; this pack returns the whole preflight in one envelope. Run it at session start, before a batch job, or on a schedule as a balance monitor.",
     toolSlugs: [
@@ -1521,7 +1521,7 @@ const SKILL_PACKS_ALL = [
     slug: "onchain-analyst",
     title: "Onchain analyst (SQL over Base)",
     tagline:
-      "Ask Base anything in one paid call: your SQL runs against indexed, DECODED chain data (events with parsed parameters, transactions, blocks, user-ops) with the live schema alongside - no indexer, no RPC archaeology.",
+      "Ask Base anything in one paid call: your SQL runs against indexed, DECODED chain data (events with parsed parameters, transactions, blocks, user-ops) with the live schema alongside, no indexer, no RPC archaeology.",
     useCase:
       "You need an answer that lives on-chain - 'how many wallets touched this contract this week', 'what did this address settle today', 'top USDC recipients yesterday' - and writing an indexer or paging through explorer HTML is absurd for one question. This pack runs your read-only ClickHouse-dialect SQL against base.events / base.transactions / base.blocks and returns the schema document in the same envelope, so a follow-up query can be written without a second discovery call. This is the same data path that powers the economy-over-time section at /marketplace#economy.",
     toolSlugs: [
@@ -2193,7 +2193,7 @@ const SKILL_PACKS_ALL = [
     slug: "article-digest",
     title: "Article digest",
     tagline:
-      "Quick research brief on any topic - web search results plus an AI-generated answer in one pass.",
+      "Quick research brief on any topic: web search results plus an AI-generated answer in one pass.",
     useCase:
       "An agent needs a fast overview of a topic: the top 5 web results plus a synthesized answer. Useful for research briefs, background checks before a meeting, or seeding a longer document with cited sources.",
     promptArgs: [
@@ -2213,7 +2213,7 @@ const SKILL_PACKS_ALL = [
     slug: "pdf-pipeline",
     title: "PDF processing pipeline",
     tagline:
-      "Full PDF processing pipeline - metadata, markdown conversion, and first-page extraction in one call.",
+      "Full PDF processing pipeline: metadata, markdown conversion, and first-page extraction in one call.",
     useCase:
       "An agent receives a PDF URL and needs to understand it quickly: what's the page count and metadata, what does the full text say (as markdown), and what's on page 1? Running three separate tools is three payments; this pack does it in one.",
     promptArgs: [
@@ -2233,7 +2233,7 @@ const SKILL_PACKS_ALL = [
     slug: "url-inspector",
     title: "URL inspector",
     tagline:
-      "Quick URL health and metadata check - parse the URL structure, verify reachability, and pull page metadata in one pass.",
+      "Quick URL health and metadata check: parse the URL structure, verify reachability, and pull page metadata in one pass.",
     useCase:
       "An agent needs to verify a URL is live and understand what's behind it before recommending it, embedding it, or crawling it. Combines structural parsing (protocol, host, path), liveness check (status, latency, redirects), and metadata extraction (title, description, OG tags).",
     promptArgs: [
@@ -2253,7 +2253,7 @@ const SKILL_PACKS_ALL = [
     slug: "content-grade",
     title: "Content grade",
     tagline:
-      "Grade a page's content quality - extract the readable content then analyze keyword density.",
+      "Grade a page's content quality: extract the readable content then analyze keyword density.",
     useCase:
       "An SEO agent or content reviewer needs to evaluate a page: extract the clean text and then run keyword analysis to assess topic focus and density. Chain mode ensures keywords runs on the extracted text, not raw HTML.",
     promptArgs: [
@@ -2334,7 +2334,7 @@ const SKILL_PACKS_ALL = [
     slug: "contact-verify",
     title: "Contact verification",
     tagline:
-      "Verify an email address is deliverable - syntax validation plus MX record check on the domain.",
+      "Verify an email address is deliverable: syntax validation plus MX record check on the domain.",
     useCase:
       "An agent collecting contact information needs to verify an email before storing it or sending to it: does the address pass syntax validation, and does the domain actually have mail servers? Catches malformed addresses, disposable domains, and domains with no mail servers.",
     promptArgs: [
@@ -2477,7 +2477,7 @@ const SKILL_PACKS_ALL = [
     slug: "subtitle-pipeline",
     title: "Subtitle pipeline",
     tagline:
-      "Audio URL → finished subtitles in one call: transcribe the audio (model-backed), emit the transcript as SRT/WebVTT/JSON cues, and report the text statistics - length, reading time, word count.",
+      "Audio URL → finished subtitles in one call: transcribe the audio (model-backed), emit the transcript as SRT/WebVTT/JSON cues, and report the text statistics, length, reading time, word count.",
     useCase:
       "An agent processing podcasts, voice notes, or video audio needs shippable subtitle files plus the stats to budget downstream steps (summarization, translation, chapters) - without stitching three tools by hand.",
     promptArgs: [
@@ -2526,7 +2526,7 @@ const SKILL_PACKS_ALL = [
     slug: "locale-brief",
     title: "Locale brief",
     tagline:
-      "\"Can I reach this counterparty this week?\" - country facts, this year's public holidays, working days remaining this week, and what time it is there right now, in one call.",
+      "\"Can I reach this counterparty this week?\" Country facts, this year's public holidays, working days remaining this week, and what time it is there right now, in one call.",
     useCase:
       "An agent scheduling outreach, deliveries, or meetings across borders needs the practical local picture: currency and languages, whether a public holiday lands this week, how many business days are left, and the current local time.",
     promptArgs: [
@@ -2553,7 +2553,7 @@ const SKILL_PACKS_ALL = [
     slug: "jwt-toolkit",
     title: "JWT toolkit",
     tagline:
-      "Decode and verify a JWT in one pass - see the payload and check the signature.",
+      "Decode and verify a JWT in one pass: see the payload and check the signature.",
     useCase:
       "An agent debugging authentication needs to both decode a JWT (see claims, expiry, issuer) and verify the signature. Two operations that always go together, bundled into one payment.",
     promptArgs: [
@@ -2650,7 +2650,7 @@ const SKILL_PACKS_ALL = [
     slug: "openapi-audit",
     title: "OpenAPI spec audit",
     tagline:
-      "Lint an OpenAPI spec and validate a sample payload against it - catch schema errors in one pass.",
+      "Lint an OpenAPI spec and validate a sample payload against it: catch schema errors in one pass.",
     useCase:
       "A developer has an OpenAPI spec URL and wants a quick quality check: does it lint cleanly (missing descriptions, unused schemas, invalid refs) and does a sample payload pass validation? Useful before publishing to a marketplace or generating client SDKs.",
     promptArgs: [
@@ -2669,7 +2669,7 @@ const SKILL_PACKS_ALL = [
     slug: "text-hygiene",
     title: "Text hygiene",
     tagline:
-      "Turn a wall of dirty text - chat logs, scraped pages, user-generated content, log dumps - into clean text ready to search and pipe into the next step. Measure first, redact matched PII before anything else touches the data, then dedupe, sort, extract entities, surface keywords, and grade the readability of what's left.",
+      "Turn a wall of dirty text (chat logs, scraped pages, user-generated content, log dumps) into clean text ready to search and pipe into the next step. Measure first, redact matched PII before anything else touches the data, then dedupe, sort, extract entities, surface keywords, and grade the readability of what's left.",
     useCase:
       "You inherited a text dump (support tickets, exported chat history, scraped reviews, log files) and need to prepare it for analysis or storage. The pack enforces the one ordering that matters: redact before any other step, so no later step sees the emails, phone numbers, card numbers, SSNs and IPv4 addresses it matched. Redaction is pattern-based: a name, a street address or a number written another way is not found. Output: a cleaned, deduped, sorted stream plus an entity index and a readability score telling you whether the cleaned text is still human-grade.",
     promptArgs: [
@@ -2709,7 +2709,7 @@ const SKILL_PACKS_ALL = [
     slug: "loan-comparison",
     title: "Loan comparison",
     tagline:
-      "Compare two or more loan offers - different rates, terms, fees, prepayment structures - on the metrics that actually matter (monthly payment, total interest, year-1 equity build, NPV at your discount rate, effective rate). Apples-to-apples math without opening a spreadsheet.",
+      "Compare two or more loan offers (different rates, terms, fees, prepayment structures) on the metrics that actually matter (monthly payment, total interest, year-1 equity build, NPV at your discount rate, effective rate). Apples-to-apples math without opening a spreadsheet.",
     useCase:
       "You're choosing between two mortgage offers, a fixed vs. variable auto loan, a student-loan refinance, or a 15-year vs. 30-year structure. Raw totals lie (you can't compare $300k of 15-year payments to $300k of 30-year payments on total dollars - the 30-year wins on total cost only because you held the money longer). Compare on present-value terms and opportunity cost. All deterministic, all free over PoW.",
     promptArgs: [
@@ -2752,7 +2752,7 @@ const SKILL_PACKS_ALL = [
     slug: "timezone-planner",
     title: "Timezone planner",
     tagline:
-      "Time zone conversion, business day calculation, and cron schedule preview - scheduling in one pass.",
+      "Time zone conversion, business day calculation, and cron schedule preview: scheduling in one pass.",
     useCase:
       "An agent coordinating across time zones needs to convert a time, count business days between dates, and preview when a cron job will fire. Three scheduling primitives bundled together for meeting planners, deployment schedulers, and coordination agents.",
     promptArgs: [
@@ -2829,7 +2829,7 @@ const SKILL_PACKS_ALL = [
     slug: "markdown-convert",
     title: "Markdown to HTML round-trip",
     tagline:
-      "Markdown to HTML and back - a round-trip conversion that proves fidelity and gives you both formats from one input.",
+      "Markdown to HTML and back: a round-trip conversion that proves fidelity and gives you both formats from one input.",
     useCase:
       "An agent has markdown content and needs HTML output (for email, CMS, or rendering), plus wants to verify the round-trip fidelity by converting back. Useful for content pipelines and format migration.",
     promptArgs: [
@@ -2866,7 +2866,7 @@ const SKILL_PACKS_ALL = [
 const STOCK_CORE = new Set(["options-analytics", "price-monitor", "financial-analysis"]);
 const WITHOUT_STOCK_COPY = {
   "earnings-deep-dive": {
-    tagline: "Everything you need before a company reports: the latest financials, recent SEC filings and fresh analyst news - in one pass.",
+    tagline: "Everything you need before a company reports: the latest financials, recent SEC filings and fresh analyst news, in one pass.",
     useCase: "Prepping for an earnings call - you want the fundamentals, any recent filings and the news narrative without stitching sources together by hand.",
     workflow: [
       "Read the filing history from edgar-filings so you know the window you're working around.",
@@ -2916,7 +2916,7 @@ const WITHOUT_STOCK_COPY = {
     claudePrompt: "Check insider activity for AAPL using Agent402's insider-alert skill pack. Get (1) 30-day insider trades, (2) last 3 SEC filings. Flag any cluster buying or selling and correlate with recent filings.",
   },
   "trend-analysis": {
-    tagline: "Take any numeric time series - a US economic indicator such as unemployment, CPI or fed funds - and run it through the full quantitative workup: descriptives, moving averages, trend line, outliers, optional correlation against a benchmark, and a deterministic forecast forward with a 95% prediction interval. Everything an analyst writes a notebook for, in one chain of cheap calls.",
+    tagline: "Take any numeric time series (a US economic indicator such as unemployment, CPI or fed funds) and run it through the full quantitative workup: descriptives, moving averages, trend line, outliers, optional correlation against a benchmark, and a deterministic forecast forward with a 95% prediction interval. Everything an analyst writes a notebook for, in one chain of cheap calls.",
     useCase: "You have a question like \"is unemployment trending up - and what does the next year look like?\" or \"is unemployment a leading indicator for fed-funds moves?\" and want a deterministic numerical answer (slope, r², outlier dates, point forecast + 95% interval) instead of a hand-wavy LLM summary or hallucinated projection. The stats + forecast steps are pure-CPU and free over PoW; only the upstream data read (macro) is paid.",
     workflow: [
       "Fetch the series: call us-macro-series with the series id (UNRATE, CPIAUCSL, FEDFUNDS, etc.) and pull the array of `value`s.",

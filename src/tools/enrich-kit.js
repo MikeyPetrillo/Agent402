@@ -674,7 +674,7 @@ export const ENRICH_TOOLS = [
     category: "data",
     price: "$0.002",
     description:
-      "Look up a legal entity in the official GLEIF registry. Pass a 20-character LEI for the full record - legal name, jurisdiction, legal form, addresses, registration status, and the reported direct + ultimate parent entities - or pass a company name to fulltext-search the registry and get ranked candidate LEIs. Unknown LEIs return {found:false}; parents that aren't reported return null. Official registry data, keyless.",
+      "Look up a legal entity in the official GLEIF registry. Pass a 20-character LEI for the full record: legal name, jurisdiction, legal form, addresses, registration status, and the reported direct + ultimate parent entities, or pass a company name to fulltext-search the registry and get ranked candidate LEIs. Unknown LEIs return {found:false}; parents that aren't reported return null. Official registry data, keyless.",
     tags: ["data", "lei", "gleif", "legal-entity", "company", "enrichment", "kyc"],
     discovery: {
       bodyType: "json",
@@ -750,7 +750,7 @@ export const ENRICH_TOOLS = [
     category: "data",
     price: "$0.005",
     description:
-      "Company/person/organization facts from Wikidata. Pass an entity id (e.g. Q312 for Apple Inc.) for the enrichment record - label, description, aliases, and a curated fact set (inception, HQ location, country, industry, founders, CEO, employees, revenue, official website, LEI, ticker + exchange, ISIN, logo; for people: birth/death dates, citizenship, occupation) with item references resolved to human-readable labels. Or pass a name to search: ambiguous names return ranked candidate matches in Wikidata's stable order. Keyless.",
+      "Company/person/organization facts from Wikidata. Pass an entity id (e.g. Q312 for Apple Inc.) for the enrichment record: label, description, aliases, and a curated fact set (inception, HQ location, country, industry, founders, CEO, employees, revenue, official website, LEI, ticker + exchange, ISIN, logo; for people: birth/death dates, citizenship, occupation) with item references resolved to human-readable labels. Or pass a name to search: ambiguous names return ranked candidate matches in Wikidata's stable order. Keyless.",
     tags: ["data", "wikidata", "entity", "company", "person", "enrichment", "knowledge-graph"],
     discovery: {
       bodyType: "json",
@@ -955,7 +955,7 @@ export const ENRICH_TOOLS = [
     category: "web",
     price: "$0.001",
     description:
-      "Fetch a site's favicon/logo: reads the page's declared <link rel=icon…> tags (all variants with their sizes and types), deterministically picks the largest declared icon (falling back to /favicon.ico), fetches it, and returns the bytes as a base64 data URI plus the resolved icon URL and content type. Icons over 256KB return the URL and metadata without the inline data URI. SSRF-guarded - private-network hosts are rejected. Sites with no reachable icon return {found:false}.",
+      "Fetch a site's favicon/logo: reads the page's declared <link rel=icon…> tags (all variants with their sizes and types), deterministically picks the largest declared icon (falling back to /favicon.ico), fetches it, and returns the bytes as a base64 data URI plus the resolved icon URL and content type. Icons over 256KB return the URL and metadata without the inline data URI. SSRF-guarded: private-network hosts are rejected. Sites with no reachable icon return {found:false}.",
     tags: ["web", "favicon", "icon", "logo", "enrichment", "domain", "brand"],
     discovery: {
       bodyType: "json",
