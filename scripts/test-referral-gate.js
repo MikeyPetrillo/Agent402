@@ -23,7 +23,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { maxOf, pushAll } from "./lib/spread-safe.js";
 import { createServer, request as httpRequest } from "node:http";
-import { createHash, createHmac } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync, copyFileSync } from "node:fs";
 import { connect as netConnect } from "node:net";
 import { tmpdir } from "node:os";
@@ -2466,6 +2466,23 @@ try {
     const rj = await send(R("echo"), { body: { text: "junk" }, headers: { "payment-signature": Buffer.from(JSON.stringify(junk)).toString("base64url"), "x-test-ip": freshIp() } });
     const sentBody = fac.of("/settle")[0]?.json?.paymentPayload;
     ok(rj.status === 200 && JSON.stringify(sentBody) === JSON.stringify({ x402Version: 2, resource: { url: "https://shop.example/ref/echo" }, accepted: accept, payload: { signature: p.payload.payload.signature, authorization: p.authorization }, extensions: { attributionToken: "tok-1", buyerAgentId: "77" } }) && JSON.stringify(fac.of("/verify")[0]?.json?.paymentPayload) === JSON.stringify(sentBody), `the facilitator is sent the quoted requirement, the checked signature and authorization and the two attribution strings: nothing else of the buyer's object (${JSON.stringify(sentBody).slice(0, 120)})`);
+    // A referred purchase end to end (the offline half of scripts/ref-check.js):
+    // a valid payment carrying an attribution token of the network's shape
+    // (base64url of a JSON payload and a 64-byte signature) is served 200, the
+    // token reaches /verify and /settle byte for byte, and the sale is booked
+    // once; the same payment sent again books nothing more.
+    fac.reset(); sales.length = 0;
+    const v4Token = Buffer.concat([Buffer.from(JSON.stringify({ v: 4, kid: 0, chainId: 8453, splitRouter: PAY_TO, merchantEndpoint: "https://shop.example/ref/echo", reviewerAgentId: "12", cashbackOfCommissionBps: 1000 })), randomBytes(64)]).toString("base64url");
+    const pt = await signPayment(accept, { account: newAccount() });
+    const withToken = Buffer.from(JSON.stringify({ ...pt.payload, extensions: { attributionToken: v4Token } })).toString("base64url");
+    const referred = await send(R("echo"), { body: { text: "referred" }, headers: { "payment-signature": withToken, "x-test-ip": freshIp() } });
+    await quietLedger();
+    const tokenAt = (path) => fac.of(path)[0]?.json?.paymentPayload?.extensions?.attributionToken;
+    ok(referred.status === 200 && referred.json?.echo === "referred" && /^0x[0-9a-f]{64}$/.test(referred.json?.transaction || "") && tokenAt("/verify") === v4Token && tokenAt("/settle") === v4Token && settles() === 1 && sales.length === 1 && sales[0].tx === referred.json.transaction && sales[0].rail === "referral", `a valid payment carrying a ${v4Token.length}-character attribution token is served 200, the token reaches /verify and /settle unchanged, and the sale is booked once (${referred.status}, ${settles()} settle, ${sales.length} sale)`);
+    const referredAgain = await send(R("echo"), { body: { text: "referred" }, headers: { "payment-signature": withToken, "x-test-ip": freshIp() } });
+    await quietLedger();
+    ok(referredAgain.status === 200 && referredAgain.json?.transaction === referred.json?.transaction && settles() === 1 && sales.length === 1, `the same referred payment sent again gets the kept answer and books nothing more (${referredAgain.status}, ${settles()} settle, ${sales.length} sale)`);
+    fac.reset(); sales.length = 0;
   }
   fac.reset(); sales.length = 0; owed.length = 0;
   {
@@ -5448,6 +5465,9 @@ const BLANK = { REFERRAL_PAY_TO: "", REFERRAL_FACILITATOR_URL: "", REFERRAL_SIGN
     ok(op.status === 200 && op.json?.enabled === false && noToken.status === 404, `the operator view says the gate is off, and answers 404 without the token (${op.status}, ${noToken.status})`);
     const gsOff = await call(`${off.url}/api/gateway-status`, { method: "GET" });
     ok(gsOff.status === 200 && !("referralSettlement" in (gsOff.json || {})), "with the gate off /api/gateway-status carries no referral word");
+    const listOffRoute = await call(`${off.url}/api/referral-routes`, { method: "GET" });
+    const unknownApi = await call(`${off.url}/api/referral-routez`, { method: "GET" });
+    ok(listOffRoute.status === unknownApi.status && listOffRoute.status === 404 && !/slugs/.test(listOffRoute.text), `with the gate off the /ref slug list is an unknown path too (${listOffRoute.status}, unknown ${unknownApi.status})`);
   } finally { await off.stop(); }
 }
 {

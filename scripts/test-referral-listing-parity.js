@@ -94,6 +94,10 @@ try {
   const line = /Referral gate enabled for (\d+) route\(s\): ([^\n]*)/.exec(log);
   const served = line ? line[2].split(",").map((s) => s.trim()).filter(Boolean) : [];
   ok(served.length >= 100, `the boot serves a /ref copy of each eligible published slug (${served.length})`);
+  // The server's own list of its /ref slugs (read by scripts/ref-check.js): the
+  // served slugs exactly, sorted, slugs only (no host, price or route).
+  const listed = await call(`${srv.url}/api/referral-routes`, { headers: xff() });
+  ok(listed.status === 200 && JSON.stringify(Object.keys(listed.json || {})) === '["slugs"]' && JSON.stringify(listed.json.slugs) === JSON.stringify([...served].sort()) && !listed.text.includes(new URL(srv.url).host) && !listed.text.includes("/api/") && /max-age=300/.test(listed.headers.get("cache-control") || ""), `GET /api/referral-routes lists exactly the served slugs, sorted, and nothing else (${listed.status}, ${listed.json?.slugs?.length} of ${served.length})`);
   const pricing = (await call(`${srv.url}/api/pricing`, { headers: xff() })).json;
   const rows = new Map((pricing?.endpoints || []).filter((r) => r && r.slug).map((r) => [r.slug, r]));
   const hostOf = new URL(srv.url).host;
