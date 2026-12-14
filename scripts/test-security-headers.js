@@ -23,7 +23,7 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
   ok(JSON.stringify(dir(priv, "script-src")) === "[\"'self'\"]" && !priv.includes("cloudflareinsights"), "CSP: a bearer-link or operator page's policy names no beacon host (its URL is a credential)");
   const ga = contentSecurityPolicy({ analytics: true });
   ok(JSON.stringify(dir(ga, "script-src")) === JSON.stringify(["'self'", CDN_RUM_SCRIPT_HOST, "https://www.googletagmanager.com"]), "CSP: the analytics policy adds its tag host beside them and nothing else");
-  ok(JSON.stringify(dir(ga, "connect-src").filter((v) => /google/.test(v))) === JSON.stringify(["https://*.google-analytics.com", "https://*.analytics.google.com"]), `CSP: the analytics policy's report hosts are the two documented patterns (${dir(ga, "connect-src").join(" ")})`);
+  ok(JSON.stringify(dir(ga, "connect-src").filter((v) => /google/.test(v))) === JSON.stringify(["https://*.google-analytics.com", "https://*.analytics.google.com", "https://www.googletagmanager.com/td"]), `CSP: the analytics policy's report sources are the two documented patterns and the tag's one diagnostics path, never its whole host (${dir(ga, "connect-src").join(" ")})`);
 }
 
 // PORT=0: the kernel picks the port and the child's listening line names it.

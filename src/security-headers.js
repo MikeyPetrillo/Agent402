@@ -111,8 +111,13 @@ const GA_SCRIPT_HOST = "https://www.googletagmanager.com";
 // either domain (a measured run in scripts/test-csp-violations.js reads every
 // host the tag contacts and checks each against these). Named only on an
 // answer that carries the loader; it loads nothing and reports nothing until
-// consent allows it.
-export const GA_CONNECT_HOSTS = Object.freeze(["https://*.google-analytics.com", "https://*.analytics.google.com"]);
+// consent allows it. The third source is one path on the tag's own host, not
+// the host: the tag sends its own diagnostics to www.googletagmanager.com/td
+// (Google's content security policy guidance names that host for connect-src
+// with the tag; this policy allows only that one path), so the loaded tag
+// never meets a refused connection.
+export const GA_TAG_DIAGNOSTICS = "https://www.googletagmanager.com/td";
+export const GA_CONNECT_HOSTS = Object.freeze(["https://*.google-analytics.com", "https://*.analytics.google.com", GA_TAG_DIAGNOSTICS]);
 // The live view's figures: the home page reads them from the live service.
 export const LIVE_CONNECT_HOST = "https://live.agent402.tools";
 // The origin the pages print (BASE_URL): a page script reads its own API at
@@ -308,7 +313,8 @@ export function contentSecurityPolicy({ analytics = false, rum = true } = {}) {
     // an answer whose body carries the GA loader (see securityHeaders); it
     // serves the Google Analytics tag loaded by assets/js/ga-loader.js when
     // GA_MEASUREMENT_ID is set, and its collection requests ride the
-    // img-src https: and the hosts in GA_CONNECT_HOSTS, named in connect-src
+    // img-src https: and the sources in GA_CONNECT_HOSTS (two report host
+    // patterns and the tag's one diagnostics path), named in connect-src
     // only on that answer.
     // form-action: a form submits only to this origin, or to mailto: (the
     // /company contact form opens the visitor's email app). Card checkout is

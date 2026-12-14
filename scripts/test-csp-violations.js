@@ -407,12 +407,36 @@ for (const { path, run } of interactions) {
       await page.waitForTimeout(2000);
       await page.close();
     }
+    // The tag's diagnostics call, made on purpose so a run never depends on
+    // whether Google's tag chose to send one: a connection to
+    // www.googletagmanager.com/td is allowed by the loader page's policy and
+    // one to another path on that host is refused. Both are answered here
+    // (page.route), so nothing leaves the runner; a refused call never
+    // reaches the route, which is how the two are told apart.
+    {
+      const page = await ctx.newPage();
+      const reached = [];
+      const blocked = [];
+      await page.route(/^https:\/\/www\.googletagmanager\.com\/(td|other-path)\b/, (route) => { reached.push(new URL(route.request().url()).pathname); return route.fulfill({ status: 204, body: "" }); });
+      await page.route(/^https:\/\/www\.googletagmanager\.com\/gtag\//, (route) => route.fulfill({ status: 200, contentType: "text/javascript", body: "" }));
+      await page.exposeFunction("__cspBlocked", (u) => blocked.push(u));
+      await page.addInitScript(() => document.addEventListener("securitypolicyviolation", (e) => window.__cspBlocked(e.blockedURI)));
+      await page.goto(`${ga.url}/credits`, { waitUntil: "load", timeout: NAV_TIMEOUT_MS });
+      const outcome = await page.evaluate(async () => {
+        const call = (u) => fetch(u, { mode: "no-cors", keepalive: true }).then(() => "sent", () => "refused");
+        return { td: await call("https://www.googletagmanager.com/td?id=G-TEST000000&v=3"), other: await call("https://www.googletagmanager.com/other-path?x=1") };
+      });
+      await page.waitForTimeout(200);
+      await page.close();
+      ok(outcome.td === "sent" && reached.includes("/td") && !blocked.some((u) => /\/td/.test(u)), `analytics pass: the loader page's policy lets the tag reach its diagnostics path www.googletagmanager.com/td (${JSON.stringify(outcome)}, reached: ${reached.join(", ") || "none"})`);
+      ok(outcome.other === "refused" && !reached.includes("/other-path") && blocked.some((u) => /googletagmanager\.com/.test(u)), `control: another path on the tag's host is refused by connect-src (${JSON.stringify(outcome)}, refused: ${blocked.length})`);
+    }
   } finally {
     await ctx.close();
     await ga.stop();
   }
   console.log(`  hosts the analytics pages contact: ${[...seen].map(([k, n]) => `${k} (${n})`).join(", ") || "none"}`);
-  ok(/script-src[^;]* https:\/\/www\.googletagmanager\.com/.test(policy) && /connect-src[^;]* https:\/\/\*\.google-analytics\.com https:\/\/\*\.analytics\.google\.com/.test(policy), "analytics pass: the page policy names the tag's script host and its report host patterns");
+  ok(/script-src[^;]* https:\/\/www\.googletagmanager\.com/.test(policy) && /connect-src[^;]* https:\/\/\*\.google-analytics\.com https:\/\/\*\.analytics\.google\.com https:\/\/www\.googletagmanager\.com\/td[ ;]/.test(`${policy};`), "analytics pass: the page policy names the tag's script host, its report host patterns and its diagnostics path");
   ok(refused.length === 0, `analytics pass: zero CSP violations on /, /pricing and /credits with the tag loaded and consent granted (${refused.length}${refused.length ? `: ${refused.slice(0, 3).map((v) => `${v.path} [${v.directive}] ${v.blockedURI}`).join("; ")}` : ""})`);
   // A source names the origin exactly, or as a host pattern (https://*.<domain>)
   // that covers it: the CSP rule, where the wildcard stands for one or more labels.

@@ -467,8 +467,9 @@ try {
     ok(/<a class="ml-nav-link[^"]*" href="\/tools"[^>]*>Tools<\/a><button type="button" class="mlnav-toggle"/.test(navHtml), `${p} nav names /tools "Tools", its panel's button beside it`);
     ok(/href="\/tools" class="mlc-fl">tools<\/a>/.test(footHtml), `${p} footer names /tools "tools"`);
     ok(!/>catalog</.test(chrome), `${p} nav/footer never label /tools "catalog"`);
-    // Company is a plain top-level header link (with Pricing and Status), not a footer row.
-    ok(/<a class="ml-nav-link[^"]*" href="\/company"(?: aria-current="page")?>Company<\/a>/.test(navHtml) && !/href="\/company["#]/.test(footHtml), `${p} header links /company as a plain link; the footer does not repeat it`);
+    // Company is a tap-menu row and one footer link (trust), not a bar word:
+    // the bar holds the keyboard budget (scripts/test-a11y-controls.js).
+    ok(/<a href="\/company"(?: aria-current="page")? class="ml-mm-link[^"]*">Company<\/a>/.test(navHtml) && !/<a class="ml-nav-link[^"]*" href="\/company"/.test(navHtml) && (footHtml.match(/href="\/company["#]/g) || []).length === 1, `${p} the tap menu lists /company, the bar does not, and the footer links it once`);
     ok(/© \d{4} <a href="https:\/\/havok\.holdings" rel="noopener"[^>]*>Havok Holdings LLC(?:<span class="ml-ext" aria-hidden="true"> ↗<\/span>)?<\/a>/.test(footHtml), `${p} footer links the copyright entity to https://havok.holdings`);
     // Reports stay a plain link; the header's one button is the primary action
     // (src/ledger-chrome.js NAV_PRIMARY_ACTION), left to the hero on the home page.
