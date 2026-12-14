@@ -28,7 +28,7 @@ Each paid operation in [`/openapi.json`](https://agent402.tools/openapi.json) li
 
 ### Signing an `evm` challenge: use the token's own EIP-712 domain
 
-An `evm`/`charge` credential is an EIP-3009 `TransferWithAuthorization` signed under the **token's** EIP-712 domain, and that domain's `name` differs by chain: Base USDC is `"USD Coin"`, while Celo, Monad and Sei USDC each report `"USDC"`. Hardcoding one of them produces a signature no facilitator and no contract can accept on the chains that use the other, and it fails quietly, looking like a rejected payment rather than a wrong one.
+An `evm`/`charge` credential is an EIP-3009 `TransferWithAuthorization` signed under the **token's** EIP-712 domain, and that domain's `name` differs by chain: Base USDC is `"USD Coin"`, while Celo and Monad USDC each report `"USDC"`. Hardcoding one of them produces a signature no facilitator and no contract can accept on the chains that use the other, and it fails quietly, looking like a rejected payment rather than a wrong one.
 
 There is nothing to guess: the challenge carries the verbatim x402 accepts entry it was minted from, and that entry's `extra.name` / `extra.version` are the domain to sign under, read from the token on chain.
 

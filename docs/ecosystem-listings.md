@@ -39,8 +39,7 @@ catalog without that check.
   token's price history; whole-site crawling
   (`site-map` $0.005, `site-crawl` $0.02); and page change detection
   (`page-change` $0.004).
-- **Pay any way:** x402 (USDC on Base, Solana, Polygon, Arbitrum One, Monad, Celo,
-  Avalanche C-Chain, Sei, OP Mainnet, Arc, Ink, Stellar, Algorand; USDG on Robinhood Chain - 14 chains),
+- **Pay any way:** x402 (USDC on Base, Solana, Polygon, Arbitrum One, Monad, Celo, Arc, Ink, Stellar, Algorand; USDG on Robinhood Chain - 11 chains),
   MPP (Machine Payments Protocol) on the same 402 (Base/Celo, or natively on Tempo),
   free proof-of-work on the pure-CPU tools. A prepaid credits key, where sold or
   already issued (agent402.tools/credits says whether credits are on sale), pays Agent402's own

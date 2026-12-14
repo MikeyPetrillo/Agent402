@@ -89,7 +89,7 @@ Operated by [Havok Holdings LLC](https://havok.holdings) · [Live](https://agent
 > report.
 >
 > **Two payment wires, one URL.** Every paid endpoint accepts **x402**
-> (`PAYMENT-SIGNATURE`, USDC on 13 chains or USDG on Robinhood Chain) **and MPP** (Machine Payments
+> (`PAYMENT-SIGNATURE`, USDC on 10 chains or USDG on Robinhood Chain) **and MPP** (Machine Payments
 > Protocol, the IETF-track `Payment` HTTP auth scheme co-authored by Tempo and
 > Stripe): the same 402 carries both, an [`mppx`](https://www.npmjs.com/package/mppx)
 > client pays out of the box, and MPP settles on Base and Celo (USDC), natively
@@ -123,8 +123,8 @@ surfaces are explicit and priced as such: the `/v1` gateway (metered under a
 quoted ceiling, or flat tiers) and the finished report products (`/v1/research`, `/v1/dossier`, ... under [Reference](#reference)).
 
 > Optionally, the same server can charge per call over the [x402
-> protocol](https://x402.org) (USDC on Base, Solana, Polygon, Arbitrum One, Monad, Celo, Avalanche C-Chain,
-> Sei, OP Mainnet, Arc, Ink, Stellar & Algorand, plus USDG on Robinhood Chain - 14 chains) - so the instance you
+> protocol](https://x402.org) (USDC on Base, Solana, Polygon, Arbitrum One, Monad, Celo, Arc, Ink,
+> Stellar & Algorand, plus USDG on Robinhood Chain - 11 chains) - so the instance you
 > self-host for free can also be a hosted, monetized one. Free mode is one
 > setting (`FREE_MODE=true`); a paid instance needs a payout wallet.
 
