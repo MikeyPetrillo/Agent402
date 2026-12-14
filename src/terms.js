@@ -174,7 +174,7 @@ sessions and the skill packs built on them. When you use them:</p>
 <div class="tm-wrap ml-col">
 <section>
 <h1 class="ml-h1-display tm-h1">Terms of Service</h1>
-<p class="tm-updated">Agent402 (agent402.tools) - last updated 2026-12-13.</p>
+<p class="tm-updated">Agent402 (agent402.tools) - last updated 2026-12-14.</p>
 <!--lg-top-->
 </section>
 
