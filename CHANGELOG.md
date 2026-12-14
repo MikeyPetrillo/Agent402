@@ -9,6 +9,13 @@ Older releases, v2.11.0 and earlier, are in
 
 ## Unreleased
 
+### 2026-12-14 (Replay guard's earlier key names)
+Payments:
+- The replay guard no longer writes or reads a nonce payment's earlier key
+  name, except for a consumed mark the build before the key change held to its
+  authorization's expiry, read until that mark expires on its own; a replayed
+  payment is refused as before, across replicas and restarts.
+
 ### 2026-12-13 (Research retrieval)
 Tools:
 - `research`, `research-pro`, `research-max` and `market-brief` (model-backed)

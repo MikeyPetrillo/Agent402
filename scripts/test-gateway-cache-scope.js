@@ -42,11 +42,6 @@ import { stableStringify, promptCacheGetShared, promptCacheStore, EMBEDDINGS_PAT
 import { ALLOWANCE_STATE } from "../src/allowance-state.js";
 import { identityPayerOf } from "../src/payer.js";
 import { createReplayGuard, paymentReplayKey, paymentReplayKeyAsync, consumedHoldFor, SETTLED_HOLD_MS, MAX_SETTLED_VALIDITY_HOLD_MS, MAX_SETTLED_MARK_HOLD_MS, CONSUMED_VALIDITY_MARGIN_MS } from "../src/replay-guard.js";
-import { setLegacyNameClockForTest, LEGACY_NONCE_TWIN_ENDS } from "../src/replay-guard.js";
-// The earlier key names end on dates (LEGACY_NONCE_TWIN_ENDS,
-// LEGACY_BARE_ENTRY_ENDS). This suite's deploy-window cases read them
-// against a clock before both (scripts/test-replay-guard.js drives it across each).
-setLegacyNameClockForTest(() => Date.parse(LEGACY_NONCE_TWIN_ENDS) - 1);
 import { __setTestClient } from "../src/shared-limit.js";
 import { serverSource } from "./lib/server-source.js";
 
@@ -278,17 +273,19 @@ try {
     ok((await g.held(key)) === "inflight" && calls.join() === "mGet", "held: in flight, one round trip");
     await g.settle(key); calls.length = 0;
     ok((await g.held(key)) === "consumed" && calls.join() === "mGet", "held: consumed, one round trip");
-    // A legacy-name entry an earlier build wrote (untagged) is held; our own
-    // tagged entry for another payment there is not.
+    // An earlier build's untagged consumed mark at the nonce's earlier name is
+    // held; a tagged entry for another payment there is not, and this build
+    // writes nothing there.
     const legacyName = `replay:c:n:${key.split(":")[2]}`;
     const g2 = createReplayGuard();
     const key2 = await paymentReplayKeyAsync(fakeReq({ "payment-signature": await signedHeader(alice) }));
     m.set(`replay:c:n:${key2.split(":")[2]}`, String(Date.now()));
     ok((await g2.held(key2)) === "consumed", "held: an earlier build's untagged consumed mark at the legacy name is held");
     const key3 = await paymentReplayKeyAsync(fakeReq({ "payment-signature": await signedHeader(alice) }));
-    m.set(`replay:f:n:${key3.split(":")[2]}`, "v2|n2:someone-else");
-    ok((await g2.held(key3)) === null, "held: another payment's tagged claim at the legacy name is not held");
-    ok(m.has(legacyName), "held: settle wrote the tagged legacy mark");
+    m.set(`replay:c:n:${key3.split(":")[2]}`, "v2|n2:someone-else");
+    m.set(`replay:f:n:${key3.split(":")[2]}`, String(Date.now()));
+    ok((await g2.held(key3)) === null, "held: another payment's tagged mark, or any claim, at the legacy name is not held");
+    ok(!m.has(legacyName) && !m.has(`replay:f:n:${key.split(":")[2]}`), "held: settle wrote nothing at the legacy name");
     __setTestClient(null);
   }
 
@@ -460,9 +457,8 @@ try {
           const { 1: id, 2: legacy } = key.split(":");
           const ttls = [fake.ttl(`replay:c:n2:${id}`), fake.ttl(`replay:c:n:${legacy}`)];
           const want = 300 + CONSUMED_VALIDITY_MARGIN_MS / 1000;
-          const twinKept = days * DAY_S * 1000 < MAX_SETTLED_VALIDITY_HOLD_MS;
           ok(ttls[0] > 300 - 10 && ttls[0] <= want + 2, `settled ${label} ago (shared): the mark lasts to the authorization's expiry plus the margin, no longer (TTL ${ttls[0]} s)`);
-          ok(twinKept ? ttls[1] > 300 - 10 && ttls[1] <= want + 2 : ttls[1] === -2, `settled ${label} ago (shared): its twin under the earlier key name ${twinKept ? "lasts as long" : "ended at its own bound: one long-lived key"} (TTL ${ttls[1]} s)`);
+          ok(ttls[1] === -2, `settled ${label} ago (shared): nothing under the nonce's earlier name: one long-lived key (TTL ${ttls[1]} s)`);
         }
       }
     }

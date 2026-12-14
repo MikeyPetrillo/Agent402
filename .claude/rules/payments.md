@@ -770,10 +770,11 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   `MAX_SETTLED_MARK_HOLD_MS` (100 years, the furthest any `validBefore` is read) after its settle;
   the reader takes no authorization that has been valid for longer than that bound, counted from its
   `validAfter`, the epoch included, so the guard holds every settled authorization the reader could
-  take. That is one long-lived key per settled payment that signs such a window: the mark's twin
-  under the earlier key name (read only by a build from before the key change) ends
-  `MAX_SETTLED_VALIDITY_HOLD_MS` (30 days) after the settle at the latest, as does the stored answer
-  of an unconfirmed settlement. A grant that was not settled (`grantedUnsettled` in
+  take. That is one long-lived key per settled payment that signs such a window: a nonce payment
+  writes nothing under its earlier key name (`n:`; only an untagged consumed mark the build from
+  before the key change held to its `validBefore` is still read there, until its own TTL ends it),
+  and a header-hash family's tagged twin (`c:`) ends `MAX_SETTLED_VALIDITY_HOLD_MS` (30 days) after
+  the settle at the latest, as does the stored answer of an unconfirmed settlement. A grant that was not settled (`grantedUnsettled` in
   `src/hangup-settlement.js`: a forgiven hang-up, a first-call allowance) is held to its
   `validBefore` in full, since that authorization is still live on chain. The call site is
   `consumedHoldFor`; a longer hold is a longer TTL on the same writes
