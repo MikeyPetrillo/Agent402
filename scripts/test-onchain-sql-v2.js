@@ -2,8 +2,9 @@
 // Offline tests for onchain-sql-v2 and onchain-sql-lean-v2
 // (src/tools/cdp-kit.js numberedSqlAnswer). No network, no real keys: a
 // generated key and a stubbed fetch stand in for the query service, which
-// sends 64-bit integer columns as JSON text and names each column's type in
-// schema.columns. Pins
+// sends 64-bit integer columns as JSON text and names no column types (as the
+// live service answers), so the types come from a second query, the type
+// read. Pins
 //   - an integer-typed column (count(), UInt64, Nullable(Int64)) given as a
 //     JSON number when it is a safe integer;
 //   - a value past 2^53 - 1 kept as its exact text, its column named in
@@ -11,6 +12,9 @@
 //   - a column the service types as text (value, hashes) left as text, also
 //     when every character is a digit;
 //   - no column types for the rows: nothing read, columnTypesRead false;
+//   - the type read: sent only after an answered query with integer text,
+//     inside the call's budget, reading no rows; kept per query text; its
+//     failure serves the rows as sent; the lean tier sends none;
 //   - the v1 routes' answers to the same replies unchanged, field for field;
 //   - the catalog entries (prices equal to v1, wallet-only, metered,
 //     repeat-use, the unread share under their own slug).
@@ -73,61 +77,130 @@ const stray = numberedSqlAnswer({ rows: [{ txs: "7" }] }, [[{ name: "n", type: "
 ok(stray.rows[0].txs === "7" && stray.columnTypesRead === false, "a schema that does not name the rows is not read");
 
 // ---------------------------------------------------------------- through the handlers (stubbed service)
+// The stub answers as the live query service does (its quickstart, and the
+// production answers of 2026-12-14): metadata and result only, no column
+// types, a UInt64 as a JSON string. The types come from the type read, a
+// second query the stub answers by its toTypeName aliases.
 const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
 process.env.CDP_API_KEY_ID = "organizations/test/apiKeys/test";
 process.env.CDP_API_KEY_SECRET = privateKey.export({ type: "pkcs8", format: "pem" });
-let reply = null;
-globalThis.fetch = async () => reply();
 const J = (status, body) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 kit._resetSqlPacerForTest(0);
 kit._setSlowQueryGatewayMsForTest(40);
 kit._setQueryHealthForTest(true);
-const SERVICE = { result: [{ txs: "123456", big: "340282366920938463463374607431768211455", value: "42" }], schema: { columns: [{ name: "txs", type: "UInt64" }, { name: "big", type: "UInt128" }, { name: "value", type: "String" }] }, metadata: { cached: false, rowCount: 1 } };
-const SQL = { sql: "SELECT COUNT(*) AS txs FROM base.transactions WHERE block_number > 0 LIMIT 1" };
-
-reply = () => J(200, SERVICE);
-const a2 = await v2(SQL);
-ok(a2.rows[0].txs === 123456, `onchain-sql-v2: a count comes back a number (${JSON.stringify(a2.rows[0].txs)})`);
-ok(a2.rows[0].big === SERVICE.result[0].big && JSON.stringify(a2.integersAsText) === '["big"]', "onchain-sql-v2: a 128-bit value stays exact text, named in integersAsText");
-ok(a2.rows[0].value === "42", "onchain-sql-v2: a text column of digits stays text");
-ok(a2.columnTypesRead === true && a2.complete === true && a2.rowCount === 1 && a2.maxRows === 1000, "onchain-sql-v2: the v1 fields are all there");
-
-reply = () => J(200, SERVICE);
-const a1 = await v1(SQL);
-ok(JSON.stringify(a1) === JSON.stringify({ rows: SERVICE.result, rowCount: 1, maxRows: 1000, returned: 1, matched: 1, complete: true, truncated: false }), `control: onchain-sql answers the same reply exactly as before (${JSON.stringify(a1).slice(0, 120)})`);
-
-reply = () => J(200, SERVICE);
-const b2 = await lean2(SQL);
-ok(b2.rows[0].txs === 123456 && b2.maxRows === SQL_LEAN_MAX_ROWS && JSON.stringify(b2.integersAsText) === '["big"]' && b2.rows[0].value === "42", "onchain-sql-lean-v2: the same reading at the lean cap");
-reply = () => J(200, SERVICE);
-const b1 = await lean1(SQL);
-ok(JSON.stringify(b1) === JSON.stringify({ rows: SERVICE.result, rowCount: 1, maxRows: SQL_LEAN_MAX_ROWS, returned: 1, matched: 1, complete: true, truncated: false }), "control: onchain-sql-lean answers the same reply exactly as before");
-
-// A reply with no schema (an older answer form): served, nothing read.
-reply = () => J(200, { result: [{ txs: "9" }] });
-const c2 = await v2(SQL);
-ok(c2.rows[0].txs === "9" && c2.columnTypesRead === false, "onchain-sql-v2: a reply with no column types is served as sent, marked columnTypesRead false");
-
-// A solana.instructions range read a day at a time: every day's rows are
-// read by the column types that came with them.
-const DAY_SCHEMA = { columns: [{ name: "block_time", type: "DateTime" }, { name: "stack_height", type: "UInt64" }, { name: "tx_id", type: "String" }] };
+const DATA = { metadata: { cached: false, executionTimeMs: 12, rowCount: 1 }, result: [{ txs: "123456", big: "340282366920938463463374607431768211455", value: "42" }] };
+const TYPES = { txs: "UInt64", big: "UInt128", value: "String" };
+// What the stub answers: `data` for the buyer's query, `types` (a name ->
+// type map, or a function giving the reply) for the type read.
+let data = () => J(200, DATA), types = TYPES;
+let sent = [];
+const isTypeRead = (q) => /\btoTypeName\(/.test(q);
 globalThis.fetch = async (url, init = {}) => {
   const q = String(JSON.parse(init.body || "{}").sql || "");
-  if (!/toDateTime\(/.test(q)) return new Promise((r) => setTimeout(() => r(J(502, { errorMessage: "Bad Gateway" })), 60));
-  return J(200, { result: [{ block_time: "2026-12-10 01:00:00", stack_height: "2", tx_id: "111" }], schema: DAY_SCHEMA });
+  sent.push(q);
+  if (!isTypeRead(q)) return data(q);
+  if (typeof types === "function") return types(q);
+  // The aliases name the keys by position, in the order the read lists them.
+  const names = [...q.matchAll(/toTypeName\((?:anyLast\()?`((?:[^`]|``)*)`\)?\) AS (agent402_type_\d+)/g)].map((m) => [m[2], m[1].replace(/``/g, "`")]);
+  return J(200, { metadata: { cached: false, rowCount: 1 }, result: [Object.fromEntries(names.map(([alias, k]) => [alias, types[k]]))] });
 };
+const fresh = () => { sent = []; kit._clearSqlTypeCacheForTest(); data = () => J(200, DATA); types = TYPES; };
+const SQL = { sql: "SELECT COUNT(*) AS txs FROM base.transactions WHERE block_number > 0 LIMIT 1" };
+
+ok(!("schema" in DATA), "the stub sends no schema field, as the live service does not");
+
+fresh();
+const a2 = await v2(SQL);
+ok(a2.rows[0].txs === 123456, `onchain-sql-v2: a count comes back a number from the service's text (${JSON.stringify(a2.rows[0].txs)})`);
+ok(a2.rows[0].big === DATA.result[0].big && JSON.stringify(a2.integersAsText) === '["big"]', "onchain-sql-v2: a 128-bit value stays exact text, named in integersAsText");
+ok(a2.rows[0].value === "42", "onchain-sql-v2: a column the service types String stays text, digits and all");
+ok(a2.columnTypesRead === true && JSON.stringify(a2.integerColumns) === '["txs","big"]' && a2.complete === true && a2.rowCount === 1 && a2.maxRows === 1000, "onchain-sql-v2: the v1 fields are all there, and the integer columns are named");
+ok(sent.length === 2 && !isTypeRead(sent[0]) && isTypeRead(sent[1]), `onchain-sql-v2: the buyer's query, then one type read (${sent.length} sent)`);
+ok(/FROM \(SELECT \* FROM \(\nSELECT COUNT\(\*\) AS txs FROM base\.transactions WHERE block_number > 0 LIMIT 1\n\) LIMIT 0\)$/.test(sent[1]) && /toTypeName\(anyLast\(`txs`\)\) AS agent402_type_0/.test(sent[1]), `the type read wraps the buyer's query in LIMIT 0, so it reads no rows (${sent[1].slice(0, 90)}...)`);
+
+// The types of one query text are kept: a polled query reads them once.
+sent = [];
+const again = await v2(SQL);
+ok(again.rows[0].txs === 123456 && again.columnTypesRead === true && sent.length === 1, `onchain-sql-v2: the same query again reads its kept types, one query sent (${sent.length})`);
+sent = [];
+const leanKept = await lean2(SQL);
+ok(leanKept.rows[0].txs === 123456 && leanKept.columnTypesRead === true && leanKept.maxRows === SQL_LEAN_MAX_ROWS && sent.length === 1, "onchain-sql-lean-v2: reads types kept from onchain-sql-v2's read of the same query, still one query sent");
+
+// The lean tier sends one query: with no kept types its rows are served as sent.
+fresh();
+const b2 = await lean2(SQL);
+ok(kit.SQL_LEAN_V2_TYPE_READS === 0 && sent.length === 1 && b2.rows[0].txs === "123456" && b2.columnTypesRead === false && b2.integerColumns.length === 0, `onchain-sql-lean-v2: no kept types, no second query, rows as sent and columnTypesRead false (${sent.length} sent)`);
+ok(/sends no query beyond its one/.test(def("onchain-sql-lean-v2").description) && /one more query inside the call's query budget/.test(def("onchain-sql-v2").description), "the descriptions say how each v2 tier reads the column types");
+
+// The type read fails: the answer is served as the service sent it.
+for (const [label, reply] of [["refused 422", () => J(422, { errorMessage: "Unknown function toTypeName" })], ["a 503", () => J(503, { errorMessage: "unavailable" })], ["missing a column", () => J(200, { result: [{ agent402_type_0: "UInt64" }] })], ["no rows", () => J(200, { result: [] })]]) {
+  fresh(); types = reply;
+  const f = await v2(SQL);
+  ok(f.rows[0].txs === "123456" && f.columnTypesRead === false && f.integerColumns.length === 0 && f.complete === true && sent.length === 2, `onchain-sql-v2: a type read ${label} serves the rows as sent, columnTypesRead false`);
+}
+fresh(); types = () => J(422, { errorMessage: "nope" });
+await v2(SQL); sent = []; types = TYPES;
+const retried = await v2(SQL);
+ok(retried.rows[0].txs === 123456 && sent.length === 2, "a failed type read is not kept: the next call reads the types");
+
+// No integer-looking text in the rows: nothing to read, no second query.
+fresh(); data = () => J(200, { result: [{ hash: "0xab", n: 5 }] });
+const plain = await v2({ sql: "SELECT hash, n FROM base.transactions LIMIT 1" });
+ok(sent.length === 1 && plain.columnTypesRead === false && plain.rows[0].n === 5 && plain.rows[0].hash === "0xab", "CONTROL: rows with no integer text send no type read");
+
+// A refused buyer query sends no type read.
+fresh(); data = () => J(422, { errorMessage: "Syntax error" });
+const refused = await v2(SQL).catch((x) => x);
+ok(refused?.statusCode === 422 && sent.length === 1, `a refused buyer query sends no type read (${sent.length} sent)`);
+
+// One subquery level: the type read takes the first row (two levels is the
+// service's limit). Two levels: no type read.
+fresh(); data = () => J(200, { result: [{ txs: "7" }] });
+const one = await v2({ sql: "SELECT txs FROM (SELECT count() AS txs FROM base.blocks WHERE block_number > 0)" });
+ok(one.rows[0].txs === 7 && sent.length === 2 && /^SELECT toTypeName\(`txs`\) AS agent402_type_0 FROM \(\n[\s\S]*\n\) LIMIT 1$/.test(sent[1]), `a query nested one level reads the types from its first row (${JSON.stringify(sent[1]?.slice(0, 60))})`);
+fresh(); data = () => J(200, { result: [{ txs: "7" }] });
+const two = await v2({ sql: "SELECT txs FROM (SELECT txs FROM (SELECT count() AS txs FROM base.blocks WHERE block_number > 0))" });
+ok(two.rows[0].txs === "7" && two.columnTypesRead === false && sent.length === 1, "a query nested two levels deep sends no type read");
+fresh(); data = () => J(200, { result: [{ txs: "7" }] });
+const cte = await v2({ sql: "WITH t AS (SELECT count() AS txs FROM base.blocks WHERE block_number > 0) SELECT txs FROM t" });
+ok(cte.rows[0].txs === "7" && cte.columnTypesRead === false && sent.length === 1, "a WITH query sends no type read (the grammar holds no CTE in a subquery)");
+
+// The type query on its own: quoting and the names it will not send.
+ok(/toTypeName\(anyLast\(`a``b`\)\) AS agent402_type_0/.test(kit.sqlTypeQuery("SELECT 1 AS `a``b`", ["a`b"]) || ""), "a backquote in a column name is doubled");
+ok(kit.sqlTypeQuery("SELECT 1", ["a\\b"]) === null && kit.sqlTypeQuery("SELECT 1", ["agent402_type_0"]) === null && kit.sqlTypeQuery("SELECT 1", []) === null, "a backslash, an alias-like name or no columns: no type query");
+ok(/toTypeName\(anyLast\(`count\(\)`\)\)/.test(kit.sqlTypeQuery("SELECT count() FROM base.blocks;", ["count()"]) || "") && !/;/.test(kit.sqlTypeQuery("SELECT count() FROM base.blocks;", ["count()"])), "an unaliased column is named as the service names it; a final ; is dropped");
+
+control: {
+  fresh();
+  const a1 = await v1(SQL);
+  ok(JSON.stringify(a1) === JSON.stringify({ rows: DATA.result, rowCount: 1, maxRows: 1000, returned: 1, matched: 1, complete: true, truncated: false }) && sent.length === 1, `control: onchain-sql answers the same reply exactly as before, one query (${JSON.stringify(a1).slice(0, 100)})`);
+  fresh();
+  const b1 = await lean1(SQL);
+  ok(JSON.stringify(b1) === JSON.stringify({ rows: DATA.result, rowCount: 1, maxRows: SQL_LEAN_MAX_ROWS, returned: 1, matched: 1, complete: true, truncated: false }) && sent.length === 1, "control: onchain-sql-lean answers the same reply exactly as before, one query");
+}
+
+// A reply that does name its column types (schema.columns) is read as it is,
+// with no type read.
+fresh(); data = () => J(200, { ...DATA, schema: { columns: [{ name: "txs", type: "UInt64" }, { name: "big", type: "UInt128" }, { name: "value", type: "String" }] } });
+const named = await v2(SQL);
+ok(named.rows[0].txs === 123456 && named.columnTypesRead === true && sent.length === 1, "a reply that names its column types is read with no type read");
+
+// A solana.instructions range read a day at a time spends the call's
+// budget: no type read is left, and the rows are served as sent.
+fresh();
+data = (q) => (!/toDateTime\(/.test(q) ? new Promise((r) => setTimeout(() => r(J(502, { errorMessage: "Bad Gateway" })), 60)) : J(200, { result: [{ block_time: "2026-12-10 01:00:00", stack_height: "2", tx_id: "111" }] }));
 const WALK = { sql: "SELECT block_time, stack_height, tx_id FROM solana.instructions WHERE block_time > now() - INTERVAL 2 DAY AND executing_account = 'x'" };
 const w2 = await v2(WALK);
-ok(w2.windowed?.by === "day" && w2.rows.length >= 2 && w2.rows.every((r) => r.stack_height === 2 && r.tx_id === "111"), `onchain-sql-v2: a day walk's rows read integers as numbers and leave text (${w2.rows.length} rows, ${JSON.stringify(w2.rows[0])})`);
+ok(w2.windowed?.by === "day" && w2.rows.length >= 2 && w2.columnTypesRead === false && w2.rows.every((r) => r.stack_height === "2") && sent.length === kit.SQL_QUERY_BUDGET && !sent.some(isTypeRead), `onchain-sql-v2: a day walk that spent the budget sends no type read (${sent.length} sent, ${JSON.stringify(w2.rows[0])})`);
+sent = [];
 const w1 = await v1(WALK);
 ok(w1.windowed?.by === "day" && w1.rows.every((r) => r.stack_height === "2") && !("integerColumns" in w1), "control: onchain-sql's day walk answers as before");
-globalThis.fetch = async () => reply();
 
 // The lean v2 refusal points at the v2 routes; v1's still at v1's.
-reply = () => J(500, { errorMessage: "internal" });
+fresh(); data = () => J(500, { errorMessage: "internal" });
 const e2 = await lean2({ sql: "SELECT block_number FROM base.blocks" }).catch((x) => x);
 ok(e2?.statusCode === 422 && /onchain-sql-lean-v2 sends one query/.test(e2.message) && /send it to onchain-sql-v2,/.test(e2.message), "onchain-sql-lean-v2: its refusal names itself and onchain-sql-v2");
-reply = () => J(500, { errorMessage: "internal" });
+fresh(); data = () => J(500, { errorMessage: "internal" });
 const e1 = await lean1({ sql: "SELECT block_number FROM base.blocks" }).catch((x) => x);
 ok(e1?.statusCode === 422 && /onchain-sql-lean sends one query/.test(e1.message) && /send it to onchain-sql,/.test(e1.message), "control: onchain-sql-lean's refusal is worded as before");
 

@@ -88,6 +88,13 @@ const WEBHOOK_PER_WALLET = priceWebhookMaxPerRegistrant();
 const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
+    date: "2026-12-14",
+    title: "Onchain SQL v2 reads its column types",
+    items: [
+      "Tools: onchain-sql-v2 gives integer columns such as a count as JSON numbers on the live query service, which sends rows without column types: when a row holds integer-looking text it reads the column types with one more query inside the call's query budget, and keeps them per query text for 6 hours. onchain-sql-lean-v2 sends no second query and reads the types kept for the same query text; otherwise either route serves the rows as sent with columnTypesRead false.",
+    ],
+  },
+  {
     date: "2026-12-13",
     title: "UK company register",
     shownWhen: companiesHouseEnabled,
