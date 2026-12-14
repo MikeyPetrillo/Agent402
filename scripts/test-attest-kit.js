@@ -123,6 +123,7 @@ eq(calls.attest, 1, "no second send for the same sale");
 ledger.recordSale({ slug: "uuid", priceUsd: 0.001, rail: "usdc", network: "eip155:8453", payer: BUYER, tx: "0x" + "ee".repeat(32), wire: "x402", responseSha256: responseDigest({ u: 1 }) });
 estimateUsd = 0.5;
 await rejects(() => handler({ tx: "0x" + "ee".repeat(32) }), 503, /gas is high/);
+{ let e = null; try { await handler({ tx: "0x" + "ee".repeat(32) }); } catch (x) { e = x; } n++; assert.equal(e?.expectedRefusal, true, "the gas refusal is marked expected, so error tracking does not report it"); }
 eq(calls.attest, 1, "over-ceiling: nothing signed");
 estimateUsd = 0.002;
 const paused = makeAttestHandler({ chain, ...asBuyer, spend: { maySpend: () => ({ ok: false, reason: "wallet daily ceiling reached." }), noteSpend: () => null, adjustSpend: () => {} } });

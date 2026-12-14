@@ -185,8 +185,10 @@ async function upstreamJsonOnce(url, { label, step = "data", timeoutMs = READ_MS
     },
     body: body ? JSON.stringify(body) : undefined,
   }, ctx);
-  if (res.status === 429) throw bad(`${label} rate limit reached upstream - retry shortly`, 503);
-  if (res.status >= 500) throw bad(`${label} upstream error (HTTP ${res.status})`, 502);
+  // The source's own answer: attributed upstream, so the envelope carries its
+  // status and the refusal is not reported as an exception of ours.
+  if (res.status === 429) throw Object.assign(bad(`${label} rate limit reached upstream - retry shortly`, 503), { upstreamStatus: 429, attribution: "upstream", throttled: true });
+  if (res.status >= 500) throw Object.assign(bad(`${label} upstream error (HTTP ${res.status})`, 502), { upstreamStatus: res.status, attribution: "upstream" });
   if (res.status === 404 || res.status === 400) {
     // RugCheck answers 400 {"error":"invalid token mint"} for a non-mint
     // pubkey. That is "we

@@ -334,7 +334,9 @@ export function makeAttestHandler(deps = {}) {
       const data = await encodeAttestationData(fields);
       const estimate = await chain.estimateUsd(uid, fields.recipient, data);
       if (!(estimate <= MAX_GAS_USD())) {
-        throw bad(`Base gas is high right now: this attestation would cost about $${Number(estimate).toFixed(4)}, over the $${MAX_GAS_USD()} ceiling.${notChargedHere()} Retry later.`, 503);
+        // A refusal under our own ceiling, not a fault: it answers 503 (nothing
+        // charged) and is not reported as an exception (expectedRefusal).
+        throw Object.assign(bad(`Base gas is high right now: this attestation would cost about $${Number(estimate).toFixed(4)}, over the $${MAX_GAS_USD()} ceiling.${notChargedHere()} Retry later.`, 503), { expectedRefusal: true });
       }
       spend.adjustSpend(handle, estimate);
       stage = "send";

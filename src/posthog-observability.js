@@ -215,6 +215,19 @@ export function captureAiGeneration(args) {
   } catch { return false; }
 }
 
+/** True for a tool failure that is an expected refusal, not a fault in this
+ *  server's code: an outside party's own answer (attribution "upstream" or
+ *  "upstream-access": a source's rate limit, a seller that refused a paid
+ *  retry, a provider's 5xx) or a refusal under one of our own ceilings that
+ *  the throw marks `expectedRefusal` (the attestation gas ceiling). Each is
+ *  still answered, logged and counted by the tool-failure monitor; it is not
+ *  sent as a $exception. An unmarked error, ours or unknown, is reported. */
+export function isExpectedRefusal(err) {
+  if (!err || typeof err !== "object") return false;
+  if (err.expectedRefusal === true) return true;
+  return err.attribution === "upstream" || err.attribution === "upstream-access";
+}
+
 const seenFingerprints = new Map(); // fingerprint -> last sent ms
 const FINGERPRINT_TTL_MS = 600_000;
 const FINGERPRINT_MAX = 500;
@@ -223,6 +236,7 @@ const FINGERPRINT_MAX = 500;
 export function captureServerException(err, opts = {}) {
   try {
     if (!cfg.excOn || !sinkActive() || !sampled(cfg.excSample)) return false;
+    if (opts.source === "tool" && isExpectedRefusal(err)) return false;
     const props = exceptionEventOf(err, opts);
     const now = Date.now();
     const fp = props.$exception_fingerprint;

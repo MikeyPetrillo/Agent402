@@ -524,6 +524,21 @@ try {
   ok(evs.length > 0 && missing.length === 0, `every server event carries $process_person_profile:false (${evs.length} events, ${missing.length} missing${missing.length ? ": " + missing.slice(0, 3).map((e) => e.event).join(",") : ""})`);
 }
 
+// A refused payment's rollup reason is the refusal record's reading, so a
+// payment the facilitator refused (no classifier word) still names why
+// (2026-12-11: 21 of 44 failed attempts flushed with no reason).
+{
+  const { serverSource } = await import("./lib/server-source.js");
+  const { refusalReasonOf } = await import("../src/payment-refusals.js");
+  const call = serverSource().slice(serverSource().indexOf("capturePostHogPaywall({"), serverSource().indexOf("capturePostHogPaywall({") + 1600);
+  ok(/reason: attempt === "usdc_failed" \? refusalReasonOf\(req, res\) : req\.__paymentRejectReason/.test(call), "the paywall rollup reads a refused payment's reason with refusalReasonOf");
+  const receipt = Buffer.from(JSON.stringify({ success: false, errorReason: "invalid_exact_svm_payload_transaction" })).toString("base64");
+  const res = { getHeader: (n) => (n === "payment-response" ? receipt : undefined) };
+  ok(refusalReasonOf({ headers: { "payment-signature": "x" } }, res, "x402") === "invalid_exact_svm_payload_transaction", "a facilitator refusal with no classifier word reads the receipt's code");
+  ok(refusalReasonOf({ headers: { "payment-signature": "x" }, __paymentRejectReason: "amount-below-price" }, res, "x402") === "amount-below-price", "control: the classifier's own word comes first");
+  ok(refusalReasonOf({ headers: { "payment-signature": "x" } }, { getHeader: () => undefined }, "x402") === "unclassified", "control: nothing to read is unclassified, never null");
+}
+
 // The funnel may only record product keys we actually sell (2026-09-19).
 // On a refusal that value is whatever the caller sent, and the August
 // scanner's path-traversal and template-injection payloads are in this

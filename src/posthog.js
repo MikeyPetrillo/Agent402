@@ -324,7 +324,12 @@ export function capturePostHogPackStep({ pack, slug, ok, ms }) {
 //                          take rate (issued → solved). Rolled up like (2).
 //   3. "payment_settled" — the gate accepted payment and the tool returned
 //                          200. Properties: slug, rail (usdc / pow /
-//                          heartbeat / marketplace), network for USDC.
+//                          heartbeat / credits / trial / referral: a /ref
+//                          sale is "referral" here, never "marketplace"),
+//                          network for USDC, and `paid` (a counted rail).
+//                          An outside paid count reads paid = true,
+//                          synthetic = false and ownWallet unset, not a
+//                          list of rail names.
 //
 // All three keep the file's privacy posture: no caller IP or input — only
 // slugs, surfaces, rails, and counts, plus (on settlements only) the paying

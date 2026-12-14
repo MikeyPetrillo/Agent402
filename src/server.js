@@ -771,7 +771,7 @@ import { mppMarketPage } from "./mpp-market-page.js";
 import { indexToolsPage, INDEX_TOOLS_PAGE_SIZE } from "./index-tools-page.js";
 import { getLeaderboardSnapshot, getLeaderboardWalletEvidence, getLeaderboardCircularWallets, startLeaderboardRefresh, leaderboardLogCacheStatus, rankBy, leaderboardSelfView, CONCENTRATION, configureSellerFunding, sellerFundingStatus, setSellerFundingEnabled } from "./leaderboard.js";
 import { decideIndexExportHandler } from "./decide/index-export.js";
-import { buildDecideTools, decideEnabled, makeFeedbackHandler, UNKNOWN_DECISION_MESSAGE, decideUpgradeOffer } from "./tools/decide-kit.js";
+import { buildDecideTools, decideEnabled, makeFeedbackHandler, decideFeedbackAnswer, UNKNOWN_DECISION_MESSAGE, decideUpgradeOffer } from "./tools/decide-kit.js";
 import { openDecideLedger, singleWriterTopology } from "./decide/ledger.js";
 import { aggregateDecideStats, STATS_WINDOWS_DAYS as DECIDE_STATS_WINDOWS_DAYS } from "./decide/stats.js";
 let _decideLedger = null;
@@ -8192,15 +8192,14 @@ app.all(WELL_KNOWN_SEARCH_PATH, (req, res, next) => { operatorView(req, res); ne
 // decide feedback: free, bound to the decision's own feedback token.
 const decideFeedbackLimiter = createRateLimiter("decide-feedback", { perMin: 30, perHour: 600 });
 let _decideFeedback = null;
-app.post("/api/decide/feedback", express.json({ limit: "4kb" }), (req, res) => {
+app.post("/api/decide/feedback", express.json({ limit: "4kb" }), async (req, res) => {
   if (!decideEnabled() || !decideLedger()) return res.status(404).json({ error: "Not found" });
   if (limitedWithRetryAfter(res, decideFeedbackLimiter.check(clientIp(req)))) return res.status(429).json({ error: "Too many reports from this address. Try again shortly." });
-  try {
-    _decideFeedback ||= makeFeedbackHandler({ ledger: decideLedger() });
-    res.json(_decideFeedback(req.body));
-  } catch (e) {
-    res.status(e.statusCode && e.statusCode < 500 ? e.statusCode : 500).json({ error: e.statusCode && e.statusCode < 500 ? redactSecrets(e.message) : "feedback failed" });
-  }
+  _decideFeedback ||= makeFeedbackHandler({ ledger: decideLedger() });
+  // Awaited: the state database's ledger answers in promises, and a refusal
+  // read off a promise sent as JSON was a 200 {} plus an unhandled rejection.
+  const { status, body } = await decideFeedbackAnswer(_decideFeedback, req.body);
+  res.status(status).json(status === 200 ? body : { error: redactSecrets(body.error) });
 });
 app.post("/api/wish", (req, res) => {
   try {
@@ -12601,9 +12600,15 @@ if (FREE_MODE) {
             powEligible: POW_SLUGS.has(def.slug),
             synthetic: isSyntheticRequest(req),
             attempt,
-            // Set by verifyHintMiddleware when it could name the fault, or
-            // "unclassified" plus a key-names-only shape when it could not.
-            reason: req.__paymentRejectReason,
+            // A refused payment's reason is the refusal record's own reading
+            // (refusalReasonOf: the gate's mark, the classifier's word, else
+            // the settle receipt's or the body's code), never null for a
+            // request that carried a credential. Reading only the classifier's
+            // word left every payment the facilitator refused (its hint names
+            // no class) with no reason in the rollup: 21 of the 44 failed
+            // attempts behind the 2026-12-11 pay-time alert. Other 402s keep
+            // the classifier's word, unset on a first-contact quote.
+            reason: attempt === "usdc_failed" ? refusalReasonOf(req, res) : req.__paymentRejectReason,
             shape: req.__paymentRejectShape,
           });
         }

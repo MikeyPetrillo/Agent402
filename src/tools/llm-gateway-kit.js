@@ -5425,6 +5425,21 @@ const AUTO_INPUT_SCHEMA = {
   required: ["messages"],
 };
 
+// The metered chat route's fromInput: the body its 402 quotes at the list
+// price and the listing keep-alive buys it with. It names its model rather
+// than taking the tier default, so a default change cannot move it: the
+// default (Claude Haiku 5.5, adaptive thinking) is sent the tier's lowest
+// effort, and at a one-token cap that reasoning spent the whole cap, so the
+// answer came back empty for length (a 502, never charged, never a listing;
+// the 2026-12-14 listing refresh). This model's lowest effort is "minimal" and
+// 16 tokens leave room to say hello. scripts/test-llm-gemini-kit.js holds every
+// metered wire's fromInput to that rule and its quote inside the list price.
+export const METERED_CHAT_FROM_INPUT = Object.freeze({
+  model: "google/gemini-3.1-flash-lite",
+  messages: [{ role: "user", content: "hi" }],
+  max_tokens: 16,
+});
+
 export const LLM_GATEWAY_TOOLS = [
   {
     route: "POST /v1/metered/chat/completions",
@@ -5434,8 +5449,10 @@ export const LLM_GATEWAY_TOOLS = [
     price: `$${METER_MIN_SETTLE_USD}`,
     // payments.js: a `quote` makes the x402 price a per-request function of the body.
     quote: (body) => meteredQuoteUsd(body).usd,
-    // A one-token call, quoted at the list price; the keep-alive buys it.
-    fromInput: { messages: [{ role: "user", content: "hi" }], max_tokens: 1 },
+    // The body the 402 quotes at the list price and the listing keep-alive
+    // pays with (METERED_CHAT_FROM_INPUT: a named model at its least reasoning,
+    // with room to answer).
+    fromInput: METERED_CHAT_FROM_INPUT,
     description:
       `OpenAI-compatible chat completions priced per request from the request itself. The 402 quotes the input, estimated from its tokens with headroom, plus your max_tokens, from $${METER_MIN_SETTLE_USD} up to a $${METERED_MAX_QUOTE_USD} per-call cap. Any model from the flat tiers (GET /v1/models). Pay the quote over x402 exact, or authorize it as a ceiling over upto and settle actual usage plus the per-request fixed part the quote carries. Set max_tokens to what you need: it is what you pay for.${METERED_DEFAULT_NOTE ? ` ${METERED_DEFAULT_NOTE}` : ""}`,
     tags: [...["llm", "ai", "inference", "chat", "gateway", "openai-compatible"], "metered", "pay-per-token"],
