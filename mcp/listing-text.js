@@ -91,6 +91,10 @@ const CLEANING_JOINS = /[<\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]|\
 /** Whether a listing's fields, each cleaned on its own (as it is served), read
  *  joined as an instruction phrase: the router's reading. False at the cost of
  *  one test when cleaning joins nothing. */
+/** Whether cleaning changes this text (servedFieldsReadAsInstruction reads
+ *  nothing more when no field of its list does: fields are joined by a space,
+ *  so no field's end and the next one's start make a join of their own). */
+export const cleaningJoins = (text) => CLEANING_JOINS.test(text);
 export const servedFieldsReadAsInstruction = (fields, written = fields.map((f) => f ?? "").join(" ")) => CLEANING_JOINS.test(written)
   && matchesInjectionPhrase(fields.map((f) => cleanListingText(f) ?? "").join(" "));
 const instructs = (text) => matchesInjectionPhrase(text) || readsAsRoutingDirective(text);
