@@ -28,6 +28,8 @@ import { formatUnits } from "./alchemy-data-kit.js";
 import sha3 from "js-sha3"; // CommonJS — default import, then destructure (same as b20-kit)
 const { keccak256 } = sha3;
 import { upstreamFetch, bodyUnderDeadline, underBudgetAll, PAYMENT_WINDOW_BUDGET_MS, isUpstreamFailure, budgetSpentError, budgetSpent, currentBudget } from "../upstream-deadline.js";
+import { markSourceOutage, markIfSourceOutage, isSourceFailureStatus } from "../source-outage.js";
+import { CHAIN_READ_HOSTS } from "./rpc-read-hosts.js";
 
 // DEADLINES (src/upstream-deadline.js): each read has its own cap, composed
 // with the handler budget, so a fallback walk over several public nodes ends
@@ -81,14 +83,23 @@ function takeAddress(raw, field = "address") {
 
 async function alchemyFetch(url, opts = {}, step = "data") {
   const ctx = { label: "Chain", step, timeoutMs: ALCHEMY_READ_MS, tag: "[chain]" };
-  const res = await upstreamFetch(url, {
-    ...opts,
-    headers: { "Content-Type": "application/json", Accept: "application/json", ...(opts.headers || {}) },
-  }, ctx);
-  if (res.status === 429) throw bad("Chain rate limit reached upstream - retry shortly", 503);
-  if (!res.ok) throw bad(`Chain upstream error (HTTP ${res.status})`, 502);
+  // The node's own failure (no answer, no connection, its 5xx or 429) is
+  // marked sourceOutage (src/source-outage.js); a 4xx or an unreadable body
+  // is not.
+  let res;
+  try {
+    res = await upstreamFetch(url, {
+      ...opts,
+      headers: { "Content-Type": "application/json", Accept: "application/json", ...(opts.headers || {}) },
+    }, ctx);
+  } catch (err) { throw markIfSourceOutage(err); }
+  if (res.status === 429) throw markSourceOutage(bad("Chain rate limit reached upstream - retry shortly", 503));
+  if (!res.ok) {
+    const err = bad(`Chain upstream error (HTTP ${res.status})`, 502);
+    throw isSourceFailureStatus(res.status) ? markSourceOutage(err) : err;
+  }
   try { return await bodyUnderDeadline(res.json(), ctx); }
-  catch (err) { if (err?.statusCode) throw err; throw bad("Chain upstream returned non-JSON", 502); }
+  catch (err) { if (err?.statusCode) throw markIfSourceOutage(err); throw bad("Chain upstream returned non-JSON", 502); }
 }
 
 async function jsonRpc(network, method, params) {
@@ -179,6 +190,7 @@ export const PUBLIC_RPCS = Object.freeze({
   optimism: ["https://optimism-rpc.publicnode.com"],
 });
 
+
 // The raw relays (evm-rpc, eth-call, chain-storage, event-logs) read Base
 // only, through Base's own public endpoint: the one lane they use. Every other
 // chain answers 400 naming Base (pickRelayNetwork); the named reads keep every
@@ -268,10 +280,13 @@ export async function publicJsonRpc(network, method, params, { urls: onlyUrls = 
         text = await bodyUnderDeadline(res.text(), ctx);
       } catch (e) {
         if (sendHooks && typeof sendHooks.unsent === "function") sendHooks.unsent(url, e);
-        lastErr = e; continue; // deadline / transport -> next endpoint
+        lastErr = markIfSourceOutage(e); continue; // deadline / transport -> next endpoint
       }
+      // A lane's own failure (its 5xx or 429) is marked sourceOutage
+      // (src/source-outage.js); the walk's answer keeps the mark of its last.
+      const laneFailed = (err) => (isSourceFailureStatus(res.status) ? markSourceOutage(err) : err);
       let data;
-      try { data = JSON.parse(text); } catch { lastErr = new Error(`non-JSON from upstream (HTTP ${res.status})`); continue; }
+      try { data = JSON.parse(text); } catch { lastErr = laneFailed(new Error(`non-JSON from upstream (HTTP ${res.status})`)); continue; }
       if (data.error) {
         const msg = redactSecrets(String(data.error.message || "unknown node error")).slice(0, 300);
         // A JSON-RPC error is normally an ANSWER (a revert, a bad param) and is
@@ -292,7 +307,7 @@ export async function publicJsonRpc(network, method, params, { urls: onlyUrls = 
         // A public node's own size limit on a log query ("block range is too
         // large", "query returned more than 10000 results") is the node's
         // plan, not the answer: the next endpoint (the keyed lane last) is asked.
-      if (!isRevert && (res.status === 429 || data.error.code === 429 || /api key|tenant disabled|\b403\b|rate limit|too many requests|archive requests require|personal token|block range|range (?:is )?too (?:large|wide|big)|returned more than|exceeds? (?:the )?(?:max(?:imum)?|limit)|limit exceeded|request limit reached/i.test(msg))) { lastErr = new Error(`provider refused: ${msg}`); continue; }
+      if (!isRevert && (res.status === 429 || data.error.code === 429 || /api key|tenant disabled|\b403\b|rate limit|too many requests|archive requests require|personal token|block range|range (?:is )?too (?:large|wide|big)|returned more than|exceeds? (?:the )?(?:max(?:imum)?|limit)|limit exceeded|request limit reached/i.test(msg))) { lastErr = laneFailed(new Error(`provider refused: ${msg}`)); continue; }
         const err = bad(`Node error: ${msg}`, 502);
         // Carry the JSON-RPC error code so callers (tx-simulate) can tell a
         // revert verdict (code 3) from node-side failures like rate limits.
@@ -300,7 +315,7 @@ export async function publicJsonRpc(network, method, params, { urls: onlyUrls = 
         throw err;
       }
       if (data.result !== undefined) return data.result;
-      lastErr = new Error(`HTTP ${res.status} from upstream`);
+      lastErr = laneFailed(new Error(`HTTP ${res.status} from upstream`));
     }
   }
   // Every endpoint ended at its deadline or could not be reached: that is the
@@ -314,7 +329,8 @@ export async function publicJsonRpc(network, method, params, { urls: onlyUrls = 
   if (keyedOnly) {
     throw Object.assign(bad(`Chain data for ${network.name} is busy right now; retry in ${SINGLE_LANE_RETRY_AFTER_S} s.${notChargedHere()}`, 503), { retryAfter: SINGLE_LANE_RETRY_AFTER_S, attribution: "upstream" });
   }
-  throw bad(`RPC upstream unavailable for ${network.name}${lastErr ? ` (${redactSecrets(String(lastErr.message)).slice(0, 120)})` : ""}`, 502);
+  const unavailable = bad(`RPC upstream unavailable for ${network.name}${lastErr ? ` (${redactSecrets(String(lastErr.message)).slice(0, 120)})` : ""}`, 502);
+  throw lastErr?.sourceOutage === true ? markSourceOutage(unavailable) : unavailable;
 }
 
 // evm-rpc method whitelist — HARD, read-only only. Tighter than
@@ -788,6 +804,9 @@ export const CHAIN_TOOLS = [
     route: "POST /api/eth-call",
     name: "Read-only JSON-RPC passthrough",
     slug: "eth-call",
+    // The lanes it reads (chainReadLanes): a sweep reads a lane's marked outage
+    // by its own JSON-RPC call (scripts/lib/upstream-outage.js MARKED_SOURCE_READS).
+    upstreamHosts: ["mainnet.base.org", "base-rpc.publicnode.com"],
     category: "crypto",
     price: "$0.002",
     description:
@@ -848,6 +867,9 @@ export const CHAIN_TOOLS = [
     route: "POST /api/evm-rpc",
     name: "Base EVM RPC (read-only)",
     slug: "evm-rpc",
+    // The lanes it reads (chainReadLanes): a sweep reads a lane's marked outage
+    // by its own JSON-RPC call (scripts/lib/upstream-outage.js MARKED_SOURCE_READS).
+    upstreamHosts: ["mainnet.base.org"],
     category: "crypto",
     price: "$0.002",
     description:
@@ -915,6 +937,9 @@ export const CHAIN_TOOLS = [
     route: "GET /api/block-number",
     name: "Latest block number",
     slug: "block-number",
+    // The lanes it reads (chainReadLanes): a sweep reads a lane's marked outage
+    // by its own JSON-RPC call (scripts/lib/upstream-outage.js MARKED_SOURCE_READS).
+    upstreamHosts: CHAIN_READ_HOSTS,
     category: "crypto",
     price: "$0.001",
     description:
@@ -939,6 +964,9 @@ export const CHAIN_TOOLS = [
     route: "GET /api/chain-info",
     name: "Chain info snapshot",
     slug: "chain-info",
+    // The lanes it reads (chainReadLanes): a sweep reads a lane's marked outage
+    // by its own JSON-RPC call (scripts/lib/upstream-outage.js MARKED_SOURCE_READS).
+    upstreamHosts: CHAIN_READ_HOSTS,
     category: "crypto",
     price: "$0.001",
     description:
@@ -974,6 +1002,9 @@ export const CHAIN_TOOLS = [
     route: "GET /api/block-info",
     name: "Block info",
     slug: "block-info",
+    // The lanes it reads (chainReadLanes): a sweep reads a lane's marked outage
+    // by its own JSON-RPC call (scripts/lib/upstream-outage.js MARKED_SOURCE_READS).
+    upstreamHosts: CHAIN_READ_HOSTS,
     category: "crypto",
     price: "$0.001",
     description:
@@ -1018,6 +1049,9 @@ export const CHAIN_TOOLS = [
     route: "GET /api/erc721-owner",
     name: "NFT owner lookup (ERC-721 ownerOf)",
     slug: "erc721-owner",
+    // The lanes it reads (chainReadLanes): a sweep reads a lane's marked outage
+    // by its own JSON-RPC call (scripts/lib/upstream-outage.js MARKED_SOURCE_READS).
+    upstreamHosts: CHAIN_READ_HOSTS,
     category: "crypto",
     price: "$0.002",
     description:
@@ -1065,6 +1099,9 @@ export const CHAIN_TOOLS = [
     route: "GET /api/contract-code",
     name: "Contract bytecode check",
     slug: "contract-code",
+    // The lanes it reads (chainReadLanes): a sweep reads a lane's marked outage
+    // by its own JSON-RPC call (scripts/lib/upstream-outage.js MARKED_SOURCE_READS).
+    upstreamHosts: CHAIN_READ_HOSTS,
     category: "crypto",
     price: "$0.002",
     description:
@@ -1101,6 +1138,9 @@ export const CHAIN_TOOLS = [
     route: "POST /api/event-logs",
     name: "Contract event logs",
     slug: "event-logs",
+    // The lanes it reads (chainReadLanes): a sweep reads a lane's marked outage
+    // by its own JSON-RPC call (scripts/lib/upstream-outage.js MARKED_SOURCE_READS).
+    upstreamHosts: ["mainnet.base.org", "base-rpc.publicnode.com", "base-mainnet.g.alchemy.com"],
     category: "crypto",
     price: "$0.003",
     description:

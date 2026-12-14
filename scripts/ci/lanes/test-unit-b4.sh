@@ -23,6 +23,8 @@ t node scripts/test-validate-more-kit.js
 t node scripts/test-own-examples-preload.js
 # A keyless upstream's 5xx is excused only when the runner's direct read of the same request fails too (offline, loopback)
 t node scripts/test-upstream-outage.js
+# A tool marks its own source's failure (sourceOutage) and never a request of ours; each converted tool declares its hosts, the keyless ones with a runner read (offline)
+t node scripts/test-source-outage-marks.js
 # The sweeps wait out the server's load-shed answer as it asks and judge every other 503 as it is (offline, loopback)
 t node scripts/test-shed-answer.js
 # Index self-serve registration tests (offline)

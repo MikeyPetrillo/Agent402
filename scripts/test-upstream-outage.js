@@ -145,6 +145,63 @@ try {
     for (const s2 of [live, sick, gone, apiUp, apiErr]) s2.close();
   }
 
+  // ---- a marked outage of a tool that declares several readable sources: only the one the call failed on
+  {
+    const reads = [];
+    const read = (fails) => async (entry) => { reads.push(new URL(entry.url).hostname); return fails; };
+    const body = { error: "RPC upstream unavailable for base (HTTP 503 from upstream)", sourceOutage: true };
+    const log = join(work, "marked-lanes.jsonl");
+    const row = (host, extra = {}) => JSON.stringify({ t: 1000, host, method: "POST", keyed: /alchemy/.test(host), ...(/alchemy/.test(host) ? {} : { url: `https://${host}/` }), ...extra });
+    const bn = (o) => upstreamOutageVerdict({ slug: "block-number", status: 502, body, t0: 900, t1: 1100, logPath: log, ...o });
+    ok([...upstreamHostsForSlug("block-number")].filter((h) => Object.hasOwn(MARKED_SOURCE_READS, h)).length > 1, "block-number declares several lanes the runner can read");
+    writeFileSync(log, `${row("base-rpc.publicnode.com", { status: 503 })}\n`);
+    let v = await bn({ readMarkedFails: read(true) });
+    ok(v.verdict === "upstream" && v.hosts?.[0] === "base-rpc.publicnode.com" && reads.join() === "base-rpc.publicnode.com", `the lane the call failed on, failing the runner's own call too: excused, and only it is read (${v.evidence || v.reason})`);
+    reads.length = 0;
+    v = await bn({ readMarkedFails: read(false) });
+    ok(v.verdict === "fail" && /base-rpc\.publicnode\.com answers the runner's own JSON-RPC eth_chainId call/.test(v.reason), `control: the same lane answering the runner FAILS (${v.reason})`);
+    reads.length = 0;
+    writeFileSync(log, "");
+    v = await bn({ readMarkedFails: read(true) });
+    ok(v.verdict === "fail" && /no failed request to a declared host/.test(v.reason) && reads.length === 0, `control: no failed request recorded during the call FAILS without a read, whatever every lane does (${v.reason})`);
+    writeFileSync(log, `${row("base-mainnet.g.alchemy.com", { status: 503 })}\n${row("base-rpc.publicnode.com", { status: 503, t: 2000 })}\n${row("api.example.org", { error: "TimeoutError" })}\n`);
+    v = await bn({ readMarkedFails: read(true) });
+    ok(v.verdict === "fail" && reads.length === 0, `control: a failure on the keyed lane, one outside the call's window, or on a host it does not declare FAILS (${v.reason})`);
+    writeFileSync(log, `${row("mainnet.base.org", { status: 200 })}\n`);
+    v = await bn({ readMarkedFails: read(true) });
+    ok(v.verdict === "fail" && reads.length === 0, "control: a row that is no failure (a 200) is no evidence");
+    writeFileSync(log, `${row("mainnet.base.org", { error: "TimeoutError" })}\n`);
+    v = await bn({ readMarkedFails: read(true) });
+    ok(v.verdict === "upstream" && v.hosts?.[0] === "mainnet.base.org", "a lane that gave the call no answer counts as failed");
+    reads.length = 0;
+    v = await bn({ body: { error: body.error }, readMarkedFails: read(true) });
+    ok(v.verdict === "fail" && v.reason === "not an upstream-error answer" && reads.length === 0, "control: the same answer with no mark FAILS without a read");
+
+    // One readable source: the host is known, no row is needed.
+    const sanc = { error: "we could not load one or more lists, so this answer would be incomplete and is refused rather than reported as no match", sourceOutage: true };
+    v = await upstreamOutageVerdict({ slug: "sanctions-name", status: 503, body: sanc, t0: 900, t1: 1100, logPath: join(work, "no-such-log.jsonl"), readMarkedFails: read(true) });
+    ok(v.verdict === "upstream" && v.hosts?.[0] === "sanctionslistservice.ofac.treas.gov", `a single declared source failing the runner's own read: excused (${v.evidence || v.reason})`);
+    v = await upstreamOutageVerdict({ slug: "sanctions-name", status: 503, body: sanc, t0: 900, t1: 1100, logPath: join(work, "no-such-log.jsonl"), readMarkedFails: read(false) });
+    ok(v.verdict === "fail", `control: the source answering the runner FAILS (${v.reason})`);
+    // crypto-price declares CoinGecko's hosts by a spread beside its check's host: one of them the runner can read.
+    reads.length = 0;
+    v = await upstreamOutageVerdict({ slug: "crypto-price", status: 502, body: { error: "CoinGecko upstream HTTP 503 - try again later", sourceOutage: true }, t0: 900, t1: 1100, logPath: join(work, "no-such-log.jsonl"), readMarkedFails: read(true) });
+    ok(v.verdict === "upstream" && reads.join() === "api.coingecko.com", `crypto-price's marked CoinGecko outage is read on the keyless host alone (${v.evidence || v.reason})`);
+    // A tool whose only sources are keyed lanes: the mark never excuses it.
+    reads.length = 0;
+    v = await upstreamOutageVerdict({ slug: "wallet-balances", status: 502, body: { error: "Chain RPC error (HTTP 503)", sourceOutage: true }, t0: 900, t1: 1100, logPath: log, readMarkedFails: read(true) });
+    ok(v.verdict === "fail" && /declares no host the runner can read/.test(v.reason) && reads.length === 0, `control: a tool that reads keyed lanes only FAILS with its mark (${v.reason})`);
+
+    // The runner's EVM lane read itself, against loopback stubs.
+    const lane = (status, text) => listen((req, res) => { let b = ""; req.on("data", (c) => { b += c; }); req.on("end", () => { lane.last = JSON.parse(b || "{}"); res.writeHead(status, { "content-type": "application/json" }); res.end(text); }); });
+    const evmUp = await lane(200, '{"jsonrpc":"2.0","id":1,"result":"0x2105"}');
+    const evmErr = await lane(200, '{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"header not found"}}');
+    const evmAt = (s2) => ({ ...MARKED_SOURCE_READS["mainnet.base.org"], url: `http://127.0.0.1:${s2.address().port}/` });
+    ok(!(await directMarkedReadFails(evmAt(evmUp))) && lane.last?.method === "eth_chainId", "the runner's lane read (a POST of eth_chainId) of a node that answers its chain id does not fail");
+    ok(await directMarkedReadFails(evmAt(evmErr)), "a JSON-RPC error with no result fails the runner's lane read");
+    for (const s2 of [evmUp, evmErr]) s2.close();
+  }
+
   // ---- keyed requests are never re-read
   ok(isKeyedRequest(new URL("https://h.example/x?api_key=1"), {}) && isKeyedRequest(new URL("https://h.example/x?token=1"), {}), "a key-like query parameter marks the request keyed");
   ok(isKeyedRequest(new URL("https://h.example/x"), { Authorization: "Bearer x" }) && isKeyedRequest(new URL("https://h.example/x"), new Headers({ "x-api-key": "k" })), "a credential header (object or Headers) marks it keyed");

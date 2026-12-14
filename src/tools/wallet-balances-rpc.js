@@ -17,6 +17,7 @@
 // own error text is never relayed to the buyer.
 import { upstreamFetch, bodyUnderDeadline } from "../upstream-deadline.js";
 import { formatUnits } from "./alchemy-data-kit.js";
+import { markSourceOutage, markIfSourceOutage, isSourceFailureStatus } from "../source-outage.js";
 
 const READ_MS = 10_000;
 export const BALANCES_MAX_ROWS = 100;
@@ -86,15 +87,25 @@ const noLane = (network) => bad(`wallet-balances on ${network} is not available 
 
 async function rpcPost(url, body, label, step) {
   const ctx = { label, step, timeoutMs: READ_MS, tag: "[wallet-balances]" };
-  const res = await upstreamFetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
-    body: JSON.stringify(body),
-  }, ctx);
-  if (res.status === 429) throw bad(`${label} rate limit reached - retry shortly`, 503);
-  if (!res.ok) throw bad(`${label} error (HTTP ${res.status})`, 502);
+  // The lane's own failure (no answer, no connection, its 5xx or 429) is
+  // marked sourceOutage (src/source-outage.js); a 4xx, a refused read or an
+  // unreadable body is not. The lanes are keyed, so a sweep has no read of
+  // its own to grade the mark by: a marked answer still fails it.
+  let res;
+  try {
+    res = await upstreamFetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(body),
+    }, ctx);
+  } catch (err) { throw markIfSourceOutage(err); }
+  if (res.status === 429) throw markSourceOutage(bad(`${label} rate limit reached - retry shortly`, 503));
+  if (!res.ok) {
+    const err = bad(`${label} error (HTTP ${res.status})`, 502);
+    throw isSourceFailureStatus(res.status) ? markSourceOutage(err) : err;
+  }
   try { return await bodyUnderDeadline(res.json(), ctx); }
-  catch (err) { if (err?.statusCode) throw err; throw bad(`${label} returned non-JSON`, 502); }
+  catch (err) { if (err?.statusCode) throw markIfSourceOutage(err); throw bad(`${label} returned non-JSON`, 502); }
 }
 
 /** One JSON-RPC read's result; a refusal is a 502 that relays none of the
