@@ -1312,7 +1312,7 @@ export async function runBundleStubControls() {
 
 async function main() {
   runControls();
-  console.log(`[non-metered] target=${TARGET} external=${EXTERNAL} concurrency=${CONCURRENCY}`);
+  console.log(`[non-metered] target=${TARGET || "(own boot on port 0)"} external=${EXTERNAL} concurrency=${CONCURRENCY}`);
   // The words only, never a key: keyed or keyless for each source.
   console.log(`[non-metered] CoinGecko: ${CG_MODE || "unknown"} (${CG_LIVE.size} of ${COINGECKO_SLUGS.size} live this commit); Open-Meteo: ${OM_MODE || "unknown"}`);
   if (process.env.CI && EXTERNAL) {
