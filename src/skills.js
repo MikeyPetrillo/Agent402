@@ -1485,7 +1485,7 @@ const SKILL_PACKS_ALL = [
     slug: "wallet-readiness",
     title: "Agent wallet readiness check",
     tagline:
-      "One call answers 'can this wallet pay right now?' - USDC balances on Base AND Solana, live Base gas, and a ready-to-share link to buy USDC if it's running dry.",
+      "One call answers 'can this wallet pay right now?' - USDC balances on Base AND Solana, live Base gas, and a ready-to-share link to buy USDC from the onramp provider if it's running dry.",
     useCase:
       "An agent (or the human operating it) is about to start a paid work session and needs to know the wallet is actually ready: does it hold USDC on the chains it pays on, what's gas doing, and - if the balance is low - where does a human top it up? Checking each of those separately means three tools and a docs page; this pack returns the whole preflight in one envelope. Run it at session start, before a batch job, or on a schedule as a balance monitor.",
     toolSlugs: [
