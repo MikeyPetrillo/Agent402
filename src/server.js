@@ -12562,9 +12562,15 @@ if (FREE_MODE) {
             powEligible: POW_SLUGS.has(def.slug),
             synthetic: isSyntheticRequest(req),
             attempt,
-            // Set by verifyHintMiddleware when it could name the fault, or
-            // "unclassified" plus a key-names-only shape when it could not.
-            reason: req.__paymentRejectReason,
+            // A refused payment's reason is the refusal record's own reading
+            // (refusalReasonOf: the gate's mark, the classifier's word, else
+            // the settle receipt's or the body's code), never null for a
+            // request that carried a credential. Reading only the classifier's
+            // word left every payment the facilitator refused (its hint names
+            // no class) with no reason in the rollup: 21 of the 44 failed
+            // attempts behind the 2026-12-11 pay-time alert. Other 402s keep
+            // the classifier's word, unset on a first-contact quote.
+            reason: attempt === "usdc_failed" ? refusalReasonOf(req, res) : req.__paymentRejectReason,
             shape: req.__paymentRejectShape,
           });
         }
