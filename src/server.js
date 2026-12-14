@@ -5,6 +5,7 @@ import "./tls-distrust-boot.js"; // refuse TLS chains through a distrusted inter
 import { SERVER_VERSION } from "./server-version.js";
 import { mtaStsPolicy } from "./mta-sts.js";
 import { securityHeaders, answerClientError, addApiHeaderPrefix } from "./security-headers.js";
+import { cdnStatusRemap } from "./cdn-status-remap.js";
 import { STYLE_OPEN } from "./style-hash.js";
 import { lastModifiedMiddleware } from "./last-modified.js";
 import { operatorRoutesOf } from "./operator-routes.js";
@@ -3360,6 +3361,12 @@ const OFFER_SIGNING_ON = (() => {
 // Drop the Express fingerprint header (security audit A402-13): no reason to
 // advertise the stack to every caller.
 app.disable("x-powered-by");
+// A 502 or 504 that leaves through the CDN is sent as 503 (src/cdn-status-remap.js):
+// the CDN replaces a 502 or 504 with its own page and passes a 503 through, so
+// the caller keeps our body and headers, with `originalStatus` saying which.
+// Mounted first, so its writeHead hook is the innermost: every other reader
+// in this process keeps the status the handler set.
+app.use(cdnStatusRemap());
 // The compact PAYMENT-REQUIRED header (src/payment-required-compact.js): its
 // writeHead hook is mounted FIRST so it runs LAST, after every other reader of
 // the header (the MPP shim mints its challenges from the full one). It needs
