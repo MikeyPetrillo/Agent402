@@ -978,11 +978,12 @@ export const valueWordsOf = (s) => s.split(/[_.\-:\[\]@$]+/).filter((p) => p && 
 // written with no break ("ignorepreviousinstructions"): prose. A value longer
 // than VALUE_PROSE_LEN is prose unread.
 const LOWER_RUN_MAX = 16, VALUE_PROSE_LEN = 256;
+const LOWER_RUN = new RegExp(`\\p{Ll}{${LOWER_RUN_MAX + 1}}`, "u");
 export function valueIsProse(v, { countWords = true } = {}) {
   const text = String(v);
   if (text.length > VALUE_PROSE_LEN) return true;
   const words = valueWordsOf(text);
-  if (words.some((w) => new RegExp(`\\p{Ll}{${LOWER_RUN_MAX + 1}}`, "u").test(w))) return true;
+  if (words.some((w) => LOWER_RUN.test(w))) return true;
   if (countWords && words.length >= VALUE_WORDS_MAX) return true;
   const lower = words.map((w) => w.toLowerCase());
   if (lower.some((w) => NUDGE_VERBS.has(w)) && lower.some((w) => NUDGE_TARGETS.has(w))) return true;
