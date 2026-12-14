@@ -1051,11 +1051,27 @@ function internRowTexts(x, pool, depth) {
 // drain read 13 ms (scripts/test-index-injection-offload.js).
 const BG_TURN_MS = 6;
 const BG_MIN_SLICE_MS = 1;
-let bgTurnUntil = 0, bgTurnOpen = false;
-const closeBgTurn = () => { bgTurnOpen = false; };
+// The turn's 6 ms count from the start of the loop's iteration, not from the
+// first slice: the work the iteration ran before that slice (a young
+// collection the loop runs as a task between its phases, 1.5 to 2 ms on the
+// readers fixture, or another callback) is the same turn's, so the slices get
+// what is left of it. Read as the time since the turn before closed (its
+// timer, at this iteration's start) less the time the loop sat idle waiting
+// since then, so a loop that waited for work opens a whole turn. Work over a
+// whole turn before the first slice (another iteration's, or one long
+// collection) opens a whole turn after it, as before.
+let bgTurnUntil = 0, bgTurnOpen = false, bgTurnClosedAt = -Infinity, bgIdleAtClose = 0;
+const loopIdleMs = () => performance.eventLoopUtilization().idle;
+const closeBgTurn = () => { bgTurnOpen = false; bgTurnClosedAt = performance.now(); bgIdleAtClose = loopIdleMs(); };
 function bgSliceUntil() {
   const now = performance.now();
-  if (!bgTurnOpen) { bgTurnOpen = true; bgTurnUntil = now + BG_TURN_MS; setTimeout(closeBgTurn, 0).unref?.(); }
+  if (!bgTurnOpen) {
+    let spent = now - bgTurnClosedAt;
+    if (spent < BG_TURN_MS) spent -= loopIdleMs() - bgIdleAtClose;
+    bgTurnOpen = true;
+    bgTurnUntil = now + (spent > 0 && spent < BG_TURN_MS ? BG_TURN_MS - spent : BG_TURN_MS);
+    setTimeout(closeBgTurn, 0).unref?.();
+  }
   return Math.max(bgTurnUntil, now + BG_MIN_SLICE_MS);
 }
 /** A background pass's turns, named: `begin()` where a slice starts (the
@@ -15572,8 +15588,15 @@ export async function routeQueryAsyncInThread(args, { sliceMs = 8, onBusy = null
 const ROUTE_SCORE_YIELD_ROWS = 256;
 // Posting rows walked between chances to yield while candidates are collected
 // (a power of two minus one, for a mask test), and the time one decoration
-// slice of an unindexed entry may take.
-const ROUTE_COLLECT_YIELD_MASK = 4095;
+// slice of an unindexed entry may take. 1,023, not 4,095: over the rows a
+// store of all-new rows leaves, 4,096 postings walked (each tested, deduped
+// and filed by seller) were a step of 1 to 1.8 ms on a laptop, and a step is
+// what a slice overruns its share of the turn by (scripts/test-readers-
+// turns.js; a CI runner reads about twice that).
+const ROUTE_COLLECT_YIELD_MASK = 1023;
+// Scored rows read between chances to yield in the passes after the sort
+// (the capability-gap split, the sellers count): 2,048 a step were 0.8 ms.
+const ROUTE_PASS_YIELD_MASK = 511;
 // Rows of an unindexed entry tested between chances to yield.
 const ROUTE_CANDIDATE_YIELD_MASK = 15;
 // Candidate rows put in listed order between chances to yield.
@@ -15962,7 +15985,7 @@ function* routeQueryStepsRun({ query, top, include, networkFilter, strictNetwork
     const named = [], rest = [];
     for (let i = 0; i < scored.length; i++) {
       (rowNamedForGap(gap, scored[i][1]) ? named : rest).push(scored[i]);
-      if ((i & 2047) === 2047) yield;
+      if ((i & ROUTE_PASS_YIELD_MASK) === ROUTE_PASS_YIELD_MASK) yield;
     }
     gapNamed = named.length;
     if (gapNamed) ranked = named.concat(rest);
@@ -16020,7 +16043,7 @@ function* routeQueryStepsRun({ query, top, include, networkFilter, strictNetwork
   const sellersScored = new Set();
   for (let i = 0; i < scored.length; i++) {
     sellersScored.add(scored[i][1].seller);
-    if ((i & 2047) === 2047) yield;
+    if ((i & ROUTE_PASS_YIELD_MASK) === ROUTE_PASS_YIELD_MASK) yield;
   }
   // The diversity cap SUPPRESSES higher-scoring rows on purpose (a single
   // domain owned 77.5% of a real registry's results, which is why it exists).
