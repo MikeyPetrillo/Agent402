@@ -7,11 +7,8 @@
 // same authorization ran the handler again (its second settle is the chain's
 // to refuse). The async front's 202 (Prefer: respond-async, answered before
 // every gate with Preference-Applied) is the one 2xx that grants nothing.
-//   a. a paid call answered 201: since the one chargeable answer is a 200
-//      (src/chargeable-answer.js; the x402 beforeSettle hook cancels the
-//      settle of anything else), it is not settled and its answer is not
-//      delivered: a 402, nothing charged, the payment released, and the same
-//      payment sent again is answered the same way, nothing settled;
+//   a. a paid call answered 201: settled once; the same payment sent again is
+//      refused as used (409, X-Payment-Replay consumed) and nothing runs;
 //   b. control: a refused call (a 4xx from the handler) is released, so the
 //      same payment then buys one run;
 //   c. control: a 200 is consumed as before (the resend runs nothing more).
@@ -34,14 +31,15 @@ rig = await bootPaidWires({
   env: { NODE_OPTIONS: `${process.env.NODE_OPTIONS || ""} --import=./scripts/lib/answer-status-preload.js`.trim() },
 });
 try {
-  // a. a 201 is not a chargeable answer: not settled, not delivered.
+  // a. a 201 is a granted, settled call: its payment is consumed.
   {
     const w = await rig.wallet("evm");
     const headers = { ...(await rig.credentialFor(w, SQL)), "x-test-answer-status": "201" };
     const r = await rig.send(SQL, headers);
-    await ok(r.status === 402 && /answer_not_chargeable/.test(r.text + (r.headers.get("payment-response") ? Buffer.from(r.headers.get("payment-response"), "base64").toString() : "")) && rig.outcomesOf(w).attempts === 0 && rig.outcomesOf(w).settled === 0, `a. a paid call answered 201 is not settled and its answer is not delivered (${r.status}, ${JSON.stringify(rig.outcomesOf(w))})`);
+    await ok(r.status === 201 && rig.outcomesOf(w).settled === 1, `a. a paid call answered 201 is settled (${r.status}, ${JSON.stringify(rig.outcomesOf(w))})`);
     const again = await rig.send(SQL, headers);
-    await ok(again.status === 402 && rig.outcomesOf(w).attempts === 0 && rig.outcomesOf(w).settled === 0, `a. the same payment sent again is answered the same way, nothing settled (${again.status}, ${JSON.stringify(rig.outcomesOf(w))})`);
+    await ok(again.status === 409 && again.headers.get("x-payment-replay") === "consumed", `a. the same payment sent again is refused as used (${again.status}, ${again.headers.get("x-payment-replay")})`);
+    await ok(rig.outcomesOf(w).attempts === 1 && rig.outcomesOf(w).settled === 1, `a. nothing ran or settled a second time (${JSON.stringify(rig.outcomesOf(w))})`);
   }
   // b. a refused call is released: the same payment then buys one run.
   {

@@ -742,7 +742,8 @@ export function mppSessionCallOf(req) {
   return req !== null && typeof req === "object" && Object.hasOwn(req, CALL) ? req[CALL] : null;
 }
 
-/** Whether a session call's hold is kept as a charge: its answer ended 200
+/** Whether a session call's hold is kept as a charge: its answer ended a
+ *  success (200 to 399, the rule every rail charges by, src/chargeable-answer.js)
  *  with the buyer still there. Synchronous, so the books and the gate read
  *  the same verdict whichever finish listener runs first. */
 export function mppSessionCallKept(req, res) {

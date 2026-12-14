@@ -3396,8 +3396,10 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
         later(`release of key ${a.keyId}`, () => release(a.hash, a.heldMicro, a.holdId), null, a.holdId);
       };
       let done = false;
-      // Debit ONLY when the response actually finished with a 200, the one
-      // chargeable status every rail reads (src/chargeable-answer.js) (Node's default
+      // Debit ONLY when the response actually finished with a success (200 to
+      // 399, the rule x402 settles by and every rail reads,
+      // src/chargeable-answer.js: a 304 to a conditional GET is charged as
+      // x402 charges it, never left to the abandoned-hold sweep) (Node's default
       // statusCode is 200 before anything is written, so a client abort before
       // the first byte would otherwise read as a served 200 and be charged).
       // The same rule decides a response whose client left after its headers

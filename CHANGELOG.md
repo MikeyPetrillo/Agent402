@@ -27,8 +27,9 @@ API:
 - A sponsored Permit2 approval is checked against the payment it rides with
   (owner, spender, token, amount, deadline, nonce and chain) before its gas is
   sponsored.
-- An x402 answer is settled only when it is a 200, the same rule credits,
-  card and Tempo payments follow.
+- Credits and MPP session calls are charged on the same answers an x402
+  payment settles on: any successful answer. A call that fails releases its
+  hold, as before.
 
 ### 2026-12-14 (Site layout)
 Site:

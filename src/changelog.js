@@ -107,7 +107,7 @@ const ENTRIES = [
       "API: A settle whose answer does not show whether the transfer was sent (an error page, a dropped connection, a server error with no settle answer) is answered `settlement-unconfirmed` for an EIP-3009 payment on the EVM networks with a settle deadline (Base among them), and the authorization is recorded, so a transfer that lands is booked as owed and repaid after on-chain proof.",
       "API: A payment whose signed nonce is not in its scheme's form (32 bytes of hex for EIP-3009, a decimal integer for Permit2) is refused before it is verified, with nothing charged.",
       "API: A sponsored Permit2 approval is checked against the payment it rides with (owner, spender, token, amount, deadline, nonce and chain) before its gas is sponsored.",
-      "API: An x402 answer is settled only when it is a 200, the same rule credits, card and Tempo payments follow.",
+      "API: Credits and MPP session calls are charged on the same answers an x402 payment settles on: any successful answer. A call that fails releases its hold, as before.",
     ],
   },
   {

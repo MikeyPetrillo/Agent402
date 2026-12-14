@@ -46,9 +46,9 @@ LLC: credit the entity, never a personal name.
   `OFFER_PQ_SIGNING_KEY`; `.claude/rules/payments.md`).
 - `src/mpp-sessions.js`, `src/mpp-session-store.js`: MPP session payments (`tempo` `session`: a
   deposit in a channel, a signed voucher per call, settled in aggregate; off unless
-  `TEMPO_SESSION_OPERATOR_KEY`; a call is held before the route and kept only on a final 200;
+  `TEMPO_SESSION_OPERATOR_KEY`; a call is held before the route and kept only on a final success, the answers x402 settles (`src/chargeable-answer.js`);
   `.claude/rules/payments.md`).
-- `src/credits.js`: prepaid card credits (hold at authorize, debit on a final 200).
+- `src/credits.js`: prepaid card credits (hold at authorize, debit on a final success, the answers x402 settles: `src/chargeable-answer.js`).
 - `src/credits-coverage.js`: what a credits pack covers, the /credits picker and a balance as calls left,
   counted from listed, credits-paid, fixed-price tools (`.claude/rules/payments.md`).
 - `src/human-checkout.js`, `src/stripe-subscriptions.js`, `src/monitor-scheduler.js`: card

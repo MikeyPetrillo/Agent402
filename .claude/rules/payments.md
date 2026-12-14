@@ -105,7 +105,7 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   `/__operator/tool-failures.json`. A claim is renewed while its run is in flight and released when
   the run ends; `IDEM_INFLIGHT_MAX_MS` (default 2 hours, at least 1000) bounds how long one is held
   for a run whose response never ends (`src/idempotency-store.js`).
-- **Credits holds:** a credits hold is debited on a final 200 and released otherwise; one whose buyer
+- **Credits holds:** a credits hold is debited on a final success (200 to 399, the answers x402 settles: `src/chargeable-answer.js`, `scripts/test-chargeable-answer.js`) and released otherwise; one whose buyer
   left before the first byte is decided when the response ends, and one nothing ends is released after
   `CREDITS_ABANDONED_HOLD_MS` (default 10 minutes). A running request keeps its hold fresh against
   that sweep for at most `CREDITS_HOLD_REFRESH_MAX_MS` (default 6 hours, never under the abandoned
@@ -931,7 +931,7 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   payer and voucher signer (`relayPayerScreen`), validates, applies the caps, then holds the price.
   Money path: the hold is one store update that accepts the voucher and adds the price to `spent`
   (a content voucher must raise the accepted total, so a credential sent twice buys once; two calls
-  at once cannot spend the same headroom); a final 200 keeps it, any other final answer credits it
+  at once cannot spend the same headroom); a final success (`src/chargeable-answer.js`) keeps it, any other final answer credits it
   back once (`creditMppSessionCall`, idempotency key per call), and a credit the channel cannot take
   is booked owed under `mpp-session-credit:<uuid>`. Settlement submits the largest accepted voucher
   at or below `spent`, so a hold given back is never collected. A hang-up before the first byte

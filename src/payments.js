@@ -97,7 +97,6 @@ import { svmPaymentAuthority, isSvmNetwork } from "./svm-payer.js";
 import { mcpX402Dispatch, mcpX402Knows } from "./mcp-x402-routes.js";
 import { batchSettlementRequested, batchNetworksWanted, batchNetworksListed, batchStoreMode, makeBatchStores, selectBatchNetworks, newBatchScheme, setBatchOffer, startBatchManagers, batchIntervals } from "./batch-settlement.js";
 import { blockedWalletAmong } from "./wallet-blocklist-extra.js";
-import { isChargeableAnswer } from "./chargeable-answer.js";
 import { paymentNonceShapeRefusal, NONCE_SHAPE_REASON } from "./payment-nonce-shape.js";
 import { rememberHint as rememberNonceHint } from "./verify-hint.js";
 
@@ -3265,10 +3264,6 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   // gate. A run that ends with no settle (an error answer, a thrown handler,
   // a later refusal, an aborted settle) gives its place back at once.
   server.onVerifiedPaymentCanceled(passingHook(HOOK_NAMES.uptoGasEnd, uptoGasRunCanceled(uptoGasBudget)));
-  // The installed middleware settles any answer under 400; the one rule every
-  // rail charges by is a final 200 (src/chargeable-answer.js), so an answer
-  // from 201 to 399 is not settled here either.
-  registerChargeableAnswerSettleHook(server);
   // A signed nonce not in its rail's one shape (src/payment-nonce-shape.js)
   // is refused before verify, uncharged, so the replay identity never
   // depends on what a facilitator checks.
@@ -4329,16 +4324,6 @@ export function registerNonceShapeHook(server) {
     try { rememberNonceHint(ctx?.paymentPayload, { reason: "invalid-payment-nonce", retry: "rebuild-payment", hint: message }); } catch { /* the words never decide a payment */ }
     return { abort: true, reason: NONCE_SHAPE_REASON, message };
   }, { reason: NONCE_SHAPE_REASON, message: `This payment's nonce could not be read. ${NOT_CHARGED}` }));
-}
-
-export function registerChargeableAnswerSettleHook(server) {
-  server.onBeforeSettle(passingHook(HOOK_NAMES.chargeableAnswer, (ctx) => {
-    const req = ctx?.transportContext?.request?.adapter?.req;
-    const status = req?.res?.statusCode;
-    // Unreadable (a vendor bump moved the request): settle as before.
-    if (!Number.isInteger(status) || isChargeableAnswer(status)) return;
-    return { abort: true, reason: "answer_not_chargeable", message: `Only a 200 answer is charged; this answer was ${status}. ${NOT_CHARGED}` };
-  }));
 }
 
 export function registerClientGoneSettleHook(server) {
