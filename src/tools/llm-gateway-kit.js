@@ -820,11 +820,11 @@ export const RETIRING_MODELS = Object.freeze({
   // nano; pinned in test-llm-gateway. The tier lists no longer name these
   // ids (/v1/models advertises the successors); `keepOn` is what keeps each
   // id, and every id of its family, admitted on the tiers that listed it.
-  // `asItself` holds the flex and reasoning-effort rows that apply while an
-  // id is still served as itself (flexEligible, reasoningProfile).
+  // gpt-5-nano's asItself flex and effort rows ended with its date and were
+  // dropped 2026-12-13; every id here is served by its successor.
   "openai/gpt-5": { until: "2026-12-11", use: "openai/gpt-6.1-sol", asItselfUntil: true, keepOn: ["v1-chat-premium", "v1-chat-metered"] },
   "openai/gpt-5-mini": { until: "2026-12-11", use: "openai/gpt-6.1-terra", asItselfUntil: true },
-  "openai/gpt-5-nano": { until: "2026-12-11", use: "openai/gpt-6-luna", asItselfUntil: true, keepOn: ["v1-chat-nano", "v1-chat", "v1-chat-premium", "v1-chat-metered"], asItself: { flex: true, efforts: ["minimal", "low", "medium", "high"], mandatory: true } },
+  "openai/gpt-5-nano": { until: "2026-12-11", use: "openai/gpt-6-luna", asItselfUntil: true, keepOn: ["v1-chat-nano", "v1-chat", "v1-chat-premium", "v1-chat-metered"] },
   "openai/gpt-5-pro": { until: "2026-12-11", use: "openai/gpt-6.1-sol-pro", asItselfUntil: true },
   "openai/o3": { until: "2026-12-11", use: "openai/gpt-6.1-sol", asItselfUntil: true, keepOn: ["v1-chat-premium", "v1-chat-metered"] },
   "openai/o3-pro": { until: "2026-12-11", use: "openai/gpt-6.1-sol-pro", asItselfUntil: true },
@@ -871,6 +871,8 @@ export const RETIRING_MODELS = Object.freeze({
   // page names, priced by its own row. The pro and premium lists no longer
   // name it; `keepOn` keeps it admitted where it was, and `asItself` holds
   // its flex endpoint and mandatory reasoning efforts until the date.
+  // KEEP until the date: drop its asItself rows only after 2026-12-15, once
+  // one live substituted call is read (test-dated-rows warns from that day).
   "google/gemini-4-argon": { until: "2026-12-15", use: "google/gemini-4-neon", asItselfUntil: true, keepOn: ["v1-chat-pro", "v1-chat-premium", "v1-chat-metered"], asItself: { flex: true, efforts: ["low", "medium", "high"], mandatory: true } },
 });
 let retiringClock = () => Date.now();
@@ -2842,7 +2844,6 @@ export const REASONING_MODELS = [
   // `prefix` rows match a whole family. Exact by default: a loose prefix
   // silently pulled in google/gemini-3.1-flash-lite-IMAGE, a different model
   // with a different effort set (caught by the live guard on first run).
-  // gpt-5-nano's row is its RETIRING_MODELS asItself entry until 2026-12-11.
   // `mandatory: true` marks a model the live catalog lists with reasoning
   // mandatory: upstream refuses `reasoning: { enabled: false }` (and effort
   // "none") with a 400, so a caller that wants the least reasoning sends the

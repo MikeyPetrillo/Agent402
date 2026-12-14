@@ -2482,7 +2482,7 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
   try {
     K.setRetiringClockForTest(() => Date.parse("2026-12-10T23:59:59Z"));
     for (const [id, tiers] of Object.entries(want)) ok(homes(id) === tiers, `before 2026-12-11 ${id} is admitted on ${tiers} (got ${homes(id)})`);
-    ok(K.flexEligible("openai/gpt-5-nano") && K.reasoningProfile("openai/gpt-5-nano")?.id === "openai/gpt-5-nano" && JSON.stringify(K.defaultReasoningFor("openai/gpt-5-nano", "v1-chat-nano")) === '{"effort":"minimal"}', "before 2026-12-11 gpt-5-nano keeps its flex attempt and its effort row");
+    ok(!K.RETIRING_MODELS["openai/gpt-5-nano"].asItself && !K.flexModelIds().some(family) && !K.reasoningRows().some((r) => family(r.id || r.prefix)), "gpt-5-nano's asItself rows are dropped: no flex or effort row names a gpt-5 or o3 id, on any date");
     ok(!modelsList().data.some((m) => family(m.id)), "/v1/models advertises no gpt-5 or o3 family id");
     K.setRetiringClockForTest(() => Date.parse("2026-12-11T00:00:00Z"));
     // No home is lost; a tier gained on the day is one that lists the
