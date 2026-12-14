@@ -9,7 +9,7 @@ Older releases, v2.11.0 and earlier, are in
 
 ## Unreleased
 
-### 2026-12-13 (Premium model update)
+### 2026-12-13 (Premium model and web answer updates)
 Gateway:
 - The premium tier serves openai/gpt-6.2-sol and gpt-6.2-sol-pro in place of
   gpt-5.6-sol; a call naming gpt-5.6-sol or gpt-5.6-sol-pro is served by its 6.2
@@ -18,6 +18,11 @@ Gateway:
 - A priority call (`service_tier: "priority"`) on gpt-6.2-sol through
   /v1/premium is priced at the rate of that model's dearest priority endpoint,
   so a long prompt there may get a smaller max_tokens.
+Tools:
+- `answer` holds `max_tokens` itself: an answer longer than the cap (counted at
+  four characters per token, at most 4096 tokens) is cut at a word boundary and
+  carries `truncated: true` and `maxTokens`, and a citation past the cut is left
+  out; an answer under the cap is served as before.
 
 ### 2026-12-13 (Research retrieval)
 Tools:

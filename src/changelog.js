@@ -97,10 +97,11 @@ const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
     date: "2026-12-13",
-    title: "Premium model update",
+    title: "Premium model and web answer updates",
     items: [
       "Gateway: The premium tier serves openai/gpt-6.2-sol and gpt-6.2-sol-pro in place of gpt-5.6-sol; a call naming gpt-5.6-sol or gpt-5.6-sol-pro is served by its 6.2 twin, the swap named, and gpt-5-codex, gpt-5-chat-latest and gpt-5-chat are now served by gpt-6.2-sol.",
       "Gateway: A priority call (`service_tier: \"priority\"`) on gpt-6.2-sol through /v1/premium is priced at the rate of that model's dearest priority endpoint, so a long prompt there may get a smaller max_tokens.",
+      "Tools: `answer` holds `max_tokens` itself: an answer longer than the cap (counted at four characters per token, at most 4096 tokens) is cut at a word boundary and carries `truncated: true` and `maxTokens`, and a citation past the cut is left out; an answer under the cap is served as before.",
     ],
   },
   {

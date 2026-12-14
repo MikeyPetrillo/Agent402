@@ -129,6 +129,38 @@ for (const [slug, args, label] of [
     for (const bad of ["<usage>{not json</usage>", "<usage>", usage("x")]) { globalThis.fetch = say(`ok.${bad}`); await h("answer")({ q: "what is x402" }); }
     await new Promise((r) => setTimeout(r, 50));
     ok(answerUsageReport().calls === 2, "answer usage: a tag that does not parse, or names no figure, records nothing and the call is answered");
+
+    // The served cap: the upstream documents no output cap, so the route holds
+    // max_tokens itself (four characters per token), reads the stream to its
+    // end and still meters the usage tag that comes after the cut.
+    {
+      const { answerAccumulator, ANSWER_MAX_TOKENS, ANSWER_CHARS_PER_TOKEN } = await import("../src/tools/search.js");
+      const cite = (n) => `<citation>${JSON.stringify({ url: `https://example.org/${n}`, snippet: "s", number: n })}</citation>`;
+      const frames = (deltas) => sse(deltas.map((d) => `data: ${JSON.stringify({ choices: [{ delta: { content: d } }] })}\n`).join("") + "data: [DONE]\n");
+      const word = "alpha beta gamma delta ";
+      let sent = null;
+      const stream = frames([word.repeat(5), cite(1), word.repeat(40), cite(2), word.repeat(40), usage(5)]);
+      globalThis.fetch = async (url, init) => { sent = JSON.parse(init.body); return stream(); };
+      const cut = await h("answer")({ q: "what is x402", max_tokens: 64 });
+      ok(cut.truncated === true && cut.maxTokens === 64 && cut.answer.length <= 64 * ANSWER_CHARS_PER_TOKEN && cut.answer.length > 64 * ANSWER_CHARS_PER_TOKEN * 0.7, `answer: a long answer is cut at the caller's cap and says so in fields (${cut.answer.length} chars)`);
+      ok(/(?:alpha|beta|gamma|delta)$/.test(cut.answer), "answer: the cut lands on a word boundary");
+      ok(cut.citations.length === 1 && cut.citations[0].url === "https://example.org/1", "answer: a citation past the cut is left out, one before it is kept");
+      ok(sent?.max_tokens === 64, "answer: the cap still rides upstream as a hint");
+      const rep3 = await settled(3);
+      ok(rep3.calls === 3 && Math.abs(rep3.averageUsd - 11 / 3) < 1e-3, `answer: the usage tag after the cut is still metered (${JSON.stringify(rep3)})`);
+      globalThis.fetch = frames(["x402 is a payment protocol.", cite(1)]);
+      const whole = await h("answer")({ q: "what is x402" });
+      ok(whole.answer === "x402 is a payment protocol." && !("truncated" in whole) && !("maxTokens" in whole) && whole.citations.length === 1, "control: an answer under the cap is served whole with no truncated field");
+      globalThis.fetch = async (url, init) => { sent = JSON.parse(init.body); return frames(["ok"])(); };
+      await h("answer")({ q: "what is x402" });
+      ok(sent?.max_tokens === ANSWER_MAX_TOKENS, "answer: with no max_tokens the route's most is the cap and the hint");
+      const acc = answerAccumulator(10);
+      acc.push("0123456789abc"); acc.push(`${cite(3)}more`); acc.push(usage(1));
+      ok(acc.truncated && acc.content === `0123456789${usage(1)}`, "answerAccumulator: text past the cap and citations after it are dropped; the usage tag is kept");
+      const acc2 = answerAccumulator(10);
+      acc2.push(`ab${cite(4)}cd`);
+      ok(!acc2.truncated && acc2.content === `ab${cite(4)}cd`, "control: text and tags under the cap are kept as sent");
+    }
   } finally {
     globalThis.fetch = realFetch;
     if (realKey === undefined) delete process.env.BRAVE_API_KEY; else process.env.BRAVE_API_KEY = realKey;
