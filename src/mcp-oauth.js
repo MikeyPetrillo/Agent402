@@ -614,7 +614,8 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
     const siteOrigin = (() => { try { return new URL(baseUrl).origin; } catch { return ""; } })();
     const noStore = (res) => res.set("Cache-Control", "no-store").set("Pragma", "no-cache").set("X-Robots-Tag", "noindex, nofollow");
     const cors = (res) => res.set("Access-Control-Allow-Origin", "*").set("Access-Control-Allow-Headers", "Content-Type, Authorization, MCP-Protocol-Version").set("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-    const oauthErr = (res, status, error, description) => noStore(res).status(status).json({ error, ...(description ? { error_description: description } : {}) });
+    const oauthErrOf = (res, status, error, description) => noStore(res).status(status).json({ error, ...(description ? { error_description: description } : {}) });
+    const oauthErr = oauthErrOf;
     const busy = (res) => { noStore(res).set("Retry-After", "60"); return res.status(429).json({ error: "invalid_request", error_description: "Too many requests. Try again later." }); };
     const resourceMeta = (resource) => ({ resource, authorization_servers: [baseUrl], scopes_supported: [SCOPE], bearer_methods_supported: ["header"], resource_name: "Agent402 MCP connector", resource_documentation: resource === `${baseUrl}${CLAUDE_DIRECTORY_PATH}` ? `${baseUrl}${CLAUDE_DIRECTORY_DOCS_PATH}` : `${baseUrl}/llms.txt` });
     const challenge = (path, invalid) => `Bearer realm="agent402", resource_metadata="${baseUrl}/.well-known/oauth-protected-resource${path}", scope="${SCOPE}"${invalid ? ', error="invalid_token"' : ""}`;
@@ -1004,7 +1005,18 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
       cors(res);
       const b = req.body && typeof req.body === "object" ? req.body : {};
       const clientId = str(b.client_id, 40);
-      if (await over("token", netKey(clientIp(req)), cfg.tokenPerIp()) || (clientId && await over("token-client", clientId, cfg.tokenPerIp()))) return busy(res);
+      // Every request counts per network. A failed one also counts against
+      // the app it names, per network: the client_id is public, so a
+      // stranger's failures never refuse the app's own refresh or code
+      // exchange from another network, and guesses from one network stay
+      // bounded by both counters.
+      const net = netKey(clientIp(req));
+      const clientNet = clientId ? `${clientId}|${net}` : null;
+      if (await over("token", net, cfg.tokenPerIp()) || (clientNet && await get("token-client", clientNet) >= cfg.tokenPerIp())) return busy(res);
+      const oauthErr = async (res, status, error, description) => {
+        if (clientNet && status !== 503) await add("token-client", clientNet, 1, cfg.windowMs()).catch(() => {});
+        return oauthErrOf(res, status, error, description);
+      };
       if (!clientId || !CLIENT_RE.test(clientId)) return oauthErr(res, 401, "invalid_client", "client_id is required.");
       const gt = b.grant_type;
       let out = null;
