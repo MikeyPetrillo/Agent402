@@ -608,8 +608,16 @@ function persistedTokenJobs(wf, file) {
   const dReads = readsOf(deploy);
   ok(dReads.every((r) => r.scope === "step"), `deploy.yml: the data keys are read at step scope only${dReads.filter((r) => r.scope !== "step").map((r) => ` (${r.secret} at ${r.scope} scope${r.job ? ` in ${r.job}` : ""})`).join("")}`);
   const KEYED_STEP = "Start server in free mode (the strict sweep's server; the CI data keys)";
-  const keyedSteps = [...new Set(dReads.map((r) => `${r.job}: ${r.step}`))];
-  ok(keyedSteps.length === 1 && keyedSteps[0] === `test-sweeps: ${KEYED_STEP}`, `deploy.yml: only the strict sweep's server step reads the data keys (${keyedSteps.join("; ") || "none"})`);
+  // The strict sweep's runner holds the CI CoinGecko key under a name of its
+  // own, for its keyed outage read only (scripts/lib/upstream-outage.js
+  // keyedMarkedSourceReads), never as a server's key variable.
+  const RUNNER_STEP = "Non-metered paid examples (strict — 502/503/504 fail; NETWORK leniency hole)";
+  const runnerReads = dReads.filter((r) => r.job === "test-sweeps" && r.step === RUNNER_STEP);
+  ok(runnerReads.length === 1 && runnerReads[0].secret === "COINGECKO_CI_API_KEY" && runnerReads[0].as === "OUTAGE_READ_COINGECKO_API_KEY"
+    && /^\$\{\{ secrets\.COINGECKO_CI_API_KEY \}\}$/.test(String(runnerReads[0].st.env.OUTAGE_READ_COINGECKO_API_KEY)) && !/OUTAGE_READ_COINGECKO_API_KEY/.test(String(runnerReads[0].st.run || "")),
+    `the strict sweep's runner step reads only the CI CoinGecko key, as OUTAGE_READ_COINGECKO_API_KEY, and its run line never names it (${runnerReads.map((r) => `${r.secret} as ${r.as}`).join("; ") || "none"})`);
+  const keyedSteps = [...new Set(dReads.filter((r) => !runnerReads.includes(r)).map((r) => `${r.job}: ${r.step}`))];
+  ok(keyedSteps.length === 1 && keyedSteps[0] === `test-sweeps: ${KEYED_STEP}`, `deploy.yml: only the strict sweep's server step reads the data keys as a server's key variables (${keyedSteps.join("; ") || "none"})`);
   const keyed = deploy.jobs?.["test-sweeps"]?.steps?.find((st) => st.name === KEYED_STEP);
   ok(Boolean(keyed), "test-sweeps holds the keyed server step");
   if (keyed) {

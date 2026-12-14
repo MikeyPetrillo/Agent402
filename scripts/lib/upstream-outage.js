@@ -363,9 +363,11 @@ export function readContentWords(status, text) {
 //
 // If the source answers the runner, the tool failing is ours and it fails.
 // An answer without the mark is graded by the other rules here. A keyed
-// source (a provider's keyed lane) has no read here: the runner holds no key,
-// and a keyless read of a keyed host is refused by design, so a tool whose
-// only declared hosts are keyed is never excused by its mark.
+// source (a provider's keyed lane) has no keyless read: a keyless read of a
+// keyed host is refused by design. It is read only with a key of the
+// runner's OWN (keyedMarkedSourceReads below: OUTAGE_READ_ALCHEMY_API_KEY,
+// OUTAGE_READ_COINGECKO_API_KEY), never the server's; without one, a tool
+// whose only declared hosts are keyed is never excused by its mark.
 const jsonOf = (text) => { try { return JSON.parse(text); } catch { return undefined; } };
 /** A keyless EVM lane's read: a JSON-RPC eth_chainId POSTed to the lane, which
  *  any EVM node answers with the chain's id. */
@@ -466,19 +468,72 @@ export const MARKED_SOURCE_READS = Object.freeze({
     answers: (text) => { try { const j = JSON.parse(text); return !j?.error && Array.isArray(j?.query?.search); } catch { return false; } },
   },
 });
+
+// THE KEYED LANES' READS. The keyed provider's lanes the tools declare
+// (wallet-balances' EVM and Solana lanes, src/tools/wallet-balances-rpc.js;
+// the chain and x402 tools' keyed EVM lanes; scripts/test-source-outage-marks.js
+// holds this list to every keyed lane a converted tool declares) and
+// CoinGecko's keyed host (src/tools/coingecko-endpoint.js
+// CG_PRO_BASE) are read with a key the RUNNER holds under a name of its own,
+// so no sweep reads a server's key and a runner without one reads nothing
+// here. The read is the same fixed request as a keyless lane's (eth_chainId,
+// getSlot, the ping); the key rides in the URL path or a header, and a
+// verdict names the host and the kind of read only, never the URL
+// (markedReadWords), as the failure log does for every keyed request.
+export const ALCHEMY_KEYED_LANES = Object.freeze({
+  ...Object.fromEntries(["base-mainnet", "eth-mainnet", "base-sepolia", "polygon-mainnet", "arb-mainnet", "opt-mainnet",
+    "celo-mainnet", "avax-mainnet", "sei-mainnet", "arc-mainnet", "robinhood-mainnet"].map((sub) => [`${sub}.g.alchemy.com`, "evm"])),
+  "solana-mainnet.g.alchemy.com": "svm", "solana-devnet.g.alchemy.com": "svm",
+});
+const solanaSlotRead = (url) => ({
+  url,
+  method: "POST",
+  body: { jsonrpc: "2.0", id: 1, method: "getSlot" },
+  answers: (text) => Number.isInteger(jsonOf(text)?.result),
+});
+const KEY_SHAPE = /^[A-Za-z0-9_-]{8,128}$/;
+/** The keyed lanes' reads the runner can make with its own keys (none
+ *  without them; a key of another shape reads nothing). */
+export function keyedMarkedSourceReads(env = process.env) {
+  const out = {};
+  const alchemy = String(env.OUTAGE_READ_ALCHEMY_API_KEY || "").trim();
+  if (KEY_SHAPE.test(alchemy)) {
+    for (const [host, kind] of Object.entries(ALCHEMY_KEYED_LANES)) {
+      const url = `https://${host}/v2/${alchemy}`;
+      out[host] = { ...(kind === "evm" ? evmLaneRead(url) : solanaSlotRead(url)), keyed: true };
+    }
+  }
+  const cg = String(env.OUTAGE_READ_COINGECKO_API_KEY || "").trim();
+  if (KEY_SHAPE.test(cg)) {
+    out["pro-api.coingecko.com"] = {
+      url: "https://pro-api.coingecko.com/api/v3/ping",
+      method: "GET",
+      headers: { "x-cg-pro-api-key": cg },
+      keyed: true,
+      answers: (text) => typeof jsonOf(text)?.gecko_says === "string",
+    };
+  }
+  return Object.freeze(out);
+}
+/** Every marked source's read this runner can make: the keyless ones and,
+ *  with the runner's own keys, the keyed lanes'. */
+export function markedSourceReads(env = process.env) {
+  return Object.freeze({ ...MARKED_SOURCE_READS, ...keyedMarkedSourceReads(env) });
+}
 const MARKED_STATUSES = new Set([502, 503, 504]);
 /** True when the answer is a 502, 503 or 504 that marks its source's outage. */
 export function isMarkedOutage(status, body) {
   return MARKED_STATUSES.has(status) && body?.sourceOutage === true;
 }
 /** What the runner's read is, for a verdict's words. */
-const markedReadWords = (entry) => (entry.body?.method ? `JSON-RPC ${entry.body.method} call` : `${entry.method || "GET"} read`);
-/** The runner's own keyless read of a marked source: true when it FAILS (no
+const markedReadWords = (entry) => `${entry.keyed ? "keyed " : ""}${entry.body?.method ? `JSON-RPC ${entry.body.method} call` : `${entry.method || "GET"} read`}`;
+/** The runner's own read of a marked source (keyless, or keyed with the
+ *  runner's own key; its error is never printed): true when it FAILS (no
  *  answer within 10 s, 429, 500 and above, or an answer `answers` refuses). */
 export async function directMarkedReadFails(entry) {
   try {
     const post = entry.method === "POST";
-    const res = await fetch(entry.url, { method: post ? "POST" : "GET", headers: { "User-Agent": RUNNER_UA, Accept: "application/json", ...(post ? { "Content-Type": "application/json" } : {}) }, ...(post ? { body: JSON.stringify(entry.body) } : {}), signal: AbortSignal.timeout(10_000) });
+    const res = await fetch(entry.url, { method: post ? "POST" : "GET", headers: { "User-Agent": RUNNER_UA, Accept: "application/json", ...(post ? { "Content-Type": "application/json" } : {}), ...(entry.headers || {}) }, ...(post ? { body: JSON.stringify(entry.body) } : {}), signal: AbortSignal.timeout(10_000) });
     let text = "";
     try { text = await res.text(); } catch { /* the status is still evidence */ }
     if (res.status >= 500 || res.status === 429) return true;
@@ -513,7 +568,7 @@ async function markedOutageVerdict({ slug, root, readMarkedFails, markedReads, t
 /** The verdict on a failed answer: { verdict: "upstream", evidence } when the
  *  conditions above hold (an outage, or an access refusal the runner is given
  *  too), else { verdict: "fail", reason }. */
-export async function upstreamOutageVerdict({ slug, shapeSlug = slug, status, body, refused = accessRefusalStatus(status, body), t0, t1, logPath = upstreamFailureLogPath(), readFails = directReadFails, readStatus = directReadStatus, readAnswer = directReadAnswer, root = ROOT, reads = RUNNER_SOURCE_READS, readMarkedFails = directMarkedReadFails, markedReads = MARKED_SOURCE_READS }) {
+export async function upstreamOutageVerdict({ slug, shapeSlug = slug, status, body, refused = accessRefusalStatus(status, body), t0, t1, logPath = upstreamFailureLogPath(), readFails = directReadFails, readStatus = directReadStatus, readAnswer = directReadAnswer, root = ROOT, reads = RUNNER_SOURCE_READS, readMarkedFails = directMarkedReadFails, markedReads = markedSourceReads() }) {
   if (!refused && isMarkedOutage(status, body)) return markedOutageVerdict({ slug, root, readMarkedFails, markedReads, t0, t1, logPath });
   if (!refused && !isUpstreamErrorShape(status, body)) return { verdict: "fail", reason: "not an upstream-error answer" };
   const hosts = upstreamHostsForSlug(slug, root);

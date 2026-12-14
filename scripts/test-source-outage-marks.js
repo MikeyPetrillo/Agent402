@@ -25,7 +25,7 @@ import { SANCTIONS_TOOLS, loadSanctions, __resetSanctionsForTests } from "../src
 import { __resetSdnListForTests, SDN_LIST_DEFAULT_URL } from "../src/ofac-sdn.js";
 import { treasuryArchiveUrl } from "../src/tools/us-macro-series.js";
 import { CG_DEMO_BASE, CG_API_HOSTS } from "../src/tools/coingecko-endpoint.js";
-import { MARKED_SOURCE_READS, EVM_LANE_URLS, RUNNER_SOURCE_READS, upstreamHostsForSlug, declaresUpstreamHosts } from "./lib/upstream-outage.js";
+import { MARKED_SOURCE_READS, EVM_LANE_URLS, RUNNER_SOURCE_READS, upstreamHostsForSlug, declaresUpstreamHosts, keyedMarkedSourceReads } from "./lib/upstream-outage.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 let failed = 0;
@@ -194,7 +194,10 @@ try {
       }
     }
     ok(gaps.length === 0, `each converted tool declares its hosts, every keyless one with a runner read and no keyed one with any${gaps.length ? `: ${gaps.join("; ")}` : ""}`);
-    ok([...upstreamHostsForSlug("wallet-balances")].every(keyed), "wallet-balances reads keyed lanes only, so its mark is never excused");
+    ok([...upstreamHostsForSlug("wallet-balances")].every(keyed), "wallet-balances reads keyed lanes only, which no keyless read reaches");
+    const keyedReads = keyedMarkedSourceReads({ OUTAGE_READ_ALCHEMY_API_KEY: "runnerOwnKey0123456789", OUTAGE_READ_COINGECKO_API_KEY: "runnerOwnKey0123456789" });
+    const keyedGaps = converted.flatMap((slug) => [...upstreamHostsForSlug(slug)].filter((h) => keyed(h) && !Object.hasOwn(keyedReads, h)).map((h) => `${slug}: ${h}`));
+    ok(keyedGaps.length === 0 && Object.keys(keyedMarkedSourceReads({})).length === 0, `each keyed lane a converted tool declares has a read with the runner's OWN key, and none without one${keyedGaps.length ? `: ${keyedGaps.join("; ")}` : ""}`);
     ok(upstreamHostsForSlug("crypto-price").has("api.hyperliquid.xyz") && CG_API_HOSTS.every((h) => upstreamHostsForSlug("crypto-price").has(h)), "crypto-price's declaration spreads CoinGecko's named hosts beside its check's host");
 
     // The lane lists are the kits' own.

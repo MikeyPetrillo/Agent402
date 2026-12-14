@@ -255,7 +255,10 @@ LLC: credit the entity, never a personal name.
   neither list and fails one that egresses). A tool that reads its upstream through another module (a
   shared read helper, or other tools' handlers as a bundle product does) writes the hosts in its own
   definition as a literal `upstreamHosts: [...]`; a sweep excuses its upstream's refusal only against
-  the runner's direct read of a declared host (`scripts/lib/upstream-outage.js`). A tool whose data is a
+  the runner's direct read of a declared host (`scripts/lib/upstream-outage.js`). A keyed lane (the
+  keyed provider's RPC lanes, CoinGecko's keyed host) is read only with the runner's OWN key,
+  `OUTAGE_READ_ALCHEMY_API_KEY` and `OUTAGE_READ_COINGECKO_API_KEY` (unset = no keyed read; CI hands
+  the strict sweep's runner the CI CoinGecko key under the second name), never a server's. A tool whose data is a
   DNS zone it queries declares it as `upstreamDns: [...]`; a resolver failure is excused only when the
   runner's own read of the same name fails too.
 - A skill pack (`src/tools/skill-runner.js`) declares, as a literal `upstreamHosts` beside its mode, the hosts
