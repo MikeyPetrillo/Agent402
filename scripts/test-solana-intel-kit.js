@@ -697,6 +697,16 @@ try {
   const SECRET_BODY = "UPSTREAM-SECRET-DETAIL-xyz";
   stub(() => Promise.resolve(textRes(SECRET_BODY, 429)));
   await throws(h("sol-token-safety")({ mint: JUP }), 503, "429 -> 503");
+  {
+    // The source's own refusal is attributed upstream (its status rides out,
+    // and error tracking does not report it as an exception of ours).
+    stub(() => Promise.resolve(textRes(SECRET_BODY, 429)));
+    let e = null; try { await h("sol-token-pairs")({ mint: JUP }); } catch (x) { e = x; }
+    ok(e?.statusCode === 503 && e.attribution === "upstream" && e.upstreamStatus === 429 && e.throttled === true, `a DexScreener 429 is attributed upstream with its status (${e?.statusCode} ${e?.attribution} ${e?.upstreamStatus})`);
+    stub(() => Promise.resolve(textRes(SECRET_BODY, 500)));
+    e = null; try { await h("sol-token-pairs")({ mint: JUP }); } catch (x) { e = x; }
+    ok(e?.statusCode === 502 && e.attribution === "upstream" && e.upstreamStatus === 500, `an upstream 5xx is attributed upstream with its status (${e?.statusCode} ${e?.attribution})`);
+  }
   stub(() => Promise.resolve(textRes(SECRET_BODY, 500)));
   await throws(h("sol-token-report")({ mint: JUP }), 502, "500 -> 502");
   stub(() => Promise.resolve(textRes(SECRET_BODY, 503)));

@@ -114,6 +114,20 @@ const keysOnlyFrom = (o, allowed) => Object.keys(o).every((k) => allowed.include
   const distinct = [() => { throw new RangeError("a"); }, () => { throw new SyntaxError("b"); }, () => { throw new EvalError("c"); }].map((f) => { try { f(); } catch (e) { return e; } });
   ok(distinct.filter((e) => obs.captureServerException(e)).length === 2, "the exception hourly ceiling holds");
 
+  // Expected refusals are not exceptions: an outside party's own answer, or a
+  // refusal under one of our ceilings that the throw marks. Each kind gets a
+  // distinct stack so the fingerprint window cannot be what drops it.
+  obs._resetObservabilityForTest({ env: { POSTHOG_AI_EVENTS: "on", POSTHOG_EXCEPTIONS: "on" } });
+  const tagged = (fields) => Object.assign(new Error(`refusal ${Math.random()}`), fields, { stack: `Error: x\n    at f${Math.random().toString(36).slice(2)} (/app/src/a.js:1:1)` });
+  ok(obs.captureServerException(tagged({ attribution: "upstream", sellerFault: true }), { source: "tool", slug: "route-execute", status: 502 }) === false, "a seller's refusal of a paid retry (attribution upstream) is not sent");
+  ok(obs.captureServerException(tagged({ attribution: "upstream", upstreamStatus: 429, throttled: true }), { source: "tool", slug: "sol-token-pairs", status: 503 }) === false, "a source's rate limit (attribution upstream) is not sent");
+  ok(obs.captureServerException(tagged({ attribution: "upstream-access" }), { source: "tool", slug: "x", status: 502 }) === false, "a host that refuses our egress (upstream-access) is not sent");
+  ok(obs.captureServerException(tagged({ expectedRefusal: true }), { source: "tool", slug: "attest", status: 503 }) === false, "a refusal under our own ceiling (expectedRefusal) is not sent");
+  ok(obs.captureServerException(tagged({ attribution: "ours" }), { source: "tool", slug: "x", status: 500 }) === true, "control: a failure attributed to us is sent");
+  ok(obs.captureServerException(tagged({}), { source: "tool", slug: "x", status: 500 }) === true, "control: an unmarked tool 5xx is sent");
+  ok(obs.captureServerException(tagged({ expectedRefusal: "yes", attribution: "unknown" }), { source: "tool", slug: "x", status: 500 }) === true, "control: only expectedRefusal === true and the two upstream words count");
+  ok(obs.captureServerException(tagged({ attribution: "upstream" }), { source: "unhandledRejection" }) === true, "control: an unhandled rejection is sent whatever it carries");
+
   obs._resetObservabilityForTest({ env: { POSTHOG_AI_EVENTS: "on", POSTHOG_EXCEPTIONS: "on" } });
   sent.length = 0;
   obs.noteWebBotAuth({ agent: "https://agent.example.test/.well-known/http-message-signatures-directory", verified: true, reason: "ok" });
