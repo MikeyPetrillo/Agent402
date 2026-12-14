@@ -39,6 +39,11 @@ Older releases, v2.11.0 and earlier, are in
   Company and Status are rows of the tap menu and links in every page's
   footer, and Pricing and Live close the bar.
 
+### Security headers
+- On a page that loads Google Analytics, the page policy lets the Google tag
+  reach its own diagnostics path and no other path on the tag's host, so a
+  loaded tag meets no refused connection.
+
 ## v2.28.4 - 2026-12-13
 
 ### 2026-12-13 (UK company register)
