@@ -35,6 +35,7 @@ import { notChargedOn } from "../not-charged.js";
 import { listingInjectionFinding, readsAsRoutingDirective } from "../listing-screen.js";
 import { screenTexts, screenText } from "../listing-screen-offload.js";
 import { splitPayees } from "../payee-proof.js";
+import { offerForServe, offerTokensForEnvelope } from "../mpp-seller-screen.js";
 
 const PLAIN = (v) => (v === undefined ? null : v);
 
@@ -714,12 +715,19 @@ export function composeSellerDossier(a) {
   const solanaBlock = solana
     ? { source: "Solana SPL leaderboard (USDC credits, ours)", credits: solana.credits ?? 0, payers: solana.payers ?? 0, note: "read at pay time by the router; never folded into the Base gate" }
     : { source: "Solana SPL leaderboard", observed: false };
+  const mppOffers = mpp && Array.isArray(mpp.offers) ? mpp.offers.map(offerForServe) : [];
+  const mppOffersEnv = mppOffers.length ? sellerProvided({ offers: mpp.offers.map((o, i) => offerTokensForEnvelope(o, mppOffers[i])).filter(Boolean) }) : null;
   const mppBlock = mpp
     ? {
         source: "MPP index + Tempo transfer feed (ours)",
         verified: mpp.verified === true,
         lastProbeOk: mpp.lastProbeOk === true,
-        offers: Array.isArray(mpp.offers) ? mpp.offers.map((o) => ({ method: o.method || null, intent: o.intent || null, recipient: o.recipient || null, currency: o.currency || null, chainId: o.chainId ?? null, amount: o.amount ?? null })) : [],
+        // The offers as the MPP index serves them (offerForServe: each value
+        // from its closed list or grammar, else null), the tokens off those
+        // lists only in the block's seller-provided envelope, held to the
+        // identifier grammars there (servedValueToken).
+        offers: mppOffers.map((o) => o || { method: null, intent: null, recipient: null, currency: null, chainId: null, amount: null }),
+        ...(mppOffersEnv ? { sellerProvided: mppOffersEnv } : {}),
         recipients: Array.isArray(mpp.recipients) ? mpp.recipients.map((r) => ({ recipient: r.recipient, transfers: r.transfers ?? 0, payers: r.payers ?? 0, proven: r.proven === true, routable: r.routable === true })) : [],
       }
     : { source: "MPP index", observed: false };

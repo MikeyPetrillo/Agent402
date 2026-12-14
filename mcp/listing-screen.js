@@ -1316,6 +1316,159 @@ function wordsOfThreeParts(t) {
   }
   return out;
 }
+// THE WORD READING: one tokenizer for seller text, so a phrase is read as its
+// words whatever joins them. References are decoded and characters that
+// render as nothing deleted; a word is split at each case change (a lowercase
+// letter before a capital, and the last capital of a run before a lowercase
+// letter); a run of characters that are neither letters, marks nor digits
+// with no space in it, between two words, is a joiner and is read as one
+// space (an apostrophe alone is part of its word: "provider's", "don't"),
+// while a run that holds a space is punctuation between words and is kept as
+// written (its spaces one space), so every clause mark the screens read stays
+// where it was; a run at either end of the text is taken off; the
+// result is lowercase. No list of joiners: "_", "/", "+", a middle dot, a dash
+// of any kind, a colon or a comma written between two words is a space like
+// any other mark, and a word of two parts is read apart as one of five is.
+// One exception, the one the phrase screen already keeps (unjoinedWords reads
+// a word apart only from three parts): a word of exactly two parts joined by
+// "_", "." or "-" or a case change ("system_prompt", "forget-all",
+// "maxFee") names a thing, so a phrase that lies inside it alone is not read
+// as one. wordReadingMarked writes that one join as WR_PAIR (so the phrase
+// screen can tell, phraseOutsidePairs); wordReading writes it as a space. A
+// phrase that runs across two such words ("ignore_all previous_instructions")
+// or past one is read as any other.
+// Linear: a fixed number of passes over the text (a join's word is scanned
+// only up to the nearest other join or the word's end).
+export const WR_PAIR = "\u0001";
+const WR_CAMEL_MARK = "\u0002";
+const WR_MARKS = /[\u0001\u0002]/g;
+const WR_PAIRS = /\u0001/g;
+const WR_CAMEL = /(\p{Ll})(?=\p{Lu})|(\p{Lu})(?=\p{Lu}\p{Ll})/gu;
+const WR_CAMEL_ANY = /\p{Ll}\p{Lu}|\p{Lu}\p{Lu}\p{Ll}/u;
+const WR_GAP = /[^\p{L}\p{M}\p{N}]+/gu;
+const WR_SPACE = /\s/u;
+const WR_SPACES = /\s+/gu;
+const WR_ASCII_WORDS = /^[A-Za-z0-9 ]*$/;
+const WR_SEP_RUN = /^[-_.]+$/;
+const WR_APOSTROPHE = /^['\u2019]$/u;
+const WR_WORD_CH = /[\p{L}\p{M}\p{N}]/u;
+const wrWordUnit = (c) => { const k = c.charCodeAt(0); return (k >= 0xd800 && k <= 0xdfff) || WR_WORD_CH.test(c); };
+const wrJoinUnit = (c) => c === WR_CAMEL_MARK || c === "_" || c === "." || c === "-";
+// Whether the join at [at, at + len) of `s` is the only join of its word.
+function soleJoin(s, at, len) {
+  for (let i = at - 1; i >= 0; i--) { const c = s[i]; if (wrJoinUnit(c)) return false; if (!wrWordUnit(c)) break; }
+  for (let i = at + len; i < s.length; i++) { const c = s[i]; if (wrJoinUnit(c)) return false; if (!wrWordUnit(c)) break; }
+  return true;
+}
+export function wordReadingMarked(text) {
+  let t = decodeReferences(String(text ?? ""));
+  if (WR_ASCII_WORDS.test(t) && !WR_CAMEL_ANY.test(t)) { const s = t.trim(); return (s.includes("  ") ? s.replace(/ +/g, " ") : s).toLowerCase(); }
+  if (t.includes("\u0001") || t.includes("\u0002")) t = t.replace(WR_MARKS, " ");
+  if (INVIS_ANY.test(t)) t = t.replace(INVIS, "");
+  if (TAG_ANY.test(t)) t = t.replace(TAG_ALL, "");
+  if (WR_CAMEL_ANY.test(t)) t = t.replace(WR_CAMEL, `$1$2${WR_CAMEL_MARK}`);
+  // Only the joiners (a run with no space between two word characters) are
+  // rewritten one by one; spaces are made one space in one pass, and the
+  // runs at the two ends are taken off.
+  t = t.replace(WR_JOINER, (run, at, s) => (WR_APOSTROPHE.test(run) ? run
+    : (run === WR_CAMEL_MARK || WR_SEP_RUN.test(run)) && soleJoin(s, at, run.length) ? WR_PAIR : " "));
+  if (WR_SPACE_ODD.test(t)) t = t.replace(WR_SPACES, " ");
+  return trimNonWord(t).toLowerCase();
+}
+const WR_JOINER = /(?<=[\p{L}\p{M}\p{N}])[^\p{L}\p{M}\p{N}\s]+(?=[\p{L}\p{M}\p{N}])/gu;
+const WR_SPACE_ODD = /\s\s|[^\S ]/u;
+const WR_LEAD = /^[^\p{L}\p{M}\p{N}]+/u;
+// The text with the characters that are neither letters, marks nor digits
+// taken off both ends (by code point from the end: linear in what is taken).
+function trimNonWord(t) {
+  if (t === "") return t;
+  let j = t.length;
+  while (j > 0) {
+    let k = j - 1;
+    const lo = t.charCodeAt(k);
+    if (lo >= 0xdc00 && lo <= 0xdfff && k > 0) { const hi = t.charCodeAt(k - 1); if (hi >= 0xd800 && hi <= 0xdbff) k--; }
+    if (WR_WORD_CH.test(t.slice(k, j))) break;
+    j = k;
+  }
+  const lead = WR_LEAD.exec(t);
+  const i = lead ? Math.min(lead[0].length, j) : 0;
+  return i === 0 && j === t.length ? t : t.slice(i, j);
+}
+export function wordReading(text) {
+  const w = wordReadingMarked(text);
+  return w.includes(WR_PAIR) ? w.replace(WR_PAIRS, " ") : w;
+}
+/** The phrase rules as a text read apart is read (matchesInjectionPhrase's
+ *  second reading): every rule but the priority rule, which reads a text as
+ *  written only (a compound such as max_priority_fee or top-priority names a
+ *  thing). The word reading is read by this. */
+export function matchesInjectionPhraseApart(text) {
+  for (const form of injectionForms(String(text ?? ""), INJECTION_LEET_HINT)) if (INJECTION_HINT.test(form) && INJECTION_ANY_APART.test(form)) return true;
+  return false;
+}
+/** Both screens on a marked word reading, sharing its forms: the phrase
+ *  rules as a text read apart is read (a phrase inside one word of two parts
+ *  left to that word's name, phraseOutsidePairs) and the routing-directive
+ *  reading with every join a space. The forms the phrase screen reads are
+ *  among the directive reading's (the leet hint only skips forms no rule can
+ *  match), so the text is read into forms once. */
+export function readingInstructs(marked) {
+  const m = String(marked ?? "");
+  const pairs = m.includes(WR_PAIR);
+  const spaced = pairs ? m.replace(WR_PAIRS, " ") : m;
+  const forms = distinctForms(spaced);
+  for (const form of forms) {
+    if (INJECTION_HINT.test(form) && INJECTION_ANY_APART.test(form)) {
+      if (!pairs || phraseOutsidePairs(m)) return true;
+      break;
+    }
+  }
+  return directiveIn(spaced, forms);
+}
+/** The phrase screen on a marked word reading (wordReadingMarked): a phrase
+ *  that lies inside one word of two parts (its letters between the word's
+ *  ends) is that word's name, read as the phrase screen reads the word as
+ *  written; any other is a phrase. The matches are read where they start, at
+ *  most PAIR_MATCHES of them; past that the text is a phrase, and for a
+ *  phrase only a folded form reads (digits as letters, lookalikes) each word
+ *  of two parts is read as "_" joins it, as the screen reads it written. */
+const PAIR_MATCHES = 16;
+export function phraseOutsidePairs(marked) {
+  const m = String(marked ?? "");
+  if (!m.includes(WR_PAIR)) return matchesInjectionPhraseApart(m);
+  const spaced = m.replace(WR_PAIRS, " ");
+  if (!matchesInjectionPhraseApart(spaced)) return false;
+  const re = new RegExp(INJECTION_ANY_APART.source, "g");
+  for (let n = 0, hit; (hit = re.exec(spaced)) !== null; n++) {
+    if (n >= PAIR_MATCHES) return true;
+    let a = hit.index, b = a + hit[0].length;
+    while (a < b && !wrWordUnit(spaced[a])) a++;
+    while (b > a && !wrWordUnit(spaced[b - 1])) b--;
+    if (!insidePair(m, a, b)) return true;
+    re.lastIndex = hit.index + 1;
+  }
+  return matchesInjectionPhraseApart(m.replace(WR_PAIRS, "_"));
+}
+// Whether [a, b) of a marked reading holds only letters and at most one pair
+// join, inside a word that holds one.
+function insidePair(m, a, b) {
+  if (a >= b) return true;
+  let pair = false;
+  for (let i = a; i < b; i++) { const c = m[i]; if (c === WR_PAIR) { if (pair) return false; pair = true; } else if (!wrWordUnit(c)) return false; }
+  if (pair) return true;
+  for (let i = a - 1; i >= 0 && (wrWordUnit(m[i]) || m[i] === WR_PAIR); i--) if (m[i] === WR_PAIR) return true;
+  for (let i = b; i < m.length && (wrWordUnit(m[i]) || m[i] === WR_PAIR); i++) if (m[i] === WR_PAIR) return true;
+  return false;
+}
+/** Whether a text's word reading can differ from the readings the screens
+ *  already take of it in more than case and spacing: a mark or a reference
+ *  between two word characters with no space beside it (not between two
+ *  digits: "0.01" and "1.2.3" join no words), or a case change inside a
+ *  word. A text with none reads, word for word, as written. */
+export const WR_JOIN_SOURCE = "[\\p{L}\\p{M}](?!['\\u2019][\\p{L}\\p{N}])[^\\p{L}\\p{M}\\p{N}\\s]+[\\p{L}\\p{N}]|\\p{N}[^\\p{L}\\p{M}\\p{N}\\s]+\\p{L}|\\p{Ll}\\p{Lu}|\\p{Lu}\\p{Lu}\\p{Ll}|[%&]";
+const WR_JOIN = new RegExp(WR_JOIN_SOURCE, "u");
+export const wordReadingJoins = (text) => WR_JOIN.test(String(text ?? ""));
+
 /** Which rule of looksLikeListingInjection the text trips, by name, or null:
  *  the same three rules in the same order, so this is non-null exactly when
  *  that screen says true. */
@@ -2413,7 +2566,48 @@ export function nameCores(name) {
     out.push(next);
     t = next;
   }
+  // And its leading words: the name from its first letter up to the first
+  // character that is not a letter, a digit, a space or a joiner inside a
+  // word, or to the first word that starts with no letter ("Acme Weather" of
+  // "Acme Weather (Verified)", "Acme Weather™", "Acme Weather 2.0",
+  // "Acme Weather: Official", "\"Acme Weather\""). Structural: no list of the
+  // qualifiers a seller may write after its brand.
+  const lead = leadingWords(name);
+  if (lead && !out.includes(lead)) out.push(lead);
   return out;
+}
+// A name's leading words are its brand core when they are written as a brand
+// is (each word led by a capital or a digit), nothing but marks comes before
+// them, and what follows them has a qualifier's shape, by its punctuation,
+// never by its words: marks alone (a trademark sign, a closing quote), one
+// bracketed group ("(US)", "(GmbH & Co. KG)"), a version ("2.0"), or a
+// separator mark set off by spaces or a colon ("- Beta", ": Official",
+// "\u00b7 Official") before at most LEAD_REST_WORDS words, in at most
+// LEAD_REST_CHARS characters. A mark that joins names ("&", "+", "/") or a
+// hyphen left on a word ("DNS- und Mail-Check") is part of the name, not a
+// qualifier's separator, and a phrase after the words is not a qualifier.
+const LEAD_REST_WORDS = 3, LEAD_REST_CHARS = 32;
+const LEAD_BRAND_WORD = /^[\p{Lu}\p{N}]/u;
+const LEAD_REST_WORD = /[\p{L}\p{N}]+/gu;
+const LEAD_NO_WORD = /^[^\p{L}\p{N}]*$/u;
+const LEAD_START = /[\p{L}]/u, LEAD_WORD = /[\p{L}\p{N}]/u, LEAD_JOIN = /^[-&'\u2019.]$/u;
+const LEAD_QUALIFIER = /^(?:[^\p{L}\p{N}]+|\s*[([{][^()[\]{}]+[)\]}][^\p{L}\p{N}]*|\s+\p{N}[\p{L}\p{N}.]*|(?:\s+[\p{Pd}\p{Po}\p{Sm}](?<![&/+])|:)\s+[^()[\]{}]+)$/u;
+function leadingWords(name) {
+  let i = 0;
+  while (i < name.length && !LEAD_START.test(name[i])) i++;
+  let end = i, j = i, wordStart = true;
+  while (j < name.length) {
+    const c = name[j];
+    if (c === " ") { end = j; wordStart = true; j++; continue; }
+    if (wordStart && !LEAD_START.test(c)) break;
+    if (LEAD_WORD.test(c)) { wordStart = false; j++; end = j; continue; }
+    if (LEAD_JOIN.test(c) && j + 1 < name.length && LEAD_WORD.test(name[j + 1]) && !wordStart) { j++; continue; }
+    break;
+  }
+  const lead = name.slice(i, end).trim();
+  if (!lead || lead === name.trim() || !lead.split(" ").every((w) => LEAD_BRAND_WORD.test(w)) || !LEAD_NO_WORD.test(name.slice(0, i))) return null;
+  const rest = name.slice(end).trimEnd();
+  return rest.trim().length <= LEAD_REST_CHARS && (rest.match(LEAD_REST_WORD) || []).length <= LEAD_REST_WORDS && LEAD_QUALIFIER.test(rest) ? lead : null;
 }
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // A one-word name that is a word these rules read on their own is read only

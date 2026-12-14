@@ -167,6 +167,12 @@ if (runsSoloChecks(SHARD)) {
   const fns = {
     looksLikeListingInjection: (s) => screen.looksLikeListingInjection(s),
     matchesInjectionPhrase: (s) => screen.matchesInjectionPhrase(s),
+    matchesInjectionPhraseApart: (s) => screen.matchesInjectionPhraseApart(s),
+    wordReading: (s) => screen.wordReading(s),
+    readingInstructs: (s) => screen.readingInstructs(screen.wordReadingMarked(s)),
+    wordReadingJoins: (s) => screen.wordReadingJoins(s),
+    wordReadingMarked: (s) => screen.phraseOutsidePairs(screen.wordReadingMarked(s)),
+    phraseOutsidePairs: (s) => screen.phraseOutsidePairs(s),
     listingInjectionFinding: (s) => screen.listingInjectionFinding(s),
     addressesReader: (s) => screen.addressesReader(s),
     judgeReadableText: (s) => screen.judgeReadableText(s),
