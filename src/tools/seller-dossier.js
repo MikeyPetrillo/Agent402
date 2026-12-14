@@ -23,6 +23,7 @@
 
 // A crawled row's price is a label ("$0.01"), a number or an object: one reader.
 import { priceUsdOf, isPricedAboveZero, usdFigure } from "../price-usd.js";
+import { pushAll } from "../spread-safe.js";
 // Both router lanes, read off the router's own per-route verdicts (one summary,
 // shared with seller-trust).
 import { routerLanes, exampleUnprovenLane } from "../router-lanes.js";
@@ -223,7 +224,7 @@ const pairsOf = (fields) => fieldPairs(fields.filter((f) => f !== "")) || [];
 function runOnReadable(parts) {
   const out = [];
   let changed = false, run = [];
-  const flush = () => { if (!run.length) return; const r = runOnParts(run); changed ||= r.changed; out.push(...r.parts); run = []; };
+  const flush = () => { if (!run.length) return; const r = runOnParts(run); changed ||= r.changed; pushAll(out, r.parts); run = []; };
   for (const p of parts) {
     const t = p == null ? "" : String(p);
     if (t.length > LISTING_TEXT_WHOLE_MAX) { flush(); out.push(t); } else run.push(t);
@@ -250,15 +251,15 @@ const readingsOf = (fields) => [
 // readingsOf across turns of the loop (the handler's path).
 async function readingsOfSliced(fields, meter) {
   const out = [];
-  out.push(...(await chunksSliced(fields, { sep: ". " }, meter)).chunks);
-  out.push(...(await chunksSliced(fields, { sep: " " }, meter)).chunks);
-  out.push(...(await runOnChunksSliced(fields, meter)));
+  pushAll(out, (await chunksSliced(fields, { sep: ". " }, meter)).chunks);
+  pushAll(out, (await chunksSliced(fields, { sep: " " }, meter)).chunks);
+  pushAll(out, (await runOnChunksSliced(fields, meter)));
   const pairs = pairsOf(fields);
   await spend(meter, LISTING_SCREEN_BUDGET / 4);
-  out.push(...(await chunksSliced(pairs, { sep: ". " }, meter)).chunks);
+  pushAll(out, (await chunksSliced(pairs, { sep: ". " }, meter)).chunks);
   const ends = openEndsOf(fields);
   await spend(meter, LISTING_SCREEN_BUDGET / 4);
-  out.push(...ends);
+  pushAll(out, ends);
   return out;
 }
 const directiveChunksOf = (fields, shown) => {
@@ -278,7 +279,7 @@ async function listingDirectiveChunksSliced(detail, entry, meter = workMeter()) 
     await spend(meter, f.length);
   }
   const chunks = await readingsOfSliced(fields, meter);
-  if (servingChanges(fields, shown)) chunks.push(...(await readingsOfSliced(shown, meter)));
+  if (servingChanges(fields, shown)) pushAll(chunks, (await readingsOfSliced(shown, meter)));
   await nextTurn();
   return chunks;
 }
