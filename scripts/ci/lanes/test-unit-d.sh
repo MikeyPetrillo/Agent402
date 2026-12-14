@@ -636,6 +636,8 @@ t node scripts/test-upstream-budgets.js
 t node scripts/test-upstream-call-days.js
 # Web answer usage record (figures only, kept across a restart) and its boot-time price floor (offline)
 t node scripts/test-answer-usage.js
+# Web answer output ceiling: an upstream that ignores every cap is cut at the priced output, shape kept (offline)
+t node scripts/test-answer-ceiling.js
 # Blocking-domains record and list: final answer only, digests not identities, threshold, window, cap, route on and off (boots free-mode)
 t node scripts/test-blocking-domains.js
 t node scripts/test-credits-ops-counts.js

@@ -26,6 +26,7 @@ import { wikipediaSuggestions } from "./wikipedia-suggest.js";
 import { attribute, creditAnswers, licensedAnswers, WIKIPEDIA_CREDIT, WIKIPEDIA_LICENSE_FIELDS } from "../data-attribution.js";
 import { markResaleBarred, WIKIMEDIA_API_RESALE_REASON } from "../resale-terms.js";
 import { noteAnswerUsage, answerUsageSummary } from "../answer-usage.js";
+import { countTokens } from "gpt-tokenizer/model/gpt-4o";
 import { sourceField, sourceFieldMissing } from "./source-field.js";
 
 // THE SETTLE POINT (src/settle-first.js): a run the server armed has its
@@ -97,7 +98,7 @@ export function answerUsageReport() {
   const rows = getDailyUpstreamSpend().filter((r) => r.source === ANSWER_SPEND_SOURCE);
   const row = (n, micro) => ({ calls: n, averageUsd: n ? +(micro / n / 1e6).toFixed(6) : null });
   const sum = (k) => rows.reduce((a, r) => a + r[k], 0);
-  return { ...row(sum("n"), sum("usd_micro")), daily: rows.map((r) => ({ day: r.day, ...row(r.n, r.usd_micro) })) };
+  return { ...row(sum("n"), sum("usd_micro")), cutsSinceBoot: { ...answerCuts }, daily: rows.map((r) => ({ day: r.day, ...row(r.n, r.usd_micro) })) };
 }
 
 // THE PRICE FLOOR. The route sells at its list price unless the operator sets
@@ -188,6 +189,37 @@ export const ANSWER_MAX_TOKENS = 4096;
 // Input tokens priced per answer call: the query at its character cap, at two
 // tokens per character (the densest text a BPE tokenizer meets).
 export const ANSWER_INPUT_TOKENS_BOUND = QUERY_MAX_CHARS * 2;
+
+// THE OUTPUT CEILING, held here. The upstream documents no field that caps
+// the answer's length: its reference lists max_completion_tokens as "accepted
+// for OpenAI SDK compatibility and currently ignored", and max_tokens not at
+// all (read 2026-12-14). Both are still sent, in case either is honored. The
+// stream itself is what we bound: each delta's text is counted in tokens
+// (gpt-tokenizer, o200k, summed per delta, which never counts fewer than the
+// joined text) and scaled by ANSWER_TOKENIZER_FACTOR for a tokenizer that
+// spends more tokens on the same text than o200k does, and on generation that
+// runs on between our cut and the upstream seeing the connection close. At
+// ANSWER_CUT_TOKENS so counted, at most ANSWER_MAX_TOKENS once scaled (the
+// output the worst case below prices), the stream is cancelled and the answer
+// so far is served, cut at a word and without a half-written tag. A caller's
+// max_tokens below it cuts there instead (its documented meaning). The answer
+// keeps its shape; the operator report counts the cuts (answerUsageReport).
+export const ANSWER_TOKENIZER_FACTOR = 1.5;
+export const ANSWER_CUT_TOKENS = Math.floor(ANSWER_MAX_TOKENS / ANSWER_TOKENIZER_FACTOR);
+const answerCuts = { ceiling: 0, caller: 0 };
+/** Text cut at the stream's end: no half-written tag, and at a word. */
+export function closeCutAnswer(text) {
+  let t = String(text || "");
+  for (const tagName of ["citation", "usage", "enum_item"]) {
+    const open = t.lastIndexOf(`<${tagName}>`);
+    if (open >= 0 && t.indexOf(`</${tagName}>`, open) < 0) t = t.slice(0, open);
+  }
+  // A partial opening tag at the very end ("<cita").
+  t = t.replace(/<[a-z_]{0,12}$/i, "");
+  const ws = t.search(/\s\S*$/);
+  if (ws > 0 && t.length - ws < 60 && !/[>.!?]$/.test(t)) t = t.slice(0, ws);
+  return t.trimEnd();
+}
 
 /** Worst-case upstream spend of one call, from the private table's search
  *  plan rates (src/upstream-costs.js vendor.search): a web request for search,
@@ -298,14 +330,13 @@ async function braveAnswerPost(query, opts = {}) {
         enable_entities: false,
         // research mode can take minutes — incompatible with a tool budget.
         enable_research: false,
-        // OpenAI-compatible ceiling on generated tokens. Caps the long-answer
-        // tail so a runaway 4000-token response can't blow past our
-        // worst-case estimate. Default 1024 fits the typical 1000-1500 token
-        // answer; callers can override to expand (research questions) or
-        // shrink (TL;DR use cases). Assumes Brave honors max_tokens on the
-        // brave model — if they ever ignore it, the cost ceiling is lost
-        // silently and we'd need server-side truncation in the SSE loop.
+        // The caller's length (default 1024). The upstream documents no field
+        // that caps the answer (see THE OUTPUT CEILING): the stream loop below
+        // holds the cost ceiling and the caller's cap whatever is honored here.
         max_tokens: opts.maxTokens || 1024,
+        // The documented spelling of the same request; documented as ignored
+        // today. The cut in the stream loop below is the bound that holds.
+        max_completion_tokens: opts.maxTokens || 1024,
         country: opts.country || "us",
         language: opts.language || "en",
       }),
@@ -321,7 +352,11 @@ async function braveAnswerPost(query, opts = {}) {
   let buf = "";
   let content = "";
   let upstreamError = false;
+  // The output ceiling (ANSWER_CUT_TOKENS above), or the caller's own cap below it.
+  const cutAt = Math.min(ANSWER_CUT_TOKENS, Number.isFinite(opts.maxTokens) ? opts.maxTokens : Infinity);
+  let counted = 0, cut = false;
   for (;;) {
+    if (cut) break;
     const { done, value } = await bodyUnderDeadline(reader.read(), ctx);
     if (done) break;
     buf += decoder.decode(value, { stream: true });
@@ -336,9 +371,22 @@ async function braveAnswerPost(query, opts = {}) {
         const chunk = JSON.parse(data);
         if (chunk?.error) upstreamError = true;
         const delta = chunk?.choices?.[0]?.delta?.content;
-        if (typeof delta === "string") content += delta;
+        if (typeof delta === "string") {
+          // A delta that would take the count past the cut is not kept.
+          const t = countTokens(delta);
+          if (counted + t > cutAt) { cut = true; break; }
+          content += delta;
+          counted += t;
+        }
       } catch { /* ignore malformed chunks — Brave occasionally emits keep-alives */ }
     }
+  }
+  if (cut) {
+    // Stop the upstream: the connection closes, so the answer is not generated
+    // past the ceiling on our account. A cut call carries no usage tag.
+    try { await reader.cancel(); } catch { /* already closed */ }
+    if (cutAt < ANSWER_CUT_TOKENS) answerCuts.caller++; else answerCuts.ceiling++;
+    content = closeCutAnswer(content);
   }
   meterAnswerUsage(content);
   // An error event in the stream, or no answer text at all, is not an answer.
