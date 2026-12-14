@@ -18,7 +18,7 @@ import assert from "node:assert/strict";
 import { bootServer } from "./lib/boot-server.js";
 import { execFileSync } from "node:child_process";
 import * as MARK_NOTICES from "../src/mark-notices.js";
-import { managedAgentsPage, managedAgentsListed, agentDefinition, setupCommands, runCommands, ENVIRONMENT, MANAGED_AGENTS_SLUG, MANAGED_AGENTS_NAME, BETA_HEADER, DISCOVERY_TOOLS, PAID_TOOL_NAME, SERVER_NAME, connectorUrl } from "../src/managed-agents-page.js";
+import { managedAgentsPage, managedAgentsListed, agentDefinition, setupCommands, runCommands, ENVIRONMENT, MANAGED_AGENTS_SLUG, MANAGED_AGENTS_NAME, BETA_HEADER, DISCOVERY_TOOLS, PAID_TOOL_NAME, SERVER_NAME, connectorUrl, HOST_LOOP } from "../src/managed-agents-page.js";
 import { PLATFORM_INTEGRATIONS, listedPlatformIntegrations } from "../src/platform-integrations.js";
 import { integrationSlugs } from "../src/integration-pages.js";
 import { pageLastmod, PAGE_SOURCES } from "../src/page-dates.js";
@@ -99,6 +99,38 @@ const PLAIN = /^[a-zA-Z0-9_-]{1,113}$/; // the tool name rule Claude Managed Age
   ok(pres.some((p) => p.includes(JSON.stringify(def, null, 2))), "the agent request body is the exported definition");
   ok(pres.some((p) => p.includes(`anthropic-beta: ${BETA_HEADER}`)), "the beta header is sent");
   ok(pres.some((p) => p.includes('"type": "user.tool_confirmation"')) && pres.some((p) => p.includes("agent.custom_tool_use")), "approval and custom tool steps are shown");
+  ok(pres.some((p) => p.includes(HOST_LOOP)), "the host loop is printed as exported");
+  // The host loop, run on a scripted session stream: an always_ask connector call (catalog_call)
+  // is answered (a live session on 2026-12-14 waited forever at requires_action without it),
+  // the paid-call tool is run on the host and answered, and the loop ends at end_turn.
+  {
+    const sent = [];
+    const calls = [];
+    const script = [
+      { type: "agent.mcp_tool_use", id: "sevt_ask", name: "catalog_call", evaluated_permission: "ask" },
+      { type: "session.status_idle", stop_reason: { type: "requires_action", event_ids: ["sevt_ask"] } },
+      { type: "agent.custom_tool_use", id: "sevt_paid", name: PAID_TOOL_NAME, input: { slug: "hash", params: { text: "hello world" } }, evaluated_permission: "allow" },
+      { type: "session.status_idle", stop_reason: { type: "requires_action", event_ids: ["sevt_paid"] } },
+      { type: "session.status_idle", stop_reason: { type: "end_turn" } },
+      { type: "agent.message", id: "sevt_after_end" },
+    ];
+    let pulled = 0;
+    class Anthropic { constructor() { this.beta = { sessions: { events: {
+      stream: async () => ({ async *[Symbol.asyncIterator]() { for (const e of script) { pulled++; yield e; } } }),
+      send: async (id, body) => { sent.push({ id, ...body.events[0] }); },
+    } } }; } }
+    class Agent402 { constructor(o) { calls.push({ opts: o }); } async call(slug, params) { calls.push({ slug, params }); return { hex: "b94d" }; } }
+    const body = HOST_LOOP.split("\n").filter((l) => !/^import /.test(l)).join("\n");
+    const AsyncFn = Object.getPrototypeOf(async () => {}).constructor;
+    await new AsyncFn("Anthropic", "Agent402", "payFetch", "payClient", "process", body)(Anthropic, Agent402, () => {}, {}, { env: { SESSION_ID: "sesn_test" } });
+    const ask = sent.find((e) => e.type === "user.tool_confirmation");
+    ok(ask && ask.tool_use_id === "sevt_ask" && ask.result === "deny" && ask.deny_message.includes(PAID_TOOL_NAME), "the loop answers an always_ask connector call, naming the host's tool");
+    const result = sent.find((e) => e.type === "user.custom_tool_result");
+    ok(result && result.custom_tool_use_id === "sevt_paid" && result.content[0].text === JSON.stringify({ hex: "b94d" }), "the paid-call tool runs on the host and its answer is sent back");
+    ok(calls.some((c) => c.slug === "hash" && c.params.text === "hello world") && calls[0].opts.maxPerCallUsd === 0.05, "the host calls the slug and params under its per-call cap");
+    eq(sent.every((e) => e.id === "sesn_test"), true, "every event goes to the session");
+    eq(pulled, 5, "the loop ends at end_turn");
+  }
   // Figures from the code.
   ok(t.includes(`${MAX_CALLS_PER_BURST} a minute and ${MAX_CALLS_PER_WINDOW} an hour`), "the free limits are the rate limiter's");
   ok(/\b2 pure-CPU tools run free on the connector/.test(t), "the free count is the catalog's free-tier count");
