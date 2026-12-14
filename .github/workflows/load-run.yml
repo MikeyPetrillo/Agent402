@@ -100,6 +100,8 @@ jobs:
           BURNER_KEY: ${{ inputs.network != 'solana' && secrets.BURNER_KEY || '' }}
           SOLANA_BURNER_KEY: ${{ (inputs.network == 'solana' || inputs.network == 'both') && secrets.SOLANA_BURNER_KEY || '' }}
           SOLANA_RPC_URL: ${{ (inputs.network == 'solana' || inputs.network == 'both') && secrets.SOLANA_RPC_URL || '' }}
+          # The test wallet the Solana share pays from (public address); a key for any other is refused.
+          LOAD_SOLANA_PAYER: 9EMAayAfBR32J5d3ApEAG3NdKArRBtAqN7LA8c2WRM5o
           POW_SECRET: ${{ secrets.POW_SECRET }}
           LOAD_NETWORK: ${{ inputs.network }}
           LOAD_COUNT: ${{ inputs.count }}

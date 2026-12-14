@@ -23,6 +23,7 @@ const {
   runLoad, statusClass, exitCodeOf, HARD_MAX_USD, LOAD_DEFAULTS,
   BASE, SOLANA, NETWORK_CHOICES, publishedPayTos, samePayTo, guardPayTo, buildPayClient, makeCallOnce, transportCause, solanaRpcConfig,
   acceptsOfHeader, offersNetwork, solanaLoadSet, startOffsetMs, DEFAULT_RAMP_SECONDS, RAMP_START_FRACTION,
+  sharedBlockhash, withSharedBlockhash, payerMismatch, BLOCKHASH_REUSE_MS,
 } = await import("./load-run.js");
 const { x402Client } = await import("@x402/core/client");
 const { wrapFetchWithPayment } = await import("@x402/fetch");
@@ -416,6 +417,81 @@ async function stubRun(env, opts = {}) {
   ok(/network base, count/.test(capped.out) && /network solana, count/.test(badSolKey.out), "the first line names the network");
 }
 
+// --- the Solana share's own RPC reads: one mint read and one blockhash per
+// BLOCKHASH_REUSE_MS for the whole run, never one per payment ---
+{
+  const BH1 = "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi", BH2 = "GHtXQBsoZHVnNFa9YevAzFr17DJjgHXk3ycTKD5xD3Zi";
+  let clock = 1_000_000, reads = 0;
+  const hashes = [BH1, BH2];
+  const src = sharedBlockhash({ now: () => clock, sleep: async () => {}, fetchLatest: async () => { reads++; await new Promise((r) => setTimeout(r, 5)); return { blockhash: hashes[Math.min(reads - 1, 1)], lastValidBlockHeight: 300n + BigInt(reads) }; } });
+  const many = await Promise.all(Array.from({ length: 50 }, () => src()));
+  ok(reads === 1 && many.every((v) => v.blockhash === BH1 && v.lastValidBlockHeight === "301"), `50 calls at once share one blockhash read (${reads} reads)`);
+  clock += BLOCKHASH_REUSE_MS - 1;
+  ok((await src()).blockhash === BH1 && reads === 1, "inside the reuse window no read is made");
+  clock += 1;
+  ok((await src()).blockhash === BH2 && reads === 2, "past the window one fresh read is made");
+  ok(BLOCKHASH_REUSE_MS <= 30_000, "a blockhash is reused for at most 30 s, well inside its life");
+  let tries = 0;
+  const flaky = sharedBlockhash({ sleep: async () => {}, fetchLatest: async () => { if (++tries < 3) throw new Error("HTTP 429"); return { blockhash: BH1, lastValidBlockHeight: 9 }; } });
+  ok((await flaky()).blockhash === BH1 && tries === 3, "a refused read is retried with backoff");
+  let deadTries = 0, threw = null;
+  const dead = sharedBlockhash({ sleep: async () => {}, fetchLatest: async () => { deadTries++; throw new Error("HTTP 429"); } });
+  try { await dead(); } catch (e) { threw = String(e.message); }
+  ok(threw === "HTTP 429" && deadTries === 3, "a read refused every time throws after three tries (that call fails)");
+  let junk = null;
+  try { await sharedBlockhash({ sleep: async () => {}, attempts: 1, fetchLatest: async () => ({ blockhash: "", lastValidBlockHeight: 1 }) })(); } catch (e) { junk = e.message; }
+  ok(junk === "unreadable blockhash", "an empty blockhash is never used");
+
+  // Through the paying client: the scheme is handed the blockhash, the payment names the accept unchanged.
+  const record = [];
+  const client = buildPayClient({ x402Client, network: SOLANA, capMicros: 1000, payTo: SOL_PAYTO, register: (c) => c.register(SOLANA, withSharedBlockhash(fakeSvm(record), async () => ({ blockhash: BH1, lastValidBlockHeight: "301" }))) });
+  const payload = await client.createPaymentPayload(pr([solAccept({ extra: { feePayer: "2wKupLR9q6wXYppw8Gr2NvWxKBUqm4PPJKkQfoxHDBg4" } })]));
+  ok(record[0]?.extra?.recentBlockhash === BH1 && record[0]?.extra?.lastValidBlockHeight === "301" && record[0]?.extra?.feePayer, "the scheme signs against the shared blockhash, the accept's own extra kept");
+  ok(payload.accepted && !("recentBlockhash" in (payload.accepted.extra || {})), "the payment names the accept as the server sent it");
+  const rec2 = [];
+  await withSharedBlockhash(fakeSvm(rec2), async () => { throw new Error("not read"); }).createPaymentPayload(2, solAccept({ extra: { recentBlockhash: BH2 } }));
+  ok(rec2[0]?.extra?.recentBlockhash === BH2, "an accept that already carries a blockhash is passed through without a read");
+
+  // The real scheme: with the shared blockhash it makes no RPC read of its own;
+  // the control (no wrapper) reads getLatestBlockhash from the same RPC.
+  const { ExactSvmScheme } = await import("@x402/svm/exact/client");
+  const kit = await import("@solana/kit");
+  const signer = await kit.generateKeyPairSigner();
+  const methods = [];
+  const rpcStub = createServer((req, res) => {
+    let b = ""; req.on("data", (d) => (b += d)); req.on("end", () => {
+      const m = JSON.parse(b); methods.push(m.method);
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { context: { slot: 1 }, value: { blockhash: BH2, lastValidBlockHeight: 500 } } }));
+    });
+  });
+  await new Promise((r) => rpcStub.listen(0, "127.0.0.1", r));
+  const rpcUrl = `http://127.0.0.1:${rpcStub.address().port}`;
+  const real = () => {
+    const s = new ExactSvmScheme(signer, { rpcUrl });
+    s.mintCache.set(`${SOLANA}:${USDC_SOL}`, Promise.resolve({ decimals: 6, programAddress: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA" }));
+    return s;
+  };
+  const accept = solAccept({ payTo: "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM", extra: { feePayer: "2wKupLR9q6wXYppw8Gr2NvWxKBUqm4PPJKkQfoxHDBg4" } });
+  const shared = withSharedBlockhash(real(), async () => ({ blockhash: BH1, lastValidBlockHeight: "301" }));
+  const signedTx = [];
+  for (let i = 0; i < 5; i++) signedTx.push((await shared.createPaymentPayload(2, accept)).payload.transaction);
+  ok(methods.length === 0 && signedTx.length === 5 && new Set(signedTx).size === 5, `the real scheme signs five distinct payments with no RPC read of its own (${JSON.stringify(methods)})`);
+  await real().createPaymentPayload(2, accept);
+  ok(methods.includes("getLatestBlockhash"), `control: unwrapped, the real scheme reads a blockhash per payment (${JSON.stringify(methods)})`);
+  rpcStub.close();
+
+  // The payer pin.
+  ok(payerMismatch("9EMAayAfBR32J5d3ApEAG3NdKArRBtAqN7LA8c2WRM5o", "9EMAayAfBR32J5d3ApEAG3NdKArRBtAqN7LA8c2WRM5o") === null && payerMismatch("", "anything") === null, "control: the expected payer's key, or no pin, is accepted");
+  ok(payerMismatch("9EMAayAfBR32J5d3ApEAG3NdKArRBtAqN7LA8c2WRM5o", "9emaayafbr32j5d3apeag3ndkarrbtaqn7la8c2wrm5o") && payerMismatch("9EMAayAfBR32J5d3ApEAG3NdKArRBtAqN7LA8c2WRM5o", signer.address), "any other key, a case-folded address included, is refused");
+  const { generateKeyPairSync } = await import("node:crypto");
+  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+  const seed = privateKey.export({ format: "der", type: "pkcs8" }).subarray(-32);
+  const pub = publicKey.export({ format: "der", type: "spki" }).subarray(-32);
+  const otherKey = JSON.stringify([...seed, ...pub]);
+  const wrong = await stubRun({ LOAD_COUNT: "4", LOAD_MAX_USD: "1", LOAD_NETWORK: "solana", SOLANA_BURNER_KEY: otherKey, LOAD_SOLANA_PAYER: "9EMAayAfBR32J5d3ApEAG3NdKArRBtAqN7LA8c2WRM5o" });
+  ok(wrong.code === 2 && wrong.signed.length === 0 && /SOLANA_BURNER_KEY is not the key of LOAD_SOLANA_PAYER; nothing is paid/.test(wrong.out) && !wrong.out.includes(String(seed[0]) + ","), `a Solana key for another wallet pays nothing (exit ${wrong.code})`);
+}
+
 // --- the Solana paid call, end to end over HTTP, with a stand-in SVM signer ---
 {
   const st = await stubServer();
@@ -458,6 +534,7 @@ async function stubRun(env, opts = {}) {
   ok(run.env.SOLANA_RPC_URL === "${{ (inputs.network == 'solana' || inputs.network == 'both') && secrets.SOLANA_RPC_URL || '' }}" && /add-mask::\$SOLANA_RPC_URL/.test(run.run), "the Solana RPC address is held only for a Solana share, and masked");
   ok(run.env.BURNER_KEY === "${{ inputs.network != 'solana' && secrets.BURNER_KEY || '' }}" && run.env.SOLANA_BURNER_KEY === "${{ (inputs.network == 'solana' || inputs.network == 'both') && secrets.SOLANA_BURNER_KEY || '' }}" && run.env.POW_SECRET === "${{ secrets.POW_SECRET }}" && !Object.values(run.env).some((v) => /secrets\.(?!BURNER_KEY\b|SOLANA_BURNER_KEY\b|SOLANA_RPC_URL\b|POW_SECRET\b)/.test(String(v))), "the run holds BURNER_KEY only for a Base share, SOLANA_BURNER_KEY only for a Solana share, POW_SECRET, the Solana RPC address, and no other secret");
   ok(/add-mask::\$BURNER_KEY"/.test(run.run) && /add-mask::\$SOLANA_BURNER_KEY"/.test(run.run), "both keys are masked in the log");
+  ok(run.env.LOAD_SOLANA_PAYER === "9EMAayAfBR32J5d3ApEAG3NdKArRBtAqN7LA8c2WRM5o", "the Solana share is pinned to the test wallet's address");
   const net = inputs.network;
   ok(net && net.type === "choice" && net.default === "base" && JSON.stringify(net.options) === JSON.stringify(["base", "solana", "both"]) && run.env.LOAD_NETWORK === "${{ inputs.network }}", "the network input: base, solana or both, default base, passed through env");
   const install = job.steps.find((s) => /npm ci/.test(s.run || ""));
