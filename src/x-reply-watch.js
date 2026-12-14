@@ -74,6 +74,27 @@ export function watchSettings(env = process.env) {
 /** True while the watch is switched on (the /privacy sentence reads it). */
 export const xReplyWatchOn = (env = process.env) => watchSettings(env).on;
 
+// ---- the /privacy item ---------------------------------------------------------
+// Printed only while the switch is on. Its text carries its own date: while it
+// prints, /privacy's "last updated" is the later of the page's own date and
+// X_REPLY_WATCH_PRIVACY_DATE (never a date after today), so switching the
+// watch on at a deploy shows the item under the date its text was written.
+// A change to the item's words moves this date (scripts/test-legal-dates.js
+// pins the switched-on render to the date it prints).
+export const X_REPLY_WATCH_PRIVACY_DATE = "2026-12-14";
+/** The /privacy list item while the watch is on, else "". */
+export function xReplyWatchPrivacyItem(env = process.env) {
+  if (!xReplyWatchOn(env)) return "";
+  return `
+  <li>Once a day we read the public replies to our own posts on X, so a question or a reported problem gets an answer. A reply that asks a question or reports a problem is kept privately for ${watchSettings(env).keepDays} days (its text, its post and author ids, and its time); other replies are only counted. We never post or answer from that read.</li>`;
+}
+const LEGAL_DATE_LINE = /last updated (\d{4}-\d{2}-\d{2})\./;
+/** A rendered /privacy page: while the item prints, its date is the later of its own and X_REPLY_WATCH_PRIVACY_DATE. */
+export function withXReplyWatchDate(html, { env = process.env, today = new Date().toISOString().slice(0, 10) } = {}) {
+  if (!xReplyWatchOn(env)) return String(html);
+  return String(html).replace(LEGAL_DATE_LINE, (m, own) => `last updated ${X_REPLY_WATCH_PRIVACY_DATE > own && X_REPLY_WATCH_PRIVACY_DATE <= today ? X_REPLY_WATCH_PRIVACY_DATE : own}.`);
+}
+
 // ---- sorting a reply by its own words --------------------------------------
 const PROBLEM_RE = /\b(?:bugs?|broken|errors?|fail(?:s|ed|ing|ure)?|not work(?:ing)?|(?:does|did|is|was)n'?t work(?:ing)?|won'?t|can'?t|cannot|issues?|problems?|wrong|refunds?|charged|stuck|time[ds]? ?out|outage|down|crash(?:ed|es)?|402|500|502|503|scam)\b/i;
 const QUESTION_LEAD_RE = /^(?:@\w+\s+)*(?:how|what|why|when|where|which|who|can|could|does|do|did|is|are|will|would|should|any)\b/i;

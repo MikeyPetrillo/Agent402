@@ -685,7 +685,7 @@ The direct inference upstream's daily spend alarm reads `DIRECT_UPSTREAM_DAILY_A
 (Railway; `0` or `off` turns it off; `src/direct-upstream-spend.js`): an alarm only, it never
 refuses, caps or reroutes a call.
 `X_REPLY_WATCH=on` (`src/x-reply-watch.js`, with `X_BEARER_TOKEN`) reads the replies to our own X posts once a day for the
-operator; unset, nothing is read and /privacy says nothing of it (on, /privacy prints its item and its date moves with it).
+operator; unset, nothing is read and /privacy says nothing of it (on, /privacy prints its item, dated `X_REPLY_WATCH_PRIVACY_DATE`).
 `SPONSORED_LISTINGS=on` (`src/sponsored-switch.js`) turns sponsored listings on; unset, no surface adds an ad row and no
 copy mentions ads; `SPONSORED_LISTINGS_FILE` (unset = memory) holds the campaign document on a build with no state database.
 `CDP_ONRAMP_PROJECT_ID`, `CDP_ONRAMP_API_KEY_ID` and `CDP_ONRAMP_API_KEY_SECRET` (`src/onramp-session.js`; an

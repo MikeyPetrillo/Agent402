@@ -125,6 +125,15 @@ const t0 = Date.parse("2026-12-14T12:00:00Z");
   ok(W.watchSettings({ X_REPLY_WATCH_HANDLE: "bad handle!" }).handle === null && W.watchSettings({}).handle === "Agent402Tools" && W.watchSettings({ X_REPLY_WATCH_SEARCH: "recent" }).search === "recent", "the handle is checked; the search is the full archive unless set to recent");
 }
 
+// The /privacy item and its date: only while on; the page's date is the later of its own and the item's, never after today.
+{
+  const page = "<p>last updated 2026-12-13.</p>";
+  ok(W.xReplyWatchPrivacyItem({}) === "" && W.withXReplyWatchDate(page, { env: {} }) === page, "off: no /privacy item and the page keeps its date");
+  ok(/replies to our own posts on X/.test(W.xReplyWatchPrivacyItem({ X_REPLY_WATCH: "on" })) && /kept privately for 30 days/.test(W.xReplyWatchPrivacyItem({ X_REPLY_WATCH: "on" })), "on: the item names what is kept and for how long");
+  ok(W.withXReplyWatchDate(page, { env: { X_REPLY_WATCH: "on" }, today: W.X_REPLY_WATCH_PRIVACY_DATE }) === `<p>last updated ${W.X_REPLY_WATCH_PRIVACY_DATE}.</p>`, "on: the page prints the item's date when it is later");
+  ok(W.withXReplyWatchDate("<p>last updated 2099-01-01.</p>", { env: { X_REPLY_WATCH: "on" }, today: "2099-01-02" }) === "<p>last updated 2099-01-01.</p>" && W.withXReplyWatchDate(page, { env: { X_REPLY_WATCH: "on" }, today: "2026-12-13" }) === page, "CONTROL: a later page date stands, and the item's date is never printed before its day");
+}
+
 // Never a write to X: the module reads only through the kit's read.
 {
   const src = readFileSync(new URL("../src/x-reply-watch.js", import.meta.url), "utf8");
