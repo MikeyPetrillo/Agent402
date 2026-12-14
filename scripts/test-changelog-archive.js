@@ -28,11 +28,16 @@ ok(older.length > 0, "control: the changelog has entries older than the recent p
 const page = changelogPage(B);
 const archive = changelogArchivePage(B);
 const has = (html, e) => html.includes(`>${esc(e.title)}</h2>`) || html.includes(`>${esc(e.title)}</h3>`);
-const firstItem = (e) => `<li>${esc(e.items[0])}</li>`;
+// An item's backtick spans render as code, never as literal backticks.
+const itemHtml = (s) => esc(s).replace(/`([^`\n]+)`/g, "<code>$1</code>");
+const firstItem = (e) => `<li>${itemHtml(e.items[0])}</li>`;
 const onPage = shown.filter((e) => has(page, e) && page.includes(firstItem(e)));
 const onArchive = shown.filter((e) => has(archive, e) && archive.includes(firstItem(e)));
 ok(recent.every((e) => page.includes(firstItem(e))) && older.every((e) => !page.includes(firstItem(e))), `/changelog shows the ${recent.length} most recent entries and no older one`);
 ok(older.every((e) => archive.includes(firstItem(e))), `/changelog/archive shows every older entry (${older.length})`);
+const liText = (html) => [...html.matchAll(/<li>([\s\S]*?)<\/li>/g)].map((m) => m[1]);
+const withTicks = shown.filter((e) => e.items.some((i) => /`[^`\n]+`/.test(i)));
+ok(withTicks.length > 0 && [page, archive].every((h) => liText(h).every((t) => !t.includes("`"))) && archive.includes("<code>"), `no item on either page shows a raw backtick; the spans are code (${withTicks.length} entries have them)`);
 ok(shown.every((e) => onPage.includes(e) || onArchive.includes(e)), `every served entry is on /changelog or its archive (${shown.length})`);
 ok(page.indexOf(firstItem(recent[0])) < page.indexOf(firstItem(recent[recent.length - 1])), "the recent page keeps the entries' order");
 ok(page.includes('href="/changelog/archive"') && page.includes(`The ${older.length} older ones`), "/changelog links the archive and says how many entries it holds");
