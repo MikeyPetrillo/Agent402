@@ -22,6 +22,8 @@ import { RAILS_OR, liveRails } from "./rails.js";
 import { mppOfferShortProse, mppMethodsSummary } from "./mpp-offers.js";
 import { isComputePayable } from "./pow.js";
 import { noSignupSentence } from "./credits-sales.js";
+import { cardPaySentence } from "./front-door-copy.js";
+import { OWN_SURFACE_SOURCES } from "./sale-source.js";
 import { TYPICAL_PRICE_RANGE } from "./typical-price-range.js";
 import { firstCallAllowanceConfig, allowanceRouteRefusal } from "./first-call-allowance.js";
 import { linkIdentityPerkEnabled } from "./link-identity.js";
@@ -284,11 +286,14 @@ export function frontDoorOneLine(catalog) {
 }
 
 /** The unpaid 402 body's part of the block: the access line, the one that
- *  bears on paying for the call already chosen, plus the link to /agents.md
- *  (the whole block and the recovery lines). The 402 body's own fields have a
- *  byte budget (scripts/test-bazaar-contracts.js), so the first-call and use
- *  lines stay on the discovery surfaces. */
+ *  bears on paying for the call already chosen, the card path while credits
+ *  are on sale (the /credits checkout, its link tagged as the 402's: a client
+ *  reading a 402 is on HTTP, so the connector sign-in is not its path), plus
+ *  the link to /agents.md (the whole block and the recovery lines). The 402
+ *  body's own fields have a byte budget (scripts/test-bazaar-contracts.js), so
+ *  the first-call and use lines stay on the discovery surfaces. */
 export function frontDoor402Json(catalog, baseUrl) {
   const { access, guide } = frontDoorJson(catalog, baseUrl);
-  return { access, guide };
+  const card = cardPaySentence(baseUrl, { connector: false, source: OWN_SURFACE_SOURCES.paymentRequired });
+  return { access, ...(card ? { card } : {}), guide };
 }

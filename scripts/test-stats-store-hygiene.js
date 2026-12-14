@@ -136,7 +136,7 @@ for (const pin of ["own-stats.js", "offline-stores.js", "file-mode.js"]) {
     ["src/router-pool.js", "a fresh mkdtemp scratch directory per worker pool: never shared"],
     ["src/tools/media-kit.js", "a fresh mkdtemp directory per media call, removed after it: scratch, never state"],
     ["src/tools/video-join-kit.js", "a fresh mkdtemp directory per join call, removed after it: scratch, never state"],
-    ["src/tools/ocr-kit.js", "a read-only cache of the OCR language data downloaded once: the same bytes for every reader, no suite's state"],
+    ["src/private-cache-dir.js", "this user's private cache folder (the OCR engine's, which caches nothing): 0700, never a link or another user's, no suite's state"],
     ["src/server.js", "names /tmp only inside a comment's example input, never as a store"],
   ]);
   const SRC = join(DIR, "..", "src");

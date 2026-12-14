@@ -67,7 +67,7 @@ export function claudeDirectoryPage(baseUrl, catalog, { identityBound = () => fa
   <p ${P}>Live weather, PDFs, web pages, transcripts, US Treasury yields, exchange rates and SEC filings as tools Claude can call, each one named for its job. Live data comes straight from its source, with the time it was read. Paid tools draw on your prepaid Agent402 credits under a daily cap you set when you sign in.</p>
 
   <h2 ${H2} id="connect">Connect and sign in</h2>
-  <p ${P}>Add Agent402 in Claude's connector settings, or add a custom connector with the address ${code(connector)}. Claude then opens the Agent402 sign-in page:</p>
+  <p ${P}>In Claude's connector settings, add a custom connector with the address ${code(connector)}. Claude then opens the Agent402 sign-in page:</p>
   <ol style="margin:0 0 var(--sp-3h);padding-left:var(--sp-5);max-width:760px;">
     <li ${LI}>Enter your email. A six-digit code is sent to it.</li>
     <li ${LI}>Enter the code.</li>

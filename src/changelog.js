@@ -88,6 +88,32 @@ const WEBHOOK_PER_WALLET = priceWebhookMaxPerRegistrant();
 const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
+    date: "2026-12-14",
+    title: "UK company register fixes",
+    shownWhen: companiesHouseEnabled,
+    items: [
+      "Tools: `uk-company-officers` lists current officers unless asked for resigned ones too, and a person with significant control the register protects is answered with its statement in place of a name.",
+    ],
+  },
+  {
+    date: "2026-12-13",
+    title: "Card path and source tags",
+    shownWhen: creditsSalesEnabled,
+    items: [
+      "Credits: With `FRONT_DOOR_402=on`, an unpaid 402's front door also names the card path: prepaid credits bought at /credits and sent as `Authorization: Bearer`, worded card or crypto while `CREDITS_CRYPTO=on`.",
+      "Credits: The /pricing title names paying by card beside x402, and the links to /credits from /llms.txt, a 402 and /pricing carry the page's own name in `utm_source`, so a credits purchase is counted by the surface it started from; a visit that arrived with a listed source keeps that one.",
+    ],
+  },
+  {
+    date: "2026-12-13",
+    title: "Page headers and the OCR cache",
+    items: [
+      "Site: A page answered 304 (its ETag matched) carries the same Link header naming /llms.txt as its 200.",
+      "Tools: The OCR tools keep their engine's cache folder in a folder of the server user's own, mode 0700, and never use one at that name that is a link, belongs to another user or is open to others.",
+      "Privacy: /privacy says a card checkout's source name can also be one of our own surfaces (/llms.txt, a 402 answer or /pricing).",
+    ],
+  },
+  {
     date: "2026-12-13",
     title: "Exact retired model ids and Gemini 4 cache writes",
     items: [

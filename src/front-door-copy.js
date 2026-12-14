@@ -12,7 +12,8 @@
 // AND the sign-in switch), the card checkout while only credits are on sale,
 // and nothing while credits are off: the wallet wording then stands alone.
 import { LEAD_WHAT, LEAD_FRESH } from "./positioning.js";
-import { creditsSalesEnabled, creditsConnectorOn, CREDITS_CONNECTOR_PATH } from "./credits-sales.js";
+import { creditsSalesEnabled, creditsConnectorOn, CREDITS_CONNECTOR_PATH, creditsPayShort } from "./credits-sales.js";
+import { creditsUrlFrom } from "./sale-source.js";
 
 /** Sentence 1: what Agent402 lets an AI do. */
 // The approved lead lives in src/positioning.js; this module re-exports it.
@@ -33,14 +34,19 @@ export function frontDoorLead({ card = creditsSalesEnabled(), mpp = true } = {})
 }
 
 /** How a client with no wallet pays by card, or "" while credits are not on
- *  sale. The connector sign-in comes first whenever it is on. */
-export function cardPaySentence(baseUrl, { card = creditsSalesEnabled(), connector = creditsConnectorOn(), short = false } = {}) {
+ *  sale. The connector sign-in comes first whenever it is on. The /credits
+ *  checkout's forms name its methods as creditsPayShort does (crypto only
+ *  while CREDITS_CRYPTO is on) and tag the link with `source`, the surface
+ *  that names it (src/sale-source.js: a listed name, else no tag). */
+export function cardPaySentence(baseUrl, { card = creditsSalesEnabled(), connector = creditsConnectorOn(), short = false, source = null } = {}) {
   const b = String(baseUrl || "").replace(/\/$/, "");
   if (!card) return "";
+  const credits = creditsUrlFrom(b, source);
+  const by = creditsPayShort();
   // The short index's form: where, and nothing else.
-  if (short) return connector ? `By card: sign in at ${b}${CREDITS_CONNECTOR_PATH}.` : `By card: prepaid credits at ${b}/credits.`;
+  if (short) return connector ? `By card: sign in at ${b}${CREDITS_CONNECTOR_PATH}.` : `By ${by}: prepaid credits at ${credits}.`;
   if (connector) return `No wallet? Pay by card: add ${b}${CREDITS_CONNECTOR_PATH} as the connector and sign in with your email; paid calls spend prepaid credits bought by card, under a daily cap you set.`;
-  return `No wallet? Pay by card: buy prepaid credits at ${b}/credits and send the key as Authorization: Bearer a402_<key>.`;
+  return `No wallet? Pay by ${by}: buy prepaid credits at ${credits} and send the key as Authorization: Bearer a402_<key>.`;
 }
 
 /** The tools the agent-facing capability lines feature, in groups, in

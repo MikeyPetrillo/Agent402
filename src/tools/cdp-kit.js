@@ -535,10 +535,11 @@ export const SQL_QUERY_BUDGET = 3;
 export const SQL_WINDOW_MAX_QUERIES = SQL_QUERY_BUDGET;
 const SQL_WINDOW_DAYS_PER_CALL = SQL_WINDOW_MAX_QUERIES - 1;
 // The per-call limit as the tool's descriptions state it.
-// How the v1 routes give integer columns, in the words both descriptions use.
-const SQL_V1_TEXT = "Integer columns (counts, sums of integers, block numbers) come back as JSON strings, as the query service sends them; onchain-sql-v2 gives them as JSON numbers.";
+// How the v1 routes give 64-bit and wider integer columns (narrower ones
+// arrive as JSON numbers), in the words both descriptions use.
+const SQL_V1_TEXT = "Integer columns of 64 bits or wider (counts, sums of integers, block numbers) come back as JSON strings, as the query service sends them; onchain-sql-v2 gives them as JSON numbers.";
 // The lean tier's form of it.
-const SQL_V1_LEAN_TEXT = "Integer columns (counts, sums of integers, block numbers) come back as JSON strings, as the query service sends them; onchain-sql-lean-v2 gives them as JSON numbers.";
+const SQL_V1_LEAN_TEXT = "Integer columns of 64 bits or wider (counts, sums of integers, block numbers) come back as JSON strings, as the query service sends them; onchain-sql-lean-v2 gives them as JSON numbers.";
 // What the v2 routes do differently, in the words both descriptions use.
 const SQL_V2_NUMBERS = "Integer columns the query service types as integers (counts, sums of integers, block numbers) come back as JSON numbers, named in integerColumns; a column holding any value too large for an exact JSON number (past 2^53 - 1) comes back as exact text in every row and is named in integersAsText. Columns the service types as text, such as value, transaction hashes and addresses, stay text.";
 const SQL_WINDOW_SENTENCE = `A plain row select on solana.instructions over more than a day whose whole range runs past the query service's time window is read one UTC day at a time and merged in order, at most ${SQL_WINDOW_MAX_QUERIES} queries per call including the whole-range send, so up to ${SQL_WINDOW_DAYS_PER_CALL} ${SQL_WINDOW_DAYS_PER_CALL === 1 ? "day" : "days"} per call; windowed.stoppedBy and the note give the next block_time range to send.`;
@@ -638,7 +639,7 @@ async function rowsThatFit(body, inner, queries) {
   try {
     // The rewritten SQL is ours, so a refusal of it is never logged as the
     // buyer's failed query.
-    agg = await cdpFetch("POST", "/platform/v2/data/query/run", { ...body, sql: `SELECT count() AS n, countIf(${ROW_SIZE} > ${SQL_ROW_FILTER_CHARS}) AS big, max(${ROW_SIZE}) AS maxRow FROM (\n${inner}\n)` }, { idempotent: true, buyerQuery: true, attempts: 1, lineOffset: 1, rewritten: true, queries });
+    agg = await cdpFetch("POST", "/platform/v2/data/query/run", { ...body, sql: `SELECT count() AS n, countIf(${ROW_SIZE} > ${SQL_ROW_FILTER_CHARS}) AS big, max(${ROW_SIZE}) AS maxRow FROM (\n${inner}\n)` }, { idempotent: true, buyerQuery: true, attempts: 1, lineOffset: 1, rewritten: true, ownColumns: true, queries });
   } catch { return null; }
   const row = (agg?.result ?? agg?.rows ?? agg?.data ?? [])[0];
   const big = Number(row?.big), n = Number(row?.n), maxRow = Number(row?.maxRow);
@@ -738,7 +739,7 @@ function timedOutQueryError(tookMs, sql = "") {
 /** Test seam: the CDP transport itself, for the read-handling cases no
  *  tool's GET reaches now (wallet-balances reads our own RPC). */
 export function _cdpFetchForTest(...args) { return cdpFetch(...args); }
-async function cdpFetch(method, path, body, { idempotent = method === "GET", buyerQuery = false, attempts = null, lineOffset = 0, rewritten = false, queries = null } = {}) {
+async function cdpFetch(method, path, body, { idempotent = method === "GET", buyerQuery = false, attempts = null, lineOffset = 0, rewritten = false, ownColumns = false, queries = null } = {}) {
   // A query the handler rewrote (the row-size measure and filter) is ours:
   // its failure is never logged as the buyer's query.
   const logFailed = (status, tookMs) => { if (!rewritten) logFailedBuyerQuery(status, tookMs, body?.sql); };
@@ -827,8 +828,11 @@ async function cdpFetch(method, path, body, { idempotent = method === "GET", buy
     // The column types the query service names with a result (schema.columns:
     // name and ClickHouse type) are kept on the call, in send order, for the
     // routes that read integers as numbers (numberedSqlAnswer). Kept only;
-    // no route's answer reads them unless it asks.
-    if (res.ok && queries && isQuery && Array.isArray(json?.schema?.columns)) (queries.schemas ||= []).push(json.schema.columns);
+    // no route's answer reads them unless it asks. A query whose result has
+    // columns of its own (the row-size measure) keeps none: its types are
+    // never the buyer's, and with no row to match against they would be read
+    // as if they were.
+    if (res.ok && queries && isQuery && !ownColumns && Array.isArray(json?.schema?.columns)) (queries.schemas ||= []).push(json.schema.columns);
     if (res.ok) return json;
     // A 5xx is logged with what identifies it on both sides: the attempt's
     // time, CDP's request id, the start of its body, and the query's shape

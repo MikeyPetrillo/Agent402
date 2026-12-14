@@ -308,7 +308,7 @@ for (const f of GATED_MODULES) {
   // The OCR kit writes its language data (not caller content) to a tmp cache
   // directory, and the media kit hands bytes to ffmpeg through a tmp file it
   // deletes in the same call; both are checked by name below.
-  const allowed = m && ((f.endsWith("ocr-kit.js") && /TESS_CACHE_DIR/.test(src)) || (f.endsWith("media-kit.js") && /\bunlink|rm\(/.test(src)) || (f.endsWith("stt-kit.js") && /\bunlink|rm\(/.test(src)));
+  const allowed = m && ((f.endsWith("ocr-kit.js") && /TESS_CACHE_PREFIX/.test(src)) || (f.endsWith("media-kit.js") && /\bunlink|rm\(/.test(src)) || (f.endsWith("stt-kit.js") && /\bunlink|rm\(/.test(src)));
   ok(!m || allowed, `${f} keeps no fetched content in a store or file${m ? ` (${m[0]}${allowed ? ", a per-call temp file removed in the call" : ""})` : ""}`);
 }
 {

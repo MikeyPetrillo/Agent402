@@ -6,6 +6,7 @@
 // /api/pricing lists a restricted route's networks, the x402 manifest says so.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { bootServer } from "./lib/boot-server.js";
+import http from "node:http";
 import { withLlmsLinkTag, LLMS_LINK_TAG } from "../src/llms-link.js";
 
 let pass = 0, srv = null;
@@ -33,6 +34,22 @@ try {
     const html = await r.text();
     ok(html.split(LLMS_LINK_TAG).length === 2, `${p} carries the /llms.txt link tag exactly once`);
     ok(/<\/llms\.txt>; rel="alternate"; type="text\/plain"/.test(r.headers.get("link") || ""), `${p} sends the /llms.txt Link header`);
+  }
+  // A page answered 304 (its ETag matched) names /llms.txt like its 200: Express
+  // takes the Content-Type off a 304 before the head is written. Read with
+  // node:http, which sends If-None-Match as given (fetch answers from its own
+  // cache rules). The not-HTML documents are the control: no link either way.
+  const rawGet = (p, headers = {}) => new Promise((done, fail2) => http.get({ host: "127.0.0.1", port: srv.port, path: p, headers }, (r) => { r.resume(); r.on("end", () => done(r)); }).on("error", fail2));
+  for (const p of ["/privacy", "/what-is-x402", "/tools/hash"]) {
+    const first = await rawGet(p);
+    const again = await rawGet(p, { "if-none-match": first.headers.etag || "" });
+    ok(first.statusCode === 200 && again.statusCode === 304, `setup: ${p} answers 304 to its own ETag (${first.statusCode}, ${again.statusCode})`);
+    ok(/<\/llms\.txt>; rel="alternate"; type="text\/plain"/.test(again.headers.link || ""), `${p}'s 304 sends the /llms.txt Link header, as its 200 does (${again.headers.link})`);
+  }
+  for (const p of ["/llms.txt", "/api/pricing"]) {
+    const first = await rawGet(p);
+    const again = await rawGet(p, { "if-none-match": first.headers.etag || "" });
+    ok(!/llms\.txt/.test(first.headers.link || "") && !/llms\.txt/.test(again.headers.link || ""), `control: ${p} (not HTML) carries no /llms.txt Link header on its ${first.statusCode} or its ${again.statusCode}`);
   }
   // A route's own Link header keeps its value; ours is appended.
   for (const p of ["/api/pricing", "/llms.txt", "/.well-known/x402"]) {
