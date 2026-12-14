@@ -448,7 +448,7 @@ const WORD_NUMBER = /^\p{N}+$/u;
 const wordInstructs = (text) => readingInstructs(text);
 export function wordReadingsOf(fields, own = -1, ids = 0) {
   const n = Array.isArray(fields) ? fields.length : 0, head = ids > 0 ? Math.max(0, n - ids) : n;
-  let cuts = null, read = null, joins = false;
+  let cuts = null, read = null, joins = false, known = null;
   for (let i = 0; i < head; i++) {
     const f = fields[i];
     if (i === own || typeof f !== "string" || f === "") continue;
@@ -461,11 +461,12 @@ export function wordReadingsOf(fields, own = -1, ids = 0) {
       continue;
     }
     const j = wordReadingJoins(f);
-    if (j) { joins = true; (read ??= []).push(wordReadingMarked(f)); }
     // A plain field whose last word is no connective (nor a number after
     // one) has nothing to cut: it is not read again for that.
     if (!j && !mayEndInConnective(f)) continue;
+    // Its reading, made once: read here, cut below and met beside the next.
     const w = wordReadingMarked(f);
+    if (j) { joins = true; (read ??= []).push(w); (known ??= []).push(f, w); }
     const words = lastSentence(w).split(" ");
     // Words counted as read: a word of two parts is two (WR_PAIR).
     const parts = words.length + (w.includes(WR_PAIR) ? words.reduce((n, x) => n + (x.includes(WR_PAIR) ? 1 : 0), 0) : 0);
@@ -493,7 +494,10 @@ export function wordReadingsOf(fields, own = -1, ids = 0) {
       // word for word, as the screens already read the fields side by side.
       if (prev !== null) {
         const a = lastSentence(prev), b = firstWords(firstSentence(f));
-        if (wordReadingJoins(a) || wordReadingJoins(b)) meet.push(`${wordReadingMarked(a)} ${wordReadingMarked(b)}`);
+        // A short field that joins is its own last sentence, read above.
+        const at = known === null ? -1 : known.indexOf(a);
+        const ka = at >= 0 && at % 2 === 0 ? known[at + 1] : undefined;
+        if (ka !== undefined || wordReadingJoins(a) || wordReadingJoins(b)) meet.push(`${ka ?? wordReadingMarked(a)} ${wordReadingMarked(b)}`);
       }
       prev = f;
     }
