@@ -2897,7 +2897,8 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     if (body.method === "tasks/cancel") {
       // A credits run is canceled only by the balance that started it: its
       // link (the same id) is shared to show the result, never to end the run.
-      if (credits && !mayCancel(rec, creditsLoopback ? req?.mcpCreditsGrant || null : null)) {
+      // Read from the record too, whichever store answered.
+      if ((credits || rec?.paidFrom === "credits") && !mayCancel(rec, creditsLoopback ? req?.mcpCreditsGrant || null : null)) {
         return err(TASK_INVALID_PARAMS, "Failed to cancel task: only the account that started this run can cancel it");
       }
       // Cooperative and eventually consistent: we abort the live run, which
