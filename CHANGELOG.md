@@ -296,6 +296,14 @@ Tools:
 - seller-dossier marks and counts a row the router leaves out for an
   instruction split through its category, a field the dossier does not show.
 
+### 2026-12-14 (Celo sellers on the index and the leaderboard)
+Index:
+- Sellers listed in the Celo facilitator's discovery feed are crawled and
+  listed.
+Site:
+- /leaderboard ranks Celo sellers by USDC settled, and
+  /api/leaderboard?chain=celo serves the board.
+
 ## v2.28.4 - 2026-12-13
 
 ### 2026-12-13 (UK company register)

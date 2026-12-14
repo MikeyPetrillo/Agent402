@@ -98,6 +98,14 @@ const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
     date: "2026-12-14",
+    title: "Celo sellers on the index and the leaderboard",
+    items: [
+      "Index: Sellers listed in the Celo facilitator's discovery feed are crawled and listed.",
+      "Site: /leaderboard ranks Celo sellers by USDC settled, and /api/leaderboard?chain=celo serves the board.",
+    ],
+  },
+  {
+    date: "2026-12-14",
     title: "Listing screen reads the name beside the route",
     items: [
       "Index: The listing screen reads a row's name beside its route, so an instruction split between the two, with a description between them, is withheld and the row is left out of the router's ranking.",
