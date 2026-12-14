@@ -6,23 +6,63 @@
 // it holds only this worker, which the job's deadline terminates (the pool
 // starts a fresh one), never the server's event loop. The extracted text is
 // capped before it is posted back.
+//
+// Decoded streams are held to the cap the transform pool holds them to
+// (pdf-decode-cap.js): pdf.js grows every decoded stream through its own
+// DecodeStream.prototype.ensureBuffer, a class its worker module does not
+// export. A load hook, in this thread only, adds that one export to the
+// module's source; the module is imported here, its method wrapped, and set
+// as globalThis.pdfjsWorker, the handler pdf.js runs in-thread, so every
+// stream of every document read here is counted. A pdf.js build without the
+// class fails the import, and every job then answers 500: the cap is never
+// silently missing.
 import { parentPort } from "node:worker_threads";
+import { registerHooks } from "node:module";
 import { loadPdfParse } from "./lazy-deps.js";
+import { capDecodeStreams, decodeCapMessage } from "./pdf-decode-cap.js";
+
+const PDFJS_WORKER_URL = new URL("./pdf.worker.mjs", import.meta.resolve("pdfjs-dist/legacy/build/pdf.mjs")).href;
+const DECODE_STREAM_EXPORT = "__agent402DecodeStream";
+registerHooks({
+  load(url, context, nextLoad) {
+    const loaded = nextLoad(url, context);
+    if (url !== PDFJS_WORKER_URL) return loaded;
+    const source = typeof loaded.source === "string" ? loaded.source : Buffer.from(loaded.source).toString("utf8");
+    return { ...loaded, source: `${source}\nexport { DecodeStream as ${DECODE_STREAM_EXPORT} };\n` };
+  },
+});
+const decodeCap = import(PDFJS_WORKER_URL).then((mod) => {
+  const meter = capDecodeStreams(mod[DECODE_STREAM_EXPORT]?.prototype);
+  globalThis.pdfjsWorker = mod;
+  return meter;
+}, (e) => { throw new Error(`PDF decode cap: pdf.js's DecodeStream could not be read (${e?.message || e})`); });
+decodeCap.catch(() => {});
 
 // Cap on extracted text bytes: a small (within fetch budget) PDF can still
 // expand into hundreds of MB of text via heavy compression. Truncate so we
 // neither OOM nor return an unsendable response.
 const MAX_EXTRACTED_TEXT_BYTES = 8 * 1024 * 1024;
 
-// Loaded while the first document is on its way.
-const loading = loadPdfParse();
+// Loaded while the first document is on its way, after the cap is in place.
+const loading = decodeCap.then(() => loadPdfParse());
 loading.catch(() => {});
 
-async function extract(data) {
+async function extract(data, decodeCapBytes) {
+  const decoded = await decodeCap;
   const PDFParse = await loading;
+  decoded.reset(decodeCapBytes);
   const parser = new PDFParse({ data });
   try {
-    const textResult = await parser.getText();
+    // The cap's refusal is the answer whether pdf.js passed its error on,
+    // wrapped it, or swallowed it and went on with the next stream.
+    const capped = () => new Error(decodeCapMessage(decodeCapBytes));
+    let textResult;
+    try {
+      textResult = await parser.getText();
+    } catch (e) {
+      throw decoded.hit ? capped() : e;
+    }
+    if (decoded.hit) throw capped();
     let info = {};
     try {
       info = (await parser.getInfo())?.info ?? {};
@@ -37,6 +77,7 @@ async function extract(data) {
       text = Buffer.from(text, "utf8").subarray(0, MAX_EXTRACTED_TEXT_BYTES).toString("utf8");
       truncated = true;
     }
+    if (decoded.hit) throw capped();
     return {
       pages: textResult.total ?? textResult.pages?.length ?? null,
       info: {
@@ -56,10 +97,11 @@ async function extract(data) {
   }
 }
 
-parentPort.on("message", async ({ id, ab }) => {
+parentPort.on("message", async ({ id, ab, decodeCapBytes }) => {
   try {
-    parentPort.postMessage({ id, result: await extract(new Uint8Array(ab)) });
+    parentPort.postMessage({ id, result: await extract(new Uint8Array(ab), decodeCapBytes) });
   } catch (e) {
-    parentPort.postMessage({ id, error: `Could not parse PDF: ${e?.message}`, statusCode: 422 });
+    const capMissing = /PDF decode cap/.test(e?.message || "");
+    parentPort.postMessage({ id, error: capMissing ? `PDF text extraction is unavailable: ${e.message}` : `Could not parse PDF: ${e?.message}`, statusCode: capMissing ? 500 : 422 });
   }
 });

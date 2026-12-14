@@ -27,6 +27,7 @@ import { threadEnv } from "./child-env.js";
 import { fileURLToPath } from "node:url";
 import { createPoolAdmission, poolCaller } from "../pool-admission.js";
 import { notChargedHere } from "../not-charged.js";
+import { PDF_DECODE_CAP_BYTES } from "./pdf-decode-cap.js";
 
 const PDF_WORKER = fileURLToPath(new URL("./pdf-worker.js", import.meta.url));
 const PDF_TEXT_WORKER = fileURLToPath(new URL("./pdf-text-worker.js", import.meta.url));
@@ -35,10 +36,12 @@ const PDF_WORKER_ENV = ["LAZY_DEPS_WARM_GAP_MS"];
 export const PDF_JOB_TIMEOUT_MS = 20_000;
 /** A text extraction's deadline, from the moment its worker takes it. */
 export const PDF_TEXT_TIMEOUT_MS = 30_000;
-// Decoded stream bytes one job may allocate (object and cross-reference
-// streams, which pdf-lib inflates while loading). Real documents use a tiny
-// fraction of this; a compressed stream that inflates past it is refused.
-export const PDF_DECODE_CAP_BYTES = 128 * 1024 * 1024;
+// Decoded stream bytes one job may allocate, in either pool: the transforms'
+// object and cross-reference streams (pdf-lib), and every stream text
+// extraction decodes (pdf.js: content streams, fonts). One cap, enforced at
+// one point in both workers (pdf-decode-cap.js); past it the job is refused
+// 422 like any document the pool cannot process.
+export { PDF_DECODE_CAP_BYTES };
 const HEAP_MB = 1024;
 const intEnv = (v, d) => { const n = Number(v); return Number.isInteger(n) && n > 0 ? n : d; };
 export const PDF_WORKERS_MAX = intEnv(process.env.PDF_WORKERS_MAX, 2);
@@ -191,7 +194,7 @@ function textStart(slot, job) {
     textPump();
   }, job.timeoutMs);
   try {
-    slot.worker.postMessage({ id: job.id, ab: job.ab }, [job.ab]);
+    slot.worker.postMessage({ id: job.id, ab: job.ab, decodeCapBytes: job.decodeCapBytes }, [job.ab]);
   } catch (e) {
     textRetire(slot);
     textFinish(slot, "reject", Object.assign(new Error(`PDF worker error: ${e?.message || e}`), { statusCode: 500 }));
@@ -211,13 +214,13 @@ function textPump() {
 
 /** Extract a PDF's text off the main thread: { pages, info, wordCount, text,
  *  truncated }. Every refusal of the document is a 422 whose message starts
- *  "Could not parse PDF: ", the deadline's and the heap limit's included; a
- *  full line is the pool's 503 busy refusal. */
-export function runPdfText(buffer, { timeoutMs = textTimeoutMs } = {}) {
+ *  "Could not parse PDF: ", the deadline's, the heap limit's and the decoded
+ *  stream cap's included; a full line is the pool's 503 busy refusal. */
+export function runPdfText(buffer, { timeoutMs = textTimeoutMs, decodeCapBytes = PDF_DECODE_CAP_BYTES } = {}) {
   const who = poolCaller();
   const bytes = Number(buffer?.length) || 0;
   return new Promise((resolve, reject) => {
-    const job = { id: ++textJobId, who, bytes, timeoutMs, ab: null, timer: null, resolve, reject };
+    const job = { id: ++textJobId, who, bytes, timeoutMs, decodeCapBytes, ab: null, timer: null, resolve, reject };
     let slot = null;
     if (textWaiting.length === 0) { try { slot = textFreeSlot(); } catch { slot = null; } }
     if (!slot) {
