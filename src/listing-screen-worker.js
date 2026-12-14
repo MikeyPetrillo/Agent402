@@ -6,9 +6,10 @@
 import { parentPort } from "node:worker_threads";
 import * as listingScreen from "./listing-screen.js";
 import { servedFieldsReadAsInstruction, rowTextsInstruct, rowFieldsInstruct, rowFieldsVerdict } from "./listing-text.js";
+import { screenMppSellerText } from "./mpp-seller-screen.js";
 
-const screen = { ...listingScreen, servedFieldsReadAsInstruction, rowTextsInstruct, rowFieldsInstruct, rowFieldsVerdict };
-const NAMES = new Set(["looksLikeListingInjection", "matchesInjectionPhrase", "listingInjectionFinding", "servedFieldsReadAsInstruction", "rowTextsInstruct", "rowFieldsInstruct", "rowFieldsVerdict", "readsAsRoutingDirective"]);
+const screen = { ...listingScreen, servedFieldsReadAsInstruction, rowTextsInstruct, rowFieldsInstruct, rowFieldsVerdict, mppSellerScreen: screenMppSellerText };
+const NAMES = new Set(["looksLikeListingInjection", "matchesInjectionPhrase", "listingInjectionFinding", "servedFieldsReadAsInstruction", "rowTextsInstruct", "rowFieldsInstruct", "rowFieldsVerdict", "readsAsRoutingDirective", "mppSellerScreen"]);
 
 parentPort.on("message", (job) => {
   let reply;
