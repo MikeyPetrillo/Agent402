@@ -28,6 +28,12 @@
 //    caller holds the fewest places.
 //  - JOB_TIMEOUT_MS sits well above the legitimate worst case (the 5 MB page
 //    above, with slower production CPUs) and far below a stall that matters.
+//    It is counted from the moment the worker says it has started the job,
+//    once its modules have loaded: a fresh worker's first job spawns the thread
+//    and evaluates jsdom and the tools, which on a busy host can take longer
+//    than a short limit, and that time is no caller's work. It sits under its
+//    own ceiling (LOAD_TIMEOUT_MS). Nothing the caller sent is read before
+//    "started", so no input can spend the load allowance.
 //
 // Inside a worker (or any non-main thread) runHtml calls the operation
 // directly, so code shared with the worker never re-enters the pool.
@@ -48,6 +54,9 @@ const QUEUE_MAX = num(process.env.HTML_POOL_QUEUE_MAX, 32);
 const QUEUE_HARD_MAX = Math.ceil(1.5 * QUEUE_MAX);
 const JOB_TIMEOUT_MS = num(process.env.HTML_PARSE_TIMEOUT_MS, 15_000);
 const HEAP_MB = 1024;
+// A worker's thread start and module loads, before it starts a job: a backstop
+// for a load that never finishes, never a job's own budget.
+const LOAD_TIMEOUT_MS = 30_000;
 // Idle workers are terminated so a large page's heap is not kept for the life
 // of the process; the next call spawns again.
 const IDLE_MS = 30_000;
@@ -97,6 +106,7 @@ function spawnSlot() {
   const slot = { worker: trackWorker("html-pool", new Worker(workerPath, { env: threadEnv(HTML_WORKER_ENV), resourceLimits: { maxOldGenerationSizeMb: HEAP_MB, maxYoungGenerationSizeMb: 64 } })), job: null, idleTimer: null };
   slot.worker.on("message", (msg) => {
     if (!slot.job || msg.id !== slot.job.id) return; // a reply from a job already given up on
+    if (msg.started) { armJob(slot, slot.job, JOB_TIMEOUT_MS, `HTML processing took longer than ${Math.round(JOB_TIMEOUT_MS / 1000)} s and was stopped (markup with very many nested elements is the usual cause)`); return; }
     if (msg.error) settle(slot, slot.job.reject, Object.assign(new Error(msg.error), { statusCode: msg.statusCode || 500 }, msg.threw ? { threw: msg.threw } : {}));
     else settle(slot, slot.job.resolve, msg.result);
     goIdle(slot);
@@ -113,16 +123,24 @@ function spawnSlot() {
   return slot;
 }
 
+// (Re)arm the job's one timer. Past it the worker may be inside a synchronous
+// parse that never reads another message, so the thread is terminated.
+function armJob(slot, job, ms, message) {
+  clearTimeout(job.timer);
+  job.timer = setTimeout(() => {
+    settle(slot, job.reject, unavailable(message));
+    retire(slot);
+    pump();
+  }, ms);
+}
+
 function assign(slot, job) {
   slot.job = job;
   if (job.large) largeInFlight++;
   clearTimeout(slot.idleTimer);
   slot.worker.ref();
-  job.timer = setTimeout(() => {
-    settle(slot, job.reject, unavailable(`HTML processing took longer than ${Math.round(JOB_TIMEOUT_MS / 1000)} s and was stopped (markup with very many nested elements is the usual cause)`));
-    retire(slot);
-    pump();
-  }, JOB_TIMEOUT_MS);
+  // Until the worker says "started" it is loading modules, not reading the job.
+  armJob(slot, job, LOAD_TIMEOUT_MS, "HTML processing could not start in time on our side");
   slot.worker.postMessage({ id: job.id, op: job.op, payload: job.payload });
 }
 
