@@ -17,6 +17,7 @@ import { postQuantumPublished } from "./receipt-post-quantum.js";
 import { lightningAnyEnabled } from "./lightning-config.js";
 import { contractorReportEnabled } from "./contractor-report-switch.js";
 import { formInboxOffered } from "./form-inbox-copy.js";
+import { batchJobsEnabled, batchMaxItems, batchDiscountText } from "./tools/batch-kit.js";
 import { sponsoredListingsEnabled } from "./sponsored-switch.js";
 import { coinAlertsEnabled } from "./coin-alert-switch.js";
 import { rugcheckEnabled } from "./rugcheck-switch.js";
@@ -87,6 +88,14 @@ const WEBHOOK_PER_WALLET = priceWebhookMaxPerRegistrant();
 // The Onramp link route is registered only while its own key is set (server.js).
 const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
+  {
+    date: "2026-12-14",
+    title: "Batch calls",
+    shownWhen: batchJobsEnabled,
+    items: [
+      `Tools: \`POST /api/batch\` runs one catalog tool on up to ${batchMaxItems()} inputs for one payment: name the tool's slug and send its inputs as a list. The price is the tool's list price times the inputs${batchDiscountText() ? `, ${batchDiscountText()} (a few tools are always batched at list price)` : ""}, quoted in the 402 before anything runs. The answer is whole: every input's answer in input order, or one error naming the inputs that failed, with no partial answer. For tools with one fixed price that answer JSON.`,
+    ],
+  },
   {
     date: "2026-12-14",
     title: "Form inbox webhooks",

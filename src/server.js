@@ -3093,7 +3093,7 @@ applyHeroLeads(Object.values(CATALOG));
 setPolicyRenderer((u, o) => (workerEnabled() ? runOnWorker("render", { url: u }, o) : renderArticle(u, o)), { perPageUsd: Number(String(CATALOG["POST /api/render"]?.price ?? "").replace(/[^0-9.]/g, "")) || 0 });
 // The batch tool reads the finished catalog (which tools it may run, and its
 // quote range) before the ranges below are set.
-if (BATCH_TOOLS.length) configureBatch({ catalog: CATALOG, settleFirst: settleFirstSlugs(GATEWAY_TOOLS_ENABLED) });
+if (BATCH_TOOLS.length) configureBatch({ catalog: CATALOG, settleFirst: settleFirstSlugs(GATEWAY_TOOLS_ENABLED), extraRefusal: (def) => (isIdentityBoundRoute(def) ? "identity-bound" : null) });
 const FLAT_TIER_MAX_USD = Math.max(0, maxOf(Object.keys(TIERS).filter(isFlatTier).map((k) => Number(TIERS[k].price) || 0)));
 for (const def of Object.values(CATALOG)) {
   const list = Number(String(def.price ?? "").replace(/[^0-9.]/g, "")) || 0;

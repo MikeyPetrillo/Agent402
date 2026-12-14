@@ -794,6 +794,80 @@ console.log("\n# tool_gone — retired-route telemetry");
 }
 
 // ---------------------------------------------------------------------------
+// 5x. Batch calls (src/tools/batch-kit.js): a call of many inputs of one tool
+//     is quoted the tool's list price per input, less the batch discount from
+//     its first input count. Every batchable tool the private table prices is
+//     held here at the discount the settings hold (BATCH_DISCOUNT_BPS,
+//     BATCH_DISCOUNT_MIN_ITEMS, BATCH_MAX_ITEMS): at every input count up to
+//     the most a call takes, n inputs at their worst case plus the batch's one
+//     settlement stay at or under the batch's price. A vendor family the table
+//     prices that is not mapped here, or a batchable tool of a priced family
+//     with no worst case here, fails, so a new costed tool is batched only
+//     once it is held. Figures stay in the process: only the slug and
+//     PASS/FAIL print.
+console.log("\n# Batch calls: the discounted batch price vs each batchable tool's worst case");
+{
+  const B = await import("../src/tools/batch-kit.js");
+  const { settleFirstSlugs } = await import("../src/settle-first-tools.js");
+  const { vendorRate } = await import("../src/upstream-costs.js");
+  const { CDP_TOOLS, SQL_QUERY_BUDGET } = await import("../src/tools/cdp-kit.js");
+  const { X_DATA_TOOLS, xToolWorstCases } = await import("../src/tools/x-data-kit.js");
+  const { SEARCH_TOOLS, searchWorstCaseUsd } = await import("../src/tools/search.js");
+  const { OFFICIAL_SITE_TOOLS } = await import("../src/tools/official-site-kit.js");
+  const { LLM_CONTEXT_TOOLS } = await import("../src/tools/llm-context-kit.js");
+  const { readdirSync, readFileSync } = await import("node:fs");
+  // The table's vendor families and the tools they price. decisions (judgment)
+  // and google (a model's cache factor) price model-backed tools, which a batch
+  // never runs; direct is a routing threshold, not a cost; exa priced tools
+  // since retired.
+  const SEARCH_FAMILY = [...SEARCH_TOOLS, ...OFFICIAL_SITE_TOOLS, ...LLM_CONTEXT_TOOLS];
+  const FAMILIES = { x: X_DATA_TOOLS, cdp: CDP_TOOLS, search: SEARCH_FAMILY, decisions: null, google: null, direct: null, exa: null };
+  const unmapped = Object.keys(upstreamCosts().vendor || {}).filter((v) => !Object.hasOwn(FAMILIES, v));
+  ok(unmapped.length === 0, `batch: every vendor family the cost table prices is mapped here${unmapped.length ? ` (not mapped: ${unmapped.join(", ")})` : ""}`);
+  // Every kit that reaches the search upstream through search.js is in its family.
+  const searchImporters = readdirSync(new URL("../src/tools/", import.meta.url)).filter((f) => f.endsWith(".js") && /from "\.\/search\.js"/.test(readFileSync(new URL(`../src/tools/${f}`, import.meta.url), "utf8")));
+  ok(searchImporters.sort().join() === "llm-context-kit.js,official-site-kit.js", `batch: the kits that reach the search upstream are the ones mapped here (${searchImporters.join(", ")})`);
+  const sqlRate = vendorRate("cdp", "sqlQuery"), webRequest = searchWorstCaseUsd("search");
+  const settle = upstreamCosts().fees?.settlementPerCall;
+  if (sqlRate == null || webRequest == null || ["postRead", "userRead"].some((k) => upstreamCosts().vendor?.x?.[k] == null) || !Number.isFinite(settle)) {
+    if (process.env.CI && process.env.UPSTREAM_COSTS_OPTIONAL !== "1") ok(false, "batch: the private table has the rows its batchable tools read (required under CI)");
+    else console.log("SKIP - batch margin: the private table lacks a row its batchable tools read");
+  } else {
+    // Worst case of one input, per batchable tool the table prices.
+    const WORST = {
+      "onchain-sql-lean": () => sqlRate,
+      "onchain-sql-lean-v2": () => sqlRate,
+      "llm-context": () => webRequest,
+      ...Object.fromEntries(X_DATA_TOOLS.map((t) => [t.slug, () => maxOf(xToolWorstCases(t.slug).map((c) => c.usd))])),
+    };
+    // The query-service tools that send no query: the table prices none of their calls.
+    const UNPRICED = new Set(["onchain-sql-schema", "onramp-link", "testnet-fund", "wallet-balances"]);
+    const defs = [...X_DATA_TOOLS, ...CDP_TOOLS, ...SEARCH_FAMILY];
+    B.configureBatch({ catalog: Object.fromEntries(defs.map((d) => [d.route, d])), settleFirst: settleFirstSlugs(LLM_GATEWAY_TOOLS) });
+    const batchable = B.eligibleBatchSlugs();
+    ok(batchable.includes("x-tweet") && batchable.includes("onchain-sql-lean") && batchable.includes("llm-context"), "batch: control, the priced families hold batchable tools");
+    ok(!batchable.includes("search") && !batchable.includes("onchain-sql") && !batchable.includes("x-search-recent"), "batch: control, a settled-first, a read-share and a per-request-priced tool are not batchable");
+    ok(SQL_QUERY_BUDGET >= 1, "batch: the query budget is read from the kit");
+    const max = B.batchMaxItems(), first = B.batchDiscountMinItems();
+    ok(first <= max && B.batchDiscountBps() > 0, `batch: the discount applies inside the input bound (from ${first} of ${max} inputs)`);
+    const holds = (slug, unitMicro, worst) => {
+      for (let n = 1; n <= max; n++) if (!(n * worst + settle <= B.batchPriceOf(slug, unitMicro, n, process.env).totalMicro / 1e6 + 1e-12)) return false;
+      return true;
+    };
+    ok(!holds("x-tweet", 10_000, 0.01) && holds("x-tweet", 10_000, 0), "batch: control, an input whose worst case is its list price is caught at the discount, and one that costs nothing is held");
+    for (const slug of batchable) {
+      const def = defs.find((d) => d.slug === slug);
+      const worstFn = WORST[slug];
+      if (!worstFn) { ok(UNPRICED.has(slug), `batch ${slug}: the table prices none of its calls, or its worst case is held here`); continue; }
+      const worst = worstFn();
+      const unitMicro = Math.round(Number(String(def.price).replace(/[^0-9.]/g, "")) * 1e6);
+      const held = Number.isFinite(worst) && worst > 0 && unitMicro > 0 && holds(slug, unitMicro, worst);
+      ok(held, `batch ${slug}: every input count up to ${max}, at the batch discount, keeps the inputs' worst case and one settlement at or under the batch's price: ${held ? "PASS" : "FAIL"}`);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Pricing table.
 // Figures stay in the process: CI logs are public, and upstream cost is not.
 console.log(`\n# pricing table — ${table.length} rows checked (worst-case upstream vs price)`);
