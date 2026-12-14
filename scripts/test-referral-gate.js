@@ -36,6 +36,7 @@ import { bootPaidServer } from "./lib/paid-boot.js";
 import { bootServer } from "./lib/boot-server.js";
 import { serverSource } from "./lib/server-source.js";
 import { waitUntil } from "./lib/wait-until.js";
+import { cdnStatusRemap } from "../src/cdn-status-remap.js";
 
 const tmp = mkdtempSync(join(tmpdir(), "a402-referral-"));
 process.env.SALES_LEDGER_DB = join(tmp, "sales.db");
@@ -709,6 +710,8 @@ const TOOLS = {
   busy: { slug: "busy", name: "Busy", category: "test", price: "$0.03", handler: async (i) => { runs.busy++; await wait(300); return { echo: i.text ?? null }; } },
   slow: { slug: "slow", name: "Slow", category: "test", price: "$0.03", handler: async () => { runs.slow++; await wait(2500); return { late: true }; } },
   boom: { slug: "boom", name: "Boom", category: "test", price: "$0.03", route: "POST /api/boom", handler: async () => { runs.boom++; throw Object.assign(new Error(`that input cannot be served${routeHint("; see POST /api/boom")}`), { statusCode: 422 }); } },
+  // An upstream that failed: the tool's own 502, attributed upstream.
+  upfail: { slug: "upfail", name: "Upstream fail", category: "test", price: "$0.03", handler: async () => { runs.upfail = (runs.upfail || 0) + 1; throw Object.assign(new Error("Source returned HTTP 500 - retry later"), { statusCode: 502, upstreamStatus: 500, attribution: "upstream" }); } },
   bytes: { slug: "bytes", name: "Bytes", category: "test", price: "$0.03", handler: async () => ({ __binary: Buffer.from("png"), contentType: "image/png" }) },
   list: { slug: "list", name: "List", category: "test", price: "$0.03", handler: async () => [1, 2, 3] },
   owntx: { slug: "owntx", name: "Own", category: "test", price: "$0.03", handler: async () => ({ transaction: "the tool's own field", rows: 1 }) },
@@ -1055,6 +1058,25 @@ try {
     ok(/that input cannot be served/.test(r.json?.error || "") && !("howToCall" in r.json), `a tool error is the tool's own, rendered as the direct route renders it (${r.json?.error})`);
     const again = await send(R("boom"), { body: {}, headers: { "payment-signature": p.header } });
     ok(again.status === 409 && runs.boom === 1, `its claim is HELD: the same authorization does not reach the handler again (${again.status}, ${runs.boom} run)`);
+  }
+  {
+    // Through the CDN (its CF-Ray marker), with the server's first middleware
+    // (src/cdn-status-remap.js) in front of the gate: a /ref 502 reaches the
+    // buyer as 503 with the gate's own JSON body and originalStatus, not settled.
+    const appCdn = await mount({ REFERRAL_SLUGS: "upfail,echo" }, { appUse: [cdnStatusRemap({ env: {} })] });
+    try {
+      const CDN = { "cf-ray": "8f00000000000002-IAD", "x-test-ip": freshIp() };
+      const quote = await call(`${appCdn.url}/ref/upfail`, { method: "GET", headers: CDN });
+      ok(quote.status === 402 && !quote.headers.get("x-agent402-original-status"), `through the CDN the /ref quote is its 402, unchanged (${quote.status})`);
+      const before = settles();
+      const p = await signPayment(quote.json.accepts[0]);
+      const r = await call(`${appCdn.url}/ref/upfail`, { body: {}, headers: { ...CDN, "payment-signature": p.header } });
+      ok(r.status === 503 && r.headers.get("x-agent402-original-status") === "502" && r.json?.originalStatus === 502 && r.json?.tool === "upfail" && /Source returned HTTP 500/.test(r.json?.error || "") && settles() === before && runs.upfail === 1,
+        `a /ref 502 through the CDN reaches the buyer as 503 with the gate's own JSON body and originalStatus 502, not settled (${r.status} ${r.text.slice(0, 200)})`);
+      const pd = await signPayment(quote.json.accepts[0]);
+      const d = await call(`${appCdn.url}/ref/upfail`, { body: {}, headers: { "x-test-ip": freshIp(), "payment-signature": pd.header } });
+      ok(d.status === 502 && !d.headers.get("x-agent402-original-status") && d.json?.originalStatus === undefined && settles() === before, `the same failure sent directly (no CDN) is the 502 it was (${d.status})`);
+    } finally { await appCdn.close(); }
   }
   {
     // A refusal thrown by the handler for the caller's own input carries what the direct route's carries:
@@ -5991,6 +6013,22 @@ try {
     const again = await call(`${srv.url}/ref/v1-chat-auto`, { body: chatBody(), headers: { "x-forwarded-for": "192.0.2.201", "payment-signature": stalled.header } });
     ok(again.status === 409 && or.chat === chatBefore + 1, `the authorization is spent: the same payment starts no second upstream call (${again.status})`);
     or.delayMs = 0;
+  }
+  {
+    // Through the CDN (its CF-Ray marker) a /ref 504 on the real server leaves
+    // as 503 with our own body and originalStatus (src/cdn-status-remap.js);
+    // the 402 and the gate's own bookkeeping are unchanged. (The 502 is proven
+    // on the gate itself in part 1.)
+    const CDN = { "cf-ray": "8f00000000000001-IAD" };
+    const q = await call(`${srv.url}/ref/v1-chat-auto`, { body: chatBody(), headers: { ...xff(), ...CDN } });
+    ok(q.status === 402 && !q.headers.get("x-agent402-original-status"), `through the CDN the /ref quote is its 402, unchanged (${q.status})`);
+    or.delayMs = 9000;
+    const settlesBefore = fac.of("/settle").length;
+    const stalled = await call(`${srv.url}/ref/v1-chat-auto`, { body: chatBody(), headers: { "x-forwarded-for": "192.0.2.202", ...CDN, "payment-signature": (await signPayment(q.json.accepts[0], { account: newAccount() })).header } });
+    await wait(300);
+    or.delayMs = 0;
+    ok(stalled.status === 503 && stalled.headers.get("x-agent402-original-status") === "504" && stalled.json?.originalStatus === 504 && typeof stalled.json?.error === "string" && /not charged|nothing was charged/i.test(stalled.text) && fac.of("/settle").length === settlesBefore,
+      `a /ref 504 through the CDN reaches the buyer as 503 with our JSON body and originalStatus 504, not settled (${stalled.status} ${stalled.text.slice(0, 160)})`);
   }
 
   // Refused referral payers neither feed nor meet the direct routes' settle breaker.

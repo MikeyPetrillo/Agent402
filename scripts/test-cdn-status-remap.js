@@ -10,7 +10,8 @@
 //      res.end, a binary body, a JSON-RPC body, a reason phrase, the three
 //      modes, controls (200, 400, 402, 404, 503) and a direct request;
 //   2. a FREE_MODE server whose model upstream is a local stub: /v1 wires
-//      (buffered and streamed, a 502 and a 504), /mcp, discovery and a 404,
+//      (buffered and streamed, a 502 and a 504), a binary tool (speech) that
+//      fails, /mcp, discovery and a 404,
 //      each through the CDN (CF-Ray) and directly (the status as before);
 //   3. a PAID server (scripts/lib/paid-wires-rig.js) with settle first forced:
 //      a run charged then failed keeps charged, retry, transaction,
@@ -109,6 +110,7 @@ const upstream = createServer((req, res) => {
   req.on("data", (c) => { raw += c; });
   req.on("end", () => {
     if (req.method === "GET") { res.writeHead(200, { "Content-Type": "application/json" }); return res.end(JSON.stringify({ data: [] })); }
+    if (/SCN=audio/.test(raw) && /audio\/speech/.test(req.url)) { res.writeHead(200, { "Content-Type": "audio/mpeg" }); return res.end(Buffer.alloc(2048, 7)); }
     if (/SCN=hang/.test(raw)) { setTimeout(() => { try { res.writeHead(200, { "Content-Type": "application/json" }); res.end("{}"); } catch { /* closed */ } }, 6000); return; }
     res.writeHead(502, { "Content-Type": "text/html" });
     res.end("<html><body><h1>502 Bad gateway</h1></body></html>");
@@ -123,7 +125,7 @@ const STUB = `http://127.0.0.1:${upstream.address().port}`;
       FREE_MODE: "true", OPENROUTER_STUB_URL: STUB, MODEL_CATALOG_URL: `${STUB}/api/v1/models`, OPENROUTER_API_KEY: "test-key-never-used",
       BASE_URL: "http://agent402.test", TRUST_PROXY_HOPS: "1", SLOW_SYNC_WINDOW_SECONDS: "off", LLM_ATTEMPT_MAX_MS: "1500",
       X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off", FREE_ALERTS: "off", FOLLOWUPS: "off", STATS_ALLOW_EPHEMERAL: "true",
-      DIRECT_UPSTREAM_URL: "", DIRECT_UPSTREAM_KEY: "", DIRECT_UPSTREAM_MODELS: "", OPENAI_API_KEY: "", TARGET_URL: "", CDN_STATUS_REMAP: "",
+      DIRECT_UPSTREAM_URL: "", DIRECT_UPSTREAM_KEY: "", DIRECT_UPSTREAM_MODELS: "", OPENAI_API_KEY: "", TARGET_URL: "", CDN_STATUS_REMAP: "", OPENROUTER_TTS_ENABLED: "true",
       UPSTREAM_COSTS_JSON: "", UPSTREAM_COSTS_FILE: join(ROOT, "docs/example-upstream-costs.json"),
     },
   });
@@ -148,6 +150,17 @@ const STUB = `http://127.0.0.1:${upstream.address().port}`;
         const keys = (j) => Object.keys(j || {}).filter((k) => !/^(requestId|id|created)$/.test(k)).sort().join(",");
         ok(keys(rest) === keys(direct.json), `${w.name}, ${scn}: the same fields as the direct answer, plus originalStatus (${keys(rest)} / ${keys(direct.json)})`);
       }
+    }
+    // A binary tool (speech: raw audio bytes on success) whose every link fails: its 502.
+    {
+      const speech = (scn) => ({ input: `Hello SCN=${scn}`, voice: "alloy" });
+      const ok200 = await post("/v1/audio/speech", speech("audio"), CDN);
+      ok(ok200.status === 200 && /^audio\//.test(ok200.type) && ok200.headers.get(H) === null, `speech through the CDN, served: 200 ${ok200.type}, unchanged`);
+      const direct = await post("/v1/audio/speech", speech("page"));
+      ok(direct.status === 502 && direct.headers.get(H) === null, `speech whose upstream fails, direct: 502 as before (${direct.status} ${direct.text.slice(0, 100)})`);
+      const r = await post("/v1/audio/speech", speech("page"), CDN);
+      ok(r.status === 503 && r.headers.get(H) === "502", `speech whose upstream fails, through the CDN: 503 with ${ORIGINAL_STATUS_HEADER} 502 (${r.status})`);
+      ok(!/<html/i.test(r.text) && (r.text === "" || (r.json?.originalStatus === 502 && typeof r.json?.error === "string")), `and its body is ours (JSON with originalStatus), never a page (${r.type}: ${r.text.slice(0, 160)})`);
     }
     // /mcp answers JSON-RPC: a list call is a 200 either way.
     const mcp = await post("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }, { ...CDN, accept: "application/json, text/event-stream" });
