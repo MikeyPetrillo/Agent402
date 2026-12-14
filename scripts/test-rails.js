@@ -14,8 +14,8 @@
 //   node scripts/test-rails.js                       # offline only
 //   TARGET_URL=http://127.0.0.1:3000 node scripts/test-rails.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { RAILS, RAILS_AMP, RAILS_OR, RAILS_PAREN, RAILS_SHORT, RAIL_CHAIN_NAMES, RAILS_OS, RAILS_NOTE, railKey, GATED_RAILS, liveRails } from "../src/rails.js";
-import { NETWORKS } from "../src/payments.js";
+import { RAILS, RAILS_AMP, RAILS_OR, RAILS_PAREN, RAILS_SHORT, RAIL_CHAIN_NAMES, RAILS_OS, RAILS_NOTE, railKey, GATED_RAILS, RETIRED_RAILS, liveRails } from "../src/rails.js";
+import { NETWORKS, RETIRED_PAYMENT_NETWORKS } from "../src/payments.js";
 import { railsCoveredByLiveView } from "../src/revenue-live.js";
 import { CAIP2_PATTERN, ALGORAND_MAINNET_CAIP2, ALGORAND_MAINNET_LEGACY_CAIP2, canonicalAvmNetwork } from "../src/avm-network.js";
 
@@ -33,8 +33,13 @@ const railCaip2 = new Set(RAILS.map((r) => r.caip2));
 // RAILS on purpose: static copy never names it, and runtime surfaces name it
 // only while it is in the live offer (liveRails()).
 const gatedCaip2 = new Set(GATED_RAILS.map((r) => r.caip2));
+// A retired rail (RETIRED_RAILS, src/rails.js) keeps its NETWORKS entry so a
+// past sale on it is still read and refunded; it is never offered, because
+// RETIRED_PAYMENT_NETWORKS (derived from RETIRED_RAILS) drops it from any
+// PAYMENT_NETWORKS, and copy never names it as accepted.
+const retiredCaip2 = new Set(RETIRED_RAILS.map((r) => r.caip2));
 for (const [name, caip2] of settleable) {
-  ok(railCaip2.has(caip2) || gatedCaip2.has(caip2), `payments.js network "${name}" (${caip2}) has a RAILS or GATED_RAILS entry - copy layer knows about it`);
+  ok(railCaip2.has(caip2) || gatedCaip2.has(caip2) || (retiredCaip2.has(caip2) && RETIRED_PAYMENT_NETWORKS.includes(name)), `payments.js network "${name}" (${caip2}) has a RAILS, GATED_RAILS or RETIRED_RAILS entry - copy layer knows about it`);
 }
 for (const r of GATED_RAILS) ok(!railCaip2.has(r.caip2), `gated rail ${r.name} is not in RAILS, so no static copy names it`);
 {

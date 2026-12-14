@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 process.env.EVM_CHAIN_BOARDS_FILE = join(mkdtempSync(join(tmpdir(), "evm-boards-")), "boards.json");
 
-const { RAILS, liveRails } = await import("../src/rails.js");
+const { RAILS, liveRails, isRetiredNetwork } = await import("../src/rails.js");
 const { rankableChains, runLeaderboard } = await import("../src/leaderboard.js");
 const B = await import("../src/evm-chain-boards.js");
 const { x402StatsFigures, settlementChains, SETTLEMENT_READER_GAPS, x402StatsPage } = await import("../src/x402-stats-page.js");
@@ -48,7 +48,10 @@ const gaps = Object.keys(SETTLEMENT_READER_GAPS).sort();
   ok(liveRails().every((r) => rows.filter((x) => x.caip2 === r.caip2).length === 1) && rows.length === liveRails().length + 1, "one row per rail we accept, plus Tempo (MPP)");
   ok(JSON.stringify(uncounted(rows)) === JSON.stringify(gaps), `with every reading in hand, the uncounted rails are exactly SETTLEMENT_READER_GAPS (${uncounted(rows).join(",")})`);
   const evmRows = rows.filter((r) => r.caip2.startsWith("eip155:") && r.caip2 !== "eip155:8453" && r.caip2 !== "eip155:4217");
-  ok(evmRows.length >= 10 && evmRows.every((r) => r.counted && r.measure === "indexed-sellers" && r.transfers7d > 0 && r.addressesRead === 2), "every other EVM rail is counted from its board");
+  // The floor is the EVM rails we accept today, derived (a retired rail, src/rails.js
+  // RETIRED_RAILS, takes no new payment and has no settlement row; its history
+  // stays on the revenue boards).
+  ok(evmRows.length >= 5 && evmRows.length === liveRails().filter((r) => r.caip2.startsWith("eip155:") && r.caip2 !== "eip155:8453").length && !evmRows.some((r) => isRetiredNetwork(r.caip2)) && evmRows.every((r) => r.counted && r.measure === "indexed-sellers" && r.transfers7d > 0 && r.addressesRead === 2), `every other EVM rail is counted from its board (${evmRows.length})`);
   ok(rows.filter((r) => !r.counted).every((r) => r.transfers7d === null && typeof r.reason === "string" && r.reason), "an uncounted row carries a reason and a null count, never a zero");
 }
 

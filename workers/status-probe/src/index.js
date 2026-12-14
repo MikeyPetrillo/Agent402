@@ -1135,6 +1135,16 @@ Read /__operator/backup.json (lastError, lastHeld, lastHeldState) and the [backu
       "`/api/gateway-status.xDataSpend` reports **over** or **capped**. On **over** the day's booked spend on the X data tools passed `X_DATA_DAILY_MAX_USD` and every call is still served (each one is paid for by its buyer). On **capped** a call that would take the day past `X_DATA_DAILY_HARD_MAX_USD` was refused 503 (not charged on x402) within the last hour, or the day's spend reached that ceiling; a call that fits under it is still served, and the day's count starts again at 00:00 UTC. Read the day's X calls on the operator view, check the prepaid balance in the upstream's console, then raise the ceilings on Railway or leave them. Closes when the word reads ok or off: an hour after the last refusal when the day's spend is under `X_DATA_DAILY_MAX_USD`, otherwise the next UTC day.",
   },
   {
+    title: "Scheduled check needs review: payment-options-cap",
+    // The accepts cap (src/accepts-cap.js): a 402 holds at most 16 payment
+    // options. tail-cut: some route's 402 lost an option that no owner order
+    // names, so a buyer on it is turned away. by-order (an option the owner
+    // chose to drop) and none do not page; off is FREE_MODE.
+    verdict: ({ gateway: b }) => wordVerdict(b.capDropped?.status, ["tail-cut"], ["none", "by-order", "off"]),
+    body: () =>
+      "/api/gateway-status reports capDropped.status=tail-cut: at least one route's 402 would carry more than 16 payment options, and the cap removed an option from the end of its list that no owner order names (src/accepts-cap.js CAP_DROP_FIRST is the order; ACCEPTED_TAIL_CUTS lists accepted cuts). A buyer who pays only on that option is turned away on that route. The routes and options cut are on the operator view of /api/gateway-status (capDropped, operator token) and in the boot log line. Turn off a rail, add it to the drop order, or accept the cut in code. Auto-closes when the word reads none or by-order.",
+  },
+  {
     title: "Scheduled check needs review: router-spend",
     // The router's per-minute holds for outside sellers
     // (src/router-spend-window.js). over: a minute passed the alarm ceiling

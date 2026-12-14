@@ -49,7 +49,7 @@ import {
 } from "@x402/extensions/builder-code";
 import { declarePaymentIdentifierExtension, PAYMENT_IDENTIFIER } from "@x402/extensions/payment-identifier";
 import { normalizePayerAddress, paymentSchemeOf } from "./payer.js";
-import { x402EvmOnly, RAILS, GATED_RAILS, railKey } from "./rails.js";
+import { x402EvmOnly, RAILS, GATED_RAILS, RETIRED_RAILS, railKey } from "./rails.js";
 import { isUnreadShareSlug } from "./tools/crawl-large-price.js";
 import { networkPriceFloors, applyNetworkFloor, networkFloorUsd, robinhoodRelayerMinPriceUsd, inkRelayerMinPriceUsd, ownRelayerMinPriceUsd } from "./network-floors.js";
 import { installFacilitatorDiagnostics, labelFacilitatorErrors } from "./facilitator-diagnostics.js";
@@ -559,7 +559,8 @@ function startLateSettleReconcile() {
 // entry for one in PAYMENT_NETWORKS is dropped here and logged once as
 // removed by code, so no 402 offers it whatever the variable lists. Their
 // NETWORKS entries stay: a past sale on one is still read and refunded.
-export const RETIRED_PAYMENT_NETWORKS = Object.freeze(["avalanche", "sei", "optimism"]);
+// Derived from src/rails.js RETIRED_RAILS, the one list of retired rails.
+export const RETIRED_PAYMENT_NETWORKS = Object.freeze(Object.keys(NETWORKS).filter((n) => RETIRED_RAILS.some((r) => r.caip2 === NETWORKS[n])));
 let warnedRetired = false;
 export function enabledNetworks(network) {
   const requested = (process.env.PAYMENT_NETWORKS || network)
