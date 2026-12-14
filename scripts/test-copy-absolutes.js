@@ -589,8 +589,8 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     ok(/marked unproven on the buyer's receipt/.test(line) && !/\$\d/.test(line),
        "README's seller line names the unproven tier and quotes none of its ceilings or caps");
   }
-  ok(/after every proven candidate/.test(live) && /flagged unproven/.test(live),
-     "...and says the two things that make the exception bounded: ordering and the receipt flag");
+  ok(/small per-call ceiling/.test(live) && /flagged unproven/.test(live) && !/after every proven|proven (?:candidates?|sellers?) first/.test(live),
+     "...and says the two things that make the exception bounded, the ceiling and the receipt flag, never the router's order");
   ok(/\bBase\b/.test(live) && /\bSolana\b/.test(live), "both chains' tiers are named while both are on");
 
   process.env.SOR_SVM_UNPROVEN_MAX_USD = "off";
@@ -849,7 +849,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
   ];
   const MUST_PASS = [
     "On Base we route ONLY to sellers with proven settled volume",
-    "Sellers are routable on proven on-chain settlement, with one exception: a Solana seller with no settlement history yet is tried only after every proven candidate.",
+    "Sellers are routable on proven on-chain settlement, with one exception: a Solana seller with no settlement history yet can also be paid, under a small per-call ceiling.",
     "no LLM in the serving path of the utility tools - the same input always yields the same output",
     "The deterministic tools run no model in their serving path",
     "the leaderboard ranks sellers by settlements actually observed on chain",
@@ -1599,7 +1599,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     && /`same-payment` means send the same payment again, and `fresh-authorization` means sign a new one/.test(readme),
     "the client README names the retry verbs and the unconfirmed settlement");
   const wiki = flat(readFileSync(join(root, "wiki/Paying-with-x402.md"), "utf8"));
-  ok(/`same-payment` means send the same payment again after `Retry-After`, with no new signature; `watch-transaction` \(the body lists `transactions`\) and `check-wallet` \(it lists none\) mean the settlement is not confirmed/.test(wiki)
+  ok(/`same-payment` means send the same payment again after `Retry-After`, with no new signature\.\s*-\s*`watch-transaction` \(the body lists `transactions`\) and `check-wallet` \(it lists none\) mean the settlement is not confirmed/.test(wiki)
     && /`fresh-authorization` means sign a new payment/.test(wiki),
     "the wiki's Paying-with-x402 page names the retry verbs and the unconfirmed settlement");
   // The owed answer (settled-refund-owed) is named wherever the verbs are:

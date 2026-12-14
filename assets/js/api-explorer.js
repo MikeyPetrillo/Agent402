@@ -33,6 +33,10 @@
         endpoints.push({method:m.toUpperCase(),path:p,slug:op.operationId||'',price:op['x-price']||'',name:name,desc:op.description||'',category:(op.tags&&op.tags[0])||'other',schema:op.requestBody&&op.requestBody.content&&op.requestBody.content['application/json']&&op.requestBody.content['application/json'].schema||null,params:op.parameters||[]});
       });
     });
+    // The count lives in the search box's own label, not a line beside it.
+    var label='Search '+endpoints.length+' endpoint'+(endpoints.length===1?'':'s');
+    search.placeholder=label;
+    search.setAttribute('aria-label',label);
     renderCats();
     renderList();
   }).catch(function(){
@@ -137,7 +141,8 @@
       div.appendChild(body);
       list.appendChild(div);
     });
-    countEl.textContent=shown+' endpoint'+(shown===1?'':'s')+' in openapi.json';
+    // Only a narrowed list says how many it shows.
+    countEl.textContent=shown===endpoints.length?'':shown+' of '+endpoints.length;
   }
 
   search.addEventListener('input',renderList);

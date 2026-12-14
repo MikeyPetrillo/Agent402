@@ -475,6 +475,19 @@ Site:
   code execution is no longer offered.
 - /privacy and /terms say what an abuse report needs (the time of the request,
   the paying wallet or transaction, and the route) and what never to send.
+- Every page opens on the shared page head (breadcrumb, one h1 on one heading
+  scale, then its meta row), the legal, account, sign-in, notice, report sample
+  and confirmation pages included, and its meta row stacks on a phone.
+- A link in a page body that leaves the site carries the off-site arrow after
+  it; a link on this site never does.
+- Tables share one head style: a row head keeps one line in a scrolling table,
+  a link in a table head keeps its 24px target, and the report CSV buttons keep
+  one line on a phone.
+- The not-found and retired pages open with a breadcrumb, and a chain page
+  viewed for one seller (`?seller=`) answers noindex in its robots meta and its
+  `X-Robots-Tag` header.
+- The page policy allows the CDN's page-speed beacon, except on a private
+  link.
 
 Privacy:
 - /privacy says that Cloudflare measures page load speed only on pages it does

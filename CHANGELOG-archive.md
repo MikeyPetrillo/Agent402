@@ -2566,8 +2566,8 @@ Payments:
   nothing. A Tempo charge whose broadcast is rejected as a replay recovers its
   receipt instead of answering a new 402.
 Router:
-- On Base an unproven seller is tried at a higher per-call ceiling, only
-  after every proven candidate, paid at its own live 402's payTo, under a daily
+- On Base an unproven seller is tried at a higher per-call ceiling, paid at
+  its own live 402's payTo, under a daily
   cap per seller (`SOR_BASE_UNPROVEN_SELLER_DAILY_USD`) and one across all
   unproven sellers (`SOR_BASE_UNPROVEN_DAILY_USD`).
 - Route-execute is graded step by step in CI: 56 fixed tasks run the real
@@ -3658,8 +3658,8 @@ Since v2.4.0 (2026-09-18).
 
 ### 2026-09-29 to 2026-09-30
 - The router may pay a Base seller below the settlement-history floor, under a
-  one-cent ceiling, after every proven seller and only at the wallet its own
-  live 402 names; the receipt flags it unproven.
+  small per-call ceiling and only at the wallet its
+  own live 402 names; the receipt flags it unproven.
 - route-execute and seller-payability pay another seller only while the buyer's
   own authorization can still settle afterwards; otherwise they answer 504
   before paying anyone.

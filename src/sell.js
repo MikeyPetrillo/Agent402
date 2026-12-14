@@ -17,7 +17,6 @@ import { RAILS, RAILS_AMP, chainDisplayName } from "./rails.js";
 import { crawlIntervalLabel } from "./crawl-cadence.js";
 import { routingProofSentence } from "./routing-proof.js";
 import { OWNER_PROOF_HOW } from "./seller-owner-proof.js";
-import { ROUTE_ORDER } from "./route-order.js";
 import { DISPATCH_REASONS } from "./dispatch-eligibility.js";
 import { routerPayChains } from "./tools/route-execute.js";
 
@@ -44,7 +43,7 @@ const COSTS = [
 ];
 
 // Built per render: step 04 quotes routingProofSentence(), which reads the
-// unproven-tier ceilings from env.
+// unproven-tier switches from env (never their figures).
 const registerSteps = () => [
   ["01", "Serve a 402", "Answer HTTP 402 with your price, asset, network and payTo on each paid endpoint; any x402 middleware does this."],
   ["02", "Register the origin", "One POST to /api/index/register. No account and no review queue."],
@@ -82,7 +81,7 @@ const NEW_SELLER_VERDICTS = [
   ["people_data_delivered", "Nothing to fix on the listing: the router lists you and does not buy from you. Buyers can still find and pay you directly."],
   ["settlement_required", "If the verdict also carries unprovenTier: true, there is nothing to fix: you are callable now in the unproven lane, and payments from real outside buyers move you up."],
   ["settlement_self_funded", "Payments made with USDC your own paid wallet sent the payer are netted out. Only buyers' own money counts."],
-  ["delivery_failing", "Two of the router's recent paid calls to you, for different requests, did not deliver. It retries once that memo expires or a paid call to you delivers; fix the failing route first."],
+  ["delivery_failing", "Recent paid calls from the router to you, for different requests, did not deliver. It tries you again once a paid call to you delivers or the memo of those calls expires; fix the failing route first."],
 ];
 
 // Each answer stands alone (it is also the FAQPage JSON-LD text); `links`
@@ -276,8 +275,7 @@ table{border-collapse:collapse;width:100%}
 <section style="max-width:1180px;margin:0 auto;padding:60px 30px 0;">
   <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">$ <code>POST /api/route</code></div>
   ${h2("How buyers reach you", 0)}
-  <div class="ml-meta" style="margin:10px 0 14px;">${ROUTE_ORDER.map((o) => `<span>${esc(o.short)}</span>`).join("")}<span>then judged fit</span></div>
-  <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0 0 28px;">Four places buyers find you; the router ranks matches in the order above.</p>
+  <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:10px 0 28px;">Four places buyers find you; the router chooses among the sellers listed for the task.</p>
   <div class="sl-scroll ml-rowlist" style="border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);">
     <table style="font-size:var(--fs-md);"><tbody>${surfacesHtml}</tbody></table>
   </div>

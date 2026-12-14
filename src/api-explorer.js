@@ -48,7 +48,7 @@ ${crumbs.nav}
 <div data-md="skip" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:14px;">$ GET /docs/api/explorer</div>
 <h1 class="ml-h1-display">API Explorer.</h1>
 <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:620px;margin:0 0 30px;">Browse every endpoint and inspect its input schema; the free proof-of-work tools open straight in the playground. Data from <a href="/openapi.json" style="color:var(--accent);text-decoration:underline;text-underline-offset:3px;">/openapi.json</a>.</p>
-<input data-md="skip" class="ae-search" id="aeSearch" type="text" placeholder="Search endpoints..." autocomplete="off" aria-label="Search endpoints..."><span data-md="skip" class="ae-count" id="aeCount"></span>
+<input data-md="skip" class="ae-search" id="aeSearch" type="text" placeholder="Search endpoints" autocomplete="off" aria-label="Search endpoints"><span data-md="skip" class="ae-count" id="aeCount"></span>
 <div data-md="skip" class="ae-cats" id="aeCats"></div>
 <div data-md="skip" id="aeList" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);">Loading...</div>
 </div>

@@ -54,14 +54,14 @@ The LLM picks tasks; the router ranks sellers; the caller handles payment.
 | Tool | Purpose |
 |---|---|
 | `agent402_find` | Resolve a task description to the best **local** Agent402 tool - slug, route, price, input schema, and a ready example. |
-| `agent402_route` | **Cross-seller x402 router**: rank tools across the x402 sellers Agent402 indexes (its own catalog plus the other sellers it discovers and crawls). Ranked by match score; ties break on health, then buyer count, then price. `include: "external"` excludes Agent402 itself, so it doubles as a neutral discovery API over the rest of the ecosystem. |
+| `agent402_route` | **Cross-seller x402 router**: rank tools across the x402 sellers Agent402 indexes (its own catalog plus the other sellers it discovers and crawls). The router chooses among the sellers listed for the task. `include: "external"` excludes Agent402 itself, so it doubles as a neutral discovery API over the rest of the ecosystem. |
 | `agent402_call` | Call a tool by slug. Pays automatically: pure-CPU tools via proof-of-work; wallet-only via your `x402Client` (x402) or `mppClient` (MPP). |
 | `agent402_about` | The Agent402 service manifest - payment options, capability map, MCP connector, trust signals. |
 
 Why four meta tools and not one tool per slug? Registering 500+ individual
 tools blows past most agents' tool-budget and the LLM can't reason over
 hundreds of entries. Routing-as-discovery scales - the LLM describes the
-task, the router ranks the sellers that can serve it, the caller handles
+task, the router chooses among the sellers listed for it, the caller handles
 payment.
 
 ## Framework-agnostic specs

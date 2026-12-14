@@ -73,19 +73,15 @@ function leaderboardHtml(lb, host = null) {
   // Ranks are renumbered over what is shown, so no gap reveals where we sat.
   const rows = (Array.isArray(lb?.rows) ? lb.rows : []).filter((r) => !r.self);
   const active = rankedMppRows(lb);
-  const floor = lb?.provenFloor;
-  const minPayers = lb?.provenMinPayers;
-  // The router's own rule, stated as it is applied (tempo-buyer.js): the
-  // transfer floor AND distinct payers that are not the recipient itself, then
-  // a tempo/charge offer on the live challenge (the router pays charge only).
-  const ruleText = `at least ${floor ?? "-"} inbound transfers in the window${minPayers != null ? ` from at least ${minPayers} distinct payers other than the recipient` : ""}, plus a tempo/charge offer on the live challenge`;
+  // The router's selection rule is not printed: the page says verification
+  // exists and what it is read from, never its figures (no router recipe on
+  // a public page; scripts/test-router-recipe-copy.js). The machine-readable
+  // verdict stays on /api/mpp-leaderboard.
   const routerCell = (r) => {
     if (r.routable) return `<span class="mpr-proven">routable</span>`;
     const dim = (t, title = "") => `<span style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);white-space:nowrap;"${title ? ` title="${esc(title)}"` : ""}>${t}</span>`;
-    if (r.proven) return dim("session only", "On-chain floor met, but the live challenge offers no tempo/charge - the router pays charge only");
-    if (floor != null && r.transfers < floor) return dim(`below floor (${r.transfers.toLocaleString("en-US")} of ${floor} transfers)`);
-    if (minPayers != null && r.evidencePayers != null && r.evidencePayers < minPayers) return dim(`too few payers (${r.evidencePayers} of ${minPayers})`);
-    return dim("not proven");
+    if (r.proven) return dim("session only", "Verified on chain, but the live challenge offers no tempo/charge - the router pays charge only");
+    return dim("not routable yet");
   };
   const hours = lb?.window?.approxHours;
   const hist = lb?.history;
@@ -138,7 +134,7 @@ function leaderboardHtml(lb, host = null) {
   // (rows here are lb.rows; a row is active with a window OR a 30d count)
   return `
   <h2 id="leaderboard" style="font-size:var(--fs-xl);font-weight:700;margin:40px 0 6px;border-bottom:1px solid var(--hairline);padding-bottom:8px;">MPP leaderboard &middot; settled on Tempo${staleNote}</h2>
-  <p style="font-size:var(--fs-sm);color:var(--faint);margin:0 0 12px;max-width:76ch;">Verified sellers ranked by inbound USDC.e transfers on Tempo (chain 4217) to the recipient address their <em>live</em> MPP challenge names, ${windowSource}. A window, not lifetime; an inbound transfer is the same proxy the <a href="/guides/smart-order-router" style="color:var(--muted);">router</a> requires before it spends (<span class="mpr-proven" style="margin:0;">routable</span> = ${esc(ruleText)}).${histNote} Our own recipient is not ranked; it is disclosed below the table. Ranked by 7d, then window. Machine-readable: <a href="/api/mpp-leaderboard" style="color:var(--muted);">/api/mpp-leaderboard</a>.</p>
+  <p style="font-size:var(--fs-sm);color:var(--faint);margin:0 0 12px;max-width:76ch;">Verified sellers ranked by inbound USDC.e transfers on Tempo (chain 4217) to the recipient address their <em>live</em> MPP challenge names, ${windowSource}. A window, not lifetime; an inbound transfer is the same proxy the <a href="/guides/smart-order-router" style="color:var(--muted);">router</a> requires before it spends (<span class="mpr-proven" style="margin:0;">routable</span> = verified inbound transfers from outside payers, plus a tempo/charge offer on the live challenge).${histNote} Our own recipient is not ranked; it is disclosed below the table. Ranked by 7d, then window. Machine-readable: <a href="/api/mpp-leaderboard" style="color:var(--muted);">/api/mpp-leaderboard</a>.</p>
   ${table}
   ${hostRowHtml(host)}
   ${zero > 0 ? `<p style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-top:10px;">${zero.toLocaleString("en-US")} more verified recipient${zero === 1 ? "" : "s"} with no inbound transfer observed (listed below, not ranked).</p>` : ""}`;

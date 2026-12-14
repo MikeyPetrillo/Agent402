@@ -126,7 +126,7 @@ const dossier = async (base, origin) => {
 
     const e = await trust(base, EDGE);
     ok(e.status === 200 && e.body.lanes?.unproven?.eligible === true && e.body.lanes.unproven.maxUsd === 0.05 && e.body.lanes.unproven.cheapestUsd === 0.05 && e.body.routableVia === "unproven", `a $0.05 seller below the floor is routable through the unproven lane at the default ceiling (${JSON.stringify(e.body.lanes?.unproven)})`);
-    ok(e.body.lanes.unproven.sellerDailyMaxUsd === 0.25 && /at most \$0\.25 a day per seller/.test(e.body.lanes.unproven.note), `the lane states the per-seller daily cap (${e.body.lanes.unproven.note})`);
+    ok(e.body.lanes.unproven.sellerDailyMaxUsd === 0.25 && /its daily cap per seller/.test(e.body.lanes.unproven.note) && !/\$\d/.test(e.body.lanes.unproven.note), `the lane names the per-seller daily cap and sellerDailyMaxUsd carries its figure (${e.body.lanes.unproven.note})`);
 
     const d = await dossier(base, CHEAP);
     ok(d.status === 200 && d.body?.router, `seller-dossier answers through its route (${d.status})`);

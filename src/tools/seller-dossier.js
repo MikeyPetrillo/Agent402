@@ -22,11 +22,12 @@
 // be read as a verdict we did not measure. Flags are sentences.
 
 // A crawled row's price is a label ("$0.01"), a number or an object: one reader.
-import { priceUsdOf, isPricedAboveZero, usdFigure } from "../price-usd.js";
+import { priceUsdOf, isPricedAboveZero } from "../price-usd.js";
 import { pushAll } from "../spread-safe.js";
 // Both router lanes, read off the router's own per-route verdicts (one summary,
 // shared with seller-trust).
 import { routerLanes, exampleUnprovenLane } from "../router-lanes.js";
+import { DISPATCH_REASONS } from "../dispatch-eligibility.js";
 // The served display name is cleaned and capped like every agent-read seller
 // surface; the listing screen below reads the name as written.
 import { servedSellerName, servedFieldsReadAsInstruction, screenListingForServe, listingEnvelope, rowReadsAsInstruction } from "../x402-index.js";
@@ -860,7 +861,7 @@ export const NOTICE = Object.freeze({
 // published example reads it too, so its figures are never typed.
 export function unprovenLaneFlag(lanes) {
   const u = lanes.unproven;
-  return `${u.toolCount} route(s) can still be paid through the Base unproven lane (up to ${usdFigure(u.maxUsd)} per call${u.sellerDailyMaxUsd ? ` and ${usdFigure(u.sellerDailyMaxUsd)} a day` : ""}, after every proven seller for the task, flagged unproven on the buyer's receipt)`;
+  return `${u.toolCount} route(s) can still be paid through the Base unproven lane (within its per-call ceiling${u.sellerDailyMaxUsd ? " and daily cap per seller" : ""}, flagged unproven on the buyer's receipt)`;
 }
 
 export function buildSellerDossierTool({
@@ -902,7 +903,7 @@ export function buildSellerDossierTool({
           catalog: { toolCount: 2, paidToolCount: 2, priceRangeUsd: { min: 0.01, max: 0.04 }, networksAdvertised: ["eip155:8453"], tools: [{ method: "POST", route: "/api/x", name: "X", priceUsd: 0.01, networks: ["eip155:8453"], price: { source: "live-402", observedAt: "2026-09-08T01:00:00.000Z", carriedForward: false, stale: false, originDeclaredUsd: 0.01, disagreesWithOrigin: false, conflict: null }, method_provenance: { inferred: false, correctedFrom: null }, networksVerifiedAt: null, networksVerificationDue: false, urlTemplate: null, dispatch: "settlement_required", responseDelivery: null, ourPaidCalls: null }], toolsTruncated: false, priceProvenance: { stale: 0, carriedForward: 0, disagreeWithOrigin: 0, unpriced: 0, urlTemplates: 0, methodInferred: 0, methodCorrected: 0, networksVerificationDue: 0 } },
           wallets: { advertisedByNetwork: { "eip155:8453": ["0x1111111111111111111111111111111111111111"] }, base: { advertised: "0x1111111111111111111111111111111111111111", ownEvidence: { settled: 12, payers: 4, note: "chain join on this origin's OWN advertised address, plus any committed seed" }, inheritedFrom: [], inheritedNote: null, sharedWithOrigins: [] }, routerDispatchDetail: null },
           settlementEvidence: { base: { source: "on-chain leaderboard (Base USDC, ours)", callsSettled: 12, uniqueBuyers: 4, totalUsd: 0.18, wallets: ["0x1111111111111111111111111111111111111111"], window: null }, bazaar: { source: "Coinbase Bazaar, last 30 days (their measurement, not ours)", calls30d: 30, payers30d: 5, lastCalledAt: "2026-09-07T20:00:00.000Z", payTos: ["0x1111111111111111111111111111111111111111"] }, solana: { source: "Solana SPL leaderboard", observed: false }, mpp: { source: "MPP index", observed: false } },
-          router: { eligible: false, reason: "settlement_required", byChain: { base: { eligible: false, reason: "settlement_required" } }, executeVia: null, executeViaCallableNow: false, lanes: { proven: { eligible: false, chain: "base", toolCount: 0, cheapestUsd: null, cheapestTier: null, tiers: [], blockers: ["settlement_required: on Base the router pays sellers with on-chain settlement history above the floor from enough distinct payers; a seller below it is tried only under the small unproven ceiling when its verdict carries unprovenTier"] }, unproven: exampleUnprovenLane({ priceUsd: 0.01, execTiers: execTiers || [] }) }, routable: true, routableVia: "unproven", gate: { settlementThreshold: 50, distinctPayersThreshold: 3, underlyingCapUsd: 0.005, cheapestPaidToolUsd: 0.01 }, refusals: [], deliveryFailures: [] },
+          router: { eligible: false, reason: "settlement_required", byChain: { base: { eligible: false, reason: "settlement_required" } }, executeVia: null, executeViaCallableNow: false, lanes: { proven: { eligible: false, chain: "base", toolCount: 0, cheapestUsd: null, cheapestTier: null, tiers: [], blockers: [`settlement_required: ${DISPATCH_REASONS.settlement_required}`] }, unproven: exampleUnprovenLane({ priceUsd: 0.01, execTiers: execTiers || [] }) }, routable: true, routableVia: "unproven", gate: { settlementThreshold: 50, distinctPayersThreshold: 3, underlyingCapUsd: 0.005, cheapestPaidToolUsd: 0.01 }, refusals: [], deliveryFailures: [] },
           delivery: { source: DELIVERY_SOURCE, routesObserved: 0, calls: 0, kept: 0, rows: [] },
           flags: ["router verdict: settlement_required", unprovenLaneFlag({ unproven: exampleUnprovenLane({ priceUsd: 0.01, execTiers: execTiers || [] }) }), "the cheapest priced route ($0.01) is above the router's $0.005 underlying cap for the cheapest tier"],
           caveats: ["every count here is a floor: it is what our crawl, probes and chain reads have observed, never the seller's total"],

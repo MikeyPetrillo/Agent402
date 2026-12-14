@@ -387,6 +387,11 @@ const ENTRIES = [
       "Site: The docs hub, the API reference, the API explorer and the adapters, scripts and webhooks pages each have a markdown copy at the page's own path plus `.md`, also answered at the page URL to a request whose Accept header prefers text/markdown.",
       "Site: A new guide, The proof-of-work free tier, at /guides/proof-of-work-free-tier; /docs/Code-Execution answers 410, since code execution is no longer offered.",
       "Site: /privacy and /terms say what an abuse report needs (the time of the request, the paying wallet or transaction, and the route) and what never to send.",
+      "Site: Every page opens on the shared page head (breadcrumb, one h1 on one heading scale, then its meta row), the legal, account, sign-in, notice, report sample and confirmation pages included, and its meta row stacks on a phone.",
+      "Site: A link in a page body that leaves the site carries the off-site arrow after it; a link on this site never does.",
+      "Site: Tables share one head style: a row head keeps one line in a scrolling table, a link in a table head keeps its 24px target, and the report CSV buttons keep one line on a phone.",
+      "Site: The not-found and retired pages open with a breadcrumb, and a chain page viewed for one seller (`?seller=`) answers noindex in its robots meta and its `X-Robots-Tag` header.",
+      "Site: The page policy allows the CDN's page-speed beacon, except on a private link.",
       "Privacy: /privacy says that Cloudflare measures page load speed only on pages it does not cache and never for visitors in the European Union, the European Economic Area, the United Kingdom or Switzerland, names the legitimate-interest basis for public information about people that some tools return, keeps a child-safety record longer while a legal hold applies, and says that the record of a payment refused for its transaction's encoding keeps the payment header's field names, x402 version, scheme and network, never a value in it.",
       "Payments: Runs from one address block hold at most a bounded share of the places for sponsored Permit2 approvals at once; a further payment from that block waits like any other, and one refused is not charged.",
       "Payments: A Solana or Stellar payment whose transaction, or an Algorand payment whose group entry, is not standard base64 is refused before it is verified, with the reason `transaction-encoding` and a hint naming what to send, and is not settled.",
@@ -3358,7 +3363,7 @@ const ENTRIES = [
     title: "Payment libraries on x402 2.30, a wider unproven lane, one spend workflow",
     items: [
       "Payments: the x402 libraries are 2.30.0 and mppx 0.17.1. A money or identity check that runs before verify or settle and fails refuses the payment with a 402 and charges nothing; a Tempo charge whose broadcast is rejected as a replay recovers its receipt instead of answering a new 402.",
-      "Router: on Base an unproven seller is tried at a higher per-call ceiling, only after every proven candidate, paid at its own live 402's payTo, under a daily cap per seller and one across all unproven sellers.",
+      "Router: on Base an unproven seller is tried at a higher per-call ceiling, paid at its own live 402's payTo, under a daily cap per seller and one across all unproven sellers.",
       "Router: the unproven lane's terms name only the daily caps that are switched on, and the seller-trust and seller-dossier examples show the lane as the tool answers on a default host.",
       "Tools: linkedin-article takes images only from fast-tier links its resizer can read; the fast tier still serves WebP to buyers.",
       "Router: the per-seller unproven cap keys a path-scoped seller on its origin plus prefix, so tenants on one host keep their own day; each cap window keeps a running sum, rebuilt from the window when invalid and at least daily, so an older build during a deploy overlap cannot drift the cap.",
@@ -3767,7 +3772,7 @@ const ENTRIES = [
     date: "2026-09-30",
     title: "New Base sellers can be routed before they have settlement history",
     items: [
-      "The router pays Base sellers with settlement history above the floor. A seller below it is now tried too, under a small per-call ceiling, only after every proven seller for the task, only at the wallet its own live 402 names, and flagged unproven on the buyer's receipt. Solana has had the same tier since 2026-09-01.",
+      "The router pays Base sellers with settlement history above the floor. A seller below it is now tried too, under a small per-call ceiling, only at the wallet its own live 402 names, and flagged unproven on the buyer's receipt. Solana has had the same tier since 2026-09-01.",
       "The index shows it: a Base verdict of settlement_required carries unprovenTier when the floor is the only thing in the way and the route's price is within the ceiling.",
       "When a seller's manifest cannot be read and the crawl falls back to its OpenAPI, `agents.json` or `llms.txt`, the seller record now names each file that gave nothing and why (fallbackErrors).",
       "/revenue: the MPP table shows outside dollars per rail. Base and Celo MPP payments settle as x402 USDC and are counted in the x402 table.",
@@ -3789,7 +3794,7 @@ const ENTRIES = [
     title: "Live transfers on /revenue, and tighter proof for the sellers the router pays",
     items: [
       "/revenue, `/api/revenue` and the chain pages read their recent transfers from the settlement ledger on every load, so a new settlement shows on the first refresh once the ledger has recorded it (it reads the chains every five minutes). Wallet balances still refresh hourly, and the page says so.",
-      "The router counts a seller's buyers without the payers whose every payment was refunded, and an MPP seller on Tempo needs three distinct outside payers as well as its transfer count, the same bar as Base. Transfers a seller sends itself and our own payments never count.",
+      "The router counts a seller's buyers without the payers whose every payment was refunded, and an MPP seller on Tempo needs distinct outside payers as well as its transfers, the same kind of bar as Base. Transfers a seller sends itself and our own payments never count.",
       "A seller that takes the router's payment and then does not deliver is recorded as failing on that route, on Tempo as well as x402, and a later settled answer clears it.",
       "A Tempo payment's payer on sales and refund records is the sender the signature or the chain proves, never a name the client wrote. A push payment whose request is refused before it is served is recorded as owed, and cleared if the same payment is retried and served.",
       "Repeat disconnects past the forgiveness budget are held for review in the refund run instead of planned as ordinary refunds, and a settlement recovered through a backup facilitator frees the wallet's in-flight balance at once.",

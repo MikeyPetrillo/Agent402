@@ -504,16 +504,22 @@ stays valid longer (a seven-day Circle Gateway authorization is held until its
 `validBefore` passes). With an `x402Client`, an accept asking to stay valid for
 more than a day (`MAX_VALIDITY_SECONDS`) is refused before anything is signed,
 and a payload signed for longer is refused before it is sent, so no hold
-outlives a day after the send (seven days and an hour for a batched payment). Pass your `x402Client` so the client sees exactly which
+outlives a day after the send (seven days and an hour for a batched payment).
+
+Pass your `x402Client` so the client sees exactly which
 payments were signed; through a pre-wrapped `fetch` alone it cannot tell, so any
-failed paid call is held. A refused payment's body names a `retry` verb: `watch-transaction`
+failed paid call is held.
+
+A refused payment's body names a `retry` verb: `watch-transaction`
 or `check-wallet` (`reason: "settlement-unconfirmed"`) means the settlement is not confirmed and the
 transfer may still land, so do not pay for that call again before the `authorizationValidBefore` time
 when the body names one (the hold covers that payment until then); `transactions` lists any transaction
 to watch and `refundStatusUrl` is a free refund lookup when the body has one. `same-payment` means send
 the same payment again, and `fresh-authorization` means sign a new one; with `reason: "settled-refund-owed"`
 the earlier transfer of that payment landed and is booked as owed to the paying wallet, repaid after on-chain
-proof (`transactions` names it, `refundStatusUrl` shows where the repayment stands). A paid HTTP-success response that later fails byte,
+proof (`transactions` names it, `refundStatusUrl` shows where the repayment stands).
+
+A paid HTTP-success response that later fails byte,
 JSON, or output validation remains settled spend. Free proof-of-work calls are
 never counted. Omit `dailyLimitUsd`, `maxPerHostUsd` or `maxTotalUsd` (or leave it `null`) for no
 limit; set `maxPerCallUsd` to `0` or `"off"` to pay any single price.

@@ -124,7 +124,7 @@ GET https://agent402.tools/api/pricing
 
 #### Smart Order Router (cross-seller discovery)
 
-Routes a task across every x402 seller in the ecosystem (not just Agent402), ranked by health then price.
+Routes a task across every x402 seller in the ecosystem (not just Agent402); the router chooses among the sellers listed for the task.
 
 ```
 GET https://agent402.tools/api/route?q={task}&top={limit}&include={all|external|local}

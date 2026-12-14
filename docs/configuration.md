@@ -1458,7 +1458,7 @@ holds it.
 | `SOR_BASE_UNPROVEN_DAILY_USD` | Router base unproven daily, in USD. |  | `src/base-unproven.js` |
 | `SOR_BASE_UNPROVEN_MAX_USD` | Router base unproven maximum, in USD. |  | `src/base-unproven.js` |
 | `SOR_BASE_UNPROVEN_SELLER_DAILY_USD` | Router base unproven seller daily, in USD. |  | `src/base-unproven.js` |
-| `SOR_CHAIN_JOIN_MERCHANTS` | How far down the Base merchant ranking (settled payments over 7 days, our own wallets left out) the router's chain join reads for settlement evidence, from the same query the published top twelve come from (12 to 2000; default 500). |  | `src/x402-economy.js` |
+| `SOR_CHAIN_JOIN_MERCHANTS` | Number of Base merchants the router's chain join reads for settlement evidence, from the same query the published top twelve come from (12 to 2000; default 500). |  | `src/x402-economy.js` |
 | `SOR_CHAIN_REFUSAL_OURS_MIN` | Router chain refusal ours minimum. |  | `src/x402-buyer.js` |
 | `SOR_CHAIN_REFUSAL_WINDOW_MS` | Router chain refusal window, in milliseconds. |  | `src/x402-buyer.js` |
 | `SOR_EVM_CHAINS` | Router EVM chains. |  | `src/evm-buyer-chains.js` |

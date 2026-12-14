@@ -60,7 +60,7 @@ Under heavy load an uncached search may answer `503` with `Retry-After`.
 
 Cross-seller Smart Order Router.
 
-Ranks the tools that match a task across Agent402 and the x402 sellers it has indexed: candidates are shortlisted by how well they match the task, then ordered by crawl health, by how many distinct buyers pay the seller, by price, by a discovery listing's curated flag and by slug length, shorter first; a judgment model can then pick one from that shortlist or decline them all.
+Ranks the tools that match a task across Agent402 and the x402 sellers it has indexed: the router chooses among the sellers listed for the task, and a judgment model can pick one or decline them all.
 
 Each row's `why.tiebreaks` names the order applied. The response returns the top N and carries `matched` for how many scored.
 

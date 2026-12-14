@@ -421,6 +421,8 @@ t node scripts/test-reliability-claims.js
 t node scripts/test-copy-absolutes.js
 # Model retirement copy stays true on either side of its date: no "while it is served as itself", "ends on <date>" or "until <date>" near a model id in the wiki, docs, READMEs or src strings (offline, reads no clock)
 t node scripts/test-retirement-copy.js
+# No router recipe on a public page: no floor, unproven ceiling or daily cap figure, read from their source modules
+t node scripts/test-router-recipe-copy.js
 # Class guard, claims broader than the code: each registered public claim about charging, refunds, caps, receipts and limits checked against the code fact it states, and no new unscoped absolute or free paid route on a public surface (baseline only shrinks; offline)
 t node scripts/test-claim-registry.js
 # Upto settlement copy names the per-request fixed part the quote carries

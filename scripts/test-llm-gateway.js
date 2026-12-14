@@ -2435,7 +2435,8 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
   const words = (list) => list.split(",").flatMap((item) => item.replace(/\([^)]*\)|\bby default\b|\bsmall\b/g, " ").split(/[\s/]+/)).map((w) => w.trim().toLowerCase()).filter(Boolean);
   const unserved = (ws) => ws.filter((w) => !prefixes.some((p) => p.includes(w)));
   const desc = LLM_GATEWAY_TOOLS.find((x) => x.slug === "v1-chat-nano")?.description || "";
-  const dList = (desc.split("nano tier: ")[1] || "").split(" - $")[0];
+  // The list ends where the price begins (", $" since the copy dropped its dash; " - $" before).
+  const dList = (desc.split("nano tier: ")[1] || "").split(/ - \$|, \$/)[0];
   const wiki = readFileSync(new URL("../wiki/LLM-Gateway.md", import.meta.url), "utf8");
   const wList = (wiki.split("nano models (")[1] || "").split(";")[0];
   const dw = words(dList), ww = words(wList);
