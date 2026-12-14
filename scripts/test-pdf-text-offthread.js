@@ -159,6 +159,9 @@ async function inProcess(buffer, url) {
 {
   const shared = await import("../src/tools/pdf-decode-cap.js");
   ok(offthread.PDF_DECODE_CAP_BYTES === shared.PDF_DECODE_CAP_BYTES && shared.PDF_DECODE_CAP_BYTES === 128 * 1024 * 1024, "one decoded-stream cap for both pools (128 MiB)");
+  let missing = null;
+  try { shared.capDecodeStreams({}); } catch (e) { missing = e; }
+  ok(/^PDF decode cap: /.test(missing?.message || ""), "a library without DecodeStream.ensureBuffer is refused, never left uncapped (the worker answers 500)");
   const base = process.memoryUsage().rss;
   let peak = base;
   const sampler = setInterval(() => { peak = Math.max(peak, process.memoryUsage().rss); }, 10);
