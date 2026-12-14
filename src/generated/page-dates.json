@@ -8,9 +8,9 @@
     "src/agentic-finance.js": "2026-12-12",
     "src/api-explorer.js": "2026-12-12",
     "src/aws-listing.js": "2026-12-04",
-    "src/aws-start-page.js": "2026-12-12",
+    "src/aws-start-page.js": "2026-12-13",
     "src/base-no-gas.js": "2026-12-12",
-    "src/blog.js": "2026-12-12",
+    "src/blog.js": "2026-12-13",
     "src/changelog.js": "2026-12-14",
     "src/coding-harness-pages.js": "2026-12-12",
     "src/company.js": "2026-12-12",
@@ -18,27 +18,27 @@
     "src/crawler-page.js": "2026-12-14",
     "src/credits-page.js": "2026-12-12",
     "src/decide-page.js": "2026-12-12",
-    "src/free-tool-pages.js": "2026-12-11",
+    "src/free-tool-pages.js": "2026-12-13",
     "src/glossary.js": "2026-12-12",
     "src/guides.js": "2026-12-13",
     "src/help-pages.js": "2026-12-12",
     "src/how-to-pay.js": "2026-12-13",
     "src/human-reports-page.js": "2026-12-12",
     "src/index-tools-page.js": "2026-12-12",
-    "src/integration-pages.js": "2026-12-12",
-    "src/learn.js": "2026-12-12",
+    "src/integration-pages.js": "2026-12-13",
+    "src/learn.js": "2026-12-13",
     "src/ledger-catalog.js": "2026-12-13",
-    "src/ledger-docs.js": "2026-12-12",
+    "src/ledger-docs.js": "2026-12-13",
     "src/ledger-home.js": "2026-12-12",
-    "src/ledger-integrations.js": "2026-12-12",
+    "src/ledger-integrations.js": "2026-12-13",
     "src/ledger-leaderboard.js": "2026-12-12",
-    "src/ledger-pricing.js": "2026-12-12",
-    "src/managed-agents-page.js": "2026-12-12",
+    "src/ledger-pricing.js": "2026-12-13",
+    "src/managed-agents-page.js": "2026-12-13",
     "src/market-page.js": "2026-12-14",
     "src/markets.js": "2026-12-12",
     "src/monitors-page.js": "2026-12-12",
     "src/mpp-market-page.js": "2026-12-11",
-    "src/pages.js": "2026-12-12",
+    "src/pages.js": "2026-12-13",
     "src/playground.js": "2026-12-12",
     "src/press-page.js": "2026-12-12",
     "src/programmatic-pages.js": "2026-12-12",
@@ -57,12 +57,12 @@
     "src/sell.js": "2026-12-12",
     "src/seo.js": "2026-12-13",
     "src/server.js": "2026-12-13",
-    "src/skill-md.js": "2026-12-12",
+    "src/skill-md.js": "2026-12-13",
     "src/skill-page-copy.js": "2026-12-11",
-    "src/skills.js": "2026-12-12",
+    "src/skills.js": "2026-12-13",
     "src/speech-page.js": "2026-12-12",
     "src/stable-error-code.js": "2026-12-11",
-    "src/start-page.js": "2026-12-12",
+    "src/start-page.js": "2026-12-13",
     "src/status.js": "2026-12-13",
     "src/tollbooth-landing.js": "2026-12-12",
     "src/tools/a2a-card.js": "2026-12-02",
@@ -92,7 +92,7 @@
     "src/tools/coingecko-cache.js": "2026-12-05",
     "src/tools/coingecko-endpoint.js": "2026-11-19",
     "src/tools/coingecko-rate.js": "2026-11-24",
-    "src/tools/companies-house-kit.js": "2026-12-12",
+    "src/tools/companies-house-kit.js": "2026-12-13",
     "src/tools/companies-house-rate.js": "2026-12-12",
     "src/tools/company-registry-kit.js": "2026-12-10",
     "src/tools/compression-kit.js": "2026-09-10",
@@ -189,7 +189,7 @@
     "src/tools/llm-context-kit.js": "2026-12-07",
     "src/tools/llm-gateway-kit.js": "2026-12-13",
     "src/tools/llm-gemini-kit.js": "2026-12-10",
-    "src/tools/llm-images-fast-kit.js": "2026-12-12",
+    "src/tools/llm-images-fast-kit.js": "2026-12-13",
     "src/tools/llm-kit.js": "2026-12-13",
     "src/tools/llm-messages-kit.js": "2026-12-13",
     "src/tools/llm-responses-kit.js": "2026-12-13",
@@ -203,7 +203,7 @@
     "src/tools/markdown-worker.js": "2026-12-07",
     "src/tools/market-calendar-data.js": "2026-11-24",
     "src/tools/market-computed.js": "2026-12-01",
-    "src/tools/mcp-package-kit.js": "2026-12-12",
+    "src/tools/mcp-package-kit.js": "2026-12-13",
     "src/tools/media-kit.js": "2026-12-12",
     "src/tools/memory.js": "2026-12-13",
     "src/tools/mev-and-l2-kit.js": "2026-12-11",
@@ -213,7 +213,7 @@
     "src/tools/network-kit2.js": "2026-12-10",
     "src/tools/nft-market-kit.js": "2026-12-04",
     "src/tools/no-text-option.js": "2026-12-09",
-    "src/tools/ocr-kit.js": "2026-12-05",
+    "src/tools/ocr-kit.js": "2026-12-13",
     "src/tools/office-kit.js": "2026-11-21",
     "src/tools/office-ops.js": "2026-12-12",
     "src/tools/office-pool.js": "2026-12-12",
@@ -263,7 +263,7 @@
     "src/tools/sanctions-core.js": "2026-11-12",
     "src/tools/sanctions-kit.js": "2026-12-06",
     "src/tools/satellite-sources.js": "2026-12-10",
-    "src/tools/search.js": "2026-12-08",
+    "src/tools/search.js": "2026-12-13",
     "src/tools/sec-rate.js": "2026-12-12",
     "src/tools/second-opinion-kit.js": "2026-12-12",
     "src/tools/seller-dossier.js": "2026-12-13",
@@ -381,7 +381,7 @@
     "wiki/Paying-with-MPP.md": "2026-12-13",
     "wiki/Paying-with-x402.md": "2026-12-14",
     "wiki/Payments-and-x402.md": "2026-12-01",
-    "wiki/Reports-and-Monitors.md": "2026-12-08",
+    "wiki/Reports-and-Monitors.md": "2026-12-13",
     "wiki/Robinhood-Chain.md": "2026-11-28",
     "wiki/STT.md": "2026-12-08",
     "wiki/Security-Model.md": "2026-12-01",
@@ -430,7 +430,7 @@
     },
     "/blog/pay-per-call-tools-on-arc": {
       "published": "2026-10-21",
-      "modified": "2026-12-12"
+      "modified": "2026-12-13"
     },
     "/blog/proof-of-work-free-tier": {
       "published": "2026-06-23",
@@ -446,11 +446,15 @@
     },
     "/guides/agent-hosts": {
       "published": "2026-08-27",
-      "modified": "2026-12-12"
+      "modified": "2026-12-13"
     },
     "/guides/agent-to-agent-payments": {
       "published": "2026-11-27",
       "modified": "2026-11-28"
+    },
+    "/guides/buy-usdc": {
+      "published": "2026-12-13",
+      "modified": "2026-12-13"
     },
     "/guides/buying-at-volume": {
       "published": "2026-11-07",
@@ -470,7 +474,7 @@
     },
     "/guides/create-agent-wallet": {
       "published": "2026-07-03",
-      "modified": "2026-12-02"
+      "modified": "2026-12-13"
     },
     "/guides/durable-memory-for-agents": {
       "published": "2026-06-13",
@@ -478,7 +482,7 @@
     },
     "/guides/openclaw-model-provider": {
       "published": "2026-08-25",
-      "modified": "2026-12-12"
+      "modified": "2026-12-13"
     },
     "/guides/pay-for-an-api-without-signing-up": {
       "published": "2026-12-01",
@@ -534,7 +538,7 @@
     },
     "/guides/x402-in-5-minutes": {
       "published": "2026-06-13",
-      "modified": "2026-12-12"
+      "modified": "2026-12-13"
     },
     "/guides/x402-payments-toolkit": {
       "published": "2026-06-14",
@@ -586,7 +590,7 @@
     },
     "/integrations/mcp": {
       "published": "2026-09-24",
-      "modified": "2026-12-12"
+      "modified": "2026-12-13"
     },
     "/integrations/openai": {
       "published": "2026-09-24",
@@ -626,7 +630,7 @@
     },
     "/learn/mcp-payments": {
       "published": "2026-09-24",
-      "modified": "2026-12-12"
+      "modified": "2026-12-13"
     },
     "/learn/mpp": {
       "published": "2026-09-24",
@@ -978,7 +982,7 @@
     },
     "/skills/wallet-readiness": {
       "published": "2026-07-03",
-      "modified": "2026-11-23"
+      "modified": "2026-12-13"
     },
     "/skills/weather-brief": {
       "published": "2026-06-23",
