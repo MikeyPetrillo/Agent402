@@ -70,7 +70,7 @@ export function xDataEnabled() {
 
 function requireBearer() {
   const b = bearer();
-  if (!b) throw bad("X data tools are not configured on this deployment (X_BEARER_TOKEN unset)", 503);
+  if (!b) throw bad("X data tools are not available here: this tool's upstream is not configured on this server", 503);
   return b;
 }
 

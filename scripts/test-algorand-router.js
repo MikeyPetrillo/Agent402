@@ -107,7 +107,7 @@ const USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
   ok(avmBuyerConfigured() === false, "avmBuyerConfigured false without mnemonic");
   let threw = null;
   try { await getUpstreamBuyerAvm(); } catch (e) { threw = e; }
-  ok(threw?.statusCode === 503 && /ALGORAND_UPSTREAM_BUYER_MNEMONIC/.test(threw.message), "AVM buyer throws a self-explaining 503 when unconfigured");
+  ok(threw?.statusCode === 503 && /wallet not configured on this server/.test(threw.message) && !/MNEMONIC/.test(threw.message), "AVM buyer throws a self-explaining 503 when unconfigured, naming no setting");
   process.env.ALGORAND_UPSTREAM_BUYER_MNEMONIC = "x";
   ok(avmBuyerConfigured() === true, "avmBuyerConfigured true when set");
   delete process.env.ALGORAND_UPSTREAM_BUYER_MNEMONIC;

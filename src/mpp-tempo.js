@@ -863,7 +863,7 @@ export function isTempoCredential(authorizationHeader) {
  *  the region block's push reader share it. Pure, never throws. */
 export function tempoChallengeNotOurs(ch, { secretKey, realm, now = Date.now() } = {}) {
   if (!ch || ch.method !== "tempo" || (ch.intent || "charge") !== "charge") return "not a tempo/charge challenge";
-  if (!secretKey) return "server has no MPP_SECRET_KEY - cannot verify the challenge binding";
+  if (!secretKey) return "this server has no MPP secret configured - cannot verify the challenge binding";
   let verified = false;
   try { verified = Challenge.verify(ch, { secretKey }); } catch { verified = false; }
   if (!verified) return "challenge id does not HMAC-verify - not minted by this server";

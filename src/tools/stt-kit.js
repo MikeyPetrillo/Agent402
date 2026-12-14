@@ -676,7 +676,7 @@ async function callOpenAI(audioBuffer, filename, model, language, probedDuration
  *  fall back to a transcript without the speakers the buyer asked for. */
 async function callScribe(audioBuffer, filename, model, language, probedDuration = null, timeoutMs = UPSTREAM_CAP_MS.diarize, { diarize = true } = {}) {
   const key = OPENROUTER_KEY();
-  if (!key) throw bad("Speech gateway not configured (OPENROUTER_API_KEY unset)", 503);
+  if (!key) throw bad("Speech gateway unavailable: this tool's upstream is not configured on this server", 503);
   await settleBeforeUpstream(); // the settle point (src/settle-first.js), as in callOpenAI
   const form = new FormData();
   form.append("file", new Blob([audioBuffer]), filename);

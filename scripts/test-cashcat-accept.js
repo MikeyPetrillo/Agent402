@@ -546,7 +546,7 @@ const plain = { slug: "uuid", price: "$0.01" };
     const pub = mkPub();
     const c = relayer(pub, goodCall, { permit2MinUnits: min });
     const r = await c.settle(payload, requirements);
-    ok(r.success !== true && r.errorReason === "own_relayer_below_minimum" && r.nothingSent === true && !pub.sent.length && /ROBINHOOD_CASHCAT_MIN_PRICE_USD/.test(r.errorMessage) && c.covers(requirements) === false, `${label}: refused, nothing read or sent (${r.errorReason})`);
+    ok(r.success !== true && r.errorReason === "own_relayer_below_minimum" && r.nothingSent === true && !pub.sent.length && /under the own relayer's minimum/.test(r.errorMessage) && !/_USD/.test(r.errorMessage) && c.covers(requirements) === false, `${label}: refused, nothing read or sent (${r.errorReason})`);
   }
   {
     const pub = mkPub();

@@ -923,7 +923,7 @@ export function checkSubscriptionBinding(authorizationHeader, { secretKey, realm
   try { credential = Credential.deserialize(authorizationHeader); } catch { return bad("credential does not deserialize"); }
   const ch = credential?.challenge;
   if (!ch || ch.method !== "tempo" || ch.intent !== "subscription") return bad("not a tempo/subscription challenge");
-  if (!secretKey) return bad("server has no MPP_SECRET_KEY - cannot verify the challenge binding");
+  if (!secretKey) return bad("this server has no MPP secret configured - cannot verify the challenge binding");
   let verified = false;
   try { verified = Challenge.verify(ch, { secretKey }); } catch { verified = false; }
   if (!verified) return bad("challenge id does not HMAC-verify - not minted by this server");

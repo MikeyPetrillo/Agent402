@@ -592,7 +592,7 @@ function editReferences(input) {
 async function resolveEditReferences(refs) {
   if (!refs.some((r) => typeof r !== "string")) return refs;
   // An unconfigured server fetches nothing (the upstream call's own check answers the same 503 later).
-  if (!OPENROUTER_KEY()) throw bad("LLM gateway not configured (OPENROUTER_API_KEY unset)", 503);
+  if (!OPENROUTER_KEY()) throw bad("LLM gateway unavailable: this tool's upstream is not configured on this server", 503);
   return Promise.all(refs.map((r, i) => (typeof r === "string" ? r : readPicture(r, editPictureOptions(refs.length > 1 ? `image ${i + 1}` : "image")).then((p) => p.dataUrl))));
 }
 // The references a multipart body's file part made, already judged
@@ -1077,7 +1077,7 @@ async function animateHandler(input, req, { tier = "image-animate", path = ANIMA
   if (!videoLinksFor({ seconds, audio, firstFrame: true, model, aspect: asked }).length) throw videoOptionUnavailable(path, seconds, audio, asked);
   // The key check before any read of the buyer's URL: an unconfigured server
   // fetches nothing (the submit's own check answers the same 503 later).
-  if (!OPENROUTER_KEY()) throw bad("LLM gateway not configured (OPENROUTER_API_KEY unset)", 503);
+  if (!OPENROUTER_KEY()) throw bad("LLM gateway unavailable: this tool's upstream is not configured on this server", 503);
   // The data URL is held in one place, let go of once a model holds the job
   // (`release`), so a call waiting minutes on its clip keeps no copy.
   let picture = await animateImage(source);
@@ -1122,7 +1122,7 @@ function videoSubmitFilteredError(bodyText, tier) {
 
 async function openRouterGet(url, { timeoutMs = 30_000, accept } = {}) {
   const key = OPENROUTER_KEY();
-  if (!key) throw bad("LLM gateway not configured (OPENROUTER_API_KEY unset)", 503);
+  if (!key) throw bad("LLM gateway unavailable: this tool's upstream is not configured on this server", 503);
   try {
     return await fetch(url, { method: "GET", headers: { Authorization: `Bearer ${key}`, ...OPENROUTER_ATTRIBUTION, ...(accept ? { Accept: accept } : {}) }, signal: AbortSignal.timeout(timeoutMs) });
   } catch (e) {

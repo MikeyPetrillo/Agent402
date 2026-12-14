@@ -230,7 +230,7 @@ let buyerPromise = null;
  *  fresh clone never tries to pay upstream without a funded wallet. */
 export async function getUpstreamBuyer() {
   const pk = (process.env.X402_UPSTREAM_BUYER_KEY || "").trim();
-  if (!pk) throw bad("Upstream buyer wallet not configured (X402_UPSTREAM_BUYER_KEY) - this path pays an upstream x402 seller and cannot run without a funded spending wallet", 503);
+  if (!pk) throw bad("Upstream buyer wallet not configured on this server - this path pays an upstream x402 seller and cannot run without a funded spending wallet", 503);
   buyerPromise ??= (async () => {
     const [{ privateKeyToAccount }, { x402Client, x402HTTPClient }, { registerExactEvmScheme }] = await Promise.all([
       import("viem/accounts"), import("@x402/core/client"), import("@x402/evm/exact/client"),
@@ -280,7 +280,7 @@ export function avmSchemeAcceptingLegacyNetwork(inner) {
 
 export async function getUpstreamBuyerAvm() {
   const mnemonic = (process.env.ALGORAND_UPSTREAM_BUYER_MNEMONIC || "").trim();
-  if (!mnemonic) throw bad("Algorand upstream buyer wallet not configured (ALGORAND_UPSTREAM_BUYER_MNEMONIC) - this path pays an Algorand x402 seller and cannot run without a funded AVM spending wallet", 503);
+  if (!mnemonic) throw bad("Algorand upstream buyer wallet not configured on this server - this path pays an Algorand x402 seller and cannot run without a funded AVM spending wallet", 503);
   avmBuyerPromise ??= (async () => {
     const [{ x402Client, x402HTTPClient }, { ExactAvmScheme }, { toClientAvmSigner }, algosdk, { AlgorandClient }] = await Promise.all([
       import("@x402/core/client"), import("@x402/avm/exact/client"), import("@x402/avm"),

@@ -750,7 +750,7 @@ async function cdpFetch(method, path, body, { idempotent = method === "GET", buy
   // its failure is never logged as the buyer's query.
   const logFailed = (status, tookMs) => { if (!rewritten) logFailedBuyerQuery(status, tookMs, body?.sql); };
   if (!cdpCredentialsFor(path).apiKeyId || !cdpCredentialsFor(path).apiKeySecret) {
-    throw bad("This tool is temporarily unavailable: the operator has not configured Coinbase Developer Platform credentials (CDP_API_KEY_ID / CDP_API_KEY_SECRET).", 503);
+    throw bad("This tool is temporarily unavailable: this tool's upstream is not configured on this server.", 503);
   }
   // Ride out a transient CDP-side blip (a 5xx from their indexer, a timeout)
   // rather than surfacing it to the caller: up to 5 attempts with exponential +

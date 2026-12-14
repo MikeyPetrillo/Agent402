@@ -49,7 +49,7 @@ const DEVNET = "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1";
   ok(svmBuyerConfigured() === false, "no key = not configured");
   ok((await svmBuyerStatus()).status === "unconfigured", "status reports unconfigured, never a fabricated balance");
   const err = await getUpstreamBuyerSvm().then(() => null, (e) => e);
-  ok(err && err.statusCode === 503 && /SOLANA_UPSTREAM_BUYER_KEY/.test(err.message), "unconfigured spend path 503s naming the env var");
+  ok(err && err.statusCode === 503 && /wallet not configured on this server/.test(err.message) && !/_KEY/.test(err.message), "unconfigured spend path 503s saying so, naming no setting");
 }
 
 // ---- 4. proven-seller gate (fail closed) --------------------------------
