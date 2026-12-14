@@ -199,6 +199,11 @@ function statsNow() {
 }
 function pick(s) { return s ? { live: !!s.lastOkAt && Date.now() - s.lastOkAt < 60_000, backfilled: s.backfilled } : null; }
 
+// Every answer carries the apex's HSTS value (src/security-headers.js), so a
+// first visit to this host cannot be held to plain http either. TLS ends at
+// the edge, so it is sent whatever the request's scheme reads; a browser
+// ignores it on an answer received over http (RFC 6797 section 8.1).
+const HSTS = "max-age=63072000; includeSubDomains; preload";
 const securityHeaders = {
   "x-content-type-options": "nosniff",
   "referrer-policy": "no-referrer",
@@ -231,6 +236,7 @@ function gzOf(path) {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://x");
   const path = url.pathname;
+  res.setHeader("strict-transport-security", HSTS);
   if (req.method !== "GET" && req.method !== "HEAD") { res.writeHead(405, { allow: "GET, HEAD" }); return res.end(); }
   if (files[path]) {
     const headers = path === "/embed"
