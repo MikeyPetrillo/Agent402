@@ -17,7 +17,7 @@
 // and the answer names the swap in agent402_model_substituted.
 //   llm-premium  $0.50  - gpt-5.6-terra   (32k input, 2048 output)
 
-import { redactSecrets } from "./redact.js";
+import { upstreamErrorDetail } from "./upstream-error-detail.js";
 import { upstreamCosts } from "../upstream-costs.js";
 import { ourKeyRefusedError, readUpstreamBody } from "../upstream-deadline.js";
 import { postOpenAi, openAiRoutes } from "./openai-upstream.js";
@@ -334,10 +334,9 @@ async function callOpenAI(model, messages, maxTokens, responseFormat, opts, tier
     // Redact the FULL body BEFORE slicing/parsing (a secret straddling the
     // 200-char cut leaves an unredactable prefix); the route binder returns
     // err.message verbatim to buyers and logs it.
-    const safe = redactSecrets(text);
-    let msg = safe.slice(0, 200);
+    const msg = upstreamErrorDetail(text, res.status);
     let code = null;
-    try { const j = JSON.parse(safe); msg = j.error?.message || msg; code = j.error?.code ?? null; } catch {}
+    try { code = JSON.parse(text).error?.code ?? null; } catch {}
     // An account-level billing or account state is the upstream's, not the request's.
     if (["billing_hard_limit_reached", "billing_not_active", "account_deactivated"].includes(code)) throw bad("OpenAI upstream unavailable", 502);
     // Reaching here means a remaining 4xx - the REQUEST was invalid (bad

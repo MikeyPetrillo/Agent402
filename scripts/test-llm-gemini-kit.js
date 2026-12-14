@@ -289,5 +289,37 @@ ok(chatToGemini({}, M).candidates[0].finishReason === "FINISH_REASON_UNSPECIFIED
   } finally { stubbed.forEach(([t, h]) => { t.handler = h; }); }
 }
 
+// ---- the metered fromInput: a body each metered wire answers ----
+// The listing keep-alive buys a metered route with its fromInput, the body its
+// 402 quotes at the list price. A model whose reasoning is mandatory spends a
+// tiny output cap thinking and answers empty for length, a 502 that is never
+// charged and never lists the route (the Gemini wire's default model at one
+// token did exactly that). So every metered wire's fromInput resolves to a
+// model whose reasoning is not mandatory, and its quote is inside the list price.
+{
+  const { METERED_FROM_INPUT, modelOf } = await import("../src/tools/llm-gemini-kit.js");
+  const { LLM_GATEWAY_TOOLS, reasoningProfile } = await import("../src/tools/llm-gateway-kit.js");
+  const { LLM_MESSAGES_TOOLS } = await import("../src/tools/llm-messages-kit.js");
+  const { LLM_RESPONSES_TOOLS } = await import("../src/tools/llm-responses-kit.js");
+  const metered = LLM_GEMINI_TOOLS.find((t) => t.slug === "v1-chat-metered-gemini");
+  ok(metered?.fromInput === METERED_FROM_INPUT, "the metered Gemini route carries METERED_FROM_INPUT as its fromInput");
+  const servedModel = (t) => (t.slug.endsWith("-gemini") ? modelOf(t.fromInput, "v1-chat-metered") : (t.fromInput.model ?? TIERS["v1-chat-metered"].defaultModel));
+  const withFrom = [...LLM_GATEWAY_TOOLS, ...LLM_MESSAGES_TOOLS, ...LLM_RESPONSES_TOOLS, ...LLM_GEMINI_TOOLS].filter((t) => t.fromInput);
+  ok(withFrom.length >= 4, `setup: every metered wire declares a fromInput (${withFrom.map((t) => t.slug).join(", ")})`);
+  for (const t of withFrom) {
+    const m = servedModel(t);
+    ok(typeof m === "string" && reasoningProfile(m)?.mandatory !== true, `${t.slug}: its fromInput is served by ${m}, whose reasoning is not mandatory`);
+  }
+  // Control: the body this replaced (the wire's default model, one token) is what the rule refuses.
+  const old = { contents: [{ role: "user", parts: [{ text: "hi" }] }], generationConfig: { maxOutputTokens: 1 } };
+  ok(reasoningProfile(modelOf(old, "v1-chat-metered"))?.mandatory === true, `control: the default-model body reads as mandatory reasoning (${modelOf(old, "v1-chat-metered")})`);
+  const { chat } = geminiToChat(METERED_FROM_INPUT, modelOf(METERED_FROM_INPUT, "v1-chat-metered"));
+  ok(chat.model === METERED_FROM_INPUT.model && chat.max_tokens === 16 && chat.messages.length === 1, "the fromInput translates to one turn on its named model with room for an answer");
+  COSTS.rate("the metered Gemini fromInput quotes inside the list price", () => {
+    const q = meteredGeminiQuoteUsd(METERED_FROM_INPUT);
+    ok(!q.invalid && q.usd <= TIERS["v1-chat-metered"].price + 1e-12, "the metered Gemini fromInput quotes inside the list price (else the boot drops it and no keep-alive buys the route)");
+  });
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

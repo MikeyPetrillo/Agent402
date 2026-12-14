@@ -10,7 +10,7 @@
 // models are chat models with another answer shape, so this call stays on
 // api.openai.com, under the same day's ceiling (src/upstream-hard-caps.js).
 
-import { redactSecrets } from "./redact.js";
+import { upstreamErrorDetail } from "./upstream-error-detail.js";
 import { ourKeyRefusedError } from "../upstream-deadline.js";
 import { assertModelHere } from "../provider-regions.js";
 
@@ -61,10 +61,9 @@ async function callOpenAI(text) {
     // Redact the FULL body BEFORE slicing/parsing (a secret straddling the
     // 200-char cut leaves an unredactable prefix); the route binder returns
     // err.message verbatim to buyers and logs it.
-    const safe = redactSecrets(body);
-    let msg = safe.slice(0, 200);
+    const msg = upstreamErrorDetail(body, res.status);
     let code = null;
-    try { const j = JSON.parse(safe); msg = j.error?.message || msg; code = j.error?.code ?? null; } catch {}
+    try { code = JSON.parse(body).error?.code ?? null; } catch {}
     // An account-level billing or account state is the upstream's, not the request's.
     if (["billing_hard_limit_reached", "billing_not_active", "account_deactivated"].includes(code)) throw bad("OpenAI upstream unavailable", 502);
     // Reaching here means a remaining 4xx - the REQUEST was invalid (bad

@@ -34,6 +34,7 @@
 // request goes once more without the field, and that fallback is counted.
 
 import { redactSecrets } from "./redact.js";
+import { upstreamErrorDetail } from "./upstream-error-detail.js";
 import { SETTLE_FIRST_SENTENCE } from "../settle-first-copy.js";
 import { upstreamCosts } from "../upstream-costs.js";
 import { capturePostHogGatewayUsage } from "../posthog.js";
@@ -180,15 +181,15 @@ async function postImages(body, timeoutMs, req) {
   }
 }
 
-function parseError(text) {
+function parseError(text, status) {
   // Redact the FULL body BEFORE slicing/parsing (a secret straddling the
   // 200-char cut leaves an unredactable prefix); the route binder returns
   // err.message verbatim to buyers and logs it.
   const safe = redactSecrets(text);
-  let msg = safe.slice(0, 200);
   let error = null;
-  try { const j = JSON.parse(safe); if (j?.error && typeof j.error === "object") error = j.error; msg = (typeof error?.message === "string" && error.message) || msg; } catch {}
-  return { msg, error, code: error?.code ?? null };
+  try { const j = JSON.parse(safe); if (j?.error && typeof j.error === "object") error = j.error; } catch {}
+  // Only a JSON body's own message is relayed; a page gets the neutral detail.
+  return { msg: upstreamErrorDetail(safe, status), error, code: error?.code ?? null };
 }
 
 async function callOpenAI(prompt, size, tierSlug, moderation = DEFAULT_MODERATION, req = null) {
@@ -220,7 +221,7 @@ async function callOpenAI(prompt, size, tierSlug, moderation = DEFAULT_MODERATIO
   let res = await postImages(body, tier.timeoutMs, req);
   let text = await readUpstreamBody(res);
   if (res.status === 400 && "moderation" in body) {
-    const first = parseError(text);
+    const first = parseError(text, res.status);
     if (isModerationParamError(res.status, first.error)) {
       // Once, never in a loop: the second answer is final whatever it is.
       moderationStats.unknownParamFallbacks++;
@@ -235,7 +236,7 @@ async function callOpenAI(prompt, size, tierSlug, moderation = DEFAULT_MODERATIO
       text = await readUpstreamBody(res);
     }
   }
-  if (res.status === 400 && "complexity" in body && isParamError(res.status, parseError(text).error, "complexity")) {
+  if (res.status === 400 && "complexity" in body && isParamError(res.status, parseError(text, res.status).error, "complexity")) {
     // Once: a model that does not take the planning level renders without it.
     delete body.complexity;
     res = await postImages(body, tier.timeoutMs, req);
@@ -245,7 +246,7 @@ async function callOpenAI(prompt, size, tierSlug, moderation = DEFAULT_MODERATIO
     if (res.status === 401 || res.status === 403) throw ourKeyRefusedError("Image generation", res.status);
     if (res.status === 429) throw bad("OpenAI rate-limited - retry shortly", 503);
     if (res.status >= 500) throw bad(`OpenAI upstream error (HTTP ${res.status})`, 502);
-    const { msg, error, code } = parseError(text);
+    const { msg, error, code } = parseError(text, res.status);
     // An account-level billing or account state is the upstream's, not the request's.
     if (["billing_hard_limit_reached", "billing_not_active", "account_deactivated"].includes(code)) throw bad("OpenAI upstream unavailable", 502);
     // The model's own content check refused the prompt: a 422 with reason

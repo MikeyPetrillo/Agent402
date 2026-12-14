@@ -23,7 +23,7 @@
 import { relaysStrangersText, shownLink } from "./provenance.js";
 import { creditAnswers, EAS_ATTRIBUTION } from "../data-attribution.js";
 import { sourceField } from "./source-field.js";
-import { redactSecrets } from "./redact.js";
+import { upstreamErrorDetail } from "./upstream-error-detail.js";
 import { partialFields } from "../partial-answer.js";
 import { upstreamFetch, bodyUnderDeadline, underBudgetAll, PAYMENT_WINDOW_BUDGET_MS, budgetSpent, currentBudget, isUpstreamFailure, budgetSpentError } from "../upstream-deadline.js";
 
@@ -64,15 +64,12 @@ async function fetchJson(url, label, init, step = "data", timeoutMs = ENS_READ_M
     ...init,
     headers: { accept: "application/json", "user-agent": "agent402/onchain-identity-kit", ...(init?.headers || {}) },
   }, ctx);
-  const ct = res.headers.get("content-type") || "";
   if (!res.ok) {
-    // Redact the FULL body before slicing (a secret straddling the 240-char cut
-    // would leave an unredactable prefix).
-    const raw = ct.includes("json")
-      ? JSON.stringify(await res.json().catch(() => null))
-      : await res.text().catch(() => "");
-    const body = redactSecrets(raw).slice(0, 240);
-    throw bad(`${label} upstream returned HTTP ${res.status}${body ? ": " + body : ""}`, res.status >= 500 ? 502 : res.status);
+    // Only a JSON body's own message is relayed, redacted whole before it is
+    // read; a page (HTML or text) gets the neutral detail (upstream-error-detail.js).
+    const raw = await res.text().catch(() => "");
+    const detail = upstreamErrorDetail(raw, res.status, { max: 240 });
+    throw bad(`${label} upstream returned HTTP ${res.status}: ${detail}`, res.status >= 500 ? 502 : res.status);
   }
   try { return await bodyUnderDeadline(res.json(), ctx); }
   catch (err) { if (err?.statusCode) throw err; throw bad(`${label} upstream returned non-JSON`, 502); }

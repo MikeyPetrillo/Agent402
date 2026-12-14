@@ -51,7 +51,7 @@ setMergeCacheSize(2000);
 // the same reason as above: embeddingsCacheKey (pre-paywall) must stay sync.
 import { countTokens as countEmbeddingTokens, setMergeCacheSize as setEmbeddingMergeCacheSize } from "gpt-tokenizer/model/text-embedding-3-small";
 setEmbeddingMergeCacheSize(2000); // separate encoder instance, same retention hazard
-import { redactSecrets } from "./redact.js";
+import { upstreamErrorDetail, upstreamMessageDetail } from "./upstream-error-detail.js";
 import { postOpenAi, openAiRoutes } from "./openai-upstream.js";
 import { allowedModels, assertModelHere, modelHere, modelBlockedHere } from "../provider-regions.js";
 import { googleCloudOnly, googleCloudRefusal, heldToGoogleCloud } from "../google-cloud-only.js";
@@ -3596,12 +3596,10 @@ export async function throwUpstreamError(res, { refusal = false, model } = {}) {
   if (res.status === 402) throw bad("Gateway upstream balance exhausted - the operator has been notified", 502);
   if (res.status === 429) throw bad("Upstream rate-limited - retry shortly", 503);
   if (res.status >= 500) throw bad(`Upstream error (HTTP ${res.status})`, 502);
-  // Redact the FULL body BEFORE slicing/parsing — a secret straddling the
-  // 200-char cut would otherwise leave an unredactable prefix. The route binder
-  // returns err.message verbatim to buyers and logs it, so this must be clean.
-  const safe = redactSecrets(text);
-  let msg = safe.slice(0, 200);
-  try { msg = JSON.parse(safe).error?.message || msg; } catch { /* keep raw slice */ }
+  // Only a JSON body's own message is relayed, redacted whole before it is
+  // read (the route binder returns err.message verbatim to buyers and logs
+  // it); an HTML or text page gets the neutral detail (upstream-error-detail.js).
+  const msg = upstreamErrorDetail(text, res.status);
   // On a chat call (refusal) an upstream 4xx is the model provider refusing THIS
   // request (a model with no tool-capable endpoint, a context too long for it).
   // It stays a 502 here so the failover chains still walk it to the next model;
@@ -3655,7 +3653,7 @@ export function assertUpstreamBody(data, { model } = {}) {
   const has = (k) => Array.isArray(data[k]) && data[k].length > 0;
   if (has("choices") || has("output") || has("content") || has("data")) return data;
   const err = typeof data.error === "object" ? data.error : { message: String(data.error) };
-  const msg = redactSecrets(String(err.message || err.code || "upstream error")).slice(0, 200);
+  const msg = upstreamMessageDetail(err.message || err.code || "upstream error", err.code);
   const code = Number(err.code);
   const rateLimited = code === 429 || /rate.?limit/i.test(msg);
   if (!rateLimited && PROVIDER_REFUSAL_RE.test(msg)) {
