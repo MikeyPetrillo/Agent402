@@ -77,7 +77,7 @@ ok(manifest.name === "agent402" && manifest.displayName === "Agent402", `its nam
 ok(manifest.author?.name === TRADE_NAME && manifest.author?.url === `${HOST}/company`, `its author is "${TRADE_NAME}" (${manifest.author?.name})`);
 ok(manifest.mcpServers === "./.mcp.json", `it names its own MCP config (${manifest.mcpServers})`);
 ok(manifest.icon === "./.claude-plugin/icon.png" && existsSync(new URL(`${DIR}/.claude-plugin/icon.png`, ROOT)), "its icon is in the folder");
-ok(manifest.privacyPolicyUrl === `${HOST}/privacy` && manifest.homepage === HOST && manifest.license === "AGPL-3.0-or-later", "its privacy policy, homepage and license");
+ok(manifest.privacyPolicyUrl === `${HOST}/privacy` && manifest.homepage === `${HOST}/credits` && manifest.license === "AGPL-3.0-or-later", "its privacy policy, homepage (the credits page, which gives the connector address) and license");
 ok(manifest.termsOfServiceUrl === `${HOST}/terms` && manifest.supportUrl === `${HOST}${SUPPORT_PATH}`, `its terms and support pages (${manifest.termsOfServiceUrl}, ${manifest.supportUrl})`);
 {
   const src = text("src/help-pages.js");
