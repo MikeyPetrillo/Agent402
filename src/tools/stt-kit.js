@@ -62,7 +62,7 @@ import { settleBeforeUpstream, settleBeforeUpstreamHolding, isSettleFirstRefusal
 import { hardCapHold } from "../upstream-hard-caps.js";
 import { measureAudio, transcodeSpeech, inputFormatOf, SPEECH_CODECS } from "./media-kit.js";
 import { admissionCallerOf } from "../dispatch-caller.js";
-import { redactSecrets } from "./redact.js";
+import { upstreamErrorDetail } from "./upstream-error-detail.js";
 import { NOT_CHARGED, notChargedOn } from "../not-charged.js";
 import { upstreamCosts } from "../upstream-costs.js";
 import { OPENROUTER_ATTRIBUTION } from "../openrouter-attribution.js";
@@ -641,9 +641,7 @@ async function callOpenAI(audioBuffer, filename, model, language, probedDuration
     // Redact the FULL body BEFORE slicing/parsing (a secret straddling the
     // 200-char cut leaves an unredactable prefix); the route binder returns
     // err.message verbatim to buyers and logs it.
-    const safe = redactSecrets(text);
-    let msg = safe.slice(0, 200);
-    try { msg = JSON.parse(safe).error?.message || msg; } catch {}
+    const msg = upstreamErrorDetail(text, res.status);
     // Reaching here means a remaining 4xx - the REQUEST was invalid (bad
     // temperature, unknown language code, oversized input), not the upstream.
     // Surfacing it as 502 taught buyers to retry the identical bad request
@@ -698,9 +696,7 @@ async function callScribe(audioBuffer, filename, model, language, probedDuration
   }
   const text = await res.text();
   if (!res.ok) {
-    const safe = redactSecrets(text);
-    let msg = safe.slice(0, 200);
-    try { msg = JSON.parse(safe).error?.message || msg; } catch {}
+    const msg = upstreamErrorDetail(text, res.status);
     if (isOurBillingLimit(res.status, text)) throw ourBillingLimit();
     if (res.status === 429) throw rateLimited(res, "Transcription upstream rate-limited - retry shortly");
     if (res.status === 401 || res.status === 403) throw ourKeyRefused(res.status);

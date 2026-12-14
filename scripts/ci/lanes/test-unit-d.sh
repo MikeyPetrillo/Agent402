@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (301 scripts, one process each)
+# @step 1: Offline suites (302 scripts, one process each)
 # The example sweeps wait a browser-pool call out to the pool's own bound (offline)
 t node scripts/test-browser-call-budget.js
 # Buyer contact points by product: counts only, an unread store never reads empty, operator route on the app (offline)
@@ -199,6 +199,8 @@ t node scripts/test-llm-messages.js
 t node scripts/test-llm-answer-fit.js
 # Wire parity: one caller mistake or upstream condition gets the same class of answer on chat completions, Messages, Responses and generateContent, and a metered request that cannot
 t node scripts/test-llm-wire-parity.js
+# Upstream error pages: no /v1 or gateway error answer carries an upstream's HTML or text page; only a JSON body's own message is relayed, every status class and the settle-first fields kept (offline stub)
+t node scripts/test-upstream-error-pages.js
 # The gateway suites pass on the placeholder cost table too (docs/example-upstream-costs.json; prints exit codes and counts only - offline)
 t node scripts/test-example-costs-suites.js
 # Availability failover: a model with no live host is served by its same-family successor (named in the reply), model_fallback:false opts out, rate limits retry the same model first
