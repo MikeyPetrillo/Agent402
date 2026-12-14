@@ -40,6 +40,26 @@ export const RETIRED_RAILS = Object.freeze([
   { name: "OP Mainnet", key: "optimism", asset: "USDC", caip2: "eip155:10", chainId: 10 },
 ]);
 
+// How public per-network breakdowns (/revenue, /api/revenue, its daily
+// series) show past sales on RETIRED_RAILS: "folded" into one row keyed
+// RETIRED_NETWORKS_KEY and named RETIRED_NETWORKS_LABEL (owner decision,
+// 2026-12-14), or "own" (each chain its own row, as before). Totals are the
+// same either way; operator views keep per-chain detail.
+export const RETIRED_RAILS_PRESENTATION = "folded";
+export const RETIRED_NETWORKS_KEY = "retired";
+export const RETIRED_NETWORKS_LABEL = "Retired networks";
+let retiredNames = null;
+/** True when a chain key, CAIP-2 id or display name names a retired rail. */
+export function isRetiredNetwork(n) {
+  retiredNames ||= new Set(RETIRED_RAILS.flatMap((r) => [railKey(r), r.caip2, r.name.toLowerCase()]));
+  return retiredNames.has(String(n ?? "").trim().toLowerCase().replace(/\s*\(.*\)\s*$/, ""));
+}
+/** The key a public breakdown shows a chain under: RETIRED_NETWORKS_KEY for a
+ *  retired rail while folded, else the chain's own key. */
+export function publicChainKey(n, presentation = RETIRED_RAILS_PRESENTATION) {
+  return presentation === "folded" && isRetiredNetwork(n) ? RETIRED_NETWORKS_KEY : n;
+}
+
 // Gated rails (src/gated-rails.js): settleable by src/payments.js but kept out
 // of RAILS, so no static copy names them. A runtime surface lists one only
 // while it is in the live offer, through liveRails(). Arc and Ink started
@@ -158,7 +178,7 @@ export const railKey = (r) => r.key || r.name.replace(/ Chain$/, "").toLowerCase
 /** Display name for a chain slug ("robinhood" -> "Robinhood Chain"): the
  *  rail's own name (listed or gated), Tempo (MPP, not an x402 rail), else the
  *  slug capitalized. One map for every page that names a chain by its slug. */
-const CHAIN_DISPLAY = new Map([...RAILS, ...GATED_RAILS, ...RETIRED_RAILS].map((r) => [railKey(r), r.name]).concat([["tempo", "Tempo"]]));
+const CHAIN_DISPLAY = new Map([...RAILS, ...GATED_RAILS, ...RETIRED_RAILS].map((r) => [railKey(r), r.name]).concat([["tempo", "Tempo"], [RETIRED_NETWORKS_KEY, RETIRED_NETWORKS_LABEL]]));
 export const chainDisplayName = (slug) => {
   const k = String(slug || "");
   return CHAIN_DISPLAY.get(k) || (k ? k[0].toUpperCase() + k.slice(1) : k);

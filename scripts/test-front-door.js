@@ -559,14 +559,14 @@ async function readSurfaces(B, tag, { mpp = false, door402 = true } = {}) {
   const PUBLIC_INDEX_CHAINS = "solana,ink,robinhood";
   const B = await boot({
     NODE_ENV: "test", RECEIPT_SIGNING_KEY: Buffer.from(pem).toString("base64"), RECEIPT_SIGNING_KEY_ID: "front-door",
-    PAYMENT_NETWORKS: "base,polygon,arbitrum,monad,celo,avalanche,sei,optimism,ink,robinhood",
+    PAYMENT_NETWORKS: "base,polygon,arbitrum,monad,celo,ink,robinhood",
     PAYAI_FACILITATOR_URL: F, INK_FACILITATOR_URL: F, CELO_FACILITATOR_URL: F, MONAD_FACILITATOR_URL: F, ROBINHOOD_FACILITATOR_URL: F, AGENT402_BASE_RPC: `${F}/rpc`,
     PAYAI_API_KEY_ID: "", PAYAI_API_KEY_SECRET: "", ROBINHOOD_RELAYER_KEY: "", CIRCLE_FACILITATOR_API_KEY: "", FACILITATOR_GAS_CHECK: "off",
     SOLVADOR_KEY: "front-door-placeholder", SOLVADOR_FACILITATOR_URL: F, CELO_FACILITATOR_KEY: "front-door-placeholder",
     DECIDE_SERVICE_URL: "http://127.0.0.1:1", DECIDE_INTERNAL_TOKEN: "front-door-placeholder-token-0123456789",
     MPP_SECRET_KEY: "front-door-test-mpp-secret", TEMPO_API_KEY: "front-door-placeholder", TEMPO_RECIPIENT_ADDRESS: "0x000000000000000000000000000000000000dEaD", TEMPO_CURRENCY: "usdc,pathusd", TEMPO_RELAY: "",
     STRIPE_SECRET_KEY: "sk_test_front_door_placeholder", STRIPE_PROFILE_ID: "profile_front_door",
-    FIRST_CALL_ALLOWANCE: "on", FRONT_DOOR_402: "on", NETWORK_PRICE_PREMIUMS: "eip155:10=0.001", FACILITATOR_PUBLIC_INDEX_CHAINS: PUBLIC_INDEX_CHAINS, ERC8004_AGENT_ID: "1",
+    FIRST_CALL_ALLOWANCE: "on", FRONT_DOOR_402: "on", NETWORK_PRICE_PREMIUMS: "eip155:137=0.001", FACILITATOR_PUBLIC_INDEX_CHAINS: PUBLIC_INDEX_CHAINS, ERC8004_AGENT_ID: "1",
     X_BEARER_TOKEN: "front-door-placeholder", NEYNAR_API_KEY: "front-door-placeholder", EXA_API_KEY: "front-door-placeholder", TYPESAFE_API_KEY: "front-door-placeholder", RUGCHECK_TOOLS: "on", OPENROUTER_TTS_ENABLED: "true",
     REVENUE_WARMUP: "off", REVENUE_LEDGER: "off",
     // Every other switch production can turn on that adds a line to /llms.txt:

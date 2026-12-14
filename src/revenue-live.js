@@ -22,7 +22,7 @@ import { standingBand } from "./standing.js";
 import { join } from "node:path";
 import { ONFINALITY_RPCS, PUBLICNODE_RPCS } from "./rpc-terms.js";
 import { ledgerShell, ledgerFooterCompact, codeBlock, sepRowCss } from "./ledger-chrome.js";
-import { RAILS, RAILS_AMP, GATED_RAILS, liveRails, railKey, chainDisplayName } from "./rails.js";
+import { RAILS, RAILS_AMP, GATED_RAILS, liveRails, railKey, chainDisplayName, isRetiredNetwork, RETIRED_RAILS_PRESENTATION, RETIRED_NETWORKS_KEY, RETIRED_NETWORKS_LABEL } from "./rails.js";
 import { onGatedRailOffered } from "./gated-rails.js";
 import { BNB_CAIP2, bnbToken } from "./bnb-rail.js";
 import { unitsToUsd } from "./rail-decimals.js";
@@ -857,8 +857,57 @@ export function railDisplayName(label) {
   return key ? chainDisplayName(key) : label;
 }
 
+/** The EVM read-configs whose chains are still scanned: a retired rail
+ *  (src/rails.js RETIRED_RAILS) takes no new payment, so its read-config is
+ *  kept only to name and count its past sales (the ledger's history and
+ *  totals read every key of EVM; nothing scans a retired chain again). */
+export function scannedEvmKeys() { return Object.keys(EVM).filter((k) => !isRetiredNetwork(k)); }
+
+/** A public per-chain map ({ chain: figures }) with the retired rails folded
+ *  into one RETIRED_NETWORKS_KEY row while RETIRED_RAILS_PRESENTATION is
+ *  "folded": counts and dollars summed, so every total is unchanged. */
+export function foldRetiredPerChain(per, presentation = RETIRED_RAILS_PRESENTATION) {
+  if (!per || typeof per !== "object" || presentation !== "folded") return per;
+  let folded = null;
+  const out = {};
+  for (const [k, v] of Object.entries(per)) {
+    if (!isRetiredNetwork(k)) { out[k] = v; continue; }
+    folded ||= { externalUsd: 0, externalCount: 0, inboundUsd: 0, inboundCount: 0, caughtUp: true, syncedAt: null, oldestSyncedAt: null, retired: true, name: RETIRED_NETWORKS_LABEL };
+    folded.externalUsd += Number(v?.externalUsd) || 0;
+    folded.externalCount += Number(v?.externalCount) || 0;
+    folded.inboundUsd += Number(v?.inboundUsd) || 0;
+    folded.inboundCount += Number(v?.inboundCount) || 0;
+  }
+  if (folded) {
+    folded.externalUsd = Number(folded.externalUsd.toFixed(6));
+    folded.inboundUsd = Number(folded.inboundUsd.toFixed(6));
+    out[RETIRED_NETWORKS_KEY] = folded;
+  }
+  return out;
+}
+
+/** The public daily series ({ days: [{ day, chain, ...figures }] }) with the
+ *  retired rails' rows folded into one RETIRED_NETWORKS_KEY row per day while
+ *  folded: every numeric field summed, so each day's total is unchanged. */
+export function foldRetiredDays(daily, presentation = RETIRED_RAILS_PRESENTATION) {
+  if (presentation !== "folded" || !daily || !Array.isArray(daily.days)) return daily;
+  const out = [];
+  const byDay = new Map();
+  for (const row of daily.days) {
+    if (!row || !isRetiredNetwork(row.chain)) { out.push(row); continue; }
+    let f = byDay.get(row.day);
+    if (!f) { f = { day: row.day, chain: RETIRED_NETWORKS_KEY }; byDay.set(row.day, f); out.push(f); }
+    for (const [k, v] of Object.entries(row)) if (k !== "day" && k !== "chain" && typeof v === "number") f[k] = (f[k] || 0) + v;
+  }
+  for (const f of byDay.values()) for (const [k, v] of Object.entries(f)) if (typeof v === "number") f[k] = /Usd$/.test(k) ? Number(v.toFixed(6)) : v;
+  out.sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : String(a.chain).localeCompare(String(b.chain))));
+  return { ...daily, days: out };
+}
+
 export function publicRevenueSnapshot(snap) {
   if (!snap || !Array.isArray(snap.rails)) return snap;
+  const withFold = (o) => (o.allTime?.perChain ? { ...o, allTime: { ...o.allTime, perChain: foldRetiredPerChain(o.allTime.perChain) } } : o);
+  snap = withFold({ ...snap, rails: snap.rails.filter((r) => !(r && isRetiredNetwork(railKeyOfLabel(r.rail) || r.rail))) });
   const rails = snap.rails.map((r) => {
     if (!r || typeof r !== "object") return r;
     const { recent, balance, staleBalance, balanceAsOf, ...rest } = r;
@@ -2112,7 +2161,7 @@ function sharedSnapshotFresh(s, now) {
 /** The rail labels the live scan reads now: every active EVM read-config
  *  (a gated rail once offered) plus the three non-EVM rails. */
 export function liveScanRailLabels() {
-  return [...Object.values(EVM).map((c) => c.label), "Solana", "Stellar", "Algorand"];
+  return [...scannedEvmKeys().map((k) => EVM[k].label), "Solana", "Stellar", "Algorand"];
 }
 /** Whether a snapshot carries a row for every rail the scan reads now. One
  *  taken before a rail was offered (a saved copy adopted at boot, or this
@@ -2260,7 +2309,7 @@ async function refreshSnapshot({ walletAddress, solanaWallet }) {
   // Every EVM rail with an active read-config is read, a gated rail included
   // once it is offered (GATED_EVM above): the scan reads exactly the set
   // liveScanRailLabels() says a snapshot must cover.
-  const evmKeys = Object.keys(EVM);
+  const evmKeys = scannedEvmKeys();
   const [evmRows, solana, stellar, algorand] = await Promise.all([
     Promise.all(evmKeys.map(evm)),
     bounded("Solana", solanaRail(solanaWallet)),
@@ -2575,7 +2624,9 @@ export function revenueChartSection(range = null) {
   const rangeAttrs = w ? ` data-from="${esc(w.from)}" data-to="${esc(w.to)}" data-preset="${esc(w.preset || "")}" data-first="${esc(range.firstDay || "")}" data-today="${esc(range.today || "")}"` : "";
   // Each chain's official name (src/rails.js), read by the chart's legend and
   // table; the series stay keyed on the chain key.
-  const chainNames = Object.fromEntries(liveRails().map((r) => [railKey(r), r.name]));
+  // Past sales on a retired rail arrive as one "retired" row while folded
+  // (foldRetiredDays), named here like any chain.
+  const chainNames = { ...Object.fromEntries(liveRails().map((r) => [railKey(r), r.name])), [RETIRED_NETWORKS_KEY]: RETIRED_NETWORKS_LABEL };
   return `
   ${STYLE_OPEN}
   /* design-tokens: off-start (categorical chart series, a data-viz palette pinned by test-theme.js) */
@@ -2684,7 +2735,12 @@ export function revenuePage(baseUrl, snap) {
   const description =
     "External payments and revenue on the Agent402 rails over x402 and MPP, with every settlement through our rails counted. Each figure links to its proof.";
   const chainKeyByLabel = { ...Object.fromEntries(Object.entries(EVM).map(([k, c]) => [c.label, k])), Solana: "solana", Stellar: "stellar", Algorand: "algorand" };
-  const at = snap.allTime || {};
+  const at0 = snap.allTime || {};
+  // Past sales on a retired rail (src/rails.js RETIRED_RAILS): one "Retired
+  // networks" row while folded (RETIRED_RAILS_PRESENTATION), else a row per
+  // chain; no retired rail is scanned, so its row carries no status.
+  const at = at0.perChain ? { ...at0, perChain: foldRetiredPerChain(at0.perChain) } : at0;
+  snap = { ...snap, rails: snap.rails.filter((r) => !(r && isRetiredNetwork(chainKeyByLabel[r.rail] || r.rail))) };
   const perChainOf = (r) => at.perChain?.[chainKeyByLabel[r.rail]];
   // One row per x402 rail. Transactions (ours included) is the liveness
   // signal; external count + dollars is the revenue signal; the newest
@@ -2730,7 +2786,7 @@ export function revenuePage(baseUrl, snap) {
   // The figures come from the ledger, which reads each chain on its own
   // cycle; the oldest chain's read time is when every figure was current.
   // snap.asOf is only the rail scan behind the Status column.
-  const synced = Object.values(at.perChain || {}).map((c) => Number(c?.oldestSyncedAt ?? c?.syncedAt)).filter((n) => n > 0);
+  const synced = Object.entries(at.perChain || {}).filter(([k]) => k !== RETIRED_NETWORKS_KEY && !isRetiredNetwork(k)).map(([, c]) => c).map((c) => Number(c?.oldestSyncedAt ?? c?.syncedAt)).filter((n) => n > 0);
   const ledgerAsOf = synced.length ? new Date(minOf(synced) * 1000).toISOString() : null;
   const railsSorted = [...snap.rails].sort((a, b) => (Number(perChainOf(b)?.inboundCount) || 0) - (Number(perChainOf(a)?.inboundCount) || 0));
   // Lightning over x402 (the lnbtc accept): a rail beside the chains, labeled
@@ -2765,6 +2821,20 @@ export function revenuePage(baseUrl, snap) {
     </tr>`;
   const withSplit = (r) => (rhSplit && chainKeyByLabel[r.rail] === "robinhood" ? railRow(r) + rhSplit.map(assetSubRow).join("") : railRow(r));
   const x402Rows = railsSorted.map((r) => ({ n: Number(perChainOf(r)?.inboundCount) || 0, html: withSplit(r) }));
+  const retiredRow = (key, c) => `<tr data-rail="${esc(key)}">
+      <td><strong>${esc(key === RETIRED_NETWORKS_KEY ? RETIRED_NETWORKS_LABEL : chainDisplayName(key))}</strong> <span style="color:var(--muted);">USDC</span></td>
+      <td class="num">${Number(c.inboundCount || 0).toLocaleString()}</td>
+      <td class="num">${Number(c.externalCount || 0).toLocaleString()}</td>
+      <td class="num">${esc(usdCell(c.externalUsd))}</td>
+      <td><span style="color:var(--muted);">past sales</span></td>
+      <td><span style="color:var(--muted);">no longer offered</span></td>
+      <td>-</td>
+    </tr>`;
+  for (const [key, c] of Object.entries(at.perChain || {})) {
+    if (key !== RETIRED_NETWORKS_KEY && !isRetiredNetwork(key)) continue;
+    if (!(Number(c?.inboundCount) > 0)) continue;
+    x402Rows.push({ n: Number(c.inboundCount) || 0, html: retiredRow(key, c) });
+  }
   if (lnX402) {
     const at2 = x402Rows.findIndex((x) => x.n < Number(lnX402.count || 0));
     x402Rows.splice(at2 < 0 ? x402Rows.length : at2, 0, { n: Number(lnX402.count || 0), html: lightningRow(lnX402) });

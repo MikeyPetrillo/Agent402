@@ -204,7 +204,7 @@ import { requestContractOf, requestContractFromInputSchema, packRequestContract,
 import { toolList } from "./pages.js";
 import { walkBazaarPages, isBazaarDiscoveryUrl } from "./bazaar-pager.js";
 import { RAILS } from "./rails.js";
-import { CHAIN_PAGES } from "./market-page.js";
+import { CHAIN_PAGES, RETIRED_CHAIN_PAGES } from "./market-page.js";
 import { TESTNET_NET_RE, TESTNET_CAIP2, dropTestnetOnlyRows, testnetOnlyRow, TESTNET_ONLY_ERROR } from "./testnet-networks.js";
 import { WELL_KNOWN_PATH, discoveryNote } from "./discovery-note.js";
 import { judgeFreeResponse } from "./tool-judge.js";
@@ -3539,7 +3539,7 @@ function priceRank(p) {
 // "solana"), ~72 of 1,000 sampled discovery resources affected. Built from CHAIN_PAGES itself (networkParam -> that
 // chain's real mainnet id) rather than a hand-maintained list, so a future
 // chain addition is covered automatically with no second edit required here.
-const NETWORK_SHORTHAND = new Map(Object.values(CHAIN_PAGES).map((C) => [C.networkParam, C.acceptNetwork]));
+const NETWORK_SHORTHAND = new Map([...Object.values(CHAIN_PAGES), ...Object.values(RETIRED_CHAIN_PAGES)].map((C) => [C.networkParam, C.acceptNetwork]));
 // The longest network value read: a CAIP-2 id or a chain's display name fits
 // well inside it; a longer value names no chain and is not folded.
 export const NETWORK_VALUE_MAX = 128;

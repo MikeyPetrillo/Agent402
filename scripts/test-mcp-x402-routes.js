@@ -7,7 +7,7 @@
 // Module half, offline: the twin set, the flag only the gate sets, the
 // idempotency binding that keeps a twin's answers apart from the HTTP
 // route's, and the arrival path a twin's sale books.
-// Booted half: the REAL server in paid mode on three rails (Base, Optimism
+// Booted half: the REAL server in paid mode on three rails (Base, Polygon
 // with a premium, Robinhood Chain with its floor) against a stub facilitator
 // that counts /verify and /settle:
 //   - a twin answers the app's ordinary 404 without the loopback marker, with
@@ -215,7 +215,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 }
 
 // ---- booted half -------------------------------------------------------------------
-const BASE_NET = "eip155:8453", OP = "eip155:10", RH = "eip155:4663";
+const BASE_NET = "eip155:8453", OP = "eip155:137", RH = "eip155:4663";
 const TMP = mkdtempSync(join(tmpdir(), "mcp-x402-"));
 const SALES_DB = join(TMP, "sales.db");
 const counts = { verify: 0, settle: 0 };
@@ -248,7 +248,7 @@ try {
     args: ["--import", "./scripts/lib/loopback-only-preload.js"],
     env: {
       FREE_MODE: "", NODE_ENV: "test", MCP_LOOPBACK_TEST_SECRET: SECRET, BASE_URL: "https://agent402.tools",
-      WALLET_ADDRESS: "0x000000000000000000000000000000000000dEaD", NETWORK: "base", PAYMENT_NETWORKS: "base,optimism,robinhood",
+      WALLET_ADDRESS: "0x000000000000000000000000000000000000dEaD", NETWORK: "base", PAYMENT_NETWORKS: "base,polygon,robinhood",
       FACILITATOR_URL: FAC, PAYAI_FACILITATOR_URL: FAC, ROBINHOOD_FACILITATOR_URL: FAC, AGENT402_BASE_RPC: `${FAC}/rpc`, FACILITATOR_GAS_CHECK: "off",
       NETWORK_PRICE_PREMIUMS: `${OP}=0.001`,
       CDP_API_KEY_ID: "", CDP_API_KEY_SECRET: "", PAYAI_API_KEY_ID: "", PAYAI_API_KEY_SECRET: "", SOLVADOR_KEY: "test-key", SOLVADOR_FACILITATOR_URL: FAC,
@@ -267,7 +267,7 @@ try {
   const B = srv.url;
   const decode = (r) => JSON.parse(Buffer.from(r.headers.get("payment-required") || "", "base64").toString("utf8"));
   const pricing = await (await fetch(`${B}/api/pricing`)).json();
-  ok(same([...(pricing.payment?.networks || [])].sort(), ["base", "optimism", "robinhood"]), `the boot offers three rails (${JSON.stringify(pricing.payment?.networks)})`);
+  ok(same([...(pricing.payment?.networks || [])].sort(), ["base", "polygon", "robinhood"]), `the boot offers three rails (${JSON.stringify(pricing.payment?.networks)})`);
   const routeOf = Object.fromEntries((pricing.endpoints || []).map((e) => [e.slug, e]));
 
   // 404 without the secret, the same 404 an unregistered path answers.

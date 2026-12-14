@@ -55,7 +55,8 @@ const SLOT_ENV = quietSlotEnv(Number(T0));
 // Chain heads the stub starts from (its HEAD0 table): the revenue ledger
 // starts a few thousand blocks below, so its first boot is short.
 const HEADS = { base: 40_000_000, arbitrum: 300_000_000, polygon: 70_000_000, monad: 40_000_000, celo: 40_000_000, avalanche: 60_000_000, sei: 160_000_000, optimism: 140_000_000, arc: 30_000_000, ink: 62_000_000, robinhood: 50_000_000 };
-const CHART_CHAINS = ["base", "polygon", "arbitrum", "optimism", "avalanche", "celo", "monad", "arc", "ink", "sei"];
+// Retired rails (src/rails.js RETIRED_RAILS) have no chain page.
+const CHART_CHAINS = ["base", "polygon", "arbitrum", "celo", "monad", "arc", "ink"];
 const files = {
   REVENUE_LEDGER_DB: join(dir, "revenue-ledger.db"),
   REVENUE_WINDOW_SCAN_FILE: join(dir, "revenue-window-scan.json"),
