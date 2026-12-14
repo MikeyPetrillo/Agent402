@@ -1,0 +1,172 @@
+// The batch tool (src/tools/batch-kit.js): one catalog tool on many inputs for
+// one payment, off unless BATCH_JOBS=on. Every refusal has a control.
+//
+//   1. Which tools: a fixed-price JSON tool is batchable; proof-of-work, per
+//      request, model-backed, settle-first, lasting-effect, bytes, credits
+//      only and identity-bound tools are not (each with its reason).
+//   2. The quote: the tool's list price times the inputs, read from the body
+//      before anything runs; an unreadable body quotes the list price.
+//   3. The answer is whole: every input answered in order, or one 422 naming
+//      the caller's inputs, or a 502/503 for the source's side: never a 200
+//      with an input missing, so an undelivered input is never charged.
+//      A rate-limited source starts no further input; the concurrency bound
+//      holds; an item's handler sees no payment on its request; the answer
+//      size bound is a 422.
+//   4. Booted: off, the route is a free 503 with no payment challenge
+//      (control: a listed route still answers its 402); on, the 402 asks
+//      the quote for the body sent; FREE_MODE runs the published example.
+import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { createServer } from "node:http";
+import { bootServer } from "./lib/boot-server.js";
+
+const kit = await import("../src/tools/batch-kit.js");
+const { FREE_TIER_SLUGS } = await import("../src/free-tier.js");
+const { LASTING_EFFECT_SLUG_LIST } = await import("../src/lasting-effect-slugs.js");
+
+let pass = 0, fail = 0;
+const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
+const rejects = async (p) => { try { await p; return null; } catch (e) { return e; } };
+
+// ---- 1. which tools ----
+const seen = [];
+let inFlight = 0, maxInFlight = 0;
+const paid = {
+  slug: "fixed-tool", price: "$0.004", route: "POST /api/fixed-tool",
+  handler: async (input, req) => {
+    seen.push(req);
+    inFlight++; maxInFlight = Math.max(maxInFlight, inFlight);
+    await new Promise((r) => setTimeout(r, 5));
+    inFlight--;
+    if (input.fail === "caller") throw Object.assign(new Error("bad url"), { statusCode: 400 });
+    if (input.fail === "source") throw Object.assign(new Error("upstream down"), { statusCode: 503 });
+    if (input.fail === "throttled") throw Object.assign(new Error("slow down"), { statusCode: 429, throttled: true });
+    if (input.big) return { blob: "x".repeat(input.big) };
+    return { echo: input.n };
+  },
+};
+const powSlug = [...FREE_TIER_SLUGS][0];
+const lasting = LASTING_EFFECT_SLUG_LIST[0];
+const fn = async () => ({});
+const catalog = {
+  a: paid,
+  b: { slug: powSlug, price: "$0.001", handler: fn },
+  c: { slug: "quoted", price: "$0.01", quote: () => 1, handler: fn },
+  d: { slug: "model", price: "$0.01", modelBacked: true, handler: fn },
+  e: { slug: "settles-first", price: "$0.01", handler: fn },
+  f: { slug: lasting, price: "$0.01", handler: fn },
+  g: { slug: "picture", price: "$0.01", mimeType: "image/png", handler: fn },
+  h: { slug: "credits-only", price: "$0.01", creditsOnly: true, handler: fn },
+  i: { slug: "mine", price: "$0.01", identityBound: true, handler: fn },
+  j: { slug: "free", price: "$0", handler: fn },
+  k: { slug: "batch", price: "$0.001", quote: kit.batchQuote, handler: fn },
+};
+const n = kit.configureBatch({ catalog, settleFirst: new Set(["settles-first"]) });
+ok(n === 1 && kit.eligibleBatchSlugs().join() === "fixed-tool", `only the fixed-price JSON tool is batchable (${kit.eligibleBatchSlugs().join(", ")})`);
+const reasons = Object.fromEntries(Object.values(catalog).map((d) => [d.slug, kit.batchRefusalOf(d, { settleFirst: new Set(["settles-first"]) })]));
+ok(/proof of work/.test(reasons[powSlug]) && /per request/.test(reasons.quoted) && /model/.test(reasons.model) && /settled before/.test(reasons["settles-first"]) && /outlives/.test(reasons[lasting]) && /bytes/.test(reasons.picture) && /credits/.test(reasons["credits-only"]) && /identity/.test(reasons.mine) && /price/.test(reasons.free) && /itself/.test(reasons.batch), "each refused kind names its reason");
+ok(kit.BATCH_TOOLS_ALL[0].quoteMinUsd === 0.004 && kit.BATCH_TOOLS_ALL[0].quoteMaxUsd === 0.004 * kit.BATCH_ITEMS_DEFAULT, "the quote range runs from one input of the cheapest to the most inputs of the dearest");
+
+// ---- 2. the quote ----
+const body = (k) => ({ slug: "fixed-tool", inputs: Array.from({ length: k }, (_, i) => ({ n: i })) });
+ok(kit.batchQuote(body(1)) === 0.004 && kit.batchQuote(body(7)) === 0.028, "the quote is the tool's list price times the inputs");
+ok(kit.batchQuote({ slug: "fixed-tool", inputs: [] }) === 0.001 && kit.batchQuote({ slug: powSlug, inputs: [{}] }) === 0.001 && kit.batchQuote(body(kit.BATCH_ITEMS_DEFAULT + 1)) === 0.001, "an unreadable body (no inputs, a tool that is not batchable, too many inputs) quotes the list price");
+const e400 = await rejects(Promise.resolve().then(() => kit.readBatch({ slug: powSlug, inputs: [{}] })));
+ok(e400?.statusCode === 400 && /proof of work/.test(e400.message), "a free proof-of-work tool is refused 400, naming why (it stays free one call at a time)");
+ok((await rejects(Promise.resolve().then(() => kit.readBatch({ slug: "fixed-tool", inputs: [1] }))))?.statusCode === 400, "an input that is not an object is refused 400");
+ok(kit.readBatch(body(kit.BATCH_ITEMS_DEFAULT)).inputs.length === kit.BATCH_ITEMS_DEFAULT && kit.readBatch(body(30), { env: { BATCH_MAX_ITEMS: "30" } }).inputs.length === 30, "control: the most inputs is read (BATCH_MAX_ITEMS raises it)");
+ok(kit.batchMaxItems({ BATCH_MAX_ITEMS: "1000" }) === kit.BATCH_ITEMS_DEFAULT && kit.batchMaxItems({ BATCH_MAX_ITEMS: "x" }) === kit.BATCH_ITEMS_DEFAULT, "a BATCH_MAX_ITEMS past the ceiling or unreadable reads the default");
+
+// ---- 3. the answer is whole ----
+const h = kit.makeBatchHandler({ enabled: () => true });
+const req = { ip: "198.51.100.5", headers: { "payment-signature": "x", authorization: "Bearer a402_ck_x" }, creditsKeyId: "k1", res: { once() {} } };
+{
+  const out = await h(body(6), req);
+  ok(out.complete && out.items === 6 && out.results.map((r) => r.answer.echo).join() === "0,1,2,3,4,5" && out.pricing.priceUsd === 0.024 && out.pricing.priceUsd === kit.batchQuote(body(6)), "every input is answered in order and the answer's price is the 402 quote");
+  ok(maxInFlight <= kit.BATCH_CONCURRENCY && maxInFlight > 1, `at most ${kit.BATCH_CONCURRENCY} inputs run at once (${maxInFlight})`);
+  ok(seen.every((r) => Object.keys(r.headers).length === 0 && !r.res && !r.creditsKeyId && r.ip === "198.51.100.5"), "an item's handler sees no payment, no response and no credits key on its request (the caller's address kept)");
+}
+{
+  const b = body(5); b.inputs[1] = { fail: "caller" }; b.inputs[3] = { fail: "caller" };
+  const e = await rejects(h(b, req));
+  ok(e?.statusCode === 422 && /inputs\[1\]/.test(e.message) && /inputs\[3\]/.test(e.message) && e.failedInputs.join() === "1,3", "inputs the caller sent wrong fail the batch with one 422 naming each (no 200, so nothing is charged)");
+}
+{
+  const b = body(4); b.inputs[2] = { fail: "source" };
+  const e = await rejects(h(b, req));
+  ok(e?.statusCode === 503 && e.attribution === "upstream", "a source failure fails the batch with the source's status (no partial answer)");
+}
+{
+  seen.length = 0;
+  const b = { slug: "fixed-tool", inputs: [{ fail: "throttled" }, ...Array.from({ length: 9 }, (_, i) => ({ n: i }))] };
+  const e = await rejects(h(b, req));
+  ok(e?.statusCode === 503 && seen.length < 10, `a rate-limited source starts no further input (${seen.length} of 10 started)`);
+}
+{
+  const small = kit.makeBatchHandler({ enabled: () => true, maxAnswerBytes: 10_000 });
+  const e = await rejects(small({ slug: "fixed-tool", inputs: [{ big: 6000 }, { big: 6000 }] }, req));
+  ok(e?.statusCode === 422 && e.error === "batch_answer_too_large", "an answer past the size bound is a 422 asking for fewer inputs");
+  ok((await small({ slug: "fixed-tool", inputs: [{ big: 6000 }] }, req)).complete === true, "control: one input under the bound is answered");
+}
+ok((await rejects(kit.makeBatchHandler({ enabled: () => false })(body(1), req)))?.statusCode === 503, "switch off: the handler answers 503 before anything runs");
+ok(!kit.batchJobsEnabled({}) && !kit.batchJobsEnabled({ BATCH_JOBS: "ON" }) && kit.batchJobsEnabled({ BATCH_JOBS: "on" }) && kit.batchToolsEnabled({}).length === 0, "off by default; only the exact word on lists it");
+
+// ---- 4. booted ----
+const BASE_NET = "eip155:8453";
+const facilitator = createServer((rq, rs) => {
+  rq.on("data", () => {}); rq.on("end", () => {
+    rs.writeHead(rq.url === "/supported" ? 200 : 500, { "Content-Type": "application/json" });
+    rs.end(JSON.stringify(rq.url === "/supported" ? { kinds: [{ x402Version: 2, scheme: "exact", network: BASE_NET }], extensions: [], signers: {} } : { error: "nothing is paid in this suite" }));
+  });
+});
+await new Promise((r) => facilitator.listen(0, "127.0.0.1", r));
+const FAC = `http://127.0.0.1:${facilitator.address().port}`;
+const PAID_ENV = {
+  FREE_MODE: "", NODE_ENV: "test", STATE_DATABASE_URL: "", REDIS_URL: "",
+  WALLET_ADDRESS: "0x000000000000000000000000000000000000dEaD", NETWORK: "base", PAYMENT_NETWORKS: "base",
+  FACILITATOR_URL: FAC, PAYAI_FACILITATOR_URL: FAC, CDP_API_KEY_ID: "", CDP_API_KEY_SECRET: "", PAYAI_API_KEY_ID: "", PAYAI_API_KEY_SECRET: "",
+  OPENROUTER_API_KEY: "", MPP_SECRET_KEY: "", TEMPO_API_KEY: "", STRIPE_SECRET_KEY: "", POSTHOG_API_KEY: "",
+  FACILITATOR_GAS_CHECK: "off", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off", FREE_ALERTS: "off", FOLLOWUPS: "off",
+  SOLANA_LEADERBOARD: "off", LEADERBOARD_FIRST_REFRESH_DELAY_MS: "3600000", STATS_ALLOW_EPHEMERAL: "true", FIRST_CALL_ALLOWANCE: "",
+};
+const post = (base, path, b) => fetch(`${base}${path}`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(b) });
+const amountOf = (r) => {
+  let pr = null; try { pr = JSON.parse(Buffer.from(r.headers.get("payment-required") || "", "base64").toString("utf8")); } catch { pr = null; }
+  const a = (pr?.accepts || []).find((x) => x.scheme === "exact" && x.network === BASE_NET);
+  return a ? Number(a.amount) / 1e6 : null;
+};
+let srv = null;
+try {
+  srv = await bootServer({ env: { ...PAID_ENV, BATCH_JOBS: "" }, stores: "batch-off" });
+  const off = await post(srv.url, "/api/batch", { slug: "archive-snapshot", inputs: [{ url: "https://example.com" }] });
+  const offBody = await off.json().catch(() => ({}));
+  ok(off.status === 503 && offBody.error === "not-offered" && !off.headers.get("payment-required"), `off: the route is a free 503 not-offered with no payment challenge (${off.status})`);
+  const ctl = await post(srv.url, "/api/archive-snapshot", { url: "https://example.com" });
+  ok(ctl.status === 402 && amountOf(ctl) === 0.003, `control: a listed route still answers its 402 (${ctl.status})`);
+  const pricing = await (await fetch(`${srv.url}/api/pricing`)).text();
+  ok(!pricing.includes("/api/batch"), "off: /api/pricing does not list it");
+  await srv.stop(); srv = null;
+
+  srv = await bootServer({ env: { ...PAID_ENV, BATCH_JOBS: "on" }, stores: "batch-on" });
+  const three = await post(srv.url, "/api/batch", { slug: "archive-snapshot", inputs: [{ url: "https://example.com" }, { url: "https://example.org" }, { url: "https://example.net" }] });
+  ok(three.status === 402 && amountOf(three) === 0.009, `on: the 402 asks the tool's price times the inputs before anything runs (${amountOf(three)})`);
+  const one = await post(srv.url, "/api/batch", { slug: "archive-snapshot", inputs: [{ url: "https://example.com" }] });
+  ok(amountOf(one) === 0.003, `control: one input is quoted the tool's own price (${amountOf(one)})`);
+  const pricingOn = await (await fetch(`${srv.url}/api/pricing`)).json();
+  const row = JSON.stringify(pricingOn).includes("/api/batch");
+  ok(row, "on: /api/pricing lists it");
+  await srv.stop(); srv = null;
+
+  srv = await bootServer({ env: { FREE_MODE: "true", BATCH_JOBS: "on" }, stores: "batch-free" });
+  const ex = kit.BATCH_TOOLS_ALL[0].discovery.example;
+  const free = await post(srv.url, "/api/batch", ex);
+  const fb = await free.json().catch(() => ({}));
+  ok(free.status === 200 && fb.complete === true && fb.results?.length === ex.inputs.length && fb.results.every((r) => r.answer?.snapshot?.url), `the published example is answered whole (${free.status})`);
+  const pow = await post(srv.url, "/api/batch", { slug: "hash", inputs: [{ text: "a" }] });
+  ok(pow.status === 400 && /proof of work/.test((await pow.json()).error || ""), "a proof-of-work tool is refused, naming why");
+} finally {
+  await srv?.stop().catch(() => {});
+  facilitator.close();
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

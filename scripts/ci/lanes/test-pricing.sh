@@ -75,6 +75,7 @@ t node scripts/test-image-input-tokens.js
 t node scripts/test-upstream-buyer-identity.js
 # Bundle products: price derived per unit from the leg tools by the pack rule, quote capped, inputs refused before any read, computed rows, no partial 200 (offline, legs stubbed)
 t node scripts/test-bundle-products.js
+t node scripts/test-batch-kit.js
 # Wholesale surface: v1 fields and error codes pinned, reliability bounded and honest, prices are the public ones, no licensed data listed, errorCode on tool errors (boots FREE_MODE, offline)
 t node scripts/test-wholesale.js
 # The holiday data credit and the wholesale compute family source say what is held.
