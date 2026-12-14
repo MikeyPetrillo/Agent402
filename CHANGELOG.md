@@ -7,6 +7,16 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
+## Unreleased
+
+### 2026-12-14 (Long-context judgment)
+Tools:
+- On a server that sets `TYPESAFE_API_KEY` and prices Jev's long context in
+  its cost table, `judge-long-context` (POST /v1/judge/long-context) judges a
+  state of up to 1,000,000 characters in one call with Jev's long context,
+  priced per request from the body; the 402 states the request's price, and
+  /v1/judge is unchanged.
+
 ## v2.28.4 - 2026-12-13
 
 ### 2026-12-13 (UK company register)

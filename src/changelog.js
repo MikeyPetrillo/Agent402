@@ -11,6 +11,7 @@ import { awsListingNamed } from "./aws-presence.js";
 import { cashcatAcceptOn } from "./cashcat-accept.js";
 import { jobNotifyEnabled } from "./job-notify.js";
 import { mppSessionsConfigured } from "./mpp-sessions.js";
+import { judgeLongOffered } from "./tools/judge-kit.js";
 import { offerSigningEnabled } from "./offer-signing.js";
 import { svmStructureMode } from "./svm-structure-check.js";
 import { postQuantumPublished } from "./receipt-post-quantum.js";
@@ -87,6 +88,14 @@ const WEBHOOK_PER_WALLET = priceWebhookMaxPerRegistrant();
 // The Onramp link route is registered only while its own key is set (server.js).
 const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
+  {
+    date: "2026-12-14",
+    title: "Long-context judgment",
+    shownWhen: judgeLongOffered,
+    items: [
+      "Tools: On a server that sets `TYPESAFE_API_KEY` and prices Jev's long context in its cost table, `judge-long-context` (POST /v1/judge/long-context) judges a state of up to 1,000,000 characters in one call with Jev's long context, priced per request from the body; the 402 states the request's price, and /v1/judge is unchanged.",
+    ],
+  },
   {
     date: "2026-12-13",
     title: "UK company register",
