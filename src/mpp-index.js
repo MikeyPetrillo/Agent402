@@ -35,8 +35,9 @@ import { CRAWLER_UA } from "./user-agents.js";
 import { sellerLoad, landingGate, RequestHeld, SLOW_READ_INTERVAL_MS, runAsRegistrant } from "./seller-load.js";
 import { isSlowOrigin } from "./crawl-cadence.js";
 import { validateOriginInput, isMppChallenge, mppDualStackOrigins, memoServeScreen, memoServeScreenKept } from "./x402-index.js";
-import { screenMppSellerText, mppSellerScreenInput, mppSellerScreenWork, mppSellerMeasured, MPP_SCREEN_WORK_MAX } from "./mpp-seller-screen.js";
+import { screenMppSellerText, mppSellerScreenInput, mppSellerScreenWork, mppSellerMeasured, MPP_SCREEN_WORK_MAX, MPP_SCREEN_ENDPOINTS_MAX } from "./mpp-seller-screen.js";
 import { screenText } from "./listing-screen-offload.js";
+import { contained } from "./contained-turn.js";
 import { registerMemoryStore } from "./memory-stores.js";
 import { fetchLlmsExamples, attachInputExamples } from "./mpp-input-examples.js";
 import { sellerText, firstSellerText } from "./seller-text.js";
@@ -572,7 +573,10 @@ export async function parseOffers(wwwAuth) {
       return {
         method: String(c?.method || ""), intent: String(c?.intent || ""),
         recipient,
-        currency: typeof r.currency === "string" ? r.currency.toLowerCase() : null,
+        // An EVM token address is lower-cased (readers compare hex without
+        // case); every other currency is kept as written: a Solana mint is
+        // base58 and a Stellar issuer is base32, never case-folded.
+        currency: typeof r.currency === "string" ? (/^0x[0-9a-fA-F]{40}$/.test(r.currency) ? r.currency.toLowerCase() : r.currency) : null,
         chainId: Number.isFinite(Number(chainId)) ? Number(chainId) : null,
         amount: typeof r.amount === "string" || typeof r.amount === "number" ? String(r.amount) : null,
       };
@@ -581,6 +585,24 @@ export async function parseOffers(wwwAuth) {
 }
 
 const HEALTH_WINDOW = 5;
+
+// A listing's lists as kept: at most MPP_SCREEN_ENDPOINTS_MAX + 1 endpoints,
+// tags and categories each (one past the bound, so the screen sees it was
+// passed); `listingCut` when any list was longer. The screen serves a cut
+// listing as oversized (src/mpp-seller-screen.js).
+const LIST_KEEP = MPP_SCREEN_ENDPOINTS_MAX + 1;
+function capListing({ endpoints, tags, categories }) {
+  const list = (v) => (Array.isArray(v) ? v : []);
+  const e = list(endpoints), t = list(tags), c = list(categories);
+  const listingCut = e.length > LIST_KEEP || t.length > LIST_KEEP || c.length > LIST_KEEP;
+  return { endpoints: e.slice(0, LIST_KEEP), tags: t.slice(0, LIST_KEEP), categories: c.slice(0, LIST_KEEP), listingCut };
+}
+// A stored entry (a warm start or a pull), capped the same way.
+function capStored(v) {
+  const c = capListing(v || {});
+  if (!c.listingCut) return { ...v };
+  return { ...v, endpoints: c.endpoints, tags: c.tags, categories: c.categories, listingCut: true };
+}
 
 /** Verify one origin (registry-sourced or self-submitted). Updates `cache`
  *  in place. Never throws - a failed probe just leaves `verified: false` with
@@ -618,7 +640,11 @@ export async function verifyMppSeller(origin, { probe, fetchText, fetchDoc, gate
   // Request-example key shapes from the seller's llms.txt, read only for a
   // seller that just verified and lists endpoints (src/mpp-input-examples.js:
   // guarded fetch, capped, cached an hour; key names and shapes only).
-  let endpoints = Array.isArray(svc?.endpoints) ? svc.endpoints : [];
+  // Capped at ingest (capListing): a row past the screen's endpoint bound is
+  // kept at MPP_SCREEN_ENDPOINTS_MAX + 1 and marked cut, so it is served
+  // oversized and no serving path walks the rest.
+  const listed = capListing({ endpoints: svc?.endpoints, tags: svc?.tags, categories: svc?.categories });
+  let endpoints = listed.endpoints;
   if (result.ok && endpoints.length) endpoints = attachInputExamples(endpoints, await fetchLlmsExamples(origin, { timeoutMs: PROBE_TIMEOUT_MS, ...(fetchText ? { fetchText } : {}) }));
   const entry = {
     origin,
@@ -626,8 +652,9 @@ export async function verifyMppSeller(origin, { probe, fetchText, fetchDoc, gate
     url: svc?.url || scan?.url || origin,
     serviceUrl: origin,
     description: svc?.description || scan?.description || null,
-    categories: Array.isArray(svc?.categories) ? svc.categories : [],
-    tags: Array.isArray(svc?.tags) ? svc.tags : [],
+    categories: listed.categories,
+    tags: listed.tags,
+    ...(listed.listingCut ? { listingCut: true } : {}),
     docs: svc?.docs || null,
     icon: svc?.icon || scan?.logoUrl || null,
     realm: svc?.realm || null,
@@ -843,7 +870,7 @@ export async function pullMppIndexChanges(file = MPP_INDEX_CACHE_FILE) {
         const [origin, v] = e;
         const cur = cache.get(origin);
         if (cur && probeStamp(cur) >= probeStamp(v)) continue;
-        cache.set(origin, cur ? { ...v } : { ...v, warmStarted: true });
+        cache.set(origin, cur ? capStored(v) : { ...capStored(v), warmStarted: true });
         queueMppSellerScreen(cache.get(origin));
         discoveredSeeds.add(origin);
         n++;
@@ -879,7 +906,7 @@ function applyMppIndexCache(parsed) {
       // Warm-started rows are shown as last-known-verified, never re-labelled
       // fresh - the next crawl cycle re-probes and either confirms or corrects
       // this within one interval, same posture as the x402 side's warmStarted flag.
-      cache.set(origin, { ...v, warmStarted: true });
+      cache.set(origin, { ...capStored(v), warmStarted: true });
       queueMppSellerScreen(cache.get(origin));
       discoveredSeeds.add(origin);
       n++;
@@ -968,7 +995,7 @@ function mppScreenInputs(s) {
   const endpoints = Array.isArray(s.endpoints) ? s.endpoints : [];
   const tags = Array.isArray(s.tags) ? s.tags : [];
   const categories = Array.isArray(s.categories) ? s.categories : [];
-  return [s.name, s.description, s.origin, s.url, s.icon, s.realm, s.docs, s.provider, s.probedUrl, tags, categories, endpoints,
+  return [s.name, s.description, s.origin, s.url, s.icon, s.realm, s.docs, s.provider, s.probedUrl, s.listingCut, tags, categories, endpoints,
     endpoints.map((e) => e?.description), endpoints.map((e) => e?.method), endpoints.map((e) => e?.path), endpoints.map((e) => e?.payment), endpoints.map((e) => e?.inputExample), s.offers];
 }
 
@@ -996,12 +1023,15 @@ export function mppSellerForServe(s, turn = { left: MPP_SERVE_INLINE_WORK }) {
   // Past the budget the screen reads nothing (the oversized answer).
   if (work > MPP_SCREEN_WORK_MAX) return screenMppSellerForServe(s);
   if (work <= turn.left) { turn.left -= work; return screenMppSellerForServe(s); }
-  void screenMppSellerOffThread(s).catch(() => {});
+  // Started in a turn of its own: a serving path never screens, not even
+  // the inline part of the pool's call (screenTexts reads short work inline).
+  setImmediate(contained("mpp-seller-screen-start", () => { screenMppSellerOffThread(s).catch(() => {}); }));
   return { ...s, ...mppSellerMeasured(s), textPending: true };
 }
 /** Screen one seller in the listing screen's pool and keep the verdict on the
  *  entry (memoServeScreen); resolves the served seller. One job per entry at
- *  a time; a failed one is tried again after MPP_SCREEN_RETRY_MS. */
+ *  a time; a failed one is tried again after MPP_SCREEN_RETRY_MS (one the
+ *  pool refused as busy, on the next read). */
 export function screenMppSellerOffThread(s) {
   if (!s || typeof s !== "object") return Promise.resolve(s);
   const inputs = mppScreenInputs(s);
@@ -1014,7 +1044,12 @@ export function screenMppSellerOffThread(s) {
     // Kept under the inputs it was read from: an entry edited since is read again.
     memoServeScreen(s, MPP_SCREEN_SLOT, inputs, () => screened);
     return { ...s, ...screenMppSellerForServe(s) };
-  }, (e) => { screenFailedAt.set(s, Date.now()); throw e; }).finally(() => screenInFlight.delete(s));
+  }, (e) => {
+    // The pool busy is no failure of this seller's screen: it is started
+    // again on the next read. Only a screen that failed waits.
+    if (!/busy/i.test(String(e?.message || ""))) screenFailedAt.set(s, Date.now());
+    throw e;
+  }).finally(() => screenInFlight.delete(s));
   screenInFlight.set(s, job);
   return job;
 }

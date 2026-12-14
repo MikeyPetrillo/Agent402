@@ -33,26 +33,9 @@ const TEXT_UNITS_MAX = 2 * LISTING_DESCRIPTION_MAX;
 /** The most endpoints one listing is read for: past it, the listing is
  *  served as oversized too, whatever their length. */
 export const MPP_SCREEN_ENDPOINTS_MAX = 256;
-// The work count stops here: past the bound, the rest is not counted.
-const WORK_WALK_DEPTH = 3, WORK_WALK_KEYS = 64;
-function charsIn(v, depth, st) {
-  if (st.n > MPP_SCREEN_WORK_MAX) return;
-  // A text is read at most as far as it is served (LISTING_DESCRIPTION_MAX,
-  // the longest any field is carried); a longer one is cut there first.
-  if (typeof v === "string") { st.n += Math.min(v.length, TEXT_UNITS_MAX) * MPP_SCREEN_READINGS; return; }
-  if (!v || typeof v !== "object" || depth > WORK_WALK_DEPTH) return;
-  if (Array.isArray(v)) { for (let i = 0; i < v.length && st.n <= MPP_SCREEN_WORK_MAX; i++) charsIn(v[i], depth + 1, st); return; }
-  let seen = 0;
-  for (const k in v) {
-    if (++seen > WORK_WALK_KEYS || st.n > MPP_SCREEN_WORK_MAX) break;
-    if (!Object.hasOwn(v, k)) continue;
-    st.n += Math.min(k.length, TEXT_UNITS_MAX) * MPP_SCREEN_READINGS;
-    charsIn(v[k], depth + 1, st);
-  }
-}
 // The fields the screen reads (screenMppSellerText), and so the ones sent to
 // the pool: nothing else of a cache entry is read or copied.
-const SCREENED_FIELDS = ["name", "description", "origin", "url", "icon", "realm", "docs", "provider", "probedUrl", "tags", "categories", "endpoints", "offers"];
+const SCREENED_FIELDS = ["name", "description", "origin", "url", "icon", "realm", "docs", "provider", "probedUrl", "tags", "categories", "endpoints", "offers", "listingCut"];
 /** The fields of a seller the screen reads, as one plain record. */
 export function mppSellerScreenInput(s) {
   const out = {};
@@ -60,15 +43,34 @@ export function mppSellerScreenInput(s) {
   for (const k of SCREENED_FIELDS) if (Object.hasOwn(s, k)) out[k] = s[k];
   return out;
 }
-/** The screen work one seller's listing costs: its texts' characters, each
- *  as far as it is served, times MPP_SCREEN_READINGS (stops counting past
- *  MPP_SCREEN_WORK_MAX). */
+const strLen = (v) => (typeof v === "string" ? v.length : 0);
+// A long text (a description) is read as far as it is served: cut at
+// LISTING_DESCRIPTION_MAX code points, at most twice that in code units.
+const servedTextLen = (v) => Math.min(strLen(v), TEXT_UNITS_MAX);
+const OFFER_FIELDS = ["method", "intent", "currency", "recipient", "amount"];
+/** The screen work one seller's listing costs: the characters of exactly the
+ *  fields the screen reads, read through the same walkers (a record through
+ *  eachRecordField, a docs or provider record through eachLabelField), each
+ *  long text as far as it is served, times MPP_SCREEN_READINGS. A listing of
+ *  more than MPP_SCREEN_ENDPOINTS_MAX endpoints is past the budget at once. */
 export function mppSellerScreenWork(s) {
-  const st = { n: 0 };
   if (!s || typeof s !== "object") return 0;
-  if (Array.isArray(s.endpoints) && s.endpoints.length > MPP_SCREEN_ENDPOINTS_MAX) return MPP_SCREEN_WORK_MAX + 1;
-  for (const k of SCREENED_FIELDS) if (k !== "origin" && Object.hasOwn(s, k)) charsIn(s[k], 0, st);
-  return st.n;
+  const endpoints = Array.isArray(s.endpoints) ? s.endpoints : [];
+  if (endpoints.length > MPP_SCREEN_ENDPOINTS_MAX || s.listingCut === true) return MPP_SCREEN_WORK_MAX + 1;
+  let n = strLen(s.name) + servedTextLen(s.description) + strLen(s.realm) + strLen(s.url) + strLen(s.icon) + strLen(s.probedUrl);
+  for (const list of [s.tags, s.categories]) if (Array.isArray(list)) for (const x of list) n += strLen(x);
+  for (const [k, fields] of [["docs", MPP_DOCS_FIELDS], ["provider", MPP_PROVIDER_FIELDS]]) {
+    const rec = s[k];
+    if (rec && typeof rec === "object" && !Array.isArray(rec)) eachLabelField(rec, fields, (f, v) => { n += v.length; });
+    else n += strLen(rec);
+  }
+  for (const e of endpoints) {
+    if (n * MPP_SCREEN_READINGS > MPP_SCREEN_WORK_MAX) break;
+    if (!e || typeof e !== "object" || Array.isArray(e)) continue;
+    n += strLen(e.method) + strLen(e.path) + servedTextLen(e.description) + recordWork(e.payment) + recordWork(e.inputExample);
+  }
+  if (Array.isArray(s.offers)) for (const o of s.offers) if (o && typeof o === "object") for (const f of OFFER_FIELDS) n += strLen(o[f]);
+  return n * MPP_SCREEN_READINGS;
 }
 
 // A seller-written address in the envelope: cleaned, whole, or null when it
@@ -114,24 +116,51 @@ export const mppPathForServe = (p) => (typeof p === "string" && p.length <= LIST
 // envelope only: a number or boolean as written, a string cleaned and capped
 // (null when the listing screen withholds it).
 const MPP_RECORD_KEYS = 16, MPP_RECORD_SCAN = 64, MPP_RECORD_DEPTH = 2;
-function mppRecordForServe(rec, label, depth = 0) {
-  if (!rec || typeof rec !== "object" || Array.isArray(rec)) return null;
-  const out = {};
+// The fields of a record the screen reads, in its order: at most
+// MPP_RECORD_SCAN names scanned, MPP_RECORD_KEYS kept (a name that is not a
+// servable field name is skipped). `fn(k, v)` for each one kept; the work
+// count reads a record through this one walker too (mppSellerScreenWork).
+function eachRecordField(rec, fn) {
+  if (!rec || typeof rec !== "object" || Array.isArray(rec)) return;
   let seen = 0, kept = 0;
   for (const k in rec) {
     if (++seen > MPP_RECORD_SCAN || kept >= MPP_RECORD_KEYS) break;
     if (!Object.hasOwn(rec, k) || !servableFieldName(k)) continue;
-    const v = rec[k];
+    fn(k, rec[k]);
+    kept++;
+  }
+}
+// The strings of a list a record carries that are read: its first MPP_RECORD_KEYS strings.
+function recordListStrings(v) {
+  const out = [];
+  for (let i = 0; i < v.length && out.length < MPP_RECORD_KEYS; i++) if (typeof v[i] === "string") out.push(v[i]);
+  return out;
+}
+function mppRecordForServe(rec, label, depth = 0) {
+  if (!rec || typeof rec !== "object" || Array.isArray(rec)) return null;
+  const out = {};
+  eachRecordField(rec, (k, v) => {
     let shown = null;
     if (typeof v === "number") shown = Number.isFinite(v) ? v : null;
     else if (typeof v === "boolean") shown = v;
     else if (typeof v === "string") shown = label(v);
-    else if (Array.isArray(v)) shown = v.filter((x) => typeof x === "string").slice(0, MPP_RECORD_KEYS).map(label).filter((x) => x != null);
+    else if (Array.isArray(v)) shown = recordListStrings(v).map(label).filter((x) => x != null);
     else if (v && typeof v === "object" && depth + 1 < MPP_RECORD_DEPTH) shown = mppRecordForServe(v, label, depth + 1);
     out[k] = shown;
-    kept++;
-  }
+  });
   return out;
+}
+// The characters of a record the screen reads (each name and label string
+// whole, as screenSellerNameForServe reads it), through the same walker.
+function recordWork(rec, depth = 0) {
+  let n = 0;
+  eachRecordField(rec, (k, v) => {
+    n += k.length;
+    if (typeof v === "string") n += v.length;
+    else if (Array.isArray(v)) for (const x of recordListStrings(v)) n += x.length;
+    else if (v && typeof v === "object" && !Array.isArray(v) && depth + 1 < MPP_RECORD_DEPTH) n += recordWork(v, depth + 1);
+  });
+  return n;
 }
 // `label` null: the record (its field names are the seller's too) is served
 // as null, and carried in the envelope.
@@ -159,15 +188,19 @@ const describedEndpoint = (out, names = null, flag = null) => {
 /** A docs or provider record in the envelope: its allowlisted fields only,
  *  each an address carried whole or a label like the seller's name, at most
  *  MPP_LABEL_FIELDS_MAX of them. */
-function labelRecordForEnvelope(rec, fields, own) {
-  const provided = {};
+// The label fields of a docs or provider record that are read, in order.
+function eachLabelField(rec, fields, fn) {
   let strings = 0;
   for (const f of fields) {
     if (!Object.hasOwn(rec, f)) continue;
     const v = rec[f];
     if (typeof v !== "string" || ++strings > MPP_LABEL_FIELDS_MAX) continue;
-    provided[f] = /^[a-z][a-z0-9+.-]*:/i.test(v) ? ownAddress(v) : own(v);
+    fn(f, v);
   }
+}
+function labelRecordForEnvelope(rec, fields, own) {
+  const provided = {};
+  eachLabelField(rec, fields, (f, v) => { provided[f] = /^[a-z][a-z0-9+.-]*:/i.test(v) ? ownAddress(v) : own(v); });
   return provided;
 }
 // A text cut where the served copy is cut, never inside a surrogate pair.
@@ -182,7 +215,7 @@ export function screenMppSellerText(s) {
   const endpoints = Array.isArray(s.endpoints) ? s.endpoints : [];
   const tags = Array.isArray(s.tags) ? s.tags : [];
   const categories = Array.isArray(s.categories) ? s.categories : [];
-  if (endpoints.length > MPP_SCREEN_ENDPOINTS_MAX || mppSellerScreenWork(s) > MPP_SCREEN_WORK_MAX) return mppSellerOversized(s, endpoints);
+  if (endpoints.length > MPP_SCREEN_ENDPOINTS_MAX || s.listingCut === true || mppSellerScreenWork(s) > MPP_SCREEN_WORK_MAX) return mppSellerOversized(s, endpoints);
   return screenMppSellerTextRead(s, endpoints, tags, categories);
 }
 /** The seller as served with none of its text read: the values we measured

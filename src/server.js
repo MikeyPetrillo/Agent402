@@ -14871,7 +14871,7 @@ if (configureListingsStore({ excludeOrigin: BASE_URL })) console.log("[index] to
 startStockTokenHistory();
 // Our own rows' route statics, read in background slices before the first
 // query asks (warmLocalRouteStatics in src/x402-index.js).
-setImmediate(() => { warmLocalRouteStatics(indexCtx()).catch(() => {}); });
+setImmediate(contained("local-route-statics-warm", () => { warmLocalRouteStatics(indexCtx()).catch(() => {}); }));
 const x402Crawl = crawlSwitch("X402_INDEX_CRAWL");
 if (!x402Crawl.on) {
   console.log(`[index] crawler off (${x402Crawl.reason})`);

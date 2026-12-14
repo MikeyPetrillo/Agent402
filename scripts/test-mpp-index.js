@@ -6,7 +6,7 @@ import { leastOurs } from "./lib/ours-clock.js";
 import {
   validateOriginInput, registerMppOrigin, mppIndexSnapshot, parseMppScanOrigins, parseMppScanList, probeTargetFromDiscovery, seedFromOrigins, discoverFromX402Crawl,
   __testResetSubmitted, __testSetSubmittedCap, __testReset, screenMppSellerForServe, mppIndexServed, verifyMppSeller, __testSetRegistryRow, MPP_LABEL_FIELDS_MAX,
-  mppVisiblePath, parseOffers, __testSeedMppEntry, selectReleasableMppSeeds, mergeSubmittedSeedRows,
+  mppVisiblePath, MPP_SCREEN_ENDPOINTS_MAX, parseOffers, __testSeedMppEntry, selectReleasableMppSeeds, mergeSubmittedSeedRows,
 } from "../src/mpp-index.js";
 import { isMppChallenge } from "../src/x402-index.js";
 
@@ -302,6 +302,20 @@ ok("discoveryMppScan" in mppIndexSnapshot(), "snapshot exposes the MPPScan disco
   ok(plain.description === "Hourly weather for any city. Forecasts for ten days." && !("descriptionSentencesDropped" in plain) && !("descriptionNote" in plain),
     "control: a descriptive seller description is served whole with no count");
   ok(seller.description === desc && seller.endpoints[0].description === desc, "the snapshot row keeps the whole text for search and routing");
+}
+
+// --- a registry row's lists are capped at ingest and the listing marked cut ---
+{
+  const O = "https://mpp-wide.example";
+  __testSetRegistryRow(O, { serviceUrl: O, name: "Weather", description: "Weather.", tags: Array.from({ length: 5000 }, () => "wx"), endpoints: [{ method: "GET", path: "/w", description: "Weather." }, ...new Array(5000).fill(0)] });
+  const e = await verifyMppSeller(O, { probe: async (t) => ({ ok: true, status: 402, url: t.url, at: Date.now(), offers: [], retryAfter: null, error: null }), fetchText: async () => { throw new Error("none"); } });
+  ok(e.endpoints.length === MPP_SCREEN_ENDPOINTS_MAX + 1 && e.tags.length === MPP_SCREEN_ENDPOINTS_MAX + 1 && e.listingCut === true, `a row of 5,001 endpoints and 5,000 tags is kept at ${MPP_SCREEN_ENDPOINTS_MAX + 1} each and marked cut`);
+  const served = screenMppSellerForServe(e);
+  ok(served.contentFinding === "oversized" && served.sellerProvided?.textCut, "a cut listing is served oversized, none of its text read");
+  const P = "https://mpp-narrow.example";
+  __testSetRegistryRow(P, { serviceUrl: P, name: "Weather", description: "Weather.", tags: ["wx"], endpoints: [{ method: "GET", path: "/w", description: "Weather." }] });
+  const p = await verifyMppSeller(P, { probe: async (t) => ({ ok: true, status: 402, url: t.url, at: Date.now(), offers: [], retryAfter: null, error: null }), fetchText: async () => { throw new Error("none"); } });
+  ok(!("listingCut" in p) && p.endpoints.length === 1 && !screenMppSellerForServe(p).untrustedContent, "control: a row inside the bound is kept whole and served unflagged");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -14581,8 +14581,11 @@ function computeToolStatics(t) {
     // verdict first, prescreenEntryInjection). An index build inline on this
     // thread (routeIndexSync: the warm start's build, a query that indexes)
     // has no pool before it, so there it is read when a query first scores
-    // the row (a getter, defined below): only scoreRow asks it, and a row is
-    // read once either way.
+    // the row (staticsInjected): the field is left undefined, a plain field,
+    // so the statics keep their fast shape and hold no closure per row (an
+    // accessor per row held about 1 KB a row across a production-sized
+    // index, scripts/test-offload-stalls.js). A row is read once either way.
+    injected: inlineIndexing > 0 ? undefined : rowReadsAsInstruction(t),
     // A route in a category the router lists but never buys (personal data
     // about individuals, src/route-category.js): it stays in the index and on
     // /api/index?seller= with its category_excluded verdict, and is never
@@ -14625,10 +14628,6 @@ function computeToolStatics(t) {
     // Index into names of a one-run camelCase name alias, or -1.
     partsOnly: -1,
   };
-  if (inlineIndexing > 0) {
-    let injected;
-    Object.defineProperty(st, "injected", { enumerable: true, get: () => (injected ??= rowReadsAsInstruction(t)) });
-  } else st.injected = rowReadsAsInstruction(t);
   const nameRuns = caseRuns(name);
   {
     const ns = nameRuns.toks.join("-");
@@ -15162,6 +15161,12 @@ function routeIndexCompactIfStale() {
 // Inside an inline index build (routeIndexSync), a row's injection verdict is
 // read when a query first scores the row (computeToolStatics).
 let inlineIndexing = 0;
+/** A row's injection verdict from its statics, read now when an inline build
+ *  left it for its first reader. */
+function staticsInjected(st, t) {
+  if (st.injected === undefined) st.injected = rowReadsAsInstruction(t);
+  return st.injected;
+}
 function routeIndexSync(opts) {
   inlineIndexing++;
   try { routeIndexSyncOnce(opts); } finally { inlineIndexing--; }
@@ -15317,7 +15322,7 @@ async function warmLocalRouteStaticsRun(args) {
     let until = bgSliceUntil(), n = 0;
     for (let i = 0; i < pool.length; i++) {
       if (i && performance.now() >= until) { turn.end(); await new Promise((r) => setImmediate(r)); turn.begin(); until = bgSliceUntil(); }
-      try { void toolStatics(pool[i]).injected; n++; } catch { /* scored as before on the first query */ }
+      try { staticsInjected(toolStatics(pool[i]), pool[i]); n++; } catch { /* scored as before on the first query */ }
     }
     return n;
   } finally { turn.end(); }
@@ -15650,7 +15655,7 @@ function* routeQueryStepsRun({ query, top, include, networkFilter, strictNetwork
     if (!netOk(t)) return;
     const st = toolStatics(t);
     if (st.broken) { brokenToolsSkipped++; return; } // its statics threw: never scored
-    if (st.injected) return;
+    if (staticsInjected(st, t)) return;
     if (st.offSeller) return;
     const { name, hay, names, nameToks, nameParts } = st;
     const partsOnly = st.partsOnly ?? -1;

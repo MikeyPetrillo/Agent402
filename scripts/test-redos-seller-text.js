@@ -127,11 +127,19 @@ ok(!served.finding && Array.from(served.provided.description).length === srcText
     tags: Array.from({ length: 32 }, () => rep(tagUnit, 118)), categories: [],
     endpoints: Array.from({ length: n }, (_, i) => ({ method: "GET", path: `/p${i}`, description: rep(unit, len) })),
   });
+  function numericKeys(origin, n) {
+    const ep = (i) => { const e = {}; for (let k = 0; k < 64; k++) e[String(k)] = 1; return Object.assign(e, { method: "GET", path: `/p${i}`, description: rep("\u0430B\u0441D\u0435F_gH.iJ-kL mNoP ", 2000) }); };
+    return { origin, verified: true, verifiedAt: Date.now(), name: "Weather", description: "Weather.", tags: [], categories: [], endpoints: Array.from({ length: n }, (_, i) => ep(i)) };
+  }
   const served = (origin) => mppIndexServed().sellers.find((x) => x.origin === origin);
   const shapes = [
     ["lookalike camel-joined", entry("https://mpp-redos-a.example", 32, "\u0430B\u0441D\u0435F_gH.iJ-kL mNoP ", "aBcD_eF.gH-iJ ")],
     ["60 emoji endpoints", entry("https://mpp-redos-b.example", 60, "\u{1F600}", "emoji ", 1998)],
     ["240 emoji endpoints", entry("https://mpp-redos-c.example", 240, "\u{1F600}", "emoji ", 1998)],
+    // Numeric field names before the description: the work count reads
+    // exactly the fields the screen reads, whatever comes first.
+    ["9 endpoints of 64 numeric keys", numericKeys("https://mpp-redos-d.example", 9)],
+    ["256 endpoints of 64 numeric keys", numericKeys("https://mpp-redos-e.example", 256)],
   ];
   for (const [what, e] of shapes) {
     __testSeedMppEntry(e.origin, e);
@@ -143,6 +151,8 @@ ok(!served.finding && Array.from(served.provided.description).length === srcText
     ok(kept && !(kept instanceof Error) && again.ms <= limit.ms && !again.value?.textPending, `...its screen ran in the pool and is served kept (${again.ms.toFixed(1)} ms, ${again.value?.contentFinding || "unflagged"})`);
     __testSeedMppEntry(e.origin, null);
   }
+  const wide = screenMppSellerForServe(shapes[4][1]);
+  ok(wide.contentFinding === "oversized" && wide.sellerProvided?.textCut, "256 endpoints of numeric keys and long descriptions are past the budget: served oversized unread");
   const emoji = screenMppSellerForServe(shapes[1][1]);
   ok(emoji.contentFinding === "oversized" && emoji.sellerProvided?.textCut && !JSON.stringify(emoji).includes("\u{1F600}"), "a listing past the work budget is served oversized, its text cut and none of it served");
   ok(MPP_SCREEN_ENDPOINTS_MAX >= 200, `the endpoint bound (${MPP_SCREEN_ENDPOINTS_MAX}) is above an honest listing of 200 endpoints`);

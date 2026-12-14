@@ -67,22 +67,27 @@ const screenedRow = (t) => screenListingForServe({ name: t.name, description: t.
 // The rows' screen reads up to TOOL_ROWS_MAX descriptions of up to 2,000
 // characters each, about 19 ms of CPU for a seller of long descriptions: more
 // than one turn of the serving loop should hold. The handler reads them in
-// slices that start no row past ROWS_SLICE_MS, so a slice with the row it
-// ends on stays inside the 8 ms the index's background passes take, yielding
-// between slices and once after the last, so composing the answer takes a
-// turn of its own. The map is the one composeSellerDossier builds when it is
-// not given one.
-const ROWS_SLICE_MS = 6;
+// slices of work, not time: a slice ends once its rows hold ROWS_SLICE_CHARS
+// characters (a long row is a slice of its own), yielding between slices and
+// once after the last, so composing the answer takes a turn of its own. A row
+// whose verdict the index keeps (injectionVerdicts, src/x402-index.js) is not
+// read again. The map is the one composeSellerDossier builds when it is not
+// given one.
+const ROWS_SLICE_CHARS = 2048;
 let rowsSliced = true;
 /** Tests: false has the handler leave the rows' screen to composeSellerDossier, in one turn. */
 export function __setDossierRowsSlicedForTest(on) { rowsSliced = on !== false; }
 const nextTurn = () => new Promise((r) => setImmediate(r));
-export async function screenDossierRows(tools, { sliceMs = ROWS_SLICE_MS } = {}) {
+const rowChars = (t) => [t?.name, t?.description, t?.slug, t?.route].reduce((n, f) => n + (typeof f === "string" ? f.length : 0), 0)
+  + (Array.isArray(t?.tags) ? t.tags.reduce((n, x) => n + (typeof x === "string" ? x.length : 0), 0) : 0);
+export async function screenDossierRows(tools, { sliceChars = ROWS_SLICE_CHARS } = {}) {
   const screened = new Map();
-  let since = performance.now();
+  let chars = 0;
   for (const t of (tools || []).slice(0, TOOL_ROWS_MAX)) {
-    if (performance.now() - since >= sliceMs) { await nextTurn(); since = performance.now(); }
+    const n = rowChars(t);
+    if (chars > 0 && chars + n > sliceChars) { await nextTurn(); chars = 0; }
     screened.set(t, screenedRow(t));
+    chars += n;
   }
   await nextTurn();
   return { screened };
@@ -107,13 +112,33 @@ const LISTING_CHUNK_OVERLAP = 1000;
 const LISTING_SCREEN_BUDGET = 1_000_000;
 const LISTING_SEP = " \n ";
 const servedFieldsOf = (detail, entry) => [detail.displayName, entry?.manifest?.description, ...(detail.tools || []).flatMap((t) => [t.name, t.description])];
-const listingParts = (detail, entry) => [detail.displayName, entry?.manifest?.description, ...(detail.tools || []).map((t) => `${t.name || ""} ${t.description || ""}`)];
+// Each tool's part is made only while the parts so far are within the
+// screen's budget (one past it, so the chunks see the budget was reached).
+const listingParts = (detail, entry) => {
+  const out = [detail.displayName, entry?.manifest?.description];
+  let spent = String(out[0] ?? "").length + String(out[1] ?? "").length;
+  for (const t of detail.tools || []) {
+    if (spent > LISTING_SCREEN_BUDGET) break;
+    const part = `${t.name || ""} ${t.description || ""}`;
+    out.push(part);
+    spent += part.length + LISTING_SEP.length;
+  }
+  return out;
+};
 /** The chunks of a listing's parts the screen reads, and whether any text was left unread. */
-export function listingTextChunks(parts, { max = LISTING_TEXT_WHOLE_MAX, overlap = LISTING_CHUNK_OVERLAP, budget = LISTING_SCREEN_BUDGET, sep = LISTING_SEP } = {}) {
+export function listingTextChunks(parts, opts = {}) {
+  const it = chunkSteps(parts, opts), chunks = [];
+  for (let r = it.next(); ; r = it.next()) { if (r.done) return { chunks, unread: r.value }; chunks.push(r.value); }
+}
+// The chunks one at a time (a generator: the handler's path yields to the
+// loop between them, chunksSliced); its return value is whether any text was
+// left unread. The whole text is joined only when it fits one chunk, so a
+// listing longer than the budget costs no more than the budget to chunk.
+function* chunkSteps(parts, { max = LISTING_TEXT_WHOLE_MAX, overlap = LISTING_CHUNK_OVERLAP, budget = LISTING_SCREEN_BUDGET, sep = LISTING_SEP } = {}) {
   const texts = parts.map((p) => (p == null ? "" : String(p)));
-  const whole = texts.join(sep);
-  if (whole.length <= max) return { chunks: [whole], unread: false };
-  const chunks = [];
+  let total = texts.length ? (texts.length - 1) * sep.length : 0;
+  for (let i = 0; i < texts.length && total <= max; i++) total += texts[i].length;
+  if (total <= max) { yield texts.join(sep); return false; }
   let unread = false, spent = 0, i = 0;
   while (i < texts.length) {
     let j = i, len = texts[i].length;
@@ -121,7 +146,7 @@ export function listingTextChunks(parts, { max = LISTING_TEXT_WHOLE_MAX, overlap
     if (spent + len > budget) { unread = true; break; }
     const chunk = texts.slice(i, j + 1).join(sep);
     if (chunk.length > max) unread = true; // one field alone past the length: the screen does not read it
-    else chunks.push(chunk);
+    else yield chunk;
     spent += len;
     if (j + 1 >= texts.length) break;
     // A field and the next that do not fit one chunk together are never read side by side.
@@ -131,7 +156,40 @@ export function listingTextChunks(parts, { max = LISTING_TEXT_WHOLE_MAX, overlap
     while (k - 1 > i && back < overlap) { k--; back += sep.length + texts[k].length; }
     i = k > i ? k : i + 1;
   }
-  return { chunks, unread };
+  return unread;
+}
+// THE HANDLER'S TURNS, BY WORK. The handler builds its chunks across turns of
+// the loop: a turn ends once it has built SLICE_CHARS characters of chunks or
+// cleaned fields (a count of work, not a clock), so no turn's length depends
+// on the host's speed.
+const SLICE_CHARS = 128 * 1024;
+const workMeter = () => ({ chars: 0 });
+async function spend(meter, n) {
+  meter.chars += n;
+  if (meter.chars >= SLICE_CHARS) { meter.chars = 0; await nextTurn(); }
+}
+/** listingTextChunks across turns of the loop (the handler's path). */
+async function chunksSliced(parts, opts, meter) {
+  const it = chunkSteps(parts, opts), chunks = [];
+  for (let r = it.next(); ; r = it.next()) {
+    if (r.done) return { chunks, unread: r.value };
+    chunks.push(r.value);
+    await spend(meter, r.value.length);
+  }
+}
+// The parts of a listing read within the screen's budget: the rest is never
+// read, so it is not cleaned, run on or joined either (one part past it is
+// kept, so the chunks see that the budget was reached).
+function withinBudget(parts) {
+  const out = [];
+  let spent = 0;
+  for (const p of parts) {
+    if (spent > LISTING_SCREEN_BUDGET) break;
+    const t = p == null ? "" : String(p);
+    out.push(t);
+    spent += t.length + 2;
+  }
+  return out;
 }
 /** The listing text's finding from each chunk's (listingTextChunks), then
  *  each routing-directive chunk's verdict (listingDirectiveChunks), read only
@@ -148,15 +206,7 @@ export function listingTextFindingOf(findings, unread, directives = []) {
 // screen's budget are read (the rest is unread, as for the listing text), and
 // a field longer than a chunk is never read, so it is not cleaned either.
 function directiveFieldsOf(detail, entry) {
-  const fields = [];
-  let spent = 0;
-  for (const f of servedFieldsOf(detail, entry)) {
-    if (spent > LISTING_SCREEN_BUDGET) break;
-    const text = f == null ? "" : String(f);
-    fields.push(text);
-    spent += text.length + 2;
-  }
-  return fields;
+  return withinBudget(servedFieldsOf(detail, entry));
 }
 const shownField = (f) => (f.length > LISTING_TEXT_WHOLE_MAX ? f : cleanListingText(f) ?? "");
 // Each reading directiveTextsOf takes: the fields as clauses, beside each
@@ -181,7 +231,12 @@ function runOnReadable(parts) {
   flush();
   return { parts: out, changed };
 }
-const runOnChunks = (parts) => { const r = runOnReadable(parts); return r.changed && r.parts.length > 1 ? listingTextChunks(r.parts, { sep: " " }).chunks : []; };
+const runOnChunks = (parts) => { const r = runOnReadable(withinBudget(parts)); return r.changed && r.parts.length > 1 ? listingTextChunks(r.parts, { sep: " " }).chunks : []; };
+async function runOnChunksSliced(parts, meter) {
+  const r = runOnReadable(withinBudget(parts));
+  await spend(meter, LISTING_SCREEN_BUDGET / 4);
+  return r.changed && r.parts.length > 1 ? (await chunksSliced(r.parts, { sep: " " }, meter)).chunks : [];
+}
 /** The run-on chunks of a listing's parts (tests: the seller-text timing guard reads them). */
 export const listingRunOnChunks = runOnChunks;
 // And each field's open end alone (fieldOpenEnds: a last sentence no sentence
@@ -192,6 +247,20 @@ const readingsOf = (fields) => [
   ...listingTextChunks(fields, { sep: ". " }).chunks, ...listingTextChunks(fields, { sep: " " }).chunks, ...runOnChunks(fields),
   ...listingTextChunks(pairsOf(fields), { sep: ". " }).chunks, ...openEndsOf(fields),
 ];
+// readingsOf across turns of the loop (the handler's path).
+async function readingsOfSliced(fields, meter) {
+  const out = [];
+  out.push(...(await chunksSliced(fields, { sep: ". " }, meter)).chunks);
+  out.push(...(await chunksSliced(fields, { sep: " " }, meter)).chunks);
+  out.push(...(await runOnChunksSliced(fields, meter)));
+  const pairs = pairsOf(fields);
+  await spend(meter, LISTING_SCREEN_BUDGET / 4);
+  out.push(...(await chunksSliced(pairs, { sep: ". " }, meter)).chunks);
+  const ends = openEndsOf(fields);
+  await spend(meter, LISTING_SCREEN_BUDGET / 4);
+  out.push(...ends);
+  return out;
+}
 const directiveChunksOf = (fields, shown) => {
   const chunks = readingsOf(fields);
   return servingChanges(fields, shown) ? [...chunks, ...readingsOf(shown)] : chunks;
@@ -202,15 +271,16 @@ export function listingDirectiveChunks(detail, entry) {
   return directiveChunksOf(fields, fields.map(shownField));
 }
 /** listingDirectiveChunks with the fields cleaned in slices of the loop (the handler's path). */
-async function listingDirectiveChunksSliced(detail, entry, { sliceMs = ROWS_SLICE_MS } = {}) {
+async function listingDirectiveChunksSliced(detail, entry, meter = workMeter()) {
   const fields = directiveFieldsOf(detail, entry), shown = [];
-  let since = performance.now();
   for (const f of fields) {
-    if (performance.now() - since >= sliceMs) { await nextTurn(); since = performance.now(); }
     shown.push(shownField(f));
+    await spend(meter, f.length);
   }
+  const chunks = await readingsOfSliced(fields, meter);
+  if (servingChanges(fields, shown)) chunks.push(...(await readingsOfSliced(shown, meter)));
   await nextTurn();
-  return directiveChunksOf(fields, shown);
+  return chunks;
 }
 /** The listing text's finding, read on this thread (composeSellerDossier's path). */
 export function composedListingFinding(detail, entry, findingOf) {
@@ -221,11 +291,14 @@ export function composedListingFinding(detail, entry, findingOf) {
 }
 /** The listing text's finding, read in the pool when it is long (the handler's path). */
 export async function screenListingText(detail, entry) {
+  const meter = workMeter();
   const parts = listingParts(detail, entry);
-  const { chunks, unread } = listingTextChunks(parts);
-  const findings = await screenTexts("listingInjectionFinding", [...chunks, ...runOnChunks(parts)]);
+  const { chunks, unread } = await chunksSliced(parts, {}, meter);
+  const runOn = await runOnChunksSliced(parts, meter);
+  await nextTurn();
+  const findings = await screenTexts("listingInjectionFinding", [...chunks, ...runOn]);
   if (findings.some(Boolean)) return listingTextFindingOf(findings, unread);
-  return listingTextFindingOf(findings, unread, await screenTexts("readsAsRoutingDirective", await listingDirectiveChunksSliced(detail, entry)));
+  return listingTextFindingOf(findings, unread, await screenTexts("readsAsRoutingDirective", await listingDirectiveChunksSliced(detail, entry, meter)));
 }
 
 /** What the `delivery` summary counts: our router's calls to the seller's paid routes, the unpaid non-answers included. */
@@ -301,7 +374,15 @@ export function composeSellerDossier(a) {
   }
 
   const rawTools = Array.isArray(entry?.tools) ? entry.tools : [];
-  const rawByKey = new Map(rawTools.map((t) => [`${String(t.method || "GET").toUpperCase()} ${t.route || t.path || ""}`, t]));
+  // The raw rows of the routes the answer carries (TOOL_ROWS_MAX of them):
+  // only a raw row on one of those routes is keyed, the last one winning, so a
+  // seller of thousands of tools costs a scan, not a key per tool.
+  const rowRoutes = new Set((detail.tools || []).slice(0, TOOL_ROWS_MAX).map((t) => t.route || ""));
+  const rawByKey = new Map();
+  for (const t of rawTools) {
+    const r = t.route || t.path || "";
+    if (rowRoutes.has(r)) rawByKey.set(`${String(t.method || "GET").toUpperCase()} ${r}`, t);
+  }
   const flags = [];
 
   // ---------------------------------------------------------------- identity

@@ -170,7 +170,11 @@ export async function screenTexts(fn, texts) {
   // An MPP seller (mppSellerScreen) is one plain record, sent as it is.
   const record = fn === "mppSellerScreen";
   const plainFields = record || list.every((t) => !Array.isArray(t) || t.every((f) => f == null || typeof f === "string"));
-  if (!isMainThread || chars <= inlineMax || list.length === 0 || !plainFields) return timeSpan("listing-screen-inline", () => list.map((t) => screen[fn](t)));
+  // An MPP seller is screened in the pool whatever its length (its serving
+  // paths never screen, src/mpp-index.js), save one past its budget, which
+  // the screen answers oversized at once (counted 0).
+  const inline = record ? chars === 0 : chars <= inlineMax;
+  if (!isMainThread || inline || list.length === 0 || !plainFields) return timeSpan("listing-screen-inline", () => list.map((t) => screen[fn](t)));
   // The screen reads String(text || ""), so the worker gets that string.
   const sent = list.map((t) => (record || Array.isArray(t) ? t : String(t || "")));
   const who = poolCaller();
