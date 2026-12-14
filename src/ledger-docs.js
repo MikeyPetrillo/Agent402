@@ -211,7 +211,7 @@ const out = await a.call("hash", { text: "hello", algo: "sha256" });`, { name: "
 
       <!-- GATEWAY -->
       <section>
-      ${H2("gateway", "/v1: OpenAI-compatible LLM gateway.")}
+      ${H2("gateway", "<code>/v1</code>: OpenAI-compatible LLM gateway.")}
       ${P(`Point any OpenAI SDK at <code>base_url https://agent402.tools/v1</code> and pay per call, with no API key. These routes are model-backed. ${gatewayProductHtml({ receipts: receiptsServed() })} ${esc(meteredTimeoutSentence())} Wires: ${DOC_LINK("/docs/LLM-Gateway", "LLM Gateway")}.`)}
       <details class="doc-more"><summary>The <code>/v1</code> routes and their prices</summary>
       <div style="font-family:var(--font-mono);font-size:var(--fs-sm);">

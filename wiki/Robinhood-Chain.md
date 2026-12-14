@@ -77,7 +77,7 @@ unmodified client that takes the first accept it can pay settles on Base. The pr
   transfer that lands later is recorded as owed and repaid after on-chain
   proof.
 - **Tollbooth (≥ 0.4.0)**: `TOLLBOOTH_NETWORK=eip155:4663 TOLLBOOTH_ASSET=USDG`
-  quotes crawlers in USDG. To settle it, use the library API -
+  quotes crawlers in USDG. To settle it, use the library API,
   `createTollbooth({ x402: paymentMiddleware(...) })` with a scheme your
   facilitator settles on chain 4663; the CLI's built-in settlement covers
   USDC only and refuses to start with a facilitator URL and a non-USDC asset.

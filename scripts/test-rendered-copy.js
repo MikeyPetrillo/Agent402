@@ -60,7 +60,7 @@ const IDENT = /(?:^|[\s(])(\/(?:api|v1|mcp|\.well-known)(?![\w-])[\w/.{}-]*|[A-Z
 function proseLines(html, { links = true } = {}) {
   let s = html.replace(/<head\b[\s\S]*?<\/head\s*>/i, "");
   s = stripElements(s, ["script", "style", "title", "textarea", "svg", "noscript", "template"], "\n");
-  s = s.replace(/<!--[\s\S]*?-->/g, "");
+  s = s.replace(/<!--[\s\S]*?-->/g, "").replace(/\s+/g, " ");
   s = stripElements(s, ["header", "nav", "footer"], "\n");
   s = stripElements(s, ["code", "pre", "kbd", "samp"], " CODE ");
   if (!links) s = stripElements(s, ["a"], " LINK ");
@@ -105,6 +105,7 @@ ok(hits(["Crypto & DeFi"]).length === 1 && hits(["Dodge & Cox Stock Fund"]).leng
 ok(hits(["Call /api/find with a query first."]).length === 1 && hits(["Call CODE with a query first."]).length === 0 && hits(["Find (/api/find)"]).length === 0, "the code rule reads a bare route in a sentence, and one set as code or a short label passes");
 ok(proseLines('<p>Read the <a href="/api/find">/api/find</a> answer for a task.</p>', { links: false })[0] === "Read the LINK answer for a task.", "the code rule leaves link text out");
 ok(proseLines('<header><nav>x402 & MPP</nav></header><p>Read <code>/api/find</code> - now</p>').join("|") === "Read CODE - now", "the page text leaves the chrome and code out");
+ok(hits(proseLines("<p>The protocol -\n  the draft</p>")).length === 1, "a dash that wraps across a source line is still read");
 
 // --- markdown sources ---
 {
@@ -112,10 +113,13 @@ ok(proseLines('<header><nav>x402 & MPP</nav></header><p>Read <code>/api/find</co
   for (const dir of ["wiki", "docs"]) {
     for (const f of readdirSync(join(ROOT, dir)).filter((n) => n.endsWith(".md"))) {
       let fence = false;
-      readFileSync(join(ROOT, dir, f), "utf8").split("\n").forEach((line, i) => {
+      const lines = readFileSync(join(ROOT, dir, f), "utf8").split("\n");
+      lines.forEach((line, i) => {
         if (/^\s*(```|~~~)/.test(line)) { fence = !fence; return; }
         if (fence) return;
-        let t = line.replace(/`[^`]*`/g, "CODE").replace(/<!--.*?-->/g, "").replace(/\]\([^)]*\)/g, "]");
+        // A sentence wraps across source lines: read this line with the next one's start.
+        const next = lines[i + 1] && lines[i + 1].trim() && !/^\s*([-*+] |\d+\. |\||#|```|~~~)/.test(lines[i + 1]) ? ` ${lines[i + 1].trim().split(" ").slice(0, 2).join(" ")}` : "";
+        let t = line.trimEnd() + next.replace(/`[^`]*`/g, "CODE").replace(/<!--.*?-->/g, "").replace(/\]\([^)]*\)/g, "]");
         for (const re of NAMED_AMPERSANDS) t = t.replace(re, "");
         if (DASH.test(t)) found.push(`${dir}/${f}:${i + 1} dash`);
         if (AMP.test(t)) found.push(`${dir}/${f}:${i + 1} ampersand`);

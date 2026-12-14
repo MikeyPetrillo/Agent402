@@ -226,13 +226,13 @@ heartbeat-probe traffic are counted separately, and the heartbeat rail is gated
 on a `POW_SECRET`-signed token (not a spoofable User-Agent), so the operator
 view reflects real external demand.
 
-**For API sellers:** [`/sell`](https://agent402.tools/sell) is the front door -
+**For API sellers:** [`/sell`](https://agent402.tools/sell) is the front door:
 list an existing x402-speaking API on the index for free with
 [`POST /api/index/register`](https://agent402.tools/sell) (health-routed, 0%
 take, self-serve, no signup), or install [`agent402-tollbooth`](https://github.com/MikeyPetrillo/Agent402/tree/main/tollbooth) to
 put a pay-per-crawl gate in front of a site that isn't x402-native yet.
 
-**From code**, the [`agent402-client`](https://github.com/MikeyPetrillo/Agent402/tree/main/client) npm package wraps all of this -
+**From code**, the [`agent402-client`](https://github.com/MikeyPetrillo/Agent402/tree/main/client) npm package wraps all of this:
 `find()` a tool, then `call()` it, paying automatically (a built-in proof-of-work
 for free tools, your x402 wallet for paid ones), with caching and idempotent
 retries:

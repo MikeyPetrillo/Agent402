@@ -56,7 +56,7 @@ Nothing here holds a balance on your behalf.
 [x402](https://x402.org) is an open payment protocol built on HTTP `402 Payment
 Required` for machine-to-machine, pay-per-call payments in stablecoins (USDC).
 Most projects in the space are the [protocol + SDKs](https://github.com/coinbase/x402),
-a starter template, or a payment facilitator. **Agent402 is the applied layer** -
+a starter template, or a payment facilitator. **Agent402 is the applied layer**:
 a ready-to-run **x402 server** that already speaks the protocol and ships 500+
 working tools, so you don't have to build the catalog yourself.
 

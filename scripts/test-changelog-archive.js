@@ -11,7 +11,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { bootServer } from "./lib/boot-server.js";
 import { fragmentProseWords as proseWords } from "./lib/page-words.js";
-import { proseHtml } from "../src/prose-html.js";
+import { proseHtml, proseCodeHtml } from "../src/prose-html.js";
 
 const { CHANGELOG_ENTRIES, CHANGELOG_RECENT, changelogSplit, changelogPage, changelogArchivePage } = await import("../src/changelog.js");
 const { PAGE_SOURCES } = await import("../src/page-dates.js");
@@ -32,7 +32,7 @@ const archive = changelogArchivePage(B);
 const titleHtml = (t) => proseHtml(t, esc);
 const has = (html, e) => html.includes(`>${titleHtml(e.title)}</h2>`) || html.includes(`>${titleHtml(e.title)}</h3>`);
 // An item's backtick spans render as code, never as literal backticks.
-const itemHtml = (s) => esc(s).replace(/`([^`\n]+)`/g, "<code>$1</code>");
+const itemHtml = (s) => proseCodeHtml(esc(s).replace(/`([^`\n]+)`/g, "<code>$1</code>"));
 const firstItem = (e) => `<li>${itemHtml(e.items[0])}</li>`;
 const onPage = shown.filter((e) => has(page, e) && page.includes(firstItem(e)));
 const onArchive = shown.filter((e) => has(archive, e) && archive.includes(firstItem(e)));

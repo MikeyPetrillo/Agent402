@@ -139,7 +139,7 @@ const res = await payFetch("https://agent402.tools/api/extract", {
 });
 ```
 
-**MPP dual-stack.** The paywall also speaks MPP (Machine Payments Protocol -
+**MPP dual-stack.** The paywall also speaks MPP (Machine Payments Protocol,
 the IETF-track `Payment` HTTP auth scheme from [tempoxyz/mpp](https://github.com/tempoxyz/mpp)):
 the same 402 carries a `WWW-Authenticate: Payment` challenge, `Authorization:
 Payment` credentials settle, and settled responses return a `Payment-Receipt`.

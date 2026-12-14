@@ -41,7 +41,7 @@ import { UPTO_GAS_SPONSOR_DEFAULTS } from "./upto-gas-budget.js";
 import { cheaperRetryEnabled } from "./cheaper-retry.js";
 import { burnEnabled } from "./tools/video-join-kit.js";
 import { REVISIT_CAP_MS, DAILY_BUDGET, REGISTRATION_HOURLY_MAX, REGISTRATION_HOST_HOURLY_MAX, REGISTRATION_PACE_MS, THROTTLE_DEFAULT_MS, THROTTLE_MAX_MS, REQUEST_LOG_KEEP_MS, revisitIntervalMs, probeShareLabel } from "./seller-load.js";
-import { proseHtml } from "./prose-html.js";
+import { proseHtml, proseCodeHtml } from "./prose-html.js";
 
 // An entry about an offer that was removed before any server here sold it: kept
 // as CHANGELOG.md records it, shown nowhere.
@@ -3927,7 +3927,9 @@ const monthName = (ym) => `${MONTH_NAMES[Number(ym.slice(5, 7)) - 1]} ${ym.slice
 
 // An item writes a route, a setting or a field in backticks, as CHANGELOG.md
 // does: the page shows each span as code, never the backticks themselves.
-export const changelogItemHtml = (item) => esc(item).replace(/`([^`\n]+)`/g, "<code>$1</code>");
+// Backtick spans are code; a route or setting name left bare in an older item
+// is set as code too (proseCodeHtml reads only the text outside code).
+export const changelogItemHtml = (item) => proseCodeHtml(esc(item).replace(/`([^`\n]+)`/g, "<code>$1</code>"));
 
 function entryHtml(entry, h) {
   const itemsHtml = entry.items.map((item) => `<li>${changelogItemHtml(item)}</li>`).join("\n              ");
