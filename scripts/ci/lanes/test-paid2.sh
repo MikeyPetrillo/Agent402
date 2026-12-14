@@ -37,6 +37,8 @@ t node scripts/test-inflight-admission.js
 t node scripts/test-settle-first.js
 # Settle first on the catalog routes with an upstream cost (search and answer, image generation, speech, transcription, judgment): the settle call before the upstream call, a buyer's mistake and a reached daily ceiling refused before any settle, a failure after it owed in its class and run free on the same payment, the switch off unchanged, and those routes feeding the same budget meter and per-wallet count (boots paid servers against stub upstreams - offline)
 t node scripts/test-settle-first-routes.js
+# No answer leaves through the CDN as 502 or 504: sent as 503 with originalStatus and X-Agent402-Original-Status, every reader in the process keeps the handler's status, a run settled first and failed keeps its charged fields and receipt and is booked owed as before, every other status and a direct request unchanged (free and paid boots against stub upstreams - offline)
+t node scripts/test-cdn-status-remap.js
 # OpenAI and Anthropic models where the company does not serve: another company's model answers, else a refusal before payment; every other country, model and tool as before (paid boot, stub upstream - offline)
 t node scripts/test-provider-regions.js
 # The refusal record for the gates that answer on their own: a Tempo credential, a credits key and an x402 settle refusal, one count each; a clean paid call records nothing (paid-wires rig)
