@@ -237,10 +237,11 @@ const COMPOSERS = {
   "src/tools/image-describe-kit.js": { n: 2, ownsCharge: /setActualCharge\(out, usd\(out\.answered\), req, \{ credits: true \}\)/ }, // charges the pictures it answered
   "src/tools/dub-kit.js": { n: 1, fixedSum: "the translate tier plus the speech tier's quote (speech reports a figure only under METERED_MEDIA)" },
   // The batch route runs one fixed-price tool per input and is priced up front
-  // as that list price times the inputs; a tool priced per request, metered or
+  // as that list price times the inputs (less the batch discount on a large
+  // call, BATCH_DISCOUNT_BPS); a tool priced per request, metered or
   // model-backed is refused before it runs (src/tools/batch-kit.js), so no leg
   // reports a figure and the answer carries none.
-  "src/tools/batch-kit.js": { n: 1, fixedSum: "the named tool's list price times the inputs" },
+  "src/tools/batch-kit.js": { n: 1, fixedSum: "the named tool's list price times the inputs, less any batch discount" },
   // Two reads: the step runner, and withPackExtras, which wraps the room-types
   // pack's own handler (the same pack, its answer returned as it is) to refuse
   // a multi-page body; the batch route prices its own pages (room-types-multi.js).
