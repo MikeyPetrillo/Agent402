@@ -213,6 +213,7 @@ ok(w1.windowed?.by === "day" && w1.rows.every((r) => r.stack_height === "2") && 
 // answers no rows. With no row to match, the measure's column types must not
 // be read as the buyer's: they are never kept on the call.
 const MEASURE = { result: [{ n: "0", big: "0", maxRow: "10" }], schema: { columns: [{ name: "n", type: "UInt64" }, { name: "big", type: "UInt64" }, { name: "maxRow", type: "UInt64" }] } };
+const stubFetch = globalThis.fetch; // restored after the measure checks below
 const tooLargeThen = (rerun) => { const sent = []; globalThis.fetch = async (url, init = {}) => {
   const q = String(JSON.parse(init.body || "{}").sql || ""); sent.push(q);
   if (/countIf\(/.test(q)) return J(200, MEASURE);
@@ -226,7 +227,7 @@ ok(Array.isArray(empty.rows) && empty.rows.length === 0 && empty.integerColumns.
 sentQ = tooLargeThen({ result: [], schema: { columns: [{ name: "block_number", type: "UInt64" }] } });
 const emptyTyped = await v2(ROWSQL);
 ok(sentQ.some((q) => /countIf\(/.test(q)) && emptyTyped.rows.length === 0 && JSON.stringify(emptyTyped.integerColumns) === '["block_number"]' && emptyTyped.columnTypesRead === true, `CONTROL: zero rows with the buyer's own column types reads those (${JSON.stringify(emptyTyped.integerColumns)})`);
-globalThis.fetch = async () => reply();
+globalThis.fetch = stubFetch;
 
 // The lean v2 refusal points at the v2 routes; v1's still at v1's.
 fresh(); data = () => J(500, { errorMessage: "internal" });
