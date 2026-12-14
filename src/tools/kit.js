@@ -673,7 +673,7 @@ function deepDiff(a, b, path = "", out = []) {
 const dataTools = [
   {
     route: "POST /api/json-format",
-    name: "JSON validate & format",
+    name: "JSON validate and format",
     slug: "json-format", aliases: ["pretty-print", "prettify", "minify", "indent"],
     category: "conversion",
     price: "$0.001",

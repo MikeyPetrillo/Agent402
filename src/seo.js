@@ -851,7 +851,7 @@ ${toolReliabilityEnabled() ? `- [Per-tool reliability](${baseUrl}${TOOL_RELIABIL
 - [Markets](${baseUrl}/markets): the keyless crypto market-data calls (market pulse, perps, options, DeFi, stablecoins, news, indicators) with one curl to copy
 - [Agentic Finance](${baseUrl}/agentic-finance): what the category is and where Agent402 sits in it
 - [Test your x402 client](${baseUrl}/x402-test): point any client at a real paid route and read why it was refused - which field differs from what was advertised, which schemes and networks are offered, whether the amount or the validity window is wrong. Refusals are free (an error status cancels settlement); every reason this server emits is listed there
-- [x402 & MPP 101](${baseUrl}/101): the ten-minute walkthrough for people new to the space - speaker notes and a live demo (402 quote decoded, pay with a puzzle, real receipts)
+- [x402 and MPP 101](${baseUrl}/101): the ten-minute walkthrough for people new to the space, with speaker notes and a live demo (402 quote decoded, pay with a puzzle, real receipts)
 - [Glossary](${baseUrl}/glossary): x402, MPP, HTTP 402, facilitator, EIP-3009, receipts, settlement, rails, dual-stack, PoW tier, SOR, tollbooth - every term defined once, with anchors
 - [x402 and MPP on Agent402](${baseUrl}/what-is-x402) / [MPP on Agent402](${baseUrl}/what-is-mpp): how each payment wire runs on this server
 - [${GUIDE_SITE_NAME}](${GUIDE_SITE}): x402 and MPP explained, for people

@@ -254,16 +254,16 @@ export const BLOG_POSTS = [
   <li><strong>Web tools:</strong> rendering, extraction, link listing, sitemap parsing, screenshots</li>
   <li><strong>Search:</strong> web search, news, images, suggestions, and cited answers (the answer tool is model-backed)</li>
   <li><strong>Finance:</strong> ${stockDataEnabled() ? "daily stock history (venue bars, at least 24 hours old), " : ""}SEC filings, XBRL company facts, insider trades</li>
-  <li><strong>Crypto &amp; DeFi:</strong> token prices, TVL, wallet balances, ENS resolution, gas prices</li>
+  <li><strong>Crypto and DeFi:</strong> token prices, TVL, wallet balances, ENS resolution, gas prices</li>
   <li><strong>Government data:</strong> FRED economic series, Treasury rates and the yield curve, CPI and unemployment</li>
   <li><strong>PDF processing:</strong> PDF to markdown, text extraction, page extraction, metadata</li>
   <li><strong>Media:</strong> image conversion and resizing, OCR, audio transcription (model-backed)</li>
-  <li><strong>Barcode &amp; QR:</strong> QR generation, barcode decoding and product lookup</li>
+  <li><strong>Barcode and QR:</strong> QR generation, barcode decoding and product lookup</li>
   <li><strong>Security:</strong> DNS lookup, TLS certificate info, WHOIS, HTTP headers, SPF checks</li>
   <li><strong>Encoding:</strong> base64, hex, URL encoding, number base conversion</li>
-  <li><strong>Math &amp; stats:</strong> statistical summaries, correlation, linear regression, GCD/LCM</li>
+  <li><strong>Math and stats:</strong> statistical summaries, correlation, linear regression, GCD/LCM</li>
   <li><strong>Hashing:</strong> SHA-256, SHA-512, MD5, HMAC, checksums</li>
-  <li><strong>Text &amp; string:</strong> diff, Levenshtein distance, keyword extraction, case conversion, text stats</li>
+  <li><strong>Text and string:</strong> diff, Levenshtein distance, keyword extraction, case conversion, text stats</li>
   <li><strong>Agent memory:</strong> wallet-keyed persistent storage (write, read, recall, forget, log, grants)</li>
 </ul>
 

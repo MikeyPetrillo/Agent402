@@ -9,7 +9,7 @@ import { markdownAlternate } from "./markdown-negotiation.js";
 import { REPO_URL } from "./repo-link.js";
 export function webhooksPage(baseUrl) {
   const canonical = `${baseUrl}/docs/webhooks`;
-  const title = "Webhooks & Callbacks - Agent402 Docs";
+  const title = "Webhooks and callbacks: Agent402 Docs";
   const description = "How to handle async workflows with Agent402: async jobs with a job link to poll, idempotent retries, chaining and planned callback delivery.";
 
   const extraCss = `
@@ -19,7 +19,7 @@ export function webhooksPage(baseUrl) {
   }
   .ml-wh-cards { display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;margin:14px 0 32px; }`;
 
-  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Docs", "/docs"], ["Webhooks & Callbacks", "/docs/webhooks"]]);
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Docs", "/docs"], ["Webhooks and callbacks", "/docs/webhooks"]]);
   const body = `
   <div class="ml-wh-grid" style="max-width:1180px;margin:0 auto;padding:50px 30px 64px;display:grid;grid-template-columns:200px minmax(0,1fr);gap:44px;align-items:start;">
 
@@ -39,7 +39,7 @@ export function webhooksPage(baseUrl) {
     <!-- CONTENT -->
     <div>
       ${crumbs.nav}
-      <h1 class="ml-h1-display">Webhooks &amp; Callbacks</h1>
+      <h1 class="ml-h1-display">Webhooks and callbacks</h1>
       <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:620px;margin:0 0 36px;">How to handle async workflows, retries, and long-running tool chains with Agent402.</p>
 
       <h2 id="patterns" style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);letter-spacing:-.02em;margin:0 0 12px;">Current async patterns</h2>

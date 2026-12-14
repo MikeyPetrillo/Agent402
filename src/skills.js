@@ -433,7 +433,7 @@ const SKILL_PACKS_ALL = [
   },
   {
     slug: "dns-network-ops",
-    title: "DNS & network ops",
+    title: "DNS and network ops",
     tagline:
       "End-to-end DNS health check: records, multi-resolver propagation, WHOIS, ASN, robots.txt, and reachability.",
     useCase:

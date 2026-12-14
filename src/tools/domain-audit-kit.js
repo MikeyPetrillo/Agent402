@@ -473,7 +473,7 @@ const OUT_EXAMPLE = {
 
 export const DOMAIN_AUDIT_TOOLS = [
   {
-    route: "POST /v1/domain-audit", name: "Domain security & deliverability audit (graded)", slug: "domain-audit", category: "llm", price: DOMAIN_AUDIT_TIERS["domain-audit"].price,
+    route: "POST /v1/domain-audit", name: "Domain security and deliverability audit (graded)", slug: "domain-audit", category: "llm", price: DOMAIN_AUDIT_TIERS["domain-audit"].price,
     description: "Hand over a domain and get one graded, model-backed security & email-deliverability audit: SPF, DMARC, DKIM and MX (why your mail lands in spam), the web security headers, and the TLS certificate, every finding from a live probe, with an overall letter grade, a downloadable checks appendix, and a prioritized, specific list of fixes. USDC (x402/MPP) or card (Stripe). Not cached.",
     tags: ["security", "domain", "email", "deliverability", "spf", "dmarc", "dkim", "tls", "headers", "audit", "premium", "agent"],
     discovery: { bodyType: "json", input: { domain: "example.com" }, inputSchema: SCHEMA, output: { example: OUT_EXAMPLE } },

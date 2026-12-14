@@ -428,7 +428,7 @@ St. Louis. All other product and company names are trademarks of their respectiv
 <p>Agent402, Agent402.Tools, Ask402 and their logos are trademarks of ${LEGAL_ENTITY_SENTENCE}. These terms grant no
 right to use them.</p>
 
-<h2 id="availability">Availability & changes</h2>
+<h2 id="availability">Availability and changes</h2>
 <p>The service may change, be rate-limited, or be discontinued at any time, subject to what these terms say under
 "If the service stops". We may update these terms. We post the new version on this page with a new "last updated" date. A change applies to
 calls and purchases made on or after that date, and never to a dispute that arose before it; that dispute is

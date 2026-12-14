@@ -27,7 +27,7 @@ import { priceWords } from "./pages.js";
 // notesText is the presenter's talk track - shown only with the N key / print.
 export const SLIDES = [
   {
-    id: "cover", kicker: "x402 & MPP 101",
+    id: "cover", kicker: "x402 and MPP 101",
     headline: "How software pays for things.",
     body: `<p class="s101-lead">The two open protocols that let an AI agent pay for what it uses, per request, with no account. Slide 03 makes a real payment request on this server.</p>
 <p class="s101-hint">Presenter: <kbd>&rarr;</kbd> / <kbd>&larr;</kbd> to move, <kbd>N</kbd> for your speaker notes, <kbd>P</kbd> to print the deck as one page.</p>`,
@@ -202,7 +202,7 @@ export function x402101Page(baseUrl, { demoTool = null } = {}) {
   // by step, at its catalog price; with no such tool the figure is left out.
   const recapFigure = demoTool ? `<div class="s101-fig">${paidCallFigure({ method: String(demoTool.route).split(" ")[0], path: String(demoTool.route).split(" ")[1], price: priceWords(demoTool).short })}</div>` : "";
   const canonical = `${baseUrl}/101`;
-  const title = "x402 & MPP 101 - how software pays for things, in ten minutes";
+  const title = "x402 and MPP 101: how software pays for things, in ten minutes";
   const description = "A walkthrough of how an AI agent pays over x402 and MPP: the 402 quote, the payment and the receipt, with a live demo against a real server.";
   const slides = SLIDES.map((s, i) => `
 <section class="s101-slide" id="${esc(s.id)}" data-index="${i}">
@@ -232,7 +232,7 @@ ${slides}
 <div class="s101-bar">
   <span><button type="button" id="s101-prev">&larr; prev</button> <button type="button" id="s101-next">next &rarr;</button> <button type="button" id="s101-notes-toggle">notes (N)</button> <button type="button" id="s101-print">print (P)</button></span>
   <span class="s101-progress" id="s101-progress">1 / ${SLIDES.length}</span>
-  <span>x402 &amp; MPP 101 &middot; agent402.tools/101</span>
+  <span>x402 and MPP 101 &middot; agent402.tools/101</span>
 </div>
 <script src="/js/x402-101.js" defer></script>
 ${recapFigure ? paidCallScript() : ""}
