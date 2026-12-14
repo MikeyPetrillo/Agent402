@@ -7,6 +7,15 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
+## Unreleased
+
+### 2026-12-14 (Clearer page text)
+Site:
+- Page and docs text reads more cleanly: dashes between words became colons,
+  commas or two sentences, "&" is spelled "and", routes and setting names are
+  set as code (also in this changelog), long introductions are split into short
+  paragraphs, and the router's selection figures are no longer printed.
+
 ## v2.28.4 - 2026-12-13
 
 ### 2026-12-13 (UK company register)
