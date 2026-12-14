@@ -448,6 +448,7 @@
     "EVM_ACTIVITY_STORE_FLUSH_MS": "How often waiting EVM activity scan states are written to the store, a bounded number a tick, in milliseconds. Unset = 60000.",
     "EVM_ACTIVITY_STORE_MAX_ROWS": "Rows one stored EVM activity scan state may hold; a busier wallet's state is not kept and that wallet reads its window again after a restart. Unset = 20000, at most 60000.",
     "EVM_ACTIVITY_STORE_MAX_WALLETS": "Chain and wallet pairs whose EVM activity scan state is kept; the least recently written are dropped first. Unset = 500, at most 5000.",
+    "CELO_BOARD": "off stops the Celo seller board: Celo sellers ranked on /leaderboard and /api/leaderboard?chain=celo by USDC settled, from the same scan as the other-chain boards, read at their slots whatever EVM_CHAIN_BOARDS says. Unset = on.",
     "EVM_CHAIN_BOARDS": "on rebuilds the other-chain settlement boards on /x402-stats (the 7-day count of USDC transfers into indexed sellers' payout addresses on each EVM chain this server accepts other than Base) twice a day. Unset = off, and the page names those chains as not read.",
     "EVM_CHAIN_BOARDS_FILE": "File holding the other-chain settlement boards without a state database (default /data/evm-chain-boards.json).",
     "EVM_LOGS_ALCHEMY_FIRST": "EVM logs alchemy first.",

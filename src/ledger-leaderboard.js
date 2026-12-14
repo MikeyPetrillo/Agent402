@@ -93,6 +93,13 @@ function rankedRows(snapshot, walletAddress, limit = HTML_ROWS) {
 }
 
 
+// One section's styles, shared by the Solana and ranked-chain tables.
+const SEC_STYLE = "max-width:1180px;margin:0 auto;padding:56px 30px 0;";
+const META_STYLE = "margin:10px 0 16px;";
+const LEDE_STYLE = "font-size:var(--fs-lg);line-height:1.6;color:var(--muted);max-width:76ch;margin:0 0 26px;";
+const HEAD_STYLE = "display:grid;grid-template-columns:36px 1fr 100px 80px 64px 78px 64px;gap:12px;padding:12px 18px;min-width:820px;font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.1em;text-transform:uppercase;color:var(--on-panel-faint);border-bottom:1.5px solid var(--panel-rule-2);white-space:nowrap;";
+const FOOT_STYLE = "display:flex;gap:20px;flex-wrap:wrap;margin-top:14px;font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);";
+
 // The Solana board (src/solana-leaderboard.js): the Base table's measures read
 // as transfers - USDC received, inbound transfers, distinct buyers, average
 // transfer, organic -
@@ -127,22 +134,59 @@ export function solanaSectionHtml(sol) {
   if (sol.windowComplete === false && rows.length) notes.push("history still loading, figures are a floor");
   if (sol.stale) notes.push("stale");
   return `
-  <section id="solana" style="max-width:1180px;margin:0 auto;padding:56px 30px 0;">
+  <section id="solana" style="${SEC_STYLE}">
     <h2 class="lb-h2" style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0;color:var(--ink);">Solana, ranked by USDC received.</h2>
-    <div class="ml-meta" style="margin:10px 0 16px;"><span>${esc(win)} window</span><span>USDC on Solana${notes.length ? `</span><span>${notes.map(esc).join("</span><span>")}` : ""}</span></div>
-    <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);max-width:76ch;margin:0 0 26px;">Every inbound USDC transfer into each seller's Solana payTo, read from the chain. Unlike the Base table there is no price match and no per-call ceiling, so a transfer here may be a tool call or any other payment: these are transfers, not calls. A buyer is the wallet whose USDC paid, and transfers a seller sends itself are excluded.</p>
+    <div class="ml-meta" style="${META_STYLE}"><span>${esc(win)} window</span><span>USDC on Solana${notes.length ? `</span><span>${notes.map(esc).join("</span><span>")}` : ""}</span></div>
+    <p style="${LEDE_STYLE}">Every inbound USDC transfer into each seller's Solana payTo, read from the chain. Unlike the Base table there is no price match and no per-call ceiling, so a transfer here may be a tool call or any other payment: these are transfers, not calls. A buyer is the wallet whose USDC paid, and transfers a seller sends itself are excluded.</p>
     <div class="lb-scroll" style="border:1px solid var(--hairline);background:var(--panel);overflow-x:auto;border-radius:var(--radius);">
-      <div class="lb-head" style="display:grid;grid-template-columns:36px 1fr 100px 80px 64px 78px 64px;gap:12px;padding:12px 18px;min-width:820px;font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.1em;text-transform:uppercase;color:var(--on-panel-faint);border-bottom:1.5px solid var(--panel-rule-2);white-space:nowrap;"><span>#</span><span>seller · payTo</span><span style="text-align:right;">usdc received</span><span style="text-align:right;">transfers</span><span style="text-align:right;">buyers</span><span style="text-align:right;">avg transfer</span><span style="text-align:right;">organic</span></div>
+      <div class="lb-head" style="${HEAD_STYLE}"><span>#</span><span>seller · payTo</span><span style="text-align:right;">usdc received</span><span style="text-align:right;">transfers</span><span style="text-align:right;">buyers</span><span style="text-align:right;">avg transfer</span><span style="text-align:right;">organic</span></div>
       ${body}
     </div>
-    <div style="display:flex;gap:20px;flex-wrap:wrap;margin-top:14px;font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);">
+    <div style="${FOOT_STYLE}">
       <span>organic = buyers per 100 transfers</span>
       <a href="/api/solana-leaderboard?window=${esc(win)}" class="ml-tap" style="color:var(--accent);text-decoration:none;">raw JSON →</a>
     </div>
   </section>`;
 }
 
-export function ledgerLeaderboardPage(baseUrl, snapshot, { stats, walletAddress, host = null, standing = null, solana = null, self = null } = {}) {
+// A ranked EVM chain's board (src/evm-chain-boards.js, Celo today): the Base
+// table's rows and measures, read from that chain's USDC transfers into the
+// payTos our crawl knows there, by the same per-call and price-match rules.
+// This server's own wallets are left out of that scan, so no row is ours. A
+// partial scan says so; before the first rebuild the section says it is
+// still running. Nothing renders while the chain's board is switched off.
+export function rankedChainSectionHtml(board) {
+  if (!board || !Array.isArray(board.leaderboard)) return "";
+  const key = String(board.chain || "");
+  const chainName = String(board.chainName || key);
+  const settled = { leaderboard: board.leaderboard.filter((r) => Number(r?.callsSettled) > 0) };
+  const rows = rankedRows(settled, null);
+  const ranked = boardWithoutHost(board, null).length;
+  const body = rows.length ? rows.map((r) => `<div class="lb-row${r.rank === "01" ? " first" : ""}"><span class="lb-rank">${esc(r.rank)}</span><span>${r.name ? `<span class="lb-name">${esc(r.name)}</span> ` : ""}<span class="lb-addr">· ${esc(shortAddr(r.wallet))}</span></span><span class="lb-usd">${esc(r.usd)}</span><span class="lb-num">${esc(r.calls)}</span><span class="lb-buyers">${esc(r.buyers)}</span><span class="lb-avg">${esc(r.avg)}</span><span class="lb-organic" style="color:${r.organicBright ? "var(--on-panel)" : "var(--on-panel-faint)"};">${esc(r.organic)}</span></div>`).join("")
+    : `<div class="lb-row"><span></span><span>${board.warming ? "The first scan of this chain is still running." : `No ${esc(chainName)} seller has settled a call in this window yet.`}</span></div>`;
+  const win = typeof board.windowLabel === "string" && board.windowLabel ? board.windowLabel : "7d";
+  const notes = [];
+  if (!board.warming) notes.push(`${fmtNum(ranked)} sellers read`);
+  if (board.partial) notes.push("partial scan, figures are a floor");
+  if (board.sellersSampled) notes.push("a sample of known sellers");
+  const id = key.replace(/[^a-z0-9-]/g, "") || "chain";
+  return `
+  <section id="${esc(id)}" style="${SEC_STYLE}">
+    <h2 class="lb-h2" style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0;color:var(--ink);">${esc(chainName)}, ranked by USDC settled.</h2>
+    <div class="ml-meta" style="${META_STYLE}"><span>${esc(win)} window</span><span>USDC on ${esc(chainName)}${notes.length ? `</span><span>${notes.map(esc).join("</span><span>")}` : ""}</span></div>
+    <p style="${LEDE_STYLE}">The sellers our crawl knows with a ${esc(chainName)} payTo, ranked by USDC settled into it on ${esc(chainName)} and counted by the same per-call rules as the Base table. Our own wallets are not read on this chain.</p>
+    <div class="lb-scroll" style="border:1px solid var(--hairline);background:var(--panel);overflow-x:auto;border-radius:var(--radius);">
+      <div class="lb-head" style="${HEAD_STYLE}"><span>#</span><span>seller · payTo</span><span style="text-align:right;">usdc settled</span><span style="text-align:right;">calls</span><span style="text-align:right;">buyers</span><span style="text-align:right;">avg ticket</span><span style="text-align:right;">organic</span></div>
+      <div style="min-width:820px;">${body}</div>
+    </div>
+    <div style="${FOOT_STYLE}">
+      <span>organic = distinct buyers per 100 calls</span>
+      <a href="/api/leaderboard?chain=${esc(encodeURIComponent(key))}" class="ml-tap" style="color:var(--accent);text-decoration:none;">raw JSON →</a>
+    </div>
+  </section>`;
+}
+
+export function ledgerLeaderboardPage(baseUrl, snapshot, { stats, walletAddress, host = null, standing = null, solana = null, self = null, celo = null } = {}) {
   const board = Array.isArray(snapshot?.leaderboard) ? snapshot.leaderboard : [];
   const hasData = board.length > 0;
   const windowLabel = snapshot?.windowLabel || "24h";
@@ -284,6 +328,7 @@ ${standingBand(standing || {})}
     ${hostRowHtml(host, { dark: false })}
   </section>
 ${solanaSectionHtml(solana)}
+${rankedChainSectionHtml(celo)}
 
   <section style="max-width:1180px;margin:0 auto;padding:56px 30px 0;">
     <div class="lb-2col ml-pair" style="display:grid;grid-template-columns:1fr 1fr;gap:var(--sp-4);">

@@ -3190,6 +3190,15 @@ const DISCOVERY_SOURCES = [
   // on those chains as they appear (watch issue #586). Same hygiene as
   // PayAI's open registry: paginate + synthesizeTools + strict.
   { name: "Solvador registry", label: "facilitator discovery registry 3", url: "https://api.solvador.com/discovery/resources", paginate: true, synthesizeTools: true, strict: true },
+  // The Celo facilitator's feed: rows it builds from settlements it observed
+  // on Celo mainnet (its own note: "observed settlements, not an
+  // endorsement"), keyless, the same {items, pagination:{limit, offset,
+  // total}} contract. It answers at most 100 rows a page whatever limit is
+  // asked (read 2026-12-14), so pageSize is 100: the pager stops on a page
+  // shorter than the size it asked for. Same hygiene as the open registries
+  // above: paginate + synthesizeTools + strict (Celo Sepolia is in TESTNET_CAIP2).
+  // Fixture: scripts/fixtures/celo-discovery-resources.json (names no seller).
+  { name: "Celo facilitator registry", label: "facilitator discovery registry 4", url: "https://api.x402.celo.org/discovery/resources", paginate: true, pageSize: 100, synthesizeTools: true, strict: true },
 ];
 
 // Operator-curated seeds committed in-repo — the version-controlled companion
@@ -3290,6 +3299,8 @@ let discoveryFetchJson = safeFetchJson;
 /** Test seam: replace the discovery page fetcher (null restores safeFetch). */
 export function __setDiscoveryFetchForTest(fn) { discoveryFetchJson = typeof fn === "function" ? fn : safeFetchJson; }
 export async function __discoverSourceForTest(source, selfOrigin = null) { return discoverOneSource(source, selfOrigin); }
+/** The registry rows the hourly discovery reads (copies), for the discovery tests. */
+export function __discoverySourcesForTest() { return DISCOVERY_SOURCES.map((s) => ({ ...s })); }
 /** Copies of what a discovery pass publishes, for the discovery tests. */
 export function __discoveryStateForTest() {
   return {
@@ -3363,7 +3374,9 @@ async function discoverOneSource(source, selfOrigin) {
       const { count } = await walkBazaarPages(
         source.url,
         {
-          pageSize: parseInt(process.env.BAZAAR_PAGE_SIZE || "1000", 10),
+          // A source that serves fewer rows a page than the walk's size names
+          // its own (the pager ends on a short page); the smaller one is asked.
+          pageSize: Math.min(parseInt(process.env.BAZAAR_PAGE_SIZE || "1000", 10) || 1000, Number.isInteger(source.pageSize) && source.pageSize > 0 ? source.pageSize : Infinity),
           maxPages: parseInt(process.env.BAZAAR_MAX_PAGES || "200", 10),
         },
         // A yield point before each page (src/heavy-turns.js).

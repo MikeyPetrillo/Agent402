@@ -217,6 +217,8 @@ t node scripts/test-evm-chain-boards.js
 t node scripts/test-discovery-filter.js
 # Registry discovery folds each page as it arrives: same published maps as the whole-list fold, a failed walk publishes nothing, lower peak heap (offline)
 t node scripts/test-discovery-streaming.js
+# The Celo facilitator feed: registry row 4 walked at its 100-row page, strict, tools synthesized, a failed page publishes nothing (offline fixture)
+t node scripts/test-celo-discovery-feed.js
 # Index warm-start (crawl cache survives a redeploy; no half-crawled marketplace — offline)
 t node scripts/test-index-warmstart.js
 # The file warm start screens each row's request contract before any lookup (counted, offline)

@@ -661,7 +661,7 @@ import { agenticFinancePage } from "./agentic-finance.js";
 import { x402TestPage } from "./x402-test-page.js";
 import { FREE_TOOLS_PATH, X402_TESTER_PATH, freeToolPage, freeToolsIndexPage, x402TesterPage } from "./free-tool-pages.js";
 import { X402_STATS_PATH, x402StatsPage, x402StatsFigures } from "./x402-stats-page.js";
-import { startEvmChainBoards, evmChainBoardsEnabled, evmChainBoardsSnapshot } from "./evm-chain-boards.js";
+import { startEvmChainBoards, evmChainBoardsEnabled, evmChainBoardsSnapshot, rankedEvmBoard, rankedBoardForQuery, rankedBoardKeysOn } from "./evm-chain-boards.js";
 import { securityPage } from "./security-page.js";
 import { accessibilityPage } from "./accessibility-page.js";
 import { trustPage } from "./trust-page.js";
@@ -9890,7 +9890,14 @@ app.get("/api/leaderboard", (req, res) => {
     const qs = q.toString();
     return res.redirect(302, `/api/solana-leaderboard${qs ? `?${qs}` : ""}`);
   }
-  const snap = getLeaderboardSnapshot();
+  // ?chain=celo is a ranked EVM chain's board (src/evm-chain-boards.js): the
+  // Base board's rows and measures, read from that chain's USDC transfers into
+  // the payTos our crawl knows there, served under the same rules below.
+  // A ranked chain whose switch is off answers 404; any other value is Base.
+  const chainAsked = String(req.query.chain || "").toLowerCase();
+  const rankedAsked = rankedBoardForQuery(chainAsked);
+  if (rankedAsked === false) return res.status(404).json({ error: "chain_not_ranked", chain: chainAsked.replace(/[^a-z0-9-]/g, "").slice(0, 40), ranked: ["base", "solana", ...rankedBoardKeysOn()] });
+  const snap = rankedAsked ? rankedEvmBoard(rankedAsked) : getLeaderboardSnapshot();
   // Free ceiling of 50. Discovery needs the head of the board, not a bulk export
   // of an hourly ~900-wallet on-chain scan: at top=500 a caller can recompute
   // the derived signals the paid trending tool sells (organic score and average
@@ -9974,14 +9981,14 @@ app.get("/api/leaderboard", (req, res) => {
       concentration: `null, or "single-payer-majority" at >= ${CONCENTRATION.majority} on either share, or "single-payer-supermajority" at >= ${CONCENTRATION.supermajority}`,
       thresholds: CONCENTRATION,
       payerAddresses: "never published - a seller's payer roster is their customer list, the rule /revenue applies to our own buyers",
-      selfRow: "our own row is measured and flagged on these same terms; see ?include=all",
+      selfRow: rankedAsked ? "this server's own wallets are left out of this chain's scan, so no row here is ours" : "our own row is measured and flagged on these same terms; see ?include=all",
     },
     ...(topTruncated ? { topRequested: requestedTop, truncated: true, truncatedReason: `?top is capped at ${topCeiling} on this endpoint` } : {}),
   });
 });
 // Human-readable companion to /api/leaderboard. Same cached snapshot, rendered
 // as a dashboard so visitors (and the site nav) have something to land on.
-app.get("/leaderboard", (_req, res) => htmlCache(res, 60, 300).send(ledgerLeaderboardPage(BASE_URL, getLeaderboardSnapshot(), { stats: getStats({ wallet: WALLET_ADDRESS, walletName: WALLET_ENS, network: NETWORK, toolCount: Object.keys(CATALOG).length, baseUrl: BASE_URL, prices: TOOL_PRICES }), walletAddress: WALLET_ADDRESS, host: hostEntryFigures(), self: leaderboardSelfFigures(), standing: standingFigures(), solana: getSolanaLeaderboardSnapshot({ self: (process.env.SOLANA_WALLET_ADDRESS || "").trim() || null, window: getLeaderboardSnapshot()?.windowLabel === "24h" ? "24h" : "7d" }) })));
+app.get("/leaderboard", (_req, res) => htmlCache(res, 60, 300).send(ledgerLeaderboardPage(BASE_URL, getLeaderboardSnapshot(), { stats: getStats({ wallet: WALLET_ADDRESS, walletName: WALLET_ENS, network: NETWORK, toolCount: Object.keys(CATALOG).length, baseUrl: BASE_URL, prices: TOOL_PRICES }), walletAddress: WALLET_ADDRESS, host: hostEntryFigures(), self: leaderboardSelfFigures(), standing: standingFigures(), solana: getSolanaLeaderboardSnapshot({ self: (process.env.SOLANA_WALLET_ADDRESS || "").trim() || null, window: getLeaderboardSnapshot()?.windowLabel === "24h" ? "24h" : "7d" }), celo: rankedEvmBoard("celo") })));
 // @inline src/server/text-surfaces.js
 registerTextSurfaces(app, { BASE_URL, CATALOG });
 // The runnable buyer demo, served from the site itself, so a visitor can run
