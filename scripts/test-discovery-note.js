@@ -490,9 +490,12 @@ ok(!/t\.seller !== LOCAL_SELLER && looksLikeListingInjection/.test(src),
 // first scorer through staticsInjected.
 ok(/injected: inlineIndexing > 0 \? undefined : rowReadsAsInstruction\(t\),/.test(src)
   && /function staticsInjected\(st, t\) \{\s*if \(st\.injected === undefined\) st\.injected = rowReadsAsInstruction\(t\);\s*return st\.injected;\s*\}/.test(src)
-  && /export function rowReadsAsInstruction\(t\) \{\s*if \(screenedInjection\(injectionFieldsOf\(t\)\)\) return true;/.test(src)
+  && /export function rowReadsAsInstruction\(t\) \{\s*const fields = injectionFieldsOf\(t\);\s*if \(screenedInjection\(fields\)\) return true;/.test(src)
   && /const injectionFieldsOf = \(t\) => rowInstructionFields\(t\);/.test(src)
-  && /const injectionKeyOf = \(fields\) => textDigest\(fields\.map\(\(x\) => \(x == null \? "-" : `\$\{x\.length\}:\$\{x\}`\)\)\.join\("\|"\)\);/.test(src)
+  // The key is the fields' digest, length-prefixed and "|"-joined with "-" for
+  // a missing field, hashed from one buffer since 2.28.4 (keyBegin..keyEnd);
+  // a field that is not a string falls back to the joined text's digest.
+  && /function injectionKeyOf\(fields\) \{\s*keyBegin\(\);\s*for \(let i = 0; i < fields\.length; i\+\+\) \{\s*const x = fields\[i\];\s*if \(i\) keyMark\("\|"\);\s*if \(x == null\) keyMark\("-"\);\s*else if \(typeof x === "string"\) \{ keyCount\(x\.length\); keyMark\(":"\); keyText\(x\); \}\s*else return textDigest\(fields\.map\(\(y\) => \(y == null \? "-" : `\$\{y\.length\}:\$\{y\}`\)\)\.join\("\|"\)\);\s*\}\s*return keyEnd\(\);\s*\}/.test(src)
   && /function screenedInjection\(fields\) \{\s*return injectionVerdicts\.read\(injectionKeyOf\(fields\), \(\) => verdictKept\(servedListingVerdict\(\{ name: fields\[0\], description: fields\[1\], category: fields\[2\], slug: fields\[3\], route: fields\[4\], tags: fields\.slice\(5\) \}, \{ judge: listingFieldsFinding \}\)\)\) === true;/.test(src)
   && /if \(staticsInjected\(st, t\)\) (?:continue|return);/.test(src)
   && !/if \(st\.injected\) (?:continue|return);/.test(src),
