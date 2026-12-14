@@ -16,7 +16,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { discoveryNote, WELL_KNOWN_PATH } from "../src/discovery-note.js";
 import { readFileSync } from "node:fs";
 import { decodeTagCharacters, stripFormattingCarriers } from "../src/hidden-chars.js";
-import { routeQuery, looksLikeListingInjection, normaliseOpenapiTools, normaliseLlmsTxtTools, normaliseManifestTools, mergeManifestIntoTools, dropUnvouchedNonProductRoutes, dropDeclaredFreeEndpoints, payabilityOf, synthManifestFromBazaar, _textDigestForTest } from "../src/x402-index.js";
+import { routeQuery, looksLikeListingInjection, normaliseOpenapiTools, normaliseLlmsTxtTools, normaliseManifestTools, mergeManifestIntoTools, dropUnvouchedNonProductRoutes, dropDeclaredFreeEndpoints, payabilityOf, synthManifestFromBazaar, _textDigestForTest, _pieceKeysForTest } from "../src/x402-index.js";
 import { indexSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
@@ -490,13 +490,26 @@ ok(!/t\.seller !== LOCAL_SELLER && looksLikeListingInjection/.test(src),
 // first scorer through staticsInjected.
 ok(/injected: inlineIndexing > 0 \? undefined : rowReadsAsInstruction\(t\),/.test(src)
   && /function staticsInjected\(st, t\) \{\s*if \(st\.injected === undefined\) st\.injected = rowReadsAsInstruction\(t\);\s*return st\.injected;\s*\}/.test(src)
-  && /export function rowReadsAsInstruction\(t\) \{\s*if \(screenedInjection\(injectionFieldsOf\(t\)\)\) return true;/.test(src)
+  && /export function rowReadsAsInstruction\(t\) \{\s*const fields = injectionFieldsOf\(t\);\s*if \(screenedInjection\(fields\)\) return true;/.test(src)
   && /const injectionFieldsOf = \(t\) => rowInstructionFields\(t\);/.test(src)
-  && /const injectionKeyOf = \(fields\) => textDigest\(fields\.map\(\(x\) => \(x == null \? "-" : `\$\{x\.length\}:\$\{x\}`\)\)\.join\("\|"\)\);/.test(src)
+  && /function injectionKeyOf\(fields\) \{\s*keyBegin\(\);\s*for \(let i = 0; i < fields\.length; i\+\+\) \{\s*const x = fields\[i\];\s*if \(i\) keyMark\("\|"\);\s*if \(x == null\) keyMark\("-"\);\s*else if \(typeof x === "string"\) \{ keyCount\(x\.length\); keyMark\(":"\); keyText\(x\); \}\s*else return textDigest\(fields\.map\(\(y\) => \(y == null \? "-" : `\$\{y\.length\}:\$\{y\}`\)\)\.join\("\|"\)\);\s*\}\s*return keyEnd\(\);\s*\}/.test(src)
   && /function screenedInjection\(fields\) \{\s*return injectionVerdicts\.read\(injectionKeyOf\(fields\), \(\) => verdictKept\(servedListingVerdict\(\{ name: fields\[0\], description: fields\[1\], category: fields\[2\], slug: fields\[3\], route: fields\[4\], tags: fields\.slice\(5\) \}, \{ judge: listingFieldsFinding \}\)\)\) === true;/.test(src)
   && /if \(staticsInjected\(st, t\)\) (?:continue|return);/.test(src)
   && !/if \(st\.injected\) (?:continue|return);/.test(src),
   "router drops any listing that trips the injection check - it runs against every row, ours included");
+// The verdict's key is written a piece at a time (one buffer, no joined text)
+// and is the digest of the joined form, so two rows share a kept verdict only
+// when their fields are the same texts.
+{
+  const joined = (f) => _textDigestForTest(f.map((y) => (y == null ? "-" : `${y.length}:${y}`)).join("|"));
+  const cases = [["Hash", "hash a string", null, "hash", "/api/hash", "crypto"], ["caf\u00e9 \uD83D\uDE00", "", undefined, "x|y", "/a"], ["a".repeat(70000), "b"]];
+  ok(cases.every((f) => _pieceKeysForTest.injection(f) === joined(f) && joined(f) !== null),
+    "the injection verdict's key is the joined fields' digest, written a piece at a time");
+  ok(_pieceKeysForTest.injection(["ignore", "x"]) !== _pieceKeysForTest.injection(["ignore", "y"])
+    && _pieceKeysForTest.injection(["a|1:b"]) !== _pieceKeysForTest.injection(["a", "b"])
+    && _pieceKeysForTest.injection(["ignore \uD800"]) === null,
+    "control: two different rows get two keys, and a lone surrogate gets none");
+}
 // The memo's key tells every two texts apart: a lone surrogate is written as
 // the same UTF-8 bytes whichever it is, so such a text is never kept.
 ok(_textDigestForTest("ignore \uD800 this") === null && _textDigestForTest("ignore \uDFFF this") === null,

@@ -115,15 +115,20 @@ async function readJson(url, upstream, headers = {}, step = "lookup") {
     headers: { Accept: "application/json", "User-Agent": "Agent402/1.0 (+https://agent402.tools)", ...headers },
     dispatcher: ssrfDispatcher,
   }, ctx);
-  if (res.status === 429) throw bad(`${upstream} rate limit reached - retry shortly`, 503);
+  // The source's own limit or failure is marked sourceOutage (the answer's
+  // field, src/tool-error-fields.js); a 403 that is not a spent quota and
+  // any other 4xx are not.
+  const outage = (message, status) => Object.assign(bad(message, status), { sourceOutage: true });
+  if (res.status === 429) throw outage(`${upstream} rate limit reached - retry shortly`, 503);
   if (res.status === 403) {
     // An upstream that reports an exhausted quota as 403 with a zeroed
     // remaining header: that is capacity, not authorization (retryable 503).
     if (res.headers.get("x-ratelimit-remaining") === "0") {
-      throw bad(`${upstream} rate limit reached - retry shortly`, 503);
+      throw outage(`${upstream} rate limit reached - retry shortly`, 503);
     }
     throw bad(`${upstream} refused the request (HTTP 403)`, 502);
   }
+  if (res.status >= 500) throw outage(`${upstream} error (HTTP ${res.status})`, 502);
   if (!res.ok && res.status !== 404) throw bad(`${upstream} error (HTTP ${res.status})`, 502);
   let data = null;
   try { data = await bodyUnderDeadline(res.json(), ctx); } catch (err) {
