@@ -43,7 +43,7 @@ import { ledgerShell, ledgerFooterCompact, esc, breadcrumbNav, HOME_CRUMB } from
 import { sanitizeReportProse } from "./report-grounding.js";
 import { stateDbEnabled, stateDbSchema, stateQuery, records, leased } from "./state-db.js";
 import { payerFromRequest } from "./payer.js";
-import { createLimiter, retryAfterSecondsOf } from "./rate-limit.js";
+import { createLimiter, limiterKey, retryAfterSecondsOf } from "./rate-limit.js";
 import { onResponseEnd } from "./hangup-settlement.js";
 import { allowanceOf } from "./allowance-state.js";
 import { brandMarkTile, CARD_ART_VERSION } from "./brand-mark.js";
@@ -244,7 +244,7 @@ const createLimit = createLimiter("answer-share", { perMin: Math.max(1, Math.cei
 const shareKeyOf = (req) => payerFromRequest(req)
   || (req?.mppTempoSender ? `tempo:${req.mppTempoSender}` : null)
   || (req?.creditsKeyId ? `credits:${req.creditsKeyId}` : null)
-  || `ip:${req?.ip || "?"}`;
+  || `ip:${limiterKey(String(req?.ip || "?"))}`;
 
 const RESERVATION = Symbol("a402.answerShare");
 

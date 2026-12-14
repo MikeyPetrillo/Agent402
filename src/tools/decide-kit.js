@@ -10,6 +10,7 @@
 //
 // Listed only when DECIDE_SERVICE_URL and DECIDE_INTERNAL_TOKEN are set.
 
+import { limiterKey } from "../rate-limit.js";
 import { minOf } from "../spread-safe.js";
 import { runInAbortableScope, drainSignal, clientGoneSignal } from "../drain-abort.js";
 import { setActualCharge, chargesActualSpend } from "../actual-charge.js";
@@ -96,7 +97,7 @@ function fileGaps(gaps, req) {
 
 // Keyed like the router's spend guard: signed payer, else the verified Tempo
 // sender, else the client ip, so no caller is unkeyed.
-const payerOf = (req) => (req ? payerFromRequest(req) || (req.mppTempoSender ? `tempo:${req.mppTempoSender}` : null) || (req.creditsKeyId ? `credits:${req.creditsKeyId}` : null) || (req.ip ? `ip:${req.ip}` : null) : null);
+const payerOf = (req) => (req ? payerFromRequest(req) || (req.mppTempoSender ? `tempo:${req.mppTempoSender}` : null) || (req.creditsKeyId ? `credits:${req.creditsKeyId}` : null) || (req.ip ? `ip:${limiterKey(String(req.ip))}` : null) : null);
 // Runs fn(settledOk) once the paid response's settlement outcome is known,
 // including a client that hung up after the handler answered (the server
 // resolves __onSettled through hangup-settlement's onSettleOutcome).
@@ -505,7 +506,7 @@ export function makeExecuteHandler({ ledger, getCatalog, bookUnspent = async (ro
   const settleHold = (runId, holdId, amountUsd) => afterSpend(`${amountUsd > 0 ? "settle" : "drop"} hold ${runId}`, "settleSellerHold", { holdId, amountUsd }, () => ledger.settleSellerHold(holdId, amountUsd));
   // A re-plan that ran the planner and whose request then ended in a 4xx
   // (never settled) is counted against the payer (src/decide/replan-guard.js).
-  const replanKey = (req) => payerOf(req) || String(req?.ip || "anonymous");
+  const replanKey = (req) => payerOf(req) || (req?.ip ? limiterKey(String(req.ip)) : "anonymous");
   return async function executeHandler(input, req) {
     const mark = { replanRan: false };
     try {

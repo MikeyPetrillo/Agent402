@@ -29,6 +29,12 @@
 //     charged-but-not-served line);
 //   - a call asking for a share link takes no grant, settles, and its link
 //     is written.
+// Boot D (switch on, two grants per address a day, a roomy daily cap):
+//   - ATTACK: eight new wallets from eight addresses inside one IPv6 /64 take
+//     the per-address count once (the /64 is one address, as every limiter
+//     reads it); the rest settle normally;
+//   - CONTROL: another /64 has its own count; an IPv4 address takes exactly
+//     its count, as before, and the next IPv4 address its own.
 // With STATE_DATABASE_URL set, boot B runs on the state database in a schema
 // of its own (dropped afterwards), and a served grant is also a record there.
 // Requires REDIS_URL (under CI a missing one fails).
@@ -181,7 +187,7 @@ const allowanceCounts = async (base, want, { deadlineMs = 10_000 } = {}) => {
 
 const redis = createClient({ url: REDIS });
 await redis.connect();
-let A = null, Bt = null, C = null;
+let A = null, Bt = null, C = null, D = null;
 try {
   // ---------------- Boot A: switch off ----------------
   A = await boot({ FIRST_CALL_ALLOWANCE: "", FIRST_CALL_ALLOWANCE_SLUGS: "hash" });
@@ -462,11 +468,41 @@ globalThis.fetch = async (input, init) => {
     if (link) await waitUntil(async () => (page = await fetch(link)).status === 200, { stepMs: 100 });
     ok(Boolean(link) && page?.status === 200, `and the share link it hands out is written inside the 60 s deadline (${page?.status})`);
   }
+  C.proc.kill("SIGKILL"); C = null;
+
+  // ---------------- Boot D: the per-address count by network ----------------
+  D = await boot({
+    FIRST_CALL_ALLOWANCE: "on", FIRST_CALL_ALLOWANCE_SLUGS: "hash",
+    FIRST_CALL_ALLOWANCE_DAILY_USD: "1", FIRST_CALL_ALLOWANCE_IP_PER_DAY: "2",
+    HANGUP_FORGIVE: "off",
+  });
+  {
+    const run = async (ips, tag) => {
+      let g = 0, settledHere = 0;
+      for (let i = 0; i < ips.length; i++) {
+        const s0 = settles;
+        const r = await payCall(D.B, "hash", wallet(tag + i), { ip: ips[i] });
+        if (r.status === 200 && granted(r)) g++;
+        else if (r.status === 200 && settles === s0 + 1) settledHere++;
+      }
+      return { g, settledHere };
+    };
+    const in64 = Array.from({ length: 8 }, (_, i) => `2001:db8:fca:1:${(i * 4099).toString(16)}:${(i * 7).toString(16)}::${(i + 1).toString(16)}`);
+    const a = await run(in64, 0xd100);
+    ok(a.g === 2 && a.settledHere === 6, `ATTACK: 8 new wallets from 8 addresses inside one IPv6 /64 take ${a.g} grants (the per-address 2); the other ${a.settledHere} settle normally`);
+    const b = await run(["2001:db8:fca:2::1", "2001:db8:fca:2::2"], 0xd200);
+    ok(b.g === 2, `CONTROL: another /64 has its own count (${b.g} of 2 granted)`);
+    const c = await run(["10.13.0.1", "10.13.0.1", "10.13.0.1"], 0xd300);
+    ok(c.g === 2 && c.settledHere === 1, `CONTROL: one IPv4 address takes its 2 as before (${c.g} granted, ${c.settledHere} settled)`);
+    const d = await run(["10.13.0.2"], 0xd400);
+    ok(d.g === 1, `CONTROL: the next IPv4 address has its own count (${d.g} granted)`);
+  }
 } catch (e) {
   failed++;
   console.error("FAIL -", e?.stack || e);
 } finally {
-  if (failed) for (const l of (C || Bt || A)?.log?.slice(-40) || []) console.error("  server:", l);
+  if (failed) for (const l of (D || C || Bt || A)?.log?.slice(-40) || []) console.error("  server:", l);
+  D?.proc.kill("SIGKILL");
   A?.proc.kill("SIGKILL");
   C?.proc.kill("SIGKILL");
   Bt?.proc.kill("SIGKILL");

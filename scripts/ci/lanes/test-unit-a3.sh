@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (39 scripts, one process each)
+# @step 1: Offline suites (40 scripts, one process each)
 # /api/route neutral cross-seller router envelope (per-row shape, include filter, missing-query)
 t node scripts/test-route-envelope.js
 # Tool correctness regressions (20 wrong-answer bugs from the review; boots free-mode, TZ=UTC)
@@ -82,6 +82,8 @@ t node scripts/test-claude-directory-page.js
 t node scripts/test-credits-description.js
 # Class guard, per-key limits: every spelling of an address or mailbox is one key, every limiter in src/ registered with its identity, and the limiters batches 6 and 7 touched hold their bound rotated across a /64, a /48, mailbox spellings and payment headers, sequentially and in parallel (offline, bare express, port 0)
 t node scripts/test-limiter-identity.js
+# Class guard, per-address keys: no key in src/ is built from the raw client address (a template, a Map, a counter or digest) unless folded through limiterKey, every handoff that keys on an address inside folds it, and the cheap ones are driven rotated across a /64 with another /64 and IPv4 as controls (offline)
+t node scripts/test-address-key-fold.js
 
 # @step 2: Offline suites (61 scripts, one process each)
 # /llms.txt content lock (tool count + discovery URLs + PoW/MCP/wallet signals)

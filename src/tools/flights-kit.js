@@ -27,6 +27,7 @@
 // fails is not paid, so the next seller is tried only when the failed attempt
 // never committed a payment; one that took the money and then failed ends the
 // call (uncharged to the buyer) rather than paying a second seller.
+import { limiterKey } from "../rate-limit.js";
 import { maxOf, minOf } from "../spread-safe.js";
 import { markUntrusted } from "./provenance.js";
 import { evmCredentialBudgetMs, evmCredentialSettleableMs, evmSellerSignBy, EVM_SELLER_ALLOWANCE_MS } from "../evm-validity.js";
@@ -285,7 +286,7 @@ export function buildFlightTools({ sellers, pay, now = () => Date.now(), maySpen
     const worst = maxOf(list.map((x) => x.maxUsd));
     return async (input, req) => {
       const params = kind === "search" ? validateSearch(input, now()) : validateStatus(input, now());
-      const spendPayer = payerFromRequest(req) || (req?.mppTempoSender ? `tempo:${req.mppTempoSender}` : null) || (req?.ip ? `ip:${req.ip}` : null);
+      const spendPayer = payerFromRequest(req) || (req?.mppTempoSender ? `tempo:${req.mppTempoSender}` : null) || (req?.ip ? `ip:${limiterKey(String(req.ip))}` : null);
       const allowed = await reserve(spendPayer, worst, { chain: "base" });
       if (!allowed?.ok) {
         throw Object.assign(bad(allowed?.code === "wallet_daily_ceiling"

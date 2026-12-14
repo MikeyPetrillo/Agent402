@@ -31,6 +31,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { decodeBolt11, paymentHashOfPreimage } from "./bolt11.js";
 import { usdToSats } from "./btc-usd-rate.js";
+import { limiterKey } from "./rate-limit.js";
 import { lightningMinPriceUsd, lightningInvoiceExpirySeconds, lightningMintBudget, lightningSweepHighUsd } from "./lightning-config.js";
 import { walletErrorClass } from "./lightning-wallet.js";
 import { isHeldRow } from "./lightning-invoices.js";
@@ -109,7 +110,9 @@ export function createMintBudget({ perIpPerMin, perMin, now = () => Date.now(), 
   };
   const sharedOk = shared && typeof shared.windowAdd === "function" && typeof shared.windowRemove === "function";
   return {
-    async take(ip) {
+    async take(rawIp) {
+      // Per client address as limiterKey reads it (an IPv6 /64 is one client).
+      const ip = limiterKey(String(rawIp || "-"));
       const t = now();
       if (!local(ip, t)) return false;
       if (sharedOk) {

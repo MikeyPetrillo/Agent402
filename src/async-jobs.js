@@ -39,6 +39,7 @@ import { randomBytes } from "node:crypto";
 import { secretEqual } from "./secret-equal.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 import { carriesPaymentAttempt } from "./payment-attempt.js";
+import { limiterKey } from "./rate-limit.js";
 import { NOT_CHARGED } from "./not-charged.js";
 import { PUSH_FAILURE_NOTE, PUSH_UNCLAIMED_OWED_NOTE, PUSH_UNCLAIMED_NOTE } from "./push-refusal-body.js";
 import { SETTLED_FIRST_FAILURE_NOTE } from "./settle-first-body.js";
@@ -207,7 +208,8 @@ export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store,
     // a request that could not settle anything.
     if (!carriesPaymentAttempt(req)) return next();
     if (store.atCapacity()) return res.status(503).set("Retry-After", "30").json({ error: "async_capacity", hint: pushException(req, `Too many jobs are running right now. Retry in a minute, or send the call with Prefer: wait=<seconds> (the route's maxSeconds) instead of Prefer: respond-async to wait for the answer on this connection. ${NOT_CHARGED}`) });
-    const ip = String(req.ip || "");
+    // Per client address as limiterKey reads it (an IPv6 /64 is one client).
+    const ip = limiterKey(String(req.ip || ""));
     if ((perIp.get(ip) || 0) >= maxPerIp) return res.status(429).set("Retry-After", "30").json({ error: "async_jobs_per_client", hint: pushException(req, `At most ${maxPerIp} jobs may run at once per client. Collect a finished one first. ${NOT_CHARGED}`) });
 
     // A job-done notice (src/job-notify.js): the URL is checked before the
@@ -344,5 +346,5 @@ export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store,
     return res.json(doc);
   }
 
-  return { middleware, statusHandler, loopbackToken, activeFor: (ip) => perIp.get(ip) || 0 };
+  return { middleware, statusHandler, loopbackToken, activeFor: (ip) => perIp.get(limiterKey(String(ip ?? ""))) || 0 };
 }
