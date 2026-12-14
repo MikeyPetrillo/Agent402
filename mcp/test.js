@@ -393,6 +393,11 @@ const text = (result) => result.content?.map((c) => (c.type === "text" ? c.text 
   const dear = await sign({ ...ink, amount: "50000" });
   check(dear.signed.length === 0 && dear.refused[0]?.reason === "over-allowance", "an Ink accept at $0.05 is refused under a $0.01 allowance");
   check(parseNetworkPrefs("ink").join() === "eip155:57073", "ink maps to CAIP-2");
+  const { networkHintOf, NETWORK_HINT_HEADER } = await import("./networks.js");
+  check(NETWORK_HINT_HEADER === "X-Agent402-Network", "the network hint header's name");
+  check(networkHintOf("Celo, base", { evm: true }) === "celo" && networkHintOf("eip155:42220") === "eip155:42220", "the hint is the first AGENT402_NETWORKS entry (a chain name lowercase, an id as given)");
+  check(networkHintOf("", { evm: false, solana: true }) === "solana" && networkHintOf("", { evm: true, solana: true }) === null && networkHintOf("", { evm: true }) === null, "with no preference: Solana when it is the only wallet, else no hint");
+  check(networkHintOf("x".repeat(81)) === null && networkHintOf("<b>,base") === null, "a value that is not a chain name or an id is never sent");
 }
 
 // 0d) The wallet path checks what it signs. A loopback seller records every
@@ -413,7 +418,7 @@ const text = (result) => result.content?.map((c) => (c.type === "text" ? c.text 
   const stub = createServer((req, res) => {
     req.resume();
     const u = new URL(req.url, "http://stub");
-    if (u.pathname === "/api/probe") hints.push({ wallet: req.headers["x-agent402-wallet"] ?? null, proof: req.headers["x-agent402-wallet-proof"] ?? null });
+    if (u.pathname === "/api/probe") hints.push({ wallet: req.headers["x-agent402-wallet"] ?? null, proof: req.headers["x-agent402-wallet-proof"] ?? null, network: req.headers["x-agent402-network"] ?? null });
     else if (req.headers["x-agent402-wallet"] || req.headers["x-agent402-wallet-proof"]) hintedElsewhere.push(u.pathname);
     const send = (status, body, headers = {}) => { res.writeHead(status, { "content-type": "application/json", ...headers }); res.end(JSON.stringify(body)); };
     if (u.pathname === "/api/pricing") return send(200, { endpoints: [{ slug: "probe", method: "GET", path: "/api/probe", price: "$0.001", description: "probe", category: "util", computePayable: false }] });
@@ -450,6 +455,13 @@ const text = (result) => result.content?.map((c) => (c.type === "text" ? c.text 
     const signer = m ? await recoverMessageAddress({ message: `Agent402 returning-wallet price\nhost: 127.0.0.1\nroute: GET /api/probe\nwallet: ${wallet.toLowerCase()}\ntime: ${m[1]}`, signature: m[2] }).catch(() => null) : null;
     if (signer !== wallet || Math.abs(Number(m[1]) - Date.now() / 1000) > 60 || !hints.every((h) => h.proof === hints[0].proof)) fail(`the paid call carries X-Agent402-Wallet-Proof signed by that wallet for this host and route, resent on the signed retry (${JSON.stringify(hints)}, signer ${signer})`);
     if (hintedElsewhere.length) fail(`the wallet hint is sent on the paid route only (also on ${hintedElsewhere.join(", ")})`);
+    if (hints.some((h) => h.network !== null)) fail(`with no AGENT402_NETWORKS and an EVM key the paid call names no network (${JSON.stringify(hints)})`);
+    hints.length = 0;
+    env.AGENT402_NETWORKS = "base";
+    const named = await callOnce({ amount: "1000" });
+    delete env.AGENT402_NETWORKS;
+    if (named.isError || hints.length < 2 || !hints.every((h) => h.network === "base")) fail(`with AGENT402_NETWORKS=base every request of the paid call carries X-Agent402-Network: base (${JSON.stringify(hints)}, ${text(named).slice(0, 200)})`);
+    values.length = 1;
     const split = await callOnce({ amount: "1000", maxAmountRequired: "500000000" });
     if (!split.isError || values.length !== 1 || !/Refused without paying/.test(text(split))) fail(`an accept whose amount fields differ is not signed (${JSON.stringify(values)}, ${text(split).slice(0, 200)})`);
     const over = await callOnce({ amount: "1000" }, ["--import", preload]);

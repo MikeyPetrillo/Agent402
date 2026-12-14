@@ -51,7 +51,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { quoteOf, guardSigning, signedExpirySeconds, MAX_VALIDITY_SECONDS, knownAsset } from "./known-assets.js";
 import { sessionMode as sessionModeOf, otherServersHeld } from "./mpp-session-pay.js";
 import { exactBeforeUpto, unpayableSchemes, uptoClientOf, DEFAULT_BASE_RPC_URL, permit2ApprovalMissing, sponsoredPermitOf, signedSchemes, ownUptoUsd, receiptKeysLoader, OWN_RECEIPT_HEADER } from "./x402-schemes.js";
-import { parseNetworkPrefs, withNetworkPreference, distrustFetch } from "./networks.js";
+import { parseNetworkPrefs, withNetworkPreference, distrustFetch, networkHintOf, NETWORK_HINT_HEADER } from "./networks.js";
 import { fetchDiscovery, discoveryFailure, getDiscoveryJson } from "./discovery.js";
 import { awaitJob, shouldRequestAsync, AsyncJobPendingError, DEFAULT_ASYNC_TIMEOUT_MS, jobState } from "./async-job.js";
 import { solvePowAsync } from "./pow-solver.js";
@@ -707,6 +707,16 @@ async function walletHintHeaders(tool) {
   } catch { return {}; }
 }
 
+// The network this buyer pays on, named on every paid call in the
+// X-Agent402-Network header (./networks.js networkHintOf: the first
+// AGENT402_NETWORKS entry, else Solana when that is the only wallet), so a
+// server that tailors its 402 leads with that network's accepts. A preference
+// only; never sent on a free call.
+function networkHintHeaders() {
+  const v = networkHintOf(process.env.AGENT402_NETWORKS, { evm: Boolean(AGENT_KEY), solana: Boolean(SOLANA_AGENT_KEY) });
+  return v ? { [NETWORK_HINT_HEADER]: v } : {};
+}
+
 /** The viem account for AGENT_KEY, or walletKeyError. */
 function evmAccount(privateKeyToAccount) {
   const key = normalizeEvmKey(AGENT_KEY, AGENT_KEY_NAME);
@@ -1155,7 +1165,7 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
       let hintHeaders = {};
       try {
         const payFetch = await getPayFetch();
-        hintHeaders = await walletHintHeaders(tool);
+        hintHeaders = { ...(await walletHintHeaders(tool)), ...networkHintHeaders() };
         const first = await signCtx.run(entry, () => payFetch(url, { ...paidInit, headers: { ...init.headers, ...asyncHeaders, ...hintHeaders } }));
         if (isRedirect(first)) {
           // A signature already sent leaves that payment's outcome unknown, so

@@ -64,6 +64,17 @@ ceiling. The field is not signed, so an echoed accept that carries no `outputSch
 from an earlier 402, still matches when every other term is the same: a payment signed just
 before a release that changed a route's output schema is accepted.
 
+### Naming your wallet's network
+
+A request may name the network its wallet pays on in the `X-Agent402-Network` header: a chain
+name in lowercase, such as `celo` or `solana`, or a CAIP-2 id such as `eip155:42220`. The 402 then lists that network's
+accepts first, and keeps one that the 16-accept limit would leave out of the standard 402. It
+is a preference only: prices, payees and every other term are the same, a payment on that
+network verifies as on any other, and a header that names no network the route offers is
+ignored (the 402 is the standard one). Every 402 varies on the header. `agent402-client`
+(`network`, or the first network `withNetworkPreference` names) and `agent402-mcp` (the first
+`AGENT402_NETWORKS` entry) send it on paid calls.
+
 ### A small header limit
 
 A client whose parser caps one header line near 8 KB (Python aiohttp's default `max_line_size`
