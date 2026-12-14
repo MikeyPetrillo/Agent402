@@ -27,6 +27,10 @@ Older releases, v2.11.0 and earlier, are in
   stray last word, a code phrase in a sentence breaks at its spaces only, a
   code name keeps its closing mark, and a row of items written with a dot keeps
   each item whole.
+- A tool name's tier or wire in parentheses breaks as one unit, and names in
+  one row of cards break alike. The docs contents toggle sits in the docs
+  navigation with the list it opens, whose column holds each page name on one
+  line.
 
 ## v2.28.4 - 2026-12-13
 
