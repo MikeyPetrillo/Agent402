@@ -269,6 +269,24 @@ try {
     ok(failedRunSummary(500, null) === "The call ended with HTTP 500. Nothing was charged." && failedRunSummary(500, "text") === "The call ended with HTTP 500. Nothing was charged." && /Nothing was charged/.test(failedRunSummary(500, { details: "x" })), "a body that is no object, or whose details is none, reads as before");
   }
   ok(fac.settle === s2, `a failed run settles nothing (settles ${fac.settle - s2})`);
+  {
+    // 2a. The same failure on a job created through the CDN (its CF-Ray
+    // marker): the record reads as the synchronous call through the CDN does,
+    // 503 with originalStatus (src/cdn-status-remap.js); nothing settles.
+    const s2c = fac.settle; up.failNext = true;
+    const jc = await (await post({ prefer: "respond-async", "x-forwarded-for": "10.9.0.23", "cf-ray": "8f00000000000003-IAD", "payment-signature": credential(wallet(23)) })).json();
+    await waitFor(async () => ["succeeded", "failed"].includes((await job(jc.statusUrl)).state));
+    const gc = await job(jc.statusUrl);
+    const orig = g2.error?.httpStatus;
+    ok([502, 504].includes(orig), `the direct job records the run's own ${orig}`);
+    ok(gc.status === "failed" && gc.error?.httpStatus === 503 && gc.error?.originalStatus === orig && gc.error?.body?.originalStatus === orig && gc.error?.headers?.["x-agent402-original-status"] === String(orig),
+      `a job made through the CDN records the failed run as 503 with originalStatus ${orig}, as a synchronous call through the CDN reads it (${JSON.stringify(gc.error).slice(0, 220)})`);
+    ok(/^The call ended with HTTP 503\. Nothing was charged\./.test(gc.message || "") && fac.settle === s2c, `and says not charged, with nothing settled (${gc.message})`);
+    const { responseFromJob } = await import("../client/async-job.js");
+    const rebuilt = responseFromJob(gc);
+    const rebuiltBody = await rebuilt.json();
+    ok(rebuilt.status === 503 && rebuilt.headers.get("x-agent402-original-status") === String(orig) && rebuiltBody.originalStatus === orig, `the client rebuilds that job as the same 503 (${rebuilt.status})`);
+  }
 
   // 2b. An absolute-form request target ("POST http://host/route") matches the
   // route by its path but cannot be replayed to this host: it is refused 400

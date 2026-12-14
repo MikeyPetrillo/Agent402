@@ -86,5 +86,6 @@ The long routes (report products, video, the slow media tiers) take x402 exact o
 - 502, 503, 504 with `attribution: "ours"`: our side: our time limit passed (`hint: "our-deadline"` or `"budget-spent"`), our DNS lookup failed (`"our-egress"`), the source refused our own key (`"our-key"`), our own allowance or pacing (`"our-allowance"`, `"our-pacing"`), or a defect in our own code (`"internal"`); `hint: "smaller-input"` means an input this long outlasts the limit. Retry the same call, or send a shorter input when the hint says so.
 - 502, 503 with `attribution: "unknown"` and `hint: "connect-failed"`: the connection to a source failed before any answer (refused, reset or unreachable), and nothing shows which side failed; retry the same call later.
 - 504 with `hint: "source-timeout"` or `"source-unreachable"` (`attribution: "unknown"`): a URL you supplied did not answer within our limit, or could not be connected to; check the URL, or retry.
+- A 502 or 504 arrives as a 503 with `originalStatus` (502 or 504) in the body and the `X-Agent402-Original-Status` header; read the lines above by `originalStatus`.
 
 See also: [[Paying with x402]], [[Paying with MPP]], [[LLM Gateway (OpenAI /v1)|LLM-Gateway]], [[Agentic Finance]].

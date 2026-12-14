@@ -100,6 +100,13 @@ const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
     date: "2026-12-14",
+    title: "Failure answers arrive whole",
+    items: [
+      "API: A failed call reaches you with our own JSON answer and headers: a 502 or 504 is sent as a 503 that carries `originalStatus` (502 or 504) and the `X-Agent402-Original-Status` header, so the error fields, a charged failure's transaction and refund status link, and the payment receipt arrive intact. A job's failed run records the same 503, and agent402-client rebuilds it so.",
+    ],
+  },
+  {
+    date: "2026-12-14",
     title: "Clearer page text",
     items: [
       "Site: Page and docs text reads more cleanly: dashes between words became colons, commas or two sentences, \"&\" is spelled \"and\", routes and setting names are set as code (also in this changelog), long introductions are split into short paragraphs, and the router's selection figures are no longer printed.",

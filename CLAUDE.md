@@ -194,7 +194,8 @@ LLC: credit the entity, never a personal name.
   this process starts to the SEC's hosts), `src/tools/lookback-stats.js` (the statistics the
   price-history tools answer in place of a source's series).
 - `src/paid-answer-contract.js` (a named list of tools whose answer fields are stated in the 402 and the
-  connector and checked on a route call: one that misses them answers 502 before settlement; off unless
+  connector and checked on a route call: one that misses them answers 502 before settlement (503 with
+  `originalStatus` through the CDN, `src/cdn-status-remap.js`); off unless
   `PAID_ANSWER_CONTRACT=on`), `src/spend-statement.js` (`/api/spend-statement`: a buyer's own paid calls,
   signed with the receipt key, for a credits key, a wallet session or a one-time EVM wallet signature; reads only),
   and catalog fingerprints in `src/mcp-fingerprints.js` (`/api/tool-fingerprints`, beside the connector's).
@@ -206,6 +207,11 @@ LLC: credit the entity, never a personal name.
   final answer; domain, reason and dates only),
   `src/payer-checks.js` (a `purpose=pay` seller lookup counted with a one-way digest of the install id;
   `scripts/test-default-payer.js`).
+- `src/cdn-status-remap.js` (mounted first): the CDN replaces an origin 502 or 504 with its own page, so on a
+  request it carried (`req.viaCdn` or CF-Ray; never our own loopback replays) a 502 or 504 is sent as 503 with
+  `originalStatus` in a JSON body and `X-Agent402-Original-Status`; only the head on the socket changes, and
+  `res.statusCode` reads the handler's status again for every reader in the process (`CDN_STATUS_REMAP`
+  `all` or `off`; `scripts/test-cdn-status-remap.js`).
 - `src/status.js`, `src/status-store.js`: `/status`, measured from outside production.
 - `src/solana-history-rpc.js` (Solana transaction reads: public lane first, keyed lane behind it),
   `src/solana-activity-store.js` (the activity scans' state across restarts),
@@ -610,6 +616,8 @@ if settlement then succeeds. We never declare the opt-in upfront payment flow: n
 payment flow. Anything that caches, credits or bills on handler status before settlement is
 unsafe: key it off the FINAL response (`res.on("finish")` with `res.statusCode === 200`). The
 idempotency cache, credits debit and refund ledger all follow this rule.
+Through the CDN a 502 or 504 leaves as 503 with `originalStatus` (`src/cdn-status-remap.js`); every
+in-process reader, these included, still reads the handler's 502 or 504 from `res.statusCode`.
 (`node_modules/@x402/express/dist/esm/index.mjs`.)
 **One exception, settle first** (`src/settle-first.js`; `GATEWAY_SETTLE_FIRST=off` removes it).
 Normal operation is unchanged: every buyer is served first and charged only on success. On the

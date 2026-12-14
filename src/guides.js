@@ -1371,6 +1371,12 @@ curl -s https://agent402.tools/v1/models \\
 | 502, 503 with \`attribution: "unknown"\` and \`hint: "connect-failed"\` | the connection to a source failed before any answer (refused, reset or unreachable), and nothing shows which side failed | retry the same call later; not charged on x402 |
 | 504 with \`hint: "source-timeout"\` or \`"source-unreachable"\` | a URL you supplied did not answer within our limit, or could not be connected to (\`attribution: "unknown"\`) | check that the URL is correct and publicly reachable, or retry; not charged on x402 |
 
+A 502 or 504 reaches you as a 503 that carries \`originalStatus\` (502 or
+504) in its JSON body and the \`X-Agent402-Original-Status\` header, with
+every other field and header as written, and a job whose run failed so
+records the same 503 in \`error\`: read the rows above by
+\`originalStatus\` when it is there.
+
 ${SETTLE_FIRST_SENTENCE}
 
 A 429 for a wallet whose balance does not cover its paid calls in flight

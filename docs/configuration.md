@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1324 variables in 128 groups.
+1325 variables in 128 groups.
 
 ## Contents
 
@@ -239,6 +239,7 @@ holds it.
 | `CDN_ORIGIN_SECRET` | Shared secret the CDN sends to the origin so a request that bypassed the CDN is recognized (a credential, set on the host). |  | `src/cdn-client-ip.js` |
 | `CDN_ORIGIN_UNAUTH_ALERT` | CDN origin unauth alert. | `100` | `src/cdn-client-ip.js` |
 | `CDN_PROXY` | on (or cloudflare) reads the client address from the CDN proxy headers instead of the connection. |  | `src/cdn-client-ip.js` |
+| `CDN_STATUS_REMAP` | How a 502 or 504 answer leaves the server (src/cdn-status-remap.js): unset sends it as 503 with originalStatus on every request the CDN carried, so the CDN passes our body and headers through; all does so for every request; off never does. |  | `src/cdn-status-remap.js` |
 | `CDN_SYNC_MAX_SECONDS` | CDN sync maximum, in seconds. |  | `src/cdn-sync-window.js` |
 
 ## CDP
@@ -981,7 +982,7 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `PAID_ANSWER_CONTRACT` | The paid answer contract (src/paid-answer-contract.js): on (exactly) states each listed tool's required answer fields in its 402 and the connector, and answers 502 instead of an answer that misses one; off by default. |  | `src/paid-answer-contract.js` |
+| `PAID_ANSWER_CONTRACT` | The paid answer contract (src/paid-answer-contract.js): on (exactly) states each listed tool's required answer fields in its 402 and the connector, and answers 502 (sent through the CDN as 503 with originalStatus) instead of an answer that misses one; off by default. |  | `src/paid-answer-contract.js` |
 | `PAID_TIMING_LOG` | Paid timing log. |  | `src/paid-phase-timing.js` |
 | `PAID_TIMING_WINDOW` | Paid timing window. |  | `src/paid-phase-timing.js` |
 

@@ -9,6 +9,15 @@ Older releases, v2.11.0 and earlier, are in
 
 ## Unreleased
 
+### 2026-12-14 (Failure answers arrive whole)
+API:
+- A failed call reaches you with our own JSON answer and headers: a 502 or
+  504 is sent as a 503 that carries `originalStatus` (502 or 504) and the
+  `X-Agent402-Original-Status` header, so the error fields, a charged
+  failure's transaction and refund status link, and the payment receipt
+  arrive intact. A job's failed run records the same 503, and agent402-client
+  rebuilds it so.
+
 ### 2026-12-14 (Clearer page text)
 Site:
 - Page and docs text reads more cleanly: dashes between words became colons,
