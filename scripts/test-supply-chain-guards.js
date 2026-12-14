@@ -32,10 +32,11 @@ const wf = expandedDeployWorkflow();
 
 // --- 1. token isolation ----------------------------------------------------
 // We now publish over OIDC, so normally there are ZERO token-bearing steps and
-// this section has nothing to check (section 4 asserts that absence). It stays
-// because the documented rollback re-adds a token: if that ever happens, the
-// isolation rule must still hold - a token may never share a step with code
-// execution, which is how the worm family harvests publish credentials.
+// this section has nothing to check (section 4 asserts that absence). No token
+// rollback exists (npm ends token publishing around January 2027); the section
+// stays as a backstop: should a token ever be bound again, the isolation rule
+// must still hold - a token may never share a step with code execution, which
+// is how the worm family harvests publish credentials.
 //
 // Matching is on a real `env:` binding only. An earlier version of this test
 // matched the token string anywhere in the step text, so it counted the

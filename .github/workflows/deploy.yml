@@ -4156,10 +4156,11 @@ jobs:
             if grep -q '_authToken' "$NPMRC"; then
               echo "removing _authToken line(s) so npm authenticates via OIDC"
               sed -i.bak '/_authToken/d' "$NPMRC"
-              # sed -i leaves $NPMRC.bak holding the ORIGINAL auth line. Empty
-              # today, but it would hold a real token under the documented
-              # NODE_AUTH_TOKEN rollback - and this job still runs a pinned
-              # third-party CLI (ClawHub) after this step. Delete it.
+              # sed -i leaves $NPMRC.bak holding the ORIGINAL auth line. It is
+              # empty here (no token rollback exists: npm ends token publishing
+              # around January 2027, so a token is never re-added), but this
+              # job still runs a pinned third-party CLI (ClawHub) after this
+              # step, so no copy of an auth line outlives it. Delete it.
               rm -f "$NPMRC.bak"
               echo "--- npmrc after ---"; sed -E 's/(=).*/\1<redacted>/' "$NPMRC"
             else
@@ -4172,8 +4173,9 @@ jobs:
           # Ask npm's OIDC exchange endpoint DIRECTLY what it thinks of our
           # trusted publisher. The CLI falls through to token auth silently
           # (ENEEDAUTH) whether the config is missing OR mismatched, which
-          # cannot tell us which - this can. Diagnostic only: never fails the
-          # step, and the exchanged token is not used to publish.
+          # cannot tell us which - this can. It fails the step only when a
+          # package with a new version to publish is refused (below); the
+          # exchanged token is never used to publish.
           if [ -n "$ACTIONS_ID_TOKEN_REQUEST_URL" ]; then
             IDTOK=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
               "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=npm:registry.npmjs.org" \
@@ -4225,7 +4227,10 @@ jobs:
                 printf "  %-28s HTTP %s  %-38s %s\n" "$PKG" "$CODE" "$VERDICT" "$PENDING"
                 if [ "$CODE" != "201" ]; then
                   case "$PENDING" in
-                    PENDING*) UNMATCHED_PENDING="$UNMATCHED_PENDING $PKG@$VER" ;;
+                    # Only a refusal (4xx) is a missing or mismatched trusted
+                    # publisher; a 5xx or no answer is the registry, and the
+                    # publish step itself still decides.
+                    PENDING*) case "$CODE" in 4??) UNMATCHED_PENDING="$UNMATCHED_PENDING $PKG@$VER" ;; *) echo "::warning::$PKG: the npm exchange answered HTTP $CODE, so its trusted publisher could not be read before the publish" ;; esac ;;
                     *) echo "::warning::$PKG has no matching npm trusted publisher. Nothing to publish right now, but its next version bump will fail to authenticate." ;;
                   esac
                 fi
@@ -4233,6 +4238,11 @@ jobs:
               if [ -n "$UNMATCHED_PENDING" ]; then
                 echo "::error::These packages have a NEW version to publish but no matching npm trusted publisher, so their publish step will fail:$UNMATCHED_PENDING"
                 echo "::error::Fix on npmjs.com (needs an owner + 2FA; a token cannot set it): package → Settings → Trusted Publisher → GitHub Actions, organization/repository MikeyPetrillo/Agent402, workflow file deploy.yml, environment 'agent402 / production' (with the spaces, exactly as the claim above prints it)."
+                # Stop before the first publish: the steps below publish one
+                # package at a time, so going on would ship the matched packages
+                # and fail on this one, a release split across versions.
+                rm -f /tmp/oidc-out.txt
+                exit 1
               fi
               # A successful exchange body is {"token":"npm_..."} - a live
               # short-lived publish credential. The gates moved to publish-gate,
