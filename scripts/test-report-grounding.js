@@ -15,6 +15,10 @@
 //   7. end to end: the recall kit with fetch stubbed (openFDA + the synthesis
 //      call), the report text unchanged and the field on the JSON
 //   8. the report viewer (jsdom) shows the note under the title
+//   9. names and dates in a cited sentence (checkCitedClaims): a right figure
+//      beside a wrong name is listed, a name the cited source writes another
+//      way (a possessive, a longer form) is not, and the research report
+//      carries the result in its grounding fields
 // No network and no paid upstream: every fetch and every name lookup is stubbed.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync, readdirSync } from "node:fs";
@@ -24,7 +28,7 @@ import { serverSource } from "./lib/server-source.js";
 import { waitUntil } from "./lib/wait-until.js";
 import {
   checkReportGrounding, extractClaims, groundingValues, combineGrounding, groundingNote, shownGroundingNote,
-  GROUNDING_CLAIM_CAP, GROUNDING_LIST_CAP,
+  GROUNDING_CLAIM_CAP, GROUNDING_LIST_CAP, checkCitedClaims, CITED_CLAIMS_CAP,
 } from "../src/report-grounding.js";
 import { oursMs } from "./lib/ours-clock.js";
 
@@ -939,6 +943,53 @@ for (const [kit, f] of Object.entries(KITS)) {
     ok(!/\]\(/.test(l) && !/^[a-z]+:/i.test(sourceUrlText(u, { inLink: true }).trim()), `a ${u.trim().slice(0, 10)} source renders as text (${l})`);
   }
   ok(sourceLink("t", "https://a.example/p(1)") === "[t](https://a.example/p%281%29)" && sourceLink("t", "HTTP://a.example/") === "[t](HTTP://a.example/)", "control: an http(s) source is a link");
+}
+
+// ------------------------------------------------------------ 9. names and dates in cited sentences
+{
+  const SRC = {
+    1: "Acme Corp reported revenue of $5.2 million in March 2025. Its chief executive, Jane Doe, credited demand in Europe.",
+    2: "Globex shipped the device on 2024-06-15 through the Federal Reserve Bank of Boston program.",
+  };
+  const text = (n) => SRC[n] ?? null;
+  const one = (prose) => checkCitedClaims(prose, text);
+  // The figure check alone passes a right number beside a wrong name.
+  const swapped = "Initech reported revenue of $5.2 million in March 2025 [1].";
+  ok(checkReportGrounding(swapped, SRC[1]).verdict === "ok", "control: the figure check passes the right number beside a wrong company");
+  const r1 = one(swapped);
+  ok(r1.checked === 1 && r1.unsupportedCount === 1 && r1.unsupported[0].missing.join() === "Initech" && r1.unsupported[0].sources.join() === "1", `right number, wrong entity: the name is listed against its source (${JSON.stringify(r1.unsupported)})`);
+  const para = one("Acme\u2019s chief executive Jane Doe pointed to Europe [1]. Acme's revenue was $5.2 million in March 2025 [1].");
+  ok(para.checked === 2 && para.unsupportedCount === 0, `a present entity paraphrased (possessive, a shorter form of Acme Corp) is not listed (${JSON.stringify(para.unsupported)})`);
+  const dates = one("Globex shipped it on June 15, 2024 [2]. Globex shipped it in May 2024 [2]. Acme reported in March 2025 [1].");
+  ok(dates.unsupportedCount === 1 && dates.unsupported[0].missing.join() === "May 2024", `a date is read against the cited source, an ISO date matching its written form (${JSON.stringify(dates.unsupported)})`);
+  const wrongSource = one("Jane Doe leads Globex [2].");
+  ok(wrongSource.unsupportedCount === 1 && wrongSource.unsupported[0].missing.join() === "Jane Doe", "a name found only in another source is listed for the source the sentence cites");
+  ok(one("Jane Doe leads Globex [1][2].").unsupportedCount === 0, "control: citing both sources, each name is found in one of them (no single-source split is asked)");
+  const ordinary = one("However, Revenue grew in Europe [1]. The report covers revenue. - **Acme** grew [1].");
+  ok(ordinary.unsupportedCount === 0 && ordinary.checked === 2, `a capitalized opening word the prose also writes in lowercase, and list markup, are not names (${JSON.stringify(ordinary)})`);
+  ok(one("Initech grew.").checked === 0 && one("Initech grew [7].").checked === 0, "a sentence with no tag, or a tag naming no source, is not read");
+  const capped = checkCitedClaims(Array.from({ length: CITED_CLAIMS_CAP + 50 }, (_, i) => `Initech${i} grew [1].`).join(" "), text);
+  ok(capped.checked === CITED_CLAIMS_CAP && capped.unsupported.length === GROUNDING_LIST_CAP, `the walk stops at the cap and the list at its own cap (${capped.checked}, ${capped.unsupported.length})`);
+  const boom = checkCitedClaims("Acme grew [1].", () => { throw new Error("x"); });
+  ok(boom.checked === 0 && boom.error, "never throws");
+  // End to end: the research report carries the result in its grounding fields.
+  process.env.OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY || "test-key-not-real";
+  const { RESEARCH_DEEP_TOOLS } = await import("../src/tools/research-deep-kit.js");
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    const reply = (content, annotations) => new Response(JSON.stringify({ choices: [{ message: { content, annotations }, finish_reason: "stop" }], usage: { cost: 0 } }), { status: 200, headers: { "content-type": "application/json" } });
+    if (String(url).includes("rerank")) return new Response(JSON.stringify({ results: [] }), { status: 200 });
+    if (body.response_format) return reply(JSON.stringify({ sub_questions: ["a", "b", "c"], outline: [] }));
+    if (body.plugins) return reply("Acme makes widgets.", [1, 2, 3].map((i) => ({ type: "url_citation", url_citation: { url: `https://src${i}.example/p`, title: `Source ${i}`, content: "Acme Corp was founded in 1999 and sells widgets." } })));
+    return reply("# Acme\n\nAcme was founded in 1999 [1]. Initech was founded in 1999 [2].");
+  };
+  try {
+    const tool = RESEARCH_DEEP_TOOLS.find((x) => x.slug === "research");
+    const out = await tool.handler({ query: "Who is Acme?", format: "json" }, null, { fetchBody: async () => ({ text: "" }) });
+    const g = out.grounding;
+    ok(g.verdict === "ok" && g.citedClaimsChecked === 2 && g.unsupportedClaimCount === 1 && g.unsupportedClaims[0]?.missing.join() === "Initech", `the research report's grounding lists the name its cited source does not support (${JSON.stringify(g.unsupportedClaims)})`);
+  } finally { globalThis.fetch = realFetch; }
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

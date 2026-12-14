@@ -342,6 +342,139 @@ export function checkReportGrounding(prose, grounding, { cap = GROUNDING_CLAIM_C
   }
 }
 
+// ---- Names and dates in a cited sentence, traced to the sources it cites ----
+// The figure check above reads the prose against all of the material. This
+// one reads each sentence that carries [n] tags against the text of the
+// sources it cites (the page text or snippet the model was given, never a
+// title or URL): a named entity (a capitalized name, an acronym, a mixed-case
+// product name) or a date (a month with its year, an ISO date, a year) that
+// none of the cited sources' text contains is listed. Deterministic, no
+// model: a name is matched word by word, case aside, so a source that writes
+// "Acme Corp" supports "Acme" and "Acme's"; a paraphrase that changes the
+// name itself ("the Fed" for "Federal Reserve") is listed, and the field
+// says it could not be traced, not that it is wrong.
+export const CITED_CLAIMS_CAP = 300;          // cited sentences read
+const CLAIM_WORDS_MAX = 200_000;              // words read from one source's text
+const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+const MONTH_OF = new Map(MONTHS.flatMap((m, i) => [[m, i], [m.slice(0, 3), i], ...(m === "september" ? [["sept", i]] : [])]));
+const DAYS = new Set(["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]);
+const NAME_JOINERS = new Set(["of", "de", "del", "la", "le", "du", "von", "van", "der", "and", "&", "for", "the"]);
+// Words that open a sentence or a list item in a capital without naming anything.
+const SENTENCE_WORDS = new Set(("a an the in on at by for from to of this that these those it its their there here however but and or as while when where with without despite although though both each some many most several other others such yet so also overall together unlike like after before during since until among across under over into per not no all any one two three four five first second third finally meanwhile instead moreover furthermore notably similarly further recent recently today currently according based key we our they he she you i if because than then thus therefore indeed only even still within beyond between through what which who how why whose whether nor neither either every another more less much few fewer larger smaller higher lower new older early late roughly about around nearly approximately almost over under up down is are was were be been has have had will would can could may might should must do does did yes no").split(" "));
+
+const wordsOf = (t, max = CLAIM_WORDS_MAX) => {
+  const out = [];
+  const re = /[\p{L}\p{N}]+/gu;
+  let m;
+  const src = String(t ?? "");
+  while ((m = re.exec(src)) && out.length < max) out.push(m[0]);
+  return out;
+};
+const isCapWord = (w) => /^\p{Lu}/u.test(w) || /^\p{Ll}+\p{Lu}/u.test(w);
+
+/** The named entities and dates a sentence states: { names: [[word...]], dates: [[word...]] }.
+ *  `lowerWords` is every word the prose writes in lowercase: a capitalized
+ *  word the prose also writes in lowercase ("Revenue" opening a sentence) is
+ *  an ordinary word, not a name. */
+function claimsOfSentence(sentence, lowerWords) {
+  const words = wordsOf(sentence, 400);
+  const names = [], dates = [];
+  const used = new Set();
+  // Dates first: a month name with a year (and a day), an ISO date, a year.
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i], lw = w.toLowerCase();
+    if (/^(?:19|20)\d\d$/.test(w)) {
+      const date = [w];
+      used.add(i);
+      for (let j = Math.max(0, i - 3); j < i; j++) {
+        const lj = words[j].toLowerCase();
+        if (MONTH_OF.has(lj) && isCapWord(words[j])) { date.unshift(MONTHS[MONTH_OF.get(lj)]); used.add(j); }
+        else if (/^\d{1,2}$/.test(words[j]) && Number(words[j]) <= 31 && (MONTH_OF.has((words[j - 1] || "").toLowerCase()) || MONTH_OF.has((words[j + 1] || "").toLowerCase()))) { date.push(String(Number(words[j]))); used.add(j); }
+      }
+      // ISO: 2025-03-05 reads as 2025, 03, 05.
+      if (/^\d{2}$/.test(words[i + 1] || "") && /^\d{2}$/.test(words[i + 2] || "") && Number(words[i + 1]) >= 1 && Number(words[i + 1]) <= 12) {
+        date.push(MONTHS[Number(words[i + 1]) - 1], String(Number(words[i + 2])));
+        used.add(i + 1); used.add(i + 2);
+      }
+      dates.push(date);
+    } else if (MONTH_OF.has(lw) && isCapWord(w)) used.add(i);
+  }
+  let run = [];
+  const flush = () => {
+    while (run.length && NAME_JOINERS.has(run[run.length - 1].toLowerCase())) run.pop();
+    const sig = run.filter((x) => !NAME_JOINERS.has(x.toLowerCase()));
+    if (sig.length) names.push(sig);
+    run = [];
+  };
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i], lw = w.toLowerCase();
+    if (used.has(i)) { flush(); continue; }
+    const cap = isCapWord(w) && /\p{L}/u.test(w) && w.length >= 2;
+    if (cap) {
+      const ordinary = (i === 0 || run.length === 0) && (SENTENCE_WORDS.has(lw) || lowerWords.has(lw));
+      if (ordinary || DAYS.has(lw)) { flush(); continue; }
+      run.push(w);
+    } else if (run.length && NAME_JOINERS.has(lw)) run.push(w);
+    else flush();
+  }
+  flush();
+  return { names, dates };
+}
+
+/** A source's words for the check: lowercased, a number also without its
+ *  leading zeros, and an ISO date (2025-03-05) also as its month's name. */
+function hayWords(t) {
+  const set = new Set();
+  for (const w of wordsOf(t)) { const l = w.toLowerCase(); set.add(l); if (/^\d+$/.test(l)) set.add(String(Number(l))); }
+  for (const m of String(t).slice(0, 4 * CLAIM_WORDS_MAX).matchAll(/\b(?:19|20)\d\d-(\d\d)-\d\d\b/g)) { const k = Number(m[1]); if (k >= 1 && k <= 12) set.add(MONTHS[k - 1]); }
+  return set;
+}
+const dateText = (parts) => [...parts.filter((p) => MONTH_OF.has(p)).map((m) => m[0].toUpperCase() + m.slice(1)), ...parts.filter((p) => /^\d{1,2}$/.test(p)), ...parts.filter((p) => /^\d{4}$/.test(p))].join(" ");
+
+/**
+ * The check. `prose` is what the model wrote; `sourceText(n)` answers the
+ * text of source n the model was given (null for a number that names no
+ * source). Answers { checked, unsupportedCount, unsupported: [{ sentence,
+ * missing, sources }] } (at most GROUNDING_LIST_CAP listed). Never throws: a
+ * failure inside answers checked 0 with `error`.
+ */
+export function checkCitedClaims(prose, sourceText, { cap = CITED_CLAIMS_CAP } = {}) {
+  try {
+    const text = String(prose || "").slice(0, PROSE_MAX_CHARS);
+    const lowerWords = new Set(wordsOf(text).filter((w) => /^\p{Ll}+$/u.test(w)));
+    const hayOf = new Map();
+    const hay = (n) => {
+      if (!hayOf.has(n)) {
+        const t = sourceText(n);
+        hayOf.set(n, typeof t === "string" ? hayWords(t) : null);
+      }
+      return hayOf.get(n);
+    };
+    const unsupported = [];
+    let checked = 0, unsupportedCount = 0;
+    for (const raw of text.split(/(?<=[.!?])\s+|\n+/)) {
+      if (checked >= cap) break;
+      const tags = [...new Set([...raw.matchAll(/\[(\d{1,3})\]/g)].map((m) => Number(m[1])))];
+      if (!tags.length) continue;
+      const sets = tags.map(hay).filter(Boolean);
+      if (!sets.length) continue;
+      const plain = raw.replace(/\[(\d{1,3})\]/g, " ").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^[\s>#*_\-+\d.)]+/, "").replace(/[*_`]/g, "");
+      const { names, dates } = claimsOfSentence(plain, lowerWords);
+      if (!names.length && !dates.length) continue;
+      checked++;
+      const inSources = (parts) => sets.some((set) => parts.every((p) => set.has(p.toLowerCase()) || (MONTH_OF.has(p) && [...MONTH_OF].some(([k, v]) => v === MONTH_OF.get(p) && set.has(k)))));
+      // A number in the sentence is matched without leading zeros too.
+      const missing = [...names.filter((n) => !inSources(n)).map((n) => n.join(" ")), ...dates.filter((d) => !inSources(d)).map(dateText)];
+      if (!missing.length) continue;
+      unsupportedCount++;
+      if (unsupported.length < GROUNDING_LIST_CAP) unsupported.push({ sentence: raw.trim().replace(/\s+/g, " ").slice(0, 240), missing: [...new Set(missing)].slice(0, 6), sources: tags });
+    }
+    return { checked, unsupportedCount, unsupported };
+  } catch (e) {
+    return { checked: 0, unsupportedCount: 0, unsupported: [], error: String(e?.message || e).slice(0, 120) };
+  }
+}
+
 /**
  * One result for a report stitched from several written parts (the ticker
  * pack: its own summary plus the dossier's and insider report's prose).

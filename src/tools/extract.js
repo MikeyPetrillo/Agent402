@@ -9,17 +9,17 @@ import { runHtml } from "./html-pool.js";
 /**
  * Turn raw HTML into a readable article object (markdown + metadata).
  */
-export async function htmlToArticle(html, finalUrl) {
-  return runHtml("article", { html, url: finalUrl }, Buffer.byteLength(String(html ?? "")));
+export async function htmlToArticle(html, finalUrl, { dates = false } = {}) {
+  return runHtml("article", { html, url: finalUrl, ...(dates ? { dates: true } : {}) }, Buffer.byteLength(String(html ?? "")));
 }
 
 /**
  * Extract the main readable content of a page as markdown.
  */
-export async function extractArticle(rawUrl) {
+export async function extractArticle(rawUrl, { dates = false } = {}) {
   await assertRobotsAllow(rawUrl);
   const { finalUrl, html } = await safeFetch(rawUrl);
-  return htmlToArticle(html, finalUrl);
+  return htmlToArticle(html, finalUrl, { dates });
 }
 
 /**
