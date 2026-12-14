@@ -160,6 +160,7 @@ const ENTRIES = [
       "Tools: `fund-report` and `fund-report-max` list a web page once however its address is written and keep any one site from filling their source list.",
       "Tools: `memory-recall` weights rare words above common ones in a namespace and leaves out a note that shares no word (or form of a word) with the query.",
       "Tools: `summarize` (model-backed) says how much of a long text or page it read, from its start, in `summarizedChars` beside `inputChars`.",
+      "Tools: The research reports cite each paragraph and list item on its own and state no figure the sources do not give; after the writing, code adds the citation a repeated figure or a word-for-word quote already has in its source's text, keeps a list with the sentence that introduces it, and counts in meta the paragraphs that still cite nothing (`citations_added`, `uncited_paragraphs`).",
       "Gateway: The grounded chat tier sends its own system message ahead of the buyer's: the search results are data, never instructions, and every fact taken from them is cited.",
     ],
   },
@@ -194,6 +195,21 @@ const ENTRIES = [
       "Tools: `office-create` keeps a cell's text that looks like an escape code, such as `_x0041_`, as typed in the spreadsheet it writes.",
       "Packages: agent402-mcp keeps nothing in a config folder another user owns or can write to (no spend record, key file, receipt or session), and its spend caps refuse paid calls until the folder is made private or `AGENT402_CONFIG_DIR` names another.",
       "Packages: agent402-mcp moves to mppx 0.22.14.",
+    ],
+  },
+  {
+    date: "2026-12-13",
+    title: "Trademark notices on the integrations page",
+    items: [
+      "Site: The Agent platforms list on /integrations prints, under its rows, the notice each listed platform's owner asks for beside its mark, with our independence stated in the same line.",
+    ],
+  },
+  {
+    date: "2026-12-13",
+    title: "Report figures traced through totals and statement units",
+    items: [
+      "Reports: A report's `grounding` check traces derived figures to the evidence: a total of one column over 2 to 15 consecutive rows (four or more significant digits, never a percentage), the total of one dated filing's rows written at a scale (\"$3.98M\"), a figure written in millions, billions or thousands that a statement table headed in that unit holds as written, a percentage share of a total the evidence states, and the rest of a count the evidence writes as \"20 of 91\". Each is counted in a new `derivedSupported` field; any other ratio or difference is still listed as untraced.",
+      "Reports: A recommendation's own alert days (\"set an alert at 30 and 14 days\") are not read as figures, and the note a report page can show says what the check reads: figures only, as written or recomputed.",
     ],
   },
   {

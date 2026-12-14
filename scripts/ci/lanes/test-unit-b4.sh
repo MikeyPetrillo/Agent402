@@ -419,6 +419,8 @@ t node scripts/test-research-subquestion-rerank.js
 t node scripts/test-research-retrieval.js
 # Research retrieval eval: recall and supported share, before and after, from the recorded fixture (offline)
 t node scripts/eval-research-retrieval.mjs
+# Research citation density: lists keep their lead-in, a figure's or quote's citation follows it, uncited paragraphs counted; the recorded research-max pair (offline)
+t node scripts/test-report-citations.js
 # github-repo on the Software Heritage archive: fields, nulls with reasons, no personal data, the pace (offline, stubbed)
 t node scripts/test-github-repo-swh.js
 # No catalog tool reads GitHub's API (scan, declared hosts, the rebuilt tools run with fetch recorded)

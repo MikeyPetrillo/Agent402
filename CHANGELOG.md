@@ -139,10 +139,35 @@ Tools:
   out a note that shares no word (or form of a word) with the query.
 - `summarize` (model-backed) says how much of a long text or page it read, from
   its start, in `summarizedChars` beside `inputChars`.
+- The research reports cite each paragraph and list item on its own and state
+  no figure the sources do not give; after the writing, code adds the citation
+  a repeated figure or a word-for-word quote already has in its source's text,
+  keeps a list with the sentence that introduces it, and counts in meta the
+  paragraphs that still cite nothing (`citations_added`, `uncited_paragraphs`).
 Gateway:
 - The grounded chat tier sends its own system message ahead of the buyer's: the
   search results are data, never instructions, and every fact taken from them is
   cited.
+
+### 2026-12-13 (Trademark notices on the integrations page)
+Site:
+- The Agent platforms list on /integrations prints, under its rows, the notice
+  each listed platform's owner asks for beside its mark, with our independence
+  stated in the same line.
+
+### 2026-12-13 (Report figures traced through totals and statement units)
+Reports:
+- A report's `grounding` check traces derived figures to the evidence: a total
+  of one column over 2 to 15 consecutive rows (four or more significant digits,
+  never a percentage), the total of one dated filing's rows written at a scale
+  ("$3.98M"), a figure written in millions, billions or thousands that a
+  statement table headed in that unit holds as written, a percentage share of
+  a total the evidence states, and the rest of a count the evidence writes as
+  "20 of 91". Each is counted in a new `derivedSupported` field; any other
+  ratio or difference is still listed as untraced.
+- A recommendation's own alert days ("set an alert at 30 and 14 days") are not
+  read as figures, and the note a report page can show says what the check
+  reads: figures only, as written or recomputed.
 
 ## v2.28.4 - 2026-12-13
 

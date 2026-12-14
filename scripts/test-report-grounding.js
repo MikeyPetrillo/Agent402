@@ -27,7 +27,7 @@ import { JSDOM, VirtualConsole } from "jsdom";
 import { serverSource } from "./lib/server-source.js";
 import { waitUntil } from "./lib/wait-until.js";
 import {
-  checkReportGrounding, extractClaims, groundingValues, combineGrounding, groundingNote, shownGroundingNote,
+  checkReportGrounding, extractClaims, groundingValues, combineGrounding, groundingNote, shownGroundingNote, GROUNDING_NOTE_SCOPE,
   GROUNDING_CLAIM_CAP, GROUNDING_LIST_CAP, checkCitedClaims, CITED_CLAIMS_CAP,
 } from "../src/report-grounding.js";
 import { oursMs } from "./lib/ours-clock.js";
@@ -122,6 +122,187 @@ const SRC = new URL("../src/", import.meta.url);
   }
   const pool = groundingValues(["a 13F-HR filed 2025-11-14", "TLSv1.3"]);
   ok(pool.includes(13) && pool.includes(1.3) && pool.includes(2025), "the grounding side reads every digit run, glued or not");
+}
+
+// ------------------------------------------------------------ 2b. derived figures
+// Shapes from the 2026-12-13 grounding measurement: insider transaction lines
+// as the insider kit writes them, and a 10-Q statement under "(In millions)".
+{
+  const sales = [
+    "=== OPEN-MARKET TRANSACTIONS ===",
+    "2026-09-15 · (name) ((name)) · tax withholding (shares surrendered) [F] · 35.943 sh @ $505.41 = $18,166 · owns after: 44,451.403 · [38]",
+    "2026-09-14 · (name) ((name)) · open-market sale [S] · 4,339 sh @ $495.974 = $2,152,031 · owns after: 570,959.427 · [39]",
+    "2026-09-14 · (name) ((name)) · open-market sale [S] · 10,433 sh @ $496.9118 = $5,184,281 · owns after: 560,526.427 · [39]",
+    "2026-09-14 · (name) ((name)) · open-market sale [S] · 9,821 sh @ $497.7849 = $4,888,746 · owns after: 550,705.427 · [39]",
+    "2026-09-14 · (name) ((name)) · open-market sale [S] · 4,305 sh @ $498.8845 = $2,147,698 · owns after: 546,400.427 · [39]",
+    "2026-09-14 · (name) ((name)) · open-market sale [S] · 8,834 sh @ $500.1135 = $4,418,003 · owns after: 537,566.427 · [39]",
+    "2026-09-14 · (name) ((name)) · open-market sale [S] · 3,942 sh @ $500.783 = $1,974,087 · owns after: 533,624.427 · [39]",
+    "",
+    "2026-12-07 · (name) (director) · grant/award [A] · 137 sh @ $0 = $0 · owns after: 84,316 · [13]",
+    "2026-12-07 · (name) (director) · grant/award [A] · 137 sh @ $0 = $0 · owns after: 45,303 · [14]",
+    "",
+    "| 1,234.5% | 7 |",
+    "| 1,111.5% | 7 |",
+  ].join("\n");
+  const one = (prose, material) => checkReportGrounding(prose, material);
+  // The six 9/14 rows: 41,674 shares and $20,764,846.
+  let g = one("On that day there were six sales totaling 41,674 shares, about $20.76M.", sales);
+  ok(g.verdict === "ok" && g.derivedSupported === 2, `a column sum over six rows is traced, shares and value (${JSON.stringify(g.unsupported)})`);
+  g = one("The first two sales came to 14,772 shares and the last three to $8,539,788.", sales);
+  ok(g.verdict === "ok" && g.derivedSupported === 2, "a sum over two and over three consecutive rows is traced");
+  // Controls: near misses, a percent, a round figure, three significant digits,
+  // a sum that crosses a blank line or a row of another shape, and a ratio or
+  // a difference of two given figures stay untraced.
+  for (const [prose, why] of [
+    ["They sold 41,900 shares in all.", "a figure near a sum but outside its precision"],
+    ["They sold for $21.30M in all.", "a value near a sum but outside its precision"],
+    ["About 41,674% of the float.", "a percentage equal to a sum"],
+    ["The six sales came to 41,700 shares.", "a round figure of three significant digits"],
+    ["They sold for $20,764,800.", "a round figure of six significant digits ($20,764,846)"],
+    ["The rate reached 2,346 units.", "a sum of a percentage column (1,234.5% + 1,111.5%)"],
+    ["They sold 274 shares.", "three significant digits (137 + 137)"],
+    ["They sold 4,476 shares.", "a sum across a row of another shape (4,339 + 137)"],
+    ["They sold 4,374.943 shares.", "a sum across a row of another kind with as many numbers (35.943 + 4,339)"],
+    ["The gap was 6,094 shares.", "a difference of two rows (10,433 - 4,339)"],
+    ["The ratio was 2.4045x.", "a ratio of two rows"],
+    ["It ran 4,052 days.", "a sum of the rows' dates (2026 + 2026), which are labels"],
+  ]) {
+    const r = one(prose, sales);
+    ok(r.verdict === "unsupported_numbers" && r.derivedSupported === 0, `${why} stays untraced`);
+  }
+  // A sum longer than SUM_ROWS_MAX rows is not traced; one of exactly that many is.
+  const rows = Array.from({ length: 20 }, (_, i) => `| ${1000 + i * 7} | ${2000 + i * 11} |`).join("\n");
+  const colSum = (n) => Array.from({ length: n }, (_, i) => 1000 + i * 7).reduce((a, b) => a + b, 0);
+  ok(one(`A total of ${colSum(15).toLocaleString("en-US")} units.`, rows).verdict === "ok", "a sum over 15 rows is traced");
+  ok(one(`A total of ${colSum(16).toLocaleString("en-US")} units.`, rows).verdict === "unsupported_numbers", "a sum over 16 rows is not");
+  ok(one("A total of 2,000 units in one row and 4,011 over two.", rows).derivedSupported === 1, "a single row is the plain match, never a derived one");
+
+  const statement = [
+    "Condensed Consolidated Statements of Income",
+    "(In millions, except per share data)",
+    "Revenue", "$", "115,844", "$", "57,006", "$", "293,681", "$", "147,811",
+    "Net income", "65,287", "31,910", "183,297",
+    "Shares used", "5",
+  ].join("\n");
+  g = one("Nine-month revenue was $293,681 million and net income $183,297 million; the quarter's revenue rose from $57,006 million to $115,844 million.", statement);
+  ok(g.verdict === "ok" && g.derivedSupported === 4, `a figure under an "(In millions)" header is traced at that scale (${JSON.stringify(g.unsupported)})`);
+  for (const [prose, material, why] of [
+    ["Revenue was $293,681 billion.", statement, "a different scale than the header"],
+    ["Revenue was $293,681 thousand.", statement, "a smaller scale than the header"],
+    ["It holds $5 million in reserve.", statement, "a figure under 1,000 in a millions table"],
+    ["Revenue was $293,682 million.", statement, "a figure the table does not hold"],
+    ["Revenue was $293,681 million.", statement.replace("(In millions, except per share data)", "Figures as reported"), "the same figure with no scale header"],
+  ]) {
+    const r = one(prose, material);
+    ok(r.verdict === "unsupported_numbers" && r.derivedSupported === 0, `${why} stays untraced (${r.verdict})`);
+  }
+  for (const h of ["($ in millions)", "(Dollars in millions)", "(in millions of U.S. dollars)"]) {
+    ok(one("Revenue was $293,681 million.", statement.replace("(In millions, except per share data)", h)).verdict === "ok", `the header ${h} sets the scale`);
+  }
+  ok(one("Revenue was $293,681 thousand.", statement.replace("(In millions, except per share data)", "(In thousands)")).verdict === "ok", "an (In thousands) header sets thousands");
+
+  // The residue of the fresh-run audit (an insider, a recall and a domain
+  // report): a share of a stated total, the rest of an "N of M" count, a
+  // group's total at three significant digits, and a recommendation's own
+  // alert days. Each is traced (or is not a claim) in its real shape, and the
+  // control beside it, a figure the same material does not give, still flags.
+  const insider = [
+    "=== TOTALS ===",
+    "filings read: 39 of 39 fetched (39 in the window); transactions: 28; open-market SELLS: 12 (61,284 sh, $31,380,781); distinct sellers: 2; net open-market flow: $-31,380,781",
+    "=== PER-INSIDER TOTALS ===",
+    "(name) ((name)): bought 0 sh / $0; sold 56,284 sh / $28,725,781; other events 2; derivative events 0; net $-28,725,781; filings 5; direct holding after latest transaction 525,974.427 sh (as of 2026-12-10)",
+    "(name) ((name)): bought 0 sh / $0; sold 5,000 sh / $2,655,000; other events 1; derivative events 0; net $-2,655,000; filings 2; direct holding after latest transaction 54,412.24 sh (as of 2026-11-10)",
+    "(name) (director): bought 0 sh / $0; sold 0 sh / $0; other events 0; derivative events 2; net $0; filings 2",
+    "=== TRANSACTIONS ===",
+    "2026-11-10 · (name) ((name)) · open-market sale [S] · 5,000 sh @ $531 = $2,655,000 · owns after: 54,412.24 · [27]",
+    "2026-11-09 · (name) ((name)) · open-market sale [S] · 5,912 sh @ $544.2359 = $3,217,523 · owns after: 549,484.427 · [28]",
+    "2026-11-09 · (name) ((name)) · open-market sale [S] · 1,393 sh @ $544.9467 = $759,111 · owns after: 548,091.427 · [28]",
+    "2026-10-13 · (name) ((name)) · open-market sale [S] · 3,387 sh @ $544.8001 = $1,845,238 · owns after: 559,314.427 · [31]",
+    "2026-10-13 · (name) ((name)) · open-market sale [S] · 2,927 sh @ $545.7722 = $1,597,475 · owns after: 556,387.427 · [31]",
+    "2026-10-13 · (name) ((name)) · open-market sale [S] · 991 sh @ $546.5084 = $541,590 · owns after: 555,396.427 · [31]",
+  ].join("\n");
+  const stated = "Open-market sales: 12, totaling 61,284 shares for $31,380,781. She made 11 sales totaling 56,284 shares for $28,725,781.";
+  g = one(`${stated} Nearly all of it (about 92% by value) came from one executive.`, insider);
+  ok(g.verdict === "ok" && g.derivedSupported === 1, `a share of a stated total is traced: 92% = $28,725,781 / $31,380,781 (${JSON.stringify(g.unsupported)})`);
+  ok(one(`${stated} About 91.8% of the shares were hers.`, insider).verdict === "ok", "a share by shares (56,284 / 61,284) is traced at one decimal");
+  for (const [prose, material, why] of [
+    [`${stated} About 85% by value came from one executive.`, insider, "a share no row of the total gives"],
+    [`${stated} About 93% by value came from one executive.`, insider, "a share one point off (91.54% read to the whole percent is 92)"],
+    ["Nearly all of it (about 92% by value) came from one executive.", insider, "the same share when the report writes neither figure"],
+    [`${stated} About 92% by value came from one executive.`, insider.replace(/open-market SELLS: 12 \(61,284 sh, \$31,380,781\); /, "").replace("net open-market flow: $-31,380,781", "net open-market flow: n/a"), "the same share when the material never states the total"],
+    ["Seller a sold 1,234 of the 3,579 units the first two sold (about 34%).", "| a | 1,234 | 17 |\n| b | 2,345 | 19 |\n| c | 4,322 | 23 |\nfirst two: 3,579", "a share of a stated total over a window inside a run (the run's total is 7,901)"],
+  ]) {
+    const r = one(prose, material);
+    ok(r.verdict === "unsupported_numbers" && r.unsupported.some((u) => u.text.endsWith("%")), `${why} stays untraced (${JSON.stringify(r.unsupported)})`);
+  }
+  ok(one("Seller a sold 1,234 of the 7,901 units in all (about 16%).", "| a | 1,234 | 17 |\n| b | 2,345 | 19 |\n| c | 4,322 | 23 |\nall: 7,901").verdict === "ok", "the same share of the whole run's stated total is traced (1,234 / 7,901)");
+  // A total of one date's sales, written at three significant digits.
+  g = one("2026-10-13 [31]: three sales totaling 7,305 shares, about $3.98M. 2026-11-09 [28]: two sales, about $3.97M.", insider);
+  ok(g.verdict === "ok" && g.derivedSupported === 3, `a group's total at three significant digits is traced (${JSON.stringify(g.unsupported)})`);
+  for (const [prose, why] of [
+    ["The October sales came to about $3.44M.", "the first two of a three-row group ($3,442,713), a window inside it"],
+    ["The sales came to about $2.14M.", "the last two rows of a three-row group ($1,597,475 + $541,590)"],
+    ["The sales came to about $2.60M.", "a window across two groups ($759,111 + $1,845,238)"],
+    ["The sales came to about $4.03M.", "a figure near a group total but outside its written precision"],
+    ["The sales came to about $3,984,000.", "the same total written plain and round (three significant digits, no scale)"],
+  ]) {
+    const r = one(prose, insider);
+    ok(r.verdict === "unsupported_numbers" && r.derivedSupported === 0, `${why} stays untraced (${JSON.stringify(r.unsupported)})`);
+  }
+  ok(one("The sales came to about $3.97M.", insider).verdict === "ok"
+    && one("The sales came to about $3.97M.", insider.replace(/ · \[28\]$/m, " · [29]")).verdict === "unsupported_numbers", "the same total when one of its rows names another filing");
+
+  const recall = "=== TOTALS ===\nrecords shown: 20 of 91 matching records in openFDA (drug: 20 of 91, food: 0 of 0, device: 0 of 0); ongoing (shown): 4.";
+  const covers = "This report covers the 20 most recent of 91 matching records.";
+  g = one(`${covers} The 71 records not shown may include other lots.`, recall);
+  ok(g.verdict === "ok" && g.derivedSupported === 1, `the rest of an "N of M" count is traced: 71 = 91 - 20 (${JSON.stringify(g.unsupported)})`);
+  ok(one(`${covers} About 78% of the records are not shown.`, recall).verdict === "ok", "the rest as a share of the whole (71 / 91) is traced");
+  for (const [prose, material, why] of [
+    [`${covers} The 72 records not shown may include other lots.`, recall, "a rest one off"],
+    ["The 71 records not shown may include other lots.", recall, "the rest when the report writes neither part of the count"],
+    [`${covers} The 71 records not shown may include other lots.`, recall.replace(/20 of 91/g, "20 (91 matching)"), "the rest when the material writes no \"N of M\""],
+    [`Section chars 5,040 of 234,898 were read. About 98% was left.`, "chars 0-5,040 of 234,898", "a count after a range's dash, which is not a part of a whole"],
+  ]) {
+    const r = one(prose, material);
+    ok(r.verdict === "unsupported_numbers" && r.derivedSupported === 0, `${why} stays untraced (${JSON.stringify(r.unsupported)})`);
+  }
+
+  const certs = "TLS certificate: issuer Sectigo; days left: 45";
+  for (const prose of [
+    "Verify the renewal is automated. Set a monitoring alert at 30 and 14 days.",
+    "Confirm the renewal is ordered. Add monitoring that alerts at 30, 14, and 7 days.",
+    "2. **Rotate the keys every 90 days.**",
+  ]) {
+    const r = one(prose, certs);
+    ok(r.verdict === "ok" && r.claimsFound === 0, `a recommendation's own alert days are not a claim: ${prose}`);
+  }
+  for (const prose of [
+    "The certificate expires in 30 days.",
+    "Alerts fired at 30 and 14 days.",
+    "Set a monitoring alert: 30 days left.",
+    "Set a monitoring alert at 30 days left.",
+    "Set the renewal budget at $30 every 14 days.",
+    "Renew the certificate (60 days left).",
+  ]) {
+    const r = one(prose, certs);
+    ok(r.verdict === "unsupported_numbers", `a span stated as a fact, or a figure in an instruction, is still a claim: ${prose} (${JSON.stringify(r.unsupported)})`);
+  }
+  ok(one("Renew the certificate (45 days left).", certs).verdict === "ok", "a span the material gives still matches");
+
+  // Bounded: a large material of same-shape rows (about 3.5 MB) with claims that
+  // need every sum read; the walk stops at the budget and the check answers.
+  const big = Array.from({ length: 60_000 }, (_, i) => `| ${100000 + (i % 997)} | ${200000 + (i % 991)} | ${300000 + (i % 983)} | ${i % 5}.25 |`).join("\n");
+  const fabricated = Array.from({ length: 300 }, (_, i) => `${(9_100_000 + i * 13).toLocaleString("en-US")}`).join(", ");
+  const t0 = oursMs();
+  const r = checkReportGrounding(`Totals were ${fabricated}.`, big);
+  const ms = oursMs() - t0;
+  ok(r.verdict === "unsupported_numbers" && r.unsupportedCount === 300 && r.derivedSupported === 0, "a large table with no matching sum leaves every fabricated figure untraced");
+  ok(ms < 5000, `the large-table check is bounded (${Math.round(ms)} ms)`);
+  // The budget is a stop: a matching pair of rows after it is spent is not
+  // read; the same rows alone are.
+  const tail = "\nlot a 7,777,001 b 1\nlot a 1,111,002 b 1";
+  ok(checkReportGrounding("A total of 8,888,003 units.", big + tail).verdict === "unsupported_numbers", "rows past the sum budget are not read");
+  ok(checkReportGrounding("A total of 8,888,003 units.", tail).verdict === "ok", "control: the same rows alone are traced");
 }
 
 // ------------------------------------------------------------ 3. per-kit fixtures
@@ -286,9 +467,10 @@ for (const [kit, f] of Object.entries(KITS)) {
   }
   const flagged = checkReportGrounding("Revenue was $9.87 billion and margin 44.4%.", "Revenue $1.00B");
   const note = groundingNote(flagged);
-  ok(/could not trace 2 figures/.test(note) && note.includes("$9.87 billion") && note.includes("44.4%"), `the note names the figures (${note})`);
+  ok(/did not find 2 figures: \$9\.87 billion, 44\.4%\./.test(note), `the note names the figures (${note})`);
   ok(!/[—–]/.test(note), "the note carries no em or en dash");
-  ok(/check (it|them) against the sources/.test(note) && /may be derived/.test(note), "the note says a figure may be derived, and to check it");
+  ok(/check (it|them) against the sources/.test(note) && /another calculation from that data, a general fact or an error/.test(note), "the note says a figure may be another calculation, a general fact or an error, and to check it");
+  ok(/as written or as a total, share, remainder or table unit it could recompute/.test(note) && note.endsWith(GROUNDING_NOTE_SCOPE), "the note says what the check recomputes and that it reads figures only");
   ok(groundingNote(checkReportGrounding("Revenue was $1.0 billion.", "Revenue $1.00B")) === null, "a clean report gets no note");
   ok(groundingNote(null) === null && groundingNote({ verdict: "unchecked" }) === null, "no field, no note");
   {
@@ -300,11 +482,13 @@ for (const [kit, f] of Object.entries(KITS)) {
     if (prev === undefined) delete process.env.REPORT_GROUNDING_NOTE; else process.env.REPORT_GROUNDING_NOTE = prev;
   }
   const one = groundingNote(checkReportGrounding("A $9.87 billion figure.", "x"));
-  ok(/one figure/.test(one) && /check it against/.test(one), "one figure reads in the singular");
+  ok(/did not find one figure: \$9\.87 billion\. It may be/.test(one) && /check it against/.test(one), "one figure reads in the singular");
 
   const c = combineGrounding({ summary: checkReportGrounding("Sold $41.0 million.", "$41.04M"), dossier: flagged, insider: null });
   ok(c.verdict === "unsupported_numbers" && c.unsupportedCount === 2 && c.checked === 3 && c.parts.summary.verdict === "ok" && !("insider" in c.parts), "combined parts add up and keep a per-part verdict");
   ok(combineGrounding({}).verdict === "unchecked", "nothing to combine reads unchecked, not ok");
+  const d = combineGrounding({ a: checkReportGrounding("Revenue was $12,345 million.", "(In millions)\nRevenue 12,345"), b: checkReportGrounding("Sold 3,333 shares.", "| 1,111 | 1 |\n| 2,222 | 1 |") });
+  ok(d.verdict === "ok" && d.derivedSupported === 2 && d.supported === 2, "combined parts add up their derived figures");
 }
 
 // ------------------------------------------------------------ 6. wiring (static)
