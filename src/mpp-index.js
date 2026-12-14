@@ -572,7 +572,8 @@ export async function parseOffers(wwwAuth) {
       return {
         method: String(c?.method || ""), intent: String(c?.intent || ""),
         recipient,
-        currency: typeof r.currency === "string" ? r.currency.toLowerCase() : null,
+        // As written: a Solana mint is base58, never case-folded (readers compare hex without case).
+        currency: typeof r.currency === "string" ? r.currency : null,
         chainId: Number.isFinite(Number(chainId)) ? Number(chainId) : null,
         amount: typeof r.amount === "string" || typeof r.amount === "number" ? String(r.amount) : null,
       };
