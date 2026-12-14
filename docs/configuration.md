@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1330 variables in 128 groups.
+1324 variables in 128 groups.
 
 ## Contents
 
@@ -145,7 +145,6 @@ holds it.
 | `AWS_MARKETPLACE_QUOTE_SECONDS` | How long a quote stays payable, in seconds (30 to 3600). |  | `src/aws-marketplace-gate.js` |
 | `AWS_MARKETPLACE_RETRY_MAX` | Further attempts one payment buys after a run that ended without an answer (0 to 5). |  | `src/aws-marketplace-gate.js` |
 | `AWS_MARKETPLACE_SLUGS` | Comma list of catalog slugs sold under /aws/<slug>; the first also answers at /aws (default: the first listing in the gate). |  | `src/aws-marketplace-gate.js` |
-| `AWS_MARK_NOTICE` | (no purpose line) |  | `src/platform-integrations.js` |
 | `AWS_UNANSWERED_FILE` | File that holds the record of AWS Marketplace paid calls that ended without an answer when no state database is configured (default /data/aws-unanswered.json); with one, the record is a state database document. | `/data/aws-unanswered.json` | `src/aws-unanswered.js` |
 
 ## BACKUP
@@ -344,7 +343,7 @@ holds it.
 | `CREDITS_PERSONAL_US` | on opens personal-use credits keys to people in the US (US billing, a checkout started from the US, and a card issued there when a card pays), while CREDITS_SALES is on; unset keeps keys to business and builder use. |  | `src/credits-sales.js` |
 | `CREDITS_PROMO_CODES` | on lets a credits checkout or top-up checkout take a promotion code made in the Stripe dashboard, while CREDITS_SALES is on; the credits loaded are unchanged and the sale, tax figures and any refund follow the amount paid. Unset, no checkout takes a code. |  | `src/credits-sales.js` |
 | `CREDITS_SALES` | 1, true, on or yes turns prepaid credit sales on; unset keeps them off. |  | `src/credits-sales.js` |
-| `CREDITS_STARTER_BALANCE` | (no purpose line) |  | `src/credits-starter.js` |
+| `CREDITS_STARTER_BALANCE` | Runtime switch for the one-time starter balance of promotional credit at a first connector sign-in (on by default; off: no starter balance is granted). |  | `src/credits-starter.js` |
 
 ## DATABENTO
 
@@ -1775,13 +1774,13 @@ holds it.
 | `X_DATA_DAILY_HARD_MAX_USD` | X data daily hard maximum, in USD. |  | `src/tools/x-data-kit.js` |
 | `X_DATA_DAILY_MAX_USD` | X data daily maximum, in USD. | `X_DATA_DAILY_HARD_MAX_USD` | `src/tools/x-data-kit.js` |
 | `X_MAX_POSTS_PER_CALL` | X maximum posts per call. | `10` | `src/tools/x-data-kit.js` |
-| `X_REPLY_WATCH` | (no purpose line) |  | `src/x-reply-watch.js` |
-| `X_REPLY_WATCH_FILE` | (no purpose line) |  | `src/x-reply-watch.js` |
-| `X_REPLY_WATCH_HANDLE` | (no purpose line) | `Agent402Tools` | `src/x-reply-watch.js` |
-| `X_REPLY_WATCH_KEEP_DAYS` | (no purpose line) |  | `src/x-reply-watch.js` |
-| `X_REPLY_WATCH_LOOKBACK_DAYS` | (no purpose line) |  | `src/x-reply-watch.js` |
-| `X_REPLY_WATCH_MAX_USD` | (no purpose line) |  | `src/x-reply-watch.js` |
-| `X_REPLY_WATCH_SEARCH` | (no purpose line) |  | `src/x-reply-watch.js` |
+| `X_REPLY_WATCH` | on (exactly, with X_BEARER_TOKEN) reads the public replies to our own X posts once a day for the operator; never posts, never in FREE_MODE. Unset: nothing is read and /privacy says nothing of it. |  | `src/x-reply-watch.js` |
+| `X_REPLY_WATCH_FILE` | X reply watch state file path on a build with no state database. Unset = memory. |  | `src/x-reply-watch.js` |
+| `X_REPLY_WATCH_HANDLE` | The X handle whose posts the reply watch reads. Unset = Agent402Tools. | `Agent402Tools` | `src/x-reply-watch.js` |
+| `X_REPLY_WATCH_KEEP_DAYS` | Days a read reply is kept for the operator (at most 90). Unset = 30. |  | `src/x-reply-watch.js` |
+| `X_REPLY_WATCH_LOOKBACK_DAYS` | Days of our own posts whose conversations each daily read covers (at most 30). Unset = 7. |  | `src/x-reply-watch.js` |
+| `X_REPLY_WATCH_MAX_USD` | Most one daily reply read may spend on X data reads, in USD (at most 10); a read stops before it would pass it. Unset = 2. |  | `src/x-reply-watch.js` |
+| `X_REPLY_WATCH_SEARCH` | recent reads replies through the recent search; unset or any other value uses the full-archive search. |  | `src/x-reply-watch.js` |
 | `X_SEARCH_AUTHOR_DAILY_ALERT` | X search author daily alert. |  | `src/x-search-stats.js` |
 | `X_SEARCH_STATS_FILE` | X search stats file path. | `/data/x-search-author-stats.json` | `src/x-search-stats.js` |
 | `X_SEARCH_STATS_FLUSH_MS` | X search stats flush, in milliseconds. |  | `src/x-search-stats.js` |
@@ -1824,9 +1823,8 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `ACCEPTS_CAP_TEST_MAX` | (no purpose line) |  | `src/accepts-cap.js` |
+| `ACCEPTS_CAP_TEST_MAX` | A test seam read only under NODE_ENV=test: lowers the most payment options one 402 lists (2 to 15), so a paid-mode test can show what the cut leaves out. Never set on a server. |  | `src/accepts-cap.js` |
 | `ACCEPT_OUTPUT_SCHEMA` | Accept output schema. |  | `src/accept-output-schema.js` |
-| `AIDER_NAME_NOTICE` | (no purpose line) |  | `src/platform-integrations.js` |
 | `ALCHEMY_API_KEY` | Key for the on-chain data host behind chain reads (a credential, set on the host). |  | `src/leaderboard.js`, `src/payer-operators.js`, `src/revenue-live.js` and 11 more |
 | `APOLLO_API_KEY` | Apollo API key (a credential, set on the host). |  | `src/tools/b2b-enrich-kit.js` |
 | `AUDIO_DECODE_SLOTS` | Audio decode slots. |  | `src/tools/media-kit.js` |
@@ -1849,9 +1847,6 @@ holds it.
 | `CHILD_SAFETY_EVENTS_FILE` | The child-safety events file when no state database is set (default agent402-child-safety-events.json under /data or the temp directory; src/child-safety-events.js). |  | `src/child-safety-events.js` |
 | `CHUNK_BLOCKS` | Chunk blocks. | `9000` | `src/leaderboard.js` |
 | `CI` | Set by CI runners; while set, the index crawlers stay off unless their switch is on. |  | `src/crawl-switch.js` |
-| `CLAUDE_CODE_MARK_NOTICE` | (no purpose line) |  | `src/platform-integrations.js` |
-| `CLAUDE_MARK_NOTICE` | (no purpose line) |  | `src/platform-integrations.js` |
-| `CODEX_MARK_NOTICE` | (no purpose line) |  | `src/platform-integrations.js` |
 | `COHORT_CALLS_PER_HOUR` | Cohort calls per hour. |  | `src/sales-ledger.js` |
 | `COHORT_TOOLS_PER_DAY` | Cohort tools per day. |  | `src/sales-ledger.js` |
 | `COIN_ALERTS` | off stops new coin price alerts (unlisted, free 503); alerts already kept are still checked. They are offered only while COINGECKO_API_KEY is set. |  | `src/coin-alert-switch.js` |
@@ -1919,7 +1914,6 @@ holds it.
 | `NVD_API_KEY` | Nvd API key (a credential, set on the host). |  | `src/tools/cve-kit.js` |
 | `OFFICE_QUEUE_MAX` | Office queue maximum. |  | `src/tools/office-pool.js` |
 | `OFFICE_WORKERS_MAX` | Office workers maximum. |  | `src/tools/office-pool.js` |
-| `OPENCODE_NAME_NOTICE` | (no purpose line) |  | `src/platform-integrations.js` |
 | `OPENFDA_API_KEY` | Openfda API key (a credential, set on the host). |  | `src/tools/gov-kit.js` |
 | `OPERATOR_AUTH_FAIL_ALERT` | Failed operator-token attempts per hour before the guessing alarm pages. | `100` | `src/server/operator-auth.js` |
 | `OPERATOR_SESSION_IDLE_SECONDS` | Idle lifetime of a browser operator session, in seconds. |  | `src/operator-session-limits.js` |
