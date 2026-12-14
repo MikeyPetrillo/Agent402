@@ -50,19 +50,19 @@ const SECTIONS = [
     p: [
       `Agent402 publishes an index of services that advertise machine payments over x402 or MPP. For each x402 origin in it, the crawler reads <code>/robots.txt</code>, the x402 manifest at <code>/.well-known/x402</code>, and <code>/openapi.json</code> to name and describe the routes. When an origin publishes no manifest, it also tries <code>/agents.json</code>, then <code>/llms.txt</code>.`,
       `It sends an unpaid request to paid routes the index lists, to read the price and payment networks in their 402 challenge. A route already read is asked again after ${esc(span(LIVE_QUOTE_MAX_AGE_MS))}, sooner only when the price your own documents state for it moves far from the one it quoted, or when you register again at <a href="/sell">/sell</a>.${ROUTE_PROBE_MIN_INTERVAL_MS > 0 ? ` The scheduled crawl sends a route this price request at most once in ${esc(span(ROUTE_PROBE_MIN_INTERVAL_MS))}. One more is sent inside that time when the first got a server error, a redirect or no answer, when a route your documents do not list answered not found, or when the price your documents state has changed since.` : ""} This request skips a route your own documents mark free. A <code>POST</code> goes only to a route your documents mark paid (a price, payment terms, or a listing in <code>/.well-known/x402</code>), and carries one body at most: after an answer other than a 402, no second body is sent. A route that answers the request itself without a 402 (a success, a 400 or a 429) is not asked again for ${esc(span(QUOTE_REFUSED_BACKOFF_MS))}, and each further such answer doubles the wait, up to ${esc(span(QUOTE_REFUSED_BACKOFF_MAX_MS))}; registering again lifts the wait. The check that a site's paid routes still ask for payment is one request to a paid route, on a rotation across the index, with the example input your own documents give (a <code>GET</code>'s parameters, a <code>POST</code>'s body, else an empty JSON body)${ROUTE_PROBE_MIN_INTERVAL_MS > 0 ? `; a body answered without a 402 is not sent again for ${esc(span(ROUTE_PROBE_MIN_INTERVAL_MS))}` : ""}. When that route refuses the shape of our request, another may be asked, at most ${1 + PAYWALL_PROBE_MORE_ROUTES} in one check${ROUTE_PROBE_MIN_INTERVAL_MS > 0 ? `; when the last refuses it too, the check is not repeated for ${esc(span(ROUTE_PROBE_MIN_INTERVAL_MS))}. It` : ", and it"} runs at most once in ${esc(span(LIVE_QUOTE_MAX_AGE_MS))}, whatever it found, for a site whose paid routes are all priced above what our router buys, or sooner when you register again.${PAYWALL_SCORING_PER_CYCLE > 0 ? ` A site with fewer than ${esc(String(MIN_SAMPLES.paywallUptime))} such checks in its ${esc(String(REPUTATION_WINDOW_DAYS))}-day reputation window, too few to score, gets one more each crawl cycle from a small allowance, at least ${esc(span(PAYWALL_SCORING_MIN_GAP_MS))} after its last, until it has them.` : ""}`,
-      `When an origin claims to have moved from another, it reads <code>/.well-known/agent402-succession</code> on both to confirm the claim. When anyone asks for a seller's owner detail, it reads <code>/.well-known/agent402-owner</code> on its origin to confirm it. For the MPP index, it confirms a server's <code>WWW-Authenticate: Payment</code> challenge with a single unpaid request that carries no example input, and may read its <code>/llms.txt</code>.`,
+      `When an origin claims to have moved from another, it reads <code>/.well-known/agent402-succession</code> on both to confirm it. When anyone asks for a seller's owner detail, it reads <code>/.well-known/agent402-owner</code> on its origin to confirm it. For the MPP index, it confirms a server's <code>WWW-Authenticate: Payment</code> challenge with a single unpaid request that carries no example input, and may read its <code>/llms.txt</code>.`,
       `We do not log in, submit forms, or pay to see more. A 402 challenge publicly advertises price and payment rails.`,
     ],
   },
   {
     h: "Our User-Agents",
     p: [
-      `Each part of our service sends its own User-Agent, so you can rate-limit or block one alone:`,
+      `Each part sends its own User-Agent, so you can rate-limit or block one alone:`,
       `<code>${esc(CRAWLER_UA)}</code>: the index crawler, reading the discovery documents listed above.`,
       `<code>${esc(PROBE_UA)}</code>: the unpaid request that reads a paid route's price and payment networks from its 402 challenge, and checks that the route still asks for payment.`,
       `<code>${esc(ROUTER_UA)}</code>: our router buying from you for a paying caller, including the one unpaid request that opens each purchase. It also carries <code>X-Agent402-Via: router</code>.`,
       `<code>${esc(FETCH_UA)}</code>: a tool in our catalog fetching a URL its caller named, one request for one caller.`,
-      `<code>${esc(BROWSER_FETCH_UA)}</code>: the same, for a tool that loads the page in a headless browser (render, screenshot, page speed): a browser's own string with the ${esc(FETCH_TOKEN)} token added, so the page renders as it does for a visitor (the page-speed tool's mobile measurement sends the mobile browser string with the same token).`,
+      `<code>${esc(BROWSER_FETCH_UA)}</code>: the same, for a tool that loads the page in a headless browser (render, screenshot, page speed): a browser's own string with the ${esc(FETCH_TOKEN)} token added (the page-speed tool's mobile measurement sends the mobile browser string with it).`,
       `<code>${esc(SITE_CRAWL_UA)}</code>: the site-crawl tools, run for one caller: up to 20 pages a call, or ${esc(String(LARGE_CRAWL.MAX_PAGES))} of one origin at ${esc(String(LARGE_CRAWL.CONCURRENCY))} requests at a time at most (site-crawl-large).`,
       `<code>${esc(SUGGEST_UA)}</code>: the search-suggest tool reading Wikipedia's title suggestions for one caller, one request at a time; it reads no other host.`,
       `No request to a site in our index, or to a URL a caller names, carries the older <code>${esc(RETIRED_BARE_UA)}</code> token; only some catalog tools' requests to the fixed data APIs they are built on carry it.`,
@@ -92,7 +92,7 @@ const SECTIONS = [
         ]
         : [["Daily budget", `This deployment sets no daily request budget per site.`]]),
       ["429 or 503", `A <code>429</code> or <code>503</code> answer pauses the crawl, the unpaid price checks and the MPP index's reads for that host until its <code>Retry-After</code>, or for ${esc(span(THROTTLE_DEFAULT_MS))} when it names no time, and never longer than ${esc(span(THROTTLE_MAX_MS))}. Your listing stays as it was while we wait.`],
-      ["Slower or stopped", `To be read less often, email us the origin from an address at its domain and we will move it to a slower cycle (${esc(slowOriginIntervalLabel())}) in both indexes; your listing and purchases for paying callers continue as before. If our crawler is causing you a problem, email us from an address at the domain and we will stop it. A <code>Disallow</code> for ${esc(ROBOTS_TOKEN)} stops every read above except the manifest and the unpaid price check, and needs no message from us.`],
+      ["Slower or stopped", `To be read less often, email us the origin and we will move it to a slower cycle (${esc(slowOriginIntervalLabel())}) in both indexes; your listing and purchases for paying callers continue as before. If our crawler is causing you a problem, email us and we will stop it. A <code>Disallow</code> for ${esc(ROBOTS_TOKEN)} stops every read above except the manifest and the unpaid price check, and needs no message from us.`],
     ],
     links: [["/robots.txt", "Our own robots.txt"], ["mailto:help@agent402.tools", "help@agent402.tools"]],
   },
@@ -110,23 +110,22 @@ const SECTIONS = [
     h: "Router purchases",
     p: [
       `When our router buys from a service for a paying caller, it pays the 402: a customer, not a crawl.`,
-      `<code>robots.txt</code> does not govern these: a purchase is a request for a service you priced, and declining one is up to your endpoint. If you would rather we did not buy from you, email us from an address at your domain and we will stop.`,
+      `<code>robots.txt</code> does not govern these: a purchase is a request for a service you priced, and declining one is up to your endpoint.`,
     ],
   },
   {
     h: "Getting removed",
     p: [
-      `Email <a href="mailto:help@agent402.tools">help@agent402.tools</a> from an address at the listed domain and we will remove the origin from the index and stop crawling it. We do not require a reason.`,
-      `We act on a request to remove an origin, or to move it to a slower cycle, only with proof that it comes from the origin itself: an email from an address at the listed domain, or, when no such address can write to us, a note we name in our reply, served on the origin. A request from anywhere else, an issue on our repository included, does not change a listing.`,
-      `A robots.txt rule limits what the crawler reads from the next cycle on, but it does not remove a listing: the row stays with what we last read.`,
+      `Email <a href="mailto:help@agent402.tools">help@agent402.tools</a> from an address at the listed domain and we will remove the origin from the index and stop crawling it; we need no reason. We act on a request to remove an origin, read it more slowly or stop buying from it only with such an email or, when no address at the domain can write to us, a note we name in our reply, served on the origin. Nothing else, an issue on our repository included, changes a listing.`,
+      `A robots.txt rule limits later reads but does not remove a listing: the row keeps what we last read.`,
     ],
   },
   {
     h: "What we publish",
     p: [
       `The public index carries what a service advertises about itself: its endpoints, the prices and payment networks it declares, whether our own probe could reach it, and the payout addresses it names in its own challenges. Payout addresses are public: every buyer sees them in each challenge.`,
-      `We publish counts of settled payments per payee, read from public chains, and buyer figures in the index are counts. Payments on public chains are public: some of our pages show individual payments as the chain records them, for example the live view on our home page, which shows shortened payer addresses with links to the public transactions. We do not sell payer data.`,
-      `Measurements made by third parties are not redistributed. Where our pages display someone else's figures we label them as theirs, and they are excluded by name from any dataset we distribute.`,
+      `We publish counts of settled payments per payee, read from public chains; buyer figures in the index are counts. Some pages, such as the live view on our home page, show individual payments as the chain records them, with shortened payer addresses linked to the public transactions. We do not sell payer data.`,
+      `Measurements made by third parties are not redistributed: we label someone else's figures on our pages as theirs and leave them out of any dataset we distribute.`,
     ],
     links: [["/api/index", "The index, free and unauthenticated"], ["/marketplace", "How it is rendered"]],
   },
