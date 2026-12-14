@@ -7,6 +7,7 @@
 //
 //   grounding: { verdict: "ok" | "unsupported_numbers" | "unchecked",
 //                checked, claimsFound, supported, unsupportedCount,
+//                derivedSupported,
 //                unsupported: [{ text, context }], claimCap,
 //                returned, matched, complete, truncated }   (partial-answer.js)
 //
@@ -50,10 +51,24 @@
 // 1,234).
 // Conversions: scale words and suffixes, percent <-> fraction (12.5% vs
 // 0.125), basis points <-> percent (25 bps vs 0.25%), and sign ignored (a
-// fall written "down 3.2%" against "-3.2"). A figure the writer DERIVES (a
-// sum, a difference, a ratio of two given numbers) is not in the material and
-// is reported as unsupported: the field says the number could not be traced,
-// not that it is wrong.
+// fall written "down 3.2%" against "-3.2").
+// TWO DERIVED FORMS are traced too (counted in `supported` and in
+// `derivedSupported`), each narrow and checked only for a claim the plain
+// match did not support:
+//   - table scale: "$293,681 million" when the material carries an
+//     "(In millions)"-style header of the same scale (thousands, millions,
+//     billions) and holds 293,681 itself; only for a written figure of 1,000
+//     or more, so a lone "5" in such a table never supports "$5 million";
+//   - column sum: a figure equal (within its written precision) to the sum of
+//     one column over 2 to 15 consecutive material lines of the same shape
+//     (at least two numbers, in the same frame of words and punctuation,
+//     dates and citations aside);
+//     only for a figure with 4 or more significant digits that is not a
+//     percentage, a multiple or a round number, and the sums read are capped
+//     (SUM_BUDGET), so the walk is linear in the material.
+// Any other figure the writer derives (a ratio or a difference of two given
+// numbers) is not traced and is reported as unsupported: the field says the
+// number could not be traced, not that it is wrong.
 import { partialFields } from "./partial-answer.js";
 import { stripHiddenCharacters } from "./hidden-chars.js";
 import { replaceLabelled, runTail } from "./linear-text.js";
@@ -179,10 +194,15 @@ export function extractClaims(prose, limit = Infinity) {
     total++;
     if (out.length >= limit) continue;
     const start = m.index + (whole.length - whole.trimStart().length);
+    // Significant digits as written: leading zeros never count, and an
+    // integer's trailing zeros do not either (1,200 is two).
+    const written = (digits + (frac ? frac.slice(1) : "")).replace(/^0+/, "");
+    const sigDigits = (frac ? written : written.replace(/0+$/, "")).length;
     out.push({
       text: src.slice(start, end).trim(),
       value: base * suf.scale, unit: baseUnit * suf.scale, rounded,
-      base, baseUnit, kind: suf.kind === "scaled" ? (cur ? "currency" : "scaled") : (cur && suf.kind === "plain" ? "currency" : suf.kind),
+      base, baseUnit, scale: suf.scale, sigDigits,
+      kind: suf.kind === "scaled" ? (cur ? "currency" : "scaled") : (cur && suf.kind === "plain" ? "currency" : suf.kind),
       negative: Boolean(sign),
       index: start,
     });
@@ -194,20 +214,27 @@ export function extractClaims(prose, limit = Infinity) {
 // Every number in the grounding text, read permissively, with the variants a
 // writer may honestly use for it. Absolute values; sorted for range lookup.
 const GROUND_TOKEN = /(\d{1,3}(?:,\d{3})+(?!\d)|\d+)(\.\d+)?(\s?(?:%|percent\b|bps\b|basis\s+points?\b|thousand\b|million\b|billion\b|trillion\b|bn\b|mn\b|mm\b|tn\b|[kKMBT]\b))?/g;
-export function groundingValues(texts) {
+// The grounding text as read (the parts within GROUND_MAX_CHARS, one per line
+// run), every value with its variants (`pool`), and every number exactly as
+// written with no scale or conversion (`raw`). Both sorted.
+function groundingIndex(texts) {
   const parts = (Array.isArray(texts) ? texts : [texts]).map((t) => (t == null ? "" : String(t)));
   let budget = GROUND_MAX_CHARS;
   const vals = [];
+  const raw = [];
+  const read = [];
   for (const p of parts) {
     if (budget <= 0) break;
     const t = p.slice(0, budget);
     budget -= t.length;
+    read.push(t);
     GROUND_TOKEN.lastIndex = 0;
     let m;
     while ((m = GROUND_TOKEN.exec(t))) {
       const base = Number(m[1].replace(/,/g, "") + (m[2] || ""));
       if (!Number.isFinite(base)) continue;
       vals.push(base);
+      raw.push(base);
       const suf = String(m[3] || "").trim().toLowerCase();
       if (suf === "%" || suf === "percent") vals.push(base / 100);
       else if (suf === "bps" || suf.startsWith("basis")) vals.push(base / 100, base / 10000);
@@ -215,9 +242,137 @@ export function groundingValues(texts) {
       if (m[2] && base <= 10) vals.push(base * 100);                        // 0.125 -> 12.5%
     }
   }
-  const arr = Float64Array.from(vals);
-  arr.sort();
-  return arr;
+  const pool = Float64Array.from(vals);
+  pool.sort();
+  const rawSorted = Float64Array.from(raw);
+  rawSorted.sort();
+  return { pool, raw: rawSorted, parts: read };
+}
+export function groundingValues(texts) {
+  return groundingIndex(texts).pool;
+}
+
+// ---- Derived figures: table scale and column sums (see the header) ----
+// A statement header that sets a table's unit: "(In millions)", "($ in
+// millions)", "(Dollars in thousands, except per share data)". Bounded runs on
+// either side, so the scan is linear.
+const SCALE_HEADER_RE = /\(\s*(?:[^()\n]{0,40}?\s)?in\s+(thousands|millions|billions)\b[^()\n]{0,80}\)/gi;
+const HEADER_SCALE = { thousands: 1e3, millions: 1e6, billions: 1e9 };
+const TABLE_SCALE_MIN = 1000;
+function headerScales(parts) {
+  const found = new Set();
+  for (const t of parts) {
+    SCALE_HEADER_RE.lastIndex = 0;
+    let m;
+    while ((m = SCALE_HEADER_RE.exec(t))) {
+      found.add(HEADER_SCALE[m[1].toLowerCase()]);
+      if (found.size === 3) return found;
+    }
+  }
+  return found;
+}
+
+// A table-scale claim: its scale is one a header in the material sets, its
+// written figure is 1,000 or more, and the material holds that figure as
+// written (within its written precision).
+function tableScaleSupported(claim, raw, scales) {
+  if (claim.kind !== "currency" && claim.kind !== "scaled") return false;
+  if (!scales.has(claim.scale) || Math.abs(claim.base) < TABLE_SCALE_MIN) return false;
+  const v = Math.abs(claim.base);
+  const eps = v * 1e-9;
+  return anyIn(raw, v - claim.baseUnit / 2 - eps, v + claim.baseUnit + eps);
+}
+
+export const SUM_ROWS_MIN = 2;
+export const SUM_ROWS_MAX = 15;
+export const SUM_SIG_MIN = 4;
+const SUM_WIDTH_MAX = 24;          // numbers on a row; a wider line is not a row
+const SUM_LINE_MAX_CHARS = 4000;   // a longer line is not a row
+export const SUM_BUDGET = 500_000; // column sums compared per check
+// What a row's numbers are read around: dates, clock times and citations are
+// labels, not columns.
+const ROW_NOISE = [
+  /\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?\b/g,
+  /\b\d{1,2}\/\d{1,2}\/\d{2,4}\b/g,
+  new RegExp(`\\b${MONTH}\\s+\\d{1,2}(?:,?\\s+\\d{4})?(?!\\d)`, "gi"),
+  /\b\d{1,2}:\d{2}(?::\d{2})?/g,
+  /\[\s*\d{1,3}(?:\s*[-\u2013,]\s*\d{1,3})*\s*\]/g,
+];
+const ROW_NUM = /(\d{1,3}(?:,\d{3})+(?!\d)|\d+)(\.\d+)?(\s?%)?/g;
+// A row's numbers and its shape: the line with each number one mark and each
+// run of letters one mark, so two rows are one table's rows when they have the
+// same numbers in the same frame (a sale row and a tax withholding row with as
+// many numbers are not).
+function rowNumbers(line) {
+  if (line.length > SUM_LINE_MAX_CHARS || !/\d/.test(line)) return null;
+  let t = line;
+  for (const re of ROW_NOISE) { re.lastIndex = 0; t = t.replace(re, " "); }
+  const nums = [];
+  let shape = "";
+  let at = 0;
+  ROW_NUM.lastIndex = 0;
+  let m;
+  while ((m = ROW_NUM.exec(t))) {
+    if (nums.length >= SUM_WIDTH_MAX) return null;
+    // A percentage is never summed: it poisons its column for the run.
+    nums.push(m[3] ? NaN : Number(m[1].replace(/,/g, "") + (m[2] || "")));
+    shape += t.slice(at, m.index) + "#";
+    at = ROW_NUM.lastIndex;
+  }
+  if (nums.length < 2) return null;
+  shape = (shape + t.slice(at)).replace(/\p{L}+/gu, "a").replace(/\s+/g, " ").trim();
+  return { nums, shape };
+}
+
+// Which of `cands` ({ lo, hi }, sorted by lo) equal the sum of one column over
+// SUM_ROWS_MIN..SUM_ROWS_MAX consecutive rows of the same shape. Prefix sums
+// per run: each row costs its width times the rows behind it (at most
+// SUM_ROWS_MAX - 1), and SUM_BUDGET bounds the comparisons in all.
+function columnSumHits(parts, cands) {
+  const hit = new Set();
+  if (!cands.length) return hit;
+  const los = cands.map((c) => c.lo);
+  const span = cands.reduce((a, c) => Math.max(a, c.hi - c.lo), 0);
+  let budget = SUM_BUDGET;
+  const check = (s) => {
+    if (!Number.isFinite(s)) return;
+    let a = 0, b = los.length;
+    while (a < b) { const mid = (a + b) >> 1; if (los[mid] <= s) a = mid + 1; else b = mid; }
+    for (let k = a - 1; k >= 0 && los[k] >= s - span; k--) if (s < cands[k].hi) hit.add(k);
+  };
+  for (const text of parts) {
+    let prefix = [];   // prefix sums of the current run, the last SUM_ROWS_MAX + 1
+    let width = 0;
+    let shape = null;
+    let from = 0;
+    while (from <= text.length) {
+      let to = text.indexOf("\n", from);
+      if (to < 0) to = text.length;
+      const row = rowNumbers(text.slice(from, to));
+      from = to + 1;
+      if (!row) { prefix = []; width = 0; shape = null; continue; }
+      if (row.shape !== shape) { shape = row.shape; width = row.nums.length; prefix = [new Array(width).fill(0)]; }
+      const last = prefix[prefix.length - 1];
+      const next = row.nums.map((x, c) => last[c] + x);
+      prefix.push(next);
+      if (prefix.length > SUM_ROWS_MAX + 1) prefix.shift();
+      for (let back = SUM_ROWS_MIN; back < prefix.length; back++) {
+        const before = prefix[prefix.length - 1 - back];
+        for (let c = 0; c < width; c++) check(next[c] - before[c]);
+        budget -= width;
+        if (budget <= 0 || hit.size === cands.length) return hit;
+      }
+    }
+  }
+  return hit;
+}
+
+// A claim that may be a column sum: not a percentage, basis points or a
+// multiple, not written as a round number, and with SUM_SIG_MIN or more
+// significant digits.
+function sumCandidate(claim) {
+  return (claim.kind === "plain" || claim.kind === "currency" || claim.kind === "scaled")
+    && !claim.rounded && claim.sigDigits >= SUM_SIG_MIN;
 }
 
 function anyIn(sorted, lo, hi) {
@@ -314,12 +469,38 @@ export function checkReportGrounding(prose, grounding, { cap = GROUNDING_CLAIM_C
   try {
     const claims = extractClaims(withheldNames ? maskWithheldNames(prose, withheldNames) : prose, cap);
     const found = claims.total;
-    const pool = groundingValues(grounding);
+    const { pool, raw, parts } = groundingIndex(grounding);
+    // The plain match first; the derived forms only for what it left.
+    let left = claims.filter((c) => !supportedBy(pool, c));
+    let derivedSupported = 0;
+    if (left.length) {
+      const scales = headerScales(parts);
+      if (scales.size) {
+        const before = left.length;
+        left = left.filter((c) => !tableScaleSupported(c, raw, scales));
+        derivedSupported += before - left.length;
+      }
+      const cands = [];
+      for (const c of left) {
+        if (!sumCandidate(c)) continue;
+        const v = Math.abs(c.value);
+        const eps = Math.max(v, 1) * 1e-9;
+        cands.push({ lo: v - c.unit / 2 - eps, hi: v + c.unit + eps, claim: c });
+      }
+      if (cands.length) {
+        cands.sort((a, b) => a.lo - b.lo);
+        const hits = columnSumHits(parts, cands);
+        if (hits.size) {
+          const summed = new Set([...hits].map((k) => cands[k].claim));
+          left = left.filter((c) => !summed.has(c));
+          derivedSupported += summed.size;
+        }
+      }
+    }
     const unsupported = [];
     const seen = new Set();
     let unsupportedCount = 0;
-    for (const c of claims) {
-      if (supportedBy(pool, c)) continue;
+    for (const c of left) {
       unsupportedCount++;
       if (seen.has(c.text) || unsupported.length >= GROUNDING_LIST_CAP) continue;
       seen.add(c.text);
@@ -330,6 +511,7 @@ export function checkReportGrounding(prose, grounding, { cap = GROUNDING_CLAIM_C
       checked: claims.length,
       claimsFound: found,
       supported: claims.length - unsupportedCount,
+      derivedSupported,
       unsupportedCount,
       unsupported,
       ...(unsupportedCount > unsupported.length ? { unsupportedListed: unsupported.length } : {}),
@@ -338,7 +520,7 @@ export function checkReportGrounding(prose, grounding, { cap = GROUNDING_CLAIM_C
       ...(String(prose || "").length > PROSE_MAX_CHARS ? { proseScannedChars: PROSE_MAX_CHARS } : {}),
     };
   } catch (e) {
-    return { verdict: "unchecked", checked: 0, claimsFound: 0, supported: 0, unsupportedCount: 0, unsupported: [], claimCap: cap, ...partialFields(0, 0), error: String(e?.message || e).slice(0, 120) };
+    return { verdict: "unchecked", checked: 0, claimsFound: 0, supported: 0, derivedSupported: 0, unsupportedCount: 0, unsupported: [], claimCap: cap, ...partialFields(0, 0), error: String(e?.message || e).slice(0, 120) };
   }
 }
 
@@ -490,7 +672,7 @@ export function combineGrounding(parts) {
   const verdicts = named.map(([, g]) => g.verdict);
   const verdict = unsupportedCount ? "unsupported_numbers" : (named.length && verdicts.every((v) => v === "ok") ? "ok" : "unchecked");
   return {
-    verdict, checked, claimsFound: found, supported: sum("supported"), unsupportedCount, unsupported,
+    verdict, checked, claimsFound: found, supported: sum("supported"), derivedSupported: sum("derivedSupported"), unsupportedCount, unsupported,
     ...(unsupportedCount > unsupported.length ? { unsupportedListed: unsupported.length } : {}),
     claimCap: GROUNDING_CLAIM_CAP,
     ...partialFields(found, checked),

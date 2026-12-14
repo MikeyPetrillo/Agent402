@@ -16,7 +16,9 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { JSDOM } from "jsdom";
 import assert from "node:assert/strict";
 import { bootServer } from "./lib/boot-server.js";
-import { managedAgentsPage, managedAgentsListed, agentDefinition, ENVIRONMENT, MANAGED_AGENTS_SLUG, MANAGED_AGENTS_NAME, BETA_HEADER, DISCOVERY_TOOLS, PAID_TOOL_NAME, SERVER_NAME, connectorUrl } from "../src/managed-agents-page.js";
+import { execFileSync } from "node:child_process";
+import * as MARK_NOTICES from "../src/mark-notices.js";
+import { managedAgentsPage, managedAgentsListed, agentDefinition, setupCommands, runCommands, ENVIRONMENT, MANAGED_AGENTS_SLUG, MANAGED_AGENTS_NAME, BETA_HEADER, DISCOVERY_TOOLS, PAID_TOOL_NAME, SERVER_NAME, connectorUrl } from "../src/managed-agents-page.js";
 import { PLATFORM_INTEGRATIONS, listedPlatformIntegrations } from "../src/platform-integrations.js";
 import { integrationSlugs } from "../src/integration-pages.js";
 import { pageLastmod, PAGE_SOURCES } from "../src/page-dates.js";
@@ -49,9 +51,39 @@ const PLAIN = /^[a-zA-Z0-9_-]{1,113}$/; // the tool name rule Claude Managed Age
   const html = managedAgentsPage(BASE, CATALOG, { env: { MPP_SECRET_KEY: "k" } });
   const t = main(html);
   const def = agentDefinition(BASE);
+  // Every platform entry names a notice that exists, with no trademark symbol
+  // (Anthropic's guidelines: "Do not use a trademark symbol with the trademarks").
+  for (const p of PLATFORM_INTEGRATIONS) ok(typeof MARK_NOTICES[p.mark] === "string" && !/[\u2122\u00ae]/.test(MARK_NOTICES[p.mark]), `${p.slug} names its mark notice (${p.mark})`);
+  eq(PLATFORM_INTEGRATIONS.find((p) => p.slug === MANAGED_AGENTS_SLUG).mark, "CLAUDE_MARK_NOTICE", "the Managed Agents entry names the notice its page prints");
+  // Every command the page prints runs in bash as written: it parses, and each
+  // single-quoted request body is one quoted string (an apostrophe in a JSON
+  // value closed it in the 2026-12-13 live run) holding valid JSON.
+  for (const c of [...setupCommands(BASE), ...runCommands()]) {
+    let parsed = true;
+    try { execFileSync("bash", ["-n"], { input: c, stdio: ["pipe", "ignore", "ignore"] }); } catch { parsed = false; }
+    ok(parsed, `bash parses: ${c.split("\n")[0]}`);
+    const m = /-d '([\s\S]*)'\s*$/.exec(c);
+    if (!m) continue;
+    const body = m[1].replace(/'"\$(\w+)"'/g, "$1");
+    ok(!body.includes("'"), `no quote closes the body early: ${c.split("\n")[0]}`);
+    let json = true;
+    try { JSON.parse(body); } catch { json = false; }
+    ok(json, `the body is JSON: ${c.split("\n")[0]}`);
+  }
   // The agent definition: the connector on the plain-names URL, a matching toolset, plain names only.
   eq(def.mcp_servers[0].url, connectorUrl(BASE), "the agent names the connector's plain-names URL");
   ok(connectorUrl(BASE) === `${BASE}/mcp?tool_names=${PLAIN_TOOL_NAMES_VALUE}`, "the URL carries the connector's own query value");
+  // Least privilege: no agent toolset (no sandbox bash, file or web tools),
+  // only the connector's toolset and the host's paid-call tool; catalog_call
+  // keeps the always_ask default and only the discovery tools are allowed.
+  eq(JSON.stringify(def.tools.map((x) => x.type)), JSON.stringify(["mcp_toolset", "custom"]), "the agent declares only the connector toolset and the paid-call tool");
+  ok(!JSON.stringify(def).includes("agent_toolset"), "no agent toolset anywhere in the definition");
+  const tsLp = def.tools.find((x) => x.type === "mcp_toolset");
+  ok(tsLp.default_config?.enabled === false, "connector tools are off unless named");
+  const callCfg = tsLp.configs.find((c) => c.name === "catalog_call");
+  ok(callCfg && callCfg.enabled === true && !callCfg.permission_policy, "catalog_call stays behind approval (no allow override)");
+  ok(tsLp.configs.filter((c) => c.permission_policy?.type === "always_allow").every((c) => DISCOVERY_TOOLS.map(plainToolName).includes(c.name)), "only the discovery tools run without approval");
+  ok(/no bash, file or web tools/.test(t), "the page says the agent has no sandbox tools");
   const ts = def.tools.find((x) => x.type === "mcp_toolset");
   ok(ts && ts.mcp_server_name === SERVER_NAME && def.mcp_servers[0].name === SERVER_NAME, "the toolset references the declared server");
   const names = ts.configs.map((c) => c.name);
@@ -159,6 +191,8 @@ try {
   ok(t.includes("Attach the connector") && t.includes("Run a free tool") && t.includes("Pay for calls") && t.includes("Limits"), "the sections");
   ok(page.text.includes(`${srv.url.replace(/\/$/, "")}/mcp?tool_names=underscore`) || /\/mcp\?tool_names=underscore/.test(page.text), "the served page names the plain-names URL");
   ok(index.status === 200 && !index.text.includes(`/integrations/${MANAGED_AGENTS_SLUG}`) && index.text.includes('href="/integrations/agentcore"'), "unlisted: the integrations index does not link the page (agentcore still listed)");
+  const esc = (x) => x.replace(/&/g, "&amp;").replace(/'/g, "&#39;").replace(/"/g, "&quot;");
+  ok(!index.text.includes(esc(MARK_NOTICES.CLAUDE_MARK_NOTICE)) && index.text.includes(esc(MARK_NOTICES.AWS_MARK_NOTICE)) && index.text.includes(esc(MARK_NOTICES.CLAUDE_CODE_MARK_NOTICE)), "unlisted: the index prints no Managed Agents notice (the listed rows' notices still print)");
   for (const [sm, x] of Object.entries(sitemaps)) ok(x.status === 200 && !x.row && x.agentcore, `unlisted: ${sm} leaves the page out (agentcore still listed)`);
   for (const [f, x] of Object.entries(llms)) ok(x.status === 200 && !x.links && x.agentcore, `unlisted: ${f} does not link the page (agentcore still listed)`);
 
@@ -219,6 +253,7 @@ try {
   const { page, index, sitemaps, llms } = await listings(on);
   ok(page.status === 200 && !/noindex/.test(page.robots) && !/<meta name="robots" content="noindex/.test(page.text), "listed: no noindex on the page");
   ok(index.status === 200 && index.text.includes(`href="/integrations/${MANAGED_AGENTS_SLUG}"`), "listed: the integrations index links the page");
+  ok(index.text.includes(MARK_NOTICES.CLAUDE_MARK_NOTICE.replace(/'/g, "&#39;").replace(/"/g, "&quot;")), "listed: the integrations index prints the Claude Managed Agents notice beside the row");
   for (const [sm, x] of Object.entries(sitemaps)) ok(x.row && /<lastmod>\d{4}-\d{2}-\d{2}/.test(x.row), `listed: ${sm} lists and dates the page`);
   for (const [f, x] of Object.entries(llms)) ok(x.links, `listed: ${f} links the page`);
 } finally { await on.stop(); }

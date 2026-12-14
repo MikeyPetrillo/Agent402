@@ -110,6 +110,13 @@ const ENTRIES = [
   },
   {
     date: "2026-12-13",
+    title: "Trademark notices on the integrations page",
+    items: [
+      "Site: The Agent platforms list on /integrations prints, under its rows, the notice each listed platform's owner asks for beside its mark, with our independence stated in the same line.",
+    ],
+  },
+  {
+    date: "2026-12-13",
     title: "GPT-6.3 Astra on premium",
     shownWhen: gpt63AstraShown,
     items: [
@@ -139,6 +146,13 @@ const ENTRIES = [
       "Tools: `office-create` keeps a cell's text that looks like an escape code, such as `_x0041_`, as typed in the spreadsheet it writes.",
       "Packages: agent402-mcp keeps nothing in a config folder another user owns or can write to (no spend record, key file, receipt or session), and its spend caps refuse paid calls until the folder is made private or `AGENT402_CONFIG_DIR` names another.",
       "Packages: agent402-mcp moves to mppx 0.22.14.",
+    ],
+  },
+  {
+    date: "2026-12-13",
+    title: "Report figures traced through totals and statement units",
+    items: [
+      "Reports: A report's `grounding` check traces two kinds of derived figure to the evidence: a total of one column over 2 to 15 consecutive rows (four or more significant digits, never a percentage), and a figure written in millions, billions or thousands that a statement table headed in that unit holds as written. Both are counted in a new `derivedSupported` field; a ratio or a difference of two figures is still listed as untraced.",
     ],
   },
   {

@@ -66,6 +66,21 @@ Packages:
   another.
 - agent402-mcp moves to mppx 0.22.14.
 
+### 2026-12-13 (Trademark notices on the integrations page)
+Site:
+- The Agent platforms list on /integrations prints, under its rows, the notice
+  each listed platform's owner asks for beside its mark, with our independence
+  stated in the same line.
+
+### 2026-12-13 (Report figures traced through totals and statement units)
+Reports:
+- A report's `grounding` check traces two kinds of derived figure to the
+  evidence: a total of one column over 2 to 15 consecutive rows (four or more
+  significant digits, never a percentage), and a figure written in millions,
+  billions or thousands that a statement table headed in that unit holds as
+  written. Both are counted in a new `derivedSupported` field; a ratio or a
+  difference of two figures is still listed as untraced.
+
 ## v2.28.4 - 2026-12-13
 
 ### 2026-12-13 (UK company register)
