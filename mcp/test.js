@@ -473,7 +473,9 @@ const text = (result) => result.content?.map((c) => (c.type === "text" ? c.text 
   const KEY = "0x" + "35".repeat(32);
   const { privateKeyToAccount } = await import("viem/accounts");
   const wallet = privateKeyToAccount(KEY).address;
-  const st = { offered: true, named: wallet, withAsk: true, mints: [], route: true };
+  const st = { offered: true, named: wallet, withAsk: true, mints: [], asks: [], route: true };
+  const { fundChallengeMessage } = await import("./fund-link.js");
+  const { recoverMessageAddress } = await import("viem");
   const stub = createServer((req, res) => {
     let raw = "";
     req.on("data", (c) => { raw += c; });
@@ -485,8 +487,20 @@ const text = (result) => result.content?.map((c) => (c.type === "text" ? c.text 
       if (u.pathname === "/api/skill-packs.json") return send(200, { packs: [] });
       if (u.pathname === "/api/onramp-session" && req.method === "POST") {
         if (!st.route) return send(404, { error: "not found" });
-        st.mints.push(JSON.parse(raw || "{}"));
-        return send(200, { onrampUrl: "https://pay.coinbase.com/buy/select-asset?sessionToken=t0k3n&defaultNetwork=base&defaultAsset=USDC", singleUse: true });
+        // The service's proof step: a challenge first, then a link only for
+        // the named address's own signature of it.
+        const b = JSON.parse(raw || "{}");
+        st.asks.push(b);
+        if (b.message === undefined) {
+          const expSeconds = Math.floor(Date.now() / 1000) + 300;
+          const nonce = expSeconds.toString(16).padStart(8, "0") + "ab".repeat(24);
+          return send(401, { code: "signature_required", challenge: { message: fundChallengeMessage({ origin: `http://127.0.0.1:${stub.address().port}`, network: b.network, address: b.address, nonce, expSeconds }) } });
+        }
+        return recoverMessageAddress({ message: b.message, signature: b.signature }).then((who) => {
+          if (who !== b.address) return send(401, { code: "bad_signature" });
+          st.mints.push({ address: b.address, network: b.network });
+          send(200, { onrampUrl: "https://pay.coinbase.com/buy/select-asset?sessionToken=t0k3n&defaultNetwork=base&defaultAsset=USDC", singleUse: true });
+        }, () => send(401, { code: "bad_signature" }));
       }
       const sig = req.headers["payment-signature"] || req.headers["x-payment"];
       const doc = { x402Version: 2, resource: { url: "http://127.0.0.1/api/probe" }, accepts: [{ scheme: "exact", network: "eip155:8453", asset: BASE_USDC, amount: "1000", payTo: "0x000000000000000000000000000000000000dEaD", maxTimeoutSeconds: 60, extra: { name: "USD Coin", version: "2" } }] };
@@ -509,10 +523,11 @@ const text = (result) => result.content?.map((c) => (c.type === "text" ? c.text 
     await session(async (c) => {
       const short = await call(c);
       if (!short.isError || !/Short on USDC\? A one-time link to buy it on Coinbase for this wallet/.test(text(short)) || !text(short).includes("https://pay.coinbase.com/") || /\bcard\b/i.test(text(short)) || !text(short).includes("Coinbase asks you to sign in to a Coinbase account, or to create one") || /may ask/i.test(text(short))) fail(`a refusal for this wallet's funds carries a one-time Buy USDC link, the Coinbase account sentence and no card claim (${text(short).slice(0, 400)})`);
-      if (st.mints.length !== 1 || st.mints[0].address !== wallet || st.mints[0].network !== "base" || Object.keys(st.mints[0]).length !== 2) fail(`the link is asked for this wallet's address and network only, once (${JSON.stringify(st.mints)})`);
+      if (st.mints.length !== 1 || st.mints[0].address !== wallet || st.mints[0].network !== "base") fail(`the link is made for this wallet, once (${JSON.stringify(st.mints)})`);
+      if (st.asks.length !== 2 || Object.keys(st.asks[0]).sort().join(",") !== "address,network" || st.asks[0].address !== wallet || Object.keys(st.asks[1]).sort().join(",") !== "address,message,network,signature") fail(`the first request names this wallet only, and the second sends the challenge signed by it (${JSON.stringify(st.asks.map((a) => Object.keys(a)))})`);
       const info = await c.callTool({ name: "payment.info", arguments: {} });
       const sc = info.structuredContent || JSON.parse(text(info));
-      if (sc.buyUsdc?.line !== "Short on USDC? Get a one-time link to buy it on Coinbase." || JSON.stringify(sc.buyUsdc.networks) !== "[\"base\"]" || !sc.buyUsdc.how.includes("Coinbase asks you to sign in to a Coinbase account, or to create one")) fail(`payment.info says how a short wallet is offered the link (${JSON.stringify(sc.buyUsdc)})`);
+      if (sc.buyUsdc?.line !== "Short on USDC? Get a one-time link to buy it on Coinbase." || JSON.stringify(sc.buyUsdc.networks) !== "[\"base\"]" || !/signs its one-time message/.test(sc.buyUsdc.how) || !sc.buyUsdc.how.includes("Coinbase asks you to sign in to a Coinbase account, or to create one")) fail(`payment.info says how a short wallet is offered the link (${JSON.stringify(sc.buyUsdc)})`);
       st.named = "0x000000000000000000000000000000000000bEEF";
       const other = await call(c);
       if (!other.isError || /pay\.coinbase\.com/.test(text(other)) || st.mints.length !== 1) fail(`CONTROL: a 402 naming another wallet gets no link and mints nothing (${st.mints.length})`);
@@ -530,7 +545,7 @@ const text = (result) => result.content?.map((c) => (c.type === "text" ? c.text 
       if ("buyUsdc" in sc || /Coinbase/.test(JSON.stringify(sc))) fail(`payment.info names no link while the service does not offer it (${JSON.stringify(sc.buyUsdc)})`);
     });
   } finally { stub.close(); (await import("node:fs")).rmSync(env.AGENT402_CONFIG_DIR, { recursive: true, force: true }); }
-  console.log("short-wallet funding link ✓ (asked for this wallet only, at refusal time; none while the service offers none)");
+  console.log("short-wallet funding link ✓ (asked for this wallet only, signed by it, at refusal time; none while the service offers none)");
 }
 
 // 0d2) A call missing a field the tool's inputSchema requires is answered

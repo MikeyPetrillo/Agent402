@@ -483,7 +483,7 @@ const PAY_ANY = createPayAny({
   } : null,
   // A card charge only through the user's own Link session, only when turned on (./link-pay.js).
   link: linkPayEnabled(process.env) ? createLinkPayer({ env: process.env }) : null,
-  walletAddress: (caip) => localWalletAddress(caip),
+  walletSigner: (caip) => localWalletSigner(caip),
   generalAllowance: () => signAllowance(),
   // A pay.fetch payment is checked and entered in pendingSpend in one step
   // (no await between), like catalog.call's, so parallel calls of either kind
@@ -1409,10 +1409,21 @@ async function answerOf(tool, res, heldNote) {
   return { content: [{ type: "text", text }], structuredContent: structured };
 }
 
-/** This computer's wallet address on one network, or null (no key for it). */
-async function localWalletAddress(caip) {
-  if (caip.startsWith("eip155:") && AGENT_KEY) { const { privateKeyToAccount } = await import("viem/accounts"); return evmAccount(privateKeyToAccount).address; }
-  if (caip.startsWith("solana:") && SOLANA_AGENT_KEY) return (await solanaSigner()).address;
+/** This computer's wallet on one network as { address, signMessage(text) },
+ *  or null (no key for it): the signer the Buy USDC link's challenge is signed
+ *  with (./fund-link.js checks the message before it is signed). EIP-191 on
+ *  an EVM network; an Ed25519 signature of the UTF-8 bytes, in base58, on Solana. */
+async function localWalletSigner(caip) {
+  if (caip.startsWith("eip155:") && AGENT_KEY) {
+    const { privateKeyToAccount } = await import("viem/accounts");
+    const account = evmAccount(privateKeyToAccount);
+    return { address: account.address, signMessage: (message) => account.signMessage({ message }) };
+  }
+  if (caip.startsWith("solana:") && SOLANA_AGENT_KEY) {
+    const signer = await solanaSigner();
+    const { signBytes, getBase58Decoder } = await import("@solana/kit");
+    return { address: signer.address, signMessage: async (message) => getBase58Decoder().decode(await signBytes(signer.keyPair.privateKey, new TextEncoder().encode(message))) };
+  }
   return null;
 }
 
@@ -1428,10 +1439,11 @@ async function ownFundLink(text) {
   const ask = body?.nextStep?.buyUsdc?.body;
   const caip = FUND_CAIP_BY_NETWORK[ask?.network];
   if (!caip || typeof ask?.address !== "string") return null;
-  let own = null;
-  try { own = await localWalletAddress(caip); } catch { own = null; }
+  let signer = null;
+  try { signer = await localWalletSigner(caip); } catch { signer = null; }
+  const own = signer?.address;
   if (typeof own !== "string" || (caip.startsWith("eip155:") ? own.toLowerCase() !== ask.address.toLowerCase() : own !== ask.address)) return null;
-  return mintFundLink({ base: BASE, caip, address: own, fetchImpl: ownFetch });
+  return mintFundLink({ base: BASE, caip, signer, fetchImpl: ownFetch });
 }
 function fundLinkText(fund) {
   return `Short on USDC? A one-time link to buy it on Coinbase for this wallet (${fund.address} on ${fund.network}): ${fund.onrampUrl} ${fund.note} Once the USDC arrives, call the tool again.`;
@@ -1955,7 +1967,7 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
         solanaWallet: solanaAddress,
         // Only while the service offers the link (its /api/pricing names
         // payment.buyUsdc): how a short wallet is offered one (./fund-link.js).
-        ...(pricingInfo?.payment?.buyUsdc && (/^0x[0-9a-fA-F]{40}$/.test(String(address)) || /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(String(solanaAddress))) ? { buyUsdc: { line: "Short on USDC? Get a one-time link to buy it on Coinbase.", how: "When a payment from this computer's wallet is refused because it holds too little USDC on Base or Solana, the answer carries a one-time link to Coinbase's own page to buy USDC for that wallet, asked for at that moment. It works once and expires within minutes. Coinbase asks you to sign in to a Coinbase account, or to create one; Coinbase sells the USDC under its own terms and fees, payment methods depend on where you live, and it is not offered in every country.", networks: ["base", "solana"].filter((n) => (n === "base" ? /^0x[0-9a-fA-F]{40}$/.test(String(address)) : /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(String(solanaAddress)))) } } : {}),
+        ...(pricingInfo?.payment?.buyUsdc && (/^0x[0-9a-fA-F]{40}$/.test(String(address)) || /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(String(solanaAddress))) ? { buyUsdc: { line: "Short on USDC? Get a one-time link to buy it on Coinbase.", how: "When a payment from this computer's wallet is refused because it holds too little USDC on Base or Solana, the answer carries a one-time link to Coinbase's own page to buy USDC for that wallet, asked for at that moment: the service makes one only for a wallet that signs its one-time message, and this computer's wallet signs it after checking it is the message for this service and this address. It works once and expires within minutes. Coinbase asks you to sign in to a Coinbase account, or to create one; Coinbase sells the USDC under its own terms and fees; whether you can buy, and how you pay, depend on where you live, and Coinbase's page decides that and any identity check it asks for.", networks: ["base", "solana"].filter((n) => (n === "base" ? /^0x[0-9a-fA-F]{40}$/.test(String(address)) : /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(String(solanaAddress)))) } } : {}),
         network: pricingInfo?.payment?.network ?? "base",
         networks: pricingInfo?.payment?.networks ?? undefined,
         tools: catalog.size,

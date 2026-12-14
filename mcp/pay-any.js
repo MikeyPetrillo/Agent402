@@ -170,7 +170,9 @@ const ADDRESS_SHAPE = (caip, a) => (caip.startsWith("eip155:") ? /^0x[0-9a-fA-F]
  * @param {(challenge: object, o: { recipient: string, amount: string }) => Promise<string>} [d.tempoCredential]
  *                                         mints a Tempo pull credential from the local EVM key (./mpp-pay.js)
  * @param {ReturnType<import("./link-pay.js").createLinkPayer>|null} [d.link]  set only when AGENT402_LINK_PAY=on
- * @param {(caip: string) => Promise<string|null>|string|null} [d.walletAddress]  this wallet's address on a network, for a funding link
+ * @param {(caip: string) => Promise<{address: string, signMessage: (text: string) => Promise<string>}|null>} [d.walletSigner]
+ *   this wallet on a network, for a funding link: the service makes one only
+ *   for a wallet that signs its challenge (./fund-link.js checks the message first)
  */
 export function createPayAny(d) {
   const base = String(d.base).replace(/\/$/, "");
@@ -303,9 +305,9 @@ export function createPayAny(d) {
    *  onramp route (./fund-link.js); null when the service does not offer one
    *  (it is off unless the service holds an Onramp key) or the network has none. */
   async function fundingLink(caip) {
-    let address = null;
-    try { address = FUND_NETWORKS[caip] ? await d.walletAddress?.(caip) : null; } catch { address = null; }
-    return mintFundLink({ base, caip, address, fetchImpl: checkFetch });
+    let signer = null;
+    try { signer = FUND_NETWORKS[caip] ? await d.walletSigner?.(caip) : null; } catch { signer = null; }
+    return mintFundLink({ base, caip, signer, fetchImpl: checkFetch });
   }
 
   /** True when a paid retry's refusal reads as the wallet holding too little. */
