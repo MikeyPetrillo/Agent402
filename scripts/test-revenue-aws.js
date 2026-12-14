@@ -98,14 +98,16 @@ await check("the headline count and dollars gain exactly the outside AWS sales, 
 await check("the /revenue headline names the AWS share and its total agrees", () => {
   const doc = docOf(pageSnap(after.summary));
   const hero = doc.querySelector("#rvExternal").textContent.replace(/\s+/g, " ");
-  assert.match(hero, /plus \$1\.75 through AWS Marketplace/);
+  // The caption names the channel; the AWS dollars are an item of the row under the pair.
+  assert.match(hero, /AWS Marketplace/);
+  assert.match(doc.querySelector("#rvThroughput").textContent, /\$1\.75 through AWS Marketplace/);
   assert.match(hero, new RegExp(`^ ?${after.summary.allTimeExternalAllCount} external payments · \\$${after.summary.allTimeExternalAllUsd.toFixed(2)} revenue`));
   assert.match(countedText(doc), /AWS Marketplace sales, paid on the buyer's AWS bill, are counted once each from our sale records\./);
 });
 
 await check("a sub-dollar AWS share reads in three decimals, never $0.00", () => {
   const doc = docOf(pageSnap({ ...after.summary, awsMarketplace: { ...after.summary.awsMarketplace, externalUsd: 0.003 } }));
-  assert.match(doc.querySelector("#rvExternal").textContent, /plus \$0\.003 through AWS Marketplace/);
+  assert.match(doc.querySelector("#rvThroughput").textContent, /\$0\.003 through AWS Marketplace/);
 });
 
 await check("/api/revenue carries the AWS dollars, no AWS count and no payment id", () => {

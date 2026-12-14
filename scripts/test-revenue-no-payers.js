@@ -120,7 +120,7 @@ ok(/const seen = newestOwnSettle\(r\.recent\);/.test(live), "the snapshot's last
   ok(/It costs \$0\.004 a call/.test(html) && !/tenth of a cent/.test(html), "the 'put a line on this table' price is the hash tool's catalog price, not typed");
   ok(/3<\/div>\s*<div[^>]*>distinct outside wallets have paid us on-chain/.test(html), "the hero counts wallets, not agents");
   ok(!/not an offer, a solicitation/.test(html), "no legal disclaimer register in the intro");
-  ok(/read from the chain, plus card payments \(reports, monitor invoices and credit packs, each counted once and left out when refunded or disputed\) from our card processor's records/.test(html.replace(/&#39;/g, "'")), "the intro does not claim card payments are read from the chain, and names what a card payment is");
+  ok(/is read from the chain\. Card payments come from our card processor's records: reports, monitor invoices and credit packs, each counted once and left out when refunded or disputed\./.test(html.replace(/&#39;/g, "'")), "the intro does not claim card payments are read from the chain, and names what a card payment is");
   ok(!/>x402scan/i.test(html) && /a public x402 explorer indexes our settlements/.test(html), "no third-party index named in our copy");
   ok(/THE MARKET WE INDEX/.test(html) && /12 x402 chains \+ Tempo \(MPP\)/.test(html), "the standing band names its scope and counts chains and Tempo apart");
   const { transparencyPage } = await import("../src/transparency.js");

@@ -155,7 +155,7 @@ await check("a custom window renders its label, its totals and its form values",
 await check("the headline keeps its all-time figures and says so", () => {
   const d = doc(pageFor({ range: "7d" }).html);
   const ext = d.getElementById("rvExternal").textContent.replace(/\s+/g, " ");
-  assert.ok(/external payments? · \$[\d.]+ revenue, all-time settled on-chain \(x402 rails \+ Tempo MPP\)/.test(ext), ext);
+  assert.ok(/external payments? · \$[\d.]+ revenue, all-time settled on-chain over x402 and MPP/.test(ext), ext);
   assert.ok(/settled transactions?, ours included/.test(d.getElementById("rvThroughput").textContent), "throughput stays, as the secondary line");
 });
 await check("a refused range opens the default and names the reason", () => {

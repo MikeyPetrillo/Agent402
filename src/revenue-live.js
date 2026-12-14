@@ -2643,6 +2643,7 @@ export function revenueChartSection(range = null) {
   .rvz-tip-sub{padding-left:var(--sp-3);color:var(--muted)}
   .rvz-tip-total{border-top:1px dashed var(--panel-rule-2);margin-top:var(--sp-1)}
   .rvz-muted{color:var(--muted)}
+  .rvz-note{font-size:var(--fs-sm);line-height:1.5;color:var(--muted);margin:0 0 10px}
   .rvz-tip{position:absolute;pointer-events:none;background:var(--panel);color:var(--on-panel);border:1px solid var(--hairline);font-family:var(--font-mono);font-size:var(--fs-xs);line-height:1.6;padding:8px 11px;display:none;z-index:5;max-width:260px;border-radius:var(--radius);}
   .rvz-wrap{position:relative}
   .rvz-empty{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);padding:30px 0;text-align:center}
@@ -2663,7 +2664,9 @@ export function revenueChartSection(range = null) {
   .rvr-custom label{display:inline-flex;gap:6px;align-items:center;font-size:var(--fs-sm);color:var(--muted)}
   .rvr-custom input{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);background:var(--card);border:1px solid var(--control);border-radius:var(--radius);padding:5px 8px;min-width:0}
   .rvr-custom button{padding:6px 12px}
-  .rvr-window,.rvr-totals,.rvr-note{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin:0 0 8px}
+  .rvr-totals{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin:0 0 8px}
+  /* Notes and the window line are sentences: the body face (DESIGN.md "Captions are prose"). */
+  .rvr-window,.rvr-note{font-size:var(--fs-sm);line-height:1.5;color:var(--muted);margin:0 0 8px}
   .rvr-totals{color:var(--ink);font-variant-numeric:tabular-nums;display:flex;flex-wrap:wrap;row-gap:4px}
   .rvr-totals>span{white-space:nowrap}${sepRowCss(".rvr-totals", 8)}.rvr-totals>span::before{color:var(--muted)}
   @media (max-width:359px){.rvr-totals>span,.rvr-window strong{white-space:normal}}
@@ -2690,11 +2693,11 @@ export function revenueChartSection(range = null) {
         <span class="rvz-seg ml-seg" id="rvzSettle"><button data-v="all" class="on">All revenue</button><button data-v="sor">SOR (self-funded)</button><button data-v="direct">Direct</button></span>
       </div>
     </details>
-    <p id="rvzBuyersNote" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin:0 0 10px;display:none;"></p>
-    <p id="rvzFreeNote" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin:0 0 10px;display:none;"></p>
-    <p id="rvzScopeNote" hidden style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin:0 0 10px;"></p>
-    <p id="rvzWireNote" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin:0 0 10px;display:none;">MPP-wire settlements are identified by tx hash from the sales ledger, which began recording the wire on 2026-07-24 - earlier days read as x402 because the wire was not recorded, not because no MPP traffic existed. The teal Tempo lane is always MPP-wire (it's never x402-settleable) and drops out under the x402 filter.</p>
-    <p id="rvzSettleNote" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin:0 0 10px;display:none;">SOR = revenue settled on-chain to the dedicated spending wallet that pays external sellers (the route-execute tiers today) - the self-funding loop. Direct = everything settled to the treasury. The split is by receiving wallet, so revenue from before a tool joined the self-funding set reads as Direct - that is what the chain says, not a gap. The wire split is not tracked within this lane, so selecting it resets the wire filter.</p>
+    <p id="rvzBuyersNote" class="rvz-note" style="display:none;"></p>
+    <p id="rvzFreeNote" class="rvz-note" style="display:none;"></p>
+    <p id="rvzScopeNote" hidden class="rvz-note"></p>
+    <p id="rvzWireNote" class="rvz-note" style="display:none;">MPP-wire settlements are identified by tx hash from the sales ledger, which began recording the wire on 2026-07-24 - earlier days read as x402 because the wire was not recorded, not because no MPP traffic existed. The teal Tempo lane is always MPP-wire (it's never x402-settleable) and drops out under the x402 filter.</p>
+    <p id="rvzSettleNote" class="rvz-note" style="display:none;">SOR = revenue settled on-chain to the dedicated spending wallet that pays external sellers (the route-execute tiers today) - the self-funding loop. Direct = everything settled to the treasury. The split is by receiving wallet, so revenue from before a tool joined the self-funding set reads as Direct - that is what the chain says, not a gap. The wire split is not tracked within this lane, so selecting it resets the wire filter.</p>
     <div class="rvz-wrap"><svg id="rvzSvg" viewBox="0 0 940 300" width="100%" role="img" aria-label="Stacked daily revenue by chain"></svg><div class="rvz-tip" id="rvzTip"></div></div>
     <div class="rvz-legend" id="rvzLegend"></div>
     <details><summary class="ml-tap">view as table</summary><div id="rvzTable" style="overflow-x:auto"></div></details>
@@ -2821,8 +2824,10 @@ export function revenuePage(baseUrl, snap) {
     </tr>`;
   const withSplit = (r) => (rhSplit && chainKeyByLabel[r.rail] === "robinhood" ? railRow(r) + rhSplit.map(assetSubRow).join("") : railRow(r));
   const x402Rows = railsSorted.map((r) => ({ n: Number(perChainOf(r)?.inboundCount) || 0, html: withSplit(r) }));
-  const retiredRow = (key, c) => `<tr data-rail="${esc(key)}">
-      <td><strong>${esc(key === RETIRED_NETWORKS_KEY ? RETIRED_NETWORKS_LABEL : chainDisplayName(key))}</strong> <span style="color:var(--muted);">USDC</span></td>
+  // The retired group's row opens to each retired network's own row (from
+  // the unfolded per-chain figures), same columns; no script needed.
+  const retiredRow = (key, c, { group = false, chain = false } = {}) => `<tr data-rail="${esc(key)}"${chain ? ' class="rv-retired-chain"' : ""}>
+      <td${chain ? ' style="padding-left:24px;"' : ""}>${group ? `<details id="rvRetired"><summary><strong>${esc(RETIRED_NETWORKS_LABEL)}</strong> <span style="color:var(--muted);">USDC</span></summary></details>` : `${chain ? '<span aria-hidden="true">&#9492;</span> ' : ""}<strong>${esc(key === RETIRED_NETWORKS_KEY ? RETIRED_NETWORKS_LABEL : chainDisplayName(key))}</strong> <span style="color:var(--muted);">USDC</span>`}</td>
       <td class="num">${Number(c.inboundCount || 0).toLocaleString()}</td>
       <td class="num">${Number(c.externalCount || 0).toLocaleString()}</td>
       <td class="num">${esc(usdCell(c.externalUsd))}</td>
@@ -2830,10 +2835,16 @@ export function revenuePage(baseUrl, snap) {
       <td><span style="color:var(--muted);">no longer offered</span></td>
       <td>-</td>
     </tr>`;
-  for (const [key, c] of Object.entries(at.perChain || {})) {
-    if (key !== RETIRED_NETWORKS_KEY && !isRetiredNetwork(key)) continue;
-    if (!(Number(c?.inboundCount) > 0)) continue;
-    x402Rows.push({ n: Number(c.inboundCount) || 0, html: retiredRow(key, c) });
+  // Order: every live rail ranked by transactions, Lightning among them, and
+  // the retired networks always last (in a tbody of their own).
+  let retiredBody = "";
+  {
+    const groupKey = Object.keys(at.perChain || {}).find((k) => k === RETIRED_NETWORKS_KEY);
+    const own = Object.entries(at0.perChain || {}).filter(([k, c]) => isRetiredNetwork(k) && Number(c?.inboundCount) > 0)
+      .sort(([, a], [, b]) => (Number(b.inboundCount) || 0) - (Number(a.inboundCount) || 0));
+    const g = groupKey ? at.perChain[groupKey] : null;
+    if (g && Number(g.inboundCount) > 0) retiredBody = `<tbody class="rv-retired">${retiredRow(RETIRED_NETWORKS_KEY, g, { group: own.length > 0 })}${own.map(([k, c]) => retiredRow(k, c, { chain: true })).join("")}</tbody>`;
+    else if (own.length) retiredBody = `<tbody>${own.map(([k, c]) => retiredRow(k, c)).join("")}</tbody>`;
   }
   if (lnX402) {
     const at2 = x402Rows.findIndex((x) => x.n < Number(lnX402.count || 0));
@@ -2867,9 +2878,8 @@ export function revenuePage(baseUrl, snap) {
     <div style="min-width:0;"${id ? ` id="${id}"` : ""}>
       <div style="font-family:var(--font-mono);font-size:var(--fs-3xl);font-weight:700;color:var(--accent);line-height:1.05;">${n.toLocaleString()}</div>
       <div style="font-size:var(--fs-md);color:var(--ink);margin-top:6px;">${label}</div>
-      <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin-top:3px;">${sub}</div>
+      <div class="rv-stat-sub${/^<span>/.test(sub) ? " rv-items" : ""}">${sub}</div>
     </div>`;
-  const syncNote = at.syncing ? " · ledger still backfilling" : "";
   const extLabel = `external payment${extCount === 1 ? "" : "s"} · <strong>$${extUsd.toFixed(2)}</strong> revenue, all-time`;
   // Lightning sales (every wire) join the combined pair from the sale records.
   const lnSold = Number(at.lightning?.count || 0) > 0;
@@ -2877,19 +2887,25 @@ export function revenuePage(baseUrl, snap) {
   // the sale records, named with their share; present only once one exists.
   const awsUsd = Number(at.awsMarketplace?.externalCount) > 0 ? Number(at.awsMarketplace.externalUsd || 0) : 0;
   const awsSold = awsUsd > 0;
-  const extSub = `${gwBatched ? "settled on-chain (x402 rails + Tempo MPP), plus Circle Gateway batched off chain" : "settled on-chain (x402 rails + Tempo MPP)"}${lnSold ? ", plus bitcoin paid over Lightning" : ""}${awsSold ? `, plus ${esc(usdCell(awsUsd))} through AWS Marketplace` : ""}${syncNote}`;
+  // One short line naming where the payments came from (DESIGN.md "Wrap": a
+  // stat caption is one line); the AWS share and the card dollars are items of
+  // the row under the pair, and how each is read is said once in the prose.
+  const channels = ["x402", "MPP", ...(gwBatched ? ["Circle Gateway"] : []), ...(lnSold ? ["Lightning"] : []), ...(awsSold ? ["AWS Marketplace"] : [])];
+  const extSub = channels.length === 2 ? "settled on-chain over x402 and MPP" : `via ${channels.slice(0, -1).join(", ")} and ${channels.at(-1)}`;
   // Card payments: each card charge kept (a report, a monitor invoice or a
   // credit pack), counted once (cardSales). A call paid from credits spends a
   // pack already counted here, so it is not a payment on this line.
   const card = snap.card?.allTimeCount ? `<strong style="color:var(--ink);">${Number(snap.card.allTimeCount).toLocaleString()}</strong> card payment${snap.card.allTimeCount === 1 ? "" : "s"} ($${Number(snap.card.allTimeUsd).toFixed(2)}), not on-chain` : "";
   const throughputLine = throughput ? `<strong style="color:var(--ink);">${throughput.toLocaleString()}</strong> settled transaction${throughput === 1 ? "" : "s"}, ours included` : "";
-  const secondary = [throughputLine, card].filter(Boolean).join(" · ");
+  const awsLine = awsSold ? `<strong style="color:var(--ink);">${esc(usdCell(awsUsd))}</strong> through AWS Marketplace` : "";
+  // Whole items, balanced: a row that wraps breaks between items, never inside one.
+  const secondary = [throughputLine, card, awsLine, at.syncing ? "ledger still backfilling" : ""].filter(Boolean).map((x) => `<span>${x}</span>`).join("");
   const hero = throughput || extCount ? `
-    <div class="ml-2col" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;margin:22px 0 14px;max-width:720px;">
+    <div class="ml-2col rv-hero">
       ${big(extCount, extLabel, extSub, "rvExternal")}
-      ${agents ? big(agents, `distinct outside wallet${agents === 1 ? " has" : "s have"} paid us on-chain`, [snap.agents?.scope?.since ? `since ${esc(snap.agents.scope.since)}` : "", snap.agents?.top5SharePct != null ? `top 5 = ${snap.agents.top5SharePct}% of their payments` : ""].filter(Boolean).join(" · ")) : ""}
+      ${agents ? big(agents, `distinct outside wallet${agents === 1 ? " has" : "s have"} paid us on-chain`, [snap.agents?.scope?.since ? `since ${esc(snap.agents.scope.since)}` : "", snap.agents?.top5SharePct != null ? `top 5 = ${snap.agents.top5SharePct}% of their payments` : ""].filter(Boolean).map((x) => `<span>${x}</span>`).join("")) : ""}
     </div>
-    ${secondary ? `<p id="rvThroughput" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin:0 0 4px;">${secondary}</p>` : ""}` : "";
+    ${secondary ? `<p id="rvThroughput" class="rv-items">${secondary}</p>` : ""}` : "";
 
   const body = `
   <div class="ml-col ml-col-1100">
@@ -2899,10 +2915,10 @@ export function revenuePage(baseUrl, snap) {
     <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0;">Payments through our rails and card sales, each counted once.</p>
     ${hero}
     <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-lg);letter-spacing:-.01em;margin:22px 0 6px;">How these are counted</h2>
-    <p style="font-size:var(--fs-md);line-height:1.6;color:var(--muted);max-width:76ch;margin:0 0 6px;">Every payment through our rails on both wires (<strong>x402</strong> and <strong>MPP</strong>), read from the chain, plus card payments (reports, monitor invoices and credit packs, each counted once and left out when refunded or disputed) from our card processor's records; revenue counts only money from others, throughput our own canary and volume runs too.${lnSold ? " Lightning payments, which no chain we read carries, are counted once each from our sale records." : ""}${awsSold ? " AWS Marketplace sales, paid on the buyer's AWS bill, are counted once each from our sale records." : ""}</p>
-    ${agents ? `<p style="font-size:var(--fs-sm);line-height:1.55;color:var(--muted);max-width:76ch;margin:0 0 6px;">The wallet count reads on-chain transfers plus Tempo MPP settlements${snap.agents?.scope?.since ? ` from ${esc(snap.agents.scope.since)}` : ""}, one wallet once across rails: it is a floor, not a lifetime total, and it cannot see card or prepaid-credits buyers${gwBatched ? ", Circle Gateway batched buyers" : ""}, or a settlement whose payer is not exposed.</p>` : ""}
-    <p style="font-size:var(--fs-sm);line-height:1.55;color:var(--muted);margin:0 0 10px;"><a href="/transparency#revenue-figures">How each figure is derived</a>, published so these rails can be checked against the chain.</p>
-    <p style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin:0 0 28px;">${ledgerAsOf ? `payments read from the chains as of ${esc(ledgerAsOf)}, refreshed ${revenueLedgerCadence()}&nbsp;· rail status as of ${esc(snap.asOf)}, refreshed ${revenueSnapshotCadence()}` : `rails read as of ${esc(snap.asOf)}, refreshed ${revenueSnapshotCadence()}`}&nbsp;· <a href="/api/revenue">/api/revenue</a>&nbsp;· <a href="/api/revenue/mpp">/api/revenue/mpp</a>&nbsp;· <a href="/api/revenue/daily">/api/revenue/daily</a></p>
+    <p class="rv-prose">Every payment through our rails on both wires, <strong>x402</strong> and <strong>MPP</strong>, is read from the chain. Card payments come from our card processor's records: reports, monitor invoices and credit packs, each counted once and left out when refunded or disputed.${lnSold ? " Lightning payments, which no chain we read carries, are counted once each from our sale records." : ""}${awsSold ? " AWS Marketplace sales, paid on the buyer's AWS bill, are counted once each from our sale records." : ""} Revenue counts only money from others; throughput counts our own canary and volume runs too.</p>
+    ${agents ? `<p class="rv-prose">The wallet count reads on-chain transfers plus Tempo MPP settlements${snap.agents?.scope?.since ? ` from ${esc(snap.agents.scope.since)}` : ""}, one wallet once across rails. It is a floor, not a lifetime total. It cannot see card or prepaid-credits buyers${gwBatched ? ", Circle Gateway batched buyers" : ""}, or a settlement whose payer is not exposed.</p>` : ""}
+    <p class="rv-prose">${ledgerAsOf ? `Payments are read from the chains ${revenueLedgerCadence()}, and rail status ${revenueSnapshotCadence()}.` : `Rails are read ${revenueSnapshotCadence()}.`} <a href="/transparency#revenue-figures">How each figure is derived</a> is published, so these rails can be checked against the chain.</p>
+    <p class="rv-items rv-meta" id="rvAsOf">${ledgerAsOf ? `<span>payments read ${esc(ledgerAsOf)}</span><span>rail status ${esc(snap.asOf)}</span>` : `<span>rails read ${esc(snap.asOf)}</span>`}<span><a href="/api/revenue">/api/revenue</a></span><span><a href="/api/revenue/mpp">/api/revenue/mpp</a></span><span><a href="/api/revenue/daily">/api/revenue/daily</a></span></p>
     </section>
     <section>
     ${revenueChartSection(snap.range)}
@@ -2914,7 +2930,7 @@ export function revenuePage(baseUrl, snap) {
     </div>
     <div class="rv-tablewrap"><table class="rv-table">
       <thead><tr><th>Rail</th><th class="num">Transactions</th><th class="num">External</th><th class="num">External $</th><th>Latest settle</th><th>Status</th><th>Wallet</th></tr></thead>
-      <tbody>${x402Rows.map((x) => x.html).join("\n")}</tbody>
+      <tbody>${x402Rows.map((x) => x.html).join("\n")}</tbody>${retiredBody}
     </table></div>
     <p style="font-size:var(--fs-sm);color:var(--muted);margin:8px 0 0;">Transactions count every settlement, ours included, and External only money from others; Latest settle is the rail's newest payment (marked ours for our own runs), linked to our wallet on the chain's explorer.${rhSplit && snap.rails.some((r) => chainKeyByLabel[r.rail] === "robinhood") ? ` Robinhood Chain's row reads USDG from the chain; the CASHCAT line under it counts outside sales paid in CASHCAT, from our sale records in dollars at the time of sale, and is not part of that row.` : ""}${lnX402 ? " Lightning has no chain to read: its row comes from our sale records, and it shows our own newest payment hash, with no explorer to link." : ""}</p>
     ${gwBatched ? `<p style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin:8px 0 0;">Circle Gateway batched: <strong style="color:var(--ink);">${Number(gwBatched.count).toLocaleString()}</strong> transaction${Number(gwBatched.count) === 1 ? "" : "s"}, ${Number(gwBatched.externalCount).toLocaleString()} external, ${esc(usdCell(gwBatched.externalUsd))} external. Settled off chain at Circle Gateway and withdrawn on chain separately, so they are not in the chain rows above; a withdrawal is not counted again.</p>` : ""}
@@ -2946,7 +2962,19 @@ export function revenuePage(baseUrl, snap) {
 .rv-table th,.rv-table td{padding:8px 12px;border-bottom:1px solid var(--dash);text-align:left;white-space:nowrap;vertical-align:baseline}
 .rv-table th{font-size:var(--fs-2xs);font-weight:600;color:var(--muted);letter-spacing:.04em;text-transform:uppercase}
 .rv-table th.num,.rv-table td.num{text-align:right;font-variant-numeric:tabular-nums}
-.rv-table tbody tr:last-child td{border-bottom:none}`,
+.rv-table tbody:last-child tr:last-child td,.rv-retired:not(:has(details[open])) tr:first-child td{border-bottom:none}
+.rv-hero{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--sp-5);margin:var(--sp-5) 0 var(--sp-3)}
+.rv-stat-sub{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin-top:3px}
+.rv-prose{font-size:var(--fs-md);line-height:1.6;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-2)}
+.rv-items{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);max-width:none;margin:0 0 var(--sp-1)}
+.rv-meta{margin:var(--sp-2) 0 var(--sp-6)}
+${sepRowCss(".rv-items", 8, { balance: true })}
+.rv-items>span{white-space:nowrap}
+/* Past sales on retired networks: one row that opens to each network's own row (no script). */
+.rv-retired-chain{display:none}
+.rv-retired:has(details[open]) .rv-retired-chain{display:table-row}
+.rv-retired summary{cursor:pointer;list-style-position:outside}
+.rv-retired summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}`,
     body,
   });
 }
