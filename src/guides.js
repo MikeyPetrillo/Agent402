@@ -994,18 +994,35 @@ same rails.
 
 ## Ask for a link
 
+A link is made only for a wallet that proves it holds the address, with the
+same kind of signed message a wallet sign-in uses. First, name the wallet:
+
 \`\`\`bash
 curl -X POST ${baseUrl}${ONRAMP_SESSION_PATH} \\
   -H 'Content-Type: application/json' \\
   -d '{"address":"0xYourWalletAddress","network":"base"}'
 \`\`\`
 
+The answer (401) carries \`challenge.message\`: a sign-in message for this
+site that names your address, a one-time nonce and an expiry
+${BUY_USDC_EXPIRES_SECONDS / 60} minutes ahead. Sign it with that wallet,
+unchanged (EIP-191 \`personal_sign\` on Base; an Ed25519 signature of its
+UTF-8 bytes, in base58, on Solana), then send it back:
+
+\`\`\`bash
+curl -X POST ${baseUrl}${ONRAMP_SESSION_PATH} \\
+  -H 'Content-Type: application/json' \\
+  -d '{"address":"0xYourWalletAddress","network":"base","message":"<challenge.message>","signature":"0x..."}'
+\`\`\`
+
 The answer carries \`onrampUrl\`. Open it in a browser tab: Coinbase's page
 does not run inside a frame or an app's embedded web view. For a Solana
 wallet, send its address with \`"network":"solana"\`.
 
+- Each challenge works once and expires in ${BUY_USDC_EXPIRES_SECONDS / 60} minutes; a link is made only for the address that signed it.
 - The link works once and expires in ${BUY_USDC_EXPIRES_SECONDS / 60} minutes, so ask for one only when someone will open it.
 - The request is JSON, is not served to pages on other sites, and is limited per caller.
+- The npm server (\`agent402-mcp\`) signs the challenge with its own wallet for you.
 
 ## Where it is offered
 
@@ -1020,13 +1037,16 @@ wallet, send its address with \`"network":"solana"\`.
 ## On Coinbase's page
 
 Coinbase asks you to sign in to a Coinbase account, or to create one.
-Coinbase sells the USDC under its own terms and fees; payment methods depend
-on where you live, and it is not offered in every country. Agent402 is not a party to that purchase and never receives the money.
+Coinbase sells the USDC under its own terms and fees. Whether you can buy,
+and how you pay, depend on where you live: Coinbase's page decides that, and
+any identity check it asks for. Agent402 is not a party to that purchase and never receives the money.
 
 ## What is sent, and what is kept
 
 We send Coinbase the wallet's public address, the network and the asset
-(USDC), and nothing else about you. We do not keep the address. More in our
+(USDC), and nothing else about you. We do not keep the address, the signed
+message or the signature: only a one-way digest of the used challenge, until
+it expires, so it cannot be used twice. More in our
 [privacy notice](/privacy#onramp-session).
 
 ## Next

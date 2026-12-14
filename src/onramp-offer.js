@@ -13,6 +13,11 @@
 // The link funds the paying wallet for the rails it already pays on; nothing
 // here is a new way to pay Agent402.
 //
+// The link is minted only for a wallet that signs the route's challenge (the
+// wallet sign-in scheme), so every surface says to sign with the wallet
+// (BUY_USDC_PROOF); none hands out a link a stranger could mint for an
+// address they do not hold.
+//
 // Coinbase is named as a fact about where the link goes, in plain text: no
 // logo, no "powered by", no partnership or endorsement wording (the CDP
 // terms' public-statement and marks clauses). Coinbase's hosted page needs a
@@ -28,7 +33,9 @@ export const BUY_USDC_GUIDE_PATH = `/guides/${BUY_USDC_GUIDE_SLUG}`;
 export const BUY_USDC_LINE = "Short on USDC? Get a one-time link to buy it on Coinbase.";
 export const BUY_USDC_EXPIRES_SECONDS = 300;
 /** What the buy is, on every surface that describes it: the account, fees and country caveats. */
-export const BUY_USDC_TERMS = "Coinbase asks you to sign in to a Coinbase account, or to create one. Coinbase sells the USDC under its own terms and fees; payment methods depend on where you live, and it is not offered in every country.";
+export const BUY_USDC_TERMS = "Coinbase asks you to sign in to a Coinbase account, or to create one. Coinbase sells the USDC under its own terms and fees; whether you can buy, and how you pay, depend on where you live, and Coinbase's page decides that and any identity check it asks for.";
+/** How a link is had: only for a wallet that signs for it (src/onramp-session.js). */
+export const BUY_USDC_PROOF = "A link is made only for a wallet that proves it holds the address: the first POST answers a challenge message for that address, and you sign it with that wallet and POST it back with the signature.";
 
 /** The CAIP-2 networks the route makes a link for, and the name it takes. */
 export const ONRAMP_NETWORK_BY_CAIP2 = Object.freeze({
@@ -47,7 +54,7 @@ export function onrampNetworkOf(caip2) {
   return typeof caip2 === "string" && Object.prototype.hasOwnProperty.call(ONRAMP_NETWORK_BY_CAIP2, caip2) ? ONRAMP_NETWORK_BY_CAIP2[caip2] : null;
 }
 
-const NOTE = `Funds the paying wallet for the rails it already pays on. POST this body and the answer's onrampUrl opens Coinbase's own page to buy USDC for this wallet's address; give it to the wallet's owner to open in a browser. The link works once and expires in ${BUY_USDC_EXPIRES_SECONDS / 60} minutes, so ask for one only when someone will use it. ${BUY_USDC_TERMS} Agent402 never receives the money and keeps no record of the address. Once the USDC arrives, sign a new payment.`;
+const NOTE = `Funds the paying wallet for the rails it already pays on. POST this body: the answer (401) is a challenge message for this address; sign it with this wallet (EIP-191 on base, Ed25519 on solana) and POST {address, network, message, signature} within ${BUY_USDC_EXPIRES_SECONDS / 60} minutes. The answer's onrampUrl opens Coinbase's own page to buy USDC for this wallet's address; give it to the wallet's owner to open in a browser. The link works once and expires in ${BUY_USDC_EXPIRES_SECONDS / 60} minutes, so ask for one only when someone will use it. ${BUY_USDC_TERMS} Agent402 never receives the money and keeps no record of the address. Once the USDC arrives, sign a new payment.`;
 
 /**
  * The `buyUsdc` block of one refused payment's 402: how to ask for a link for
@@ -66,6 +73,7 @@ export function buyUsdcOffer({ origin = "", caip2, address, env = process.env } 
     url: `${String(origin || "").replace(/\/+$/, "")}${ONRAMP_SESSION_PATH}`,
     contentType: "application/json",
     body: { address, network },
+    signedBody: { address, network, message: "<challenge.message, unchanged>", signature: "<this wallet's signature of it>" },
     singleUse: true,
     expiresInSeconds: BUY_USDC_EXPIRES_SECONDS,
     note: NOTE,
@@ -83,6 +91,7 @@ export function buyUsdcGuide(origin = "", env = process.env) {
     url: `${o}${ONRAMP_SESSION_PATH}`,
     contentType: "application/json",
     body: { address: "<the paying wallet's address>", network: "base or solana" },
+    signedBody: { address: "<the same address>", network: "<the same network>", message: "<challenge.message, unchanged>", signature: "<the wallet's signature of it>" },
     singleUse: true,
     expiresInSeconds: BUY_USDC_EXPIRES_SECONDS,
     guide: `${o}${BUY_USDC_GUIDE_PATH}`,

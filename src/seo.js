@@ -615,7 +615,7 @@ export function leadCapabilities(catalog, { cards = creditsSalesEnabled() } = {}
 /** The Buy USDC line (one paragraph), or "" while the Onramp link route is off (src/onramp-offer.js). */
 function buyUsdcLlmsLine(baseUrl, { short = false } = {}) {
   if (!onrampOffered()) return "";
-  const how = `\`POST ${ONRAMP_SESSION_PATH}\` with \`{"address", "network": "base"|"solana"}\` answers a link to Coinbase's own page to buy USDC for that wallet, to fund it for the rails it already pays on`;
+  const how = `\`POST ${ONRAMP_SESSION_PATH}\` with \`{"address", "network": "base"|"solana"}\` answers a challenge message for that address (401); sign it with that wallet (EIP-191 on base, Ed25519 on solana) and POST \`{"address", "network", "message", "signature"}\` within ${BUY_USDC_EXPIRES_SECONDS / 60} minutes, and the answer is a link to Coinbase's own page to buy USDC for that wallet, to fund it for the rails it already pays on. A link is made only for a wallet that signs for it, and each challenge works once`;
   // The short index keeps the line and the guide; the request is in /llms-full.txt and /openapi.json.
   if (short) return `${BUY_USDC_LINE.replace(/\.$/, "")}: ${BUY_USDC_GUIDE_PATH}`;
   return `**${BUY_USDC_LINE}** ${how}. A person opens it in a browser; it works once and expires in ${BUY_USDC_EXPIRES_SECONDS / 60} minutes, so ask for one only when someone will use it. A payment refused because the wallet holds too little on Base or Solana carries the same request for that wallet in \`nextStep.buyUsdc\`. ${BUY_USDC_TERMS} Agent402 never receives the money and keeps no record of the address. Guide: ${baseUrl}${BUY_USDC_GUIDE_PATH}.`;

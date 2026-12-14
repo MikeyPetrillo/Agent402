@@ -44,7 +44,7 @@ import { cashcatGuidanceSentence } from "./cashcat-accept.js";
 import { defHasLastingEffect } from "./hangup-forgiveness.js";
 import { mppOffersFor, mppRailsPhrase, mppOfferShortProse, mppOfferGateClauseIfOffered, mppOfferGateSentenceIfOffered } from "./mpp-offers.js";
 import { mppSessionRouteOffers, MPP_SESSIONS_GUIDE_SLUG } from "./mpp-sessions.js";
-import { onrampOffered, BUY_USDC_LINE, BUY_USDC_EXPIRES_SECONDS, BUY_USDC_GUIDE_PATH, BUY_USDC_TERMS } from "./onramp-offer.js";
+import { onrampOffered, BUY_USDC_LINE, BUY_USDC_EXPIRES_SECONDS, BUY_USDC_GUIDE_PATH, BUY_USDC_TERMS, BUY_USDC_PROOF } from "./onramp-offer.js";
 import { ONRAMP_SESSION_PATH } from "./onramp-session.js";
 import { tempoOfferedFor, tempoDiscoveryInfo } from "./mpp-tempo.js";
 import { WALLET_ONLY_POLICY_REASON, powCostPhrase } from "./pow.js";
@@ -1801,12 +1801,13 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
       operationId: "createOnrampSession",
       security: [],
       summary: "A one-time link to buy USDC for a wallet",
-      description: `${BUY_USDC_LINE} For a wallet short of funds on Base or Solana: answers a link to Coinbase's own page to buy USDC for that one address, to fund the wallet for the rails it already pays on. Open it in a browser (not a frame). The link works once and expires in ${BUY_USDC_EXPIRES_SECONDS / 60} minutes, so ask for one only when someone will use it. ${BUY_USDC_TERMS} Agent402 never receives the money and keeps no record of the address. A refused payment's 402 carries nextStep.buyUsdc with this request for the paying wallet. JSON only; not served to pages on other sites. Guide: ${BUY_USDC_GUIDE_PATH}.`,
+      description: `${BUY_USDC_LINE} For a wallet short of funds on Base or Solana: answers a link to Coinbase's own page to buy USDC for that one address, to fund the wallet for the rails it already pays on. Open it in a browser (not a frame). The link works once and expires in ${BUY_USDC_EXPIRES_SECONDS / 60} minutes, so ask for one only when someone will use it. ${BUY_USDC_PROOF} The message is a sign-in message for this site (EIP-191 personal_sign on base; an Ed25519 signature of its UTF-8 bytes, base58, on solana); each challenge works once and expires in ${BUY_USDC_EXPIRES_SECONDS / 60} minutes. ${BUY_USDC_TERMS} Agent402 never receives the money and keeps no record of the address. A refused payment's 402 carries nextStep.buyUsdc with this request for the paying wallet. JSON only; not served to pages on other sites. Guide: ${BUY_USDC_GUIDE_PATH}.`,
       tags: ["payment"],
-      requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["address"], properties: { address: { type: "string", maxLength: 64, description: "The wallet's public address: 0x-prefixed on base, base58 on solana." }, network: { type: "string", enum: ["base", "solana"], default: "base" } } }, example: { address: "0x000000000000000000000000000000000000dEaD", network: "base" } } } },
+      requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["address"], properties: { address: { type: "string", maxLength: 64, description: "The wallet's public address: 0x-prefixed on base, base58 on solana." }, network: { type: "string", enum: ["base", "solana"], default: "base" }, message: { type: "string", maxLength: 2048, description: "The challenge message from the 401, unchanged. Omit it (and signature) to ask for a challenge." }, signature: { type: "string", maxLength: 200, description: "The wallet's signature of message: 0x + 130 hex on base, a 64-byte Ed25519 signature in base58 on solana." } } }, example: { address: "0x000000000000000000000000000000000000dEaD", network: "base" } } } },
       responses: {
         200: { description: "The one-time link.", content: { "application/json": { schema: { type: "object", required: ["onrampUrl", "network", "asset", "singleUse", "expiresInSeconds"], properties: { onrampUrl: { type: "string", format: "uri" }, network: { type: "string" }, asset: { type: "string", enum: ["USDC"] }, singleUse: { type: "boolean" }, expiresInSeconds: { type: "integer" }, note: { type: "string" } } } } } },
-        400: { description: "An unknown network, or an address that is not that network's shape." },
+        400: { description: "An unknown network, an address that is not that network's shape, or a signature that is not a signature's shape." },
+        401: { description: "No signature yet: the body carries challenge.message to sign with this wallet. Or the signed challenge is refused (code names why: wrong_challenge, expired, bad_message, bad_signature, challenge_used)." },
         403: { description: "A browser request from a page on another site." },
         415: { description: "A body that is not JSON." },
         429: { description: "Too many links from this address; retry after Retry-After seconds." },

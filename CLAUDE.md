@@ -123,8 +123,10 @@ LLC: credit the entity, never a personal name.
   fields refused and never stored, the bot-check secret sealed, a takedown and a records hold, retention enforced by
   a leased sweep; routes in `src/form-inbox-routes.js`, legal text in `src/form-inbox-copy.js`).
 - `src/onramp-session.js` (`POST /api/onramp-session`, off unless `CDP_ONRAMP_PROJECT_ID`, `CDP_ONRAMP_API_KEY_ID`
-  and `CDP_ONRAMP_API_KEY_SECRET` are all set: a one-time buy link for a local wallet short of funds; the address is
-  never kept, and no page names the route while it is off).
+  and `CDP_ONRAMP_API_KEY_SECRET` are all set: a one-time buy link for a wallet short of funds, minted only for a
+  wallet that signs the route's stateless challenge (wallet sign-in layout, HMAC nonce bound to the address, 5 minutes,
+  single use by nonce digest in the shared counter store); the address is never kept, and no page names the route
+  while it is off).
 - `src/ownership-proofs.js` (`X402_OWNERSHIP_PROOFS`, unset = none: operator-made signatures of this origin by a
   receiving address, checked at boot and served on `/.well-known/x402` and `/openapi.json`).
 - `src/payment-refusals.js` + `src/refusal-mark.js` (the payment refusal record: one row per refused

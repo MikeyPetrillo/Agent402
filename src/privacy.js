@@ -173,7 +173,7 @@ export function privacyPage(baseUrl) {
 <div class="pv-wrap ml-col">
 <section>
 <h1 class="ml-h1-display pv-h1">Privacy policy</h1>
-<p class="pv-updated">Agent402 (agent402.tools) - last updated 2026-12-13.</p>
+<p class="pv-updated">Agent402 (agent402.tools) - last updated 2026-12-14.</p>
 <!--lg-top-->
 </section>
 
@@ -271,9 +271,13 @@ so every claim below is verifiable in code.</p>
     means the id is never made or sent. The record of payments that install makes stays on your computer;</li>
 ${onrampConfig() !== null ? `<li id="onramp-session">a request for a one-time link to buy USDC, sent to <code>/api/onramp-session</code> by you,
     your agent or our local install (a payment refused because its wallet holds too little, and our pages, offer it),
-    carries one wallet's public address and its network. We pass that address, the network and the asset (USDC) to
+    carries one wallet's public address and its network. A link is made only for a wallet that proves it holds the
+    address: the request is answered with a one-time message naming that address, and the wallet signs it and sends it
+    back. We pass that address, the network and the asset (USDC) to
     Coinbase only to make the link, and send Coinbase nothing else about you, not your IP address. We do not keep the
-    address: it is not logged, counted or stored. A refused payment's answer that offers the link repeats the paying
+    address, the signed message or the signature: they are not logged, counted or stored. To refuse a signed message
+    sent twice, we keep a one-way digest of its one-time code, which names no wallet, until the message expires (at most
+    six minutes). A refused payment's answer that offers the link repeats the paying
     wallet's address to the caller that sent the payment and is not kept either. Coinbase asks you to sign in to a
     Coinbase account, or to create one; that account and what you enter on Coinbase's page are covered by Coinbase's
     own privacy policy;</li>` : ""}

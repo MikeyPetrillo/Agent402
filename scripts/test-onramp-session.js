@@ -10,9 +10,14 @@
 //     network, asset USDC, and no client address; a non-200 or a missing token
 //     throws with no address in the message;
 //   - the route: a bad network or address shape is a 400 before anything is
-//     minted, a limited caller a 429 with Retry-After, a failed mint a 503 that
-//     names no address, and a good one the hosted page URL; the address is
-//     never logged or echoed.
+//     minted; an unsigned request a 401 with a challenge (the wallet sign-in
+//     layout, this origin, expiring within 5 minutes, the local install
+//     building the same text); a link only for a signed challenge of that
+//     address (controls on Base and Solana), and a replayed, expired, edited,
+//     other-address, other-signer, other-key or wallet sign-in message refused
+//     with nothing minted; only a digest of the nonce is kept; a limited caller
+//     a 429 with Retry-After, a failed mint a 503 that names no address; the
+//     address is never logged or echoed.
 // The Buy USDC offer (src/onramp-offer.js), offline:
 //   - a refused payment whose Base or Solana wallet is short carries
 //     nextStep.buyUsdc for the SAME wallet and network: an instruction to POST
@@ -78,7 +83,7 @@ ok(onrampConfig({ CDP_API_KEY_ID: "x", CDP_API_KEY_SECRET: SECRET, [ONRAMP_ENV.p
   ok(onrampUrl("abc", "base") === "https://pay.coinbase.com/buy/select-asset?sessionToken=abc&defaultNetwork=base&defaultAsset=USDC", "the hosted page URL carries the token, network and asset only");
 }
 
-// --- the route ------------------------------------------------------------------------
+// --- the route: a link only for a wallet that signs the challenge ------------------------
 const JSON_H = { "content-type": "application/json" };
 function fakeRes() {
   const r = { statusCode: 200, headers: {}, body: null };
@@ -88,27 +93,185 @@ function fakeRes() {
   return r;
 }
 {
+  const { privateKeyToAccount } = await import("viem/accounts");
+  const kit = await import("@solana/kit");
+  const { issueOnrampChallenge, verifyOnrampProof, onrampChallengeMessage, createNonceClaims, CHALLENGE_TTL_SECONDS, CHALLENGE_STATEMENT } = await import("../src/onramp-session.js");
+  const { fundChallengeMessage, isFundChallengeFor, FUND_CHALLENGE_STATEMENT, FUND_CHALLENGE_TTL_SECONDS } = await import("../mcp/fund-link.js");
+  const { recoverMessageAddress } = await import("viem");
+  const ORIGIN = "https://host.test";
+  const evm = privateKeyToAccount("0x" + "42".repeat(32));
+  const other = privateKeyToAccount("0x" + "43".repeat(32));
+  const sol = await kit.generateKeyPairSigner();
+  const solSign = async (m) => kit.getBase58Decoder().decode(await kit.signBytes(sol.keyPair.privateKey, new TextEncoder().encode(m)));
+  let clock = Date.now();
   let mints = 0;
+  const minted = [];
   const logs = [];
-  const route = createOnrampSessionRoute({ config: onrampConfig(ON), mint: async () => { mints++; return "tok123456789"; }, log: (m) => logs.push(m) });
-  const good = fakeRes(); await route({ headers: JSON_H, body: { address: ADDR, network: "base" } }, good);
-  ok(good.statusCode === 200 && good.body.onrampUrl.startsWith("https://pay.coinbase.com/buy/select-asset?sessionToken=tok123456789") && good.body.singleUse === true && good.headers["cache-control"] === "no-store", "CONTROL: a base address gets the one-time hosted page link, never cached");
-  ok(!JSON.stringify(good.body).includes(ADDR), "the answer does not echo the address");
-  const sol = fakeRes(); await route({ headers: JSON_H, body: { address: SOL, network: "solana" } }, sol);
-  ok(sol.statusCode === 200 && /defaultNetwork=solana/.test(sol.body.onrampUrl), "a Solana address on solana is served");
+  const route = createOnrampSessionRoute({ config: onrampConfig(ON), ownOrigin: ORIGIN, now: () => clock, mint: async ({ address, network }) => { mints++; minted.push({ address, network }); return "tok123456789"; }, log: (m) => logs.push(m) });
+  const post = async (body, headers = JSON_H) => { const r = fakeRes(); await route({ headers, body }, r); return r; };
+  const challengeFor = async (address, network = "base") => (await post({ address, network })).body?.challenge?.message;
+
+  // The challenge itself.
+  const unsigned = await post({ address: evm.address, network: "base" });
+  const ch = unsigned.body?.challenge;
+  ok(unsigned.statusCode === 401 && unsigned.body.code === "signature_required" && typeof ch?.message === "string" && mints === 0 && unsigned.headers["cache-control"] === "no-store", "an unsigned request is refused (401) with a challenge to sign, and nothing is minted");
+  ok(ch.expiresInSeconds === CHALLENGE_TTL_SECONDS && CHALLENGE_TTL_SECONDS <= 300 && Date.parse(ch.expiresAt) - clock <= 300_000 && Date.parse(ch.expiresAt) - clock > 290_000, `the challenge expires within 5 minutes (${ch.expiresAt})`);
+  const lines = ch.message.split("\n");
+  ok(lines[0] === "host.test wants you to sign in with your Ethereum account:" && lines[1] === evm.address && lines.includes(`URI: ${ORIGIN}${ONRAMP_SESSION_PATH}`) && lines.includes("Chain ID: 8453") && lines.includes(CHALLENGE_STATEMENT) && /^Nonce: [0-9a-f]{56}$/.test(lines.find((l) => l.startsWith("Nonce: "))), `the challenge names this origin, this route, Base and the address (${lines[0]})`);
+  const { isStrictSiweLayout } = await import("../src/wallet-sign-in.js");
+  const { parseSiweMessage } = await import("viem/siwe");
+  const parsed = parseSiweMessage(ch.message);
+  ok(isStrictSiweLayout(ch.message) && parsed.address === evm.address && parsed.domain === "host.test" && parsed.chainId === 8453 && parsed.expirationTime instanceof Date, "the Base challenge is an EIP-4361 message in the wallet sign-in layout");
+  ok(CHALLENGE_STATEMENT === FUND_CHALLENGE_STATEMENT && CHALLENGE_TTL_SECONDS === FUND_CHALLENGE_TTL_SECONDS, "the local install's statement and life are the service's");
+  {
+    const nonce = parsed.nonce, expSeconds = parseInt(nonce.slice(0, 8), 16);
+    ok(fundChallengeMessage({ origin: ORIGIN, network: "base", address: evm.address, nonce, expSeconds }) === ch.message && onrampChallengeMessage({ origin: ORIGIN, network: "base", address: evm.address, nonce, expSeconds }) === ch.message, "the local install builds the same message as the service");
+    ok(isFundChallengeFor({ message: ch.message, origin: ORIGIN, network: "base", address: evm.address, now: clock }), "CONTROL: the local install accepts its own wallet's challenge from this service");
+    ok(!isFundChallengeFor({ message: ch.message, origin: "https://other.example", network: "base", address: evm.address, now: clock }) && !isFundChallengeFor({ message: ch.message, origin: ORIGIN, network: "base", address: other.address, now: clock }) && !isFundChallengeFor({ message: ch.message.replace(CHALLENGE_STATEMENT, "Approve a transfer."), origin: ORIGIN, network: "base", address: evm.address, now: clock }) && !isFundChallengeFor({ message: ch.message, origin: ORIGIN, network: "base", address: evm.address, now: clock + 301_000 }), "the local install refuses to sign another origin's, another address's, an edited or an expired message");
+  }
+  ok(!JSON.stringify(unsigned.body).includes("onrampUrl"), "a challenge carries no link");
+
+  // A valid signed control.
+  const sig = await evm.signMessage({ message: ch.message });
+  ok((await recoverMessageAddress({ message: ch.message, signature: sig })) === evm.address, "CONTROL: the test wallet's signature recovers to it");
+  const good = await post({ address: evm.address, network: "base", message: ch.message, signature: sig });
+  ok(good.statusCode === 200 && good.body.onrampUrl?.startsWith("https://pay.coinbase.com/buy/select-asset?sessionToken=tok123456789") && good.body.singleUse === true && mints === 1 && minted[0].address === evm.address && minted[0].network === "base", `CONTROL: a signed challenge gets the one-time link, minted for the proven address (${good.statusCode} ${good.body?.code || ""})`);
+  ok(!JSON.stringify(good.body).includes(evm.address), "the answer does not echo the address");
+  // Lower-case address in the body: the same wallet, so the same challenge verifies.
+  {
+    const m = await challengeFor(evm.address.toLowerCase());
+    const r = await post({ address: evm.address.toLowerCase(), network: "base", message: m, signature: await evm.signMessage({ message: m }) });
+    ok(r.statusCode === 200 && minted.at(-1).address === evm.address.toLowerCase(), "CONTROL: a lower-cased Base address signs the checksummed message and is served");
+  }
+
+  // Replayed.
   const before = mints;
+  const again = await post({ address: evm.address, network: "base", message: ch.message, signature: sig });
+  ok(again.statusCode === 401 && again.body.code === "challenge_used" && mints === before, `a replayed signed challenge is refused and mints nothing (${again.statusCode} ${again.body?.code})`);
+
+  // Wrong address: a challenge for one wallet sent for another, signed by either.
+  {
+    const m = await challengeFor(evm.address);
+    const asOther = await post({ address: other.address, network: "base", message: m, signature: await evm.signMessage({ message: m }) });
+    ok(asOther.statusCode === 401 && asOther.body.code === "wrong_challenge" && mints === before, `a challenge for one address sent for another is refused (${asOther.body?.code})`);
+    const bySomeoneElse = await post({ address: evm.address, network: "base", message: m, signature: await other.signMessage({ message: m }) });
+    ok(bySomeoneElse.statusCode === 401 && bySomeoneElse.body.code === "bad_signature" && mints === before, `a challenge signed by another wallet is refused (${bySomeoneElse.body?.code})`);
+    // The right wallet's signature, now that the wrong one failed: the nonce was never claimed, so it still serves once.
+    const own = await post({ address: evm.address, network: "base", message: m, signature: await evm.signMessage({ message: m }) });
+    ok(own.statusCode === 200 && mints === before + 1, "CONTROL: the address's own signature of that challenge is served");
+  }
+  const afterWrong = mints;
+  // Unsigned forms and edited messages.
+  {
+    const m = await challengeFor(evm.address);
+    const s = await evm.signMessage({ message: m });
+    for (const [label, body, code] of [
+      ["a message with no signature", { address: evm.address, network: "base", message: m }, "bad_signature"],
+      ["a signature with no message", { address: evm.address, network: "base", signature: s }, "bad_message"],
+      ["a signature that is not hex", { address: evm.address, network: "base", message: m, signature: "0x" + "zz".repeat(65) }, "bad_signature"],
+    ]) {
+      const r = await post(body);
+      ok(r.statusCode >= 400 && r.statusCode < 500 && r.body.code === code && mints === afterWrong, `${label}: refused (${r.statusCode} ${r.body?.code})`);
+    }
+    const edited = m.replace("Version: 1", "Version: 1 ");
+    const r = await post({ address: evm.address, network: "base", message: edited, signature: await evm.signMessage({ message: edited }) });
+    ok(r.statusCode === 401 && mints === afterWrong, `an edited message, even signed by the wallet, is refused (${r.body?.code})`);
+    const forged = m.replace(/Nonce: ([0-9a-f]{8})/, (_, e) => `Nonce: ${(parseInt(e, 16) + 60).toString(16).padStart(8, "0")}`);
+    const fr = await post({ address: evm.address, network: "base", message: forged, signature: await evm.signMessage({ message: forged }) });
+    ok(fr.statusCode === 401 && fr.body.code === "wrong_challenge" && mints === afterWrong, "a nonce whose expiry was moved is refused (its HMAC)");
+  }
+  // Expired.
+  {
+    const m = await challengeFor(evm.address);
+    const s = await evm.signMessage({ message: m });
+    clock += (CHALLENGE_TTL_SECONDS + 1) * 1000;
+    const r = await post({ address: evm.address, network: "base", message: m, signature: s });
+    ok(r.statusCode === 401 && r.body.code === "expired" && mints === afterWrong, `an expired challenge is refused (${r.body?.code})`);
+  }
+  // A challenge from a server with another Onramp key secret is not ours.
+  {
+    const otherConfig = { ...onrampConfig(ON), keySecret: "another-secret" };
+    const c = issueOnrampChallenge({ config: otherConfig, origin: ORIGIN, network: "base", address: evm.address, now: clock });
+    const r = await post({ address: evm.address, network: "base", message: c.message, signature: await evm.signMessage({ message: c.message }) });
+    ok(r.statusCode === 401 && r.body.code === "wrong_challenge" && mints === afterWrong, "a challenge another key issued is refused");
+  }
+  // A wallet sign-in message (its own nonce, its own statement) is not an onramp challenge.
+  {
+    const { createWalletSignIn } = await import("../src/wallet-sign-in.js");
+    const svc = createWalletSignIn({ env: { SIWE_SESSION_SECRET: "s".repeat(40) }, baseUrl: ORIGIN, now: () => clock });
+    const n = svc.issueNonce();
+    const { createSiweMessage } = await import("viem/siwe");
+    const siwe = createSiweMessage({ domain: n.domain, address: evm.address, statement: n.statement, uri: n.uri, version: "1", chainId: 8453, nonce: n.nonce, issuedAt: new Date(clock) });
+    const r = await post({ address: evm.address, network: "base", message: siwe, signature: await evm.signMessage({ message: siwe }) });
+    ok(r.statusCode === 401 && mints === afterWrong, `a wallet sign-in message is refused here (${r.body?.code})`);
+  }
+  // Solana: the same proof with an Ed25519 signature; base58 addresses keep their case.
+  {
+    const unsignedSol = await post({ address: sol.address, network: "solana" });
+    const m = unsignedSol.body?.challenge?.message;
+    ok(unsignedSol.statusCode === 401 && m.startsWith("host.test wants you to sign in with your Solana account:\n" + sol.address + "\n") && m.includes("\nChain ID: mainnet\n"), "a Solana challenge names the Solana account and mainnet");
+    const r = await post({ address: sol.address, network: "solana", message: m, signature: await solSign(m) });
+    ok(r.statusCode === 200 && /defaultNetwork=solana/.test(r.body.onrampUrl) && minted.at(-1).address === sol.address && minted.at(-1).network === "solana", `CONTROL: a Solana wallet that signs gets its link (${r.statusCode} ${r.body?.code || ""})`);
+    const rep = await post({ address: sol.address, network: "solana", message: m, signature: await solSign(m) });
+    ok(rep.statusCode === 401 && rep.body.code === "challenge_used", "a replayed Solana challenge is refused");
+    const sol2 = await kit.generateKeyPairSigner();
+    const m2 = await challengeFor(sol.address, "solana");
+    const wrongKey = await post({ address: sol.address, network: "solana", message: m2, signature: kit.getBase58Decoder().decode(await kit.signBytes(sol2.keyPair.privateKey, new TextEncoder().encode(m2))) });
+    ok(wrongKey.statusCode === 401 && wrongKey.body.code === "bad_signature", "a Solana challenge signed by another key is refused");
+    const flipped = sol.address.replace(/[a-z]/, (c) => c.toUpperCase());
+    if (flipped !== sol.address) {
+      const fr = await post({ address: flipped, network: "solana", message: m2, signature: await solSign(m2) });
+      ok(fr.statusCode === 401, "a base58 address is never case-folded: another casing is another address");
+    }
+    const b64 = Buffer.from(await kit.signBytes(sol.keyPair.privateKey, new TextEncoder().encode(m2))).toString("base64");
+    const ok64 = await post({ address: sol.address, network: "solana", message: m2, signature: b64 });
+    ok(ok64.statusCode === 200, "CONTROL: a base64 Ed25519 signature is read too");
+  }
+  const settled = mints;
   for (const [label, body] of [["a Solana address on base", { address: SOL, network: "base" }], ["an EVM address on solana", { address: ADDR, network: "solana" }], ["an unknown network", { address: ADDR, network: "tempo" }], ["no address", { network: "base" }], ["an object address", { address: { toString: 1 }, network: "base" }], ["an array body", [ADDR]]]) {
-    const r = fakeRes(); await route({ headers: JSON_H, body }, r);
+    const r = await post(body);
     ok(r.statusCode === 400, `${label}: 400`);
   }
-  ok(mints === before, "no 400 minted anything");
-  const limited = createOnrampSessionRoute({ config: onrampConfig(ON), limit: () => ({ limited: true, retryAfterSeconds: 30 }), mint: async () => { mints++; return "x"; } });
-  const r429 = fakeRes(); await limited({ headers: JSON_H, body: { address: ADDR, network: "base" } }, r429);
-  ok(r429.statusCode === 429 && r429.headers["retry-after"] === "30" && mints === before, "a limited caller: 429 with Retry-After, nothing minted");
-  const down = createOnrampSessionRoute({ config: onrampConfig(ON), mint: async ({ address }) => { throw new Error(`upstream said no for ${address}`); }, log: (m) => logs.push(m) });
-  const r503 = fakeRes(); await down({ headers: JSON_H, body: { address: ADDR, network: "base" } }, r503);
-  ok(r503.statusCode === 503 && !JSON.stringify(r503.body).includes(ADDR), "a failed mint: 503 naming no address");
-  ok(logs.length === 1 && !logs[0].includes(ADDR) && !logs[0].includes(ADDR.slice(2)), `a failed mint is logged without the address (${logs[0]})`);
+  ok(mints === settled, "no 400 minted anything");
+
+  // Single use across the record: a store that does not answer refuses, and a full one refuses.
+  {
+    const down = createOnrampSessionRoute({ config: onrampConfig(ON), ownOrigin: ORIGIN, claim: async () => null, mint: async () => { mints++; return "x".repeat(12); }, log: (m) => logs.push(m) });
+    const c = issueOnrampChallenge({ config: onrampConfig(ON), origin: ORIGIN, network: "base", address: evm.address });
+    const r = fakeRes(); await down({ headers: JSON_H, body: { address: evm.address, network: "base", message: c.message, signature: await evm.signMessage({ message: c.message }) } }, r);
+    ok(r.statusCode === 503 && r.body.code === "challenge_store_unavailable" && mints === settled, "a used-challenge record that does not answer refuses (503) and mints nothing");
+    const claims = createNonceClaims({ max: 1, now: () => 0 });
+    ok((await claims("a", 1000)) === true && (await claims("a", 1000)) === false && (await claims("b", 1000)) === null, "the in-process record: first use, a repeat, and a full record refusing rather than forgetting");
+    const later = createNonceClaims({ max: 1, now: () => 5000 });
+    ok((await later("a", 1000)) === true, "CONTROL: an expired digest frees its place");
+  }
+  // The address is never kept: the record holds only the digest of the nonce.
+  {
+    const kept = [];
+    const recorded = createOnrampSessionRoute({ config: onrampConfig(ON), ownOrigin: ORIGIN, claim: async (digest, ttl) => { kept.push({ digest, ttl }); return true; }, mint: async () => "tok123456789" });
+    const c = issueOnrampChallenge({ config: onrampConfig(ON), origin: ORIGIN, network: "base", address: evm.address });
+    const r = fakeRes(); await recorded({ headers: JSON_H, body: { address: evm.address, network: "base", message: c.message, signature: await evm.signMessage({ message: c.message }) } }, r);
+    const nonce = /Nonce: ([0-9a-f]+)/.exec(c.message)[1];
+    const flat = JSON.stringify(kept);
+    ok(r.statusCode === 200 && kept.length === 1 && /^[A-Za-z0-9_-]{43}$/.test(kept[0].digest) && !flat.toLowerCase().includes(evm.address.toLowerCase().slice(2)) && !flat.includes(nonce) && kept[0].ttl <= (CHALLENGE_TTL_SECONDS + 60) * 1000, `only a digest of the nonce is kept, for at most the challenge's life (${flat.slice(0, 80)})`);
+    const direct = await verifyOnrampProof({ config: onrampConfig(ON), origin: ORIGIN, network: "base", address: evm.address, message: c.message, signature: await evm.signMessage({ message: c.message }) });
+    ok(Object.keys(direct).sort().join(",") === "nonceDigest,ttlMs", "a verified proof hands back only the digest and its life");
+  }
+
+  const limited = createOnrampSessionRoute({ config: onrampConfig(ON), ownOrigin: ORIGIN, limit: () => ({ limited: true, retryAfterSeconds: 30 }), challengeLimit: () => ({ limited: false }), mint: async () => { mints++; return "x"; } });
+  const r429 = fakeRes(); await limited({ headers: JSON_H, body: { address: ADDR, network: "base", message: "m", signature: "s" } }, r429);
+  ok(r429.statusCode === 429 && r429.headers["retry-after"] === "30" && mints === settled, "a limited signed caller: 429 with Retry-After, nothing minted");
+  const chLimited = createOnrampSessionRoute({ config: onrampConfig(ON), ownOrigin: ORIGIN, limit: () => ({ limited: false }), challengeLimit: () => ({ limited: true, retryAfterSeconds: 20 }) });
+  const c429 = fakeRes(); await chLimited({ headers: JSON_H, body: { address: ADDR, network: "base" } }, c429);
+  ok(c429.statusCode === 429 && c429.headers["retry-after"] === "20", "a caller over the challenge limit: 429");
+  {
+    const c = issueOnrampChallenge({ config: onrampConfig(ON), origin: ORIGIN, network: "base", address: evm.address });
+    const failing = createOnrampSessionRoute({ config: onrampConfig(ON), ownOrigin: ORIGIN, mint: async ({ address }) => { throw new Error(`upstream said no for ${address}`); }, log: (m) => logs.push(m) });
+    const r503 = fakeRes(); await failing({ headers: JSON_H, body: { address: evm.address, network: "base", message: c.message, signature: await evm.signMessage({ message: c.message }) } }, r503);
+    ok(r503.statusCode === 503 && !JSON.stringify(r503.body).includes(evm.address), "a failed mint: 503 naming no address");
+    const last = logs.at(-1);
+    ok(!logs.some((l) => l.toLowerCase().includes(evm.address.toLowerCase().slice(2)) || l.includes(sol.address)), `nothing logged names an address (${last})`);
+  }
 }
 
 // --- the 402 offer (src/verify-hint.js, src/onramp-offer.js) ---------------------------
@@ -149,6 +312,7 @@ function fakeRes() {
     ok(b && b.method === "POST" && b.url === `https://host.test${ONRAMP_SESSION_PATH}` && b.body?.address === PAYER && b.body?.network === "base" && b.singleUse === true && b.expiresInSeconds === 300, `on: an empty Base wallet's 402 asks for a link for the same wallet and network (${JSON.stringify(b)?.slice(0, 160)})`);
     ok(!/pay\.coinbase\.com|sessionToken|onrampUrl"/.test(JSON.stringify(out)), "on: the 402 carries the request, never a minted link (nothing is minted per 402)");
     ok(typeof b?.note === "string" && !/\bfree\b|card|instant|one step/i.test(b.note) && /Coinbase's own page/.test(b.note) && /rails it already pays on/.test(b.note), "on: the note frames it as funding the wallet, with no free, card, instant or one-step claim");
+    ok(b.signedBody?.address === PAYER && b.signedBody?.network === "base" && "message" in b.signedBody && "signature" in b.signedBody && /challenge message/.test(b.note) && /sign it with this wallet/.test(b.note), "on: the offer says how to get the link: sign the challenge with this wallet");
     ok(b.note.includes(BUY_USDC_TERMS) && !/may ask/i.test(b.note), "on: the note says Coinbase asks for a Coinbase account (sign in or create one), its fees and the country caveat, never \"may ask\"");
     const below = await refused({ balance: 0.002 });
     ok(below.retry === "lower-price-route" && below.nextStep?.buyUsdc?.body?.address === PAYER, "on: a wallet under the price is offered the link beside the cheaper routes");
@@ -230,6 +394,11 @@ const NAMES = [ONRAMP_SESSION_PATH, LINE, BUY_USDC_GUIDE_PATH, "buyUsdc", "Get a
   try {
     const r = await fetch(`${srv.url}${ONRAMP_SESSION_PATH}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ address: "nope", network: "base" }) });
     ok(r.status === 400, `on: a bad address is a 400 before anything is minted (${r.status})`);
+    const ask = await fetch(`${srv.url}${ONRAMP_SESSION_PATH}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ address: ADDR, network: "base" }) });
+    const askBody = await ask.json();
+    ok(ask.status === 401 && askBody.code === "signature_required" && typeof askBody.challenge?.message === "string" && !("onrampUrl" in askBody), `on: an unsigned request for a valid address is answered with a challenge, never a link (${ask.status})`);
+    const bogus = await fetch(`${srv.url}${ONRAMP_SESSION_PATH}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ address: ADDR, network: "base", message: askBody.challenge?.message, signature: "0x" + "11".repeat(65) }) });
+    ok(bogus.status === 401 && !("onrampUrl" in (await bogus.json())), `on: a signature that is not the wallet's is refused (${bogus.status})`);
     ok(r.headers.get("access-control-allow-origin") === null, `on: the token route sends no Access-Control-Allow-Origin (${r.headers.get("access-control-allow-origin")})`);
     const pre = await fetch(`${srv.url}${ONRAMP_SESSION_PATH}`, { method: "OPTIONS", headers: { origin: "https://other.example", "access-control-request-method": "POST" } });
     ok(pre.headers.get("access-control-allow-origin") === null, `on: a browser preflight from another site is not granted (${pre.status})`);
@@ -256,6 +425,8 @@ const NAMES = [ONRAMP_SESSION_PATH, LINE, BUY_USDC_GUIDE_PATH, "buyUsdc", "Get a
     for (const p of ["/privacy", "/terms"]) ok(folded(texts[p]).includes(ACCOUNT), `on: ${p} says Coinbase asks for a Coinbase account`);
     for (const p of ["/llms-full.txt", "/openapi.json", "/privacy", "/terms"]) ok(!/buy(ing)? (it|the )?usdc[^.]{0,200}may ask/i.test(folded(texts[p])), `on: ${p} never says Coinbase \"may ask\" about the hosted buy`);
     ok(has("/llms.txt", `${LINE}: ${BUY_USDC_GUIDE_PATH}`), "on: /llms.txt carries the line and the guide");
+    ok(/sign it with that wallet/i.test(guideText) && /challenge\.message/.test(guideText) && /Coinbase(?:'|&#39;|&rsquo;)s page decides/.test(folded(guideText)), "on: the guide says to sign the challenge with the wallet, and that Coinbase's page decides where it is offered");
+    for (const p of ["/llms-full.txt", "/openapi.json", "payment.info"]) ok(/challenge/.test(texts[p]) && /sign/i.test(texts[p]), `on: ${p} says a link needs the wallet's signature of a challenge`);
     ok(has("/llms-full.txt", BUY_USDC_LINE) && has("/llms-full.txt", "nextStep.buyUsdc"), "on: /llms-full.txt carries the line and the 402 field");
     const spec = JSON.parse(texts["/openapi.json"]);
     ok(spec.paths?.[ONRAMP_SESSION_PATH]?.post?.description?.startsWith(BUY_USDC_LINE) && spec.paths[ONRAMP_SESSION_PATH].post.security?.length === 0, "on: /openapi.json describes the route, opening with the line");

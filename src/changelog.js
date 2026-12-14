@@ -93,9 +93,10 @@ const ENTRIES = [
     shownWhen: onrampSessionOffered,
     items: [
       "Payments: On a server that sets its own Onramp key (`CDP_ONRAMP_PROJECT_ID`, `CDP_ONRAMP_API_KEY_ID` and `CDP_ONRAMP_API_KEY_SECRET`), a payment refused because the paying wallet holds too little on Base or Solana carries `nextStep.buyUsdc`: the `POST /api/onramp-session` request for a one-time link to buy USDC on Coinbase for the same wallet and network, made only when that request is sent.",
+      "Payments: On such a server, `POST /api/onramp-session` makes a link only for a wallet that proves it holds the address: a request naming the wallet is answered 401 with a one-time sign-in message for this site (the wallet sign-in layout, expiring in 5 minutes), and the link is made when the wallet's signature of it comes back (EIP-191 on Base, Ed25519 on Solana). Each message works once; a message for another address, an expired one and a repeat are refused.",
       "Surfaces: On such a server, /start, /how-to-pay, the setup pages, /llms.txt, /openapi.json, /api/pricing (`payment.buyUsdc`) and the hosted connector's `payment.info` say \"Short on USDC? Get a one-time link to buy it on Coinbase.\", and the guide /guides/buy-usdc says how to ask for one and that Coinbase asks the buyer to sign in to a Coinbase account, or to create one.",
-      "Privacy: On such a server, /privacy and /terms cover a link asked for by anyone, not only the local install: the wallet's address, its network and the asset go to Coinbase, and the address is not kept.",
-      "Packages: agent402-mcp adds the one-time link to a tool call the Agent402 service refused because this computer's wallet is short, and `payment.info` says how a short wallet is offered one, on a service that offers the link.",
+      "Privacy: On such a server, /privacy and /terms cover a link asked for by anyone who signs for the wallet, not only the local install: the wallet's address, its network and the asset go to Coinbase, and the address, the signed message and the signature are not kept; a one-way digest of the used one-time code is kept until the message expires.",
+      "Packages: agent402-mcp adds the one-time link to a tool call the Agent402 service refused because this computer's wallet is short, signing the service's one-time message with that wallet after checking it is the message for this service and this address, and `payment.info` says how a short wallet is offered one, on a service that offers the link.",
     ],
   },
   {
