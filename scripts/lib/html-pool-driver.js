@@ -3,7 +3,8 @@
 // { scenario }) under the pool settings the parent put in the environment, and
 // prints its result as the last JSON line. The parent passes data only.
 import { HTML_TOOLS } from "../../src/tools/html-kit.js";
-import { htmlPoolState } from "../../src/tools/html-pool.js";
+import { htmlPoolState, __setHtmlWorkerForTest } from "../../src/tools/html-pool.js";
+import { fileURLToPath } from "node:url";
 import { oursMs } from "./ours-clock.js";
 
 const strip = HTML_TOOLS.find((t) => t.slug === "html-strip");
@@ -38,6 +39,14 @@ async function run() {
       const elapsedMs = Math.round(performance.now() - t0);
       const after = await outcome(strip.handler({ html: "<p>still works</p>" }));
       return { slow, elapsedMs, after };
+    }
+    // A fresh worker whose loads outlast the time limit (a busy host) still
+    // answers: the limit runs from "started", not from the thread's spawn.
+    case "slowLoad": {
+      __setHtmlWorkerForTest(fileURLToPath(new URL("./slow-load-html-worker.js", import.meta.url)));
+      const t0 = performance.now();
+      const r = await outcome(strip.handler({ html: "<p>loaded late</p>", loadMs: 1500 }));
+      return { ...r, elapsedMs: Math.round(performance.now() - t0) };
     }
     case "errors": {
       const missing = await outcome(strip.handler({}));

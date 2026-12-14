@@ -3,16 +3,19 @@
 // loop. Long-lived: the pool in ./html-pool.js keeps the jsdom import warm and
 // terminates this thread outright when a job overruns its time limit.
 import { parentPort } from "node:worker_threads";
-import { runOp } from "./html-worker-ops.js";
-import { loadJsdom } from "./lazy-deps.js";
+import { runOp, loadHtmlOps } from "./html-worker-ops.js";
 
-// This thread has no listener to protect, so jsdom loads at start and the
-// first job finds it warm.
-loadJsdom().catch(() => { /* the first job's parse reports the failure */ });
+// This thread has no listener to protect, so jsdom and the tools' handlers load
+// at start and the first job finds them warm.
+const loaded = loadHtmlOps();
 
 parentPort.on("message", async (job) => {
   let reply;
   try {
+    // Every module a job runs is loaded: the job's own time limit starts now
+    // (html-pool.js). Nothing the caller sent is read before this message.
+    await loaded;
+    parentPort.postMessage({ id: job.id, started: true });
     reply = { id: job.id, result: await runOp(job.op, job.payload) };
   } catch (e) {
     // statusCode rides back so a 400 stays a 400. An error without one is a

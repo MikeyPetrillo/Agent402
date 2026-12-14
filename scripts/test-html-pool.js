@@ -52,6 +52,16 @@ function scenario(name, env = {}, { waitMs = 120_000 } = {}) {
   ok(r.after?.ok === true, "the next call is served by a fresh worker");
 }
 
+// ---- a fresh worker's module loads are not counted against the time limit -------------------
+// The limit bounds the parse. A worker's first job waits on its thread start and
+// its jsdom and tool loads, which on a busy host can outlast a short limit; that
+// wait sits under its own backstop (LOAD_TIMEOUT_MS in src/tools/html-pool.js).
+{
+  const { result: r } = await scenario("slowLoad", { HTML_PARSE_TIMEOUT_MS: "1000" });
+  ok(r.ok === true && r.chars > 0, `a worker that loads for 1.5 s still answers under a 1 s limit (${JSON.stringify(r)})`);
+  ok(r.elapsedMs >= 1500, `the job waited for the load (${r.elapsedMs} ms)`);
+}
+
 // ---- a tool's own errors keep their status --------------------------------------------
 {
   const { result: r } = await scenario("errors");
