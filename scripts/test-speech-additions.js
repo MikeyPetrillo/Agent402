@@ -55,7 +55,7 @@ const speechListed = () => G.modelsList().data.filter((m) => m.x402?.tier === "v
 // ---- the registry ---------------------------------------------------------------
 {
   ok(A.ADDITION_MARGIN === G.MARGIN && A.ADDITION_MARGIN === S.STT_MARGIN, "the additions hold the same margin as the gateway and the transcribe tiers");
-  ok(A.SPEECH_ADDITIONS.length === 2 && STT_IDS.length === 6 && A.PENDING_STT_IDS.length === 0 && A.STT_ADDITIONS.length === 6, "two speech and six measured transcription models, none pending");
+  ok(A.SPEECH_ADDITIONS.length === 2 && A.STT_ADDITIONS.length === 6 && STT_IDS.length === A.STT_ADDITIONS.length && A.PENDING_STT_IDS.length === 0, "two speech and six transcription models, every one measured, none pending");
   for (const a of A.SPEECH_ADDITIONS) {
     ok(G.OPENAI_SPEECH_VOICES.every((v) => a.voices.has(a.map[v])), `${a.id} maps every OpenAI voice name to one of its own voices`);
     ok(!CHAIN.includes(a.id), `${a.id} is not a default chain link`);
