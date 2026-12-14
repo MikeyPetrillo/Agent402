@@ -538,6 +538,8 @@ if (process.argv.includes("--self-test")) {
     ok(b.indexOf("404") < b.indexOf("<h1"), "markPageHead: a bare status number over the h1 stays above it");
     const far = `<div>${trail}<p>${"words ".repeat(80)}</p><h1>T</h1></div>`;
     ok(markPageHead(far) === far && markPageHead("<div><h1>T</h1></div>") === "<div><h1>T</h1></div>", "control: an h1 far from its trail, and a page with no trail, are left as written");
+    const eb = markPageHead(`<div>${trail}<div class="x-eyebrow">$ GET /api/x</div><h1>T</h1><p>Lede</p></div>`);
+    ok(eb.indexOf("$ GET /api/x") < eb.indexOf("<h1") && /class="ml-ph-kept x-eyebrow"/.test(eb) && /<p class="ml-ph-lede">Lede/.test(eb), `markPageHead: an eyebrow stays above the h1 it labels, spaced like the trail (${eb.slice(0, 260)})`);
     const legal = markPageHead(`<div>${trail}<div class="tm-eyebrow">$ GET /terms</div><h1>Terms</h1><p class="tm-updated">last updated 2026-12-10.</p><p>Text</p></div>`);
     ok(legal.indexOf("$ GET /terms") < legal.indexOf("<h1") && /class="ml-ph-kept tm-eyebrow"/.test(legal), "markPageHead: a page pinned to its printed date keeps its reading order (the line stays above the h1, spaced like the trail)");
     const card = markPageHead(`<div>${trail}<div class="ml-card" style="background:var(--card)"><h1>T</h1></div></div>`);

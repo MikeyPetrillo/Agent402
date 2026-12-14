@@ -146,9 +146,9 @@ ${STYLE_OPEN}
  */
 export function sepRowCss(sel, pad = 10, { balance = false } = {}) {
   const w = `calc(${pad * 2}px + 1ch)`;
-  if (!balance) return `${sel}{column-gap:${w};clip-path:inset(-6px)}${sel}>span{position:relative;margin-left:calc(-1 * ${w});padding-left:${w}}${sel}>span::before{content:"·";position:absolute;left:0;width:${w};text-align:center}`;
+  if (!balance) return `${sel}{column-gap:${w};clip-path:inset(-6px)}${sel}>span{position:relative;margin-left:calc(-1 * ${w});padding-left:${w}}${sel}>span::before{content:"·";position:absolute;left:0;top:0;bottom:0;width:${w};display:flex;align-items:center;justify-content:center}`;
   // A row that sets its own display inline (a flex row with its own gap) keeps the flex spacing: no right margin there.
-  return `${sel}{display:block;text-wrap:balance;column-gap:${w};clip-path:inset(-6px)}${sel}>span{display:inline-block;position:relative;margin-left:calc(-1 * ${w});padding-left:${w}}${sel}:not([style*="display"], [data-style*="display"])>span{margin-right:${w}}${sel}>span:last-child{margin-right:0}${sel}>span::before{content:"·";position:absolute;left:0;width:${w};text-align:center}`;
+  return `${sel}{display:block;text-wrap:balance;column-gap:${w};clip-path:inset(-6px)}${sel}>span{display:inline-block;position:relative;margin-left:calc(-1 * ${w});padding-left:${w}}${sel}:not([style*="display"], [data-style*="display"])>span{margin-right:${w}}${sel}>span:last-child{margin-right:0}${sel}>span::before{content:"·";position:absolute;left:0;top:0;bottom:0;width:${w};display:flex;align-items:center;justify-content:center}`;
 }
 
 export const LEDGER_CSS = `
@@ -292,6 +292,7 @@ html { overflow-x: clip; }
   --container: 1180px;
   --gutter: var(--sp-6);
   --measure: 76ch;
+  --measure-lead: 64ch;
   --section-gap: var(--sp-8);
   --head-top: var(--sp-5);
   --crumb-gap: var(--sp-4);
@@ -436,7 +437,7 @@ body { transition: background-color var(--dur-fast) ease, color var(--dur-fast) 
 /* The page columns that used to set these inline. */
 .ml-col-980 { max-width:980px;padding:50px var(--sp-6) 64px; }
 .ml-col-1100 { max-width:1100px;padding:var(--sp-8) var(--sp-6); }
-.ml-col-1080 { max-width:1080px;padding:36px 24px; }
+.ml-col-1080 { max-width:1080px;padding:36px var(--gutter); }
 .ml-col-1000 { max-width:1000px;padding:50px var(--sp-6) 60px; }
 /* Section tabs (sectionTabs): one strip under the header, 44px tabs, the current
    tab underlined in the accent; on a phone it scrolls sideways in place. */
@@ -508,7 +509,13 @@ body { overflow-wrap: break-word; }
 /* Code, keyboard and sample text read in the brand mono on every platform (DESIGN.md "Type"); the bare monospace
    default is a different face on each system, so a line holding a code name would break differently on each. */
 :where(code, kbd, samp) { font-family: var(--font-mono); }
-.ml-measure { max-width: 76ch; }
+.ml-measure { max-width: var(--measure); }
+/* One reading measure for prose (DESIGN.md "Wrap"): a lede under the h1 reads at --measure-lead, every other
+   paragraph, list item and FAQ answer at most --measure, so prose never runs past a reading width. */
+main p, main li, main dd, .ml-col p, .ml-col li { max-width: var(--measure); }
+details > p, .ml-faq-row > p { max-width: var(--measure); }
+/* The host card's four figures: two by two, one column on a phone (src/host-entry.js). */
+@media (max-width: 600px) { .host-stats { grid-template-columns: minmax(0,1fr) !important; } }
 /* Notes a page shares with its siblings (legends, scope caveats): one collapsed block per page. */
 .ml-notes { margin: 18px 0 0; border-top: 1px solid var(--hairline); border-bottom: 1px solid var(--hairline); }
 .ml-notes > summary { cursor: pointer; padding: 10px 0; font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; }
@@ -568,7 +575,7 @@ ${sepRowCss(".ml-meta", 10, { balance: true })}
 .ml-ph-out.ml-ph-out { padding-bottom: 0 !important; margin-bottom: 0 !important; }
 .ml-ph-in.ml-ph-in { padding-top: 0 !important; margin-top: 0 !important; }
 .ml-ph-h1.ml-ph-h1 { margin-top: 0 !important; margin-bottom: var(--h1-gap) !important; line-height: 1.02 !important; }
-.ml-ph-lede.ml-ph-lede { margin-top: 0 !important; }
+.ml-ph-lede.ml-ph-lede { margin-top: 0 !important; max-width: min(100%, var(--measure-lead)) !important; }
 .ml-ph-meta.ml-ph-meta { margin-top: 0 !important; margin-bottom: var(--h1-gap) !important; }
 :where(span, time).ml-ph-meta { display: block; }
 .ml-ph-kept.ml-ph-kept { margin-top: 0 !important; margin-bottom: var(--crumb-gap) !important; padding-top: 0 !important; padding-bottom: 0 !important; }
@@ -1781,35 +1788,33 @@ function readPageHead(s, trailBefore) {
   const parent = stack[stack.length - 1] || root;
   return { h1At, h1Tag: h1m[0], trailStart, trailEnd, trailAncestors: [...trailAncestors], outs, ins: stack.filter((el) => el.at >= trailEnd), h1Ancestors: [...stack], siblings: between.filter((el) => el.parent === parent) };
 }
-// A line set above the h1 (an eyebrow, a date) sits under it instead: a date
-// or other meta right under the h1, any other line under the lede (the spec's
-// head reads trail, h1, meta, lede, eyebrow). Only a short element beside the
-// h1 moves; anything else between the trail and the h1 stays where it is, and
-// so does all of it when one of them is a line of figures alone (a status code).
+// A date or other meta line set above the h1 moves right under it; an eyebrow
+// (an API line, a label) stays above the h1 it labels, spaced like the trail
+// (.ml-ph-kept). The head reads trail, eyebrow, h1, meta, lede. Only a short
+// element beside the h1 moves; anything else between the trail and the h1
+// stays where it is, and so does all of it when one of them is a line of
+// figures alone (a status code).
 const HEAD_META = /\bclass="[^"]*(?:date|updated|meta)/i;
 const PHONE_COL_EXEMPT = /<div class="[^"]*\bs101-wrap\b/;
 function moveAboveH1(s, head) {
   const textOf = (el) => textOutsideTags(s.slice(el.at, el.end)).trim();
   // A bare number (an error page's status code over its h1) is the head itself and stays; a date moves.
   if (head.siblings.some((el) => /^\d{1,4}$/.test(textOf(el)))) return s;
-  const moving = head.siblings.filter((el) => textOf(el).length <= 80);
-  if (!moving.length || moving.length !== head.siblings.length) return s;
+  const short = head.siblings.filter((el) => textOf(el).length <= 80);
+  if (!short.length || short.length !== head.siblings.length) return s;
+  const moving = short.filter((el) => HEAD_META.test(el.tag));
+  if (!moving.length) return s;
   const lower = lowerSameLength(s);
   const h1Close = lower.indexOf("</h1>", head.h1At);
   if (h1Close < 0) return s;
   const afterH1 = h1Close + 5;
-  const lede = /^\s*<p(?=[\s>])/i.exec(s.slice(afterH1, afterH1 + 2048));
-  const ledeClose = lede ? lower.indexOf("</p>", afterH1) : -1;
-  const afterLede = ledeClose > 0 ? ledeClose + 4 : afterH1;
-  const meta = moving.filter((el) => HEAD_META.test(el.tag)).map((el) => s.slice(el.at, el.end)).join("");
-  const rest = moving.filter((el) => !HEAD_META.test(el.tag)).map((el) => s.slice(el.at, el.end)).join("");
+  const meta = moving.map((el) => s.slice(el.at, el.end)).join("");
   let out = "", last = 0;
   for (const el of moving) { out += s.slice(last, el.at); last = el.end; }
   out += s.slice(last);
-  // Everything moved sat before the h1, so the h1 and the lede move up by what was cut.
-  const shift = moving.reduce((n, el) => n + el.end - el.at, 0);
-  const a1 = afterH1 - shift, aL = afterLede - shift;
-  return out.slice(0, a1) + meta + out.slice(a1, aL) + rest + out.slice(aL);
+  // Everything moved sat before the h1, so the h1 moves up by what was cut.
+  const a1 = afterH1 - moving.reduce((n, el) => n + el.end - el.at, 0);
+  return out.slice(0, a1) + meta + out.slice(a1);
 }
 export function markPageHead(html, { trailBefore = false } = {}) {
   let s = String(html ?? "");

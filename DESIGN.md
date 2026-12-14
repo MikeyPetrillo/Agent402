@@ -255,8 +255,8 @@ token value, so an unstyled control or a bare `<small>` fails as a literal would
 - **One page head.** The shell marks every page's head (`markPageHead`): the trail, the first h1
   and what lies between them. Trail to h1 is `--crumb-gap`, h1 to lede `--h1-gap`, at line height
   1.02, whatever a page column's own padding says; a trail that opens the page sits `--head-top`
-  under the header. A line a module set above the h1 (an eyebrow, a date) is moved under it: a
-  date right under the h1, an eyebrow under the lede. A surface the h1 sits in (a card, a panel)
+  under the header. A date a module set above the h1 is moved right under it; an eyebrow (an API
+  line, a label) stays above the h1 it labels, `--crumb-gap` over it. A surface the h1 sits in (a card, a panel)
   keeps its padding.
 - **One weight per heading level**: display h1 400 (serif), other h1 800, h2 700, h3 600.
   The guard reads inline `<hN style>` and any CSS rule whose selector names the level.
