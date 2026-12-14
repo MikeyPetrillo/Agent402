@@ -31,6 +31,7 @@ const CSS = `
 .mkt-search-wrap:focus-within{border-color:var(--accent)}
 .mpr-proven{display:inline-flex;align-items:center;gap:6px;font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--ink);border:1px solid var(--ink);padding:2px 7px;margin-left:8px;white-space:nowrap}
 .mlb-scroll{overflow-x:auto}
+.mlb-facts{font-size:var(--fs-sm);color:var(--muted);margin:0 0 var(--sp-3);padding-left:var(--sp-4h);line-height:1.55}
 .mlb-scroll table{border-collapse:collapse;width:100%;min-width:860px;font-size:var(--fs-md)}
 .mlb-scroll th{font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.1em;text-transform:uppercase;color:var(--faint);font-weight:700;text-align:left;padding:10px 12px;border-bottom:1px solid var(--hairline)}
 .mlb-scroll td{padding:10px 12px;border-bottom:1px solid var(--hairline);vertical-align:top}
@@ -89,15 +90,16 @@ function leaderboardHtml(lb, host = null) {
   };
   const hours = lb?.window?.approxHours;
   const hist = lb?.history;
-  const histNote = hist?.since ? ` Rolling 7d/30d columns sum what we observed since ${esc(hist.since)} (${hist.daysCovered || Object.keys(hist.days || {}).length} UTC day${(hist.daysCovered || 1) === 1 ? "" : "s"}${hist.gaps ? `, ${hist.gaps} refresh gap${hist.gaps === 1 ? "" : "s"} lost blocks` : ""}) - a running total from that date, not lifetime.` : "";
+  const histNote = hist?.since ? `The 7d and 30d columns sum what we observed since ${esc(hist.since)} (${hist.daysCovered || Object.keys(hist.days || {}).length} UTC day${(hist.daysCovered || 1) === 1 ? "" : "s"}${hist.gaps ? `, ${hist.gaps} refresh gap${hist.gaps === 1 ? "" : "s"} lost blocks` : ""}): a running total from that date, not lifetime.` : "";
   const viaFeed = lb?.window?.source === "tempo-api";
   const windowLabel = viaFeed ? `last ${hours}h` : (hours ? `last ~${hours}h` : "recent window");
   const windowSource = viaFeed
     ? "read from Tempo's transfer index (a 24-hour time window)"
     : `read from the chain by us over the ${esc(windowLabel)} (${lb?.window?.blocks ? `${lb.window.blocks.toLocaleString("en-US")} blocks` : "rpc window"})`;
+  // Freshness is a meta line under the heading, never inside it.
   const staleNote = lb?.stale
-    ? `<span style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);margin-left:10px;">stale &middot; last good read ${lb.generatedAt ? esc(agoLabel(lb.generatedAt)) : "never"}${lb.lastError ? ` &middot; ${esc(lb.lastError)}` : ""}</span>`
-    : (lb?.generatedAt ? `<span style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);margin-left:10px;">read on chain ${esc(agoLabel(lb.generatedAt))}</span>` : "");
+    ? `<span>stale</span><span>last good read ${lb.generatedAt ? esc(agoLabel(lb.generatedAt)) : "never"}</span>${lb.lastError ? `<span>${esc(lb.lastError)}</span>` : ""}`
+    : (lb?.generatedAt ? `<span>read on chain ${esc(agoLabel(lb.generatedAt))}</span>` : "");
   const explorer = "https://explore.tempo.xyz/address/";
   const MAX_NAMES = 4;
   const trs = active.map((r) => {
@@ -133,12 +135,18 @@ function leaderboardHtml(lb, host = null) {
     ? `<div class="mlb-scroll"><table>
       <thead><tr><th class="num">#</th><th>Seller &middot; Tempo recipient</th><th class="num" title="inbound USDC.e transfers in the read window">${esc(windowLabel)}</th><th class="num" title="rolling 7 days of observed transfers">7d</th><th class="num" title="rolling 30 days of observed transfers">30d</th><th class="num" title="distinct payer addresses in the read window">Payers</th><th class="num" title="7-day observed volume">Volume 7d</th><th>Router</th></tr></thead>
       <tbody>${trs}</tbody></table></div>`
-    : `<p style="color:var(--muted);font-size:var(--fs-md);margin:0;">${lb?.generatedAt ? "No verified seller's recipient received a USDC.e transfer on Tempo in the window." : `First on-chain read pending - the leaderboard rebuilds ${cadenceWords(BOARD_REFRESH_MS)} from the verified index above.`}</p>`;
+    : `<p style="color:var(--muted);font-size:var(--fs-md);margin:0;">${lb?.generatedAt ? "No verified seller's recipient received a USDC.e transfer on Tempo in the window." : `First on-chain read pending. The leaderboard rebuilds ${cadenceWords(BOARD_REFRESH_MS)} from the verified index above.`}</p>`;
   const zero = rows.length - active.length; // host row already left out of both
   // (rows here are lb.rows; a row is active with a window OR a 30d count)
   return `
-  <h2 id="leaderboard" style="font-size:var(--fs-xl);font-weight:700;margin:40px 0 6px;border-bottom:1px solid var(--hairline);padding-bottom:8px;">MPP leaderboard &middot; settled on Tempo${staleNote}</h2>
-  <p style="font-size:var(--fs-sm);color:var(--faint);margin:0 0 12px;max-width:76ch;">Verified sellers ranked by inbound USDC.e transfers on Tempo (chain 4217) to the recipient address their <em>live</em> MPP challenge names, ${windowSource}. A window, not lifetime; an inbound transfer is the same proxy the <a href="/guides/smart-order-router" style="color:var(--muted);">router</a> requires before it spends (<span class="mpr-proven" style="margin:0;">routable</span> = ${esc(ruleText)}).${histNote} Our own recipient is not ranked; it is disclosed below the table. Ranked by 7d, then window. Machine-readable: <a href="/api/mpp-leaderboard" style="color:var(--muted);">/api/mpp-leaderboard</a>.</p>
+  <h2 id="leaderboard" style="font-size:var(--fs-xl);font-weight:700;margin:40px 0 6px;border-bottom:1px solid var(--hairline);padding-bottom:8px;">MPP leaderboard &middot; settled on Tempo</h2>
+  ${staleNote ? `<p class="ml-meta" style="font-size:var(--fs-xs);margin:0 0 10px;">${staleNote}</p>` : ""}
+  <p style="font-size:var(--fs-sm);color:var(--muted);margin:0 0 8px;">Verified sellers ranked by inbound USDC.e transfers on Tempo (chain 4217) to the recipient their <em>live</em> MPP challenge names, ${windowSource}. Ranked by 7d, then window; our own recipient is not ranked and is disclosed below the table.</p>
+  <ul class="mlb-facts">
+    <li>A window, not lifetime. An inbound transfer is the same proxy the <a href="/guides/smart-order-router" style="color:var(--muted);">router</a> requires before it spends: <span class="mpr-proven" style="margin:0;">routable</span> means ${esc(ruleText)}.</li>${histNote ? `
+    <li>${histNote}</li>` : ""}
+    <li>Machine-readable: <a href="/api/mpp-leaderboard" style="color:var(--muted);"><code>/api/mpp-leaderboard</code></a>.</li>
+  </ul>
   ${table}
   ${hostRowHtml(host)}
   ${zero > 0 ? `<p style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-top:10px;">${zero.toLocaleString("en-US")} more verified recipient${zero === 1 ? "" : "s"} with no inbound transfer observed (listed below, not ranked).</p>` : ""}`;
@@ -237,16 +245,16 @@ export function mppMarketPage(baseUrl, snapshot, leaderboard = null, { host = nu
   const chainsNote = challengeRails.length
     ? (() => {
         const names = challengeRails.map((r) => esc(r.name));
-        const namesJoined = names.length > 1 ? `${names.slice(0, -1).join(", ")} & ${names.at(-1)}` : names[0];
+        const namesJoined = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
         const assetsJoined = [...new Set(challengeRails.map((r) => r.asset))].join(" / ");
-        return `<p style="font-size:var(--fs-sm);color:var(--faint);margin:10px 0 0;max-width:76ch;">Agent402 itself accepts MPP payment on ${namesJoined} (${esc(assetsJoined)}) - <a href="/what-is-mpp" style="color:inherit;white-space:nowrap;">how MPP works here</a>.</p>`;
+        return `<p style="font-size:var(--fs-sm);color:var(--faint);margin:10px 0 0;">Agent402 itself accepts MPP payment on ${namesJoined} (${esc(assetsJoined)})${tempoEnabled() ? ", and natively on Tempo, its own MPP payment method" : ""}. <a href="/what-is-mpp" style="color:inherit;white-space:nowrap;">How MPP works here</a>.</p>`;
       })()
     : "";
   // Tempo is a SEPARATE MPP payment method, not an x402-settled chain (it
   // rides Tempo's own TIP-1034 relay, never @x402/express) — deliberately
   // never folded into chainsNote above, which describes x402-derived rails.
-  const tempoNote = tempoEnabled()
-    ? `<p style="font-size:var(--fs-sm);color:var(--faint);margin:6px 0 0;max-width:76ch;">...and natively via Tempo (its own MPP payment method, not an x402-settled chain).</p>`
+  const tempoNote = tempoEnabled() && !challengeRails.length
+    ? `<p style="font-size:var(--fs-sm);color:var(--faint);margin:10px 0 0;">Agent402 accepts MPP natively on Tempo, its own MPP payment method.</p>`
     : "";
   const categories = [...new Set(sellers.flatMap((s) => humanView(s).categories || []))];
 
@@ -287,19 +295,19 @@ export function mppMarketPage(baseUrl, snapshot, leaderboard = null, { host = nu
   const headerHtml = `
   <div>
     <h1 style="font-size:var(--fs-3xl);font-weight:800;letter-spacing:-.02em;margin:0 0 8px;">The MPP marketplace.</h1>
-    <p style="font-size:var(--fs-lg);color:var(--muted);margin:0;max-width:76ch;">A live-verified index of sellers on the MPP payment protocol - ${verifiedCount.toLocaleString("en-US")} confirmed by a real, unpaid probe of their actual endpoint, not just claimed by a registry.</p>
+    <p style="font-size:var(--fs-lg);color:var(--muted);margin:0;">A live-verified index of sellers on the MPP payment protocol. ${verifiedCount.toLocaleString("en-US")} are confirmed by a real, unpaid probe of their own endpoint, not only claimed by a registry.</p>
     ${chainsNote}
     ${tempoNote}
-    <div style="margin:18px 0 0;padding:16px 18px;border:1px solid var(--hairline);background:var(--paper);max-width:640px;border-radius:var(--radius);">
+    <div style="margin:18px 0 0;padding:16px 18px;border:1px solid var(--hairline);background:var(--paper);border-radius:var(--radius);">
       <div id="list-api">
         <div style="font-weight:800;font-size:var(--fs-base);margin-bottom:8px;color:var(--ink);">Register in one call</div>
         <label for="reg-origin" style="display:block;font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);text-transform:uppercase;letter-spacing:.08em;margin-bottom:6px;">Your API's origin</label>
         <div style="display:flex;gap:10px;flex-wrap:wrap;">
           <input id="reg-origin" type="url" placeholder="https://api.example.com" style="flex:2 1 220px;font-family:var(--font-mono);font-size:var(--fs-sm);padding:9px 12px;border:1px solid var(--hairline);background:var(--paper);color:var(--ink);">
-          <input id="reg-path" type="text" placeholder="/v1/priced-endpoint (optional)" aria-label="Priced path to probe (optional)" style="flex:1 1 160px;font-family:var(--font-mono);font-size:var(--fs-sm);padding:9px 12px;border:1px solid var(--hairline);background:var(--paper);color:var(--ink);">
+          <input id="reg-path" type="text" placeholder="/v1/endpoint" aria-label="Priced path to probe (optional)" title="Path (optional)" style="flex:1 1 160px;font-family:var(--font-mono);font-size:var(--fs-sm);padding:9px 12px;border:1px solid var(--hairline);background:var(--paper);color:var(--ink);">
           <button class="btn btn-primary btn-sm" id="reg-go" data-endpoint="/api/mpp-index/register">Submit</button>
         </div>
-        <div id="reg-out" role="status" aria-live="polite" data-listed-note="Appears on /mpp-marketplace." style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);margin-top:8px;">Free, no account - we probe your origin for a genuine MPP challenge and list you if it answers.</div>
+        <div id="reg-out" role="status" aria-live="polite" data-listed-note="Appears on /mpp-marketplace." style="font-size:var(--fs-sm);color:var(--muted);margin-top:8px;">Free, no account: we list you once your origin answers a real MPP challenge.</div>
       </div>
       <script src="/js/reg-form.js"></script>
     </div>

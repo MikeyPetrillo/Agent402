@@ -670,8 +670,8 @@ function canaryManifestStatus(rail) {
 // says so), and hosts merge into one seller only where the Base leaderboard
 // groups their wallets, so the figure is origins after that merge.
 // One tag per span, wrapping between tags (DESIGN.md: a run of tags is .ml-meta).
-function sellersListedNote(merged, origins) {
-  return `<span>${Number(origins).toLocaleString("en-US")} origins indexed</span><span>${merged ? "one per wallet" : "one per origin"}</span><span>host not counted</span>`;
+function sellersListedNote(merged, origins, { host = true } = {}) {
+  return `<span>${Number(origins).toLocaleString("en-US")} origins indexed</span><span>${merged ? "one per wallet" : "one per origin"}</span>${host ? "<span>host not counted</span>" : ""}`;
 }
 
 // "N of the M tools in the catalog take USDC on X": derived from the same
@@ -1540,7 +1540,7 @@ function* marketPageAllSteps(baseUrl, { snapshot, leaderboardSnap, economySnap, 
 
   const rosterHtml = `
   <h2 id="sellers" style="font-size:var(--fs-xl);font-weight:700;margin:40px 0 14px;border-bottom:1px solid var(--hairline);padding-bottom:8px;">Every seller, every chain</h2>
-  <p style="font-size:var(--fs-sm);color:var(--faint);margin:-6px 0 12px;">THIS HOST = run by agent402 · every other seller is independent, found by the open crawl · Chain shows the networks each seller's 402 advertises · tx = settled calls on Base${leaderboardSnap?.windowLabel ? `, last ${esc(leaderboardSnap.windowLabel)}` : ""}, from the seller leaderboard</p>
+  <p style="font-size:var(--fs-sm);color:var(--faint);margin:-6px 0 12px;">THIS HOST is run by Agent402; every other seller is independent, found by the open crawl. Chain is the networks a seller's 402 advertises, and tx the calls settled on Base${leaderboardSnap?.windowLabel ? ` in the last ${esc(leaderboardSnap.windowLabel)}` : ""}, from the seller leaderboard.</p>
   <div style="display:flex;flex-direction:column;gap:8px;">${ROWS_MARK}</div>
   ${capNote}
   ${honesty}`;
@@ -1563,11 +1563,11 @@ function* marketPageAllSteps(baseUrl, { snapshot, leaderboardSnap, economySnap, 
   const sellersListed = yield* marketOperatorCountSteps(null, snapshot, leaderboardSnap);
 
   const statsHtml = `
-  <div class="ml-2col ml-4col" style="display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:26px 0 0;">
-    <div style="border:1px solid var(--hairline);background:var(--card);padding:14px 16px;border-radius:var(--radius);"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">SELLERS LISTED</div><div style="font-size:var(--fs-2xl);font-weight:800;">${sellersListed.toLocaleString("en-US")}</div><div class="ml-meta" style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);margin:2px 0 0;">${sellersListedNote(true, standingCounts.sellers)}</div></div>
+  <div class="ml-2col ml-4col mkt-stats" style="display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:26px 0 0;">
+    <div style="border:1px solid var(--hairline);background:var(--card);padding:14px 16px;border-radius:var(--radius);"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">SELLERS LISTED</div><div style="font-size:var(--fs-2xl);font-weight:800;">${sellersListed.toLocaleString("en-US")}</div><div class="ml-meta" style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);margin:2px 0 0;">${sellersListedNote(true, standingCounts.sellers, { host: false })}</div></div>
     <div style="border:1px solid var(--hairline);background:var(--card);padding:14px 16px;border-radius:var(--radius);"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">TOOL LISTINGS</div><div style="font-size:var(--fs-2xl);font-weight:800;">${totalToolListings.toLocaleString("en-US")}</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);margin-top:2px;">from other sellers</div></div>
     <div style="border:1px solid var(--hairline);background:var(--card);padding:14px 16px;border-radius:var(--radius);"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">CHAINS SUPPORTED</div><div style="font-size:var(--fs-2xl);font-weight:800;">${Number.isFinite(Number(chainsOffered)) && chainsOffered !== null ? Number(chainsOffered) : Object.keys(CHAIN_PAGES).length}</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);margin-top:2px;">x402${tempo ? " + Tempo" : ""}</div></div>
-    <div style="border:1px solid var(--hairline);background:var(--card);padding:14px 16px;border-radius:var(--radius);"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">OUR TOOLS</div><div style="font-size:var(--fs-2xl);font-weight:800;">${(sellers.find((s) => s.local)?.toolCount || 0).toLocaleString("en-US")}</div></div>
+    <div style="border:1px solid var(--hairline);background:var(--card);padding:14px 16px;border-radius:var(--radius);"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">OUR TOOLS</div><div style="font-size:var(--fs-2xl);font-weight:800;">${(sellers.find((s) => s.local)?.toolCount || 0).toLocaleString("en-US")}</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);margin-top:2px;">host not counted above</div></div>
   </div>`;
 
   // "Sellers on Base" for the hero subhead - live, not the design's frozen
@@ -1578,21 +1578,21 @@ function* marketPageAllSteps(baseUrl, { snapshot, leaderboardSnap, economySnap, 
   const headerHtml = `
   <div>
     <h1 style="font-size:var(--fs-3xl);font-weight:800;letter-spacing:-.02em;margin:0 0 8px;">The x402 marketplace.</h1>
-    <p style="font-size:var(--fs-lg);color:var(--muted);margin:0;max-width:76ch;">The open index of paid APIs for agentic commerce - ${baseSellerCount.toLocaleString("en-US")} independent sellers on Base alone besides this host, with what they charge and, on Base, what they have actually settled.</p>
-    <div style="margin:18px 0 0;padding:16px 18px;border:1px solid var(--hairline);background:var(--card);max-width:640px;border-radius:var(--radius);">
+    <p style="font-size:var(--fs-lg);color:var(--muted);margin:0;">The open index of paid APIs for agentic commerce. It lists ${baseSellerCount.toLocaleString("en-US")} independent sellers on Base alone, not counting this host, with what each charges and has settled.</p>
+    <div style="margin:18px 0 0;padding:16px 18px;border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);">
       <div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.1em;color:var(--faint);margin-bottom:10px;">START HERE · BUYER PATH</div>
       <form action="/tools" method="get" class="mkt-search-wrap" style="display:flex;gap:8px;margin-bottom:12px;">
         <span aria-hidden="true" style="display:flex;align-items:center;padding:0 0 0 13px;color:var(--faint);"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="display:block;"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4.5-4.5"></path></svg></span>
         <input name="q" type="search" placeholder="e.g. pdf ocr" style="flex:1;min-width:0;border:none;background:transparent;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);padding:11px 12px;outline:none;" aria-label="What do you need?">
         <button class="btn btn-secondary btn-sm" type="submit">Find</button>
       </form>
-      <div style="display:flex;flex-wrap:wrap;gap:14px;font-family:var(--font-mono);font-size:var(--fs-sm);">
-        <a href="/guides/smart-order-router" class="ml-tap" style="color:var(--accent);text-decoration:none;font-weight:700;">auto-route a task →</a>${decideLive() ? `<a href="/decide" class="ml-tap" style="color:var(--accent);text-decoration:none;font-weight:700;">plan a multi-step job →</a>` : ""}
-        <a href="/playground" class="ml-tap" style="color:var(--muted);text-decoration:none;">try playground</a>
-        <a href="#sellers" class="ml-tap" style="color:var(--muted);text-decoration:none;">browse all sellers</a>
+      <div class="ml-linkrow mkt-paths">
+        <a href="/guides/smart-order-router" class="ml-tap">auto-route a task</a>${decideLive() ? `<a href="/decide" class="ml-tap">plan a multi-step job</a>` : ""}
+        <a href="/playground" class="ml-tap">try the playground</a>
+        <a href="#sellers" class="ml-tap">browse all sellers</a>
       </div>
     </div>
-    <p style="font-size:var(--fs-sm);color:var(--faint);margin:10px 0 0;">Describe the job, not the tool name: Find searches every indexed tool. Resolving is free (<span style="color:var(--muted);">GET /api/find</span>); you pay only to execute. This is the neutral x402 index: every seller, not just ours.</p>
+    <p style="font-size:var(--fs-sm);color:var(--faint);margin:10px 0 0;">Finding a tool is free with <code>GET /api/find</code>. This is the neutral x402 index: every seller, not just ours.</p>
     ${statsHtml}
   </div>`;
 
@@ -1758,7 +1758,10 @@ ${ledgerFooterCompact()}`;
     baseUrl,
     activePath: "/marketplace",
     jsonLd,
-    extraCss: `${ROSTER_CSS}\n@media (max-width: 900px) { .ml-4col { grid-template-columns: repeat(2,1fr) !important; } }`,
+    extraCss: `${ROSTER_CSS}\n@media (max-width: 1199px) { .ml-4col.mkt-stats { grid-template-columns: repeat(2,minmax(0,1fr)) !important; } }\n@media (max-width: 900px) { .ml-4col { grid-template-columns: repeat(2,1fr) !important; } }
+.mkt-paths { font-family: var(--font-mono); font-size: var(--fs-sm); line-height: 2; }
+.mkt-paths > a { color: var(--ink); text-decoration: none; border-bottom: 1px solid var(--dash); }
+.mkt-paths > a:hover { color: var(--accent); }`,
     body: movedBody,
     styleRules,
     stylesMoved: true,
