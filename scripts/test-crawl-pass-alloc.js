@@ -115,6 +115,46 @@ ok(warm.collections < cold.collections, `...and starts fewer collections (${warm
   const keys = [k(["a", "b"]), k(["a", "c"]), k(["c", "b"]), k(["c", "c"]), k(["=", "b"]), k(["a", "="]), k(["a", "=|"]), k(["b", "a"])];
   ok(new Set(keys).size === keys.length && keys.every((x) => typeof x === "string"), "a verdict key tells a shown field served as written from every other text in that place");
 }
+// The keys are written a piece at a time into one buffer (no joined text per
+// row): each is the digest of the joined text it stands for, byte for byte,
+// null for a text with a lone surrogate, and a key past the buffer is the same
+// digest of its joined text.
+{
+  const { createHash } = await import("node:crypto");
+  const dig = (s) => (s.isWellFormed() ? createHash("sha256").update(s).digest("latin1") : null);
+  const vp = (v) => (v === undefined ? "u|" : v === null ? "n|" : typeof v === "string" ? `s${v.length}:${v}|` : typeof v === "number" ? `d${Object.is(v, -0) ? "-0" : String(v)}|` : typeof v === "boolean" ? (v ? "t|" : "f|") : null);
+  const listingJoined = (f, sh, own, ids) => {
+    let s = `${Number(own)}|${Number(ids)}|${f.length}|`;
+    for (const v of f) { const p = vp(v); if (p === null) return null; s += p; }
+    s += `${sh.length}|`;
+    for (let i = 0; i < sh.length; i++) { const v = sh[i]; if (typeof v === "string" && i < f.length && v === f[i]) { s += "=|"; continue; } const p = vp(v); if (p === null) return null; s += p; }
+    return dig(s);
+  };
+  const injectionJoined = (fields) => dig(fields.map((x) => (x == null ? "-" : `${x.length}:${x}`)).join("|"));
+  const ep = (v) => (typeof v === "string" ? `s${v.length}:${v}|` : typeof v === "number" ? `d${String(v)}|` : typeof v === "boolean" ? (v ? "t|" : "f|") : v === undefined ? "u|" : v === null ? "n|" : "o|");
+  const tt = (v) => (typeof v === "string" ? v : typeof v === "number" || typeof v === "boolean" ? String(v) : "");
+  const exclusionJoined = (t) => {
+    let s = "";
+    for (const k of ["route", "path", "url", "slug", "name", "description", "matchSlug"]) s += ep(t[k]);
+    if (Array.isArray(t.tags)) { s += `a${t.tags.length}|`; for (const x of t.tags) { const y = tt(x); s += `${y.length}:${y}|`; } } else s += "x|";
+    return dig(s);
+  };
+  const texts = ["", "a", "caf\u00e9 \uD83D\uDE00 \u4e2d\u6587", "lone \uD800 high", "lone \uDFFF low", "x".repeat(70_000), "\u4e2d".repeat(30_000), "|:=s5", "1234567890"];
+  const P = IX._pieceKeysForTest;
+  let checked = 0, bad = [];
+  for (const a of texts) for (const b of texts) {
+    const f = [a, null, b, "slug", "/r", "t1", b];
+    if (P.injection(f) !== injectionJoined(f)) bad.push(`injection ${a.length}/${b.length}`);
+    const t = { route: "/r", slug: a, name: b, description: a + b, path: 7, url: true, matchSlug: null, tags: [b, 3, false, {}, a] };
+    if (P.exclusion(t) !== exclusionJoined(t)) bad.push(`exclusion ${a.length}/${b.length}`);
+    for (const [f2, sh, own, ids] of [[[a, b, -0, 1.5, false], [a, "c", b, undefined, null], -1, 0], [[b, a], [b, a], 2, 3], [[a, {}], [a], 0, 0]]) {
+      if (P.listing(f2, sh, own, ids) !== listingJoined(f2, sh, own, ids)) bad.push(`listing ${a.length}/${b.length}`);
+    }
+    checked++;
+  }
+  ok(!bad.length && checked === texts.length ** 2 && P.injection(["lone \uD800", null]) === null && typeof P.injection(["x".repeat(70_000)]) === "string",
+    `a key written a piece at a time is the digest of its joined text (${checked} pairs, long and lone-surrogate texts among them${bad.length ? `; differ: ${bad.slice(0, 3).join(", ")}` : ""})`);
+}
 // The answers are the screen's own: the same write with nothing kept (every
 // row screened) serves every row exactly as the write from kept verdicts.
 {
