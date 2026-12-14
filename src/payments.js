@@ -3969,6 +3969,7 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   // the life of the process (src/rail-watch.js): a configured rail one lists
   // rejoins the offer, an offered rail none confirms leaves it.
   const watch = railWatchSettings();
+  if (railWatch) { railWatch.stop(); railWatch = null; } // a middleware built again in one process keeps one watch
   if (watch.enabled && supportedGuardOn && facilitatorClients.length) {
     railWatch = createRailWatch({
       facilitators: facilitatorClients.map((client, i) => ({ client, label: facilitatorLabels[i] || `#${i}`, supported: probedReads?.[i]?.supported || null })),
