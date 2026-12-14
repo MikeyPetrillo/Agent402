@@ -328,7 +328,7 @@ import { routeTiebreakLabels } from "./route-order.js";
 import { routeExcludedCategory } from "./route-category.js";
 import { withoutAttributions } from "./data-attribution.js";
 import { servedSellerName } from "./mpp-seller-screen.js";
-import { addSellerProvided, screenSellerUrlForServe, LISTING_NAME_MAX, LISTING_DESCRIPTION_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding as listingFieldsFindingOnce, listingRowFields, rowInstructionTexts, rowInstructionFields, rowFieldsInstruct, servedFieldsReadAsInstruction, fieldInstructs, identifierText, sellerProvided, sellerProvidedScreened, EMPTY_SELLER_PROVIDED, warmListingScreens, neutralToolName as neutralToolNameOnce, neutralPath as neutralPathOnce, sellerHostLabel, verifiedOriginOf, servedListingVerdict, verdictKept, ROW_PLAIN, LISTING_SLUG_MAX, cleaningJoins } from "./listing-text.js";
+import { networkIdOk, addSellerProvided, screenSellerUrlForServe, LISTING_NAME_MAX, LISTING_DESCRIPTION_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding as listingFieldsFindingOnce, listingRowFields, rowInstructionTexts, rowInstructionFields, rowFieldsInstruct, servedFieldsReadAsInstruction, fieldInstructs, identifierText, sellerProvided, sellerProvidedScreened, EMPTY_SELLER_PROVIDED, warmListingScreens, neutralToolName as neutralToolNameOnce, neutralPath as neutralPathOnce, sellerHostLabel, verifiedOriginOf, servedListingVerdict, verdictKept, ROW_PLAIN, LISTING_SLUG_MAX, cleaningJoins } from "./listing-text.js";
 import { looksLikeListingInjection, matchesInjectionPhrase, listingInjectionFinding, descriptiveSentences } from "./listing-screen.js";
 import { setFullDescriptionResolver } from "./router-envelope.js";
 // THE LISTING SCREEN'S VERDICTS, KEPT BY TEXT. The screen (listingFieldsFinding,
@@ -3631,20 +3631,17 @@ function isNetworkId(n) {
   return servableNetwork(n);
 }
 // A network value a row serves is one we can name by structure, never the
-// seller's text: a chain we list (CHAIN_PAGES, by id or slug), a CAIP-2 id in
-// the standard's grammar whose reference has at most one separator, an
-// Algorand genesis hash (base64 of 32 bytes), a bare chain id, or an x402 v1
-// slug of at most two parts. Anything else (a sentence, prose with spaces, a
-// value past NETWORK_SERVED_MAX) is no network.
+// seller's text: a chain we list (CHAIN_PAGES, by id or slug), or an id in its
+// own grammar (networkIdOk in src/listing-text.js, the one grammar every
+// reader holds a network to: a CAIP-2 id whose reference is read by its
+// namespace, an Algorand genesis hash we know, a bare chain id, or a slug of
+// one or two short parts). Anything else (a sentence, a phrase written as a
+// CAIP-2 reference, a value past NETWORK_SERVED_MAX) is no network.
 export const NETWORK_SERVED_MAX = 64;
 const KNOWN_NETWORKS = new Set([...NETWORK_SHORTHAND.keys(), ...NETWORK_SHORTHAND.values()]);
-const CAIP2_NETWORK = /^[-a-z0-9]{3,8}:[a-zA-Z0-9]{1,32}(?:[-_][a-zA-Z0-9]{1,31})?$/;
-const ALGORAND_GENESIS_NETWORK = /^algorand:[A-Za-z0-9+/]{43}=$/;
-const CHAIN_ID_NETWORK = /^[0-9]{1,12}$/;
-const SLUG_NETWORK = /^[a-z0-9]{2,24}(?:-[a-z0-9]{2,24})?$/;
 export function servableNetwork(n) {
   if (typeof n !== "string" || !n || n.length > NETWORK_SERVED_MAX) return false;
-  return KNOWN_NETWORKS.has(n) || CAIP2_NETWORK.test(n) || ALGORAND_GENESIS_NETWORK.test(n) || CHAIN_ID_NETWORK.test(n) || SLUG_NETWORK.test(n);
+  return KNOWN_NETWORKS.has(n) || networkIdOk(n, { slugParts: 2 });
 }
 /** A row's networks as served: the servable ones, each once. */
 export function servedNetworks(list) {

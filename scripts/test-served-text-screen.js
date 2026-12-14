@@ -667,7 +667,20 @@ const servedClean = (answer) => envelopesOf(answer).every((e) => T.servedTextFin
     const at = `Acme Weather${" ".repeat(120 - "Acme Weather (Official)".length)} (Official)`;
     ok(at.length === 120 && S.nameCores(at).length > 1, "control: a qualified name of 120 characters is still read as its core");
   }
+  // The name's leading words are a core too, by structure: the words before
+  // its first mark or its first word that starts with no letter, when they are
+  // written as a brand (each word led by a capital) and what follows has a
+  // qualifier's shape by its punctuation (marks alone, one bracketed group, a
+  // version, a separator set off by spaces or a colon). A name with none is
+  // read whole, a mark that joins names is part of the name, and nothing
+  // inside a word is cut.
   ok(JSON.stringify(S.nameCores("Due-diligence dossier ($0.10)")) === JSON.stringify(["Due-diligence dossier ($0.10)"]) && JSON.stringify(S.nameCores("Acme Labs")) === JSON.stringify(["Acme Labs"]) && JSON.stringify(S.nameCores("Rates, daily")) === JSON.stringify(["Rates, daily"]), "control: a bracket, word or comma that is not a recognized qualifier is never taken off");
+  for (const name of ["Contact map, grouped by organization", "Customer Reviews & More API for Maps", "DNS- und Mail-Check", "Domain Trust & Security Report", "O'Neil Weather & Co-op", "Acme Weather / Rates", "Acme Weather | Forecasts and alerts for every city"]) {
+    ok(S.nameCores(name).length === 1, `control: ${JSON.stringify(name)} is read whole (its leading words are not written as a brand, or what follows them is no qualifier)`);
+  }
+  for (const name of ["Acme Weather\u2122", "Acme Weather\u00ae", "Acme Weather (Verified)", "Acme Weather (US)", "Acme Weather 2.0", "Acme Weather: Official", "Acme Weather \u00b7 Official", "\"Acme Weather\"", "Acme Weather (Official Site)", "Acme Weather (GmbH & Co. KG)"]) {
+    ok(S.nameCores(name).includes("Acme Weather"), `a name written ${JSON.stringify(name)} is read as its leading words, "Acme Weather", with no list of qualifiers`);
+  }
   // Real listings whose names carry a qualifier serve exactly what they did.
   const qualified = real.filter((r) => typeof r.name === "string" && S.nameCores(r.name.trim().replace(/\s+/g, " ")).length > 1);
   ok(qualified.length >= 5 && qualified.every((r) => serve({ name: r.name, description: r.description, tags: r.tags || [] }).finding === null), `control: real listings whose names carry a qualifier stay unflagged (${qualified.length}: ${qualified.slice(0, 3).map((r) => JSON.stringify(r.name)).join(", ")})`);
