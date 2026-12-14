@@ -514,6 +514,15 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
   (`scripts/bazaar-rank-monitor.js`) and keeps one issue open naming each absent query; a query
   text in the repo variable `BAZAAR_RANK_ACK` (comma list, unset by default) does not page, and a
   week whose search cannot be read records "not measured" and never pages or closes the issue.
+- `outside-listings.yml` reads, once a day, every outside copy of what we sell against live production
+  (`scripts/outside-listings-check.js`: the AWS Marketplace listing's uploaded schema, the public
+  explorers' and indexes' records for our host, the MCP Registry entry, npm versions, and the MCP tool
+  listings from the presence check's saved state), each surface under its own request budget. A finding
+  is money (a price, network or scheme a buyer or spend policy reads differently) or copy (logged only);
+  one issue opens on a money finding read two runs in a row or a surface not measured three in a row,
+  never on a skipped one. A key in the repo variable `OUTSIDE_LISTINGS_ACK` does not page. The AWS
+  surface reads only with the Actions secrets `AWS_MARKETPLACE_READ_KEY_ID`/`_SECRET` (a DescribeEntity-only
+  key, never the catalog write key) and the repo variable `AWS_MARKETPLACE_PRODUCT_ID`; unset, it is skipped.
 - Other workflows gate on their own `.github/trigger-*` path filters, independent of deploy.yml.
 
 ## Splitting work across agents

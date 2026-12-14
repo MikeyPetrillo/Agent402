@@ -17,6 +17,9 @@ API:
   live offer. When a listing names an amount, network, asset or scheme its
   route no longer offers, the check pays for one call to that route, so the
   listing is read again from the live 402.
+- A daily check reads the outside copies of our listing (marketplace schemas,
+  explorers, indexes, registry and package versions) against the live offer,
+  and flags a stated price, network or scheme that no longer matches it.
 
 ## v2.28.4 - 2026-12-13
 

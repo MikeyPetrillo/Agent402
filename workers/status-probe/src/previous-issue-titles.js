@@ -87,6 +87,7 @@ export const PREVIOUS_TITLES = Object.freeze({
   "offsite-backup": ["Offsite backup is not current"],
   "operator-auth": ["Operator token guessing ELEVATED"],
   "outbound-payments": ["Outbound payments reached a burst of NEW destinations"],
+  "outside-listings": [],
   "paid-canary": ["Paid-path canary FAILED"],
   "paid-canary-rail": ["Paid canary rail FAILED"],
   "payment-call-outcome": ["MPP paid-but-failed call"],
