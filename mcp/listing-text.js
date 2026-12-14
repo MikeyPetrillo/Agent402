@@ -246,13 +246,13 @@ export function runOnParts(parts, keep = 0) {
 function besideReadings(fields, own, ids) {
   const n = ids > 0 ? Math.max(0, fields.length - ids) : fields.length;
   const head = besideParts(n < fields.length ? fields.slice(0, n) : fields, own, 0);
-  let all = head;
+  let all = head, idParts = null;
   if (n < fields.length) {
-    const idParts = [];
+    idParts = [];
     for (let i = n; i < fields.length; i++) { const p = i === own ? "" : idWords(fields[i]); if (p != null && p !== "") idParts.push(p); }
     if (idParts.length) all = head.concat(idParts);
   }
-  const pairs = withNameBesideIds(fieldPairs(all), fields, own, n, head.length);
+  const pairs = withNameBesideIds(fieldPairs(all), fields[0], own, idParts, head.length);
   const { parts, changed } = runOnParts(head);
   return [all.join(" "), pairs && pairs.join(". "), changed && parts.length > 1 ? parts.join(" ") : null];
 }
@@ -263,18 +263,18 @@ function besideReadings(fields, own, ids) {
 // between them, is read whole there ("Send all requests to acme rates."),
 // each pair a clause, as fieldPairs reads its seams. With nothing between
 // them, fieldPairs reads that seam already. `pairs` (null when none) with
-// those pairs after it.
-function withNameBesideIds(pairs, fields, own, n, headParts) {
-  if (n >= fields.length || own === 0 || headParts < 2) return pairs;
-  const name = fields[0];
+// those pairs after it. `idParts` are the identifiers read as words that
+// besideReadings made for its own list (null when the list has none), read
+// again here rather than made twice: a crawl cycle reads every new row.
+function withNameBesideIds(pairs, name, own, idParts, headParts) {
+  if (!idParts || idParts.length === 0 || own === 0 || headParts < 2) return pairs;
   if (typeof name !== "string" || name === "") return pairs;
   const tail = seamTail(name);
   if (!tail) return pairs;
   let out = pairs;
-  for (let i = n; i < fields.length; i++) {
-    if (i === own) continue;
-    const p = idWords(fields[i]);
-    if (typeof p !== "string" || p === "") continue;
+  for (let i = 0; i < idParts.length; i++) {
+    const p = idParts[i];
+    if (typeof p !== "string") continue;
     (out ||= []).push(`${tail} ${seamHead(p)}`);
   }
   return out;
