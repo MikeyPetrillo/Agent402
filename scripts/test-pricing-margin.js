@@ -14,9 +14,8 @@
 //   node scripts/test-pricing-margin.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { maxOf } from "./lib/spread-safe.js";
-import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { waitUntil } from "./lib/wait-until.js";
+import { bootServer } from "./lib/boot-server.js";
 
 // Route PostHog captures to the in-memory test sink BEFORE anything imports
 // posthog.js (the module freezes its mode at import time).
@@ -737,19 +736,16 @@ console.log("\n# tool_gone — retired-route telemetry");
     "properties are {count, route, replacement} plus the coarse source fields only (no address, wallet or full User-Agent)");
 
   // Integration: a real retired-route hit on a booted server fires the event.
-  const PORT = 3179, B = `http://127.0.0.1:${PORT}`;
-  const proc = spawn(process.execPath, ["src/server.js"], {
-    env: { ...process.env, FREE_MODE: "true", PORT: String(PORT), POSTHOG_TEST_CAPTURE: "1", POSTHOG_PAYWALL_FLUSH_MS: "1000" },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  let serverLog = "";
-  proc.stdout.on("data", (d) => { serverLog += d; });
-  proc.stderr.on("data", (d) => { serverLog += d; });
+  // On port 0, the port read back from the child's own listening line
+  // (bootServer): a fixed port is answered by whatever else holds it, such as
+  // another checkout's run of this suite, and the events below are then
+  // read from a log that never saw the hits.
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  let srv = null;
   try {
-    let up = false;
-    up = await waitUntil(async () => { try { return (await fetch(`${B}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
-    ok(up, "free-mode server booted inside the 120 s deadline");
+    srv = await bootServer({ env: { FREE_MODE: "true", POSTHOG_TEST_CAPTURE: "1", POSTHOG_PAYWALL_FLUSH_MS: "1000" }, stores: "pricing-margin-tool-gone" });
+    const B = srv.url;
+    ok(srv.port > 0 && !srv.exited(), `free-mode server booted on its own port (${srv.port})`);
 
     // Retired routes we CAN answer are transparently served (200 + shim
     // markers) and emit NO event — tool_gone is reserved for the teaching
@@ -770,7 +766,7 @@ console.log("\n# tool_gone — retired-route telemetry");
     ok(res410.status === 410, `valueless retired route teaches with a 410 (got ${res410.status})`);
 
     await sleep(1800); // let the rollup flush (1s window) + stdout drain
-    const captured = serverLog.split("\n")
+    const captured = srv.log().split("\n")
       .filter((l) => l.includes("[posthog-test]"))
       .map((l) => { try { return JSON.parse(l.slice(l.indexOf("{"))); } catch { return null; } })
       .filter((e) => e && e.event === "tool_gone");
@@ -792,7 +788,7 @@ console.log("\n# tool_gone — retired-route telemetry");
     const mcpText = await mcpCall.text();
     ok(/retired on 2026-08-25/.test(mcpText) && /business-days/.test(mcpText), `catalog.call on a retired slug names the retirement and the replacement (got ${mcpText.slice(0, 160)})`);
     await sleep(1800);
-    const rows = serverLog.split("\n").filter((l) => l.includes("[posthog-test]"))
+    const rows = srv.log().split("\n").filter((l) => l.includes("[posthog-test]"))
       .map((l) => { try { return JSON.parse(l.slice(l.indexOf("{"))); } catch { return null; } })
       .filter((e) => e && e.event === "tool_gone" && e.properties.route === "/api/workday-count");
     const http = rows.find((e) => e.properties.surface === "http");
@@ -804,7 +800,7 @@ console.log("\n# tool_gone — retired-route telemetry");
   } catch (e) {
     ok(false, `tool_gone integration leg threw: ${e.message}`);
   } finally {
-    proc.kill("SIGKILL");
+    await srv?.stop();
   }
 }
 
