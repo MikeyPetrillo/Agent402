@@ -66,7 +66,7 @@ function defOf(catalog, slug) {
   return null;
 }
 
-export function howToPayPage(baseUrl, catalog = null, { networks = null } = {}) {
+export function howToPayPage(baseUrl, catalog = null, { networks = null, capDropped = "" } = {}) {
   // The chains this instance takes, from the networks enabled at boot (the
   // same filter /.well-known/x402 applies); without the list, the full table.
   const enabledSet = Array.isArray(networks) ? new Set(networks.map((n) => String(n).toLowerCase())) : null;
@@ -216,7 +216,7 @@ ${section("rule", `
 ${section("x402", `
   ${eyebrow(`${num()} / X402`)}
   ${h2("x402: a stablecoin from your own wallet.")}
-  ${p(`x402 is served on every paid route. This server settles it on ${railCount} chain${rails.length === 1 ? "" : "s"}: ${esc(railPhrase)}.`)}
+  ${p(`x402 is served on every paid route. This server settles it on ${railCount} chain${rails.length === 1 ? "" : "s"}: ${esc(railPhrase)}.${capDropped ? ` ${esc(capDropped)}` : ""}`)}
   ${h3("What you need")}
   ${p(`A private key for a wallet that holds a little of the stablecoin on one chain from the table. The key never leaves your process: the client signs an authorization for exactly the quoted amount, and the facilitator moves the funds. ${evmOnlyCount ? `${evmOnlyCount} routes (the identity-bound ones such as memory, and the long-running report routes) take an EVM authorization only; ${link("/api/pricing", "/api/pricing")} lists each route's networks and its 402 offers only those.` : ""}`)}
   ${p(getWalletHtml({ link, code }))}

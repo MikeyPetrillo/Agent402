@@ -14,7 +14,7 @@ import { smallHeaderLimitText } from "./payment-required-compact.js";
 import { whyPointsPlain } from "./why.js";
 import { networkPriceFloors } from "./network-floors.js";
 import { PAYMENT_RETRY_VERBS_NOTE } from "./tool-error-fields.js";
-import { publicPremiumClause as premiumClause } from "./public-networks.js";
+import { publicPremiumClause as premiumClause, capDroppedSentence } from "./public-networks.js";
 import { erc8004AgentId, ERC8004_IDENTITY_REGISTRY } from "./tools/a2a-card.js";
 import { toolList, CATEGORIES } from "./pages.js";
 import { isComputePayable, POW_DIFFICULTY } from "./pow.js";
@@ -831,7 +831,7 @@ ${packItems}
 
 ## Settlement chains
 ${chainItems}
-${BASE_NO_GAS_SHORT}
+${capDroppedSentence() ? `${capDroppedSentence()}\n` : ""}${BASE_NO_GAS_SHORT}
 ${chainClauses()}
 ${toolSections}
 

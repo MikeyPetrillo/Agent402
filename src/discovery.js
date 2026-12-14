@@ -116,7 +116,7 @@ function resourceUrls(catalog, baseUrl) {
   return byUrl;
 }
 
-export function serviceManifest({ baseUrl, network, networks, wallet, walletName, payToByNetwork = null, payToByRoute = null, catalog, toolCount, powSlugs, powDifficulty, prices }) {
+export function serviceManifest({ baseUrl, network, networks, wallet, walletName, payToByNetwork = null, payToByRoute = null, catalog, toolCount, powSlugs, powDifficulty, prices, capDropped = null }) {
   const powEligible = [...powSlugs];
   // The chains this instance takes, from the networks it enabled at boot (not
   // the full rail table): a self-host on one chain names one chain.
@@ -215,6 +215,11 @@ export function serviceManifest({ baseUrl, network, networks, wallet, walletName
         version: 2,
         currency: "USDC",
         networks,
+        // The payment options the 16-accept cap leaves out of some routes'
+        // 402 (src/public-networks.js capDroppedManifestBlock): the networks
+        // those routes lose, each option with how it was cut. Absent when
+        // every 402 carries every option.
+        ...(capDropped ? { capDropped } : {}),
         primaryNetwork: network,
         priceRange: priceRange(Object.values(prices)),
         payTo: wallet || null,

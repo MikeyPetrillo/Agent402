@@ -22,7 +22,7 @@ import { CHANNEL_ID_RE as MPP_SESSION_CHANNEL_ID_RE, mppSessionOfferPublic, mppS
 import { tempoDiscoveryInfo } from "../mpp-tempo.js";
 import { gatewayBatchedRailStatus, railStatus } from "../payments.js";
 import { POW_DIFFICULTY } from "../pow.js";
-import { publicNetworks, publicPrimaryNetwork } from "../public-networks.js";
+import { publicNetworks, publicPrimaryNetwork, capDroppedFields } from "../public-networks.js";
 import { createSelfCheckRoute, runSelfCheck } from "../selfcheck.js";
 import { SKILL_PACKS } from "../skills.js";
 import { getStats } from "../stats.js";
@@ -195,7 +195,7 @@ app.get("/acp/feed", (_req, res) =>
 );
 app.get("/acp/manifest", (_req, res) =>
   res.set("Cache-Control", "public, max-age=3600").json(acpManifest({
-    baseUrl: BASE_URL, network: publicPrimaryNetwork(NETWORK), networks: publicNetworks(),
+    baseUrl: BASE_URL, network: publicPrimaryNetwork(NETWORK), networks: publicNetworks(), capDropped: capDroppedFields(),
     wallet: WALLET_ADDRESS, toolCount: Object.keys(CATALOG).length, powDifficulty: POW_DIFFICULTY,
   }))
 );

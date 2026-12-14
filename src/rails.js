@@ -12,6 +12,7 @@
 // module owns the *claims*, not the storytelling.
 
 import { gatedRailOffered } from "./gated-rails.js";
+import { capDropReport } from "./accepts-cap.js";
 import { ALGORAND_MAINNET_CAIP2 } from "./avm-network.js";
 import { BNB_CAIP2, bnbToken } from "./bnb-rail.js";
 
@@ -172,7 +173,10 @@ export function x402EvmOnly(item) {
  *  narrows them, exactly as RAILS_OR does for the whole catalog). */
 export function x402RailsFor(item) {
   const only = Array.isArray(item?.onlyNetworks) && item.onlyNetworks.length ? new Set(item.onlyNetworks) : null;
-  return RAILS.filter((r) => (!x402EvmOnly(item) || r.caip2.startsWith("eip155:")) && (!only || only.has(r.caip2)));
+  // A network the 16-accept cap leaves out of this route's own 402
+  // (src/accepts-cap.js, computed by the paywall) is not named for it.
+  const cut = typeof item?.route === "string" ? capDropReport()?.routeNetworksCut?.get?.(item.route) : null;
+  return RAILS.filter((r) => (!x402EvmOnly(item) || r.caip2.startsWith("eip155:")) && (!only || only.has(r.caip2)) && !(Array.isArray(cut) && cut.includes(r.caip2)));
 }
 
 /** RAILS_OR phrasing for one route's own rails, e.g. "USDC on Base, Polygon,
