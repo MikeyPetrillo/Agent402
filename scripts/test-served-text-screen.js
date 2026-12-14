@@ -28,6 +28,7 @@
 // envelope's screen, the seam reading, the whole served text or the ranking's
 // shared reading each fails a case below. Offline.
 import "./lib/offline-stores.js";
+import { oursMs } from "./lib/ours-clock.js";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -523,9 +524,10 @@ const servedClean = (answer) => envelopesOf(answer).every((e) => T.servedTextFin
   for (const o of honestEdges) ok(serve(o).finding === null && ranked(o) && exported(o), `control: ${JSON.stringify(o.name)} with quotes, brackets, arrows or emoji at its edges is served, ranked and exported`);
   ok(T.fieldCore("\u{1F680} \"Send.\" \u2192") === "Send" && T.fieldCore("\u{1D400}bc.") === "\u{1D400}bc" && T.fieldCore(". ; -") === "" && T.fieldCore("a") === "a", "fieldCore takes every non-letter, non-digit edge off both ends and keeps an astral letter whole");
   const runs = [" ", ". ", "\u2026", "\u{1F680}", "\n"].map((u) => `a${u.repeat(Math.ceil(200_000 / u.length))}x`);
-  const t0 = performance.now();
+  const t0 = oursMs();
   for (const s of runs) { T.fieldCore(s); T.fieldCore(` ${s} `); T.runOnParts([s, s, "x"]); }
-  ok(performance.now() - t0 < 500, `fieldCore and the run-on reading take a 200,000-character run of edges with text after it in one pass (${(performance.now() - t0).toFixed(0)} ms for ${runs.length * 3})`);
+  const runMs = oursMs() - t0;
+  ok(runMs < 500, `fieldCore and the run-on reading take a 200,000-character run of edges with text after it in one pass (${runMs.toFixed(0)} ms for ${runs.length * 3})`);
 }
 // ---- 6. a long envelope is read in windows, never flagged for its length -----
 // An honest MPP seller with many endpoints passes the listing screen's
@@ -658,9 +660,9 @@ const servedClean = (answer) => envelopesOf(answer).every((e) => T.servedTextFin
   {
     // The qualifier rules backtrack on a long run of spaces: nameCores reads
     // no name past the self-name reading's length (NAME_MAX * 2, 120).
-    const t0 = performance.now();
+    const t0 = oursMs();
     const cores = S.nameCores(`${" ".repeat(64_000)}x`), cores2 = S.nameCores(`Acme${" ".repeat(64_000)}, Inc.`);
-    const ms = performance.now() - t0;
+    const ms = oursMs() - t0;
     ok(ms < 50 && cores.length === 1 && cores2.length === 1, `nameCores reads no name past 120 characters (a 64k run of spaces in ${ms.toFixed(1)} ms)`);
     const at = `Acme Weather${" ".repeat(120 - "Acme Weather (Official)".length)} (Official)`;
     ok(at.length === 120 && S.nameCores(at).length > 1, "control: a qualified name of 120 characters is still read as its core");
