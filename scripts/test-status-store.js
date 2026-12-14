@@ -447,15 +447,23 @@ const NOW = Date.UTC(2026, 6, 25, 12, 0, 0); // 2026-07-25T12:00:00Z
   const S = await import("../src/status.js");
   const canarySrc = readFileSync(new URL("./paid-canary.js", import.meta.url), "utf8");
   // The keys the canary can record, or a reason it cannot be enumerated.
+  // A key named by a constant the canary imports from its cap-drop helper
+  // (BATCH_LEG_KEY) reads as that constant's value.
+  const capDropConsts = await import("./lib/canary-cap-drop.js");
   const canaryRailKeys = (src) => {
     const keys = new Set(), unreadable = [];
     // Leg tables: every `for (const leg of [ ... ])` block's `key: "..."`.
     const legKeys = [];
     for (const m of src.matchAll(/for \(const leg of \[([\s\S]*?)\]\) \{/g)) for (const k of m[1].matchAll(/\{\s*key:\s*"([^"]+)"/g)) legKeys.push(k[1]);
-    for (const m of src.matchAll(/\b(noteRail|railFail)\(\s*([^,)]+)\s*[,)]/g)) {
+    // reportCapCut(key, ...) records its key through noteRail or railFail, so
+    // its first argument is a recorded key too.
+    for (const m of src.matchAll(/\b(noteRail|railFail|reportCapCut)\(\s*([^,)]+)\s*[,)]/g)) {
       const arg = m[2].trim();
       const lit = /^["'`]([^"'`$]+)["'`]$/.exec(arg);
       if (lit) keys.add(lit[1]);
+      else if (/^[A-Z][A-Z0-9_]*$/.test(arg) && typeof capDropConsts[arg] === "string" && new RegExp(`import \\{[^}]*\\b${arg}\\b[^}]*\\} from "\\./lib/canary-cap-drop\\.js"`).test(src)) keys.add(capDropConsts[arg]);
+      // reportCapCut's own railFail(key, ...) and legsRan bookkeeping: its key is read at each call.
+      else if (arg === "key" && /const reportCapCut = \(key, path, cut\) => \{\s*$/.test(src.slice(Math.max(0, m.index - 120), m.index).replace(/if \(cut\.kind === "fail"\) \{ $/, ""))) continue;
       else if (arg === "leg.key") { if (!legKeys.length) unreadable.push("noteRail(leg.key) with no leg table"); for (const k of legKeys) keys.add(k); }
       // The two definitions: function railFail(key, ...) and function noteRail(key, ...), and railFail's own noteRail(key, ...).
       else if (arg === "key" && /function (noteRail|railFail)\(key|noteRail\(key, false, detail\)/.test(src.slice(Math.max(0, m.index - 200), m.index + m[0].length + 20))) continue;

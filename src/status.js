@@ -30,6 +30,7 @@ import {
 } from "./status-store.js";
 import { RAILS, GATED_RAILS, liveRails, railKey } from "./rails.js";
 import { cashcatAcceptOn } from "./cashcat-accept.js";
+import { batchOfferedNetworks } from "./batch-settlement.js";
 import { mppLightningEnabled } from "./lightning-config.js";
 import { mppSessionsConfigured, mppSessionCurrencyLabels } from "./mpp-sessions.js";
 import { mppShimEnabled, challengeEnabledForChain } from "./mpp-shim.js";
@@ -147,6 +148,16 @@ export const SWITCHED_RAIL_COMPONENTS = Object.freeze([
     on: () => mppShimEnabled() && challengeEnabledForChain(42220),
   }),
   Object.freeze({
+    // x402 payment channels on Base (src/batch-settlement.js), keyed to the
+    // canary's channel leg (scripts/canary-batch-leg.js), shown while offered.
+    key: "rail_base-batch",
+    label: "Base (payment channel)",
+    blurb: "Real USDC settlement on Base through an x402 payment channel, proven daily by the paid canary.",
+    asset: "USDC",
+    staleAfterMs: DAILY,
+    on: () => batchOfferedNetworks().includes("eip155:8453"),
+  }),
+  Object.freeze({
     key: "rail_lightning",
     label: "Lightning (bitcoin)",
     blurb: "Real bitcoin settlement over Lightning, proven daily by the paid canary.",
@@ -177,6 +188,7 @@ export function switchedRailKeysOn() {
 export const CANARY_LEGS_NOT_ROWS = Object.freeze({
   "metered-upto": "the upto scheme on the metered model route, paid in USDC on Base: a scheme check on the rail the Base row already proves",
   "lightning-lnbtc": "the x402 lnbtc wire over Lightning, paid by the Lightning leg's own wallet in the same job: a wire check on the rail the Lightning row already proves",
+  "offered-options": "the audit that every option the probe route's 402 offers is in the live 402 and has a leg: a check across the rows, not a way to pay",
   "lightning-l402": "the L402 wire over Lightning, paid by the Lightning leg's own wallet in the same job: a wire check on the rail the Lightning row already proves",
 });
 
