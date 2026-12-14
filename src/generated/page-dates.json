@@ -233,7 +233,7 @@
     "src/tools/pdf-kit.js": "2026-12-14",
     "src/tools/pdf-offthread.js": "2026-12-14",
     "src/tools/pdf-ops.js": "2026-12-14",
-    "src/tools/pdf-summarize-kit.js": "2026-12-04",
+    "src/tools/pdf-summarize-kit.js": "2026-12-14",
     "src/tools/pdf-text-worker.js": "2026-12-14",
     "src/tools/pdf-worker.js": "2026-12-14",
     "src/tools/pdf.js": "2026-12-12",
