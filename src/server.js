@@ -563,11 +563,13 @@ function recordHangupOutcome(req, res) {
 // The keys a forgiveness ticket is counted under: the verified payer (signed
 // EIP-3009 payer, the Tempo sender the gate VERIFIED - see inspectTempoSender
 // in mpp-tempo.js - or the credits key) and ALWAYS the client IP. Never a
-// client-supplied field and never an unverified sender.
+// client-supplied field and never an unverified sender. The address is
+// limiterKey's (an IPv6 /64 is one client), so rotating addresses inside one
+// /64 shares one budget.
 function hangupForgivenessKeys(req) {
   const payer = payerFromRequest(req);
   const who = payer || (req.mppTempoSender ? `tempo:${req.mppTempoSender}` : req.creditsKeyId ? `credits:${req.creditsKeyId}` : null);
-  return [who, `ip:${clientIp(req)}`];
+  return [who, hangupAddressKey(clientIp(req))];
 }
 import { mppProblem, sendMppProblem } from "./mpp-problem.js";
 import { settleReceiptHeaderGuard } from "./facilitator-diagnostics.js";
@@ -1289,7 +1291,7 @@ const trialIpLimiter = createRateLimiter("trial-ip", { perMin: TRIAL_IP_MIN, per
 const TRIAL_LIMITS_LABEL = `${TRIAL_PER_TOOL_HOUR} per tool per hour, ${TRIAL_IP_HOUR} per hour per client`;
 import { createHangupSettlementHook, clientGoneBeforeFirstByte, chargeCancelledForClientGone, settleSentWhileConnected, grantedUnsettled, clientGoneError, isClientGoneAbort, onSettleOutcome, onResponseEnd } from "./hangup-settlement.js";
 import { firstCallAllowanceEnabled, claimFirstCallAllowance, finishFirstCallAllowance, firstCallAllowanceStatus, allowanceServed, allowanceRouteRefusal } from "./first-call-allowance.js";
-import { hangupForgiven, hangupTicketDenial, hangupTicketAbandoned, hangupDebtReason, reserveHangupForgiveness, settleHangupTicket, hangupForgivenessStatus, loadHangupForgiveness, flushHangupForgiveness, hasLastingEffect, defHasLastingEffect } from "./hangup-forgiveness.js";
+import { hangupForgiven, hangupAddressKey, hangupTicketDenial, hangupTicketAbandoned, hangupDebtReason, reserveHangupForgiveness, settleHangupTicket, hangupForgivenessStatus, loadHangupForgiveness, flushHangupForgiveness, hasLastingEffect, defHasLastingEffect } from "./hangup-forgiveness.js";
 import { referralConfig, referralConfigProblem, referralTimingWarnings, referralRoutes, referralSlugOfPath, createReferralGate, referralRefundWriter } from "./referral-gate.js";
 import { createReferralSettler } from "./referral-settle.js";
 import { awsMarketplaceConfig, awsMarketplaceConfigProblem, awsRoutes, awsSlugOfPath, createAwsPaymentClaims, createAwsMarketplaceGate, AWS_JWKS_PATH } from "./aws-marketplace-gate.js";
@@ -7862,7 +7864,9 @@ const DISCOVERY_CLIENT_CPU_MS = Number(process.env.DISCOVERY_CLIENT_CPU_MS) || 1
 const DISCOVERY_CLIENT_WINDOW_MS = 10_000;
 const DISCOVERY_CLIENT_BURST_MS = (() => { const n = Number(process.env.DISCOVERY_CLIENT_BURST_MS); return Number.isFinite(n) && n > 0 ? n : 2 * DISCOVERY_CLIENT_CPU_MS; })();
 const discoveryClientCpu = new Map();
-function discoveryClientBudget(ip) {
+function discoveryClientBudget(rawIp) {
+  // One budget per client address as limiterKey reads it (an IPv6 /64 is one).
+  const ip = limiterKey(String(rawIp ?? "?"));
   let b = discoveryClientCpu.get(ip);
   if (!b) {
     if (discoveryClientCpu.size >= 5000) discoveryClientCpu.delete(discoveryClientCpu.keys().next().value);

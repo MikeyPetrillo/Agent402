@@ -28,6 +28,10 @@
 //      verify) and sent in parallel never gets more than its bound, and a
 //      different identity is still served (the control, so the bound is not
 //      met by refusing everyone).
+//   Keys that are not registered limiters (the first-call allowance's address
+//   count, the hang-up budget's address key, the sponsored first call's count,
+//   spend-key fallbacks) are held to the same fold by its sibling,
+//   scripts/test-address-key-fold.js.
 import "./lib/offline-stores.js";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, dirname, relative } from "node:path";

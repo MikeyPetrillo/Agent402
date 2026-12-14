@@ -25,6 +25,7 @@
 // the stream finishes.) Streamed responses are not idempotency-replayable (the
 // cache hooks res.json only).
 
+import { limiterKey } from "../rate-limit.js";
 import { loopbackGrantOf } from "../mcp-loopback.js";
 import { patchFamilyOf, patchFamilyMost, imagePartsOf, partTokens, sentDetailOf, DETAILS, DEFAULT_DETAIL } from "./image-input-tokens.js";
 import { markAiVoice } from "../ai-voice.js";
@@ -3336,7 +3337,7 @@ export function upstreamUserId(req) {
   // account. Fall back to the client address so trial traffic is still scoped.
   if (!basis) {
     const ip = typeof req.ip === "string" ? req.ip : (typeof req.header === "function" ? req.header("x-forwarded-for") : null);
-    if (ip) basis = `trial:${String(ip).split(",")[0].trim()}`;
+    if (ip) basis = `trial:${limiterKey(String(ip).split(",")[0].trim())}`;
   }
   if (!basis) return null;
   // HMAC, not a bare hash - this one is sent to OPENROUTER, a third party, so an

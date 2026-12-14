@@ -21,6 +21,7 @@ import { createHash, createHmac } from "node:crypto";
 import { logSafe } from "./log-safe.js";
 import { logLines, imports, stateDbEnabled, stateDbSchema, trackStoreReady, reconcileLogFile, withSchemaLock, withImportSlot, withStateTx, stateQuery, leased } from "./state-db.js";
 import { retryingLoad } from "./store-retry.js";
+import { limiterKey } from "./rate-limit.js";
 
 const HAS_DATA_DIR = existsSync("/data");
 const DATA_DIR = dataRoot();
@@ -576,7 +577,10 @@ function checkRateLimit(ip) {
  * rate limit (429); otherwise best-effort (a disk write failure never
  * throws — it just silently doesn't persist that line).
  */
-export function recordWish({ need, context, source, ip } = {}) {
+export function recordWish({ need, context, source, ip: rawIp } = {}) {
+  // The caller's address as limiterKey reads it (an IPv6 /64 is one caller),
+  // for the per-address bounds and the caller credit alike.
+  const ip = typeof rawIp === "string" ? limiterKey(rawIp) : rawIp;
   const src = source === "mcp" || source === "find-miss" ? source : "api";
   if (typeof need !== "string" || !need.trim()) {
     const e = new Error("`need` is required and must be non-empty text");

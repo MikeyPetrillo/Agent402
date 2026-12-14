@@ -443,7 +443,7 @@ const noEnv = () => { for (const k of Object.keys(process.env)) if (k.startsWith
 // words the global refusal as a pause for everyone.
 {
   const src = await readFile(new URL("../src/tools/route-execute.js", import.meta.url), "utf8");
-  ok(/nonEvmPayerFromRequest\(req\)/.test(src) && src.indexOf("nonEvmPayerFromRequest(req)") < src.indexOf("`ip:${req.ip}`"), "route-execute keys a non-EVM payer on its signer before the IP fallback");
+  ok(/nonEvmPayerFromRequest\(req\)/.test(src) && src.indexOf("nonEvmPayerFromRequest(req)") < src.indexOf("`ip:${limiterKey(String(req.ip))}`"), "route-execute keys a non-EVM payer on its signer before the IP fallback");
   ok(/global_unsettled_ceiling/.test(src), "route-execute words the global refusal as a pause for everyone");
 }
 

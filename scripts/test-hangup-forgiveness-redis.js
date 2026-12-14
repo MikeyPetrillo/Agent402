@@ -7,7 +7,11 @@
 //   - every ticket a fresh payer and IP: the service-wide budget bounds it;
 //   - one payer, a price above the per-key budget: only the payer's first
 //     hang-up is admitted, once across both replicas;
-//   - control: released tickets free their room for the other replica.
+//   - control: released tickets free their room for the other replica;
+//   - a fresh payer per ticket from addresses rotated inside one IPv6 /64
+//     (the key server.js builds, hangupAddressKey): the /64 is one address,
+//     so its per-key budget bounds the sum; another /64 has its own budget,
+//     and an IPv4 address keys exactly as before.
 // Requires REDIS_URL (under CI a missing one fails).
 import "./lib/own-stats.js"; // a stats store of this suite's own (see the file)
 import { spawn } from "node:child_process";
@@ -33,7 +37,9 @@ if (process.argv[2] === "child") {
     const req = {};
     const keys = mode === "payer"
       ? [process.env.XC_PAYER, `ip:${process.env.XC_IP}`]
-      : [`0x${randomBytes(20).toString("hex")}`, `ip:10.${process.pid % 250}.${i}.${Math.floor(Math.random() * 250)}`];
+      : mode === "net64"
+        ? [`0x${randomBytes(20).toString("hex")}`, H.hangupAddressKey(`${process.env.XC_NET}:${(process.pid % 4096).toString(16)}:${i.toString(16)}::${randomBytes(2).toString("hex")}`)]
+        : [`0x${randomBytes(20).toString("hex")}`, `ip:10.${process.pid % 250}.${i}.${Math.floor(Math.random() * 250)}`];
     return Promise.resolve(H.reserveHangupForgiveness(req, { keys, priceUsd: Number(process.env.XC_PRICE) || PRICE, slug: "hash" })).then((t) => ({ t, req }));
   }));
   const granted = tickets.filter(({ t }) => t.granted).length;
@@ -86,6 +92,22 @@ for (let i = 0; i < 2; i++) {
   const a = await replica({ ...env, XC_RELEASE: "1" });
   const b = await replica(env);
   ok(a.granted === 5 && b.granted === 5, `released tickets free the payer's room for the other replica (${a.granted} then ${b.granted})`);
+}
+
+// Fresh payers rotating addresses inside one IPv6 /64: the /64's per-key
+// budget ($0.25 = 5 tickets) bounds the sum across both replicas.
+{
+  const { hangupAddressKey } = await import("../src/hangup-forgiveness.js");
+  ok(hangupAddressKey("198.51.100.7") === "ip:198.51.100.7" && hangupAddressKey("2001:db8:a:b::1") === hangupAddressKey("2001:DB8:A:B:ffff::9") && hangupAddressKey("2001:db8:a:b::1") !== hangupAddressKey("2001:db8:a:c::1"), "the ticket's address key: an IPv4 address as before, one key per IPv6 /64");
+  for (let i = 0; i < 2; i++) {
+    const env = { SHARED_LIMITS_PREFIX: `hfr${process.pid}n${i}${Date.now().toString(36)}`, XC_MODE: "net64", XC_NET: "2001:db8:5eed:1", HANGUP_FORGIVE_KEY_USD: "0.25", HANGUP_FORGIVE_GLOBAL_USD: "100" };
+    const [a, b] = await pair(env, env);
+    const total = a.granted + b.granted;
+    ok(total === 5 && [...a.reasons, ...b.reasons].every((r) => r === "ip budget"), `ATTACK /64 rotation ${i + 1}: fresh payers rotating addresses inside one /64 get ${total} tickets across two replicas (${a.granted}+${b.granted}), the /64's budget of 5, refusals name the ip budget`);
+  }
+  const env = { SHARED_LIMITS_PREFIX: `hfr${process.pid}m${Date.now().toString(36)}`, XC_MODE: "net64", HANGUP_FORGIVE_KEY_USD: "0.25", HANGUP_FORGIVE_GLOBAL_USD: "100" };
+  const [a, b] = await pair({ ...env, XC_NET: "2001:db8:5eed:2" }, { ...env, XC_NET: "2001:db8:5eed:3" });
+  ok(a.granted === 5 && b.granted === 5, `CONTROL: two different /64s each get their own budget (${a.granted} and ${b.granted})`);
 }
 
 console.log(`\ntest-hangup-forgiveness-redis: ${pass} passed, ${fail} failed`);
