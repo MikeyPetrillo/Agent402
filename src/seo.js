@@ -44,6 +44,7 @@ import { leadSentence, SUPPORT_LINE } from "./positioning.js";
 import { frontDoorLead, cardPaySentence, FEATURED_TOOLS } from "./front-door-copy.js";
 import { OWN_SURFACE_SOURCES } from "./sale-source.js";
 import { DEFAULT_PAYER_SHORT, LOCAL_WALLET_ID } from "./default-payer.js";
+import { AGENT402_MCP_VERSION } from "./mcp-flagship.js";
 /** The npm server line's default-payer tail (/llms-full.txt only: the short index drops it to stay under its bound). */
 const payerLlmsTail = (baseUrl) => ` ${DEFAULT_PAYER_SHORT} (\`pay.fetch\`, local install only: ${baseUrl}/start#${LOCAL_WALLET_ID})`;
 import { taskTableMarkdown } from "./task-table.js";
@@ -810,7 +811,7 @@ ${mppSessionsConfigured() ? `- [/guides/${MPP_SESSIONS_GUIDE_SLUG}](${baseUrl}/g
   - Codex: \`codex mcp add agent402 --url ${baseUrl}/mcp\`; OpenCode: ${baseUrl}/start#opencode
   - ${connectorPayShort()}
   - Every host, verified config blocks (Claude Code, Cursor, VS Code, Windsurf, Cline, Roo Code, OpenAI Codex CLI, Gemini CLI, Continue, ElizaOS, Amazon Bedrock AgentCore, any OpenAI or Anthropic SDK): [/guides/agent-hosts](${baseUrl}/guides/agent-hosts). Shortlinks: agent402.sh/claude, /cursor, /vscode, /windsurf, /cline, /roo, /codex, /gemini. Install script: \`curl -fsSL agent402.sh/install | sh\`
-- [agent402-mcp](https://www.npmjs.com/package/agent402-mcp): npm MCP server with payment underneath (\`npx -y agent402-mcp@0.23.4\`; \`init\` sets up Claude Code, Claude Desktop, Codex, Cursor, OpenCode; optional \`AGENT_KEY\` for USDC via x402 or \`AGENT402_CREDITS_KEY\` for a prepaid credits key${creditsKeyQualifier()}). Claude Code: \`claude mcp add agent402 -s user -- npx -y agent402-mcp@0.23.4\`${payerLlmsTail(baseUrl)}
+- [agent402-mcp](https://www.npmjs.com/package/agent402-mcp): npm MCP server with payment underneath (\`npx -y agent402-mcp@${AGENT402_MCP_VERSION}\`; \`init\` sets up Claude Code, Claude Desktop, Codex, Cursor, OpenCode; optional \`AGENT_KEY\` for USDC via x402 or \`AGENT402_CREDITS_KEY\` for a prepaid credits key${creditsKeyQualifier()}). Claude Code: \`claude mcp add agent402 -s user -- npx -y agent402-mcp@${AGENT402_MCP_VERSION}\`${payerLlmsTail(baseUrl)}
 ${listedPlatformIntegrations().map((p) => `- [${p.name}](${baseUrl}/integrations/${p.slug}): ${p.llms}`).join("\n")}
 
 ## Framework adapters (zero-dependency npm)

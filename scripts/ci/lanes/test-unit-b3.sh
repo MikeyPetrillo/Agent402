@@ -32,12 +32,16 @@ t node scripts/test-explainer-page-words.js
 # Every tool category is a CATEGORIES key (breadcrumb + category page), decide included (offline + booted)
 TARGET_URL=http://localhost:3000 t node scripts/test-tool-categories.js
 
-# @step 2: Offline suites (42 scripts, one process each)
+# @step 2: Offline suites (44 scripts, one process each)
 # Static page renders smoke (every HTML surface returns 200 with the right page-specific title)
 t node scripts/test-static-pages.js
 t node scripts/test-detail-page-heads.js
 # The free tool pages, the x402 stats page, the chrome with no style attribute and the seller card reputation link (offline)
 t node scripts/test-free-tool-pages.js
+# Tool card previews on /tools and /free-tools: each committed answer still matches its tool's example input and shape; network tools show their published example, never a call (free-mode boot, port 0)
+t node scripts/test-tool-previews.js
+# WebMCP page tools: catalog.search, catalog.find and proof-of-work tools only, registered only where the model-context API exists, free tools run on a solved proof of work (free-mode boot, port 0)
+t node scripts/test-webmcp-tools.js
 # The shell moves every page body's style attributes into the page's stylesheet; selectors that read inline text read data-style too (offline)
 t node scripts/test-style-attributes.js
 # The page policy names each stylesheet the server wrote by hash, never 'unsafe-inline'; no template writes a bare <style>, no page script a style attribute (offline)

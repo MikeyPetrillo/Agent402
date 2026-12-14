@@ -18,6 +18,7 @@ import { ledgerShell, ledgerFooterCompact, esc, jsonScriptTag, jsSrc, breadcrumb
 import { siteOrgRef } from "./site-org.js";
 import { CHAIN_PAGES } from "./market-page.js";
 import { isComputePayable } from "./pow.js";
+import { previewCardHtml, TOOL_PREVIEW_CSS } from "./tool-previews.js";
 
 export const FREE_TOOLS_PATH = "/free-tools";
 export const X402_TESTER_PATH = `${FREE_TOOLS_PATH}/x402-payment-tester`;
@@ -149,17 +150,11 @@ export const FREE_TOOL_CSS = `
 .ft-api p{font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0 0 12px;}
 .ft-api code{font-family:var(--font-mono);font-size:var(--fs-code-inline);}
 .ft-links{display:flex;flex-wrap:wrap;gap:10px;}
-.ft-list{list-style:none;margin:30px 0 0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;}
-.ft-list li{background:var(--card);border:1px solid var(--hairline);border-radius:var(--radius);padding:18px 20px;min-width:0;}
-.ft-list li:last-child:nth-child(odd){grid-column:1 / -1;}
-.ft-list h2{font-size:var(--fs-lg);font-weight:700;margin:0 0 6px;}
-.ft-list h2 a{color:var(--ink);text-decoration:underline;text-decoration-color:var(--control);text-underline-offset:3px;}
-.ft-list h2 a:hover{text-decoration-color:var(--accent);}
-.ft-list p{font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0;}
+.ft-cards{margin:30px 0 0;}
 .ft-bad-text{color:var(--bad);}
 .ft-ok-text{color:var(--ok);}
 @media (max-width:900px){.ft-grid{grid-template-columns:minmax(0,1fr);}}
-@media (max-width:640px){.ft-h1{font-size:var(--fs-2xl);}.ft-links{flex-direction:column;align-items:stretch;}.ft-wrap{padding:30px 16px 44px;}.ft-form{grid-template-columns:minmax(0,1fr);padding:16px;}.ft-facts{grid-template-columns:minmax(0,1fr);}.ft-list{grid-template-columns:minmax(0,1fr);}.ft-big-n{font-size:var(--fs-4xl);}}
+@media (max-width:640px){.ft-h1{font-size:var(--fs-2xl);}.ft-links{flex-direction:column;align-items:stretch;}.ft-wrap{padding:30px 16px 44px;}.ft-form{grid-template-columns:minmax(0,1fr);padding:16px;}.ft-facts{grid-template-columns:minmax(0,1fr);}.ft-big-n{font-size:var(--fs-4xl);}}
 `;
 
 function fieldHtml(f) {
@@ -291,17 +286,22 @@ export function freeToolsIndexPage(baseUrl, catalog) {
   const intro = "Calculators, formatters and decoders that run in this page with no wallet and no signup. Each one is a tool from the catalog, the same one an agent calls.";
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, [h1, FREE_TOOLS_PATH]]);
   const items = [
-    ...freeToolPagesFor(catalog).map((p) => ({ path: p.path, h: p.h1, card: p.card })),
-    { path: X402_TESTER_PATH, h: "x402 payment tester", card: "Read an endpoint's HTTP 402: what it accepts, the amount and the networks (paste it when the browser cannot read it)." },
+    ...freeToolPagesFor(catalog).map((p) => ({ path: p.path, h: p.h1, card: p.card, slug: p.slug, route: true })),
+    // The tester reads a 402 in the browser; its card shows the answer the x402-quote tool gives for the same read.
+    { path: X402_TESTER_PATH, h: "x402 payment tester", card: "Read an endpoint's HTTP 402: what it accepts, the amount and the networks (paste it when the browser cannot read it).", slug: "x402-quote", route: false },
   ];
+  const defOf = (slug) => Object.values(catalog || {}).find((d) => d && d.slug === slug);
+  // Each card shows its tool's answer to the published example (src/tool-previews.js); a page with no preview keeps a plain card.
+  const cardHtml = (i) => previewCardHtml(defOf(i.slug), { href: i.path, title: i.h, text: i.card, headingTag: "h2", route: i.route })
+    || `<article class="tpv-card"><div class="tpv-meta"><h2 class="tpv-h"><a class="ml-tap" href="${esc(i.path)}">${esc(i.h)}</a></h2><p class="tpv-text">${esc(i.card)}</p></div></article>`;
   const body = `
 <div class="ft-wrap">
   ${crumbs.nav}
   <h1 class="ft-h1">${esc(h1)}</h1>
   <p class="ft-intro">${esc(intro)}</p>
-  <ul class="ft-list">
-    ${items.map((i) => `<li><h2><a href="${esc(i.path)}">${esc(i.h)}</a></h2><p>${esc(i.card)}</p></li>`).join("\n    ")}
-  </ul>
+  <div class="tpv-grid tpv-grid-2 ft-cards">
+    ${items.map(cardHtml).join("\n    ")}
+  </div>
   <div class="ft-api">
     <h2 class="ft-h2">More free tools</h2>
     <p>The playground runs any tool on the proof-of-work tier from one form, and every tool page shows how an agent calls it.</p>
@@ -314,5 +314,5 @@ ${ledgerFooterCompact()}`;
     hasPart: items.map((i) => ({ "@type": "WebApplication", name: i.h, url: `${baseUrl}${i.path}` })),
     publisher: siteOrgRef(baseUrl),
   }];
-  return ledgerShell({ title: "Free tools: calculators, formatters and decoders", description: intro, canonical, baseUrl, activePath: "/playground", extraCss: FREE_TOOL_CSS, jsonLd, body });
+  return ledgerShell({ title: "Free tools: calculators, formatters and decoders", description: intro, canonical, baseUrl, activePath: "/playground", extraCss: FREE_TOOL_CSS + TOOL_PREVIEW_CSS, jsonLd, body });
 }

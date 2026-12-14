@@ -31,6 +31,7 @@ import { creditsSalesEnabled } from "./credits-sales.js";
 import { lightningAnyEnabled } from "./lightning-config.js";
 import { cashcatBuyerSentence } from "./cashcat-accept.js";
 import { markdownAlternate } from "./markdown-negotiation.js";
+import { AGENT402_MCP_VERSION } from "./mcp-flagship.js";
 
 // A link in the docs page's own style (the get-a-wallet step).
 const DOC_LINK = (href, label) => `<a href="${esc(href)}" style="color:var(--ink);text-decoration:underline;text-underline-offset:3px;">${esc(label)}</a>`;
@@ -161,8 +162,8 @@ node demo.js`, { label: "terminal", name: "the terminal commands", html: true, w
 <span style="color:var(--on-panel-faint);"># Claude Code - npm server with a funded EVM key (paid tools settle via x402)
 # Use a new wallet holding only a few dollars of USDC. Never your main wallet.
 # setup asks for the key once (hidden) and stores it in the OS keychain
-</span>npx -y agent402-mcp@0.23.4 setup
-claude mcp add agent402 -s user -- npx -y agent402-mcp@0.23.4
+</span>npx -y agent402-mcp@${AGENT402_MCP_VERSION} setup
+claude mcp add agent402 -s user -- npx -y agent402-mcp@${AGENT402_MCP_VERSION}
 
 <span style="color:var(--on-panel-faint);"># Cursor - ~/.cursor/mcp.json
 </span>{

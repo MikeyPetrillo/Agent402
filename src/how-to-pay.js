@@ -34,7 +34,8 @@ import { IDEM_MAX_BODY_LABEL } from "./idempotency-limits.js";
 import { gatewayOfferPublic } from "./gateway-nanopayments.js";
 import { smallHeaderLimitText } from "./payment-required-compact.js";
 import { listAnd, mono, eyebrow, h2, h3, p, link, code, pre, section, th, thead, td, row, table as sharedTable } from "./page-html.js";
-import { getWalletHtml } from "./get-a-wallet.js";
+import { getWalletHtml, WALLET_SETUP_COMMAND, CLAUDE_CODE_ADD_COMMAND } from "./get-a-wallet.js";
+import { creditsKeyCommand } from "./start-page.js";
 import { awsPresence, AWS_BILL_HEADING } from "./aws-presence.js";
 import { AWS_MARK_NOTICE } from "./mark-notices.js";
 import { lightningFacts, lightningWireRows, lightningSnippets, lightningClaimSnippet } from "./lightning-pay-copy.js";
@@ -340,11 +341,11 @@ claude mcp add --transport http -s user agent402 ${baseUrl}/mcp
 # npm server with a funded EVM key: every paid tool over x402
 # Use a new wallet holding only a few dollars of USDC. Never your main wallet.
 # setup asks for the key once (hidden) and stores it in the OS keychain
-npx -y agent402-mcp@0.23.4 setup
-claude mcp add agent402 -s user -- npx -y agent402-mcp@0.23.4
+${WALLET_SETUP_COMMAND}
+${CLAUDE_CODE_ADD_COMMAND}
 
 # a credits key${creditsKeyQualifier()} works there too
-claude mcp add agent402 -s user -e AGENT402_CREDITS_KEY=a402_YOUR_KEY -- npx -y agent402-mcp@0.23.4`)}
+${creditsKeyCommand()}`)}
   ${p(`Every host's verified config block is in the ${link("/guides/agent-hosts", "agent-hosts guide")}; ${link("/quickstart", "/quickstart")} has the same first call for curl, JavaScript and the model gateway.`)}
 `)}
 

@@ -19,7 +19,7 @@
 import { defaultPayerParagraph, LOCAL_WALLET_ID, TELEMETRY_OPT_OUT } from "./default-payer.js";
 import { ledgerShell, ledgerFooterCompact, esc, codeBlock, jsSrc, ASSET_VERSION } from "./ledger-chrome.js";
 import { siteOrgRef } from "./site-org.js";
-import { mcpInstallHints } from "./mcp-flagship.js";
+import { mcpInstallHints, claudeCodeNpmCommand, AGENT402_MCP_VERSION } from "./mcp-flagship.js";
 import { isComputePayable } from "./pow.js";
 import { creditsSalesEnabled, creditsConnectorOn, CREDITS_CONNECTOR_PATH, creditsPayPhrase, creditsPayShort, creditsCryptoOn } from "./credits-sales.js";
 import { SPEND_PATH } from "./credits-spend.js";
@@ -159,6 +159,42 @@ export function walletSetup(baseUrl) {
     ],
     warning: install.walletWarning,
   };
+}
+
+// The credits key setup panel (#credits-key, shown while credits are on sale):
+// step 1 copies the Claude Code line with the key's place marked, step 2 runs
+// it. A key pasted in the field fills that place in the page only
+// (/js/credits-setup.js reads no storage and makes no request), which the
+// panel's last line says.
+export const CREDITS_KEY_ENV = "AGENT402_CREDITS_KEY";
+export const CREDITS_KEY_PLACEHOLDER = "a402_YOUR_KEY";
+export const CREDITS_KEY_NEVER_LINE = "The key you paste stays in this page: it is never sent or saved.";
+export function creditsKeyCommand(key = CREDITS_KEY_PLACEHOLDER) {
+  return claudeCodeNpmCommand({ [CREDITS_KEY_ENV]: key });
+}
+function creditsKeyPanel() {
+  const cmd = creditsKeyCommand();
+  const row = (k, v, attr = "") => `<div><dt>${esc(k)}</dt><dd${attr}>${esc(v)}</dd></div>`;
+  return `<section id="credits-key" style="margin-bottom:var(--section-gap);">
+      <h2 ${H2}>Claude Code with a credits key</h2>
+      <ol class="st-setup">
+        <li class="st-step">
+          <h3 class="st-step-h">Copy the command</h3>
+          <div class="st-key-field"><label for="st-key">Your credits key</label><input id="st-key" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="a402_..." aria-describedby="st-key-err"><p id="st-key-err" class="st-key-err" aria-live="polite"></p></div>
+          <div data-st-cmd data-placeholder="${esc(CREDITS_KEY_PLACEHOLDER)}">${block(cmd, "the Claude Code command", "margin:0")}</div>
+        </li>
+        <li class="st-step">
+          <h3 class="st-step-h">Paste it in a terminal</h3>
+          <p ${P}>Run it, then start Claude Code.</p>
+        </li>
+      </ol>
+      <dl class="st-state">
+        ${row("Package", `agent402-mcp@${AGENT402_MCP_VERSION}`)}
+        ${row("Free tools", "Run with no key")}
+        ${row("Paid tools", "Need your key in the command", ' data-st-keystate data-on="Most are paid from your key"')}
+      </dl>
+      <p class="st-never">${esc(CREDITS_KEY_NEVER_LINE)}</p>
+    </section>`;
 }
 
 /**
@@ -319,10 +355,12 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
       </ul>
     </section>` : ""}
 
+    ${credits ? creditsKeyPanel() : ""}
+
     ${walletSection}
   </div>
   ${ledgerFooterCompact()}
-  <script src="${jsSrc("start-phone.js")}" defer></script>`;
+  <script src="${jsSrc("start-phone.js")}" defer></script>${credits ? `\n  <script src="${jsSrc("credits-setup.js")}" defer></script>` : ""}`;
 
   // The copy buttons are this page's only body buttons, and a newcomer taps them
   // on a phone: each is a 44px target, as is the phone card's Contact link. The phone card is the first row, its
@@ -338,5 +376,7 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
     // the QR the columns' heights part by more than a line (the sign-in step
     // of the credits connector made the second column two lines longer).
     + `.st-url{display:flex;align-items:stretch;gap:8px;margin:0}.st-url code{flex:1 1 auto;min-width:0;display:flex;align-items:center;font-family:var(--font-mono);font-size:var(--fs-md);color:var(--ink);background:var(--card-zebra);border:1px solid var(--hairline);border-radius:var(--radius);padding:10px 12px;overflow-wrap:anywhere}.st-copy{min-height:48px;min-width:132px}.st-copy[hidden]{display:none}.st-copy.is-done{border-color:var(--accent);color:var(--accent)}.st-act .btn{min-height:48px}.st-first{display:none}@media (max-width:600px){.st-first{display:grid;gap:12px;margin:0 0 40px}}.st-say{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}.st-head{display:flex;align-items:flex-start;gap:20px}.st-head>div{flex:1 1 auto;min-width:0}.st-qr{flex:0 0 132px;margin:0 0 16px}.st-qr svg{display:block;width:132px;height:132px;border-radius:var(--radius)}.st-qr figcaption{color:var(--muted);font-size:var(--fs-sm);line-height:1.4;margin-top:6px;white-space:nowrap}@media (max-width:1100px){.st-qr{display:none}.st-url{margin-bottom:12px}}@media (max-width:600px){.st-url{flex-direction:column}.st-copy{width:100%}.st-act .btn{width:100%}}`;
-  return ledgerShell({ title, description, canonical, baseUrl, activePath: START_PATH, jsonLd: [pageLd], extraCss, body });
+  // The credits key panel: two numbered steps, the state as label and value, the key's field above its command.
+  const setupCss = `.st-setup{list-style:none;counter-reset:st;margin:0 0 var(--sp-4);padding:0;display:grid;gap:var(--sp-3h);max-width:880px}.st-step{counter-increment:st;position:relative;padding:var(--sp-4h) var(--sp-5) var(--sp-4h) calc(var(--sp-8) + var(--sp-2));border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card)}.st-step::before{content:counter(st);position:absolute;left:var(--sp-5);top:var(--sp-4h);width:28px;height:28px;display:flex;align-items:center;justify-content:center;border-radius:50%;background:var(--ink);color:var(--paper);font-family:var(--font-mono);font-size:var(--fs-sm);font-weight:600}.st-step-h{font-family:var(--font-body);font-weight:600;font-size:var(--fs-lg);line-height:1.25;margin:var(--sp-1) 0 var(--sp-3);color:var(--ink)}.st-step p:last-child{margin-bottom:0}.st-key-field{display:flex;flex-direction:column;gap:var(--sp-2);margin:0 0 var(--sp-3);max-width:520px}.st-key-field label{font-size:var(--fs-sm);font-weight:500;color:var(--ink)}.st-key-field input{min-height:44px;font-family:var(--font-mono);font-size:var(--fs-md);padding:var(--sp-2) var(--sp-3);border:1px solid var(--control);border-radius:var(--radius);background:var(--paper);color:var(--ink)}.st-key-err{margin:0;font-size:var(--fs-sm);color:var(--bad)}.st-key-err:empty{display:none}.st-state{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--sp-3);margin:0 0 var(--sp-3);padding:0;max-width:880px}.st-state>div{border:1px solid var(--hairline);border-radius:var(--radius);padding:var(--sp-3) var(--sp-3h);min-width:0}.st-state dt{font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin:0 0 var(--sp-1)}.st-state dd{margin:0;font-size:var(--fs-md);color:var(--ink)}.st-state dd.is-set{color:var(--ok)}.st-never{color:var(--muted);font-size:var(--fs-base);line-height:1.6;margin:0;max-width:76ch}@media (max-width:600px){.st-step{padding:var(--sp-4) var(--sp-4) var(--sp-4) var(--sp-8)}.st-step::before{left:var(--sp-4);top:var(--sp-4)}.st-state{grid-template-columns:minmax(0,1fr)}}`;
+  return ledgerShell({ title, description, canonical, baseUrl, activePath: START_PATH, jsonLd: [pageLd], extraCss: extraCss + setupCss, body });
 }
