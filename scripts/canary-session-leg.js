@@ -25,8 +25,21 @@
 //      channel left open is closed on the way out whatever happened.
 // A 402 or 5xx after the channel is open pages (an accepted voucher was
 // refused its call); a failure before the open (funding, the chain) warns.
+//
+// Connection resets (run 49254885918, 2026-12-14): the leg's first request,
+// the unpaid read of SESSION_LEG_PATH, failed 12 ms after the previous leg's
+// last answer with "read ECONNRESET", and the platform's HTTP log holds no
+// such request (the MPP leg's own unpaid read of the same route, 200 ms later,
+// is there): the canary's kept-alive socket was reset by the edge before the
+// request was forwarded, so neither our server nor the Tempo chain was
+// reached. The leg's three UNPAID reads (the 402, the manifest, the
+// statement) carry no payment and change nothing, so each is retried once on
+// a transport reset (scripts/lib/conn-retry.js). The paid calls are never
+// retried: a retry would sign a new voucher. A transport error on the second
+// paid call is the leg's own warn with its words, not an escaped error.
 import { Challenge, Receipt } from "mppx";
 import { Session } from "mppx/tempo";
+import { withConnRetry, isConnectionReset } from "./lib/conn-retry.js";
 
 export const SESSION_LEG_PATH = "/api/uuid";
 export const SESSION_LEG_MAX_CALL_USD = 0.01;
@@ -94,8 +107,13 @@ const receiptOf = (res) => {
  * `accountOf()` gives the canary's session account or null; `managerOf(o)`
  * a session manager (o: { account, fetch, maxDepositUsd }).
  */
-export async function runSessionLeg({ target, fetchImpl = fetch, accountOf = () => canarySessionAccount(), managerOf = defaultSessionManager, path = SESSION_LEG_PATH, maxCallUsd = SESSION_LEG_MAX_CALL_USD, maxDepositUsd = SESSION_LEG_MAX_DEPOSIT_USD, env = process.env } = {}) {
-  const r402 = await fetchImpl(`${target}${path}`);
+export async function runSessionLeg({ target, fetchImpl = fetch, accountOf = () => canarySessionAccount(), managerOf = defaultSessionManager, path = SESSION_LEG_PATH, maxCallUsd = SESSION_LEG_MAX_CALL_USD, maxDepositUsd = SESSION_LEG_MAX_DEPOSIT_USD, env = process.env, log = console.warn, retryPauseMs = 500 } = {}) {
+  // An unpaid read, retried once on a transport reset (never a paid call).
+  const unpaidRead = (url, what) => withConnRetry(() => fetchImpl(url), {
+    pauseMs: retryPauseMs,
+    onRetry: (e) => log(`      mpp-session: connection reset before an answer on the ${what} (${e?.cause?.code || e?.code || e?.message}); one retry`),
+  });
+  const r402 = await unpaidRead(`${target}${path}`, "unpaid 402 read");
   await r402.text?.().catch(() => "");
   if (r402.status !== 402) return { kind: "warn", detail: `the unpaid call answered ${r402.status}, not 402` };
   const ch = sessionChallengeOf(r402.headers.get("www-authenticate"));
@@ -105,7 +123,7 @@ export async function runSessionLeg({ target, fetchImpl = fetch, accountOf = () 
   let payTo = String(env.CANARY_TEMPO_PAYTO || "").trim();
   if (!payTo) {
     try {
-      const m = await (await fetchImpl(`${target}/.well-known/x402`)).json();
+      const m = await (await unpaidRead(`${target}/.well-known/x402`, "manifest read")).json();
       payTo = typeof m?.payment?.x402?.payTo === "string" ? m.payment.x402.payTo : "";
     } catch { payTo = ""; }
     if (!ADDRESS_RE.test(payTo)) return { kind: "warn", detail: "the server's published receiving address could not be read; nothing signed" };
@@ -132,14 +150,19 @@ export async function runSessionLeg({ target, fetchImpl = fetch, accountOf = () 
     if (!receiptOf(first)) return { kind: "page", detail: "the first session call's 200 carries no Payment-Receipt" };
     const channelId = manager.channelId;
     const afterFirst = manager.cumulative;
-    const second = await manager.fetch(`${target}${path}`);
+    let second;
+    try { second = await manager.fetch(`${target}${path}`); }
+    catch (e) {
+      const why = isConnectionReset(e) ? "the connection was reset before an answer" : String(e?.message || e).slice(0, 120);
+      return { kind: "warn", detail: `the second voucher on an open session got no answer (${why}); not retried, since a retry signs a new voucher` };
+    }
     await second.text?.().catch(() => "");
     if (second.status !== 200) return { kind: "page", detail: `the second voucher on an open session was answered ${second.status}` };
     if (!receiptOf(second)) return { kind: "page", detail: "the second session call's 200 carries no Payment-Receipt" };
     if (!(manager.cumulative > afterFirst)) return { kind: "page", detail: "the second call did not raise the cumulative voucher" };
     let statement = null;
     try {
-      const sr = await fetchImpl(`${target}/api/mpp/session/${channelId}`);
+      const sr = await unpaidRead(`${target}/api/mpp/session/${channelId}`, "statement read");
       statement = sr.status === 200 ? await sr.json() : null;
     } catch { statement = null; }
     if (!statement) return { kind: "page", detail: "the session statement could not be read for an open channel" };
