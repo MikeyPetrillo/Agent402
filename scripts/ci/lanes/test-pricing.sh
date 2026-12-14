@@ -65,6 +65,8 @@ t node scripts/test-messages-sdk-alias.js
 t node scripts/test-price-by-model.js
 # TTS quoted per request: the 402 on each chain, Tempo, settlement and the credits hold all read the quote for the text; over-cap refused before any spend; the price surfaces carry
 t node scripts/test-tts-quote-paid.js
+# Long-context judgment on a booted paid server: the 402 asks the body's quote, a short body's payment cannot pay for a long one, the header reaches the upstream on that route only (offline, stub facilitator)
+t node scripts/test-judge-long-context-paid.js
 # Every quoted route states one floor: /api/pricing, /openapi.json, /llms-full.txt and the 402's smallest quote agree (paid boot, stub facilitator).
 t node scripts/test-quoted-from-price.js
 # A quoted route's 402 speaks of the caller's own request: its price, what the quote read from the body, and a resend-this-request call with no example body; the Bazaar extension keeps the example (paid boot, stub facilitator).

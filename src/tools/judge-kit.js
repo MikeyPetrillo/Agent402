@@ -107,20 +107,20 @@ const bad = (msg) => { const e = new Error(msg); e.statusCode = 400; return e; }
 
 /** Validate and normalise. Throws a self-explaining 400 the caller can act on:
  *  a >= 400 cancels settlement, so a refused request is free to the buyer. */
-export function validateJudgeRequest(input = {}) {
+export function validateJudgeRequest(input = {}, { limits = LIMITS, models = MODELS } = {}) {
   const { state, questions, model = "jev-latest" } = input;
-  if (!MODELS.has(String(model))) throw bad(`"model" must be one of: ${[...MODELS].join(", ")}`);
+  if (!models.has(String(model))) throw bad(`"model" must be one of: ${[...models].join(", ")}`);
 
   const stateStr = typeof state === "string" ? state : state == null ? "" : JSON.stringify(state);
   if (!stateStr.trim()) throw bad('"state" is required: the content to judge, as a string or an object.');
-  if (stateStr.length > LIMITS.stateChars) {
-    throw bad(`"state" is ${stateStr.length} characters; this endpoint accepts ${LIMITS.stateChars}. Split the work or summarize upstream.`);
+  if (stateStr.length > limits.stateChars) {
+    throw bad(`"state" is ${stateStr.length} characters; this endpoint accepts ${limits.stateChars}. Split the work or summarize upstream.`);
   }
   const out = buildQuestions(questions);
   const body = { state: stateStr, model: String(model), questions: out };
   const bytes = Buffer.byteLength(JSON.stringify(body));
-  if (bytes > LIMITS.bodyBytes) {
-    throw bad(`This request is ${bytes} bytes; this endpoint accepts ${LIMITS.bodyBytes}. Shorten the state or the questions.`);
+  if (bytes > limits.bodyBytes) {
+    throw bad(`This request is ${bytes} bytes; this endpoint accepts ${limits.bodyBytes}. Shorten the state or the questions.`);
   }
   return body;
 }
@@ -341,13 +341,14 @@ const servedName = (b) => (b === "jev-openrouter" ? JEV_PINNED : nameOf(b));
  *  report the count; recorded after every served call into the same meter and
  *  margin event as the /v1 tiers. Jev has no rate row, so its calls are
  *  recorded with no figure (volume stays queryable; nothing is invented). */
-function recordJudgeSpend(tier, backend, out) {
+function recordJudgeSpend(tier, backend, out, priceUsd = JUDGE_PRICE_USD) {
   try {
-    // Jev direct has no meter row (as before); over OpenRouter it is priced.
-    const rate = backend === "luna" || backend === "luna-openrouter" ? lunaRate() : backend === "decision-one" ? decisionOneRate() : backend === "gemini" ? geminiRate() : backend === "jev-openrouter" ? jevRate() : null;
+    // Jev direct has no meter row (as before); over OpenRouter it is priced,
+    // and so is Jev's long context (its own row).
+    const rate = backend === "luna" || backend === "luna-openrouter" ? lunaRate() : backend === "decision-one" ? decisionOneRate() : backend === "gemini" ? geminiRate() : backend === "jev-openrouter" ? jevRate() : backend === "jev-long-context" ? jevLongContextRate() : null;
     const tokens = Number(out?.j?.usage?.input_tokens) || 0;
     const upstreamUsd = rate != null && tokens > 0 ? Math.round((tokens / 1e6) * rate * 1e6) / 1e6 : null;
-    capturePostHogGatewayUsage({ tier, model: out?.model, priceUsd: JUDGE_PRICE_USD, upstreamUsd, promptTokens: tokens, source: "judge" });
+    capturePostHogGatewayUsage({ tier, model: out?.model, priceUsd, upstreamUsd, promptTokens: tokens, source: "judge" });
   } catch { /* telemetry must never fail a served response */ }
 }
 
@@ -415,6 +416,97 @@ async function judgeUnderBudget(input, { fetchImpl = fetch, user = null, tier = 
     ...(fellBack(backend, order) ? { fallbackFrom: nameOf(order[0]) } : {}),
     // Answers are shaped by the model over the BUYER'S OWN state, so they are
     // returned as-is. The state came from the caller; we add nothing to it.
+    answers: out.answers,
+    usage: out.j.usage ? { input_tokens: out.j.usage.input_tokens, output_tokens: out.j.usage.output_tokens ?? 0 } : undefined,
+    note: JUDGE_NOTE,
+  };
+}
+
+// ---- POST /v1/judge/long-context: Jev's long context -------------------------
+// The same typed judgment over a much larger state. TypeSafe's Jev takes
+// 64k tokens a request and 32k a question by default; a request that carries
+// LONG_CONTEXT_HEADER raises both to 262k at the same per-token price, and the
+// model gets slower and may be less accurate as a request grows (TypeSafe's
+// models page, read 2026-12-14). /v1/judge never sends it: its bounds keep
+// every request inside the defaults at its one price.
+//
+// WHY A ROUTE OF ITS OWN, NOT A HEADER ON /v1/judge. The opt-in is the route
+// the buyer calls. A larger body is a larger worst-case token count, so the
+// price follows the body (a `quote`); every reader of a priced-per-request
+// route treats it as one (the first-call allowance, the credits picker, the
+// listings' fixed-price accept), so a header that repriced /v1/judge would turn
+// /v1/judge itself into a quoted route for every buyer. As its own route the
+// quote rides the machinery every quoted route uses: the 402 asks this body's
+// quote on every rail (x402 accepts, the Tempo challenge, card and credits
+// holds, server.js quotedPriceUsd), and the paywall prices the paid request
+// again from its own body, so a payment signed for a shorter body's quote is
+// answered 402 for a longer one before any facilitator is asked.
+//
+// THE QUOTE is the worst case before the call, as on /v1/judge: one token per
+// byte of the body sent upstream, at most LONG_CONTEXT_TOKENS (a longer request
+// is refused by the model, unbilled, and answered 400 here, uncharged), priced
+// at the long-context row (vendor.decisions.jevLongContext, USD per 1M input
+// tokens) times the meter markup (meter.markup), rounded up to the micro-dollar,
+// and never under the list price. No row, no route: it is not listed or served
+// while the row, the markup or TypeSafe's key is missing.
+//
+// ONE BACKEND. The header is TypeSafe's own, so only Jev direct serves this
+// route (the pinned version; jev-preview is not offered): no fallback leg can
+// read the same request at the same bound, so a failure is a 503 to retry.
+export const LONG_CONTEXT_HEADER = "TypeSafe-Danger-Zone-Long-Context";
+export const LONG_CONTEXT_TOKENS = 262_144;
+export const LONG_LIMITS = {
+  ...LIMITS,
+  stateChars: Number(process.env.JUDGE_LONG_MAX_STATE_CHARS || 1_000_000),
+  bodyBytes: Number(process.env.JUDGE_LONG_MAX_BODY_BYTES || 1_048_576),
+};
+// The JSON parser on the route: room for the state's JSON escaping on the wire
+// (the byte bound above is read on the body we send, after the parse).
+export const LONG_CONTEXT_PARSER_BYTES = 2 * 1024 * 1024;
+export const JUDGE_LONG_ROUTE = "POST /v1/judge/long-context";
+export const JUDGE_LONG_SLUG = "judge-long-context";
+const LONG_MODELS = new Set(["jev-latest"]);
+const jevLongContextRate = () => upstreamCosts().vendor?.decisions?.jevLongContext ?? null;
+const meterMarkup = () => upstreamCosts().meter?.markup ?? null;
+/** Whether the long-context route is offered: TypeSafe's key, the row and the markup. */
+export const judgeLongOffered = () => jevEnabled() && jevLongContextRate() != null && meterMarkup() != null;
+export const validateJudgeLongRequest = (input) => validateJudgeRequest(input, { limits: LONG_LIMITS, models: LONG_MODELS });
+const microUp = (usd) => Math.ceil(Math.round(usd * 1e9) / 1e3) / 1e6;
+/** The price of a long-context call of `tokens` worst-case input tokens. */
+export function judgeLongPriceUsd(tokens) {
+  const rate = jevLongContextRate(), markup = meterMarkup();
+  if (rate == null || markup == null) return JUDGE_PRICE_USD;
+  return Math.max(JUDGE_PRICE_USD, microUp((Math.min(tokens, LONG_CONTEXT_TOKENS) * rate * markup) / 1e6));
+}
+/** The quote for a request body: its bytes as sent upstream, the tokens they
+ *  are priced as, and the price. A body the route would refuse quotes the
+ *  list price (the refusal is a 400, never charged). */
+export function judgeLongQuote(input) {
+  let bytes;
+  try { bytes = Buffer.byteLength(JSON.stringify(validateJudgeLongRequest(input || {}))); }
+  catch { return { bytes: null, tokens: null, usd: JUDGE_PRICE_USD }; }
+  const tokens = Math.min(bytes, LONG_CONTEXT_TOKENS);
+  return { bytes, tokens, usd: judgeLongPriceUsd(tokens) };
+}
+async function callJevLong(body, fetchImpl = fetch) {
+  await settleBeforeUpstream();
+  return post(ENDPOINT, keyOf(), { ...body, model: JEV_PINNED }, fetchImpl, (j) => j?.answers && typeof j.answers === "object", { [LONG_CONTEXT_HEADER]: "true" });
+}
+export function judgeLong(input, opts = {}) {
+  return currentBudget() ? judgeLongUnderBudget(input, opts) : withBudget(() => judgeLongUnderBudget(input, opts), handlerBudgetMs(PAYMENT_WINDOW_BUDGET_MS));
+}
+async function judgeLongUnderBudget(input, { fetchImpl = fetch } = {}) {
+  if (!judgeLongOffered()) { const e = new Error("Long-context judgment is not configured on this server."); e.statusCode = 503; throw e; }
+  const body = validateJudgeLongRequest(input);
+  const { usd } = judgeLongQuote(input);
+  const { backend, out } = await firstAnswer(["jev-long-context"], async () => {
+    const j = await callJevLong(body, fetchImpl);
+    return { j, answers: checkJev(j.answers, body), model: j.model || JEV_PINNED };
+  });
+  recordJudgeSpend(JUDGE_LONG_SLUG, backend, out, usd);
+  return {
+    model: out.model,
+    longContext: true,
     answers: out.answers,
     usage: out.j.usage ? { input_tokens: out.j.usage.input_tokens, output_tokens: out.j.usage.output_tokens ?? 0 } : undefined,
     note: JUDGE_NOTE,
@@ -685,4 +777,56 @@ export const JUDGE_TOOLS = [{
   },
   validateInput: (input) => { validateDecisionsRequest(input); },
   handler: (input, req) => decisions(input, { user: upstreamUserId(req) }),
+}, {
+  // Listed only while judgeLongOffered() (server.js); see the section above.
+  route: JUDGE_LONG_ROUTE,
+  name: "Typed judgment, long context",
+  slug: JUDGE_LONG_SLUG,
+  category: "ai",
+  price: "$0.001",
+  description: `The typed judgment of judge over a much larger state: up to ${LONG_LIMITS.stateChars.toLocaleString("en-US")} characters, read in one call with Jev's long context (up to ${LONG_CONTEXT_TOKENS.toLocaleString("en-US")} tokens). Same request and answer: state plus questions (choice, score or noul) keyed by your own ids, up to ${LONG_LIMITS.questions} questions answered over one state. Priced per request from the body: one token per byte of the request at the per-token price, never under the list price; the 402 states this request's price. Served by the pinned Jev version only, with no fallback model; Jev gets slower and may be less accurate as a request grows, so judge a short state on judge. Model-backed, not deterministic.`,
+  tags: ["ai", "classify", "judgment", "long-context", "documents"],
+  quote: (body) => judgeLongQuote(body).usd,
+  quoteBasis: (body) => { const q = judgeLongQuote(body); return q.bytes == null ? null : { bytes: q.bytes, tokensPriced: q.tokens }; },
+  quoteMinUsd: JUDGE_PRICE_USD,
+  // The most one request can be priced at, read from the table at boot.
+  get quoteMaxUsd() { return judgeLongPriceUsd(LONG_CONTEXT_TOKENS); },
+  fromInput: {
+    state: "The export button crashes the settings page in Safari.",
+    questions: { is_bug: { type: "noul", instructions: "Does this describe a software defect?" } },
+  },
+  discovery: {
+    bodyType: "json",
+    descriptionFirst: true,
+    inputSchema: {
+      type: "object",
+      required: ["state", "questions"],
+      properties: {
+        state: { type: ["string", "object", "array"], maxLength: LONG_LIMITS.stateChars, description: `The content to judge. Up to ${LONG_LIMITS.stateChars} characters; the request body sent upstream is at most ${LONG_LIMITS.bodyBytes} bytes.` },
+        model: { type: "string", enum: [...LONG_MODELS], description: "jev-latest, the Jev version we have tested (the answer names it). Defaults to jev-latest." },
+        questions: { type: "object", description: "Your own ids mapped to question objects. Each has type (choice/score/noul), instructions, and criteria for choice/score." },
+      },
+    },
+    input: {
+      state: "The export button crashes the settings page in Safari. It works in Chrome, but some customers only use Safari.",
+      questions: {
+        severity: { type: "score", instructions: "How severe is the reported issue?", criteria: ["Cosmetic; no impact to functionality", "Broken or degraded feature, but a workaround exists", "Blocking issue; no workaround exists"] },
+      },
+    },
+    output: { example: {
+      model: "jev-1.14.0",
+      longContext: true,
+      answers: {
+        severity: {
+          type: "score", score: 1.48, confidence: 0.27,
+          legend: { 0: "Cosmetic; no impact to functionality", 1: "Broken or degraded feature, but a workaround exists", 2: "Blocking issue; no workaround exists" },
+          probabilities: { 0: 0, 1: 0.52, 2: 0.48 },
+        },
+      },
+      usage: { input_tokens: 290, output_tokens: 19 },
+      note: JUDGE_NOTE,
+    } },
+  },
+  validateInput: (input) => { validateJudgeLongRequest(input); },
+  handler: (input) => judgeLong(input),
 }];

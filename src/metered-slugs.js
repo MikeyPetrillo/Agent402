@@ -70,6 +70,7 @@ export const METERED_SLUGS = new Set([
   "audit-report",
   "feedback",        // feedback-kit.js: the verdict is bound to the wallet that paid for the rated call
   "judge",           // paid third-party judgment model; CI holds no key
+  "judge-long-context", // the same model with its long context; CI holds no key
   "decisions",       // the same judgment on the OpenAI Decisions wire
   "decide",          // decision service + model calls; CI runs no decide service
   "decide-execute",  // runs plans and pays sellers; CI runs no decide service

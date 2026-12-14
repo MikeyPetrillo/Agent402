@@ -18,7 +18,7 @@
 //     media: { model: { worstCaseUsd, listedMaxUsd } },       a video option row is { perSecondUsd } and a picture input row { perImageUsd }
 //     meter: { markup },
 //     vendor: { x: { postRead, userRead },
-//               decisions: { luna, decisionOne, decisionOneSuccessor, gemini, jev, maxShare }, luna, decisionOne, decisionOneSuccessor, gemini, jev: USD per 1M input tokens; maxShare: largest share of the price a call may cost
+//               decisions: { luna, decisionOne, decisionOneSuccessor, gemini, jev, jevLongContext, maxShare }, luna, decisionOne, decisionOneSuccessor, gemini, jev, jevLongContext (Jev with its long-context header): USD per 1M input tokens; maxShare: largest share of the price a call may cost
 //               cdp: { sqlQuery },                                    USD per query sent to the SQL query service
 //               search: { webRequest, answersRequest, answersPerMTokens },  USD per web search request, USD per answer
 //                                                                     request, USD per 1M answer tokens (input and output)
@@ -55,6 +55,9 @@ const REQUIRED = [
   // The Decision-1 leg's successor model (src/decision-one.js): sent only
   // while DECISION_ONE_SUCCESSOR is on and this rate is present.
   ["vendor", "decisions", "decisionOneSuccessor"],
+  // Jev's long context (POST /v1/judge/long-context, src/tools/judge-kit.js):
+  // the route is listed and quoted only while this rate is present.
+  ["vendor", "decisions", "jevLongContext"],
   // The direct image models (USD per 1M tokens: prompt for text input,
   // completion for image output), which the spend meter prices from each row.
   ["openai", "gpt-image-2.6-flare"], ["openai", "gpt-image-2.6-sunburst"],
