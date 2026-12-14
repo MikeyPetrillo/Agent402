@@ -164,7 +164,8 @@ Index:
   that reads as one is withheld and `sellerProvided.textWithheld` says so, and
   text past what one envelope serves is withheld and `sellerProvided.textCut`
   says so. Field names, receiving addresses and payment offers are served only
-  as plain tokens; a listing that sends other text there is marked. The
+  as plain tokens; an MPP listing whose payment offer holds other text is
+  marked. The
   router's ranking and decide's export leave out every listing the served
   screen marks.
 
