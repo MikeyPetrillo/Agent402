@@ -320,6 +320,16 @@ export function createPayAny(d) {
     return words.some((w) => /insufficient[ _-]?(funds|balance)/i.test(w));
   }
 
+  /** The asset an offer pays in, as a quote binds it: an x402 accept's token
+   *  address (an EVM address compared without case, a base58 mint exactly), an
+   *  MPP charge's currency. A quote approves one asset; an offer moved to another
+   *  token after the quote is refused, whatever its amount. */
+  const quoteAssetOf = (chosen) => {
+    const raw = chosen.kind === "x402" ? chosen.accept?.asset : chosen.challenge?.request?.currency;
+    if (typeof raw !== "string") return "";
+    return chosen.kind !== "x402" || String(chosen.caip || "").startsWith("eip155:") ? raw.toLowerCase() : raw;
+  };
+
   /** The one quote/approval gate for a wallet payment to an outside seller:
    *  { approved: true } or an answer to return as is. */
   async function approve({ args, url, req, chosen, check, host, textFinding, quoteView, elicit }) {
@@ -329,6 +339,7 @@ export function createPayAny(d) {
       if (!q || q.expires < now()) return refused("quote-expired", "That quote is unknown or expired (quotes last 120 seconds); call pay.fetch again without quoteId for a new one. Nothing was paid.");
       if (q.url !== url || q.method !== req.method || q.bodyHash !== req.bodyHash) return refused("quote-mismatch", "That quote was made for a different request (URL, method or body); nothing was paid.");
       if (q.payTo !== chosen.payTo || q.network !== chosen.caip) return refused("payto-changed", "The seller's payTo or network changed since the quote; nothing was paid.", quoteView);
+      if (q.asset !== quoteAssetOf(chosen)) return refused("asset-changed", "The seller's payment asset changed since the quote; nothing was paid.", quoteView);
       if (BigInt(chosen.amount) > BigInt(q.amount)) return refused("price-rose", `The seller now asks ${money(chosen.usd)}, more than the ${money(q.usd)} quoted; nothing was paid.`, quoteView);
       return { approved: true };
     }
@@ -337,7 +348,7 @@ export function createPayAny(d) {
     if (asked === false) return { status: "declined", paid: false, message: "The payment was declined; nothing was paid.", ...quoteView };
     if (asked === true) return { approved: true };
     const quoteId = randomBytes(12).toString("hex");
-    quotes.set(quoteId, { url, method: req.method, bodyHash: req.bodyHash, payTo: chosen.payTo, network: chosen.caip, amount: chosen.amount, usd: chosen.usd, expires: now() + QUOTE_TTL_MS });
+    quotes.set(quoteId, { url, method: req.method, bodyHash: req.bodyHash, payTo: chosen.payTo, network: chosen.caip, asset: quoteAssetOf(chosen), amount: chosen.amount, usd: chosen.usd, expires: now() + QUOTE_TTL_MS });
     for (const [k, q] of quotes) if (q.expires < now()) quotes.delete(k);
     return { status: "quote", paid: false, quoteId, expiresInSeconds: QUOTE_TTL_MS / 1000, ...quoteView, check: checkView(check), message: `Not paid yet. Show the user the price, host and check, and only with their approval call pay.fetch again with the same url, method and body and quoteId "${quoteId}" within 120 seconds. The user pays the seller directly; Agent402 is not a party to this sale.` };
   }
@@ -562,7 +573,7 @@ export function createPayAny(d) {
       const made = await d.link.create({ profile: chosen.payTo, cents: chosen.amount, context });
       if (made.error === "no-cli") return noCli();
       if (made.error) return refused("link-not-created", "Link did not create a spend request for this payment (is the Link CLI signed in with payment access?). Nothing was paid.", view);
-      linkRequests.set(made.id, { url, method: req.method, bodyHash: req.bodyHash, payTo: chosen.payTo, amount: chosen.amount, usd: chosen.usd, expires: now() + LINK_APPROVAL_TTL_MS });
+      linkRequests.set(made.id, { url, method: req.method, bodyHash: req.bodyHash, payTo: chosen.payTo, asset: quoteAssetOf(chosen), amount: chosen.amount, usd: chosen.usd, expires: now() + LINK_APPROVAL_TTL_MS });
       for (const [k, q] of linkRequests) if (q.expires < now()) linkRequests.delete(k);
       return { status: "awaiting-approval", paid: false, ...view, linkSpendRequestId: made.id, ...(made.approvalUrl ? { approvalUrl: made.approvalUrl } : {}), ...(check ? { check: checkView(check) } : {}),
         message: `Not paid yet. The user approves this ${money(chosen.usd)} card payment in Link's own app${made.approvalUrl ? " or at approvalUrl" : ""}; Agent402 never sees the card. After approval, call pay.fetch again with the same url, method and body and linkSpendRequestId "${made.id}".` };
@@ -573,6 +584,7 @@ export function createPayAny(d) {
     if (!q || q.expires < now()) { linkRequests.delete(id); return refused("link-request-unknown", "That Link spend request was not made by this pay.fetch for a payment still waiting, or its approval window ended; call pay.fetch again without linkSpendRequestId. Nothing was paid.", view); }
     if (q.url !== url || q.method !== req.method || q.bodyHash !== req.bodyHash) return refused("quote-mismatch", "That Link spend request was made for a different request (URL, method or body); nothing was paid.", view);
     if (q.payTo !== chosen.payTo) return refused("payto-changed", "The seller's Stripe profile changed since the spend request was made; nothing was paid.", view);
+    if (q.asset !== quoteAssetOf(chosen)) return refused("asset-changed", "The seller's payment currency changed since the spend request was made; nothing was paid.", view);
     if (BigInt(chosen.amount) > BigInt(q.amount)) return refused("price-rose", `The seller now asks ${money(chosen.usd)}, more than the ${money(q.usd)} approved; nothing was paid.`, view);
     const st = await d.link.retrieve(id);
     if (st.error === "no-cli") return noCli();
