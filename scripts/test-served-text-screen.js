@@ -621,6 +621,16 @@ const servedClean = (answer) => envelopesOf(answer).every((e) => T.servedTextFin
     const d = "Hourly weather, rates and forecast data for any city. Forecast updates every ten minutes.";
     ok(serve({ name, description: d, tags: ["weather"] }).provided?.description === d, `control: a one-word core of ${JSON.stringify(name)} is read only as written, capital first, so the ordinary word in an honest description keeps every sentence`);
   }
+  {
+    // The qualifier rules backtrack on a long run of spaces: nameCores reads
+    // no name past the self-name reading's length (NAME_MAX * 2, 120).
+    const t0 = performance.now();
+    const cores = S.nameCores(`${" ".repeat(64_000)}x`), cores2 = S.nameCores(`Acme${" ".repeat(64_000)}, Inc.`);
+    const ms = performance.now() - t0;
+    ok(ms < 50 && cores.length === 1 && cores2.length === 1, `nameCores reads no name past 120 characters (a 64k run of spaces in ${ms.toFixed(1)} ms)`);
+    const at = `Acme Weather${" ".repeat(120 - "Acme Weather (Official)".length)} (Official)`;
+    ok(at.length === 120 && S.nameCores(at).length > 1, "control: a qualified name of 120 characters is still read as its core");
+  }
   ok(JSON.stringify(S.nameCores("Due-diligence dossier ($0.10)")) === JSON.stringify(["Due-diligence dossier ($0.10)"]) && JSON.stringify(S.nameCores("Acme Labs")) === JSON.stringify(["Acme Labs"]) && JSON.stringify(S.nameCores("Rates, daily")) === JSON.stringify(["Rates, daily"]), "control: a bracket, word or comma that is not a recognized qualifier is never taken off");
   // Real listings whose names carry a qualifier serve exactly what they did.
   const qualified = real.filter((r) => typeof r.name === "string" && S.nameCores(r.name.trim().replace(/\s+/g, " ")).length > 1);

@@ -2398,9 +2398,12 @@ const NAME_QUALIFIED = [
 ];
 const NAME_ARTICLE = /^the\s+/iu;
 /** A name and the brand cores its recognized qualifiers leave, each taken off
- *  in turn (at most four steps; the name is at most a few times NAME_MAX). */
+ *  in turn (at most four steps). A name longer than NAME_MAX * 2 (the longest
+ *  the self-name reading reads) is answered alone, unread: the qualifier
+ *  rules backtrack on a long run of spaces, so their input stays this short. */
 export function nameCores(name) {
   const out = [name];
+  if (typeof name !== "string" || name.length > NAME_MAX * 2) return out;
   let t = name;
   for (let step = 0; step < 4; step++) {
     let next = t.replace(NAME_ARTICLE, "");
