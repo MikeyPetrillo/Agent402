@@ -491,6 +491,18 @@ const SQL_WORST_CASE_BOUND = 0.87;
       const marked = markup == null || leanCost * markup <= leanPrice + 1e-12;
       ok(marked, `onchain-sql-lean: one query plus a settlement at the meter markup within the list price: ${marked ? "PASS" : "FAIL"}`);
       table.push({ tier: "onchain-sql-lean", price: leanPrice, worst: leanCost, model: "1 query (query service)" });
+      // onchain-sql-lean-v2 sends the buyer's query once plus at most
+      // SQL_LEAN_V2_TYPE_READS type reads, held to the same share and markup.
+      const { SQL_LEAN_V2_TYPE_READS } = await import("../src/tools/cdp-kit.js");
+      const lean2Price = priceOf("onchain-sql-lean-v2");
+      const lean2Sends = 1 + SQL_LEAN_V2_TYPE_READS;
+      const lean2Cost = lean2Sends * rate + settle;
+      ok(Number.isInteger(SQL_LEAN_V2_TYPE_READS) && SQL_LEAN_V2_TYPE_READS >= 0 && Number.isFinite(lean2Price) && lean2Price > 0 && lean2Price <= priceOf("onchain-sql-v2"), "onchain-sql-lean-v2: a whole number of type reads and a list price at most onchain-sql-v2's");
+      const lean2InShare = lean2Cost <= MARGIN * lean2Price + 1e-12;
+      ok(lean2InShare, `onchain-sql-lean-v2: ${lean2Sends} queries plus a settlement within the margin share of the list price: ${lean2InShare ? "PASS" : "FAIL"}`);
+      const lean2Marked = markup == null || lean2Cost * markup <= lean2Price + 1e-12;
+      ok(lean2Marked, `onchain-sql-lean-v2: ${lean2Sends} queries plus a settlement at the meter markup within the list price: ${lean2Marked ? "PASS" : "FAIL"}`);
+      table.push({ tier: "onchain-sql-lean-v2", price: lean2Price, worst: lean2Cost, model: `${lean2Sends} queries (query service)` });
     }
   }
 }

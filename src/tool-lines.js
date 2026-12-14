@@ -18,7 +18,7 @@ export const TOOL_LINE_MAX_WORDS = 14;
 export const TOOL_LINES = Object.freeze({
   "onchain-sql-lean": "Read-only onchain SQL held to one query and 100 rows.",
   "onchain-sql-v2": "Read-only onchain SQL with integer columns such as counts as JSON numbers.",
-  "onchain-sql-lean-v2": "Lean onchain SQL, one query and 100 rows, with integers as JSON numbers.",
+  "onchain-sql-lean-v2": "Lean onchain SQL, 100 rows and no recovery runs, with integers as JSON numbers.",
   "company-registry": "Look up a company in the French or Norwegian business register.",
   "named-entities": "Find the people, companies, organizations and places named in a text.",
   "video-join": "Join video clips into one MP4, with optional voiceover and captions.",

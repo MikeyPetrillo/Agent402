@@ -277,6 +277,16 @@ API:
   route no longer offers, the check pays for one call to that route, so the
   listing is read again from the live 402.
 
+### 2026-12-14 (Onchain SQL v2 reads its column types)
+Tools:
+- onchain-sql-v2 gives integer columns such as a count as JSON numbers on the
+  live query service, which sends rows without column types: when a row holds
+  integer-looking text it reads the column types with one more query inside
+  the call's query budget, and keeps them per query text for 6 hours; a
+  failed type read serves the rows as sent with columnTypesRead false.
+- onchain-sql-lean-v2 now returns typed columns too: it reads the column types
+  with the same one type read, and costs $0.030 a call (was $0.015).
+
 ## v2.28.4 - 2026-12-13
 
 ### 2026-12-13 (UK company register)

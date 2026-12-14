@@ -98,6 +98,14 @@ const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
     date: "2026-12-14",
+    title: "Onchain SQL v2 reads its column types",
+    items: [
+      "Tools: onchain-sql-v2 gives integer columns such as a count as JSON numbers on the live query service, which sends rows without column types: when a row holds integer-looking text it reads the column types with one more query inside the call's query budget, and keeps them per query text for 6 hours; a failed type read serves the rows as sent with columnTypesRead false.",
+      "Tools: onchain-sql-lean-v2 now returns typed columns too: it reads the column types with the same one type read, and costs $0.030 a call (was $0.015).",
+    ],
+  },
+  {
+    date: "2026-12-14",
     title: "Listing cards match the live offer",
     items: [
       "API: Each `/api/pricing` endpoint row whose 402 offers the `upto` accept carries `upto: true`; every other route offers `exact` only.",

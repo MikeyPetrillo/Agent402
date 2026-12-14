@@ -90,6 +90,12 @@ export function toolErrorFields(err) {
     // No source this tool may read holds the place or range (a 422 whose
     // error carries sourceRefusal, src/tools/weather-energy-kit.js solar-history).
     ...(sourceRefusalOf(err) ? { reason: sourceRefusalOf(err) } : {}),
+    // The tool's own source did not answer, or would not run a read it was
+    // sent (a 502, 503 or 504 whose error carries sourceOutage): a field the
+    // caller can branch on (retry later, the input is not at fault), and the
+    // mark a catalog sweep grades by its own read of the tool's declared
+    // source (scripts/lib/upstream-outage.js markedOutageVerdict).
+    ...(err?.sourceOutage === true && [502, 503, 504].includes(Number(err?.statusCode)) ? { sourceOutage: true } : {}),
     // A model its company does not serve in the buyer's place (src/provider-regions.js).
     ...(err?.providerRegion === true && Number(err?.statusCode) === 403 ? { reason: "provider_region" } : {}),
     // A buyer's own upstream key the upstream refused (src/upstream-key.js).
