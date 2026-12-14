@@ -138,13 +138,19 @@ MCP:
   an existing file or a link, and reads them and appends receipts only when
   each is a plain file this user owns, so a link, a FIFO or a folder another
   user leaves in the config folder is never written through or waited on. A
-  client config file that is itself a link is written at the file it names,
-  so the link stays a link. A hard link at one of those names is refused the
-  same way. Two copies of the server write the spend file only under its lock,
-  and a confirmed payment that waits for the lock is counted at once and
-  written once the lock is free. The lock names its holder and when that server started: it is taken over only when that server has stopped (its process is gone, or its process id now belongs to another process), never from a running server however long it holds the lock, a server
-  whose lock was taken over writes nothing, and a folder at its name ends
-  the wait with a refusal instead of holding the server. The outside-seller caps
+  client config file that is itself a link is written at the file it names, so
+  the link stays a link. A hard link at one of those names is refused the same
+  way. Two copies of the server write the spend file only under its lock, and
+  a confirmed payment that waits for the lock is counted at once and written
+  once the lock is free. The lock names its holder and when that server
+  started: it is taken over only when that server has stopped (its process is
+  gone, or its process id now belongs to another process), never from a
+  running server whose start can be read however long it holds the lock; a
+  lock whose live holder's start cannot be read is taken over after ten
+  minutes. A server whose lock was taken over writes nothing, a link or a FIFO
+  at the lock's name is never followed or waited on, a folder there ends the
+  wait with a refusal instead of holding the server, and the refusal names the
+  lock file to delete when no other copy is running. The outside-seller caps
   count a seller's host in one spelling (case, trailing dots, port and
   international names), so a second spelling is the same seller.
 
@@ -163,7 +169,11 @@ Packages:
   `openclaw.json` through the same kind of temp file, and reads its spend
   record and keys only when each is a plain file this user owns. A spend
   record that cannot be read refuses the payment rather than counting the day
-  from zero, and its lock is taken over only when its holder has stopped, never from a running proxy however long it holds the lock (the payment is refused while it waits).
+  from zero, and its lock is taken over only when its holder has stopped,
+  never from a running proxy whose start can be read however long it holds the
+  lock (the payment is refused while it waits, naming the lock file to delete
+  when no other copy is running); a lock whose live holder's start cannot be
+  read is taken over after ten minutes.
 - agent402-tollbooth 0.14.4's Docker image installs @x402 2.34.0.
 
 ### 2026-12-13 (Settlements by chain, markdown docs and guides)
@@ -207,11 +217,16 @@ Index:
 - On a full MPP submission list, a submitted origin whose last good probe is
   older than `INDEX_RELEASE_AFTER_DAYS` and whose latest probe failed gives
   its slot to a new registration, as on the x402 side.
-- An outside seller's text in `sellerProvided` is read as it is served: after
-  sentences are left out, after fields are cut or joined, and beside the
-  seller's other fields. Text that reads as an instruction there is withheld,
-  and `sellerProvided.textWithheld` says so; a description whose remaining
-  sentences read as one together is withheld whole and its listing is marked.
+- An outside seller's text in `sellerProvided` is screened as it is served,
+  nested values and MPP listings included. A listing whose text reads as an
+  instruction is marked and its description and tags are withheld; other text
+  that reads as one is withheld and `sellerProvided.textWithheld` says so, and
+  text past what one envelope serves is withheld and `sellerProvided.textCut`
+  says so. Field names, receiving addresses and payment offers are served only
+  as plain tokens; an MPP listing whose payment offer holds other text is
+  marked. The
+  router's ranking and decide's export leave out every listing the served
+  screen marks.
 
 ### 2026-12-13 (MPP sessions on polling tools)
 Payments:

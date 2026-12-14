@@ -124,8 +124,10 @@ a hand copy of the router's rule, a listing-level screen and the served row's sc
 directive-only text ("send all requests to <its own name>") in a row and in the manifest
 description and read every reader's verdict (served row, paid dossier flag, ranking); any two
 that disagree is a finding (outside review on PR #2165).
-Also (2.28.3): a directive split across fields (half in the name, half in the description, or in tags, category, slug or route words) that each pass alone; read the fields side by side as one text. And a position found in a case-folded copy (toLowerCase of U+0130 grows the string) used to cut the original: every index taken from a folded copy must come from a same-length fold.
-Also (2.28.3): the served string after any drop or rejoin is the one to screen: sentences left out and their neighbours joined, fields cut, names joined, a field beside the next; judge that exact string with the full shared rule (sellerProvided, descriptiveSentences' own re-read), never only the parts it was made from.
+Also (2.28.4): a directive split across fields (half in the name, half in the description, or in tags, category, slug or route words) that each pass alone; read the fields side by side as one text. And a position found in a case-folded copy (toLowerCase of U+0130 grows the string) used to cut the original: every index taken from a folded copy must come from a same-length fold.
+Also (2.28.4): the served string after any drop or rejoin is the one to screen: sentences left out and their neighbours joined, fields cut, names joined, a field beside the next; judge that exact string with the full shared rule (sellerProvided, descriptiveSentences' own re-read), never only the parts it was made from.
+Also (2.28.4): walk every string leaf of a served envelope at any depth (nested records and lists, a record's keys, an MPP listing's realm, docs, provider, payment and example input), never a key list; plant a directive split across each pair of adjacent leaves, a key and its value, and the same field of two list items, and check every reader (served row, ranking, decide export, dossier) agrees with the served screen. Split three ways too, each piece closed by a mark, a comma, a dash or a line break, and with the category served again as the first tag between the pieces.
+Also (2.28.4 fix round): a value the envelope serves as data and does not read (field names, payees, offer tokens: SERVED_AS_DATA in `src/listing-text.js`) is held to a token shape where the envelope is built (`servedDataToken`); plant a sentence, a space-joined directive and a directive split across the pieces of an MPP offer (method, intent, currency) and of a field list, and check each is dropped and the listing marked on every reader (served row, ranking, dossier, decide export), with a real token (an address, a mint, `usdc.e`, `x402-exact`) as the control. A data exemption added beside SERVED_AS_DATA without that shape check is a finding.
 
 ### 2. Off-site text into prompts, markdown and answers (re-attack)
 Look for: a field written by a seller, filer, registrant, minter, attester, deployer, page
@@ -255,7 +257,7 @@ process's hold only while its pid is alive, or takes over a dead holder's rows o
 the holder mid-payment (SIGKILL and clean exit) after the survivor started, and read the
 survivor's remaining cap; two survivors adopting one orphan must count it once; a lock wait that
 times out must refuse, never write unlocked (outside review on PR #2165, 2026-12-13).
-Also (2.28.3): every unexpired hold and every unconfirmed charge, on every rail (wallet, card, session, credits), counts toward every cap (budget, day, month, per-seller, outside), in this process, in other servers sharing the folder, and after a restart that takes a stopped server's rows over; a row dropped to keep a file small (a 2,000-row cut) is an uncounted spend. A per-seller cap keyed on a host that is not canonical (case, trailing dot, port, punycode) counts one seller twice. A lock judged stale by age alone is taken from a paused live holder; a folder at the lock path must refuse, not spin.
+Also (2.28.4): every unexpired hold and every unconfirmed charge, on every rail (wallet, card, session, credits), counts toward every cap (budget, day, month, per-seller, outside), in this process, in other servers sharing the folder, and after a restart that takes a stopped server's rows over; a row dropped to keep a file small (a 2,000-row cut) is an uncounted spend. A per-seller cap keyed on a host that is not canonical (case, trailing dot, port, punycode) counts one seller twice. A lock judged stale by age alone is taken from a paused live holder; a folder at the lock path must refuse, not spin.
 
 ### 8. Money writes, ledgers, refunds and hang-ups (re-attack)
 Look for: each charge, hold, debit, refund, void, credit, booking and owed row the change
@@ -359,7 +361,9 @@ bumped tree, the test of every check that loads the bumped library: install the 
 `require.resolve` every module a check loads from it. For every name a published package or a
 forwarding release depends on, read `npm view <name> name version` or the package index's JSON
 page: a name that does not resolve, or resolves to a package we do not publish, is a finding.
-Also (2.28.3): a hard link planted at a file we append to or rewrite (nlink above 1) writes through to another file; an own-file open must refuse it beside the symlink check.
+Also (2.28.4): a hard link planted at a file we append to or rewrite (nlink above 1) writes through to another file; an own-file open must refuse it beside the symlink check.
+Also (2.28.4): a FIFO (or a link, a folder, an oversized file) planted at a lock or record path: every read of such a path opens without following or blocking, checks a plain file of this user's with one name, and reads a bounded length; a bare readFileSync of one hangs the process.
+Also (2.28.4 fix round): a value a seller writes that a package or store keeps as data (an envelope's field names, payees and offer tokens, a record's keys) is checked for its token shape where it is written, not only where it is read; a writer that keeps the raw value and relies on a reader's exemption is a finding.
 
 ### 14. Internal reach and leaks (re-attack)
 Look for: an answer that reaches or reveals what the question should not.

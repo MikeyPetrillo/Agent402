@@ -50,13 +50,15 @@ const dayOf = (ms) => new Date(ms).toISOString().slice(0, 10);
 const LOCK_WAIT_MS = 2_000;
 const LOCK_STALE_MS = 10_000;
 
-/** An exclusive lock beside `file` (./staged-write.js lockBeside: taken over
- *  only from a holder that has stopped, never from one that is alive however
- *  long it is paused, or one naming no holder once it is older than
- *  LOCK_STALE_MS or dated in the future); returns the release, or null when
- *  it cannot be taken inside LOCK_WAIT_MS (the payment is then refused). A
- *  reused pid is told apart by its start time on Linux; elsewhere this
- *  package starts no process to read it, so a live pid keeps the lock. */
+/** An exclusive lock beside `file` (./staged-write.js lockBeside); returns the
+ *  release, or null when it cannot be taken inside LOCK_WAIT_MS (the payment
+ *  is then refused). Taken over from a holder that has stopped (its pid gone,
+ *  or reused: the start time differs); never from a live holder whose start
+ *  time matches, however long it is paused; from a live pid whose start time
+ *  cannot be compared (this package reads it on Linux only and starts no
+ *  process to read it elsewhere) once the lock is older than ten minutes
+ *  (LOCK_UNCOMPARED_STALE_MS) or dated in the future; and from a lock naming
+ *  no holder once it is older than LOCK_STALE_MS or dated in the future. */
 function lockFile(file) {
   try { mkdirSync(dirname(file), { recursive: true, mode: 0o700 }); } catch { /* the lock says */ }
   return lockBeside(file, { waitMs: LOCK_WAIT_MS, staleMs: LOCK_STALE_MS });
@@ -98,7 +100,8 @@ export function createSpendBook({ file = null, now = () => Date.now() } = {}) {
       return { ok: true, spent };
     }
     const release = lockFile(file);
-    if (!release) throw new Error("the spend record is locked by another writer; the payment was not sent");
+    // The instruction before the path, so a reader that shortens the message keeps it.
+    if (!release) throw new Error(`the payment was not sent: the spend record is locked by another writer; if no other copy is running, delete ${file}.lock`);
     try {
       const doc = readDoc();
       const cur = stateOf(doc);

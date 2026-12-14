@@ -29,7 +29,7 @@ import { routerLanes, exampleUnprovenLane } from "../router-lanes.js";
 // The served display name is cleaned and capped like every agent-read seller
 // surface; the listing screen below reads the name as written.
 import { servedSellerName, servedFieldsReadAsInstruction, screenListingForServe, listingEnvelope } from "../x402-index.js";
-import { screenSellerUrlForServe, screenSellerTemplateForServe, untrustedMarker, screenSellerNameForServe, sellerProvided, verifiedOriginOf, cleanListingText, servingChanges, fieldPairs } from "../listing-text.js";
+import { screenSellerUrlForServe, screenSellerTemplateForServe, untrustedMarker, screenSellerNameForServe, sellerProvided, verifiedOriginOf, cleanListingText, servingChanges, fieldPairs, runOnParts, fieldOpenEnds } from "../listing-text.js";
 import { notChargedOn } from "../not-charged.js";
 import { listingInjectionFinding, readsAsRoutingDirective } from "../listing-screen.js";
 import { screenTexts, screenText } from "../listing-screen-offload.js";
@@ -165,9 +165,32 @@ const shownField = (f) => (f.length > LISTING_TEXT_WHOLE_MAX ? f : cleanListingT
 // and its description, ends where the pair does), as written and (when
 // serving changes them) as served.
 const pairsOf = (fields) => fieldPairs(fields.filter((f) => f !== "")) || [];
+// And run on across field ends (runOnParts: a field's closing mark taken off,
+// a field repeated right after itself read once), as the served rows read them.
+// A part longer than one chunk is never read (listingTextChunks reports it
+// unread), so it is not run on either: it stays as written, between the runs
+// on either side of it, and no work is spent on it whatever its length.
+function runOnReadable(parts) {
+  const out = [];
+  let changed = false, run = [];
+  const flush = () => { if (!run.length) return; const r = runOnParts(run); changed ||= r.changed; out.push(...r.parts); run = []; };
+  for (const p of parts) {
+    const t = p == null ? "" : String(p);
+    if (t.length > LISTING_TEXT_WHOLE_MAX) { flush(); out.push(t); } else run.push(t);
+  }
+  flush();
+  return { parts: out, changed };
+}
+const runOnChunks = (parts) => { const r = runOnReadable(parts); return r.changed && r.parts.length > 1 ? listingTextChunks(r.parts, { sep: " " }).chunks : []; };
+/** The run-on chunks of a listing's parts (tests: the seller-text timing guard reads them). */
+export const listingRunOnChunks = runOnChunks;
+// And each field's open end alone (fieldOpenEnds: a last sentence no sentence
+// end closes, which every joined reading runs into the next field), each one
+// read on its own; one longer than a chunk is not read, as above.
+const openEndsOf = (fields) => fieldOpenEnds(fields).filter((t) => t.length <= LISTING_TEXT_WHOLE_MAX);
 const readingsOf = (fields) => [
-  ...listingTextChunks(fields, { sep: ". " }).chunks, ...listingTextChunks(fields, { sep: " " }).chunks,
-  ...listingTextChunks(pairsOf(fields), { sep: ". " }).chunks,
+  ...listingTextChunks(fields, { sep: ". " }).chunks, ...listingTextChunks(fields, { sep: " " }).chunks, ...runOnChunks(fields),
+  ...listingTextChunks(pairsOf(fields), { sep: ". " }).chunks, ...openEndsOf(fields),
 ];
 const directiveChunksOf = (fields, shown) => {
   const chunks = readingsOf(fields);
@@ -190,15 +213,17 @@ async function listingDirectiveChunksSliced(detail, entry, { sliceMs = ROWS_SLIC
   return directiveChunksOf(fields, shown);
 }
 /** The listing text's finding, read on this thread (composeSellerDossier's path). */
-function composedListingFinding(detail, entry, findingOf) {
-  const { chunks, unread } = listingTextChunks(listingParts(detail, entry));
-  const findings = chunks.map(findingOf);
+export function composedListingFinding(detail, entry, findingOf) {
+  const parts = listingParts(detail, entry);
+  const { chunks, unread } = listingTextChunks(parts);
+  const findings = [...chunks, ...runOnChunks(parts)].map(findingOf);
   return listingTextFindingOf(findings, unread, findings.some(Boolean) ? [] : listingDirectiveChunks(detail, entry).map((c) => readsAsRoutingDirective(c)));
 }
 /** The listing text's finding, read in the pool when it is long (the handler's path). */
 export async function screenListingText(detail, entry) {
-  const { chunks, unread } = listingTextChunks(listingParts(detail, entry));
-  const findings = await screenTexts("listingInjectionFinding", chunks);
+  const parts = listingParts(detail, entry);
+  const { chunks, unread } = listingTextChunks(parts);
+  const findings = await screenTexts("listingInjectionFinding", [...chunks, ...runOnChunks(parts)]);
   if (findings.some(Boolean)) return listingTextFindingOf(findings, unread);
   return listingTextFindingOf(findings, unread, await screenTexts("readsAsRoutingDirective", await listingDirectiveChunksSliced(detail, entry)));
 }

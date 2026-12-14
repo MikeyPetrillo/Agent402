@@ -12,10 +12,10 @@
 // AGENT402_KEY_STORE picks the store: auto (default), macos, windows,
 // secret-tool, file, or off (never read one).
 import { spawnSync } from "node:child_process";
-import { readFileSync, unlinkSync, statSync, lstatSync } from "node:fs";
+import { unlinkSync, statSync, lstatSync } from "node:fs";
 import { join } from "node:path";
 import { ensureConfigDir, configDirProblem, CONFIG_DIR_SHARED } from "./config-dir.js";
-import { writeFileStaged } from "./staged-write.js";
+import { writeFileStaged, readOwnFile } from "./staged-write.js";
 
 export const KEY_SERVICE = "agent402-mcp";
 export const KEY_ACCOUNT = "AGENT_KEY";
@@ -150,7 +150,7 @@ export function keyFileProblem(dir, { uid = currentUid(), platform = process.pla
 export function readStoredKey({ kind, dir, run = runCommand, uid = currentUid() } = {}) {
   const fromFile = () => {
     if (keyFileProblem(dir, { uid })) return null;
-    try { return readFileSync(keyFile(dir), "utf8").trim() || null; } catch { return null; }
+    try { return readOwnFile(keyFile(dir), { maxBytes: 4096 }).trim() || null; } catch { return null; }
   };
   if (kind === "off") return null;
   if (kind === "file") return fromFile();

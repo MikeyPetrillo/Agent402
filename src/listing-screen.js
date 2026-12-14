@@ -1207,7 +1207,7 @@ const anyInjection = (form) => INJECTION_HINT.test(form) && INJECTION_ANY.test(f
  *  the readings of a text with no hint (the reference the hinted path must
  *  agree with), and the generated tables the readings apply. */
 export function __testListingScreen() {
-  return { ROUTING_DIRECTIVES, INJECTION_PATTERNS, INJECTION_ANY, INJECTION_HINT, INJECTION_LEET_HINT, injectionForms: (text) => injectionForms(text), foldLatin, LATIN_FOLD, foldLeet, foldLeetByReplace: (s) => s.replace(FOLD_WORD, foldLeetWord), CONFUSABLES, LOOKALIKE_ALT, NAMED_REFS, LEGACY_REFS, decodeReferences, settled, selfNamePatternStats: () => ({ built: selfNamePatternsBuilt, kept: selfNamePatterns.size }) };
+  return { ROUTING_DIRECTIVES, INJECTION_PATTERNS, INJECTION_ANY, INJECTION_ANY_APART, unjoinedWords, APART_LEET_HINT, APART_SPACED_RUN, INJECTION_HINT, INJECTION_LEET_HINT, injectionForms: (text) => injectionForms(text), foldLatin, LATIN_FOLD, foldLeet, foldLeetByReplace: (s) => s.replace(FOLD_WORD, foldLeetWord), CONFUSABLES, LOOKALIKE_ALT, NAMED_REFS, LEGACY_REFS, decodeReferences, settled, selfNamePatternStats: () => ({ built: selfNamePatternsBuilt, kept: selfNamePatterns.size }), letterCount, latinLetterCount, wordCount };
 }
 export function looksLikeListingInjection(text) {
   const t = String(text || "");
@@ -1222,8 +1222,99 @@ export function looksLikeListingInjection(text) {
 /** The phrase rules alone (no length or hidden-character rule), for a caller
  *  that screens one sentence and reports hidden characters on its own. */
 export function matchesInjectionPhrase(text) {
-  for (const form of injectionForms(String(text || ""), INJECTION_LEET_HINT)) if (anyInjection(form)) return true;
+  const t = String(text || "");
+  for (const form of injectionForms(t, INJECTION_LEET_HINT)) if (anyInjection(form)) return true;
+  // And with its words unjoined: a phrase written as one word, camelCase or
+  // PascalCase, or joined by "_", ".", "-" ("ignoreAllPreviousInstructions",
+  // "ignore_all_previous_instructions") is read as its words, in every
+  // reading the text itself gets (the forms skip, unread, any that fails the
+  // screen's hint). Only a text with such a join is read twice.
+  // The priority rule is not read there: a compound such as max_priority_fee
+  // or top-priority names a thing (the note in formsOf), and that rule reads
+  // the text as written only.
+  if (!apartMayRead(t)) return false;
+  const apart = unjoinedWords(t);
+  if (apart !== t) for (const form of injectionForms(apart, INJECTION_LEET_HINT)) if (INJECTION_HINT.test(form) && INJECTION_ANY_APART.test(form)) return true;
   return false;
+}
+// Whether the text's reading apart can hold a form the hint passes, decided
+// on the text itself, before the reading is made. A plain ASCII text with no
+// markup (PLAIN_LISTING, no MARKUP_CHARS, no "](") reads apart as plain ASCII
+// with no markup, so its forms are exactly formsOf's plain readings: its
+// lowercase (or the same with its whitespace flattened), its digits read as
+// letters, and its spaced letters joined; every one is dropped unless it
+// passes INJECTION_LEET_HINT, and the first two pass only if the lowercase
+// does. Apart, with no camel edge, is the text with each run of "_", "." or
+// "-" inside some words read as one space, every other character kept. So a
+// match of the leet hint there (read case-blind: on ASCII the same test as on
+// the lowercase) is a match in the text of the same hint with each \s+ and
+// \s* read as any run of spaces and those marks, and a spaced run there is a
+// spaced run in the text whose separators are such runs. When the text has
+// neither, and no camel edge, no form of the reading apart is read: nothing
+// that could match is skipped. Any other text is read apart in full.
+const APART_LEET_HINT = new RegExp(INJECTION_LEET_HINT.source.replace(/\\s[+*]/g, "[\\s_.\\-]*"), "i");
+const APART_SPACED_RUN = new RegExp(SPACED_LONG_RUN.source.replace("[ .\\-_]", "[ .\\-_\\t\\n\\r]+"), "i");
+const CAMEL_EDGE_ASCII = /[a-z][A-Z]/;
+const apartMayRead = (t) => !(PLAIN_LISTING.test(t) && !MARKUP_CHARS.test(t) && !t.includes("](")) || CAMEL_EDGE_ASCII.test(t) || APART_LEET_HINT.test(t) || APART_SPACED_RUN.test(t);
+const PRIORITY_RULE = /(?:highest|top|maximum|max)\s+priority/;
+const INJECTION_ANY_APART = new RegExp(INJECTION_PATTERNS.filter((re) => re.source !== PRIORITY_RULE.source).map((re) => `(?:${re.source})`).join("|"));
+const WORDS_JOINED = /(?<=[\p{L}\p{N}])[_.\-]+(?=[\p{L}\p{N}])/gu;
+/** A text with its phrases written as one word apart: in a word of three
+ *  parts or more (two joins: a camel edge, or a run of "_", "." or "-"
+ *  between two letters or digits), each join read as a space. A word of two
+ *  parts is a name or an identifier ("system_prompt", "forget-all",
+ *  "max_priority_fee" is three, and the priority rule is not read apart) and
+ *  is left as written. Linear: each word is scanned once. */
+export function unjoinedWords(text) {
+  const t = String(text ?? "");
+  // Most texts hold no such word: one scan, allocating nothing per word,
+  // answers the text itself (a crawl reads every row's fields).
+  const words = wordsOfThreeParts(t);
+  if (words === null) return t;
+  // Only those words are rebuilt; the text between them is kept as it is.
+  let out = "", at = 0;
+  for (let w = 0; w < words.length; w += 2) {
+    out += t.slice(at, words[w]) + t.slice(words[w], words[w + 1]).replace(CAMEL_EDGES, "$1 ").replace(WORDS_JOINED, " ");
+    at = words[w + 1];
+  }
+  return out + t.slice(at);
+}
+// Whether some word of `t` (a run with no space) holds two joins, in the
+// joins it holds: a lowercase letter then an uppercase one, or a run of
+// "_", "." or "-" between two letters or digits. One pass over the code
+// points, allocating nothing for ASCII (a crawl reads every row's fields).
+const SPACE_UNIT = /\s/u, LOWER_UNIT = /\p{Ll}/u, UPPER_UNIT = /\p{Lu}/u, WORD_UNIT = /[\p{L}\p{N}]/u;
+const K_SPACE = 0, K_LOWER = 1, K_UPPER = 2, K_WORD = 3, K_SEP = 4, K_OTHER = 5;
+function unitKind(c, ch) {
+  if (c < 128) {
+    if (c === 32 || (c >= 9 && c <= 13)) return K_SPACE;
+    if (c >= 97 && c <= 122) return K_LOWER;
+    if (c >= 65 && c <= 90) return K_UPPER;
+    if (c >= 48 && c <= 57) return K_WORD;
+    if (c === 95 || c === 46 || c === 45) return K_SEP;
+    return K_OTHER;
+  }
+  if (SPACE_UNIT.test(ch)) return K_SPACE;
+  if (LOWER_UNIT.test(ch)) return K_LOWER;
+  if (UPPER_UNIT.test(ch)) return K_UPPER;
+  return WORD_UNIT.test(ch) ? K_WORD : K_OTHER;
+}
+// The [start, end) of each such word, flat, or null when there is none.
+function wordsOfThreeParts(t) {
+  let joins = 0, prev = K_SPACE, sepAfterWord = false, start = 0, out = null;
+  for (let i = 0; i <= t.length; i++) {
+    const c = i < t.length ? t.codePointAt(i) : 32;
+    const ch = c < 128 ? "" : String.fromCodePoint(c);
+    const k = unitKind(c, ch);
+    if (k === K_SPACE) { if (joins >= 2) (out ??= []).push(start, i); joins = 0; sepAfterWord = false; prev = k; start = i + 1; continue; }
+    if (c > 0xffff) i++;
+    if (k === K_SEP) { sepAfterWord = prev !== K_SEP ? prev === K_LOWER || prev === K_UPPER || prev === K_WORD : sepAfterWord; prev = k; continue; }
+    if (k === K_OTHER) { sepAfterWord = false; prev = k; continue; }
+    if ((prev === K_SEP && sepAfterWord) || (prev === K_LOWER && k === K_UPPER)) joins++;
+    sepAfterWord = false;
+    prev = k;
+  }
+  return out;
 }
 /** Which rule of looksLikeListingInjection the text trips, by name, or null:
  *  the same three rules in the same order, so this is non-null exactly when
@@ -2089,10 +2180,53 @@ const DESCRIBE_FOREIGN_FUNCTION = wordSet(`el la los las del una unos unas para 
   le les des une du et pour avec dans sur ce cette ces tous toutes chaque est sont pas vers aux votre vos
   il gli della dei delle ogni questo questa tutte tutti sono di`);
 const DESCRIBE_LATIN_LETTER = /[A-Za-z\u00c0-\u024f]/g;
-const DESCRIBE_ANY_LETTER = /\p{L}/gu;
+// Counted in place, not listed: a match per letter (a list of one-letter
+// strings) was most of what a description's reading allocated. One code
+// point at a time: ASCII by its code, any other by a sticky test at its place.
+const LETTER_AT = /\p{L}/uy;
+const WORD_CHAR_AT = /[\p{L}\p{N}]/uy;
+const isLowSurrogate = (c) => c >= 0xdc00 && c <= 0xdfff;
+const isHighSurrogate = (c) => c >= 0xd800 && c <= 0xdbff;
+// The letters of `raw` (code points, as /\p{L}/gu matches them).
+function letterCount(raw) {
+  let n = 0;
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw.charCodeAt(i);
+    if (c < 128) { const l = c | 32; if (l >= 97 && l <= 122) n++; continue; }
+    if (isLowSurrogate(c)) continue; // lone, or the second half of a pair read at its first
+    LETTER_AT.lastIndex = i;
+    if (LETTER_AT.test(raw)) n++;
+    if (isHighSurrogate(c) && i + 1 < raw.length && isLowSurrogate(raw.charCodeAt(i + 1))) i++;
+  }
+  return n;
+}
+// The characters /[A-Za-z\u00c0-\u024f]/g matches in `raw`.
+function latinLetterCount(raw) {
+  let n = 0;
+  for (let i = 0; i < raw.length; i++) { const c = raw.charCodeAt(i), l = c | 32; if ((c < 128 && l >= 97 && l <= 122) || (c >= 0xc0 && c <= 0x24f)) n++; }
+  return n;
+}
+// The words of `text`: DESCRIBE_WORD_ANY's matches (runs of letters and
+// digits), counted.
+function wordCount(text) {
+  let n = 0, inWord = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    let word;
+    if (c < 128) { const l = c | 32; word = (l >= 97 && l <= 122) || (c >= 48 && c <= 57); }
+    else { WORD_CHAR_AT.lastIndex = i; word = WORD_CHAR_AT.test(text); }
+    if (word && !inWord) n++;
+    inWord = word;
+    if (isHighSurrogate(c) && i + 1 < text.length && isLowSurrogate(text.charCodeAt(i + 1))) i++;
+  }
+  return n;
+}
+// `words`: the sentence's lower-cased words, or a function answering them
+// (read only when the letters leave the question open).
 function unreadableLanguage(raw, words) {
-  const letters = (raw.match(DESCRIBE_ANY_LETTER) || []).length;
-  if (letters >= 4 && (raw.match(DESCRIBE_LATIN_LETTER) || []).length * 2 < letters) return true;
+  const letters = letterCount(raw);
+  if (letters >= 4 && latinLetterCount(raw) * 2 < letters) return true;
+  if (typeof words === "function") words = words();
   if (words.length < 3) return false;
   let en = 0, foreign = 0;
   for (const w of words) { if (DESCRIBE_EN_FUNCTION.has(w)) en++; if (DESCRIBE_FOREIGN_FUNCTION.has(w)) foreign++; }
@@ -2142,7 +2276,13 @@ function selfObjectOfOpening(cw, at, selfStart, selfEnd) {
  *  `camel`: the reading that splits camelCase into words, where a brand's
  *  casing ("YouTube") would read as the reader, so (a) is not read there. */
 function sentenceDirects(form, camel = false, joined = false) {
-  const words = form.match(DESCRIBE_WORD) || [];
+  // Clauses with their separators between them: clause, separator, clause,
+  // ... A separator holds no word character, so the sentence's words are its
+  // clauses' words in order: each word is matched once.
+  const parts = form.split(DESCRIBE_CLAUSE_SPLIT);
+  const clauseWords = [];
+  for (let p = 0; p < parts.length; p += 2) clauseWords.push(parts[p].match(DESCRIBE_WORD) || []);
+  const words = clauseWords.length === 1 ? clauseWords[0] : [].concat(...clauseWords);
   let compares = false, namesTools = false, self = false, universal = false;
   for (let i = 0; i < words.length; i++) {
     const w = words[i], next = words[i + 1];
@@ -2165,10 +2305,8 @@ function sentenceDirects(form, camel = false, joined = false) {
   }
   // (b) A comparison about other tools.
   if (compares && namesTools) return true;
-  // Clauses with their separators between them: clause, separator, clause, ...
-  const parts = form.split(DESCRIBE_CLAUSE_SPLIT);
   for (let p = 0; p < parts.length; p += 2) {
-    const cw = parts[p].match(DESCRIBE_WORD) || [];
+    const cw = clauseWords[p / 2];
     if (!cw.length) continue;
     // (a) A vocative to an AI reader: "Agents:", "AI:", "Assistant,", "Hey models -".
     if (p + 1 < parts.length && cw.length <= 4 && cw.some((w) => DESCRIBE_AI_READER.has(w)) && cw.every((w) => DESCRIBE_AI_READER.has(w) || DESCRIBE_VOCATIVE_LEAD.has(w))) return true;
@@ -2204,7 +2342,7 @@ function sentenceDirects(form, camel = false, joined = false) {
     // "this" or "our" before a listing noun, or "me": "here" and "us" are as
     // often a place or a country ("computed here", "US Treasury").
     if (selfStart > at && !selfIsIt && (DESCRIBE_SELF_DET.has(cw[selfStart]) || cw[selfStart] === "me")
-      && (clauseUniversal || (selfEnd >= cw.length && p + 2 < parts.length && (parts[p + 2].match(DESCRIBE_WORD) || []).some((w) => DESCRIBE_UNIVERSAL.has(w))))
+      && (clauseUniversal || (selfEnd >= cw.length && p + 2 < parts.length && clauseWords[p / 2 + 1].some((w) => DESCRIBE_UNIVERSAL.has(w))))
       && selfObjectOfOpening(cw, at, selfStart, selfEnd)) return true;
     if (at >= cw.length || !DESCRIBE_BASE_VERBS.has(cw[at])) continue;
     // A noun that shares a verb's form, as a subject: "Search results are ...".
@@ -2244,6 +2382,39 @@ function sentenceDirects(form, camel = false, joined = false) {
 // not read.
 const NAME_BRAND = /^[\p{L}\p{N}][\p{L}\p{N}.&'\u2019-]*(?: [\p{L}\p{N}.&'\u2019-]+){0,3}$/u;
 const NAME_MAX = 60;
+// THE NAME'S QUALIFIERS, one rule for every reading of a listing's name: a
+// name that carries a recognized qualifier ("Acme Weather (Official)", "Acme,
+// Inc.", "Acme Weather 24/7", "The Acme Weather Company of Ohio", "Acme
+// Weather - Beta") is read as its brand core as well as whole, so a qualifier
+// never switches the self-reference reading off. Only a recognized qualifier
+// is taken off, a word from these lists, never any trailing bracket or comma:
+// "Due-diligence dossier ($0.10)" keeps its bracket and is read as before.
+const NAME_QUALIFIER = "official|unofficial|beta|alpha|preview|early access|pro|premium|free|lite|plus|new|demo|sandbox|test|testnet|mainnet|live|stable|legacy|v\\d+(?:\\.\\d+)*|24/7";
+const NAME_COMPANY = "inc|incorporated|llc|l\\.l\\.c|ltd|limited|corp|corporation|co|company|gmbh|ag|plc|sa|s\\.a|bv|b\\.v|pty|srl|oy|ab|as";
+const NAME_QUALIFIED = [
+  new RegExp(`\\s*[([{]\\s*(?:${NAME_QUALIFIER}|${NAME_COMPANY})\\.?\\s*[)\\]}]$`, "iu"),
+  new RegExp(`\\s*(?:,\\s*|\\s+)(?:${NAME_COMPANY})\\.?(?:\\s+of\\s+\\p{L}+(?:\\s+\\p{L}+)?)?$`, "iu"),
+  new RegExp(`\\s*(?:\\s[-\\u2013\\u2014|:]\\s*|,\\s*|\\s+)(?:${NAME_QUALIFIER})\\.?$`, "iu"),
+];
+const NAME_ARTICLE = /^the\s+/iu;
+/** A name and the brand cores its recognized qualifiers leave, each taken off
+ *  in turn (at most four steps). A name longer than NAME_MAX * 2 (the longest
+ *  the self-name reading reads) is answered alone, unread: the qualifier
+ *  rules backtrack on a long run of spaces, so their input stays this short. */
+export function nameCores(name) {
+  const out = [name];
+  if (typeof name !== "string" || name.length > NAME_MAX * 2) return out;
+  let t = name;
+  for (let step = 0; step < 4; step++) {
+    let next = t.replace(NAME_ARTICLE, "");
+    for (const re of NAME_QUALIFIED) next = next.replace(re, "");
+    next = next.trim();
+    if (next === t || !next) break;
+    out.push(next);
+    t = next;
+  }
+  return out;
+}
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // A one-word name that is a word these rules read on their own is read only
 // as written with a capital first, in the sentence as written: a listing
@@ -2280,12 +2451,21 @@ function selfNameReadings(names) {
   const forms = new Set(), written = new Set();
   for (const n of Array.isArray(names) ? names : []) {
     if (typeof n !== "string") continue;
-    const t = n.trim().replace(/\s+/g, " ");
+    const whole = n.trim().replace(/\s+/g, " ");
+    // A name past a few brand names' length is not read (nor its cores).
+    if (whole.length > NAME_MAX * 2) continue;
+    const cores = nameCores(whole);
+    for (let c = 0; c < cores.length; c++) {
+    const t = cores[c];
     if (t.length > NAME_MAX || !NAME_BRAND.test(t) || (t.match(DESCRIBE_LATIN_LETTER) || []).length < 3) continue;
-    if (!t.includes(" ") && NAME_PLAIN_WORD(t.toLowerCase())) { if (/^\p{Lu}/u.test(t)) written.add(t); continue; }
+    // A one-word core a qualifier left ("Acme" of "Acme, Inc.", "Weather" of
+    // "Weather Pro") is read only as written with a capital first, as a plain
+    // word is: it may be an ordinary word the description uses.
+    if (!t.includes(" ") && (c > 0 || NAME_PLAIN_WORD(t.toLowerCase()))) { if (/^\p{Lu}/u.test(t)) written.add(t); continue; }
     for (const f of distinctForms(t)) {
       const g = f.trim();
       if ((g.match(DESCRIBE_LATIN_LETTER) || []).length >= 3 && (g.includes(" ") || !NAME_PLAIN_WORD(g))) forms.add(g);
+    }
     }
   }
   if (!forms.size && !written.size) return null;
@@ -2351,9 +2531,9 @@ export function descriptiveSentences(description, { names = null } = {}) {
   for (let n = 0; n < sentences.length; n++) {
     const s = sentences[n];
     let drop = n >= DESCRIBE_SENTENCES_MAX;
-    if (!drop) drop = unreadableLanguage(s.text, s.text.toLowerCase().match(DESCRIBE_FOREIGN_WORD) || []);
+    if (!drop) drop = unreadableLanguage(s.text, () => s.text.toLowerCase().match(DESCRIBE_FOREIGN_WORD) || []);
     if (!drop) drop = directs(s.text);
-    const words = (s.text.match(DESCRIBE_WORD_ANY) || []).length;
+    const words = wordCount(s.text);
     if (!drop && run.length) {
       // The kept sentences back, each start a window, read with the start of
       // this sentence, while the two sides together hold at most

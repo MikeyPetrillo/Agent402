@@ -327,7 +327,8 @@ const readIsUnscheduled = () => unscheduledReads.getStore() === true;
 import { routeTiebreakLabels } from "./route-order.js";
 import { routeExcludedCategory } from "./route-category.js";
 import { withoutAttributions } from "./data-attribution.js";
-import { addSellerProvided, screenSellerUrlForServe, LISTING_NAME_MAX, LISTING_DESCRIPTION_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding as listingFieldsFindingOnce, listingRowFields, rowInstructionTexts, rowInstructionFields, rowFieldsInstruct, servedFieldsReadAsInstruction, fieldInstructs, identifierText, sellerProvided, sellerProvidedScreened, EMPTY_SELLER_PROVIDED, warmListingScreens, neutralToolName as neutralToolNameOnce, neutralPath as neutralPathOnce, sellerHostLabel, verifiedOriginOf } from "./listing-text.js";
+import { servedSellerName } from "./mpp-seller-screen.js";
+import { addSellerProvided, screenSellerUrlForServe, LISTING_NAME_MAX, LISTING_DESCRIPTION_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding as listingFieldsFindingOnce, listingRowFields, rowInstructionTexts, rowInstructionFields, rowFieldsInstruct, servedFieldsReadAsInstruction, fieldInstructs, identifierText, sellerProvided, sellerProvidedScreened, EMPTY_SELLER_PROVIDED, warmListingScreens, neutralToolName as neutralToolNameOnce, neutralPath as neutralPathOnce, sellerHostLabel, verifiedOriginOf, servedListingVerdict, verdictKept, ROW_PLAIN, LISTING_SLUG_MAX } from "./listing-text.js";
 import { looksLikeListingInjection, matchesInjectionPhrase, listingInjectionFinding, descriptiveSentences } from "./listing-screen.js";
 import { setFullDescriptionResolver } from "./router-envelope.js";
 // THE LISTING SCREEN'S VERDICTS, KEPT BY TEXT. The screen (listingFieldsFinding,
@@ -416,13 +417,21 @@ function verdictPart(v) {
   if (typeof v === "boolean") return v ? "t|" : "f|";
   return null;
 }
+// A shown field identical to the written one in its place is keyed "=|" (no
+// other part starts with "="), so the key does not hold each text twice.
 function listingVerdictKey(fields, shown, own, ids) {
   let s = `${Number(own)}|${Number(ids)}|${fields.length}|`;
   for (const v of fields) { const p = verdictPart(v); if (p === null) return null; s += p; }
   s += `${shown.length}|`;
-  for (const v of shown) { const p = verdictPart(v); if (p === null) return null; s += p; }
+  for (let i = 0; i < shown.length; i++) {
+    const v = shown[i];
+    if (typeof v === "string" && i < fields.length && v === fields[i]) { s += "=|"; continue; }
+    const p = verdictPart(v); if (p === null) return null; s += p;
+  }
   return textDigest(s);
 }
+/** Test seam: the key a listing's fields verdict is kept under. */
+export const _listingVerdictKeyForTest = (fields, shown, own, ids) => listingVerdictKey(fields, shown, own, ids);
 /** listingFieldsFinding, kept by text (see above). Same arguments and answer. */
 function listingFieldsFinding(fields, shown = fields.map((f) => cleanListingText(f)), own = -1, ids = 0) {
   const key = listingVerdicts.max > 0 && Array.isArray(fields) && Array.isArray(shown) ? listingVerdictKey(fields, shown, own, ids) : null;
@@ -1000,6 +1009,18 @@ function bgSliceUntil() {
   const now = performance.now();
   if (!bgTurnOpen) { bgTurnOpen = true; bgTurnUntil = now + BG_TURN_MS; setImmediate(closeBgTurn); }
   return Math.max(bgTurnUntil, now + BG_MIN_SLICE_MS);
+}
+/** A background pass's turns, named: `begin()` where a slice starts (the
+ *  pass's start, and each resume after a yield), `end()` where it yields or
+ *  returns. Each stretch of TURN_NOTE_MS or more is kept by name
+ *  (noteTurn, src/active-jobs.js), so a long turn of the pass says which pass
+ *  held it. */
+function passTurns(name) {
+  let at = Date.now(), t0 = performance.now();
+  return {
+    begin() { at = Date.now(); t0 = performance.now(); },
+    end() { try { noteTurn(name, at, performance.now() - t0); } catch { /* timing is best-effort */ } },
+  };
 }
 /** A slice's bound for a pass with its own slice length: the shared turn's
  *  bound (bgSliceUntil) or `sliceMs` from now, whichever is first, so the
@@ -4264,7 +4285,9 @@ function* normaliseOpenapiToolsSteps(openapi, originUrl) {
       // One reader for every annotation dialect (see openapiOperationPayment):
       // price, paid/free, the chains and the payTo the operation declares.
       const pay = openapiOperationPayment(op);
-      const tags = Array.isArray(op.tags) ? op.tags : [];
+      // Tags as text only, as the Bazaar path keeps them: a record or list a
+      // seller writes there is no tag.
+      const tags = Array.isArray(op.tags) ? op.tags.filter((t) => typeof t === "string") : [];
       out.push({
         seller: originUrl,
         method: method.toUpperCase(),
@@ -10059,7 +10082,7 @@ export { looksLikeListingInjection, matchesInjectionPhrase, listingInjectionFind
 export { LISTING_NAME_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding, servedFieldsReadAsInstruction };
 /** A seller-written tool identifier (an OpenAPI operationId, a catalogue
  *  name used as the slug), cleaned and capped at ingest and again at serve. */
-export const LISTING_SLUG_MAX = 120;
+export { LISTING_SLUG_MAX };
 export function cleanListingSlug(slug) { return slug == null ? slug : cleanListingText(slug, LISTING_SLUG_MAX); }
 /** One outside listing as an agent-facing answer serves it: ENVELOPE ONLY.
  *  The visible fields carry only neutral values we build: `name` is the
@@ -10088,50 +10111,44 @@ export const MATCH_DESCRIPTION = Symbol("matchDescription");
 // exclusion.js holds the two equal row for row), so it is not read again.
 // Only a row whose fields are all text is looked up (rowInstructionFields
 // reads any other value as the ranking does, not as the served screen does).
-function rowKeptClean(row) {
-  for (const k of ["name", "description", "category", "slug", "route"]) if (typeof row[k] !== "string") return false;
-  if (!row.tags.every((x) => typeof x === "string")) return false;
-  return injectionVerdicts.peek(injectionKeyOf(rowInstructionFields(row))) === false;
+// The key a row's verdict is kept under, or null for a row whose fields are
+// not all text.
+function rowVerdictKey(row) {
+  for (const k of ["name", "description", "category", "slug", "route"]) if (typeof row[k] !== "string") return null;
+  if (!row.tags.every((x) => typeof x === "string")) return null;
+  return injectionKeyOf(rowInstructionFields(row));
 }
+// And the other way: the served screen's whole verdict (servedListingVerdict,
+// the ranking's own reading) is kept for a row of text fields it read first,
+// so the ranking reads it, kept, and its pool does not read the row again.
 export function screenListingForServe({ name, description, category, tags, slug, route, method } = {}, { fallbackName = null, assigned = null } = {}) {
-  const tagList = Array.isArray(tags) ? tags : [];
-  // The fields as the listing screen reads them (listingRowFields): the one
-  // list the router's ranking reads a row through too.
-  const rowFields = listingRowFields({ name, description, category, tags, slug, route });
-  const own = { ...rowFields.cleaned, slug: slug == null ? slug : cleanListingSlug(slug) };
-  const rowFinding = rowKeptClean({ name, description, category, tags: tagList, slug, route }) ? null
-    : listingFieldsFinding(rowFields.fields, rowFields.shown, rowFields.own, rowFields.ids);
-  let finding = rowFinding;
-  // An unflagged description is served as its descriptive sentences only
+  // The served row's verdict (servedListingVerdict, src/listing-text.js): the
+  // one reading the router's ranking reads a row through too. A row whose
+  // verdict the ranking kept clean is not read again. An unflagged
+  // description is served as its descriptive sentences only
   // (descriptiveSentences, src/listing-screen.js), with a count of the rest;
-  // a joined text of those sentences that reads as an instruction flags the
-  // listing. Then the envelope's text is judged as served
-  // (sellerProvidedScreened): a match there flags the listing too, and it is
-  // served as a flagged one.
-  const described = finding ? null : descriptiveSentences(own.description, { names: [own.name] });
-  if (described?.finding) finding = described.finding;
+  // a joined text of those sentences, or an envelope whose text as served,
+  // reads as an instruction flags the listing, and it is served as a flagged
+  // one.
+  const verdictKey = rowVerdictKey({ name, description, category, tags: Array.isArray(tags) ? tags : [], slug, route });
+  const kept = verdictKey == null ? undefined : injectionVerdicts.peek(verdictKey);
+  const clean = kept === false || kept === ROW_PLAIN;
+  const v = servedListingVerdict({ name, description, category, tags, slug, route }, { rowFinding: clean ? null : undefined, plain: kept === ROW_PLAIN, judge: listingFieldsFinding });
+  const { rowFields, own, finding } = v;
+  if (verdictKey != null && kept === undefined) injectionVerdicts.seed(verdictKey, verdictKept(v));
   // On a flagged listing, a field longer than the envelope's description cap
   // is withheld unread (the phrase screens cost time in its length).
   const withheld = (written, shown) => (typeof written === "string" && written.length > LISTING_DESCRIPTION_MAX) || fieldInstructs(written, shown);
   const visibleSlug = cleanListingSlug(String(neutralPath(route) || "").replace(/^\//, "").replace(/\//g, "-")) || null;
   const keep = (v, field) => (finding && field != null && withheld(field, v) ? null : v);
-  // The envelope's prose is judged as served. When it is, string for string,
-  // the row's own fields above (each written as served, in the same places),
-  // its verdict is the row's, already read: it is not read again.
-  const rowRead = rowFields.fields.every((f, i) => typeof f === "string" && f !== "" && f === rowFields.shown[i]);
-  const judge = (texts, shown, at, ids) => (rowRead && texts === shown && at === rowFields.own && ids === rowFields.ids
-    && texts.length === rowFields.shown.length && texts.every((x, i) => x === rowFields.shown[i])
-    ? rowFinding : listingFieldsFinding(texts, shown, at, ids));
-  const envelopeOf = () => sellerProvidedScreened({
+  const provided = finding ? sellerProvidedScreened({
     name: keep(own.name, name),
-    description: finding ? null : described.text || null,
-    descriptionSentencesDropped: finding ? null : described.dropped || null,
+    description: null,
+    // The index's own "other" is read in its place, never served (servedListingVerdict).
     category: keep(own.category ?? null, category),
-    tags: finding ? null : own.tags.length ? own.tags : null,
+    tags: null,
     slug: keep(own.slug ?? null, slug == null ? slug : identifierText(slug)),
-  }, { own: rowFields.own >= 0 ? "category" : null, after: route == null ? [] : [route], judge });
-  let provided = envelopeOf();
-  if (!finding && provided.finding) { finding = provided.finding; provided = envelopeOf(); }
+  }, { own: rowFields.own >= 0 ? "category" : null, serveOwn: false, after: route == null ? [] : [route], judge: listingFieldsFinding }) : v.provided;
   // The seller's own category is shown only when it is exactly one of our
   // category names (an enum value, no prose) on an unflagged listing.
   const sellerCategory = finding ? null : ourCategoryName(category);
@@ -10162,11 +10179,9 @@ export function listingEnvelope(served, sellerName = null) {
   // The judge is the served row's own, kept by text.
   return sellerProvidedScreened({ sellerName, name: p.name, description: p.description || null, descriptionSentencesDropped: p.descriptionSentencesDropped ?? null, category: p.category ?? null, tags: Array.isArray(p.tags) && p.tags.length ? p.tags : null, slug: p.slug ?? null, textWithheld: p.textWithheld ?? null }, { judge: listingFieldsFinding }).env;
 }
-/** A seller's display name for serving: the host we crawled, never the name
- *  the seller wrote (that rides in the envelope, sellerProvidedNameOn). */
-export function servedSellerName(name, origin) {
-  return sellerHostLabel(origin) || screenSellerNameForServe(name, String(origin || "").replace(/^https?:\/\//, "")).name || null;
-}
+// A seller's display name for serving (servedSellerName): one rule, in the
+// MPP seller screen's module, which the listing screen's pool imports.
+export { servedSellerName };
 
 // Serve-time screens run once per stored object, not once per request. The
 // result is kept in a WeakMap keyed on the object the text was read from (a
@@ -10207,6 +10222,12 @@ export function memoServeScreen(key, slot, inputs, compute) {
   if (!slots) { slots = Object.create(null); serveScreenMemo.set(key, slots); }
   slots[slot] = { inputs: inputs.map((x) => (Array.isArray(x) ? x.slice() : x)), value };
   return value;
+}
+/** The value memoServeScreen keeps for (`key`, `slot`) while `inputs` are
+ *  unchanged, else undefined; nothing is computed. */
+export function memoServeScreenKept(key, slot, inputs) {
+  const hit = key && (typeof key === "object" || typeof key === "function") ? serveScreenMemo.get(key)?.[slot] : null;
+  return hit && sameServeInputs(hit.inputs, inputs) ? hit.value : undefined;
 }
 /** How many serve-time screens have actually run (a cache hit runs none). */
 export function _serveScreenRunsForTest() { return serveScreenRuns; }
@@ -13454,12 +13475,16 @@ function warmSellerServeCode() {
 /** Test seam: whether this process has warmed the lookup code. */
 export const _sellerLookupWarmForTest = () => sellerLookupWarm;
 async function prewarmSellerServe(origin) {
+  const turn = passTurns("serve-prewarm");
+  try { return await prewarmSellerServeNamed(origin, turn); } finally { turn.end(); }
+}
+async function prewarmSellerServeNamed(origin, turn) {
   const entry = cache.get(origin);
   const tools = entry?.tools;
   if (!Array.isArray(tools)) return;
   // Its slices are the shared background turn's (bgSliceUntil).
   let until = bgSliceUntil();
-  const tick = async () => { if (performance.now() >= until) { await nextTurn(); until = bgSliceUntil(); } };
+  const tick = async () => { if (performance.now() >= until) { turn.end(); await nextTurn(); turn.begin(); until = bgSliceUntil(); } };
   // The text the lookup screens (detailRowText of the rows sellerDetail
   // serves, the first SELLER_TOOLS_CAP), each read against the crawled row
   // the lookup pairs it with (the last stored row of its method and route).
@@ -14165,15 +14190,12 @@ const injectionVerdicts = keptAnswers(INJECTION_VERDICT_MAX);
  *  about 10 KB a stored row (scripts/test-crawl-cycle-alloc.js). The texts
  *  follow from the fields alone, so the verdict is the same either way. */
 const injectionKeyOf = (fields) => textDigest(fields.map((x) => (x == null ? "-" : `${x.length}:${x}`)).join("|"));
-// Computed here through the served row's own screen (listingFieldsFinding,
-// kept by text): rowFieldsInstruct is non-null exactly when it is, so the
-// served row's screen of the same row (screenListingForServe) reads the kept
-// verdict and no row is read twice.
+// Computed here through the served row's own verdict (servedListingVerdict,
+// its first reading kept by text): rowFieldsInstruct, in the pool, is the same
+// reading, so the served row's screen of the same row (screenListingForServe)
+// reads the kept verdict and no row is read twice.
 function screenedInjection(fields) {
-  return injectionVerdicts.read(injectionKeyOf(fields), () => {
-    const f = listingRowFields({ name: fields[0], description: fields[1], category: fields[2], slug: fields[3], route: fields[4], tags: fields.slice(5) });
-    return listingFieldsFinding(f.fields, f.shown, f.own, f.ids) !== null;
-  });
+  return injectionVerdicts.read(injectionKeyOf(fields), () => verdictKept(servedListingVerdict({ name: fields[0], description: fields[1], category: fields[2], slug: fields[3], route: fields[4], tags: fields.slice(5) }, { judge: listingFieldsFinding }))) === true;
 }
 // The fields computeToolStatics screens a row by (rowInstructionFields), and
 // the texts they are read as (rowInstructionTexts: its haystack, its slug
@@ -14231,6 +14253,10 @@ const rowChars = (row) => row.reduce((n, x) => n + (x == null ? 0 : x.length), 0
 // ROW_FIELD_READINGS in src/listing-screen-offload.js), so a job of fields
 // carries a fifth of the characters, and its message and its turn stay short.
 async function prescreenEntryInjection(v) {
+  const turn = passTurns("injection-prescreen");
+  try { return await prescreenEntryInjectionNamed(v, turn); } finally { turn.end(); }
+}
+async function prescreenEntryInjectionNamed(v, turn) {
   const rows = Array.isArray(v?.tools) ? v.tools.slice() : [];
   let batchChars = 0;
   for (const t of rows) batchChars += (typeof t?.description === "string" ? t.description.length : 0) + 64;
@@ -14243,7 +14269,7 @@ async function prescreenEntryInjection(v) {
   const texts = [], keys = [], taken = new Set();
   let until = bgSliceUntil();
   for (let i = 0; i < rows.length; i++) {
-    if ((i & 63) === 0 && i && performance.now() >= until) { await new Promise((r) => setImmediate(r)); until = bgSliceUntil(); }
+    if ((i & 63) === 0 && i && performance.now() >= until) { turn.end(); await new Promise((r) => setImmediate(r)); turn.begin(); until = bgSliceUntil(); }
     const t = rows[i];
     if (!t || typeof t !== "object") continue;
     let row;
@@ -14268,20 +14294,24 @@ async function prescreenEntryInjection(v) {
     // of its own, not the tail of the slice that built them nor of another
     // background pass's slice (a timer turn: the immediates queued beside it,
     // the drain's and the prewarm's slices, run in the loop's turn before it).
+    turn.end();
     await new Promise((r) => setTimeout(r, 0));
+    turn.begin();
     let found, timer = null;
     try {
+      const asked = injectionScreen("rowFieldsVerdict", texts.slice(from, to));
+      turn.end();
       found = await Promise.race([
-        injectionScreen("rowFieldsInstruct", texts.slice(from, to)),
+        asked,
         new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error("injection screen wait"), { statusCode: 503 })), injectionWaitMs); timer.unref?.(); }),
       ]);
     } catch { injectionOffloadStats.refused++; return; } // inline in the slices, as before
-    finally { clearTimeout(timer); }
+    finally { clearTimeout(timer); turn.begin(); }
     injectionOffloadStats.rowsSent += to - from;
     // Kept a slice at a time too.
     until = bgSliceUntil();
     for (let k = from; k < to; k++) {
-      if (((k - from) & 63) === 0 && k > from && performance.now() >= until) { await new Promise((r) => setImmediate(r)); until = bgSliceUntil(); }
+      if (((k - from) & 63) === 0 && k > from && performance.now() >= until) { turn.end(); await new Promise((r) => setImmediate(r)); turn.begin(); until = bgSliceUntil(); }
       if (injectionVerdicts.seed(keys[k], found[k - from])) injectionOffloadStats.seeded++;
     }
     from = to;
@@ -14983,6 +15013,30 @@ function routeIndexAddEntry(origin, v, from = 0, until = Infinity) {
  *  warm start, past the post-listen stall. Idempotent: a built index is a
  *  no-op here, and a later mutation still drains on the next query. */
 export function warmRouteIndex() { routeIndexSync({ sync: true }); return routeIdx.indexedTools; }
+// TEST ONLY: a test's inline build, its rows' injection verdicts read the way
+// production reads them. Production indexes through the drain, whose rows the
+// listing screen's pool reads first (prescreenEntryInjection); a test that
+// builds the index inline (warmRouteIndex) calls this after it, so its queries
+// meet kept verdicts as production's do, not each row read on a query's turn.
+// Every cached entry's rows go to the pool in batches of up to
+// INJECTION_BATCH_ROWS rows, sliced like the index's other background work.
+export async function _prescreenCacheRowsForTest() {
+  if (!injectionOffloadOn() || !isMainThread) return;
+  let batch = [], n = 0;
+  const send = async () => { if (!batch.length) return; const tools = batch; batch = []; n = 0; try { await prescreenEntryInjection({ tools }); } catch { /* read inline on first score */ } };
+  const turn = passTurns("injection-prescreen");
+  let until = bgSliceUntil();
+  for (const v of [...cache.values()]) {
+    if (performance.now() >= until) { turn.end(); await new Promise((r) => setImmediate(r)); turn.begin(); until = bgSliceUntil(); }
+    if (!v || typeof v !== "object" || !Array.isArray(v.tools) || prescreenedEntries.has(v)) continue;
+    prescreenedEntries.add(v);
+    for (const t of v.tools) batch.push(t);
+    n += v.tools.length;
+    if (n >= INJECTION_BATCH_ROWS) { turn.end(); await send(); turn.begin(); until = bgSliceUntil(); }
+  }
+  turn.end();
+  await send();
+}
 // A pool this small rebuilds inline (a few ms); a larger one is compacted in
 // the background, in slices, while the current index keeps answering.
 const ROUTE_INDEX_INLINE_REBUILD_MAX_TOOLS = 20000;
@@ -15239,6 +15293,35 @@ function localPoolFor(args) {
   return built;
 }
 
+// OUR OWN ROWS' STATICS, READ BEFORE THE FIRST QUERY. Every row of our
+// catalog is scored by every query that includes it, and its statics read
+// the served row's verdict (rowReadsAsInstruction) the first time: about
+// half a second for the whole catalog, which the first /api/route or site
+// search after a boot spent in its own turn and charged to the shared
+// discovery budget. The server reads them here once at boot, in background
+// slices, with the arguments its queries pass (indexCtx), so the pool's memo
+// is the one a query finds. A query that arrives while the pass runs waits
+// for it (routeQueryAsyncInThread) rather than reading the rest in its own
+// slices. Answers how many rows were read.
+let localStaticsWarm = null;
+export function warmLocalRouteStatics(args) {
+  const run = warmLocalRouteStaticsRun(args);
+  localStaticsWarm = run.catch(() => 0).finally(() => { if (localStaticsWarm === pending) localStaticsWarm = null; });
+  const pending = localStaticsWarm;
+  return run;
+}
+async function warmLocalRouteStaticsRun(args) {
+  const turn = passTurns("local-route-statics");
+  try {
+    const { pool } = localPoolFor(args);
+    let until = bgSliceUntil(), n = 0;
+    for (let i = 0; i < pool.length; i++) {
+      if (i && performance.now() >= until) { turn.end(); await new Promise((r) => setImmediate(r)); turn.begin(); until = bgSliceUntil(); }
+      try { void toolStatics(pool[i]).injected; n++; } catch { /* scored as before on the first query */ }
+    }
+    return n;
+  } finally { turn.end(); }
+}
 // Most rows one /api/route answer carries. A ranking, so a ceiling is right;
 // publishing it beside the rows is what stops the ceiling reading as the count.
 export const ROUTE_TOP_MAX = 25;
@@ -15383,6 +15466,9 @@ const yieldToLoop = () => new Promise((r) => setImmediate(r));
 let routeQueryViews = 0;
 export function _routeQueryStepsForTest(args) { return { steps: routeQuerySteps({ ...args, drainBacklog: false }), views: () => routeQueryViews }; }
 export async function routeQueryAsyncInThread(args, { sliceMs = 8, onBusy = null } = {}) {
+  // Our own rows' statics are being read at boot (warmLocalRouteStatics): wait
+  // for that pass, off this query's slices, rather than read them here.
+  if (localStaticsWarm && args?.include !== "external") await localStaticsWarm;
   // In this thread a backlog is scanned, never indexed inline (see routeIndexSync).
   const steps = routeQuerySteps({ ...args, drainBacklog: false });
   // A slice ends at sliceMs or at the shared background turn's bound,

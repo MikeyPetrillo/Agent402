@@ -29,11 +29,14 @@ import { writeFileStaged, readOwnFile, lockBeside, processStartOf } from "./stag
 const MICRO = 1_000_000;
 // How long a change waits for the lock in the call that makes it, how long a
 // retry waits, and how often one runs. A lock is held for one read and one
-// flushed write (milliseconds); a lock whose holder has stopped (its pid gone,
-// or reused by another process: the start time differs) is taken over at
-// once, one whose holder is alive never (however long it is paused), and one
-// that names no holder (an earlier version's) once it is older than
-// LOCK_STALE_MS (./staged-write.js lockBeside).
+// flushed write (milliseconds). By ./staged-write.js lockBeside, a lock whose
+// holder has stopped (its pid gone, or reused by another process: the start
+// time differs) is taken over at once; one whose holder is alive with a start
+// time that matches, never (however long it is paused); one whose live pid's
+// start time cannot be compared, once it is older than ten minutes
+// (LOCK_UNCOMPARED_STALE_MS) or dated in the future; and one that names no
+// holder (an earlier version's), once it is older than LOCK_STALE_MS or dated
+// in the future.
 const LOCK_WAIT_MS = 250;
 const RETRY_WAIT_MS = 50;
 const RETRY_EVERY_MS = 100;
@@ -184,8 +187,10 @@ export function psStartOf(pid) {
 export const lockStartOf = (pid) => processStartOf(pid, psStartOf);
 
 /** An exclusive lock beside `file` (`<file>.lock`), shared by every writer
- *  of it (./staged-write.js lockBeside: taken over only from a holder that
- *  has stopped, never from one that is alive); returns the release (its
+ *  of it (./staged-write.js lockBeside: taken over from a holder that has
+ *  stopped, never from a live one whose start time matches, and from a live
+ *  pid whose start time cannot be compared only after ten minutes, as the
+ *  comment above LOCK_WAIT_MS says); returns the release (its
  *  held() says whether the lock is still this hold's), or null when it
  *  cannot be taken inside `waitMs`. Never a release that holds nothing: a
  *  caller that gets null writes nothing. */

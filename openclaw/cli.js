@@ -18,7 +18,7 @@ import { startProxy, loadRoutes, DEFAULT_UPSTREAM, DEFAULT_MODEL_ALIAS } from ".
 import { capValue } from "./spend.js";
 import { providerModelsConfig, stripTrailingSlashes, defaultPrimary, AUTO_ID, OPENCLAW_MIN_INPUT_CHARS } from "./models.js";
 import { DEFAULT_PORT, PLUGIN_ID, PROVIDER_ID } from "./provider.js";
-import { writeFileStaged } from "./staged-write.js";
+import { writeFileStaged, readPlainFile } from "./staged-write.js";
 
 const args = process.argv.slice(2);
 const cmd = args[0] || "help";
@@ -128,7 +128,7 @@ async function main() {
     if (has("--write")) {
       let existing = {};
       if (existsSync(cfgPath)) {
-        try { existing = JSON.parse(readFileSync(cfgPath, "utf8")); }
+        try { existing = JSON.parse(readPlainFile(cfgPath, { encoding: "utf8" })); }
         catch { console.error(`${cfgPath} is not plain JSON (JSON5 comments?); not touching it. Merge this block by hand:`); out(JSON.stringify(block, null, 2)); return 2; }
       }
       mkdirSync(join(cfgPath, ".."), { recursive: true });

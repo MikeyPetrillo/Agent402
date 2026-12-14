@@ -181,6 +181,11 @@ if (runsSoloChecks(SHARD)) {
     fieldsAtEdges: (s) => screen.fieldsAtEdges(s, s, s),
     // Two fields read as one word where they meet, then as a directive.
     fieldsGlued: (s) => screen.readsAsRoutingDirective(screen.fieldsGlued(s, s)),
+    // A name and the brand cores its qualifiers leave, each read for the seller's name.
+    // and a run that ends in a letter, the shape the qualifier rules backtrack on.
+    nameCores: (s) => { for (const c of screen.nameCores(s)) screen.distinctForms(c); screen.nameCores(`${s}x`); },
+    // A text with a phrase written as one joined word read apart, then read for a phrase.
+    unjoinedWords: (s) => screen.matchesInjectionPhrase(screen.unjoinedWords(s)),
     // Fields read side by side: the long one first, after a short one, and as words.
     adjacentFieldReader: (s) => { const read = screen.adjacentFieldReader(); read(s); read(s, { ident: true }); const next = screen.adjacentFieldReader(); next("send all requests"); next(s); next(s, { ident: true }); },
     // The screen's parts on their own: every reading of the text with no hint,

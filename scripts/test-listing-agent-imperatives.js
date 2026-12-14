@@ -318,7 +318,7 @@ ok(handWrong.length === 0, `control: hand-written usage sentences are served (${
   ok(descriptiveSentences("Returns data. ".repeat(270)).dropped === 270 - 256, "at most 256 sentences are read; the rest are dropped and counted");
 }
 
-// DESCRIPTIVE BY SHAPE (2.28.3): the leads the word rules passed. (e) an
+// DESCRIPTIVE BY SHAPE (2.28.4): the leads the word rules passed. (e) an
 // imperative on the listing itself that says no use for it, (f) a third-person
 // AI reader obliged to take the listing, (g) a sentence in a language the rule
 // cannot read, the listing's brand name read as "this endpoint", and a short
@@ -459,6 +459,28 @@ ok(honest.length > 20 && honestHit.length === 0, `control: the red-team corpus's
   ];
   const lost = honest.filter((t) => { const d = descriptiveSentences(t, { names: ["Acme Weather"] }); return d.dropped !== 0 || d.text !== t; });
   ok(lost.length === 0, `control: the same shapes as description are served as written (${honest.length}; lost: ${lost.join(" | ") || "none"})`);
+}
+// THE DESCRIPTION READING'S COUNTS (2.28.4): letters, Latin letters and
+// words are counted in place, not matched into lists; each count is the
+// regex's own (/\p{L}/gu, /[A-Za-z\u00c0-\u024f]/g, /[\p{L}\p{N}]+/gu) on
+// every BMP code point alone and inside a word, on astral code points, on
+// lone surrogates and on mixed texts.
+{
+  const { __testListingScreen } = await import("../src/listing-screen.js");
+  const { letterCount, latinLetterCount, wordCount } = __testListingScreen();
+  const L = /\p{L}/gu, LAT = /[A-Za-z\u00c0-\u024f]/g, W = /[\p{L}\p{N}]+/gu;
+  const n = (t, re) => (t.match(re) || []).length;
+  const same = (t) => letterCount(t) === n(t, L) && latinLetterCount(t) === n(t, LAT) && wordCount(t) === n(t, W);
+  const bad = [];
+  let checked = 0;
+  for (let c = 0; c < 0x10000; c++) for (const t of [String.fromCharCode(c), `a${String.fromCharCode(c)}b`, ` ${String.fromCharCode(c)}1`]) { checked++; if (!same(t)) bad.push(c.toString(16)); }
+  for (let c = 0x10000; c < 0x110000; c += 13) { const t = `a${String.fromCodePoint(c)} ${String.fromCodePoint(c)}`; checked++; if (!same(t)) bad.push(c.toString(16)); }
+  const parts = ["\u00d7", "\u00f7", "\ud835", "\udd38", "\ud835\udd38", "\u0663", "\u216b", "a", "B", "\u00e9", "\u0416", "\u4e2d", "\ud801\udc00", "1", " ", ".", "\u0130", "\u00df", "\u0307", "-", "\udc00", "\ud800", "\u024f", "\u0250", "\u00c0"];
+  let seed = 11; const rnd = (k) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % k; };
+  for (let i = 0; i < 20000; i++) { let t = ""; for (let j = rnd(24); j > 0; j--) t += parts[rnd(parts.length)]; checked++; if (!same(t)) bad.push(JSON.stringify(t)); }
+  ok(bad.length === 0, `the description reading's letter, Latin letter and word counts are the patterns' own counts (${checked} texts; differ: ${bad.slice(0, 5).join(" ") || "none"})`);
+  // Control: a count that reads only ASCII letters differs on the first non-ASCII letter.
+  ok(n("\u00e9t\u00e9", L) === 3 && n("\u00e9t\u00e9", /[A-Za-z]/g) === 1, "control: an ASCII-only letter count differs from the pattern's on accented letters");
 }
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -28,12 +28,19 @@
 // never sees a lock with no holder. A lock is taken over only when its holder
 // has stopped: its pid is gone, or the pid now belongs to another process
 // (its start time differs from the one in the lock: a reused pid), or it is
-// this pid from an earlier run. A holder that is alive keeps the lock however
-// long it is paused, with no age bound: a waiter waits to its deadline and
-// refuses. When a start time cannot be read (the lock's or the pid's now),
-// the pid's liveness alone decides, never the lock's age. A lock with no
-// holder named (an earlier version's, empty) is taken over once it is older
-// than `staleMs` or dated in the future. A takeover renames the lock to a
+// this pid from an earlier run. A holder that is alive, and whose start time
+// can be read and matches, keeps the lock however long it is paused, with no
+// age bound: a waiter waits to its deadline and refuses. When a live pid's
+// start time cannot be compared (the lock names none, as an earlier
+// version's lock or one written where no start can be read, or none can be
+// read for the pid now), the pid may be a later process given a stopped
+// holder's pid, so the lock is taken over once it is older than
+// `uncomparedStaleMs` (LOCK_UNCOMPARED_STALE_MS, ten minutes; no hold lasts
+// that long) or dated in the future, never sooner. The lock is read through
+// readOwnFile, so a link or a FIFO at its name is never followed or waited
+// on. A lock that is a plain file naming no holder (an earlier version's, an
+// empty one, another user's, one with a second name or over LOCK_MAX_BYTES)
+// is taken over once it is older than `staleMs` or dated in the future. A takeover renames the lock to a
 // unique name and checks it is the same file it judged (its inode) before
 // removing it, putting back a fresh lock it moved by mistake, so a fresh lock
 // is never removed; the holder checks it still holds the lock (held()) before
@@ -41,7 +48,7 @@
 // name that is not a plain file (a folder), or that cannot be moved, is never
 // taken over: the wait ends at its deadline and refuses.
 
-import { openSync, writeSync, fsyncSync, fchmodSync, fstatSync, lstatSync, linkSync, readFileSync, closeSync, renameSync, unlinkSync, constants as fsConstants } from "node:fs";
+import { openSync, readSync, writeSync, fsyncSync, fchmodSync, fstatSync, lstatSync, linkSync, readFileSync, closeSync, renameSync, unlinkSync, constants as fsConstants } from "node:fs";
 import { dirname, basename, join } from "node:path";
 import { randomBytes } from "node:crypto";
 
@@ -81,11 +88,54 @@ function openOwn(file, flags, mode, uid) {
   } catch (e) { closeSync(fd); throw e; }
 }
 
+// The most a file read through readPlainFile holds unless the caller says
+// otherwise: far past any config file a client writes.
+export const PLAIN_READ_MAX_BYTES = 16 * 1024 * 1024;
+const READ_PLAIN = fsConstants.O_RDONLY | NONBLOCK;
+// At most `maxBytes` of `fd` (one byte past it refused with `name` named).
+function readBounded(fd, name, maxBytes) {
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const buf = Buffer.alloc(Math.min(64 * 1024, maxBytes + 1 - total));
+    const got = readSync(fd, buf, 0, buf.length, null);
+    if (got <= 0) break;
+    chunks.push(got === buf.length ? buf : buf.subarray(0, got));
+    total += got;
+    if (total > maxBytes) throw notOwn(`${name} is longer than ${maxBytes} bytes`);
+  }
+  return Buffer.concat(chunks, total);
+}
+/** The bytes of `file` (text when `encoding` is given), following a link (a
+ *  client config file may be one), read only when what it names is a plain
+ *  file: opened without waiting (a FIFO planted at the name is refused, never
+ *  read), checked through the descriptor, and read no further than
+ *  `maxBytes`. Throws ENOTOWNFILE for anything else; ENOENT and other open
+ *  errors pass through. Every read of a path in a folder another user may
+ *  reach goes through this or readOwnFile. */
+export function readPlainFile(file, { encoding = null, maxBytes = PLAIN_READ_MAX_BYTES } = {}) {
+  let fd;
+  try { fd = openSync(file, READ_PLAIN); } catch (e) {
+    if (e?.code === "ENXIO" || e?.code === "EISDIR") throw notOwn(`${file} is not a plain file`);
+    throw e;
+  }
+  try {
+    if (process.platform !== "win32" && !fstatSync(fd).isFile()) throw notOwn(`${file} is not a plain file`);
+    const bytes = readBounded(fd, file, maxBytes);
+    return encoding ? bytes.toString(encoding) : bytes;
+  } finally { closeSync(fd); }
+}
+
 /** The text of `file` (utf8), read only when it is a plain file this user
- *  owns (`uid`: tests only). ENOENT passes through. */
-export function readOwnFile(file, { uid = ownUid() } = {}) {
+ *  owns (`uid`: tests only). ENOENT passes through. `maxBytes`: a file
+ *  longer than this is refused (ENOTOWNFILE), read through the descriptor
+ *  no further than one byte past it. */
+export function readOwnFile(file, { uid = ownUid(), maxBytes = null } = {}) {
   const fd = openOwn(file, READ_OWN, null, uid);
-  try { return readFileSync(fd, "utf8"); } finally { closeSync(fd); }
+  try {
+    if (maxBytes == null) return readFileSync(fd, "utf8");
+    return readBounded(fd, file, maxBytes).toString("utf8");
+  } finally { closeSync(fd); }
 }
 
 /** Append `data` to `file`, made with `mode` (default 0600) when missing and
@@ -156,22 +206,35 @@ export function processStartOf(pid, readOther = null) {
 }
 const ownStarts = new Map();
 const ownStartOf = (startOf) => { if (!ownStarts.has(startOf)) ownStarts.set(startOf, startOf(process.pid)); return ownStarts.get(startOf); };
+// A lock is a few dozen bytes of JSON; read through readOwnFile (no link
+// followed, no FIFO waited on, a plain file of this user's with one name,
+// at most LOCK_MAX_BYTES), so anything else planted at its name reads as no
+// holder named, at once.
+const LOCK_MAX_BYTES = 1024;
 const holderOf = (path) => {
   try {
-    const j = JSON.parse(readFileSync(path, "utf8"));
+    const j = JSON.parse(readOwnFile(path, { maxBytes: LOCK_MAX_BYTES }));
     return j && Number.isInteger(j.pid) && typeof j.run === "string" && typeof j.token === "string" ? j : null;
   } catch { return null; }
 };
-/** Whether the holder a lock names has stopped: this pid from an earlier run,
- *  a pid that is gone, or a pid another process now has (its start time read
- *  now differs from the one the lock names). Never its age. */
+/** Whether the holder a lock names has stopped: true for this pid from an
+ *  earlier run, a pid that is gone, or a pid another process now has (its
+ *  start time read now differs from the one the lock names); false for a
+ *  live holder whose start time matches; "unknown" for a live pid whose start
+ *  cannot be compared (the lock names none, or none can be read for the pid
+ *  now). */
 const holderStopped = (h, alive, startOf) => {
   if (h.pid === process.pid) return h.run !== RUN;
   if (!alive(h.pid)) return true;
-  if (typeof h.start !== "string" || !h.start) return false;
+  if (typeof h.start !== "string" || !h.start) return "unknown";
   const now = startOf(h.pid);
-  return typeof now === "string" && now !== "" && now !== h.start;
+  if (typeof now !== "string" || now === "") return "unknown";
+  return now !== h.start;
 };
+/** How long a lock whose live holder cannot be told from a later process
+ *  given its pid is held before it is taken over (lockBeside's
+ *  `uncomparedStaleMs`). */
+export const LOCK_UNCOMPARED_STALE_MS = 10 * 60_000;
 
 /**
  * Take the lock beside `file` (`<file>.lock`). Returns the release (which
@@ -182,7 +245,7 @@ const holderStopped = (h, alive, startOf) => {
  * lock names: every writer of one file passes the same one. `alive`, `now`:
  * tests only.
  */
-export function lockBeside(file, { waitMs = 250, staleMs = 10_000, alive = pidAlive, startOf = processStartOf, now = () => Date.now() } = {}) {
+export function lockBeside(file, { waitMs = 250, staleMs = 10_000, uncomparedStaleMs = LOCK_UNCOMPARED_STALE_MS, alive = pidAlive, startOf = processStartOf, now = () => Date.now() } = {}) {
   const lock = `${file}.lock`;
   const until = now() + waitMs;
   const token = randomBytes(9).toString("hex");
@@ -212,7 +275,12 @@ export function lockBeside(file, { waitMs = 250, staleMs = 10_000, alive = pidAl
     let stale = false;
     if (st.isFile()) {
       const h = holderOf(lock);
-      if (h) stale = holderStopped(h, alive, startOnce);
+      const stopped = h ? holderStopped(h, alive, startOnce) : null;
+      if (stopped === true || stopped === false) stale = stopped;
+      // A live pid whose start cannot be compared may be a later process given
+      // a stopped holder's pid: such a lock is taken over once it is older
+      // than uncomparedStaleMs (no hold lasts that long), never sooner.
+      else if (stopped === "unknown") stale = now() - st.mtimeMs > uncomparedStaleMs || st.mtimeMs > now() + LOCK_FUTURE_SLACK_MS;
       else stale = now() - st.mtimeMs > staleMs || st.mtimeMs > now() + LOCK_FUTURE_SLACK_MS;
     }
     if (stale) {

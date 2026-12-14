@@ -25,17 +25,19 @@
 import { Worker, isMainThread } from "node:worker_threads";
 import { fileURLToPath } from "node:url";
 import * as listingScreen from "./listing-screen.js";
-import { servedFieldsReadAsInstruction, rowTextsInstruct, rowFieldsInstruct } from "./listing-text.js";
+import { servedFieldsReadAsInstruction, rowTextsInstruct, rowFieldsInstruct, rowFieldsVerdict } from "./listing-text.js";
+import { screenMppSellerText, mppSellerScreenWork, MPP_SCREEN_WORK_MAX } from "./mpp-seller-screen.js";
 import { createPoolAdmission, poolCaller } from "./pool-admission.js";
 import { threadEnv } from "./tools/child-env.js";
 import { trackWorker } from "./memory-stores.js"; // the memory read asks each pool thread for its heap
+import { timeSpan } from "./active-jobs.js";
 
 /** Characters of screen work read inline; more goes to the worker pool. */
 export const SCREEN_INLINE_MAX_CHARS = 8192;
 // The functions offered: each takes one text (servedFieldsReadAsInstruction: one
 // list of fields) and answers plain data. The worker offers the same table.
-const screen = { ...listingScreen, servedFieldsReadAsInstruction, rowTextsInstruct, rowFieldsInstruct };
-const NAMES = new Set(["looksLikeListingInjection", "matchesInjectionPhrase", "listingInjectionFinding", "servedFieldsReadAsInstruction", "rowTextsInstruct", "rowFieldsInstruct", "readsAsRoutingDirective"]);
+const screen = { ...listingScreen, servedFieldsReadAsInstruction, rowTextsInstruct, rowFieldsInstruct, rowFieldsVerdict, mppSellerScreen: screenMppSellerText };
+const NAMES = new Set(["looksLikeListingInjection", "matchesInjectionPhrase", "listingInjectionFinding", "servedFieldsReadAsInstruction", "rowTextsInstruct", "rowFieldsInstruct", "rowFieldsVerdict", "readsAsRoutingDirective", "mppSellerScreen"]);
 // The screen's own oversized rule: these answer a longer text at once.
 const OVERSIZED_AT_ONCE = new Set(["looksLikeListingInjection", "listingInjectionFinding"]);
 const OVERSIZED = 8000;
@@ -70,12 +72,17 @@ function unavailable(message) {
 
 // rowFieldsInstruct reads a row's fields as about five texts of their length
 // (listingFieldsTexts, src/listing-text.js: the fields joined, as clauses,
-// beside each other, and seam by seam, which holds most fields twice), so its
-// work is counted five times over.
-export const ROW_FIELD_READINGS = 5;
+// beside each other, and seam by seam, which holds most fields twice), then
+// its description's sentences joined and its envelope as served
+// (servedListingVerdict: about a third more, measured over the real listing
+// corpus), so its work is counted seven times over.
+export const ROW_FIELD_READINGS = 7;
 /** The characters of work `fn` does on `text`. */
 function costOf(fn, text) {
-  if (Array.isArray(text)) return text.reduce((n, f) => n + String(f ?? "").length, 0) * (fn === "rowFieldsInstruct" ? ROW_FIELD_READINGS : 1);
+  // One MPP seller's fields (src/mpp-seller-screen.js): its own work count;
+  // past its budget the screen answers oversized at once and counts nothing.
+  if (fn === "mppSellerScreen") { const w = mppSellerScreenWork(text); return w > MPP_SCREEN_WORK_MAX ? 0 : w; }
+  if (Array.isArray(text)) return text.reduce((n, f) => n + String(f ?? "").length, 0) * (fn === "rowFieldsInstruct" || fn === "rowFieldsVerdict" ? ROW_FIELD_READINGS : 1);
   const n = String(text || "").length;
   return OVERSIZED_AT_ONCE.has(fn) && n > OVERSIZED ? 0 : n;
 }
@@ -105,13 +112,15 @@ function goIdle(slot) {
 
 function spawnSlot() {
   const slot = { worker: trackWorker("listing-screen", new Worker(WORKER, { env: threadEnv(), resourceLimits: { maxOldGenerationSizeMb: HEAP_MB, maxYoungGenerationSizeMb: 32 } })), job: null, idleTimer: null };
-  slot.worker.on("message", (msg) => {
+  // A pool answer's turn (its settle, the next job's message) is named, so a
+  // long one says what it was (src/active-jobs.js).
+  slot.worker.on("message", (msg) => timeSpan("listing-screen-pool", () => {
     if (!slot.job || msg.id !== slot.job.id) return;
     if (msg.error) settle(slot, slot.job.reject, unavailable("The listing screen could not read this text on our side, so there is no verdict"));
     else settle(slot, slot.job.resolve, msg.results);
     goIdle(slot);
     pump();
-  });
+  }));
   const die = (message) => {
     settle(slot, slot.job?.reject, unavailable(message));
     retire(slot);
@@ -158,10 +167,12 @@ export async function screenTexts(fn, texts) {
   for (const t of list) chars += costOf(fn, t);
   // A list of fields holding a value that is not text is read here, as it is
   // (the worker would receive a copy, not the value).
-  const plainFields = list.every((t) => !Array.isArray(t) || t.every((f) => f == null || typeof f === "string"));
-  if (!isMainThread || chars <= inlineMax || list.length === 0 || !plainFields) return list.map((t) => screen[fn](t));
+  // An MPP seller (mppSellerScreen) is one plain record, sent as it is.
+  const record = fn === "mppSellerScreen";
+  const plainFields = record || list.every((t) => !Array.isArray(t) || t.every((f) => f == null || typeof f === "string"));
+  if (!isMainThread || chars <= inlineMax || list.length === 0 || !plainFields) return timeSpan("listing-screen-inline", () => list.map((t) => screen[fn](t)));
   // The screen reads String(text || ""), so the worker gets that string.
-  const sent = list.map((t) => (Array.isArray(t) ? t : String(t || "")));
+  const sent = list.map((t) => (record || Array.isArray(t) ? t : String(t || "")));
   const who = poolCaller();
   const admitted = admission.admit(queue, who, chars * 2);
   if (admitted.refused) throw unavailable(admitted.refused === "own" ? "The listing screen is busy with this caller's earlier texts; send this one once one of them is answered" : "The listing screen is busy, retry shortly");
@@ -171,7 +182,7 @@ export async function screenTexts(fn, texts) {
     let held = true;
     const done = (f) => (v) => { if (held) { held = false; admission.free(who); } f(v); };
     queue.push({ id: nextJobId++, fn, texts: sent, bytes: chars * 2, who, resolve: done(resolve), reject: done(reject), timer: null });
-    pump();
+    timeSpan("listing-screen-pool", pump);
   });
 }
 

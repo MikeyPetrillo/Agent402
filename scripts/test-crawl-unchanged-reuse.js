@@ -266,11 +266,8 @@ async function settle(o) {
   const ctx = { baseUrl: "https://agent402.tools", catalog: {}, prices: {}, network: "base", toolCount: 0, walletName: "w" };
   const query = () => idx.routeQuery({ query: "thing", top: 20, include: "external", ...ctx }).results.filter((r) => r.seller === O);
   const drain = async () => {
-    for (let i = 0; i < 20000; i++) {
-      await new Promise((r) => setImmediate(r));
-      const st = idx._routeIndexStatsForTest();
-      if (!st.pending && !st.partial && !st.rebuilding) return;
-    }
+    // Bounded by the clock, not a count of turns (scripts/lib/route-index-settle.js).
+    { const r = await (await import("./lib/route-index-settle.js")).routeIndexSettled(idx); if (!r.settled) throw new Error(`the route index did not settle in ${r.ms.toFixed(0)} ms: ${JSON.stringify(r.stats)}`); }
   };
   query(); await drain();
   const paid = cache.get(O).tools.filter((t) => t.paid !== false).length;
