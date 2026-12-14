@@ -7,6 +7,16 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
+## Unreleased
+
+### 2026-12-14 (Index removals proven by the origin)
+Index:
+- /crawler and /marketplace say that a request to remove an origin from the
+  index, move it to a slower cycle or stop buying from it is acted on only
+  with proof from the origin itself: an email from an address at the listed
+  domain, or a note we name in our reply, served on the origin. An issue on
+  our repository no longer asks for a removal.
+
 ## v2.28.4 - 2026-12-13
 
 ### 2026-12-13 (UK company register)

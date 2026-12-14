@@ -88,6 +88,13 @@ const WEBHOOK_PER_WALLET = priceWebhookMaxPerRegistrant();
 const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
+    date: "2026-12-14",
+    title: "Index removals proven by the origin",
+    items: [
+      "Index: /crawler and /marketplace say that a request to remove an origin from the index, move it to a slower cycle or stop buying from it is acted on only with proof from the origin itself: an email from an address at the listed domain, or a note we name in our reply, served on the origin. An issue on our repository no longer asks for a removal.",
+    ],
+  },
+  {
     date: "2026-12-13",
     title: "UK company register",
     shownWhen: companiesHouseEnabled,

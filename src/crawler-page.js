@@ -92,7 +92,7 @@ const SECTIONS = [
         ]
         : [["Daily budget", `This deployment sets no daily request budget per site.`]]),
       ["429 or 503", `A <code>429</code> or <code>503</code> answer pauses the crawl, the unpaid price checks and the MPP index's reads for that host until its <code>Retry-After</code>, or for ${esc(span(THROTTLE_DEFAULT_MS))} when it names no time, and never longer than ${esc(span(THROTTLE_MAX_MS))}. Your listing stays as it was while we wait.`],
-      ["Slower or stopped", `To be read less often, email us the origin and we will move it to a slower cycle (${esc(slowOriginIntervalLabel())}) in both indexes; your listing and purchases for paying callers continue as before. If our crawler is causing you a problem, email us and we will stop it. A <code>Disallow</code> for ${esc(ROBOTS_TOKEN)} stops every read above except the manifest and the unpaid price check, and needs no message from us.`],
+      ["Slower or stopped", `To be read less often, email us the origin from an address at its domain and we will move it to a slower cycle (${esc(slowOriginIntervalLabel())}) in both indexes; your listing and purchases for paying callers continue as before. If our crawler is causing you a problem, email us from an address at the domain and we will stop it. A <code>Disallow</code> for ${esc(ROBOTS_TOKEN)} stops every read above except the manifest and the unpaid price check, and needs no message from us.`],
     ],
     links: [["/robots.txt", "Our own robots.txt"], ["mailto:help@agent402.tools", "help@agent402.tools"]],
   },
@@ -110,13 +110,14 @@ const SECTIONS = [
     h: "Router purchases",
     p: [
       `When our router buys from a service for a paying caller, it pays the 402: a customer, not a crawl.`,
-      `<code>robots.txt</code> does not govern these: a purchase is a request for a service you priced, and declining one is up to your endpoint. If you would rather we did not buy from you, say so and we will stop.`,
+      `<code>robots.txt</code> does not govern these: a purchase is a request for a service you priced, and declining one is up to your endpoint. If you would rather we did not buy from you, email us from an address at your domain and we will stop.`,
     ],
   },
   {
     h: "Getting removed",
     p: [
-      `Email <a href="mailto:help@agent402.tools">help@agent402.tools</a> from an address at the domain, or open an issue, and we will remove the origin from the index and stop crawling it. We do not require a reason.`,
+      `Email <a href="mailto:help@agent402.tools">help@agent402.tools</a> from an address at the listed domain and we will remove the origin from the index and stop crawling it. We do not require a reason.`,
+      `We act on a request to remove an origin, or to move it to a slower cycle, only with proof that it comes from the origin itself: an email from an address at the listed domain, or, when no such address can write to us, a note we name in our reply, served on the origin. A request from anywhere else, an issue on our repository included, does not change a listing.`,
       `A robots.txt rule limits what the crawler reads from the next cycle on, but it does not remove a listing: the row stays with what we last read.`,
     ],
   },
