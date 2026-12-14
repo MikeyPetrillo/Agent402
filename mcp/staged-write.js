@@ -3,7 +3,8 @@
 // beside it under a random name, created exclusively (never an existing file,
 // never through a symbolic link) with the file's mode, written and flushed
 // through the descriptor, then renamed over the file (a rename replaces a
-// link, never follows it). A failed write removes its own temp file and
+// link, never follows it), so a process killed at any point leaves the old
+// file or the new one whole. A failed write removes its own temp file and
 // leaves the file as it was.
 //
 // Every writer in this package that stages a file uses this helper
@@ -39,18 +40,23 @@
 // that long) or dated in the future, never sooner. The lock is read through
 // readOwnFile, so a link or a FIFO at its name is never followed or waited
 // on. A lock that is a plain file naming no holder (an earlier version's, an
-// empty one, another user's, one with a second name or over LOCK_MAX_BYTES)
-// is taken over once it is older than `staleMs` or dated in the future. A takeover renames the lock to a
-// unique name and checks it is the same file it judged (its inode) before
-// removing it, putting back a fresh lock it moved by mistake, so a fresh lock
-// is never removed; the holder checks it still holds the lock (held()) before
+// empty one, another user's, or over LOCK_MAX_BYTES)
+// is taken over once it is older than `staleMs` or dated in the future. A
+// lock read while it has a second name (the moment between the link that
+// makes it and the removal of its temp name) is read as the holder it names.
+// A takeover never moves or removes whatever is at the lock's name: it makes
+// a claim on the one lock it judged (`<file>.lock.claim-<id>-<n>`, made whole,
+// failing when another waiter made it first), reads the lock again, and
+// removes it only when it is still the lock judged (lockBeside below), so two
+// waiters that judged one lock stale never both take it, and a fresh lock is
+// never removed. The holder checks it still holds the lock (held()) before
 // it writes, and a release removes only its own lock. Anything at the lock's
-// name that is not a plain file (a folder), or that cannot be moved, is never
-// taken over: the wait ends at its deadline and refuses.
+// name that is not a plain file (a folder), or that cannot be removed, is
+// never taken over: the wait ends at its deadline and refuses.
 
 import { openSync, readSync, writeSync, fsyncSync, fchmodSync, fstatSync, lstatSync, linkSync, readFileSync, closeSync, renameSync, unlinkSync, constants as fsConstants } from "node:fs";
 import { dirname, basename, join } from "node:path";
-import { randomBytes } from "node:crypto";
+import { randomBytes, createHash } from "node:crypto";
 
 const NOFOLLOW = fsConstants.O_NOFOLLOW || 0;
 const NONBLOCK = fsConstants.O_NONBLOCK || 0;
@@ -68,7 +74,7 @@ const writeAll = (fd, data) => {
 /** `file` opened with `flags`, checked through its descriptor: a plain file
  *  owned by `uid`. Throws ENOTOWNFILE for a link, a FIFO, a folder or another
  *  user's file; ENOENT and other open errors pass through. */
-function openOwn(file, flags, mode, uid) {
+function openOwn(file, flags, mode, uid, links = false) {
   let fd;
   try { fd = mode == null ? openSync(file, flags) : openSync(file, flags, mode); } catch (e) {
     // ELOOP (EMLINK on some systems): the name is a link. ENXIO: a FIFO with
@@ -82,7 +88,7 @@ function openOwn(file, flags, mode, uid) {
       const st = fstatSync(fd);
       if (!st.isFile()) throw notOwn(`${file} is not a plain file`);
       if (uid != null && st.uid !== uid) throw notOwn(`${file} belongs to another user`);
-      if (st.nlink !== 1) throw notOwn(`${file} has another name (a hard link), not a file this package wrote`);
+      if (st.nlink !== 1 && !links) throw notOwn(`${file} has another name (a hard link), not a file this package wrote`);
     }
     return fd;
   } catch (e) { closeSync(fd); throw e; }
@@ -129,9 +135,11 @@ export function readPlainFile(file, { encoding = null, maxBytes = PLAIN_READ_MAX
 /** The text of `file` (utf8), read only when it is a plain file this user
  *  owns (`uid`: tests only). ENOENT passes through. `maxBytes`: a file
  *  longer than this is refused (ENOTOWNFILE), read through the descriptor
- *  no further than one byte past it. */
-export function readOwnFile(file, { uid = ownUid(), maxBytes = null } = {}) {
-  const fd = openOwn(file, READ_OWN, null, uid);
+ *  no further than one byte past it. `links`: a file with a second name is
+ *  read too (only a read, never a write or a mode change, goes through one:
+ *  the lock and its claims carry a second name while they are made). */
+export function readOwnFile(file, { uid = ownUid(), maxBytes = null, links = false } = {}) {
+  const fd = openOwn(file, READ_OWN, null, uid, links);
   try {
     if (maxBytes == null) return readFileSync(fd, "utf8");
     return readBounded(fd, file, maxBytes).toString("utf8");
@@ -140,13 +148,26 @@ export function readOwnFile(file, { uid = ownUid(), maxBytes = null } = {}) {
 
 /** Append `data` to `file`, made with `mode` (default 0600) when missing and
  *  set to it through the descriptor; refused unless it is a plain file this
- *  user owns. */
-export function appendOwnFile(file, data, { mode = 0o600, uid = ownUid() } = {}) {
+ *  user owns. `sync`: flushed to disk (the file, and the folder when the
+ *  file was made) before this returns. */
+export function appendOwnFile(file, data, { mode = 0o600, uid = ownUid(), sync = false } = {}) {
   const fd = openOwn(file, APPEND_OWN, mode, uid);
+  let made = false;
   try {
     if (process.platform !== "win32") fchmodSync(fd, mode);
+    made = sync && fstatSync(fd).size === 0;
     writeAll(fd, data);
+    if (sync) fsyncSync(fd);
   } finally { closeSync(fd); }
+  if (made) syncFolderOf(file);
+}
+
+/** Flush the folder holding `file` (its new or renamed entry), where a folder
+ *  can be opened for that; a folder that cannot is left to the system. */
+function syncFolderOf(file) {
+  if (process.platform === "win32") return;
+  let fd = null;
+  try { fd = openSync(dirname(file), fsConstants.O_RDONLY | (fsConstants.O_DIRECTORY || 0)); fsyncSync(fd); } catch { /* left to the system */ } finally { if (fd !== null) { try { closeSync(fd); } catch { /* closed */ } } }
 }
 
 /** The random temp name beside `file`: `.<name>.<24 hex>.tmp`. */
@@ -213,7 +234,11 @@ const ownStartOf = (startOf) => { if (!ownStarts.has(startOf)) ownStarts.set(sta
 const LOCK_MAX_BYTES = 1024;
 const holderOf = (path) => {
   try {
-    const j = JSON.parse(readOwnFile(path, { maxBytes: LOCK_MAX_BYTES }));
+    // A second name is read too: a lock (and a claim) is made by linking a
+    // whole temp file to its name and then removing the temp, so for a moment
+    // it has two; judged as naming no holder then, a live holder's lock could
+    // be taken over by age.
+    const j = JSON.parse(readOwnFile(path, { maxBytes: LOCK_MAX_BYTES, links: true }));
     return j && Number.isInteger(j.pid) && typeof j.run === "string" && typeof j.token === "string" ? j : null;
   } catch { return null; }
 };
@@ -236,6 +261,33 @@ const holderStopped = (h, alive, startOf) => {
  *  `uncomparedStaleMs`). */
 export const LOCK_UNCOMPARED_STALE_MS = 10 * 60_000;
 
+
+// Made whole: `content` written to a temp file beside `path`, then linked to
+// `path` (which fails when something is there). "made", "exists" or "error".
+function makeWhole(path, content) {
+  const tmp = stagingPathOf(path);
+  let r = "error";
+  try {
+    const fd = openSync(tmp, CREATE_NEW, 0o600);
+    try { writeAll(fd, content); } finally { closeSync(fd); }
+    try { linkSync(tmp, path); r = "made"; } catch (e) { r = e?.code === "EEXIST" ? "exists" : "error"; }
+  } catch { r = "error"; }
+  try { unlinkSync(tmp); } catch { /* not there */ }
+  return r;
+}
+// What one lock is, as judged: its holder (pid, run and the hold's nonce,
+// new for every hold), or for a lock that names none its file (device, inode,
+// size and time), as a short hex name.
+const lockIdOf = (h, st) => createHash("sha256").update(h ? `h:${h.pid}:${h.run}:${h.token}` : `f:${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}`).digest("hex").slice(0, 24);
+const lockIdNow = (lock) => {
+  let st;
+  try { st = lstatSync(lock); } catch { return null; }
+  return st.isFile() ? lockIdOf(holderOf(lock), st) : null;
+};
+// The most claims one judged lock gets: one per claimant that stopped while
+// taking it over, so past this something else is wrong and the wait refuses.
+const CLAIMS_MAX = 16;
+
 /**
  * Take the lock beside `file` (`<file>.lock`). Returns the release (which
  * carries held(): whether this hold still owns the lock), or null when it
@@ -244,6 +296,19 @@ export const LOCK_UNCOMPARED_STALE_MS = 10 * 60_000;
  * start time is read, by the holder for itself and by a waiter for the pid a
  * lock names: every writer of one file passes the same one. `alive`, `now`:
  * tests only.
+ *
+ * A lock judged stale is taken over through a claim on that one lock, never
+ * by moving whatever is at the lock's name: `<file>.lock.claim-<id>-<n>`,
+ * made whole (it fails when that name is there), where <id> names the lock
+ * judged (lockIdOf) and <n> counts claimants. The claimant reads the lock
+ * again and removes it only when it is still the lock judged, then removes
+ * the claims on it, and makes its own lock as any waiter does. Two waiters
+ * that judged one lock stale cannot both remove it: one makes claim <n>, the
+ * other finds it there and waits (a claim's claimant is judged as a holder
+ * is; only one that has stopped is passed, to claim <n+1>). A waiter whose
+ * judgment is out of date (the lock it judged was already replaced by a
+ * fresh one) finds a lock of another id when it reads again and removes
+ * nothing, so a fresh lock is never removed or moved by a takeover.
  */
 export function lockBeside(file, { waitMs = 250, staleMs = 10_000, uncomparedStaleMs = LOCK_UNCOMPARED_STALE_MS, alive = pidAlive, startOf = processStartOf, now = () => Date.now() } = {}) {
   const lock = `${file}.lock`;
@@ -258,44 +323,53 @@ export function lockBeside(file, { waitMs = 250, staleMs = 10_000, uncomparedSta
   const held = () => { const h = holderOf(lock); return Boolean(h && h.token === token && h.run === RUN && h.pid === process.pid); };
   const release = () => { if (held()) { try { unlinkSync(lock); } catch { /* gone */ } } };
   release.held = held;
+  // Whether the file at `path` (a lock or a claim, lstat `st`) is stale: its
+  // holder has stopped, or by its age when that cannot be told.
+  const staleAt = (path, st, h = holderOf(path)) => {
+    const stopped = h ? holderStopped(h, alive, startOnce) : null;
+    if (stopped === true || stopped === false) return stopped;
+    // A live pid whose start cannot be compared may be a later process given
+    // a stopped holder's pid: taken over once older than uncomparedStaleMs
+    // (no hold lasts that long), never sooner.
+    const bound = stopped === "unknown" ? uncomparedStaleMs : staleMs;
+    return now() - st.mtimeMs > bound || st.mtimeMs > now() + LOCK_FUTURE_SLACK_MS;
+  };
+  // Take over the lock judged stale as `id`: true when it was removed here.
+  const takeOver = (id) => {
+    const claimOf = (n) => `${lock}.claim-${id}-${n}`;
+    for (let n = 1; n <= CLAIMS_MAX; n++) {
+      const r = makeWhole(claimOf(n), JSON.stringify({ ...mine, token: randomBytes(9).toString("hex") }));
+      if (r === "error") return false;
+      if (r === "exists") {
+        let cst = null;
+        try { cst = lstatSync(claimOf(n)); } catch (e) { if (e?.code === "ENOENT") { n--; continue; } return false; }
+        if (cst.isFile() && staleAt(claimOf(n), cst)) continue;
+        return false;
+      }
+      let removed = false;
+      try {
+        if (lockIdNow(lock) === id) { try { unlinkSync(lock); removed = true; } catch { /* left: the wait goes on */ } }
+      } finally {
+        // The lock judged is gone (removed here, or replaced before this read):
+        // no claim on it can remove anything, so they all go.
+        for (let k = 1; k <= n; k++) { try { unlinkSync(claimOf(k)); } catch { /* gone */ } }
+      }
+      return removed;
+    }
+    return false;
+  };
   for (;;) {
-    // Made whole: a temp file with the holder in it, linked to the lock's name.
-    const tmp = stagingPathOf(lock);
-    let linked = false;
-    try {
-      const fd = openSync(tmp, CREATE_NEW, 0o600);
-      try { writeAll(fd, JSON.stringify(mine)); } finally { closeSync(fd); }
-      try { linkSync(tmp, lock); linked = true; } catch (e) { if (e?.code !== "EEXIST") { try { unlinkSync(tmp); } catch { /* not there */ } return null; } }
-    } catch { try { unlinkSync(tmp); } catch { /* not there */ } return null; }
-    try { unlinkSync(tmp); } catch { /* not there */ }
-    if (linked) return release;
+    const made = makeWhole(lock, JSON.stringify(mine));
+    if (made === "made") return release;
+    if (made === "error") return null;
     // A lock is there: judged by its holder, or by its age when none is named.
     let st = null;
     try { st = lstatSync(lock); } catch (e) { if (e?.code === "ENOENT") continue; return null; }
-    let stale = false;
-    if (st.isFile()) {
-      const h = holderOf(lock);
-      const stopped = h ? holderStopped(h, alive, startOnce) : null;
-      if (stopped === true || stopped === false) stale = stopped;
-      // A live pid whose start cannot be compared may be a later process given
-      // a stopped holder's pid: such a lock is taken over once it is older
-      // than uncomparedStaleMs (no hold lasts that long), never sooner.
-      else if (stopped === "unknown") stale = now() - st.mtimeMs > uncomparedStaleMs || st.mtimeMs > now() + LOCK_FUTURE_SLACK_MS;
-      else stale = now() - st.mtimeMs > staleMs || st.mtimeMs > now() + LOCK_FUTURE_SLACK_MS;
-    }
-    if (stale) {
+    // Anything at the lock's name that is not a plain file is never taken over.
+    const h = st.isFile() ? holderOf(lock) : null;
+    if (st.isFile() && staleAt(lock, st, h)) {
       if (now() >= until) return null;
-      // Moved aside under a unique name, then checked to be the lock judged.
-      const aside = stagingPathOf(`${lock}.stale`);
-      let moved = false;
-      try { renameSync(lock, aside); moved = true; } catch (e) { if (e?.code !== "ENOENT") return null; }
-      if (moved) {
-        let same = false;
-        try { const a = lstatSync(aside); same = a.ino === st.ino && a.dev === st.dev; } catch { same = false; }
-        if (!same) { try { linkSync(aside, lock); } catch { /* another lock is there: its holder's held() says it lost */ } }
-        try { unlinkSync(aside); } catch (e) { if (e?.code !== "ENOENT") return null; }
-      }
-      continue;
+      if (takeOver(lockIdOf(h, st))) continue;
     }
     if (now() >= until) return null;
     sleepSync(1 + Math.floor(Math.random() * 8));
