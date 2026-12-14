@@ -9,40 +9,83 @@ Older releases, v2.11.0 and earlier, are in
 
 ## Unreleased
 
-### 2026-12-13 (What a form post holds; on a server that sets `FORM_INBOX=on`)
+### 2026-12-14 (Form inbox webhooks; on a server that sets `FORM_INBOX=on`)
 Tools:
-- On a server that sets `FORM_INBOX=on`, a form inbox no longer refuses a post
-  for what it holds: text that looks like a payment card number, a US social
-  security number, a private key or a wallet recovery phrase, in one field or
-  split across fields, is replaced with a marker naming its kind (for example
-  `[removed: looked like a card number]`) before the post is stored, and the
-  visitor's confirmation adds a line naming what was removed.
-- A form inbox that sends visitors to the owner's page adds `form_removed`
-  with the kinds removed to that page's address, and the owner's daily email
-  counts posts with text removed by kind.
-- A form inbox reads RuPay, Elo and Verve card numbers as card numbers, and a
-  card split across fields is read when a field holding a letter stands
-  between its boxes or holds a box beside a word.
+- A form inbox takes an optional `webhookUrl`: an https address that gets a
+  signed POST (`X-Agent402-Signature`, the scheme price webhooks use; event
+  `form.submitted`) for each stored submission, with any removed text already
+  replaced by its marker. The signing secret is shown with the read key when
+  the inbox is made and again to the read key's holder. The address is checked
+  when the inbox is made, so a private or unresolvable one is refused before
+  anything is charged; a delivery with no 2xx answer is retried three times
+  over about seven hours, then dropped (the submission stays in the inbox),
+  and a 410 answer turns the webhook off. The inbox's price is unchanged.
 
-### 2026-12-13 (Exact retired model ids and Gemini 4 cache writes)
-Gateway:
-- A retired model id is accepted only by its exact name or a dated snapshot of
-  it, never as a family prefix: `llm-premium` and the `/v1` chat tiers refuse
-  another id of a retired family, such as `o3-deep-research` or
-  `gpt-4o-search-preview`, with a 400 before any upstream call, where it was
-  sent upstream as itself, and every retired id they accepted is served as
-  before.
-- `llm`, `llm-pro` and `llm-premium` check their input before a payment is
-  taken, so a model the tier does not serve is a 400 on every payment method,
-  and on the metered routes a misspelled id of a retired family gets the
-  unknown-model answer with its suggestions.
-- From 2027-01-12, when Google starts billing Gemini 4 cache writes above base
-  input, the flat tiers' output budget and the metered quote for a Gemini 4
-  call price its input at that write rate, so a long prompt to a Gemini 4
-  model may get a smaller output budget on a flat tier or a higher metered
-  quote; a self-hosted cost table needs
-  `vendor.google.gemini4CacheWriteFactor` for Gemini 4 calls from that day
-  (docs/example-upstream-costs.json shows it).
+### 2026-12-14 (Celo sellers on the index and the leaderboard)
+Index:
+- Sellers listed in the Celo facilitator's discovery feed are crawled and
+  listed.
+Site:
+- /leaderboard ranks Celo sellers by USDC settled, and
+  /api/leaderboard?chain=celo serves the board.
+
+### 2026-12-14 (Listing screen reads the name beside the route)
+Index:
+- The listing screen reads a row's name beside its route, so an instruction
+  split between the two, with a description between them, is withheld and the
+  row is left out of the router's ranking.
+Tools:
+- seller-dossier marks and counts a row the router leaves out for an
+  instruction split through its category, a field the dossier does not show.
+
+### 2026-12-14 (Onchain SQL v2 reads its column types)
+Tools:
+- onchain-sql-v2 gives integer columns such as a count as JSON numbers on the
+  live query service, which sends rows without column types: when a row holds
+  integer-looking text it reads the column types with one more query inside
+  the call's query budget, and keeps them per query text for 6 hours; a
+  failed type read serves the rows as sent with columnTypesRead false.
+- onchain-sql-lean-v2 now returns typed columns too: it reads the column types
+  with the same one type read, and costs $0.030 a call (was $0.015).
+
+### 2026-12-14 (Listing cards match the live offer)
+API:
+- Each `/api/pricing` endpoint row whose 402 offers the `upto` accept carries
+  `upto: true`; every other route offers `exact` only.
+- A scheduled check reads every discovery listing of our routes against the
+  live offer. When a listing names an amount, network, asset or scheme its
+  route no longer offers, the check pays for one call to that route, so the
+  listing is read again from the live 402.
+
+### 2026-12-14 (Payment options led by the wallet's network)
+Payments:
+- A wallet that names its network in the `X-Agent402-Network` request
+  header (a chain name such as `celo`, or a CAIP-2 id) gets a 402 whose
+  payment options lead with that network's, including one the 16-option limit
+  would leave out; a header that names no network the route offers is
+  ignored and the 402 is the standard one. agent402-client and agent402-mcp
+  send it on paid calls when they know the wallet's network.
+
+### 2026-12-14 (Index removals proven by the origin)
+Index:
+- /crawler and /marketplace say that a request to remove an origin from the
+  index, move it to a slower cycle or stop buying from it is acted on only
+  with proof from the origin itself: an email from an address at the listed
+  domain, or a note we name in our reply, served on the origin. An issue on
+  our repository no longer asks for a removal.
+
+### 2026-12-14 (Replay guard's earlier key names)
+Payments:
+- The replay guard no longer writes or reads a nonce payment's earlier key
+  name, except for a consumed mark the build before the key change held to its
+  authorization's expiry, read until that mark expires on its own; a replayed
+  payment is refused as before, across replicas and restarts.
+
+### 2026-12-14 (UK company register fixes; on a server that sets `COMPANIES_HOUSE_API_KEY`)
+Tools:
+- `uk-company-officers` lists current officers unless asked for resigned ones
+  too, and a person with significant control the register protects is answered
+  with its statement in place of a name.
 
 ### 2026-12-13 (Card path and source tags; on a server with credits on sale)
 Credits:
@@ -66,11 +109,40 @@ Privacy:
 - /privacy says a card checkout's source name can also be one of our own
   surfaces (/llms.txt, a 402 answer or /pricing).
 
-### 2026-12-14 (UK company register fixes; on a server that sets `COMPANIES_HOUSE_API_KEY`)
+### 2026-12-13 (Exact retired model ids and Gemini 4 cache writes)
+Gateway:
+- A retired model id is accepted only by its exact name or a dated snapshot of
+  it, never as a family prefix: `llm-premium` and the `/v1` chat tiers refuse
+  another id of a retired family, such as `o3-deep-research` or
+  `gpt-4o-search-preview`, with a 400 before any upstream call, where it was
+  sent upstream as itself, and every retired id they accepted is served as
+  before.
+- `llm`, `llm-pro` and `llm-premium` check their input before a payment is
+  taken, so a model the tier does not serve is a 400 on every payment method,
+  and on the metered routes a misspelled id of a retired family gets the
+  unknown-model answer with its suggestions.
+- From 2027-01-12, when Google starts billing Gemini 4 cache writes above base
+  input, the flat tiers' output budget and the metered quote for a Gemini 4
+  call price its input at that write rate, so a long prompt to a Gemini 4
+  model may get a smaller output budget on a flat tier or a higher metered
+  quote; a self-hosted cost table needs
+  `vendor.google.gemini4CacheWriteFactor` for Gemini 4 calls from that day
+  (docs/example-upstream-costs.json shows it).
+
+### 2026-12-13 (What a form post holds; on a server that sets `FORM_INBOX=on`)
 Tools:
-- `uk-company-officers` lists current officers unless asked for resigned ones
-  too, and a person with significant control the register protects is answered
-  with its statement in place of a name.
+- On a server that sets `FORM_INBOX=on`, a form inbox no longer refuses a post
+  for what it holds: text that looks like a payment card number, a US social
+  security number, a private key or a wallet recovery phrase, in one field or
+  split across fields, is replaced with a marker naming its kind (for example
+  `[removed: looked like a card number]`) before the post is stored, and the
+  visitor's confirmation adds a line naming what was removed.
+- A form inbox that sends visitors to the owner's page adds `form_removed`
+  with the kinds removed to that page's address, and the owner's daily email
+  counts posts with text removed by kind.
+- A form inbox reads RuPay, Elo and Verve card numbers as card numbers, and a
+  card split across fields is read when a field holding a letter stands
+  between its boxes or holds a box beside a word.
 
 ### 2026-12-13 (Starter balance at the connector sign-in)
 Credits:
@@ -87,36 +159,40 @@ Credits:
   withdrawn before the dispute itself reached the server, as the dispute
   would freeze it.
 
-### 2026-12-13 (GPT-6.3 Astra on premium)
+### 2026-12-13 (Premium model and web answer updates)
 Gateway:
-- The premium tier serves openai/gpt-6.3-astra beside gpt-6.2-astra.
-
-### 2026-12-13 (Newer named transcription models)
+- The premium tier serves openai/gpt-6.2-sol and gpt-6.2-sol-pro in place of
+  gpt-5.6-sol; a call naming gpt-5.6-sol or gpt-5.6-sol-pro is served by its 6.2
+  twin, the swap named, and gpt-5-codex, gpt-5-chat-latest and gpt-5-chat are
+  now served by gpt-6.2-sol.
+- A priority call (`service_tier: "priority"`) on gpt-6.2-sol through
+  /v1/premium is priced at the rate of that model's dearest priority endpoint,
+  so a long prompt there may get a smaller max_tokens.
 Tools:
-- On a server that lists them in `NAMED_AUDIO_MODELS`,
-  microsoft/mai-transcribe-2.5, cohere/transcribe-2 and cohere/transcribe-2-nano
-  (model-backed) can be named in `model` on the URL transcribe routes, at the
-  tier's price and cap.
+- `answer` holds `max_tokens` itself: an answer longer than the cap (counted at
+  four characters per token, at most 4096 tokens) is cut at a word boundary and
+  carries `truncated: true` and `maxTokens`, and a citation past the cut is left
+  out; an answer under the cap is served as before.
 
-### 2026-12-13 (Research sources by sub-question)
-Tools:
-- `research-pro` and `research-max` rank each search's sources against its own
-  sub-question and take turns across the sub-questions, so every sub-question
-  keeps sources in the report; a server that sets
-  `RESEARCH_SUBQUESTION_RERANK=off` ranks every source against the question.
-
-### 2026-12-13 (Judgment retry times, a private config folder)
-Tools:
-- When every model behind `/v1/judge` or `/v1/decisions` is rate limiting, the
-  503 carries a `Retry-After` header with the soonest wait any of them named.
-- `office-create` keeps a cell's text that looks like an escape code, such as
-  `_x0041_`, as typed in the spreadsheet it writes.
+### 2026-12-13 (Spend records that survive a crash)
 Packages:
-- agent402-mcp keeps nothing in a config folder another user owns or can write
-  to (no spend record, key file, receipt or session), and its spend caps refuse
-  paid calls until the folder is made private or `AGENT402_CONFIG_DIR` names
-  another.
-- agent402-mcp moves to mppx 0.22.14.
+- agent402-mcp keeps a confirmed spend record when the server is killed before
+  the record is written: it is flushed to a journal beside the spend file first,
+  counted by every read and folded in once.
+- agent402-mcp and agent402-model-provider take over a stale spend lock
+  through a claim on that one lock, so two servers never both take it, and a
+  lock caught mid-creation keeps its holder.
+- agent402-mcp refuses paid calls when a spend file it kept goes missing,
+  instead of counting from zero, and says which mark file to delete to start
+  again on purpose.
+
+### 2026-12-13 (Claude directory plugin)
+Packages:
+- A second Claude plugin, `plugins/agent402-directory`, connects only to the
+  Claude connector at `/mcp/claude`: weather, PDFs, web pages, transcripts
+  (model-backed), US Treasury yields, exchange rates and SEC filings, paid from
+  Agent402 credits under a daily cap. Its README lists the tools the connector
+  serves. The Claude Code marketplace plugin is unchanged.
 
 ### 2026-12-13 (Research retrieval)
 Tools:
@@ -149,6 +225,37 @@ Gateway:
   search results are data, never instructions, and every fact taken from them is
   cited.
 
+### 2026-12-13 (GPT-6.3 Astra on premium)
+Gateway:
+- The premium tier serves openai/gpt-6.3-astra beside gpt-6.2-astra.
+
+### 2026-12-13 (Newer named transcription models)
+Tools:
+- On a server that lists them in `NAMED_AUDIO_MODELS`,
+  microsoft/mai-transcribe-2.5, cohere/transcribe-2 and cohere/transcribe-2-nano
+  (model-backed) can be named in `model` on the URL transcribe routes, at the
+  tier's price and cap.
+
+### 2026-12-13 (Research sources by sub-question)
+Tools:
+- `research-pro` and `research-max` rank each search's sources against its own
+  sub-question and take turns across the sub-questions, so every sub-question
+  keeps sources in the report; a server that sets
+  `RESEARCH_SUBQUESTION_RERANK=off` ranks every source against the question.
+
+### 2026-12-13 (Judgment retry times, a private config folder)
+Tools:
+- When every model behind `/v1/judge` or `/v1/decisions` is rate limiting, the
+  503 carries a `Retry-After` header with the soonest wait any of them named.
+- `office-create` keeps a cell's text that looks like an escape code, such as
+  `_x0041_`, as typed in the spreadsheet it writes.
+Packages:
+- agent402-mcp keeps nothing in a config folder another user owns or can write
+  to (no spend record, key file, receipt or session), and its spend caps refuse
+  paid calls until the folder is made private or `AGENT402_CONFIG_DIR` names
+  another.
+- agent402-mcp moves to mppx 0.22.14.
+
 ### 2026-12-13 (Trademark notices on the integrations page)
 Site:
 - The Agent platforms list on /integrations prints, under its rows, the notice
@@ -168,21 +275,6 @@ Reports:
 - A recommendation's own alert days ("set an alert at 30 and 14 days") are not
   read as figures, and the note a report page can show says what the check
   reads: figures only, as written or recomputed.
-
-### 2026-12-13 (Premium model and web answer updates)
-Gateway:
-- The premium tier serves openai/gpt-6.2-sol and gpt-6.2-sol-pro in place of
-  gpt-5.6-sol; a call naming gpt-5.6-sol or gpt-5.6-sol-pro is served by its 6.2
-  twin, the swap named, and gpt-5-codex, gpt-5-chat-latest and gpt-5-chat are
-  now served by gpt-6.2-sol.
-- A priority call (`service_tier: "priority"`) on gpt-6.2-sol through
-  /v1/premium is priced at the rate of that model's dearest priority endpoint,
-  so a long prompt there may get a smaller max_tokens.
-Tools:
-- `answer` holds `max_tokens` itself: an answer longer than the cap (counted at
-  four characters per token, at most 4096 tokens) is cut at a word boundary and
-  carries `truncated: true` and `maxTokens`, and a citation past the cut is left
-  out; an answer under the cap is served as before.
 
 ### 2026-12-13 (Buy USDC link; on a server that sets its own Onramp key)
 Payments:
@@ -223,98 +315,6 @@ Tools:
   the purchase as it is: payment methods vary by country, the provider may ask
   the buyer to sign in, and it charges its own fees; none of them says "with a
   card".
-
-### 2026-12-13 (Spend records that survive a crash)
-Packages:
-- agent402-mcp keeps a confirmed spend record when the server is killed before
-  the record is written: it is flushed to a journal beside the spend file first,
-  counted by every read and folded in once.
-- agent402-mcp and agent402-model-provider take over a stale spend lock
-  through a claim on that one lock, so two servers never both take it, and a
-  lock caught mid-creation keeps its holder.
-- agent402-mcp refuses paid calls when a spend file it kept goes missing,
-  instead of counting from zero, and says which mark file to delete to start
-  again on purpose.
-
-### 2026-12-13 (Claude directory plugin)
-Packages:
-- A second Claude plugin, `plugins/agent402-directory`, connects only to the
-  Claude connector at `/mcp/claude`: weather, PDFs, web pages, transcripts
-  (model-backed), US Treasury yields, exchange rates and SEC filings, paid from
-  Agent402 credits under a daily cap. Its README lists the tools the connector
-  serves. The Claude Code marketplace plugin is unchanged.
-
-### 2026-12-14 (Replay guard's earlier key names)
-Payments:
-- The replay guard no longer writes or reads a nonce payment's earlier key
-  name, except for a consumed mark the build before the key change held to its
-  authorization's expiry, read until that mark expires on its own; a replayed
-  payment is refused as before, across replicas and restarts.
-
-### 2026-12-14 (Index removals proven by the origin)
-Index:
-- /crawler and /marketplace say that a request to remove an origin from the
-  index, move it to a slower cycle or stop buying from it is acted on only
-  with proof from the origin itself: an email from an address at the listed
-  domain, or a note we name in our reply, served on the origin. An issue on
-  our repository no longer asks for a removal.
-
-### 2026-12-14 (Payment options led by the wallet's network)
-Payments:
-- A wallet that names its network in the `X-Agent402-Network` request
-  header (a chain name such as `celo`, or a CAIP-2 id) gets a 402 whose
-  payment options lead with that network's, including one the 16-option limit
-  would leave out; a header that names no network the route offers is
-  ignored and the 402 is the standard one. agent402-client and agent402-mcp
-  send it on paid calls when they know the wallet's network.
-
-### 2026-12-14 (Listing cards match the live offer)
-API:
-- Each `/api/pricing` endpoint row whose 402 offers the `upto` accept carries
-  `upto: true`; every other route offers `exact` only.
-- A scheduled check reads every discovery listing of our routes against the
-  live offer. When a listing names an amount, network, asset or scheme its
-  route no longer offers, the check pays for one call to that route, so the
-  listing is read again from the live 402.
-
-### 2026-12-14 (Onchain SQL v2 reads its column types)
-Tools:
-- onchain-sql-v2 gives integer columns such as a count as JSON numbers on the
-  live query service, which sends rows without column types: when a row holds
-  integer-looking text it reads the column types with one more query inside
-  the call's query budget, and keeps them per query text for 6 hours; a
-  failed type read serves the rows as sent with columnTypesRead false.
-- onchain-sql-lean-v2 now returns typed columns too: it reads the column types
-  with the same one type read, and costs $0.030 a call (was $0.015).
-
-### 2026-12-14 (Listing screen reads the name beside the route)
-Index:
-- The listing screen reads a row's name beside its route, so an instruction
-  split between the two, with a description between them, is withheld and the
-  row is left out of the router's ranking.
-Tools:
-- seller-dossier marks and counts a row the router leaves out for an
-  instruction split through its category, a field the dossier does not show.
-
-### 2026-12-14 (Celo sellers on the index and the leaderboard)
-Index:
-- Sellers listed in the Celo facilitator's discovery feed are crawled and
-  listed.
-Site:
-- /leaderboard ranks Celo sellers by USDC settled, and
-  /api/leaderboard?chain=celo serves the board.
-
-### 2026-12-14 (Form inbox webhooks; on a server that sets `FORM_INBOX=on`)
-Tools:
-- A form inbox takes an optional `webhookUrl`: an https address that gets a
-  signed POST (`X-Agent402-Signature`, the scheme price webhooks use; event
-  `form.submitted`) for each stored submission, with any removed text already
-  replaced by its marker. The signing secret is shown with the read key when
-  the inbox is made and again to the read key's holder. The address is checked
-  when the inbox is made, so a private or unresolvable one is refused before
-  anything is charged; a delivery with no 2xx answer is retried three times
-  over about seven hours, then dropped (the submission stays in the inbox),
-  and a 410 answer turns the webhook off. The inbox's price is unchanged.
 
 ## v2.28.4 - 2026-12-13
 
