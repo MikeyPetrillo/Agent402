@@ -26,12 +26,13 @@
 import { pushAll, unshiftAll } from "./spread-safe.js";
 import { resolveLocalRefs } from "./openapi-deref.js";
 import { manifestEntryExample, openapiOperationExample, openapiQueryExample, probeQueryFromExample, noteProbeExample, probeExampleFor, mergeProbeExamples, ProbeExampleMemo, MAX_EXAMPLES as MAX_PROBE_EXAMPLES, MAX_EXAMPLE_BYTES as MAX_PROBE_EXAMPLE_BYTES, boundedProbeExample } from "./probe-example.js";
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, statSync } from "node:fs";
 import { isMainThread } from "node:worker_threads";
 import { dirname } from "node:path";
 import { createHash, randomUUID, hash as digestOf } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { gzip, gunzip } from "node:zlib";
+import { gzip, createGunzip } from "node:zlib";
+import { StringDecoder } from "node:string_decoder";
 import { promisify } from "node:util";
 import { createDocumentCache } from "./json-document.js";
 import { shared, sharedWrite, noteSharedLimitsDegraded } from "./shared-limits.js";
@@ -8731,11 +8732,34 @@ async function probeDocFrom(res, originUrl, path, opts, prevParsed) {
 // the origin can answer 304 (it sent a validator): then the body is kept
 // gzip-packed (`manifestBody`) and parsed again only on that 304, so the
 // derivation runs on exactly the document it ran on before.
-const gzipAsyncRaw = promisify(gzip), gunzipAsyncRaw = promisify(gunzip);
-// Each call starts in a crawl-lane turn: starting a zlib stream (its state and
-// buffers, the input copied in) runs on this thread, and every crawl whose
-// read landed in one poll phase started theirs in that one iteration.
-const gunzipAsync = async (buf) => { await crawlLaneTurn(); return gunzipAsyncRaw(buf); };
+const gzipAsyncRaw = promisify(gzip);
+// A packed text (a kept manifest body, an OpenAPI seller's kept rows) read
+// back for a 304, across crawl-lane turns. Each call starts in a crawl-lane
+// turn: starting a zlib stream (its state and buffers) runs on this thread,
+// and every crawl whose read landed in one poll phase would start theirs in
+// that one iteration. The inflate runs in the zlib pool a chunk at a time,
+// each chunk is decoded in a lane turn of its own (the
+// decoder holds a character cut between chunks until the next one), and the
+// texts are joined in one more. gunzip then toString decoded the whole text in
+// one call after one more call joined the output: 55-70 ms of one turn, named
+// by no span, for a seller's kept rows on a 1.5 GB heap
+// (scripts/test-crawl-cycle-heap-turns.js, "crawl cycle 2"). The text is the
+// one toString("utf8") of the whole output gives.
+const UNPACK_CHUNK_BYTES = 256 * 1024;
+async function gunzipTextLaned(buf) {
+  await crawlLaneTurn();
+  const z = laneSpan("crawl-unpack", () => { const s = createGunzip({ chunkSize: UNPACK_CHUNK_BYTES }); s.end(buf); return s; });
+  const decoder = new StringDecoder("utf8");
+  const texts = [];
+  for await (const chunk of z) {
+    await crawlLaneTurn();
+    texts.push(laneSpan("crawl-unpack", () => decoder.write(chunk)));
+  }
+  await crawlLaneTurn();
+  return laneSpan("crawl-unpack", () => { texts.push(decoder.end()); return texts.join(""); });
+}
+/** Test hook: a packed text read back as the crawl reads it. */
+export function _gunzipTextLanedForTest(buf) { return gunzipTextLaned(buf); }
 async function packManifestBody(body) {
   if (typeof body !== "string" || !body) return null;
   await crawlLaneTurn();
@@ -8781,7 +8805,7 @@ async function previousOpenapiRows(prev, originUrl = null) {
   if (Array.isArray(prev?.openapiTools)) return { tools: prev.openapiTools, routes: prev.openapiRoutes || [] };
   if (!Buffer.isBuffer(prev?.openapiPacked)) return null;
   try {
-    const { tools, routes } = await parseInCrawlLane((await gunzipAsync(prev.openapiPacked)).toString("utf8"), { origin: originUrl, doc: "kept-openapi-rows" });
+    const { tools, routes } = await parseInCrawlLane(await gunzipTextLaned(prev.openapiPacked), { origin: originUrl, doc: "kept-openapi-rows" });
     return Array.isArray(tools) ? { tools, routes: Array.isArray(routes) ? routes : [] } : null;
   } catch (e) { if (e?.keptPrevious) throw e; return null; }
 }
@@ -8792,7 +8816,7 @@ async function previousManifestDoc(prev, originUrl = null) {
   const m = prev?.manifest;
   if (m && typeof m === "object" && !m.slimmed) return m;
   if (Buffer.isBuffer(prev?.manifestBody)) {
-    try { return await parseInCrawlLane((await gunzipAsync(prev.manifestBody)).toString("utf8"), { origin: originUrl, doc: "kept-manifest" }); } catch (e) { if (e?.keptPrevious) throw e; return null; }
+    try { return await parseInCrawlLane(await gunzipTextLaned(prev.manifestBody), { origin: originUrl, doc: "kept-manifest" }); } catch (e) { if (e?.keptPrevious) throw e; return null; }
   }
   return null;
 }
@@ -11059,41 +11083,57 @@ function sliceClock(ms = PERSIST_SLICE_MS) {
     start = performance.now();
   };
 }
-// head + lines.join(sep) + tail, written to `path` in pieces of about
+// head + lines.join(sep) + tail, written to `path` in pieces of at most
 // WRITE_PIECE_CHARS with an await between them: the one join of a 280 MB cache
 // and its encoding held the loop 1.2-1.5 s per file here. A line longer than
 // a piece (one seller's row can pass 80 MB) is cut too, never inside a
 // surrogate pair, so the bytes are the ones the single write produced.
-const WRITE_PIECE_CHARS = 4 * 1048576;
+// Each piece is encoded straight into one buffer the write owns (every text
+// at its offset, no string joined), and that buffer is written and reused.
+// A new buffer per piece (Buffer.from of the piece) was a fresh external
+// allocation of megabytes each time, and on a heap of gigabytes V8 pays for
+// external memory reported while a full collection marks with marking work
+// on this thread inside the allocating call, which no gc entry reports: one
+// piece's encode held the loop 250-775 ms in the save of an unchanged index
+// on a 1.5 GB heap (scripts/test-crawl-cycle-heap-turns.js). The buffer holds
+// 3 bytes per UTF-16 code unit, the most UTF-8 takes for one (a pair takes
+// 4 for two), so a piece always fits.
+const WRITE_PIECE_CHARS = 1048576;
 let writePieces = 0; // pieces written, for the step pin
-/** Test hooks: pieces the cache writes have taken, and the writer itself. */
+/** Test hooks: pieces the cache writes have taken, the piece length, and the writer itself. */
 export function _cacheWritePiecesForTest() { return writePieces; }
+export const _WRITE_PIECE_CHARS_FOR_TEST = WRITE_PIECE_CHARS;
 export function _writeJoinedInPiecesForTest(...a) { return writeJoinedInPieces(...a); }
 async function writeJoinedInPieces(path, head, lines, sep, tail) {
   const { open } = await import("node:fs/promises");
   const fh = await open(path, "w");
   try {
-    const put = async (s) => {
+    const out = Buffer.allocUnsafeSlow(3 * WRITE_PIECE_CHARS);
+    let chars = 0, bytes = 0; // the piece being filled: UTF-16 units taken, bytes encoded
+    const add = (s) => { if (s.length) { bytes += out.write(s, bytes, "utf8"); chars += s.length; } };
+    const put = async () => {
       writePieces++;
-      const b = Buffer.from(s, "utf8");
-      for (let off = 0; off < b.length;) off += (await fh.write(b, off, b.length - off)).bytesWritten;
+      for (let off = 0; off < bytes;) off += (await fh.write(out, off, bytes - off)).bytesWritten;
+      chars = bytes = 0;
     };
-    let buf = head;
-    for (let i = 0; i < lines.length; i++) {
-      let line = i ? sep + lines[i] : lines[i];
-      while (buf.length + line.length > WRITE_PIECE_CHARS) {
-        let cut = WRITE_PIECE_CHARS - buf.length;
-        if (cut <= 0) { await put(buf); buf = ""; continue; }
-        const c = line.charCodeAt(cut - 1);
+    // `s` is added whole, or cut at the piece's end (never inside a pair).
+    const take = async (s) => {
+      while (chars + s.length > WRITE_PIECE_CHARS) {
+        let cut = WRITE_PIECE_CHARS - chars;
+        const c = cut > 0 ? s.charCodeAt(cut - 1) : 0;
         if (c >= 0xd800 && c <= 0xdbff) cut--; // keep a pair whole
-        if (cut <= 0) { await put(buf); buf = ""; continue; }
-        await put(buf + line.slice(0, cut));
-        buf = "";
-        line = line.slice(cut);
+        if (cut > 0) { add(s.slice(0, cut)); s = s.slice(cut); }
+        await put();
       }
-      buf += line;
+      add(s);
+    };
+    await take(head);
+    for (let i = 0; i < lines.length; i++) {
+      if (i) await take(sep);
+      await take(String(lines[i]));
     }
-    await put(buf + tail);
+    await take(tail);
+    await put();
   } finally { await fh.close(); }
 }
 /** persistedEntries, projected across turns: the origins are taken in one
@@ -11453,6 +11493,20 @@ async function writeIndexStamps(stamps) {
   }
   return true;
 }
+// The cache files this process last wrote: their paths, the sum of their
+// lines (persistIndexCacheAsync) and each file's size and modification time.
+// A save whose lines sum the same, while both files are still as written,
+// writes neither.
+let filesWritten = null;
+let filesSkipped = 0;
+/** Test hook: saves that found the cache files current and wrote nothing. */
+export function _cacheFilesSkippedForTest() { return filesSkipped; }
+// A file as this process left it: its size and modification time.
+function fileMark(path) { try { const st = statSync(path); return `${st.size}:${st.mtimeMs}`; } catch { return null; } }
+function filesCurrent(file, ndFile, digest) {
+  const w = filesWritten;
+  return Boolean(w && digest && w.file === file && w.ndFile === ndFile && w.digest === digest && w.ndMark !== null && fileMark(ndFile) === w.ndMark && w.jsonMark !== null && fileMark(file) === w.jsonMark);
+}
 // How long a persist waits for a running decide export to end before it
 // goes on beside it (src/heavy-turns.js).
 const PERSIST_HEAVY_WAIT_MS = 5 * 60_000;
@@ -11494,6 +11548,11 @@ export async function persistIndexCacheAsync(file = INDEX_CACHE_FILE) {
     // carries the hash of the row it has and no line.
     const hashes = new Array(entries.length);
     const tick = sliceClock();
+    // The files' content, summed as the lines are built (a long line by the
+    // hash its pieces already gave): a save whose lines are the ones the files
+    // already hold writes neither file (filesCurrent below).
+    const writesFiles = !stateDbEnabled() || existsSync(dirname(ndFile));
+    const fileSum = writesFiles ? createHash("sha1").update(`${entries.length}\n`) : null;
     let built = 0, bytes = 0;
     for (let i = 0; i < entries.length; i++) {
       const [origin, e] = entries[i];
@@ -11502,10 +11561,15 @@ export async function persistIndexCacheAsync(file = INDEX_CACHE_FILE) {
         const pieces = await linePieces(origin, e, tick);
         hashes[i] = await hashPieces(pieces, tick);
         lines[i] = pieces.join("");
-      } else lines[i] = JSON.stringify(entries[i]);
+        fileSum?.update(`h${hashes[i]}\n`);
+      } else {
+        lines[i] = JSON.stringify(entries[i]);
+        fileSum?.update("l").update(lines[i]).update("\n");
+      }
       built++; bytes += lines[i].length + 1;
       await tick();
     }
+    const fileDigest = fileSum ? fileSum.digest("base64") : null;
     const ms = Math.round(performance.now() - t0);
     stampStats.lastRebuiltBytes = bytes;
     // Always say how big it is, and which origins carry it: the file was 91 MB
@@ -11521,12 +11585,21 @@ export async function persistIndexCacheAsync(file = INDEX_CACHE_FILE) {
     // never leave a half file for the next boot to read.
     const header = JSON.stringify({ savedAt, format: "ndjson-v1", origins: entries.length });
     const writeFiles = async () => {
+      // Unchanged since this process wrote them (the same lines, each file
+      // still the size and modification time it was left with): nothing is
+      // written, and the files keep the savedAt of the save that wrote them.
+      if (filesCurrent(file, ndFile, fileDigest)) { filesSkipped++; return; }
+      filesWritten = null;
       await writeJoinedInPieces(`${ndFile}.tmp`, header + "\n", lines, "\n", "\n");
       await rename(`${ndFile}.tmp`, ndFile);
       // The legacy single-JSON file stays current too, for the sync loader and
       // for anything that copies it (backups exclude cache files anyway). Built
       // from the same lines: byte-identical to JSON.stringify({ savedAt, entries }).
-      await writeJoinedInPieces(file, `{"savedAt":${savedAt},"entries":[`, lines, ",", "]}");
+      // Written beside it and renamed over it, as the NDJSON file is, so a
+      // reader (a boot, a copy) never meets a half-written file.
+      await writeJoinedInPieces(`${file}.tmp`, `{"savedAt":${savedAt},"entries":[`, lines, ",", "]}");
+      await rename(`${file}.tmp`, file);
+      filesWritten = { file, ndFile, digest: fileDigest, ndMark: fileMark(ndFile), jsonMark: fileMark(file) };
     };
     if (stateDbEnabled()) {
       // The state database holds the cache (one row per origin); the files are
@@ -12355,6 +12428,7 @@ export function persistIndexCache(file = INDEX_CACHE_FILE) {
     if (cache.size === 0) return false; // never overwrite a good file with nothing
     const out = persistedEntries();
     if (!out.length) return false;
+    if (filesWritten?.file === file) filesWritten = null; // the async save's file is no longer the one it wrote
     writeFileSync(file, JSON.stringify({ savedAt: Date.now(), entries: out }));
     return true;
   } catch { return false; }
