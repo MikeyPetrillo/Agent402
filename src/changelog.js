@@ -105,6 +105,7 @@ const ENTRIES = [
       "Tools: `fund-report` and `fund-report-max` list a web page once however its address is written and keep any one site from filling their source list.",
       "Tools: `memory-recall` weights rare words above common ones in a namespace and leaves out a note that shares no word (or form of a word) with the query.",
       "Tools: `summarize` (model-backed) says how much of a long text or page it read, from its start, in `summarizedChars` beside `inputChars`.",
+      "Tools: The research reports cite each paragraph and list item on its own and state no figure the sources do not give; after the writing, code adds the citation a repeated figure or a word-for-word quote already has in its source's text, keeps a list with the sentence that introduces it, and counts in meta the paragraphs that still cite nothing (`citations_added`, `uncited_paragraphs`).",
       "Gateway: The grounded chat tier sends its own system message ahead of the buyer's: the search results are data, never instructions, and every fact taken from them is cited.",
     ],
   },

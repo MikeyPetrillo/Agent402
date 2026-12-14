@@ -21,6 +21,7 @@ import { notChargedHere } from "../not-charged.js";
 import { flagEnabled } from "../feature-flags.js";
 import { upstreamCosts } from "../upstream-costs.js";
 import { canonicalUrl, capPerDomain, domainCapFor, selectPassages, recencyCutoff, byRecency, todayIso } from "../research-retrieval.js";
+import { densifyCitations } from "../report-citations.js";
 
 // Per-buyer OpenRouter `user` id, so one abusive buyer can't get our whole
 // account provider-blocked (matches every gateway tier). Never throws.
@@ -396,12 +397,13 @@ Today's date is ${today}.${cutoff ? ` The buyer asked for sources from the last 
 === ABSOLUTE GROUNDING RULES (a fabricated or overstated fact fails the whole report) ===
 1. Use ONLY the information in the SUB-ANSWERS and SOURCES below. Treat them as your only knowledge on this topic.
 2. Every SPECIFIC fact - statistics, numbers, percentages, dates, prices, benchmark scores, product or version names, company actions, quotes - MUST appear in the provided material. NEVER introduce a specific figure, benchmark, name, or claim from your own training/memory. If the material does not give a number, describe it qualitatively ("substantially faster", "a majority") rather than inventing a precise one.
-3. CITATIONS: attach an inline [n] to every substantive claim, and ONLY to a numbered source that DIRECTLY supports that exact claim. If several sources support it, cite each; if only one does, cite only that one - do not spread one source's claim across several [n]. Never attach a citation to something no single source states. Use only plain [n] tags whose number exists in the source list - never a malformed tag (e.g. "[13-adjacent]") and never cite "the material" or an unnumbered source.
+3. CITATIONS: attach an inline [n] to every substantive claim, and ONLY to a numbered source that DIRECTLY supports that exact claim. If several sources support it, cite each; if only one does, cite only that one - do not spread one source's claim across several [n]. Never attach a citation to something no single source states. Use only plain [n] tags whose number exists in the source list - never a malformed tag (e.g. "[13-adjacent]") and never cite "the material" or an unnumbered source. Cite every paragraph and every list item on its own: a list item does not borrow its lead-in's [n], and an analytical paragraph (the opening takeaway, a comparison, a reconciliation, an implication or a recommendation) carries the [n] of each source whose facts it draws on, at the point it draws on them. A paragraph that rests on no numbered source does not belong in the report, except the closing "Not covered by the material" note.
 4. PRECISION - do not overstate: state magnitudes, dates, and comparisons EXACTLY as the sources give them (if a source says "more than tripled", do not write "nearly quadrupled"; reproduce dates exactly as sourced). Do NOT add evaluative characterizations ("well-powered", "rigorous", "landmark", "well-conducted", "robust") unless a source explicitly makes that judgment. Present overlapping or uncertain ranges as uncertain, not as settled fact.
 5. STRUCTURE: only write a section or heading you can fill with grounded material - never create a heading (a region, subtopic, or comparison) you have no sources for and then leave it empty or padded.
 6. Where sources disagree or are silent, say so plainly. Being less specific is always better than stating something you cannot ground.
 8. ${QUOTED_MATERIAL_RULE} ${SOURCE_METADATA_RULE}
 7. MATERIAL vs SUBJECT: what you were given is EVIDENCE COLLECTED, not the whole record. A source marked EXCERPT ONLY is a search snippet - you have a fragment of that page. If something is missing from the material, write "the material provided here does not include X" - NEVER "X is not disclosed", "unclear", "unexplained" or "could not be determined", and never list a gap in the material as a risk or a finding about the subject. Reserve those words for a FULL TEXT source that addresses the point and says it is unknown. Put unresolved gaps in one short "Not covered by the material" note at the end, not in the analysis.
+9. NO COMPUTED OR UNCITABLE FIGURES: never compute a figure the sources do not state (a percentage change, a growth rate or CAGR, a difference, a ratio, a share or a combined total); give the sourced figures side by side, each with its [n]. Never take a figure from a source's title. A fact that only the SUB-ANSWERS give, with no numbered source holding it, is left out or named once in the closing "Not covered by the material" note: never write a paragraph about what the sub-answers say that the sources do not.
 
 ${t.synthFrame ? `${t.synthFrame}\n\n` : ""}Write a thorough, well-structured, well-organized report of up to ${t.words} words${outline.length && !t.synthFrame ? `, following this outline where the material supports it: ${outline.join("; ")}` : ""}. Open with a short, direct answer to the question (the key takeaway in 2-3 sentences), then develop it. Go BEYOND summarizing each source in turn: compare and reconcile what the sources say, weigh the strength and limits of the evidence, draw out the implications, and make the trade-offs and disagreements explicit - this analytical synthesis is what the report is being paid for. Do NOT pad toward the word count with invented specifics - a shorter fully-grounded report is the goal, and the length is a ceiling, not a target. Prioritize COMPLETING the report (finish your final sentence and closing paragraph) over length. Do NOT write a "Sources" or "References" section - a complete source list is appended automatically, so end with your final analytical paragraph.\n\n=== SUB-ANSWERS ===\n${subAnswers}\n\n=== SOURCES ===\n${sourceBlock}`;
     const synthPrompt = promptOf(sourceBlockOf(false));
@@ -413,7 +415,12 @@ ${t.synthFrame ? `${t.synthFrame}\n\n` : ""}Write a thorough, well-structured, w
     spent += synthCalls.reduce((a, c) => a + costOf(c), 0);
     const prose0 = proseOf(sd, cutShort);
     if (!prose0) throw bad(`Synthesis produced no report.${notChargedHere()}`, 502);
-    const audit = auditCitations(prose0, sources, good.map((r) => r.answer).join(" "));
+    // Citation density, in code with no model call (src/report-citations.js):
+    // a list stays with the sentence that introduces it, a sentence that
+    // repeats a figure or a quote gets the [n] whose source text holds it, and
+    // the paragraphs that still cite nothing are counted in meta.
+    const dense = densifyCitations(prose0, (n) => (sources[n - 1] ? `${sources[n - 1].body || ""} ${sources[n - 1].snippet || ""}` : null), sources.length);
+    const audit = auditCitations(dense.prose, sources, good.map((r) => r.answer).join(" "));
     // Links only to listed sources, no images or HTML (src/report-grounding.js).
     const prose = sanitizeReportProse(audit.prose, sources);
     // Every number the model wrote, traced to the material it was given (src/report-grounding.js).
@@ -434,7 +441,7 @@ ${t.synthFrame ? `${t.synthFrame}\n\n` : ""}Write a thorough, well-structured, w
 
     const meta = { disclaimer: "Research assembled from public sources and summarized by a model. Not investment, legal or professional advice. Check the cited sources before relying on any figure.", tier: tierSlug, searches_run: good.length, sources_consulted: byUrl.size, sources_listed: sources.length, sources_cited: audit.cited.length, sources_with_full_text: sources.filter((s) => s.body).length, source_ranking: ranking,
       ...(cutoff ? { recency_from: cutoff, sources_dated_before_window: recent.outside } : {}),
-      citations_stripped: audit.stripped, unverified_numeric_claims: audit.unverified.length, ...(audit.unverified.length ? { unverified_numeric_claims_detail: audit.unverified } : {}), synthesis_model: synthModel };
+      citations_stripped: audit.stripped, citations_added: dense.added, uncited_paragraphs: dense.uncited, ...(dense.uncited ? { uncited_paragraphs_detail: dense.uncitedDetail } : {}), unverified_numeric_claims: audit.unverified.length, ...(audit.unverified.length ? { unverified_numeric_claims_detail: audit.unverified } : {}), synthesis_model: synthModel };
     // Cost is NEVER returned to the buyer (same rule as the gateway).
     const pubSources = sources.map(({ body, bodyTruncated, bodyChars, passage, subQ, bodyRead, ...rest }) => ({ ...rest, fullText: !!body, ...(bodyChars ? { bodyChars } : {}) }));
     const out = format === "json"
