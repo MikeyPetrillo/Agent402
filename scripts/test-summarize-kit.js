@@ -18,7 +18,7 @@
 //   - the lists pdf-summarize is on, summarize is on (wallet-only, metered,
 //     model-backed, robots-gated) and the settle-first list holds neither.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { SUMMARIZE_TOOLS, SUMMARIZE_SLUG, TEXT_MAX_CHARS, FRAMING, summarizeInput, __setStepsForTest } from "../src/tools/summarize-kit.js";
+import { SUMMARIZE_TOOLS, SUMMARIZE_SLUG, TEXT_MAX_CHARS, FRAMING, summarizeInput, __setStepsForTest, planSummary, fitReduce, splitParts, summaryCostBudgetUsd, partBody, PART_MAX_OUTPUT_TOKENS, SUMMARY_MAX_OUTPUT_TOKENS, MAP_REDUCE_MAX_PARTS } from "../src/tools/summarize-kit.js";
 import { PDF_SUMMARIZE_TOOLS, SUMMARY_MODEL, MAX_SUMMARY_INPUT_BYTES } from "../src/tools/pdf-summarize-kit.js";
 import { WALLET_ONLY_SLUGS } from "../src/pow.js";
 import { METERED_SLUGS } from "../src/metered-slugs.js";
@@ -102,14 +102,58 @@ const stubRead = async (url) => { readCalls.push(url); order.push("read"); retur
 {
   // The chat step is stubbed here: whether the tier then accepts the clipped
   // body depends on the private cost table, and the clip is this kit's own.
-  let seen = null;
-  __setStepsForTest({ read: stubRead, chat: async (b) => { seen = b; return { model: SUMMARY_MODEL, choices: [{ message: { content: SUMMARY } }] }; } });
+  let seen = null, seenCalls = 0;
+  __setStepsForTest({ read: stubRead, chat: async (b) => { seen = b; seenCalls++; return { model: SUMMARY_MODEL, choices: [{ message: { content: SUMMARY } }] }; } });
   const long = "word ".repeat(Math.ceil((MAX_SUMMARY_INPUT_BYTES + 5000) / 5));
   const out = await run({ text: long.slice(0, TEXT_MAX_CHARS) });
   __setStepsForTest({ read: stubRead });
   const sent = seen?.messages?.at(-1)?.content || "";
+  ok(seenCalls === 1 && !("summarizedParts" in out), "with no cost table, one call reads the text from its start");
   ok(out.truncatedInput === true && Buffer.byteLength(sent, "utf8") < MAX_SUMMARY_INPUT_BYTES + 400, `a text over the clip is cut and says so (${Buffer.byteLength(sent, "utf8")} bytes sent)`);
   ok(out.inputChars === long.slice(0, TEXT_MAX_CHARS).length && out.summarizedChars > 0 && out.summarizedChars < out.inputChars && sent.endsWith(long.slice(0, out.summarizedChars)) , `it says how much of the text was read, from its start (${out.summarizedChars} of ${out.inputChars} chars)`);
+}
+
+// --- a long text read in parts when the price covers more that way ----------
+// Priced here by a stand-in that counts characters in units of the budget (no
+// rate: the real table is held to the same plan in test-pricing-margin.js).
+{
+  const budget = summaryCostBudgetUsd();
+  const unit = budget / 60_000;
+  const chars = (b) => b.messages.reduce((n, m) => n + m.content.length, 0);
+  const worst = (b) => ({ totalUsd: (chars(b) + 4 * b.max_tokens) * unit });
+  const prose = "The council approved the budget after a long debate about transit, parks and housing. ".repeat(1200).slice(0, TEXT_MAX_CHARS);
+  const plan = planSummary(prose, 200, { budgetUsd: budget, worstOf: worst });
+  const single = planSummary(prose.slice(0, 20_000), 200, { budgetUsd: budget, worstOf: worst });
+  ok(single.mode === "single" && single.docChars === 20_000, "control: a text one call reads whole is one call");
+  const priced = plan.mode === "parts" ? plan.parts.reduce((n, p, i) => n + worst(partBody(p, i + 1, plan.parts.length)).totalUsd, plan.reserveUsd) : Infinity;
+  ok(plan.mode === "parts" && plan.parts.length >= 2 && plan.parts.length <= MAP_REDUCE_MAX_PARTS && plan.docChars > MAX_SUMMARY_INPUT_BYTES, `a text past one call is planned in parts that read more of it (${plan.mode}, ${plan.parts?.length} parts, ${plan.docChars} chars)`);
+  ok(priced <= budget + 1e-12, `the parts and the final call together are priced inside the budget (${(priced / budget).toFixed(3)} of it)`);
+  ok(plan.parts.join("") === prose.slice(0, plan.docChars) && plan.parts.every((p) => Buffer.byteLength(p, "utf8") <= MAX_SUMMARY_INPUT_BYTES), "the parts are consecutive, from the start, each inside the clip");
+  // Without a price for a body (no cost table) there is no plan: one call from the start, as before.
+  ok(planSummary(prose, 200, { budgetUsd: budget, worstOf: () => null }).mode === "single", "control: with no pricing the text is read from its start in one call");
+  ok(splitParts("aaaa bbbb cccc", 7, 3).join("|") === "aaaa |bbbb |cccc", "a part ends on a space where one is near");
+
+  // Through the handler: the parts at once, each under the short cap, then one call on their summaries.
+  const calls = [];
+  const chat = async (b) => {
+    calls.push(b);
+    const part = /^This is part (\d+)/.exec(b.messages[1].content);
+    return { model: SUMMARY_MODEL, choices: [{ message: { content: part ? `Summary of part ${part[1]}.` : SUMMARY } }] };
+  };
+  __setStepsForTest({ read: stubRead, chat, worst });
+  const out = await run({ text: prose });
+  const finalCall = calls.at(-1);
+  ok(calls.length === plan.parts.length + 1 && calls.slice(0, -1).every((b) => b.max_tokens === PART_MAX_OUTPUT_TOKENS) && finalCall.max_tokens === SUMMARY_MAX_OUTPUT_TOKENS, `one call per part under the part cap, then the final call (${calls.length} calls)`);
+  ok(plan.parts.every((_, i) => finalCall.messages[1].content.includes(`Part ${i + 1}:\nSummary of part ${i + 1}.`)) && finalCall.messages[0].content === FRAMING, "the final call reads every part's summary in order, under the same framing");
+  ok(out.summary === SUMMARY && out.summarizedParts === plan.parts.length && out.summarizedChars === plan.docChars && out.inputChars === prose.length && out.truncatedInput === true, `the answer says how much was read and in how many parts (${out.summarizedChars} of ${out.inputChars}, ${out.summarizedParts} parts)`);
+  // A part with no summary fails the call: nothing is answered from part of it.
+  __setStepsForTest({ read: stubRead, worst, chat: async (b) => ({ model: SUMMARY_MODEL, choices: [{ message: { content: /^This is part 2/.test(b.messages[1].content) ? "" : "x" } }] }) });
+  const e = await throwsWith(() => run({ text: prose }));
+  ok(e?.statusCode === 502, `a part with no summary answers 502 (${e?.statusCode})`);
+  // The final call is cut to the room the plan held for it.
+  const fitted = fitReduce(["y".repeat(5000), "z".repeat(5000)], 200, worst({ max_tokens: SUMMARY_MAX_OUTPUT_TOKENS, messages: [{ content: FRAMING }, { content: "w".repeat(2500) }] }).totalUsd, worst);
+  ok(worst(fitted).totalUsd <= worst({ max_tokens: SUMMARY_MAX_OUTPUT_TOKENS, messages: [{ content: FRAMING }, { content: "w".repeat(2500) }] }).totalUsd && fitted.messages[1].content.includes("Part 2:"), "the final call is cut until it fits what the plan held for it");
+  __setStepsForTest({ read: stubRead });
 }
 
 // --- refusals of the caller's input: 400, no settle, no model ------------------
