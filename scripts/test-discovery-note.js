@@ -484,14 +484,18 @@ ok(!/t\.seller !== LOCAL_SELLER && looksLikeListingInjection/.test(src),
 // descriptive sentences and the envelope as served), the pool's reading too.
 // A row's verdict is read when
 // the drain indexes it, or, inside an inline build, when a query first scores
-// it.
-ok(/st\.injected = rowReadsAsInstruction\(t\);/.test(src)
-  && /get: \(\) => \(injected \?\?= rowReadsAsInstruction\(t\)\)/.test(src)
+// it (staticsInjected).
+// The statics hold the verdict as a plain field (no accessor per row): read at
+// once outside an inline build, left undefined inside one and read by the
+// first scorer through staticsInjected.
+ok(/injected: inlineIndexing > 0 \? undefined : rowReadsAsInstruction\(t\),/.test(src)
+  && /function staticsInjected\(st, t\) \{\s*if \(st\.injected === undefined\) st\.injected = rowReadsAsInstruction\(t\);\s*return st\.injected;\s*\}/.test(src)
   && /export function rowReadsAsInstruction\(t\) \{\s*if \(screenedInjection\(injectionFieldsOf\(t\)\)\) return true;/.test(src)
   && /const injectionFieldsOf = \(t\) => rowInstructionFields\(t\);/.test(src)
   && /const injectionKeyOf = \(fields\) => textDigest\(fields\.map\(\(x\) => \(x == null \? "-" : `\$\{x\.length\}:\$\{x\}`\)\)\.join\("\|"\)\);/.test(src)
   && /function screenedInjection\(fields\) \{\s*return injectionVerdicts\.read\(injectionKeyOf\(fields\), \(\) => verdictKept\(servedListingVerdict\(\{ name: fields\[0\], description: fields\[1\], category: fields\[2\], slug: fields\[3\], route: fields\[4\], tags: fields\.slice\(5\) \}, \{ judge: listingFieldsFinding \}\)\)\) === true;/.test(src)
-  && /if \(st\.injected\) (?:continue|return);/.test(src),
+  && /if \(staticsInjected\(st, t\)\) (?:continue|return);/.test(src)
+  && !/if \(st\.injected\) (?:continue|return);/.test(src),
   "router drops any listing that trips the injection check - it runs against every row, ours included");
 // The memo's key tells every two texts apart: a lone surrogate is written as
 // the same UTF-8 bytes whichever it is, so such a text is never kept.
