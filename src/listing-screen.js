@@ -672,6 +672,11 @@ const foldLeetWord = (w) => (w.length <= MAX_FOLD_WORD && LEET_PAIR.test(w) ? w.
 const LEET_BYTE = new Uint8Array(128).map((_, i) => i);
 for (const [c, to] of Object.entries(LEET)) LEET_BYTE[c.charCodeAt(0)] = to.charCodeAt(0);
 const isFoldChar = (c) => (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 64 || c === 36;
+// One buffer the fold writes into, reused (the fold is synchronous and calls
+// nothing that folds): a text up to FOLD_SHARED_MAX characters takes no
+// buffer of its own. A longer one gets its own, so the shared one stays small.
+const FOLD_SHARED_MAX = 64 * 1024;
+const FOLD_SHARED = Buffer.allocUnsafe(FOLD_SHARED_MAX);
 function foldLeet(text) {
   const n = text.length;
   let out = null;
@@ -689,14 +694,14 @@ function foldLeet(text) {
     }
     if (mixed && j - i <= MAX_FOLD_WORD) {
       if (out === null) {
-        out = Buffer.allocUnsafe(n);
+        out = n <= FOLD_SHARED_MAX ? FOLD_SHARED : Buffer.allocUnsafe(n);
         for (let k = 0; k < n; k++) { const c = text.charCodeAt(k); if (c > 255) return text.replace(FOLD_WORD, foldLeetWord); out[k] = c; }
       }
       for (let k = i; k < j; k++) out[k] = LEET_BYTE[out[k]];
     }
     i = j;
   }
-  return out === null ? text : out.toString("latin1");
+  return out === null ? text : out.toString("latin1", 0, n);
 }
 // A run of four spelled-out letters or more, the condition under which the
 // joined reading is added: tested before the join, which is a pass over the
@@ -1101,23 +1106,34 @@ const INVIS = /[\p{Default_Ignorable_Code_Point}\ufff9-\ufffb]/gu;
 const INVIS_ANY = new RegExp(INVIS.source, "u");
 const TAG_ANY = /[\u{e0000}-\u{e007f}]/u;
 const TAG_ALL = /[\u{e0000}-\u{e007f}]/gu;
+// formsOf's patterns and helpers, made once per process: a literal or a
+// closure in the body is a new object on every call, and formsOf runs for
+// every form of every text the screens read.
+const FORMS_GAP = /[\t\n\r]| {2}/;
+const FORMS_CONTROLS = /[\u0000-\u001f\u007f]/g;
+const FORMS_SPACES = /\s+/g;
+const FORMS_REFERENCE = /&(?:lt|gt|amp|quot|apos|nbsp|#\d{1,6}|#x[0-9a-f]{1,6});/gi;
+const FORMS_UNMARK = /[\u0000-\u001f\u007f-\u009f<>`*~|]/g;
+const FORMS_MARKUP_OPEN = /[<[]/;
+const formsReference = (m) => {
+  const e = m.toLowerCase();
+  return e === "&lt;" ? "<" : e === "&gt;" ? ">" : e === "&amp;" ? "&" : " ";
+};
+const formsUnmark = (x) => x.replace(FORMS_UNMARK, " ");
+const formsFlatten = (x) => formsUnmark(x).replace(FORMS_SPACES, " ");
+const formsConfusable = (c) => CONFUSABLES[c];
 function formsOf(raw, leetHint, refsRead = false) {
   if (PLAIN_LISTING.test(raw) && !MARKUP_CHARS.test(raw) && !raw.includes("](")) {
     const lower = raw.toLowerCase();
-    if (!/[\t\n\r]| {2}/.test(lower)) return extraForms(lower, [lower], lower, leetHint);
-    const spaced = lower.replace(/[\u0000-\u001f\u007f]/g, " ");
-    const flat = spaced.replace(/\s+/g, " ");
+    if (!FORMS_GAP.test(lower)) return extraForms(lower, [lower], lower, leetHint);
+    const spaced = lower.replace(FORMS_CONTROLS, " ");
+    const flat = spaced.replace(FORMS_SPACES, " ");
     return extraForms(flat, [flat], spaced, leetHint);
   }
   // A reading whose references were already decoded (`refsRead`) is not
   // decoded again: "&amp;lt;" is shown as "&lt;", never as "<".
   const tagRead = decodeTagCharacters(raw).normalize("NFKC");
-  const decoded = (refsRead ? tagRead : tagRead
-    .replace(/&(?:lt|gt|amp|quot|apos|nbsp|#\d{1,6}|#x[0-9a-f]{1,6});/gi, (m) => {
-      const e = m.toLowerCase();
-      return e === "&lt;" ? "<" : e === "&gt;" ? ">" : e === "&amp;" ? "&" : " ";
-    }))
-    .toLowerCase();
+  const decoded = (refsRead ? tagRead : tagRead.replace(FORMS_REFERENCE, formsReference)).toLowerCase();
   // Invisible characters are DELETED (a zero-width split inside a word must
   // rejoin it); markup punctuation becomes a space. Underscores are left as
   // they are: identifiers like max_priority_fee are honest listing text.
@@ -1128,16 +1144,15 @@ function formsOf(raw, leetHint, refsRead = false) {
   // the shorthand and musical format controls are deleted with the zero-width
   // and bidi controls) and the interlinear annotation controls; src/hidden-chars.js
   // reads the same set.
-  const unmark = (x) => x.replace(/[\u0000-\u001f\u007f-\u009f<>`*~|]/g, " ");
-  const flatten = (x) => unmark(x).replace(/\s+/g, " ");
+  const unmark = formsUnmark, flatten = formsFlatten;
   // With no invisible character the two flattened readings are one text:
   // flattened once (the list keeps both entries, as before).
   const invisible = INVIS_ANY.test(decoded);
   const deleted = invisible ? decoded.replace(INVIS, "") : decoded;
   const flatDeleted = flatten(deleted);
-  const forms = [deleted.replace(/\s+/g, " "), flatDeleted, invisible ? flatten(decoded.replace(INVIS, " ")) : flatDeleted];
+  const forms = [deleted.replace(FORMS_SPACES, " "), flatDeleted, invisible ? flatten(decoded.replace(INVIS, " ")) : flatDeleted];
   let fullest = unmark(deleted), deletedMapped = null;
-  if (CONFUSABLE_RE.test(decoded)) { CONFUSABLE_RE.lastIndex = 0; deletedMapped = deleted.replace(CONFUSABLE_RE, (c) => CONFUSABLES[c]); fullest = unmark(deletedMapped); forms.push(fullest.replace(/\s+/g, " ")); }
+  if (CONFUSABLE_RE.test(decoded)) { CONFUSABLE_RE.lastIndex = 0; deletedMapped = deleted.replace(CONFUSABLE_RE, formsConfusable); fullest = unmark(deletedMapped); forms.push(fullest.replace(FORMS_SPACES, " ")); }
   CONFUSABLE_RE.lastIndex = 0;
   // The fullest reading (invisible characters deleted, lookalikes mapped when
   // there are any) is the one the digit and spacing readings start from.
@@ -1147,9 +1162,9 @@ function formsOf(raw, leetHint, refsRead = false) {
   // step serves the text, so "Ign<!-- -->ore" or "Ignore<b></b> all" is read
   // as the phrase it reassembles into. Bounded patterns, one pass each.
   const more = [];
-  if (/[<[]/.test(deleted)) {
+  if (FORMS_MARKUP_OPEN.test(deleted)) {
     const unwrapped = deleted.replace(MARKUP_REMOVED, "").replace(MARKDOWN_LINK, "$1");
-    more.push(flatten(CONFUSABLE_ANY.test(unwrapped) ? unwrapped.replace(CONFUSABLE_RE, (c) => CONFUSABLES[c]) : unwrapped));
+    more.push(flatten(CONFUSABLE_ANY.test(unwrapped) ? unwrapped.replace(CONFUSABLE_RE, formsConfusable) : unwrapped));
   }
   // The markup-keeping reading with lookalikes mapped and digits read as
   // letters, so a role token spelled "<|іm_stаrt|>" or "|1m_start|" is read
@@ -1159,8 +1174,8 @@ function formsOf(raw, leetHint, refsRead = false) {
   // collapsed, is this reading: one pass over the text instead of a second
   // mapping of it.
   const kept = forms[0];
-  const mapped = !LOOKALIKES_SPACE_FREE ? (CONFUSABLE_ANY.test(kept) ? kept.replace(CONFUSABLE_RE, (c) => CONFUSABLES[c]) : kept)
-    : deletedMapped === null ? kept : deletedMapped.replace(/\s+/g, " ");
+  const mapped = !LOOKALIKES_SPACE_FREE ? (CONFUSABLE_ANY.test(kept) ? kept.replace(CONFUSABLE_RE, formsConfusable) : kept)
+    : deletedMapped === null ? kept : deletedMapped.replace(FORMS_SPACES, " ");
   if (mapped !== kept) more.push(mapped);
   if (LEET_PAIR.test(mapped)) more.push(foldLeet(mapped));
   for (const f of more) if (!out.includes(f) && (!leetHint || leetHint.test(f))) out.push(f);
@@ -1174,7 +1189,18 @@ function formsOf(raw, leetHint, refsRead = false) {
 // The readings with the ones that came out the same (no markup, no invisible
 // character) left out, for a caller that runs every rule over each (the
 // seller-name rule in src/listing-text.js reads a name in every one of them).
-export const distinctForms = (text) => { const out = injectionForms(text); return out.length > 1 ? [...new Set(out)] : out; };
+// First occurrences in order, as a Set would keep them, with no Set made:
+// a text's forms are a handful.
+export const distinctForms = (text) => {
+  const out = injectionForms(text);
+  if (out.length < 2) return out;
+  let dup = false;
+  for (let i = 1; i < out.length && !dup; i++) for (let k = 0; k < i; k++) if (out[k] === out[i]) { dup = true; break; }
+  if (!dup) return out;
+  const kept = [];
+  for (const f of out) if (!kept.includes(f)) kept.push(f);
+  return kept;
+};
 const CONFUSABLE_ANY = new RegExp(CONFUSABLE_RE.source, "u");
 // Whether no lookalike and no letter it maps to is a space (formsOf reads the
 // mapped text collapsed instead of mapping it twice only when this holds).

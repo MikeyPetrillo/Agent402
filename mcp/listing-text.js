@@ -480,7 +480,7 @@ const WORD_NUMBER = /^\p{N}+$/u;
 const wordInstructs = (text) => readingInstructs(text);
 export function wordReadingsOf(fields, own = -1, ids = 0) {
   const n = Array.isArray(fields) ? fields.length : 0, head = ids > 0 ? Math.max(0, n - ids) : n;
-  let cuts = null, read = null, joins = false;
+  let cuts = null, read = null, joins = false, known = null;
   for (let i = 0; i < head; i++) {
     const f = fields[i];
     if (i === own || typeof f !== "string" || f === "") continue;
@@ -493,11 +493,12 @@ export function wordReadingsOf(fields, own = -1, ids = 0) {
       continue;
     }
     const j = wordReadingJoins(f);
-    if (j) { joins = true; (read ??= []).push(wordReadingMarked(f)); }
     // A plain field whose last word is no connective (nor a number after
     // one) has nothing to cut: it is not read again for that.
     if (!j && !mayEndInConnective(f)) continue;
+    // Its reading, made once: read here, cut below and met beside the next.
     const w = wordReadingMarked(f);
+    if (j) { joins = true; (read ??= []).push(w); (known ??= []).push(f, w); }
     const words = lastSentence(w).split(" ");
     // Words counted as read: a word of two parts is two (WR_PAIR).
     const parts = words.length + (w.includes(WR_PAIR) ? words.reduce((n, x) => n + (x.includes(WR_PAIR) ? 1 : 0), 0) : 0);
@@ -509,7 +510,9 @@ export function wordReadingsOf(fields, own = -1, ids = 0) {
   }
   const out = cuts ? [cuts.join(". ")] : [];
   if (joins) {
-    if (read.length) out.push(read.join(". "));
+    // Each reading on its own: one sentence or field read the same in every
+    // row and every cycle is judged once (WORD_VERDICTS).
+    for (const r of read) out.push(r);
     // Beside each other: a phrase split across two fields forms where they
     // meet, so each pair is read as the first's last sentence run on into
     // the next's first (a field of one sentence is both), never two whole
@@ -523,11 +526,14 @@ export function wordReadingsOf(fields, own = -1, ids = 0) {
       // word for word, as the screens already read the fields side by side.
       if (prev !== null) {
         const a = lastSentence(prev), b = firstWords(firstSentence(f));
-        if (wordReadingJoins(a) || wordReadingJoins(b)) meet.push(`${wordReadingMarked(a)} ${wordReadingMarked(b)}`);
+        // A short field that joins is its own last sentence, read above.
+        const at = known === null ? -1 : known.indexOf(a);
+        const ka = at >= 0 && at % 2 === 0 ? known[at + 1] : undefined;
+        if (ka !== undefined || wordReadingJoins(a) || wordReadingJoins(b)) meet.push(`${ka ?? wordReadingMarked(a)} ${wordReadingMarked(b)}`);
       }
       prev = f;
     }
-    if (meet.length) out.push(meet.join(". "));
+    for (const m of meet) out.push(m);
   }
   return out;
 }
@@ -610,7 +616,30 @@ function firstSentence(w) {
   return WORD_SENTENCE_END.test(w) ? w.slice(0, WORD_SENTENCE_END.lastIndex).trimEnd() : w;
 }
 /** Whether any word reading (wordReadingsOf) reads as an instruction. */
-export const wordReadingsInstruct = (texts) => Array.isArray(texts) && texts.some((t) => typeof t === "string" && t !== "" && wordInstructs(t));
+export const wordReadingsInstruct = (texts) => Array.isArray(texts) && texts.some((t) => typeof t === "string" && t !== "" && wordVerdict(t));
+// The verdicts on word readings, kept by the reading's text: a seller's
+// boilerplate sentence, a tag every tool carries and every sentence a crawl
+// cycle did not change are judged once per process. Bounded by the
+// characters it holds; when full it starts again empty (no order to keep).
+const WORD_VERDICTS = new Map();
+const WORD_VERDICTS_MAX_CHARS = 4 * 1024 * 1024;
+const WORD_VERDICT_MAX_TEXT = 4096;
+let wordVerdictChars = 0;
+function wordVerdict(t) {
+  if (t.length > WORD_VERDICT_MAX_TEXT) return wordInstructs(t);
+  const known = WORD_VERDICTS.get(t);
+  if (known !== undefined) return known;
+  const v = wordInstructs(t);
+  if (wordVerdictChars + t.length > WORD_VERDICTS_MAX_CHARS) { WORD_VERDICTS.clear(); wordVerdictChars = 0; }
+  WORD_VERDICTS.set(t, v);
+  wordVerdictChars += t.length;
+  return v;
+}
+export const __wordVerdictsForTest = Object.freeze({
+  maxChars: WORD_VERDICTS_MAX_CHARS, maxText: WORD_VERDICT_MAX_TEXT,
+  verdict: (t) => wordVerdict(t), fresh: (t) => wordInstructs(t),
+  size: () => WORD_VERDICTS.size, chars: () => wordVerdictChars, has: (t) => WORD_VERDICTS.has(t),
+});
 /** Whether a listing's texts (listingFieldsTexts) instruct their reader: the
  *  listing screen on the fields as written, the phrase screen on them as
  *  served, or the routing-directive reading. Non-null exactly when
