@@ -77,6 +77,12 @@ const DOLLAR_FIGURE = /\$\s?\d/;
   ok(weekly.on.workflow_dispatch.inputs.max_price_usd.default === String(KEEPALIVE_CEILING_USD.toFixed(2)), `the tail starts where the weekly pass's ceiling ends (${weekly.on.workflow_dispatch.inputs.max_price_usd.default})`);
 }
 
+// --- the upto guard's Base reads use a permitted RPC, never viem's default --
+{
+  const src = read("scripts/refresh-bazaar.js");
+  ok(/export const BASE_READ_RPC_DEFAULT = PUBLICNODE_RPCS\.base;/.test(src) && /http\(process\.env\.BASE_RPC_URL \|\| BASE_READ_RPC_DEFAULT, /.test(src) && !/http\(process\.env\.BASE_RPC_URL \|\| undefined/.test(src), "the Permit2 allowance and nonce reads default to PublicNode's Base endpoint, never the chain's rate-limited default");
+}
+
 // --- the buy price: list, or a published fromInput quote above it ---------
 {
   const tts = row("tts", "$0.005", { quoted: true, fromInput: { text: "Hi" }, fromInputQuoteUsd: 0.006, quoteRange: { minUsd: 0.005, maxUsd: 0.12 } });
