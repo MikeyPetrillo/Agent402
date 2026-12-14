@@ -94,6 +94,8 @@ export const STT_ADDITIONS = Object.freeze([
   Object.freeze({ id: "microsoft/mai-transcribe-2.5", aliases: Object.freeze(["mai-transcribe-2.5"]), listedPer: "hour" }),
   Object.freeze({ id: "cohere/transcribe-2", aliases: Object.freeze(["cohere-transcribe-2"]), listedPer: "second", zdr: false }),
   Object.freeze({ id: "cohere/transcribe-2-nano", aliases: Object.freeze(["cohere-transcribe-2-nano"]), listedPer: "second", zdr: false }),
+  // google/gemini-transcribe-1 (Google, 2026-12-10) is not on the upstream's
+  // transcription list (read 2026-12-13), so it cannot be measured or added.
   // A model added here without `listedPer` is PENDING: never served or listed,
   // whatever NAMED_AUDIO_MODELS says (`all` included), and its row is not a
   // required key, until the supervised call that measures it declares
