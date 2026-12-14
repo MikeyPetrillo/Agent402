@@ -9,6 +9,14 @@ Older releases, v2.11.0 and earlier, are in
 
 ## Unreleased
 
+### 2026-12-13 (Claude directory plugin)
+Packages:
+- A second Claude plugin, `plugins/agent402-directory`, connects only to the
+  Claude connector at `/mcp/claude`: weather, PDFs, web pages, transcripts
+  (model-backed), US Treasury yields, exchange rates and SEC filings, paid from
+  Agent402 credits under a daily cap. Its README lists the tools the connector
+  serves. The Claude Code marketplace plugin is unchanged.
+
 ### 2026-12-13 (Research retrieval)
 Tools:
 - `research`, `research-pro`, `research-max` and `market-brief` (model-backed)
