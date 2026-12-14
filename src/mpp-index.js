@@ -1058,9 +1058,17 @@ function labelRecordForEnvelope(rec, fields, own) {
   }
   return provided;
 }
+// A text cut where the served copy is cut, never inside a surrogate pair.
+const servedLength = (x) => {
+  if (x.length <= LISTING_DESCRIPTION_MAX) return x;
+  const c = x.charCodeAt(LISTING_DESCRIPTION_MAX - 1);
+  return x.slice(0, c >= 0xd800 && c <= 0xdbff ? LISTING_DESCRIPTION_MAX - 1 : LISTING_DESCRIPTION_MAX);
+};
 function screenMppSellerText(s, endpoints, tags, categories) {
   const text = (xs) => xs.filter((x) => typeof x === "string");
-  const short = text([s.name, ...categories, ...tags]), long = text([s.description, ...endpoints.map((e) => e?.description)]);
+  // Each long text read as far as it is served (LISTING_DESCRIPTION_MAX, the
+  // envelope's cut), so two texts served side by side are read side by side.
+  const short = text([s.name, ...categories, ...tags]), long = text([s.description, ...endpoints.map((e) => e?.description)]).map(servedLength);
   let finding = listingFieldsFindingWindowed([...short, ...long], [...short.map((x) => cleanListingText(x, LISTING_NAME_MAX)), ...long.map((x) => cleanListingText(x))]);
   const host = String(s.origin || "").replace(/^https?:\/\//, "") || null;
   const origin = verifiedOriginOf(s.origin);

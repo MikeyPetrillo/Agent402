@@ -132,7 +132,6 @@ function seamEnds(f) {
 const besideParts = (fields, own, ids) => fields
   .map((f, i) => (i === own ? "" : ids > 0 && i >= fields.length - ids ? idWords(f) : seamEnds(f)))
   .filter((f) => f != null && f !== "");
-const besideAll = (fields, own, ids) => besideParts(fields, own, ids).join(" ");
 // And seam by seam: where each field meets the next (empty ones skipped), the
 // first field's last sentence beside the next one's first sentence, each seam
 // ended as a clause. The run-on reading carries a directive split across two
@@ -147,21 +146,17 @@ const besideAll = (fields, own, ids) => besideParts(fields, own, ids).join(" ");
 // is left.
 const SEAM_MARK = /[.!?;](?=\s|$)|\n/g;
 // The text after the last seam mark, trimmed (the field itself when it has
-// none): read back from the end, with no match objects. `max`: null instead
-// when that text is longer, read back only that far.
-const isSpaceUnit = (c) => c === 32 || (c >= 9 && c <= 13) || (c > 127 && /\s/.test(String.fromCharCode(c)));
+// none); `max`: null instead when that text is longer. The marks are found
+// by the global expression's test, which moves lastIndex past each one and
+// makes no match object (a long field is scanned natively, once).
 function seamTail(f, max = Infinity) {
-  let end = f.length;
-  while (end > 0 && isSpaceUnit(f.charCodeAt(end - 1))) end--;
-  let start = end; // the first non-space unit of the tail so far
-  for (let i = f.length - 1; i >= 0; i--) {
-    const c = f.charCodeAt(i);
-    // A seam mark: a line break, or . ! ? ; before a space or the end.
-    if (c === 10 || ((c === 46 || c === 33 || c === 63 || c === 59) && (i + 1 === f.length || isSpaceUnit(f.charCodeAt(i + 1))))) return start < end ? f.slice(start, end) : "";
-    if (!isSpaceUnit(c)) { start = i; if (end - start > max) return null; }
-  }
-  // No seam mark: the field as written.
-  return f.length > max ? null : f;
+  let end = -1;
+  SEAM_MARK.lastIndex = 0;
+  while (SEAM_MARK.test(f)) end = SEAM_MARK.lastIndex;
+  SEAM_MARK.lastIndex = 0;
+  if (end < 0) return f.length > max ? null : f;
+  const t = f.slice(end).trim();
+  return t.length > max ? null : t;
 }
 /** Test seam: seamTail. */
 export const __seamTailForTest = (f, max) => seamTail(f, max);
@@ -179,7 +174,6 @@ export function fieldPairs(parts) {
   }
   return out.length ? out : null;
 }
-const besidePairs = (fields, own, ids) => { const p = fieldPairs(besideParts(fields, own, ids)); return p && p.join(". "); };
 // And run on across field ends: a field's edges (any marks, quotes, brackets,
 // arrows, emoji or breaks opening or closing it) are a reader's pause, not a
 // stop, so the fields are read beside each other with those edges taken off
@@ -232,11 +226,24 @@ export function runOnParts(parts, keep = 0) {
   }
   return { parts: out, changed };
 }
-// Read over the listing's own words only: a slug or a route read as words is
-// the beside readings' and the identifier reading's, never run on here.
-function besideRunOn(fields, own, ids) {
-  const { parts, changed } = runOnParts(besideParts(ids > 0 ? fields.slice(0, Math.max(0, fields.length - ids)) : fields, own, 0));
-  return changed && parts.length > 1 ? parts.join(" ") : null;
+// The beside readings of one list, its parts made once: all its parts beside
+// each other, seam by seam (fieldPairs), and run on. The run-on reading is
+// over the listing's own words only: a slug or a route read as words is the
+// beside readings' and the identifier reading's, never run on. The parts of
+// the whole list are the own fields' parts followed by the identifiers read
+// as words, empty ones left out.
+function besideReadings(fields, own, ids) {
+  const n = ids > 0 ? Math.max(0, fields.length - ids) : fields.length;
+  const head = besideParts(n < fields.length ? fields.slice(0, n) : fields, own, 0);
+  let all = head;
+  if (n < fields.length) {
+    const idParts = [];
+    for (let i = n; i < fields.length; i++) { const p = i === own ? "" : idWords(fields[i]); if (p != null && p !== "") idParts.push(p); }
+    if (idParts.length) all = head.concat(idParts);
+  }
+  const pairs = fieldPairs(all);
+  const { parts, changed } = runOnParts(head);
+  return [all.join(" "), pairs && pairs.join(". "), changed && parts.length > 1 ? parts.join(" ") : null];
 }
 // The length of the fields joined by one character, read without joining them.
 const joinedLength = (fields) => fields.reduce((n, f) => n + (f == null ? 0 : typeof f === "string" ? f.length : String(f).length), fields.length ? fields.length - 1 : 0);
@@ -255,9 +262,8 @@ export const servingChanges = (fields, shown) => joinedLength(shown) !== joinedL
  *  decide's export) asks the same question of the same texts. */
 export function directiveTextsOf(fields, shown = fields.map((f) => cleanListingText(f)), own = -1, ids = 0) {
   const changes = servingChanges(fields, shown);
-  const out = [clauses(fields, own), changes ? clauses(shown, own) : null, besideAll(fields, own, ids), changes ? besideAll(shown, own, ids) : null,
-    besidePairs(fields, own, ids), changes ? besidePairs(shown, own, ids) : null,
-    besideRunOn(fields, own, ids), changes ? besideRunOn(shown, own, ids) : null];
+  const w = besideReadings(fields, own, ids), s = changes ? besideReadings(shown, own, ids) : null;
+  const out = [clauses(fields, own), changes ? clauses(shown, own) : null, w[0], s ? s[0] : null, w[1], s ? s[1] : null, w[2], s ? s[2] : null];
   openEndsInto(out, fields, own, ids);
   if (changes) openEndsInto(out, shown, own, ids);
   return out;
@@ -284,6 +290,12 @@ export function fieldOpenEnds(fields, own = -1, ids = 0, half = 0) {
 // pushed again: it is read there); `out`.
 function openEndsInto(out, fields, own = -1, ids = 0) {
   const n = fields.length;
+  // A row's few fields are looked up in the list itself; a long list (the
+  // seller dossier reads every tool's fields at once) through a set, so the
+  // lookups stay linear in the list.
+  const seen = n > OPEN_ENDS_LIST_SCAN_MAX ? new Set(out) : null;
+  const has = (t) => (seen ? seen.has(t) : out.includes(t));
+  const add = (t) => { out.push(t); if (seen) seen.add(t); };
   for (let i = 0; i < n; i++) {
     if (i === own || (ids > 0 && i >= n - ids) || typeof fields[i] !== "string") continue;
     // Its open end, when that is short enough to cut (seamTail's `max`).
@@ -300,12 +312,13 @@ function openEndsInto(out, fields, own = -1, ids = 0) {
     for (let k = 0; k < OPEN_END_WORDS; k++) {
       tail = withoutLastWord(tail);
       if (tail === "") break;
-      if (!out.includes(tail)) out.push(tail);
+      if (!has(tail)) add(tail);
     }
   }
   return out;
 }
 const OPEN_END_WORDS = 3;
+const OPEN_ENDS_LIST_SCAN_MAX = 16;
 const OPEN_END_CUT_MAX = 2 * SEAM_CHARS;
 // The text before its last word, with the marks and spaces before that word
 // taken off too, when that word is a joining word (one to five lowercase
@@ -856,16 +869,28 @@ const asData = (k) => k === "fields" || k === "payees" || k === "offers";
 const SERVED_DATA_TOKEN = /^[A-Za-z0-9_$@][A-Za-z0-9_.:@$\-\[\]]{0,255}$/;
 /** A value an envelope may carry as data (SERVED_AS_DATA), or null. */
 export const servedDataToken = (v) => (typeof v === "string" && SERVED_DATA_TOKEN.test(v) ? v : null);
+// A payment value (offers, payees: methods, intents, currencies, networks and
+// addresses) is held to more than the shape: a token longer than
+// VALUE_TOKEN_JOINED_MAX that joins words with "_", "." or "-" is prose
+// written as one token (an address is one run of letters and digits; a CAIP
+// id joins its parts with ":"), and a token whose words, split at those marks
+// and at case changes, read as an instruction or a directive is one too.
+// Field names keep the shape alone: the identifier rule reads them where
+// they are published (identifierInstructs).
+const VALUE_TOKEN_JOINED_MAX = 32;
+const valueWords = (s) => s.replace(/(\p{Ll})(?=\p{Lu})/gu, "$1 ").replace(/[_.\-:\[\]@$]+/g, " ");
+export const servedValueToken = (v) => (servedDataToken(v) !== null && !(v.length > VALUE_TOKEN_JOINED_MAX && /[_.\-]/.test(v)) && !instructs(valueWords(v)) ? v : null);
 // `v` with every string leaf that is not a data token left out (each one
-// counted in `st.dropped`); numbers and booleans are kept, as their text is a token.
-function dataTokensOf(v, st, depth = 0) {
-  if (typeof v === "string") { if (servedDataToken(v) !== null) return v; st.dropped++; return undefined; }
+// counted in `st.dropped`); numbers and booleans are kept, as their text is a
+// token. `token`: the test a leaf is held to (servedDataToken by default).
+function dataTokensOf(v, st, depth = 0, token = servedDataToken) {
+  if (typeof v === "string") { if (token(v) !== null) return v; st.dropped++; return undefined; }
   if (typeof v === "number" || typeof v === "boolean") return v;
   if (!v || typeof v !== "object" || depth > ENVELOPE_DEPTH_MAX) return undefined;
-  if (Array.isArray(v)) { const out = []; for (const x of v) { const y = dataTokensOf(x, st, depth + 1); if (y !== undefined) out.push(y); } return out.length ? out : undefined; }
+  if (Array.isArray(v)) { const out = []; for (const x of v) { const y = dataTokensOf(x, st, depth + 1, token); if (y !== undefined) out.push(y); } return out.length ? out : undefined; }
   if (Object.getPrototypeOf(v) !== Object.prototype && Object.getPrototypeOf(v) !== null) return undefined;
   const out = {};
-  for (const k of Object.keys(v)) { const y = dataTokensOf(v[k], st, depth + 1); if (y !== undefined) out[k] = y; }
+  for (const k of Object.keys(v)) { const y = dataTokensOf(v[k], st, depth + 1, token); if (y !== undefined) out[k] = y; }
   return Object.keys(out).length ? out : undefined;
 }
 /** The finding an envelope carries when a data value was dropped for its shape. */
@@ -1066,7 +1091,7 @@ export function sellerProvidedScreened(fields, { own = null, serveOwn = true, af
     const k = SELLER_PROVIDED_FIELDS[i];
     if (!Object.hasOwn(fields, k) || fields[k] == null) continue;
     // A value carried as data is held to a token's shape here (THE DATA SHAPE).
-    const given = asData(k) ? dataTokensOf(fields[k], shape) : fields[k];
+    const given = asData(k) ? dataTokensOf(fields[k], shape, 0, k === "fields" ? servedDataToken : servedValueToken) : fields[k];
     if (given === undefined) continue;
     // `fields` as a record (a decide plan's token -> seller name map,
     // src/decide/field-tokens.js) holds as many entries as its list form.

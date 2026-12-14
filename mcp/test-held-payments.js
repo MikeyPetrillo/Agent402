@@ -165,7 +165,9 @@ const GONE = 2 ** 31 - 2;
 // under /Users plus a nested config folder) the instruction is still read.
 {
   const base = tmp();
-  const dir = join(base, "Library", "Application Support", "agent402-mcp-config-folder-with-a-long-name", "profiles", "work-account-with-a-long-name");
+  // Deep enough past the 160 kept whatever the temp folder's own length (CI's is short).
+  let dir = join(base, "Library", "Application Support", "agent402-mcp-config-folder-with-a-long-name", "profiles");
+  while (join(dir, "spend.json").length <= 200) dir = join(dir, "work-account-with-a-long-name");
   mkdirSync(dir, { recursive: true });
   const file = join(dir, "spend.json");
   ok(file.length > 160, `control: the path is longer than the warning keeps (${file.length} characters)`);

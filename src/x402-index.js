@@ -15007,46 +15007,31 @@ function routeIndexAddEntry(origin, v, from = 0, until = Infinity) {
  *  outside review, 2026-09-18). startCrawler schedules it 30 s after the
  *  warm start, past the post-listen stall. Idempotent: a built index is a
  *  no-op here, and a later mutation still drains on the next query. */
-export function warmRouteIndex() { routeIndexSync({ sync: true }); prescreenLiveAfterInlineBuild(); return routeIdx.indexedTools; }
-// AN INLINE BUILD'S VERDICTS, READ OFF THE LOOP AFTER IT. The warm start's
-// index is built on this thread with each row's injection verdict left to the
-// first query that scores the row (the statics' `injected`), so a query of
-// common words that met ten thousand rows not yet read spent about 0.4 s
-// reading them, on its own turn. After that build, every live entry's rows
-// are sent to the listing screen's pool (prescreenEntryInjection, the drain's
-// own call), in batches of up to INJECTION_BATCH_ROWS rows, and the verdicts
-// kept, so the statics read a kept answer. A busy pool leaves the rest to the
-// first query, as before. One pass at a time; a later build starts another.
-// Production indexes through the drain, whose rows the pool reads first; the
-// inline build is the router thread's and a test's warm start.
-let livePrescreenRun = null, livePrescreenAgain = false;
-function prescreenLiveAfterInlineBuild() {
-  // Off the main thread (the router's own thread) the pool is not there and
-  // the screen would read inline: the first query reads them, as before.
+export function warmRouteIndex() { routeIndexSync({ sync: true }); return routeIdx.indexedTools; }
+// TEST ONLY: a test's inline build, its rows' injection verdicts read the way
+// production reads them. Production indexes through the drain, whose rows the
+// listing screen's pool reads first (prescreenEntryInjection); a test that
+// builds the index inline (warmRouteIndex) calls this after it, so its queries
+// meet kept verdicts as production's do, not each row read on a query's turn.
+// Every cached entry's rows go to the pool in batches of up to
+// INJECTION_BATCH_ROWS rows, sliced like the index's other background work.
+export async function _prescreenCacheRowsForTest() {
   if (!injectionOffloadOn() || !isMainThread) return;
-  if (livePrescreenRun) { livePrescreenAgain = true; return; }
-  livePrescreenRun = (async () => {
-    do {
-      livePrescreenAgain = false;
-      let batch = [], n = 0;
-      const send = async () => { if (!batch.length) return; const tools = batch; batch = []; n = 0; try { await prescreenEntryInjection({ tools }); } catch { /* read inline on first score */ } };
-      const turn = passTurns("injection-prescreen");
-      let until = bgSliceUntil();
-      for (const v of [...cache.values()]) {
-        if (performance.now() >= until) { turn.end(); await new Promise((r) => setImmediate(r)); turn.begin(); until = bgSliceUntil(); }
-        if (!v || typeof v !== "object" || !Array.isArray(v.tools) || prescreenedEntries.has(v)) continue;
-        prescreenedEntries.add(v);
-        for (const t of v.tools) batch.push(t);
-        n += v.tools.length;
-        if (n >= INJECTION_BATCH_ROWS) { turn.end(); await send(); turn.begin(); until = bgSliceUntil(); }
-      }
-      turn.end();
-      await send();
-    } while (livePrescreenAgain);
-  })().finally(() => { livePrescreenRun = null; });
+  let batch = [], n = 0;
+  const send = async () => { if (!batch.length) return; const tools = batch; batch = []; n = 0; try { await prescreenEntryInjection({ tools }); } catch { /* read inline on first score */ } };
+  const turn = passTurns("injection-prescreen");
+  let until = bgSliceUntil();
+  for (const v of [...cache.values()]) {
+    if (performance.now() >= until) { turn.end(); await new Promise((r) => setImmediate(r)); turn.begin(); until = bgSliceUntil(); }
+    if (!v || typeof v !== "object" || !Array.isArray(v.tools) || prescreenedEntries.has(v)) continue;
+    prescreenedEntries.add(v);
+    for (const t of v.tools) batch.push(t);
+    n += v.tools.length;
+    if (n >= INJECTION_BATCH_ROWS) { turn.end(); await send(); turn.begin(); until = bgSliceUntil(); }
+  }
+  turn.end();
+  await send();
 }
-/** Test hook: resolves when the pass after an inline build has finished. */
-export const _livePrescreenSettledForTest = () => livePrescreenRun || Promise.resolve();
 // A pool this small rebuilds inline (a few ms); a larger one is compacted in
 // the background, in slices, while the current index keeps answering.
 const ROUTE_INDEX_INLINE_REBUILD_MAX_TOOLS = 20000;
