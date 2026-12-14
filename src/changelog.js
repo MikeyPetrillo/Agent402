@@ -110,6 +110,14 @@ const ENTRIES = [
       "Site: Long table cells and docs tables: a cell of prose fills its lines without a stray last word, a code phrase in a sentence breaks at its spaces only, a code name keeps its closing mark, and a row of items written with a dot keeps each item whole.",
       "Site: A tool name's tier or wire in parentheses breaks as one unit, and names in one row of cards break alike. The docs contents toggle sits in the docs navigation with the list it opens, whose column holds each page name on one line.",
       "Site: Tool, skill and fund report pages: on a phone a parameter table reads as rows of cards with the description at full width, a long tool name steps its size down, and a query, value or series id in a sentence stays whole. A holding's class label stays on one line.",
+      "Site: The header reaches a page's own content in fewer than 15 Tab presses: Company and Status are rows of the tap menu and links in every page's footer, and Pricing and Live close the bar.",
+    ],
+  },
+  {
+    date: "2026-12-14",
+    title: "Analytics page policy",
+    items: [
+      "Security: On a page that loads Google Analytics, the page policy lets the Google tag reach its own diagnostics path and no other path on the tag's host, so a loaded tag meets no refused connection.",
     ],
   },
   {

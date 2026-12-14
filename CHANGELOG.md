@@ -40,7 +40,8 @@ Site:
   Company and Status are rows of the tap menu and links in every page's
   footer, and Pricing and Live close the bar.
 
-### Security headers
+### 2026-12-14 (Analytics page policy)
+Security:
 - On a page that loads Google Analytics, the page policy lets the Google tag
   reach its own diagnostics path and no other path on the tag's host, so a
   loaded tag meets no refused connection.
