@@ -62,6 +62,7 @@ import { AWS_LISTING_SLUGS } from "./aws-listing.js";
 import { createAwsUnansweredBook, awsUnansweredWord } from "./aws-unanswered.js";
 import { saleLocationOf } from "./buyer-location.js";
 import { responseOnce } from "./response-events.js";
+import { ownOriginOnlyRefusalOf } from "./own-origin-only.js";
 
 export const AWS_NETWORK = "aws:base";
 export const AWS_RAIL = "aws";
@@ -246,6 +247,9 @@ export function awsIneligibility(def, flags = {}, { ownHosts = [] } = {}) {
   if (flags.lastingEffect) return "its effect outlives the answer";
   if (flags.paysThirdParty) return "pays an outside seller";
   if (flags.longRunning) return "long-running or composite route";
+  // The /aws front door is not judged by the page that sent a request.
+  const ownOrigin = ownOriginOnlyRefusalOf(def);
+  if (ownOrigin) return ownOrigin;
   if (flags.chatTier || def.category === "llm") return "a model tier";
   if (flags.modelBacked || def.modelBacked === true) return "model-backed";
   if (binaryTypesOf(def)) return "answers bytes, not JSON";

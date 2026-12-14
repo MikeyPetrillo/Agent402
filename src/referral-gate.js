@@ -104,6 +104,8 @@ import { cdnSyncLeftMs } from "./cdn-sync-window.js";
 import { resaleClearanceRefusal, resaleRefusedReason, refAnswerOf } from "./resale-terms.js";
 import { saleLocationOf } from "./buyer-location.js";
 import { responseOnce } from "./response-events.js";
+import { ownOriginOnlyRefusalOf } from "./own-origin-only.js";
+import { referralSlugsOf } from "./referral-slugs.js";
 
 export const REFERRAL_NETWORK = "eip155:8453";
 export const REFERRAL_CHAIN_ID = 8453;
@@ -507,7 +509,7 @@ export function referralConfig(env = process.env) {
     const facilitatorUrl = cleanUrl(env?.REFERRAL_FACILITATOR_URL);
     const signerKey = String(env?.REFERRAL_SIGNER_KEY || "").trim();
     const setupUrl = cleanUrl(env?.REFERRAL_SETUP_URL);
-    const slugs = [...new Set(String(env?.REFERRAL_SLUGS || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean))];
+    const slugs = referralSlugsOf(env);
     if (!ADDR.test(payTo) || !facilitatorUrl || !setupUrl || !usableSignerKey(signerKey)) return null;
     // Who the split contract must have routed a payment to for it to be ours.
     const merchantId = String(env?.REFERRAL_MERCHANT_ID || "").trim();
@@ -753,6 +755,9 @@ export function referralIneligibility(def, { identityBound = false, lastingEffec
   if (lastingEffect) return "its effect outlives the answer";
   if (paysThirdParty) return "pays an outside seller";
   if (longRunning) return "long-running or composite route";
+  // Its /ref path is refused to other sites by path too (src/own-origin-only.js).
+  const ownOrigin = ownOriginOnlyRefusalOf(def);
+  if (ownOrigin) return ownOrigin;
   if (binaryTypesOf(def)) return "answers bytes, not JSON";
   // A referred buyer is never pointed at this server's own surfaces: a tool
   // whose published example or input hints name this host is left out (an

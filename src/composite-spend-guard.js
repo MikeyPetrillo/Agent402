@@ -241,6 +241,31 @@ export function spendsBeforeSettlement(def) {
   return !!def && (def.spendsOwnWallet === true || isLongRunningSlug(def.slug));
 }
 
+/** Routes held to this guard's per-buyer bound that are not composite work
+ *  (no settle first, no abortable scope, no long-running rails): `batch`
+ *  (src/tools/batch-kit.js) runs many inputs for one payment, and a batch that
+ *  fails after its inputs ran is not settled, so its signed authorization can
+ *  be sent again. Their failures do not feed the report burst alarm. */
+export const SPEND_GUARD_ONLY_SLUGS = new Set(["batch"]);
+/** True when the dispatcher holds a route to the per-buyer bound: composite
+ *  work (isExpensiveCompositeSlug) or a slug in SPEND_GUARD_ONLY_SLUGS. */
+export function isSpendGuardedSlug(slug) {
+  return isExpensiveCompositeSlug(slug) || SPEND_GUARD_ONLY_SLUGS.has(slug);
+}
+// A request whose handler did upstream work before it answered: a 4xx it
+// answers after that point is unpaid work like a 5xx, and counts as a failure.
+// Set by the handler (the batch tool, once its first input starts); own
+// property on a request object only, never read from a header.
+const spentBefore = new WeakSet();
+/** Mark that this request's handler has started paid work. */
+export function markSpentBeforeAnswer(req) {
+  if (req && typeof req === "object") spentBefore.add(req);
+}
+/** True once the request's handler marked paid work started. */
+export function spentBeforeAnswer(req) {
+  return !!req && typeof req === "object" && spentBefore.has(req);
+}
+
 /** True if this payer is currently blocked (checked BEFORE the handler spends).
  *  A boolean without a shared store; a promise of one with it. */
 export function compositeGuardBlocked(payer) {

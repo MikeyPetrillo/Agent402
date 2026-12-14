@@ -304,7 +304,17 @@ const dayOld = (keys) => Object.fromEntries(keys.map((k) => [k, new Date(Date.no
   const paths = le.endpoints.map((r) => r.path);
   const minus = (...s) => paths.filter((p) => !s.some((x) => p === `/api/${x}`));
   const rd = (...s) => reading([minus(...s), minus(...s)], le);
-  ok(Object.keys(CLEANUP_BUYS).sort().join() === "browser-session,coin-alert,decide-execute,policy-alert,price-webhook" && cleanupBuyOf("browser-session") && cleanupBuyOf("decide-execute") && cleanupBuyOf("policy-alert") && !cleanupBuyOf("memory-write") && !cleanupBuyOf("toString") && !cleanupBuyOf("__proto__"), "the cleanup allowlist is explicit: browser-session, decide-execute and the three documentation-host registrations alone");
+  ok(Object.keys(CLEANUP_BUYS).sort().join() === "browser-session,coin-alert,decide-execute,policy-alert,price-webhook,testnet-fund" && cleanupBuyOf("browser-session") && cleanupBuyOf("decide-execute") && cleanupBuyOf("policy-alert") && cleanupBuyOf("testnet-fund") && !cleanupBuyOf("memory-write") && !cleanupBuyOf("toString") && !cleanupBuyOf("__proto__"), "the cleanup allowlist is explicit: browser-session, decide-execute, the three documentation-host registrations and testnet-fund alone");
+  {
+    // testnet-fund: only the published example (this server's own receiving
+    // address on Base Sepolia) is bought, and only a funded answer there passes.
+    const { TESTNET_FUND_EXAMPLE_ADDRESS } = await import("./lib/keepalive-plan.js");
+    const tf = CLEANUP_BUYS["testnet-fund"];
+    const ex = { address: TESTNET_FUND_EXAMPLE_ADDRESS, token: "usdc" };
+    ok(tf.requestClean(ex) && tf.requestClean({ ...ex, network: "base-sepolia" }) && tf.requestClean({ address: TESTNET_FUND_EXAMPLE_ADDRESS.toLowerCase() }), "testnet-fund: the published example body is bought");
+    ok(!tf.requestClean({ ...ex, address: `0x${"11".repeat(20)}` }) && !tf.requestClean({ ...ex, network: "solana-devnet" }) && !tf.requestClean({ ...ex, token: "sol" }) && !tf.requestClean({ ...ex, extra: 1 }) && !tf.requestClean(null), "testnet-fund: any other address, network, token or field is not bought");
+    ok(tf.answerClean({ funded: true, network: "base-sepolia" }) && !tf.answerClean({ funded: false, network: "base-sepolia" }) && !tf.answerClean({ funded: true, network: "solana-devnet" }), "testnet-fund: only a funded answer on Base Sepolia passes");
+  }
   const first = decide({ reading: rd("browser-session", "memory-write"), prev: null });
   ok(slugsOf(first.buy).join() === "browser-session", `browser-session (a session opened and closed in one paid call) is bought (${slugsOf(first.buy).join()})`);
   ok(first.exempt.some((e) => e.slug === "memory-write" && e.why === "lasting-effect") && first.state.missing["POST /api/memory-write"] === "lasting-effect", "a lasting-effect route with no cleanup rule stays exempt and remembered");
