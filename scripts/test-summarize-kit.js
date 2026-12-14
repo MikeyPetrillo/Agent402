@@ -80,6 +80,7 @@ const stubRead = async (url) => { readCalls.push(url); order.push("read"); retur
   const out = await run({ text, maxWords: 60 });
   ok(out.summary === SUMMARY && out.source === "text" && out.url === null && out.title === null, `the text path answers the summary (${JSON.stringify(out).slice(0, 160)})`);
   ok(out.wordCount === text.split(/\s+/).length && out.summaryWordCount === SUMMARY.split(/\s+/).length && out.truncatedInput === false && !("untrustedContent" in out), "the text path counts words both ways and marks nothing untrusted");
+  ok(!("summarizedChars" in out) && !("inputChars" in out), "control: a text read whole carries no read-length fields");
   ok(readCalls.length === 0, "the text path reads no page");
   ok(outbound.length === 1 && outbound[0].body.model === SUMMARY_MODEL, `one model call, on pdf-summarize's model (${outbound[0]?.body?.model})`);
   const msgs = outbound[0]?.body?.messages || [];
@@ -108,6 +109,7 @@ const stubRead = async (url) => { readCalls.push(url); order.push("read"); retur
   __setStepsForTest({ read: stubRead });
   const sent = seen?.messages?.at(-1)?.content || "";
   ok(out.truncatedInput === true && Buffer.byteLength(sent, "utf8") < MAX_SUMMARY_INPUT_BYTES + 400, `a text over the clip is cut and says so (${Buffer.byteLength(sent, "utf8")} bytes sent)`);
+  ok(out.inputChars === long.slice(0, TEXT_MAX_CHARS).length && out.summarizedChars > 0 && out.summarizedChars < out.inputChars && sent.endsWith(long.slice(0, out.summarizedChars)) , `it says how much of the text was read, from its start (${out.summarizedChars} of ${out.inputChars} chars)`);
 }
 
 // --- refusals of the caller's input: 400, no settle, no model ------------------

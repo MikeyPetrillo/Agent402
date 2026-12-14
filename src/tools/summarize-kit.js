@@ -109,7 +109,7 @@ export function fitSummaryToPrice(document, maxWords, budgetUsd = summaryCostBud
   for (let i = 0; i < 12; i++) {
     const body = summaryBody(doc, maxWords);
     const w = summaryWorstCase(body);
-    if (!w || w.totalUsd <= budgetUsd) return { body, shrunk: doc.length < document.length };
+    if (!w || w.totalUsd <= budgetUsd) return { body, shrunk: doc.length < document.length, docChars: doc.length };
     const room = budgetUsd - w.outUsd - w.fixedUsd;
     if (!(room > 0) || !(w.inUsd > 0) || doc.length < 2) break;
     doc = doc.slice(0, Math.floor(doc.length * Math.min(0.9, (room / w.inUsd) * 0.95))).replace(/[\uD800-\uDBFF]$/, "");
@@ -149,7 +149,12 @@ async function summarize(i) {
     body = source.text;
   }
   const { clipped, overCap } = clipForSummary(body);
-  const { body: chatBody, shrunk } = fitSummaryToPrice(clipped, maxWords);
+  // A document past the clip, or past what the price covers, is summarized
+  // from its start. Covering the rest (summaries of each part, then one of
+  // those) is a call per part on top of this one, and the worst case of the
+  // longest text alone is past this route's price, so the answer says how
+  // much was read instead (summarizedChars).
+  const { body: chatBody, shrunk, docChars } = fitSummaryToPrice(clipped, maxWords);
   const completion = await steps.chat(chatBody);
   const summary = completion?.choices?.[0]?.message?.content?.trim();
   if (!summary) throw bad("Summarization produced no output", 502);
@@ -162,6 +167,7 @@ async function summarize(i) {
     summaryWordCount: wordsIn(summary),
     model: completion.model,
     truncatedInput: overCap || shrunk,
+    ...(overCap || shrunk ? { summarizedChars: docChars, inputChars: body.length } : {}),
     ...(page ? { untrustedContent: true } : {}),
   };
 }
@@ -175,7 +181,7 @@ export const SUMMARIZE_TOOLS = [
     price: "$0.009",
     modelBacked: true,
     description:
-      "Summarize a web page, news article or blog post from its URL, or any text you send, and return a concise AI-generated summary; the model is told to add nothing beyond the source and can still make mistakes. Body: {\"url\":\"https://…\"} or {\"text\":\"…\"}, plus \"maxWords\":200?. The page is read as extract reads it (robots.txt honored, public addresses only). Model-backed: the summary is written by a model through the same OpenAI-compatible gateway as /v1/chat/completions, and the model that served is disclosed in the response. For a PDF use pdf-summarize.",
+      "Summarize a web page, news article or blog post from its URL, or any text you send, and return a concise AI-generated summary; the model is told to add nothing beyond the source and can still make mistakes. Body: {\"url\":\"https://…\"} or {\"text\":\"…\"}, plus \"maxWords\":200?. The page is read as extract reads it (robots.txt honored, public addresses only). Model-backed: the summary is written by a model through the same OpenAI-compatible gateway as /v1/chat/completions, and the model that served is disclosed in the response. A long document is summarized from its start: truncatedInput and summarizedChars say how much was read. For a PDF use pdf-summarize.",
     tags: ["summarize", "summary", "summarizer", "web-page", "article", "news", "text", "tldr", "ai"],
     aliases: ["summarize-url", "summarize-text", "summarize-article", "article-summary", "page-summary", "tldr"],
     discovery: {
