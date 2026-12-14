@@ -53,11 +53,15 @@ for (const decide of [false, true]) {
   ok(!hrefs(page.desktop).has("/company") && !hrefs(page.desktop).has("/status"), `the bar and its panels leave Company and Status to the tap menu and the footer${tag}`);
   ok(["/pricing", "/company", "/status"].every((h) => hrefs(page.mobile).has(h)), `the tap menu lists Pricing, Company and Status${tag}`);
   ok(["/company", "/status"].every((h) => hrefs(page.footer).has(h)), `the footer links Company and Status on every page${tag}`);
-  // The live payments view is a top-level link in the bar, right after Pricing, and stays in the tap menu.
+  // Live stays where it has always been (owner rule): the last word of the
+  // bar's link row, right after the last plain link and right before the
+  // theme toggle and the primary action, whichever plain links the bar holds.
   const items = [...row.slice(0, row.indexOf("</div>")).matchAll(/<a class="(ml-nav-link[^"]*)" href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)].map((m) => ({ cls: m[1], href: m[2], text: stripTags(m[3]).trim() }));
-  const st = items.findIndex((i) => i.href === "/pricing");
-  const live = items[st + 1];
-  ok(st >= 0 && live && live.href === "https://live.agent402.tools" && live.text.replace(/\s*↗$/, "") === "Live" && /ml-nav-live/.test(live.cls), `the bar's link row carries Live (live.agent402.tools) right after Pricing${tag} (row: ${items.map((i) => i.text).join(", ")})`);
+  const live = items[items.length - 1];
+  const before = items[items.length - 2];
+  const lastPlain = plain[plain.length - 1];
+  const afterRow = row.slice(row.indexOf("</div>") + 6).trimStart();
+  ok(live && live.href === "https://live.agent402.tools" && live.text.replace(/\s*↗$/, "") === "Live" && /ml-nav-live/.test(live.cls) && before && `${before.text} ${before.href}` === lastPlain && afterRow.startsWith('<div class="mlc-navright">') && /^<div class="mlc-navright">\s*<button type="button" class="ml-theme-toggle"/.test(afterRow), `Live is the bar's last word, right after its last plain link (${lastPlain}) and right before the theme toggle${tag} (row: ${items.map((i) => i.text).join(", ")})`);
   ok(hrefs(page.mobile).has("https://live.agent402.tools"), `the tap menu keeps the live payments view${tag}`);
   ok(/^<nav aria-label="Main"/.test(page.nav), `the header landmark is labeled Main${tag}`);
   // Each dropdown is a disclosure: the section word is a plain link to its
