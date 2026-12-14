@@ -94,6 +94,7 @@ const ENTRIES = [
       "API: Each `/api/pricing` endpoint row whose 402 offers the `upto` accept carries `upto: true`; every other route offers `exact` only.",
       "API: A scheduled check reads every discovery listing of our routes against the live offer. When a listing names an amount, network, asset or scheme its route no longer offers, the check pays for one call to that route, so the listing is read again from the live 402.",
       "API: A daily check reads the outside copies of our listing (marketplace schemas, explorers, indexes, registry and package versions) against the live offer, and flags a stated price, network or scheme that no longer matches it.",
+      "API: The same daily check reads the pay skills listing's prices and networks and the model provider plugin's ClawHub review state, and flags any outside listing that still names a data source our tools no longer read.",
     ],
   },
   {

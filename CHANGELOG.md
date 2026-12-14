@@ -20,6 +20,9 @@ API:
 - A daily check reads the outside copies of our listing (marketplace schemas,
   explorers, indexes, registry and package versions) against the live offer,
   and flags a stated price, network or scheme that no longer matches it.
+- The same daily check reads the pay skills listing's prices and networks and
+  the model provider plugin's ClawHub review state, and flags any outside
+  listing that still names a data source our tools no longer read.
 
 ### 2026-12-14 (A starting body for every speech tier)
 API:

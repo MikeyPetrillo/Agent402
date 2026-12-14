@@ -526,10 +526,13 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
   above our pin, a specification version above the one we state or a new extension or scheme name not seen last week.
 - `outside-listings.yml` reads, once a day, every outside copy of what we sell against live production
   (`scripts/outside-listings-check.js`: the AWS Marketplace listing's uploaded schema, the public
-  explorers' and indexes' records for our host, the MCP Registry entry, npm versions, and the MCP tool
+  explorers' and indexes' records for our host, the MCP Registry entry, npm versions, the pay skills
+  listing's prices and networks, the plugin's ClawHub scan state and served version, and the MCP tool
   listings from the presence check's saved state), each surface under its own request budget. A finding
-  is money (a price, network or scheme a buyer or spend policy reads differently) or copy (logged only);
-  one issue opens on a money finding read two runs in a row or a surface not measured three in a row,
+  is money (a price, network or scheme a buyer or spend policy reads differently), claim (a data source
+  we no longer read named in a listing, `RETIRED_SOURCE_NAMES`), listing (a ClawHub scan of suspicious or
+  malicious) or copy (logged only); one issue opens on a money, claim or listing finding read two runs in
+  a row or a surface not measured three in a row,
   never on a skipped one. A key in the repo variable `OUTSIDE_LISTINGS_ACK` does not page. The AWS
   surface reads only with the Actions secrets `AWS_MARKETPLACE_READ_KEY_ID`/`_SECRET` (a DescribeEntity-only
   key, never the catalog write key) and the repo variable `AWS_MARKETPLACE_PRODUCT_ID`; unset, it is skipped.

@@ -19,6 +19,13 @@
 //              repository's mcp/server.json version.
 //   npm        each published package's latest version on npm vs its
 //              package.json in the repository.
+//   paysh      the Solana pay skills listing (its openapi.json and PAY.md, read
+//              from the registry's main branch, else from our listing pull
+//              request's branch while it is open): per-operation price vs
+//              /api/pricing, routes no longer live, and the networks PAY.md names.
+//   clawhub    the model provider plugin's ClawHub record (one public read):
+//              its scan verdict and the version it serves vs the repository's
+//              (a release under review is hidden, so its version lags).
 //   bazaar     the hosted connector's MCP tool listings, read from the state the
 //              presence check (bazaar-presence.yml) saved: no request here. The
 //              route cards' content is that check's own (scripts/lib/card-drift.js);
@@ -27,10 +34,13 @@
 // /.well-known/x402 and /aws/openapi.json, the three live reads.
 //
 // A finding is money (a price, an amount, a network or a scheme that a buyer
-// or a spend policy would read differently from the live 402) or copy (a
-// description, a count, a version, a retired route still listed). Copy is
-// only logged. A money finding pages when the same finding was read on the
-// run before too (state in the Actions cache); a surface that cannot be read
+// or a spend policy would read differently from the live 402), claim (a data
+// source we no longer read, named in a listing's text: RETIRED_SOURCE_NAMES),
+// listing (a marketplace's verdict that holds our listing back: a ClawHub scan
+// of suspicious or malicious) or copy (a description, a count, a version, a
+// retired route still listed). Copy is only logged. A money, claim or listing
+// finding pages when the same finding was read on the run before too (state
+// in the Actions cache); a surface that cannot be read
 // is "not measured", which never pages until three runs in a row. A surface
 // with nothing configured to read it (the AWS read-only key) is "skipped" and
 // never pages. Every request is budgeted per surface (a count, a timeout, a
@@ -55,9 +65,31 @@ import { mcpListingRoutes, mcpListingKey, mcpListingSlugOf, MCP_ENDPOINT_PATH } 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const TARGET_DEFAULT = "https://agent402.tools";
 export const UA = "agent402-outside-listings-check";
-export const SURFACES = Object.freeze(["aws", "x402scan", "mppscan", "index402", "registry", "npm", "bazaar"]);
+export const SURFACES = Object.freeze(["aws", "x402scan", "mppscan", "index402", "registry", "npm", "paysh", "clawhub", "bazaar"]);
 /** Requests a surface may make in one run. Over it, the surface is not measured. */
-export const BUDGETS = Object.freeze({ live: 3, aws: 2, x402scan: 1, mppscan: 1, index402: 8, registry: 1, npm: 24, bazaar: 0 });
+export const BUDGETS = Object.freeze({ live: 3, aws: 2, x402scan: 1, mppscan: 1, index402: 8, registry: 1, npm: 24, paysh: 4, clawhub: 1, bazaar: 0 });
+/** The finding kinds that page (on a second run in a row); copy is logged only. */
+export const PAGING_KINDS = Object.freeze(new Set(["money", "claim", "listing"]));
+/** Where the pay skills listing is read, in order: the registry's main branch
+ *  (once our pull request is merged), then that pull request's branch. A
+ *  location that answers 404 hands on to the next. */
+export const PAYSH_BASES = Object.freeze([
+  "https://raw.githubusercontent.com/solana-foundation/pay-skills/main/providers/agent402-tools/tools",
+  "https://raw.githubusercontent.com/MikeyPetrillo/pay-skills/add-agent402/providers/agent402-tools/tools",
+]);
+/** The model provider plugin's package on ClawHub. */
+export const CLAWHUB_PACKAGE = "agent402-model-provider";
+/** Data sources we no longer read: a listing that still names one makes a
+ *  claim our tools no longer back (claim kind). Each pattern is narrow (a
+ *  name as a whole word, or the source's host), so a route slug or prose that
+ *  merely shares letters is not read as the source. */
+export const RETIRED_SOURCE_NAMES = Object.freeze([
+  { id: "fred", re: /(?<![A-Za-z0-9_])FRED(?![A-Za-z0-9_])|stlouisfed|St\. Louis Fed/ },
+  { id: "exa", re: /(?<![A-Za-z0-9_-])Exa(?![A-Za-z0-9_-])|exa\.ai/ },
+  { id: "blockscout", re: /blockscout/i },
+  { id: "goplus", re: /(?<![A-Za-z0-9])go\s?plus(?![A-Za-z0-9])/i },
+  { id: "defillama", re: /defi\s?llama|llama\.fi/i },
+]);
 export const TIMEOUT_MS = 30_000;
 export const MAX_BYTES = 8 * 1024 * 1024;
 export const UNMEASURED_PAGE_AFTER = 3;
@@ -216,6 +248,11 @@ function notLiveFinding(surface, method, path) {
   return r ? { surface, kind: "copy", key: `${surface}:retired-listed:${path}`, detail: `${method} ${path} is listed; the route is retired (${r.retiredAt})` }
     : { surface, kind: "copy", key: `${surface}:not-live:${path}`, detail: `${method} ${path} is listed; live has no such route` };
 }
+/** Claim findings for the retired data sources a listing's text names. */
+export function retiredSourceFindings(surface, ...texts) {
+  const t = texts.map((x) => String(x ?? "")).join("\n");
+  return RETIRED_SOURCE_NAMES.filter((r) => r.re.test(t)).map((r) => ({ surface, kind: "claim", key: `${surface}:retired-source:${r.id}`, detail: `the listing names ${r.id}, a data source our tools no longer read` }));
+}
 function priceFinding(surface, method, path, listedMicros, row) {
   return { surface, kind: "money", key: `${surface}:price:${method} ${path}`, detail: `${method} ${path} listed at ${usd(listedMicros)}; live ${usd(row.fixed)}` };
 }
@@ -261,6 +298,7 @@ export function compareAws(listed, live) {
     for (const f of ["scheme", "network", "asset"]) if (l[f] !== v[f]) out.push({ surface: "aws", kind: "money", key: `aws:${f}:${k}`, detail: `${k} ${f} ${l[f]} in the uploaded schema; live ${v[f]}` });
   }
   for (const k of b.keys()) if (!a.has(k)) out.push({ surface: "aws", kind: "copy", key: `aws:missing:${k}`, detail: `${k} is live; the uploaded schema does not list it` });
+  out.push(...retiredSourceFindings("aws", listed?.info?.description, ...Object.values(listed?.paths || {}).flatMap((item) => OPS.map((m) => item?.[m]).filter(Boolean).flatMap((op) => [op.summary, op.description]))));
   return dedupe(out);
 }
 
@@ -270,7 +308,7 @@ export function compareX402scan(answer, live, host) {
   if (!Array.isArray(list)) throw Object.assign(new Error("unexpected answer shape"), { reason: "unparsable" });
   const origin = list.find((o) => typeof o?.origin === "string" && ownHost(o.origin, host));
   if (!origin) return [{ surface: "x402scan", kind: "copy", key: "x402scan:origin-absent", detail: "no origin record for our host" }];
-  const out = [...descriptionFindings("x402scan", origin.description, live)];
+  const out = [...descriptionFindings("x402scan", origin.description, live), ...retiredSourceFindings("x402scan", origin.title, origin.description)];
   const resources = Array.isArray(origin.resources) ? origin.resources.filter((r) => !r?.deprecatedAt) : [];
   out.push(...countFinding("x402scan", resources.length, live));
   for (const r of resources) {
@@ -298,7 +336,7 @@ export function compareMppscan(answer, live, host) {
     if (Number.isFinite(total) && total > list.length) throw Object.assign(new Error("our row is past the page read"), { reason: "partial" });
     return [{ surface: "mppscan", kind: "copy", key: "mppscan:server-absent", detail: "no server row for our host" }];
   }
-  return dedupe([...descriptionFindings("mppscan", `${row.name || ""}\n${row.description || ""}`, live), ...countFinding("mppscan", Number(row.resourceCount), live)]);
+  return dedupe([...descriptionFindings("mppscan", `${row.name || ""}\n${row.description || ""}`, live), ...retiredSourceFindings("mppscan", row.name, row.description), ...countFinding("mppscan", Number(row.resourceCount), live)]);
 }
 
 /** 402 Index rows (already paged) -> findings. */
@@ -308,6 +346,7 @@ export function compareIndex402(services, live, host) {
   const mcpPrices = new Map(mcpListingRoutes(live.pricing).map((m) => [m.key, m]));
   for (const s of services) {
     if (!ownHost(s?.url, host)) continue;
+    out.push(...retiredSourceFindings("index402", s.name, s.description));
     const u = new URL(s.url);
     const method = String(s.http_method || "GET").toUpperCase();
     const net = String(s.payment_network || "").trim();
@@ -359,6 +398,48 @@ export function compareBazaar(state, live, now = Date.now()) {
   const cards = {};
   for (const v of Object.values(state.stale && typeof state.stale === "object" ? state.stale : {})) { const c = String(v?.cls || "other"); cards[c] = (cards[c] || 0) + 1; }
   return { findings: out, staleCards: cards };
+}
+
+/** The pay skills listing (its openapi.json and PAY.md text) -> findings. */
+export function comparePaysh(openapi, payMd, live) {
+  const paths = openapi?.paths;
+  if (!paths || typeof paths !== "object") throw Object.assign(new Error("unexpected answer shape"), { reason: "unparsable" });
+  const out = [];
+  const texts = [];
+  for (const [path, item] of Object.entries(paths)) {
+    for (const m of OPS) {
+      const op = item?.[m];
+      if (!op) continue;
+      const method = m.toUpperCase();
+      texts.push(op.summary, op.description);
+      const row = live.byKey.get(`${method} ${path}`);
+      if (!row) { out.push(notLiveFinding("paysh", method, path)); continue; }
+      if (row.fixed == null) continue;
+      const stated = [usdMicros(op["x-price"]), usdMicros((/Price: (\$[0-9]+(?:\.[0-9]+)?) per call/.exec(String(op.description || "")) || [])[1])].filter((v) => v != null);
+      for (const listed of stated) if (listed !== row.fixed) out.push(priceFinding("paysh", method, path, listed, row));
+    }
+  }
+  if (!out.length && !Object.keys(paths).length) out.push({ surface: "paysh", kind: "copy", key: "paysh:empty", detail: "the listing's openapi.json lists no operation" });
+  if (typeof payMd === "string") out.push(...descriptionFindings("paysh", payMd, live));
+  out.push(...retiredSourceFindings("paysh", payMd, ...texts));
+  return dedupe(out);
+}
+
+/** ClawHub's package record -> findings: a scan verdict of suspicious or
+ *  malicious holds the listing back (listing kind); pending or not run, and a
+ *  served version behind the repository's (a release under review is hidden),
+ *  are copy. */
+export function compareClawhub(answer, repoVersion) {
+  if (!answer || typeof answer !== "object" || !("package" in answer)) throw Object.assign(new Error("unexpected answer shape"), { reason: "unparsable" });
+  const p = answer.package;
+  if (!p) return [{ surface: "clawhub", kind: "copy", key: "clawhub:absent", detail: `${CLAWHUB_PACKAGE} has no ClawHub record` }];
+  const out = [];
+  const scan = typeof p.scanStatus === "string" ? p.scanStatus : "unknown";
+  if (scan === "suspicious" || scan === "malicious") out.push({ surface: "clawhub", kind: "listing", key: `clawhub:scan:${scan}`, detail: `ClawHub's scan reads ${scan}: the listing is held back from installs until it is reviewed` });
+  else if (scan !== "clean") out.push({ surface: "clawhub", kind: "copy", key: `clawhub:scan:${scan}`, detail: `ClawHub's scan reads ${scan}` });
+  if (p.latestVersion && repoVersion && p.latestVersion !== repoVersion) out.push({ surface: "clawhub", kind: "copy", key: `clawhub:version:${CLAWHUB_PACKAGE}`, detail: `ClawHub serves ${p.latestVersion}; the repository is at ${repoVersion} (a release under review is hidden until it clears)` });
+  out.push(...retiredSourceFindings("clawhub", p.summary));
+  return dedupe(out);
 }
 
 function dedupe(findings) {
@@ -434,6 +515,20 @@ export async function readSurface(name, ctx) {
       }
       return done("measured", { findings });
     }
+    if (name === "paysh") {
+      let openapi = null, base = null;
+      for (const b of PAYSH_BASES) {
+        try { openapi = await f.get(`${b}/openapi.json`); base = b; break; } catch (e) { if (e?.reason !== "http-404") throw e; }
+      }
+      if (!base) return done("measured", { findings: [{ surface: "paysh", kind: "copy", key: "paysh:absent", detail: "the listing is on neither the registry's main branch nor our pull request's branch" }] });
+      const payMd = await f.get(`${base}/PAY.md`, { as: "text" });
+      return done("measured", { findings: comparePaysh(openapi, payMd, live), readFrom: base === PAYSH_BASES[0] ? "registry" : "pull-request" });
+    }
+    if (name === "clawhub") {
+      const repoVersion = repoJson("openclaw/package.json", root).version;
+      const ans = await f.get(`https://clawhub.ai/api/v1/packages/${encodeURIComponent(CLAWHUB_PACKAGE)}`);
+      return done("measured", { findings: compareClawhub(ans, repoVersion) });
+    }
     if (name === "bazaar") {
       const file = env.OUTSIDE_LISTINGS_PRESENCE_STATE;
       if (!file || !existsSync(file)) return done("not-measured", { reason: "no saved state from the presence check" });
@@ -453,11 +548,12 @@ export async function readSurface(name, ctx) {
 export const parseAck = (s) => new Set(String(s || "").split(",").map((x) => x.trim()).filter(Boolean));
 
 /** Pure: this run's results and the previous run's state -> { action, paging, state }.
- *  page:  a money finding (not acknowledged) also read on the run before, or a
+ *  page:  a money, claim or listing finding (PAGING_KINDS; not acknowledged)
+ *         also read on the run before, or a
  *         surface not measured UNMEASURED_PAGE_AFTER runs in a row;
- *  hold:  no page, but a surface was not measured or a money finding was read
- *         for the first time (an open issue stays as it is);
- *  close: every surface measured or skipped and no money finding left to read. */
+ *  hold:  no page, but a surface was not measured or a paging finding was
+ *         read for the first time (an open issue stays as it is);
+ *  close: every surface measured or skipped and no paging finding left to read. */
 export function decidePaging(results, prev, { ack = new Set(), now = Date.now(), pageAfter = UNMEASURED_PAGE_AFTER } = {}) {
   const prevMoney = prev?.money && typeof prev.money === "object" ? prev.money : {};
   const prevUnmeasured = prev?.unmeasured && typeof prev.unmeasured === "object" ? prev.unmeasured : {};
@@ -476,7 +572,9 @@ export function decidePaging(results, prev, { ack = new Set(), now = Date.now(),
       if (n >= pageAfter) streaks.push({ surface: r.surface, runs: n });
       continue;
     }
-    const money = r.findings.filter((f) => f.kind === "money").map((f) => f.key).sort();
+    // `money` in the state holds every paging kind's keys (its name is the
+    // one the earlier state files carry).
+    const money = r.findings.filter((f) => PAGING_KINDS.has(f.kind)).map((f) => f.key).sort();
     if (money.length) state.money[r.surface] = money;
     for (const k of money) {
       if (ack.has(k)) continue;
@@ -515,6 +613,8 @@ export async function run({ env = process.env, fetchImpl = globalThis.fetch, now
     paging: decision.paging,
     counts: {
       money: results.reduce((n, r) => n + r.findings.filter((f) => f.kind === "money").length, 0),
+      claim: results.reduce((n, r) => n + r.findings.filter((f) => f.kind === "claim").length, 0),
+      listing: results.reduce((n, r) => n + r.findings.filter((f) => f.kind === "listing").length, 0),
       copy: results.reduce((n, r) => n + r.findings.filter((f) => f.kind === "copy").length, 0),
       acknowledged: results.reduce((n, r) => n + r.findings.filter((f) => ack.has(f.key)).length, 0),
     },
@@ -536,8 +636,8 @@ if (import.meta.url === pathToFileURL(process.argv[1] || "").href) {
   if (stateFile) { mkdirSync(dirname(stateFile), { recursive: true }); writeFileSync(stateFile, JSON.stringify(state) + "\n"); }
   console.log(JSON.stringify(summary, null, 2));
   for (const r of summary.surfaces) {
-    const money = r.findings.filter((f) => f.kind === "money").length, copy = r.findings.filter((f) => f.kind === "copy").length;
-    console.log(`${r.surface}: ${r.status}${r.reason ? ` (${r.reason})` : ""}; ${money} money, ${copy} copy; ${r.requests} of ${r.budget} requests`);
+    const n = (k) => r.findings.filter((f) => f.kind === k).length;
+    console.log(`${r.surface}: ${r.status}${r.reason ? ` (${r.reason})` : ""}; ${n("money")} money, ${n("claim")} claim, ${n("listing")} listing, ${n("copy")} copy; ${r.requests} of ${r.budget} requests`);
   }
   console.log(`action: ${summary.action}`);
 }

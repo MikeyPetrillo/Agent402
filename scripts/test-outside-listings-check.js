@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The daily outside listings check (scripts/outside-listings-check.js and
 // .github/workflows/outside-listings.yml), offline: every surface on a stubbed
-// fetch, drift found and classified (money or copy), a healthy control read
+// fetch, drift found and classified (money, claim, listing or copy), a healthy control read
 // clean, each surface held to its request budget, an unreadable surface "not
 // measured" (never a finding), the paging rule (a money finding pages on its
 // second run in a row, not measured pages on the third, an acknowledged key
@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { load as yamlLoad } from "js-yaml";
 import {
   run, decidePaging, sigv4Headers, budgetedFetch, railsNamed, BUDGETS, SURFACES, UNMEASURED_PAGE_AFTER, AWS_READ_SECRETS,
+  PAYSH_BASES, CLAWHUB_PACKAGE, PAGING_KINDS, retiredSourceFindings, RETIRED_SOURCE_NAMES,
 } from "./outside-listings-check.js";
 import { MCP_LISTING_TOOLS } from "./lib/mcp-listings.js";
 import { RETIRED_RAILS, railKey } from "../src/rails.js";
@@ -47,6 +48,10 @@ function outside({ drift = false } = {}) {
   index.push({ url: "https://other.example/api/hash", http_method: "GET", price_usd: 9, payment_network: "Avalanche" });
   index.push({ url: `${T}/mcp#macro.series`, http_method: "POST", price_usd: 0.001, payment_network: "Base" });
   let desc = GOOD_DESC, aws = awsDoc({ "/hash": "0.001", "/t1": "0.003" }), mcpVersion = null, npmLag = false, presenceSeen = Object.values(MCP_LISTING_TOOLS);
+  // The pay skills listing: two operations at their live prices, PAY.md naming Solana.
+  const payOp = (price) => ({ "x-price": price, description: `Hashes a string.\n\nPrice: ${price} per call, over x402.` });
+  const paysh = { merged: false, openapi: { paths: { "/api/hash": { get: payOp("$0.001") }, "/api/t1": { get: payOp("$0.003") } } }, payMd: "---\nname: tools\n---\nEach route answers with an x402 challenge in USDC on Solana mainnet. Source data from the publishers." };
+  const clawhub = { package: { name: "agent402-model-provider", latestVersion: repoVersion("openclaw/package.json"), scanStatus: "clean", summary: "Agent402 model provider." }, owner: null };
   if (drift) {
     resources[0].metadata.price = "0.002 USD"; // hash, money
     resources.push({ resource: `${T}/api/code-run`, method: "POST", metadata: { price: "0.01 USD", pricingMode: "fixed" }, deprecatedAt: null }); // retired, copy
@@ -58,6 +63,11 @@ function outside({ drift = false } = {}) {
     mcpVersion = "0.0.1";
     npmLag = true;
     presenceSeen = presenceSeen.filter((t) => t !== "macro.series");
+    desc = `${desc} Macro series from FRED.`; // a retired data source named: claim
+    paysh.openapi.paths["/api/t1"].get = payOp("$0.004"); // money (x-price and the description's price, one key)
+    paysh.openapi.paths["/api/gone"] = { get: payOp("$0.001") }; // copy
+    paysh.payMd += " Also on Avalanche. Rates from DefiLlama."; // money (network) and claim (source)
+    clawhub.package = { ...clawhub.package, scanStatus: "suspicious", latestVersion: "0.0.1" }; // listing, copy
   }
   return {
     x402scan: { result: { data: { json: [{ origin: T, description: drift ? desc : "Let your AI act on the world.", resources }] } } },
@@ -67,6 +77,8 @@ function outside({ drift = false } = {}) {
     mcpVersion,
     npmLag,
     presence: { mcpSeen: presenceSeen, mcpMissing: [], stale: { "GET /api/hash": { cls: "scheme" } } },
+    paysh,
+    clawhub,
   };
 }
 
@@ -82,7 +94,8 @@ function stub(o, over = {}) {
   const fetchImpl = async (url, init = {}) => {
     const u = new URL(url);
     const surface = u.host === HOST ? "live" : u.host === "www.x402scan.com" ? "x402scan" : u.host === "www.mppscan.com" ? "mppscan" : u.host === "402index.io" ? "index402"
-      : u.host === "registry.modelcontextprotocol.io" ? "registry" : u.host === "registry.npmjs.org" ? "npm" : /amazonaws\.com$/.test(u.host) ? "aws" : "other";
+      : u.host === "registry.modelcontextprotocol.io" ? "registry" : u.host === "registry.npmjs.org" ? "npm" : /amazonaws\.com$/.test(u.host) ? "aws"
+      : u.host === "raw.githubusercontent.com" ? "paysh" : u.host === "clawhub.ai" ? "clawhub" : "other";
     counts[surface] = (counts[surface] || 0) + 1;
     const o2 = over[surface];
     if (o2 === "timeout") return new Promise((_, rej) => init.signal.addEventListener("abort", () => rej(Object.assign(new Error("aborted"), { name: "TimeoutError" }))));
@@ -106,6 +119,16 @@ function stub(o, over = {}) {
       const p = npmPkgs.find((x) => x.name === name);
       const v = repoVersion(`${p.path}/package.json`);
       return json({ name, version: o.npmLag && name === npmPkgs[0].name ? "0.0.1" : v });
+    }
+    if (surface === "paysh") {
+      const base = PAYSH_BASES.find((b) => String(url).startsWith(`${b}/`));
+      if (!base || (base === PAYSH_BASES[0] && !o.paysh.merged) || (base === PAYSH_BASES[1] && o.paysh.merged)) return new Response("404: Not Found", { status: 404 });
+      if (u.pathname.endsWith("/openapi.json")) return json(o.paysh.openapi);
+      if (u.pathname.endsWith("/PAY.md")) return new Response(o.paysh.payMd, { status: 200, headers: { "content-type": "text/plain" } });
+    }
+    if (surface === "clawhub") {
+      ok(u.pathname === `/api/v1/packages/${CLAWHUB_PACKAGE}` && !init.headers?.authorization, "the ClawHub read is the package's public record, with no token");
+      return json(o.clawhub);
     }
     if (surface === "aws") {
       if (u.host.startsWith("catalog.")) {
@@ -153,8 +176,13 @@ let driftSummary, driftState;
   ok(keys(s, "registry").join() === `registry:version:${official.mcpRegistryName}` && keys(s, "registry", "money").length === 0, "registry: a version lag is copy");
   ok(keys(s, "npm").join() === `npm:version:${npmPkgs[0].name}` && keys(s, "npm", "money").length === 0 && counts.npm === npmPkgs.length, `npm: one read per published package, a lag is copy (${counts.npm} reads)`);
   ok(keys(s, "bazaar").join() === "bazaar:mcp-absent:macro.series" && keys(s, "bazaar", "money").length === 0, "bazaar: an MCP tool listing absent from the feed is copy");
+  ok(keys(s, "paysh", "money").join() === "paysh:network-not-offered:avalanche,paysh:price:GET /api/t1" && keys(s, "paysh", "copy").join() === "paysh:not-live:/api/gone" && surf(s, "paysh").readFrom === "pull-request",
+    `paysh: a price (stated twice, one finding) and a network live does not offer are money, a route live lacks is copy, read from the pull request while it is open (${keys(s, "paysh").join(", ")})`);
+  ok(keys(s, "clawhub", "listing").join() === "clawhub:scan:suspicious" && keys(s, "clawhub", "copy").join() === `clawhub:version:${CLAWHUB_PACKAGE}`, `clawhub: a suspicious scan holds the listing (listing kind), a served version behind the repository is copy (${keys(s, "clawhub").join(", ")})`);
+  ok(keys(s, "x402scan", "claim").join() === "x402scan:retired-source:fred" && keys(s, "mppscan", "claim").join() === "mppscan:retired-source:fred" && keys(s, "paysh", "claim").join() === "paysh:retired-source:defillama",
+    "a data source we no longer read, named in a listing, is a claim finding on each surface that names it");
   ok(s.action === "hold", `money read for the first time holds; it does not page yet (${s.action})`);
-  ok(s.counts.money === 8 && s.counts.copy >= 10, `the summary counts each class (${JSON.stringify(s.counts)})`);
+  ok(s.counts.money === 10 && s.counts.claim === 3 && s.counts.listing === 1 && s.counts.copy >= 12, `the summary counts each class (${JSON.stringify(s.counts)})`);
   const log = JSON.stringify(s);
   ok(!log.includes("secret-test") && !log.includes("AKIDTEST") && !log.includes("prod-test"), "the summary carries no key and no product id");
 }
@@ -163,9 +191,14 @@ let driftSummary, driftState;
 {
   const o = outside({ drift: true });
   const second = await run({ env: ENV(o, {}, NOW + 86400_000), fetchImpl: stub(o).fetchImpl, now: NOW + 86400_000, prev: driftState });
-  ok(second.summary.action === "page" && second.summary.paging.repeatMoney.length === 8, `the same money findings on the next run page (${second.summary.action}, ${second.summary.paging.repeatMoney.length})`);
-  const acked = await run({ env: ENV(o, { OUTSIDE_LISTINGS_ACK: driftSummary.surfaces.flatMap((x) => x.findings).filter((f) => f.kind === "money").map((f) => f.key).join(",") }, NOW + 86400_000), fetchImpl: stub(o).fetchImpl, now: NOW + 86400_000, prev: driftState });
-  ok(acked.summary.action === "close" && acked.summary.counts.acknowledged === 8, `acknowledged keys never page (${acked.summary.action})`);
+  ok(second.summary.action === "page" && second.summary.paging.repeatMoney.length === 14, `the same money, claim and listing findings on the next run page (${second.summary.action}, ${second.summary.paging.repeatMoney.length})`);
+  const acked = await run({ env: ENV(o, { OUTSIDE_LISTINGS_ACK: driftSummary.surfaces.flatMap((x) => x.findings).filter((f) => PAGING_KINDS.has(f.kind)).map((f) => f.key).join(",") }, NOW + 86400_000), fetchImpl: stub(o).fetchImpl, now: NOW + 86400_000, prev: driftState });
+  ok(acked.summary.action === "close" && acked.summary.counts.acknowledged === 14, `acknowledged keys never page (${acked.summary.action})`);
+  for (const kind of ["claim", "listing"]) {
+    const a = decidePaging([{ surface: "paysh", status: "measured", findings: [{ kind, key: `k-${kind}` }] }], null, { now: NOW });
+    const b = decidePaging([{ surface: "paysh", status: "measured", findings: [{ kind, key: `k-${kind}` }] }], a.state, { now: NOW });
+    ok(a.action === "hold" && b.action === "page", `a ${kind} finding holds on its first run and pages on its second (${a.action}, ${b.action})`);
+  }
   // Copy findings alone, on any number of runs, never page.
   const c = decidePaging([{ surface: "npm", status: "measured", findings: [{ kind: "copy", key: "npm:version:x" }] }], { money: { npm: ["npm:version:x"] } }, { now: NOW });
   ok(c.action === "close", "copy findings read twice never page");
@@ -188,7 +221,7 @@ let driftSummary, driftState;
 // ---- 4. unreadable is not measured; three in a row pages -----------------------------
 {
   const o = outside({ drift: true });
-  const cases = { x402scan: 500, mppscan: "garbage", index402: "timeout", registry: 404, npm: 503, aws: "timeout" };
+  const cases = { x402scan: 500, mppscan: "garbage", index402: "timeout", registry: 404, npm: 503, aws: "timeout", paysh: 503, clawhub: "garbage" };
   const { fetchImpl } = stub(o, cases);
   let prev = null;
   const actions = [];
@@ -227,7 +260,7 @@ let driftSummary, driftState;
   try { await f.get("https://x.example/"); } catch (e) { second = e.reason; }
   ok(second === "budget" && f.used() === 1, "a request past the count is never started");
   const sum = Object.entries(BUDGETS).reduce((n, [, v]) => n + v, 0);
-  ok(sum <= 40, `one run makes at most ${sum} requests in all`);
+  ok(sum <= 45, `one run makes at most ${sum} requests in all`);
 }
 
 // ---- 6. AWS: skipped without the read-only key; SigV4 on AWS's own example -------------
@@ -251,6 +284,35 @@ let driftSummary, driftState;
 ok(railsNamed("USDC on Base, Solana, OP Mainnet and Avalanche C-Chain").sort().join() === ["avalanche", "base", "optimism", "solana"].sort().join(), "rail names and their aliases are read");
 ok(railsNamed("ink on paper, an arc of work, sei whale").length === 0, "lower-case words that spell a chain are not chains");
 ok(RETIRED.length >= 3 && RETIRED.every((k) => !LIVE_NETWORKS.includes(k)), "the fixture's live networks leave out every retired rail");
+
+// ---- 7b. retired data sources, the pay skills listing once merged, ClawHub states ----------
+{
+  ok(RETIRED_SOURCE_NAMES.length >= 5 && retiredSourceFindings("x", "Series from FRED and the St. Louis Fed", "exa.ai search", "Blockscout", "GoPlus", "DefiLlama").map((f) => f.key).join() === "x:retired-source:fred,x:retired-source:exa,x:retired-source:blockscout,x:retired-source:goplus,x:retired-source:defillama",
+    "each retired data source is found by its name or host");
+  ok(retiredSourceFindings("x", "Freddie Mac rates, FRED_API_KEY unset, exa-search retired, an example, Exactly, goplusone, us-macro-series from BLS, BEA and the Treasury").length === 0,
+    "control: words that only share letters with a retired source are not read as it");
+  const o = outside();
+  o.paysh.merged = true;
+  const { fetchImpl, counts } = stub(o);
+  const { summary } = await run({ env: ENV(o), fetchImpl, now: NOW });
+  ok(surf(summary, "paysh").status === "measured" && surf(summary, "paysh").readFrom === "registry" && counts.paysh === 2 && surf(summary, "paysh").findings.length === 0, `once merged the listing is read from the registry's main branch, two requests (${counts.paysh})`);
+  for (const state of ["pending", "not-run"]) {
+    const o2 = outside();
+    o2.clawhub.package.scanStatus = state;
+    const r = await run({ env: ENV(o2), fetchImpl: stub(o2).fetchImpl, now: NOW });
+    ok(keys(r.summary, "clawhub").join() === `clawhub:scan:${state}` && keys(r.summary, "clawhub", "listing").length === 0, `a ${state} scan is copy: logged, never paged`);
+  }
+  const o3 = outside();
+  o3.clawhub = { package: null, owner: null };
+  const r3 = await run({ env: ENV(o3), fetchImpl: stub(o3).fetchImpl, now: NOW });
+  ok(keys(r3.summary, "clawhub").join() === "clawhub:absent", "no ClawHub record is copy");
+  const o4 = outside();
+  o4.paysh = { merged: false, openapi: null, payMd: "" };
+  const none = stub(o4, {});
+  const realFetch = none.fetchImpl;
+  const r4 = await run({ env: ENV(o4), fetchImpl: async (url, init) => (String(url).includes("raw.githubusercontent.com") ? new Response("404: Not Found", { status: 404 }) : realFetch(url, init)), now: NOW });
+  ok(keys(r4.summary, "paysh").join() === "paysh:absent" && surf(r4.summary, "paysh").status === "measured", "a listing on neither branch is copy (the pull request closed unmerged), not an unreadable surface");
+}
 
 // ---- 8. the workflow -------------------------------------------------------------------
 {

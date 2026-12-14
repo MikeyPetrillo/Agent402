@@ -21,7 +21,7 @@ t node scripts/test-load-run.js
 t node scripts/test-bazaar-presence.js
 # The presence check's card reading: a listed card whose amount, asset, network or scheme the route no longer offers is bought in the room the missing routes leave under the same caps, amount first, the rest queued; one issue on an amount card still stale two checks after its buy (offline, stubbed feed)
 t node scripts/test-bazaar-card-drift.js
-# The daily outside listings check: every surface on a stubbed fetch, money and copy findings, a healthy control, per-surface request budgets, unreadable is not measured, a money finding pages on its second run in a row and not measured on the third, the SigV4 signer, the workflow (offline)
+# The daily outside listings check: every surface on a stubbed fetch (the pay skills listing and ClawHub included), money, claim (a retired data source named), listing (a held ClawHub scan) and copy findings, a healthy control, per-surface request budgets, unreadable is not measured, a money finding pages on its second run in a row and not measured on the third, the SigV4 signer, the workflow (offline)
 t node scripts/test-outside-listings-check.js
 # MCP tool listings in the listing scripts: refresh-bazaar MODE=mcp buys an explicit slug list once each through the connector's x402 transport and refuses any other slug, its dry run prints each price and the total, an offer that is not the tool's MCP listing offer is never signed, a failed settle is not sent again, the presence check finds the listings and never buys one, bazaar-validate --mcp, the plan and the workflow (stub catalog, paid boot with a stub facilitator, throwaway key)
 t node scripts/test-mcp-listing-tools.js
