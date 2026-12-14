@@ -55,6 +55,7 @@ import {
 } from "./circle-supported.js";
 import { EVM_TOKEN_DOMAINS } from "./evm-usdc-domain.js";
 import { PERMIT2_ADDRESS, uptoPermit2WitnessTypes, x402UptoPermit2ProxyAddress } from "@x402/evm";
+import { facilitatorHostKeyHeaders } from "./facilitator-host-keys.js";
 
 export {
   ARC_CAIP2, ARC_CHAIN_ID, ARC_USDC, ARC_PROFILE, CIRCLE_FACILITATOR_BASE, CIRCLE_LABEL,
@@ -494,6 +495,7 @@ export class CircleFacilitatorClient extends HTTPFacilitatorClient {
     const headers = { Accept: "application/json" };
     if (body !== undefined) headers["Content-Type"] = "application/json";
     if (auth) Object.assign(headers, this._auth());
+    Object.assign(headers, facilitatorHostKeyHeaders(`${CIRCLE_FACILITATOR_BASE}${path}`, headers));
     let res;
     try {
       res = await this._fetch(`${CIRCLE_FACILITATOR_BASE}${path}`, {

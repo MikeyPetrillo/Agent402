@@ -101,6 +101,13 @@ const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
     date: "2026-12-14",
+    title: "Facilitator keys by host",
+    items: [
+      "Operations: A server can send an API key to the x402 facilitators it settles through: `FACILITATOR_HOST_KEYS`, a comma list of `host=key`, adds an `x-api-key` header to every verify, settle and `/supported` request (and to the facilitator health and gas reads) whose host name matches a listed host exactly, in any case, and such a request never follows a redirect. No other host is sent a key, and unset changes nothing. The key is never printed: a malformed entry is named by its position only.",
+    ],
+  },
+  {
+    date: "2026-12-14",
     title: "Security headers and outbound checks",
     items: [
       "Site: Pages send `Cross-Origin-Opener-Policy: same-origin-allow-popups` (except the connector sign-in pages, which an app may open as a popup) and `Cross-Origin-Resource-Policy: same-site`; images, badges, fonts and API answers stay loadable from any site. The live view sends the main site's `Strict-Transport-Security` on every answer.",
