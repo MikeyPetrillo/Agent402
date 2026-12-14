@@ -1,0 +1,200 @@
+# The buyer's journey, once a week: a first-time outside buyer's path through
+# production, read from public surfaces only (scripts/buyer-journey.js): the
+# main pages and the tool pages the docs name in headless Chromium at 375 and
+# 1440 px, the docs' curl and proof-of-work snippets run as printed, the docs'
+# example tool bought once with each stock client the docs name (installed
+# fresh from the install lines the docs print), and the catalog search
+# answering the docs' own example tasks. No model is in the path.
+#
+# Spend: each buy is signed at the tool's list price on Base or Tempo, and a
+# run's plan is refused whole over the repo variable BUYER_JOURNEY_MAX_USD
+# (unset: the script's default), which the burner's low-water mark counts.
+# The buying job shares the keep-alive concurrency group (one burner, never
+# two passes at once); it does not take a place in that group while a
+# keep-alive pass or a presence check is running or queued: after waiting for
+# them it runs without the key and buys nothing. Only a run on main walks the
+# journey. Schedule and dispatch only, never on a push.
+#
+# Paging: a failed payment step pages at once; any other step pages when it
+# failed on this run and the previous one, which is read from the previous
+# run's saved result (an artifact holding step names only); a result that
+# cannot be read pages (scripts/lib/buyer-journey-result.js). The issue
+# carries the fixed text; what failed stays in the run log.
+name: Buyer journey (weekly)
+
+on:
+  schedule:
+    - cron: "7 17 * * 3"
+  workflow_dispatch:
+
+# The journey job installs packages and runs their code, so it holds no
+# GitHub token; the busy and page jobs install nothing and hold the token.
+permissions:
+  contents: read
+
+concurrency:
+  group: buyer-journey
+  cancel-in-progress: false
+
+jobs:
+  busy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      busy: ${{ steps.runs.outputs.busy }}
+    steps:
+      - name: Wait while a keep-alive pass or a presence check holds the burner
+        id: runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          BUSY=true
+          for TRY in $(seq 1 30); do
+            BUSY=false
+            for WF in bazaar-keepalive.yml bazaar-keepalive-tail.yml bazaar-mcp-listings.yml bazaar-presence.yml; do
+              N=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow "$WF" --limit 20 --json status --jq '[.[] | select(.status != "completed")] | length' 2>/dev/null || echo unreadable)
+              if [ "$N" != "0" ]; then BUSY=true; echo "$WF: active or unreadable ($N)"; fi
+            done
+            [ "$BUSY" = "false" ] && break
+            sleep 60
+          done
+          [ "$BUSY" = "true" ] && echo "The burner stayed busy: this run buys nothing."
+          echo "busy=$BUSY" >> "$GITHUB_OUTPUT"
+
+  journey:
+    needs: busy
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    # The keep-alive group only while the burner is free; otherwise a group of
+    # this run's own, and no key.
+    concurrency:
+      group: ${{ needs.busy.outputs.busy == 'false' && 'bazaar-keepalive' || format('buyer-journey-held-{0}', github.run_id) }}
+      cancel-in-progress: false
+    outputs:
+      failed: ${{ steps.journey.outputs.failed }}
+      payment: ${{ steps.journey.outputs.payment }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: main
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Install dependencies (secretless)
+        # No secret is in scope here, and dependency lifecycle scripts are skipped.
+        env:
+          UPSTREAM_COSTS_JSON: ""
+        run: npm ci --ignore-scripts
+      - name: Cache Playwright Chromium
+        id: pw-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('node_modules/playwright-core/package.json') }}
+      - name: Install Playwright Chromium (+ system deps)
+        if: steps.pw-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 10
+        run: bash scripts/ci-apt-install.sh --playwright-chromium
+      - name: Install the stock clients the docs name (secretless)
+        # From the install lines the live docs print, into a folder of their
+        # own, with no secret in scope and no lifecycle script run. A failed
+        # install fails the payment step below.
+        id: clients
+        continue-on-error: true
+        timeout-minutes: 8
+        env:
+          TARGET_URL: https://agent402.tools
+        run: node scripts/buyer-journey.js install "$RUNNER_TEMP/bj-clients"
+      - name: Walk the buyer's journey
+        id: journey
+        # The wallet and heartbeat secrets are scoped to this step only; the
+        # key is passed only while the burner is free.
+        env:
+          TARGET_URL: https://agent402.tools
+          BURNER_KEY: ${{ needs.busy.outputs.busy == 'false' && secrets.BURNER_KEY || '' }}
+          POW_SECRET: ${{ secrets.POW_SECRET }}
+          BUYER_JOURNEY_MAX_USD: ${{ vars.BUYER_JOURNEY_MAX_USD }}
+          BUYER_JOURNEY_CLIENTS_DIR: ${{ steps.clients.outcome == 'success' && format('{0}/bj-clients', runner.temp) || '' }}
+          BUYER_JOURNEY_RESULT_FILE: out/buyer-journey-result.json
+        run: |
+          [ -n "$BURNER_KEY" ] && echo "::add-mask::$BURNER_KEY"
+          node scripts/buyer-journey.js
+      - name: Keep this run's result for the next run
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: buyer-journey-result
+          path: out/buyer-journey-result.json
+          retention-days: 30
+          if-no-files-found: ignore
+
+  # Files the issue. No install and no package code: a fresh checkout without
+  # stored credentials, the runner's own node and gh, and the journey's result
+  # from its job outputs, read against the values it can take.
+  page:
+    needs: journey
+    if: always() && needs.journey.result != 'skipped'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: main
+      - name: Adopt an open issue filed under a previous title
+        continue-on-error: true
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/adopt-issue-titles.js
+      # The previous completed run's saved result (missing reads as unknown,
+      # which pages a failed step at once).
+      - name: Read the previous run's result
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          PREV=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow buyer-journey.yml --branch main --status completed --limit 10 --json databaseId --jq "[.[] | select(.databaseId != $GITHUB_RUN_ID)][0].databaseId // empty")
+          if [ -n "$PREV" ]; then gh run download "$PREV" --repo "$GITHUB_REPOSITORY" -n buyer-journey-result -D prev || echo "the previous run kept no result"; fi
+      - name: Paging decision (close, warn or page)
+        id: decide
+        if: always()
+        env:
+          RESULT_FAILED: ${{ needs.journey.outputs.failed }}
+          RESULT_PAYMENT: ${{ needs.journey.outputs.payment }}
+          PREVIOUS_FILE: prev/buyer-journey-result.json
+        run: node scripts/buyer-journey-page.js
+      - name: Page (open / update / close the issue)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DECISION_OUT: ${{ steps.decide.outputs.decision }}
+        run: |
+          case "$DECISION_OUT" in close|warn|page) DECISION="$DECISION_OUT" ;; *) DECISION=page ;; esac
+          TITLE="Scheduled check needs review: buyer-journey"
+          find_issue() { ISSUE_TITLE="$1" ISSUE_OWNER="${GITHUB_REPOSITORY%%/*}" gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$1\"" --json number,title,author --jq '[.[] | select(.title == env.ISSUE_TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions" or $a == (env.ISSUE_OWNER | ascii_downcase))][0].number // empty'; }
+          OPEN=$(find_issue "$TITLE")
+          if [ "$DECISION" = "warn" ]; then
+            echo "::warning::buyer-journey: a step failed on this run only; it pages if the next run reads the same"
+          elif [ "$DECISION" = "page" ]; then
+            if [ -n "$OPEN" ]; then
+              gh issue comment "$OPEN" --repo "$GITHUB_REPOSITORY" --body "Still needs review at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            else
+              node scripts/check-issue.js --title "$TITLE" --trust-owner
+            fi
+          elif [ -n "$OPEN" ]; then
+            gh issue close "$OPEN" --repo "$GITHUB_REPOSITORY" --comment "Closed by the scheduled check at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          fi

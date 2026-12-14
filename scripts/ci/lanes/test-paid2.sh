@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (50 scripts, one process each)
+# @step 1: Offline suites (51 scripts, one process each)
 # Native MPP on /mcp (stock MCP SDK client + mppx McpClient pays a wallet-only tool via the real gates; stub facilitator; -32042 wire; RFC 9457 problem on tamper - offline)
 t node scripts/test-mcp-mpp.js
 # A binary tool answer through a real MCP tools/call on both result paths
@@ -47,6 +47,8 @@ t node scripts/test-transaction-encoding-intake.js
 t node scripts/test-tempo-push-pace.js
 # A header a handler set for its answer is not sent on a refusal: dub on Tempo pull, MPP evm and x402 (boots a paid server - offline)
 t node scripts/test-answer-headers.js
+# Weekly buyer journey: the snippets, install lines and search tasks read off the served pages, each failure class fails its step, the stock clients pay the docs' example at the list price with a verified receipt, a plan over the cap signs nothing, and the paging rule and workflow (paid-wires rig)
+t node scripts/test-buyer-journey.js
 # OUSD on the Tempo MPP rail: the name resolves in every reader, USDC.e stays the first challenge, an OUSD pull credential verifies and settles, and it is refused where TEMPO_CURRENCY does not list it (boots a paid server - offline)
 t node scripts/test-tempo-ousd.js
 # Price webhooks on a paid server: a registration whose settlement is refused leaves nothing stored, the registrant is the payer on Base, Tempo and Solana, its own excess is the 409, the same URL again renews in place (boots a paid server - offline)
