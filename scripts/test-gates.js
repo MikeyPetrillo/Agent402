@@ -21,11 +21,12 @@
 // asserting `git diff` is clean for every file it touched. If this script is
 // killed mid-run, `git checkout -- <file>` restores it; nothing is committed.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { execFileSync, execSync, spawn } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { waitUntil } from "./lib/wait-until.js";
+import { bootServer } from "./lib/boot-server.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const TARGET = (process.env.TARGET_URL || "http://127.0.0.1:3000").replace(/\/+$/, "");
@@ -152,14 +153,14 @@ for (const g of GATES) {
     // Boot one on the mutated source, or the gate is being asked about code that
     // is no longer running - which is how this runner first reported a working
     // gate as broken.
+    // It binds port 0 and its port is read back from its own listening line
+    // (bootServer): a picked port is answered by whatever else holds it.
     if (g.bootMutatedServer) {
-      const port = 3300 + Math.floor(Math.random() * 200);
-      mutantTarget = `http://127.0.0.1:${port}`;
-      mutant = spawn(process.execPath, ["src/server.js"], {
-        cwd: ROOT, stdio: "ignore",
-        env: { ...process.env, FREE_MODE: "true", PORT: String(port), X402_INDEX_CRAWL: "off",
-               AGENT402_MCP_MAX_PER_MIN: "999999", AGENT402_MCP_MAX_PER_HOUR: "9999999" },
-      });
+      const booted = await bootServer({ stores: false, readyPath: null,
+        env: { FREE_MODE: "true", X402_INDEX_CRAWL: "off",
+               AGENT402_MCP_MAX_PER_MIN: "999999", AGENT402_MCP_MAX_PER_HOUR: "9999999" } });
+      mutant = booted.child;
+      mutantTarget = booted.url;
       const up = await waitUntil(async () => {
         try { return (await fetch(`${mutantTarget}/health`)).ok; } catch { return false; /* booting */ }
       }, { deadlineMs: 120_000, stepMs: 500 });

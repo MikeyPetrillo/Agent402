@@ -50,7 +50,6 @@
 // in-scope, and a planted Brave slug must be out-of-scope — vacuous green is
 // refused (floor on in-scope count).
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { spawn } from "node:child_process";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { realpathSync, readFileSync } from "node:fs";
@@ -59,9 +58,11 @@ import { WALLET_ONLY_SLUGS } from "../src/pow.js";
 import { missingDocumentedKeys, emptyPromisedArrays } from "./sweep-shape.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const PORT = Number(process.env.NON_METERED_PORT) || 3143;
 const EXTERNAL = Boolean(process.env.TARGET_URL);
-const TARGET = process.env.TARGET_URL || `http://127.0.0.1:${PORT}`;
+// Without TARGET_URL the sweep boots its own server on port 0 and reads the
+// address back from the child's own listening line (bootServer, in boot()):
+// a fixed port is answered by whatever else already holds it.
+let TARGET = process.env.TARGET_URL || "";
 // Keep concurrency modest — many in-scope tools share free-public upstreams
 // (CoinGecko keyless, data.gov DEMO_KEY) and a thundering herd just rate-limits.
 const CONCURRENCY = Number(process.env.NON_METERED_CONCURRENCY) || 3;
@@ -303,6 +304,7 @@ import { BUNDLE_LEGS } from "../src/tools/bundle-kit.js";
 import { ratesUrl } from "../src/tools/frankfurter.js";
 import { ECB_READ_MS } from "../src/tools/crypto-markets-kit.js";
 import { waitUntil } from "./lib/wait-until.js";
+import { bootServer } from "./lib/boot-server.js";
 
 // WHICH TOOLS HAVE AN UPSTREAM. WALLET_ONLY_SLUGS (src/pow.js) is the egress
 // set: a tool outside it is graded below as pure computation, where a 429 or
@@ -776,18 +778,18 @@ async function boot() {
     "DATA_GOV_API_KEY",
   ];
   const env = {
-    ...process.env,
     FREE_MODE: "true",
-    PORT: String(PORT),
     X402_INDEX_CRAWL: "off",
     AGENT402_MCP_MAX_PER_MIN: "999999",
     AGENT402_MCP_MAX_PER_HOUR: "9999999",
   };
-  for (const k of strip) delete env[k];
 
   // Examples that fetch this server's own /samples/ and /fixtures/ files are
   // answered by this server, never production (the CI boot loads the same).
-  srv = spawn(process.execPath, ["--import", "./scripts/lib/own-examples-preload.js", "--import", "./scripts/lib/upstream-failure-log-preload.js", "src/server.js"], { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"] });
+  const booted = await bootServer({ stores: false, readyPath: null, unset: strip, env, args: ["--import", "./scripts/lib/own-examples-preload.js", "--import", "./scripts/lib/upstream-failure-log-preload.js"] });
+  srv = booted.child;
+  TARGET = booted.url;
+  srvLog = booted.log().slice(-100_000);
   srv.stdout.on("data", (d) => { srvLog += d; if (srvLog.length > 200_000) srvLog = srvLog.slice(-100_000); });
   srv.stderr.on("data", (d) => { srvLog += d; if (srvLog.length > 200_000) srvLog = srvLog.slice(-100_000); });
   const up = await waitUntil(async () => {
@@ -1310,7 +1312,7 @@ export async function runBundleStubControls() {
 
 async function main() {
   runControls();
-  console.log(`[non-metered] target=${TARGET} external=${EXTERNAL} concurrency=${CONCURRENCY}`);
+  console.log(`[non-metered] target=${TARGET || "(own boot on port 0)"} external=${EXTERNAL} concurrency=${CONCURRENCY}`);
   // The words only, never a key: keyed or keyless for each source.
   console.log(`[non-metered] CoinGecko: ${CG_MODE || "unknown"} (${CG_LIVE.size} of ${COINGECKO_SLUGS.size} live this commit); Open-Meteo: ${OM_MODE || "unknown"}`);
   if (process.env.CI && EXTERNAL) {

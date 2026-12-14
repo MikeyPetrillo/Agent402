@@ -10,12 +10,12 @@
 // The upstream is stubbed in-process (part 3 preloads the stub into a booted
 // server with --import), so nothing leaves the machine and nothing is spent.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { spawn } from "node:child_process";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { costsOrStandIn } from "./lib/stand-in-costs.js";
 import { waitUntil } from "./lib/wait-until.js";
+import { bootServer } from "./lib/boot-server.js";
 const COSTS = costsOrStandIn("test-upstream-refusal");
 
 process.env.OPENROUTER_API_KEY = "test-key";
@@ -70,12 +70,11 @@ globalThis.fetch = async (url, init) => {
   return real(url, init);
 };
 `);
-const PORT = 3085;
-const proc = spawn(process.execPath, ["--import", stub, "src/server.js"], {
-  env: { ...process.env, FREE_MODE: "true", PORT: String(PORT), OPENROUTER_API_KEY: "test-key", X402_SYNC_ON_START: "false", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off" },
-  stdio: "ignore",
-});
-const B = `http://127.0.0.1:${PORT}`;
+// On port 0, the port read back from the child's own listening line
+// (bootServer): a fixed port is answered by whatever else already holds it.
+const srv = await bootServer({ stores: false, readyPath: null, args: ["--import", stub], env: { FREE_MODE: "true", OPENROUTER_API_KEY: "test-key", X402_SYNC_ON_START: "false", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off" } });
+const proc = srv.child;
+const B = srv.url;
 try {
   await waitUntil(async () => { try { return (await fetch(`${B}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
   const post = (content) => fetch(`${B}/v1/nano/chat/completions`, { method: "POST", headers: { "content-type": "application/json" },

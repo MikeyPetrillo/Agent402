@@ -25,6 +25,7 @@ import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { judgeTrust } from "../scripts/lib/openclaw-trust.js";
 import { judgePromptSize } from "../scripts/lib/openclaw-prompt.js";
+import { getFreePorts } from "../scripts/lib/free-port.js";
 import { OPENCLAW_MIN_INPUT_CHARS } from "./models.js";
 
 let pass = 0, fail = 0;
@@ -108,8 +109,10 @@ const work = mkdtempSync(join(tmpdir(), "a402-real-openclaw-"));
 const home = join(work, "home");           // OpenClaw state + config AND the plugin's state dir
 const host = join(work, "host");           // where openclaw itself is installed
 const prefix = join(work, "global");       // npm -g prefix for OUR package (bin symlink)
-const proxyPort = 18400 + Math.floor(Math.random() * 400);
-const gwPort = 19400 + Math.floor(Math.random() * 400);
+// The host takes both ports as arguments before anything binds them, so the OS
+// picks two free loopback ports (getFreePorts): a random number in a fixed
+// range can be one another process already holds.
+const [proxyPort, gwPort] = await getFreePorts(2);
 const key = "a402_realinstall00000000000000";
 // Allowlisted env, never `...process.env`: this spawns an UNPINNED third-party
 // package (npm i openclaw@latest, lifecycle scripts included) and then runs its

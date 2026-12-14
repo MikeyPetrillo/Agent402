@@ -13,24 +13,20 @@
 //      Gasless (ERC-3009): the buyer needs ONLY the faucet USDC, no ETH.
 //   5. LEAK AUDIT: every byte of our stdout/stderr AND the server's full
 //      log is scanned for both private keys (with and without 0x). Any hit
-//      fails the run. Nothing is written to disk except the server log,
-//      which is scanned and deleted.
+//      fails the run. Nothing is written to disk: the server's log is held
+//      in memory (bootServer) and scanned there.
 //
 // Without CDP keys (or FULL_E2E unset) it runs the offline part only:
 // keygen + the leak audit of its own output — CI-safe everywhere.
 //
 //   CDP_API_KEY_ID=… CDP_API_KEY_SECRET=… FULL_E2E=1 node scripts/test-wallet-e2e.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { waitUntil } from "./lib/wait-until.js";
+import { bootServer } from "./lib/boot-server.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const PORT = 3777;
-const BASE = `http://127.0.0.1:${PORT}`;
 
 // --- capture everything we print so the leak audit can scan it ---------------
 let emitted = "";
@@ -95,21 +91,19 @@ await waitUntil(async () => (bal = await usdcBalance(buyer.address).catch(() => 
 ok(bal >= 0.9, `drip confirmed on-chain inside the 180 s deadline: buyer holds $${bal} testnet USDC`);
 
 // --- 3. boot a REAL paid-mode seller on base-sepolia ---------------------------
-const logDir = mkdtempSync(join(tmpdir(), "a402-e2e-"));
-const logPath = join(logDir, "server.log");
-const { openSync, closeSync } = await import("node:fs");
-const logFd = openSync(logPath, "w");
-const proc = spawn(process.execPath, [join(ROOT, "src", "server.js")], {
-  cwd: ROOT,
+// On port 0, the port read back from the child's own listening line
+// (bootServer, which passes this environment on): a fixed port is answered by
+// whatever else already holds it.
+const srv = await bootServer({
+  stores: false,
+  readyPath: null,
   env: {
-    ...process.env,
     // Paid mode, testnet chain, fresh payTo. CDP keys forwarded: the CDP
     // facilitator settles base-sepolia and is what production runs — the
     // zero-config x402.org default advertises no v2 kinds and 500s every
     // paid route (observable since the unhandled-5xx logging landed).
     NETWORK: "base-sepolia",
     WALLET_ADDRESS: seller.address,
-    PORT: String(PORT),
     // X402_SYNC_ON_START must stay ON (the default): it gates the facilitator
     // /supported sync that populates payment kinds — with it off, every 402
     // build throws "Facilitator does not support exact on eip155:84532".
@@ -120,8 +114,9 @@ const proc = spawn(process.execPath, [join(ROOT, "src", "server.js")], {
     FREE_MODE: "",
     PAYMENT_NETWORKS: "",
   },
-  stdio: ["ignore", logFd, logFd],
 });
+const proc = srv.child;
+const BASE = srv.url;
 const booted = await waitUntil(async () => { try { return (await fetch(`${BASE}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
 ok(booted, "paid-mode base-sepolia seller booted (CDP facilitator) inside the 120 s deadline");
 
@@ -159,9 +154,8 @@ try {
 
 // --- 5. leak audit over EVERYTHING ---------------------------------------------
 proc.kill("SIGKILL");
-closeSync(logFd);
 await sleep(300);
-const serverLog = readFileSync(logPath, "utf8");
+const serverLog = srv.log();
 const auditFailedBefore = failed;
 leakAudit(serverLog, "the server's full log");
 leakAudit(emitted, "this run's output");
@@ -172,7 +166,6 @@ if (failed > 0 && failed === auditFailedBefore) {
   console.error("--- server log tail (leak-audited) ---");
   console.error(serverLog.split("\n").slice(-30).join("\n"));
 }
-rmSync(logDir, { recursive: true, force: true });
 
 console.log(`\n${failed ? "FAILED" : "OK"}: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

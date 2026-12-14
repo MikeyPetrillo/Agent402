@@ -18,28 +18,28 @@
 //
 //   node scripts/test-sitemap-coverage.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { SKILL_PACKS } from "../src/skills.js";
 import { waitUntil } from "./lib/wait-until.js";
+import { bootServer } from "./lib/boot-server.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const PORT = 3092;
-const BASE = `http://127.0.0.1:${PORT}`;
 
 let pass = 0;
 const fail = (m) => { console.error("FAIL:", m); try { proc.kill("SIGKILL"); } catch {} process.exit(1); };
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const boot = () => spawn(process.execPath, [join(ROOT, "src", "server.js")], {
-  cwd: ROOT,
-  env: { ...process.env, FREE_MODE: "true", PORT: String(PORT), X402_SYNC_ON_START: "false" },
-  stdio: "ignore",
-});
-let proc = boot();
+// On port 0, the port read back from the child's own listening line
+// (bootServer): a fixed port is answered by whatever else already holds it.
+// The second boot names the first one's origin as its BASE_URL, so the two
+// sitemaps carry the same <loc> origin and differ only in what lastmod reads.
+const boot = (extra = {}) => bootServer({ stores: false, readyPath: null, env: { FREE_MODE: "true", X402_SYNC_ON_START: "false", ...extra } });
+let srv = await boot();
+let proc = srv.child;
+const BASE = srv.url;
 
 try {
   await waitUntil(async () => { try { return (await fetch(`${BASE}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
@@ -141,11 +141,12 @@ try {
     // Stable across boots: a second process serves byte-identical sitemaps.
     proc.kill("SIGKILL");
     await sleep(300);
-    proc = boot();
-    await waitUntil(async () => { try { return (await fetch(`${BASE}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
-    const again = await (await fetch(`${BASE}/sitemap.xml`)).text();
+    srv = await boot({ BASE_URL: BASE });
+    proc = srv.child;
+    await waitUntil(async () => { try { return (await fetch(`${srv.url}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
+    const again = await (await fetch(`${srv.url}/sitemap.xml`)).text();
     ok(again === xml, "a second boot serves a byte-identical /sitemap.xml (lastmod does not depend on when the process started)");
-    ok((await (await fetch(`${BASE}/sitemapindex.xml`)).text()) === idx, "a second boot serves a byte-identical /sitemapindex.xml");
+    ok((await (await fetch(`${srv.url}/sitemapindex.xml`)).text()) === idx, "a second boot serves a byte-identical /sitemapindex.xml");
   }
 
   console.log(`\n${pass} passed (${locCount} sitemap entries, ${SKILL_PACKS.length} skill packs)`);

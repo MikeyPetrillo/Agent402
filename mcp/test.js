@@ -1431,7 +1431,6 @@ try {
   // no key is spent, and the whole exchange stays on loopback.
   {
     const { createServer } = await import("node:http");
-    const { getFreePort } = await import("../scripts/lib/free-port.js");
     const LIST_USD = 0.02, PREMIUM_USD = 0.5;
     const seen = { preflights: 0, authorized: 0 };
     const challenge = (usd) => Buffer.from(JSON.stringify({
@@ -1600,9 +1599,9 @@ try {
       }
       return send(404, {});
     });
-    const stubPort = await getFreePort();
-    await new Promise((r) => stub.listen(stubPort, "127.0.0.1", r));
-    const STUB = `http://127.0.0.1:${stubPort}`;
+    // Port 0, read back: a port picked before the bind can be taken in between.
+    await new Promise((r) => stub.listen(0, "127.0.0.1", r));
+    const STUB = `http://127.0.0.1:${stub.address().port}`;
     const creditsKey = `a402_${"k".repeat(40)}`;
     const connect = async (env) => {
       const c = new Client({ name: "agent402-mcp-quotetest", version: "0.0.0" });

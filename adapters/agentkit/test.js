@@ -4,7 +4,7 @@
 // customActionProvider does: schema.parse(args), then invoke(args) or
 // invoke(walletProvider, args). @coinbase/agentkit is stubbed to the one
 // export the adapter uses, so the test never pulls its dependency tree.
-import { spawn, execSync } from "node:child_process";
+import { execSync } from "node:child_process";
 import { createServer } from "node:http";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -28,17 +28,16 @@ if (!existsSync(join(stubDir, "package.json"))) {
 
 const { agent402Actions, agent402ActionProvider, payFetchFor, resolveMaxPerCallUsd, DEFAULT_MAX_PER_CALL_USD } = await import("./index.js");
 
-const PORT = 3087;
-const BASE = process.env.AGENT402_BASE_URL || `http://localhost:${PORT}`;
+// Without AGENT402_BASE_URL the test boots its own server on port 0, the port
+// read back from the child's own listening line (bootServer): a fixed port is
+// answered by whatever else already holds it.
+let BASE = process.env.AGENT402_BASE_URL;
 let proc = null;
-if (!process.env.AGENT402_BASE_URL) {
-  proc = spawn(process.execPath, ["src/server.js"], {
-    cwd: ROOT,
-    env: { ...process.env, WALLET_ADDRESS: "0x000000000000000000000000000000000000dEaD", NETWORK: "base",
-      FACILITATOR_URL: "https://facilitator.payai.network", X402_SYNC_ON_START: "false",
-      POW_DIFFICULTY: "12", PORT: String(PORT), FREE_MODE: "" },
-    stdio: "ignore",
-  });
+if (!BASE) {
+  const { bootServer } = await import("../../scripts/lib/boot-server.js");
+  const srv = await bootServer({ stores: false, readyPath: null, env: { WALLET_ADDRESS: "0x000000000000000000000000000000000000dEaD", NETWORK: "base", FACILITATOR_URL: "https://facilitator.payai.network", X402_SYNC_ON_START: "false", POW_DIFFICULTY: "12", FREE_MODE: "" } });
+  proc = srv.child;
+  BASE = srv.url;
   for (let i = 0; i < 40; i++) {
     try { if ((await fetch(`${BASE}/api/pow`)).ok) break; } catch {}
     await new Promise((r) => setTimeout(r, 500));

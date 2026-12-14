@@ -6,23 +6,24 @@
 // submission does; a dry run registers nothing; a commit answers per origin
 // and an origin with no x402 surface is reported, not listed.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { waitUntil } from "./lib/wait-until.js";
+import { bootServer } from "./lib/boot-server.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const PORT = 3447;
 const TOKEN = "test-operator-token-for-seed-route-0123456789";
 let pass = 0, fail = 0, proc = null;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.log(`FAIL - ${m}`); } };
 const stop = () => { try { proc?.kill("SIGKILL"); } catch { /* gone */ } };
 
-proc = spawn(process.execPath, [join(ROOT, "src", "server.js")], {
-  cwd: ROOT, stdio: "ignore",
-  env: { ...process.env, FREE_MODE: "true", PORT: String(PORT), X402_SYNC_ON_START: "false", AGENT402_OPERATOR_TOKEN: TOKEN, BASE_URL: `http://127.0.0.1:${PORT}` },
-});
-const base = `http://127.0.0.1:${PORT}`;
+// On port 0, the port read back from the child's own listening line
+// (bootServer): a fixed port is answered by whatever else already holds it.
+// With no BASE_URL a port-0 boot names its own bound origin as BASE_URL.
+const srv = await bootServer({ stores: false, readyPath: null, env: { FREE_MODE: "true", X402_SYNC_ON_START: "false", AGENT402_OPERATOR_TOKEN: TOKEN, BASE_URL: "" } });
+proc = srv.child;
+const PORT = srv.port;
+const base = srv.url;
 let up = false;
 up = await waitUntil(async () => { try { return (await fetch(`${base}/health`)).ok; } catch { return false; /* booting */ } }, { deadlineMs: 120_000, stepMs: 500 });
 if (!up) { console.log("FAIL - server did not boot inside the 120 s deadline"); stop(); process.exit(1); }

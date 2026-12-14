@@ -12,11 +12,11 @@
 //
 //   node scripts/test-idempotency-settlement.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serverSource } from "./lib/server-source.js";
+import { bootServer } from "./lib/boot-server.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? "ok" : "FAIL"} - ${m}`); };
@@ -32,13 +32,11 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
   ok(/responseOn\(res, "finish", \(\) => \{[\s\S]*?if \(res\.statusCode !== 200\) return;[\s\S]*?req\.__deferredCache/.test(srv), "route binder commits req.__deferredCache only on a final 200 (post-settlement)");
 }
 
-const PORT = 3959;
-const BASE = `http://127.0.0.1:${PORT}`;
-
-const srv = spawn(process.execPath, ["src/server.js"], {
-  env: { ...process.env, FREE_MODE: "true", PORT: String(PORT), NODE_ENV: "test" },
-  stdio: ["ignore", "ignore", "inherit"],
-});
+// On port 0, the port read back from the child's own listening line
+// (bootServer): a fixed port is answered by whatever else already holds it.
+const booted = await bootServer({ stores: false, readyPath: null, env: { FREE_MODE: "true", NODE_ENV: "test" } });
+const srv = booted.child;
+const BASE = booted.url;
 const until = async (fn, ms = 15000) => {
   const t0 = Date.now();
   for (;;) { try { if (await fn()) return true; } catch { /* retry */ } if (Date.now() - t0 > ms) return false; await new Promise((r) => setTimeout(r, 200)); }

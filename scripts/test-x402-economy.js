@@ -13,9 +13,9 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
-import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { waitUntil } from "./lib/wait-until.js";
+import { bootServer } from "./lib/boot-server.js";
 
 const dir = mkdtempSync(join(tmpdir(), "a402-econ-"));
 process.env.X402_ECONOMY_DB = join(dir, "test-economy.db");
@@ -91,34 +91,26 @@ try { rmSync(dir, { recursive: true, force: true }); } catch { /* handle still o
 // surface — never chaining through the /index 301) ---------------------------
 {
   const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-  const PORT = 3103;
   // Capture the server's output: with stdio ignored, a CI-only boot crash is
   // indistinguishable from a slow boot (learned 2026-07-11 — ECONNREFUSED
   // with zero context). Also: cold CI runners boot the full catalog slower
   // than dev machines, so the wait is 90s, and a dead child ends it early.
-  const bootLog = [];
   // Fresh env for the child: the unit tests above set X402_ECONOMY_DB into a
   // temp dir they delete afterward — inheriting it made the server open a DB
-  // in a removed directory (the CI-only boot crash of 2026-07-11).
-  const childEnv = { ...process.env, FREE_MODE: "true", PORT: String(PORT), X402_SYNC_ON_START: "false" };
-  delete childEnv.X402_ECONOMY_DB;
-  const proc = spawn(process.execPath, [join(ROOT, "src", "server.js")], {
-    cwd: ROOT,
-    env: childEnv,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  proc.stdout.on("data", (d) => bootLog.push(String(d)));
-  proc.stderr.on("data", (d) => bootLog.push(String(d)));
-  let exited = false;
-  proc.on("exit", () => { exited = true; });
+  // in a removed directory (the CI-only boot crash of 2026-07-11). On port 0,
+  // the port read back from the child's own listening line (bootServer): a
+  // fixed port is answered by whatever else already holds it.
+  const srv = await bootServer({ stores: false, readyPath: null, unset: ["X402_ECONOMY_DB"], env: { FREE_MODE: "true", X402_SYNC_ON_START: "false" } });
+  const proc = srv.child;
+  const PORT = srv.port;
   try {
     let up = false;
     await waitUntil(async () => {
       try { if ((await fetch(`http://127.0.0.1:${PORT}/health`)).ok) up = true; } catch { /* still booting */ }
-      return up || exited;
+      return up || !!srv.exited();
     }, { deadlineMs: 120_000, stepMs: 500 });
     if (!up) {
-      ok(false, `server never became healthy on :${PORT} inside the 120 s deadline (exited=${exited}); boot log tail:\n${bootLog.join("").slice(-2000)}`);
+      ok(false, `server never became healthy on :${PORT} inside the 120 s deadline (exited=${!!srv.exited()}); boot log tail:\n${srv.log().slice(-2000)}`);
     } else {
       for (const path of ["/x402-economy", "/economy"]) {
         try {

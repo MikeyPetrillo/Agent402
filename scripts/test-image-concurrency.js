@@ -17,12 +17,10 @@
 // wire but 16M pixels to decode, which is the most a free caller is allowed
 // (FREE_MAX_SRC_PIXELS). Cheap to send, expensive to decode.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { spawn } from "node:child_process";
 import { Jimp, JimpMime } from "jimp";
 import { waitUntil } from "./lib/wait-until.js";
+import { bootServer } from "./lib/boot-server.js";
 
-const PORT = 3221;
-const B = `http://127.0.0.1:${PORT}`;
 const BURST = 8;
 // Worst single sample across the burst. Total starvation measured 363ms MEDIAN with
 // most probes never landing, so a worst-case bound in the low seconds still catches
@@ -36,10 +34,11 @@ let pass = 0, failed = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { failed++; console.error(`FAIL - ${m}`); } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const proc = spawn(process.execPath, ["src/server.js"], {
-  env: { ...process.env, FREE_MODE: "true", PORT: String(PORT), X402_SYNC_ON_START: "false" },
-  stdio: "ignore",
-});
+// On port 0, the port read back from the child's own listening line
+// (bootServer): a fixed port is answered by whatever else already holds it.
+const srv = await bootServer({ stores: false, readyPath: null, env: { FREE_MODE: "true", X402_SYNC_ON_START: "false" } });
+const proc = srv.child;
+const B = srv.url;
 
 try {
   await waitUntil(async () => { try { return (await fetch(`${B}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });

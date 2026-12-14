@@ -9,12 +9,10 @@
 //
 // Boots its own server, so it needs no live prod and spends nothing.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { spawn } from "node:child_process";
 import { createHmac } from "node:crypto";
 import { waitUntil } from "./lib/wait-until.js";
+import { bootServer } from "./lib/boot-server.js";
 
-const PORT = 3079;
-const B = `http://127.0.0.1:${PORT}`;
 const SECRET = "test-mpp-canary-secret";
 const POW = "test-pow-canary-secret";
 let pass = 0;
@@ -22,9 +20,14 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { conso
 
 const hb = () => createHmac("sha256", POW).update(`heartbeat:${Math.floor(Date.now() / 60_000)}`).digest("base64url").slice(0, 32);
 
-let proc = spawn(process.execPath, ["src/server.js"], {
+// On port 0, the port read back from the child's own listening line
+// (bootServer, which passes this environment on): a fixed port is answered by
+// whatever else already holds it.
+const srv = await bootServer({
+  stores: false,
+  readyPath: null,
   env: {
-    ...process.env, PORT: String(PORT), FREE_MODE: "true",
+    FREE_MODE: "true",
     MPP_SECRET_KEY: SECRET, POW_SECRET: POW,
     TEMPO_RECIPIENT_ADDRESS: "0x000000000000000000000000000000000000dEaD",
     TEMPO_CURRENCY: "usdc", TEMPO_DECIMALS: "6",
@@ -36,8 +39,9 @@ let proc = spawn(process.execPath, ["src/server.js"], {
     MONITOR_SCHEDULER: "off", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off",
     STRIPE_SECRET_KEY: "", CDP_API_KEY_ID: "", CDP_API_KEY_SECRET: "",
   },
-  stdio: "ignore",
 });
+let proc = srv.child;
+const B = srv.url;
 
 try {
   let up = false;
