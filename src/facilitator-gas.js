@@ -26,7 +26,7 @@
 // word through the tool-failure monitor (noteRelayerGas), which shares them
 // across replicas.
 import { positiveNum as num } from "./env-num.js";
-import { facilitatorHostKeyHeaders } from "./facilitator-host-keys.js";
+import { facilitatorHostKeyInit } from "./facilitator-host-keys.js";
 import { paysL1DataFee, readL1FeeUpperBound } from "./op-stack-l1-fee.js";
 
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
@@ -254,8 +254,7 @@ export function createRelayerGasCheck({ urls, network, rpcUrl, fetchImpl = fetch
       let publishesNoSigner = false;
       try {
         const supportedUrl = `${url.replace(/\/+$/, "")}/supported`;
-        const keyHeaders = facilitatorHostKeyHeaders(supportedUrl);
-        const fresh = signersFromSupported(await getJson(supportedUrl, Object.keys(keyHeaders).length ? { headers: keyHeaders } : {}), network);
+        const fresh = signersFromSupported(await getJson(supportedUrl, facilitatorHostKeyInit(supportedUrl) || {}), network);
         if (fresh.length) { signers = fresh; signersByUrl.set(url, fresh); } else if (!signers.length) publishesNoSigner = true;
       } catch (e) {
         supportedError = String(e?.message || e).slice(0, 120);

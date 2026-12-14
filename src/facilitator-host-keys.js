@@ -18,9 +18,15 @@
 // (`redactFacilitatorHostKeys`), so a facilitator that echoes the header it
 // was sent leaks nothing.
 //
-// Bound: the stock client follows a redirect with the headers it was given, as
-// it does today for every keyed facilitator; a listed host is trusted with its
-// own key, wherever it sends the request on.
+// Redirects: a request that carries a listed key never follows one. The stock
+// client asks fetch to follow redirects with the headers it was given, so a
+// guard on the global fetch (installed only while a key is listed) sends every
+// request whose x-api-key is a listed key with `redirect: "manual"`: a 3xx is
+// handed back as the answer, which the client reads as a facilitator failure
+// and the settle fallback judges like any other HTTP error. A request with no
+// listed key passes through untouched (the same arguments), and with nothing
+// listed no guard is installed. The own-request readers here (gas, health,
+// listings) send `redirect: "manual"` themselves with the key.
 import { HTTPFacilitatorClient } from "@x402/core/server";
 
 export const FACILITATOR_HOST_KEYS_VAR = "FACILITATOR_HOST_KEYS";
@@ -81,6 +87,56 @@ export function facilitatorHostKeysBootLines(env = process.env) {
   const lines = [...warnings];
   if (keys.size) lines.push(`${FACILITATOR_HOST_KEYS_VAR}: a key is sent to ${keys.size} listed facilitator host${keys.size === 1 ? "" : "s"}`);
   return lines;
+}
+
+const headerValue = (headers, name) => {
+  if (!headers) return null;
+  if (typeof headers.get === "function") { try { return headers.get(name); } catch { return null; } }
+  if (Array.isArray(headers)) { const hit = headers.find((h) => Array.isArray(h) && String(h[0]).toLowerCase() === name); return hit ? String(hit[1]) : null; }
+  if (typeof headers === "object") { const k = Object.keys(headers).find((h) => h.toLowerCase() === name); return k ? String(headers[k]) : null; }
+  return null;
+};
+
+/** True when a fetch's headers carry a listed key as x-api-key. */
+export function carriesFacilitatorHostKey(input, init, env = process.env) {
+  const { keys } = current(env);
+  if (!keys.size) return false;
+  const values = new Set(keys.values());
+  const own = headerValue(init?.headers, HEADER);
+  if (own !== null && values.has(own)) return true;
+  if (input && typeof input === "object" && typeof input.headers?.get === "function") {
+    const inReq = headerValue(input.headers, HEADER);
+    if (inReq !== null && values.has(inReq)) return true;
+  }
+  return false;
+}
+
+let guardInstalled = false;
+/**
+ * Wrap the global fetch once so a request carrying a listed key never follows
+ * a redirect. Installed only while a key is listed; idempotent.
+ */
+export function installFacilitatorKeyRedirectGuard(env = process.env) {
+  if (guardInstalled || !current(env).keys.size || typeof globalThis.fetch !== "function") return false;
+  const inner = globalThis.fetch;
+  const guarded = function facilitatorKeyRedirectGuard(input, init) {
+    if (init?.redirect !== "manual" && init?.redirect !== "error" && carriesFacilitatorHostKey(input, init)) {
+      return inner.call(this, input, { ...(init || {}), redirect: "manual" });
+    }
+    return inner.call(this, input, init);
+  };
+  // The diagnostics wrapper installs itself once, judged by this mark on the
+  // fetch it would wrap: keep it, so wrapping over it never doubles it.
+  if (inner.__a402FacilitatorDiag) guarded.__a402FacilitatorDiag = true;
+  globalThis.fetch = guarded;
+  guardInstalled = true;
+  return true;
+}
+
+/** fetch init additions for a request to `url`: the key header and manual redirects, or nothing. */
+export function facilitatorHostKeyInit(url, existingHeaders = null, env = process.env) {
+  const headers = facilitatorHostKeyHeaders(url, existingHeaders, env);
+  return Object.keys(headers).length ? { headers, redirect: "manual" } : null;
 }
 
 /** The key for a URL whose host name is listed, else null. */
@@ -158,7 +214,9 @@ function scrubFields(obj) {
  */
 export class FacilitatorClient extends HTTPFacilitatorClient {
   constructor(config) {
-    super(withFacilitatorHostKey(config));
+    const keyed = withFacilitatorHostKey(config);
+    super(keyed);
+    if (keyed !== config) installFacilitatorKeyRedirectGuard();
   }
   async verify(...args) { return scrubbed(() => super.verify(...args)); }
   async settle(...args) { return scrubbed(() => super.settle(...args)); }

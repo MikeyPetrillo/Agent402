@@ -7,7 +7,9 @@
 // text), the exact host match (case-insensitive, no suffix, subdomain or
 // prefix), the client config wrapper, the stock client vs ours byte for byte
 // with nothing set, the key scrubbed from an echoing facilitator's answers,
-// the gas and health probes and the referral settler, and a source guard: no
+// the gas and health probes and the referral settler, a listed host that
+// redirects to another host (the key is never carried on; unkeyed clients
+// follow as the stock client does), and a source guard: no
 // stock facilitator client is built in src/ outside the module.
 //
 // Booted half (paid mode, stub facilitators on port 0): the key reaches the
@@ -260,6 +262,71 @@ await check("referral settler: its own client sends the key to a listed host onl
   setKeys(undefined);
 });
 
+// ---------------------------------------------------------------------------
+// Redirects: a request that carries a listed key never follows one.
+const target = recordingStub((req, res) => {
+  if (req.url === "/supported") return json(res, 200, { kinds: [{ x402Version: 2, scheme: "exact", network: "eip155:8453" }], extensions: [], signers: {} });
+  if (req.url === "/verify") return json(res, 200, { isValid: true, payer: "0x" + "44".repeat(20) });
+  if (req.url === "/settle") return json(res, 200, { success: true, transaction: "0x" + "55".repeat(32), network: "eip155:8453" });
+  if (req.url === "/health") return json(res, 200, {});
+  return json(res, 404, {});
+});
+await target.listen();
+const bouncer = recordingStub((req, res) => {
+  // 302 for the GETs, 307 for the POSTs (a followed 307 resends the body).
+  res.writeHead(req.method === "GET" ? 302 : 307, { Location: `http://127.0.0.1:${target.port()}${req.url}`, Connection: "close" });
+  res.end();
+});
+await bouncer.listen();
+const bounceUrl = () => `http://localhost:${bouncer.port()}`;
+
+await check("redirect: a listed host that redirects to another host never passes the key on (supported, verify, settle); each is a failure", async () => {
+  setKeys(`localhost=${KEY}`);
+  target.seen.length = 0; bouncer.seen.length = 0;
+  const c = new FacilitatorClient({ url: bounceUrl() });
+  const outcomes = [];
+  for (const op of [() => c.getSupported(), () => c.verify(PAYLOAD, REQS), () => c.settle(PAYLOAD, REQS)]) {
+    try { await op(); outcomes.push("answered"); } catch (e) { outcomes.push(String(e.message).slice(0, 80)); }
+  }
+  assert.deepEqual(bouncer.seen.map((r) => [r.path, r.key]), [["/supported", KEY], ["/verify", KEY], ["/settle", KEY]], "the listed host got the key");
+  assert.equal(target.seen.length, 0, `the redirect target was never reached: ${target.seen.map((r) => r.path)}`);
+  assert.ok(outcomes.every((o) => /\((?:302|307)\)/.test(o)), `each redirect is a facilitator failure: ${outcomes.join(" | ")}`);
+  setKeys(undefined);
+});
+
+await check("redirect control: with no key listed, our client follows the redirect exactly as the stock client does", async () => {
+  setKeys(undefined);
+  target.seen.length = 0;
+  await run3(new HTTPFacilitatorClient({ url: bounceUrl() }));
+  const stock = target.seen.splice(0);
+  await run3(new FacilitatorClient({ url: bounceUrl() }));
+  const ours = target.seen.splice(0);
+  assert.equal(stock.length, 3, "the stock client followed all three");
+  assert.deepEqual(ours.map((r) => [r.method, r.path, r.raw, r.text]), stock.map((r) => [r.method, r.path, r.raw, r.text]), "byte-identical after the redirect");
+  // A key listed for ANOTHER host: this client carries none, and follows as before.
+  setKeys(`fac.example.com=${KEY}`);
+  await run3(new FacilitatorClient({ url: bounceUrl() }));
+  assert.deepEqual(target.seen.splice(0).map((r) => [r.method, r.path, r.raw, r.text]), stock.map((r) => [r.method, r.path, r.raw, r.text]), "unkeyed requests pass the guard untouched");
+  setKeys(undefined);
+});
+
+await check("redirect: the gas and health reads of a listed host do not follow a redirect either", async () => {
+  const prev = process.env.STELLAR_FACILITATOR_URL;
+  try {
+    setKeys(`localhost=${KEY}`);
+    target.seen.length = 0; bouncer.seen.length = 0;
+    await createRelayerGasCheck({ urls: [bounceUrl()], network: "eip155:4663", rpcUrl: `http://127.0.0.1:${target.port()}/rpc`, log: () => {}, l1FeeReader: null }).check();
+    process.env.STELLAR_FACILITATOR_URL = bounceUrl();
+    await stellarFacilitatorStatus();
+    assert.deepEqual(bouncer.seen.map((r) => [r.path, r.key]), [["/supported", KEY], ["/health", KEY]]);
+    assert.ok(target.seen.every((r) => r.path === "/rpc" && r.key === undefined), `only the chain read reached the other host: ${target.seen.map((r) => r.path)}`);
+  } finally {
+    if (prev === undefined) delete process.env.STELLAR_FACILITATOR_URL; else process.env.STELLAR_FACILITATOR_URL = prev;
+    setKeys(undefined);
+  }
+});
+target.srv.close(); bouncer.srv.close();
+
 await check("source: no stock facilitator client is built in src/ outside the module; every own-request client asks for the key", () => {
   const files = [];
   const walk = (d) => { for (const n of readdirSync(d)) { const p = join(d, n); if (statSync(p).isDirectory()) walk(p); else if (n.endsWith(".js")) files.push(p); } };
@@ -276,11 +343,11 @@ await check("source: no stock facilitator client is built in src/ outside the mo
     const builds = /new HTTPFacilitatorClient\(/.test(src);
     const extendsStock = /extends HTTPFacilitatorClient\b/.test(src);
     if (builds) offenders.push(`${rel}: builds the stock client`);
-    if (extendsStock && !/facilitatorHostKeyHeaders\(/.test(src)) offenders.push(`${rel}: extends the stock client and sends its own requests without the host key`);
+    if (extendsStock && !/facilitatorHostKey(?:Headers|Init)\(/.test(src)) offenders.push(`${rel}: extends the stock client and sends its own requests without the host key`);
   }
   assert.deepEqual(offenders, [], offenders.join("\n"));
   for (const rel of ["src/facilitator-gas.js", "src/stellar-facilitator-status.js", "src/referral-settle.js", "src/algorand-sellers.js", "src/gateway-nanopayments.js"]) {
-    assert.match(readFileSync(join(ROOT, rel), "utf8"), /facilitatorHostKeyHeaders\(/, `${rel} asks for the host key on its facilitator requests`);
+    assert.match(readFileSync(join(ROOT, rel), "utf8"), /facilitatorHostKey(?:Headers|Init)\(/, `${rel} asks for the host key on its facilitator requests`);
   }
   const pay = readFileSync(join(ROOT, "src/payments.js"), "utf8");
   assert.ok(/new FacilitatorClient\(/.test(pay) && /extends FacilitatorClient\b/.test(pay), "payments.js builds its clients from FacilitatorClient");

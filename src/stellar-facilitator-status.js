@@ -1,5 +1,5 @@
 import { noteFundingReading } from "./funding-runway.js";
-import { facilitatorHostKeyHeaders } from "./facilitator-host-keys.js";
+import { facilitatorHostKeyInit } from "./facilitator-host-keys.js";
 // Low-water alarm for the Stellar facilitator's fee-paying account.
 //
 // Every other spending wallet we run has one (upstreamBuyer, upstreamBuyerAvm,
@@ -53,7 +53,8 @@ export async function stellarFacilitatorStatus({ fetchImpl = fetch } = {}) {
     let body;
     try {
       const healthUrl = `${url}/health`;
-      const res = await fetchImpl(healthUrl, { signal: ctrl.signal, headers: { accept: "application/json", ...facilitatorHostKeyHeaders(healthUrl) } });
+      const keyed = facilitatorHostKeyInit(healthUrl);
+      const res = await fetchImpl(healthUrl, { signal: ctrl.signal, headers: { accept: "application/json", ...(keyed?.headers || {}) }, ...(keyed ? { redirect: keyed.redirect } : {}) });
       if (!res.ok) return out("unknown");
       body = await res.json();
     } finally { clearTimeout(t); }
