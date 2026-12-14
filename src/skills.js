@@ -2996,11 +2996,11 @@ const SKILLS_CSS = `
 @media (max-width:900px){ .sk-hero, .sk-2col { grid-template-columns:minmax(0,1fr) !important; } }
 /* The two-way comparison keeps every label and figure on one line; on a phone its cells take a narrower inset so the three columns fit. */
 .sk-cmp th, .sk-cmp td { white-space:nowrap; }
-@media (max-width:600px){ .sk-cmp th, .sk-cmp td { padding-left:8px !important; padding-right:8px !important; } .sk-cmp th:first-child, .sk-cmp td:first-child { padding-left:16px !important; } }
-.sk-cardgrid { display:grid; grid-template-columns:repeat(3,1fr); gap:1px; background:var(--hairline); border:1px solid var(--hairline); border-radius:var(--radius); overflow:hidden; }
+@media (max-width:600px){ .sk-cmp th, .sk-cmp td { padding-left:var(--sp-2) !important; padding-right:var(--sp-2) !important; } .sk-cmp th:first-child, .sk-cmp td:first-child { padding-left:var(--sp-4) !important; } }
+.sk-cardgrid { display:grid; grid-template-columns:repeat(3,1fr); gap:var(--sp-0h); background:var(--hairline); border:1px solid var(--hairline); border-radius:var(--radius); overflow:hidden; }
 @media (max-width:900px){ .sk-cardgrid { grid-template-columns:repeat(2,1fr); } }
 @media (max-width:640px){ .sk-cardgrid { grid-template-columns:1fr; } }
-.sk-flagship { display:flex; flex-direction:column; gap:11px; padding:24px; background:var(--card); color:inherit; text-decoration:none; }
+.sk-flagship { display:flex; flex-direction:column; gap:var(--sp-3); padding:var(--sp-5); background:var(--card); color:inherit; text-decoration:none; }
 .sk-flagship:hover .sk-flagship-slug { color:var(--accent); }
 .sk-flagship-slug { font-family:var(--font-mono); font-weight:700; font-size:var(--fs-lg); color:var(--ink); transition:color var(--dur-fast); }
 .sk-flagship-body { font-size:var(--fs-md); line-height:1.55; color:var(--muted); flex:1; }
@@ -3010,23 +3010,26 @@ ${sepRowCss(".sk-flagship-tools", 6, { balance: true })}
 .sk-flagship-cta { font-family:var(--font-mono); font-size:var(--fs-xs); color:var(--accent); }
 /* Equal columns on wide screens, so how many chips share a row does not hang on font metrics. */
 @media (min-width:641px){ .sk-rest-grid { display:grid !important; grid-template-columns:repeat(auto-fill,minmax(230px,1fr)); grid-auto-flow:dense; } .sk-rest-grid .sk-rest-wide { grid-column:span 2; } .sk-rest-grid .sk-rest-chip { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } }
-.sk-rest-chip { display:inline-block; border:1px solid var(--hairline); padding:7px 11px; font-family:var(--font-mono); font-size:var(--fs-xs); color:var(--muted); text-decoration:none; }
+.sk-rest-chip { display:inline-block; border:1px solid var(--hairline); padding:var(--sp-2) var(--sp-3); font-family:var(--font-mono); font-size:var(--fs-xs); color:var(--muted); text-decoration:none; }
 .sk-rest-chip:hover { border-color:var(--accent); color:var(--ink); }
 .sk-scroll { overflow-x:auto; }
 .sk-scroll table { min-width:640px; }
 .sk-h1 { font-size:var(--fs-3xl); }
 @media (max-width:640px){ .sk-h1 { font-size:var(--fs-2xl); line-height:1.1 !important; } }
-.sk-buy { border:1px solid var(--hairline); background:var(--card); padding:18px 20px; margin:24px 0 0; max-width:720px;border-radius:var(--radius); }
-.sk-buy-head { display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; }
+.sk-buy { border:1px solid var(--hairline); background:var(--card); padding:var(--sp-4h) var(--sp-4h); margin:var(--sp-5) 0 0; max-width:720px;border-radius:var(--radius); }
+.sk-buy-head { display:flex; align-items:baseline; gap:var(--sp-2); flex-wrap:wrap; }
 .sk-buy-price { font-family:var(--font-mono); font-size:var(--fs-2xl); font-weight:700; color:var(--accent); }
 .sk-buy-unit { color:var(--muted); font-size:var(--fs-md); }
-.sk-buy-route { font-family:var(--font-mono); font-size:var(--fs-sm); color:var(--ink); margin-top:6px; white-space:nowrap; overflow-x:auto; }
-.sk-buy-note { color:var(--muted); font-size:var(--fs-md); line-height:1.7; margin:10px 0 0; }
+/* The unit and the one-payment line are two items: a narrow screen breaks between them, never inside one. */
+.sk-buy-unit > span { white-space:nowrap; }
+${sepRowCss(".sk-buy-unit", 8, { balance: true })}
+.sk-buy-route { font-family:var(--font-mono); font-size:var(--fs-sm); color:var(--ink); margin-top:var(--sp-1); white-space:nowrap; overflow-x:auto; }
+.sk-buy-note { color:var(--muted); font-size:var(--fs-md); line-height:1.7; margin:var(--sp-2) 0 0; }
 /* The pack's tools: name, route, price; names and routes stay whole on a wide screen. */
-.sk-tt-wrap { overflow-x:auto; margin:14px 0 0; }
+.sk-tt-wrap { overflow-x:auto; margin:var(--sp-3h) 0 0; }
 .sk-tt { border-collapse:collapse; width:100%; font-size:var(--fs-md); }
-.sk-tt th { font-family:var(--font-mono); font-size:var(--fs-2xs); letter-spacing:.12em; text-transform:uppercase; color:var(--faint); font-weight:400; text-align:left; padding:8px 12px; border-bottom:1px solid var(--hairline); }
-.sk-tt td { padding:10px 12px; border-bottom:1px solid var(--hairline); vertical-align:baseline; }
+.sk-tt th { font-family:var(--font-mono); font-size:var(--fs-2xs); letter-spacing:.12em; text-transform:uppercase; color:var(--faint); font-weight:400; text-align:left; padding:var(--sp-2) var(--sp-3); border-bottom:1px solid var(--hairline); }
+.sk-tt td { padding:var(--sp-2) var(--sp-3); border-bottom:1px solid var(--hairline); vertical-align:baseline; }
 .sk-tt tr:nth-child(even) td { background:var(--card-zebra); }
 .sk-tt .name a { color:var(--ink); font-weight:700; text-decoration:none; white-space:nowrap; }
 .sk-tt .name a:hover { color:var(--accent); }
@@ -3034,9 +3037,12 @@ ${sepRowCss(".sk-flagship-tools", 6, { balance: true })}
 .sk-tt .missing { color:var(--bad); font-style:italic; }
 /* On a phone each tool is one card-like row: name and price on the first line, the route under them. */
 @media (max-width:640px){ .sk-tt thead { display:none; } .sk-tt tr { display:grid; grid-template-columns:minmax(0,1fr); border-bottom:1px solid var(--hairline); } .sk-tt td { border-bottom:0; } .sk-tt td.name { grid-row:1; } .sk-tt td.route, .sk-tt td.missing { grid-row:2; padding-top:0; white-space:normal; overflow-wrap:break-word; } }
-.sk-wf { counter-reset:step; margin:18px 0; padding:0; list-style:none; }
-.sk-wf li { position:relative; padding:10px 18px 10px 56px; border-left:2px solid var(--hairline); margin-bottom:8px; color:var(--muted); font-size:var(--fs-base); line-height:1.65; counter-increment:step; }
+.sk-wf { counter-reset:step; margin:var(--sp-4h) 0; padding:0; list-style:none; }
+.sk-wf li { position:relative; padding:var(--sp-2) var(--sp-4h) var(--sp-2) var(--sp-8); border-left:2px solid var(--hairline); margin-bottom:var(--sp-2); color:var(--muted); font-size:var(--fs-base); line-height:1.65; counter-increment:step; }
 .sk-wf li::before { content:counter(step); position:absolute; left:14px; top:10px; width:26px; height:26px; background:var(--panel); color:var(--accent-lit); font-family:var(--font-mono); font-weight:700; font-size:var(--fs-sm); display:flex; align-items:center; justify-content:center; }
+/* A step is one or two sentences: on a phone it is balanced and its number sits closer to the edge, so a tool name, its
+   marking or its argument never sits alone on the last line. */
+@media (max-width:600px){ .sk-wf li { text-wrap:balance; text-wrap-style:balance; padding:var(--sp-2) var(--sp-2) var(--sp-2) calc(var(--sp-6) + var(--sp-2)); } .sk-wf li::before { left:var(--sp-1); } }
 `;
 
 
@@ -3110,11 +3116,11 @@ export function skillsIndex(baseUrl) {
     ["failure paths", "7", "1 envelope", false],
     ["code to write", "yours", "none", true],
   ].map(([label, alone, packed, green]) =>
-    `<tr style="border-bottom:1px solid var(--panel-rule);"><th scope="row" style="text-align:left;font-weight:400;padding:11px 18px;color:var(--on-panel-faint);">${e(label)}</th><td style="padding:11px 18px;text-align:right;color:var(--on-panel-muted);">${e(alone)}</td><td style="padding:11px 18px;text-align:right;color:${green ? "var(--accent-lit)" : "var(--on-panel)"};font-weight:700;">${e(packed)}</td></tr>`
+    `<tr style="border-bottom:1px solid var(--panel-rule);"><th scope="row" style="text-align:left;font-weight:400;padding:var(--sp-3) var(--sp-4h);color:var(--on-panel-faint);">${e(label)}</th><td style="padding:var(--sp-3) var(--sp-4h);text-align:right;color:var(--on-panel-muted);">${e(alone)}</td><td style="padding:var(--sp-3) var(--sp-4h);text-align:right;color:${green ? "var(--accent-lit)" : "var(--on-panel)"};font-weight:700;">${e(packed)}</td></tr>`
   ).join("");
 
   const illustrativeRowsHtml = ILLUSTRATIVE_RUN.map(([n, tool, out, okStep]) =>
-    `<tr style="border-bottom:1px solid var(--panel-rule);"><td style="padding:12px 18px;font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--on-panel-faint);">${e(n)}</td><th scope="row" style="text-align:left;font-weight:700;padding:12px 18px;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--on-panel);white-space:nowrap;">${e(tool)}</th><td style="padding:12px 18px;color:var(--on-panel-muted);font-size:var(--fs-md);line-height:1.5;">${e(out)}</td><td style="padding:12px 18px;text-align:right;font-family:var(--font-mono);font-size:var(--fs-xs);white-space:nowrap;"><span style="color:${okStep ? "var(--accent-lit)" : "var(--on-panel-bad)"};">${okStep ? "ok" : "failed"}</span></td></tr>`
+    `<tr style="border-bottom:1px solid var(--panel-rule);"><td style="padding:var(--sp-3) var(--sp-4h);font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--on-panel-faint);">${e(n)}</td><th scope="row" style="text-align:left;font-weight:700;padding:var(--sp-3) var(--sp-4h);font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--on-panel);white-space:nowrap;">${e(tool)}</th><td style="padding:var(--sp-3) var(--sp-4h);color:var(--on-panel-muted);font-size:var(--fs-md);line-height:1.5;">${e(out)}</td><td style="padding:var(--sp-3) var(--sp-4h);text-align:right;font-family:var(--font-mono);font-size:var(--fs-xs);white-space:nowrap;"><span style="color:${okStep ? "var(--accent-lit)" : "var(--on-panel-bad)"};">${okStep ? "ok" : "failed"}</span></td></tr>`
   ).join("");
 
   const flagshipCardsHtml = flagship.map((p) =>
@@ -3124,26 +3130,26 @@ export function skillsIndex(baseUrl) {
   const wideRest = restWideSlugs(rest.map((p) => p.slug));
   const restChipsHtml = rest.map((p) => `<a class="sk-rest-chip${wideRest.has(p.slug) ? " sk-rest-wide" : ""}" href="/skills/${e(p.slug)}">${e(p.slug)}</a>`).join("");
 
-  const faqHtml = SKILLS_FAQS.map((f) => `<article style="padding:22px 0;border-bottom:1px solid var(--hairline);"><h3 style="font-weight:600;font-size:var(--fs-lg);margin:0 0 10px;color:var(--ink);">${e(f.q)}</h3><p style="font-size:var(--fs-base);line-height:1.65;color:var(--muted);margin:0;">${proseHtml(f.a, e)}</p></article>`).join("");
+  const faqHtml = SKILLS_FAQS.map((f) => `<article style="padding:var(--sp-5) 0;border-bottom:1px solid var(--hairline);"><h3 style="font-weight:600;font-size:var(--fs-lg);margin:0 0 var(--sp-2);color:var(--ink);">${e(f.q)}</h3><p style="font-size:var(--fs-base);line-height:1.65;color:var(--muted);margin:0;">${proseHtml(f.a, e)}</p></article>`).join("");
 
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Tools", "/tools"], ["Skill packs", "/skills"]]);
   const body = `
 <header style="border-bottom:1px solid var(--hairline);">
-  <div style="max-width:1180px;margin:0 auto;padding:40px 30px 38px;">
+  <div style="max-width:1180px;margin:0 auto;padding:var(--sp-7) var(--sp-6) var(--sp-7);">
     ${crumbs.nav}
-    <div class="sk-hero" style="grid-template-columns:1.05fr .95fr;gap:50px;align-items:start;">
+    <div class="sk-hero" style="grid-template-columns:1.05fr .95fr;gap:var(--sp-8);align-items:start;">
       <div>
         <h1 class="ml-h1-display">Skill packs</h1>
-        <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);margin:0 0 16px;">Auditing a domain takes seven tools: run them yourself and that is seven payments, seven round trips and seven failure modes.</p>
-        <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--faint);margin:0 0 30px;">A skill pack runs the sequence server-side: one request, one settlement, one response with every step in it. <strong style="color:var(--ink);font-weight:700;">${packCount} packs, ${PACK_PRICE_RANGE.text}, none priced above the sum of its tools.</strong></p>
-        <div style="display:flex;flex-wrap:wrap;gap:11px;">
+        <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);margin:0 0 var(--sp-4);">Auditing a domain takes seven tools: run them yourself and that is seven payments, seven round trips and seven failure modes.</p>
+        <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--faint);margin:0 0 var(--sp-6);">A skill pack runs the sequence server-side: one request, one settlement, one response with every step in it. <strong style="color:var(--ink);font-weight:700;">${packCount} packs, ${PACK_PRICE_RANGE.text}, none priced above the sum of its tools.</strong></p>
+        <div style="display:flex;flex-wrap:wrap;gap:var(--sp-3);">
           <a class="btn btn-secondary ml-cta" href="#packs">Browse the packs →</a>
         </div>
       </div>
       <div style="border:1px solid var(--hairline);background:var(--panel);border-radius:var(--radius);">
-        <div style="padding:12px 18px;border-bottom:1px solid var(--panel-rule-2);font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.08em;color:var(--on-panel-dim);display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;"><span style="white-space:nowrap;">THE SAME JOB, TWO WAYS</span><span style="color:var(--on-panel-faint);white-space:nowrap;">security-audit</span></div>
+        <div style="padding:var(--sp-3) var(--sp-4h);border-bottom:1px solid var(--panel-rule-2);font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.08em;color:var(--on-panel-dim);display:flex;flex-wrap:wrap;justify-content:space-between;gap:var(--sp-1) var(--sp-3);"><span style="white-space:nowrap;">THE SAME JOB, TWO WAYS</span><span style="color:var(--on-panel-faint);white-space:nowrap;">security-audit</span></div>
         <table class="sk-cmp" style="font-family:var(--font-mono);font-size:var(--fs-sm);">
-          <thead><tr style="border-bottom:1px solid var(--panel-rule);color:var(--on-panel-faint);"><th scope="col" style="text-align:left;font-weight:400;padding:10px 18px;"></th><th scope="col" style="text-align:right;font-weight:400;padding:10px 18px;">yourself</th><th scope="col" style="text-align:right;font-weight:700;padding:10px 18px;color:var(--accent-lit);">one pack</th></tr></thead>
+          <thead><tr style="border-bottom:1px solid var(--panel-rule);color:var(--on-panel-faint);"><th scope="col" style="text-align:left;font-weight:400;padding:var(--sp-2) var(--sp-4h);"></th><th scope="col" style="text-align:right;font-weight:400;padding:var(--sp-2) var(--sp-4h);">yourself</th><th scope="col" style="text-align:right;font-weight:700;padding:var(--sp-2) var(--sp-4h);color:var(--accent-lit);">one pack</th></tr></thead>
           <tbody>${comparisonRowsHtml}</tbody>
         </table>
       </div>
@@ -3151,52 +3157,52 @@ export function skillsIndex(baseUrl) {
   </div>
 </header>
 
-<section style="max-width:1180px;margin:0 auto;padding:56px 30px 0;">
-  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">$ <code>POST /api/skill/security-audit</code></div>
-  <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 14px;color:var(--ink);">When a step fails</h2>
-  <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);max-width:740px;margin:0 0 28px;">A pack returns the whole ledger in one response: what succeeded, what did not, and why.</p>
+<section style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
+  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-3);">$ <code>POST /api/skill/security-audit</code></div>
+  <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 var(--sp-3h);color:var(--ink);">When a step fails</h2>
+  <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-6);">A pack returns the whole ledger in one response: what succeeded, what did not, and why.</p>
   <div class="sk-scroll" style="border:1px solid var(--hairline);background:var(--panel);border-radius:var(--radius);">
     <table style="font-family:var(--font-body);font-size:var(--fs-md);">
-      <caption style="text-align:left;font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.14em;text-transform:uppercase;color:var(--on-panel-faint);padding:14px 18px;border-bottom:1px solid var(--panel-rule);">One run · a step failed · the response is still usable</caption>
-      <thead><tr style="border-bottom:1.5px solid var(--panel-rule-2);font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--on-panel-faint);"><th scope="col" style="text-align:left;font-weight:700;padding:12px 18px;width:44px;">step</th><th scope="col" style="text-align:left;font-weight:700;padding:12px 18px;">tool</th><th scope="col" style="text-align:left;font-weight:700;padding:12px 18px;">outcome</th><th scope="col" style="text-align:right;font-weight:700;padding:12px 18px;">status</th></tr></thead>
+      <caption style="text-align:left;font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.14em;text-transform:uppercase;color:var(--on-panel-faint);padding:var(--sp-3h) var(--sp-4h);border-bottom:1px solid var(--panel-rule);">One run · a step failed · the response is still usable</caption>
+      <thead><tr style="border-bottom:1.5px solid var(--panel-rule-2);font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--on-panel-faint);"><th scope="col" style="text-align:left;font-weight:700;padding:var(--sp-3) var(--sp-4h);width:44px;">step</th><th scope="col" style="text-align:left;font-weight:700;padding:var(--sp-3) var(--sp-4h);">tool</th><th scope="col" style="text-align:left;font-weight:700;padding:var(--sp-3) var(--sp-4h);">outcome</th><th scope="col" style="text-align:right;font-weight:700;padding:var(--sp-3) var(--sp-4h);">status</th></tr></thead>
       <tbody>
         ${illustrativeRowsHtml}
-        <tr style="border-top:1.5px solid var(--panel-rule-2);"><td style="padding:16px 18px;"></td><th scope="row" style="text-align:left;font-weight:700;padding:16px 18px;color:var(--on-panel);font-family:var(--font-mono);font-size:var(--fs-sm);">charged</th><td style="padding:16px 18px;color:var(--on-panel-muted);font-size:var(--fs-md);line-height:1.5;">One settlement for the run. Six of seven steps returned data, and you have the reason for the seventh, no second payment to find out.</td><td style="padding:16px 18px;text-align:right;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent-lit);white-space:nowrap;">1 payment</td></tr>
+        <tr style="border-top:1.5px solid var(--panel-rule-2);"><td style="padding:var(--sp-4) var(--sp-4h);"></td><th scope="row" style="text-align:left;font-weight:700;padding:var(--sp-4) var(--sp-4h);color:var(--on-panel);font-family:var(--font-mono);font-size:var(--fs-sm);">charged</th><td style="padding:var(--sp-4) var(--sp-4h);color:var(--on-panel-muted);font-size:var(--fs-md);line-height:1.5;">One settlement for the run. Six of seven steps returned data, and you have the reason for the seventh, no second payment to find out.</td><td style="padding:var(--sp-4) var(--sp-4h);text-align:right;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent-lit);white-space:nowrap;">1 payment</td></tr>
       </tbody>
     </table>
   </div>
-  <p style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin:14px 0 0;">Illustrative run. Each pack's exact step list and response contract is on its own page and in <a href="/api/skill-packs.json" style="color:var(--muted);">/api/skill-packs.json</a>.</p>
+  <p style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin:var(--sp-3h) 0 0;">Illustrative run. Each pack's exact step list and response contract is on its own page and in <a href="/api/skill-packs.json" style="color:var(--muted);">/api/skill-packs.json</a>.</p>
 </section>
 
-<section id="packs" style="max-width:1180px;margin:0 auto;padding:56px 30px 0;">
-  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">$ <code>GET /api/skill-packs.json</code></div>
-  <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:20px;flex-wrap:wrap;margin-bottom:14px;">
+<section id="packs" style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
+  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-3);">$ <code>GET /api/skill-packs.json</code></div>
+  <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:var(--sp-4h);flex-wrap:wrap;margin-bottom:var(--sp-3h);">
     <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0;color:var(--ink);">Every pack, and what it runs.</h2>
-    <a href="/api/skill-packs.json" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1.5px solid var(--accent);padding:6px 0 1px;margin-top:-6px;">the machine-readable list →</a>
+    <a href="/api/skill-packs.json" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1.5px solid var(--accent);padding:var(--sp-1) 0 var(--sp-0h);margin-top:-6px;">the machine-readable list →</a>
   </div>
-  <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);max-width:700px;margin:0 0 28px;">Every pack publishes its tool sequence before you pay: the same inputs run the same steps in the same order.</p>
+  <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-6);">Every pack publishes its tool sequence before you pay: the same inputs run the same steps in the same order.</p>
   <div class="sk-cardgrid">${flagshipCardsHtml}</div>
-  <div style="border:1px solid var(--hairline);border-radius:var(--radius);background:var(--footer-bg);padding:22px 24px;margin-top:var(--sp-4);">
-    <div class="ml-meta" style="font-size:var(--fs-2xs);letter-spacing:.14em;text-transform:uppercase;color:var(--faint);margin:0 0 14px;"><span>${rest.length} more</span></div>
-    <div class="sk-rest-grid" style="display:flex;flex-wrap:wrap;gap:8px;">${restChipsHtml}</div>
+  <div style="border:1px solid var(--hairline);border-radius:var(--radius);background:var(--footer-bg);padding:var(--sp-5) var(--sp-5);margin-top:var(--sp-4);">
+    <div class="ml-meta" style="font-size:var(--fs-2xs);letter-spacing:.14em;text-transform:uppercase;color:var(--faint);margin:0 0 var(--sp-3h);"><span>${rest.length} more</span></div>
+    <div class="sk-rest-grid" style="display:flex;flex-wrap:wrap;gap:var(--sp-2);">${restChipsHtml}</div>
   </div>
 </section>
 
-<section style="max-width:1180px;margin:0 auto;padding:56px 30px 0;">
-  <div class="sk-2col ml-pair" style="grid-template-columns:1fr 1fr;gap:var(--sp-4);">
-    <div style="padding:28px;background:var(--card);">
-      <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:14px;">IN CODE</div>
-      <h2 style="font-weight:700;font-size:var(--fs-xl);margin:0 0 14px;color:var(--ink);">One POST, over x402 or MPP</h2>
-      <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 16px;">The pack quotes its price in the 402 challenge, your client signs once, and the response carries every step. Nothing to install and no key to rotate.</p>
+<section style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
+  <div class="sk-2col ml-pair ml-grid ml-grid-2">
+    <div style="padding:var(--sp-6);background:var(--card);">
+      <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:var(--sp-3h);">IN CODE</div>
+      <h2 style="font-weight:700;font-size:var(--fs-xl);margin:0 0 var(--sp-3h);color:var(--ink);">One POST, over x402 or MPP</h2>
+      <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-4);">The pack quotes its price in the 402 challenge, your client signs once, and the response carries every step. Nothing to install and no key to rotate.</p>
       ${codeBlock(`curl -X POST \\
   https://agent402.tools/api/skill/security-audit \\
   -H 'content-type: application/json' \\
   -d '{"domain":"example.com"}'`, { name: "the request", html: true, wrap: true, style: "margin:0" })}
     </div>
-    <div style="padding:28px;background:var(--card);">
-      <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:14px;">IN CLAUDE</div>
-      <h2 style="font-weight:700;font-size:var(--fs-xl);margin:0 0 14px;color:var(--ink);">One tool call, payment handled</h2>
-      <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 16px;">Through MCP a pack is a single tool the model can pick. Ask for the job in words: the connector chooses the pack, settles the payment, and returns the ledger.</p>
+    <div style="padding:var(--sp-6);background:var(--card);">
+      <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:var(--sp-3h);">IN CLAUDE</div>
+      <h2 style="font-weight:700;font-size:var(--fs-xl);margin:0 0 var(--sp-3h);color:var(--ink);">One tool call, payment handled</h2>
+      <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-4);">Through MCP a pack is a single tool the model can pick. Ask for the job in words: the connector chooses the pack, settles the payment, and returns the ledger.</p>
       ${codeBlock(`claude mcp add agent402 -s user -- npx -y agent402-mcp@${AGENT402_MCP_VERSION}
 
 <span style="color:var(--on-panel-faint);">"run a security audit on example.com"</span>`, { name: "the install command", html: true, wrap: true, style: "margin:0" })}
@@ -3204,17 +3210,17 @@ export function skillsIndex(baseUrl) {
   </div>
 </section>
 
-<section style="max-width:900px;margin:0 auto;padding:56px 30px 0;">
-  <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 24px;color:var(--ink);">About skill packs.</h2>
+<section style="max-width:900px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
+  <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 var(--sp-5);color:var(--ink);">About skill packs.</h2>
   <div style="display:flex;flex-direction:column;gap:0;border-top:1px solid var(--hairline);">${faqHtml}</div>
 </section>
 
-<section style="max-width:1180px;margin:0 auto;padding:44px 30px 52px;">
-  <div class="ml-cta-panel" style="background:var(--panel);border:1px solid var(--hairline);padding:46px 40px;position:relative;overflow:hidden;border-radius:var(--radius);">
+<section style="max-width:1180px;margin:0 auto;padding:var(--sp-7) var(--sp-6) var(--sp-8);">
+  <div class="ml-cta-panel" style="background:var(--panel);border:1px solid var(--hairline);padding:var(--sp-7) var(--sp-7);position:relative;overflow:hidden;border-radius:var(--radius);">
     <div style="position:relative;">
-      <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 14px;color:var(--on-panel);">Run a pack from your agent</h2>
-      <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 26px;max-width:520px;">Connect the MCP server or call the route directly: describe the job and the pack runs the sequence.</p>
-      <div style="display:flex;gap:11px;flex-wrap:wrap;">
+      <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 var(--sp-3h);color:var(--on-panel);">Run a pack from your agent</h2>
+      <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 var(--sp-5);max-width:520px;">Connect the MCP server or call the route directly: describe the job and the pack runs the sequence.</p>
+      <div style="display:flex;gap:var(--sp-3);flex-wrap:wrap;">
         <a class="btn btn-primary on-panel ml-cta" href="/start">Add to your agent →</a>
         <a class="btn btn-secondary on-panel ml-cta" href="/tools">Single tools</a>
       </div>
@@ -3340,7 +3346,7 @@ export function skillPackPage(baseUrl, slug, catalog, { mpp = mppOffered() } = {
     ? `Bought one at a time, these ${members.length} tools cost $${fmtPackUsd(Math.round(partsUsd * 1000) / 1000)} together; the pack is that sum less a 10% bundle discount, rounded up to the $0.001 settlement floor, which is ${e(packTool.price)}${pack.priceUnit ? ` ${e(packPriceUnit(pack))}` : ""}.`
     : "";
 
-  const cell = (s) => `<td style="border:1px solid var(--hairline);padding:10px 12px;vertical-align:top;">${s}</td>`;
+  const cell = (s) => `<td style="border:1px solid var(--hairline);padding:var(--sp-2) var(--sp-3);vertical-align:top;">${s}</td>`;
   const argRows = (pack.promptArgs || []).map((a) =>
     `<tr>${cell(`<code>${e(a.name)}</code>`)}${cell(a.required ? "yes" : "no")}${cell(e(a.description || ""))}${cell(a.substitute != null ? `<code>${e(String(a.substitute))}</code>` : "")}</tr>`).join("");
 
@@ -3348,7 +3354,7 @@ export function skillPackPage(baseUrl, slug, catalog, { mpp = mppOffered() } = {
   const packExample = packTool?.discovery?.output?.example;
   const exampleSteps = Array.isArray(packExample?.steps) ? packExample.steps : [];
   const returnsHtml = packExample && typeof packExample === "object"
-    ? `<h2 style="font-weight:700;font-size:var(--fs-xl);margin-top:40px;letter-spacing:-.01em;">What one call returns</h2>
+    ? `<h2 style="font-weight:700;font-size:var(--fs-xl);margin-top:var(--sp-7);letter-spacing:-.01em;">What one call returns</h2>
 <p style="color:var(--muted);font-size:var(--fs-base);line-height:1.7;">A JSON object with ${Object.keys(packExample).map((k) => `<code>${e(k)}</code>`).join(", ")}${exampleSteps.length ? `; <code>steps</code> holds each tool's own result or error` : ""}. Full example on the <a href="/tools/skill-${e(pack.slug)}" style="color:var(--accent);">API page</a>.</p>`
     : "";
 
@@ -3366,51 +3372,51 @@ export function skillPackPage(baseUrl, slug, catalog, { mpp = mppOffered() } = {
   };
 
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Skill packs", "/skills"], [pack.title, `/skills/${pack.slug}`]]);
-  const body = `<div style="max-width:1180px;margin:0 auto;padding:56px 30px;">
+  const body = `<div style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6);">
 ${crumbs.nav}
-<h1 class="sk-h1" style="font-family:var(--font-body);font-weight:800;line-height:1;letter-spacing:-.02em;margin-bottom:10px;text-wrap:balance;" title="${e(pack.title)}">${e(pack.title)}</h1>
-<p style="color:var(--muted);font-size:var(--fs-lg);line-height:1.6;max-width:720px;">${e(copy.lead)}</p>
+<h1 class="sk-h1" style="font-family:var(--font-body);font-weight:800;line-height:1;letter-spacing:-.02em;margin-bottom:var(--sp-2);text-wrap:balance;" title="${e(pack.title)}">${e(pack.title)}</h1>
+<p style="color:var(--muted);font-size:var(--fs-lg);line-height:1.6;max-width:var(--measure);">${e(copy.lead)}</p>
 ${packTool ? `
 <div class="sk-buy">
   <div class="sk-buy-head">
     <span class="sk-buy-price">${e(packTool.price)}</span>
-    <span class="sk-buy-unit">${e(packPriceUnit(pack))} &middot; one payment for the whole workflow</span>
+    <span class="sk-buy-unit"><span>${e(packPriceUnit(pack))}</span><span>one payment for the whole workflow</span></span>
   </div>
   <div class="sk-buy-route">${e(packTool.route)}</div>
-  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);margin:8px 0 0;display:flex;flex-wrap:wrap;column-gap:16px;"><a href="/tools/skill-${e(pack.slug)}" class="ml-tap" style="color:var(--muted);">Sample output + API docs &rarr;</a><a href="/skills/${e(pack.slug)}/fixture" class="ml-tap" style="color:var(--muted);">Answer fixture &rarr;</a></div>
+  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);margin:var(--sp-2) 0 0;display:flex;flex-wrap:wrap;column-gap:var(--sp-4);"><a href="/tools/skill-${e(pack.slug)}" class="ml-tap" style="color:var(--muted);">Sample output + API docs &rarr;</a><a href="/skills/${e(pack.slug)}/fixture" class="ml-tap" style="color:var(--muted);">Answer fixture &rarr;</a></div>
   <p class="sk-buy-note">${pack.toolSlugs.length} tools run server-side in one request: one payment, one response, and a partial-success envelope if a step fails. ${isComputePayable(packTool) ? `Free with proof-of-work (no wallet), or ${e(packTool.price)} in USDC over x402${mpp ? " or MPP" : ""}.` : `Paid in USDC over x402${mpp ? " or MPP" : ""}; this pack has no proof-of-work tier.`}${copy.chargeNote ? ` ${e(copy.chargeNote)}` : ""}</p>
 </div>` : ""}
 
-<h2 style="font-weight:700;font-size:var(--fs-xl);margin-top:40px;letter-spacing:-.01em;">When to use this pack</h2>
+<h2 style="font-weight:700;font-size:var(--fs-xl);margin-top:var(--sp-7);letter-spacing:-.01em;">When to use this pack</h2>
 <p style="color:var(--muted);font-size:var(--fs-base);line-height:1.7;">${e(copy.use)}</p>
 
-<h2 style="font-weight:700;font-size:var(--fs-xl);margin-top:40px;letter-spacing:-.01em;">Tools in this pack</h2>
+<h2 style="font-weight:700;font-size:var(--fs-xl);margin-top:var(--sp-7);letter-spacing:-.01em;">Tools in this pack</h2>
 <p style="color:var(--muted);font-size:var(--fs-base);line-height:1.7;margin:0;">Each is also callable on its own.</p>
 ${tools}
-${attributions.length ? `<p class="sk-attr" style="color:var(--muted);font-size:var(--fs-sm);line-height:1.7;margin:14px 0 0;">${attributions.map(e).join(" ")}</p>` : ""}
+${attributions.length ? `<p class="sk-attr" style="color:var(--muted);font-size:var(--fs-sm);line-height:1.7;margin:var(--sp-3h) 0 0;">${attributions.map(e).join(" ")}</p>` : ""}
 
-${priceNote ? `<p style="color:var(--muted);font-size:var(--fs-base);line-height:1.7;margin:14px 0 0;">${priceNote}</p>` : ""}
+${priceNote ? `<p style="color:var(--muted);font-size:var(--fs-base);line-height:1.7;margin:var(--sp-3h) 0 0;">${priceNote}</p>` : ""}
 
-<h2 style="font-weight:700;font-size:var(--fs-xl);margin-top:40px;letter-spacing:-.01em;">Workflow</h2>
+<h2 style="font-weight:700;font-size:var(--fs-xl);margin-top:var(--sp-7);letter-spacing:-.01em;">Workflow</h2>
 <ol class="sk-wf">${steps}</ol>
 
 ${argRows ? `
-<h2 style="font-weight:700;font-size:var(--fs-xl);margin-top:40px;letter-spacing:-.01em;">Arguments</h2>
-<div style="overflow-x:auto;"><table style="border-collapse:collapse;width:100%;font-size:var(--fs-md);"><tr><th style="border:1px solid var(--hairline);padding:10px 12px;text-align:left;background:var(--card);">Name</th><th style="border:1px solid var(--hairline);padding:10px 12px;text-align:left;background:var(--card);">Required</th><th style="border:1px solid var(--hairline);padding:10px 12px;text-align:left;background:var(--card);">Description</th><th style="border:1px solid var(--hairline);padding:10px 12px;text-align:left;background:var(--card);">Example</th></tr>${argRows}</table></div>` : ""}
+<h2 style="font-weight:700;font-size:var(--fs-xl);margin-top:var(--sp-7);letter-spacing:-.01em;">Arguments</h2>
+<div style="overflow-x:auto;"><table style="border-collapse:collapse;width:100%;font-size:var(--fs-md);"><tr><th style="border:1px solid var(--hairline);padding:var(--sp-2) var(--sp-3);text-align:left;background:var(--card);">Name</th><th style="border:1px solid var(--hairline);padding:var(--sp-2) var(--sp-3);text-align:left;background:var(--card);">Required</th><th style="border:1px solid var(--hairline);padding:var(--sp-2) var(--sp-3);text-align:left;background:var(--card);">Description</th><th style="border:1px solid var(--hairline);padding:var(--sp-2) var(--sp-3);text-align:left;background:var(--card);">Example</th></tr>${argRows}</table></div>` : ""}
 
 ${returnsHtml}
 
 ${packTool ? `
-<h2 style="font-weight:700;font-size:var(--fs-xl);margin-top:40px;letter-spacing:-.01em;">Call it directly</h2>
+<h2 style="font-weight:700;font-size:var(--fs-xl);margin-top:var(--sp-7);letter-spacing:-.01em;">Call it directly</h2>
 <p style="color:var(--muted);font-size:var(--fs-base);line-height:1.7;">Any x402 client pays the 402 and gets the whole workflow back. With the <code>agent402-client</code> SDK (<code>npm i agent402-client</code>):</p>
-${codeBlock(`${e(packClientSnippet(packTool.slug, packSnippetArgs(pack)))}`, { name: "the client code", html: true, style: "margin-top:12px" })}` : ""}
+${codeBlock(`${e(packClientSnippet(packTool.slug, packSnippetArgs(pack)))}`, { name: "the client code", html: true, style: "margin-top:var(--sp-3)" })}` : ""}
 
-<h2 style="font-weight:700;font-size:var(--fs-xl);margin-top:40px;letter-spacing:-.01em;">Run it in Claude</h2>
-${codeBlock(`claude mcp add agent402 -s user -- npx -y agent402-mcp@${AGENT402_MCP_VERSION}`, { name: "the install command", html: true, style: "margin-top:12px" })}
-<p style="color:var(--muted);font-size:var(--fs-base);margin-top:12px;">Then paste this prompt:</p>
-${codeBlock(pack.claudePrompt, { name: "the prompt", wrap: true, style: "margin:14px 0" })}
+<h2 style="font-weight:700;font-size:var(--fs-xl);margin-top:var(--sp-7);letter-spacing:-.01em;">Run it in Claude</h2>
+${codeBlock(`claude mcp add agent402 -s user -- npx -y agent402-mcp@${AGENT402_MCP_VERSION}`, { name: "the install command", html: true, style: "margin-top:var(--sp-3)" })}
+<p style="color:var(--muted);font-size:var(--fs-base);margin-top:var(--sp-3);">Then paste this prompt:</p>
+${codeBlock(pack.claudePrompt, { name: "the prompt", wrap: true, style: "margin:var(--sp-3h) 0" })}
 
-<p style="color:var(--faint);font-size:var(--fs-md);margin-top:36px;"><a href="/skills" style="color:var(--accent);text-decoration:none;">\u2190 All skill packs</a></p>
+<p style="color:var(--faint);font-size:var(--fs-md);margin-top:var(--sp-7);"><a href="/skills" style="color:var(--accent);text-decoration:none;">\u2190 All skill packs</a></p>
 </div>
 ${ledgerFooterCompact()}`;
 
@@ -3475,28 +3481,28 @@ export function skillPackFixturePage(baseUrl, slug, catalog) {
   const f = skillPackFixture(baseUrl, slug, catalog);
   if (!f) return null;
   const json = (v) => JSON.stringify(v, null, 2);
-  const H2 = `style="font-weight:700;font-size:var(--fs-xl);margin-top:40px;letter-spacing:-.01em;"`;
+  const H2 = `style="font-weight:700;font-size:var(--fs-xl);margin-top:var(--sp-7);letter-spacing:-.01em;"`;
   const P = `style="color:var(--muted);font-size:var(--fs-base);line-height:1.7;"`;
-  const stepHtml = f.steps.map((st, i) => `<h3 style="font-weight:600;font-size:var(--fs-lg);margin-top:28px;">${i + 1}. <a href="/tools/${e(st.slug)}" style="color:var(--accent);">${e(st.slug)}</a></h3>
-${st.exampleResult === null ? `<p ${P}>This tool publishes no example result.</p>` : codeBlock(e(json(st.exampleResult)), { name: `the ${st.slug} example result`, html: true, style: "margin-top:10px" })}`).join("\n");
+  const stepHtml = f.steps.map((st, i) => `<h3 style="font-weight:600;font-size:var(--fs-lg);margin-top:var(--sp-6);">${i + 1}. <a href="/tools/${e(st.slug)}" style="color:var(--accent);">${e(st.slug)}</a></h3>
+${st.exampleResult === null ? `<p ${P}>This tool publishes no example result.</p>` : codeBlock(e(json(st.exampleResult)), { name: `the ${st.slug} example result`, html: true, style: "margin-top:var(--sp-2)" })}`).join("\n");
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Skill packs", "/skills"], [f.title, `/skills/${f.pack}`], ["Fixture", `/skills/${f.pack}/fixture`]]);
-  const body = `<div style="max-width:1180px;margin:0 auto;padding:56px 30px;">
+  const body = `<div style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6);">
 ${crumbs.nav}
-<h1 class="sk-h1" style="font-family:var(--font-body);font-weight:800;line-height:1;letter-spacing:-.02em;margin-bottom:10px;">${e(f.title)}: fixture</h1>
+<h1 class="sk-h1" style="font-family:var(--font-body);font-weight:800;line-height:1;letter-spacing:-.02em;margin-bottom:var(--sp-2);">${e(f.title)}: fixture</h1>
 <p ${P}>The input this pack's listing publishes and the shape of its answer, with each step's result taken from that tool's own published example. It is not a live run: check your inputs and your parser here before you pay. The same data as JSON: <a href="/api/skill-packs/${e(f.pack)}/fixture" style="color:var(--accent);"><code>/api/skill-packs/${e(f.pack)}/fixture</code></a>.</p>
 
 <h2 ${H2}>Example input</h2>
 <p ${P}>The body for <code>${e(f.route)}</code>.</p>
-${codeBlock(e(json(f.exampleInput ?? {})), { name: "the example input", html: true, style: "margin-top:12px" })}
+${codeBlock(e(json(f.exampleInput ?? {})), { name: "the example input", html: true, style: "margin-top:var(--sp-3)" })}
 
 <h2 ${H2}>Answer shape</h2>
 <p ${P}>Top-level keys: ${f.answerKeys.map((k) => `<code>${e(k)}</code>`).join(", ")}. <code>steps</code> holds each tool's own result or error.</p>
-${codeBlock(e(json(f.exampleAnswer)), { name: "the example answer", html: true, style: "margin-top:12px" })}
+${codeBlock(e(json(f.exampleAnswer)), { name: "the example answer", html: true, style: "margin-top:var(--sp-3)" })}
 
 <h2 ${H2}>Each step's published example</h2>
 ${stepHtml}
 
-<p style="color:var(--faint);font-size:var(--fs-md);margin-top:36px;"><a href="/skills/${e(f.pack)}" style="color:var(--accent);text-decoration:none;">\u2190 ${e(f.title)}</a></p>
+<p style="color:var(--faint);font-size:var(--fs-md);margin-top:var(--sp-7);"><a href="/skills/${e(f.pack)}" style="color:var(--accent);text-decoration:none;">\u2190 ${e(f.title)}</a></p>
 </div>
 ${ledgerFooterCompact()}`;
   return ledgerShell({

@@ -213,22 +213,26 @@ async function boot(query = { range: "7d" }) {
   const asOf = "2026-10-10T08:00:00.000Z";
   const lineOf = (allTime) => {
     const d = new JSDOM(revenuePage("https://example.test", { asOf, rails: [], allTime, mpp: {}, standing: {} })).window.document;
-    return [...d.querySelectorAll('[data-rv-live="head"] p')].map((p) => p.textContent).find((t) => /as of/.test(t)) || "";
+    // The read times are items of one row; the cadence is said once in the prose above it.
+    const head = d.querySelector('[data-rv-live="head"]');
+    return `${d.getElementById("rvAsOf")?.textContent || ""} | ${[...head.querySelectorAll("p.rv-prose")].map((p) => p.textContent).find((t) => /are read/.test(t)) || ""}`;
   };
   await check("the timestamp line names the payments' read time apart from the rail status scan", () => {
     const sec = (iso) => Date.parse(iso) / 1000;
     const line = lineOf({ allTimeInboundCount: 3, perChain: { base: { syncedAt: sec("2026-10-10T11:58:00Z") }, solana: { syncedAt: sec("2026-10-10T11:55:30Z") } } });
-    assert.match(line, /payments read from the chains as of 2026-10-10T11:55:30\.000Z, refreshed every 5 minutes/, "the oldest chain's read, the ledger cadence");
-    assert.match(line, /rail status as of 2026-10-10T08:00:00\.000Z, refreshed every 4 hours/);
+    assert.match(line, /payments read 2026-10-10T11:55:30\.000Z/, "the oldest chain's read");
+    assert.match(line, /rail status 2026-10-10T08:00:00\.000Z/);
+    assert.match(line, /Payments are read from the chains every 5 minutes, and rail status every 4 hours\./, "each cadence");
   });
   await check("a chain with two wallets is as fresh as its older wallet", () => {
     const sec = (iso) => Date.parse(iso) / 1000;
     const line = lineOf({ allTimeInboundCount: 3, perChain: { base: { syncedAt: sec("2026-10-10T11:59:00Z"), oldestSyncedAt: sec("2026-10-10T11:40:00Z") }, solana: { syncedAt: sec("2026-10-10T11:58:00Z") } } });
-    assert.match(line, /payments read from the chains as of 2026-10-10T11:40:00\.000Z/);
+    assert.match(line, /payments read 2026-10-10T11:40:00\.000Z/);
   });
   await check("with no ledger read times the line keeps the rail scan's", () => {
     const line = lineOf({ allTimeInboundCount: 3, perChain: { base: { syncedAt: null } } });
-    assert.match(line, /^rails read as of 2026-10-10T08:00:00\.000Z, refreshed every 4 hours/);
+    assert.match(line, /^rails read 2026-10-10T08:00:00\.000Z/);
+    assert.match(line, /Rails are read every 4 hours\./);
     assert.ok(!/payments read/.test(line));
   });
 }

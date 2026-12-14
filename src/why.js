@@ -129,26 +129,27 @@ export function whyJsonLd(baseUrl) {
 export const WHY_SECTION_CSS = `
   #why, #why-compare, .why-pt { scroll-margin-top: 90px; }
   .why-list { border-top:1px solid var(--hairline); }
-  .why-pt { display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:10px 48px;padding:20px 0;border-bottom:1px solid var(--hairline); }
-  .why-pt .why-k { font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);white-space:nowrap;margin:0 0 6px; }
+  .why-pt { display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:var(--sp-2) var(--sp-7);padding:var(--sp-4h) 0;border-bottom:1px solid var(--hairline); }
+  .why-pt .why-k { font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);white-space:nowrap;margin:0 0 var(--sp-1); }
   .why-pt h3 { font-weight:600;font-size:var(--fs-lg);line-height:1.3;letter-spacing:-.01em;margin:0;color:var(--ink); }
-  .why-pt .why-body { display:flex;flex-direction:column;gap:10px;min-width:0; }
-  .why-pt .why-body > p { font-size:var(--fs-md);line-height:1.55;color:var(--muted);margin:0;max-width:76ch; }
-  .why-pt .why-row { display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 22px; }
+  .why-pt .why-body { display:flex;flex-direction:column;gap:var(--sp-2);min-width:0; }
+  .why-pt .why-body > p { font-size:var(--fs-md);line-height:1.55;color:var(--muted);margin:0;max-width:var(--measure); }
+  .why-pt .why-row { display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--sp-1) var(--sp-5); }
   .why-pt .why-row > * { white-space:nowrap; }
   .why-pt .why-row > details { white-space:normal; }
-  .why-pt .why-row > details[open] { flex-basis:100%; }
+  /* details takes its own line under the proof links, so the row never ends on it alone. */
+  .why-pt .why-row > details { flex-basis:100%; }
   .why-pt a.why-proof { display:inline-flex;align-items:flex-end;min-height:24px;font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--ink);text-decoration:none;border-bottom:1px solid var(--dash); }
   .why-pt details summary { cursor:pointer;font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);list-style:none; }
   .why-pt details summary::-webkit-details-marker { display:none; }
-  .why-pt details[open] summary { margin-bottom:8px; }
-  .why-pt details[open] summary.ml-tap { margin-bottom:4px; }
-  .why-pt details p { font-size:var(--fs-sm);line-height:1.6;color:var(--muted);margin:0 0 8px;max-width:76ch; }
+  .why-pt details[open] summary { margin-bottom:var(--sp-2); }
+  .why-pt details[open] summary.ml-tap { margin-bottom:var(--sp-1); }
+  .why-pt details p { font-size:var(--fs-sm);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-2);max-width:var(--measure); }
   .why-pt details p strong { color:var(--ink);font-weight:500; }
-  @media (max-width:900px){ .why-pt { grid-template-columns:minmax(0,1fr);gap:8px; } }
+  @media (max-width:900px){ .why-pt { grid-template-columns:minmax(0,1fr);gap:var(--sp-2); } }
   .why-cmp-wrap { overflow-x:auto;border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius); }
   .why-cmp { width:100%;min-width:640px;border-collapse:collapse;margin:0;font-size:var(--fs-md); }
-  .why-cmp th, .why-cmp td { text-align:left;vertical-align:top;padding:11px 16px;border-bottom:1px solid var(--hairline); }
+  .why-cmp th, .why-cmp td { text-align:left;vertical-align:top;padding:var(--sp-3) var(--sp-4);border-bottom:1px solid var(--hairline); }
   .why-cmp thead th { font-family:var(--font-mono);font-size:var(--fs-2xs);font-weight:500;letter-spacing:.12em;text-transform:uppercase;color:var(--faint);white-space:nowrap; }
   .why-cmp tbody tr:nth-child(even) th, .why-cmp tbody tr:nth-child(even) td { background:var(--card-zebra); }
   .why-cmp tbody tr:last-child th, .why-cmp tbody tr:last-child td { border-bottom:none; }
@@ -185,11 +186,11 @@ function whyPointsHtml() {
  * side-by-side table. The home page shows three short claims that link here. */
 export function whyDocsSectionHtml() {
   return `<section id="why">
-      <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-2xl);letter-spacing:-.02em;margin:0 0 12px;color:var(--ink);">Why pay here.</h2>
-      <p style="font-size:var(--fs-md);color:var(--muted);max-width:76ch;margin:0 0 22px;">${countWord(WHY_POINTS.length).replace(/^./, (c) => c.toUpperCase())} claims, each linked to the surface that proves it.</p>
+      <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-2xl);letter-spacing:-.02em;margin:0 0 var(--sp-3);color:var(--ink);">Why pay here.</h2>
+      <p style="font-size:var(--fs-md);color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-5);">${countWord(WHY_POINTS.length).replace(/^./, (c) => c.toUpperCase())} claims, each linked to the surface that proves it.</p>
       <div class="why-list">${whyPointsHtml()}
       </div>
-      <details class="doc-more" id="why-compare" style="margin-top:28px;"><summary>Side by side with the other ways in</summary>
+      <details class="doc-more" id="why-compare" style="margin-top:var(--sp-6);"><summary>Side by side with the other ways in</summary>
       ${whyCompareHtml()}
       </details>
       </section>

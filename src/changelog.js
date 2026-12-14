@@ -101,6 +101,19 @@ const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
     date: "2026-12-14",
+    title: "Site layout",
+    items: [
+      "Site: Pages lay out as one system: one lead measure, one prose measure, eyebrows above the heading they label, rows of items that break only between items, and card rows whose headings and captions line up. /revenue keeps every figure as one-line items, and its Retired networks row opens to each retired network's own row, always below the live rails and Lightning.",
+      "Site: Cards are one component: every set of cards on the site sits in one shared grid (one column on a phone, two from 640px, three from 1200px) with one card surface, and a last card alone on its row takes the row. Every button and toggle uses the two shared button styles.",
+      "Site: Prose holds one reading measure in one unit, so a lead, a paragraph and a list in one column end on the same edge, and a line no longer ends on a short function word (\"a\", \"the\", \"of\") where the next word could start it.",
+      "Site: Spacing reads the shared spacing steps on every page.",
+      "Site: Long table cells and docs tables: a cell of prose fills its lines without a stray last word, a code phrase in a sentence breaks at its spaces only, a code name keeps its closing mark, and a row of items written with a dot keeps each item whole.",
+      "Site: A tool name's tier or wire in parentheses breaks as one unit, and names in one row of cards break alike. The docs contents toggle sits in the docs navigation with the list it opens, whose column holds each page name on one line.",
+      "Site: Tool, skill and fund report pages: on a phone a parameter table reads as rows of cards with the description at full width, a long tool name steps its size down, and a query, value or series id in a sentence stays whole. A holding's class label stays on one line.",
+    ],
+  },
+  {
+    date: "2026-12-14",
     title: "A daily check of referral links",
     shownWhen: () => referralOffered(),
     items: [
@@ -4224,29 +4237,29 @@ function entryHtml(entry, h) {
 }
 
 const CHANGELOG_CSS = `
-.cl-wrap{max-width:1180px;margin:0 auto;padding:56px 30px;}
-.cl-eyebrow{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:10px;}
-.cl-desc{font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0 0 40px;max-width:640px;}
-.cl-rss{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);text-decoration:none;display:inline-block;margin-bottom:32px;}
+.cl-wrap{max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6);}
+.cl-eyebrow{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-2);}
+.cl-desc{font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0 0 var(--sp-7);max-width:var(--measure);}
+.cl-rss{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);text-decoration:none;display:inline-block;margin-bottom:var(--sp-6);}
 .cl-rss:hover{text-decoration:underline;}
-.cl-more{font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:8px 0 0;}
-.cl-months{display:flex;flex-wrap:wrap;gap:8px 18px;list-style:none;padding:0;margin:0 0 32px;font-family:var(--font-mono);font-size:var(--fs-sm);}
+.cl-more{font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:var(--sp-2) 0 0;}
+.cl-months{display:flex;flex-wrap:wrap;gap:var(--sp-2) var(--sp-4h);list-style:none;padding:0;margin:0 0 var(--sp-6);font-family:var(--font-mono);font-size:var(--fs-sm);}
 .cl-months a{color:var(--accent);white-space:nowrap;}
-.cl-month{font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);letter-spacing:-.02em;margin:40px 0 18px;color:var(--ink);}
-.timeline{position:relative;padding-left:28px;}
+.cl-month{font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);letter-spacing:-.02em;margin:var(--sp-7) 0 var(--sp-4h);color:var(--ink);}
+.timeline{position:relative;padding-left:var(--sp-6);}
 .timeline::before{content:"";position:absolute;left:7px;top:0;bottom:0;width:1.5px;background:var(--hairline);}
-.tl-entry{position:relative;margin-bottom:24px;}
+.tl-entry{position:relative;margin-bottom:var(--sp-5);}
 .tl-dot{position:absolute;left:-28px;top:8px;width:16px;height:16px;background:var(--accent);border:3px solid var(--paper);}
-.tl-card{background:var(--card);border:1px solid var(--hairline);padding:20px 24px;border-radius:var(--radius);}
-.tl-date{display:inline-block;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:4px;}
-.tl-card h2,.tl-card h3{font-family:var(--font-body);font-size:var(--fs-lg);line-height:1.15;letter-spacing:-.02em;margin:4px 0 12px;color:var(--ink);}
+.tl-card{background:var(--card);border:1px solid var(--hairline);padding:var(--sp-4h) var(--sp-5);border-radius:var(--radius);}
+.tl-date{display:inline-block;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-1);}
+.tl-card h2,.tl-card h3{font-family:var(--font-body);font-size:var(--fs-lg);line-height:1.15;letter-spacing:-.02em;margin:var(--sp-1) 0 var(--sp-3);color:var(--ink);}
 .tl-card h2{font-weight:700;}
 .tl-card h3{font-weight:600;}
-.tl-card ul{margin:0;padding-left:20px;color:var(--muted);font-size:var(--fs-base);line-height:1.55;}
-.tl-card li{margin-bottom:5px;}
+.tl-card ul{margin:0;padding-left:var(--sp-4h);color:var(--muted);font-size:var(--fs-base);line-height:1.55;}
+.tl-card li{margin-bottom:var(--sp-1);}
 .tl-card li:last-child{margin-bottom:0;}
 .tl-card li code{font-size:var(--fs-code-inline);color:var(--ink);}
-@media(max-width:600px){.tl-card{padding:16px 18px;}}
+@media(max-width:600px){.tl-card{padding:var(--sp-4) var(--sp-4h);}}
 `;
 
 export function changelogPage(baseUrl) {

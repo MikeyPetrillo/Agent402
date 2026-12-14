@@ -877,9 +877,9 @@ function toolsFor(i, catalog) {
   return (i.tools || []).map((s) => bySlug.get(s)).filter(Boolean);
 }
 
-const H2 = 'style="font-family:var(--font-body);font-weight:800;font-size:var(--fs-xl);letter-spacing:-.02em;margin:0 0 12px;"';
+const H2 = 'style="font-family:var(--font-body);font-weight:800;font-size:var(--fs-xl);letter-spacing:-.02em;margin:0 0 var(--sp-3);"';
 const pre = (code) => codeBlock(`<code>${code}</code>`, { html: true, style: "margin:0" });
-const LI = 'style="color:var(--muted);font-size:var(--fs-base);line-height:1.65;margin:0 0 8px;"';
+const LI = 'style="color:var(--muted);font-size:var(--fs-base);line-height:1.65;margin:0 0 var(--sp-2);"';
 const A = 'style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);"';
 
 /** The line under a third-party framework's page title: the framework's name
@@ -918,9 +918,9 @@ export function integrationPage(baseUrl, slug, catalog, guideTitles = {}) {
     author: siteOrgRef(baseUrl),
   };
 
-  const toolCards = tools.map((t) => `<a href="/tools/${esc(t.slug)}" style="display:block;border:1px solid var(--hairline);background:var(--card);padding:14px 16px;text-decoration:none;color:var(--ink);border-radius:var(--radius);">
-      <div style="display:flex;justify-content:space-between;gap:10px;align-items:baseline;"><span style="font-weight:700;font-size:var(--fs-base);">${esc(t.name || t.slug)}</span><span style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);">${esc(displayPrice(t.price))}</span></div>
-      <div class="ml-meta" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-top:4px;"><span>${esc(t.slug)}</span>${t.modelBacked ? "<span>model-backed</span>" : ""}</div>
+  const toolCards = tools.map((t) => `<a href="/tools/${esc(t.slug)}" class="ml-card" style="gap:var(--sp-1);padding:var(--sp-3h) var(--sp-4);">
+      <div style="display:flex;justify-content:space-between;gap:var(--sp-2);align-items:baseline;"><span style="font-weight:700;font-size:var(--fs-base);">${esc(t.name || t.slug)}</span><span style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);">${esc(displayPrice(t.price))}</span></div>
+      <div class="ml-meta" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-top:var(--sp-1);"><span>${esc(t.slug)}</span>${t.modelBacked ? "<span>model-backed</span>" : ""}</div>
     </a>`).join("\n");
 
   const learnLinks = (i.learn || ["x402", "mpp"]).filter((s) => LEARN_LABELS[s])
@@ -930,56 +930,56 @@ export function integrationPage(baseUrl, slug, catalog, guideTitles = {}) {
   <div class="ml-col ml-col-980">
     ${crumbs.nav}
     <h1 class="ml-h1-display">${esc(heading)}</h1>
-    ${markNotice ? `<p class="ml-mark-notice" style="color:var(--faint);font-size:var(--fs-xs);margin:0 0 10px;max-width:760px;">${esc(markNotice)}</p>` : ""}
-    <div style="font-family:var(--font-mono);font-size:var(--fs-md);color:var(--accent);margin-bottom:18px;">${esc(i.pkg)} &middot; ${esc(registryLabel(i))} &middot; MIT${i.formerly ? ` &middot; formerly ${esc(i.formerly)}` : ""}</div>
-    <p style="color:var(--muted);font-size:var(--fs-lg);line-height:1.7;margin:0 0 34px;max-width:760px;">${inline(i.what)}</p>
+    ${markNotice ? `<p class="ml-mark-notice" style="color:var(--faint);font-size:var(--fs-xs);margin:0 0 var(--sp-2);max-width:var(--measure);">${esc(markNotice)}</p>` : ""}
+    <div style="font-family:var(--font-mono);font-size:var(--fs-md);color:var(--accent);margin-bottom:var(--sp-4h);">${esc(i.pkg)} &middot; ${esc(registryLabel(i))} &middot; MIT${i.formerly ? ` &middot; formerly ${esc(i.formerly)}` : ""}</div>
+    <p style="color:var(--muted);font-size:var(--fs-lg);line-height:1.7;margin:0 0 var(--sp-6);max-width:var(--measure);">${inline(i.what)}</p>
 
-    <section style="margin-bottom:34px;">
+    <section style="margin-bottom:var(--sp-6);">
       <h2 ${H2}>Install</h2>
       ${pre(esc(i.install))}
     </section>
 
-    <section style="margin-bottom:34px;">
+    <section style="margin-bottom:var(--sp-6);">
       <h2 ${H2}>Example</h2>
       ${pre(esc(i.example))}
-      ${i.windowsExample ? `<p style="color:var(--muted);font-size:var(--fs-base);line-height:1.6;margin:16px 0 10px;"><strong style="color:var(--ink);">On Windows,</strong> <code>npx</code> is a <code>.cmd</code> script a client cannot start directly, so the same entry runs through <code>cmd</code>:</p>
+      ${i.windowsExample ? `<p style="color:var(--muted);font-size:var(--fs-base);line-height:1.6;margin:var(--sp-4) 0 var(--sp-2);"><strong style="color:var(--ink);">On Windows,</strong> <code>npx</code> is a <code>.cmd</code> script a client cannot start directly, so the same entry runs through <code>cmd</code>:</p>
       ${pre(esc(i.windowsExample))}` : ""}
-      ${i.noWalletExample ? `<p style="color:var(--muted);font-size:var(--fs-base);line-height:1.6;margin:16px 0 10px;"><strong style="color:var(--ink);">No wallet yet?</strong> ${inline(NO_WALLET_NOTE)}</p>
+      ${i.noWalletExample ? `<p style="color:var(--muted);font-size:var(--fs-base);line-height:1.6;margin:var(--sp-4) 0 var(--sp-2);"><strong style="color:var(--ink);">No wallet yet?</strong> ${inline(NO_WALLET_NOTE)}</p>
       ${pre(esc(i.noWalletExample))}` : ""}
     </section>
 
-    <section style="margin-bottom:34px;">
+    <section style="margin-bottom:var(--sp-6);">
       <h2 ${H2}>What it exposes</h2>
-      <ul style="padding-left:20px;margin:0;">${i.exposes.map((e) => `<li ${LI}>${inline(e)}</li>`).join("")}</ul>
+      <ul style="padding-left:var(--sp-4h);margin:0;">${i.exposes.map((e) => `<li ${LI}>${inline(e)}</li>`).join("")}</ul>
     </section>
 
-    <section style="margin-bottom:34px;">
+    <section style="margin-bottom:var(--sp-6);">
       <h2 ${H2}>How payment works</h2>
-      <ul style="padding-left:20px;margin:0 0 16px;">${i.payment.map((e) => `<li ${LI}>${inline(e)}</li>`).join("")}</ul>
+      <ul style="padding-left:var(--sp-4h);margin:0 0 var(--sp-4);">${i.payment.map((e) => `<li ${LI}>${inline(e)}</li>`).join("")}</ul>
       ${i.walletExample ? `${pre(esc(i.walletExample))}` : ""}
-      ${/AGENT_KEY/.test(`${i.example || ""}\n${i.walletExample || ""}`) ? `<p style="color:var(--muted);font-size:var(--fs-base);line-height:1.6;margin:14px 0 0;">${getWalletShortHtml({ link: (href, label) => `<a href="${esc(href)}" ${A}>${esc(label)}</a>` })}</p>` : ""}
-      <p style="color:var(--muted);font-size:var(--fs-base);line-height:1.6;margin:14px 0 0;">${i.settleNote ? esc(i.settleNote) : `Failed calls and refunds, rail by rail: <a href="/how-to-pay" ${A}>How to pay</a>.`} Background: ${learnLinks}.</p>
+      ${/AGENT_KEY/.test(`${i.example || ""}\n${i.walletExample || ""}`) ? `<p style="color:var(--muted);font-size:var(--fs-base);line-height:1.6;margin:var(--sp-3h) 0 0;">${getWalletShortHtml({ link: (href, label) => `<a href="${esc(href)}" ${A}>${esc(label)}</a>` })}</p>` : ""}
+      <p style="color:var(--muted);font-size:var(--fs-base);line-height:1.6;margin:var(--sp-3h) 0 0;">${i.settleNote ? esc(i.settleNote) : `Failed calls and refunds, rail by rail: <a href="/how-to-pay" ${A}>How to pay</a>.`} Background: ${learnLinks}.</p>
     </section>
 
-    ${config.length ? `<section id="config" style="margin-bottom:34px;">
+    ${config.length ? `<section id="config" style="margin-bottom:var(--sp-6);">
       <h2 ${H2}>Configuration</h2>
-      <div style="overflow-x:auto;margin-bottom:14px;"><table style="width:100%;border-collapse:collapse;font-size:var(--fs-md);">
-        <thead><tr>${["Option", "Type", "Description"].map((h) => `<th style="text-align:left;color:var(--faint);font-weight:500;padding:8px 10px;border-bottom:1px solid var(--hairline);font-size:var(--fs-2xs);text-transform:uppercase;letter-spacing:.08em;font-family:var(--font-mono);">${h}</th>`).join("")}</tr></thead>
-        <tbody>${config.map((c) => `<tr><td style="padding:8px 10px;border-bottom:1px solid var(--hairline);"><code style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);">${esc(c.option)}</code></td><td style="padding:8px 10px;border-bottom:1px solid var(--hairline);"><code style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);">${esc(c.type)}</code></td><td style="padding:8px 10px;border-bottom:1px solid var(--hairline);color:var(--ink);">${esc(c.desc)}</td></tr>`).join("")}</tbody>
+      <div style="overflow-x:auto;margin-bottom:var(--sp-3h);"><table style="width:100%;border-collapse:collapse;font-size:var(--fs-md);">
+        <thead><tr>${["Option", "Type", "Description"].map((h) => `<th style="text-align:left;color:var(--faint);font-weight:500;padding:var(--sp-2) var(--sp-2);border-bottom:1px solid var(--hairline);font-size:var(--fs-2xs);text-transform:uppercase;letter-spacing:.08em;font-family:var(--font-mono);">${h}</th>`).join("")}</tr></thead>
+        <tbody>${config.map((c) => `<tr><td style="padding:var(--sp-2) var(--sp-2);border-bottom:1px solid var(--hairline);"><code style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);">${esc(c.option)}</code></td><td style="padding:var(--sp-2) var(--sp-2);border-bottom:1px solid var(--hairline);"><code style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);">${esc(c.type)}</code></td><td style="padding:var(--sp-2) var(--sp-2);border-bottom:1px solid var(--hairline);color:var(--ink);">${esc(c.desc)}</td></tr>`).join("")}</tbody>
       </table></div>
       ${pre(config.map((c) => `// ${esc(c.desc)}\n${esc(c.example)}`).join("\n\n"))}
-      ${(i.worksWith || []).length ? `<p class="ml-meta" style="margin:14px 0 0;"><span>works with</span>${i.worksWith.map((w) => `<span>${esc(w)}</span>`).join("")}</p>` : ""}
+      ${(i.worksWith || []).length ? `<p class="ml-meta" style="margin:var(--sp-3h) 0 0;"><span>works with</span>${i.worksWith.map((w) => `<span>${esc(w)}</span>`).join("")}</p>` : ""}
     </section>` : ""}
 
-    ${tools.length ? `<section style="margin-bottom:34px;">
+    ${tools.length ? `<section style="margin-bottom:var(--sp-6);">
       <h2 ${H2}>Tools to try first</h2>
-      <div class="ip-tools" style="display:grid;grid-template-columns:repeat(${tools.length % 3 === 1 && tools.length > 1 ? 2 : 3},minmax(0,1fr));gap:10px;">
+      <div class="ip-tools ml-grid">
 ${toolCards}
       </div>
-      <p style="color:var(--muted);font-size:var(--fs-md);margin:12px 0 0;">Every tool, price and input schema: <a href="/tools" ${A}>our tools</a>.</p>
+      <p style="color:var(--muted);font-size:var(--fs-md);margin:var(--sp-3) 0 0;">Every tool, price and input schema: <a href="/tools" ${A}>our tools</a>.</p>
     </section>` : ""}
 
-    <section style="margin-bottom:10px;">
+    <section style="margin-bottom:var(--sp-2);">
       <h2 ${H2}>Links</h2>
       <ul style="list-style:none;padding:0;margin:0;">
         <li ${LI}><a href="${esc(registryUrl(i))}" rel="noopener" ${A}>${esc(i.pkg)} on ${esc(registryLabel(i))}</a></li>
@@ -992,6 +992,6 @@ ${toolCards}
   </div>
   ${ledgerFooterCompact()}`;
 
-  const extraCss = `@media (max-width:720px){.ip-tools{grid-template-columns:minmax(0,1fr)!important}}`;
+  const extraCss = "";
   return ledgerShell({ title, description, canonical, baseUrl, activePath: "/integrations", jsonLd: [crumbs.ld, codeLd], extraCss, body });
 }

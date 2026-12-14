@@ -91,18 +91,18 @@ export function trustPage(baseUrl) {
   const years = hstsYears();
   const link = (href, label) => `<a href="${esc(href)}" style="color:var(--ink);">${label}</a>`;
   const code = (t) => `<code style="font-family:var(--font-mono);font-size:var(--fs-code-inline);">${esc(t)}</code>`;
-  const table = (heads, rows) => `<div style="overflow-x:auto;margin:0 0 14px;max-width:820px;"><table class="tr-table">
+  const table = (heads, rows) => `<div style="overflow-x:auto;margin:0 0 var(--sp-3h);max-width:820px;"><table class="tr-table">
 <thead><tr>${heads.map((h) => `<th scope="col">${esc(h)}</th>`).join("")}</tr></thead>
 <tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
   const subs = trustSubprocessors();
-  const step = (t) => `<li style="margin:0 0 10px;padding-left:4px;">${t}</li>`;
+  const step = (t) => `<li style="margin:0 0 var(--sp-2);padding-left:var(--sp-1);">${t}</li>`;
   const SECTIONS = [
     {
       id: "verify",
       h: "Verify a paid call",
       p: [
         `Verify what an agent paid for and received, one call end to end, from public records and with no account:`,
-        `<div><ol style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:820px;margin:0 0 14px;padding-left:24px;">${[
+        `<div><ol style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:820px;margin:0 0 var(--sp-3h);padding-left:var(--sp-5);">${[
           step(`Before paying, the 402 names the price, the network, the asset and the ${code("payTo")} address; ${link("/.well-known/x402", code("/.well-known/x402"))} lists the same addresses.`),
           step(`A settled x402 answer carries ${code("PAYMENT-RESPONSE")}: base64 JSON whose ${code("success")}, ${code("transaction")}, ${code("network")} and ${code("payer")} fields name the settlement. An MPP answer carries ${code("Payment-Receipt")}, whose ${code("reference")} names the payment.`),
           step(`Look up ${code("transaction")} on that network's block explorer: a stablecoin transfer from ${code("payer")} to the ${code("payTo")} the 402 named. A batched payment names its batch transfer instead.`),
@@ -183,27 +183,27 @@ export function trustPage(baseUrl) {
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Trust", "/trust"]]);
   const body = `
 <header style="border-bottom:1px solid var(--hairline);">
-  <div style="max-width:1180px;margin:0 auto;padding:52px 30px 44px;">
+  <div style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-7);">
     ${crumbs.nav}
     <h1 class="ml-h1-display" style="max-width:900px;">Trust at Agent402.</h1>
-    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:820px;margin:0;">How to verify a paid call end to end, and how the hosted service handles data and incidents. Each statement links to the page, the live surface or the code that shows it.</p>
+    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0;">How to verify a paid call end to end, and how the hosted service handles data and incidents. Each statement links to the page, the live surface or the code that shows it.</p>
   </div>
 </header>
 ${SECTIONS.map((s) => `
-<section${s.id ? ` id="${esc(s.id)}"` : ""} style="max-width:1180px;margin:0 auto;padding:40px 30px 0;scroll-margin-top:90px;">
-  <div style="display:grid;grid-template-columns:260px minmax(0,1fr);gap:30px;padding-bottom:36px;border-bottom:1px solid var(--hairline);" class="tr-2col">
-    <h2 style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);font-weight:700;margin:4px 0 0;">${esc(s.h)}</h2>
+<section${s.id ? ` id="${esc(s.id)}"` : ""} style="max-width:1180px;margin:0 auto;padding:var(--sp-7) var(--sp-6) 0;scroll-margin-top:90px;">
+  <div style="display:grid;grid-template-columns:260px minmax(0,1fr);gap:var(--sp-6);padding-bottom:var(--sp-7);border-bottom:1px solid var(--hairline);" class="tr-2col">
+    <h2 style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);font-weight:700;margin:var(--sp-1) 0 0;">${esc(s.h)}</h2>
     <div>
-      ${s.p.map((p) => p.startsWith("<div") ? p : `<p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:820px;margin:0 0 14px;">${p}</p>`).join("")}
-      <div class="tr-links ml-taprow" style="display:flex;gap:18px;flex-wrap:wrap;">${s.links.map(([href, label]) => `<a href="${esc(href)}" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1px solid var(--ink);padding-bottom:1px;">${esc(label)} →</a>`).join("")}</div>
+      ${s.p.map((p) => p.startsWith("<div") ? p : `<p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-3h);">${p}</p>`).join("")}
+      <div class="tr-links ml-taprow" style="display:flex;gap:var(--sp-4h);flex-wrap:wrap;">${s.links.map(([href, label]) => `<a href="${esc(href)}" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1px solid var(--ink);padding-bottom:var(--sp-0h);">${esc(label)} →</a>`).join("")}</div>
     </div>
   </div>
 </section>`).join("")}
 ${ledgerFooterCompact()}`;
   const extraCss = `@media (max-width:900px){.tr-2col{grid-template-columns:minmax(0,1fr)!important}}
 .tr-table{border-collapse:collapse;width:100%;font-size:var(--fs-md);line-height:1.4}
-.tr-table th{font-family:var(--font-mono);font-size:var(--fs-2xs);text-transform:uppercase;letter-spacing:.12em;color:var(--faint);font-weight:500;text-align:left;padding:8px 12px 8px 0;border-bottom:1px solid var(--hairline)}
-.tr-table td{color:var(--muted);vertical-align:top;padding:10px 12px 10px 0;border-bottom:1px solid var(--hairline)}
+.tr-table th{font-family:var(--font-mono);font-size:var(--fs-2xs);text-transform:uppercase;letter-spacing:.12em;color:var(--faint);font-weight:500;text-align:left;padding:var(--sp-2) var(--sp-3) var(--sp-2) 0;border-bottom:1px solid var(--hairline)}
+.tr-table td{color:var(--muted);vertical-align:top;padding:var(--sp-2) var(--sp-3) var(--sp-2) 0;border-bottom:1px solid var(--hairline)}
 .tr-table td:first-child{color:var(--ink)}`;
   const jsonLd = [
     crumbs.ld,

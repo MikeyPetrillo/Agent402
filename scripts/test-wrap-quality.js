@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Wrap quality, measured: every visible text block on the public pages is laid
-// out in real Chromium at desktop (1440), tablet (768) and phone (390 and 360)
-// widths, its line boxes are read back with Range.getClientRects(), and these
+// out in real Chromium at desktop (1440 and 1024), tablet (768) and phone (390
+// and 360) widths, its line boxes are read back with Range.getClientRects(), and these
 // shapes are findings:
 //
 //  rag     a block of 2+ lines whose last line is shorter than 25% of its
@@ -35,6 +35,15 @@
 //  sep     a wrapped row of items joined by a drawn dot (a "·" ::before)
 //          begins a line with the dot: the item that starts a line shows its
 //          dot inside the row, or the row does not clip it (sepRowCss does)
+//  item    a row of items (a drawn-dot row, .ml-meta, .ml-items, or short
+//          phrases between "·" in one block) breaks inside an item instead of
+//          between two items
+//  caption (1000 px and up) a card's short caption (12 px, or 13 px mono) in a
+//          row of cards runs past two lines
+//  cardhead (1000 px and up) label headings (seven words or fewer) of the
+//          cards in one row take different numbers of lines
+//  span    (1000 px and up) a grid of cards stops more than 24 px short of the
+//          right edge of the column it sits in
 //  uneven  (warning, not counted) a card grid whose last row is short
 //
 // Eyeballing a page missed these more than once; counting line boxes does not.
@@ -82,8 +91,9 @@ import { stripTags } from "./lib/html-text.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 // 360 is the narrowest common phone, 390 the most common one, 768 a tablet
-// (where two- and three-column grids strand a last card).
-const WIDTHS = (process.env.WRAP_WIDTHS || "1440,768,390,360").split(",").map(Number);
+// (where two- and three-column grids strand a last card), 1024 a laptop
+// window (where a hero's two columns and a four-card row run tightest).
+const WIDTHS = (process.env.WRAP_WIDTHS || "1440,1024,768,390,360").split(",").map(Number);
 const WRAP_ALL = process.env.WRAP_ALL === "1";
 const SAMPLE = Number(process.env.WRAP_SAMPLE || 25);
 const LAUNCH_ARGS = ["--font-render-hinting=none"];
@@ -117,7 +127,17 @@ const familyOf = (path) => (FAMILIES.find(([, re]) => re.test(path.split("?")[0]
 // an address as a parameter's example value and a price badge that wraps on a
 // phone; a hash typed inside a parameter description; a six-word h1 whose
 // last two words fill a 360 px line.
-const PINNED = ["/tools/usdc-balance", "/tools/chain-storage", "/tools/edgar-13f-holdings"];
+// Each shape a full run (WRAP_ALL=1) has found wrapping badly on a generated page keeps one page here, so the default
+// run measures it: a long code list in a table cell, an expression as an example value, a model id cell, a long
+// parameter note, a query or value literal in a lead, a slash list of names, a long tool name, a tool argument in a
+// skill step, a short label cell in a holdings table, and a dossier's peer table.
+const PINNED = ["/tools/usdc-balance", "/tools/chain-storage", "/tools/edgar-13f-holdings",
+  "/tools/coin-history", "/tools/captcha-generate", "/tools/v1-chat", "/tools/v1-chat-messages", "/tools/image-describe",
+  "/tools/extract-entities", "/tools/feed-parse", "/tools/http-headers", "/tools/memory-read", "/tools/unit-convert",
+  "/tools/dex-pair", "/tools/mime", "/tools/lorem", "/tools/transfer-authorization", "/tools/edgar-xbrl-frame",
+  "/tools/openapi-required-params", "/tools/v1-images-fast", "/skills/world-data", "/skills/room-types",
+  "/reports/fund/renaissance-technologies", "/reports/fund/two-sigma-investments", "/reports/fund/lone-pine-capital",
+  "/reports/dossier/VZ"];
 // Sitemap entries that are data, not pages.
 const NOT_A_PAGE = /^\/(api\/|\.well-known\/)|\.(txt|md|json|xml)$/i;
 
@@ -162,7 +182,10 @@ const PRINTED_ORIGIN = "http://127.0.0.1:10402";
 // Lightning on with the in-memory test wallet and a fixed rate, so the pages
 // served only while a Lightning switch is on (/docs/Lightning) are measured too.
 const LIGHTNING_ON = { MPP_SECRET_KEY: "wrap-quality-mpp-secret-0123456789abcdef", MPP_LIGHTNING: "on", LIGHTNING_NETWORK: "regtest", LIGHTNING_WALLET_MNEMONIC: "test-fake:wrapquality", LIGHTNING_MEMORY_STORE: "on", LIGHTNING_TEST_RATE_USD: "100000" };
-const SERVER_ENV = { BASE_URL: PRINTED_ORIGIN, FREE_MODE: "true", X402_SYNC_ON_START: "false", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", X402_PAYWALL_PROBES_PER_CYCLE: "0", ...LIGHTNING_ON };
+// Decide on (a plan service address that is never dialed while pages render),
+// so /decide and the rows that link it are measured too.
+const DECIDE_ON = { DECIDE_SERVICE_URL: "http://127.0.0.1:9", DECIDE_INTERNAL_TOKEN: "wrap-quality-decide-token-0123456789" };
+const SERVER_ENV = { BASE_URL: PRINTED_ORIGIN, FREE_MODE: "true", X402_SYNC_ON_START: "false", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", X402_PAYWALL_PROBES_PER_CYCLE: "0", ...LIGHTNING_ON, ...DECIDE_ON };
 async function boot() {
   // Port 0, read back: the port is the one the server bound (scripts/lib/boot-server.js).
   // Pages print the origin they are told they are served at (a heading on
@@ -254,13 +277,21 @@ function audit({ exclude, width, ragFrac, ragWords, ellipsisOk }) {
             // The lines this word touches: more than one is a word split inside itself.
             const mids = []; for (const x of rects) { const mid = (x.top + x.bottom) / 2; if (!mids.some((y) => Math.abs(y - mid) < x.height / 2)) mids.push(mid); }
             const split = mids.length > 1 && !punct ? m[0] : null;
-            rects.forEach((x, i) => boxes.push({ top: x.top, bottom: x.bottom, left: x.left, right: x.right, words: punct ? 0 : 1, frag: punct || (i > 0 && m[0].length > 24), code, split: i === 0 ? split : null }));
+            // A word that opens or closes an inline box with padding or a border (a code chip) takes that inset
+            // with it: the line holds the chip, not only its glyphs.
+            let padL = 0, padR = 0; const pe = c.parentElement;
+            if (pe && pe !== el && getComputedStyle(pe).display === "inline") {
+              const ps = getComputedStyle(pe), first = !t.slice(0, m.index).trim() && pe.firstChild === c, last = !t.slice(m.index + m[0].length).trim() && pe.lastChild === c;
+              if (first) padL = parseFloat(ps.paddingLeft) + parseFloat(ps.borderLeftWidth);
+              if (last) padR = parseFloat(ps.paddingRight) + parseFloat(ps.borderRightWidth);
+            }
+            rects.forEach((x, i) => boxes.push({ top: x.top, bottom: x.bottom, left: x.left - (i === 0 ? padL : 0), right: x.right + (i === rects.length - 1 ? padR : 0), words: punct ? 0 : 1, frag: punct || (i > 0 && m[0].length > 24), code, split: i === 0 ? split : null }));
           }
         } else if (c.nodeType === 1) {
           const s = getComputedStyle(c);
           if (s.display === "none" || s.position === "absolute" || s.position === "fixed") continue;
           if (c.matches("br, script, style, template, svg")) continue;
-          if (ATOMIC.has(s.display)) { const x = c.getBoundingClientRect(); if (x.width > 0 && x.height > 0 && (c.textContent.trim() || c.querySelector("svg, img"))) boxes.push({ top: x.top, bottom: x.bottom, left: x.left, right: x.right, words: c.textContent.trim() ? 1 : 0, atomic: true }); continue; }
+          if (ATOMIC.has(s.display)) { const x = c.getBoundingClientRect(); if (x.width > 0 && x.height > 0 && (c.textContent.trim() || c.querySelector("svg, img"))) boxes.push({ top: x.top, bottom: x.bottom, left: x.left, right: x.right, words: c.textContent.trim() ? c.textContent.trim().split(/\s+/).length : 0, atomic: true }); continue; }
           if (BLOCKISH.has(s.display)) continue; // its own block, measured on its own
           walk(c);
         }
@@ -370,8 +401,11 @@ function audit({ exclude, width, ragFrac, ragWords, ellipsisOk }) {
     const widest = Math.max(...lines.map((l) => l.w));
     const last = lines[lines.length - 1];
     const short = last.w < ragFrac * widest;
-    // One word alone on the last line of a block of 3+ words is a rag.
-    const few = last.words < ragWords && total >= 3;
+    // One word alone on the last line of a block of 3+ words is a rag. A row of
+    // items (.ml-meta, .ml-items) breaks only between its items, so a last line
+    // that is one whole item is judged by the row rules (lone, item), not here.
+    const itemRow = el.matches(".ml-meta, .ml-items") && [...el.children].length >= 2;
+    const few = last.words < ragWords && total >= 3 && !itemRow;
     // A last line holding 60%+ of the widest line has the mass of a line, not a
     // tail (a long URL or figure alone on it); and a line that is only the
     // continuation of one token broken mid-word (a URL or hash longer than the
@@ -548,6 +582,97 @@ function audit({ exclude, width, ragFrac, ragWords, ellipsisOk }) {
     const dotRight = b.left + parseFloat(getComputedStyle(el).paddingLeft);
     if (dotRight > a.left + 1 || getComputedStyle(row).clipPath === "none") out.push({ rule: "sep: a wrapped row begins a line with its separator dot", path: pathOf(el), text: snippet(el), lines: `${Math.round(dotRight - a.left)}px into the row` });
   }
+  // Lines a set of word boxes covers.
+  const lineCount = (boxes) => { const mids = []; for (const x of boxes) { const mid = (x.top + x.bottom) / 2; if (!mids.some((y) => Math.abs(y - mid) < (x.bottom - x.top) / 2)) mids.push(mid); } return mids.length; };
+  // ownOnly: only the text this block lays out itself (not a nested block's).
+  const ownBlock = (n, root) => { for (let e = n.parentElement; e && e !== root; e = e.parentElement) { const d = getComputedStyle(e).display; if (BLOCKISH.has(d) && !ATOMIC.has(d)) return false; } return true; };
+  const textBoxes = (root, ownOnly = false) => {
+    const boxes = [];
+    const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let n = tw.nextNode(); n; n = tw.nextNode()) {
+      const ps = getComputedStyle(n.parentElement);
+      if (ps.display === "none" || ps.position === "absolute") continue;
+      if (ownOnly && !ownBlock(n, root)) continue;
+      const re = /\S+/g; let m;
+      while ((m = re.exec(n.nodeValue))) { const r = document.createRange(); r.setStart(n, m.index); r.setEnd(n, m.index + m[0].length); for (const x of r.getClientRects()) if (x.width > 0 && x.height > 0) boxes.push({ top: x.top, bottom: x.bottom, left: x.left, right: x.right, word: m[0] }); }
+    }
+    return boxes;
+  };
+  // 7. A row of items (a meta row) breaks between its items, never inside one.
+  // An item is a child of a row of 2+ inline items joined by a drawn dot or a
+  // row class (.ml-meta, .ml-items, a sepRowCss row), or a phrase between two
+  // "·" in one line of text. One unbroken token over 24 characters may break.
+  const itemSplit = (el, label) => out.push({ rule: "item: a row item breaks inside itself", path: pathOf(el), text: label.slice(0, 90), lines: "2+ lines" });
+  for (const row of document.body.querySelectorAll("main *, footer *, header *")) {
+    if (excluded(row) || !visible(row)) continue;
+    const kids = [...row.children].filter((c) => !c.matches("script, style, template, br") && visible(c));
+    if (kids.length < 2) continue;
+    const dotted = kids.slice(1).some((c) => getComputedStyle(c, "::before").content === '"·"');
+    if (!dotted && !row.matches(".ml-meta, .ml-items")) continue;
+    // A row lays its items side by side: a list whose bullet is a drawn dot is not a row.
+    const tops = kids.map((c) => Math.round(c.getBoundingClientRect().top));
+    if (new Set(tops).size === tops.length) continue;
+    for (const c of kids) {
+      const d = getComputedStyle(c).display;
+      if (BLOCKISH.has(d) && !ATOMIC.has(d) && d !== "flex") continue;
+      const t = c.textContent.trim();
+      if (!t || /^\S{25,}$/.test(t) || c.closest("pre, code")) continue;
+      if (lineCount(textBoxes(c)) > 1) { itemSplit(c, t); break; }
+    }
+  }
+  for (const el of textBlocks) {
+    // A heading that names a step with a dot ("Step 1 · Pick a mode") is a title that wraps balanced, not a row.
+    if (/^H[1-6]$/.test(el.tagName)) continue;
+    const boxes = textBoxes(el, true);
+    if (!boxes.some((b) => b.word === "·")) continue;
+    const phrases = [[]];
+    for (const b of boxes) { if (b.word === "·") phrases.push([]); else phrases[phrases.length - 1].push(b); }
+    // A meta row's items are short phrases; a sentence that uses one "·" is prose.
+    if (phrases.some((ph) => ph.length > 8)) continue;
+    // A phrase wider than the whole line (its words side by side) cannot stay on one line; it breaks where it must.
+    const roomW = el.clientWidth - parseFloat(getComputedStyle(el).paddingLeft) - parseFloat(getComputedStyle(el).paddingRight);
+    const span = (ph) => ph.reduce((w, b) => w + (b.right - b.left), 0) + (ph.length - 1) * parseFloat(getComputedStyle(el).fontSize) * 0.25;
+    const bad = phrases.find((ph) => ph.length > 1 && lineCount(ph) > 1 && span(ph) <= roomW);
+    if (bad) itemSplit(el, bad.map((b) => b.word).join(" "));
+  }
+  // 8. Side by side, a row of cards reads as a set: a short caption (13 px or
+  // less) in a grid cell stays within two lines at desktop widths, every
+  // card in one row gives its heading the same number of lines, and a card
+  // grid spans the column it sits in (no gutter at its right edge).
+  if (width >= 1000) {
+    for (const g of document.body.querySelectorAll("main *")) {
+      const gs = getComputedStyle(g);
+      if (!(gs.display === "grid" || (gs.display === "flex" && gs.flexWrap === "wrap"))) continue;
+      if (excluded(g) || !visible(g) || g.closest("table, nav, pre")) continue;
+      const kids = [...g.children].filter((c) => visible(c) && getComputedStyle(c).position !== "absolute");
+      if (kids.length < 2 || new Set(kids.map(sig)).size > 1) continue;
+      const rows = new Map();
+      for (const c of kids) { const top = Math.round(c.getBoundingClientRect().top); if (!rows.has(top)) rows.set(top, []); rows.get(top).push(c); }
+      if (![...rows.values()].some((r) => r.length >= 2)) continue;
+      for (const c of kids) {
+        for (const cap of c.querySelectorAll("div, p, span")) {
+          if (cap.children.length || !cap.textContent.trim() || excluded(cap)) continue;
+          const cs = getComputedStyle(cap), fs = parseFloat(cs.fontSize);
+          if (!(fs <= 12 || (fs <= 13 && /mono/i.test(cs.fontFamily))) || cap.closest("pre, code, table")) continue;
+          if (lineCount(textBoxes(cap)) > 2) out.push({ rule: "caption: a card's short caption runs past two lines", path: pathOf(cap), text: snippet(cap), lines: `${lineCount(textBoxes(cap))} lines` });
+        }
+      }
+      for (const r of rows.values()) {
+        if (r.length < 2) continue;
+        const heads = r.map((c) => c.querySelector("h2, h3, h4"));
+        // A label heading (seven words or fewer); a title of an article is content and runs its length.
+        if (heads.some((h) => !h || h.textContent.trim().split(/\s+/).length > 7)) continue;
+        const counts = heads.map((h) => lineCount(textBoxes(h)));
+        if (new Set(counts).size > 1) out.push({ rule: "cardhead: card headings in one row take different line counts", path: pathOf(g), text: heads.map((h) => h.textContent.trim()).join(" | ").slice(0, 90), lines: counts.join(" / ") });
+      }
+      if (kids.every((c) => c.getBoundingClientRect().height >= 60)) {
+        const p = g.parentElement, ps = getComputedStyle(p);
+        const inner = p.getBoundingClientRect().right - parseFloat(ps.paddingRight) - parseFloat(ps.borderRightWidth);
+        const right = Math.max(...kids.map((c) => c.getBoundingClientRect().right));
+        if (inner - right > 24 && p.getBoundingClientRect().width > 600) out.push({ rule: "span: a card grid stops short of its column", path: pathOf(g), text: snippet(kids[0]).slice(0, 60), lines: `${Math.round(inner - right)}px short` });
+      }
+    }
+  }
   return out;
 }
 
@@ -697,6 +822,7 @@ try {
         ["lone", `<div id="lone-bad" style="display:grid;grid-template-columns:repeat(3,100px)">${"<div class=c>card</div>".repeat(4)}</div>`, `<div id="lone-good" style="display:grid;grid-template-columns:repeat(3,100px)">${"<div class=c>card</div>".repeat(6)}</div>`],
         ["lone", `<div id="flexlone-bad" style="display:flex;flex-wrap:wrap;width:300px">${"<div class=s style=\"flex:1 1 140px\">stat</div>".repeat(5)}</div>`, `<div id="flexlone-good" style="display:flex;flex-wrap:wrap;width:300px">${"<div class=s style=\"flex:1 1 140px\">stat</div>".repeat(4)}</div>`],
         ["placeholder", `<input id="ph-bad" style="width:80px" placeholder="describe a task: decode a token">`, `<input id="ph-good" style="width:200px" placeholder="search">`],
+        ["item", `<div id="item-bad" class="ml-meta" style="display:block;width:220px"><span>one</span> <span>alpha beta gamma delta epsilon</span></div>`, `<div id="item-good" class="ml-meta" style="display:block;width:220px"><span style="white-space:nowrap">one</span> <span style="white-space:nowrap">alpha beta</span></div>`],
         ["ellipsis", `<div id="ell-bad" style="width:60px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">short label text</div>`, `<div id="ell-good" style="width:300px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">short label text</div>`],
       ];
       await page.setContent(`<!doctype html><body style="margin:0;font:16px/1.4 monospace"><main>${cases.map(([, bad, good]) => `<section style="margin:0 0 30px">${bad}</section><section style="margin:0 0 30px">${good}</section>`).join("")}</main></body>`);
@@ -710,27 +836,50 @@ try {
         if (!caught || !clean) failures++;
       }
     }
-    // Self-test, the category page's own card grid (CATEGORY_GRID_CSS, read from
-    // src/pages.js) at a tablet and a desktop width with every card count from
-    // 3 to 9: no count leaves one card alone. The control is the same grid
-    // without its last-card rule, which must be flagged (4 and 7 cards at 1440,
-    // 3, 5, 7 and 9 at 768), so the check can fail.
+    // Self-test, the card-row rules (read at 1000 px and up): each bad row is
+    // flagged under its own rule and its good twin is not.
     {
-      const src = readFileSync(join(ROOT, "src", "pages.js"), "utf8");
-      const css = (src.match(/export const CATEGORY_GRID_CSS = `([\s\S]*?)`;/) || [])[1] || "";
-      const bare = css.replace(/\.cp-grid > :last-child:nth-child\([^)]*\) \{ grid-column:1\/-1; \}/g, "");
-      const lone = async (width, style) => {
+      const page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
+      const card = (inner) => `<div class=card style="border:1px solid;min-height:70px">${inner}</div>`;
+      const grid = (id, cards, style = "") => `<div style="width:1100px"><div id="${id}" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:30px;${style}">${cards.join("")}</div></div>`;
+      const cases = [
+        ["caption", grid("cap-bad", [card(`<p style="font-size:12px;margin:0;width:120px">a short caption that runs on well past two lines here</p>`), card(`<p style="font-size:12px;margin:0;width:120px">short</p>`)]), grid("cap-good", [card(`<p style="font-size:12px;margin:0">a short caption on one line</p>`), card(`<p style="font-size:12px;margin:0">short</p>`)])],
+        ["cardhead", grid("head-bad", [card(`<h3 style="width:120px;margin:0">One formula for every seller</h3>`), card(`<h3 style="margin:0">Steps</h3>`)]), grid("head-good", [card(`<h3 style="margin:0">One formula for all</h3>`), card(`<h3 style="margin:0">Steps</h3>`)])],
+        ["span", grid("span-bad", [card("a"), card("b")], "width:600px"), grid("span-good", [card("a"), card("b")])],
+      ];
+      await page.setContent(`<!doctype html><body style="margin:0;font:16px/1.4 sans-serif"><main>${cases.map(([, bad, good]) => `<section style="margin:0 0 30px">${bad}</section><section style="margin:0 0 30px">${good}</section>`).join("")}</main></body>`);
+      const found = await page.evaluate(audit, { exclude: EXCLUDE, width: 1200, ragFrac: RAG_MIN_FRACTION, ragWords: RAG_MIN_WORDS, ellipsisOk: ELLIPSIS_OK });
+      await page.close();
+      for (const [rule, bad, good] of cases) {
+        const id = (h) => h.match(/id="([^"]+)"/)[1];
+        const hit = (x) => found.some((f) => ruleOf(f) === rule && f.path.includes(`#${id(x)}`));
+        const caught = hit(bad), clean = !hit(good);
+        console.log(`${caught && clean ? "ok" : "FAIL"} - self-test ${rule}: #${id(bad)} is flagged (${caught}) and #${id(good)} is not (${clean})`);
+        if (!caught || !clean) failures++;
+      }
+    }
+    // Self-test, the shared card grid (CARD_GRID_CSS, read from src/ledger-chrome.js:
+    // every row of cards on the site is an .ml-grid) at a tablet and a desktop width
+    // with every card count from 3 to 9, in its three- and four-column forms: no count
+    // leaves one card alone. The control is the same grid without its last-card rules,
+    // which must be flagged (three columns: 4 and 7 cards at 1440; four columns: 5 and
+    // 9; two columns at 768: 3, 5, 7 and 9), so the check can fail.
+    {
+      const src = readFileSync(join(ROOT, "src", "ledger-chrome.js"), "utf8");
+      const css = (src.match(/export const CARD_GRID_CSS = `([\s\S]*?)`;/) || [])[1] || "";
+      const bare = css.replace(/[^{}]*:last-child:nth-child\([^)]*\) \{ grid-column:1 \/ -1; \}/g, "");
+      const lone = async (width, style, cls) => {
         const page = await browser.newPage({ viewport: { width, height: 900 } });
-        const grids = [3, 4, 5, 6, 7, 8, 9].map((n) => `<div class="cp-grid" id="g${n}">${"<div style=\"border:1px solid;padding:18px\"><h3>Card</h3><p>A tool.</p></div>".repeat(n)}</div>`).join("");
+        const grids = [3, 4, 5, 6, 7, 8, 9].map((n) => `<div class="${cls}" id="g${n}">${"<div class=\"ml-card\" style=\"border:1px solid;padding:18px\"><h3>Card</h3><p>A tool.</p></div>".repeat(n)}</div>`).join("");
         await page.setContent(`<!doctype html><style>${style}</style><body style="margin:0 30px"><main>${grids}</main></body>`);
         const found = await page.evaluate(audit, { exclude: EXCLUDE, width, ragFrac: RAG_MIN_FRACTION, ragWords: RAG_MIN_WORDS, ellipsisOk: ELLIPSIS_OK });
         await page.close();
         return found.filter((f) => ruleOf(f) === "lone").map((f) => f.path.match(/#g(\d)/)?.[1]).filter(Boolean).sort().join(",");
       };
-      for (const [width, want] of [[1440, "4,7"], [768, "3,5,7,9"]]) {
-        const shipped = await lone(width, css), control = await lone(width, bare);
+      for (const [width, cls, want] of [[1440, "ml-grid", "4,7"], [1440, "ml-grid ml-grid-4", "5,9"], [768, "ml-grid", "3,5,7,9"]]) {
+        const shipped = await lone(width, css, cls), control = await lone(width, bare, cls);
         const ok = css && shipped === "" && control === want;
-        console.log(`${ok ? "ok" : "FAIL"} - self-test category grid @${width}: no card count from 3 to 9 leaves one card alone (${shipped || "none"}), and without the last-card rule ${want} cards do (${control || "none"})`);
+        console.log(`${ok ? "ok" : "FAIL"} - self-test card grid (${cls}) @${width}: no card count from 3 to 9 leaves one card alone (${shipped || "none"}), and without the last-card rules ${want} cards do (${control || "none"})`);
         if (!ok) failures++;
       }
     }
@@ -805,6 +954,16 @@ try {
 
 // The ratchet: each page, width and rule against its baseline count.
 const readJson = (text) => { try { return JSON.parse(text); } catch { return null; } };
+let mainBaseline = null;
+try { mainBaseline = readJson(execFileSync("git", ["show", "origin/main:scripts/wrap-baseline.json"], { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })); } catch {}
+// A width or rule main's baseline has never measured is being introduced: its
+// first counts are seeded (WRAP_BASELINE_WRITE=1 writes what was measured), and
+// from the next merge on they only go down like every other count.
+const mainWidths = new Set(Object.keys(mainBaseline?.counts || {}).map((k) => k.split(" @").pop()));
+const mainRules = new Set(Object.values(mainBaseline?.counts || {}).flatMap((r) => Object.keys(r)));
+// Named, so a rule main simply holds no count for is never mistaken for a new one.
+const NEW_WIDTHS = ["1024"], NEW_RULES = ["item", "caption", "cardhead", "span"];
+const introduced = (key, rule) => !!mainBaseline && ((NEW_WIDTHS.includes(key.split(" @").pop()) && !mainWidths.has(key.split(" @").pop())) || (NEW_RULES.includes(rule) && !mainRules.has(rule)));
 const baseline = (existsSync(BASELINE_FILE) && readJson(readFileSync(BASELINE_FILE, "utf8"))) || { counts: {} };
 const allowed = (key, rule) => (baseline.counts[key] && baseline.counts[key][rule]) || 0;
 let over = 0, under = 0;
@@ -834,7 +993,7 @@ if (process.env.WRAP_BASELINE_WRITE === "1" && Object.keys(measured).length) {
     const rules = new Set([...Object.keys(measured[key]), ...Object.keys(baseline.counts[key] || {})]);
     for (const rule of rules) {
       const got = measured[key][rule] || 0;
-      const v = process.env.WRAP_BASELINE_RAISE === "1" || !baseline.counts[key] && !existsSync(BASELINE_FILE) ? got : Math.min(got, allowed(key, rule));
+      const v = process.env.WRAP_BASELINE_RAISE === "1" || (!baseline.counts[key] && !existsSync(BASELINE_FILE)) || (introduced(key, rule) && !(baseline.counts[key] && rule in baseline.counts[key])) ? got : Math.min(got, allowed(key, rule));
       if (v) row[rule] = v;
     }
     if (Object.keys(row).length) next[key] = Object.fromEntries(Object.entries(row).sort()); else delete next[key];
@@ -847,12 +1006,12 @@ if (process.env.WRAP_BASELINE_WRITE === "1" && Object.keys(measured).length) {
 }
 // The baseline only shrinks: no count above main's copy of the file.
 {
-  let main = null;
-  try { main = readJson(execFileSync("git", ["show", "origin/main:scripts/wrap-baseline.json"], { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })); } catch {}
+  const main = mainBaseline;
   if (!main) console.log("note - main holds no wrap baseline yet: this file is the first, nothing to compare");
   else {
-    const rose = [];
-    for (const [key, row] of Object.entries(baseline.counts)) for (const [rule, n] of Object.entries(row)) { const m = (main.counts[key] && main.counts[key][rule]) || 0; if (n > m) rose.push(`${key} | ${rule}: ${n} (main ${m})`); }
+    const rose = [], seeded = [];
+    for (const [key, row] of Object.entries(baseline.counts)) for (const [rule, n] of Object.entries(row)) { const m = (main.counts[key] && main.counts[key][rule]) || 0; if (n > m) (introduced(key, rule) ? seeded : rose).push(`${key} | ${rule}: ${n} (main ${m})`); }
+    if (seeded.length) console.log(`note - ${seeded.length} counts seeded for a width or rule main has not measured (${[...new Set(seeded.map((x) => x.split(" | ")[0].split(" @").pop()))].map((w) => `@${w}`).join(", ")}; rules ${[...new Set(seeded.map((x) => x.split(" | ")[1].split(":")[0]))].join(", ")})`);
     console.log(`${rose.length ? "FAIL" : "ok"} - the wrap baseline holds no count above main's copy${rose.length ? `: ${rose.slice(0, 20).join("; ")}` : ""}`);
     if (rose.length) failures++;
   }

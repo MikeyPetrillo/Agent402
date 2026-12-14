@@ -276,7 +276,13 @@ function spacingProblems() {
   let allow = {};
   try { allow = JSON.parse(readFileSync(new URL(SPACING_ALLOWLIST_FILE, ROOT), "utf8")); } catch { /* none yet */ }
   const counts = {};
-  for (const rel of pageModules()) { const c = rawSpacingCount(readFileSync(new URL(rel, ROOT), "utf8")); if (c) counts[rel] = c; }
+  // Only lines that speak in tokens count: an email body or a standalone page (LITERAL_FILES, a
+  // "design-tokens: literal" line or region) has no stylesheet to read a var(--sp-*) from.
+  for (const rel of pageModules()) {
+    const lines = readFileSync(new URL(rel, ROOT), "utf8").split("\n"), rules = classify(rel, lines);
+    const c = rawSpacingCount(lines.map((l, i) => (rules[i] === "token" ? l : "")).join("\n"));
+    if (c) counts[rel] = c;
+  }
   if (process.argv.includes("--write-spacing")) {
     writeFileSync(new URL(SPACING_ALLOWLIST_FILE, ROOT), `${JSON.stringify(Object.fromEntries(Object.entries(counts).sort()), null, 1)}\n`);
     console.log(`wrote ${SPACING_ALLOWLIST_FILE}: ${Object.keys(counts).length} modules, ${Object.values(counts).reduce((a, b) => a + b, 0)} raw figures`);
@@ -538,6 +544,8 @@ if (process.argv.includes("--self-test")) {
     ok(b.indexOf("404") < b.indexOf("<h1"), "markPageHead: a bare status number over the h1 stays above it");
     const far = `<div>${trail}<p>${"words ".repeat(80)}</p><h1>T</h1></div>`;
     ok(markPageHead(far) === far && markPageHead("<div><h1>T</h1></div>") === "<div><h1>T</h1></div>", "control: an h1 far from its trail, and a page with no trail, are left as written");
+    const eb = markPageHead(`<div>${trail}<div class="x-eyebrow">$ GET /api/x</div><h1>T</h1><p>Lede</p></div>`);
+    ok(eb.indexOf("$ GET /api/x") < eb.indexOf("<h1") && /class="ml-ph-kept x-eyebrow"/.test(eb) && /<p class="ml-ph-lede">Lede/.test(eb), `markPageHead: an eyebrow stays above the h1 it labels, spaced like the trail (${eb.slice(0, 260)})`);
     const legal = markPageHead(`<div>${trail}<div class="tm-eyebrow">$ GET /terms</div><h1>Terms</h1><p class="tm-updated">last updated 2026-12-10.</p><p>Text</p></div>`);
     ok(legal.indexOf("$ GET /terms") < legal.indexOf("<h1") && /class="ml-ph-kept tm-eyebrow"/.test(legal), "markPageHead: a page pinned to its printed date keeps its reading order (the line stays above the h1, spaced like the trail)");
     const card = markPageHead(`<div>${trail}<div class="ml-card" style="background:var(--card)"><h1>T</h1></div></div>`);

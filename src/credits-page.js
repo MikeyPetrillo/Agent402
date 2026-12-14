@@ -28,29 +28,29 @@ export function creditsExample(catalog = {}, slug = "whois", startUsd = 20) {
 const connectorNote = (baseUrl) => `<p class="note">Using Claude, Cursor or another MCP app? Give it the connector address <span style="font-family:var(--font-mono);overflow-wrap:anywhere;">${esc(baseUrl)}${CREDITS_CONNECTOR_PATH}</span>: it asks for your purchase email, then pays from your balance under a daily cap you set, with no key to paste. Each app's setup is on <a href="/start">the start page</a>.</p>`;
 
 export const CREDITS_CSS = `
-  .cr-pick{margin-top:8px}
-  .cr-pick h2{font-weight:700;font-size:var(--fs-2xl);letter-spacing:-.02em;margin:0 0 12px;color:var(--ink)}
-  .cr-pick fieldset{border:0;margin:0 0 14px;padding:0;min-width:0}
-  .cr-pick legend{font-size:var(--fs-sm);font-weight:500;color:var(--ink);padding:0;margin:0 0 6px}
-  .cr-opts{display:flex;flex-wrap:wrap;gap:6px 18px}
-  .cr-opt{display:inline-flex;align-items:center;gap:8px;min-height:24px;font-size:var(--fs-base);color:var(--muted);white-space:nowrap;cursor:pointer}
+  .cr-pick{margin-top:var(--sp-2)}
+  .cr-pick h2{font-weight:700;font-size:var(--fs-2xl);letter-spacing:-.02em;margin:0 0 var(--sp-3);color:var(--ink)}
+  .cr-pick fieldset{border:0;margin:0 0 var(--sp-3h);padding:0;min-width:0}
+  .cr-pick legend{font-size:var(--fs-sm);font-weight:500;color:var(--ink);padding:0;margin:0 0 var(--sp-1)}
+  .cr-opts{display:flex;flex-wrap:wrap;gap:var(--sp-1) var(--sp-4h)}
+  .cr-opt{display:inline-flex;align-items:center;gap:var(--sp-2);min-height:24px;font-size:var(--fs-base);color:var(--muted);white-space:nowrap;cursor:pointer}
   .cr-opt input{width:18px;height:18px;margin:0;accent-color:var(--accent)}
-  .cr-result{font-size:var(--fs-lg);line-height:1.5;color:var(--ink);margin:14px 0 0;max-width:76ch}
+  .cr-result{font-size:var(--fs-lg);line-height:1.5;color:var(--ink);margin:var(--sp-3h) 0 0;max-width:var(--measure)}
   .cr-result:empty{display:none}
   .cr-packs{list-style:none;margin:0;padding:0;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card)}
-  .cr-pack{display:grid;grid-template-columns:150px minmax(0,1fr) auto;align-items:center;gap:4px 18px;padding:14px 18px;border-top:1px solid var(--hairline)}
+  .cr-pack{display:grid;grid-template-columns:150px minmax(0,1fr) auto;align-items:center;gap:var(--sp-1) var(--sp-4h);padding:var(--sp-3h) var(--sp-4h);border-top:1px solid var(--hairline)}
   .cr-pack:first-child{border-top:0}
   .cr-pack.sel{box-shadow:inset 3px 0 0 var(--accent);background:var(--card-zebra)}
-  .cr-price{display:flex;align-items:baseline;gap:10px;white-space:nowrap}
+  .cr-price{display:flex;align-items:baseline;gap:var(--sp-2);white-space:nowrap}
   .cr-usd{font-family:var(--font-mono);font-size:var(--fs-2xl);color:var(--ink);letter-spacing:-.02em;font-variant-numeric:tabular-nums}
   .cr-label{font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.14em;text-transform:uppercase;color:var(--faint)}
   .cr-cov{margin:0;font-size:var(--fs-md);line-height:1.5;color:var(--muted)}
   .cr-buy .btn{white-space:nowrap}
   .cr-pack .err{grid-column:1/-1;margin:0;min-height:0}
   .cr-pack .err:empty{display:none}
-  .cr-check{font-size:var(--fs-base);line-height:1.5;color:var(--ink);margin:18px 0 0}
+  .cr-check{font-size:var(--fs-base);line-height:1.5;color:var(--ink);margin:var(--sp-4h) 0 0}
   .cr-check a{overflow-wrap:anywhere}
-  @media (max-width:600px){.cr-pack{grid-template-columns:minmax(0,1fr) auto;padding:14px}.cr-cov{grid-column:1/-1;grid-row:2}}
+  @media (max-width:600px){.cr-pack{grid-template-columns:minmax(0,1fr) auto;padding:var(--sp-3h)}.cr-cov{grid-column:1/-1;grid-row:2}}
 `;
 
 export function creditsPage(baseUrl, salesEnabled = false, catalog = {}, { connector = creditsConnectorOn(), query = {} } = {}) {
@@ -102,9 +102,9 @@ export function creditsPage(baseUrl, salesEnabled = false, catalog = {}, { conne
   const closed = `
     <div class="pcard" style="max-width:720px;margin:0 auto;">
       <div class="k">Not on sale right now</div>
-      <p style="margin:8px 0 0;">We are not selling prepaid balances at the moment. Keys already issued keep working and
+      <p style="margin:var(--sp-2) 0 0;">We are not selling prepaid balances at the moment. Keys already issued keep working and
       spend down exactly as before, so nothing is stranded.</p>
-      <p style="margin:12px 0 0;">Two ways to pay are open: <a href="/pricing">pay per call from a wallet</a> over x402 or
+      <p style="margin:var(--sp-3) 0 0;">Two ways to pay are open: <a href="/pricing">pay per call from a wallet</a> over x402 or
       MPP, with no account and no balance to top up, or <a href="/reports">buy a finished report by card</a>.</p>
     </div>`;
   const body = `
@@ -128,8 +128,8 @@ export function creditsPage(baseUrl, salesEnabled = false, catalog = {}, { conne
     <p class="note">${salesEnabled ? `You sign in with your email before you pay, and your bank may ask you to confirm the payment · your key is shown once after paying and emailed to you · a balance holds at most $${(creditsBalanceMaxCents() / 100).toFixed(0)} · refund the unspent balance to the payment method that paid with <span style="font-family:var(--font-mono);white-space:nowrap;">POST /api/credits/refund</span> and the key, or from your balance page · ` : ""}keep it secret · balance at <span style="font-family:var(--font-mono);white-space:nowrap;">GET /api/credits/balance</span>${salesEnabled ? ' · <a href="/credits/spend">see a key\'s spend, limits and activity</a>' : ""} · agents with a wallet pay per call over x402 / MPP</p>
   </section>
   <section>
-    <div class="hm-obsidian" style="border-radius:var(--radius);background:var(--obsidian-bg);border:1px solid var(--obsidian-border);color:var(--on-panel);padding:26px 28px;">
-      <div style="font-family:var(--font-mono);font-size:var(--fs-xs);letter-spacing:.18em;text-transform:uppercase;color:var(--on-panel-dim);margin-bottom:12px;">How it works</div>
+    <div class="hm-obsidian" style="border-radius:var(--radius);background:var(--obsidian-bg);border:1px solid var(--obsidian-border);color:var(--on-panel);padding:var(--sp-5) var(--sp-6);">
+      <div style="font-family:var(--font-mono);font-size:var(--fs-xs);letter-spacing:.18em;text-transform:uppercase;color:var(--on-panel-dim);margin-bottom:var(--sp-3);">How it works</div>
       <div class="ml-code ml-code-wrap" data-name="the calls" style="margin:0"><pre><span style="color:var(--on-panel-faint);"># a paid tool, any language - just the header</span>
 ${ex ? `${esc(exCall)}
 <span style="color:var(--accent-lit);">HTTP/2 200</span>  X-Credits-Balance: ${esc(ex.after)}   <span style="color:var(--on-panel-faint);"># 20.000 before, less one $${esc(String(ex.price))} call</span>

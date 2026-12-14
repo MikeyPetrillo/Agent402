@@ -146,10 +146,50 @@ ${STYLE_OPEN}
  */
 export function sepRowCss(sel, pad = 10, { balance = false } = {}) {
   const w = `calc(${pad * 2}px + 1ch)`;
-  if (!balance) return `${sel}{column-gap:${w};clip-path:inset(-6px)}${sel}>span{position:relative;margin-left:calc(-1 * ${w});padding-left:${w}}${sel}>span::before{content:"·";position:absolute;left:0;width:${w};text-align:center}`;
+  if (!balance) return `${sel}{column-gap:${w};clip-path:inset(-6px)}${sel}>span{position:relative;margin-left:calc(-1 * ${w});padding-left:${w}}${sel}>span::before{content:"·";position:absolute;left:0;top:0;bottom:0;width:${w};display:flex;align-items:center;justify-content:center}`;
   // A row that sets its own display inline (a flex row with its own gap) keeps the flex spacing: no right margin there.
-  return `${sel}{display:block;text-wrap:balance;column-gap:${w};clip-path:inset(-6px)}${sel}>span{display:inline-block;position:relative;margin-left:calc(-1 * ${w});padding-left:${w}}${sel}:not([style*="display"], [data-style*="display"])>span{margin-right:${w}}${sel}>span:last-child{margin-right:0}${sel}>span::before{content:"·";position:absolute;left:0;width:${w};text-align:center}`;
+  return `${sel}{display:block;text-wrap:balance;column-gap:${w};clip-path:inset(-6px)}${sel}>span{display:inline-block;position:relative;margin-left:calc(-1 * ${w});padding-left:${w}}${sel}:not([style*="display"], [data-style*="display"])>span{margin-right:${w}}${sel}>span:last-child{margin-right:0}${sel}>span::before{content:"·";position:absolute;left:0;top:0;bottom:0;width:${w};display:flex;align-items:center;justify-content:center}`;
 }
+
+/** --- card grid (DESIGN.md "Cards"): the one component for a row of cards ---
+   .ml-grid lays its cards three to a row from 1200px (.ml-grid-2 two, .ml-grid-4 four), two to a row from
+   640px (.ml-grid-wide from 1024px) and one on a phone. A last card left alone on its row takes the whole row, so no card stands beside
+   empty cells. .ml-card is the card: one surface, its parts in a column, its last part (a link row, an
+   action, a foot) on the card's floor, so the cards of a row end level.
+ *  Exported so the wrap check lays a grid of every card count out with it (scripts/test-wrap-quality.js). */
+export const CARD_GRID_CSS = `
+.ml-grid { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--sp-4); margin:0; padding:0; list-style:none; align-items:stretch; }
+.ml-grid > * { min-width:0; }
+/* .ml-grid-start: cards whose last part follows their text (a prompt, a code block) keep their own height, so none ends on an empty band. */
+.ml-grid.ml-grid-start { align-items:start; }
+@media (min-width:640px) {
+  .ml-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .ml-grid > :last-child:nth-child(odd) { grid-column:1 / -1; }
+}
+/* .ml-grid-wide: cards that hold wide content (a table of routes, a code block) keep one column until 1024px. */
+@media (min-width:640px) and (max-width:1023px) {
+  .ml-grid.ml-grid-wide { grid-template-columns:minmax(0,1fr); }
+  .ml-grid.ml-grid-wide > :last-child { grid-column:auto; }
+}
+@media (min-width:1200px) {
+  .ml-grid:not(.ml-grid-2) > :last-child { grid-column:auto; }
+  .ml-grid:not(.ml-grid-2):not(.ml-grid-4) { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .ml-grid:not(.ml-grid-2):not(.ml-grid-4) > :last-child:nth-child(3n+1) { grid-column:1 / -1; }
+  .ml-grid.ml-grid-4 { grid-template-columns:repeat(4,minmax(0,1fr)); }
+  .ml-grid.ml-grid-4 > :last-child:nth-child(4n+1) { grid-column:1 / -1; }
+  /* A grid of fewer cards than its columns takes as many columns as it has cards, so it spans its column. */
+  .ml-grid:not(.ml-grid-2):has(> :last-child:nth-child(2)) { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .ml-grid.ml-grid-4:has(> :last-child:nth-child(3)) { grid-template-columns:repeat(3,minmax(0,1fr)); }
+}
+.ml-card { display:flex; flex-direction:column; gap:var(--sp-2); padding:var(--sp-4h) var(--sp-5); background:var(--card); border:1px solid var(--hairline); border-radius:var(--radius); color:var(--ink); min-width:0; overflow-wrap:break-word; text-decoration:none; }
+.ml-card > * { margin:0; }
+.ml-card > :is(h2, h3, h4) { font-size:var(--fs-lg); font-weight:700; line-height:1.3; letter-spacing:-.01em; text-wrap:balance; }
+.ml-card .ml-name-q { display:inline-block; }
+.ml-card > p { font-size:var(--fs-sm); line-height:1.55; color:var(--muted); max-width:none; }
+.ml-card > .ml-card-foot { margin-top:auto; padding-top:var(--sp-2); }
+a.ml-card:hover { border-color:var(--control); }
+a.ml-card:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+`;
 
 export const LEDGER_CSS = `
 /* <small> takes a step of the scale, not the browser's relative "smaller". */
@@ -275,6 +315,7 @@ html { overflow-x: clip; }
   --radius-pill: 999px;
   /* Spacing (DESIGN.md "spacing"): the steps in use, named. A page module's
      padding, margin and gap read these; 14, 18 and 22 stay for dense UI. */
+  --sp-0h: 2px;
   --sp-1: 4px;
   --sp-2: 8px;
   --sp-3: 12px;
@@ -291,7 +332,8 @@ html { overflow-x: clip; }
      trail to h1, h1 to lede, lede to the first section). */
   --container: 1180px;
   --gutter: var(--sp-6);
-  --measure: 76ch;
+  /* One reading measure in one unit: every prose block ends at the same x, whatever its type size. */
+  --measure: 44rem;
   --section-gap: var(--sp-8);
   --head-top: var(--sp-5);
   --crumb-gap: var(--sp-4);
@@ -416,13 +458,13 @@ body { transition: background-color var(--dur-fast) ease, color var(--dur-fast) 
    collapsible group (<details>) whose rows sit indented under it. Every row and
    group heading is at least 44px tall (a touch target). */
 .ml-mm-group { display:flex; flex-direction:column; }
-.ml-mm-link { display:flex; align-items:center; min-height:var(--tap-min); box-sizing:border-box; padding:10px 20px 10px 32px; font-family:var(--font-body); font-size:var(--fs-base); color:var(--ink); text-decoration:none; border-bottom:1px solid var(--hairline); }
-.ml-mm-link.ml-mm-top { padding-left:20px; font-weight:600; }
-.ml-mm-h { display:flex; align-items:center; justify-content:space-between; min-height:var(--tap-min); box-sizing:border-box; padding:10px 20px; font-family:var(--font-body); font-size:var(--fs-base); font-weight:600; color:var(--ink); cursor:pointer; list-style:none; border-bottom:1px solid var(--hairline); }
+.ml-mm-link { display:flex; align-items:center; min-height:var(--tap-min); box-sizing:border-box; padding:var(--sp-2) var(--sp-4h) var(--sp-2) var(--sp-6); font-family:var(--font-body); font-size:var(--fs-base); color:var(--ink); text-decoration:none; border-bottom:1px solid var(--hairline); }
+.ml-mm-link.ml-mm-top { padding-left:var(--sp-4h); font-weight:600; }
+.ml-mm-h { display:flex; align-items:center; justify-content:space-between; min-height:var(--tap-min); box-sizing:border-box; padding:var(--sp-2) var(--sp-4h); font-family:var(--font-body); font-size:var(--fs-base); font-weight:600; color:var(--ink); cursor:pointer; list-style:none; border-bottom:1px solid var(--hairline); }
 .ml-mm-h::-webkit-details-marker { display:none; }
 .ml-mm-h::after { content:"\\25BE"; color:var(--faint); transition:transform var(--dur-fast) var(--ease-out); }
 .ml-mm-d[open] > .ml-mm-h::after { transform:rotate(180deg); }
-.ml-mm-sub { padding:var(--sp-3) 20px var(--sp-1) 32px; font-family:var(--font-mono); font-size:var(--fs-2xs); letter-spacing:.12em; text-transform:uppercase; color:var(--faint); }
+.ml-mm-sub { padding:var(--sp-3) var(--sp-4h) var(--sp-1) var(--sp-6); font-family:var(--font-mono); font-size:var(--fs-2xs); letter-spacing:.12em; text-transform:uppercase; color:var(--faint); }
 .ml-mm-plain { border-top:1px solid var(--hairline); }
 .ml-mm-link:hover, .ml-mm-link:active, .ml-mm-h:hover { background:var(--card-zebra); }
 .ml-ext { color:var(--faint); font-weight:400; }
@@ -434,10 +476,10 @@ body { transition: background-color var(--dur-fast) ease, color var(--dur-fast) 
 .ml-col { margin-left:max(0px, calc((100% - var(--container)) / 2)) !important; margin-right:auto !important; }
 @media (min-width: 1181px) { .ml-col { padding-left:var(--gutter) !important; } }
 /* The page columns that used to set these inline. */
-.ml-col-980 { max-width:980px;padding:50px var(--sp-6) 64px; }
+.ml-col-980 { max-width:980px;padding:var(--sp-8) var(--sp-6) var(--sp-8); }
 .ml-col-1100 { max-width:1100px;padding:var(--sp-8) var(--sp-6); }
-.ml-col-1080 { max-width:1080px;padding:36px 24px; }
-.ml-col-1000 { max-width:1000px;padding:50px var(--sp-6) 60px; }
+.ml-col-1080 { max-width:1080px;padding:var(--sp-7) var(--gutter); }
+.ml-col-1000 { max-width:1000px;padding:var(--sp-8) var(--sp-6) var(--sp-8); }
 /* Section tabs (sectionTabs): one strip under the header, 44px tabs, the current
    tab underlined in the accent; on a phone it scrolls sideways in place. */
 .ml-tabs { border-bottom:1px solid var(--hairline); background:var(--footer-bg); }
@@ -450,7 +492,7 @@ body { transition: background-color var(--dur-fast) ease, color var(--dur-fast) 
 
 /* The header's primary action sits in the bar down to 600px, then first in the
    tap menu, so exactly one copy shows at any width. */
-.ml-mm-cta { display:none; padding:14px 20px; border-bottom:1px solid var(--hairline); }
+.ml-mm-cta { display:none; padding:var(--sp-3h) var(--sp-4h); border-bottom:1px solid var(--hairline); }
 @media (max-width:600px){ .ml-nav-cta { display:none !important; } .ml-mm-cta { display:block; } .ml-mm-cta .btn { width:100%; min-height:var(--tap-min); } }
 .ml-mm-active { color:var(--accent); font-weight:700; }
 /* Two-stage collapse (Aug 2026 revamp): the link row + github hide first at
@@ -483,7 +525,7 @@ body { transition: background-color var(--dur-fast) ease, color var(--dur-fast) 
    words at full width (the inline style), 10px from 1101px up to where the container's full width is free
    (at 1101px a Linux runner's text measured 4px over the container with 12px). */
 /* The narrowest desktop band: Live keeps its place in the bar, drawn without its off-site arrow and with a closer dot, so the words keep room before the toggle on any platform's text. */
-@media (min-width:1101px) and (max-width:1240px){ .ml-nav-in { gap:var(--sp-3) !important; } .ml-nav-links { gap:9px !important; } .ml-nav-links .ml-nav-live { gap:var(--sp-1); } .ml-nav-live .ml-ext { display:none; } }
+@media (min-width:1101px) and (max-width:1240px){ .ml-nav-in { gap:var(--sp-3) !important; } .ml-nav-links { gap:var(--sp-2) !important; } .ml-nav-links .ml-nav-live { gap:var(--sp-1); } .ml-nav-live .ml-ext { display:none; } }
 *, *::before, *::after { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
 body { background: var(--paper); font-family: var(--font-body); color: var(--ink); -webkit-font-smoothing: antialiased; }
@@ -508,15 +550,38 @@ body { overflow-wrap: break-word; }
 /* Code, keyboard and sample text read in the brand mono on every platform (DESIGN.md "Type"); the bare monospace
    default is a different face on each system, so a line holding a code name would break differently on each. */
 :where(code, kbd, samp) { font-family: var(--font-mono); }
-.ml-measure { max-width: 76ch; }
+.ml-measure { max-width: var(--measure); }
+/* One reading measure for prose (DESIGN.md "Wrap"): a paragraph or list that flows in a section, a lede and a
+   FAQ answer end at --measure, the same x for every type size. A paragraph that is a cell of a row or a card
+   (its parent lays it out) keeps its cell's width. */
+:where(main, .ml-col) :where(section, article, header, .ml-col, .ml-measure-flow) > :where(p, ul, ol, dl),
+details > p, .ml-faq-row > p { max-width: var(--measure); }
+/* The host card's four figures: two by two, one column on a phone (src/host-entry.js). */
+@media (max-width: 600px) { .host-stats { grid-template-columns: minmax(0,1fr) !important; } }
 /* Notes a page shares with its siblings (legends, scope caveats): one collapsed block per page. */
-.ml-notes { margin: 18px 0 0; border-top: 1px solid var(--hairline); border-bottom: 1px solid var(--hairline); }
-.ml-notes > summary { cursor: pointer; padding: 10px 0; font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; }
+.ml-notes { margin: var(--sp-4h) 0 0; border-top: 1px solid var(--hairline); border-bottom: 1px solid var(--hairline); }
+.ml-notes > summary { cursor: pointer; padding: var(--sp-2) 0; font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; }
 .ml-notes-body { padding: 0 0 var(--sp-3); }
 .ml-notes-body p { font-size: var(--fs-sm); line-height: 1.55; color: var(--muted); margin: 0 0 var(--sp-2); }
 .ml-nowrap { white-space: nowrap; }
-.ml-items { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: baseline; }
-.ml-items > * { white-space: nowrap; max-width: 100%; }
+/* One whole item of a row written as text ("a · b · c"): it moves to the next line whole, never breaking inside. */
+.ml-item { display: inline-block; white-space: nowrap; max-width: 100%; }
+/* A longer item (over 40 characters) starts its own line when it does not fit, and breaks inside only when wider than one. */
+.ml-item.ml-item-long { white-space: normal; }
+/* A block of such items is balanced, so its last line never holds one item under a fuller line. */
+:is(p, li):has(> .ml-item) { text-wrap: balance; }
+/* A column header of four words or more is a phrase: the body face, sentence case, wrapping as prose. */
+/* A row of whole items in a balanced line box: a row that wraps splits evenly (one over two, never two over one). */
+.ml-items { display: block; text-wrap: balance; }
+.ml-items > * { display: inline-block; white-space: nowrap; max-width: 100%; margin: 0 var(--sp-4h) var(--sp-1) 0; }
+.ml-items > :last-child { margin-right: 0; }
+/* On a phone the items stack, one whole item a line. */
+@media (max-width: 600px) { .ml-items > * { display: block; width: fit-content; margin-right: 0; } }
+/* A row of standalone links (.ml-taprow) is an item row too: whole links in a balanced line box, one a line on a phone. */
+.ml-taprow { display: block !important; text-wrap: balance; }
+.ml-taprow > a { display: inline-block; margin: 0 var(--sp-4h) var(--sp-1) 0; }
+.ml-taprow > a:last-child { margin-right: 0; }
+@media (max-width: 600px) { .ml-taprow > a { display: flex !important; width: fit-content; margin-right: 0; } }
 /* A short row of whole links: inline blocks in a balanced line box, so a row that wraps splits evenly (two over one
    becomes one over two) and never leaves one link alone under the others. */
 .ml-linkrow { display: block !important; text-wrap: balance; }
@@ -526,7 +591,7 @@ body { overflow-wrap: break-word; }
 #reg-origin { flex: 1 1 220px !important; min-width: 0; }
 .ml-linkrow > * { display: inline-block; white-space: nowrap; margin-right: var(--sp-4); }
 .ml-linkrow > :last-child { margin-right: 0; }
-.ml-meta { display: flex; flex-wrap: wrap; row-gap: var(--sp-1); margin: 10px 0 0; font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--faint); }
+.ml-meta { display: flex; flex-wrap: wrap; row-gap: var(--sp-1); margin: var(--sp-2) 0 0; font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--faint); }
 .ml-meta > span { white-space: nowrap; }
 ${sepRowCss(".ml-meta", 10, { balance: true })}
 /* A row of chips of any count: on a phone it is one strip that scrolls sideways, so it never ends on one stray chip (a grid column holding one is minmax(0,1fr), so the strip scrolls instead of widening it). */
@@ -568,7 +633,7 @@ ${sepRowCss(".ml-meta", 10, { balance: true })}
 .ml-ph-out.ml-ph-out { padding-bottom: 0 !important; margin-bottom: 0 !important; }
 .ml-ph-in.ml-ph-in { padding-top: 0 !important; margin-top: 0 !important; }
 .ml-ph-h1.ml-ph-h1 { margin-top: 0 !important; margin-bottom: var(--h1-gap) !important; line-height: 1.02 !important; }
-.ml-ph-lede.ml-ph-lede { margin-top: 0 !important; }
+.ml-ph-lede.ml-ph-lede { margin-top: 0 !important; max-width: min(100%, var(--measure)) !important; }
 .ml-ph-meta.ml-ph-meta { margin-top: 0 !important; margin-bottom: var(--h1-gap) !important; }
 :where(span, time).ml-ph-meta { display: block; }
 .ml-ph-kept.ml-ph-kept { margin-top: 0 !important; margin-bottom: var(--crumb-gap) !important; padding-top: 0 !important; padding-bottom: 0 !important; }
@@ -593,7 +658,7 @@ ${sepRowCss(".ml-meta", 10, { balance: true })}
 .ml-foot-links > :last-child { margin-right: 0; }
 .ml-foot-links > button { white-space: nowrap; font: inherit; color: var(--muted); background: none; border: 0; padding: 0; min-height: 24px; vertical-align: middle; cursor: pointer; text-align: left; }
 .ml-foot-links > button[hidden] { display: none; }
-@media (max-width: 600px) { .ml-foot-links { width: 100%; line-height: 34px; } .ml-foot-links > a { margin-right: 20px; } }
+@media (max-width: 600px) { .ml-foot-links { width: 100%; line-height: 34px; } .ml-foot-links > a { margin-right: var(--sp-4h); } }
 /* The legal line: the entity and the contact address are two whole items, joined by a dot on one row and stacked when the row is too narrow, so neither breaks inside itself. */
 .ml-foot-legal { display: flex; flex-wrap: wrap; row-gap: var(--sp-1); }
 .ml-foot-legal > span { white-space: nowrap; }
@@ -610,8 +675,8 @@ ${sepRowCss(".ml-foot-legal", 8)}
   .ml-rowlist table { min-width: 0 !important; }
   .ml-rowlist table, .ml-rowlist caption, .ml-rowlist tbody, .ml-rowlist tr, .ml-rowlist th, .ml-rowlist td { display: block; width: auto !important; }
   .ml-rowlist thead { display: none; }
-  .ml-rowlist th { padding: 14px var(--sp-4) var(--sp-1) !important; }
-  .ml-rowlist td { padding: 0 var(--sp-4) 14px !important; text-align: left !important; }
+  .ml-rowlist th { padding: var(--sp-3h) var(--sp-4) var(--sp-1) !important; }
+  .ml-rowlist td { padding: 0 var(--sp-4) var(--sp-3h) !important; text-align: left !important; }
   .ml-rowlist td + td { margin-top: -6px; }
 }
 /* Market stat tiles: one per row on a narrow phone, so a tile's label never shares a half-width column. */
@@ -628,8 +693,8 @@ ${sepRowCss(".ml-foot-legal", 8)}
 }
 /* A row of stats (a figure and its label): on a phone each stat stacks its figure over its label, so a long
    label ("paid settlements, since <date>") keeps one line under its number instead of breaking. */
-@media (max-width: 600px) { .ml-stat-row { row-gap: var(--sp-3) !important; } .ml-stat-row > span { display: flex; flex-direction: column; gap: 2px; } .ml-stat-row > span > * { white-space: nowrap; } }
-.ml-ticks { list-style: none; margin: 0 0 18px; padding: 0; display: flex; flex-direction: column; gap: 7px; font-size: var(--fs-md); line-height: 1.45; color: var(--ink); }
+@media (max-width: 600px) { .ml-stat-row { row-gap: var(--sp-3) !important; } .ml-stat-row > span { display: flex; flex-direction: column; gap: var(--sp-0h); } .ml-stat-row > span > * { white-space: nowrap; } }
+.ml-ticks { list-style: none; margin: 0 0 var(--sp-4h); padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); font-size: var(--fs-md); line-height: 1.45; color: var(--ink); }
 .ml-ticks li { position: relative; padding-left: var(--sp-5); }
 .ml-ticks li::before { content: "+"; position: absolute; left: 0; font-family: var(--font-mono); color: var(--accent); }
 ::selection { background: color-mix(in srgb, var(--accent) 27%, transparent); }
@@ -644,16 +709,16 @@ a { color: inherit; }
 .ml-mark { display: block; flex: none; }
 /* The 404 and 410 pages (server.js notFoundPage, retiredPage). */
 /* Error pages (404, 410, 500) read like the rest: left-aligned in the page column, the h1 under the brand. */
-.ml-gone { max-width: 760px; margin-left: max(0px, calc((100% - var(--container)) / 2)); margin-right: auto; padding: 72px var(--gutter) var(--sp-9); }
-.ml-gone-code { display: block; font-family: var(--font-mono); font-weight: 500; font-size: var(--fs-hero); line-height: 1; letter-spacing: -.03em; color: var(--ink); margin-bottom: 14px; }
+.ml-gone { max-width: 760px; margin-left: max(0px, calc((100% - var(--container)) / 2)); margin-right: auto; padding: var(--sp-9) var(--gutter) var(--sp-9); }
+.ml-gone-code { display: block; font-family: var(--font-mono); font-weight: 500; font-size: var(--fs-hero); line-height: 1; letter-spacing: -.03em; color: var(--ink); margin-bottom: var(--sp-3h); }
 .ml-gone-h1 { font-weight: 800; font-size: var(--fs-3xl); line-height: 1.02; letter-spacing: -.02em; margin: 0 0 var(--h1-gap); color: var(--ink); }
-.ml-gone-p { color: var(--muted); margin: 0 0 28px; font-weight: 300; }
-.ml-gone-acts { display: flex; gap: 10px; flex-wrap: wrap; }
+.ml-gone-p { color: var(--muted); margin: 0 0 var(--sp-6); font-weight: 300; }
+.ml-gone-acts { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
 .ml-gone-more { margin-top: var(--sp-6); color: var(--faint); font-size: var(--fs-md); font-family: var(--font-mono); }
 .ml-gone-more a { color: var(--ink); }
 .mlc-nav { border-bottom: 1px solid var(--hairline); background: var(--nav-bg); backdrop-filter: saturate(1.4) blur(14px); -webkit-backdrop-filter: saturate(1.4) blur(14px); position: sticky; top: 0; z-index: 50; }
-.mlc-navin { max-width: 1180px; margin: 0 auto; padding: 15px var(--sp-6); display: flex; align-items: center; gap: var(--sp-5); }
-.mlc-brand { display: flex; align-items: center; gap: 11px; text-decoration: none; color: var(--ink); }
+.mlc-navin { max-width: 1180px; margin: 0 auto; padding: var(--sp-3h) var(--sp-6); display: flex; align-items: center; gap: var(--sp-5); }
+.mlc-brand { display: flex; align-items: center; gap: var(--sp-3); text-decoration: none; color: var(--ink); }
 .mlc-brand-name { font-weight: 600; font-size: var(--fs-lg); letter-spacing: -.01em; }
 .mlc-navlinks { display: flex; align-items: center; gap: var(--sp-4); font-family: var(--font-body); font-size: var(--fs-md); }
 .mlc-navright { margin-left: auto; display: flex; align-items: center; gap: var(--sp-3); }
@@ -664,64 +729,64 @@ a { color: inherit; }
 .mlc-w280 { width: 280px; } .mlc-w330 { width: 330px; } .mlc-w340 { width: 340px; } .mlc-w560 { width: 560px; }
 .mlc-col { display: block; }
 .mlc-b { font-weight: 700; }
-.mlnav-row.mlc-plain { display: block; padding: 9px var(--sp-4); text-decoration: none; color: var(--ink); font-weight: 700; }
-.mlc-pair { display: inline-flex; align-items: center; gap: 10px; }
-.mlc-health { display: inline-flex; align-items: center; gap: 6px; }
+.mlnav-row.mlc-plain { display: block; padding: var(--sp-2) var(--sp-4); text-decoration: none; color: var(--ink); font-weight: 700; }
+.mlc-pair { display: inline-flex; align-items: center; gap: var(--sp-2); }
+.mlc-health { display: inline-flex; align-items: center; gap: var(--sp-1); }
 .mlc-health.mlc-ok { color: var(--ok); } .mlc-health.mlc-faint { color: var(--faint); }
 .mlc-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; display: inline-block; }
-.mlc-panel-foot { display: flex; justify-content: space-between; gap: var(--sp-3); padding: 11px var(--sp-4); text-decoration: none; background: var(--panel); color: var(--on-panel); }
+.mlc-panel-foot { display: flex; justify-content: space-between; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); text-decoration: none; background: var(--panel); color: var(--on-panel); }
 .mlc-arrow { opacity: .7; }
 .mlc-on-panel-dim { color: var(--on-panel-dim); }
 .mlc-foot { border-top: 1px solid var(--hairline); background: var(--footer-bg); }
-.mlc-foot-in { max-width: 1180px; margin: 0 auto; padding: 26px var(--sp-6); font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--faint); }
+.mlc-foot-in { max-width: 1180px; margin: 0 auto; padding: var(--sp-5) var(--sp-6); font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--faint); }
 .mlc-foot-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); flex-wrap: wrap; }
 .mlc-foot-row.mlc-foot-rule { margin-top: var(--sp-3); padding-top: var(--sp-3); border-top: 1px solid var(--hairline); }
 .mlc-foot-row.mlc-foot-rule { align-items: flex-start; }
-.mlc-foot-row.mlc-foot-gap { margin-top: 10px; }
-.mlc-foot-brand { display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--ink); }
+.mlc-foot-row.mlc-foot-gap { margin-top: var(--sp-2); }
+.mlc-foot-brand { display: flex; align-items: center; gap: var(--sp-2); text-decoration: none; color: var(--ink); }
 .mlc-foot-name { font-weight: 600; font-size: var(--fs-md); font-family: var(--font-body); letter-spacing: -.01em; }
 .mlc-foot-kicker { letter-spacing: .1em; text-transform: uppercase; }
 .mlc-fl { color: var(--muted); text-decoration: none; }
 .mlc-fl-u { color: var(--muted); text-decoration: underline; }
-.mlc-fl.mlc-fl-icon { display: inline-flex; align-items: center; gap: 6px; }
+.mlc-fl.mlc-fl-icon { display: inline-flex; align-items: center; gap: var(--sp-1); }
 /* The footer's second row: four labeled groups (help, trust, legal, source),
    each a short column of links, so no group ever breaks into a stray row. */
 .mlc-fgroups { display: grid; grid-template-columns: repeat(4, max-content); gap: var(--sp-2) var(--sp-7); }
-.mlc-fg { display: flex; flex-direction: column; gap: 2px; }
+.mlc-fg { display: flex; flex-direction: column; gap: var(--sp-0h); }
 .mlc-fg > .ml-foot-links { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.5; width: auto; }
 .mlc-fg > .ml-foot-links > a, .mlc-fg > .ml-foot-links > button { margin-right: 0; }
 @media (max-width: 760px) { .mlc-fgroups { grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; gap: var(--sp-3h) var(--sp-5); } }
 .mlc-gpc { color: var(--faint); font-size: var(--fs-sm); white-space: nowrap; }
 .ml-foot-marks { margin: var(--sp-3) 0 0; padding-top: var(--sp-3); border-top: 1px solid var(--hairline); font-family: var(--font-body); line-height: 1.5; }
 .mlc-minhead { border-bottom: 1px solid var(--hairline); background: var(--nav-bg); }
-.mlc-minhead-in { max-width: 1180px; margin: 0 auto; padding: 15px var(--sp-6); display: flex; align-items: center; gap: 11px; color: var(--ink); }
+.mlc-minhead-in { max-width: 1180px; margin: 0 auto; padding: var(--sp-3h) var(--sp-6); display: flex; align-items: center; gap: var(--sp-3); color: var(--ink); }
 @media (max-width: 600px) { .mlc-foot-in, .mlc-minhead-in { padding-left: var(--sp-4) !important; padding-right: var(--sp-4) !important; } }
 .mlnav-g { position: relative; }
-.mlnav-g > .mlnav-dd { display: none; position: absolute; top: 100%; left: -18px; padding-top: 13px; z-index: 60; }
+.mlnav-g > .mlnav-dd { display: none; position: absolute; top: 100%; left: -18px; padding-top: var(--sp-3); z-index: 60; }
 .mlnav-g:hover > .mlnav-dd, .mlnav-g.mlnav-open > .mlnav-dd { display: block; }
 /* The caret is the panel's button: no box of its own, a 24px target that keeps the caret where it sat
    (a space after the word) and the bar's spacing as it was. */
-.mlnav-toggle { display: inline-flex; align-items: center; justify-content: center; width: 24px; min-height: 24px; margin: 0 -6px 0 0; padding: 0 0 2px; border: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; }
+.mlnav-toggle { display: inline-flex; align-items: center; justify-content: center; width: 24px; min-height: 24px; margin: 0 -6px 0 0; padding: 0 0 var(--sp-0h); border: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; }
 .mlnav-g:hover > .mlnav-toggle, .mlnav-toggle[aria-expanded="true"], .ml-nav-link-on + .mlnav-toggle { color: var(--ink); }
 .mlnav-g--end > .mlnav-dd { left: auto; right: -18px; }
 /* Escape closes an open panel until the pointer or focus leaves its group (site-chrome.js). */
 .mlnav-g.mlnav-shut > .mlnav-dd { display: none; }
 .mlnav-cols { display: grid; grid-template-columns: 1fr 1fr; }
 .mlnav-cols > span + span { border-left: 1px solid var(--hairline); }
-.mlnav-row { display:flex;justify-content:space-between;gap:var(--sp-3);padding:9px var(--sp-4);text-decoration:none;color:var(--ink); }
+.mlnav-row { display:flex;justify-content:space-between;gap:var(--sp-3);padding:var(--sp-2) var(--sp-4);text-decoration:none;color:var(--ink); }
 .mlnav-row--sep { border-bottom: 1px solid var(--hairline); }
-.mlnav-label { display:block;padding:10px var(--sp-4) var(--sp-2);font-size:var(--fs-2xs);letter-spacing:.1em;color:var(--faint);border-bottom:1px solid var(--hairline); }
+.mlnav-label { display:block;padding:var(--sp-2) var(--sp-4) var(--sp-2);font-size:var(--fs-2xs);letter-spacing:.1em;color:var(--faint);border-bottom:1px solid var(--hairline); }
 .mlnav-faint { color: var(--faint); }
 .mlnav-row:hover { background: var(--card-zebra); }
 /* nowrap: a dropdown trigger and its caret are one unit; at 1180px with the CTA the row is tight and the caret used to wrap under the label. */
-.ml-nav-link { display: inline-block; min-height: 24px; min-width: 24px; text-align: center; white-space: nowrap; color: var(--muted); text-decoration: none; border-bottom: 1.5px solid transparent; padding-bottom: 2px; transition: color var(--dur-fast) ease, border-color var(--dur-fast) ease; }
+.ml-nav-link { display: inline-block; min-height: 24px; min-width: 24px; text-align: center; white-space: nowrap; color: var(--muted); text-decoration: none; border-bottom: 1.5px solid transparent; padding-bottom: var(--sp-0h); transition: color var(--dur-fast) ease, border-color var(--dur-fast) ease; }
 .ml-nav-link:hover { color: var(--ink); border-bottom-color: var(--dash); }
 .ml-nav-link-on { color: var(--ink); font-weight: 500; border-bottom-color: var(--ink); }
 .ml-nav-link-on:hover { border-bottom-color: var(--accent); }
 /* The Live link's dot: the accent, pulsing; still under reduced motion. */
-.ml-nav-live { display: inline-flex; align-items: center; gap: 6px; }
+.ml-nav-live { display: inline-flex; align-items: center; gap: var(--sp-1); }
 .ml-live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; animation: ml-pulse var(--dur-pulse) ease-in-out infinite; }
-.ml-nav-glyph { display: inline-block; vertical-align: -2px; margin-right: 1px; opacity: .8; }
+.ml-nav-glyph { display: inline-block; vertical-align: -2px; margin-right: var(--sp-0h); opacity: .8; }
 .ml-nav-link-on .ml-nav-glyph, .ml-nav-link:hover .ml-nav-glyph { opacity: 1; }
 .mlr-row { transition: background-color var(--dur-fast) ease; }
 .mlr-row:hover { background: var(--card-zebra); }
@@ -750,9 +815,9 @@ a { color: inherit; }
      the shell moves that attribute to data-style (src/style-attributes.js), so the rule reads both. */
   [style*="max-width:1180px"], [data-style*="max-width:1180px"] { padding-left: var(--sp-4) !important; padding-right: var(--sp-4) !important; }
   /* A closing call-to-action panel keeps a phone-sized inset, so its heading and buttons get the width. */
-  .ml-cta-panel { padding: 32px 20px !important; }
+  .ml-cta-panel { padding: var(--sp-6) var(--sp-4h) !important; }
   .ml-4col > div { padding: var(--sp-3) !important; }
-  .ml-nav-in  { padding: var(--sp-3) var(--sp-4) !important; gap: 10px !important; }
+  .ml-nav-in  { padding: var(--sp-3) var(--sp-4) !important; gap: var(--sp-2) !important; }
   .ml-nav-links {
     gap: var(--sp-3) !important;
     overflow-x: auto !important;
@@ -767,7 +832,7 @@ a { color: inherit; }
   .ml-hero-ctas a { flex: 1 1 100%; text-align: center; }
   .ml-hero-eyebrow { display: none !important; }
   .ml-chain-strip-label { font-size: var(--fs-2xs) !important; }
-  .ml-proof-row { grid-template-columns: 1fr !important; row-gap: 6px !important; }
+  .ml-proof-row { grid-template-columns: 1fr !important; row-gap: var(--sp-1) !important; }
   .ml-proof-row code { justify-self: start !important; }
   .ml-roster-compact { grid-template-columns: 1fr !important; row-gap: var(--sp-1) !important; }
   /* A seller's name, its marks and its host: the marks follow the name as whole items, on its line when they fit and on
@@ -808,7 +873,7 @@ a { color: inherit; }
      buyers) are wider than a phone on their own. Drop to the primary three
      (rank, seller, USDC settled - the headline metric); hide the secondary
      calls/buyers columns and their headers. Full table stays on desktop. */
-  .lb-head, .lb-row { grid-template-columns: 26px 1fr auto !important; column-gap: 10px !important; }
+  .lb-head, .lb-row { grid-template-columns: 26px 1fr auto !important; column-gap: var(--sp-2) !important; }
   .lb-num, .lb-buyers, .lb-head > span:nth-child(4), .lb-head > span:nth-child(5) { display: none !important; }
 }
 
@@ -857,11 +922,11 @@ p a:not([class]):not([style*="border"]):not([data-style*="border"]), li a:not([c
 .ml-meta a.ml-tap { display: inline-flex; align-items: center; min-height: 24px; padding-block: 0; margin-block: 0; }
 /* A link in a table head is set in the head's 2xs type: it fills the 24px floor itself. */
 th a.ml-tap { display: inline-flex; align-items: center; min-height: 24px; padding-block: 0; margin-block: 0; }
-.ml-tap-up { padding-top: 6px; margin-top: -6px; }
+.ml-tap-up { padding-top: calc(var(--sp-1) + var(--sp-0h)); margin-top: -6px; }
 /* A FAQ list that spans its column: the question on the left, the answer at a
    reading measure on the right; one column under 900px. */
-.ml-faq-row { display: grid; grid-template-columns: minmax(0, 320px) minmax(0, 1fr); gap: 10px var(--sp-7); padding: var(--sp-5) 0; border-bottom: 1px solid var(--hairline); }
-.ml-faq-row > p { max-width: 76ch; }
+.ml-faq-row { display: grid; grid-template-columns: minmax(0, 320px) minmax(0, 1fr); gap: var(--sp-2) var(--sp-7); padding: var(--sp-5) 0; border-bottom: 1px solid var(--hairline); }
+.ml-faq-row > p { max-width: var(--measure); }
 @media (max-width: 900px) { .ml-faq-row { grid-template-columns: minmax(0, 1fr); } }
 /* A table's heads (DESIGN.md components.table.head): 2xs mono uppercase at
    weight 500, one type on every table whatever a page's own th rule says, a
@@ -885,7 +950,7 @@ th a.ml-tap { display: inline-flex; align-items: center; min-height: 24px; paddi
 /* The skip link target: the main landmark takes focus from the skip link without a ring around the page. */
 main:focus, main:focus-visible { outline: none !important; }
 /* Skip link: the first focusable element of every page, shown when focused. */
-.ml-skip { position: absolute; left: 16px; top: -200px; z-index: 100; display: inline-flex; align-items: center; min-height: 24px; padding: 10px var(--sp-4); background: var(--card); color: var(--ink); border: 1px solid var(--control); border-radius: var(--radius); font-family: var(--font-body); font-size: var(--fs-md); font-weight: 500; text-decoration: none; }
+.ml-skip { position: absolute; left: 16px; top: -200px; z-index: 100; display: inline-flex; align-items: center; min-height: 24px; padding: var(--sp-2) var(--sp-4); background: var(--card); color: var(--ink); border: 1px solid var(--control); border-radius: var(--radius); font-family: var(--font-body); font-size: var(--fs-md); font-weight: 500; text-decoration: none; }
 .ml-skip:focus { top: 12px; }
 /* A field, a select and a text area are bounded by --control unless a page sets its own control token. */
 :where(input:not([type=checkbox], [type=radio], [type=hidden], [type=submit], [type=button], [type=range], [type=color], [type=file]), select, textarea) { border-color: var(--control); }
@@ -894,15 +959,15 @@ main:focus, main:focus-visible { outline: none !important; }
    copy button and the live region that says the copy happened, so with no
    script it is a plain pre block. The right padding keeps the button off the text. */
 .ml-code { position: relative; margin: 0 0 var(--sp-4); background: var(--panel); border: 1px solid var(--panel-rule);border-radius:var(--radius); }
-.ml-code > pre { margin: 0; padding: var(--sp-4) 84px var(--sp-4) 20px; background: transparent; border: 0; font-family: var(--font-mono); font-size: var(--fs-sm); line-height: 1.6; color: var(--on-panel); white-space: pre; overflow-x: auto; overflow-wrap: normal; word-break: normal; }
+.ml-code > pre { margin: 0; padding: var(--sp-4) var(--sp-9) var(--sp-4) var(--sp-4h); background: transparent; border: 0; font-family: var(--font-mono); font-size: var(--fs-sm); line-height: 1.6; color: var(--on-panel); white-space: pre; overflow-x: auto; overflow-wrap: normal; word-break: normal; }
 .ml-code > pre code { font: inherit; color: inherit; background: none; border: 0; padding: 0; }
 .ml-code-wrap > pre { white-space: pre-wrap; overflow-wrap: normal; word-break: normal; overflow-x: auto; }
-.ml-code-labeled > pre { padding-right: 20px; }
+.ml-code-labeled > pre { padding-right: var(--sp-4h); }
 /* A labeled block carries its copy button in the header row, beside the label; the label stays on one line. */
-.ml-code-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); min-height: 36px; padding: var(--sp-1) var(--sp-2) var(--sp-1) 20px; border-bottom: 1px solid var(--panel-rule-2); font-family: var(--font-mono); font-size: var(--fs-2xs); letter-spacing: .06em; color: var(--on-panel-dim); }
+.ml-code-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); min-height: 36px; padding: var(--sp-1) var(--sp-2) var(--sp-1) var(--sp-4h); border-bottom: 1px solid var(--panel-rule-2); font-family: var(--font-mono); font-size: var(--fs-2xs); letter-spacing: .06em; color: var(--on-panel-dim); }
 .ml-code-head > span { white-space: nowrap; }
 .ml-code-head > .ml-code-copy { position: static; }
-.ml-code-copy { position: absolute; top: 7px; right: 8px; z-index: 1; display: inline-flex; align-items: center; justify-content: center; min-width: 24px; min-height: 36px; padding: var(--sp-1) 10px; background: var(--panel); color: var(--on-panel); border: 1px solid var(--on-panel-faint); border-radius: var(--radius); font-family: var(--font-mono); font-size: var(--fs-xs); line-height: 1; cursor: pointer; }
+.ml-code-copy { position: absolute; top: 7px; right: 8px; z-index: 1; display: inline-flex; align-items: center; justify-content: center; min-width: 24px; min-height: 36px; padding: var(--sp-1) var(--sp-2); background: var(--panel); color: var(--on-panel); border: 1px solid var(--on-panel-faint); border-radius: var(--radius); font-family: var(--font-mono); font-size: var(--fs-xs); line-height: 1; cursor: pointer; }
 .ml-code-copy:hover { border-color: var(--on-panel); }
 .ml-code-copy.is-done { color: var(--accent-lit); border-color: var(--accent-lit); }
 /* Touch targets (DESIGN.md "Controls and focus"): on a coarse pointer the header's brand link, theme
@@ -927,6 +992,11 @@ main:focus, main:focus-visible { outline: none !important; }
   .ml-taprow { row-gap: 0 !important; }
   .ml-taprow > a { display: inline-flex; align-items: flex-end; justify-content: center; min-height: var(--tap-min); min-width: var(--tap-min); }
   .ml-cell-link { display: inline-flex; align-items: center; min-height: var(--tap-min); }
+  /* A link that stands on its own (marked by site-chrome.js), and a disclosure row. */
+  .ml-tap44 { display: inline-flex !important; align-items: center; justify-content: center; min-height: var(--tap-min) !important; min-width: var(--tap-min); }
+  .ml-tap44b { display: flex !important; align-items: center; min-height: var(--tap-min) !important; min-width: var(--tap-min); }
+  summary { min-height: var(--tap-min); }
+  button { min-width: var(--tap-min); }
 }
 /* Home hero color field (assets/js/hero-aura.js): a canvas behind the hero,
    faded out toward the bottom so the hero meets the page ground without an
@@ -957,15 +1027,15 @@ main:focus, main:focus-visible { outline: none !important; }
    money (buy, subscribe, add to your agent, list your API). Everything else is
    secondary: 4px, transparent, no color. On an obsidian panel, wrap the
    buttons in .on-panel (or add it to the button). */
-.btn { display:inline-flex; align-items:center; justify-content:center; gap:var(--sp-2); font-family:var(--font-body); font-weight:500; font-size:var(--fs-md); line-height:1.2; text-decoration:none; min-height:44px; padding:11px 20px; border:1px solid transparent; cursor:pointer; white-space:nowrap; transition:transform var(--dur-fast) ease, border-color var(--dur-fast) ease; }
+.btn { display:inline-flex; align-items:center; justify-content:center; gap:var(--sp-2); font-family:var(--font-body); font-weight:500; font-size:var(--fs-md); line-height:1.2; text-decoration:none; min-height:44px; padding:var(--sp-3) var(--sp-4h); border:1px solid transparent; cursor:pointer; white-space:nowrap; transition:transform var(--dur-fast) ease, border-color var(--dur-fast) ease; }
 .btn:hover { transform:translateY(-1px); }
 .btn:disabled { opacity:.5; cursor:default; transform:none; }
 /* Control heights (DESIGN.md components.button): a button is 44px, a small one 36px, a hero one 48px. */
-.btn-sm { font-size:var(--fs-sm); min-height:36px; height:36px; padding:0 14px; }
+.btn-sm { font-size:var(--fs-sm); min-height:36px; height:36px; padding:0 var(--sp-3h); }
 /* Segmented control (DESIGN.md "segmented"): a row of toggle buttons in one
    4px box, --control rules, Geist 500, the chosen one inked. Used for view
    toggles and tab-like choices inside a page (never navigation). */
-.ml-seg { display:inline-flex; gap:2px; padding:2px; max-width:100%; overflow-x:auto; border:1px solid var(--control); border-radius:var(--radius); }
+.ml-seg { display:inline-flex; gap:var(--sp-0h); padding:var(--sp-0h); max-width:100%; overflow-x:auto; border:1px solid var(--control); border-radius:var(--radius); }
 .ml-seg > button { min-height:36px; padding:0 var(--sp-3); background:transparent; border:0; border-radius:var(--radius); color:var(--muted); font-family:var(--font-body); font-size:var(--fs-sm); font-weight:500; white-space:nowrap; cursor:pointer; }
 .ml-seg > button:hover { color:var(--ink); }
 /* A tab bar that scrolls sideways fades at the edge that hides items (site-chrome.js sets the
@@ -977,12 +1047,15 @@ main:focus, main:focus-visible { outline: none !important; }
 .btn-primary { background:var(--btn-bg); color:var(--btn-fg); box-shadow:var(--btn-shadow); border-radius:var(--radius-pill); }
 .btn-secondary { background:transparent; color:var(--ink); border-color:var(--control); border-radius:var(--radius); }
 .btn-secondary:hover { border-color:var(--ink); }
+/* A secondary button that toggles (a filter chip, an example picker): the chosen one is inked, like a segment. */
+.btn-secondary.active, .btn-secondary[aria-pressed="true"] { background:var(--ink); color:var(--paper); border-color:var(--ink); }
 .on-panel .btn-primary, .btn-primary.on-panel { background:var(--accent-lit); color:var(--on-accent-lit); box-shadow:none; }
 .on-panel .btn-secondary, .btn-secondary.on-panel { color:var(--on-panel); border-color:var(--on-panel-faint); }
 .on-panel .btn-secondary:hover, .btn-secondary.on-panel:hover { border-color:var(--on-panel); }
 @media (prefers-reduced-motion: reduce) { .btn, .btn:hover { transition:none; transform:none; } }
+${CARD_GRID_CSS}
 .mfb-label{font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.1em;text-transform:uppercase;color:var(--faint);font-weight:700;}
-.mfb-tab{font-family:var(--font-mono);font-size:var(--fs-xs);padding:5px 11px;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card);color:var(--ink);text-decoration:none;white-space:nowrap;}
+.mfb-tab{font-family:var(--font-mono);font-size:var(--fs-xs);padding:var(--sp-1) var(--sp-3);border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card);color:var(--ink);text-decoration:none;white-space:nowrap;}
 /* Active tab: accent-as-background - the one pattern that stays legible in BOTH
    themes (white on #BF360C is 5.8:1; --ink/--on-panel flip light in dark mode and
    made the active tab a white blob with invisible text). */
@@ -991,15 +1064,15 @@ main:focus, main:focus-visible { outline: none !important; }
 /* Wider screens: the tabs are inline atoms in a balanced text block, so any
    chain count wraps into even rows (never a last row of one tab). */
 .mfb-tabs{display:block;text-wrap:balance;flex:1 1 auto;min-width:0;line-height:2.15;}
-.mfb-tabs .mfb-tab{display:inline-block;margin:0 5px 5px 0;line-height:1.4;}
-@media (max-width:600px){.mfb-tabs{display:flex;flex-wrap:nowrap !important;overflow-x:auto;max-width:100%;padding-bottom:var(--sp-1);gap:5px;}.mfb-tabs .mfb-tab{margin:0;}}
-.mfb-sel,.mfb-search{font-family:var(--font-mono);font-size:var(--fs-xs);padding:6px 10px;border:1px solid var(--control);border-radius:var(--radius);background:var(--card);color:var(--ink);}
+.mfb-tabs .mfb-tab{display:inline-block;margin:0 var(--sp-1) var(--sp-1) 0;line-height:1.4;}
+@media (max-width:600px){.mfb-tabs{display:flex;flex-wrap:nowrap !important;overflow-x:auto;max-width:100%;padding-bottom:var(--sp-1);gap:var(--sp-1);}.mfb-tabs .mfb-tab{margin:0;}}
+.mfb-sel,.mfb-search{font-family:var(--font-mono);font-size:var(--fs-xs);padding:var(--sp-1) var(--sp-2);border:1px solid var(--control);border-radius:var(--radius);background:var(--card);color:var(--ink);}
 /* The changelog archive's month links (src/changelog.js .cl-months): inline items in a balanced block, so any month count
    wraps into even rows, never a last row of one month. */
 ul.cl-months{display:block;text-wrap:balance;}
 ul.cl-months>li{display:inline-block;margin:0 var(--sp-4) var(--sp-2) 0;}
 /* The search field is never narrower than its placeholder ("search sellers", in mono): it takes a row of its own before it would clip it. */
-.mfb-search{flex:1;min-width:calc(15ch + var(--sp-5));}
+.mfb-search{flex:1;min-width:calc(17ch + var(--sp-5));}
 /* The keyboard sheets (/js/site-keys.js): "/" or Ctrl-K opens the tool search, "?" the shortcuts. A modal dialog on the card ground. */
 .ml-dlg{width:min(640px,calc(100% - var(--sp-6)));max-height:calc(100vh - var(--sp-9));margin:12vh auto auto;padding:var(--sp-5);border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card);color:var(--ink);box-shadow:var(--shadow-lg);overflow:auto}
 .ml-dlg-sm{width:min(420px,calc(100% - var(--sp-6)))}
@@ -1803,35 +1876,33 @@ function readPageHead(s, trailBefore) {
   const parent = stack[stack.length - 1] || root;
   return { h1At, h1Tag: h1m[0], trailStart, trailEnd, trailAncestors: [...trailAncestors], outs, ins: stack.filter((el) => el.at >= trailEnd), h1Ancestors: [...stack], siblings: between.filter((el) => el.parent === parent) };
 }
-// A line set above the h1 (an eyebrow, a date) sits under it instead: a date
-// or other meta right under the h1, any other line under the lede (the spec's
-// head reads trail, h1, meta, lede, eyebrow). Only a short element beside the
-// h1 moves; anything else between the trail and the h1 stays where it is, and
-// so does all of it when one of them is a line of figures alone (a status code).
+// A date or other meta line set above the h1 moves right under it; an eyebrow
+// (an API line, a label) stays above the h1 it labels, spaced like the trail
+// (.ml-ph-kept). The head reads trail, eyebrow, h1, meta, lede. Only a short
+// element beside the h1 moves; anything else between the trail and the h1
+// stays where it is, and so does all of it when one of them is a line of
+// figures alone (a status code).
 const HEAD_META = /\bclass="[^"]*(?:date|updated|meta)/i;
 const PHONE_COL_EXEMPT = /<div class="[^"]*\bs101-wrap\b/;
 function moveAboveH1(s, head) {
   const textOf = (el) => textOutsideTags(s.slice(el.at, el.end)).trim();
   // A bare number (an error page's status code over its h1) is the head itself and stays; a date moves.
   if (head.siblings.some((el) => /^\d{1,4}$/.test(textOf(el)))) return s;
-  const moving = head.siblings.filter((el) => textOf(el).length <= 80);
-  if (!moving.length || moving.length !== head.siblings.length) return s;
+  const short = head.siblings.filter((el) => textOf(el).length <= 80);
+  if (!short.length || short.length !== head.siblings.length) return s;
+  const moving = short.filter((el) => HEAD_META.test(el.tag));
+  if (!moving.length) return s;
   const lower = lowerSameLength(s);
   const h1Close = lower.indexOf("</h1>", head.h1At);
   if (h1Close < 0) return s;
   const afterH1 = h1Close + 5;
-  const lede = /^\s*<p(?=[\s>])/i.exec(s.slice(afterH1, afterH1 + 2048));
-  const ledeClose = lede ? lower.indexOf("</p>", afterH1) : -1;
-  const afterLede = ledeClose > 0 ? ledeClose + 4 : afterH1;
-  const meta = moving.filter((el) => HEAD_META.test(el.tag)).map((el) => s.slice(el.at, el.end)).join("");
-  const rest = moving.filter((el) => !HEAD_META.test(el.tag)).map((el) => s.slice(el.at, el.end)).join("");
+  const meta = moving.map((el) => s.slice(el.at, el.end)).join("");
   let out = "", last = 0;
   for (const el of moving) { out += s.slice(last, el.at); last = el.end; }
   out += s.slice(last);
-  // Everything moved sat before the h1, so the h1 and the lede move up by what was cut.
-  const shift = moving.reduce((n, el) => n + el.end - el.at, 0);
-  const a1 = afterH1 - shift, aL = afterLede - shift;
-  return out.slice(0, a1) + meta + out.slice(a1, aL) + rest + out.slice(aL);
+  // Everything moved sat before the h1, so the h1 moves up by what was cut.
+  const a1 = afterH1 - moving.reduce((n, el) => n + el.end - el.at, 0);
+  return out.slice(0, a1) + meta + out.slice(a1);
 }
 export function markPageHead(html, { trailBefore = false } = {}) {
   let s = String(html ?? "");

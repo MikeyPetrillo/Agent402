@@ -32,53 +32,53 @@ const PAGE_SIZE = 100;
 const fmtPrice = (p) => (typeof p === "number" && p > 0 ? `$${p < 0.01 ? p.toFixed(4).replace(/0+$/, "").replace(/\.$/, "") : p.toFixed(2)}` : "-");
 
 const CSS = `
-.ix-wrap{max-width:1180px;margin:0 auto;padding:52px 30px}
-.ix-sub{color:var(--muted);margin:0 0 24px;font-size:var(--fs-base);line-height:1.6;max-width:760px}
-.ix-note{border:1px solid var(--hairline);background:var(--card);padding:18px 20px;margin:0 0 26px;border-radius:var(--radius);}
-.ix-note h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-lg);margin:0 0 8px}
-.ix-note ul{margin:0;padding-left:18px}
-.ix-note li{color:var(--muted);font-size:var(--fs-md);line-height:1.65;margin:5px 0}
+.ix-wrap{max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6)}
+.ix-sub{color:var(--muted);margin:0 0 var(--sp-5);font-size:var(--fs-base);line-height:1.6;max-width:var(--measure)}
+.ix-note{border:1px solid var(--hairline);background:var(--card);padding:var(--sp-4h) var(--sp-4h);margin:0 0 var(--sp-5);border-radius:var(--radius);}
+.ix-note h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-lg);margin:0 0 var(--sp-2)}
+.ix-note ul{margin:0;padding-left:var(--sp-4h)}
+.ix-note li{color:var(--muted);font-size:var(--fs-md);line-height:1.65;margin:var(--sp-1) 0}
 .ix-note b{color:var(--ink)}
-.ix-stats{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 20px;padding:0;list-style:none}
-.ix-stats li{border:1px solid var(--hairline);background:var(--card);padding:9px 13px;font-family:var(--font-mono);font-size:var(--fs-sm);border-radius:var(--radius);}
+.ix-stats{display:flex;flex-wrap:wrap;gap:var(--sp-2);margin:0 0 var(--sp-4h);padding:0;list-style:none}
+.ix-stats li{border:1px solid var(--hairline);background:var(--card);padding:var(--sp-2) var(--sp-3);font-family:var(--font-mono);font-size:var(--fs-sm);border-radius:var(--radius);}
 .ix-stats b{font-family:var(--font-body)}
-.ix-search{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 16px}
-.ix-search input{flex:1;min-width:220px;border:1px solid var(--control);border-radius:var(--radius);background:var(--paper);color:var(--ink);font-family:var(--font-mono);font-size:var(--fs-sm);padding:10px 12px}
-.ix-chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 22px}
-.ix-chips a{border:1px solid var(--hairline);background:var(--card);color:var(--muted);font-family:var(--font-mono);font-size:var(--fs-xs);text-decoration:none;padding:5px 10px;border-radius:var(--radius);}
+.ix-search{display:flex;gap:var(--sp-2);flex-wrap:wrap;margin:0 0 var(--sp-4)}
+.ix-search input{flex:1;min-width:220px;border:1px solid var(--control);border-radius:var(--radius);background:var(--paper);color:var(--ink);font-family:var(--font-mono);font-size:var(--fs-sm);padding:var(--sp-2) var(--sp-3)}
+.ix-chips{display:flex;flex-wrap:wrap;gap:var(--sp-1);margin:0 0 var(--sp-5)}
+.ix-chips a{border:1px solid var(--hairline);background:var(--card);color:var(--muted);font-family:var(--font-mono);font-size:var(--fs-xs);text-decoration:none;padding:var(--sp-1) var(--sp-2);border-radius:var(--radius);}
 .ix-chips a.on{background:var(--ink);color:var(--paper);border-color:var(--ink)}
 table.ix{width:100%;border-collapse:collapse;font-size:var(--fs-md)}
-table.ix th{text-align:left;font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.08em;text-transform:uppercase;color:var(--faint);padding:8px 10px;border-bottom:1px solid var(--hairline)}
-table.ix td{padding:11px 10px;border-bottom:1px solid var(--hairline);vertical-align:top}
+table.ix th{text-align:left;font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.08em;text-transform:uppercase;color:var(--faint);padding:var(--sp-2) var(--sp-2);border-bottom:1px solid var(--hairline)}
+table.ix td{padding:var(--sp-3) var(--sp-2);border-bottom:1px solid var(--hairline);vertical-align:top}
 table.ix tr:nth-child(even) td{background:var(--card-zebra)}
-.ix-badge{display:inline-block;font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.06em;padding:2px 6px;margin-right:7px;vertical-align:1px;border:1px solid var(--dash);color:var(--faint)}
+.ix-badge{display:inline-block;font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.06em;padding:var(--sp-0h) var(--sp-1);margin-right:var(--sp-2);vertical-align:1px;border:1px solid var(--dash);color:var(--faint)}
 .ix-badge.ours{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:700}
 table.ix tr.is-ours td{background:color-mix(in srgb,var(--accent) 7%,var(--card))}
 table.ix tr.is-ours td:first-child{box-shadow:inset 3px 0 0 var(--accent)}
 .ix-name{font-weight:600;display:block;word-break:break-word}
-.ix-desc{color:var(--muted);font-size:var(--fs-sm);line-height:1.5;margin-top:3px;display:block}
-.ix-nodesc{color:var(--faint);font-size:var(--fs-sm);font-style:italic;margin-top:3px;display:block}
+.ix-desc{color:var(--muted);font-size:var(--fs-sm);line-height:1.5;margin-top:var(--sp-0h);display:block}
+.ix-nodesc{color:var(--faint);font-size:var(--fs-sm);font-style:italic;margin-top:var(--sp-0h);display:block}
 .ix-seller a{color:var(--accent);text-decoration:none;font-family:var(--font-mono);font-size:var(--fs-sm);word-break:break-all}
 .ix-seller a:hover{text-decoration:underline}
 .ix-meth{font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);white-space:nowrap}
 .ix-price{font-family:var(--font-mono);font-size:var(--fs-sm);white-space:nowrap}
-.ix-pager{display:flex;gap:10px;align-items:center;justify-content:center;margin:26px 0 0;font-family:var(--font-mono);font-size:var(--fs-sm)}
-.ix-pager a{border:1px solid var(--hairline);color:var(--ink);text-decoration:none;padding:8px 16px}
+.ix-pager{display:flex;gap:var(--sp-2);align-items:center;justify-content:center;margin:var(--sp-5) 0 0;font-family:var(--font-mono);font-size:var(--fs-sm)}
+.ix-pager a{border:1px solid var(--hairline);color:var(--ink);text-decoration:none;padding:var(--sp-2) var(--sp-4)}
 .ix-pager span{color:var(--faint)}
-.ix-empty{border:1px solid var(--hairline);background:var(--card);padding:26px;text-align:center;color:var(--muted);border-radius:var(--radius);}
-@media(max-width:720px){.ix-h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-2xl)}.ix-wrap{padding:34px 16px}table.ix th:nth-child(3),table.ix td:nth-child(3){display:none}}
+.ix-empty{border:1px solid var(--hairline);background:var(--card);padding:var(--sp-5);text-align:center;color:var(--muted);border-radius:var(--radius);}
+@media(max-width:720px){.ix-h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-2xl)}.ix-wrap{padding:var(--sp-6) var(--sp-4)}table.ix th:nth-child(3),table.ix td:nth-child(3){display:none}}
 /* A phone reads each row as a card: the tool on top, then the seller and its route beside the price.
    The route keeps one line and scrolls inside its own cell when it is longer than the card. */
 @media(max-width:720px){
 table.ix,table.ix tbody{display:block}
 table.ix thead{display:none}
-table.ix tr{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:12px;border-bottom:1px solid var(--hairline)}
+table.ix tr{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:var(--sp-3);border-bottom:1px solid var(--hairline)}
 table.ix tr.is-ours{box-shadow:inset 3px 0 0 var(--accent)}
 table.ix tr.is-ours td:first-child{box-shadow:none}
 table.ix td{display:block;border-bottom:0;min-width:0}
 /* The row carries the zebra, the tint and the accent edge; its cells are transparent so they paint as one card. */
 table.ix tr:nth-child(n) td{background:none}
-table.ix td:first-child{grid-column:1/-1;padding-bottom:6px}
+table.ix td:first-child{grid-column:1/-1;padding-bottom:var(--sp-1)}
 table.ix td.ix-seller{padding-top:0;overflow-x:auto}
 table.ix td.ix-seller a{word-break:normal;white-space:nowrap}
 table.ix td.ix-price{padding-top:0;text-align:right}
@@ -218,7 +218,7 @@ ${data.results.map(row).join("\n")}
 </div>`
       : `<div class="ix-empty">Nothing matched${search ? ` “${esc(search)}”` : ""}. <a href="/marketplace/tools">Clear the filters</a>, or ask <a href="/api/route">the router</a> to pick across every seller for you.</div>`}
 
-<p class="ix-sub" style="margin-top:30px">Want your endpoints here? Serve an x402 challenge on a stable https origin and register it at <a href="/sell">/sell</a>. Listing is free and the crawler does the rest. To have us buy from outside sellers and resell the result, see <a href="/api/route">the router</a>.</p>
+<p class="ix-sub" style="margin-top:var(--sp-6)">Want your endpoints here? Serve an x402 challenge on a stable https origin and register it at <a href="/sell">/sell</a>. Listing is free and the crawler does the rest. To have us buy from outside sellers and resell the result, see <a href="/api/route">the router</a>.</p>
 </div>
 ${ledgerFooterCompact()}`;
 

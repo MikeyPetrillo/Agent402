@@ -44,38 +44,40 @@ export const CLAUDE_FILINGS_PATH = "/sec-filings-and-crypto-stats-for-claude";
 export const SEARCH_LANDING_PATHS = ["/pay-per-call-api", "/paid-mcp-tools", "/compare", INSIDER_TRADES_PATH, CRYPTO_HISTORY_STATS_PATH, CLAUDE_FILINGS_PATH];
 
 const CSS = `
-.sl-wrap{max-width:900px;margin:0 auto;padding:50px 30px 64px}
-.sl-lead{color:var(--ink);font-size:var(--fs-lg);line-height:1.6;margin:0 0 30px;max-width:760px}
-.sl-wrap h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);letter-spacing:-.02em;margin:34px 0 12px}
+.sl-wrap{max-width:900px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-8)}
+.sl-lead{color:var(--ink);font-size:var(--fs-lg);line-height:1.6;margin:0 0 var(--sp-6);max-width:var(--measure)}
+.sl-wrap h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);letter-spacing:-.02em;margin:var(--sp-6) 0 var(--sp-3)}
 .sl-wrap p,.sl-wrap li{color:var(--muted);font-size:var(--fs-base);line-height:1.65;max-width:760px}
-.sl-wrap p{margin:0 0 14px}
-.sl-wrap li{margin:0 0 8px}
-.sl-wrap ol,.sl-wrap ul{padding-left:22px;margin:0 0 14px}
+.sl-wrap p{margin:0 0 var(--sp-3h)}
+.sl-wrap li{margin:0 0 var(--sp-2)}
+.sl-wrap ol,.sl-wrap ul{padding-left:var(--sp-5);margin:0 0 var(--sp-3h)}
 .sl-wrap a{color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent)}
 .sl-wrap code{font-family:var(--font-mono);font-size:var(--fs-code-inline)}
 .sl-wrap p.sl-credit{color:var(--ink);font-size:var(--fs-base)}
 .sl-links{display:block;text-wrap:balance;list-style:none;padding:0;margin:0}
-.sl-links li{display:inline-block;white-space:nowrap;margin:0 20px 8px 0;font-family:var(--font-mono);font-size:var(--fs-sm)}
+.sl-links li{display:inline-block;white-space:nowrap;margin:0 var(--sp-4h) var(--sp-2) 0;font-family:var(--font-mono);font-size:var(--fs-sm)}
 .sl-links li:last-child{margin-right:0}
-.sl-table{width:100%;border-collapse:collapse;font-size:var(--fs-md);margin:0 0 14px}
-.sl-table th,.sl-table td{border-bottom:1px solid var(--hairline);padding:10px 12px;text-align:left;vertical-align:top;color:var(--muted);line-height:1.5}
+.sl-table{width:100%;border-collapse:collapse;font-size:var(--fs-md);margin:0 0 var(--sp-3h)}
+.sl-table th,.sl-table td{border-bottom:1px solid var(--hairline);padding:var(--sp-2) var(--sp-3);text-align:left;vertical-align:top;color:var(--muted);line-height:1.5}
 .sl-table th{font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.08em;text-transform:uppercase;color:var(--faint);font-weight:500}
+@media (min-width:1024px){.sl-table thead th{white-space:nowrap}}
 .sl-table td:first-child{color:var(--ink);font-weight:600}
 .sl-table td.sl-here{color:var(--ink)}
 .sl-points{list-style:none;padding:0;border-top:1px solid var(--hairline)}
-.sl-points li{border-bottom:1px solid var(--hairline);padding:14px 0;margin:0}
-.sl-points b{color:var(--ink);display:block;margin-bottom:4px}
+.sl-points li{border-bottom:1px solid var(--hairline);padding:var(--sp-3h) 0;margin:0}
+.sl-points b{color:var(--ink);display:block;margin-bottom:var(--sp-1)}
+.sl-points p{margin:0}
 @media(max-width:720px){
-.sl-wrap{padding:34px 16px 48px}
+.sl-wrap{padding:var(--sp-6) var(--sp-4) var(--sp-7)}
 .sl-table,.sl-table tbody,.sl-table tr,.sl-table td{display:block;width:100%}
 .sl-table thead{display:none}
-.sl-table tr{border-bottom:1px solid var(--hairline);padding:8px 0}
-.sl-table td{border:0;padding:4px 0}
-.sl-table td[data-col]::before{content:attr(data-col) ": ";font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.06em;text-transform:uppercase;color:var(--faint)}
+.sl-table tr{border-bottom:1px solid var(--hairline);padding:var(--sp-2) 0}
+.sl-table td{border:0;padding:var(--sp-1) 0}
+.sl-table td[data-col]::before{content:attr(data-col);display:block;font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.06em;text-transform:uppercase;color:var(--faint)}
 }
 `;
 
-const pre = (text) => codeBlock(`<code>${esc(text)}</code>`, { html: true, style: "margin:0 0 14px" });
+const pre = (text) => codeBlock(`<code>${esc(text)}</code>`, { html: true, style: "margin:0 0 var(--sp-3h)" });
 const links = (pairs) => `<ul class="sl-links">${pairs.map(([href, label]) => `<li><a href="${esc(href)}">${esc(label)}</a></li>`).join("")}</ul>`;
 
 function page(baseUrl, { path, title, description, h1, crumb, body }) {
@@ -168,7 +170,8 @@ export function comparePage(baseUrl) {
   const [first, ...rest] = WHY_COMPARE.cols;
   const head = `<tr><th scope="col"></th>${WHY_COMPARE.cols.map((c) => `<th scope="col">${esc(c)}</th>`).join("")}</tr>`;
   const rows = WHY_COMPARE.rows.map(([label, ...cells]) => `<tr><td>${esc(label)}</td>${cells.map((v, i) => `<td data-col="${esc(WHY_COMPARE.cols[i])}"${i === 0 ? ' class="sl-here"' : ""}>${esc(v)}</td>`).join("")}</tr>`).join("");
-  const points = WHY_POINTS.map((w) => `<li><b>${esc(w.h)}</b>${esc(w.s)}${w.links?.length ? ` ${w.links.map(([href, label]) => `<a href="${esc(href)}">${esc(label)}</a>`).join(" · ")}` : ""}</li>`).join("");
+  // The point's sentence is a paragraph of its own under its heading, so the wrap passes read and mend it as one block.
+  const points = WHY_POINTS.map((w) => `<li><b>${esc(w.h)}</b><p>${esc(w.s)}${w.links?.length ? ` ${w.links.map(([href, label]) => `<a href="${esc(href)}">${esc(label)}</a>`).join(" · ")}` : ""}</p></li>`).join("");
   const body = `
 <p class="sl-lead">Three ways to give an agent tools, compared on what it takes to start, pay, find a tool, handle errors and run it. "${esc(first)}" is this server; the other columns are ${esc(rest.join(" and ").toLowerCase())}.</p>
 <div style="overflow-x:auto"><table class="sl-table"><thead>${head}</thead><tbody>${rows}</tbody></table></div>

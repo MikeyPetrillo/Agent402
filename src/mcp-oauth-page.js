@@ -15,19 +15,19 @@ const CONSENT_CSS = `
   .oc-wrap{max-width:560px}
   .oc-wrap .page-head{margin:0 0 var(--crumb-gap)}
   .oc-app{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);overflow-wrap:break-word;word-break:normal}
-  .oc-list{margin:10px 0 0;padding:0 0 0 18px;color:var(--muted);font-size:var(--fs-md);line-height:1.55}
-  .oc-pick{display:flex;flex-direction:column;gap:8px;margin-top:10px}
-  .oc-pick label{display:flex;align-items:center;gap:10px;font-size:var(--fs-md);color:var(--ink)}
-  .oc-row{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+  .oc-list{margin:var(--sp-2) 0 0;padding:0 0 0 var(--sp-4h);color:var(--muted);font-size:var(--fs-md);line-height:1.55}
+  .oc-pick{display:flex;flex-direction:column;gap:var(--sp-2);margin-top:var(--sp-2)}
+  .oc-pick label{display:flex;align-items:center;gap:var(--sp-2);font-size:var(--fs-md);color:var(--ink)}
+  .oc-row{display:flex;flex-wrap:wrap;gap:var(--sp-2);margin-top:var(--sp-4)}
   .oc-wrap .btn{min-height:44px}
-  .oc-wrap .err{color:var(--bad);margin-top:8px;padding-top:0}
-  .oc-wrap .acct-msg{margin:0 0 8px}
-  .oc-wrap form + form{margin-top:12px}
+  .oc-wrap .err{color:var(--bad);margin-top:var(--sp-2);padding-top:0}
+  .oc-wrap .acct-msg{margin:0 0 var(--sp-2)}
+  .oc-wrap form + form{margin-top:var(--sp-3)}
 `;
 
 // The sign-in pages close with the legal links and the help address only:
 // the site footer's dozens of links would lead away mid sign-in.
-export const MINIMAL_FOOTER = `<footer style="border-top:1px solid var(--hairline);margin-top:40px;"><div style="max-width:1180px;margin:0 auto;padding:18px 30px;display:flex;flex-wrap:wrap;gap:8px 18px;font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);"><span>Agent402</span><a href="/privacy" style="color:var(--faint);display:inline-block;padding:4px 0;">Privacy</a><a href="/terms" style="color:var(--faint);display:inline-block;padding:4px 0;">Terms</a><a href="mailto:help@agent402.tools" style="color:var(--faint);display:inline-block;padding:4px 0;">help@agent402.tools</a></div></footer>`;
+export const MINIMAL_FOOTER = `<footer style="border-top:1px solid var(--hairline);margin-top:var(--sp-7);"><div style="max-width:1180px;margin:0 auto;padding:var(--sp-4h) var(--sp-6);display:flex;flex-wrap:wrap;gap:var(--sp-2) var(--sp-4h);font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);"><span>Agent402</span><a href="/privacy" style="color:var(--faint);display:inline-block;padding:var(--sp-1) 0;">Privacy</a><a href="/terms" style="color:var(--faint);display:inline-block;padding:var(--sp-1) 0;">Terms</a><a href="mailto:help@agent402.tools" style="color:var(--faint);display:inline-block;padding:var(--sp-1) 0;">help@agent402.tools</a></div></footer>`;
 
 // The detail page head (REPORTS_CSS .page-head: the heading scale every
 // detail page opens with). No breadcrumb here: a sign-in page has no link
@@ -116,7 +116,7 @@ export function consentPage(baseUrl, v) {
         <div class="oc-pick" role="radiogroup" aria-label="Balance">
           ${usable.map((b, i) => `<label><input type="radio" name="keyId" value="${esc(b.keyId)}"${i === 0 ? " checked" : ""}> ${esc(balanceName(b, usable))}: ${esc(usd(b.balanceUsd))}</label>`).join("")}
         </div>
-        <label class="flabel" for="oc-cap" style="margin-top:14px">Daily spending cap (USD, UTC day)</label>
+        <label class="flabel" for="oc-cap" style="margin-top:var(--sp-3h)">Daily spending cap (USD, UTC day)</label>
         <div class="field"><input id="oc-cap" name="capUsd" inputmode="decimal" value="${esc(Number(capUsd).toFixed(2))}" required${tie()}></div>
         ${errLine}
         <ul class="oc-list">

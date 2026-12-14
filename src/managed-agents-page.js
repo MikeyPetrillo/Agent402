@@ -72,13 +72,13 @@ const TOOL_SLUGS = ["hash", "pdf-to-markdown", "weather-current"];
 /** The connector URL the agent names: every tool listed under a plain name. */
 export const connectorUrl = (baseUrl) => `${baseUrl}/mcp?tool_names=${PLAIN_TOOL_NAMES_VALUE}`;
 
-const H2 = 'style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);letter-spacing:-.02em;margin:0 0 12px;"';
-const H3 = 'style="font-family:var(--font-body);font-weight:600;font-size:var(--fs-lg);margin:22px 0 10px;"';
-const P = 'style="color:var(--muted);font-size:var(--fs-base);line-height:1.65;margin:0 0 14px;max-width:760px;"';
-const LI = 'style="color:var(--muted);font-size:var(--fs-base);line-height:1.65;margin:0 0 8px;"';
+const H2 = 'style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);letter-spacing:-.02em;margin:0 0 var(--sp-3);"';
+const H3 = 'style="font-family:var(--font-body);font-weight:600;font-size:var(--fs-lg);margin:var(--sp-5) 0 var(--sp-2);"';
+const P = 'style="color:var(--muted);font-size:var(--fs-base);line-height:1.65;margin:0 0 var(--sp-3h);max-width:760px;"';
+const LI = 'style="color:var(--muted);font-size:var(--fs-base);line-height:1.65;margin:0 0 var(--sp-2);"';
 const A = 'style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);"';
 const code = (s) => `<code style="font-family:var(--font-mono);font-size:var(--fs-code-inline);">${esc(s)}</code>`;
-const pre = (text) => codeBlock(`<code>${esc(text)}</code>`, { html: true, style: "margin:0 0 14px" });
+const pre = (text) => codeBlock(`<code>${esc(text)}</code>`, { html: true, style: "margin:0 0 var(--sp-3h)" });
 const docLink = (href, text) => `<a href="${esc(href)}" rel="noopener" ${A}>${esc(text)}</a>`;
 
 /** The agent definition the page sends, the narrowest that works: no agent
@@ -195,9 +195,9 @@ export function managedAgentsPage(baseUrl, catalog = {}, { env = process.env } =
 
   const toolCards = tools.map((t) => {
     const free = isComputePayable(t);
-    return `<a href="/tools/${esc(t.slug)}" style="display:block;border:1px solid var(--hairline);background:var(--card);padding:14px 16px;text-decoration:none;color:var(--ink);border-radius:var(--radius);">
-      <div style="display:flex;justify-content:space-between;gap:10px;align-items:baseline;"><span style="font-weight:700;font-size:var(--fs-base);">${esc(t.name || t.slug)}</span><span style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);">${free ? "free on /mcp" : esc(displayPrice(t.price))}</span></div>
-      <div class="ml-meta" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-top:4px;"><span>${esc(t.slug)}</span>${t.modelBacked ? "<span>model-backed</span>" : ""}</div>
+    return `<a href="/tools/${esc(t.slug)}" class="ml-card" style="gap:var(--sp-1);padding:var(--sp-3h) var(--sp-4);">
+      <div style="display:flex;justify-content:space-between;gap:var(--sp-2);align-items:baseline;"><span style="font-weight:700;font-size:var(--fs-base);">${esc(t.name || t.slug)}</span><span style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);">${free ? "free on /mcp" : esc(displayPrice(t.price))}</span></div>
+      <div class="ml-meta" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-top:var(--sp-1);"><span>${esc(t.slug)}</span>${t.modelBacked ? "<span>model-backed</span>" : ""}</div>
     </a>`;
   }).join("\n");
 
@@ -208,10 +208,10 @@ export function managedAgentsPage(baseUrl, catalog = {}, { env = process.env } =
   <div class="ml-col ml-col-980">
     ${crumbs.nav}
     <h1 class="ml-h1-display">Agent402 with ${esc(MANAGED_AGENTS_NAME)}</h1>
-    <p class="ml-mark-notice" style="color:var(--faint);font-size:var(--fs-xs);margin:0 0 18px;max-width:760px;">${esc(CLAUDE_MARK_NOTICE)}</p>
-    <p style="color:var(--muted);font-size:var(--fs-lg);line-height:1.7;margin:0 0 34px;max-width:760px;">Agent402's hosted MCP connector at ${code(connectorUrl(baseUrl))} attaches to a Claude Managed Agents agent as a remote MCP server. The agent finds tools and runs the free ones through it; a custom tool on your host pays for the rest.</p>
+    <p class="ml-mark-notice" style="color:var(--faint);font-size:var(--fs-xs);margin:0 0 var(--sp-4h);max-width:var(--measure);">${esc(CLAUDE_MARK_NOTICE)}</p>
+    <p style="color:var(--muted);font-size:var(--fs-lg);line-height:1.7;margin:0 0 var(--sp-6);max-width:var(--measure);">Agent402's hosted MCP connector at ${code(connectorUrl(baseUrl))} attaches to a Claude Managed Agents agent as a remote MCP server. The agent finds tools and runs the free ones through it; a custom tool on your host pays for the rest.</p>
 
-    <section id="setup" style="margin-bottom:34px;">
+    <section id="setup" style="margin-bottom:var(--sp-6);">
       <h2 ${H2}>Attach the connector</h2>
       <p ${P}>Three requests: an agent that names the connector, an environment, and a session. The field names and the ${code(`anthropic-beta: ${BETA_HEADER}`)} header are from ${docLink(DOCS.quickstart, "Anthropic's quickstart")} and ${docLink(DOCS.mcp, "MCP connector")} pages; the beta can change them, so check those pages before you ship.</p>
       ${setupCommands(baseUrl).map(pre).join("\n      ")}
@@ -221,13 +221,13 @@ export function managedAgentsPage(baseUrl, catalog = {}, { env = process.env } =
       <p ${P}>It declares no ${code("agent_toolset_20260401")}, so it has no bash, file or web tools in its sandbox: it can call only the connector tools enabled above and ${code(PAID_TOOL_NAME)}. A session through this definition ran the free tools below when this page was checked.</p>
     </section>
 
-    <section id="run" style="margin-bottom:34px;">
+    <section id="run" style="margin-bottom:var(--sp-6);">
       <h2 ${H2}>Run a free tool</h2>
       ${runCommands().map(pre).join("\n      ")}
       <p ${P}>${freeCount ? `${freeCount} pure-CPU tools run free on the connector through ${code("catalog_call")}, with no wallet` : `The pure-CPU tools run free on the connector through ${code("catalog_call")}, with no wallet`}. The free calls are limited per client address: ${MAX_CALLS_PER_BURST} a minute and ${MAX_CALLS_PER_WINDOW} an hour on this server, shared by every call that arrives from that address. The discovery tools are free too.</p>
     </section>
 
-    <section id="pay" style="margin-bottom:34px;">
+    <section id="pay" style="margin-bottom:var(--sp-6);">
       <h2 ${H2}>Pay for calls</h2>
       <p ${P}>${inCallPara}</p>
       <h3 ${H3}>A host-side paid-call tool</h3>
@@ -237,9 +237,9 @@ export function managedAgentsPage(baseUrl, catalog = {}, { env = process.env } =
       <p ${P}>${esc(failedCallFootnote())}</p>
     </section>
 
-    <section id="limits" style="margin-bottom:34px;">
+    <section id="limits" style="margin-bottom:var(--sp-6);">
       <h2 ${H2}>Limits</h2>
-      <ul style="padding-left:20px;margin:0;">
+      <ul style="padding-left:var(--sp-4h);margin:0;">
         <li ${LI}>Free calls: ${MAX_CALLS_PER_BURST} a minute and ${MAX_CALLS_PER_WINDOW} an hour per client address on the connector.</li>
         <li ${LI}>A paid call through ${code(PAID_TOOL_NAME)} is capped by your own ${code("maxPerCallUsd")}, and spends only what your wallet holds.</li>
         <li ${LI}>${docLink(DOCS.mcp, "Anthropic's documentation")} says an MCP tool output over 100,000 characters is written to a file in the sandbox and the model gets a preview with its path; this agent has no file tools, so it works from that preview.</li>
@@ -247,15 +247,15 @@ export function managedAgentsPage(baseUrl, catalog = {}, { env = process.env } =
       </ul>
     </section>
 
-    ${tools.length ? `<section style="margin-bottom:34px;">
+    ${tools.length ? `<section style="margin-bottom:var(--sp-6);">
       <h2 ${H2}>Tools to try first</h2>
-      <div class="ip-tools" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;">
+      <div class="ip-tools ml-grid">
 ${toolCards}
       </div>
-      <p style="color:var(--muted);font-size:var(--fs-md);margin:12px 0 0;">Every tool, price and input schema: <a href="/tools" ${A}>our tools</a>.</p>
+      <p style="color:var(--muted);font-size:var(--fs-md);margin:var(--sp-3) 0 0;">Every tool, price and input schema: <a href="/tools" ${A}>our tools</a>.</p>
     </section>` : ""}
 
-    <section style="margin-bottom:10px;">
+    <section style="margin-bottom:var(--sp-2);">
       <h2 ${H2}>Links</h2>
       <ul style="list-style:none;padding:0;margin:0;">
         <li ${LI}>${docLink(DOCS.mcp, "MCP connector in the Claude Managed Agents documentation")}</li>
@@ -269,7 +269,7 @@ ${toolCards}
   </div>
   ${ledgerFooterCompact()}`;
 
-  const extraCss = `@media (max-width:720px){.ip-tools{grid-template-columns:minmax(0,1fr)!important}}`;
+  const extraCss = "";
   const robots = managedAgentsListed(env) ? undefined : "noindex, follow";
   return ledgerShell({ title, description, canonical, baseUrl, activePath: "__none__", jsonLd: [crumbs.ld, pageLd], extraCss, body, robots, article: articleDates(`/integrations/${MANAGED_AGENTS_SLUG}`) });
 }

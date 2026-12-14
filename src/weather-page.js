@@ -133,7 +133,7 @@ export function weatherCredits(tools) {
   return [...out];
 }
 
-const H2 = 'style="font-weight:700;font-size:var(--fs-2xl);line-height:1.1;letter-spacing:-.02em;margin:0 0 18px;color:var(--ink);"';
+const H2 = 'style="font-weight:700;font-size:var(--fs-2xl);line-height:1.1;letter-spacing:-.02em;margin:0 0 var(--sp-4h);color:var(--ink);"';
 const code = (t) => `<code style="font-family:var(--font-mono);font-size:var(--fs-code-inline);">${esc(t)}</code>`;
 const A = 'style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);"';
 
@@ -189,42 +189,40 @@ export function weatherPage(baseUrl, catalog, { mpp = mppMethodsSummary().enable
 
   const extraCss = `
 .wx-price{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);white-space:nowrap}
-.wx-job{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px;align-items:start;background:var(--card);border:1px solid var(--hairline);border-radius:var(--radius);padding:24px;margin:0 0 14px;scroll-margin-top:90px}
-.wx-job-h{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin:0 0 10px}
+.wx-job{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--sp-6);align-items:start;background:var(--card);border:1px solid var(--hairline);border-radius:var(--radius);padding:var(--sp-5);margin:0 0 var(--sp-3h);scroll-margin-top:90px}
+.wx-job-h{display:flex;justify-content:space-between;align-items:baseline;gap:var(--sp-3);margin:0 0 var(--sp-2)}
 .wx-job h3,.wx-way h3{font-weight:600;font-size:var(--fs-lg);margin:0;color:var(--ink)}
-.wx-ask{font-size:var(--fs-base);line-height:1.55;color:var(--ink);margin:0 0 14px}
+.wx-ask{font-size:var(--fs-base);line-height:1.55;color:var(--ink);margin:0 0 var(--sp-3h)}
 .wx-job .ml-ticks{margin:0}
-.wx-ways{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
-.wx-way{display:flex;flex-direction:column;gap:10px;background:var(--card);border:1px solid var(--hairline);border-radius:var(--radius);padding:20px;min-width:0}
 .wx-way p{font-size:var(--fs-md);line-height:1.55;color:var(--muted);margin:0}
-.wx-groups{columns:2;column-gap:40px}
-.wx-group{break-inside:avoid;margin:0 0 30px}
-.wx-group h3{font-weight:600;font-size:var(--fs-lg);margin:0 0 8px;color:var(--ink)}
-.wx-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;padding:11px 0;border-top:1px solid var(--hairline);text-decoration:none;color:var(--ink)}
+.wx-groups{columns:2;column-gap:var(--sp-7)}
+.wx-group{break-inside:avoid;margin:0 0 var(--sp-6)}
+.wx-group h3{font-weight:600;font-size:var(--fs-lg);margin:0 0 var(--sp-2);color:var(--ink)}
+.wx-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--sp-0h) var(--sp-3);padding:var(--sp-3) 0;border-top:1px solid var(--hairline);text-decoration:none;color:var(--ink)}
 .wx-slug{font-family:var(--font-mono);font-size:var(--fs-sm)}
 .wx-line{grid-column:1/-1;margin:0;font-size:var(--fs-md);line-height:1.5;color:var(--muted)}
 .wx-row:hover .wx-slug{color:var(--accent)}
-@media (max-width:900px){.wx-job,.wx-ways{grid-template-columns:minmax(0,1fr)}.wx-groups{columns:1}}
-@media (max-width:600px){.wx-job{padding:18px 16px;gap:18px}}
+@media (max-width:900px){.wx-job{grid-template-columns:minmax(0,1fr)}.wx-groups{columns:1}}
+@media (max-width:600px){.wx-job{padding:var(--sp-4h) var(--sp-4);gap:var(--sp-4h)}}
 `;
 
-  const section = (id, h, inner) => `<section id="${id}" style="max-width:1180px;margin:0 auto;padding:48px 30px 0;scroll-margin-top:70px;"><h2 ${H2}>${h}</h2>${inner}</section>`;
+  const section = (id, h, inner) => `<section id="${id}" style="max-width:1180px;margin:0 auto;padding:var(--sp-7) var(--sp-6) 0;scroll-margin-top:70px;"><h2 ${H2}>${h}</h2>${inner}</section>`;
   const body = `
 <header style="border-bottom:1px solid var(--hairline);">
-  <div style="max-width:1180px;margin:0 auto;padding:52px 30px 44px;">
+  <div style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-7);">
     ${crumbs.nav}
     <h1 class="ml-h1-display">${lead ? esc(WEATHER_LEAD_HEADING) : "Weather tools for agents"}</h1>
-    <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);margin:0 0 22px;">${lead ? `One call to ${code(lead.tool.slug)} reads the week ahead and the air quality now for up to ${lead.maxSites} sites, scores each 0 to 100 from the signals present (frost, heat, gusts, rain, snow, poor air) and ranks them, at ${esc(lead.price)}. ` : ""}Other weather tools answer one question at a time, from ${esc(floor)}. Pay per call over x402${mpp ? " or MPP" : ""}, with no API key.</p>
-    <div style="display:flex;gap:11px;flex-wrap:wrap;">${lead ? `<a class="btn btn-primary" href="${toolHref(lead.tool)}">Rank your sites</a>` : ""}<a class="btn btn-secondary" href="#tools">See the tools</a></div>
-    <p style="font-size:var(--fs-sm);color:var(--muted);margin:22px 0 0;"><a href="${OPEN_METEO_SITE_URL}" rel="noopener" ${A}>Weather data by Open-Meteo.com</a> (<a href="${CC_BY_4_URL}" rel="noopener license" ${A}>CC BY 4.0</a>)</p>
+    <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);margin:0 0 var(--sp-5);">${lead ? `One call to ${code(lead.tool.slug)} reads the week ahead and the air quality now for up to ${lead.maxSites} sites, scores each 0 to 100 from the signals present (frost, heat, gusts, rain, snow, poor air) and ranks them, at ${esc(lead.price)}. ` : ""}Other weather tools answer one question at a time, from ${esc(floor)}. Pay per call over x402${mpp ? " or MPP" : ""}, with no API key.</p>
+    <div style="display:flex;gap:var(--sp-3);flex-wrap:wrap;">${lead ? `<a class="btn btn-primary" href="${toolHref(lead.tool)}">Rank your sites</a>` : ""}<a class="btn btn-secondary" href="#tools">See the tools</a></div>
+    <p style="font-size:var(--fs-sm);color:var(--muted);margin:var(--sp-5) 0 0;"><a href="${OPEN_METEO_SITE_URL}" rel="noopener" ${A}>Weather data by Open-Meteo.com</a> (<a href="${CC_BY_4_URL}" rel="noopener license" ${A}>CC BY 4.0</a>)</p>
   </div>
 </header>
 ${jobs.length ? section("jobs", "Jobs an agent can run today", jobs.map(jobHtml).join("\n")) : ""}
-${ways.length ? section("call", "Call them", `<div class="wx-ways">${ways.map((w) => `<div class="wx-way"><h3>${w.h}</h3><p>${w.p}</p>${codeBlock(w.code, { name: w.name, wrap: true, style: "margin:auto 0 0" })}</div>`).join("")}</div>
-  <p class="ml-measure" style="font-size:var(--fs-md);line-height:1.6;color:var(--muted);margin:16px 0 0;">${esc(failedCallFootnote())}</p>`) : ""}
+${ways.length ? section("call", "Call them", `<div class="wx-ways ml-grid ml-grid-wide">${ways.map((w) => `<div class="wx-way ml-card"><h3>${w.h}</h3><p>${w.p}</p>${codeBlock(w.code, { name: w.name, wrap: true, style: "margin:auto 0 0" })}</div>`).join("")}</div>
+  <p class="ml-measure" style="font-size:var(--fs-md);line-height:1.6;color:var(--muted);margin:var(--sp-4) 0 0;">${esc(failedCallFootnote())}</p>`) : ""}
 ${section("tools", "The weather tools", `<div class="wx-groups">${WEATHER_GROUPS.map(groupHtml).join("")}</div>`)}
-${section("limits", "What it does not do", `<ul class="ml-measure" style="margin:0;padding-left:20px;font-size:var(--fs-base);line-height:1.6;color:var(--muted);">${limits.map((l) => `<li style="margin:0 0 8px;">${l}</li>`).join("")}</ul>`)}
-<section id="credit" style="max-width:1180px;margin:0 auto;padding:48px 30px 56px;"><h2 ${H2}>Data credit</h2>
+${section("limits", "What it does not do", `<ul class="ml-measure" style="margin:0;padding-left:var(--sp-4h);font-size:var(--fs-base);line-height:1.6;color:var(--muted);">${limits.map((l) => `<li style="margin:0 0 var(--sp-2);">${l}</li>`).join("")}</ul>`)}
+<section id="credit" style="max-width:1180px;margin:0 auto;padding:var(--sp-7) var(--sp-6) var(--sp-8);"><h2 ${H2}>Data credit</h2>
   <p class="ml-measure" style="font-size:var(--fs-sm);line-height:1.6;color:var(--muted);margin:0;">${esc(OPEN_METEO_ATTRIBUTION)} ${weatherCredits(tools).map(esc).join(" ")} US alerts and ${code("weather-forecast")} read the National Weather Service. Each answer carries its own credit.</p>
 </section>
 ${ledgerFooterCompact()}`;

@@ -365,19 +365,19 @@ export const LEARN_BY_GLOSSARY_ID = Object.fromEntries(LEARN.map((l) => [l.gloss
 const LEARN_CSS = `
 .lp-body{max-width:780px}
 .lp-body p,.lp-body li{font-size:var(--fs-lg);line-height:1.7;color:var(--muted)}
-.lp-body p{margin:0 0 16px}
-.lp-body ul,.lp-body ol{padding-left:22px;margin:0 0 18px}
-.lp-body li{margin:0 0 8px}
-.lp-body h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-2xl);letter-spacing:-.02em;margin:38px 0 14px;color:var(--ink)}
+.lp-body p{margin:0 0 var(--sp-4)}
+.lp-body ul,.lp-body ol{padding-left:var(--sp-5);margin:0 0 var(--sp-4h)}
+.lp-body li{margin:0 0 var(--sp-2)}
+.lp-body h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-2xl);letter-spacing:-.02em;margin:var(--sp-7) 0 var(--sp-3h);color:var(--ink)}
 .lp-body code{font-family:var(--font-mono);font-size:var(--fs-code-inline);color:var(--ink)}
 .lp-body strong{color:var(--ink)}
-.lp-links a{color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent)}
+.lp-links a{color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent)}p.lp-links a{white-space:nowrap}
 `;
 
 function renderBlock(b) {
   if (typeof b === "function") return renderBlock(b());
   if (typeof b === "string") return b;
-  if (b && b.code) return codeBlock(`<code>${esc(b.code)}</code>`, { html: true, style: "margin:0 0 18px" });
+  if (b && b.code) return codeBlock(`<code>${esc(b.code)}</code>`, { html: true, style: "margin:0 0 var(--sp-4h)" });
   return "";
 }
 
@@ -412,8 +412,8 @@ export function learnPage(baseUrl, slug) {
   <article class="ml-col ml-col-1000">
     ${crumbs.nav}
     <h1 class="ml-h1-display" style="max-width:860px;">${esc(l.term)}</h1>
-    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--ink);margin:0 0 8px;max-width:780px;">${esc(l.summary)}</p>
-    ${l.guide ? `<p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 8px;max-width:780px;">For an explainer on ${esc(l.guide[1])}, read ${guideLink(GUIDE_EXPLAINERS[l.guide[0]], esc(l.guide[2]))} on ${GUIDE_SITE_NAME}.</p>` : ""}
+    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--ink);margin:0 0 var(--sp-2);max-width:var(--measure);">${esc(l.summary)}</p>
+    ${l.guide ? `<p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-2);max-width:var(--measure);">For an explainer on ${esc(l.guide[1])}, read ${guideLink(GUIDE_EXPLAINERS[l.guide[0]], esc(l.guide[2]))} on ${GUIDE_SITE_NAME}.</p>` : ""}
     <div class="lp-body">
 ${sections}
       <h2>Related</h2>
@@ -436,16 +436,16 @@ export function learnIndex(baseUrl) {
     name: "Learn",
     itemListElement: LEARN.map((l, i) => ({ "@type": "ListItem", position: i + 1, url: `${baseUrl}/learn/${l.slug}`, name: l.term })),
   };
-  const cards = LEARN.map((l) => `<a href="/learn/${l.slug}" style="display:block;border:1px solid var(--hairline);background:var(--card);padding:20px 22px;text-decoration:none;color:var(--ink);border-radius:var(--radius);">
-      <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);margin:0 0 8px;">${esc(l.term)}</h2>
+  const cards = LEARN.map((l) => `<a href="/learn/${l.slug}" class="ml-card">
+      <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);margin:0 0 var(--sp-2);">${esc(l.term)}</h2>
       <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0;">${esc(l.summary)}</p>
     </a>`).join("\n");
   const body = `
-  <section style="max-width:1180px;margin:0 auto;padding:52px 30px 64px;">
+  <section style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-8);">
     ${crumbs.nav}
     <h1 class="ml-h1-display">How agents pay for APIs</h1>
-    <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);max-width:720px;margin:0 0 34px;">Six explainers, each with a working example. For one-paragraph definitions of every term, see the <a href="/glossary" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">glossary</a>; to wire payments into a framework, see <a href="/integrations" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">integrations</a>. For an explainer on x402 and MPP, read ${guideLink(GUIDE_SITE, GUIDE_SITE_NAME)}.</p>
-    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px;">
+    <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-6);">Six explainers, each with a working example. For one-paragraph definitions of every term, see the <a href="/glossary" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">glossary</a>; to wire payments into a framework, see <a href="/integrations" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">integrations</a>. For an explainer on x402 and MPP, read ${guideLink(GUIDE_SITE, GUIDE_SITE_NAME)}.</p>
+    <div class="lr-cards ml-grid ml-grid-2">
 ${cards}
     </div>
   </section>

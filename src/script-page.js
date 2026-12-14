@@ -139,7 +139,7 @@ export function scriptPage(baseUrl, catalog = null) {
   const has = (slug) => Boolean(priceOf(catalog, slug));
   // A snippet spans the column, as the error table does; at the prose measure it
   // stopped 300px short of the table beside it and wrapped lines it had room for.
-  const block = (id, label) => `<div data-snippet="${id}">${codeBlock(s[id], { label, wrap: true, style: "margin:0 0 22px" })}</div>`;
+  const block = (id, label) => `<div data-snippet="${id}">${codeBlock(s[id], { label, wrap: true, style: "margin:0 0 var(--sp-5)" })}</div>`;
   const toolLine = `The examples call ${link(`/tools/${SCRIPT_EXAMPLE_SLUG}`, code(SCRIPT_EXAMPLE_SLUG))}${price ? ` (${esc(price)} a call)` : ""}. Every paid tool is called the same way; ${link("/api/pricing", "/api/pricing")} lists them.`;
 
   const error = (what, status, body, money) => row([td(`<strong style="color:var(--ink);font-weight:600;">${what}</strong>`), td(code(status)), td(body), td(money)]);
@@ -153,7 +153,7 @@ export function scriptPage(baseUrl, catalog = null) {
   ].join(""), "sc-scroll");
 
   const body = `
-<div style="max-width:1180px;margin:0 auto;padding:50px 30px 0;">
+<div style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
   ${crumbs.nav}
   <h1 class="ml-h1-display">Call a paid tool from a script</h1>
   ${p(toolLine)}
@@ -209,6 +209,6 @@ ${ledgerFooterCompact()}`;
 
   return ledgerShell({
     title, description, canonical, baseUrl, activePath: "/docs", jsonLd: [crumbs.ld], body, alternates: markdownAlternate(baseUrl, SCRIPT_PAGE_PATH),
-    extraCss: ".sc-scroll{overflow-x:auto;max-width:100%;margin:0 0 22px}.sc-scroll table{min-width:720px}main [id]{scroll-margin-top:90px}",
+    extraCss: ".sc-scroll{overflow-x:auto;max-width:100%;margin:0 0 var(--sp-5)}.sc-scroll table{min-width:720px}main [id]{scroll-margin-top:90px}",
   });
 }

@@ -68,16 +68,15 @@ export function examplesJsonLd(baseUrl) {
 /** CSS for the #examples section (appended to the docs page's extraCss). */
 export const EXAMPLES_SECTION_CSS = `
   #examples { scroll-margin-top: 110px; }
-  .ex-grid { display:grid;grid-template-columns:minmax(0,1fr);gap:14px;margin:0 0 44px; }
-  .ex-card { background:var(--card);border:1px solid var(--hairline);padding:18px 20px;border-radius:var(--radius); }
-  .ml-docs-main .ex-card h3 { font-family:var(--font-body);font-weight:600;font-size:var(--fs-lg);line-height:1.3;margin:0 0 8px;color:var(--ink); }
-  .ml-docs-main .ex-card p { font-size:var(--fs-md);line-height:1.55;color:var(--muted);margin:0 0 10px; }
+  .ex-grid { margin:0 0 var(--sp-7); }
+  .ml-docs-main .ex-card h3 { font-family:var(--font-body);font-weight:600;font-size:var(--fs-lg);line-height:1.3;margin:0 0 var(--sp-2);color:var(--ink); }
+  .ml-docs-main .ex-card p { font-size:var(--fs-md);line-height:1.55;color:var(--muted);margin:0 0 var(--sp-2); }
   .ml-docs-main .ex-card p:last-child { margin-bottom:0; }
   .ex-label { color:var(--ink);font-weight:600; }
   .ex-price { color:var(--accent);font-family:var(--font-mono);font-size:var(--fs-sm);font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap; }
-  .ex-parts { display:flex;flex-wrap:wrap;gap:2px 0;margin-top:2px;color:var(--faint);font-family:var(--font-mono);font-size:var(--fs-xs);font-variant-numeric:tabular-nums; }
-  .ex-parts > span { white-space:nowrap; }
-  .ex-parts > span + span::before { content:"+";padding:0 8px; }
+  .ex-parts { display:block;text-wrap:balance;margin-top:var(--sp-0h);color:var(--faint);font-family:var(--font-mono);font-size:var(--fs-xs);font-variant-numeric:tabular-nums; }
+  .ex-parts > span { display:inline-block;white-space:nowrap; }
+  .ex-parts > span + span::before { content:"+";padding:0 var(--sp-2); }
   .ex-tool { color:var(--ink);font-family:var(--font-mono);font-size:var(--fs-sm);white-space:nowrap; }`;
 
 // "$0.42 per day (20 x render at $0.01 + ...)": the total in the accent, the
@@ -96,7 +95,7 @@ export function examplesSectionHtml(catalog = {}) {
     const cost = useCaseCost(uc, catalog);
     const tools = uc.calls.map(([slug]) => `<a href="/tools/${esc(slug)}" class="ex-tool">${esc(slug)}</a>`).join(", ");
     return `
-        <div class="ex-card">
+        <div class="ex-card ml-card">
           <h3>${esc(uc.title)}</h3>
           <p>${esc(uc.story)}</p>
           <p><span class="ex-label">Tools:</span> ${tools}</p>
@@ -105,9 +104,9 @@ export function examplesSectionHtml(catalog = {}) {
   }).join("");
   return `<!-- EXAMPLES -->
       <section>
-      <h2 id="examples" style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-2xl);letter-spacing:-.02em;margin:0 0 10px;">Examples.</h2>
+      <h2 id="examples" style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-2xl);letter-spacing:-.02em;margin:0 0 var(--sp-2);">Examples.</h2>
       <details class="doc-more"><summary>${esc(String(USE_CASES.length))} tasks, their calls and their costs</summary>
-      <div class="ex-grid">${cards}
+      <div class="ex-grid ml-grid ml-grid-2">${cards}
       </div>
       </details>
       </section>

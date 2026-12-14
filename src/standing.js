@@ -87,10 +87,10 @@ export function standingBand({ sellers, listings, settled, rails, x402Rails, tem
   const railText = railCountLabel({ rails, x402Rails, tempo });
   if (railText) bits.push(railText);
   return `
-<section style="max-width:1180px;margin:0 auto;padding:22px 30px 0;">
-  <div style="border:1px solid var(--hairline);border-left:3px solid var(--accent);background:var(--card);padding:18px 22px;border-radius:var(--radius);">
-    <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0;max-width:900px;">
-      <span style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.1em;color:var(--accent);display:block;margin-bottom:6px;">${esc(eyebrow)}</span>
+<section style="max-width:1180px;margin:0 auto;padding:var(--sp-5) var(--sp-6) 0;">
+  <div style="border:1px solid var(--hairline);border-left:3px solid var(--accent);background:var(--card);padding:var(--sp-4h) var(--sp-5);border-radius:var(--radius);">
+    <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0;max-width:var(--measure);">
+      <span style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.1em;color:var(--accent);display:block;margin-bottom:var(--sp-1);">${esc(eyebrow)}</span>
       ${esc(bits.join(" · "))}. We index this market, we are not trying to be it.
       The leaderboard on this site ranks other sellers and leaves the host out of every count, because an index that ranks itself first proves nothing.
     </p>

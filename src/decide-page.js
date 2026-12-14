@@ -5,7 +5,7 @@
 // read from the decide config (src/decide/config.js), never typed here, so
 // the page cannot drift from what the 402 charges. Rendered only when the
 // decide tools are in the catalog (the route 404s otherwise).
-import { ledgerShell, ledgerFooterCompact, esc, codeBlock, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, codeBlock, breadcrumbTrail, HOME_CRUMB, sepRowCss } from "./ledger-chrome.js";
 import { decideConfig } from "./decide/config.js";
 import { x402RailsFor } from "./rails.js";
 
@@ -52,18 +52,22 @@ export function decidePage(baseUrl, catalog) {
   const execRailNames = execDef ? x402RailsFor(execDef).map((r) => r.name) : [];
   const execPaidOn = execRailNames.length ? ` A run through Agent402 is paid on ${execRailNames.length === 1 ? execRailNames[0] : `${execRailNames.slice(0, -1).join(", ")} or ${execRailNames.at(-1)}`}.` : "";
 
+  // Each answer is at most three short sentences, identifiers in code; the
+  // mechanics live on the docs page each one links (/docs/Decide).
+  const code = (t) => `<code>${esc(t)}</code>`;
+  const more = (anchor) => ` <a href="/docs/Decide#${anchor}">More in the docs</a>.`;
   const faqs = [
-    { q: "What does a decision return?", a: `A plan: each step names its tool, endpoint, price, input params that validate against that tool's schema, and fallbacks. Plus a cost and latency estimate, a confidence score, and any needs no indexed tool covers (gaps). Depth "full" adds a compiled prompt an agent can run as is.` },
-    { q: "How are Agent402's own tools ranked?", a: `By the same formula as every other seller's, with the same weights: fit to the step, observed reliability, price, schema quality and a freshness pass mark. The formula has no term for who sells a tool, the model that judges fit sees the same bounded description for every tool, and every tool in a plan carries firstParty, so you always see whose it is.` },
-    { q: "Which outside sellers can appear?", a: `Outside x402 sellers (including sellers that also accept MPP) whose route answered a live 402 within the last ${liveDays} days and whose input schema is known. Anything the index cannot cover is listed in gaps.` },
-    { q: "Can a step use what an earlier step returned?", a: "Yes. When a later step needs a value an earlier step produces (the address an ENS lookup resolved, say), the plan writes {{step N}} for it and lists that step in dependsOn; when the field has another name (a lookup that returns ticker for a symbol input), it writes {{step N.field}}. Run through POST /api/decide/execute, Agent402 fills it in from the earlier step's answer: the named field, a field with the parameter's name, or the one address or IP it returned. A value it cannot name without guessing skips that step, and nothing is paid for it." },
-    { q: "How is a plan built?", a: "A base planner builds every plan: it splits the task into steps, retrieves and judges candidate tools, ranks them, and fills params. For a plan or full decision, a small model call then looks at the task and the base plan and may pick one specialized planner for the task's kind: chained lookups, on-chain addresses and chains, market data over a range, research with sources, or media with a format. Each one changes a single part of planning (the steps, the params, or which step a value comes from) and leaves retrieval and ranking to the same formula as the base. Its plan is served only when it is no worse than the base plan on gaps, runnable steps, params that validate and step links; otherwise, and whenever the pick is unsure, the base plan is served. The decision names the planner that built it in harness.id." },
-    { q: "Can execute run a free plan sketch?", a: "Yes. /api/find and /api/route answer a multi-step task with a free sketch: one tool per step, chosen by keyword, no model. Send its execute body (the step slugs and your inputs for step 1) to POST /api/decide/execute and Agent402 runs them at list price; each later step takes its one required input from the step before, and steps that take nothing from each other run side by side. A paid decision adds judged fit, fallbacks, filled params and the credit." },
-    { q: "Can I reuse a plan and still get better tools?", a: `Yes. A decisionId is kept 30 days: POST /api/decide/execute with it runs the same plan again. Add replan: true and the saved task is planned again with its constraints and depth before the run, on current prices and reliability, for the decision price at that depth (${usd(p.quick)} to ${usd(p.full)}) added to the run's quote. The answer's replanned field gives the new decisionId and each step whose tool, seller or price changed, or unchanged: true. If the re-plan cannot run, the saved plan runs and the re-plan price is unspent: not charged on an upto payment, repaid on chain on an exact one.` },
-    { q: "How does the credit work?", a: `A decision paid with a wallet returns its fee as a credit worth ${c.credit.percentOfFee}% of it, valid ${c.credit.ttlHours} hours, toward running that plan with POST /api/decide/execute. Budget a run does not spend is never kept as credit. The 402 lists upto first: sign the budget as a ceiling and you are charged only what was spent. Exact is priced at the plan's listed step prices, and any part a run does not spend is repaid on chain to the paying wallet. A decision paid with prepaid credits or a card earns no credit.` },
-    { q: "What does running a plan cost?", a: `Our tools at list price. Outside tools at the seller's price plus a ${c.resaleMarginPct}% markup: we buy the result from the seller and sell it to you.${execPaidOn} Spend stops at your budget, fallbacks run in order, and a run where no step succeeds is not charged on x402. The separate route-and-execute call (/api/route/execute) charges one flat price per tier instead, which covers the seller's price up to that tier's limit. On either path the buyer pays; the seller is paid its own price and is never charged.` },
+    { q: "What does a decision return?", a: `A plan: each step names its tool, endpoint, price, fallbacks and input params that validate against the tool's schema. It adds a cost and latency estimate, a confidence score, and the needs no indexed tool covers (${code("gaps")}). Depth ${code("full")} adds a compiled prompt an agent can run as is.` },
+    { q: "How are Agent402's own tools ranked?", a: `By the same formula and weights as every other seller's: fit, observed reliability, price, schema quality and a freshness pass mark. The formula has no term for who sells a tool, and the model that judges fit sees the same bounded description for every tool. Every tool in a plan carries ${code("firstParty")}, so you always see whose it is.` },
+    { q: "Which outside sellers can appear?", a: `Outside x402 sellers, including sellers that also accept MPP, whose route answered a live 402 within the last ${liveDays} days and whose input schema is known. Anything the index cannot cover is listed in ${code("gaps")}.` },
+    { q: "Can a step use what an earlier step returned?", a: `Yes. The plan writes ${code("{{step N}}")} or ${code("{{step N.field}}")} for the value and lists that step in ${code("dependsOn")}. Run through ${code("POST /api/decide/execute")}, Agent402 fills it in, and a value it cannot name without guessing skips the step unpaid.${more("what-a-plan-contains")}` },
+    { q: "How is a plan built?", a: `A base planner splits the task into steps, judges and ranks candidate tools, and fills params. For a plan or full decision, a small model may pick one specialized planner for the task's kind; its plan is served only when it is no worse than the base plan. The decision names its planner in ${code("harness.id")}.${more("how-a-plan-is-built")}` },
+    { q: "Can execute run a free plan sketch?", a: `Yes. ${code("/api/find")} and ${code("/api/route")} answer a multi-step task with a free sketch: one tool per step, chosen by keyword, no model. Send its execute body to ${code("POST /api/decide/execute")} and Agent402 runs it at list price; a paid decision adds judged fit, fallbacks, filled params and the credit.${more("what-a-plan-contains")}` },
+    { q: "Can I reuse a plan and still get better tools?", a: `Yes. A ${code("decisionId")} is kept 30 days, and ${code("POST /api/decide/execute")} with it runs the plan again. Add ${code("replan: true")} to plan the saved task again on current prices and reliability, for the decision price at that depth (${usd(p.quick)} to ${usd(p.full)}) added to the run's quote. If the re-plan cannot run, the saved plan runs and the re-plan price is unspent: not charged on ${code("upto")}, repaid on chain on ${code("exact")}.${more("what-a-plan-contains")}` },
+    { q: "How does the credit work?", a: `A decision paid with a wallet returns its fee as a ${c.credit.percentOfFee}% credit, valid ${c.credit.ttlHours} hours, toward running that plan with ${code("POST /api/decide/execute")}. Budget a run does not spend is never kept as credit. On ${code("upto")} you are charged only what was spent; on ${code("exact")} the unspent part is repaid on chain to the paying wallet. A decision paid with prepaid credits or a card earns no credit.${more("running-a-plan-through-agent402")}` },
+    { q: "What does running a plan cost?", a: `Our tools at list price, and outside tools at the seller's price plus a ${c.resaleMarginPct}% markup: we buy the result and sell it to you.${execPaidOn} Spend stops at your budget, fallbacks run in order, and a run where no step succeeds is not charged on x402. The separate route-and-execute call (${code("/api/route/execute")}) charges one flat price per tier instead, which covers the seller's price up to that tier's limit; the seller is paid its own price and is never charged.` },
   ];
-  const faqLd = { "@type": "FAQPage", mainEntity: faqs.map((f) => ({ "@type": "Question", name: f.q, acceptedAnswer: { "@type": "Answer", text: f.a } })) };
+  const faqLd = { "@type": "FAQPage", mainEntity: faqs.map((f) => ({ "@type": "Question", name: f.q, acceptedAnswer: { "@type": "Answer", text: f.a.replace(/<[^>]+>/g, "").replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&") } })) };
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Decide", "/decide"]]);
   const productLd = { "@type": "Product", name: "Agent402 Decide", description, url: canonical,
     offers: { "@type": "AggregateOffer", priceCurrency: "USD", lowPrice: String(p.quick), highPrice: String(p.full), offerCount: 3 } };
@@ -71,77 +75,81 @@ export function decidePage(baseUrl, catalog) {
   const extraCss = `
 /* One column: the hero's text, then the call and the plan across the width. Side by
    side, the text stood beside a plan four times its height and left a blank column. */
-.dc-hero{display:grid;grid-template-columns:minmax(0,1fr);gap:30px;align-items:start}
-.dc-hero-text > p{max-width:760px}
-.dc-steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
-.dc-depths{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
-.dc-card{background:var(--card);border:1px solid var(--hairline);padding:20px 22px;border-radius:var(--radius);}
-.dc-card h3{font-size:var(--fs-lg);font-weight:600;margin:0 0 8px;color:var(--ink)}
-.dc-card p{font-size:var(--fs-md);line-height:1.55;color:var(--muted);margin:0}
-.dc-num{font-family:var(--font-mono);font-size:var(--fs-xs);letter-spacing:.14em;text-transform:uppercase;color:var(--accent);margin-bottom:10px}
-.dc-price{font-family:var(--font-mono);font-size:var(--fs-xl);letter-spacing:-.02em;color:var(--ink);margin:6px 0 10px}
-.dc-h2{font-weight:700;font-size:var(--fs-2xl);line-height:1.05;letter-spacing:-.025em;margin:0 0 12px;color:var(--ink)}
-.dc-lede{font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0 0 22px;max-width:720px}
-.dc-route{display:grid;grid-template-columns:70px minmax(0,1fr) auto;gap:4px 14px;padding:12px 18px}
-@media (max-width:900px){.dc-steps,.dc-depths{grid-template-columns:minmax(0,1fr)}}
+.dc-hero{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--sp-6);align-items:start}
+.dc-hero-text > p{max-width:var(--measure)}
+/* Card grids span the column; a card's heading stays on one line (the grid drops to two columns first). */
+.dc-card h3{white-space:nowrap}
+.dc-faq{border-top:1px solid var(--hairline);padding:var(--sp-4) 0;max-width:var(--measure)}
+.dc-faq > summary{font-weight:600;font-size:var(--fs-lg);cursor:pointer;color:var(--ink)}
+.dc-faq > p{font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:var(--sp-2) 0 0}
+.dc-num{font-family:var(--font-mono);font-size:var(--fs-xs);letter-spacing:.14em;text-transform:uppercase;color:var(--accent);margin-bottom:var(--sp-2)}
+.dc-price{font-family:var(--font-mono);font-size:var(--fs-xl);letter-spacing:-.02em;color:var(--ink);margin:var(--sp-1) 0 var(--sp-2)}
+.dc-h2{font-weight:700;font-size:var(--fs-2xl);line-height:1.05;letter-spacing:-.025em;margin:0 0 var(--sp-3);color:var(--ink)}
+.dc-lede{font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-5);max-width:var(--measure)}
+.dc-route{display:grid;grid-template-columns:70px minmax(0,1fr) auto;gap:var(--sp-1) var(--sp-3h);padding:var(--sp-3) var(--sp-4h)}
+.dc-meta{display:flex;flex-wrap:wrap;color:var(--faint)}
+.dc-meta>span{white-space:nowrap}
+${sepRowCss(".dc-meta", 6)}
+.dc-faq > summary{text-wrap:pretty}
+@media (max-width:600px){.dc-card h3{white-space:normal}}
 /* On a phone the MCP name and price take a line of their own under the route. */
 @media (max-width:600px){.dc-route{grid-template-columns:56px minmax(0,1fr)}.dc-route > span:last-child{grid-column:2}}
 `;
   const sec = (inner, pad = "56px 30px 0") => `<section style="max-width:1180px;margin:0 auto;padding:${pad};">${inner}</section>`;
 
   const steps = [
-    ["01 · Index", "This catalog and outside sellers", `This catalog plus outside x402 sellers, each with its price, rails, chains and input schema. Outside tools need a live 402 in the last ${liveDays} days.`],
-    ["02 · Rank", "One formula for every seller", "Fit to the job, observed reliability, price, schema quality and a freshness pass mark, with the same weights for every tool and no term for who sells it."],
-    ["03 · Plan", "Steps you can call", "The job split into steps, each with a primary tool and fallbacks, params that validate against the tool's schema, and a cost and latency estimate. Gaps are named."],
-    ["04 · Run", "Yourself, or through us", `Call the plan directly, or send it to /api/decide/execute. Outside steps are bought from the seller and resold at the seller's price plus a ${c.resaleMarginPct}% markup, and a decision paid with a wallet returns its fee as credit.`],
+    ["01 · Index", "Every seller, indexed", `This catalog plus outside x402 sellers, each with its price, rails, chains and input schema. An outside tool needs a live 402 in the last ${liveDays} days.`],
+    ["02 · Rank", "One formula for all", "Fit to the job, observed reliability, price, schema quality and a freshness pass mark. The same weights for every tool, and no term for who sells it."],
+    ["03 · Plan", "Steps you can call", "The job split into steps, each with a primary tool, fallbacks and params that validate. A cost and latency estimate comes with it, and gaps are named."],
+    ["04 · Run", "Yourself or through us", `Call the plan yourself, or send it to /api/decide/execute. Outside steps resell at the seller's price plus ${c.resaleMarginPct}%, and a wallet-paid fee returns as credit.`],
   ];
   const depths = [
     ["quick", p.quick, "The single best tool for the whole job, with fallbacks."],
-    ["plan", p.plan, "The job split into steps, each with a primary tool, fallbacks, dependencies and params filled from your task."],
-    ["full", p.full, "The plan plus a compiled prompt an agent can run as is, with more time to plan."],
+    ["plan", p.plan, "The job in steps: a tool, fallbacks, links and filled params for each."],
+    ["full", p.full, "The plan plus a compiled prompt an agent can run as is."],
   ];
 
   const body = `
 <header style="border-bottom:1px solid var(--hairline);">
-  <div style="max-width:1180px;margin:0 auto;padding:52px 30px 44px;">
+  <div style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-7);">
     ${crumbs.nav}
     <div class="dc-hero">
       <div class="dc-hero-text">
         <div class="dc-num">Agent402 Decide</div>
         <h1 class="ml-h1-display">A plan for any job</h1>
-        <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);margin:0 0 18px;">One paid call returns a call-ready plan over this catalog and outside x402 sellers with a recently verified 402: which tools, in what order, with fallbacks and params that validate. Run it yourself, or have Agent402 run it and the fee comes back as credit.</p>
-        <p style="font-size:var(--fs-md);line-height:1.6;color:var(--muted);margin:0 0 22px;">${usd(p.quick)} to ${usd(p.full)} per decision, paid per request in USDC over <a href="/what-is-x402" style="color:var(--ink);">x402</a> or <a href="/what-is-mpp" style="color:var(--ink);">MPP</a>.</p>
-        <div style="display:flex;gap:11px;flex-wrap:wrap;">
+        <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);margin:0 0 var(--sp-4h);">One paid call plans the job over this catalog and recently verified outside x402 sellers. Run the plan yourself, or have Agent402 run it and get the fee back as credit.</p>
+        <p style="font-size:var(--fs-md);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-5);">${usd(p.quick)} to ${usd(p.full)} per decision, paid per request in USDC over <a href="/what-is-x402" style="color:var(--ink);">x402</a> or <a href="/what-is-mpp" style="color:var(--ink);">MPP</a>.</p>
+        <div style="display:flex;gap:var(--sp-3);flex-wrap:wrap;">
           <a class="btn btn-primary" href="#connect">Add to your agent →</a>
           <a class="btn btn-secondary" href="/docs#decide">Docs</a>
         </div>
       </div>
       <div>
-        <div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.1em;text-transform:uppercase;color:var(--faint);margin-bottom:8px;">the call</div>
+        <div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.1em;text-transform:uppercase;color:var(--faint);margin-bottom:var(--sp-2);">the call</div>
         ${codeBlock(curl, { name: "the call", style: "margin:0" })}
-        <div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.1em;text-transform:uppercase;color:var(--faint);margin:16px 0 8px;">the plan (abridged)</div>
+        <div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.1em;text-transform:uppercase;color:var(--faint);margin:var(--sp-4) 0 var(--sp-2);">the plan (abridged)</div>
         ${codeBlock(example, { name: "the plan", style: "margin:0" })}
       </div>
     </div>
   </div>
 </header>
-${sec(`<h2 class="dc-h2">How it decides.</h2><p class="dc-lede">A plan is only useful if you can trust why each tool is in it, so every step says why, every tool says whose it is, and the scoring is the same for everyone.</p>
-  <div class="dc-steps">${steps.map(([n, h, t]) => `<div class="dc-card"><div class="dc-num">${esc(n)}</div><h3>${esc(h)}</h3><p>${esc(t)}</p></div>`).join("")}</div>`)}
-${sec(`<h2 class="dc-h2">Three depths.</h2><p class="dc-lede">Priced by how much of the plan you want. Each decision's fee returns as a ${c.credit.percentOfFee}% credit, valid ${c.credit.ttlHours} hours, toward running it.</p>
-  <div class="dc-depths">${depths.map(([d, pr, t]) => `<div class="dc-card"><div class="dc-num">depth "${esc(d)}"</div><div class="dc-price">${usd(pr)}</div><p>${esc(t)}</p></div>`).join("")}</div>`)}
-${sec(`<div style="background:var(--panel);border:1px solid var(--hairline);padding:40px;border-radius:var(--radius);">
+${sec(`<h2 class="dc-h2">How it decides.</h2><p class="dc-lede">Every step says why its tool is there, and every tool says whose it is.</p>
+  <div class="dc-steps ml-grid ml-grid-4">${steps.map(([n, h, t]) => `<div class="dc-card ml-card"><div class="dc-num">${esc(n)}</div><h3>${esc(h)}</h3><p>${esc(t)}</p></div>`).join("")}</div>`)}
+${sec(`<h2 class="dc-h2">Three depths.</h2><p class="dc-lede">Priced by depth; the fee comes back as a ${c.credit.percentOfFee}% credit for ${c.credit.ttlHours} hours.</p>
+  <div class="dc-depths ml-grid">${depths.map(([d, pr, t]) => `<div class="dc-card ml-card"><div class="dc-num">depth "${esc(d)}"</div><div class="dc-price">${usd(pr)}</div><p>${esc(t)}</p></div>`).join("")}</div>`)}
+${sec(`<div style="background:var(--panel);border:1px solid var(--hairline);padding:var(--sp-7);border-radius:var(--radius);">
   <h2 class="dc-h2" style="color:var(--on-panel);">How a plan is priced.</h2>
-  <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 14px;max-width:760px;">Our tools and every outside seller's are scored on the same five signals with the same weights, and the formula has no term for who sells a tool. The model that judges fit sees the same bounded description for every tool, and every tool in a plan carries <code>firstParty</code>, so the source is disclosed.</p>
-  <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0;max-width:760px;">What we charge is on the page: the decision fee by depth, our tools at list price when a plan runs through us, and outside tools at the seller's price plus a disclosed ${c.resaleMarginPct}% markup. Reliability counts what we observe, one observation per payer per day, and reports through <code>/api/decide/feedback</code> can move a tool only within a bounded range.</p>
+  <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 var(--sp-3h);max-width:var(--measure);">Our tools and every outside seller's are scored on the same five signals with the same weights, and the formula has no term for who sells a tool. The model that judges fit sees the same bounded description for every tool, and every tool in a plan carries <code>firstParty</code>, so the source is disclosed.</p>
+  <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0;max-width:var(--measure);">What we charge is on the page: the decision fee by depth, our tools at list price when a plan runs through us, and outside tools at the seller's price plus a disclosed ${c.resaleMarginPct}% markup. Reliability counts what we observe, one observation per payer per day, and reports through <code>/api/decide/feedback</code> can move a tool only within a bounded range.</p>
 </div>`)}
 ${sec(`<div id="connect"><h2 class="dc-h2">Connect.</h2><p class="dc-lede">Three routes, the same on every surface.</p>
   <div style="border:1px solid var(--hairline);background:var(--card);font-family:var(--font-mono);font-size:var(--fs-sm);border-radius:var(--radius);">
-    <div class="dc-route" style="border-bottom:1px solid var(--hairline);"><span style="color:var(--accent);font-weight:700;">POST</span><span>/api/decide</span><span style="color:var(--faint);">MCP: decide.plan · ${usd(p.quick)}-${usd(p.full)}</span></div>
-    <div class="dc-route" style="border-bottom:1px solid var(--hairline);"><span style="color:var(--accent);font-weight:700;">POST</span><span>/api/decide/execute</span><span style="color:var(--faint);">MCP: decide.execute · plan budget less credit</span></div>
-    <div class="dc-route"><span style="color:var(--accent);font-weight:700;">POST</span><span>/api/decide/feedback</span><span style="color:var(--faint);">MCP: decide.feedback · free</span></div>
+    <div class="dc-route" style="border-bottom:1px solid var(--hairline);"><span style="color:var(--accent);font-weight:700;">POST</span><span>/api/decide</span><span class="dc-meta"><span>MCP: decide.plan</span><span>${usd(p.quick)}-${usd(p.full)}</span></span></div>
+    <div class="dc-route" style="border-bottom:1px solid var(--hairline);"><span style="color:var(--accent);font-weight:700;">POST</span><span>/api/decide/execute</span><span class="dc-meta"><span>MCP: decide.execute</span><span>plan budget less credit</span></span></div>
+    <div class="dc-route"><span style="color:var(--accent);font-weight:700;">POST</span><span>/api/decide/feedback</span><span class="dc-meta"><span>MCP: decide.feedback</span><span>free</span></span></div>
   </div>
-  ${codeBlock(`claude mcp add --transport http -s user agent402 ${baseUrl}/mcp`, { name: "the install command", style: "margin:14px 0 0" })}</div>`)}
-${sec(`<h2 class="dc-h2">Questions.</h2>${faqs.map((f) => `<details style="border-top:1px solid var(--hairline);padding:16px 0;"><summary class="ml-tap" style="font-weight:600;font-size:var(--fs-lg);cursor:pointer;color:var(--ink);">${esc(f.q)}</summary><p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:10px 0 0;max-width:760px;">${esc(f.a)}</p></details>`).join("")}`, "56px 30px 64px")}
+  ${codeBlock(`claude mcp add --transport http -s user agent402 ${baseUrl}/mcp`, { name: "the install command", style: "margin:var(--sp-3h) 0 0" })}</div>`)}
+${sec(`<h2 class="dc-h2">Questions.</h2>${faqs.map((f) => `<details class="dc-faq"><summary class="ml-tap">${esc(f.q)}</summary><p>${f.a}</p></details>`).join("")}`, "56px 30px 64px")}
 ${ledgerFooterCompact()}`;
 
   return ledgerShell({ title, description, canonical, baseUrl, activePath: "/decide", extraCss, jsonLd: [crumbs.ld, productLd, faqLd], body });

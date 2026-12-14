@@ -240,11 +240,11 @@ const snap = {
   // The router's real rule, not the floor alone.
   const lbRule = { ...lb, provenMinPayers: 3, rows: [...lb.rows, { rank: 5, recipient: "0x" + "9".repeat(40), sellers: [{ name: "Few", origin: "https://few.example", url: "https://few.example" }], intents: ["charge"], self: false, transfers: 40, payers: 2, evidencePayers: 2, volumeUsdc: 1, proven: false, routable: false }, { rank: 6, recipient: "0x" + "8".repeat(40), sellers: [{ name: "Small", origin: "https://small.example", url: "https://small.example" }], intents: ["charge"], self: false, transfers: 7, payers: 4, evidencePayers: 4, volumeUsdc: 0.1, proven: false, routable: false }] };
   const ruled = mppMarketPage("https://x.test", snap, lbRule);
-  // The router's selection rule is stated without its figures (no router
-  // recipe on a public page): rows short of it read "not routable yet".
-  ok(/routable<\/span> = verified inbound transfers from outside payers, plus a tempo\/charge offer/.test(ruled), "the routable key says verification exists and names the charge offer");
-  ok(!/at least \d+ inbound transfers|distinct payers other than|below floor|too few payers|\b\d+ of \d+ transfers\b|\(2 of 3\)/.test(ruled), "no transfer floor, payer floor or distance to either is printed");
-  ok((ruled.match(/not routable yet/g) || []).length === 2, "each row short of the rule reads not routable yet");
+  // Owner decision (2026-12-14): the page shows the router's verdict per row, never its rule or thresholds.
+  const board = ruled.slice(ruled.indexOf('id="leaderboard"'), ruled.indexOf('id="sellers"'));
+  ok(!/inbound transfers in the window from|distinct payers other than|tempo\/charge offer|below floor|too few payers|\b20 transfers\b|\(2 of 3\)|\(7 of 20/.test(ruled), "no router threshold or rule is printed on the page");
+  ok(/not proven/.test(board) && /class="mpr-proven">routable</.test(board), "rows still show the router's verdict (routable, not proven)");
+  ok(/A window, not lifetime\./.test(board) && /ranked by inbound USDC\.e transfers on Tempo/.test(board), "the intro keeps what is ranked and the window it covers");
   ok(!/Beta<\/span><\/p><div><a class="mlb-addr"/.test(html) && /1 more verified recipient with no inbound transfer/.test(html), "zero-transfer recipients are counted, not ranked");
   ok(/routable &middot; #1/.test(html), "the roster row for a proven seller carries its rank badge");
   ok(/Gw3<\/span> <span[^>]*>\+3 more on this recipient<\/span>/.test(html) && !/>Gw5</.test(html), "a shared recipient shows 4 names + a count, the rest in a title");

@@ -9,6 +9,34 @@ Older releases, v2.11.0 and earlier, are in
 
 ## Unreleased
 
+### 2026-12-14 (Site layout)
+Site:
+- Pages lay out as one system: one lead measure, one prose measure, eyebrows
+  above the heading they label, rows of items that break only between items,
+  and card rows whose headings and captions line up. /revenue keeps every
+  figure as one-line items, and its Retired networks row opens to each retired
+  network's own row, always below the live rails and Lightning.
+- Cards are one component: every set of cards on the site sits in one shared
+  grid (one column on a phone, two from 640px, three from 1200px) with one card
+  surface, and a last card alone on its row takes the row. Every button and
+  toggle uses the two shared button styles.
+- Prose holds one reading measure in one unit, so a lead, a paragraph and a
+  list in one column end on the same edge, and a line no longer ends on a short
+  function word ("a", "the", "of") where the next word could start it.
+- Spacing reads the shared spacing steps on every page.
+- Long table cells and docs tables: a cell of prose fills its lines without a
+  stray last word, a code phrase in a sentence breaks at its spaces only, a
+  code name keeps its closing mark, and a row of items written with a dot keeps
+  each item whole.
+- A tool name's tier or wire in parentheses breaks as one unit, and names in
+  one row of cards break alike. The docs contents toggle sits in the docs
+  navigation with the list it opens, whose column holds each page name on one
+  line.
+- Tool, skill and fund report pages: on a phone a parameter table reads as
+  rows of cards with the description at full width, a long tool name steps
+  its size down, and a query, value or series id in a sentence stays whole.
+  A holding's class label stays on one line.
+
 ### 2026-12-14 (A daily check of referral links)
 Operations:
 - On a server that sells tools through referral links, `GET /api/referral-routes`

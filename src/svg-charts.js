@@ -56,9 +56,9 @@ export function barChart({ label, rows = [], max = null }) {
 }
 
 export const CHART_CSS = `
-.sc-chart{margin:0 0 22px;padding:18px 20px 14px;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card)}
-.sc-cols{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));gap:10px;align-items:end;height:200px}
-.sc-col{display:flex;flex-direction:column;align-items:center;gap:6px;height:100%;min-width:0}
+.sc-chart{margin:0 0 var(--sp-5);padding:var(--sp-4h) var(--sp-4h) var(--sp-3h);border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card)}
+.sc-cols{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));gap:var(--sp-2);align-items:end;height:200px}
+.sc-col{display:flex;flex-direction:column;align-items:center;gap:var(--sp-1);height:100%;min-width:0}
 .sc-box{position:relative;flex:1 1 0;min-height:0;width:100%;max-width:56px}
 .sc-bar{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
 .sc-val,.sc-lab{font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -70,18 +70,18 @@ export const CHART_CSS = `
 .sb-fill{transform-origin:0 50%;animation-name:sb-grow}
 @keyframes sc-grow{from{transform:scaleY(0)}to{transform:none}}
 @keyframes sb-grow{from{transform:scaleX(0)}to{transform:none}}
-.sc-legend{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:12px;font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--muted)}
-.sc-legend span{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.sc-legend{display:flex;flex-wrap:wrap;gap:var(--sp-1) var(--sp-4h);margin-top:var(--sp-3);font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--muted)}
+.sc-legend span{display:inline-flex;align-items:center;gap:var(--sp-1);white-space:nowrap}
 .sc-key{display:inline-block;width:10px;height:10px;border-radius:var(--radius)}
 .sc-key-a{background:var(--accent)}
 .sc-key-b{background:color-mix(in srgb,var(--accent) 38%,var(--card))}
-.sb-rows{display:grid;gap:10px}
-.sb-row{display:grid;grid-template-columns:minmax(0,14em) minmax(0,1fr) auto;gap:14px;align-items:center}
+.sb-rows{display:grid;gap:var(--sp-2)}
+.sb-row{display:grid;grid-template-columns:minmax(0,14em) minmax(0,1fr) auto;gap:var(--sp-3h);align-items:center}
 .sb-lab{font-size:var(--fs-sm);color:var(--ink);min-width:0}
 .sb-lab a{color:var(--ink);text-decoration:none}
 .sb-bar{width:100%;height:12px}
 .sb-track{fill:var(--card-zebra)}
 .sb-fill{fill:var(--accent)}
 .sb-val{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap;text-align:right;min-width:5ch}
-@media (max-width:640px){.sb-row{grid-template-columns:minmax(0,1fr) auto;row-gap:4px}.sb-bar{grid-column:1/-1;grid-row:2}.sc-cols{gap:6px;height:170px}}
+@media (max-width:640px){.sb-row{grid-template-columns:minmax(0,1fr) auto;row-gap:var(--sp-1)}.sb-bar{grid-column:1/-1;grid-row:2}.sc-cols{gap:var(--sp-1);height:170px}}
 `;

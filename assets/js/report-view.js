@@ -117,6 +117,8 @@
       if (/^\s*[-*] /.test(l)) { if (!inList) { out.push("<ul>"); inList = true; } out.push("<li>" + l.replace(/^\s*[-*] /, "") + "</li>"); continue; }
       if (inList) { out.push("</ul>"); inList = false; }
       if (l.trim() === "") continue;
+      // A line of short phrases joined by " · " is a row of items: each phrase of 40 characters or less stays whole.
+      if (/ · /.test(l) && !/<[^>]* · /.test(l) && !l.split(" · ").some(function (x) { return x.replace(/<[^>]+>/g, " ").trim().split(/\s+/).length > 8; })) l = l.split(" · ").map(function (x) { return '<span class="ml-item' + (x.replace(/<[^>]+>/g, "").trim().length <= 40 ? "" : " ml-item-long") + '">' + x + "</span>"; }).join(" · ");
       out.push("<p>" + l + "</p>");
     }
     if (inList) out.push("</ul>");

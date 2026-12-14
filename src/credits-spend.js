@@ -42,26 +42,26 @@ export function bearerKeyOf(req) {
 }
 
 export const SPEND_CSS = `
-  .sp-form{display:flex;flex-direction:column;gap:10px;max-width:560px}
-  .sp-form input{min-height:44px;width:100%;box-sizing:border-box;border:1px solid var(--control);border-radius:var(--radius);background:var(--paper);color:var(--ink);font-family:var(--font-mono);font-size:var(--fs-md);padding:0 12px}
-  .sp-actions{display:flex;flex-wrap:wrap;gap:10px}
-  .sp-card+.sp-actions{margin-top:18px}
-  .sp-card{min-width:0;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card);padding:20px;margin-top:18px}
-  .sp-card h2{font-weight:700;font-size:var(--fs-lg);line-height:1.3;margin:0 0 6px;color:var(--ink)}
-  .sp-amt{font-family:var(--font-mono);font-size:var(--fs-3xl);color:var(--ink);letter-spacing:-.02em;font-variant-numeric:tabular-nums;margin:4px 0}
-  .sp-meta{display:flex;flex-wrap:wrap;gap:4px 18px;font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);font-variant-numeric:tabular-nums}
+  .sp-form{display:flex;flex-direction:column;gap:var(--sp-2);max-width:560px}
+  .sp-form input{min-height:44px;width:100%;box-sizing:border-box;border:1px solid var(--control);border-radius:var(--radius);background:var(--paper);color:var(--ink);font-family:var(--font-mono);font-size:var(--fs-md);padding:0 var(--sp-3)}
+  .sp-actions{display:flex;flex-wrap:wrap;gap:var(--sp-2)}
+  .sp-card+.sp-actions{margin-top:var(--sp-4h)}
+  .sp-card{min-width:0;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card);padding:var(--sp-4h);margin-top:var(--sp-4h)}
+  .sp-card h2{font-weight:700;font-size:var(--fs-lg);line-height:1.3;margin:0 0 var(--sp-1);color:var(--ink)}
+  .sp-amt{font-family:var(--font-mono);font-size:var(--fs-3xl);color:var(--ink);letter-spacing:-.02em;font-variant-numeric:tabular-nums;margin:var(--sp-1) 0}
+  .sp-meta{display:flex;flex-wrap:wrap;gap:var(--sp-1) var(--sp-4h);font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);font-variant-numeric:tabular-nums}
   .sp-meta>span{white-space:nowrap}
-  .sp-grid{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 16px;font-size:var(--fs-md);color:var(--muted);margin:8px 0 0}
+  .sp-grid{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--sp-1) var(--sp-4);font-size:var(--fs-md);color:var(--muted);margin:var(--sp-2) 0 0}
   .sp-grid dt{min-width:0}.sp-grid dd{margin:0;font-family:var(--font-mono);color:var(--ink);text-align:right;font-variant-numeric:tabular-nums}
-  .sp-list{list-style:none;margin:8px 0 0;padding:0}
-  .sp-list li{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:10px 0;border-top:1px solid var(--hairline);min-width:0}
+  .sp-list{list-style:none;margin:var(--sp-2) 0 0;padding:0}
+  .sp-list li{display:flex;justify-content:space-between;align-items:baseline;gap:var(--sp-3);padding:var(--sp-2) 0;border-top:1px solid var(--hairline);min-width:0}
   .sp-list li>div{min-width:0}
   .sp-what{font-size:var(--fs-md);color:var(--ink);overflow-wrap:anywhere}
   .sp-when{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint)}
   .sp-money{font-family:var(--font-mono);font-size:var(--fs-md);color:var(--ink);white-space:nowrap;font-variant-numeric:tabular-nums}
-  .sp-note{font-size:var(--fs-sm);line-height:1.5;color:var(--muted);margin:10px 0 0;max-width:72ch}
-  .sp-msg{font-size:var(--fs-md);color:var(--bad);margin-top:8px}
-  @media (max-width:600px){.sp-card{padding:16px}.sp-amt{font-size:var(--fs-2xl)}}
+  .sp-note{font-size:var(--fs-sm);line-height:1.5;color:var(--muted);margin:var(--sp-2) 0 0;max-width:var(--measure)}
+  .sp-msg{font-size:var(--fs-md);color:var(--bad);margin-top:var(--sp-2)}
+  @media (max-width:600px){.sp-card{padding:var(--sp-4)}.sp-amt{font-size:var(--fs-2xl)}}
 `;
 
 /** The page. `salesOn` decides the one line that points at the balance page (which exists only then). */

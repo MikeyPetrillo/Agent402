@@ -20,7 +20,7 @@ const listJoin = (a) => (a.length < 2 ? a.join("") : `${a.slice(0, -1).join(", "
 const SHAPE_NOTE = `The per-slug adapters (${listJoin(namesOf("perSlug"))}) share this shape. ${listJoin(namesOf("meta"))} expose four meta tools: find, route, call and about. ${listJoin(namesOf("other"))} have their own shapes. See each package's page.`;
 
 function adapterRow(a, isLast) {
-  return `<div class="ml-adapter-row" style="display:grid;grid-template-columns:220px 1fr auto;gap:18px;align-items:center;padding:16px 20px;${isLast ? "" : "border-bottom:1px solid var(--hairline);"}"><div style="font-weight:700;font-size:var(--fs-lg);"><a href="${a.href || `/integrations/${a.slug}`}" class="ml-tap-up" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">${a.name}</a></div><div style="font-size:var(--fs-md);color:var(--muted);">${a.desc}</div><code style="font-family:var(--font-mono);font-size:var(--fs-xs);background:var(--panel);color:var(--on-panel);padding:6px 10px;white-space:nowrap;">${a.pkg}</code></div>`;
+  return `<div class="ml-adapter-row" style="display:grid;grid-template-columns:var(--int-name, 240px) minmax(0,1fr) var(--int-pkg, 280px);gap:var(--sp-4h);align-items:center;padding:var(--sp-4) var(--sp-4h);${isLast ? "" : "border-bottom:1px solid var(--hairline);"}"><div style="font-weight:700;font-size:var(--fs-lg);white-space:nowrap;"><a href="${a.href || `/integrations/${a.slug}`}" class="ml-tap-up" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">${a.name}</a></div><div style="font-size:var(--fs-md);color:var(--muted);">${a.desc}</div><code style="font-family:var(--font-mono);font-size:var(--fs-xs);background:var(--panel);color:var(--on-panel);padding:var(--sp-1) var(--sp-2);white-space:nowrap;justify-self:start;max-width:100%;overflow:hidden;text-overflow:ellipsis;" title="${a.pkg}">${a.pkg}</code></div>`;
 }
 
 // The notices the listed platforms' owners ask for beside their marks, once
@@ -55,30 +55,30 @@ export function ledgerIntegrationsPage(baseUrl) {
 
   const extraCss = `
 @media (max-width: 900px) {
-  .ml-adapter-row { grid-template-columns: 1fr !important; gap: 8px !important; }
+  .ml-adapter-row { grid-template-columns: 1fr !important; gap: var(--sp-2) !important; }
   .ml-adapter-row code { white-space: normal !important; overflow-wrap: anywhere; justify-self: start; }
 }`;
 
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Integrations", "/integrations"]]);
   const body = `
   <!-- HEAD -->
-  <section style="max-width:1180px;margin:0 auto;padding:56px 30px 30px;">
+  <section style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-6);">
     ${crumbs.nav}
-    <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:14px;">$ GET /integrations</div>
+    <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);">$ GET /integrations</div>
     <h1 class="ml-h1-display">Integrations</h1>
-    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:76ch;margin:0;">Packages that turn the catalog into native tool objects for your stack, with payment handled underneath: proof-of-work for free tools, x402 or MPP for paid ones, or ${CREDITS_HELD}. Each package has its own page with the install line, a working example and how it pays. New to the protocols? Start with <a href="/learn" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">the explainers</a>.</p>
+    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0;">Packages that turn the catalog into native tool objects for your stack, with payment handled underneath: proof-of-work for free tools, x402 or MPP for paid ones, or ${CREDITS_HELD}. Each package has its own page with the install line, a working example and how it pays. New to the protocols? Start with <a href="/learn" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">the explainers</a>.</p>
   </section>
 
   <!-- ADAPTERS -->
-  <section style="max-width:1180px;margin:0 auto;padding:0 30px;">
+  <section style="max-width:1180px;margin:0 auto;padding:0 var(--sp-6);">
     <div style="border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);">
       ${ADAPTERS.map((a, i) => adapterRow(a, i === ADAPTERS.length - 1)).join("\n      ")}
     </div>
   </section>
 
   <!-- PLATFORMS -->
-  <section style="max-width:1180px;margin:0 auto;padding:56px 30px 0;">
-    <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin:0 0 22px;">Agent platforms</h2>
+  <section style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
+    <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin:0 0 var(--sp-5);">Agent platforms</h2>
     <div style="border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);">
       ${platformRows().map((p, i, all) => adapterRow(p, i === all.length - 1)).join("\n      ")}
     </div>
@@ -86,8 +86,8 @@ export function ledgerIntegrationsPage(baseUrl) {
   </section>
 
   <!-- EXAMPLE -->
-  <section style="max-width:1180px;margin:0 auto;padding:56px 30px 0;">
-    <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin:0 0 22px;">Install, get tools, pass them in.</h2>
+  <section style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
+    <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin:0 0 var(--sp-5);">Install, get tools, pass them in.</h2>
     ${codeBlock(`<span style="color:var(--on-panel-faint);"># pick your stack
 </span>npm install agent402-function-calling @x402/fetch @x402/core @x402/evm viem
 
@@ -96,20 +96,20 @@ import { agent402Toolkit } from "agent402-function-calling";
 </span>const { tools, execute } = await agent402Toolkit({ slugs: ["search","answer"], freeOnly: false, fetch: payFetch });
 <span style="color:var(--on-panel-faint);">// pass tools to openai.chat.completions.create({ tools })
 // call execute(name, args) on each tool_call; the wallet pays underneath.</span>`, { html: true, wrap: true, style: "margin:0" })}
-    <p style="font-size:var(--fs-md);line-height:1.6;color:var(--muted);margin:14px 0 10px;"><strong style="color:var(--ink);">No wallet yet?</strong> ${NO_WALLET_NOTE}</p>
+    <p style="font-size:var(--fs-md);line-height:1.6;color:var(--muted);margin:var(--sp-3h) 0 var(--sp-2);"><strong style="color:var(--ink);">No wallet yet?</strong> ${NO_WALLET_NOTE}</p>
     ${codeBlock(`const { tools, execute } = await agent402Toolkit({ slugs: ["hash","markdown-to-html","text-stats"] });
 <span style="color:var(--on-panel-faint);">// no fetch: proof-of-work pays these underneath</span>`, { html: true, wrap: true, style: "margin:0" })}
-    <p style="font-size:var(--fs-sm);line-height:1.6;color:var(--faint);margin:12px 0 0;max-width:76ch;">${esc(SHAPE_NOTE)}</p>
+    <p style="font-size:var(--fs-sm);line-height:1.6;color:var(--faint);margin:var(--sp-3) 0 0;max-width:var(--measure);">${esc(SHAPE_NOTE)}</p>
   </section>
 
   <!-- CTA -->
-  <section style="max-width:1180px;margin:0 auto;padding:56px 30px 64px;">
-    <div style="border:1px solid var(--hairline);background:var(--card);padding:32px 30px;display:flex;align-items:center;justify-content:space-between;gap:24px;flex-wrap:wrap;border-radius:var(--radius);">
+  <section style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-8);">
+    <div style="border:1px solid var(--hairline);background:var(--card);padding:var(--sp-6) var(--sp-6);display:flex;align-items:center;justify-content:space-between;gap:var(--sp-5);flex-wrap:wrap;border-radius:var(--radius);">
       <div>
-        <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-2xl);line-height:1;letter-spacing:-.02em;margin:0 0 6px;">Wire it into your framework.</h2>
+        <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-2xl);line-height:1;letter-spacing:-.02em;margin:0 0 var(--sp-1);">Wire it into your framework.</h2>
         <p class="ml-meta" style="color:var(--muted);margin:0;"><span>open source (MIT)</span><span>non-custodial</span><span>proof-of-work or USDC</span></p>
       </div>
-      <div style="display:flex;gap:11px;">
+      <div style="display:flex;gap:var(--sp-3);">
         <a class="btn btn-secondary" href="/docs">Quickstart &rarr;</a>
         <a class="btn btn-secondary" href="/tools">Browse tools</a>
       </div>

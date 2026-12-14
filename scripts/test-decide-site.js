@@ -46,7 +46,7 @@ const h = home({});
   const row = (h.match(/<a class="hm-decide" href="\/decide"[^>]*><span>POST \/api\/decide<\/span><span[^>]*>from ([^<]+)<\/span><\/a>/) || [])[1];
   const usd = (n) => `$${Number(n).toFixed(3).replace(/0+$/, "").replace(/\.$/, "")}`;
   ok(row === usd(decideConfig().prices.quick), `homepage renders the Decide row when on, priced from config (got ${row})`);
-  const doors = h.indexOf('class="hm-doors"'), table = h.indexOf('class="hm-ptable"', doors);
+  const doors = h.indexOf('class="hm-doors'), table = h.indexOf('class="hm-ptable"', doors);
   ok(doors >= 0 && table > doors && h.indexOf('class="hm-decide"') > table && h.indexOf('class="hm-decide"') < h.indexOf("For people"), "the row sits inside the agents table, under the two doors' agent half");
 }
 ok(sitemapPages(BASE, withDecide).includes(`${BASE}/decide<`), "sitemap-pages lists /decide when the tool is live");

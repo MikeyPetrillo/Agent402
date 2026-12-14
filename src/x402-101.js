@@ -108,11 +108,11 @@ export const SLIDES = [
   {
     id: "agent402", kicker: "07 / where we sit",
     headline: "Agent402 ships the market that runs on the protocol.",
-    body: `<div class="s101-grid">
-<div><div class="s101-tag">Buy</div><strong>500+ pay-per-call tools</strong><p>Web search with citations, headless browser, PDFs, OCR, financial and SEC data, an OpenAI-compatible LLM gateway. Every one priced per call and settled on chain over x402 or MPP; the model-backed ones are marked as such.</p></div>
-<div><div class="s101-tag">Route</div><strong>An open index and a Smart Order Router</strong><p>One call resolves a task to the best seller across the whole ecosystem, ours or anyone's, buys the result from that seller and sells it to the agent. ${routingProofSentence()}</p></div>
-<div><div class="s101-tag">Sell</div><strong>The tollbooth</strong><p>One line in front of any site or API: humans browse free, agents pay per request over both wires, straight to your wallet. Non-custodial, and nothing is deducted from your price.</p></div>
-<div><div class="s101-tag">Prove</div><strong>Numbers you can check</strong><p>Live transaction counts by rail and wire (external revenue underneath), an on-chain seller leaderboard, uptime measured from outside, refunds ledgered.</p></div>
+    body: `<div class="s101-grid ml-grid ml-grid-2">
+<div class="ml-card"><div class="s101-tag">Buy</div><strong>500+ pay-per-call tools</strong><p>Web search with citations, headless browser, PDFs, OCR, financial and SEC data, an OpenAI-compatible LLM gateway. Every one priced per call and settled on chain over x402 or MPP; the model-backed ones are marked as such.</p></div>
+<div class="ml-card"><div class="s101-tag">Route</div><strong>An open index and a Smart Order Router</strong><p>One call resolves a task to the best seller across the whole ecosystem, ours or anyone's, buys the result from that seller and sells it to the agent. ${routingProofSentence()}</p></div>
+<div class="ml-card"><div class="s101-tag">Sell</div><strong>The tollbooth</strong><p>One line in front of any site or API: humans browse free, agents pay per request over both wires, straight to your wallet. Non-custodial, and nothing is deducted from your price.</p></div>
+<div class="ml-card"><div class="s101-tag">Prove</div><strong>Numbers you can check</strong><p>Live transaction counts by rail and wire (external revenue underneath), an on-chain seller leaderboard, uptime measured from outside, refunds ledgered.</p></div>
 </div>`,
     notes: "A data or API company: lead with Sell (the tollbooth puts a price on their existing API). An agent builder: lead with Buy and Route (one integration, 500+ tools, and a router across the whole ecosystem).",
   },
@@ -127,10 +127,10 @@ export const SLIDES = [
   {
     id: "next", kicker: "09 / try it",
     headline: "Try it yourself.",
-    body: `<div class="s101-grid s101-grid-3">
-<div><strong>Play with the tools</strong><p>Try any free-tier tool in the browser, no wallet.</p><a href="/playground">/playground &rarr;</a></div>
-<div><strong>Add it to an agent</strong><p>Claude, Cursor, or any MCP client in one line; SDKs for OpenAI, LangChain, Vercel AI and more.</p><a href="/docs#add">/docs &rarr;</a></div>
-<div><strong>Sell into it</strong><p>Put a price on your API or site with the tollbooth, and register on the index.</p><a href="/sell">/sell &rarr;</a></div>
+    body: `<div class="s101-grid ml-grid">
+<div class="ml-card"><strong>Play with the tools</strong><p>Try any free-tier tool in the browser, no wallet.</p><a href="/playground">/playground &rarr;</a></div>
+<div class="ml-card"><strong>Add it to an agent</strong><p>Claude, Cursor, or any MCP client in one line; SDKs for OpenAI, LangChain, Vercel AI and more.</p><a href="/docs#add">/docs &rarr;</a></div>
+<div class="ml-card"><strong>Sell into it</strong><p>Put a price on your API or site with the tollbooth, and register on the index.</p><a href="/sell">/sell &rarr;</a></div>
 </div>
 <p class="s101-hint">Questions to leave them with: which of your endpoints would an agent pay for today? And what would your agent buy if it could?</p>`,
     notes: "Close with a next step for their role, and offer to run the live demo against THEIR endpoint next time. Send this deck's URL after the call: agent402.tools/101; P prints it as one page.",
@@ -141,59 +141,56 @@ const CSS = `
 html{scroll-behavior:smooth}
 .s101-wrap{scroll-snap-type:y proximity}
 .s101-slide{min-height:calc(100vh - 64px);scroll-snap-align:start;border-bottom:1px solid var(--hairline);display:flex;align-items:center}
-.s101-in{max-width:1080px;margin:0 auto;padding:56px 30px;width:100%}
+.s101-in{max-width:1080px;margin:0 auto;padding:var(--sp-8) var(--sp-6);width:100%}
 @media(max-width:600px){.s101-in{padding-left:var(--gutter);padding-right:var(--gutter)}.s101-in .s101-h2{font-size:var(--fs-2xl)}.s101-in .s101-analogy{text-wrap:balance}}
-.s101-kicker{font-family:var(--font-mono);font-size:var(--fs-sm);letter-spacing:.14em;text-transform:uppercase;color:var(--accent);margin-bottom:16px}
+.s101-kicker{font-family:var(--font-mono);font-size:var(--fs-sm);letter-spacing:.14em;text-transform:uppercase;color:var(--accent);margin-bottom:var(--sp-4)}
 .s101-h{color:var(--ink)}
 /* A slide's headline (every slide after the first; the first is the page's h1, .ml-h1). */
-.s101-h2{font-weight:700;font-size:clamp(var(--fs-3xl),5vw,var(--fs-5xl));line-height:1.02;letter-spacing:-.03em;margin:0 0 26px;text-wrap:balance}
+.s101-h2{font-weight:700;font-size:clamp(var(--fs-3xl),5vw,var(--fs-5xl));line-height:1.02;letter-spacing:-.03em;margin:0 0 var(--sp-5);text-wrap:balance}
 .s101-accent{color:var(--accent)}
-.s101-slide p{font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0 0 16px;max-width:820px}
+.s101-slide p{font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-4);max-width:820px}
 .s101-lead{font-size:var(--fs-xl)!important;color:var(--ink)!important}
-.s101-hint{font-family:var(--font-mono);font-size:var(--fs-sm)!important;color:var(--faint)!important}
-.s101-hint kbd{border:1px solid var(--hairline);padding:1px 6px;font-family:var(--font-mono)}
-.s101-analogy{border-left:3px solid var(--accent);padding:10px 0 10px 18px;margin:22px 0;font-size:var(--fs-lg);line-height:1.55;color:var(--ink);max-width:820px}
-.s101-analogy span{display:block;font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--accent);margin-bottom:6px}
-.s101-steps{padding-left:22px;max-width:820px}
-.s101-steps li{font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin-bottom:12px}
+.s101-hint{font-size:var(--fs-sm)!important;color:var(--muted)!important}
+.s101-hint kbd{border:1px solid var(--hairline);padding:var(--sp-0h) var(--sp-1);font-family:var(--font-mono)}
+.s101-analogy{border-left:3px solid var(--accent);padding:var(--sp-2) 0 var(--sp-2) var(--sp-4h);margin:var(--sp-5) 0;font-size:var(--fs-lg);line-height:1.55;color:var(--ink);max-width:var(--measure)}
+.s101-analogy span{display:block;font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--accent);margin-bottom:var(--sp-1)}
+.s101-steps{padding-left:var(--sp-5);max-width:820px}
+.s101-steps li{font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin-bottom:var(--sp-3)}
 .s101-steps li strong{color:var(--ink)}
-.s101-fig{max-width:820px;margin:8px 0 18px}
-.s101-table{overflow-x:auto;margin:0 0 18px}
+.s101-fig{max-width:820px;margin:var(--sp-2) 0 var(--sp-4h)}
+.s101-table{overflow-x:auto;margin:0 0 var(--sp-4h)}
 .s101-table table{border-collapse:collapse;width:100%;min-width:640px;font-size:var(--fs-base);border:1px solid var(--hairline);background:var(--card)}
-.s101-table th,.s101-table td{text-align:left;padding:11px 14px;border-bottom:1px solid var(--hairline);vertical-align:top;color:var(--muted)}
+.s101-table th,.s101-table td{text-align:left;padding:var(--sp-3) var(--sp-3h);border-bottom:1px solid var(--hairline);vertical-align:top;color:var(--muted)}
 .s101-table thead th{font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.1em;text-transform:uppercase;color:var(--accent);border-bottom:1px solid var(--hairline)}
 .s101-table tbody th{color:var(--ink);font-weight:700;width:180px;white-space:nowrap}
 .s101-table code{font-family:var(--font-mono);font-size:var(--fs-md);color:var(--ink)}
-.s101-grid{display:grid;grid-template-columns:1fr 1fr;gap:0;border:1px solid var(--hairline);background:var(--card);margin-bottom:18px;border-radius:var(--radius);}
-.s101-grid>div{padding:20px 22px;border-right:1px solid var(--hairline);border-bottom:1px solid var(--hairline)}
-.s101-grid>div strong{display:block;font-size:var(--fs-lg);color:var(--ink);margin:0 0 6px}
-.s101-grid>div p{font-size:var(--fs-base)!important;margin:0 0 8px}
-.s101-grid>div a{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent)}
-.s101-grid-3{grid-template-columns:1fr 1fr 1fr}
-.s101-tag{font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;color:var(--accent);margin-bottom:8px}
-.s101-links{display:flex;flex-wrap:wrap;gap:8px 18px}
+.s101-grid{margin-bottom:var(--sp-4h)}
+.s101-grid>div strong{display:block;font-size:var(--fs-lg);color:var(--ink)}
+.s101-grid>div p{font-size:var(--fs-base)!important}
+.s101-grid>div a{margin-top:auto;align-self:flex-start;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent)}
+.s101-tag{font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;color:var(--accent);margin-bottom:var(--sp-2)}
+.s101-links{display:flex;flex-wrap:wrap;gap:var(--sp-2) var(--sp-4h)}
 .s101-links a{font-family:var(--font-mono);font-size:var(--fs-md);color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent)}
 .s101-demo{border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);}
-.s101-step{padding:18px 22px;border-bottom:1px solid var(--hairline)}
-.s101-step-h{font-size:var(--fs-lg);line-height:1.5;color:var(--ink);margin-bottom:10px}
-.s101-num{display:inline-block;width:24px;height:24px;border:1px solid var(--hairline);text-align:center;font-family:var(--font-mono);font-size:var(--fs-xs);line-height:22px;margin-right:10px}
+.s101-step{padding:var(--sp-4h) var(--sp-5);border-bottom:1px solid var(--hairline)}
+.s101-step-h{font-size:var(--fs-lg);line-height:1.5;color:var(--ink);margin-bottom:var(--sp-2)}
+.s101-num{display:inline-block;width:24px;height:24px;border:1px solid var(--hairline);text-align:center;font-family:var(--font-mono);font-size:var(--fs-xs);line-height:22px;margin-right:var(--sp-2)}
 .s101-muted{color:var(--muted);font-weight:400}
-.s101-out{font-family:var(--font-mono);font-size:var(--fs-sm);line-height:1.7;margin-top:12px;white-space:pre-wrap;word-break:break-word;color:var(--ink)}
+.s101-out{font-family:var(--font-mono);font-size:var(--fs-sm);line-height:1.7;margin-top:var(--sp-3);white-space:pre-wrap;word-break:break-word;color:var(--ink)}
 .s101-out .ok{color:var(--ok);font-weight:700}
 .s101-out .k{color:var(--muted)}
-.s101-out details{margin-top:6px}
+.s101-out details{margin-top:var(--sp-1)}
 .s101-out summary{cursor:pointer;color:var(--faint);font-size:var(--fs-xs)}
-.s101-out pre{background:var(--panel);color:var(--on-panel);padding:10px 12px;font-size:var(--fs-xs);overflow-x:auto;margin:6px 0 0}
+.s101-out pre{background:var(--panel);color:var(--on-panel);padding:var(--sp-2) var(--sp-3);font-size:var(--fs-xs);overflow-x:auto;margin:var(--sp-1) 0 0}
 .s101-out a{color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent)}
-.s101-notes{display:none;margin-top:26px;border:1.5px dashed var(--accent);padding:14px 18px;font-size:var(--fs-base);line-height:1.55;color:var(--ink);background:var(--paper);max-width:820px}
-.s101-notes span{display:block;font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--accent);margin-bottom:6px}
+.s101-notes{display:none;margin-top:var(--sp-5);border:1.5px dashed var(--accent);padding:var(--sp-3h) var(--sp-4h);font-size:var(--fs-base);line-height:1.55;color:var(--ink);background:var(--paper);max-width:820px}
+.s101-notes span{display:block;font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--accent);margin-bottom:var(--sp-1)}
 body.s101-show-notes .s101-notes{display:block}
-.s101-bar{position:sticky;bottom:0;z-index:5;background:var(--panel);color:var(--on-panel);font-family:var(--font-mono);font-size:var(--fs-xs);padding:8px 16px;display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap}
-.s101-bar button{display:inline-flex;align-items:center;min-height:36px;background:transparent;border:1px solid var(--panel-rule-2);border-radius:var(--radius);color:inherit;font-family:inherit;font-size:var(--fs-xs);padding:0 10px;cursor:pointer}
+.s101-bar{position:sticky;bottom:0;z-index:5;background:var(--panel);color:var(--on-panel);font-family:var(--font-mono);font-size:var(--fs-xs);padding:var(--sp-2) var(--sp-4);display:flex;justify-content:space-between;gap:var(--sp-3);align-items:center;flex-wrap:wrap}
 .s101-bar .s101-progress{color:var(--on-panel-dim)}
-.s101-bar>span:first-child{display:flex;flex:none;gap:4px}
+.s101-bar>span:first-child{display:flex;flex:none;gap:var(--sp-1)}
 .s101-bar button{white-space:nowrap}
-@media (max-width:900px){.s101-grid,.s101-grid-3{grid-template-columns:1fr}.s101-slide{min-height:auto}}
+@media (max-width:900px){.s101-slide{min-height:auto}}
 @media print{.s101-slide{min-height:auto;page-break-inside:avoid;border-bottom:1px solid var(--dash)}.s101-notes{display:block!important}.s101-bar,.s101-btn{display:none!important}}
 `;
 
@@ -230,7 +227,7 @@ export function x402101Page(baseUrl, { demoTool = null } = {}) {
 ${slides}
 </div>
 <div class="s101-bar">
-  <span><button type="button" id="s101-prev">&larr; prev</button> <button type="button" id="s101-next">next &rarr;</button> <button type="button" id="s101-notes-toggle">notes (N)</button> <button type="button" id="s101-print">print (P)</button></span>
+  <span class="on-panel"><button type="button" class="btn btn-secondary btn-sm" id="s101-prev">&larr; prev</button> <button type="button" class="btn btn-secondary btn-sm" id="s101-next">next &rarr;</button> <button type="button" class="btn btn-secondary btn-sm" id="s101-notes-toggle">notes (N)</button> <button type="button" class="btn btn-secondary btn-sm" id="s101-print">print (P)</button></span>
   <span class="s101-progress" id="s101-progress">1 / ${SLIDES.length}</span>
   <span>x402 and MPP 101 &middot; agent402.tools/101</span>
 </div>

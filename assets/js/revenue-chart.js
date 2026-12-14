@@ -35,6 +35,9 @@
     // attribute (the page policy applies none).
     var swatch=function(root){root.querySelectorAll("i[data-s]").forEach(function(e){e.style.background=css(e.getAttribute("data-s"))})};
     function slotOf(chain){return SLOTS[chain]||8}
+    // Inside "Other": live chains by name, then Lightning, then the retired networks, always last.
+    function othRank(c){return c==="retired"?2:c==="lightning"?1:0}
+    function othSort(a,b){return othRank(a)-othRank(b)||(a<b?-1:a>b?1:0)}
     // Official chain names from the page (data-chains, src/rails.js); a key
     // the page does not name reads capitalized.
     var CHAIN_NAMES={};try{CHAIN_NAMES=JSON.parse(document.getElementById("rvz").dataset.chains||"{}")}catch(e){}
@@ -179,7 +182,7 @@
         var d=data[+t.dataset.i],rows="",tot=0;
         for(var k=ORD.length-1;k>=0;k--){var s=ORD[k];var v=d.slots[s]||0;if(v<=0)continue;tot+=v;
           rows+='<div><i class="rvz-tip-sw" data-s="'+s+'"></i>'+NAMES[s]+" "+fmt(v)+"</div>";
-          if(s===8&&d.oth){Object.keys(d.oth).sort().forEach(function(c){if(d.oth[c]>0)
+          if(s===8&&d.oth){Object.keys(d.oth).sort(othSort).forEach(function(c){if(d.oth[c]>0)
             rows+='<div class="rvz-tip-sub">'+chainName(c)+" "+fmt(d.oth[c])+"</div>"})}}
         var edge=d.clipped?" (days in range only)":d.whole?" (whole "+(d.week?"week":"month")+", past the range edge)":"";
         tip.innerHTML="<b>"+(d.week?"week of "+d.day+(d.partial?" (in progress)":""):d.month?d.day.slice(0,7)+(d.partial?" (in progress)":""):d.day)+edge+"</b>"+rows+"<div class='rvz-tip-total'>total "+fmt(tot)+"</div>";swatch(tip);
@@ -191,7 +194,7 @@
       Object.keys(present).forEach(function(s){
         var label=NAMES[s];
         // Name what "Other" holds - the fold is visual, never informational.
-        if(String(s)==="8"&&Object.keys(othChains).length)label+=" ("+Object.keys(othChains).sort().map(chainName).join(", ")+")";
+        if(String(s)==="8"&&Object.keys(othChains).length)label+=" ("+Object.keys(othChains).sort(othSort).map(chainName).join(", ")+")";
         lg+='<span><i data-s="'+s+'"></i>'+label+"</span>"});
       // An empty series under a wire filter is a real answer, not a broken
       // chart - say which filter emptied it rather than showing a blank grid.
@@ -222,13 +225,14 @@
         if(!nd){el.hidden=true;return}
         el.hidden=false;
         el.textContent="Showing external settlements only. "+nc+" chain"+(nc===1?"":"s")+
-          " also settled internal (canary) transactions on "+nd+" day"+(nd===1?"":"s")+
-          " in this window - select \u201cInternal (canary)\u201d or \u201cBoth\u201d to see them. "+
-          "They are excluded from revenue on purpose: the canary buys from us with our own wallet.";
+          " also settled our own canary payments on "+nd+" day"+(nd===1?"":"s")+
+          " in this window; select \u201cInternal (canary)\u201d or \u201cBoth\u201d to see them. "+
+          "Revenue leaves them out: the canary buys from us with our own wallet.";
+        if(window.a402BindWidows)window.a402BindWidows(el);
       })();
       // "Other" gets one muted sub-column per folded chain (a subset of the
       // Other column, so they never add to the row total).
-      var othList=Object.keys(othChains).sort();
+      var othList=Object.keys(othChains).sort(othSort);
       var tb='<table><tr><th>'+(state.mode==="weekly"?"week of":state.mode==="monthly"?"month":"day")+'</th>';Object.keys(present).forEach(function(s){tb+="<th>"+NAMES[s]+"</th>";
         if(String(s)==="8")othList.forEach(function(c){tb+='<th class="rvz-muted">· '+chainName(c)+"</th>"})});tb+="<th>total</th></tr>";
       data.forEach(function(d){var tot=0;tb+="<tr><td>"+d.day+"</td>";Object.keys(present).forEach(function(s){var v=d.slots[s]||0;tot+=v;tb+="<td>"+fmt(v)+"</td>";
@@ -427,7 +431,10 @@
         var fresh=doc.querySelector('[data-rv-live="'+el.getAttribute("data-rv-live")+'"]');
         if(!fresh||fresh.innerHTML===el.innerHTML||el.contains(document.activeElement))return;
         if(sel&&!sel.isCollapsed&&el.contains(sel.anchorNode))return;
-        el.innerHTML=fresh.innerHTML});
+        // A row the reader opened (the retired networks) stays open across the swap.
+        var open=[].slice.call(el.querySelectorAll("details[id][open]")).map(function(d){return d.id});
+        el.innerHTML=fresh.innerHTML;
+        open.forEach(function(id){var d=document.getElementById(id);if(d)d.open=true})});
       var nz=doc.getElementById("rvz"),w=state.win;
       if(nz&&w&&w.preset&&nz.dataset.today&&nz.dataset.today!==w.today){
         w.today=nz.dataset.today;if(nz.dataset.first)w.first=nz.dataset.first;state.win=presetWin(w.preset);showWin();rolled=true}
