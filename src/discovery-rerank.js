@@ -84,6 +84,12 @@ export function buildCriteria(results, { descMax = DESC_MAX } = {}) {
   return criteria;
 }
 
+// Batching (read against TypeSafe's parallel-questions guidance, 2026-12-13):
+// a request takes one `state`, and batching saves by asking every question
+// about that one state in one call. Each call here already does: the state holds
+// one search query and the questions hold every question asked of it. Several rows
+// in one state would put one buyer's query into another's choice and void
+// the confidence floor read on one query per call, so rows stay one call each.
 // Jev first; then Jev over OpenRouter and Decision-1 with the same body, under
 // one more timeout, when Jev fails or answers in a shape this cannot read.
 // Throws only when no backend gave a usable answer.
