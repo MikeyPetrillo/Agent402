@@ -3658,8 +3658,8 @@ Since v2.4.0 (2026-09-18).
 
 ### 2026-09-29 to 2026-09-30
 - The router may pay a Base seller below the settlement-history floor, under a
-  one-cent ceiling, after every proven seller and only at the wallet its own
-  live 402 names; the receipt flags it unproven.
+  small per-call ceiling, after every proven seller and only at the wallet its
+  own live 402 names; the receipt flags it unproven.
 - route-execute and seller-payability pay another seller only while the buyer's
   own authorization can still settle afterwards; otherwise they answer 504
   before paying anyone.

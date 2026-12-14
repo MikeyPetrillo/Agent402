@@ -44,7 +44,7 @@ const COSTS = [
 ];
 
 // Built per render: step 04 quotes routingProofSentence(), which reads the
-// unproven-tier ceilings from env.
+// unproven-tier switches from env (never their figures).
 const registerSteps = () => [
   ["01", "Serve a 402", "Answer HTTP 402 with your price, asset, network and payTo on each paid endpoint; any x402 middleware does this."],
   ["02", "Register the origin", "One POST to /api/index/register. No account and no review queue."],
@@ -82,7 +82,7 @@ const NEW_SELLER_VERDICTS = [
   ["people_data_delivered", "Nothing to fix on the listing: the router lists you and does not buy from you. Buyers can still find and pay you directly."],
   ["settlement_required", "If the verdict also carries unprovenTier: true, there is nothing to fix: you are callable now in the unproven lane, and payments from real outside buyers move you up."],
   ["settlement_self_funded", "Payments made with USDC your own paid wallet sent the payer are netted out. Only buyers' own money counts."],
-  ["delivery_failing", "Two of the router's recent paid calls to you, for different requests, did not deliver. It retries once that memo expires or a paid call to you delivers; fix the failing route first."],
+  ["delivery_failing", "Recent paid calls from the router to you, for different requests, did not deliver. It tries you again once a paid call to you delivers or the memo of those calls expires; fix the failing route first."],
 ];
 
 // Each answer stands alone (it is also the FAQPage JSON-LD text); `links`
