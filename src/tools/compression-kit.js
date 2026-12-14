@@ -54,6 +54,35 @@ function fromBuffer(buf, format) {
   throw bad(`outputFormat must be one of: utf8, base64, hex`);
 }
 
+// The bytes JSON writes for a string, quotes and escapes counted (a control
+// character is six: \u0000), counted up to the first figure past `limit`.
+// Decompressed text is held to MAX_BYTES as the answer writes it, not only as
+// bytes: 10 MB of NUL bytes is 60 MB of JSON.
+export function jsonTextBytes(s, limit = Infinity) {
+  let n = 2;
+  for (let i = 0; i < s.length && n <= limit; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 0x20) n += c === 8 || c === 9 || c === 10 || c === 12 || c === 13 ? 2 : 6;
+    else if (c === 0x22 || c === 0x5c) n += 2;
+    else if (c < 0x80) n += 1;
+    else if (c < 0x800) n += 2;
+    else if (c >= 0xd800 && c <= 0xdbff && (s.charCodeAt(i + 1) & 0xfc00) === 0xdc00) { n += 4; i++; }
+    else if (c >= 0xd800 && c <= 0xdfff) n += 6;
+    else n += 3;
+  }
+  return n;
+}
+// A decompressor's answer: base64 and hex as before; utf8 text refused (413)
+// when JSON would write it past MAX_BYTES, before the answer is built.
+function decompressedOutput(out, format) {
+  if (format !== "utf8") return fromBuffer(out, format);
+  const text = out.toString("utf8");
+  if (jsonTextBytes(text, MAX_BYTES) > MAX_BYTES) {
+    throw Object.assign(new Error(`The decompressed text is over the ${MAX_BYTES} byte answer limit once written as JSON (a control character takes six bytes); ask for outputFormat "base64" for binary content`), { statusCode: 413 });
+  }
+  return text;
+}
+
 function ratio(inBytes, outBytes) {
   if (inBytes === 0) return 0;
   // Negative ratio when output is larger than input (common for tiny inputs
@@ -135,7 +164,7 @@ export const COMPRESSION_TOOLS = [
         algorithm: "gzip",
         inputBytes: buf.length,
         outputBytes: out.length,
-        output: fromBuffer(out, outputFormat),
+        output: decompressedOutput(out, outputFormat),
       };
     },
   },
@@ -212,7 +241,7 @@ export const COMPRESSION_TOOLS = [
         algorithm: "brotli",
         inputBytes: buf.length,
         outputBytes: out.length,
-        output: fromBuffer(out, outputFormat),
+        output: decompressedOutput(out, outputFormat),
       };
     },
   },
