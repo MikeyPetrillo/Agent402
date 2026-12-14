@@ -98,6 +98,13 @@ for (const [label, opts] of [
   ok(!!stripOf(w), `${label}: the strip asks`);
 }
 {
+  // The Google tag loads with CORS, so an error it throws is reported with its
+  // message and line instead of the browser's opaque "Script error.".
+  const w = await run(page({ tz: "America/Chicago" }));
+  const tag = [...w.document.querySelectorAll("script[src]")].find((s) => /googletagmanager\.com\/gtag\/js/.test(s.src));
+  ok(!!tag && tag.crossOrigin === "anonymous", "the Google tag is requested with crossorigin=anonymous");
+}
+{
   const w = await run(page({ tz: "Europe/Paris" }));
   ok(w.__regionReads === 0, "a European time zone asks without a region read");
   const strip = stripOf(w);
@@ -186,6 +193,15 @@ for (const [label, opts] of [
   }
   ok(out.$set_once.$initial_person_info.u === "https://agent402.tools/m" && out.$set_once.$initial_person_info.r === "https://search.example/", "compressed person info (u, r) is cleaned");
   ok(!JSON.stringify(out).includes("metformin") && !JSON.stringify(out).includes("aspirin"), "no typed subject survives anywhere in the event");
+  // An opaque cross-origin error ("Script error.": no message, file or line)
+  // names nothing on this site and is dropped; a traceable one is sent.
+  const opaque = (frames) => ({ event: "$exception", properties: { $exception_list: [{ type: "Error", value: "Script error.", ...(frames ? { stacktrace: { frames } } : {}) }] } });
+  ok(send(opaque()) === null, "an opaque \"Script error.\" exception with no frames is dropped");
+  ok(send(opaque([{ filename: "", lineno: 0 }])) === null, "an opaque \"Script error.\" with an empty frame is dropped");
+  ok(send({ event: "$exception", properties: { $exception_message: "Script error." } }) === null, "an opaque error in the older message field is dropped");
+  ok(send(opaque([{ filename: "https://agent402.tools/js/home-hero.js", lineno: 12 }])) !== null, "control: a \"Script error.\" that carries a file and line is sent");
+  ok(send({ event: "$exception", properties: { $exception_list: [{ type: "TypeError", value: "x is undefined" }] } }) !== null, "control: any other exception is sent");
+  ok(send({ event: "$pageview", properties: { $exception_message: "Script error." } }) !== null, "control: only $exception events are read for it");
   ok(init[1].disable_session_recording === true && init[1].disable_surveys === true, "an island with no replay or survey flag means no session recording and no surveys");
   // The config handed to the library is built by the loader: only on/off
   // switches come from the island, and a host it names is never used.

@@ -81,6 +81,10 @@
 
     var s = document.createElement("script");
     s.async = true;
+    // Loaded with CORS (the tag's host answers it): an error the tag throws
+    // then reaches the page with its message and line, not as the opaque
+    // "Script error." a browser reports for a cross-origin script without it.
+    s.crossOrigin = "anonymous";
     s.src = "https://www.googletagmanager.com/gtag/js?id=" + encodeURIComponent(cfg.id);
     document.head.appendChild(s);
   }
