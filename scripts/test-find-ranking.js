@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { waitUntil } from "./lib/wait-until.js";
 import { bootServer } from "./lib/boot-server.js";
+import { RECIPES } from "../src/recipes-page.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -295,6 +296,14 @@ try {
   for (const [q, expected, k] of TOPN) {
     const found = await slugs(q, k);
     ok(found.includes(expected), `top-${k} for "${q}" includes ${expected} (got ${found.join(",") || "none"})`);
+  }
+
+  // Every task /recipes names finds the tool it names in /api/find's first
+  // five rows, read from the page's own list, so a task added there is held
+  // here too. A person reads the task as the heading and may type it as is.
+  for (const { task, slug } of RECIPES) {
+    const found = await slugs(task, 5);
+    ok(found.includes(slug), `the /recipes task "${task}" finds ${slug} in the top 5 (got ${found.join(",") || "none"})`);
   }
 
   for (const [q, expected] of ROUTE_TOP1) {

@@ -145,6 +145,13 @@ export const FIND_SYNONYMS = Object.freeze([
   // A chat log is what the text hygiene pack cleans.
   { when: ["chat", "log"], add: ["skill-text-hygiene", "hygiene"] },
   { when: ["chat", "logs"], add: ["skill-text-hygiene", "hygiene"] },
+  // The /recipes tasks, as a person reads their headings (2026-12-14). How
+  // easy a text is to read is its readability; "read" alone is any reader.
+  { when: ["easy", "read"], add: ["readability"] },
+  { when: ["easy", "reading"], add: ["readability"] },
+  // Researching a topic is a cited web answer about it; "research" alone
+  // keeps the research reports first.
+  { when: ["research", "topic"], add: ["answer"] },
 ].map((r) => Object.freeze({ when: Object.freeze(r.when), add: Object.freeze(r.add) })));
 
 /**
