@@ -139,6 +139,56 @@ for (const [name, rails] of [["production's rails", prodRails], ["the widest rai
   }
 }
 
+// ---- 2b. a tail cut needs a decision ----------------------------------------
+// The cap gives up CAP_DROP_FIRST first; anything it cuts past that (the
+// tail) is a payment option some routes' 402 silently lacks. With the
+// switches production sets (the Base channel accept, X402_BATCH_SETTLEMENT_
+// NETWORKS=eip155:8453; CASHCAT; the x402 lnbtc entry on GET routes), every
+// tail cut must be named in ACCEPTED_TAIL_CUTS (src/accepts-cap.js), and the
+// report the paywall logs and serves (summarizeCapDrops) must say so.
+{
+  const { announcedAcceptsForItem } = await import("../src/payments.js");
+  const { summarizeCapDrops, ACCEPTED_TAIL_CUTS, CAP_DROP_FIRST, capAccepts } = await import("../src/accepts-cap.js");
+  const { setCashcatAccept, isCashcatOption } = await import("../src/cashcat-accept.js");
+  const { lightningOfferRefusal } = await import("../src/lightning-rail.js");
+  const { hasLastingEffect } = await import("../src/hangup-forgiveness.js");
+  const { LNBTC_MAINNET } = await import("../src/x402-lnbtc.js");
+  const LN = { scheme: "exact", network: LNBTC_MAINNET };
+  const priceUsd = (d) => Number(String(d.price ?? "").replace(/[^0-9.]/g, "")) || 0;
+  const lnbtcFor = (d) => typeof d.route === "string" && d.route.startsWith("GET ") && typeof d.quote !== "function" && priceUsd(d) > 0
+    && !lightningOfferRefusal({ priceUsd: priceUsd(d), slug: d.slug, identityBound: !!d.identityBound, longRunning: !!d.longRunning, lastingEffect: hasLastingEffect(d.slug), paysThirdParty: !!d.paysThirdPartySeller }, { path: d.route.slice(4) });
+  const reportFor = (rails, { lnbtc, acceptedTail } = {}) => summarizeCapDrops(defs.map((d) => {
+    const ln = lnbtc && lnbtcFor(d);
+    const announced = announcedAcceptsForItem(d, rails);
+    return { route: d.route, announced: ln ? [...announced, LN] : announced, offered: ln ? capAccepts([...acceptsForItem(d, rails), LN]) : acceptsForItem(d, rails) };
+  }), { isCashcat: isCashcatOption, ...(acceptedTail ? { acceptedTail } : {}) });
+  setCashcatAccept({ quoter: { kick() {} }, treasury: wallets.walletAddress });
+  try {
+    const channelOn = { ...prodRails, batchCaip2: [BASE] };
+    const prod = reportFor(channelOn, { lnbtc: true });
+    const unaccepted = prod.tail.filter((r) => !r.accepted).map((r) => `${r.key} (${r.routes} routes)`);
+    ok(unaccepted.length === 0, `production's switches: every accept the cap cuts past CAP_DROP_FIRST is named in ACCEPTED_TAIL_CUTS${unaccepted.length ? ` (cut and not accepted: ${unaccepted.join(", ")})` : ""}`);
+    ok(prod.status === (prod.tail.length ? "tail-cut" : prod.byOrder.length ? "by-order" : "none"), `the report's word follows what it cut (${prod.status})`);
+    ok(prod.byOrder.some((r) => r.key === `${CAP_DROP_FIRST[0].scheme}@${CAP_DROP_FIRST[0].network}`) && prod.networksCut.has(CAP_DROP_FIRST[0].network), `OP Mainnet's plain accept is cut by order, and its network is reported lost on ${prod.networksCut.get(CAP_DROP_FIRST[0].network) || 0} routes`);
+    // The control: the same switches with no accepted tail cuts fail the
+    // guard (today: CASHCAT and the lnbtc entry), so the list above is what
+    // passes it, and one line there is the owner's decision.
+    const strict = reportFor(channelOn, { lnbtc: true, acceptedTail: [] });
+    ok(strict.tail.length > 0 && strict.tail.every((r) => !r.accepted), `control: with ACCEPTED_TAIL_CUTS empty the Base channel's tail cut fails the guard (${strict.tail.map((r) => r.key).join(", ")})`);
+    ok(strict.tail.every((r) => ACCEPTED_TAIL_CUTS.includes(r.key)), "and every accept it cuts is one ACCEPTED_TAIL_CUTS names (no broader exemption)");
+    // Without the channel, lnbtc and CASHCAT (the switches before 12-11),
+    // nothing is cut past the order: the tail cuts above are theirs.
+    setCashcatAccept(null);
+    const before = reportFor(prodRails, { lnbtc: false, acceptedTail: [] });
+    ok(before.tail.length === 0, `control: without the channel, CASHCAT and lnbtc nothing is cut past CAP_DROP_FIRST (${before.status}${before.tail.length ? `: ${before.tail.map((r) => `${r.key} x${r.routes}`).join(", ")}` : ""})`);
+    console.log(`# production report: ${JSON.stringify({ status: prod.status, routes: prod.routes, routesCut: prod.routesCut, byOrder: prod.byOrder, tail: prod.tail })}`);
+    const id = defs.find((d) => d.identityBound);
+    ok(id && !prod.routeNetworksCut.has(id.route), `an identity-bound route (${id?.slug}) keeps OP Mainnet: its list is under the cap`);
+  } finally {
+    setCashcatAccept(null);
+  }
+}
+
 // ---- 3. a paid-mode boot with production's rails ---------------------------
 const FAC = "0x000000000000000000000000000000000000bEEF";
 const CIRCLE_USDC = { [BASE]: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", [ARC]: "0x3600000000000000000000000000000000000000" };
@@ -240,6 +290,27 @@ if (srv) {
     ok(read.length >= 400, `read ${read.length} unpaid 402s`);
     ok(over.length === 0, `every 402 holds at most ${MAX_ACCEPTS_PER_402} accepts${over.length ? ` (${over.slice(0, 10).join(", ")})` : ""}`);
     ok(fixedUpto.length === 0, `no fixed-price route's 402 offers upto${fixedUpto.length ? ` (${fixedUpto.slice(0, 10).join(", ")})` : ""}`);
+
+    // What the cap removes is said, not silent: here the upto routes (17
+    // before the cap) give up OP Mainnet's plain accept by the order, and
+    // nothing past it.
+    const line = (srv.log().match(/Accepting USDC on: [^\n]*/) || [""])[0];
+    ok(/ - cap-dropped: optimism exact \(\d+ of \d+ routes, by order\)$/.test(line), `the boot line names what the cap drops (${line.slice(-120)})`);
+    const gs = await (await fetch(`${srv.url}/api/gateway-status`)).json();
+    ok(gs.capDropped?.status === "by-order" && Object.keys(gs.capDropped).length === 1 && typeof gs.legend?.["by-order"] === "string", `/api/gateway-status capDropped reads by-order, one word publicly, with its legend line (${JSON.stringify(gs.capDropped)})`);
+    const wk = await (await fetch(`${srv.url}/.well-known/x402`)).json();
+    const block = wk.payment?.x402?.capDropped;
+    ok(JSON.stringify(block?.networks) === JSON.stringify(["optimism"]) && block.options.some((o) => o.option === "exact@eip155:10" && o.cut === "by-order") && wk.payment.x402.networks.includes("optimism"), `/.well-known/x402 marks optimism as cap-dropped beside its network list (${JSON.stringify(block)})`);
+    ok(JSON.stringify(pricing.payment?.capDroppedNetworks) === JSON.stringify(["optimism"]) && typeof pricing.payment?.capDroppedNote === "string", "/api/pricing payment marks it too");
+    const llms = await (await fetch(`${srv.url}/llms.txt`)).text();
+    ok(/on routes whose list is longer optimism is left out of the 402/.test(llms), "/llms.txt says so under its settlement chains");
+    const chat = await acceptsOn("POST", "/v1/chat/completions");
+    const qr = await acceptsOn("GET", "/api/qr?data=x");
+    ok(!chat.accepts.some((a) => a.network === "eip155:10") && qr.accepts.some((a) => a.network === "eip155:10"), "and the 402s agree: the chat route's lacks eip155:10, the qr route's (16, under the cap) carries it");
+    const rows = (await (await fetch(`${srv.url}/api/index/tools?q=chat&limit=200`)).json().catch(() => ({})));
+    const list = Object.values(rows).find(Array.isArray) || [];
+    const chatRow = list.find((r) => r.ours && r.route === "/v1/chat/completions");
+    if (chatRow) ok(!chatRow.networks.includes("optimism"), "the index row for a cut route leaves optimism out of its networks");
   } finally {
     try { srv.child.kill("SIGKILL"); } catch { /* gone */ }
   }
