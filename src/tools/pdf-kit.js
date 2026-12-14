@@ -6,7 +6,7 @@
 // isolation); the handlers just fetch then delegate.
 import { safeFetch } from "./fetch-guard.js";
 import { assertRobotsAllow } from "./robots-gate.js";
-import { bad, parsePages } from "./pdf-ops.js";
+import { bad, parsePages, assertImagesToPdfPixels } from "./pdf-ops.js";
 import { runPdfOp } from "./pdf-offthread.js";
 import { readInlineImage, isDataUrl, inlineImageSchemaText, decodableImage } from "../inline-image.js";
 import { heicDecodeEnabled, withHeic } from "../heic-switch.js";
@@ -154,8 +154,15 @@ export const PDF_TOOLS = [
       // The call's HEIC photos share one bound on decode slot time
       // (heicCallBudget), each decoded in turn behind other callers' jobs.
       const callBudget = heicCallBudget();
+      // The PNG pixels the call holds together are counted as each image is
+      // read, so a call past the bound is refused before the next fetch and
+      // before any decode (pdf-ops.js, which counts them again first).
+      assertImagesToPdfPixels(plan.filter((p) => p.buf).map((p) => p.buf));
       const buffers = [];
-      for (const p of plan) buffers.push(await pageImage(p.buf || await fetchBuf(p.url, p.label), p.label, callBudget));
+      for (const p of plan) {
+        buffers.push(await pageImage(p.buf || await fetchBuf(p.url, p.label), p.label, callBudget));
+        assertImagesToPdfPixels(buffers);
+      }
       return imagesToPdf(buffers);
     },
   },
