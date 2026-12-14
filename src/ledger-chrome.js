@@ -184,6 +184,7 @@ export const CARD_GRID_CSS = `
 .ml-card { display:flex; flex-direction:column; gap:var(--sp-2); padding:var(--sp-4h) var(--sp-5); background:var(--card); border:1px solid var(--hairline); border-radius:var(--radius); color:var(--ink); min-width:0; overflow-wrap:break-word; text-decoration:none; }
 .ml-card > * { margin:0; }
 .ml-card > :is(h2, h3, h4) { font-size:var(--fs-lg); font-weight:700; line-height:1.3; letter-spacing:-.01em; text-wrap:balance; }
+.ml-card .ml-name-q { display:inline-block; }
 .ml-card > p { font-size:var(--fs-sm); line-height:1.55; color:var(--muted); max-width:none; }
 .ml-card > .ml-card-foot { margin-top:auto; padding-top:var(--sp-2); }
 a.ml-card:hover { border-color:var(--control); }

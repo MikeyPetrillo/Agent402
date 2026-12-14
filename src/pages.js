@@ -975,6 +975,13 @@ function ledgerPriceLine(tool) {
 }
 
 /** Category landing page — /tools/:category shows all tools in one category. */
+/** A tool name in a card heading: a closing parenthetical (its tier or wire) is one unit, so a name too
+ * long for its card breaks before the qualifier, never inside it, and names in one row wrap alike. */
+function cardNameHtml(name, e) {
+  const m = /^(.*\S)\s+(\([^()]+\))$/.exec(String(name));
+  return m ? `${e(m[1])} <span class="ml-name-q">${e(m[2])}</span>` : e(name);
+}
+
 export function categoryPage(baseUrl, catalog, catKey) {
   const e = ledgerEsc;
   const cat = CATEGORIES[catKey];
@@ -998,7 +1005,7 @@ export function categoryPage(baseUrl, catalog, catKey) {
   const cards = tools.map((t) => {
     const desc = toolLine(t);
     return `<div class="ml-card">
-  <h3 style="font-size:var(--fs-base);"><a href="/tools/${e(t.slug)}" class="ml-tap" style="text-decoration:none;color:var(--ink);">${e(t.name)}</a></h3>
+  <h3 style="font-size:var(--fs-base);"><a href="/tools/${e(t.slug)}" class="ml-tap" style="text-decoration:none;color:var(--ink);">${cardNameHtml(t.name, e)}</a></h3>
   ${ledgerPriceLine(t)}
   <p>${e(desc)}</p>
   <div class="ml-card-foot">${isComputePayable(t)

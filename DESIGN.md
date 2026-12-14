@@ -402,7 +402,9 @@ lower counts; no count may exceed main's copy).
   lets each card keep its own height where its last part follows its text) of `.ml-card`
   (`--card` ground, a hairline, `--radius`, its parts stacked with `--sp-2` between them and a
   `.ml-card-foot` pinned to the bottom). A last card left alone on its row takes the row, and a grid
-  of fewer cards than its columns takes one column per card, so it spans its column. A page
+  of fewer cards than its columns takes one column per card, so it spans its column. A tool
+  name's closing parenthetical (`.ml-name-q`) breaks as one unit, and where it takes a second line
+  in one card of a row it takes its own line in each card of that row. A page
   adds only its own content rules to a card, never its own grid or surface
   (`CARD_GRID_CSS` in ledger-chrome.js; the guard's card-grid self-test reads it).
 - **Side-by-side cards read as a pair**: the same parts in the same order (kicker, heading,

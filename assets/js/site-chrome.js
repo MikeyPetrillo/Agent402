@@ -446,13 +446,27 @@ var a402FixRags=function(root){var els=null,i=0;
           if(held.length&&reflow(el,cs,s0,er0,tb,s0.rag&&e0)){for(var u=0;u<held.length;u++)(function(x){a402Undo.push(function(){if(x[0].data===x[2])x[0].data=x[1];});})(held[u]);}
           else{for(var u=held.length-1;u>=0;u--)if(held[u][0].data===held[u][2])held[u][0].data=held[u][1];reflow(el,cs,s0,er0,tb,s0.rag&&e0);}}}}
     return false;}catch(e){return false;}};};
+/* Card names in one row break alike. A name's closing parenthetical (its tier or wire, .ml-name-q) is one unit; where it takes a
+   second line in one card of a row, it takes its own line in every card of that row whose name has one, so the row's headings
+   match. A row with a card whose name has none is left as it is. Undone on a change of width. */
+var a402EvenHeads=function(root){try{var qs=(root||document).querySelectorAll('.ml-card .ml-name-q');if(qs.length<2)return;
+  var rows={},keys=[],grids=[];
+  for(var i=0;i<qs.length;i++){var q=qs[i],card=q.closest('.ml-card'),h=q.closest('h2,h3,h4');if(!card||!h||!card.parentElement)continue;
+    var gi=grids.indexOf(card.parentElement);if(gi<0){gi=grids.length;grids.push(card.parentElement);}
+    var k=gi+':'+Math.round(card.getBoundingClientRect().top);if(!rows[k]){rows[k]={grid:card.parentElement,top:card.getBoundingClientRect().top,qs:[]};keys.push(k);}
+    var hr=h.getClientRects()[0],qr=q.getBoundingClientRect();rows[k].qs.push({q:q,down:!!hr&&qr.top>hr.top+2});}
+  keys.forEach(function(k){var r=rows[k];if(r.qs.length<2)return;
+    var cards=[].filter.call(r.grid.children,function(c){return Math.round(c.getBoundingClientRect().top)===Math.round(r.top);});if(cards.length!==r.qs.length)return;
+    if(!r.qs.some(function(x){return x.down;}))return;
+    r.qs.forEach(function(x){if(x.down)return;var was=x.q.style.display;x.q.style.display='block';a402Undo.push(function(){if(x.q.isConnected)x.q.style.display=was;});});});
+}catch(e){}};
 /* The whole document runs in turns of about 12 ms, the browser given the thread between them (a402Turns), so a long page never holds it.
    A part of the page drawn after load (a report, an account panel) runs at once, unless a pass over the document is running (the first
    pass or a re-measure): it then waits in a402Queue and runs when that pass ends. A change of width while the turns run starts over (a402Rebind). */
 var a402Busy=false,a402Queue=[];
 var a402BindNow=function(root){if(root&&root!==document){if(a402Busy){if(a402Queue.indexOf(root)<0)a402Queue.push(root);return;}a402CellMeasure(root);if(window.a402BreakCode)window.a402BreakCode(root);a402HoldHyphens(root)(0);a402HoldPhrases(root)(0);a402HoldPhrases(root)(0);a402FixRags(root)(0);a402FixRags(root)(0);return;}
   var run=++a402Run;
-  a402Turns(run,[function(){a402CellMeasure(document);return false;},function(){if(window.a402BreakCode)window.a402BreakCode(document);return false;},a402HoldHyphens(document),a402HoldPhrases(document),a402HoldPhrases(document),a402FixRags(document),a402FixRags(document)]);};
+  a402Turns(run,[function(){a402CellMeasure(document);return false;},function(){if(window.a402BreakCode)window.a402BreakCode(document);return false;},a402HoldHyphens(document),a402HoldPhrases(document),a402HoldPhrases(document),a402FixRags(document),a402FixRags(document),function(){a402EvenHeads(document);return false;}]);};
 /* Run `steps` in order in short turns. A step is called with the turn's end (a clock time) and says whether it has more to do; 'fonts' waits for
    the web fonts before the next step. A newer run (a402Run) ends this one where it stands. When the last step ends, the parts that waited
    for the pass are bound (one no longer in the page is dropped). */
@@ -471,7 +485,7 @@ var a402Stale=[];
 window.a402Rebind=function(){var run=++a402Run;a402Stale=a402Stale.concat(a402Undo);a402Undo=[];
   var steps=[function(u){while(a402Stale.length){if(performance.now()>=u)return true;try{a402Stale.pop()();}catch(e){}}return false;},
     function(){void document.documentElement.offsetHeight;return document.fonts&&document.fonts.status!=='loaded'&&document.fonts.ready?'fonts':false;},
-    function(){a402CellMeasure(document);if(window.a402BreakCode)window.a402BreakCode(document);return false;},a402HoldHyphens(document),a402HoldPhrases(document),a402HoldPhrases(document),a402FixRags(document),a402FixRags(document)];
+    function(){a402CellMeasure(document);if(window.a402BreakCode)window.a402BreakCode(document);return false;},a402HoldHyphens(document),a402HoldPhrases(document),a402HoldPhrases(document),a402FixRags(document),a402FixRags(document),function(){a402EvenHeads(document);return false;}];
   a402Turns(run,steps);};
 (function(){var w=window.innerWidth,t=null;var later=function(){if(window.innerWidth===w)return;clearTimeout(t);t=setTimeout(function(){if(window.innerWidth===w)return;w=window.innerWidth;window.a402Rebind();},200);};window.addEventListener('resize',later);window.addEventListener('orientationchange',later);})();
 /* A day strip (/status .bars) reads on touch too: a tap or click on the strip writes the nearest bar's title (its date and probe count) into a line under it, read out by a screen reader. */
