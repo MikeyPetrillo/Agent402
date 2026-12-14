@@ -13,6 +13,8 @@ t node scripts/test-mcp-binary-e2e.js
 t node scripts/test-hangup-settlement.js
 # A granted call answered with any 2xx consumes its payment, so the same payment never runs twice (paid boot, stub facilitator - offline)
 t node scripts/test-replay-consumed-2xx.js
+# Every rail charges the successes x402 settles (200 to 399): each success status charged once on x402, Tempo and credits, errors never (paid boot, stub facilitator - offline)
+t node scripts/test-chargeable-answer.js
 # A primary facilitator's ambiguous settle failure (HTTP 500, a dropped connection, an HTML 502) is answered unconfirmed and the authorization booked; a resend settles nothing; a clear refusal books nothing (paid boot, stub facilitator - offline)
 t node scripts/test-primary-ambiguous-settle.js
 # A signed nonce not in its rail's shape is refused before verify, and the replay identity reads one spelling (paid boot, stub facilitator - offline)
