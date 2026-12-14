@@ -77,8 +77,8 @@ typography:
   line-height: { tight: 0.98, heading: 1.02, body: 1.55, dense: 1.4 }
   tracking: { display: "-0.03em", heading: "-0.02em", eyebrow: "0.12em to 0.14em uppercase mono" }
 spacing:          # px; --sp-* in ledger-chrome.js, value for value (the guard compares the two)
-  tokens: { sp-1: 4, sp-2: 8, sp-3: 12, sp-3h: 14, sp-4: 16, sp-4h: 18, sp-5: 22, sp-6: 30, sp-7: 40, sp-8: 56, sp-9: 80 }
-  layout: { container: "--container 1180px", gutter: "--gutter 30px desktop, 16px phone", measure: "--measure 76ch", section: "--section-gap 56px between sections, 40px on a phone" }
+  tokens: { sp-0h: 2, sp-1: 4, sp-2: 8, sp-3: 12, sp-3h: 14, sp-4: 16, sp-4h: 18, sp-5: 22, sp-6: 30, sp-7: 40, sp-8: 56, sp-9: 80 }
+  layout: { container: "--container 1180px", gutter: "--gutter 30px desktop, 16px phone", measure: "--measure 44rem", section: "--section-gap 56px between sections, 40px on a phone" }
   head: { top: "--head-top 22px (12 phone), nav to trail", crumb: "--crumb-gap 16px, trail to h1", h1: "--h1-gap 16px, h1 to lede", bottom: "--head-bottom 40px (30 phone), lede to the first section" }
   tap: "--tap-min 44px: a tab, a tap-menu row, the phone's one-link trail; on a coarse pointer also the header brand, theme toggle and burger, every footer link, a code Copy button, every button, text field and select, a link in a row of standalone links (.ml-taprow) and a link alone in a table cell (.ml-cell-link)"
 radius:           # stance: square-ish surfaces, one expressive shape for the money action
@@ -157,6 +157,10 @@ token value, so an unstyled control or a bare `<small>` fails as a literal would
   both are secondary. Docs, quickstart, playground, browse and navigation are secondary.
 - On an obsidian panel add `.on-panel`: the primary turns `--accent-lit`, the secondary
   takes panel ink and rules.
+- **Every button and button-like link is one of the two.** A toggle (a mobile menu, a filter, an
+  example picker) is `.btn.btn-secondary` (`.btn-sm` where it sits in a row); its pressed state is
+  `aria-pressed="true"` (or `.active`), drawn in ink. A segmented choice is `.ml-seg`. The audit
+  counts any other styled button on a page as off-system.
 - **Status is semantic.** `--ok`, `--warn`, `--bad`, and `--dash` for "no data". Never use the
   accent green as a status color: users read it as "fine".
 - **Panels never borrow page tokens.** Inside an obsidian panel (`--panel`, `--obsidian-bg`)
@@ -269,7 +273,7 @@ token value, so an unstyled control or a bare `<small>` fails as a literal would
   pages do the same. Two templates sit elsewhere on purpose: the docs layout (its sidebar to the
   left) and a delivered report (its h1 heads the report's card). `scripts/test-rendered-tokens.js`
   reads every page's h1 against the brand at 1440 px.
-- Spacing reads the `--sp-*` steps (4 to 80px) and the layout tokens (`--container`,
+- Spacing reads the `--sp-*` steps (4 to 80px, and `--sp-0h`, 2px, for the inset of an inline chip or a hairline offset) and the layout tokens (`--container`,
   `--gutter`, `--measure`, `--section-gap`, the page-head steps); new CSS uses them, never a
   raw step. A module's raw px padding, margin and gap figures are counted against
   `scripts/spacing-allowlist.json`, which only goes down (`scripts/test-design-tokens.js`;
@@ -332,10 +336,15 @@ lower counts; no count may exceed main's copy).
   on it, and a balanced block never uses more lines than its words need.
 - **Rows break between items**: a row of items (a meta line, a row of links, short phrases joined
   by "·") wraps only between two items, each item `white-space: nowrap` (`sepRowCss`, `.ml-meta`).
+  A row of links is `.ml-items` (a balanced line box; one item a line on a phone), and a phrase of
+  such a row written as text ("a · b · c" in the docs or a report) is a whole `.ml-item`.
+- **A code name in a table cell** stays whole while its table fits; where the table is wider than
+  its scroller it breaks after `/` and `_` (a `<wbr>`, no hyphen drawn) into pieces of 10
+  characters or more, and its cell keeps at least 7em, so no column narrows to a word.
 - **Cards read as a set** (1000 px and up): a card's short caption stays within two lines, the
   label headings of the cards in one row take the same number of lines, and a card grid spans the
   column it sits in.
-- **Words stay whole**: a hyphenated word of 20 characters or less in prose never splits at its
+- **Words stay whole**: a hyphenated word of 24 characters or less in prose never splits at its
   hyphen (site-chrome.js puts a word joiner after each of its hyphens; a copy drops it), and a
   word or figure never splits inside itself (`$304,196,58|1`): a figure tile steps its size down
   on a phone instead.
@@ -378,8 +387,24 @@ lower counts; no count may exceed main's copy).
   its lines come out even; a tab bar or chip row on a phone is a sideways strip (`.ml-strip`; a
   grid column holding one is `minmax(0,1fr)` so the strip scrolls in place).
 - **Nothing past the viewport**: a whole label wider than its column is a finding too.
-- Prose takes its section's width up to a reading measure: `max-width: 76ch`
-  (`.ml-measure`), 64ch inside a CTA panel. Section meta goes under its heading.
+- Prose takes its section's width up to one reading measure, `--measure` (44rem): one unit for
+  every type size, so a lead, a paragraph and a list in one column end on the same right edge.
+  Only prose that is a direct child of a section, article, header or `.ml-col` (and a FAQ answer)
+  takes it; a paragraph inside a card, a flex row or a grid cell fills its box. Section meta goes
+  under its heading.
+- **A line never ends on a function word** ("a", "the", "of", "to", "for" and the like) where the
+  next word could start it: site-chrome.js holds that one gap with a no-break space, reading every
+  gap before it changes any, and takes the holds of a block back when they cost it a line or leave
+  a line short.
+- **Cards are one component.** A set of cards is `.ml-grid` (one column on a phone, two from
+  640px, three from 1200px; `.ml-grid-2` stays at two, `.ml-grid-4` goes to four, `.ml-grid-wide`
+  keeps one column until 1024px for cards that hold a code block or a route table, `.ml-grid-start`
+  lets each card keep its own height where its last part follows its text) of `.ml-card`
+  (`--card` ground, a hairline, `--radius`, its parts stacked with `--sp-2` between them and a
+  `.ml-card-foot` pinned to the bottom). A last card left alone on its row takes the row, and a grid
+  of fewer cards than its columns takes one column per card, so it spans its column. A page
+  adds only its own content rules to a card, never its own grid or surface
+  (`CARD_GRID_CSS` in ledger-chrome.js; the guard's card-grid self-test reads it).
 - **Side-by-side cards read as a pair**: the same parts in the same order (kicker, heading,
   one short paragraph, `.ml-ticks` list, code, action row pinned to the bottom with
   `margin-top: auto`). A section of claims is a row list (heading left, one sentence and at

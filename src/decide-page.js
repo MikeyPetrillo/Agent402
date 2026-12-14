@@ -75,29 +75,23 @@ export function decidePage(baseUrl, catalog) {
   const extraCss = `
 /* One column: the hero's text, then the call and the plan across the width. Side by
    side, the text stood beside a plan four times its height and left a blank column. */
-.dc-hero{display:grid;grid-template-columns:minmax(0,1fr);gap:30px;align-items:start}
-.dc-hero-text > p{max-width:var(--measure-lead)}
+.dc-hero{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--sp-6);align-items:start}
+.dc-hero-text > p{max-width:var(--measure)}
 /* Card grids span the column; a card's heading stays on one line (the grid drops to two columns first). */
-.dc-steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;width:100%}
-.dc-depths{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;width:100%}
-.dc-card{background:var(--card);border:1px solid var(--hairline);padding:20px 22px;border-radius:var(--radius);}
-.dc-card h3{font-size:var(--fs-lg);font-weight:600;margin:0 0 8px;color:var(--ink);white-space:nowrap}
-.dc-card p{font-size:var(--fs-md);line-height:1.55;color:var(--muted);margin:0;max-width:none}
-.dc-faq{border-top:1px solid var(--hairline);padding:16px 0;max-width:var(--measure)}
+.dc-card h3{white-space:nowrap}
+.dc-faq{border-top:1px solid var(--hairline);padding:var(--sp-4) 0;max-width:var(--measure)}
 .dc-faq > summary{font-weight:600;font-size:var(--fs-lg);cursor:pointer;color:var(--ink)}
-.dc-faq > p{font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:10px 0 0}
-@media (max-width:1199px){.dc-steps{grid-template-columns:repeat(2,minmax(0,1fr))}}
-.dc-num{font-family:var(--font-mono);font-size:var(--fs-xs);letter-spacing:.14em;text-transform:uppercase;color:var(--accent);margin-bottom:10px}
-.dc-price{font-family:var(--font-mono);font-size:var(--fs-xl);letter-spacing:-.02em;color:var(--ink);margin:6px 0 10px}
-.dc-h2{font-weight:700;font-size:var(--fs-2xl);line-height:1.05;letter-spacing:-.025em;margin:0 0 12px;color:var(--ink)}
-.dc-lede{font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0 0 22px;max-width:var(--measure)}
-.dc-route{display:grid;grid-template-columns:70px minmax(0,1fr) auto;gap:4px 14px;padding:12px 18px}
+.dc-faq > p{font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:var(--sp-2) 0 0}
+.dc-num{font-family:var(--font-mono);font-size:var(--fs-xs);letter-spacing:.14em;text-transform:uppercase;color:var(--accent);margin-bottom:var(--sp-2)}
+.dc-price{font-family:var(--font-mono);font-size:var(--fs-xl);letter-spacing:-.02em;color:var(--ink);margin:var(--sp-1) 0 var(--sp-2)}
+.dc-h2{font-weight:700;font-size:var(--fs-2xl);line-height:1.05;letter-spacing:-.025em;margin:0 0 var(--sp-3);color:var(--ink)}
+.dc-lede{font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-5);max-width:var(--measure)}
+.dc-route{display:grid;grid-template-columns:70px minmax(0,1fr) auto;gap:var(--sp-1) var(--sp-3h);padding:var(--sp-3) var(--sp-4h)}
 .dc-meta{display:flex;flex-wrap:wrap;color:var(--faint)}
 .dc-meta>span{white-space:nowrap}
 ${sepRowCss(".dc-meta", 6)}
 .dc-faq > summary{text-wrap:pretty}
-@media (max-width:900px){.dc-depths{grid-template-columns:minmax(0,1fr)}}
-@media (max-width:600px){.dc-steps{grid-template-columns:minmax(0,1fr)}.dc-card h3{white-space:normal}}
+@media (max-width:600px){.dc-card h3{white-space:normal}}
 /* On a phone the MCP name and price take a line of their own under the route. */
 @media (max-width:600px){.dc-route{grid-template-columns:56px minmax(0,1fr)}.dc-route > span:last-child{grid-column:2}}
 `;
@@ -117,36 +111,36 @@ ${sepRowCss(".dc-meta", 6)}
 
   const body = `
 <header style="border-bottom:1px solid var(--hairline);">
-  <div style="max-width:1180px;margin:0 auto;padding:52px 30px 44px;">
+  <div style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-7);">
     ${crumbs.nav}
     <div class="dc-hero">
       <div class="dc-hero-text">
         <div class="dc-num">Agent402 Decide</div>
         <h1 class="ml-h1-display">A plan for any job</h1>
-        <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);margin:0 0 18px;">One paid call plans the job over this catalog and recently verified outside x402 sellers. Run the plan yourself, or have Agent402 run it and get the fee back as credit.</p>
-        <p style="font-size:var(--fs-md);line-height:1.6;color:var(--muted);margin:0 0 22px;">${usd(p.quick)} to ${usd(p.full)} per decision, paid per request in USDC over <a href="/what-is-x402" style="color:var(--ink);">x402</a> or <a href="/what-is-mpp" style="color:var(--ink);">MPP</a>.</p>
-        <div style="display:flex;gap:11px;flex-wrap:wrap;">
+        <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);margin:0 0 var(--sp-4h);">One paid call plans the job over this catalog and recently verified outside x402 sellers. Run the plan yourself, or have Agent402 run it and get the fee back as credit.</p>
+        <p style="font-size:var(--fs-md);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-5);">${usd(p.quick)} to ${usd(p.full)} per decision, paid per request in USDC over <a href="/what-is-x402" style="color:var(--ink);">x402</a> or <a href="/what-is-mpp" style="color:var(--ink);">MPP</a>.</p>
+        <div style="display:flex;gap:var(--sp-3);flex-wrap:wrap;">
           <a class="btn btn-primary" href="#connect">Add to your agent →</a>
           <a class="btn btn-secondary" href="/docs#decide">Docs</a>
         </div>
       </div>
       <div>
-        <div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.1em;text-transform:uppercase;color:var(--faint);margin-bottom:8px;">the call</div>
+        <div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.1em;text-transform:uppercase;color:var(--faint);margin-bottom:var(--sp-2);">the call</div>
         ${codeBlock(curl, { name: "the call", style: "margin:0" })}
-        <div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.1em;text-transform:uppercase;color:var(--faint);margin:16px 0 8px;">the plan (abridged)</div>
+        <div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.1em;text-transform:uppercase;color:var(--faint);margin:var(--sp-4) 0 var(--sp-2);">the plan (abridged)</div>
         ${codeBlock(example, { name: "the plan", style: "margin:0" })}
       </div>
     </div>
   </div>
 </header>
 ${sec(`<h2 class="dc-h2">How it decides.</h2><p class="dc-lede">Every step says why its tool is there, and every tool says whose it is.</p>
-  <div class="dc-steps">${steps.map(([n, h, t]) => `<div class="dc-card"><div class="dc-num">${esc(n)}</div><h3>${esc(h)}</h3><p>${esc(t)}</p></div>`).join("")}</div>`)}
+  <div class="dc-steps ml-grid ml-grid-4">${steps.map(([n, h, t]) => `<div class="dc-card ml-card"><div class="dc-num">${esc(n)}</div><h3>${esc(h)}</h3><p>${esc(t)}</p></div>`).join("")}</div>`)}
 ${sec(`<h2 class="dc-h2">Three depths.</h2><p class="dc-lede">Priced by depth; the fee comes back as a ${c.credit.percentOfFee}% credit for ${c.credit.ttlHours} hours.</p>
-  <div class="dc-depths">${depths.map(([d, pr, t]) => `<div class="dc-card"><div class="dc-num">depth "${esc(d)}"</div><div class="dc-price">${usd(pr)}</div><p>${esc(t)}</p></div>`).join("")}</div>`)}
-${sec(`<div style="background:var(--panel);border:1px solid var(--hairline);padding:40px;border-radius:var(--radius);">
+  <div class="dc-depths ml-grid">${depths.map(([d, pr, t]) => `<div class="dc-card ml-card"><div class="dc-num">depth "${esc(d)}"</div><div class="dc-price">${usd(pr)}</div><p>${esc(t)}</p></div>`).join("")}</div>`)}
+${sec(`<div style="background:var(--panel);border:1px solid var(--hairline);padding:var(--sp-7);border-radius:var(--radius);">
   <h2 class="dc-h2" style="color:var(--on-panel);">How a plan is priced.</h2>
-  <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 14px;max-width:760px;">Our tools and every outside seller's are scored on the same five signals with the same weights, and the formula has no term for who sells a tool. The model that judges fit sees the same bounded description for every tool, and every tool in a plan carries <code>firstParty</code>, so the source is disclosed.</p>
-  <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0;max-width:760px;">What we charge is on the page: the decision fee by depth, our tools at list price when a plan runs through us, and outside tools at the seller's price plus a disclosed ${c.resaleMarginPct}% markup. Reliability counts what we observe, one observation per payer per day, and reports through <code>/api/decide/feedback</code> can move a tool only within a bounded range.</p>
+  <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 var(--sp-3h);max-width:var(--measure);">Our tools and every outside seller's are scored on the same five signals with the same weights, and the formula has no term for who sells a tool. The model that judges fit sees the same bounded description for every tool, and every tool in a plan carries <code>firstParty</code>, so the source is disclosed.</p>
+  <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0;max-width:var(--measure);">What we charge is on the page: the decision fee by depth, our tools at list price when a plan runs through us, and outside tools at the seller's price plus a disclosed ${c.resaleMarginPct}% markup. Reliability counts what we observe, one observation per payer per day, and reports through <code>/api/decide/feedback</code> can move a tool only within a bounded range.</p>
 </div>`)}
 ${sec(`<div id="connect"><h2 class="dc-h2">Connect.</h2><p class="dc-lede">Three routes, the same on every surface.</p>
   <div style="border:1px solid var(--hairline);background:var(--card);font-family:var(--font-mono);font-size:var(--fs-sm);border-radius:var(--radius);">
@@ -154,7 +148,7 @@ ${sec(`<div id="connect"><h2 class="dc-h2">Connect.</h2><p class="dc-lede">Three
     <div class="dc-route" style="border-bottom:1px solid var(--hairline);"><span style="color:var(--accent);font-weight:700;">POST</span><span>/api/decide/execute</span><span class="dc-meta"><span>MCP: decide.execute</span><span>plan budget less credit</span></span></div>
     <div class="dc-route"><span style="color:var(--accent);font-weight:700;">POST</span><span>/api/decide/feedback</span><span class="dc-meta"><span>MCP: decide.feedback</span><span>free</span></span></div>
   </div>
-  ${codeBlock(`claude mcp add --transport http -s user agent402 ${baseUrl}/mcp`, { name: "the install command", style: "margin:14px 0 0" })}</div>`)}
+  ${codeBlock(`claude mcp add --transport http -s user agent402 ${baseUrl}/mcp`, { name: "the install command", style: "margin:var(--sp-3h) 0 0" })}</div>`)}
 ${sec(`<h2 class="dc-h2">Questions.</h2>${faqs.map((f) => `<details class="dc-faq"><summary class="ml-tap">${esc(f.q)}</summary><p>${f.a}</p></details>`).join("")}`, "56px 30px 64px")}
 ${ledgerFooterCompact()}`;
 

@@ -95,7 +95,7 @@ export function claudeDirectoryPage(baseUrl, catalog, { identityBound = () => fa
 
   <h2 ${H2} id="support">Support</h2>
   <p ${P}>Write to <a href="mailto:${esc(help)}" ${A}>${esc(help)}</a> with any question about the connector, a charge or your balance.</p>
-  <p style="color:var(--faint);font-size:var(--fs-xs);line-height:1.6;margin:var(--sp-6) 0 0;max-width:760px;">Operated by Havok Holdings LLC. ${esc(CLAUDE_NAME_NOTICE)}</p>
+  <p style="color:var(--faint);font-size:var(--fs-xs);line-height:1.6;margin:var(--sp-6) 0 0;max-width:var(--measure);">Operated by Havok Holdings LLC. ${esc(CLAUDE_NAME_NOTICE)}</p>
 </div>
 ${MINIMAL_FOOTER}`;
   return ledgerShell({

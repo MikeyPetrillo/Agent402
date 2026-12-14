@@ -149,54 +149,54 @@ table{border-collapse:collapse;width:100%}
 `;
 
   const tocHtml = TOC.map(([href, label]) =>
-    `<a href="${href}" style="padding:11px 18px;border-bottom:1px solid var(--panel-rule);text-decoration:none;color:var(--on-panel-soft);font-size:var(--fs-md);">${esc(label)}</a>`
+    `<a href="${href}" style="padding:var(--sp-3) var(--sp-4h);border-bottom:1px solid var(--panel-rule);text-decoration:none;color:var(--on-panel-soft);font-size:var(--fs-md);">${esc(label)}</a>`
   ).join("");
 
   const stepsHtml = STEPS.map(([n, t, b]) =>
-    `<div style="padding:22px 24px;border-bottom:1px solid var(--hairline);"><div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:9px;">${esc(n)}</div><h3 style="font-weight:600;font-size:var(--fs-lg);margin:0 0 8px;color:var(--ink);">${esc(t)}</h3><p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0;">${esc(b)}</p></div>`
+    `<div style="padding:var(--sp-5) var(--sp-5);border-bottom:1px solid var(--hairline);"><div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:var(--sp-2);">${esc(n)}</div><h3 style="font-weight:600;font-size:var(--fs-lg);margin:0 0 var(--sp-2);color:var(--ink);">${esc(t)}</h3><p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0;">${esc(b)}</p></div>`
   ).join("");
 
   const compareRowsHtml = COMPARE.map(([label, x, m]) =>
-    `<tr style="border-bottom:1px solid var(--hairline);"><th scope="row" style="text-align:left;font-weight:700;padding:14px 18px;color:var(--ink);width:210px;">${esc(label)}</th><td style="padding:14px 18px;color:var(--muted);">${esc(x)}</td><td style="padding:14px 18px;color:var(--muted);">${esc(m)}</td></tr>`
+    `<tr style="border-bottom:1px solid var(--hairline);"><th scope="row" style="text-align:left;font-weight:700;padding:var(--sp-3h) var(--sp-4h);color:var(--ink);width:210px;">${esc(label)}</th><td style="padding:var(--sp-3h) var(--sp-4h);color:var(--muted);">${esc(x)}</td><td style="padding:var(--sp-3h) var(--sp-4h);color:var(--muted);">${esc(m)}</td></tr>`
   ).join("");
 
   const railsRowsHtml = rails.map((r) =>
-    `<tr style="border-bottom:1px solid var(--hairline);"><th scope="row" style="text-align:left;font-weight:700;padding:12px 18px;color:var(--ink);">${esc(r.name)}</th><td style="padding:12px 18px;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);">${esc(r.asset)}</td><td style="padding:12px 18px;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);">${esc(r.caip2)}</td><td style="padding:12px 18px;text-align:right;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);font-variant-numeric:tabular-nums;">${esc(r.calls)}</td></tr>`
+    `<tr style="border-bottom:1px solid var(--hairline);"><th scope="row" style="text-align:left;font-weight:700;padding:var(--sp-3) var(--sp-4h);color:var(--ink);">${esc(r.name)}</th><td style="padding:var(--sp-3) var(--sp-4h);font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);">${esc(r.asset)}</td><td style="padding:var(--sp-3) var(--sp-4h);font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);">${esc(r.caip2)}</td><td style="padding:var(--sp-3) var(--sp-4h);text-align:right;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);font-variant-numeric:tabular-nums;">${esc(r.calls)}</td></tr>`
   ).join("");
 
   const adoptionHtml = board.length
     ? board.map((r) =>
-        `<tr style="border-bottom:1px solid var(--panel-rule);color:var(--on-panel);"><td style="padding:12px 18px;color:var(--on-panel-faint);">${esc(r.rank)}</td><td style="padding:12px 18px;">${esc(r.name)}</td><td style="padding:12px 18px;text-align:right;color:var(--on-panel-soft);">${esc(r.usd)}</td><td style="padding:12px 18px;text-align:right;color:var(--on-panel-muted);">${esc(r.calls)}</td><td style="padding:12px 18px;text-align:right;color:var(--on-panel-muted);">${esc(r.buyers)}</td></tr>`
+        `<tr style="border-bottom:1px solid var(--panel-rule);color:var(--on-panel);"><td style="padding:var(--sp-3) var(--sp-4h);color:var(--on-panel-faint);">${esc(r.rank)}</td><td style="padding:var(--sp-3) var(--sp-4h);">${esc(r.name)}</td><td style="padding:var(--sp-3) var(--sp-4h);text-align:right;color:var(--on-panel-soft);">${esc(r.usd)}</td><td style="padding:var(--sp-3) var(--sp-4h);text-align:right;color:var(--on-panel-muted);">${esc(r.calls)}</td><td style="padding:var(--sp-3) var(--sp-4h);text-align:right;color:var(--on-panel-muted);">${esc(r.buyers)}</td></tr>`
       ).join("")
-    : `<tr><td colspan="5" style="padding:20px 18px;color:var(--on-panel-faint);">unavailable: the leaderboard snapshot has not populated yet</td></tr>`;
+    : `<tr><td colspan="5" style="padding:var(--sp-4h) var(--sp-4h);color:var(--on-panel-faint);">unavailable: the leaderboard snapshot has not populated yet</td></tr>`;
 
   const faqHtml = FAQS.map(([q, a]) =>
-    `<article style="padding:26px 0;border-bottom:1px solid var(--hairline);"><h3 style="font-weight:600;font-size:var(--fs-lg);margin:0 0 12px;color:var(--ink);">${esc(q)}</h3><p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);margin:0;">${esc(a)}</p></article>`
+    `<article style="padding:var(--sp-5) 0;border-bottom:1px solid var(--hairline);"><h3 style="font-weight:600;font-size:var(--fs-lg);margin:0 0 var(--sp-3);color:var(--ink);">${esc(q)}</h3><p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);margin:0;">${esc(a)}</p></article>`
   ).join("");
 
   const body = `
 <header style="border-bottom:1px solid var(--hairline);">
-  <div style="max-width:1180px;margin:0 auto;padding:52px 30px 44px;">
+  <div style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-7);">
     ${crumbs.nav}
-    <div class="wx-2col" style="display:grid;grid-template-columns:1.1fr .9fr;gap:50px;align-items:start;">
+    <div class="wx-2col" style="display:grid;grid-template-columns:1.1fr .9fr;gap:var(--sp-8);align-items:start;">
       <div>
         <h1 class="ml-h1-display">How <span style="color:var(--accent);">x402</span> settles a paid request</h1>
-        <p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 20px;"><strong style="color:var(--ink);font-weight:700;">x402 is an open protocol that lets software pay for a single HTTP request in stablecoins.</strong> The server answers <span style="font-family:var(--font-mono);font-size:var(--fs-lg);">402 Payment Required</span> with a price, the client signs a payment, and the same request completes. <strong style="color:var(--ink);font-weight:700;">MPP, the Machine Payments Protocol, is a second protocol for that same handshake</strong>, carried in standard HTTP authentication headers.</p>
+        <p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 var(--sp-4h);"><strong style="color:var(--ink);font-weight:700;">x402 is an open protocol that lets software pay for a single HTTP request in stablecoins.</strong> The server answers <span style="font-family:var(--font-mono);font-size:var(--fs-lg);">402 Payment Required</span> with a price, the client signs a payment, and the same request completes. <strong style="color:var(--ink);font-weight:700;">MPP, the Machine Payments Protocol, is a second protocol for that same handshake</strong>, carried in standard HTTP authentication headers.</p>
         <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0;">No subscription, no checkout page, no account. Both protocols are the wire underneath <a href="/agentic-finance" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">Agentic Finance</a>, agents that pay and get paid on their own; every term is defined in the <a href="/glossary" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">glossary</a>. New to all of it? Start with the <a href="/101" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">ten-minute 101</a>. For an explainer on each protocol, read ${guideLink(GUIDE_EXPLAINERS.x402, "What is x402?")} and ${guideLink(GUIDE_EXPLAINERS.mpp, "What is MPP?")} on ${GUIDE_SITE_NAME}.</p>
       </div>
       <div style="border:1px solid var(--hairline);background:var(--panel);border-radius:var(--radius);">
-        <div style="padding:12px 18px;border-bottom:1px solid var(--panel-rule-2);font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.08em;color:var(--on-panel-dim);">ON THIS PAGE</div>
+        <div style="padding:var(--sp-3) var(--sp-4h);border-bottom:1px solid var(--panel-rule-2);font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.08em;color:var(--on-panel-dim);">ON THIS PAGE</div>
         <div style="display:flex;flex-direction:column;">${tocHtml}</div>
       </div>
     </div>
   </div>
 </header>
 
-<section id="how" style="max-width:1180px;margin:0 auto;padding:64px 30px 0;">
-  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">01 / THE HANDSHAKE</div>
-  <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 20px;color:var(--ink);">How a paid request actually works.</h2>
-  <p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:820px;margin:0 0 32px;">Four steps, two requests from the caller's point of view: the quote and the paid retry.</p>
-  <div class="wx-2col ml-pair" style="display:grid;grid-template-columns:1fr 1fr;gap:var(--sp-4);">
+<section id="how" style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
+  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-3);">01 / THE HANDSHAKE</div>
+  <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 var(--sp-4h);color:var(--ink);">How a paid request actually works.</h2>
+  <p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-6);">Four steps, two requests from the caller's point of view: the quote and the paid retry.</p>
+  <div class="wx-2col ml-pair ml-grid ml-grid-2">
     <div style="background:var(--card);">${stepsHtml}</div>
     ${codeBlock(`<span style="color:var(--on-panel-faint);"># 1. the agent asks, without paying
 </span>POST /api/hash
@@ -216,52 +216,52 @@ PAYMENT-RESPONSE: eyJzdWNjZXNzIjp0cnVlLCJ0cmFuc2FjdGlvbiI6&hellip;
   </div>
 </section>
 
-<section id="compare" style="max-width:1180px;margin:0 auto;padding:64px 30px 0;">
-  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">02 / COMPARISON</div>
-  <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 20px;color:var(--ink);">x402 vs MPP, side by side.</h2>
-  <p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:820px;margin:0 0 30px;">They differ in wire format, not in economics: same price, same settlement rule. Agent402 answers both on one route, so the buyer's client decides which to speak.</p>
+<section id="compare" style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
+  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-3);">02 / COMPARISON</div>
+  <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 var(--sp-4h);color:var(--ink);">x402 vs MPP, side by side.</h2>
+  <p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-6);">They differ in wire format, not in economics: same price, same settlement rule. Agent402 answers both on one route, so the buyer's client decides which to speak.</p>
   <div class="wx-scroll">
     <table style="font-size:var(--fs-base);border:1px solid var(--hairline);background:var(--card);">
-      <thead><tr style="border-bottom:1px solid var(--hairline);font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);"><th scope="col" style="text-align:left;font-weight:700;padding:13px 18px;">&nbsp;</th><th scope="col" style="text-align:left;font-weight:700;padding:13px 18px;color:var(--accent);">x402</th><th scope="col" style="text-align:left;font-weight:700;padding:13px 18px;color:var(--accent);">MPP</th></tr></thead>
+      <thead><tr style="border-bottom:1px solid var(--hairline);font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);"><th scope="col" style="text-align:left;font-weight:700;padding:var(--sp-3) var(--sp-4h);">&nbsp;</th><th scope="col" style="text-align:left;font-weight:700;padding:var(--sp-3) var(--sp-4h);color:var(--accent);">x402</th><th scope="col" style="text-align:left;font-weight:700;padding:var(--sp-3) var(--sp-4h);color:var(--accent);">MPP</th></tr></thead>
       <tbody>${compareRowsHtml}</tbody>
     </table>
   </div>
 </section>
 
-<section id="agentic" style="max-width:900px;margin:0 auto;padding:64px 30px 0;">
-  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">03 / AGENTIC PAYMENTS</div>
-  <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 20px;color:var(--ink);">What agentic payments are</h2>
-  <p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);margin:0 0 24px;"><strong style="color:var(--ink);font-weight:700;">Agentic payments are purchases made by software rather than people.</strong> An AI agent working a task needs a live page, a filing or a conversion, and it cannot confirm an email, hold a card or accept terms of service. It can pay a fraction of a cent per call from a wallet it controls, unattended, and the payment is the identity.</p>
-  <div style="border-left:2px solid var(--accent);padding:4px 0 4px 20px;">
+<section id="agentic" style="max-width:900px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
+  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-3);">03 / AGENTIC PAYMENTS</div>
+  <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 var(--sp-4h);color:var(--ink);">What agentic payments are</h2>
+  <p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);margin:0 0 var(--sp-5);"><strong style="color:var(--ink);font-weight:700;">Agentic payments are purchases made by software rather than people.</strong> An AI agent working a task needs a live page, a filing or a conversion, and it cannot confirm an email, hold a card or accept terms of service. It can pay a fraction of a cent per call from a wallet it controls, unattended, and the payment is the identity.</p>
+  <div style="border-left:2px solid var(--accent);padding:var(--sp-1) 0 var(--sp-1) var(--sp-4h);">
     <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--ink);margin:0;font-weight:500;">The practical test of an agentic payment: could the software complete the purchase with no human awake? If a human has to approve, register, or paste a key, it is not agentic.</p>
   </div>
 </section>
 
-<section id="chains" style="max-width:1180px;margin:0 auto;padding:64px 30px 0;">
-  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">04 / SETTLEMENT</div>
-  <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 20px;color:var(--ink);">Which chains settle x402 payments?</h2>
-  <p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:820px;margin:0 0 30px;">Each server picks the chains it accepts. Agent402 settles x402 on ${RAIL_COUNT} chains, and the facilitator sponsors gas on EVM chains, so a caller needs only the stablecoin. Counts are settled calls per rail.</p>
+<section id="chains" style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
+  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-3);">04 / SETTLEMENT</div>
+  <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 var(--sp-4h);color:var(--ink);">Which chains settle x402 payments?</h2>
+  <p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-6);">Each server picks the chains it accepts. Agent402 settles x402 on ${RAIL_COUNT} chains, and the facilitator sponsors gas on EVM chains, so a caller needs only the stablecoin. Counts are settled calls per rail.</p>
   <div class="wx-scroll">
     <table style="font-size:var(--fs-base);border:1px solid var(--hairline);background:var(--card);">
-      <thead><tr style="border-bottom:1px solid var(--hairline);font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);"><th scope="col" style="text-align:left;font-weight:700;padding:13px 18px;">chain</th><th scope="col" style="text-align:left;font-weight:700;padding:13px 18px;">asset</th><th scope="col" style="text-align:left;font-weight:700;padding:13px 18px;">caip-2</th><th scope="col" style="text-align:right;font-weight:700;padding:13px 18px;">calls settled</th></tr></thead>
+      <thead><tr style="border-bottom:1px solid var(--hairline);font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);"><th scope="col" style="text-align:left;font-weight:700;padding:var(--sp-3) var(--sp-4h);">chain</th><th scope="col" style="text-align:left;font-weight:700;padding:var(--sp-3) var(--sp-4h);">asset</th><th scope="col" style="text-align:left;font-weight:700;padding:var(--sp-3) var(--sp-4h);">caip-2</th><th scope="col" style="text-align:right;font-weight:700;padding:var(--sp-3) var(--sp-4h);">calls settled</th></tr></thead>
       <tbody>${railsRowsHtml}</tbody>
     </table>
   </div>
-  <p style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);margin:16px 0 0;">live from GET /api/stats · calls served for a stablecoin payment on each x402 chain, over either wire · the split by wire, and Tempo, are on <a href="/revenue" style="color:var(--muted);">/revenue</a></p>
+  <p style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);margin:var(--sp-4) 0 0;">live from GET /api/stats · calls served for a stablecoin payment on each x402 chain, over either wire · the split by wire, and Tempo, are on <a href="/revenue" style="color:var(--muted);">/revenue</a></p>
 </section>
 
-<section id="who" style="background:var(--panel);margin-top:64px;border-top:1px solid var(--hairline);border-bottom:1px solid var(--hairline);">
-  <div style="max-width:1180px;margin:0 auto;padding:56px 30px;">
-    <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent-lit);margin-bottom:12px;">05 / ADOPTION</div>
-    <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 20px;color:var(--on-panel);">Who is actually settling x402 payments?</h2>
-    <p style="font-size:var(--fs-lg);line-height:1.65;color:var(--on-panel-muted);max-width:820px;margin:0 0 30px;">Sellers ranked by Base USDC settled volume, from crawling public x402 sellers and reading the chain. Agent402's own row is left out.</p>
+<section id="who" style="background:var(--panel);margin-top:var(--sp-8);border-top:1px solid var(--hairline);border-bottom:1px solid var(--hairline);">
+  <div style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6);">
+    <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent-lit);margin-bottom:var(--sp-3);">05 / ADOPTION</div>
+    <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 var(--sp-4h);color:var(--on-panel);">Who is actually settling x402 payments?</h2>
+    <p style="font-size:var(--fs-lg);line-height:1.65;color:var(--on-panel-muted);max-width:var(--measure);margin:0 0 var(--sp-6);">Sellers ranked by Base USDC settled volume, from crawling public x402 sellers and reading the chain. Agent402's own row is left out.</p>
     <div class="wx-scroll">
       <table style="font-family:var(--font-mono);font-size:var(--fs-sm);border:1.5px solid var(--panel-rule-2);background:var(--panel);">
-        <thead><tr style="border-bottom:1px solid var(--panel-rule-2);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--on-panel-faint);"><th scope="col" style="text-align:left;font-weight:400;padding:12px 18px;width:40px;">#</th><th scope="col" style="text-align:left;font-weight:400;padding:12px 18px;">seller</th><th scope="col" style="text-align:right;font-weight:400;padding:12px 18px;">usdc settled</th><th scope="col" style="text-align:right;font-weight:400;padding:12px 18px;">calls</th><th scope="col" style="text-align:right;font-weight:400;padding:12px 18px;">buyers</th></tr></thead>
+        <thead><tr style="border-bottom:1px solid var(--panel-rule-2);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--on-panel-faint);"><th scope="col" style="text-align:left;font-weight:400;padding:var(--sp-3) var(--sp-4h);width:40px;">#</th><th scope="col" style="text-align:left;font-weight:400;padding:var(--sp-3) var(--sp-4h);">seller</th><th scope="col" style="text-align:right;font-weight:400;padding:var(--sp-3) var(--sp-4h);">usdc settled</th><th scope="col" style="text-align:right;font-weight:400;padding:var(--sp-3) var(--sp-4h);">calls</th><th scope="col" style="text-align:right;font-weight:400;padding:var(--sp-3) var(--sp-4h);">buyers</th></tr></thead>
         <tbody>${adoptionHtml}</tbody>
       </table>
     </div>
-    <div style="display:flex;gap:20px;flex-wrap:wrap;margin-top:16px;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--on-panel-faint);">
+    <div style="display:flex;gap:var(--sp-4h);flex-wrap:wrap;margin-top:var(--sp-4);font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--on-panel-faint);">
       ${boardSellers ? `<span>${esc(boardSellers)} sellers scanned · ${esc(windowLabel)} window · snapshot ${esc(leaderboardCadence())}</span>` : `<span>seller count unavailable this snapshot</span>`}
       <a href="/leaderboard" class="ml-tap" style="color:var(--accent-lit);text-decoration:none;">full leaderboard →</a>
       <a href="/marketplace" class="ml-tap" style="color:var(--accent-lit);text-decoration:none;">browse every seller →</a>
@@ -269,35 +269,35 @@ PAYMENT-RESPONSE: eyJzdWNjZXNzIjp0cnVlLCJ0cmFuc2FjdGlvbiI6&hellip;
   </div>
 </section>
 
-<section id="start" style="max-width:1180px;margin:0 auto;padding:64px 30px 0;">
-  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">06 / GET STARTED</div>
-  <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 30px;color:var(--ink);">Start on either side of the 402.</h2>
-  <div class="wx-2col ml-pair" style="display:grid;grid-template-columns:1fr 1fr;gap:var(--sp-4);">
-    <div style="padding:26px;background:var(--card);display:flex;flex-direction:column;">
-      <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:16px;">SELL</div>
-      <h3 style="font-weight:600;font-size:var(--fs-xl);margin:0 0 12px;color:var(--ink);">Charge agents for your API</h3>
-      <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 18px;flex:1;">Put an x402 paywall in front of your endpoint, then register the origin so buyers and routers can find you. Free to list, no signup, and nothing deducted from your price: buyers pay straight into your wallet.</p>
+<section id="start" style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
+  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-3);">06 / GET STARTED</div>
+  <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 var(--sp-6);color:var(--ink);">Start on either side of the 402.</h2>
+  <div class="wx-2col ml-pair ml-grid ml-grid-2">
+    <div style="padding:var(--sp-5);background:var(--card);display:flex;flex-direction:column;">
+      <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:var(--sp-4);">SELL</div>
+      <h3 style="font-weight:600;font-size:var(--fs-xl);margin:0 0 var(--sp-3);color:var(--ink);">Charge agents for your API</h3>
+      <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-4h);flex:1;">Put an x402 paywall in front of your endpoint, then register the origin so buyers and routers can find you. Free to list, no signup, and nothing deducted from your price: buyers pay straight into your wallet.</p>
       ${codeBlock(`<span style="color:var(--on-panel-faint);"># we probe, you appear
 </span>curl -X POST https://agent402.tools/api/index/register \
   -H 'content-type: application/json' \
-  -d '{"origin":"https://seller.example"}'`, { name: "the register call", html: true, wrap: true, style: "margin:0 0 18px" })}
+  -d '{"origin":"https://seller.example"}'`, { name: "the register call", html: true, wrap: true, style: "margin:0 0 var(--sp-4h)" })}
       <a class="btn btn-secondary btn-sm" href="/sell" style="align-self:flex-start;">List your API →</a>
     </div>
-    <div style="padding:26px;background:var(--card);display:flex;flex-direction:column;">
-      <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:16px;">BUY</div>
-      <h3 style="font-weight:600;font-size:var(--fs-xl);margin:0 0 12px;color:var(--ink);">Let your agent pay for tools</h3>
-      <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 18px;flex:1;">Paste one MCP URL into Claude, Cursor, or any streamable-HTTP client and your agent can buy from 500+ tools. Pure-CPU tools run free over proof-of-work, so you can try it without a wallet.</p>
+    <div style="padding:var(--sp-5);background:var(--card);display:flex;flex-direction:column;">
+      <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:var(--sp-4);">BUY</div>
+      <h3 style="font-weight:600;font-size:var(--fs-xl);margin:0 0 var(--sp-3);color:var(--ink);">Let your agent pay for tools</h3>
+      <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-4h);flex:1;">Paste one MCP URL into Claude, Cursor, or any streamable-HTTP client and your agent can buy from 500+ tools. Pure-CPU tools run free over proof-of-work, so you can try it without a wallet.</p>
       ${codeBlock(`<span style="color:var(--on-panel-faint);"># zero install
 </span>claude mcp add --transport http -s user \
-  agent402 https://agent402.tools/mcp`, { name: "the install command", html: true, wrap: true, style: "margin:0 0 18px" })}
+  agent402 https://agent402.tools/mcp`, { name: "the install command", html: true, wrap: true, style: "margin:0 0 var(--sp-4h)" })}
       <a class="btn btn-secondary btn-sm" href="/start" style="align-self:flex-start;">Add to your agent →</a>
     </div>
   </div>
 </section>
 
-<section id="faq" style="max-width:900px;margin:0 auto;padding:64px 30px 56px;">
-  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">07 / QUESTIONS</div>
-  <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 30px;color:var(--ink);">Questions people and agents ask.</h2>
+<section id="faq" style="max-width:900px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-8);">
+  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-3);">07 / QUESTIONS</div>
+  <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 var(--sp-6);color:var(--ink);">Questions people and agents ask.</h2>
   <div style="display:flex;flex-direction:column;gap:0;border-top:1px solid var(--hairline);">${faqHtml}</div>
 </section>
 

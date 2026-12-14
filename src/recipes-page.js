@@ -56,10 +56,10 @@ export function servedRecipes(baseUrl, catalog = {}) {
   });
 }
 
-const H2 = 'style="font-family:var(--font-body);font-weight:600;font-size:var(--fs-xl);margin:0 0 6px;"';
-const P = 'style="color:var(--muted);font-size:var(--fs-base);line-height:1.6;margin:0 0 12px;"';
+const H2 = 'style="font-family:var(--font-body);font-weight:600;font-size:var(--fs-xl);margin:0;"';
+const P = 'style="color:var(--muted);font-size:var(--fs-base);line-height:1.6;margin:0;"';
 const A = 'style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);"';
-const META = 'style="color:var(--muted);font-size:var(--fs-sm);line-height:1.5;margin:0 0 12px;"';
+const META = 'style="color:var(--muted);font-size:var(--fs-sm);line-height:1.5;margin:0;"';
 const MONO = 'style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);"';
 
 /** The page. `connector` defaults to this boot's switches; a test passes it to render each variant. */
@@ -74,11 +74,11 @@ export function recipesPage(baseUrl, catalog = {}, { connector = creditsConnecto
   const card = (r) => {
     const access = r.free
       ? `<span ${MONO}>Free</span>`
-      : `<span ${MONO}>${esc(r.price)}</span> a call`;
-    const kind = r.modelBacked ? " · model-backed" : "";
-    return `<div id="${esc(r.id)}" class="rc-card" style="border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);padding:18px 20px;">
+      : `<span class="ml-item"><span ${MONO}>${esc(r.price)}</span> a call</span>`;
+    const kind = r.modelBacked ? ` · <span class="ml-item">model-backed</span>` : "";
+    return `<div id="${esc(r.id)}" class="rc-card ml-card">
         <h2 ${H2}>${esc(r.task)}</h2>
-        <p ${META}><a href="/tools/${esc(r.slug)}" ${A}>${esc(r.name)}</a> · ${access}${kind}</p>
+        <p ${META}><span class="ml-item"><a href="/tools/${esc(r.slug)}" ${A}>${esc(r.name)}</a></span> · ${access}${kind}</p>
         ${r.input ? `<p ${P}>${esc(r.input)}</p>` : ""}
         ${codeBlock(r.prompt, { name: `the ${r.task.toLowerCase()} prompt`, wrap: true, style: "margin:0" })}
       </div>`;
@@ -90,16 +90,16 @@ export function recipesPage(baseUrl, catalog = {}, { connector = creditsConnecto
   // One list feeds both halves: the trail a reader sees and the BreadcrumbList a crawler reads.
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, [RECIPES_TITLE, RECIPES_PATH]]);
   const body = `
-  <div style="max-width:1180px;margin:0 auto;padding:50px 30px 64px;">
+  <div style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-8);">
     ${crumbs.nav}
     <h1 class="ml-h1-display">${esc(RECIPES_TITLE)}</h1>
     <p class="ml-measure" ${P}>Copy a prompt into an app with Agent402 added (<a href="/start" ${A}>start here</a>, or <a href="${START_PHONE_PATH}" ${A}>on your phone</a>). Free tools run with no wallet; ${paidLine} Model-backed means a model writes the answer.</p>
-    <div class="rc-grid" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:14px;margin-top:28px;">
+    <div class="rc-grid ml-grid ml-grid-2 ml-grid-wide ml-grid-start" style="margin-top:var(--sp-6);">
       ${recipes.map(card).join("\n      ")}
     </div>
   </div>
   ${ledgerFooterCompact()}`;
   // The copy buttons are tapped on a phone: each is a 44px target, as on /start.
-  const extraCss = `main .ml-code-copy{min-height:44px;min-width:44px}@media (max-width:900px){.rc-grid{grid-template-columns:minmax(0,1fr)!important}}`;
+  const extraCss = `main .ml-code-copy{min-height:44px;min-width:44px}`;
   return ledgerShell({ title, description, canonical, baseUrl, activePath: RECIPES_PATH, jsonLd: [pageLd, crumbs.ld], extraCss, body });
 }

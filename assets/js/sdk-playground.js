@@ -31,8 +31,8 @@
 
   exBtns.forEach(function(btn){
     btn.addEventListener('click',function(){
-      exBtns.forEach(function(b){b.classList.remove('active');});
-      btn.classList.add('active');
+      exBtns.forEach(function(b){b.classList.remove('active');b.setAttribute('aria-pressed','false');});
+      btn.classList.add('active');btn.setAttribute('aria-pressed','true');
       var idx=parseInt(btn.getAttribute('data-idx'),10);
       codeEl.value=EXAMPLES[idx].code;
       clearResult();

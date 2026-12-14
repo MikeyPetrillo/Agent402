@@ -155,18 +155,18 @@ export function privacyPage(baseUrl) {
   const representatives = representativesText();
 
   const extraCss = `
-.pv-wrap{max-width:760px;margin:0 auto;padding:56px 30px}
-.pv-updated{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);margin:0 0 32px}
+.pv-wrap{max-width:760px;margin:0 auto;padding:var(--sp-8) var(--sp-6)}
+.pv-updated{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);margin:0 0 var(--sp-6)}
 .pv-body p,.pv-body li{font-size:var(--fs-prose);line-height:1.6;color:var(--muted)}
-.pv-body p{margin:0 0 14px}
-.pv-body ul{margin:0 0 18px;padding:0 0 0 22px}
-.pv-body li{margin-bottom:8px}
-.pv-body h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin:36px 0 14px;color:var(--ink)}
+.pv-body p{margin:0 0 var(--sp-3h)}
+.pv-body ul{margin:0 0 var(--sp-4h);padding:0 0 0 var(--sp-5)}
+.pv-body li{margin-bottom:var(--sp-2)}
+.pv-body h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin:var(--sp-7) 0 var(--sp-3h);color:var(--ink)}
 .pv-body a{color:var(--accent);text-decoration:none}
 .pv-body a:hover{text-decoration:underline}
 .pv-body b,.pv-body strong{color:var(--ink);font-weight:600}
 .pv-body i{font-style:italic}
-.pv-body code{font-family:var(--font-mono);font-size:var(--fs-sm);background:var(--panel);color:var(--on-panel);padding:2px 7px;border:1px solid var(--hairline)}
+.pv-body code{font-family:var(--font-mono);font-size:var(--fs-sm);background:var(--panel);color:var(--on-panel);padding:var(--sp-0h) var(--sp-2);border:1px solid var(--hairline)}
 `;
 
   const body = `

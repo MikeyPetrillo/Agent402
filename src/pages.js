@@ -408,9 +408,9 @@ export function toolRunHtml(tool, { computePayable = false } = {}) {
 }
 export const TOOL_RUN_SCRIPT = () => `<script src="${jsSrc("tool-run.js")}" defer></script>`;
 const TOOL_RUN_CSS = `
-  .tp-run { margin:4px 0 13px; }
+  .tp-run { margin:var(--sp-1) 0 var(--sp-3); }
   .tp-run[hidden], .tp-run [hidden] { display:none; }
-  .tp-run-status { color:var(--muted); font-size:var(--fs-sm); margin:8px 0 0; min-height:1em; }
+  .tp-run-status { color:var(--muted); font-size:var(--fs-sm); margin:var(--sp-2) 0 0; min-height:1em; }
   .tp-run .ml-code pre { max-height:28em; overflow:auto; }
   .tp-run .ml-code pre.err { color:var(--on-panel-bad); }
   `;
@@ -660,7 +660,9 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
     let sample = typeof v === "string" ? v : v === null || typeof v !== "object" ? JSON.stringify(v) : Array.isArray(v) ? `${v.length} item${v.length === 1 ? "" : "s"} in the example` : null;
     if (sample === null) sample = objectFieldsSample(v);
     else if (sample && sample.length > 80) sample = sample.slice(0, 77) + "...";
-    return `<tr><td><code>${e(k)}</code></td><td>${e(exampleValueType(v))}</td><td>${respRequired.has(k) ? "yes" : "no"}</td><td>${e(sample ?? "")}</td></tr>`;
+    // A string of several lines (a report, a document) is quoted as the literal it is, not set as running text.
+    const literal = typeof v === "string" && v.includes("\n");
+    return `<tr><td><code>${e(k)}</code></td><td>${e(exampleValueType(v))}</td><td>${respRequired.has(k) ? "yes" : "no"}</td><td>${literal ? `<code>${e(sample ?? "")}</code>` : e(sample ?? "")}</td></tr>`;
   }), ...optionalOut.map(([k, v]) => `<tr><td><code>${e(k)}</code></td><td>${e(String(v?.type || ""))}</td><td>no</td><td>${e(String(v?.description || ""))}</td></tr>`)].join("\n");
 
   // --- Errors and behavior: one line per fact, only facts that hold for this tool.
@@ -775,40 +777,40 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   // column ends, so one long token never sets the column's width: whole when
   // a line holds it, and on a phone filling each line from the sentence on.
   const TOOL_PAGE_CSS = `
-  .tp-wrap { max-width:1180px; margin:0 auto; padding:56px 30px; }
-  .tp-h1 { font-family:var(--font-body); font-weight:800; font-size:var(--fs-3xl); line-height:1; letter-spacing:-.02em; margin-bottom:10px; text-wrap:balance; }
+  .tp-wrap { max-width:1180px; margin:0 auto; padding:var(--sp-8) var(--sp-6); }
+  .tp-h1 { font-family:var(--font-body); font-weight:800; font-size:var(--fs-3xl); line-height:1; letter-spacing:-.02em; margin-bottom:var(--sp-2); text-wrap:balance; }
   @media (max-width:640px){ .tp-h1 { font-size:var(--fs-2xl); line-height:1.1; } }
-  @media (max-width:600px){ .tp-wrap { padding-left:16px; padding-right:16px; } }
-  .tp-badge { display:inline-block; max-width:100%; background:var(--panel); color:var(--on-panel); font-family:var(--font-mono); font-size:var(--fs-sm); padding:8px 16px; margin:8px 0 6px; }
-  .tp-badge-row { display:flex; flex-wrap:wrap; row-gap:4px; }
+  @media (max-width:600px){ .tp-wrap { padding-left:var(--sp-4); padding-right:var(--sp-4); } }
+  .tp-badge { display:inline-block; max-width:100%; background:var(--panel); color:var(--on-panel); font-family:var(--font-mono); font-size:var(--fs-sm); padding:var(--sp-2) var(--sp-4); margin:var(--sp-2) 0 var(--sp-1); }
+  .tp-badge-row { display:flex; flex-wrap:wrap; row-gap:var(--sp-1); }
   .tp-badge-row > span { white-space:nowrap; }
   ${sepRowCss(".tp-badge-row", 8, { balance: true })}
   .tp-badge-row > span::before { color:var(--on-panel-dim); }
-  .tp-sub { color:var(--muted); font-size:var(--fs-lg); line-height:1.6; max-width:760px; }
-  .tp-lead { color:var(--ink); font-size:var(--fs-lg); line-height:1.6; max-width:760px; margin:14px 0 6px; }
-  .tp-sub code, .tp-lead code, .tp-facts code { background:var(--card); border:1px solid var(--hairline); font-family:var(--font-mono); padding:1px 5px; font-size:var(--fs-code-inline);border-radius:var(--radius); }
-  .tp-h2 { font-weight:700; font-size:var(--fs-xl); margin:40px 0 10px; letter-spacing:-.01em; }
+  .tp-sub { color:var(--muted); font-size:var(--fs-lg); line-height:1.6; max-width:var(--measure); }
+  .tp-lead { color:var(--ink); font-size:var(--fs-lg); line-height:1.6; max-width:var(--measure); margin:var(--sp-3h) 0 var(--sp-1); }
+  .tp-sub code, .tp-lead code, .tp-facts code { background:var(--card); border:1px solid var(--hairline); font-family:var(--font-mono); padding:var(--sp-0h) var(--sp-1); font-size:var(--fs-code-inline);border-radius:var(--radius); }
+  .tp-h2 { font-weight:700; font-size:var(--fs-xl); margin:var(--sp-7) 0 var(--sp-2); letter-spacing:-.01em; }
   .tp-table { border-collapse:collapse; width:100%; font-size:var(--fs-md); }
-  .tp-table td, .tp-table th { border:1px solid var(--hairline); padding:10px 12px; text-align:left; vertical-align:top; }
+  .tp-table td, .tp-table th { border:1px solid var(--hairline); padding:var(--sp-2) var(--sp-3); text-align:left; vertical-align:top; }
   .tp-table th { background:var(--card); }
   .tp-hash { overflow-wrap:anywhere; }
   @media (max-width:600px){ .tp-hash { word-break:break-all; } }
   .tp-tw { overflow-x:auto; }
-  .tp-wrap .ml-code { margin:13px 0; }
+  .tp-wrap .ml-code { margin:var(--sp-3) 0; }
   /* Target size (DESIGN.md): a link that is not inside a sentence is at least 24px tall. */
-  .tp-meta a, .tp-links a { display:inline-block; padding:4px 0; }
+  .tp-meta a, .tp-links a { display:inline-block; padding:var(--sp-1) 0; }
   /* Linked names in a two-column list (one column on a phone); a last name left alone takes the row. */
-  .tp-links { list-style:none; padding:0; margin:12px 0 0; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 12px; max-width:820px; }
-  .tp-links li { background:var(--card); border:1px solid var(--hairline); border-radius:var(--radius); padding:4px 12px; min-width:0; overflow-wrap:break-word; }
+  .tp-links { list-style:none; padding:0; margin:var(--sp-3) 0 0; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--sp-2) var(--sp-3); }
+  .tp-links li { background:var(--card); border:1px solid var(--hairline); border-radius:var(--radius); padding:var(--sp-1) var(--sp-3); min-width:0; overflow-wrap:break-word; }
   .tp-links li:last-child:nth-child(odd) { grid-column:1/-1; }
   @media (max-width:600px){ .tp-links { grid-template-columns:minmax(0,1fr); } }
-  .tp-links a { color:var(--accent); font-weight:700; font-size:var(--fs-base); text-decoration:none; }
-  .tp-free { display:inline-block; background:var(--ok); color:var(--paper); font-weight:700; font-size:var(--fs-2xs); letter-spacing:.02em; padding:2px 8px; font-family:var(--font-mono); vertical-align:middle; }
-  .tp-facts { color:var(--muted); font-size:var(--fs-base); line-height:1.65; max-width:820px; padding-left:20px; }
-  .tp-facts li { margin-bottom:6px; }
-  .tp-meta { display:flex; flex-wrap:wrap; gap:6px 20px; color:var(--faint); font-size:var(--fs-sm); font-family:var(--font-mono); margin-top:10px; }
+  .tp-links a { color:var(--accent); font-weight:700; font-size:var(--fs-base); text-decoration:none; text-wrap:balance; }
+  .tp-free { display:inline-block; background:var(--ok); color:var(--paper); font-weight:700; font-size:var(--fs-2xs); letter-spacing:.02em; padding:var(--sp-0h) var(--sp-2); font-family:var(--font-mono); vertical-align:middle; }
+  .tp-facts { color:var(--muted); font-size:var(--fs-base); line-height:1.65; max-width:820px; padding-left:var(--sp-4h); }
+  .tp-facts li { margin-bottom:var(--sp-1); }
+  .tp-meta { display:flex; flex-wrap:wrap; gap:var(--sp-1) var(--sp-4h); color:var(--faint); font-size:var(--fs-sm); font-family:var(--font-mono); margin-top:var(--sp-2); }
   .tp-meta > span { white-space:nowrap; }
-  .tp-meta > .tp-tags { white-space:normal; display:flex; flex-wrap:wrap; gap:4px 8px; align-items:baseline; }
+  .tp-meta > .tp-tags { white-space:normal; display:flex; flex-wrap:wrap; gap:var(--sp-1) var(--sp-2); align-items:baseline; }
   .tp-tags > * { white-space:nowrap; }
   `;
 
@@ -824,7 +826,7 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
     cacheTtl ? `<span style="color:var(--on-panel-dim);" title="Server caches identical responses for ${e(fmtTtl(cacheTtl))}.">Cached ${e(fmtTtl(cacheTtl))}</span>` : ""
   }</div></div>`;
   const metaHtml = `<div class="tp-meta"><span>Category: <a href="${e(catHref)}" style="color:var(--accent);">${e(catLabel)}</a></span>${tagsLine ? `<span class="tp-tags"><span>Tags:</span> ${tagsLine}</span>` : ""}${aliases.length ? `<span class="tp-tags"><span>Also found as:</span> ${aliases.slice(0, 6).map((a) => `<code>${e(a)}</code>`).join(" ")}</span>` : ""}${isPack ? `<span><a href="/skills/${e(packSlug)}" style="color:var(--accent);">Pack overview</a></span>` : ""}</div>
-  <p style="margin:16px 0 0;">${computePayable
+  <p style="margin:var(--sp-4) 0 0;">${computePayable
     ? `<a class="btn btn-secondary btn-sm ml-cta" href="/playground?slug=${e(tool.slug)}" rel="nofollow" style="display:inline-block;">Try in playground →</a>`
     : `<a class="btn btn-secondary btn-sm ml-cta" href="${e(NAV_PRIMARY_ACTION.href)}" style="display:inline-block;">${e(NAV_PRIMARY_ACTION.label)} →</a>`}</p>`;
   // The address to paste into an AI app: the credits connector while the
@@ -848,7 +850,7 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   const aboutHtml = aboutText || namesEdgar(tool)
     ? `<h2 class="tp-h2">Details</h2>
   ${aboutText ? `<p class="tp-sub tp-about">${e(aboutText)}</p>` : ""}
-  ${namesEdgar(tool) ? `<p class="tp-mark-notice" style="font-size:var(--fs-xs);color:var(--faint);margin:8px 0 0;max-width:76ch;">${e(EDGAR_MARK_NOTICE)}</p>` : ""}`
+  ${namesEdgar(tool) ? `<p class="tp-mark-notice" style="font-size:var(--fs-xs);color:var(--faint);margin:var(--sp-2) 0 0;max-width:var(--measure);">${e(EDGAR_MARK_NOTICE)}</p>` : ""}`
     : "";
 
   const bodyNoGuides = `<div class="tp-wrap">
@@ -967,19 +969,10 @@ function ledgerPriceLine(tool) {
   const p = ledgerEsc(priceWords(tool).short);
   const route = `<span style="white-space:normal;"><code style="background:transparent;color:var(--faint);font-size:var(--fs-xs);">${ledgerEsc(tool.method)} ${ledgerEsc(tool.path)}</code></span>`;
   const price = isComputePayable(tool)
-    ? `<span><span style="background:var(--ok);color:var(--paper);font-weight:700;font-size:var(--fs-2xs);padding:1px 6px;font-family:var(--font-mono);">FREE</span> w/ compute</span><span>or ${p}</span>`
+    ? `<span><span style="background:var(--ok);color:var(--paper);font-weight:700;font-size:var(--fs-2xs);padding:var(--sp-0h) var(--sp-1);font-family:var(--font-mono);">FREE</span> w/ compute</span><span>or ${p}</span>`
     : `<span>${p}</span>`;
   return `<div class="ml-meta" style="margin:0;font-size:var(--fs-xs);color:var(--accent);">${price}${route}</div>`;
 }
-
-/** The category page's card grid: two columns on a tablet, three on a desktop; a last card left alone takes the
- *  whole row. Exported so the wrap check lays a grid of every remainder out with it (scripts/test-wrap-quality.js). */
-export const CATEGORY_GRID_CSS = `
-  .cp-grid { display:grid; gap:14px; margin:20px 0; }
-  .cp-grid > div { border-radius:var(--radius); }
-  @media (min-width:640px) and (max-width:1023px){ .cp-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .cp-grid > :last-child:nth-child(odd) { grid-column:1/-1; } }
-  @media (min-width:1024px){ .cp-grid { grid-template-columns:repeat(3,minmax(0,1fr)); } .cp-grid > :last-child:nth-child(3n+1) { grid-column:1/-1; } }
-  `;
 
 /** Category landing page — /tools/:category shows all tools in one category. */
 export function categoryPage(baseUrl, catalog, catKey) {
@@ -1004,25 +997,24 @@ export function categoryPage(baseUrl, catalog, catKey) {
   };
   const cards = tools.map((t) => {
     const desc = toolLine(t);
-    return `<div style="background:var(--card);border:1px solid var(--hairline);padding:18px 20px;display:flex;flex-direction:column;gap:8px;min-width:0;overflow-wrap:break-word;border-radius:var(--radius);">
-  <h3 style="font-size:var(--fs-base);margin:0;"><a href="/tools/${e(t.slug)}" class="ml-tap" style="text-decoration:none;color:var(--ink);">${e(t.name)}</a></h3>
+    return `<div class="ml-card">
+  <h3 style="font-size:var(--fs-base);"><a href="/tools/${e(t.slug)}" class="ml-tap" style="text-decoration:none;color:var(--ink);">${e(t.name)}</a></h3>
   ${ledgerPriceLine(t)}
-  <p style="color:var(--muted);font-size:var(--fs-sm);margin:0;line-height:1.5;flex:1;">${e(desc)}</p>
-  ${isComputePayable(t)
+  <p>${e(desc)}</p>
+  <div class="ml-card-foot">${isComputePayable(t)
     ? `<a href="/playground?slug=${e(t.slug)}" class="ml-tap" rel="nofollow" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);text-decoration:none;font-weight:700;">try in playground →</a>`
-    : `<a href="${e(NAV_PRIMARY_ACTION.href)}" class="ml-tap" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);text-decoration:none;font-weight:700;">${e(NAV_PRIMARY_ACTION.label.toLowerCase())} →</a>`}
+    : `<a href="${e(NAV_PRIMARY_ACTION.href)}" class="ml-tap" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);text-decoration:none;font-weight:700;">${e(NAV_PRIMARY_ACTION.label.toLowerCase())} →</a>`}</div>
 </div>`;
   }).join("\n");
 
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Tools", "/tools"], [cat.label, `/tools/category/${catKey}`]]);
-  const CAT_CSS = CATEGORY_GRID_CSS;
 
-  const body = `<div style="max-width:1180px;margin:0 auto;padding:56px 30px;">
+  const body = `<div style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6);">
   ${crumbs.nav}
-  <h1 style="font-family:var(--font-body);font-weight:800;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin-bottom:10px;">${e(cat.label)}</h1>
-  <p style="color:var(--muted);font-size:var(--fs-lg);line-height:1.6;max-width:720px;">${e(cat.blurb)}</p>
-  <div style="background:var(--card);border:1px solid var(--hairline);padding:16px 20px;margin:18px 0;font-size:var(--fs-base);border-radius:var(--radius);"><b style="color:var(--accent);">${nTools}</b> in this category${freeCount ? ` - <b style="color:var(--accent);">${freeCount} free</b> via proof-of-work` : ""}. <a href="/tools" class="ml-tap" style="color:var(--accent);">\u2190 All tools</a></div>
-  <div class="cp-grid">${cards}</div>
+  <h1 style="font-family:var(--font-body);font-weight:800;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin-bottom:var(--sp-2);">${e(cat.label)}</h1>
+  <p style="color:var(--muted);font-size:var(--fs-lg);line-height:1.6;max-width:var(--measure);">${e(cat.blurb)}</p>
+  <div style="background:var(--card);border:1px solid var(--hairline);padding:var(--sp-4) var(--sp-4h);margin:var(--sp-4h) 0;font-size:var(--fs-base);border-radius:var(--radius);"><b style="color:var(--accent);">${nTools}</b> in this category${freeCount ? ` - <b style="color:var(--accent);">${freeCount} free</b> via proof-of-work` : ""}. <a href="/tools" class="ml-tap" style="color:var(--accent);">\u2190 All tools</a></div>
+  <div class="ml-grid ml-grid-2" style="margin:var(--sp-4h) 0;">${cards}</div>
 </div>
 ${ledgerFooterCompact()}`;
 
@@ -1033,7 +1025,6 @@ ${ledgerFooterCompact()}`;
     baseUrl,
     activePath: "/tools",
     jsonLd: [jsonLd, crumbs.ld],
-    extraCss: CAT_CSS,
     body,
     // The category's markdown catalog (src/category-markdown.js).
     alternates: [{ type: "text/markdown", href: `${baseUrl}/tools/${catKey}.md` }],
@@ -1121,16 +1112,16 @@ export function faqPage(baseUrl) {
 
   const FAQ_CSS = `
   .fq-item { border-bottom:1px solid var(--hairline); }
-  .fq-group { max-width:900px; margin:0 0 40px; }
-  .fq-group h2 { padding-bottom:6px; border-bottom:1px solid var(--hairline); }
-  .fq-item > summary { list-style:none; cursor:pointer; display:flex; align-items:center; justify-content:space-between; gap:16px; padding:20px 0; font-family:var(--font-body); font-weight:800; font-size:var(--fs-lg); line-height:1.3; color:var(--ink); }
+  .fq-group { max-width:900px; margin:0 0 var(--sp-7); }
+  .fq-group h2 { padding-bottom:var(--sp-1); border-bottom:1px solid var(--hairline); }
+  .fq-item > summary { list-style:none; cursor:pointer; display:flex; align-items:center; justify-content:space-between; gap:var(--sp-4); padding:var(--sp-4h) 0; font-family:var(--font-body); font-weight:800; font-size:var(--fs-lg); line-height:1.3; color:var(--ink); }
   .fq-item > summary::-webkit-details-marker { display:none; }
   .fq-mark { font-family:var(--font-mono); font-weight:400; font-size:var(--fs-xl); line-height:1; color:var(--accent); flex:none; transition:transform var(--dur-fast) ease; display:inline-block; }
   .fq-item[open] .fq-mark { transform:rotate(45deg); }
   @media (prefers-reduced-motion:reduce){ .fq-mark { transition:none; } }
-  .fq-item p { color:var(--muted); font-size:var(--fs-base); line-height:1.7; margin:0; padding:0 0 22px; max-width:760px; }
+  .fq-item p { color:var(--muted); font-size:var(--fs-base); line-height:1.7; margin:0; padding:0 0 var(--sp-5); max-width:760px; }
   .fq-item a { color:var(--accent); }
-  .fq-item code { background:var(--panel); color:var(--on-panel); font-family:var(--font-mono); padding:2px 6px; font-size:var(--fs-sm); }
+  .fq-item code { background:var(--panel); color:var(--on-panel); font-family:var(--font-mono); padding:var(--sp-0h) var(--sp-1); font-size:var(--fs-sm); }
   .fq-item code a { color:var(--accent-lit); }
   `;
 
@@ -1139,16 +1130,16 @@ export function faqPage(baseUrl) {
     const rows = FAQ_ITEMS.filter((it) => it.g === id);
     if (!rows.length) return "";
     return `<section id="${id}" class="fq-group">
-  <h2 style="font-weight:700;font-size:var(--fs-2xl);line-height:1.1;letter-spacing:-.02em;margin:0 0 6px;color:var(--ink);">${e(label)}</h2>
+  <h2 style="font-weight:700;font-size:var(--fs-2xl);line-height:1.1;letter-spacing:-.02em;margin:0 0 var(--sp-1);color:var(--ink);">${e(label)}</h2>
   ${rows.map((it, i) => item(it, gi === 0 && i === 0)).join("\n")}
   </section>`;
   }).join("\n");
 
-  const body = `<div style="max-width:1180px;margin:0 auto;padding:56px 30px;">
+  const body = `<div style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6);">
   <section>
-  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:10px;">FAQ</div>
+  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-2);">FAQ</div>
   <h1 class="ml-h1-display">Frequently asked questions</h1>
-  <p style="color:var(--muted);font-size:var(--fs-lg);line-height:1.6;max-width:720px;margin-bottom:32px;">Agent402 is the open-source payment and trust layer for x402 and MPP, with 500+ ready tools an AI agent pays for per call.</p>
+  <p style="color:var(--muted);font-size:var(--fs-lg);line-height:1.6;max-width:var(--measure);margin-bottom:var(--sp-6);">Agent402 is the open-source payment and trust layer for x402 and MPP, with 500+ ready tools an AI agent pays for per call.</p>
   </section>
   ${groups}
 </div>

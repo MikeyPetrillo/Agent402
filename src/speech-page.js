@@ -29,7 +29,7 @@ const TOC = [
   ["#pay", "Paying and failed calls"],
 ];
 
-const chip = (t) => `<span style="display:inline-block;padding:4px 9px;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--chip-bg);${mono}font-size:var(--fs-sm);color:var(--ink);white-space:nowrap;">${esc(t)}</span>`;
+const chip = (t) => `<span style="display:inline-block;padding:var(--sp-1) var(--sp-2);border:1px solid var(--hairline);border-radius:var(--radius);background:var(--chip-bg);${mono}font-size:var(--fs-sm);color:var(--ink);white-space:nowrap;">${esc(t)}</span>`;
 const table = (cols, rows) => sharedTable(cols, rows, "sp-scroll");
 const tdMono = (t, style = "") => td(`<span style="${mono}font-size:var(--fs-sm);color:var(--ink);">${t}</span>`, `white-space:nowrap;${style}`);
 const tdPrice = (t) => td(`<span style="${mono}font-size:var(--fs-sm);color:var(--accent);font-variant-numeric:tabular-nums;">${esc(t)}</span>`, "white-space:nowrap;");
@@ -116,27 +116,27 @@ export function speechPage(baseUrl, catalog = null) {
   const listLd = { "@type": "ItemList", "@id": `${canonical}#tools`, name: "Agent402 speech tools", itemListElement: [...ttsRows.map((r) => r.live), ...(dubDef ? [dubDef] : []), ...sttRows.map((r) => r.live), ...(speechWire ? [speechWire] : [])].map((d, i) => ({ "@type": "ListItem", position: i + 1, name: d.name, url: `${baseUrl}/tools/${d.slug}` })) };
 
   const extraCss = `
-.sp-scroll{overflow-x:auto;max-width:100%;margin:0 0 22px}
+.sp-scroll{overflow-x:auto;max-width:100%;margin:0 0 var(--sp-5)}
 .sp-scroll table{min-width:640px}
 @media (max-width:900px){.sp-2col{grid-template-columns:minmax(0,1fr)!important}}
 `;
 
   const tocHtml = TOC.map(([href, label]) =>
-    `<a href="${href}" style="padding:11px 18px;border-bottom:1px solid var(--panel-rule);text-decoration:none;color:var(--on-panel-soft);font-size:var(--fs-md);">${esc(label)}</a>`
+    `<a href="${href}" style="padding:var(--sp-3) var(--sp-4h);border-bottom:1px solid var(--panel-rule);text-decoration:none;color:var(--on-panel-soft);font-size:var(--fs-md);">${esc(label)}</a>`
   ).join("");
 
   const body = `
 <header style="border-bottom:1px solid var(--hairline);">
-  <div style="max-width:1180px;margin:0 auto;padding:52px 30px 44px;">
+  <div style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-7);">
     ${crumbs.nav}
-    <div class="sp-2col" style="display:grid;grid-template-columns:1.1fr .9fr;gap:50px;align-items:start;">
+    <div class="sp-2col" style="display:grid;grid-template-columns:1.1fr .9fr;gap:var(--sp-8);align-items:start;">
       <div>
-        <div class="ml-meta" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:18px;"><span>${chip("model-backed")}</span><span>${chip("pay per call")}</span><span>${chip("x402 or MPP")}</span></div>
+        <div class="ml-meta" style="display:flex;flex-wrap:wrap;gap:var(--sp-2);margin-bottom:var(--sp-4h);"><span>${chip("model-backed")}</span><span>${chip("pay per call")}</span><span>${chip("x402 or MPP")}</span></div>
         <h1 class="ml-h1-display">Speech: <span style="color:var(--accent);">text to voice</span>, voice to text</h1>
         <p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0;"><strong style="color:var(--ink);font-weight:700;">Every tool on this page runs a speech model and is marked model-backed in the catalog.</strong> Send text and get audio back in the format you ask for; send audio and get a transcript, with speaker labels and word times when you want them. No API key and no account: each call is paid on its own 402 over ${link("/what-is-x402", "x402")} or ${link("/what-is-mpp", "MPP")}.</p>
       </div>
       <div style="border:1px solid var(--hairline);background:var(--panel);border-radius:var(--radius);">
-        <div style="padding:12px 18px;border-bottom:1px solid var(--panel-rule-2);${mono}font-size:var(--fs-2xs);letter-spacing:.08em;color:var(--on-panel-dim);">ON THIS PAGE</div>
+        <div style="padding:var(--sp-3) var(--sp-4h);border-bottom:1px solid var(--panel-rule-2);${mono}font-size:var(--fs-2xs);letter-spacing:.08em;color:var(--on-panel-dim);">ON THIS PAGE</div>
         <div style="display:flex;flex-direction:column;">${tocHtml}</div>
       </div>
     </div>
@@ -174,16 +174,16 @@ ${section("voices", `
   ${eyebrow("02 / VOICES AND FORMATS")}
   ${h2("Ten standard names, and a longer list.")}
   ${p(`The ${VOICES.size} standard voice names work on every tier. On ${esc(listAnd(ttsRows.filter((r) => r.tier.provider === "elevenlabs").map((r) => r.def.route.split(" ")[1])))} each name is its own voice, listed here; on the lite tier each maps to the nearest voice of its model and the answer names it.`)}
-  <div class="sp-2col" style="display:grid;grid-template-columns:1fr 1fr;gap:30px;align-items:start;max-width:820px;">
+  <div class="sp-2col" style="display:grid;grid-template-columns:1fr 1fr;gap:var(--sp-6);align-items:start;max-width:820px;">
     <div>
       ${table(["standard name", "speaks as"], voiceRows)}
     </div>
     <div>
-      <div style="${mono}font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin:0 0 12px;">${ELEVENLABS_VOICES.size} named voices</div>
-      <div class="ml-meta" style="display:flex;flex-wrap:wrap;gap:8px;margin:0 0 18px;">${namedVoices.map((v) => `<span>${chip(v)}</span>`).join("")}</div>
-      <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 18px;">Name one directly as ${code("voice")}. On ${esc(ttsRows.find((r) => r.def.slug === "tts-hd")?.def.route.split(" ")[1] || "the HD tier")}, inline audio tags such as ${code("[whispering]")} are read as delivery cues.</p>
-      <div style="${mono}font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin:0 0 12px;">formats</div>
-      <div class="ml-meta" style="display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px;">${[...FORMATS].map((f) => `<span>${chip(f)}</span>`).join("")}</div>
+      <div style="${mono}font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin:0 0 var(--sp-3);">${ELEVENLABS_VOICES.size} named voices</div>
+      <div class="ml-meta" style="display:flex;flex-wrap:wrap;gap:var(--sp-2);margin:0 0 var(--sp-4h);">${namedVoices.map((v) => `<span>${chip(v)}</span>`).join("")}</div>
+      <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-4h);">Name one directly as ${code("voice")}. On ${esc(ttsRows.find((r) => r.def.slug === "tts-hd")?.def.route.split(" ")[1] || "the HD tier")}, inline audio tags such as ${code("[whispering]")} are read as delivery cues.</p>
+      <div style="${mono}font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin:0 0 var(--sp-3);">formats</div>
+      <div class="ml-meta" style="display:flex;flex-wrap:wrap;gap:var(--sp-2);margin:0 0 var(--sp-3);">${[...FORMATS].map((f) => `<span>${chip(f)}</span>`).join("")}</div>
       <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0;">${code("mp3")} is the default. The lite tier serves ${esc(listAnd([...LITE_FORMATS]))} only, and asks for another format with a 400 that names the tiers that serve it, never a silent downgrade.</p>
     </div>
   </div>
@@ -250,12 +250,12 @@ ${section("pay", `
   ${p(`The payment settles only after a response below 400 is ready, so on x402, on MPP's evm method and on a Tempo charge a 4xx or 5xx (a text over the cap, a format the tier does not serve, an upstream that could not answer) is not charged. ${SETTLE_FIRST_SENTENCE} A 200 is charged only if its settlement then succeeds. ${link("/proof", "/proof")} shows settled receipts against their quotes, and ${link("/status", "/status")} measures the paid path from outside.`)}
 `)}
 
-<section style="max-width:1180px;margin:0 auto;padding:56px 30px 56px;">
-  <div class="ml-cta-panel" style="background:var(--panel);border:1px solid var(--hairline);padding:52px 44px;position:relative;overflow:hidden;border-radius:var(--radius);">
+<section style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-8);">
+  <div class="ml-cta-panel" style="background:var(--panel);border:1px solid var(--hairline);padding:var(--sp-8) var(--sp-7);position:relative;overflow:hidden;border-radius:var(--radius);">
     <div style="position:relative;">
       ${h2("Hear it, then read it back.", true)}
-      <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 28px;max-width:540px;">One wallet pays the speech tools and the other 500+ tools in the catalog on the same 402.</p>
-      <div style="display:flex;gap:11px;flex-wrap:wrap;">
+      <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 var(--sp-6);max-width:540px;">One wallet pays the speech tools and the other 500+ tools in the catalog on the same 402.</p>
+      <div style="display:flex;gap:var(--sp-3);flex-wrap:wrap;">
         <a class="btn btn-primary on-panel" href="/how-to-pay">How to pay →</a>
         <a class="btn btn-secondary on-panel" href="/tools/category/ai">Every speech tool</a>
       </div>

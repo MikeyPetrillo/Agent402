@@ -103,7 +103,7 @@ export function railsByVolume(stats, { tempo = tempoEnabled() } = {}) {
 function decideRowHtml() {
   const c = decideConfig();
   const usd = (n) => `$${Number(n).toFixed(3).replace(/0+$/, "").replace(/\.$/, "")}`;
-  return `<a class="hm-decide" href="/decide" style="display:flex;justify-content:space-between;gap:12px;padding:11px 16px;border-top:1px solid rgba(255,255,255,.07);text-decoration:none;color:var(--on-panel-soft);"><span>POST /api/decide</span><span style="color:var(--accent-lit);white-space:nowrap;">from ${esc(usd(c.prices.quick))}</span></a>`;
+  return `<a class="hm-decide" href="/decide" style="display:flex;justify-content:space-between;gap:var(--sp-3);padding:var(--sp-3) var(--sp-4);border-top:1px solid rgba(255,255,255,.07);text-decoration:none;color:var(--on-panel-soft);"><span>POST /api/decide</span><span style="color:var(--accent-lit);white-space:nowrap;">from ${esc(usd(c.prices.quick))}</span></a>`;
 }
 
 // leaderboardSnapshot is still passed by the server; the seller board itself
@@ -174,7 +174,7 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
   const heroFootnote = paidShown && ownTestPurchases > 0 ? `<div class="ml-meta" style="font-size:var(--fs-2xs);color:var(--faint);margin:0;">${fmtNum(ownTestPurchases)} of our own test purchases are not counted above.</div>` : "";
   const proofMeta = ["Agent402", ...(paidShown ? [`$${Number(external.usd || 0).toFixed(2)} external revenue`] : [])];
   const proofHtml = heroFigures.length
-    ? `<div class="hm-own-wrap" style="display:flex;flex-direction:column;gap:12px;padding-top:22px;border-top:1px solid var(--hairline);"><div class="ml-meta" style="font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin:0;">${proofMeta.map((t) => `<span>${esc(t)}</span>`).join("")}</div>
+    ? `<div class="hm-own-wrap" style="display:flex;flex-direction:column;gap:var(--sp-3);padding-top:var(--sp-5);border-top:1px solid var(--hairline);"><div class="ml-meta" style="font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin:0;">${proofMeta.map((t) => `<span>${esc(t)}</span>`).join("")}</div>
           <div class="hm-own" style="--hm-own-n:${heroFigures.length};">${heroFigures.map((f) => `<a class="hm-own-fig" id="hm-own-${esc(f.key)}" href="${esc(f.href)}" data-as-of="${esc(f.asOf)}" title="as of ${esc(f.asOf)}"><span class="hm-own-v">${esc(f.value)}</span><span class="hm-own-l">${esc(f.label)}</span></a>`).join("")}</div>
           ${heroFootnote}</div>`
     : "";
@@ -267,34 +267,31 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
   const extraCss = `${PAID_CALL_CSS}
 /* The start band: the figures as one row, then the live panel across the full
    width. Side by side, the panel stood beside a figure row a fifth its height. */
-.hm-hero { display: grid; grid-template-columns: minmax(0,1fr); gap: 28px; align-items: start; }
+.hm-hero { display: grid; grid-template-columns: minmax(0,1fr); gap: var(--sp-6); align-items: start; }
 /* The hero uses the page's width: the pay doors span it; the reading lines keep a measure. */
 .hm-head-text > .hm-lede, .hm-head-text > .hm-support { max-width: 860px; }
-.hm-live-stats { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px 10px; padding: 16px 22px 14px; border-top: 1px solid rgba(255,255,255,.07); }
+.hm-live-stats { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: var(--sp-3) var(--sp-2); padding: var(--sp-4) var(--sp-5) var(--sp-3h); border-top: 1px solid rgba(255,255,255,.07); }
 .hm-live-stats[hidden] { display: none; }
-.hm-own { display: grid; grid-template-columns: repeat(3, auto); justify-content: start; gap: 16px 40px; }
+.hm-own { display: grid; grid-template-columns: repeat(3, auto); justify-content: start; gap: var(--sp-4) var(--sp-7); }
 /* The two pay doors read as a pair: heading, one short paragraph, the action row pinned to the bottom.
    One door (credits not on sale) takes the row; on a phone they stack. */
-.hm-paydoors { display: grid; grid-template-columns: repeat(var(--hm-doors-n), minmax(0,1fr)); gap: 14px; }
-.hm-paydoor { padding: 18px 20px; display: flex; flex-direction: column; gap: 10px; }
+.hm-paydoor { padding: var(--sp-4h) var(--sp-4h); display: flex; flex-direction: column; gap: var(--sp-2); }
 .hm-paydoor-h { font-weight: 700; font-size: var(--fs-xl); line-height: 1.2; letter-spacing: -.01em; margin: 0; color: var(--ink); }
 .hm-paydoor p { margin: 0; font-size: var(--fs-base); line-height: 1.55; color: var(--muted); text-wrap: pretty; }
-.hm-paydoor-act { margin-top: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding-top: 4px; }
+.hm-paydoor-act { margin-top: auto; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-4); padding-top: var(--sp-1); }
 .hm-paydoor-act .btn { min-height: 48px; justify-content: center; }
 .hm-act { color: var(--ink); text-decoration: none; border-bottom: 1px solid var(--accent); }
 .hm-act:hover { color: var(--accent); }
-@media (max-width: 600px) { .hm-paydoors { grid-template-columns: minmax(0,1fr); } .hm-paydoor-act .btn { flex: 1 1 auto; } }
-@media (min-width: 601px) and (max-width: 900px) { .hm-own { grid-template-columns: repeat(var(--hm-own-n), auto); justify-content: space-between; column-gap: 18px; } }
-.hm-own-fig { display: flex; flex-direction: column; gap: 6px; text-decoration: none; min-width: 0; }
+@media (max-width: 600px) { .hm-paydoor-act .btn { flex: 1 1 auto; } }
+@media (min-width: 601px) and (max-width: 900px) { .hm-own { grid-template-columns: repeat(var(--hm-own-n), auto); justify-content: space-between; column-gap: var(--sp-4h); } }
+.hm-own-fig { display: flex; flex-direction: column; gap: var(--sp-1); text-decoration: none; min-width: 0; }
 .hm-own-v { font-weight: 500; font-size: var(--fs-2xl); line-height: 1; letter-spacing: -.03em; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .hm-own-l { font-family: var(--font-mono); font-size: var(--fs-2xs); letter-spacing: .12em; text-transform: uppercase; color: var(--faint); white-space: nowrap; }
 .hm-own-fig:hover .hm-own-l { color: var(--accent); }
-.hm-doors { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
-.hm-claims { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 20px; }
 .hm-card { border-radius: var(--radius); background: var(--card); border: 1px solid var(--hairline); box-shadow: inset 0 1px 0 var(--card-inset), 0 1px 2px rgba(0,0,0,.08); }
 .hm-milled { border-radius: var(--radius); background: var(--milled-bg); border: 1px solid var(--milled-border); box-shadow: inset 0 1px 0 var(--card-inset), inset 0 -1px 0 rgba(0,0,0,.06), var(--shadow-lg); }
 .hm-obsidian { border-radius: var(--radius); background: var(--obsidian-bg); color: var(--on-panel); border: 1px solid var(--obsidian-border); box-shadow: inset 0 1px 0 rgba(255,255,255,.10), 0 18px 40px rgba(0,0,0,.22); }
-.hm-kicker { font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--accent); margin-bottom: 12px; }
+.hm-kicker { font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--accent); margin-bottom: var(--sp-3); }
 .hm-h2 { font-weight:700; font-size: var(--fs-3xl); line-height: 1.05; letter-spacing: -.03em; margin: 0; color: var(--ink); text-wrap: balance; }
 .hm-lede { font-size: var(--fs-lg); line-height: 1.55; color: var(--muted); font-weight: 300; }
 /* The hero lead wraps pretty; on a phone it is balanced, so its lines
@@ -304,30 +301,28 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
 @media (min-width: 700px) { .hm-lead-tail { white-space: nowrap; } }
 .hm-note { margin: -12px 0 0; font-size: var(--fs-sm); line-height: 1.5; color: var(--muted); max-width: var(--measure); }
 @media (max-width: 600px) { #hm-lead { text-wrap: balance; } }
-.hm-claim { padding: 22px 24px; display: flex; flex-direction: column; gap: 8px; }
+.hm-claim { padding: var(--sp-5) var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-2); }
 .hm-claim h3 { font-weight: 600; font-size: var(--fs-lg); line-height: 1.3; letter-spacing: -.01em; margin: 0; color: var(--ink); text-wrap: balance; }
 .hm-claim p { font-size: var(--fs-md); line-height: 1.55; color: var(--muted); margin: 0; font-weight: 300; text-wrap: pretty; }
-/* The note is a sentence, read at the card's own size. Under 1200px the three claims stack, so no heading wraps beside a one-line one. */
-@media (max-width: 1199px) { .hm-claims { grid-template-columns: minmax(0,1fr); } }
 .hm-claim a { display: inline-flex; align-items: flex-end; min-height: 24px; margin-top: auto; font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--ink); text-decoration: none; border-bottom: 1px solid var(--dash); align-self: flex-start; white-space: nowrap; }
-.hm-door { padding: 32px; display: flex; flex-direction: column; gap: 16px; }
+.hm-door { padding: var(--sp-6); display: flex; flex-direction: column; gap: var(--sp-4); }
 .hm-door p { margin: 0; font-size: var(--fs-base); line-height: 1.55; font-weight: 400; text-wrap: pretty; }
-.hm-door .hm-door-act { margin-top: auto; display: flex; flex-wrap: wrap; gap: 10px; padding-top: 4px; }
+.hm-door .hm-door-act { margin-top: auto; display: flex; flex-wrap: wrap; gap: var(--sp-2); padding-top: var(--sp-1); }
 .hm-door-agents p { color: var(--on-panel-soft); }
 .hm-door-agents strong { color: var(--on-panel); font-weight: 600; }
 .hm-door-people p { color: var(--muted); }
 .hm-door-people strong { color: var(--ink); font-weight: 600; }
 /* The right column holds the people card and the weather card beside the taller agents card; each takes its content's height. */
-.hm-door-side .hm-card { padding-top: 22px; padding-bottom: 22px; }
-.hm-door-side { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.hm-door-side .hm-card { padding-top: var(--sp-5); padding-bottom: var(--sp-5); }
+.hm-door-side { display: flex; flex-direction: column; gap: var(--sp-4h); min-width: 0; }
 .hm-door-people .hm-door-act { margin-top: 0; }
 .hm-door .ml-ticks { margin: 0; }
-.hm-marks { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 18px; color: var(--muted); }
-.hm-marks a { color: var(--muted); display: inline-flex; padding: 3px 8px; margin-block: -1px; border: 1px solid var(--hairline); font-family: var(--font-mono); font-size: var(--fs-xs); text-decoration: none; white-space: nowrap; }
+.hm-marks { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3h); margin-top: var(--sp-4h); color: var(--muted); }
+.hm-marks a { color: var(--muted); display: inline-flex; padding: var(--sp-0h) var(--sp-2); margin-block: -1px; border: 1px solid var(--hairline); font-family: var(--font-mono); font-size: var(--fs-xs); text-decoration: none; white-space: nowrap; }
 .hm-marks a:hover { color: var(--ink); }
 .hm-marks .hm-marks-k { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--faint); letter-spacing: .14em; text-transform: uppercase; }
-@media (max-width: 900px) { .hm-hero, .hm-doors, .hm-claims { grid-template-columns: minmax(0,1fr) !important; } .hm-h2 { font-size: var(--fs-2xl); } }
-@media (max-width: 600px) { .hm-live-stats, .hm-own { grid-template-columns: 1fr 1fr !important; } .hm-own { column-gap: 10px; } .hm-own-l { letter-spacing: .08em; } .hm-live-tail { display: none; } .hm-ptable a { flex-wrap: wrap; } .hm-ptable a > span { white-space: nowrap; } }
+@media (max-width: 900px) { .hm-hero { grid-template-columns: minmax(0,1fr) !important; } .hm-h2 { font-size: var(--fs-2xl); } }
+@media (max-width: 600px) { .hm-live-stats, .hm-own { grid-template-columns: 1fr 1fr !important; } .hm-own { column-gap: var(--sp-2); } .hm-own-l { letter-spacing: .08em; } .hm-live-tail { display: none; } .hm-ptable a { flex-wrap: wrap; } .hm-ptable a > span { white-space: nowrap; } }
 /* Under 360px a long route (POST /v1/metered/...) breaks inside its row instead of being clipped. */
 @media (max-width: 359px) { .hm-ptable a > span:first-child { white-space: normal; min-width: 0; overflow-wrap: anywhere; } }
 `;
@@ -352,11 +347,11 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
   ).join("");
 
   const faqHtml = faqs.map((f) =>
-    `<details style="border-bottom:1px solid var(--hairline);"><summary style="list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:18px 0;"><h3 style="font-weight:600;font-size:var(--fs-lg);margin:0;color:var(--ink);">${esc(f.q)}</h3><span class="ml-faq-mark" style="font-family:var(--font-mono);font-weight:400;font-size:var(--fs-lg);color:var(--accent);line-height:1;flex:none;">+</span></summary><p style="font-size:var(--fs-base);line-height:1.65;color:var(--muted);margin:0;padding:0 0 20px;max-width:76ch;font-weight:300;">${esc(f.a)}</p></details>`
+    `<details style="border-bottom:1px solid var(--hairline);"><summary style="list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:var(--sp-4);padding:var(--sp-4h) 0;"><h3 style="font-weight:600;font-size:var(--fs-lg);margin:0;color:var(--ink);">${esc(f.q)}</h3><span class="ml-faq-mark" style="font-family:var(--font-mono);font-weight:400;font-size:var(--fs-lg);color:var(--accent);line-height:1;flex:none;">+</span></summary><p style="font-size:var(--fs-base);line-height:1.65;color:var(--muted);margin:0;padding:0 0 var(--sp-4h);max-width:var(--measure);font-weight:300;">${esc(f.a)}</p></details>`
   ).join("");
 
   const panelLink = 'style="color:var(--on-panel);text-decoration:none;border-bottom:1px solid var(--panel-rule-2);"';
-  const rowStyle = 'style="display:flex;justify-content:space-between;gap:12px;padding:11px 16px;border-bottom:1px solid rgba(255,255,255,.07);text-decoration:none;color:var(--on-panel-soft);"';
+  const rowStyle = 'style="display:flex;justify-content:space-between;gap:var(--sp-3);padding:var(--sp-3) var(--sp-4);border-bottom:1px solid rgba(255,255,255,.07);text-decoration:none;color:var(--on-panel-soft);"';
   const priceStyle = 'style="color:var(--accent-lit);white-space:nowrap;"';
 
   // The featured product: many sites ranked by weather risk in one call, then the other jobs on /weather, each with its price.
@@ -366,7 +361,7 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
   const weatherCardHtml = wxRows.length ? `<div class="hm-card hm-door hm-door-people" id="hm-weather">
       <h2 class="hm-h2">${esc(WEATHER_LEAD_HEADING)}.</h2>
       <div class="hm-ptable" style="font-family:var(--font-mono);display:flex;flex-direction:column;border:1px solid var(--hairline);border-radius:var(--radius);overflow:hidden;font-size:var(--fs-sm);">
-        ${wxRows.map((j, i) => `<a href="${WEATHER_PATH}#${esc(j.id)}" style="display:flex;justify-content:space-between;gap:12px;padding:11px 16px;${i < wxRows.length - 1 ? "border-bottom:1px solid var(--hairline);" : ""}text-decoration:none;color:var(--ink);"><span>${esc(j.h)}</span><span style="color:var(--accent);white-space:nowrap;">${esc(j.price)}</span></a>`).join("\n        ")}
+        ${wxRows.map((j, i) => `<a href="${WEATHER_PATH}#${esc(j.id)}" style="display:flex;justify-content:space-between;gap:var(--sp-3);padding:var(--sp-3) var(--sp-4);${i < wxRows.length - 1 ? "border-bottom:1px solid var(--hairline);" : ""}text-decoration:none;color:var(--ink);"><span>${esc(j.h)}</span><span style="color:var(--accent);white-space:nowrap;">${esc(j.price)}</span></a>`).join("\n        ")}
       </div>
       <div class="hm-door-act"><a class="btn btn-secondary btn-sm" href="${WEATHER_PATH}">Rank your sites</a></div>
     </div>` : "";
@@ -374,33 +369,33 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
   const body = `
 <header class="hm-head" style="position:relative;overflow:hidden;">
   <canvas class="hm-aura" aria-hidden="true"></canvas>
-  <div class="hm-head-in" style="max-width:1180px;margin:0 auto;padding:84px 30px 40px;position:relative;">
-    <div class="ml-stagger hm-head-text" style="display:flex;flex-direction:column;gap:26px;">
+  <div class="hm-head-in" style="max-width:1180px;margin:0 auto;padding:var(--sp-9) var(--sp-6) var(--sp-7);position:relative;">
+    <div class="ml-stagger hm-head-text" style="display:flex;flex-direction:column;gap:var(--sp-5);">
         <h1 class="ml-hero-h1" style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-hero);line-height:.98;margin:0;color:var(--ink);text-wrap:balance;">${esc(LEAD_H1)}</h1>
         <p class="hm-lede" id="hm-lead" style="margin:0;">${leadHtml}</p>
         <p class="hm-support" style="margin:0;font-size:var(--fs-base);line-height:1.55;color:var(--ink);text-wrap:pretty;">${payHtml} ${esc(SUPPORT_LINE)}</p>
-        <div class="hm-paydoors" style="--hm-doors-n:${lead.card ? 2 : 1};">
+        <div class="hm-paydoors ml-grid ml-grid-2">
           ${cardDoorHtml}
           ${walletDoorHtml}
         </div>${settleNoteHtml}${aws ? `
         <p id="hm-pay-aws" style="margin:-12px 0 0;font-size:var(--fs-sm);line-height:1.5;color:var(--muted);">Or pay <a href="${esc(aws.guidePath)}" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--dash);white-space:nowrap;">on your AWS bill</a> through AWS Marketplace.</p>` : ""}
-        <div class="ml-items" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);gap:8px 18px;align-items:center;">
-          ${railCountLabel ? `<span style="display:inline-flex;align-items:center;gap:10px;white-space:nowrap;"><span class="ml-dot"></span>${railCountLabel}</span>` : ""}
+        <div class="ml-items" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);gap:var(--sp-2) var(--sp-4h);align-items:center;">
+          ${railCountLabel ? `<span style="display:inline-flex;align-items:center;gap:var(--sp-2);white-space:nowrap;"><span class="ml-dot"></span>${railCountLabel}</span>` : ""}
           <span style="white-space:nowrap;">open source</span>
           <a id="hm-new-here" href="${NEW_HERE_HREF}" class="ml-tap-up" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--dash);white-space:nowrap;">${esc(NEW_HERE_LABEL)}</a>
         </div>
     </div>
   </div>
 </header>
-<section class="hm-start" aria-label="How to start" style="max-width:1180px;margin:0 auto;padding:0 30px;">
+<section class="hm-start" aria-label="How to start" style="max-width:1180px;margin:0 auto;padding:0 var(--sp-6);">
     <div class="hm-hero">
-      <div style="display:flex;flex-direction:column;gap:22px;min-width:0;">
+      <div style="display:flex;flex-direction:column;gap:var(--sp-5);min-width:0;">
         ${proofHtml}
       </div>
 
-      <div class="hm-obsidian receipt" style="overflow:hidden;padding-bottom:22px;">
-        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 12px;padding:12px 16px;border-bottom:1px solid rgba(255,255,255,.07);">
-          <span style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--on-panel-dim);display:inline-flex;align-items:center;gap:8px;min-width:0;"><span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--accent-lit);animation:ml-pulse var(--dur-pulse) ease-in-out infinite;flex:none;"></span><span class="hm-live-h" style="white-space:nowrap;">live · every x402 and MPP payment<span class="hm-live-tail"> we see on chain</span></span></span>
+      <div class="hm-obsidian receipt" style="overflow:hidden;padding-bottom:var(--sp-5);">
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--sp-1) var(--sp-3);padding:var(--sp-3) var(--sp-4);border-bottom:1px solid rgba(255,255,255,.07);">
+          <span style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--on-panel-dim);display:inline-flex;align-items:center;gap:var(--sp-2);min-width:0;"><span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--accent-lit);animation:ml-pulse var(--dur-pulse) ease-in-out infinite;flex:none;"></span><span class="hm-live-h" style="white-space:nowrap;">live · every x402 and MPP payment<span class="hm-live-tail"> we see on chain</span></span></span>
           <a href="https://live.agent402.tools" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent-lit);text-decoration:none;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;margin:-12px -12px -12px 0;" aria-label="Open the live view full screen" title="Full screen">↗</a>
         </div>
         ${liveEmbed
@@ -408,18 +403,18 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
           : `<a id="hm-live-link" href="https://live.agent402.tools" style="display:flex;align-items:center;justify-content:center;height:400px;background:var(--panel);color:var(--accent-lit);font-family:var(--font-mono);font-size:var(--fs-sm);text-decoration:none;">watch every x402 and MPP payment, live ↗</a>`}
         <div class="hm-live-stats" id="hm-live-stats" hidden>
           <div class="ml-meta" style="grid-column:1/-1;font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--on-panel-dim);"><span>whole x402 + MPP ecosystem</span><span>last hour</span></div>
-          ${[["hm-live-n", "payments"], ["hm-live-usd", "settled"], ["hm-live-buyers", "paying agents"], ["hm-live-pm", "per minute"]].map(([id, label]) => `<div><div id="${id}" style="font-weight:500;font-size:var(--fs-2xl);letter-spacing:-.03em;color:var(--on-panel);font-variant-numeric:tabular-nums;"></div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--on-panel-faint);margin-top:6px;white-space:nowrap;">${label}</div></div>`).join("")}
+          ${[["hm-live-n", "payments"], ["hm-live-usd", "settled"], ["hm-live-buyers", "paying agents"], ["hm-live-pm", "per minute"]].map(([id, label]) => `<div><div id="${id}" style="font-weight:500;font-size:var(--fs-2xl);letter-spacing:-.03em;color:var(--on-panel);font-variant-numeric:tabular-nums;"></div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--on-panel-faint);margin-top:var(--sp-1);white-space:nowrap;">${label}</div></div>`).join("")}
         </div>
-        <div style="padding:14px 22px 16px;border-top:1px solid rgba(255,255,255,.07);display:flex;flex-direction:column;gap:12px;">
-          <div class="ml-items" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--on-panel-faint);gap:4px 16px;"><a href="https://basescan.org/address/0xaBF4FAbd7c416fB67202E5f9002389Fc75e2a9D0#tokentxns" class="ml-tap" style="color:var(--accent-lit);text-decoration:none;">verify on Basescan ↗</a><span>+ <strong id="hm-freepow" style="color:var(--on-panel-soft);font-weight:500;">${fmtNum(viaPow)}</strong> free calls via proof-of-work</span></div>
+        <div style="padding:var(--sp-3h) var(--sp-5) var(--sp-4);border-top:1px solid rgba(255,255,255,.07);display:flex;flex-direction:column;gap:var(--sp-3);">
+          <div class="ml-items" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--on-panel-faint);gap:var(--sp-1) var(--sp-4);"><a href="https://basescan.org/address/0xaBF4FAbd7c416fB67202E5f9002389Fc75e2a9D0#tokentxns" class="ml-tap" style="color:var(--accent-lit);text-decoration:none;">verify on Basescan ↗</a><span>+ <strong id="hm-freepow" style="color:var(--on-panel-soft);font-weight:500;">${fmtNum(viaPow)}</strong> free calls via proof-of-work</span></div>
         </div>
       </div>
     </div>
 </section>
 ${FOLD_MARKER}
 
-<section style="max-width:1180px;margin:0 auto;padding:0 30px 20px;">
-  <div class="hm-doors">
+<section style="max-width:1180px;margin:0 auto;padding:0 var(--sp-6) var(--sp-4h);">
+  <div class="hm-doors ml-grid ml-grid-2 ml-grid-wide">
     <div class="hm-obsidian hm-door hm-door-agents on-panel">
       <div style="font-family:var(--font-mono);font-size:var(--fs-xs);letter-spacing:.18em;text-transform:uppercase;color:var(--on-panel-dim);">For agents</div>
       <h2 class="hm-h2" style="color:var(--on-panel);">Find a tool, pay the 402, get JSON.</h2>
@@ -435,7 +430,7 @@ ${FOLD_MARKER}
         <a href="/tools/answer" ${rowStyle}><span>GET /api/answer</span><span ${priceStyle}>${esc(slugPrice(tools, "answer"))}</span></a>
         <a href="/guides/smart-order-router" ${rowStyle}><span>POST /api/route/execute</span><span ${priceStyle}>from ${esc(slugPrice(tools, "route-execute"))}</span></a>
         <a href="/tools/bestsellers" ${rowStyle}><span>GET /api/bestsellers</span><span ${priceStyle}>${esc(slugPrice(tools, "bestsellers"))}</span></a>
-        <a href="/pricing" style="display:flex;justify-content:space-between;gap:12px;padding:11px 16px;text-decoration:none;color:var(--on-panel-soft);"><span>GET /api/&lt;tool&gt;</span><span ${priceStyle}>from $${esc(String(minPriceUsd(catalog)))}</span></a>
+        <a href="/pricing" style="display:flex;justify-content:space-between;gap:var(--sp-3);padding:var(--sp-3) var(--sp-4);text-decoration:none;color:var(--on-panel-soft);"><span>GET /api/&lt;tool&gt;</span><span ${priceStyle}>from $${esc(String(minPriceUsd(catalog)))}</span></a>
         ${decideLive() ? decideRowHtml() : ""}
       </div>
       <p><strong>The pure-CPU tools are free:</strong> your machine solves a short proof-of-work instead of paying (${esc(powCostPhrase())}).</p>
@@ -448,9 +443,9 @@ ${FOLD_MARKER}
       <p>Built from live data, with <strong>a PDF and data tables</strong>. Pay by card, <strong>no account</strong>.</p>
       <div class="hm-ptable" style="font-family:var(--font-mono);display:flex;flex-direction:column;border:1px solid var(--hairline);border-radius:var(--radius);overflow:hidden;font-size:var(--fs-sm);background:var(--card);">
         ${[["research", "Deep research"], ["dossier", "Company dossier"], ["fund-report", "Fund 13F report"], ["domain-audit", "Domain security audit"]]
-          .map(([product, label]) => `<a class="hm-prow" data-product="${esc(product)}" href="/reports" style="display:flex;justify-content:space-between;gap:12px;padding:11px 16px;border-bottom:1px solid var(--hairline);text-decoration:none;color:var(--ink);"><span>${esc(label)}</span><span style="color:var(--accent);white-space:nowrap;">${esc(cardPrice(product))}</span></a>`)
+          .map(([product, label]) => `<a class="hm-prow" data-product="${esc(product)}" href="/reports" style="display:flex;justify-content:space-between;gap:var(--sp-3);padding:var(--sp-3) var(--sp-4);border-bottom:1px solid var(--hairline);text-decoration:none;color:var(--ink);"><span>${esc(label)}</span><span style="color:var(--accent);white-space:nowrap;">${esc(cardPrice(product))}</span></a>`)
           .join("\n        ")}
-        ${monitorSalesEnabled() ? `<a class="hm-prow" data-product="monitor" href="/monitors" style="display:flex;justify-content:space-between;gap:12px;padding:11px 16px;text-decoration:none;color:var(--ink);"><span>Monitor a target</span><span style="color:var(--accent);white-space:nowrap;">${esc(monitorPrice())}/mo</span></a>` : ""}
+        ${monitorSalesEnabled() ? `<a class="hm-prow" data-product="monitor" href="/monitors" style="display:flex;justify-content:space-between;gap:var(--sp-3);padding:var(--sp-3) var(--sp-4);text-decoration:none;color:var(--ink);"><span>Monitor a target</span><span style="color:var(--accent);white-space:nowrap;">${esc(monitorPrice())}/mo</span></a>` : ""}
       </div>
       <ul class="ml-ticks">
         <li>A report that fails is refunded to your card automatically.</li>
@@ -464,30 +459,30 @@ ${FOLD_MARKER}
   </div>
 </section>
 
-${paidCallHtml ? `<section id="paid-call" style="max-width:1180px;margin:0 auto;padding:64px 30px 0;">
-  <h2 class="hm-h2" style="margin:0 0 22px;">Watch a call get paid.</h2>
+${paidCallHtml ? `<section id="paid-call" style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
+  <h2 class="hm-h2" style="margin:0 0 var(--sp-5);">Watch a call get paid.</h2>
   ${paidCallHtml}
-  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);margin-top:18px;"><a href="/leaderboard" style="display:inline-flex;align-items:flex-end;min-height:24px;color:var(--ink);text-decoration:none;border-bottom:1px solid var(--ink);padding-bottom:1px;white-space:nowrap;">See the leaderboard →</a></div>
+  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);margin-top:var(--sp-4h);"><a href="/leaderboard" style="display:inline-flex;align-items:flex-end;min-height:24px;color:var(--ink);text-decoration:none;border-bottom:1px solid var(--ink);padding-bottom:var(--sp-0h);white-space:nowrap;">See the leaderboard →</a></div>
 </section>
 
-` : ""}<section id="why" style="max-width:1180px;margin:0 auto;padding:64px 30px 0;scroll-margin-top:90px;">
-  <h2 class="hm-h2" style="margin:0 0 22px;">Why pay here.</h2>
-  <div class="hm-claims">${claimsHtml}</div>
+` : ""}<section id="why" style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;scroll-margin-top:90px;">
+  <h2 class="hm-h2" style="margin:0 0 var(--sp-5);">Why pay here.</h2>
+  <div class="hm-claims ml-grid">${claimsHtml}</div>
   <div class="hm-marks"><span class="hm-marks-k">settles on</span>${railMarksHtml}${tempoMarkHtml}${lightningMarkHtml}</div>
-  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);margin-top:18px;"><a href="/docs#why" style="display:inline-flex;align-items:flex-end;min-height:24px;color:var(--ink);text-decoration:none;border-bottom:1px solid var(--ink);padding-bottom:1px;white-space:nowrap;">all ${countWord(WHY_POINTS.length)} claims, with proof →</a></div>
+  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);margin-top:var(--sp-4h);"><a href="/docs#why" style="display:inline-flex;align-items:flex-end;min-height:24px;color:var(--ink);text-decoration:none;border-bottom:1px solid var(--ink);padding-bottom:var(--sp-0h);white-space:nowrap;">all ${countWord(WHY_POINTS.length)} claims, with proof →</a></div>
 </section>
 
-<section id="sell" style="max-width:1180px;margin:0 auto;padding:64px 30px 0;">
+<section id="sell" style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
   <h2 class="hm-h2">Sell to agents.</h2>
-  ${sectionMeta(["free listing", "nothing deducted", "buyer wallet → your wallet"], "margin:10px 0 14px;")}
-  <p class="hm-lede ml-measure" style="margin:0 0 18px;text-wrap:pretty;">List an x402 API on the <a href="/marketplace" style="color:var(--ink);">open seller index</a> and the router can send agents your way; it pays you on ${esc(routerChains.map(chainDisplayName).join(", "))}. Or put agent402-tollbooth in front of a site to charge AI crawlers per page. Sellers rank by settled volume on the <a href="/leaderboard" style="color:var(--ink);">leaderboard</a>.</p>
+  ${sectionMeta(["free listing", "nothing deducted", "buyer wallet → your wallet"], "margin:var(--sp-2) 0 var(--sp-3h);")}
+  <p class="hm-lede ml-measure" style="margin:0 0 var(--sp-4h);text-wrap:pretty;">List an x402 API on the <a href="/marketplace" style="color:var(--ink);">open seller index</a> and the router can send agents your way; it pays you on ${esc(routerChains.map(chainDisplayName).join(", "))}. Or put agent402-tollbooth in front of a site to charge AI crawlers per page. Sellers rank by settled volume on the <a href="/leaderboard" style="color:var(--ink);">leaderboard</a>.</p>
   <div><a class="btn btn-secondary" href="/sell">List your API</a></div>
 </section>
 
-<section style="max-width:1180px;margin:0 auto;padding:64px 30px 64px;">
-  <h2 class="hm-h2" style="margin:0 0 22px;">Questions.</h2>
+<section style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-8);">
+  <h2 class="hm-h2" style="margin:0 0 var(--sp-5);">Questions.</h2>
   <div style="display:flex;flex-direction:column;gap:0;border-top:1px solid var(--hairline);">${faqHtml}</div>
-  <p style="font-size:var(--fs-base);color:var(--muted);margin:20px 0 0;">More on <a href="/faq" style="color:var(--accent);font-weight:500;font-family:var(--font-mono);">/faq</a>, and what agentic finance means on <a href="/agentic-finance" style="color:var(--accent);font-weight:500;font-family:var(--font-mono);">/agentic-finance</a>.</p>
+  <p style="font-size:var(--fs-base);color:var(--muted);margin:var(--sp-4h) 0 0;">More on <a href="/faq" style="color:var(--accent);font-weight:500;font-family:var(--font-mono);">/faq</a>, and what agentic finance means on <a href="/agentic-finance" style="color:var(--accent);font-weight:500;font-family:var(--font-mono);">/agentic-finance</a>.</p>
   ${STYLE_OPEN}section details > summary::-webkit-details-marker{display:none;} section details[open] .ml-faq-mark{transform:rotate(45deg);} .ml-faq-mark{transition:transform var(--dur-fast) ease;display:inline-block;}</style>
 </section>
 

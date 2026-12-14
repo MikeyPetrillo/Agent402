@@ -1077,7 +1077,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     "src/hangup-settlement.js": "39b7a8f9bd39",
     "src/idempotency.js": "aae111b2e1fc",
     "src/inflight-cover.js": "757b7352f77d",
-    "src/ledger-catalog.js": "ad7b15abca2d",
+    "src/ledger-catalog.js": "ec11d26806f2",
     "src/mcp-http.js": "84c9e4cd1409",
     "src/mcp-oauth.js": "d6e99eb92b8e",
     "src/mcp-tasks.js": "b47407f605f5",

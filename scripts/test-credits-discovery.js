@@ -67,7 +67,7 @@ async function read(B) {
 
 // The hero's action row: its one primary button and any link beside it.
 // The home hero's pay doors (src/ledger-home.js): the card door only while credits are on sale.
-const heroActions = (html) => { const s = String(html); const a = s.indexOf('<div class="hm-paydoors"'); return a < 0 ? "" : s.slice(a, s.indexOf("</header>", a)); };
+const heroActions = (html) => { const s = String(html); const a = s.indexOf('<div class="hm-paydoors'); return a < 0 ? "" : s.slice(a, s.indexOf("</header>", a)); };
 const CREDITS_URL = `${BASE_URL}/credits`;
 
 let srv = null;

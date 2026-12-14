@@ -2490,7 +2490,7 @@ function mppRailsSection(mpp, { wallets = {} } = {}) {
     </tr>`;
   }).join("\n");
   return `
-    <div style="display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:40px 0 6px;">
+    <div style="display:flex;align-items:baseline;justify-content:space-between;gap:var(--sp-3);flex-wrap:wrap;margin:var(--sp-7) 0 var(--sp-1);">
       <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);letter-spacing:-.01em;margin:0;">MPP wire <span style="color:var(--muted);font-weight:400;">· by rail</span></h2>
       <span class="ml-meta" style="margin:0;font-size:var(--fs-xs);color:var(--muted);"><span><strong style="color:var(--ink);">${count.toLocaleString()}</strong> settlement${count === 1 ? "" : "s"} over <code>Authorization: Payment</code></span><span><a href="/api/revenue/mpp" class="ml-tap">/api/revenue/mpp</a></span></span>
     </div>
@@ -2498,7 +2498,7 @@ function mppRailsSection(mpp, { wallets = {} } = {}) {
       <thead><tr><th>Rail</th><th class="num">Settlements</th><th class="num">External</th><th class="num">External $</th><th>Last settled</th><th>Explorer</th></tr></thead>
       <tbody>${rows}</tbody>
     </table></div>
-    <p style="font-size:var(--fs-sm);color:var(--muted);margin:8px 0 0;">Settlements count ours too; on Base and Celo an MPP payment settles as USDC through x402, so its dollars are already in the x402 table above, while Tempo and card payments are counted here.</p>`;
+    <p style="font-size:var(--fs-sm);color:var(--muted);margin:var(--sp-2) 0 0;">Settlements count ours too; on Base and Celo an MPP payment settles as USDC through x402, so its dollars are already in the x402 table above, while Tempo and card payments are counted here.</p>`;
 }
 
 // Lightning: no chain to read, so its figures come from the sale records
@@ -2529,7 +2529,7 @@ export function l402Section(ln) {
   const count = Number(e.count || 0);
   const usd = Number(e.externalUsd || 0);
   return `
-    <div style="display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:40px 0 6px;">
+    <div style="display:flex;align-items:baseline;justify-content:space-between;gap:var(--sp-3);flex-wrap:wrap;margin:var(--sp-7) 0 var(--sp-1);">
       <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);letter-spacing:-.01em;margin:0;">L402 wire <span style="color:var(--muted);font-weight:400;">· by rail</span></h2>
       <span class="ml-meta" style="margin:0;font-size:var(--fs-xs);color:var(--muted);"><span><strong style="color:var(--ink);">${count.toLocaleString()}</strong> settlement${count === 1 ? "" : "s"} over <code>Authorization: L402</code></span></span>
     </div>
@@ -2544,7 +2544,7 @@ export function l402Section(ln) {
       <td>${lightningHashCell(e.ownHash)}</td>
     </tr></tbody>
     </table></div>
-    <p style="font-size:var(--fs-sm);color:var(--muted);margin:8px 0 0;">Settlements count ours too; each is paid in sats and counted once, at the dollar price it was sold for, from our sale records.</p>`;
+    <p style="font-size:var(--fs-sm);color:var(--muted);margin:var(--sp-2) 0 0;">Settlements count ours too; each is paid in sats and counted once, at the dollar price it was sold for, from our sale records.</p>`;
 }
 
 // Decide monitor: outside use of the paid planner and its execute route.
@@ -2566,7 +2566,7 @@ export function decideSection(d) {
     </tr>`;
   }).join("\n");
   return `
-    <div style="display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:40px 0 6px;">
+    <div style="display:flex;align-items:baseline;justify-content:space-between;gap:var(--sp-3);flex-wrap:wrap;margin:var(--sp-7) 0 var(--sp-1);">
       <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);letter-spacing:-.01em;margin:0;">Decide <span style="color:var(--muted);font-weight:400;">· plans and runs</span></h2>
       <span style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);"><a href="/api/revenue/decide" class="ml-tap">/api/revenue/decide</a></span>
     </div>
@@ -2574,7 +2574,7 @@ export function decideSection(d) {
       <thead><tr><th>Route</th><th class="num">Settlements</th><th class="num">External</th><th class="num">External $</th><th class="num">External, ${Number(d.days || 30)}d</th><th class="num">Buyers, ${Number(d.days || 30)}d</th><th>Last outside buy</th></tr></thead>
       <tbody>${rows}</tbody>
     </table></div>
-    <p style="font-size:var(--fs-sm);color:var(--muted);margin:8px 0 0;">Paid use of the planner and its execute route on every rail, ours included in Settlements; External $ is what outside buyers paid for the plan or the run, not the pass-through payments a run makes to outside sellers.</p>`;
+    <p style="font-size:var(--fs-sm);color:var(--muted);margin:var(--sp-2) 0 0;">Paid use of the planner and its execute route on every rail, ours included in Settlements; External $ is what outside buyers paid for the plan or the run, not the pass-through payments a run makes to outside sellers.</p>`;
 }
 
 // Revenue chart — stacked-by-chain daily/cumulative series from
@@ -2632,61 +2632,64 @@ export function revenueChartSection(range = null) {
   /* design-tokens: off-start (categorical chart series, a data-viz palette pinned by test-theme.js) */
   .rvz{--s1:#3987e5;--s2:#d95926;--s3:#199e70;--s4:#c98500;--s5:#d55181;--s6:#008300;--s7:#9085e9;--s8:#e66767;--sfree:#9aa0aa;--stempo:#0ea5b8;--snewbuyers:#199e70;--sretbuyers:#9085e9;--scumbuyers:#3987e5;--vsurf:var(--card)}
   /* design-tokens: off-end */
-  .rvz{border:1px solid var(--hairline);background:var(--card);padding:18px 20px;margin:0 0 26px;border-radius:var(--radius);}
-  .rvz-controls{display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin-bottom:14px}
+  .rvz{border:1px solid var(--hairline);background:var(--card);padding:var(--sp-4h) var(--sp-4h);margin:0 0 var(--sp-5);border-radius:var(--radius);}
+  .rvz-controls{display:flex;gap:var(--sp-3h);flex-wrap:wrap;align-items:center;margin-bottom:var(--sp-3h)}
+  /* The four filter groups sit two by two (one column on a phone), so no group is left alone on a row. */
+  .rvz-adv .rvz-controls{display:grid;grid-template-columns:repeat(2,max-content);justify-content:start}
+  @media (max-width:640px){.rvz-adv .rvz-controls{grid-template-columns:minmax(0,1fr)}}
   /* On a phone the widest row of segments fits its card: tighter side padding, and a row still too wide scrolls in place. */
-  @media (max-width:480px){.rvz-seg button{padding:6px 8px}}
-  .rvz-legend{display:flex;gap:12px;flex-wrap:wrap;font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin:10px 0 0}
-  .rvz-legend span{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+  @media (max-width:480px){.rvz-seg button{padding:var(--sp-1) var(--sp-2)}}
+  .rvz-legend{display:flex;gap:var(--sp-3);flex-wrap:wrap;font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin:var(--sp-2) 0 0}
+  .rvz-legend span{display:inline-flex;align-items:center;gap:var(--sp-1);white-space:nowrap}
   .rvz-legend i{width:10px;height:10px;display:inline-block}
   .rvz-tip-sw{display:inline-block;width:var(--sp-2);height:var(--sp-2);margin-right:var(--sp-1)}
   .rvz-tip-sub{padding-left:var(--sp-3);color:var(--muted)}
   .rvz-tip-total{border-top:1px dashed var(--panel-rule-2);margin-top:var(--sp-1)}
   .rvz-muted{color:var(--muted)}
-  .rvz-note{font-size:var(--fs-sm);line-height:1.5;color:var(--muted);margin:0 0 10px;text-wrap:balance}
-  .rvz-tip{position:absolute;pointer-events:none;background:var(--panel);color:var(--on-panel);border:1px solid var(--hairline);font-family:var(--font-mono);font-size:var(--fs-xs);line-height:1.6;padding:8px 11px;display:none;z-index:5;max-width:260px;border-radius:var(--radius);}
+  .rvz-note{font-size:var(--fs-sm);line-height:1.5;color:var(--muted);margin:0 0 var(--sp-2);text-wrap:balance}
+  .rvz-tip{position:absolute;pointer-events:none;background:var(--panel);color:var(--on-panel);border:1px solid var(--hairline);font-family:var(--font-mono);font-size:var(--fs-xs);line-height:1.6;padding:var(--sp-2) var(--sp-3);display:none;z-index:5;max-width:260px;border-radius:var(--radius);}
   .rvz-wrap{position:relative}
-  .rvz-empty{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);padding:30px 0;text-align:center}
-  .rvz details{margin-top:12px;font-size:var(--fs-sm)}
+  .rvz-empty{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);padding:var(--sp-6) 0;text-align:center}
+  .rvz details{margin-top:var(--sp-3);font-size:var(--fs-sm)}
   .rvz details.rvz-adv{margin-top:0}
   .rvz details summary{cursor:pointer;font-family:var(--font-mono);color:var(--muted)}
-  .rvz table{border-collapse:collapse;font-family:var(--font-mono);font-size:var(--fs-xs);margin-top:8px;width:100%}
-  .rvz th,.rvz td{border:1px solid var(--dash);padding:3px 8px;text-align:right}
+  .rvz table{border-collapse:collapse;font-family:var(--font-mono);font-size:var(--fs-xs);margin-top:var(--sp-2);width:100%}
+  .rvz th,.rvz td{border:1px solid var(--dash);padding:var(--sp-0h) var(--sp-2);text-align:right}
   .rvz th:first-child,.rvz td:first-child{text-align:left}${w ? `
-  .rvr{display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin:12px 0 10px}
-  .rvr-chips{display:flex;gap:8px;flex-wrap:wrap}
+  .rvr{display:flex;gap:var(--sp-3);flex-wrap:wrap;align-items:center;justify-content:space-between;margin:var(--sp-3) 0 var(--sp-2)}
+  .rvr-chips{display:flex;gap:var(--sp-2);flex-wrap:wrap}
   /* A phone has no room for the five ranges on one row: three to a row, so the last row holds two, never one alone. */
   @media (max-width:560px){.rvr-chips{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}.rvr-chip{justify-content:center}}
-  .rvr-chip{padding:6px 12px}
+  .rvr-chip{padding:var(--sp-1) var(--sp-3)}
   .rvr-chip[aria-current="true"]{border-color:var(--ink);box-shadow:inset 0 -2px 0 var(--accent);font-weight:600}
   .rvr-chip:focus-visible,.rvr-custom input:focus-visible,.rvr-custom button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-  .rvr-custom{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0}
-  .rvr-custom label{display:inline-flex;gap:6px;align-items:center;font-size:var(--fs-sm);color:var(--muted)}
-  .rvr-custom input{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);background:var(--card);border:1px solid var(--control);border-radius:var(--radius);padding:5px 8px;min-width:0}
-  .rvr-custom button{padding:6px 12px}
-  .rvr-totals{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin:0 0 8px}
+  .rvr-custom{display:flex;gap:var(--sp-2);flex-wrap:wrap;align-items:center;margin:0}
+  .rvr-custom label{display:inline-flex;gap:var(--sp-1);align-items:center;font-size:var(--fs-sm);color:var(--muted)}
+  .rvr-custom input{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);background:var(--card);border:1px solid var(--control);border-radius:var(--radius);padding:var(--sp-1) var(--sp-2);min-width:0}
+  .rvr-custom button{padding:var(--sp-1) var(--sp-3)}
+  .rvr-totals{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin:0 0 var(--sp-2)}
   /* Notes and the window line are sentences: the body face (DESIGN.md "Captions are prose"). */
-  .rvr-window,.rvr-note{font-size:var(--fs-sm);line-height:1.5;color:var(--muted);margin:0 0 8px}
-  .rvr-totals{color:var(--ink);font-variant-numeric:tabular-nums;display:flex;flex-wrap:wrap;row-gap:4px}
+  .rvr-window,.rvr-note{font-size:var(--fs-sm);line-height:1.5;color:var(--muted);margin:0 0 var(--sp-2)}
+  .rvr-totals{color:var(--ink);font-variant-numeric:tabular-nums;display:flex;flex-wrap:wrap;row-gap:var(--sp-1)}
   .rvr-totals>span{white-space:nowrap}${sepRowCss(".rvr-totals", 8)}.rvr-totals>span::before{color:var(--muted)}
   @media (max-width:359px){.rvr-totals>span,.rvr-window strong{white-space:normal}}
   /* The label and the first figure carry no dot; the label sits 6px before the figure. */
-  .rvr-totals>span:first-child{margin-left:0;padding-left:0;margin-right:calc(6px - 16px - 1ch)}.rvr-totals>span:first-child::before,.rvr-totals>span:nth-child(2)::before{content:none}
+  .rvr-totals>span:first-child{margin-left:0;padding-left:0;margin-right:calc(var(--sp-1) - var(--sp-4) - 1ch)}.rvr-totals>span:first-child::before,.rvr-totals>span:nth-child(2)::before{content:none}
   .rvr-note{color:var(--warn)}
   @media (max-width:520px){.rvr-custom label{flex:1 1 130px}.rvr-custom input{flex:1 1 auto;width:100%}}` : ""}
   </style>
   <div class="rvz" id="rvz"${rangeAttrs} data-chains="${esc(JSON.stringify(chainNames))}">
-    <div style="display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:8px;">
-      <span style="font-weight:800;font-size:var(--fs-lg);">Over time <span class="ml-meta" style="display:inline-flex;margin:0 0 0 8px;font-size:var(--fs-xs);color:var(--muted);font-weight:400;"><span>by chain</span><span>external only unless you widen it</span></span></span>
+    <div style="display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:var(--sp-2);">
+      <span style="font-weight:800;font-size:var(--fs-lg);">Over time <span class="ml-meta" style="display:inline-flex;margin:0 0 0 var(--sp-2);font-size:var(--fs-xs);color:var(--muted);font-weight:400;"><span>by chain</span><span>external only unless you widen it</span></span></span>
       <a id="rvzRaw" href="/api/revenue/daily${w ? `?from=${esc(w.from)}&amp;to=${esc(w.to)}` : ""}" class="ml-tap" style="font-family:var(--font-mono);font-size:var(--fs-xs);">raw data →</a>
     </div>${revenueRangeControl(range)}
-    <div class="rvz-controls" style="margin-top:12px">
+    <div class="rvz-controls" style="margin-top:var(--sp-3)">
       <span class="rvz-seg ml-seg" id="rvzMode"><button data-v="cum" class="on">Cumulative</button><button data-v="daily">Daily</button><button data-v="weekly">Weekly</button><button data-v="monthly">Monthly</button></span>
       <span class="rvz-seg ml-seg" id="rvzMetric"><button data-v="usd" class="on">Revenue $</button><button data-v="tx">Transactions</button><button data-v="buyers">Buyers</button></span>
     </div>
-    <details class="rvz-adv" style="margin:0 0 12px;">
+    <details class="rvz-adv" style="margin:0 0 var(--sp-3);">
       <summary class="ml-tap">filters: scope, wire, tier</summary>
-      <div class="rvz-controls" style="margin-top:10px">
+      <div class="rvz-controls" style="margin-top:var(--sp-2)">
         <span class="rvz-seg ml-seg" id="rvzScope"><button data-v="ext" class="on">External</button><button data-v="int">Internal (canary)</button><button data-v="both">Both</button></span>
         <span class="rvz-seg ml-seg" id="rvzWire"><button data-v="all" class="on">All wires</button><button data-v="x402">x402</button><button data-v="mpp">MPP</button></span>
         <span class="rvz-seg ml-seg" id="rvzTraffic"><button data-v="paid" class="on">Paid</button><button data-v="free">Free (PoW)</button><button data-v="both">Both</button></span>
@@ -2720,14 +2723,14 @@ export function revenueChartSection(range = null) {
 export function revenueNextStep(hashPriceUsd = null) {
   const p = Number(hashPriceUsd);
   const cost = Number.isFinite(p) && p > 0 ? `It costs $${String(p)} a call` : "It is priced in the 402 it answers";
-  return `<div style="margin:36px 0 0;border:1px solid var(--hairline);background:var(--card);padding:22px 20px;border-radius:var(--radius);">
-    <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);letter-spacing:-.01em;margin:0 0 6px;">Put a line on this table.</h2>
-    <p style="font-size:var(--fs-md);line-height:1.6;color:var(--muted);margin:0 0 14px;">Every number above is a settlement through the same gate this command hits. ${cost} and needs no account: the 402 comes back with the price and the rails, your client signs, the call is served.</p>
-    ${codeBlock(`<code>curl -i https://agent402.tools/api/hash?text=hello</code>`, { html: true, style: "margin:0 0 16px" })}
-    <div style="display:flex;gap:10px;flex-wrap:wrap;">
-      <a href="/markets" style="font-family:var(--font-mono);font-size:var(--fs-sm);border:1px solid var(--ink);padding:8px 12px;text-decoration:none;color:var(--btn-fg);background:var(--btn-bg);">Tools an agent can call &rarr;</a>
-      <a href="/sell" style="font-family:var(--font-mono);font-size:var(--fs-sm);border:1px solid var(--hairline);padding:8px 12px;text-decoration:none;color:var(--ink);">Get paid on these rails &rarr;</a>
-      <a href="/reports" style="font-family:var(--font-mono);font-size:var(--fs-sm);border:1px solid var(--hairline);padding:8px 12px;text-decoration:none;color:var(--ink);">Buy a finished report &rarr;</a>
+  return `<div style="margin:var(--sp-7) 0 0;border:1px solid var(--hairline);background:var(--card);padding:var(--sp-5) var(--sp-4h);border-radius:var(--radius);">
+    <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);letter-spacing:-.01em;margin:0 0 var(--sp-1);">Put a line on this table.</h2>
+    <p style="font-size:var(--fs-md);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-3h);">Every number above is a settlement through the same gate this command hits. ${cost} and needs no account: the 402 comes back with the price and the rails, your client signs, the call is served.</p>
+    ${codeBlock(`<code>curl -i https://agent402.tools/api/hash?text=hello</code>`, { html: true, style: "margin:0 0 var(--sp-4)" })}
+    <div style="display:flex;gap:var(--sp-2);flex-wrap:wrap;">
+      <a href="/markets" style="font-family:var(--font-mono);font-size:var(--fs-sm);border:1px solid var(--ink);padding:var(--sp-2) var(--sp-3);text-decoration:none;color:var(--btn-fg);background:var(--btn-bg);">Tools an agent can call &rarr;</a>
+      <a href="/sell" style="font-family:var(--font-mono);font-size:var(--fs-sm);border:1px solid var(--hairline);padding:var(--sp-2) var(--sp-3);text-decoration:none;color:var(--ink);">Get paid on these rails &rarr;</a>
+      <a href="/reports" style="font-family:var(--font-mono);font-size:var(--fs-sm);border:1px solid var(--hairline);padding:var(--sp-2) var(--sp-3);text-decoration:none;color:var(--ink);">Buy a finished report &rarr;</a>
     </div>
   </div>`;
 }
@@ -2814,7 +2817,7 @@ export function revenuePage(baseUrl, snap) {
   // read from the chain. Styled as a data row: same ink, weight and font.
   const rhSplit = Array.isArray(snap.robinhoodByAsset) && snap.robinhoodByAsset.length > 0 ? snap.robinhoodByAsset : null;
   const assetSubRow = (a) => `<tr data-asset="${esc(a.asset)}">
-      <td style="padding-left:24px;"><span aria-hidden="true">&#9492;</span> ${esc(a.asset)}</td>
+      <td style="padding-left:var(--sp-5);"><span aria-hidden="true">&#9492;</span> ${esc(a.asset)}</td>
       <td class="num">·</td>
       <td class="num">${Number(a.sales || 0).toLocaleString()}</td>
       <td class="num">${esc(usdCell(a.usd))}</td>
@@ -2827,7 +2830,7 @@ export function revenuePage(baseUrl, snap) {
   // The retired group's row opens to each retired network's own row (from
   // the unfolded per-chain figures), same columns; no script needed.
   const retiredRow = (key, c, { group = false, chain = false } = {}) => `<tr data-rail="${esc(key)}"${chain ? ' class="rv-retired-chain"' : ""}>
-      <td${chain ? ' style="padding-left:24px;"' : ""}>${group ? `<details id="rvRetired"><summary><strong>${esc(RETIRED_NETWORKS_LABEL)}</strong> <span style="color:var(--muted);">USDC</span></summary></details>` : `${chain ? '<span aria-hidden="true">&#9492;</span> ' : ""}<strong>${esc(key === RETIRED_NETWORKS_KEY ? RETIRED_NETWORKS_LABEL : chainDisplayName(key))}</strong> <span style="color:var(--muted);">USDC</span>`}</td>
+      <td${chain ? ' style="padding-left:var(--sp-5);"' : ""}>${group ? `<details id="rvRetired"><summary><strong>${esc(RETIRED_NETWORKS_LABEL)}</strong> <span style="color:var(--muted);">USDC</span></summary></details>` : `${chain ? '<span aria-hidden="true">&#9492;</span> ' : ""}<strong>${esc(key === RETIRED_NETWORKS_KEY ? RETIRED_NETWORKS_LABEL : chainDisplayName(key))}</strong> <span style="color:var(--muted);">USDC</span>`}</td>
       <td class="num">${Number(c.inboundCount || 0).toLocaleString()}</td>
       <td class="num">${Number(c.externalCount || 0).toLocaleString()}</td>
       <td class="num">${esc(usdCell(c.externalUsd))}</td>
@@ -2877,7 +2880,7 @@ export function revenuePage(baseUrl, snap) {
   const big = (n, label, sub, id) => `
     <div style="min-width:0;"${id ? ` id="${id}"` : ""}>
       <div style="font-family:var(--font-mono);font-size:var(--fs-3xl);font-weight:700;color:var(--accent);line-height:1.05;">${n.toLocaleString()}</div>
-      <div style="font-size:var(--fs-md);color:var(--ink);margin-top:6px;">${label}</div>
+      <div style="font-size:var(--fs-md);color:var(--ink);margin-top:var(--sp-1);">${label}</div>
       <div class="rv-stat-sub${/^<span>/.test(sub) ? " rv-items" : ""}">${sub}</div>
     </div>`;
   const extLabel = `external payment${extCount === 1 ? "" : "s"} · <strong>$${extUsd.toFixed(2)}</strong> revenue, all-time`;
@@ -2910,11 +2913,11 @@ export function revenuePage(baseUrl, snap) {
   const body = `
   <div class="ml-col ml-col-1100">
     <section data-rv-live="head">
-    <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;"><code>$ GET /api/revenue</code></div>
+    <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-3);"><code>$ GET /api/revenue</code></div>
     <h1 class="ml-h1-display">Transactions.</h1>
     <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0;">Payments through our rails and card sales, each counted once.</p>
     ${hero}
-    <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-lg);letter-spacing:-.01em;margin:22px 0 6px;">How these are counted</h2>
+    <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-lg);letter-spacing:-.01em;margin:var(--sp-5) 0 var(--sp-1);">How these are counted</h2>
     <p class="rv-prose">Every payment through our rails on both wires, <strong>x402</strong> and <strong>MPP</strong>, is read from the chain. Card payments come from our card processor's records: reports, monitor invoices and credit packs, each counted once and left out when refunded or disputed.${lnSold ? " Lightning payments, which no chain we read carries, are counted once each from our sale records." : ""}${awsSold ? " AWS Marketplace sales, paid on the buyer's AWS bill, are counted once each from our sale records." : ""} Revenue counts only money from others; throughput counts our own canary and volume runs too.</p>
     ${agents ? `<p class="rv-prose">The wallet count reads on-chain transfers plus Tempo MPP settlements${snap.agents?.scope?.since ? ` from ${esc(snap.agents.scope.since)}` : ""}, one wallet once across rails. It is a floor, not a lifetime total. It cannot see card or prepaid-credits buyers${gwBatched ? ", Circle Gateway batched buyers" : ""}, or a settlement whose payer is not exposed.</p>` : ""}
     <p class="rv-prose">${ledgerAsOf ? `Payments are read from the chains ${revenueLedgerCadence()}, and rail status ${revenueSnapshotCadence()}.` : `Rails are read ${revenueSnapshotCadence()}.`} <a href="/transparency#revenue-figures">How each figure is derived</a> is published, so these rails can be checked against the chain.</p>
@@ -2924,7 +2927,7 @@ export function revenuePage(baseUrl, snap) {
     ${revenueChartSection(snap.range)}
     </section>
     <section data-rv-live="rails">
-    <div style="display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:36px 0 6px;">
+    <div style="display:flex;align-items:baseline;justify-content:space-between;gap:var(--sp-3);flex-wrap:wrap;margin:var(--sp-7) 0 var(--sp-1);">
       <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);letter-spacing:-.01em;margin:0;">x402 rails <span style="color:var(--muted);font-weight:400;">· by chain</span></h2>
       <span style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);"><strong style="color:var(--ink);">${snap.rails.length}</strong> chains${lnX402 ? " and bitcoin over Lightning" : ""}, ranked by transactions</span>
     </div>
@@ -2932,9 +2935,9 @@ export function revenuePage(baseUrl, snap) {
       <thead><tr><th>Rail</th><th class="num">Transactions</th><th class="num">External</th><th class="num">External $</th><th>Latest settle</th><th>Status</th><th>Wallet</th></tr></thead>
       <tbody>${x402Rows.map((x) => x.html).join("\n")}</tbody>${retiredBody}
     </table></div>
-    <p style="font-size:var(--fs-sm);color:var(--muted);margin:8px 0 0;">Transactions count every settlement, ours included, and External only money from others; Latest settle is the rail's newest payment (marked ours for our own runs), linked to our wallet on the chain's explorer.${rhSplit && snap.rails.some((r) => chainKeyByLabel[r.rail] === "robinhood") ? ` Robinhood Chain's row reads USDG from the chain; the CASHCAT line under it counts outside sales paid in CASHCAT, from our sale records in dollars at the time of sale, and is not part of that row.` : ""}${lnX402 ? " Lightning has no chain to read: its row comes from our sale records, and it shows our own newest payment hash, with no explorer to link." : ""}</p>
-    ${gwBatched ? `<p style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin:8px 0 0;">Circle Gateway batched: <strong style="color:var(--ink);">${Number(gwBatched.count).toLocaleString()}</strong> transaction${Number(gwBatched.count) === 1 ? "" : "s"}, ${Number(gwBatched.externalCount).toLocaleString()} external, ${esc(usdCell(gwBatched.externalUsd))} external. Settled off chain at Circle Gateway and withdrawn on chain separately, so they are not in the chain rows above; a withdrawal is not counted again.</p>` : ""}
-    ${partialNotes ? `<p style="font-size:var(--fs-sm);color:var(--muted);margin:8px 0 0;">${partialNotes} rail${partialNotes === 1 ? "" : "s"} read partially from public RPCs this refresh (the rail stays live; detail in <a href="/api/revenue">/api/revenue</a>).</p>` : ""}
+    <p style="font-size:var(--fs-sm);color:var(--muted);margin:var(--sp-2) 0 0;">Transactions count every settlement, ours included, and External only money from others; Latest settle is the rail's newest payment (marked ours for our own runs), linked to our wallet on the chain's explorer.${rhSplit && snap.rails.some((r) => chainKeyByLabel[r.rail] === "robinhood") ? ` Robinhood Chain's row reads USDG from the chain; the CASHCAT line under it counts outside sales paid in CASHCAT, from our sale records in dollars at the time of sale, and is not part of that row.` : ""}${lnX402 ? " Lightning has no chain to read: its row comes from our sale records, and it shows our own newest payment hash, with no explorer to link." : ""}</p>
+    ${gwBatched ? `<p style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin:var(--sp-2) 0 0;">Circle Gateway batched: <strong style="color:var(--ink);">${Number(gwBatched.count).toLocaleString()}</strong> transaction${Number(gwBatched.count) === 1 ? "" : "s"}, ${Number(gwBatched.externalCount).toLocaleString()} external, ${esc(usdCell(gwBatched.externalUsd))} external. Settled off chain at Circle Gateway and withdrawn on chain separately, so they are not in the chain rows above; a withdrawal is not counted again.</p>` : ""}
+    ${partialNotes ? `<p style="font-size:var(--fs-sm);color:var(--muted);margin:var(--sp-2) 0 0;">${partialNotes} rail${partialNotes === 1 ? "" : "s"} read partially from public RPCs this refresh (the rail stays live; detail in <a href="/api/revenue">/api/revenue</a>).</p>` : ""}
     </section>
     <section data-rv-live="mpp">
     ${mppRailsSection(snap.mpp, { wallets: mppWallets(snap.rails) })}
@@ -2950,7 +2953,7 @@ export function revenuePage(baseUrl, snap) {
     </section>
     <section>
     ${standing}
-    <p style="font-size:var(--fs-md);color:var(--muted);margin-top:30px;">Check us independently: <a href="https://www.x402scan.com/server/07eb3020-932a-436d-a739-557b6e47101d" rel="noopener">a public x402 explorer indexes our settlements</a>. Its totals include our own traffic, so they read higher than the external figures here; <a href="/transparency#revenue-figures">why the two differ</a>.</p>
+    <p style="font-size:var(--fs-md);color:var(--muted);margin-top:var(--sp-6);">Check us independently: <a href="https://www.x402scan.com/server/07eb3020-932a-436d-a739-557b6e47101d" rel="noopener">a public x402 explorer indexes our settlements</a>. Its totals include our own traffic, so they read higher than the external figures here; <a href="/transparency#revenue-figures">why the two differ</a>.</p>
     </section>
   </div>
   ${ledgerFooterCompact(baseUrl)}`;
@@ -2959,12 +2962,12 @@ export function revenuePage(baseUrl, snap) {
     jsonLd: { "@context": "https://schema.org", "@type": "WebPage", name: title, url: canonical, description },
     extraCss: `.rv-tablewrap{overflow-x:auto;border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);}
 .rv-table{border-collapse:collapse;width:100%;min-width:640px;font-family:var(--font-mono);font-size:var(--fs-sm)}
-.rv-table th,.rv-table td{padding:8px 12px;border-bottom:1px solid var(--dash);text-align:left;white-space:nowrap;vertical-align:baseline}
+.rv-table th,.rv-table td{padding:var(--sp-2) var(--sp-3);border-bottom:1px solid var(--dash);text-align:left;white-space:nowrap;vertical-align:baseline}
 .rv-table th{font-size:var(--fs-2xs);font-weight:600;color:var(--muted);letter-spacing:.04em;text-transform:uppercase}
 .rv-table th.num,.rv-table td.num{text-align:right;font-variant-numeric:tabular-nums}
 .rv-table tbody:last-child tr:last-child td,.rv-retired:not(:has(details[open])) tr:first-child td{border-bottom:none}
 .rv-hero{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--sp-5);margin:var(--sp-5) 0 var(--sp-3)}
-.rv-stat-sub{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin-top:3px}
+.rv-stat-sub{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin-top:var(--sp-0h)}
 .rv-prose{font-size:var(--fs-md);line-height:1.6;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-2)}
 .rv-items{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);max-width:none;margin:0 0 var(--sp-1)}
 .rv-meta{margin:var(--sp-2) 0 var(--sp-6)}

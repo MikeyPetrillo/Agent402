@@ -49,10 +49,10 @@
     resultsShown = tools.length + packs.length + (sellers ? 1 : 0);
     if (resultsShown === 0) { resultsBox.style.display = 'none'; say('No tool matches "' + q + '". Try other words, or ask for it with POST /api/wish: requests are grouped by need and the frequent ones get built.'); applyFilter(); return; }
     say('');
-    var head = el('div', 'font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);padding:10px 16px;border-bottom:1px solid var(--hairline);', (weak ? 'closest matches for "' : 'tools matching "') + q + '" · GET /api/find');
+    var head = el('div', 'font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);padding:var(--sp-2) var(--sp-4);border-bottom:1px solid var(--hairline);', (weak ? 'closest matches for "' : 'tools matching "') + q + '" · GET /api/find');
     resultsBox.appendChild(head);
     tools.slice(0, 8).forEach(function(t) {
-      var row = el('a', 'display:flex;align-items:baseline;gap:12px;padding:10px 16px;text-decoration:none;border-bottom:1px solid var(--hairline);color:var(--ink);');
+      var row = el('a', 'display:flex;align-items:baseline;gap:var(--sp-3);padding:var(--sp-2) var(--sp-4);text-decoration:none;border-bottom:1px solid var(--hairline);color:var(--ink);');
       row.href = '/tools/' + encodeURIComponent(t.slug);
       row.appendChild(el('span', 'font-weight:700;font-size:var(--fs-md);white-space:nowrap;', t.name || t.slug));
       row.appendChild(el('span', 'font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);white-space:nowrap;', t.route || ''));
@@ -63,7 +63,7 @@
       resultsBox.appendChild(row);
     });
     packs.slice(0, 2).forEach(function(p) {
-      var row = el('a', 'display:flex;align-items:baseline;gap:12px;padding:10px 16px;text-decoration:none;border-bottom:1px solid var(--hairline);color:var(--ink);');
+      var row = el('a', 'display:flex;align-items:baseline;gap:var(--sp-3);padding:var(--sp-2) var(--sp-4);text-decoration:none;border-bottom:1px solid var(--hairline);color:var(--ink);');
       row.href = '/skills/' + encodeURIComponent(p.slug);
       row.appendChild(el('span', 'font-weight:700;font-size:var(--fs-md);white-space:nowrap;', p.title || p.slug));
       row.appendChild(el('span', 'font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--ok);white-space:nowrap;', 'skill pack'));
@@ -73,7 +73,7 @@
       resultsBox.appendChild(row);
     });
     if (sellers) {
-      var more = el('a', 'display:block;padding:10px 16px;font-size:var(--fs-sm);color:var(--accent);', 'Search indexed sellers');
+      var more = el('a', 'display:block;padding:var(--sp-2) var(--sp-4);font-size:var(--fs-sm);color:var(--accent);', 'Search indexed sellers');
       more.href = '/marketplace/tools?q=' + encodeURIComponent(q);
       resultsBox.appendChild(more);
     }

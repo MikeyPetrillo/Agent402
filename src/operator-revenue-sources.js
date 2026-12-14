@@ -46,19 +46,19 @@ function windowBlock(title, w) {
 export function operatorRevenueSourcesPage(baseUrl, bySource) {
   const b = bySource || {};
   const extraCss = `
-.rs-wrap{max-width:1000px;margin:0 auto;padding:56px 30px}
-.rs-h2{font-family:var(--font-mono);font-size:var(--fs-xs);text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:28px 0 8px}
-.rs-p{color:var(--muted);font-size:var(--fs-md);line-height:1.55;margin:0 0 8px}
+.rs-wrap{max-width:1000px;margin:0 auto;padding:var(--sp-8) var(--sp-6)}
+.rs-h2{font-family:var(--font-mono);font-size:var(--fs-xs);text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:var(--sp-6) 0 var(--sp-2)}
+.rs-p{color:var(--muted);font-size:var(--fs-md);line-height:1.55;margin:0 0 var(--sp-2)}
 .rs-p a{color:var(--accent)}
 .rs-win{background:var(--panel);border:1px solid var(--hairline);border-radius:var(--radius);}
 .rs-h2 + .rs-row{border-top:0}
-.rs-row{display:grid;grid-template-columns:minmax(0,2fr) 80px 110px minmax(0,2fr);gap:12px;padding:8px 14px;border-top:1px solid var(--panel-rule);font-size:var(--fs-sm);color:var(--on-panel)}
+.rs-row{display:grid;grid-template-columns:minmax(0,2fr) 80px 110px minmax(0,2fr);gap:var(--sp-3);padding:var(--sp-2) var(--sp-3h);border-top:1px solid var(--panel-rule);font-size:var(--fs-sm);color:var(--on-panel)}
 .rs-num{font-family:var(--font-mono);text-align:right}
 .rs-extra,.rs-dim{color:var(--on-panel-dim);font-size:var(--fs-xs)}
 .rs-head{font-family:var(--font-mono);font-size:var(--fs-2xs);text-transform:uppercase;letter-spacing:.04em;color:var(--on-panel-dim);background:var(--ink-panel)}
 .rs-source{font-weight:600}
-.rs-sub .rs-name,.rs-chain>summary .rs-name{padding-left:16px}
-.rs-asset .rs-name{padding-left:36px}
+.rs-sub .rs-name,.rs-chain>summary .rs-name{padding-left:var(--sp-4)}
+.rs-asset .rs-name{padding-left:var(--sp-7)}
 .rs-chain>summary{cursor:pointer;list-style:none}
 .rs-chain>summary::-webkit-details-marker{display:none}
 .rs-chain>summary .rs-name::before{content:"+ ";color:var(--accent);font-family:var(--font-mono)}

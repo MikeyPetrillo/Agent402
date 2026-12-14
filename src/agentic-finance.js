@@ -50,39 +50,39 @@ export function agenticFinancePage(baseUrl) {
   const faqLd = { "@type": "FAQPage", "@id": `${canonical}#faq`, mainEntity: faqs.map((f) => ({ "@type": "Question", name: f.q, acceptedAnswer: { "@type": "Answer", text: f.a } })) };
 
   const extraCss = `
-@media (max-width:900px){.af-row{grid-template-columns:minmax(0,1fr)!important;gap:6px!important}}
+@media (max-width:900px){.af-row{grid-template-columns:minmax(0,1fr)!important;gap:var(--sp-1)!important}}
 `;
   const link = (href, label) => `<a href="${href}" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">${esc(label)}</a>`;
   const rolesHtml = roles.map(([h, p, links]) =>
-    `<div class="af-row" style="display:grid;grid-template-columns:200px minmax(0,1fr);gap:24px;padding:20px 0;border-bottom:1px solid var(--hairline);align-items:baseline;"><h3 style="font-weight:600;font-size:var(--fs-lg);margin:0;color:var(--ink);">${esc(h)}</h3><p class="ml-measure" style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0;">${esc(p)} ${links.map(([href, label]) => link(href, label)).join(" · ")}</p></div>`
+    `<div class="af-row" style="display:grid;grid-template-columns:200px minmax(0,1fr);gap:var(--sp-5);padding:var(--sp-4h) 0;border-bottom:1px solid var(--hairline);align-items:baseline;"><h3 style="font-weight:600;font-size:var(--fs-lg);margin:0;color:var(--ink);">${esc(h)}</h3><p class="ml-measure" style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0;">${esc(p)} ${links.map(([href, label]) => link(href, label)).join(" · ")}</p></div>`
   ).join("");
   const faqHtml = faqs.map((f) =>
-    `<article style="padding:22px 0;border-bottom:1px solid var(--hairline);"><h3 style="font-weight:600;font-size:var(--fs-lg);margin:0 0 10px;color:var(--ink);">${esc(f.q)}</h3><p class="ml-measure" style="font-size:var(--fs-base);line-height:1.65;color:var(--muted);margin:0;">${esc(f.a)}</p></article>`
+    `<article style="padding:var(--sp-5) 0;border-bottom:1px solid var(--hairline);"><h3 style="font-weight:600;font-size:var(--fs-lg);margin:0 0 var(--sp-2);color:var(--ink);">${esc(f.q)}</h3><p class="ml-measure" style="font-size:var(--fs-base);line-height:1.65;color:var(--muted);margin:0;">${esc(f.a)}</p></article>`
   ).join("");
 
   const body = `
 <header style="border-bottom:1px solid var(--hairline);">
-  <div style="max-width:1180px;margin:0 auto;padding:52px 30px 44px;">
+  <div style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-7);">
     ${crumbs.nav}
     <h1 class="ml-h1-display">Agentic Finance <span style="color:var(--accent);">(AIFI)</span></h1>
-    <p id="definition" class="ml-measure" style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 16px;">${esc(DEFINITION)}</p>
+    <p id="definition" class="ml-measure" style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 var(--sp-4);">${esc(DEFINITION)}</p>
     <p class="ml-measure" style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0;">Agentic commerce is agents paying for goods, services, tools and data; Agentic Finance is its applied finance layer. The long form, with the stack and one purchase traced on the wire, is ${link("/blog/what-is-agentic-finance-aifi#stack", "the AIFI post")}. Every term is defined once in ${link("/glossary", "the glossary")}, and ${link("/101", "x402 and MPP 101")} starts from zero.</p>
   </div>
 </header>
 
-<section id="agent402" style="max-width:1180px;margin:0 auto;padding:56px 30px 0;">
-  <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 20px;color:var(--ink);">Where Agent402 sits</h2>
+<section id="agent402" style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
+  <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 var(--sp-4h);color:var(--ink);">Where Agent402 sits</h2>
   <div style="border-top:1px solid var(--hairline);">${rolesHtml}</div>
 </section>
 
-<section id="faq" style="max-width:1180px;margin:0 auto;padding:56px 30px 0;">
-  <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 20px;color:var(--ink);">Questions</h2>
+<section id="faq" style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
+  <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 var(--sp-4h);color:var(--ink);">Questions</h2>
   <div style="border-top:1px solid var(--hairline);">${faqHtml}</div>
 </section>
 
-<section style="max-width:1180px;margin:0 auto;padding:56px 30px 56px;">
-  <div class="ml-cta-panel" style="background:var(--panel);border:1px solid var(--hairline);padding:44px;border-radius:var(--radius);">
-    <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 24px;color:var(--on-panel);">Give your agent 500+ tools</h2>
+<section style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-8);">
+  <div class="ml-cta-panel" style="background:var(--panel);border:1px solid var(--hairline);padding:var(--sp-7);border-radius:var(--radius);">
+    <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 var(--sp-5);color:var(--on-panel);">Give your agent 500+ tools</h2>
     <a class="btn btn-primary on-panel" href="/start">Add to your agent →</a>
   </div>
 </section>

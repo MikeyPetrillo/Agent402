@@ -55,31 +55,31 @@ export function transparencyPage(baseUrl, traffic = null) {
   const canonical = `${baseUrl}/transparency`;
 
   const extraCss = `
-.tp-wrap{max-width:760px;margin:0 auto;padding:56px 30px}
-.tp-eyebrow{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:18px}
-.tp-updated{font-size:var(--fs-sm);color:var(--faint);margin:0 0 32px}
+.tp-wrap{max-width:760px;margin:0 auto;padding:var(--sp-8) var(--sp-6)}
+.tp-eyebrow{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-4h)}
+.tp-updated{font-size:var(--fs-sm);color:var(--faint);margin:0 0 var(--sp-6)}
 .tp-body p,.tp-body li{font-size:var(--fs-base);line-height:1.55;color:var(--muted)}
-.tp-body p{margin:0 0 14px}
-.tp-body ul{margin:0 0 18px;padding:0 0 0 22px}
-.tp-body li{margin-bottom:8px}
-.tp-body h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin:36px 0 14px;color:var(--ink)}
-.tp-body h3{font-family:var(--font-body);font-weight:600;font-size:var(--fs-xl);letter-spacing:-.01em;margin:28px 0 10px;color:var(--ink)}
+.tp-body p{margin:0 0 var(--sp-3h)}
+.tp-body ul{margin:0 0 var(--sp-4h);padding:0 0 0 var(--sp-5)}
+.tp-body li{margin-bottom:var(--sp-2)}
+.tp-body h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin:var(--sp-7) 0 var(--sp-3h);color:var(--ink)}
+.tp-body h3{font-family:var(--font-body);font-weight:600;font-size:var(--fs-xl);letter-spacing:-.01em;margin:var(--sp-6) 0 var(--sp-2);color:var(--ink)}
 .tp-body a{color:var(--accent);text-decoration:none}
 .tp-body a:hover{text-decoration:underline}
 .tp-body b,.tp-body strong{color:var(--ink);font-weight:600}
-.tp-body code{font-family:var(--font-mono);font-size:var(--fs-sm);background:var(--panel);color:var(--on-panel);padding:2px 7px;border:1px solid var(--hairline);border-radius:var(--radius);}
-.tp-ca{font-family:var(--font-mono);font-size:var(--fs-md);word-break:break-all;background:var(--panel);color:var(--on-panel);border:1px solid var(--hairline);padding:14px 16px;margin:0 0 8px;border-radius:var(--radius);}
-.tp-ca-label{font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.1em;text-transform:uppercase;color:var(--faint);margin:18px 0 6px}
-.tp-receipts{width:100%;border-collapse:collapse;margin:14px 0 22px;font-family:var(--font-mono);font-size:var(--fs-sm)}
-.tp-receipts th{text-align:left;font-size:var(--fs-2xs);letter-spacing:.1em;text-transform:uppercase;color:var(--faint);font-weight:600;padding:6px 10px 6px 0;border-bottom:1px solid var(--hairline)}
-.tp-receipts td{padding:8px 10px 8px 0;border-bottom:1px solid var(--hairline);color:var(--muted);vertical-align:top}
+.tp-body code{font-family:var(--font-mono);font-size:var(--fs-sm);background:var(--panel);color:var(--on-panel);padding:var(--sp-0h) var(--sp-2);border:1px solid var(--hairline);border-radius:var(--radius);}
+.tp-ca{font-family:var(--font-mono);font-size:var(--fs-md);word-break:break-all;background:var(--panel);color:var(--on-panel);border:1px solid var(--hairline);padding:var(--sp-3h) var(--sp-4);margin:0 0 var(--sp-2);border-radius:var(--radius);}
+.tp-ca-label{font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.1em;text-transform:uppercase;color:var(--faint);margin:var(--sp-4h) 0 var(--sp-1)}
+.tp-receipts{width:100%;border-collapse:collapse;margin:var(--sp-3h) 0 var(--sp-5);font-family:var(--font-mono);font-size:var(--fs-sm)}
+.tp-receipts th{text-align:left;font-size:var(--fs-2xs);letter-spacing:.1em;text-transform:uppercase;color:var(--faint);font-weight:600;padding:var(--sp-1) var(--sp-2) var(--sp-1) 0;border-bottom:1px solid var(--hairline)}
+.tp-receipts td{padding:var(--sp-2) var(--sp-2) var(--sp-2) 0;border-bottom:1px solid var(--hairline);color:var(--muted);vertical-align:top}
 .tp-receipts td a{word-break:break-all}
-.tp-note{border:1px solid var(--hairline);background:var(--card);padding:16px 18px;margin:22px 0;border-radius:var(--radius);}
+.tp-note{border:1px solid var(--hairline);background:var(--card);padding:var(--sp-4) var(--sp-4h);margin:var(--sp-5) 0;border-radius:var(--radius);}
 .tp-note p{margin:0}
-.tp-fold{border:1.5px solid var(--hairline);background:var(--card);padding:14px 18px;margin:0 0 26px;border-radius:var(--radius);}
+.tp-fold{border:1.5px solid var(--hairline);background:var(--card);padding:var(--sp-3h) var(--sp-4h);margin:0 0 var(--sp-5);border-radius:var(--radius);}
 .tp-fold summary{cursor:pointer;font-size:var(--fs-base);color:var(--ink)}
-.tp-fold[open]{padding-bottom:20px}
-.tp-fold h3{font-size:var(--fs-lg) !important;margin:22px 0 8px !important}
+.tp-fold[open]{padding-bottom:var(--sp-4h)}
+.tp-fold h3{font-size:var(--fs-lg) !important;margin:var(--sp-5) 0 var(--sp-2) !important}
 `;
 
   const body = `
@@ -125,7 +125,7 @@ that it existed, or that this launch capability existed on Bankr at all, until 2
 
 <div class="tp-ca-label">Contract address (created by the community, not by the Agent402.Tools team)</div>
 <div class="tp-ca">${TOKEN_CA}</div>
-<p style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin:0 0 18px">Verify, don't trust:
+<p style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin:0 0 var(--sp-4h)">Verify, don't trust:
 <a href="${SCOUT}/token/${TOKEN_CA}" rel="noopener">token on Blockscout</a> ·
 <a href="${SCOUT}/tx/${CREATION_TX}" rel="noopener">creation transaction</a> ·
 launched by <a href="${SCOUT}/address/${LAUNCHER}" rel="noopener">${LAUNCHER.slice(0, 10)}…${LAUNCHER.slice(-4)}</a></p>

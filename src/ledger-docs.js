@@ -108,22 +108,22 @@ export function ledgerDocsPage(baseUrl, catalog) {
 
   const extraCss = `${DOCS_LAYOUT_CSS}${WHY_SECTION_CSS}
   #quickstart, #why, #how, #add, #free, #gateway, #endpoints { scroll-margin-top: 110px; }
-  .doc-more { border:1px solid var(--hairline);background:var(--card);margin:0 0 44px;border-radius:var(--radius); }
-  .doc-more > summary { cursor:pointer;padding:14px 18px;font-weight:600;font-size:var(--fs-base);color:var(--ink); }
+  .doc-more { border:1px solid var(--hairline);background:var(--card);margin:0 0 var(--sp-7);border-radius:var(--radius); }
+  .doc-more > summary { cursor:pointer;padding:var(--sp-3h) var(--sp-4h);font-weight:600;font-size:var(--fs-base);color:var(--ink); }
   .doc-more[open] > summary { border-bottom:1px solid var(--hairline); }
-  .doc-more .ex-grid { margin:14px; }
+  .doc-more .ex-grid { margin:var(--sp-3h); }
   .doc-more .why-cmp-wrap { border:0; }${EXAMPLES_SECTION_CSS}${BADGES_SECTION_CSS}`;
 
   // Short answers first, then links: each section answers in a sentence or
   // two and points at the page that holds the detail (the /docs/:slug guides,
   // /pricing, /start), so the hub stays a hub (scripts/test-hub-page-words.js).
   const H2 = (id, text, mb = 14) => `<h2 id="${id}" style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-2xl);letter-spacing:-.02em;margin:0 0 ${mb}px;">${text}</h2>`;
-  const P = (html, mb = 18) => `<p style="font-size:var(--fs-base);line-height:1.55;color:var(--muted);max-width:76ch;margin:0 0 ${mb}px;">${html}</p>`;
-  const STEP = (n, html, last = false) => `<div style="display:grid;grid-template-columns:44px 1fr;gap:16px;padding:18px 20px;${last ? "" : "border-bottom:1px solid var(--hairline);"}"><span style="font-family:var(--font-mono);font-weight:700;color:var(--accent);font-size:var(--fs-lg);">${n}</span><span style="font-size:var(--fs-base);line-height:1.5;color:var(--muted);">${html}</span></div>`;
+  const P = (html, mb = 18) => `<p style="font-size:var(--fs-base);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0 0 ${mb}px;">${html}</p>`;
+  const STEP = (n, html, last = false) => `<div style="display:grid;grid-template-columns:44px 1fr;gap:var(--sp-4);padding:var(--sp-4h) var(--sp-4h);${last ? "" : "border-bottom:1px solid var(--hairline);"}"><span style="font-family:var(--font-mono);font-weight:700;color:var(--accent);font-size:var(--fs-lg);">${n}</span><span style="font-size:var(--fs-base);line-height:1.5;color:var(--muted);">${html}</span></div>`;
   const main = `
       <section>
       <h1 class="ml-h1-display">Docs</h1>
-      <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:76ch;margin:0 0 30px;">Add ${fmtNum(totalCount)} tools, the cross-seller index and router, and an OpenAI-compatible /v1 gateway to your agent. Start free with proof-of-work, then pay per call over ${creditsSalesEnabled() ? `x402, MPP or <a id="docs-credits" href="/credits" style="color:var(--ink);text-decoration:underline;text-underline-offset:3px;">prepaid credits</a>` : "x402 or MPP"}.</p>
+      <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-6);">Add ${fmtNum(totalCount)} tools, the cross-seller index and router, and an OpenAI-compatible /v1 gateway to your agent. Start free with proof-of-work, then pay per call over ${creditsSalesEnabled() ? `x402, MPP or <a id="docs-credits" href="/credits" style="color:var(--ink);text-decoration:underline;text-underline-offset:3px;">prepaid credits</a>` : "x402 or MPP"}.</p>
 
       <div id="quickstart">${codeBlock(`<span style="color:var(--on-panel-faint);"># one file, no install - pays with COMPUTE (no wallet)
 </span>curl -s https://agent402.tools/demo.js -o demo.js
@@ -134,27 +134,27 @@ node demo.js
 <span style="color:var(--on-panel-faint);"># Use a new wallet holding only a few dollars of USDC. Never your main wallet.
 # read -rs takes the key at a hidden prompt, so it is not kept in shell history
 </span>read -rs AGENT_KEY && export AGENT_KEY
-node demo.js`, { label: "terminal", name: "the terminal commands", html: true, wrap: true, style: "margin-bottom:14px" })}</div>
+node demo.js`, { label: "terminal", name: "the terminal commands", html: true, wrap: true, style: "margin-bottom:var(--sp-3h)" })}</div>
       ${P(`Solana, Stellar or Algorand: ${DOC_LINK("/docs/Paying-with-x402", "Paying with x402")}.${lightningAnyEnabled() ? ` Bitcoin: ${DOC_LINK("/docs/Lightning", "Lightning")}.` : ""}`, 44)}
       </section>
 
       <!-- HOW -->
       <section>
       ${H2("how", "How payment works.", 18)}
-      <div style="border:1px solid var(--hairline);background:var(--card);margin-bottom:44px;border-radius:var(--radius);">
+      <div style="border:1px solid var(--hairline);background:var(--card);margin-bottom:var(--sp-7);border-radius:var(--radius);">
         ${STEP("01", "Your agent calls a paid endpoint and gets <strong>HTTP 402</strong> with the price.")}
         ${STEP("02", `An x402 client (<span style="font-family:var(--font-mono);font-size:var(--fs-sm);">@x402/fetch</span> or any adapter) signs the payment and retries.`)}
         ${STEP("03", "It settles on chain and the answer returns: <strong>one extra round trip</strong>.", true)}
       </div>
-      <details class="doc-more" style="margin-top:-30px;"><summary>The chains x402 settles on</summary><p style="font-size:var(--fs-md);line-height:1.55;color:var(--muted);max-width:76ch;margin:0;padding:14px 18px;">x402 settles in ${esc(RAILS_OR)}.${cashcat ? ` <span id="cashcat">${esc(cashcat)}</span>` : ""}</p></details>
+      <details class="doc-more" style="margin-top:-30px;"><summary>The chains x402 settles on</summary><p style="font-size:var(--fs-md);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0;padding:var(--sp-3h) var(--sp-4h);">x402 settles in ${esc(RAILS_OR)}.${cashcat ? ` <span id="cashcat">${esc(cashcat)}</span>` : ""}</p></details>
       </section>
 
       <!-- THREE WAYS -->
       <section>
       ${H2("add", "Three ways in.", 18)}
 
-      <div class="ml-meta" style="font-size:var(--fs-xs);color:var(--accent);margin:0 0 8px;"><span>A / MCP</span><span>Claude &amp; any MCP client</span></div>
-      <p style="font-size:var(--fs-md);color:var(--muted);max-width:76ch;margin:0 0 14px;"><strong style="color:var(--ink);">No terminal, in Claude desktop or claude.ai:</strong> ${esc(CONNECTOR_APP.step)} <code style="font-family:var(--font-mono);font-size:var(--fs-code-inline);">${esc(CONNECTOR_APP.copy)}</code>.</p>
+      <div class="ml-meta" style="font-size:var(--fs-xs);color:var(--accent);margin:0 0 var(--sp-2);"><span>A / MCP</span><span>Claude &amp; any MCP client</span></div>
+      <p style="font-size:var(--fs-md);color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-3h);"><strong style="color:var(--ink);">No terminal, in Claude desktop or claude.ai:</strong> ${esc(CONNECTOR_APP.step)} <code style="font-family:var(--font-mono);font-size:var(--fs-code-inline);">${esc(CONNECTOR_APP.copy)}</code>.</p>
       ${codeBlock(`<span style="color:var(--on-panel-faint);"># Claude Code - hosted connector (no install; free proof-of-work tools, paid tools need a wallet client)
 </span>claude mcp add --transport http -s user agent402 https://agent402.tools/mcp
 
@@ -172,11 +172,11 @@ claude mcp add agent402 -s user -- npx -y agent402-mcp@0.23.4
 }
 
 <span style="color:var(--on-panel-faint);"># any host, one-shot install
-</span>curl -fsSL agent402.sh/install | sh`, { name: "the MCP setup", html: true, wrap: true, style: "margin-bottom:22px" })}
-      <p style="font-size:var(--fs-md);color:var(--muted);max-width:76ch;margin:-12px 0 22px;">${getWalletHtml({ link: DOC_LINK })}</p>
-      <p style="font-size:var(--fs-md);color:var(--muted);margin:-12px 0 22px;">Other hosts: ${DOC_LINK("/start", "Start here")} and ${DOC_LINK("/guides/agent-hosts", "the host guide")}. ${DOC_LINK(OFFICIAL_PAGE_PATH, "Official packages")}.</p>
+</span>curl -fsSL agent402.sh/install | sh`, { name: "the MCP setup", html: true, wrap: true, style: "margin-bottom:var(--sp-5)" })}
+      <p style="font-size:var(--fs-md);color:var(--muted);max-width:var(--measure);margin:-12px 0 var(--sp-5);">${getWalletHtml({ link: DOC_LINK })}</p>
+      <p style="font-size:var(--fs-md);color:var(--muted);margin:-12px 0 var(--sp-5);">Other hosts: ${DOC_LINK("/start", "Start here")} and ${DOC_LINK("/guides/agent-hosts", "the host guide")}. ${DOC_LINK(OFFICIAL_PAGE_PATH, "Official packages")}.</p>
 
-      <div class="ml-meta" style="font-size:var(--fs-xs);color:var(--accent);margin:0 0 8px;"><span>B / x402 client</span><span>pay in code</span></div>
+      <div class="ml-meta" style="font-size:var(--fs-xs);color:var(--accent);margin:0 0 var(--sp-2);"><span>B / x402 client</span><span>pay in code</span></div>
       ${codeBlock(`<span style="color:var(--on-panel-faint);">// npm i @x402/core @x402/evm @x402/fetch viem
 </span>import { x402Client } from "@x402/core/client";
 import { registerExactEvmScheme } from "@x402/evm/exact/client";
@@ -192,21 +192,21 @@ const res = await payFetch("https://agent402.tools/api/extract", {
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify({ url: "https://example.com" })
 });
-console.log(await res.json());`, { name: "the x402 client code", html: true, wrap: true, style: "margin-bottom:22px" })}
+console.log(await res.json());`, { name: "the x402 client code", html: true, wrap: true, style: "margin-bottom:var(--sp-5)" })}
 
-      <div class="ml-meta" style="font-size:var(--fs-xs);color:var(--accent);margin:0 0 8px;"><span>C / SDK</span><span>resolves a task &amp; pays automatically</span></div>
+      <div class="ml-meta" style="font-size:var(--fs-xs);color:var(--accent);margin:0 0 var(--sp-2);"><span>C / SDK</span><span>resolves a task &amp; pays automatically</span></div>
       ${codeBlock(`npm install agent402-client
 import { Agent402 } from "agent402-client";
 const a = new Agent402();           <span style="color:var(--on-panel-faint);">// free tier (proof-of-work)</span>
-const out = await a.call("hash", { text: "hello", algo: "sha256" });`, { name: "the SDK code", html: true, wrap: true, style: "margin-bottom:22px" })}
-      <p style="font-size:var(--fs-md);color:var(--muted);max-width:76ch;margin:-12px 0 44px;">Scripts: ${DOC_LINK("/docs/scripts", "curl, Python and Node")}.</p>
+const out = await a.call("hash", { text: "hello", algo: "sha256" });`, { name: "the SDK code", html: true, wrap: true, style: "margin-bottom:var(--sp-5)" })}
+      <p style="font-size:var(--fs-md);color:var(--muted);max-width:var(--measure);margin:-12px 0 var(--sp-7);">Scripts: ${DOC_LINK("/docs/scripts", "curl, Python and Node")}.</p>
       </section>
 
       <!-- FREE -->
       <section>
       ${H2("free", "Free tier - proof-of-work.")}
       ${P(`The ${fmtNum(freeCount)} pure-CPU tools need no wallet: your machine solves a short sha256 puzzle instead of paying. Details: ${DOC_LINK("/docs/Paying-with-Compute", "Paying with compute")}.`)}
-      <div style="border:1px solid var(--hairline);background:var(--card);font-family:var(--font-mono);font-size:var(--fs-sm);margin-bottom:44px;border-radius:var(--radius);"><div class="ml-ref-row"><span style="color:var(--ok);font-weight:700;">GET</span><span style="color:var(--ink);text-decoration:underline;text-underline-offset:3px;">/api/pow/challenge?slug=&lt;tool&gt;</span><span style="color:var(--faint);">solve, then resend with X-Pow-Solution</span></div></div>
+      <div style="border:1px solid var(--hairline);background:var(--card);font-family:var(--font-mono);font-size:var(--fs-sm);margin-bottom:var(--sp-7);border-radius:var(--radius);"><div class="ml-ref-row"><span style="color:var(--ok);font-weight:700;">GET</span><span style="color:var(--ink);text-decoration:underline;text-underline-offset:3px;">/api/pow/challenge?slug=&lt;tool&gt;</span><span style="color:var(--faint);">solve, then resend with X-Pow-Solution</span></div></div>
       </section>
 
       <!-- GATEWAY -->
@@ -224,7 +224,7 @@ ${gateway.rows}
       <section>
       ${H2("decide", "Decide - a plan for any job.")}
       ${P(`Describe a job and get a call-ready plan, each step with its tool, price and fallbacks; third-party steps cost the seller's price plus a ${c.resaleMarginPct}% markup. Rules: ${DOC_LINK("/docs/Decide", "Decide")}.`)}
-      <div style="border:1px solid var(--hairline);background:var(--card);font-family:var(--font-mono);font-size:var(--fs-sm);margin-bottom:44px;border-radius:var(--radius);">
+      <div style="border:1px solid var(--hairline);background:var(--card);font-family:var(--font-mono);font-size:var(--fs-sm);margin-bottom:var(--sp-7);border-radius:var(--radius);">
         <div class="ml-ref-row" style="border-bottom:1px solid var(--hairline);"><span style="color:var(--accent);font-weight:700;">POST</span><span>/api/decide</span><span style="color:var(--faint);">quick $${c.prices.quick} &middot; plan $${c.prices.plan} &middot; full $${c.prices.full}</span></div>
         <div class="ml-ref-row" style="border-bottom:1px solid var(--hairline);"><span style="color:var(--accent);font-weight:700;">POST</span><span>/api/decide/execute</span><span style="color:var(--faint);">plan budget less credit</span></div>
         <div class="ml-ref-row"><span style="color:var(--accent);font-weight:700;">POST</span><span>/api/decide/feedback</span><span style="color:var(--faint);">no charge</span></div>
@@ -247,7 +247,7 @@ ${gateway.rows}
       </section>`;
 
   const body = `
-  <div style="max-width:1180px;margin:0 auto;padding:50px 30px 64px;">
+  <div style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-8);">
     ${docsLayoutHtml("Home", crumbs.nav + main)}
   </div>
 

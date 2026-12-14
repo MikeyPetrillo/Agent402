@@ -59,17 +59,14 @@ export function sdkPlaygroundPage(baseUrl) {
   const description = "Write and run agent402-client code snippets in the browser. Pre-filled examples, live API calls via proof-of-work.";
 
   const exampleButtons = EXAMPLES.map((ex, i) =>
-    `<button class="sp-example${i === 0 ? " active" : ""}" data-idx="${i}">${esc(ex.label)}</button>`
+    `<button type="button" class="sp-example${i === 0 ? " active" : ""}" aria-pressed="${i === 0 ? "true" : "false"}" data-idx="${i}">${esc(ex.label)}</button>`
   ).join("\n      ");
 
   const extraCss = `
-  .sp-wrap{max-width:1180px;margin:0 auto;padding:56px 30px 60px}
+  .sp-wrap{max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-8)}
     .sp-sub{color:var(--muted);margin:0 0 1.5rem;font-size:var(--fs-base)}
   .sp-sub a{color:var(--accent)}
-  .sp-examples{display:flex;flex-wrap:wrap;gap:.5rem;margin-bottom:1rem}
-  .sp-example{display:inline-flex;align-items:center;min-height:36px;background:transparent;border:1px solid var(--hairline);border-radius:var(--radius);color:var(--faint);padding:.4rem .85rem;font-family:var(--font-mono);font-size:var(--fs-sm);cursor:pointer;transition:var(--dur-fast)}
-  .sp-example:hover{border-color:var(--accent);color:var(--ink)}
-  .sp-example.active{background:var(--panel);color:var(--on-panel);border-color:var(--ink);font-weight:700}
+  .sp-examples{margin-bottom:var(--sp-4)}
   .sp-editor-wrap{display:flex;gap:1rem;margin-bottom:1rem}
   @media(max-width:760px){.sp-editor-wrap{flex-direction:column}}
   .sp-editor{flex:1;min-width:0}
@@ -81,11 +78,8 @@ export function sdkPlaygroundPage(baseUrl) {
   .sp-result .log{color:var(--on-panel)}
   .sp-result .err{color:var(--on-panel-bad)}
   .sp-actions{display:flex;gap:.75rem;align-items:center;margin-bottom:1.5rem}
-  .sp-run{min-height:36px;padding:.5rem 1.5rem;background:var(--panel);color:var(--on-panel);font-weight:700;font-size:var(--fs-md);border:none;border-radius:var(--radius);font-family:var(--font-mono);cursor:pointer}
-  .sp-run:hover{opacity:.85}
-  .sp-run:disabled{opacity:.5;cursor:not-allowed}
   .sp-status{color:var(--faint);font-size:var(--fs-md);font-family:var(--font-mono)}
-  .sp-status .spin{display:inline-block;width:14px;height:14px;border:2px solid var(--faint);border-top-color:var(--accent);border-radius:50%;animation:spin var(--dur-spin) linear infinite;vertical-align:middle;margin-right:6px}
+  .sp-status .spin{display:inline-block;width:14px;height:14px;border:2px solid var(--faint);border-top-color:var(--accent);border-radius:50%;animation:spin var(--dur-spin) linear infinite;vertical-align:middle;margin-right:var(--sp-1)}
   @keyframes spin{to{transform:rotate(360deg)}}
   .sp-note{background:var(--card);border:1px solid var(--hairline);padding:1rem 1.25rem;color:var(--muted);font-size:var(--fs-md);margin-top:1.5rem;border-radius:var(--radius);}
   .sp-note a{color:var(--accent)}
@@ -99,7 +93,7 @@ ${crumbs.nav}
 <h1 class="ml-h1 sp-title">SDK Playground</h1>
 <p class="sp-sub">Write code and run it against the live API. Proof-of-work handles payment automatically. Based on <a href="/docs/adapters">agent402-client</a>.</p>
 
-<div class="sp-examples ml-strip" id="spExamples">
+<div class="sp-examples ml-seg" id="spExamples" role="group" aria-label="Examples">
   ${exampleButtons}
 </div>
 
@@ -115,7 +109,7 @@ ${crumbs.nav}
 </div>
 
 <div class="sp-actions">
-  <button class="sp-run" id="spRun">Run</button>
+  <button type="button" class="btn btn-secondary btn-sm sp-run" id="spRun">Run</button>
   <span class="sp-status" id="spStatus"></span>
 </div>
 

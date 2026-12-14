@@ -15,6 +15,18 @@ Older releases, v2.11.0 and earlier, are in
   and card rows whose headings and captions line up. /revenue keeps every
   figure as one-line items, and its Retired networks row opens to each retired
   network's own row, always below the live rails and Lightning.
+- Cards are one component: every set of cards on the site sits in one shared
+  grid (one column on a phone, two from 640px, three from 1200px) with one card
+  surface, and a last card alone on its row takes the row. Every button and
+  toggle uses the two shared button styles.
+- Prose holds one reading measure in one unit, so a lead, a paragraph and a
+  list in one column end on the same edge, and a line no longer ends on a short
+  function word ("a", "the", "of") where the next word could start it.
+- Spacing reads the shared spacing steps on every page.
+- Long table cells and docs tables: a cell of prose fills its lines without a
+  stray last word, a code phrase in a sentence breaks at its spaces only, a
+  code name keeps its closing mark, and a row of items written with a dot keeps
+  each item whole.
 
 ## v2.28.4 - 2026-12-13
 

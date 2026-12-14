@@ -128,24 +128,26 @@ console.log(res.status, res.headers.get("payment-receipt"), await res.json());`;
   ] };
 
   const extraCss = `
-.hp-scroll{overflow-x:auto;max-width:100%;margin:0 0 22px}
+/* A column head is a one-line label where the table has room for it. */
+@media (min-width:1024px){.hp-scroll thead th{white-space:nowrap}}
+.hp-scroll{overflow-x:auto;max-width:100%;margin:0 0 var(--sp-5)}
 .hp-scroll table{min-width:560px}
-.hp-more{border:1px solid var(--hairline);background:var(--card);margin:0 0 22px;max-width:820px;border-radius:var(--radius);}
-.hp-more>summary{cursor:pointer;padding:14px 18px;font-weight:600;font-size:var(--fs-base);color:var(--ink)}
+.hp-more{border:1px solid var(--hairline);background:var(--card);margin:0 0 var(--sp-5);max-width:820px;border-radius:var(--radius);}
+.hp-more>summary{cursor:pointer;padding:var(--sp-3h) var(--sp-4h);font-weight:600;font-size:var(--fs-base);color:var(--ink)}
 .hp-more[open]>summary{border-bottom:1px solid var(--hairline)}
-.hp-more>p{padding:14px 18px}
+.hp-more>p{padding:var(--sp-3h) var(--sp-4h)}
 @media (max-width:900px){.hp-2col{grid-template-columns:minmax(0,1fr)!important}}
 `;
 
   // AWS Marketplace: null until the public listing is named (src/aws-presence.js).
   const aws = awsPresence();
   const tocHtml = TOC.filter(([href]) => (href !== "#lightning" || ln) && (href !== "#aws" || aws)).map(([href, label]) =>
-    `<a href="${href}" style="padding:11px 18px;border-bottom:1px solid var(--panel-rule);text-decoration:none;color:var(--on-panel-soft);font-size:var(--fs-md);">${esc(label)}</a>`
+    `<a href="${href}" style="padding:var(--sp-3) var(--sp-4h);border-bottom:1px solid var(--panel-rule);text-decoration:none;color:var(--on-panel-soft);font-size:var(--fs-md);">${esc(label)}</a>`
   ).join("");
 
   // ---- rails table -----------------------------------------------------------
   const railsRows = rails.map((r) => row([
-    `<th scope="row" style="text-align:left;font-weight:700;padding:12px 18px;color:var(--ink);white-space:nowrap;">${esc(r.name)}</th>`,
+    `<th scope="row" style="text-align:left;font-weight:700;padding:var(--sp-3) var(--sp-4h);color:var(--ink);white-space:nowrap;">${esc(r.name)}</th>`,
     tdMono(esc(r.asset)),
     td(r.chainId ? "EVM: the facilitator sponsors gas, so the wallet needs only the stablecoin" : `${esc(r.name)} wallet and its own x402 scheme package`),
     tdMono(`<span style="color:var(--faint);">${esc(r.caip2)}</span>`),
@@ -190,16 +192,16 @@ console.log(res.status, res.headers.get("payment-receipt"), await res.json());`;
 
   const body = `
 <header style="border-bottom:1px solid var(--hairline);">
-  <div style="max-width:1180px;margin:0 auto;padding:52px 30px 44px;">
+  <div style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-7);">
     ${crumbs.nav}
-    <div class="hp-2col" style="display:grid;grid-template-columns:1.1fr .9fr;gap:50px;align-items:start;">
+    <div class="hp-2col" style="display:grid;grid-template-columns:1.1fr .9fr;gap:var(--sp-8);align-items:start;">
       <div>
         <h1 class="ml-h1-display">How to pay for <span style="color:var(--accent);">one call</span></h1>
-        <p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 20px;"><strong style="color:var(--ink);font-weight:700;">Every paid route answers an unpaid request with a 402 naming the price and every way to pay it.</strong> Pay with a stablecoin from a wallet over ${link("/what-is-x402", "x402")} or ${link("/what-is-mpp", "MPP")}${ln ? `, in bitcoin over ${link("#lightning", "Lightning")}` : ""}, with a card where the price allows it, with ${creditsOn ? "a prepaid key" : "a prepaid key bought earlier"}${aws ? `, on your ${link("#aws", "AWS bill")} through AWS Marketplace` : ""}, or with a solved puzzle on the pure-CPU tools. Same URL, same answer, same receipt.</p>
+        <p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 var(--sp-4h);"><strong style="color:var(--ink);font-weight:700;">Every paid route answers an unpaid request with a 402 naming the price and every way to pay it.</strong> Pay with a stablecoin from a wallet over ${link("/what-is-x402", "x402")} or ${link("/what-is-mpp", "MPP")}${ln ? `, in bitcoin over ${link("#lightning", "Lightning")}` : ""}, with a card where the price allows it, with ${creditsOn ? "a prepaid key" : "a prepaid key bought earlier"}${aws ? `, on your ${link("#aws", "AWS bill")} through AWS Marketplace` : ""}, or with a solved puzzle on the pure-CPU tools. Same URL, same answer, same receipt.</p>
         <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0;">New to x402 or MPP? ${guideLink(GUIDE_SITE, GUIDE_SITE_NAME)} explains both.</p>
       </div>
       <div style="border:1px solid var(--hairline);background:var(--panel);border-radius:var(--radius);">
-        <div style="padding:12px 18px;border-bottom:1px solid var(--panel-rule-2);${mono}font-size:var(--fs-2xs);letter-spacing:.08em;color:var(--on-panel-dim);">ON THIS PAGE</div>
+        <div style="padding:var(--sp-3) var(--sp-4h);border-bottom:1px solid var(--panel-rule-2);${mono}font-size:var(--fs-2xs);letter-spacing:.08em;color:var(--on-panel-dim);">ON THIS PAGE</div>
         <nav aria-label="On this page" style="display:flex;flex-direction:column;">${tocHtml}</nav>
       </div>
     </div>
@@ -300,8 +302,8 @@ ${aws ? section("aws", `
   ${h2(`${AWS_BILL_HEADING}.`)}
   ${p(`Agent402 tools are also sold in AWS Marketplace. An agent on Amazon Bedrock AgentCore pays per call in US dollars through AgentCore Payments with the AWS Billing connector, and the charges arrive on your AWS invoice beside your other AWS charges. No wallet and no stablecoin.`)}
   ${p(`No subscription is needed: your agent pays for each call as it makes it. Connect the AWS Billing connector in AgentCore Payments and call the tools under ${code("/aws/<tool>")}: the first answer is a 402 with one offer in US dollars, AgentCore Payments pays it, and the same request sent again gets the answer. The ${link(aws.guidePath, "setup guide")} lists every tool sold there with its price, a first call, billing and refunds.`)}
-  <div style="display:flex;gap:11px;flex-wrap:wrap;margin:0 0 18px;"><a class="btn btn-primary" id="hp-aws-guide" href="${esc(aws.guidePath)}">Setup guide</a><a class="btn btn-secondary" id="hp-aws-listing" href="${esc(aws.listingUrl)}" rel="noopener">View on AWS Marketplace</a></div>
-  <p style="font-size:var(--fs-sm);line-height:1.55;color:var(--faint);max-width:820px;margin:0;">${esc(AWS_MARK_NOTICE)}</p>
+  <div style="display:flex;gap:var(--sp-3);flex-wrap:wrap;margin:0 0 var(--sp-4h);"><a class="btn btn-primary" id="hp-aws-guide" href="${esc(aws.guidePath)}">Setup guide</a><a class="btn btn-secondary" id="hp-aws-listing" href="${esc(aws.listingUrl)}" rel="noopener">View on AWS Marketplace</a></div>
+  <p style="font-size:var(--fs-sm);line-height:1.55;color:var(--faint);max-width:var(--measure);margin:0;">${esc(AWS_MARK_NOTICE)}</p>
 `) : ""}
 
 ${section("free", `
@@ -382,12 +384,12 @@ ${section("check", `
   </ul>
 `)}
 
-<section style="max-width:1180px;margin:0 auto;padding:56px 30px 56px;">
-  <div class="ml-cta-panel" style="background:var(--panel);border:1px solid var(--hairline);padding:52px 44px;position:relative;overflow:hidden;border-radius:var(--radius);">
+<section style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-8);">
+  <div class="ml-cta-panel" style="background:var(--panel);border:1px solid var(--hairline);padding:var(--sp-8) var(--sp-7);position:relative;overflow:hidden;border-radius:var(--radius);">
     <div style="position:relative;">
       ${h2("Make the first call.", true)}
-      <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 28px;max-width:540px;">Start on the free tier with no wallet, then fund a key on one chain and the same client pays 500+ tools.</p>
-      <div style="display:flex;gap:11px;flex-wrap:wrap;">
+      <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 var(--sp-6);max-width:540px;">Start on the free tier with no wallet, then fund a key on one chain and the same client pays 500+ tools.</p>
+      <div style="display:flex;gap:var(--sp-3);flex-wrap:wrap;">
         <a class="btn btn-primary on-panel" href="/quickstart">Quickstart →</a>
         <a class="btn btn-secondary on-panel" href="/api/pricing">See every price</a>
       </div>

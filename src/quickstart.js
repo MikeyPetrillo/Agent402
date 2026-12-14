@@ -10,34 +10,34 @@ export function quickstartPage(baseUrl) {
     "Get started with Agent402 in under a minute. Pick your stack - MCP, curl, JavaScript, OpenAI, or direct USDC - and make your first call.";
 
   const extraCss = `
-.qs-wrap{max-width:860px;margin:0 auto;padding:56px 30px}
-.qs-eyebrow{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:18px}
-.qs-subtitle{font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0 0 36px}
+.qs-wrap{max-width:860px;margin:0 auto;padding:var(--sp-8) var(--sp-6)}
+.qs-eyebrow{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-4h)}
+.qs-subtitle{font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0 0 var(--sp-7)}
 
 /* tabs */
 .qs-tab-bar{margin-bottom:var(--sp-3)}
 
-.qs-panel{display:none;padding:28px 0 0}
+.qs-panel{display:none;padding:var(--sp-6) 0 0}
 .qs-panel.active{display:block}
-.qs-panel h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin:0 0 8px;color:var(--ink)}
-.qs-panel .qs-oneliner{color:var(--muted);margin:0 0 20px;font-size:var(--fs-base);line-height:1.55}
+.qs-panel h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin:0 0 var(--sp-2);color:var(--ink)}
+.qs-panel .qs-oneliner{color:var(--muted);margin:0 0 var(--sp-4h);font-size:var(--fs-base);line-height:1.55}
 
 
-.qs-label{display:flex;flex-wrap:wrap;column-gap:.6em;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);margin-bottom:8px}
+.qs-label{display:flex;flex-wrap:wrap;column-gap:.6em;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);margin-bottom:var(--sp-2)}
 .qs-label>span{white-space:nowrap}
-.qs-alt{color:var(--muted);font-size:var(--fs-base);line-height:1.55;margin-top:18px}
-.qs-alt code{font-family:var(--font-mono);background:var(--panel);color:var(--on-panel);padding:2px 7px;font-size:var(--fs-sm);border:1px solid var(--hairline);border-radius:var(--radius);}
+.qs-alt{color:var(--muted);font-size:var(--fs-base);line-height:1.55;margin-top:var(--sp-4h)}
+.qs-alt code{font-family:var(--font-mono);background:var(--panel);color:var(--on-panel);padding:var(--sp-0h) var(--sp-2);font-size:var(--fs-sm);border:1px solid var(--hairline);border-radius:var(--radius);}
 
-.qs-next{margin-top:18px}
-.qs-next-title{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);text-transform:uppercase;letter-spacing:.06em;margin-bottom:8px}
-.qs-next ul{margin:0;padding:0 0 0 20px;font-size:var(--fs-base);line-height:1.55}
-.qs-next li{margin-bottom:4px;color:var(--muted)}
+.qs-next{margin-top:var(--sp-4h)}
+.qs-next-title{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);text-transform:uppercase;letter-spacing:.06em;margin-bottom:var(--sp-2)}
+.qs-next ul{margin:0;padding:0 0 0 var(--sp-4h);font-size:var(--fs-base);line-height:1.55}
+.qs-next li{margin-bottom:var(--sp-1);color:var(--muted)}
 .qs-next a{color:var(--accent);text-decoration:none}
 .qs-next a:hover{text-decoration:underline}
 
 
 @media(max-width:600px){
-  .qs-tab{font-size:var(--fs-xs);padding:6px 10px}
+  .qs-tab{font-size:var(--fs-xs);padding:var(--sp-1) var(--sp-2)}
 }
 `;
 
@@ -67,19 +67,19 @@ export function quickstartPage(baseUrl) {
 <p class="qs-oneliner">Start with the hosted connector: no install, no wallet. Free tools run with proof-of-work; paid tools answer with their price${connectorWires().names.length ? `, payable in the call over ${connectorWires().phrase} from a client with a wallet` : " and a pointer to payment.info"}.</p>
 
 <span class="qs-label">1. Hosted connector (no install)</span>
-<div class="ml-code" style="margin:0 0 20px"><pre><code>claude mcp add --transport http -s user agent402 https://agent402.tools/mcp</code></pre></div>
+<div class="ml-code" style="margin:0 0 var(--sp-4h)"><pre><code>claude mcp add --transport http -s user agent402 https://agent402.tools/mcp</code></pre></div>
 
 <span class="qs-label">2. Free npm install</span>
-<div class="ml-code" style="margin:0 0 20px"><pre><code>claude mcp add agent402 -s user -- npx -y agent402-mcp@${AGENT402_MCP_VERSION}</code></pre></div>
+<div class="ml-code" style="margin:0 0 var(--sp-4h)"><pre><code>claude mcp add agent402 -s user -- npx -y agent402-mcp@${AGENT402_MCP_VERSION}</code></pre></div>
 
 <span class="qs-label">3. Wallet (optional)</span>
 <p class="qs-oneliner"><strong>Use a new wallet holding only a few dollars of USDC. Never your main wallet.</strong></p>
-<div class="ml-code" style="margin:0 0 20px"><pre><code>${WALLET_SETUP_COMMAND}   # asks for the key once (hidden), stores it in the OS keychain
+<div class="ml-code" style="margin:0 0 var(--sp-4h)"><pre><code>${WALLET_SETUP_COMMAND}   # asks for the key once (hidden), stores it in the OS keychain
 ${CLAUDE_CODE_ADD_COMMAND}</code></pre></div>
 <p class="qs-oneliner">${getWalletHtml()}</p>
 
 <span class="qs-label">Then ask Claude</span>
-<div class="ml-code" style="margin:0 0 20px"><pre><code># free:        "sha256 this string: hello world"
+<div class="ml-code" style="margin:0 0 var(--sp-4h)"><pre><code># free:        "sha256 this string: hello world"
 # with a key:  "extract the text from this PDF"
 # with a key:  "fetch Apple's latest 10-K"</code></pre></div>
 </div>
@@ -100,13 +100,13 @@ ${CLAUDE_CODE_ADD_COMMAND}</code></pre></div>
 <p class="qs-oneliner">Standard HTTP - send JSON, get JSON back. No SDK required.</p>
 
 <span class="qs-label">Web search, then a cited answer: see each 402 quote (free)</span>
-<div class="ml-code" style="margin:0 0 20px"><pre><code>curl -i "https://agent402.tools/api/search?q=x402+payment+protocol+adoption&amp;count=5"
+<div class="ml-code" style="margin:0 0 var(--sp-4h)"><pre><code>curl -i "https://agent402.tools/api/search?q=x402+payment+protocol+adoption&amp;count=5"
 curl -i "https://agent402.tools/api/answer?q=what+is+the+x402+payment+protocol"</code></pre></div>
 <p class="qs-alt">Each 402 carries the price and every way to pay it. A wallet client signs the payment and retries the same request: the Pay with USDC tab shows the same two calls paid from a wallet.</p>
 
 <p class="qs-alt"><strong>No wallet yet?</strong> The pure-CPU tools (hash, uuid, base64, markdown-to-html, json-to-csv and more) run free with proof-of-work and no wallet:</p>
 <span class="qs-label">Pay with proof-of-work (free, no wallet)</span>
-<div class="ml-code" style="margin:0 0 20px"><pre><code id="qs-pow-run"># One command, no packages (Node 18+): fetch a challenge, solve it, call the tool.
+<div class="ml-code" style="margin:0 0 var(--sp-4h)"><pre><code id="qs-pow-run"># One command, no packages (Node 18+): fetch a challenge, solve it, call the tool.
 node -e '
 const { createHash } = require("node:crypto");
 const lz = (b) =&gt; { let t = 0; for (const x of b) { if (!x) { t += 8; continue; } t += Math.clz32(x) - 24; break; } return t; };
@@ -139,11 +139,11 @@ const lz = (b) =&gt; { let t = 0; for (const x of b) { if (!x) { t += 8; continu
 <p class="qs-oneliner">Install agent402-client: it pays each call from your wallet, and pays the pure-CPU tools with proof-of-work.</p>
 
 <span class="qs-label">Install</span>
-<div class="ml-code" style="margin:0 0 20px"><pre><code>npm install agent402-client @x402/fetch @x402/core @x402/evm viem</code></pre></div>
+<div class="ml-code" style="margin:0 0 var(--sp-4h)"><pre><code>npm install agent402-client @x402/fetch @x402/core @x402/evm viem</code></pre></div>
 
 <span class="qs-label">Web search, then a cited answer</span>
 <p class="qs-oneliner"><strong>Use a new wallet holding only a few dollars of USDC. Never your main wallet.</strong></p>
-<div class="ml-code" style="margin:0 0 20px"><pre><code>import { Agent402 } from "agent402-client";
+<div class="ml-code" style="margin:0 0 var(--sp-4h)"><pre><code>import { Agent402 } from "agent402-client";
 import { wrapFetchWithPayment } from "@x402/fetch";
 import { x402Client } from "@x402/core/client";
 import { registerExactEvmScheme } from "@x402/evm/exact/client";
@@ -161,7 +161,7 @@ const answer = await a.call("answer", { q: "what is the x402 payment protocol?" 
 console.log(found.results, answer.answer, answer.citations);</code></pre></div>
 
 <p class="qs-alt"><strong>No wallet yet?</strong> The pure-CPU tools (hash, uuid, base64, markdown-to-html, json-to-csv and more) run free with proof-of-work and no wallet:</p>
-<div class="ml-code" style="margin:0 0 20px"><pre><code>const free = new Agent402();  // no fetch: proof-of-work
+<div class="ml-code" style="margin:0 0 var(--sp-4h)"><pre><code>const free = new Agent402();  // no fetch: proof-of-work
 
 const result = await free.call("hash", { text: "hello world", algo: "sha256" });
 console.log(result);</code></pre></div>
@@ -182,13 +182,13 @@ console.log(result);</code></pre></div>
 <p class="qs-oneliner">Chat, the Anthropic Messages wire and embeddings, paid per request. The metered tier quotes each call from its own body.</p>
 
 <span class="qs-label">Run the local wallet proxy (pays each call from your wallet over x402)</span>
-<div class="ml-code" style="margin:0 0 20px"><pre><code>npm i agent402-model-provider @x402/fetch @x402/evm viem   # in one folder
+<div class="ml-code" style="margin:0 0 var(--sp-4h)"><pre><code>npm i agent402-model-provider @x402/fetch @x402/evm viem   # in one folder
 npx agent402-model-provider setup     # makes a wallet key file (0600) and prints the address to fund with USDC on Base
 export AGENT402_MAX_PER_CALL_USD=5    # per-call ceiling checked before signing (the default; 0 or off turns it off)
 npx agent402-model-provider proxy           # run from that folder; serves http://127.0.0.1:8412/v1</code></pre></div>
 
 <span class="qs-label">Point any OpenAI SDK at it</span>
-<div class="ml-code" style="margin:0 0 20px"><pre><code>from openai import OpenAI
+<div class="ml-code" style="margin:0 0 var(--sp-4h)"><pre><code>from openai import OpenAI
 client = OpenAI(base_url="http://127.0.0.1:8412/v1", api_key="unused")
 r = client.chat.completions.create(model="auto", messages=[{"role": "user", "content": "hi"}])</code></pre></div>
 <p class="qs-alt">Every model id and its price: <code>GET https://agent402.tools/v1/models</code>. The proxy also answers the Anthropic wire: for Claude Code, set <code>ANTHROPIC_BASE_URL=http://127.0.0.1:8412</code>. Every host's settings: <a href="/guides/agent-hosts">the agent-hosts guide</a>.</p>
@@ -199,11 +199,11 @@ r = client.chat.completions.create(model="auto", messages=[{"role": "user", "con
 <p class="qs-oneliner">Drop-in tool definitions for OpenAI, Anthropic, and Vercel AI SDK.</p>
 
 <span class="qs-label">Install</span>
-<div class="ml-code" style="margin:0 0 20px"><pre><code>npm install agent402-function-calling
+<div class="ml-code" style="margin:0 0 var(--sp-4h)"><pre><code>npm install agent402-function-calling
 # also: agent402-messages-tools, agent402-stream-tools</code></pre></div>
 
 <span class="qs-label">Wire into your LLM call</span>
-<div class="ml-code" style="margin:0 0 20px"><pre><code>import { agent402Toolkit } from "agent402-function-calling";
+<div class="ml-code" style="margin:0 0 var(--sp-4h)"><pre><code>import { agent402Toolkit } from "agent402-function-calling";
 // same shape: agent402-messages-tools (its function is agent402Tools)
 // payFetch: the wallet-paying fetch from the Pay with USDC tab
 
@@ -220,7 +220,7 @@ const result = await execute(call.function.name, JSON.parse(call.function.argume
 // const tools = await agent402Tools({ fetch: payFetch, x402Client: client }); await generateText({ model, tools, prompt });</code></pre></div>
 
 <p class="qs-alt"><strong>No wallet yet?</strong> The pure-CPU tools (hash, uuid, base64, markdown-to-html, json-to-csv and more) run free with proof-of-work and no wallet:</p>
-<div class="ml-code" style="margin:0 0 20px"><pre><code>// free tier: every compute-payable tool, paid with proof-of-work
+<div class="ml-code" style="margin:0 0 var(--sp-4h)"><pre><code>// free tier: every compute-payable tool, paid with proof-of-work
 const { tools, execute } = await agent402Toolkit({ slugs: ["hash", "markdown-to-html"] });</code></pre></div>
 
 <div class="qs-next">
@@ -239,11 +239,11 @@ const { tools, execute } = await agent402Toolkit({ slugs: ["hash", "markdown-to-
 <p class="qs-oneliner">Use the x402 protocol for on-chain payment - no API keys, no accounts. This snippet pays on Base or any EVM rail the 402 offers; Solana, Stellar and Algorand need their own scheme (see <a href="/docs/Paying-with-x402">Paying with x402</a>).</p>
 
 <span class="qs-label">Install</span>
-<div class="ml-code" style="margin:0 0 20px"><pre><code>npm install @x402/fetch @x402/core @x402/evm viem</code></pre></div>
+<div class="ml-code" style="margin:0 0 var(--sp-4h)"><pre><code>npm install @x402/fetch @x402/core @x402/evm viem</code></pre></div>
 
 <span class="qs-label">Make a paid call</span>
 <p class="qs-oneliner"><strong>Use a new wallet holding only a few dollars of USDC. Never your main wallet.</strong></p>
-<div class="ml-code" style="margin:0 0 20px"><pre><code>import { wrapFetchWithPayment } from "@x402/fetch";
+<div class="ml-code" style="margin:0 0 var(--sp-4h)"><pre><code>import { wrapFetchWithPayment } from "@x402/fetch";
 import { x402Client } from "@x402/core/client";
 import { registerExactEvmScheme } from "@x402/evm/exact/client";
 import { privateKeyToAccount } from "viem/accounts";

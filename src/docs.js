@@ -238,7 +238,7 @@ export function renderSidebar(currentSlug) {
  * for. */
 export function docsLayoutHtml(currentSlug, mainHtml) {
   return `<div class="ml-docs-layout">
-    <button type="button" class="ml-docs-mobile-toggle" id="ml-docs-mobile-toggle" aria-expanded="false" aria-controls="ml-docs-side">Browse docs &#9776;</button>
+    <button type="button" class="btn btn-secondary btn-sm ml-docs-mobile-toggle" id="ml-docs-mobile-toggle" aria-expanded="false" aria-controls="ml-docs-side">Browse docs &#9776;</button>
     <aside class="ml-docs-side" id="ml-docs-side">${renderSidebar(currentSlug)}</aside>
     <div class="ml-docs-main">${mainHtml}</div>
   </div>`;
@@ -270,48 +270,49 @@ export const DOCS_LAYOUT_CSS = `
   .ml-docs-layout { display:block; }
   .ml-docs-side { display:none; }
   .ml-docs-main { min-width:0; }
-  .ml-docs-main h2 { font-size:var(--fs-lg);margin-top:36px;color:var(--accent);font-weight:700; }
-  .ml-docs-main h3 { font-size:var(--fs-lg);margin-top:26px;font-weight:600; }
+  .ml-docs-main h2 { font-size:var(--fs-lg);margin-top:var(--sp-7);color:var(--accent);font-weight:700; }
+  .ml-docs-main h3 { font-size:var(--fs-lg);margin-top:var(--sp-5);font-weight:600; }
   .ml-docs-main p, .ml-docs-main li { color:var(--ink);font-size:var(--fs-prose);line-height:1.7; }
   .ml-docs-main .muted { color:var(--muted); }
   .ml-docs-main code { font-family:var(--font-mono); }
-  .ml-docs-main p > code, .ml-docs-main li > code, .ml-docs-main td > code, .ml-docs-main h3 > code { background:var(--card);border:1px solid var(--hairline);padding:1px 6px;font-size:var(--fs-code-inline);border-radius:var(--radius); }
+  .ml-docs-main p > code, .ml-docs-main li > code, .ml-docs-main td > code, .ml-docs-main h3 > code { background:var(--card);border:1px solid var(--hairline);padding:var(--sp-0h) var(--sp-1);font-size:var(--fs-code-inline);border-radius:var(--radius); }
   /* A wide table scrolls inside its own wrapper; its code names keep whole words. */
-  .ml-docs-tw { overflow-x:auto;margin:18px 0; }
+  .ml-docs-tw { overflow-x:auto;margin:var(--sp-4h) 0; }
   .ml-docs-related { text-wrap:balance; }
   /* A docs h1 is the shell's .ml-h1-display; beside the phone's docs toggle it carries a page name, so it steps to --fs-2xl there. */
   @media (max-width:640px){ .ml-docs-main h1 { font-size:var(--fs-2xl); } }
   .ml-docs-main table { border-collapse:collapse;width:100%;margin:0;font-size:var(--fs-base); }
-  .ml-docs-main th, .ml-docs-main td { border:1px solid var(--hairline);padding:8px 12px;text-align:left;vertical-align:top; }
+  .ml-docs-main th, .ml-docs-main td { border:1px solid var(--hairline);padding:var(--sp-2) var(--sp-3);text-align:left;vertical-align:top; }
   /* A row's first cell (its name or label) is never squeezed under a short phrase, and a name there stays whole. */
   .ml-docs-main td:first-child { min-width:8em; }
   .ml-docs-main td:first-child > strong, .ml-docs-main td:first-child > a { white-space:nowrap; }
   .ml-docs-main th { background:var(--card);color:var(--accent);font-weight:600;white-space:nowrap; }
-  .ml-docs-main blockquote { border-left:3px solid var(--accent);margin:16px 0;padding:4px 16px;color:var(--muted);background:rgba(214,60,26,.04); }
-  .ml-docs-main hr { border:0;border-top:1px solid var(--hairline);margin:32px 0; }
+  .ml-docs-main blockquote { border-left:3px solid var(--accent);margin:var(--sp-4) 0;padding:var(--sp-1) var(--sp-4);color:var(--muted);background:rgba(214,60,26,.04); }
+  .ml-docs-main hr { border:0;border-top:1px solid var(--hairline);margin:var(--sp-6) 0; }
   .ml-docs-main a { color:var(--accent);text-decoration:none; }
   .ml-docs-main a:hover { text-decoration:underline; }
   .ml-docs-main img { max-width:100%; }
-  .ml-docs-search { margin-bottom:14px; }
-  .ml-docs-search input { width:100%;box-sizing:border-box;background:var(--card);border:1px solid var(--control);color:var(--ink);font-family:var(--font-mono);font-size:var(--fs-md);padding:8px 10px;outline:none; }
+  .ml-docs-search { margin-bottom:var(--sp-3h); }
+  .ml-docs-search input { width:100%;box-sizing:border-box;background:var(--card);border:1px solid var(--control);color:var(--ink);font-family:var(--font-mono);font-size:var(--fs-md);padding:var(--sp-2) var(--sp-2);outline:none; }
   .ml-docs-search input:focus { border-color:var(--accent); }
-  .ml-docs-mobile-toggle { display:block;width:100%;box-sizing:border-box;margin-bottom:16px;padding:11px 14px;background:var(--card);border:1px solid var(--control);border-radius:var(--radius);color:var(--ink);font-family:var(--font-body);font-weight:500;font-size:var(--fs-sm);text-align:left;cursor:pointer; }
+  /* The docs menu on a narrow screen: the shared secondary button across the column. */
+  .ml-docs-mobile-toggle { display:flex;width:100%;justify-content:space-between;margin-bottom:var(--sp-4); }
   .ml-docs-side.ml-docs-side-open { display:block !important; }
   /* Reference rows: method, path, note. The note is prose in the body face, so it may wrap; at phone width it takes its own line under the path. */
-  .ml-ref-row { display:grid;grid-template-columns:60px minmax(0,auto) minmax(0,1fr);gap:4px 14px;padding:12px 18px; }
+  .ml-ref-row { display:grid;grid-template-columns:60px minmax(0,auto) minmax(0,1fr);gap:var(--sp-1) var(--sp-3h);padding:var(--sp-3) var(--sp-4h); }
   .ml-ref-row > span:nth-child(-n+2) { white-space:nowrap; }
   .ml-ref-row > span:last-child { font-family:var(--font-body);font-size:var(--fs-md);text-align:right; }
   @media (max-width:700px){ .ml-ref-row { grid-template-columns:60px minmax(0,1fr); } .ml-ref-row > span:last-child { grid-column:2 / -1;text-align:left; } }
-  .ml-docs-side-h { font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.14em;text-transform:uppercase;color:var(--faint);margin:18px 0 6px; }
-  .ml-docs-side-ul { list-style:none;padding:0;margin:0 0 8px; }
+  .ml-docs-side-h { font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.14em;text-transform:uppercase;color:var(--faint);margin:var(--sp-4h) 0 var(--sp-1); }
+  .ml-docs-side-ul { list-style:none;padding:0;margin:0 0 var(--sp-2); }
   .ml-docs-side-ul li { margin:0; }
-  .ml-docs-side-a { display:block;padding:5px 10px;margin:1px 0;color:var(--ink);text-decoration:none;font-size:var(--fs-base);line-height:1.35; }
+  .ml-docs-side-a { display:block;padding:var(--sp-1) var(--sp-2);margin:var(--sp-0h) 0;color:var(--ink);text-decoration:none;font-size:var(--fs-base);line-height:1.35; }
   .ml-docs-side-a:hover { background:var(--card); }
-  .ml-docs-side-a.active { background:var(--card);color:var(--accent);border-left:2px solid var(--accent);padding-left:8px;font-weight:600; }
+  .ml-docs-side-a.active { background:var(--card);color:var(--accent);border-left:2px solid var(--accent);padding-left:var(--sp-2);font-weight:600; }
   .ml-docs-side-hidden { display:none !important; }
   /* The reference list: a path, then what it holds; on a phone the note takes its own line. */
-  .ml-docs-reflist { list-style:none;padding:0;margin:18px 0;border-top:1px solid var(--hairline); }
-  .ml-docs-main .ml-docs-reflist li { display:grid;grid-template-columns:minmax(0,max-content) minmax(0,1fr);gap:4px 18px;padding:10px 0;border-bottom:1px solid var(--hairline);margin:0; }
+  .ml-docs-reflist { list-style:none;padding:0;margin:var(--sp-4h) 0;border-top:1px solid var(--hairline); }
+  .ml-docs-main .ml-docs-reflist li { display:grid;grid-template-columns:minmax(0,max-content) minmax(0,1fr);gap:var(--sp-1) var(--sp-4h);padding:var(--sp-2) 0;border-bottom:1px solid var(--hairline);margin:0; }
   .ml-docs-reflist li > a, .ml-docs-reflist li > span { min-width:0;overflow-wrap:break-word; }
   .ml-docs-reflist li > span { color:var(--muted); }
   .ml-docs-main td > code { overflow-wrap:break-word; }
@@ -320,17 +321,17 @@ export const DOCS_LAYOUT_CSS = `
   /* The category table fits a phone: a long category name wraps and its key sits on the line under it. Its name cells carry the first-cell floor inline, so the chrome's reading-width pass (site-chrome.js, for prose cells) leaves these short labels alone. */
   .ml-docs-main .ml-docs-api-t td:first-child > a { white-space:normal; }
   .ml-docs-main .ml-docs-api-t th { white-space:normal; }
-  @media (max-width:640px){ .ml-docs-main .ml-docs-api-t td:first-child > code { display:table;margin-top:4px; } }
-  .ml-docs-pn { display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:48px;padding-top:24px;border-top:1px solid var(--hairline); }
-  .ml-docs-pn-a { display:flex;flex-direction:column;gap:4px;padding:14px 16px;border:1px solid var(--hairline);background:var(--card);text-decoration:none;border-radius:var(--radius); }
+  @media (max-width:640px){ .ml-docs-main .ml-docs-api-t td:first-child > code { display:table;margin-top:var(--sp-1); } }
+  .ml-docs-pn { display:grid;grid-template-columns:1fr 1fr;gap:var(--sp-3h);margin-top:var(--sp-7);padding-top:var(--sp-5);border-top:1px solid var(--hairline); }
+  .ml-docs-pn-a { display:flex;flex-direction:column;gap:var(--sp-1);padding:var(--sp-3h) var(--sp-4);border:1px solid var(--hairline);background:var(--card);text-decoration:none;border-radius:var(--radius); }
   .ml-docs-pn-a:hover { border-color:var(--accent);text-decoration:none; }
   .ml-docs-pn-label { font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.1em;text-transform:uppercase;color:var(--faint); }
   .ml-docs-pn-title { color:var(--ink);font-weight:700;font-size:var(--fs-base); }
   /* The sidebar column from 1200px: under it the page's tables and prose take the full width, and the
      sidebar opens from its toggle (a 1024px laptop window kept a 680px column beside it). */
   @media (min-width:1200px) {
-    .ml-docs-layout { display:grid;grid-template-columns:240px 1fr;gap:44px;align-items:start; }
-    .ml-docs-side { display:block;position:sticky;top:92px;max-height:calc(100vh - 100px);overflow-y:auto;padding-right:8px; }
+    .ml-docs-layout { display:grid;grid-template-columns:240px 1fr;gap:var(--sp-7);align-items:start; }
+    .ml-docs-side { display:block;position:sticky;top:92px;max-height:calc(100vh - 100px);overflow-y:auto;padding-right:var(--sp-2); }
     .ml-docs-mobile-toggle { display:none; }
   }
   @media (max-width:640px) { .ml-docs-pn { grid-template-columns:1fr; } }`;
@@ -347,7 +348,7 @@ function shell(baseUrl, title, description, path, body, currentSlug) {
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Docs", "/docs"], ...(path === "/docs" ? [] : [[title, path]])]);
 
   const pageBody = `
-  <div style="max-width:1180px;margin:0 auto;padding:50px 30px 64px;">
+  <div style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-8);">
     ${docsLayoutHtml(currentSlug, crumbs.nav + body)}
   </div>
   ${ledgerFooterCompact()}
@@ -378,7 +379,26 @@ function renderMarkdown(md) {
     .replace(/<table>/g, '<div class="ml-docs-tw"><table>')
     .replace(/<\/table>/g, "</table></div>")
     // A row of related-page links wraps balanced, so it never ends on one stray link.
-    .replace(/<p>(Related|See also):/g, '<p class="ml-docs-related">$1:');
+    .replace(/<p>(Related|See also):/g, '<p class="ml-docs-related">$1:')
+    // A short figure in parentheses after a code name ("`POST /api/route/execute` ($0.01)") stays with the name.
+    .replace(/<\/code> \(([^()<>\s]{1,10})\)/g, "</code>\u00a0($1)")
+    // A run of short phrases joined by " · " in a paragraph or list item is a row of items: each phrase of
+    // 40 characters or less is held whole, so the row breaks between its items, never inside one.
+    .replace(/<(p|li)([^>]*)>((?:(?!<\/?(?:p|li|pre|ul|ol)\b)[\s\S])*?)<\/\1>/g, (all, tag, attrs, inner) => {
+      if (!/ · /.test(inner) || /<(?:pre|code)\b[^>]*>[^<]* · /.test(inner)) return all;
+      const parts = inner.split(" · ");
+      if (parts.some((x) => /<[^>]*$/.test(x))) return all; // a dot inside a tag's attribute
+      // A longer phrase is held as one box that starts its own line and breaks inside only when wider than the line.
+      const hold = (x) => `<span class="ml-item${x.replace(/<[^>]+>/g, "").trim().length <= 40 ? "" : " ml-item-long"}">${x}</span>`;
+      // The first phrase may open with the row's own label ("Related: "), which stays outside the held item.
+      const first = parts[0].match(/^([^<:]{1,24}:\s)([\s\S]*)$/);
+      // A sentence that ends in a short list ("Spec and tooling: a · b") is prose: a phrase of more than eight words
+      // means no item is held, so the sentence fills its lines like any other.
+      const words = (x) => x.replace(/<[^>]+>/g, " ").trim().split(/\s+/).length;
+      if ([first ? first[2] : parts[0], ...parts.slice(1)].some((x) => words(x) > 8)) return all;
+      if (first) parts[0] = first[1] + hold(first[2]); else parts[0] = hold(parts[0]);
+      return `<${tag}${attrs}>${[parts[0], ...parts.slice(1).map(hold)].join(" · ")}</${tag}>`;
+    });
 }
 
 /** Meta description from a page's first real prose paragraph: skips headings,

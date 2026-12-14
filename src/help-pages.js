@@ -17,29 +17,29 @@ import { REPO_URL, repoUrl } from "./repo-link.js";
 export const REFUNDS_PATH = "/refunds";
 export const SUPPORT_PATH = "/support";
 
-const P = `font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:820px;margin:0 0 14px;`;
-const LINK = `font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1px solid var(--control);padding-bottom:2px;`;
+const P = `font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:820px;margin:0 0 var(--sp-3h);`;
+const LINK = `font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1px solid var(--control);padding-bottom:var(--sp-0h);`;
 const header = (crumbNav, h1, lede) => `
 <header style="border-bottom:1px solid var(--hairline);">
-  <div style="max-width:1180px;margin:0 auto;padding:52px 30px 44px;">
+  <div style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-7);">
     ${crumbNav}
     <h1 class="ml-h1-display" style="max-width:900px;">${esc(h1)}</h1>
     <p style="${P}margin:0;">${lede}</p>
   </div>
 </header>`;
 const section = (h, inner, links = []) => `
-<section style="max-width:1180px;margin:0 auto;padding:40px 30px 0;">
-  <div style="display:grid;grid-template-columns:260px 1fr;gap:30px;padding-bottom:36px;border-bottom:1px solid var(--hairline);" class="hp-2col">
-    <h2 style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);font-weight:700;margin:4px 0 0;">${esc(h)}</h2>
+<section style="max-width:1180px;margin:0 auto;padding:var(--sp-7) var(--sp-6) 0;">
+  <div style="display:grid;grid-template-columns:260px 1fr;gap:var(--sp-6);padding-bottom:var(--sp-7);border-bottom:1px solid var(--hairline);" class="hp-2col">
+    <h2 style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);font-weight:700;margin:var(--sp-1) 0 0;">${esc(h)}</h2>
     <div>
       ${inner}
-      ${links.length ? `<div class="ml-taprow" style="display:flex;gap:18px;flex-wrap:wrap;">${links.map(([href, label]) => `<a href="${esc(href)}" style="${LINK}">${esc(label)}</a>`).join("")}</div>` : ""}
+      ${links.length ? `<div class="ml-taprow" style="display:flex;gap:var(--sp-4h);flex-wrap:wrap;">${links.map(([href, label]) => `<a href="${esc(href)}" style="${LINK}">${esc(label)}</a>`).join("")}</div>` : ""}
     </div>
   </div>
 </section>`;
 const HELP_CSS = `@media (max-width:900px){.hp-2col{grid-template-columns:minmax(0,1fr)!important}}
-.hp-form{display:flex;gap:10px;flex-wrap:wrap;max-width:820px;margin:0 0 14px;}
-.hp-form input{flex:1 1 320px;min-width:0;font-family:var(--font-mono);font-size:var(--fs-sm);padding:10px 12px;border:1px solid var(--control);background:var(--card);color:var(--ink);}
+.hp-form{display:flex;gap:var(--sp-2);flex-wrap:wrap;max-width:820px;margin:0 0 var(--sp-3h);}
+.hp-form input{flex:1 1 320px;min-width:0;font-family:var(--font-mono);font-size:var(--fs-sm);padding:var(--sp-2) var(--sp-3);border:1px solid var(--control);background:var(--card);color:var(--ink);}
 .hp-form label{flex:1 0 100%;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);}`;
 
 /** The clauses of a refund terms document grouped by their section, in the

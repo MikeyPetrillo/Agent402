@@ -83,8 +83,8 @@ export function ledgerCatalogPage(baseUrl, catalog, skillPacks, query = {}, { ca
     return `<li class="tl-row" data-pay="${free ? "free" : "paid"}" data-phone="${phoneSlugs.has(t.slug) ? "1" : "0"}"${active && matches(t) ? "" : " hidden"}><a href="/tools/${esc(t.slug)}">${esc(t.name || t.slug)}</a><span class="tl-price">${free ? "free" : esc(t.price || "")}</span></li>`;
   }).join("");
   const chip = (type, name, value, label, n, checked) => `<label class="tl-chip"><input type="${type}" name="${name}" value="${value}"${checked ? " checked" : ""}><span>${esc(label)}</span><span class="tl-n">${fmtNum(n)}</span></label>`;
-  const filterHtml = `<section id="filter" style="max-width:1180px;margin:0 auto;padding:52px 30px 0;">
-  <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 18px;color:var(--ink);">Filter the tools.</h2>
+  const filterHtml = `<section id="filter" style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
+  <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 var(--sp-4h);color:var(--ink);">Filter the tools.</h2>
   <form class="tl-filter" method="get" action="/tools#filter" data-credits-connector="${cardCredits ? "on" : "off"}">
     <fieldset class="tl-group"><legend class="tl-sr">Price</legend>${chip("radio", "pay", "all", "All", sets.all.length, filter.pay === "all")}${chip("radio", "pay", "free", "Free", sets.free.length, filter.pay === "free")}${chip("radio", "pay", "paid", "Paid", sets.paid.length, filter.pay === "paid")}</fieldset>
     ${chip("checkbox", "phone", "1", "Works on phone", sets.phone.length, filter.phone)}
@@ -110,11 +110,11 @@ export function ledgerCatalogPage(baseUrl, catalog, skillPacks, query = {}, { ca
 
   const extraCss = `
 /* The stat strip: one row of five at full width; under 720px the count spans the row and the other four pair up (1 + 2 + 2), so no figure stands alone. */
-.cat-stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));column-gap:20px;margin-top:30px;border-top:1px dashed var(--dash)}
-.cat-stats>div{padding:16px 0;border-right:1px dashed var(--dash);padding-right:20px}
+.cat-stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));column-gap:var(--sp-4h);margin-top:var(--sp-6);border-top:1px dashed var(--dash)}
+.cat-stats>div{padding:var(--sp-4) 0;border-right:1px dashed var(--dash);padding-right:var(--sp-4h)}
 .cat-stats>div:last-child{border-right:0;padding-right:0}
-@media (max-width:719px){.cat-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.cat-stats>div:first-child{grid-column:1/-1}.cat-stats>div{border-right:0;padding-right:0}.cat-stats>div:nth-child(2n){border-right:1px dashed var(--dash);padding-right:20px}}
-.cat-note{font-size:var(--fs-sm);line-height:1.55;color:var(--muted);margin:14px 0 0;max-width:76ch}
+@media (max-width:719px){.cat-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.cat-stats>div:first-child{grid-column:1/-1}.cat-stats>div{border-right:0;padding-right:0}.cat-stats>div:nth-child(2n){border-right:1px dashed var(--dash);padding-right:var(--sp-4h)}}
+.cat-note{font-size:var(--fs-sm);line-height:1.55;color:var(--muted);margin:var(--sp-3h) 0 0;max-width:var(--measure)}
 .cat-scroll{overflow-x:auto}
 .cat-scroll table{min-width:780px}
 /* A category name is a row head and keeps one line beside its blurb (the phone card below gives it the full row). */
@@ -126,34 +126,34 @@ table{border-collapse:collapse;width:100%}
 .cat-scroll table{min-width:0}
 .cat-scroll table,.cat-scroll tbody{display:block}
 .cat-scroll thead{display:none}
-.cat-row{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:12px;padding:14px 16px}
+.cat-row{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:var(--sp-3);padding:var(--sp-3h) var(--sp-4)}
 .cat-row>th,.cat-row>td{display:block;padding:0!important;text-align:left!important;min-width:0}
 .cat-row>th{grid-column:1/-1}
-.cat-row>td:nth-child(3){grid-column:2;grid-row:3;text-align:right!important;white-space:nowrap;margin-top:6px}
+.cat-row>td:nth-child(3){grid-column:2;grid-row:3;text-align:right!important;white-space:nowrap;margin-top:var(--sp-1)}
 .cat-row>td:nth-child(3)::after{content:" tools"}
-.cat-row>.cat-blurb{grid-column:1/-1;margin-top:4px}
-.cat-row>td:nth-child(4){grid-column:1;grid-row:3;margin-top:6px}
+.cat-row>.cat-blurb{grid-column:1/-1;margin-top:var(--sp-1)}
+.cat-row>td:nth-child(4){grid-column:1;grid-row:3;margin-top:var(--sp-1)}
 }
 @media (max-width:900px){.cat-2col{grid-template-columns:minmax(0,1fr)!important}}
 .cat-search-wrap{border:1px solid var(--control)}
-.tl-filter{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
-.tl-group{display:flex;flex-wrap:wrap;gap:10px;border:0;margin:0;padding:0;min-width:0}
+.tl-filter{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-2)}
+.tl-group{display:flex;flex-wrap:wrap;gap:var(--sp-2);border:0;margin:0;padding:0;min-width:0}
 .tl-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
-.tl-chip{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 14px;border:1px solid var(--control);border-radius:var(--radius);background:var(--card);color:var(--ink);font-size:var(--fs-md);white-space:nowrap;cursor:pointer}
+.tl-chip{display:inline-flex;align-items:center;gap:var(--sp-2);min-height:44px;padding:0 var(--sp-3h);border:1px solid var(--control);border-radius:var(--radius);background:var(--card);color:var(--ink);font-size:var(--fs-md);white-space:nowrap;cursor:pointer}
 .tl-chip:has(input:checked){border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
 .tl-chip input{accent-color:var(--accent);margin:-3px;width:24px;height:24px}
 .tl-n{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);font-variant-numeric:tabular-nums}
-.tl-def{color:var(--muted);font-size:var(--fs-md);line-height:1.5;margin:12px 0 0;max-width:76ch}
-#tl-count{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);margin:22px 0 10px}
-.tl-list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));column-gap:28px;border-top:1px solid var(--hairline)}
-.tl-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;border-bottom:1px solid var(--hairline)}
+.tl-def{color:var(--muted);font-size:var(--fs-md);line-height:1.5;margin:var(--sp-3) 0 0;max-width:var(--measure)}
+#tl-count{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);margin:var(--sp-5) 0 var(--sp-2)}
+.tl-list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));column-gap:var(--sp-6);border-top:1px solid var(--hairline)}
+.tl-row{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-3);min-height:44px;border-bottom:1px solid var(--hairline)}
 .tl-row[hidden],.tl-filter [data-tl-submit][hidden]{display:none}
-.tl-row a{color:var(--ink);text-decoration:none;font-size:var(--fs-md);min-width:0;padding:10px 0}
+.tl-row a{color:var(--ink);text-decoration:none;font-size:var(--fs-md);min-width:0;padding:var(--sp-2) 0}
 .tl-row a:hover{color:var(--accent)}
 .tl-price{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);white-space:nowrap}
 .tl-row[data-pay="free"] .tl-price{color:var(--ok)}
 @media (max-width:900px){.tl-list{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:600px){.tl-list{grid-template-columns:minmax(0,1fr)}.tl-filter>.tl-chip,.tl-group{width:100%}.tl-group .tl-chip{flex:1 1 0;justify-content:center;padding:0 10px}}
+@media (max-width:600px){.tl-list{grid-template-columns:minmax(0,1fr)}.tl-filter>.tl-chip,.tl-group{width:100%}.tl-group .tl-chip{flex:1 1 0;justify-content:center;padding:0 var(--sp-2)}}
 
 .cat-search-wrap:focus-within{border-color:var(--accent)}
 `;
@@ -163,86 +163,86 @@ table{border-collapse:collapse;width:100%}
   const weather = weatherTools(catalog);
   const weatherRow = weather.length ? [{ key: "weather", label: "Weather", blurb: "Rank sites by weather risk in one call; forecasts, history, air quality, alerts, solar and wind output, flood and climate risk.", count: weather.length, href: WEATHER_PATH, payLabel: weather.some(isComputePayable) ? "cpu + usdc" : "usdc", payColor: "var(--muted)" }] : [];
   const catRowsHtml = [...weatherRow, ...catData].map((c) =>
-    `<tr class="cat-row" data-cat="${esc(c.key)}" style="border-bottom:1px solid var(--hairline);"><th scope="row" style="text-align:left;font-weight:700;padding:14px 18px;color:var(--ink);font-size:var(--fs-base);"><a href="${esc(c.href)}" class="ml-tap" style="color:var(--ink);text-decoration:none;">${esc(c.label)}</a></th><td class="cat-blurb" style="padding:14px 18px;color:var(--muted);font-size:var(--fs-md);line-height:1.5;">${esc(c.blurb)}</td><td style="padding:14px 18px;text-align:right;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);font-variant-numeric:tabular-nums;">${fmtNum(c.count)}</td><td style="padding:14px 18px;text-align:right;font-family:var(--font-mono);font-size:var(--fs-xs);white-space:nowrap;"><span style="color:${c.payColor};">${esc(c.payLabel)}</span></td></tr>`
+    `<tr class="cat-row" data-cat="${esc(c.key)}" style="border-bottom:1px solid var(--hairline);"><th scope="row" style="text-align:left;font-weight:700;padding:var(--sp-3h) var(--sp-4h);color:var(--ink);font-size:var(--fs-base);"><a href="${esc(c.href)}" class="ml-tap" style="color:var(--ink);text-decoration:none;">${esc(c.label)}</a></th><td class="cat-blurb" style="padding:var(--sp-3h) var(--sp-4h);color:var(--muted);font-size:var(--fs-md);line-height:1.5;">${esc(c.blurb)}</td><td style="padding:var(--sp-3h) var(--sp-4h);text-align:right;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);font-variant-numeric:tabular-nums;">${fmtNum(c.count)}</td><td style="padding:var(--sp-3h) var(--sp-4h);text-align:right;font-family:var(--font-mono);font-size:var(--fs-xs);white-space:nowrap;"><span style="color:${c.payColor};">${esc(c.payLabel)}</span></td></tr>`
   ).join("");
 
   const body = `
 <header style="border-bottom:1px solid var(--hairline);">
-  <div style="max-width:1180px;margin:0 auto;padding:36px 30px 34px;">
+  <div style="max-width:1180px;margin:0 auto;padding:var(--sp-7) var(--sp-6) var(--sp-6);">
     ${crumbs.nav}
     <h1 class="ml-h1-display">Our tools</h1>
-    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);margin:0;max-width:76ch;">${fmtNum(count)} tools an agent can call and pay for per request. ${fmtNum(freeCount)} of them run free on proof-of-work. These are <em style="color:var(--ink);font-style:normal;font-weight:500;">our own</em> tools; for every tool in the index, ours and other sellers', see <a href="/marketplace/tools" style="color:var(--ink);border-bottom:1px solid var(--accent);text-decoration:none;">all indexed tools</a>.</p>
+    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);margin:0;max-width:var(--measure);">${fmtNum(count)} tools an agent can call and pay for per request. ${fmtNum(freeCount)} of them run free on proof-of-work. These are <em style="color:var(--ink);font-style:normal;font-weight:500;">our own</em> tools; for every tool in the index, ours and other sellers', see <a href="/marketplace/tools" style="color:var(--ink);border-bottom:1px solid var(--accent);text-decoration:none;">all indexed tools</a>.</p>
 
-    <div class="cat-search-wrap" style="display:flex;gap:0;background:var(--card);max-width:760px;margin:22px 0 0;">
+    <div class="cat-search-wrap" style="display:flex;gap:0;background:var(--card);max-width:760px;margin:var(--sp-5) 0 0;">
       <label for="cat-search" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);">Search tools</label>
-      <span style="font-family:var(--font-mono);color:var(--accent);padding:0 12px;display:flex;align-items:center;font-weight:700;">⌕</span>
-      <input id="cat-search" type="text" placeholder="Search by task" style="flex:1;min-width:0;background:transparent;border:none;outline:none;color:var(--ink);font-family:var(--font-mono);font-size:var(--fs-md);padding:15px 0;" aria-label="Search tools by task">
+      <span style="font-family:var(--font-mono);color:var(--accent);padding:0 var(--sp-3);display:flex;align-items:center;font-weight:700;">⌕</span>
+      <input id="cat-search" type="text" placeholder="Search by task" style="flex:1;min-width:0;background:transparent;border:none;outline:none;color:var(--ink);font-family:var(--font-mono);font-size:var(--fs-md);padding:var(--sp-3h) 0;" aria-label="Search tools by task">
     </div>
-    <p style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin:11px 0 0;">Searches every tool as you type - same free <span style="color:var(--muted);white-space:nowrap;">GET /api/find</span> agents call, no wallet.</p>
-    <p id="cat-find-status" role="status" aria-live="polite" style="display:none;max-width:760px;margin:14px 0 0;font-size:var(--fs-md);line-height:1.5;color:var(--muted);"></p>
-    <div id="cat-results" style="display:none;max-width:760px;margin:14px 0 0;border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);"></div>
+    <p style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin:var(--sp-3) 0 0;">Searches every tool as you type - same free <span style="color:var(--muted);white-space:nowrap;">GET /api/find</span> agents call, no wallet.</p>
+    <p id="cat-find-status" role="status" aria-live="polite" style="display:none;max-width:var(--measure);margin:var(--sp-3h) 0 0;font-size:var(--fs-md);line-height:1.5;color:var(--muted);"></p>
+    <div id="cat-results" style="display:none;max-width:760px;margin:var(--sp-3h) 0 0;border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);"></div>
 
     <div class="cat-stats">
-      <div><div style="font-family:var(--font-mono);font-weight:700;font-size:var(--fs-xl);line-height:1;font-variant-numeric:tabular-nums;">${fmtNum(count)}</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-top:6px;white-space:nowrap;">tools</div></div>
-      <div><div style="font-family:var(--font-mono);font-weight:700;font-size:var(--fs-xl);line-height:1;font-variant-numeric:tabular-nums;color:var(--ok);">${fmtNum(freeCount)}</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-top:6px;white-space:nowrap;">free · proof-of-work</div></div>
-      <div><div style="font-family:var(--font-mono);font-weight:700;font-size:var(--fs-xl);line-height:1;font-variant-numeric:tabular-nums;"><span style="color:var(--accent);">$</span>${esc(floorLabel)}</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-top:6px;white-space:nowrap;">floor price</div></div>
-      <div><div style="font-family:var(--font-mono);font-weight:700;font-size:var(--fs-xl);line-height:1;font-variant-numeric:tabular-nums;">${catData.length}</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-top:6px;white-space:nowrap;">categories</div></div>
-      <div><div style="font-family:var(--font-mono);font-weight:700;font-size:var(--fs-xl);line-height:1;font-variant-numeric:tabular-nums;">0</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-top:6px;white-space:nowrap;">api keys needed</div></div>
+      <div><div style="font-family:var(--font-mono);font-weight:700;font-size:var(--fs-xl);line-height:1;font-variant-numeric:tabular-nums;">${fmtNum(count)}</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-top:var(--sp-1);white-space:nowrap;">tools</div></div>
+      <div><div style="font-family:var(--font-mono);font-weight:700;font-size:var(--fs-xl);line-height:1;font-variant-numeric:tabular-nums;color:var(--ok);">${fmtNum(freeCount)}</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-top:var(--sp-1);white-space:nowrap;">free · proof-of-work</div></div>
+      <div><div style="font-family:var(--font-mono);font-weight:700;font-size:var(--fs-xl);line-height:1;font-variant-numeric:tabular-nums;"><span style="color:var(--accent);">$</span>${esc(floorLabel)}</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-top:var(--sp-1);white-space:nowrap;">floor price</div></div>
+      <div><div style="font-family:var(--font-mono);font-weight:700;font-size:var(--fs-xl);line-height:1;font-variant-numeric:tabular-nums;">${catData.length}</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-top:var(--sp-1);white-space:nowrap;">categories</div></div>
+      <div><div style="font-family:var(--font-mono);font-weight:700;font-size:var(--fs-xl);line-height:1;font-variant-numeric:tabular-nums;">0</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-top:var(--sp-1);white-space:nowrap;">api keys needed</div></div>
     </div>
   </div>
 </header>
 
 ${filterHtml}
 
-<section style="max-width:1180px;margin:0 auto;padding:52px 30px 0;">
-  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">$ GET /api/pricing</div>
+<section style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
+  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-3);">$ GET /api/pricing</div>
   <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0;color:var(--ink);">Browse by category.</h2>
-  <div class="ml-meta" style="margin:10px 0 14px;"><span>counts from the live catalog</span></div>
+  <div class="ml-meta" style="margin:var(--sp-2) 0 var(--sp-3h);"><span>counts from the live catalog</span></div>
   <div class="cat-scroll" style="border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);">
     <table style="font-size:var(--fs-md);">
       <thead>
         <tr style="border-bottom:1px solid var(--hairline);font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);">
-          <th scope="col" style="text-align:left;font-weight:700;padding:12px 18px;width:250px;">category</th>
-          <th scope="col" style="text-align:left;font-weight:700;padding:12px 18px;">what is in it</th>
-          <th scope="col" style="text-align:right;font-weight:700;padding:12px 18px;white-space:nowrap;">tools</th>
-          <th scope="col" style="text-align:right;font-weight:700;padding:12px 18px;white-space:nowrap;">pays with</th>
+          <th scope="col" style="text-align:left;font-weight:700;padding:var(--sp-3) var(--sp-4h);width:250px;">category</th>
+          <th scope="col" style="text-align:left;font-weight:700;padding:var(--sp-3) var(--sp-4h);">what is in it</th>
+          <th scope="col" style="text-align:right;font-weight:700;padding:var(--sp-3) var(--sp-4h);white-space:nowrap;">tools</th>
+          <th scope="col" style="text-align:right;font-weight:700;padding:var(--sp-3) var(--sp-4h);white-space:nowrap;">pays with</th>
         </tr>
       </thead>
       <tbody id="cat-body">${catRowsHtml}</tbody>
     </table>
   </div>
-  <p id="cat-empty" style="display:none;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);padding:20px 0;text-align:center;">No categories match "<span id="cat-empty-q"></span>" - try <a href="/api/find" style="color:var(--accent);">GET /api/find</a> for a task-level search across every tool.</p>
+  <p id="cat-empty" style="display:none;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);padding:var(--sp-4h) 0;text-align:center;">No categories match "<span id="cat-empty-q"></span>" - try <a href="/api/find" style="color:var(--accent);">GET /api/find</a> for a task-level search across every tool.</p>
   <p class="cat-note">A tool can appear under more than one category, so the column does not sum to ${fmtNum(count)}. <span style="color:var(--ok);">cpu</span> means every tool in it is payable in compute via proof-of-work; <span style="color:var(--accent);">usdc</span> means all of them cost real money; <span style="color:var(--muted);white-space:nowrap;">cpu + usdc</span> means the category mixes both.</p>
 </section>
 
-<section style="max-width:1180px;margin:0 auto;padding:52px 30px 0;">
-  <div class="cat-2col ml-pair" style="display:grid;grid-template-columns:1fr 1fr;gap:var(--sp-4);">
-    <div style="padding:28px;background:var(--footer-bg);">
-      <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--ok);margin-bottom:14px;">FREE TIER</div>
-      <h2 style="font-weight:700;font-size:var(--fs-2xl);margin:0 0 14px;color:var(--ink);">The proof-of-work free tier</h2>
-      <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 16px;">Every pure-CPU tool is payable in compute. Your machine solves a single-use sha256 puzzle - ${esc(powCostPhrase())} - and the call goes through. No wallet, no funding.</p>
+<section style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
+  <div class="cat-2col ml-pair ml-grid ml-grid-2">
+    <div style="padding:var(--sp-6);background:var(--footer-bg);">
+      <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--ok);margin-bottom:var(--sp-3h);">FREE TIER</div>
+      <h2 style="font-weight:700;font-size:var(--fs-2xl);margin:0 0 var(--sp-3h);color:var(--ink);">The proof-of-work free tier</h2>
+      <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-4);">Every pure-CPU tool is payable in compute. Your machine solves a single-use sha256 puzzle - ${esc(powCostPhrase())} - and the call goes through. No wallet, no funding.</p>
       ${codeBlock(`<span style="color:var(--on-panel-faint);"># the MCP connector solves it for you
 </span>claude mcp add --transport http -s user \
-  agent402 https://agent402.tools/mcp`, { name: "the install command", html: true, wrap: true, style: "margin:0 0 16px" })}
-      <a href="/playground" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1.5px solid var(--ok);padding:6px 0 1px;margin-top:-6px;">watch it run in the playground →</a>
+  agent402 https://agent402.tools/mcp`, { name: "the install command", html: true, wrap: true, style: "margin:0 0 var(--sp-4)" })}
+      <a href="/playground" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1.5px solid var(--ok);padding:var(--sp-1) 0 var(--sp-0h);margin-top:-6px;">watch it run in the playground →</a>
     </div>
-    <div style="padding:28px;background:var(--footer-bg);">
-      <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:14px;">PAID TOOLS</div>
-      <h2 style="font-weight:700;font-size:var(--fs-2xl);margin:0 0 14px;color:var(--ink);">Prices</h2>
-      <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 16px;">Anything that costs us money to run - live search, browser rendering, inference, stored memory - is priced per call and states its price in the 402 challenge. A failed x402 call is not charged (a payment that lands late is repaid after on-chain proof), and there is no key to leak. x402 settles in ${esc(RAILS_OR)}. ${SETTLE_FIRST_SENTENCE}</p>
+    <div style="padding:var(--sp-6);background:var(--footer-bg);">
+      <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:var(--sp-3h);">PAID TOOLS</div>
+      <h2 style="font-weight:700;font-size:var(--fs-2xl);margin:0 0 var(--sp-3h);color:var(--ink);">Prices</h2>
+      <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-4);">Anything that costs us money to run - live search, browser rendering, inference, stored memory - is priced per call and states its price in the 402 challenge. A failed x402 call is not charged (a payment that lands late is repaid after on-chain proof), and there is no key to leak. x402 settles in ${esc(RAILS_OR)}. ${SETTLE_FIRST_SENTENCE}</p>
       ${codeBlock(`<span style="color:var(--on-panel-faint);"># price, asset and rail, before paying
-</span>curl -i "https://agent402.tools/api/search?q=x402+adoption"`, { name: "the price check", html: true, wrap: true, style: "margin:0 0 16px" })}
-      <a href="/pricing" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1.5px solid var(--accent);padding:6px 0 1px;margin-top:-6px;">the full price list →</a>
+</span>curl -i "https://agent402.tools/api/search?q=x402+adoption"`, { name: "the price check", html: true, wrap: true, style: "margin:0 0 var(--sp-4)" })}
+      <a href="/pricing" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1.5px solid var(--accent);padding:var(--sp-1) 0 var(--sp-0h);margin-top:-6px;">the full price list →</a>
     </div>
   </div>
 </section>
 
-<section style="max-width:1180px;margin:0 auto;padding:44px 30px 52px;">
-  <div class="ml-cta-panel" style="background:var(--panel);border:1px solid var(--hairline);padding:46px 40px;position:relative;overflow:hidden;border-radius:var(--radius);">
+<section style="max-width:1180px;margin:0 auto;padding:var(--sp-7) var(--sp-6) var(--sp-8);">
+  <div class="ml-cta-panel" style="background:var(--panel);border:1px solid var(--hairline);padding:var(--sp-7) var(--sp-7);position:relative;overflow:hidden;border-radius:var(--radius);">
     <div style="position:relative;">
-      <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 14px;color:var(--on-panel);">Find a tool by task</h2>
-      <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 26px;max-width:64ch;">Paste the MCP URL and describe the job: the hosted connector picks the tool, solves the proof-of-work for the free tools and hands back the result. Install agent402-mcp with a wallet key and it signs the payment for every other tool too.</p>
-      <div style="display:flex;gap:11px;flex-wrap:wrap;">
+      <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 var(--sp-3h);color:var(--on-panel);">Find a tool by task</h2>
+      <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 var(--sp-5);max-width:var(--measure);">Paste the MCP URL and describe the job: the hosted connector picks the tool, solves the proof-of-work for the free tools and hands back the result. Install agent402-mcp with a wallet key and it signs the payment for every other tool too.</p>
+      <div style="display:flex;gap:var(--sp-3);flex-wrap:wrap;">
         <a class="btn btn-primary on-panel" href="/start">Add to your agent →</a>
         <a class="btn btn-secondary on-panel" href="/playground">Try the playground</a>
         <a class="btn btn-secondary on-panel" href="/skills">Bigger jobs → skill packs</a>

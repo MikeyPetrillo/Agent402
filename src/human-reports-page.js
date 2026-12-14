@@ -49,8 +49,8 @@ const CONTRACTOR_TOP_AWARDS = CONTRACTOR_TIERS["contractor-report"].topAwards;
 export const PAGE_HEAD_CSS = `
   .page-head{margin:0}
   .page-head h1{font-family:var(--font-body);font-weight:800;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.02em;margin:0;color:var(--ink);text-wrap:balance}
-  .page-head .rpt-meta{margin-top:12px}
-  .page-head .lede{font-size:var(--fs-base);margin-top:12px}
+  .page-head .rpt-meta{margin-top:var(--sp-3)}
+  .page-head .lede{font-size:var(--fs-base);margin-top:var(--sp-3)}
   /* On a phone the meta items stack, one per row: the page head's wider column left a report's date alone on a second row. */
   @media (max-width:600px){.page-head h1{font-size:var(--fs-2xl)}.page-head .rpt-meta{flex-direction:column;align-items:flex-start}}
 `;
@@ -65,72 +65,73 @@ export const REPORTS_CSS = `
   .rpt-img-prev{max-width:100%;height:auto;border:1px solid var(--hairline)}
   @media screen{#app[data-api]{min-height:100vh}}
   .eyebrow{font-family:var(--font-mono);font-size:var(--fs-xs);font-weight:500;letter-spacing:.16em;text-transform:uppercase;color:var(--faint)}
-  .eyebrow-tags{display:flex;flex-wrap:wrap;row-gap:4px}.eyebrow-tags>span{white-space:nowrap}${sepRowCss(".eyebrow-tags", 10, { balance: true })}
-  .samples-list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 28px;font-size:var(--fs-md);line-height:1.45}
+  .eyebrow-tags{display:flex;flex-wrap:wrap;row-gap:var(--sp-1)}.eyebrow-tags>span{white-space:nowrap}${sepRowCss(".eyebrow-tags", 10, { balance: true })}
+  .samples-list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--sp-2) var(--sp-6);font-size:var(--fs-md);line-height:1.45}
   .samples-list li{min-width:0}
   /* One line per entry: a long title is cut at the column's end, whole in the link's title and on the sample page. */
   .samples-list a{color:var(--ink);text-decoration:none;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   @media (max-width:600px){.samples-list a{white-space:normal}}.samples-list a:hover{color:var(--accent)}.samples-list b{font-weight:600}
-  .hero{padding:64px 0 20px}.hero h1 em{font-style:normal;color:var(--faint)}
-  .lede{font-size:var(--fs-lg);line-height:1.5;color:var(--muted);max-width:76ch;margin:16px 0 0;font-weight:300}.lede b{color:var(--ink);font-weight:500}
-  .products{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin-top:8px}
-  @media (max-width:700px){.products,.samples-list{grid-template-columns:minmax(0,1fr)}}
+  .hero{padding:var(--sp-8) 0 var(--sp-4h)}.hero h1 em{font-style:normal;color:var(--faint)}
+  .lede{font-size:var(--fs-lg);line-height:1.5;color:var(--muted);max-width:var(--measure);margin:var(--sp-4) 0 0;font-weight:300}.lede b{color:var(--ink);font-weight:500}.lede>span{display:block}.lede-a{text-wrap:balance}
+  .products{margin-top:var(--sp-2)}
+  /* Two columns of one-line samples only where each line has the room; one column below. */
+  @media (max-width:1023px){.samples-list{grid-template-columns:minmax(0,1fr)}}
   /* Cards are a flex column so the buy button sits on one baseline across a
      grid row however long the copy above it runs (the error slot takes the
      slack); the grid already stretches cards to equal height. */
-  .pcard.receipt{padding-bottom:32px}
-  .pcard{display:flex;flex-direction:column;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card);padding:24px;box-shadow:inset 0 1px 0 var(--card-inset),0 1px 2px rgba(0,0,0,.08)}
-  .pcard .err{margin-top:auto;padding-top:8px}
-  .pcard h3{font-weight:600;font-size:var(--fs-xl);letter-spacing:-.02em;margin:0;color:var(--ink)}.pcard .k{font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.14em;text-transform:uppercase;color:var(--faint);margin-bottom:8px}
-  .pcard p{color:var(--muted);font-size:var(--fs-base);line-height:1.5;margin:8px 0 16px;font-weight:300}
+  .pcard.receipt{padding-bottom:var(--sp-6)}
+  .pcard{gap:0;padding:var(--sp-5);box-shadow:inset 0 1px 0 var(--card-inset),0 1px 2px rgba(0,0,0,.08)}
+  .pcard .err{margin-top:auto;padding-top:var(--sp-2)}
+  .pcard h3{font-weight:600;font-size:var(--fs-xl);letter-spacing:-.02em;margin:0;color:var(--ink)}.pcard .k{font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.14em;text-transform:uppercase;color:var(--faint);margin-bottom:var(--sp-2)}
+  .pcard p{color:var(--muted);font-size:var(--fs-base);line-height:1.5;margin:var(--sp-2) 0 var(--sp-4);font-weight:300}
   /* Report bodies can carry markdown tables (filings, holders). Wide tables get
      their own scroll so the page body never scrolls sideways. */
-  .tablewrap{overflow-x:auto;margin:14px 0;border:1px solid var(--hairline);border-radius:var(--radius)}
+  .tablewrap{overflow-x:auto;margin:var(--sp-3h) 0;border:1px solid var(--hairline);border-radius:var(--radius)}
   .tablewrap table{width:100%;border-collapse:collapse;font-size:var(--fs-md)}
-  .tablewrap th{text-align:left;font-weight:500;font-size:var(--fs-2xs);letter-spacing:.1em;text-transform:uppercase;color:var(--faint);padding:9px 12px;border-bottom:1px solid var(--hairline);white-space:nowrap}
-  .tablewrap td{padding:9px 12px;border-bottom:1px solid var(--hairline);vertical-align:top;font-variant-numeric:tabular-nums}
+  .tablewrap th{text-align:left;font-weight:500;font-size:var(--fs-2xs);letter-spacing:.1em;text-transform:uppercase;color:var(--faint);padding:var(--sp-2) var(--sp-3);border-bottom:1px solid var(--hairline);white-space:nowrap}
+  .tablewrap td{padding:var(--sp-2) var(--sp-3);border-bottom:1px solid var(--hairline);vertical-align:top;font-variant-numeric:tabular-nums}
   .tablewrap tr:last-child td{border-bottom:0}
   .pcard.sel{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}
   .pcard-form{display:contents}
-  .flabel{display:block;font-size:var(--fs-sm);font-weight:500;color:var(--ink);margin:0 0 6px}
-  .field{display:flex;gap:8px;background:var(--paper);border:1px solid var(--control);border-radius:var(--radius);padding:6px 6px 6px 14px;margin-bottom:12px}
+  .flabel{display:block;font-size:var(--fs-sm);font-weight:500;color:var(--ink);margin:0 0 var(--sp-1)}
+  .field{display:flex;gap:var(--sp-2);background:var(--paper);border:1px solid var(--control);border-radius:var(--radius);padding:var(--sp-1) var(--sp-1) var(--sp-1) var(--sp-3h);margin-bottom:var(--sp-3)}
   .field:focus-within{border-color:var(--ink)}
   .field input{flex:1;min-height:32px;border:0;background:transparent;color:var(--ink);font-family:var(--font-body);font-size:var(--fs-lg);min-width:0}
   .field input::placeholder{text-transform:none;color:var(--faint)}
   .field:has(input[aria-invalid="true"]){border-color:var(--bad)}
   input.field{color:var(--ink);font-family:var(--font-body);font-size:var(--fs-md)}
-  .gets{font-size:var(--fs-md);line-height:1.55;color:var(--muted);margin:0 0 6px}.gets b{color:var(--ink);font-weight:500}
-  .note{font-size:var(--fs-sm);line-height:1.5;color:var(--faint);margin-top:16px}.pcard .note a{white-space:nowrap;margin-right:12px;display:inline-flex;align-items:center;min-height:24px}.note a{white-space:nowrap}
-  .err{color:var(--bad);font-size:var(--fs-md);margin-top:8px;min-height:18px}
-  .trust{display:flex;gap:20px;flex-wrap:wrap;color:var(--muted);font-size:var(--fs-md);margin-top:16px}
-  .trust span{display:inline-flex;gap:7px;align-items:center;white-space:nowrap}
-  .mon-offer{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px 20px;margin-top:18px;padding:14px 18px;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card)}
+  .gets{font-size:var(--fs-md);line-height:1.55;color:var(--muted);margin:0 0 var(--sp-1)}.gets b{color:var(--ink);font-weight:500}
+  .note{font-size:var(--fs-sm);line-height:1.5;color:var(--faint);margin-top:var(--sp-4)}.pcard .note a{white-space:nowrap;margin-right:var(--sp-3);display:inline-flex;align-items:center;min-height:24px}.note a{white-space:nowrap}
+  .err{color:var(--bad);font-size:var(--fs-md);margin-top:var(--sp-2);min-height:18px}
+  .trust{display:flex;gap:var(--sp-4h);flex-wrap:wrap;color:var(--muted);font-size:var(--fs-md);margin-top:var(--sp-4)}
+  .trust span{display:inline-flex;gap:var(--sp-2);align-items:center;white-space:nowrap}
+  .mon-offer{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--sp-3) var(--sp-4h);margin-top:var(--sp-4h);padding:var(--sp-3h) var(--sp-4h);border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card)}
   .mon-offer p{flex:1 1 380px;margin:0;font-size:var(--fs-md);line-height:1.5;color:var(--muted);text-wrap:balance}
-  .note-items{display:block;text-wrap:balance}.note-items>span{white-space:nowrap}${sepRowCss(".note-items", 8, { balance: true })}.mon-offer b{color:var(--ink);font-weight:600}.dot{width:5px;height:5px;border-radius:50%;background:var(--accent)}
-  .report{background:var(--card);border:1px solid var(--hairline);border-radius:var(--radius);padding:34px 38px;margin-top:24px}
-  .report h1{font-weight:800;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.02em;margin:0 0 6px;color:var(--ink)}.report h2{font-weight:700;font-size:var(--fs-xl);letter-spacing:-.02em;margin:28px 0 8px;color:var(--ink)}.report h3{font-weight:600;font-size:var(--fs-lg);margin:20px 0 6px;color:var(--ink)}
-  .report p{color:var(--muted);margin:0 0 14px;line-height:1.65}.report a{word-break:break-word;color:var(--accent)}
+  .note-items{display:block;text-wrap:balance}.note-items>span{white-space:nowrap}${sepRowCss(".note-items", 8, { balance: true })}@media (max-width:600px){.note-items>span{display:block;white-space:normal;margin:0;padding-left:0}.note-items>span::before{content:none}}.mon-offer b{color:var(--ink);font-weight:600}.dot{width:5px;height:5px;border-radius:50%;background:var(--accent)}
+  .report{background:var(--card);border:1px solid var(--hairline);border-radius:var(--radius);padding:var(--sp-6) var(--sp-7);margin-top:var(--sp-5)}
+  .report h1{font-weight:800;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.02em;margin:0 0 var(--sp-1);color:var(--ink)}.report h2{font-weight:700;font-size:var(--fs-xl);letter-spacing:-.02em;margin:var(--sp-6) 0 var(--sp-2);color:var(--ink)}.report h3{font-weight:600;font-size:var(--fs-lg);margin:var(--sp-4h) 0 var(--sp-1);color:var(--ink)}
+  .report p{color:var(--muted);margin:0 0 var(--sp-3h);line-height:1.65}.report a{word-break:break-word;color:var(--accent)}
   .report ol,.report ul{color:var(--muted);line-height:1.6}
   .cite{font-family:var(--font-mono);font-size:var(--fs-xs);font-weight:500;color:var(--accent);vertical-align:super}
   @keyframes sp{to{transform:rotate(360deg)}}
-  .spin{display:inline-block;width:16px;height:16px;border:2px solid var(--dash);border-top-color:var(--ink);border-radius:50%;animation:sp var(--dur-spin) linear infinite;vertical-align:-3px;margin-right:8px}
-  .status{background:var(--card);border:1px solid var(--hairline);border-radius:var(--radius);padding:44px 34px;text-align:center;margin-top:24px}
-  .status h1{font-weight:800;font-size:var(--fs-xl);letter-spacing:-.02em;margin:0 0 10px;color:var(--ink)}.status h2{font-weight:700;font-size:var(--fs-xl);letter-spacing:-.02em;margin:0 0 10px;color:var(--ink)}.status p{color:var(--muted);max-width:460px;margin:0 auto 8px;line-height:1.55}
-  .report-actions{display:flex;gap:10px;align-items:center;margin:22px 0 4px;flex-wrap:wrap}
-  /* Below a wide screen the actions fill their rows, so a row of one is a full-width action, never one left stranded. */
-  @media (max-width:900px){.report-actions>*{flex:1 1 auto;justify-content:center}}
+  .spin{display:inline-block;width:16px;height:16px;border:2px solid var(--dash);border-top-color:var(--ink);border-radius:50%;animation:sp var(--dur-spin) linear infinite;vertical-align:-3px;margin-right:var(--sp-2)}
+  .status{background:var(--card);border:1px solid var(--hairline);border-radius:var(--radius);padding:var(--sp-7) var(--sp-6);text-align:center;margin-top:var(--sp-5)}
+  .status h1{font-weight:800;font-size:var(--fs-xl);letter-spacing:-.02em;margin:0 0 var(--sp-2);color:var(--ink)}.status h2{font-weight:700;font-size:var(--fs-xl);letter-spacing:-.02em;margin:0 0 var(--sp-2);color:var(--ink)}.status p{color:var(--muted);max-width:460px;margin:0 auto var(--sp-2);line-height:1.55}
+  .report-actions{display:flex;gap:var(--sp-2);align-items:center;margin:var(--sp-5) 0 var(--sp-1);flex-wrap:wrap}
+  /* The actions fill their rows at every width, so a row of one is a full-width action, never one left stranded. */
+  .report-actions>*{flex:1 1 auto;justify-content:center}
   .dl-csv>span{white-space:nowrap}
-  @media (max-width:600px){.report h1{font-size:var(--fs-2xl)}.dl-csv:has(>.dl-verb){display:inline-flex}.dl-csv:not(:has(>.dl-verb)){display:inline-flex;flex-direction:column;align-items:flex-start;text-align:left}.dl-csv>.dl-verb{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}.report{padding:22px 18px}.report ol,.report ul{padding-left:22px}}
-  .keep-hint{color:var(--muted);font-size:var(--fs-sm);margin-top:8px;line-height:1.5}
+  @media (max-width:600px){.report h1{font-size:var(--fs-2xl)}.dl-csv:has(>.dl-verb){display:inline-flex}.dl-csv:not(:has(>.dl-verb)){display:inline-flex;flex-direction:column;align-items:flex-start;text-align:left}.dl-csv>.dl-verb{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}.report{padding:var(--sp-5) var(--sp-4h)}.report ol,.report ul{padding-left:var(--sp-5)}}
+  .keep-hint{color:var(--muted);font-size:var(--fs-sm);margin-top:var(--sp-2);line-height:1.5}
 ${PAGE_HEAD_CSS}
   /* The document's own title prints in its letterhead; on a page with a page head it is shown only on paper. */
   .rpt-title-print{display:none}
-  .keep-hint ul{margin:6px 0 0;padding-left:18px}
-  .rpt-head{border-bottom:1px solid var(--ink);padding-bottom:18px;margin-bottom:26px}
-  .rpt-brand{display:flex;align-items:baseline;gap:9px;font-family:var(--font-mono);margin-bottom:14px}
+  .keep-hint ul{margin:var(--sp-1) 0 0;padding-left:var(--sp-4h)}
+  .rpt-head{border-bottom:1px solid var(--ink);padding-bottom:var(--sp-4h);margin-bottom:var(--sp-5)}
+  .rpt-brand{display:flex;align-items:baseline;gap:var(--sp-2);font-family:var(--font-mono);margin-bottom:var(--sp-3h)}
   .rpt-brand .n{font-weight:500;color:var(--ink);font-size:var(--fs-base)}.rpt-brand .s{font-size:var(--fs-2xs);letter-spacing:.16em;text-transform:uppercase;color:var(--faint)}
   .rpt-title{font-weight:500;font-size:var(--fs-3xl);letter-spacing:-.03em;line-height:1.08;margin:0;color:var(--ink);text-wrap:balance}
-  .rpt-rest{margin-top:26px;border-top:1px solid var(--hairline)}
+  .rpt-rest{margin-top:var(--sp-5);border-top:1px solid var(--hairline)}
   /* The disclosure mark sits in the summary's own padding, so the label's two words per line
      balance in the width it really has (a list-item marker takes room the box does not show). */
   .rpt-rest>summary{cursor:pointer;padding:var(--sp-3) 0 var(--sp-3) 1.25em;min-height:44px;font-weight:600;color:var(--accent);list-style:none;position:relative}
@@ -138,13 +139,13 @@ ${PAGE_HEAD_CSS}
   .rpt-rest>summary::before{content:"\\25B8";position:absolute;left:0;transition:transform var(--dur-fast) ease}.rpt-rest[open]>summary::before{transform:rotate(90deg)}
   .cite-run{white-space:nowrap}
   @media (max-width:600px){.cite-run{white-space:normal}.cite-gap::after{content:"\\200b"}}
-  .report .rpt-note{font-size:var(--fs-sm);line-height:1.5;color:var(--muted);margin:12px 0 0;max-width:76ch}.report .rpt-note+.rpt-note{margin-top:4px}
-  .rpt-meta{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-top:10px;display:flex;flex-wrap:wrap;row-gap:2px}.rpt-meta>span{white-space:nowrap}${sepRowCss(".rpt-meta", 8)}
-  .upsell{border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card);padding:24px 26px;margin-top:24px;box-shadow:inset 0 1px 0 var(--card-inset)}
-  .upsell .k{font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.14em;text-transform:uppercase;color:var(--faint);margin-bottom:8px}
+  .report .rpt-note{font-size:var(--fs-sm);line-height:1.5;color:var(--muted);margin:var(--sp-3) 0 0;max-width:var(--measure)}.report .rpt-note+.rpt-note{margin-top:var(--sp-1)}
+  .rpt-meta{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-top:var(--sp-2);display:flex;flex-wrap:wrap;row-gap:var(--sp-0h)}.rpt-meta>span{white-space:nowrap}${sepRowCss(".rpt-meta", 8)}
+  .upsell{border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card);padding:var(--sp-5) var(--sp-5);margin-top:var(--sp-5);box-shadow:inset 0 1px 0 var(--card-inset)}
+  .upsell .k{font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.14em;text-transform:uppercase;color:var(--faint);margin-bottom:var(--sp-2)}
   .upsell h3{font-weight:600;font-size:var(--fs-xl);letter-spacing:-.02em;margin:0;color:var(--ink)}
-  .upsell p{color:var(--muted);font-size:var(--fs-base);line-height:1.5;margin:8px 0 16px;font-weight:300}
-  .upsell .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .upsell p{color:var(--muted);font-size:var(--fs-base);line-height:1.5;margin:var(--sp-2) 0 var(--sp-4);font-weight:300}
+  .upsell .row{display:flex;gap:var(--sp-2);align-items:center;flex-wrap:wrap}
   /* design-tokens: literal-start (print: paper is always white, whatever the screen theme) */
   @media print{
     @page{margin:18mm 16mm}
@@ -188,32 +189,32 @@ export function humanReportsPage(baseUrl) {
   // no price anywhere until the Stripe page, which is the worst place to learn
   // one. `data-price` also lets the tier buttons update it without a reload.
   const usd = (cents) => (cents % 100 === 0 ? `$${cents / 100}` : `$${(cents / 100).toFixed(2)}`);
-  const buyBtn = (kind, key, label) => `<button type="submit" class="btn btn-primary" style="width:100%;justify-content:center;margin-top:12px" data-buy="${esc(kind)}" data-price-for="${esc(kind)}">${esc(label)} <span class="bprice">${usd(R[key].price)}</span></button>`;
+  const buyBtn = (kind, key, label) => `<button type="submit" class="btn btn-primary" style="width:100%;justify-content:center;margin-top:var(--sp-3)" data-buy="${esc(kind)}" data-price-for="${esc(kind)}">${esc(label)} <span class="bprice">${usd(R[key].price)}</span></button>`;
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Reports", "/reports"]]);
   const body = `
 <div class="wrap ml-col">
   ${crumbs.nav}
-  <div id="checkout-note" hidden class="note" style="margin:0 0 18px;padding:12px 16px;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card);">
+  <div id="checkout-note" hidden class="note" style="margin:0 0 var(--sp-4h);padding:var(--sp-3) var(--sp-4);border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card);">
     Checkout canceled, the card was not charged. Pick a report below whenever you are ready. Every price is on its button.
   </div>
   <section class="hero">
     <div class="eyebrow eyebrow-tags"><span>one price per report</span></div>
     <h1 class="ml-h1-display">Cited reports</h1>
-    <p class="lede">Research, company due diligence, 13F breakdowns and domain audits from live data, cited to their sources. <span style="display:block">Ready in ${REPORT_TURNAROUND}. <b>Pay once by card, nothing recurring.</b></span></p>
+    <p class="lede"><span class="lede-a">Research, company due diligence, 13F breakdowns and domain audits from live data, cited to their sources.</span> <span class="lede-b">Ready in ${REPORT_TURNAROUND}. <b>Pay once by card, nothing recurring.</b></span></p>
     <div class="trust"><span><span class="dot"></span> Auto-refunded if a report fails</span><span><span class="dot"></span> Secure card checkout</span><span><span class="dot"></span> PDF and data tables</span></div>
-    <p class="note" id="model-note" style="margin-top:12px;max-width:none;">${esc(REPORT_MODEL_NOTE)}</p>
+    <p class="note" id="model-note" style="margin-top:var(--sp-3);max-width:none;">${esc(REPORT_MODEL_NOTE)}</p>
     ${monitorSalesEnabled() ? `<div class="mon-offer"><p><b>Need it again when something changes?</b> A monitor watches one target and re-runs the report when the facts move. ${esc(monitorPriceLabel())}, cancel anytime.</p><a class="btn btn-secondary btn-sm" href="/monitors">See monitors →</a></div>` : ""}
-    <div class="samples-strip" style="margin-top:18px;padding:14px 16px;border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);">
-    <div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.08em;text-transform:uppercase;color:var(--faint);margin-bottom:8px;">read a real one first</div>
+    <div class="samples-strip" style="margin-top:var(--sp-4h);padding:var(--sp-3h) var(--sp-4);border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);">
+    <div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.08em;text-transform:uppercase;color:var(--faint);margin-bottom:var(--sp-2);">read a real one first</div>
     <ul class="samples-list">${Object.values(SAMPLES).map((x) => `<li><a href="/reports/sample/${esc(x.product)}" title="${esc(`${x.label}: ${x.input}`)}"><b>${esc(x.label)}:</b> ${esc(shortInput(x.input))}</a></li>`).join("")}</ul>
   </div>
 </section>
   <section>
     <h2 class="sr-section">Every report you can buy</h2>
-    <p class="note" style="margin:0 0 16px;">Card prices include payment processing. An agent paying per call over x402 or MPP pays the tool's own price instead. Both buy the same report.</p>
+    <p class="note" style="margin:0 0 var(--sp-4);">Card prices include payment processing. An agent paying per call over x402 or MPP pays the tool's own price instead. Both buy the same report.</p>
     ${NO_SCRIPT_CHECKOUT}
-    <div class="products">
-      <div class="pcard receipt" data-kind="research">
+    <div class="products ml-grid ml-grid-2">
+      <div class="pcard ml-card receipt" data-kind="research">
         <div class="k">Deep research</div>
         <h3>Ask a hard question</h3>
         <p>Multiple live web searches, ranked sources, a cited report on whatever you ask.</p>
@@ -221,9 +222,9 @@ export function humanReportsPage(baseUrl) {
         <div class="gets"><b>What you get:</b> a cited answer and the ranked sources with links, delivered in ${REPORT_TURNAROUND}.</div>
         ${cardError("research")}
         ${buyBtn("research", "research", "Get report")}</form>
-        <div class="note" style="margin-top:10px;">${sampleLink("research")}<a href="/tools/research" style="color:var(--muted);">Sample output + API docs →</a></div>
+        <div class="note" style="margin-top:var(--sp-2);">${sampleLink("research")}<a href="/tools/research" style="color:var(--muted);">Sample output + API docs →</a></div>
       </div>
-      <div class="pcard receipt" data-kind="dossier">
+      <div class="pcard ml-card receipt" data-kind="dossier">
         <div class="k">Due-diligence dossier</div>
         <h3>Everything on a public company</h3>
         <p>SEC filings, insider filings, financials and red flags, each one cited to the filing it came from.</p>
@@ -231,9 +232,9 @@ export function humanReportsPage(baseUrl) {
         <div class="gets"><b>What you get:</b> business, financials, filings, insider activity and red flags, every figure cited to the filing, plus the financial tables.</div>
         ${cardError("dossier")}
         ${buyBtn("dossier", "dossier", "Get dossier")}</form>
-        <div class="note" style="margin-top:10px;">${sampleLink("dossier")}<a href="/tools/dossier" style="color:var(--muted);">Sample output + API docs →</a></div>
+        <div class="note" style="margin-top:var(--sp-2);">${sampleLink("dossier")}<a href="/tools/dossier" style="color:var(--muted);">Sample output + API docs →</a></div>
       </div>
-      <div class="pcard receipt" data-kind="filing">
+      <div class="pcard ml-card receipt" data-kind="filing">
         <div class="k">SEC filing report</div>
         <h3>What did they just file</h3>
         <p>The company's newest SEC filings, with the document itself read and explained, cited to the filing.</p>
@@ -241,9 +242,9 @@ export function humanReportsPage(baseUrl) {
         <div class="gets"><b>What you get:</b> the newest 10-K, 10-Q or 8-K read for you: what changed, what the numbers say, what the notes disclose, cited to the document.</div>
         ${cardError("filing")}
         ${buyBtn("filing", "filing-report", "Get the report")}</form>
-        <div class="note" style="margin-top:10px;">${sampleLink("filing-report")}<a href="/tools/filing-report" style="color:var(--muted);">Sample output + API docs →</a></div>
+        <div class="note" style="margin-top:var(--sp-2);">${sampleLink("filing-report")}<a href="/tools/filing-report" style="color:var(--muted);">Sample output + API docs →</a></div>
       </div>
-      <div class="pcard receipt" data-kind="ticker">
+      <div class="pcard ml-card receipt" data-kind="ticker">
         <div class="k">Ticker pack</div>
         <h3>One ticker, the whole picture</h3>
         <p>Company dossier, recent SEC filings, insider buying and selling, and its 5%+ holders from Schedule 13D/13G, in one cited report.</p>
@@ -251,10 +252,10 @@ export function humanReportsPage(baseUrl) {
         <div class="gets"><b>What you get:</b> the dossier, the insider-flow report and the 5%+ holders (Schedule 13D/13G) in one bundle.</div>
         ${cardError("ticker")}
         ${buyBtn("ticker", "ticker-pack", "Get the pack")}</form>
-        <div class="note" style="margin-top:10px;">${sampleLink("ticker-pack")}<a href="/tools/ticker-pack" style="color:var(--muted);">Sample output + API docs →</a></div>
+        <div class="note" style="margin-top:var(--sp-2);">${sampleLink("ticker-pack")}<a href="/tools/ticker-pack" style="color:var(--muted);">Sample output + API docs →</a></div>
       </div>
 ${R["token-brief"] ? `
-      <div class="pcard receipt" data-kind="token">
+      <div class="pcard ml-card receipt" data-kind="token">
         <div class="k">Token due diligence</div>
         <h3>Solana token on-chain facts</h3>
         <p>Mint and freeze authority, LP lock, holder concentration, liquidity and each named fact found, each cited from on-chain sources.</p>
@@ -262,9 +263,9 @@ ${R["token-brief"] ? `
         <div class="gets"><b>What you get:</b> on-chain facts, not a rating: authorities, liquidity, holder concentration, trading flow and each named fact found, cited on-chain. Not investment advice.</div>
         ${cardError("token")}
         ${buyBtn("token", "token-brief", "Get the brief")}</form>
-        <div class="note" style="margin-top:10px;">${sampleLink("token-brief")}<a href="/tools/token-brief" style="color:var(--muted);">Sample output + API docs →</a></div>
+        <div class="note" style="margin-top:var(--sp-2);">${sampleLink("token-brief")}<a href="/tools/token-brief" style="color:var(--muted);">Sample output + API docs →</a></div>
       </div>
-` : ""}      <div class="pcard receipt" data-kind="fund">
+` : ""}      <div class="pcard ml-card receipt" data-kind="fund">
         <div class="k">Fund tracker</div>
         <h3>A fund's 13F holdings</h3>
         <p>What a fund holds, and what it bought, added, trimmed and exited last quarter, from SEC 13F filings, cited.</p>
@@ -272,9 +273,9 @@ ${R["token-brief"] ? `
         <div class="gets"><b>What you get:</b> the top holdings, what the fund bought, added, trimmed and exited last quarter, with the full 13F table to download.</div>
         ${cardError("fund")}
         ${buyBtn("fund", "fund-report", "Get report")}</form>
-        <div class="note" style="margin-top:10px;">${sampleLink("fund-report")}<a href="/tools/fund-report" style="color:var(--muted);">Sample output + API docs →</a></div>
+        <div class="note" style="margin-top:var(--sp-2);">${sampleLink("fund-report")}<a href="/tools/fund-report" style="color:var(--muted);">Sample output + API docs →</a></div>
       </div>
-      <div class="pcard receipt" data-kind="insider">
+      <div class="pcard ml-card receipt" data-kind="insider">
         <div class="k">Insider flow</div>
         <h3>Who's buying, who's selling</h3>
         <p>The newest Form 4 filings against a company (up to ${INSIDER_MAX_FILINGS}, last ${INSIDER_DEFAULT_DAYS} days) with the actual transactions parsed: open-market buys and sales by insider, awards and exercises set apart, a grounded signal read. SEC EDGAR, cited.</p>
@@ -282,9 +283,9 @@ ${R["token-brief"] ? `
         <div class="gets"><b>What you get:</b> each Form 4 read parsed: who bought and sold on the open market, awards and exercises set apart, a net-flow read, the transactions table.</div>
         ${cardError("insider")}
         ${buyBtn("insider", "insider-report", "Get report")}</form>
-        <div class="note" style="margin-top:10px;">${sampleLink("insider-report")}<a href="/tools/insider-report" style="color:var(--muted);">Sample output + API docs →</a></div>
+        <div class="note" style="margin-top:var(--sp-2);">${sampleLink("insider-report")}<a href="/tools/insider-report" style="color:var(--muted);">Sample output + API docs →</a></div>
       </div>
-      <div class="pcard receipt" data-kind="market">
+      <div class="pcard ml-card receipt" data-kind="market">
         <div class="k">Market / competitor brief</div>
         <h3>Who's in the market, and how they differ</h3>
         <p>Market at a glance, the key players and pricing, recent moves, differentiation, risks and a bottom line. Live web research with citations, nothing from memory.</p>
@@ -292,9 +293,9 @@ ${R["token-brief"] ? `
         <div class="gets"><b>What you get:</b> the market, the key players and their pricing, recent moves, differentiation and risks, cited to live sources.</div>
         ${cardError("market")}
         ${buyBtn("market", "market-brief", "Get brief")}</form>
-        <div class="note" style="margin-top:10px;">${sampleLink("market-brief")}<a href="/tools/market-brief" style="color:var(--muted);">Sample output + API docs →</a></div>
+        <div class="note" style="margin-top:var(--sp-2);">${sampleLink("market-brief")}<a href="/tools/market-brief" style="color:var(--muted);">Sample output + API docs →</a></div>
       </div>
-      <div class="pcard receipt" data-kind="linkedin">
+      <div class="pcard ml-card receipt" data-kind="linkedin">
         <div class="k">Professional article</div>
         <h3>A publish-ready article, with images</h3>
         <p>Grounded research with cited sources, three headline options, a hook-first body with facts linked to their sources, key takeaways, a companion post with hashtags, and generated images in the sizes LinkedIn uses: cover 1920x1080, link-share 1200x627, feed square and portrait. Formatted for posting on LinkedIn; not affiliated with LinkedIn.</p>
@@ -302,9 +303,9 @@ ${R["token-brief"] ? `
         <div class="gets"><b>What you get:</b> the article, three headline options, key takeaways, a companion post and cover plus inline images cut to the sizes LinkedIn uses.</div>
         ${cardError("linkedin")}
         ${buyBtn("linkedin", "linkedin-article", "Get the article")}</form>
-        <div class="note" style="margin-top:10px;">${sampleLink("linkedin-article")}<a href="/tools/linkedin-article" style="color:var(--muted);">Sample output + API docs →</a></div>
+        <div class="note" style="margin-top:var(--sp-2);">${sampleLink("linkedin-article")}<a href="/tools/linkedin-article" style="color:var(--muted);">Sample output + API docs →</a></div>
       </div>
-      <div class="pcard receipt" data-kind="recall">
+      <div class="pcard ml-card receipt" data-kind="recall">
         <div class="k">FDA recall report</div>
         <h3>Is it recalled?</h3>
         <p>The newest FDA drug, food and device recall records for a product, brand or ingredient (up to ${RECALL_PER_FEED} per feed): firm, class, reason, status, distribution. Organized and explained, cited to the FDA feeds.</p>
@@ -312,9 +313,9 @@ ${R["token-brief"] ? `
         <div class="gets"><b>What you get:</b> the newest recall records for the product with firm, class, reason, status and distribution, explained, with the FDA rows to download.</div>
         ${cardError("recall")}
         ${buyBtn("recall", "recall-report", "Get report")}</form>
-        <div class="note" style="margin-top:10px;">${sampleLink("recall-report")}<a href="/tools/recall-report" style="color:var(--muted);">Sample output + API docs →</a></div>
+        <div class="note" style="margin-top:var(--sp-2);">${sampleLink("recall-report")}<a href="/tools/recall-report" style="color:var(--muted);">Sample output + API docs →</a></div>
       </div>
-      ${R["contractor-report"] ? `<div class="pcard receipt" data-kind="contractor">
+      ${R["contractor-report"] ? `<div class="pcard ml-card receipt" data-kind="contractor">
         <div class="k">Federal contractor report</div>
         <h3>Who pays this contractor?</h3>
         <p>US federal awards for a company name or UEI: contract obligations by fiscal year, the awarding agencies and the ${CONTRACTOR_TOP_AWARDS} largest contract awards. Written by a language model from USAspending.gov records and cited to them. ${NOT_AFFILIATED}</p>
@@ -322,9 +323,9 @@ ${R["token-brief"] ? `
         <div class="gets"><b>What you get:</b> totals by year and agency, the largest awards and sub-award records with links to each record, and the rows to download. A name can match more than one organization; a UEI is exact. Exclusion records are not included.</div>
         ${cardError("contractor")}
         ${buyBtn("contractor", "contractor-report", "Get report")}</form>
-        <div class="note" style="margin-top:10px;">${sampleLink("contractor-report")}<a href="/tools/contractor-report" style="color:var(--muted);">Sample output + API docs →</a></div>
+        <div class="note" style="margin-top:var(--sp-2);">${sampleLink("contractor-report")}<a href="/tools/contractor-report" style="color:var(--muted);">Sample output + API docs →</a></div>
       </div>` : ""}
-      <div class="pcard receipt" data-kind="domain">
+      <div class="pcard ml-card receipt" data-kind="domain">
         <div class="k">Domain audit</div>
         <h3>Is your domain secure?</h3>
         <p>SPF, DMARC, DKIM, TLS and security headers, one graded report with the exact fixes. Why your mail hits spam, answered.</p>
@@ -332,12 +333,12 @@ ${R["token-brief"] ? `
         <div class="gets"><b>What you get:</b> a letter grade, SPF, DMARC, DKIM, MX, TLS, security headers and the www twin checked live, and a numbered fix list you can act on today.</div>
         ${cardError("domain")}
         ${buyBtn("domain", "domain-audit", "Get audit")}</form>
-        <div class="note" style="margin-top:10px;">${sampleLink("domain-audit")}<a href="/tools/domain-audit" style="color:var(--muted);">Sample output + API docs →</a></div>
+        <div class="note" style="margin-top:var(--sp-2);">${sampleLink("domain-audit")}<a href="/tools/domain-audit" style="color:var(--muted);">Sample output + API docs →</a></div>
       </div>
     </div>
     <p class="note note-items"><span>One-time card charge</span><span>no subscription, no auto-renew</span><span>agents buy the same reports over x402 or MPP in USDC</span>${monitorSalesEnabled() ? '<span><a href="/monitors" style="color:var(--ink);">Monitors</a> re-run one on change</span>' : ""}</p>
     <p class="note">Free SEC filing pages, no card needed:</p>
-    <p class="note note-items" style="margin-top:4px;"><span><a href="/reports/insider" style="color:var(--ink);">insider filings by ticker</a></span><span><a href="/reports/fund" style="color:var(--ink);">13F holdings by fund</a></span><span><a href="/reports/dossier" style="color:var(--ink);">company profiles by ticker</a></span></p>
+    <p class="note note-items" style="margin-top:var(--sp-1);"><span><a href="/reports/insider" style="color:var(--ink);">insider filings by ticker</a></span><span><a href="/reports/fund" style="color:var(--ink);">13F holdings by fund</a></span><span><a href="/reports/dossier" style="color:var(--ink);">company profiles by ticker</a></span></p>
   </section>
 </div>
 ${ledgerFooterCompact()}
@@ -353,7 +354,7 @@ ${ledgerFooterCompact()}
 // Delivery page: polls /api/r/:id (or `api`) and renders the report client-side,
 // or, given the finished `record` (a sample), serves it already drawn by the
 // viewer's own markup function; the script then only wires its buttons.
-const sampleLink = (slug) => { const p = sampleLinkFor(slug); return p ? `<a href="${esc(p)}" style="margin-right:10px;">See a real sample →</a>` : ""; };
+const sampleLink = (slug) => { const p = sampleLinkFor(slug); return p ? `<a href="${esc(p)}" style="margin-right:var(--sp-2);">See a real sample →</a>` : ""; };
 
 // #app reserves a viewport of height while the report loads client-side, so
 // the blocks below it (alert form, note, footer) do not jump when it lands.

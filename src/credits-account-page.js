@@ -10,30 +10,30 @@ import { ACCOUNT_PATH } from "./credits-account.js";
 import { signInLifeWords, lowBalanceWords } from "./credits-figures.js";
 
 export const ACCOUNT_CSS = `
-  .acct-bal{display:grid;grid-template-columns:minmax(0,1fr);gap:18px;margin-top:8px}
-  .acct-card{min-width:0;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card);padding:24px}
-  .acct-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:8px 20px}
+  .acct-bal{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--sp-4h);margin-top:var(--sp-2)}
+  .acct-card{min-width:0;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card);padding:var(--sp-5)}
+  .acct-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:var(--sp-2) var(--sp-4h)}
   .acct-id{font-family:var(--font-mono);font-size:var(--fs-xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);white-space:nowrap}
-  .acct-amt{font-family:var(--font-mono);font-size:var(--fs-3xl);color:var(--ink);letter-spacing:-.02em;font-variant-numeric:tabular-nums;margin:6px 0 2px}
-  .acct-meta{display:flex;flex-wrap:wrap;gap:4px 18px;font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);font-variant-numeric:tabular-nums}
+  .acct-amt{font-family:var(--font-mono);font-size:var(--fs-3xl);color:var(--ink);letter-spacing:-.02em;font-variant-numeric:tabular-nums;margin:var(--sp-1) 0 var(--sp-0h)}
+  .acct-meta{display:flex;flex-wrap:wrap;gap:var(--sp-1) var(--sp-4h);font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);font-variant-numeric:tabular-nums}
   .acct-meta>span{white-space:nowrap}
-  .acct-calls{font-size:var(--fs-md);line-height:1.5;color:var(--muted);margin:2px 0 8px;max-width:72ch}
+  .acct-calls{font-size:var(--fs-md);line-height:1.5;color:var(--muted);margin:var(--sp-0h) 0 var(--sp-2);max-width:var(--measure)}
   .acct-state{font-size:var(--fs-sm);font-weight:500;white-space:nowrap}.acct-state.ok{color:var(--ok)}.acct-state.warn{color:var(--warn)}.acct-state.off{color:var(--faint)}
-  .acct-row{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px;margin-top:18px}
-  .acct-row input{min-height:40px;width:9em;border:1px solid var(--control);border-radius:var(--radius);background:var(--paper);color:var(--ink);font-family:var(--font-mono);font-size:var(--fs-md);padding:0 10px}
-  .acct-row select{min-height:40px;border:1px solid var(--control);border-radius:var(--radius);background:var(--paper);color:var(--ink);font-family:var(--font-body);font-size:var(--fs-md);padding:0 10px}
-  .acct-row label{display:flex;flex-direction:column;gap:6px;font-size:var(--fs-sm);font-weight:500;color:var(--ink)}
-  .acct-check{display:flex!important;flex-direction:row!important;align-items:center;gap:8px;min-height:24px;font-weight:400!important;color:var(--muted)!important}
-  .acct-section{margin-top:22px}
-  .acct-section h3{font-weight:600;font-size:var(--fs-lg);margin:0 0 4px;color:var(--ink)}
-  .acct-section h2,.acct-name{font-weight:700;font-size:var(--fs-lg);line-height:1.3;margin:0 0 4px;color:var(--ink)}
-  .acct-section p{font-size:var(--fs-md);line-height:1.55;color:var(--muted);margin:4px 0 0;max-width:72ch}
-  .acct-key{font-family:var(--font-mono);font-size:var(--fs-sm);background:var(--panel);color:var(--on-panel);padding:14px 16px;border-radius:var(--radius);overflow-wrap:anywhere;user-select:all;margin:12px 0 0}
-  .acct-msg{font-size:var(--fs-md);line-height:1.5;color:var(--muted);margin-top:10px;min-height:0}
+  .acct-row{display:flex;flex-wrap:wrap;align-items:flex-end;gap:var(--sp-2);margin-top:var(--sp-4h)}
+  .acct-row input{min-height:40px;width:9em;border:1px solid var(--control);border-radius:var(--radius);background:var(--paper);color:var(--ink);font-family:var(--font-mono);font-size:var(--fs-md);padding:0 var(--sp-2)}
+  .acct-row select{min-height:40px;border:1px solid var(--control);border-radius:var(--radius);background:var(--paper);color:var(--ink);font-family:var(--font-body);font-size:var(--fs-md);padding:0 var(--sp-2)}
+  .acct-row label{display:flex;flex-direction:column;gap:var(--sp-1);font-size:var(--fs-sm);font-weight:500;color:var(--ink)}
+  .acct-check{display:flex!important;flex-direction:row!important;align-items:center;gap:var(--sp-2);min-height:24px;font-weight:400!important;color:var(--muted)!important}
+  .acct-section{margin-top:var(--sp-5)}
+  .acct-section h3{font-weight:600;font-size:var(--fs-lg);margin:0 0 var(--sp-1);color:var(--ink)}
+  .acct-section h2,.acct-name{font-weight:700;font-size:var(--fs-lg);line-height:1.3;margin:0 0 var(--sp-1);color:var(--ink)}
+  .acct-section p{font-size:var(--fs-md);line-height:1.55;color:var(--muted);margin:var(--sp-1) 0 0;max-width:var(--measure)}
+  .acct-key{font-family:var(--font-mono);font-size:var(--fs-sm);background:var(--panel);color:var(--on-panel);padding:var(--sp-3h) var(--sp-4);border-radius:var(--radius);overflow-wrap:anywhere;user-select:all;margin:var(--sp-3) 0 0}
+  .acct-msg{font-size:var(--fs-md);line-height:1.5;color:var(--muted);margin-top:var(--sp-2);min-height:0}
   .acct-msg.bad{color:var(--bad)}
   .acct-signin{max-width:520px}
-  .acct-signin form{margin-top:4px}
-  @media (max-width:600px){.acct-card{padding:18px}.acct-amt{font-size:var(--fs-2xl)}}
+  .acct-signin form{margin-top:var(--sp-1)}
+  @media (max-width:600px){.acct-card{padding:var(--sp-4h)}.acct-amt{font-size:var(--fs-2xl)}}
 `;
 
 /** A balance's name for a person: the day it was bought (UTC), not its key
@@ -104,11 +104,11 @@ ${ledgerFooterCompact()}
 /** The page the email's sign-in link opens: one button spends the token (a mail scanner's fetch does not). */
 export function creditsVerifyPage(baseUrl, token) {
   const body = `
-<div class="wrap ml-col" style="padding-top:28px;">
+<div class="wrap ml-col" style="padding-top:var(--sp-6);">
   <div class="status">
     <h2>Sign in to your balance</h2>
     <p>This link works once. Press the button to sign in on this device.</p>
-    <form method="post" action="${ACCOUNT_PATH}/verify" style="margin-top:18px">
+    <form method="post" action="${ACCOUNT_PATH}/verify" style="margin-top:var(--sp-4h)">
       <input type="hidden" name="t" value="${esc(token)}">
       <button class="btn btn-primary" type="submit">Sign in</button>
     </form>
@@ -120,7 +120,7 @@ ${ledgerFooterCompact()}`;
 
 export function creditsNoticePage(baseUrl, title, html) {
   const body = `
-<div class="wrap ml-col" style="padding-top:28px;">
+<div class="wrap ml-col" style="padding-top:var(--sp-6);">
   <div class="status"><h2>${esc(title)}</h2>${html}</div>
 </div>
 ${ledgerFooterCompact()}`;
@@ -129,11 +129,11 @@ ${ledgerFooterCompact()}`;
 
 export function creditsNoticeOffPage(baseUrl, keyId, k) {
   const body = `
-<div class="wrap ml-col" style="padding-top:28px;">
+<div class="wrap ml-col" style="padding-top:var(--sp-6);">
   <div class="status">
     <h2>Stop low-balance emails</h2>
     <p>We email you once each time the balance on key <span style="font-family:var(--font-mono)">${esc(keyId)}</span> drops under ${lowBalanceWords()}. Receipts and sign-in links still arrive.</p>
-    <form method="post" action="/credits/low-balance/off" style="margin-top:18px">
+    <form method="post" action="/credits/low-balance/off" style="margin-top:var(--sp-4h)">
       <input type="hidden" name="key" value="${esc(keyId)}"><input type="hidden" name="k" value="${esc(k)}"><input type="hidden" name="confirm" value="1">
       <button class="btn btn-primary" type="submit">Stop these emails</button>
     </form>

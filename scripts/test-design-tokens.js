@@ -276,7 +276,13 @@ function spacingProblems() {
   let allow = {};
   try { allow = JSON.parse(readFileSync(new URL(SPACING_ALLOWLIST_FILE, ROOT), "utf8")); } catch { /* none yet */ }
   const counts = {};
-  for (const rel of pageModules()) { const c = rawSpacingCount(readFileSync(new URL(rel, ROOT), "utf8")); if (c) counts[rel] = c; }
+  // Only lines that speak in tokens count: an email body or a standalone page (LITERAL_FILES, a
+  // "design-tokens: literal" line or region) has no stylesheet to read a var(--sp-*) from.
+  for (const rel of pageModules()) {
+    const lines = readFileSync(new URL(rel, ROOT), "utf8").split("\n"), rules = classify(rel, lines);
+    const c = rawSpacingCount(lines.map((l, i) => (rules[i] === "token" ? l : "")).join("\n"));
+    if (c) counts[rel] = c;
+  }
   if (process.argv.includes("--write-spacing")) {
     writeFileSync(new URL(SPACING_ALLOWLIST_FILE, ROOT), `${JSON.stringify(Object.fromEntries(Object.entries(counts).sort()), null, 1)}\n`);
     console.log(`wrote ${SPACING_ALLOWLIST_FILE}: ${Object.keys(counts).length} modules, ${Object.values(counts).reduce((a, b) => a + b, 0)} raw figures`);

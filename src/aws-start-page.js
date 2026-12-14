@@ -52,40 +52,40 @@ export function awsPurposeOf(def, { describe = (d) => d?.description, max = 180 
 }
 
 const CSS = `
-.aw-wrap{max-width:1180px;margin:0 auto;padding:56px 30px}
-.aw-notice{font-size:var(--fs-xs);color:var(--faint);margin:0 0 14px}
-.aw-wrap h1{font-family:var(--font-body);font-weight:800;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.02em;margin:0 0 16px;text-wrap:balance}
-.aw-wrap h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-2xl);letter-spacing:-.02em;margin:56px 0 14px}
-.aw-wrap h3{font-family:var(--font-body);font-weight:600;font-size:var(--fs-xl);margin:30px 0 8px}
-.aw-lede{font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:76ch;margin:0}
-.aw-wrap p,.aw-wrap li{font-size:var(--fs-prose);line-height:1.6;color:var(--muted);max-width:76ch}
-.aw-wrap p{margin:0 0 14px}
-.aw-wrap ol,.aw-wrap ul{margin:0 0 14px;padding-left:22px}
-.aw-wrap li{margin:0 0 8px}
+.aw-wrap{max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6)}
+.aw-notice{font-size:var(--fs-xs);color:var(--faint);margin:0 0 var(--sp-3h)}
+.aw-wrap h1{font-family:var(--font-body);font-weight:800;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.02em;margin:0 0 var(--sp-4);text-wrap:balance}
+.aw-wrap h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-2xl);letter-spacing:-.02em;margin:var(--sp-8) 0 var(--sp-3h)}
+.aw-wrap h3{font-family:var(--font-body);font-weight:600;font-size:var(--fs-xl);margin:var(--sp-6) 0 var(--sp-2)}
+.aw-lede{font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0}
+.aw-wrap p,.aw-wrap li{font-size:var(--fs-prose);line-height:1.6;color:var(--muted);max-width:var(--measure)}
+.aw-wrap p{margin:0 0 var(--sp-3h)}
+.aw-wrap ol,.aw-wrap ul{margin:0 0 var(--sp-3h);padding-left:var(--sp-5)}
+.aw-wrap li{margin:0 0 var(--sp-2)}
 .aw-wrap b{color:var(--ink);font-weight:600}
 .aw-wrap a{color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent)}
 .aw-wrap code{font-family:var(--font-mono);font-size:var(--fs-code-inline);overflow-wrap:break-word}
-.aw-notice{font-size:var(--fs-base);color:var(--muted);border-left:2px solid var(--hairline);padding:2px 0 2px 12px;margin:0 0 14px;max-width:76ch}
+.aw-notice{font-size:var(--fs-base);color:var(--muted);border-left:2px solid var(--hairline);padding:var(--sp-0h) 0 var(--sp-0h) var(--sp-3);margin:0 0 var(--sp-3h);max-width:var(--measure)}
 .aw-tablewrap{overflow-x:auto;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card)}
 .aw-table{width:100%;border-collapse:collapse;min-width:640px}
 .aw-table caption{text-align:left;padding:0;font-size:0}
-.aw-table th,.aw-table td{text-align:left;vertical-align:top;padding:10px 16px;border-top:1px solid var(--hairline);font-size:var(--fs-md);line-height:1.4}
+.aw-table th,.aw-table td{text-align:left;vertical-align:top;padding:var(--sp-2) var(--sp-4);border-top:1px solid var(--hairline);font-size:var(--fs-md);line-height:1.4}
 .aw-table thead th{border-top:0;font-family:var(--font-mono);font-size:var(--fs-2xs);font-weight:400;letter-spacing:.12em;text-transform:uppercase;color:var(--faint)}
 .aw-table tbody tr:nth-child(even){background:var(--card-zebra)}
 .aw-table tbody th{font-family:var(--font-mono);font-size:var(--fs-sm);font-weight:400;color:var(--ink);white-space:nowrap}
 .aw-table td{color:var(--muted)}
 .aw-table td.aw-price{font-family:var(--font-mono);font-variant-numeric:tabular-nums;color:var(--ink);white-space:nowrap}
-.aw-actions{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin:22px 0 0}
+.aw-actions{display:flex;flex-wrap:wrap;gap:var(--sp-2) var(--sp-4);align-items:center;margin:var(--sp-5) 0 0}
 .aw-wrap .aw-actions a.btn{border-bottom:0;min-height:48px}
 .aw-wrap .aw-actions a.btn-primary{color:var(--btn-fg)}
-.aw-kv{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:8px 18px;margin:0 0 14px;max-width:900px}
+.aw-kv{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:var(--sp-2) var(--sp-4h);margin:0 0 var(--sp-3h);max-width:900px}
 .aw-kv dt{font-size:var(--fs-md);color:var(--ink);font-weight:600}
 .aw-kv dd{margin:0;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);overflow-wrap:anywhere}
 @media (max-width: 600px){
-  .aw-wrap{padding:30px 16px}
+  .aw-wrap{padding:var(--sp-6) var(--sp-4)}
   .aw-wrap h1{font-size:var(--fs-2xl)}
   .aw-kv{grid-template-columns:minmax(0,1fr)}
-  .aw-kv dd{margin-bottom:8px}
+  .aw-kv dd{margin-bottom:var(--sp-2)}
 }
 `;
 
@@ -144,7 +144,7 @@ ${listingUrl ? `<div class="aw-actions"><a class="btn btn-primary" id="aws-listi
   <li><b>Call a tool.</b> Your agent sends its request to <code>${esc(endpoint)}/&lt;tool&gt;</code>. The first answer is <code>402 Payment Required</code> with one x402 offer: scheme <code>exact</code> on network <code>${esc(AWS_NETWORK)}</code>, priced in US dollars, with a quote we sign (its keys are at the JWKS address below).</li>
   <li><b>Get the answer.</b> AgentCore Payments pays the offer and your agent sends the same request again with the payment. The answer is the tool's JSON.</li>
 </ol>
-${request ? `<h3 id="first-call">A first call</h3>\n<p>The first tool in the list, as your agent sends it:</p>\n${codeBlock(`<code>${esc(request)}</code>`, { html: true, label: "The request", style: "margin:0 0 14px" })}\n<p>Sent with no payment, it answers <code>402</code> with the offer; sent again with the payment AgentCore Payments made, it answers <code>200</code> with the tool's JSON.</p>` : ""}
+${request ? `<h3 id="first-call">A first call</h3>\n<p>The first tool in the list, as your agent sends it:</p>\n${codeBlock(`<code>${esc(request)}</code>`, { html: true, label: "The request", style: "margin:0 0 var(--sp-3h)" })}\n<p>Sent with no payment, it answers <code>402</code> with the offer; sent again with the payment AgentCore Payments made, it answers <code>200</code> with the tool's JSON.</p>` : ""}
 
 <h2 id="billing">Billing</h2>
 <ul>

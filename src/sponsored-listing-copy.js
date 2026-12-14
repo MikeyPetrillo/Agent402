@@ -50,14 +50,14 @@ export function withSponsoredDate(html, { env = process.env, today = new Date().
 }
 
 const CSS = `
-.sl-wrap{max-width:760px;margin:0 auto;padding:56px 30px}
-.sl-h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl);line-height:1.02;margin:0 0 14px;color:var(--ink)}
-.sl-updated{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);margin:0 0 32px}
+.sl-wrap{max-width:760px;margin:0 auto;padding:var(--sp-8) var(--sp-6)}
+.sl-h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl);line-height:1.02;margin:0 0 var(--sp-3h);color:var(--ink)}
+.sl-updated{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);margin:0 0 var(--sp-6)}
 .sl-body p,.sl-body li{font-size:var(--fs-prose);line-height:1.6;color:var(--muted)}
-.sl-body p{margin:0 0 14px}
-.sl-body ul,.sl-body ol{margin:0 0 18px;padding:0 0 0 22px}
-.sl-body li{margin-bottom:8px}
-.sl-body h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);margin:32px 0 12px;color:var(--ink)}
+.sl-body p{margin:0 0 var(--sp-3h)}
+.sl-body ul,.sl-body ol{margin:0 0 var(--sp-4h);padding:0 0 0 var(--sp-5)}
+.sl-body li{margin-bottom:var(--sp-2)}
+.sl-body h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);margin:var(--sp-6) 0 var(--sp-3);color:var(--ink)}
 .sl-body a{color:var(--accent)}
 .sl-body b{color:var(--ink);font-weight:600}
 .sl-body code{font-family:var(--font-mono);font-size:var(--fs-sm)}

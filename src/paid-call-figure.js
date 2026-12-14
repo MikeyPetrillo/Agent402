@@ -45,11 +45,11 @@ export const paidCallScript = () => `<script src="${jsSrc("paid-call.js")}" defe
 // one column, the rail runs down the left. Under paid-call.js (.pc-run) a step not yet reached
 // is drawn hollow and faint; without it every step is lit.
 export const PAID_CALL_CSS = `
-.pc{margin:0;padding:22px 20px 6px;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card)}
-.pc-track{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));row-gap:6px}
-.pc-step{display:flex;flex-direction:column;align-items:flex-start;gap:6px;min-width:0;padding:0 14px 16px 0}
-.pc-rail{display:flex;align-items:center;align-self:stretch;height:24px;margin-bottom:4px}
-.pc-rail::after{content:"";flex:1;height:1px;margin-left:10px;background:var(--accent);transition:background-color var(--dur-base) var(--ease-out)}
+.pc{margin:0;padding:var(--sp-5) var(--sp-4h) var(--sp-1);border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card)}
+.pc-track{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));row-gap:var(--sp-1)}
+.pc-step{display:flex;flex-direction:column;align-items:flex-start;gap:var(--sp-1);min-width:0;padding:0 var(--sp-3h) var(--sp-4) 0}
+.pc-rail{display:flex;align-items:center;align-self:stretch;height:24px;margin-bottom:var(--sp-1)}
+.pc-rail::after{content:"";flex:1;height:1px;margin-left:var(--sp-2);background:var(--accent);transition:background-color var(--dur-base) var(--ease-out)}
 .pc-step:nth-child(3n) .pc-rail::after,.pc-step:last-child .pc-rail::after{visibility:hidden}
 .pc-dot{position:relative;flex:none;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:50%;border:1.5px solid var(--accent);background:var(--accent);color:var(--on-accent);font-family:var(--font-mono);font-size:var(--fs-2xs);font-variant-numeric:tabular-nums;transition:background-color var(--dur-base) var(--ease-out),border-color var(--dur-base) var(--ease-out),color var(--dur-base) var(--ease-out)}
 .pc-dot::after{content:"";position:absolute;inset:-6px;border-radius:50%;border:1.5px solid var(--accent);opacity:0;transform:scale(.6);transition:opacity var(--dur-base-exit) var(--ease-in),transform var(--dur-base-exit) var(--ease-in)}
@@ -68,12 +68,12 @@ export const PAID_CALL_CSS = `
 .pc-step:last-child .pc-rail::after{visibility:hidden}
 }
 @media (max-width:640px){
-.pc{padding:18px 16px 4px}
+.pc{padding:var(--sp-4h) var(--sp-4) var(--sp-1)}
 .pc-track{grid-template-columns:minmax(0,1fr);row-gap:0}
-.pc-step{display:grid;grid-template-columns:24px minmax(0,1fr);column-gap:12px;row-gap:4px;align-items:start;padding:0 0 14px}
+.pc-step{display:grid;grid-template-columns:24px minmax(0,1fr);column-gap:var(--sp-3);row-gap:var(--sp-1);align-items:start;padding:0 0 var(--sp-3h)}
 .pc-step>.pc-k,.pc-step>.pc-v,.pc-step>.pc-m{grid-column:2}
 .pc-rail{grid-column:1;grid-row:1/span 3;flex-direction:column;height:auto;margin:0}
-.pc-rail::after{width:1px;height:auto;min-height:12px;margin:6px 0 -14px}
+.pc-rail::after{width:1px;height:auto;min-height:12px;margin:var(--sp-1) 0 -14px}
 .pc-step:nth-child(3n) .pc-rail::after{visibility:visible}
 .pc-step:last-child .pc-rail::after{visibility:hidden}
 }

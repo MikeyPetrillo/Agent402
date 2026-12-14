@@ -46,11 +46,11 @@
     while(catsEl.firstChild)catsEl.removeChild(catsEl.firstChild);
     var cats={};
     endpoints.forEach(function(e){cats[e.category]=true;});
-    var allBtn=el('button','ae-cat-btn active','All');
+    var allBtn=el('button','btn btn-secondary btn-sm ae-cat-btn active','All');
     allBtn.setAttribute('data-cat','all');
     catsEl.appendChild(allBtn);
     Object.keys(cats).sort().forEach(function(c){
-      var btn=el('button','ae-cat-btn',c);
+      var btn=el('button','btn btn-secondary btn-sm ae-cat-btn',c);
       btn.setAttribute('data-cat',c);
       catsEl.appendChild(btn);
     });

@@ -155,17 +155,17 @@ sessions and the skill packs built on them. When you use them:</p>
 `;
 
   const extraCss = `
-.tm-wrap{max-width:760px;margin:0 auto;padding:56px 30px}
-.tm-updated{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);margin:0 0 32px}
+.tm-wrap{max-width:760px;margin:0 auto;padding:var(--sp-8) var(--sp-6)}
+.tm-updated{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);margin:0 0 var(--sp-6)}
 .tm-body p,.tm-body li{font-size:var(--fs-prose);line-height:1.6;color:var(--muted)}
-.tm-body p{margin:0 0 14px}
-.tm-body ul{margin:0 0 18px;padding:0 0 0 22px}
-.tm-body li{margin-bottom:8px}
-.tm-body h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin:36px 0 14px;color:var(--ink)}
+.tm-body p{margin:0 0 var(--sp-3h)}
+.tm-body ul{margin:0 0 var(--sp-4h);padding:0 0 0 var(--sp-5)}
+.tm-body li{margin-bottom:var(--sp-2)}
+.tm-body h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin:var(--sp-7) 0 var(--sp-3h);color:var(--ink)}
 .tm-body a{color:var(--accent);text-decoration:none}
 .tm-body a:hover{text-decoration:underline}
 .tm-body b,.tm-body strong{color:var(--ink);font-weight:600}
-.tm-body code{font-family:var(--font-mono);font-size:var(--fs-sm);background:var(--panel);color:var(--on-panel);padding:2px 7px;border:1px solid var(--hairline)}
+.tm-body code{font-family:var(--font-mono);font-size:var(--fs-sm);background:var(--panel);color:var(--on-panel);padding:var(--sp-0h) var(--sp-2);border:1px solid var(--hairline)}
 @media(max-width:600px){.tm-body h2{font-size:var(--fs-2xl)}}
 `;
 

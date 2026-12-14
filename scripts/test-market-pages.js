@@ -107,7 +107,7 @@ for (const c of NEW_CHAINS) {
   // for the other six rails, so a blanket absence check would be wrong.
   ok(html.includes('"asset"</span>: "&lt;USDG token contract address&gt;"'), "robinhood: 402 accept sample names the USDG contract address, not a bare symbol");
   const manifestIdx = html.indexOf("RAIL MANIFEST");
-  const manifestBlock = html.slice(manifestIdx, manifestIdx + 1200); // widened for the wires row (x402 + MPP)
+  const manifestBlock = html.slice(manifestIdx, manifestIdx + 1600); // widened for the wires row (x402 + MPP) and the spacing tokens
   ok(manifestBlock.includes("USDG") && !manifestBlock.includes("USDC"), "robinhood: rail manifest asset row reads USDG, never USDC");
 }
 

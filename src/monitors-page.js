@@ -17,12 +17,12 @@ const CAP_NOTE = `Each monitor delivers up to ${MAX_FULL_PER_SUB_30D} full repor
 // The renewal line under each Subscribe button and the "Already subscribed?"
 // form. Page-local rules, tokens only.
 const MONITORS_CSS = `
-  .pcard p.renew{font-size:var(--fs-sm);line-height:1.5;color:var(--faint);margin:10px 0 0;font-weight:400}
+  .pcard p.renew{font-size:var(--fs-sm);line-height:1.5;color:var(--faint);margin:var(--sp-2) 0 0;font-weight:400}
   .pcard p.renew a{color:var(--ink)}
-  .manage{margin:56px 0 0;padding:24px;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card)}
-  .manage h2{font-weight:700;font-size:var(--fs-xl);letter-spacing:-.02em;margin:0 0 8px;color:var(--ink)}
-  .manage p{color:var(--muted);font-size:var(--fs-base);line-height:1.5;margin:0 0 14px;max-width:76ch}
-  .manage .field{max-width:560px;margin-bottom:8px}
+  .manage{margin:var(--sp-8) 0 0;padding:var(--sp-5);border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card)}
+  .manage h2{font-weight:700;font-size:var(--fs-xl);letter-spacing:-.02em;margin:0 0 var(--sp-2);color:var(--ink)}
+  .manage p{color:var(--muted);font-size:var(--fs-base);line-height:1.5;margin:0 0 var(--sp-3h);max-width:var(--measure)}
+  .manage .field{max-width:560px;margin-bottom:var(--sp-2)}
   .manage .field input{font-size:var(--fs-base)}
   .manage .msg{color:var(--muted);font-size:var(--fs-md);min-height:18px;margin:0}
 `;
@@ -44,10 +44,10 @@ export function monitorsPage(baseUrl = "https://agent402.tools", prefill = null,
   const wanted = prefill && Object.hasOwn(MONITOR_PRODUCTS, String(prefill.product || "")) ? String(prefill.product) : null;
   const wantedTarget = wanted ? String(prefill.target ?? "").trim().slice(0, 200) : "";
   const cards = Object.entries(MONITOR_PRODUCTS).map(([key, p]) => `
-    <div class="pcard${key === wanted ? " sel" : ""}" data-product="${esc(key)}"${key === wanted ? ' id="prefilled"' : ""}>
+    <div class="pcard ml-card${key === wanted ? " sel" : ""}" data-product="${esc(key)}"${key === wanted ? ' id="prefilled"' : ""}>
       <div class="k">${esc(p.kind)} monitor</div>
       <h3>${esc(p.label)}</h3>
-      <div style="font-family:var(--font-mono);font-size:var(--fs-xl);color:var(--ink);margin:6px 0 8px;">$${(p.price / 100).toFixed(0)}<span style="font-size:var(--fs-xs);color:var(--faint);letter-spacing:.04em;"> / month</span></div>
+      <div style="font-family:var(--font-mono);font-size:var(--fs-xl);color:var(--ink);margin:var(--sp-1) 0 var(--sp-2);">$${(p.price / 100).toFixed(0)}<span style="font-size:var(--fs-xs);color:var(--faint);letter-spacing:.04em;"> / month</span></div>
       <p>${esc(p.blurb)}</p>
       <form class="pcard-form" data-product="${esc(key)}" novalidate>${cardField(key, p.inputLabel.charAt(0).toUpperCase() + p.inputLabel.slice(1), "", key === wanted && wantedTarget ? { value: wantedTarget, autofocus: true } : {})}
       ${cardError(key)}
@@ -74,9 +74,9 @@ export function monitorsPage(baseUrl = "https://agent402.tools", prefill = null,
   <section>
     <h2 class="sr-section">Every monitor you can subscribe to</h2>
     ${NO_SCRIPT_CHECKOUT}
-    <div class="products">${cards}</div>
+    <div class="products ml-grid ml-grid-2">${cards}</div>
     <p class="note">${esc(CAP_NOTE)}</p>
-    <p class="note">Monthly subscription · card via Stripe${wallet ? ` or a wallet over MPP (<a href="#wallet" style="color:var(--ink);">subscribe with a wallet</a>)` : ""} · cancel anytime from the link in your email · one-off reports at <a href="/reports" style="color:var(--ink);">/reports</a></p>
+    <p class="note"><span class="ml-item">Monthly subscription</span> · ${wallet ? `card via Stripe or a wallet over MPP (<a href="#wallet" style="color:var(--ink);">subscribe with a wallet</a>)` : `<span class="ml-item">card via Stripe</span>`} · <span class="ml-item">cancel anytime from the link in your email</span> · <span class="ml-item">one-off reports at <a href="/reports" style="color:var(--ink);">/reports</a></span></p>
   </section>${walletSection}
   <section class="manage" id="manage">
     <h2>Already subscribed? Manage or cancel</h2>
@@ -136,7 +136,7 @@ ${ledgerFooterCompact()}
 // script draws, so the buyer sees the terms they agreed to beside the
 // manage-or-cancel link. Tokens only.
 const THANKS_CSS = `
-  .renew-after{font-size:var(--fs-sm);line-height:1.5;color:var(--faint);margin:18px 0 0;max-width:76ch}
+  .renew-after{font-size:var(--fs-sm);line-height:1.5;color:var(--faint);margin:var(--sp-4h) 0 0;max-width:var(--measure)}
   .renew-after a{color:var(--ink)}
 `;
 export function monitorThanksPage(sessionId, baseUrl = "https://agent402.tools") {

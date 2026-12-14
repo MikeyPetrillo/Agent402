@@ -169,23 +169,23 @@ export function crawlerPage(baseUrl, { unpaidQuoteBudget = unpaidQuoteBudgetPerH
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Crawler", "/crawler"]]);
   const body = `
 <header style="border-bottom:1px solid var(--hairline);">
-  <div style="max-width:1180px;margin:0 auto;padding:52px 30px 44px;">
+  <div style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-7);">
     ${crumbs.nav}
     <h1 class="ml-h1-display" style="max-width:900px;">Our crawler.</h1>
-    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:820px;margin:0;">Who we are, what we read, and how to be removed. If you found this page from a User-Agent in your logs, that was us.</p>
+    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0;">Who we are, what we read, and how to be removed. If you found this page from a User-Agent in your logs, that was us.</p>
   </div>
 </header>
 ${sections.map((s) => `
-<section${s.id ? ` id="${esc(s.id)}"` : ""} style="max-width:1180px;margin:0 auto;padding:40px 30px 0;">
-  <div style="display:grid;grid-template-columns:220px 1fr;gap:30px;padding-bottom:36px;border-bottom:1px solid var(--hairline);" class="sec-2col">
-    <h2 style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);font-weight:700;margin:4px 0 0;">${esc(s.h)}</h2>
+<section${s.id ? ` id="${esc(s.id)}"` : ""} style="max-width:1180px;margin:0 auto;padding:var(--sp-7) var(--sp-6) 0;">
+  <div style="display:grid;grid-template-columns:220px 1fr;gap:var(--sp-6);padding-bottom:var(--sp-7);border-bottom:1px solid var(--hairline);" class="sec-2col">
+    <h2 style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);font-weight:700;margin:var(--sp-1) 0 0;">${esc(s.h)}</h2>
     <div>
-      ${s.p.map((p) => `<p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:820px;margin:0 0 14px;">${p}</p>`).join("")}
-      ${(s.rows || []).length ? `<div style="overflow-x:auto;margin:0 0 14px;max-width:900px;"><table class="cr-rules">
+      ${s.p.map((p) => `<p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-3h);">${p}</p>`).join("")}
+      ${(s.rows || []).length ? `<div style="overflow-x:auto;margin:0 0 var(--sp-3h);max-width:900px;"><table class="cr-rules">
         <thead><tr><th scope="col">Rule</th><th scope="col">What the crawler does</th></tr></thead>
         <tbody>${s.rows.map(([k, v]) => `<tr><th scope="row">${esc(k)}</th><td>${v}</td></tr>`).join("")}</tbody>
       </table></div>` : ""}
-      ${(s.links || []).length ? `<div style="display:flex;gap:18px;flex-wrap:wrap;">${s.links.map(([href, label]) => `<a href="${esc(href)}" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1px solid var(--ink);padding-bottom:1px;">${esc(label)} \u2192</a>`).join("")}</div>` : ""}
+      ${(s.links || []).length ? `<div class="ml-items">${s.links.map(([href, label]) => `<a href="${esc(href)}" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1px solid var(--ink);padding-bottom:var(--sp-0h);">${esc(label)} \u2192</a>`).join("")}</div>` : ""}
     </div>
   </div>
 </section>`).join("")}
@@ -193,10 +193,10 @@ ${ledgerFooterCompact()}`;
   // The rules table: label and rule side by side, the label over its rule on a phone.
   const extraCss = `@media (max-width:900px){.sec-2col{grid-template-columns:minmax(0,1fr)!important}}
 .cr-rules{width:100%;border-collapse:collapse;font-size:var(--fs-md);line-height:1.55;color:var(--muted)}
-.cr-rules th,.cr-rules td{text-align:left;vertical-align:top;padding:10px 12px 10px 0;border-bottom:1px solid var(--hairline)}
+.cr-rules th,.cr-rules td{text-align:left;vertical-align:top;padding:var(--sp-2) var(--sp-3) var(--sp-2) 0;border-bottom:1px solid var(--hairline)}
 .cr-rules thead th{font-family:var(--font-mono);font-size:var(--fs-2xs);font-weight:500;text-transform:uppercase;letter-spacing:.08em;color:var(--faint);white-space:nowrap}
 .cr-rules tbody th{color:var(--ink);font-weight:600;width:170px}
-@media (max-width:700px){.cr-rules thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}.cr-rules tbody th,.cr-rules tbody td{display:block;width:auto;padding-right:0}.cr-rules tbody th{border-bottom:0;padding-bottom:0}.cr-rules tbody td{padding-top:4px}}`;
+@media (max-width:700px){.cr-rules thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}.cr-rules tbody th,.cr-rules tbody td{display:block;width:auto;padding-right:0}.cr-rules tbody th{border-bottom:0;padding-bottom:0}.cr-rules tbody td{padding-top:var(--sp-1)}}`;
   const jsonLd = [
     crumbs.ld,
     { "@type": "WebPage", "@id": canonical, name: title, description, publisher: siteOrgRef(baseUrl) },

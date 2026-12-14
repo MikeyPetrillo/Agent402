@@ -50,20 +50,20 @@ function startHereSection(baseUrl, catalog) {
   const snipRow = rows.find((r) => r.slug === MPP_FLAGSHIP_SNIPPET_SLUG) || rows[0];
   const snipQuery = snipRow.slug === "crypto-price" ? "?coins=BTC,ETH&currency=usd" : "";
   const rowHtml = rows.map((r) =>
-    `<tr style="border-bottom:1px solid var(--hairline);"><td style="padding:11px 16px;font-family:var(--font-mono);font-size:var(--fs-sm);white-space:nowrap;"><a href="/tools/${esc(r.slug)}" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">${esc(r.method)} ${esc(r.path)}</a></td><td style="padding:11px 16px;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);white-space:nowrap;" data-mpp-price="${esc(r.slug)}">${esc(r.price)}</td><td style="padding:11px 16px;color:var(--muted);">${esc(r.why)}</td></tr>`
+    `<tr style="border-bottom:1px solid var(--hairline);"><td style="padding:var(--sp-3) var(--sp-4);font-family:var(--font-mono);font-size:var(--fs-sm);white-space:nowrap;"><a href="/tools/${esc(r.slug)}" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">${esc(r.method)} ${esc(r.path)}</a></td><td style="padding:var(--sp-3) var(--sp-4);font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);white-space:nowrap;" data-mpp-price="${esc(r.slug)}">${esc(r.price)}</td><td style="padding:var(--sp-3) var(--sp-4);color:var(--muted);">${esc(r.why)}</td></tr>`
   ).join("");
   return `
-<section id="start-here" style="max-width:1180px;margin:0 auto;padding:64px 30px 0;">
-  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">03 / START HERE</div>
-  <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 20px;color:var(--ink);">New to MPP? Try these routes first.</h2>
-  <p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:820px;margin:0 0 26px;">${rows.length} fast, low-priced routes. Every one answers in one call, returns JSON, and the routes ${esc(mppFlagshipOffersPhrase())}. The same list is in <a href="/llms.txt" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">/llms.txt</a> and marked <span style="font-family:var(--font-mono);font-size:var(--fs-base);color:var(--ink);">x-mpp-flagship</span> in <a href="/openapi.json" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">/openapi.json</a>.</p>
+<section id="start-here" style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
+  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-3);">03 / START HERE</div>
+  <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 var(--sp-4h);color:var(--ink);">New to MPP? Try these routes first.</h2>
+  <p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-5);">${rows.length} fast, low-priced routes. Every one answers in one call, returns JSON, and the routes ${esc(mppFlagshipOffersPhrase())}. The same list is in <a href="/llms.txt" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">/llms.txt</a> and marked <span style="font-family:var(--font-mono);font-size:var(--fs-base);color:var(--ink);">x-mpp-flagship</span> in <a href="/openapi.json" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">/openapi.json</a>.</p>
   <div class="wm-scroll">
     <table style="font-size:var(--fs-base);border:1px solid var(--hairline);background:var(--card);">
-      <thead><tr style="border-bottom:1px solid var(--hairline);font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);"><th scope="col" style="text-align:left;font-weight:700;padding:13px 16px;">Route</th><th scope="col" style="text-align:left;font-weight:700;padding:13px 16px;">Price</th><th scope="col" style="text-align:left;font-weight:700;padding:13px 16px;">What it returns</th></tr></thead>
+      <thead><tr style="border-bottom:1px solid var(--hairline);font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);"><th scope="col" style="text-align:left;font-weight:700;padding:var(--sp-3) var(--sp-4);">Route</th><th scope="col" style="text-align:left;font-weight:700;padding:var(--sp-3) var(--sp-4);">Price</th><th scope="col" style="text-align:left;font-weight:700;padding:var(--sp-3) var(--sp-4);">What it returns</th></tr></thead>
       <tbody>${rowHtml}</tbody>
     </table>
   </div>
-  ${codeBlock(mppFlagshipSnippet(snipRow, baseUrl, snipQuery), { label: `pay ${snipRow.method} ${snipRow.path} with mppx`, wrap: true, style: "margin:22px 0 0" })}
+  ${codeBlock(mppFlagshipSnippet(snipRow, baseUrl, snipQuery), { label: `pay ${snipRow.method} ${snipRow.path} with mppx`, wrap: true, style: "margin:var(--sp-5) 0 0" })}
 </section>`;
 }
 
@@ -95,40 +95,40 @@ table{border-collapse:collapse;width:100%}
 `;
 
   const tocHtml = TOC.filter(([href]) => href !== "#start-here" || startHere).map(([href, label]) =>
-    `<a href="${href}" style="padding:11px 18px;border-bottom:1px solid var(--panel-rule);text-decoration:none;color:var(--on-panel-soft);font-size:var(--fs-md);">${esc(label)}</a>`
+    `<a href="${href}" style="padding:var(--sp-3) var(--sp-4h);border-bottom:1px solid var(--panel-rule);text-decoration:none;color:var(--on-panel-soft);font-size:var(--fs-md);">${esc(label)}</a>`
   ).join("");
 
   const stepsHtml = STEPS.map(([n, t, b]) =>
-    `<div style="padding:22px 24px;border-bottom:1px solid var(--hairline);"><div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:9px;">${esc(n)}</div><h3 style="font-weight:600;font-size:var(--fs-lg);margin:0 0 8px;color:var(--ink);">${esc(t)}</h3><p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0;">${esc(b)}</p></div>`
+    `<div style="padding:var(--sp-5) var(--sp-5);border-bottom:1px solid var(--hairline);"><div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:var(--sp-2);">${esc(n)}</div><h3 style="font-weight:600;font-size:var(--fs-lg);margin:0 0 var(--sp-2);color:var(--ink);">${esc(t)}</h3><p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0;">${esc(b)}</p></div>`
   ).join("");
 
   const faqHtml = faqs.map((f) =>
-    `<article style="padding:26px 0;border-bottom:1px solid var(--hairline);"><h3 style="font-weight:600;font-size:var(--fs-lg);margin:0 0 12px;color:var(--ink);">${esc(f.q)}</h3><p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);margin:0;">${esc(f.a)}</p></article>`
+    `<article style="padding:var(--sp-5) 0;border-bottom:1px solid var(--hairline);"><h3 style="font-weight:600;font-size:var(--fs-lg);margin:0 0 var(--sp-3);color:var(--ink);">${esc(f.q)}</h3><p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);margin:0;">${esc(f.a)}</p></article>`
   ).join("");
 
   const body = `
 <header style="border-bottom:1px solid var(--hairline);">
-  <div style="max-width:1180px;margin:0 auto;padding:52px 30px 44px;">
+  <div style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-7);">
     ${crumbs.nav}
-    <div class="wm-2col" style="display:grid;grid-template-columns:1.1fr .9fr;gap:50px;align-items:start;">
+    <div class="wm-2col" style="display:grid;grid-template-columns:1.1fr .9fr;gap:var(--sp-8);align-items:start;">
       <div>
         <h1 class="ml-h1-display">What is <span style="color:var(--accent);">MPP</span>?</h1>
-        <p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 20px;"><strong style="color:var(--ink);font-weight:700;">MPP, the Machine Payments Protocol, is an open protocol, published as an IETF Internet-Draft,</strong> that lets software pay for web services per request through HTTP's native authentication headers. A paid endpoint answers with <span style="font-family:var(--font-mono);font-size:var(--fs-lg);">402 Payment Required</span> and a <span style="font-family:var(--font-mono);font-size:var(--fs-base);">WWW-Authenticate: Payment</span> challenge; the client answers with a signed stablecoin payment; the server verifies, settles on chain, and returns the result with a Payment-Receipt.</p>
+        <p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 var(--sp-4h);"><strong style="color:var(--ink);font-weight:700;">MPP, the Machine Payments Protocol, is an open protocol, published as an IETF Internet-Draft,</strong> that lets software pay for web services per request through HTTP's native authentication headers. A paid endpoint answers with <span style="font-family:var(--font-mono);font-size:var(--fs-lg);">402 Payment Required</span> and a <span style="font-family:var(--font-mono);font-size:var(--fs-base);">WWW-Authenticate: Payment</span> challenge; the client answers with a signed stablecoin payment; the server verifies, settles on chain, and returns the result with a Payment-Receipt.</p>
         <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0;">No accounts, no API keys, no subscriptions. For how x402 fits alongside MPP, see <a href="/what-is-x402" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">x402 and MPP on Agent402</a>. MPP is one of the two wires underneath <a href="/agentic-finance" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">Agentic Finance</a>; its vocabulary is defined in the <a href="/glossary" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">glossary</a>. For an explainer on MPP, read ${guideLink(GUIDE_EXPLAINERS.mpp, "What is MPP?")} on ${GUIDE_SITE_NAME}.</p>
       </div>
       <div style="border:1px solid var(--hairline);background:var(--panel);border-radius:var(--radius);">
-        <div style="padding:12px 18px;border-bottom:1px solid var(--panel-rule-2);font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.08em;color:var(--on-panel-dim);">ON THIS PAGE</div>
+        <div style="padding:var(--sp-3) var(--sp-4h);border-bottom:1px solid var(--panel-rule-2);font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.08em;color:var(--on-panel-dim);">ON THIS PAGE</div>
         <div style="display:flex;flex-direction:column;">${tocHtml}</div>
       </div>
     </div>
   </div>
 </header>
 
-<section id="how" style="max-width:1180px;margin:0 auto;padding:64px 30px 0;">
-  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">01 / THE HANDSHAKE</div>
-  <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 20px;color:var(--ink);">How one MPP payment works.</h2>
-  <p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:820px;margin:0 0 32px;">Two HTTP round trips, on the standard <span style="font-family:var(--font-mono);font-size:var(--fs-base);color:var(--ink);">WWW-Authenticate</span> / <span style="font-family:var(--font-mono);font-size:var(--fs-base);color:var(--ink);">Authorization</span> headers of RFC 9110.</p>
-  <div class="wm-2col ml-pair" style="display:grid;grid-template-columns:1fr 1fr;gap:var(--sp-4);">
+<section id="how" style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
+  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-3);">01 / THE HANDSHAKE</div>
+  <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 var(--sp-4h);color:var(--ink);">How one MPP payment works.</h2>
+  <p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-6);">Two HTTP round trips, on the standard <span style="font-family:var(--font-mono);font-size:var(--fs-base);color:var(--ink);">WWW-Authenticate</span> / <span style="font-family:var(--font-mono);font-size:var(--fs-base);color:var(--ink);">Authorization</span> headers of RFC 9110.</p>
+  <div class="wm-2col ml-pair ml-grid ml-grid-2">
     <div style="background:var(--card);">${stepsHtml}</div>
     ${codeBlock(`<span style="color:var(--on-panel-faint);"># 1. the client asks, without paying
 </span>POST /api/hash
@@ -148,42 +148,42 @@ Authorization: Payment eyJjaGFsbGVuZ2UiOn&hellip;
 Payment-Receipt: eyJtZXRob2QiOiJldm0i&hellip;
 <span style="color:var(--on-panel-faint);">{ "algo": "sha256", "hex": "&hellip;" }</span>`, { label: "on the wire", html: true, wrap: true, style: "margin:0;border:0" })}
   </div>
-  <p id="compare" class="ml-measure" style="font-size:var(--fs-base);line-height:1.65;color:var(--muted);margin:22px 0 0;">Header by header against x402, with each method's settlement: <a href="/what-is-x402#compare" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">the comparison table</a>. <a href="/glossary#facilitator" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">Facilitator</a> and <a href="/glossary#settlement" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">settlement</a> are defined in the glossary.</p>
+  <p id="compare" class="ml-measure" style="font-size:var(--fs-base);line-height:1.65;color:var(--muted);margin:var(--sp-5) 0 0;">Header by header against x402, with each method's settlement: <a href="/what-is-x402#compare" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">the comparison table</a>. <a href="/glossary#facilitator" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">Facilitator</a> and <a href="/glossary#settlement" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">settlement</a> are defined in the glossary.</p>
 </section>
 
-<section id="live" style="background:var(--panel);margin-top:64px;border-top:1px solid var(--hairline);border-bottom:1px solid var(--hairline);">
-  <div style="max-width:1180px;margin:0 auto;padding:56px 30px;">
-    <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent-lit);margin-bottom:12px;">02 / IS IT REAL?</div>
-    <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 20px;color:var(--on-panel);">Where MPP settles today.</h2>
-    <p style="font-size:var(--fs-lg);line-height:1.65;color:var(--on-panel-muted);max-width:820px;margin:0 0 20px;">Every paid endpoint on <a href="/" style="color:var(--accent-lit);">Agent402.Tools</a> is dual-stack: the same 402 carries an x402 offer <em>and</em> an MPP challenge, and a stock <span style="font-family:var(--font-mono);font-size:var(--fs-base);color:var(--on-panel);">mppx</span> client works unmodified.${offerGate ? ` ${esc(offerGate)}` : ""}${visaCli ? ` ${esc(visaCli)}` : ""} A real purchase settles over the native MPP wire every day in the service's paid canary.</p>
+<section id="live" style="background:var(--panel);margin-top:var(--sp-8);border-top:1px solid var(--hairline);border-bottom:1px solid var(--hairline);">
+  <div style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6);">
+    <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent-lit);margin-bottom:var(--sp-3);">02 / IS IT REAL?</div>
+    <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 var(--sp-4h);color:var(--on-panel);">Where MPP settles today.</h2>
+    <p style="font-size:var(--fs-lg);line-height:1.65;color:var(--on-panel-muted);max-width:var(--measure);margin:0 0 var(--sp-4h);">Every paid endpoint on <a href="/" style="color:var(--accent-lit);">Agent402.Tools</a> is dual-stack: the same 402 carries an x402 offer <em>and</em> an MPP challenge, and a stock <span style="font-family:var(--font-mono);font-size:var(--fs-base);color:var(--on-panel);">mppx</span> client works unmodified.${offerGate ? ` ${esc(offerGate)}` : ""}${visaCli ? ` ${esc(visaCli)}` : ""} A real purchase settles over the native MPP wire every day in the service's paid canary.</p>
     <p style="font-size:var(--fs-base);line-height:1.6;color:var(--on-panel-faint);margin:0;">Reference tooling: <a href="https://github.com/tempoxyz/mpp" rel="noopener" style="color:var(--accent-lit);">tempoxyz/mpp</a> on GitHub. Spec: the Payment auth scheme at <a href="https://paymentauth.org" rel="noopener" style="color:var(--accent-lit);">paymentauth.org</a>.</p>
   </div>
 </section>
 
 ${startHere}
-<section id="start" style="max-width:1180px;margin:0 auto;padding:64px 30px 0;">
-  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">${startHere ? "04" : "03"} / ACCEPT IT</div>
-  <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 20px;color:var(--ink);">How do I accept MPP payments on my own API?</h2>
-  <p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:820px;margin:0 0 30px;">If you already speak x402, add MPP as a translation layer in front of your existing verification path; the steps are in the last question below.</p>
-  <div class="wm-2col ml-pair" style="display:grid;grid-template-columns:1fr 1fr;gap:var(--sp-4);">
-    <div style="padding:26px;background:var(--card);display:flex;flex-direction:column;">
-      <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:16px;">SELL</div>
-      <h3 style="font-weight:600;font-size:var(--fs-xl);margin:0 0 12px;color:var(--ink);">List your API, both wires included</h3>
-      <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 18px;flex:1;">Serve x402 and register your origin to be listed. To answer MPP on your own endpoint too, put the tollbooth in front of it: it speaks both. No signup, nothing deducted from your price.</p>
+<section id="start" style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
+  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-3);">${startHere ? "04" : "03"} / ACCEPT IT</div>
+  <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 var(--sp-4h);color:var(--ink);">How do I accept MPP payments on my own API?</h2>
+  <p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-6);">If you already speak x402, add MPP as a translation layer in front of your existing verification path; the steps are in the last question below.</p>
+  <div class="wm-2col ml-pair ml-grid ml-grid-2">
+    <div style="padding:var(--sp-5);background:var(--card);display:flex;flex-direction:column;">
+      <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:var(--sp-4);">SELL</div>
+      <h3 style="font-weight:600;font-size:var(--fs-xl);margin:0 0 var(--sp-3);color:var(--ink);">List your API, both wires included</h3>
+      <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-4h);flex:1;">Serve x402 and register your origin to be listed. To answer MPP on your own endpoint too, put the tollbooth in front of it: it speaks both. No signup, nothing deducted from your price.</p>
       <a class="btn btn-secondary btn-sm" href="/sell" style="align-self:flex-start;">List your API →</a>
     </div>
-    <div style="padding:26px;background:var(--card);display:flex;flex-direction:column;">
-      <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:16px;">BUY</div>
-      <h3 style="font-weight:600;font-size:var(--fs-xl);margin:0 0 12px;color:var(--ink);">Pay in either dialect</h3>
-      <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 18px;flex:1;">An mppx client and an @x402/fetch client both work unmodified against every paid route on Agent402 - the buyer's client picks.</p>
+    <div style="padding:var(--sp-5);background:var(--card);display:flex;flex-direction:column;">
+      <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:var(--sp-4);">BUY</div>
+      <h3 style="font-weight:600;font-size:var(--fs-xl);margin:0 0 var(--sp-3);color:var(--ink);">Pay in either dialect</h3>
+      <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-4h);flex:1;">An mppx client and an @x402/fetch client both work unmodified against every paid route on Agent402 - the buyer's client picks.</p>
       <a class="btn btn-secondary btn-sm" href="/start" style="align-self:flex-start;">Add to your agent →</a>
     </div>
   </div>
 </section>
 
-<section id="faq" style="max-width:900px;margin:0 auto;padding:64px 30px 56px;">
-  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">${startHere ? "05" : "04"} / QUESTIONS</div>
-  <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 30px;color:var(--ink);">Questions people and agents ask.</h2>
+<section id="faq" style="max-width:900px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-8);">
+  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-3);">${startHere ? "05" : "04"} / QUESTIONS</div>
+  <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 var(--sp-6);color:var(--ink);">Questions people and agents ask.</h2>
   <div style="display:flex;flex-direction:column;gap:0;border-top:1px solid var(--hairline);">${faqHtml}</div>
 </section>
 
