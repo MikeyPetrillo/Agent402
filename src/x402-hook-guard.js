@@ -67,6 +67,7 @@ export const HOOK_NAMES = Object.freeze({
   returningWallet: "returning-wallet",
   cheaperRetry: "cheaper-retry",
   clientGone: "client-gone",
+  nonceShape: "payment-nonce-shape",
   settleSent: "settle-sent",
   settleDeadline: "settle-deadline-context",
   uptoGasBudget: "upto-gas-budget",

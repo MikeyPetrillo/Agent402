@@ -35,6 +35,28 @@ Packages:
 - agent402-mcp 0.23.5: a `pay.fetch` quote is bound to the payment asset too, so
   an offer moved to another token after the quote is refused.
 
+### 2026-12-14 (Payment and batch checks)
+API:
+- A batch checks every input against its tool's own input rules before any
+  input runs, and starts no further input once one fails. Tools that mint a
+  one-time link, or whose effect outlives the answer (the testnet faucet
+  included), are not batched.
+- A settle whose answer does not show whether the transfer was sent (an error
+  page, a dropped connection, a server error with no settle answer) is
+  answered `settlement-unconfirmed` for an EIP-3009 payment on the EVM
+  networks with a settle deadline (Base among them), and the authorization is
+  recorded, so a transfer that lands is booked as owed and repaid after
+  on-chain proof.
+- A payment whose signed nonce is not in its scheme's form (32 bytes of hex
+  for EIP-3009, a decimal integer for Permit2) is refused before it is
+  verified, with nothing charged.
+- A sponsored Permit2 approval is checked against the payment it rides with
+  (owner, spender, token, amount, deadline, nonce and chain) before its gas is
+  sponsored.
+- Credits and MPP session calls are charged on the same answers an x402
+  payment settles on: any successful answer. A call that fails releases its
+  hold, as before.
+
 ### 2026-12-14 (Site layout)
 Site:
 - Pages lay out as one system: one lead measure, one prose measure, eyebrows

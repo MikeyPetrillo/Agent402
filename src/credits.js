@@ -317,6 +317,7 @@ import { LOW_BALANCE_MICRO, REVEAL_KEEP_MS } from "./credits-figures.js";
 import { responseOn } from "./response-events.js";
 import { MALFORMED_KEY_MESSAGE } from "./credits-key-intake.js";
 import { noteCreditsOps } from "./credits-ops-counts.js";
+import { isChargeableAnswer } from "./chargeable-answer.js";
 export { REVEAL_KEEP_MS };
 // How often expired reveals are deleted even when nothing reads them. A
 // sealed key lapses one interval before REVEAL_KEEP_MS, so the sweep has
@@ -3395,7 +3396,10 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
         later(`release of key ${a.keyId}`, () => release(a.hash, a.heldMicro, a.holdId), null, a.holdId);
       };
       let done = false;
-      // Debit ONLY when the response actually finished with a 200 (Node's default
+      // Debit ONLY when the response actually finished with a success (200 to
+      // 399, the rule x402 settles by and every rail reads,
+      // src/chargeable-answer.js: a 304 to a conditional GET is charged as
+      // x402 charges it, never left to the abandoned-hold sweep) (Node's default
       // statusCode is 200 before anything is written, so a client abort before
       // the first byte would otherwise read as a served 200 and be charged).
       // The same rule decides a response whose client left after its headers
@@ -3419,7 +3423,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
         // for a stream whose usage frame came after the headers, on the
         // request (gateway-meter.js); the debit is that, never more than the hold.
         const metered = meteredUsdOf(req, res);
-        if (res.statusCode === 200 && !cacheHit) settleHold(Number.isFinite(metered) && metered > 0 ? metered : null);
+        if (isChargeableAnswer(res.statusCode) && !cacheHit) settleHold(Number.isFinite(metered) && metered > 0 ? metered : null);
         else releaseHold();
       };
       responseOn(res, "finish", decideFinal);
@@ -3451,7 +3455,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       const decideGone = () => {
         if (done) return; done = true;
         const cacheHit = takesNothing(req, res);
-        if (res.statusCode >= 400 || cacheHit || chargeCancelledForClientGone(req)) { releaseHold(); return; }
+        if (!isChargeableAnswer(res.statusCode) || cacheHit || chargeCancelledForClientGone(req)) { releaseHold(); return; }
         // The debit leaves from here (a buyer already gone records nothing).
         markSettleSent(req);
         if (usePg) {
@@ -3474,7 +3478,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       res.end = function creditsAwareEnd(...args) {
         // Debit first, then end: a settled 200 whose answer is still being
         // written, while signed receipts are served.
-        if (!goneEarly && !goneAfterHeaders && !done && res.statusCode === 200 && !takesNothing(req, res) && (settleBeforeEnd?.() === true || grantOf?.(req))) {
+        if (!goneEarly && !goneAfterHeaders && !done && isChargeableAnswer(res.statusCode) && !takesNothing(req, res) && (settleBeforeEnd?.() === true || grantOf?.(req))) {
           done = true;
           const metered = meteredUsdOf(req, res);
           const chargeUsd = Number.isFinite(metered) && metered > 0 ? metered : null;
@@ -3542,7 +3546,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
           return this;
         }
         if (goneEarly) decideGone();
-        else if (usePg && a.holdId && !done && res.statusCode === 200 && !takesNothing(req, res)) {
+        else if (usePg && a.holdId && !done && isChargeableAnswer(res.statusCode) && !takesNothing(req, res)) {
           const metered = meteredUsdOf(req, res);
           markSettling(a.hash, a.holdId, Number.isFinite(metered) && metered > 0 ? metered : null, slug, via).catch(() => { /* the settle that follows retries */ });
         }

@@ -82,8 +82,12 @@ ok(kit.batchPriceOf("x", 2500, 10).totalMicro === 23000 && kit.batchPriceOf("x",
   const env = { REFERRAL_SLUGS: "other-tool, fixed-tool" };
   const ref = kit.readBatch(body(12), { env });
   ok(ref.totalMicro === 48000 && ref.discountBps === 0, "a slug in REFERRAL_SLUGS is batched at list price (12 inputs: 0.048)");
-  const ctl = kit.readBatch(body(12), { env: { REFERRAL_SLUGS: "other-tool,Fixed-Tool" } });
-  ok(ctl.totalMicro === 44000 && ctl.discountBps === 1000, "control: a slug the list does not name as written is discounted (12 inputs: 0.044)");
+  // The list is read the way the /ref gate serves it (src/referral-slugs.js):
+  // a slug written in another case or with spaces is the same slug.
+  const cased = kit.readBatch(body(12), { env: { REFERRAL_SLUGS: "other-tool, Fixed-Tool " } });
+  ok(cased.totalMicro === 48000 && cased.discountBps === 0, "a referral slug written in another case is still batched at list price (the gate serves /ref/fixed-tool)");
+  const ctl = kit.readBatch(body(12), { env: { REFERRAL_SLUGS: "other-tool,Fixed-Tool-2" } });
+  ok(ctl.totalMicro === 44000 && ctl.discountBps === 1000, "control: a slug the list does not name is discounted (12 inputs: 0.044)");
   ok(kit.readBatch(body(12), { env: { BATCH_DISCOUNT_BPS: "2000", BATCH_DISCOUNT_MIN_ITEMS: "12" } }).totalMicro === 39000 && kit.readBatch(body(11), { env: { BATCH_DISCOUNT_BPS: "2000", BATCH_DISCOUNT_MIN_ITEMS: "12" } }).discountBps === 0, "the discount and its first input count are the settings' (20% from 12 inputs)");
   ok(kit.readBatch(body(12), { env: { BATCH_DISCOUNT_BPS: "0" } }).totalMicro === 48000 && kit.batchDiscountText({ BATCH_DISCOUNT_BPS: "0" }) === "", "BATCH_DISCOUNT_BPS=0 turns the discount and its words off");
   ok(kit.batchDiscountBps({ BATCH_DISCOUNT_BPS: "9000" }) === 1000 && kit.batchDiscountBps({ BATCH_DISCOUNT_BPS: "x" }) === 1000 && kit.batchDiscountMinItems({ BATCH_DISCOUNT_MIN_ITEMS: "1" }) === 10, "a discount past its ceiling or a first count under 2 reads the default");
@@ -111,7 +115,7 @@ const req = { ip: "198.51.100.5", headers: { "payment-signature": "x", authoriza
 {
   const b = body(5); b.inputs[1] = { fail: "caller" }; b.inputs[3] = { fail: "caller" };
   const e = await rejects(h(b, req));
-  ok(e?.statusCode === 422 && /inputs\[1\]/.test(e.message) && /inputs\[3\]/.test(e.message) && e.failedInputs.join() === "1,3", "inputs the caller sent wrong fail the batch with one 422 naming each (no 200, so nothing is charged)");
+  ok(e?.statusCode === 422 && /inputs\[1\]/.test(e.message) && e.failedInputs.includes(1) && /not started/.test(e.message), "an input the tool refuses when it runs fails the batch with one 422 naming it, and the inputs after it are not started (no 200, so nothing is charged)");
 }
 {
   const b = body(4); b.inputs[2] = { fail: "source" };
@@ -132,6 +136,52 @@ const req = { ip: "198.51.100.5", headers: { "payment-signature": "x", authoriza
 }
 ok((await rejects(kit.makeBatchHandler({ enabled: () => false })(body(1), req)))?.statusCode === 503, "switch off: the handler answers 503 before anything runs");
 ok(!kit.batchJobsEnabled({}) && !kit.batchJobsEnabled({ BATCH_JOBS: "ON" }) && kit.batchJobsEnabled({ BATCH_JOBS: "on" }) && kit.batchToolsEnabled({}).length === 0, "off by default; only the exact word on lists it");
+
+// ---- 3b. the pentest findings (settlement-accounting F1, F2, F3, F5) ----
+{
+  const { markSpentBeforeAnswer: _m, spentBeforeAnswer, isSpendGuardedSlug, isExpensiveCompositeSlug } = await import("../src/composite-spend-guard.js");
+  const { hasLastingEffect } = await import("../src/lasting-effect-slugs.js");
+  let runs = 0;
+  const checked = {
+    slug: "checked-tool", price: "$0.002", route: "POST /api/checked-tool",
+    discovery: { inputSchema: { type: "object", required: ["q"], properties: { q: { type: "string" } } } },
+    validateInput: (x) => { if (String(x.q).trim() === "") throw Object.assign(new Error('"q" is empty'), { statusCode: 400 }); },
+    handler: async (input) => { runs++; if (input.q === "runtime-bad") throw Object.assign(new Error("refused when it ran"), { statusCode: 400 }); return { q: input.q }; },
+  };
+  const onramp = { slug: "onramp-like", price: "$0.001", ownOriginOnly: true, handler: async () => ({ onrampUrl: "x" }) };
+  const faucet = { slug: "testnet-fund", price: "$0.001", handler: async () => ({ funded: true }) };
+  const contracted = { slug: "weather-current", price: "$0.002", handler: async (x) => (x.full ? { lat: 1, lon: 2, current: { t: 1 } } : { lat: 1, lon: 2, current: {} }) };
+  kit.configureBatch({ catalog: { checked, onramp, faucet, contracted, a: paid } });
+  ok(/one-time link/.test(kit.batchRefusalOf(onramp)) && kit.batchRefusalOf({ ...onramp, ownOriginOnly: false }) === null, "F2: an own-origin-only tool is refused (control: the same tool without the mark is batchable)");
+  ok(hasLastingEffect("testnet-fund") && /outlives/.test(kit.batchRefusalOf(faucet)), "F3: testnet-fund has a lasting effect and is refused");
+  ok(isSpendGuardedSlug("batch") && !isExpensiveCompositeSlug("batch") && isSpendGuardedSlug("research") && !isSpendGuardedSlug("fixed-tool"), "F1: batch is under the per-buyer spend guard without becoming composite work (control: an ordinary tool is not guarded)");
+  // F1a: every input's own check runs before any input runs.
+  const many = { slug: "checked-tool", inputs: [...Array.from({ length: 19 }, (_, i) => ({ q: `ok${i}` })), { q: "" }] };
+  const hc = kit.makeBatchHandler({ enabled: () => true });
+  const r1 = {};
+  const pre = await rejects(hc(many, r1));
+  ok(pre?.statusCode === 400 && pre.error === "invalid_inputs" && pre.failedInputs.join() === "19" && runs === 0 && !spentBeforeAnswer(r1), `F1: valid inputs plus one bad input last is refused 400 before any input runs (${pre?.statusCode}, ${runs} ran)`);
+  const missing = await rejects(hc({ slug: "checked-tool", inputs: [{ q: "a" }, {}] }, {}));
+  ok(missing?.statusCode === 400 && /inputs\[1\]/.test(missing.message) && runs === 0, "F1: a missing required field is refused the same way");
+  ok(kit.batchQuote(many) === 0.001, "F1: the quote of such a body is the list price (the paid request is refused 400, uncharged)");
+  const bdef = kit.BATCH_TOOLS_ALL[0];
+  ok((() => { try { bdef.validateInput(many); return false; } catch (e) { return e.statusCode === 400; } })() && (() => { try { bdef.validateInput({ slug: "checked-tool", inputs: [{ q: "a" }] }); return true; } catch { return false; } })(), "F1: the batch's own validateInput refuses it for the gates that check before payment (control: a good body passes)");
+  const good = await hc({ slug: "checked-tool", inputs: [{ q: "a" }, { q: "b" }] }, {});
+  ok(good.complete && runs === 2, "F1 control: valid inputs all run and are answered");
+  // F1b: a failure when an input runs stops further inputs, and the request is marked as having spent.
+  runs = 0;
+  const r2 = {};
+  const late = await rejects(hc({ slug: "checked-tool", inputs: [{ q: "runtime-bad" }, ...Array.from({ length: 9 }, (_, i) => ({ q: `x${i}` }))] }, r2));
+  ok(late?.statusCode === 422 && runs <= kit.BATCH_CONCURRENCY && spentBeforeAnswer(r2), `F1: a failure when an input runs starts no further input, and marks the run as spent for the guard (${runs} of 10 ran)`);
+  // F5: the paid answer contract per input.
+  const on = kit.makeBatchHandler({ enabled: () => true, contractEnabled: () => true });
+  const unmet = await rejects(on({ slug: "weather-current", inputs: [{ full: true }, {}] }, {}));
+  ok(unmet?.statusCode === 502 && /current/.test(unmet.message), "F5: with the contract on, an input whose answer misses its contract fails the batch 502, uncharged");
+  ok((await on({ slug: "weather-current", inputs: [{ full: true }, { full: true }] }, {})).complete === true, "F5 control: answers that meet the contract are served");
+  const off = kit.makeBatchHandler({ enabled: () => true, contractEnabled: () => false });
+  ok((await off({ slug: "weather-current", inputs: [{}] }, {})).complete === true, "F5 control: with the contract off, nothing changes");
+  kit.configureBatch({ catalog });
+}
 
 // ---- 4. booted ----
 const BASE_NET = "eip155:8453";

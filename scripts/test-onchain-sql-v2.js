@@ -106,6 +106,8 @@ globalThis.fetch = async (url, init = {}) => {
   const names = [...q.matchAll(/toTypeName\((?:anyLast\()?`((?:[^`]|``)*)`\)?\) AS (agent402_type_\d+)/g)].map((m) => [m[2], m[1].replace(/``/g, "`")]);
   return J(200, { metadata: { cached: false, rowCount: 1 }, result: [Object.fromEntries(names.map(([alias, k]) => [alias, types[k]]))] });
 };
+// Kept so a case that swaps in its own stub can put this one back.
+const stubFetch = globalThis.fetch;
 const fresh = () => { sent = []; kit._clearSqlTypeCacheForTest(); data = () => J(200, DATA); types = TYPES; };
 const SQL = { sql: "SELECT COUNT(*) AS txs FROM base.transactions WHERE block_number > 0 LIMIT 1" };
 
@@ -226,7 +228,7 @@ ok(Array.isArray(empty.rows) && empty.rows.length === 0 && empty.integerColumns.
 sentQ = tooLargeThen({ result: [], schema: { columns: [{ name: "block_number", type: "UInt64" }] } });
 const emptyTyped = await v2(ROWSQL);
 ok(sentQ.some((q) => /countIf\(/.test(q)) && emptyTyped.rows.length === 0 && JSON.stringify(emptyTyped.integerColumns) === '["block_number"]' && emptyTyped.columnTypesRead === true, `CONTROL: zero rows with the buyer's own column types reads those (${JSON.stringify(emptyTyped.integerColumns)})`);
-globalThis.fetch = async () => reply();
+globalThis.fetch = stubFetch;
 
 // The lean v2 refusal points at the v2 routes; v1's still at v1's.
 fresh(); data = () => J(500, { errorMessage: "internal" });

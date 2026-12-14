@@ -89,7 +89,24 @@ export function exemptKind(row) {
  *    ok, first-party and on the list, and nothing paid to an outside seller.
  *    price-webhook, coin-alert, policy-alert: the body's "url" is an https
  *    documentation host (example.com), for which the server stores and sends
- *    nothing; the answer must say registered false and delivers false. */
+ *    nothing; the answer must say registered false and delivers false.
+ *    testnet-fund: the body funds the published example address (this
+ *    server's own receiving address) on Base Sepolia; the answer must say
+ *    funded there. */
+// testnet-fund drips testnet money from a faucet. Its published example funds
+// this server's own receiving address on Base Sepolia, so a presence buy of
+// that body moves no real value and sends nothing to anyone else; any other
+// address, network or token is not bought. The answer must say funded on
+// Base Sepolia.
+export const TESTNET_FUND_EXAMPLE_ADDRESS = "0xaBF4FAbd7c416fB67202E5f9002389Fc75e2a9D0";
+function testnetFundRequestClean(body) {
+  if (!isPlainObject(body)) return false;
+  if (!Object.keys(body).every((k) => k === "address" || k === "network" || k === "token")) return false;
+  if (typeof body.address !== "string" || body.address.toLowerCase() !== TESTNET_FUND_EXAMPLE_ADDRESS.toLowerCase()) return false;
+  if (body.network !== undefined && body.network !== "base-sepolia") return false;
+  return body.token === undefined || body.token === "usdc" || body.token === "eth";
+}
+const testnetFundAnswerClean = (json) => isPlainObject(json) && json.funded === true && json.network === "base-sepolia";
 export const DECIDE_EXECUTE_CLEANUP_SLUGS = Object.freeze(["markdown-to-html", "html-strip"]);
 const isPlainObject = (v) => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const onDecideList = (slug) => typeof slug === "string" && DECIDE_EXECUTE_CLEANUP_SLUGS.includes(slug);
@@ -145,6 +162,7 @@ export const CLEANUP_BUYS = Object.freeze({
   "price-webhook": DOC_HOST_REGISTRATION,
   "coin-alert": DOC_HOST_REGISTRATION,
   "policy-alert": DOC_HOST_REGISTRATION,
+  "testnet-fund": Object.freeze({ requestClean: testnetFundRequestClean, answerClean: testnetFundAnswerClean }),
 });
 /** The cleanup rule for a slug, or null when it has none. */
 export const cleanupBuyOf = (slug) => (typeof slug === "string" && Object.hasOwn(CLEANUP_BUYS, slug) ? CLEANUP_BUYS[slug] : null);

@@ -1,4 +1,5 @@
 import { decodePaymentHeader } from "./payment-header.js";
+import { canonicalEip3009Nonce } from "./payment-nonce-shape.js";
 
 /**
  * Extract the verified payer wallet address from the x402 payment header.
@@ -157,8 +158,12 @@ export function paymentNonceIdentityOf(req) {
   try {
     const payload = decodePaymentHeader(header);
     const p2 = payload?.payload?.permit2Authorization;
-    const nonce = p2 && typeof p2 === "object" ? p2.nonce : payload?.payload?.authorization?.nonce;
-    if (typeof nonce !== "string" || !nonce || nonce.length > 128) return null;
+    const raw = p2 && typeof p2 === "object" ? p2.nonce : payload?.payload?.authorization?.nonce;
+    if (typeof raw !== "string" || !raw || raw.length > 128) return null;
+    // One spelling per nonce (src/payment-nonce-shape.js): a 32-byte hex
+    // nonce in lower case. Any other spelling is refused before verify, and
+    // keeps the form it was sent in until then.
+    const nonce = p2 && typeof p2 === "object" ? raw : (canonicalEip3009Nonce(raw) || raw.toLowerCase());
     // v2 carries the network on `accepted`; v1 at the top level (see paymentSchemeOf).
     const network = payload?.accepted?.network ?? payload?.network ?? payload?.payload?.network;
     if (typeof network !== "string" || !network) return null;

@@ -3,8 +3,10 @@
 // body (src/facilitator-diagnostics.js settleReceiptHeaderGuard, mounted by
 // src/server.js before every payment gate); the raw text goes to the server
 // log. Driven through the REAL paid server against a stub facilitator:
-//   - settle answers 500 with an HTML page: header reads settlement_failed and
-//     the generic message, the page text is absent, the log has it;
+//   - settle answers 500 with an HTML page: the primary may have sent the
+//     transfer, so the header reads settlement_unconfirmed (src/payments.js
+//     primaryAmbiguousStopApplies) with its fixed message, the page text is
+//     absent, the log has it;
 //   - settle answers success:false with a code and a raw message: the code is
 //     kept, the message is not;
 //   - a billing refusal keeps only the matched phrase, so the 402 still
@@ -110,8 +112,8 @@ try {
   const h = await buy(2);
   const hb = await h.text();
   const hr = dec(h.headers.get("payment-response"));
-  ok(h.status === 402 && hr?.success === false && hr.errorReason === "settlement_failed" && hr.errorMessage === GENERIC_SETTLE_FAILURE_MESSAGE,
-    `a settle answered with an HTML 500: the header carries the code and the fixed message (${JSON.stringify(hr)})`);
+  ok(h.status === 402 && hr?.success === false && hr.errorReason === "settlement_unconfirmed" && hr.errorMessage === "settlement_unconfirmed",
+    `a settle answered with an HTML 500: the header carries the unconfirmed code and its fixed message (${JSON.stringify(hr)})`);
   ok(!JSON.stringify(hr).includes(RAW_MARK) && !hb.includes(RAW_MARK), "...and neither the header nor the body carries the facilitator's page");
   await sleep(200);
   ok(serverLog.some((l) => l.includes("[settle-failure]") && l.includes(RAW_MARK)), "...while the raw text is in the server log");

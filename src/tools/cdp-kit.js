@@ -2086,6 +2086,9 @@ export const CDP_TOOLS = [
         example: { rows: [{ txs: "123456" }], rowCount: 1, maxRows: 1000, returned: 1, matched: 1, complete: true, truncated: false },
       },
     },
+    // The checks every query passes before one is sent, run before payment
+    // too (src/handler-input.js preValidateInput) and on each batch input.
+    validateInput: (input) => { sqlCallInput(input); },
     handler: countedSqlCall(sqlRun(SQL_ROUTE)),
   },
   {
@@ -2111,6 +2114,9 @@ export const CDP_TOOLS = [
         example: { rows: [{ txs: "123456" }], rowCount: 1, maxRows: SQL_LEAN_MAX_ROWS, returned: 1, matched: 1, complete: true, truncated: false },
       },
     },
+    // The checks every query passes before one is sent, run before payment
+    // too (src/handler-input.js preValidateInput) and on each batch input.
+    validateInput: (input) => { sqlCallInput(input); },
     handler: countedSqlCall(sqlLeanRun(), { histogram: false }),
   },
   {
@@ -2138,6 +2144,9 @@ export const CDP_TOOLS = [
         example: { rows: [{ txs: 123456 }], rowCount: 1, maxRows: 1000, returned: 1, matched: 1, complete: true, truncated: false, integerColumns: ["txs"], integersAsText: [], columnTypesRead: true },
       },
     },
+    // The checks every query passes before one is sent, run before payment
+    // too (src/handler-input.js preValidateInput) and on each batch input.
+    validateInput: (input) => { sqlCallInput(input); },
     handler: countedSqlCall(numberedSqlRun(sqlRun(SQL_ROUTE_V2))),
   },
   {
@@ -2163,6 +2172,9 @@ export const CDP_TOOLS = [
         example: { rows: [{ txs: 123456 }], rowCount: 1, maxRows: SQL_LEAN_MAX_ROWS, returned: 1, matched: 1, complete: true, truncated: false, integerColumns: ["txs"], integersAsText: [], columnTypesRead: true },
       },
     },
+    // The checks every query passes before one is sent, run before payment
+    // too (src/handler-input.js preValidateInput) and on each batch input.
+    validateInput: (input) => { sqlCallInput(input); },
     handler: countedSqlCall(numberedSqlRun(sqlLeanRun(LEAN_V2), { typeReads: SQL_LEAN_V2_TYPE_READS }), { histogram: false }),
   },
   {

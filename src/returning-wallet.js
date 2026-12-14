@@ -59,6 +59,7 @@ import { payerFromRequest, paymentHeaderOf, paymentSchemeOf } from "./payer.js";
 import { decodePaymentHeader } from "./payment-header.js";
 import { limiterKey } from "./rate-limit.js";
 import { recoverMessageAddress } from "viem";
+import { referralSlugSet } from "./referral-slugs.js";
 
 export const WALLET_HINT_HEADER = "X-Agent402-Wallet";
 /** The request header that proves control of the hinted wallet (see the head of this file). */
@@ -126,9 +127,9 @@ export function returningWalletConfig(env = process.env) {
 }
 export function returningWalletEnabled(env = process.env) { return returningWalletConfig(env).enabled; }
 
-/** The slugs sold on the referral routes, as the operator wrote them. */
+/** The slugs sold on the referral routes, as the /ref gate reads them (src/referral-slugs.js). */
 function referralSlugs(env = process.env) {
-  return new Set(String(env.REFERRAL_SLUGS ?? "").split(",").map((s) => s.trim()).filter(Boolean));
+  return referralSlugSet(env);
 }
 
 /** Why this catalog route is never discounted, or null when it can be. */

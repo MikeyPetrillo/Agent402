@@ -74,7 +74,9 @@ export async function bootPaidWires({ label = "paid-wires", env = {}, operatorTo
   // What reached the stubs, in order: { t: "settle", id } when a settle call
   // arrives and { t: "upstream", path } when a model call does, so a test
   // can read which came first. st.settleAnswer (when set) answers a settle
-  // call itself: ({ fam, id, payer, network }) => { status, body } or null.
+  // call itself: ({ fam, id, payer, network, j }) => { status, body },
+  // { status, text } (a raw non-JSON body), { destroy: true } (the
+  // connection dropped) or null; it may return a promise.
   st.events = [];
   st.settleAnswer = null;
   const tally = (id, k) => { const t = st.byAccount.get(id) || { attempts: 0, settled: 0, refused: 0 }; t[k]++; st.byAccount.set(id, t); };
@@ -252,8 +254,9 @@ export async function bootPaidWires({ label = "paid-wires", env = {}, operatorTo
     if (!p) return reply(200, { success: false, errorReason: "invalid_payload", transaction: "", network, payer });
     st.events.push({ t: "settle", id: p.id, at: Date.now() });
     if (typeof st.settleAnswer === "function") {
-      const a = st.settleAnswer({ fam, id: p.id, payer, network });
-      if (a) { st.settleAttempts++; tally(p.id, "attempts"); return reply(a.status, a.body); }
+      const a = await st.settleAnswer({ fam, id: p.id, payer, network, j });
+      // { destroy: true } drops the connection with no answer.
+      if (a) { st.settleAttempts++; tally(p.id, "attempts"); if (a.destroy) { res.socket.destroy(); return; } if (typeof a.text === "string") { res.writeHead(a.status, { "Content-Type": "text/html" }); res.end(a.text); return; } return reply(a.status, a.body); }
     }
     // A payment past its own life (a Solana blockhash) cannot be settled.
     if (p.lifeMs && Date.now() - p.signedAt > p.lifeMs) { st.expired++; tally(p.id, "attempts"); tally(p.id, "refused"); return reply(200, { success: false, errorReason: "transaction_expired_blockhash_not_found", transaction: "", network, payer }); }

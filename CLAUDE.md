@@ -46,9 +46,9 @@ LLC: credit the entity, never a personal name.
   `OFFER_PQ_SIGNING_KEY`; `.claude/rules/payments.md`).
 - `src/mpp-sessions.js`, `src/mpp-session-store.js`: MPP session payments (`tempo` `session`: a
   deposit in a channel, a signed voucher per call, settled in aggregate; off unless
-  `TEMPO_SESSION_OPERATOR_KEY`; a call is held before the route and kept only on a final 200;
+  `TEMPO_SESSION_OPERATOR_KEY`; a call is held before the route and kept only on a final success, the answers x402 settles (`src/chargeable-answer.js`);
   `.claude/rules/payments.md`).
-- `src/credits.js`: prepaid card credits (hold at authorize, debit on a final 200).
+- `src/credits.js`: prepaid card credits (hold at authorize, debit on a final success, the answers x402 settles: `src/chargeable-answer.js`).
 - `src/credits-coverage.js`: what a credits pack covers, the /credits picker and a balance as calls left,
   counted from listed, credits-paid, fixed-price tools (`.claude/rules/payments.md`).
 - `src/human-checkout.js`, `src/stripe-subscriptions.js`, `src/monitor-scheduler.js`: card
@@ -480,7 +480,9 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
   `DECIDE_EXECUTE_CLEANUP_SLUGS`, and fails unless the run is complete on those tools alone, with
   nothing paid to an outside seller; price-webhook, coin-alert and policy-alert, whose examples name a
   documentation host as the receiver: the buy is refused unless its `url` is one, and fails unless the
-  answer says `registered: false` and `delivers: false`). Any other lasting-effect
+  answer says `registered: false` and `delivers: false`; testnet-fund, whose example funds this server's own
+  receiving address on Base Sepolia: the buy is refused for any other address, network or token, and fails
+  unless the answer says funded there). Any other lasting-effect
   route is logged as not buyable here and never pages. A route priced above the ceiling is a second buy in a process of its own,
   refused whole over three routes or over the repo variable `BAZAAR_PRESENCE_ABOVE_CEILING_MAX_USD`
   (unset: the default in `scripts/lib/keepalive-plan.js`), which is also the most that process may

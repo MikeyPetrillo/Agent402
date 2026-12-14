@@ -72,6 +72,7 @@ const storeClient = async () => boundedRedisClient(await getSharedRedisClient())
 export const REQUIRED_CLAIM_OP_MS = () => Math.max(OP_MS(), Number(process.env.REPLAY_CLAIM_OP_MS) || 5_000);
 const claimClient = async (required) => (required ? boundedRedisClient(await getSharedRedisClient(), REQUIRED_CLAIM_OP_MS) : storeClient());
 import { decodePaymentHeader, isEvmNetworkName, canonicalNonce } from "./payment-header.js";
+import { canonicalEip3009Nonce } from "./payment-nonce-shape.js";
 import { stellarAuthorizationsOf } from "./stellar-confirm.js";
 import { base64BytesOf } from "./base64-bytes.js";
 
@@ -128,7 +129,9 @@ export function paymentReplayKey(req) {
     // authorization block beside it cannot give one payment a second key.
     const authNetwork = p?.accepted?.network || p?.network || p?.payload?.network;
     if (typeof nonce === "string" && nonce && isEvmNetworkName(authNetwork)) {
-      const n = nonce.toLowerCase();
+      // One spelling per nonce (src/payment-nonce-shape.js): a nonce that is
+      // not 32-byte hex is refused before verify, and is keyed as sent until then.
+      const n = canonicalEip3009Nonce(nonce) || nonce.toLowerCase();
       const network = authNetwork;
       const rawFrom = typeof auth?.from === "string" ? auth.from.trim() : "";
       const from = /^0x[0-9a-fA-F]{40}$/.test(rawFrom) ? rawFrom.toLowerCase() : rawFrom;

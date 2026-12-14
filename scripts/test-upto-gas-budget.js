@@ -110,6 +110,44 @@ ok(B.uptoGasSponsorPerPayerDaily({}) === B.UPTO_GAS_SPONSOR_DEFAULTS.perPayerDai
   const place = await B.uptoGasPlaceCheck({ budget, responseOnce: () => {} })({ result: { isValid: true, payer: SIGNED_2612.from }, paymentPayload: withPermit(MAX), requirements: reqs });
   ok(place?.reason === B.UPTO_GAS_PERMIT_AMOUNT && budget.state().held === 0, "the place check refuses it too, and holds no place");
 }
+// Every field of a sponsored permit is held to the payment it rides with
+// (the settlement-accounting review's 06-permit-shapes: only a mismatched
+// string amount was caught; an omitted or null amount, another spender,
+// another owner and a past deadline passed). Each is refused before
+// verification, uncharged; the shape the agent402-mcp client sends passes.
+{
+  const budget = B.createUptoGasBudget({ max: () => 5, store: createMemoryLimits(), local: createMemoryLimits() });
+  const check = B.uptoGasVerifyCheck({ budget, declared: () => [KEY] });
+  const reqs = { scheme: "upto", network: "eip155:8453" };
+  const PAYER = SIGNED_2612.from;
+  const pay = (info, auth = {}) => ({ payload: { permit2Authorization: { from: PAYER, permitted: { token: SIGNED_2612.asset, amount: "250000" }, ...auth } }, extensions: { [KEY]: { info } } });
+  const client = { ...SIGNED_2612, amount: "250000" };
+  const omit = (k) => { const o = { ...client }; delete o[k]; return o; };
+  const cases = {
+    "amount omitted": [omit("amount"), B.UPTO_GAS_PERMIT_AMOUNT],
+    "amount null": [{ ...client, amount: null }, B.UPTO_GAS_PERMIT_AMOUNT],
+    "amount empty": [{ ...client, amount: "" }, B.UPTO_GAS_PERMIT_AMOUNT],
+    "amount max uint": [{ ...client, amount: (2n ** 256n - 1n).toString() }, B.UPTO_GAS_PERMIT_AMOUNT],
+    "amount max uint in hex": [{ ...client, amount: `0x${"f".repeat(64)}` }, B.UPTO_GAS_PERMIT_AMOUNT],
+    "spender not Permit2": [{ ...client, spender: `0x${"be".repeat(20)}` }, B.UPTO_GAS_PERMIT_MISMATCH],
+    "owner another wallet": [{ ...client, from: `0x${"b2".repeat(20)}` }, B.UPTO_GAS_PERMIT_MISMATCH],
+    "token another asset": [{ ...client, asset: `0x${"c3".repeat(20)}` }, B.UPTO_GAS_PERMIT_MISMATCH],
+    "deadline past": [{ ...client, deadline: "1" }, B.UPTO_GAS_PERMIT_MISMATCH],
+    "deadline unreadable": [{ ...client, deadline: "soon" }, B.UPTO_GAS_PERMIT_MISMATCH],
+    "nonce unreadable": [{ ...client, nonce: "-1" }, B.UPTO_GAS_PERMIT_MISMATCH],
+    "chain another network": [{ ...client, chainId: "1" }, B.UPTO_GAS_PERMIT_MISMATCH],
+  };
+  for (const [name, [info, want]] of Object.entries(cases)) {
+    const r = await check({ paymentPayload: pay(info), requirements: reqs });
+    ok(r?.abort === true && r.reason === want && /Nothing was charged/.test(String(r.message || "")), `a sponsored permit with its ${name} is refused before verification, uncharged (${r?.reason})`);
+  }
+  const ownerOff = await check({ paymentPayload: pay(client, { from: `0x${"b2".repeat(20)}` }), requirements: reqs });
+  ok(ownerOff?.reason === B.UPTO_GAS_PERMIT_MISMATCH, "a permit whose owner is not the Permit2 authorization's signer is refused");
+  ok(await check({ paymentPayload: pay(client), requirements: reqs }) === undefined, "control: the permit the agent402-mcp client signs (every field matching) passes");
+  ok(await check({ paymentPayload: pay({ ...client, amount: "0x3d090", chainId: "8453" }), requirements: reqs }) === undefined, "control: the same amount in hex, and the payment's own chain id, pass");
+  const place = await B.uptoGasPlaceCheck({ budget, responseOnce: () => {} })({ result: { isValid: true, payer: `0x${"b2".repeat(20)}` }, paymentPayload: pay(client), requirements: reqs });
+  ok(place?.reason === B.UPTO_GAS_PERMIT_MISMATCH && budget.state().held === 0, "the place check refuses a permit whose owner is not the verified payer, and holds no place");
+}
 // A handoff counts each network's places in flight once, outside the sort:
 // at 500 places held and 512 waiting, a freed place is handed on in bounded
 // CPU time (the sort that rescanned every place per comparison took several

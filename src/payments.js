@@ -80,7 +80,7 @@ import { withSettleDemotion, isFundsRefusal, demotedList, settleAttemptOf, noteS
 import { screenStellarBeforeSettle } from "./own-settler-screen.js";
 import { isComplianceSettleRefusal, isOwnScreenRefusal, noteComplianceRefusal, complianceRefusedResult } from "./settle-compliance.js";
 import { recordSanctionsEvent } from "./sanctions-events.js";
-import { withSettleDeadline, noteSettleContext, settleDeadlineStopOf, noteCappedRequest } from "./settle-deadlines.js";
+import { withSettleDeadline, noteSettleContext, settleDeadlineStopOf, noteCappedRequest, deadlineEligible, SETTLE_DEADLINE_NETWORKS } from "./settle-deadlines.js";
 import { createRobinhoodOrder, stateDbOrderStore, withRobinhoodGasOrder, ownFirstAttemptOf, ownRefusedOf, facilitatorRetryOf, withOwnRefusalMemo } from "./robinhood-order.js";
 import { toolFailureMonitor, setDemotedReader } from "./tool-failure-monitor.js";
 import { isPaymentVerdictReason, isUsedAuthorizationReason } from "./settle-verdict.js";
@@ -97,6 +97,8 @@ import { svmPaymentAuthority, isSvmNetwork } from "./svm-payer.js";
 import { mcpX402Dispatch, mcpX402Knows } from "./mcp-x402-routes.js";
 import { batchSettlementRequested, batchNetworksWanted, batchNetworksListed, batchStoreMode, makeBatchStores, selectBatchNetworks, newBatchScheme, setBatchOffer, startBatchManagers, batchIntervals } from "./batch-settlement.js";
 import { blockedWalletAmong } from "./wallet-blocklist-extra.js";
+import { paymentNonceShapeRefusal, NONCE_SHAPE_REASON } from "./payment-nonce-shape.js";
+import { rememberHint as rememberNonceHint } from "./verify-hint.js";
 
 // Supported networks. EVM chains use eip155: CAIP-2 IDs; Solana uses the
 // solana: genesis-hash CAIP-2. Adding a chain = register its scheme + list
@@ -3262,6 +3264,10 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   // gate. A run that ends with no settle (an error answer, a thrown handler,
   // a later refusal, an aborted settle) gives its place back at once.
   server.onVerifiedPaymentCanceled(passingHook(HOOK_NAMES.uptoGasEnd, uptoGasRunCanceled(uptoGasBudget)));
+  // A signed nonce not in its rail's one shape (src/payment-nonce-shape.js)
+  // is refused before verify, uncharged, so the replay identity never
+  // depends on what a facilitator checks.
+  registerNonceShapeHook(server);
   registerWalletBlocklistHook(server);
   registerClientGoneSettleHook(server);
   registerInflightCoverSettleHook(server);
@@ -4308,6 +4314,18 @@ export function registerWalletBlocklistHook(server) {
 // A throw passes: the payment settles as it does with no ticket, and the
 // hang-up hook books an undelivered charge as owed. Refusing here would hand
 // out the handler's run unpaid on every failure of this check.
+export function registerNonceShapeHook(server) {
+  server.onBeforeVerify(refusingHook(HOOK_NAMES.nonceShape, (ctx) => {
+    const field = paymentNonceShapeRefusal(ctx?.paymentPayload);
+    if (!field) return;
+    const message = `This payment's ${field} is not in its signed form (an EIP-3009 nonce is 32 bytes as 0x hex; a Permit2 nonce is a decimal integer). ${NOT_CHARGED} Sign the payment again with the nonce as the scheme defines it.`;
+    // The core keeps only the reason code: the words reach the buyer through
+    // the verify hint, as the upto gas checks' do.
+    try { rememberNonceHint(ctx?.paymentPayload, { reason: "invalid-payment-nonce", retry: "rebuild-payment", hint: message }); } catch { /* the words never decide a payment */ }
+    return { abort: true, reason: NONCE_SHAPE_REASON, message };
+  }, { reason: NONCE_SHAPE_REASON, message: `This payment's nonce could not be read. ${NOT_CHARGED}` }));
+}
+
 export function registerClientGoneSettleHook(server) {
   server.onBeforeSettle(passingHook(HOOK_NAMES.clientGone, (ctx) => {
     const req = ctx?.transportContext?.request?.adapter?.req;
@@ -5291,6 +5309,20 @@ export function registerFacilitatorFailureHooks(server, payAiClient, solvadorCli
       const o = await settleAfterPending(ctx);
       if (o) return o;
     }
+    // The primary's own failure that does not prove nothing was sent (an
+    // HTTP 5xx or 408, a dropped connection, a time limit, an answer that is
+    // not a settle response) on a network with no outage read of its own: the
+    // transfer may have landed, so the chain ends here exactly as a
+    // fallback's ambiguous failure ends it (markUnconfirmedStop): the
+    // EIP-3009 authorization goes to the late-settlement book (owed once if
+    // it lands), stays claimed, and the answer is the unconfirmed one, which
+    // offers no other way to pay. A clear refusal (an HTTP 402, a 4xx
+    // verdict, a graceful success:false, a billing refusal, a revert) is
+    // answered as before, nothing booked.
+    if (primaryAmbiguousStopApplies(ctx, outageFor)) {
+      await markUnconfirmedStop(ctx, ctx.error, "primary");
+      return;
+    }
     if (!fallbackEnabled) return;
     // Our own relayer settled first because the listed facilitator read dry
     // (src/robinhood-order.js): it is not asked again below, and its own
@@ -5499,6 +5531,56 @@ export function isDecidedHttpSettleVerdict(err) {
   if (!Number.isInteger(status) || status < 400 || status > 499 || status === 408 || status === 429) return false;
   if (typeof err.errorReason !== "string" || !err.errorReason.trim()) return false;
   return isDecidedSettleVerdict({ success: false, errorReason: err.errorReason, transaction: err.transaction });
+}
+
+/**
+ * A settle failure from the facilitator first asked that does not prove
+ * nothing was sent: an answer that could not be read, a transport failure (a
+ * dropped connection, an abort, a time limit), or an HTTP 5xx or 408 with no
+ * graceful success:false behind it. Never a failure naming a transaction (the
+ * late-settlement hook reads that one), a graceful refusal, a refusal made
+ * before sending (an HTTP 402, a billing refusal), a revert another settler
+ * may retry, or a 4xx whose body is a decided verdict on the buyer's payment.
+ */
+export function isPrimaryAmbiguousSettleFailure(err, { network = "", graceful = false } = {}) {
+  if (!err || typeof err !== "object" || graceful) return false;
+  if (typeof err.transaction === "string" && err.transaction.trim()) return false;
+  if (isUnreadableSettleAnswer(err)) return true;
+  if (isPreBroadcastSettleRejection(err) || isRetryableSettleRefusal(err, network) || isRevertedAuthorizationTransfer(err)) return false;
+  if (isComplianceSettleRefusal(err) || isDecidedHttpSettleVerdict(err)) return false;
+  // A settle answer in the protocol's own shape that is a decided verdict on
+  // the buyer's payment (insufficient funds, a bad signature, an expired
+  // window), whatever status carried it: @x402/core turns a graceful HTTP 200
+  // success:false into a SettleError with a synthetic 500, so the status
+  // alone cannot tell it from a server error.
+  if (typeof err.errorReason === "string" && isDecidedSettleVerdict({ success: false, errorReason: err.errorReason, transaction: err.transaction })) return false;
+  // Any other answer in that shape (a SettleError: the facilitator's own
+  // success:false with a reason, at any status) is the facilitator stating
+  // that it did not settle, and it keeps the path it always had (a used
+  // authorization is read on chain there): only a reason that is itself a
+  // time limit leaves the outcome open. The ambiguous answers are the ones
+  // with no such statement: a body that is not a settle answer, an HTML
+  // error page, a dropped connection.
+  if (err.name === "SettleError" && typeof err.errorReason === "string" && err.errorReason.trim() && !err.cause && !/time[ _-]?d?[ _-]?out/i.test(err.errorReason)) return false;
+  if (err.name === "AbortError" || err.name === "TimeoutError" || err.code || err.cause) return true;
+  const m = /settle failed \((\d{3})\)/i.exec(String(err.message || ""));
+  const status = Number(err.statusCode ?? err.status ?? (m ? m[1] : NaN));
+  if (Number.isInteger(status)) return status >= 500 || status === 408;
+  // fetch's own failure carries a cause; an error with neither a status nor
+  // a cause is not one this rule can read.
+  return false;
+}
+
+/** Whether the primary's failure ends the chain unconfirmed: an EIP-3009
+ *  exact payment on a settle-deadline network with an RPC the late book
+ *  reads (deadlineEligible), no outage read of its own (Robinhood keeps its
+ *  chain read and relayer), not a batched payment, and an ambiguous failure. */
+function primaryAmbiguousStopApplies(ctx, outageFor) {
+  const network = String(ctx?.requirements?.network || "");
+  if (!Object.values(SETTLE_DEADLINE_NETWORKS).includes(network) || isBatchedCtx(ctx)) return false;
+  try { if (outageFor(network)) return false; } catch { return false; }
+  if (!deadlineEligible(ctx?.paymentPayload, ctx?.requirements)) return false;
+  return isPrimaryAmbiguousSettleFailure(ctx?.error, { network, graceful: gracefulRefusalOf(ctx?.paymentPayload) });
 }
 
 /** A facilitator answer @x402/core could not read as a settle response (its

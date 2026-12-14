@@ -39,6 +39,7 @@ import { mppProblem, markMppProblem, sendMppProblem } from "./mpp-problem.js";
 import { chargeCancelledForClientGone, markSettleSent, CLIENT_GONE_TEXT } from "./hangup-settlement.js";
 import { challengeLifeShortfall, challengeLifeReason, presentChallengeWindow } from "./challenge-life.js";
 import { mppChallengesSuppressed } from "./mpp-fallback.js";
+import { isChargeableAnswer } from "./chargeable-answer.js";
 
 export const STRIPE_MIN_USD = 0.50; // SPT card minimum (docs.stripe.com/payments/machine)
 const CHALLENGE_TIMEOUT_SECONDS = 300;
@@ -576,7 +577,7 @@ export function createStripeGate({ validate = validateStripeCredential, settle =
       try { next(); } catch (err) { restore(); releaseReplay(); return next(err); }
       await endPromise;
 
-      if (res.statusCode >= 400) {
+      if (!isChargeableAnswer(res.statusCode)) {
         // Handler failed — never charge the card, buyer keeps their money.
         restore();
         replay();

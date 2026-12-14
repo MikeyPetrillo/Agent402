@@ -1,7 +1,8 @@
 // Prepaid card credits - offline test with a stubbed Stripe. Proves the money
 // discipline: a key is minted only for a PAID session and exactly once (a
 // second claim never re-shows it); balances are exact sub-cent micro-dollars;
-// the gate authorizes before the handler and debits ONLY on a final 200; an
+// the gate authorizes before the handler and debits ONLY on a final success
+// (src/chargeable-answer.js); an
 // insufficient/unknown/disabled key gets a 402 with the balance; a non-credits
 // request passes through untouched; accounting hooks fire; state survives a
 // reload; operator status never exposes key material.
@@ -575,7 +576,9 @@ ok(nexted, "gate: a $19 call on a $19.997 key is authorized (balance >= price)")
 }
 // A GET with If-None-Match: * behind the full-answer seam (the order the
 // server mounts them in, src/full-answer.js): a full 200, debited once. The
-// same request without the seam is the control: an empty 304, hold released.
+// same request without the seam is the control: an empty 304, debited once
+// as well, since a 304 is a success x402 settles and credits charge the same
+// answers (src/chargeable-answer.js), never a paid success served free.
 for (const seam of [true, false]) {
   const app = express();
   if (seam) app.use(fullAnswerMiddleware((path) => path === "/api/whois"));
@@ -595,7 +598,7 @@ for (const seam of [true, false]) {
   // a pause, and a second read confirms nothing more followed it.
   const DEADLINE_MS = 5000, t0 = Date.now();
   const sawEnd = await Promise.race([endedP, new Promise((resolve) => setTimeout(() => resolve(false), DEADLINE_MS))]);
-  const outcome = () => cr.balance(KEY).heldUsd === before.heldUsd && debits.length === debitsBefore + (seam ? 1 : 0);
+  const outcome = () => cr.balance(KEY).heldUsd === before.heldUsd && debits.length === debitsBefore + 1;
   while (sawEnd && !outcome() && Date.now() - t0 < DEADLINE_MS) await new Promise((done) => setTimeout(done, 5));
   const decided = sawEnd && outcome();
   const settled = cr.balance(KEY), debitsSettled = debits.length;
@@ -605,7 +608,7 @@ for (const seam of [true, false]) {
   const quiet = after.balanceUsd === settled.balanceUsd && after.heldUsd === settled.heldUsd && debits.length === debitsSettled;
   const spent = usdToMicro(before.balanceUsd) - usdToMicro(after.balanceUsd);
   if (seam) ok(decided && quiet && r.status === 200 && JSON.parse(text).served === true && spent === 1000 && after.heldUsd === before.heldUsd && debits.length === debitsBefore + 1, `with the full-answer seam a conditional GET is a full 200, debited once, and nothing follows the debit (status ${r.status}, spent ${spent} micro, decided ${decided} in ${Date.now() - t0 - 100} ms, quiet ${quiet})`);
-  else ok(decided && quiet && r.status === 304 && text === "" && spent === 0 && after.heldUsd === before.heldUsd && debits.length === debitsBefore, `control: without the seam the same request is an empty 304 and the hold is released, with no debit after it (status ${r.status}, spent ${spent} micro, decided ${decided}, quiet ${quiet})`);
+  else ok(decided && quiet && r.status === 304 && text === "" && spent === 1000 && after.heldUsd === before.heldUsd && debits.length === debitsBefore + 1, `control: without the seam the same request is an empty 304, debited once as x402 settles it, nothing after it (status ${r.status}, spent ${spent} micro, decided ${decided}, quiet ${quiet})`);
 }
 // The store's directory goes last: every key record is read from it again under its lock.
 try { rmSync(DIR, { recursive: true, force: true }); } catch { /* ignore */ }

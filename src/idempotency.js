@@ -472,14 +472,26 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = cr
   };
   // Run the same payment's request again under its credit. True when the
   // request was answered here; false when it was marked to run.
-  const startSettledFirstCredit = async (req, res, cKey, credit) => {
+  const startSettledFirstCredit = async (req, res, cKey, credit0) => {
     let claimed = false;
     try { claimed = await store.claim(cKey); } catch { claimed = false; }
-    if (!claimed) {
+    const inFlight = () => {
       res.setHeader("Retry-After", "2");
       res.status(409).json({ error: "idempotent_request_in_flight", charged: true, hint: "A call carrying this same payment is still running. Retry shortly with the same payment; nothing more is charged." });
       return true;
-    }
+    };
+    if (!claimed) return inFlight();
+    // The credit is read again under the claim: the read before it may
+    // predate another resend's run (its count, or its spend), and the bound
+    // counts what that run wrote. A credit spent or gone meanwhile was
+    // answered by that run: this resend is refused as in flight, and its
+    // retry reads the stored answer or the spent credit.
+    let credit = null;
+    try {
+      const fresh = await store.get(cKey);
+      credit = fresh && typeof fresh === "object" && fresh[CREDIT] === 1 && !fresh.spent && fresh.sig === credit0.sig && fresh.tx === credit0.tx && fresh.body === credit0.body ? fresh : null;
+    } catch { credit = null; }
+    if (!credit) { store.release(cKey).catch(() => {}); return inFlight(); }
     // THE RESEND BOUND (src/settle-first.js): the count is written before
     // the run, under the claim, so a run that never ends still counts; a
     // resend that does not run (the server answered it) gives it back.

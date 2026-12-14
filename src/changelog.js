@@ -114,6 +114,17 @@ const ENTRIES = [
   },
   {
     date: "2026-12-14",
+    title: "Payment and batch checks",
+    items: [
+      "API: A batch checks every input against its tool's own input rules before any input runs, and starts no further input once one fails. Tools that mint a one-time link, or whose effect outlives the answer (the testnet faucet included), are not batched.",
+      "API: A settle whose answer does not show whether the transfer was sent (an error page, a dropped connection, a server error with no settle answer) is answered `settlement-unconfirmed` for an EIP-3009 payment on the EVM networks with a settle deadline (Base among them), and the authorization is recorded, so a transfer that lands is booked as owed and repaid after on-chain proof.",
+      "API: A payment whose signed nonce is not in its scheme's form (32 bytes of hex for EIP-3009, a decimal integer for Permit2) is refused before it is verified, with nothing charged.",
+      "API: A sponsored Permit2 approval is checked against the payment it rides with (owner, spender, token, amount, deadline, nonce and chain) before its gas is sponsored.",
+      "API: Credits and MPP session calls are charged on the same answers an x402 payment settles on: any successful answer. A call that fails releases its hold, as before.",
+    ],
+  },
+  {
+    date: "2026-12-14",
     title: "Site layout",
     items: [
       "Site: Pages lay out as one system: one lead measure, one prose measure, eyebrows above the heading they label, rows of items that break only between items, and card rows whose headings and captions line up. /revenue keeps every figure as one-line items, and its Retired networks row opens to each retired network's own row, always below the live rails and Lightning.",

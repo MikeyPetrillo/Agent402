@@ -50,6 +50,7 @@ import { recordRouterPurchase, retractRouterPurchase } from "../router-purchases
 import { adaptParamsToExample } from "../mpp-input-examples.js";
 import { boundRequestUrl, isQueryMethod, BOUND_URL_MAX_CHARS } from "../bound-request-url.js";
 import { runAsCallerOf } from "../dispatch-caller.js";
+import { ownOriginOnlyRefusalOf } from "../own-origin-only.js";
 import { notChargedOn, runAsStep } from "../not-charged.js";
 import { requestContractFields } from "../request-contract.js";
 
@@ -258,7 +259,7 @@ export function dispatchable(def) {
   }
   // Mints on this server's own key (src/own-origin-only.js): served only on
   // its own route, where a page on another site is refused.
-  if (def.ownOriginOnly === true) return { ok: false, why: "this tool mints a one-time link on this server's key - call it directly" };
+  if (ownOriginOnlyRefusalOf(def)) return { ok: false, why: "this tool mints a one-time link on this server's key - call it directly" };
   if (spendsBeforeSettlement(def)) return { ok: false, why: "this tool spends before settlement or runs long - call it directly so its own payment checks apply" };
   const bodyType = def.discovery?.bodyType;
   if (bodyType && bodyType !== "json") return { ok: false, why: `bodyType "${bodyType}" is not dispatchable through the JSON params envelope` };

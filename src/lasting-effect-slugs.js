@@ -24,7 +24,14 @@ const LASTING_EFFECT_SLUGS = new Set([
   // A browser session stays open after the answer, and a step's click or
   // submit acts on the remote site (src/tools/browser-session.js).
   "browser-session",
+  // A testnet faucet drip is sent before the answer and spends the faucet
+  // allowance this server shares with every caller (src/tools/cdp-kit.js).
+  "testnet-fund",
 ]);
+// scripts/test-lasting-effect-guard.js reads every tool kit that reaches an
+// effect sink (a faucet, a mint, a send, a kept registration or store write)
+// and fails a slug defined there that is neither on this list nor named in its
+// reviewed list with the reason its effect ends with the answer.
 export const LASTING_EFFECT_SLUG_LIST = Object.freeze([...LASTING_EFFECT_SLUGS]);
 
 /** True for a slug whose effect outlives an undelivered answer. */
