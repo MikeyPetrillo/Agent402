@@ -2121,7 +2121,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (67 scripts, one process each)
+      - name: Offline suites (68 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b4 1
 
       - name: "Redis integration (the REAL client against a REAL server — cap-of-1, refund, cache round trip; the gap that made a redis major bump undecidable)"
@@ -3803,7 +3803,7 @@ jobs:
           for i in $(seq 1 40); do curl -sf http://127.0.0.1:3000/health >/dev/null 2>&1 && break; sleep 1; done
           curl -sf http://127.0.0.1:3000/health >/dev/null || { echo "server never became healthy"; tail -40 /tmp/unit-c-srv.log; exit 1; }
 
-      - name: Offline suites (40 scripts, one process each)
+      - name: Offline suites (42 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-c2 1
 
       # The publish gate's package audit, as a dry run on every dev-branch push
