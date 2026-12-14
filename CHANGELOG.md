@@ -26,8 +26,7 @@ API:
 - Tools that fetch a URL refuse the remaining special-use address ranges (AS112,
   the AMT relay block, the IPv6 protocol-assignment block, the second IPv6
   documentation block and every IPv6 address outside global unicast), and reach
-  a host that has only IPv6 addresses under the same checks. The page renderer
-  opens tunnels to ports 80 and 443 only.
+  a host that has only IPv6 addresses under the same checks.
 Packages:
 - agent402-tollbooth 0.14.5: the Express middleware removes the same
   client-forgeable trust headers the reverse proxy removes, and

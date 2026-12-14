@@ -6,9 +6,10 @@
 // proxy REFUSES a CONNECT to a private/metadata target.
 //
 //   node scripts/test-egress-proxy.js
+import http from "node:http";
 import net from "node:net";
 import { stubGuardResolver, stubGuardLookup, resolverError } from "./lib/guard-resolver-stub.js";
-import { resolvePinned, startEgressProxy, parseConnectTarget, CONNECT_PORTS } from "../worker/egress-proxy.js";
+import { resolvePinned, startEgressProxy, parseConnectTarget } from "../worker/egress-proxy.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? "ok" : "FAIL"} - ${m}`); };
@@ -77,38 +78,65 @@ const blocked = async (host) => { try { await resolvePinned(host); return false;
   await proxy.close();
 }
 
-// --- 3. CONNECT reaches ports 80 and 443 only ---------------------------------
-// A loopback fixture stands in for a public host (the test resolver, as the
-// render suites use); the port rule is decided before any lookup.
+// --- 3. Any port reaches a public address; no port reaches an internal one ---
+// The proxy carries what the fetch tools carry: any port, under the same
+// address checks. A loopback fixture on a nonstandard port stands in for a
+// public host (the test resolver answers its name, as the render suites do);
+// through the real resolver the same fixture, and every internal address on
+// every port, is refused.
 {
-  ok(CONNECT_PORTS.length === 2 && CONNECT_PORTS.includes(80) && CONNECT_PORTS.includes(443), `the tunnel ports are 80 and 443 (${CONNECT_PORTS.join(",")})`);
   const t = (x) => JSON.stringify(parseConnectTarget(x));
-  ok(t("a.example:443") === '{"host":"a.example","port":443}' && t("[2606:4700::1]:443") === '{"host":"2606:4700::1","port":443}', "parseConnectTarget reads host:port and [v6]:port");
-  ok(["a.example", "a.example:", "a.example:0", "a.example:65536", "a:b:443", "[::1:443", "a.example:44x", ""].every((x) => parseConnectTarget(x) === null), "parseConnectTarget refuses a target with no valid port or a bare IPv6");
-  const fixture = net.createServer((sock) => { sock.end("FIXTURE"); });
+  ok(t("a.example:8443") === '{"host":"a.example","port":8443}' && t("[2606:4700::1]:8080") === '{"host":"2606:4700::1","port":8080}' && t("a.example") === '{"host":"a.example","port":443}', "parseConnectTarget reads host:port, [v6]:port and a bare host (port 443)");
+  ok(["a.example:", "a.example:0", "a.example:65536", "a:b:443", "[::1:443", "a.example:44x", ""].every((x) => parseConnectTarget(x) === null), "parseConnectTarget refuses a malformed target");
+  const page = "<html><body>PUBLIC PAGE ON A NONSTANDARD PORT</body></html>";
+  const fixture = http.createServer((_q, r) => { r.writeHead(200, { "content-type": "text/html" }); r.end(page); });
   await new Promise((r) => fixture.listen(0, "127.0.0.1", r));
   const fport = fixture.address().port;
-  let lookups = 0;
-  const resolve = async () => { lookups++; return { address: "127.0.0.1", family: 4 }; };
-  const tunnel = (proxy, target) => new Promise((resolveLine) => {
-    const s = net.connect(proxy.port, "127.0.0.1", () => s.write(`CONNECT ${target} HTTP/1.1\r\nHost: ${target}\r\n\r\n`));
+  const raw = (proxy, line, host) => new Promise((done) => {
+    const s = net.connect(proxy.port, "127.0.0.1", () => s.write(line));
     let buf = "";
-    s.on("data", (d) => { buf += d; if (buf.includes("FIXTURE") || /403/.test(buf.split("\r\n")[0])) { resolveLine(buf); s.destroy(); } });
-    s.on("error", () => resolveLine("ERROR"));
-    setTimeout(() => { resolveLine(buf || "TIMEOUT"); try { s.destroy(); } catch { /* */ } }, 4000);
+    let tunneled = false;
+    s.on("data", (d) => {
+      buf += d;
+      // Once a tunnel is up, ask the fixture for its page through it.
+      if (!tunneled && /^HTTP\/1\.1 200/.test(buf) && buf.includes("\r\n\r\n") && line.startsWith("CONNECT")) { tunneled = true; buf = ""; s.write(`GET / HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`); }
+    });
+    s.on("end", () => done(buf));
+    s.on("error", () => done(buf || "ERROR"));
+    setTimeout(() => { done(buf || "TIMEOUT"); try { s.destroy(); } catch { /* */ } }, 4000);
   });
-  const strict = await startEgressProxy({ resolve });
-  for (const target of [`public.example:${fport}`, "public.example:22", "public.example:25", "public.example:6379", "93.184.215.14:8443"]) {
-    const before = lookups;
-    const got = await tunnel(strict, target);
-    ok(/^HTTP\/1\.1 403/.test(got) && got.includes("blocked by the egress policy") && lookups === before, `CONNECT ${target.replace(String(fport), "<fixture>")} is refused before any lookup (${got.split("\r\n")[0]})`);
-  }
-  await strict.close();
-  // Control: the same tunnel opens when the port is one the proxy carries.
-  const open = await startEgressProxy({ resolve, connectPorts: [...CONNECT_PORTS, fport] });
-  const through = await tunnel(open, `public.example:${fport}`);
-  ok(/^HTTP\/1\.1 200/.test(through) && through.includes("FIXTURE"), `control: a tunnel to a carried port opens and relays (${through.split("\r\n")[0]})`);
+  const publicName = "public-site.example";
+  const resolve = async (h) => { if (h === publicName) return { address: "127.0.0.1", family: 4 }; throw new Error("unknown"); };
+  const open = await startEgressProxy({ resolve });
+  const viaTunnel = await raw(open, `CONNECT ${publicName}:${fport} HTTP/1.1\r\nHost: ${publicName}:${fport}\r\n\r\n`, `${publicName}:${fport}`);
+  ok(viaTunnel.includes("PUBLIC PAGE ON A NONSTANDARD PORT"), `a CONNECT to a public address on a nonstandard port is allowed and carries the page (${viaTunnel.split("\r\n")[0] || viaTunnel})`);
+  const viaHttp = await raw(open, `GET http://${publicName}:${fport}/ HTTP/1.1\r\nHost: ${publicName}:${fport}\r\nConnection: close\r\n\r\n`);
+  ok(/^HTTP\/1\.1 200/.test(viaHttp) && viaHttp.includes("PUBLIC PAGE ON A NONSTANDARD PORT"), `a plain HTTP page at a public address on a nonstandard port is allowed (${viaHttp.split("\r\n")[0]})`);
   await open.close();
+  // Other ports go on to the address check like 443 does (the resolver here
+  // records the ask and refuses it, so nothing on this machine is dialed).
+  const asked = [];
+  const recording = await startEgressProxy({ resolve: async (h) => { asked.push(h); throw new Error("test: stop before connect"); } });
+  for (const port of [22, 25, 6379, 8443, 443]) {
+    asked.length = 0;
+    await raw(recording, `CONNECT checked.example:${port} HTTP/1.1\r\nHost: checked.example:${port}\r\n\r\n`);
+    ok(asked.length === 1 && asked[0] === "checked.example", `port ${port} is decided by the address check alone (${asked.length} lookup)`);
+  }
+  await recording.close();
+  // Control: the real resolver refuses every internal address on every port,
+  // the fixture's own address and port included, and never connects.
+  const restoreResolver = stubGuardResolver((h, family) => (h === "internal.egress.test" ? (family === 4 ? ["10.1.2.3"] : ["fd00::9"]) : Promise.reject(resolverError("ENOTFOUND", h))));
+  const strict = await startEgressProxy();
+  let hitsBefore = 0;
+  fixture.on("request", () => { hitsBefore++; });
+  for (const target of [`127.0.0.1:${fport}`, "127.0.0.1:443", "10.0.0.1:22", "192.168.1.1:8080", "169.254.169.254:80", "100.100.100.200:8443", "[::1]:6379", "[fd00::1]:443", "[::ffff:127.0.0.1]:2222", "internal.egress.test:9000", "localhost:3000"]) {
+    const got = await raw(strict, `CONNECT ${target} HTTP/1.1\r\nHost: ${target}\r\n\r\n`);
+    ok(/^HTTP\/1\.1 403/.test(got) && got.includes("blocked by the egress policy"), `control: CONNECT ${target.replace(String(fport), "<fixture>")} is refused (${got.split("\r\n")[0]})`);
+  }
+  const plain = await raw(strict, `GET http://127.0.0.1:${fport}/ HTTP/1.1\r\nHost: 127.0.0.1:${fport}\r\nConnection: close\r\n\r\n`);
+  ok(!plain.includes("PUBLIC PAGE") && hitsBefore === 0, `control: a plain HTTP request to the internal fixture is refused and never reaches it (${plain.split("\r\n")[0]})`);
+  await strict.close();
+  restoreResolver();
   fixture.close();
 }
 
