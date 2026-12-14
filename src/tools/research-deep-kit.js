@@ -11,7 +11,7 @@
 // NETWORK test set, never cached (the web moves). Gated on OPENROUTER_API_KEY
 // (503 without it), independent of Stripe keys.
 import { completeSynthesis, proseOf, reportChat, costOf, textOf, reportReasoning } from "../report-synthesis.js";
-import { checkReportGrounding, sanitizeReportProse, quotedMaterial, quotedSource, sourceLine, nameWithholder, QUOTED_MATERIAL_RULE, SOURCE_METADATA_RULE, stripInlineCites, webSourcesFrom } from "../report-grounding.js";
+import { checkReportGrounding, checkCitedClaims, sanitizeReportProse, quotedMaterial, quotedSource, sourceLine, nameWithholder, QUOTED_MATERIAL_RULE, SOURCE_METADATA_RULE, stripInlineCites, webSourcesFrom } from "../report-grounding.js";
 import { fetchOpenRouter, throwUpstreamError, RERANK_MODEL, bad, upstreamUserId } from "./llm-gateway-kit.js";
 import { extractArticle } from "./extract.js";
 import { stepProgress } from "../job-progress.js";
@@ -20,6 +20,7 @@ import { testSeamOn } from "../test-seams.js";
 import { notChargedHere } from "../not-charged.js";
 import { flagEnabled } from "../feature-flags.js";
 import { upstreamCosts } from "../upstream-costs.js";
+import { canonicalUrl, capPerDomain, domainCapFor, selectPassages, recencyCutoff, byRecency, todayIso } from "../research-retrieval.js";
 
 // Per-buyer OpenRouter `user` id, so one abusive buyer can't get our whole
 // account provider-blocked (matches every gateway tier). Never throws.
@@ -72,28 +73,56 @@ const MAX_QUERY_CHARS = 2000;
 // snippets and was told to treat them as its only knowledge, so "the source
 // is silent" meant "the excerpt is silent". extractArticle is the existing
 // SSRF-guarded, size-capped reader; bodies are capped so the added synthesis
-// input stays ~1.5k tokens per source, which fits every tier's cap.
-const BODY_CHARS = 6_000;
+// input stays ~1.5k tokens per source, which fits every tier's cap. A page
+// longer than the cap is cut to the passages that answer the source's own
+// sub-question and the question (selectPassages, src/research-retrieval.js):
+// a fact past the page's first BODY_CHARS characters used to be lost.
+export const BODY_CHARS = 6_000;
 const BODY_TIMEOUT_MS = 15_000;
 // Every tier's bodies are read at once (at most 10, each a plain guarded fetch
 // to a different site; HTML parsing stays bounded by the parse pool), so the
 // step takes one page's time instead of one per round of three: up to 60 s
 // fell to 15 s on research-max.
 const BODY_CONCURRENCY = 10;
-async function readBodies(sources, n, fetchBody = extractArticle) {
-  const targets = sources.slice(0, n);
+/** Read each source's page (at most BODY_CONCURRENCY at once, each under
+ *  BODY_TIMEOUT_MS) and keep its passages for `query` (the source's own
+ *  sub-question first, then the question): `body` (packed to BODY_CHARS),
+ *  `passage` (the best window, the text the reranker reads), `published`
+ *  (the page's own calendar day, when it states one). A page already read is
+ *  not read again; a failed read leaves the snippet (labeled EXCERPT ONLY). */
+export async function readBodies(targets, query, fetchBody = extractArticle) {
+  const todo = targets.filter((s) => s && !s.bodyRead);
   let i = 0;
-  await Promise.all(Array.from({ length: Math.min(BODY_CONCURRENCY, targets.length) }, async () => {
-    while (i < targets.length) {
-      const s = targets[i++];
+  await Promise.all(Array.from({ length: Math.min(BODY_CONCURRENCY, todo.length) }, async () => {
+    while (i < todo.length) {
+      const s = todo[i++];
+      s.bodyRead = true;
+      let timer;
       try {
-        const a = await Promise.race([fetchBody(s.url), new Promise((_, r) => setTimeout(() => r(new Error("timeout")), BODY_TIMEOUT_MS))]);
+        const a = await Promise.race([fetchBody(s.url, { dates: true }), new Promise((_, r) => { timer = setTimeout(() => r(new Error("timeout")), BODY_TIMEOUT_MS); })]);
         const text = String(a?.markdown || a?.text || "").replace(/\s+/g, " ").trim();
-        if (text.length >= 200) { s.body = text.slice(0, BODY_CHARS); s.bodyTruncated = text.length > BODY_CHARS; s.bodyChars = text.length; }
-      } catch { /* the snippet stands; the label says EXCERPT ONLY */ }
+        if (typeof a?.publishedDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(a.publishedDate)) s.published = a.publishedDate;
+        if (text.length >= 200) {
+          const picked = selectPassages(text, [s.subQ, query].filter(Boolean), BODY_CHARS);
+          s.body = picked.text; s.bodyTruncated = picked.selected; s.bodyChars = text.length; s.passage = picked.best;
+        }
+      } catch { /* the snippet stands; the label says EXCERPT ONLY */ } finally { clearTimeout(timer); }
     }
   }));
-  return sources;
+  return targets;
+}
+/** The sources whose pages are read before ranking: turns across the
+ *  searches (each search's own order), `n` at most. */
+export function bodyCandidates(groups, n) {
+  const out = [];
+  const seen = new Set();
+  for (let turn = 0; out.length < n && groups.some((g) => g.length > turn); turn++) {
+    for (const g of groups) {
+      const s = g[turn];
+      if (s && !seen.has(s) && out.length < n) { seen.add(s); out.push(s); }
+    }
+  }
+  return out;
 }
 // Post-check, deterministic: strip [n] tags outside the source range (a
 // hallucinated number would point a reader at the wrong source), and count
@@ -143,7 +172,12 @@ function rerankSpendOf(rr) {
   try { unit = Number(upstreamCosts()?.fees?.rerankPerUnit); } catch { unit = NaN; }
   return Number.isFinite(unit) && unit > 0 ? unit : 0.002;
 }
-const rerankDoc = (s) => `${s.title}\n${s.snippet}`.slice(0, 1500);
+// What the reranker reads of a source: its title, its search snippet (the
+// search engine's own highlight for the sub-question) and, when the page was
+// read, the page's best passage. Held to 1,500 characters as before (a title
+// of at most 200, a snippet of at most 500, a passage of at most 800), so a
+// call is billed as before.
+export const rerankDoc = (s) => `${s.title}\n${s.snippet}${s.passage ? `\n${s.passage}` : ""}`.slice(0, 1500);
 
 /**
  * Per-sub-question ranking (tiers with `perSubRerank`, while the runtime
@@ -164,7 +198,7 @@ export async function rankBySubQuestion(groups, topK, user, rerank = rerankCall)
   const seen = new Set();
   const lists = groups.map((g) => {
     const own = [];
-    for (const s of g.sources) if (s && s.url && !seen.has(s.url)) { seen.add(s.url); own.push(s); }
+    for (const s of g.sources) { const key = s && s.url ? canonicalUrl(s.url) : null; if (key && !seen.has(key)) { seen.add(key); own.push(s); } }
     return { q: g.q, own };
   }).filter((g) => g.own.length);
   let spent = 0, ok = 0;
@@ -198,6 +232,8 @@ function makeResearchHandlerInner(tierSlug) {
     if (query.length > MAX_QUERY_CHARS) throw bad(`"query" too long (${query.length} chars; max ${MAX_QUERY_CHARS})`);
     const focus = Array.isArray(input.focus) ? input.focus.filter((x) => typeof x === "string").slice(0, 8) : [];
     const recency = ["week", "month", "year", "any"].includes(input.recency) ? input.recency : "any";
+    const cutoff = recencyCutoff(recency, deps.now ?? Date.now());
+    const today = todayIso(deps.now ?? Date.now());
     const format = input.format === "json" ? "json" : "markdown";
     const user = safeUser(req);
 
@@ -249,12 +285,16 @@ function makeResearchHandlerInner(tierSlug) {
       // Pull CONCRETE facts (figures, dates, named examples) with citations, so
       // the synthesis step has real specifics to ground on and never needs to
       // invent them. Each fact must carry its source.
-      messages: [{ role: "user", content: `Search the web and answer this with SPECIFIC, verifiable facts - figures, statistics, dates, prices, named products/organizations, and concrete examples where the sources provide them - and attach a citation to each fact. Do not state a number unless a source supports it. Question: ${q}` }],
+      // The web plugin takes no date filter (its documented fields are the
+      // engine, mode, result count, search prompt and domain lists), so the
+      // recency window is asked for here and applied to the pages' own
+      // published dates after they are read (byRecency below).
+      messages: [{ role: "user", content: `Search the web and answer this with SPECIFIC, verifiable facts - figures, statistics, dates, prices, named products/organizations, and concrete examples where the sources provide them - and attach a citation to each fact. Do not state a number unless a source supports it.${cutoff ? ` Prefer sources published on or after ${cutoff}.` : ""} Question: ${q}` }],
       max_tokens: 900,
       plugins: [{ id: "web", engine: "exa", max_results: 5 }],
     });
     const results = await Promise.all(toRun.map((q) => reportChat(searchBody(q), SEARCH_TIMEOUT_MS, user).then(
-      (d) => ({ q, answer: textOf(d), sources: webSourcesFrom(d), cost: costOf(d) }),
+      (d) => ({ q, answer: textOf(d), sources: webSourcesFrom(d).map((s) => ({ ...s, subQ: q })), cost: costOf(d) }),
       () => null,
     )));
     const answered = results.filter(Boolean);
@@ -265,11 +305,34 @@ function makeResearchHandlerInner(tierSlug) {
     // the base tier one such survivor of three could carry a charged report.
     const good = answered.filter((r) => r.sources.some((s) => s.url && s.snippet) && r.answer);
     const need = Math.max(1, Math.ceil(toRun.length / 3));
-    // Dedupe sources by URL across all searches.
+    // Dedupe sources by page across all searches (canonicalUrl: one entry
+    // for a URL written with tracking parameters, a fragment, "www." or a
+    // trailing slash); the first search's entry stands. Each search keeps its
+    // own list of the pooled entries, for the page reads and the ranking.
     const byUrl = new Map();
-    for (const r of good) for (const s of r.sources) if (s.url && !byUrl.has(s.url)) byUrl.set(s.url, s);
+    const groups = good.map((r) => {
+      const own = [];
+      for (const s of r.sources) {
+        if (!s.url) continue;
+        const key = canonicalUrl(s.url);
+        if (!byUrl.has(key)) { byUrl.set(key, s); own.push(s); }
+      }
+      return { q: r.q, sources: own };
+    });
     if (good.length < need || byUrl.size < Math.min(3, toRun.length)) throw bad(`Only ${good.length} of ${toRun.length} grounded searches returned cited evidence (${byUrl.size} distinct sources) - not enough for this report.${notChargedHere()} Please retry.`, 502);
     let sources = [...byUrl.values()];
+    const fetchBody = deps.fetchBody || extractArticle;
+
+    // 3a) PAGE BODIES first, for the sources most likely to be kept (turns
+    // across the searches, each in its own order; half again the tier's body
+    // count, read BODY_CONCURRENCY at a time as before): the ranking then
+    // reads each read page's best passage instead of the search snippet
+    // (rerankDoc), at the same number of rerank calls and the same document
+    // size. Page reads are plain guarded fetches, not
+    // paid upstream calls.
+    steps.next("reading pages");
+    const nBodies = t.bodies || 0;
+    if (nBodies) await readBodies(bodyCandidates(groups.map((g) => g.sources), nBodies + Math.ceil(nBodies / 2)), query, fetchBody);
 
     // 3) RERANK the pooled sources and keep top-K: per sub-question by turns
     // on the tiers that plan many (rankBySubQuestion, behind its switch),
@@ -277,7 +340,7 @@ function makeResearchHandlerInner(tierSlug) {
     steps.next("ranking sources");
     let ranking = "question";
     if (sources.length > 3 && t.perSubRerank && good.length > 1 && flagEnabled("RESEARCH_SUBQUESTION_RERANK")) {
-      const bySub = await rankBySubQuestion(good.map((r) => ({ q: r.q, sources: r.sources })), t.topK, user, deps.rerank || rerankCall);
+      const bySub = await rankBySubQuestion(groups, Math.max(t.topK, sources.length), user, deps.rerank || rerankCall);
       if (bySub) { sources = bySub.sources; spent += bySub.spent; ranking = "sub-question"; }
     }
     if (ranking === "question" && sources.length > 3) {
@@ -285,15 +348,28 @@ function makeResearchHandlerInner(tierSlug) {
         const docs = sources.map(rerankDoc);
         const rr = await (deps.rerank || rerankCall)(query, docs, Math.min(t.topK, sources.length), user);
         const ranked = (rr?.results || []).map((x) => ({ ...sources[x.index], rank: Number(x.relevance_score) || null })).filter((x) => x.url);
-        if (ranked.length) sources = ranked;
+        if (ranked.length) {
+          // The reranker answers its top_n; the rest of the pool follows in
+          // pool order, so the site cap below can still fill the top K.
+          const got = new Set(ranked.map((x) => x.url));
+          sources = [...ranked, ...sources.filter((x) => !got.has(x.url))];
+        }
         spent += rerankSpendOf(rr);
       } catch { /* rerank is best-effort; keep the unranked pooled sources */ }
     }
-    sources = sources.slice(0, t.topK).map((s, i) => ({ n: i + 1, ...s }));
-    // 3b) PAGE BODIES for the top-ranked sources (the rest stay excerpts, and
-    // are LABELLED as such so "the source is silent" is never said of a snippet).
-    steps.next("reading pages");
-    await readBodies(sources, t.bodies || 0, deps.fetchBody);
+    // 3c) Before the top-K cut: at most domainCapFor(topK) sources per site in
+    // front (the rest move behind, never dropped), and with a recency window,
+    // a page whose own published date is before it moves behind the rest.
+    sources = capPerDomain(sources, domainCapFor(t.topK));
+    const recent = byRecency(sources, cutoff);
+    sources = recent.sources.slice(0, t.topK).map((s, i) => ({ n: i + 1, ...s }));
+    // 3d) Bodies for the top-ranked sources only (the rest stay excerpts, and
+    // are LABELLED as such so "the source is silent" is never said of a
+    // snippet): a top source not read above is read now, and a page read
+    // above that ranked below the body count goes back to its snippet, so
+    // the synthesis input is as large as before.
+    if (nBodies) await readBodies(sources.slice(0, nBodies), query, fetchBody);
+    for (const s of sources.slice(nBodies)) { delete s.body; delete s.bodyTruncated; delete s.bodyChars; }
     steps.next("writing report");
 
     // 4) SYNTHESIZE — cited long-form report. Downgrade to the cheaper model if
@@ -303,7 +379,10 @@ function makeResearchHandlerInner(tierSlug) {
     // A page's title and URL are its publisher's words: each sits inside the
     // source's quoted block, and the copy of the prompt the grounding check
     // reads withholds them (quotedSource).
-    const sourceBlockOf = (withheld) => sources.map((s) => `[${s.n}]${s.body ? ` FULL TEXT${s.bodyTruncated ? ` (first ${BODY_CHARS.toLocaleString("en-US")} of ${Number(s.bodyChars).toLocaleString("en-US")} chars)` : ""}` : " EXCERPT ONLY (a short search snippet; the page says more than this)"}\n${quotedSource(s, s.body || s.snippet, { withheld })}`).join("\n\n");
+    // A page's own published date rides inside its quoted block as a plain
+    // calendar day; the grounding check's copy leaves it out (page metadata
+    // supports no figure, like the title).
+    const sourceBlockOf = (withheld) => sources.map((s) => `[${s.n}]${s.body ? ` FULL TEXT${s.bodyTruncated ? ` (the passages that answer this question: ${BODY_CHARS.toLocaleString("en-US")} of ${Number(s.bodyChars).toLocaleString("en-US")} chars, "[...]" between passages)` : ""}` : " EXCERPT ONLY (a short search snippet; the page says more than this)"}\n${quotedSource(s, `${s.published && !withheld ? `Published: ${s.published}\n` : ""}${s.body || s.snippet}`, { withheld })}`).join("\n\n");
     // The search answers restate fetched pages, so they are quoted material too.
     const subAnswers = quotedMaterial("SUB-ANSWERS", good.map((r, i) => `Q${i + 1}: ${r.q}\n${stripInlineCites(r.answer)}`).join("\n\n"));
     // The model writes the PROSE only; we append the "## Sources" list in code
@@ -312,6 +391,7 @@ function makeResearchHandlerInner(tierSlug) {
     // of 13 in testing) and risks hallucinated URLs — the list we append is
     // always complete, correct, and matches the structured `sources` field.
     const promptOf = (sourceBlock) => `You are writing a research report that will be SOLD to a paying customer, so factual accuracy is paramount and fabrication is the worst possible failure. Answer: "${query}".
+Today's date is ${today}.${cutoff ? ` The buyer asked for sources from the last ${recency} (published on or after ${cutoff}): lead with what those sources say, and say so when a point rests only on older or undated material.` : ""} Where a source states when it was published, give dates and "latest" figures as of that source, never as of today.
 
 === ABSOLUTE GROUNDING RULES (a fabricated or overstated fact fails the whole report) ===
 1. Use ONLY the information in the SUB-ANSWERS and SOURCES below. Treat them as your only knowledge on this topic.
@@ -339,6 +419,13 @@ ${t.synthFrame ? `${t.synthFrame}\n\n` : ""}Write a thorough, well-structured, w
     // Every number the model wrote, traced to the material it was given (src/report-grounding.js).
     const wh = nameWithholder();
     const grounding = checkReportGrounding(prose, promptOf(sourceBlockOf(wh)), { withheldNames: wh.names });
+    // Names and dates in each cited sentence, traced to the text of the
+    // sources it cites (src/report-grounding.js checkCitedClaims): listed,
+    // never rewritten.
+    const cited = checkCitedClaims(prose, (n) => (sources[n - 1] ? `${sources[n - 1].body || ""} ${sources[n - 1].snippet || ""}` : null));
+    grounding.citedClaimsChecked = cited.checked;
+    grounding.unsupportedClaimCount = cited.unsupportedCount;
+    grounding.unsupportedClaims = cited.unsupported;
     // Append the complete, deterministic source list from the structured array
     // (the model was told not to write one). Always complete and correct, never
     // truncated by the token budget.
@@ -346,9 +433,10 @@ ${t.synthFrame ? `${t.synthFrame}\n\n` : ""}Write a thorough, well-structured, w
     const report = sourceList ? `${prose}\n\n## Sources\n${sourceList}` : prose;
 
     const meta = { disclaimer: "Research assembled from public sources and summarized by a model. Not investment, legal or professional advice. Check the cited sources before relying on any figure.", tier: tierSlug, searches_run: good.length, sources_consulted: byUrl.size, sources_listed: sources.length, sources_cited: audit.cited.length, sources_with_full_text: sources.filter((s) => s.body).length, source_ranking: ranking,
+      ...(cutoff ? { recency_from: cutoff, sources_dated_before_window: recent.outside } : {}),
       citations_stripped: audit.stripped, unverified_numeric_claims: audit.unverified.length, ...(audit.unverified.length ? { unverified_numeric_claims_detail: audit.unverified } : {}), synthesis_model: synthModel };
     // Cost is NEVER returned to the buyer (same rule as the gateway).
-    const pubSources = sources.map(({ body, bodyTruncated, bodyChars, ...rest }) => ({ ...rest, fullText: !!body, ...(bodyChars ? { bodyChars } : {}) }));
+    const pubSources = sources.map(({ body, bodyTruncated, bodyChars, passage, subQ, bodyRead, ...rest }) => ({ ...rest, fullText: !!body, ...(bodyChars ? { bodyChars } : {}) }));
     const out = format === "json"
       ? { report, sources: pubSources, sub_questions: subQuestions, outline, meta, grounding }
       : { report, sources: pubSources, sub_questions: subQuestions, meta, grounding };
@@ -420,8 +508,10 @@ export const RESEARCH_DEEP_TOOLS = [
 const priceUsdOf = (t) => Number(String(t?.price ?? "").replace(/[^0-9.]/g, "")) || null;
 export function makeResearchHandler(tierSlug) {
   const run = makeResearchHandlerInner(tierSlug);
-  return async (input, req) => {
-    try { return await run(input, req); }
+  // `deps` (tests and the retrieval eval only: page reader, reranker, clock);
+  // the server calls a handler with (input, req).
+  return async (input, req, deps) => {
+    try { return await run(input, req, deps); }
     catch (e) { try { recordCompositeUsage({ slug: tierSlug, upstreamUsd: 0, ok: false, priceUsd: priceUsdOf(RESEARCH_TIERS[tierSlug]) }); } catch { /* never mask the real error */ } throw e; }
   };
 }

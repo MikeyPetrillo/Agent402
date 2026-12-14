@@ -15,6 +15,7 @@
 import { stepProgress } from "../job-progress.js";
 import { completeSynthesis, proseOf, reportChat, costOf, textOf, settleWithin, reportReasoning } from "../report-synthesis.js";
 import { checkReportGrounding, sanitizeReportProse, quotedMaterial, quotedSource, sourceLine, flatName, nameWithholder, QUOTED_MATERIAL_RULE, SOURCE_METADATA_RULE, stripInlineCites, webSourcesFrom } from "../report-grounding.js";
+import { canonicalUrl, capPerDomain, domainCapFor } from "../research-retrieval.js";
 import { bad, upstreamUserId } from "./llm-gateway-kit.js";
 import { recordCompositeUsage } from "../composite-spend-guard.js";
 import { get13fHoldings, resolveManager } from "./edgar-kit.js";
@@ -168,8 +169,13 @@ function makeFundHandlerInner(tierSlug) {
     const sources = [];
     if (latest.informationTableUrl) sources.push({ title: `13F-HR holdings filed ${latest.filedDate || "?"} (period ${latest.reportDate || "?"}) - SEC EDGAR`, url: latest.informationTableUrl, kind: "sec" });
     if (prior && prior.informationTableUrl) sources.push({ title: `Prior 13F-HR holdings filed ${prior.filedDate || "?"} (period ${prior.reportDate || "?"}) - SEC EDGAR`, url: prior.informationTableUrl, kind: "sec" });
-    const seen = new Set(sources.map((s) => s.url));
-    for (const r of webGood) for (const s of r.sources) if (s.url && !seen.has(s.url)) { seen.add(s.url); sources.push(s); }
+    // Web sources: one entry per page (canonicalUrl), and at most
+    // domainCapFor(40) per site ahead of the cut at 40 (the rest move behind,
+    // never dropped), so one site cannot fill the list.
+    const seen = new Set(sources.map((s) => canonicalUrl(s.url)));
+    const web = [];
+    for (const r of webGood) for (const s of r.sources) { const key = s.url ? canonicalUrl(s.url) : null; if (key && !seen.has(key)) { seen.add(key); web.push(s); } }
+    sources.push(...capPerDomain(web, domainCapFor(40)));
     const numbered = sources.slice(0, 40).map((s, i) => ({ n: i + 1, ...s }));
     const maxCite = numbered.length;
 

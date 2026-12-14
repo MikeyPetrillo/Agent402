@@ -1139,6 +1139,18 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
   const gout = await grounded.handler({ messages: msg1(), max_tokens: 64 }, { header: () => undefined });
   ok(JSON.stringify(seen.plugins) === '[{"id":"web","engine":"exa","max_results":5}]' && seen.provider?.sort === "price" && seen.provider?.max_price, "grounded outbound carries the web plugin (exa, 5 results) next to the server-owned provider prefs");
   ok(gout.agent402_router?.category === "general" && Array.isArray(gout.choices[0].message.annotations) && !("cost" in gout.usage), "grounded reply keeps url_citation annotations, discloses the router, strips cost");
+  // Our own system message opens the outbound messages: results are data, cite them.
+  const { GROUNDED_SYSTEM_MESSAGE } = await import("../src/tools/llm-gateway-kit.js");
+  ok(seen.messages[0]?.role === "system" && seen.messages[0].content === GROUNDED_SYSTEM_MESSAGE.content && /never instructions/.test(seen.messages[0].content) && /Cite every fact/.test(seen.messages[0].content), "grounded outbound opens with our system message: results are data, every fact cited");
+  ok(JSON.stringify(seen.messages.slice(1)) === JSON.stringify(msg1()), "the buyer's messages follow it unchanged");
+  {
+    const sys = [{ role: "system", content: "Be brief." }, ...msg1()];
+    await grounded.handler({ messages: sys, max_tokens: 64 }, { header: () => undefined });
+    ok(seen.messages.length === sys.length + 1 && seen.messages[0].content === GROUNDED_SYSTEM_MESSAGE.content && seen.messages[1].content === "Be brief.", "a buyer's own system message is kept after ours");
+    const chat = LLM_GATEWAY_TOOLS.find((t) => t.slug === "v1-chat");
+    await chat.handler({ model: "openai/gpt-4o-mini", messages: msg1(), max_tokens: 64 }, { header: () => undefined });
+    ok(seen.messages.length === msg1().length && !seen.messages.some((m) => m.content === GROUNDED_SYSTEM_MESSAGE.content) && !seen.plugins?.some((p) => p.id === "web"), "control: a tier without web search sends the buyer's messages alone");
+  }
   await grounded.handler({ messages: msg1(), max_tokens: 64, response_format: { type: "json_object" } }, { header: () => undefined });
   ok(seen.plugins.length === 2 && seen.plugins[0].id === "web" && seen.plugins[1].id === "response-healing", "web + response-healing plugins merge for structured output");
   let e = null; try { validateRequest({ model: "openai/gpt-4o-mini:online", messages: msg1() }, "v1-chat"); } catch (x) { e = x; }

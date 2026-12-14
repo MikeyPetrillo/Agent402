@@ -21,7 +21,7 @@ export async function runOp(op, p = {}) {
 
 async function runOpUnchecked(op, p = {}) {
   switch (op) {
-    case "article": return articleFromHtml(p.html, p.url);
+    case "article": return articleFromHtml(p.html, p.url, { dates: p.dates === true });
     case "meta": return pageMetaFromHtml(p.html, p.url);
     case "pageContent": return pageContentFromHtml(p.html, p.url, p.format);
     case "markdown": return markdownFromHtml(p.text, p.mode);

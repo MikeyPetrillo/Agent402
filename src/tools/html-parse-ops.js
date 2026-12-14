@@ -19,7 +19,10 @@ const crawlTurndown = lazyImport(async () => {
 });
 
 /** Raw HTML -> a readable article (markdown + metadata), for extract and render. */
-export async function articleFromHtml(html, finalUrl) {
+// `dates`: the research reports ask for the page's own published date
+// (Readability's publishedTime, from its metadata), normalized to a calendar
+// day; the extract tool's answer does not carry it.
+export async function articleFromHtml(html, finalUrl, { dates = false } = {}) {
   const [JSDOM, Readability, turndown] = await Promise.all([loadJsdom(), loadReadability(), articleTurndown()]);
   const dom = new JSDOM(html, { url: finalUrl });
   // Text the page hides from a person (comments, display:none, white-on-white,
@@ -46,7 +49,18 @@ export async function articleFromHtml(html, finalUrl) {
     wordCount: markdown.split(/\s+/).filter(Boolean).length,
     markdown,
     hiddenContent,
+    ...(dates ? { publishedDate: calendarDay(article.publishedTime) } : {}),
   });
+}
+
+/** A published time as YYYY-MM-DD, or null: only a parseable date between
+ *  1990 and tomorrow is kept, so a page's own metadata can only ever add a
+ *  plain calendar day. */
+export function calendarDay(v, now = Date.now()) {
+  if (typeof v !== "string" || !v.trim() || v.length > 80) return null;
+  const t = Date.parse(v.trim());
+  if (!Number.isFinite(t) || t < Date.UTC(1990, 0, 1) || t > now + 86_400_000) return null;
+  return new Date(t).toISOString().slice(0, 10);
 }
 
 function meta(doc, selector, attr = "content") {

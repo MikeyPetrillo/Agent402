@@ -324,18 +324,67 @@ function checkDocText(text) {
   storable(text, '"text"');
 }
 
-/** Rank stored docs against a query vector; only docs from the same embedder compare. */
+// Words that carry no topic on their own: a doc that shares only these with
+// the query is not a match (the relevance floor below).
+const RECALL_STOPWORDS = new Set(("a an and are as at be but by can did do does for from had has have how i if in into is it its of on or our so that the their them then there these they this to was we were what when where which who why will with you your").split(" "));
+const recallWords = (t) => String(t).toLowerCase().match(/[a-z0-9]+/g) || [];
+// Two forms of one word ("deploy", "deployment"): the shorter, at least four
+// letters, opens the longer.
+const sharesStem = (w, words) => { for (const q of words) { const [a, b] = q.length <= w.length ? [q, w] : [w, q]; if (a.length >= 4 && b.startsWith(a)) return true; } return false; };
+
+/**
+ * The local embedder's score: cosine over the hashed buckets, each weighted
+ * by its inverse document frequency in this namespace (a bucket nearly every
+ * doc holds, such as a common word's, counts for little). Read from the
+ * stored vectors, so no doc is re-embedded.
+ */
+function idfWeights(vecs) {
+  const N = vecs.length;
+  const df = new Float64Array(EMBED_DIM);
+  for (const v of vecs) for (let i = 0; i < EMBED_DIM && i < v.length; i++) if (v[i] !== 0) df[i]++;
+  const w = new Float64Array(EMBED_DIM);
+  for (let i = 0; i < EMBED_DIM; i++) w[i] = Math.log(1 + (N - df[i] + 0.5) / (df[i] + 0.5));
+  return w;
+}
+function weightedCosine(a, b, w) {
+  let dot = 0, na = 0, nb = 0;
+  for (let i = 0; i < a.length && i < b.length && i < w.length; i++) {
+    const w2 = w[i] * w[i];
+    dot += a[i] * b[i] * w2; na += a[i] * a[i] * w2; nb += b[i] * b[i] * w2;
+  }
+  return na > 0 && nb > 0 ? dot / Math.sqrt(na * nb) : 0;
+}
+
+/** Rank stored docs against a query vector; only docs from the same embedder compare.
+ *  The local embedder (local-v1) is lexical: its score is IDF-weighted
+ *  (idfWeights), and a doc that shares no topic word with the query is not a
+ *  result, whatever its score (a hashed bucket two unrelated words share
+ *  scores like a real match). A provider embedder keeps plain cosine. */
 function rankDocs(docs, qv, model, topK, owner, query) {
   const comparable = docs.filter((d) => (d.model ?? "local-v1") === model);
-  const scored = comparable.map((d) => ({
+  const lexical = model === "local-v1";
+  const vecs = comparable.map((d) => JSON.parse(d.vec));
+  const w = lexical && vecs.length ? idfWeights(vecs) : null;
+  const scored = comparable.map((d, i) => ({
     id: d.id,
-    score: +cosine(qv, JSON.parse(d.vec)).toFixed(4),
+    score: +(w ? weightedCosine(qv, vecs[i], w) : cosine(qv, vecs[i])).toFixed(4),
     text: d.text,
     meta: d.meta ? JSON.parse(d.meta) : null,
     updated: d.updated,
   }));
   scored.sort((a, b) => b.score - a.score);
-  const out = { owner, query, embedder: model, results: scored.slice(0, topK).filter((r) => r.score > 0) };
+  let results;
+  if (lexical) {
+    const qWords = new Set(recallWords(query));
+    const topical = new Set([...qWords].filter((x) => !RECALL_STOPWORDS.has(x)));
+    const need = topical.size ? topical : qWords;
+    results = [];
+    for (const r of scored) {
+      if (results.length >= topK || !(r.score > 0)) break;
+      if (recallWords(r.text).some((x) => need.has(x) || sharesStem(x, need))) results.push(r);
+    }
+  } else results = scored.slice(0, topK).filter((r) => r.score > 0);
+  const out = { owner, query, embedder: model, results };
   const skipped = docs.length - comparable.length;
   if (skipped > 0 && model !== EMBEDDER) out.note = `${skipped} doc(s) embedded with a model whose company does not serve your location were left out of this search; they are stored unchanged.`;
   else if (skipped > 0) out.note = `${skipped} doc(s) embedded with a different model were skipped; re-remember them to use ${model}.`;
