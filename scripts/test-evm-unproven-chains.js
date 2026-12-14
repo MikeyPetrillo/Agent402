@@ -168,7 +168,7 @@ reset();
 {
   const { routingProofSentence } = await import("../src/routing-proof.js");
   const on = routingProofSentence();
-  ok(/\$0\.01 a call on Celo and Polygon/.test(on), `the proof sentence names the listed chains with their ceiling (${on})`);
+  ok(/Celo and Polygon/.test(on) && !/\$\d/.test(on), `the proof sentence names the listed chains and none of their ceilings (${on})`);
   delete process.env.SOR_EVM_UNPROVEN_CHAINS;
   const offS = routingProofSentence();
   ok(!/Celo|Polygon/.test(offS) && /on Base/.test(offS), "with nothing listed the sentence names no other chain");

@@ -173,7 +173,7 @@ export function privacyPage(baseUrl) {
 <div class="pv-wrap ml-col">
 <section>
 <h1 class="ml-h1-display pv-h1">Privacy policy</h1>
-<p class="pv-updated">Agent402 (agent402.tools) - last updated 2026-12-13.</p>
+<p class="pv-updated">Agent402 (agent402.tools), last updated 2026-12-14.</p>
 <!--lg-top-->
 </section>
 
@@ -463,10 +463,10 @@ ${onrampConfig() !== null ? `<li id="onramp-session">when a payment our local in
   domain, a research question) is stored with the paid session so the report can be generated once and
   served back to you; the finished report is served at an unguessable link and is not published.</li>
   <li><b>Operational telemetry.</b> The server records service events (tool called, payment settled,
-  errors) with metadata - tool name, HTTP status, price, settlement chain, a keyed hash of the paying wallet
+  errors) with metadata: tool name, HTTP status, price, settlement chain, a keyed hash of the paying wallet
   in place of its address (events sent before the version of this policy dated 2026-11-25 named the address, and we delete those on request) and, on a settled payment, the first word of the caller's
   User-Agent; a call to a retired route carries the first word of the User-Agent, the host name of the
-  Referer (no path or query) and which kind of payment header was present (not its value) - in a
+  Referer (no path or query) and which kind of payment header was present (not its value). These events are kept in a
   server-side analytics tool (PostHog). This is used to run
   the service: reliability, abuse prevention, and knowing what sells. A card credits purchase adds one event per step
   (checkout started or refused, where it started, paid, a balance's first paid call) with the pack and its price
@@ -719,7 +719,7 @@ contact address.</p>
 children. We do not knowingly collect anything from anyone under 13; if you believe a child has sent us
 an email address or other information, write to the address below and we will delete it.</p>
 
-<h2 id="abuse">Abuse &amp; legal requests</h2>
+<h2 id="abuse">Abuse and legal requests</h2>
 <p>Wallet addresses associated with <a href="/terms">terms</a> violations may be blocked and retained
 on a blocklist for as long as needed to enforce the block. We disclose information and preserve
 records in response to valid legal process, and report content where the law requires it. We act on abuse
@@ -732,7 +732,7 @@ we make, or longer while a legal hold applies, and the wallet on a reported reco
 and abuse reports: <a href="mailto:help@agent402.tools">help@agent402.tools</a>. Report child sexual exploitation to
 <a href="mailto:safety@agent402.tools">safety@agent402.tools</a>. A report is most useful with the time of the request, the paying wallet or transaction, and the route it used. Never send a wallet key, a password, or a copy of an image or file showing child sexual exploitation: describe it and tell us where you saw it.</p>
 
-<h2 id="contact">Operator &amp; contact</h2>
+<h2 id="contact">Operator and contact</h2>
 <p>Agent402.Tools is operated by <strong><a href="https://havok.holdings" rel="noopener">${LEGAL_ENTITY_NAME}</a></strong> (formerly ${FORMER_LEGAL_NAME}). Contact: <a href="mailto:help@agent402.tools">help@agent402.tools</a>,
 <a href="${repoUrl("issues")}" rel="noopener">GitHub issues</a>,
 or <a href="https://x.com/Agent402Tools" rel="noopener">@Agent402Tools on X</a>.</p>

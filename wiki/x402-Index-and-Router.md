@@ -12,7 +12,7 @@ shouldn't cost money, by the same logic as `/api/find`):
 |---|---|
 | `GET /marketplace` | HTML dashboard over the indexed sellers: tool count, network, last-fetched time, rolling health, discovery sources. (`GET /index` is the old path and now answers `301 → /marketplace`; follow redirects or just use `/marketplace`.) |
 | `GET /api/index` | The same data as JSON, **one page at a time** (250 max): per-seller `health`, `routable`, totals. `complete: false` and a `Link` header with `rel="next"` while sellers remain, `sellerCount` for the total. `?seller=<host>` returns ONE origin unpaged, with its rolling `history` |
-| `POST /api/route` | Smart Order Router / neutral x402 discovery API: `{ query, top, include }` → top-N matching tools across sellers, ranked by match score, then health, then distinct payers over the last 30 days, then price, then the curated flag (the order each result lists in `why.tiebreaks`); when the judgment model is enabled it reorders the top of that list (at most two rows per seller, plus the best matches from the local catalog) so the listing that actually does the task comes first, the cheapest among equally good ones, and reports it in `judged`. `include` = `all` (default) / `external` (exclude Agent402 itself) / `local` |
+| `POST /api/route` | Smart Order Router / neutral x402 discovery API: `{ query, top, include }` → top-N matching tools across sellers, ranked by match score, then health, then how many distinct buyers pay the seller, then price, then the curated flag (the order each result lists in `why.tiebreaks`); when the judgment model is enabled it reorders the top of that list (at most two rows per seller, plus the best matches from the local catalog) so the listing that actually does the task comes first, the cheapest among equally good ones, and reports it in `judged`. `include` = `all` (default) / `external` (exclude Agent402 itself) / `local` |
 | `GET /api/reputation` | One seller's reputation as this server measured it over 30 days (`?seller=<host>`): manifest and 402 uptime, responsiveness, price matches listing and delivery (measured from purchases Agent402's router made for buyers), as a verdict and one word per metric; the paid `GET /api/seller-reputation` has the scores, samples and history ([[Seller-Reputation]]) |
 | `GET /api/leaderboard` | Top N of the on-chain ranking of sellers by **Base USDC settled volume** (25 default, 50 ceiling, `totalSellers` for the full count); see [[x402-Leaderboard]] |
 
@@ -110,9 +110,9 @@ its own seller and serves its manifest there.
 
 A buyer routed to a dead seller wastes money. The router takes that seriously:
 
-- **Excluded:** a seller whose last `HEALTH_WINDOW` (5) crawl outcomes include any errors is **not routable** and is skipped by `/api/route`.
+- **Excluded:** a seller whose recent crawls failed is **not routable** and is skipped by `/api/route`.
 - **Brand new:** sellers with no history yet *are* routable: benefit of the doubt for newcomers.
-- **Ranked:** at equal match score, healthier sellers rank first, then sellers with more distinct payers over the last 30 days, then the cheaper one (the full order is in the table above).
+- **Ranked:** at equal match score, healthier sellers rank first, then sellers more distinct buyers pay, then the cheaper one (the full order is in the table above).
 - **Snapshot:** `GET /api/index` exposes each seller's `health` (0..1) and `routable` flag, a page at a time. The rolling `history` those are derived from is on the single-origin view, `GET /api/index?seller=<host>`, so an operator can audit the decisions for any seller they name; the bulk listing withholds it deliberately, and says so rather than returning it empty.
 - **Seller docs link:** a tool row on `GET /api/index?seller=<host>` carries `sellerDocsUrl` when the seller's own OpenAPI operation names `externalDocs.url`. It is unverified: kept only as an https link on the seller's exact host, never fetched, and it changes no price, quote, routing or payment (`sellerDocsUrlLegend` says so on the same answer).
 

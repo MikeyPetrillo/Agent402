@@ -578,21 +578,20 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
   delete process.env.SOR_BASE_UNPROVEN_SELLER_DAILY_USD;
   const live = mod.routingProofSentence();
   ok(/proven on-chain settlement/.test(live), "the sentence still leads with the proof requirement");
-  ok(/one exception/.test(live) && /\$0\.05 a call on Base/.test(live) && /\$0\.01 a call on Solana/.test(live),
-     "with the tier on its live default the sentence NAMES the exception and each chain's ceiling");
-  ok(/at most \$0\.25 a day per seller, \$5\.00 a day in all/.test(live), "...and Base's per-seller and lane-wide daily caps beside Base's figure");
-  // README cannot call the function, so its typed figures are pinned to the defaults here.
+  ok(/one exception/.test(live) && /on Base and Solana/.test(live),
+     "with the tier on its live default the sentence NAMES the exception and the chains it runs on");
+  ok(!/\$\d/.test(live) && !/a day per seller|a day in all/.test(live),
+     "...and never the figures that bound it: public text says the tier is bounded, not its recipe");
+  // README cannot call the function: its seller line says the same, with no figure.
   {
-    const { BASE_UNPROVEN_DEFAULT_USD, BASE_UNPROVEN_SELLER_DAILY_DEFAULT_USD, BASE_UNPROVEN_LANE_DAILY_DEFAULT_USD } = await import("../src/base-unproven.js");
-    const { svmUnprovenAllowanceAtomic } = await import("../src/solana-buyer.js");
-    const { usdFigure: fig } = await import("../src/price-usd.js");
     const readme = (read("README.md") || "").replace(/\n> ?/g, " ").replace(/\s+/g, " ");
-    ok(readme.includes(`calls priced at ${fig(BASE_UNPROVEN_DEFAULT_USD)} or less on Base (up to ${fig(BASE_UNPROVEN_SELLER_DAILY_DEFAULT_USD)} a day per seller and ${fig(BASE_UNPROVEN_LANE_DAILY_DEFAULT_USD)} a day in all) or ${fig(Number(svmUnprovenAllowanceAtomic()) / 1e6)} or less on Solana`),
-       "README's seller line quotes the shipped unproven ceilings, the per-seller daily cap and the lane total, each in usdFigure's format");
+    const line = (readme.match(/\*\*Selling an x402 API\?\*\*.*?buyer's receipt\./) || [""])[0];
+    ok(/marked unproven on the buyer's receipt/.test(line) && !/\$\d/.test(line),
+       "README's seller line names the unproven tier and quotes none of its ceilings or caps");
   }
   ok(/after every proven candidate/.test(live) && /flagged unproven/.test(live),
      "...and says the two things that make the exception bounded: ordering and the receipt flag");
-  ok(/on Base/.test(live) && /on Solana/.test(live), "both chains' tiers are named while both are on");
+  ok(/\bBase\b/.test(live) && /\bSolana\b/.test(live), "both chains' tiers are named while both are on");
 
   process.env.SOR_SVM_UNPROVEN_MAX_USD = "off";
   ok(/on Base/.test(mod.routingProofSentence()) && !/on Solana/.test(mod.routingProofSentence()), "switching one chain's tier off drops only that chain from the sentence");
@@ -601,18 +600,12 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
   ok(!/exception/.test(off), "switch the tier off and the absolute comes back on its own, rather than being stale in the other direction");
 
   process.env.SOR_SVM_UNPROVEN_MAX_USD = "0.25";
-  ok(/\$0\.25/.test(mod.routingProofSentence()), "the ceiling is read from the env the router reads, not typed");
+  ok(/on Solana/.test(mod.routingProofSentence()) && !/\$0\.25/.test(mod.routingProofSentence()), "the tier's state is read from the env the router reads, and its ceiling is never printed");
   delete process.env.SOR_SVM_UNPROVEN_MAX_USD;
   process.env.SOR_BASE_UNPROVEN_MAX_USD = "0.03";
-  ok(/\$0\.03 a call on Base/.test(mod.routingProofSentence()), "the Base ceiling is read from its own env too");
-  process.env.SOR_BASE_UNPROVEN_SELLER_DAILY_USD = "0.4";
-  ok(/at most \$0\.40 a day per seller/.test(mod.routingProofSentence()), "the per-seller daily cap is read from its env");
-  process.env.SOR_BASE_UNPROVEN_SELLER_DAILY_USD = "off";
-  ok(!/a day per seller/.test(mod.routingProofSentence()), "switched off, the daily cap is not claimed");
+  ok(/on Base/.test(mod.routingProofSentence()) && !/\$0\.03/.test(mod.routingProofSentence()), "the Base tier is read from its own env too, its ceiling unprinted");
   process.env.SOR_BASE_UNPROVEN_DAILY_USD = "12";
-  ok(/\$12\.00 a day in all/.test(mod.routingProofSentence()), "the lane-wide daily cap is read from its env");
-  process.env.SOR_BASE_UNPROVEN_DAILY_USD = "off";
-  ok(!/a day in all/.test(mod.routingProofSentence()), "switched off, the lane-wide cap is not claimed");
+  ok(!/\$12/.test(mod.routingProofSentence()), "a lane-wide daily cap set in its env is never printed");
   delete process.env.SOR_BASE_UNPROVEN_DAILY_USD;
   delete process.env.SOR_BASE_UNPROVEN_SELLER_DAILY_USD;
 

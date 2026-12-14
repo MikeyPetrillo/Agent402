@@ -2566,10 +2566,10 @@ Payments:
   nothing. A Tempo charge whose broadcast is rejected as a replay recovers its
   receipt instead of answering a new 402.
 Router:
-- On Base an unproven seller is tried up to $0.05 a call (was $0.01), only
-  after every proven candidate, paid at its own live 402's payTo, with at most
-  $0.25 a day per seller (`SOR_BASE_UNPROVEN_SELLER_DAILY_USD`) and $5 a day
-  across all unproven sellers (`SOR_BASE_UNPROVEN_DAILY_USD`).
+- On Base an unproven seller is tried at a higher per-call ceiling, only
+  after every proven candidate, paid at its own live 402's payTo, under a daily
+  cap per seller (`SOR_BASE_UNPROVEN_SELLER_DAILY_USD`) and one across all
+  unproven sellers (`SOR_BASE_UNPROVEN_DAILY_USD`).
 - Route-execute is graded step by step in CI: 56 fixed tasks run the real
   paid server, resolver and payer against stub sellers and check every step
   from the candidate set to the receipt. The unproven lane reads the same
