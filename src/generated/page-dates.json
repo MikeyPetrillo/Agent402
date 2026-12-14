@@ -56,10 +56,10 @@
     "src/security-page.js": "2026-12-12",
     "src/sell.js": "2026-12-12",
     "src/seo.js": "2026-12-13",
-    "src/server.js": "2026-12-13",
+    "src/server.js": "2026-12-14",
     "src/skill-md.js": "2026-12-13",
     "src/skill-page-copy.js": "2026-12-11",
-    "src/skills.js": "2026-12-13",
+    "src/skills.js": "2026-12-14",
     "src/speech-page.js": "2026-12-12",
     "src/stable-error-code.js": "2026-12-11",
     "src/start-page.js": "2026-12-13",
@@ -147,7 +147,7 @@
     "src/tools/form-inbox-kit.js": "2026-12-13",
     "src/tools/frame-diff.js": "2026-12-03",
     "src/tools/frankfurter.js": "2026-11-24",
-    "src/tools/fund-report-kit.js": "2026-12-13",
+    "src/tools/fund-report-kit.js": "2026-12-14",
     "src/tools/gif-first-frame.js": "2026-12-04",
     "src/tools/gov-kit.js": "2026-12-04",
     "src/tools/hidden-content.js": "2026-10-19",
@@ -176,7 +176,7 @@
     "src/tools/image-worker.js": "2026-11-26",
     "src/tools/insider-flow-kit.js": "2026-12-03",
     "src/tools/ipo-report-kit.js": "2026-12-06",
-    "src/tools/judge-kit.js": "2026-12-13",
+    "src/tools/judge-kit.js": "2026-12-14",
     "src/tools/kit.js": "2026-12-10",
     "src/tools/kit2.js": "2026-12-12",
     "src/tools/launch-check-kit.js": "2026-12-04",
@@ -187,7 +187,7 @@
     "src/tools/linkedin-article-kit.js": "2026-12-04",
     "src/tools/listing-domains.js": "2026-12-08",
     "src/tools/llm-context-kit.js": "2026-12-07",
-    "src/tools/llm-gateway-kit.js": "2026-12-13",
+    "src/tools/llm-gateway-kit.js": "2026-12-14",
     "src/tools/llm-gemini-kit.js": "2026-12-10",
     "src/tools/llm-images-fast-kit.js": "2026-12-13",
     "src/tools/llm-kit.js": "2026-12-13",
@@ -982,7 +982,7 @@
     },
     "/skills/wallet-readiness": {
       "published": "2026-07-03",
-      "modified": "2026-12-13"
+      "modified": "2026-12-14"
     },
     "/skills/weather-brief": {
       "published": "2026-06-23",
