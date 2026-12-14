@@ -30,6 +30,7 @@ import { notChargedHere } from "../not-charged.js";
 import { allowedModels, assertModelHere } from "../provider-regions.js";
 import { googleCloudOnly, refuseOffGoogleCloud } from "../google-cloud-only.js";
 import { upstreamUserId } from "./llm-gateway-kit.js";
+import { minOf } from "../spread-safe.js";
 
 // FOUR MODELS, one answer shape. On /v1/judge TypeSafe's Jev answers first,
 // then the same Jev version over OpenRouter (a second route to one model),
@@ -389,7 +390,7 @@ async function firstAnswer(order, attempt) {
   // before, with no Retry-After.
   if (last && throttledLegs.length === tried.length) {
     const hints = throttledLegs.map((e) => e.retryAfterHint).filter((n) => Number.isInteger(n) && n > 0);
-    if (hints.length) last.retryAfter = Math.min(...hints);
+    if (hints.length) last.retryAfter = minOf(hints);
   }
   throw last || Object.assign(new Error("Judgment is not configured on this server."), { statusCode: 503 });
 }

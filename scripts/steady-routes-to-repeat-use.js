@@ -33,6 +33,7 @@ import { REPEAT_USE_SLUGS } from "../src/repeat-use-tools.js";
 import { MPP_SESSION_POLLING_SLUGS } from "../src/mpp-session-slugs.js";
 import { repeatUseKitDefs, findToolDefs, shapePinOf } from "./lib/repeat-use-defs.js";
 import { REPEAT_USE_RUN_MAX_USD } from "./lib/keepalive-plan.js";
+import { pushAll } from "./lib/spread-safe.js";
 
 export const REPEAT_USE_FILE = fileURLToPath(new URL("../src/repeat-use-tools.js", import.meta.url));
 export const SHAPES_FILE = fileURLToPath(new URL("./repeat-use-shapes.json", import.meta.url));
@@ -116,7 +117,7 @@ async function main() {
   const defsOf = async (slug) => { const k = kitDefs.filter((t) => t.slug === slug); return k.length ? k : findToolDefs(slug); };
   const { checkPlan, planTotalUsd } = await import("./repeat-use-check.js");
   const listedDefs = [];
-  for (const s of REPEAT_USE_SLUGS) listedDefs.push(...(await defsOf(s)));
+  for (const s of REPEAT_USE_SLUGS) pushAll(listedDefs, await defsOf(s));
   const planUsd = planTotalUsd(checkPlan(listedDefs));
   const plan = await planAdditions(routes, { defsOf, planUsd });
 

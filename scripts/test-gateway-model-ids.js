@@ -32,7 +32,7 @@
 // a provider that leaves a model's endpoint list for a few days no longer
 // turns a correct row stale high. Unset, it grades this read alone.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { maxOf } from "./lib/spread-safe.js";
+import { maxOf, minOf } from "./lib/spread-safe.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import {
   TIERS, priorityFactorFor, AUTO_RANKINGS, SPEECH_MODELS, RETIRING_MODELS, retirementPending, flexModelIds, reasoningRows, reasoningRowMatches, costFor, tierFor, tierAllows, STEALTH_MODEL_IDS, modelsList, PRIORITY_PRICE_FACTOR,
@@ -747,7 +747,7 @@ for (const [requested, succ] of Object.entries(AVAILABILITY_SUCCESSORS).flatMap(
   const sharedPriorityTiers = Object.keys(TIERS).filter((t) => TIERS[t].priority === true && tierAllows(t, requested) && tierAllows(t, succ));
   const priorityShared = sharedPriorityTiers.length > 0;
   // The strictest factor the requested model is priced at on a shared tier.
-  const sharedFactor = priorityShared ? Math.min(...sharedPriorityTiers.map((t) => priorityFactorFor(requested, TIERS[t]))) : PRIORITY_PRICE_FACTOR;
+  const sharedFactor = priorityShared ? minOf(sharedPriorityTiers.map((t) => priorityFactorFor(requested, TIERS[t]))) : PRIORITY_PRICE_FACTOR;
   const graded = succEps.flatMap((e) => {
     if (!PRIORITY_TAG.test(String(e?.tag || ""))) return [e];
     if (!priorityShared) return [];

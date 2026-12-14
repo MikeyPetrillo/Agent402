@@ -61,6 +61,7 @@ import { limiterKey, wideNetworkKey } from "./rate-limit.js";
 import { contained } from "./contained-turn.js";
 import { formInboxKeyOf, FORM_INBOX_SLUG } from "./form-inbox-switch.js";
 import { BIP39_ENGLISH_SET } from "./bip39-english.js";
+import { pushAll } from "./spread-safe.js";
 
 export { FORM_INBOX_SLUG };
 /** Days an inbox takes posts: its price covers this period. */
@@ -603,7 +604,7 @@ function cardPartSpans(values) {
   const boxes = digitPartsOf(values);
   for (const w of fieldWindows(boxes, (p) => p.size, 19)) if (cardWindow(w)) hit(w);
   const ends = [];
-  values.forEach((v, i) => { if (!digitField(v) && /[0-9]/.test(v) && LETTER_RE.test(v)) ends.push(...digitEnds(v, i)); });
+  values.forEach((v, i) => { if (!digitField(v) && /[0-9]/.test(v) && LETTER_RE.test(v)) pushAll(ends, digitEnds(v, i)); });
   if (!ends.length) return hits;
   const heads = ends.filter((p) => p.type === "head"), tails = ends.filter((p) => p.type === "tail");
   // The heads after field `from` with no box between it and them.
@@ -870,7 +871,7 @@ const topKind = (spans) => spans.reduce((k, s) => (KIND_RANK[s[2]] > KIND_RANK[k
 function maskField(f, cued) {
   for (let pass = 0; pass < FIELD_PASSES; pass++) {
     const spans = findInValue(f.text, { cued });
-    if (anyMask(f)) spans.push(...maskReach(f));
+    if (anyMask(f)) pushAll(spans, maskReach(f));
     if (!spans.length) return f;
     f = maskFolded(f, spans);
   }

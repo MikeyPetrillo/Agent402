@@ -23,6 +23,7 @@ import { testSeamOn } from "../test-seams.js";
 import { notChargedHere } from "../not-charged.js";
 
 import { reportSynthModel, REPORT_SYNTH_MODELS } from "../report-synth-model.js";
+import { pushAll } from "../spread-safe.js";
 function safeUser(req) { try { return req ? upstreamUserId(req) : undefined; } catch { return undefined; } }
 
 const GROUND = "google/gemini-3.6-flash"; // grounded web search + read. gemini-3.6-flash since 2026-09-23 (2.5-flash expires upstream 2026-10-20); it reasons by default, so the search call passes reasoning:low - measured: default spent 460 of 600 tokens thinking, low returned the full cited answer at the same cost.
@@ -175,7 +176,7 @@ function makeFundHandlerInner(tierSlug) {
     const seen = new Set(sources.map((s) => canonicalUrl(s.url)));
     const web = [];
     for (const r of webGood) for (const s of r.sources) { const key = s.url ? canonicalUrl(s.url) : null; if (key && !seen.has(key)) { seen.add(key); web.push(s); } }
-    sources.push(...capPerDomain(web, domainCapFor(40)));
+    pushAll(sources, capPerDomain(web, domainCapFor(40)));
     const numbered = sources.slice(0, 40).map((s, i) => ({ n: i + 1, ...s }));
     const maxCite = numbered.length;
 

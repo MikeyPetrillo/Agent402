@@ -172,6 +172,7 @@ import {
 import { validateOne } from "./bazaar-validate.js";
 import { mcpListingRoutes, mcpToolOfResource, mcpListingKey, mcpListingSlugOf, RETIRED_MCP_LISTING_TOOLS } from "./lib/mcp-listings.js";
 import { offerFromPricing, staleCardRoutes } from "./lib/card-drift.js";
+import { pushAll } from "./lib/spread-safe.js";
 
 export const DEFAULT_MAX_ROUTES = PRESENCE_MAX_ROUTES;
 export const DEFAULT_MAX_SPEND_USD = PRESENCE_MAX_SPEND_USD;
@@ -655,7 +656,7 @@ export function logLines(d) {
     }
     out.push(`::warning::MCP tool listings missing from the Bazaar listing: ${mcpMissing.filter((m) => PATH_RE.test(m.path)).map((m) => m.path).join(", ")}`);
   }
-  out.push(...staleLogLines(d));
+  pushAll(out, staleLogLines(d));
   if ((d.mcpRetiredListed || []).length) out.push(`Retired MCP tool listings still in the Bazaar listing (expected after a flagship change; never counted, never paged): ${d.mcpRetiredListed.map((t) => mcpListingKey(t)).join(", ")}.`);
   if ((d.notYetListed || []).length) out.push(`MCP tool listings not yet listed (never seen in the listing, so not counted as missing): ${d.notYetListed.length}.`);
   if (d.refused) out.push(`Refusing the buy: ${d.refused}. Nothing bought.`);

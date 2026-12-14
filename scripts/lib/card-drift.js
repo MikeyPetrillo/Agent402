@@ -23,6 +23,7 @@
 // then "scheme".
 import { RAILS, GATED_RAILS, RETIRED_RAILS, railKey } from "../../src/rails.js";
 import { usdMicros } from "./keepalive-plan.js";
+import { minOf } from "./spread-safe.js";
 
 /** An amount worth more than this many times the route's most on its network is no price. */
 export const AMOUNT_BOUND = 10;
@@ -171,7 +172,7 @@ export function staleCardRoutes(catalog, passes, offer) {
   const out = [];
   for (const { entry, findings, fresh } of verdicts.values()) {
     if (fresh || !findings.length) continue;
-    const rank = Math.min(...findings.map((f) => CLASS_RANK[f.cls] ?? 9));
+    const rank = minOf(findings.map((f) => CLASS_RANK[f.cls] ?? 9));
     const cls = findings.find((f) => (CLASS_RANK[f.cls] ?? 9) === rank).cls;
     out.push({ ...entry, findings, cls, rank });
   }

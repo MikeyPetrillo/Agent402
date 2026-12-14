@@ -13,6 +13,7 @@ const { SpendLedger, lockFile, spendMarkerOf, SPEND_LEDGER_GONE, readSpendFile }
 import { lockBeside } from "./staged-write.js";
 import { createHeldPayments } from "./held-payments.js";
 import { OutsideCaps } from "./outside-caps.js";
+import { maxOf } from "./spread-safe.js";
 
 let pass = 0;
 const fail = (m) => { console.error("FAIL:", m); process.exit(1); };
@@ -82,7 +83,7 @@ if (section(2)) {
   const said = await lineFrom(c, /n25\n/);
   process.kill(c.pid, "SIGKILL");
   await exitOf(c);
-  const counted = Math.max(...said.split("\n").filter((x) => /^n\d+$/.test(x)).map((x) => Number(x.slice(1))));
+  const counted = maxOf(said.split("\n").filter((x) => /^n\d+$/.test(x)).map((x) => Number(x.slice(1))));
   let doc = null;
   try { doc = readSpendFile(f); } catch { doc = null; }
   const total = Object.values(doc?.days || {})[0] || 0;
