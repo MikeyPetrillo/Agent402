@@ -165,7 +165,7 @@ const expansionsOf = (params) => String(params?.expansions || "").split(",").map
 export function estimateXReadUsd(path, params = {}) {
   let items, perItem;
   const timeline = /^\/users\/[^/]+\/tweets$/.test(path);
-  if (/^\/tweets\/search\/recent$/.test(path) || timeline) { items = Math.max(1, Number(params.max_results) || 10); perItem = xRate("postRead"); }
+  if (/^\/tweets\/search\/(?:recent|all)$/.test(path) || timeline) { items = Math.max(1, Number(params.max_results) || 10); perItem = xRate("postRead"); }
   else if (/^\/tweets\/[^/]+$/.test(path)) { items = 1; perItem = xRate("postRead"); }
   else if (path === "/users/by") { items = String(params.usernames || "").split(",").filter(Boolean).length || 1; perItem = xRate("userRead"); }
   else { items = 1; perItem = xRate("userRead"); } // one user, or an endpoint this table does not know, priced as a user read
@@ -734,6 +734,9 @@ export const X_DATA_TOOLS = [
   },
 ];
 
+/** One read of the X API under the same daily ceilings and spend booking as
+ *  the paid tools (the operator's reply watch, src/x-reply-watch.js). */
+export const xApiRead = (path, params = {}) => xGet(path, params);
 export const __test = { takeUsername, takeId, takeMaxResults, takeToken, shapeTweet, shapeUser, X_API, xGet };
 
 // Free text in these results is written by third parties (headlines, posts,

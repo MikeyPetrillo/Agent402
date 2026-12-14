@@ -531,6 +531,9 @@ console.log("\n# X data tools: worst-case reads, expansions included, vs price")
         table.push({ tier: t.slug, price: casePrice, worst: c.usd, model: `X reads ${JSON.stringify(c.body)}` });
       }
     }
+    // The reply watch's full-archive search is priced as post reads per item, like the recent search.
+    const { estimateXReadUsd } = await import("../src/tools/x-data-kit.js");
+    ok(estimateXReadUsd("/tweets/search/all", { max_results: 100 }) === estimateXReadUsd("/tweets/search/recent", { max_results: 100 }) && estimateXReadUsd("/tweets/search/all", { max_results: 100 }) > estimateXReadUsd("/tweets/search/all", { max_results: 10 }), "x data: a full-archive search is priced per post it may return, as the recent search is");
   }
 }
 

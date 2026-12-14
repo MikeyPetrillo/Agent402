@@ -12,7 +12,8 @@ import { createHash } from "node:crypto";
 // paragraph shown only while a switch is on (the Circle Gateway batched
 // option, the public settlement index, the direct inference upstream's
 // sentence, Third parties item and location exception, the CASHCAT refund
-// sentence while the CASHCAT accept is on) moves the sha, not
+// sentence while the CASHCAT accept is on, the X reply watch item while
+// X_REPLY_WATCH is on) moves the sha, not
 // the date, until that switch ships on. The prepaid credits sales text
 // (CREDITS_SALES) carries its own date instead, CREDITS_SALES_TERMS_DATE in
 // src/credits-sales.js, which both pages print while sales are on and a
@@ -30,7 +31,7 @@ const PINS = {
   // Both print the credits figures (src/credits-figures.js), so it is hashed with them.
   // The router ranking paragraph prints routerRankingSentence (src/routing-proof.js over src/route-order.js).
   "src/terms.js": { date: "2026-12-12", sha: "4366de661b4822a1", with: ["src/refund-terms.js", "src/credits-figures.js", "src/aws-unanswered-copy.js", "src/routing-proof.js", "src/route-order.js"] },
-  "src/privacy.js": { date: "2026-12-13", sha: "f60fff9408023337", with: ["src/credits-figures.js"] },
+  "src/privacy.js": { date: "2026-12-13", sha: "c33d6199bfd3c717", with: ["src/credits-figures.js"] },
 };
 let pass = 0, fail = 0;
 const TODAY = new Date().toISOString().slice(0, 10);

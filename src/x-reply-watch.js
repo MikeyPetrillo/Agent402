@@ -1,0 +1,221 @@
+// The reply watch: once a day, the replies to our own X posts, read so a
+// person sees a reported problem or a question without searching for it.
+//
+// WHY NOT MENTIONS. A reply that does not write our handle in its text never
+// shows on the mentions timeline. So the watch reads replies by conversation:
+// our own posts from the last X_REPLY_WATCH_LOOKBACK_DAYS (the conversations
+// we started), then a search for posts in those conversations by anyone else,
+// plus one search for direct replies to us (to:<handle>), which also catches a
+// reply to a post older than the lookback. The search is the full-archive one
+// (/tweets/search/all), or the recent one when X_REPLY_WATCH_SEARCH=recent;
+// both are read from the last run's end, so the window is one day either way.
+//
+// WHAT IT KEEPS. Each new reply is sorted by its own words, with no model:
+// problem (a failure word: error, broken, refund, charged...), question (a
+// question mark or a leading question word), else other. Problem and question
+// rows are kept for X_REPLY_WATCH_KEEP_DAYS: the post id and its link, the
+// conversation, the author id, the time, the kind, and the text clipped to
+// 500 characters. Other replies are counted only. Never posted to, never
+// answered, never put in a public issue: the rows are read only on the
+// token-authed /__operator/x-replies.json (and the operator's private brief).
+//
+// SPEND. Every read goes through the X data kit's own read (xApiRead): the
+// same daily ceilings (X_DATA_DAILY_MAX_USD, the hard ceiling) and the same
+// booking as the paid tools. A run also holds its own bound on what it spends:
+// a read is made only when the run's spend so far (what X billed for what came
+// back, actualXReadUsd) plus that read's worst case (estimateXReadUsd) stays
+// inside X_REPLY_WATCH_MAX_USD (default 2), so a run never spends past it;
+// one that stops there is partial and says so. Pages are bounded too
+// (WATCH_MAX_PAGES).
+//
+// WHEN. Off unless X_REPLY_WATCH=on, never in FREE_MODE, and only with
+// X_BEARER_TOKEN set. A check every hour runs the watch when the last run is
+// older than RUN_EVERY_MS; the state document holds the last run, so a deploy
+// (which restarts the hourly check) never runs it twice in a day, and a run
+// claims the document first, so two overlapping processes never both read.
+//
+// WHERE IT LIVES. One state document (src/json-document.js), x-reply-watch:
+// the state database when configured, else X_REPLY_WATCH_FILE, else memory.
+import { createJsonDocument, SKIP_UPDATE } from "./json-document.js";
+import { xApiRead, estimateXReadUsd, actualXReadUsd, xDataEnabled } from "./tools/x-data-kit.js";
+
+export const X_REPLY_WATCH_DOC = "x-reply-watch";
+export const RUN_EVERY_MS = 22 * 60 * 60 * 1000;
+export const CHECK_EVERY_MS = 60 * 60 * 1000;
+export const CLAIM_MS = 15 * 60 * 1000;
+export const WATCH_MAX_PAGES = 3;
+export const TEXT_MAX = 500;
+export const ROWS_MAX = 300;
+// The search operators X documents read a query of up to 512 characters on
+// the recent search; the conversation lists are cut to stay under it.
+export const QUERY_MAX_CHARS = 500;
+const PAGE_SIZE = 100;
+const REPLY_FIELDS = "created_at,conversation_id,author_id,in_reply_to_user_id";
+const HANDLE_RE = /^[A-Za-z0-9_]{1,15}$/;
+const ID_RE = /^\d{1,25}$/;
+
+const num = (v, dflt, { min = 0, max = Infinity } = {}) => {
+  const n = Number(v);
+  return Number.isFinite(n) && n > min && n <= max ? n : dflt;
+};
+/** The watch's settings, read from the environment each time. */
+export function watchSettings(env = process.env) {
+  const handle = String(env.X_REPLY_WATCH_HANDLE || "Agent402Tools").trim().replace(/^@/, "");
+  return {
+    on: env.X_REPLY_WATCH === "on" && env.FREE_MODE !== "true",
+    handle: HANDLE_RE.test(handle) ? handle : null,
+    search: env.X_REPLY_WATCH_SEARCH === "recent" ? "recent" : "all",
+    lookbackDays: num(env.X_REPLY_WATCH_LOOKBACK_DAYS, 7, { max: 30 }),
+    keepDays: num(env.X_REPLY_WATCH_KEEP_DAYS, 30, { max: 90 }),
+    maxUsd: num(env.X_REPLY_WATCH_MAX_USD, 2, { max: 10 }),
+  };
+}
+
+/** True while the watch is switched on (the /privacy sentence reads it). */
+export const xReplyWatchOn = (env = process.env) => watchSettings(env).on;
+
+// ---- sorting a reply by its own words --------------------------------------
+const PROBLEM_RE = /\b(?:bugs?|broken|errors?|fail(?:s|ed|ing|ure)?|not work(?:ing)?|(?:does|did|is|was)n'?t work(?:ing)?|won'?t|can'?t|cannot|issues?|problems?|wrong|refunds?|charged|stuck|time[ds]? ?out|outage|down|crash(?:ed|es)?|402|500|502|503|scam)\b/i;
+const QUESTION_LEAD_RE = /^(?:@\w+\s+)*(?:how|what|why|when|where|which|who|can|could|does|do|did|is|are|will|would|should|any)\b/i;
+/** problem, question or other, from the reply's own text. */
+export function replyKind(text) {
+  const t = String(text || "").slice(0, 2000);
+  if (PROBLEM_RE.test(t)) return "problem";
+  if (t.includes("?") || QUESTION_LEAD_RE.test(t.trim())) return "question";
+  return "other";
+}
+
+/** Conversation search queries, each under QUERY_MAX_CHARS. */
+export function conversationQueries(ids, handle) {
+  const tail = ` -from:${handle} -is:retweet`;
+  const out = [];
+  let cur = [];
+  const build = (list) => `(${list.map((id) => `conversation_id:${id}`).join(" OR ")})${tail}`;
+  for (const id of ids) {
+    if (!ID_RE.test(id)) continue;
+    if (cur.length && build([...cur, id]).length > QUERY_MAX_CHARS) { out.push(build(cur)); cur = []; }
+    cur.push(id);
+  }
+  if (cur.length) out.push(build(cur));
+  return out;
+}
+
+const emptyBody = () => ({ userId: null, lastRunAt: null, claimUntil: null, since: null, lastRun: null, rows: [] });
+const bodyOf = (b) => (b && typeof b === "object" && Array.isArray(b.rows) ? b : emptyBody());
+
+/**
+ * The watch. `read(path, params)` is the X read (xApiRead), `estimate` its
+ * worst-case price and `actual` what X billed for an answer; a test passes its
+ * own of each and of the document.
+ */
+export function createXReplyWatch({ env = process.env, read = xApiRead, estimate = estimateXReadUsd, actual = actualXReadUsd, enabled = xDataEnabled, isDraining = () => false, doc = null, log = console.warn } = {}) {
+  let document = doc;
+  const docOf = () => (document ||= createJsonDocument({ name: X_REPLY_WATCH_DOC, file: env.X_REPLY_WATCH_FILE || null, log: () => {} }));
+  let timer = null;
+  let running = null;
+
+  /** One run now (unless another holds the claim). Answers the run record. */
+  async function runOnce({ now = Date.now(), force = false } = {}) {
+    const s = watchSettings(env);
+    if (!s.handle) return { ok: false, skipped: "X_REPLY_WATCH_HANDLE is not a handle" };
+    // Claim the document: due (or forced) and no live claim.
+    let claimed = false;
+    const c = await docOf().update((cur) => {
+      const b = bodyOf(cur);
+      if (b.claimUntil && Date.parse(b.claimUntil) > now) return SKIP_UPDATE;
+      if (!force && b.lastRunAt && now - Date.parse(b.lastRunAt) < RUN_EVERY_MS) return SKIP_UPDATE;
+      claimed = true;
+      return { ...b, claimUntil: new Date(now + CLAIM_MS).toISOString() };
+    }, { fallback: emptyBody() });
+    if (!c.ok) return { ok: false, skipped: "the state document could not be read" };
+    if (!claimed) return { ok: true, skipped: "not due" };
+    const start = bodyOf(c.body);
+    const run = { at: new Date(now).toISOString(), ok: true, partial: null, error: null, reads: 0, budgetUsd: s.maxUsd, spentUsd: 0, posts: 0, conversations: 0, replies: 0, kept: { problem: 0, question: 0 }, other: 0, search: s.search };
+    const fresh = [];
+    let userId = start.userId;
+    const since = start.since && now - Date.parse(start.since) < 7 * 86_400_000 ? start.since : new Date(now - 26 * 3_600_000).toISOString();
+    const until = new Date(now - 30_000).toISOString(); // X refuses an end_time under 10 s old
+    const bounded = async (path, params) => {
+      if (run.spentUsd + estimate(path, params) > s.maxUsd + 1e-12) { run.partial = "the run's spend bound"; return null; }
+      run.reads++;
+      const data = await read(path, params);
+      run.spentUsd += actual(path, data);
+      return data;
+    };
+    try {
+      if (!userId) {
+        const u = await bounded(`/users/by/username/${s.handle}`, {});
+        userId = ID_RE.test(String(u?.data?.id || "")) ? String(u.data.id) : null;
+        if (!userId) throw new Error("the handle did not resolve to a user id");
+      }
+      // Our own posts in the lookback (no replies, no reposts): each one's id is its conversation.
+      const conversations = new Set();
+      let token = null;
+      for (let page = 0; page < WATCH_MAX_PAGES && !run.partial; page++) {
+        const data = await bounded(`/users/${userId}/tweets`, { max_results: PAGE_SIZE, exclude: "replies,retweets", start_time: new Date(now - s.lookbackDays * 86_400_000).toISOString(), "tweet.fields": "conversation_id,created_at", ...(token ? { pagination_token: token } : {}) });
+        if (!data) break;
+        for (const t of Array.isArray(data.data) ? data.data : []) { run.posts++; const id = String(t.conversation_id || t.id || ""); if (ID_RE.test(id)) conversations.add(id); }
+        token = data.meta?.next_token || null;
+        if (!token) break;
+      }
+      run.conversations = conversations.size;
+      const queries = [`to:${s.handle} -from:${s.handle} -is:retweet`, ...conversationQueries([...conversations], s.handle)];
+      const seen = new Set();
+      const path = `/tweets/search/${s.search}`;
+      for (const query of queries) {
+        let next = null;
+        for (let page = 0; page < WATCH_MAX_PAGES && !run.partial; page++) {
+          const data = await bounded(path, { query, max_results: PAGE_SIZE, start_time: since, end_time: until, "tweet.fields": REPLY_FIELDS, ...(next ? { next_token: next } : {}) });
+          if (!data) break;
+          for (const t of Array.isArray(data.data) ? data.data : []) {
+            const id = String(t.id || "");
+            if (!ID_RE.test(id) || seen.has(id) || String(t.author_id || "") === userId) continue;
+            seen.add(id); run.replies++;
+            const kind = replyKind(t.text);
+            if (kind === "other") { run.other++; continue; }
+            run.kept[kind]++;
+            fresh.push({ id, url: `https://x.com/i/web/status/${id}`, conversationId: ID_RE.test(String(t.conversation_id || "")) ? String(t.conversation_id) : null, authorId: ID_RE.test(String(t.author_id || "")) ? String(t.author_id) : null, at: typeof t.created_at === "string" ? t.created_at.slice(0, 30) : null, kind, text: String(t.text || "").slice(0, TEXT_MAX), seenAt: run.at });
+          }
+          next = data.meta?.next_token || null;
+          if (!next) break;
+        }
+        if (run.partial) break;
+      }
+    } catch (e) {
+      run.ok = false;
+      run.error = String(e?.message || e).slice(0, 200);
+    }
+    const keepAfter = now - s.keepDays * 86_400_000;
+    // A run that ended early keeps its window start, so the next run reads it again.
+    const nextSince = run.ok && !run.partial ? until : since;
+    const saved = await docOf().update((cur) => {
+      const b = bodyOf(cur);
+      const have = new Set(b.rows.map((r) => r.id));
+      const rows = [...fresh.filter((r) => !have.has(r.id)), ...b.rows].filter((r) => Date.parse(r.seenAt) >= keepAfter).slice(0, ROWS_MAX);
+      return { ...b, userId: userId || b.userId, lastRunAt: run.at, claimUntil: null, since: nextSince, lastRun: run, rows };
+    }, { fallback: emptyBody() });
+    if (!saved.ok) log(`[x-reply-watch] the run's result could not be saved: ${String(saved.error || "").slice(0, 120)}`);
+    log(`[x-reply-watch] run ${run.ok ? "ok" : "failed"}${run.partial ? " (partial)" : ""}: ${run.replies} replies, ${run.kept.problem} problem, ${run.kept.question} question`);
+    return run;
+  }
+
+  /** The operator view: the switch, the last run and the kept rows (newest first). */
+  async function view() {
+    const s = watchSettings(env);
+    const r = await docOf().read();
+    const b = bodyOf(r.ok ? r.body : null);
+    return { enabled: s.on && enabled(), switch: s.on ? "on" : "off", handle: s.handle, search: s.search, lookbackDays: s.lookbackDays, keepDays: s.keepDays, runBoundUsd: s.maxUsd, readable: r.ok, lastRunAt: b.lastRunAt, lastRun: b.lastRun, rows: b.rows };
+  }
+
+  /** Hourly check (first one a few minutes after boot); a no-op while off. */
+  function start({ firstAfterMs = 5 * 60_000 } = {}) {
+    const s = watchSettings(env);
+    if (!s.on || !enabled()) return false;
+    const tick = () => { if (isDraining()) return; if (!running) running = runOnce().catch((e) => log(`[x-reply-watch] run threw: ${String(e?.message || e).slice(0, 160)}`)).finally(() => { running = null; }); };
+    const first = setTimeout(tick, firstAfterMs); first.unref?.();
+    timer = setInterval(tick, CHECK_EVERY_MS); timer.unref?.();
+    return true;
+  }
+  function stop() { if (timer) clearInterval(timer); timer = null; }
+  return { runOnce, view, start, stop };
+}

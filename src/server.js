@@ -681,6 +681,7 @@ import { refundLookup, lookupKeys } from "./refund-lookup.js";
 import { refundAnswerStatus, REMITTED_ANSWER } from "./refund-status-word.js";
 import { createFollowups } from "./followups.js";
 import { createTweetQueue, tweetQueueOptionsFromEnv } from "./tweet-queue.js";
+import { createXReplyWatch } from "./x-reply-watch.js";
 import { monitorForKind as fuMonitorForKind } from "./report-upgrade.js";
 import { SAMPLES as fuSamples } from "./sample-reports.js";
 import { probeInsiderFilings as faProbeInsider } from "./tools/insider-flow-kit.js";
@@ -4082,6 +4083,16 @@ app.get("/__operator/followups.json", (req, res) => {
 // `draining` is read at tick time.
 const _tweetQueue = createTweetQueue({ ...tweetQueueOptionsFromEnv(process.env), isDraining: () => draining });
 _tweetQueue.start();
+// The reply watch (src/x-reply-watch.js): once a day, the replies to our own
+// X posts, read by conversation, problem and question rows kept for the
+// operator only. Off unless X_REPLY_WATCH=on; never posts.
+const _xReplyWatch = createXReplyWatch({ isDraining: () => draining });
+_xReplyWatch.start();
+app.get("/__operator/x-replies.json", async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  try { res.set("Cache-Control", "private, no-store").json(await _xReplyWatch.view()); }
+  catch { res.status(503).set("Cache-Control", "private, no-store").json({ error: "the reply watch's state could not be read" }); }
+});
 // Whether the Redis behind REDIS_URL keeps what it is given
 // (src/redis-persistence.js): INFO persistence, read shortly after boot and
 // then on a timer, never on a request's path. One word on /api/gateway-status;

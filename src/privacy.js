@@ -1,6 +1,7 @@
 // Privacy policy — a stable URL is required for listing the remote MCP
 // connector in Anthropic's directory, and it should be true: this service
 // has no accounts, so there is genuinely little to say.
+import { xReplyWatchOn, watchSettings } from "./x-reply-watch.js";
 import { PAYMENT_REFUSAL_RETENTION_DAYS } from "./payment-refusals.js";
 import { keepDaysOf as routerCallKeepDays } from "./router-calls.js";
 import { ledgerShell, ledgerFooterCompact, esc } from "./ledger-chrome.js";
@@ -610,7 +611,8 @@ ${walletSignInOn ? `  <li id="wallet-sign-in"><b>Wallet sign-in.</b> You can sig
   A candidate seller may receive a request's inputs unpaid before we pay it, sometimes more than once:
   to check that it can serve the request and to read its price.</li>
   <li>Some tools return public information about people, such as posts on X${companiesHouseOn ? ", or the officers and persons with significant control on the UK Companies House register (as the register publishes them, with a month and year of birth and never a day). The <code>uk-company</code> tools send the company number or search text to the Companies House API" : ""}. We keep those answers only in the short caches described above. If
-  you appear in one and want to object, write to <a href="mailto:help@agent402.tools">help@agent402.tools</a>.</li>
+  you appear in one and want to object, write to <a href="mailto:help@agent402.tools">help@agent402.tools</a>.</li>${xReplyWatchOn() ? `
+  <li>Once a day we read the public replies to our own posts on X, so a question or a reported problem gets an answer. A reply that asks a question or reports a problem is kept privately for ${watchSettings().keepDays} days (its text, its post and author ids, and its time); other replies are only counted. We never post or answer from that read.</li>` : ""}
   <li>Card payments and subscriptions are processed by Stripe; transactional email (report links,
   monitor and free alerts) is sent through ZeptoMail, with Resend as a fallback. Report products read public sources named in each
   report (for example SEC EDGAR, openFDA, DNS and certificate-transparency logs, public blockchain
