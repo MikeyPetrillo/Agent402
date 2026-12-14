@@ -1599,7 +1599,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     && /`same-payment` means send the same payment again, and `fresh-authorization` means sign a new one/.test(readme),
     "the client README names the retry verbs and the unconfirmed settlement");
   const wiki = flat(readFileSync(join(root, "wiki/Paying-with-x402.md"), "utf8"));
-  ok(/`same-payment` means send the same payment again after `Retry-After`, with no new signature; `watch-transaction` \(the body lists `transactions`\) and `check-wallet` \(it lists none\) mean the settlement is not confirmed/.test(wiki)
+  ok(/`same-payment` means send the same payment again after `Retry-After`, with no new signature\.\s*-\s*`watch-transaction` \(the body lists `transactions`\) and `check-wallet` \(it lists none\) mean the settlement is not confirmed/.test(wiki)
     && /`fresh-authorization` means sign a new payment/.test(wiki),
     "the wiki's Paying-with-x402 page names the retry verbs and the unconfirmed settlement");
   // The owed answer (settled-refund-owed) is named wherever the verbs are:
