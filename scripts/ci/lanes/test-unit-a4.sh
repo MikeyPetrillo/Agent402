@@ -490,6 +490,8 @@ t node scripts/test-sitemap-superset.js
 # Published SDK snippets never let the SDK send an environment credential to our host
 t node scripts/test-sdk-snippet-credentials.js
 t node scripts/test-plugin-manifests.js
+# The Claude directory plugin connects only to /mcp/claude and lists what it serves
+t node scripts/test-plugin-directory.js
 # Docs that state a requirement match the engines that enforce it
 t node scripts/test-doc-claims.js
 # The cheap EVM token risk facts (no verdict; an unchecked fact is unknown)

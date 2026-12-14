@@ -236,6 +236,14 @@ Packages:
   instead of counting from zero, and says which mark file to delete to start
   again on purpose.
 
+### 2026-12-13 (Claude directory plugin)
+Packages:
+- A second Claude plugin, `plugins/agent402-directory`, connects only to the
+  Claude connector at `/mcp/claude`: weather, PDFs, web pages, transcripts
+  (model-backed), US Treasury yields, exchange rates and SEC filings, paid from
+  Agent402 credits under a daily cap. Its README lists the tools the connector
+  serves. The Claude Code marketplace plugin is unchanged.
+
 ## v2.28.4 - 2026-12-13
 
 ### 2026-12-13 (UK company register)

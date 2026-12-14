@@ -170,6 +170,13 @@ const ENTRIES = [
   },
   {
     date: "2026-12-13",
+    title: "Claude directory plugin",
+    items: [
+      "Packages: A second Claude plugin, `plugins/agent402-directory`, connects only to the Claude connector at `/mcp/claude`: weather, PDFs, web pages, transcripts (model-backed), US Treasury yields, exchange rates and SEC filings, paid from Agent402 credits under a daily cap. Its README lists the tools the connector serves. The Claude Code marketplace plugin is unchanged.",
+    ],
+  },
+  {
+    date: "2026-12-13",
     title: "Research retrieval",
     items: [
       "Tools: `research`, `research-pro`, `research-max` and `market-brief` (model-backed) give the report writer the passages of a long page that answer each sub-question, inside the same length, where they used to give only the page's opening; the source ranking reads each read page's best passage, at the same number of ranking calls.",

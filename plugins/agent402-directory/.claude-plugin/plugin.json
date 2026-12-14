@@ -1,0 +1,24 @@
+{
+  "name": "agent402",
+  "displayName": "Agent402",
+  "version": "2.28.4",
+  "description": "Live weather, PDFs, web pages, transcripts, US Treasury yields, exchange rates and SEC filings for Claude, paid from your prepaid Agent402 credits under a daily cap you set.",
+  "author": {
+    "name": "Havok Holdings LLC",
+    "url": "https://agent402.tools/company"
+  },
+  "homepage": "https://agent402.tools",
+  "repository": "https://github.com/MikeyPetrillo/Agent402",
+  "license": "AGPL-3.0-or-later",
+  "keywords": [
+    "weather",
+    "pdf",
+    "web",
+    "sec-filings",
+    "treasury",
+    "transcription"
+  ],
+  "icon": "./.claude-plugin/icon.png",
+  "privacyPolicyUrl": "https://agent402.tools/privacy",
+  "mcpServers": "./.mcp.json"
+}
