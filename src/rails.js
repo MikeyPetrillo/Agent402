@@ -33,7 +33,9 @@ export const RAILS = [
 // Rails this server no longer offers (owner decision, 2026-12-14): never in a
 // 402 or in copy that says what is accepted, whatever PAYMENT_NETWORKS lists
 // (src/payments.js RETIRED_PAYMENT_NETWORKS). Kept so a past sale on one of
-// them is still named, looked up and refunded (refund run, revenue history).
+// them is still named, looked up and refunded (scripts/refund-run.js
+// withRetiredRails reads its payTo and USDC here, since the live 402 no
+// longer carries them; revenue history).
 export const RETIRED_RAILS = Object.freeze([
   { name: "Avalanche C-Chain", key: "avalanche", asset: "USDC", caip2: "eip155:43114", chainId: 43114 },
   { name: "Sei", asset: "USDC", caip2: "eip155:1329", chainId: 1329 },
