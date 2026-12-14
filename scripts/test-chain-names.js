@@ -82,12 +82,15 @@ ok(sumBefore === sumAfter, `merging conserves the total (${sumBefore} -> ${sumAf
   const cells = [...x402Rows.matchAll(/<td><strong>([^<]+)<\/strong> <span/g)].map((m) => m[1]);
   const official = new Set(RAILS.map((r) => r.name));
   ok(cells.length === labels.length && cells.every((c) => official.has(c)), `every /revenue chain row shows its official name (${cells.filter((c) => !official.has(c)).join(", ") || "all"})`);
-  for (const n of ["OP Mainnet", "Arbitrum One", "Avalanche C-Chain", "Robinhood Chain"]) ok(cells.includes(n), `/revenue names ${n}`);
+  for (const n of ["Arbitrum One", "Robinhood Chain"]) ok(cells.includes(n), `/revenue names ${n}`);
+  // Retired rails (src/rails.js RETIRED_RAILS) are not scanned, so they have no scan row.
+  for (const n of ["OP Mainnet", "Avalanche C-Chain", "Sei"]) ok(!cells.includes(n), `/revenue has no scan row for the retired ${n}`);
   ok(!cells.some((c) => /^(Optimism|Arbitrum|Avalanche)$/.test(c)), "/revenue shows no short chain name as a display name");
   const pub = publicRevenueSnapshot(snap);
   ok(pub.rails.every((r, i) => r.rail === labels[i]), "/api/revenue keeps each rail's label unchanged (a join key)");
   ok(pub.rails.every((r) => official.has(r.name)), `/api/revenue gives each rail its official name (${pub.rails.filter((r) => !official.has(r.name)).map((r) => r.rail).join(", ") || "all"})`);
-  ok(pub.rails.find((r) => r.rail === "Optimism")?.name === "OP Mainnet" && chainDisplayName("optimism") === "OP Mainnet", "OP Mainnet is read from the one name source");
+  ok(pub.rails.find((r) => r.rail === "Arbitrum")?.name === "Arbitrum One" && chainDisplayName("arbitrum") === "Arbitrum One", "Arbitrum One is read from the one name source");
+  ok(chainDisplayName("optimism") === "OP Mainnet", "a retired rail's past sales still read its official name (RETIRED_RAILS)");
   // A chain page's host line ("outside buyers on <chain> only") reads the same source.
   const { readFileSync } = await import("node:fs");
   const server = serverSource();

@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (25 scripts, one process each)
+# @step 1: Offline suites (27 scripts, one process each)
 # Deterministic correctness proofs run FIRST — a flaky live upstream
 # (e.g. data.gov downtime) must never mask whether the tools actually work.
 # Secret-leak guard (canary keys never reach responses, caches, or errors; gateway cost-strip — offline)
@@ -18,6 +18,8 @@ t node scripts/test-open-meteo-boot-read.js
 # Paid-canary verdict (pages on real buying breaks, warns on upstream)
 t node scripts/test-paid-canary.js
 t node scripts/test-canary-cap-drop.js
+t node scripts/test-canary-batch-leg.js
+t node scripts/test-retired-rails-revenue.js
 # derivatives kit (offline)
 t node scripts/test-derivatives-kit.js
 # perp-signal: legs one at a time, derived price, cursor refusals before any read, watch mode, a rate-limited leg run once (offline)

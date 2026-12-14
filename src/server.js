@@ -26,7 +26,7 @@ import { createMcpOAuth } from "./mcp-oauth.js";
 import { createCreditsJobs, creditsRunChargeOf } from "./credits-jobs.js";
 import { createMcpX402Gate, mcpX402PaymentSpecs } from "./mcp-x402-routes.js";
 import { canonicalizePaymentHeaders, decodePaymentHeader, encodePaymentHeader } from "./payment-header.js";
-import { RAILS_OR, RAILS, x402EvmOnly, x402RailsFor, chainDisplayName } from "./rails.js";
+import { RAILS_OR, RAILS, x402EvmOnly, x402RailsFor, chainDisplayName, isRetiredNetwork } from "./rails.js";
 import { onGatedRailOffered } from "./gated-rails.js";
 // The networks a PUBLIC surface names (src/public-networks.js): the
 // configured ones minus any gated rail that is not in the live offer.
@@ -1078,10 +1078,10 @@ import { ledgerHomePage, socialCardText } from "./ledger-home.js";
 import { proofCell, homeProofFigures } from "./home-proof.js";
 import { ledgerCatalogPage } from "./ledger-catalog.js";
 import { ledgerPricingPage } from "./ledger-pricing.js";
-import { revenueSnapshot, revenueLiveStatus, revenueWarmupEnabled, withFreshRecent, revenueApiHandlers, revenuePage, railThroughput, stellarRail, stellarActivity, algorandRail, algorandActivity, evmActivity, solanaActivity, solanaActivityView, solanaActivityStatus, robinhoodActivity, baseActivityViaSql, evmActivityStatus, recentWindowStatus, EVM as EVM_CHAINS, rpcCall, getJsonAcross, ALGORAND_INDEXER_BASES, OUR_EVM_WALLETS, OUR_SOLANA_WALLETS, OUR_STELLAR_WALLETS, OUR_ALGORAND_WALLETS } from "./revenue-live.js";
+import { revenueSnapshot, foldRetiredDays, revenueLiveStatus, revenueWarmupEnabled, withFreshRecent, revenueApiHandlers, revenuePage, railThroughput, stellarRail, stellarActivity, algorandRail, algorandActivity, evmActivity, solanaActivity, solanaActivityView, solanaActivityStatus, robinhoodActivity, baseActivityViaSql, evmActivityStatus, recentWindowStatus, EVM as EVM_CHAINS, rpcCall, getJsonAcross, ALGORAND_INDEXER_BASES, OUR_EVM_WALLETS, OUR_SOLANA_WALLETS, OUR_STELLAR_WALLETS, OUR_ALGORAND_WALLETS } from "./revenue-live.js";
 import { stellarPage, stellarSellers } from "./stellar-page.js";
 import { algorandPage, algorandSellers } from "./algorand-page.js";
-import { CHAIN_PAGES, marketSellers, marketOperatorCount, marketPage, marketPageAsync, marketPanelHtml, sellerViewBusyPage, SELLER_VIEW_ROBOTS, withSellerViewRobots, catalogPayableOn, setChainPageFactsReader, setReputationKeyReader } from "./market-page.js";
+import { CHAIN_PAGES, RETIRED_CHAIN_PAGES, marketSellers, marketOperatorCount, marketPage, marketPageAsync, marketPanelHtml, sellerViewBusyPage, SELLER_VIEW_ROBOTS, withSellerViewRobots, catalogPayableOn, setChainPageFactsReader, setReputationKeyReader } from "./market-page.js";
 import { sellPage } from "./sell.js";
 import { recordSellerVerification, sellerVerificationStatus } from "./seller-verification.js";
 import { setPayerDustFloorUsd, externalPaymentEventsForAsync, startRevenueLedger, ledgerRecent, ledgerNewestOwn, ledgerSummary, ledgerSummaryAsync, ledgerBuyerRepeat7, ledgerDailyAsync, ledgerBuyersDaily, ledgerBuyersWeekly, ledgerBuyersMonthly, ledgerBuyerConcentration, ledgerBuyerConcentrationIn, buyerDayCounts, ledgerBuyerRetention, ledgerSyncState } from "./revenue-ledger.js";
@@ -6177,7 +6177,8 @@ async function buildRevenuePageLedger() {
 const REVENUE_DAY_COUNTS = Symbol("revenue-day-counts");
 async function buildRevenueDaily() {
   const w = revenueWallets();
-  const daily = withLightningDays(await ledgerDailyAsync(w, mppTxHashes(), { withScope: true }), lightningDailyRevenue()); await revenueTurn();
+  // Past sales on a retired rail read as one row per day (src/revenue-live.js foldRetiredDays).
+  const daily = foldRetiredDays(withLightningDays(await ledgerDailyAsync(w, mppTxHashes(), { withScope: true }), lightningDailyRevenue())); await revenueTurn();
   const events = await externalPaymentEventsForAsync(w); await revenueTurn();
   const buyers = ledgerBuyersDaily(w, { events }); await revenueTurn();
   const buyersWeekly = ledgerBuyersWeekly(w, { events }); await revenueTurn();
@@ -7298,7 +7299,8 @@ app.get("/__operator/ledger-sync.json", async (req, res) => {
   const heads = {};
   await Promise.all([...new Set(rows.map((r) => r.chain))].map(async (chain) => {
     const c = EVM_CHAINS[chain];
-    if (!c) return;
+    // A retired rail's cursor no longer moves; its head is not read.
+    if (!c || isRetiredNetwork(chain)) return;
     try { heads[chain] = parseInt(await rpcCall(c.rpcs, "eth_blockNumber", [], 6000), 16); }
     catch (e) { heads[chain] = { error: redactSecrets(String(e?.message || e)).slice(0, 120) }; }
   }));
@@ -8738,7 +8740,7 @@ async function getActivityForChain(chainKey, wallet, { maxWaitMs = 0 } = {}) {
 // /robinhood replaces the old dedicated robinhood-page.js landing (folded
 // its unique chain-parameter and tollbooth-config copy into this chain's
 // sellParagraphHtml in market-page.js) — same URL, now the shared template.
-const SNAPSHOT_RAIL_LABEL = { base: "Base", solana: "Solana", polygon: "Polygon", arbitrum: "Arbitrum", monad: "Monad", celo: "Celo", avalanche: "Avalanche", sei: "Sei", optimism: "Optimism", arc: "Arc", ink: "Ink", bnb: "BNB Chain", robinhood: "Robinhood Chain" };
+const SNAPSHOT_RAIL_LABEL = { base: "Base", solana: "Solana", polygon: "Polygon", arbitrum: "Arbitrum", monad: "Monad", celo: "Celo", arc: "Arc", ink: "Ink", bnb: "BNB Chain", robinhood: "Robinhood Chain" };
 // Per-chain wallet source: EVM rails (including Robinhood, chain 4663) all
 // settle to the same WALLET_ADDRESS; Solana has its own env.
 const chainWallet = (chainKey) => (chainKey === "solana" ? (process.env.SOLANA_WALLET_ADDRESS || "").trim() : WALLET_ADDRESS);
@@ -8851,6 +8853,12 @@ registerMemoryStore("server.ogSections", () => ogSectionCache, { note: "rendered
 registerMemoryStore("server.toolCards", () => toolCardCache, { note: "rendered tool cards" });
 registerMemoryStore("server.powChallengeHits", () => powChallengeLimit.table(), { note: "proof-of-work hits per client" });
 registerMemoryStore("server.fundResolve", () => _fundResolveCache, { note: "funding resolution cache" });
+// A retired rail's chain page (src/rails.js RETIRED_RAILS, 2026-12-14) is
+// gone: its address moves to the marketplace, which still lists the chain's
+// outside sellers.
+for (const chainKey of Object.keys(RETIRED_CHAIN_PAGES)) {
+  app.get(`/${chainKey}`, (_req, res) => res.redirect(301, "/marketplace"));
+}
 for (const chainKey of Object.keys(SNAPSHOT_RAIL_LABEL)) {
   app.get(`/${chainKey}`, async (req, res, next) => {
     // A gated rail's page (Arc) exists only while the rail is in the live

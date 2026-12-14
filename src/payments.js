@@ -555,6 +555,12 @@ function startLateSettleReconcile() {
     if (typeof t.unref === "function") t.unref();
   })().catch((e) => console.warn(`[late-settle] reconcile did not start: ${String(e?.message || e).slice(0, 120)}`));
 }
+// Networks this server no longer offers (owner decision, 2026-12-14): an
+// entry for one in PAYMENT_NETWORKS is dropped here and logged once as
+// removed by code, so no 402 offers it whatever the variable lists. Their
+// NETWORKS entries stay: a past sale on one is still read and refunded.
+export const RETIRED_PAYMENT_NETWORKS = Object.freeze(["avalanche", "sei", "optimism"]);
+let warnedRetired = false;
 export function enabledNetworks(network) {
   const requested = (process.env.PAYMENT_NETWORKS || network)
     .split(",")
@@ -565,7 +571,12 @@ export function enabledNetworks(network) {
   if (!NETWORKS[network]) {
     throw new Error(`Unsupported primary network "${network}". Known: ${Object.keys(NETWORKS).join(", ")}`);
   }
-  const names = [network, ...requested.filter((n) => n !== network)];
+  const retired = requested.filter((n) => RETIRED_PAYMENT_NETWORKS.includes(n) && n !== network);
+  if (retired.length && !warnedRetired) {
+    warnedRetired = true;
+    console.warn(`PAYMENT_NETWORKS lists ${retired.join(", ")}: removed by code, not offered (no longer payment networks; delete them from the variable).`);
+  }
+  const names = [network, ...requested.filter((n) => n !== network && !RETIRED_PAYMENT_NETWORKS.includes(n))];
   // Arc's switch is the Circle key: set, it joins a multi-chain list without a
   // PAYMENT_NETWORKS edit; unset, Arc is not even configured (an explicit `arc`
   // entry is ignored), so /api/rails and the rail self-heal never count a rail

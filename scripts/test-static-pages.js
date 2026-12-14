@@ -55,9 +55,6 @@ const PAGES = [
   { path: "/skills",      titleSubstr: "skill" },
   { path: "/robinhood",   titleSubstr: "Robinhood" },
   { path: "/celo",        titleSubstr: "Celo" },
-  { path: "/avalanche",   titleSubstr: "Avalanche" },
-  { path: "/sei",         titleSubstr: "Sei" },
-  { path: "/optimism",    titleSubstr: "OP Mainnet" },
   { path: "/revenue",     titleSubstr: "Transactions" },
   { path: "/what-is-mpp", titleSubstr: "MPP" },
   { path: "/how-to-pay",  titleSubstr: "How to pay" },
@@ -147,6 +144,12 @@ try {
   // Legacy marketplace surfaces must 301 straight to /marketplace — same
   // assertions as scripts/test-redirects.js, folded here so a regression
   // fails CI (test-redirects.js stays as a standalone prod probe).
+  // A retired rail's chain page (src/rails.js RETIRED_RAILS) moves to the
+  // marketplace, which still lists that chain's outside sellers.
+  for (const path of ["/sei", "/optimism", "/avalanche"]) {
+    const res = await fetch(`${BASE}${path}`, { redirect: "manual" });
+    ok(res.status === 301 && res.headers.get("location") === "/marketplace", `${path} (a retired rail) → 301 /marketplace (got ${res.status} ${res.headers.get("location")})`);
+  }
   for (const path of ["/index", "/marketplaces"]) {
     const res = await fetch(`${BASE}${path}`, { redirect: "manual" });
     ok(res.status === 301, `${path} → 301 (got ${res.status})`);

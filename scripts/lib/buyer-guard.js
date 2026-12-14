@@ -114,8 +114,27 @@ export function checkAccept(version, accept, { maxUsd, networks, schemes = ["exa
 /** The amount a signed EVM payload authorizes, as a digit string, or null. */
 export function signedEvmValueOf(paymentPayload) {
   const p = paymentPayload?.payload;
-  const v = p?.authorization?.value ?? p?.permit2Authorization?.permitted?.amount;
+  // A batch-settlement deposit (payment channel) authorizes its deposit amount.
+  const v = p?.authorization?.value ?? p?.permit2Authorization?.permitted?.amount ?? (p?.type === "deposit" ? p?.deposit?.amount : undefined);
   return v !== undefined && v !== null && /^\d+$/.test(String(v)) ? String(v) : null;
+}
+
+/** Why a signed payment-channel deposit (x402 batch-settlement) is refused,
+ *  or null. A deposit may exceed the call's amount only up to the minimum the
+ *  server announces in extra.minDeposit (the server's scheme refuses a
+ *  smaller one); it is never under the call's amount or over the cap, and
+ *  the voucher claims no more than the call's amount. The @x402/evm client
+ *  signs the deposit's transfer for exactly deposit.amount. */
+export function channelDepositRefusal(payload, accept, { atomic, cap }) {
+  const digits = (v) => (v !== undefined && v !== null && /^\d+$/.test(String(v)) ? BigInt(String(v)) : null);
+  const deposit = digits(payload?.deposit?.amount);
+  if (deposit === null) return "no readable deposit amount";
+  const announced = digits(accept?.extra?.minDeposit);
+  const most = announced !== null && announced > atomic ? announced : atomic;
+  if (deposit < atomic || deposit > most || deposit > cap) return `deposit ${deposit} is outside ${atomic}..${most} under the cap ${cap}`;
+  const claim = digits(payload?.voucher?.maxClaimableAmount);
+  if (claim === null || claim > atomic) return `the voucher claims ${claim}, over the call's ${atomic}`;
+  return null;
 }
 
 /** Install the capped-signing guard on an @x402/core x402Client. `maxUsd` is
@@ -141,6 +160,11 @@ export function guardCappedSigning(client, { maxUsd, networks, schemes = ["exact
     if (!isEvm(selectedRequirements?.network)) return;
     const value = signedEvmValueOf(paymentPayload);
     if (value === null) throw new Error("signed payment refused before sending: no readable authorization value");
+    if (selectedRequirements?.scheme === "batch-settlement" && paymentPayload?.payload?.type === "deposit") {
+      const refusal = channelDepositRefusal(paymentPayload.payload, selectedRequirements, c);
+      if (refusal) throw new Error(`signed payment refused before sending: ${refusal}`);
+      return;
+    }
     if (BigInt(value) !== c.atomic || BigInt(value) > c.cap) {
       throw new Error(`signed payment refused before sending: authorization value ${value} is not the checked ${c.atomic} under the cap ${c.cap}`);
     }

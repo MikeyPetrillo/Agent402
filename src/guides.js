@@ -2444,7 +2444,7 @@ itself defines.
 
 An \`evm\`/\`charge\` credential is an EIP-3009 \`TransferWithAuthorization\`
 signed under the **token's own EIP-712 domain**, and that domain's \`name\` is
-not the same on every chain. Base USDC is \`"USD Coin"\`. Celo, Monad and Sei
+not the same on every chain. Base USDC is \`"USD Coin"\`. Celo and Monad
 USDC each report \`"USDC"\`. A client that hardcodes one of them signs a digest
 that no facilitator and no contract will accept on the chains that use the
 other, and the failure is quiet: the signature is well-formed, so it looks like
@@ -2509,11 +2509,8 @@ exists:
 
 - **Base** - the primary rail, and where the x402 Bazaar discovery listing
   lives.
-- **Solana, Polygon, Arbitrum One, Avalanche C-Chain, Sei, Monad, Celo** -
-  USDC, each through a facilitator that settles that network.
-- **OP Mainnet** - USDC; its settlement carries a fee, so its quote carries a
-  small network premium, shown in the \`402\`. What you're quoted is what
-  actually clears.
+- **Solana, Polygon, Arbitrum One, Monad, Celo** - USDC, each through a
+  facilitator that settles that network.
 - **Arc** - USDC, through the facilitator that settles that network; Arc pays
   its own gas in USDC, and the facilitator covers it, so a buyer needs only USDC.
 - **Stellar** - USDC via our own self-hosted Soroban facilitator (open source,

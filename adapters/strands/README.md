@@ -5,7 +5,7 @@ turn 500+ pay-per-call web tools into
 Strands `tool({...})` instances your agent can invoke. Payment is handled
 underneath: proof-of-work for the compute-payable tools (no wallet), and the
 payment you set up for wallet-only tools: an `@x402/fetch` fetch with its
-`x402Client` (x402 in USDC on 13 chains or USDG on Robinhood Chain), or an
+`x402Client` (x402 in USDC on 10 chains or USDG on Robinhood Chain), or an
 mppx client passed as `mppClient` (MPP).
 
 Works with Strands Agents (`@strands-agents/sdk`) wherever it runs, including on Amazon Bedrock AgentCore. Agent402 is not affiliated with or endorsed by Amazon Web Services.

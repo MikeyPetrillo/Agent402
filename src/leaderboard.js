@@ -24,6 +24,7 @@
 // eth_getLogs calls (~30s-2min). We cache the snapshot in memory and refresh
 // twice a day; the endpoint reads from cache so each request is sub-millisecond.
 
+import { isRetiredNetwork } from "./rails.js";
 import { existsSync } from "node:fs";
 import { createDocumentCache } from "./json-document.js";
 import { trackStoreReady, leased } from "./state-db.js";
@@ -264,7 +265,8 @@ export function chainScanConfig(chainKey) {
 
 /** Every EVM rail we can rank, Base first. */
 export function rankableChains() {
-  return Object.keys(EVM).map(chainScanConfig).filter(Boolean);
+  // A retired rail (src/rails.js RETIRED_RAILS) is not a chain this server accepts payment on.
+  return Object.keys(EVM).filter((k) => !isRetiredNetwork(k)).map(chainScanConfig).filter(Boolean);
 }
 
 /**

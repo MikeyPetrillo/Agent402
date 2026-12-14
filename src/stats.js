@@ -27,6 +27,7 @@ import { randomBytes } from "node:crypto";
 import { importOnce, stateDbEnabled, stateDbSchema, stateQuery, trackStoreReady, withStateTx, withSchemaLock } from "./state-db.js";
 import { retryingLoad } from "./store-retry.js";
 import { enableWal } from "./sqlite-wal.js";
+import { publicChainKey } from "./rails.js";
 
 // Counters + recent-calls + meta live in /data (persistent volume) so they
 // survive redeploys — recentCalls is the live activity feed on the landing
@@ -842,10 +843,13 @@ function usdcAttributed() {
   return S.usdcNetCounters().reduce((a, r) => a + (r.n || 0), 0);
 }
 
-export function mergeNetworkCounters(entries) {
+export function mergeNetworkCounters(entries, { foldRetired = false } = {}) {
   const out = new Map();
   for (const [key, n] of entries) {
-    const name = CAIP2_NAMES[key] || key;
+    // A public split shows a retired rail's past settlements under one
+    // "retired" key while src/rails.js folds them (RETIRED_RAILS_PRESENTATION);
+    // the sum is unchanged. The operator view keeps each chain.
+    const name = foldRetired ? publicChainKey(CAIP2_NAMES[key] || key) : (CAIP2_NAMES[key] || key);
     out.set(name, (out.get(name) || 0) + n);
   }
   return Object.fromEntries([...out.entries()].sort((a, b) => b[1] - a[1]));
@@ -951,7 +955,7 @@ export function getStats({ wallet, walletName, network, toolCount, baseUrl, pric
       // USDC split by settlement chain (from the x402 settle receipt). "unknown"
       // = counted before this split existed. Answers "has anyone ever paid on
       // Solana/Polygon/…" without an explorer scan per chain.
-      viaUSDCByNetwork: mergeNetworkCounters(S.usdcNetCounters().map((r) => [r.k.slice("usdcNet:".length), r.n])),
+      viaUSDCByNetwork: mergeNetworkCounters(S.usdcNetCounters().map((r) => [r.k.slice("usdcNet:".length), r.n]), { foldRetired: true }),
       // The two figures above do not add up and a reader should not have to
       // guess why: viaUSDC is a LIFETIME counter that predates the per-network
       // one. Measured 2026-08-28: 30,542 vs 16,372 attributed, only 33 of the

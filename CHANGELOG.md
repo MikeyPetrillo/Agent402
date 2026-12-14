@@ -156,6 +156,12 @@ Payments:
 - A 402 holds at most 16 payment options; a network a full 402 leaves out is
   marked as such on /.well-known/x402, /api/pricing, /llms.txt and the
   connector, and /api/gateway-status reads it in `capDropped`.
+- Sei, OP Mainnet and Avalanche are no longer offered as payment networks;
+  every 402 now carries its full list. Past sales on them stay counted in every
+  total and are shown as one Retired networks row, and their chain pages move
+  to /marketplace.
+- /status shows a Base (payment channel) row while payment channels are
+  offered, proven daily by the paid canary.
 
 Index:
 - On a full MPP submission list, a submitted origin whose last good probe is

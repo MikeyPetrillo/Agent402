@@ -11,7 +11,8 @@
 //
 // Part 1 (offline) pins the shaping on a synthetic offer with every kind of
 // accept production carries, and the request test.
-// Part 2 boots a PAID server with ten EVM rails, upto on Base, a builder code
+// Part 2 boots a PAID server with the EVM rails, Arc, BNB Chain, upto on Base,
+// Circle Gateway batched on Base and Arc (stubbed upstream), a builder code
 // and MPP, and reads every priced route three ways (default, the flag, an
 // aiohttp User-Agent): the compact header stays under 7,500 bytes on EVERY
 // route (also with the rails a local boot cannot offer projected in), keeps
@@ -159,18 +160,24 @@ const FULL = {
 // ---------------------------------------------------------------------------
 // Part 2: a booted paid server, every route
 // ---------------------------------------------------------------------------
-const EVM_KINDS = ["eip155:8453", "eip155:137", "eip155:42161", "eip155:143", "eip155:42220", "eip155:43114", "eip155:1329", "eip155:10", "eip155:57073", "eip155:4663"];
+const EVM_KINDS = ["eip155:8453", "eip155:137", "eip155:42161", "eip155:143", "eip155:42220", "eip155:57073", "eip155:4663", "eip155:56"];
 const NON_EVM_KINDS = [
   { x402Version: 2, scheme: "exact", network: "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp", extra: { feePayer: "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM" } },
   { x402Version: 2, scheme: "exact", network: "stellar:pubnet", extra: { areFeesSponsored: true } },
   { x402Version: 2, scheme: "exact", network: "algorand:wGHE2Pwdvd7S12BL5FaOP20EGYesN73k", extra: { feePayer: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAY5HFKQ" } },
 ];
 const fac = { verify: 0, settle: 0, accepted: [] };
+const CIRCLE_USDC = { "eip155:8453": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", "eip155:5042": "0x3600000000000000000000000000000000000000" };
 facilitator = createServer((req, res) => {
   let body = ""; req.on("data", (c) => (body += c)); req.on("end", () => {
     const reply = (status, obj) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(obj)); };
     let parsed = {}; try { parsed = JSON.parse(body || "{}"); } catch { /* not json */ }
     const payer = parsed?.paymentPayload?.payload?.authorization?.from || "0x00000000000000000000000000000000000000a1";
+    // Circle's Arc facilitator and Gateway, reached through the upstream stub
+    // (UPSTREAM_STUB_HOSTS), as production offers them: Arc exact, and the
+    // batched option on Base and Arc.
+    if (req.url.startsWith("/up/api.circle.com/v1/facilitator/x402/supported")) return reply(200, { kinds: [{ x402Version: 2, scheme: "exact", network: "eip155:5042", asset: CIRCLE_USDC["eip155:5042"], extra: { name: "USDC", version: "2" } }], extensions: [], signers: {} });
+    if (req.url.startsWith("/up/gateway-api.circle.com/v1/x402/supported")) return reply(200, { kinds: ["eip155:8453", "eip155:5042"].map((network) => ({ x402Version: 2, scheme: "exact", network, extra: { name: "GatewayWalletBatched", version: "1", verifyingContract: "0x000000000000000000000000000000000000bEEF", minValiditySeconds: 604800, assets: [{ symbol: "USDC", address: CIRCLE_USDC[network], decimals: 6 }] } })), extensions: [], signers: {} });
     if (req.url === "/supported") return reply(200, { kinds: [...EVM_KINDS.map((network) => ({ x402Version: 2, scheme: "exact", network })), { x402Version: 2, scheme: "upto", network: "eip155:8453" }, ...NON_EVM_KINDS], extensions: [], signers: {} });
     if (req.url === "/verify") { fac.verify++; fac.accepted.push(parsed?.paymentPayload); return reply(200, { isValid: true, payer }); }
     if (req.url === "/settle") { fac.settle++; return reply(200, { success: true, transaction: "0x" + "cd".repeat(32), network: parsed?.paymentRequirements?.network || "eip155:8453", payer }); }
@@ -189,11 +196,12 @@ const LISTENING = /listening on :(\d+)/;
 const bootServer = (label, extraEnv = {}) => {
   const env = { ...process.env };
   for (const k of ["TARGET_URL", "SOLVADOR_KEY", "ROBINHOOD_RELAYER_KEY", "NETWORK_PRICE_FLOORS", "NETWORK_PRICE_PREMIUMS", "MPP_CHALLENGE_NETWORKS", "ACCEPT_OUTPUT_SCHEMA", "TEMPO_API_KEY", "CIRCLE_FACILITATOR_API_KEY", "PAYMENT_REQUIRED_BODY", "PAYMENT_REQUIRED_COMPACT"]) delete env[k];
-  const child = spawn(process.execPath, ["--import", "./scripts/lib/loopback-only-preload.js", "src/server.js"], {
+  const child = spawn(process.execPath, ["--import", "./scripts/lib/loopback-only-preload.js", "--import", "./scripts/lib/paid-wires-preload.js", "src/server.js"], {
     env: {
-      ...env, ...ownStoreEnv(label), PORT: "0", FREE_MODE: "", NODE_ENV: "test", BASE_URL, RAILS_TEST_GRADUATE: "ink",
+      ...env, ...ownStoreEnv(label), PORT: "0", FREE_MODE: "", NODE_ENV: "test", BASE_URL, RAILS_TEST_GRADUATE: "ink,bnb", BNB_RAIL: "on", BNB_PAYMENT_TOKENS: "usd1",
       WALLET_ADDRESS: "0x000000000000000000000000000000000000dEaD", NETWORK: "base",
-      PAYMENT_NETWORKS: "base,polygon,arbitrum,monad,celo,avalanche,sei,optimism,ink,robinhood,solana,stellar,algorand", X402_UPTO_NETWORKS: "eip155:8453",
+      PAYMENT_NETWORKS: "base,polygon,arbitrum,monad,celo,ink,robinhood,arc,bnb,solana,stellar,algorand",
+      CIRCLE_FACILITATOR_API_KEY: "compact-placeholder", GATEWAY_NANOPAYMENTS: "on", UPSTREAM_STUB_HOSTS: "api.circle.com,gateway-api.circle.com", UPSTREAM_STUB_URL: F, X402_UPTO_NETWORKS: "eip155:8453",
       CELO_FACILITATOR_KEY: "compact-placeholder", SOLVADOR_KEY: "compact-placeholder", SOLVADOR_FACILITATOR_URL: F,
       SOLANA_WALLET_ADDRESS: "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM", STELLAR_WALLET_ADDRESS: "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7",
       STELLAR_FACILITATOR_URL: F, STELLAR_FACILITATOR_KEY: "compact-placeholder", ALGORAND_WALLET_ADDRESS: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAY5HFKQ", ALGORAND_FACILITATOR_URL: F,

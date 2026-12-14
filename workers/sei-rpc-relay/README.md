@@ -1,5 +1,10 @@
 # sei-rpc-relay
 
+**Unused since 2026-12-14.** Sei is no longer a payment network
+(`src/rails.js` `RETIRED_RAILS`), and nothing scans it on a schedule. The
+Worker is kept in place, not deleted; only a manual history read through
+`SEI_RELAY_URL` would still reach it.
+
 Cloudflare Worker proxying Sei's public EVM JSON-RPC (`evm-rpc.sei-apis.com`)
 for the revenue surfaces. Exists because the upstream errors every
 `eth_getLogs` from Railway's shared egress IP range while serving residential

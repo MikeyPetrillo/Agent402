@@ -35,6 +35,7 @@ import {
   MAX_CALL_USD, OUR_EVM_WALLETS, OUR_SOLANA_WALLETS, OUR_STELLAR_WALLETS, OUR_ALGORAND_WALLETS, USDC_ISSUER,
   getJsonAcross, ALGORAND_INDEXER_BASES, isRateLimitError,
 } from "./revenue-live.js";
+import { isRetiredNetwork } from "./rails.js";
 import { usdcDeltaForOwner, payerFromMeta, isExternalPayment } from "../scripts/revenue-scan-solana.js";
 import { solanaHistoryRead } from "./solana-history-rpc.js";
 import { evmLogsRead } from "./evm-logs-rpc.js";
@@ -2015,7 +2016,9 @@ export function startRevenueLedger({ walletAddress, solanaWallet, stellarWallet,
     let allCaughtUp = true;
     if (USE_PG) { await storeReadyP(); staged.clear(); }
     if (walletAddress) {
-      for (const chain of Object.keys(EVM)) {
+      // A retired rail (src/rails.js RETIRED_RAILS) takes no new payment: its
+      // cursor stays where it is and its rows stay counted (walletPairs).
+      for (const chain of Object.keys(EVM).filter((c) => !isRetiredNetwork(c))) {
         try {
           const r = await syncEvmChain(chain, walletAddress.toLowerCase());
           if (!r.caughtUp) allCaughtUp = false;

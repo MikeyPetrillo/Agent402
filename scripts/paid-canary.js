@@ -31,7 +31,8 @@ import { subcentAcceptVerdict } from "./avm-canary-classify.js";
 import { runCashcatLeg, cashcatFundingLow, CASHCAT_LEG_PATH } from "./canary-cashcat-leg.js";
 import { readLightningLegResult, LIGHTNING_LEG_PATH } from "./canary-lightning-result.js";
 import { runSessionLeg, SESSION_LEG_PATH } from "./canary-session-leg.js";
-import { readCapDrop, missingOptionOutcome, CASHCAT_OPTION, LNBTC_OPTION } from "./lib/canary-cap-drop.js";
+import { readCapDrop, missingOptionOutcome, CASHCAT_OPTION, LNBTC_OPTION, BATCH_OPTION, BATCH_LEG_KEY, expectedOptions, liveOptions, auditOfferedOptions } from "./lib/canary-cap-drop.js";
+import { runBatchLeg, BATCH_CAIP2, BATCH_SCHEME, freshChannelSalt, smallestDeposit } from "./canary-batch-leg.js";
 import { STT_TIERS } from "../src/tools/stt-kit.js";
 import { readFileSync, existsSync, appendFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -842,9 +843,6 @@ export const CHAIN_FUNDING = [
   { key: "arbitrum", label: "Arbitrum", token: "0xaf88d065e77c8cc2239327c5edb3a432268e5831", rpcs: ["https://arb1.arbitrum.io/rpc"] },
   { key: "monad", label: "Monad", token: "0x754704bc059f8c67012fed69bc8a327a5aafb603", rpcs: process.env.ALCHEMY_API_KEY ? [`https://monad-mainnet.g.alchemy.com/v2/${process.env.ALCHEMY_API_KEY}`] : [] },
   { key: "celo", label: "Celo", token: "0xceba9300f2b948710d2653dd7b07f33a8b32118c", rpcs: ["https://forno.celo.org"] },
-  { key: "avalanche", label: "Avalanche", token: "0xb97ef9ef8734c71904d8002f8b6bc66dd9c48a6e", rpcs: ["https://avalanche-c-chain-rpc.publicnode.com"] },
-  { key: "sei", label: "Sei", token: "0xe15fc38f6d8c56af07bbcbe3baf5708a2bf42392", rpcs: ["https://evm-rpc.sei-apis.com", "https://sei-evm-rpc.publicnode.com"] },
-  { key: "optimism", label: "Optimism", token: "0x0b2c639c533813f4aa9d7837caf62653d097ff85", rpcs: ["https://optimism-rpc.publicnode.com"] },
   { key: "arc", label: "Arc", token: "0x3600000000000000000000000000000000000000", rpcs: ["https://rpc.mainnet.arc.io"] },
   { key: "robinhood", label: "Robinhood Chain (USDG)", token: "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168", rpcs: ["https://robinhood-rpc.publicnode.com"] },
   // Ink: read only while CANARY_INK=true (the workflow sets it from the Ink
@@ -947,7 +945,12 @@ function railFail(key, detail) {
 const railStatus = [];
 function noteRail(key, ok, detail) {
   railStatus.push({ key, ok, detail: detail ? String(detail).slice(0, 300) : undefined });
+  legsRan.add(key);
 }
+// Every leg that reached a verdict this run (ok, warn, fail, skip or a cap
+// drop): the offered-options audit (scripts/lib/canary-cap-drop.js) fails an
+// option the live 402 carries whose leg is not here.
+const legsRan = new Set();
 
 
 // Did a Stellar payment land AFTER we answered?
@@ -1005,6 +1008,7 @@ async function main() {
   const capDropInfo = () => (capDropRead ||= readCapDrop(TARGET));
   const reportCapCut = (key, path, cut) => {
     if (cut.kind === "fail") { railFail(key, cut.detail); return; }
+    legsRan.add(key);
     console.log(`\n${cut.kind === "skip" ? "SKIP " : "CAP-DROPPED"}  ${key}  ${path}  (${cut.kind === "skip" ? "SKIP (cap-dropped by owner order)" : "cap-dropped"}: ${cut.detail})`);
   };
   const CANARY_MAX_USD = capFromEnv("CANARY_MAX_USD", CANARY_MAX_USD_DEFAULT, { script: "paid-canary" });
@@ -1282,7 +1286,7 @@ async function main() {
       // (scripts/lib/canary-cap-drop.js): a status line, never a silent skip.
       const capCut = out.kind === "skip" && /^CASHCAT not offered/.test(String(out.detail || "")) ? missingOptionOutcome(await capDropInfo(), CASHCAT_OPTION) : null;
       if (capCut) reportCapCut("robinhood-cashcat", out.route || CASHCAT_LEG_PATH, capCut);
-      else if (out.kind === "skip") console.log(`\nSKIP  robinhood-cashcat  ${out.route || CASHCAT_LEG_PATH}  (skipped: ${out.detail})`);
+      else if (out.kind === "skip") { legsRan.add("robinhood-cashcat"); console.log(`\nSKIP  robinhood-cashcat  ${out.route || CASHCAT_LEG_PATH}  (skipped: ${out.detail})`); }
       else if (out.kind === "ok") {
         console.log(`\nOK    robinhood-cashcat ${out.route || CASHCAT_LEG_PATH}  → ${out.detail}${out.payTx ? `\n      tx: https://robinhoodchain.blockscout.com/tx/${out.payTx}` : ""}`);
         noteRail("robinhood-cashcat", true);
@@ -1294,6 +1298,40 @@ async function main() {
     } catch (e) {
       noteRail("robinhood-cashcat", false, `errored: ${errText(e)}`);
       console.warn(`\nWARN  robinhood-cashcat leg errored: ${errText(e)}`);
+    }
+  })();
+
+  // The Base payment channel (x402 batch-settlement, scripts/canary-batch-leg.js):
+  // the same burner pays one call from a channel of its own with the
+  // smallest deposit the scheme allows, only while production's 402 offers
+  // the accept. Not offered: the cap report decides (a cut it does not name
+  // fails, never a silent skip). Offered and not paid: a failure, apart from
+  // a funding-shaped refusal (WARN).
+  await (async () => {
+    try {
+      const [{ x402Client: BatchClient, x402HTTPClient }, { BatchSettlementEvmScheme }] = await Promise.all([
+        import("@x402/core/client"), import("@x402/evm/batch-settlement/client"),
+      ]);
+      const makeClient = () => {
+        const batchClient = disableVendorSpendControls(new BatchClient());
+        batchClient.register(BATCH_CAIP2, new BatchSettlementEvmScheme(account, { salt: freshChannelSalt(), depositStrategy: smallestDeposit }));
+        guardCappedSigning(batchClient, { ...capOpts, networks: [BATCH_CAIP2], schemes: [BATCH_SCHEME] });
+        return batchClient;
+      };
+      const out = await runBatchLeg({ target: TARGET, synthFetch, makeClient, HTTPClient: x402HTTPClient });
+      if (out.kind === "skip") {
+        const capCut = missingOptionOutcome(await capDropInfo(), BATCH_OPTION);
+        if (capCut && capCut.kind !== "fail") reportCapCut(BATCH_LEG_KEY, out.route, capCut);
+        else if (capCut) railFail(BATCH_LEG_KEY, capCut.detail);
+        else { legsRan.add(BATCH_LEG_KEY); console.log(`\nSKIP  ${BATCH_LEG_KEY}  ${out.route}  (skipped: ${out.detail})`); }
+      } else if (out.kind === "ok") {
+        console.log(`\nOK    ${BATCH_LEG_KEY}  ${out.route}  → ${out.detail}${out.tx ? `\n      tx: https://basescan.org/tx/${out.tx}` : ""}`);
+        noteRail(BATCH_LEG_KEY, true);
+      } else if (out.kind === "page") railFail(BATCH_LEG_KEY, out.detail);
+      else { noteRail(BATCH_LEG_KEY, false, out.detail); console.warn(`\nWARN  ${BATCH_LEG_KEY} leg: ${out.detail}`); }
+    } catch (e) {
+      noteRail(BATCH_LEG_KEY, false, `errored: ${errText(e)}`);
+      console.warn(`\nWARN  ${BATCH_LEG_KEY} leg errored: ${errText(e)}`);
     }
   })();
 
@@ -1699,9 +1737,6 @@ async function main() {
     { key: "arbitrum", caip2: "eip155:42161", sym: "USDC", chainLabel: "Arbitrum", tx: (h) => `https://arbiscan.io/tx/${h}` },
     { key: "monad", caip2: "eip155:143", sym: "USDC", chainLabel: "Monad", tx: (h) => `https://monadscan.com/tx/${h}` },
     ...(process.env.CANARY_CELO !== "false" ? [{ key: "celo", caip2: "eip155:42220", sym: "USDC", chainLabel: "Celo", tx: (h) => `https://celoscan.io/tx/${h}` }] : []),
-    { key: "avalanche", caip2: "eip155:43114", sym: "USDC", chainLabel: "Avalanche", tx: (h) => `https://snowtrace.io/tx/${h}` },
-    { key: "sei", caip2: "eip155:1329", sym: "USDC", chainLabel: "Sei", tx: (h) => `https://seiscan.io/tx/${h}?chain=pacific-1` },
-    { key: "optimism", caip2: "eip155:10", sym: "USDC", chainLabel: "Optimism", tx: (h) => `https://optimistic.etherscan.io/tx/${h}` },
     { key: "arc", caip2: "eip155:5042", sym: "USDC", chainLabel: "Arc", tx: (h) => `https://explorer.arc.io/tx/${h}` },
     ...(process.env.CANARY_INK === "true" ? [{ key: "ink", caip2: "eip155:57073", sym: "USDC", chainLabel: "Ink", tx: (h) => `https://explorer.inkonchain.com/tx/${h}` }] : []),
     ...(process.env.CANARY_BNB === "true" ? [{ key: "bnb", caip2: BNB_CAIP2, sym: bnbToken().symbol, chainLabel: "BNB Chain", tx: (h) => `https://bscscan.com/tx/${h}` }] : []),
@@ -2061,6 +2096,28 @@ async function main() {
   // already decides the canary's own broken/not-broken verdict above, so
   // this can never disagree with or influence that decision.
   noteRail("base", decision.coreSettled, decision.coreSettled ? undefined : `core tool "${CORE_KIT}" did not settle`);
+  // No silent absence (scripts/lib/canary-cap-drop.js auditOfferedOptions):
+  // every option /api/pricing says the probe route's 402 carries is in the
+  // live 402 unless the cap report names it cut, and every option the live
+  // 402 carries has a leg that reached a verdict this run. Two unpaid reads.
+  await (async () => {
+    try {
+      const pricing = await (await synthFetch(`${TARGET}/api/pricing`, { signal: AbortSignal.timeout(20_000) })).json();
+      const kinds = pricing?.payment?.acceptKinds;
+      if (!kinds || typeof kinds !== "object") { console.warn("\nWARN  offered-options audit: /api/pricing names no acceptKinds; not audited"); return; }
+      const bare = await synthFetch(`${TARGET}/api/hash`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "audit" }) });
+      const { x402HTTPClient } = await import("@x402/core/client");
+      const pr = new x402HTTPClient(client).getPaymentRequiredResponse((n) => bare.headers.get(n), await bare.json().catch(() => undefined));
+      const a = auditOfferedOptions({ expected: expectedOptions(kinds), live: liveOptions(pr?.accepts), capInfo: await capDropInfo(), legsRan });
+      for (const o of a.excused) console.log(`\nNO-LEG  ${o}  (no canary leg pays this kind; named in OPTIONS_WITHOUT_LEG)`);
+      if (a.missing.length) railFail("offered-options", `offered per /api/pricing but absent from the live /api/hash 402, and not named cut by the cap report: ${a.missing.join(", ")}`);
+      if (a.noLeg.length) railFail("offered-options", `carried by the live /api/hash 402 with no canary leg: ${a.noLeg.join(", ")}`);
+      if (a.notRun.length) railFail("offered-options", `carried by the live /api/hash 402 but its leg recorded nothing this run: ${a.notRun.join(", ")}`);
+      if (!a.missing.length && !a.noLeg.length && !a.notRun.length) console.log(`\nOK    offered-options  every offered option is in the live 402 and has a leg that ran`);
+    } catch (e) {
+      console.warn(`\nWARN  offered-options audit errored: ${errText(e)}`);
+    }
+  })();
   // Written unconditionally, before any process.exit() branch below, so
   // per-rail status is captured on every outcome (broken, underfunded,
   // partial-rail, or fully green) - not just the partial-rail path the

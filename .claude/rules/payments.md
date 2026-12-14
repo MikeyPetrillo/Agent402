@@ -1362,7 +1362,7 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   EVM chain (`latePayerKey`, `txKeyOf`): a base58 or base32 address or id is kept exactly.
 - **Per-network settle deadlines** (`src/settle-deadlines.js`, wrapped around every routing
   facilitator client after the settle demotion, so outermost): only an EIP-3009 `exact` payment on a
-  network in its table (Base, Polygon, Arbitrum, Optimism, Avalanche, Celo, Monad, Sei; never
+  network in its table (Base, Polygon, Arbitrum, Celo, Monad, and the retired Optimism, Avalanche and Sei, which take no new payment; never
   Robinhood, Ink, Arc, non-EVM, Permit2 or Gateway batched) with an RPC the late book reads, and
   only the first settle call for a payload (the fallback chain's own calls pass through). Rows come
   from the chain's block time (`src/chain-block-time.js`): chain check from max(2 s, 2 blocks),

@@ -2,7 +2,7 @@
 // /api/tts and /api/tts-hd quoted per request, on a booted PAID server: the
 // wiring the kit suite (test-tts-quote.js) cannot see.
 //
-//   - the 402 on Base asks exactly the quote for the body's text; Optimism adds
+//   - the 402 on Base asks exactly the quote for the body's text; Polygon adds
 //     its configured premium and Robinhood Chain is raised to the floor this
 //     boot sets (ROBINHOOD_MIN_PRICE_USD; none by default); the
 //     Tempo challenge carries the same quote (it prices through
@@ -39,7 +39,7 @@ import { hashKey } from "../src/credits.js";
 let B = "";
 const PAYER = "0x00000000000000000000000000000000000000b3";
 const TREASURY = "0x000000000000000000000000000000000000dEaD";
-const BASE_NET = "eip155:8453", OP = "eip155:10", RH = "eip155:4663";
+const BASE_NET = "eip155:8453", OP = "eip155:137", RH = "eip155:4663";
 const PREMIUM_USD = 0.002;
 const TMP = mkdtempSync(join(tmpdir(), "tts-quote-paid-"));
 const STORES = ownStoreEnv("tts-quote-paid");
@@ -95,7 +95,7 @@ const booting = bootServer({
   timeoutMs: 60_000,
   env: {
     ...STORES, FREE_MODE: "", NODE_ENV: "test",
-    WALLET_ADDRESS: TREASURY, NETWORK: "base", PAYMENT_NETWORKS: "base,optimism,robinhood",
+    WALLET_ADDRESS: TREASURY, NETWORK: "base", PAYMENT_NETWORKS: "base,polygon,robinhood",
     FACILITATOR_URL: `http://127.0.0.1:${FAC_PORT}`, SOLVADOR_KEY: "test-key", SOLVADOR_FACILITATOR_URL: `http://127.0.0.1:${FAC_PORT}`, ROBINHOOD_FACILITATOR_URL: `http://127.0.0.1:${FAC_PORT}`,
     NETWORK_PRICE_PREMIUMS: `${OP}=${PREMIUM_USD}`, ROBINHOOD_MIN_PRICE_USD: "0.006", NETWORK_PRICE_FLOORS: "",
     CDP_API_KEY_ID: "", CDP_API_KEY_SECRET: "", PAYAI_API_KEY_ID: "", PAYAI_API_KEY_SECRET: "", PAYAI_FACILITATOR_URL: `http://127.0.0.1:${FAC_PORT}`,
@@ -140,7 +140,7 @@ try {
   ok((await fetch(`${B}/health`)).ok, "server booted (paid mode, stub facilitator, stub speech upstream)");
   const pricing = await (await fetch(`${B}/api/pricing`)).json();
   const rhFloor = Number(pricing.payment?.minPriceUsdByNetwork?.robinhood);
-  ok(rhFloor === 0.006 && Number(pricing.payment?.premiumUsdByNetwork?.optimism) === PREMIUM_USD, "the boot offers Base, Optimism with a premium and Robinhood Chain with a floor");
+  ok(rhFloor === 0.006 && Number(pricing.payment?.premiumUsdByNetwork?.polygon) === PREMIUM_USD, "the boot offers Base, Polygon with a premium and Robinhood Chain with a floor");
 
   // 1. the 402 asks the quote for the text, per chain
   for (const [slug, path] of [["tts", "/api/tts"], ["tts-hd", "/api/tts-hd"]]) {
@@ -148,7 +148,7 @@ try {
       const q = await quoteOf(path, { text: text(n) });
       const usd = ttsQuoteUsd(slug, n);
       ok(q.status === 402 && q.byNet[BASE_NET]?.amount === micro(usd), `${slug} ${n} chars: the Base accept asks the quote $${usd} (${q.byNet[BASE_NET]?.amount})`);
-      ok(q.byNet[OP]?.amount === micro(usd + PREMIUM_USD), `${slug} ${n} chars: Optimism adds its premium (${q.byNet[OP]?.amount})`);
+      ok(q.byNet[OP]?.amount === micro(usd + PREMIUM_USD), `${slug} ${n} chars: Polygon adds its premium (${q.byNet[OP]?.amount})`);
       ok(q.byNet[RH]?.amount === micro(Math.max(usd, rhFloor)), `${slug} ${n} chars: Robinhood Chain is raised to its floor (${q.byNet[RH]?.amount})`);
       ok(q.tempo === micro(usd), `${slug} ${n} chars: the Tempo challenge carries the same quote (${q.tempo})`);
     }

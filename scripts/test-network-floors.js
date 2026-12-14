@@ -23,7 +23,7 @@ const check = async (name, fn) => {
   catch (e) { failures++; console.log(`  FAIL ${name}\n       ${e.message}`); }
 };
 
-const RH = ROBINHOOD_CAIP2, BASE = "eip155:8453", OP = "eip155:10";
+const RH = ROBINHOOD_CAIP2, BASE = "eip155:8453", OP = "eip155:137";
 // The floor the knob set in production before it was dropped, and the code
 // default before that: setting either restores it exactly.
 const OLD = { ROBINHOOD_MIN_PRICE_USD: "0.004" };
@@ -78,7 +78,7 @@ await check("a premium still only adds, and the floor applies after it", () => {
   assert.equal(priceForNetwork("$0.001", RH, p, f), FLOOR, "0.001 + 0.001 is still below the floor");
   assert.equal(priceForNetwork("$0.001", RH, p, networkPriceFloors({})), "$0.002", "no floor: list plus premium");
   assert.equal(priceForNetwork("$0.07", RH, p, f), "$0.071");
-  assert.equal(priceForNetwork("$0.001", OP, parseNetworkPremiums(`${OP}=0.001`), f), "$0.002", "Optimism keeps its premium and gets no floor");
+  assert.equal(priceForNetwork("$0.001", OP, parseNetworkPremiums(`${OP}=0.001`), f), "$0.002", "Polygon keeps its premium and gets no floor");
 });
 
 await check("402 (default, no floor): a $0.001 tool quotes $0.001 on eip155:4663 like every other chain", async () => {
@@ -137,7 +137,7 @@ await check("every surface that states a floor reads the same map, and states no
   // pins that shape).
   const { floorClause, llmsTxt, llmsFullTxt } = await import("../src/seo.js");
   assert.equal(floorClause(new Map()), "", "no floor, no clause");
-  assert.match(floorClause(new Map([[RH, 2000], [OP, 1500]])), /^on Robinhood Chain every call costs at least \$0\.002, the floor its 402 quotes; on OP Mainnet every call costs at least \$0\.0015, the floor its 402 quotes$/, "each floored chain is named from the rails list");
+  assert.match(floorClause(new Map([[RH, 2000], [OP, 1500]])), /^on Robinhood Chain every call costs at least \$0\.002, the floor its 402 quotes; on Polygon every call costs at least \$0\.0015, the floor its 402 quotes$/, "each floored chain is named from the rails list");
   const llms = llmsFullTxt("https://agent402.tools", {});
   assert.ok(!/every call costs at least/.test(llms), "llms-full.txt states no floor by default");
   for (const t of [llms, llmsTxt("https://agent402.tools", {})]) assert.ok(!/^- \[[^\]]+\]\([^)]+\): [A-Z.]+ \(`[^`]+`\).+$/m.test(t), "no llms.txt chain line carries a floor or premium clause");
@@ -156,10 +156,10 @@ await check("every surface that states a floor reads the same map, and states no
 await check("the premium map and clause derive from NETWORK_PRICE_PREMIUMS, by public network name", async () => {
   assert.deepEqual(premiumUsdByNetworkName(parseNetworkPremiums("")), {});
   assert.equal(premiumClause(parseNetworkPremiums("")), "");
-  const p = parseNetworkPremiums("eip155:10=0.001,eip155:4663=0.002,eip155:999999=0.5");
-  assert.deepEqual(premiumUsdByNetworkName(p), { optimism: 0.001, robinhood: 0.002 }, "a chain no network is named for is left out");
+  const p = parseNetworkPremiums("eip155:137=0.001,eip155:4663=0.002,eip155:999999=0.5");
+  assert.deepEqual(premiumUsdByNetworkName(p), { polygon: 0.001, robinhood: 0.002 }, "a chain no network is named for is left out");
   const clause = premiumClause(p);
-  assert.match(clause, /on OP Mainnet every call quotes \$0\.001 above its list price/);
+  assert.match(clause, /on Polygon every call quotes \$0\.001 above its list price/);
   assert.match(clause, /on Robinhood Chain every call quotes \$0\.002 above its list price/);
   const { readFileSync } = await import("node:fs");
   const src = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");

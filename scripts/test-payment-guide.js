@@ -6,11 +6,11 @@
 // Part 1, pure: the block's shape, the price spelling, what a quote echoes.
 // Part 2, three paid-mode boots on port 0 against a local /supported stub
 // (no payment is made, nothing leaves the machine):
-//   A  Base primary, Optimism beside it with a settlement premium
+//   A  Base primary, Polygon beside it with a settlement premium
 //   B  the same environment with the block switched off (PAYMENT_GUIDE_402=off),
 //      or, with PAYMENT_GUIDE_BASE_TREE=<a checkout of the batch base>, that
 //      tree's own server: every pre-existing field of A's 402 must equal B's
-//   C  Optimism as the only network, so the stated price carries the premium
+//   C  Polygon as the only network, so the stated price carries the premium
 // Checked on a flat tool, a proof-of-work tool and the metered route: the
 // price equals /api/pricing and the accept it names, the metered block names
 // the model the caller sent, the links answer, and nothing but the caller's
@@ -29,7 +29,7 @@ import { waitUntil } from "./lib/wait-until.js";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const BASE_TREE = process.env.PAYMENT_GUIDE_BASE_TREE ? resolve(process.env.PAYMENT_GUIDE_BASE_TREE) : "";
 const ORIGIN = "https://tools.example";
-const OP = "eip155:10", BASE_NET = "eip155:8453";
+const OP = "eip155:137", BASE_NET = "eip155:8453";
 const PREMIUM_USD = 0.001;
 // The whole block, and the most it may add to a 402 body.
 const BLOCK_KEYS = ["price", "network", "how", "quote", "noWallet", "docs", "howToPay", "mcp", "refundTerms"];
@@ -84,7 +84,7 @@ async function boot(label, extra, cwd = ROOT) {
   const env = {
     ...process.env, ...ownStoreEnv(`payment-guide-${label}`), ...COST_TABLE_ENV,
     PORT: "0", FREE_MODE: "", NODE_ENV: "test", BASE_URL: ORIGIN, TARGET_URL: "",
-    NETWORK: "base", PAYMENT_NETWORKS: "base,optimism",
+    NETWORK: "base", PAYMENT_NETWORKS: "base,polygon",
     WALLET_ADDRESS: "0x000000000000000000000000000000000000dEaD",
     FACILITATOR_URL: stub, SOLVADOR_KEY: "test-key", SOLVADOR_FACILITATOR_URL: stub, ROBINHOOD_RELAYER_KEY: "",
     NETWORK_PRICE_PREMIUMS: `${OP}=${PREMIUM_USD}`, NETWORK_PRICE_FLOORS: "",
@@ -155,18 +155,18 @@ const acceptOn = (body, network) => (body?.accepts || []).find((a) => a.network 
 
 try {
   const [A, B, C] = await Promise.all([
-    bootOffering(["base", "optimism"], "a", {}),
-    BASE_TREE ? bootOffering(["base", "optimism"], "base-tree", {}, BASE_TREE) : bootOffering(["base", "optimism"], "off", { PAYMENT_GUIDE_402: "off" }),
-    bootOffering(["optimism"], "c", { NETWORK: "optimism", PAYMENT_NETWORKS: "optimism" }),
+    bootOffering(["base", "polygon"], "a", {}),
+    BASE_TREE ? bootOffering(["base", "polygon"], "base-tree", {}, BASE_TREE) : bootOffering(["base", "polygon"], "off", { PAYMENT_GUIDE_402: "off" }),
+    bootOffering(["polygon"], "c", { NETWORK: "polygon", PAYMENT_NETWORKS: "polygon" }),
   ]);
   {
     const [na, nb, nc] = await Promise.all([networksOf(A), networksOf(B), networksOf(C)]);
-    ok(JSON.stringify([...na].sort()) === '["base","optimism"]' && JSON.stringify([...nb].sort()) === '["base","optimism"]' && JSON.stringify(nc) === '["optimism"]', `control: each boot offers the networks its environment names (A ${JSON.stringify(na)}, B ${JSON.stringify(nb)}, C ${JSON.stringify(nc)}; ${reboots} booted again)`);
+    ok(JSON.stringify([...na].sort()) === '["base","polygon"]' && JSON.stringify([...nb].sort()) === '["base","polygon"]' && JSON.stringify(nc) === '["polygon"]', `control: each boot offers the networks its environment names (A ${JSON.stringify(na)}, B ${JSON.stringify(nb)}, C ${JSON.stringify(nc)}; ${reboots} booted again)`);
   }
   const B_NAME = BASE_TREE ? "the batch base tree" : "the block switched off";
   const pricing = await (await fetch(`${A}/api/pricing`)).json();
   const listed = (path) => (pricing.endpoints || []).find((e) => e.path === path) || (pricing.llmGateway?.tiers || []).find((t) => t.path === path);
-  ok((pricing.endpoints || []).length > 400 && JSON.stringify(pricing.payment?.premiumUsdByNetwork) === JSON.stringify({ optimism: PREMIUM_USD }), `boot A offers Base and Optimism with the premium published (${JSON.stringify(pricing.payment?.networks)})`);
+  ok((pricing.endpoints || []).length > 400 && JSON.stringify(pricing.payment?.premiumUsdByNetwork) === JSON.stringify({ polygon: PREMIUM_USD }), `boot A offers Base and Polygon with the premium published (${JSON.stringify(pricing.payment?.networks)})`);
 
   const got = {};
   for (const [name, reqSpec] of Object.entries(REQUESTS)) got[name] = { a: await ask(A, reqSpec), b: await ask(B, reqSpec) };
@@ -183,7 +183,7 @@ try {
     ok(Object.keys(p).every((k) => BLOCK_KEYS.includes(k)) && p.how === HOW_SENTENCE, `${name}: only the documented keys (${Object.keys(p).join(",")})`);
     const base = acceptOn(a.json, BASE_NET), op = acceptOn(a.json, OP);
     ok(p.network === "base" && base && microOf(p.price) === Number(base.amount), `${name}: the price ${p.price} is the Base accept's amount (${base?.amount})`);
-    ok(op && Number(op.amount) === Number(base?.amount) + microOf(PREMIUM_USD), `${name}: control, the Optimism accept asks the premium on top (${op?.amount}), so the block names its network`);
+    ok(op && Number(op.amount) === Number(base?.amount) + microOf(PREMIUM_USD), `${name}: control, the Polygon accept asks the premium on top (${op?.amount}), so the block names its network`);
     ok(p.docs === `${ORIGIN}/llms.txt` && p.howToPay === `${ORIGIN}${HOW_TO_PAY_PATH}` && p.mcp === `${ORIGIN}/mcp`, `${name}: the links are on the public origin`);
     ok(!/credit|a402_|mpp|tempo|card/i.test(JSON.stringify(p)), `${name}: the block offers nothing this boot does not sell`);
   }
@@ -261,8 +261,8 @@ try {
     const op = acceptOn(r.json, OP);
     const cPricing = await (await fetch(`${C}/api/pricing`)).json();
     const list = (cPricing.endpoints || []).find((e) => e.path === "/api/extract")?.price;
-    const premium = cPricing.payment?.premiumUsdByNetwork?.optimism;
-    ok(p.network === "optimism" && op && microOf(p.price) === Number(op.amount), `premium chain: the price ${p.price} is the Optimism accept's amount (${op?.amount})`);
+    const premium = cPricing.payment?.premiumUsdByNetwork?.polygon;
+    ok(p.network === "polygon" && op && microOf(p.price) === Number(op.amount), `premium chain: the price ${p.price} is the Polygon accept's amount (${op?.amount})`);
     ok(premium === PREMIUM_USD && microOf(p.price) === microOf(list) + microOf(premium), `premium chain: and equals /api/pricing's list price plus its published premium (${list} + ${premium})`);
   }
 

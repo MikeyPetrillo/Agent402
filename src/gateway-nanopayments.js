@@ -2,9 +2,8 @@
 // accept beside the plain one on the networks the switch names.
 //
 // Switch: GATEWAY_NANOPAYMENTS=on (default off). Networks:
-// GATEWAY_NANOPAYMENT_NETWORKS (default "arc,base"; also nameable: polygon,
-// arbitrum, optimism, avalanche, sei, the other chains of the plain offer that
-// Gateway settles batched); a network is offered only when it is itself in
+// GATEWAY_NANOPAYMENT_NETWORKS (default "arc,base"; also nameable: polygon and
+// arbitrum, the other chains of the plain offer that Gateway settles batched); a network is offered only when it is itself in
 // the plain offer, Gateway's /v1/x402/supported lists its
 // GatewayWalletBatched kind at boot, and the USDC that kind names is the USDC
 // our plain accept names there (gatewayKindAssetMatches). An unreadable or malformed /supported
@@ -89,10 +88,20 @@ export const GATEWAY_LABEL = "Circle Gateway (batched)";
  *  unless the variable names more. */
 export const GATEWAY_NETWORK_NAMES = Object.freeze({
   arc: "eip155:5042", base: "eip155:8453",
-  polygon: "eip155:137", arbitrum: "eip155:42161", optimism: "eip155:10", avalanche: "eip155:43114", sei: "eip155:1329",
+  polygon: "eip155:137", arbitrum: "eip155:42161",
+});
+/** The domains scripts/gateway-withdraw.js can move a balance from or to:
+ *  every name above, and the retired rails' domains (src/rails.js
+ *  RETIRED_RAILS), which take no new payment but may still hold a balance
+ *  settled before they were retired. Never read by an offer. */
+export const GATEWAY_WITHDRAW_NETWORK_NAMES = Object.freeze({
+  ...GATEWAY_NETWORK_NAMES,
+  optimism: "eip155:10", avalanche: "eip155:43114", sei: "eip155:1329",
 });
 /** Circle's Gateway domain ids for those networks (the balance and transfer
- *  APIs key on them), as Gateway's /v1/info listed them on 2026-12-05. */
+ *  APIs key on them), as Gateway's /v1/info listed them on 2026-12-05. The
+ *  retired rails' domains (OP Mainnet 2, Avalanche 1, Sei 16) stay, so a
+ *  balance read still sees anything held there. */
 export const GATEWAY_DOMAINS = Object.freeze({
   "eip155:5042": 26, "eip155:8453": 6,
   "eip155:137": 7, "eip155:42161": 3, "eip155:10": 2, "eip155:43114": 1, "eip155:1329": 16,

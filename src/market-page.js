@@ -208,58 +208,6 @@ export const CHAIN_PAGES = {
     honestyNetworkPhrase: "the Celo network",
     sellExtraHtml: `Use <a href="https://www.npmjs.com/package/@x402/evm" rel="noopener"><code>@x402/evm</code></a> for the server-side scheme, or <a href="/tollbooth"><code>agent402-tollbooth</code></a> to paywall an existing site.`,
   },
-  avalanche: {
-    chainName: "Avalanche C-Chain",
-    ticker: "AVAX",
-    tickerLabel: "AVALANCHE · C-CHAIN",
-    caip2: "eip155:43114",
-    asset: "USDC",
-    settledBy: "an x402 facilitator",
-    explorerUrl: "snowtrace.io",
-    explorerWalletUrl: (wallet) => `https://snowtrace.io/address/${wallet}`,
-    networkParam: "avalanche",
-    acceptNetwork: "eip155:43114",
-    // Avalanche C-Chain CAIP-2 is "eip155:43114"; Fuji testnet is a different
-    // chain id ("eip155:43113"), so an exact match can't be fooled.
-    isNetwork: (n) => n === "eip155:43114",
-    honestyNetworkPhrase: "the Avalanche C-Chain network",
-    sellExtraHtml: `Use <a href="https://www.npmjs.com/package/@x402/evm" rel="noopener"><code>@x402/evm</code></a> for the server-side scheme, or <a href="/tollbooth"><code>agent402-tollbooth</code></a> to paywall an existing site.`,
-  },
-  sei: {
-    chainName: "Sei",
-    ticker: "SEI",
-    tickerLabel: "SEI · PACIFIC-1",
-    caip2: "eip155:1329",
-    asset: "USDC",
-    settledBy: "an x402 facilitator",
-    explorerUrl: "seiscan.io",
-    explorerWalletUrl: (wallet) => `https://seiscan.io/address/${wallet}?chain=pacific-1`,
-    networkParam: "sei",
-    acceptNetwork: "eip155:1329",
-    // Sei mainnet (pacific-1) CAIP-2 is "eip155:1329"; testnets are different
-    // chain ids, so an exact match can't be fooled.
-    isNetwork: (n) => n === "eip155:1329",
-    honestyNetworkPhrase: "the Sei network",
-    sellExtraHtml: `Use <a href="https://www.npmjs.com/package/@x402/evm" rel="noopener"><code>@x402/evm</code></a> for the server-side scheme, or <a href="/tollbooth"><code>agent402-tollbooth</code></a> to paywall an existing site.`,
-  },
-  optimism: {
-    chainName: "OP Mainnet",
-    ticker: "OP",
-    tickerLabel: "OP MAINNET",
-    caip2: "eip155:10",
-    asset: "USDC",
-    settledBy: "an x402 facilitator",
-    explorerUrl: "optimistic.etherscan.io",
-    explorerWalletUrl: (wallet) => `https://optimistic.etherscan.io/address/${wallet}#tokentxns`,
-    networkParam: "optimism",
-    acceptNetwork: "eip155:10",
-    // OP mainnet CAIP-2 is "eip155:10"; OP Sepolia is a different chain id
-    // ("eip155:11155420"), so an exact match can't be fooled. Settles native
-    // Circle USDC (standard "USD Coin" v2 domain, EIP-3009 verified on-chain).
-    isNetwork: (n) => n === "eip155:10",
-    honestyNetworkPhrase: "the OP Mainnet network",
-    sellExtraHtml: `Use <a href="https://www.npmjs.com/package/@x402/evm" rel="noopener"><code>@x402/evm</code></a> for the server-side scheme, or <a href="/tollbooth"><code>agent402-tollbooth</code></a> to paywall an existing site.`,
-  },
   arc: {
     chainName: "Arc Network",
     markNotice: "Arc is a trademark of Circle Internet Group, Inc. and/or its affiliates. Agent402 is independent and is not affiliated with or endorsed by Circle.",
@@ -357,6 +305,65 @@ export const CHAIN_PAGES = {
   },
 };
 
+// Chains that are no longer payment networks here (src/rails.js
+// RETIRED_RAILS, 2026-12-14). They have no page; their entries stay so the
+// x402 index still reads other sellers' network values for them
+// (src/x402-index.js NETWORK_SHORTHAND) exactly as before.
+export const RETIRED_CHAIN_PAGES = {
+  avalanche: {
+    chainName: "Avalanche C-Chain",
+    ticker: "AVAX",
+    tickerLabel: "AVALANCHE · C-CHAIN",
+    caip2: "eip155:43114",
+    asset: "USDC",
+    settledBy: "an x402 facilitator",
+    explorerUrl: "snowtrace.io",
+    explorerWalletUrl: (wallet) => `https://snowtrace.io/address/${wallet}`,
+    networkParam: "avalanche",
+    acceptNetwork: "eip155:43114",
+    // Avalanche C-Chain CAIP-2 is "eip155:43114"; Fuji testnet is a different
+    // chain id ("eip155:43113"), so an exact match can't be fooled.
+    isNetwork: (n) => n === "eip155:43114",
+    honestyNetworkPhrase: "the Avalanche C-Chain network",
+    sellExtraHtml: `Use <a href="https://www.npmjs.com/package/@x402/evm" rel="noopener"><code>@x402/evm</code></a> for the server-side scheme, or <a href="/tollbooth"><code>agent402-tollbooth</code></a> to paywall an existing site.`,
+  },
+  sei: {
+    chainName: "Sei",
+    ticker: "SEI",
+    tickerLabel: "SEI · PACIFIC-1",
+    caip2: "eip155:1329",
+    asset: "USDC",
+    settledBy: "an x402 facilitator",
+    explorerUrl: "seiscan.io",
+    explorerWalletUrl: (wallet) => `https://seiscan.io/address/${wallet}?chain=pacific-1`,
+    networkParam: "sei",
+    acceptNetwork: "eip155:1329",
+    // Sei mainnet (pacific-1) CAIP-2 is "eip155:1329"; testnets are different
+    // chain ids, so an exact match can't be fooled.
+    isNetwork: (n) => n === "eip155:1329",
+    honestyNetworkPhrase: "the Sei network",
+    sellExtraHtml: `Use <a href="https://www.npmjs.com/package/@x402/evm" rel="noopener"><code>@x402/evm</code></a> for the server-side scheme, or <a href="/tollbooth"><code>agent402-tollbooth</code></a> to paywall an existing site.`,
+  },
+  optimism: {
+    chainName: "OP Mainnet",
+    ticker: "OP",
+    tickerLabel: "OP MAINNET",
+    caip2: "eip155:10",
+    asset: "USDC",
+    settledBy: "an x402 facilitator",
+    explorerUrl: "optimistic.etherscan.io",
+    explorerWalletUrl: (wallet) => `https://optimistic.etherscan.io/address/${wallet}#tokentxns`,
+    networkParam: "optimism",
+    acceptNetwork: "eip155:10",
+    // OP mainnet CAIP-2 is "eip155:10"; OP Sepolia is a different chain id
+    // ("eip155:11155420"), so an exact match can't be fooled. Settles native
+    // Circle USDC (standard "USD Coin" v2 domain, EIP-3009 verified on-chain).
+    isNetwork: (n) => n === "eip155:10",
+    honestyNetworkPhrase: "the OP Mainnet network",
+    sellExtraHtml: `Use <a href="https://www.npmjs.com/package/@x402/evm" rel="noopener"><code>@x402/evm</code></a> for the server-side scheme, or <a href="/tollbooth"><code>agent402-tollbooth</code></a> to paywall an existing site.`,
+  },
+};
+
 // Chain pages for gated rails (src/gated-rails.js). Not in CHAIN_PAGES, so no
 // nav, sitemap or /<chain> route names them, until src/payments.js reports the
 // rail in the live offer; then the entry joins CHAIN_PAGES and every surface
@@ -412,7 +419,7 @@ export const LEADERBOARD_CHAIN = "base";
 // outside seller from the chain the buyer paid on, so this list is passed in
 // by the server from the same configured set the router reads.
 const SPEND_CHAIN_NAMES = { base: "Base", solana: "Solana", algorand: "Algorand", tempo: "Tempo" };
-export const spendChainName = (c) => SPEND_CHAIN_NAMES[c] || CHAIN_PAGES[c]?.chainName || String(c);
+export const spendChainName = (c) => SPEND_CHAIN_NAMES[c] || CHAIN_PAGES[c]?.chainName || RETIRED_CHAIN_PAGES[c]?.chainName || String(c);
 
 export function routerChainsProse(routerChains) {
   const list = (Array.isArray(routerChains) && routerChains.length ? routerChains : ["base"]).map(spendChainName);

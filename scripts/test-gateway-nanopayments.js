@@ -177,7 +177,8 @@ await check("the switch and the network list", () => {
   const warned = [];
   assert.deepEqual(gatewayNanopaymentNetworks({ GATEWAY_NANOPAYMENT_NETWORKS: "arc,ethereum,eip155:8453" }, (m) => warned.push(m)), ["eip155:5042", "eip155:8453"]);
   assert.equal(warned.length, 1, "an unknown name is dropped with one warning");
-  assert.deepEqual(gatewayNanopaymentNetworks({ GATEWAY_NANOPAYMENT_NETWORKS: "polygon,arbitrum,optimism,avalanche,sei" }), ["eip155:137", "eip155:42161", "eip155:10", "eip155:43114", "eip155:1329"], "the other chains of the plain offer Gateway settles are nameable");
+  assert.deepEqual(gatewayNanopaymentNetworks({ GATEWAY_NANOPAYMENT_NETWORKS: "polygon,arbitrum" }), ["eip155:137", "eip155:42161"], "the other chains of the plain offer Gateway settles are nameable");
+  assert.deepEqual(gatewayNanopaymentNetworks({ GATEWAY_NANOPAYMENT_NETWORKS: "polygon,optimism,avalanche,sei" }, () => {}), ["eip155:137"], "a retired rail is not nameable");
 });
 await check("isGatewayBatchedPayment: only extra.name says so", () => {
   assert.equal(isGatewayBatchedPayment({ accepted: baseAccept }), true);
