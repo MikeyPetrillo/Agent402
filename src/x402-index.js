@@ -327,6 +327,7 @@ const readIsUnscheduled = () => unscheduledReads.getStore() === true;
 import { routeTiebreakLabels } from "./route-order.js";
 import { routeExcludedCategory } from "./route-category.js";
 import { withoutAttributions } from "./data-attribution.js";
+import { servedSellerName } from "./mpp-seller-screen.js";
 import { addSellerProvided, screenSellerUrlForServe, LISTING_NAME_MAX, LISTING_DESCRIPTION_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding as listingFieldsFindingOnce, listingRowFields, rowInstructionTexts, rowInstructionFields, rowFieldsInstruct, servedFieldsReadAsInstruction, fieldInstructs, identifierText, sellerProvided, sellerProvidedScreened, EMPTY_SELLER_PROVIDED, warmListingScreens, neutralToolName as neutralToolNameOnce, neutralPath as neutralPathOnce, sellerHostLabel, verifiedOriginOf, servedListingVerdict, verdictKept, ROW_PLAIN, LISTING_SLUG_MAX } from "./listing-text.js";
 import { looksLikeListingInjection, matchesInjectionPhrase, listingInjectionFinding, descriptiveSentences } from "./listing-screen.js";
 import { setFullDescriptionResolver } from "./router-envelope.js";
@@ -10178,11 +10179,9 @@ export function listingEnvelope(served, sellerName = null) {
   // The judge is the served row's own, kept by text.
   return sellerProvidedScreened({ sellerName, name: p.name, description: p.description || null, descriptionSentencesDropped: p.descriptionSentencesDropped ?? null, category: p.category ?? null, tags: Array.isArray(p.tags) && p.tags.length ? p.tags : null, slug: p.slug ?? null, textWithheld: p.textWithheld ?? null }, { judge: listingFieldsFinding }).env;
 }
-/** A seller's display name for serving: the host we crawled, never the name
- *  the seller wrote (that rides in the envelope, sellerProvidedNameOn). */
-export function servedSellerName(name, origin) {
-  return sellerHostLabel(origin) || screenSellerNameForServe(name, String(origin || "").replace(/^https?:\/\//, "")).name || null;
-}
+// A seller's display name for serving (servedSellerName): one rule, in the
+// MPP seller screen's module, which the listing screen's pool imports.
+export { servedSellerName };
 
 // Serve-time screens run once per stored object, not once per request. The
 // result is kept in a WeakMap keyed on the object the text was read from (a
@@ -10223,6 +10222,12 @@ export function memoServeScreen(key, slot, inputs, compute) {
   if (!slots) { slots = Object.create(null); serveScreenMemo.set(key, slots); }
   slots[slot] = { inputs: inputs.map((x) => (Array.isArray(x) ? x.slice() : x)), value };
   return value;
+}
+/** The value memoServeScreen keeps for (`key`, `slot`) while `inputs` are
+ *  unchanged, else undefined; nothing is computed. */
+export function memoServeScreenKept(key, slot, inputs) {
+  const hit = key && (typeof key === "object" || typeof key === "function") ? serveScreenMemo.get(key)?.[slot] : null;
+  return hit && sameServeInputs(hit.inputs, inputs) ? hit.value : undefined;
 }
 /** How many serve-time screens have actually run (a cache hit runs none). */
 export function _serveScreenRunsForTest() { return serveScreenRuns; }

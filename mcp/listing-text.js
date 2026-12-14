@@ -870,27 +870,52 @@ const SERVED_DATA_TOKEN = /^[A-Za-z0-9_$@][A-Za-z0-9_.:@$\-\[\]]{0,255}$/;
 /** A value an envelope may carry as data (SERVED_AS_DATA), or null. */
 export const servedDataToken = (v) => (typeof v === "string" && SERVED_DATA_TOKEN.test(v) ? v : null);
 // A payment value (offers, payees: methods, intents, currencies, networks and
-// addresses) is held to more than the shape: a token longer than
-// VALUE_TOKEN_JOINED_MAX that joins words with "_", "." or "-" is prose
-// written as one token (an address is one run of letters and digits; a CAIP
-// id joins its parts with ":"), and a token whose words, split at those marks
-// and at case changes, read as an instruction or a directive is one too.
-// Field names keep the shape alone: the identifier rule reads them where
-// they are published (identifierInstructs).
-const VALUE_TOKEN_JOINED_MAX = 32;
-const valueWords = (s) => s.replace(/(\p{Ll})(?=\p{Lu})/gu, "$1 ").replace(/[_.\-:\[\]@$]+/g, " ");
-export const servedValueToken = (v) => (servedDataToken(v) !== null && !(v.length > VALUE_TOKEN_JOINED_MAX && /[_.\-]/.test(v)) && !instructs(valueWords(v)) ? v : null);
+// addresses) is held to more than the shape. A currency (a value under a
+// "currency" key) is held to a currency's own shapes (CURRENCY_SHAPES): a
+// symbol, an EVM address, a Solana mint, a code and its issuer, or an address
+// and its symbol; it carries no words. Every other payment value is read as
+// words, whatever its length: its parts, split at "_", ".", "-", ":", "[",
+// "]", "@" and "$", less the parts written as an address or a number, and
+// split again at case changes (valueWordsOf). A value whose words read as an
+// instruction or a directive is prose, and so is one of VALUE_WORDS_MAX words
+// or more (a method, an intent, a network is a word or two). Field names keep
+// the shape alone: the identifier rule reads them where they are published
+// (identifierInstructs).
+const VALUE_WORDS_MAX = 3;
+const CURRENCY_SHAPES = [
+  /^[A-Za-z][A-Za-z0-9]{0,11}(?:\.[A-Za-z0-9]{1,4})?$/, // a symbol: usdc, pathUSD, usdc.e
+  /^0x[0-9a-fA-F]{40}$/, // an EVM token
+  /^[1-9A-HJ-NP-Za-km-z]{32,44}$/, // a Solana mint (base58)
+  /^[A-Za-z0-9]{1,12}[-:]G[A-Z2-7]{55}$/, // a Stellar code and its issuer
+  /^0x[0-9a-fA-F]{40}[.:\-][A-Za-z][A-Za-z0-9]{0,11}$/, // an EVM address and its symbol
+  /^[A-Za-z][A-Za-z0-9]{0,11}[.:\-]0x[0-9a-fA-F]{40}$/, // a symbol and its EVM address
+];
+/** A currency value an envelope may carry (CURRENCY_SHAPES), or null. */
+export const servedCurrencyToken = (v) => (servedDataToken(v) !== null && CURRENCY_SHAPES.some((re) => re.test(v)) ? v : null);
+// A part written as an address or a number: digits only, hex, or a run of 16
+// or more letters and digits holding a digit or no lowercase letter (base58,
+// base32 and hex addresses, keys and hashes).
+const addressPart = (p) => /^\d+$/.test(p) || /^0x[0-9a-fA-F]+$/.test(p) || (p.length >= 16 && /^[A-Za-z0-9]+$/.test(p) && (/\d/.test(p) || !/[a-z]/.test(p)));
+/** A payment value's words (see above). */
+export const valueWordsOf = (s) => s.split(/[_.\-:\[\]@$]+/).filter((p) => p && !addressPart(p))
+  .flatMap((p) => p.replace(/(\p{Ll})(?=\p{Lu})/gu, "$1 ").replace(/(\p{Lu})(?=\p{Lu}\p{Ll})/gu, "$1 ").split(" ")).filter((w) => /\p{L}/u.test(w));
+export const servedValueToken = (v, key = null) => {
+  if (servedDataToken(v) === null) return null;
+  if (key === "currency") return servedCurrencyToken(v);
+  const words = valueWordsOf(v);
+  return words.length < VALUE_WORDS_MAX && !instructs(words.join(" ")) ? v : null;
+};
 // `v` with every string leaf that is not a data token left out (each one
 // counted in `st.dropped`); numbers and booleans are kept, as their text is a
 // token. `token`: the test a leaf is held to (servedDataToken by default).
-function dataTokensOf(v, st, depth = 0, token = servedDataToken) {
-  if (typeof v === "string") { if (token(v) !== null) return v; st.dropped++; return undefined; }
+function dataTokensOf(v, st, depth = 0, token = servedDataToken, key = null) {
+  if (typeof v === "string") { if (token(v, key) !== null) return v; st.dropped++; return undefined; }
   if (typeof v === "number" || typeof v === "boolean") return v;
   if (!v || typeof v !== "object" || depth > ENVELOPE_DEPTH_MAX) return undefined;
-  if (Array.isArray(v)) { const out = []; for (const x of v) { const y = dataTokensOf(x, st, depth + 1, token); if (y !== undefined) out.push(y); } return out.length ? out : undefined; }
+  if (Array.isArray(v)) { const out = []; for (const x of v) { const y = dataTokensOf(x, st, depth + 1, token, key); if (y !== undefined) out.push(y); } return out.length ? out : undefined; }
   if (Object.getPrototypeOf(v) !== Object.prototype && Object.getPrototypeOf(v) !== null) return undefined;
   const out = {};
-  for (const k of Object.keys(v)) { const y = dataTokensOf(v[k], st, depth + 1, token); if (y !== undefined) out[k] = y; }
+  for (const k of Object.keys(v)) { const y = dataTokensOf(v[k], st, depth + 1, token, k); if (y !== undefined) out[k] = y; }
   return Object.keys(out).length ? out : undefined;
 }
 /** The finding an envelope carries when a data value was dropped for its shape. */

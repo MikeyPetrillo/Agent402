@@ -251,7 +251,9 @@ ok("discoveryMppScan" in mppIndexSnapshot(), "snapshot exposes the MPPScan disco
   const { sellerProvided: env, ...vis } = out;
   ok(out.offers[0].method === "tempo" && out.offers[0].intent === null && out.offers[0].currency === null && !JSON.stringify(vis).includes(INTENT) && !JSON.stringify(vis).includes(CUR),
     `an offer's intent and currency outside the known lists are null visibly (${JSON.stringify(out.offers[0])})`);
-  ok(env?.offers?.[0]?.intent === INTENT && env.offers[0].currency === CUR, `...and ride in the envelope as written (${JSON.stringify(env?.offers)})`);
+  // Read as words, both are prose (a payment value of three words or more; a
+  // currency of none of a currency's shapes): dropped, and the listing flagged.
+  ok(!JSON.stringify(env || {}).includes(INTENT) && !JSON.stringify(env || {}).includes(CUR) && out.untrustedContent === true, `...and, as prose, are not carried in the envelope either; the listing is flagged (${JSON.stringify(env?.offers)})`);
   for (const [intent, currency] of [["charge", "0x" + "cd".repeat(20)], ["session", "USDC"], ["subscription", "pathusd"]]) {
     const ctl = screenMppSellerForServe({ origin: "https://tokens-mpp.example", name: "Tokens", endpoints: [], tags: [], categories: [], offers: [{ method: "tempo", intent, currency, chainId: 4217, amount: "1" }] });
     ok(ctl.offers[0].intent === intent && ctl.offers[0].currency !== null && !ctl.sellerProvided?.offers, `control: a known intent and currency are served (${intent}, ${currency})`);
