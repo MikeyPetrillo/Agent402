@@ -5,7 +5,11 @@
 //      request, model-backed, settle-first, lasting-effect, bytes, credits
 //      only and identity-bound tools are not (each with its reason).
 //   2. The quote: the tool's list price times the inputs, read from the body
-//      before anything runs; an unreadable body quotes the list price.
+//      before anything runs, less BATCH_DISCOUNT_BPS from
+//      BATCH_DISCOUNT_MIN_ITEMS inputs (rounded up to the tenth of a cent,
+//      never above list); a slug in REFERRAL_SLUGS is batched at list price
+//      (control: another slug is discounted); an unreadable body quotes the
+//      list price.
 //   3. The answer is whole: every input answered in order, or one 422 naming
 //      the caller's inputs, or a 502/503 for the source's side: never a 200
 //      with an input missing, so an undelivered input is never charged.
@@ -14,7 +18,10 @@
 //      size bound is a 422.
 //   4. Booted: off, the route is a free 503 with no payment challenge
 //      (control: a listed route still answers its 402); on, the 402 asks
-//      the quote for the body sent; FREE_MODE runs the published example.
+//      the quote for the body sent, discounted from ten inputs, the same
+//      amount on every read of the same body; with a referral slug and a
+//      Base floor set, the referral slug quotes list and a discounted total
+//      under the floor quotes the floor; FREE_MODE runs the published example.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { createServer } from "node:http";
 import { bootServer } from "./lib/boot-server.js";
@@ -68,7 +75,21 @@ ok(kit.BATCH_TOOLS_ALL[0].quoteMinUsd === 0.004 && kit.BATCH_TOOLS_ALL[0].quoteM
 
 // ---- 2. the quote ----
 const body = (k) => ({ slug: "fixed-tool", inputs: Array.from({ length: k }, (_, i) => ({ n: i })) });
-ok(kit.batchQuote(body(1)) === 0.004 && kit.batchQuote(body(7)) === 0.028, "the quote is the tool's list price times the inputs");
+ok(kit.batchQuote(body(1)) === 0.004 && kit.batchQuote(body(7)) === 0.028 && kit.batchQuote(body(9)) === 0.036, "under ten inputs the quote is the tool's list price times the inputs");
+ok(kit.batchQuote(body(10)) === 0.036 && kit.batchQuote(body(20)) === 0.072, "from ten inputs each input is 10% off (10 inputs: 0.036, 20: 0.072)");
+ok(kit.batchPriceOf("x", 2500, 10).totalMicro === 23000 && kit.batchPriceOf("x", 1000, 11).totalMicro === 10000 && kit.batchPriceOf("x", 1, 10).totalMicro === 10, "a discounted total is rounded up to the tenth of a cent and never above list");
+{
+  const env = { REFERRAL_SLUGS: "other-tool, fixed-tool" };
+  const ref = kit.readBatch(body(12), { env });
+  ok(ref.totalMicro === 48000 && ref.discountBps === 0, "a slug in REFERRAL_SLUGS is batched at list price (12 inputs: 0.048)");
+  const ctl = kit.readBatch(body(12), { env: { REFERRAL_SLUGS: "other-tool,Fixed-Tool" } });
+  ok(ctl.totalMicro === 44000 && ctl.discountBps === 1000, "control: a slug the list does not name as written is discounted (12 inputs: 0.044)");
+  ok(kit.readBatch(body(12), { env: { BATCH_DISCOUNT_BPS: "2000", BATCH_DISCOUNT_MIN_ITEMS: "12" } }).totalMicro === 39000 && kit.readBatch(body(11), { env: { BATCH_DISCOUNT_BPS: "2000", BATCH_DISCOUNT_MIN_ITEMS: "12" } }).discountBps === 0, "the discount and its first input count are the settings' (20% from 12 inputs)");
+  ok(kit.readBatch(body(12), { env: { BATCH_DISCOUNT_BPS: "0" } }).totalMicro === 48000 && kit.batchDiscountText({ BATCH_DISCOUNT_BPS: "0" }) === "", "BATCH_DISCOUNT_BPS=0 turns the discount and its words off");
+  ok(kit.batchDiscountBps({ BATCH_DISCOUNT_BPS: "9000" }) === 1000 && kit.batchDiscountBps({ BATCH_DISCOUNT_BPS: "x" }) === 1000 && kit.batchDiscountMinItems({ BATCH_DISCOUNT_MIN_ITEMS: "1" }) === 10, "a discount past its ceiling or a first count under 2 reads the default");
+  ok(kit.batchDiscountText({}) === "10% off each input when a call holds 10 or more inputs" && kit.batchDiscountText({ BATCH_DISCOUNT_BPS: "1250", BATCH_DISCOUNT_MIN_ITEMS: "5" }) === "12.5% off each input when a call holds 5 or more inputs", "the discount in words is read from the settings");
+  ok(kit.BATCH_TOOLS_ALL[0].description.includes(kit.batchDiscountText()), "the tool's description states the discount in the settings' words");
+}
 ok(kit.batchQuote({ slug: "fixed-tool", inputs: [] }) === 0.001 && kit.batchQuote({ slug: powSlug, inputs: [{}] }) === 0.001 && kit.batchQuote(body(kit.BATCH_ITEMS_DEFAULT + 1)) === 0.001, "an unreadable body (no inputs, a tool that is not batchable, too many inputs) quotes the list price");
 const e400 = await rejects(Promise.resolve().then(() => kit.readBatch({ slug: powSlug, inputs: [{}] })));
 ok(e400?.statusCode === 400 && /proof of work/.test(e400.message), "a free proof-of-work tool is refused 400, naming why (it stays free one call at a time)");
@@ -82,6 +103,8 @@ const req = { ip: "198.51.100.5", headers: { "payment-signature": "x", authoriza
 {
   const out = await h(body(6), req);
   ok(out.complete && out.items === 6 && out.results.map((r) => r.answer.echo).join() === "0,1,2,3,4,5" && out.pricing.priceUsd === 0.024 && out.pricing.priceUsd === kit.batchQuote(body(6)), "every input is answered in order and the answer's price is the 402 quote");
+  const big = await h(body(12), req);
+  ok(big.pricing.priceUsd === kit.batchQuote(body(12)) && big.pricing.discountBps === 1000 && big.pricing.listUsd === 0.048, "a discounted answer's pricing block carries the list total, the discount and the 402 quote");
   ok(maxInFlight <= kit.BATCH_CONCURRENCY && maxInFlight > 1, `at most ${kit.BATCH_CONCURRENCY} inputs run at once (${maxInFlight})`);
   ok(seen.every((r) => Object.keys(r.headers).length === 0 && !r.res && !r.creditsKeyId && r.ip === "198.51.100.5"), "an item's handler sees no payment, no response and no credits key on its request (the caller's address kept)");
 }
@@ -154,6 +177,21 @@ try {
   const pricingOn = await (await fetch(`${srv.url}/api/pricing`)).json();
   const row = JSON.stringify(pricingOn).includes("/api/batch");
   ok(row, "on: /api/pricing lists it");
+  const twelve = { slug: "archive-snapshot", inputs: Array.from({ length: 12 }, (_, i) => ({ url: `https://example.com/${i}` })) };
+  const a1 = amountOf(await post(srv.url, "/api/batch", twelve)), a2 = amountOf(await post(srv.url, "/api/batch", twelve));
+  ok(a1 === 0.033 && a2 === 0.033, `on: twelve inputs are quoted 10% off, rounded up to the tenth of a cent, the same on every read (${a1}, ${a2})`);
+  const nine = amountOf(await post(srv.url, "/api/batch", { slug: "archive-snapshot", inputs: twelve.inputs.slice(0, 9) }));
+  ok(nine === 0.027, `control: nine inputs are quoted the list price (${nine})`);
+  await srv.stop(); srv = null;
+
+  srv = await bootServer({ env: { ...PAID_ENV, BATCH_JOBS: "on", REFERRAL_SLUGS: "archive-snapshot", NETWORK_PRICE_FLOORS: "eip155:8453=0.025" }, stores: "batch-ref" });
+  const refd = amountOf(await post(srv.url, "/api/batch", twelve));
+  ok(refd === 0.036, `a referral slug's twelve inputs are quoted the list price (${refd})`);
+  const un = (k) => ({ slug: "unshorten-url", inputs: Array.from({ length: k }, (_, i) => ({ url: `https://example.com/${i}` })) });
+  const floored = amountOf(await post(srv.url, "/api/batch", un(12)));
+  ok(floored === 0.025, `a discounted total under the network's floor is quoted the floor (${floored})`);
+  const above = amountOf(await post(srv.url, "/api/batch", un(15)));
+  ok(above === 0.027, `control: a discounted total above the floor keeps its discount (${above})`);
   await srv.stop(); srv = null;
 
   srv = await bootServer({ env: { FREE_MODE: "true", BATCH_JOBS: "on" }, stores: "batch-free" });

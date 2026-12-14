@@ -726,7 +726,9 @@ The direct inference upstream's daily spend alarm reads `DIRECT_UPSTREAM_DAILY_A
 refuses, caps or reroutes a call.
 `BATCH_JOBS=on` (`src/tools/batch-kit.js`) lists `batch` (`POST /api/batch`: one fixed-price JSON tool on many inputs for
 one payment, quoted up front as the tool's list price times the inputs, answered whole or not charged); unset, it is unlisted and
-answers a free 503. `BATCH_MAX_ITEMS` (default 20, at most 100) is the most inputs one call takes.
+answers a free 503. `BATCH_MAX_ITEMS` (default 20, at most 100) is the most inputs one call takes; a call of at least
+`BATCH_DISCOUNT_MIN_ITEMS` (default 10) inputs is quoted `BATCH_DISCOUNT_BPS` (default 1000) off each input, except a slug in
+`REFERRAL_SLUGS`, which is batched at list price.
 `X_REPLY_WATCH=on` (`src/x-reply-watch.js`, with `X_BEARER_TOKEN`) reads the replies to our own X posts once a day for the
 operator; unset, nothing is read and /privacy says nothing of it (on, /privacy prints its item, dated `X_REPLY_WATCH_PRIVACY_DATE`).
 `SPONSORED_LISTINGS=on` (`src/sponsored-switch.js`) turns sponsored listings on; unset, no surface adds an ad row and no

@@ -16,6 +16,16 @@ Site:
   set as code (also in this changelog), long introductions are split into short
   paragraphs, and the router's selection figures are no longer printed.
 
+### 2026-12-14 (Batch calls; on a server that sets `BATCH_JOBS=on`)
+Tools:
+- `POST /api/batch` runs one catalog tool on up to 20 inputs for one payment:
+  name the tool's slug and send its inputs as a list. The price is the tool's
+  list price times the inputs, 10% off each input when a call holds 10 or more
+  inputs (a few tools are always batched at list price), quoted in the 402
+  before anything runs. The answer is whole: every input's answer in input
+  order, or one error naming the inputs that failed, with no partial answer.
+  For tools with one fixed price that answer JSON.
+
 ### 2026-12-14 (Form inbox webhooks; on a server that sets `FORM_INBOX=on`)
 Tools:
 - A form inbox takes an optional `webhookUrl`: an https address that gets a
