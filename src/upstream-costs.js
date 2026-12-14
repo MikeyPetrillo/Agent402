@@ -22,6 +22,8 @@
 //               cdp: { sqlQuery },                                    USD per query sent to the SQL query service
 //               search: { webRequest, answersRequest, answersPerMTokens },  USD per web search request, USD per answer
 //                                                                     request, USD per 1M answer tokens (input and output)
+//               google: { gemini4CacheWriteFactor },                  multiple of base input a Gemini 4 cache write
+//                                                                     bills from 2027-01-12 (llm-gateway-kit.js cacheWriteFactor)
 //               direct: { minSaving? } } }                            optional: the price-guard margin, a fraction from 0
 //                                                                     to below 1, that the direct pricebook's per-call
 //                                                                     comparison applies (src/gateway-direct-pricebook.js;
@@ -98,6 +100,11 @@ const REQUIRED = [
   // (src/gateway-direct-pricebook.js minSavingFraction), read on the serving
   // path whenever the direct upstream is configured.
   ["vendor", "direct", "minSaving"],
+  // The multiple of base input a Gemini 4 cache write bills from 2027-01-12
+  // (llm-gateway-kit.js cacheWriteFactor, GEMINI4_CACHE_WRITE_FROM): the
+  // margin clamp and the metered quote price a Gemini 4 call's input at it
+  // from that day, and refuse the call (503) while it is missing.
+  ["vendor", "google", "gemini4CacheWriteFactor"],
 ];
 const NONEMPTY = ["speech", "embeddings", "openai", "sttPerMinute", "media"];
 // Model rows a serving path needs by their own prefix: a model admitted on a

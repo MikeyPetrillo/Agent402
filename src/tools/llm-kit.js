@@ -90,9 +90,10 @@ export const RETIRING = Object.freeze({
   // call naming either is served by it from that day, on the tier that
   // admitted the retired id (validateInput), priced by its own openai row.
   // keepOn: the tier whose list named the o3 family, which still admits
-  // every id of it by name.
+  // each of these ids by its exact name (or a dated snapshot of it). Any
+  // other id of the family (o3-deep-research) is refused before payment.
   "o3": { until: "2026-12-11", use: "gpt-6.1-sol", keepOn: "llm-premium" },
-  "o3-pro": { until: "2026-12-11", use: "gpt-6.1-sol" },
+  "o3-pro": { until: "2026-12-11", use: "gpt-6.1-sol", keepOn: "llm-premium" },
 });
 /** The successor serving `model` at `now`, or null while it is still served as itself. */
 export function retiredSuccessor(model, now = Date.now()) {
@@ -112,18 +113,40 @@ export function proxyDefaultModel(tierSlug) {
   return Object.hasOwn(TIERS, tierSlug) ? TIERS[tierSlug].defaultModel : null;
 }
 
+/** The RETIRING ids a tier still admits by exact name (keepOn). */
+export function keptRetiredIds(tierSlug) {
+  const tier = Object.hasOwn(TIERS, tierSlug) ? TIERS[tierSlug] : null;
+  if (!tier) return [];
+  return Object.entries(RETIRING).filter(([key, r]) => r.keepOn === tierSlug && !tier.prefixes.includes(key)).map(([key]) => key);
+}
+
 /** Every model family a tier admits: its own prefixes, then each RETIRING id kept on it. */
 export function admittedFamilies(tierSlug) {
   const tier = Object.hasOwn(TIERS, tierSlug) ? TIERS[tierSlug] : null;
   if (!tier) return [];
-  const kept = Object.entries(RETIRING).filter(([, r]) => r.keepOn === tierSlug).map(([key]) => key);
-  return [...tier.prefixes, ...kept.filter((k) => !tier.prefixes.includes(k))];
+  return [...tier.prefixes, ...keptRetiredIds(tierSlug)];
 }
 
-/** True when `model` is a family the tier admits, or a dated or suffixed id of one. */
-export function tierAdmits(model, tierSlug) {
+/** The RETIRING key `model` names exactly (itself, or a dated snapshot of it), or null. */
+function retiredKeyOf(model) {
   const m = String(model || "");
-  return admittedFamilies(tierSlug).some((p) => m === p || m.startsWith(p + "-"));
+  if (Object.hasOwn(RETIRING, m)) return m;
+  const undated = m.replace(/-\d{4}-\d{2}-\d{2}$/, "");
+  return undated !== m && Object.hasOwn(RETIRING, undated) ? undated : null;
+}
+
+/** True when `model` is one of the tier's own families (the id, or a dated or
+ *  suffixed id of it), or exactly a RETIRING id the tier keeps (keepOn), or a
+ *  dated snapshot of one. A kept id is never a family prefix: o3 admits
+ *  o3-2025-04-16, not o3-deep-research, which would go upstream as itself
+ *  at the tier's fixed price. */
+export function tierAdmits(model, tierSlug) {
+  const tier = Object.hasOwn(TIERS, tierSlug) ? TIERS[tierSlug] : null;
+  if (!tier) return false;
+  const m = String(model || "");
+  if (tier.prefixes.some((p) => m === p || m.startsWith(p + "-"))) return true;
+  const key = retiredKeyOf(m);
+  return !!key && keptRetiredIds(tierSlug).includes(key);
 }
 
 const MAX_MESSAGES = 50;
@@ -200,7 +223,8 @@ function validateInput(input, tierSlug) {
   // A retired id this tier admits is served here by its successor, which the
   // tier's own list need not name (o3 on llm-premium is served by gpt-6.1-sol).
   if (!tierAdmits(model, tierSlug) && !(successor && tierAdmits(requested, tierSlug))) {
-    throw bad(`Model "${model}" is not allowed in the ${tierSlug} tier. Allowed prefixes: ${admittedFamilies(tierSlug).join(", ")}`);
+    const kept = keptRetiredIds(tierSlug);
+    throw bad(`Model "${model}" is not allowed in the ${tierSlug} tier. Allowed prefixes: ${TIERS[tierSlug].prefixes.join(", ")}${kept.length ? `. Retired ids accepted by exact name (or a dated snapshot), each served by its successor: ${kept.join(", ")}` : ""}`);
   }
 
   const messages = input.messages;
@@ -410,6 +434,9 @@ export const LLM_TOOLS = [
         },
       },
     },
+    // The handler's own input checks, run before any payment gate takes a
+    // charge (preValidateInput): a model the tier refuses is a 400 there.
+    validateInput: (input) => { validateInput(input, "llm"); },
     handler: makeHandler("llm"),
   },
   {
@@ -446,6 +473,9 @@ export const LLM_TOOLS = [
         },
       },
     },
+    // The handler's own input checks, run before any payment gate takes a
+    // charge (preValidateInput): a model the tier refuses is a 400 there.
+    validateInput: (input) => { validateInput(input, "llm-pro"); },
     handler: makeHandler("llm-pro"),
   },
   {
@@ -485,6 +515,9 @@ export const LLM_TOOLS = [
         },
       },
     },
+    // The handler's own input checks, run before any payment gate takes a
+    // charge (preValidateInput): a model the tier refuses is a 400 there.
+    validateInput: (input) => { validateInput(input, "llm-premium"); },
     handler: makeHandler("llm-premium"),
   },
 ];

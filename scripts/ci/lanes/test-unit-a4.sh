@@ -390,7 +390,7 @@ t node scripts/test-tempo-sponsor-fee-token.js
 t node scripts/test-tempo-credential-check.js
 t node scripts/test-mpp-interop-reference-seller.js
 
-# @step 4: Offline suites (58 scripts, one process each)
+# @step 4: Offline suites (59 scripts, one process each)
 # MPP leaderboard (live-offer recipients via mppx codec, one batched Tempo getLogs per chunk, grouping/ranking/priming, split-on-error + stale-keeps-previous, page badges - offline)
 t node scripts/test-mpp-leaderboard.js
 # Agent-kit tests (token-count, text-chunk, json-validate, jsonl)
@@ -417,6 +417,8 @@ t node scripts/test-cleanroom-openapi-alias.js
 t node scripts/test-reliability-claims.js
 # Four false absolutes (a claim must stay true as the service widens)
 t node scripts/test-copy-absolutes.js
+# Model retirement copy stays true on either side of its date: no "while it is served as itself", "ends on <date>" or "until <date>" near a model id in the wiki, docs, READMEs or src strings (offline, reads no clock)
+t node scripts/test-retirement-copy.js
 # Class guard, claims broader than the code: each registered public claim about charging, refunds, caps, receipts and limits checked against the code fact it states, and no new unscoped absolute or free paid route on a public surface (baseline only shrinks; offline)
 t node scripts/test-claim-registry.js
 # Upto settlement copy names the per-request fixed part the quote carries

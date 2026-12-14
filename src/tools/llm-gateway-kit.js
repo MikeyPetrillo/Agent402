@@ -31,7 +31,7 @@ import { markAiVoice } from "../ai-voice.js";
 import { OPENROUTER_ATTRIBUTION } from "../openrouter-attribution.js";
 import { imageOutputOptions, imageOutputOptionProperties, IMAGE_LISTING_OMITS, IMAGE_UPSCALE_SENTENCE } from "./image-output-options.js";
 import { readNoText, noTextProperty, NO_TEXT_LISTING_OMIT } from "./no-text-option.js";
-import { upstreamCosts, upstreamCostsLoaded, rowRateAt, REQUIRED_MODEL_ROWS } from "../upstream-costs.js";
+import { upstreamCosts, upstreamCostsLoaded, rowRateAt, REQUIRED_MODEL_ROWS, vendorRate } from "../upstream-costs.js";
 export { OPENROUTER_ATTRIBUTION };
 import { meterMarkup, METER_MIN_SETTLE_USD, meteredQuoteRawUsd, setMeterSentinel, recordStreamedUsage } from "../gateway-meter.js";
 import { flattenNamespaceForChat } from "./tool-namespaces.js";
@@ -807,15 +807,16 @@ export const RETIRING_MODELS = Object.freeze({
   // the successor there, so gpt-5-nano on base or premium is not moved to
   // nano; pinned in test-llm-gateway. The tier lists no longer name these
   // ids (/v1/models advertises the successors); `keepOn` is what keeps each
-  // id, and every id of its family, admitted on the tiers that listed it.
+  // id (exactly, with its dated snapshots) admitted on the tiers that listed
+  // its family. An unlisted id of the family (o3-deep-research) is refused.
   // `asItself` holds the flex and reasoning-effort rows that apply while an
   // id is still served as itself (flexEligible, reasoningProfile).
   "openai/gpt-5": { until: "2026-12-11", use: "openai/gpt-6.1-sol", asItselfUntil: true, keepOn: ["v1-chat-premium", "v1-chat-metered"] },
-  "openai/gpt-5-mini": { until: "2026-12-11", use: "openai/gpt-6.1-terra", asItselfUntil: true },
+  "openai/gpt-5-mini": { until: "2026-12-11", use: "openai/gpt-6.1-terra", asItselfUntil: true, keepOn: ["v1-chat-premium", "v1-chat-metered"] },
   "openai/gpt-5-nano": { until: "2026-12-11", use: "openai/gpt-6-luna", asItselfUntil: true, keepOn: ["v1-chat-nano", "v1-chat", "v1-chat-premium", "v1-chat-metered"], asItself: { flex: true, efforts: ["minimal", "low", "medium", "high"], mandatory: true } },
-  "openai/gpt-5-pro": { until: "2026-12-11", use: "openai/gpt-6.1-sol-pro", asItselfUntil: true },
+  "openai/gpt-5-pro": { until: "2026-12-11", use: "openai/gpt-6.1-sol-pro", asItselfUntil: true, keepOn: ["v1-chat-premium", "v1-chat-metered"] },
   "openai/o3": { until: "2026-12-11", use: "openai/gpt-6.1-sol", asItselfUntil: true, keepOn: ["v1-chat-premium", "v1-chat-metered"] },
-  "openai/o3-pro": { until: "2026-12-11", use: "openai/gpt-6.1-sol-pro", asItselfUntil: true },
+  "openai/o3-pro": { until: "2026-12-11", use: "openai/gpt-6.1-sol-pro", asItselfUntil: true, keepOn: ["v1-chat-premium", "v1-chat-metered"] },
   // Shut down 2026-07-23 (OpenAI's deprecations page, notice of 2026-04-22,
   // replacement gpt-5.6-sol) and gone from the upstream catalog; the premium
   // tier's openai/gpt-5 family prefix still admitted them by name.
@@ -868,14 +869,24 @@ export function setRetiringClockForTest(fn) { retiringClock = typeof fn === "fun
 export function retirementPending(entry, now = retiringClock()) {
   return !!entry?.asItselfUntil && now < Date.parse(`${entry.until}T00:00:00Z`);
 }
-/** True when a RETIRING_MODELS entry's keepOn names `tierSlug` and its key
- *  admits `id` the way a tier prefix does (the id itself, "-" or ":" after it).
- *  This is how a tier keeps serving an id it no longer lists. */
+/** True when `id` is exactly a RETIRING_MODELS key whose keepOn names
+ *  `tierSlug`: the key itself, its dated snapshot (-YYYY-MM-DD) or either
+ *  with a routing variant (":nitro"). This is how a tier keeps serving an id
+ *  it no longer lists. Never a family prefix: a prefix admitted every id
+ *  that starts with the key (openai/o3-deep-research, gpt-4o-search-preview),
+ *  which then went upstream as itself at the tier's flat price. Each retired
+ *  id a tier keeps carries its own keepOn. */
 function retiredKeepAdmits(tierSlug, id) {
-  for (const [key, e] of Object.entries(RETIRING_MODELS)) {
-    if (e.keepOn?.includes(tierSlug) && (id === key || id.startsWith(key + "-") || id.startsWith(key + ":"))) return true;
-  }
-  return false;
+  const key = retiredKeyOf(id);
+  return !!key && !!RETIRING_MODELS[key].keepOn?.includes(tierSlug);
+}
+/** The RETIRING_MODELS key `id` names exactly (variant and dated snapshot
+ *  stripped), or null. */
+export function retiredKeyOf(id) {
+  const base = String(id || "").toLowerCase().split(":")[0];
+  if (Object.hasOwn(RETIRING_MODELS, base)) return base;
+  const undated = base.replace(/-\d{4}-\d{2}-\d{2}$/, "");
+  return undated !== base && Object.hasOwn(RETIRING_MODELS, undated) ? undated : null;
 }
 /** The `asItself` rows of entries still served as themselves, keyed by id. */
 function pendingAsItself() {
@@ -1357,11 +1368,42 @@ export function costFor(model, promptTokens) {
   return best ? rowRateAt(best.cost, promptTokens) : null;
 }
 
+/** Gemini 4 cache writes bill above list input from this day (Google's
+ *  Gemini API changelog, announced 2026-12-11: from 2027-01-12 a cache write
+ *  on every Gemini 4 model costs a multiple of the service tier's base input
+ *  rate). The multiple is the private table's
+ *  `vendor.google.gemini4CacheWriteFactor` (src/upstream-costs.js REQUIRED),
+ *  never typed here. Before the day a Gemini 4 call is priced as before. */
+export const GEMINI4_CACHE_WRITE_FROM = "2027-01-12";
+const GEMINI4_RE = /^google\/gemini-4(?:[.-]|$|:)/;
+let cacheWriteClock = () => Date.now();
+/** Tests only: read the Gemini 4 cache-write date against another clock (null resets). */
+export function setCacheWriteClockForTest(fn) { cacheWriteClock = typeof fn === "function" ? fn : () => Date.now(); }
+/** True when `model` is a Gemini 4 model whose cache writes bill at the
+ *  table's multiple at `now`. */
+export function gemini4CacheWriteDue(model, now = cacheWriteClock()) {
+  return gemini4Due(canonicalModel(model).toLowerCase(), now);
+}
+const gemini4Due = (id, now) => GEMINI4_RE.test(id) && now >= Date.parse(`${GEMINI4_CACHE_WRITE_FROM}T00:00:00Z`);
+
 /** Worst-case input multiplier when prompt caching is on: an Anthropic cache
- *  write bills above list input (5-minute TTL; the 1h TTL is refused).
- *  Everyone else caches implicitly at <= list. */
-export function cacheWriteFactor(model) {
-  return canonicalModel(model).toLowerCase().startsWith("anthropic/") ? 1.25 : 1;
+ *  write bills above list input (5-minute TTL; the 1h TTL is refused), and
+ *  from GEMINI4_CACHE_WRITE_FROM so does a Gemini 4 one, at the table's
+ *  multiple. Every gateway call caches by default (cacheControlPref), and the
+ *  answer's usage.cost (what the meter settles an upto or credits call at) is
+ *  the upstream's own bill whatever it charges for a write; this factor is
+ *  what keeps the clamp and the metered quote, both priced before the call,
+ *  at or above that bill. A loaded table without the key refuses a Gemini 4
+ *  call from that day (503, never charged) rather than guess low; with no
+ *  table at all the call is priced as every unlisted model is (the tier's
+ *  bound; the metered tier refuses). Everyone else caches implicitly at
+ *  <= list. */
+export function cacheWriteFactor(model, now = cacheWriteClock()) {
+  const id = canonicalModel(model).toLowerCase();
+  if (id.startsWith("anthropic/")) return 1.25;
+  if (!gemini4Due(id, now) || !upstreamCostsLoaded()) return 1;
+  // A write never bills under list input: a table value below 1 is read as 1.
+  return Math.max(1, requireFee(vendorRate("google", "gemini4CacheWriteFactor")));
 }
 
 /** Tokenizer correction for the margin clamp.
@@ -2445,6 +2487,11 @@ export function validateRequest(input, tierSlug, { clamp = true } = {}) {
   // API (24h window), not a chat completion this path can serve.
   refuseCostVariants(model);
   if (!tierAllows(tierSlug, model, input.model)) {
+    // Metered: an id the live list does not carry gets the unknown-model
+    // answer (code unknown_model, suggestions) before the allowlist's: a
+    // retired family's keepOn admits exact ids only, so a misspelled one
+    // (openai/gpt-4o-mnii) reaches this branch.
+    refuseUnlistedMeteredModel(tier, model);
     // "auto" reaches here only when the request was not gated at the auto
     // price (no request, or FREE_MODE): name the route that serves it.
     if (model === AUTO_MODEL && TIERS[AUTO_TIER]) {
@@ -5392,7 +5439,7 @@ export const LLM_GATEWAY_TOOLS = [
     category: "llm",
     price: "$0.10",
     description:
-      "OpenAI-compatible chat completions, pro tier: gpt-6.1 terra (the default when model is omitted), gpt-6 sol, gpt-6.2 sol, claude sonnet, gemini pro and flash, gemini 4 argon, carbon and neon, grok - paid per call in USDC over x402. Same wire format as /v1/chat/completions with higher input/output caps (48k chars in, 4096 tokens out). " + defaultModelCompatNote(TIERS["v1-chat-pro"]),
+      "OpenAI-compatible chat completions, pro tier: gpt-6.1 terra (the default when model is omitted), gpt-6 sol, gpt-6.2 sol, claude sonnet, gemini pro and flash, gemini 4 carbon and neon, grok - paid per call in USDC over x402. Same wire format as /v1/chat/completions with higher input/output caps (48k chars in, 4096 tokens out). " + defaultModelCompatNote(TIERS["v1-chat-pro"]),
     tags: SHARED_TAGS,
     discovery: { bodyType: "json", input: { ...EXAMPLE, model: "openai/gpt-6.1-terra" }, inputSchema: INPUT_SCHEMA, output: { example: { ...EXAMPLE_OUT, model: "openai/gpt-6.1-terra" } } },
     handler: makeHandler("v1-chat-pro"),
@@ -5404,7 +5451,7 @@ export const LLM_GATEWAY_TOOLS = [
     category: "llm",
     price: "$0.50",
     description:
-      "OpenAI-compatible chat completions, premium tier: claude opus 5.5 (the default), gpt-5.6 sol and terra, gpt-6.2 astra, claude fable 5.1 and 5.2, gemini 4 argon - paid per call in USDC over x402. Same wire format as /v1/chat/completions with the largest caps (85k chars in, 8192 tokens out).",
+      "OpenAI-compatible chat completions, premium tier: claude opus 5.5 (the default), gpt-5.6 sol and terra, gpt-6.2 astra, claude fable 5.1 and 5.2, gemini 3.1 pro - paid per call in USDC over x402. Same wire format as /v1/chat/completions with the largest caps (85k chars in, 8192 tokens out).",
     tags: SHARED_TAGS,
     discovery: { bodyType: "json", input: { ...EXAMPLE, model: "anthropic/claude-opus-5.5" }, inputSchema: INPUT_SCHEMA, output: { example: { ...EXAMPLE_OUT, model: "anthropic/claude-opus-5.5" } } },
     handler: makeHandler("v1-chat-premium"),

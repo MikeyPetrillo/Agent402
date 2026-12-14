@@ -24,6 +24,26 @@ Tools:
   card split across fields is read when a field holding a letter stands
   between its boxes or holds a box beside a word.
 
+### 2026-12-13 (Exact retired model ids and Gemini 4 cache writes)
+Gateway:
+- A retired model id is accepted only by its exact name or a dated snapshot of
+  it, never as a family prefix: `llm-premium` and the `/v1` chat tiers refuse
+  another id of a retired family, such as `o3-deep-research` or
+  `gpt-4o-search-preview`, with a 400 before any upstream call, where it was
+  sent upstream as itself, and every retired id they accepted is served as
+  before.
+- `llm`, `llm-pro` and `llm-premium` check their input before a payment is
+  taken, so a model the tier does not serve is a 400 on every payment method,
+  and on the metered routes a misspelled id of a retired family gets the
+  unknown-model answer with its suggestions.
+- From 2027-01-12, when Google starts billing Gemini 4 cache writes above base
+  input, the flat tiers' output budget and the metered quote for a Gemini 4
+  call price its input at that write rate, so a long prompt to a Gemini 4
+  model may get a smaller output budget on a flat tier or a higher metered
+  quote; a self-hosted cost table needs
+  `vendor.google.gemini4CacheWriteFactor` for Gemini 4 calls from that day
+  (docs/example-upstream-costs.json shows it).
+
 ## v2.28.4 - 2026-12-13
 
 ### 2026-12-13 (UK company register)

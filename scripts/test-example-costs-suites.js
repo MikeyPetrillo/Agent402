@@ -10,7 +10,9 @@
 // video row, two models that quote apart), so they failed there while CI, which
 // holds the private table, stayed green. The placeholder now carries those rows
 // with placeholder numbers; this runs each suite on it and requires exit 0 and
-// no skip. It prints exit codes, counts and each failing check's words with
+// no skip. test-llm-kit-spend.js reads the openai rows of the /api/llm* proxy
+// and skips on a table with a REQUIRED gap (fails under CI), so on this file
+// a key the loader requires and the placeholder lacks fails this run. It prints exit codes, counts and each failing check's words with
 // every number masked, never a figure from a table.
 //
 //   node scripts/test-example-costs-suites.js
@@ -19,7 +21,7 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const TABLE = process.env.EXAMPLE_COSTS_FILE || fileURLToPath(new URL("../docs/example-upstream-costs.json", import.meta.url));
-const SUITES = ["test-llm-messages.js", "test-llm-responses.js", "test-llm-answer-fit.js", "test-messages-sdk-alias.js", "test-paytime-bounds.js", "test-payment-guide.js", "test-leak-guard.js"];
+const SUITES = ["test-llm-messages.js", "test-llm-responses.js", "test-llm-answer-fit.js", "test-messages-sdk-alias.js", "test-paytime-bounds.js", "test-payment-guide.js", "test-leak-guard.js", "test-llm-kit-spend.js"];
 let failed = 0;
 
 function run(suite) {

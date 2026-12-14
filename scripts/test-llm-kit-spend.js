@@ -39,6 +39,12 @@ const ok = (c, m) => { assert.ok(c, m); n++; };
 // Expectations are computed from the private table, never typed here.
 {
   const R = upstreamCosts().openai;
+  // The rows this block reads, by name: a table without one (the placeholder
+  // file, docs/example-upstream-costs.json, run by test-example-costs-suites.js)
+  // fails here naming the row, never with a TypeError.
+  const READS = ["gpt-4o", "gpt-4.1", "gpt-4o-mini", "gpt-4.1-mini", "o3-mini", "o3"];
+  const lacking = READS.filter((k) => !Object.hasOwn(R, k));
+  if (lacking.length) { console.error(`FAIL - test-llm-kit-spend: the cost table has no openai row for ${lacking.join(", ")}`); process.exit(1); }
   const both = (k) => Math.round((R[k].prompt + R[k].completion) * 1e6) / 1e6;
   const u = { prompt_tokens: 1_000_000, completion_tokens: 1_000_000 };
   for (const k of ["gpt-4o", "gpt-4.1", "gpt-4o-mini", "o3-mini", "o3"]) ok(openaiCostUsd(k, u) === both(k), `${k}: input + output rates from its row`);
@@ -153,14 +159,38 @@ const ok = (c, m) => { assert.ok(c, m); n++; };
     await assert.rejects(premium.handler({ model: k, messages: m }), (e) => e.statusCode === 400 && /not allowed/.test(e.message));
     n++;
   }
-  // The refusal names every family the validator admits, kept families included.
+  // The refusal names every family the validator admits, kept ids included.
   const fams = admittedFamilies("llm-premium");
-  ok(fams.includes("o3") && fams.includes("gpt-5.6-terra") && fams.includes("o3-mini"), "admittedFamilies lists the tier's prefixes and its kept o3 family");
+  ok(fams.includes("o3") && fams.includes("gpt-5.6-terra") && fams.includes("o3-mini") && fams.includes("o3-pro"), "admittedFamilies lists the tier's prefixes and its kept o3 ids");
   await assert.rejects(premium.handler({ model: "gpt-9-nonsense", messages: m }), (e) => {
-    const listed = (e.message.match(/Allowed prefixes: (.*)$/) || [])[1]?.split(", ") || [];
+    const prefixes = (e.message.match(/Allowed prefixes: ([^.]*(?:\.\d[^.]*)*)\./) || [])[1]?.split(", ") || [];
+    const kept = (e.message.match(/accepted by exact name[^:]*: (.*)$/) || [])[1]?.split(", ") || [];
+    const listed = [...prefixes, ...kept];
     return fams.every((f) => listed.includes(f)) && listed.length === fams.length && fams.every((f) => tierAdmits(f, "llm-premium"));
   });
   n++;
+  // A kept retired id is admitted by its exact name (or a dated snapshot),
+  // never as a family prefix: an unlisted o3-family id would go upstream as
+  // itself at the tier's fixed price. Refused, before any payment gate
+  // (validateInput on the tool, read by preValidateInput).
+  const { preValidateInput } = await import("../src/handler-input.js");
+  const preReq = (model) => ({ method: "POST", path: "/api/llm-premium", headers: { "content-type": "application/json" }, query: {}, body: { model, messages: m } });
+  for (const k of ["o3-deep-research", "o3-pro-x", "o3-mini-high", "o4-mini-deep-research", "o3-deep-research-2025-06-26", "o3-pro-2025-06-10-x"]) {
+    ok(!tierAdmits(k, "llm-premium"), `llm-premium does not admit ${k} (not a listed retired id)`);
+    await assert.rejects(premium.handler({ model: k, messages: m }), (e) => e.statusCode === 400 && /not allowed/.test(e.message));
+    const pre = preValidateInput(premium, preReq(k));
+    ok(pre?.status === 400 && /not allowed/.test(pre.body.error), `${k} is refused 400 before payment (preValidateInput: ${pre?.status})`);
+    n++;
+  }
+  // Controls: every listed retired id kept on the tier, and a dated snapshot
+  // of each, is admitted and passes the pre-payment check, as before.
+  for (const k of Object.keys(RETIRING).filter((key) => RETIRING[key].keepOn === "llm-premium")) {
+    for (const id of [k, `${k}-2025-04-16`]) {
+      ok(tierAdmits(id, "llm-premium") && preValidateInput(premium, preReq(id)) === null, `control: llm-premium admits ${id} and the pre-payment check passes it`);
+    }
+  }
+  for (const id of ["gpt-5.6-terra", "gpt-5.6-terra-2026-07-01"]) ok(tierAdmits(id, "llm-premium") && preValidateInput(premium, preReq(id)) === null, `control: the tier's own family admits ${id}`);
+  ok(preValidateInput(premium, preReq(undefined)) === null, "control: a call naming no model passes the pre-payment check");
 }
 
 console.log(`test-llm-kit-spend: ${n} assertions OK`);

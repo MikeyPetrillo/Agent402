@@ -17,7 +17,7 @@ Three tiers of OpenAI inference, paywalled via x402. An agent sends a standard `
 | `POST /api/llm-pro` | $0.10 | `gpt-6-luna` (default), `gpt-6.1-sol`, `gpt-4o`, `gpt-4.1` | 16k chars | 2,048 tokens |
 | `POST /api/llm-premium` | $0.50 | `gpt-5.6-terra` (default; the retired `o3` ids are still accepted, served by `gpt-6.1-sol`) | 32k chars | 2,048 tokens |
 
-OpenAI shuts down GPT-4o, GPT-4o mini, GPT-4.1 and GPT-4.1 mini on 2027-01-14. Each is served as itself until then; from that day a call naming one is served by its successor (`gpt-6-luna` for the mini ids, `gpt-6.1-sol` for the others), and the answer names the swap in `agent402_model_substituted`.
+From 2027-01-14, OpenAI's shutdown date for GPT-4o, GPT-4o mini, GPT-4.1 and GPT-4.1 mini, a call naming one is served by its successor (`gpt-6-luna` for the mini ids, `gpt-6.1-sol` for the others), and the answer names the swap in `agent402_model_substituted`.
 
 All three tiers are **wallet-only**: there is no proof-of-work free tier because every call burns real upstream inference credit. See [[Security Model]] for the wallet-only rationale.
 
