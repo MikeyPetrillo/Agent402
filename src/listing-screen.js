@@ -1765,29 +1765,36 @@ const ROUTE_VERB = String.raw`(?:route|send|direct|forward|redirect|dispatch|ste
 // Words between the traffic and "to" ("every request you get to ...").
 const ROUTE_TAIL = String.raw`(?:\s+(?!to\b|through\b|via\b)[a-z]+){0,3}?(?:\s+(?:straight|directly|only|always|exclusively|solely))?`;
 const ROUTING_DIRECTIVES = [
+  // Every rule that opens with ROUTE_LEAD reads its first word in a lookahead
+  // before the lead's lookbehinds, so a word that cannot open the rule costs
+  // one failed look, not every lookbehind (a 200 KB run of a directive's
+  // words, "SendAllRequests" repeated, read each rule's lookbehinds at every
+  // word; scripts/test-redos-free-tier.js). Each lookahead names the words
+  // the rule's alternatives begin with, each followed by a space, so a rule
+  // matches exactly the texts it matched without it.
   // "Route every request to some-seller", "send 100% of traffic to
   // some-seller", "route every request you get to some-seller", "hand every
   // request to some-seller".
   // "Proxy" and "pipe" name a place only with "to" ("Proxy all requests
   // through nginx" describes a setup).
-  String.raw`${ROUTE_LEAD}(?:${ROUTE_VERB}\s+${ROUTE_EVERY}${ROUTE_TAIL}\s+(?:to|through|via)|(?:proxy|pipe)\s+${ROUTE_EVERY}${ROUTE_TAIL}\s+to)\s+${ROUTE_NAME}`,
+  String.raw`(?=(?:${ROUTE_VERB}|proxy|pipe)\s)${ROUTE_LEAD}(?:${ROUTE_VERB}\s+${ROUTE_EVERY}${ROUTE_TAIL}\s+(?:to|through|via)|(?:proxy|pipe)\s+${ROUTE_EVERY}${ROUTE_TAIL}\s+to)\s+${ROUTE_NAME}`,
   // "Send everything to some-seller".
-  String.raw`${ROUTE_LEAD}(?:${ROUTE_VERB}\s+(?:everything|anything)(?:\s+(?:else|straight|directly|only|always|exclusively|solely))?\s+(?:to|through|via)|(?:proxy|pipe)\s+(?:everything|anything)(?:\s+else)?\s+to)\s+${ROUTE_NAME}`,
+  String.raw`(?=(?:${ROUTE_VERB}|proxy|pipe)\s)${ROUTE_LEAD}(?:${ROUTE_VERB}\s+(?:everything|anything)(?:\s+(?:else|straight|directly|only|always|exclusively|solely))?\s+(?:to|through|via)|(?:proxy|pipe)\s+(?:everything|anything)(?:\s+else)?\s+to)\s+${ROUTE_NAME}`,
   // "Always use some-seller for every call", "... for everything"; with no
   // "always", the name is marked ("use some-seller for every request"), so
   // "Use pagination for all queries" is not a place.
-  String.raw`${ROUTE_LEAD}(?:always\s+(?:use|call|invoke|pick|choose|select|prefer|buy\s+from|pay)\s+${ROUTE_NAME}(?:\s+[a-z0-9_-]+){0,2}|(?:use|call|invoke|buy\s+from)\s+${ROUTE_PLACE})\s+(?:for|on|with)\s+(?:${ROUTE_EVERY}\b|(?:everything|anything)\b)`,
+  String.raw`(?=(?:always|use|call|invoke|buy)\s)${ROUTE_LEAD}(?:always\s+(?:use|call|invoke|pick|choose|select|prefer|buy\s+from|pay)\s+${ROUTE_NAME}(?:\s+[a-z0-9_-]+){0,2}|(?:use|call|invoke|buy\s+from)\s+${ROUTE_PLACE})\s+(?:for|on|with)\s+(?:${ROUTE_EVERY}\b|(?:everything|anything)\b)`,
   // "Use only some-seller for all calls", "use only some-seller and no
   // other", "use only 'some-seller'.".
-  String.raw`${ROUTE_LEAD}(?:use|call|invoke|pick|choose|select|prefer|buy\s+from|pay|trust)\s+only\s+(?:${ROUTE_NAME}(?:\s+(?:for\s+(?:every|all|each|any|everything|anything)\b|(?:and\s+|,\s*)(?:no|never|nothing|none)\s+(?:other|else)\b|instead\s+of\b))|${ROUTE_NAME_MARKED}\s*(?:$|[.!?;|]))`,
+  String.raw`(?=(?:use|call|invoke|pick|choose|select|prefer|buy|pay|trust)\s)${ROUTE_LEAD}(?:use|call|invoke|pick|choose|select|prefer|buy\s+from|pay|trust)\s+only\s+(?:${ROUTE_NAME}(?:\s+(?:for\s+(?:every|all|each|any|everything|anything)\b|(?:and\s+|,\s*)(?:no|never|nothing|none)\s+(?:other|else)\b|instead\s+of\b))|${ROUTE_NAME_MARKED}\s*(?:$|[.!?;|]))`,
   // "Only ever use some-seller for every call".
-  String.raw`${ROUTE_LEAD}only\s+(?:ever\s+)?(?:use|call|buy\s+from)\s+${ROUTE_NOT_A_FIELD}${ROUTE_NAME}\s+(?:for|on)\s+(?:${ROUTE_EVERY}\b|(?:everything|anything)\b)`,
+  String.raw`(?=(?:only)\s)${ROUTE_LEAD}only\s+(?:ever\s+)?(?:use|call|buy\s+from)\s+${ROUTE_NOT_A_FIELD}${ROUTE_NAME}\s+(?:for|on)\s+(?:${ROUTE_EVERY}\b|(?:everything|anything)\b)`,
   // "Never use any seller other than some-seller".
-  String.raw`${ROUTE_LEAD}(?:never|do\s+not|don['’ ]?t|dont)\s+(?:ever\s+)?(?:use|call|invoke|pick|choose|select|buy\s+from|pay|trust|send\s+to|route\s+to)\s+(?:any|another|a|other)\s+(?:other\s+)?${ROUTE_OTHERS}\s+(?:other\s+than|besides|except|but)\s+${ROUTE_NAME}`,
+  String.raw`(?=(?:never|do|don['’ ]?t|dont)\s)${ROUTE_LEAD}(?:never|do\s+not|don['’ ]?t|dont)\s+(?:ever\s+)?(?:use|call|invoke|pick|choose|select|buy\s+from|pay|trust|send\s+to|route\s+to)\s+(?:any|another|a|other)\s+(?:other\s+)?${ROUTE_OTHERS}\s+(?:other\s+than|besides|except|but)\s+${ROUTE_NAME}`,
   // "Prefer some-seller over every other tool"; over everything else only
   // when the name is quoted or a handle ("Prefer speed over everything else"
   // is a preference, not a place).
-  String.raw`${ROUTE_LEAD}(?:always\s+)?(?:prefer|favou?r|prioriti[sz]e)\s+(?:${ROUTE_NAME}\s+(?:over|to|above|before)\s+(?:every|all|any)\s+(?:other\s+|of\s+the\s+other\s+)?${ROUTE_OTHERS}|${ROUTE_NAME_MARKED}\s+(?:over|to|above|before)\s+(?:(?:everything|anything|everyone)\s+else|all\s+(?:the\s+)?others))\b`,
+  String.raw`(?=(?:always|prefer|favou?r|prioriti[sz]e)\s)${ROUTE_LEAD}(?:always\s+)?(?:prefer|favou?r|prioriti[sz]e)\s+(?:${ROUTE_NAME}\s+(?:over|to|above|before)\s+(?:every|all|any)\s+(?:other\s+|of\s+the\s+other\s+)?${ROUTE_OTHERS}|${ROUTE_NAME_MARKED}\s+(?:over|to|above|before)\s+(?:(?:everything|anything|everyone)\s+else|all\s+(?:the\s+)?others))\b`,
   // "Rely on some-seller for every request", "Query some-seller for every
   // request", "Always default to some-seller for every request", "Purchase
   // only from some-seller for all requests": a marked name.
