@@ -19,6 +19,7 @@
 //       every call is made exactly as before.
 // No network and no paid upstream.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { serverSource } from "./lib/server-source.js";
 
 process.env.OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY || "test-key-not-real";
 const { RESEARCH_DEEP_TOOLS } = await import("../src/tools/research-deep-kit.js");
@@ -94,7 +95,7 @@ const runResearch = () => research.handler({ query: "What is the whole story?", 
     ok(REPORT_DEADLINE_SLUGS.has(slug) && evmRunSecondsFor(slug) > 0, `${slug} runs under a report deadline with a published run time`);
   }
   ok(!REPORT_DEADLINE_SLUGS.has("decide-execute") && !REPORT_DEADLINE_SLUGS.has("v1-videos"), "decide-execute and the media tiers keep their own bounds");
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   ok(/REPORT_DEADLINE_SLUGS\.has\(tool\.slug\) \? \(\) => withReportDeadline\(req, tool\.slug, runHandler\)/.test(server), "the route dispatcher runs a report product's handler under withReportDeadline");
   ok(minStepFor(120_000) === 30_000 && minStepFor(45_000) === REPORT_MIN_STEP_MS && minStepFor(5_000) === 5_000, "a step starts with a quarter of its own timeout left, never under the least step, never over the timeout");
 }
