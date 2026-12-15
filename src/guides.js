@@ -625,8 +625,17 @@ its reason (\`bad_signature\`, \`unknown_kid\`, \`response_mismatch\`,
 
 ## Check it offline
 
-The public keys are at [${RECEIPT_KEYS_PATH}](${RECEIPT_KEYS_PATH}). Fetch
-them once and check every receipt locally:
+The zero-dependency package \`agent402-receipt-verify\` pins the public keys
+once and checks each receipt against the answer you saved:
+
+\`\`\`bash
+npx agent402-receipt-verify pin
+npx agent402-receipt-verify check "<receipt>" --keys agent402-receipt-keys.json --body answer.json
+\`\`\`
+
+Or in your own code: the public keys are at
+[${RECEIPT_KEYS_PATH}](${RECEIPT_KEYS_PATH}). Fetch them once and check every
+receipt locally:
 
 \`\`\`js
 import { createPublicKey, verify, createHash } from "node:crypto";

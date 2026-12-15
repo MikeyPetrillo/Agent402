@@ -65,6 +65,14 @@ import { pageLastmod, dayOf } from "./page-dates.js";
 
 import { REPO_URL } from "./repo-link.js";
 import { returningWalletSentence } from "./returning-wallet.js";
+// The rails beside the x402 chains in the chain list: Tempo (MPP) and
+// Lightning, each only while its own switch is on; each links its buyer page.
+import { lightningAnyEnabled } from "./lightning-config.js";
+import { lightningWires } from "./lightning-pay-copy.js";
+import { PAYEE_SCREEN_PATH } from "./payee-screen.js";
+import { SPEND_STATEMENT_PATH } from "./spend-statement-names.js";
+import { TEMPO_PAGE_PATH, tempoPageOffered } from "./tempo-page.js";
+import { ALERTS_PAGE_PATH, alertsPageOffered } from "./alerts-page.js";
 import { upstreamKeyLine, upstreamKeyBrief, upstreamKeyAnyTool } from "./upstream-key.js";
 import { slowRouteMarker } from "./slow-routes.js";
 import { creditsSalesEnabled, creditsKeyQualifier, noSignupSentence, creditsPayPhrase } from "./credits-sales.js";
@@ -374,6 +382,10 @@ function pageUrls(baseUrl, catalog) {
     { loc: `${baseUrl}/how-to-pay`, priority: "0.9" },
     { loc: `${baseUrl}/speech`, priority: "0.8" },
     { loc: `${baseUrl}/weather`, priority: "0.9" },
+    // Listed only while the MPP tempo method is on (src/tempo-page.js); off, the page is not served.
+    ...(tempoPageOffered() ? [{ loc: `${baseUrl}${TEMPO_PAGE_PATH}`, priority: "0.7" }] : []),
+    // Listed while an alert tool is listed (src/alerts-page.js).
+    ...(alertsPageOffered(catalog) ? [{ loc: `${baseUrl}${ALERTS_PAGE_PATH}`, priority: "0.7" }] : []),
     { loc: `${baseUrl}/agentic-finance`, priority: "0.9" },
     { loc: `${baseUrl}/x402-test`, priority: "0.7" },
     // The free tool pages (src/free-tool-pages.js): listed while each tool is on the free tier.
@@ -597,7 +609,7 @@ function chainClauses() {
 }
 
 // The capability list the summary leads with: the featured tools
-// (src/front-door-copy.js FEATURED_TOOLS: a live page, live market data, a
+// (src/front-door-copy.js FEATURED_TOOLS: the weather, a live page, live market data, a
 // barcode, an image, a voice clip, a thumbnail and a seller check), then the
 // rest of the catalog. Each route is read from the catalog and a tool it does
 // not list is left out; a model-backed tool says so. While the lead offers
@@ -708,6 +720,14 @@ function llmsFullBody(baseUrl, catalog) {
   const chainItems = Object.entries(CHAIN_PAGES)
     .map(([key, c]) => `- [${c.chainName}](${baseUrl}/${key}): ${c.caip2 === "eip155:4663" ? robinhoodAssetText(c.asset) : c.asset} (\`${c.caip2}\`)${indexed.has(key) ? `; the facilitator that settles it publishes each settlement on its public index (${baseUrl}/privacy#${PUBLIC_INDEX_ANCHOR})` : ""}`)
     .join("\n");
+  // Tempo (its MPP charge) and Lightning (sats on its wires) after the x402
+  // chains, each while its switch is on; /tempo and /lightning are served on
+  // the same reads (src/tempo-page.js, src/lightning-page.js).
+  const tempoRail = mppMethodsSummary().tempo;
+  const otherRailItems = [
+    tempoRail ? `- [Tempo](${baseUrl}/tempo): ${tempoRail.currencies.map((c) => c.label).join(" or ")} over MPP (\`eip155:${tempoRail.chainId}\`)` : "",
+    lightningAnyEnabled() ? `- [Lightning](${baseUrl}/lightning): bitcoin in sats (${lightningWires().map((w) => w.name).join(", ")})` : "",
+  ].filter(Boolean).map((l) => `\n${l}`).join("");
 
   return `# Agent402.Tools
 
@@ -795,6 +815,8 @@ ${flatTiersLine()}
 - [/api/scorecard](${baseUrl}/api/scorecard): buyer scorecard per UTC month from our sales ledger: outside paying wallets, returning and multi-day wallets, settled paid calls and USD by network; our own wallets and test traffic left out, counts of 1 or 2 read "<3" (page: [/scorecard](${baseUrl}/scorecard))
 - [/api/pricing](${baseUrl}/api/pricing): machine-readable catalog (every endpoint, price, category, docs URL)
 - [/api/refunds](${baseUrl}/api/refunds?tx=): free refund status of one transaction's payments, keyed by its own on-chain payment transaction (\`?tx=\`, 0x plus 64 hex on EVM chains, a signature on Solana, a transaction id on Stellar or Algorand): \`found\`, \`status\` (owed, sending, held, remitted, paid, void or none; remitted: unclaimed for three years and paid to the state's unclaimed property program, where the owner claims it), \`priceUsd\`, \`network\`, explorer links, our \`refundTx\` once sent, and \`refunds\` (every refund recorded for that transaction, where more than one payment settled in it). It answers that one transaction only, never a wallet's list, and an unknown transaction answers \`none\` in the same shape (also at /api/refunds/lookup)
+- [${PAYEE_SCREEN_PATH}](${baseUrl}${PAYEE_SCREEN_PATH}): free check of one payee address against the OFAC SDN list before you pay it (\`?address=<payTo>\`): \`listed\` true or false, nothing stored
+- [${SPEND_STATEMENT_PATH}](${baseUrl}${SPEND_STATEMENT_PATH}): your own paid calls over a window, signed with the receipt key, free; prove the account with a credits key, a wallet session or a one-time wallet signature, never a parameter
 - [/openapi.json](${baseUrl}/openapi.json): full OpenAPI 3.1 spec with input / output schemas for every tool (\`?category=\`, \`?tag=\` or \`?tool=\` for a part; markdown by category: /tools.md)
 - [/tools/{slug}.md](${baseUrl}/tools.md): every tool page as markdown - what the tool does, its catalog price, how to pay, its input fields, the example request and a sample answer, and its JSON forms. Guides and docs too (\`/guides/{slug}.md\`, \`/docs/{slug}.md\`), and each of these pages answers its markdown to \`Accept: text/markdown\`
 - [/api/wishes](${baseUrl}/api/wishes): the demand board, aggregated; request a tool we do not have yet with \`POST /api/wish\` (clustered by demand; repeated asks get built)
@@ -839,11 +861,16 @@ ${listedPlatformIntegrations().map((p) => `- [${p.name}](${baseUrl}/integrations
 - [agent402-worker-functions](https://www.npmjs.com/package/agent402-worker-functions): with the GAME framework: a worker of catalog and flagship functions, paid over x402 from a spending key
 - [agent402-model-provider](https://www.npmjs.com/package/agent402-model-provider): OpenClaw model provider: the auto-routed tier and explicit models through a local proxy, paid over x402 or with a credits key
 
+## Sell to agents
+- [/sell](${baseUrl}/sell): list your own x402 or MPP endpoint, free: buyers find it through \`/api/find\` and \`/api/route\`, and \`GET /api/index?seller=<host>\` shows how it reads
+- \`POST /api/index/register\` with \`{"origin":"https://..."}\` submits an x402 origin; \`POST /api/mpp-index/register\` an MPP one
+- [/tollbooth](${baseUrl}/tollbooth): charge AI crawlers per request on your own site, with the open-source agent402-tollbooth
+
 ## Skill packs (a whole job, one payment)
 ${packItems}
 
 ## Settlement chains
-${chainItems}
+${chainItems}${otherRailItems}
 ${capDroppedSentence() ? `${capDroppedSentence()}\n` : ""}${BASE_NO_GAS_SHORT}
 ${chainClauses()}
 ${toolSections}
@@ -960,7 +987,10 @@ export function llmsTxt(baseUrl, catalog) {
   // colon, without a leading "with" (each package page says the rest); the
   // host guide link keeps its
   // list and shortlinks in the guide.
-  const shortChains = (text) => text.replace(/(\nPrices by chain: [^\n]*?\.) \/api\/pricing lists [^\n]*\./, "$1").replace(" (the settlement premium its 402 carries)", "");
+  // A chain's public index clause names its facilitator in fewer words, and
+  // the privacy page as a path on the Base URL line.
+  const shortChains = (text) => text.replace(/(\nPrices by chain: [^\n]*?\.) \/api\/pricing lists [^\n]*\./, "$1").replace(" (the settlement premium its 402 carries)", "")
+    .split(`; the facilitator that settles it publishes each settlement on its public index (${baseUrl}/privacy#public-settlement-index)`).join("; its facilitator publishes each settlement on its public index (/privacy)");
   // The short index keeps each package's npm link (scripts/test-llms-packages.js)
   // and drops the rest of its line.
   const shortAdapters = (text) => {
@@ -977,7 +1007,7 @@ export function llmsTxt(baseUrl, catalog) {
   // Base URL line (this file's own origin), so those lists do not repeat the
   // origin on every line; /llms-full.txt keeps every link whole.
   const onBase = (text) => text.split(`](${baseUrl}/`).join("](/");
-  const keep = ["Key machine surfaces", "Connect via MCP", "Framework adapters (zero-dependency npm)", "Settlement chains", "Call a model (metered, the default)"];
+  const keep = ["Key machine surfaces", "Connect via MCP", "Framework adapters (zero-dependency npm)", "Sell to agents", "Settlement chains", "Call a model (metered, the default)"];
   // Key machine surfaces: the short index names each surface in one clause
   // and /llms-full.txt keeps every line whole. An entry below is that
   // surface's own brief; any other line keeps its first clause
@@ -989,11 +1019,7 @@ export function llmsTxt(baseUrl, catalog) {
     [`- [/tools/{slug}.md](`, `- [/tools/{slug}.md](${baseUrl}/tools.md): any page as markdown (also \`Accept: text/markdown\`)`],
     // The guide keeps what is paid and how.
     [`- [/guides/agent-to-agent-payments](`, `- [/guides/agent-to-agent-payments](${baseUrl}/guides/agent-to-agent-payments): one agent paying another's endpoint over x402`],
-    [`- [/api/search](`, `- [/api/search](${baseUrl}/api/search): live web search`],
-    [`- [/api/answer](`, `- [/api/answer](${baseUrl}/api/answer): cited answer from live web search`],
-    [`- [/api/route](`, `- [/api/route](${baseUrl}/api/route): Smart Order Router: rank tools across every crawled x402 seller`],
     [`- [/api/find](`, `- [/api/find](${baseUrl}/api/find): resolve a task to matching tools, also at \`/.well-known/search\` (GET or QUERY)`],
-    [`- [/openapi.json](`, `- [/openapi.json](${baseUrl}/openapi.json): OpenAPI 3.1 spec, every tool's schemas`],
     // Each depth's price stays here (from the decide configuration), and so
     // does the execute route's payment sentence: it is paid from a wallet only
     // (scripts/test-third-party-routes.js).
@@ -1014,6 +1040,11 @@ export function llmsTxt(baseUrl, catalog) {
   // /llms-full.txt), so it keeps the task table and every npm package link
   // under its 15 KB budget.
   const LINK_ONLY = [
+    "- [/api/search](",
+    "- [/api/answer](",
+    "- [/api/x402-stats](",
+    "- [/api/route](",
+    "- [/openapi.json](",
     "- [/api/wishes](",
     "- [/api/scorecard](",
     "- [/mcp/server-card](",
@@ -1021,6 +1052,8 @@ export function llmsTxt(baseUrl, catalog) {
     "- [/insider-trades-api](",
     "- [/api/mpp-leaderboard](",
     "- [/api/refunds](",
+    `- [${PAYEE_SCREEN_PATH}](`,
+    `- [${SPEND_STATEMENT_PATH}](`,
     "- [/api/reputation](",
     "- [/api/reliability](",
     "- [/api/mpp-index](",
@@ -1064,7 +1097,13 @@ export function llmsTxt(baseUrl, catalog) {
       .replace("Flat tiers stay as the predictable-price option: one price", "Flat tiers: one price")
       .replace(/\n# unpaid: HTTP 402 quoting this body[^\n]*/, "")
       .trimEnd();
-    if (name === "Settlement chains") return onBase(shortChains(full.slice(start, end).join("\n").trimEnd()));
+    // Lightning's wires are in its MPP method line and on /lightning.
+    if (name === "Settlement chains") return onBase(shortChains(full.slice(start, end).join("\n").trimEnd())).replace(/^(- \[Lightning\]\(\/lightning\): bitcoin in sats) \([^)\n]*\)$/m, "$1");
+    // The register routes and their request body are in /llms-full.txt.
+    if (name === "Sell to agents") return onBase(full.slice(start, end).join("\n").trimEnd())
+      .replace(/^(- \[\/sell\]\(\/sell\)): [^\n]*/m, "$1: list your x402 or MPP endpoint, free")
+      .replace(/\n- `POST \/api\/index\/register`[^\n]*/, "")
+      .replace(/^(- \[\/tollbooth\]\(\/tollbooth\)): [^\n]*/m, "$1: charge AI crawlers on your site");
     if (name === "Framework adapters (zero-dependency npm)") return shortAdapters(full.slice(start, end).join("\n").trimEnd());
     // A platform page keeps its link here; its setup clause is in /llms-full.txt.
     // The Cursor block is on the agent-hosts guide; the section's own pages
@@ -1148,7 +1187,8 @@ export function llmsFullTxt(baseUrl, catalog) {
 - Delivery: sha256 the exact bytes received. \`POST /api/attest\` with the transaction, paid from the same EVM wallet, records that digest beside the payment in an attestation on Base; \`POST /api/receipts\` returns the paying wallet's settled calls with each transaction and response digest.
 - Rail rules: ${baseUrl}${CONFORMANCE_PATH}, the row whose \`id\` names the rail and network paid on: \`receipt\`, \`settleAfterAnswer\`, \`idempotencyKey\`, \`replayGuard\` and \`refundOnChargedFailure\`. ${receiptsServed() ? `Where \`signedReceipt\` reads true, the answer also carries \`${RECEIPT_HEADER}\`, a compact JWS (EdDSA) this server signs over the route, the request digest, the answer's sha256, the price, the rail, the payer, the address paid and the settlement, after settlement; a streamed answer ends with a \`: ${RECEIPT_SSE_COMMENT} <receipt>\` server-sent comment line (event-stream parsers skip it) over every byte streamed before it (an \`${RECEIPT_HEADER}\` trailer too with \`TE: trailers\`); every streamed paid answer's head names \`${RECEIPT_URL_HEADER}\`, and \`GET ${RECEIPT_FETCH_PATH}/<token>\` with the token that header names (free, for ${RECEIPT_FETCH_DAYS} days) answers the same receipt once the answer finished, so a client that reads neither still gets it; a credits call's receipt names the key's id and its debit, a card-bought report's receipt is on its page and in its email, a monitor subscription gets one per paid period (the first and every renewal) with its period statement on its confirmation page or status link and in its monitor emails, and a paid MCP result carries it in \`_meta["tools.agent402/receipt"]\` (a streamed one names its address in \`_meta["tools.agent402/receipt-url"]\`); keys at ${baseUrl}${RECEIPT_KEYS_PATH}, free check at \`POST ${RECEIPT_VERIFY_PATH}\`.` : "\`signedReceipt\` reads false on every paid rail: the receipt is the settlement's own record."}
 - Audit report: \`POST /api/audit-report\`, paid from the wallet it covers, returns that wallet's paid calls over a window of up to a year (time, tool, route, amount, rail, network, settlement, request and response digests${receiptsServed() ? ", and each call's signed receipt" : ""}) with totals by tool and by day, as JSON or CSV${receiptsServed() ? `, plus a summary receipt over the report that \`POST ${RECEIPT_VERIFY_PATH}\` checks` : ""}.
-- Outside sellers: ${baseUrl}/api/index?seller=<host> gives a seller's crawl history, the live probe of its paywall and the router's verdict on paying it.
+${receiptsServed() ? `- Offline: the zero-dependency npm package \`agent402-receipt-verify\` checks a receipt with no call here: \`npx agent402-receipt-verify pin\` once, then \`npx agent402-receipt-verify check "<receipt>" --keys agent402-receipt-keys.json --body answer.json\`.
+` : ""}- Outside sellers: ${baseUrl}/api/index?seller=<host> gives a seller's crawl history, the live probe of its paywall and the router's verdict on paying it.
 - Seller reputation: ${baseUrl}/api/reputation?seller=<host> gives one outside seller's reputation as this server measured it over 30 days: manifest and 402 uptime, responsiveness, the live 402 price against the listed price, delivery (measured from purchases Agent402's router made for buyers), and age, as a free summary: a \`verdict\` and one word per metric (\`high\`, \`medium\`, \`low\`, or \`not-enough-data\` below its minimum sample), with no score, sample size or count. The paid detail at ${baseUrl}/api/seller-reputation?seller=<host> carries each metric's score, sample size and method, the paywall latency in buckets, each route's outcome and the day-by-day history. Neither counts payments or buyers. A day on which our own crawl cycle failed broadly on our side is left out of the crawl and paywall metrics and named under \`measurementIssue\` ("measurement issue on our side"). A seller asks for a fresh measurement with \`POST /api/reputation/recheck?seller=<host>\` (free; one accepted request per seller every 6 hours, a repeat answers the one scheduled; 202 with \`crawlBy\` and \`recordBy\`); the record shows \`lastRecheckedAt\`. Corrections: help@agent402.tools.
 - Router benchmarks: ${baseUrl}/api/router-benchmarks gives the same 30-day measurements in aggregate: the share of the router's recorded purchases a seller answered 200 after payment, and the uptime, responsiveness and price-match scores of the sellers the router bought from beside the indexed sellers it did not buy from. No seller is named, and a statistic is published only when at least five sellers are scored on it.
 - Walkthrough: ${baseUrl}/trust#verify

@@ -500,6 +500,14 @@ export function returningWalletSentence() {
   if (!cfg.enabled) return "";
   return `Returning wallets pay less: send your wallet address in the \`${WALLET_HINT_HEADER}\` request header and ${proofClause()}. When that wallet ${barClause(cfg)}, that same call is ${quotedClause(cfg, "the route's")}. An eligible route's 402 carries \`returningWalletPrice\`: the header, the percentage, the bar's days (\`minPaidDays\`, \`windowDays\`), \`applied\` (true when this request's quote is lower), \`why\` when a named wallet's quote is not (\`unproven\`: no valid proof; \`unqualified\`: under the bar; \`lookup_busy\`: not read this minute, ask again; \`other_payer\`: the payment is signed by another wallet; \`other_rail\`: the payment is not an x402 exact EIP-3009 authorization on an EVM chain; \`min_price\`: the price has no room under it; \`price_floor\`: every chain quoted sits at its floor) and \`atListOn\` (the chains a price floor held at list). A route whose 402 does not carry it stays at list, for example a route priced per request, a metered or model-backed route, a routing tier or a route whose effect outlives the answer. Send both headers again with the payment, signed from that wallet: ${SIGNER_CLAUSE}.`;
 }
+/** The rule in one clause for the front door's access line (/llms.txt,
+ *  /agents.md, server.describe), or "" while the switch is off. The full rule
+ *  is returningWalletSentence() in /llms-full.txt. */
+export function returningWalletClause() {
+  const cfg = returningWalletConfig();
+  if (!cfg.enabled) return "";
+  return `a proven returning wallet (\`${WALLET_HINT_HEADER}\`) is quoted ${cfg.discountBps / 100}% under list`;
+}
 /** The header parameters an eligible route's OpenAPI operation declares (the hint and its proof), or []. */
 export function returningWalletHeaderParams(def) {
   const cfg = returningWalletConfig();
