@@ -70,6 +70,7 @@ import { sniffFormat } from "./image-ops.js";
 import { markMediaBytes } from "../ai-media-mark.js";
 import { runImageOffThread, LARGE_JOB_TIMEOUT_MS } from "./image-pool.js";
 import { setActualCharge, chargesActualSpend } from "../actual-charge.js";
+import { VIDEO_CLIP_MAX_BYTES } from "../job-result-ceiling.js";
 
 export const OPENROUTER_IMAGES_URL = "https://openrouter.ai/api/v1/images";
 export const OPENROUTER_VIDEOS_URL = "https://openrouter.ai/api/v1/videos";
@@ -262,6 +263,8 @@ export const VIDEOS_PRICE = 0.25;
 /** The default clip: what a request that names no length or sound gets. */
 export const VIDEOS_DURATION_SECONDS = 4;
 export const VIDEOS_RESOLUTION = "720p";
+/** A clip over the size a job keeps: the upstream's, answered before settlement. */
+const clipTooLarge = () => bad(`The generated clip is larger than ${VIDEO_CLIP_MAX_BYTES / 1048576} MB, the most one answer carries; retry.`, 502);
 // The shapes a clip can take. Each model makes only the ones its listing
 // names (VIDEO_LINKS `aspects`): a square clip is made by the second model alone.
 export const VIDEOS_ASPECT_RATIOS = ["16:9", "9:16", "1:1", "4:3", "3:4", "3:2", "2:3"];
@@ -1376,7 +1379,13 @@ async function runVideoJob({ links, bodyFor, parkBody, release }, req, { tier, p
     if (parkKey && !e?.videoParked) void unparkVideoJob(parkKey, parkMember(served.model, id));
     throw e;
   }
+  // A clip is held to VIDEO_CLIP_MAX_BYTES, the size a job record is made to
+  // keep (src/job-result-ceiling.js), before the answer and so before any
+  // settlement: a larger one is the upstream's fault and is not charged.
+  const declared = Number(c.headers?.get?.("content-length"));
+  if (Number.isFinite(declared) && declared > VIDEO_CLIP_MAX_BYTES) { await c.body?.cancel?.().catch(() => {}); throw clipTooLarge(); }
   const bytes = Buffer.from(await c.arrayBuffer());
+  if (bytes.length > VIDEO_CLIP_MAX_BYTES) throw clipTooLarge();
   if (!bytes.length) throw bad("Upstream returned an empty clip - retry", 502);
   reportProgress({ stage: "encoding" }, req);
   const mediaType = (c.headers?.get?.("content-type") || "video/mp4").split(";")[0].trim() || "video/mp4";

@@ -43,10 +43,12 @@ export function tollboothLandingPage(baseUrl) {
   .step h3 { margin:0 0 var(--sp-1); font-size:var(--fs-base); color:var(--ink); }
   .step .mode { font-family:var(--font-mono); color:var(--accent); font-size:var(--fs-md); }
   .step p { margin:var(--sp-1) 0 0; color:var(--muted); font-size:var(--fs-md); }
-  .links { display:flex; flex-wrap:wrap; gap:var(--sp-2); margin:var(--sp-3h) 0 var(--sp-5); }
-  .links a { background:var(--card); border:1px solid var(--hairline); padding:var(--sp-2) var(--sp-3); color:var(--ink); text-decoration:none; font-size:var(--fs-md); white-space:nowrap;border-radius:var(--radius); }
+  /* Whole links in a balanced line box: a row that wraps splits evenly and never ends on one link alone. */
+  .links { display:block; text-wrap:balance; margin:var(--sp-3h) 0 var(--sp-3); }
+  .links a { display:inline-block; margin:0 var(--sp-2) var(--sp-2) 0; background:var(--card); border:1px solid var(--hairline); padding:var(--sp-2) var(--sp-3); color:var(--ink); text-decoration:none; font-size:var(--fs-md); white-space:nowrap;border-radius:var(--radius); }
+  .links a:last-child { margin-right:0; }
   .links a:hover { border-color:var(--accent); color:var(--accent); }
-  @media (max-width:480px){ .links { flex-direction:column; } .links a { white-space:normal; } }
+  @media (max-width:480px){ .links { display:flex; flex-direction:column; gap:var(--sp-2); } .links a { margin:0; white-space:normal; } }
   .deploy { display:grid; gap:var(--sp-2); grid-template-columns:repeat(2,1fr); }
   @media (max-width:720px){ .deploy { grid-template-columns:1fr; } }
   .deploy a { background:var(--card); border:1px solid var(--hairline); padding:var(--sp-3h); color:var(--ink); text-decoration:none;border-radius:var(--radius); }

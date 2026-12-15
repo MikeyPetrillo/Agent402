@@ -66,6 +66,17 @@ try {
   ok(!short.seen.cancelled && base.answer === "x402 is an open standard for paying per request over HTTP. It uses the 402 status code." && base.citationCount === 1, "CONTROL: a short answer is read to its end and served whole, citations parsed");
   ok(short.seen.body.max_completion_tokens === 1024 && short.seen.body.max_tokens === 1024, "the documented max_completion_tokens is sent beside max_tokens");
 
+  // Freshness (ANSWER_FRESHNESS_NOT_SENT): the Answers request schema has no
+  // freshness, date-range or recency field, so none is sent; a caller who
+  // sends the web search's filter reads in fields that it was not applied.
+  ok(base.freshness === undefined, "CONTROL: an answer asked without freshness carries no freshness field");
+  const fresh = finite(["Rates were held this week."]);
+  const withFresh = await run(fresh, { q: "fed rate decision", freshness: "pw" });
+  const sentKeys = Object.keys(fresh.seen.body);
+  ok(!sentKeys.some((k) => /fresh|recen|date|time|since|after|before/i.test(k)), `the answer request carries no freshness field the upstream does not document (${sentKeys.join(",")})`);
+  ok(withFresh.answer === "Rates were held this week." && withFresh.freshness?.requested === "pw" && withFresh.freshness?.applied === false && withFresh.freshness?.appliedBy?.includes("search"), "a sent freshness is answered as not applied, naming the tools that apply it");
+  ok(!("freshness" in (tool.discovery.inputSchema.properties || {})), "the answer's input schema does not offer a freshness filter");
+
   // An upstream that ignores every cap and streams English without end.
   const prose = endless((i) => `Sentence ${i} explains how agents pay for tools per call. `);
   const t0 = Date.now();

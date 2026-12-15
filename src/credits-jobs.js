@@ -26,6 +26,7 @@
 // (`startedBy`, a digest of the grant's key id kept on the record; `mayCancel`).
 import { ASYNC_JOBS_PER_CLIENT } from "./async-jobs.js";
 import { NOT_CHARGED, withoutChargeClaim } from "./not-charged.js";
+import { reserveJobResult, JOB_RESULT_BUSY_RETRY_SECONDS } from "./job-result-ceiling.js";
 import { createHash } from "node:crypto";
 import { newRunKey, salesLedgerChargeOf, ORPHAN_LEDGER_UNLOADED, UNRETAINED } from "./mcp-tasks.js";
 import { openGrantHandle, openLoopbackCall, closeLoopbackCall, cutLoopbackCall, onceCallerDone } from "./mcp-loopback.js";
@@ -179,9 +180,14 @@ export function createCreditsJobs({ store, loopback, baseUrl, defOf = () => null
     if ((running.get(grant.id) || 0) >= ASYNC_JOBS_PER_CLIENT) return refused(`This connection already has ${ASYNC_JOBS_PER_CLIENT} long runs in progress. ${NOT_CHARGED} Try again when one is finished.`);
     const balance = String(grant.keyId ?? grant.id);
     if ((runningByBalance.get(balance) || 0) >= CREDITS_JOBS_PER_BALANCE) return refused(`This balance already has ${CREDITS_JOBS_PER_BALANCE} long runs in progress across its connected apps. ${NOT_CHARGED} Try again when one is finished.`);
+    // The memory a large answer (a video, an image) may take is reserved
+    // before the run (src/job-result-ceiling.js) and given back with its place.
+    const releaseResult = reserveJobResult(def.slug, params);
+    if (!releaseResult) return refused(`Too many large results are being prepared right now. ${NOT_CHARGED} Try again in ${JOB_RESULT_BUSY_RETRY_SECONDS} seconds.`);
     running.set(grant.id, (running.get(grant.id) || 0) + 1);
     runningByBalance.set(balance, (runningByBalance.get(balance) || 0) + 1);
     const free = () => {
+      releaseResult();
       const n = (running.get(grant.id) || 1) - 1; if (n > 0) running.set(grant.id, n); else running.delete(grant.id);
       const b = (runningByBalance.get(balance) || 1) - 1; if (b > 0) runningByBalance.set(balance, b); else runningByBalance.delete(balance);
     };

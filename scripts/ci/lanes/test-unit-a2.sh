@@ -354,11 +354,13 @@ t node scripts/test-programmatic-gate-wait.js
 # Seller registration conversion/churn table (first_seen immutable, last_settled_seen sticky — offline)
 t node scripts/test-seller-registrations.js
 
-# @step 6: Offline suites (56 scripts, one process each)
+# @step 6: Offline suites (57 scripts, one process each)
 # Composite-spend guard (research/dossier upstream-drain protection)
 t node scripts/test-composite-guard.js
 t node scripts/test-run-time-note.js
 t node scripts/test-async-jobs.js
+# A job or task keeps its route's largest answer (a video or an image); a paid result it cannot keep names its refund
+t node scripts/test-job-result-ceiling.js
 # Through the CDN proxy: a paid call to a route that outlasts its wait runs as a job (a 202-following SDK) or is refused before any gate; LLM and image waits end inside the bound;
 t node scripts/test-cdn-sync-window.js
 # A paid call to a slow route without Prefer

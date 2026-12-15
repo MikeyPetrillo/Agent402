@@ -37,7 +37,7 @@
 // or a spend policy would read differently from the live 402), claim (a data
 // source we no longer read, named in a listing's text: RETIRED_SOURCE_NAMES),
 // listing (a marketplace's verdict that holds our listing back: a ClawHub scan
-// of suspicious or malicious) or copy (a description, a count, a version, a
+// of suspicious or malicious, or no visible ClawHub record at all) or copy (a description, a count, a version, a
 // retired route still listed). Copy is only logged. A money, claim or listing
 // finding pages when the same finding was read on the run before too (state
 // in the Actions cache); a surface that cannot be read
@@ -432,7 +432,10 @@ export function comparePaysh(openapi, payMd, live) {
 export function compareClawhub(answer, repoVersion) {
   if (!answer || typeof answer !== "object" || !("package" in answer)) throw Object.assign(new Error("unexpected answer shape"), { reason: "unparsable" });
   const p = answer.package;
-  if (!p) return [{ surface: "clawhub", kind: "copy", key: "clawhub:absent", detail: `${CLAWHUB_PACKAGE} has no ClawHub record` }];
+  // No record (or ClawHub's 404) is a listing finding: OpenClaw 2026.11.5 and
+  // later install a bare plugin name from ClawHub, and the package is then not
+  // installable there at all ("Package not found on ClawHub").
+  if (!p) return [{ surface: "clawhub", kind: "listing", key: "clawhub:absent", detail: `${CLAWHUB_PACKAGE} has no visible ClawHub record: a bare-name install on a ClawHub-default host fails until the publisher account restores it` }];
   const out = [];
   const scan = typeof p.scanStatus === "string" ? p.scanStatus : "unknown";
   if (scan === "suspicious" || scan === "malicious") out.push({ surface: "clawhub", kind: "listing", key: `clawhub:scan:${scan}`, detail: `ClawHub's scan reads ${scan}: the listing is held back from installs until it is reviewed` });
@@ -526,7 +529,9 @@ export async function readSurface(name, ctx) {
     }
     if (name === "clawhub") {
       const repoVersion = repoJson("openclaw/package.json", root).version;
-      const ans = await f.get(`https://clawhub.ai/api/v1/packages/${encodeURIComponent(CLAWHUB_PACKAGE)}`);
+      let ans;
+      // ClawHub answers 404 for a package that is hidden or deleted: measured, absent.
+      try { ans = await f.get(`https://clawhub.ai/api/v1/packages/${encodeURIComponent(CLAWHUB_PACKAGE)}`); } catch (e) { if (e?.reason !== "http-404") throw e; ans = { package: null }; }
       return done("measured", { findings: compareClawhub(ans, repoVersion) });
     }
     if (name === "bazaar") {

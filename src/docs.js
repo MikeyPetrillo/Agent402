@@ -319,6 +319,11 @@ export const DOCS_LAYOUT_CSS = `
   .ml-docs-reflist li > a, .ml-docs-reflist li > span { min-width:0;overflow-wrap:break-word; }
   .ml-docs-reflist li > span { color:var(--muted); }
   .ml-docs-main td > code { overflow-wrap:break-word; }
+  /* A cell that is a list of code names (site-chrome.js marks it .ml-codelist) is one name a line at every width,
+     so it never ends on one stray name; the separators between them take no space. */
+  .ml-docs-main td.ml-codelist { font-size:0; }
+  .ml-docs-main td.ml-codelist > code { display:table;margin:0 0 var(--sp-1);font-size:var(--fs-code-inline); }
+  .ml-docs-main td.ml-codelist > code:last-child { margin-bottom:0; }
   @media (max-width:640px){ .ml-docs-main .ml-docs-reflist li { grid-template-columns:minmax(0,1fr); } }
   .ml-docs-main td.ml-docs-api-n { text-align:right;font-family:var(--font-mono);font-variant-numeric:tabular-nums; }
   /* The category table fits a phone: a long category name wraps and its key sits on the line under it. Its name cells carry the first-cell floor inline, so the chrome's reading-width pass (site-chrome.js, for prose cells) leaves these short labels alone. */

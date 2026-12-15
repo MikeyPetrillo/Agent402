@@ -85,12 +85,18 @@ for (const [name, rails] of [["production's rails", prodRails], ["the widest rai
   const chat = acceptsForItem(defs.find((d) => d.slug === "v1-chat"), prodRails);
   ok(chat.length === 14 && chat.some((a) => a.scheme === "upto" && a.network === BASE), `a /v1 chat route keeps upto on Base (${chat.length}: ${chat.map(label).join(" ")})`);
   ok(chat.filter((a) => a.extra?.name === "GatewayWalletBatched").length === 2, "and keeps both Gateway batched accepts (Base and Arc)");
-  // The drop-first mechanism stays (CAP_DROP_FIRST is empty since
-  // 2026-12-14): a list over the cap gives up a named plain accept first,
-  // keeps a Gateway accept on the same network, then cuts the tail.
+  // The drop order: a list over the cap gives up a named accept first, keeps
+  // a Gateway accept on the same network, then cuts the tail. Its one entry
+  // (2026-12-14) is the Base channel: a route with upto, the channel, CASHCAT
+  // and the Lightning entry announces 17, and the channel gives way while
+  // Base's exact and upto accepts stay.
   {
     const { capAccepts, CAP_DROP_FIRST } = await import("../src/accepts-cap.js");
-    ok(Array.isArray(CAP_DROP_FIRST) && CAP_DROP_FIRST.length === 0, "CAP_DROP_FIRST is empty");
+    ok(JSON.stringify(CAP_DROP_FIRST) === JSON.stringify([{ scheme: "batch-settlement", network: BASE }]), `CAP_DROP_FIRST names the Base channel alone (${JSON.stringify(CAP_DROP_FIRST)})`);
+    const lnA = { scheme: "exact", network: "lnbtc:000000000019d6689c085ae165831e93" };
+    const seventeen = [...Array.from({ length: 13 }, (_, i) => ({ scheme: "exact", network: i === 0 ? BASE : `eip155:${910000 + i}` })), { scheme: "upto", network: BASE }, { scheme: "batch-settlement", network: BASE, extra: { receiverAuthorizer: "0x0" } }, { scheme: "exact", network: "eip155:4663", asset: "cashcat" }, lnA];
+    const cut = capAccepts(seventeen);
+    ok(cut.length === 16 && !cut.some((a) => a.scheme === "batch-settlement") && cut.some((a) => a.scheme === "upto" && a.network === BASE) && cut.some((a) => a.scheme === "exact" && a.network === BASE) && cut.some((a) => a.asset === "cashcat") && cut[15] === lnA, "17 accepts: the Base channel goes, Base exact and upto, CASHCAT and the Lightning entry stay");
     const filler = Array.from({ length: 15 }, (_, i) => ({ scheme: "exact", network: `eip155:${900000 + i}` }));
     const named = { scheme: "exact", network: "eip155:900003" };
     const list = [...filler, { scheme: "exact", network: "eip155:900003", extra: { verifyingContract: "0xbe" } }, { scheme: "exact", network: "tail:1" }];

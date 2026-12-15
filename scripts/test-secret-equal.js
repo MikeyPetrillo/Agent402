@@ -23,6 +23,7 @@
 //      status probe token checks in server.js call secretEqual. The services
 //      (deployed on their own, outside src/) never check a raw length before
 //      timingSafeEqual and never compare a secret-named operand with ===.
+import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, dirname, relative } from "node:path";

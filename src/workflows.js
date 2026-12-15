@@ -134,8 +134,9 @@ export function workflowsPage(baseUrl, catalog = {}) {
 .wf-cta a:hover{opacity:.88}
 @media(max-width:740px){
   .wf-flow{flex-direction:column;align-items:stretch}
-  .wf-step{max-width:none;flex-direction:row;gap:var(--sp-3);justify-content:flex-start}
-  .wf-step-desc{text-align:left}
+  .wf-step{max-width:none;flex-direction:row;flex-wrap:wrap;column-gap:var(--sp-3);row-gap:0;justify-content:flex-start}
+  /* The description keeps a reading width: beside a long tool name it moves under the name instead of narrowing to a word a line. */
+  .wf-step-desc{text-align:left;flex:1 1 12em;min-width:0}
   .wf-arrow{transform:rotate(90deg);padding:var(--sp-1) 0}
 }
 `;

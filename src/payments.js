@@ -1,6 +1,6 @@
 import { pushAll } from "./spread-safe.js";
 import { isRepeatUseSlug, baseSolanaFirst } from "./repeat-use-tools.js";
-import { MAX_ACCEPTS_PER_402, CAP_DROP_FIRST, capAccepts, summarizeCapDrops, setCapDropReport, capDropReport, capDroppedLogClause } from "./accepts-cap.js";
+import { MAX_ACCEPTS_PER_402, CAP_DROP_FIRST, capAccepts, summarizeCapDrops, setCapDropReport, capDropReport, capDroppedLogClause, summarizeWithheld, setWithheldReport, withheldReport, withheldLogClause } from "./accepts-cap.js";
 import { installNetworkHintTailor, tagTailorSource } from "./network-hint.js";
 import { LNBTC_MAINNET } from "./x402-lnbtc.js";
 export { MAX_ACCEPTS_PER_402, CAP_DROP_FIRST, capAccepts };
@@ -1079,7 +1079,7 @@ function buildAcceptsForItem(item, rails, cap) {
 /** The CASHCAT accept for a route, as a list (empty while it is off or the
  *  route is not eligible: cashcatOptionFor reads the switch). */
 function cashcatAcceptsFor(item, evmCaip2, allowed, payToFor, priceOf, rails) {
-  if (rails.cashcatWithheld || !evmCaip2.includes("eip155:4663") || (allowed && !allowed.has("eip155:4663"))) return [];
+  if (!evmCaip2.includes("eip155:4663") || (allowed && !allowed.has("eip155:4663"))) return [];
   const payTo = payToFor("eip155:4663");
   if (!rails.walletAddress || String(payTo).toLowerCase() !== String(rails.walletAddress).toLowerCase()) return [];
   const opt = cashcatOptionFor(item, { payTo, basePrice: priceOf("eip155:4663", { exactEvm: true }), lastingEffect: defHasLastingEffect(item) });
@@ -1181,8 +1181,9 @@ export const UPTO_ACCEPT_JSON_BYTES = 340;
 // amount, asset, payTo, maxTimeoutSeconds and extra with the EIP-712 name and
 // version, the receiver authorizer, the withdraw delay and the minimum deposit
 // hint), with its comma, rounded up (scripts/test-batch-settlement.js reads
-// the real one). Never charged to a listing: a route whose listing leaves no
-// room for it is not offered the channel accept (batchWithheld).
+// the real one). Never charged to a listing, and never withheld for the
+// listing's room either: every route the scheme applies to offers it, and the
+// BNB and Gateway judgments below count its bytes first.
 export const BATCH_ACCEPT_JSON_BYTES = 360;
 /** An x402 extension declaration as a 402 carries it when only its `info`
  *  is read by anyone (builder-code, payment-identifier): the SDK helper's
@@ -3385,11 +3386,11 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   // exact accept and one upto accept (uptoNetworkKept: Base before Arc), and
   // offer no more upto than that.
   const uptoWithheld = new WeakSet();
-  // Routes whose 402 leaves no room for the channel accept beside their
-  // listing (batch-settlement): offered everything else, never the channel.
-  const batchWithheld = new WeakSet();
-  // Routes whose 402 leaves no room for the CASHCAT accept beside their listing.
-  const cashcatWithheld = new WeakSet();
+  // The channel (batch-settlement) and CASHCAT accepts are never withheld
+  // for a listing's room: every route they apply to offers them (2026-12-14:
+  // the budget judgment had left them off most production 402s with no word
+  // anywhere). A 402 they take past 16 accepts gives the channel up first, in
+  // the cap's stated order (CAP_DROP_FIRST, src/accepts-cap.js).
   // Routes whose 402 leaves no room for the BNB Chain accept beside their listing.
   const bnbWithheld = new WeakSet();
   // The Gateway batched networks past the default ones (GATEWAY_BUDGET_FREE_CAIP2)
@@ -3401,15 +3402,16 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   // The same list before the cap (announcedAcceptsForItem): what the route
   // announces, read only to say what the cap removes (refreshCapDrops below).
   const announcedFor = (item) => acceptsWith(item, announcedAcceptsForItem);
+  // The list the switches configure, before any judgment of a listing's
+  // room (read only to say what such a judgment withholds: refreshCapDrops).
+  const configuredFor = (item) => announcedAcceptsForItem(item, railsNow());
   const acceptsWith = (item, build) => {
     let rails = railsNow();
     if (rails.gatewayKinds instanceof Map && rails.gatewayKinds.size && gatewayExtraFit.get(item) !== GATEWAY_JUDGING && [...rails.gatewayKinds.keys()].some((c) => !GATEWAY_BUDGET_FREE_CAIP2.has(c))) {
       const fit = gatewayExtraFit.get(item);
       rails = { ...rails, gatewayKinds: new Map([...rails.gatewayKinds].filter(([c]) => GATEWAY_BUDGET_FREE_CAIP2.has(c) || (fit instanceof Set && fit.has(c)))) };
     }
-    if (batchWithheld.has(item)) { const { batchCaip2: _withheld, ...rest } = rails; rails = rest; }
     if (bnbWithheld.has(item)) rails = { ...rails, evmCaip2: rails.evmCaip2.filter((c) => c !== BNB_CAIP2) };
-    if (cashcatWithheld.has(item)) rails = { ...rails, cashcatWithheld: true };
     if (!uptoWithheld.has(item)) return build(item, rails);
     const kept = uptoNetworkKept(rails.uptoCaip2);
     return build(item, { ...rails, uptoCaip2: kept ? [kept] : [] });
@@ -3533,25 +3535,15 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
         declareGas = false;
         fitted = fitChallenge(slimmed, listingText, declareFor, undefined, fitOpts);
       }
-      // The channel accept fits beside the listing as fitted, or is not
-      // offered on this route; it never shrinks a listing.
+      // The channel and CASHCAT accepts this route offers: counted first in
+      // the judgments below, never judged themselves.
       const channelNets = batchCaip2.length ? acceptsFor(item).filter((a) => a.scheme === "batch-settlement").length : 0;
-      if (channelNets > 0) {
-        const spent = fitted.bytes + (uptoWithheld.has(item) ? 0 : uptoBytes);
-        if (spent + channelNets * BATCH_ACCEPT_JSON_BYTES > CHALLENGE_VARIABLE_MAX_BYTES) batchWithheld.add(item);
-      }
-      // The CASHCAT accept (src/cashcat-accept.js) the same way: it fits
-      // beside the listing as fitted, or this route does not offer it.
-      if (acceptsFor(item).some(isCashcatOption)) {
-        const spent = fitted.bytes + (uptoWithheld.has(item) ? 0 : uptoBytes) + (channelNets > 0 && !batchWithheld.has(item) ? channelNets * BATCH_ACCEPT_JSON_BYTES : 0);
-        if (spent + CASHCAT_ACCEPT_JSON_BYTES > CHALLENGE_VARIABLE_MAX_BYTES) cashcatWithheld.add(item);
-      }
       // The BNB Chain accept (src/bnb-rail.js) the same way, ahead of no
       // other accept's room. Judged on the configured rails, so a rail
       // restored after boot meets the same verdict.
       if (configuredRails.evm.includes(BNB_CAIP2)) {
         const extra = acceptsFor(item).some(isCashcatOption) ? CASHCAT_ACCEPT_JSON_BYTES : 0;
-        const spent = fitted.bytes + extra + (uptoWithheld.has(item) ? 0 : uptoBytes) + (channelNets > 0 && !batchWithheld.has(item) ? channelNets * BATCH_ACCEPT_JSON_BYTES : 0);
+        const spent = fitted.bytes + extra + (uptoWithheld.has(item) ? 0 : uptoBytes) + channelNets * BATCH_ACCEPT_JSON_BYTES;
         if (spent + bnbAcceptJsonBytes(bnbToken()) > CHALLENGE_VARIABLE_MAX_BYTES) bnbWithheld.add(item);
       }
       // The Gateway batched accepts past the default networks the same way,
@@ -3562,8 +3554,8 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
         const all = acceptsFor(item);
         const extras = all.filter((a) => a.extra?.name === GATEWAY_KIND_NAME && !GATEWAY_BUDGET_FREE_CAIP2.has(a.network));
         let spent = fitted.bytes + (uptoWithheld.has(item) ? 0 : uptoBytes)
-          + (channelNets > 0 && !batchWithheld.has(item) ? channelNets * BATCH_ACCEPT_JSON_BYTES : 0)
-          + (all.some(isCashcatOption) && !cashcatWithheld.has(item) ? CASHCAT_ACCEPT_JSON_BYTES : 0)
+          + channelNets * BATCH_ACCEPT_JSON_BYTES
+          + (all.some(isCashcatOption) ? CASHCAT_ACCEPT_JSON_BYTES : 0)
           + (configuredRails.evm.includes(BNB_CAIP2) && !bnbWithheld.has(item) ? bnbAcceptJsonBytes(bnbToken()) : 0);
         const fit = new Set();
         for (const a of extras) {
@@ -3689,6 +3681,15 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
       }
       const report = summarizeCapDrops(entries, { isCashcat: isCashcatOption });
       setCapDropReport(report);
+      try {
+        setWithheldReport(summarizeWithheld(entries.map(({ route, announced }) => {
+          const item = capDropRoute(route);
+          return { route, configured: configuredFor(item), announced: announced.filter((a) => !String(a?.network || "").startsWith("lnbtc:")) };
+        }), { isCashcat: isCashcatOption }));
+      } catch (e) {
+        setWithheldReport(null);
+        console.warn(`[payments] withheld: the report could not be built (${String(e?.message || e).slice(0, 160)})`);
+      }
       return report;
     } catch (e) {
       console.warn(`[payments] cap-dropped: the report could not be built (${String(e?.message || e).slice(0, 160)})`);
@@ -3699,6 +3700,8 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   {
     const report = refreshCapDrops();
     console.log(`${acceptingLine} - ${capDroppedLogClause(report, capDropNetworkName)}`);
+    const held = withheldReport();
+    if (held?.status === "withheld") console.warn(`WARNING: configured payment options are left off some 402s for the listing's room (${withheldLogClause(held, capDropNetworkName)}); /api/gateway-status acceptsWithheld reads withheld.`);
     if (report?.tail.some((r) => !r.accepted)) console.warn(`WARNING: the ${MAX_ACCEPTS_PER_402}-accept cap cuts accepts beyond its drop order from some 402s (${capDroppedLogClause({ ...report, byOrder: [], tail: report.tail.filter((r) => !r.accepted) }, capDropNetworkName)}); /api/gateway-status capDropped reads tail-cut.`);
   }
 

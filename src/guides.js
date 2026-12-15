@@ -3707,7 +3707,7 @@ route by default (each request quoted from its body, from
 $${TIERS["v1-chat-metered"].price}); \`--flat\` keeps the flat tiers:
 
 \`\`\`bash
-openclaw plugins install agent402-model-provider
+openclaw plugins install npm:agent402-model-provider
 npm i @x402/fetch @x402/evm viem                 # wallet payment (optional peers; skip with a credits key)
 npx agent402-model-provider setup --write        # no key? with the wallet packages present it generates a wallet and prints the address to fund
 openclaw gateway restart

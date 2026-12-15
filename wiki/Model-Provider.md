@@ -9,7 +9,7 @@ Source and full reference: [openclaw/README.md](https://github.com/MikeyPetrillo
 ## Install
 
 ```bash
-openclaw plugins install agent402-model-provider
+openclaw plugins install npm:agent402-model-provider
 npm i @x402/fetch @x402/evm viem                 # wallet payment (optional peers; skip with a credits key)
 npx agent402-model-provider setup --write
 openclaw gateway restart

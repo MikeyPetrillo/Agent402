@@ -174,11 +174,11 @@ is charged without the answer (the charge is recorded as owed and reviewed for a
 | `POST /v1/{nano,auto,pro,premium}/responses`, `POST /v1/responses` | tier price | the **OpenAI Responses wire** on every tier (function tools only, no server state) |
 | `POST /v1/{nano,auto,pro,premium,metered}/gemini`, `POST /v1/gemini` | tier price | the **Gemini generateContent wire** on every tier (contents, systemInstruction, generationConfig, function declarations); also answers `/v1beta/models/<model>:generateContent` |
 | `POST /v1/embeddings` | $0.002 | OpenAI embeddings, batch up to 64 inputs: an identical repeat from the payer that paid for it is **free** (deterministic output, cache default-on; scope below) |
-| `POST /v1/rerank` | $0.002 | Cohere-compatible rerank (`{query, documents[], top_n}`), up to 50 documents, cache default-on (scope below) |
+| `POST /v1/rerank` | $0.002 | Cohere-compatible rerank of up to 50 documents (`{query, documents[], top_n}`), cache default-on (scope below) |
 | `POST /v1/images/generations` | $0.08 | image generation (FLUX.2 Pro, 1024x1024 PNG): OpenAI images wire, inline base64 out |
 | `POST /v1/images/fast` | $0.02 | budget text-to-image, same OpenAI images wire, about two seconds a picture |
 | `POST /v1/images/pro` | $0.05 | higher-fidelity text-to-image, one picture a call |
-| `POST /v1/images/edits` | $0.02 | edit an image with a prompt, OpenAI `images.edit` wire: one to four PNG or JPEG references in, one JPEG out |
+| `POST /v1/images/edits` | $0.02 | edit an image with a prompt on the OpenAI `images.edit` wire: one to four PNG or JPEG references in, one JPEG out |
 | `POST /v1/pro/images/edits` | $0.06 | higher-fidelity image edit (model-backed), same `images.edit` wire: one to four references in, one JPEG out from one model with no failover, for a series that keeps one character or style |
 | `POST /v1/videos/generations` | $0.25 | text-to-video: one 720p clip, MP4 inline base64, 16:9 (default) or 9:16, or 1:1, 4:3, 3:4, 3:2 or 2:3 from the second model; 4 silent seconds unless the body sets `seconds` (4 to 10) or `audio: true`, each priced per second and quoted in the 402 |
 | `POST /v1/videos/clip` | $0.25 | the default text-to-video clip (4 silent seconds, 720p) at a fixed price, paid over x402 on an EVM chain |

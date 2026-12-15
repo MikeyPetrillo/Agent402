@@ -12,6 +12,7 @@
 //   node scripts/gateway-withdraw.js                       # dry run, all Gateway domains we sell on
 //   node scripts/gateway-withdraw.js --from arc --to base  # move the Arc-domain balance to Base
 //   node scripts/gateway-withdraw.js --from base --amount 12.5 --recipient 0x... --execute
+//   node scripts/gateway-withdraw.js --address 0x...       # read only: balances and the plan, no key
 //
 // Flags: --from <network> (source domain, a name GATEWAY_WITHDRAW_NETWORK_NAMES lists:
 // arc, base, polygon, arbitrum, and the retired optimism, avalanche, sei; default: every
@@ -23,6 +24,10 @@
 // unless --allow-external-recipient is given, and the dry run says which),
 // --max-fee <usd> (the ceiling the burn intent carries; below),
 // --expiry-blocks <n> (the burn intent's validity window, below), --execute.
+//
+// Read only: --address <0x address> reads that depositor's Gateway balances
+// and prints the plan the dry run would, with no key at all: GATEWAY_SELLER_KEY
+// is not read (set or not), and --execute is refused, since only the key signs.
 //
 // Fee: Gateway takes its fee from the source balance on top of the value
 // withdrawn, up to the burn intent's maxFee, so a transfer of the whole
@@ -189,13 +194,22 @@ async function withdraw({ argv, env, fetchImpl, log, error }) {
   const expiryBlocks = /^[0-9]{1,9}$/.test(String(expiryRaw)) ? BigInt(expiryRaw) : -1n;
   if (expiryBlocks < MIN_EXPIRY_BLOCKS || expiryBlocks > MAX_EXPIRY_BLOCKS) { error(`--expiry-blocks must be a whole number from ${MIN_EXPIRY_BLOCKS} to ${MAX_EXPIRY_BLOCKS}`); return 2; }
 
-  const key = String(env.GATEWAY_SELLER_KEY || "").trim();
-  if (!/^0x[0-9a-fA-F]{64}$/.test(key)) {
-    error("GATEWAY_SELLER_KEY (the treasury's private key, 0x + 64 hex) must be set in this shell. It is never printed.");
-    return 2;
+  // Read only (--address): a public address, no key read, nothing signed.
+  const addressFlag = flag("address");
+  let account = null, seller;
+  if (addressFlag != null) {
+    if (!/^0x[0-9a-fA-F]{40}$/.test(addressFlag)) { error("--address must be a 0x address (the Gateway depositor to read)"); return 2; }
+    if (execute) { error("--address reads balances only: --execute needs GATEWAY_SELLER_KEY to sign, so drop --address to withdraw"); return 2; }
+    seller = addressFlag;
+  } else {
+    const key = String(env.GATEWAY_SELLER_KEY || "").trim();
+    if (!/^0x[0-9a-fA-F]{64}$/.test(key)) {
+      error("GATEWAY_SELLER_KEY (the treasury's private key, 0x + 64 hex) must be set in this shell to withdraw, or pass --address <0x address> to read balances with no key. It is never printed.");
+      return 2;
+    }
+    account = privateKeyToAccount(key);
+    seller = account.address;
   }
-  const account = privateKeyToAccount(key);
-  const seller = account.address;
   const recipient = flag("recipient") || seller;
   if (!/^0x[0-9a-fA-F]{40}$/.test(recipient)) { error("--recipient must be a 0x address"); return 2; }
   // The recipient is one of our own wallets (the seller address itself, or
@@ -256,6 +270,7 @@ async function withdraw({ argv, env, fetchImpl, log, error }) {
   if (!plans.length) { log("nothing to withdraw"); return 0; }
   log(`recipient ${recipient}: ${recipientKind}`);
   for (const p of plans) log(`plan: ${p.amountUsd} USDC from the ${p.source} domain to ${recipient} on ${p.dest} (max fee ${maxFeeUsd} USDC; the intent expires at ${p.source} block ${p.burnIntent.maxBlockHeight}, ${expiryBlocks} blocks past ${p.head})`);
+  if (!account) { log("read only (--address): no key was read and nothing was signed"); return 0; }
   if (!execute) { log("dry run: pass --execute to sign the burn intent, fetch the attestation and mint on the destination chain"); return 0; }
 
   const bigintJson = (_k, v) => (typeof v === "bigint" ? v.toString() : v);

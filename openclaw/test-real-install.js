@@ -197,7 +197,7 @@ try {
 
   // 3b. What a user actually runs: the PUBLISHED package from the npm registry
   // by name, into a separate state dir (the archive install above is this
-  // commit's code; this one is what `openclaw plugins install agent402-model-provider`
+  // commit's code; this one is what `openclaw plugins install npm:agent402-model-provider`
   // gives a user today). It must load and earn the same verdict as the archive
   // install: the provenance notice is the host's word on every outside plugin,
   // not an artifact of installing from a tgz. A TTY user answers two y/N
@@ -217,12 +217,22 @@ try {
   const released = latest.status === 0 && /^\d+\.\d+\.\d+$/.test(latest.out.trim());
   const pub = released || !earlier ? ownName : earlier;
   if (pub !== ownName) console.log(`note - ${ownName} has no release on npm yet; the registry installs use ${pub}, the name its current release is under`);
-  const registryInstalls = [[pub, bareSource], ...(bareSource === "npm" ? [] : [[`npm:${pub}`, "npm"]])];
+  // The install line every page and README publishes is `npm:<pkg>` (it means
+  // npm on every host), so it is proven on every host. On a ClawHub-default
+  // host the bare name is tried as well; whether ClawHub shows the package at
+  // all is the listing check's to page (scripts/outside-listings-check.js,
+  // clawhub:absent), so a hidden listing is noted here, never read as the
+  // plugin failing to load. Any other bare-name failure still fails.
+  const registryInstalls = [[`npm:${pub}`, "npm"], ...(bareSource === "npm" ? [] : [[pub, bareSource]])];
   for (const [spec, source] of registryInstalls) {
     const regHome = join(work, `home-registry-${source}`);
     await sh("mkdir", ["-p", regHome]);
     const regEnv = { ...env, HOME: regHome, OPENCLAW_STATE_DIR: regHome, OPENCLAW_CONFIG_PATH: join(regHome, "openclaw.json"), AGENT402_OPENCLAW_HOME: regHome };
     const ri = await sh(oc, ["plugins", "install", spec, "--force", ...CONSENT], { env: regEnv, cwd: regHome });
+    if (source === "clawhub" && ri.status !== 0 && /Package not found on ClawHub/i.test(ri.out)) {
+      console.log(`note - ClawHub does not show ${pub} (a hidden or withdrawn listing): the bare-name install leg is skipped; the outside listings check pages clawhub:absent`);
+      continue;
+    }
     ok(ri.status === 0 && /Installed plugin: agent402/.test(ri.out), `openclaw plugins install ${spec} (${source}) installs (exit ${ri.status}: ${ri.out.trim().replace(/\s+/g, " ").slice(-300)})`);
     const rinsp = await sh(oc, ["plugins", "inspect", "agent402"], { env: regEnv });
     ok(/Status: (loaded|enabled)/.test(rinsp.out) && /text-inference: agent402/.test(rinsp.out), `${source} install inspects loaded with text-inference (${rinsp.out.trim().replace(/\s+/g, " ").slice(0, 300)})`);

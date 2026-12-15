@@ -76,6 +76,7 @@ export const STATUS_FIELD_WORDS = Object.freeze({
   creditsGuards: { status: ["ok", "attention"] },
   capDropped: { status: ["off", "none", "by-order", "tail-cut"] },
   railWatch: { status: ["off", "ok", "dropped", "unread", "unknown"] },
+  acceptsWithheld: { status: ["off", "none", "withheld"] },
   lightning: { status: ["ok", "starting", "attention", "unavailable", "unknown"] },
   lightningRate: { status: ["fresh", "stale", "unknown"] },
   lightningBalance: { status: ["ok", "sweep_due", "unknown"] },
@@ -202,6 +203,7 @@ export const STATUS_WORD_LEGEND = Object.freeze({
   dropped: "Something configured is left out for now because what it depends on does not confirm it; it is checked again on a schedule and returns once confirmed.",
   unread: "The last scheduled check could reach none of the services it reads, so nothing was changed.",
   "tail-cut": "A full payment challenge leaves out options past our stated order; we are looking at it, and the network lists mark the ones left out.",
+  withheld: "Some payment options switched on here are left off some routes' payment challenges to keep the challenge small; every other way to pay is offered.",
   unconfirmed: "A renewal's payment is not yet confirmed; it is not sent again.",
   high: "Today's spend passed the level that alerts us; every call is still served.",
   unanswered: "An upstream did not answer for several callers within our limit.",
@@ -222,6 +224,9 @@ export const FIELD_WORD_LEGEND = Object.freeze({
     ok: "Every configured payment network is offered, and its settlers are checked again on a schedule.",
     dropped: "A configured payment network is left out of the offer because no settler confirms it now; it rejoins once one does, with no restart.",
     unread: "The last scheduled check of the settlers could reach none of them, so the offer was left as it was.",
+  }),
+  acceptsWithheld: Object.freeze({
+    none: "Every payment option switched on here is offered on every route it applies to.",
   }),
   refundsOwed: Object.freeze({
     overdue: "A refund we owe is past the point at which we review it and close to the review time the failed-call sentence promises; it is reviewed before that time passes.",

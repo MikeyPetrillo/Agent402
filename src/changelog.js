@@ -515,6 +515,36 @@ const ENTRIES = [
     ],
   },
   {
+    date: "2026-12-14",
+    title: "CASHCAT on every flat route",
+    shownWhen: cashcatAcceptOn,
+    items: [
+      "Payments: On a server that sets `ROBINHOOD_CASHCAT_ACCEPT=on`, the CASHCAT accept is offered on every flat route, beside the Lightning entry; it was left off most routes' 402s for the listing's room.",
+    ],
+  },
+  {
+    date: "2026-12-14",
+    title: "Job results, answer freshness, install line",
+    items: [
+      "API: A job or MCP task that makes a video or an image keeps the whole answer for its buyer: a record holds up to the route's largest answer (a clip of up to 48 MB, a 10-second clip with sound included, or an image up to 4096 pixels a side, an `upscale` included) instead of the 8 MB other results keep, and a clip larger than that is refused before the answer is made, so it is never charged.",
+      "API: A paid job result that still cannot be stored ends failed with the payment named: `charged: true`, `refundOwed: true`, the `transaction` and the `refundStatusUrl` where the refund and its transaction show, the fields a failed call settled first carries.",
+      "API: Web answer: a call that sends `freshness` gets `freshness: { requested, applied: false, appliedBy }` in its answer, since the answer's search takes no date filter; search and search-news apply it.",
+      "Payments: The Base payment channel is offered on every route it applies to; it was left off most routes' 402s for the listing's room. A 402 past 16 payment options gives up the Base channel first, while Base's exact and upto accepts stay. `/api/gateway-status` adds `acceptsWithheld` (none or withheld): a payment option switched on and left off a route reads withheld, and the boot log names it.",
+      "Operations: `JOB_LARGE_RESULT_BUDGET_MB` (default 1024) bounds the memory those large results take in one process: each run reserves what its own input can make (an image asking for `upscale`, the resampled size), and a run that would pass it is refused before payment with Retry-After. On the state database such a record is written and read under the large-row limit for its size.",
+      "Operations: The 402 Index sync also cleans up our listings there: a listing whose description states a chain count gets the catalog's own description, and listings of retired routes, of routes no longer listed are removed through the domain claim, and so are the listings we submitted there of routes we do not list in outside directories, only on the workflow's `remove` input or the repo variable `INDEX402_REMOVE` (a plan otherwise), at most `INDEX402_REMOVE_MAX` (default 100) a run, each removal read back.",
+      "Operations: `scripts/gateway-withdraw.js --address <0x...>` reads the Gateway balances of a public address with no key: nothing is signed, and `--execute` is refused in that mode.",
+      "Packages: agent402-client 0.15.2: the default `maxResponseBytes` is 128 MB, above the largest answer the catalog makes, so a paid video or upscaled image is never refused after its payment.",
+      "Docs: The OpenClaw install line names the npm package (`openclaw plugins install npm:agent402-model-provider`), which installs on every OpenClaw host, and the outside listings check pages when the ClawHub listing cannot be found.",
+    ],
+  },
+  {
+    date: "2026-12-14",
+    title: "Line wraps",
+    items: [
+      "Site: The speech, docs, marketplace, skills, revenue and how-to-pay pages, and the docs tables, lay out every line with no stray last word, lone card, split label or short line at each measured width, and the wrap guard's baseline is empty.",
+    ],
+  },
+  {
     date: "2026-12-13",
     title: "UK company register",
     shownWhen: companiesHouseEnabled,
@@ -2890,7 +2920,7 @@ const ENTRIES = [
     items: [
       "Tools: weather-probability gives the chance that a day's high, low, mean temperature, rain total or peak wind meets a threshold or falls in a range, as the share of up to 82 ensemble forecast members (ECMWF IFS and NOAA GEFS), with each model's count and the spread, for any place up to 15 days ahead: all 82 reach about 13 days ahead, and the last days answer from the 31 NOAA GEFS members, with the model left out named in the answer. weather-market-brackets takes the brackets of a weather market and the price the caller holds for each and returns each bracket's forecast probability with that price beside it, and weather-market-board does the same for many cities on one date (13 large US cities by default, or up to 20 the caller names). The caller supplies every bracket and price: the tools read no market feed, compare nothing and give no rating or recommendation, and each answer says the figures are raw model output, not calibrated to a station.",
       "Tools: place-lookup resolves a city, town, region or postal-code name to coordinates, country, region, timezone, population and postcodes worldwide (place names, not street addresses) and credits GeoNames; weather-current, weather-daily, weather-hourly, weather-history and weather-air-quality take a place name in place of lat and lon and echo the place they resolved to, and lat and lon still win when given.",
-      "Tools: weather-window finds the stretches of hours in the next 1 to 16 days that meet the caller's limits on rain chance, rain amount, wind, gusts, temperature and daylight, weather-thresholds checks up to 8 rules against the hourly forecast, and five calculators run on the free proof-of-work tier with no data source behind them: sun-times, heat-index-calc, aqi-calc, degree-days-calc and wmo-weather-code.",
+      "Tools: weather-window finds the stretches of hours in the next 1 to 16 days that meet the caller's limits on rain chance, rain amount, wind, gusts, temperature and daylight, weather-thresholds checks up to 8 rules against the hourly forecast, and five calculators run on the free proof-of-work tier with no data source behind them: degree-days-calc, heat-index-calc, wmo-weather-code, sun-times and aqi-calc.",
       "Tools: geocode, reverse-geocode and place-search are retired and answer 410, and name none: place-lookup finds places (cities, towns, regions and postal codes), not street addresses, and nothing live turns coordinates into an address or searches points of interest. exa-search, exa-answer and exa-contents are retired and answer 410 naming search, answer and extract. `/api/gateway-status` no longer carries exaSpend or exaAllowance.",
       "Tools: the global weather tools and place-lookup answer a repeated identical request from a short-lived cache (ten minutes for forecasts, a day for places).",
       "Packs: skill-trip-planner and skill-location-intel run on place-lookup and the worldwide daily forecast: location-intel takes a place name in place of an address, adds the US county and state for a US place and drops its nearby-places step, trip-planner resolves stops by name and forecasts any stop in the world, and each pack's price follows its new parts, so both cost more.",

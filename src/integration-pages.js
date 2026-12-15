@@ -800,9 +800,9 @@ npx agent402-tollbooth   # testnet dry run; for mainnet, drop TOLLBOOTH_NETWORK 
     formerly: "agent402-openclaw",
     dir: "openclaw",
     what: "An OpenClaw plugin that adds Agent402 as a model provider: the routed `auto` model and every model the gateway lists, priced per call. A loopback proxy pays Agent402 and forwards, so OpenClaw only ever sees a local OpenAI-compatible URL. The same key or wallet reaches the tool catalog.",
-    install: "openclaw plugins install agent402-model-provider",
+    install: "openclaw plugins install npm:agent402-model-provider",
     lang: "bash",
-    example: `openclaw plugins install agent402-model-provider
+    example: `openclaw plugins install npm:agent402-model-provider
 npx agent402-model-provider setup --write   # no key? it creates a wallet and prints the address to fund
 openclaw gateway restart`,
     walletExample: `# ${CREDITS_ON ? `pay by ${creditsPayShort()} instead: buy a credits pack, then` : "already hold a credits key? use it instead of a wallet"}

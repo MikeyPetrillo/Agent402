@@ -30,7 +30,10 @@ const TOC = [
 ];
 
 const chip = (t) => `<span style="display:inline-block;padding:var(--sp-1) var(--sp-2);border:1px solid var(--hairline);border-radius:var(--radius);background:var(--chip-bg);${mono}font-size:var(--fs-sm);color:var(--ink);white-space:nowrap;">${esc(t)}</span>`;
-const table = (cols, rows) => sharedTable(cols, rows, "sp-scroll");
+const table = (cols, rows, scrollClass = "sp-scroll") => sharedTable(cols, rows, scrollClass);
+// A chain of models, one a line in the order they are tried: each name is a
+// whole line, so a cell never ends on one stray name or a lone arrow.
+const chainList = (models) => `<span class="sp-chain">${models.map((m, i) => `<span>${i ? "→ " : ""}<code style="${mono}font-size:var(--fs-sm);color:var(--ink);">${esc(m.split("/").pop())}</code></span>`).join("")}</span>`;
 const tdMono = (t, style = "") => td(`<span style="${mono}font-size:var(--fs-sm);color:var(--ink);">${t}</span>`, `white-space:nowrap;${style}`);
 const tdPrice = (t) => td(`<span style="${mono}font-size:var(--fs-sm);color:var(--accent);font-variant-numeric:tabular-nums;">${esc(t)}</span>`, "white-space:nowrap;");
 const routeLink = (def) => `<a href="/tools/${esc(def.slug)}" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">${esc(def.route)}</a>`;
@@ -118,7 +121,14 @@ export function speechPage(baseUrl, catalog = null) {
   const extraCss = `
 .sp-scroll{overflow-x:auto;max-width:100%;margin:0 0 var(--sp-5)}
 .sp-scroll table{min-width:640px}
+.sp-scroll.sp-fit table{min-width:0}
 @media (max-width:900px){.sp-2col{grid-template-columns:minmax(0,1fr)!important}}
+.sp-chain{display:block}
+.sp-chain>span{display:block;white-space:nowrap}
+/* A run of chips: whole chips in a balanced line box, so a row that wraps splits evenly and never ends on one chip. */
+.sp-chips{display:block;text-wrap:balance}
+.sp-chips>span{display:inline-block;white-space:nowrap;margin:0 var(--sp-2) var(--sp-2) 0}
+.sp-chips>span:last-child{margin-right:0}
 `;
 
   const tocHtml = TOC.map(([href, label]) =>
@@ -131,7 +141,7 @@ export function speechPage(baseUrl, catalog = null) {
     ${crumbs.nav}
     <div class="sp-2col" style="display:grid;grid-template-columns:1.1fr .9fr;gap:var(--sp-8);align-items:start;">
       <div>
-        <div class="ml-meta" style="display:flex;flex-wrap:wrap;gap:var(--sp-2);margin-bottom:var(--sp-4h);"><span>${chip("model-backed")}</span><span>${chip("pay per call")}</span><span>${chip("x402 or MPP")}</span></div>
+        <div class="sp-chips" style="margin-bottom:var(--sp-3);"><span>${chip("model-backed")}</span><span>${chip("pay per call")}</span><span>${chip("x402 or MPP")}</span></div>
         <h1 class="ml-h1-display">Speech: <span style="color:var(--accent);">text to voice</span>, voice to text</h1>
         <p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 var(--sp-3);"><strong style="color:var(--ink);font-weight:700;">Every tool on this page runs a speech model and is marked model-backed in the catalog.</strong> Send text and get audio back in the format you ask for; send audio and get a transcript, with speaker labels and word times when you want them.</p>
 <p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0;">No API key and no account: each call is paid on its own 402 over ${link("/what-is-x402", "x402")} or ${link("/what-is-mpp", "MPP")}.</p>
@@ -175,16 +185,16 @@ ${section("voices", `
   ${eyebrow("02 / VOICES AND FORMATS")}
   ${h2("Ten standard names, and a longer list.")}
   ${p(`The ${VOICES.size} standard voice names work on every tier. On ${listAnd(ttsRows.filter((r) => r.tier.provider === "elevenlabs").map((r) => code(r.def.route.split(" ")[1])))} each name is its own voice, listed here; on the lite tier each maps to the nearest voice of its model and the answer names it.`)}
-  <div class="sp-2col" style="display:grid;grid-template-columns:1fr 1fr;gap:var(--sp-6);align-items:start;max-width:820px;">
+  <div class="sp-2col" style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--sp-6);align-items:start;max-width:820px;">
     <div>
-      ${table(["standard name", "speaks as"], voiceRows)}
+      ${table(["standard name", "speaks as"], voiceRows, "sp-scroll sp-fit")}
     </div>
     <div>
       <div style="${mono}font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin:0 0 var(--sp-3);">${ELEVENLABS_VOICES.size} named voices</div>
-      <div class="ml-meta" style="display:flex;flex-wrap:wrap;gap:var(--sp-2);margin:0 0 var(--sp-4h);">${namedVoices.map((v) => `<span>${chip(v)}</span>`).join("")}</div>
+      <div class="sp-chips" style="margin:0 0 var(--sp-3);">${namedVoices.map((v) => `<span>${chip(v)}</span>`).join("")}</div>
       <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-4h);">Name one directly as ${code("voice")}. On ${ttsRows.find((r) => r.def.slug === "tts-hd") ? code(ttsRows.find((r) => r.def.slug === "tts-hd").def.route.split(" ")[1]) : "the HD tier"}, inline audio tags such as ${code("[whispering]")} are read as delivery cues.</p>
       <div style="${mono}font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin:0 0 var(--sp-3);">formats</div>
-      <div class="ml-meta" style="display:flex;flex-wrap:wrap;gap:var(--sp-2);margin:0 0 var(--sp-3);">${[...FORMATS].map((f) => `<span>${chip(f)}</span>`).join("")}</div>
+      <div class="sp-chips" style="margin:0 0 var(--sp-1);">${[...FORMATS].map((f) => `<span>${chip(f)}</span>`).join("")}</div>
       <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0;">${code("mp3")} is the default. The lite tier serves ${esc(listAnd([...LITE_FORMATS]))} only, and asks for another format with a 400 that names the tiers that serve it, never a silent downgrade.</p>
     </div>
   </div>
@@ -198,8 +208,8 @@ ${section("fallback", `
     const c = chainOf(def.slug);
     return row([
       tdMono(routeLink(live)),
-      td(`<span class="ml-codelist">${c.links.map((m) => `<code style="${mono}font-size:var(--fs-sm);color:var(--ink);">${esc(m.split("/").pop())}</code>`).join(" → ")}</span>`),
-      td(c.backups.length ? `<span class="ml-codelist">${c.backups.map((m) => `<code style="${mono}font-size:var(--fs-sm);color:var(--ink);">${esc(m.split("/").pop())}</code>`).join(" → ")}</span>` : "none: one model at one price, and an upstream failure is an error, not charged on x402"),
+      td(chainList(c.links)),
+      td(c.backups.length ? chainList(c.backups) : "none: one model at one price, and an upstream failure is an error, not charged on x402"),
     ]);
   }).join(""))}
   ${p(`<strong style="color:var(--ink);font-weight:700;">One paid call is at most one generation.</strong> A link is skipped only after a failure that could not have been billed: a throttle, a server error, or a connection that never opened. A timeout or an empty answer may already have been generated, so it ends the call with an error instead of a second attempt (not charged on x402). ${SETTLE_FIRST_SENTENCE} The whole walk, backups included, runs inside ${Math.round(TTS_DEADLINE_MS / 1000)} seconds.`)}

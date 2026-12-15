@@ -796,7 +796,7 @@ if (stateDbEnabled()) decideLedger();
 import { settlePreferenceMiddleware } from "./settle-preference.js";
 import { fromUsdOf } from "./quoted-from.js";
 import { setCapDropLnbtcRoutes, capDropNetworkName } from "./payments.js";
-import { capDroppedStatus } from "./accepts-cap.js";
+import { capDroppedStatus, acceptsWithheldStatus } from "./accepts-cap.js";
 import { svmSplitStatus, NETWORKS as PAY_NETWORKS, priceForNetwork, buildPaymentMiddleware, enabledNetworks, isIdentityBoundRoute, railStatus, railWatchStatus, gatewayBatchedRailStatus, onRailRestored, circlePendingStatus, circlePendingBookForOperator, lateSettleBookForOperator, robinhoodOrderView, robinhoodSettlerStatus, publicBazaarOf, facilitatorSupportReport, facilitatorsByNetworkPublic, setComputePayablePaths, parseNetworkPremiums, paymentRailsLive, payToOverridesForItem, gatewayPendingStatus, gatewayPendingBookForOperator } from "./payments.js";
 import { GATEWAY_WIRE, gatewayBalanceStatus, gatewayOfferPublic, gatewayOfferNetworkNames, gatewayOfferedOn, isGatewayBatchedRequest } from "./gateway-nanopayments.js";
 import { isGatewayWire, isGatewayPendingAnswer } from "./gateway-wire.js";
@@ -5573,6 +5573,11 @@ app.get("/api/gateway-status", async (req, res) => {
     // on a schedule; a configured rail one lists rejoins the offer, an offered
     // rail none confirms leaves it. ok / dropped / unread / off; one word.
     railWatch: statusWord(railWatchStatus),
+    // Configured payment options a route's 402 leaves off for its listing's
+    // room (src/accepts-cap.js summarizeWithheld): none / withheld / off (no
+    // paywall). One word publicly; the operator view names the kinds and
+    // their route counts.
+    acceptsWithheld: statusWord(acceptsWithheldStatus, { full, nameOf: capDropNetworkName }),
     // Form inbox retention (src/form-inbox.js): operator view only; stale
     // while inboxes are stored and no sweep finished in three sweep periods.
     // The blocking-domains record (src/blocking-domains.js): operator view
@@ -10976,7 +10981,7 @@ const bookAsyncChargedFailure = async ({ slug, receipt, priceUsd, requestId = nu
   } catch { return false; /* recording a debt must never break the serving path */ }
 };
 const asyncJobStore = createTaskStore({
-  dir: taskDataDir("async-jobs"), label: "async-jobs",
+  dir: taskDataDir("async-jobs"), label: "async-jobs", origin: BASE_URL,
   chargeOf: creditsRunChargeOf(_credits),
   onChargedFailure: bookAsyncChargedFailure,
 });

@@ -1630,7 +1630,7 @@ function* marketPageAllSteps(baseUrl, { snapshot, leaderboardSnap, economySnap, 
   <h2 style="font-size:var(--fs-xl);font-weight:700;margin:var(--sp-7) 0 var(--sp-1);border-bottom:1px solid var(--hairline);padding-bottom:var(--sp-2);">Markets by chain</h2>
   <p style="font-size:var(--fs-sm);color:var(--faint);margin:var(--sp-2) 0 var(--sp-4);">every rail has its own market page - a seller appears under every chain it accepts, so these do not sum to a distinct total</p>
   <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:0;border:1px solid var(--hairline);">${chainGridHtml}</div>
-  <p style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-top:var(--sp-3);">The Smart Order Router can buy from outside sellers on ${esc(routerChainsProse(routerChains))}, paying on the chain you paid us on, and relays the result.</p>`;
+  <p style="font-size:var(--fs-sm);line-height:1.55;color:var(--faint);margin-top:var(--sp-3);">The Smart Order Router can buy from outside sellers on ${esc(routerChainsProse(routerChains))}, paying on the chain you paid us on, and relays the result.</p>`;
 
   const routerAndMethodSection = `
   <div class="ml-pair ml-grid ml-grid-2" style="margin-top:var(--sp-7);">
