@@ -13,9 +13,11 @@
 //     when every character is a digit;
 //   - no column types for the rows: nothing read, columnTypesRead false;
 //   - the type read: sent only after an answered query with integer text,
-//     inside the call's budget, reading no rows; kept per query text; its
-//     failure serves the rows as sent; the lean tier sends the same one
-//     read and no more;
+//     inside the call's budget, reading no rows; kept per query text; when
+//     it fails or runs out of time the call answers 503 with Retry-After,
+//     uncharged (never integers as text in place of numbers); a WITH query,
+//     two subquery levels or a spent budget serve the rows as sent; the lean
+//     tier sends the same one read and no more;
 //   - the v1 routes' answers to the same replies unchanged, field for field;
 //   - the catalog entries (onchain-sql-v2 at onchain-sql's price,
 //     onchain-sql-lean-v2 at its own price for a query and a type read, wallet-only, metered,
@@ -101,7 +103,7 @@ globalThis.fetch = async (url, init = {}) => {
   const q = String(JSON.parse(init.body || "{}").sql || "");
   sent.push(q);
   if (!isTypeRead(q)) return data(q);
-  if (typeof types === "function") return types(q);
+  if (typeof types === "function") return types(q, init);
   // The aliases name the keys by position, in the order the read lists them.
   const names = [...q.matchAll(/toTypeName\((?:anyLast\()?`((?:[^`]|``)*)`\)?\) AS (agent402_type_\d+)/g)].map((m) => [m[2], m[1].replace(/``/g, "`")]);
   return J(200, { metadata: { cached: false, rowCount: 1 }, result: [Object.fromEntries(names.map(([alias, k]) => [alias, types[k]]))] });
@@ -138,24 +140,65 @@ ok(kit.SQL_LEAN_V2_TYPE_READS === 1 && sent.length === 2 && !isTypeRead(sent[0])
 sent = [];
 const b2again = await lean2(SQL);
 ok(b2again.rows[0].txs === 123456 && b2again.columnTypesRead === true && sent.length === 1, `onchain-sql-lean-v2: the same query again reads its kept types, one query sent (${sent.length})`);
+// A refused type read: 503 with Retry-After, uncharged, the reason named.
+const isTypeRefusal = (e) => e?.statusCode === 503 && e.columnTypesUnread === true && e.shed === true && e.charged === false && Number.isInteger(e.retryAfter) && e.retryAfter === kit.SQL_TYPE_READ_RETRY_AFTER_S && /column types could not be read/.test(e.message) && /Nothing was charged/.test(e.message);
 fresh(); types = () => J(503, { errorMessage: "unavailable" });
-const b2failed = await lean2(SQL);
-ok(b2failed.rows[0].txs === "123456" && b2failed.columnTypesRead === false && b2failed.integerColumns.length === 0 && sent.length === 2, `onchain-sql-lean-v2: a failed type read serves the rows as sent and sends nothing more (${sent.length} sent)`);
+const b2failed = await lean2(SQL).catch((x) => x);
+ok(isTypeRefusal(b2failed) && sent.length === 2, `onchain-sql-lean-v2: a failed type read answers 503 with Retry-After, uncharged, and sends nothing more (${b2failed?.statusCode}, ${sent.length} sent)`);
 fresh(); data = () => J(422, { errorMessage: "Syntax error" });
 const b2refused = await lean2(SQL).catch((x) => x);
 ok(b2refused?.statusCode === 422 && sent.length === 1, `onchain-sql-lean-v2: a refused buyer query sends no type read (${sent.length} sent)`);
+// The documented exceptions sit side by side in the v2 descriptions: what
+// cannot take a type read, a spent budget (onchain-sql-v2's alone: the lean
+// tier always holds its one type read) and the 503 for a failed one.
+{
+  const full = def("onchain-sql-v2").description, lean = def("onchain-sql-lean-v2").description;
+  const NEST = "a WITH query or two subquery levels serves the rows as sent with columnTypesRead false.";
+  const SPENT = "A call that uses its whole query budget, such as a solana.instructions day walk, may return integer columns as text with columnTypesRead false.";
+  const REFUSED = "A failed or timed-out type read answers 503 with Retry-After and is not charged";
+  ok(full.includes(`${NEST} ${REFUSED}`) && full.includes(SPENT) && full.indexOf(SPENT) > full.indexOf(REFUSED), "onchain-sql-v2's description states the WITH and nesting exception, the 503 for a failed type read, and the spent-budget exception beside them");
+  ok(lean.includes(`${NEST} ${REFUSED}`) && !lean.includes(SPENT) && !/spent (?:query )?budget/.test(lean), "onchain-sql-lean-v2's description states the WITH and nesting exception and the 503, and no spent-budget exception it never meets");
+}
 ok(def("onchain-sql-lean-v2").description.includes("one more query inside the call's query budget") && def("onchain-sql-v2").description.includes("one more query inside the call's query budget") && !/sends no query beyond its one/.test(def("onchain-sql-lean-v2").description), "both v2 descriptions say the column types are read with one more query");
 
-// The type read fails: the answer is served as the service sent it.
+// The type read fails: the call answers 503 with Retry-After before
+// settlement (uncharged), never the rows with integers as text.
 for (const [label, reply] of [["refused 422", () => J(422, { errorMessage: "Unknown function toTypeName" })], ["a 503", () => J(503, { errorMessage: "unavailable" })], ["missing a column", () => J(200, { result: [{ agent402_type_0: "UInt64" }] })], ["no rows", () => J(200, { result: [] })]]) {
   fresh(); types = reply;
-  const f = await v2(SQL);
-  ok(f.rows[0].txs === "123456" && f.columnTypesRead === false && f.integerColumns.length === 0 && f.complete === true && sent.length === 2, `onchain-sql-v2: a type read ${label} serves the rows as sent, columnTypesRead false`);
+  const f = await v2(SQL).catch((x) => x);
+  ok(isTypeRefusal(f) && sent.length === 2, `onchain-sql-v2: a type read ${label} answers 503 with Retry-After, uncharged (${f?.statusCode}, ${sent.length} sent)`);
+}
+{
+  const { toolErrorFields } = await import("../src/tool-error-fields.js");
+  fresh(); types = () => J(503, { errorMessage: "unavailable" });
+  const f = await v2(SQL).catch((x) => x);
+  const fields = toolErrorFields(f);
+  ok(fields.reason === "column_types_unread" && fields.retryAfterSeconds === kit.SQL_TYPE_READ_RETRY_AFTER_S && fields.charged === false, `the refusal's answer names its reason, Retry-After and charged false (${JSON.stringify(fields)})`);
+  const busy = toolErrorFields(Object.assign(new Error("x"), { statusCode: 503, retryAfter: 5 }));
+  ok(!("reason" in busy), "control: another 503 names no column_types_unread reason");
 }
 fresh(); types = () => J(422, { errorMessage: "nope" });
-await v2(SQL); sent = []; types = TYPES;
+await v2(SQL).catch(() => null); sent = []; types = TYPES;
 const retried = await v2(SQL);
-ok(retried.rows[0].txs === 123456 && sent.length === 2, "a failed type read is not kept: the next call reads the types");
+ok(retried.rows[0].txs === 123456 && retried.columnTypesRead === true && sent.length === 2, "a failed type read is not kept: the next call reads the types and answers numbers");
+
+// The type read runs out of time: a reply slower than its bound, or no time
+// left in the call for one. Both refuse 503, uncharged.
+{
+  // A reply that comes after 3 s unless the read's own signal ends it first.
+  fresh(); types = (q, init) => new Promise((resolve, reject) => {
+    const t = setTimeout(() => resolve(J(200, { result: [{ agent402_type_0: "UInt64", agent402_type_1: "UInt128", agent402_type_2: "String" }] })), 3_000);
+    init?.signal?.addEventListener("abort", () => { clearTimeout(t); reject(init.signal.reason ?? new DOMException("aborted", "AbortError")); }, { once: true });
+  });
+  const { withBudgetCeiling, OPTIONAL_READ_FLOOR_MS } = await import("../src/upstream-deadline.js");
+  // A run ceiling caps the handler's own budget: it leaves the type read
+  // just over its 1 s floor, so the slow reply runs past its bound.
+  const slow = await withBudgetCeiling(OPTIONAL_READ_FLOOR_MS + 1_500, () => v2(SQL)).catch((x) => x);
+  ok(isTypeRefusal(slow) && sent.length === 2, `onchain-sql-v2: a type read past its time bound answers 503 with Retry-After, uncharged (${slow?.statusCode}, ${sent.length} sent)`);
+  fresh();
+  const noTime = await withBudgetCeiling(OPTIONAL_READ_FLOOR_MS + 200, () => v2(SQL)).catch((x) => x);
+  ok(isTypeRefusal(noTime) && sent.length === 1, `onchain-sql-v2: no time left for the type read answers 503 with Retry-After, uncharged, and sends no type read (${noTime?.statusCode}, ${sent.length} sent)`);
+}
 
 // No integer-looking text in the rows: nothing to read, no second query.
 fresh(); data = () => J(200, { result: [{ hash: "0xab", n: 5 }] });

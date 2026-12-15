@@ -393,7 +393,7 @@ const ENTRIES = [
     date: "2026-12-15",
     title: "Onchain SQL v2 reads its column types",
     items: [
-      "Tools: onchain-sql-v2 gives integer columns such as a count as JSON numbers on the live query service, which sends rows without column types: when a row holds integer-looking text it reads the column types with one more query inside the call's query budget, and keeps them per query text for 6 hours; a failed type read serves the rows as sent with columnTypesRead false.",
+      "Tools: onchain-sql-v2 gives integer columns such as a count as JSON numbers on the live query service, which sends rows without column types: when a row holds integer-looking text it reads the column types with one more query inside the call's query budget, and keeps them per query text for 6 hours. A type read that fails or runs out of time answers 503 with Retry-After and reason column_types_unread, and is not charged, so integers never come back as text in place of numbers; a WITH query, a query nested two levels deep or a spent query budget serves the rows as sent with columnTypesRead false.",
       "Tools: onchain-sql-lean-v2 now returns typed columns too: it reads the column types with the same one type read, and costs $0.030 a call (was $0.015).",
     ],
   },

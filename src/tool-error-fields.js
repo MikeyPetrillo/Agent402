@@ -96,6 +96,9 @@ export function toolErrorFields(err) {
     // mark a catalog sweep grades by its own read of the tool's declared
     // source (scripts/lib/upstream-outage.js markedOutageVerdict).
     ...(err?.sourceOutage === true && [502, 503, 504].includes(Number(err?.statusCode)) ? { sourceOutage: true } : {}),
+    // A v2 onchain-sql answer whose due column type read did not come back
+    // (src/tools/cdp-kit.js typeReadRefusal): retry after Retry-After.
+    ...(err?.columnTypesUnread === true && Number(err?.statusCode) === 503 ? { reason: "column_types_unread" } : {}),
     // A model its company does not serve in the buyer's place (src/provider-regions.js).
     ...(err?.providerRegion === true && Number(err?.statusCode) === 403 ? { reason: "provider_region" } : {}),
     // A buyer's own upstream key the upstream refused (src/upstream-key.js).

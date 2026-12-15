@@ -547,7 +547,10 @@ const SQL_V1_LEAN_TEXT = "Integer columns of 64 bits or wider (counts, sums of i
 const SQL_V2_NUMBERS = "Integer columns the query service types as integers (counts, sums of integers, block numbers) come back as JSON numbers, named in integerColumns; a column holding any value too large for an exact JSON number (past 2^53-1) comes back as exact text in every row and is named in integersAsText. Columns the service types as text, such as value, transaction hashes and addresses, stay text.";
 // How the v2 routes learn the column types (the query service answers rows
 // only), in the words the descriptions use.
-const SQL_V2_TYPE_READ = "The query service sends rows without column types, so when a row holds integer-looking text the column types are read with one more query inside the call's query budget (no rows read where the query nests no subquery); a WITH query, a query nested two levels deep, a spent budget or a failed type read serves the rows as the service sent them with columnTypesRead false.";
+const SQL_V2_TYPE_READ = "The query service sends rows without column types, so when a row holds integer-looking text one more query inside the call's query budget reads them (no rows read where the query nests no subquery); a WITH query or two subquery levels serves the rows as sent with columnTypesRead false. A failed or timed-out type read answers 503 with Retry-After and is not charged (a Tempo push payment is final before the call and is booked as owed).";
+// onchain-sql-v2's own exception (the lean tier always holds its one type
+// read): a call that spent its query budget has no query left for one.
+const SQL_V2_BUDGET_EXCEPTION = "A call that uses its whole query budget, such as a solana.instructions day walk, may return integer columns as text with columnTypesRead false.";
 // The column types of one query text are kept this long (sqlColumnTypes).
 const SQL_TYPE_CACHE_HOURS = 6;
 export const SQL_TYPE_CACHE_MS = SQL_TYPE_CACHE_HOURS * 60 * 60 * 1000;
@@ -1832,8 +1835,14 @@ export function numberedSqlAnswer(answer, schemas) {
 // and the first row where it nests one (the service allows two levels). It
 // is sent inside the call's query budget, after the buyer's query answered
 // (never for a refused one), under the same send pacer and in-flight cap,
-// bounded in time so the served answer is never put at risk, and its failure
-// only leaves columnTypesRead false. Nothing is inferred from values: a
+// bounded in time so the served answer is never put at risk. A type read
+// that was due and did not come back (its reply failed, or the call's time,
+// an in-flight place or the caller ran out before it could be sent) refuses
+// the call 503 before settlement (typeReadRefusal): the route never sends
+// integers as text in place of numbers. A type read that cannot be written
+// (a WITH query, two subquery levels) or has no query left in the call's
+// budget (a day walk, a recovery run) leaves columnTypesRead false: the same
+// query takes the same path. Nothing is inferred from values: a
 // column the service types as String stays text whatever its digits.
 // The types of one query text are kept for SQL_TYPE_CACHE_MS (set with the
 // description text), so a polled query reads them once.
@@ -1884,18 +1893,21 @@ export function sqlTypeQuery(sql, keys) {
 async function sqlColumnTypes(sql, rows, call, { send }) {
   const keys = sqlRowKeys(rows);
   const q = sqlTypeQuery(sql, keys);
-  if (!q) return null;
+  if (!q) { call.typeRead = "unwritable"; return null; }
   const digest = createHash("sha256").update(q).digest("hex");
   const kept = sqlTypeCache.get(digest);
   if (kept && Date.now() - kept.at < SQL_TYPE_CACHE_MS) { call.typeRead = "kept"; return kept.columns; }
   if (kept) sqlTypeCache.delete(digest);
   const queries = call.queries;
-  if (!send || call.own || !queries || queries.left() <= 0 || !sqlHasIntegerText(rows)) return null;
-  if (queries.callerGone?.()) return null;
+  if (!sqlHasIntegerText(rows)) { call.typeRead = "unneeded"; return null; }
+  if (!send || call.own || !queries) return null;
+  if (queries.left() <= 0) { call.typeRead = "spent"; return null; }
+  // From here the type read is due: a miss below refuses the call (typeReadRefusal).
+  if (queries.callerGone?.()) { call.typeRead = "late"; return null; }
   const budget = currentBudget();
   const ms = Math.floor(Math.min(SQL_TYPE_READ_MS, budget ? budget.remaining() - OPTIONAL_READ_FLOOR_MS : SQL_TYPE_READ_MS));
-  if (!(ms >= 1000)) return null;
-  if (!(await takeBuyerPlace(Math.min(ms, slotWaitMs())))) return null;
+  if (!(ms >= 1000)) { call.typeRead = "late"; return null; }
+  if (!(await takeBuyerPlace(Math.min(ms, slotWaitMs())))) { call.typeRead = "late"; return null; }
   let res;
   try {
     call.typeRead = "sent";
@@ -1917,6 +1929,24 @@ async function sqlColumnTypes(sql, rows, call, { send }) {
   call.typeRead = "read";
   return columns;
 }
+// The refusal of a call whose due type read did not come back (it failed,
+// or time, an in-flight place or the caller ran out first): 503 with
+// Retry-After, before settlement, so it is never charged on a rail that
+// settles after the call (charged: false; a payment final before the call
+// is booked owed by its rail, src/tool-error-fields.js). It refuses an
+// optional second read after the buyer's query answered, so it is counted
+// as shed, not as a tool failure (src/tool-failure-monitor.js); the type
+// read's own upstream failure is counted on the upstream lane by the egress
+// meter, and the reason field (column_types_unread) names it to the caller.
+const SQL_TYPE_READ_MISSES = new Set(["failed", "late"]);
+export const SQL_TYPE_READ_RETRY_AFTER_S = 5;
+function typeReadRefusal(queries) {
+  const e = bad(`This answer's column types could not be read, so its integer columns cannot be given as JSON numbers; send the query again after Retry-After.${notChargedHere()}`, 503);
+  e.retryAfter = SQL_TYPE_READ_RETRY_AFTER_S;
+  e.shed = true;
+  e.columnTypesUnread = true;
+  return unchargedFields(e, queries);
+}
 /** A SQL run whose answer reads integer columns as numbers. `typeReads` is
  *  how many type reads the call may send past what its run's budget holds
  *  (null: the run's own budget decides). */
@@ -1928,6 +1958,7 @@ function numberedSqlRun(run, { typeReads = null } = {}) {
       if (typeReads != null && call.queries) call.queries.max = call.queries.sent + typeReads;
       const columns = await sqlColumnTypes(String(input?.sql ?? ""), answer.rows, call, { send: typeReads !== 0 });
       if (columns) schemas = [...(schemas || []), columns];
+      else if (SQL_TYPE_READ_MISSES.has(call.typeRead)) throw typeReadRefusal(call.queries);
     }
     return numberedSqlAnswer(answer, schemas);
   };
@@ -2192,7 +2223,7 @@ export const CDP_TOOLS = [
     category: "wallet",
     price: "$0.030",
     description:
-      `Version 2 of onchain-sql: the same read-only SQL over indexed, decoded Base and Solana data, with integer columns given as JSON numbers. ${SQL_V2_NUMBERS} ${SQL_V2_TYPE_READ} Tables: base.events, base.transactions, base.blocks, base.decoded_user_operations, base.transaction_attributions and solana.instructions (filter it by block_time). ClickHouse-dialect SELECTs, up to 1,000 rows per call (a larger result is cut at 1,000 and says so). ${SQL_WINDOW_SENTENCE} ${SQL_WALK_CHARGE}`,
+      `Version 2 of onchain-sql: the same read-only SQL over indexed, decoded Base and Solana data, with integer columns given as JSON numbers. ${SQL_V2_NUMBERS} ${SQL_V2_TYPE_READ} ${SQL_V2_BUDGET_EXCEPTION} Tables: base.events, base.transactions, base.blocks, base.decoded_user_operations, base.transaction_attributions and solana.instructions (filter it by block_time). ClickHouse-dialect SELECTs, up to 1,000 rows per call (a larger result is cut at 1,000 and says so). ${SQL_WINDOW_SENTENCE} ${SQL_WALK_CHARGE}`,
     pageSummary:
       `Version 2 of onchain-sql: the same read-only SQL over decoded Base and Solana data, with integer columns such as counts given as JSON numbers. A column holding a value too large for an exact JSON number comes back as exact text in every row and is named in integersAsText; text columns such as value stay text. Up to 1,000 rows per call; a long solana.instructions row select is read a day at a time. ${SQL_WALK_CHARGE_SHORT}`,
     tags: [...SHARED_TAGS, "sql", "analytics", "onchain-data", "base", "events", "clickhouse", "data-science", "solana", "instructions", "v2"],
