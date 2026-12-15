@@ -15,6 +15,7 @@ import { creditsConnectorOn, creditsSalesEnabled } from "./credits-sales.js";
 import { mppSessionOfferPublic } from "./mpp-sessions.js";
 import { mppLightningEnabled, x402LnbtcEnabled, l402Enabled, lightningMinPriceUsd } from "./lightning-config.js";
 import { usdText } from "./lightning-pay-copy.js";
+import { receiptsServed } from "./receipt-signing.js";
 import { ATTRIBUTIONS, OPEN_METEO_SITE_URL, CC_BY_4_URL, GEONAMES_SITE_URL } from "./data-attribution.js";
 
 // A data credit as HTML: the source and licence names link their pages.
@@ -375,7 +376,8 @@ export const BLOG_POSTS = [
   {
     slug: "pay-in-bitcoin-over-lightning",
     // Names three wires, so it is shown only while all three are on; the floor
-    // is the live Lightning setting (src/lightning-config.js), never typed.
+    // is the live Lightning setting (src/lightning-config.js), never typed. The
+    // signed-receipt clause reads receiptsServed() (src/receipt-signing.js).
     shownWhen: () => mppLightningEnabled() && x402LnbtcEnabled() && l402Enabled(),
     get metaDescription() { return `Our own tools priced ${usdText(lightningMinPriceUsd())} or more now take bitcoin in sats over Lightning, on three wires: MPP's lightning method, x402 exact on lnbtc, and L402.`; },
     date: "2026-12-15",
@@ -386,7 +388,7 @@ export const BLOG_POSTS = [
 
 <p>What you need: a Lightning wallet your client can pay invoices from. The 402 carries the invoice; your client pays it and sends the request again with the proof.</p>
 
-<p>Prices are the list prices, converted to whole sats at the current rate, and a successful direct call carries the same signed receipt.</p>
+<p>Prices are the list prices, converted to whole sats at the current rate${receiptsServed() ? ", and a successful direct call carries the same signed receipt" : ""}.</p>
 
 <p>How to pay, and which routes take sats: <a href="/lightning">agent402.tools/lightning</a>.</p>`;
     },
