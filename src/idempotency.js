@@ -457,17 +457,17 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
       if (typeof sig !== "string" || !sig) return;
       let rec = { [UNCONFIRMED]: 1, body: a.body, receipt: typeof a.receipt === "string" ? a.receipt : null, sig };
       const capped = req[CAPPED];
-      let bytes = 0;
+      let bytes = 0, text = null;
       if (replays && answer !== undefined && capped && typeof capped === "object") {
         let call = null;
         try { call = callDigestOf(req); } catch { call = null; }
         const withAnswer = call ? { ...rec, capped: { answer, payment: capped, call } } : rec;
-        try { bytes = Buffer.byteLength(JSON.stringify(withAnswer), "utf8"); } catch { bytes = 0; }
+        try { text = JSON.stringify(withAnswer); bytes = Buffer.byteLength(text, "utf8"); } catch { bytes = 0; }
         if (bytes && bytes <= keptMaxOf(req)) rec = withAnswer;
       }
-      if (rec.capped === undefined) { try { bytes = Buffer.byteLength(JSON.stringify(rec), "utf8"); } catch { bytes = 0; } }
+      if (rec.capped === undefined) { try { text = JSON.stringify(rec); bytes = Buffer.byteLength(text, "utf8"); } catch { bytes = 0; } }
       if (!bytes || bytes > keptMaxOf(req)) return;
-      store.set(uKey, rec, bytes, { ttlMs: unconfirmedReplayMs(a.validBefore) }).catch(() => {});
+      store.set(uKey, rec, bytes, { ttlMs: unconfirmedReplayMs(a.validBefore), text }).catch(() => {});
     };
     responseOnce(res, "finish", keep);
     responseOnce(res, "close", keep);
@@ -764,23 +764,24 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
       const paid = Boolean(paymentHeaderOf(req)) || req.creditsSettled === true || req.tempoSettled === true;
       if (!freeMode && !paid && !powVerified) return;
       const stored = storedFormOf(captured, charged, keptHeadersOf(res));
-      let bytes = 0;
-      try { bytes = Buffer.byteLength(JSON.stringify(stored), "utf8"); } catch { bytes = 0; }
+      // Serialized once: the measure and a large answer's file share the text.
+      let bytes = 0, text = null;
+      try { text = JSON.stringify(stored); bytes = Buffer.byteLength(text, "utf8"); } catch { bytes = 0; }
       if (!bytes || bytes > keptMaxOf(req)) return;
       stored0 = true;
       storedCharged = Boolean(charged);
-      pendingSet = store.set(key, stored, bytes).catch(() => {});
+      pendingSet = store.set(key, stored, bytes, { text }).catch(() => {});
     };
     chargedLaterOf.set(req, (charged) => {
       if (!committed) { lateCharged = charged; return true; }
       if (!stored0 || storedCharged) return false;
       const wrapped = wrapStored(captured, charged, keptHeadersOf(res));
-      let bytes = 0;
-      try { bytes = Buffer.byteLength(JSON.stringify(wrapped), "utf8"); } catch { bytes = 0; }
+      let bytes = 0, text = null;
+      try { text = JSON.stringify(wrapped); bytes = Buffer.byteLength(text, "utf8"); } catch { bytes = 0; }
       if (!bytes || bytes > keptMaxOf(req)) return false;
       storedCharged = true;
       // After the first write, never before it, so the charged form is the one kept.
-      pendingSet = Promise.resolve(pendingSet).catch(() => {}).then(() => store.set(key, wrapped, bytes)).catch(() => {});
+      pendingSet = Promise.resolve(pendingSet).catch(() => {}).then(() => store.set(key, wrapped, bytes, { text })).catch(() => {});
       return true;
     });
     responseOn(res, "finish", () => { commit(); releaseClaim(); });

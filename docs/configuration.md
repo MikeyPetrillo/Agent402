@@ -657,7 +657,7 @@ holds it.
 | `IDEM_INFLIGHT_MAX_MS` | Idem inflight maximum, in milliseconds. |  | `src/idempotency-store.js` |
 | `IDEM_LARGE_DIR` | Directory for replay answers past the inline bound, kept by reference (default under the data root). |  | `src/idempotency-large.js` |
 | `IDEM_LARGE_DISK_MAX_MB` | Most megabytes of large replay answers kept on disk at once (default 2048). |  | `src/idempotency-large.js` |
-| `IDEM_LARGE_MEMORY_MAX_MB` | Most megabytes of large replay answers being written or read at once (default 256). |  | `src/idempotency-large.js` |
+| `IDEM_LARGE_MEMORY_MAX_MB` | Most megabytes of large replay answers being written or read at once (default 96, one answer at the replay bound). |  | `src/idempotency-large.js` |
 | `IDEM_TTL_MS` | Idem lifetime, in milliseconds. |  | `src/idempotency-store.js` |
 
 ## INDEX
@@ -720,7 +720,7 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `JOB_LARGE_RESULT_BUDGET_MB` | Megabytes one process reserves, together, for job and task results larger than the default record size (a generated video or image kept for its buyer; default 1024): a run reserves the largest answer its own input can make (an image tier's upscale the resampled size), and one that would pass it is refused before payment with Retry-After, never dropped after it (src/job-result-ceiling.js). |  | `src/changelog.js`, `src/job-result-ceiling.js` |
+| `JOB_LARGE_RESULT_BUDGET_MB` | Megabytes one process reserves, together, for job and task results larger than the default record size (a generated video or image kept for its buyer; default 1024): a run reserves three times the largest answer its own input can make (an image tier's upscale the resampled size), the copies a finished record holds in memory while it is stored, and one that would pass it is refused before payment with Retry-After, never dropped after it (src/job-result-ceiling.js). |  | `src/changelog.js`, `src/job-result-ceiling.js` |
 | `JOB_NOTIFY` | Job-done notices (on, exactly; off by default): an async job or MCP task may name an optional https URL for one signed POST, and a job paid with a prepaid credits key may ask for one plain message to the email on that balance (no other address), when it ends (src/job-notify.js); either is held in memory until sent or the job expires. |  | `src/job-notify.js` |
 | `JOB_NOTIFY_STOPS_DIR` | Directory for the job-done email stop list, one file per stopped address's keyed hash (never an address), when no state database is configured; memory when unset (src/job-notify-stops.js). With a state database each stop is one row in its records table. |  | `src/job-notify-stops.js` |
 | `JOB_READ_MEMORY_MAX_MB` | Megabytes one process holds, together, for reads of finished job and task results of 1 MiB or more (GET /api/jobs/:id and the connector's tasks/get; default 512): a read reserves its result's size until its answer, written in slices, is sent, and a read that finds it spent answers 503 with Retry-After, the result kept for the next poll (src/job-read-budget.js). |  | `src/job-read-budget.js` |

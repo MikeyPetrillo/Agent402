@@ -34,7 +34,7 @@ import { bootServer } from "./lib/boot-server.js";
 const dir = mkdtempSync(join(tmpdir(), "job-ceiling-"));
 process.env.REFUND_DB_DIR = dir;
 process.env.SALES_LEDGER_DB = join(dir, "sales.db");
-process.env.JOB_LARGE_RESULT_BUDGET_MB = "200";
+process.env.JOB_LARGE_RESULT_BUDGET_MB = "1024";
 const { createTaskStore, TASK_MAX_RESULT_DEFAULT_BYTES, taskRetentionPublic } = await import("../src/mcp-tasks.js");
 const { publicJob } = await import("../src/async-jobs.js");
 const C = await import("../src/job-result-ceiling.js");
@@ -146,27 +146,51 @@ const paid = refundLookup(TX);
 ok(paid.status === "paid" && paid.refundTx === RF && /basescan\.org\/tx\//.test(paid.refundTxUrl || ""), `the lookup then shows the refund transaction (${paid.status}, ${paid.refundTx})`);
 
 // ---- 4. the memory budget ---------------------------------------------------------
-const per = C.jobResultReserveBytes("v1-videos");
+// A run reserves three copies of its record: a finished record is held more
+// than once while it is stored (measured: a 91 MB record, 364 MB of heap).
+ok(C.JOB_RESULT_HEAP_MULTIPLE === 3 && C.JOB_LARGE_RESULT_BUDGET_DEFAULT_MB === 1024, `a run reserves ${C.JOB_RESULT_HEAP_MULTIPLE}x its record from a ${C.JOB_LARGE_RESULT_BUDGET_DEFAULT_MB} MB budget`);
+for (const [slug, input] of [["v1-videos", {}], ["v1-images-fast", {}], ["v1-images-fast", { upscale: 4 }], ["image-gen-premium", {}]]) {
+  const r = C.reserveJobResult(slug, input);
+  ok(C.jobResultReserved() === 3 * C.jobResultReserveBytes(slug, input) && C.jobResultHeapBytes(slug, input) === C.jobResultReserved(), `${slug}${input.upscale ? " x" + input.upscale : ""}: the reservation is three times the record (${(C.jobResultReserved() / 1048576).toFixed(1)} MB)`);
+  r();
+}
+// The heap these bounds allow, against the old-space ceiling the service runs
+// under (Dockerfile NODE_OPTIONS --max-old-space-size=6144). Steady heap
+// measured 3.36 GB; a record peaks at 4 copies (one more than reserved); the
+// replay store's large bytes in flight are held about three times (file
+// text, parsed answer, response string).
+{
+  const { IDEM_LARGE_MEMORY_DEFAULT_MB } = await import("../src/idempotency-large.js");
+  const OLD_SPACE_MB = 6144, STEADY_MB = 3.36 * 1024, PEAK_COPIES = 4, REPLAY_COPIES = 3;
+  const largestRun = Math.max(...["v1-videos", "v1-images-fast", "image-gen-premium"].map((s) => C.jobResultHeapBytes(s, { upscale: 4 }))) / 1048576;
+  const jobsMb = Math.max(C.JOB_LARGE_RESULT_BUDGET_DEFAULT_MB, largestRun) * PEAK_COPIES / C.JOB_RESULT_HEAP_MULTIPLE;
+  const total = STEADY_MB + jobsMb + IDEM_LARGE_MEMORY_DEFAULT_MB * REPLAY_COPIES;
+  ok(IDEM_LARGE_MEMORY_DEFAULT_MB === 96, `the replay store's large bytes in flight default to ${IDEM_LARGE_MEMORY_DEFAULT_MB} MB`);
+  ok(total < OLD_SPACE_MB, `steady ${STEADY_MB.toFixed(0)} + job results ${jobsMb.toFixed(0)} + replay ${IDEM_LARGE_MEMORY_DEFAULT_MB * REPLAY_COPIES} = ${total.toFixed(0)} MB, under the ${OLD_SPACE_MB} MB old space`);
+  const before = STEADY_MB + C.JOB_LARGE_RESULT_BUDGET_DEFAULT_MB * PEAK_COPIES + 256 * REPLAY_COPIES;
+  ok(before > OLD_SPACE_MB, `control: the earlier bounds (one copy reserved, 256 MB replay) allowed ${before.toFixed(0)} MB, past it`);
+}
+const per = C.jobResultHeapBytes("v1-videos");
 const held = [];
 for (let i = 0; i < 10; i++) { const r = C.reserveJobResult("v1-videos"); if (!r) break; held.push(r); }
-ok(held.length === Math.max(1, Math.floor(200 * 1048576 / per)) && C.reserveJobResult("v1-videos") === null, `the budget admits ${held.length} large answers at once and refuses the next`);
+ok(held.length === Math.max(1, Math.floor(1024 * 1048576 / per)) && C.reserveJobResult("v1-videos") === null, `the budget admits ${held.length} large answers at once and refuses the next`);
 ok(typeof C.reserveJobResult("research-pro") === "function", "a route at the default size reserves nothing and is never refused");
 held[0](); held[0]();
 const again = C.reserveJobResult("v1-videos");
 ok(typeof again === "function" && C.reserveJobResult("v1-videos") === null, "a release gives back exactly one place, however often it is called");
 // An image run reserves what its own input can make: one that asks for no
 // upscale fits where an upscaled one does not.
-ok(C.reserveJobResult("v1-images-fast", { upscale: 4 }) === null || C.jobResultReserved() <= 200 * 1048576, "the budget is never passed");
+ok(C.reserveJobResult("v1-images-fast", { upscale: 4 }) === null || C.jobResultReserved() <= 1024 * 1048576, "the budget is never passed");
 for (const r of [again, ...held.slice(1)]) r();
 ok(C.jobResultReserved() === 0, "every place is given back once its runs end");
 const imgs = [];
 for (let i = 0; i < 20; i++) { const r = C.reserveJobResult("v1-images-fast", {}); if (!r) break; imgs.push(r); }
 const ups = [];
 for (let i = 0; i < 20; i++) { const r = C.reserveJobResult("v1-images-fast", { upscale: 4 }); if (!r) break; ups.push(r); }
-ok(imgs.length === Math.floor(200 * 1048576 / C.jobResultReserveBytes("v1-images-fast", {})) && imgs.length > 2, `image runs without upscale are admitted by their own size (${imgs.length} at once)`);
+ok(imgs.length === Math.floor(1024 * 1048576 / C.jobResultHeapBytes("v1-images-fast", {})) && imgs.length > 2, `image runs without upscale are admitted by their own size (${imgs.length} at once)`);
 for (const r of imgs) r();
 for (let i = 0; i < 20; i++) { const r = C.reserveJobResult("v1-images-fast", { upscale: 4 }); if (!r) break; ups.push(r); }
-ok(ups.length === Math.floor(200 * 1048576 / C.jobResultReserveBytes("v1-images-fast", { upscale: 4 })), `upscaled runs are admitted by the upscaled size (${ups.length} at once)`);
+ok(ups.length === Math.max(1, Math.floor(1024 * 1048576 / C.jobResultHeapBytes("v1-images-fast", { upscale: 4 }))), `upscaled runs are admitted by the upscaled size (${ups.length} at once)`);
 for (const r of ups) r();
 
 // ---- 5. every media route at its documented maximum ------------------------------
