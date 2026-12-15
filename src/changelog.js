@@ -122,6 +122,22 @@ const ENTRIES = [
   },
   {
     date: "2026-12-14",
+    title: "Card offer in the API document",
+    shownWhen: () => Boolean(mppMethodsSummary().stripe),
+    items: [
+      "API: On a server that takes cards over MPP, `/openapi.json` decides a route's card offer on the card price its challenge carries at the route's lowest quote (a route priced per request has the card fee in it), so the two routes whose 402 offered a card it did not list now list it, and no 402 offers a card on a route that buys from an outside seller, which the card gate refuses.",
+    ],
+  },
+  {
+    date: "2026-12-14",
+    title: "Lightning price in the API document",
+    shownWhen: lightningAnyEnabled,
+    items: [
+      "API: On a server with Lightning payments on, `/openapi.json` states a fixed-price route's Lightning offer with `amount: null` and the route's dollar price in `amountUsd`, and names the method in the route's `protocols`: the 402's invoice is that price in whole sats at the BTC/USD rate when it is issued, rounded up. The offer used to read the dollar price as whole sats, `\"0\"` on most routes. The flat chat routes priced by model, whose 402 already offered Lightning, now list it too.",
+    ],
+  },
+  {
+    date: "2026-12-14",
     title: "Refused payments say why; the router tries the next seller",
     items: [
       "API: A Solana payment refused before any facilitator is asked, because its transaction names a fee payer this server does not offer, now answers with `reason: fee_payer_not_offered`, `retry: rebuild-payment` and a sentence saying nothing was charged, instead of reading as a payment that matched no requirement.",

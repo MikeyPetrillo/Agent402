@@ -36,6 +36,9 @@ export function lightningDiscoveryInfo() {
   if (!mppLightningEnabled()) return null;
   return { minUsd: lightningMinPriceUsd(), network: lightningNetwork(), currency: "sat" };
 }
+/** What a published Lightning offer says of its amount: the invoice is the
+ *  route's dollar price in whole sats at the rate of the moment, rounded up. */
+export const LIGHTNING_OFFER_DESCRIPTION = "Bitcoin over Lightning, paid before the tool runs: the 402's invoice is amountUsd in whole sats at the BTC/USD rate when it is issued, rounded up";
 /** True when a route's 402 carries the lightning challenge (src/lightning-rail.js lightningOfferRefusal). */
 export function lightningOfferedFor(item = {}) {
   const ln = lightningDiscoveryInfo();
@@ -57,9 +60,17 @@ export function visaCliMppSentence() {
   return t && t.currencies.some((c) => String(c).toLowerCase() === TEMPO_OUSD_ADDRESS.toLowerCase()) ? VISA_CLI_MPP_SENTENCE : "";
 }
 
+// The card price rule (server.js cardPriceFromQuote: def, quote -> card USD),
+// registered at boot so the published card offer is decided on the price the
+// card challenge carries. Unset (an offline caller), the list price is read.
+let cardPricer = null;
+export function setCardPricer(fn) { cardPricer = typeof fn === "function" ? fn : null; }
+
 /** Ordered MPP offers for one route, as its 402 would list them.
  *  item: { priceUsd, identityBound, longRunning }. Each entry:
- *  { method, intent, currency, decimals, chainId?, description }. */
+ *  { method, intent, currency, decimals, chainId?, atRate?, description }.
+ *  `atRate`: the amount is set per 402 at an exchange rate (Lightning), so a
+ *  document states it in dollars, never as a fixed amount in `currency`. */
 export function mppOffersFor(item = {}) {
   const out = [];
   const tempo = tempoOfferedFor(item) ? tempoDiscoveryInfo() : null;
@@ -72,11 +83,20 @@ export function mppOffersFor(item = {}) {
     out.push({ method: "evm", intent: "charge", currency: r.currency, decimals: 6, chainId: r.chainId, rail: r.name, description: `${r.asset} on ${r.name}` });
   }
   const stripe = stripeDiscoveryInfo();
-  if (stripe && !item.identityBound && Number(item.priceUsd) >= stripe.minUsd) {
+  // The card challenge's own test (src/mpp-stripe.js appender and gate): the
+  // card price (a quoted route's floor with the card fee in it, through the
+  // pricer server.js registers), never an identity-bound route or one that
+  // buys from an outside seller.
+  const cardUsd = item.def && cardPricer ? Number(cardPricer(item.def, Number(item.priceUsd))) : Number(item.priceUsd);
+  if (stripe && !item.identityBound && !item.paysThirdParty && cardUsd >= stripe.minUsd) {
     out.push({ method: "stripe", intent: "charge", currency: "usd", decimals: 2, rail: "card", description: "Card via Stripe" });
   }
   if (lightningOfferedFor(item)) {
-    out.push({ method: "lightning", intent: "charge", currency: "sat", decimals: 0, rail: "Lightning", description: "Bitcoin over Lightning, in sats, paid before the tool runs" });
+    // Priced in dollars and invoiced in sats at the rate read when each 402 is
+    // issued (src/lightning-rail.js mintLightningOffer), so no document states
+    // a fixed sat amount: `atRate` tells a publisher to give the dollar price
+    // (amountUsd) and leave `amount` null, never the dollar price read as sats.
+    out.push({ method: "lightning", intent: "charge", currency: "sat", decimals: 0, atRate: true, rail: "Lightning", description: LIGHTNING_OFFER_DESCRIPTION });
   }
   // MPP sessions (src/mpp-sessions.js), last as in the 402, where the caller
   // passes the catalog definition (`def`) the route's eligibility is read from.

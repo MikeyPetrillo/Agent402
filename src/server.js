@@ -261,12 +261,18 @@ function meteredTwinDefOf(slug) {
 // whose def sets cardOffer: false gets no card price, so neither the
 // stripe/charge challenge nor the Stripe gate prices it.
 const CARD_FEE_RATE = 0.029, CARD_FEE_FIXED_USD = 0.30;
-function cardPriceUsd(def, req) {
+/** The card price for a quote `q` on `def`: the one rule the card challenge,
+ *  the card gate and the published offer (src/mpp-offers.js) price by. */
+function cardPriceFromQuote(def, q) {
   if (def?.cardOffer === false) return 0;
-  const q = quotedPriceUsd(def, req);
   if (typeof def?.quote !== "function" || !(q > 0)) return q;
   return Math.ceil(((q + CARD_FEE_FIXED_USD) / (1 - CARD_FEE_RATE)) * 100) / 100;
 }
+function cardPriceUsd(def, req) {
+  if (def?.cardOffer === false) return 0;
+  return cardPriceFromQuote(def, quotedPriceUsd(def, req));
+}
+setCardPricer(cardPriceFromQuote);
 // A paid response the buyer never received because they hung up before any
 // byte was sent, AFTER the rail had already settled it (src/hangup-settlement.js).
 // A rail declines to settle such a request only while it holds a granted
@@ -718,7 +724,7 @@ import { connectorWires } from "./connector-pay.js";
 import { serviceManifest, reliabilityReport, settlementFacilitatorsPublic } from "./discovery.js";
 import { initOwnershipProofs, ownershipProofsServed } from "./ownership-proofs.js";
 import { applyHeroLeads } from "./hero-descriptions.js";
-import { mppMethodsSummary } from "./mpp-offers.js";
+import { mppMethodsSummary, setCardPricer } from "./mpp-offers.js";
 import { meteredSkip } from "./metered-slugs.js";
 import { runSelfCheck, createSelfCheckRoute } from "./selfcheck.js";
 import { installEgressMeter, egressReport, setEgressOutcomeObserver } from "./egress-meter.js";
@@ -11716,7 +11722,9 @@ if (!FREE_MODE) {
       if (!def || upstreamKeyApplies(req, def)) return null;
       const priceUsd = cardPriceUsd(def, req);
       if (!priceUsd) return null;
-      return { priceUsd, description: def.name, identityBound: isIdentityBoundRoute(def), longRunning: isLongRunningSlug(def.slug) };
+      // paysThirdParty as the card gate reads it, so the 402 never offers a
+      // card challenge the gate would refuse (an outside seller's purchase).
+      return { priceUsd, description: def.name, identityBound: isIdentityBoundRoute(def), paysThirdParty: paysThirdParty(def), longRunning: isLongRunningSlug(def.slug) };
     },
   });
   if (stripeAppender) app.use(stripeAppender);

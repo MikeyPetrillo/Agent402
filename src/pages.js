@@ -1324,7 +1324,10 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
     // also accepted; stripe only at or above the card minimum; nothing when a
     // method is switched off). The prose clause and x-payment-info both read it.
     const toolPriceUsd = Number(String(tool.price ?? "").replace(/[^0-9.]/g, "")) || 0;
-    const mppOffers = mppOffersFor({ priceUsd: toolPriceUsd, identityBound: tool.identityBound, longRunning: tool.longRunning, slug: tool.slug, paysThirdParty: paysThirdParty(tool), metered: tool.quoteRange != null || typeof tool.quote === "function", def: tool });
+    // `metered` is the rail's own test (server.js lightningPriceFor: a route
+    // quoted from its body); a flat route priced by model has a quoteRange
+    // and is not metered, and its 402 offers Lightning at the request's price.
+    const mppOffers = mppOffersFor({ priceUsd: toolPriceUsd, identityBound: tool.identityBound, longRunning: tool.longRunning, slug: tool.slug, paysThirdParty: paysThirdParty(tool), metered: typeof tool.quote === "function", def: tool });
     const mppRails = mppRailsPhrase(mppOffers);
     const op = {
       operationId: `${tool.slug}${method === "GET" ? "Get" : ""}`,
@@ -1396,7 +1399,7 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
           // (its preferred currency); `offers` below carries every currency.
           protocols: [
             { x402: {} },
-            ...["tempo", "evm", "stripe"].filter(firstOf).map((m) => ({ mpp: { method: m, intent: "charge", currency: firstOf(m).currency } })),
+            ...["tempo", "evm", "stripe", "lightning"].filter(firstOf).map((m) => ({ mpp: { method: m, intent: "charge", currency: firstOf(m).currency } })),
             // The session intent (src/mpp-sessions.js), where this route takes it.
             ...(() => { const s = mpp.find((o) => o.intent === "session"); return s ? [{ mpp: { method: s.method, intent: "session", currency: s.currency } }] : []; })(),
           ],
@@ -1406,10 +1409,16 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
           // How a dynamic price is computed from the body, where the route states it.
           ...(range && tool.quoteFormula ? { quoteFormula: tool.quoteFormula } : {}),
           ...(Object.keys(premium).length ? { premiumUsdByNetwork: premium } : {}),
+          // An offer priced at a rate (Lightning: sats at the BTC/USD rate
+          // when the 402 is issued) has no fixed amount in its currency: it
+          // states amount null and the dollar price in amountUsd, never the
+          // dollar price converted at the currency's decimals (which read a
+          // $0.01 route as 0 sats).
           offers: mpp.map((o) => ({
             intent: o.intent,
             method: o.method,
-            amount: range ? null : baseUnitsOrNull(priceUsd, o.decimals),
+            amount: range || o.atRate ? null : baseUnitsOrNull(priceUsd, o.decimals),
+            ...(o.atRate && !range ? { amountUsd: fmtUsd(priceUsd) } : {}),
             currency: o.currency,
             ...(o.chainId ? { chainId: o.chainId } : {}),
             description: o.description,
