@@ -12,7 +12,7 @@ import { CARD_REFUND_DAYS } from "./sponsored-budget.js";
 const YEARS_WORD = { 7: "seven" };
 
 /** The date of the sponsored text on /terms, /privacy and the two pages. */
-export const SPONSORED_TERMS_DATE = "2026-12-10";
+export const SPONSORED_TERMS_DATE = "2026-12-14";
 
 /** One sentence for the connector's catalog.search and catalog.find descriptions. */
 export function sponsoredToolSentence(env = process.env) {
@@ -39,7 +39,7 @@ export function sponsoredTermsItem(env = process.env) {
 /** The /privacy item. */
 export function sponsoredPrivacyItem(env = process.env) {
   if (!sponsoredListingsEnabled(env)) return "";
-  return `  <li><b>Offers from ads:</b> If you use an offer from an ad, we keep your wallet address with the tool and the offer you used for ${REDEMPTION_KEEP_MONTHS} months, so that wallet is not granted a second offer on that tool in that time and the sponsor's bill can be checked; then the record is deleted. Ads are chosen only from the words of your search; we do not use your wallet, location or history to choose them, and we never give a sponsor your search, wallet address, IP address or anything else about you: sponsors see daily totals only. For an advertiser we keep its legal name, country, website domain, VAT ID where one applies and the payment reference, as tax and accounting records, for ${YEARS_WORD[ADVERTISER_RECORD_KEEP_YEARS] || ADVERTISER_RECORD_KEEP_YEARS} years after its campaign ends; then they are deleted. Card data stays with the card processor.</li>\n`;
+  return `  <li><b>Offers from ads:</b> If you use an offer from an ad, we keep your wallet address with the tool and the offer you used for ${REDEMPTION_KEEP_MONTHS} months, so that wallet is not granted a second offer on that tool in that time and the sponsor's bill can be checked; then the record is deleted. To limit the offers one network can take in a day, we also count the offers used from each IP address (all addresses in one IPv6 /64 count as one), kept only as a keyed one-way digest and deleted within three days. Ads are chosen only from the words of your search; we do not use your wallet, location or history to choose them, and we never give a sponsor your search, wallet address, IP address or anything else about you: sponsors see daily totals only. For an advertiser we keep its legal name, country, website domain, VAT ID where one applies and the payment reference, as tax and accounting records, for ${YEARS_WORD[ADVERTISER_RECORD_KEEP_YEARS] || ADVERTISER_RECORD_KEEP_YEARS} years after its campaign ends; then they are deleted. Card data stays with the card processor.</li>\n`;
 }
 
 const DATE_LINE = /last updated (\d{4}-\d{2}-\d{2})\./;

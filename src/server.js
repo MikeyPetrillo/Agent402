@@ -4,7 +4,7 @@ import { heapSamplingReport } from "./boot-profile.js"; // loop-lag monitor and 
 import "./tls-distrust-boot.js"; // refuse TLS chains through a distrusted intermediate CA, process-wide (see the file)
 import { SERVER_VERSION } from "./server-version.js";
 import { mtaStsPolicy } from "./mta-sts.js";
-import { securityHeaders, answerClientError, addApiHeaderPrefix } from "./security-headers.js";
+import { securityHeaders, answerClientError, addApiHeaderPrefix, refuseRepeatedHost } from "./security-headers.js";
 import { platformHostRedirect, wwwHostRedirect } from "./host-redirects.js";
 import { cdnStatusRemap } from "./cdn-status-remap.js";
 import { STYLE_OPEN } from "./style-hash.js";
@@ -563,11 +563,13 @@ function recordHangupOutcome(req, res) {
 // The keys a forgiveness ticket is counted under: the verified payer (signed
 // EIP-3009 payer, the Tempo sender the gate VERIFIED - see inspectTempoSender
 // in mpp-tempo.js - or the credits key) and ALWAYS the client IP. Never a
-// client-supplied field and never an unverified sender.
+// client-supplied field and never an unverified sender. The address is
+// limiterKey's (an IPv6 /64 is one client), so rotating addresses inside one
+// /64 shares one budget.
 function hangupForgivenessKeys(req) {
   const payer = payerFromRequest(req);
   const who = payer || (req.mppTempoSender ? `tempo:${req.mppTempoSender}` : req.creditsKeyId ? `credits:${req.creditsKeyId}` : null);
-  return [who, `ip:${clientIp(req)}`];
+  return [who, hangupAddressKey(clientIp(req))];
 }
 import { mppProblem, sendMppProblem } from "./mpp-problem.js";
 import { settleReceiptHeaderGuard } from "./facilitator-diagnostics.js";
@@ -1290,7 +1292,7 @@ const trialIpLimiter = createRateLimiter("trial-ip", { perMin: TRIAL_IP_MIN, per
 const TRIAL_LIMITS_LABEL = `${TRIAL_PER_TOOL_HOUR} per tool per hour, ${TRIAL_IP_HOUR} per hour per client`;
 import { createHangupSettlementHook, clientGoneBeforeFirstByte, chargeCancelledForClientGone, settleSentWhileConnected, grantedUnsettled, clientGoneError, isClientGoneAbort, onSettleOutcome, onResponseEnd } from "./hangup-settlement.js";
 import { firstCallAllowanceEnabled, claimFirstCallAllowance, finishFirstCallAllowance, firstCallAllowanceStatus, allowanceServed, allowanceRouteRefusal } from "./first-call-allowance.js";
-import { hangupForgiven, hangupTicketDenial, hangupTicketAbandoned, hangupDebtReason, reserveHangupForgiveness, settleHangupTicket, hangupForgivenessStatus, loadHangupForgiveness, flushHangupForgiveness, hasLastingEffect, defHasLastingEffect } from "./hangup-forgiveness.js";
+import { hangupForgiven, hangupAddressKey, hangupTicketDenial, hangupTicketAbandoned, hangupDebtReason, reserveHangupForgiveness, settleHangupTicket, hangupForgivenessStatus, loadHangupForgiveness, flushHangupForgiveness, hasLastingEffect, defHasLastingEffect } from "./hangup-forgiveness.js";
 import { referralConfig, referralConfigProblem, referralTimingWarnings, referralRoutes, referralSlugOfPath, createReferralGate, referralRefundWriter } from "./referral-gate.js";
 import { createReferralSettler } from "./referral-settle.js";
 import { awsMarketplaceConfig, awsMarketplaceConfigProblem, awsRoutes, awsSlugOfPath, createAwsPaymentClaims, createAwsMarketplaceGate, AWS_JWKS_PATH } from "./aws-marketplace-gate.js";
@@ -1318,7 +1320,8 @@ import { recordRefundOwedVerdict } from "./refund-ledger.js";
 import { refundsOwedWord } from "./refunds-owed-word.js";
 import { lastReportCutoff, unclaimedReportWordShared } from "./refund-dormancy.js";
 import { recordServedCall, recordChargedFailure, networkFromPaymentResponse, decodeSettleReceipt, CAIP2_NAMES, getStats, getOperatorBreakdown, dbHealthy, statsPersistent, getDailyCalls, dailyCallsRecordingSince, getDailyUpstreamCalls, getSellerRegistrations, getDailyUpstreamSpend, chargedFailuresGenuineSince, statsFlush, recordReferralAnswer, referralAnswersByDay, recordFreeRoutingAnswer, freeRoutingUsage } from "./stats.js";
-import { timingSafeEqual, createHash, createHmac, randomUUID, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomUUID, randomBytes } from "node:crypto";
+import { secretEqual } from "./secret-equal.js";
 import { registerMemoryStore, memoryStoreFigures } from "./memory-stores.js";
 import { publicIndexBootWarnings } from "./facilitator-public-index.js";
 import { directUpstreamBootWarnings, directUpstreamReport } from "./gateway-direct-upstream.js";
@@ -3383,6 +3386,9 @@ const OFFER_SIGNING_ON = (() => {
 // Drop the Express fingerprint header (security audit A402-13): no reason to
 // advertise the stack to every caller.
 app.disable("x-powered-by");
+// A request with more than one Host header answers 400 before any other
+// middleware reads it (src/security-headers.js refuseRepeatedHost).
+app.use(refuseRepeatedHost());
 // A 502 or 504 that leaves through the CDN is sent as 503 (src/cdn-status-remap.js):
 // the CDN replaces a 502 or 504 with its own page and passes a 503 through, so
 // the caller keeps our body and headers, with `originalStatus` saying which.
@@ -4479,8 +4485,8 @@ const _manageKeys = () => [...(process.env.MONITOR_MANAGE_SECRET ? [`${process.e
 const _manageTokenWith = (key, reportId) => createHmac("sha256", key).update(String(reportId)).digest("base64url").slice(0, 32);
 const _manageToken = (reportId) => _manageTokenWith(_manageKeys()[0], reportId);
 const _manageTokenOk = (reportId, k) => {
-  const got = Buffer.from(String(k || ""));
-  return _manageKeys().some((key) => { const want = Buffer.from(_manageTokenWith(key, reportId)); return want.length === got.length && timingSafeEqual(want, got); });
+  const got = String(k || "");
+  return _manageKeys().some((key) => secretEqual(_manageTokenWith(key, reportId), got));
 };
 if (_subs) {
   app.post("/api/stripe/webhook", express.raw({ type: "application/json", limit: "1mb" }), async (req, res) => {
@@ -6965,9 +6971,7 @@ const OPERATOR_TOKEN = process.env.AGENT402_OPERATOR_TOKEN || "";
 const OPERATOR_COOKIE = "a402_op";
 const operatorTokenOk = (t) => {
   if (!OPERATOR_TOKEN || typeof t !== "string") return false;
-  const a = Buffer.from(t);
-  const b = Buffer.from(OPERATOR_TOKEN);
-  return a.length === b.length && timingSafeEqual(a, b);
+  return secretEqual(t, OPERATOR_TOKEN);
 };
 // Minimal cookie reader (no cookie-parser dependency): pull one named cookie
 // out of the raw Cookie header.
@@ -7006,12 +7010,10 @@ function readCookie(req, name) {
 const STATUS_PROBE_TOKEN = process.env.STATUS_PROBE_TOKEN || "";
 const statusProbeTokenOk = (t) => {
   if (!STATUS_PROBE_TOKEN || typeof t !== "string" || !t) return false;
-  const a = Buffer.from(t);
-  const b = Buffer.from(STATUS_PROBE_TOKEN);
-  return a.length === b.length && timingSafeEqual(a, b);
+  return secretEqual(t, STATUS_PROBE_TOKEN);
 };
 if (STATUS_PROBE_TOKEN) {
-  if (OPERATOR_TOKEN && STATUS_PROBE_TOKEN === OPERATOR_TOKEN) {
+  if (OPERATOR_TOKEN && secretEqual(STATUS_PROBE_TOKEN, OPERATOR_TOKEN)) {
     console.warn("[status-probe] STATUS_PROBE_TOKEN is the SAME VALUE as AGENT402_OPERATOR_TOKEN - that defeats the entire point of it; mint a distinct random value");
   } else if (STATUS_PROBE_TOKEN.length < 24) {
     console.warn(`[status-probe] STATUS_PROBE_TOKEN is only ${STATUS_PROBE_TOKEN.length} characters and gates a public endpoint - use 32+ random characters`);
@@ -7863,7 +7865,9 @@ const DISCOVERY_CLIENT_CPU_MS = Number(process.env.DISCOVERY_CLIENT_CPU_MS) || 1
 const DISCOVERY_CLIENT_WINDOW_MS = 10_000;
 const DISCOVERY_CLIENT_BURST_MS = (() => { const n = Number(process.env.DISCOVERY_CLIENT_BURST_MS); return Number.isFinite(n) && n > 0 ? n : 2 * DISCOVERY_CLIENT_CPU_MS; })();
 const discoveryClientCpu = new Map();
-function discoveryClientBudget(ip) {
+function discoveryClientBudget(rawIp) {
+  // One budget per client address as limiterKey reads it (an IPv6 /64 is one).
+  const ip = limiterKey(String(rawIp ?? "?"));
   let b = discoveryClientCpu.get(ip);
   if (!b) {
     if (discoveryClientCpu.size >= 5000) discoveryClientCpu.delete(discoveryClientCpu.keys().next().value);

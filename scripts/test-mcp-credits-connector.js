@@ -23,6 +23,8 @@
 //    nothing, or what was debited is owed, once;
 //  - a call repeated with its idempotency key runs and is charged once, and only
 //    under the grant that made it.
+//  - a run's link (its task id) reads the run for anyone who holds it, and
+//    only a grant on the balance that started it may cancel it.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import "./lib/credits-loose-checks.js"; // wide purchase checks: this suite tests paid calls, not them
 process.env.AGENT402_MCP_MAX_PER_MIN = "1000000";
@@ -410,6 +412,33 @@ async function leave(slug, params, afterMs, headers = {}) {
   const w = await call("slow-video", { prompt: "i" }, { meta, headers: { authorization: "Bearer t2" } });
   ok(linkOf(w) && linkOf(w) !== linkOf(x), "and another grant a run of its own");
   await untilDone(linkOf(w));
+}
+// ---- who may cancel a run: only the balance that started it ------------------------
+// The result link's id is the run's task id. Anyone holding the link reads the
+// run (tasks/get, as the page shows it); a cancel with no sign-in, or from a
+// grant on another balance, is refused and the run goes on; the starting
+// grant's cancel ends it.
+{
+  const KB = await credits.claim("cs_two");
+  GRANTS["Bearer tB"] = { id: "gB", keyId: KB.keyId, capUsd: 20 };
+  const rpcAs = async (auth, method, params) => (await (await fetch(`http://127.0.0.1:${port}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...(auth ? { authorization: auth } : {}) }, body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }) })).json());
+  const before = bal(), beforeB = credits.balance(KB.key).balanceUsd;
+  const started = await call("slow-video", { prompt: "cancel-me", wait: 1300 });
+  const tid = (linkOf(started) || "").split("/").at(-1);
+  ok(/^[0-9a-f]{48}$/.test(tid) && near(before - bal(), 0.25), "a long run is started from the first balance, its price held");
+  const anon = await rpcAs(null, "tasks/cancel", { taskId: tid, _meta: CAPS });
+  ok(anon.error?.code === -32602 && !anon.result, `a cancel with no sign-in is refused (${JSON.stringify(anon.error || anon.result).slice(0, 120)})`);
+  const other = await rpcAs("Bearer tB", "tasks/cancel", { taskId: tid, _meta: CAPS });
+  ok(other.error?.code === -32602 && !other.result && !/key|balance/i.test(other.error?.message || ""), `a cancel from a grant on another balance is refused, naming no key or balance (${JSON.stringify(other.error || other.result).slice(0, 120)})`);
+  const seen = await rpcAs(null, "tasks/get", { taskId: tid, _meta: CAPS });
+  ok(seen.result?.status === "working", `tasks/get stays readable by id with no sign-in, and the run goes on (${seen.result?.status})`);
+  ok(near(credits.balance(KB.key).balanceUsd, beforeB), "the other balance is untouched");
+  const mine = await rpcAs("Bearer t", "tasks/cancel", { taskId: tid, _meta: CAPS });
+  ok(mine.result?.resultType === "complete" && !mine.error, `control: the starting grant's cancel is honored (${JSON.stringify(mine.result || mine.error).slice(0, 120)})`);
+  let g;
+  await waitUntil(async () => (g = await rpcAs(null, "tasks/get", { taskId: tid, _meta: CAPS })).result?.status !== "working", { stepMs: 50 });
+  ok(g.result?.status === "cancelled", `the run is canceled (${g.result?.status})`);
+  await sleep(1500); // the run's handler ends; what the cancel does to its price is the task store's rule, unchanged here
 }
 {
   clock = 61 * 60_000;

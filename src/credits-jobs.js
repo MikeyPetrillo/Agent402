@@ -21,6 +21,9 @@
 // THE LINK is the job's id (48 hex characters from 24 random bytes), which is
 // the only credential it carries, for as long as the job is kept. Its path is
 // under /r/, with the other private links: no analytics, no referrer, no index.
+// The id is also the run's MCP task id: tasks/get reads by it (what the page
+// shows), but only the balance that started the run may cancel it
+// (`startedBy`, a digest of the grant's key id kept on the record; `mayCancel`).
 import { ASYNC_JOBS_PER_CLIENT } from "./async-jobs.js";
 import { NOT_CHARGED, withoutChargeClaim } from "./not-charged.js";
 import { createHash } from "node:crypto";
@@ -33,6 +36,19 @@ import { renderAnswerHtml } from "./answer-share.js";
 import { ledgerShell, ledgerFooterCompact, esc } from "./ledger-chrome.js";
 
 export const CREDITS_JOB_PATH = "/r/job";
+/** Who started a run, as its record keeps it: a digest of the connector
+ *  grant's key id (never the id itself), or null for a grant with none. */
+export function jobStarterOf(grant) {
+  const keyId = grant?.keyId;
+  return typeof keyId === "string" && keyId ? createHash("sha256").update(`credits-job-starter\0${keyId}`).digest("hex") : null;
+}
+/** True when `grant` may cancel the run `rec`: the grant pays from the same
+ *  key that started it. A record with no starter (made before this field)
+ *  and a request with no grant are refused. */
+export function mayCancel(rec, grant) {
+  const mine = jobStarterOf(grant);
+  return Boolean(mine && typeof rec?.startedBy === "string" && rec.startedBy === mine);
+}
 const ID_RE = /^[0-9a-f]{48}$/;
 // The connector answers once the price is held and the handler has had this
 // long to refuse its input; a gate that never reports a hold is not waited for
@@ -171,7 +187,7 @@ export function createCreditsJobs({ store, loopback, baseUrl, defOf = () => null
     };
     const controller = new AbortController(), runKey = newRunKey();
     let rec = null;
-    try { rec = await jobs.create({ slug: def.slug, controller, runKey, extra: { paidFrom: "credits", ...(named ? { named: true } : {}) } }); } catch { rec = null; }
+    try { rec = await jobs.create({ slug: def.slug, controller, runKey, extra: { paidFrom: "credits", startedBy: jobStarterOf(grant), ...(named ? { named: true } : {}) } }); } catch { rec = null; }
     if (!rec) { free(); return refused(`This run could not be recorded, so it was not started. ${NOT_CHARGED} Try again in a minute.`); }
 
     const mine = { open: 1, gone: false, got: null, done(delivered, kind) {

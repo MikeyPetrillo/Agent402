@@ -42,6 +42,30 @@ console.log("2. stats returns 400 (not 500) on bad input ✓");
   console.log(`3. xml-to-json rejects deep nesting fast (${ms}ms) ✓`);
 }
 
+// 3b. xml-to-json keeps an element or attribute named __proto__ as data. The
+//     tree was built by assignment, which set each object's prototype and
+//     dropped the key from the answer. Controls: the published example, a
+//     repeated element and a <constructor> element answer the bytes they did.
+{
+  const j = async (xml) => JSON.stringify(await call("xml-to-json", { xml }));
+  const cases = [
+    ["<r __proto__=\"x\"><__proto__ a=\"1\">v</__proto__></r>", '{"json":{"r":{"_attrs":{"__proto__":"x"},"__proto__":{"_attrs":{"a":"1"},"_text":"v"}}}}'],
+    ["<a __proto__=\"x\"/>", '{"json":{"a":{"_attrs":{"__proto__":"x"},"_text":""}}}'],
+    ["<r><__proto__>1</__proto__><__proto__>2</__proto__></r>", '{"json":{"r":{"__proto__":["1","2"]}}}'],
+    ["<__proto__><b>1</b></__proto__>", '{"json":{"__proto__":{"b":"1"}}}'],
+    // Controls: unchanged answers.
+    ["<person id='1'><name>Ada</name></person>", '{"json":{"person":{"_attrs":{"id":"1"},"name":"Ada"}}}'],
+    ["<r><i>1</i><i>2</i><i>3</i></r>", '{"json":{"r":{"i":["1","2","3"]}}}'],
+    ["<r><constructor>c</constructor></r>", '{"json":{"r":{"constructor":[null,"c"]}}}'],
+  ];
+  for (const [xml, want] of cases) {
+    const got = await j(xml);
+    if (got !== want) fail(`xml-to-json ${xml} answered ${got}, want ${want}`);
+  }
+  if (({}).a !== undefined || Object.prototype._attrs !== undefined) fail("Object.prototype was polluted by xml-to-json");
+  console.log("3b. xml-to-json keeps __proto__ elements and attributes as data; other answers unchanged ✓");
+}
+
 // 4. redact / extract-entities email regex must stay bounded on a long no-@ run.
 {
   const text = "A".repeat(99000);

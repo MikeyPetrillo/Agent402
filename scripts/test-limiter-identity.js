@@ -28,6 +28,10 @@
 //      verify) and sent in parallel never gets more than its bound, and a
 //      different identity is still served (the control, so the bound is not
 //      met by refusing everyone).
+//   Keys that are not registered limiters (the first-call allowance's address
+//   count, the hang-up budget's address key, the sponsored first call's count,
+//   spend-key fallbacks) are held to the same fold by its sibling,
+//   scripts/test-address-key-fold.js.
 import "./lib/offline-stores.js";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, dirname, relative } from "node:path";
@@ -68,7 +72,7 @@ const { mailboxKey } = await import("../src/mailbox-key.js");
 //   network       the caller's address (an IPv6 /64, an IPv4 address)
 //   wide          the caller's wider network (an IPv6 /48, an IPv4 /24)
 //   mailbox       a mailbox (src/mailbox-key.js)
-//   pair          a mailbox together with the asker's network
+//   pair          a mailbox, or an app's client_id, together with the asker's network
 //   buyer         a payer or a buyer id the payment proves
 //   service       the whole service (one bucket)
 //   credential    a presented credential or code (a guess counter)
@@ -115,7 +119,7 @@ const LIMITERS = {
   "mcpo:send-mailbox-day": { identity: "mailbox", driven: "here" }, "mcpo:send-mailbox-cold-day": { identity: "mailbox", driven: "here" },
   "mcpo:send-net-hour": { identity: "network", driven: "here" }, "mcpo:send-net-day": { identity: "network", driven: "here" }, "mcpo:send-wide-day": { identity: "wide", driven: "here" },
   "mcpo:send-global": { identity: "service", driven: "here" }, "mcpo:register": { identity: "network", driven: "here" }, "mcpo:authorize": { identity: "network", driven: "test-mcp-oauth.js" },
-  "mcpo:buy": { identity: "network", driven: "test-mcp-oauth.js" }, "mcpo:token": { identity: "network", driven: "test-mcp-oauth.js" }, "mcpo:token-client": { identity: "caller-text", driven: "test-mcp-oauth.js" },
+  "mcpo:buy": { identity: "network", driven: "test-mcp-oauth.js" }, "mcpo:token": { identity: "network", driven: "test-mcp-oauth.js" }, "mcpo:token-client": { identity: "pair", driven: "test-mcp-oauth-token-lockout.js" },
   // the balance page's send budgets (src/credits-account.js)
   "acct:send-net": { identity: "network", driven: "here" },
   // the emailed code's tries and the network's lockout (src/email-code.js

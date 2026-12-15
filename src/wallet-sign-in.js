@@ -54,7 +54,8 @@
 // (identityPayerOf, src/payer.js) that payer is the identity, and a session
 // naming another wallet is refused; sales, refunds and the ledger keep the
 // payment's own payer. A proof-of-work or trial call never takes a session.
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
+import { secretEqual } from "./secret-equal.js";
 import { parseSiweMessage } from "viem/siwe";
 import { recoverMessageAddress } from "viem";
 import { isIPv4 } from "node:net";
@@ -270,7 +271,7 @@ export function createWalletSignIn({ env = process.env, baseUrl, now = () => Dat
     let sig;
     try { sig = Buffer.from(parts[2], "base64url"); } catch { return { error: "malformed" }; }
     const want = mac(body);
-    if (sig.length !== want.length || !timingSafeEqual(sig, want)) return { error: "bad_signature" };
+    if (!secretEqual(sig, want)) return { error: "bad_signature" };
     let p;
     try { p = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8")); } catch { return { error: "malformed" }; }
     const t = now();

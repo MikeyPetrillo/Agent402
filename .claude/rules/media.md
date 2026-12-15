@@ -70,8 +70,16 @@ Loaded when a media, document or worker-pool tool file is read.
   a pool of its own (`runPdfText`, `pdf-text-worker.js`): up to `PDF_TEXT_WORKERS_MAX` (4)
   long-lived workers, started on first use with pdf-parse loaded once each, idle ones retired
   after 60 s except the last; its own admission budget (64 waiting soft, 128 and 640 MB hard,
-  per caller as above); each job under the heap limit and a 30 s deadline that terminates its
-  worker (422), which the next job replaces. A document that makes pdf.js spin never holds the
+  per caller as above); each job under the heap limit, the transforms' decoded-stream cap and a 30 s
+  deadline that terminates its worker (422), which the next job replaces. The cap is one constant
+  and one wrapper (`src/tools/pdf-decode-cap.js`, `PDF_DECODE_CAP_BYTES`, 128 MiB) around each
+  library's `DecodeStream.prototype.ensureBuffer`: pdf-lib's in `pdf-worker.js`, and pdf.js's in
+  `pdf-text-worker.js`, whose load hook (that thread only) adds the class to pdf.js's worker module
+  exports and sets it as `globalThis.pdfjsWorker`; a pdf.js build without the class answers 500,
+  never an uncapped parse. images-to-pdf holds a call's PNG pixels together to
+  `IMAGES_TO_PDF_MAX_PNG_PIXELS` (`src/tools/pdf-ops.js`; pdf-lib decodes each PNG to RGBA and keeps
+  it to the save), counted from the headers as each image is read and again before the first decode
+  (413); JPEG pages are embedded as sent and not counted. A document that makes pdf.js spin never holds the
   event loop; no pdf.js or pdf-parse code runs on the main thread. Suite:
   `scripts/test-pdf-text-offthread.js`. The Office builders (`xlsx-create`, `docx-create`, `pptx-create`; `src/tools/office-ops.js`)
   run in a small worker pool (`office-pool.js`, `office-worker.js`): `OFFICE_WORKERS_MAX` workers

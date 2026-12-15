@@ -47,7 +47,8 @@ import { chargeWaived } from "./charge-waiver.js";
 import { existsSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import { ensurePrivateDir, privateReadFile, privateWriteAtomic } from "./private-file.js";
 import { join, basename } from "node:path";
-import { createHash, createHmac, randomBytes, createCipheriv, createDecipheriv, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, createCipheriv, createDecipheriv } from "node:crypto";
+import { secretEqual } from "./secret-equal.js";
 import { sendEmail } from "./email.js";
 import { creditsTopupFields, creditsDailyMaxCents, creditsBalanceMaxCents, creditsTermsVersion, creditsSalesEnabled, purchaseChecks, PURCHASE_REFUSED, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, personalUseOffered, creditsPersonalUsOn, creditsUsePhrase, personalUseNote, PERSONAL_US_ONLY, PERSONAL_REGION_REFUSED, creditsPersonalAllOn, sanctionedCountry, creditsPromoCodesOn, creditsCheckoutMethodFields, CREDITS_HELP_EMAIL, creditsFeedbackSubject, creditsFeedbackHref } from "./credits-sales.js";
 import { REPORT_TAX_CODE } from "./checkout-tax.js";
@@ -260,7 +261,7 @@ const DAY_MS = 86_400_000;
 const SESSION_RE = /^cs_[A-Za-z0-9_]+$/;
 const REVEAL_DIGEST_RE = /^[0-9a-f]{64}$/;
 const REVEAL_NONCE_RE = /^[A-Za-z0-9_-]{43}$/;
-const sameHex = (a, b) => typeof a === "string" && typeof b === "string" && a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+const sameHex = (a, b) => typeof a === "string" && typeof b === "string" && secretEqual(a, b);
 const MICRO = 1_000_000;
 // A file written this much later than the newest row was written by a build
 // that used the files alone (a rollback); write-through lands within milliseconds.

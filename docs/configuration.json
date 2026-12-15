@@ -142,6 +142,7 @@
     "UPSTREAM_BUYER_LOW_USD_<X>": "Upstream buyer low, in USD."
   },
   "defaults": {
+    "SPONSORED_ADDRESS_DAILY_MAX": "3",
     "CREDITS_BALANCE_MAX_USD": "100",
     "CREDITS_DAILY_MAX_USD": "50",
     "COINGECKO_UNSETTLED_PER_CALLER_HOUR": "8",
@@ -1482,6 +1483,7 @@
     "OWN_CREDITS_KEY_IDS": "Comma list of our own prepaid credits key ids (the 12-character id on a purchase receipt and the balance page, not the key itself). A credits call or pack load on one is booked internal, so no public figure counts it; unset treats every key as outside. Never printed.",
     "OWN_CARD_EMAILS_SHA256": "Comma list of sha256 hex digests of our own card checkout emails (trimmed and lower-cased before hashing; the email itself is never configured or stored). A card checkout or subscription invoice whose buyer email matches is booked internal; unset treats every buyer as outside. Never printed.",
     "SELLER_LOOKUP_REBUILD_MS": "Seller lookup index rebuild interval, in milliseconds.",
+    "SPONSORED_ADDRESS_DAILY_MAX": "Sponsored first calls one client address takes per UTC day (an IPv6 /64 counts as one address; a whole number of at least 1, anything else reads as the default). Past it the call is paid as usual.",
     "SPONSORED_LISTINGS": "Set to on to show one labeled ad row on the search surfaces and fund its free first call (off by default; while off no surface adds a row or mentions ads).",
     "SPONSORED_LISTINGS_FILE": "Sponsored listings store file path, used when no state database is set.",
     "X_REPLY_WATCH": "on (exactly, with X_BEARER_TOKEN) reads the public replies to our own X posts once a day for the operator; never posts, never in FREE_MODE. Unset: nothing is read and /privacy says nothing of it.",

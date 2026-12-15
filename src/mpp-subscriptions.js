@@ -106,7 +106,8 @@ import { assertSigningAllowed } from "./signing-halt.js";
 import { createJsonDocument, SKIP_UPDATE } from "./json-document.js";
 import { leaseOwnerId, leased, stateDbEnabled, stateDbSchema, stateQuery, trackStoreReady, withLease } from "./state-db.js";
 import { ENDED_RECORD_KEEP_MS, ENDED_SWEEP_INTERVAL_MS, ENDED_SWEEP_MAX_PER_RUN, CHALLENGE_TTL_MS, OFFER_SWEEP_AFTER_MS, OFFER_SWEEP_INTERVAL_MS, OFFER_SWEEP_FIRST_MS, OFFER_SWEEP_LEASE_TTL_MS } from "./mpp-subscription-retention.js";
-import { createHmac, timingSafeEqual, randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
+import { secretEqual } from "./secret-equal.js";
 import { join } from "node:path";
 import { Challenge, Credential, Method, Receipt } from "mppx";
 import * as Tempo from "mppx/tempo";
@@ -923,7 +924,7 @@ export function checkSubscriptionBinding(authorizationHeader, { secretKey, realm
   try { credential = Credential.deserialize(authorizationHeader); } catch { return bad("credential does not deserialize"); }
   const ch = credential?.challenge;
   if (!ch || ch.method !== "tempo" || ch.intent !== "subscription") return bad("not a tempo/subscription challenge");
-  if (!secretKey) return bad("server has no MPP_SECRET_KEY - cannot verify the challenge binding");
+  if (!secretKey) return bad("this server has no MPP secret configured - cannot verify the challenge binding");
   let verified = false;
   try { verified = Challenge.verify(ch, { secretKey }); } catch { verified = false; }
   if (!verified) return bad("challenge id does not HMAC-verify - not minted by this server");
@@ -1372,9 +1373,7 @@ export function createMppSubscriptions({
     return createHmac("sha256", secretKey).update(`mpp-sub-manage|${subId}`).digest("base64url");
   }
   function manageTokenOk(subId, token) {
-    const want = Buffer.from(manageToken(subId));
-    const got = Buffer.from(String(token || ""));
-    return want.length === got.length && timingSafeEqual(want, got);
+    return secretEqual(manageToken(subId), String(token || ""));
   }
 
   /** Drop the access keys of offers nobody paid, and report how many are still

@@ -618,7 +618,7 @@ const hangUp = (url, { method = "GET", headers = {}, body = null, abortAfterMs =
     const credits = readFileSync(new URL("../src/credits.js", import.meta.url), "utf8");
     ok(/chargeCancelledForClientGone\(req\)\) \{ releaseHold\(\); return; \}\s*\n(\s*\/\/[^\n]*\n)*\s*markSettleSent\(req\);/.test(credits), "credits: the debit is marked sent right after the cancelled-charge check");
   }
-  ok(/const who = payer \|\| \(req\.mppTempoSender \? `tempo:\$\{req\.mppTempoSender\}` : req\.creditsKeyId \? `credits:\$\{req\.creditsKeyId\}` : null\);\s*\n\s*return \[who, `ip:\$\{clientIp\(req\)\}`\];/.test(server), "ticket keys: the verified payer (never the Tempo source hint) AND always the client IP");
+  ok(/const who = payer \|\| \(req\.mppTempoSender \? `tempo:\$\{req\.mppTempoSender\}` : req\.creditsKeyId \? `credits:\$\{req\.creditsKeyId\}` : null\);\s*\n\s*return \[who, hangupAddressKey\(clientIp\(req\)\)\];/.test(server), "ticket keys: the verified payer (never the Tempo source hint) AND always the client IP, by its /64 (hangupAddressKey)");
   ok(!/mppTempoPayer/.test(server.slice(server.indexOf("function hangupForgivenessKeys("), server.indexOf("function hangupForgivenessKeys(") + 600)), "the ticket keys never read the client-supplied Tempo payer hint");
   // Both post-handler broadcasts (the early-confirm race and the relay-only
   // path, after direct mode's last party screen)

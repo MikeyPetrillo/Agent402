@@ -45,7 +45,8 @@
 // the private cost table at call time through the configured reader), or the
 // worst case cannot be read, the retry is quoted list, as any token that does
 // not apply is; no answer says why. The chain's premium and floor apply after.
-import { createHmac, createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, createHash, randomBytes } from "node:crypto";
+import { secretEqual } from "./secret-equal.js";
 import { paymentHeaderOf, paymentSchemeOf, payerFromRequest } from "./payer.js";
 import { decodePaymentHeader } from "./payment-header.js";
 import { shared } from "./shared-limits.js";
@@ -162,9 +163,7 @@ export function readRetryToken(raw, cfg = cheaperRetryConfig()) {
   const dot = raw.indexOf(".");
   if (dot <= 0 || dot !== raw.lastIndexOf(".")) return null;
   const body = raw.slice(0, dot), sig = raw.slice(dot + 1);
-  const want = Buffer.from(mac(cfg.key, body));
-  const got = Buffer.from(sig);
-  if (want.length !== got.length || !timingSafeEqual(want, got)) return null;
+  if (!secretEqual(mac(cfg.key, body), sig)) return null;
   try {
     const p = JSON.parse(Buffer.from(body, "base64url").toString("utf8"));
     if (!p || p.v !== VERSION || typeof p.s !== "string" || typeof p.p !== "string" || typeof p.h !== "string" || typeof p.i !== "string") return null;

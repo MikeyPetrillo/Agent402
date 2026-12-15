@@ -13,11 +13,11 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1326 variables in 128 groups.
+1327 variables in 129 groups.
 
 ## Contents
 
-[AGENT402](#agent402) · [ALERT](#alert) · [ALGORAND](#algorand) · [ANALYTICS](#analytics) · [ANSWER](#answer) · [ARC](#arc) · [ATTEST](#attest) · [AVM](#avm) · [AWS](#aws) · [BACKUP](#backup) · [BASE](#base) · [BATCH](#batch) · [BAZAAR](#bazaar) · [BLOCKING](#blocking) · [BROKEN](#broken) · [BUDGET](#budget) · [CDN](#cdn) · [CDP](#cdp) · [CELO](#celo) · [CHEAPER](#cheaper) · [CIRCLE](#circle) · [COINGECKO](#coingecko) · [COMPOSITE](#composite) · [CRAWL](#crawl) · [CREDITS](#credits) · [DATABENTO](#databento) · [DECIDE](#decide) · [DECISION](#decision) · [DIRECT](#direct) · [DISCOVERY](#discovery) · [EDGAR](#edgar) · [EMAIL](#email) · [EMBEDDINGS](#embeddings) · [EVM](#evm) · [EXTERNAL](#external) · [FACILITATOR](#facilitator) · [FIRST](#first) · [FLOOR](#floor) · [FORM](#form) · [FREE](#free) · [FUNDING](#funding) · [FUNNEL](#funnel) · [GATEWAY](#gateway) · [HANGUP](#hangup) · [HARDCAP](#hardcap) · [HTML](#html) · [HTTP](#http) · [HUMAN](#human) · [INDEX](#index) · [INFLIGHT](#inflight) · [INK](#ink) · [JUDGE](#judge) · [LATE](#late) · [LAZY](#lazy) · [LEADERBOARD](#leaderboard) · [LEDGER](#ledger) · [LIGHTNING](#lightning) · [LOOP](#loop) · [MCP](#mcp) · [MEMORY](#memory) · [MONAD](#monad) · [MONITOR](#monitor) · [MPP](#mpp) · [MTA](#mta) · [NETWORK](#network) · [OCR](#ocr) · [OFFER](#offer) · [ONCHAIN](#onchain) · [OPEN](#open) · [OPENAI](#openai) · [OPENROUTER](#openrouter) · [OUR](#our) · [OUTBOUND](#outbound) · [PAID](#paid) · [PAYAI](#payai) · [PAYMENT](#payment) · [PDF](#pdf) · [PENDING](#pending) · [POSTHOG](#posthog) · [POW](#pow) · [PRICE](#price) · [PROGRAMMATIC](#programmatic) · [RAILWAY](#railway) · [READY](#ready) · [RECEIPT](#receipt) · [REDIS](#redis) · [REFERRAL](#referral) · [REFUND](#refund) · [RENDER](#render) · [RERANK](#rerank) · [RETURNING](#returning) · [REVENUE](#revenue) · [ROBINHOOD](#robinhood) · [ROUTE](#route) · [ROUTER](#router) · [RUGCHECK](#rugcheck) · [SANCTIONS](#sanctions) · [SEARCH](#search) · [SELLER](#seller) · [SETTLE](#settle) · [SHARED](#shared) · [SHED](#shed) · [SIWE](#siwe) · [SOLANA](#solana) · [SOLVADOR](#solvador) · [SOR](#sor) · [SQL](#sql) · [STALL](#stall) · [STATE](#state) · [STATUS](#status) · [STELLAR](#stellar) · [STOCK](#stock) · [STRIPE](#stripe) · [SVM](#svm) · [TEMPO](#tempo) · [TOOL](#tool) · [TOP](#top) · [TRAFFIC](#traffic) · [TRIAL](#trial) · [TWEET](#tweet) · [TWITTER](#twitter) · [TYPESAFE](#typesafe) · [UPSTREAM](#upstream) · [WALLET](#wallet) · [WISH](#wish) · [X](#x) · [X402](#x402) · [Other](#other)
+[AGENT402](#agent402) · [ALERT](#alert) · [ALGORAND](#algorand) · [ANALYTICS](#analytics) · [ANSWER](#answer) · [ARC](#arc) · [ATTEST](#attest) · [AVM](#avm) · [AWS](#aws) · [BACKUP](#backup) · [BASE](#base) · [BATCH](#batch) · [BAZAAR](#bazaar) · [BLOCKING](#blocking) · [BROKEN](#broken) · [BUDGET](#budget) · [CDN](#cdn) · [CDP](#cdp) · [CELO](#celo) · [CHEAPER](#cheaper) · [CIRCLE](#circle) · [COINGECKO](#coingecko) · [COMPOSITE](#composite) · [CRAWL](#crawl) · [CREDITS](#credits) · [DATABENTO](#databento) · [DECIDE](#decide) · [DECISION](#decision) · [DIRECT](#direct) · [DISCOVERY](#discovery) · [EDGAR](#edgar) · [EMAIL](#email) · [EMBEDDINGS](#embeddings) · [EVM](#evm) · [EXTERNAL](#external) · [FACILITATOR](#facilitator) · [FIRST](#first) · [FLOOR](#floor) · [FORM](#form) · [FREE](#free) · [FUNDING](#funding) · [FUNNEL](#funnel) · [GATEWAY](#gateway) · [HANGUP](#hangup) · [HARDCAP](#hardcap) · [HTML](#html) · [HTTP](#http) · [HUMAN](#human) · [INDEX](#index) · [INFLIGHT](#inflight) · [INK](#ink) · [JUDGE](#judge) · [LATE](#late) · [LAZY](#lazy) · [LEADERBOARD](#leaderboard) · [LEDGER](#ledger) · [LIGHTNING](#lightning) · [LOOP](#loop) · [MCP](#mcp) · [MEMORY](#memory) · [MONAD](#monad) · [MONITOR](#monitor) · [MPP](#mpp) · [MTA](#mta) · [NETWORK](#network) · [OCR](#ocr) · [OFFER](#offer) · [ONCHAIN](#onchain) · [OPEN](#open) · [OPENAI](#openai) · [OPENROUTER](#openrouter) · [OUR](#our) · [OUTBOUND](#outbound) · [PAID](#paid) · [PAYAI](#payai) · [PAYMENT](#payment) · [PDF](#pdf) · [PENDING](#pending) · [POSTHOG](#posthog) · [POW](#pow) · [PRICE](#price) · [PROGRAMMATIC](#programmatic) · [RAILWAY](#railway) · [READY](#ready) · [RECEIPT](#receipt) · [REDIS](#redis) · [REFERRAL](#referral) · [REFUND](#refund) · [RENDER](#render) · [RERANK](#rerank) · [RETURNING](#returning) · [REVENUE](#revenue) · [ROBINHOOD](#robinhood) · [ROUTE](#route) · [ROUTER](#router) · [RUGCHECK](#rugcheck) · [SANCTIONS](#sanctions) · [SEARCH](#search) · [SELLER](#seller) · [SETTLE](#settle) · [SHARED](#shared) · [SHED](#shed) · [SIWE](#siwe) · [SOLANA](#solana) · [SOLVADOR](#solvador) · [SOR](#sor) · [SPONSORED](#sponsored) · [SQL](#sql) · [STALL](#stall) · [STATE](#state) · [STATUS](#status) · [STELLAR](#stellar) · [STOCK](#stock) · [STRIPE](#stripe) · [SVM](#svm) · [TEMPO](#tempo) · [TOOL](#tool) · [TOP](#top) · [TRAFFIC](#traffic) · [TRIAL](#trial) · [TWEET](#tweet) · [TWITTER](#twitter) · [TYPESAFE](#typesafe) · [UPSTREAM](#upstream) · [WALLET](#wallet) · [WISH](#wish) · [X](#x) · [X402](#x402) · [Other](#other)
 
 ## AGENT402
 
@@ -1253,7 +1253,7 @@ holds it.
 | `ROBINHOOD_CASHCAT_MAX_DRIFT` | Largest spot against ten-minute TWAP gap (fraction) a pool may show and still price CASHCAT. |  | `src/cashcat-quote.js` |
 | `ROBINHOOD_CASHCAT_MAX_SPREAD` | Largest gap (fraction) between the direct and WETH-hop CASHCAT prices before no quote is given. |  | `src/cashcat-quote.js` |
 | `ROBINHOOD_CASHCAT_MIN_POOL_USD` | Counter-side balance, in USD, a pool must hold to price CASHCAT. |  | `src/cashcat-quote.js` |
-| `ROBINHOOD_CASHCAT_MIN_PRICE_USD` | Least route price, in USD, that carries the CASHCAT accept on Robinhood Chain; the own relayer refuses a CASHCAT settle under it (0: any). |  | `src/changelog.js`, `src/network-floors.js`, `src/robinhood-relayer.js` |
+| `ROBINHOOD_CASHCAT_MIN_PRICE_USD` | Least route price, in USD, that carries the CASHCAT accept on Robinhood Chain; the own relayer refuses a CASHCAT settle under it (0: any). |  | `src/changelog.js`, `src/network-floors.js` |
 | `ROBINHOOD_CASHCAT_PRICE_MOVE_BPS` | How far CASHCAT's price may move against a quote this server issued (basis points of the route's price) before an x402 payment at that quote is refused, with nothing settled. |  | `src/cashcat-accept.js` |
 | `ROBINHOOD_CASHCAT_QUOTE_MAX_AGE_SECONDS` | Oldest CASHCAT price quote a 402 uses; older, the CASHCAT accept is left out. |  | `src/cashcat-quote.js` |
 | `ROBINHOOD_CASHCAT_QUOTE_REFRESH_SECONDS` | Least time between CASHCAT price reads (made on demand, never waited for). |  | `src/cashcat-quote.js` |
@@ -1504,6 +1504,14 @@ holds it.
 | `SOR_TEMPO_MIN_DISTINCT_PAYERS` | Router tempo minimum distinct payers. |  | `src/tempo-buyer.js` |
 | `SOR_TEMPO_MIN_SETTLED_TX` | Router tempo minimum settled transaction. | `20` | `src/tempo-buyer.js` |
 | `SOR_WALLET_DAILY_MAX_USD` | Router wallet daily maximum, in USD. |  | `src/external-spend-guard.js` |
+
+## SPONSORED
+
+| Variable | Purpose | Default | Read in |
+| --- | --- | --- | --- |
+| `SPONSORED_ADDRESS_DAILY_MAX` | Sponsored first calls one client address takes per UTC day (an IPv6 /64 counts as one address; a whole number of at least 1, anything else reads as the default). Past it the call is paid as usual. | `3` | `src/changelog.js`, `src/sponsored-listing.js` |
+| `SPONSORED_LISTINGS` | Set to on to show one labeled ad row on the search surfaces and fund its free first call (off by default; while off no surface adds a row or mentions ads). |  | `src/sponsored-listing.js`, `src/sponsored-switch.js` |
+| `SPONSORED_LISTINGS_FILE` | Sponsored listings store file path, used when no state database is set. |  | `src/sponsored-listing.js` |
 
 ## SQL
 
@@ -1960,8 +1968,6 @@ holds it.
 | `SIGNING_HALTED` | Any value other than empty, 0, false, no or off halts every outbound signing path (an emergency lever; read at call time). |  | `src/signing-halt.js` |
 | `SLOW_SYNC_WINDOW_SECONDS` | Slow sync window, in seconds. |  | `src/slow-sync-window.js` |
 | `SPAN_BLOCKS` | Span blocks. |  | `src/leaderboard.js` |
-| `SPONSORED_LISTINGS` | Set to on to show one labeled ad row on the search surfaces and fund its free first call (off by default; while off no surface adds a row or mentions ads). |  | `src/sponsored-listing.js`, `src/sponsored-switch.js` |
-| `SPONSORED_LISTINGS_FILE` | Sponsored listings store file path, used when no state database is set. |  | `src/sponsored-listing.js` |
 | `STATS_ALLOW_EPHEMERAL` | Stats allow ephemeral. |  | `src/router-pool.js`, `src/stats.js` |
 | `STATS_DB_DIR` | Stats database directory. |  | `src/router-pool.js`, `src/stats.js` |
 | `SUBSCRIPTIONS_REPLAY_MS` | Subscriptions replay, in milliseconds. |  | `src/stripe-subscriptions.js` |

@@ -36,12 +36,17 @@ const SYSTEM_FUNCTION = new RegExp(`^(?:${[
   // other sessions, the server, its settings, log, replication and statistics
   "pg_(?:terminate|cancel)_backend|pg_log_.*|pg_reload_conf|pg_rotate_logfile(?:_old)?|pg_promote|pg_switch_wal|pg_wal_replay_(?:pause|resume)|pg_backup_(?:start|stop)|pg_create_restore_point",
   "pg_(?:create|copy|drop)_.*replication_slot|pg_replication_(?:slot_advance|origin_.*)|pg_sync_replication_slots|pg_logical_(?:emit_message|slot_.*)|pg_stat_reset.*|pg_(?:restore|clear)_(?:relation|attribute)_stats|pg_import_system_collations|heap_force_.*|pg_truncate_visibility_map|pg_logfile_rotate|binary_upgrade_.*",
+  // other sessions' queries and activity, messages to them, locks they wait on, a connection held asleep
+  "pg_stat_get_activity|pg_stat_get_backend_.*|pg_stat_statements(?:_info|_reset)?|pg_notify|pg_sleep(?:_for|_until)?|pg_(?:try_)?advisory_.*",
 ].join("|")})$`);
 
 // Extension schedulers: each takes SQL to run later. (Not matched as f.g: schedule is an ordinary column name.)
 const SCHEDULER = /^(?:cron\..*|(?:.*\.)?(?:schedule|schedule_in_database|alter_job|add_job|run_job|create_job))$/;
 // Relations that hold credentials or the server's own files and connections.
-const SERVER_RELATION = /^(?:_pg_user_mappings|user_mapping_options)$|^pg_(?:settings|stats(?:_ext(?:_exprs)?)?|statistic(?:_ext_data)?|authid|shadow|user_mappings?|hba_file_rules|ident_file_mappings|file_settings|subscription|replication_slots|shmem_allocations.*|backend_memory_contexts|config|stat_(?:ssl|gssapi|replication|replication_slots|wal_receiver|subscription))$/;
+// Other sessions' queries, locks and prepared transactions, roles' stored settings and every large object are among them.
+const SERVER_RELATION = /^(?:_pg_user_mappings|user_mapping_options)$|^pg_(?:settings|stats(?:_ext(?:_exprs)?)?|statistic(?:_ext_data)?|authid|shadow|user_mappings?|hba_file_rules|ident_file_mappings|file_settings|subscription|replication_slots|shmem_allocations.*|backend_memory_contexts|config|db_role_setting|largeobject(?:_metadata)?|locks|prepared_xacts|stat_(?:ssl|gssapi|replication|replication_slots|wal_receiver|subscription|activity))$/;
+// An extension's views, in whatever schema it was installed.
+const EXTENSION_RELATION = /^pg_stat_statements(?:_info)?$/;
 
 // Settings that name the server's commands, files, libraries and connections. (A name with a dot is an application's own.)
 const SERVER_SETTING = /^(?:data_directory|ssl_[^.]*|krb_[^.]*|[^.]*(?:_command|_file)|[^.]*(?:conninfo|librar|preload)[^.]*)$/;
@@ -51,7 +56,8 @@ const calledByName = (name) => SYSTEM_FUNCTION.test(name) || name === "current_s
 // Statement nodes that are a risk by being there.
 const NODE_RISKS = new Map(Object.entries({
   "unread-statement": "DoStmt CallStmt ExecuteStmt",
-  "server-access": "LoadStmt AlterSystemStmt",
+  "server-access": "LoadStmt AlterSystemStmt NotifyStmt ListenStmt",
+  "lock-or-maintenance": "LockStmt ClusterStmt ReindexStmt CheckPointStmt",
   "drop-object": "DropStmt DropdbStmt DropTableSpaceStmt DropOwnedStmt DropSubscriptionStmt",
   truncate: "TruncateStmt",
   "privilege-change": "GrantStmt GrantRoleStmt CreateRoleStmt AlterRoleStmt AlterRoleSetStmt DropRoleStmt ReassignOwnedStmt SecLabelStmt AlterDefaultPrivilegesStmt CreateUserMappingStmt AlterUserMappingStmt DropUserMappingStmt",
@@ -153,12 +159,14 @@ function settingRisk(name, value) {
   return SERVER_SETTING.test(name) ? "server-access" : null;
 }
 
-// EXPLAIN runs its statement when any ANALYZE in its options is not switched off.
-const explainRuns = (options = []) => options.some(({ DefElem: o }) => {
-  if (o.defname.toLowerCase() !== "analyze") return false;
+// An option is on when it is named and not switched off: EXPLAIN runs its
+// statement under ANALYZE, and VACUUM rewrites its tables under FULL.
+const optionOn = (options = [], name) => options.some(({ DefElem: o }) => {
+  if (o?.defname.toLowerCase() !== name) return false;
   const v = o.arg && Object.values(o.arg)[0];
   return !v || !("sval" in v ? /^(?:false|off|0)$/i.test(v.sval) : "boolval" in v ? !v.boolval : !v.ival);
 });
+const explainRuns = (options) => optionOn(options, "analyze");
 
 /** The risk ids in one statement's tree, and whether it writes. */
 function judgeTree(root) {
@@ -207,6 +215,13 @@ function judgeTree(root) {
         break;
       case "RangeVar": case "relation":
         if ((!n.schemaname || /^(?:pg_catalog|information_schema)$/.test(n.schemaname)) && SERVER_RELATION.test(n.relname)) ids.add("server-access");
+        if (EXTENSION_RELATION.test(n.relname)) ids.add("server-access");
+        break;
+      case "VacuumStmt": // FULL rewrites each table under a lock no other session passes
+        if (optionOn(n.options, "full")) ids.add("lock-or-maintenance");
+        break;
+      case "LockingClause": // FOR UPDATE, FOR SHARE: rows other sessions wait on until the transaction ends
+        ids.add("row-lock");
         break;
       case "CreateFunctionStmt": {
         // A LANGUAGE sql body held as a string is read as SQL and every
@@ -307,7 +322,7 @@ function judgeStatement(text, tree) {
   const verb = /[A-Z]+/.exec(scrubSql(text).scrubbed.toUpperCase())?.[0] ?? null;
   const named = creates ? "ddl" : KIND_OF.get(verb) ?? "other"; // SELECT INTO and EXPLAIN ANALYZE CREATE TABLE AS create too
   if (named === "ddl" && !["drop-object", "truncate", "drop-column"].some((id) => ids.has(id))) ids.add("ddl");
-  const mutating = dml || ["ddl", "privilege", "copy"].includes(named) || ids.has("unread-statement") || ids.has("server-access");
+  const mutating = dml || ["ddl", "privilege", "copy"].includes(named) || ids.has("unread-statement") || ids.has("server-access") || ids.has("lock-or-maintenance");
   // In a statement that changes something, a condition that is always true, anywhere, is the shape an injection leaves.
   if (mutating && tautology) ids.add("tautological-where");
   return {

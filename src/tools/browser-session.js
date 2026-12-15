@@ -57,7 +57,8 @@
 // why it ended) for 30 minutes so its owner reads 410. Typed text is never
 // logged or echoed (only its length).
 import { minOf, pushAll } from "../spread-safe.js";
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
+import { secretEqual } from "../secret-equal.js";
 import { openGuardedSessionPage, assertBrowserUrl, NAVIGATION_REFUSED } from "./render.js";
 import { assertRobotsAllow, isRobotsRefusal } from "./robots-gate.js";
 import { partialFields } from "../partial-answer.js";
@@ -106,9 +107,8 @@ function err(message, statusCode, extra = {}) {
 const NOT_FOUND = "No open browser session with this sessionId for the paying wallet. Open one by calling without a sessionId (the first step must be goto).";
 
 function sameOwner(a, b) {
-  const x = Buffer.from(String(a || ""));
-  const y = Buffer.from(String(b || ""));
-  return x.length > 0 && x.length === y.length && timingSafeEqual(x, y);
+  const x = String(a || ""), y = String(b || "");
+  return x.length > 0 && secretEqual(x, y);
 }
 
 function newSessionId() {

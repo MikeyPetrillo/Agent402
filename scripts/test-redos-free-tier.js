@@ -34,14 +34,16 @@
 // structured corpus sends every field, whatever its declared type, a value
 // that is small on the wire and large or unreadable once handled: thousands
 // of objects that share no key, a spec whose every schema references the next
-// one twice, dates at the ends of the range a Date holds, and an object whose
-// toString is not a function. For those the guard also bounds the size of
+// one twice, dates at the ends of the range a Date holds, an object whose
+// toString is not a function, and gzip, zlib and Brotli payloads of NUL bytes
+// that decompress to 10 MB (60 MB once written as JSON text). For those the guard also bounds the size of
 // the answer, and a proof-of-work tool may not answer any call with a 500 or
 // a 502: a field it cannot read is the caller's 400 (src/caller-input-errors.js
 // names the field for a value that cannot be coerced; every other case is
 // the tool's own check).
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { spawn } from "node:child_process";
+import { gzipSync, brotliCompressSync, deflateSync } from "node:zlib";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { FREE_TIER_SLUGS } from "../src/free-tier.js";
@@ -119,6 +121,22 @@ function structuredCorpus() {
     wideCsv: Array.from({ length: 2000 }, (_, i) => `column_name_${i}`).join(",") + "\n" + "1\n".repeat(2000),
     // A header of control characters, each six bytes once written as JSON.
     controlHeaderCsv: "\u0001".repeat(4000) + "\n" + "1\n".repeat(1200),
+    // Compressed payloads, small on the wire, of 10 MiB less a byte of NUL
+    // bytes: a decompressor that answers them as text writes each NUL as six
+    // bytes of JSON. No value above was a payload a decompressor reads, so
+    // gunzip, brotli-decompress and the decode-blob pack refused every one at
+    // their input check and this bound never saw a decompressed answer.
+    ...compressedNulPayloads(),
+  };
+}
+function compressedNulPayloads() {
+  const nul = Buffer.alloc(10 * 1024 * 1024 - 1);
+  const gz = gzipSync(nul, { level: 9 });
+  return {
+    gzipNulBase64: gz.toString("base64"),
+    gzipNulHex: gz.toString("hex"),
+    brotliNulBase64: brotliCompressSync(nul).toString("base64"),
+    zlibNulBase64: deflateSync(nul, { level: 9 }).toString("base64"),
   };
 }
 // Above the largest answer a tool may write (16 MB of resolved spec or of CSV, plus its envelope).

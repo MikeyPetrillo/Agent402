@@ -159,7 +159,7 @@ async function readJson(res, label) {
 
 async function hunterGet(path, params) {
   const key = hunterKey();
-  if (!key) throw bad("Hunter enrichment is not configured on this deployment (HUNTER_API_KEY unset)", 503);
+  if (!key) throw bad("Hunter enrichment is not available here: this tool's upstream is not configured on this server", 503);
   const url = new URL(HUNTER_API + path);
   for (const [k, v] of Object.entries(params)) {
     if (v !== undefined && v !== null && v !== "") url.searchParams.set(k, String(v));
@@ -174,7 +174,7 @@ async function hunterGet(path, params) {
 
 async function apolloCall(path, { method = "GET", query = {}, body } = {}) {
   const key = apolloKey();
-  if (!key) throw bad("Apollo enrichment is not configured on this deployment (APOLLO_API_KEY unset)", 503);
+  if (!key) throw bad("Apollo enrichment is not available here: this tool's upstream is not configured on this server", 503);
   const url = new URL(APOLLO_API + path);
   for (const [k, v] of Object.entries(query)) {
     if (v !== undefined && v !== null && v !== "") url.searchParams.set(k, String(v));

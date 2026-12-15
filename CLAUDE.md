@@ -752,6 +752,9 @@ answers a free 503. `BATCH_MAX_ITEMS` (default 20, at most 100) is the most inpu
 operator; unset, nothing is read and /privacy says nothing of it (on, /privacy prints its item, dated `X_REPLY_WATCH_PRIVACY_DATE`).
 `SPONSORED_LISTINGS=on` (`src/sponsored-switch.js`) turns sponsored listings on; unset, no surface adds an ad row and no
 copy mentions ads; `SPONSORED_LISTINGS_FILE` (unset = memory) holds the campaign document on a build with no state database.
+`SPONSORED_ADDRESS_DAILY_MAX` (default 3; `src/sponsored-listing.js`) is how many sponsored first calls one client address takes
+per UTC day, counted in the claim's one update under a keyed digest of `limiterKey(req.ip)` (an IPv6 /64 is one address); past it,
+or with no readable address, the call is paid as usual.
 `CDP_ONRAMP_PROJECT_ID`, `CDP_ONRAMP_API_KEY_ID` and `CDP_ONRAMP_API_KEY_SECRET` (`src/onramp-session.js`; an
 Onramp-only key, never the settlement key) turn the Onramp link route on, all three or nothing; unset, the route is not
 registered and /privacy, /terms and /changelog say nothing of it. `X402_OWNERSHIP_PROOFS` (`src/ownership-proofs.js`;

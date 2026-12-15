@@ -32,7 +32,7 @@ t node scripts/test-explainer-page-words.js
 # Every tool category is a CATEGORIES key (breadcrumb + category page), decide included (offline + booted)
 TARGET_URL=http://localhost:3000 t node scripts/test-tool-categories.js
 
-# @step 2: Offline suites (45 scripts, one process each)
+# @step 2: Offline suites (46 scripts, one process each)
 # Static page renders smoke (every HTML surface returns 200 with the right page-specific title)
 t node scripts/test-static-pages.js
 # Rendered prose and the wiki: no spaced hyphen as a dash, no bare ampersand, routes and setting names set as code (boots FREE_MODE)
@@ -78,6 +78,8 @@ t node scripts/test-search-page.js
 t node scripts/test-thin-canonical.js
 # Operator auth (A402-07 no ?token= query; session cookie + header; hardened cookie flags — spawns child)
 t node scripts/test-operator-auth.js
+# Secret compares: every token, secret, signature and MAC compare in src/ goes through src/secret-equal.js (SHA-256 of both sides, then timingSafeEqual, so the time says nothing about either length); the scan fails timingSafeEqual elsewhere, a === with a secret-named operand, and a digest compared with === (offline)
+t node scripts/test-secret-equal.js
 # Every route the booted router registers under /__operator refuses a caller without the token
 t node scripts/test-operator-routes-refuse.js
 # Paid router call report: outcomes, totals per outcome and seller, ours vs outside, no payer whole, operator only (seeded, then booted)

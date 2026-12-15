@@ -3,7 +3,8 @@
 // check: GitHub/Stripe/Shopify/Slack). All pure-CPU, no network, no LLM -
 // proof-of-work eligible. Covered by scripts/test-util-kit.js and
 // scripts/test-webhook-verify.js.
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac } from "node:crypto";
+import { secretEqual } from "../secret-equal.js";
 
 function bad(message) {
   const err = new Error(message);
@@ -27,9 +28,9 @@ const HS = { HS256: "sha256", HS384: "sha384", HS512: "sha512" };
 // webhook-verify: each provider signs the RAW request body with its own base
 // string + encoding. Getting the base string wrong fails silently, so this
 // tool encodes each scheme exactly. Final comparisons are constant-time
-// (timingSafeEqual after a length guard) and the secret is never echoed.
+// (secretEqual, src/secret-equal.js) and the secret is never echoed.
 const HEX_RE = /^[0-9a-f]+$/;
-const ctEqual = (a, b) => a.length === b.length && timingSafeEqual(a, b);
+const ctEqual = (a, b) => secretEqual(a, b);
 const ctEqualHex = (expectedHex, providedHex) => ctEqual(Buffer.from(expectedHex, "utf8"), Buffer.from(providedHex, "utf8"));
 const hmacHex = (algo, secret, data) => createHmac(algo, secret).update(data, "utf8").digest("hex");
 

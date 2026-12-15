@@ -79,6 +79,7 @@ import { BNB_CAIP2, BNB_FACILITATOR_LABEL, bnbAcceptJsonBytes, bnbRailEnabled, b
 import { dropsBnbAccepts } from "./bnb-buyer-versions.js";
 import { gatedRailWasOffered, recordGatedRailOffered } from "./gated-rail-history.js";
 import { shared } from "./shared-limits.js";
+import { limiterKey } from "./rate-limit.js";
 import { spendsBeforeSettlement, isLongRunningSlug } from "./composite-spend-guard.js";
 import { hasLastingEffect, defHasLastingEffect } from "./hangup-forgiveness.js";
 import { withSettleDemotion, isFundsRefusal, demotedList, settleAttemptOf, noteSettleAsked } from "./settle-demotion.js";
@@ -4191,9 +4192,10 @@ export function contractWalletEligible(route, item) {
  *  store cannot count. */
 export const CONTRACT_VERIFY_PER_IP_PER_MIN = () => Math.max(1, Number(process.env.ARC_CONTRACT_VERIFY_PER_IP_PER_MIN) || 20);
 export const CONTRACT_VERIFY_PER_PAYER_PER_MIN = () => Math.max(1, Number(process.env.ARC_CONTRACT_VERIFY_PER_PAYER_PER_MIN) || 10);
-async function contractVerifyAllowed(req, payer, { now = Date.now(), counter = shared } = {}) {
+export async function contractVerifyAllowed(req, payer, { now = Date.now(), counter = shared } = {}) {
   const minute = Math.floor(now / 60_000);
-  const ip = String(req?.ip || req?.socket?.remoteAddress || "unknown").slice(0, 64);
+  // The client address as limiterKey reads it: an IPv6 /64 is one client.
+  const ip = limiterKey(String(req?.ip || req?.socket?.remoteAddress || "unknown").slice(0, 64));
   try {
     const a = await counter.counterAdd("arc-cw-ip", `${ip}:${minute}`, 1, 120_000, { now });
     const b = await counter.counterAdd("arc-cw-payer", `${String(payer || "").toLowerCase()}:${minute}`, 1, 120_000, { now });

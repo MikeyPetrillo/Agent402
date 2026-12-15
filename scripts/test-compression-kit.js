@@ -4,7 +4,9 @@
 // (statusCode=400 on bad input), the zip-bomb guard, and the
 // "each tool answers its own example" invariant the CI suite cares about.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { COMPRESSION_TOOLS } from "../src/tools/compression-kit.js";
+import { gzipSync, brotliCompressSync } from "node:zlib";
+import * as compressionKit from "../src/tools/compression-kit.js";
+const { COMPRESSION_TOOLS } = compressionKit;
 
 let passed = 0;
 let failed = 0;
@@ -130,6 +132,40 @@ throws(() => cmp.handler({}), 400, "compress-compare: missing input → 400");
 const oversize = "a".repeat(11 * 1024 * 1024);
 throws(() => gzip.handler({ input: oversize }), 400, "gzip: oversize input rejected (>10MB)");
 throws(() => bro.handler({ input: oversize }), 400, "brotli-compress: oversize input rejected (>10MB)");
+
+// ============================================================================
+// The answer as JSON writes it. 10 MiB of NUL bytes gzip to about 10 KB and
+// were answered as 60 MB of JSON (each NUL is written \u0000), a 13.6 KB free
+// call turned into a 63 MB answer. utf8 text is held to the 10 MB cap as JSON
+// writes it (413, before the answer is built); base64 still answers.
+// ============================================================================
+{
+  const nul = Buffer.alloc(10 * 1024 * 1024 - 1);
+  const cases = [
+    ["gunzip", gunzip, gzipSync(nul, { level: 9 }).toString("base64")],
+    ["brotli-decompress", broDec, brotliCompressSync(nul).toString("base64")],
+  ];
+  for (const [slug, tool, input] of cases) {
+    let answer = null, err = null;
+    try { answer = tool.handler({ input, outputFormat: "utf8" }); } catch (e) { err = e; }
+    const bytes = answer ? Buffer.byteLength(JSON.stringify(answer)) : 0;
+    ok(err?.statusCode === 413 && /base64/.test(err.message), `${slug}: ${Math.round(input.length / 1024)} KB of compressed NUL bytes as utf8 is refused 413 (got ${err ? `${err.statusCode} ${err.message.slice(0, 80)}` : `an answer of ${bytes} bytes`})`);
+    const b64 = tool.handler({ input, outputFormat: "base64" });
+    ok(b64.outputBytes === nul.length && Buffer.from(b64.output, "base64").equals(nul), `${slug}: the same payload as base64 still answers`);
+  }
+  // Controls: text at the cap answers as before, and text whose escapes would
+  // carry it past the cap is the only text refused.
+  const prose = Buffer.from("The quick brown fox.\n".repeat(400_000)); // 8.4 MB, 9 MB as JSON
+  const proseOut = gunzip.handler({ input: gzipSync(prose).toString("base64") });
+  ok(proseOut.output === prose.toString("utf8"), "gunzip: 8 MB of prose with line breaks still answers as utf8");
+  const ctrl = Buffer.alloc(2 * 1024 * 1024, 1); // 2 MB of U+0001, 12 MB as JSON
+  throws(() => broDec.handler({ input: brotliCompressSync(ctrl).toString("base64") }), 413, "brotli-decompress: 2 MB of control characters (12 MB as JSON) is refused");
+  const ctrlSmall = Buffer.alloc(1024 * 1024, 1); // 6 MB as JSON
+  ok(broDec.handler({ input: brotliCompressSync(ctrlSmall).toString("base64") }).output.length === ctrlSmall.length, "brotli-decompress: 1 MB of control characters (6 MB as JSON) still answers as utf8");
+  // The count is the length JSON.stringify writes, escape by escape.
+  const samples = ["", "plain", "q\"b\\s", "\u0000\u0001\u001f\b\t\n\f\r", "é€😀", "\ud800x", "x\udc00", "\u007f  ", Buffer.from([0xff, 0xfe, 0xc3]).toString("utf8")];
+  for (const s of samples) ok(typeof compressionKit.jsonTextBytes === "function" && compressionKit.jsonTextBytes(s) === Buffer.byteLength(JSON.stringify(s)), `jsonTextBytes(${JSON.stringify(s)}) equals the bytes JSON.stringify writes`);
+}
 
 // ============================================================================
 // "Answers its own example" invariant — the same check CI runs against the

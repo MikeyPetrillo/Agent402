@@ -109,7 +109,8 @@
 // A documentation host (example.com, example.org, example.net, *.example) is
 // accepted and answered in full, and nothing is stored or sent for it: the
 // published example names one.
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
+import { secretEqual } from "./secret-equal.js";
 import { createJsonDocument, SKIP_UPDATE } from "./json-document.js";
 import { leased } from "./state-db.js";
 import { contained } from "./contained-turn.js";
@@ -187,11 +188,9 @@ export function verifySignature(secret, header, body, { toleranceSeconds = 300, 
   const m = /^t=(\d{1,12}),v1=([0-9a-f]{64})$/.exec(String(header || ""));
   if (!m) return false;
   if (Math.abs(Math.floor(now / 1000) - Number(m[1])) > toleranceSeconds) return false;
-  const want = Buffer.from(signatureFor(secret, m[1], body));
-  const got = Buffer.from(String(header));
-  return want.length === got.length && timingSafeEqual(want, got);
+  return secretEqual(signatureFor(secret, m[1], body), String(header));
 }
-const safeEqual = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && timingSafeEqual(x, y); };
+const safeEqual = (a, b) => secretEqual(String(a), String(b));
 
 export const isDocumentationHost = (host) => DOC_HOST_RE.test(String(host || ""));
 

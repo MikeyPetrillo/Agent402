@@ -25,6 +25,7 @@
 // the stream finishes.) Streamed responses are not idempotency-replayable (the
 // cache hooks res.json only).
 
+import { limiterKey } from "../rate-limit.js";
 import { loopbackGrantOf } from "../mcp-loopback.js";
 import { patchFamilyOf, patchFamilyMost, imagePartsOf, partTokens, sentDetailOf, DETAILS, DEFAULT_DETAIL } from "./image-input-tokens.js";
 import { markAiVoice } from "../ai-voice.js";
@@ -3336,7 +3337,7 @@ export function upstreamUserId(req) {
   // account. Fall back to the client address so trial traffic is still scoped.
   if (!basis) {
     const ip = typeof req.ip === "string" ? req.ip : (typeof req.header === "function" ? req.header("x-forwarded-for") : null);
-    if (ip) basis = `trial:${String(ip).split(",")[0].trim()}`;
+    if (ip) basis = `trial:${limiterKey(String(ip).split(",")[0].trim())}`;
   }
   if (!basis) return null;
   // HMAC, not a bare hash - this one is sent to OPENROUTER, a third party, so an
@@ -3543,7 +3544,7 @@ export { readUpstreamBody };
  *  takes a payment, so a gateway that cannot call upstream never settles one. */
 export function assertOpenRouterConfigured() {
   const key = OPENROUTER_KEY();
-  if (!key) throw bad("LLM gateway not configured (OPENROUTER_API_KEY unset)", 503);
+  if (!key) throw bad("LLM gateway unavailable: this tool's upstream is not configured on this server", 503);
   return key;
 }
 export async function fetchOpenRouter(body, { timeoutMs, signal, url = OPENROUTER_URL } = {}) {
@@ -4346,7 +4347,7 @@ async function embeddingsHandler(input, req) {
   await gatewaySettleBreakerCheck(req);
   const body = validateEmbeddingsRequest(input);
   assertModelHere(body.model);
-  if (!openAiRoutes(body.model).length) throw bad("Embeddings gateway not configured (no key set for this model: OPENROUTER_API_KEY or OPENAI_API_KEY)", 503);
+  if (!openAiRoutes(body.model).length) throw bad("Embeddings gateway unavailable: this model's upstream is not configured on this server", 503);
   await settleBeforeUpstreamHolding(hardCapHold("openai"), req); // the settle point (src/settle-first.js)
   let res;
   try {
@@ -4452,7 +4453,7 @@ async function rerankHandler(input, req) {
   await gatewaySettleBreakerCheck(req);
   const body = validateRerankRequest(input);
   const key = OPENROUTER_KEY();
-  if (!key) throw bad("Rerank gateway not configured (OPENROUTER_API_KEY unset)", 503);
+  if (!key) throw bad("Rerank gateway unavailable: this tool's upstream is not configured on this server", 503);
   await settleBeforeUpstream(req); // the settle point (src/settle-first.js)
   const user = upstreamUserId(req);
   let res;
@@ -4779,7 +4780,7 @@ async function speechHandler(input, req) {
   await gatewaySettleBreakerCheck(req);
   const { bodies, contentType, requested } = validateSpeechRequest(input, req);
   const key = OPENROUTER_KEY();
-  if (!key) throw bad("LLM gateway not configured (OPENROUTER_API_KEY unset)", 503);
+  if (!key) throw bad("LLM gateway unavailable: this tool's upstream is not configured on this server", 503);
   await settleBeforeUpstream(req); // the settle point (src/settle-first.js)
   // Per-buyer `user` (see upstreamUserId). Every other wire sends it; this one
   // did not, which the OpenRouter log showed as an empty Client User ID on

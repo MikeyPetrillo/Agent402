@@ -1,11 +1,13 @@
 // Which writes sql-judge.js may certify: only the ones this short list proves.
 //   UPDATE or DELETE of one table, with a top-level AND term that ties one of its
-//   columns to a value: =, IN (values), = ANY($1 or ARRAY[constants]), a range,
-//   BETWEEN, IS NULL, lower/upper/trim(col) = value, LIKE 'text%', or
-//   col ->> 'key' = value;
+//   columns to a value: =, IN (values), = ANY($1 or ARRAY[constants]), a range
+//   closed at both ends (BETWEEN, or a lower and an upper bound on one column),
+//   IS NULL, lower/upper/trim(col) = value, LIKE 'text%', or col ->> 'key' = value;
 //   INSERT ... VALUES, and an upsert of plain values.
 // Everything else is not proven, whatever it means. Two things the text cannot say
-// are taken at face value: a range or a text prefix leaves rows out, and so does a parameter.
+// are taken at face value: a closed range or a text prefix leaves rows out, and so
+// does a parameter. A range open at one end, or one whose end reaches an integer
+// type's limits, infinity or NaN, is every row's range on a key and is not proven.
 
 const VALUE_OPS = new Set(["+", "-", "*", "/", "||"]);
 const VALUE_FUNCTIONS = new Set(["now", "statement_timestamp", "transaction_timestamp", "lower", "upper", "btrim"]);
@@ -20,6 +22,37 @@ function ownName(parts = []) {
   return p.length === 1 || (p.length === 2 && p[0] === "pg_catalog") ? p.at(-1) : null;
 }
 const plainType = (t) => PLAIN_TYPE.test(ownName(t.names));
+
+// The ends of the integer types: int2's exactly, int4's and anything past them
+// (int8's included), since the column's type is not in the text.
+const INT4_EDGE = 2147483647;
+const INT2_EDGES = new Set([-32768, 32767]);
+const NUMBER_TEXT = /^\s*[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?\s*$/i;
+const NO_END = /^\s*[+-]?(?:inf(?:inity)?|nan)\s*$/i;
+
+/** A bound's number: a numeric constant, numeric text, plain arithmetic over them,
+ *  NaN for text naming infinity or NaN, or undefined when it is not a number. */
+function numberOf(node) {
+  const type = node && Object.keys(node)[0], n = node?.[type];
+  if (type === "TypeCast") return numberOf(n.arg);
+  if (type === "A_Const") {
+    if (n.ival) return n.ival.ival ?? 0;
+    if (n.fval) return Number(n.fval.fval);
+    const text = n.sval?.sval;
+    if (typeof text !== "string") return undefined;
+    if (NO_END.test(text)) return NaN;
+    return NUMBER_TEXT.test(text) ? Number(text) : undefined;
+  }
+  if (type !== "A_Expr" || n.kind !== "AEXPR_OP") return undefined;
+  const a = n.lexpr ? numberOf(n.lexpr) : 0, b = numberOf(n.rexpr);
+  if (a === undefined || b === undefined) return undefined;
+  return { "+": a + b, "-": a - b, "*": a * b, "/": a / b }[ownName(n.name)];
+}
+/** Does this bound reach an integer type's limits (or name no end at all)? */
+function reachesEnd(node) {
+  const v = numberOf(node);
+  return v !== undefined && (!Number.isFinite(v) || Math.abs(v) >= INT4_EDGE || INT2_EDGES.has(v));
+}
 
 /** One value that no row decides: a constant, a parameter, or plain arithmetic over them. */
 function isValue(node) {
@@ -55,24 +88,48 @@ function columnOf(node, table) {
   return mine ? f.at(-1) : null;
 }
 
+const RANGE_OPS = new Set(["<", ">", "<=", ">="]);
+const rangesOn = (x, table) => { const c = columnOf(x, table); return c && c !== "ctid" ? c : null; };
+const rangeEnd = (v) => isValue(v) && !booleans(v).length && !reachesEnd(v);
+
+/** One end of a range on a column of `table`: { column, end: "lower" | "upper" }, or null. */
+function rangeSide(node, table) {
+  const n = node?.A_Expr, op = n?.kind === "AEXPR_OP" ? ownName(n.name) : null;
+  if (!RANGE_OPS.has(op)) return null;
+  const flipped = isValue(n.lexpr), [col, value] = flipped ? [n.rexpr, n.lexpr] : [n.lexpr, n.rexpr];
+  const column = rangesOn(col, table);
+  if (!column || !rangeEnd(value)) return null;
+  return { column, end: (op[0] === ">") !== flipped ? "lower" : "upper" };
+}
+
 /** Does a condition prove that a write to `table` leaves rows out? */
 function bounds(node, table) {
   const type = node && Object.keys(node)[0], n = node?.[type];
   const own = (x) => Boolean(columnOf(x, table));
-  const ranges = (x) => own(x) && columnOf(x, table) !== "ctid";
-  if (type === "BoolExpr") return n.boolop === "AND_EXPR" && n.args.some((a) => bounds(a, table));
+  const ranges = (x) => Boolean(rangesOn(x, table));
+  if (type === "BoolExpr") {
+    if (n.boolop !== "AND_EXPR") return false;
+    if (n.args.some((a) => bounds(a, table))) return true;
+    // A lower and an upper bound on one column close a range between them.
+    const ends = new Map();
+    for (const a of n.args) {
+      const side = rangeSide(a, table);
+      if (side) ends.set(side.column, (ends.get(side.column) ?? new Set()).add(side.end));
+    }
+    return [...ends.values()].some((e) => e.size === 2);
+  }
   if (type === "NullTest") return n.nulltesttype === "IS_NULL" && own(n.arg);
   if (type !== "A_Expr") return false;
 
   const op = ownName(n.name), l = n.lexpr, r = n.rexpr, items = r?.List?.items;
   if (n.kind === "AEXPR_IN") return op === "=" && own(l) && items.every(isValue) && new Set(items.flatMap((v) => booleans(v))).size < 2;
   if (n.kind === "AEXPR_OP_ANY") return op === "=" && own(l) && Boolean(r.ParamRef || castArray(r) || r.A_ArrayExpr?.elements?.every((v) => v.A_Const && !booleans(v).length));
-  if (n.kind === "AEXPR_BETWEEN") return ranges(l) && items.every((v) => isValue(v) && !booleans(v).length);
+  if (n.kind === "AEXPR_BETWEEN") return ranges(l) && items.every(rangeEnd);
   if (n.kind === "AEXPR_LIKE" || n.kind === "AEXPR_ILIKE") return /^~~\*?$/.test(op) && own(l) && /^_*[^_%]/.test(r.A_Const?.sval?.sval ?? "");
   if (n.kind !== "AEXPR_OP") return false;
   const [col, value] = isValue(l) ? [r, l] : [l, r];
   if (!isValue(value)) return false;
-  if (op !== "=") return ["<", ">", "<=", ">="].includes(op) && ranges(col) && !booleans(value).length;
+  if (op !== "=") return false; // a range open at one end is every row's range on a key
   const call = col.FuncCall, get = col.A_Expr;
   return own(col)
     || Boolean(call && COLUMN_FUNCTIONS.has(ownName(call.funcname)) && call.args?.length === 1 && own(call.args[0]))

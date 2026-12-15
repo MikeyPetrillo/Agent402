@@ -1826,7 +1826,7 @@ export function solanaActivityView(wallet, state, { days = 30, now = Date.now(),
 
 export async function solanaActivity(wallet, { days = 30, maxPages = SCAN_MAX_PAGES, maxTx = SOLANA_ACTIVITY_MAX_ENTRIES, budgetMs = SOLANA_ACTIVITY_SCAN_BUDGET_MS, prior = null, coldFastReads = SOLANA_ACTIVITY_COLD_FAST_READS, rpc = null, read = null } = {}) {
   const fail = (msg) => ({ rail: "Solana", wallet: wallet || null, days, buckets: [], totals: { tx: 0, usd: 0, buyers: 0, internalTx: 0, internalUsd: 0 }, truncated: false, error: msg });
-  if (!wallet) return fail("SOLANA_WALLET_ADDRESS unset");
+  if (!wallet) return fail("the Solana receiving wallet is not configured on this server");
   const cutoff = Date.now() - days * 86_400_000;
   const call = rpc || ((method, params, timeoutMs) => rpcCall(SOLANA_RPCS, method, params, timeoutMs));
   const readTx = read || solanaHistoryRead;

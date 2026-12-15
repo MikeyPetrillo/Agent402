@@ -31,6 +31,7 @@ import { webBotAuthEnabled } from "./web-bot-auth.js";
 import { mppSubscriptionsEnabled } from "./mpp-subscriptions.js";
 import { walletSignInEnabled } from "./wallet-sign-in.js";
 import { referralOffered } from "./referral-gate.js";
+import { linkIdentityPerkEnabled } from "./link-identity.js";
 import { crawlIntervalLabel, slowOriginIntervalLabel, spanLabel as span, LIVE_QUOTE_MAX_AGE_MS } from "./crawl-cadence.js";
 import { STT_TIERS, MAX_AUDIO_BYTES as STT_MAX_AUDIO_BYTES, TRANSCRIBE_LONG_RUN_SECONDS, sttLongEnabled, sttAdditions } from "./tools/stt-kit.js";
 import { speechAdditions, tierAllows } from "./tools/llm-gateway-kit.js";
@@ -104,6 +105,52 @@ const ENTRIES = [
     title: "Facilitator keys by host",
     items: [
       "Operations: A server can send an API key to the x402 facilitators it settles through: `FACILITATOR_HOST_KEYS`, a comma list of `host=key`, adds an `x-api-key` header to every verify, settle and `/supported` request (and to the facilitator health and gas reads) whose host name matches a listed host exactly, in any case, and such a request never follows a redirect. No other host is sent a key, and unset changes nothing. The key is never printed: a malformed entry is named by its position only.",
+    ],
+  },
+  {
+    date: "2026-12-14",
+    title: "Security review fixes",
+    items: [
+      "API: Summarize and pdf-summarize send the page or the PDF to the model as quoted data, never as instructions, and serve the summary with no image or raw HTML and with links only to the read page's own host.",
+      "API: The MCP connector refuses a JSON-RPC batch on protocol 2025-06-18 or later, which has no batches, and keeps serving batches on earlier versions.",
+      "API: The first-call allowance, the hang-up forgiveness budget and every other per-address limit count all addresses in one IPv6 /64 as one client.",
+      "API: A request with more than one Host header is refused with 400.",
+      "API: An error from a tool that is not set up on this server says so without naming the server's settings.",
+      "Tools: `sql-guard` no longer passes an UPDATE or DELETE bounded only by a one-sided range or by a range spanning an integer type; it warns that the bound is not proven.",
+      "Tools: `sql-guard` blocks reads of other sessions' activity, notifications, sleeps and advisory locks, blocks lock-taking maintenance (LOCK, VACUUM FULL, CLUSTER, REINDEX, CHECKPOINT), and warns on FOR UPDATE and FOR SHARE.",
+      "Tools: `onchain-sql` checks every table a query reads, refuses table functions that reach files, addresses or other servers, and reads dollar-quoted strings as strings.",
+      "Tools: PDF text extraction (`pdf`, `pdf-to-markdown`, `pdf-summarize`) refuses a document whose compressed streams expand past the limit the PDF editing tools apply.",
+      "Tools: `gunzip` and `brotli-decompress` refuse text that would be too large once written as JSON, and suggest base64 output instead.",
+      "Tools: `images-to-pdf` refuses, before decoding, a set of PNG images too large to finish inside the time limit.",
+      "Tools: `xml-to-json` keeps an element or attribute named `__proto__` in its output.",
+      "Site: A social card image opened directly in a browser shows its own fonts.",
+      "Site: The revenue chart shows every chain name as plain text.",
+      "Security: Every token, signature and secret check compares digests of both values, so its time says nothing about either length.",
+    ],
+  },
+  {
+    date: "2026-12-14",
+    title: "Connector sign-in fixes",
+    shownWhen: creditsConnectorOn,
+    items: [
+      "MCP: On a server with `CREDITS_SALES=on`, `MCP_OAUTH=on` and its private credits table set, the sign-in token endpoint counts an app's failed requests per client network, so failures sent from other networks never stop that app from refreshing its sign-in or finishing a new one.",
+      "MCP: On a server with `CREDITS_SALES=on`, `MCP_OAUTH=on` and its private credits table set, only the credits balance that started a long run can cancel it; anyone holding its link can still read it.",
+    ],
+  },
+  {
+    date: "2026-12-14",
+    title: "Link agent tokens",
+    shownWhen: linkIdentityPerkEnabled,
+    items: [
+      "API: On a server that sets `LINK_IDENTITY_PERK=on`, a Link agent attestation token is marked spent by the token it decodes to, so the same token sent in another spelling earns no second first call.",
+    ],
+  },
+  {
+    date: "2026-12-14",
+    title: "Sponsored first calls per address",
+    shownWhen: sponsoredListingsEnabled,
+    items: [
+      "Search: On a server that sets `SPONSORED_LISTINGS=on`, sponsored first calls are limited per client address per day (`SPONSORED_ADDRESS_DAILY_MAX`), with an IPv6 /64 counted as one address, and a call past that limit is paid as usual.",
     ],
   },
   {

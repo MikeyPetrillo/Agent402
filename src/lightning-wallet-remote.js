@@ -16,7 +16,8 @@
 // the wallet down; a signed status probe (at most every probeEveryMs, and on
 // the server's loop) brings it back. While down the rail is handed no wallet,
 // so only the Lightning option leaves the 402 and no 402 waits on the wallet.
-import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
+import { secretEqual } from "./secret-equal.js";
 
 const sha256Hex = (b) => createHash("sha256").update(b ?? "").digest("hex");
 export function requestSignature(secret, { method, path, timestamp, nonce, body }) {
@@ -53,7 +54,7 @@ export function createRemoteLightningWallet({ url, secret, network, fetchImpl = 
     }
     const sig = String(r.headers.get("x-wallet-signature") || "").toLowerCase();
     const want = answerSignature(secret, { status: r.status, nonce, body: text });
-    if (!/^[0-9a-f]{64}$/.test(sig) || !timingSafeEqual(Buffer.from(sig, "hex"), Buffer.from(want, "hex"))) {
+    if (!/^[0-9a-f]{64}$/.test(sig) || !secretEqual(Buffer.from(sig, "hex"), Buffer.from(want, "hex"))) {
       counts.unsigned++; state = "unavailable";
       throw named("WalletUnsignedAnswer");
     }

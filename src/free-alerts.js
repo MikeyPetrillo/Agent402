@@ -20,7 +20,8 @@
 //     Operator surfaces report counts only.
 import { dataRoot } from "./data-root.js";
 import { monitorSalesEnabled } from "./wind-down.js";
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
+import { secretEqual } from "./secret-equal.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { createJsonDocument, SKIP_UPDATE } from "./json-document.js";
@@ -117,8 +118,7 @@ export function createFreeAlerts({ storePath = defaultStorePath(), probes = {}, 
   const sign = (id, purpose) => createHmac("sha256", secret).update(`${purpose}:${id}`).digest("base64url").slice(0, 32);
   const verify = (id, purpose, k) => {
     if (!secret || typeof k !== "string" || !id) return false;
-    const a = Buffer.from(sign(id, purpose)); const b = Buffer.from(String(k));
-    return a.length === b.length && timingSafeEqual(a, b);
+    return secretEqual(sign(id, purpose), String(k));
   };
   const link = (id, purpose) => `${baseUrl}/alerts/${purpose}?id=${encodeURIComponent(id)}&k=${sign(id, purpose)}`;
   const enabled = () => Boolean(secret) && typeof sendEmail === "function";

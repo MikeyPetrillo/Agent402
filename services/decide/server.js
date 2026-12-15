@@ -14,7 +14,7 @@
 
 import http from "node:http";
 import pg from "pg";
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { ToolIndex } from "./tool-index.js";
@@ -146,9 +146,9 @@ export function summarizeCost(meter, { cached = false, depth = "", ms = 0, parti
 
 function tokenOk(req) {
   if (TOKEN.length < 24) return false;
-  const got = Buffer.from(String(req.headers.authorization || "").replace(/^Bearer\s+/i, ""));
-  const want = Buffer.from(TOKEN);
-  return got.length === want.length && timingSafeEqual(got, want);
+  // Both sides hashed first, so the compare's time says nothing about either length.
+  const digest = (v) => createHash("sha256").update(String(v)).digest();
+  return timingSafeEqual(digest(String(req.headers.authorization || "").replace(/^Bearer\s+/i, "")), digest(TOKEN));
 }
 
 // The shared token is only ever sent over TLS or the private network.

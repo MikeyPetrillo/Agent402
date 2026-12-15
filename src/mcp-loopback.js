@@ -14,7 +14,8 @@
 // Its first read of a request removes the header (a genuine one included, so
 // no handler can echo the secret) and remembers the verdict for that request;
 // stripMcpMarker is the same read as a middleware, mounted before the routes.
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
+import { secretEqual } from "./secret-equal.js";
 import { viaPlaceHeaders } from "./provider-regions.js";
 import { responseOnce } from "./response-events.js";
 
@@ -51,9 +52,7 @@ const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 const verdicts = new WeakMap();
 
 function sameMarker(value) {
-  const a = Buffer.from(String(value ?? ""), "utf8");
-  const b = Buffer.from(MARKER, "utf8");
-  return a.length === b.length && timingSafeEqual(a, b);
+  return secretEqual(String(value ?? ""), MARKER);
 }
 
 /** True when `req` is the connector's own loopback replay: the exact marker,

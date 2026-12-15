@@ -31,7 +31,7 @@
 // (fetched 2026-10-21). CF_IP_RANGES_EXTRA adds CIDRs (comma or space
 // separated) without a code change when the published list grows.
 import { BlockList, isIP } from "node:net";
-import { createHash, timingSafeEqual } from "node:crypto";
+import { secretEqual } from "./secret-equal.js";
 
 export const CLOUDFLARE_IPV4 = Object.freeze([
   "173.245.48.0/20", "103.21.244.0/22", "103.22.200.0/22", "103.31.4.0/22",
@@ -94,12 +94,11 @@ export function cdnOriginSecret(env = process.env) {
   return s.length >= MIN_ORIGIN_SECRET_LENGTH ? s : "";
 }
 
-const digest = (v) => createHash("sha256").update(String(v)).digest();
 /** Constant-time check of an X-Origin-Auth value against the secret. False
  *  when no secret is configured or the header is missing or repeated. */
 export function originAuthOk(header, secret) {
   if (!secret || typeof header !== "string" || !header) return false;
-  return timingSafeEqual(digest(header), digest(secret));
+  return secretEqual(header, String(secret));
 }
 
 /** The client address for an edge-reported peer and a CF-Connecting-IP value.

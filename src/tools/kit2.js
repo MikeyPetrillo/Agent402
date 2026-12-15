@@ -2,7 +2,8 @@
 // no network, ~zero cost to serve, and each covered by an exact-output test in
 // scripts/test-kit2.js.
 import { pushAll } from "../spread-safe.js";
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac } from "node:crypto";
+import { secretEqual } from "../secret-equal.js";
 import { isIP } from "node:net";
 import zlib from "node:zlib";
 import { convertAnyUnit, UNIT_CATEGORIES } from "./convert-gen.js";
@@ -279,7 +280,7 @@ const encoding = [
       if (!algo) return { valid: false, reason: `Unsupported alg "${header.alg}" (HMAC only)` };
       const expected = createHmac(algo, secret).update(`${parts[0]}.${parts[1]}`).digest();
       const given = Buffer.from(parts[2].replace(/-/g, "+").replace(/_/g, "/"), "base64");
-      const valid = expected.length === given.length && timingSafeEqual(expected, given);
+      const valid = secretEqual(expected, given);
       let payload = {};
       try {
         payload = JSON.parse(Buffer.from(parts[1].replace(/-/g, "+").replace(/_/g, "/"), "base64").toString());

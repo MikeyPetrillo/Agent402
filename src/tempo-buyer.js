@@ -427,7 +427,7 @@ export async function payTempo(url, {
   assertRouterBuysFrom(url);
   const refusalWaitEndAt = Date.now() + Math.max(0, Number(refusalMaxWaitMs) || 0);
   if (maxAtomic == null) throw bad("payTempo requires maxAtomic (the margin-guard ceiling)", 500);
-  if (!tempoBuyerConfigured() && !createCredential) throw bad("Tempo spending wallet not configured (TEMPO_UPSTREAM_BUYER_KEY)", 409);
+  if (!tempoBuyerConfigured() && !createCredential) throw bad("Tempo spending wallet not configured on this server", 409);
   // ONE deadline for the whole purchase: each step gets what is left of
   // timeoutMs, so the steps together cannot outlive the caller's budget.
   const deadlineAt = Date.now() + Math.max(0, Number(timeoutMs) || 0);
@@ -672,7 +672,7 @@ export async function payTempo(url, {
 
 async function defaultCredentialFactory(recipient) {
   const acct = await account();
-  if (!acct) throw bad("Tempo spending wallet not configured (TEMPO_UPSTREAM_BUYER_KEY)", 409);
+  if (!acct) throw bad("Tempo spending wallet not configured on this server", 409);
   const { Mppx, tempo } = await import("mppx/client");
   // Pull only: a push credential is a transaction we broadcast ourselves
   // before the seller answers, so a push-only challenge is refused unsigned.

@@ -164,10 +164,22 @@ export async function feedFromXml(text, finalUrl, limit) {
 // ============================================================================
 // xml-to-json: an XML document as a JSON object tree.
 // ============================================================================
+// An element or attribute named __proto__ is data like any other name: an
+// assignment would set the object's prototype and drop it, so that one key is
+// defined as an own property and read with Object.hasOwn. Every other name
+// takes the plain assignment and lookup it always did, so no other answer
+// changes.
+const PROTO_KEY = "__proto__";
+function putKey(obj, key, val) {
+  if (key === PROTO_KEY) Object.defineProperty(obj, key, { value: val, writable: true, enumerable: true, configurable: true });
+  else obj[key] = val;
+}
+const keyUnset = (obj, key) => (key === PROTO_KEY ? !Object.hasOwn(obj, key) : obj[key] === undefined);
+
 function xmlNodeToJson(node) {
   const children = [...node.children];
   const attrs = {};
-  for (const a of node.attributes ?? []) attrs[a.name] = a.value;
+  for (const a of node.attributes ?? []) putKey(attrs, a.name, a.value);
   const base = Object.keys(attrs).length ? { _attrs: attrs } : {};
   if (!children.length) {
     const text = node.textContent.trim();
@@ -176,10 +188,11 @@ function xmlNodeToJson(node) {
   const out = { ...base };
   for (const child of children) {
     const val = xmlNodeToJson(child);
-    if (out[child.tagName] === undefined) out[child.tagName] = val;
+    const key = child.tagName;
+    if (keyUnset(out, key)) putKey(out, key, val);
     else {
-      if (!Array.isArray(out[child.tagName])) out[child.tagName] = [out[child.tagName]];
-      out[child.tagName].push(val);
+      if (!Array.isArray(out[key])) putKey(out, key, [out[key]]);
+      out[key].push(val);
     }
   }
   return out;
@@ -205,7 +218,9 @@ export async function xmlToJsonText(text) {
   const doc = new dom.window.DOMParser().parseFromString(text, "text/xml");
   if (doc.querySelector("parsererror")) throw bad("XML parse error");
   const root = doc.documentElement;
-  return JSON.stringify({ json: { [root.tagName]: xmlNodeToJson(root) } });
+  const json = {};
+  putKey(json, root.tagName, xmlNodeToJson(root));
+  return JSON.stringify({ json });
 }
 
 // ============================================================================

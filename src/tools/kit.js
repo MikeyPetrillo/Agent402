@@ -3,6 +3,7 @@
 //   discovery, mimeType?, handler(input) -> result | { __binary, contentType } }
 // Handlers receive merged { ...query, ...body } and throw { statusCode: 400 }
 // (via bad()) for invalid input.
+import { limiterKey } from "../rate-limit.js";
 import { createHash, createHmac, randomBytes, randomUUID, randomInt } from "node:crypto";
 import { isKind, sourceFieldMissing } from "./source-field.js";
 import { resolveMx, Resolver } from "node:dns/promises";
@@ -920,7 +921,7 @@ const dataTools = [
       // the square of the input. The pool's waiting room is fair by caller:
       // the client address, read through req.ip alone.
       if (text.length <= MARKDOWN_INLINE_MAX_CHARS) return renderMarkdown(text);
-      return runMarkdown(text, { caller: typeof req?.ip === "string" ? req.ip : "" });
+      return runMarkdown(text, { caller: typeof req?.ip === "string" ? limiterKey(req.ip) : "" });
     },
   },
   {

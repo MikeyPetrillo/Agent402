@@ -82,7 +82,8 @@
 // metered and long-running routes (the caller's `sessionEligible`). Streams
 // (SSE, WebSocket), fee-sponsored opens, configurable-account vouchers,
 // reusable challenges and the HEAD bootstrap are not offered.
-import { randomUUID, createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { randomUUID, createHash, createHmac } from "node:crypto";
+import { secretEqual } from "./secret-equal.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createMemoryLimits } from "./shared-limits.js";
 import { privateKeyToAccount } from "viem/accounts";
@@ -525,7 +526,7 @@ export function isMppSessionCredential(authorizationHeader) {
  *  the host's check, and this is it. */
 export function sessionChallengeNotOurs(ch, { secretKey, realm, now = Date.now(), env = process.env } = {}) {
   if (!ch || ch.method !== "tempo" || ch.intent !== "session") return "not a tempo/session challenge";
-  if (!secretKey) return "server has no MPP_SECRET_KEY";
+  if (!secretKey) return "this server has no MPP secret configured";
   let verified = false;
   try { verified = Challenge.verify(ch, { secretKey }); } catch { verified = false; }
   if (!verified) return "challenge id does not HMAC-verify - not minted by this server";
@@ -872,7 +873,7 @@ function acceptanceShapeOk(rec, cfg = mppSessionConfig()) {
   if (!/^\d{1,30}$/.test(String(rec.amount || "")) || !Number.isSafeInteger(rec.at)) return false;
   const want = Buffer.from(acceptanceMac(rec.id, rec.channel, rec.amount, rec.at), "hex");
   const got = Buffer.from(/^[0-9a-f]{64}$/.test(String(rec.mac || "")) ? rec.mac : "", "hex");
-  if (got.length !== want.length || !timingSafeEqual(got, want)) return false;
+  if (!secretEqual(got, want)) return false;
   const amount = BigInt(rec.amount);
   return amount > 0n && amount <= usdToBaseUnits(cfg.channelMaxUsd, DECIMALS);
 }

@@ -77,7 +77,7 @@ ok(a.error != null && a.buckets.length === 0, "evmActivity: no wallet -> unavail
 
 // solanaActivity / robinhoodActivity: no wallet -> unavailable, no network attempted.
 a = await solanaActivity(null);
-ok(a.error === "SOLANA_WALLET_ADDRESS unset" && a.buckets.length === 0 && a.totals.tx === 0,
+ok(a.error === "the Solana receiving wallet is not configured on this server" && a.buckets.length === 0 && a.totals.tx === 0,
   "solanaActivity: no wallet -> unavailable shape, no throw");
 a = await robinhoodActivity(null);
 ok(a.error === "WALLET_ADDRESS unset" && a.buckets.length === 0 && a.totals.tx === 0,

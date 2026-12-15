@@ -92,7 +92,7 @@ check("Robinhood has its own chart color and Arbitrum folds into Other", () => {
   if (new Set(Object.values(SLOTS)).size !== Object.keys(SLOTS).length || Object.values(SLOTS).some((n) => n < 1 || n > 7)) throw new Error("slots must be distinct, 1-7 (8 is Other)");
 });
 
-async function boot({ freeFails = false, tempoDays = [], tempoFails = false } = {}) {
+async function boot({ freeFails = false, tempoDays = [], tempoFails = false, revDays = REV_DAYS } = {}) {
   const html = `<!doctype html><html><body>${inlineRevenueChartScript(revenueChartSection())}</body></html>`;
   // fetch must exist BEFORE the inline script runs, so the chart's own IIFE is
   // the one under test — re-evaluating it afterwards would double every
@@ -102,7 +102,7 @@ async function boot({ freeFails = false, tempoDays = [], tempoFails = false } = 
     pretendToBeVisual: true,
     beforeParse(w) {
       w.fetch = (url) => {
-        if (String(url).includes("/api/revenue/daily")) return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ days: REV_DAYS, buyers: BUYER_DAYS, buyersWeekly: BUYER_WEEKS, buyersMonthly: BUYER_MONTHS, concentration: CONC }) });
+        if (String(url).includes("/api/revenue/daily")) return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ days: revDays, buyers: BUYER_DAYS, buyersWeekly: BUYER_WEEKS, buyersMonthly: BUYER_MONTHS, concentration: CONC }) });
         if (String(url).includes("/api/revenue/tempo-daily")) {
           return tempoFails ? Promise.reject(new Error("down"))
             : Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ days: tempoDays, recordingSince: tempoDays.length ? tempoDays[0].day : null }) });
@@ -520,6 +520,36 @@ console.log("revenue chart — every button from every reachable filter state");
     assert.ok(seen.size > 50, `walk reached only ${seen.size} states`);
     assert.deepEqual(problems.slice(0, 5), [], `${problems.length} problem(s)`);
     assert.deepEqual(errors, [], "script errors while clicking");
+  });
+}
+
+// A chain key is text from the ledger's rows: a hostile one is shown as text
+// in the legend, the table and the tooltip, never parsed as markup. The
+// control: the ordinary chains in the same answer read by their names.
+{
+  const HOSTILE = '<img src=x id=pwn onerror="window.__pwn=1">';
+  const w = await boot({ revDays: [...REV_DAYS, { ...REV_DAYS[2], chain: HOSTILE, intUsd: 0, extUsd: 0.7, intTx: 0, extTx: 7 }] });
+  click(w, "rvzScope", "both");
+  const svg = w.document.querySelector("#rvz svg");
+  const bar = svg && [...svg.querySelectorAll("rect[data-i]")].pop();
+  if (bar) bar.dispatchEvent(new w.MouseEvent("mousemove", { bubbles: true }));
+  const tip = w.document.querySelector(".rvz-tip");
+  check("a hostile chain key is text in the legend, the table and the tooltip, never an element", () => {
+    for (const id of ["rvzLegend", "rvzTable"]) {
+      const el = w.document.getElementById(id);
+      assert.equal(el.querySelector("img"), null, `${id} parsed the chain key as markup`);
+      assert.ok(el.textContent.includes(HOSTILE), `${id} does not show the chain key as text: ${el.textContent.slice(0, 300)}`);
+    }
+    assert.ok(tip, "the chart has no tooltip element");
+    assert.equal(tip.querySelector("img"), null, "the tooltip parsed the chain key as markup");
+    assert.ok(tip.textContent.includes(HOSTILE), `the tooltip does not show the chain key as text: ${tip.textContent.slice(0, 300)}`);
+    assert.equal(w.document.getElementById("pwn"), null);
+    assert.equal(w.__pwn, undefined);
+  });
+  check("control: the ordinary chains beside it read by their names", () => {
+    const legendText = legend(w);
+    assert.ok(legendText.includes("Base") && legendText.includes("Solana") && legendText.includes("Retired networks"), legendText);
+    assert.ok(!/&amp;|&lt;/.test(legendText), `a name was escaped twice: ${legendText}`);
   });
 }
 

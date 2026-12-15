@@ -20,6 +20,7 @@
 // as a deprecated alias. Tools above the cap return a self-correcting 409
 // that names the tool and its direct route, so the buyer can call it at list
 // price instead.
+import { limiterKey } from "../rate-limit.js";
 import { maxOf } from "../spread-safe.js";
 import { isOwnPayoutAddress } from "../own-wallets.js";
 import { sellerListedOnly, hostOf } from "../router-listed-only.js";
@@ -828,7 +829,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
             || (req?.mppTempoSender ? `tempo:${req.mppTempoSender}` : null)
             || (req ? await nonEvmPayerFromRequest(req) : null)
             || (req?.creditsSettled === true && typeof req.creditsKeyId === "string" && req.creditsKeyId ? `credits:${req.creditsKeyId}` : null)
-            || (req?.ip ? `ip:${req.ip}` : null);
+            || (req?.ip ? `ip:${limiterKey(String(req.ip))}` : null);
           const notForThisPayer = (c) => peopleDataExcluded(c?.url, routePayer) || peopleDataExcluded(c?.seller, routePayer) || unscannedHeld(c?.url) || unscannedHeld(c?.seller);
           const extraCandidates = Math.min(5, excludedSellerCount(routePayer) + unscannedHeldCount());
           let filteredForPayer = 0;

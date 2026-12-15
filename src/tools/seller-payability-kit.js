@@ -45,6 +45,7 @@
 //     the buyer's own authorization and turn a slow seller into a free check.
 // The target must also pass the SSRF guard and answer a real 402. The seller's
 // response body is third-party text, so it is truncated and marked untrusted.
+import { limiterKey } from "../rate-limit.js";
 import { RELAY_HEADER } from "../own-origin-only.js";
 import { markUntrusted } from "./provenance.js";
 import { evmCredentialBudgetMs, evmCredentialSettleableMs, evmSellerSignBy, EVM_SELLER_ALLOWANCE_MS } from "../evm-validity.js";
@@ -246,7 +247,7 @@ export function buildSellerPayabilityTool({
     // the credential's client-supplied `source`.
     const spendPayer = payerFromRequest(req)
       || (req?.mppTempoSender ? `tempo:${req.mppTempoSender}` : null)
-      || (req?.ip ? `ip:${req.ip}` : null);
+      || (req?.ip ? `ip:${limiterKey(String(req.ip))}` : null);
     // Check and book in one step; injected maySpend/noteSpend (tests) compose into the same shape.
     const reserve = reserveSpend || (maySpend === realMaySpend && noteSpend === realNoteSpend ? realReserveSpend : composeReserve(maySpend, noteSpend));
     const allowed = await reserve(spendPayer, maxUsd, { chain: spendChain });

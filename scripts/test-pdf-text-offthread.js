@@ -13,7 +13,12 @@
 //   - the workers are long-lived: ordinary documents in a row reuse one
 //     worker, and the worker a deadline terminated is replaced by a fresh one;
 //   - text extraction has an admission budget of its own: a burst of 40
-//     ordinary documents is answered in full, none refused.
+//     ordinary documents is answered in full, none refused;
+//   - decoded streams are held to the transforms' cap (PDF_DECODE_CAP_BYTES,
+//     one module both workers wrap): a 256 KB PDF whose content stream
+//     inflates to 256 MiB is refused 422 before the buffer passes the cap
+//     (it was read whole, outside the worker's heap limit), while a content
+//     stream of real text that inflates to 16 MiB is still read.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import "./lib/guard-dns-offline.js"; // the guard's name lookups answer here, not from the machine's resolver (see the file)
 import zlib from "node:zlib";
@@ -26,6 +31,36 @@ import * as offthread from "../src/tools/pdf-offthread.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
+
+// One page whose content stream is `mib` MiB of `fill` bytes (or of `unit`
+// repeated), Flate-compressed in 1 MiB pieces, so the test never holds the
+// decoded stream itself.
+async function inflatingPdf(mib, unit = Buffer.from(" ")) {
+  const piece = Buffer.alloc(1024 * 1024);
+  for (let o = 0; o < piece.length; o += unit.length) unit.copy(piece, o);
+  const def = zlib.createDeflate({ level: 9 });
+  const out = [];
+  def.on("data", (d) => out.push(d));
+  const ended = new Promise((r) => def.on("end", r));
+  for (let i = 0; i < mib; i++) if (!def.write(piece)) await new Promise((r) => def.once("drain", r));
+  def.end();
+  await ended;
+  const comp = Buffer.concat(out);
+  const parts = [], offs = [];
+  let len = 0;
+  const add = (x) => { const b = Buffer.isBuffer(x) ? x : Buffer.from(x); parts.push(b); len += b.length; };
+  const obj = (i, body) => { offs[i] = len; add(`${i} 0 obj\n`); for (const b of [].concat(body)) add(b); add("\nendobj\n"); };
+  add("%PDF-1.7\n");
+  obj(1, "<< /Type /Catalog /Pages 2 0 R >>");
+  obj(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+  obj(3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>");
+  obj(4, [`<< /Length ${comp.length} /Filter /FlateDecode >>\nstream\n`, comp, "\nendstream"]);
+  obj(5, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+  const xref = len;
+  add(`xref\n0 6\n0000000000 65535 f \n${[1, 2, 3, 4, 5].map((i) => `${String(offs[i]).padStart(10, "0")} 00000 n \n`).join("")}`);
+  add(`trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  return Buffer.concat(parts);
+}
 
 // One page whose Flate content stream shows one character `runs` times: a few
 // tens of KB on the wire, seconds of pdf.js text layout.
@@ -60,7 +95,13 @@ doc.addPage([300, 300]).drawText("And a second page here", { x: 10, y: 200, font
 const NORMAL = Buffer.from(await doc.save());
 const SPIN = spinPdf(2_000_000);
 
-const FILES = { "/doc.pdf": NORMAL, "/spin.pdf": SPIN, "/not.pdf": Buffer.from("this is not a pdf") };
+// 256 MiB of spaces (the finding's bomb, at a quarter of its size) and 16 MiB
+// of text-showing operators, about 30 KB of text.
+const BOMB = await inflatingPdf(256);
+const SHOW = "BT /F1 12 Tf 10 10 Td (word) Tj ET\n";
+const TALL = await inflatingPdf(16, Buffer.from(SHOW + " ".repeat(4096 - SHOW.length)));
+
+const FILES = { "/doc.pdf": NORMAL, "/spin.pdf": SPIN, "/not.pdf": Buffer.from("this is not a pdf"), "/bomb.pdf": BOMB, "/tall.pdf": TALL };
 globalThis.fetch = async (url) => {
   const body = FILES[new URL(String(url)).pathname];
   if (!body) return new Response("not found", { status: 404, headers: { "content-type": "text/plain" } });
@@ -112,6 +153,32 @@ async function inProcess(buffer, url) {
   ok(viaText.untrustedContent === true, "pdf: the answer is marked untrustedContent");
   ok(viaMd.untrustedContent === true && viaMd.pages === 2 && /Hello from page one/.test(viaMd.markdown), `pdf-to-markdown: the answer is marked untrustedContent and keeps pages and markdown (${Object.keys(viaMd).join(",")})`);
   ok(p2m.discovery.output.example.untrustedContent === true && /untrustedContent/.test(p2m.description), "pdf-to-markdown: its example and description name the marker");
+}
+
+// ---- decoded streams are held to the cap the transforms use ------------------
+{
+  const shared = await import("../src/tools/pdf-decode-cap.js");
+  ok(offthread.PDF_DECODE_CAP_BYTES === shared.PDF_DECODE_CAP_BYTES && shared.PDF_DECODE_CAP_BYTES === 128 * 1024 * 1024, "one decoded-stream cap for both pools (128 MiB)");
+  let missing = null;
+  try { shared.capDecodeStreams({}); } catch (e) { missing = e; }
+  ok(/^PDF decode cap: /.test(missing?.message || ""), "a library without DecodeStream.ensureBuffer is refused, never left uncapped (the worker answers 500)");
+  const base = process.memoryUsage().rss;
+  let peak = base;
+  const sampler = setInterval(() => { peak = Math.max(peak, process.memoryUsage().rss); }, 10);
+  const t0 = performance.now();
+  let err = null, answer = null;
+  try { answer = await pdfToText("https://example.com/bomb.pdf"); } catch (e) { err = e; }
+  clearInterval(sampler);
+  peak = Math.max(peak, process.memoryUsage().rss);
+  const riseMb = (peak - base) / 1048576;
+  ok(!answer && err?.statusCode === 422 && err.message === "Could not parse PDF: PDF streams decode past 128 MB",
+    `a ${Math.round(BOMB.length / 1024)} KB PDF whose content stream inflates to 256 MiB is refused 422 (${err ? `${err.statusCode} ${err.message}` : `answered ${answer?.wordCount} words`}, ${Math.round(performance.now() - t0)} ms)`);
+  ok(riseMb < 300, `the refusal took the process up ${riseMb.toFixed(0)} MB at most (bound 300)`);
+  const tall = await pdfToText("https://example.com/tall.pdf");
+  const shown = tall.text.match(/word/g)?.length ?? 0;
+  ok(tall.pages === 1 && shown === 4096, `control: a 16 MiB content stream of text is still read whole (${shown} of 4096 shown words)`);
+  const after = await pdfToText("https://example.com/doc.pdf");
+  ok(/Hello from page one/.test(after.text), "control: the worker that refused it reads the next ordinary document (the count starts again per job)");
 }
 
 // ---- a PDF that makes pdf.js spin never holds the event loop ------------------
