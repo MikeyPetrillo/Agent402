@@ -70,7 +70,7 @@ export function routeKey(route) {
   p = p.replace(/%7B([A-Za-z0-9_-]{1,40})%7D/gi, "{$1}");
   const segs = p.split("/").map((s) => (/^\{[^{}/]*\}$/.test(s) || /^:[A-Za-z_][A-Za-z0-9_]*$/.test(s) ? "{}" : s));
   let out = segs.join("/");
-  if (out.length > 1) out = out.replace(/\/+$/, "");
+  if (out.length > 1) out = out.replace(/(?<!\/)\/+$/, "");
   return out || "/";
 }
 /** Whether two route keys name one route: equal, or every segment equal or a

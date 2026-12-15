@@ -31,11 +31,11 @@ const plainType = (t) => PLAIN_TYPE.test(ownName(t.names));
 // (int8's included), since the column's type is not in the text.
 const INT4_EDGE = 2147483647;
 const INT2_EDGES = new Set([-32768, 32767]);
-const NUMBER_TEXT = /^\s*[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?\s*$/i;
+const NUMBER_TEXT = /^\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?\s*$/i;
 const NO_END = /^\s*[+-]?(?:inf(?:inity)?|nan)\s*$/i;
 // Text that starts like a number (after a sign) but is not plain decimal: a date, time or
 // interval, or another spelling of a number.
-const NUMBER_LEAD = /^\s*[+-]?\s*\.?\d/;
+const NUMBER_LEAD = /^\s*(?:[+-]\s*)?\.?\d/;
 // Another spelling of a number (0x, 0o, 0b, digits joined by _), or a negative year.
 const OTHER_SPELLING = /0[xob]|_|^\s*-\s*\d+\s*[-/.]/i;
 // A date or time type's own limits: an era before year 1, a year past 9999 (or any run
@@ -43,7 +43,7 @@ const OTHER_SPELLING = /0[xob]|_|^\s*-\s*\d+\s*[-/.]/i;
 const DATE_LIMIT = /\d[\s,.]*b\.?\s*c\b|^\s*j\s*[+-]?\d|^\s*allballs\s*$/i;
 const ERA_WORD = /\bb\.?\s*c\b/i;
 const LONG_DIGITS = /\d{5,}/;
-const DAY_END = /^\s*(?:00|24)(?::?00){1,2}(?:\.0*)?\s*(?:z|utc|gmt|[+-][\d:]+)?\s*$/i;
+const DAY_END = /^\s*(?:00|24)(?::?00){1,2}(?:\.0*)?\s*(?:(?:z|utc|gmt|[+-][\d:]+)\s*)?$/i;
 
 /** A quoted end's number: its value when plain decimal, NaN when it names no end or is
  *  read another way at a limit or in another spelling, undefined for other text. */

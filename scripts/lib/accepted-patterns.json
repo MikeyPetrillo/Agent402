@@ -54,7 +54,8 @@
    "/\\/+$/"
   ],
   "src/decide-page.js": [
-   "/0+$/"
+   "/0+$/",
+   "/<[^>]+>/g"
   ],
   "src/decide/tool-rows.js": [
    "/\\/+$/"
@@ -72,7 +73,10 @@
    "/\\?.*$/",
    "/AGENT_KEY(?:=|\"?\\s*:\\s*\")0x(?:[A-Z_]{3,}|\\.\\.\\.|<[^>]*>)/",
    "/<!-- aws-presence -->[\\s\\S]*?<!-- \\/aws-presence -->\\n*/g",
-   "/<h1(?=[\\s>])(?![^>]*\\sclass=)/g"
+   "/<h1(?=[\\s>])(?![^>]*\\sclass=)/g",
+   "/<(p|li)([^>]*)>((?:(?!<\\/?(?:p|li|pre|ul|ol)\\b)[\\s\\S])*?)<\\/\\1>/g",
+   "/<(?:pre|code)\\b[^>]*>[^<]* · /",
+   "/<[^>]+>/g"
   ],
   "src/egress-meter.js": [
    "/\\/src\\/([A-Za-z0-9._/-]+\\.js)/"
@@ -170,7 +174,8 @@
    "/(?:\\s*Query params?:)?\\s*\\?[A-Za-z_][\\w-]*=\\S*(?:\\s+\\(optional\\))?\\.?$/",
    "/\\s*\\([^()]*\\)\\s*$/",
    "/<(pre|table|figure|nav|script|style|button)\\b[^>]*>[\\s\\S]*?<\\/\\1\\s*>/gi",
-   "/<p class=\"tp-sub tp-about\">[\\s\\S]*?<\\/p\\s*>/i"
+   "/<p class=\"tp-sub tp-about\">[\\s\\S]*?<\\/p\\s*>/i",
+   "/[A-Za-z_$][\\w$]*\\([^()]*/"
   ],
   "src/paid-price.js": [
    "/0+$/"
@@ -240,7 +245,8 @@
    "/=+$/"
   ],
   "src/security-headers.js": [
-   "/\\/+$/"
+   "/\\/+$/",
+   "/\\s+$/"
   ],
   "src/seo-meta.js": [
    "/(\\s+(and|or|the|of|to|for|a|an|on|with|from|by|at|in|via|plus|its|their|each|every|that|which|as))+$/i",
@@ -336,6 +342,15 @@
   ],
   "src/server/social-cards.js": [
    "/0+$/"
+  ],
+  "src/alerts-page.js": [
+   "/([A-Z][\\w.-]*(?: [A-Z][\\w.-]*)*) \\((https:\\/\\/[^)\\s]+)\\)/g"
+  ],
+  "src/prose-html.js": [
+   "/(<(code|pre|kbd|samp|script|style)\\b[\\s\\S]*?<\\/\\2\\s*>|<[^>]*>)/i"
+  ],
+  "src/tool-previews.js": [
+   "/^(.*?)(\\s*\\()(CC BY[^)]*)(\\)\\.?)$/"
   ]
  },
  "cut to a short length, or refused over one, before it is read": {
@@ -441,6 +456,9 @@
   ],
   "src/tools/weather-kit.js": [
    "/^(.{2,}?)\\s+([A-Z]{2})[.!]*$/"
+  ],
+  "src/index-tools-page.js": [
+   "/[\\s,;:]+$/"
   ]
  },
  "a name, code or message its source keeps short": {
