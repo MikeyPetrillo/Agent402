@@ -19,6 +19,12 @@ import { MAX_FULL_PER_SUB_30D } from "./monitor-scheduler.js";
 import { REPO_URL } from "./repo-link.js";
 import { LATE_SETTLE_EXCEPTION, UNCONFIRMED_RECEIPT_EXCEPTION } from "./front-door.js";
 import { ERC8004_AGENT_ID } from "./tools/a2a-card.js";
+// A paragraph break inside a point's text `p`: the wiki page prints it as a
+// blank line, the /docs details as a new <p>, and the one-line surfaces as a space.
+const WHY_PARAGRAPH = "\n\n";
+/** A point's text on one line. */
+function whyTextFlat(text) { return String(text).split(WHY_PARAGRAPH).join(" "); }
+
 export const WHY_POINTS = [
   {
     id: "actual",
@@ -36,7 +42,7 @@ export const WHY_POINTS = [
     t: "A failed x402 call is not charged.",
     h: "A failed x402 call is not charged, and the response shows it.",
     s: "Settlement runs after the answer and an error cancels it; a keyed retry replays the paid answer instead of paying twice.",
-    p: `Settlement runs after the handler answers and an error status cancels it, so a failed call is answered with no payment receipt, or with a receipt marked success:false, and is not charged.${SETTLE_FIRST_SENTENCE ? ` ${SETTLE_FIRST_SENTENCE} A call paid before it ran answers \`charged: true\`.` : ""} ${LATE_SETTLE_EXCEPTION} ${UNCONFIRMED_RECEIPT_EXCEPTION} A retry that carries the same idempotency key and the same payment credential replays the paid answer instead of paying again. A settled receipt on an error response is detected by our own alarm and recorded as a debt in a refund ledger, never written off silently. A Tempo push payment is sent before the call runs, so a call that then fails or is not served is recorded as a refund owed the same way. Anyone holding the settlement transaction can check it for free at \`/api/refunds/lookup\` and see our refund transaction once it is sent.`,
+    p: `Settlement runs after the handler answers and an error status cancels it, so a failed call is answered with no payment receipt, or with a receipt marked success:false, and is not charged.${SETTLE_FIRST_SENTENCE ? ` ${SETTLE_FIRST_SENTENCE} A call paid before it ran answers \`charged: true\`.` : ""} ${LATE_SETTLE_EXCEPTION} ${UNCONFIRMED_RECEIPT_EXCEPTION}${WHY_PARAGRAPH}A retry that carries the same idempotency key and the same payment credential replays the paid answer instead of paying again. A settled receipt on an error response is detected by our own alarm and recorded as a debt in a refund ledger, never written off silently. A Tempo push payment is sent before the call runs, so a call that then fails or is not served is recorded as a refund owed the same way. Anyone holding the settlement transaction can check it for free at \`/api/refunds/lookup\` and see our refund transaction once it is sent.`,
     links: [["/x402-test", "check a payment"], ["/guides/x402-and-mpp", "how it settles"]],
     more: [],
   },
@@ -109,7 +115,7 @@ export const WHY_COMPARE = {
 
 /** One-line-per-point plain text for agent surfaces (llms.txt, MCP instructions). */
 export function whyPointsPlain() {
-  return WHY_POINTS.map((w) => `${w.h} ${w.p}`);
+  return WHY_POINTS.map((w) => `${w.h} ${whyTextFlat(w.p)}`);
 }
 
 /** JSON-LD for the #why section: the points as an ItemList anchored
@@ -121,7 +127,7 @@ export function whyJsonLd(baseUrl) {
     "@type": "ItemList",
     "@id": `${at}#why`,
     name: `Why pay here: ${countWord(WHY_POINTS.length)} things that are different about Agent402`,
-    itemListElement: WHY_POINTS.map((w, i) => ({ "@type": "ListItem", position: i + 1, name: w.h, description: w.p, url: `${at}#why-${w.id}` })),
+    itemListElement: WHY_POINTS.map((w, i) => ({ "@type": "ListItem", position: i + 1, name: w.h, description: whyTextFlat(w.p), url: `${at}#why-${w.id}` })),
   };
 }
 
@@ -168,8 +174,10 @@ function whyCompareHtml() {
 /** The rows, each a kicker and a one-line heading on the left; on the
  * right one sentence, at most two proof links, and the full claim (with any
  * further proof links) behind "details". */
-/** A point's text as HTML: escaped, with a `field` in backticks set as code. */
-export function whyTextHtml(text) { return esc(text).replace(/`([^`<]+)`/g, "<code>$1</code>"); }
+/** A point's text as HTML: escaped, with a `field` in backticks set as code,
+ *  and each paragraph break closing one <p> and opening the next (the caller
+ *  wraps the whole in one <p>). */
+export function whyTextHtml(text) { return String(text).split(WHY_PARAGRAPH).map((t) => esc(t).replace(/`([^`<]+)`/g, "<code>$1</code>")).join("</p><p>"); }
 function whyPointsHtml() {
   const linkHtml = ([href, label]) => `<a class="why-proof" href="${esc(href)}">${esc(label)} &rarr;</a>`;
   return WHY_POINTS.map((w) => `

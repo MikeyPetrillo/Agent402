@@ -476,7 +476,9 @@ const ctxOf = (pay) => ({ paymentPayload: pay.payload, requirements: pay.accepte
   const tempoSrc = readFileSync(new URL("../src/mpp-tempo.js", import.meta.url), "utf8");
   const creditsSrc = readFileSync(new URL("../src/credits.js", import.meta.url), "utf8");
   ok(/if \(req\.gatewayCacheHit === true \|\| chargeWaived\(req\)\) \{\s*restore\(\);\s*replay\(\);\s*releaseReplay\(\);\s*return;/.test(tempoSrc), "the Tempo gate asks the waiver before it broadcasts, and on a waiver releases the credential unused");
-  ok(/function servedWithoutRun\(req, res\) \{[\s\S]{0,400}\|\| chargeWaived\(req\);/.test(creditsSrc), "the credits gate reads a waiver as a call that takes nothing (its hold released)");
+  // The waiver is one plain alternative of the return (more may follow it,
+  // each on its own line), never negated or and-ed away.
+  ok(/function servedWithoutRun\(req, res\) \{[\s\S]{0,400}\|\| chargeWaived\(req\)\s*(?:;|\/\/|\|\|)/.test(creditsSrc), "the credits gate reads a waiver as a call that takes nothing (its hold released)");
   // The offer row names the rails and the refusals.
   const env = m.sponsoredEnvelope({ store, query: "make a hash", organicSlugs: ["uuid", "hash"], ranking: () => [{ slug: "uuid", score: 20 }, { slug: "hash", score: 9, row: { slug: "hash" } }], rowFields: () => ({}), catalogBySlug: bySlug });
   ok(JSON.stringify(env?.sponsored?.[0]?.offer?.rails) === JSON.stringify(m.OFFER_RAILS) && env.sponsored[0].offer.notHonoredOn.length === m.OFFER_REFUSED_RAILS.length, "the ad's offer lists the rails it is honored on and the ones it is not, with reasons");

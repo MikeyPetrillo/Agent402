@@ -38,6 +38,7 @@ import { notChargedHere } from "../not-charged.js";
 import { answerRpcLanes } from "../rpc-terms.js";
 import { evmCredentialBudgetMs } from "../evm-validity.js";
 import { ceilingLeftMs } from "../run-ceiling.js";
+import { minOf } from "../spread-safe.js";
 
 /** The longest an attestation's receipt is waited for. */
 export const ATTEST_RECEIPT_WAIT_MS = 90_000;
@@ -51,7 +52,7 @@ export function attestTimeLeftMs(req) {
   let b = null;
   try { b = req && typeof req === "object" && req.headers ? evmCredentialBudgetMs(req) : null; } catch { b = null; }
   const parts = [Number.isFinite(c) ? c : null, b].filter((x) => x != null);
-  return parts.length ? Math.min(...parts) : null;
+  return parts.length ? minOf(parts) : null;
 }
 
 // Slugs whose sales are never attestable (memory reads, the usage report):

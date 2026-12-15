@@ -81,7 +81,7 @@ export function mppChallengeUsd(challenge: { method?: string; intent?: string; r
 export const DEFAULT_MAX_PER_CALL_USD: number;
 /** The largest proof-of-work difficulty, in bits, this package solves. */
 export const MAX_POW_DIFFICULTY: number;
-/** The most bytes of one answer this package reads, JSON or not (agent402-client's 96 MB); a larger answer is refused with code RESPONSE_TOO_LARGE. */
+/** The largest answer, in bytes, a tool call reads; a larger one is refused with code RESPONSE_TOO_LARGE. */
 export const MAX_ANSWER_BYTES: number;
 
 /** The four meta tools as framework-agnostic specs. */

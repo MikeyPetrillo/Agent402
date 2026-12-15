@@ -32,6 +32,7 @@
 import { performance } from "node:perf_hooks";
 import { priceToMicroUsd } from "./price-usd.js";
 import { contained } from "./contained-turn.js";
+import { pushAll } from "./spread-safe.js";
 
 /** Rule -> the sentence the operator route prints beside its count. */
 export const SELLER_EYE_RULES = Object.freeze({
@@ -333,7 +334,7 @@ export function createSellerEye(deps = {}, { cpuBudgetMs = envNum("SELLER_EYE_RU
             const part = deps.rows?.(origin, from, Math.min(total, from + chunkRows));
             const served = deps.view({ ...head, tools: Array.isArray(part?.tools) ? part.tools : [] });
             if (!first) first = served;
-            if (Array.isArray(served?.tools)) tools.push(...served.tools);
+            if (Array.isArray(served?.tools)) pushAll(tools, served.tools);
             await tick();
           }
           const view = { ...(first || deps.view({ ...head, tools: [] })), tools };

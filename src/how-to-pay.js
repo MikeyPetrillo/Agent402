@@ -228,7 +228,7 @@ ${section("x402", `
   ${h2("x402: a stablecoin from your own wallet.")}
   ${p(`x402 is served on every paid route. This server settles it on ${railCount} chain${rails.length === 1 ? "" : "s"}: ${esc(railPhrase)}.${capDropped ? ` ${esc(capDropped)}` : ""}`)}
   ${h3("What you need")}
-  ${p(`A private key for a wallet that holds a little of the stablecoin on one chain from the table. The key never leaves your process: the client signs an authorization for exactly the quoted amount, and the facilitator moves the funds. ${evmOnlyCount ? `${evmOnlyCount} routes (the identity-bound ones such as memory, and the long-running report routes) take an EVM authorization only; ${link("/api/pricing", "/api/pricing")} lists each route's networks and its 402 offers only those.` : ""}`)}
+  ${p(`A private key for a wallet that holds a little of the stablecoin on one chain from the table. The key never leaves your process: the client signs an authorization for exactly the quoted amount, and the facilitator moves the funds. ${evmOnlyCount ? `${evmOnlyCount} routes (the identity-bound and long-running report routes) take an EVM authorization only; ${link("/api/pricing", "/api/pricing")} lists each route's networks, and its 402 offers only those.` : ""}`)}
   ${p(getWalletHtml({ link, code }))}
   ${table(["chain", "asset", "wallet", "caip-2"], railsRows)}
   ${h3("See a quote, free")}
@@ -283,8 +283,8 @@ ${section("mpp", `
   ${pre("a settled 200 over MPP", `HTTP/2 200
 Payment-Receipt: eyJtZXRob2QiOiJ0ZW1wbyIsInJlZmVyZW5jZSI6IjB4…
 # base64url JSON: {"method":"tempo","reference":"0x…","status":"success","timestamp":"2026-…"}`)}
-  ${p(`${code("reference")} is the settlement transaction on the method's chain (for the ${code("evm")} method it is the same transaction an x402 receipt would carry). Tempo settlements are listed with their explorer links on ${link("/revenue", "/revenue")}.`)}
-  ${p(`<strong style="color:var(--ink);font-weight:700;">Charge and push.</strong> A Tempo <em>charge</em> credential is broadcast by this server only after the handler answers below 400, so a 4xx or 5xx on a Tempo charge is not charged. ${SETTLE_FIRST_SENTENCE} A Tempo <em>push</em> credential is a transfer your client already sent; the server finalizes it before the handler runs, and if the answer then fails or never reaches you, the amount is booked as owed to your wallet in the refund ledger.`)}
+  ${p(`${code("reference")} is the settlement transaction on the method's chain (for the ${code("evm")} method, the same transaction as an x402 receipt).`)}
+  ${p(`<strong style="color:var(--ink);font-weight:700;">Charge and push.</strong> A Tempo <em>charge</em> credential is broadcast by this server only after the handler answers below 400, so a 4xx or 5xx on a Tempo charge is not charged. ${SETTLE_FIRST_SENTENCE} A Tempo <em>push</em> credential is a transfer your client already sent, finalized before the handler runs; if the answer fails or never reaches you, the amount is booked as owed to your wallet.`)}
   ${cardHtml}
 `, true)}
 ${lnSection()}
@@ -308,7 +308,7 @@ curl -H "Authorization: Bearer a402_YOUR_KEY" ${baseUrl}/api/credits/balance`)}
 ${section("many", `
   ${eyebrow(`${num()} / MANY CALLS`)}
   ${h2("Many calls on one payment.")}
-  ${p("An x402 exact payment is one signature and one settlement per call. At volume, one of these covers many calls, and each charges only the answers that succeed:")}
+  ${p("At volume, one of these covers many calls and charges only the answers that succeed:")}
   ${manyCallsOptions({ credits: creditsOn }).map((r) => p(`<strong style="color:var(--ink);font-weight:700;">${esc(r.title)}.</strong> ${esc(r.text)} ${link(r.href, esc(r.label))}`)).join("\n  ")}
 `)}
 
@@ -330,7 +330,7 @@ ${aws ? section("aws", `
 ${section("free", `
   ${eyebrow(`${num()} / FREE TIER`)}
   ${h2("No wallet: pay the pure-CPU tools with proof-of-work.")}
-  ${p(`${freeCount ? `${freeCount} tools` : "The pure-CPU tools"} (hashing, encoding, JSON, dates, text, finance math and more) also accept a solved sha256 puzzle instead of money: ${esc(powCostPhrase())} at the current difficulty of ${POW_DIFFICULTY} bits. Each one is marked ${code("computePayable: true")} on ${link("/api/pricing", "/api/pricing")}, and the 402 of an eligible route names its challenge URL in ${code("X-Pow-Challenge")}.`)}
+  ${p(`${freeCount ? `${freeCount} tools` : "The pure-CPU tools"} also accept a solved sha256 puzzle instead of money: ${esc(powCostPhrase())} at the current difficulty of ${POW_DIFFICULTY} bits. Each one is marked ${code("computePayable: true")} on ${link("/api/pricing", "/api/pricing")}, and the 402 of an eligible route names its challenge URL in ${code("X-Pow-Challenge")}.`)}
   ${pre("curl: challenge, solve, send", `curl -s "${baseUrl}/api/pow/challenge?slug=hash"
 # { "challenge": "…", "difficulty": ${POW_DIFFICULTY}, "token": "…", "ttlSeconds": … }
 
@@ -350,7 +350,7 @@ const res = await fetch("${baseUrl}/api/hash", {
   headers: { "Content-Type": "application/json", "X-Pow-Solution": c.token + ":" + n },
   body: JSON.stringify({ text: "hello world" }),
 });`)}
-  ${p(`A solved call answers 200 with ${code("X-Pow-Accepted: true")}; a wrong or reused solution answers 402 with ${code("X-Pow-Error")} naming why. A challenge is single-use, scoped to one tool, and expires. The free tier is rate-limited (${esc(POW_LIMITS_LABEL)}); a limited call says so in ${code("X-Pow-Limits")}. The buyer SDK solves the puzzle for you: ${code("new Agent402()")} with no fetch pays every eligible tool this way.`)}
+  ${p(`A solved call answers 200 with ${code("X-Pow-Accepted: true")}; a wrong or reused solution answers 402 with ${code("X-Pow-Error")} naming why. A challenge is single-use, scoped to one tool, and expires. The free tier is rate-limited (${esc(POW_LIMITS_LABEL)}); a limited call says so in ${code("X-Pow-Limits")}. The buyer SDK solves it for you: ${code("new Agent402()")} with no fetch pays every eligible tool this way.`)}
 `)}
 
 ${section("mcp", `
@@ -368,7 +368,7 @@ ${CLAUDE_CODE_ADD_COMMAND}
 
 # a credits key${creditsKeyQualifier()} works there too
 ${creditsKeyCommand()}`)}
-  ${p(`Every host's verified config block is in the ${link("/guides/agent-hosts", "agent-hosts guide")}; ${link("/quickstart", "/quickstart")} has the same first call for curl, JavaScript and the model gateway.`)}
+  ${p(`Every host's verified config block is in the ${link("/guides/agent-hosts", "agent-hosts guide")}.`)}
 `)}
 
 ${section("failed", `
@@ -389,7 +389,7 @@ ${section("failed", `
   ${FAILED_CALL_SENTENCE ? p(FAILED_CALL_SENTENCE) : ""}
   <details class="hp-more"><summary>A hang-up before the first byte</summary>${p(`<strong style="color:var(--ink);font-weight:700;">The hang-up budget is bounded on purpose.</strong> A buyer whose connection closes before the first response byte is not settled while the service holds a forgiveness ticket for that request, priced at the charge, against a per-wallet, per-IP and service-wide budget that a paid success never refills. It never refuses service: once it is spent, the call settles as usual and the charge is booked as owed, repaid after on-chain proof. Routes whose effect outlives the answer (memory writes, attestations, purchases from outside sellers) never take a ticket.`, "margin:0;")}</details>
   <details class="hp-more"><summary>Retries with an Idempotency-Key</summary>${p(`<strong style="color:var(--ink);font-weight:700;">Retries.</strong> Send an ${code("Idempotency-Key")} header (or the x402 ${code("payment-identifier")} extension) and a repeat of the same credential, route and body within ${idemMinutes} minutes replays the settled 200 (answers up to ${esc(IDEM_MAX_BODY_LABEL)}) without a second settlement. On the x402 wallet path the key is bound to the exact signed authorization: a fresh signature is a fresh payment, so keep the signed request and resend it yourself, or use a credits key for the calls you retry. A request re-sent with the same signed EVM payment and no key is replayed the same way inside that window (${code("X-Replayed-Answer: 1")}); routes with a lasting effect and streamed calls are the exception.`, "margin:0;")}</details>
-  ${p(`<strong style="color:var(--ink);font-weight:700;">Refunds.</strong> A charged-but-undelivered call is recorded as a debt with its settlement transaction as evidence and repaid from a separate, capped job after review; the server never holds a spending key.`)}
+  ${p(`<strong style="color:var(--ink);font-weight:700;">Refunds.</strong> A charged-but-undelivered call is recorded as a debt with its settlement transaction as evidence and repaid by a capped job after review; the server never holds a spending key.`)}
 `, true)}
 
 ${section("check", `
@@ -397,7 +397,7 @@ ${section("check", `
   ${h2("Where to check.")}
   <ul class="ml-ticks" style="max-width:820px;font-size:var(--fs-base);">
     <li>${link("/api/pricing", "/api/pricing")}: each route's price, networks and ${code("computePayable")}.</li>
-    <li>${link("/.well-known/x402", "/.well-known/x402")}: the manifest, with this instance's chains and MPP methods.</li>
+    <li>${link("/.well-known/x402", "/.well-known/x402")}: the manifest of chains and MPP methods.</li>
     <li>${link("/x402-test", "/x402-test")}: why a client was refused on a real paid route.</li>
     <li>${link("/proof", "/proof")}: settled receipts beside their quotes.</li>
     <li>${link("/status", "/status")}: the paid path, measured from outside.</li>

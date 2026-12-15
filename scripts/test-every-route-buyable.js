@@ -274,7 +274,9 @@ const rb = await import("./refresh-bazaar.js");
 const lp = await import("./registry-listing-pass.js");
 const { exemptKind, fromInputOf } = await import("./lib/keepalive-plan.js");
 const { slowPreferOf } = await import("./lib/slow-route-buy.js");
-const { guardCappedSigning, checkAccept, KNOWN_EVM_NETWORKS } = await import("./lib/buyer-guard.js");
+const { guardCappedSigning, checkAccept, KNOWN_EVM_NETWORKS, assertOwnPaidTarget } = await import("./lib/buyer-guard.js");
+// Every buyer below signs against this suite's own loopback boot, never another origin.
+assertOwnPaidTarget(process.env.TARGET_URL, "test-every-route-buyable", { throwOnRefuse: true });
 const { disableVendorSpendControls } = await import("../src/x402-spend-controls.js");
 const { IDEM_MAX_BODY_BYTES } = await import("../src/idempotency-limits.js");
 const { TASK_MAX_RESULT_DEFAULT_BYTES } = await import("../src/mcp-tasks.js");

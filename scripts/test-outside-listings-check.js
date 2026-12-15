@@ -16,10 +16,11 @@ import { join } from "node:path";
 import { load as yamlLoad } from "js-yaml";
 import {
   run, decidePaging, sigv4Headers, budgetedFetch, railsNamed, BUDGETS, SURFACES, UNMEASURED_PAGE_AFTER, AWS_READ_SECRETS,
-  PAYSH_BASES, CLAWHUB_PACKAGE, PAGING_KINDS, retiredSourceFindings, RETIRED_SOURCE_NAMES,
+  PAYSH_BASES, CLAWHUB_PACKAGE, PAGING_KINDS, retiredSourceFindings, RETIRED_SOURCE_NAMES, barredSourceId,
 } from "./outside-listings-check.js";
 import { MCP_LISTING_TOOLS } from "./lib/mcp-listings.js";
 import { RETIRED_RAILS, railKey } from "../src/rails.js";
+import { BARRED_UPSTREAMS } from "../src/barred-upstreams.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -287,8 +288,11 @@ ok(RETIRED.length >= 3 && RETIRED.every((k) => !LIVE_NETWORKS.includes(k)), "the
 
 // ---- 7b. retired data sources, the pay skills listing once merged, ClawHub states ----------
 {
-  ok(RETIRED_SOURCE_NAMES.length >= 5 && retiredSourceFindings("x", "Series from FRED and the St. Louis Fed", "exa.ai search", "Blockscout", "GoPlus", "DefiLlama").map((f) => f.key).join() === "x:retired-source:fred,x:retired-source:exa,x:retired-source:blockscout,x:retired-source:goplus,x:retired-source:defillama",
+  // The barred sources come from src/barred-upstreams.js (never typed here).
+  const barredKeys = BARRED_UPSTREAMS.map((u) => `x:retired-source:${barredSourceId(u.name)}`);
+  ok(BARRED_UPSTREAMS.length >= 1 && RETIRED_SOURCE_NAMES.length >= 4 + BARRED_UPSTREAMS.length && retiredSourceFindings("x", "Series from FRED and the St. Louis Fed", "exa.ai search", "Blockscout", ...BARRED_UPSTREAMS.map((u) => u.name), "DefiLlama").map((f) => f.key).join() === ["x:retired-source:fred", "x:retired-source:exa", "x:retired-source:blockscout", ...barredKeys, "x:retired-source:defillama"].join(),
     "each retired data source is found by its name or host");
+  ok(BARRED_UPSTREAMS.every((u, i) => retiredSourceFindings("x", `https://api.${u.hosts[0]}/v1`).map((f) => f.key).join() === barredKeys[i]), "each barred source is found by its host alone");
   ok(retiredSourceFindings("x", "Freddie Mac rates, FRED_API_KEY unset, exa-search retired, an example, Exactly, goplusone, us-macro-series from BLS, BEA and the Treasury").length === 0,
     "control: words that only share letters with a retired source are not read as it");
   const o = outside();

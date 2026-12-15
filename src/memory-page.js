@@ -14,6 +14,7 @@ import { siteOrgRef } from "./site-org.js";
 import { toolList, toolLine, priceWords } from "./pages.js";
 import { mcpInstallHints, FLAGSHIP_MCP_NAMES } from "./mcp-flagship.js";
 import { connectorX402Enabled } from "./connector-pay.js";
+import { getWalletHtml } from "./get-a-wallet.js";
 import { routeFailedCallLine } from "./settlement-footnote.js";
 import { auditRetentionDays, AUDIT_SWEEP_MS } from "./memory-retention.js";
 import { freeModeOn } from "./payer.js";
@@ -108,6 +109,7 @@ export function memoryPage(baseUrl, catalog, { env = process.env } = {}) {
       ${para(`On MCP the two are \`${readName}\` and \`${writeName}\`; every other memory tool runs through \`catalog.call\` with its slug. The agent402-mcp package pays them from the wallet in \`AGENT_KEY\`:`)}
       ${codeBlock(stdio, { name: "the MCP server entry", wrap: true })}
       ${para(install.walletWarning)}
+      <p class="mm-p">${getWalletHtml()}</p>
       ${connectorX402Enabled(env) ? para(`The hosted connector at \`${install.hostedUrl}\` serves the same two tools, paid in the call over x402 by a client that signs the payment there.`) : ""}`)}
 
     ${section("identity", "Whose namespace it is", list([

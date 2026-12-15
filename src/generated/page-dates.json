@@ -79,14 +79,14 @@
     "src/tools/alchemy-data-kit.js": "2026-12-14",
     "src/tools/answer-cap.js": "2026-12-10",
     "src/tools/api-kit.js": "2026-12-14",
-    "src/tools/attest-kit.js": "2026-12-14",
+    "src/tools/attest-kit.js": "2026-12-15",
     "src/tools/audio-probe-worker.js": "2026-12-03",
     "src/tools/audio-probe.js": "2026-12-03",
     "src/tools/audit-report-kit.js": "2026-12-05",
     "src/tools/b20-kit.js": "2026-12-12",
     "src/tools/b2b-enrich-kit.js": "2026-12-14",
     "src/tools/barcode-kit.js": "2026-12-03",
-    "src/tools/batch-kit.js": "2026-12-14",
+    "src/tools/batch-kit.js": "2026-12-15",
     "src/tools/browser-measure-kit.js": "2026-12-05",
     "src/tools/browser-session-kit.js": "2026-12-14",
     "src/tools/browser-session.js": "2026-12-14",
@@ -483,7 +483,7 @@
     },
     "/guides/buying-at-volume": {
       "published": "2026-11-07",
-      "modified": "2026-12-14"
+      "modified": "2026-12-15"
     },
     "/guides/charge-ai-crawlers": {
       "published": "2026-12-01",

@@ -34,6 +34,7 @@ const REPORTS = /\bnoteSourceRead\s*\(/;
 // Modules whose TTL cache holds no answer data, each with its reason.
 const EXEMPT = new Map([
   ["alchemy-data-kit.js", "token metadata (names, symbols, decimals) that labels the live read; the balances and transfers are read per call"],
+  ["cdp-kit.js", "the column types of one SQL text (names and type names, no rows), used to label the rows the query reads per call"],
   ["crypto-markets-kit.js", "the reference-rate table is a dated publication the answer names by referenceDate; the market data goes through coingecko-cache.js, which reports its reads"],
   ["crypto-signals-kit.js", "the Hyperliquid coin-name listing used to resolve an input; the market data goes through hyperliquid-shared.js, which reports its reads"],
   ["derivatives-kit.js", "the Hyperliquid coin-name listing used to resolve an input; the market data goes through hyperliquid-shared.js, which reports its reads"],

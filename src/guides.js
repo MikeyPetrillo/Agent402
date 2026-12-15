@@ -1175,9 +1175,8 @@ An IPv6 /64 is one address. A request carrying a payment, a credits key or a
 proof-of-work solution is never counted as an unpaid price check. On the two
 failed-settlement rows a buyer's failures count against that buyer alone. On
 the first, a settlement that could not complete on this server's side or the
-facilitator's (a timeout, a connection error, an HTTP error, a billing limit on
-this server's own account) is never counted against the wallet; a run of those
-is an operator alarm. A
+facilitator's (a timeout, a connection or HTTP error, a billing limit on our
+own account) is never counted against the wallet. A
 Tempo sender, a credits key and a buyer keyed by address are each one key
 there, with no network to switch. The report
 and media guard keys a buyer by its signed payer, its verified Tempo sender,
@@ -1215,8 +1214,8 @@ connection), use the replay rules:
   second settlement (identity-bound routes, routes with a lasting effect and
   streamed calls excepted).
 - **On Solana, send the key yourself.** A Solana payment has no implicit key,
-  so pair an \`Idempotency-Key\` with the exact payment header that went out the
-  first time.
+  so pair an \`Idempotency-Key\` with the exact payment header sent the first
+  time.
 - **A fresh signature is a new payment.** Sign again only after an answer of
   400 or above.
 
@@ -1232,8 +1231,7 @@ ${LATE_SETTLE_EXCEPTION}
 ## Long or slow calls: take a job link
 
 Every route whose \`/api/pricing\` row has an \`async\` block runs as a job: the
-report products, video, the premium image tier, the router's execute tiers and
-the rest the rows mark. Send the paid call with \`Prefer: respond-async\` and it
+report products, video and the rest the rows mark. Send the paid call with \`Prefer: respond-async\` and it
 answers 202 at once with a \`Location\` job link. Poll \`GET /api/jobs/{id}\`
 (free), waiting \`Retry-After\` between polls, until \`status\` is \`completed\` or
 \`failed\`; \`state\`, \`stage\`, \`progress\` and \`etaSeconds\` say where it is. The
@@ -1327,7 +1325,7 @@ answer is booked as a refund owed and repaid after on-chain proof.
   transaction's rounds and a Tempo credential. Tempo is also not offered on the
   identity-bound routes.
 - A Solana payment embeds a recent blockhash that lives about a minute, so sign
-  each payment right before you send it rather than signing a batch ahead.
+  each payment right before you send it.
 - A Solana payment refused for a missing USDC account or too little USDC
   answers with \`retry: "fund-wallet"\` and a \`Retry-After\`; fund the wallet
   before the next call.
@@ -1353,7 +1351,7 @@ answer is booked as a refund owed and repaid after on-chain proof.
 - **Every wire.** Both refusals are answered before payment on
   \`/v1/metered/chat/completions\`, \`/v1/metered/messages\`,
   \`/v1/metered/responses\` and \`/v1/metered/gemini\` alike, each in the
-  error object its SDK reads, with the same fields beside it.
+  error object its SDK reads.
 - **Per-call cap.** A request quoting above $${METERED_MAX_QUOTE_USD} is refused
   with a 400 before any upstream call: lower \`max_tokens\` or the input. On
   x402 it is not charged.
@@ -1380,10 +1378,9 @@ curl -s https://agent402.tools/v1/models \\
 | 502, 503 with \`attribution: "unknown"\` and \`hint: "connect-failed"\` | the connection to a source failed before any answer (refused, reset or unreachable), and nothing shows which side failed | retry the same call later; not charged on x402 |
 | 504 with \`hint: "source-timeout"\` or \`"source-unreachable"\` | a URL you supplied did not answer within our limit, or could not be connected to (\`attribution: "unknown"\`) | check that the URL is correct and publicly reachable, or retry; not charged on x402 |
 
-A 502 or 504 reaches you as a 503 that carries \`originalStatus\` (502 or
-504) in its JSON body and the \`X-Agent402-Original-Status\` header, with
-every other field and header as written, and a job whose run failed so
-records the same 503 in \`error\`: read the rows above by
+A 502 or 504 reaches you as a 503 carrying \`originalStatus\` (502 or 504)
+in its JSON body and the \`X-Agent402-Original-Status\` header, and a failed
+job records the same 503 in \`error\`: read the rows above by
 \`originalStatus\` when it is there.
 
 ${SETTLE_FIRST_SENTENCE}
@@ -3100,7 +3097,7 @@ Agent402 opens two doors to an agent host:
   input cap; \`auto\` (routed per prompt, flat
   $${TIERS["v1-chat-auto"].price}) lives at \`https://agent402.tools/v1/auto\`.
 - **Tools**: the hosted MCP connector at \`https://agent402.tools/mcp\`
-  (discovery and the free tier need no key at all), or the
+  (no key for discovery or the free tier), or the
   [\`agent402-mcp\`](https://www.npmjs.com/package/agent402-mcp) stdio server,
   which pays wallet-only tools from a wallet when \`AGENT_KEY\` is set (an EVM
   key holding USDC; \`SOLANA_AGENT_KEY\` pays on Solana).
@@ -3215,7 +3212,7 @@ Or in \`.mcp.json\` at the project root:
 
 ## Grok Build (formerly Cursor)
 
-Cursor is now Grok Build and reads the same file. The [Grok Build (formerly Cursor) page](/integrations/grok-build) has both blocks and what each one pays.
+Cursor is now Grok Build and reads the same file; the [Grok Build (formerly Cursor) page](/integrations/grok-build) has both blocks.
 
 Remote, no key:
 
@@ -3242,15 +3239,13 @@ Paid tools from a wallet:
 Add the hosted connector to a Paperclip company as a custom MCP server:
 
 1. Open **Connectors**, then **Connect your own MCP server**.
-2. Paste \`https://agent402.tools/mcp\`. Paperclip inspects the server; the
-   connector needs no sign-in and no key, so it goes straight to the
-   discovered actions.
+2. Paste \`https://agent402.tools/mcp\`. The connector needs no sign-in
+   and no key, so Paperclip goes straight to the discovered actions.
 3. Choose which agents can use the connection, then save.
 
 With no wallet, \`catalog.search\`, \`catalog.find\`, \`payment.info\` and
 \`server.describe\` answer for free, and \`catalog.call\` runs the pure-CPU
-tools (hash, uuid, base64, markdown, JSON and more) free through
-proof-of-work, rate-limited. Wallet-only tools, the flagship web and market
+tools free through proof-of-work, rate-limited. Wallet-only tools, the flagship web and market
 tools among them, {{connectorPaidAnswer}}, and a call that carries no payment
 is never charged. Paperclip's connectors take a URL; to pay from your own
 wallet, add the stdio server from the Grok Build block above, with \`AGENT_KEY\`
@@ -3265,8 +3260,7 @@ every run.
 
 ## HarnessRouter
 
-Add the hosted connector to a HarnessRouter workspace as a remote MCP server
-(HarnessRouter connects remote servers over Streamable HTTP by default):
+Add the hosted connector to a HarnessRouter workspace as a remote MCP server:
 
 1. In the console, open **Add-ons** and add an MCP server.
 2. Name it \`agent402\` and give it the address \`https://agent402.tools/mcp\`.

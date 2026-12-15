@@ -61,6 +61,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { RAILS, RETIRED_RAILS, railKey } from "../src/rails.js";
 import { retiredEntryFor } from "../src/retired-tools.js";
 import { mcpListingRoutes, mcpListingKey, mcpListingSlugOf, MCP_ENDPOINT_PATH } from "./lib/mcp-listings.js";
+import { pushAll } from "./lib/spread-safe.js";
+import { BARRED_UPSTREAMS, barredMentionPattern } from "../src/barred-upstreams.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const TARGET_DEFAULT = "https://agent402.tools";
@@ -79,6 +81,10 @@ export const PAYSH_BASES = Object.freeze([
 ]);
 /** The model provider plugin's package on ClawHub. */
 export const CLAWHUB_PACKAGE = "agent402-model-provider";
+/** A barred source's finding id: its name, lower case, words joined by dashes. */
+export function barredSourceId(name) {
+  return String(name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+}
 /** Data sources we no longer read: a listing that still names one makes a
  *  claim our tools no longer back (claim kind). Each pattern is narrow (a
  *  name as a whole word, or the source's host), so a route slug or prose that
@@ -87,7 +93,9 @@ export const RETIRED_SOURCE_NAMES = Object.freeze([
   { id: "fred", re: /(?<![A-Za-z0-9_])FRED(?![A-Za-z0-9_])|stlouisfed|St\. Louis Fed/ },
   { id: "exa", re: /(?<![A-Za-z0-9_-])Exa(?![A-Za-z0-9_-])|exa\.ai/ },
   { id: "blockscout", re: /blockscout/i },
-  { id: "goplus", re: /(?<![A-Za-z0-9])go\s?plus(?![A-Za-z0-9])/i },
+  // Each barred source (src/barred-upstreams.js) by its own hosts and name
+  // pattern, so no source is named here.
+  ...BARRED_UPSTREAMS.map((u) => ({ id: barredSourceId(u.name), re: barredMentionPattern(u.hosts, [u.mention]) })),
   { id: "defillama", re: /defi\s?llama|llama\.fi/i },
 ]);
 export const TIMEOUT_MS = 30_000;
@@ -298,7 +306,7 @@ export function compareAws(listed, live) {
     for (const f of ["scheme", "network", "asset"]) if (l[f] !== v[f]) out.push({ surface: "aws", kind: "money", key: `aws:${f}:${k}`, detail: `${k} ${f} ${l[f]} in the uploaded schema; live ${v[f]}` });
   }
   for (const k of b.keys()) if (!a.has(k)) out.push({ surface: "aws", kind: "copy", key: `aws:missing:${k}`, detail: `${k} is live; the uploaded schema does not list it` });
-  out.push(...retiredSourceFindings("aws", listed?.info?.description, ...Object.values(listed?.paths || {}).flatMap((item) => OPS.map((m) => item?.[m]).filter(Boolean).flatMap((op) => [op.summary, op.description]))));
+  pushAll(out, retiredSourceFindings("aws", listed?.info?.description, ...Object.values(listed?.paths || {}).flatMap((item) => OPS.map((m) => item?.[m]).filter(Boolean).flatMap((op) => [op.summary, op.description]))));
   return dedupe(out);
 }
 
@@ -310,7 +318,7 @@ export function compareX402scan(answer, live, host) {
   if (!origin) return [{ surface: "x402scan", kind: "copy", key: "x402scan:origin-absent", detail: "no origin record for our host" }];
   const out = [...descriptionFindings("x402scan", origin.description, live), ...retiredSourceFindings("x402scan", origin.title, origin.description)];
   const resources = Array.isArray(origin.resources) ? origin.resources.filter((r) => !r?.deprecatedAt) : [];
-  out.push(...countFinding("x402scan", resources.length, live));
+  pushAll(out, countFinding("x402scan", resources.length, live));
   for (const r of resources) {
     if (!ownHost(r?.resource, host)) continue;
     const path = pathOf(r.resource);
@@ -346,7 +354,7 @@ export function compareIndex402(services, live, host) {
   const mcpPrices = new Map(mcpListingRoutes(live.pricing).map((m) => [m.key, m]));
   for (const s of services) {
     if (!ownHost(s?.url, host)) continue;
-    out.push(...retiredSourceFindings("index402", s.name, s.description));
+    pushAll(out, retiredSourceFindings("index402", s.name, s.description));
     const u = new URL(s.url);
     const method = String(s.http_method || "GET").toUpperCase();
     const net = String(s.payment_network || "").trim();
@@ -420,8 +428,8 @@ export function comparePaysh(openapi, payMd, live) {
     }
   }
   if (!out.length && !Object.keys(paths).length) out.push({ surface: "paysh", kind: "copy", key: "paysh:empty", detail: "the listing's openapi.json lists no operation" });
-  if (typeof payMd === "string") out.push(...descriptionFindings("paysh", payMd, live));
-  out.push(...retiredSourceFindings("paysh", payMd, ...texts));
+  if (typeof payMd === "string") pushAll(out, descriptionFindings("paysh", payMd, live));
+  pushAll(out, retiredSourceFindings("paysh", payMd, ...texts));
   return dedupe(out);
 }
 
@@ -441,7 +449,7 @@ export function compareClawhub(answer, repoVersion) {
   if (scan === "suspicious" || scan === "malicious") out.push({ surface: "clawhub", kind: "listing", key: `clawhub:scan:${scan}`, detail: `ClawHub's scan reads ${scan}: the listing is held back from installs until it is reviewed` });
   else if (scan !== "clean") out.push({ surface: "clawhub", kind: "copy", key: `clawhub:scan:${scan}`, detail: `ClawHub's scan reads ${scan}` });
   if (p.latestVersion && repoVersion && p.latestVersion !== repoVersion) out.push({ surface: "clawhub", kind: "copy", key: `clawhub:version:${CLAWHUB_PACKAGE}`, detail: `ClawHub serves ${p.latestVersion}; the repository is at ${repoVersion} (a release under review is hidden until it clears)` });
-  out.push(...retiredSourceFindings("clawhub", p.summary));
+  pushAll(out, retiredSourceFindings("clawhub", p.summary));
   return dedupe(out);
 }
 
@@ -491,7 +499,7 @@ export async function readSurface(name, ctx) {
         const ans = await f.get(`https://402index.io/api/v1/services?q=${encodeURIComponent(host)}&limit=${INDEX402_PAGE}&offset=${offset}`);
         const page = Array.isArray(ans?.services) ? ans.services : null;
         if (!page) throw Object.assign(new Error("unexpected answer shape"), { reason: "unparsable" });
-        services.push(...page);
+        pushAll(services, page);
         offset += page.length;
         const total = Number(ans.total);
         if (page.length < INDEX402_PAGE || (Number.isFinite(total) && offset >= total)) break;
@@ -514,7 +522,7 @@ export async function readSurface(name, ctx) {
       for (const p of pkgs) {
         const repoVersion = repoJson(join(p.path, "package.json"), root).version;
         const ans = await f.get(`https://registry.npmjs.org/${p.name.replace("/", "%2F")}/latest`);
-        findings.push(...versionFinding("npm", p.name, ans?.version, repoVersion));
+        pushAll(findings, versionFinding("npm", p.name, ans?.version, repoVersion));
       }
       return done("measured", { findings });
     }

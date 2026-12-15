@@ -155,13 +155,14 @@ await check("settle refuses another network, token or recipient with nothing sen
   assert.equal(st.sends.length, 1);
 });
 
-await check("a sale under the Ink minimum is refused before any chain call, naming INK_RELAYER_MIN_PRICE_USD; at the minimum it settles", async () => {
+await check("a sale under the Ink minimum is refused before any chain call, by its reason code and with no setting name; at the minimum it settles", async () => {
   const low = mk({ minUnits: 6000n });
   const p = await signedPayment(buyer);
   const sends = st.sends.length, attempts = st.sendAttempts;
   const r = await low.settle(p.payload, p.requirements);
   assert.equal(r.errorReason, "own_relayer_below_minimum");
-  assert.match(r.errorMessage, /INK_RELAYER_MIN_PRICE_USD/);
+  assert.match(r.errorMessage, /minimum/);
+  assert.doesNotMatch(r.errorMessage, /INK_RELAYER_MIN_PRICE_USD|[A-Z]+_[A-Z_]+/, "a buyer-facing refusal names no setting");
   assert.equal(r.nothingSent, true);
   assert.equal(st.sendAttempts, attempts);
   const ok = await mk({ minUnits: 5000n }).settle(p.payload, p.requirements);
