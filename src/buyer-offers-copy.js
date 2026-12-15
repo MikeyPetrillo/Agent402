@@ -33,7 +33,7 @@ const chainNames = (caip2s) => RAILS.filter((r) => caip2s.includes(r.caip2)).map
 export function firstCallLine(catalog) {
   const a = firstCallAllowanceOffer(catalog);
   if (!a) return null;
-  return `A wallet's first EVM x402 call to ${listOr(a.tools)} (at or under ${a.maxPrice}) is free while the daily allowance lasts.`;
+  return `A wallet that has never paid here gets its first EVM x402 call to ${listOr(a.tools)} (at or under ${a.maxPrice}) free while the daily allowance lasts.`;
 }
 
 /** The returning-wallet price as one sentence, or null while it is off. */

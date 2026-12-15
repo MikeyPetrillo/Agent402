@@ -17,7 +17,7 @@ export const TEMPO_OUSD_ADDRESS = "0x20c0000000000000000000006a37DA5C996874BE";
 /** Every Tempo dollar token this server names, with its alias and label. */
 export const TEMPO_DOLLAR_TOKENS = Object.freeze([
   Object.freeze({ alias: "usdc", label: "USDC.e", address: TEMPO_USDC_E_ADDRESS, decimals: 6 }),
-  Object.freeze({ alias: "pathusd", label: "PathUSD", address: TEMPO_PATH_USD_ADDRESS, decimals: 6 }),
+  Object.freeze({ alias: "pathusd", label: "pathUSD", address: TEMPO_PATH_USD_ADDRESS, decimals: 6 }),
   Object.freeze({ alias: "ousd", label: "OUSD", address: TEMPO_OUSD_ADDRESS, decimals: 6 }),
 ]);
 
@@ -28,7 +28,7 @@ export function resolveTempoCurrency(entry) {
   return hit ? hit.address : s;
 }
 
-/** The label of a Tempo token address ("USDC.e", "PathUSD", "OUSD"), or null for one not listed here. */
+/** The label of a Tempo token address ("USDC.e", "pathUSD", "OUSD"), or null for one not listed here. */
 export function tempoTokenLabel(address) {
   const a = String(address || "").toLowerCase();
   return TEMPO_DOLLAR_TOKENS.find((t) => t.address.toLowerCase() === a)?.label || null;

@@ -511,7 +511,7 @@ const NOW = Date.UTC(2026, 6, 25, 12, 0, 0); // 2026-07-25T12:00:00Z
   const html = S.statusPage("https://example.test", {}, snap);
   check("Lightning on: /status shows the row with its asset", /<span class="comp-n">Lightning \(bitcoin\)<\/span>/.test(html) && /<td data-l="Asset" class="mono">BTC<\/td>/.test(html));
   check("MPP on: Base (MPP) and Celo (MPP) rows show", /<span class="comp-n">Base \(MPP\)<\/span>/.test(html) && /<span class="comp-n">Celo \(MPP\)<\/span>/.test(html));
-  check("sessions on: the row names the offer's currency", /<span class="comp-n">Tempo \(MPP sessions\)<\/span>/.test(html) && /<td data-l="Asset" class="mono">PathUSD<\/td>/.test(html));
+  check("sessions on: the row names the offer's currency", /<span class="comp-n">Tempo \(MPP sessions\)<\/span>/.test(html) && /<td data-l="Asset" class="mono">pathUSD<\/td>/.test(html));
   check("every switched row follows the rail rows' wording", S.SWITCHED_RAIL_COMPONENTS.every((c) => /^Real .+, proven daily by the paid canary\.$/.test(c.blurb) && c.staleAfterMs === S.RAIL_COMPONENTS[0].staleAfterMs));
   snap = view(["rail_lightning"], (k) => (k === "rail_lightning" ? 27 * H : fresh(k)));
   check("Lightning past the daily bound: unknown, and the headline is degraded, as for every rail", snap.railComponents.find((c) => c.key === "rail_lightning").current.state === "unknown" && snap.overall === "degraded");

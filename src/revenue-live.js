@@ -2400,7 +2400,7 @@ const MPP_RAIL_META = {
   base: { label: "Base", asset: "USDC", how: "evm/charge via the shim → x402 settle", explorer: "https://basescan.org/address/", tx: "https://basescan.org/tx/" },
   celo: { label: "Celo", asset: "USDC", how: "evm/charge via the shim → x402 settle", explorer: "https://celoscan.io/address/", tx: "https://celoscan.io/tx/" },
   // The tokens the live tempo challenges name, read when the page renders.
-  tempo: { label: "Tempo", get asset() { const l = (tempoDiscoveryInfo()?.currencies || []).map(tempoTokenLabel).filter(Boolean); return l.length ? l.join(" / ") : "USDC.e / PathUSD"; }, how: "native tempo/charge", explorer: "https://explore.tempo.xyz/address/", tx: "https://explore.tempo.xyz/tx/" },
+  tempo: { label: "Tempo", get asset() { const l = (tempoDiscoveryInfo()?.currencies || []).map(tempoTokenLabel).filter(Boolean); return l.length ? l.join(" / ") : "USDC.e / pathUSD"; }, how: "native tempo/charge", explorer: "https://explore.tempo.xyz/address/", tx: "https://explore.tempo.xyz/tx/" },
   lightning: { label: "Lightning", asset: "BTC", how: "a Lightning invoice, paid before the run", paymentHash: true },
   // Card payments over MPP settle in US dollars, not a stablecoin.
   stripe: { label: "Card (MPP wire)", asset: "USD", how: "a card credential on an MPP call; card payments are counted separately under the headline" },

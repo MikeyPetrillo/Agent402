@@ -121,6 +121,7 @@ const ENTRIES = [
     shownWhen: () => !!mppMethodsSummary().tempo,
     items: [
       "Site: On a server that offers the MPP `tempo` method, /tempo shows how to pay our tools in stablecoins on Tempo: the routes it is withheld on, the first routes to try at their catalog prices, an mppx client, what happens when a call fails and, while MPP sessions are on, the session option. The sitemap, the /llms.txt chain list and /start link it; with the method off it is not served.",
+      "Site: The site writes Tempo's pathUSD token in Tempo's own spelling wherever it names it; the `pathusd` setting value is unchanged.",
     ],
   },
   {

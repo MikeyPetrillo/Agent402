@@ -120,7 +120,7 @@ export const mppOfferGateSentenceIfOffered = (opts) => (mppMethodsSummary().enab
 const listOr = (xs) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} or ${xs.at(-1)}`);
 
 /** One sentence naming the methods in 402 order, e.g.
- *  "tempo/charge (USDC.e or PathUSD on Tempo), then evm/charge (USDC on Base or Celo)".
+ *  "tempo/charge (USDC.e or pathUSD on Tempo), then evm/charge (USDC on Base or Celo)".
  *  `short` (the /llms.txt form) leaves out how Tempo and evm settle and the
  *  Lightning refund claim's fields, which /llms-full.txt keeps. */
 export function mppMethodsProse({ short = false } = {}) {
@@ -135,7 +135,7 @@ export function mppMethodsProse({ short = false } = {}) {
 }
 
 /** Short, instance-wide phrase for what MPP settles in, in 402 order, e.g.
- *  "USDC.e or PathUSD natively on Tempo, or USDC on Base or Celo"; "" when no
+ *  "USDC.e or pathUSD natively on Tempo, or USDC on Base or Celo"; "" when no
  *  MPP method is on. Same summary every other surface reads. */
 export function mppOfferShortProse() {
   const s = mppMethodsSummary();

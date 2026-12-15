@@ -55,7 +55,7 @@ const OPT_IN = `${OFFER_REQUEST_HEADER}: mpp`;
   const keepCur = process.env.TEMPO_CURRENCY;
   process.env.TEMPO_CURRENCY = "usdc,ousd";
   const t2 = render({ tempo: true, env: {} });
-  ok(t2.includes("USDC.e or OUSD on Tempo") && !t2.includes("PathUSD"), "TEMPO_CURRENCY=usdc,ousd: the funds name USDC.e and OUSD, not PathUSD");
+  ok(t2.includes("USDC.e or OUSD on Tempo") && !t2.includes("pathUSD"), "TEMPO_CURRENCY=usdc,ousd: the funds name USDC.e and OUSD, not pathUSD");
   if (keepCur === undefined) delete process.env.TEMPO_CURRENCY; else process.env.TEMPO_CURRENCY = keepCur;
 }
 {

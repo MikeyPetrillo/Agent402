@@ -43,6 +43,8 @@ Site:
   call fails and, while MPP sessions are on, the session option. The sitemap,
   the /llms.txt chain list and /start link it; with the method off it is not
   served.
+- The site writes Tempo's pathUSD token in Tempo's own spelling wherever it
+  names it; the `pathusd` setting value is unchanged.
 
 ### 2026-12-14 (Lightning in the chain list)
 Agents:

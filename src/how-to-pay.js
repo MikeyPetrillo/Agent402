@@ -52,6 +52,7 @@ const TOC = [
   ["#mpp", "MPP: Tempo, EVM and card"],
   ["#lightning", "Lightning: bitcoin, paid first"],
   ["#many", "Many calls on one payment"],
+  ["#wallet-prices", "Lower prices for a wallet"],
   ["#aws", "On your AWS bill"],
   ["#free", "Free with proof-of-work"],
   ["#mcp", "From an MCP host"],
@@ -144,7 +145,9 @@ console.log(res.status, res.headers.get("payment-receipt"), await res.json());`;
 
   // AWS Marketplace: null until the public listing is named (src/aws-presence.js).
   const aws = awsPresence();
-  const tocHtml = TOC.filter(([href]) => (href !== "#lightning" || ln) && (href !== "#aws" || aws)).map(([href, label]) =>
+  // The first-call and returning-wallet lines, each only while its switch is on.
+  const walletPrices = [firstCallLine(catalog), returningWalletLine()].filter(Boolean);
+  const tocHtml = TOC.filter(([href]) => (href !== "#lightning" || ln) && (href !== "#aws" || aws) && (href !== "#wallet-prices" || walletPrices.length)).map(([href, label]) =>
     `<a href="${href}" style="padding:var(--sp-3) var(--sp-4h);border-bottom:1px solid var(--panel-rule);text-decoration:none;color:var(--on-panel-soft);font-size:var(--fs-md);">${esc(label)}</a>`
   ).join("");
 
@@ -306,8 +309,13 @@ ${section("many", `
   ${h2("Many calls on one payment.")}
   ${p("An x402 exact payment is one signature and one settlement per call. At volume, one of these covers many calls, and each charges only the answers that succeed:")}
   ${manyCallsOptions({ credits: creditsOn }).map((r) => p(`<strong style="color:var(--ink);font-weight:700;">${esc(r.title)}.</strong> ${esc(r.text)} ${link(r.href, esc(r.label))}`)).join("\n  ")}
-  ${[firstCallLine(catalog), returningWalletLine()].filter(Boolean).map((line) => p(esc(line))).join("\n  ")}
 `)}
+
+${walletPrices.length ? section("wallet-prices", `
+  ${eyebrow(`${num()} / WALLET PRICES`)}
+  ${h2("Lower prices for a wallet.")}
+  ${walletPrices.map((line) => p(esc(line))).join("\n  ")}
+`) : ""}
 
 ${aws ? section("aws", `
   ${eyebrow(`${num()} / AWS MARKETPLACE`)}

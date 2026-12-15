@@ -1618,7 +1618,7 @@ holds it.
 | `TEMPO_ACCESS_KEY_CHECK_TIMEOUT_MS` | Tempo access key check timeout, in milliseconds. |  | `src/mpp-tempo.js` |
 | `TEMPO_API_BASE_URL` | Tempo API base URL. | `https://api.tempo.xyz` | `src/mpp-reconcile.js`, `src/mpp-tempo.js`, `src/sanctions-screen.js` and 1 more |
 | `TEMPO_API_KEY` | Turns on the Tempo rail (a credential, set on the host). |  | `src/mpp-tempo.js` |
-| `TEMPO_CURRENCY` | Comma list of Tempo tokens, one tempo/charge challenge each, in order; an address or a name (usdc = USDC.e, pathusd = PathUSD, ousd = OUSD). Put the token most buyers hold first (usdc,ousd keeps USDC.e first for stock clients). |  | `src/changelog.js`, `src/mpp-sessions.js`, `src/mpp-subscriptions.js` and 1 more |
+| `TEMPO_CURRENCY` | Comma list of Tempo tokens, one tempo/charge challenge each, in order; an address or a name (usdc = USDC.e, pathusd = pathUSD, ousd = OUSD). Put the token most buyers hold first (usdc,ousd keeps USDC.e first for stock clients). |  | `src/changelog.js`, `src/mpp-sessions.js`, `src/mpp-subscriptions.js` and 1 more |
 | `TEMPO_DATA_API_KEY` | Tempo data API key (a credential, set on the host). |  | `src/sanctions-screen.js`, `src/tempo-transfers.js` |
 | `TEMPO_DECIMALS` | Tempo decimals. |  | `src/mpp-subscriptions.js`, `src/mpp-tempo.js` |
 | `TEMPO_EARLY_CONFIRM` | Tempo early confirm. |  | `src/server.js` |
@@ -1626,7 +1626,7 @@ holds it.
 | `TEMPO_GAS_SPONSOR_DAILY_MAX_USD` | Rolling 24-hour cap, in USD, on the fee bounds of sponsored per-call Tempo payments, all payers together (default 5). |  | `src/tempo-charge-sponsor.js` |
 | `TEMPO_GAS_SPONSOR_MAX_FEE_USD` | Most one sponsored per-call Tempo transaction may cost the sponsor in fees, in USD (default 0.01; at most 1). |  | `src/tempo-charge-sponsor.js` |
 | `TEMPO_GAS_SPONSOR_PAYER_DAILY_MAX_USD` | Rolling 24-hour cap, in USD, on one payer's sponsored per-call Tempo fee bounds (default 1); past it that payer's client is offered the ordinary challenge. |  | `src/tempo-charge-sponsor.js` |
-| `TEMPO_GAS_SPONSOR_RESERVE_USD` | PathUSD balance, in USD, the gas sponsor keeps for subscription activations and renewals: under it per-call sponsorship pauses and, while TEMPO_GAS_SPONSORSHIP is on, the sponsor's low-balance word reads low (default 2). |  | `src/tempo-charge-sponsor.js` |
+| `TEMPO_GAS_SPONSOR_RESERVE_USD` | pathUSD balance, in USD, the gas sponsor keeps for subscription activations and renewals: under it per-call sponsorship pauses and, while TEMPO_GAS_SPONSORSHIP is on, the sponsor's low-balance word reads low (default 2). |  | `src/tempo-charge-sponsor.js` |
 | `TEMPO_LATE_CONFIRM_DELAYS_MS` | Tempo late confirm delays, in milliseconds. |  | `src/mpp-tempo.js` |
 | `TEMPO_LATE_CONFIRM_MAX_WATCHES` | Tempo late confirm maximum watches. |  | `src/mpp-tempo.js` |
 | `TEMPO_LATE_WATCH_FILE` | Tempo late watch file path. |  | `src/tempo-late-watches.js` |

@@ -170,7 +170,7 @@ export const SWITCHED_RAIL_COMPONENTS = Object.freeze([
     key: "rail_mpp-session",
     label: "Tempo (MPP sessions)",
     blurb: "Real settlement on Tempo from an MPP session channel, proven daily by the paid canary.",
-    // The currencies the session offer names (PathUSD by default), read at render.
+    // The currencies the session offer names (pathUSD by default), read at render.
     get asset() { return mppSessionCurrencyLabels().join(", "); },
     staleAfterMs: DAILY,
     on: () => mppSessionsConfigured(),

@@ -56,6 +56,12 @@ const BASE_ENV = { FREE_MODE: "true", X402_SYNC_ON_START: "false", X402_INDEX_CR
   ok(alertsPage("https://example.test", { "GET /api/hash": { slug: "hash", price: "$0.001" } }) === null, "offline: a catalog with no alert tool has no /alerts page");
   const one = alertsPage("https://example.test", { "POST /api/policy-alert": { slug: "policy-alert", name: "Policy change alert", price: "$0.10" } }) || "";
   ok(/id="policy"/.test(one) && !/id="coin"/.test(one) && !/id="price"/.test(one), "offline: /alerts has a row for each alert tool in the catalog and no other");
+  // The coin row: its source's credit (the tool's attribution key) and the check interval, both read, never typed.
+  const { checkEveryMs } = await import("../src/coin-alerts.js");
+  const { RETRY_DELAYS_MS } = await import("../src/price-webhooks.js");
+  const coin = text(alertsPage("https://example.test", { "POST /api/coin-alert": { slug: "coin-alert", name: "Coin price alert", price: "$0.05", attribution: "coingecko" } }) || "");
+  ok(coin.includes("Powered by CoinGecko") && coin.includes(`checked about every ${Math.round(checkEveryMs() / 60_000)} minutes`), "offline: the coin row carries its data credit and its check interval");
+  ok(text(one).includes(`tried up to ${RETRY_DELAYS_MS.length + 1} times`) && /a 410 answer ends the alert/.test(text(one)) && !/Powered by/.test(text(one)), "offline: the delivery line's try count is the retry schedule's, and a row with no attribution key has no credit");
 }
 
 // ---------------------------------------------------------------- OFF
@@ -109,7 +115,7 @@ const BASE_ENV = { FREE_MODE: "true", X402_SYNC_ON_START: "false", X402_INDEX_CR
     ok(r.headers.get("x-content-type-options") === "nosniff" && /frame-ancestors/.test(r.headers.get("content-security-policy") || "") && !!r.headers.get("strict-transport-security"), "on: it carries a page's security headers");
     ok((await sitemapText(srv.url)).includes(`${TEMPO_PAGE_PATH}<`), "on: the sitemap lists /tempo");
     const llms = await (await fetch(`${srv.url}/llms.txt`)).text();
-    ok(/^- \[Tempo\]\(\/tempo\): [^\n]*over MPP/m.test(llms), "on: the /llms.txt chain list links /tempo");
+    ok(/^- \[Tempo\]\(\/tempo\)$/m.test(llms), "on: the /llms.txt chain list links /tempo");
     const start = await (await fetch(`${srv.url}/start`)).text();
     const line = /<p[^>]*data-st-tempo[^>]*>([\s\S]*?)<\/p>/.exec(start);
     ok(line && line[1].includes(`href="${TEMPO_PAGE_PATH}"`), "on: /start's Tempo line links the page");
