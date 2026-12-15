@@ -102,10 +102,11 @@ const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
     date: "2026-12-14",
-    title: "Large job results kept",
+    title: "Job results, answer freshness, install line",
     items: [
-      "API: A job or MCP task that makes a video or an image keeps the whole answer for its buyer: a record holds up to the route's largest answer (a 24 MB clip in base64, or an image up to 2048 pixels a side) instead of the 8 MB other results keep, and a clip larger than that is refused before the answer is made, so it is never charged.",
+      "API: A job or MCP task that makes a video or an image keeps the whole answer for its buyer: a record holds up to the route's largest answer (a clip of up to 24 MB, or an image up to 2048 pixels a side) instead of the 8 MB other results keep, and a clip larger than that is refused before the answer is made, so it is never charged.",
       "API: A paid job result that still cannot be stored ends failed with the payment named: `charged: true`, `refundOwed: true`, the `transaction` and the `refundStatusUrl` where the refund and its transaction show, the fields a failed call settled first carries.",
+      "API: Web answer: a call that sends `freshness` gets `freshness: { requested, applied: false, appliedBy }` in its answer, since the answer's search takes no date filter; search and search-news apply it.",
       "Operations: `JOB_LARGE_RESULT_BUDGET_MB` (default 384) bounds the memory those large results take in one process; a run that would pass it is refused before payment with Retry-After.",
       "Docs: The OpenClaw install line names the npm package (`openclaw plugins install npm:agent402-model-provider`), which installs on every OpenClaw host, and the outside listings check pages when the ClawHub listing cannot be found.",
     ],

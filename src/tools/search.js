@@ -346,6 +346,10 @@ async function braveAnswerPost(query, opts = {}) {
         max_completion_tokens: opts.maxTokens || 1024,
         country: opts.country || "us",
         language: opts.language || "en",
+        // ANSWER_FRESHNESS_NOT_SENT: the Answers request schema (its API
+        // reference and get-started page, read 2026-12-14) has no freshness,
+        // date-range or recency field, unlike the web search endpoint's
+        // `freshness`; none is sent, and the handler says so in fields.
       }),
   }, ctx);
   if (res.status === 429) throw bad("Web answer rate limit reached upstream - retry shortly", 503);
@@ -921,6 +925,12 @@ export const SEARCH_TOOLS = [
       const { answer, citations } = parseAnswer(raw);
       if (!answer) throw bad("Web answer upstream returned no content", 502);
       const out = { query: q, answer, citations, citationCount: citations.length };
+      // The answer upstream takes no freshness filter (ANSWER_FRESHNESS_NOT_SENT),
+      // so a caller who sends the web search's filter is told in fields that it
+      // was not applied, and where it is, never served as if it were.
+      if (typeof i.freshness === "string" && i.freshness.trim()) {
+        out.freshness = { requested: i.freshness.trim().slice(0, 32), applied: false, appliedBy: ["search", "search-news"] };
+      }
       // Cut at the served cap: said in fields, never only in prose.
       if (truncated) Object.assign(out, { truncated: true, maxTokens: cutAt });
       // The link is reserved here and written only on a settled 200 (src/answer-share.js);
