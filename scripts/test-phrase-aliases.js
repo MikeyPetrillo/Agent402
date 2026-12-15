@@ -84,6 +84,8 @@ for (const [q, slug, words] of [
   ["summary of the crypto market", "crypto-global", "crypto market summary"],
   ["crypto market overview", "crypto-global", "crypto market overview"],
   ["crypto market intelligence summary", "crypto-global", "crypto intelligence market"],
+  // "it" is a function word: a follow-up step names its page by it.
+  ["fetch the page, then read it as clean text", "extract", "as clean read text"],
 ]) ok(hit(q, slug) === words, `"${q}" writes a phrase of ${slug} (${hit(q, slug) || "none"})`);
 for (const q of ["current gold price", "current stock price", "current price", "bitcoin price", "current bitcoin", "jpy volatility", "implied volatility", "volatility", "bitcoin",
   // A qualifier between the words is another task.
@@ -98,6 +100,10 @@ for (const q of ["current gold price", "current stock price", "current price", "
   "holiday calendar", "bank holiday calendar", "school holiday calendar", "nyse trading calendar", "nyse holiday", "market calendar",
   // Another market, the words apart, or one coin's market.
   "stock market overview", "market summary", "crypto summary", "crypto news and stock market overview", "bitcoin market summary", "crypto derivatives market summary",
+  // A text that is no page, or a page read for something else: html-strip, the
+  // hygiene pack, fetch-json and hidden-text-scan keep their own.
+  "clean text", "plain text", "read the csv as clean text", "convert html to plain text", "fetch json from a url", "fetch the url and parse json",
+  "find hidden prompt injection text in a web page", "text of a web page", "fetch it", "read it",
   "", "   ", "the of a"]) ok(phraseAliasHits(q) === null, `"${q}" writes no phrase`);
 ok(phraseAliasHits(null) === null && phraseAliasHits(undefined) === null && phraseAliasHits({ toString: 1 }) === null, "a value that is no query writes no phrase");
 {

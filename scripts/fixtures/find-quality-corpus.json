@@ -105,7 +105,16 @@
       ["scrape url to markdown", ["extract", "render"]],
       ["scrape a webpage to markdown", ["extract", "render"]],
       ["url to markdown", ["extract", "render", "html-to-markdown"]],
-      ["webpage to markdown", ["extract", "render", "html-to-markdown"]]
+      ["webpage to markdown", ["extract", "render", "html-to-markdown"]],
+      ["fetch the web page at this link", ["extract", "render"]],
+      ["fetch a webpage", ["extract", "render"]],
+      ["get a webpage's text", ["extract", "render"]],
+      ["get the web page text", ["extract", "render"]],
+      ["get a url as text", ["extract", "render"]],
+      ["fetch url as text", ["extract", "render"]],
+      ["read this page as text", ["extract", "render"]],
+      ["read a page as plain text", ["extract", "render"]],
+      ["read this as clean text", ["extract", "render"]]
     ],
     "search": [
       ["search the web for the best laptops this year", ["search", "search-lite", "multi-search"]],
