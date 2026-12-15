@@ -10,6 +10,7 @@ import { readFileSync, mkdtempSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { load } from "js-yaml";
 import { run, parseGraders, itemsFromJson, itemsFromText, itemsOf, letterScore, PER_HOST_READS, TOTAL_READS } from "./outside-graders.js";
 import { createBudget, boundedGet } from "./lib/weekly-read.js";
@@ -141,9 +142,9 @@ const g2Page = (rows) => `<html><head><style>.x{}</style><script>var FAIL=1</scr
 {
   const dir = mkdtempSync(join(tmpdir(), "outside-graders-"));
   try {
-    const r = spawnSync(process.execPath, ["scripts/outside-graders.js", "--state", join(dir, "s/state.json"), "--out", join(dir, "out")], { cwd: new URL("..", import.meta.url).pathname, env: { ...process.env, OUTSIDE_GRADERS_JSON: "[broken" }, encoding: "utf8", timeout: 30_000 });
+    const r = spawnSync(process.execPath, ["scripts/outside-graders.js", "--state", join(dir, "s/state.json"), "--out", join(dir, "out")], { cwd: fileURLToPath(new URL("..", import.meta.url)), env: { ...process.env, OUTSIDE_GRADERS_JSON: "[broken" }, encoding: "utf8", timeout: 30_000 });
     ok(r.status === 0 && readFileSync(join(dir, "out/decision.txt"), "utf8").trim() === "page", `the command writes its decision (status ${r.status}, ${String(r.stderr).slice(0, 200)})`);
-    const r2 = spawnSync(process.execPath, ["scripts/outside-graders.js", "--state", join(dir, "s2/state.json"), "--out", join(dir, "out2")], { cwd: new URL("..", import.meta.url).pathname, env: { ...process.env, OUTSIDE_GRADERS_JSON: "" }, encoding: "utf8", timeout: 30_000 });
+    const r2 = spawnSync(process.execPath, ["scripts/outside-graders.js", "--state", join(dir, "s2/state.json"), "--out", join(dir, "out2")], { cwd: fileURLToPath(new URL("..", import.meta.url)), env: { ...process.env, OUTSIDE_GRADERS_JSON: "" }, encoding: "utf8", timeout: 30_000 });
     ok(r2.status === 0 && readFileSync(join(dir, "out2/decision.txt"), "utf8").trim() === "none" && !existsSync(join(dir, "s2/state.json")), "unset: decision none, no state written");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
