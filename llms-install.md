@@ -178,7 +178,7 @@ and USDG on Robinhood Chain), over MPP, or from a prepaid card credits key.
 Multi-tool skill packs cost the sum of the tools they run, less a bundle
 discount. The finished report products under `/v1` (deep research, company
 dossier, 13F fund report, domain audit, FDA recall, insider flow, SEC
-filings, Solana token brief, token risk) are the same reports people buy by
+filings, token risk) are the same reports people buy by
 card at `https://agent402.tools/reports`; the card price includes payment
 processing, so an agent paying per call pays less for the same report.
 `https://agent402.tools/api/pricing` has every current price.

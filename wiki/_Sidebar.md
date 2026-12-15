@@ -27,6 +27,7 @@
 - [[Amazon Bedrock AgentCore|AWS-Bedrock-AgentCore]]
 - [[Decide]]: describe a job, get a plan
 - [[Tool Catalog]]
+- [[Weather]]: current conditions to climate risk
 - [[Skill Packs|Skill-Packs]]
 - [[x402 Index and Router|x402-Index-and-Router]]
 - [[Calling the Router]]
