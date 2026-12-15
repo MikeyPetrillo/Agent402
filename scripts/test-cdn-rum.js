@@ -85,10 +85,14 @@ const { ASK_FIRST_COUNTRIES } = await import("../src/consent-region.js");
 }
 
 // ---- the loader in a real DOM -------------------------------------------------------
-function run({ url = "https://agent402.tools/pricing", tz = "America/New_York", gpc = false, stored = null, region = { asksFirst: false, source: "country" }, status = 200, island = true, token = TOKEN } = {}) {
+function run({ url = "https://agent402.tools/pricing", tz = "America/New_York", gpc = false, stored = null, region = { asksFirst: false, source: "country" }, status = 200, island = true, token = TOKEN, referrer = undefined } = {}) {
   const html = `<!doctype html><html><head></head><body>${island ? `<script type="application/json" id="cdn-rum-config">${JSON.stringify({ token })}</script>` : ""}<main>page</main></body></html>`;
-  const dom = new JSDOM(html, { url, runScripts: "outside-only" });
+  const dom = new JSDOM(html, { url, runScripts: "outside-only", ...(referrer ? { referrer } : {}) });
   const w = dom.window;
+  // The browser's send paths, recorded (the beacon posts its timings through them).
+  w.__sent = [];
+  w.navigator.sendBeacon = (u) => { w.__sent.push(`beacon ${u}`); return true; };
+  w.fetch = (u) => { w.__sent.push(`fetch ${u}`); return Promise.resolve({ status: 200 }); };
   if (gpc) Object.defineProperty(w.navigator, "globalPrivacyControl", { value: true, configurable: true });
   w.Intl = { DateTimeFormat: () => ({ resolvedOptions: () => ({ timeZone: tz }) }) };
   if (stored) w.localStorage.setItem("a402-analytics-consent", stored);
@@ -96,6 +100,7 @@ function run({ url = "https://agent402.tools/pricing", tz = "America/New_York", 
   w.XMLHttpRequest = class {
     open(method, path) { this.path = path; w.__reads.push(`${method} ${path}`); }
     send() {
+      if (/cloudflareinsights/.test(this.path)) return w.__sent.push(`xhr ${this.path}`);
       setTimeout(() => {
         if (region === "fail") return this.onerror && this.onerror();
         this.status = status; this.responseText = typeof region === "string" ? region : JSON.stringify(region); this.onload && this.onload();
@@ -141,6 +146,21 @@ for (const [label, opts] of [
   ["any page with a query string", { url: "https://agent402.tools/pricing?session=cs_test_x" }],
   ["a campaign-tagged address", { url: "https://agent402.tools/pricing?utm_source=x" }],
   ["any page with a fragment", { url: "https://agent402.tools/pricing#t=abc" }],
+  ["a link from the credits top-up return (its session id in the referrer)", { referrer: "https://agent402.tools/credits/account?topup=cs_test_a1" }],
+  ["a link from the connector's consent page", { referrer: "https://agent402.tools/oauth/consent" }],
+  ["a link from a bearer page", { referrer: "https://agent402.tools/r/cs_test_a1" }],
+  ["a referrer with a query string", { referrer: "https://elsewhere.example/page?id=1" }],
+  ["a referrer with a fragment", { referrer: "https://agent402.tools/tools#k=1" }],
+  ["the UK's time zone", { tz: "Europe/London" }],
+  ["Switzerland's time zone", { tz: "Europe/Zurich" }],
+  ["Norway's time zone", { tz: "Europe/Oslo" }],
+  ["Liechtenstein's time zone", { tz: "Europe/Vaduz" }],
+  ["Istanbul under its Europe/ name", { tz: "Europe/Istanbul" }],
+  ["Istanbul under its Asia/ name", { tz: "Asia/Istanbul" }],
+  ["Iceland's time zone", { tz: "Atlantic/Reykjavik" }],
+  ["the Faroes' time zone", { tz: "Atlantic/Faroe" }],
+  ["Svalbard's time zone", { tz: "Arctic/Longyearbyen" }],
+  ["a legacy European zone name", { tz: "GB" }],
   ["no island (switch off)", { island: false }],
   ["a malformed token in the island", { token: `${TOKEN}"x` }],
 ]) {
@@ -157,6 +177,32 @@ for (const [label, opts] of [
   const w = run({ url: "https://agent402.tools/credits" });
   await tick();
   ok(beacons(w).length === 1, "control: /credits (no query, no fragment) still gets the beacon");
+}
+for (const [label, opts] of [["a referrer from our own public page", { referrer: "https://agent402.tools/tools" }], ["a referrer from another site with no query", { referrer: "https://elsewhere.example/" }], ["Tokyo's time zone", { tz: "Asia/Tokyo" }], ["Sao Paulo's time zone", { tz: "America/Sao_Paulo" }], ["Bermuda's time zone (Atlantic/, not European)", { tz: "Atlantic/Bermuda" }]]) {
+  const w = run(opts);
+  await tick();
+  ok(beacons(w).length === 1, `control: ${label} gets the beacon`);
+}
+{
+  // A "No thanks" stored after the beacon loaded: the page's later posts to
+  // the beacon's host are dropped on every send path; other requests pass.
+  const w = run();
+  await tick();
+  const RUM = "https://cloudflareinsights.com/cdn-cgi/rum";
+  const sendAll = () => {
+    w.navigator.sendBeacon(RUM, "{}"); w.fetch(RUM, { method: "POST" });
+    const x = new w.XMLHttpRequest(); x.open("POST", RUM); x.send("{}");
+    w.navigator.sendBeacon("/e/beacon-control", "{}"); w.fetch("/api/control");
+  };
+  ok(beacons(w).length === 1, "the beacon loaded (setup)");
+  w.__sent = []; sendAll();
+  ok(w.__sent.length === 5, `control: before any refusal the beacon's posts go out (${w.__sent.join(", ")})`);
+  w.localStorage.setItem("a402-analytics-consent", "denied");
+  w.__sent = []; sendAll();
+  ok(w.__sent.join() === "beacon /e/beacon-control,fetch /api/control", `after "No thanks" this page sends the beacon's host nothing, on sendBeacon, fetch or XHR; other requests pass (${w.__sent.join(", ")})`);
+  w.localStorage.setItem("a402-analytics-consent", "granted");
+  w.__sent = []; sendAll();
+  ok(w.__sent.length === 5, "control: an Allow after it sends again");
 }
 
 // ---- the consent module renders beside the loader ------------------------------------
@@ -220,6 +266,20 @@ const pressInStrip = (w, label) => [...(stripOf(w)?.querySelectorAll("button") |
   ok(w.localStorage.getItem("a402-analytics-consent") === "denied" && beacons(w).length === 0, '"No thanks" pressed while the region answer is on its way: no beacon');
 }
 {
+  // The strip's own "No thanks", pressed after the beacon loaded.
+  const w = shellPage();
+  const sent = [];
+  w.navigator.sendBeacon = (u) => { sent.push(u); return true; };
+  await boot(w);
+  w.release(); await tick();
+  ok(beacons(w).length === 1, "the beacon loaded (setup)");
+  w.navigator.sendBeacon("https://cloudflareinsights.com/cdn-cgi/rum", "{}");
+  ok(sent.length === 1, "control: the loaded beacon's post goes out");
+  choicesButton(w).click(); pressInStrip(w, "No thanks");
+  w.navigator.sendBeacon("https://cloudflareinsights.com/cdn-cgi/rum", "{}");
+  ok(sent.length === 1, 'the strip\'s "No thanks" after the beacon loaded: its next post is dropped');
+}
+{
   const w = shellPage();
   await boot(w);
   w.release(); await tick();
@@ -272,6 +332,8 @@ for (const [label, opts] of [["a European time zone", { tz: "Europe/Paris" }], [
   const li = /<li id="page-speed">([\s\S]*?)<\/li>/.exec(on)?.[1] || "";
   ok(MARK.test(li) && /without cookies/.test(li) && /European Union, the European Economic Area, the United Kingdom and Switzerland/.test(li) && /seven days/.test(li) && /Global Privacy Control/.test(li), "/privacy, switch on: the beacon sentence names the processor, what it reads, where it is not served and how long it is kept");
   ok(li && !li.includes(TOKEN), "the sentence never prints the token");
+  ok(/does not use your IP address, your browser's user agent or any other data to fingerprint you for its analytics/.test(li) && !/does not fingerprint visitors/.test(li), "the fingerprint clause is scoped as Cloudflare states it (IP address, user agent or other data, for its analytics)");
+  ok(/time zone is in Europe/.test(li) && /sends Cloudflare nothing more/.test(li) && /query string or a fragment/.test(li), "the sentence names the European time zones, a mid-page \"No thanks\" and the query-string rule");
   ok(on.includes('id="cdn-rum-config"') && !off.includes("cdn-rum"), "control: the /privacy page itself carries the loader only while the switch is on");
   if (saved === undefined) delete process.env.CF_WEB_ANALYTICS_TOKEN; else process.env.CF_WEB_ANALYTICS_TOKEN = saved;
 }
