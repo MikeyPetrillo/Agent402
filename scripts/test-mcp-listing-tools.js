@@ -45,7 +45,7 @@ import {
 import { buyMcpListing, askMcpOffer, signedPaymentProblems, X402_PAYMENT_META, X402_PAYMENT_RESPONSE_META } from "./lib/mcp-x402-client.js";
 import { staleCandidates, buyMcpListings, buildPayClient, signedSpendBudget } from "./refresh-bazaar.js";
 import { decide, issueBody, mcpIssueBody, ISSUE_TITLE, MCP_ISSUE_TITLE, issueListedKeys, logLines, listingKeyOnHost, mcpCatalogRows, readListing, run as runPresence } from "./bazaar-presence.js";
-import { run as planRun, mcpPassRoutes, presenceCheckMicros, repeatUseCheckMicros } from "./keepalive-plan.js";
+import { run as planRun, mcpPassRoutes, presenceCheckMicros, repeatUseCheckMicros, buyerJourneyMicros } from "./keepalive-plan.js";
 import { aboveCeilingRoutes, passMicros, burnerLowWaterUsd, microsToUsd } from "./lib/keepalive-plan.js";
 import { runMcpValidation, mcpListingOfferProblems } from "./bazaar-validate.js";
 import { decide as decideIssue, issueBody as issueOf, recordedSlugs } from "./mcp-listings-issue.js";
@@ -499,7 +499,8 @@ const offerFor = (toolName, micros, over = {}) => ({
   // One presence check's most counts whatever the switch says (its MCP buy runs on every check).
   const presence = microsToUsd(presenceCheckMicros(PRICING, {}));
   // The daily repeat-use check's run cap is counted whatever the MCP switch says.
-  const repeatUse = microsToUsd(repeatUseCheckMicros({}));
+  // So is the weekly buyer-journey check's (both buy with the same burner).
+  const repeatUse = microsToUsd(repeatUseCheckMicros({}) + buyerJourneyMicros({}));
   const lowOff = [];
   await planRun(["low-water"], { env: {}, log: (l) => lowOff.push(l), err: () => {}, fetchPricing });
   const lowOff2 = [];

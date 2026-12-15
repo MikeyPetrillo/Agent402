@@ -549,6 +549,14 @@ Index:
   router labels agree with what we hold. `/api/gateway-status` carries one
   word for it, `sellerEye`, with its legend line.
 
+### 2026-12-14 (Weekly buyer journey)
+Operations:
+- A weekly check walks a first-time buyer's path through the live site from
+  its public pages alone: the main pages and tool pages in a browser at phone
+  and desktop widths, the published curl and proof-of-work snippets run as
+  printed, one paid call with each payment client the docs name with its
+  signed receipt verified, and catalog search on the docs' example tasks.
+
 ## v2.28.4 - 2026-12-13
 
 ### 2026-12-13 (UK company register)

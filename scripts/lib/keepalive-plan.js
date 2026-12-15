@@ -284,6 +284,11 @@ export const PRESENCE_ABOVE_CEILING_MAX_ROUTES = 3;
  *  signs with the burner, counted in the burner's low-water mark. */
 export const REPEAT_USE_RUN_MAX_USD = 0.25;
 
+/** The weekly buyer-journey check's run cap (scripts/buyer-journey.js reads
+ *  this default; repo variable BUYER_JOURNEY_MAX_USD): the most one run signs
+ *  with the burner, counted in the burner's low-water mark. */
+export const BUYER_JOURNEY_RUN_MAX_USD = 0.03;
+
 /** A cap as given (a repo variable's text), or `fallback` when it is unset or
  *  empty. Anything else is kept as given, so a cap that is not a positive
  *  number refuses (spendCapVerdict) rather than falling back. */

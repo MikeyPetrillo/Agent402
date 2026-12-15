@@ -483,6 +483,13 @@ const ENTRIES = [
     ],
   },
   {
+    date: "2026-12-14",
+    title: "Weekly buyer journey",
+    items: [
+      "Operations: A weekly check walks a first-time buyer's path through the live site from its public pages alone: the main pages and tool pages in a browser at phone and desktop widths, the published curl and proof-of-work snippets run as printed, one paid call with each payment client the docs name with its signed receipt verified, and catalog search on the docs' example tasks.",
+    ],
+  },
+  {
     date: "2026-12-13",
     title: "UK company register",
     shownWhen: companiesHouseEnabled,
