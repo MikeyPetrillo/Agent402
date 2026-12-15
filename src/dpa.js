@@ -21,6 +21,7 @@ import { companyPostalLine } from "./email.js";
 import { OP_SESSION_TTL_MS, opSessionIdleMs, durationWords } from "./operator-session-limits.js";
 import { representativesText, withRepresentativesDate } from "./privacy-representatives.js";
 import { formInboxDpaSubject, formInboxDpaSubjects, formInboxDpaDuration, formInboxDpaRecipient, withFormInboxDate } from "./form-inbox-copy.js";
+import { withPageSpeedDate } from "./cdn-rum.js";
 
 export const DPA_DATE = "2026-11-30";
 export const DPA_SUBPROCESSOR_REQUEST_DAYS = 30;
@@ -168,5 +169,5 @@ the competent authority.</p>
 </section>
 </div>
 ${ledgerFooterCompact()}`;
-  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/dpa", extraCss, body: withFormInboxDate(withRepresentativesDate(body)), robots: "noindex" });
+  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/dpa", extraCss, body: withPageSpeedDate(withFormInboxDate(withRepresentativesDate(body))), robots: "noindex" });
 }
