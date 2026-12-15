@@ -109,6 +109,15 @@ const LEGS = [
         if (typeof g.material !== "string" || !g.material.includes("=== TOTALS ===") || g.numbered.length !== r.sources.length) throw new TypeError("contractorGrounding built no material");
         const tables = m.contractorTables(r);
         if (!tables.some((t) => t.name === "awards" && t.rows.length === r.awards.length)) throw new TypeError("contractorTables lost the award rows");
+        if (!tables.every((t) => t.rows.every((row) => row.length === t.columns.length))) throw new TypeError("a contractorTables row is not as wide as its columns");
+        // The award list's fields, the code-built lines and the award-line
+        // naming, on the live rows the handler hands them.
+        const L = m.awardsListFields(r);
+        if (L.returned !== r.awards.length || typeof L.complete !== "boolean" || typeof L.leftOutOtherUeis !== "number") throw new TypeError("awardsListFields did not describe the award list");
+        if (typeof m.awardsListLine(r, 1) !== "string" || typeof m.subAwardMergeLine(r, 5) !== "string") throw new TypeError("a code-built report line is not a string");
+        const lines = `## Largest awards\n${r.awards.map((a, i) => `${i + 1}. ${a.awardId}: ${a.uei}`).join("\n")}`;
+        const named = m.awardLineNames(m.nameAwardLines(lines, r), r);
+        if (named.checked < 1 || named.unnamed.some((id) => m.awardNames(r).get(id))) throw new TypeError("nameAwardLines left an award line without the name its records hold");
         if (/duns/i.test(JSON.stringify([r, g, tables]))) throw new TypeError("a DUNS field reached the probe output");
       },
     ],

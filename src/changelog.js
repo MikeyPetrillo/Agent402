@@ -113,6 +113,21 @@ const ENTRIES = [
   },
   {
     date: "2026-12-15",
+    title: "Report answers marked AI-generated",
+    items: [
+      "Reports: Every /v1 report product's JSON answer carries `aiGenerated: true` beside the `X-AI-Generated` header. The provider wire routes (chat, Messages, Responses, Gemini, embeddings, rerank, images, audio, video and the judgment wires) keep the body their provider publishes, with the header.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Federal contractor report lists",
+    shownWhen: contractorReportEnabled,
+    items: [
+      "Reports: On a server that sets `CONTRACTOR_REPORT=on`, contractor-report says its largest awards are the ones recorded under the searched UEIs and how many records under other UEIs it left out (`meta.awards_list`), names the recipient on every award line, and shows a sub-award reported more than once at its latest record's amount (the largest, where records of that date differ), never a sum, with the merged record count, dates and other amounts in the row and the report.",
+    ],
+  },
+  {
+    date: "2026-12-15",
     title: "Reply watch keeps less",
     items: [
       "Operations: On a server that sets `X_REPLY_WATCH=on`, the reply watch keeps no reply text or author, and prunes its records every hour.",
