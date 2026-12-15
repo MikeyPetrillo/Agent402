@@ -12,22 +12,35 @@
 // media inline (base64 in the JSON) are sized from the most bytes the media
 // itself may be: a video clip is held to VIDEO_CLIP_MAX_BYTES by its download
 // (src/tools/llm-images-fast-kit.js, refused before the answer and so before
-// any settlement), and an image is at most JOB_IMAGE_MAX_SIDE pixels a side,
-// whose uncompressed RGBA bitmap bounds any PNG, JPEG or WebP of that size.
+// any settlement; a 10 s clip with sound is about 25 MB), and an image is at
+// most IMAGE_UPSCALE_MAX_SIDE pixels a side once `upscale` resamples it
+// (src/tools/image-output-options.js; a png x4 measured 29.3 MB of JSON), or
+// JOB_IMAGE_MAX_SIDE for a tier that draws at its model's size only. An
+// image's uncompressed RGBA bitmap bounds any PNG, JPEG or WebP of that size.
 //
-// Memory: a large answer is held in memory while it is stored, so the runs
-// whose ceiling is over the default reserve that ceiling from one process-wide
-// budget (JOB_LARGE_RESULT_BUDGET_MB, default 384) before their job is made;
-// a run that finds it spent is refused before any payment, with Retry-After.
+// Memory: a large answer is held in memory while it is stored, so a run whose
+// answer may be larger than the default reserves what its own input can make
+// (reserveJobResult: an image tier's `upscale` reserves the resampled size,
+// one without it the model's size) from one process-wide budget
+// (JOB_LARGE_RESULT_BUDGET_MB, default 1024) before its job is made; a run
+// that finds it spent is refused before any payment, with Retry-After. The
+// record's ceiling is always the route's worst case, whatever was reserved.
+
+import { IMAGE_UPSCALE_MAX_SIDE } from "./tools/image-output-options.js";
 
 /** The default record size, in bytes (TASK_MAX_RESULT_DEFAULT_BYTES). */
 export const JOB_RESULT_DEFAULT_BYTES = 8 * 1024 * 1024;
-/** The most bytes one generated video clip may be (720p, 10 s at most). */
-export const VIDEO_CLIP_MAX_BYTES = 24 * 1024 * 1024;
-/** The longest side of an image a job route answers inline, in pixels. */
+/** The most bytes one generated video clip may be (720p, 10 s at most; about
+ *  25 MB measured with sound, so this leaves room for a busy scene). */
+export const VIDEO_CLIP_MAX_BYTES = 48 * 1024 * 1024;
+/** The longest side of an image a model draws for a job route, in pixels. */
 export const JOB_IMAGE_MAX_SIDE = 2048;
+/** The longest side after `upscale` (IMAGE_UPSCALE_MAX_SIDE, the image pool's MAX_DIM). */
+export const JOB_UPSCALED_IMAGE_MAX_SIDE = IMAGE_UPSCALE_MAX_SIDE;
+const bitmapBytes = (side) => side * side * 4 + 1024 * 1024;
 /** An image's worst case: its uncompressed RGBA bitmap plus a container's overhead. */
-export const JOB_IMAGE_MAX_BYTES = JOB_IMAGE_MAX_SIDE * JOB_IMAGE_MAX_SIDE * 4 + 1024 * 1024;
+export const JOB_IMAGE_MAX_BYTES = bitmapBytes(JOB_IMAGE_MAX_SIDE);
+export const JOB_UPSCALED_IMAGE_MAX_BYTES = bitmapBytes(JOB_UPSCALED_IMAGE_MAX_SIDE);
 /** The answer's own fields around the media (model, usage, notes). */
 export const ANSWER_FIELDS_BYTES = 64 * 1024;
 /** What a stored record adds around the answer (status, kept headers, receipt). */
@@ -37,13 +50,18 @@ export const JOB_RECORD_ENVELOPE_BYTES = 256 * 1024;
 export const base64Bytes = (n) => 4 * Math.ceil(Number(n) / 3);
 
 const VIDEO_SLUGS = Object.freeze(["v1-videos", "v1-videos-clip", "image-animate", "image-animate-clip"]);
-const IMAGE_SLUGS = Object.freeze(["v1-images-fast", "v1-images-pro", "image-gen-premium"]);
+// Image tiers that take `upscale` (src/tools/image-output-options.js), and one
+// that draws at its model's size only (image-gen-premium: 1536 px at most).
+const UPSCALING_IMAGE_SLUGS = Object.freeze(["v1-images-fast", "v1-images-pro"]);
+const IMAGE_SLUGS = Object.freeze([...UPSCALING_IMAGE_SLUGS, "image-gen-premium"]);
+const answerOf = (mediaBytes) => base64Bytes(mediaBytes) + ANSWER_FIELDS_BYTES;
 
 /** The worst-case JSON answer, in bytes, of each job route that answers
  *  media inline: one clip or one image, base64, plus the answer's fields. */
 export const JOB_ANSWER_MAX_BYTES = Object.freeze({
-  ...Object.fromEntries(VIDEO_SLUGS.map((s) => [s, base64Bytes(VIDEO_CLIP_MAX_BYTES) + ANSWER_FIELDS_BYTES])),
-  ...Object.fromEntries(IMAGE_SLUGS.map((s) => [s, base64Bytes(JOB_IMAGE_MAX_BYTES) + ANSWER_FIELDS_BYTES])),
+  ...Object.fromEntries(VIDEO_SLUGS.map((s) => [s, answerOf(VIDEO_CLIP_MAX_BYTES)])),
+  ...Object.fromEntries(UPSCALING_IMAGE_SLUGS.map((s) => [s, answerOf(JOB_UPSCALED_IMAGE_MAX_BYTES)])),
+  "image-gen-premium": answerOf(JOB_IMAGE_MAX_BYTES),
 });
 
 /** What a record for this slug may hold: the default, or the route's
@@ -60,20 +78,34 @@ export function producedNoun(slug) {
   return "result";
 }
 
+export const JOB_LARGE_RESULT_BUDGET_DEFAULT_MB = 1024;
 const budgetBytes = () => {
   const mb = Number(process.env.JOB_LARGE_RESULT_BUDGET_MB);
-  return (Number.isFinite(mb) && mb > 0 ? mb : 384) * 1024 * 1024;
+  return (Number.isFinite(mb) && mb > 0 ? mb : JOB_LARGE_RESULT_BUDGET_DEFAULT_MB) * 1024 * 1024;
 };
+/** What a run of this slug with this input may make, in record bytes, or 0
+ *  for a slug at the default size: an upscaling image tier reserves the
+ *  resampled worst case only when its input asks for `upscale`. */
+export function jobResultReserveBytes(slug, input = null) {
+  if (typeof slug !== "string" || !Object.hasOwn(JOB_ANSWER_MAX_BYTES, slug)) return 0;
+  if (UPSCALING_IMAGE_SLUGS.includes(slug)) {
+    const up = input && typeof input === "object" ? input.upscale : undefined;
+    const asks = up !== undefined && up !== null && up !== "" && Number(up) !== 1;
+    return (asks ? answerOf(JOB_UPSCALED_IMAGE_MAX_BYTES) : answerOf(JOB_IMAGE_MAX_BYTES)) + JOB_RECORD_ENVELOPE_BYTES;
+  }
+  return JOB_ANSWER_MAX_BYTES[slug] + JOB_RECORD_ENVELOPE_BYTES;
+}
 let reserved = 0;
 /**
- * Reserve the memory a run's answer may take before its job is made. A slug
- * at the default size reserves nothing (a no-op release). Answers a release
- * function (call it once, when the run ends; a second call does nothing), or
- * null when the budget cannot hold this run now: refuse it before payment.
- * One budget per process.
+ * Reserve the memory a run's answer may take before its job is made (from
+ * its input: jobResultReserveBytes). A slug at the default size reserves
+ * nothing (a no-op release). Answers a release function (call it once, when
+ * the run ends; a second call does nothing), or null when the budget cannot
+ * hold this run now: refuse it before payment. One budget per process; the
+ * first run is always admitted, so no run is refused for its size alone.
  */
-export function reserveJobResult(slug) {
-  const ceiling = jobResultCeilingBytes(slug, 0);
+export function reserveJobResult(slug, input = null) {
+  const ceiling = jobResultReserveBytes(slug, input);
   if (!ceiling) return () => {};
   if (reserved > 0 && reserved + ceiling > budgetBytes()) return null;
   reserved += ceiling;

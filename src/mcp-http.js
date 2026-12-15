@@ -1956,7 +1956,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       // The memory a large answer (a video, an image) may take is reserved
       // before the run starts (src/job-result-ceiling.js), and given back
       // once its answer is handed over or stored.
-      const releaseResult = reserveJobResult(entry.def.slug);
+      const releaseResult = reserveJobResult(entry.def.slug, params);
       if (!releaseResult) {
         return {
           content: [{ type: "text", text: `Agent402 is preparing too many large results right now - nothing was started and no payment was claimed. Retry in ${JOB_RESULT_BUSY_RETRY_SECONDS} seconds.` }],

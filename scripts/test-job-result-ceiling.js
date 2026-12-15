@@ -18,7 +18,13 @@
 //     transaction once it is paid;
 //  4. the memory those answers take is reserved from one budget: a run that
 //     finds it spent is refused before its job is made, and a release gives
-//     the room back once.
+//     the room back once;
+//  5. every media job route at its DOCUMENTED maximum (its published input
+//     schema: a clip's longest `seconds`, an image tier's largest `upscale`)
+//     is kept: a 10 s clip with sound (about 25 MB measured) on each video
+//     route, and a real png upscale at the largest factor of an
+//     incompressible source (the worst case `upscale` can make) on each image
+//     tier that takes it, each reserved by what its input asks for.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -28,7 +34,7 @@ import { bootServer } from "./lib/boot-server.js";
 const dir = mkdtempSync(join(tmpdir(), "job-ceiling-"));
 process.env.REFUND_DB_DIR = dir;
 process.env.SALES_LEDGER_DB = join(dir, "sales.db");
-process.env.JOB_LARGE_RESULT_BUDGET_MB = "100";
+process.env.JOB_LARGE_RESULT_BUDGET_MB = "200";
 const { createTaskStore, TASK_MAX_RESULT_DEFAULT_BYTES, taskRetentionPublic } = await import("../src/mcp-tasks.js");
 const { publicJob } = await import("../src/async-jobs.js");
 const C = await import("../src/job-result-ceiling.js");
@@ -41,6 +47,7 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 ok(C.JOB_RESULT_DEFAULT_BYTES === TASK_MAX_RESULT_DEFAULT_BYTES, "the ceiling module's default is the task store's own");
 
 // ---- 1. every job route fits its largest answer -----------------------------------
+const documented = [];
 const MEDIA_IN_JSON = /b64_json|"encoding":"base64"|data:(image|video|audio)\//;
 let srv = null;
 try {
@@ -65,6 +72,21 @@ try {
   const tooBig = plain.filter(({ exampleBytes }) => exampleBytes > TASK_MAX_RESULT_DEFAULT_BYTES / 16);
   ok(!tooBig.length, `every other job route's published example is far under the default record size (${tooBig.map(({ e, exampleBytes }) => `${e.slug}:${exampleBytes}`).join(", ") || "all"})`);
   ok(Object.keys(C.JOB_ANSWER_MAX_BYTES).every((s) => jobRoutes.some((e) => e.slug === s)), "every slug the ceiling table names is a listed job route (no stale row)");
+  // The documented maxima: each media route's published input schema.
+  const openapi = await (await fetch(`${srv.url}/openapi.json`)).json();
+  const propsOf = (e) => {
+    const op = openapi.paths?.[e.path]?.[String(e.method || "post").toLowerCase()] || {};
+    const body = op.requestBody?.content?.["application/json"]?.schema?.properties || {};
+    const query = Object.fromEntries((op.parameters || []).map((p) => [p.name, p.schema || {}]));
+    return { ...query, ...body };
+  };
+  for (const { e } of media) {
+    const props = propsOf(e);
+    if (Object.keys(props).length === 0) { ok(false, `${e.slug}: its input schema is read from /openapi.json`); continue; }
+    if (props.seconds) documented.push({ slug: e.slug, kind: "video", seconds: Number(props.seconds.maximum) });
+    else if (/video/.test(String(e.mimeType || "")) || /video/i.test(e.slug) || /animate/.test(e.slug)) documented.push({ slug: e.slug, kind: "video", seconds: null });
+    else documented.push({ slug: e.slug, kind: "image", upscale: Array.isArray(props.upscale?.enum) ? Math.max(...props.upscale.enum) : null });
+  }
 } finally { srv?.child?.kill?.(); }
 
 ok(C.JOB_ANSWER_MAX_BYTES["v1-videos"] >= C.base64Bytes(C.VIDEO_CLIP_MAX_BYTES), "a video job's ceiling is the clip bound in base64, the size the download refuses past");
@@ -124,13 +146,85 @@ const paid = refundLookup(TX);
 ok(paid.status === "paid" && paid.refundTx === RF && /basescan\.org\/tx\//.test(paid.refundTxUrl || ""), `the lookup then shows the refund transaction (${paid.status}, ${paid.refundTx})`);
 
 // ---- 4. the memory budget ---------------------------------------------------------
-const per = C.jobResultCeilingBytes("v1-videos", 0);
+const per = C.jobResultReserveBytes("v1-videos");
 const held = [];
 for (let i = 0; i < 10; i++) { const r = C.reserveJobResult("v1-videos"); if (!r) break; held.push(r); }
-ok(held.length === Math.max(1, Math.floor(100 * 1048576 / per)) && C.reserveJobResult("v1-videos") === null, `the budget admits ${held.length} large answers at once and refuses the next`);
+ok(held.length === Math.max(1, Math.floor(200 * 1048576 / per)) && C.reserveJobResult("v1-videos") === null, `the budget admits ${held.length} large answers at once and refuses the next`);
 ok(typeof C.reserveJobResult("research-pro") === "function", "a route at the default size reserves nothing and is never refused");
 held[0](); held[0]();
-ok(typeof C.reserveJobResult("v1-videos") === "function" && C.reserveJobResult("v1-videos") === null, "a release gives back exactly one place, however often it is called");
+const again = C.reserveJobResult("v1-videos");
+ok(typeof again === "function" && C.reserveJobResult("v1-videos") === null, "a release gives back exactly one place, however often it is called");
+// An image run reserves what its own input can make: one that asks for no
+// upscale fits where an upscaled one does not.
+ok(C.reserveJobResult("v1-images-fast", { upscale: 4 }) === null || C.jobResultReserved() <= 200 * 1048576, "the budget is never passed");
+for (const r of [again, ...held.slice(1)]) r();
+ok(C.jobResultReserved() === 0, "every place is given back once its runs end");
+const imgs = [];
+for (let i = 0; i < 20; i++) { const r = C.reserveJobResult("v1-images-fast", {}); if (!r) break; imgs.push(r); }
+const ups = [];
+for (let i = 0; i < 20; i++) { const r = C.reserveJobResult("v1-images-fast", { upscale: 4 }); if (!r) break; ups.push(r); }
+ok(imgs.length === Math.floor(200 * 1048576 / C.jobResultReserveBytes("v1-images-fast", {})) && imgs.length > 2, `image runs without upscale are admitted by their own size (${imgs.length} at once)`);
+for (const r of imgs) r();
+for (let i = 0; i < 20; i++) { const r = C.reserveJobResult("v1-images-fast", { upscale: 4 }); if (!r) break; ups.push(r); }
+ok(ups.length === Math.floor(200 * 1048576 / C.jobResultReserveBytes("v1-images-fast", { upscale: 4 })), `upscaled runs are admitted by the upscaled size (${ups.length} at once)`);
+for (const r of ups) r();
+
+// ---- 5. every media route at its documented maximum ------------------------------
+{
+  const { VIDEOS_MAX_SECONDS } = await import("../src/tools/llm-images-fast-kit.js");
+  const { UPSCALE_MAX_FACTOR, MAX_DIM, runImageOp } = await import("../src/tools/image-ops.js");
+  const { Jimp } = await import("jimp");
+  const videos = documented.filter((d) => d.kind === "video"), images = documented.filter((d) => d.kind === "image");
+  ok(videos.length === 4 && images.length >= 2, `every media job route is read with its documented maximum (videos: ${videos.map((d) => `${d.slug}:${d.seconds ?? "fixed"}`).join(", ")}; images: ${images.map((d) => `${d.slug}:${d.upscale ? `x${d.upscale}` : "none"}`).join(", ")})`);
+  ok(videos.every((d) => d.seconds === null || d.seconds <= VIDEOS_MAX_SECONDS), `no video route documents a clip longer than ${VIDEOS_MAX_SECONDS} s, the length the clip bound is sized for`);
+  // A 10 s clip with sound measured about 24.7 MB (scaled from the 4 s
+  // production clip of 7.4 MB); the bound leaves room for a busier scene.
+  const TEN_SECONDS_WITH_SOUND = 24_700_000;
+  ok(C.VIDEO_CLIP_MAX_BYTES >= 1.5 * TEN_SECONDS_WITH_SOUND, `the clip bound (${C.VIDEO_CLIP_MAX_BYTES} bytes) holds a 10 s clip with sound with half again to spare`);
+  const vstore = createTaskStore({ dir: join(dir, "videos"), label: "async-jobs", origin: ORIGIN, log: () => {}, onChargedFailure: async () => { booked.push("video"); return true; } });
+  const before = booked.length;
+  for (const d of videos) {
+    for (const raw of [TEN_SECONDS_WITH_SOUND, C.VIDEO_CLIP_MAX_BYTES]) {
+      const t = await vstore.create({ slug: d.slug, runKey: null });
+      await vstore.complete(t.taskId, clip(raw), { receipt, priceUsd: 0.75 });
+      const r = await vstore.get(t.taskId);
+      ok(r.status === "completed" && r.result?.body?.data?.[0]?.b64_json?.length === C.base64Bytes(raw), `${d.slug}: a ${Math.round(raw / 1e6)} MB clip (${Math.round(C.base64Bytes(raw) / 1e6)} MB answer) is kept whole`);
+      const release = C.reserveJobResult(d.slug, { seconds: VIDEOS_MAX_SECONDS });
+      ok(typeof release === "function" && C.jobResultReserveBytes(d.slug, { seconds: VIDEOS_MAX_SECONDS }) >= Buffer.byteLength(JSON.stringify(r)), `${d.slug}: the run reserves at least the record it makes`);
+      release?.();
+    }
+  }
+  ok(booked.length === before, "no clip at or under the bound is lost or owed");
+
+  // The worst case `upscale` makes: an incompressible source, png, the largest factor.
+  const W = 1024;
+  const src = new Jimp({ width: W, height: W, color: 0x000000ff });
+  let seed = 7;
+  const px = src.bitmap.data;
+  for (let i = 0; i < px.length; i++) px[i] = (i & 3) === 3 ? 255 : ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) >> 16) & 255;
+  const upscalers = images.filter((d) => d.upscale);
+  ok(upscalers.every((d) => d.upscale === UPSCALE_MAX_FACTOR) && upscalers.every((d) => C.jobResultCeilingBytes(d.slug) > C.jobResultCeilingBytes("image-gen-premium")), `each image tier that documents upscale goes to x${UPSCALE_MAX_FACTOR} and has the upscaled ceiling (${upscalers.map((d) => d.slug).join(", ")})`);
+  ok(images.filter((d) => !d.upscale).every((d) => C.jobResultReserveBytes(d.slug, { upscale: 4 }) === C.jobResultReserveBytes(d.slug, {})), "a tier that documents no upscale reserves the same whatever its input says");
+  const out = await runImageOp({ op: "upscale", buffer: await src.getBuffer("image/png"), maxPixels: 40_000_000, params: { factor: UPSCALE_MAX_FACTOR, format: "png" } });
+  const png = out.__binary;
+  ok(out.width === MAX_DIM && out.height === MAX_DIM && png.length > 30 * 1024 * 1024, `fixture: a noise source upscaled x${UPSCALE_MAX_FACTOR} is ${out.width} px and ${Math.round(png.length / 1e6)} MB of png (past the 29.3 MB a photo measured)`);
+  const istore = createTaskStore({ dir: join(dir, "images"), label: "async-jobs", origin: ORIGIN, log: () => {}, onChargedFailure: async () => { booked.push("image"); return true; } });
+  const b64 = png.toString("base64");
+  for (const d of upscalers) {
+    const t = await istore.create({ slug: d.slug, runKey: null });
+    await istore.complete(t.taskId, { httpStatus: 200, headers: {}, body: { created: 1, data: [{ b64_json: b64 }], output_format: "png", upscaled: { factor: UPSCALE_MAX_FACTOR } } }, { receipt, priceUsd: 0.05 });
+    const r = await istore.get(t.taskId);
+    ok(r.status === "completed" && r.result?.body?.data?.[0]?.b64_json?.length === b64.length, `${d.slug}: the worst-case upscale (${Math.round(b64.length / 1e6)} MB answer) is kept whole`);
+    ok(C.jobResultReserveBytes(d.slug, { upscale: d.upscale }) >= Buffer.byteLength(JSON.stringify(r)), `${d.slug}: a run asking for upscale x${d.upscale} reserves at least the record it makes`);
+    ok(C.jobResultReserveBytes(d.slug, {}) < C.jobResultReserveBytes(d.slug, { upscale: d.upscale }), `${d.slug}: a run that asks for no upscale reserves less (room for more runs at once)`);
+  }
+  ok(!booked.includes("image"), "no worst-case image answer is lost or owed");
+  // The buyer's own client reads the whole answer it paid for: its default
+  // response ceiling is above the largest answer any media route makes.
+  const { DEFAULT_MAX_RESPONSE_BYTES } = await import("../client/index.js");
+  const largest = Math.max(...Object.values(C.JOB_ANSWER_MAX_BYTES));
+  ok(DEFAULT_MAX_RESPONSE_BYTES >= largest && DEFAULT_MAX_RESPONSE_BYTES > b64.length, `agent402-client's default response ceiling (${DEFAULT_MAX_RESPONSE_BYTES} bytes) holds the largest answer a media route makes (${largest} bytes)`);
+}
 
 rmSync(dir, { recursive: true, force: true });
 console.log(`\njob result ceiling: ${pass} passed, ${fail} failed`);

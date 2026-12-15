@@ -13,9 +13,10 @@ Older releases, v2.11.0 and earlier, are in
 API:
 - A job or MCP task that makes a video or an image keeps the whole answer for
   its buyer: a record holds up to the route's largest answer (a clip of up
-  to 24 MB, or an image up to 2048 pixels a side) instead of the 8 MB other
-  results keep, and a clip larger than that is refused before the answer is
-  made, so it is never charged.
+  to 48 MB, a 10-second clip with sound included, or an image up to 4096
+  pixels a side, an `upscale` included) instead of the 8 MB other results
+  keep, and a clip larger than that is refused before the answer is made, so
+  it is never charged.
 - A paid job result that still cannot be stored ends failed with the payment
   named: `charged: true`, `refundOwed: true`, the `transaction` and the
   `refundStatusUrl` where the refund and its transaction show, the fields a
@@ -24,9 +25,18 @@ API:
   applied: false, appliedBy }` in its answer, since the answer's search takes
   no date filter; search and search-news apply it.
 Operations:
-- `JOB_LARGE_RESULT_BUDGET_MB` (default 384) bounds the memory those large
-  results take in one process; a run that would pass it is refused before
-  payment with Retry-After.
+- `JOB_LARGE_RESULT_BUDGET_MB` (default 1024) bounds the memory those large
+  results take in one process: each run reserves what its own input can make
+  (an image asking for `upscale`, the resampled size), and a run that would
+  pass it is refused before payment with Retry-After. On the state database
+  such a record is written and read under the large-row limit for its size.
+- `scripts/gateway-withdraw.js --address <0x...>` reads the Gateway balances
+  of a public address with no key: nothing is signed, and `--execute` is
+  refused in that mode.
+Packages:
+- agent402-client 0.15.2: the default `maxResponseBytes` is 128 MB, above the
+  largest answer the catalog makes, so a paid video or upscaled image is
+  never refused after its payment.
 Docs:
 - The OpenClaw install line names the npm package (`openclaw plugins install
   npm:agent402-model-provider`), which installs on every OpenClaw host, and

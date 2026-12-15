@@ -240,7 +240,7 @@ export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store,
     // The memory a large answer (a video, an image) may take is reserved
     // before the job is made (src/job-result-ceiling.js); spent, the call is
     // refused here, before any payment is read.
-    const releaseResult = reserveJobResult(def.slug);
+    const releaseResult = reserveJobResult(def.slug, { ...(req.query || {}), ...(bodyObj || {}) });
     if (!releaseResult) return res.status(503).set({ "Retry-After": String(JOB_RESULT_BUSY_RETRY_SECONDS), "Cache-Control": "no-store" }).json({ error: "async_busy", retryAfterSeconds: JOB_RESULT_BUSY_RETRY_SECONDS, hint: pushException(req, `Too many large results are being prepared right now. Retry after ${JOB_RESULT_BUSY_RETRY_SECONDS} seconds. ${NOT_CHARGED}`) });
     const ctl = new AbortController();
     let rec = null;

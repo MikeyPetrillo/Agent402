@@ -68,7 +68,7 @@ import { randomBytes } from "node:crypto";
 import { unlinkSync, readdirSync } from "node:fs";
 import { ensurePrivateDir, privateReadFile, privateWriteAtomic } from "./private-file.js";
 import { basename, join, resolve, sep } from "node:path";
-import { stateDbEnabled, stateDbSchema, stateQuery, records, leases, importOnce, trackStoreReady } from "./state-db.js";
+import { stateDbEnabled, stateDbSchema, stateQuery, records, leases, importOnce, trackStoreReady, largeRowTimeoutMs, isStatementTimeout } from "./state-db.js";
 import { retryingLoad } from "./store-retry.js";
 import { positiveNum as num } from "./env-num.js";
 import { noticeFinished, noticeForget } from "./job-notify.js";
@@ -681,24 +681,39 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
     const LEASE_TTL_MS = 90_000;
     const SWEEP_EVERY_MS = 60_000;
     const T = (t) => `${stateDbSchema()}.${t}`;
+    const largestRecordBytes = Math.max(MAX_RESULT_BYTES, ...Object.values(JOB_ANSWER_MAX_BYTES).map((b) => b + JOB_RECORD_ENVELOPE_BYTES));
     // Records this process created or settled: the synchronous capacity view.
     const mine = new Map(); // taskId -> rec
     const unloadedSince = new Map(); // orphan taskId -> when a sweep first found the sales ledger unloaded
     const timers = [];
     let closed = false;
 
-    const rowOf = async (id) => (TASK_ID_RE.test(id) ? records.get(collection, id) : null);
+    // A record holding a generated video or image is tens of megabytes
+    // (src/job-result-ceiling.js): its write runs under the large-row limit
+    // for its size, and a read the default limit cut is asked once more under
+    // the limit for the largest record, so a kept answer is never lost to a
+    // statement limit.
+    const rowOf = async (id) => {
+      if (!TASK_ID_RE.test(id)) return null;
+      try { return await records.get(collection, id); } catch (e) {
+        if (!isStatementTimeout(e)) throw e;
+        const r = await stateQuery(`SELECT body FROM ${T("records")} WHERE collection = $1 AND id = $2`, [collection, id], { timeoutMs: largeRowTimeoutMs(largestRecordBytes) });
+        return r.rows[0] ? r.rows[0].body : null;
+      }
+    };
     const stamp = (rec) => { rec.lastUpdatedAt = new Date(now()).toISOString(); return rec; };
     const putRow = async (rec) => {
       // A terminal record never transitions again, so the write is conditional
       // on the status we read: a row another container already closed keeps
       // its own terminal state.
+      const text = JSON.stringify(rec);
       const r = await stateQuery(
         `INSERT INTO ${T("records")} (collection, id, body) VALUES ($1, $2, $3::jsonb)
          ON CONFLICT (collection, id) DO UPDATE SET body = EXCLUDED.body, updated_at = now()
          WHERE ${T("records")}.body->>'status' NOT IN ('completed', 'failed', 'cancelled')
          RETURNING id`,
-        [collection, rec.taskId, JSON.stringify(rec)],
+        [collection, rec.taskId, text],
+        text.length > MAX_RESULT_BYTES ? { timeoutMs: largeRowTimeoutMs(text.length) } : {},
       );
       return r.rowCount > 0;
     };
@@ -719,6 +734,7 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
         await stateQuery(
           `INSERT INTO ${T("records")} (collection, id, body) VALUES ($1, $2, $3::jsonb) ON CONFLICT (collection, id) DO NOTHING`,
           [collection, id, text],
+          text.length > MAX_RESULT_BYTES ? { timeoutMs: largeRowTimeoutMs(text.length) } : {},
         );
         rows++; bytes += Buffer.byteLength(text);
       }

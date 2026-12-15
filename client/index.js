@@ -56,11 +56,14 @@ const USER_AGENT = `agent402-client/${VERSION}`;
 // is ignored and the SDK's own token is sent alone.
 const PRODUCT_TOKEN_RE = /^[A-Za-z0-9.-]{1,40}\/[A-Za-z0-9.-]{1,20}$/;
 const userAgentOf = (product) => (typeof product === "string" && PRODUCT_TOKEN_RE.test(product) ? `${product} ${USER_AGENT}` : USER_AGENT);
-// 32MB: about a hundred times any realistic response from this catalog (the
-// largest is a base64 image at a few MB), so it cannot break a legitimate
-// caller, while still stopping the class it exists for. A ceiling that is off
-// by default protects nobody, so this one is on; pass null to disable it.
-const DEFAULT_MAX_RESPONSE_BYTES = 32 * 1024 * 1024;
+// 128MB: above the largest answer this catalog makes (a generated clip of
+// up to 48 MB, or a picture upscaled to 4096 px a side, in base64: at most
+// about 91 MB; src/job-result-ceiling.js, held by
+// scripts/test-job-result-ceiling.js), so a paid answer is never refused
+// after its payment, while still stopping the class it exists for. A ceiling
+// that is off by default protects nobody, so this one is on; pass null to
+// disable it.
+export const DEFAULT_MAX_RESPONSE_BYTES = 128 * 1024 * 1024;
 // The per-call ceiling a client gets when the caller sets none: it covers
 // every catalog price on the default host and stops a 402 that asks for far
 // more. 0, "off" or null turns it off; a malformed value keeps it and warns.
@@ -326,7 +329,7 @@ export class Agent402 {
    *        deposit in Circle Gateway; `networks` (chain names, as withNetworkPreference takes)
    *        limits which chains' batched accepts it signs (default: any EVM chain offered). Off
    *        by default. A 402 with no batched accept falls back to `fetch` or `creditsKey`.
-   * @param {number|null} [opts.maxResponseBytes=33554432]
+   * @param {number|null} [opts.maxResponseBytes=134217728]
    *        Hard ceiling on a response body, enforced BEFORE it is parsed. null disables it.
    * @param {{id: string, validate: function, timeoutMs?: number}|null} [opts.outputValidator=null]
    *        A delivery contract the buyer owns. `id` is a stable name for the
@@ -1313,7 +1316,7 @@ export class Agent402 {
    *  cut the detail at 2,000 characters and 0.8.5 said so when it cut, and
    *  the same review measured a 2,517-character seller error reaching the
    *  model without its end (2026-09-16). The body is already bounded before
-   *  it is parsed (maxResponseBytes, 32 MB default), so a second cut here
+   *  it is parsed (maxResponseBytes, 128 MB default), so a second cut here
    *  protected nothing and lost the part of the message an agent needs to
    *  act on. A body that is not JSON contributes nothing but its status. */
   /** A refusal a caller can branch on: `status` (the HTTP status), `slug` and

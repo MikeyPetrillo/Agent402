@@ -182,7 +182,7 @@ export function createCreditsJobs({ store, loopback, baseUrl, defOf = () => null
     if ((runningByBalance.get(balance) || 0) >= CREDITS_JOBS_PER_BALANCE) return refused(`This balance already has ${CREDITS_JOBS_PER_BALANCE} long runs in progress across its connected apps. ${NOT_CHARGED} Try again when one is finished.`);
     // The memory a large answer (a video, an image) may take is reserved
     // before the run (src/job-result-ceiling.js) and given back with its place.
-    const releaseResult = reserveJobResult(def.slug);
+    const releaseResult = reserveJobResult(def.slug, params);
     if (!releaseResult) return refused(`Too many large results are being prepared right now. ${NOT_CHARGED} Try again in ${JOB_RESULT_BUSY_RETRY_SECONDS} seconds.`);
     running.set(grant.id, (running.get(grant.id) || 0) + 1);
     runningByBalance.set(balance, (runningByBalance.get(balance) || 0) + 1);
