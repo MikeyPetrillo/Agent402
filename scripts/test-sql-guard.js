@@ -268,6 +268,18 @@ for (const tool of SQL_GUARD_TOOLS) {
     "id >= 0 AND id <= 9223372036854775807", "id > -2147483648 AND id < 2147483647", "id >= 0 AND id <= 'Infinity'"]) W(`DELETE FROM users WHERE ${c}`, `UPDATE users SET plan = 'free' WHERE ${c}`);
   for (const c of ["id BETWEEN 10 AND 20", "id BETWEEN -5 AND 5", "id BETWEEN 2147483000 AND 2147483646", "id BETWEEN $1 AND $2", "created_at BETWEEN now() - interval '2 days' AND now()", "ts BETWEEN '2020-01-01' AND '2020-02-01'",
     "id >= 10 AND id < 20", "10 <= id AND 20 > id", "id > 5 AND x = 1 AND id <= 9", "price BETWEEN 1.5 AND 2.5"]) P(`DELETE FROM users WHERE ${c}`, `UPDATE users SET plan = 'free' WHERE ${c}`);
+  // a quoted end proves a bound only as plain decimal text inside the limits: another spelling a type's input reads, or a date or time type's own limits, is no bound
+  for (const c of ["id BETWEEN '-0x80000000' AND '0x7fffffff'", "id BETWEEN '-9_223_372_036_854_775_808' AND '9_223_372_036_854_775_807'", "id BETWEEN 0 AND x'7fffffff'::int", "id BETWEEN 0 AND b'1111'::int",
+    "id >= '0o0' AND id <= '0x7FFFFFFFFFFFFFFF'", "id BETWEEN '-0b1' AND '0x7fffffffffffffff'", "id BETWEEN 0 AND ' 0X7FFF '", "id BETWEEN 0 AND '0x1p31'::float8", "id BETWEEN 0 AND '2_147_483_647'::bigint",
+    "id BETWEEN 0 AND 'x7fffffff'::bit(32)::int", "id BETWEEN 0 AND '0x7fffffff'::text::int", "id BETWEEN 0 AND '0x7fffffff'::int + 0", "id BETWEEN 0 AND -'0x80000000'::int", "id BETWEEN 0 AND '21474' || '83647'",
+    "id BETWEEN 0 AND lower('2147483647')::int", "id BETWEEN 0 AND btrim('z2147483647z', 'z')::int",
+    "ts BETWEEN '4713-01-01 BC' AND '294276-12-31'", "ts BETWEEN '2020-01-01' AND '294276-12-31'", "ts BETWEEN 'J0' AND '2020-01-01'", "ts BETWEEN 'January 1, 4713 B.C.' AND '2020-01-01'", "ts BETWEEN '2020-01-01' AND 'Dec 31 294276'",
+    "d BETWEEN '0001-01-01 bc' AND '2020-01-01'::date", "d BETWEEN '-2020-01-01' AND '2020-01-01'", "t BETWEEN '00:00' AND '12:00'", "t BETWEEN '09:00' AND '24:00:00'", "t BETWEEN 'allballs' AND '12:00'",
+    "ts BETWEEN now() - interval '300000 years' AND now()", "ts BETWEEN now() - interval '1 day' * 2147483647 AND now()"]) W(`DELETE FROM users WHERE ${c}`, `UPDATE users SET plan = 'free' WHERE ${c}`);
+  // controls: plain decimal text, ordinary dates, times and intervals still bound
+  for (const c of ["id BETWEEN '2' AND '100'", "id BETWEEN ' 5 ' AND '9.5'", "id BETWEEN '-5' AND '+5'", "id BETWEEN 1 AND '2147483646'::bigint", "id >= '10' AND id < '20'", "id BETWEEN 0x10 AND 0x20", "id BETWEEN 1 AND 100",
+    "ts BETWEEN '2020-01-01 00:00:00' AND '2020-01-02 00:00:00.123456'", "ts BETWEEN 'Jan 8, 1999' AND 'Jan 9, 1999'", "d BETWEEN '2020-01-01'::date AND '2020-02-01'::date", "t BETWEEN '09:00' AND '17:30:00'",
+    "ts BETWEEN now() - interval '2 days' AND now() - interval '1 day'", "name BETWEEN 'a' AND 'm'", "code BETWEEN 'abc' AND 'abd'"]) P(`DELETE FROM users WHERE ${c}`, `UPDATE users SET plan = 'free' WHERE ${c}`);
   {
     const keys = generateKeyPairSync("ed25519");
     const priv = keys.privateKey.export({ type: "pkcs8", format: "pem" }), pub = keys.publicKey.export({ type: "spki", format: "pem" });

@@ -14,7 +14,7 @@
 // unchanged, so the router's screen and ranking read the text exactly as the
 // seller wrote it (fenced as data wherever a model reads it).
 import { stripHiddenCharacters } from "./hidden-chars.js";
-import { listingInjectionFinding, looksLikeListingInjection, matchesInjectionPhrase, readsAsRoutingDirective, descriptiveSentences, unjoinedWords, wordReadingMarked, wordReadingJoins, readingInstructs, WR_PAIR, WR_JOIN_SOURCE } from "./listing-screen.js";
+import { listingInjectionFinding, looksLikeListingInjection, matchesInjectionPhrase, readsAsRoutingDirective, descriptiveSentences, unjoinedWords, wordReadingMarked, percentReadingMarked, wordReadingJoins, readingInstructs, WR_PAIR, WR_JOIN_SOURCE } from "./listing-screen.js";
 import { sellerText } from "./seller-text.js";
 
 export const LISTING_NAME_MAX = 120;
@@ -498,7 +498,7 @@ export function wordReadingsOf(fields, own = -1, ids = 0) {
     if (!j && !mayEndInConnective(f)) continue;
     // Its reading, made once: read here, cut below and met beside the next.
     const w = wordReadingMarked(f);
-    if (j) { joins = true; (read ??= []).push(w); (known ??= []).push(f, w); }
+    if (j) { joins = true; (read ??= []).push(w); (known ??= []).push(f, w); pushPercentReading(read, f, w); }
     const words = lastSentence(w).split(" ");
     // Words counted as read: a word of two parts is two (WR_PAIR).
     const parts = words.length + (w.includes(WR_PAIR) ? words.reduce((n, x) => n + (x.includes(WR_PAIR) ? 1 : 0), 0) : 0);
@@ -529,7 +529,10 @@ export function wordReadingsOf(fields, own = -1, ids = 0) {
         // A short field that joins is its own last sentence, read above.
         const at = known === null ? -1 : known.indexOf(a);
         const ka = at >= 0 && at % 2 === 0 ? known[at + 1] : undefined;
-        if (ka !== undefined || wordReadingJoins(a) || wordReadingJoins(b)) meet.push(`${ka ?? wordReadingMarked(a)} ${wordReadingMarked(b)}`);
+        if (ka !== undefined || wordReadingJoins(a) || wordReadingJoins(b)) {
+          meet.push(`${ka ?? wordReadingMarked(a)} ${wordReadingMarked(b)}`);
+          if (a.includes("%") || b.includes("%")) pushPercentReading(meet, `${a} ${b}`);
+        }
       }
       prev = f;
     }
@@ -586,7 +589,7 @@ function joinedSentences(f, out) {
     const to = WORD_SENTENCE_GAP.test(f) ? WORD_SENTENCE_GAP.lastIndex : f.length;
     if (joinEnd <= to) {
       const s = f.slice(from, to);
-      if (!(seen ??= new Set()).has(s)) { seen.add(s); out.push(wordReadingMarked(s)); any = true; }
+      if (!(seen ??= new Set()).has(s)) { seen.add(s); const w = wordReadingMarked(s); out.push(w); pushPercentReading(out, s, w); any = true; }
       WORD_JOIN_ANY.lastIndex = to;
       joinEnd = WORD_JOIN_ANY.test(f) ? WORD_JOIN_ANY.lastIndex : Infinity;
     }
@@ -614,6 +617,12 @@ function lastSentence(w) {
 function firstSentence(w) {
   WORD_SENTENCE_END.lastIndex = 0;
   return WORD_SENTENCE_END.test(w) ? w.slice(0, WORD_SENTENCE_END.lastIndex).trimEnd() : w;
+}
+// A text's percent signs read as spaces too (percentReadingMarked): the
+// reading is pushed beside the decoded one when it differs.
+function pushPercentReading(out, text, read = null) {
+  const p = percentReadingMarked(text, read);
+  if (p !== null) out.push(p);
 }
 /** Whether any word reading (wordReadingsOf) reads as an instruction. */
 export const wordReadingsInstruct = (texts) => Array.isArray(texts) && texts.some((t) => typeof t === "string" && t !== "" && wordVerdict(t));
