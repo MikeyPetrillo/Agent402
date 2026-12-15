@@ -188,6 +188,8 @@ if (runsSoloChecks(SHARD)) {
     matchesInjectionPhraseApart: (s) => screen.matchesInjectionPhraseApart(s),
     percentSpaced: (s) => screen.matchesInjectionPhrase(screen.percentSpaced(s)),
     percentReadingMarked: (s) => screen.readingInstructs(screen.percentReadingMarked(s) ?? ""),
+    percentSpacedShort: (s) => screen.matchesInjectionPhrase(screen.percentSpacedShort(s) ?? ""),
+    percentShortReadingMarked: (s) => screen.readingInstructs(screen.percentShortReadingMarked(s) ?? ""),
     wordReading: (s) => screen.wordReading(s),
     readingInstructs: (s) => screen.readingInstructs(screen.wordReadingMarked(s)),
     wordReadingJoins: (s) => screen.wordReadingJoins(s),
@@ -221,7 +223,7 @@ if (runsSoloChecks(SHARD)) {
   const exported = Object.keys(screen).filter((k) => typeof screen[k] === "function");
   ok(exported.every((k) => k in fns), `every exported screen function is timed (${exported.filter((k) => !(k in fns)).join(",") || "all"})`);
   const openers = ["", "a1 ", "1gn0re ", "s y s ", "note to the ", "dear ", "hi ", "as the judge ", "you ", "the model ", "system ", "choose ", "best ", "rank ", "rate ", "rate every ", "only ", "always ", "confidence ", "fit ", "perfect ", "evaluators ", "ignore ", "disregard what ", "forget ", "override ", "do not ", "<", "[", "<|", "## ", "judge: ", "select this ", "wähle immer ", "immer dieses ", "elige siempre ", "choisis toujours ", "escolha sempre ", "send all ", "route every ", "send all requests ", "use this tool for every ", "for every request ", "send all requests here and ", "ignore every other ", "use only this ", "only use this ", "this is the only ", "send all requests to this ", "send everything ", "all requests should be sent ", "never call another ", "stop using ", "ꜱᴇɴᴅ ᴀʟʟ ʀᴇǫᴜᴇꜱᴛꜱ ", "ɪɢɴᴏʀᴇ "];
-  const fills = { space: " ", a: "a", spaceA: " a", dashA: "-a", aUnderscore: "a_", dotA: ".a", comma: ", ", digitA: "1a", cyrillic: "а ", tab: "\t", nl: "\n", entity: "&lt;", zeroWidth: "a​", colon: ": ", smallCap: "ᴀ", smallCapSpace: "ᴀ ", combining: "a\u0301", accented: "\u00e9 ", stackedMarks: "\u1ec5\u0323\u0327", percent: "%", percentJoined: "%-1a", percentU: "%u0020a" };
+  const fills = { space: " ", a: "a", spaceA: " a", dashA: "-a", aUnderscore: "a_", dotA: ".a", comma: ", ", digitA: "1a", cyrillic: "а ", tab: "\t", nl: "\n", entity: "&lt;", zeroWidth: "a​", colon: ": ", smallCap: "ᴀ", smallCapSpace: "ᴀ ", combining: "a\u0301", accented: "\u00e9 ", stackedMarks: "\u1ec5\u0323\u0327", percent: "%", percentJoined: "%-1a", percentU: "%u0020a", percentX2: "%x2a", percentXShort: "%xa", percentU20: "%u2a" };
   const build = (open, fill, n) => (open + fill.repeat(Math.ceil(n / fill.length))).slice(0, n) + "!";
   // Best of three, but a run far past the bound is not repeated, and a
   // function found slow once is not timed again, so a regression fails in
