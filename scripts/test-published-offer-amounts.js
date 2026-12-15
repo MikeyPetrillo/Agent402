@@ -15,7 +15,8 @@
 //     server.describe: any object there that pairs an amount with a currency,
 //     an asset, a method or a scheme;
 //   - every paid operation's unpaid 402: each x402 accept and each MPP
-//     challenge.
+//     challenge, and the MPP methods it offers, which must be the ones the
+//     operation's x-payment-info lists.
 // An amount must be a number above zero. The one other answer is null, and
 // only where the offer says why: a route priced per request (price.mode
 // dynamic) or an offer priced at a rate (amountUsd, the dollar price the 402
@@ -145,7 +146,7 @@ try {
   ok(docFaults.length === 0, `no machine document or connector answer states an offer at zero or empty (${docOffers} read; faults ${sample(docFaults)})`);
 
   // ---- 3. Every paid operation's unpaid 402
-  const liveFaults = [];
+  const liveFaults = [], methodFaults = [];
   let read = 0, lnRead = 0;
   const queue = [...paid];
   await Promise.all(Array.from({ length: 8 }, async () => {
@@ -162,6 +163,14 @@ try {
       }
       const www = r.headers.get("www-authenticate") || "";
       const chs = www ? Challenge.fromHeadersList(new Headers({ "WWW-Authenticate": www })) : [];
+      // The methods the 402 offers are the methods x-payment-info lists, on
+      // every route and for every MPP method: a document that leaves one out
+      // hides a way to pay, and one that adds one promises an offer the 402
+      // withholds.
+      const kinds = (xs) => [...new Set(xs)].sort().join(",");
+      const offered = kinds(chs.map((c) => `${c.method}/${c.intent || "charge"}`));
+      const listed = kinds((info.offers || []).map((o) => `${o.method}/${o.intent}`));
+      if (offered !== listed) methodFaults.push(`${method} ${path}: 402 [${offered}] vs x-payment-info [${listed}]`);
       for (const c of chs) {
         if (!positiveAmount(c.request?.amount)) liveFaults.push(`${method} ${path} mpp ${c.method}/${c.intent}: amount ${JSON.stringify(c.request?.amount)}`);
         if (c.method === "lightning") {
@@ -183,6 +192,7 @@ try {
   }));
   ok(read >= 400, `the unpaid 402s were read (${read})`);
   ok(lnRead > 0, `lightning challenges were among them (${lnRead})`);
+  ok(methodFaults.length === 0, `every paid route's 402 offers exactly the MPP methods its x-payment-info lists (faults ${sample(methodFaults)})`);
   ok(liveFaults.length === 0, `every 402 accept and challenge asks an amount above zero, each lightning challenge is published, and its invoice is the published dollar price at the rate (faults ${sample(liveFaults)})`);
 } finally {
   await srv.stop();

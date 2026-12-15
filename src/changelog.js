@@ -122,6 +122,14 @@ const ENTRIES = [
   },
   {
     date: "2026-12-14",
+    title: "Card offer in the API document",
+    shownWhen: () => Boolean(mppMethodsSummary().stripe),
+    items: [
+      "API: On a server that takes cards over MPP, `/openapi.json` decides a route's card offer on the card price its challenge carries at the route's lowest quote (a route priced per request has the card fee in it), so the two routes whose 402 offered a card it did not list now list it, and no 402 offers a card on a route that buys from an outside seller, which the card gate refuses.",
+    ],
+  },
+  {
+    date: "2026-12-14",
     title: "Lightning price in the API document",
     shownWhen: lightningAnyEnabled,
     items: [

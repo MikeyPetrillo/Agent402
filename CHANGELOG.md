@@ -41,6 +41,14 @@ Payments:
   was over it a short while ago is refused before the buyer signs, with nothing
   run and no payment read.
 
+### 2026-12-14 (Card offer in the API document; on a server that takes cards over MPP)
+API:
+- On a server that takes cards over MPP, `/openapi.json` decides a route's card
+  offer on the card price its challenge carries at the route's lowest quote (a
+  route priced per request has the card fee in it), so the two routes whose 402
+  offered a card it did not list now list it, and no 402 offers a card on a
+  route that buys from an outside seller, which the card gate refuses.
+
 ### 2026-12-14 (Lightning price in the API document; on a server with Lightning payments on)
 API:
 - On a server with Lightning payments on, `/openapi.json` states a fixed-price

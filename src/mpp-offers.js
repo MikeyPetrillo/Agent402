@@ -60,6 +60,12 @@ export function visaCliMppSentence() {
   return t && t.currencies.some((c) => String(c).toLowerCase() === TEMPO_OUSD_ADDRESS.toLowerCase()) ? VISA_CLI_MPP_SENTENCE : "";
 }
 
+// The card price rule (server.js cardPriceFromQuote: def, quote -> card USD),
+// registered at boot so the published card offer is decided on the price the
+// card challenge carries. Unset (an offline caller), the list price is read.
+let cardPricer = null;
+export function setCardPricer(fn) { cardPricer = typeof fn === "function" ? fn : null; }
+
 /** Ordered MPP offers for one route, as its 402 would list them.
  *  item: { priceUsd, identityBound, longRunning }. Each entry:
  *  { method, intent, currency, decimals, chainId?, atRate?, description }.
@@ -77,7 +83,12 @@ export function mppOffersFor(item = {}) {
     out.push({ method: "evm", intent: "charge", currency: r.currency, decimals: 6, chainId: r.chainId, rail: r.name, description: `${r.asset} on ${r.name}` });
   }
   const stripe = stripeDiscoveryInfo();
-  if (stripe && !item.identityBound && Number(item.priceUsd) >= stripe.minUsd) {
+  // The card challenge's own test (src/mpp-stripe.js appender and gate): the
+  // card price (a quoted route's floor with the card fee in it, through the
+  // pricer server.js registers), never an identity-bound route or one that
+  // buys from an outside seller.
+  const cardUsd = item.def && cardPricer ? Number(cardPricer(item.def, Number(item.priceUsd))) : Number(item.priceUsd);
+  if (stripe && !item.identityBound && !item.paysThirdParty && cardUsd >= stripe.minUsd) {
     out.push({ method: "stripe", intent: "charge", currency: "usd", decimals: 2, rail: "card", description: "Card via Stripe" });
   }
   if (lightningOfferedFor(item)) {
