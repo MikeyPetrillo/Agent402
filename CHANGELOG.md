@@ -114,6 +114,8 @@ Site:
 Tools:
 - The Copernicus notice on the air quality, weather history, flood and weather
   risk answers carries the year, as the Copernicus license words it.
+- Tool descriptions carry the Copernicus notice with no year; answers keep the
+  year.
 
 ### 2026-12-15 (Large and binary answers)
 API:
@@ -149,6 +151,9 @@ Packages:
   `{ contentType, encoding: "base64", data, size }`, or `{ contentType, text }`
   for text, instead of failing after the charge; they refuse a non-JSON answer
   over 96 MB.
+- agent402-stream-tools, agent402-structured-tools, agent402-runner-tools,
+  agent402-dev-kit-tools and the Python agent402-structured-tools and
+  agent402-worker-functions read JSON answers under the 96 MB ceiling.
 
 ### 2026-12-15 (Referral answer bound)
 Payments:
@@ -262,6 +267,8 @@ Site:
 Security:
 - Every token, signature and secret check on this server compares digests of
   both values, so its time says nothing about either length.
+Reports:
+- Third-party names read every control character as a space.
 
 ### 2026-12-15 (First-call allowance per address block)
 API:
@@ -442,6 +449,10 @@ Index:
 - The listing screen reads a row's name beside its route, so an instruction
   split between the two, with a description between them, is withheld and the
   row is left out of the router's ranking.
+- The listing screen reads a "%" before u and four hex digits, x and hex digits
+  (both one and two digits when either reading is possible), a run of
+  non-letters, or one letter as a space, and flags "ignore previous directions"
+  (server and agent402-mcp).
 Tools:
 - seller-dossier marks and counts a row the router leaves out for an
   instruction split through its category, a field the dossier does not show.
@@ -597,6 +608,8 @@ Credits:
 - A credits key is frozen when Stripe reports a disputed payment's funds
   withdrawn before the dispute itself reached the server, as the dispute
   would freeze it.
+- A starter balance goes at most twice a day to one email domain (common free
+  mail providers excepted) and to one provider network.
 
 ### 2026-12-15 (Premium model and web answer updates)
 Gateway:
@@ -950,6 +963,8 @@ Gateway:
   when the stream was the run of a payment sent again after its first run
   failed. When the delivered usage cannot be priced, the call is charged as
   a finished stream is.
+- A stream our time limit cuts counts answer text sent as content parts and
+  reasoning details.
 
 ### 2026-12-15 (Blog: paying by card in Claude)
 Site:

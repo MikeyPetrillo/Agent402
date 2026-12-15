@@ -179,6 +179,7 @@ const ENTRIES = [
       "Site: Pages, /llms.txt, /openapi.json and the conformance and refund terms documents say a call is charged, debited or counted only on a successful answer, apart from a call paid before it runs.",
       "Site: The weather and sun times cards on /tools say they show a fixed example, with its place and time, and the weather card links Open-Meteo and its license.",
       "Tools: The Copernicus notice on the air quality, weather history, flood and weather risk answers carries the year, as the Copernicus license words it.",
+      "Tools: Tool descriptions carry the Copernicus notice with no year; answers keep the year.",
     ],
   },
   {
@@ -192,6 +193,7 @@ const ENTRIES = [
       "MCP: The connector decides whether an answer is kept for a replay by the replay store's own measure.",
       "Packages: agent402-client 0.15.2 returns a `BinaryAnswer` (content type, bytes, headers) from `call()` when a tool answers with something other than JSON, such as a QR image or speech audio; it was charged and then failed to parse. JSON answers are returned as before.",
       "Packages: The agent framework adapters (agent402-stream-tools 0.5.2, agent402-dev-kit-tools 0.4.2, agent402-structured-tools 0.5.2, agent402-runner-tools 0.4.2, and the Python agent402-structured-tools 0.3.1 and agent402-worker-functions 0.2.1) return a non-JSON answer as `{ contentType, encoding: \"base64\", data, size }`, or `{ contentType, text }` for text, instead of failing after the charge; they refuse a non-JSON answer over 96 MB.",
+      "Packages: agent402-stream-tools, agent402-structured-tools, agent402-runner-tools, agent402-dev-kit-tools and the Python agent402-structured-tools and agent402-worker-functions read JSON answers under the 96 MB ceiling.",
     ],
   },
   {
@@ -269,6 +271,7 @@ const ENTRIES = [
       "Site: A social card image opened directly in a browser shows its own fonts.",
       "Site: The revenue chart shows every chain name as plain text.",
       "Security: Every token, signature and secret check on this server compares digests of both values, so its time says nothing about either length.",
+      "Reports: Third-party names read every control character as a space.",
     ],
   },
   {
@@ -402,6 +405,7 @@ const ENTRIES = [
     title: "Listing screen reads the name beside the route",
     items: [
       "Index: The listing screen reads a row's name beside its route, so an instruction split between the two, with a description between them, is withheld and the row is left out of the router's ranking.",
+      "Index: The listing screen reads a \"%\" before u and four hex digits, x and hex digits (both one and two digits when either reading is possible), a run of non-letters, or one letter as a space, and flags \"ignore previous directions\" (server and agent402-mcp).",
       "Tools: seller-dossier marks and counts a row the router leaves out for an instruction split through its category, a field the dossier does not show.",
     ],
   },
@@ -512,6 +516,7 @@ const ENTRIES = [
     items: [
       "Credits: On a server that sells credits with the connector sign-in on, a first sign-in by email at the credits connector may come with a one-time $0.25 starter balance of promotional credit, with the current weather suggested as a first call. It is given once per inbox (spellings that reach one inbox count as one), within limits per client address and network and a daily allowance; it is never given at the directory connector or to an email that already holds a balance. It has no cash value: it is never refunded, paid out, topped up or counted as a sale, and when it runs out the app asks for a card. `CREDITS_STARTER_BALANCE=off` turns it off.",
       "Credits: A credits key is frozen when Stripe reports a disputed payment's funds withdrawn before the dispute itself reached the server, as the dispute would freeze it.",
+      "Credits: A starter balance goes at most twice a day to one email domain (common free mail providers excepted) and to one provider network.",
     ],
   },
   {
@@ -738,6 +743,7 @@ const ENTRIES = [
       "Tools: `browser-session` and `attest` finish within the time a paid call has left, and an attestation that could not be written in that time is not started.",
       "Reports: Every report run now ends by one deadline, its route's published run time or the payment's remaining validity, whichever is sooner, so a run that cannot finish in time stops before its next model step and is not charged, unless it was paid before it ran, when it is booked as owed. Ticker pack and the LinkedIn article now publish up to 4 minutes.",
       "Gateway: A streamed model answer that reaches this server's time limit now ends with a `stream_time_limit` frame and is never charged for the part it did not deliver: credits, upto and card payments take only the delivered usage (the upstream's reported usage, else the prompt and the delivered answer priced at the model's rate; a card takes at least its minimum), and on other payments the undelivered part is booked as owed to the buyer, also when the stream was the run of a payment sent again after its first run failed. When the delivered usage cannot be priced, the call is charged as a finished stream is.",
+      "Gateway: A stream our time limit cuts counts answer text sent as content parts and reasoning details.",
     ],
   },
   {
