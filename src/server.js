@@ -10947,7 +10947,7 @@ const bookAsyncChargedFailure = async ({ slug, receipt, priceUsd, requestId = nu
   } catch { return false; /* recording a debt must never break the serving path */ }
 };
 const asyncJobStore = createTaskStore({
-  dir: taskDataDir("async-jobs"), label: "async-jobs",
+  dir: taskDataDir("async-jobs"), label: "async-jobs", origin: BASE_URL,
   chargeOf: creditsRunChargeOf(_credits),
   onChargedFailure: bookAsyncChargedFailure,
 });

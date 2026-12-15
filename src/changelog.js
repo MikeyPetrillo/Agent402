@@ -102,6 +102,16 @@ const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
     date: "2026-12-14",
+    title: "Large job results kept",
+    items: [
+      "API: A job or MCP task that makes a video or an image keeps the whole answer for its buyer: a record holds up to the route's largest answer (a 24 MB clip in base64, or an image up to 2048 pixels a side) instead of the 8 MB other results keep, and a clip larger than that is refused before the answer is made, so it is never charged.",
+      "API: A paid job result that still cannot be stored ends failed with the payment named: `charged: true`, `refundOwed: true`, the `transaction` and the `refundStatusUrl` where the refund and its transaction show, the fields a failed call settled first carries.",
+      "Operations: `JOB_LARGE_RESULT_BUDGET_MB` (default 384) bounds the memory those large results take in one process; a run that would pass it is refused before payment with Retry-After.",
+      "Docs: The OpenClaw install line names the npm package (`openclaw plugins install npm:agent402-model-provider`), which installs on every OpenClaw host, and the outside listings check pages when the ClawHub listing cannot be found.",
+    ],
+  },
+  {
+    date: "2026-12-14",
     title: "Facilitator keys by host",
     items: [
       "Operations: A server can send an API key to the x402 facilitators it settles through: `FACILITATOR_HOST_KEYS`, a comma list of `host=key`, adds an `x-api-key` header to every verify, settle and `/supported` request (and to the facilitator health and gas reads) whose host name matches a listed host exactly, in any case, and such a request never follows a redirect. No other host is sent a key, and unset changes nothing. The key is never printed: a malformed entry is named by its position only.",

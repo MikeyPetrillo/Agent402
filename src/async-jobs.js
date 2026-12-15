@@ -50,6 +50,7 @@ import { viaPlaceHeaders } from "./provider-regions.js";
 import { jobNotices as defaultJobNotices, NOTIFY_HEADER, NOTIFY_EMAIL_HEADER, NOTIFY_EMAIL_FIELD } from "./job-notify.js";
 import { loopbackFetch } from "./loopback-dispatcher.js";
 import { remapAppliesTo, presentedFailure } from "./cdn-status-remap.js";
+import { reserveJobResult, JOB_RESULT_BUSY_RETRY_SECONDS } from "./job-result-ceiling.js";
 
 /** What a failed run's job says about the charge. The loopback answer is the
  *  source, read at the top level and under `details` (the Tempo gate's
@@ -142,6 +143,9 @@ export function publicJob(rec, { basePath = "/api/jobs", profile = null, now = D
     ...(!final ? { pollIntervalSeconds: retryAfterSeconds } : {}),
     ...(rec.status === "completed" ? { result: rec.result } : {}),
     ...(final && rec.status !== "completed" ? { error: rec.error } : {}),
+    // A paid result the store could not keep (src/mcp-tasks.js markUnretained):
+    // charged, owed back, and where the refund is followed.
+    ...(final && rec.status === "failed" && rec.payment && typeof rec.payment === "object" ? rec.payment : {}),
   };
 }
 
@@ -233,6 +237,11 @@ export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store,
       try { notifyEmail = (notices || defaultJobNotices()).validateEmail(emailRaw, bodyObj && Object.hasOwn(bodyObj, NOTIFY_EMAIL_FIELD) ? NOTIFY_EMAIL_FIELD : "X-Agent402-Notify-Email header", { accountEmail }); }
       catch (e) { return res.status(e.statusCode || 400).set("Cache-Control", "no-store").json({ error: "notify_email_refused", hint: pushException(req, `${e.message} ${NOT_CHARGED}`) }); }
     }
+    // The memory a large answer (a video, an image) may take is reserved
+    // before the job is made (src/job-result-ceiling.js); spent, the call is
+    // refused here, before any payment is read.
+    const releaseResult = reserveJobResult(def.slug);
+    if (!releaseResult) return res.status(503).set({ "Retry-After": String(JOB_RESULT_BUSY_RETRY_SECONDS), "Cache-Control": "no-store" }).json({ error: "async_busy", retryAfterSeconds: JOB_RESULT_BUSY_RETRY_SECONDS, hint: pushException(req, `Too many large results are being prepared right now. Retry after ${JOB_RESULT_BUSY_RETRY_SECONDS} seconds. ${NOT_CHARGED}`) });
     const ctl = new AbortController();
     let rec = null;
     // The run's key rides on the record (never on the wire) and on the
@@ -240,6 +249,7 @@ export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store,
     // (src/mcp-tasks.js).
     const runKey = newRunKey();
     try { rec = await store.create({ slug: def.slug, controller: ctl, runKey }); } catch { rec = null; }
+    if (!rec) releaseResult();
     if (!rec) return res.status(503).json({ error: "async_unavailable", hint: pushException(req, `A job could not be recorded. Send the call with Prefer: wait=<seconds> (the route's maxSeconds) instead of Prefer: respond-async to wait on this connection. ${NOT_CHARGED}`) });
     perIp.set(ip, (perIp.get(ip) || 0) + 1);
     const notify = notifyTarget ? (notices || defaultJobNotices()).register(rec.taskId, notifyTarget, { kind: "job", statusUrl: `${basePath}/${rec.taskId}`, ttlMs: store.TTL_MS }) : null;
@@ -322,7 +332,7 @@ export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store,
             : "The call answered, but its answer could not be read. Quote this job id when asking about the charge.";
         await store.fail(rec.taskId, present({ httpStatus: 504, message: aborted ? "The run did not finish in time." : "The run could not be completed." }), message);
         log(`[async-jobs] ${def.slug} job ended without an answer (${aborted ? "timeout" : "error"}${r ? `, loopback ${r.status}` : ""}${booked ? ", recorded as owed" : ""})`);
-      } finally { endProgress(); dec(ip); }
+      } finally { endProgress(); dec(ip); releaseResult(); }
     })();
 
     const statusUrl = `${basePath}/${rec.taskId}`;

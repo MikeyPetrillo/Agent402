@@ -240,7 +240,7 @@ so every claim below is verifiable in code.</p>
     deleted ${wishRetentionDays()} days after it was sent, leaving only its counts, kept under a keyed hash
     of the text (never the text);</li>
     <li>a call sent with <code>Prefer: respond-async</code>, and a long call the MCP connector runs as a
-    task or answers with a link, keeps its result (up to ${jobs.maxSize}) under the job or task id so you can fetch it, and a random key
+    task or answers with a link, keeps its result (up to ${jobs.maxSize}, or ${jobs.mediaMaxSize} for a generated video or image) under the job or task id so you can fetch it, and a random key
     for the run that the sales ledger also books on the sale made for it, so a run a restart cut off can be checked
     against its own sale; the record is deleted ${jobs.keptFor} after the job was created, and until then anyone who has a result's link can open it. It is stored in the state database, so a nightly backup
     made inside that time copies it (see Backups below);</li>

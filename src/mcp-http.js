@@ -1,5 +1,6 @@
 import { maxOf, minOf } from "./spread-safe.js";
 import { jobNotices, NOTIFY_META, NOTIFY_RESULT_META, NOTIFY_EMAIL_META, NOTIFY_EMAIL_FIELD } from "./job-notify.js";
+import { reserveJobResult, JOB_RESULT_BUSY_RETRY_SECONDS } from "./job-result-ceiling.js";
 import { sponsoredListingsEnabled, sponsoredOptOut } from "./sponsored-switch.js";
 import { sponsoredToolSentence } from "./sponsored-listing-copy.js";
 import { directoryEntries, directoryDescription, directoryInputSchema, directoryInstructions, searchDirectory, DIRECTORY_SEARCH_NAME, DIRECTORY_SERVER_NAME, DIRECTORY_SERVER_DESCRIPTION } from "./claude-directory.js";
@@ -739,6 +740,8 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
   const tasks = mcpTasksEnabled() && mppLoopback
     ? (taskStore || (sharedTaskStore ??= createTaskStore({
       dir: taskStoreDir,
+      // A paid result it cannot keep names its refund lookup on this origin.
+      origin: baseUrl,
       // A settled 200 whose result we could not retain is the one charged-but-
       // undelivered case this path can produce. The refund ledger demands
       // POSITIVE proof of a charge, so an unreadable receipt records nothing.
@@ -1950,6 +1953,16 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           isError: true,
         };
       }
+      // The memory a large answer (a video, an image) may take is reserved
+      // before the run starts (src/job-result-ceiling.js), and given back
+      // once its answer is handed over or stored.
+      const releaseResult = reserveJobResult(entry.def.slug);
+      if (!releaseResult) {
+        return {
+          content: [{ type: "text", text: `Agent402 is preparing too many large results right now - nothing was started and no payment was claimed. Retry in ${JOB_RESULT_BUSY_RETRY_SECONDS} seconds.` }],
+          isError: true,
+        };
+      }
       // The run must OUTLIVE this HTTP response, so it gets its own abort
       // controller (the request's signal fires on res "close", which is exactly
       // what returning the handle causes) - and that controller is what
@@ -1997,6 +2010,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         // Finished inside the window. Hand the outcome back to the blocking path
         // rather than making the client poll for something already done.
         endProgress();
+        releaseResult();
         if (gate.e) throw gate.e;
         return withSignedReceipt(translateMppResponse(entry, meta, params, startedAt, isNamed, gate.r, { softAsk: false }), gate.r);
       }
@@ -2016,6 +2030,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         // run and say so. The run has already cleared the paywall and keeps
         // going server-side, so it may still settle.
         try { controller.abort(); } catch { /* already aborted */ }
+        void settled.finally(releaseResult);
         return {
           content: [{ type: "text", text: `Agent402 could not durably record this ${entry.def.slug} run, so it cannot hand back a result. ${PAID_CUTOFF_TEXT}` }],
           isError: true,
@@ -2083,7 +2098,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         try {
           await tasks.fail(rec.taskId, { code: TASK_INTERNAL_ERROR, message: "The connector could not record the run's result." }, `The run's result could not be recorded by this connector. ${PAID_CUTOFF_TEXT}`);
         } catch { /* a terminal record is never rewritten */ }
-      });
+      }).finally(releaseResult);
 
       const created = createTaskResult(rec);
       return notify || notifyMail ? { ...created, _meta: { [NOTIFY_RESULT_META]: { ...(notify || {}), ...(notifyMail || {}) } } } : created;

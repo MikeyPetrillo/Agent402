@@ -72,6 +72,8 @@ import { stateDbEnabled, stateDbSchema, stateQuery, records, leases, importOnce,
 import { retryingLoad } from "./store-retry.js";
 import { positiveNum as num } from "./env-num.js";
 import { noticeFinished, noticeForget } from "./job-notify.js";
+import { jobResultCeilingBytes, JOB_ANSWER_MAX_BYTES, JOB_RECORD_ENVELOPE_BYTES, producedNoun } from "./job-result-ceiling.js";
+import { refundStatusUrlOf } from "./payment-reject.js";
 
 /** The error of a finished run whose result the store could not keep. */
 export const UNRETAINED = "Result could not be retained.";
@@ -301,11 +303,15 @@ export function taskRetentionPublic() {
   const maxBytes = num(process.env.AGENT402_MCP_TASK_MAX_RESULT_BYTES, TASK_MAX_RESULT_DEFAULT_BYTES);
   const minutes = Math.round(ttlMs / 60_000);
   const keptFor = minutes % 60 === 0 ? `${minutes / 60} hour${minutes === 60 ? "" : "s"}` : `${minutes} minutes`;
-  return { ttlMs, maxBytes, keptFor, maxSize: `${Math.round(maxBytes / (1024 * 1024))} MB` };
+  // A route that answers a video or an image inline keeps up to its own
+  // worst case (src/job-result-ceiling.js).
+  const mediaMaxBytes = Math.max(maxBytes, ...Object.values(JOB_ANSWER_MAX_BYTES).map((b) => b + JOB_RECORD_ENVELOPE_BYTES));
+  const mb = (b) => `${Math.round(b / (1024 * 1024))} MB`;
+  return { ttlMs, maxBytes, keptFor, maxSize: mb(maxBytes), mediaMaxBytes, mediaMaxSize: mb(mediaMaxBytes) };
 }
 // What a record taken down early no longer holds.
-const REMOVED_FIELDS = ["result", "error", "statusMessage"];
-export function createTaskStore({ dir, now = () => Date.now(), log = console.log, onChargedFailure = null, chargeOf = salesLedgerChargeOf, bootId = BOOT_ID, limits = {}, label = "mcp-tasks", freeMode = process.env.FREE_MODE === "true" } = {}) {
+const REMOVED_FIELDS = ["result", "error", "statusMessage", "payment"];
+export function createTaskStore({ dir, now = () => Date.now(), log = console.log, onChargedFailure = null, chargeOf = salesLedgerChargeOf, bootId = BOOT_ID, limits = {}, label = "mcp-tasks", freeMode = process.env.FREE_MODE === "true", resultCeilingOf = jobResultCeilingBytes, origin = "" } = {}) {
   const root = dir || DEFAULT_DIR();
   try { ensurePrivateDir(root); } catch { /* writes fail loudly below */ }
 
@@ -425,17 +431,33 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
       const body = result ?? {};
       let bytes = Infinity;
       try { bytes = Buffer.byteLength(JSON.stringify(body)); } catch { /* unserialisable: stays Infinity */ }
-      if (bytes <= MAX_RESULT_BYTES) { rec.result = body; return { bytes, fits: true }; }
+      // The route's own ceiling: a job that answers a video or an image keeps
+      // up to its worst case (src/job-result-ceiling.js), never less than the store's.
+      let cap = MAX_RESULT_BYTES;
+      try { cap = Math.max(MAX_RESULT_BYTES, Number(resultCeilingOf(rec.slug, MAX_RESULT_BYTES)) || 0); } catch { /* the store's own */ }
+      if (bytes <= cap) { rec.result = body; return { bytes, fits: true }; }
       return { bytes, fits: false };
     }
     if (status === "failed") rec.error = error || { code: TASK_INTERNAL_ERROR, message: "Task failed." };
     return { bytes: 0, fits: true };
   }
-  function markUnretained(rec) {
+  // A paid result that could not be kept: what was produced, and, on a
+  // receipt that proves the charge (the refund ledger's own test), that the
+  // payment is booked to be repaid, with its free refund lookup: the fields
+  // the settle-first failure body uses (src/settle-first-body.js).
+  function markUnretained(rec, receipt = null) {
     delete rec.result;
     rec.status = "failed";
-    rec.statusMessage = "The report was produced but could not be stored for delivery.";
-    rec.error = { code: TASK_INTERNAL_ERROR, message: UNRETAINED };
+    const noun = producedNoun(rec.slug);
+    const charged = !!receipt && typeof receipt === "object" && receipt.success === true;
+    const tx = charged && typeof receipt.transaction === "string" ? receipt.transaction : null;
+    const refundStatusUrl = tx ? refundStatusUrlOf(origin, tx) : null;
+    rec.statusMessage = charged
+      ? `The ${noun} was produced and the payment settled, but the ${noun} could not be stored for delivery. The payment is booked in our refund ledger to be repaid${refundStatusUrl ? `; its status, and the refund transaction once it is sent, are at ${refundStatusUrl}` : ""}.`
+      : `The ${noun} was produced but could not be stored for delivery.`;
+    const payment = charged ? { charged: true, refundOwed: true, ...(tx ? { transaction: tx } : {}), ...(refundStatusUrl ? { refundStatusUrl } : {}) } : null;
+    rec.error = { code: TASK_INTERNAL_ERROR, message: UNRETAINED, ...(payment ? { data: payment } : {}) };
+    if (payment) rec.payment = payment;
   }
   function reportCharged(rec, bytes, receipt, priceUsd, why = null, onLost = null) {
     // We hold a delivered 200 we cannot hand over (it cannot be retained, or
@@ -579,7 +601,7 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
       if (status === "completed") {
         const retained = t.fits && write(rec);
         if (!retained) {
-          markUnretained(rec);
+          markUnretained(rec, receipt);
           write(rec);
           reportCharged(rec, t.bytes, receipt, priceUsd, null, onLost);
         }
@@ -864,7 +886,7 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
       if (status === "completed") {
         if (t.fits) { try { stored = await putRow(stamp(rec)); } catch { stored = false; } }
         if (!stored) {
-          markUnretained(rec);
+          markUnretained(rec, receipt);
           try { await putRow(stamp(rec)); } catch { /* the row keeps its last state */ }
           reportCharged(rec, t.bytes, receipt, priceUsd, null, onLost);
         }
