@@ -1262,7 +1262,7 @@ import { svmBuyerConfigured, svmBuyerStatus, SOLANA_NETWORK_LABELS } from "./sol
 import { payTempo, tempoBuyerConfigured, tempoBuyerStatus, tempoRpc } from "./tempo-buyer.js";
 import { withCallerInputErrors, readableAsText } from "./caller-input-errors.js";
 import { withPaidAnswerContract, paidAnswerContractField } from "./paid-answer-contract.js";
-import { isChargeableAnswer } from "./chargeable-answer.js";
+import { isChargeableAnswer, SUCCESS_ANSWER } from "./chargeable-answer.js";
 import { catalogFingerprintsDocument, CATALOG_FINGERPRINTS_PATH } from "./mcp-fingerprints.js";
 import { buildCatalogChanges, catalogChangesAnswer, parseCatalogChangesQuery, CATALOG_CHANGES_PATH } from "./catalog-changes.js";
 import { createSpendStatement, SPEND_STATEMENT_PATH, STATEMENT_WALLET_HEADER, STATEMENT_PROOF_HEADER } from "./spend-statement.js";
