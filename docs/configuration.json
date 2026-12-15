@@ -170,7 +170,7 @@
   "vars": {
     "ACCEPTS_CAP_TEST_MAX": "A test seam read only under NODE_ENV=test: lowers the most payment options one 402 lists (2 to 15), so a paid-mode test can show what the cut leaves out. Never set on a server.",
     "ACCEPT_OUTPUT_SCHEMA": "Accept output schema.",
-    "AGENT402_BASE_RPC": "Agent402 base RPC endpoint.",
+    "AGENT402_BASE_RPC": "Base RPC endpoint for the server's own Base reads. Unset, the router's check of whether a refused payment's authorization was used reads the keyed Base lane when ALCHEMY_API_KEY is set, else Base's public endpoint.",
     "AGENT402_MCP_DRAIN_MS": "Agent402 MCP drain, in milliseconds.",
     "AGENT402_MCP_MAX_ANSWER_BYTES": "Agent402 MCP maximum answer bytes.",
     "AGENT402_MCP_MAX_CONCURRENT": "Agent402 MCP maximum concurrent.",

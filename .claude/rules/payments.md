@@ -1229,7 +1229,12 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   every `SOLANA_FACILITATOR_RECHECK_MS`, default 10 min). A paid request is routed by the fee
   payer its transaction's first account names, never by the share: a listed signer to the listed
   facilitator, the boot-order one's to it, any other refused before verify
-  (`fee_payer_not_offered`). With it set, Solana has no settle fallback (`[]` override)
+  (`fee_payer_not_offered`; the 402 body names that reason and its sentence through `BEFORE_VERIFY_ABORTS`
+  in `src/verify-hint.js`, a named list of our beforeVerify refusals, since the vendor drops a hook's message).
+  An operator-tagged request (`src/settle-preference.js`) whose transaction names a signer of the honored
+  scope's facilitator (`honoredSvmFeePayers`) is left to that facilitator, which its own 402 quoted; an
+  untagged one naming the same signer is refused as before, and the share and the lists are unchanged.
+  With it set, Solana has no settle fallback (`[]` override)
   (`scripts/test-svm-facilitator-split.js`). A refusal before broadcast (a verify refusal that is
   not about funding, or a settle refusal `isPreBroadcastSettleRejection` admits) notes the request
   identity for `REQUOTE_TTL_MS` (10 min): the 402 carries `requote: true` and

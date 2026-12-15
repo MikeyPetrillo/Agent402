@@ -378,6 +378,52 @@ ok(t3 && /no \w+\/exact\/USDC accept/i.test(t3.message), "F2: non-mainnet-USDC a
     t = 0;
     const behind = await confirmEvmAuthorizationUnused({ ...args, untilUnix: 10, maxWaitMs: 3_000, pollMs: 0, fetchImpl: rpcOf(() => ZERO, () => 100), now: clock });
     ok(behind.debited === false && behind.expired === true, `a chain already past the expiry proves it when the host clock lags (got ${JSON.stringify(behind)})`);
+
+    // A LOAD-BALANCED RPC THAT LACKS THE BLOCK IT JUST RETURNED (12-15): the
+    // read pinned at the block past the expiry reaches a backend behind the
+    // one that answered eth_getBlockByNumber and gets -32001 "block not
+    // found". Asked again at the same block inside the wait bound, it reads
+    // unused and the verdict is final; a node that keeps lacking it throws
+    // at the bound (the hold is kept, as before).
+    const lagging = (failsAtBlock, calls = []) => {
+      let misses = 0;
+      return async (u, init) => {
+        const { method, params } = JSON.parse(init.body);
+        calls.push({ method, tag: method === "eth_call" ? params[1] : params[0] });
+        if (method === "eth_call" && params[1] === "0x1234" && misses++ < failsAtBlock) return { json: async () => ({ jsonrpc: "2.0", id: 1, error: { code: -32001, message: "block not found" } }) };
+        return rpcOf(() => ZERO)(u, init);
+      };
+    };
+    t = 0; const lagCalls = [];
+    const once = await confirmEvmAuthorizationUnused({ ...args, untilUnix: 10, maxWaitMs: 60_000, pollMs: 0, fetchImpl: lagging(1, lagCalls), now: clock });
+    ok(once.debited === false && once.expired === true, `block not found ONCE at the pinned block, then unused: expired and unused (got ${JSON.stringify(once)})`);
+    ok(lagCalls.filter((c) => c.method === "eth_call" && c.tag === "0x1234").length === 2, "...the retry reads at the SAME block, not latest");
+    t = 0;
+    const hdr = await confirmEvmAuthorizationUnused({ ...args, untilUnix: 10, maxWaitMs: 60_000, pollMs: 0, now: clock,
+      fetchImpl: (() => { let m = 0; return async (u, init) => { const { method, params } = JSON.parse(init.body); if (method === "eth_call" && params[1] === "0x1234" && m++ < 2) return { json: async () => ({ error: { code: -32000, message: "header not found" } }) }; return rpcOf(() => ZERO)(u, init); }; })() });
+    ok(hdr.expired === true && hdr.debited === false, `"header not found" is retried the same way (got ${JSON.stringify(hdr)})`);
+    t = 0;
+    let stuck = null;
+    try { await confirmEvmAuthorizationUnused({ ...args, untilUnix: 10, maxWaitMs: 20_000, pollMs: 0, fetchImpl: lagging(Infinity), now: clock }); } catch (e) { stuck = e; }
+    ok(stuck && /unreadable/.test(stuck.message) && /block not found/.test(stuck.message), `control: a node that keeps lacking the block THROWS at the wait bound (hold kept) (${stuck?.message})`);
+    t = 0;
+    let other = null;
+    const otherErr = async (u, init) => { const { method, params } = JSON.parse(init.body); if (method === "eth_call" && params[1] === "0x1234") return { json: async () => ({ error: { code: -32000, message: "execution reverted" } }) }; return rpcOf(() => ZERO)(u, init); };
+    try { await confirmEvmAuthorizationUnused({ ...args, untilUnix: 10, maxWaitMs: 60_000, pollMs: 0, fetchImpl: otherErr, now: clock }); } catch (e) { other = e; }
+    ok(other && /execution reverted/.test(other.message), "control: any other error at the pinned block throws at once, as before");
+    t = 0;
+    const usedAfterMiss = await confirmEvmAuthorizationUnused({ ...args, untilUnix: 10, maxWaitMs: 60_000, pollMs: 0, now: clock,
+      fetchImpl: (() => { let m = 0; return async (u, init) => { const { method, params } = JSON.parse(init.body); if (method === "eth_call" && params[1] === "0x1234") return { json: async () => (m++ < 1 ? { error: { code: -32001, message: "block not found" } } : { result: ONE }) }; return rpcOf(() => ZERO)(u, init); }; })() });
+    ok(usedAfterMiss.debited === true, "a consumed state read on the retry at the pinned block is a debit");
+
+    // The RPC the read uses on Base: AGENT402_BASE_RPC, else the keyed lane
+    // when the server holds an Alchemy key, else Base's public endpoint.
+    const { evmRpcUrlFor, isBlockNotFoundError } = await import("../src/evm-authorization-state.js");
+    ok(evmRpcUrlFor("base", { AGENT402_BASE_RPC: "https://rpc.example/x" }) === "https://rpc.example/x", "AGENT402_BASE_RPC wins");
+    ok(evmRpcUrlFor("base", { AGENT402_BASE_RPC: "https://rpc.example/x", ALCHEMY_API_KEY: "k1" }) === "https://rpc.example/x", "...even with an Alchemy key");
+    ok(evmRpcUrlFor("base", { ALCHEMY_API_KEY: "k1" }) === "https://base-mainnet.g.alchemy.com/v2/k1", "no override and a key: the keyed Base lane");
+    ok(evmRpcUrlFor("base", { AGENT402_BASE_RPC: "  " }) === "https://mainnet.base.org" && evmRpcUrlFor("base", {}) === "https://mainnet.base.org", "neither: Base's public endpoint, as before");
+    ok(isBlockNotFoundError({ code: -32001, message: "block not found" }) && isBlockNotFoundError({ code: -32000, message: "header not found" }) && !isBlockNotFoundError({ code: -32000, message: "execution reverted" }) && !isBlockNotFoundError(null), "isBlockNotFoundError reads the two shapes and nothing else");
   }
 
   // Through payX402 on Base: v2 challenge, paid retry refused with 402. The
@@ -418,12 +464,82 @@ ok(t3 && /no \w+\/exact\/USDC accept/i.test(t3.message), "F2: non-mainnet-USDC a
   ok(!sellerRefusedRecently("https://refuser.example", "base"), "a still-live refusal is not memoized as a refusal");
   const rNoExpiry = await buy(async () => ({ debited: false, observed: 1 }));
   ok(rNoExpiry && rNoExpiry.committed === true && !rNoExpiry.refused, "Base: a checker that attaches no expiry never releases the hold (the old 8 s grace shape is no longer proof)");
+
+  // The seller's PAYMENT-REQUIRED `error` on a refused paid retry is logged
+  // beside its body (server-side only): the reason its body often leaves out.
+  {
+    const { paymentRequiredErrorOf } = await import("../src/x402-buyer.js");
+    const hdrOf = (o) => ({ headers: { get: (n) => (String(n).toLowerCase() === "payment-required" ? Buffer.from(JSON.stringify(o)).toString("base64") : null) } });
+    ok(paymentRequiredErrorOf(hdrOf({ x402Version: 2, error: "invalid_exact_evm_payload_signature", accepts: [] })) === "invalid_exact_evm_payload_signature", "paymentRequiredErrorOf reads the decoded header's error");
+    ok(paymentRequiredErrorOf(hdrOf({ x402Version: 2, error: "a\u0000b\nc" })) === "a b c" && paymentRequiredErrorOf(hdrOf({ x402Version: 2, error: "x".repeat(500) })).length === 200, "...control characters removed, capped at 200");
+    ok(paymentRequiredErrorOf(hdrOf({ x402Version: 2, accepts: [] })) === null && paymentRequiredErrorOf({ headers: { get: () => "%%%" } }) === null && paymentRequiredErrorOf(null) === null, "...null with no error, an unreadable header or no response");
+    const v2err = Buffer.from(JSON.stringify({ x402Version: 2, error: "invalid_exact_evm_payload_signature", accepts: [v2accept] })).toString("base64");
+    const prevFetch = globalThis.fetch;
+    globalThis.fetch = async (url, init) => {
+      const paid = init?.headers?.["PAYMENT-SIGNATURE"] || init?.headers?.["payment-signature"];
+      const hdr = paid ? v2err : v2hdr;
+      return { status: 402, headers: { get: (h) => (h.toLowerCase() === "payment-required" ? hdr : "application/json") }, json: async () => ({}), text: async () => "{}" };
+    };
+    const warned = [];
+    const prevWarn = console.warn;
+    console.warn = (...a) => { warned.push(a.join(" ")); };
+    try { await buy(async () => ({ debited: true, observed: 1 })); } finally { console.warn = prevWarn; globalThis.fetch = prevFetch; }
+    const line = warned.find((l) => /rejected the paid retry/.test(l)) || "";
+    ok(/body=\{\}/.test(line) && /payment-required-error=invalid_exact_evm_payload_signature/.test(line), `the refusal's log line names the header's error beside the body (${line.slice(0, 200)})`);
+  }
   const held1 = _spentThisWindow();
   const r2 = await buy(async () => ({ debited: true, observed: 1 }));
   ok(r2 && r2.committed === true && !r2.refused && _spentThisWindow() === held1 + 1000n, "Base: nonce consumed -> post-commit stance kept, hold stands");
   const r3 = await buy(async () => { throw new Error("RPC 429"); });
   ok(r3 && r3.committed === true && !sellerRefusedRecently("https://refuser.example", "base"), "Base: unreadable chain -> post-commit stance kept, nothing memoized");
   ok(paidAttempts === 6, "one paid attempt per buy (a refusal that does not name X-PAYMENT gets no resend)");
+  // THE 12-15 SHAPE, END TO END: the real chain read behind payX402 and
+  // route-execute. The seller refuses the paid retry (402); the stubbed RPC
+  // answers the read pinned at the block past the expiry with "block not
+  // found" once, then unused. The verdict is expired and unused, the hold is
+  // released, and the router tries the next candidate. Control: an RPC that
+  // keeps lacking the block keeps the hold and no other seller is tried.
+  {
+    const { buildRouteExecuteTool } = await import("../src/tools/route-execute.js");
+    const ZERO = "0x" + "0".repeat(64);
+    const chainStub = (failsAtBlock) => {
+      let misses = 0;
+      return async (_u, init) => {
+        const { method, params } = JSON.parse(init.body);
+        if (method === "eth_getBlockByNumber") return { json: async () => ({ result: { number: "0x99", timestamp: "0x" + (Math.floor(Date.now() / 1000) + 7200).toString(16) } }) };
+        if (method === "eth_call" && params[1] === "0x99" && misses++ < failsAtBlock) return { json: async () => ({ jsonrpc: "2.0", id: 1, error: { code: -32001, message: "block not found" } }) };
+        return { json: async () => ({ result: ZERO }) };
+      };
+    };
+    // The host's and the chain's clocks are an hour ahead, so the expiry is
+    // reached at the first poll; the host clock moves 1 s per read, so the
+    // wait bound route-execute hands the payer ends in a few hundred reads.
+    const realCheck = (failsAtBlock) => (q) => {
+      let t = Date.now() + 3_600_000;
+      return confirmEvmAuthorizationUnused({ ...q, pollMs: 0, now: () => (t += 1000), fetchImpl: chainStub(failsAtBlock), rpcUrl: "http://rpc.invalid" });
+    };
+    const A = { seller: "https://refuser.example", slug: "svc-a", url: "https://refuser.example/x", method: "POST", price: "$0.01", networks: ["eip155:8453"] };
+    const Bn = { seller: "https://next.example", slug: "svc-b", url: "https://next.example/y", method: "POST", price: "$0.01", networks: ["eip155:8453"] };
+    const good = { result: { ok: true }, quote: { usd: 0.01, network: "eip155:8453" }, receipt: { transaction: "0xTX" } };
+    const run = async (failsAtBlock) => {
+      __resetSellerRefusalsForTest();
+      const calls = [];
+      const tool = buildRouteExecuteTool({
+        getCatalog: () => ({}), tier: { slug: "route-execute-max", execPriceUsd: 0.55, underlyingMaxUsd: 0.5 },
+        resolveExternal: async () => [A, Bn], externalEnabled: () => true,
+        payExternal: async (url, o) => { calls.push(url); if (url === A.url) return payX402(url, { ...o, notDebited: realCheck(failsAtBlock) }); return good; },
+      });
+      let out = null, threw = null;
+      try { out = await tool.handler({ task: "t", include: "external" }, {}); } catch (e) { threw = e; }
+      return { calls, out, threw };
+    };
+    const heldBefore = _spentThisWindow();
+    const lagOnce = await run(1);
+    ok(lagOnce.calls.join(",") === [A.url, Bn.url].join(",") && lagOnce.out?.receipt?.seller === Bn.seller, `block not found once, then unused: the refusal reads expired and unused and the router tries the next seller (${lagOnce.calls.length} calls, ${lagOnce.threw?.message || "served"})`);
+    ok(_spentThisWindow() === heldBefore, "...and the refusing seller's hold was released");
+    const lagAlways = await run(Infinity);
+    ok(lagAlways.calls.length === 1 && lagAlways.threw && lagAlways.threw.committed === true, `control: an RPC that keeps lacking the block keeps the hold and tries no other seller (${lagAlways.calls.length} calls, ${lagAlways.threw?.statusCode})`);
+  }
   // The pure cap: never above the window, never rewrites a shorter seller value upward.
   const { capEvmValidity } = await import("../src/x402-buyer.js");
   ok(capEvmValidity({ maxTimeoutSeconds: 300 }, 30).maxTimeoutSeconds === 30 && capEvmValidity({ maxTimeoutSeconds: 10 }, 30).maxTimeoutSeconds === 10 && capEvmValidity({}, 30).maxTimeoutSeconds === 30, "capEvmValidity: min(seller, window), and a missing seller value takes the window");

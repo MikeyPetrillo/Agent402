@@ -104,6 +104,14 @@ const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
     date: "2026-12-14",
+    title: "Refused payments say why; the router tries the next seller",
+    items: [
+      "API: A Solana payment refused before any facilitator is asked, because its transaction names a fee payer this server does not offer, now answers with `reason: fee_payer_not_offered`, `retry: rebuild-payment` and a sentence saying nothing was charged, instead of reading as a payment that matched no requirement.",
+      "API: Route-and-execute tries the next seller after a seller refuses a paid Base request and the chain shows the authorization expired unused, also when the RPC node asked lacks the block the read is pinned to: that read is asked again at the same block inside the same wait, where it used to end the request with a 502. Unset `AGENT402_BASE_RPC` now reads the server's keyed Base lane when it has one, else Base's public endpoint as before.",
+    ],
+  },
+  {
+    date: "2026-12-14",
     title: "Payment networks follow the facilitators",
     items: [
       "Operations: A payment network now follows what its facilitators confirm while the server runs. Every facilitator's `/supported` is read again every 10 minutes (at most six reads an hour each, longer waits after a failed read). A configured network one of them lists rejoins every 402, `/.well-known/x402`, `/api/pricing` and `/openapi.json` with no restart, and an offered network none of them confirms leaves them, so no 402 offers a network nothing can settle. A round in which no facilitator answers changes nothing. `/api/gateway-status` reports it as `railWatch` (ok, dropped, unread or off); `X402_RAIL_WATCH_MS` sets the interval (`off` turns it off) and `X402_RAIL_WATCH_MAX_READS_PER_HOUR` the hourly bound. A network the configuration does not list is never added.",

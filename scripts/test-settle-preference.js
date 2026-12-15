@@ -17,7 +17,12 @@
 //   5. a tagged paid Base call is settled at the second stub too (the scope
 //      is network-generic), and an untagged one at the first;
 //   6. a tagged paid retry that drops the header is refused before any
-//      facilitator is asked (the quoted feePayer no longer matches).
+//      facilitator is asked (the quoted feePayer no longer matches);
+//   7. with a second Solana facilitator listed (SOLANA_FACILITATOR_URL, its
+//      own stub), a tagged Solana payment whose transaction names the
+//      preferred facilitator's fee payer settles there, and an untagged
+//      payment naming that fee payer is still refused before any facilitator
+//      is asked, with reason fee_payer_not_offered in its body.
 //
 //   node scripts/test-settle-preference.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
@@ -25,8 +30,9 @@ import { createServer } from "node:http";
 import { isDeepStrictEqual } from "node:util";
 import {
   SETTLE_VIA_HEADER, installSettlePreference, registerSettlePreference, resetSettlePreferences,
-  runWithSettlePreference, settlePreferenceMiddleware, settleViaOf,
+  runWithSettlePreference, settlePreferenceMiddleware, settleViaOf, honoredSvmFeePayers,
 } from "../src/settle-preference.js";
+import { createSvmFacilitatorSplit, SVM_FEE_PAYER_NOT_OFFERED } from "../src/svm-facilitator-split.js";
 import { waitUntil } from "./lib/wait-until.js";
 import { bootServer } from "./lib/boot-server.js";
 
@@ -37,7 +43,35 @@ const TREASURY = "0x000000000000000000000000000000000000dEaD";
 const SOL_PAYTO = "DdeMfXrDae49VAkvVZHUhWh7FDuirAuFCuuJruqXv5G2";
 const FEE_A = "CjNFTjvBhbJJd2B5ePPMHRLx1ELZpa8dwQgGL727eKww";
 const FEE_B = "7XBvUZS4dsEfeXYsbuj5yFcYRyRAQwRCb1fzjBw7T8yp";
+const FEE_C = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
+const FEE_X = "2wKupLR9q6wXYppw8Gr2NvWxKBUqm4PPJKkQfoxHDBg4";
+const BUYER = "J28Fii2VFnJcavvaeEfsKc628htk3mnrZKubD7WsGStW";
 const TOKEN = "op-token-for-settle-preference-test";
+
+// A Solana transaction's wire bytes whose first static account (the fee
+// payer) is `feePayer`: what the second-facilitator split reads to route a
+// paid request (the stubs never read it). A fresh blockhash per call.
+const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+function b58decode(s) {
+  let n = 0n;
+  for (const c of s) n = n * 58n + BigInt(B58.indexOf(c));
+  const out = [];
+  while (n > 0n) { out.unshift(Number(n & 0xffn)); n >>= 8n; }
+  for (const c of s) { if (c !== "1") break; out.unshift(0); }
+  return Buffer.from(out);
+}
+let wireN = 0;
+function wireTx(feePayer) {
+  const blockhash = Buffer.alloc(32);
+  blockhash.writeUInt32BE(++wireN, 0);
+  blockhash.writeUInt32BE(process.pid, 4);
+  return Buffer.concat([
+    Buffer.from([2]), Buffer.alloc(128),
+    Buffer.from([2, 0, 1]), Buffer.from([3]),
+    b58decode(feePayer), b58decode(BUYER), Buffer.alloc(32, 6),
+    blockhash, Buffer.from([0]),
+  ]).toString("base64");
+}
 
 let pass = 0;
 let proc = null;
@@ -94,6 +128,54 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m)
   r = await run({ [SETTLE_VIA_HEADER]: "dead", "x-operator-token": TOKEN });
   ok(r.client === clientA, "a preferred facilitator whose /supported fails leaves the request on the boot order");
   resetSettlePreferences();
+
+  // The honored scope's Solana fee payers (read by the second-facilitator
+  // split): empty outside a scope and for a scope that does not advertise
+  // Solana; the kind's fee payer and its published signers inside one.
+  ok(honoredSvmFeePayers(SOL).size === 0, "outside a scope no Solana fee payer is honored");
+  runWithSettlePreference({ via: "payai", client: clientB, supported: { ...supportedB, signers: { [SOL]: [FEE_B], "solana:*": [FEE_C] } } }, () => {
+    const s = honoredSvmFeePayers(SOL);
+    ok(s.has(FEE_B) && s.has(FEE_C) && !s.has(FEE_A), "inside a scope: the preferred kind's fee payer and its published signers");
+    ok(honoredSvmFeePayers(BASE).size === 0, "...and nothing for a network it does not advertise exact on");
+  });
+  runWithSettlePreference({ via: "payai", client: clientB, supported: { kinds: [{ x402Version: 2, scheme: "exact", network: BASE }] } }, () => {
+    ok(honoredSvmFeePayers(SOL).size === 0, "a scope whose facilitator does not advertise Solana honors no Solana fee payer");
+  });
+
+  // The split on its own: a paid transaction naming the preferred
+  // facilitator's fee payer is refused outside the scope (no listed entry or
+  // boot-order signer names it) and left to the preferred facilitator inside.
+  const split = createSvmFacilitatorSplit({
+    entries: [{ label: "listed", client: { getSupported: async () => ({ kinds: [{ x402Version: 2, scheme: "exact", network: SOL, extra: { feePayer: FEE_C } }] }) } }],
+    share: 50, log: { log() {}, warn() {} },
+  });
+  await split.check();
+  const hooks = [];
+  // A resource server as production wires it: the split wraps the vendor's
+  // own lookups first, the preference wraps the split's.
+  const splitServer = {
+    getSupportedKind: (v, n, sc) => (n === SOL && sc === "exact" ? kindA : undefined),
+    getFacilitatorExtensions: () => [],
+    getFacilitatorClient: (v, n, sc) => (n === SOL && sc === "exact" ? clientA : undefined),
+    supportedResponsesMap: new Map(), onBeforeVerify: (h) => hooks.push(h),
+  };
+  split.install(splitServer);
+  installSettlePreference(splitServer);
+  const paidReq = (fp) => {
+    const v = Buffer.from(JSON.stringify({ x402Version: 2, accepted: { scheme: "exact", network: SOL }, payload: { transaction: wireTx(fp) } })).toString("base64");
+    return { headers: { "payment-signature": v }, header: (n) => (n === "payment-signature" ? v : undefined), ip: "203.0.113.7", method: "GET", originalUrl: "/api/uuid" };
+  };
+  const untaggedB = paidReq(FEE_B);
+  ok(split.decide(untaggedB)?.refuse === true, "untagged: a transaction naming the preferred facilitator's fee payer is refused by the split");
+  ok(split.noteRefusal(paidReq(FEE_B)) === null && split.decide(paidReq(FEE_C))?.entry?.label === "listed", "...a listed entry's fee payer still routes to it (control)");
+  runWithSettlePreference({ via: "payai", client: clientB, supported: supportedB }, () => {
+    ok(split.decide(paidReq(FEE_B)) === null, "tagged: the split steps aside for the fee payer the preferred facilitator's own 402 quoted");
+    ok(split.handlerLabel(paidReq(FEE_B)) === null && split.noteRefusal(paidReq(FEE_B)) === null, "...and routes nothing for it (no label, no requote note)");
+    ok(split.decide(paidReq(FEE_C))?.entry?.label === "listed", "...while a listed entry's fee payer inside the same scope routes as before");
+    ok(split.decide(paidReq(FEE_X))?.refuse === true, "...and a fee payer nobody manages is still refused inside the scope");
+    ok(split.decide(paidReq(FEE_A)) === null && !split.decide(paidReq(FEE_A))?.refuse, "...and the boot-order fee payer goes to the boot order as before");
+  });
+  ok(split.decide(paidReq(FEE_B))?.refuse === true, "after the scope ends the same fee payer is refused again");
 }
 
 // ---------------------------------------------------------------------------
@@ -259,6 +341,105 @@ const dropped = await pay(solAccept(tagged.pr));
 after = counts();
 ok(dropped.status === 402, `a retry quoted the second signer but sent WITHOUT the header is refused (got ${dropped.status})`);
 ok(isDeepStrictEqual(after, before3), "...before either facilitator is asked");
+
+// ---- 7. a second Solana facilitator listed (the split) --------------------
+// The production shape of the 12-15 listing pass: SOLANA_FACILITATOR_URL set,
+// so every Solana payment passes the split's fee-payer routing. A tagged
+// run's 402 names the preferred facilitator's fee payer; its paid retry must
+// reach that facilitator, not be refused as a fee payer the split does not
+// manage. An untagged payment naming the same fee payer stays refused.
+await booted.stop();
+proc = null;
+const third = await stubFacilitator(FEE_C);
+const booted2 = await bootServer({
+  stores: false,
+  readyPath: null,
+  env: {
+    FREE_MODE: "",
+    WALLET_ADDRESS: TREASURY, NETWORK: "base", PAYMENT_NETWORKS: "base,solana",
+    SOLANA_WALLET_ADDRESS: SOL_PAYTO,
+    CDP_API_KEY_ID: "", CDP_API_KEY_SECRET: "", FACILITATOR_URL: "",
+    CDP_FACILITATOR_URL: first.url,
+    PAYAI_FACILITATOR_URL: second.url,
+    SOLANA_FACILITATOR_URL: third.url, SOLANA_FACILITATOR_SHARE: "50",
+    AGENT402_OPERATOR_TOKEN: TOKEN,
+    PAYAI_API_KEY_ID: "", PAYAI_API_KEY_SECRET: "", SOLVADOR_KEY: "",
+    PAYMENT_SETTLE_FALLBACK: "", X402_UPTO_NETWORKS: "", POSTHOG_API_KEY: "",
+    X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", X402_PAYWALL_PROBES_PER_CYCLE: "0",
+    SOLANA_TOKEN_ACCOUNT_CHECK: "off",
+  },
+});
+proc = booted2.child;
+const B2 = booted2.url;
+{
+  let up = false;
+  await waitUntil(async () => {
+    try { up = (await fetch(`${B2}/health`)).ok; } catch { /* booting */ }
+    return up;
+  }, { deadlineMs: 120_000, stepMs: 500 });
+  if (!up) fail(`split boot never became healthy inside the 120 s deadline; log tail: ${booted2.log().slice(-1200)}`);
+}
+const TAG = { "X-Agent402-Settle-Via": "payai", "X-Operator-Token": TOKEN };
+const routeN = (n) => `${B2}/api/uuid?n=${n}`;
+async function quote(url, headers = {}) {
+  const r = await fetch(url, { headers: { Accept: "application/json", ...headers } });
+  await r.text();
+  const pr = r.headers.get("payment-required");
+  return pr ? decode(pr) : null;
+}
+async function paySol(url, accepted, feePayer, headers = {}) {
+  const cred = Buffer.from(JSON.stringify({
+    x402Version: 2, resource: { url, description: "", mimeType: "" }, accepted,
+    payload: { transaction: wireTx(feePayer) },
+  })).toString("base64");
+  const r = await fetch(url, { headers: { Accept: "application/json", "payment-signature": cred, ...headers } });
+  const text = await r.text();
+  let body = null; try { body = JSON.parse(text); } catch { /* not JSON */ }
+  return { status: r.status, text, body };
+}
+const counts3 = () => [first, second, third].map((s) => [s.verify.length, s.settle.length]);
+// Untagged quotes split between the boot-order facilitator (A) and the
+// listed one (C); a tagged quote names the preferred facilitator (B) on any URL.
+const untaggedQuotes = [];
+for (let i = 0; i < 24; i++) untaggedQuotes.push(solAccept(await quote(routeN(i)))?.extra?.feePayer);
+ok(untaggedQuotes.includes(FEE_A) && untaggedQuotes.includes(FEE_C) && !untaggedQuotes.includes(FEE_B), `split boot: untagged quotes name the boot-order and listed fee payers, never the preferred one (${[...new Set(untaggedQuotes)].join(",")})`);
+const iA = untaggedQuotes.indexOf(FEE_A), iC = untaggedQuotes.indexOf(FEE_C);
+for (const i of [iA, iC]) {
+  const tq = solAccept(await quote(routeN(i), TAG));
+  ok(tq?.extra?.feePayer === FEE_B, `split boot: a tagged quote names the preferred facilitator's fee payer on a URL the share gives ${i === iA ? "the boot order" : "the listed one"}`);
+  const c0 = counts3();
+  const r = await paySol(routeN(i), tq, FEE_B, TAG);
+  const d = counts3().map((x, k) => [x[0] - c0[k][0], x[1] - c0[k][1]]);
+  ok(r.status === 200, `split boot: the tagged Solana payment answers 200 (got ${r.status} ${r.text.slice(0, 200)})`);
+  ok(isDeepStrictEqual(d, [[0, 0], [1, 1], [0, 0]]), `...verified and settled at the preferred facilitator only (${JSON.stringify(d)})`);
+  ok(second.settle.at(-1)?.paymentRequirements?.extra?.feePayer === FEE_B, "...on requirements naming its fee payer");
+}
+// Controls: untagged payments route exactly as before.
+{
+  const qa = solAccept(await quote(routeN(iA)));
+  let c0 = counts3();
+  let r = await paySol(routeN(iA), qa, FEE_A);
+  let d = counts3().map((x, k) => [x[0] - c0[k][0], x[1] - c0[k][1]]);
+  ok(r.status === 200 && isDeepStrictEqual(d, [[1, 1], [0, 0], [0, 0]]), `control: an untagged boot-order payment settles at the boot-order facilitator only (${r.status} ${JSON.stringify(d)})`);
+  const qc = solAccept(await quote(routeN(iC)));
+  c0 = counts3();
+  r = await paySol(routeN(iC), qc, FEE_C);
+  d = counts3().map((x, k) => [x[0] - c0[k][0], x[1] - c0[k][1]]);
+  ok(r.status === 200 && isDeepStrictEqual(d, [[0, 0], [0, 0], [1, 1]]), `control: an untagged listed payment settles at the listed facilitator only (${r.status} ${JSON.stringify(d)})`);
+  // An untagged payment that echoes its own quote but whose transaction
+  // names the preferred facilitator's fee payer: refused before any
+  // facilitator is asked, and the body says why.
+  c0 = counts3();
+  r = await paySol(routeN(iA), qa, FEE_B);
+  d = counts3().map((x, k) => [x[0] - c0[k][0], x[1] - c0[k][1]]);
+  ok(r.status === 402 && isDeepStrictEqual(d, [[0, 0], [0, 0], [0, 0]]), `control: an untagged payment naming the preferred fee payer is refused, no facilitator asked (${r.status} ${JSON.stringify(d)})`);
+  ok(r.body?.reason === SVM_FEE_PAYER_NOT_OFFERED && r.body?.retry === "rebuild-payment" && /fee payer this server does not offer/.test(String(r.body?.hint || "")), `...with reason ${SVM_FEE_PAYER_NOT_OFFERED} and its sentence in the body, not an unclassified mismatch (${JSON.stringify({ reason: r.body?.reason, retry: r.body?.retry, hint: String(r.body?.hint || "").slice(0, 80) })})`);
+  // Tagged without the token: the header alone honors nothing.
+  c0 = counts3();
+  r = await paySol(routeN(iA), qa, FEE_B, { "X-Agent402-Settle-Via": "payai" });
+  d = counts3().map((x, k) => [x[0] - c0[k][0], x[1] - c0[k][1]]);
+  ok(r.status === 402 && r.body?.reason === SVM_FEE_PAYER_NOT_OFFERED && isDeepStrictEqual(d, [[0, 0], [0, 0], [0, 0]]), `control: the header without the operator token is refused the same way (${r.status} ${JSON.stringify(d)})`);
+}
 
 cleanup();
 console.log(`test-settle-preference: ${pass} passed`);
