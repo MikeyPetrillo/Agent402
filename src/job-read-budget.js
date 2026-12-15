@@ -23,10 +23,17 @@
 //    (resultSizeOf: the record's status and stored size), else a provisional
 //    hold of the largest record the store keeps, counted in the budget but
 //    not against the caller's share until it is set to the record's own size
-//    once read (`reserve`, `fit`), so a record is never loaded uncounted and a
-//    neighbor's poll of a small job is never refused for a size it lacks. A
-//    load that has not finished in JOB_READ_LOAD_DEADLINE_MS (90 s) is given
-//    up: its reads answer busy and give their holds back.
+//    once read (`reserve`, `fit`), so a neighbor's poll of a small job is
+//    never refused for a size it lacks. A record whose size read says it
+//    holds no large result (a job still working) is read with no hold; when
+//    it finished between that read and its load, its result's size is held
+//    as soon as it is read (`fit`), against the budget and the caller's
+//    share, before anything is kept or sent, and a read the budget cannot
+//    hold answers busy. A load that has not finished in
+//    JOB_READ_LOAD_DEADLINE_MS (90 s) is given up by its reads, which answer
+//    busy; the load itself stays in flight, and its job's hold stays held,
+//    until its read settles, so a new read of that job joins it (and answers
+//    busy) rather than starting a second read.
 //    A hold is counted under the keys its request proves
 //    (src/dispatch-caller.js provenCallerKeysOf: a credits key the request
 //    verified, and the client address), never a payment header (no paywall
@@ -110,7 +117,7 @@ const ANONYMOUS = "anonymous";
  */
 export function createReadBudget({ maxBytes = maxBytesFromEnv(), hardBytes = 2 * maxBytes, shareBytes = Math.floor(maxBytes / 4), slowMarkMs = JOB_READ_SLOW_MARK_MS, loadDeadlineMs = JOB_READ_LOAD_DEADLINE_MS, now = () => Date.now() } = {}) {
   let held = 0, peak = 0;
-  const counts = { admitted: 0, busy: 0, busyShare: 0, joined: 0, markedSlow: 0, provisional: 0, loadsTimedOut: 0 };
+  const counts = { admitted: 0, busy: 0, busyShare: 0, joined: 0, markedSlow: 0, provisional: 0, loadsTimedOut: 0, loadsPinned: 0 };
   const slowUntil = new Map(); // a key -> when its slow mark ends
   /** True while any of `keys` is marked slow. */
   const isSlow = (keys) => {
@@ -159,27 +166,52 @@ export function createReadBudget({ maxBytes = maxBytesFromEnv(), hardBytes = 2 *
     peak = Math.max(peak, held);
     return true;
   };
-  // A load that has not settled by `loadDeadlineMs` is given up: its reads
-  // answer busy (503, Retry-After) and leave their holds, and its in-flight
-  // entry is dropped, so a store read that never returns holds nothing. A
-  // late answer is dropped with it.
-  const withDeadline = (p) => {
-    const ms = Number(loadDeadlineMs);
-    if (!(Number.isFinite(ms) && ms > 0)) return p;
-    return new Promise((resolve, reject) => {
-      const t = setTimeout(() => {
-        counts.loadsTimedOut++;
-        reject(Object.assign(new Error(`a job record's read did not finish in ${ms} ms`), { loadTimedOut: true }));
-      }, ms);
-      t.unref?.();
-      p.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
-    });
+  // A load that has not settled by `loadDeadlineMs` is given up by its
+  // readers: each answers busy (503, Retry-After) and leaves its hold. The
+  // read itself cannot be stopped, so the load stays in flight until it
+  // settles, and so does the hold of its job (pinned at the deadline): a new
+  // read of the job joins that load and answers busy at once, rather than
+  // starting a second, uncounted read beside one that is still running. Its
+  // late answer is dropped, and only then is its hold given back.
+  const deadlineMs = () => { const ms = Number(loadDeadlineMs); return Number.isFinite(ms) && ms > 0 ? ms : 0; };
+  const timedOutError = () => Object.assign(new Error(`a job record's read did not finish in ${deadlineMs()} ms`), { loadTimedOut: true });
+  // One load: its read, and the promise that rejects at its deadline.
+  const startLoad = (id, loader) => {
+    const raw = Promise.resolve().then(loader);
+    const l = { raw, expired: null, timedOut: false, pinned: null };
+    const ms = deadlineMs();
+    let timer = null;
+    if (ms) {
+      l.expired = new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          l.timedOut = true;
+          counts.loadsTimedOut++;
+          // The job's hold stays until the read settles.
+          const e = id ? entries.get(id) : null;
+          if (e && !l.pinned) { e.refs++; l.pinned = e; counts.loadsPinned++; }
+          reject(timedOutError());
+        }, ms);
+        timer.unref?.();
+      });
+      l.expired.catch(() => {});
+    }
+    const settled = () => {
+      if (timer) clearTimeout(timer);
+      if (id && loads.get(id) === l) loads.delete(id);
+      if (l.pinned) { const e = l.pinned; l.pinned = null; leave(e); }
+    };
+    raw.then(settled, settled);
+    return l;
   };
+  // A reader's wait on load `l`: its answer, or busy at its deadline (at
+  // once, for a reader that comes after it).
+  const waitOn = (l) => (l.timedOut ? Promise.reject(timedOutError()) : l.expired ? Promise.race([l.raw, l.expired]) : l.raw);
   const drop = (e) => {
     if (e.provisional) endProvisional(e);
     held = Math.max(0, held - e.bytes); bump(e.keys, -e.bytes); e.bytes = 0;
     if (e.id && entries.get(e.id) === e) entries.delete(e.id);
   };
+  function leave(e) { if (--e.refs <= 0) drop(e); }
   return {
     /** Join the live hold of job `id`, if any (a read of the same job). */
     join(id) {
@@ -219,18 +251,15 @@ export function createReadBudget({ maxBytes = maxBytesFromEnv(), hardBytes = 2 *
       held = Math.max(0, held - d); bump(e.keys, -d); e.bytes = n;
       return true;
     },
-    leave(e) { if (--e.refs <= 0) drop(e); },
-    /** The load of job `id`'s record: the one in flight, else `loader()`
-     *  (dropped once it settles), so concurrent reads load it once. */
+    leave,
+    /** The load of job `id`'s record: the one in flight, else `loader()`,
+     *  so concurrent reads load it once. A load stays in flight until its
+     *  read settles, past its deadline too (startLoad). */
     loadOnce(id, loader) {
-      if (!id) return withDeadline(Promise.resolve().then(loader));
-      const live = loads.get(id);
-      if (live) return live;
-      const p = withDeadline(Promise.resolve().then(loader));
-      loads.set(id, p);
-      const done = () => { if (loads.get(id) === p) loads.delete(id); };
-      p.then(done, done);
-      return p;
+      if (!id) return waitOn(startLoad(null, loader));
+      let l = loads.get(id);
+      if (!l) { l = startLoad(id, loader); loads.set(id, l); }
+      return waitOn(l);
     },
     isSlow,
     /** Mark `keys` slow for `slowMarkMs` (a reader cut for its pace, or gone before its answer). */

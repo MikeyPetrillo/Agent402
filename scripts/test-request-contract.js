@@ -343,8 +343,21 @@ for (const kw of ["$ref", "allOf", "oneOf", "not"]) {
     // Every name is held in the envelope.
     return { hold: w.hold, offCpu: w.offCpu, screens: screensRun() - before, names: d?.tools?.[0]?.requestContract?.fieldsInSellerProvided || 0 };
   };
-  const under = (r) => r.hold < TURN_HOLD_MS && r.offCpu < TURN_OFF_CPU_MS;
-  const readText = (r) => `${r.hold.toFixed(1)} ms held, ${r.offCpu.toFixed(1)} ms off-CPU`;
+  // A lookup is one request's turn, so it is held to more than a prewarm
+  // slice: its CPU under TURN_HOLD_MS (20 ms), its sleep under
+  // LOOKUP_OFF_CPU_MS (12 ms), and the two together under LOOKUP_BLOCK_MS
+  // (25 ms), the time the loop is blocked either way. Read from what the
+  // lookup takes: here 4 to 10 ms of CPU first and 1.4 to 2.8 ms warm, with
+  // under 1 ms asleep; a CI runner read it at 10.9 ms of CPU and 0.1 ms
+  // asleep first, 3.0 ms warm (6.7 ms first after a warm start), and once at
+  // 21.0 ms on the ours clock, CPU and sleep together (about 13 ms of CPU by
+  // that run's warm 4.0 ms, so about 8 ms asleep): each passes all three,
+  // while a 16 ms blocking wait, or 12 ms of CPU and a 14 ms wait, added to a
+  // lookup fails.
+  const LOOKUP_OFF_CPU_MS = 12, LOOKUP_BLOCK_MS = 25;
+  const under = (r) => r.hold < TURN_HOLD_MS && r.offCpu < LOOKUP_OFF_CPU_MS && r.hold + r.offCpu < LOOKUP_BLOCK_MS;
+  const boundsText = `under ${TURN_HOLD_MS} ms of CPU, ${LOOKUP_OFF_CPU_MS} ms asleep and ${LOOKUP_BLOCK_MS} ms in all`;
+  const readText = (r) => `${r.hold.toFixed(1)} ms held, ${r.offCpu.toFixed(1)} ms off-CPU, ${(r.hold + r.offCpu).toFixed(1)} ms in all`;
   // The first lookup after a store (it builds every served row from the kept
   // verdicts and keeps it on the row), then three more (each a hit on the
   // rows it kept): the fastest is the warm figure.
@@ -384,7 +397,7 @@ for (const kw of ["$ref", "allOf", "oneOf", "not"]) {
   ok(last.prewarm.hold < TURN_HOLD_MS && last.prewarm.offCpu < TURN_OFF_CPU_MS, `the prewarm screens the seller's rows in slices: no turn of it holds the loop ${TURN_HOLD_MS} ms of CPU or sleeps ${TURN_OFF_CPU_MS} ms (${runText})`);
   ok(runs.every((r) => r.look.firstScreens === 0), `the first lookup of a stored large seller runs no listing, label or category screen on the request turn: every verdict was taken by the prewarm (ran ${runs.map((r) => r.look.firstScreens).join(", ")})`);
   const lookText = (list) => list.map(({ look }) => `first ${readText(look.first)}, fastest ${readText(look.best)}`).join("; ");
-  ok(last.look.names === MAX_NAMES_PER_CONTRACT && under(last.look.first) && under(last.look.best), `a 500-operation x 96-name seller lookup holds the loop under ${TURN_HOLD_MS} ms of CPU and sleeps under ${TURN_OFF_CPU_MS} ms (${lookText(runs)}; ${last.look.names} names served per row, the cap)`);
+  ok(last.look.names === MAX_NAMES_PER_CONTRACT && under(last.look.first) && under(last.look.best), `a 500-operation x 96-name seller lookup holds the loop ${boundsText} (${lookText(runs)}; ${last.look.names} names served per row, the cap)`);
   // Read back from a saved index (a warm start): the warm start's own slices
   // screen the names. Up to three warm starts, each of rows of fresh text, read
   // as above.
@@ -405,7 +418,7 @@ for (const kw of ["$ref", "allOf", "oneOf", "not"]) {
   }
   const warm = warmRuns[warmRuns.length - 1];
   ok(warmRuns.every((r) => r.loaded === 1), "control: the saved seller warm-starts");
-  ok(warmRuns.every((r) => r.look.firstScreens === 0) && warm.look.names === MAX_NAMES_PER_CONTRACT && under(warm.look.first) && under(warm.look.best), `after a warm start the first lookup of that seller holds the loop under ${TURN_HOLD_MS} ms of CPU and sleeps under ${TURN_OFF_CPU_MS} ms (${lookText(warmRuns)}; ${warmRuns.map((r) => r.look.firstScreens).join(", ")} screens run)`);
+  ok(warmRuns.every((r) => r.look.firstScreens === 0) && warm.look.names === MAX_NAMES_PER_CONTRACT && under(warm.look.first) && under(warm.look.best), `after a warm start the first lookup of that seller holds the loop ${boundsText} (${lookText(warmRuns)}; ${warmRuns.map((r) => r.look.firstScreens).join(", ")} screens run)`);
   cache.clear();
 }
 

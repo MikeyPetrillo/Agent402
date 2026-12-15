@@ -214,12 +214,6 @@ export const isTerminal = (s) => TERMINAL.has(String(s || ""));
 function readJson(path) {
   try { return JSON.parse(privateReadFile(path)); } catch { return null; }
 }
-function writeJsonAtomic(path, obj) {
-  try {
-    privateWriteAtomic(path, JSON.stringify(obj)); // private to this user, never through a link (src/private-file.js)
-    return true;
-  } catch { return false; }
-}
 
 // AN INTERRUPTED RUN'S PAYMENT. A run that dies with its process almost
 // always dies before its answer, and an answer that never came is never
@@ -353,6 +347,9 @@ export function taskRetentionPublic() {
 }
 // What a record taken down early no longer holds.
 const REMOVED_FIELDS = ["result", "error", "statusMessage", "payment"];
+// A file record's state file (createFileTaskStore readMeta), and its format.
+const META_SUFFIX = ".meta";
+const META_VERSION = 1;
 export function createTaskStore({ dir, now = () => Date.now(), log = console.log, onChargedFailure = null, chargeOf = salesLedgerChargeOf, bootId = BOOT_ID, limits = {}, label = "mcp-tasks", freeMode = process.env.FREE_MODE === "true", resultCeilingOf = jobResultCeilingBytes, origin = "" } = {}) {
   const root = dir || DEFAULT_DIR();
   try { ensurePrivateDir(root); } catch { /* writes fail loudly below */ }
@@ -572,9 +569,58 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
 
     const read = (id) => (TASK_ID_RE.test(id) ? readJson(recPath(id)) : null);
 
+    // THE RECORD'S STATE, APART FROM ITS RESULT. Beside each record file a
+    // small state file (`<id>.meta`) holds the record without its result,
+    // and the size of the record file it was written with. It is written
+    // after the record, so a state file is the record's own only while it
+    // is no older than the record file and names that file's size: then a
+    // read of the state (getMeta, tasks/cancel, tasks/update, a credits
+    // replay's link, the sweep and the live count) never parses the result.
+    // Anything else (no state file, a record from before them, a write cut
+    // between the two files) reads the record once and writes its state.
+    const metaPath = (id) => {
+      if (!TASK_ID_RE.test(id)) throw new Error("refusing to build a task path from a non-task id");
+      return join(root, `${id}${META_SUFFIX}`);
+    };
+    let metaReads = 0, metaRebuilds = 0;
+    function writeMeta(rec, recordBytes) {
+      const meta = withoutResult(rec);
+      // A finished record with no stored size (one from before them): its result is measured once, here.
+      if (meta.status === "completed" && storedResultBytesOf(meta) === null) meta.resultBytes = jsonBytesOf(rec.result ?? null);
+      const p = metaPath(rec.taskId);
+      try { privateWriteAtomic(p, JSON.stringify({ v: META_VERSION, recordBytes, meta })); }
+      catch { try { unlinkSync(p); } catch { /* a stale state file is not read: its size or age differs */ } }
+      return meta;
+    }
+    const unlinkRecord = (id) => {
+      for (const p of [recPath(id), metaPath(id)]) {
+        if (resolve(p).startsWith(resolve(root) + sep)) { try { unlinkSync(p); } catch { /* gone */ } }
+      }
+    };
+    /** The record without its result, from its state file when that is the
+     *  record's own, else from the record (read once, its state written). */
+    function readMeta(id) {
+      if (!TASK_ID_RE.test(id)) return null;
+      let rs, ms = null;
+      try { rs = statSync(recPath(id)); } catch { return null; }
+      try { ms = statSync(metaPath(id)); } catch { /* none yet */ }
+      if (ms && ms.mtimeMs >= rs.mtimeMs) {
+        const m = readJson(metaPath(id));
+        if (m && m.v === META_VERSION && m.recordBytes === rs.size && m.meta && typeof m.meta === "object" && m.meta.taskId === id) { metaReads++; return m.meta; }
+      }
+      const rec = read(id);
+      if (!rec || typeof rec !== "object" || rec.taskId !== id) return null;
+      metaRebuilds++;
+      return writeMeta(rec, rs.size);
+    }
+
     function write(rec) {
       rec.lastUpdatedAt = new Date(now()).toISOString();
-      return writeJsonAtomic(recPath(rec.taskId), rec);
+      let text;
+      try { text = JSON.stringify(rec); } catch { return false; }
+      try { privateWriteAtomic(recPath(rec.taskId), text); } catch { return false; } // private to this user, never through a link (src/private-file.js)
+      writeMeta(rec, Buffer.byteLength(text));
+      return true;
     }
 
     /** Boot sweep + TTL prune. Runs once at construction, BEFORE any tasks/get can
@@ -607,17 +653,25 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
       let files = [];
       const orphans = [];
       try { files = readdirSync(root); } catch { return { orphaned, pruned }; }
+      const names = new Set(files);
       for (const f of files) {
+        // A state file whose record is gone.
+        if (f.endsWith(META_SUFFIX)) {
+          const id = f.slice(0, -META_SUFFIX.length);
+          if (TASK_ID_RE.test(id) && !names.has(`${id}.json`)) { try { unlinkSync(join(root, f)); } catch { /* gone */ } }
+          continue;
+        }
         if (!f.endsWith(".json")) continue;
         const id = f.slice(0, -5);
         if (!TASK_ID_RE.test(id)) continue;
-        const rec = readJson(join(root, f));
-        if (!rec || !rec.taskId) { try { unlinkSync(join(root, f)); } catch { /* gone */ } continue; }
-        if (expired(rec)) { forgetResultSize(id); try { unlinkSync(join(root, f)); pruned++; } catch { /* gone */ } continue; }
-        // The size a read of it reserves (the record is in hand: an older
-        // one with no stored size is measured).
-        noteResultSize(rec.taskId, storedResultBytesOf(rec) ?? (rec.status === "completed" ? jsonBytesOf(rec.result ?? null) : 0));
-        if (rec.status === "working" && rec.owner !== bootId && !runs.has(rec.taskId)) {
+        // The record's state, never its result (readMeta).
+        const meta = readMeta(id);
+        if (!meta || !meta.taskId) { unlinkRecord(id); continue; }
+        if (expired(meta)) { forgetResultSize(id); unlinkRecord(id); pruned++; continue; }
+        // The size a read of it reserves (an older record's is measured once, by readMeta).
+        noteResultSize(meta.taskId, storedResultBytesOf(meta) ?? 0);
+        const rec = meta.status === "working" && meta.owner !== bootId && !runs.has(meta.taskId) ? read(id) : null; // a working record holds no result
+        if (rec && rec.status === "working") {
           // The run died with its process: failed, rather than a handle that
           // polls forever. Whether its payment settled first is read from the
           // sales ledger (orphanSale); until it answers, the words claim
@@ -640,7 +694,7 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
       try { files = readdirSync(root); } catch { return n; }
       for (const f of files) {
         if (!f.endsWith(".json")) continue;
-        const rec = readJson(join(root, f));
+        const rec = readMeta(f.slice(0, -5));
         if (rec && rec.status === "working" && !expired(rec)) n++;
       }
       return n;
@@ -668,16 +722,21 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
       // here, and the catch covers the file being gone either way.
       if (expired(rec)) {
         // The record's own id (48 hex characters, matched by read()) names the
-        // file, and the resolved path must still sit under the store root.
-        const p = resolve(recPath(rec.taskId));
-        if (p.startsWith(resolve(root) + sep)) { try { unlinkSync(p); } catch { /* gone */ } }
+        // files, and each resolved path must still sit under the store root.
+        unlinkRecord(rec.taskId);
         return "expired";
       }
       return rec.removed ? "expired" : rec;
     }
-    /** As get, without the result: a caller that needs the record's state,
-     *  not its answer (tasks/cancel, a replayed call's link). */
-    const getMeta = (id) => withoutResult(get(id));
+    /** As get, without the result, which is never read: a caller that needs
+     *  the record's state, not its answer (tasks/cancel, a replayed call's
+     *  link). */
+    function getMeta(id) {
+      const rec = readMeta(String(id || ""));
+      if (!rec || !servedHere(rec)) return null;
+      if (expired(rec)) { unlinkRecord(rec.taskId); return "expired"; }
+      return rec.removed ? "expired" : rec;
+    }
     /** The bytes a read of the record's result takes, before it is read: the
      *  size this store knows, else the file's own size (the record whole, so
      *  never less than its result); 0 when there is no file. */
@@ -691,10 +750,13 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
     /** Terminal transition. A terminal task NEVER transitions again (spec), so a
      *  late-arriving result can not overwrite a cancellation. */
     function settle(id, { status, result, error, statusMessage, receipt, priceUsd, onLost = null } = {}) {
-      const rec = read(id);
-      if (!rec) return false;
+      // A terminal record never changes: its state says so without its result.
+      const meta = readMeta(String(id || ""));
+      if (!meta) return false;
       runs.delete(id);
-      if (isTerminal(rec.status)) return false;
+      if (isTerminal(meta.status)) return false;
+      const rec = read(id);
+      if (!rec || isTerminal(rec.status)) return false;
       const t = transition(rec, { status, result, error, statusMessage });
       if (status === "completed") {
         const retained = t.fits && write(rec);
@@ -712,7 +774,8 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
     /** Delete a finished record's content now: its id then reads "expired".
      *  Answers "removed", "working" (nothing to delete yet) or null (unknown). */
     function remove(id) {
-      const rec = get(id);
+      // The state alone: the result is one of the fields removed.
+      const rec = getMeta(id);
       if (!rec || rec === "expired") return rec ? "removed" : null;
       if (!isTerminal(rec.status)) return "working";
       for (const k of REMOVED_FIELDS) delete rec[k];
@@ -727,6 +790,9 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
     /** Progress on a working record (stage, steps, fraction); false when it
      *  is unknown or already terminal. Advisory: never a state transition. */
     function update(id, patch) {
+      // Only a working record takes progress, and it holds no result.
+      const meta = readMeta(String(id || ""));
+      if (!meta || meta.status !== "working") return false;
       const rec = read(id);
       if (!applyProgress(rec, patch)) return false;
       return write(rec);
@@ -740,13 +806,16 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
      *  the settle call itself is in flight, it is charged and that charge is
      *  owed in the refund ledger. */
     function cancel(id) {
-      const rec = read(id);
-      if (!rec) return false;
+      // The state first: a finished record's result is never read here.
+      const meta = readMeta(String(id || ""));
+      if (!meta) return false;
       const ctl = runs.get(id);
       if (ctl) { try { ctl.abort(); } catch { /* already aborted */ } }
       runs.delete(id);
       noticeForget(id);
-      if (isTerminal(rec.status)) return true;   // ack anyway; terminal states are immutable
+      if (isTerminal(meta.status)) return true;   // ack anyway; terminal states are immutable
+      const rec = read(id);                         // working: no result
+      if (!rec || isTerminal(rec.status)) return true;
       rec.status = "cancelled";
       // The paid request has already cleared the paywall. Cancelling closes its
       // loopback, and a request closed before its first byte is not settled
@@ -765,9 +834,11 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
       create, get, remove, complete, fail, cancel, settle, sweep, update,
       activeCount, atCapacity, isRunning: (id) => runs.has(id), resultBytesHint, largestResultBytes, getMeta, resultSizeOf,
       orphansChecked: () => orphansChecked,
+      /** How many state reads came from a state file, and how many read the record and wrote one. */
+      metaStats: () => ({ reads: metaReads, rebuilds: metaRebuilds }),
       backend: "file", ready: () => Promise.resolve(), close: () => {},
       bootId, TTL_MS, POLL_MS, RUN_TIMEOUT_MS, MAX_ACTIVE, MAX_RESULT_BYTES, dir: root,
-      _reset() { runs.clear(); try { for (const f of readdirSync(root)) if (f.endsWith(".json")) unlinkSync(join(root, f)); } catch { /* nothing to clear */ } },
+      _reset() { runs.clear(); try { for (const f of readdirSync(root)) if (f.endsWith(".json") || f.endsWith(META_SUFFIX)) unlinkSync(join(root, f)); } catch { /* nothing to clear */ } },
     };
   }
 

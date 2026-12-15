@@ -779,27 +779,155 @@ for (const r of ups) r();
   ok(fs2.resultSizeOf("d".repeat(48)) === 0, "and an id with no record is 0");
   const meta = fs2.getMeta(t.taskId);
   ok(meta?.status === "completed" && !("result" in meta) && fs2.get(t.taskId)?.result?.video?.base64?.length === 2 * MB, "getMeta answers the record's state without its result");
+  // The file store keeps a record's state apart from its result (`<id>.meta`):
+  // a state read parses that small file, never the result. Before: getMeta
+  // was get() with the result dropped after, so tasks/cancel, tasks/update
+  // and a credits replay's link each parsed the whole record (a 60 MB record:
+  // 40 ms of the loop per read).
+  {
+    const { readdirSync, unlinkSync, writeFileSync, readFileSync, utimesSync } = await import("node:fs");
+    const mdir = join(dir, "state-files");
+    const m1 = createTaskStore({ dir: mdir, label: "async-jobs", origin: ORIGIN, log: () => {}, onChargedFailure: async () => true });
+    const big = m1.create({ slug: "v1-videos" });
+    m1.complete(big.taskId, { video: { base64: "S".repeat(8 * MB) } });
+    const work = m1.create({ slug: "v1-videos" });
+    const gone = m1.create({ slug: "v1-videos" });
+    m1.complete(gone.taskId, { video: { base64: "G".repeat(2 * MB) } });
+    ok(readdirSync(mdir).filter((f) => f.endsWith(".meta")).length === 3, "each record has its state file beside it");
+    const m2 = createTaskStore({ dir: mdir, label: "async-jobs", origin: ORIGIN, log: () => {}, onChargedFailure: async () => true }); // after a restart: nothing cached
+    const parse0 = JSON.parse;
+    let longest = 0;
+    const spy = (fn) => { longest = 0; JSON.parse = function (text, ...rest) { longest = Math.max(longest, String(text).length); return parse0.call(JSON, text, ...rest); }; try { return fn(); } finally { JSON.parse = parse0; } };
+    const st0 = m2.metaStats();
+    const gm = spy(() => m2.getMeta(big.taskId));
+    ok(gm?.status === "completed" && !("result" in gm) && gm.resultBytes >= 8 * MB && longest < 64 * 1024, `getMeta of a finished 8 MB record reads its state file, never the record (largest parse ${longest} characters)`);
+    ok(spy(() => m2.cancel(big.taskId)) === true && longest < 64 * 1024 && m2.get(big.taskId)?.status === "completed", `tasks/cancel of it acks from its state, never parsing its result (largest parse ${longest})`);
+    ok(spy(() => m2.update(big.taskId, { stage: "x" })) === false && longest < 64 * 1024, `tasks/update of it is refused from its state, never parsing its result (largest parse ${longest})`);
+    ok(spy(() => m2.settle(big.taskId, { status: "failed" })) === false && longest < 64 * 1024, `a late settle of it is refused from its state (largest parse ${longest})`);
+    ok(spy(() => m2.activeCount()) === 1 && longest < 64 * 1024, `the live count reads states only (largest parse ${longest})`);
+    ok(spy(() => m2.sweep()) && longest < 64 * 1024, `a sweep reads states only (largest parse ${longest})`);
+    ok(spy(() => m2.remove(gone.taskId)) === "removed" && longest < 64 * 1024 && m2.get(gone.taskId) === "expired", `an early removal reads the state only, and the record then reads expired (largest parse ${longest})`);
+    const st1 = m2.metaStats();
+    ok(st1.reads > st0.reads && st1.rebuilds === st0.rebuilds, `every one of those came from a state file (${st1.reads - st0.reads} state reads, ${st1.rebuilds - st0.rebuilds} record reads)`);
+    ok(spy(() => m2.update(work.taskId, { stage: "rendering" })) === true && m2.getMeta(work.taskId)?.stage === "rendering", "control: a working record takes progress, and its state says so");
+    ok(m2.cancel(work.taskId) === true && m2.getMeta(work.taskId)?.status === "cancelled" && m2.get(work.taskId)?.status === "cancelled", "control: a working record is canceled, in its record and its state");
+    // A record from before state files: read once, then its state is kept.
+    unlinkSync(join(mdir, `${big.taskId}.meta`));
+    const legacy = spy(() => m2.getMeta(big.taskId));
+    const firstParse = longest;
+    const again = spy(() => m2.getMeta(big.taskId));
+    ok(legacy?.status === "completed" && firstParse >= 8 * MB && again?.status === "completed" && longest < 64 * 1024 && readdirSync(mdir).includes(`${big.taskId}.meta`), `a record with no state file is read whole once (${firstParse} characters), and gains one: the next read parses ${longest}`);
+    // A state file older than its record (a write cut between the two), even
+    // one that names the record's size: not read.
+    const recFile = join(mdir, `${big.taskId}.json`);
+    const text = readFileSync(recFile, "utf8");
+    const same = text.replace('"slug":"v1-videos"', '"slug":"v1-videox"'); // the same size
+    writeFileSync(recFile, same, { mode: 0o600 });
+    const past = new Date(Date.now() - 60_000);
+    utimesSync(join(mdir, `${big.taskId}.meta`), past, past);
+    const rb0 = m2.metaStats().rebuilds;
+    ok(same.length === text.length && m2.getMeta(big.taskId)?.slug === "v1-videox" && m2.metaStats().rebuilds === rb0 + 1, "a state file older than its record is not read, even at the record's size: the record is, and its state rewritten");
+    // A state file that names another size of record: not read.
+    const metaFile = join(mdir, `${big.taskId}.meta`);
+    const mf = JSON.parse(readFileSync(metaFile, "utf8"));
+    writeFileSync(metaFile, JSON.stringify({ ...mf, recordBytes: mf.recordBytes + 1, meta: { ...mf.meta, status: "working" } }), { mode: 0o600 });
+    ok(m2.getMeta(big.taskId)?.status === "completed", "a state file that names another record size is not read");
+    // A state file whose record is gone is swept.
+    unlinkSync(recFile);
+    m2.sweep();
+    ok(!readdirSync(mdir).includes(`${big.taskId}.meta`) && m2.getMeta(big.taskId) === null, "a state file whose record is gone is removed by the sweep");
+  }
   // A load that never returns.
   const db = createReadBudget({ maxBytes: 512 * MB, loadDeadlineMs: 150 });
   const stuck = readHold(db, { id: "job:stuck", who: ["ip:10.6.0.1"] });
   ok(stuck.reserve(null, P) && db.view().heldBytes === P, "a read of a record whose store hangs holds its provisional size");
-  const e = await stuck.load(() => new Promise(() => {})).then(() => null, (x) => x);
-  ok(e?.loadTimedOut === true && db.view().loading === 0 && db.view().loadsTimedOut === 1, "the load is given up at its deadline and leaves the in-flight loads");
+  let finish, stuckLoads = 0;
+  const hang = () => { stuckLoads++; return new Promise((r) => { finish = r; }); };
+  const e = await stuck.load(hang).then(() => null, (x) => x);
+  ok(e?.loadTimedOut === true && db.view().loadsTimedOut === 1, "its read is answered busy at the deadline");
   stuck.release();
-  ok(db.view().heldBytes === 0, "and its read gives its hold back");
+  ok(db.view().loading === 1 && db.view().heldBytes === P && db.view().loadsPinned === 1, `the store read itself is still running, so the load stays in flight and the job's hold stays held (${Math.round(db.view().heldBytes / MB)} MB, ${db.view().loading} load)`);
+  const again = readHold(db, { id: "job:stuck", who: ["ip:10.6.9.1"] });
+  ok(again.reserve(null, P) && db.view().heldBytes === P, "a new read of that job joins its hold: nothing more is held");
+  // At once: settled before half the deadline has passed.
+  const joined = await Promise.race([again.load(hang).then(() => "loaded", (x) => (x?.loadTimedOut ? "busy" : "error")), new Promise((r) => setTimeout(() => r("waited"), 75))]);
+  again.release();
+  ok(joined === "busy" && stuckLoads === 1, `and joins the running read, answered busy at once: no second read starts (${joined}, ${stuckLoads} store read)`);
+  finish({ status: "completed", result: { v: "x".repeat(2 * MB) } });
+  await waitUntil(() => db.view().loading === 0 && db.view().heldBytes === 0, { deadlineMs: 3_000, stepMs: 10 });
+  ok(db.view().loading === 0 && db.view().heldBytes === 0 && db.view().jobs === 0, "once the store read settles, its late answer is dropped and the hold given back");
+  const later = readHold(db, { id: "job:stuck", who: ["ip:10.6.0.1"] });
+  ok(later.reserve(0, P) && (await later.load(() => { stuckLoads++; return "fresh"; })) === "fresh" && stuckLoads === 2, "control: a read after it settled loads the record afresh");
+  later.release();
   const express = (await import("express")).default;
   const { createAsyncJobs } = await import("../src/async-jobs.js");
-  const jobs = createAsyncJobs({ port: 1, store: { get: () => new Promise(() => {}), resultBytesHint: () => null }, asyncRouteOf: () => null, readBudget: db, log: () => {} });
+  let finishHttp, httpLoads = 0;
+  const jobs = createAsyncJobs({ port: 1, store: { get: () => { httpLoads++; return new Promise((r) => { finishHttp = r; }); }, resultBytesHint: () => null }, asyncRouteOf: () => null, readBudget: db, log: () => {} });
   const app = express();
   app.get("/api/jobs/:id", jobs.statusHandler);
   const server = app.listen(0, "127.0.0.1");
   await new Promise((r) => server.once("listening", r));
   try {
-    const r = await fetch(`http://127.0.0.1:${server.address().port}/api/jobs/${"c".repeat(48)}`);
+    const url = `http://127.0.0.1:${server.address().port}/api/jobs/${"c".repeat(48)}`;
+    const r = await fetch(url);
     const body = await r.json();
     ok(r.status === 503 && body.error === "job_read_busy" && r.headers.get("retry-after") === "5", `a poll whose store read never returns answers 503 with Retry-After at the deadline (${r.status} ${body.error})`);
-    await waitUntil(() => db.view().heldBytes === 0, { deadlineMs: 3_000, stepMs: 20 });
-    ok(db.view().heldBytes === 0 && db.view().loading === 0, "and holds nothing after");
+    const r2 = await fetch(url);
+    ok(r2.status === 503 && httpLoads === 1 && db.view().heldBytes === P, `a second poll joins the running read and answers busy: one store read, one hold (${httpLoads} reads, ${Math.round(db.view().heldBytes / MB)} MB)`);
+    finishHttp(null);
+    await waitUntil(() => db.view().heldBytes === 0 && db.view().loading === 0, { deadlineMs: 3_000, stepMs: 20 });
+    ok(db.view().heldBytes === 0 && db.view().loading === 0, "and holds nothing once the read settles");
+  } finally { server.close(); }
+}
+
+// ---- 7b7. a job that finishes between its size read and its load -----------------
+// The size read says a job is still working (no result, nothing to hold), and
+// the job finishes before its record is loaded: the load reads a finished
+// large result with no hold. Its size is held as soon as it is read, against
+// the budget and the caller's share, before anything is kept or sent: a poll
+// the budget or the share cannot hold answers 503 with Retry-After and keeps
+// nothing. Control: with room, the poll is answered, holding the result's size.
+{
+  const { createReadBudget } = await import("../src/job-read-budget.js");
+  const express = (await import("express")).default;
+  const { createAsyncJobs } = await import("../src/async-jobs.js");
+  const MB = 1024 * 1024;
+  const at = Date.now();
+  const id = "e".repeat(48);
+  const done = { taskId: id, status: "completed", slug: "v1-videos", createdAt: new Date(at).toISOString(), lastUpdatedAt: new Date(at).toISOString(), createdAtMs: at, ttlMs: 3600e3, result: { video: { base64: "R".repeat(20 * MB) } } };
+  const budget = createReadBudget({ maxBytes: 64 * MB }); // a share of 16 MB
+  const opened = [];
+  const open0 = budget.open;
+  budget.open = (hid, who, n) => { const e = open0(hid, who, n); opened.push({ n, keys: e?.keys || null, ok: Boolean(e) }); return e; };
+  let loads = 0, heldAtLoad = -1;
+  // Its size read: working (0). Its load: finished.
+  const store = { resultBytesHint: () => null, resultSizeOf: async () => 0, get: async () => { loads++; heldAtLoad = budget.view().heldBytes; return done; } };
+  const jobs = createAsyncJobs({ port: 1, store, asyncRouteOf: () => null, readBudget: budget, log: () => {} });
+  const app = express();
+  app.get("/api/jobs/:id", jobs.statusHandler);
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise((r) => server.once("listening", r));
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/api/jobs/${id}`;
+    const ctl = await fetch(url);
+    const cj = await ctl.json();
+    const first = opened.at(-1);
+    ok(ctl.status === 200 && cj.result?.video?.base64?.length === 20 * MB && heldAtLoad === 0 && first?.ok && first.n >= 20 * MB, `control: a poll whose size read said working loads with no hold, then holds the finished result's size before it answers (${Math.round((first?.n || 0) / MB)} MB, held at load ${heldAtLoad})`);
+    const keys = first?.keys || [];
+    await waitUntil(() => budget.view().heldBytes === 0, { deadlineMs: 3_000, stepMs: 20 });
+    // The budget: spent by others.
+    const hog = budget.take(10_000 * MB);
+    const busy1 = await fetch(url);
+    const b1 = await busy1.json();
+    hog();
+    ok(busy1.status === 503 && busy1.headers.get("retry-after") === "5" && b1.error === "job_read_busy" && !("result" in b1), `with the budget spent, that poll is refused once its record is read: 503 with Retry-After, no result sent (${busy1.status})`);
+    // The share: the same caller already holds most of it.
+    const mine = budget.open("job:mine", keys, 15 * MB);
+    const busy2 = await fetch(url);
+    const b2 = await busy2.json();
+    ok(mine && busy2.status === 503 && busy2.headers.get("retry-after") === "5" && b2.error === "job_read_busy" && budget.view().busyShare >= 1, `with its caller's share held (${keys.join(" ")}: 15 of 16 MB), that poll is refused for its share: 503 with Retry-After, no result sent`);
+    budget.leave(mine);
+    ok(budget.view().heldBytes === 0 && budget.view().jobs === 0, "and neither refused poll keeps its record or a hold");
   } finally { server.close(); }
 }
 
