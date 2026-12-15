@@ -547,14 +547,12 @@ const SQL_V1_LEAN_TEXT = "Integer columns of 64 bits or wider (counts, sums of i
 // The payments final before the call, as an uncharged answer's exception: a
 // Tempo push, and a Lightning payment while a Lightning wire is on (the rail
 // pays before the run and offers every priced route of these tools).
-const SQL_PREPAID_OWED = lightningAnyEnabled()
-  ? "(a Tempo push or Lightning payment is final before the call and is booked as owed)"
-  : "(a Tempo push payment is final before the call and is booked as owed)";
+const SQL_OR_LIGHTNING = lightningAnyEnabled() ? " or Lightning" : "";
 // What the v2 routes do differently, in the words both descriptions use.
 const SQL_V2_NUMBERS = "Integer columns the query service types as integers (counts, sums of integers, block numbers) come back as JSON numbers, named in integerColumns; a column holding any value too large for an exact JSON number (past 2^53-1) comes back as exact text in every row and is named in integersAsText. Columns the service types as text, such as value, transaction hashes and addresses, stay text.";
 // How the v2 routes learn the column types (the query service answers rows
 // only), in the words the descriptions use.
-const SQL_V2_TYPE_READ = `The query service sends rows without column types, so when a row holds integer-looking text one more query inside the call's query budget reads them without reading any rows; a WITH query or a query with a subquery serves the rows as sent with columnTypesRead false. A failed or timed-out type read answers 503 with Retry-After and is not charged ${SQL_PREPAID_OWED}.`;
+const SQL_V2_TYPE_READ = `The query service sends rows without column types, so when a row holds integer-looking text one more query inside the call's query budget reads them without reading any rows; a WITH query or a query with a subquery serves the rows as sent with columnTypesRead false. A failed or timed-out type read answers 503 with Retry-After and is not charged (a Tempo push${SQL_OR_LIGHTNING} payment is final before the call and is booked as owed).`;
 // onchain-sql-v2's own exception (the lean tier always holds its one type
 // read): a call that spent its query budget has no query left for one.
 const SQL_V2_BUDGET_EXCEPTION = "A call that uses its whole query budget, such as a solana.instructions day walk, may return integer columns as text with columnTypesRead false.";
@@ -565,7 +563,7 @@ const SQL_WINDOW_SENTENCE = `A plain row select on solana.instructions over more
 // What a day-by-day read is charged, stated wherever a buyer reads before buying.
 // The page's short form of the rule (the full one is in the description).
 export const SQL_WALK_CHARGE_SHORT = "A walk that ends early owes back the days it did not read (unreadShare, owedUsd).";
-export const SQL_WALK_CHARGE = `A walk that read at least one day is a served answer, also when it holds no rows. ${unreadShareRule("days")} A walk that read no day answers 422 and is not charged ${SQL_PREPAID_OWED}.`;
+export const SQL_WALK_CHARGE = `A walk that read at least one day is a served answer, also when it holds no rows. ${unreadShareRule("days")} A walk that read no day answers 422 and is not charged (a Tempo push${SQL_OR_LIGHTNING} payment is final before the call and is booked as owed).`;
 // The budget also carries how the call's sends are paced: `own` (this
 // server's own read) and `callerGone` (the buyer's connection closed before
 // any byte of the answer).
