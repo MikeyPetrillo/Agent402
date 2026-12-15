@@ -51,6 +51,16 @@ const NAME = /^([0-9a-f]{64})-(\d{1,16})\.json$/;
 const idOf = (key) => createHash("sha256").update(`idem-large\n${String(key)}`).digest("hex");
 const digestOf = (text) => createHash("sha256").update(text).digest("hex");
 
+// The stores this process built, newest last (one in production): the
+// operator's perf view reads their counts (largeAnswerCounts), so a refusal
+// for disk or memory, a busy read and a missing file are seen, not only kept.
+const LIVE = new Set();
+/** Counts and bytes of the newest large-answer store this process built, or null (/__operator/perf.json). */
+export function largeAnswerCounts() {
+  const last = [...LIVE].at(-1);
+  return last ? last.largeAnswers() : null;
+}
+
 /**
  * Wrap a replay store so answers past the inline bound are kept by reference.
  * Every other method passes through unchanged.
@@ -97,7 +107,7 @@ export function withLargeAnswers(store, {
   const take = (n) => { if (held + n > memoryMaxBytes && held > 0) return false; held += n; return true; };
   const give = (n) => { held = Math.max(0, held - n); };
 
-  return {
+  const wrapped = {
     ...store,
     kind: store.kind,
     local: store.local,
@@ -151,6 +161,8 @@ export function withLargeAnswers(store, {
     },
     /** Counts and bytes (operator view and tests). */
     largeAnswers() { return { ...counts, files: files.size, diskBytes, heldBytes: held, diskMaxBytes, memoryMaxBytes, maxBytes, inlineMaxBytes }; },
-    stop() { clearInterval(timer); store.stop?.(); },
+    stop() { clearInterval(timer); LIVE.delete(wrapped); store.stop?.(); },
   };
+  LIVE.add(wrapped);
+  return wrapped;
 }

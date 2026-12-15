@@ -278,8 +278,12 @@ const OLD_RANKING = [
   "ranked by match score, then health, then how many distinct buyers pay the seller, then price, then the curated flag",
   "Healthier sellers also break ties at equal match score and price, so flaky-but-cheap sellers lose to reliable ones.",
   "How the router ranks sellers. When a route buys from an outside seller for you, the router ranks the sellers that offer the task.",
+  // /marketplace and the wiki's architecture page, as they read before the 2.28.5 gate.
+  "Candidates are ranked by how well they match, then crawl health, buyers and price; a model can make the final pick (the full rule).",
+  "Rolling health feeds the Smart Order Router, which breaks ties on health rather than price alone and routes around sellers that are down.",
+  "the Smart Order Router (`POST /api/route`) skips sellers whose recent history shows errors, and breaks ties on health, then how many distinct buyers pay the seller, then price, then the curated flag (each result lists the order in `why.tiebreaks`).",
 ];
-const RANKING = /\bthen ordered by\b|\bshortlisted by\b|\branks? the sellers\b|\bproven (?:sellers? )?first\b|\branked by (?:match|health|price)|\bmatch score, then\b|\bat equal match score\b|\bties? breaks? on\b|\btiebreaks? on\b|\bhealth(?:ier)?\b[^.;]{0,30}\bthen\b[^.;]{0,40}\b(?:price|cheap(?:er|est)?)\b|\b(?:in|by) the order above\b/i;
+const RANKING = /\bthen ordered by\b|\bshortlisted by\b|\branks? the sellers\b|\bproven (?:sellers? )?first\b|\branked by (?:match|health|price)|\branked by how well\b[^.;]{0,30}, then\b|\bbreaks? ties?\b|\bmatch score, then\b|\bat equal match score\b|\bties? breaks? on\b|\btiebreaks? on\b|\bhealth(?:ier)?\b[^.;]{0,30}\bthen\b[^.;]{0,40}\b(?:price|cheap(?:er|est)?)\b|\b(?:in|by) the order above\b/i;
 {
   ok(OLD_RANKING.every((t) => RANKING.test(t)), "control: the ranking scan flags every form of the ranking sentence it replaced");
   const { routerChoiceSentence } = await import("../src/routing-proof.js");

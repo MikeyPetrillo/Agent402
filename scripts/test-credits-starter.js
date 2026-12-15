@@ -137,6 +137,31 @@ const T0 = Date.UTC(2026, 11, 14, 1, 0, 0);
   ok((await g.claim({ email: `d${n}@example.com`, ip: "10.98.0.1" })).ok === true, "a claim refused for the day total took no mailbox: it is granted the next day");
 }
 {
+  // The windows /privacy states hold with no later grant: a refused claim
+  // writes what ended, and so does the sweep (no claim at all).
+  const DIGESTS = (b) => ({ addresses: Object.keys(b.addresses || {}).length, networks: Object.keys(b.networks || {}).length, days: Object.keys(b.days || {}) });
+  const store = memStore(); const clock = { t: T0 };
+  const g = createStarterGrants({ store, secret: "s".repeat(32), now: () => clock.t, sweepEveryMs: 0 });
+  await g.claim({ email: "keep@example.com", ip: "198.51.100.60" });
+  clock.t = T0 + 45 * DAY;
+  const refused = await g.claim({ email: "keep@example.com", ip: "203.0.113.60" });
+  const after = DIGESTS(store.body);
+  ok(refused.ok === false && refused.reason === "mailbox" && after.addresses === 0 && after.networks === 0 && after.days.length === 0, `a refused retry 45 days later still drops the address and network digests and the old day row (${JSON.stringify(after)})`);
+  ok(Object.keys(store.body.mailboxes).length === 1, "control: the mailbox digest stays (kept as long as the service runs)");
+
+  const s2 = memStore(); const c2 = { t: T0 };
+  const g2 = createStarterGrants({ store: s2, secret: "s".repeat(32), now: () => c2.t, sweepEveryMs: 0 });
+  await g2.claim({ email: "quiet@example.com", ip: "198.51.100.61" });
+  c2.t = T0 + 2 * 3_600_000;
+  ok((await g2.sweep()) === 0 && DIGESTS(s2.body).addresses === 1 && DIGESTS(s2.body).networks === 1, "control: a sweep the same UTC day removes nothing");
+  c2.t = T0 + DAY;
+  const n1 = await g2.sweep();
+  ok(n1 === 2 && DIGESTS(s2.body).addresses === 1 && DIGESTS(s2.body).networks === 0 && DIGESTS(s2.body).days.length === 0, `the next UTC day the sweep drops the network digest and the day row, with no claim (${n1})`);
+  c2.t = T0 + 31 * DAY;
+  ok((await g2.sweep()) === 1 && DIGESTS(s2.body).addresses === 0, "past 30 days the sweep drops the address digest, with no claim");
+  ok(typeof createStarterGrants({ store: memStore(), secret: "x", sweepEveryMs: 0 }).sweep === "function", "the grants expose the sweep the timer runs");
+}
+{
   // parallel claims for one mailbox: exactly one
   const store = memStore();
   let busy = Promise.resolve();

@@ -761,7 +761,7 @@ import { CRAWL_INTERVAL_MS as REPUTATION_CRAWL_INTERVAL_MS } from "./crawl-caden
 import { partialFields, clampFields } from "./partial-answer.js";
 import { crawlSwitch } from "./crawl-switch.js";
 import { startMppCrawler, registerMppOrigin, validateOriginInput as validateMppOriginInput, mppIndexSnapshot, mppIndexServed, mppSellerForServe } from "./mpp-index.js";
-import { startSellerEye, sellerEyeStatus, sellerEyeReport } from "./seller-eye.js";
+import { startSellerEye, sellerEyeStatus, sellerEyeReport, acknowledgeSellerEye } from "./seller-eye.js";
 import { serveSellerRow } from "./listing-text.js";
 import { sellerNoteJsonMiddleware, sellerNotedAnswer } from "./seller-note.js";
 import { startMppLeaderboard, mppLeaderboardSnapshot } from "./mpp-leaderboard.js";
@@ -4121,6 +4121,16 @@ const OPERATOR_OPEN_ROUTES = new Set(["GET /login", "POST /login", "POST /logout
 app.get("/__operator/seller-eye.json", (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   res.set("Cache-Control", "private, no-store").json(sellerEyeReport());
+});
+// One seller's current findings acknowledged ({"action":"acknowledge",
+// "seller":"<key as the report lists it>","note":"what was checked"}): it
+// leaves the sellerEye word until its findings change.
+app.post("/__operator/seller-eye", express.json({ limit: "4kb" }), (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  res.set("Cache-Control", "private, no-store");
+  if (req.body?.action !== "acknowledge") return res.status(400).json({ error: "action must be acknowledge" });
+  const r = acknowledgeSellerEye(req.body?.seller, req.body?.note);
+  res.status(r.ok ? 200 : 400).json(r);
 });
 app.get("/__operator/followups.json", (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);

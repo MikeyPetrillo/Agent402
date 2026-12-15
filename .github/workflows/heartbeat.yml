@@ -1266,7 +1266,8 @@ jobs:
 
       # The rail watch (src/rail-watch.js): dropped = a configured payment
       # network is out of the offer because no facilitator confirms it now (it
-      # rejoins by itself once one does); unread and unknown never page; ok and
+      # rejoins by itself once one does, except a network this process can take
+      # back only at a restart, which the watch log names); unread and unknown never page; ok and
       # off close. The status Worker runs the same check under the same title.
       - name: Payment rail left the offer
         if: always()

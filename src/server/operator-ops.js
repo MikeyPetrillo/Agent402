@@ -51,6 +51,7 @@ import { priceUsdOf } from "../price-usd.js";
 import { publicNetworks } from "../public-networks.js";
 import { quoteWarmerStatus } from "../tools/databento.js";
 import { receiptStoreCounts } from "../receipt-store.js";
+import { largeAnswerCounts } from "../idempotency-large.js";
 import { svmStructureStatus } from "../svm-structure-check.js";
 import { offerSigningCounts } from "../offer-signing.js";
 import { recentSlowPaidCalls, slowPaidMsFromEnv, slowPaidVerdict } from "../slow-paid-calls.js";
@@ -170,8 +171,9 @@ app.get("/__operator/perf.json", (req, res) => {
     // the Solana facilitator split's health (null when it is not configured);
     // the Solana structure check's mode and counts;
     // the offer signer's cache hits, signatures, skips, failures
-    // and cache size (counts only, never a key).
-    receiptStore: receiptStoreCounts(), reputation: reputationStatus(), solanaFacilitatorSplit: svmSplitStatus(), svmStructure: svmStructureStatus(), offerSigning: offerSigningCounts(),
+    // and cache size (counts only, never a key); the large-answer replay
+    // store's kept, read, refused, busy and missing counts and its bytes.
+    receiptStore: receiptStoreCounts(), largeAnswers: largeAnswerCounts(), reputation: reputationStatus(), solanaFacilitatorSplit: svmSplitStatus(), svmStructure: svmStructureStatus(), offerSigning: offerSigningCounts(),
     routes: routeTimings({ top: Math.min(200, parseInt(req.query.top, 10) || 40), minSamples: Math.max(1, parseInt(req.query.min, 10) || 5) }) });
 });
 // One short CPU-profile window on demand (stall attribution without the

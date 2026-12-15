@@ -200,7 +200,7 @@ export const STATUS_WORD_LEGEND = Object.freeze({
   widespread: "Many listings broke at once, which points at our code; we are looking at it.",
   relayer: "Our own relayer settles in place of the usual settler for now.",
   "by-order": "Some payment options are left out of a full payment challenge in our stated order; every other way to pay is offered and the network lists mark the ones left out.",
-  dropped: "Something configured is left out for now because what it depends on does not confirm it; it is checked again on a schedule and returns once confirmed.",
+  dropped: "Something configured is left out for now because what it depends on does not confirm it; it is checked again on a schedule and returns once confirmed, or at the next restart where only a restart can bring it back.",
   unread: "The last scheduled check could reach none of the services it reads, so nothing was changed.",
   "tail-cut": "A full payment challenge leaves out options past our stated order; we are looking at it, and the network lists mark the ones left out.",
   withheld: "Some payment options switched on here are left off some routes' payment challenges to keep the challenge small; every other way to pay is offered.",
@@ -222,7 +222,7 @@ export const FIELD_WORD_LEGEND = Object.freeze({
   }),
   railWatch: Object.freeze({
     ok: "Every configured payment network is offered, and its settlers are checked again on a schedule.",
-    dropped: "A configured payment network is left out of the offer because no settler confirms it now; it rejoins once one does, with no restart.",
+    dropped: "A configured payment network is left out of the offer because no settler confirms it now, or because this process can take it back only at its next restart; it rejoins once a settler confirms it, or at that restart.",
     unread: "The last scheduled check of the settlers could reach none of them, so the offer was left as it was.",
   }),
   acceptsWithheld: Object.freeze({

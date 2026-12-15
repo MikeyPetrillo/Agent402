@@ -57,7 +57,7 @@
   // or a subject someone typed (a monitor link's ?target=). A bearer path
   // (every section of src/bearer-paths.js: report, answer, alert, follow-up,
   // manage and digest links) keeps its section and redacts the rest.
-  var BEARER_PATH = /^\/(r|m|reports\/public|answers|alerts|followups|credits\/thanks|credits\/low-balance|credits\/account\/verify|notify\/stop|monitors\/manage|monitors\/thanks|digest|__operator)(\/|$)/i;
+  var BEARER_PATH = /^\/(r|m|reports\/public|answers|alerts(?=\/)|followups|credits\/thanks|credits\/low-balance|credits\/account\/verify|notify\/stop|monitors\/manage|monitors\/thanks|digest|__operator)(\/|$)/i;
   var URL_KEY = /(url|referrer|pathname)$/i;
   function clean(v) {
     if (typeof v !== "string" || !v) return v;

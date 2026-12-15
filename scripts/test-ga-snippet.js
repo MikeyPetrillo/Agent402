@@ -20,7 +20,12 @@ ok(!/<script src="https?:/.test(home), "the page itself carries no third-party s
 for (const p of ["/r/cs_abc", "/m/xyz", "/reports/public/rp_1", "/alerts/confirm", "/followups/stop", "/credits/thanks", "/monitors/manage", "/monitors/thanks", "/digest/confirm"]) {
   ok(gaSnippet(`${B}${p}`) === "", `no GA on the bearer-link page ${p}`);
 }
-for (const p of ["/reports", "/marketplace", "/tools/hash", "/revenue", "/privacy"]) ok(gaSnippet(`${B}${p}`) !== "", `GA on the public page ${p}`);
+for (const p of ["/reports", "/marketplace", "/tools/hash", "/revenue", "/privacy", "/alerts", "/alerts?kind=price"]) ok(gaSnippet(`${B}${p}`) !== "", `GA on the public page ${p}`);
+{
+  // /alerts is a public page; only the signed links under it are bearer pages.
+  const { BEARER_PAGE_PATH } = await import("../src/bearer-paths.js");
+  ok(!BEARER_PAGE_PATH.test("/alerts") && !BEARER_PAGE_PATH.test("/alertsfoo") && BEARER_PAGE_PATH.test("/alerts/confirm") && BEARER_PAGE_PATH.test("/ALERTS/unsubscribe") && BEARER_PAGE_PATH.test("/alerts/"), "the bearer pattern takes the links under /alerts, never the /alerts page");
+}
 delete process.env.GA_MEASUREMENT_ID;
 
 {

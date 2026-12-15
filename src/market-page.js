@@ -83,6 +83,7 @@ import { crawlIntervalLabel, discoveryIntervalLabel } from "./crawl-cadence.js";
 import { repoUrl } from "./repo-link.js";
 import { publicIndexChains, PUBLIC_INDEX_ANCHOR } from "./facilitator-public-index.js";
 import { BASE_NO_GAS_SENTENCE } from "./base-no-gas.js";
+import { routerChoiceSentence } from "./routing-proof.js";
 
 // A human page names an outside seller as it wrote its name (escaped), from
 // the seller-provided envelope; the agent-facing JSON's displayName is the
@@ -1637,10 +1638,10 @@ function* marketPageAllSteps(baseUrl, { snapshot, leaderboardSnap, economySnap, 
     <div style="padding:var(--sp-5);background:var(--card);">
       <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:var(--sp-3h);">$ GET /api/route</div>
       <h2 style="font-weight:700;font-size:var(--fs-xl);margin:0 0 var(--sp-3h);color:var(--ink);">Route a task instead</h2>
-      <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-4);">Describe the task and the Smart Order Router resolves it to a tool - from this index, ours or anyone else's - then runs it. Candidates are ranked by how well they match, then crawl health, buyers and price; a model can make the final pick (<a href="/guides/smart-order-router" style="color:var(--muted);">the full rule</a>). It buys from external sellers and resells the result to you.</p>
+      <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-4);">Describe the task and the Smart Order Router resolves it to a tool - from this index, ours or anyone else's - then runs it. ${esc(routerChoiceSentence())} It buys from external sellers and resells the result to you.</p>
       ${codeBlock(`<span style="color:var(--on-panel-faint);"># free to resolve; running a result costs the router price in its executeVia
 </span>curl 'https://agent402.tools/api/route?q=ocr+an+image'`, { name: "the route call", html: true, wrap: true, style: "margin:0 0 var(--sp-3h)" })}
-      <a href="/guides/smart-order-router" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1.5px solid var(--accent);padding:var(--sp-1) 0 var(--sp-0h);margin-top:-6px;">how the router ranks →</a>
+      <a href="/guides/smart-order-router" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1.5px solid var(--accent);padding:var(--sp-1) 0 var(--sp-0h);margin-top:-6px;">how the router works →</a>
     </div>
     <div style="padding:var(--sp-5);background:var(--card);">
       <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:var(--sp-3h);">$ GET /api/index</div>
@@ -1649,7 +1650,7 @@ function* marketPageAllSteps(baseUrl, { snapshot, leaderboardSnap, economySnap, 
         "Discovery: the x402 Bazaar discovery listing plus our own crawler, plus anyone who self-registers at POST /api/index/register.",
         "We read each seller's manifest for its tools, routes and prices, and its live 402 challenge for the chains it accepts.",
         `A probe ${crawlIntervalLabel()} records whether the manifest and challenge still respond. Probes are never paid calls.`,
-        "Rolling health feeds the Smart Order Router, which breaks ties on health rather than price alone and routes around sellers that are down.",
+        "Rolling health feeds the Smart Order Router, which routes around sellers that are down.",
       ].map((body_, i) => `<div style="display:grid;grid-template-columns:26px 1fr;gap:var(--sp-3);padding:var(--sp-3) 0;border-bottom:1px solid var(--hairline);"><span style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);">${String(i + 1).padStart(2, "0")}</span><span style="font-size:var(--fs-md);line-height:1.55;color:var(--muted);">${esc(body_)}</span></div>`).join("")}</div>
       <p style="font-size:var(--fs-sm);line-height:1.6;color:var(--faint);margin:var(--sp-3h) 0 0;">No editorial gate and no pay-for-placement. A row can be corrected or withdrawn on request (see below), and a seller that stops answering is marked unreachable.</p>
     </div>

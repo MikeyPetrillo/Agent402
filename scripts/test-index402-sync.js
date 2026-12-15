@@ -475,11 +475,15 @@ const offTool = [...published.tools].find((t) => !retiredEntryFor(`/api/${t}`) &
 const offPack = [...published.packs].find((p) => !retiredEntryFor(`/api/skill/${p}`) && !liveSet.has(`/api/skill/${p}`));
 const STALE = "Agent402 pay-per-call tool. Part of a 500+ catalog over x402 on 12 chains, or free via proof-of-work.";
 const cleanupListings = [
-  { id: "r1", url: `https://agent402.tools/api/${retiredTool}`, protocol: "x402", source: "bazaar", price_usd: 0.01 },
-  { id: "r2", url: `https://agent402.tools${retiredRoute[1].route}`, protocol: "x402", source: "bazaar", price_usd: 0.02 },
-  { id: "r3", url: `https://agent402.tools/api/skill/${retiredPack}`, protocol: "x402", source: "bazaar", price_usd: null },
-  { id: "o1", url: `https://agent402.tools/api/${offTool}`, protocol: "x402", source: "bazaar", price_usd: 0.03, description: STALE },
-  { id: "o2", url: `https://agent402.tools/api/skill/${offPack}`, protocol: "x402", source: "bazaar", price_usd: 0.04 },
+  { id: "r1", url: `https://agent402.tools/api/${retiredTool}`, protocol: "MPP", source: "self-registered", price_usd: 0.01 },
+  { id: "r2", url: `https://agent402.tools${retiredRoute[1].route}`, protocol: "MPP", source: "self-registered", price_usd: 0.02 },
+  { id: "r3", url: `https://agent402.tools/api/skill/${retiredPack}`, protocol: "MPP", source: "self-registered", price_usd: null },
+  { id: "o1", url: `https://agent402.tools/api/${offTool}`, protocol: "MPP", source: "self-registered", price_usd: 0.03, description: STALE },
+  { id: "o2", url: `https://agent402.tools/api/skill/${offPack}`, protocol: "MPP", source: "self-registered", price_usd: 0.04 },
+  // The index's own imported copies of the same retired and unlisted routes: never ours to remove.
+  { id: "i1", url: `https://agent402.tools/api/${retiredTool}`, protocol: "x402", source: "bazaar", price_usd: 0.01 },
+  { id: "i2", url: `https://agent402.tools/api/skill/${retiredPack}`, protocol: "x402", source: "bazaar", price_usd: null },
+  { id: "i3", url: `https://agent402.tools/api/${offTool}`, protocol: "x402", source: "bazaar", price_usd: 0.03 },
   { id: "d1", url: "https://agent402.tools/api/hold-me", protocol: "MPP", source: "self-registered", price_usd: 0.02, name: "Agent402 hold-me (MPP) (x402)", description: STALE },
   { id: "d2", url: "https://agent402.tools/api/t1", protocol: "x402", source: "bazaar", price_usd: 0.001, name: "Agent402 t1", description: "Fine text with no count." },
   { id: "k1", url: "https://agent402.tools/mcp", protocol: "x402", source: "bazaar", price_usd: 0.01 },
@@ -492,13 +496,14 @@ const cleanupListings = [
 {
   ok(!!retiredTool && !!retiredRoute && !!retiredPack && !!offTool && !!offPack, `fixture: a retired tool (${retiredTool}), a retired route outside /api (${retiredRoute[1].route}), a retired pack (${retiredPack}), a published tool (${offTool}) and pack (${offPack}) the stub catalog does not list`);
   const live = liveRoutes({ endpoints });
-  const { retired, unlisted } = planRemovals(cleanupListings, live, D, published);
+  const { retired, unlisted, kept } = planRemovals(cleanupListings, live, D, published);
   const ids = (a) => a.map((x) => x.id).sort().join(",");
-  ok(ids(retired) === "r1,r2,r3", `a listing of a retired tool, a retired route outside /api and a retired pack is removed (${ids(retired)})`);
+  ok(ids(retired) === "r1,r2,r3", `a listing we submitted of a retired tool, a retired route outside /api and a retired pack is removed (${ids(retired)})`);
+  ok(ids(kept) === "i1,i2,i3", `the index's imported copy of a retired tool, a retired pack and an unlisted tool is kept, never removed (${ids(kept)})`);
   ok(retired.find((x) => x.id === "r1").slug === retiredTool && retired.find((x) => x.id === "r2").slug === retiredRoute[0], "each removal names the retired slug its 410 answers for");
   ok(ids(unlisted) === "o1,o2", `a listing of a published tool or pack the catalog no longer lists is removed (${ids(unlisted)})`);
   const removed = new Set([...retired, ...unlisted].map((x) => x.id));
-  ok(["d1", "d2", "k1", "k2", "k3", "k4", "k5", "k6"].every((id) => !removed.has(id)), "controls: a live route, the connector, an MCP tool listing, a /v1 route that is not retired, a path never published, another host and a lookalike host are never removed");
+  ok(["d1", "d2", "i1", "i2", "i3", "k1", "k2", "k3", "k4", "k5", "k6"].every((id) => !removed.has(id)), "controls: a live route, the connector, an MCP tool listing, a /v1 route that is not retired, a path never published, another host and a lookalike host are never removed");
   const fixes = planDescriptionFixes(cleanupListings, live, D, removed);
   ok(fixes.length === 1 && fixes[0].id === "d1" && fixes[0].description === endpoints.find((e) => e.path === "/api/hold-me").description && fixes[0].name === "Agent402 hold-me", `a live route's listing that states a chain count gets the catalog's description and a plain name (${JSON.stringify(fixes)})`);
   ok(!fixes.some((f) => f.id === "o1"), "a listing being removed is not described again");
@@ -515,7 +520,7 @@ const cleanupExtra = cleanupListings.filter((l) => !/evil/.test(l.url));
   const s = await stubIndex({ extra: cleanupExtra });
   const r = await runSync(s.port);
   ok(r.code === 0 && s.seen.deletes.length === 0 && ["r1", "r2", "r3", "o1", "o2"].every((id) => s.store.has(id)), `without INDEX402_REMOVE nothing is removed (${r.code}) ${r.err.trim().slice(0, 200)}`);
-  ok(new RegExp(`would remove x402 https://agent402\\.tools/api/${retiredTool}: retired`).test(r.out) && /would remove x402 .*: no longer listed/.test(r.out) && /5 removal\(s\) planned, none made: INDEX402_REMOVE=1/.test(r.out), "the plan names each listing and why, and how to make the removals");
+  ok(new RegExp(`would remove MPP https://agent402\\.tools/api/${retiredTool}: retired`).test(r.out) && /would remove MPP .*: no longer listed/.test(r.out) && !/would remove x402/.test(r.out) && /5 removal\(s\) planned, none made: INDEX402_REMOVE=1/.test(r.out), "the plan names each listing and why, and how to make the removals");
   ok(s.store.get("d1").description === endpoints.find((e) => e.path === "/api/hold-me").description && s.store.get("d1").name === "Agent402 hold-me" && s.seen.reads.includes("d1"), "a stale description is corrected and read back");
   ok(s.store.get("d2").description === "Fine text with no count." && !s.seen.patches.some((p) => p.id === "d2"), "control: a description that states no count is not written");
   ok(s.seen.patches.filter((p) => p.description !== undefined).every((p) => p.domain === D && p.verification_token === "test-token-value"), "a description write carries the domain and the claim token");
@@ -524,9 +529,9 @@ const cleanupExtra = cleanupListings.filter((l) => !/evil/.test(l.url));
 { // INDEX402_REMOVE=1: removed through the claim, read back.
   const s = await stubIndex({ extra: cleanupExtra });
   const r = await runSync(s.port, { INDEX402_REMOVE: "1" });
-  ok(r.code === 0 && ["r1", "r2", "r3", "o1", "o2"].every((id) => !s.store.has(id)) && ["d1", "d2", "k1", "k2", "k3", "k4", "a1"].every((id) => s.store.has(id)), `with INDEX402_REMOVE=1 the five listings are removed and nothing else (${r.code}) ${r.err.trim().slice(0, 200)}`);
+  ok(r.code === 0 && ["r1", "r2", "r3", "o1", "o2"].every((id) => !s.store.has(id)) && ["d1", "d2", "i1", "i2", "i3", "k1", "k2", "k3", "k4", "a1"].every((id) => s.store.has(id)), `with INDEX402_REMOVE=1 the five listings we submitted are removed and nothing else, the index's imported copies included (${r.code}) ${r.err.trim().slice(0, 200)}`);
   ok(s.seen.deletes.length === 1 && s.seen.deletes[0].domain === D && s.seen.deletes[0].verification_token === "test-token-value" && s.seen.deletes[0].ids.length === 5, "one bulk removal carries the ids, the domain and the claim token");
-  ok(/5 listing\(s\) removed/.test(r.out) && !(r.out + r.err).includes("test-token-value"), "the removals are read back and the token is never printed");
+  ok(/5 listing\(s\) removed/.test(r.out) && /\(3 imported by the index kept\)/.test(r.out) && !(r.out + r.err).includes("test-token-value"), "the removals are read back and the token is never printed");
   await s.close();
 }
 { // More than INDEX402_REMOVE_MAX: nothing is removed and the run fails.
@@ -565,9 +570,9 @@ const cleanupExtra = cleanupListings.filter((l) => !/evil/.test(l.url));
 // copies and the AWS front door read (scripts/lib/outside-listing-clearance.js);
 // it is never typed. A listing of such a live route that we submitted
 // (`source: "self-registered"`) is removed like a retired one; the index's own
-// imported copy of it (`source: "bazaar"`, or any other source) is kept. A
-// retired route's listing is removed from either source. Nothing the run
-// prints says why beyond "withdrawn".
+// imported copy of it (`source: "bazaar"`, or any other source) is kept, as
+// the imported copy of a retired route is, and is never described again.
+// Nothing the run prints says why beyond "withdrawn".
 {
   const { spawnSync } = await import("node:child_process");
   const gen = spawnSync(process.execPath, [fileURLToPath(new URL("./gen-outside-listings.js", import.meta.url))], { encoding: "utf8", env: { ...process.env, FREE_MODE: "" } });
@@ -581,7 +586,7 @@ const cleanupExtra = cleanupListings.filter((l) => !/evil/.test(l.url));
     { path: `/api/${cleared}`, slug: cleared, price: "$0.01", description: "A cleared tool." },
   ];
   const ls = [
-    { id: "w1", url: "https://agent402.tools/api/search", protocol: "x402", source: "bazaar", price_usd: 0.01 },
+    { id: "w1", url: "https://agent402.tools/api/search", protocol: "x402", source: "bazaar", price_usd: 0.01, name: "search (x402)", description: STALE },
     { id: "w2", url: "https://agent402.tools/api/search", protocol: "MPP", source: "self-registered", price_usd: 0.01 },
     { id: "c1", url: `https://agent402.tools/api/${cleared}`, protocol: "x402", source: "bazaar", price_usd: 0.01 },
     { id: "c2", url: `https://agent402.tools/api/${cleared}`, protocol: "MPP", source: "self-registered", price_usd: 0.01 },
@@ -591,8 +596,8 @@ const cleanupExtra = cleanupListings.filter((l) => !/evil/.test(l.url));
   const ids = (a) => a.map((x) => x.id).sort().join(",");
   const plan = planRemovals(ls, liveRoutes({ endpoints: eps }), D, published, withheld);
   ok(ids(plan.withdrawn) === "w2" && !plan.unlisted.length, `a live withheld route's listing we submitted is planned for removal (${ids(plan.withdrawn)})`);
-  ok(ids(plan.kept) === "w1", `the same route's listing the index imported from the Bazaar is kept (${ids(plan.kept)})`);
-  ok(ids(plan.retired) === "rb,rs", `a retired route's listing is removed whether we submitted it or the index imported it (${ids(plan.retired)})`);
+  ok(ids(plan.kept) === "rb,w1", `the same route's listing the index imported from the Bazaar is kept, as is its imported copy of a retired route (${ids(plan.kept)})`);
+  ok(ids(plan.retired) === "rs", `a retired route's listing we submitted is removed (${ids(plan.retired)})`);
   ok(!plan.withdrawn.some((x) => x.id.startsWith("c")) && !plan.kept.some((x) => x.id.startsWith("c")), "control: a cleared route of the same shape, live at the same price, stays and is not counted");
   ok(planRemovals(ls, liveRoutes({ endpoints: eps }), D, published, new Set()).withdrawn.length === 0, "control: with nothing withheld, neither is removed");
   const odd = planRemovals([{ ...ls[1], id: "u1", source: undefined }, { ...ls[1], id: "u2", source: "Self-Registered" }, { ...ls[1], id: "u3", source: "registry" }], liveRoutes({ endpoints: eps }), D, published, withheld);
@@ -601,8 +606,11 @@ const cleanupExtra = cleanupListings.filter((l) => !/evil/.test(l.url));
 
   const s = await stubIndex({ endpoints: [...endpoints, ...eps], extra: ls });
   const r = await runSync(s.port, { INDEX402_REMOVE: "1" });
-  ok(r.code === 0 && s.store.has("w1") && !s.store.has("w2") && s.store.has("c1") && s.store.has("c2") && !s.store.has("rs") && !s.store.has("rb"), `a run with INDEX402_REMOVE=1 removes the withheld route's submitted listing and both retired ones, and keeps the imported copy and the cleared route (${r.code}) ${r.err.trim().slice(0, 200)}`);
-  ok(/remove MPP https:\/\/agent402\.tools\/api\/search: withdrawn\n/.test(r.out) && !/remove x402 https:\/\/agent402\.tools\/api\/search/.test(r.out) && /and 1 withdrawn to remove \(1 imported by the index kept\)/.test(r.out), "its lines say withdrawn and count it, and count the kept copy");
+  ok(r.code === 0 && s.store.has("w1") && !s.store.has("w2") && s.store.has("c1") && s.store.has("c2") && !s.store.has("rs") && s.store.has("rb"), `a run with INDEX402_REMOVE=1 removes the withheld route's submitted listing and the retired one we submitted, and keeps both imported copies and the cleared route (${r.code}) ${r.err.trim().slice(0, 200)}`);
+  ok(/remove MPP https:\/\/agent402\.tools\/api\/search: withdrawn\n/.test(r.out) && !/remove x402 https:\/\/agent402\.tools\/api\/search/.test(r.out) && /and 1 withdrawn to remove \(2 imported by the index kept\)/.test(r.out), "its lines say withdrawn and count it, and count the kept copies");
+  ok(!s.seen.patches.some((p) => p.id === "w1") && s.store.get("w1").description === STALE, "the kept imported copy of a withheld route is not described or renamed, so a run sends it nothing again and again");
+  const again = await runSync(s.port, { INDEX402_REMOVE: "1" });
+  ok(again.code === 0 && s.seen.patches.filter((p) => p.id === "w1").length === 0 && /0 description\(s\) to correct/.test(again.out), `a second run plans nothing for it either (${again.code})`);
   const said = (r.out + r.err).toLowerCase();
   ok(!/clear|terms|resale|licen|third.party|directory/.test(said), "nothing the run prints names why a route is withdrawn");
   await s.close();

@@ -271,6 +271,13 @@ export function createSellerEye(deps = {}, { cpuBudgetMs = envNum("SELLER_EYE_RU
   const sliceUntil = typeof deps.sliceUntil === "function" ? deps.sliceUntil : () => performance.now() + 4;
   const nextTurn = typeof deps.nextTurn === "function" ? deps.nextTurn : () => new Promise((r) => setImmediate(r));
   const bySeller = new Map(); // key -> { at, counts, examples, streak, documents }
+  // Operator acknowledgements, per seller: key -> { fingerprint, note, at }.
+  // An acknowledged seller leaves the word while its findings stay the ones
+  // acknowledged; a change (a new rule, another count) or a clean check
+  // drops the acknowledgement, so one seller cannot hold the pager open and
+  // a new mismatch still pages. In memory, like the streaks it reads.
+  const acks = new Map();
+  const fingerprintOf = (counts) => JSON.stringify(Object.keys(counts || {}).filter((rule) => !muted.has(rule)).sort().map((rule) => [rule, counts[rule]]));
   const state = { runs: 0, lastRunAt: 0, lastRunMs: 0, lastRunCpuMs: 0, lastRunSellers: 0, cursor: null, running: null, passes: 0, longestSliceMs: 0 };
 
   function record(key, found, documents) {
@@ -279,6 +286,18 @@ export function createSellerEye(deps = {}, { cpuBudgetMs = envNum("SELLER_EYE_RU
     const prev = bySeller.get(key);
     const live = found.some((f) => !muted.has(f.rule));
     bySeller.set(key, { at: Date.now(), counts, examples: found.slice(0, SELLER_EYE_EXAMPLES_MAX), streak: live ? (prev?.streak || 0) + 1 : 0, documents });
+    const ack = acks.get(key);
+    if (ack && (!live || ack.fingerprint !== fingerprintOf(counts))) acks.delete(key);
+  }
+  const acknowledged = (key, r) => { const a = acks.get(key); return Boolean(a && a.fingerprint === fingerprintOf(r.counts)); };
+  /** Acknowledge one seller's current findings: { ok, seller } or { ok: false, error }. */
+  function acknowledge(key, note) {
+    const r = bySeller.get(String(key || ""));
+    const why = String(note ?? "").trim();
+    if (why.length < 3 || why.length > 200) return { ok: false, error: "a note of 3 to 200 characters says what was checked" };
+    if (!r || !(r.streak >= 1)) return { ok: false, error: "no seller with current findings under that key" };
+    acks.set(String(key), { fingerprint: fingerprintOf(r.counts), note: why, at: Date.now() });
+    return { ok: true, seller: String(key) };
   }
 
   async function runOnce() {
@@ -362,24 +381,26 @@ export function createSellerEye(deps = {}, { cpuBudgetMs = envNum("SELLER_EYE_RU
       if (r.documents?.manifest) withManifest++;
       if (r.documents?.openapi) withOpenapi++;
       if (Object.keys(r.counts).length) flagged++;
-      if (r.streak >= 2) repeating++;
+      if (r.streak >= 2 && !acknowledged(k, r)) repeating++;
       for (const [rule, n] of Object.entries(r.counts)) byRule[rule] = (byRule[rule] || 0) + n;
       void k;
     }
     return { sellersChecked: checked, sellersFlagged: flagged, sellersRepeating: repeating, withManifest, withOpenapi, byRule };
   }
   /** The word: attention when one seller's mismatches (rules not muted) were
-   *  found on its last two checks; ok; idle before any seller is checked. */
+   *  found on its last two checks and the operator has not acknowledged
+   *  them as they stand; ok; idle before any seller is checked. */
   function word() {
     if (!bySeller.size) return "idle";
-    for (const r of bySeller.values()) if (r.streak >= 2) return "attention";
+    for (const [k, r] of bySeller) if (r.streak >= 2 && !acknowledged(k, r)) return "attention";
     return "ok";
   }
   function report() {
     const sellers = {};
     for (const [k, r] of [...bySeller].sort((a, b) => b[1].streak - a[1].streak || a[0].localeCompare(b[0]))) {
       if (!Object.keys(r.counts).length) continue;
-      sellers[k] = { checkedAt: new Date(r.at).toISOString(), mismatches: r.counts, checksInARow: r.streak, examples: r.examples, documents: r.documents };
+      const a = acknowledged(k, r) ? acks.get(k) : null;
+      sellers[k] = { checkedAt: new Date(r.at).toISOString(), mismatches: r.counts, checksInARow: r.streak, examples: r.examples, documents: r.documents, ...(a ? { acknowledged: { at: new Date(a.at).toISOString(), note: a.note } } : {}) };
     }
     return {
       status: word(),
@@ -397,7 +418,7 @@ export function createSellerEye(deps = {}, { cpuBudgetMs = envNum("SELLER_EYE_RU
       sellers,
     };
   }
-  return { runOnce, word, report, summary, state, _bySeller: bySeller };
+  return { runOnce, word, report, summary, acknowledge, state, _bySeller: bySeller };
 }
 
 // ---------------------------------------------------------------- the schedule
@@ -438,6 +459,12 @@ export function sellerEyeStatus({ full = false } = {}) {
 export function sellerEyeReport() {
   if (!instance) return { status: "off", enabled: false };
   return { enabled: enabledFlag, ...instance.report(), ...(enabledFlag ? {} : { status: "off" }) };
+}
+/** The operator's acknowledgement of one seller's current findings
+ *  (POST /__operator/seller-eye). */
+export function acknowledgeSellerEye(seller, note) {
+  if (!instance) return { ok: false, error: "the seller's-eye check is not running" };
+  return instance.acknowledge(seller, note);
 }
 /** Test seam: forget the process's instance. */
 export function _resetSellerEyeForTest() { stopSellerEye(); instance = null; enabledFlag = false; }

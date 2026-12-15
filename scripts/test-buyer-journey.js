@@ -30,7 +30,7 @@ import { bootPaidWires } from "./lib/paid-wires-rig.js";
 import {
   snippetsOf, codeBlocksOf, askCommandOf, curlRequestOf, powSnippetOf, mppSnippetOf, recipesOf, buyerQueries, installPlan,
   installLinesOf, importedPackagesOf, pricesShown, judgePage, judgeOffer, judgePowOutput, planPayments, judgePayment,
-  runJourney, runShell, payLegWith, writeOutputs, capFrom, RUN_MAX_USD_DEFAULT, QUERY_COUNT,
+  runJourney, runShell, payLegWith, writeOutputs, capFrom, RUN_MAX_USD_DEFAULT, QUERY_COUNT, installArgs, INSTALL_COOL_HOURS,
 } from "./buyer-journey.js";
 import { readResult, previousResult, pageDecision, savedResult, STEPS } from "./lib/buyer-journey-result.js";
 import { BUYER_JOURNEY_RUN_MAX_USD } from "./lib/keepalive-plan.js";
@@ -159,6 +159,13 @@ try {
   ok(mpp && mpp.methods.length >= 1 && mpp.methods.every((m) => ["tempo", "evm"].includes(m)), `/how-to-pay's mppx snippet and its methods (${mpp?.methods})`);
   const plan = installPlan({ quickstartHtml: quickHtml, scriptsHtml, howToPayHtml: payHtml });
   ok(plan.x402 && plan.mpp && ["@x402/fetch", "@x402/core", "@x402/evm", "viem", "mppx"].every((p) => plan.specs.includes(p)), `the install plan is the packages the docs print (${plan.specs.join(" ")})`);
+  // The packages run with the burner key: nothing published inside the cooling window is installed.
+  const at = Date.parse("2026-12-16T09:00:00Z");
+  const args = installArgs(plan.specs, { now: at });
+  const cutoff = args.find((a) => a.startsWith("--before="));
+  ok(INSTALL_COOL_HOURS >= 72 && cutoff === `--before=${new Date(at - INSTALL_COOL_HOURS * 3_600_000).toISOString()}` && args.includes("--ignore-scripts") && args[0] === "install", `the install asks npm for nothing newer than ${INSTALL_COOL_HOURS} hours and runs no lifecycle script (${cutoff})`);
+  ok(plan.specs.every((p) => args.includes(p)) && args.indexOf(cutoff) < args.indexOf(plan.specs[0]), "control: every package the docs print is still installed");
+  ok(/spawn\("npm", installArgs\(plan\.specs\)/.test(readFileSync(new URL("./buyer-journey.js", import.meta.url), "utf8")), "the run's install uses those arguments");
   const recipes = recipesOf(recipesHtml);
   ok(recipes.length >= 3 && recipes.every((r) => r.task && /^[a-z0-9-]+$/.test(r.slug)), `/recipes' tasks and the tool page each links (${recipes.length})`);
   const qs = buyerQueries(["/", "/start", "/quickstart", "/docs", "/llms.txt"].map(() => ""), recipes);

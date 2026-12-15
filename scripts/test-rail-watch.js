@@ -104,6 +104,27 @@ const client = (state) => ({ getSupported: async () => { state.reads = (state.re
   ok(r.live.has(CELO) && r.w.status() === "ok", "listed again: it rejoins and the word reads ok");
 }
 {
+  // Listed again, but this process cannot take it back (Arc outside the boot
+  // offer answers false every round): the word stays dropped round after
+  // round, the network is held, and the log and the legend say a restart may
+  // be what brings it back, never that it clears by itself.
+  const a = { mode: exact(BASE) }, b = { mode: exact(CELO) };
+  let canRestore = false;
+  const r = rig({ offered: [BASE], clients: [{ client: client(a), label: "A" }, { client: client(b), label: "B" }], restoreAnswer: () => canRestore });
+  for (let i = 0; i < 4; i++) { await r.w.tick(); r.advance(1000); }
+  ok(r.restored.length === 0 && r.w.status() === "dropped" && JSON.stringify(r.w.held()) === JSON.stringify([CELO]), `a listed network the process cannot take back stays dropped over four rounds and is held (${r.w.status()}; ${JSON.stringify(r.w.held())})`);
+  ok(r.lines.filter((l) => /lists eip155:42220, but this process cannot offer it now; .*may return only at the next restart/.test(l)).length === 1, "the log says once that it may return only at the next restart");
+  const { FIELD_WORD_LEGEND, STATUS_WORD_LEGEND } = await import("../src/gateway-status-legend.js");
+  ok(/restart/.test(FIELD_WORD_LEGEND.railWatch.dropped) && !/with no restart\.$/.test(FIELD_WORD_LEGEND.railWatch.dropped) && /restart/.test(STATUS_WORD_LEGEND.dropped), "the railWatch legend and the general dropped line name the restart case, not only a return by itself");
+  canRestore = true;
+  await r.w.tick();
+  ok(r.live.has(CELO) && r.w.status() === "ok" && r.w.held().length === 0, "control: once a restore takes it, the word reads ok and nothing is held");
+  b.mode = exact(OPT);
+  const r2 = rig({ offered: [BASE], clients: [{ client: client(a), label: "A" }, { client: client({ mode: exact(OPT) }), label: "B" }], restoreAnswer: () => false });
+  await r2.w.tick();
+  ok(r2.w.status() === "dropped" && r2.w.held().length === 0, "control: a network no facilitator lists is dropped, not held");
+}
+{
   // Nobody answers: nothing changes, the word reads unread.
   const a = { mode: "die" }, b = { mode: "die" };
   const r = rig({ clients: [{ client: client(a), label: "A" }, { client: client(b), label: "B" }] });
