@@ -215,7 +215,7 @@ ok(w1.windowed?.by === "day" && w1.rows.every((r) => r.stack_height === "2") && 
 // answers no rows. With no row to match, the measure's column types must not
 // be read as the buyer's: they are never kept on the call.
 const MEASURE = { result: [{ n: "0", big: "0", maxRow: "10" }], schema: { columns: [{ name: "n", type: "UInt64" }, { name: "big", type: "UInt64" }, { name: "maxRow", type: "UInt64" }] } };
-const stubFetch = globalThis.fetch; // restored after the measure checks below
+// stubFetch (kept above) is put back after the measure checks below.
 const tooLargeThen = (rerun) => { const sent = []; globalThis.fetch = async (url, init = {}) => {
   const q = String(JSON.parse(init.body || "{}").sql || ""); sent.push(q);
   if (/countIf\(/.test(q)) return J(200, MEASURE);
