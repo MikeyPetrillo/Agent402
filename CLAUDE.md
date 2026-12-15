@@ -774,6 +774,9 @@ operator; unset, nothing is read and /privacy says nothing of it (on, /privacy p
 `EVM_VALIDITY_FLOOR` (`src/evm-validity.js`; unset = `enforce`, a FREE_MODE server `log`) refuses, 422 before the run
 and uncharged, an EVM authorization signed too short for a route's measured run; `log` only logs it, `off` skips it.
 The floor never exceeds a stock client's window less a minute, so a standard client passes on every route.
+`LLM_STREAM_MAX_MS` (`src/tools/llm-gateway-kit.js`; default 180000, a value can only lower it) is a streamed model answer's
+overall limit; a stream it cuts ends with a `stream_time_limit` frame and is charged only for what it delivered
+(`src/stream-cap-cut.js`: credits and upto take the delivered usage, any other rail books the rest owed).
 `SPONSORED_LISTINGS=on` (`src/sponsored-switch.js`) turns sponsored listings on; unset, no surface adds an ad row and no
 copy mentions ads; `SPONSORED_LISTINGS_FILE` (unset = memory) holds the campaign document on a build with no state database.
 `SPONSORED_ADDRESS_DAILY_MAX` (default 3; `src/sponsored-listing.js`) is how many sponsored first calls one client address takes

@@ -137,6 +137,7 @@ import { stellarFacilitatorStatus } from "./stellar-facilitator-status.js";
 import { backfillBrokenPackRefunds, backfillNamedSales } from "./refund-backfill.js";
 import { mppFallbackStatus } from "./mpp-fallback.js";
 import { applyMeteredSettlement, meteredUsdOf } from "./gateway-meter.js";
+import { streamCapCutOwedUsd, streamCapCutNote } from "./stream-cap-cut.js";
 import { batchSettlementStatus, isBatchSettlementRequest, hungUpBatchCall, batchOfferPublic, BATCH_WIRE } from "./batch-settlement.js";
 import { handlerInputOf, preValidateInput, withIgnoredParams } from "./handler-input.js";
 import { configureHowToCall, howToCall402Field, howToCallField } from "./how-to-call.js";
@@ -13090,6 +13091,17 @@ app.use((req, res, next) => {
             // own headers on a request proven to come through it (src/buyer-location.js).
             ...saleLocationOf(req),
           });
+          // A stream our own time limit cut after its 200 (src/stream-cap-cut.js)
+          // on a rail whose amount was fixed before the run: the part it did
+          // not deliver is owed back, one row a settlement. Credits, upto and
+          // channel calls already took only the delivered usage.
+          const capOwedUsd = rail === "usdc" && !mppSessionCallOf(req) ? streamCapCutOwedUsd(req, priceUsd) : 0;
+          if (capOwedUsd > 0) {
+            whenVerdict(recordRefundOwed({
+              slug: def.slug, network, payer, priceUsd: capOwedUsd, tx: settleTx, httpStatus: 200, synthetic,
+              wire: wireFor(), requestId: req.debtKey, note: streamCapCutNote(req),
+            }), (created) => { if (!created) console.warn(`[stream-cap-cut] ${def.slug}: the undelivered part ($${capOwedUsd}) was already on the books for this settlement`); });
+          }
           // A Tempo push transfer booked as owed when its first request was
           // refused on input is now claimed and served: void that debt.
           if (req.tempoSettled) tempoPushDebts?.served(req, res);

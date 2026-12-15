@@ -37,6 +37,11 @@ Reports:
   or the payment's remaining validity, whichever is sooner, so a run that
   cannot finish in time stops before its next model step and is not charged.
   Ticker pack and the LinkedIn article now publish up to 4 minutes.
+Gateway:
+- A streamed model answer that reaches this server's time limit now ends with
+  a `stream_time_limit` frame and is never charged for the part it did not
+  deliver: credits and upto payments take only the delivered usage, and on
+  other payments the undelivered part is booked as owed to the buyer.
 
 ### 2026-12-14 (Facilitator keys by host)
 Operations:
