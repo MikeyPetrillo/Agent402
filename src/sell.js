@@ -19,6 +19,8 @@ import { routingProofSentence } from "./routing-proof.js";
 import { OWNER_PROOF_HOW } from "./seller-owner-proof.js";
 import { DISPATCH_REASONS } from "./dispatch-eligibility.js";
 import { routerPayChains } from "./tools/route-execute.js";
+import { sponsoredListingsEnabled, ADVERTISING_TERMS_PATH } from "./sponsored-switch.js";
+import { COMPANY_MAILBOXES } from "./company-mailboxes.js";
 
 // The chains the router can pay an outside seller on, read from route-execute
 // (its map plus the EVM chains SOR_EVM_CHAINS lists, fixed for the process): it pays on the chain the BUYER paid on, from that chain's spending
@@ -220,6 +222,12 @@ table{border-collapse:collapse;width:100%}
   const faqHtml = FAQS.map(({ id, q, a, links }) =>
     `<article${id ? ` id="${id}"` : ""} style="border-bottom:1px solid var(--hairline);"><details class="sl-faq"${id === "earn" ? " open" : ""}><summary><h3 style="font-weight:600;font-size:var(--fs-lg);margin:0;color:var(--ink);">${esc(q)}</h3><span class="sl-faq-mark" aria-hidden="true">+</span></summary><p style="font-size:var(--fs-base);line-height:1.65;color:var(--muted);margin:0;padding:0 0 var(--sp-5);">${proseHtml(a, esc)}</p>${links ? `<p class="ml-meta sl-faq-src" style="font-family:var(--font-body);font-size:var(--fs-sm);margin:-12px 0 0;padding:0 0 var(--sp-5);">${links.map(([href, label]) => `<span><a href="${esc(href)}"${href.startsWith("http") ? ' rel="noopener"' : ""} class="ml-tap" style="color:var(--muted);">${esc(label)} ${href.startsWith("http") ? "↗" : "→"}</a></span>`).join("")}</p>` : ""}</details></article>`
   ).join("");
+  // Advertise in tool search: one line, only while sponsored listings are on
+  // (src/sponsored-switch.js); the address is the one /advertising-terms sends
+  // campaign questions to (the /terms contact, COMPANY_MAILBOXES.operator).
+  const adLine = sponsoredListingsEnabled()
+    ? `\n  <p data-sell-ads class="ml-measure" style="font-size:var(--fs-md);line-height:1.6;color:var(--muted);margin:var(--sp-4) 0 0;">Advertise in tool search: write to <a href="mailto:${esc(COMPANY_MAILBOXES.operator)}" style="color:var(--ink);">${esc(COMPANY_MAILBOXES.operator)}</a> (<a href="${ADVERTISING_TERMS_PATH}" style="color:var(--ink);">advertising terms</a>).</p>`
+    : "";
   const h2 = (text, mb = 16) => `<h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 ${mb}px;color:var(--ink);">${text}</h2>`;
 
   const body = `
@@ -279,7 +287,7 @@ table{border-collapse:collapse;width:100%}
   <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:var(--sp-2) 0 var(--sp-6);">Four places buyers find you; the router chooses among the sellers listed for the task.</p>
   <div class="sl-scroll ml-rowlist" style="border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);">
     <table style="font-size:var(--fs-md);"><tbody>${surfacesHtml}</tbody></table>
-  </div>
+  </div>${adLine}
 </section>
 
 <section id="new-sellers" style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">

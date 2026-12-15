@@ -69,6 +69,12 @@ Docs:
   by card in Claude: add /mcp/credits and sign in with the email a credits key
   was issued to.
 
+### 2026-12-14 (Advertise in tool search, on /sell)
+Site:
+- On a server that sets `SPONSORED_LISTINGS=on`, /sell carries one line on
+  advertising in tool search, with the contact address and a link to
+  /advertising-terms; off, /sell says nothing about ads.
+
 ### 2026-12-14 (Facilitator keys by host)
 Operations:
 - A server can send an API key to the x402 facilitators it settles through:
