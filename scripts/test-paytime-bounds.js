@@ -639,7 +639,7 @@ const hangUp = (url, { method = "GET", headers = {}, body = null, abortAfterMs =
   const evm = server.indexOf("assertEvmValidityCovers(req, tool.slug);");
   const cover = server.indexOf("const coverRelease = await admitPaidRun(req, res, tool);");
   const belt = server.indexOf("if (clientGoneBeforeFirstByte(req)) throw clientGoneError(");
-  const handler = server.indexOf("? await runInAbortableScope(() => runAsCallerOf(req, () => runAsRouteCall(() => withRunWindowCeiling(req, () => tool.handler(input, req)))))");
+  const handler = server.indexOf("? await runInAbortableScope(() => runAsCallerOf(req, () => runAsRouteCall(() => withRunWindowCeiling(req, () => tool.handler(input, req))))");
   ok(avm > 0 && evm > avm && cover > evm && belt > cover && handler > belt, "the dispatcher runs the short-lived rails' check and the EVM floor, then the concurrency cover, then the client-gone belt, then the handler");
   ok(/const coverRelease = await admitPaidRun\(req, res, tool\);/.test(server)
     && /async function admitPaidRun\(req, res, def\) \{\s*\n\s*if \(FREE_MODE \|\| !def \|\| isComputePayable\(def\) \|\| !ownTrue\(req, "__a402Dispatched"\)\) return null;\s*\n(?:\s*\/\/[^\n]*\n)?\s*const release = (?:settledFirstResendOf\(req\) \? null : )?await admitCoveredRun\(req, \{ expensive: isExpensiveCompositeSlug\(def\.slug\), arrivedAt: req\.__a402ArrivedAt \}\);\s*\n\s*if \(release && !onResponseEnd\(req, res, release\)\) release\(\);\s*\n\s*await gatewaySettleBreakerCheck\(req, \{ global: false \}\);/.test(server),

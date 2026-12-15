@@ -14289,10 +14289,7 @@ for (const tool of ALL_KIT) {
         clientGoneCtl = ctl;
         responseOnce(res, "close", () => { if (chargeCancelledForClientGone(req)) ctl.abort(clientGoneError()); });
       }
-      // A run whose settleable window was presented (the connector's deadline,
-      // a short-lived payment's own expiry, a challenge's life) ends its
-      // upstream work by it, so it is never settled after nobody can receive
-      // it or after its payment can no longer land (src/run-window-ceiling.js).
+      // A presented settleable window ends the run's upstream work (src/run-window-ceiling.js).
       const result = isExpensiveCompositeSlug(tool.slug)
         ? await runInAbortableScope(() => runAsCallerOf(req, () => runAsRouteCall(() => withRunWindowCeiling(req, () => tool.handler(input, req)))), { signal: clientGoneCtl.signal })
         : await runAsCallerOf(req, () => runAsRouteCall(() => withRunWindowCeiling(req, () => tool.handler(input, req))));
