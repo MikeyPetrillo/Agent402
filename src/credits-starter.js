@@ -111,21 +111,30 @@ const shape = (raw) => {
 };
 const own = (o, k) => Object.hasOwn(o, k);
 
+/** How often the windows /privacy states are swept when no claim writes. */
+export const STARTER_SWEEP_EVERY_MS = 60 * 60 * 1000;
 /**
  * The grants' store. `store` is a json-document (update with compare-and-swap);
  * `secret` keys the digests, so the store never holds an email or an address.
+ * The windows /privacy states (an address digest for ADDRESS_DAYS, a network
+ * digest and a day's count until that UTC day ends) are held by every claim,
+ * a refused one included, and by a sweep every `sweepEveryMs` (0: none), so
+ * a digest never outlives its window by more than one sweep period.
  */
-export function createStarterGrants({ store, secret, now = () => Date.now() }) {
+export function createStarterGrants({ store, secret, now = () => Date.now(), sweepEveryMs = STARTER_SWEEP_EVERY_MS, log = console.warn }) {
   if (!store || typeof store.update !== "function") throw new Error("starter grants need a document store");
   if (!secret) throw new Error("starter grants need a secret");
   const key = createHmac("sha256", String(secret)).update("credits-starter").digest();
   const tag = (kind, v) => createHmac("sha256", key).update(`${kind}|${v}`).digest("base64url").slice(0, 27);
-  // Windows that ended are dropped on every write; a mailbox is kept for good.
+  // Windows that ended are dropped on every claim (a refused one included)
+  // and by the sweep; a mailbox is kept for good. Answers how many went.
   const prune = (b, t) => {
-    for (const [k, at] of Object.entries(b.addresses)) if (!(t - Number(at) < ADDRESS_DAYS * DAY_MS)) delete b.addresses[k];
+    let removed = 0;
+    for (const [k, at] of Object.entries(b.addresses)) if (!(t - Number(at) < ADDRESS_DAYS * DAY_MS)) { delete b.addresses[k]; removed++; }
     const today = utcDay(t);
-    for (const [k, at] of Object.entries(b.networks)) if (utcDay(Number(at) || 0) !== today) delete b.networks[k];
-    for (const d of Object.keys(b.days)) if (d !== today) delete b.days[d];
+    for (const [k, at] of Object.entries(b.networks)) if (utcDay(Number(at) || 0) !== today) { delete b.networks[k]; removed++; }
+    for (const d of Object.keys(b.days)) if (d !== today) { delete b.days[d]; removed++; }
+    return removed;
   };
   /**
    * Decide one grant: { ok: true, cents, claim } or { ok: false, reason }.
@@ -143,12 +152,15 @@ export function createStarterGrants({ store, secret, now = () => Date.now() }) {
       const t = now();
       day = utcDay(t);
       const b = shape(raw);
-      prune(b, t);
-      if (own(b.mailboxes, m)) { verdict = "mailbox"; return SKIP_UPDATE; }
-      if (own(b.addresses, a)) { verdict = "address"; return SKIP_UPDATE; }
-      if (own(b.networks, w)) { verdict = "network"; return SKIP_UPDATE; }
+      // A refusal still writes what the prune removed, so an ended window
+      // never waits for the next grant to leave the store.
+      const refuse = (why) => { verdict = why; return pruned ? b : SKIP_UPDATE; };
+      const pruned = prune(b, t) > 0;
+      if (own(b.mailboxes, m)) return refuse("mailbox");
+      if (own(b.addresses, a)) return refuse("address");
+      if (own(b.networks, w)) return refuse("network");
       const given = Math.max(0, Number(b.days[day]) || 0);
-      if (given + STARTER_CENTS > STARTER_DAY_MAX_CENTS) { verdict = "daily"; return SKIP_UPDATE; }
+      if (given + STARTER_CENTS > STARTER_DAY_MAX_CENTS) return refuse("daily");
       b.mailboxes[m] = day; b.addresses[a] = t; b.networks[w] = t; b.days[day] = given + STARTER_CENTS;
       verdict = "ok";
       return b;
@@ -176,5 +188,20 @@ export function createStarterGrants({ store, secret, now = () => Date.now() }) {
     const cents = Number(b.days[d]) || 0;
     return { day: d, grants: Math.round(cents / STARTER_CENTS), givenUsd: cents / 100, dayMaxUsd: STARTER_DAY_MAX_CENTS / 100, mailboxesEver: Object.keys(b.mailboxes).length };
   }
-  return { claim, release, today };
+  /** Drop every ended window now (writes only when one ended); answers how many went. */
+  async function sweep() {
+    let removed = 0;
+    await store.update((raw) => {
+      if (!raw || typeof raw !== "object") return SKIP_UPDATE;
+      const b = shape(raw);
+      removed = prune(b, now());
+      return removed ? b : SKIP_UPDATE;
+    }, { fallback: {} });
+    return removed;
+  }
+  if (sweepEveryMs > 0) {
+    const t = setInterval(() => { sweep().catch((e) => log(`[credits-starter] sweep failed: ${String(e?.message || e).slice(0, 160)}`)); }, sweepEveryMs);
+    t.unref?.();
+  }
+  return { claim, release, today, sweep };
 }
