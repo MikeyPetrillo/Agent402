@@ -9,8 +9,10 @@
 //    real translateMppResponse.
 //
 // Each path must answer an audio body as an audio content block (mimeType and
-// bytes intact, X-Dub-Translation kept in structuredContent.result.headers)
-// and an image body as an image block. A stock @modelcontextprotocol/sdk
+// bytes intact, X-Dub-Translation kept in structuredContent.result.headers),
+// an image body as an image block, and a zip as an embedded resource whose
+// blob is the base64 of the exact bytes (before, the loopback read a zip as
+// UTF-8 text and garbled it, and the direct path labeled it an image). A stock @modelcontextprotocol/sdk
 // client drives every call over Streamable HTTP. Offline: port 0, no wallet,
 // no upstream.
 process.env.AGENT402_MCP_MAX_PER_MIN = "1000000";
@@ -36,6 +38,8 @@ const ok = (cond, msg) => { if (cond) { pass++; console.log(`ok - ${msg}`); } el
 // Distinct, non-text byte patterns so a truncation or re-encoding shows.
 const AUDIO = Buffer.from([0x49, 0x44, 0x33, 0x04, 0x00, 0x00, 0xff, 0xfb, 0x90, 0x64, 0x00, 0x80, 0x7f, 0x01]);
 const IMAGE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0xfe, 0x02]);
+// A zip local header plus bytes that are not valid UTF-8 (0x80, 0xff, 0xc3 alone).
+const ZIP = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00, 0x08, 0x00, 0x80, 0xff, 0xc3, 0x00, 0x9f, 0x92, 0x96, 0x50, 0x4b, 0x05, 0x06]);
 // The dub's header as the tool writes it: base64 JSON with the translation.
 const SPOKEN = "Hola, ¿cómo estás?";
 const DUB = Buffer.from(JSON.stringify({ translation: SPOKEN, detectedSourceLanguage: "en", targetLanguage: "es" }), "utf8").toString("base64");
@@ -47,15 +51,17 @@ const def = (slug, route, handler) => ({
   handler,
 });
 
-const FREE = new Set(["free-audio", "free-image"]);
+const FREE = new Set(["free-audio", "free-image", "free-zip"]);
 const CATALOG = {
   "POST /api/free-audio": def("free-audio", "POST /api/free-audio", async () => ({
     __binary: AUDIO, contentType: "audio/mpeg; charset=binary", headers: { "X-Dub-Translation": DUB },
   })),
   "POST /api/free-image": def("free-image", "POST /api/free-image", async () => ({ __binary: IMAGE, contentType: "image/png" })),
+  "POST /api/free-zip": def("free-zip", "POST /api/free-zip", async () => ({ __binary: ZIP, contentType: "application/zip" })),
   // Paid tools: their handlers must never run in-process (the loopback serves them).
   "POST /api/paid-audio": def("paid-audio", "POST /api/paid-audio", async () => { throw new Error("paid handler ran in-process"); }),
   "POST /api/paid-image": def("paid-image", "POST /api/paid-image", async () => { throw new Error("paid handler ran in-process"); }),
+  "POST /api/paid-zip": def("paid-zip", "POST /api/paid-zip", async () => { throw new Error("paid handler ran in-process"); }),
 };
 
 // The paid route, as the loopback's fetch sees it.
@@ -68,6 +74,9 @@ async function stubFetch(url, init) {
   }
   if (path === "/api/paid-image") {
     return new Response(IMAGE, { status: 200, headers: { "content-type": "image/png", "payment-receipt": RECEIPT } });
+  }
+  if (path === "/api/paid-zip") {
+    return new Response(ZIP, { status: 200, headers: { "content-type": "application/zip", "payment-receipt": RECEIPT } });
   }
   return new Response(JSON.stringify({ error: "no such stub route" }), { status: 404, headers: { "content-type": "application/json" } });
 }
@@ -107,11 +116,22 @@ function checkImage(res, label) {
   ok(typeof block?.data === "string" && Buffer.from(block.data, "base64").equals(IMAGE), `${label}: the image bytes arrive intact`);
   ok(res?.structuredContent?.result?.headers === undefined, `${label}: no answer headers are invented`);
 }
+function checkZip(res, label) {
+  const block = res?.content?.[0];
+  ok(!res?.isError, `${label}: the call succeeded`);
+  ok(block?.type === "resource", `${label}: content[0] is an embedded resource, never an image (got ${block?.type})`);
+  ok(block?.resource?.mimeType === "application/zip", `${label}: its mimeType is application/zip (got ${block?.resource?.mimeType})`);
+  ok(typeof block?.resource?.uri === "string" && /\.zip$/.test(block.resource.uri), `${label}: its uri names a .zip (got ${block?.resource?.uri})`);
+  ok(typeof block?.resource?.blob === "string" && Buffer.from(block.resource.blob, "base64").equals(ZIP), `${label}: the blob is the exact zip bytes in base64`);
+  ok(block?.resource?.text === undefined && block?.data === undefined, `${label}: no text field and no image data field`);
+  ok(res?.structuredContent?.result?.contentType === "application/zip" && res.structuredContent.result.encoding === "base64" && res.structuredContent.result.size === ZIP.length, `${label}: structuredContent names the type, encoding and size`);
+}
 
 try {
   // Direct path.
   checkAudio(await call("free-audio"), "direct audio");
   checkImage(await call("free-image"), "direct image");
+  checkZip(await call("free-zip"), "direct zip");
   ok(loopbackCalls.length === 0, "the direct path never touches the paid loopback");
 
   // Paid loopback path.
@@ -121,7 +141,10 @@ try {
   const paidImage = await call("paid-image");
   checkImage(paidImage, "loopback image");
   ok(paidImage?._meta?.[MCP_RECEIPT_META]?.status === "success", "loopback image: the payment receipt rides in _meta");
-  ok(loopbackCalls.length === 2 && loopbackCalls.every((c) => c.method === "POST"), `both paid calls went through the loopback fetch (got ${loopbackCalls.length})`);
+  const paidZip = await call("paid-zip");
+  checkZip(paidZip, "loopback zip");
+  ok(paidZip?._meta?.[MCP_RECEIPT_META]?.status === "success", "loopback zip: the payment receipt rides in _meta");
+  ok(loopbackCalls.length === 3 && loopbackCalls.every((c) => c.method === "POST"), `every paid call went through the loopback fetch (got ${loopbackCalls.length})`);
   ok(loopbackCalls.some((c) => c.url.endsWith("/api/paid-audio")) && loopbackCalls.some((c) => c.url.endsWith("/api/paid-image")), "the loopback called each tool's own route");
 } finally {
   try { await client.close(); } catch { /* closed */ }

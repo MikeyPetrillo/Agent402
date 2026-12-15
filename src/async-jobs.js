@@ -49,6 +49,7 @@ import { newRunKey } from "./mcp-tasks.js";
 import { viaPlaceHeaders } from "./provider-regions.js";
 import { jobNotices as defaultJobNotices, NOTIFY_HEADER, NOTIFY_EMAIL_HEADER, NOTIFY_EMAIL_FIELD } from "./job-notify.js";
 import { loopbackFetch } from "./loopback-dispatcher.js";
+import { isTextualContentType } from "./answer-content-type.js";
 import { remapAppliesTo, presentedFailure } from "./cdn-status-remap.js";
 
 /** What a failed run's job says about the charge. The loopback answer is the
@@ -289,7 +290,9 @@ export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store,
         const ct = r.headers.get("content-type") || "";
         let payload;
         if (/json/i.test(ct)) { const t = await r.text(); try { payload = JSON.parse(t); } catch { payload = { text: t }; } }
-        else if (/^(image|audio|video)\//i.test(ct) || /octet-stream/i.test(ct)) payload = { contentType: ct.split(";")[0], encoding: "base64", data: Buffer.from(await r.arrayBuffer()).toString("base64") };
+        // Any answer that is not text (a zip or a PDF as well as media) is kept
+        // as base64: read as text it would be garbled (isTextualContentType).
+        else if (!isTextualContentType(ct)) payload = { contentType: ct.split(";")[0], encoding: "base64", data: Buffer.from(await r.arrayBuffer()).toString("base64") };
         else payload = { text: await r.text() };
         const kept = {};
         for (const h of KEEP) { const v = r.headers.get(h); if (v) kept[h] = v; }
