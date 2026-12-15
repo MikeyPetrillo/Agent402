@@ -24,6 +24,7 @@ import { fileURLToPath } from "node:url";
 import { x402ResourceServer } from "@x402/core/server";
 import { bootServer } from "./lib/boot-server.js";
 import { makeEscrowFacilitator, makeChannelBuyer, encodePayment, BASE, RECEIVER_AUTHORIZER } from "./lib/batch-channel-rig.js";
+import { computeChannelId } from "@x402/evm/batch-settlement/client";
 import { newBatchScheme, makeBatchStores, selectBatchNetworks, runBatchPass, creditBatchChannel, batchNetworksWanted, batchStoreMode, batchAcceptEligible, isBatchSettlementRequest, batchChannelIdOf } from "../src/batch-settlement.js";
 import { isMeterable, mediaMeterEnabled } from "../src/gateway-meter.js";
 import { BATCH_ACCEPT_JSON_BYTES, acceptsForItem } from "../src/payments.js";
@@ -34,6 +35,20 @@ import { waitUntil } from "./lib/wait-until.js";
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+// Every total the server claimed for one channel, in the order sent: claim
+// batches and the claims a refund carries first. A claim names the channel's
+// cumulative charged total, so a channel claimed across batches reads as a
+// rising list whose last entry is what was charged.
+const claimTotalsFor = (fac, channelId, network = BASE) => fac.calls
+  .filter((c) => c.op === "settle" && (c.type === "claim" || c.type === "refund"))
+  .flatMap((c) => c.payload.claims || [])
+  .filter((cl) => computeChannelId(cl.voucher.channel, network) === channelId)
+  .map((cl) => BigInt(cl.totalClaimed));
+// What claiming requires, however many batches it took: at least one claim,
+// each cumulative (rising), none above the charged total, the last one equal to it.
+const claimsCarryCharged = (totals, charged) => totals.length > 0
+  && totals.every((t, i) => t <= charged && (i === 0 || t > totals[i - 1]))
+  && totals[totals.length - 1] === charged;
 const PAY_TO = "0x000000000000000000000000000000000000dEaD";
 
 // ---------------------------------------------------------------------------
@@ -311,6 +326,36 @@ const channelOf = (r, id) => r.stores.storage.get(id);
   ok(left.length === 1, "and the voucher stays claimable for the next pass");
 }
 
+// A claim pass between two calls (the server's claim timer is free-running,
+// so a tick can land inside a run of calls): the first batch claims what was
+// charged so far, a call in flight during the pass is not in it, and the next
+// batch claims the cumulative total, so the escrow ends at the charged total.
+{
+  const r = await rig();
+  const buyer = makeChannelBuyer();
+  const id = buyer.channelIdFor(r.req);
+  const settle = async (p) => { const v = await r.server.verifyPayment(p, r.req, {}, {}); return v.isValid && (await r.server.settlePayment(p, r.req, {}, {})).success; };
+  buyer.charged = 0n;
+  if (await settle(await buyer.deposit(r.req, 20_000))) buyer.charged += 2000n;
+  if (await settle(await buyer.voucher(r.req))) buyer.charged += 2000n;
+  // A third call is verified (its handler is running) when the pass fires.
+  const inFlight = await buyer.voucher(r.req);
+  const v = await r.server.verifyPayment(inFlight, r.req, {}, {});
+  const passA = await runBatchPass(r.manager, { doRefund: false, log: () => {} });
+  const s = v.isValid && (await r.server.settlePayment(inFlight, r.req, {}, {})).success;
+  if (s) buyer.charged += 2000n;
+  const firstBatch = claimTotalsFor(r.fac, id);
+  ok(passA.claims.length === 1 && JSON.stringify(firstBatch.map(String)) === JSON.stringify(["4000"]) && s, `a pass between calls claims what was charged so far, not the call still in flight (${firstBatch.join(", ")}; that call then served: ${s})`);
+  if (await settle(await buyer.voucher(r.req))) buyer.charged += 2000n;
+  const passB = await runBatchPass(r.manager, { doRefund: false, log: () => {} });
+  const totals = claimTotalsFor(r.fac, id);
+  ok(passB.claims.length === 1 && totals.length === 2 && totals[1] === buyer.charged, `the next pass claims the cumulative charged total, not the increment (${totals.join(", ")} of ${buyer.charged})`);
+  ok(r.fac.channels.get(id).totalClaimed === buyer.charged && claimsCarryCharged(totals, buyer.charged), "the escrow ends holding the charged total claimed, across two batches");
+  ok(!claimsCarryCharged([4000n], buyer.charged) && !claimsCarryCharged([4000n, 4000n], 4000n) && !claimsCarryCharged([4000n, 2000n], 4000n) && !claimsCarryCharged([], 0n) && !claimsCarryCharged([buyer.charged + 1n], buyer.charged), "CONTROL: a claim short of the charged total, a repeated or falling claim, no claim, or one above the charge is refused by the check");
+  const passC = await runBatchPass(r.manager, { doRefund: false, log: () => {} });
+  ok(passC.claims.length === 0, "and a pass with nothing new charged claims nothing");
+}
+
 // The boot gate's refusals.
 {
   const fac = makeEscrowFacilitator();
@@ -519,11 +564,13 @@ try {
     refunded = fac.calls.some((c) => c.op === "settle" && c.type === "refund");
     return claimed && refunded;
   }, { stepMs: 500 });
-  const claim = fac.calls.find((c) => c.op === "settle" && c.type === "claim");
-  ok(claimed, "the server's own timers make the claim inside the 60 s deadline");
-  ok(claimed && claim.payload.claims.some((c) => c.totalClaimed === String(buyer.charged)), `the server claims the charged total in a batch (${claim?.payload?.claims?.map((c) => c.totalClaimed)})`);
-  ok(refunded, "and refunds the idle channel's remainder inside the 60 s deadline");
   const id = buyer.channelIdFor(ch);
+  // The claim timer runs from boot, so a tick can land inside the calls above:
+  // the charge is then claimed in two batches, each cumulative.
+  const totals = claimTotalsFor(fac, id);
+  ok(claimed, "the server's own timers make the claim inside the 60 s deadline");
+  ok(claimed && claimsCarryCharged(totals, buyer.charged), `the server claims the charged total, each claim cumulative, the last one the total (${totals.join(", ")} of ${buyer.charged})`);
+  ok(refunded, "and refunds the idle channel's remainder inside the 60 s deadline");
   ok(fac.channels.get(id)?.balance === buyer.charged && fac.channels.get(id)?.totalClaimed === buyer.charged, "the escrow ends holding exactly what was charged, all of it claimed");
   ok(fac.calls.some((c) => c.op === "settle" && c.type === "settle"), "the claimed funds are settled to payTo");
 } finally {
