@@ -72,6 +72,14 @@ const toolsMarker = markerOf(await (await fetch(`${BASE}/tools`)).text());
 const CONNECTOR_ON = startMarker === "on";
 
 const browser = await chromium.launch();
+// PHONE_UX_CPU_THROTTLE=3 runs each page browser.newPage opens at a third of
+// this machine's speed (the DevTools CPU throttle), about a CI runner's, so a
+// bound on a task's length is read here as CI reads it. Unset: full speed.
+const CPU_THROTTLE = Number(process.env.PHONE_UX_CPU_THROTTLE || 0);
+if (CPU_THROTTLE > 1) {
+  const newPage = browser.newPage.bind(browser);
+  browser.newPage = async (...a) => { const pg = await newPage(...a); const s = await pg.context().newCDPSession(pg); await s.send("Emulation.setCPUThrottlingRate", { rate: CPU_THROTTLE }); return pg; };
+}
 const open = async (path, width = 375) => { const p = await browser.newPage({ viewport: { width, height: 900 }, hasTouch: true }); await p.goto(`${BASE}${path}`, { waitUntil: "load" }); return p; };
 try {
   ok(startMarker !== null && startMarker === toolsMarker, `/start and /tools name one credits connector state (${startMarker}, ${toolsMarker}); MPP ${MPP_ON ? "on" : "off"}`);
