@@ -419,9 +419,10 @@ Tools:
   integer-looking text it reads the column types with one more query inside
   the call's query budget, and keeps them per query text for 6 hours. A type
   read that fails or runs out of time answers 503 with Retry-After and reason
-  `column_types_unread`, and is not charged, so integers never come back as
-  text in place of numbers; a WITH query, a query nested two levels deep or a
-  spent query budget serves the rows as sent with `columnTypesRead` false.
+  `column_types_unread`, and is not charged (a payment final before the call
+  is booked as owed), so integers never come back as text in place of
+  numbers; a WITH query, a query with a subquery or a spent query budget
+  serves the rows as sent with `columnTypesRead` false.
 - onchain-sql-lean-v2 now returns typed columns too: it reads the column types
   with the same one type read, and costs $0.030 a call (was $0.015).
 

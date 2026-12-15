@@ -16,7 +16,8 @@
 //     inside the call's budget, reading no rows; kept per query text; when
 //     it fails or runs out of time the call answers 503 with Retry-After,
 //     uncharged (never integers as text in place of numbers); a WITH query,
-//     two subquery levels or a spent budget serve the rows as sent; the lean
+//     a query with a subquery (one level or two: the type read never runs
+//     the buyer's query again) or a spent budget serve the rows as sent; the lean
 //     tier sends the same one read and no more;
 //   - the v1 routes' answers to the same replies unchanged, field for field;
 //   - the catalog entries (onchain-sql-v2 at onchain-sql's price,
@@ -153,7 +154,7 @@ ok(b2refused?.statusCode === 422 && sent.length === 1, `onchain-sql-lean-v2: a r
 // tier always holds its one type read) and the 503 for a failed one.
 {
   const full = def("onchain-sql-v2").description, lean = def("onchain-sql-lean-v2").description;
-  const NEST = "a WITH query or two subquery levels serves the rows as sent with columnTypesRead false.";
+  const NEST = "a WITH query or a query with a subquery serves the rows as sent with columnTypesRead false.";
   const SPENT = "A call that uses its whole query budget, such as a solana.instructions day walk, may return integer columns as text with columnTypesRead false.";
   const REFUSED = "A failed or timed-out type read answers 503 with Retry-After and is not charged";
   ok(full.includes(`${NEST} ${REFUSED}`) && full.includes(SPENT) && full.indexOf(SPENT) > full.indexOf(REFUSED), "onchain-sql-v2's description states the WITH and nesting exception, the 503 for a failed type read, and the spent-budget exception beside them");
@@ -210,11 +211,26 @@ fresh(); data = () => J(422, { errorMessage: "Syntax error" });
 const refused = await v2(SQL).catch((x) => x);
 ok(refused?.statusCode === 422 && sent.length === 1, `a refused buyer query sends no type read (${sent.length} sent)`);
 
-// One subquery level: the type read takes the first row (two levels is the
-// service's limit). Two levels: no type read.
+// One subquery level: no type read. The only type read that fits the
+// service's two levels around it would run the buyer's query again (FROM (q)
+// LIMIT 1), so a slow query would pass the read's bound and answer 503 after
+// two metered queries, every time it is sent; the rows are served as sent.
 fresh(); data = () => J(200, { result: [{ txs: "7" }] });
-const one = await v2({ sql: "SELECT txs FROM (SELECT count() AS txs FROM base.blocks WHERE block_number > 0)" });
-ok(one.rows[0].txs === 7 && sent.length === 2 && /^SELECT toTypeName\(`txs`\) AS agent402_type_0 FROM \(\n[\s\S]*\n\) LIMIT 1$/.test(sent[1]), `a query nested one level reads the types from its first row (${JSON.stringify(sent[1]?.slice(0, 60))})`);
+const ONE_LEVEL = "SELECT txs FROM (SELECT count() AS txs FROM base.blocks WHERE block_number > 0)";
+const one = await v2({ sql: ONE_LEVEL });
+ok(one.rows[0].txs === "7" && one.columnTypesRead === false && sent.length === 1, `a query nested one level sends no type read and is served as sent (${sent.length} sent: ${JSON.stringify(sent[1]?.slice(0, 60) ?? null)})`);
+ok(kit.sqlTypeQuery(ONE_LEVEL, ["txs"]) === null && /\) LIMIT 0\)$/.test(kit.sqlTypeQuery("SELECT count() AS txs FROM base.blocks WHERE block_number > 0", ["txs"]) || ""), "the type query is written only in its LIMIT 0 form, for a query with no subquery (control: a plain query gets one)");
+// A slow query nested one level (the engine takes past the type read's bound
+// to run it): answered at once with its one query, never refused 503.
+{
+  fresh();
+  const realData = data;
+  data = () => new Promise((r) => setTimeout(() => r(J(200, { result: [{ txs: "123456" }] })), 50));
+  const t0 = Date.now();
+  const slow = await v2({ sql: ONE_LEVEL }).catch((x) => x);
+  ok(slow?.rows?.[0]?.txs === "123456" && slow.columnTypesRead === false && sent.length === 1 && Date.now() - t0 < kit.SQL_TYPE_READ_MS, `a slow query nested one level is served with its one query, not refused after a second (${slow?.statusCode ?? 200}, ${sent.length} sent)`);
+  data = realData;
+}
 fresh(); data = () => J(200, { result: [{ txs: "7" }] });
 const two = await v2({ sql: "SELECT txs FROM (SELECT txs FROM (SELECT count() AS txs FROM base.blocks WHERE block_number > 0))" });
 ok(two.rows[0].txs === "7" && two.columnTypesRead === false && sent.length === 1, "a query nested two levels deep sends no type read");
