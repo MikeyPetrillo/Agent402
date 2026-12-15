@@ -79,7 +79,7 @@ export interface Agent402Options {
   creditsKey?: string;
   /** Pay the Circle Gateway batched accept where a 402 offers one. */
   gateway?: GatewayOptions | null;
-  /** Ceiling on a response body, enforced before parsing (default 128 MB; null disables). */
+  /** Ceiling on a response body, enforced before parsing (default 96 MB; null disables). */
   maxResponseBytes?: number | null;
   outputValidator?: OutputValidator | null;
   /** Run slow routes as jobs: "auto" (default), true or false. */
@@ -440,5 +440,5 @@ export const RECEIPT_SSE_COMMENT: "agent402-receipt";
 export function splitStreamedReceipt(streamed: string | Uint8Array): { body: Uint8Array; receipt: string | null };
 /** Check the receipt line that ends a streamed answer against the bytes streamed before it (reason "no_stream_receipt" when it carries none). */
 export function verifyStreamedReceipt(streamed: string | Uint8Array, opts?: { keys?: ReceiptKey[]; baseUrl?: string; fetchImpl?: FetchLike; request?: { method: string; path: string; body?: unknown } }): Promise<{ valid: boolean; reason: string | null; kid?: string; record?: ReceiptRecord }>;
-/** The default ceiling on a response body, in bytes (128 MB). */
+/** The default ceiling on a response body, in bytes (96 MB). */
 export declare const DEFAULT_MAX_RESPONSE_BYTES: number;

@@ -679,7 +679,7 @@ Operations:
   of a public address with no key: nothing is signed, and `--execute` is
   refused in that mode.
 Packages:
-- agent402-client 0.15.2: the default `maxResponseBytes` is 128 MB, above the
+- agent402-client 0.15.2: the default `maxResponseBytes` is 96 MB, above the
   largest answer the catalog makes, so a paid video or upscaled image is
   never refused after its payment.
 Docs:

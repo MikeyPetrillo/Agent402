@@ -419,7 +419,8 @@ By the time `r.json()` resolves, a multi-gigabyte body is already in your
 agent's memory, so this is one of the few checks that cannot be done after the
 fact in your own code.
 
-Every call is capped at 32MB by default. The declared `content-length` is
+Every call is capped at 96 MB by default, above the largest answer the
+catalog makes. The declared `content-length` is
 refused before a byte is read, and the stream is counted as it arrives, because
 `content-length` is the seller's claim about their own body.
 
