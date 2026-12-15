@@ -14519,7 +14519,7 @@ function decorateRemoteToolsStep(v, until = Infinity, origin = null) {
   if (memo) {
     // A pool decorated while its entry was out of the cache (or before an
     // earlier entry's) becomes the origin's last pool once it is the live one.
-    if (typeof origin === "string" && decoratedByOrigin.get(origin)?.pool !== memo && cache.get(origin) === v && poolCtx.has(memo)) decoratedByOrigin.set(origin, { c: poolCtx.get(memo), pool: memo });
+    if (typeof origin === "string" && decoratedByOrigin.get(origin)?.pool !== memo && cache.get(origin) === v && poolCtx.has(memo)) setLastPool(origin, { c: poolCtx.get(memo), pool: memo });
     return memo;
   }
   let p = decoratePartial.get(v);
@@ -14562,8 +14562,32 @@ function decorateRemoteToolsStep(v, until = Infinity, origin = null) {
   decoratePartial.delete(v);
   remotePoolMemo.set(v, p.out);
   poolCtx.set(p.out, p.c);
-  if (typeof origin === "string" && cache.get(origin) === v) decoratedByOrigin.set(origin, { c: p.c, pool: p.out });
+  if (typeof origin === "string" && cache.get(origin) === v) setLastPool(origin, { c: p.c, pool: p.out });
   return p.out;
+}
+// An origin's last decorated pool is the one the next entry's rows are kept
+// from (decorateRowKept's `was`). Once a newer pool replaces it, a row of the
+// older pool the newer one did not keep is in no pool that can serve or move
+// it again: it waits only for a compaction to drop its postings, which reads
+// its home record and nothing else (queries skip it as the row of an entry
+// that is not live). Its statics (the scored text, names and tokens) and the
+// crawled row it was copied from are let go then, not at the compaction: on
+// production 15% of the router's rows were such rows at the compaction point,
+// each holding all of it. A query that read the cache before the replacement
+// and still scores the row reads statics built again from the row itself, the
+// same values (toolStatics).
+let staticsReleased = 0; // test counter
+function setLastPool(origin, next) {
+  const prev = decoratedByOrigin.get(origin);
+  decoratedByOrigin.set(origin, next);
+  const old = prev?.pool;
+  if (!old || old === next.pool || !old.length) return;
+  const kept = new Set(next.pool);
+  for (const t of old) {
+    if (kept.has(t) || !t || typeof t !== "object") continue;
+    if (Object.hasOwn(t, TOOL_STATICS) && t[TOOL_STATICS] !== undefined) { t[TOOL_STATICS] = undefined; staticsReleased++; }
+    if (Object.hasOwn(t, TOOL_SOURCE)) t[TOOL_SOURCE] = undefined;
+  }
 }
 const NO_ALIASES = Object.freeze([]); // shared by the 100k+ tools with none
 const NO_NAME_PARTS = Object.freeze([]); // likewise: no name with a camelCase run
@@ -14969,6 +14993,9 @@ export function _routeLeavesSellerForTest(seller, route) { return routeLeavesSel
 export function _routeLeavesSellerParsedForTest(seller, route) { return routeLeavesSellerParsed(seller, route); }
 export function _computeToolStaticsForTest(t) { return computeToolStatics(t); }
 let staticsBuilt = 0; // test counter
+// toLowerCase always returns a new string; a text that is already lower case
+// (most slugs, many names) keeps the one it has, so a row holds it once.
+const lowerShared = (s) => { const l = s.toLowerCase(); return l === s ? s : l; };
 function computeToolStatics(t) {
   staticsBuilt++;
   if (toolStaticsFaultForTest && (!toolStaticsFaultMatch || toolStaticsFaultMatch(t))) throw toolStaticsFaultForTest;
@@ -14985,8 +15012,8 @@ function computeToolStatics(t) {
   // injection screen still reads the whole text.
   const scored = t.seller === LOCAL_SELLER ? `${name} ${withoutAttributions(description)} ${sellerText(t.category)} ${tags.join(" ")}`.toLowerCase() : hay;
   st = {
-    slug: slug.toLowerCase(),
-    name: name.toLowerCase(),
+    slug: lowerShared(slug),
+    name: lowerShared(name),
     hay: scored,
     // Metadata sanitization (M6, defends "Five Attacks on x402" Attack IV-E1 —
     // metadata manipulation): a single crafted external listing whose text tries
@@ -15034,7 +15061,7 @@ function computeToolStatics(t) {
     // Curated alternate names a tool answers to, scored exactly like the slug
     // (max over slug + aliases per term, never additive): a tool whose slug
     // does not say the words a buyer searches with is still found by them.
-    aliases: rawAliases.length ? rawAliases.map((a) => a.toLowerCase()) : NO_ALIASES,
+    aliases: rawAliases.length ? rawAliases.map(lowerShared) : NO_ALIASES,
     // The row's own NAME in slug form ("Cron next runs" -> cron-next-runs) is an
     // implicit alias: a query that covers every word of the name is an exact
     // match for the name. Applied to EVERY row, ours and the index's alike. It
@@ -15057,6 +15084,10 @@ function computeToolStatics(t) {
     nameSlug: null,
     // Index into names of a one-run camelCase name alias, or -1.
     partsOnly: -1,
+    // Set below; declared here so every statics object holds them in place.
+    names: null,
+    nameToks: null,
+    nameParts: null,
   };
   const nameRuns = caseRuns(name);
   {
@@ -15702,7 +15733,7 @@ export function _routeIndexAuditForTest() {
 }
 /** Test hook: what the layers built and kept (counters since boot). */
 export function _rowReuseStatsForTest() {
-  return { flatRowsKept, serviceKeysKept, rowsKept, rowsCompareCut, rowsDecorated, decorationsKept, decorationsKeptUnbuilt, staticsCarried, staticsBuilt, rowsPosted: routeIdx.rowsPosted, rowsMoved: routeIdx.rowsMoved, rowsCopied: routeIdx.rowsCopied };
+  return { flatRowsKept, serviceKeysKept, rowsKept, rowsCompareCut, rowsDecorated, decorationsKept, decorationsKeptUnbuilt, staticsCarried, staticsBuilt, staticsReleased, rowsPosted: routeIdx.rowsPosted, rowsMoved: routeIdx.rowsMoved, rowsCopied: routeIdx.rowsCopied };
 }
 
 // The local pool is rebuilt from the catalog on every query (buildLocalEntry

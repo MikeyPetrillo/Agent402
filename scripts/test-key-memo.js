@@ -26,6 +26,8 @@
 //      SLOTS_CONST slots (a heap snapshot), against a slot or more a row for
 //      the same values in a WeakMap (the control); and a memo kept on its key
 //      adds at most PER_ROW_BYTES to the collected heap beside its value.
+//   4. A seller's replaced rows let go of their statics once a newer pool
+//      replaces theirs (none on an unchanged re-store), answers unchanged.
 // Mutation-checked: the request contract memo or the serve-screen memo back
 // on a WeakMap fails 3 (slots per row); a memo whose property is enumerable
 // fails 1.
@@ -247,6 +249,32 @@ const { keyMemo } = await import("../src/key-memo.js");
   }
   const control = child("control");
   ok(!!control && control.weakSlots >= N, `control: the same values in a WeakMap hold a slot or more a row (${control?.weakSlots} for ${N})`);
+}
+
+// ---- 4. a replaced pool's rows let go of their statics ----------------------
+// When a seller's newer pool replaces its last one, a row the newer pool did
+// not keep waits only for a compaction; its statics and source row are let go
+// then. Control: a re-store whose rows are all unchanged keeps every row and
+// lets go of nothing. Either way the route answer equals a fresh index's.
+{
+  const IX = await import("../src/x402-index.js?release");
+  const IXfresh = await import("../src/x402-index.js?release-fresh");
+  const O = "https://release-seller.example";
+  const ROWS = 30;
+  const row = (j, rev) => ({ resource: `${O}/api/r${j}`, method: "POST", route: `/api/r${j}`, price: "$0.01", seller: O, name: `Release tool ${j}`, description: `Reads the release ledger ${j}${rev}.`, category: "data", tags: ["release"], networks: ["eip155:8453"], payToByNetwork: { "eip155:8453": `0x${"1".repeat(40)}` } });
+  const entry = (rev) => ({ manifest: { name: "Release" }, tools: Array.from({ length: ROWS }, (_, j) => row(j, rev)), fetchedAt: Date.now(), error: null, originResponded: true, history: [1, 1, 1] });
+  const ctx = { baseUrl: "https://agent402.tools", catalog: {}, prices: {}, network: "base", toolCount: 0, walletName: "w" };
+  const answer = (X) => JSON.stringify(X.routeQuery({ query: "release ledger", top: 50, include: "external", ...ctx }).results);
+  const released = () => IX._rowReuseStatsForTest().staticsReleased;
+  IX.__testSeedCache([[O, entry("")]]); IX.warmRouteIndex(); answer(IX);
+  const r0 = released();
+  IX.__testSeedCache([[O, entry("")]]); IX.warmRouteIndex(); answer(IX);
+  ok(released() === r0, `control: an unchanged re-store keeps its rows and lets go of nothing (${released() - r0})`);
+  IX.__testSeedCache([[O, entry(" v2")]]); IX.warmRouteIndex();
+  const got = answer(IX);
+  ok(released() - r0 === ROWS, `a re-store with every row changed lets go of each replaced row's statics (${released() - r0} of ${ROWS})`);
+  IXfresh.__testSeedCache([[O, entry(" v2")]]); IXfresh.warmRouteIndex();
+  ok(got === answer(IXfresh) && got.includes("v2"), "the route answer after it equals a fresh index's, and serves the new rows");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
