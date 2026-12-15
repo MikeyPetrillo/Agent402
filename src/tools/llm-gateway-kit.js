@@ -386,8 +386,8 @@ export const TIERS = {
       // ahead of its 2026-10-20 upstream expiration (RETIRING_MODELS).
       "google/gemini-3.1-pro", "google/gemini-3.5-flash", "google/gemini-3.6-flash",
       // gemini-3.8-flash (GA 2026-09-02): 1M context with tools, inside this
-      // tier's bound. gemini-4-argon retires 2026-12-15: no longer listed;
-      // RETIRING_MODELS' keepOn keeps it admitted here.
+      // tier's bound. gemini-4-argon retired 2026-12-15: no longer listed;
+      // RETIRING_MODELS' keepOn keeps it admitted here, served by gemini-4-neon.
       "google/gemini-3.8-flash",
       "x-ai/grok",
       // gpt-6-sol (live 2026-09-24): fits this tier's bound at its dearest
@@ -499,8 +499,8 @@ export const TIERS = {
       // (llm-gemini-kit.js), served here at this tier's caps and price. The
       // bare family id maps to the live -preview id (PREFIX_CANONICAL).
       "google/gemini-3.1-pro",
-      // Gemini 4 Argon retires 2026-12-15: no longer listed; RETIRING_MODELS'
-      // keepOn keeps it admitted here, served by gemini-4-neon from that day.
+      // Gemini 4 Argon retired 2026-12-15: no longer listed; RETIRING_MODELS'
+      // keepOn keeps it admitted here, served by gemini-4-neon.
     ],
   },
   // Auto tier - model chosen server-side (see AUTO_RANKINGS above). Listed
@@ -882,15 +882,13 @@ export const RETIRING_MODELS = Object.freeze({
   "openai/gpt-5.6-sol-pro": { until: "2026-12-13", use: "openai/gpt-6.2-sol-pro", keepOn: ["v1-chat-premium", "v1-chat-metered"] },
   "meta-llama/llama-3.2-1b-instruct": { until: "2026-11-20", use: "mistralai/ministral-3b-2512", asItselfUntil: true },
   "meta-llama/llama-3.2-3b-instruct": { until: "2026-11-20", use: "mistralai/ministral-3b-2512", asItselfUntil: true },
-  // Gemini 4 Argon retires 2026-12-15 (Google's model deprecations page; the
-  // upstream catalog lists no expiration date yet). SCHEDULED: served as
-  // itself until that day, then by gemini-4-neon, the fast replacement that
-  // page names, priced by its own row. The pro and premium lists no longer
-  // name it; `keepOn` keeps it admitted where it was, and `asItself` holds
-  // its flex endpoint and mandatory reasoning efforts until the date.
-  // KEEP until the date: drop its asItself rows only after 2026-12-15, once
-  // one live substituted call is read (test-dated-rows warns from that day).
-  "google/gemini-4-argon": { until: "2026-12-15", use: "google/gemini-4-neon", asItselfUntil: true, keepOn: ["v1-chat-pro", "v1-chat-premium", "v1-chat-metered"], asItself: { flex: true, efforts: ["low", "medium", "high"], mandatory: true } },
+  // Gemini 4 Argon retired 2026-12-15 (Google's model deprecations page):
+  // served as itself until that day, and from it by gemini-4-neon, the fast
+  // replacement that page names, priced by neon's row. The pro and premium
+  // lists no longer name it; `keepOn` keeps it admitted where it was. Its
+  // flex and reasoning-effort rows (asItself) left with the date, and so did
+  // its private cost row: nothing serves or prices the id as itself.
+  "google/gemini-4-argon": { until: "2026-12-15", use: "google/gemini-4-neon", asItselfUntil: true, keepOn: ["v1-chat-pro", "v1-chat-premium", "v1-chat-metered"] },
 });
 let retiringClock = () => Date.now();
 /** Tests only: read scheduled retirements against another clock (null resets). */
@@ -1213,15 +1211,18 @@ function prefixesAdmit(tier, id) {
 // required key (src/upstream-costs.js): the row is the switch, added after a
 // supervised sample has read its reasoning and what it bills. A gated entry
 // also gates its own variants ("-pro"): each needs a row of its exact id, so
-// a variant is never priced by its base model's row.
+// a variant is never priced by its base model's row. The gate reads the id
+// with every routing suffix stripped (":nitro", ":floor", any ":<tag>"), the
+// way the tier's prefixes admit it, so a suffix never walks past the switch.
 export const ROW_GATED_IDS = Object.freeze({
   "v1-chat-nano": Object.freeze(["google/gemini-3.5-flash-lite"]),
   "v1-chat-premium": Object.freeze(["openai/gpt-6.3-astra"]),
 });
 function rowGatedOut(tierSlug, id) {
-  const gated = (ROW_GATED_IDS[tierSlug] || []).some((g) => id === g || id.startsWith(`${g}-`));
+  const base = String(id).split(":")[0];
+  const gated = (ROW_GATED_IDS[tierSlug] || []).some((g) => base === g || base.startsWith(`${g}-`));
   if (!gated) return false;
-  return !upstreamCosts().models.some(([prefix]) => prefix === id);
+  return !upstreamCosts().models.some(([prefix]) => prefix === base);
 }
 
 export function tierAllows(tierSlug, model, requested) {
@@ -2766,8 +2767,7 @@ export const FLEX_MODELS = [
   // openai/flex endpoint tag on gpt-6.1-terra and -pro (live endpoints 2026-11-01).
   "openai/gpt-6.1-terra",
   // google-ai-studio/flex (and google-vertex/global/flex) endpoint tags on
-  // gemini-3.8-flash (live endpoints 2026-11-12). gemini-4-argon's flex row is
-  // its RETIRING_MODELS asItself entry until 2026-12-15.
+  // gemini-3.8-flash (live endpoints 2026-11-12).
   "google/gemini-3.8-flash",
   // google-ai-studio/flex endpoint tag on gemini-4-carbon, -hydrogen and -neon
   // (live endpoints 2026-11-18).
@@ -2950,8 +2950,7 @@ export const REASONING_MODELS = [
   { id: "google/gemini-3.5-flash", efforts: ["minimal", "low", "medium", "high"], mandatory: true },
   { id: "google/gemini-3.6-flash", efforts: ["minimal", "low", "medium", "high"], mandatory: true },
   // Gemini 3.8 Flash: reasoning MANDATORY, default effort medium, no
-  // "minimal" (live catalog 2026-11-12). Gemini 4 Argon's row (the same) is
-  // its RETIRING_MODELS asItself entry until 2026-12-15.
+  // "minimal" (live catalog 2026-11-12).
   { id: "google/gemini-3.8-flash", efforts: ["low", "medium", "high"], mandatory: true },
   // Gemini 4 Carbon (low..high) and Hydrogen and Neon (low..xhigh): reasoning
   // MANDATORY, default effort medium (live catalog 2026-11-18).
