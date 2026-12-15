@@ -521,7 +521,7 @@ import { contained } from "./contained-turn.js";
 import { noteTurn, timeSpan, runAsJob } from "./active-jobs.js";
 import { createTurns, scheduleIndexWork, TURN_MAX_MS } from "./index-work-turns.js";
 import { acquireHeavy, runHeavy, heavyCheckpoint } from "./heavy-turns.js";
-import { parsesOffLoop, parseOffLoop, inPlaceRefusal, crawlParseRecallMs, KEEP_PREVIOUS } from "./crawl-parse.js";
+import { parsesOffLoop, parseOffLoop, inPlaceRefusal, crawlParseRecallMs, KEEP_PREVIOUS, ownNames } from "./crawl-parse.js";
 import { sellerText, firstSellerText, resourceUrlText, malformedRoute } from "./seller-text.js";
 // A seller's host for a span name (bounded; the origin itself when it does not parse).
 const hostOfOriginForSpan = (origin) => { try { return new URL(origin).host.slice(0, 60); } catch { return String(origin || "").slice(0, 60); } };
@@ -1913,7 +1913,7 @@ export function manifestReadComplete(manifest) {
     if (Array.isArray(v) && v.length > MANIFEST_CATALOGUE_READ_MAX) return false;
   }
   const paths = manifest.paths;
-  if (paths && typeof paths === "object" && !Array.isArray(paths) && Object.keys(paths).length > MANIFEST_CATALOGUE_READ_MAX) return false;
+  if (paths && typeof paths === "object" && !Array.isArray(paths) && ownNames(paths).length > MANIFEST_CATALOGUE_READ_MAX) return false;
   for (const k of MANIFEST_NEXT_PAGE_KEYS) if (manifest[k]) return false;
   const pg = manifest.pagination;
   if (pg && typeof pg === "object" && (pg.next || pg.nextCursor || pg.next_cursor || pg.hasMore === true || pg.has_more === true)) return false;
@@ -4345,11 +4345,22 @@ function* normaliseOpenapiToolsSteps(openapi, originUrl) {
   yield* logUnknownPaymentKeysSteps(openapi, originUrl);
   yield;
   const out = [];
-  for (const [rawPath, methods] of Object.entries(openapi.paths)) {
+  // The path names by index (ownNames: no whole-list copy of the paths, which
+  // was one step the size of the document), a step every WALK_STEP_PATHS paths
+  // and every FALLBACK_STEP_ROWS keys read inside them, whatever they hold.
+  const paths = openapi.paths, names = ownNames(paths);
+  let read = 0;
+  for (let at = 0; at < names.length; at++) {
+    if (at && at % WALK_STEP_PATHS === 0) yield;
+    const rawPath = names[at], methods = paths[rawPath];
     // Apply the basePath unless the document already spells it out (some specs
     // repeat the prefix in every path even though servers declares it).
     const pathStr = base && !rawPath.startsWith(base + "/") && rawPath !== base ? base + rawPath : rawPath;
-    for (const [method, op] of Object.entries(methods || {})) {
+    if (!methods || typeof methods !== "object") continue;
+    const verbs = ownNames(methods);
+    for (let v = 0; v < verbs.length; v++) {
+      if (++read % FALLBACK_STEP_ROWS === 0) yield;
+      const method = verbs[v], op = methods[method];
       if (!isOpenapiVerbKey(method)) continue;
       if (!op || typeof op !== "object") continue;
       // Rows are for things a buyer can purchase. An operation flagged
@@ -4753,9 +4764,11 @@ function manifestPathsCatalogue(manifest) {
   if (!p || typeof p !== "object" || Array.isArray(p)) return null;
   if (manifest.openapi != null || manifest.swagger != null) return null;
   const out = [];
-  for (const [path, e] of Object.entries(p).slice(0, MANIFEST_CATALOGUE_READ_MAX)) {
+  const names = ownNames(p), upTo = Math.min(names.length, MANIFEST_CATALOGUE_READ_MAX);
+  for (let i = 0; i < upTo; i++) {
+    const path = names[i], e = p[path];
     if (!e || typeof e !== "object" || Array.isArray(e)) continue;
-    if (Object.keys(e).some((k) => OPENAPI_PATH_ITEM_KEYS.has(k.toLowerCase()))) continue;
+    if (ownNames(e).some((k) => OPENAPI_PATH_ITEM_KEYS.has(k.toLowerCase()))) continue;
     const x402Entry = (e.payment && typeof e.payment === "object") || resourceUrlText(e.resource) !== ""
       || Array.isArray(e.methods) || typeof e.method === "string" || Array.isArray(e.accepts) || e.price != null;
     if (!x402Entry) continue;
@@ -4877,7 +4890,7 @@ function* openapiProbeExamplesSteps(openapi, originUrl, examples) {
   if (!(examples instanceof Map) || !openapi || typeof openapi !== "object" || !openapi.paths || typeof openapi.paths !== "object") return examples;
   const base = openapiBasePath(openapi, originUrl);
   if (base == null) return examples;
-  const paths = openapi.paths, names = Object.keys(paths);
+  const paths = openapi.paths, names = ownNames(paths);
   for (let at = 0; at < names.length; at++) {
     if (at && at % WALK_STEP_PATHS === 0) yield;
     const rawPath = names[at], methods = paths[rawPath];
@@ -5780,12 +5793,23 @@ export function unknownPaymentishKeys(openapi) { return runSteps(unknownPaymenti
 function* unknownPaymentishKeysSteps(openapi) {
   if (!openapi || typeof openapi !== "object" || !openapi.paths) return [];
   const found = new Set();
-  let at = 0;
-  for (const methods of Object.values(openapi.paths)) {
-    if (at++ && at % WALK_STEP_PATHS === 0) yield;
-    for (const op of Object.values(methods || {})) {
+  // By index over ownNames (see normaliseOpenapiToolsSteps): a step every
+  // WALK_STEP_PATHS paths and every FALLBACK_STEP_ROWS keys read inside them.
+  const paths = openapi.paths, names = ownNames(paths);
+  let read = 0;
+  for (let at = 0; at < names.length; at++) {
+    if (at && at % WALK_STEP_PATHS === 0) yield;
+    const methods = paths[names[at]];
+    if (!methods || typeof methods !== "object") continue;
+    const verbs = ownNames(methods);
+    for (let v = 0; v < verbs.length; v++) {
+      if (++read % FALLBACK_STEP_ROWS === 0) yield;
+      const op = methods[verbs[v]];
       if (!op || typeof op !== "object") continue;
-      for (const k of Object.keys(op)) {
+      const keys = ownNames(op);
+      for (let i = 0; i < keys.length; i++) {
+        if (++read % FALLBACK_STEP_ROWS === 0) yield;
+        const k = keys[i];
         const kl = k.toLowerCase();
         if (!kl.startsWith("x-")) continue;
         if (RECOGNIZED_PAYMENT_KEYS.has(kl) || BENIGN_PAYMENT_LOOKALIKES.has(kl)) continue;
@@ -5830,12 +5854,19 @@ function* openapiHasPaymentSignalSteps(openapi) {
   const paths = openapi !== null && typeof openapi === "object" ? openapi.paths : undefined;
   if (!paths) return false;
   let names;
-  try { names = Object.keys(paths); } catch { return false; }
+  try { names = ownNames(paths); } catch { return false; }
+  let read = 0;
   for (let at = 0; at < names.length; at++) {
     if (at && at % WALK_STEP_PATHS === 0) yield;
     try {
       const item = paths[names[at]];
-      if (item !== null && typeof item === "object" && Object.values(item).some(operationSellsSomething)) return true;
+      if (item === null || typeof item !== "object") continue;
+      // Every value of the item, a step every FALLBACK_STEP_ROWS of them.
+      const keys = ownNames(item);
+      for (let i = 0; i < keys.length; i++) {
+        if (++read % FALLBACK_STEP_ROWS === 0) yield;
+        if (operationSellsSomething(item[keys[i]])) return true;
+      }
     } catch {
       return false;
     }
@@ -5877,13 +5908,16 @@ function* openapiAllOperationRoutesSteps(openapi, originUrl) {
   if (base === null || base === undefined) return [];
   const declared = [];
   let seen = 0;
-  for (const rawPath of Object.keys(paths)) {
+  const names = ownNames(paths);
+  for (let at = 0; at < names.length; at++) {
     if (++seen % FALLBACK_STEP_ROWS === 0) yield;
-    const item = paths[rawPath];
+    const rawPath = names[at], item = paths[rawPath];
     if (item === null || typeof item !== "object") continue;
     const route = routeUnderBase(base, rawPath);
-    for (const verb of Object.keys(item)) {
-      const op = item[verb];
+    const verbs = ownNames(item);
+    for (let v = 0; v < verbs.length; v++) {
+      if (++seen % FALLBACK_STEP_ROWS === 0) yield;
+      const verb = verbs[v], op = item[verb];
       if (isOpenapiVerbKey(verb) && op !== null && typeof op === "object") declared.push({ method: verb.toUpperCase(), route });
     }
   }
@@ -9421,7 +9455,7 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
     const paywall = await paywallForCrawl(prev, tools, { origin: originUrl, redirectedTo, force: forcePaywall, pastDeadline, gated: scheduled, probeExamples });
     // The store (the cap, the cleaning, the route index's queue) in a lane
     // turn of its own, like the passes above.
-    const openapiPathCount = await manifestPass(() => (openapiTools && openapi ? Object.keys(openapi.paths || {}).length : 0));
+    const openapiPathCount = await manifestPass(() => (openapiTools && openapi ? ownNames(openapi.paths || {}).length : 0));
     await crawlLaneTurn();
     laneSpan(passSpan, () => cache.set(originUrl, {
       // Derivation is done: the entry keeps the slim keys its readers use,
@@ -9762,7 +9796,7 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
         readIncomplete: undefined,
         holdFromAt: undefined,
         manifest,
-        openapiSummary: openapi ? { paths: Object.keys(openapi.paths || {}).length } : prev?.openapiSummary ?? null,
+        openapiSummary: openapi ? { paths: ownNames(openapi.paths || {}).length } : prev?.openapiSummary ?? null,
         tools,
         // A listing cut before the passes carries the count it listed; the
         // cap in IndexCache.set keeps such an entry as it is (and reads the
@@ -16677,8 +16711,11 @@ function startIndexRowsBuild(ourTools, excludeOrigin, key) {
     try {
       const flat = await flattenedThirdPartyToolsAsync(excludeOrigin);
       await yieldToLoop();
-      const rows = await runSlicedAsync(interleaveSteps([...ourTools, ...flat]));
-      rows.oursCount = rows.filter((t) => t.ours).length;
+      // The join and the count of our rows each walk the whole directory, so
+      // each is a slice at a time too (one step was the directory's size).
+      const joined = await runSlicedAsync(joinedRowsSteps(ourTools, flat));
+      const rows = await runSlicedAsync(interleaveSteps(joined));
+      rows.oursCount = await runSlicedAsync(oursCountSteps(rows));
       await runSlicedAsync(directoryHaySteps(rows));
       if (indexRowsMemo === m) indexRowsMemo = { key, at: Date.now(), rows, version };
     } catch (e) {
@@ -16742,6 +16779,23 @@ async function runSlicedAsync(gen, sliceMs = DIRECTORY_SLICE_MS) {
   }
   return r.value;
 }
+// Our rows then the outside rows in one list, a step every DIRECTORY_JOIN_STEP rows.
+const DIRECTORY_JOIN_STEP = 16384;
+function* joinedRowsSteps(ours, outside) {
+  const out = [];
+  let n = 0;
+  for (const r of ours) { out.push(r); if (++n % DIRECTORY_JOIN_STEP === 0) yield; }
+  for (const r of outside) { out.push(r); if (++n % DIRECTORY_JOIN_STEP === 0) yield; }
+  return out;
+}
+function* oursCountSteps(rows) {
+  let ours = 0;
+  for (let i = 0; i < rows.length; i++) { if (rows[i].ours) ours++; if (i % DIRECTORY_JOIN_STEP === DIRECTORY_JOIN_STEP - 1) yield; }
+  return ours;
+}
+/** Test hooks: the rebuild's join and count as steps. */
+export function _joinedRowsStepsForTest(ours, outside) { return joinedRowsSteps(ours, outside); }
+export function _oursCountStepsForTest(rows) { return oursCountSteps(rows); }
 function* directoryHaySteps(rows) {
   for (let i = 0; i < rows.length; i++) { directoryHayOf(rows[i]); if (i % 1000 === 999) yield; }
 }

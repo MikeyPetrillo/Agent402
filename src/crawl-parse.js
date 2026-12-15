@@ -179,9 +179,52 @@ function place(b, value, key) {
   const at = b.stack.length - 1;
   if (at < 0) { b.root = value; return; }
   const top = b.stack[at];
-  if (!Array.isArray(top)) setKey(top, key, value);
+  if (!Array.isArray(top)) putKey(b, at, top, key, value);
   else if (top.length === 0) b.stack[at] = [value];
   else { top.push(value); b.grown[at] = true; }
+}
+// The key names of a large object, kept as the builder sets them. Object.keys
+// on an object of hundreds of thousands of keys is one stretch the size of the
+// object (about 170 ms for the 665,000 paths a 12 MB document can hold, and
+// Object.values or Object.entries two to three times that), and a crawl walk
+// that starts with one cannot yield inside it. The builder already sets every
+// key in order, so an object that reaches NAMES_FROM keys keeps its list as it
+// goes, and ownNames answers it with no enumeration. The list is exactly
+// Object.keys(obj): a key already set keeps its place (JSON.parse's last value
+// wins at the first key's place), and an object with an array-index key (which
+// Object.keys lists first, in number order) keeps no list. A value nobody
+// writes after the parse: a crawl only reads its documents.
+const NAMES_FROM = 4096;
+const builtNames = new WeakMap();
+/** Object.keys(obj), from the list the builder kept for a large object when it
+ *  has one (read only: the same array is handed to every reader). */
+export function ownNames(obj) {
+  const kept = obj !== null && typeof obj === "object" ? builtNames.get(obj) : undefined;
+  return kept !== undefined ? kept : Object.keys(obj);
+}
+/** Test hook: whether the builder kept the key list of `obj`. */
+export function _hasBuiltNamesForTest(obj) { return builtNames.has(obj); }
+// An array index as Object.keys orders it: a canonical integer under 2^32 - 1.
+function indexLike(k) {
+  const c = k.charCodeAt(0);
+  if (c < 48 || c > 57) return false;
+  return /^(?:0|[1-9][0-9]*)$/.test(k) && Number(k) < 4294967295;
+}
+function putKey(b, at, top, k, v) {
+  if (++b.counts[at] >= NAMES_FROM) noteName(b, at, top, k);
+  setKey(top, k, v);
+}
+function noteName(b, at, top, k) {
+  let names = b.names.get(at);
+  if (names === undefined) {
+    // The NAMES_FROM-th key: the keys set before it, read once.
+    names = Object.keys(top);
+    if (names.some(indexLike)) names = false;
+    b.names.set(at, names);
+  }
+  if (names === false) return;
+  if (indexLike(k)) { b.names.set(at, false); return; }
+  if (!Object.hasOwn(top, k)) names.push(k);
 }
 // An own "__proto__" key, as JSON.parse makes one: plain assignment would set the prototype.
 function setKey(o, k, v) {
@@ -189,14 +232,14 @@ function setKey(o, k, v) {
   else o[k] = v;
 }
 /** A builder for `applySteps`: `root` is the value once every piece is applied. */
-export function newBuilder() { return { root: undefined, stack: [], keys: [], grown: [], key: null }; }
+export function newBuilder() { return { root: undefined, stack: [], keys: [], grown: [], key: null, counts: [], names: new Map() }; }
 /** Apply one piece's steps (see src/crawl-parse-child.js for the step list). */
 export function applySteps(b, steps) {
   for (const s of steps) {
     switch (s[0]) {
       case "v": place(b, s[1], b.key); break;
-      case "a": b.stack.push(NOTHING_YET); b.keys.push(b.key); b.grown.push(false); break;
-      case "o": b.stack.push({}); b.keys.push(b.key); b.grown.push(false); break;
+      case "a": b.stack.push(NOTHING_YET); b.keys.push(b.key); b.grown.push(false); b.counts.push(0); break;
+      case "o": b.stack.push({}); b.keys.push(b.key); b.grown.push(false); b.counts.push(0); break;
       case "k": b.key = s[1]; break;
       case "p": {
         const at = b.stack.length - 1, top = b.stack[at], run = s[1];
@@ -204,8 +247,18 @@ export function applySteps(b, steps) {
         else { for (let i = 0; i < run.length; i++) top.push(run[i]); b.grown[at] = true; }
         break;
       }
-      case "s": { const top = b.stack[b.stack.length - 1], run = s[1]; for (let i = 0; i < run.length; i += 2) setKey(top, run[i], run[i + 1]); break; }
-      case "c": { const c = b.stack.pop(), key = b.keys.pop(), grown = b.grown.pop(); place(b, c === NOTHING_YET ? [] : grown ? c.slice() : c, key); break; }
+      case "s": { const at = b.stack.length - 1, top = b.stack[at], run = s[1]; for (let i = 0; i < run.length; i += 2) putKey(b, at, top, run[i], run[i + 1]); break; }
+      case "c": {
+        const at = b.stack.length - 1;
+        const c = b.stack.pop(), key = b.keys.pop(), grown = b.grown.pop();
+        b.counts.pop();
+        if (b.names.size) {
+          const names = b.names.get(at);
+          if (names !== undefined) { b.names.delete(at); if (names) builtNames.set(c, names); }
+        }
+        place(b, c === NOTHING_YET ? [] : grown ? c.slice() : c, key);
+        break;
+      }
       default: throw new Error(`crawl parse: unknown step ${String(s[0])}`);
     }
   }

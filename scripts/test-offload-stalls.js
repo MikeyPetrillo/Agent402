@@ -115,6 +115,25 @@ const digest = (r) => createHash("sha256").update(JSON.stringify([r.total, r.mat
   x._resetFlatCacheForTest(); x._resetIndexRowsForTest();
   const sync = digest(x.allIndexedTools({ limit: 300, offset: 40_000 }));
   ok(bg === sync, "background and synchronous builds produce the same rows in the same order");
+  (() => {
+    // The rebuild's join of our rows to the outside rows and its count of our
+    // rows each walk the whole directory: a step at a time, never one step the
+    // directory's size (each was, behind the interleave). In a function of its
+    // own: a block's locals in this module's body stay in its suspended frame
+    // until the heap reading below (4 MB of rows and source text).
+    const ours = Array.from({ length: 300 }, (_, i) => ({ ours: true, i })), outside = Array.from({ length: 40_000 }, (_, i) => ({ ours: i % 1000 === 0, i }));
+    let steps = 0, r;
+    const join = x._joinedRowsStepsForTest(ours, outside);
+    while (!(r = join.next()).done) steps++;
+    ok(steps >= 2 && r.value.length === ours.length + outside.length && r.value[0] === ours[0] && r.value[300] === outside[0] && r.value.at(-1) === outside.at(-1), `the rebuild joins our rows and the outside rows a step at a time (${steps} steps, order kept)`);
+    let countSteps = 0;
+    const count = x._oursCountStepsForTest(r.value);
+    while (!(r = count.next()).done) countSteps++;
+    ok(countSteps >= 2 && r.value === 340, `and counts our rows a step at a time (${countSteps} steps, ${r.value} rows)`);
+    const src = indexSource();
+    const build = src.slice(src.indexOf("function startIndexRowsBuild("), src.indexOf("function indexRowsFresh("));
+    ok(/runSlicedAsync\(joinedRowsSteps\(ourTools, flat\)\)/.test(build) && /runSlicedAsync\(oursCountSteps\(rows\)\)/.test(build) && !/\[\.\.\.ourTools/.test(build) && !/rows\.filter\(/.test(build), "the background rebuild runs the join and the count through the sliced runner");
+  })();
   // (An outside row's category is the one the index assigns.)
   // A search is one pass over every row: the routes run it in slices, with
   // the same answer as the whole pass.
