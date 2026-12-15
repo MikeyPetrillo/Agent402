@@ -8,4 +8,4 @@
 // the same pattern, character for character (scripts/test-ga-snippet.js).
 // Case-insensitive: the router matches paths in any case, so /R/<id> is the
 // same bearer page as /r/<id>.
-export const BEARER_PAGE_PATH = /^\/(r|m|reports\/public|answers|alerts|followups|credits\/thanks|credits\/low-balance|credits\/account\/verify|notify\/stop|monitors\/manage|monitors\/thanks|digest|__operator)(\/|$)/i;
+export const BEARER_PAGE_PATH = /^\/(r|m|reports\/public|answers|alerts(?=\/)|followups|credits\/thanks|credits\/low-balance|credits\/account\/verify|notify\/stop|monitors\/manage|monitors\/thanks|digest|__operator)(\/|$)/i;
