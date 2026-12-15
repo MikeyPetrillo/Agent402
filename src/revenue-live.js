@@ -2615,7 +2615,7 @@ export function revenueRangeControl(range) {
       </form>
     </div>
     ${range.notice ? `<p class="rvr-note" id="rvzRangeNotice">That range could not be read (${esc(range.notice)}), so this shows the default.</p>` : ""}
-    <p class="rvr-window" id="rvzWindow">Showing <strong id="rvzWindowText">${esc(windowLabel(w))}</strong>. Cumulative lines start at zero on the first day shown; distinct buyers to date are all-time. The headline figures above and the tables below are all-time.</p>
+    <p class="rvr-window" id="rvzWindow">Showing <span class="rvr-hold"><strong id="rvzWindowText">${esc(windowLabel(w))}</strong>.</span> Cumulative lines start at zero on the first day shown; distinct buyers to date are all-time. The headline figures above and the tables below are all-time.</p>
     ${totals}`;
 }
 
@@ -2670,6 +2670,8 @@ export function revenueChartSection(range = null) {
   .rvr-totals{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin:0 0 var(--sp-2)}
   /* Notes and the window line are sentences: the body face (DESIGN.md "Captions are prose"). */
   .rvr-window,.rvr-note{font-size:var(--fs-sm);line-height:1.5;color:var(--muted);margin:0 0 var(--sp-2)}
+  /* The period stays with the window's dates; the dates themselves may wrap. */
+  .rvr-hold{white-space:nowrap}.rvr-hold strong{white-space:normal}
   .rvr-totals{color:var(--ink);font-variant-numeric:tabular-nums;display:flex;flex-wrap:wrap;row-gap:var(--sp-1)}
   .rvr-totals>span{white-space:nowrap}${sepRowCss(".rvr-totals", 8)}.rvr-totals>span::before{color:var(--muted)}
   @media (max-width:359px){.rvr-totals>span,.rvr-window strong{white-space:normal}}
