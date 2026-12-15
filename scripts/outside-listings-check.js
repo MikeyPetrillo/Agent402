@@ -62,6 +62,7 @@ import { RAILS, RETIRED_RAILS, railKey } from "../src/rails.js";
 import { retiredEntryFor } from "../src/retired-tools.js";
 import { mcpListingRoutes, mcpListingKey, mcpListingSlugOf, MCP_ENDPOINT_PATH } from "./lib/mcp-listings.js";
 import { pushAll } from "./lib/spread-safe.js";
+import { BARRED_UPSTREAMS, barredMentionPattern } from "../src/barred-upstreams.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const TARGET_DEFAULT = "https://agent402.tools";
@@ -80,6 +81,10 @@ export const PAYSH_BASES = Object.freeze([
 ]);
 /** The model provider plugin's package on ClawHub. */
 export const CLAWHUB_PACKAGE = "agent402-model-provider";
+/** A barred source's finding id: its name, lower case, words joined by dashes. */
+export function barredSourceId(name) {
+  return String(name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+}
 /** Data sources we no longer read: a listing that still names one makes a
  *  claim our tools no longer back (claim kind). Each pattern is narrow (a
  *  name as a whole word, or the source's host), so a route slug or prose that
@@ -88,7 +93,9 @@ export const RETIRED_SOURCE_NAMES = Object.freeze([
   { id: "fred", re: /(?<![A-Za-z0-9_])FRED(?![A-Za-z0-9_])|stlouisfed|St\. Louis Fed/ },
   { id: "exa", re: /(?<![A-Za-z0-9_-])Exa(?![A-Za-z0-9_-])|exa\.ai/ },
   { id: "blockscout", re: /blockscout/i },
-  { id: "goplus", re: /(?<![A-Za-z0-9])go\s?plus(?![A-Za-z0-9])/i },
+  // Each barred source (src/barred-upstreams.js) by its own hosts and name
+  // pattern, so no source is named here.
+  ...BARRED_UPSTREAMS.map((u) => ({ id: barredSourceId(u.name), re: barredMentionPattern(u.hosts, [u.mention]) })),
   { id: "defillama", re: /defi\s?llama|llama\.fi/i },
 ]);
 export const TIMEOUT_MS = 30_000;
