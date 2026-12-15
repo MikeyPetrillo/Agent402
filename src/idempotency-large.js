@@ -14,7 +14,14 @@
 // a 0700 directory) on this process's own disk, and the store keeps only a
 // small reference to it, with the same life, under a key of its own (the
 // answer's key plus LARGE_KEY_SUFFIX). A read of the answer's key reads both
-// and, when a reference is there, reads the file back.
+// and, when a reference is there, reads the file back as bytes.
+//
+// Served as bytes: the file holds the answer's own JSON (the large part of
+// what is kept, `opts.part`), the reference the rest and the answer's short
+// fields. A replay checks the file's sha256 a slice per event-loop turn and
+// sends the bytes as they are (sendAnswer), so no replay parses or
+// serializes the answer in one turn: a JSON.parse and a res.json of an 80 MB
+// answer held the loop 120 ms (scripts/test-idempotency-large.js times it).
 //
 // Why a key of its own: a build without this module (main before it, or a
 // rollback, or the old process in a deploy's overlap, all sharing Redis)
@@ -64,7 +71,72 @@ const MB = 1024 * 1024;
 const mbOf = (value, dflt) => { const n = Number(value); return (Number.isFinite(n) && n > 0 ? n : dflt) * MB; };
 const NAME = /^([0-9a-f]{64})-(\d{1,16})\.json$/;
 const idOf = (key) => createHash("sha256").update(`idem-large\n${String(key)}`).digest("hex");
-const digestOf = (text) => createHash("sha256").update(text).digest("hex");
+/** A slice of bytes hashed per event-loop turn (an 80 MB answer in one
+ *  update held the loop for tens of milliseconds). */
+const DIGEST_SLICE_BYTES = 2 * 1024 * 1024;
+async function digestInTurns(data) {
+  const h = createHash("sha256");
+  for (let at = 0; at < data.length; at += DIGEST_SLICE_BYTES) {
+    h.update(data.subarray(at, at + DIGEST_SLICE_BYTES));
+    if (at + DIGEST_SLICE_BYTES < data.length) await new Promise((r) => setImmediate(r));
+  }
+  return h.digest("hex");
+}
+const pathOf = (p) => (Array.isArray(p) && p.length <= 4 && p.every((k) => typeof k === "string" && k && k !== "__proto__") ? p : null);
+const valueAt = (v, path) => { let at = v; for (const k of path) { if (!at || typeof at !== "object" || !Object.hasOwn(at, k)) return undefined; at = at[k]; } return at; };
+/** `v` with the value at `path` replaced (copies along the path only). */
+const placeAt = (v, path, x) => (path.length === 0 ? x : { ...v, [path[0]]: placeAt(v?.[path[0]], path.slice(1), x) });
+/**
+ * The short fields of a large answer, kept beside its bytes: every string of
+ * at most 512 characters, number, boolean and null, in objects up to four
+ * levels down (arrays and long strings left out), at most 256 fields. What a
+ * replay reads of an answer before it is sent (src/provider-regions.js
+ * answerBlockedHere reads `model` and the like) without its bytes parsed.
+ */
+export function largeFieldsOf(v) {
+  let n = 0;
+  const walk = (x, depth) => {
+    if (x === null || typeof x === "number" || typeof x === "boolean") return x;
+    if (typeof x === "string") return x.length <= 512 ? x : undefined;
+    if (!x || typeof x !== "object" || Array.isArray(x) || depth >= 4) return undefined;
+    const out = {};
+    for (const k of Object.keys(x)) {
+      if (n >= 256) break;
+      const w = walk(x[k], depth + 1);
+      if (w !== undefined) { out[k] = w; n++; }
+    }
+    return out;
+  };
+  return walk(v, 0) ?? null;
+}
+/** The field a large answer read back carries in place of its value. */
+export const LARGE_BODY = "__agent402IdemLargeBody";
+/** A large answer read back: its JSON bytes as written (`data`) and its short
+ *  fields (`fields`). Sent as the bytes (sendLargeBody); serializing it
+ *  (JSON.stringify, res.json) still gives the answer, by a parse, so a path
+ *  that does not know the handle answers right, only slower. */
+const largeBodyOf = (data, fields) => Object.defineProperties({}, {
+  [LARGE_BODY]: { value: 1, enumerable: false },
+  data: { value: data, enumerable: false },
+  bytes: { value: data.length, enumerable: false },
+  fields: { value: fields && typeof fields === "object" ? fields : null, enumerable: false },
+  toJSON: { value() { return JSON.parse(data.toString("utf8")); }, enumerable: false },
+});
+export const isLargeBody = (v) => Boolean(v && typeof v === "object" && v[LARGE_BODY] === 1 && Buffer.isBuffer(v.data));
+/** What a replay reads of an answer before sending it: its short fields when
+ *  it is a large answer read back, else the answer. */
+export const answerFieldsOf = (v) => (isLargeBody(v) ? v.fields : v);
+/**
+ * Send an answer as JSON: a large answer read back goes out as its bytes, with
+ * no parse, no serialization and no ETag pass over them (each a long turn at
+ * tens of megabytes); any other answer through res.json, as always.
+ */
+export function sendAnswer(res, body) {
+  if (!isLargeBody(body)) return res.json(body);
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
+  res.setHeader("Content-Length", String(body.bytes));
+  return res.end(body.data);
+}
 const refOf = (v) => {
   const ref = v && typeof v === "object" && !Array.isArray(v) ? v[LARGE_REF] : null;
   return ref && typeof ref === "object" ? ref : null;
@@ -128,26 +200,41 @@ export function withLargeAnswers(store, {
       const ref = refOf(r);
       if (!ref) return plain;
       const exp = Number(ref.exp), bytes = Number(ref.bytes);
-      if (!(exp > now()) || !(bytes > 0) || typeof ref.sha256 !== "string") return plain;
+      const path = pathOf(ref.part);
+      if (!(exp > now()) || !(bytes > 0) || typeof ref.sha256 !== "string" || !path) return plain;
+      if (path.length > 0 && !(ref.shell && typeof ref.shell === "object")) return plain;
       const name = `${idOf(key)}-${exp}.json`;
       // Another container's file: what this key holds inline, if anything
       // (a build without large answers would serve the same), else a miss.
       if (!files.has(name)) { counts.missing++; return plain; }
       if (!take(bytes)) { counts.busy++; return { [LARGE_BUSY]: 1 }; }
       try {
-        const text = await privateReadFileAsync(join(dir, name), { encoding: "utf8" });
-        if (text.length === 0 || digestOf(text) !== ref.sha256) { counts.missing++; return plain; }
+        // The bytes as written, never decoded or parsed here: the digest is
+        // taken a slice per turn, and the answer is sent as these bytes.
+        const data = await privateReadFileAsync(join(dir, name), { encoding: null });
+        if (data.length !== bytes || (await digestInTurns(data)) !== ref.sha256) { counts.missing++; return plain; }
         counts.read++;
-        return JSON.parse(text);
+        const handle = largeBodyOf(data, ref.fields);
+        return path.length ? placeAt(ref.shell, path, handle) : handle;
       } catch { counts.missing++; return plain; } finally { give(bytes); }
     },
-    /** `opts.text`: the body already serialized (JSON.stringify(body)), so a
-     *  large answer is serialized once; never passed to the inner store. */
-    async set(key, body, size, opts = {}) {
-      const { text: given, ...rest } = opts && typeof opts === "object" ? opts : {};
-      if (!(size > inlineMaxBytes)) return store.set(key, body, size, rest);
+    /**
+     * `opts.part`: where in `value` the large part sits (a list of keys; none:
+     * the whole value), and `opts.text`: that part already serialized
+     * (JSON.stringify), so it is serialized once. The file holds the part's
+     * bytes; the reference holds the rest of the value (small) and the part's
+     * short fields (largeFieldsOf), which a replay reads without the bytes.
+     * Neither option is passed to the inner store.
+     */
+    async set(key, value, size, opts = {}) {
+      const { text: given, part, ...rest } = opts && typeof opts === "object" ? opts : {};
+      if (!(size > inlineMaxBytes)) return store.set(key, value, size, rest);
       if (size > maxBytes) { counts.refusedSize++; return false; }
       if (size > diskMaxBytes) { counts.refusedDisk++; return false; }
+      const path = pathOf(part ?? []);
+      if (!path) return false;
+      const partValue = valueAt(value, path);
+      if (partValue === undefined) return false;
       if (!take(size)) { counts.refusedMemory++; return false; }
       try {
         await prepare();
@@ -155,8 +242,8 @@ export function withLargeAnswers(store, {
         const exp = now() + life;
         const id = idOf(key);
         const name = `${id}-${exp}.json`;
-        const text = typeof given === "string" ? given : JSON.stringify(body);
-        const bytes = Buffer.byteLength(text, "utf8");
+        const data = Buffer.from(typeof given === "string" ? given : JSON.stringify(partValue), "utf8");
+        const bytes = data.length;
         // One file per key: an earlier copy (the same answer, kept again as
         // charged) gives way, then the soonest to expire until it fits.
         for (const [n, f] of [...files]) if (f.id === id) await remove(n);
@@ -164,10 +251,11 @@ export function withLargeAnswers(store, {
           const order = [...files].sort((a, b) => a[1].exp - b[1].exp);
           for (const [n] of order) { if (diskBytes + bytes <= diskMaxBytes) break; await remove(n); }
         }
-        await privateWriteAtomicAsync(join(dir, name), text);
+        const sha256 = await digestInTurns(data);
+        await privateWriteAtomicAsync(join(dir, name), data);
         files.set(name, { id, exp, bytes });
         diskBytes += bytes;
-        const ref = { [LARGE_REF]: { exp, bytes, sha256: digestOf(text) } };
+        const ref = { [LARGE_REF]: { exp, bytes, sha256, part: path, fields: largeFieldsOf(partValue), ...(path.length ? { shell: placeAt(value, path, null) } : {}) } };
         const ok = await store.set(`${key}${LARGE_KEY_SUFFIX}`, ref, Buffer.byteLength(JSON.stringify(ref), "utf8"), { ...rest, ttlMs: life });
         if (ok === false) { await remove(name); return false; }
         counts.kept++;

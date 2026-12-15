@@ -7,7 +7,7 @@ import { bodyDigestOf } from "./body-digest.js";
 import { paymentHeaderOf, paymentIdentifierOf, paymentNonceIdentityOf } from "./payer.js";
 import { IDEM_MAX_BODY_BYTES, IDEM_INLINE_MAX_BYTES } from "./idempotency-limits.js";
 import { createIdempotencyStore, IDEM_TTL_MS, INFLIGHT_RENEW_MS, INFLIGHT_MAX_MS } from "./idempotency-store.js";
-import { withLargeAnswers, isLargeBusy } from "./idempotency-large.js";
+import { withLargeAnswers, isLargeBusy, answerFieldsOf, sendAnswer } from "./idempotency-large.js";
 import { onResponseEnd } from "./hangup-settlement.js";
 import { allowanceServed } from "./allowance-state.js";
 import { isX402McpRequest } from "./mcp-x402-routes.js";
@@ -42,6 +42,18 @@ const keptHeadersFrom = (get) => {
   return Object.keys(out).length ? out : null;
 };
 const keptHeadersOf = (res) => keptHeadersFrom((h) => res.getHeader(h));
+/** A stored form's size, with its answer serialized once: `text` is the
+ *  answer's JSON and `part` where the answer sits in the stored form (the
+ *  large store keeps that text as the file's bytes). bytes 0: not serializable. */
+const measureStored = (stored) => {
+  try {
+    const wrapped = Boolean(stored && typeof stored === "object" && !Array.isArray(stored) && stored[STORED] === 1);
+    const text = JSON.stringify(wrapped ? stored.body : stored);
+    if (typeof text !== "string") return { bytes: 0, text: null, part: [] };
+    const rest = wrapped ? Buffer.byteLength(JSON.stringify({ ...stored, body: null }), "utf8") : 0;
+    return { bytes: Buffer.byteLength(text, "utf8") + rest, text, part: wrapped ? ["body"] : [] };
+  } catch { return { bytes: 0, text: null, part: [] }; }
+};
 /** What the store keeps for an answer: the body as served, or wrapped with
  *  its charge and kept headers when it has either. */
 const storedFormOf = (body, charged, keptHeaders) => (charged || keptHeaders ? wrapStored(body, charged || null, keptHeaders) : body);
@@ -413,14 +425,14 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
     return Boolean(w);
   };
   const replayCapped = async (req, res, rec) => {
-    if (withheld(req, res, rec.capped.answer)) return undefined;
+    if (withheld(req, res, answerFieldsOf(rec.capped.answer))) return undefined;
     let v = null;
     try { v = await onCappedResend(req, { payment: rec.capped.payment }); } catch { v = null; }
     if (v && typeof v === "object" && v.serve === true) {
       if (typeof v.receipt === "string" && v.receipt) res.setHeader("PAYMENT-RESPONSE", v.receipt);
       res.setHeader("X-Idempotent-Replay", "true");
       res.setHeader("X-Replayed-Answer", "1");
-      return res.status(200).json(rec.capped.answer);
+      return sendAnswer(res.status(200), rec.capped.answer);
     }
     if (v && typeof v === "object" && v.serve === false) {
       if (Number(v.retryAfter) > 0) res.setHeader("Retry-After", String(Math.ceil(Number(v.retryAfter))));
@@ -457,17 +469,24 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
       if (typeof sig !== "string" || !sig) return;
       let rec = { [UNCONFIRMED]: 1, body: a.body, receipt: typeof a.receipt === "string" ? a.receipt : null, sig };
       const capped = req[CAPPED];
-      let bytes = 0, text = null;
+      // The route's answer is serialized once, as the large part of the
+      // record; the rest of the record is small (src/idempotency-large.js).
+      let bytes = 0, text = null, part = [];
       if (replays && answer !== undefined && capped && typeof capped === "object") {
         let call = null;
         try { call = callDigestOf(req); } catch { call = null; }
-        const withAnswer = call ? { ...rec, capped: { answer, payment: capped, call } } : rec;
-        try { text = JSON.stringify(withAnswer); bytes = Buffer.byteLength(text, "utf8"); } catch { bytes = 0; }
-        if (bytes && bytes <= keptMaxOf(req)) rec = withAnswer;
+        if (call) {
+          const withAnswer = { ...rec, capped: { answer, payment: capped, call } };
+          try {
+            const t = JSON.stringify(answer);
+            const n = Buffer.byteLength(t, "utf8") + Buffer.byteLength(JSON.stringify({ ...rec, capped: { answer: null, payment: capped, call } }), "utf8");
+            if (n <= keptMaxOf(req)) { rec = withAnswer; text = t; bytes = n; part = ["capped", "answer"]; }
+          } catch { /* kept without the answer */ }
+        }
       }
       if (rec.capped === undefined) { try { text = JSON.stringify(rec); bytes = Buffer.byteLength(text, "utf8"); } catch { bytes = 0; } }
       if (!bytes || bytes > keptMaxOf(req)) return;
-      store.set(uKey, rec, bytes, { ttlMs: unconfirmedReplayMs(a.validBefore), text }).catch(() => {});
+      store.set(uKey, rec, bytes, { ttlMs: unconfirmedReplayMs(a.validBefore), text, part }).catch(() => {});
     };
     responseOnce(res, "finish", keep);
     responseOnce(res, "close", keep);
@@ -618,7 +637,7 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
       // settlement, and none of the finish-time bookkeeping behind the gates
       // (the sale, the served-call tally, the tool-answer classes) sees it.
       const { body, charged, headers: keptHeaders } = unwrapStored(hit);
-      if (withheld(req, res, body)) return undefined;
+      if (withheld(req, res, answerFieldsOf(body))) return undefined;
       if (typeof onReplay === "function") {
         // The hook runs before the body goes out and may refuse the replay
         // ({ serve: false, status, body }: the charge behind the stored
@@ -633,7 +652,9 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
       res.setHeader("X-Idempotent-Replay", "true");
       if (implicit) res.setHeader("X-Replayed-Answer", "1");
       if (keptHeaders) for (const h of KEPT_HEADERS) { if (typeof keptHeaders[h] === "string") res.setHeader(h, keptHeaders[h]); }
-      return res.status(200).json(body);
+      // A large answer goes out as the bytes it was kept as (no parse, no
+      // serialization on the loop); any other through res.json.
+      return sendAnswer(res.status(200), body);
     }
     // The same keyed call is still running (a client that timed out and retried
     // before the first answer finished). A single-use credential (an x402
@@ -765,23 +786,21 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
       if (!freeMode && !paid && !powVerified) return;
       const stored = storedFormOf(captured, charged, keptHeadersOf(res));
       // Serialized once: the measure and a large answer's file share the text.
-      let bytes = 0, text = null;
-      try { text = JSON.stringify(stored); bytes = Buffer.byteLength(text, "utf8"); } catch { bytes = 0; }
-      if (!bytes || bytes > keptMaxOf(req)) return;
+      const m = measureStored(stored);
+      if (!m.bytes || m.bytes > keptMaxOf(req)) return;
       stored0 = true;
       storedCharged = Boolean(charged);
-      pendingSet = store.set(key, stored, bytes, { text }).catch(() => {});
+      pendingSet = store.set(key, stored, m.bytes, { text: m.text, part: m.part }).catch(() => {});
     };
     chargedLaterOf.set(req, (charged) => {
       if (!committed) { lateCharged = charged; return true; }
       if (!stored0 || storedCharged) return false;
       const wrapped = wrapStored(captured, charged, keptHeadersOf(res));
-      let bytes = 0, text = null;
-      try { text = JSON.stringify(wrapped); bytes = Buffer.byteLength(text, "utf8"); } catch { bytes = 0; }
-      if (!bytes || bytes > keptMaxOf(req)) return false;
+      const m = measureStored(wrapped);
+      if (!m.bytes || m.bytes > keptMaxOf(req)) return false;
       storedCharged = true;
       // After the first write, never before it, so the charged form is the one kept.
-      pendingSet = Promise.resolve(pendingSet).catch(() => {}).then(() => store.set(key, wrapped, bytes, { text })).catch(() => {});
+      pendingSet = Promise.resolve(pendingSet).catch(() => {}).then(() => store.set(key, wrapped, m.bytes, { text: m.text, part: m.part })).catch(() => {});
       return true;
     });
     responseOn(res, "finish", () => { commit(); releaseClaim(); });
