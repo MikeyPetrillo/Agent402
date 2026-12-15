@@ -1762,7 +1762,10 @@ ${ledgerFooterCompact()}`;
     extraCss: `${ROSTER_CSS}\n@media (max-width: 1199px) { .ml-4col.mkt-stats { grid-template-columns: repeat(2,minmax(0,1fr)) !important; } }\n@media (max-width: 900px) { .ml-4col { grid-template-columns: repeat(2,1fr) !important; } }
 .mkt-paths { font-family: var(--font-mono); font-size: var(--fs-sm); line-height: 2; }
 .mkt-paths > a { color: var(--ink); text-decoration: none; border-bottom: 1px solid var(--dash); }
-.mkt-paths > a:hover { color: var(--accent); }`,
+.mkt-paths > a:hover { color: var(--accent); }
+/* On a phone the paths stack, one whole link a line, as .ml-taprow does: three
+   balanced links would break one a line with room left on each. */
+@media (max-width: 600px) { .mkt-paths > a { display: block; width: fit-content; margin-right: 0; } }`,
     body: movedBody,
     styleRules,
     stylesMoved: true,
