@@ -108,6 +108,7 @@ const ENTRIES = [
     items: [
       "Tools: eas-attestations marks its indexer's outage: when the indexer answers a server error, does not answer in time or cannot be reached, the 502 or 503 carries `sourceOutage: true`.",
       "Router: Without a state database, a spend through the router waits for the shared ledger lock while it is changing hands (up to four times the per-holder wait) instead of being refused at the first bound.",
+      "Operations: Sanctions records: while the store is away, a record keeps at most two copies in the Redis journal, one stored and one on its way, not one per refusal.",
     ],
   },
   {

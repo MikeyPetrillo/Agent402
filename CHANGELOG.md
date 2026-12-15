@@ -18,6 +18,9 @@ Router:
 - Without a state database, a spend through the router waits for the shared
   ledger lock while it is changing hands (up to four times the per-holder wait)
   instead of being refused at the first bound.
+Operations:
+- Sanctions records: while the store is away, a record keeps at most two copies
+  in the Redis journal, one stored and one on its way, not one per refusal.
 
 ### 2026-12-15 (Memory and Grok Build pages)
 Site:
