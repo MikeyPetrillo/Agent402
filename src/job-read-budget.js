@@ -19,9 +19,14 @@
 //    reads of one job load its record once while a load is in flight, whether
 //    or not a hold exists yet (the budget's in-flight loads, by job id). A
 //    read reserves before it loads: the size the store knows (its
-//    resultBytesHint), else a provisional hold of the largest record the
-//    store keeps, set to the record's own size once it is read (`reserve`,
-//    `fit`), so a record is never loaded uncounted.
+//    resultBytesHint), else the size it reads without the result
+//    (resultSizeOf: the record's status and stored size), else a provisional
+//    hold of the largest record the store keeps, counted in the budget but
+//    not against the caller's share until it is set to the record's own size
+//    once read (`reserve`, `fit`), so a record is never loaded uncounted and a
+//    neighbor's poll of a small job is never refused for a size it lacks. A
+//    load that has not finished in JOB_READ_LOAD_DEADLINE_MS (90 s) is given
+//    up: its reads answer busy and give their holds back.
 //    A hold is counted under the keys its request proves
 //    (src/dispatch-caller.js provenCallerKeysOf: a credits key the request
 //    verified, and the client address), never a payment header (no paywall
@@ -88,6 +93,10 @@ export const JOB_READ_GRACE_MS = 30_000;
 export const JOB_READ_MIN_BYTES_PER_SECOND = 64 * 1024;
 /** How long a reader cut for its pace, or gone before its answer, keeps its keys marked slow. */
 export const JOB_READ_SLOW_MARK_MS = 10 * 60_000;
+/** How long a read waits for its record's load before it answers busy (the
+ *  state database's limit for the largest record, about 53 s, with its one
+ *  retry under the default limit, fits inside). */
+export const JOB_READ_LOAD_DEADLINE_MS = 90_000;
 /** The most keys marked slow at once (the oldest marks go first). */
 const SLOW_MARKS_MAX = 50_000;
 /** The own key of a request that names no caller (src/dispatch-caller.js ANONYMOUS_CALLER). */
@@ -99,9 +108,9 @@ const ANONYMOUS = "anonymous";
  * once; a second call does nothing) or null when the budget cannot hold `n`
  * more now. The first read is always admitted.
  */
-export function createReadBudget({ maxBytes = maxBytesFromEnv(), hardBytes = 2 * maxBytes, shareBytes = Math.floor(maxBytes / 4), slowMarkMs = JOB_READ_SLOW_MARK_MS, now = () => Date.now() } = {}) {
+export function createReadBudget({ maxBytes = maxBytesFromEnv(), hardBytes = 2 * maxBytes, shareBytes = Math.floor(maxBytes / 4), slowMarkMs = JOB_READ_SLOW_MARK_MS, loadDeadlineMs = JOB_READ_LOAD_DEADLINE_MS, now = () => Date.now() } = {}) {
   let held = 0, peak = 0;
-  const counts = { admitted: 0, busy: 0, busyShare: 0, joined: 0, markedSlow: 0 };
+  const counts = { admitted: 0, busy: 0, busyShare: 0, joined: 0, markedSlow: 0, provisional: 0, loadsTimedOut: 0 };
   const slowUntil = new Map(); // a key -> when its slow mark ends
   /** True while any of `keys` is marked slow. */
   const isSlow = (keys) => {
@@ -118,8 +127,10 @@ export function createReadBudget({ maxBytes = maxBytesFromEnv(), hardBytes = 2 *
   const loads = new Map(); // job id -> its record's load in flight, shared by every read of it
   const keyHeld = new Map(); // a caller key or network key -> bytes the holds counted under it take
   const bump = (keys, d) => { for (const k of keys) { const n = (keyHeld.get(k) || 0) + d; if (n > 0) keyHeld.set(k, n); else keyHeld.delete(k); } };
-  /** May a caller with `keys` add `delta` to an entry that holds `entryBytes` now? */
-  const admits = (keys, entryBytes, delta) => {
+  /** May a caller with `keys` add `delta` to an entry that holds `entryBytes` now?
+   *  `share` false (a provisional hold): the budget's bounds only, never the
+   *  share, which the hold meets once its record's own size is known. */
+  const admits = (keys, entryBytes, delta, { share = true } = {}) => {
     if (held - entryBytes === 0) return true; // the first read of all
     let holds = false;
     const slow = isSlow(keys);
@@ -128,7 +139,7 @@ export function createReadBudget({ maxBytes = maxBytesFromEnv(), hardBytes = 2 *
       const others = (keyHeld.get(k) || 0) - entryBytes; // what the key holds besides this entry
       if (others <= 0) continue;
       holds = true;
-      if (weight * (others + entryBytes + delta) > shareBytes) { counts.busyShare++; return false; }
+      if (share && weight * (others + entryBytes + delta) > shareBytes) { counts.busyShare++; return false; }
     }
     if (held + delta <= maxBytes) return true;
     // Past the budget: the party's own excess, or a party marked slow (the
@@ -136,7 +147,11 @@ export function createReadBudget({ maxBytes = maxBytesFromEnv(), hardBytes = 2 *
     if (holds || slow) return false;
     return held + delta <= hardBytes; // a caller holding nothing: up to the hard bound
   };
+  // A provisional hold is counted in the budget, never under its keys: it
+  // ends here, and the record's own size is then held as any hold is.
+  const endProvisional = (e) => { held = Math.max(0, held - e.bytes); e.bytes = 0; e.provisional = false; };
   const grow = (e, n) => {
+    if (e.provisional) { endProvisional(e); return n > 0 ? grow(e, n) : true; }
     const delta = n - e.bytes;
     if (delta <= 0) return true;
     if (!admits(e.keys, e.bytes, delta)) { counts.busy++; return false; }
@@ -144,7 +159,24 @@ export function createReadBudget({ maxBytes = maxBytesFromEnv(), hardBytes = 2 *
     peak = Math.max(peak, held);
     return true;
   };
+  // A load that has not settled by `loadDeadlineMs` is given up: its reads
+  // answer busy (503, Retry-After) and leave their holds, and its in-flight
+  // entry is dropped, so a store read that never returns holds nothing. A
+  // late answer is dropped with it.
+  const withDeadline = (p) => {
+    const ms = Number(loadDeadlineMs);
+    if (!(Number.isFinite(ms) && ms > 0)) return p;
+    return new Promise((resolve, reject) => {
+      const t = setTimeout(() => {
+        counts.loadsTimedOut++;
+        reject(Object.assign(new Error(`a job record's read did not finish in ${ms} ms`), { loadTimedOut: true }));
+      }, ms);
+      t.unref?.();
+      p.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
+    });
+  };
   const drop = (e) => {
+    if (e.provisional) endProvisional(e);
     held = Math.max(0, held - e.bytes); bump(e.keys, -e.bytes); e.bytes = 0;
     if (e.id && entries.get(e.id) === e) entries.delete(e.id);
   };
@@ -164,9 +196,24 @@ export function createReadBudget({ maxBytes = maxBytesFromEnv(), hardBytes = 2 *
       if (e.id) entries.set(e.id, e);
       return e;
     },
+    /** A provisional hold of `n` bytes for `id` by `who` (a read whose size
+     *  its store cannot tell): counted in the budget and its bounds, never
+     *  under the caller's keys or against its share, until fit (or grow)
+     *  sets it to the record's own size, which then meets the share. */
+    openProvisional(id, who, n) {
+      const e = { id: id || null, keys: holdKeysOf(who), bytes: 0, refs: 1, value: null, memo: new Map(), provisional: true };
+      if (!admits(e.keys, 0, n, { share: false })) { counts.busy++; return null; }
+      held += n; e.bytes = n;
+      peak = Math.max(peak, held);
+      counts.admitted++; counts.provisional++;
+      if (e.id) entries.set(e.id, e);
+      return e;
+    },
     grow,
-    /** Set hold `e` to `n` bytes: down at once, up as grow admits. */
+    /** Set hold `e` to `n` bytes: down at once, up as grow admits (a
+     *  provisional hold ends, and `n` is held as a new hold's would be). */
     fit(e, n) {
+      if (e.provisional) { endProvisional(e); return n > 0 ? grow(e, n) : true; }
       if (n >= e.bytes) return grow(e, n);
       const d = e.bytes - n;
       held = Math.max(0, held - d); bump(e.keys, -d); e.bytes = n;
@@ -176,10 +223,10 @@ export function createReadBudget({ maxBytes = maxBytesFromEnv(), hardBytes = 2 *
     /** The load of job `id`'s record: the one in flight, else `loader()`
      *  (dropped once it settles), so concurrent reads load it once. */
     loadOnce(id, loader) {
-      if (!id) return Promise.resolve().then(loader);
+      if (!id) return withDeadline(Promise.resolve().then(loader));
       const live = loads.get(id);
       if (live) return live;
-      const p = Promise.resolve().then(loader);
+      const p = withDeadline(Promise.resolve().then(loader));
       loads.set(id, p);
       const done = () => { if (loads.get(id) === p) loads.delete(id); };
       p.then(done, done);
@@ -232,6 +279,19 @@ export function holdKeysOf(who) {
 export function storeHintOf(store, id) {
   try {
     const n = store?.resultBytesHint?.(id);
+    return typeof n === "number" && Number.isFinite(n) && n >= 0 ? n : null;
+  } catch { return null; }
+}
+/** The size job `id`'s result takes as far as `store` can tell before it
+ *  reads the record: its hint, else its own size read (resultSizeOf: the
+ *  record's status and stored size, never its result; 0 for a record that is
+ *  not there, not finished or small), else null (a provisional hold). */
+export async function storeSizeOf(store, id) {
+  const hint = storeHintOf(store, id);
+  if (hint !== null) return hint;
+  if (typeof store?.resultSizeOf !== "function") return null;
+  try {
+    const n = await store.resultSizeOf(id);
     return typeof n === "number" && Number.isFinite(n) && n >= 0 ? n : null;
   } catch { return null; }
 }
@@ -307,9 +367,10 @@ export function readHold(budget = jobReadBudget, { id = null, who = null } = {})
       if (typeof hint === "number" && Number.isFinite(hint) && hint >= 0) return self.grow(hint);
       if (!entry) tryJoin();
       if (entry) return true;
-      if (!self.grow(provisionalBytes)) return false;
-      if (entry && !entry.release) entry.provisional = true;
-      return true;
+      const n = sizeOf(provisionalBytes);
+      if (n < JOB_READ_LARGE_BYTES || typeof budget.openProvisional !== "function") return self.grow(n);
+      entry = budget.openProvisional(id, who, n);
+      return Boolean(entry);
     },
     /** The record is read: its result takes `bytes`. A provisional hold is
      *  set to that (down at once, up as the budget admits); any other is
@@ -320,7 +381,6 @@ export function readHold(budget = jobReadBudget, { id = null, who = null } = {})
       if (entry && entry.provisional && !entry.release && typeof budget.fit === "function") {
         const n = sizeOf(bytes) >= JOB_READ_LARGE_BYTES ? sizeOf(bytes) : 0;
         if (!budget.fit(entry, n)) return false;
-        entry.provisional = false;
         // A small record is not kept for later reads (they read it afresh).
         if (!n) entry.value = null;
       }
