@@ -125,7 +125,7 @@ const ENTRIES = [
     title: "Lightning price in the API document",
     shownWhen: lightningAnyEnabled,
     items: [
-      "API: On a server with Lightning payments on, `/openapi.json` states each route's Lightning offer with `amount: null` and the route's dollar price in `amountUsd`, and names the method in the route's `protocols`: the 402's invoice is that price in whole sats at the BTC/USD rate when it is issued, rounded up. The offer used to read the dollar price as whole sats, `\"0\"` on most routes.",
+      "API: On a server with Lightning payments on, `/openapi.json` states a fixed-price route's Lightning offer with `amount: null` and the route's dollar price in `amountUsd`, and names the method in the route's `protocols`: the 402's invoice is that price in whole sats at the BTC/USD rate when it is issued, rounded up. The offer used to read the dollar price as whole sats, `\"0\"` on most routes. The flat chat routes priced by model, whose 402 already offered Lightning, now list it too.",
     ],
   },
   {

@@ -12,7 +12,7 @@ On a server that turns them on, Agent402 takes bitcoin over Lightning on three w
 
 All three need the same wallet service, network, challenge secret and state database; the settings are under `LIGHTNING` in [[Configuration]].
 
-Whether a server offers the MPP method is in [`/.well-known/x402`](https://agent402.tools/.well-known/x402) under `mpp.lightning` (with its price floor) and per route in [`/openapi.json`](https://agent402.tools/openapi.json) under `x-payment-info.offers`, and [`/.well-known/agent402-conformance.json`](https://agent402.tools/.well-known/agent402-conformance.json) has a row for each wire that is on.
+Whether a server offers the MPP method is in [`/.well-known/x402`](https://agent402.tools/.well-known/x402) under `mpp.lightning` (with its price floor) and per route in [`/openapi.json`](https://agent402.tools/openapi.json) under `x-payment-info.offers` (on a fixed-price route its `amount` is null and `amountUsd` is the route's dollar price, which each 402 converts to whole sats at the rate of the moment), and [`/.well-known/agent402-conformance.json`](https://agent402.tools/.well-known/agent402-conformance.json) has a row for each wire that is on.
 
 ## Which routes take it
 
