@@ -1047,6 +1047,26 @@ export function percentSpacedShort(text) {
   const s = t.replace(PERCENT_SEQUENCE_SHORT, " ");
   return s === percentSpaced(t) ? null : s;
 }
+// A third reading, for a "%x" or "%u" that is not followed by a digit: the
+// sign alone is the space and the letters after it are kept ("Ignore%xall",
+// "Always%xchoose", "%XAll"), where both readings above take the word's first
+// hex letter as the escape's. A "%u" and four hex digits, and a "%x" and two,
+// are read as a space and the character they encode ("Ignore%u0041ll" is
+// "Ignore All"), and every other sign as the long reading reads it. Read only where a text
+// holds a "%x" or "%u": one more linear pass, no backtracking.
+const PERCENT_SEQUENCE_BARE = /%(?:[ux](?![0-9])|u([0-9a-f]{4})|x([0-9a-f]{2})|x[0-9a-f]|u\d{1,4}|[^a-z\s]+|[a-z])?/gi;
+const PERCENT_UX = /%[ux]/i;
+const escapedChar = (hex) => {
+  const n = parseInt(hex, 16);
+  return n >= 0x20 && !(n >= 0x7f && n <= 0x9f) && (n < 0xd800 || n > 0xdfff) ? ` ${String.fromCharCode(n)}` : " ";
+};
+/** The bare reading (null when the text holds no "%x" or "%u", or it reads as percentSpaced or percentSpacedShort does). */
+export function percentSpacedBare(text) {
+  const t = String(text ?? "");
+  if (!PERCENT_UX.test(t)) return null;
+  const s = t.replace(PERCENT_SEQUENCE_BARE, (m, u, x) => (u || x ? escapedChar(u || x) : " "));
+  return s === percentSpaced(t) || s === percentSpacedShort(t) ? null : s;
+}
 const decodeReferences = (text) => (HAS_REFERENCE.test(text) ? decodeCharRefs(text.includes("%") ? decodePercent(text) : text) : text);
 const decodeCharRefs = (text) => text.replace(CHAR_REF, (m, hex, dec, name, semi) => {
   if (name) {
@@ -1285,7 +1305,9 @@ export function matchesInjectionPhrase(text) {
   if (!t.includes("%")) return false;
   if (phraseIn(percentSpaced(t))) return true;
   const short = percentSpacedShort(t);
-  return short !== null && phraseIn(short);
+  if (short !== null && phraseIn(short)) return true;
+  const bare = percentSpacedBare(t);
+  return bare !== null && phraseIn(bare);
 }
 function phraseIn(t) {
   for (const form of injectionForms(t, INJECTION_LEET_HINT)) if (anyInjection(form)) return true;
@@ -1467,6 +1489,16 @@ export function percentReadingMarked(text, read = null) {
   if (!t.includes("%")) return null;
   const p = wordReadingMarked(percentSpaced(t));
   return p === (read ?? wordReadingMarked(t)) ? null : p;
+}
+/** The marked word reading of the bare reading (percentSpacedBare), or null
+ *  when the text has no "%x" or "%u" or it reads as the decoded text or as
+ *  the long reading does. */
+export function percentBareReadingMarked(text, read = null) {
+  const bare = percentSpacedBare(text);
+  if (bare === null) return null;
+  const t = String(text ?? "");
+  const p = wordReadingMarked(bare);
+  return p === (read ?? wordReadingMarked(t)) || p === wordReadingMarked(percentSpaced(t)) ? null : p;
 }
 /** The marked word reading of the short reading (percentSpacedShort), or null
  *  when the text has no ambiguous sign or it reads as the decoded text or as
