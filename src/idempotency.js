@@ -816,7 +816,7 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
         if (fits) { try { kept = (await store.set(key, wrapped, m.bytes, { text: m.text, part: m.part })) !== false; } catch { kept = false; } }
         if (kept) return;
         await dropKept(store, key);
-        console.warn("[idempotency] a charged answer could not be kept as charged; its uncharged copy was dropped");
+        console.warn("[idempotency] the charged rewrite of a kept answer was refused; its earlier copy was dropped");
       }).catch(() => {});
       return fits;
     });

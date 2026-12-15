@@ -308,7 +308,7 @@ const tmp = (label) => mkdtempSync(join(tmpdir(), `test-idem-large-${label}-`));
     const r2 = await call("cw-refused"); const j2 = await r2.json();
     ok(r1.status === 200 && j1.data === BIG.data, "the served response is whole when the charged rewrite is refused");
     ok(r2.status === 200 && r2.headers.get("x-idempotent-replay") === null && runs === 3 && replays.length === nReplays && j2.data === BIG.data, `a refused charged rewrite leaves no uncharged replay: the resend runs (runs ${runs}, replays ${replays.length - nReplays})`);
-    ok(warns.length === 1 && /could not be kept as charged/.test(warns[0]), `one line is logged for the dropped copy (${warns.length})`);
+    ok(warns.length === 1 && /charged rewrite of a kept answer was refused/.test(warns[0]), `one line is logged for the dropped copy (${warns.length})`);
   } finally { console.warn = realWarn; server.close(); store.stop(); }
 }
 
