@@ -201,7 +201,7 @@ Loaded when a connector or front-door file is read.
   (`catalog.search`, `catalog.find`, `sellers.list`, `server.describe`, `payment.info`, and `credits.balance`, listed
   and answered only under a connector grant: the grant's own balance, today's spend and cap, read by its key id and
   grant id, never an argument; no figure for a key that cannot pay); a host may run those without asking.
-  A binary answer's `X-Dub-Translation` header also becomes a text block and a `translation` field (`mcpBinaryResult`). Every flagship (it can charge) and `catalog.call`, `demand.request`, `decide.feedback` are not read-only;
+  A binary answer is an image block (image/*), an audio block (audio/*), or else an embedded resource (`{type: "resource", resource: {uri, mimeType, blob}}`: a zip, a video, a PDF); the loopback and the job store read any type `isTextualContentType` (`src/answer-content-type.js`) does not call text as bytes (`scripts/test-mcp-binary-e2e.js`). A binary answer's `X-Dub-Translation` header also becomes a text block and a `translation` field (`mcpBinaryResult`). Every flagship (it can charge) and `catalog.call`, `demand.request`, `decide.feedback` are not read-only;
   `memory.write` is also `destructiveHint: true`. `scripts/test-mcp-http.js` derives this from the free-tier table.
   The stdio package keeps its own copy.
 - **Tool fingerprints:** every `tools/list` entry, hosted and stdio, carries sha256 over its canonical definition in

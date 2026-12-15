@@ -1979,6 +1979,55 @@ const fakeRouter = () => {
   }
 }
 
+// Offline: an answer that is not JSON (an image, a zip, a CSV) comes back as
+// a BinaryAnswer holding its bytes and content type, on the paid path, where
+// the payment has already settled; a JSON answer is parsed as it always was.
+{
+  const { BinaryAnswer, isNonJsonContentType, ResponseTooLargeError } = await import("./index.js");
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff, 0xfe, 0x80]);
+  const ZIP = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc3, 0x28, 0x9f]);
+  const catalogFetch = async () => new Response(JSON.stringify({ endpoints: [{ slug: "paid-bin", method: "POST", path: "/api/paid-bin", computePayable: false, price: "$0.01" }] }), { status: 200, headers: { "content-type": "application/json" } });
+  const mkPaid = (answer, extra = {}) => new Agent402({ baseUrl: "https://bin.example", cache: false, maxPerCallUsd: "off", ...extra, fetchImpl: catalogFetch, fetch: async () => answer() });
+  {
+    const c = mkPaid(() => new Response(PNG, { status: 200, headers: { "content-type": "image/png", "payment-response": "e30=" } }));
+    const out = await c.call("paid-bin", { text: "hi" });
+    ok(out instanceof BinaryAnswer && out.binary === true, "a paid image answer is a BinaryAnswer, not a JSON parse error");
+    ok(out.contentType === "image/png" && out.size === PNG.length && Buffer.compare(out.bytes, PNG) === 0, "its bytes and content type arrive intact");
+    ok(out.headers["payment-response"] === "e30=" && out.text === undefined && out.toBase64() === PNG.toString("base64"), "it keeps the answer's headers, has no text for an image, and gives base64");
+    const j = JSON.parse(JSON.stringify(out));
+    ok(j.contentType === "image/png" && j.encoding === "base64" && j.data === PNG.toString("base64") && j.size === PNG.length && !("bytes" in j), "JSON.stringify writes the job envelope, never a byte array");
+  }
+  {
+    const c = mkPaid(() => new Response(ZIP, { status: 200, headers: { "content-type": "application/zip" } }));
+    const out = await c.call("paid-bin", {});
+    ok(out.binary && out.contentType === "application/zip" && Buffer.compare(out.bytes, ZIP) === 0, "a zip answer keeps every byte");
+  }
+  {
+    const c = mkPaid(() => new Response("a,b\n1,2\n", { status: 200, headers: { "content-type": "text/csv; charset=utf-8" } }));
+    const out = await c.call("paid-bin", {});
+    ok(out.binary && out.contentType === "text/csv" && out.text === "a,b\n1,2\n", "a CSV answer carries its text beside its bytes");
+  }
+  {
+    const c = mkPaid(() => new Response(JSON.stringify({ a: 1, list: [2, 3] }), { status: 200, headers: { "content-type": "application/json; charset=utf-8" } }));
+    const out = await c.call("paid-bin", {});
+    ok(!(out instanceof BinaryAnswer) && out.a === 1 && out.list.length === 2, "a JSON answer is still the parsed object");
+    // A string body gets text/plain from Response itself: bytes carry no type.
+    const noType = mkPaid(() => new Response(new TextEncoder().encode(JSON.stringify({ b: 2 })), { status: 200, headers: {} }));
+    const out2 = await noType.call("paid-bin", {});
+    ok(out2.b === 2, "an answer with no content type is still read as JSON");
+    const asText = mkPaid(() => new Response(JSON.stringify({ c: 3 }), { status: 200, headers: { "content-type": "text/plain;charset=UTF-8" } }));
+    const out3 = await asText.call("paid-bin", {});
+    ok(!(out3 instanceof BinaryAnswer) && out3.c === 3, "JSON labeled as text/plain is still the parsed object");
+  }
+  {
+    const c = mkPaid(() => new Response(Buffer.alloc(4096, 7), { status: 200, headers: { "content-type": "audio/mpeg" } }), { maxResponseBytes: 1024 });
+    let err = null;
+    try { await c.call("paid-bin", {}); } catch (e) { err = e; }
+    ok(err instanceof ResponseTooLargeError && err.paid === true, `a binary answer over maxResponseBytes is refused, marked paid (${err && err.message})`);
+  }
+  ok(isNonJsonContentType("image/png") && isNonJsonContentType("text/csv") && !isNonJsonContentType("application/problem+json") && !isNonJsonContentType("") && !isNonJsonContentType(null), "isNonJsonContentType reads JSON, +json and no type as JSON");
+}
+
 // Offline: a wallet-only tool called with no way to pay throws a typed
 // WalletRequiredError (code WALLET_REQUIRED) whose message names both wires,
 // x402 and MPP, so an agent can branch on it without reading the text.
@@ -2767,6 +2816,11 @@ try {
   const hashRow = routed.results.find((row) => row.slug === "hash" || row.seller === "self");
   ok(!!hashRow, `route() ranks the local hash tool (${JSON.stringify(routed.results.map((row) => row.slug))})`);
   if (hashRow?.executeVia) ok(typeof hashRow.executeVia.tool === "string", "a row's executeVia names a tool");
+
+  // 11. A tool that answers bytes (qr, a PNG) comes back as a BinaryAnswer
+  // through the proof-of-work path, never a JSON parse error.
+  const qr = await a.call("qr", { text: "https://agent402.tools", size: "128" }, { cache: false });
+  ok(qr?.binary === true && qr.contentType === "image/png" && qr.bytes.subarray(0, 4).toString("hex") === "89504e47", `call("qr") returns the PNG bytes (got ${qr?.contentType} ${qr?.size} bytes)`);
 
   console.log(`\n${pass} passed`);
   proc.kill("SIGKILL");

@@ -230,7 +230,7 @@ import {
 import { maxHeaderSize } from "node:http";
 import { mcpX402Entries, mcpX402PathOf, MCP_X402_PREFIX, isFixedPriceDef } from "./mcp-x402-routes.js";
 import { decodesAsMppCredential, decodesAsX402Payment } from "./payment-attempt.js";
-import { IDEM_MAX_BODY_BYTES } from "./idempotency-limits.js";
+import { IDEM_INLINE_MAX_BYTES } from "./idempotency-limits.js";
 import { openLoopbackCall, closeLoopbackCall, cutLoopbackCall, openGrantHandle, noteDelivered, onceCallerDone } from "./mcp-loopback.js";
 import { BASE_NO_GAS_SENTENCE } from "./base-no-gas.js";
 import { responseOn } from "./response-events.js";
@@ -1613,9 +1613,11 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         r = await creditsLoopback({ def, params, ip, signal, idempotencyKey, timeoutMs: PAID_LOOPBACK_TIMEOUT_MS, heartbeatToken, callId, grantHandle: openGrantHandle(grant, { onCharge: noteCharge }) });
         // A debited answer whose caller left before it was written is owed.
         // An answer kept under its idempotency key (src/idempotency.js: JSON, within
-        // its limits) is read again free by the same call, so it is never owed too.
+        // the inline bound, the most a grant's call is kept at) is read again
+        // free by the same call, so it is never owed too; a larger one is not
+        // kept for a grant's call, so it is booked owed.
         onceCallerDone(signal, (delivered) => {
-          const kept = !delivered && idempotencyKey && String(idempotencyKey).length <= 256 && r.json !== undefined && Buffer.byteLength(JSON.stringify(r.json)) <= IDEM_MAX_BODY_BYTES;
+          const kept = !delivered && idempotencyKey && String(idempotencyKey).length <= 256 && r.json !== undefined && Buffer.byteLength(JSON.stringify(r.json)) <= IDEM_INLINE_MAX_BYTES;
           if (delivered || kept) closeLoopbackCall(callId); else cutLoopbackCall(callId);
         });
       } catch (err) {

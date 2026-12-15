@@ -735,7 +735,8 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
       : `A bodyless <code>GET</code> or <code>HEAD</code> returns the same 402 quote.`);
   }
   // The replay cache holds JSON answers only (it captures res.json) and only
-  // up to IDEM_MAX_BODY_BYTES; bytes and streams are never replayed.
+  // up to IDEM_MAX_BODY_BYTES (past the inline bound, by reference on disk:
+  // src/idempotency-large.js); bytes and streams are never replayed.
   if (binaryTypes) facts.push(`An <code>Idempotency-Key</code> does not replay bytes: a retried paid call runs and is charged again.`);
   else facts.push(`An <code>Idempotency-Key</code> replays the first 200 uncharged (an answer larger than ${e(IDEM_MAX_BODY_LABEL)}${String(tool.path).startsWith("/v1/") ? " or streamed is" : " is"} not replayed).`);
 

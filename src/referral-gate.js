@@ -123,6 +123,10 @@ export const REFERRAL_SETTLE_ANSWER_MS = 55_000;
  *  is settled and arrives cut). An answer over it is never settled
  *  (REFERRAL_MAX_ANSWER_BYTES). */
 export const REFERRAL_DELIVERABLE_BYTES = 64_000;
+/** How long a call whose answer was over the bound is refused before a buyer
+ *  signs for it again, and how many such calls are remembered. */
+export const REFERRAL_OVERSIZED_CALL_MS = 60 * 60_000;
+export const REFERRAL_OVERSIZED_CALL_MAX = 10_000;
 /** A request that came through the CDN proxy is answered this long before
  *  the deadline its synchronous answer must meet (src/cdn-sync-window.js). */
 export const REFERRAL_CDN_MARGIN_MS = 3_000;
@@ -1187,6 +1191,37 @@ export function createReferralGate({
   const laneLeave = (keys) => { for (const key of keys) { const l = lane.get(key); if (l && l.inflight > 0) l.inflight--; } };
   /** Slugs whose published example run ended 413 (this process's own record). */
   const exampleTooLarge = new Map();
+  /** Calls (referralCallDigestOf: route, query, body) whose answer was over
+   *  the bound, so the same call is refused before a buyer signs for it again
+   *  (nothing is run for it). Kept REFERRAL_OVERSIZED_CALL_MS, at most
+   *  REFERRAL_OVERSIZED_CALL_MAX (the oldest goes first). */
+  const oversizedCalls = new Map(); // call digest -> { at, bytes, fields }
+  // An empty request runs the published example, which the call digest does
+  // not hold: the example itself is added, so a narrowed example is a new call.
+  const oversizedKeyOf = (req) => {
+    const call = referralCallDigestOf(req);
+    if (req?.__a402ReferralExample !== true) return call;
+    let example = "";
+    try { example = JSON.stringify(req.__handlerInput ?? null); } catch { example = ""; }
+    return createHash("sha256").update(`${call}\n${example}`).digest("hex");
+  };
+  const rememberOversized = (req, bytes, fields) => {
+    let digest;
+    try { digest = oversizedKeyOf(req); } catch { return; }
+    if (typeof digest !== "string" || !digest) return;
+    oversizedCalls.delete(digest);
+    oversizedCalls.set(digest, { at: now(), bytes, fields });
+    while (oversizedCalls.size > REFERRAL_OVERSIZED_CALL_MAX) oversizedCalls.delete(oversizedCalls.keys().next().value);
+  };
+  const knownOversized = (req) => {
+    if (!oversizedCalls.size) return null;
+    let digest;
+    try { digest = oversizedKeyOf(req); } catch { return null; }
+    const hit = oversizedCalls.get(digest);
+    if (!hit) return null;
+    if (now() - hit.at > REFERRAL_OVERSIZED_CALL_MS) { oversizedCalls.delete(digest); return null; }
+    return hit;
+  };
   const laneNote = (keys, tag = null, oversize = false) => { const t = now(); for (const key of keys) { const l = laneOf(key, true); if (tag && l.fails.some((n) => n[1] === tag)) continue; l.fails.push([t, tag, oversize]); } };
   const laneClear = (keys, tag) => { if (!tag) return; for (const key of keys) { const l = lane.get(key); if (l) l.fails = l.fails.filter((n) => n[1] !== tag); } };
   const laneOk = (keys) => { const t = now(); for (const key of keys) laneOf(key, true).oks.push(t); };
@@ -2049,6 +2084,10 @@ export function createReferralGate({
       // A request with no input runs the tool's published example (below):
       // the 402 for it says so and shows that input, in a field of this
       // server's own beside the fields the network reads.
+      // The most bytes one answer may be on this route, stated before the
+      // buyer signs: a larger answer is refused before its settlement, so it
+      // is never charged, and the same call is then refused before signing.
+      answerBound: { maxAnswerBytes: config.maxAnswerBytes, note: `An answer over ${config.maxAnswerBytes} bytes is not delivered on this route: it is refused before the x402 payment is settled, and the payment is never settled. Ask for less in one call if a request may return more.` },
       ...(req.__a402ReferralExample === true && bareInputOf(def) ? { emptyRequest: { note: bareInputIsStarting(def) ? "A request with no input runs this tool's smallest request, shown here as input, at the price quoted: its list price. Send your own input to run that instead; the price follows the request." : "A request with no input runs this tool's published example, shown here as input, at the price quoted. Send your own input to run that instead.", input: bareInputOf(def) } } : {}),
     };
   }
@@ -2699,6 +2738,10 @@ export function createReferralGate({
     const amount = amountFor(def, req);
     if (amount === null) return res.status(404).json({ error: "Not found" });
     const requirement = requirementFor(def, amount);
+    // The same call answered over the bound a short while ago: refused here,
+    // before a buyer signs (or before a payment sent with it is read), with
+    // nothing run and nothing charged.
+    { const over = knownOversized(req); if (over) { counters.answerTooLarge++; if (req.__a402ReferralExample === true) exampleTooLarge.set(def.slug, { at: now(), bytes: over.bytes }); return res.status(413).json({ error: `This call's answer was ${over.bytes} bytes a short while ago, over the ${config.maxAnswerBytes} bytes one answer may be on this route, so it is refused before any payment: the tool did not run and no payment was read. Narrow the request: ${over.fields.length ? `ask for less with this tool's own input fields (${over.fields.join(", ")})` : "ask for less in one call"}.`, tool: def.slug, reason: "answer_too_large", answerBytes: over.bytes, maxAnswerBytes: config.maxAnswerBytes, narrowWith: over.fields, beforePayment: true }); } }
 
     const raw = headerText(req.headers["payment-signature"]);
     if (typeof raw !== "string" || !raw) {
@@ -3107,6 +3150,7 @@ export function createReferralGate({
         if (req.__a402ReferralExample === true) exampleTooLarge.set(def.slug, { at: now(), bytes: outBytes });
         // The tool's own input fields, by name, are how a request is narrowed.
         const fields = Object.keys(def.discovery?.inputSchema?.properties || {}).filter((f) => /^[A-Za-z_][A-Za-z0-9_.-]{0,40}$/.test(f)).slice(0, 24);
+        rememberOversized(req, outBytes, fields);
         return res.status(413).json({ error: `This call's answer is ${outBytes} bytes, over the ${config.maxAnswerBytes} bytes one answer may be on this route, so this server did not settle the payment. Narrow the request: ${fields.length ? `ask for less with this tool's own input fields (${fields.join(", ")})` : "ask for less in one call"}, and sign a new authorization.`, tool: def.slug, reason: "answer_too_large", answerBytes: outBytes, maxAnswerBytes: config.maxAnswerBytes, narrowWith: fields });
       }
       if (req.__a402ReferralExample === true && exampleTooLarge.size) exampleTooLarge.delete(def.slug);

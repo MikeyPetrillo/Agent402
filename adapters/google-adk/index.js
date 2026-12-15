@@ -92,6 +92,24 @@ async function discoveryFetch(fetchImpl, label, url, init) {
 // else the text, at most ERROR_BODY_MAX characters) are set, so a caller sees
 // why the call failed (a refusal, a limit, a missing parameter).
 const ERROR_BODY_MAX = 4000;
+/** A delivered answer as the tool's output: the parsed JSON for a JSON
+ *  answer (or one with no content type, as before); for any other answer (an
+ *  image, audio, a zip) its bytes as { contentType, encoding: "base64", data,
+ *  size }, and for a textual one (a CSV) { contentType, text }, so a paid
+ *  binary answer is never lost to a JSON parse after it was paid for. */
+async function answerOf(r) {
+  const type = String(r?.headers?.get?.("content-type") || "").split(";")[0].trim().toLowerCase();
+  if (!type || type === "application/json" || type.endsWith("+json") || typeof r?.arrayBuffer !== "function") return r.json();
+  const bytes = Buffer.from(await r.arrayBuffer());
+  if (/^(text\/|application\/(xml|javascript|x-ndjson|yaml|x-yaml)$)|\+xml$/.test(type)) {
+    // A textual answer that is JSON (a server or proxy that labels JSON as
+    // text) is the parsed object, as it was before bytes were kept.
+    const text = bytes.toString("utf8");
+    try { return JSON.parse(text); } catch { return { contentType: type, text }; }
+  }
+  return { contentType: type, encoding: "base64", data: bytes.toString("base64"), size: bytes.length };
+}
+
 async function responseError(message, r) {
   let text = "";
   try { text = typeof r?.text === "function" ? String(await r.text()) : ""; } catch { text = ""; }
@@ -530,12 +548,12 @@ async function callTool({ base, slug, params, payFetch, fetchImpl, spend }) {
     if (!payFetch && !spend.client && !spend.mppClient) {
       const r = await send();
       if (!r.ok) throw new Error(`call "${slug}" needs a wallet: construct with { fetch: payFetch, x402Client } (an @x402/fetch-wrapped fetch and the @x402/core client it wraps) or { mppClient } (an mppx client)`);
-      return r.json();
+      return answerOf(r);
     }
     if (!capsSet(spend) && payFetch) {
       const r = await send({}, payFetch);
       if (!r.ok) throw await responseError(`call "${slug}" failed: HTTP ${r.status}`, r);
-      return r.json();
+      return answerOf(r);
     }
     // A cap is set (or there is no payment fetch): this package pays itself,
     // over its own fetch, with the signers it was given. The payment fetch is
@@ -545,7 +563,7 @@ async function callTool({ base, slug, params, payFetch, fetchImpl, spend }) {
     const xOwn = typeof spend.client?.createPaymentPayload === "function";
     const mOwn = isMppClient(spend.mppClient);
     const pre = await send({}, fetchImpl, xOwn || mOwn ? { direct: true } : { unpaid: true });
-    if (pre.ok) return pre.json();
+    if (pre.ok) return answerOf(pre);
     if (pre.status !== 402) throw await responseError(`call "${slug}" failed: HTTP ${pre.status}`, pre);
     if (!xOwn && !mOwn) throw noClientRefusal(slug, spend, await clientsNeeded(pre.clone ? pre.clone() : pre));
     const { env, q } = await read402(pre.clone ? pre.clone() : pre);
@@ -576,7 +594,7 @@ async function callTool({ base, slug, params, payFetch, fetchImpl, spend }) {
       }
       const r = await send(paid.headers, undefined, { direct: true });
       if (!r.ok) throw await responseError(`call "${slug}" failed: HTTP ${r.status}`, r);
-      return r.json();
+      return answerOf(r);
     }
     if (!xOwn) throw noClientRefusal(slug, spend, "{ x402Client } (the @x402/core client, for its x402 offer)");
     if (!readable && hasMpp) throw noClientRefusal(slug, spend, "{ mppClient } (an mppx client, for its MPP offer)");
@@ -584,7 +602,7 @@ async function callTool({ base, slug, params, payFetch, fetchImpl, spend }) {
     if (q.min > a.cap + 1e-9) refuse(`its cheapest payment option asks $${q.min}, over the $${a.cap} that ${a.limit} leaves`, { limit: a.limit, priceUsd: q.min, spent: a.spent, cap: a.cap });
     const r = await payWithClient({ slug, env, url: pre.url || `${base}${entry.path}`, send, spend, fallBack: false });
     if (!r.ok) throw await responseError(`call "${slug}" failed: HTTP ${r.status}`, r);
-    return r.json();
+    return answerOf(r);
   }
 
   // Compute-payable tool: try unpaywalled first (FREE_MODE instance), fall back
@@ -596,7 +614,7 @@ async function callTool({ base, slug, params, payFetch, fetchImpl, spend }) {
     r = await send({ "X-Pow-Solution": await solvePow(chal) });
   }
   if (!r.ok) throw await responseError(`call "${slug}" failed after proof-of-work: HTTP ${r.status}`, r);
-  return r.json();
+  return answerOf(r);
 }
 
 /**

@@ -85,7 +85,7 @@ import requests
 # The first x402 SDK release with register_policy and the before- and
 # after-creation hooks the spending guard registers.
 _MIN_X402 = "2.0.0"
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 DEFAULT_BASE = "https://agent402.tools"
 # The User-Agent product token that names this package on every request.
 _USER_AGENT = f"agent402-worker-functions-py/{__version__}"
@@ -1174,7 +1174,7 @@ class _Client:
                     said = r.text[:300]
                 raise RuntimeError(f'"{slug}" answered HTTP {r.status_code}{": " + str(said)[:500] if said else ""}')
             try:
-                return r.json()
+                return _answer_of(r)
             except ValueError:
                 return r.text
 
@@ -1218,6 +1218,30 @@ class _Client:
         out = answer(r)
         self.free_calls += 1
         return out
+
+
+_TEXTUAL_TYPES = ("application/xml", "application/javascript", "application/x-ndjson", "application/yaml", "application/x-yaml")
+
+
+def _answer_of(r: Any) -> Any:
+    """A delivered answer as the tool's output: the parsed JSON for a JSON
+    answer (or one with no content type, as before); for any other answer (an
+    image, audio, a zip) its bytes as {contentType, encoding: "base64", data,
+    size}, and for a textual one (a CSV) {contentType, text}, so a paid binary
+    answer is never lost to a JSON parse after it was paid for."""
+    headers = getattr(r, "headers", None) or {}
+    ctype = str(headers.get("Content-Type") or headers.get("content-type") or "").split(";")[0].strip().lower()
+    raw = getattr(r, "content", None)
+    if not ctype or ctype == "application/json" or ctype.endswith("+json") or not isinstance(raw, (bytes, bytearray)):
+        return r.json()
+    if ctype.startswith("text/") or ctype in _TEXTUAL_TYPES or ctype.endswith("+xml"):
+        text = bytes(raw).decode("utf-8", "replace")
+        # A textual answer that is JSON (labeled as text) is the parsed value, as before.
+        try:
+            return _json.loads(text)
+        except ValueError:
+            return {"contentType": ctype, "text": text}
+    return {"contentType": ctype, "encoding": "base64", "data": base64.b64encode(bytes(raw)).decode("ascii"), "size": len(raw)}
 
 
 def _flatten(params: dict) -> dict:

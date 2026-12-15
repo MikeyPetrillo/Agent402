@@ -56,6 +56,7 @@ import { randomBytes, generateKeyPairSync } from "node:crypto";
 import { verifyReceipt, RECEIPT_HEADER, RECEIPT_KEYS_PATH } from "../src/receipt-signing.js";
 import { privateKeyToAccount, generatePrivateKey } from "viem/accounts";
 import { shortPayer } from "../src/verify-failure-log.js";
+import { IDEM_MAX_BODY_LABEL } from "../src/idempotency-limits.js";
 import Database from "better-sqlite3";
 import { parsePaymentRequired } from "@x402/core/schemas";
 import { x402ResourceServer } from "@x402/core/server";
@@ -2090,8 +2091,8 @@ await check("switch off: no batched accept anywhere, no option on the surfaces, 
     assert.match(pages["/privacy"], /the payment's nonce and network \(as an idempotency key for a re-sent payment, held with the cached answer for up to \d+ minutes\)/, "privacy names the nonce read");
     const xm = await (await fetch(`${base}/.well-known/x402`)).json();
     assert.ok(xm.payment.dataHandling.readsOnly.some((r) => /^the payment's nonce and network: as an idempotency key for a re-sent payment, held with the cached answer for up to \d+ minutes$/.test(r)), "readsOnly names the nonce read");
-    assert.match(pages["/how-to-pay"], /replays the settled 200 \(answers up to 1 MB\)/, "/how-to-pay: the replay size bound");
-    assert.match(pages["/llms.txt"], /inside the replay window \(answers up to 1 MB\)/, "llms.txt: the replay size bound");
+    assert.ok(pages["/how-to-pay"].includes(`replays the settled 200 (answers up to ${IDEM_MAX_BODY_LABEL})`), "/how-to-pay: the replay size bound");
+    assert.ok(pages["/llms.txt"].includes(`inside the replay window (answers up to ${IDEM_MAX_BODY_LABEL})`), "llms.txt: the replay size bound");
     assert.ok(!/batched option/.test(await (await fetch(`${base}/base`)).text()));
     assert.equal((await (await fetch(`${base}/api/rails`)).json()).gatewayBatched, undefined, "/api/rails: no batched block with the switch off");
     const pinfoOff = await mcpPaymentInfo(base);

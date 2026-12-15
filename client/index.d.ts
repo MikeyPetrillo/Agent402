@@ -194,6 +194,9 @@ export class Agent402 {
   findWorkflows(task: string, opts?: { k?: number }): Promise<WorkflowMatch[]>;
   getWorkflowPrompt(slug: string, args?: Record<string, unknown>): Promise<{ messages: Array<{ role: string; content: unknown }>; [key: string]: unknown }>;
   topSellers(opts?: { limit?: number; sort?: "usd" | "calls"; include?: "external" | "all" }): Promise<TopSellers>;
+  /** Call a tool. A JSON answer resolves to the parsed JSON; an answer that
+   *  is not JSON (an image, audio, a zip, a CSV) resolves to a BinaryAnswer:
+   *  `await a.call<BinaryAnswer>("qr", { text })`. */
   call<T = any>(slug: string, params?: Record<string, unknown>, opts?: CallOptions): Promise<T>;
   collectJob<T = any>(jobUrl: string, opts?: { timeoutMs?: number; onProgress?: (doc: JobProgress) => void; maxResponseBytes?: number | null }): Promise<T>;
   guardX402Client<C>(client: C): C;
@@ -209,6 +212,29 @@ export class Agent402 {
   static registerBuilderCode(walletAddress: string, opts?: { fetchImpl?: FetchLike }): Promise<{ builderCode: string; walletAddress: string }>;
 }
 export default Agent402;
+
+/** An answer whose body is not JSON, as call() returns it. */
+export class BinaryAnswer {
+  constructor(init?: { contentType?: string; bytes?: Uint8Array; headers?: Headers | Record<string, string> });
+  /** Always true: `if (out.binary)` tells it from a parsed JSON answer. */
+  readonly binary: true;
+  /** The content type without parameters, lower-cased (for example "image/png"). */
+  readonly contentType: string;
+  /** The body, byte for byte. */
+  readonly bytes: Buffer;
+  /** bytes.length. */
+  readonly size: number;
+  /** The answer's headers, names lower-cased. */
+  readonly headers: Record<string, string>;
+  /** The body decoded as UTF-8, for a textual type (text/*, XML, NDJSON, YAML). */
+  readonly text?: string;
+  /** The bytes as base64. */
+  toBase64(): string;
+  /** What JSON.stringify writes: { contentType, encoding: "base64", data, size }, or { contentType, text } for a textual type. */
+  toJSON(): { contentType: string; encoding: "base64"; data: string; size: number } | { contentType: string; text: string };
+}
+/** True for a content type that names a body other than JSON (no content type reads false). */
+export function isNonJsonContentType(contentType: string | null | undefined): boolean;
 
 /** The `code` of each named error, by class name. */
 export const ERROR_CODES: Readonly<{

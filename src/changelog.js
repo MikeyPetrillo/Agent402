@@ -104,6 +104,24 @@ const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
     date: "2026-12-14",
+    title: "Large and binary answers",
+    items: [
+      "API: A paid answer up to 96 MB is kept for a retry with the same `Idempotency-Key` or the same signed payment for the replay window (it was 1 MB), so a charged video, image or frame set is sent again instead of being charged again; an answer over 1 MB is kept on the serving container's disk, at most 2 GB in all, and a retry that reaches it while large answers are being read answers 503 with `Retry-After` and runs nothing.",
+      "API: The MCP connector returns a zip, a video, a PDF or any other non-text answer as an embedded resource whose `blob` is the base64 of the exact bytes, with its own content type; images stay image blocks and audio stays audio blocks. A zip answer on a paid connector call no longer arrives garbled, and an async job keeps such an answer as base64.",
+      "Packages: agent402-client 0.15.2 returns a `BinaryAnswer` (content type, bytes, headers) from `call()` when a tool answers with something other than JSON, such as a QR image or speech audio; it was charged and then failed to parse. JSON answers are returned as before.",
+      "Packages: The agent framework adapters (agent402-stream-tools 0.5.2, agent402-dev-kit-tools 0.4.2, agent402-structured-tools 0.5.2, agent402-runner-tools 0.4.2, and the Python agent402-structured-tools 0.3.1 and agent402-worker-functions 0.2.1) return a non-JSON answer as `{ contentType, encoding: \"base64\", data, size }`, or `{ contentType, text }` for text, instead of failing after the charge.",
+    ],
+  },
+  {
+    date: "2026-12-14",
+    title: "Referral answer bound",
+    shownWhen: () => referralOffered(),
+    items: [
+      "Payments: On a server that sells tools through referral links, the payment request states the most bytes one answer may be on that route, and a call whose answer was over it a short while ago is refused before the buyer signs, with nothing run and no payment read.",
+    ],
+  },
+  {
+    date: "2026-12-14",
     title: "Refused payments say why; the router tries the next seller",
     items: [
       "API: A Solana payment refused before any facilitator is asked, because its transaction names a fee payer this server does not offer, now answers with `reason: fee_payer_not_offered`, `retry: rebuild-payment` and a sentence saying nothing was charged, instead of reading as a payment that matched no requirement.",

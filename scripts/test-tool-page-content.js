@@ -12,6 +12,7 @@
 //
 //   node scripts/test-tool-page-content.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { IDEM_MAX_BODY_LABEL } from "../src/idempotency-limits.js";
 import { bootServer } from "./lib/boot-server.js";
 import { paramLimits, toolPage, toolTitle, titleName, toolMetaDescription, relatedTools, powSnippetRequest, displayPrice, categoryPage, objectFieldsSample } from "../src/pages.js";
 import { mppOffersFor, mppRailsPhrase } from "../src/mpp-offers.js";
@@ -223,7 +224,7 @@ ok(titleName("Hash", 2) === "Ha" && titleName("One two", 5) === "One", "titleNam
   ok(!/a JSON object with/.test(binHtml) && !/__note/.test(binHtml), "binary tool: no JSON object claim and no __note shown");
   ok(/raw bytes, not JSON/.test(binHtml) && /image\/jpeg/.test(binHtml), "binary tool: names raw bytes and its content types");
   ok(/does not replay/.test(factsOf(binHtml)), "binary tool: Idempotency-Key replay not promised");
-  ok(/larger than 1 MB is not replayed/.test(factsOf(toolPage("https://example.test", plain, []))), "JSON tool: replay scoped by the body ceiling");
+  ok(factsOf(toolPage("https://example.test", plain, [])).includes(`larger than ${IDEM_MAX_BODY_LABEL} is not replayed`), "JSON tool: replay scoped by the body ceiling");
 
   ok(!/pure computation/.test(factsOf(toolPage("https://example.test", plain, [], { computePayable: true, powDifficulty: 16 }))), "free tier sentence makes no pure-computation claim");
   const sq = factsOf(toolPage("https://example.test", { ...hostile, slug: "sql-guard" }, []));

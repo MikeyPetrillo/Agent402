@@ -29,6 +29,7 @@ import { PROGRESS_HEADER } from "./job-progress.js";
 import { mcpLoopbackHeaders } from "./mcp-loopback.js";
 import { tempoSenderOf } from "./mpp-tempo.js";
 import { loopbackFetch } from "./loopback-dispatcher.js";
+import { isTextualContentType } from "./answer-content-type.js";
 
 export const MCP_PAYMENT_REQUIRED_CODE = -32042;
 // mppx 0.9.1+ ("Fixed MCP payment errors to use the specification-defined
@@ -139,15 +140,31 @@ export function dubTranslationOf(headerValue) {
   } catch { return null; }
 }
 
+// A file name ending for the embedded resource's address, so a client that
+// saves it picks a sensible name; unknown types get none.
+const RESOURCE_EXTENSIONS = Object.freeze({
+  "application/zip": ".zip", "application/x-zip-compressed": ".zip", "application/pdf": ".pdf",
+  "application/gzip": ".gz", "application/x-tar": ".tar", "video/mp4": ".mp4", "video/webm": ".webm",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
+});
+const extensionOf = (mimeType) => RESOURCE_EXTENSIONS[mimeType] || "";
+
 /** The MCP result for a binary tool answer, on the direct and the paid
- *  loopback path alike: audio bytes are an audio block, anything else an
- *  image block, and a named answer header is kept in structuredContent.
- *  A dub's translation is also a text block after the audio and the
- *  `translation` field beside `headers`, so the app can show the words.
- *  `headers` is a plain object or a fetch Headers. */
+ *  loopback path alike: image bytes are an image block, audio bytes an
+ *  audio block, and anything else (a zip, a video, a PDF, octet-stream) an
+ *  embedded resource whose `blob` is the base64 of the bytes, with its own
+ *  mimeType, so a client never reads a zip as a picture. A named answer
+ *  header is kept in structuredContent. A dub's translation is also a text
+ *  block after the audio and the `translation` field beside `headers`, so
+ *  the app can show the words. `headers` is a plain object or a fetch Headers. */
 export function mcpBinaryResult({ slug, bytes, contentType, headers }) {
-  const mimeType = String(contentType || "").split(";")[0];
-  const kind = /^audio\//i.test(mimeType) ? "audio" : "image";
+  const mimeType = String(contentType || "").split(";")[0].trim().toLowerCase() || "application/octet-stream";
+  const kind = /^audio\//.test(mimeType) ? "audio" : /^image\//.test(mimeType) ? "image" : "resource";
+  const data = Buffer.from(bytes).toString("base64");
+  const block = kind === "resource"
+    ? { type: "resource", resource: { uri: `agent402://answer/${encodeURIComponent(String(slug || "tool"))}${extensionOf(mimeType)}`, mimeType, blob: data } }
+    : { type: kind, data, mimeType };
   const read = (name) => {
     if (!headers) return null;
     if (typeof headers.get === "function") return headers.get(name);
@@ -159,10 +176,10 @@ export function mcpBinaryResult({ slug, bytes, contentType, headers }) {
   const dub = kept["X-Dub-Translation"] ? dubTranslationOf(kept["X-Dub-Translation"]) : null;
   return {
     content: [
-      { type: kind, data: Buffer.from(bytes).toString("base64"), mimeType },
+      block,
       ...(dub ? [{ type: "text", text: `Translation${dub.targetLanguage ? ` (${dub.targetLanguage})` : ""}: ${dub.translation}` }] : []),
     ],
-    structuredContent: { slug, result: { contentType: mimeType, encoding: "base64", note: `Binary payload is in the ${kind} content block`, ...(Object.keys(kept).length ? { headers: kept } : {}), ...(dub ? { translation: dub.translation } : {}) } },
+    structuredContent: { slug, result: { contentType: mimeType, encoding: "base64", size: Buffer.byteLength(Buffer.from(bytes)), note: `Binary payload is in the ${kind} content block`, ...(Object.keys(kept).length ? { headers: kept } : {}), ...(dub ? { translation: dub.translation } : {}) } },
   };
 }
 
@@ -217,7 +234,9 @@ export function createMcpMppLoopback({ port, host = "127.0.0.1", fetchImpl = loo
     if (/application\/(problem\+)?json/i.test(contentType)) {
       const t = await res.text();
       try { out.json = JSON.parse(t); } catch { out.text = t; }
-    } else if (/^(image|audio|video)\//i.test(contentType) || /octet-stream/i.test(contentType)) {
+    } else if (!isTextualContentType(contentType)) {
+      // Any answer that is not text (an image, audio, video, a zip, a PDF,
+      // octet-stream) is read as bytes: decoding a zip as UTF-8 garbles it.
       out.bytes = Buffer.from(await res.arrayBuffer());
     } else {
       out.text = await res.text();

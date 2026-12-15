@@ -833,7 +833,8 @@ try {
   const bare = await send(R("echo"), { method: "GET", headers: { "x-referrer-token": TOKEN, "x-referrer-buyer-agent-id": "4711" } });
   const accept = bare.json?.accepts?.[0];
   ok(bare.status === 402, `an unpaid GET of a POST tool answers 402 (${bare.status})`);
-  ok(JSON.stringify(Object.keys(bare.json || {})) === JSON.stringify(["x402Version", "resource", "accepts", "extensions"]) && bare.json.x402Version === 2, `the 402 body is x402Version, resource, accepts, extensions and nothing else (${Object.keys(bare.json || {}).join(",")})`);
+  ok(JSON.stringify(Object.keys(bare.json || {})) === JSON.stringify(["x402Version", "resource", "accepts", "extensions", "answerBound"]) && bare.json.x402Version === 2, `the 402 body is x402Version, resource, accepts, extensions and this server's own answerBound, nothing else (${Object.keys(bare.json || {}).join(",")})`);
+  ok(JSON.stringify(Object.keys(bare.json?.answerBound || {})) === JSON.stringify(["maxAnswerBytes", "note"]) && Number.isInteger(bare.json.answerBound.maxAnswerBytes) && bare.json.answerBound.maxAnswerBytes >= 1024 && bare.json.answerBound.note.includes(`over ${bare.json.answerBound.maxAnswerBytes} bytes`) && /not delivered on this route: it is refused before the x402 payment is settled, and the payment is never settled/.test(bare.json.answerBound.note), `the 402 states the answer bound before the buyer signs (${JSON.stringify(bare.json?.answerBound)})`);
   ok(JSON.stringify(bare.json?.resource) === JSON.stringify({ url: "https://shop.example/ref/echo", description: "Echo", mimeType: "application/json" }), "resource carries url, description and mimeType");
   ok(Array.isArray(bare.json?.accepts) && bare.json.accepts.length === 1 && JSON.stringify(accept) === JSON.stringify({
     scheme: "exact", network: "eip155:8453", asset: REFERRAL_ASSET, amount: "30000", payTo: PAY_TO, maxTimeoutSeconds: 60,
@@ -1116,6 +1117,13 @@ try {
       const is413 = (r, slug, bytes, fields) => r.status === 413 && r.text === JSON.stringify({ error: text413(bytes, fields.join(", ")), tool: slug, reason: "answer_too_large", answerBytes: bytes, maxAnswerBytes: BOUND, narrowWith: fields });
       ok(is413(over, "big", BOUND + 1, ["n"]) && !/charged/i.test(over.text) && Buffer.byteLength(over.text) < 1024, `one byte more is refused 413: the body is exactly the plain reason, both sizes and the tool's own input fields by name (a key that is not a field name left out), with no part of the answer and no claim about a charge (${over.status} ${over.text.slice(0, 260)})`);
       ok(settles() === 1 && sales.length === 1 && appB.gate.stats().runs === runsBefore + 1 && appB.gate.stats().answerTooLarge === 1 && appB.book.get(gateMod.referralReplayKey(pOver.authorization)) == null && fac.of("/settle").every((c) => c.json?.paymentPayload?.payload?.authorization?.nonce !== pOver.authorization.nonce) && appB.gate.statusWord().status === "ok", `it ran and was never sent to /settle: no settlement, no sale, no book entry, counted (${settles()} settle, ${sales.length} sale, answerTooLarge ${appB.gate.stats().answerTooLarge})`);
+      // The same call again is refused BEFORE a buyer signs (and before a payment sent with it is read): nothing runs.
+      const runsKnown = appB.gate.stats().runs, verifiesKnown = verifies();
+      const unpaidAgain = await call(`${appB.url}/ref/big`, { body: { n: fits + 1 }, headers: { "x-test-ip": freshIp() } });
+      const paidAgain = await callBig("big", { n: fits + 1 }, await signPayment(accept, { account: newAccount() }));
+      const unpaidOther = await call(`${appB.url}/ref/big`, { body: { n: fits }, headers: { "x-test-ip": freshIp() } });
+      ok(unpaidAgain.status === 413 && unpaidAgain.json?.beforePayment === true && unpaidAgain.json?.answerBytes === BOUND + 1 && /the tool did not run and no payment was read/.test(unpaidAgain.json?.error || "") && paidAgain.status === 413 && paidAgain.json?.beforePayment === true && appB.gate.stats().runs === runsKnown && verifies() === verifiesKnown && settles() === 1, `a call whose answer was over the bound is refused 413 before payment, unpaid or paid, with no run and no verify (${unpaidAgain.status}, ${paidAgain.status}; runs ${appB.gate.stats().runs - runsKnown})`);
+      ok(unpaidOther.status === 402 && unpaidOther.json?.answerBound?.maxAnswerBytes === BOUND && /the payment is never settled/.test(unpaidOther.json?.answerBound?.note || ""), `control: another call is quoted as before, and its 402 states the bound before the buyer signs (${unpaidOther.status} ${JSON.stringify(unpaidOther.json?.answerBound)})`);
       const againOver = await callBig("big", { n: 10 }, pOver);
       ok(againOver.status === 409 && settles() === 1, `the authorization bought its run: it does not run a second call (${againOver.status})`);
       // A list answer rides under "result": measured the same way.
@@ -1137,7 +1145,7 @@ try {
       const hogged = [];
       for (let i = 0; i < 3; i++) hogged.push(await callBig("big", { n: 70_000 + i }, await signPayment(accept, { account: hog }), hogIp));
       const vHog = verifies();
-      const fourthBig = await callBig("big", { n: 70_000 }, await signPayment(accept, { account: hog }), hogIp);
+      const fourthBig = await callBig("big", { n: 70_003 }, await signPayment(accept, { account: hog }), hogIp);
       const fifthSmall = await callBig("big", { n: 10 }, await signPayment(accept, { account: hog }), hogIp);
       ok(hogged.every((r) => r.status === 413) && fourthBig.status === 429 && fourthBig.json?.errorReason === "too_many_unsettled_runs" && fifthSmall.status === 429 && Number(fourthBig.headers.get("retry-after")) > 0 && appB.gate.stats().runs === hogRuns + 3 && verifies() === vHog && settles() === hogSettles, `a wallet that keeps asking for answers over the bound gets 3 runs, then 429 before the handler and any facilitator call, like any unsettled run (${hogged.map((r) => r.status).join()} then ${fourthBig.status} ${fourthBig.json?.errorReason}; ${appB.gate.stats().runs - hogRuns} runs, ${settles() - hogSettles} settles)`);
       const strangerBig = await callBig("big", { n: 10 }, await signPayment(accept, { account: newAccount() }));
@@ -1540,7 +1548,7 @@ try {
     const acct = newAccount(), ip = freshIp();
     const ran = runs.busy;
     const burst = await Promise.all(Array.from({ length: 10 }, async () => send(R("busy"), { body: { text: "burst" }, headers: { "payment-signature": (await signPayment(accept, { account: acct })).header, "x-test-ip": ip } })));
-    ok(runs.busy === ran + 8 && burst.filter((r) => r.status === 429 && r.json?.errorReason === "too_many_runs_in_flight" && r.headers.get("retry-after") === "5").length === 2, `10 concurrent calls from one payer: 8 run (the per-payer in-flight bound), 2 are refused before they start (${runs.busy - ran} ran; ${burst.map((r) => r.status).join(",")})`);
+    ok(runs.busy === ran + 8 && burst.filter((r) => r.status === 429 && r.json?.errorReason === "too_many_runs_in_flight" && r.headers.get("retry-after") === "5").length === 2, `10 concurrent calls from one payer: 8 run (the per-payer in-flight bound), 2 are refused before they start (${runs.busy - ran} ran; ${burst.map((r) => r.status).join(",")}; ${burst.filter((r) => r.status !== 402).map((r) => r.text.slice(0, 160)).join(" | ")})`);
     const after = await send(R("busy"), { body: { text: "after" }, headers: { "payment-signature": (await signPayment(accept, { account: acct })).header, "x-test-ip": ip } });
     const wait429 = Number(after.headers.get("retry-after"));
     ok(after.status === 429 && after.json?.errorReason === "too_many_unsettled_runs" && wait429 > 0 && wait429 <= 900, `with those 8 unsettled, the payer's next call is refused, Retry-After counted from its oldest unsettled run (${after.status}, ${wait429} s)`);
@@ -2081,7 +2089,10 @@ try {
     // (its own repeats end at REFERRAL_UNSETTLED_MAX) and for nobody else, on the status word or in the lane.
     const appL = await mount({ REFERRAL_UNSETTLED_GLOBAL_MAX: "12", REFERRAL_MAX_ANSWER_BYTES: "" });
     try {
-      const big = async (acct, n, ip = freshIp()) => send(`${appL.url}/ref/big`, { body: { n }, headers: { "payment-signature": (await signPayment(accept, { account: acct })).header, "x-test-ip": ip } });
+      // Each oversized ask is a call of its own (a size one byte apart): the same call again would be refused
+      // before payment, with nothing run, and these cases count runs.
+      let nthL = 0;
+      const big = async (acct, n, ip = freshIp()) => send(`${appL.url}/ref/big`, { body: { n: n >= 64_000 ? n + 100 * nthL++ : n }, headers: { "payment-signature": (await signPayment(accept, { account: acct })).header, "x-test-ip": ip } });
       const wide = (w) => w.reasons.some((x) => /unsettled runs came from/.test(x));
       const twelve = Array.from({ length: 12 }, () => newAccount());
       const first = [];
@@ -2119,7 +2130,8 @@ try {
     // address in the unsettled-run window raise the status word, and refuse nobody.
     const appO = await mount({ REFERRAL_MAX_ANSWER_BYTES: "" });
     try {
-      const big = async (acct, n, ip) => send(`${appO.url}/ref/big`, { body: { n }, headers: { "payment-signature": (await signPayment(accept, { account: acct })).header, "x-test-ip": ip } });
+      let nthO = 0; // one call of its own per oversized ask (as above)
+      const big = async (acct, n, ip) => send(`${appO.url}/ref/big`, { body: { n: n >= 64_000 ? n + nthO++ : n }, headers: { "payment-signature": (await signPayment(accept, { account: acct })).header, "x-test-ip": ip } });
       const named = (w) => w.reasons.filter((x) => /^oversized answers from one address/.test(x));
       const envDoc = readFileSync(new URL("../.env.example", import.meta.url), "utf8"), rules = readFileSync(new URL("../.claude/rules/payments.md", import.meta.url), "utf8");
       ok(appO.config.oversizeAlert === 30 && gateMod.REFERRAL_DEFAULTS.oversizeAlert === 30 && referralConfig({ ...ENV, REFERRAL_OVERSIZE_ALERT: "5" }).oversizeAlert === 5 && referralConfig({ ...ENV, REFERRAL_OVERSIZE_ALERT: "abc" }).oversizeAlert === 30 && /^# REFERRAL_OVERSIZE_ALERT=30 /m.test(envDoc) && rules.includes("`REFERRAL_OVERSIZE_ALERT` (30)") && rules.includes("`REFERRAL_OVERSIZE_ALERT` (30,"), `REFERRAL_OVERSIZE_ALERT defaults to 30, reads its setting, and is documented at 30 in .env.example and the rules (${appO.config.oversizeAlert})`);

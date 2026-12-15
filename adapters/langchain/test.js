@@ -39,6 +39,42 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m)
   ok(w && /Missing required parameter: text/.test(w.message) && w.status === 400 && w.body?.error, `a proof-of-work call's error carries the server's answer (${w?.message})`);
 }
 
+// 0a. Offline: an answer that is not JSON (an image, a zip, a CSV) is the
+// tool's output as { contentType, encoding: "base64", data, size } (or
+// { contentType, text }), never a JSON parse error after it was paid for; a
+// JSON answer is the parsed object as before.
+{
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff, 0xfe, 0x80]);
+  const ZIP = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00, 0xc3, 0x28, 0x9f]);
+  const pricing = { endpoints: [
+    { slug: "png", path: "/api/png", method: "POST", price: "$0.001", computePayable: false },
+    { slug: "zip", path: "/api/zip", method: "POST", price: "$0.001", computePayable: false },
+    { slug: "csv", path: "/api/csv", method: "POST", price: "$0.001", computePayable: false },
+    { slug: "js", path: "/api/js", method: "POST", price: "$0.001", computePayable: false },
+    { slug: "txt", path: "/api/txt", method: "POST", price: "$0.001", computePayable: false },
+  ] };
+  const fetchImpl = async () => new Response(JSON.stringify(pricing), { status: 200, headers: { "content-type": "application/json" } });
+  const payFetch = async (url) => {
+    const p = new URL(String(url)).pathname;
+    if (p === "/api/png") return new Response(PNG, { status: 200, headers: { "content-type": "image/png" } });
+    if (p === "/api/zip") return new Response(ZIP, { status: 200, headers: { "content-type": "application/zip" } });
+    if (p === "/api/txt") return new Response(JSON.stringify({ t: 1 }), { status: 200, headers: { "content-type": "text/plain;charset=UTF-8" } });
+    if (p === "/api/csv") return new Response("a,b\n1,2\n", { status: 200, headers: { "content-type": "text/csv; charset=utf-8" } });
+    return new Response(JSON.stringify({ a: 1 }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  const call = Object.fromEntries(agent402ToolSpecs({ baseUrl: "https://bin.test", fetchImpl, fetch: payFetch, maxPerCallUsd: "off" }).map((s) => [s.name, s])).agent402_call;
+  const png = await call.execute({ slug: "png", params: {} });
+  ok(png?.contentType === "image/png" && png.encoding === "base64" && Buffer.from(png.data, "base64").equals(PNG) && png.size === PNG.length, `a paid PNG answer arrives as its bytes (${JSON.stringify(png).slice(0, 80)})`);
+  const zip = await call.execute({ slug: "zip", params: {} });
+  ok(zip?.contentType === "application/zip" && Buffer.from(zip.data, "base64").equals(ZIP), "a zip answer keeps every byte");
+  const csv = await call.execute({ slug: "csv", params: {} });
+  ok(csv?.contentType === "text/csv" && csv.text === "a,b\n1,2\n", "a CSV answer is its text");
+  const js = await call.execute({ slug: "js", params: {} });
+  ok(js?.a === 1, "a JSON answer is the parsed object");
+  const txt = await call.execute({ slug: "txt", params: {} });
+  ok(txt?.t === 1, "JSON labeled as text/plain is the parsed object");
+}
+
 // 0b. Offline: the spending caps. With the x402Client the payment fetch
 // wraps, they hold to the amount signed; without it, a capped paid call is
 // refused before any payment is sent. Each route here is listed at $0.001;

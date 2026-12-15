@@ -51,6 +51,12 @@ h = by["agent402_call"]["execute"](slug="hash", params={"text": "hello world"})
 ok(isinstance(h, dict) and str(h.get("hex", "")).startswith("b94d27b9"),
    f"free PoW call to hash settles and returns the digest ({str(h.get('hex',''))[:12]}…)")
 
+import base64 as _b64_live  # noqa: E402
+# call — a tool that answers bytes (qr, a PNG) arrives as its bytes in base64
+q = by["agent402_call"]["execute"](slug="qr", params={"text": "https://agent402.tools", "size": "128"})
+ok(isinstance(q, dict) and q.get("contentType") == "image/png" and _b64_live.b64decode(q.get("data", ""))[:4] == b"\x89PNG",
+   f"free PoW call to qr returns the PNG bytes ({str(q)[:60]})")
+
 # unknown slug raises a clear, actionable error (not a raw HTTP failure)
 try:
     by["agent402_call"]["execute"](slug="no-such-tool-xyz", params={})
@@ -1158,6 +1164,33 @@ try:
         _case_s(_name_s, _fn_s)
 finally:
     _signing_srv.shutdown()
+
+
+# A delivered answer that is not JSON: its bytes as base64 (or its text), never
+# a JSON parse error or bytes decoded as text after it was paid for.
+import base64 as _b64_bin  # noqa: E402
+from agent402_structured_tools import _answer_of  # noqa: E402
+
+
+class _BinResp:
+    def __init__(self, ctype, content):
+        self.headers = {"Content-Type": ctype} if ctype else {}
+        self.content = content
+
+    def json(self):
+        return _json_bin.loads(self.content.decode("utf-8"))
+
+
+import json as _json_bin  # noqa: E402
+_ZIP = bytes([0x50, 0x4B, 0x03, 0x04, 0x14, 0x00, 0xC3, 0x28, 0x9F])
+_z = _answer_of(_BinResp("application/zip", _ZIP))
+ok(_z.get("contentType") == "application/zip" and _z.get("encoding") == "base64" and _b64_bin.b64decode(_z["data"]) == _ZIP and _z.get("size") == len(_ZIP),
+   "a zip answer arrives as its bytes in base64")
+_c = _answer_of(_BinResp("text/csv; charset=utf-8", b"a,b\n1,2\n"))
+ok(_c == {"contentType": "text/csv", "text": "a,b\n1,2\n"}, "a CSV answer is its text")
+ok(_answer_of(_BinResp("application/json", b'{"a": 1}')) == {"a": 1} and _answer_of(_BinResp("", b'{"b": 2}')) == {"b": 2},
+   "a JSON answer, or one with no content type, is the parsed JSON")
+ok(_answer_of(_BinResp("text/plain; charset=utf-8", b'{"t": 1}')) == {"t": 1}, "JSON labeled as text/plain is the parsed JSON")
 
 print(f"\n{'FAILED' if failed else 'OK'}: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)
