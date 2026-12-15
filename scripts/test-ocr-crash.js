@@ -1383,7 +1383,18 @@ async function call(input) {
       const { readFileSync } = await import("node:fs");
       const server = serverSource();
       const mcp = readFileSync(new URL("../src/mcp-http.js", import.meta.url), "utf8");
-      ok(!/[^>] tool\.handler\(input, req\)/.test(server.replace(/runAsCallerOf\(req, \(\) => runAsRouteCall\(\(\) => tool\.handler\(input, req\)\)\)/g, "")) && /runAsCallerOf\(req, \(\) => runAsRouteCall\(\(\) => tool\.handler\(input, req\)\)\)/.test(server), "the HTTP tool route runs every handler inside its caller's key");
+      // The route's one handler call is runHandler (under the run-window
+      // ceiling), runRoute is runHandler or a deadline around it, and every
+      // place runRoute runs is inside runAsCallerOf.
+      const HANDLER_DEF = /const runHandler = \(\) => withRunWindowCeiling\(req, \(\) => tool\.handler\(input, req\)\);/;
+      const ROUTE_DEF = /const runRoute = REPORT_DEADLINE_SLUGS\.has\(tool\.slug\) \? \(\) => withReportDeadline\(req, tool\.slug, runHandler\) : runHandler;/;
+      const ROUTE_RUN = /runAsCallerOf\(req, \(\) => runAsRouteCall\(runRoute\)\)/g;
+      const rest = server.replace(HANDLER_DEF, "").replace(ROUTE_DEF, "");
+      ok(HANDLER_DEF.test(server) && ROUTE_DEF.test(server)
+        && !/\btool\.handler\(input, req\)/.test(rest)
+        && !/\brunHandler\b/.test(rest)
+        && (rest.match(ROUTE_RUN) || []).length > 0
+        && !/\brunRoute\b/.test(rest.replace(ROUTE_RUN, "")), "the HTTP tool route runs every handler inside its caller's key");
       ok(/runAsCallerOf\(callReq, \(\) => runAsRouteCall\(\(\) => entry\.def\.handler\(params, callReq\)\)\)/.test(mcp) && !/await entry\.def\.handler\(/.test(mcp), "the MCP connector runs every handler inside its caller's key");
     }
     ok(!L.state().busy && L.state().callers === 0, "every place is released after the caller cases");
