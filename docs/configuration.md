@@ -260,7 +260,7 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `CELO_BOARD` | off stops the Celo seller board: Celo sellers ranked on /leaderboard and /api/leaderboard?chain=celo by USDC settled, from the same scan as the other-chain boards, read at their slots whatever EVM_CHAIN_BOARDS says. Unset = on. |  | `src/evm-chain-boards.js` |
+| `CELO_BOARD` | off stops the Celo seller board: Celo sellers ranked on /leaderboard and /api/leaderboard?chain=celo by USDC settled, from the same scan as the other-chain boards, read at their slots whatever EVM_CHAIN_BOARDS says. Unset = on. |  | `src/changelog.js`, `src/evm-chain-boards.js` |
 | `CELO_FACILITATOR_KEY` | Celo facilitator key (a credential, set on the host). |  | `src/payments.js` |
 | `CELO_FACILITATOR_URL` | Celo facilitator URL. | `https://api.x402.celo.org` | `src/payments.js` |
 | `CELO_USDC_ADDRESS` | Celo USDC address. | `0xcebA9300f2b948710d2653dD7B07f33A8B32118C` | `src/mpp-shim.js`, `src/payments.js`, `src/server/operator-ops.js` |
