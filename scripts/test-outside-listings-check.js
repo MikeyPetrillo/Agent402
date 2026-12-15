@@ -19,6 +19,7 @@ import {
   PAYSH_BASES, CLAWHUB_PACKAGE, PAGING_KINDS, retiredSourceFindings, RETIRED_SOURCE_NAMES, barredSourceId,
 } from "./outside-listings-check.js";
 import { MCP_LISTING_TOOLS } from "./lib/mcp-listings.js";
+import { isHost } from "./lib/url-host.js";
 import { RETIRED_RAILS, railKey } from "../src/rails.js";
 import { BARRED_UPSTREAMS } from "../src/barred-upstreams.js";
 
@@ -326,7 +327,7 @@ ok(RETIRED.length >= 3 && RETIRED.every((k) => !LIVE_NETWORKS.includes(k)), "the
   o4.paysh = { merged: false, openapi: null, payMd: "" };
   const none = stub(o4, {});
   const realFetch = none.fetchImpl;
-  const r4 = await run({ env: ENV(o4), fetchImpl: async (url, init) => (String(url).includes("raw.githubusercontent.com") ? new Response("404: Not Found", { status: 404 }) : realFetch(url, init)), now: NOW });
+  const r4 = await run({ env: ENV(o4), fetchImpl: async (url, init) => (isHost(url, "raw.githubusercontent.com") ? new Response("404: Not Found", { status: 404 }) : realFetch(url, init)), now: NOW });
   ok(keys(r4.summary, "paysh").join() === "paysh:absent" && surf(r4.summary, "paysh").status === "measured", "a listing on neither branch is copy (the pull request closed unmerged), not an unreadable surface");
 }
 

@@ -7,6 +7,7 @@
 // workflow is scheduled, never on a push, bounded and least-privilege.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
+import { urlMatches } from "./lib/url-host.js";
 import { load } from "js-yaml";
 import { run, plan, pinsOf, compareVersions, specVersionOf, STATED_X402_VERSION, PER_HOST_READS, TOTAL_READS } from "./protocol-drift.js";
 
@@ -100,7 +101,7 @@ const stubOf = (w, down = new Set()) => {
   const ub = await run({ pins: PINS, previous: r1.state, fetchImpl: bad, now: 15, log: quiet });
   ok(ub.decision === "none" && Object.values(ub.state.sources).every((s) => s.unread === 1), "an answer that does not parse is not measured");
   let tokenSeen = 0;
-  await run({ pins: PINS, previous: null, fetchImpl: async (url, init) => { if (init?.headers?.authorization === "Bearer t0k") { tokenSeen++; if (!url.startsWith("https://api.github.com/")) tokenSeen += 100; } return stubOf(world())(url); }, token: "t0k", now: 16, log: quiet });
+  await run({ pins: PINS, previous: null, fetchImpl: async (url, init) => { if (init?.headers?.authorization === "Bearer t0k") { tokenSeen++; if (!urlMatches(url, "api.github.com", "/", { scheme: "https" })) tokenSeen += 100; } return stubOf(world())(url); }, token: "t0k", now: 16, log: quiet });
   ok(tokenSeen === 4, `the job token goes to the GitHub API only (${tokenSeen})`);
 }
 

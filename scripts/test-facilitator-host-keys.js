@@ -32,6 +32,7 @@ import { randomBytes } from "node:crypto";
 import { HTTPFacilitatorClient } from "@x402/core/server";
 import { bootServer } from "./lib/boot-server.js";
 import { waitUntil } from "./lib/wait-until.js";
+import { isHost } from "./lib/url-host.js";
 import {
   parseFacilitatorHostKeys, facilitatorHostKeyFor, facilitatorHostKeyHeaders, withFacilitatorHostKey,
   facilitatorHostKeysBootLines, facilitatorHostKeysState, redactFacilitatorHostKeys, FacilitatorClient,
@@ -218,8 +219,8 @@ await check("gas probe: the /supported read of a listed facilitator carries the 
   await gas.check();
   const sup = calls.filter((c) => c.url.endsWith("/supported"));
   assert.equal(sup.length, 2);
-  assert.equal(sup.find((c) => c.url.startsWith("https://fac.example.com/"))?.headers["x-api-key"], KEY);
-  assert.equal(sup.find((c) => c.url.startsWith("https://sub."))?.headers["x-api-key"], undefined);
+  assert.equal(sup.find((c) => isHost(c.url, "fac.example.com", { scheme: "https" }))?.headers["x-api-key"], KEY);
+  assert.equal(sup.find((c) => isHost(c.url, "sub.fac.example.com", { scheme: "https" }))?.headers["x-api-key"], undefined);
   assert.ok(calls.filter((c) => !c.url.endsWith("/supported")).every((c) => !JSON.stringify(c.headers).includes(KEY)), "the chain reads carry no key");
   setKeys(undefined);
   calls.length = 0;
