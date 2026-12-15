@@ -1386,6 +1386,7 @@ await test("two replicas: both sweeps reach one stale record, the channel takes 
   try {
     const a = await s.buyer.pay(`${s.app.base}/api/ok`);
     const id = a.payload.channelId;
+    await waitUntil(async () => (await acceptsOf(f.store, id)).length === 0, { deadlineMs: 15_000 });
     f.faults.loseAck = true;
     f.faults.failAcceptRead = true;
     assert.equal((await s.buyer.pay(`${s.app.base}/api/ok`)).res.status, 503);
@@ -1395,9 +1396,10 @@ await test("two replicas: both sweeps reach one stale record, the channel takes 
     const slow = s.buyer.pay(`${s.app.base}/api/slow`);
     await new Promise((r) => setTimeout(r, 300));
     const [p1, p2] = await Promise.all([sessions.runMppSessionSweep({ log: () => {} }), replica.runMppSessionSweep({ log: () => {} })]);
-    assert.equal(p1.acceptsReturned + p2.acceptsReturned >= 1, true);
+    assert.equal(p1.acceptsReturned + p2.acceptsReturned, 1, "both reach it; one reports the give-back");
     assert.equal((await slow).res.status, 200, "the running call ends 200");
-    await new Promise((r) => setTimeout(r, 200));
+    // The running call's record leaves after its response ends: wait for it.
+    await waitUntil(async () => (await acceptsOf(f.store, id)).length === 0, { deadlineMs: 15_000 });
     assert.equal((await channelOf(s, id)).spent, U(0.02), "the lost one given back once, the running one kept");
     assert.deepEqual(await acceptsOf(f.store, id), []);
   } finally { replica.__resetMppSessionsForTests(); replica.__setMppSessionStoreForTests(null); }
