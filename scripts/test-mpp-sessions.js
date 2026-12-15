@@ -747,6 +747,28 @@ async function hangUpOn(s) {
   await waitUntil(() => s.app.earlyCloses.length > closes && (s.app.hangupAt === "end" || s.app.slowEnds.length > ends), { deadlineMs: 15_000 });
 }
 
+await test("a forgiven hang-up the channel cannot take back is booked owed once, and no sweep books it again", async () => {
+  const refusals = [];
+  const s = await scene({ envOver: { MPP_SESSION_HOLD_STALE_SECONDS: "1", MPP_SESSION_SETTLE_MIN_USD: "5" }, app: { slowMs: 1500, hangupAt: "end", hangup: () => ({ forgiven: true, spent: true, row: { priceUsd: 0.01, network: "tempo" }, onCreditRefused: (row, how) => refusals.push({ tx: row.tx, how }) }) } });
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = a.payload.channelId.toLowerCase();
+  await waitUntil(async () => (await s.store.holds.list()).length === 0, { deadlineMs: 15_000 });
+  await hangUpOn(s);
+  const [h] = await s.store.holds.list();
+  // The abandoned call's spend settles before its recorder decides.
+  assert.equal(await sessions.settleMppSessionChannel(id), "settled");
+  await waitUntil(() => s.app.hangups.length === 1, { deadlineMs: 15_000 });
+  assert.equal(await s.app.hangups[0].decision.outcome, "declined");
+  assert.deepEqual(refusals, [{ tx: `mpp-session-hangup:${h.id}`, how: "declined" }], "owed once");
+  assert.ok((await s.store.get(id)).a402GiveBacks[h.id].booked > 0);
+  const owed = [];
+  await sessions.runMppSessionSweep({ log: () => {}, onCreditRefused: (row) => owed.push(row), now: Date.now() + 26 * 3_600_000 });
+  assert.deepEqual(owed, []);
+  assert.equal(refusals.length, 1);
+  assert.equal((await channelOf(s, id)).spent, U(0.02));
+  await s.app.close();
+});
+
 await test("a buyer gone before the first byte: credited on a forgiven ticket, owed otherwise, decided once", async () => {
   let verdict = { forgiven: true, spent: true, row: { priceUsd: 0.01, network: "tempo" } };
   const credited = [], refusals = [];
