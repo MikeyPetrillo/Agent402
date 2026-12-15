@@ -40,7 +40,7 @@ holds it.
 | `AGENT402_MCP_TASK_MAX_ACTIVE` | Agent402 MCP task maximum active. |  | `src/mcp-tasks.js` |
 | `AGENT402_MCP_TASK_MAX_RESULT_BYTES` | Agent402 MCP task maximum result bytes. |  | `src/mcp-tasks.js` |
 | `AGENT402_MCP_TASK_POLL_MS` | Agent402 MCP task poll, in milliseconds. |  | `src/mcp-tasks.js` |
-| `AGENT402_MCP_TASK_RUN_MS` | Agent402 MCP task run, in milliseconds. |  | `src/mcp-tasks.js` |
+| `AGENT402_MCP_TASK_RUN_MS` | Agent402 MCP task and async job run bound, in milliseconds; the loopback dispatcher's waits are derived from it (src/run-limits.js). | `360000` | `src/run-limits.js` |
 | `AGENT402_MCP_TASK_TTL_MS` | Agent402 MCP task lifetime, in milliseconds. |  | `src/mcp-tasks.js` |
 | `AGENT402_OPERATOR_TOKEN` | Token that unlocks /__operator/* and the operator view of public surfaces (a credential, set on the host). |  | `src/server.js` |
 | `AGENT402_REPO_URL` | Agent402 repo URL. |  | `src/repo-link.js` |
@@ -471,7 +471,7 @@ holds it.
 | `EVM_CHAIN_BOARDS_FILE` | File holding the other-chain settlement boards without a state database (default /data/evm-chain-boards.json). | `/data/evm-chain-boards.json` | `src/evm-chain-boards.js` |
 | `EVM_LOGS_ALCHEMY_FIRST` | EVM logs alchemy first. |  | `src/evm-logs-rpc.js` |
 | `EVM_RPC_8453` | EVM RPC endpoint 8453. |  | `src/referral-chain.js` |
-| `EVM_VALIDITY_FLOOR` | EVM validity floor. |  | `src/evm-validity.js` |
+| `EVM_VALIDITY_FLOOR` | EVM validity floor: unset or enforce refuses, before the run and uncharged (422), an EVM authorization signed too short for the route it pays; log only logs it; off turns the check off. A FREE_MODE server logs by default. | `enforce` | `src/evm-validity.js` |
 
 ## EXTERNAL
 
@@ -544,7 +544,7 @@ holds it.
 | --- | --- | --- | --- |
 | `FREE_ALERTS` | Free alerts. |  | `src/server.js` |
 | `FREE_ALERTS_SECRET` | Free alerts secret (a credential, set on the host). |  | `src/server.js` |
-| `FREE_MODE` | true disables every payment gate (local development and tests only); identity-bound routes then have no verified payer. |  | `src/aws-marketplace-gate.js`, `src/changelog.js`, `src/connector-pay.js` and 16 more |
+| `FREE_MODE` | true disables every payment gate (local development and tests only); identity-bound routes then have no verified payer. |  | `src/aws-marketplace-gate.js`, `src/changelog.js`, `src/connector-pay.js` and 17 more |
 
 ## FUNDING
 

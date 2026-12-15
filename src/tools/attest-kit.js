@@ -36,6 +36,23 @@ import { maySpend, noteSpend, adjustSpend, reserveSpend, composeReserve, spendRe
 import { identityPayerOf, freeModeOn, FREE_MODE_IDENTITY_NOTE } from "../payer.js";
 import { notChargedHere } from "../not-charged.js";
 import { answerRpcLanes } from "../rpc-terms.js";
+import { evmCredentialBudgetMs } from "../evm-validity.js";
+import { ceilingLeftMs } from "../run-ceiling.js";
+
+/** The longest an attestation's receipt is waited for. */
+export const ATTEST_RECEIPT_WAIT_MS = 90_000;
+/** An attestation is not sent with less of the paid call's time left than this. */
+export const ATTEST_SEND_MIN_LEFT_MS = 15_000;
+/** What the paid call has left for the send and its receipt: the run's
+ *  ceiling (src/run-window-ceiling.js) and the buyer's EVM authorization less
+ *  the settle margin, the nearer; null when neither bounds it. */
+export function attestTimeLeftMs(req) {
+  const c = ceilingLeftMs();
+  let b = null;
+  try { b = req && typeof req === "object" && req.headers ? evmCredentialBudgetMs(req) : null; } catch { b = null; }
+  const parts = [Number.isFinite(c) ? c : null, b].filter((x) => x != null);
+  return parts.length ? Math.min(...parts) : null;
+}
 
 // Slugs whose sales are never attestable (memory reads, the usage report):
 // set by server.js from the catalog's own identity-bound predicate.
@@ -212,11 +229,11 @@ async function realChain() {
         }
         return costUsd(gas);
       },
-      async attest(uid, recipient, data) {
+      async attest(uid, recipient, data, { receiptTimeoutMs = ATTEST_RECEIPT_WAIT_MS } = {}) {
         assertSigningAllowed("an attestation");
         return serial(async () => {
           const hash = await walletClient.writeContract({ address: EAS_ADDRESS, abi: EAS_ABI, functionName: "attest", args: [{ schema: uid, data: { recipient, expirationTime: 0n, revocable: false, refUID: ZERO_BYTES32, data, value: 0n } }] });
-          const rcpt = await publicClient.waitForTransactionReceipt({ hash, timeout: 90_000 });
+          const rcpt = await publicClient.waitForTransactionReceipt({ hash, timeout: Math.max(1_000, Math.min(ATTEST_RECEIPT_WAIT_MS, Math.floor(receiptTimeoutMs))) });
           if (rcpt.status !== "success") throw bad(`The attestation transaction reverted on chain.${notChargedHere()}`, 503);
           let attestedUid = null;
           for (const log of rcpt.logs) {
@@ -339,8 +356,16 @@ export function makeAttestHandler(deps = {}) {
         throw Object.assign(bad(`Base gas is high right now: this attestation would cost about $${Number(estimate).toFixed(4)}, over the $${MAX_GAS_USD()} ceiling.${notChargedHere()} Retry later.`, 503), { expectedRefusal: true });
       }
       spend.adjustSpend(handle, estimate);
+      // The send waits for its receipt, and an answer that arrives after the
+      // paid call's time is gone settles nothing anyone receives (the
+      // connector's deadline, a short window): the attestation is sent only
+      // while ATTEST_SEND_MIN_LEFT_MS is left, and its receipt wait ends with it.
+      const left = attestTimeLeftMs(req);
+      if (left != null && left < ATTEST_SEND_MIN_LEFT_MS) {
+        throw Object.assign(bad(`Too little of this paid call's time is left to write the attestation and wait for it on Base.${notChargedHere()} Retry with a fresh payment.`, 503), { expectedRefusal: true });
+      }
       stage = "send";
-      const written = await chain.attest(uid, fields.recipient, data);
+      const written = await chain.attest(uid, fields.recipient, data, left != null ? { receiptTimeoutMs: left } : {});
       // Write-once on the row: if a concurrent call won, the chain now carries
       // two attestations of one sale and the ledger keeps the first. Harmless
       // (both true), and the serial queue above makes it rare.

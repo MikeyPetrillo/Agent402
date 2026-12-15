@@ -533,7 +533,7 @@ const hangUp = (url, { method = "GET", headers = {}, body = null, abortAfterMs =
   ok(/registerWalletBlocklistHook\(server\);\s*\n\s*registerClientGoneSettleHook\(server\);/.test(payments), "payments.js registers the client-gone settle hook beside the wallet blocklist");
   ok(/transportContext\?\.request\?\.adapter\?\.req/.test(payments) && /if \(!req \|\| !chargeCancelledForClientGone\(req\)\) return;/.test(payments) && /reason: "client_disconnected"/.test(payments), "the x402 hook aborts only when the charge is cancelled (gone + ticket)");
   const belt = server.indexOf("if (clientGoneBeforeFirstByte(req)) throw clientGoneError(");
-  const handlerCall = server.indexOf("? await runInAbortableScope(() => runAsCallerOf(req, () => runAsRouteCall(() => tool.handler(input, req)))");
+  const handlerCall = server.indexOf("? await runInAbortableScope(() => runAsCallerOf(req, () => runAsRouteCall(() => withRunWindowCeiling(req, () => tool.handler(input, req)))))");
   ok(belt > 0 && handlerCall > belt && handlerCall - belt < 2500, "the dispatcher's belt runs immediately before the handler call");
   ok(belt > 0 && handlerCall > belt && !/\bawait\b/.test(server.slice(belt, handlerCall).replace(/\/\/[^\n]*/g, "")), "nothing between the belt and the handler call awaits");
   // The caller scope (src/dispatch-caller.js) starts the handler in the same

@@ -96,6 +96,8 @@ t node scripts/test-audit-report-paid.js
 t node scripts/test-stream-empty-answer.js
 # A card or Tempo challenge must outlive the run it pays for, and the breaker keys an address by its IPv6 /64 (boots a paid server - offline)
 t node scripts/test-challenge-life.js
+# A paid run ends inside its caller's wait and its payment's life: the connector's deadline, short-lived Solana, Algorand and Tempo payments, the loopback dispatcher's waits and the EVM floor's default (offline)
+t node scripts/test-connector-run-limits.js
 # Golden trajectories: 56 fixed route-execute tasks through the real paid server, resolver and payer against a stub seller ecosystem, each graded step by step (candidates, order
 t node scripts/test-golden-trajectories.js
 # The returning-wallet price end to end: discounted quote and settle for the hinted wallet, another wallet refused at list with the facilitator never asked (boots paid servers, stub facilitator)

@@ -80,7 +80,7 @@
     "src/tools/barcode-kit.js": "2026-12-03",
     "src/tools/batch-kit.js": "2026-12-14",
     "src/tools/browser-measure-kit.js": "2026-12-05",
-    "src/tools/browser-session-kit.js": "2026-12-05",
+    "src/tools/browser-session-kit.js": "2026-12-14",
     "src/tools/browser-session.js": "2026-12-14",
     "src/tools/bundle-kit.js": "2026-12-12",
     "src/tools/calendar-kit.js": "2026-11-09",

@@ -38,12 +38,25 @@ export function routeRunSeconds(slug) {
  * run of `runSeconds` (or the gate's `defaultRunSeconds` when the route has
  * none), else { remainingSeconds, requiredSeconds }.
  */
-export function challengeLifeShortfall({ expiresAtMs, runSeconds = 0, defaultRunSeconds = 0, nowMs = Date.now() } = {}) {
+export function challengeLifeShortfall({ expiresAtMs, runSeconds = 0, defaultRunSeconds = 0, nowMs = Date.now(), allowanceSeconds = CAPTURE_ALLOWANCE_SECONDS } = {}) {
   if (!Number.isFinite(expiresAtMs)) return null;
   const run = Number(runSeconds) > 0 ? Number(runSeconds) : Math.max(0, Number(defaultRunSeconds) || 0);
-  const requiredSeconds = run + CAPTURE_ALLOWANCE_SECONDS;
+  const requiredSeconds = run + (Number(allowanceSeconds) >= 0 ? Number(allowanceSeconds) : CAPTURE_ALLOWANCE_SECONDS);
   const remainingSeconds = (expiresAtMs - nowMs) / 1000;
   return remainingSeconds >= requiredSeconds ? null : { remainingSeconds: Math.max(0, Math.floor(remainingSeconds)), requiredSeconds };
+}
+
+/** Seconds a Tempo pull transaction keeps, past the run, for the broadcast to
+ *  reach the chain before its own validBefore. */
+export const TEMPO_BROADCAST_ALLOWANCE_SECONDS = 5;
+/** The same for a fee-sponsored pull: the sponsor co-signs only a transaction
+ *  with at least 15 s of validity left (mppx's minRemainingValiditySeconds),
+ *  plus a second for the call to reach it. */
+export const TEMPO_SPONSORED_BROADCAST_ALLOWANCE_SECONDS = 16;
+
+/** The sentence a refusal for a pull transaction's own validity carries. */
+export function transactionLifeReason(s) {
+  return `this payment's transaction is valid for about ${s.remainingSeconds} s more (its validBefore), and this route's run and the broadcast after it need about ${s.requiredSeconds} s. Nothing ran and nothing was charged; sign the transaction with a longer validity window`;
 }
 
 /** The sentence a refusal for it carries. */

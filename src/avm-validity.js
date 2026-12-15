@@ -19,7 +19,7 @@ import { ALGORAND_ALGOD_BASES, getJsonAcross } from "./revenue-live.js";
 import { decodePaymentHeader } from "./payment-header.js";
 import { packRunSeconds } from "./pack-step-guards.js";
 
-const AVG_ROUND_SECONDS = 2.8;
+export const AVG_ROUND_SECONDS = 2.8;
 
 // Default requirement is deliberately UNDER the 10-round (~28s) default window
 // so default-configured buyers of normal tools always pass. Only tools whose

@@ -25,6 +25,7 @@ import { randomUUID, randomBytes, createHash } from "node:crypto";
 import { dispatchable } from "./route-execute.js";
 import { EXPENSIVE_COMPOSITE_SLUGS } from "../composite-spend-guard.js";
 import { evmCredentialBudgetMs } from "../evm-validity.js";
+import { ceilingLeftMs } from "../run-ceiling.js";
 import { resolveStepRefs, STEP_REF } from "../decide/step-refs.js";
 import { hasLastingEffect } from "../hangup-forgiveness.js";
 import { sketchPlan, sketchListPriceUsd, SKETCH_MIN_STEPS, SKETCH_MAX_STEPS } from "../decide/sketch-plan.js";
@@ -178,7 +179,12 @@ export function makeDecideHandler({ ledger, now = () => Date.now(), isOwnTraffic
     const synthetic = ownTraffic(isOwnTraffic, req);
     // A Tempo credential is only settleable for about 25s after signing, and
     // settlement follows the answer: its decision is bounded well inside that.
-    const budgetMs = req?.mppTempoCredential ? Math.min(cfg.budgetMs[depth], TEMPO_DECISION_BUDGET_MS) : cfg.budgetMs[depth];
+    // A run with a presented window (the connector's deadline, a short-lived
+    // payment's expiry: src/run-window-ceiling.js) is bounded by what its
+    // ceiling has left, less the service call's own margin.
+    const ceiling = ceilingLeftMs();
+    const byCeiling = Number.isFinite(ceiling) ? Math.max(1_000, Math.floor(ceiling) - 4000) : Infinity;
+    const budgetMs = Math.min(req?.mppTempoCredential ? Math.min(cfg.budgetMs[depth], TEMPO_DECISION_BUDGET_MS) : cfg.budgetMs[depth], byCeiling);
     const answer = await callService("/internal/decide", {
       task: input?.task, constraints: input?.constraints, depth,
       payer, rail: req?.mppTempoCredential ? "mpp" : "x402", priceUsd, synthetic,

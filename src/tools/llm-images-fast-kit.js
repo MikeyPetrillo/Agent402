@@ -62,7 +62,7 @@ import { notChargedHere } from "../not-charged.js";
 import { providerContentFiltered, providerBodyContentFiltered, withProviderRefusal } from "./content-filter.js";
 import { pictureSourceOf, pictureFromBytes, readPicture } from "./picture-input.js";
 import { pngChunks } from "./image-headers.js";
-import { EVM_RUN_SECONDS, SETTLE_MARGIN_SECONDS, evmCredentialBudgetMs } from "../evm-validity.js";
+import { EVM_RUN_SECONDS, SETTLE_MARGIN_SECONDS, evmCredentialBudgetMs, evmCredentialSettleableMs } from "../evm-validity.js";
 import { inflateSync, constants as zlibConstants } from "node:zlib";
 import { readNoText, withNoText, noTextProperty, NO_TEXT_LISTING_OMIT } from "./no-text-option.js";
 import { imageOutputOptions, imageOutputOptionProperties, IMAGE_FORMAT_MEDIA_TYPES, CONVERTED_JPEG_QUALITY, IMAGE_LISTING_OMITS, IMAGE_UPSCALE_SENTENCE } from "./image-output-options.js";
@@ -481,10 +481,16 @@ const IMAGE_LINK_TIMEOUT_MS = Math.max(5_000, parseInt(process.env.IMAGE_LINK_TI
 // before it, so settlement and the write fit.
 const CDN_LINK_MIN_START_MS = 15_000;
 const CDN_LINK_TAIL_MS = 5_000;
-/** The per-link timeout under the CDN wait; `defaultMs` off the CDN; null
- *  when a further link could not finish in time. The first link always starts. */
+/** The per-link timeout under the CDN wait and the run's presented window
+ *  (the connector's deadline or a short-lived payment's expiry, read through
+ *  evmCredentialSettleableMs, which also reads an EVM authorization's own
+ *  settleable life); `defaultMs` with neither; null when a further link could
+ *  not finish in time. The first link always starts. */
 export function cdnLinkTimeoutMs(req, defaultMs, startedLinks, now = Date.now()) {
-  const left = cdnSyncLeftMs(req, now);
+  const cdnLeft = cdnSyncLeftMs(req, now);
+  let windowLeft = null;
+  try { windowLeft = req && typeof req === "object" && req.headers ? evmCredentialSettleableMs(req, { nowMs: now }) : null; } catch { windowLeft = null; }
+  const left = cdnLeft == null ? windowLeft : windowLeft == null ? cdnLeft : Math.min(cdnLeft, windowLeft);
   if (left == null) return defaultMs;
   const usable = left - CDN_LINK_TAIL_MS;
   if (startedLinks > 0 && usable < CDN_LINK_MIN_START_MS) return null;
@@ -710,7 +716,7 @@ export async function imageTierHandler(tierSlug, input, req, { zdr = false, jimp
     // (src/cdn-sync-window.js): a fallback link that cannot finish in what is
     // left is not started, and the call ends with a 504 (not charged).
     const linkTimeoutMs = cdnLinkTimeoutMs(req, IMAGE_LINK_TIMEOUT_MS, started);
-    if (linkTimeoutMs == null) throw bad(`The image did not finish within the time this connection waits for an answer.${notChargedHere()} Retry, or send Prefer: respond-async for a job link.`, 504);
+    if (linkTimeoutMs == null) throw bad(`The image did not finish within the time this call has left for an answer.${notChargedHere()} Retry, or send Prefer: respond-async for a job link.`, 504);
     if (!linkBounds(link)) {
       lastErr = bad("Image tier temporarily unavailable", 503);
       continue;

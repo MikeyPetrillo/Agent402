@@ -9,6 +9,30 @@ Older releases, v2.11.0 and earlier, are in
 
 ## Unreleased
 
+### 2026-12-14 (Paid runs end inside their payment's life)
+MCP:
+- A paid call through the hosted connector ends its work by the moment the
+  connector stops waiting for it, so a call the connector can no longer answer
+  ends uncharged instead of being settled.
+- A long connector task or credits job runs to its own time limit; the
+  server's own replay of it no longer ends it at five minutes.
+API:
+- A Solana or Algorand payment whose transaction would expire before the
+  route's fixed run and its settlement is answered with the route's own 402
+  and the reason, before anything runs and uncharged; every other call on
+  those rails ends its run while its payment can still settle.
+- A Tempo pull credential's transaction is held to its own `validBefore` as
+  well as to its challenge: one that cannot outlast the run and its broadcast
+  gets a fresh challenge before anything runs, and the run ends before the
+  transaction expires.
+- An EVM authorization signed too short for a long route (the reports, video,
+  the premium image tier) is refused with 422 before the run and uncharged, by
+  default; a standard client's authorization passes on every route, and
+  `EVM_VALIDITY_FLOOR=log` only logs it.
+Tools:
+- `browser-session` and `attest` finish within the time a paid call has left,
+  and an attestation that could not be written in that time is not started.
+
 ### 2026-12-14 (Facilitator keys by host)
 Operations:
 - A server can send an API key to the x402 facilitators it settles through:
