@@ -304,11 +304,10 @@ Security:
 
 ### 2026-12-14 (A daily check of referral links)
 Operations:
-- On a server that sells tools through referral links, `GET /api/referral-routes`
-  lists those tools by slug, and a scheduled check reads each one's payment
-  request once a day, unpaid: the price matches the direct route's, the payment
-  service it names answers, and the referral status reads ok; two failing runs
-  in a row open an issue.
+- On a server that sells tools through referral links, a scheduled check reads
+  each referral link's payment request once a day, unpaid: the price matches
+  the direct route's, the payment service it names answers, and the referral
+  status reads ok; two failing runs in a row open an issue.
 
 ### 2026-12-14 (Failure answers arrive whole)
 API:

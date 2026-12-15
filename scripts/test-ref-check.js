@@ -3,7 +3,13 @@
 // production and a stubbed referral network (facilitator and setup document),
 // both on loopback at port 0 (offline):
 //   - a healthy run passes inside the read budget, sends our signed marker to
-//     production only, and prints no network host and no payTo address;
+//     production only, reads the slug list from its operator route with the
+//     operator token (on that read alone, never to the network), and prints no
+//     network host and no payTo address;
+//   - the log is public: no printed line, job summary or --out file carries a
+//     slug, a slug count or a read count, on a pass and on every failure
+//     class (--detail, a local run, prints them);
+//   - no operator token, or a refused one: slug-list fails and no /ref is read;
 //   - each failure class fails alone, with a control that passes: wrong payTo,
 //     price drift from the public route (fixed and quoted), the facilitator
 //     missing our kind, the facilitator down, a 5xx on a /ref route, a token
@@ -29,8 +35,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { load as yamlLoad } from "js-yaml";
 import {
-  runCheck, decide, slugWindow, usdUnits, expectedBaseUnits, usableUrl, heartbeatToken, reportLines, sampleToken,
-  MAX_READS, REFERRAL_TOKEN_MAX_CHARS, KNOWN_TOKEN_VERSION, STATE_MAX_AGE_MS, FAILURE_CLASSES, BASE_USDC, CHECK_NAME,
+  runCheck, decide, slugWindow, usdUnits, expectedBaseUnits, usableUrl, heartbeatToken, reportLines, sampleToken, publicResult,
+  MAX_READS, LIST_PATH, REFERRAL_TOKEN_MAX_CHARS, KNOWN_TOKEN_VERSION, STATE_MAX_AGE_MS, FAILURE_CLASSES, BASE_USDC, CHECK_NAME,
 } from "./ref-check.js";
 
 let pass = 0, fail = 0;
@@ -40,6 +46,7 @@ process.on("exit", () => { try { rmSync(tmp, { recursive: true, force: true }); 
 
 const SPLIT = "0x5b11000000000000000000000000000000000abc"; // stands in for the split contract
 const POW = "test-pow-secret-for-ref-check";
+const OP = "test-operator-token-for-ref-check-0123456789";
 
 // ---- the stubbed referral network (facilitator and setup document) ----------
 const net = {
@@ -69,7 +76,10 @@ const prodServer = createServer((req, res) => {
   const url = new URL(req.url, "http://x");
   prod.seen.push({ path: url.pathname, headers: req.headers });
   const send = (status, body, headers = {}) => { res.writeHead(status, { "content-type": "application/json", ...headers }); res.end(JSON.stringify(body)); };
-  if (url.pathname === "/api/referral-routes") return send(prod.listStatus, prod.listStatus === 200 ? { slugs: prod.slugs } : { error: "x" });
+  if (url.pathname === "/__operator/referral-routes.json") {
+    if (req.headers["x-operator-token"] !== OP) return send(404, { error: "not found" });
+    return send(prod.listStatus, prod.listStatus === 200 ? { slugs: prod.slugs } : { error: "x" });
+  }
   if (url.pathname === "/api/pricing") {
     return send(200, { payment: { premiumUsdByNetwork: { robinhood: 0.001 } }, endpoints: prod.slugs.map((s) => ({ slug: s, method: s === QUOTED ? "GET" : "GET", path: `/api/${s}`, price: LIST[s] || "$0.001", ...(s === QUOTED ? { quoted: true, fromUsd: 0.003 } : {}) })) });
   }
@@ -96,7 +106,15 @@ const prodServer = createServer((req, res) => {
 await new Promise((r) => prodServer.listen(0, "127.0.0.1", r));
 const PROD = `http://127.0.0.1:${prodServer.address().port}`;
 
-const run = (over = {}) => runCheck({ target: PROD, pauseMs: 0, powSecret: POW, ...over });
+const run = (over = {}) => runCheck({ target: PROD, pauseMs: 0, powSecret: POW, operatorToken: OP, ...over });
+// A slug, a slug count or a read count anywhere in what a public run keeps.
+const SLUG_NAMES = [...FIXED, QUOTED, "dns2"];
+const leaks = (text, out) => {
+  const hits = [];
+  for (const sl of [...SLUG_NAMES, ...(out?.slugsTotal > 4 ? ["tool-0"] : [])]) if (text.includes(sl)) hits.push(sl);
+  if (/\d+\s*(?:reads?|slugs?)\b|\d+ of \d+|"(?:reads|slugsTotal|slugsRead|failures)"/.test(text)) hits.push("a count");
+  return hits;
+};
 const classes = (out) => [...new Set(out.failures.map((f) => f.class))].sort().join(",");
 const fresh = () => { prod.reset(); net.reset(); };
 
@@ -128,6 +146,18 @@ try {
   ok(prod.seen.filter((s) => s.path.startsWith("/ref/")).every((s) => typeof s.headers["x-referrer-token"] === "string" && s.headers["x-referrer-token"].length > 100), "each /ref read sends an attribution token");
   const printed = reportLines(good, "close").join("\n");
   ok(!printed.includes(NET.replace("http://", "")) && !printed.toLowerCase().includes(SPLIT) && /referral copies: pass/.test(printed), "the printed lines name no network host and no payTo address");
+  ok(LIST_PATH === "/__operator/referral-routes.json", `the list is read from its operator route (${LIST_PATH})`);
+  const listReads = prod.seen.filter((s) => s.path === LIST_PATH);
+  ok(listReads.length === 1 && listReads[0].headers["x-operator-token"] === OP && prod.seen.filter((s) => s.headers["x-operator-token"]).length === 1 && net.seen.every((s) => !s.headers["x-operator-token"]), "the operator token goes on the list read alone, never on another read and never to the network");
+  ok(leaks(printed, good).length === 0 && leaks(JSON.stringify(publicResult(good, "close")), good).length === 0, `a pass prints and keeps no slug and no count (${leaks(printed, good).join(", ") || "none"})`);
+  const detailed = reportLines(good, "close", { detail: true }).join("\n");
+  ok(/4 of 4 slugs/.test(detailed), "CONTROL: --detail (a local run) prints the counts the public lines leave out");
+  // No operator token, or the wrong one: the list is not read, nothing under /ref is.
+  for (const [label, token] of [["no operator token", ""], ["a refused operator token", "wrong-token"]]) {
+    fresh();
+    const out = await run({ operatorToken: token });
+    ok(out.result === "fail" && classes(out).startsWith("slug-list") && !prod.seen.some((s) => s.path.startsWith("/ref/")) && (token ? prod.seen.some((s) => s.path === LIST_PATH) : !prod.seen.some((s) => s.path === LIST_PATH)), `${label}: slug-list fails and no /ref is read (${classes(out)})`);
+  }
 
   // ---- each failure class, alone ------------------------------------------------------
   const cases = [
@@ -150,6 +180,8 @@ try {
     const out = await run();
     ok(out.result === "fail" && classes(out) === want, `${want}: fails with that class alone (${classes(out)}${out.failures[0] ? `: ${out.failures[0].detail}` : ""})`);
     ok(!reportLines(out).join("\n").includes(NET.replace("http://", "")), `${want}: the printed lines name no network host`);
+    const lines = reportLines(out, "page").join("\n");
+    ok(leaks(lines, out).length === 0 && leaks(JSON.stringify(publicResult(out, "page")), out).length === 0 && lines.includes(`FAIL ${want}`), `${want}: the printed lines and kept result name the class and no slug or count (${leaks(lines, out).join(", ") || "none"})`);
   }
   // Controls just inside each rule.
   fresh(); net.extraAttribution = { maxTokenChars: REFERRAL_TOKEN_MAX_CHARS };
@@ -171,6 +203,7 @@ try {
   fresh(); prod.slugs = [...FIXED, QUOTED, "dns2"]; prod.unserved = ["dns2"];
   const offList = await run();
   ok(offList.failures.some((f) => f.class === "ref-status" && /dns2/.test(f.detail)), "a listed slug the gate does not serve fails");
+  ok(leaks(reportLines(offList, "page").join("\n"), offList).length === 0 && /dns2/.test(reportLines(offList, "page", { detail: true }).join("\n")), "its slug is in --detail only, never in the public lines");
 
   // ---- the read budget ------------------------------------------------------------------
   fresh(); prod.slugs = Array.from({ length: 120 }, (_, i) => `tool-${String(i).padStart(3, "0")}`);
@@ -181,6 +214,7 @@ try {
   const seen2 = new Set(prod.seen.filter((s) => s.path.startsWith("/ref/")).map((s) => s.path));
   ok(day1.reads <= MAX_READS && day2.reads <= MAX_READS && day1.slugsRead === MAX_READS - 6, `120 slugs: each run stays at ${MAX_READS} reads (${day1.reads}, ${day2.reads}) and reads ${day1.slugsRead}`);
   ok(new Set([...seen1, ...seen2]).size === 120, `two days' windows read every slug (${new Set([...seen1, ...seen2]).size})`);
+  ok(leaks(reportLines(day1, "close").join("\n"), day1).length === 0, "120 slugs: the public lines carry no slug and no count");
   ok(slugWindow(["a", "b", "c"], 10).join() === "a,b,c" && slugWindow([], 10).length === 0 && slugWindow(["a", "b"], 3, () => 2, 0).join() === "a", "the window reads every slug that fits, by its cost");
 
   // ---- paging: two failing runs in a row ----------------------------------------------------
@@ -195,19 +229,24 @@ try {
   const outDir = join(tmp, "out");
   // Asynchronous: the stubs answer from this process while the child runs.
   const cli = (env = {}) => new Promise((resolve) => {
-    const child = spawn(process.execPath, [fileURLToPath(new URL("./ref-check.js", import.meta.url)), "--state", state, "--out", outDir], { env: { PATH: process.env.PATH, REF_CHECK_TARGET: PROD, POW_SECRET: "", ...env }, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(process.execPath, [fileURLToPath(new URL("./ref-check.js", import.meta.url)), "--state", state, "--out", outDir], { env: { PATH: process.env.PATH, REF_CHECK_TARGET: PROD, POW_SECRET: "", AGENT402_OPERATOR_TOKEN: OP, ...env }, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     child.stdout.on("data", (d) => { stdout += d; });
     const kill = setTimeout(() => child.kill("SIGKILL"), 60_000);
     child.on("close", (status) => { clearTimeout(kill); resolve({ status, stdout }); });
   });
   fresh(); writeFileSync(state, JSON.stringify({ result: "pass", at: Date.now() - 3600_000 }));
-  prod.word = "attention";
+  prod.word = "attention"; prod.refStatus.dns = 404;
   const first = await cli();
   ok(first.status === 1 && readFileSync(join(outDir, "decision.txt"), "utf8") === "wait" && JSON.parse(readFileSync(state, "utf8")).result === "fail", `the command line: a first failure after a pass waits and records the failure (exit ${first.status})`);
   const second = await cli();
-  ok(second.status === 1 && readFileSync(join(outDir, "decision.txt"), "utf8") === "page" && /FAIL status-word: referralSettlement: attention/.test(second.stdout) && /status-word/.test(readFileSync(join(outDir, "summary.md"), "utf8")), "the second failure in a row pages, and the log and summary name the class");
-  prod.word = "ok";
+  ok(second.status === 1 && readFileSync(join(outDir, "decision.txt"), "utf8") === "page" && /FAIL status-word/.test(second.stdout) && /FAIL ref-status/.test(second.stdout) && /status-word/.test(readFileSync(join(outDir, "summary.md"), "utf8")), "the second failure in a row pages, and the log and summary name the classes");
+  {
+    const kept = ["summary.md", "result.json", "decision.txt"].map((f) => readFileSync(join(outDir, f), "utf8")).join("\n");
+    const failed = { slugsTotal: 4 };
+    ok(leaks(second.stdout, failed).length === 0 && leaks(kept, failed).length === 0, `the command line's log, summary and --out files carry no slug and no count on a failing run (${[...leaks(second.stdout, failed), ...leaks(kept, failed)].join(", ") || "none"})`);
+  }
+  prod.word = "ok"; delete prod.refStatus.dns;
   const third = await cli();
   ok(third.status === 0 && readFileSync(join(outDir, "decision.txt"), "utf8") === "close" && JSON.parse(readFileSync(state, "utf8")).result === "pass", "a pass closes and records the pass");
   ok(!/127\.0\.0\.1:\d+\/fac|setup/.test(third.stdout) && !third.stdout.toLowerCase().includes(SPLIT), "the command line prints no network address and no payTo");
@@ -223,6 +262,13 @@ try {
   ok(checkJob["timeout-minutes"] && pageJob["timeout-minutes"], "every job has a time bound");
   ok(wfText.includes(`TITLE="Scheduled check needs review: ${CHECK_NAME}"`) && /node scripts\/check-issue\.js --title "\$TITLE"/.test(wfText) && !/gh issue create|gh issue reopen/.test(wfText), "the issue goes through scripts/check-issue.js under the fixed title");
   ok(/node scripts\/ref-check\.js --state \.ref-check-state\.json --out "\$OUT"/.test(wfText) && /restore-keys: ref-check-state-/.test(wfText), "the check keeps the previous run's result in the Actions cache");
+  {
+    const steps = checkJob.steps || [];
+    const runStep = steps.find((st) => /node scripts\/ref-check\.js/.test(st.run || ""));
+    ok(runStep && runStep.env?.AGENT402_OPERATOR_TOKEN === "${{ secrets.AGENT402_OPERATOR_TOKEN }}" && steps.filter((st) => JSON.stringify(st).includes("AGENT402_OPERATOR_TOKEN")).length === 1 && !JSON.stringify(checkJob.env || {}).includes("OPERATOR") && !JSON.stringify(pageJob).includes("OPERATOR"), "the operator token is on the check step alone (no job or workflow scope, not in the page job)");
+    ok(!steps.some((st) => /--detail/.test(st.run || "")), "the workflow never runs the check with --detail (its log is public)");
+    ok(!/upload-artifact/.test(wfText), "the workflow uploads no artifact of the run");
+  }
   const titles = await import("../workers/status-probe/src/previous-issue-titles.js");
   const map = titles.PREVIOUS_TITLES || {};
   ok(Object.prototype.hasOwnProperty.call(map, CHECK_NAME), "the check is in the previous-titles list");

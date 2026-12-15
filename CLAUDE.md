@@ -403,7 +403,6 @@ LLC: credit the entity, never a personal name.
 `/health`, `/api/pricing`, `/openapi.json`, `/llms.txt`, `/.well-known/x402`,
 `/api/reliability`, `/api/find?q=<task>`, `/.well-known/search`, `/api/route`, `/api/index`, `/api/reputation?seller=<host>`, `/api/payee-screen?address=<payTo>`, `/api/stats`,
 `/api/tool-fingerprints`, `/api/spend-statement` (the caller's own account only),
-`/api/referral-routes` (the /ref slugs, slugs only, while the referral gate is mounted),
 `/api/status`, `/api/gateway-status` (bucketed status words only, never numbers; its `legend` is one
 sentence per word from `src/gateway-status-legend.js`, a new field or word adds its line there), `/robots.txt`,
 `/sitemap.xml`, `/.well-known/glama.json`, `/x402-test` (payment-refusal diagnostics).
@@ -572,13 +571,15 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
   surface reads only with the Actions secrets `AWS_MARKETPLACE_READ_KEY_ID`/`_SECRET` (a DescribeEntity-only
   key, never the catalog write key) and the repo variable `AWS_MARKETPLACE_PRODUCT_ID`; unset, it is skipped.
 - `ref-check.yml` reads the referral copies daily, unpaid, at most 80 reads (`scripts/ref-check.js`):
-  each `/ref/<slug>` (from `/api/referral-routes`) answers one exact Base USDC accept to the split
+  each `/ref/<slug>` (from the operator-only `/__operator/referral-routes.json`, read with the Actions
+  secret `AGENT402_OPERATOR_TOKEN` on that one read; which tools a marketplace sells is never public) answers one exact Base USDC accept to the split
   contract its setup document names (and the repo variable `REF_CHECK_PAY_TO`, when set), at the
   public route's price, with the attribution token echoed; the facilitator the offer names lists our
   kind and answers /health; `referralSettlement` reads ok. The network's hosts are read from the
   offer, never written down. Two failing runs in a row page (the previous result in the Actions cache;
-  none readable pages); a changed token version is a logged finding. Paid round trip: offline in
-  `scripts/test-referral-gate.js`.
+  none readable pages); a changed token version is a logged finding. The run log and job summary are
+  public, so they carry the result, failure classes and decision only, never a slug or a slug or read
+  count (`--detail` prints those on a local run). Paid round trip: offline in `scripts/test-referral-gate.js`.
 - `buyer-journey.yml` walks a first-time buyer's path weekly from public surfaces only (`scripts/buyer-journey.js`):
   pages in Chromium at 375 and 1440 px, the docs' snippets run as printed, the docs' example tool bought once
   with each stock client the docs name (installed fresh, secretless) with its receipt verified, and `/api/find` on

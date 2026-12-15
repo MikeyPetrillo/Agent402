@@ -1,7 +1,7 @@
 # The referral copies (/ref/<slug>, src/referral-gate.js), every day: every
 # part of a referred purchase this server controls, read unpaid and read-only
 # against production (scripts/ref-check.js). Each slug the server copies
-# (/api/referral-routes) answers its 402 with the one exact Base USDC accept to
+# (its operator-only list, read with the operator token) answers its 402 with the one exact Base USDC accept to
 # the split contract the network's setup document names, at the public route's
 # price for the same call, with the facilitator and setup addresses and the
 # attribution token echoed byte for byte; the facilitator the offer names lists
@@ -14,8 +14,11 @@
 # Pages on two failing runs in a row: the previous run's result is kept in the
 # Actions cache; a failure after a pass waits, a failure after a failure pages,
 # and a failure with no readable previous result pages (fail closed). A pass
-# closes. The issue is the fixed neutral text; the classes and slugs are in this
-# run's log, never the network's hosts or the payTo address.
+# closes. The issue is the fixed neutral text. This repository and its run logs
+# are public, and the list of tools sold through the marketplace is not: the
+# log and the job summary carry the result, the failure classes and the
+# decision only, never a slug, a slug or read count, the network's hosts or the
+# payTo address. Detail is the operator's, from a local run with --detail.
 #
 # A dispatch with force_fail reads the check as failed without running it, so
 # the issue path can be proven by hand on main (the next clean run closes it).
@@ -69,6 +72,8 @@ jobs:
         env:
           # Marks our own reads as ours (sent only to production, never to the network's hosts).
           POW_SECRET: ${{ secrets.POW_SECRET }}
+          # Reads the operator-only slug list (sent to production on that one read).
+          AGENT402_OPERATOR_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
           # Optional: the payTo every accept must also equal.
           REF_CHECK_PAY_TO: ${{ vars.REF_CHECK_PAY_TO }}
           FORCE_FAIL: ${{ github.event_name == 'workflow_dispatch' && inputs.force_fail == true }}
