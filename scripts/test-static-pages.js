@@ -65,6 +65,7 @@ const PAGES = [
   { path: "/docs",         titleSubstr: "Docs" },
   { path: "/x402-test",    titleSubstr: "Test your x402 client" },
   { path: "/weather",     titleSubstr: "Weather tools" },
+  { path: "/alerts",      titleSubstr: "Alerts by webhook" },
   { path: "/markets",     titleSubstr: "market data" },
   { path: "/security",    titleSubstr: "Security" },
   { path: "/trust",       titleSubstr: "Trust" },
@@ -487,7 +488,7 @@ try {
 // digest page redirect. /compare is a page of its own again (it answers 200,
 // checked in scripts/test-crawl-signals.js) and still stays off the footer.
 // The agent row still links SKILL.md and webhooks.
-const MOVED = { "/use-cases": "/docs#examples", "/badges": "/docs#badges", "/community": "/integrations", "/shop": "/tools", "/digest": "/docs" };
+const MOVED = { "/use-cases": "/docs#examples", "/badges": "/docs#badges", "/community": "/integrations", "/shop": "/tools", "/digest": "/docs", "/memory": "/guides/durable-memory-for-agents" };
 {
   for (const p of ["/", "/pricing", "/docs"]) {
     const html = await (await fetch(`${BASE}${p}`)).text();
@@ -508,7 +509,7 @@ const MOVED = { "/use-cases": "/docs#examples", "/badges": "/docs#badges", "/com
   for (const sm of ["/sitemap.xml", "/sitemap-pages.xml"]) {
     const xml = await (await fetch(`${BASE}${sm}`)).text();
     if (sm === "/sitemap-pages.xml") ok(/\/faq<\/loc>/.test(xml), `${sm} lists /faq`);
-    for (const old of Object.keys(MOVED)) ok(!xml.includes(`${old}</loc>`), `${sm} does not list ${old}`);
+    for (const old of Object.keys(MOVED)) ok(!new RegExp(`<loc>https?://[^/<]+${old}</loc>`).test(xml), `${sm} does not list ${old}`); // the moved page itself, not a longer path ending in its name
   }
 }
 

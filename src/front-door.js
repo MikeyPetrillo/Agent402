@@ -29,6 +29,7 @@ import { firstCallAllowanceConfig, allowanceRouteRefusal } from "./first-call-al
 import { linkIdentityPerkEnabled } from "./link-identity.js";
 import { connectorWires, connectorPayText } from "./connector-pay.js";
 import { mppOfferGateSentence } from "./mpp-offer-gate.js";
+import { returningWalletClause } from "./returning-wallet.js";
 
 /** The first call. A company's latest SEC filings: public-domain data any buyer
  *  may pass on, a flat price, answered by deterministic code, and the start
@@ -110,7 +111,7 @@ export function paidWiresPhrase() {
 function switchKey() {
   const cfg = firstCallAllowanceConfig();
   const allowance = cfg.enabled ? `on:${cfg.maxMicro}:${[...cfg.slugs].join(",")}:${linkIdentityPerkEnabled() ? "link" : ""}` : "off";
-  return `${allowance}|${paidWiresPhrase()}|${mppOfferShortProse()}|${connectorWires().phrase}|${mppOfferGateSentence()}`;
+  return `${allowance}|${paidWiresPhrase()}|${mppOfferShortProse()}|${connectorWires().phrase}|${mppOfferGateSentence()}|${returningWalletClause()}`;
 }
 
 /** The free-tier count: catalog tools that take proof-of-work (src/free-tier.js
@@ -163,7 +164,7 @@ export function frontDoor(catalog, baseUrl, { code = (s) => s, link = (text) => 
       url: firstUrl,
       price: first.price,
     },
-    access: `${noSignupSentence("No account, no API key.")} ${powToolCount(catalog)} pure-CPU tools run free with proof-of-work and no wallet (listed at ${code(`GET ${POW_LIST_PATH}`)}); the rest are paid per call in ${paidWiresPhrase()}, quoted in the 402 before you pay${allowanceClause}.`,
+    access: `${noSignupSentence("No account, no API key.")} ${powToolCount(catalog)} pure-CPU tools run free with proof-of-work and no wallet (listed at ${code(`GET ${POW_LIST_PATH}`)}); the rest are paid per call in ${paidWiresPhrase()}, quoted in the 402 before you pay${allowanceClause}${returningWalletClause() ? `; ${returningWalletClause().replace(/`([^`]+)`/g, (_m, h) => code(h))}` : ""}.`,
     use: `You need live web results, a cited answer (model-backed), current public data newer than your training (SEC filings, economic series, market and chain data), or what your sandbox lacks (a headless browser, OCR, PDF and media, image understanding (model-backed)); not when you already hold the URL (${readClause}) or it is a local computation you can run. When a call fails: ${link(AGENTS_MD_PATH)}.`,
     allowance,
     recovery: [

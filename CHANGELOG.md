@@ -98,8 +98,8 @@ API:
   and with links only to the read page's own host.
 - The MCP connector refuses a JSON-RPC batch on protocol 2025-06-18 or later,
   which has no batches, and keeps serving batches on earlier versions.
-- The hang-up forgiveness budget and every other per-address limit count all
-  addresses in one IPv6 /64 as one client.
+- Every per-address limit, the hang-up forgiveness budget among them, counts
+  all addresses in one IPv6 /64 as one client.
 - A request with more than one Host header is refused with 400.
 - An error from a tool that is not set up on this server says so without naming
   the server's settings.
@@ -693,6 +693,66 @@ Site:
   the docs tables, lay out every line with no stray last word, lone card,
   split label or short line at each measured width, and the wrap guard's
   baseline is empty.
+
+### 2026-12-14 (Alerts page and buyer paths)
+Site:
+- /alerts lists the alert tools this server sells (a tool's price changing, a
+  coin crossing a level while coin alerts are offered, a policy field on a
+  site changing), each with its catalog price, what it watches, how long it
+  lasts and its free cancel route, and shows how to check a delivery's
+  signature.
+- /pricing and /how-to-pay list each way one payment covers many calls that is
+  on (prepaid credits while they are sold, MPP sessions, x402 payment
+  channels, Circle Gateway batched settlement), beside the Permit2 approval on
+  the model gateway, each linked to its guide.
+- /start names the npm server's Solana key, `SOLANA_AGENT_KEY`, while the 402
+  offers Solana.
+- /memory redirects to the guide to durable memory for agents, and the signed
+  receipts guide shows the `agent402-receipt-verify` commands that check a
+  receipt offline.
+Agents:
+- The featured tools in /llms.txt and in the connector's server.describe start
+  with the weather (current conditions and the many-site risk brief), and
+  /llms.txt lists the seller path (/sell and the tollbooth), the payee screen
+  and the spend statement.
+Docs:
+- A wiki Weather page covers the weather tools, and the wiki home lists the
+  per-chain, Lightning, sessions, credits, card, model provider and audit
+  report pages.
+
+### 2026-12-14 (Pay over Tempo)
+Site:
+- On a server that offers the MPP `tempo` method, /tempo shows how to pay our
+  tools in stablecoins on Tempo: the routes it is withheld on, the first
+  routes to try at their catalog prices, an mppx client, what happens when a
+  call fails and, while MPP sessions are on, the session option. The sitemap,
+  the /llms.txt chain list and /start link it; with the method off it is not
+  served.
+
+### 2026-12-14 (Lightning in the chain list)
+Agents:
+- On a server that turns a Lightning wire on, the /llms.txt chain list names
+  Lightning and links /lightning.
+
+### 2026-12-14 (The free first call on /start and /pricing)
+Site:
+- On a server that sets `FIRST_CALL_ALLOWANCE=on`, /start, /pricing and
+  /how-to-pay say which tools a wallet's first EVM x402 call takes free and at
+  what price cap, read from the allowance.
+
+### 2026-12-14 (The returning-wallet price, named)
+Site:
+- On a server that sets `RETURNING_WALLET_PRICE=on`, /pricing, /how-to-pay and
+  the /llms.txt access line say that a returning wallet proven in
+  `X-Agent402-Wallet` is quoted under list, with the percentage and the bar
+  read from the settings.
+
+### 2026-12-14 (Paying by card in Claude, in the docs)
+Docs:
+- On a server with `CREDITS_SALES=on` and `MCP_OAUTH=on`, the README, the MCP
+  Connector and Credits wiki pages and the agent402-mcp README say how to pay
+  by card in Claude: add /mcp/credits and sign in with the email a credits key
+  was issued to.
 
 ## v2.28.4 - 2026-12-13
 

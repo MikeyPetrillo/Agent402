@@ -66,14 +66,15 @@ try {
   ok(txt.startsWith("# Agent402"), `body opens with '# Agent402' (got '${txt.slice(0, 30)}…')`);
   // The summary opens with the front door's lead (src/front-door-copy.js):
   // this FREE_MODE boot sells no credits, so no card is offered; then the
-  // featured tools, a live page first, images and voice marked model-backed,
+  // featured tools, the weather first (the headline), then a live page,
+  // images and voice marked model-backed,
   // and neither company-financials nor image-ocr featured.
   {
     const { frontDoorLead, NOT_FEATURED } = await import("../src/front-door-copy.js");
     const summary = txt.split("\n").find((l) => l.startsWith("> ")) || "";
     const at = (s) => summary.indexOf(s);
     ok(/^> Your AI can read about the world\. Agent402 lets it act: /.test(summary) && (summary.startsWith(`> ${frontDoorLead({ card: false, mpp: true })}`) || summary.startsWith(`> ${frontDoorLead({ card: false, mpp: false })}`)) && !/by card/i.test(summary), `the summary opens with the front door's lead, no card while credits are off (${summary.slice(0, 160)}...)`);
-    ok(at("**Start with** a live page (`/api/render`") > 0 && at("a live page") < at("market data (`/api/perp-funding`") && at("market data") < at("barcodes (`/api/barcode-decode`)"), "the featured tools lead with a live page, then market data, then barcodes");
+    ok(at("**Start with** the weather (`/api/weather-current`, `/api/weather-risk-brief`)") > 0 && at("the weather") < at("a live page (`/api/render`") && at("a live page") < at("market data (`/api/perp-funding`") && at("market data") < at("barcodes (`/api/barcode-decode`)"), "the featured tools lead with the weather, then a live page, market data and barcodes");
     ok(NOT_FEATURED.every((x) => !summary.includes(x)), `the summary features neither ${NOT_FEATURED.join(" nor ")}`);
   }
   // While the lead offers card, a featured tool credits cannot pay (one that

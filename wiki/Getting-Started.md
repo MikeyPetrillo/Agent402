@@ -4,7 +4,7 @@
 
 You can make your first call in under a minute, with no wallet and no money.
 
-**Two ways to pay for paid tools:** by card, with prepaid credits where sold ([/credits](https://agent402.tools/credits) says whether packs are on sale; a credits key, or the credits connector you sign in to with your email), or from a wallet over x402 or MPP. See [[Credits keys|Credits]] and [[Paying with x402]].
+**Two ways to pay for paid tools:** by card, from a prepaid credits key ([/credits](https://agent402.tools/credits) has the current terms; send the key, or sign in to the credits connector at `/mcp/credits` with the email it was issued to), or from a wallet over x402 or MPP. See [[Credits keys|Credits]] and [[Paying with x402]].
 
 ## 1. Discover the catalog (free)
 
@@ -51,9 +51,9 @@ To settle in real USDC instead, fund a new EVM wallet on Base (**Use a new walle
 | On OpenAI / Anthropic / Vercel AI SDK / LangChain / LlamaIndex | One of the framework adapter packages; see [[Adapters]] |
 | Calling over HTTP with a wallet | One x402-wrapped fetch; see [[Paying with x402]] |
 | Wallet-less / sandboxed | Proof-of-work on 150+ pure-CPU tools; see [[Paying with Compute]] |
-| Have a card, no wallet | Buy a finished report by card at [`/reports`](https://agent402.tools/reports). A prepaid credits key ([`/credits`](https://agent402.tools/credits) says whether packs are on sale) pays Agent402's own paid routes with `Authorization: Bearer a402_…`, except the wallet-identity-bound ones and the routes that buy from an outside seller, and `agent402-mcp` and `agent402-client` take the same key; see [[Reports and Monitors|Reports-and-Monitors]] |
+| Have a card, no wallet | Buy a finished report by card at [`/reports`](https://agent402.tools/reports). A prepaid credits key ([`/credits`](https://agent402.tools/credits) has the current terms) pays Agent402's own paid routes with `Authorization: Bearer a402_…`, except the wallet-identity-bound ones and the routes that buy from an outside seller, and `agent402-mcp` and `agent402-client` take the same key; see [[Reports and Monitors|Reports-and-Monitors]] |
 | A person who wants one finished report | Buy it by card at [`/reports`](https://agent402.tools/reports), or a monthly monitor at [`/monitors`](https://agent402.tools/monitors); see [[Reports and Monitors|Reports-and-Monitors]] |
 
 ## What things cost
 
-Flat per-call prices from **$0.001** (utilities, conversions); most tools are **$0.001 to $0.02** (e.g. browser rendering), with premium AI, media, and multi-tool skill packs priced higher. Report products (research, dossier, ticker pack, fund, SEC filing, domain audit, recall, insider flow, token brief, token risk, professional article, IPO digest) are priced per outcome over x402 or MPP, and by card at [`/reports`](https://agent402.tools/reports), where the card price includes payment processing; monitors are billed monthly per target. The one exception to flat pricing is the LLM gateway's metered tier (`/v1/metered/*`), where the 402 quotes each request from its own body (see [[LLM Gateway (OpenAI /v1)|LLM-Gateway]]). No tiers, no rate-limit plans: every call settles in seconds and the next one is independent. Prices are in the catalog and in every 402 response.
+Flat per-call prices from **$0.001** (utilities, conversions); most tools are **$0.001 to $0.02** (e.g. browser rendering), with premium AI, media, and multi-tool skill packs priced higher. Report products (research, dossier, ticker pack, fund, SEC filing, domain audit, recall, insider flow, token risk, professional article, IPO digest) are priced per outcome over x402 or MPP, and by card at [`/reports`](https://agent402.tools/reports), where the card price includes payment processing; monitors are billed monthly per target. The one exception to flat pricing is the LLM gateway's metered tier (`/v1/metered/*`), where the 402 quotes each request from its own body (see [[LLM Gateway (OpenAI /v1)|LLM-Gateway]]). No tiers, no rate-limit plans: every call settles in seconds and the next one is independent. Prices are in the catalog and in every 402 response.

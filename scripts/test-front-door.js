@@ -441,7 +441,7 @@ async function readSurfaces(B, tag, { mpp = false, door402 = true } = {}) {
     ok(about.lead === frontDoorLead({ mpp, card: false }) && !/by card/.test(about.lead), `${tag} server.describe: lead is the front door's lead, no card while credits are off`);
     const payInfo = await describeOf(B, "payment.info");
     ok(!("payByCard" in about) && !("payByCard" in payInfo) && !/Pay by card/.test(JSON.stringify(about) + JSON.stringify(payInfo)), `${tag} server.describe and payment.info: no card path while credits are off`);
-    ok(/Start with a live page \(browser\.render, slug extract, slug fetch-json\)/.test(about.startHere?.firstJob || "") && NOT_FEATURED.every((x) => !(about.startHere?.firstJob || "").includes(x)), `${tag} server.describe: firstJob features a live page first and neither ${NOT_FEATURED.join(" nor ")}`);
+    ok(/Start with the weather \(weather\.current, slug weather-risk-brief\), a live page \(browser\.render, slug extract, slug fetch-json\)/.test(about.startHere?.firstJob || "") && NOT_FEATURED.every((x) => !(about.startHere?.firstJob || "").includes(x)), `${tag} server.describe: firstJob features the weather first, then a live page, and neither ${NOT_FEATURED.join(" nor ")}`);
   }
 
   // The unpaid 402: the access line and the guide lead the body; the header carries none of it.

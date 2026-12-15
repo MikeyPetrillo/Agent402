@@ -50,12 +50,14 @@ export function cardPaySentence(baseUrl, { card = creditsSalesEnabled(), connect
 }
 
 /** The tools the agent-facing capability lines feature, in groups, in
- *  order: a live page, live market data, a barcode, an image, a voice clip, a
+ *  order: the weather (the headline: current conditions and the many-site risk
+ *  brief), a live page, live market data, a barcode, an image, a voice clip, a
  *  thumbnail and a seller check. A slug the catalog does not list is left out
  *  where it is rendered, and a group with none is dropped. company-financials
  *  and image-ocr stay in the catalog and are not featured here
  *  (scripts/test-llms-txt.js, scripts/test-front-door.js). */
 export const FEATURED_TOOLS = [
+  ["the weather", ["weather-current", "weather-risk-brief"]],
   ["a live page", ["render", "extract", "fetch-json"]],
   ["market data", ["perp-funding", "perp-basis", "treasury-yield-curve"]],
   ["barcodes", ["barcode-decode"]],

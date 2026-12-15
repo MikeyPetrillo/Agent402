@@ -23,6 +23,7 @@ import { OWN_SURFACE_SOURCES, creditsUrlFrom } from "./sale-source.js";
 import { MONITOR_PRODUCTS } from "./stripe-subscriptions.js";
 import { leadForSurface, FOLD_MARKER } from "./positioning.js";
 import { awsPresence } from "./aws-presence.js";
+import { manyCallsOptions, firstCallLine, returningWalletLine } from "./buyer-offers-copy.js";
 const MONITOR_MONTHLY = reportLadderProse({ monitorProducts: MONITOR_PRODUCTS }).monthly || "see /monitors";
 
 const priceNum = (t) => Number(String(t?.price ?? "").replace(/[^0-9.]/g, ""));
@@ -53,6 +54,9 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
   // Lightning (src/lightning-pay-copy.js) beside the chains while any of its
   // wires is on; null, and the page names no Lightning option, while all are off.
   const lightning = lightningListing();
+  // Many calls on one payment, and the wallet's lower prices (src/buyer-offers-copy.js).
+  const manyCalls = manyCallsOptions({ credits }).filter((r) => r.key !== "permit2");
+  const walletPerks = [["first-call", firstCallLine(catalog)], ["returning-wallet", returningWalletLine()]].filter(([, line]) => line);
 
   // The lead's third sentence (src/positioning.js): card only while credits are
   // on sale, "by card" linked to /credits; MPP named only while this instance
@@ -208,12 +212,17 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
   </section>
 
   <!-- The volume path: an x402 exact payment is one authorization signed and
-       one settlement waited on per call; a one-time approval on the metered
-       gateway turns each quote into a ceiling instead. -->
-  <section style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
+       one settlement waited on per call. Every way one payment covers many
+       calls is listed, each row only while its offer is on
+       (src/buyer-offers-copy.js); the free first call and the returning-wallet
+       price follow, each only while its switch is on. -->
+  <section id="many-calls" style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
     <div style="border:1px solid var(--hairline);background:var(--card);padding:var(--sp-6) var(--sp-6);border-radius:var(--radius);">
       <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin:0 0 var(--sp-2);">Paying for many calls</h2>
-      <p style="font-size:var(--fs-base);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-5);">Paying exact over x402 signs one authorization and waits on one settlement per request: fine for ten calls, the wrong shape for ten thousand. On the metered gateway one approval turns each quote into a ceiling, still priced per request and settled only on a 200.</p>
+      <p style="font-size:var(--fs-base);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-5);">Paying exact over x402 signs one authorization and waits on one settlement per request: fine for ten calls, the wrong shape for ten thousand. Each way below covers many calls with one deposit, key or approval, and charges only the answers that succeed.</p>
+      ${manyCalls.length ? `<ul style="list-style:none;padding:0;margin:0 0 var(--sp-5);max-width:var(--measure);">
+        ${manyCalls.map((r) => `<li data-many-calls="${esc(r.key)}" style="margin:0 0 var(--sp-3h);font-size:var(--fs-base);line-height:1.55;color:var(--muted);"><strong style="color:var(--ink);font-weight:600;">${esc(r.title)}.</strong> ${esc(r.text)} <a href="${esc(r.href)}" class="ml-tap" style="color:var(--ink);">${esc(r.label)}</a></li>`).join("\n        ")}
+      </ul>` : ""}
       <div>
           <div style="font-family:var(--font-mono);font-size:var(--fs-xs);font-weight:700;margin-bottom:var(--sp-1);">Keep the wallet &middot; approve once</div>
           <p style="font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0 0 var(--sp-2);">A one-time Permit2 approval for USDC on Base (one on-chain transaction, which needs a little ETH on Base for gas) lets the gateway settle actual usage plus the per-request fixed part the quote carries, under each quote, with no fixed tier to overpay into. Non-custodial on this rail, and the approval is yours to revoke.</p>
@@ -222,7 +231,13 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
         </div>
     </div>
   </section>
-
+${walletPerks.length ? `
+  <!-- What a wallet pays less for, each line only while its switch is on. -->
+  <section id="wallet-prices" style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
+    <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-2xl);line-height:1;letter-spacing:-.02em;margin:0 0 var(--sp-3);">Lower prices for a wallet</h2>
+    ${walletPerks.map(([key, line]) => `<p data-wallet-price="${key}" style="font-size:var(--fs-base);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-2);">${esc(line)}</p>`).join("\n    ")}
+  </section>
+` : ""}
   <!-- CTA -->
   <section style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-8);">
     <div style="border:1px solid var(--hairline);background:var(--panel);padding:var(--sp-6) var(--sp-6);display:flex;align-items:center;justify-content:space-between;gap:var(--sp-5);flex-wrap:wrap;border-radius:var(--radius);">
