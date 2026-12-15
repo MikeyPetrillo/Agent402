@@ -23,6 +23,11 @@ export const CLAUDE_CODE_MARK_NOTICE = "Claude and Claude Code are trademarks of
 export const CODEX_MARK_NOTICE = "OpenAI and Codex are trademarks of OpenAI. Agent402 is not affiliated with or endorsed by OpenAI.";
 export const AIDER_NAME_NOTICE = "Aider is its project's name, used here to say what the proxy works with. Agent402 is not affiliated with or endorsed by the Aider project.";
 // The Cursor page (src/cursor-page.js) names Cursor as the editor the MCP
-// connector and package work with, with this notice under its H1.
+// connector and package work with, with this notice under its H1. The owner
+// is the one Cursor names: "Anysphere, Inc. ... makers of the Cursor software
+// platform" (https://cursor.com/terms-of-service) and "(c) 2026 Anysphere,
+// Inc." on https://cursor.com/brand, which asks only that it be called
+// "Cursor" (not "Cursor AI" or "Cursor Code") and publishes no notice wording
+// of its own (both read 2026-12-15), so the notice is ours, in the form above.
 export const CURSOR_MARK_NOTICE = "Cursor is a trademark of Anysphere, Inc. Agent402 is not affiliated with or endorsed by Anysphere.";
 export const OPENCODE_NAME_NOTICE = "OpenCode is its project's name, used here to say what the proxy works with. Agent402 is not affiliated with or endorsed by the OpenCode project.";
