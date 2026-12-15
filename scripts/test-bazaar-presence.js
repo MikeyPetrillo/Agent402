@@ -304,7 +304,7 @@ const dayOld = (keys) => Object.fromEntries(keys.map((k) => [k, new Date(Date.no
   const paths = le.endpoints.map((r) => r.path);
   const minus = (...s) => paths.filter((p) => !s.some((x) => p === `/api/${x}`));
   const rd = (...s) => reading([minus(...s), minus(...s)], le);
-  ok(Object.keys(CLEANUP_BUYS).sort().join() === "browser-session,coin-alert,decide-execute,policy-alert,price-webhook,testnet-fund" && cleanupBuyOf("browser-session") && cleanupBuyOf("decide-execute") && cleanupBuyOf("policy-alert") && cleanupBuyOf("testnet-fund") && !cleanupBuyOf("memory-write") && !cleanupBuyOf("toString") && !cleanupBuyOf("__proto__"), "the cleanup allowlist is explicit: browser-session, decide-execute, the three documentation-host registrations and testnet-fund alone");
+  ok(Object.keys(CLEANUP_BUYS).sort().join() === "browser-session,coin-alert,decide-execute,feedback,memory-cas,memory-forget,memory-grant,memory-incr,memory-remember,memory-revoke,policy-alert,price-webhook,route-execute-mid,route-execute-plus,testnet-fund" && cleanupBuyOf("browser-session") && cleanupBuyOf("decide-execute") && cleanupBuyOf("policy-alert") && cleanupBuyOf("testnet-fund") && !cleanupBuyOf("memory-write") && !cleanupBuyOf("toString") && !cleanupBuyOf("__proto__"), "the cleanup allowlist is explicit: browser-session, decide-execute, the three documentation-host registrations, testnet-fund, the six memory writers and feedback (their cleanup sequences) and route-execute-plus and -mid alone");
   {
     // testnet-fund: only the published example (this server's own receiving
     // address on Base Sepolia) is bought, and only a funded answer there passes.
@@ -441,7 +441,30 @@ const dayOld = (keys) => Object.fromEntries(keys.map((k) => [k, new Date(Date.no
   const sq = decide({ reading: reading([["/api/keep"], ["/api/keep"]], stillQuoted), prev: { missing: { "POST /api/decide/execute": "quoted" }, unreadable: 0 }, openIssue: true });
   ok(sq.buy.length === 0 && sq.state.missing["POST /api/decide/execute"] === "quoted", "control: a route remembered as quoted that still has no fromInput is not bought");
   const others = LASTING_EFFECT_SLUG_LIST.filter((x) => !Object.hasOwn(CLEANUP_BUYS, x));
-  ok(others.length >= 10 && others.every((x) => presenceExemption(entry(row(x, "$0.001"))) !== null), `every other lasting-effect route is still refused by the presence check (${others.length})`);
+  ok(["memory-write", "attest", "route-execute", "route-execute-max", "route-execute-pro", "seller-payability", "form-inbox"].every((x) => others.includes(x)) && others.every((x) => presenceExemption(entry(row(x, "$0.001"))) !== null), `every other lasting-effect route is still refused by the presence check (${others.length})`);
+  // The memory writers, feedback and two route-execute tiers are bought through their cleanup rules.
+  const nine = ["memory-incr", "memory-cas", "memory-remember", "memory-forget", "memory-grant", "memory-revoke", "feedback", "route-execute-plus", "route-execute-mid"];
+  const full = { endpoints: [...nine, "memory-read", "memory-grants", "memory-recall"].map((x) => row(x, "$0.001")) };
+  const fullRows = catalogRows(full);
+  ok(nine.every((x) => presenceExemption(fullRows.find((r) => r.slug === x)) === null), "the memory writers, feedback, route-execute-plus and -mid may be bought by the presence check");
+  ok(presenceExemption(entry(row("memory-incr", "$0.001"))) === "unpriced", "control: a sequence route whose steps the catalog does not price is not bought");
+  ok(presenceExemption(entry(row("route-execute-max", "$0.55"))) === "route-execute" && presenceExemption(entry(row("route-execute-pro", "$3.30"))) === "route-execute", "control: the tiers with no cleanup rule stay exempt");
+  const rx = { endpoints: [row("route-execute-mid", "$0.12"), row("keep", "$0.001")] };
+  const rxOld = decide({ reading: reading([["/api/keep"], ["/api/keep"]], rx), prev: { missing: { "POST /api/route-execute-mid": "route-execute" }, unreadable: 0 } });
+  ok(slugsOf([...rxOld.buy, ...rxOld.aboveBuy]).join() === "route-execute-mid", "a tier left unbought as route-execute by an earlier check is bought once now it has a cleanup rule");
+}
+
+// --- a sequence route is sized by its whole sequence, so the caps bound it ---
+{
+  const { planMicros, CLEANUP_SEQUENCES } = await import("./lib/keepalive-plan.js");
+  const mem = ["memory-incr", "memory-cas", "memory-remember", "memory-forget", "memory-grant", "memory-revoke", "memory-read", "memory-grants", "memory-recall", "feedback"];
+  const pricing = { endpoints: [...mem.map((x) => row(x, x === "memory-remember" ? "$0.003" : "$0.001")), row("keep", "$0.001")] };
+  const rows = catalogRows(pricing);
+  const incr = rows.find((r) => r.slug === "memory-incr");
+  ok(incr.micros === planMicros(pricing.endpoints[0], pricing) && incr.micros === CLEANUP_SEQUENCES.memory.plannedSteps.length * 1000 + 2000, `the check sizes memory-incr by the memory sequence's planned spend (${incr.micros} micro-USD)`);
+  ok(rows.find((r) => r.slug === "feedback").micros === 2000 && rows.find((r) => r.slug === "keep").micros === 1000, "feedback by its subject and verdict; control: an ordinary route by its price");
+  const capped = decide({ reading: reading([["/api/keep"], ["/api/keep"]], pricing), prev: null, maxSpendUsd: 0.005 });
+  ok(!slugsOf(capped.buy).includes("memory-incr"), "a cap under the sequence's planned spend leaves it unbought");
   const oldNote = { endpoints: [row("memory-write", "$0.001"), row("keep", "$0.001")] };
   const mw = decide({ reading: reading([["/api/keep"], ["/api/keep"]], oldNote), prev: { missing: { "POST /api/memory-write": "lasting-effect" }, unreadable: 0 } });
   ok(mw.buy.length === 0 && mw.unbuyable.map((m) => m.slug).join() === "memory-write", "control: a remembered lasting-effect route with no cleanup rule is never bought");
