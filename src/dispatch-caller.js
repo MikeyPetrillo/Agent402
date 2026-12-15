@@ -57,6 +57,19 @@ function keysOf(req, withUnprovenAddress) {
   return keys;
 }
 
+/** The caller keys a request proves on a route no paywall stands before (a
+ *  free read of a job's result, src/job-read-budget.js): a credits key only
+ *  when the request verified it (`creditsKeyId`, from a credits sign-in it
+ *  carried), then the client address (left out when a CDN request carries no
+ *  proof of it); never a payer or a sender read from a payment header, which
+ *  nothing verified there. The anonymous key when it proves neither. */
+export function provenCallerKeysOf(req, { creditsKeyId = null } = {}) {
+  const keys = [];
+  if (typeof creditsKeyId === "string" && creditsKeyId) keys.push(`credits:${creditsKeyId}`);
+  if (isRequest(req) && req.ip && req.cdnUnproven !== true) keys.push(`ip:${limiterKey(String(req.ip))}`);
+  return keys.length ? keys : [ANONYMOUS_CALLER];
+}
+
 /** The wider networks a client address key (`ip:` and its limiterKey form:
  *  an IPv6 address as its /64, an IPv4 address whole) belongs to, as keys of
  *  their own: an IPv6 /64's /56 and /48, an IPv4 address's /24. One home or

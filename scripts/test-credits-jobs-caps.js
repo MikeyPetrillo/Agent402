@@ -94,7 +94,10 @@ const make = (st) => createCreditsJobs({ store: () => st, loopback: () => new Pr
   const put = (id, b64, type = "video/mp4") => recs.set(id, { taskId: id, slug: "long-tool", status: "completed", paidFrom: "credits", result: { body: { encoding: "base64", contentType: type, data: b64 } } });
   put(idOf("a"), plain); put(idOf("b"), wrapped);
   let reads = 0;
-  const st = { TTL_MS: 3_600_000, get: async (id) => { reads++; return recs.get(id) || null; }, resultBytesHint: (id) => (recs.get(id)?.result.body.data.length || 0) };
+  // "c" is a record whose size the store does not know (a restart's older record: null).
+  put(idOf("c"), plain);
+  let heldAtRead = -1;
+  const st = { TTL_MS: 3_600_000, get: async (id) => { reads++; heldAtRead = budget.view().heldBytes; return recs.get(id) || null; }, resultBytesHint: (id) => (id === idOf("c") ? null : recs.get(id)?.result.body.data.length || 0) };
   const budget = createReadBudget({ maxBytes: 64 * MB });
   const cj = createCreditsJobs({ store: () => st, loopback: () => new Promise(() => {}), baseUrl: "http://x", log: () => {}, readBudget: budget });
   const app = express();
@@ -131,6 +134,16 @@ const make = (st) => createCreditsJobs({ store: () => st, loopback: () => new Pr
     hog();
     const page = await fetch(`${B}/r/job/${idOf("a")}`);
     ok(page.status === 200 && /<video controls playsinline src="\/r\/job\/a{48}\/file">/.test(await page.text()), "control: once the budget has room the page is served");
+    // A record whose size the store does not know is held at the largest
+    // record's size before it is read, then at its own (src/job-read-budget.js).
+    const { provisionalBytesOf } = await import("../src/job-read-budget.js");
+    const unknown = await fetch(`${B}/r/job/${idOf("c")}/file`);
+    const ub = Buffer.from(await unknown.arrayBuffer());
+    ok(unknown.status === 200 && ub.equals(file) && heldAtRead === provisionalBytesOf(st), `a file whose size the store does not know holds the largest record's size before the store read (${Math.round(heldAtRead / MB)} MB), and reads back whole`);
+    heldAtRead = -1;
+    await fetch(`${B}/r/job/${idOf("a")}`).then((r) => r.text());
+    ok(heldAtRead === plain.length, `control: a known size holds that size before the read (${heldAtRead} bytes)`);
+    ok(budget.view().heldBytes === 0, "and both give their holds back");
   } finally { Buffer.from = realFrom; server.close(); }
 }
 

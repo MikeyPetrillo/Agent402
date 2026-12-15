@@ -15,13 +15,21 @@
 //    Retry-After (the result stays where it is; nothing is run or charged
 //    again), as a large replay answer's read does (src/idempotency-large.js).
 //    Concurrent reads of one job share one hold and one copy of its record
-//    (readHold `id`, `load`): polls of the same result never count twice.
-//    A hold is counted under its caller's own key (src/dispatch-caller.js
-//    admissionCallerOf: the signed key, else its address) and, when that is
-//    an address, under the wider networks it belongs to (networkGroupKeys: an
-//    IPv6 /64's /56 and /48, an IPv4 address's /24), as src/caller-places.js
-//    groups callers that sign nothing; every request that names no caller
-//    shares the one anonymous key. Once any of
+//    (readHold `id`, `load`): polls of the same result never count twice, and
+//    reads of one job load its record once while a load is in flight, whether
+//    or not a hold exists yet (the budget's in-flight loads, by job id). A
+//    read reserves before it loads: the size the store knows (its
+//    resultBytesHint), else a provisional hold of the largest record the
+//    store keeps, set to the record's own size once it is read (`reserve`,
+//    `fit`), so a record is never loaded uncounted.
+//    A hold is counted under the keys its request proves
+//    (src/dispatch-caller.js provenCallerKeysOf: a credits key the request
+//    verified, and the client address), never a payment header (no paywall
+//    stands before a read, so nothing verified it), and under the wider
+//    networks an address belongs to (networkGroupKeys: an IPv6 /64's /56 and
+//    /48, an IPv4 address's /24), as src/caller-places.js groups callers that
+//    sign nothing; a request that proves neither shares the one anonymous
+//    key. Once any of
 //    those keys holds a result, it holds at most a quarter of the budget, so
 //    one party's polls of its own results, from one address or many of one
 //    network, never spend it all; a caller none of whose keys holds anything
@@ -55,6 +63,8 @@
 import { randomBytes } from "node:crypto";
 import { responseOnce, responseOff } from "./response-events.js";
 import { networkGroupKeys } from "./dispatch-caller.js";
+import { JOB_ANSWER_MAX_BYTES, JOB_RECORD_ENVELOPE_BYTES, JOB_RESULT_DEFAULT_BYTES } from "./job-result-ceiling.js";
+import { maxOf } from "./spread-safe.js";
 
 const MB = 1024 * 1024;
 /** A result at or over this many bytes is read under the budget. */
@@ -105,6 +115,7 @@ export function createReadBudget({ maxBytes = maxBytesFromEnv(), hardBytes = 2 *
     return slow;
   };
   const entries = new Map(); // job id -> its one hold, shared by every read of it
+  const loads = new Map(); // job id -> its record's load in flight, shared by every read of it
   const keyHeld = new Map(); // a caller key or network key -> bytes the holds counted under it take
   const bump = (keys, d) => { for (const k of keys) { const n = (keyHeld.get(k) || 0) + d; if (n > 0) keyHeld.set(k, n); else keyHeld.delete(k); } };
   /** May a caller with `keys` add `delta` to an entry that holds `entryBytes` now? */
@@ -154,7 +165,26 @@ export function createReadBudget({ maxBytes = maxBytesFromEnv(), hardBytes = 2 *
       return e;
     },
     grow,
+    /** Set hold `e` to `n` bytes: down at once, up as grow admits. */
+    fit(e, n) {
+      if (n >= e.bytes) return grow(e, n);
+      const d = e.bytes - n;
+      held = Math.max(0, held - d); bump(e.keys, -d); e.bytes = n;
+      return true;
+    },
     leave(e) { if (--e.refs <= 0) drop(e); },
+    /** The load of job `id`'s record: the one in flight, else `loader()`
+     *  (dropped once it settles), so concurrent reads load it once. */
+    loadOnce(id, loader) {
+      if (!id) return Promise.resolve().then(loader);
+      const live = loads.get(id);
+      if (live) return live;
+      const p = Promise.resolve().then(loader);
+      loads.set(id, p);
+      const done = () => { if (loads.get(id) === p) loads.delete(id); };
+      p.then(done, done);
+      return p;
+    },
     isSlow,
     /** Mark `keys` slow for `slowMarkMs` (a reader cut for its pace, or gone before its answer). */
     markSlow(keys) {
@@ -172,17 +202,47 @@ export function createReadBudget({ maxBytes = maxBytesFromEnv(), hardBytes = 2 *
       let done = false;
       return () => { if (done) return; done = true; held = Math.max(0, held - bytes); };
     },
-    view: () => ({ heldBytes: held, peakBytes: peak, maxBytes, hardBytes, shareBytes, jobs: entries.size, keys: keyHeld.size, slowKeys: slowUntil.size, ...counts }),
+    view: () => ({ heldBytes: held, peakBytes: peak, maxBytes, hardBytes, shareBytes, jobs: entries.size, loading: loads.size, keys: keyHeld.size, slowKeys: slowUntil.size, ...counts }),
   };
 }
 
-/** The keys a hold is counted under: the caller's own key (its first; the
- *  one anonymous key when it names none) and, when that is an address, the
- *  wider networks it belongs to. A signed caller is counted under its own key
- *  only, so callers who sign in from one address or network stay apart. */
+/** A key a read's request proves: its address, or a credits key it verified. */
+const PROVEN_KEY_RE = /^(?:ip:|credits:)\S/;
+/** The keys a hold is counted under: every proven key the caller gives (a
+ *  verified credits key, its address: provenCallerKeysOf), and the wider
+ *  networks an address belongs to; the one anonymous key when it gives none.
+ *  A key of any other kind (a payer or a sender read from a header no
+ *  paywall verified) counts nothing here and is left out, so a made-up key
+ *  never opens a share of its own, and a caller's address bounds it whatever
+ *  else it names. */
 export function holdKeysOf(who) {
-  const own = (Array.isArray(who) ? who.find((k) => typeof k === "string" && k) : typeof who === "string" && who ? who : null) || ANONYMOUS;
-  return [own, ...networkGroupKeys(own)];
+  const out = [];
+  const add = (k) => { if (!out.includes(k)) out.push(k); };
+  for (const k of Array.isArray(who) ? who : [who]) {
+    if (typeof k !== "string" || !PROVEN_KEY_RE.test(k)) continue;
+    add(k);
+    for (const n of networkGroupKeys(k)) add(n);
+  }
+  return out.length ? out : [ANONYMOUS];
+}
+
+/** The size `store` knows job `id`'s result takes (its resultBytesHint: a
+ *  number), or null when it does not know it (the read then holds a
+ *  provisional size until the record is read). */
+export function storeHintOf(store, id) {
+  try {
+    const n = store?.resultBytesHint?.(id);
+    return typeof n === "number" && Number.isFinite(n) && n >= 0 ? n : null;
+  } catch { return null; }
+}
+/** The largest job record any job route keeps (src/job-result-ceiling.js). */
+const LARGEST_JOB_RECORD_BYTES = Math.max(JOB_RESULT_DEFAULT_BYTES, maxOf(Object.values(JOB_ANSWER_MAX_BYTES).map((b) => b + JOB_RECORD_ENVELOPE_BYTES)));
+/** A provisional hold's size: the largest record the stores keep
+ *  (largestResultBytes), and never less than the largest any job route keeps. */
+export function provisionalBytesOf(...stores) {
+  let n = LARGEST_JOB_RECORD_BYTES;
+  for (const s of stores) { const b = Number(s?.largestResultBytes); if (Number.isFinite(b) && b > n) n = b; }
+  return n;
 }
 
 /** The process's one read budget, shared by job reads, connector task reads and credits job pages. */
@@ -220,8 +280,11 @@ export function sendReadBusy(res, body) {
 
 /**
  * One read's hold on `budget`, for job `id` (namespaced by the surface: "job:",
- * "task:", "credits:") by caller `who` (its keys, own key first:
- * admissionCallerOf). `grow(bytes, value)` raises the hold to `bytes` when
+ * "task:", "credits:") by caller `who` (the keys its request proves:
+ * provenCallerKeysOf). `reserve(hint, provisionalBytes)`, before the record
+ * is read, holds the size the store knows (`hint`, a number), else
+ * `provisionalBytes`, which `fit(bytes, value)` sets to the record's own size
+ * once it is read. `grow(bytes, value)` raises the hold to `bytes` when
  * that is at least JOB_READ_LARGE_BYTES (a smaller read holds nothing) and
  * answers false, holding nothing more, when the budget cannot hold it; while
  * another read of the same id holds, this one joins that hold (whatever
@@ -234,10 +297,38 @@ export function readHold(budget = jobReadBudget, { id = null, who = null } = {})
   const keys = holdKeysOf(who);
   let entry = null, done = false;
   const tryJoin = () => { if (!entry && id && !done) entry = budget.join?.(id) || null; return entry; };
-  return {
+  const sizeOf = (bytes) => Math.max(0, Math.ceil(Number(bytes) || 0));
+  const self = {
+    /** Hold before the record is read: `hint` bytes when the store knows its
+     *  size (a number), else a provisional `provisionalBytes`, or the hold
+     *  of another read of this job. False when the budget cannot hold it. */
+    reserve(hint, provisionalBytes) {
+      if (done) return false;
+      if (typeof hint === "number" && Number.isFinite(hint) && hint >= 0) return self.grow(hint);
+      if (!entry) tryJoin();
+      if (entry) return true;
+      if (!self.grow(provisionalBytes)) return false;
+      if (entry && !entry.release) entry.provisional = true;
+      return true;
+    },
+    /** The record is read: its result takes `bytes`. A provisional hold is
+     *  set to that (down at once, up as the budget admits); any other is
+     *  raised as grow raises it. False when the budget cannot hold it. */
+    fit(bytes, value) {
+      if (done) return false;
+      if (!entry) tryJoin();
+      if (entry && entry.provisional && !entry.release && typeof budget.fit === "function") {
+        const n = sizeOf(bytes) >= JOB_READ_LARGE_BYTES ? sizeOf(bytes) : 0;
+        if (!budget.fit(entry, n)) return false;
+        entry.provisional = false;
+        // A small record is not kept for later reads (they read it afresh).
+        if (!n) entry.value = null;
+      }
+      return self.grow(bytes, value);
+    },
     grow(bytes, value) {
       if (done) return false;
-      const n = Math.max(0, Math.ceil(Number(bytes) || 0));
+      const n = sizeOf(bytes);
       if (!entry) tryJoin();
       if (!entry) {
         if (n < JOB_READ_LARGE_BYTES) return true;
@@ -256,16 +347,18 @@ export function readHold(budget = jobReadBudget, { id = null, who = null } = {})
       if (value !== undefined && entry.value == null) entry.value = Promise.resolve(value);
       return true;
     },
-    /** The record: the hold's shared read, else `loader()`. */
+    /** The record: the hold's shared read, else the load of this job in
+     *  flight (budget.loadOnce), else `loader()`. */
     load(loader) {
       if (!entry) tryJoin();
-      if (!entry || entry.release) return Promise.resolve().then(loader);
-      if (!entry.value) {
-        const p = Promise.resolve().then(loader);
-        entry.value = p;
-        p.catch(() => { if (entry && entry.value === p) entry.value = null; });
+      if (entry && !entry.release && entry.value) return entry.value;
+      const p = typeof budget.loadOnce === "function" ? budget.loadOnce(id, loader) : Promise.resolve().then(loader);
+      if (entry && !entry.release) {
+        const e = entry;
+        e.value = p;
+        p.catch(() => { if (e.value === p) e.value = null; });
       }
-      return entry.value;
+      return p;
     },
     async memo(key, fn) {
       if (!entry) return fn();
@@ -295,6 +388,7 @@ export function readHold(budget = jobReadBudget, { id = null, who = null } = {})
       entry = null;
     },
   };
+  return self;
 }
 
 // ---- the streamed answer --------------------------------------------------------

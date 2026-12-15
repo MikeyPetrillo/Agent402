@@ -75,7 +75,7 @@ import { taskRunMs } from "./run-limits.js";
 import { noticeFinished, noticeForget } from "./job-notify.js";
 import { jobResultCeilingBytes, JOB_ANSWER_MAX_BYTES, JOB_RECORD_ENVELOPE_BYTES, producedNoun } from "./job-result-ceiling.js";
 import { refundStatusUrlOf } from "./payment-reject.js";
-import { JOB_READ_LARGE_BYTES, JsonTextOf } from "./job-read-budget.js";
+import { JsonTextOf, jsonBytesOf } from "./job-read-budget.js";
 import { maxOf } from "./spread-safe.js";
 
 /** The error of a finished run whose result the store could not keep. */
@@ -338,8 +338,8 @@ const ORPHAN_SALE_TAIL_MS = 60_000;
  *  /terms print what the server runs with: taskRetentionPublic()). */
 export const TASK_TTL_DEFAULT_MS = 60 * 60_000;                 // 1h
 export const TASK_MAX_RESULT_DEFAULT_BYTES = 8 * 1024 * 1024;
-/** How many large-result sizes a store remembers for its read budget. */
-const RESULT_SIZE_HINTS_MAX = 4096;
+/** How many result sizes a store remembers for its read budget (the oldest go first: unknown again). */
+const RESULT_SIZE_HINTS_MAX = 20_000;
 export function taskRetentionPublic() {
   const ttlMs = num(process.env.AGENT402_MCP_TASK_TTL_MS, TASK_TTL_DEFAULT_MS);
   const maxBytes = num(process.env.AGENT402_MCP_TASK_MAX_RESULT_BYTES, TASK_MAX_RESULT_DEFAULT_BYTES);
@@ -369,17 +369,35 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
   const ORPHAN_LEDGER_WAIT_MS = num(limits.ledgerWaitMs, 5 * 60_000);
 
   const runs = new Map(); // taskId -> AbortController for the live loopback
-  // taskId -> bytes of a large result this process stored: what a read of it
-  // reserves from the read budget before it reads the record
-  // (src/job-read-budget.js; resultBytesHint). Bounded; a hint only.
+  // taskId -> the bytes of the result its record holds, as far as this
+  // process knows: a record it created (none yet) or settled, or one a sweep
+  // read (its stored resultBytes). What a read of it reserves from the read
+  // budget before it reads the record (src/job-read-budget.js). Bounded;
+  // resultBytesHint answers null for a record it does not know (a restart's
+  // older record, a run on another process, one pushed out), and that read
+  // takes a provisional hold of the largest record (largestResultBytes).
   const resultSizes = new Map();
   const noteResultSize = (id, bytes) => {
-    if (!(bytes >= JOB_READ_LARGE_BYTES)) return;
+    const n = Number(bytes);
+    if (typeof id !== "string" || !id || !Number.isFinite(n) || n < 0) return;
     resultSizes.delete(id);
-    resultSizes.set(id, bytes);
+    resultSizes.set(id, n);
     while (resultSizes.size > RESULT_SIZE_HINTS_MAX) resultSizes.delete(resultSizes.keys().next().value);
   };
-  const resultBytesHint = (id) => resultSizes.get(String(id || "")) || 0;
+  const forgetResultSize = (id) => { resultSizes.delete(String(id || "")); };
+  const resultBytesHint = (id) => { const n = resultSizes.get(String(id || "")); return n === undefined ? null : n; };
+  // The size a record's stored resultBytes says (a sweep's read, the result
+  // itself left out), or null when it does not say.
+  const storedResultBytesOf = (rec) => {
+    if (!rec || typeof rec !== "object") return null;
+    if (rec.removed || rec.status === "failed" || rec.status === "cancelled") return 0;
+    if (rec.status !== "completed") return null;
+    const n = Number(rec.resultBytes);
+    return Number.isFinite(n) && n >= 0 ? n : null;
+  };
+  /** The largest record this store keeps: a read of a record whose size it
+   *  does not know holds this much until the record is read. */
+  const largestResultBytes = Math.max(MAX_RESULT_BYTES, maxOf(Object.values(JOB_ANSWER_MAX_BYTES).map((b) => b + JOB_RECORD_ENVELOPE_BYTES)));
   const expired = (rec) => rec.ttlMs != null && now() - (rec.createdAtMs || 0) > rec.ttlMs;
   // No sale under the run's key. The words state what the books hold, not
   // what the chain holds: a settlement sent just before the restart can land
@@ -434,8 +452,10 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
   // the caller's own internal fields (src/credits-jobs.js).
   const newRecord = (slug, runKey = null, extra = null) => {
     const iso = new Date(now()).toISOString();
+    const taskId = newTaskId();
+    noteResultSize(taskId, 0); // created here: no result until this process settles it
     return {
-      taskId: newTaskId(),
+      taskId,
       status: "working",
       statusMessage: `Running ${slug}. This usually takes 30 seconds to a few minutes.`,
       createdAt: iso,
@@ -488,10 +508,14 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
       // up to its worst case (src/job-result-ceiling.js), never less than the store's.
       let cap = MAX_RESULT_BYTES;
       try { cap = Math.max(MAX_RESULT_BYTES, Number(resultCeilingOf(rec.slug, MAX_RESULT_BYTES)) || 0); } catch { /* the store's own */ }
-      if (bytes <= cap) { rec.result = body; noteResultSize(rec.taskId, bytes); return { bytes, fits: true }; }
+      // The size is kept beside the result, so a sweep after a restart
+      // knows it without reading the result (storedResultBytesOf).
+      if (bytes <= cap) { rec.result = body; rec.resultBytes = bytes; noteResultSize(rec.taskId, bytes); return { bytes, fits: true }; }
+      noteResultSize(rec.taskId, 0); // not kept (markUnretained)
       return { bytes, fits: false };
     }
     if (status === "failed") rec.error = error || { code: TASK_INTERNAL_ERROR, message: "Task failed." };
+    noteResultSize(rec.taskId, 0);
     return { bytes: 0, fits: true };
   }
   // A paid result that could not be kept: what was produced, and, on a
@@ -583,7 +607,10 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
         if (!TASK_ID_RE.test(id)) continue;
         const rec = readJson(join(root, f));
         if (!rec || !rec.taskId) { try { unlinkSync(join(root, f)); } catch { /* gone */ } continue; }
-        if (expired(rec)) { try { unlinkSync(join(root, f)); pruned++; } catch { /* gone */ } continue; }
+        if (expired(rec)) { forgetResultSize(id); try { unlinkSync(join(root, f)); pruned++; } catch { /* gone */ } continue; }
+        // The size a read of it reserves (the record is in hand: an older
+        // one with no stored size is measured).
+        noteResultSize(rec.taskId, storedResultBytesOf(rec) ?? (rec.status === "completed" ? jsonBytesOf(rec.result ?? null) : 0));
         if (rec.status === "working" && rec.owner !== bootId && !runs.has(rec.taskId)) {
           // The run died with its process: failed, rather than a handle that
           // polls forever. Whether its payment settled first is read from the
@@ -672,6 +699,7 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
       if (!isTerminal(rec.status)) return "working";
       for (const k of REMOVED_FIELDS) delete rec[k];
       if (!write({ ...rec, removed: true })) throw new Error("the record could not be written");
+      noteResultSize(rec.taskId, 0);
       return "removed";
     }
 
@@ -717,7 +745,7 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
 
     return {
       create, get, remove, complete, fail, cancel, settle, sweep, update,
-      activeCount, atCapacity, isRunning: (id) => runs.has(id), resultBytesHint,
+      activeCount, atCapacity, isRunning: (id) => runs.has(id), resultBytesHint, largestResultBytes,
       orphansChecked: () => orphansChecked,
       backend: "file", ready: () => Promise.resolve(), close: () => {},
       bootId, TTL_MS, POLL_MS, RUN_TIMEOUT_MS, MAX_ACTIVE, MAX_RESULT_BYTES, dir: root,
@@ -734,7 +762,7 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
     const LEASE_TTL_MS = 90_000;
     const SWEEP_EVERY_MS = 60_000;
     const T = (t) => `${stateDbSchema()}.${t}`;
-    const largestRecordBytes = Math.max(MAX_RESULT_BYTES, maxOf(Object.values(JOB_ANSWER_MAX_BYTES).map((b) => b + JOB_RECORD_ENVELOPE_BYTES)));
+    const largestRecordBytes = largestResultBytes;
     // Records this process created or settled: the synchronous capacity view.
     const mine = new Map(); // taskId -> rec
     const unloadedSince = new Map(); // orphan taskId -> when a sweep first found the sales ledger unloaded
@@ -813,8 +841,12 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
         const rows = await records.list(collection, { limit: 100_000, omit: "result" });
         const alive = new Map(); // owner -> boolean
         for (const { id, body: rec } of rows) {
-          if (!rec || rec.taskId !== id) { await delRow(id); continue; }
-          if (expired(rec)) { if (await delRow(id)) pruned++; continue; }
+          if (!rec || rec.taskId !== id) { forgetResultSize(id); await delRow(id); continue; }
+          if (expired(rec)) { forgetResultSize(id); if (await delRow(id)) pruned++; continue; }
+          // The size a read of it reserves: a finished row's stored size (a
+          // working row of another process stays unknown: it may finish there).
+          const known = storedResultBytesOf(rec);
+          if (known !== null) noteResultSize(id, known);
           // A cancel written by another container (tasks/cancel reached the
           // replica that does not run the task): the live run here observes it
           // on this sweep and stops, as a cancel on this container would have.
@@ -932,6 +964,7 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
          WHERE collection = $1 AND id = $2 AND body->>'status' IN ('completed', 'failed', 'cancelled')`,
         [collection, id, REMOVED_FIELDS],
       );
+      if (r.rowCount) noteResultSize(id, 0);
       return r.rowCount ? "removed" : "working";
     }
 
@@ -1006,7 +1039,7 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
 
     return {
       create, get, remove, complete, fail, cancel, settle, sweep, update,
-      activeCount, atCapacity, isRunning: (id) => runs.has(id), resultBytesHint,
+      activeCount, atCapacity, isRunning: (id) => runs.has(id), resultBytesHint, largestResultBytes,
       backend: "pg", collection, ready: () => ready, close, _renewLease: renewLease,
       bootId, TTL_MS, POLL_MS, RUN_TIMEOUT_MS, MAX_ACTIVE, MAX_RESULT_BYTES, dir: root,
       async _reset() {

@@ -447,6 +447,31 @@ async function leave(slug, params, afterMs, headers = {}) {
   ok(g.result?.status === "cancelled", `the run is canceled (${g.result?.status})`);
   await sleep(1500); // the run's handler ends; what the cancel does to its price is the task store's rule, unchanged here
 }
+// ---- a task read is counted under what its request proves ----------------------------
+// No paywall stands before tasks/get, so a payer a Payment-Signature header
+// names is unverified there. Before: the read's hold was counted under that
+// payer (admissionCallerOf), so a made-up payer per poll had a share of its
+// own. Now: under the balance key of the sign-in the request carried (verified
+// by the sign-in), and its address; never the header's payer. A task id the
+// stores do not know is read under a provisional hold, so the hold opens here.
+{
+  const { jobReadBudget, holdKeysOf } = await import("../src/job-read-budget.js");
+  const seen = [];
+  const open0 = jobReadBudget.open;
+  jobReadBudget.open = function (hid, who, n) { seen.push(holdKeysOf(who)); return open0.call(this, hid, who, n); };
+  try {
+    const from = `0x${"ab".repeat(20)}`;
+    const forged = Buffer.from(JSON.stringify({ x402Version: 2, accepted: { scheme: "exact", network: "eip155:8453" }, payload: { authorization: { from } } })).toString("base64");
+    const ask = async (auth) => (await fetch(`http://127.0.0.1:${port}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "payment-signature": forged, ...(auth ? { authorization: auth } : {}) }, body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method: "tasks/get", params: { taskId: "f".repeat(48), _meta: CAPS } }) })).json();
+    const a = await ask("Bearer t");
+    const signed = seen.at(-1) || [];
+    ok(/not found/i.test(a.error?.message || "") && signed[0] === `credits:${K.keyId}` && signed.some((k) => k.startsWith("ip:")) && !signed.some((k) => k.startsWith("payer:")), `a signed-in tasks/get is counted under its balance's key and its address, never the payer a header names (${signed.join(" ")})`);
+    const n = seen.length;
+    const b = await ask(null);
+    const plain = seen.at(-1) || [];
+    ok(/not found/i.test(b.error?.message || "") && seen.length === n + 1 && plain[0]?.startsWith("ip:") && !plain.some((k) => k.startsWith("payer:") || k.startsWith("credits:")), `with no sign-in, its address only (${plain.join(" ")})`);
+  } finally { jobReadBudget.open = open0; }
+}
 {
   clock = 61 * 60_000;
   const r = await open(videoLink);

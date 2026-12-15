@@ -28,8 +28,8 @@ import { ASYNC_JOBS_PER_CLIENT } from "./async-jobs.js";
 import { CREDITS_JOB_LOOPBACK_EXTRA_MS } from "./run-limits.js";
 import { NOT_CHARGED, withoutChargeClaim } from "./not-charged.js";
 import { reserveJobResult, JOB_RESULT_BUSY_RETRY_SECONDS } from "./job-result-ceiling.js";
-import { jobReadBudget, readHold, jsonBytesOf, base64Layout, sendBase64Span, sendBytesSpan, JOB_READ_BUSY_RETRY_SECONDS } from "./job-read-budget.js";
-import { admissionCallerOf } from "./dispatch-caller.js";
+import { jobReadBudget, readHold, jsonBytesOf, base64Layout, sendBase64Span, sendBytesSpan, storeHintOf, provisionalBytesOf, JOB_READ_BUSY_RETRY_SECONDS } from "./job-read-budget.js";
+import { provenCallerKeysOf } from "./dispatch-caller.js";
 import { createHash } from "node:crypto";
 import { newRunKey, salesLedgerChargeOf, ORPHAN_LEDGER_UNLOADED, UNRETAINED } from "./mcp-tasks.js";
 import { openGrantHandle, openLoopbackCall, closeLoopbackCall, cutLoopbackCall, onceCallerDone } from "./mcp-loopback.js";
@@ -322,12 +322,15 @@ export function createCreditsJobs({ store, loopback, baseUrl, defOf = () => null
   // or charged by a read: the job was paid when it ran.
   async function withRecord(req, res, fn) {
     const id = String(req.params.id || "");
-    const hold = readHold(readBudget, { id: ID_RE.test(id) ? `credits-job:${id}` : null, who: admissionCallerOf(req) });
+    // The link is the credential: a page or file read proves only its
+    // address (src/dispatch-caller.js provenCallerKeysOf).
+    const hold = readHold(readBudget, { id: ID_RE.test(id) ? `credits-job:${id}` : null, who: provenCallerKeysOf(req) });
     try {
-      if (ID_RE.test(id) && !hold.grow(store().resultBytesHint?.(id))) return busy(res);
+      if (ID_RE.test(id) && !hold.reserve(storeHintOf(store(), id), provisionalBytesOf(store()))) return busy(res);
       let rec;
       try { rec = await hold.load(() => read(id)); } catch { return unread(res); }
-      if (rec && rec !== "expired" && rec.status === "completed" && !hold.grow(jsonBytesOf(rec.result), rec)) return busy(res);
+      const done = rec && rec !== "expired" && rec.status === "completed";
+      if (!hold.fit(done ? jsonBytesOf(rec.result) : 0, done ? rec : undefined)) return busy(res);
       return await fn(rec, hold);
     } finally { hold.release(); }
   }
@@ -401,7 +404,12 @@ export function createCreditsJobs({ store, loopback, baseUrl, defOf = () => null
     const rec = await read(id);
     return rec ? store().remove(id) : null;
   }
-  return { start, startedText, taskOf, urlOf, mount, remove, cancel: (id) => store().cancel(id) };
+  return {
+    start, startedText, taskOf, urlOf, mount, remove, cancel: (id) => store().cancel(id),
+    // What a connector read of a credits task reserves before it reads it (src/job-read-budget.js).
+    resultBytesHint: (id) => storeHintOf(store(), id),
+    get largestResultBytes() { return provisionalBytesOf(store()); },
+  };
 }
 
 // A text answer: a report's own prose with its sources, else the fields as they are.
