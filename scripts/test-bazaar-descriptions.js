@@ -312,6 +312,35 @@ ok(bazaarCapDescription("Series data. ?id=GDPC1&units=pc1. This product is not e
     ok(isExamplePointer(regrown.slim.output.example) && regrown.description === sentences && regrown.bytes <= budget,
       `budget: after the sample output gives way the description regrows into the room it left (${regrown.description.length} of ${sentences.length} chars)`);
   }
+  // The input side gives way before the description is cut, and the cut can
+  // free more room than the input needed (text-hygiene: a 499-character
+  // description cut at a sentence left its "text" field with no description).
+  // Once the description is cut and regrown, the input takes back what now
+  // fits; the description is never shortened for it and the budget holds.
+  {
+    const lead = "Cleans a raw text dump so an agent can read it: strips control characters, folds runs of spaces and blank lines, repairs common mojibake, normalizes quotes and dashes, and removes zero-width and bidi marks. It reports what it changed, field by field, so nothing is silently rewritten.";
+    const description = `${lead} Returns the cleaned text with counts per fix, the bytes before and after, and a list of the classes of change it made, in the order it made them, for a caller that keeps a record of every edit.`;
+    const fieldText = "The raw text dump to clean (max 500KB)";
+    const shaped = (field) => ({ input: { text: "Caf\u00c3\u00a9  menu" }, inputSchema: { type: "object", properties: { text: field }, required: ["text"] }, output: { type: "json", example: { text: "Cafe menu", fixes: { mojibake: 1 } } } });
+    const withField = shaped({ type: "string", description: fieldText });
+    const plainField = shaped({ type: "string" });
+    const bareBytes = JSON.stringify(declare(plainField)).length;
+    ok(description.length <= BAZAAR_DESCRIPTION_MAX && description.length > CHALLENGE_SHORT_DESCRIPTION_MAX, `restore: the shape's description is a full listing text over the short cut (${description.length} chars)`);
+    // Over by one byte with the field's description dropped: the description is cut, then regrows to its first sentences.
+    const max = bareBytes + description.length - 1;
+    const freed = fitChallenge(withField, description, declare, max);
+    const without = fitChallenge(plainField, description, declare, max);
+    ok(freed.slim.inputSchema.properties.text.description === fieldText && freed.trimmed.join() === "description" && freed.bytes <= max,
+      `restore: a description cut that frees room gives the field its description back, inside the budget (${freed.trimmed.join()}; ${freed.bytes} of ${max} bytes)`);
+    ok(freed.description === without.description && freed.description === lead,
+      `restore: the description is the one a listing with no field description gets, never shorter for the restore (${freed.description.length} chars)`);
+    // Control: the cut frees less room than the field's description needs, so it stays dropped.
+    const tight = bareBytes + lead.length + 20;
+    const kept = fitChallenge(withField, description, declare, tight);
+    const keptWithout = fitChallenge(plainField, description, declare, tight);
+    ok(!("description" in kept.slim.inputSchema.properties.text) && kept.trimmed.includes("input-descriptions") && kept.bytes <= tight && kept.description === keptWithout.description,
+      `restore: where giving it back would overflow, the field's description stays dropped and the description is unchanged (${kept.trimmed.join()}; ${kept.bytes} of ${tight} bytes)`);
+  }
   // A tool's own sample output can carry a "truncated" field (a paged list): it is still trimmed.
   const paged = { ...block, output: { type: "json", example: { truncated: true, results: Array.from({ length: 60 }, (_, i) => ({ id: i })) } } };
   ok(isExamplePointer(fitChallenge(paged, "short", declare, 200).slim.output.example), "budget: a sample output with its own truncated field is still replaced by the pointer");
