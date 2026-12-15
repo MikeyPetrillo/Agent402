@@ -53,7 +53,7 @@ async function shedRetryWaitMs(r) {
   let seconds = header != null && String(header).trim() !== "" ? Number(header) : NaN;
   if (!Number.isFinite(seconds)) {
     try {
-      const body = await jsonOf(typeof r.clone === "function" ? r.clone() : r);
+      const body = await (typeof r.clone === "function" ? r.clone() : r).json();
       seconds = Number(body && body.retryAfterSeconds);
     } catch { seconds = NaN; }
   }
