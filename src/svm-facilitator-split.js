@@ -28,6 +28,14 @@
 //     one of the boot-order facilitator's signers; otherwise every Solana
 //     offer names the boot-order facilitator, exactly as with the switch
 //     unset. It is read at boot and again on a timer;
+//   - an operator-tagged request (src/settle-preference.js, honored only with
+//     the operator token) whose preferred facilitator advertises exact on
+//     Solana is quoted that facilitator's fee payer by its own 402, so its
+//     paid retry names it: the split steps aside (no scope, no refusal) and
+//     the preferred facilitator verifies and settles it. Only a transaction
+//     naming one of that scope's own signers steps aside; an untagged payment
+//     naming the same fee payer is refused as before, and nothing here moves
+//     the share, the lists or their order;
 //   - a facilitator that refuses a payment before broadcasting it (a verify
 //     refusal, or a settle refusal that names no transaction) is avoided for
 //     that request identity's next quotes for REQUOTE_TTL_MS: the refusal
@@ -46,6 +54,7 @@ import { createHash } from "node:crypto";
 import { decodePaymentHeader } from "./payment-header.js";
 import { paymentHeaderOf } from "./payer.js";
 import { svmRequiredSigners } from "./svm-payer.js";
+import { honoredSvmFeePayers } from "./settle-preference.js";
 
 export const SOLANA_MAINNET = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp";
 export const SVM_FEE_PAYER_NOT_OFFERED = "fee_payer_not_offered";
@@ -192,9 +201,14 @@ export function createSvmFacilitatorSplit({ entries, share, network = SOLANA_MAI
   const ownerOf = (feePayer) => list.find((e) => e.everSigners.has(feePayer)) || null;
   // The facilitator a paid request goes to: a listed entry, BOOT_ORDER, or
   // null (not a Solana payment, unreadable, or a fee payer neither manages).
+  // A paid transaction naming a fee payer the honored preference scope's
+  // facilitator signs as (an operator-tagged run; empty for every other
+  // request) is that facilitator's to verify and settle, not the split's.
+  const preferredPayer = (feePayer) => honoredSvmFeePayers(network).has(feePayer);
   const handlerOf = (req) => {
     const { paid, feePayer } = svmFeePayerOfRequest(req, network);
     if (!paid || !feePayer) return null;
+    if (preferredPayer(feePayer)) return null;
     const owner = ownerOf(feePayer);
     if (owner && owner.state?.kind) return owner;
     return defaultSigners().has(feePayer) ? BOOT_ORDER : null;
@@ -288,6 +302,7 @@ export function createSvmFacilitatorSplit({ entries, share, network = SOLANA_MAI
       const { paid, feePayer } = svmFeePayerOfRequest(req, network);
       if (paid) {
         if (!feePayer) return null; // unreadable: the boot-order facilitator verifies (and refuses) it
+        if (preferredPayer(feePayer)) return null; // the tagged run's own 402 quoted it: its facilitator decides
         const owner = ownerOf(feePayer);
         if (owner && owner.state?.kind) return { entry: owner, feePayer };
         if (defaultSigners().has(feePayer)) return null;

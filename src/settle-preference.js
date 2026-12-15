@@ -135,6 +135,29 @@ export function installSettlePreference(server) {
   return server;
 }
 
+/**
+ * The Solana fee payers the honored preference scope's facilitator signs as,
+ * for `network` (exact, x402 v2): its kind's extra.feePayer and every signer
+ * its /supported publishes for the network (or "solana:*"). An empty set
+ * outside a scope, or when the preferred facilitator does not advertise exact
+ * on `network`. Read by the second-Solana-facilitator split
+ * (src/svm-facilitator-split.js), so a tagged request's paid retry, whose
+ * transaction names the fee payer its own 402 quoted, reaches the preferred
+ * facilitator instead of being refused as a fee payer the split does not
+ * manage. The scope is set only for an operator-authed request.
+ */
+export function honoredSvmFeePayers(network) {
+  const ctx = scope.getStore();
+  const out = new Set();
+  if (!ctx) return out;
+  const k = kindIn(ctx, 2, network, "exact");
+  if (!k) return out;
+  if (typeof k.extra?.feePayer === "string" && k.extra.feePayer) out.add(k.extra.feePayer);
+  const pub = ctx.supported?.signers && typeof ctx.supported.signers === "object" ? ctx.supported.signers : {};
+  for (const key of [network, "solana:*"]) for (const a of Array.isArray(pub[key]) ? pub[key] : []) if (typeof a === "string" && a) out.add(a);
+  return out;
+}
+
 /** For tests: run `fn` inside a preference scope built from a /supported answer. */
 export function runWithSettlePreference(pref, fn) {
   const kinds = Array.isArray(pref?.supported?.kinds) ? pref.supported.kinds : [];
