@@ -522,9 +522,11 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
   refuses the run on any other entry. It signs only an offer that pays the address the server
   publishes at `/.well-known/x402`, holds exactly one plain exact USDC accept on Base at the list
   price and asks ten minutes of validity or less; each signature is held to its listing's price
-  and the run to the listings' prices together. A dispatch buys its `slugs` input; the 1st and
-  15th run buys the plan's list only while the repo variable `BAZAAR_MCP_KEEPALIVE` is `on` (the
-  burner low-water mark counts the pass only then). The plan job holds no key and joins no
+  and the run to the listings' prices together. A dispatch buys its `slugs` input; the twice-daily
+  run (the feed drops a listing's row 17 to 20 hours after its last purchase; at most
+  `MCP_PASS_MAX_GAP_HOURS` apart, `scripts/test-mcp-listing-tools.js`) buys the plan's list only
+  while the repo variable `BAZAAR_MCP_KEEPALIVE` is `on` (the burner low-water mark counts one
+  day of passes, `MCP_PASSES_PER_DAY`, only then). The plan job holds no key and joins no
   concurrency group; only a run on main buys. One issue records the listings a pass did not buy
   and closes when a run buys them (`scripts/mcp-listings-issue.js`). The presence check reads the
   listings (`/mcp#<tool>`), names in its log each one that was listed and left, pages on one

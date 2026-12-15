@@ -46,7 +46,7 @@ import { buyMcpListing, askMcpOffer, signedPaymentProblems, X402_PAYMENT_META, X
 import { staleCandidates, buyMcpListings, buildPayClient, signedSpendBudget } from "./refresh-bazaar.js";
 import { decide, issueBody, mcpIssueBody, ISSUE_TITLE, MCP_ISSUE_TITLE, issueListedKeys, logLines, listingKeyOnHost, mcpCatalogRows, readListing, run as runPresence } from "./bazaar-presence.js";
 import { run as planRun, mcpPassRoutes, presenceCheckMicros, repeatUseCheckMicros, buyerJourneyMicros } from "./keepalive-plan.js";
-import { aboveCeilingRoutes, passMicros, burnerLowWaterUsd, microsToUsd } from "./lib/keepalive-plan.js";
+import { aboveCeilingRoutes, passMicros, burnerLowWaterUsd, microsToUsd, MCP_PASSES_PER_DAY, MCP_PASS_MAX_GAP_HOURS, cronMaxGapHours, cronStartsPerDay } from "./lib/keepalive-plan.js";
 import { runMcpValidation, mcpListingOfferProblems } from "./bazaar-validate.js";
 import { decide as decideIssue, issueBody as issueOf, recordedSlugs } from "./mcp-listings-issue.js";
 
@@ -506,12 +506,15 @@ const offerFor = (toolName, micros, over = {}) => ({
   const lowOff2 = [];
   await planRun(["low-water"], { env: { BAZAAR_MCP_KEEPALIVE: "off" }, log: (l) => lowOff2.push(l), err: () => {}, fetchPricing });
   ok(Number(lowOff[0]) === burnerLowWaterUsd(tail + presence + repeatUse) && lowOff2[0] === lowOff[0] && /BAZAAR_MCP_KEEPALIVE: \$\{\{ vars\.BAZAAR_MCP_KEEPALIVE \}\}/.test(read(".github/workflows/heartbeat.yml")), `with the scheduled pass off, the figure counts no MCP listings pass, and the heartbeat hands the switch to the plan (${lowOff[0]})`);
-  ok(Number(low[0]) === burnerLowWaterUsd(tail + 0.112 + presence + repeatUse) && tail === 0.85 && repeatUse > 0, `the burner low-water figure covers one pass above the ceiling and one MCP listings pass (${low[0]})`);
+  ok(Number(low[0]) === burnerLowWaterUsd(tail + MCP_PASSES_PER_DAY * 0.112 + presence + repeatUse) && tail === 0.85 && repeatUse > 0, `the burner low-water figure covers one pass above the ceiling and one day of MCP listings passes (${low[0]})`);
   const big = { endpoints: [...PRICING.endpoints.filter((e) => e.slug !== "weather-current"), { slug: "weather-current", method: "GET", path: "/api/weather-current", price: "$19.50" }, { slug: "pack", method: "POST", path: "/api/pack", price: "$0.60" }] };
   const lowBig = [];
   await planRun(["low-water"], { env: { BAZAAR_MCP_KEEPALIVE: "on" }, log: (l) => lowBig.push(l), err: () => {}, fetchPricing: async () => big });
   const tailBig = microsToUsd(passMicros(aboveCeilingRoutes(big))) + microsToUsd(presenceCheckMicros(big, {})) + repeatUse;
-  ok(Number(lowBig[0]) === burnerLowWaterUsd(tailBig + microsToUsd(passMicros(mcpPassRoutes(big)))) && Number(lowBig[0]) > burnerLowWaterUsd(tailBig), `a dearer MCP pass raises the figure (${lowBig[0]} over ${burnerLowWaterUsd(tailBig)})`);
+  ok(Number(lowBig[0]) === burnerLowWaterUsd(tailBig + MCP_PASSES_PER_DAY * microsToUsd(passMicros(mcpPassRoutes(big)))) && Number(lowBig[0]) > burnerLowWaterUsd(tailBig), `a dearer MCP pass raises the figure (${lowBig[0]} over ${burnerLowWaterUsd(tailBig)})`);
+  // Every scheduled pass in a day is counted, not one: the figure sits above
+  // what a single dear pass would ask (MCP_PASSES_PER_DAY is pinned to the cron below).
+  ok(MCP_PASSES_PER_DAY >= 2 && Number(lowBig[0]) > burnerLowWaterUsd(tailBig + microsToUsd(passMicros(mcpPassRoutes(big)))), `the figure counts a day of MCP passes, above one pass (${lowBig[0]})`);
   const lowBigOff = [];
   await planRun(["low-water"], { env: { BAZAAR_MCP_KEEPALIVE: "" }, log: (l) => lowBigOff.push(l), err: () => {}, fetchPricing: async () => big });
   ok(Number(lowBigOff[0]) === burnerLowWaterUsd(tailBig) && Number(lowBigOff[0]) < Number(lowBig[0]), `and with the scheduled pass off that dearer MCP pass is not counted (${lowBigOff[0]} under ${lowBig[0]})`);
@@ -713,7 +716,7 @@ try {
   const buy = (buyJob.steps || []).find((s) => /refresh-bazaar\.js/.test(String(s.run || ""))) || {};
   const install = (buyJob.steps || []).find((s) => /npm ci/.test(String(s.run || ""))) || {};
   const report = (reportJob.steps || []).find((s) => /mcp-listings-issue\.js/.test(String(s.run || ""))) || {};
-  ok(wf.on?.workflow_dispatch?.inputs?.slugs?.default === "" && (wf.on?.schedule || []).length === 1, "the workflow is dispatched with an explicit slug list (empty by default) and scheduled once");
+  ok(wf.on?.workflow_dispatch?.inputs?.slugs?.default === "" && (wf.on?.schedule || []).length >= 1, "the workflow is dispatched with an explicit slug list (empty by default) and scheduled");
   // The group is taken by the buying job alone, after the plan decided there is something to buy.
   ok(!wf.concurrency && !planJob.concurrency && !reportJob.concurrency && buyJob.concurrency?.group === load(read(".github/workflows/bazaar-keepalive-tail.yml")).concurrency?.group && buyJob.concurrency?.["cancel-in-progress"] === false,
     "only the buy job joins the keep-alive passes' concurrency group: a run that buys nothing never takes a place in it");
@@ -736,7 +739,16 @@ try {
   // The presence check waits for this pass as it does for the others.
   const presence = read(".github/workflows/bazaar-presence.yml");
   ok((presence.match(/for WF in bazaar-keepalive\.yml bazaar-keepalive-tail\.yml bazaar-mcp-listings\.yml; do/g) || []).length === 2, "the presence check's busy and hold reads both know this workflow");
-  ok(!/removes a resource|30-day (removal|rule)/i.test(src) && /observed to leave the Bazaar listing after about 30 days/.test(src), "it states the 30-day behavior as observed");
+  ok(!/removes a resource|30-day (removal|rule)/i.test(src) && /observed to leave the Bazaar listing 17 to 20 hours after its last\s+# settlement/.test(src), "it states the feed's row lifetime as observed");
+  // The schedule outruns the feed: a listing's row was observed to leave 17 to
+  // 20 hours after its last purchase, so no two scheduled starts are more than
+  // MCP_PASS_MAX_GAP_HOURS apart (room under 17 hours for a late start), on
+  // every day of the month. The low-water mark counts exactly the starts a day.
+  const crons = (wf.on?.schedule || []).map((x) => x.cron);
+  ok(MCP_PASS_MAX_GAP_HOURS < 17 && cronMaxGapHours(crons) <= MCP_PASS_MAX_GAP_HOURS, `the scheduled pass runs at most ${MCP_PASS_MAX_GAP_HOURS} hours apart, every day (${crons.join(" | ")}: ${cronMaxGapHours(crons)} h)`);
+  ok(cronMaxGapHours(["23 15 1,15 * *"]) > 24 * 13 && cronMaxGapHours(["23 15 * * *"]) === 24 && cronMaxGapHours(["23 15 * * 1-5"]) === 72 && cronMaxGapHours(["23 3,15 * * *"]) === 12 && cronMaxGapHours(["23 3 * * *", "23 15 * * *"]) === 12 && cronMaxGapHours(["0 */6 * * *"]) === 6,
+    "control: the gap reader fails the twice-monthly, the once-daily and the weekdays-only schedules and passes twice daily, in one cron or two");
+  ok(cronStartsPerDay(crons) === MCP_PASSES_PER_DAY && cronStartsPerDay(["23 3,15 * * *"]) === 2 && cronStartsPerDay(["23 15 * * *"]) === 1, `the low-water mark's passes a day are the cron's (${cronStartsPerDay(crons)} = ${MCP_PASSES_PER_DAY})`);
 
   // The plan step as written, against a stub catalog: dispatches and schedules.
   const stub = createServer((req, res) => { const body = req.url === "/api/pricing" ? PRICING : req.url === "/openapi.json" ? SPEC : null; res.writeHead(body ? 200 : 404, { "Content-Type": "application/json" }); res.end(JSON.stringify(body || {})); });

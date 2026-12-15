@@ -120,6 +120,13 @@ const ENTRIES = [
   },
   {
     date: "2026-12-15",
+    title: "MCP listings pass",
+    items: [
+      "Operations: The scheduled purchase that keeps the hosted connector's MCP tool listings in the discovery listing runs twice a day, so a listing no longer leaves it between passes.",
+    ],
+  },
+  {
+    date: "2026-12-15",
     title: "Gateway model changes",
     items: [
       "Gateway: `gemini-4-argon` is now served by `gemini-4-neon`.",

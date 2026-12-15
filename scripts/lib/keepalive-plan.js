@@ -12,8 +12,9 @@
 //     (scripts/keepalive-plan.js changed, from deploy.yml), same exempt kinds;
 //   - the presence check's buys of a route that left the listing
 //     (scripts/bazaar-presence.js), under the presence caps below;
-//   - the heartbeat's burner low-water mark, one above-ceiling pass and one
-//     presence check's most plus a margin (burnerLowWaterUsd).
+//   - the heartbeat's burner low-water mark, one above-ceiling pass, one
+//     day of MCP listings passes (MCP_PASSES_PER_DAY) and one presence
+//     check's most plus a margin (burnerLowWaterUsd).
 //
 // Money is counted in integer micro-USD: a sum of float dollars drifts.
 import { hasLastingEffect } from "../../src/lasting-effect-slugs.js";
@@ -288,6 +289,71 @@ export const REPEAT_USE_RUN_MAX_USD = 0.25;
  *  this default; repo variable BUYER_JOURNEY_MAX_USD): the most one run signs
  *  with the burner, counted in the burner's low-water mark. */
 export const BUYER_JOURNEY_RUN_MAX_USD = 0.03;
+
+/** The scheduled MCP listings passes a day (bazaar-mcp-listings.yml's cron,
+ *  held equal to it by scripts/test-mcp-listing-tools.js). The Bazaar feed has
+ *  been observed to drop an MCP listing row 17 to 20 hours after its last
+ *  purchase, so the pass runs more often than that; the burner low-water mark
+ *  counts one day of these passes while BAZAAR_MCP_KEEPALIVE is on. */
+export const MCP_PASSES_PER_DAY = 2;
+
+/** The longest wait, in hours, the scheduled MCP pass may leave between two
+ *  starts: under the feed's observed 17-hour shortest row lifetime, with room
+ *  for a scheduled start GitHub delivers late. */
+export const MCP_PASS_MAX_GAP_HOURS = 12;
+
+function cronField(field, min, max) {
+  const set = new Set();
+  for (const part of String(field).split(",")) {
+    const m = /^(\*|\d+(?:-\d+)?)(?:\/(\d+))?$/.exec(part);
+    if (!m) throw new Error(`cron field not read: ${part}`);
+    const step = m[2] ? Number(m[2]) : 1;
+    let lo = min, hi = max;
+    if (m[1] !== "*") {
+      const r = m[1].split("-").map(Number);
+      lo = r[0];
+      hi = r.length > 1 ? r[1] : step > 1 ? max : r[0];
+    }
+    if (!(step >= 1) || lo < min || hi > max || lo > hi) throw new Error(`cron field out of range: ${part}`);
+    for (let v = lo; v <= hi; v += step) set.add(v);
+  }
+  return set;
+}
+
+/** The scheduled starts of a GitHub Actions cron list (5-field, UTC) from
+ *  `fromMs` for `days` days, in epoch ms, sorted. Day-of-month and day-of-week
+ *  combine as cron does: either one matches when both are restricted. */
+export function cronStarts(crons, { fromMs = Date.UTC(2027, 0, 1), days = 62 } = {}) {
+  const out = [];
+  for (const expr of [].concat(crons || [])) {
+    const f = String(expr).trim().split(/\s+/);
+    if (f.length !== 5) throw new Error(`cron must have 5 fields: ${expr}`);
+    const [mins, hours, doms, months, dows] = [cronField(f[0], 0, 59), cronField(f[1], 0, 23), cronField(f[2], 1, 31), cronField(f[3], 1, 12), cronField(f[4].replace(/7/g, "0"), 0, 6)];
+    const domR = f[2] !== "*", dowR = f[4] !== "*";
+    for (let d = 0; d < days; d++) {
+      const day = new Date(fromMs + d * 86_400_000);
+      if (!months.has(day.getUTCMonth() + 1)) continue;
+      const dom = doms.has(day.getUTCDate()), dow = dows.has(day.getUTCDay());
+      if (!(domR && dowR ? dom || dow : dom && dow)) continue;
+      for (const h of hours) for (const m of mins) out.push(Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate(), h, m));
+    }
+  }
+  return [...new Set(out)].sort((a, b) => a - b);
+}
+
+/** The longest gap, in hours, between consecutive scheduled starts of a cron
+ *  list over `days` days (Infinity with fewer than two starts). */
+export function cronMaxGapHours(crons, opts = {}) {
+  const t = cronStarts(crons, opts);
+  if (t.length < 2) return Infinity;
+  let gap = 0;
+  for (let i = 1; i < t.length; i++) gap = Math.max(gap, t[i] - t[i - 1]);
+  return gap / 3_600_000;
+}
+
+/** The scheduled starts of a cron list on one ordinary day (2027-01-04, a
+ *  Monday), the count the low-water mark is held to. */
+export const cronStartsPerDay = (crons) => cronStarts(crons, { fromMs: Date.UTC(2027, 0, 4), days: 1 }).length;
 
 /** A cap as given (a repo variable's text), or `fallback` when it is unset or
  *  empty. Anything else is kept as given, so a cap that is not a positive

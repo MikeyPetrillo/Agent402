@@ -3,9 +3,10 @@
 # The connector's fixed-price flagship tools are listed on the Bazaar as MCP
 # tools beside their HTTP routes (scripts/lib/mcp-listings.js). A listing is
 # minted and refreshed only by a payment made through the connector's x402 MCP
-# transport, so the HTTP keep-alive passes do not reach it. Listings have been
-# observed to leave the Bazaar listing after about 30 days without a
-# settlement; the purpose of this pass is to keep those tools listed.
+# transport, so the HTTP keep-alive passes do not reach it. A listing's row
+# has been observed to leave the Bazaar listing 17 to 20 hours after its last
+# settlement; the purpose of this pass is to keep those tools listed, so it
+# runs twice a day.
 #
 # Two ways in, both through scripts/refresh-bazaar.js MODE=mcp, which takes an
 # explicit slug list, refuses the whole run on any entry that is not an MCP
@@ -16,7 +17,7 @@
 #              or by tool name (pdf.markdown); an empty one buys nothing.
 #              The retired listings (web.search, web.news, web.answer; a
 #              flagship change) name no listing and refuse the list.
-#   schedule   the 1st and 15th, only while the repo variable
+#   schedule   twice a day, only while the repo variable
 #              BAZAAR_MCP_KEEPALIVE is "on"; the list is the plan's
 #              (scripts/keepalive-plan.js mcp: every MCP tool listing live in
 #              the catalog, exempt kinds left out).
@@ -28,9 +29,15 @@ name: Bazaar MCP tool listings
 
 on:
   schedule:
-    # 1st and 15th, 15:23 UTC: after the pass above the ceiling (14:41), which
-    # shares the buy job's concurrency group and the burner.
-    - cron: "23 15 1,15 * *"
+    # Twice a day, 03:23 and 15:23 UTC, at most 12 hours apart
+    # (MCP_PASS_MAX_GAP_HOURS, scripts/lib/keepalive-plan.js): under the
+    # feed's observed 17-hour row lifetime with room for a late start. Clear
+    # of the other passes that share the buy job's concurrency group and the
+    # burner: the Tuesday (04:17) and daily (05:37) keep-alive passes, the
+    # pass above the ceiling (14:41 on the 1st and 15th), the presence check
+    # (02:11 and every four hours) and the buyer journey (Wednesdays 17:07).
+    # MCP_PASSES_PER_DAY there is held to this cron's starts a day.
+    - cron: "23 3,15 * * *"
   workflow_dispatch:
     inputs:
       slugs:
