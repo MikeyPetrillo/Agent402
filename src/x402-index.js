@@ -328,6 +328,7 @@ import { routeTiebreakLabels } from "./route-order.js";
 import { routeExcludedCategory } from "./route-category.js";
 import { withoutAttributions } from "./data-attribution.js";
 import { servedSellerName } from "./mpp-seller-screen.js";
+import { keyMemo, keySet } from "./key-memo.js";
 import { networkIdOk, addSellerProvided, screenSellerUrlForServe, LISTING_NAME_MAX, LISTING_DESCRIPTION_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding as listingFieldsFindingOnce, listingRowFields, rowInstructionTexts, rowInstructionFields, rowFieldsInstruct, servedFieldsReadAsInstruction, fieldInstructs, identifierText, sellerProvided, sellerProvidedScreened, EMPTY_SELLER_PROVIDED, warmListingScreens, neutralToolName as neutralToolNameOnce, neutralPath as neutralPathOnce, sellerHostLabel, verifiedOriginOf, servedListingVerdict, verdictKept, ROW_PLAIN, LISTING_SLUG_MAX, cleaningJoins } from "./listing-text.js";
 import { looksLikeListingInjection, matchesInjectionPhrase, listingInjectionFinding, descriptiveSentences } from "./listing-screen.js";
 import { setFullDescriptionResolver } from "./router-envelope.js";
@@ -6025,10 +6026,12 @@ const CONTRACT_FIELD_NAMES = ["requestContract", "responseContract"];
 // documentation link (only the seller's own operation names one).
 const REGISTRY_DROPPED_FIELDS = [...CONTRACT_FIELD_NAMES, "sellerDocsUrl"];
 // Does copying this row need the slow path: a dropped field of its own to
-// leave out, or a symbol key a spread would carry?
+// leave out, or a symbol key a spread would carry (an enumerable one; a memo
+// kept on the row by src/key-memo.js is not enumerable and is never copied)?
 function needsFieldByFieldCopy(row) {
   for (const name of REGISTRY_DROPPED_FIELDS) if (Object.hasOwn(row, name)) return true;
-  return Object.getOwnPropertySymbols(row).length > 0;
+  for (const sym of Object.getOwnPropertySymbols(row)) if (Object.prototype.propertyIsEnumerable.call(row, sym)) return true;
+  return false;
 }
 /** A fresh copy of a registry row without its contract fields, whose values
  *  are never read (a getter there does not run). The common row is copied in
@@ -9029,13 +9032,13 @@ function oncePerCrawl() {
 // listing, an unscheduled read (a registration), an entry stored by anything
 // but such a derivation, or probes that changed a row are derived in full.
 // Keyed by the entry object, so any other store of the origin ends it.
-const derivedFrom = new WeakMap(); // entry -> { manifestHash, openapiKey, registryHash, x402Listed, hintMs, examples, reusable }
+const derivedFrom = keyMemo("derivedFrom"); // entry -> { manifestHash, openapiKey, registryHash, x402Listed, hintMs, examples, reusable }
 const crawlDerivations = { derived: 0, reused: 0, parses: 0, operationsTooLarge: 0 };
 /** Counts of document derivations run and passed over, and document parses. */
 export function crawlDerivationStats() { return { ...crawlDerivations }; }
 // The registry rows' hash, per list object (a registry pass swaps in new
 // lists, so a list is hashed once per pass at most).
-const registryRowsHashes = new WeakMap();
+const registryRowsHashes = keyMemo("registryRowsHashes");
 function* registryRowsHashSteps(rows) {
   const h = createHash("sha256");
   for (let i = 0; i < rows.length; i++) {
@@ -9977,11 +9980,13 @@ function isRoutable(entry) {
 // CPU profile put 8 s of the first 75 s in exactServiceKey() alone - a
 // JSON.stringify of every tool of every seller, per query, on a free public
 // surface (/api/route measured 1.1 s cold on prod). Cache entries are
-// replaced, never mutated, when a seller is re-crawled, so a WeakMap keyed by
-// the entry object is exact with no invalidation: a fresh entry is a fresh
-// key, and a dropped entry's memo goes with it.
-const slugSetMemo = new WeakMap();
-const serviceKeyMemo = new WeakMap();
+// replaced, never mutated, when a seller is re-crawled, so a memo kept on the
+// entry object is exact with no invalidation: a fresh entry is a fresh key,
+// and a dropped entry's memo goes with it. Kept on the entry itself
+// (src/key-memo.js), never in a WeakMap: an ephemeron per entry and per row
+// is settled inside the full collection's pause.
+const slugSetMemo = keyMemo("slugSetMemo");
+const serviceKeyMemo = keyMemo("serviceKeyMemo");
 // [network, addresses] pairs for the service key: networks in locale order,
 // each network's addresses as lower-case text in plain sort order.
 const byLocale = (a, b) => a.localeCompare(b);
@@ -10182,7 +10187,7 @@ function* stableSortSteps(arr, cmp) {
 }
 // Prime one entry's key before `until`: true once it is memoized, false when
 // time ran out (the build resumes on the next call).
-const serviceKeyBuilds = new WeakMap(); // entry -> its key build in progress
+const serviceKeyBuilds = keyMemo("serviceKeyBuilds"); // entry -> its key build in progress
 function primeServiceKey(v, until = Infinity, origin = null) {
   if (!v || typeof v !== "object" || serviceKeyMemo.has(v)) return true;
   let gen = serviceKeyBuilds.get(v);
@@ -10421,14 +10426,14 @@ export function listingEnvelope(served, sellerName = null) {
 export { servedSellerName };
 
 // Serve-time screens run once per stored object, not once per request. The
-// result is kept in a WeakMap keyed on the object the text was read from (a
+// result is kept on the object the text was read from (src/key-memo.js; a
 // crawled tool row, a cache entry, a snapshot row), so it is released with
 // that object when the cache or snapshot replaces it. The inputs ride with
 // the result and are compared by identity on every read (array inputs element
 // by element), so a row edited in place is screened again, never served stale.
 // Each object holds one result per named slot, so two callers that read the
 // same object with different inputs never evict each other.
-const serveScreenMemo = new WeakMap();
+const serveScreenMemo = keyMemo("serveScreenMemo");
 let serveScreenRuns = 0;
 const sameServeInput = (a, b) => {
   if (a === b) return true;
@@ -10471,8 +10476,10 @@ export function _serveScreenRunsForTest() { return serveScreenRuns; }
 /** `screenListingForServe` for one crawled tool row, memoized on the row. The
  *  directory build calls this for every row, so its inputs are compared field
  *  by field with no allocation on a hit (same rule as memoServeScreen). The
- *  visible category is the one we assign (classifyEcosystemCategory). */
-const toolScreenMemo = new WeakMap();
+ *  visible category is the one we assign (classifyEcosystemCategory). Kept
+ *  on the row (src/key-memo.js): a WeakMap entry per row was an ephemeron
+ *  the full collection's pause had to settle. */
+const toolScreenMemo = keyMemo("toolScreen");
 function screenToolForServe(t, category, fallbackName) {
   if (!t || typeof t !== "object") return memoServeScreen(null, "listing", [], () => screenListingForServe({}, { fallbackName }));
   const name = t.name, description = t.description, tags = t.tags, slug = t.slug ?? null, route = t.route ?? null, method = t.method ?? null;
@@ -10492,7 +10499,7 @@ function screenToolForServe(t, category, fallbackName) {
  *  carries only its descriptive sentences. Null for our own rows, a flagged
  *  listing or a row the cache no longer holds. One Map per tool list, built
  *  once, so a lookup is a key read. */
-const routeToolsMemo = new WeakMap();
+const routeToolsMemo = keyMemo("routeToolsMemo");
 setFullDescriptionResolver((row) => listedDescriptionFor(row));
 export function listedDescriptionFor(row) {
   if (!row || typeof row !== "object" || row.ours === true || typeof row.seller !== "string" || typeof row.route !== "string") return null;
@@ -12947,7 +12954,7 @@ const MAX_TOOLS_PER_SELLER_PER_CATEGORY = 50;
 // One crawl entry's tool count per category. Classifying is the expensive part
 // (every tool's text against every rule), and an entry's tools change only when
 // the crawler replaces the entry object, so the counts are kept per object.
-const entryCategories = new WeakMap();
+const entryCategories = keyMemo("entryCategories");
 function entryCategoryCounts(v) {
   let perCat = entryCategories.get(v);
   if (perCat) return perCat;
@@ -13267,7 +13274,7 @@ export function _resetSellerLookupForTest() { sellerLookupIdx = null; }
 // the crawler replaces an entry object rather than editing it, so the row is
 // kept per entry: a rebuild projects only the sellers re-crawled since the
 // last one (the projection walks every tool's payTo).
-const routableRowByEntry = new WeakMap(); // entry -> { origin, row }
+const routableRowByEntry = keyMemo("routableRowByEntry"); // entry -> { origin, row }
 let routableRowBuilds = 0;
 /** How many seller summary rows have been projected (a rebuild over unchanged entries projects none). */
 export function _routableRowBuildsForTest() { return routableRowBuilds; }
@@ -14246,7 +14253,7 @@ export function resolveNetworkParam(v) {
 // like the alias derivations above: entries and their tool objects are
 // replaced on re-crawl, never mutated. What was tens of thousands of spread
 // copies, regex passes and price parses per query is now a lookup.
-const remotePoolMemo = new WeakMap(); // entry -> decorated paid tools
+const remotePoolMemo = keyMemo("remotePoolMemo"); // entry -> decorated paid tools
 // Per-tool records live on the tool object under non-enumerable symbol keys
 // (never serialized, never copied by a spread) rather than in WeakMaps keyed
 // by 100k+ tools: V8 marks WeakMap entries as ephemerons, which lengthened
@@ -14424,7 +14431,7 @@ function keepUnchangedRows(prev, v) {
 // object, so a kept copy's inherited networks and domains are the values the
 // fresh copy carries. Nothing is written on the crawled rows themselves.
 const decoratedByOrigin = new Map(); // origin -> { c, pool }
-const poolCtx = new WeakMap(); // decorated pool -> the context it was decorated with (one per entry)
+const poolCtx = keyMemo("poolCtx"); // decorated pool -> the context it was decorated with (one per entry)
 function sameDecorationCtx(a, b) {
   return a.home === b.home && a.name === b.name && Object.is(a.health, b.health) && a.hasDomains === b.hasDomains
     && sameValue(a.sellerNets, b.sellerNets) && sameValue(a.sellerDomains, b.sellerDomains);
@@ -14506,7 +14513,7 @@ function decorateRow(t, c) {
 // the next call resumes). One 80,000-row seller decorated in one pass held
 // the loop 33 ms locally and 185 ms on a CI runner (2026-10-02); the index
 // slices call this so the decoration is cut into slices too.
-const decoratePartial = new WeakMap();
+const decoratePartial = keyMemo("decoratePartial");
 function decorateRemoteToolsStep(v, until = Infinity, origin = null) {
   const memo = remotePoolMemo.get(v);
   if (memo) {
@@ -14628,7 +14635,7 @@ const injectionTextsOf = (t) => rowInstructionTexts(t);
 // INDEX_INJECTION_OFFLOAD=off screens every row inline as before.
 const INJECTION_OFFLOAD_TEXT_MAX = 8000;
 const injectionOffloadOn = () => String(process.env.INDEX_INJECTION_OFFLOAD || "").trim().toLowerCase() !== "off";
-const prescreenedEntries = new WeakSet();
+const prescreenedEntries = keySet("prescreenedEntries");
 const injectionOffloadStats = { entries: 0, rowsSent: 0, seeded: 0, calls: 0, refused: 0 };
 /** Test hook: the injection offload's counts. */
 export function _injectionOffloadStatsForTest() { return { ...injectionOffloadStats }; }
@@ -14786,7 +14793,7 @@ function excludedCategoryKept(t) {
 const BROKEN_LISTINGS_MAX = 500;
 const brokenListings = new Map(); // origin -> { count, lastAt, lastMessage }
 let brokenListingsTotal = 0, brokenListingsOverflow = 0;
-const brokenEntries = new WeakSet(); // entries whose indexing threw; skipped until replaced
+const brokenEntries = keySet("brokenEntries"); // entries whose indexing threw; skipped until replaced
 // Read inside a catch, so they never throw themselves.
 const entryOriginOf = (v) => { try { const s = Array.isArray(v?.tools) ? v.tools[0]?.seller : null; return typeof s === "string" && s ? s : null; } catch { return null; } };
 // A broken row is counted under its ENTRY's origin (the cache key), never the
@@ -15226,7 +15233,7 @@ const ROUTE_INDEX_REBUILD_STALE_SHARE = 0.15;
 const ROUTE_INDEX_TERM_CACHE_MAX = 4096;
 const routeIdx = {
   postings: new Map(), // token -> PostingList of row ids (decorated remote pool objects, through rowIds.table)
-  indexed: new WeakSet(), // entries whose pool is in `postings`
+  indexed: keySet("routeIndexed"), // entries whose pool is in `postings` (kept on the entry, src/key-memo.js)
   indexedTools: 0, // rows counted under an entry in rowsOf (live and stale)
   staleTools: 0, // of those, rows counted under a replaced or deleted entry
   pending: new Map(), // origin -> entry awaiting indexing
@@ -15330,7 +15337,7 @@ function routeIndexScheduleDrain() {
 function routeIndexReset() {
   routeIdx.postings = new Map();
   rowIdsReset();
-  routeIdx.indexed = new WeakSet();
+  routeIdx.indexed.clear();
   routeIdx.indexedTools = 0;
   routeIdx.staleTools = 0;
   routeIdx.pending.clear();
@@ -15951,10 +15958,12 @@ export function _setRouteQueryFaultForTest(err) { routeQueryFaultForTest = err |
 // Whether a row is NAMED for a capability gap (its slug or name), read once
 // per row record and gap: a record's slug and name never change, and a gap
 // query otherwise re-reads every scored row on each pass.
-const gapNamedMemo = new Map(); // gap id -> WeakMap(row record -> boolean)
+// Kept on the row record (src/key-memo.js), one hidden property per gap: the
+// gaps are a fixed named list, and a weak table per gap held every row scored.
+const gapNamedMemo = new Map(); // gap id -> keyMemo(row record -> boolean)
 function rowNamedForGap(gap, t) {
   let memo = gapNamedMemo.get(gap.id);
-  if (!memo) gapNamedMemo.set(gap.id, (memo = new WeakMap()));
+  if (!memo) gapNamedMemo.set(gap.id, (memo = keyMemo(`gapNamed:${gap.id}`)));
   let v = memo.get(t);
   if (v === undefined) { v = gapNamedBy(gap, t.slug, t.name); memo.set(t, v); }
   return v;

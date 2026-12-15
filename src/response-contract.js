@@ -23,6 +23,7 @@
 // wrong. The bound is depth and breadth alone.
 import { storableName, storableBodyPath } from "./field-name.js";
 import { sellerProvided } from "./listing-text.js";
+import { keyMemo } from "./key-memo.js";
 
 export const UNSUPPORTED = new Set([
   "$ref", "$dynamicRef", "allOf", "anyOf", "oneOf", "not",
@@ -164,11 +165,14 @@ export function packResponseContract(c) {
 // charset again on the way out (a row an earlier build stored was written
 // before the rule), once per tuple. A tuple is never changed in place (a
 // re-crawl stores a new one), and the served object is shared, so it is
-// read-only.
-const UNPACKED = new WeakMap();
+// read-only. Kept on the tuple itself (src/key-memo.js), not in a WeakMap:
+// an ephemeron per row lengthened every full collection's pause.
+const UNPACKED = keyMemo("responseContract.unpacked");
 // Every stored path per tuple, for this server's own delivery checks
-// (responseContractPathsOf); never served.
-const ALL_PATHS = new WeakMap();
+// (responseContractPathsOf); never served. On the tuple too.
+const ALL_PATHS = keyMemo("responseContract.allPaths");
+/** Test figure: tuples whose memo could not be kept on the tuple. */
+export function _keyMemoFallbacksForTest() { return UNPACKED.fallbacks + ALL_PATHS.fallbacks; }
 /** Rehydrate for a public projection. Anything unrecognised reads as absent
  *  rather than throwing: a stale cache entry must not break a listing. */
 export function unpackResponseContract(t) {
