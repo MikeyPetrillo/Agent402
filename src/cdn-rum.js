@@ -44,18 +44,6 @@ export function cdnRumToken(env = process.env) {
 /** Whether the page-speed beacon is on (a valid site token is set). */
 export const cdnRumOn = (env = process.env) => cdnRumToken(env) !== "";
 
-/** The day /dpa's sub-processor table gained the beacon's row (src/trust-page.js):
- *  the page's "last updated" date while the beacon is on, the way a switched
- *  addition moves it (src/form-inbox-copy.js withFormInboxDate). */
-export const CDN_RUM_DPA_DATE = "2026-12-15";
-const DATE_LINE = /last updated (\d{4}-\d{2}-\d{2})\./;
-/** `html` with its "last updated" date moved to CDN_RUM_DPA_DATE while the
- *  beacon is on and that date is later than the printed one (never ahead of today). */
-export function withPageSpeedDate(html, { env = process.env, today = new Date().toISOString().slice(0, 10) } = {}) {
-  if (!cdnRumOn(env)) return String(html);
-  return String(html).replace(DATE_LINE, (m, own) => `last updated ${CDN_RUM_DPA_DATE > own && CDN_RUM_DPA_DATE <= today ? CDN_RUM_DPA_DATE : own}.`);
-}
-
 /**
  * Whether a visitor whose request carried this CDN country header may load
  * the beacon: a named country outside the asked-first region only.

@@ -47,8 +47,9 @@ ok(!/href="\/status"/.test(html.slice(html.indexOf("Our commitments"), html.inde
 ok(text.includes(`after ${backupKeepDays()} days`), "the backup period is read from src/backup.js");
 {
   const rows = [...doc.querySelectorAll(".dp-table tbody tr")].map((tr) => [...tr.children].map((td) => td.textContent));
-  const want = [...trustSubprocessors(), D.DPA_MAILBOX_ROW];
-  ok(rows.length === want.length && want.every((s, i) => rows[i][0] === s.category && rows[i][1] === s.name && rows[i][2] === s.gets), `the sub-processor table is the /trust table plus the mailbox (${rows.length} rows)`);
+  const want = [...trustSubprocessors().filter((s) => s.controllerOnly !== true), D.DPA_MAILBOX_ROW];
+  ok(rows.length === want.length && want.every((s, i) => rows[i][0] === s.category && rows[i][1] === s.name && rows[i][2] === s.gets), `the sub-processor table is the /trust table, less the rows where we are the controller, plus the mailbox (${rows.length} rows)`);
+  ok(JSON.stringify(D.dpaSubprocessors()) === JSON.stringify(want), "the page's table is dpaSubprocessors(), the list the date pin reads");
   ok(rows.some((r) => r[1] === "Zoho Mail"), "the mailbox that receives requests is listed");
 }
 ok(!/—/.test(text) && !/never use it to train a model[^.]*—/.test(text), "no em dash");
@@ -77,6 +78,23 @@ ok(!/#[0-9a-fA-F]{3,6}\b/.test(readFileSync(new URL("../src/dpa.js", import.meta
   const server = serverSource();
   ok(/const OP_SESSION_IDLE_MS = opSessionIdleMs\(\);/.test(server) && /import \{ OP_SESSION_TTL_MS, opSessionIdleMs \} from "\.\/operator-session-limits\.js";/.test(server), "the server enforces the same session limits the page states");
   ok(/app\.get\("\/dpa", \(_req, res\) => htmlCache\(res, 300, 900\)\.send\(dpaPage\(BASE_URL\)\)\);/.test(server), "served at /dpa, cached like the legal pages");
+}
+
+// The page-speed beacon measures visits to our own site, where we are the
+// controller (section 1): with its token set it is a row on /trust and never
+// a sub-processor here, and the addendum's text and date do not change.
+{
+  const { trustPage } = await import("../src/trust-page.js");
+  const saved = process.env.CF_WEB_ANALYTICS_TOKEN;
+  const off = D.dpaPage(B);
+  process.env.CF_WEB_ANALYTICS_TOKEN = "f".repeat(32);
+  const onTrust = trustPage(B), onDpa = D.dpaPage(B);
+  const row = trustSubprocessors().find((s) => s.name === "Cloudflare Web Analytics");
+  if (saved === undefined) delete process.env.CF_WEB_ANALYTICS_TOKEN; else process.env.CF_WEB_ANALYTICS_TOKEN = saved;
+  ok(Boolean(row) && row.controllerOnly === true && onTrust.includes("Cloudflare Web Analytics"), "control: with the beacon's token set, /trust lists it, marked as ours to control");
+  // The page body, not the shell: the shell carries the beacon's own loader.
+  const main = (h) => new JSDOM(h).window.document.querySelector("main").textContent;
+  ok(!main(onDpa).includes("Cloudflare Web Analytics") && main(onDpa) === main(off) && !D.dpaSubprocessors().some((s) => s.controllerOnly), "with the beacon's token set, /dpa does not list it and its text and date are unchanged");
 }
 
 console.log(`\ntest-dpa-page: ${pass} passed, ${fail} failed`);

@@ -140,8 +140,8 @@ ok(subs.some((s) => s.name === "Cloudflare") && /Cloudflare[\s\S]{0,200}IP addre
   ok(!direct(), "control: the row leaves with the switch");
 }
 {
-  // The page-speed beacon: a row on /trust and /dpa exactly while a valid site
-  // token turns it on (src/cdn-rum.js cdnRumOn), as /privacy describes it.
+  // The page-speed beacon: a row on /trust exactly while a valid site token
+  // turns it on (src/cdn-rum.js cdnRumOn), as /privacy describes it.
   const { dpaPage } = await import("../src/dpa.js");
   const saved = process.env.CF_WEB_ANALYTICS_TOKEN;
   const rum = () => trustSubprocessors().find((s) => s.name === "Cloudflare Web Analytics");
@@ -154,7 +154,10 @@ ok(subs.some((s) => s.name === "Cloudflare") && /Cloudflare[\s\S]{0,200}IP addre
   process.env.CF_WEB_ANALYTICS_TOKEN = "f".repeat(32);
   {
     const row = rum(), { p, t, d } = pages();
-    ok(Boolean(row) && t.includes(row.name) && t.includes(row.category) && d.includes(row.name) && p.includes(row.name) && srcAll.includes(CALL_SITE[row.name]), `with a site token, /trust and /dpa list the beacon and /privacy names it (${row?.category})`);
+    ok(Boolean(row) && t.includes(row.name) && t.includes(row.category) && p.includes(row.name) && srcAll.includes(CALL_SITE[row.name]), `with a site token, /trust lists the beacon and /privacy names it (${row?.category})`);
+    // We are the controller of what it measures (visits to our own site), so
+    // it is no sub-processor of the addendum (src/dpa.js dpaSubprocessors).
+    ok(row?.controllerOnly === true && !d.includes(row.name), "with a site token, /dpa does not list the beacon");
     ok(/without cookies/.test(row?.gets || "") && /without cookies/.test(p) && /outside the EU, the EEA, the UK and Switzerland/.test(row?.gets || ""), "the beacon row says who loads it and that it sets no cookie, as /privacy does");
   }
   if (saved === undefined) delete process.env.CF_WEB_ANALYTICS_TOKEN; else process.env.CF_WEB_ANALYTICS_TOKEN = saved;

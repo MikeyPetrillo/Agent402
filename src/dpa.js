@@ -21,11 +21,18 @@ import { companyPostalLine } from "./email.js";
 import { OP_SESSION_TTL_MS, opSessionIdleMs, durationWords } from "./operator-session-limits.js";
 import { representativesText, withRepresentativesDate } from "./privacy-representatives.js";
 import { formInboxDpaSubject, formInboxDpaSubjects, formInboxDpaDuration, formInboxDpaRecipient, withFormInboxDate } from "./form-inbox-copy.js";
-import { withPageSpeedDate } from "./cdn-rum.js";
 
 export const DPA_DATE = "2026-11-30";
 export const DPA_SUBPROCESSOR_REQUEST_DAYS = 30;
 export const DPA_MAILBOX_ROW = Object.freeze({ category: "Mailbox", name: "Zoho Mail", gets: "Messages you send us, including data and rights requests" });
+
+/** The sub-processors this addendum lists: the /trust table without the rows
+ *  where we are the controller (a measure of visits to our own site, which
+ *  never receives data we process for a customer; section 1), plus the
+ *  mailbox that receives requests. */
+export function dpaSubprocessors() {
+  return [...trustSubprocessors().filter((r) => r.controllerOnly !== true), DPA_MAILBOX_ROW];
+}
 
 export function dpaPage(baseUrl) {
   const canonical = `${baseUrl}/dpa`;
@@ -33,7 +40,7 @@ export function dpaPage(baseUrl) {
   const description = "Agent402's Data Processing Addendum for business customers, on request: roles, processing, transfer clauses, sub-processors and personal data breaches.";
   const mail = COMPANY_MAILBOXES.operator;
   const postal = companyPostalLine();
-  const subs = [...trustSubprocessors(), DPA_MAILBOX_ROW];
+  const subs = dpaSubprocessors();
   // Our EU and UK representatives (src/privacy-representatives.js): printed
   // only while set, never a placeholder; the date moves to their "since".
   const representatives = representativesText();
@@ -169,5 +176,5 @@ the competent authority.</p>
 </section>
 </div>
 ${ledgerFooterCompact()}`;
-  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/dpa", extraCss, body: withPageSpeedDate(withFormInboxDate(withRepresentativesDate(body))), robots: "noindex" });
+  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/dpa", extraCss, body: withFormInboxDate(withRepresentativesDate(body)), robots: "noindex" });
 }

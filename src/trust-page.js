@@ -50,8 +50,10 @@ export function trustSubprocessors() {
     { category: "Site analytics", name: "Google Analytics (advertising features off), PostHog", providers: ["Google Analytics", "PostHog"], gets: "Page visits and browser details, relayed to PostHog by our server without your IP address. PostHog also receives the server's service events: tool name, HTTP status, price, settlement chain, a keyed hash of the paying wallet (never the address), the first word of the caller's User-Agent, a keyed hash of one declared input field and our error message" },
   ];
   // The page-speed beacon (src/cdn-rum.js): a row exactly while a valid site
-  // token turns it on, the predicate the pages' loader and /privacy read.
-  if (cdnRumOn()) rows.push({ category: "Page-speed measurement", name: "Cloudflare Web Analytics", providers: ["Cloudflare Web Analytics"], gets: "For a visitor outside the EU, the EEA, the UK and Switzerland: the page opened, the page that linked to it, the country, device type, browser and operating system, and the page's load and performance timings, collected without cookies" });
+  // token turns it on, the predicate the pages' loader and /privacy read. It
+  // measures visits to our own site, where we are the controller, so /dpa
+  // does not list it (controllerOnly, src/dpa.js dpaSubprocessors).
+  if (cdnRumOn()) rows.push({ category: "Page-speed measurement", name: "Cloudflare Web Analytics", providers: ["Cloudflare Web Analytics"], controllerOnly: true, gets: "For a visitor outside the EU, the EEA, the UK and Switzerland: the page opened, the page that linked to it, the country, device type, browser and operating system, and the page's load and performance timings, collected without cookies" });
   if (gatewayOfferPublic()) rows.push({ category: "Batched payments", name: "Circle Gateway", providers: ["Circle Gateway"], gets: "A batched payment, verified and settled off chain" });
   return rows;
 }
