@@ -175,6 +175,9 @@ Packages:
 - agent402-stream-tools, agent402-structured-tools, agent402-runner-tools,
   agent402-dev-kit-tools and the Python agent402-structured-tools and
   agent402-worker-functions read JSON answers under the 96 MB ceiling.
+- The framework adapters and agent402-model-provider read a busy server's retry
+  hint under the same 96 MB ceiling as an answer, so a 503 body larger than
+  that is refused, not read whole.
 
 ### 2026-12-15 (Referral answer bound)
 Payments:
