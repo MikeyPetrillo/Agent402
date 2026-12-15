@@ -1163,7 +1163,9 @@ setPaidRecordLedger({ payerHasPaidSale, salesLedgerLoaded });
 
 // Listed only with a key, like every other env-gated kit: a tool we cannot serve
 // must not appear in the catalog, on /api/pricing, or in a 402's offer.
-const JUDGE_TOOLS_ENABLED = judgeEnabled() ? JUDGE_TOOLS : [];
+// The long-context route is listed only while its own row and key are present
+// (judgeLongOffered), whatever the other judgment backends read.
+const JUDGE_TOOLS_ENABLED = judgeEnabled() ? JUDGE_TOOLS.filter((t) => t.slug !== JUDGE_LONG_SLUG || judgeLongOffered()) : [];
 // Own traffic on a decision or run: a signed probe (heartbeat token, the
 // status probe's mark) or a payer that is one of our wallets. Stats only.
 const decideOwnTraffic = (req) => isSyntheticRequest(req) || isOwnWallet(payerFromRequest(req)) || isOwnWallet(req?.mppTempoSender);
@@ -1263,7 +1265,7 @@ import { createLimiter as createRateLimiter, LIMITS_LABEL as POW_LIMITS_LABEL, l
 import { createPowChallengeLimit } from "./pow-challenge-limit.js";
 import { classifyWishes, wishClassifyEnabled } from "./wish-classify.js";
 import { rerankMisses, rerankEnabled } from "./discovery-rerank.js";
-import { JUDGE_TOOLS, judgeEnabled } from "./tools/judge-kit.js";
+import { JUDGE_TOOLS, judgeEnabled, judgeLongOffered, JUDGE_LONG_SLUG, LONG_CONTEXT_PARSER_BYTES } from "./tools/judge-kit.js";
 import { judgeTimingReport } from "./judge-timing.js";
 import { returningWalletEnabled, returningWalletOfferMiddleware, returningWalletStatus, configureReturningWallet } from "./returning-wallet.js";
 import { linkAttestationIntake } from "./link-identity.js";
@@ -4767,6 +4769,9 @@ const LARGE_BODY_ROUTES = [
   ["/api/xlsx-create", 2 * MB], ["/api/docx-create", 2 * MB], ["/api/pptx-create", 2 * MB],
   // name-records takes an optional image of up to 4 MB as base64 (NAME_RECORDS_IMAGE_MAX_BYTES).
   ["/api/name-records", 6 * MB],
+  // The long-context judgment takes a state of up to 1,000,000 characters
+  // (LONG_LIMITS, src/tools/judge-kit.js), priced from its body.
+  ["/v1/judge/long-context", LONG_CONTEXT_PARSER_BYTES],
   // The wallet-only image tools take an inline image (src/inline-image.js) of
   // up to 12,000,000 base64 characters; the proof-of-work image tools keep the
   // global 100 KB body, so an unpaid body there is never read past it.
@@ -4845,6 +4850,8 @@ app.use(["/api/onchain-sql", "/api/onchain-sql-lean", "/api/onchain-sql-v2", "/a
 app.use(["/api/xlsx-create", "/api/docx-create", "/api/pptx-create"], unlessBodyUnread(express.json({ limit: "2mb", inflate: false })));
 // name-records: the handler checks the image's base64 and its 4 MB cap again.
 app.use("/api/name-records", unlessBodyUnread(express.json({ limit: "6mb", inflate: false })));
+// Long-context judgment: the handler checks the state and body bounds again.
+app.use("/v1/judge/long-context", unlessBodyUnread(express.json({ limit: LONG_CONTEXT_PARSER_BYTES, inflate: false })));
 // Image edit: up to four reference images as base64 in JSON, or one as a
 // multipart file (OpenAI's images.edit() wire). The handler checks each image.
 app.use(["/v1/images/edits", "/v1/pro/images/edits"], unlessBodyUnread(express.json({ limit: "34mb", inflate: false })));
@@ -11149,10 +11156,11 @@ app.use((req, res, next) => {
 });
 // A large metered body's token count is taken here, in pieces that yield the
 // loop, before the gates price it synchronously (warmQuoteTokenCounts in
-// src/tools/llm-gateway-kit.js). A body under the smallest text worth warming
-// is never read; a failure leaves the gates to count in place, as before.
+// src/tools/llm-gateway-kit.js); the long-context judgment prices its estimate
+// from the same count. A body under the smallest text worth warming is never
+// read; a failure leaves the gates to count in place, as before.
 app.use(async (req, res, next) => {
-  if (req.method !== "POST" || !String(req.path).startsWith("/v1/metered/")) return next();
+  if (req.method !== "POST" || !(String(req.path).startsWith("/v1/metered/") || req.path === "/v1/judge/long-context")) return next();
   const def = CATALOG[`POST ${req.path}`];
   const quoteFn = priceFnOf(def);
   const declared = Number(req.headers["content-length"]);

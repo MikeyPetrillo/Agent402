@@ -70,7 +70,10 @@ const LONGEST_FORM = new Map([]);
 const DECLARED_CAP_MAX = 4 * LONG;
 const LONG_CAPS = new Map([
   ["named-entities.text", "a whole document is read for its names in one call; the handler refuses past TEXT_MAX_CHARS (100,000 characters), and its per-call work is bounded by that cap"],
+  ["judge-long-context.state", "a long document is judged in one call with the model's long context; the handler refuses past LONG_LIMITS.stateChars (1,000,000 characters) and the body sent past LONG_LIMITS.bodyBytes, and the route is wallet-only and priced from the body"],
 ]);
+// A listed long cap past DECLARED_CAP_MAX, with the most it may declare.
+const LONG_CAP_MAX = new Map([["judge-long-context.state", 1_000_000]]);
 
 const online = goOffline();
 try {
@@ -130,7 +133,7 @@ try {
       if (Array.isArray(schema.enum) && schema.maxLength === undefined) continue;
       if (schema.maxLength !== undefined) {
         declared++;
-        const capMax = LONG_CAPS.has(key) ? DECLARED_CAP_MAX : LONG - 1;
+        const capMax = LONG_CAP_MAX.get(key) ?? (LONG_CAPS.has(key) ? DECLARED_CAP_MAX : LONG - 1);
         if (LONG_CAPS.has(key)) longCapsSeen.add(key);
         if (!Number.isInteger(schema.maxLength) || schema.maxLength < 1 || schema.maxLength > capMax) { malformed.push(`${key} (${schema.maxLength}${schema.maxLength >= LONG && !LONG_CAPS.has(key) ? `: at or past ${LONG}, not listed in LONG_CAPS` : ""})`); continue; }
         if (NOT_ONE_FIELD.has(key)) { declaredExempt.push(key); continue; }

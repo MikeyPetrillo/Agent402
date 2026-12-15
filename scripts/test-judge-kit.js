@@ -162,7 +162,7 @@ for (const [status, want, why] of [[401, 503, "a refused key is OUR problem, a 5
   const s = serverSource();
   const mb = s.slice(s.indexOf("const MODEL_BACKED_KITS = ["), s.indexOf("const MODEL_BACKED_KITS = [") + 400);
   ok(/JUDGE_TOOLS/.test(mb), "judge is in MODEL_BACKED_KITS, so /api/pricing publishes modelBacked:true and the manifest claim stays true");
-  ok(/const JUDGE_TOOLS_ENABLED = judgeEnabled\(\) \? JUDGE_TOOLS : \[\];/.test(s), "listing is gated on the key: a tool we cannot serve is not advertised (the preview routes too)");
+  ok(/const JUDGE_TOOLS_ENABLED = judgeEnabled\(\) \? JUDGE_TOOLS\.filter\(\(t\) => t\.slug !== JUDGE_LONG_SLUG \|\| judgeLongOffered\(\)\) : \[\];/.test(s), "listing is gated on the key: a tool we cannot serve is not advertised (the preview routes too; the long-context route on its own row and key)");
   ok(s.indexOf("const JUDGE_TOOLS_ENABLED") < s.indexOf("const ALL_KIT = ["),
     "and it is declared BEFORE ALL_KIT uses it (a const used above its declaration is a TDZ crash at boot, which node --check cannot see)");
   const pow = readFileSync(new URL("../src/pow.js", import.meta.url), "utf8");

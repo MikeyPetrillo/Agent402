@@ -32,7 +32,7 @@
   "vendor": {
     "x": { "postRead": 1, "userRead": 1 },
     "decisions": { "luna": 1, "decisionOne": 1, "decisionOneSuccessor": 1,
-      "gemini": 1, "jev": 1, "maxShare": 1 },
+      "gemini": 1, "jev": 1, "jevLongContext": 1, "maxShare": 1 },
     "cdp": { "sqlQuery": 1 },
     "search": { "webRequest": 1, "answersRequest": 1, "answersPerMTokens": 1 },
     "google": { "gemini4CacheWriteFactor": 1.5 },

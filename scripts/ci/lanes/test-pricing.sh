@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (118 scripts, one process each)
+# @step 1: Offline suites (119 scripts, one process each)
 # Moved here from test-unit-a (2026-08-25 rebalance): the pricing lane was
 # one 4.5-minute test; with that test bounded (see countTokensBounded in
 # llm-gateway-kit.js) it had four minutes of headroom.
@@ -65,6 +65,8 @@ t node scripts/test-messages-sdk-alias.js
 t node scripts/test-price-by-model.js
 # TTS quoted per request: the 402 on each chain, Tempo, settlement and the credits hold all read the quote for the text; over-cap refused before any spend; the price surfaces carry
 t node scripts/test-tts-quote-paid.js
+# Long-context judgment on a booted paid server: the 402 asks the body's quote, a short body's payment cannot pay for a long one, the header reaches the upstream on that route only (offline, stub facilitator)
+t node scripts/test-judge-long-context-paid.js
 # Every quoted route states one floor: /api/pricing, /openapi.json, /llms-full.txt and the 402's smallest quote agree (paid boot, stub facilitator).
 t node scripts/test-quoted-from-price.js
 # A quoted route's 402 speaks of the caller's own request: its price, what the quote read from the body, and a resend-this-request call with no example body; the Bazaar extension keeps the example (paid boot, stub facilitator).

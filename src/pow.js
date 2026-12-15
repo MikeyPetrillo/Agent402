@@ -535,6 +535,7 @@ export const WALLET_ONLY_SLUGS = new Set([
   "feedback",
   // Typed judgment: a paid third-party model per call, so never PoW-payable.
   "judge",
+  "judge-long-context",
   "decisions",
   "loop-gate",     // sells the judge's model call per iteration
   "decide",

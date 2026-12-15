@@ -12,6 +12,7 @@ import { starterOffered } from "./credits-starter.js";
 import { cashcatAcceptOn } from "./cashcat-accept.js";
 import { jobNotifyEnabled } from "./job-notify.js";
 import { mppSessionsConfigured } from "./mpp-sessions.js";
+import { judgeLongOffered } from "./tools/judge-kit.js";
 import { offerSigningEnabled } from "./offer-signing.js";
 import { svmStructureMode } from "./svm-structure-check.js";
 import { postQuantumPublished } from "./receipt-post-quantum.js";
@@ -464,6 +465,14 @@ const ENTRIES = [
     title: "Onramp wording",
     items: [
       "Tools: `onramp-link`, the wallet-readiness pack and the agent wallet guide describe the purchase as it is: payment methods vary by country, the provider may ask the buyer to sign in, and it charges its own fees; none of them says \"with a card\".",
+    ],
+  },
+  {
+    date: "2026-12-14",
+    title: "Long-context judgment",
+    shownWhen: judgeLongOffered,
+    items: [
+      "Tools: On a server that sets `TYPESAFE_API_KEY` and prices Jev's long context in its cost table, `judge-long-context` (POST /v1/judge/long-context) judges a state of up to 1,000,000 characters in one call with Jev's long context, priced per request: an upto payment signs a ceiling from the body and is charged the input tokens the model bills, an exact payment pays an estimate from the body's token count, and /v1/judge is unchanged.",
     ],
   },
   {

@@ -528,6 +528,15 @@ Tools:
   the buyer to sign in, and it charges its own fees; none of them says "with a
   card".
 
+### 2026-12-14 (Long-context judgment)
+Tools:
+- On a server that sets `TYPESAFE_API_KEY` and prices Jev's long context in
+  its cost table, `judge-long-context` (POST /v1/judge/long-context) judges a
+  state of up to 1,000,000 characters in one call with Jev's long context,
+  priced per request: an upto payment signs a ceiling from the body and is
+  charged the input tokens the model bills, an exact payment pays an estimate
+  from the body's token count, and /v1/judge is unchanged.
+
 ## v2.28.4 - 2026-12-13
 
 ### 2026-12-13 (UK company register)

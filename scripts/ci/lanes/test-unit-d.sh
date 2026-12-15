@@ -587,7 +587,7 @@ t node scripts/test-barcode.js
 # Lazy tool dependencies stay out of the boot graph; first call of each tool still answers (boots a server)
 t node scripts/test-lazy-deps.js
 
-# @step 2: Offline suites (63 scripts, one process each)
+# @step 2: Offline suites (64 scripts, one process each)
 # Demand-radar seller intel (signalType, near-threshold, noise flag, wallet-only — offline)
 t node scripts/test-demand-radar.js
 # Correctness corpus harness (expectation checking + outcome classification, offline)
@@ -688,6 +688,8 @@ t node scripts/test-wish-classify.js
 t node scripts/test-discovery-rerank.js
 # Typed judgment tool: the input caps ARE the margin guard, upstream bodies never reach the buyer, model-backed is declared (offline, stubbed)
 t node scripts/test-judge-kit.js
+# Long-context judgment: its own route priced from the body, TypeSafe's header on that route only, bounds, settle-first, wiring (offline, stubbed)
+t node scripts/test-judge-long-context.js
 # Loop gate: budget and iteration stops in code at the same price, repeats and near-identical outputs found lexically, every refusal a 400 and every model failure an uncharged 5xx,
 t node scripts/test-loop-gate.js
 # Judgment backends: order, the private-table bound on Luna, one answer shape per route, /v1/decisions wire (offline, stubbed)
