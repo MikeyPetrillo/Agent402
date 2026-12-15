@@ -366,7 +366,7 @@ export const BLOG_POSTS = [
 
 <p>Add <code>https://agent402.tools/mcp/credits</code> as a custom connector in Claude. Claude opens our sign-in page: enter your email, type the code we send, then choose your credits balance (or buy one by card) and a daily cap. From then on, most of our paid tools are paid from that balance at list price, one call at a time, and the free tools stay free.</p>
 
-<p>A call is debited only when it answers 200. A refused or failed call costs nothing, and the daily cap is yours to set.</p>
+<p>A call is debited only when it answers successfully. A refused or failed call costs nothing, and the daily cap is yours to set.</p>
 
 <p>Start at <a href="/credits">agent402.tools/credits</a>, or follow Pay by card on <a href="/start">/start</a>.</p>
 

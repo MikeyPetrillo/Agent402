@@ -123,13 +123,13 @@ ok(!/answer_not_chargeable|registerChargeableAnswerSettleHook/.test(src("src/pay
 // Public copy names a charged answer with the shared phrase (SUCCESS_ANSWER):
 // x402 settles every answer under 400, so no surface promises a charge "only on
 // a (final) 200". Read: every page module's code lines (comments are not copy),
-// the wiki and the docs. Two lines of the Lightning post (src/blog.js) are the
-// owner's approved wording and are left for the owner, by their text.
+// the wiki and the docs. One line of the card post (src/blog.js) is exempt by
+// its text: it describes an MPP session, which keeps a call only on a final 200.
 {
   const { readdirSync } = await import("node:fs");
   const { SUCCESS_ANSWER } = await import("../src/chargeable-answer.js");
   const CLAIM = /\b(charged|debited|debits it|counted|kept|captured|settles|settled|takes its price)( to the channel)?( only)? (on|after|when it answers) (a |its )?(final )?200\b/i;
-  const OWNER_APPROVED = ["A call is debited only when it answers 200", "counted only when the call answers 200"];
+  const OWNER_APPROVED = ["counted only when the call answers 200"];
   const isComment = (l) => /^\s*(\/\/|\*|\/\*)/.test(l);
   const hits = [];
   const scan = (rel, md) => src(rel).split("\n").forEach((l, i) => {
