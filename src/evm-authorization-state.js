@@ -20,15 +20,30 @@
 // Fails CLOSED: any RPC failure or unreadable result THROWS, and the caller
 // keeps the post-commit stance. Only an explicit false is "not charged".
 import { evmBuyerRpc } from "./evm-buyer-chains.js";
+import { alchemyRpcFor } from "./rpc-terms.js";
 
 const SELECTOR = "0xe94a0102"; // authorizationState(address,bytes32) - pinned in the test via viem
 
 // Every chain the buyer pays on (src/evm-buyer-chains.js): Base reads
-// AGENT402_BASE_RPC first, every chain honors EVM_RPC_<id>.
-export function evmRpcUrlFor(chain) {
+// AGENT402_BASE_RPC first, then the keyed Alchemy Base lane when
+// ALCHEMY_API_KEY is set (src/rpc-terms.js alchemyRpcFor), then Base's public
+// endpoint; every chain honors EVM_RPC_<id>. The public endpoint is load
+// balanced across nodes that can disagree about the newest block, so a read
+// pinned at a block one node returned can reach a node that lacks it; the
+// keyed lane is the one this read prefers. The URL carries the key in its
+// path: it is never logged (the errors below print the RPC's answer only).
+export function evmRpcUrlFor(chain, env = process.env) {
   const k = String(chain || "").toLowerCase();
-  if (k === "base") return (process.env.AGENT402_BASE_RPC || "https://mainnet.base.org").trim();
+  if (k === "base") return (String(env.AGENT402_BASE_RPC || "").trim() || alchemyRpcFor("eip155:8453", env) || "https://mainnet.base.org").trim();
   return evmBuyerRpc(k);
+}
+
+/** An eth_call answer naming a block the node does not hold (a load-balanced
+ *  RPC whose backend is behind the block another backend returned). Read
+ *  from the JSON-RPC error only. */
+export function isBlockNotFoundError(error) {
+  const msg = String(error?.message ?? "");
+  return /\b(?:block|header) not found\b/i.test(msg) || (Number(error?.code) === -32001 && /not found/i.test(msg));
 }
 
 /** The eth_call data for authorizationState(authorizer, nonce). Pure; exported for the test. */
@@ -91,8 +106,28 @@ export async function confirmEvmAuthorizationUnused({ token, authorizer, nonce, 
   const readUsed = async (tag) => {
     const j = await rpc("eth_call", [{ to, data }, tag]);
     const r = j?.result;
-    if (typeof r !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(r)) throw new Error(`authorizationState unreadable: ${JSON.stringify(j?.error || r).slice(0, 120)}`);
+    if (typeof r !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(r)) {
+      const e = new Error(`authorizationState unreadable: ${JSON.stringify(j?.error || r).slice(0, 120)}`);
+      if (isBlockNotFoundError(j?.error)) e.blockNotFound = true;
+      throw e;
+    }
     return BigInt(r) !== 0n;
+  };
+  // The read pinned AT the block past the expiry. A node that does not hold
+  // that block yet ("block not found", "header not found": the load-balanced
+  // public RPC answers from a backend behind the one that returned the block)
+  // is asked again at the same block, every pollMs, inside the same wait
+  // bound. Any other failure, or the bound reached, THROWS as before, so the
+  // caller keeps the hold.
+  const readUsedAt = async (tag) => {
+    for (;;) {
+      try { return await readUsed(tag); }
+      catch (e) {
+        if (!e?.blockNotFound || now() >= hardStop) throw e;
+        observed++;
+        await new Promise((resolve) => setTimeout(resolve, pollMs));
+      }
+    }
   };
   // The latest block's number and timestamp, or null when it cannot be read.
   const latestBlock = async () => {
@@ -115,7 +150,7 @@ export async function confirmEvmAuthorizationUnused({ token, authorizer, nonce, 
       const block = await latestBlock();
       if (block && block.timestamp >= Number(untilUnix)) {
         // Unused at a block past the expiry means unused for good.
-        const usedThen = await readUsed(block.number);
+        const usedThen = await readUsedAt(block.number);
         observed++;
         if (usedThen) return { debited: true, observed };
         return { debited: false, observed, expired: true, chainTime: block.timestamp };

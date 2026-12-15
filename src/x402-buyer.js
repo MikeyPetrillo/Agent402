@@ -1122,6 +1122,21 @@ export function atomicForMessage(v) {
  * A 200 on the bare request means the endpoint is free — returned with no
  * spend. Only a 402 triggers a payment; anything else is a 502.
  */
+/** The `error` a seller's PAYMENT-REQUIRED header names on a refused paid
+ *  retry (base64 JSON, x402 v2), control characters removed and capped at
+ *  200 characters, or null. For the server log only: never relayed to a
+ *  buyer (a seller's words are its own). Never throws. */
+export function paymentRequiredErrorOf(res) {
+  try {
+    const h = res?.headers?.get?.("payment-required");
+    if (typeof h !== "string" || !h || h.length > 64 * 1024) return null;
+    const env = JSON.parse(Buffer.from(h, "base64").toString("utf8"));
+    const e = env && typeof env === "object" && typeof env.error === "string" ? env.error : null;
+    const clean = e ? e.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 200) : "";
+    return clean || null;
+  } catch { return null; }
+}
+
 export async function payX402(url, { maxAtomic, method = "GET", body, headers = {}, timeoutMs = PAY_X402_TIMEOUT_MS, maxBytes = DEFAULT_MAX_BYTES, chain = "base", provenPayTo = null, evidenceWallets = null, sellerProof = null, notDebited = null, allowUnproven = false, refusalMaxWaitMs = refusalMaxWaitMsDefault(), memoizeDelivery = false, payer = null, slug = null, signBy = null, sellerKey = null, deadlineMs = null, minLegMs = PAY_X402_MIN_LEG_MS, now = Date.now, onSigned = recordSignedPurchase } = {}) {
   assertSigningAllowed("an external x402 payment");
   // A seller the router lists and never buys from is never paid, whoever
@@ -1829,7 +1844,11 @@ export async function payX402(url, { maxAtomic, method = "GET", body, headers = 
         why = refusalText.slice(0, 400).replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
       } catch { why = "(body unreadable)"; }
       const where = (() => { try { return new URL(url).host; } catch { return "seller"; } })();
-      console.warn(`[x402-buyer] ${where} rejected the paid retry: HTTP ${paid.status} content-type=${paid.headers.get("content-type") || "-"} body=${why || "(empty)"}`);
+      // A v2 seller's refusal says WHY in its PAYMENT-REQUIRED `error` (its
+      // verify's reason code), which its body often leaves out: logged
+      // beside the body, server-side only, like the body.
+      const prError = paymentRequiredErrorOf(paid);
+      console.warn(`[x402-buyer] ${where} rejected the paid retry: HTTP ${paid.status} content-type=${paid.headers.get("content-type") || "-"} body=${why || "(empty)"}${prError ? ` payment-required-error=${prError}` : ""}`);
       // DELIVERY vs REFUSAL. A 5xx with no settle receipt is the seller's own
       // backend failing AFTER our credential reached it: whether or not the
       // payment settled, the buyer got nothing, and every buyer we send there
