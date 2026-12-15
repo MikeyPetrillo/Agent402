@@ -47,6 +47,10 @@ async function cleanHolds() {
   holdsStore ??= createSessionStore({ mode: "pg" });
   for (const h of await holdsStore.holds.list()) await holdsStore.holds.remove(h.id);
   assert.deepEqual(await holdsStore.holds.list(), [], "a check starts from a clean hold list");
+  // And from no acceptance records: one check's record (a check that failed
+  // before its sweep) is never another check's sweep count.
+  for (const a of await holdsStore.accepts.list()) await holdsStore.accepts.remove(a.id);
+  assert.deepEqual(await holdsStore.accepts.list(), [], "a check starts from no acceptance records");
 }
 async function test(name, fn) {
   try { await cleanHolds(); await fn(); passed++; console.log(`ok   ${name}`); }
@@ -889,7 +893,7 @@ await test("a hold the channel cannot take back is handed on to be booked as owe
 // read at the moment of the refusal, and a process that stops between the
 // acceptance and the hold. `faults` arms each once.
 function faultyStore(st) {
-  const faults = { loseAck: false, failAcceptRead: false, hangHold: false };
+  const faults = { loseAck: false, failAcceptRead: false, hangHold: false, failAcceptRemove: false, holdGate: null };
   const store = {
     ...st,
     async update(key, fn, opts) {
@@ -897,8 +901,20 @@ function faultyStore(st) {
       if (opts && faults.loseAck) { faults.loseAck = false; throw new Error("connection reset after commit"); }
       return out;
     },
-    accepts: { ...st.accepts, async get(id) { if (faults.failAcceptRead) { faults.failAcceptRead = false; throw new Error("store unreachable"); } return st.accepts.get(id); } },
-    holds: { ...st.holds, async add(id, meta) { if (faults.hangHold) { faults.hangHold = false; return new Promise(() => {}); } return st.holds.add(id, meta); } },
+    accepts: {
+      ...st.accepts,
+      async get(id) { if (faults.failAcceptRead) { faults.failAcceptRead = false; throw new Error("store unreachable"); } return st.accepts.get(id); },
+      async remove(id) { if (faults.failAcceptRemove) throw new Error("store unreachable"); return st.accepts.remove(id); },
+    },
+    holds: {
+      ...st.holds,
+      async add(id, meta) {
+        if (faults.hangHold) { faults.hangHold = false; return new Promise(() => {}); }
+        // A process that stalls between the acceptance and the hold, then goes on.
+        if (faults.holdGate) { const gate = faults.holdGate; faults.holdGate = null; await gate; }
+        return st.holds.add(id, meta);
+      },
+    },
   };
   return { store, faults };
 }
@@ -1250,6 +1266,8 @@ await test("a lost acknowledgement the gate cannot read back is given back by th
   const s = await scene({ store: f.store, envOver: { MPP_SESSION_HOLD_STALE_SECONDS: "1", MPP_SESSION_SETTLE_MIN_USD: "5" } });
   const a = await s.buyer.pay(`${s.app.base}/api/ok`);
   const id = a.payload.channelId;
+  // The kept call's record leaves after its response ends: wait for it.
+  await waitUntil(async () => (await acceptsOf(f.store, id)).length === 0, { deadlineMs: 15_000 });
   f.faults.loseAck = true;
   f.faults.failAcceptRead = true;
   const lost = await s.buyer.pay(`${s.app.base}/api/ok`);
@@ -1276,6 +1294,7 @@ await test("a restart between the acceptance and the hold: the sweep of the next
   const s = await scene({ store: f.store, envOver: { MPP_SESSION_HOLD_STALE_SECONDS: "1", MPP_SESSION_SETTLE_MIN_USD: "5" }, app: { hangup: () => null } });
   const a = await s.buyer.pay(`${s.app.base}/api/ok`);
   const id = a.payload.channelId;
+  await waitUntil(async () => (await acceptsOf(f.store, id)).length === 0, { deadlineMs: 15_000 });
   f.faults.hangHold = true; // the process stops here, as far as the call knows
   const c = await s.buyer.credentialFor(`${s.app.base}/api/ok`);
   await s.buyer.send(`${s.app.base}/api/ok`, c.credential, { signal: AbortSignal.timeout(400) }).catch(() => null);
@@ -1287,6 +1306,71 @@ await test("a restart between the acceptance and the hold: the sweep of the next
   assert.equal(pass.acceptsReturned, 1);
   assert.equal((await channelOf(s, id)).spent, U(0.01));
   assert.equal(s.app.served.length, 1, "nothing ran for the call that stopped");
+  await s.app.close();
+});
+
+await test("a give-back whose record could not be removed is never credited again, even once the channel's credit marker has expired", async () => {
+  const f = faultyStore(freshStore());
+  const s = await scene({ store: f.store, envOver: { MPP_SESSION_HOLD_STALE_SECONDS: "1", MPP_SESSION_SETTLE_MIN_USD: "5" } });
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = a.payload.channelId;
+  await waitUntil(async () => (await acceptsOf(f.store, id)).length === 0, { deadlineMs: 15_000 });
+  f.faults.loseAck = true;
+  f.faults.failAcceptRead = true;
+  assert.equal((await s.buyer.pay(`${s.app.base}/api/ok`)).res.status, 503);
+  assert.equal((await channelOf(s, id)).spent, U(0.02));
+  await new Promise((r) => setTimeout(r, 1100));
+  // The give-back lands; its record cannot leave the books.
+  f.faults.failAcceptRemove = true;
+  let pass;
+  try { pass = await sessions.runMppSessionSweep({ log: () => {} }); } finally { f.faults.failAcceptRemove = false; }
+  assert.equal(pass.acceptsReturned, 1);
+  assert.equal((await channelOf(s, id)).spent, U(0.01), "given back");
+  const [left] = await acceptsOf(f.store, id);
+  assert.ok(left && left.returned === "credited", "the record carries its decided give-back");
+  // The channel's credit marker expires (a day on): only the record can say it was given back.
+  await f.store.update(id.toLowerCase(), (cur) => ({ op: "set", value: { ...cur, idempotencyMarkers: {} }, result: true }));
+  sessions.__resetMppSessionsForTests();
+  pass = await sessions.runMppSessionSweep({ log: () => {} });
+  assert.equal(pass.acceptsReturned, 0, "not reported again");
+  assert.equal((await channelOf(s, id)).spent, U(0.01), "given back once");
+  assert.deepEqual(await acceptsOf(f.store, id), [], "and the record leaves");
+  assert.equal(await sessions.reconcileMppSessionAcceptance(left.id), "missing");
+  assert.equal((await channelOf(s, id)).spent, U(0.01));
+  // CONTROL: a record never given back is still given back on its age.
+  f.faults.loseAck = true;
+  f.faults.failAcceptRead = true;
+  assert.equal((await s.buyer.pay(`${s.app.base}/api/ok`)).res.status, 503);
+  assert.equal((await channelOf(s, id)).spent, U(0.02));
+  await new Promise((r) => setTimeout(r, 1100));
+  pass = await sessions.runMppSessionSweep({ log: () => {} });
+  assert.equal(pass.acceptsReturned, 1);
+  assert.equal((await channelOf(s, id)).spent, U(0.01));
+  await s.app.close();
+});
+
+await test("a process that stalls past the stale age between the acceptance and its hold: the sweep gives it back, and the 200 that follows is charged again, never served free", async () => {
+  const f = faultyStore(freshStore());
+  const s = await scene({ store: f.store, envOver: { MPP_SESSION_HOLD_STALE_SECONDS: "1", MPP_SESSION_SETTLE_MIN_USD: "5" } });
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = a.payload.channelId;
+  await waitUntil(async () => (await acceptsOf(f.store, id)).length === 0, { deadlineMs: 15_000 });
+  let release;
+  f.faults.holdGate = new Promise((r) => { release = r; });
+  const late = s.buyer.pay(`${s.app.base}/api/ok`);
+  await waitUntil(async () => (await acceptsOf(f.store, id)).length === 1, { deadlineMs: 15_000 });
+  assert.equal((await channelOf(s, id)).spent, U(0.02));
+  await new Promise((r) => setTimeout(r, 1100));
+  const pass = await sessions.runMppSessionSweep({ log: () => {} });
+  assert.equal(pass.acceptsReturned, 1, "no hold names it: the sweep gives it back");
+  assert.equal((await channelOf(s, id)).spent, U(0.01));
+  release();
+  const done = await late;
+  assert.equal(done.res.status, 200);
+  assert.equal(s.app.served.length, 2, "the stalled call ran");
+  await waitUntil(async () => (await f.store.holds.list()).length === 0 && (await channelOf(s, id)).spent === U(0.02), { deadlineMs: 15_000 });
+  assert.equal((await channelOf(s, id)).spent, U(0.02), "its 200 is charged again: served once, charged once");
+  assert.deepEqual(await acceptsOf(f.store, id), []);
   await s.app.close();
 });
 
@@ -1355,7 +1439,9 @@ await test("red team: forged, altered and replayed acceptance records, and concu
     sessions.reconcileMppSessionAcceptance(recs[0].id), sessions.reconcileMppSessionAcceptance(recs[0].id), sessions.reconcileMppSessionAcceptance(recs[0].id),
     sessions.runMppSessionSweep({ log: () => {} }), sessions.runMppSessionSweep({ log: () => {} }),
   ]);
-  assert.ok(outs.slice(0, 3).every((o) => ["credited", "missing"].includes(o)), JSON.stringify(outs.slice(0, 3)));
+  assert.ok(outs.slice(0, 3).every((o) => ["credited", "missing", "returned"].includes(o)), JSON.stringify(outs.slice(0, 3)));
+  // One asker reports the give-back: the outcome is written once on the record.
+  assert.equal(outs.slice(0, 3).filter((o) => o === "credited").length + outs[3].acceptsReturned + outs[4].acceptsReturned, 1, "one give-back reported");
   assert.equal((await channelOf(s, id)).spent, U(0.02), "six askers, one credit");
   // The same record put back (a replayed row): its credit key is spent, so nothing moves.
   await f.store.accepts.add(recs[0].id, { channel: recs[0].channel, amount: recs[0].amount, at: recs[0].at, mac: recs[0].mac });
