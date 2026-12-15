@@ -361,6 +361,7 @@ const mdItemAt = (needle) => {
     ["Signed offers", offerSigningEnabled, "OFFER_SIGNING_KEY"],
     ["Lightning payments", lightningAnyEnabled, "MPP_LIGHTNING=on"],
     ["Lightning listed with the other payment options", lightningAnyEnabled, "MPP_LIGHTNING=on"],
+    ["Pay in bitcoin over Lightning", lightningAnyEnabled, "MPP_LIGHTNING=on"],
     ["Site climate report and weather watch", noLongerOffered, "WEATHER_CARD_PRODUCTS=on"],
     ["Federal contractor report", contractorReportEnabled, "CONTRACTOR_REPORT=on"],
     ["Solana token safety from the chain", rugcheckEnabled, "RUGCHECK_TOOLS=on"],

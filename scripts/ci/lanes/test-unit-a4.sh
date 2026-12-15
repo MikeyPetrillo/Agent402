@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (36 scripts, one process each)
+# @step 1: Offline suites (37 scripts, one process each)
 # CLAUDE.md's repository map: every src path or glob it names exists, and every Lightning wire module (the rail, L402, x402 lnbtc, MPP lightning) is named there, pointing to the payments rules (offline)
 t node scripts/test-claude-md-map.js
 # Offsite backup (stub S3 — consistent sqlite snapshots, cache excluded, budget holds visibly, bill guard refuses over-cap, retention prunes date prefixes — offline)
@@ -59,6 +59,8 @@ t node scripts/test-charged-by-rail.js
 t node scripts/test-lightning-pay-copy.js
 # Lightning beside the other ways to pay: the homepage, /pricing and /api/rails name it only while a wire is on, with the wires, the floor read from the setting, the shared paid-before-the-run note and /docs/Lightning; rails and its counts unchanged; with every wire off each page is the on render less its Lightning fragments, byte for byte (offline, test wallet)
 t node scripts/test-lightning-listed.js
+# /lightning, paying in bitcoin over Lightning: answers as an unknown path and is left out of the sitemap, /llms-full.txt and /start with every wire off; with the wires on it is served with the home page's paid-before-the-run sentence, every dollar figure the floor or the catalog price, the route kinds it is not offered on in words, a client per wire, and listed in the sitemap, /llms-full.txt and /start (offline, test wallet, port 0)
+t node scripts/test-lightning-page.js
 # Lightning is bitcoin: every page in the sitemap, agent surface (llms, openapi, discovery, rails, conformance, the connector) and markdown file that names Lightning names bitcoin, beside its first mention on a page; JSON only has to name it (offline, test wallet, port 0)
 t node scripts/test-lightning-names-bitcoin.js
 # Lightning wallet service (services/lightning-wallet): unsigned, forged, tampered, stale and replayed requests refused 401 before the wallet, answers signed to their request (a changed or replayed answer is not read), bounded JSON bodies, no CORS, send ceilings, the entry never prints the seed or secret; driven by the main server's own client (offline, port 0)

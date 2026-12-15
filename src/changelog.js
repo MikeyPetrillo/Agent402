@@ -112,6 +112,14 @@ const ENTRIES = [
   },
   {
     date: "2026-12-14",
+    title: "Pay in bitcoin over Lightning",
+    shownWhen: lightningAnyEnabled,
+    items: [
+      "Site: On a server that sets `MPP_LIGHTNING=on` (or another Lightning wire), /lightning shows how to pay our own tools in bitcoin over Lightning: the price floor, the routes it is not offered on, a client for each wire that is on and how a failed run is claimed back in sats. The sitemap and /llms-full.txt list it and /start links it beside the other ways to pay; with every wire off it is not served.",
+    ],
+  },
+  {
+    date: "2026-12-14",
     title: "Facilitator keys by host",
     items: [
       "Operations: A server can send an API key to the x402 facilitators it settles through: `FACILITATOR_HOST_KEYS`, a comma list of `host=key`, adds an `x-api-key` header to every verify, settle and `/supported` request (and to the facilitator health and gas reads) whose host name matches a listed host exactly, in any case, and such a request never follows a redirect. No other host is sent a key, and unset changes nothing. The key is never printed: a malformed entry is named by its position only.",

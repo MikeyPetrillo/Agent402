@@ -70,6 +70,7 @@ export const PAGE_SOURCES = {
   "/what-is-x402": ["src/what-is-x402.js"],
   "/what-is-mpp": ["src/what-is-mpp.js"],
   "/how-to-pay": ["src/how-to-pay.js"],
+  "/lightning": ["src/lightning-page.js", "src/lightning-pay-copy.js"],
   "/start": ["src/start-page.js", "src/base-no-gas.js"],
   "/recipes": ["src/recipes-page.js"],
   "/speech": ["src/speech-page.js"],

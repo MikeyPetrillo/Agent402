@@ -63,11 +63,31 @@ export function lightningFacts() {
   };
 }
 
+/** The page for a buyer paying in sats (src/lightning-page.js), offered while any wire is on. */
+export const LIGHTNING_PAGE_PATH = "/lightning";
+export const lightningPageOffered = () => lightningAnyEnabled();
+
 /** The wiki page every listing links. */
 export const LIGHTNING_DOCS_PATH = "/docs/Lightning";
 /** The route kinds the rail never offers Lightning on (lightningOfferRefusal
  *  in src/lightning-rail.js and the price read in server.js), as keys. */
 export const LIGHTNING_NOT_OFFERED = Object.freeze(["identity-bound", "buys-from-outside-seller", "effect-outlives-answer", "spends-before-settlement", "long-running", "metered", "marketplace-copy", "under-floor"]);
+/** Each kind in LIGHTNING_NOT_OFFERED as a buyer reads it (/lightning).
+ *  `under-floor` is the floor itself, which the page states as a price. */
+export const LIGHTNING_NOT_OFFERED_PLAIN = Object.freeze({
+  "identity-bound": "Tools keyed to the paying wallet, such as memory and your own usage record (a Lightning payment names no payer).",
+  "buys-from-outside-seller": "Calls that buy from another seller for you.",
+  "effect-outlives-answer": "Calls whose effect lasts after the answer, such as a memory write.",
+  "spends-before-settlement": "Calls that spend money before their payment settles.",
+  "long-running": "Long-running jobs.",
+  "metered": "Calls priced from what each request asks for.",
+  "marketplace-copy": "Copies of our tools sold through a marketplace.",
+  "under-floor": null,
+});
+/** The route kinds Lightning is not offered on, as sentences, in list order. */
+export function lightningNotOfferedPlain() {
+  return LIGHTNING_NOT_OFFERED.map((k) => LIGHTNING_NOT_OFFERED_PLAIN[k]).filter(Boolean);
+}
 const plainWire = (w) => w.name.replace(/`/g, "");
 
 /** Lightning beside the other ways to pay (/, /pricing, /api/rails). Null
