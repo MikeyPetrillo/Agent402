@@ -706,6 +706,47 @@ const digest = (r) => createHash("sha256").update(JSON.stringify([r.total, r.mat
   ok(kept.every((f) => /await gunzipTextLaned\(/.test(f) && !/toString\("utf8"\)/.test(f)), "the 304 path reads both kept texts through the laned reader, never one decode of the whole");
 }
 
+// --- 1g4. a kept text is packed the same way: written a piece per lane turn
+// into a streaming gzip and only the compressed output joined, and the bytes
+// are the ones one gzip call over the whole input gives (a surrogate pair at
+// a piece's end kept whole); a piece zlib refuses rejects the pack.
+{
+  const { gzipSync, gunzipSync } = await import("node:zlib");
+  const PIECE = 256 * 1024;
+  const step = Math.floor(PIECE / 3);
+  // A four-byte character across the first text piece's end, multi-byte text
+  // throughout, and a tail past several pieces.
+  const text = "a".repeat(step - 1) + "\u{1F600}" + "\u00e9\u6f22".repeat(PIECE) + "\u20ac" + "z".repeat(3 * PIECE) + "\u{1F601}end";
+  let worst = 0, last = performance.now(), turns = 0;
+  const iv = setInterval(() => { const t = performance.now(); worst = Math.max(worst, t - last); last = t; turns++; }, 1);
+  const packed = await x._packTextForTest(text);
+  clearInterval(iv);
+  ok(Buffer.isBuffer(packed) && packed.equals(gzipSync(Buffer.from(text, "utf8"))), `a kept text packs to the bytes one gzip call over the whole text gives (${(text.length / 1048576).toFixed(1)}M characters, a pair at a piece's end kept whole)`);
+  ok(turns >= 2, `...across turns (${turns} timer turns ran meanwhile; worst gap ${Math.round(worst)} ms)`);
+  ok(gunzipSync(packed).toString("utf8") === text && (await x._gunzipTextLanedForTest(packed)) === text, "...and reads back as the text it packed");
+  // Row pieces (an OpenAPI seller's rows) of mixed sizes, joined as the crawl joined them.
+  const rows = Array.from({ length: 3000 }, (_, i) => Buffer.from(JSON.stringify({ route: `/r/${i}`, d: "\u00fc".repeat(i % 97) }) + ",", "utf8"));
+  const rowsPacked = await x._gzipLanedForTest(rows);
+  ok(rowsPacked.equals(gzipSync(Buffer.concat(rows))), `row pieces pack to the bytes one gzip call over their join gives (${rows.length} pieces)`);
+  // A pack that waits on the stream many times leaves no listener behind.
+  const warned = [];
+  const onWarn = (w) => warned.push(w.name);
+  process.on("warning", onWarn);
+  const many = Array.from({ length: 64 }, (_, i) => Buffer.alloc(PIECE, 97 + (i % 26)));
+  const manyPacked = await x._gzipLanedForTest(many);
+  await new Promise((r) => setImmediate(r));
+  process.off("warning", onWarn);
+  ok(manyPacked.equals(gzipSync(Buffer.concat(many))) && !warned.includes("MaxListenersExceededWarning"), `a pack that waited on the stream ${many.length} times matches one gzip call and leaves no listener behind (${warned.join(", ") || "no warning"})`);
+  ok((await x._gzipLanedForTest([])).equals(gzipSync(Buffer.alloc(0))), "no pieces pack as an empty input does");
+  let refused = null;
+  try { await x._gzipLanedForTest([Buffer.from("ok"), 42]); } catch (e) { refused = e; }
+  ok(refused !== null, "a piece zlib refuses rejects the pack");
+  const idx = indexSource();
+  const packs = ["async function packManifestBody(", "async function packOpenapiRows("].map((h) => idx.slice(idx.indexOf(h), idx.indexOf("\n}\n", idx.indexOf(h))));
+  ok(packs.every((f) => /gzipLaned\(/.test(f) && !/Buffer\.concat\(|Buffer\.from\(body/.test(f)), "both kept texts are packed through the laned writer, never one buffer of the whole input");
+  ok(!/\bgzip(Sync)?\(|promisify\(gzip/.test(idx), "no one-call gzip is left in the index module");
+}
+
 // --- 1h. a row too large for a batch reaches the state database as UTF-8
 // bytes built in pieces across turns, the bytes of the cleaned text the one
 // text parameter sent (the clean and the driver's encode were each one call

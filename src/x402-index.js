@@ -31,9 +31,8 @@ import { isMainThread } from "node:worker_threads";
 import { dirname } from "node:path";
 import { createHash, randomUUID, hash as digestOf } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { gzip, createGunzip } from "node:zlib";
+import { createGzip, createGunzip } from "node:zlib";
 import { StringDecoder } from "node:string_decoder";
-import { promisify } from "node:util";
 import { createDocumentCache } from "./json-document.js";
 import { shared, sharedWrite, noteSharedLimitsDegraded } from "./shared-limits.js";
 import { createListingsStore, listingsStoreEnabled } from "./index-listings-pg.js";
@@ -8746,7 +8745,6 @@ async function probeDocFrom(res, originUrl, path, opts, prevParsed) {
 // the origin can answer 304 (it sent a validator): then the body is kept
 // gzip-packed (`manifestBody`) and parsed again only on that 304, so the
 // derivation runs on exactly the document it ran on before.
-const gzipAsyncRaw = promisify(gzip);
 // A packed text (a kept manifest body, an OpenAPI seller's kept rows) read
 // back for a 304, across crawl-lane turns. Each call starts in a crawl-lane
 // turn: starting a zlib stream (its state and buffers) runs on this thread,
@@ -8774,10 +8772,71 @@ async function gunzipTextLaned(buf) {
 }
 /** Test hook: a packed text read back as the crawl reads it. */
 export function _gunzipTextLanedForTest(buf) { return gunzipTextLaned(buf); }
+// Packing runs the same way. One gzip call took the whole text as one buffer
+// (a manifest body encoded whole, an OpenAPI seller's rows joined whole), its
+// output 16 KB pieces joined at the end: each a large or frequent allocation
+// outside the heap, made in a turn of its own (zlib's continuation, named by
+// no span), and on a heap of gigabytes such allocations are where V8 does its
+// marking work. Here the input is written a piece of at most
+// PACK_PIECE_BYTES per lane turn, the deflate runs in the zlib pool with an
+// output chunk of PACK_CHUNK_BYTES, and only the compressed output is joined.
+// The bytes are the ones one gzip call over the whole input gives (deflate's
+// output does not depend on how its input arrives).
+const PACK_PIECE_BYTES = 256 * 1024;
+const PACK_CHUNK_BYTES = 64 * 1024;
+async function gzipLaned(pieces) {
+  await crawlLaneTurn();
+  const z = laneSpan("crawl-pack", () => createGzip({ chunkSize: PACK_CHUNK_BYTES }));
+  const out = [];
+  let failed = null;
+  const drained = (async () => { try { for await (const c of z) out.push(c); } catch (e) { failed = e; } })();
+  try {
+    let batch = [], size = 0;
+    const flush = async () => {
+      if (!batch.length) return;
+      const list = batch; batch = []; size = 0;
+      await crawlLaneTurn();
+      if (failed) throw failed;
+      const more = laneSpan("crawl-pack", () => { let ok = true; for (const b of list) ok = z.write(b); return ok; });
+      if (!more && !failed) await new Promise((r) => { const on = () => { z.off("drain", on); z.off("error", on); z.off("close", on); r(); }; z.on("drain", on); z.on("error", on); z.on("close", on); });
+    };
+    for (const piece of pieces) {
+      batch.push(piece); size += piece.length;
+      if (size >= PACK_PIECE_BYTES) await flush();
+    }
+    await flush();
+    await crawlLaneTurn();
+    if (failed) throw failed;
+    laneSpan("crawl-pack", () => z.end());
+  } catch (e) {
+    z.destroy();
+    await drained;
+    throw e;
+  }
+  await drained;
+  if (failed) throw failed;
+  await crawlLaneTurn();
+  return laneSpan("crawl-pack", () => Buffer.concat(out));
+}
+/** A text as UTF-8 pieces of at most PACK_PIECE_BYTES, each encoded on its
+ *  own when it is written: a cut never falls inside a surrogate pair, so the
+ *  pieces joined are Buffer.from(text, "utf8"). */
+function* textPieces(text) {
+  const step = Math.max(1, Math.floor(PACK_PIECE_BYTES / 3));
+  for (let i = 0; i < text.length;) {
+    let j = Math.min(text.length, i + step);
+    if (j < text.length) { const c = text.charCodeAt(j - 1); if (c >= 0xd800 && c <= 0xdbff) j--; }
+    yield Buffer.from(text.slice(i, j), "utf8");
+    i = j;
+  }
+}
+/** Test hook: pieces packed as the crawl packs them. */
+export function _gzipLanedForTest(pieces) { return gzipLaned(pieces); }
+/** Test hook: a text packed as a kept manifest body is. */
+export function _packTextForTest(text) { return gzipLaned(textPieces(text)); }
 async function packManifestBody(body) {
   if (typeof body !== "string" || !body) return null;
-  await crawlLaneTurn();
-  try { return await gzipAsyncRaw(Buffer.from(body, "utf8")); } catch { return null; }
+  try { return await gzipLaned(textPieces(body)); } catch { return null; }
 }
 // The same for an OpenAPI seller's derived rows: the next crawl needs them
 // only when /openapi.json answers 304, so between crawls they are one packed
@@ -8788,7 +8847,7 @@ async function packOpenapiRows(tools, routes, originUrl = null) {
   // rows are not stringified back to back in one loop iteration,
   // and a long list is serialised a step of rows per lane slice: the bytes are
   // the ones JSON.stringify({ tools, routes }) gives (packedRowsSteps).
-  try { return await gzipAsyncRaw(Buffer.concat(await crawlWalkLaned("pack-rows", { origin: originUrl, doc: `${tools.length}-rows` }, packedRowsSteps(tools, Array.isArray(routes) ? routes : [])))); } catch { return null; }
+  try { return await gzipLaned(await crawlWalkLaned("pack-rows", { origin: originUrl, doc: `${tools.length}-rows` }, packedRowsSteps(tools, Array.isArray(routes) ? routes : []))); } catch { return null; }
 }
 /** JSON.stringify({ tools, routes }) as UTF-8 buffers, a yield every
  *  PACK_STEP_ROWS rows: each element is serialised as JSON.stringify
