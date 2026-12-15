@@ -275,7 +275,7 @@ for (const r of ups) r();
     await cstore.complete(t.taskId, stored, { receipt, priceUsd: 0.75 });
     const rec = await cstore.get(t.taskId);
     ok(rec.status === "completed" && !rec.payment, `${named ? "listed name" : "catalog.call"}: a result between half the ceiling and the ceiling is kept, charged and delivered (${rec.status})`);
-    ok(Buffer.byteLength(JSON.stringify(rec.result)) < oneCopy + 4096 && rec.result.content[0][STORED_TEXT_OF] !== undefined && rec.result.content[0].text === undefined, "the record keeps the answer once: its text block names where the text is made from");
+    ok(Buffer.byteLength(JSON.stringify(rec.result)) < oneCopy + 4096 && rec.result.content[0][STORED_TEXT_OF] !== undefined && rec.result.content[0].text === "", "the record keeps the answer once: its text block names where the text is made from, beside an empty text");
     const wire = JSON.parse(JSON.stringify(detailedTask(rec)));
     const sc = wire.result.structuredContent;
     const value = named ? sc : sc.result;

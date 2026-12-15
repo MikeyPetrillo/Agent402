@@ -1,5 +1,6 @@
 // A large answer kept for a replay never reaches a build without large
-// answers as its body (src/idempotency-large.js).
+// answers as its body (src/idempotency-large.js), and a connector task result
+// this tree stores still reads on that build (src/mcp-tasks.js, last section).
 //
 // Before: the reference to a large answer's file was kept under the answer's
 // own key. The build before it (main, a rollback, or the old process in a
@@ -115,6 +116,38 @@ try {
   ok(o2.status === 200 && !o2.headers.get("x-idempotent-replay") && oldRuns.big === 1, `the base build finds no answer for the large one and runs the call (replay header ${o2.headers.get("x-idempotent-replay")}, runs ${oldRuns.big})`);
   ok(jo2 && !Object.hasOwn(jo2, LARGE_REF) && jo2.data === BIG.data, "and its body is the route's answer, never the reference");
 } finally { sNew.close(); sOld.close(); fresh.stop(); old.stop?.(); }
+
+// A connector task result this tree stores (src/mcp-tasks.js storedJsonResult,
+// written by src/mcp-http.js storedTaskJsonResult) is read by the base build
+// from the shared task store in a deploy's overlap or a rollback: its tasks/get
+// answers the stored result as it is (detailedTask), and the client's MCP SDK
+// parses it as a CallToolResult. Before: the stored text block carried only
+// the marker, no `text`, and the SDK refused the whole result. Control: a
+// block with no `text` is refused by the same schema, so the check can fail.
+{
+  const { CallToolResultSchema } = await import("@modelcontextprotocol/sdk/types.js");
+  const { storedTaskJsonResult } = await import("../src/mcp-http.js");
+  const { detailedTask, STORED_TEXT_OF } = await import("../src/mcp-tasks.js");
+  const baseTasks = await import(pathToFileURL(join(dir, "src", "mcp-tasks.js")).href);
+  const at = new Date().toISOString();
+  const recOf = (result) => ({ taskId: "t".repeat(48), status: "completed", slug: "pdf-to-markdown", createdAt: at, lastUpdatedAt: at, createdAtMs: Date.now(), ttlMs: 3_600_000, result });
+  const shapes = [
+    ["a listed tool's object answer", storedTaskJsonResult("pdf-to-markdown", { markdown: "# hi" }, true, null)],
+    ["a listed tool's list answer", storedTaskJsonResult("pdf-to-markdown", [1, 2], true, null)],
+    ["a catalog tool's answer", storedTaskJsonResult("uuid", { uuid: "x" }, false, null)],
+  ];
+  for (const [label, stored] of shapes) {
+    ok(Object.hasOwn(stored.content[0], STORED_TEXT_OF), `${label}: this tree stores the text block by its marker (the shape under test)`);
+    const oldView = baseTasks.detailedTask(recOf(stored));
+    const parsed = CallToolResultSchema.safeParse(JSON.parse(JSON.stringify(oldView.result)));
+    ok(parsed.success, `${label}: the base build's tasks/get answer parses as a CallToolResult (${parsed.success ? "ok" : JSON.stringify(parsed.error.issues[0]).slice(0, 160)})`);
+    ok(JSON.stringify(oldView.result.structuredContent) === JSON.stringify(stored.structuredContent), `${label}: and carries the answer whole in its structuredContent`);
+    const view = JSON.parse(JSON.stringify(detailedTask(recOf(stored)).result));
+    ok(CallToolResultSchema.safeParse(view).success && view.content[0].text.length > 2 && !Object.hasOwn(view.content[0], STORED_TEXT_OF), `${label}: this tree's own tasks/get answers the text, without the marker`);
+  }
+  const bare = { ...shapes[0][1], content: [{ type: "text", [STORED_TEXT_OF]: "" }] };
+  ok(!CallToolResultSchema.safeParse(JSON.parse(JSON.stringify(baseTasks.detailedTask(recOf(bare)).result))).success, "control: a stored block with no text is refused by the client's schema on the base build");
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
