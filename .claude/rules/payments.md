@@ -950,7 +950,7 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   payer and voucher signer (`relayPayerScreen`), validates, applies the caps, then holds the price.
   Money path: the hold is one store update that accepts the voucher and adds the price to `spent`
   (a content voucher must raise the accepted total, so a credential sent twice buys once; two calls
-  at once cannot spend the same headroom); a final success (`src/chargeable-answer.js`) keeps it, any other final answer credits it
+  at once cannot spend the same headroom); a final 200 (`isBookedAnswer`, `src/chargeable-answer.js`: the one answer the sale booking books; a 3xx is not kept) keeps it, any other final answer credits it
   back once (`creditMppSessionCall`, idempotency key per call), and a credit the channel cannot take
   is booked owed under `mpp-session-credit:<uuid>`. Settlement submits the largest accepted voucher
   at or below `spent`, so a hold given back is never collected. A hang-up before the first byte

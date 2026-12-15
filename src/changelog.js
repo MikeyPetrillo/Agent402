@@ -272,7 +272,7 @@ const ENTRIES = [
       "API: A settle whose answer does not show whether the transfer was sent (an error page, a dropped connection, a server error with no settle answer) is answered `settlement-unconfirmed` for an EIP-3009 payment on the EVM networks with a settle deadline (Base among them), and the authorization is recorded, so a transfer that lands is booked as owed and repaid after on-chain proof.",
       "API: A payment whose signed nonce is not in its scheme's form (32 bytes of hex for EIP-3009, a decimal integer for Permit2) is refused before it is verified, with nothing charged.",
       "API: A sponsored Permit2 approval is checked against the payment it rides with (owner, spender, token, amount, deadline, nonce and chain) before its gas is sponsored.",
-      "API: Credits and MPP session calls are charged on the same answers an x402 payment settles on: any successful answer. A call that fails releases its hold, as before.",
+      "API: Credits calls are charged on the same answers an x402 payment settles on: any successful answer. An MPP session call is charged only on a 200: any other answer, a redirect included, gives its hold back to the channel. A call that fails releases its hold, as before.",
     ],
   },
   {
@@ -683,7 +683,7 @@ const ENTRIES = [
       "API: An EVM authorization signed too short for a long route (the reports, video, the premium image tier) is refused with 422 before the run and uncharged, by default; a standard client's authorization passes on every route, and `EVM_VALIDITY_FLOOR=log` only logs it.",
       "Tools: `browser-session` and `attest` finish within the time a paid call has left, and an attestation that could not be written in that time is not started.",
       "Reports: Every report run now ends by one deadline, its route's published run time or the payment's remaining validity, whichever is sooner, so a run that cannot finish in time stops before its next model step and is not charged. Ticker pack and the LinkedIn article now publish up to 4 minutes.",
-      "Gateway: A streamed model answer that reaches this server's time limit now ends with a `stream_time_limit` frame and is never charged for the part it did not deliver: credits and upto payments take only the delivered usage, and on other payments the undelivered part is booked as owed to the buyer.",
+      "Gateway: A streamed model answer that reaches this server's time limit now ends with a `stream_time_limit` frame and is never charged for the part it did not deliver: credits, upto and card payments take only the delivered usage (the upstream's reported usage, else the prompt and the delivered answer priced at the model's rate; a card takes at least its minimum), and on other payments the undelivered part is booked as owed to the buyer, also when the stream was the run of a payment sent again after its first run failed. When the delivered usage cannot be priced, the call is charged as a finished stream is.",
     ],
   },
   {

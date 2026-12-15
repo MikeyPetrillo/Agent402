@@ -261,9 +261,10 @@ API:
 - A sponsored Permit2 approval is checked against the payment it rides with
   (owner, spender, token, amount, deadline, nonce and chain) before its gas is
   sponsored.
-- Credits and MPP session calls are charged on the same answers an x402
-  payment settles on: any successful answer. A call that fails releases its
-  hold, as before.
+- Credits calls are charged on the same answers an x402 payment settles on:
+  any successful answer. An MPP session call is charged only on a 200: any
+  other answer, a redirect included, gives its hold back to the channel. A
+  call that fails releases its hold, as before.
 
 ### 2026-12-14 (Site layout)
 Site:
@@ -859,8 +860,13 @@ Reports:
 Gateway:
 - A streamed model answer that reaches this server's time limit now ends with
   a `stream_time_limit` frame and is never charged for the part it did not
-  deliver: credits and upto payments take only the delivered usage, and on
-  other payments the undelivered part is booked as owed to the buyer.
+  deliver: credits, upto and card payments take only the delivered usage
+  (the upstream's reported usage, else the prompt and the delivered answer
+  priced at the model's rate; a card takes at least its minimum), and on
+  other payments the undelivered part is booked as owed to the buyer, also
+  when the stream was the run of a payment sent again after its first run
+  failed. When the delivered usage cannot be priced, the call is charged as
+  a finished stream is.
 
 ### 2026-12-14 (Blog: paying by card in Claude)
 Site:

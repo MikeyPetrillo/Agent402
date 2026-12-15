@@ -35,7 +35,7 @@ import { readNoText, noTextProperty, NO_TEXT_LISTING_OMIT } from "./no-text-opti
 import { upstreamCosts, upstreamCostsLoaded, rowRateAt, REQUIRED_MODEL_ROWS, vendorRate } from "../upstream-costs.js";
 export { OPENROUTER_ATTRIBUTION };
 import { meterMarkup, METER_MIN_SETTLE_USD, meteredQuoteRawUsd, setMeterSentinel, recordStreamedUsage } from "../gateway-meter.js";
-import { markStreamCapCut, streamCapCutOf } from "../stream-cap-cut.js";
+import { markStreamCapCut, streamCapCutOf, deliveredTextChars } from "../stream-cap-cut.js";
 import { flattenNamespaceForChat } from "./tool-namespaces.js";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 // Static import (not agent-kit's lazy pattern): validateRequest must stay
@@ -2182,6 +2182,28 @@ export function worstCaseUpstreamCost(body, tier, imageCount = 0) {
   return { inTokens, inUsd, fixedUsd, outUsd, outTokens, outFactor, totalUsd: inUsd + fixedUsd + outUsd, cost, serverTools: st, promptTokens, longContext };
 }
 
+/** Characters of answer text counted as one token in the delivered estimate. */
+export const DELIVERED_CHARS_PER_TOKEN = 4;
+/**
+ * What a stream our own limit cut delivered, in upstream dollars, when its
+ * usage frame never arrived (src/stream-cap-cut.js): the prompt (the body's
+ * input estimate) plus the answer text that reached the buyer
+ * (`deliveredChars`, at DELIVERED_CHARS_PER_TOKEN), priced at the private
+ * cost table's rate for the model. Every rail holds the figure to the price
+ * signed. Null when the model has no cost row (the call is then charged as
+ * signed) or nothing can be counted.
+ */
+export function deliveredUsageEstimateUsd(body, deliveredChars) {
+  try {
+    const promptTokens = estimateInputTokens(body, 0);
+    const cost = costFor(body?.model, promptTokens);
+    if (!cost || !(cost.prompt >= 0) || !(cost.completion >= 0)) return null;
+    const outTokens = Math.ceil(Math.max(0, Number(deliveredChars) || 0) / DELIVERED_CHARS_PER_TOKEN);
+    const usd = (promptTokens / 1e6) * cost.prompt * tokenizerFactor(body?.model) + (outTokens / 1e6) * cost.completion;
+    return Number.isFinite(usd) && usd > 0 ? usd : null;
+  } catch { return null; }
+}
+
 /** Output tokens priced per token of max_tokens for a model whose reasoning
  *  the provider bills outside the cap (see worstCaseUpstreamCost). Three: the
  *  largest measured overrun was 1.8x, and the bound leaves room above it. */
@@ -4012,11 +4034,15 @@ export async function streamOpenRouterTo(body, res, { onUsage, url, timeoutMs = 
     // handed to the caller's telemetry.
     // What this attempt's usage frame reported, read when our limit cuts it.
     let attemptCost = null;
+    // The answer text written to the buyer, for the delivered estimate when
+    // no usage frame arrives before our limit (deliveredUsageEstimateUsd).
+    let deliveredChars = 0;
     let capCutDone = false;
     const capCut = () => {
       capCutDone = true;
       const capReq = req || meterReq;
-      try { markStreamCapCut(capReq, res, { upstreamUsd: attemptCost }); } catch { /* booked in full by the 200 path */ }
+      const estimatedUsd = attemptCost == null ? deliveredUsageEstimateUsd(body, deliveredChars) : null;
+      try { markStreamCapCut(capReq, res, { upstreamUsd: attemptCost, estimatedUsd }); } catch { /* charged as signed by the 200 path */ }
       console.warn(`[gateway] stream reached our ${streamTimeoutMs / 1000} s limit after the 200; the undelivered part is not kept (${streamCapCutOf(capReq)?.mode || "unmarked"})`);
       try { res.write(STREAM_TIME_LIMIT_FRAME); } catch { /* the buyer may be gone too */ }
     };
@@ -4048,10 +4074,10 @@ export async function streamOpenRouterTo(body, res, { onUsage, url, timeoutMs = 
       });
       res.flushHeaders?.();
       committed = true;
-      if (pending) { res.write(pending); pending = ""; }
+      if (pending) { deliveredChars += deliveredTextChars(pending); res.write(pending); pending = ""; }
     };
     const offer = (out) => {
-      if (committed) { res.write(out); return; }
+      if (committed) { deliveredChars += deliveredTextChars(out); res.write(out); return; }
       pending += out;
       // errorFrameFails (the direct upstream): a first data frame that is an
       // error object with no output is a failed attempt, not a committed 200,

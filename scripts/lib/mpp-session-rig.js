@@ -13,7 +13,7 @@ import { createFakeTempo } from "./fake-tempo-escrow.js";
 
 export const TREASURY = "0x1111111111111111111111111111111111111111";
 export const SECRET = "session-suite-secret";
-export const PRICES = { "/api/ok": 0.01, "/api/fail": 0.01, "/api/slow": 0.01, "/api/slowfail": 0.01, "/api/echo": 0.01, "/api/cheap": 0.001, "/api/dear": 0.05, "/api/identity": 0.01, "/api/big": 0.01, "/api/stored": 0.01, "/api/partial": 0.01 };
+export const PRICES = { "/api/ok": 0.01, "/api/fail": 0.01, "/api/slow": 0.01, "/api/slowfail": 0.01, "/api/echo": 0.01, "/api/cheap": 0.001, "/api/dear": 0.05, "/api/identity": 0.01, "/api/big": 0.01, "/api/stored": 0.01, "/api/partial": 0.01, "/api/redirect": 0.01, "/api/notmod": 0.01 };
 
 /** The environment a session suite runs under; `extra` overrides. */
 export function sessionEnv(extra = {}) {
@@ -63,7 +63,7 @@ export function makeBuyer(chain, { maxDeposit = "1" } = {}) {
 
 /**
  * A paid app on the real session gate. Routes: GET /api/ok (200), /api/fail
- * (500), /api/slow (200 after `slowMs`), /api/partial (a 200 that ends `slowMs` after its first bytes), /api/slowfail (500 after `slowMs`), /api/cheap, /api/dear, POST /api/echo,
+ * (500), /api/redirect (302), /api/notmod (304), /api/slow (200 after `slowMs`), /api/partial (a 200 that ends `slowMs` after its first bytes), /api/slowfail (500 after `slowMs`), /api/cheap, /api/dear, POST /api/echo,
  * /api/identity (not session eligible). `hangup` stands in for the server's
  * hang-up recorder. An unpaid request is answered 402
  * with a stand-in challenge for another rail, so a suite can see which offers
@@ -145,6 +145,9 @@ export async function makeApp(sessions, { slowMs = 150, onCharged = () => {}, on
   app.get("/api/dear", ok);
   app.get("/api/identity", ok);
   // An answer the idempotency store served again (it sets this header).
+  // A success that is not a 200: a redirect and a not-modified answer.
+  app.get("/api/redirect", (req, res) => { served.push(req.path); res.redirect(302, "/api/ok"); });
+  app.get("/api/notmod", (req, res) => { served.push(req.path); res.status(304).end(); });
   app.get("/api/stored", (req, res) => { served.push(req.path); res.setHeader("X-Idempotent-Replay", "true"); res.json({ ok: true, stored: true }); });
   app.post("/api/echo", (req, res) => { served.push(req.path); res.json({ echo: req.body }); });
   app.get("/api/fail", (req, res) => { served.push(req.path); res.status(500).json({ error: "boom" }); });
