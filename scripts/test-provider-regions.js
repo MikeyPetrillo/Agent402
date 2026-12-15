@@ -315,7 +315,9 @@ try {
     ok(hk.status === 200 && hk.paid === 1 && hk.all.length === 3 && hk.all.every((m) => companyOfModel(m) === null), `second-opinion: an HK call is answered by the rest and settles (${hk.status} ${hk.all.join(", ")})`);
     rig.st.llmContent = (j) => (j.model === "openai/gpt-6-luna" ? "stub reply" : "");
     const one = await buy(so, from("US"));
-    ok(one.status === 502 && one.paid === 0, `second-opinion: one reply only is an error and is not charged (${one.status}, ${one.paid} settled)`);
+    // The call arrives through the CDN (from() sends its client-IP and origin headers), so the
+    // handler's 502 leaves as 503 with originalStatus 502 (src/cdn-status-remap.js).
+    ok(one.status === 503 && one.json?.originalStatus === 502 && one.paid === 0, `second-opinion: one reply only is an error (502, sent through the CDN as 503) and is not charged (${one.status}, originalStatus ${one.json?.originalStatus}, ${one.paid} settled)`);
     rig.st.llmContent = null;
   }
 
