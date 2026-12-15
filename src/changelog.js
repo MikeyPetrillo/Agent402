@@ -415,7 +415,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-13",
+    date: "2026-12-15",
     title: "Card path and source tags",
     shownWhen: creditsSalesEnabled,
     items: [
@@ -424,7 +424,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-13",
+    date: "2026-12-15",
     title: "Page headers and the OCR cache",
     items: [
       "Site: A page answered 304 (its ETag matched) carries the same Link header naming /llms.txt as its 200.",
@@ -433,7 +433,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-13",
+    date: "2026-12-15",
     title: "Exact retired model ids and Gemini 4 cache writes",
     items: [
       "Gateway: A retired model id is accepted only by its exact name or a dated snapshot of it, never as a family prefix: `llm-premium` and the `/v1` chat tiers refuse another id of a retired family, such as `o3-deep-research` or `gpt-4o-search-preview`, with a 400 before any upstream call, where it was sent upstream as itself, and every retired id they accepted is served as before.",
@@ -442,7 +442,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-13",
+    date: "2026-12-15",
     title: "What a form post holds",
     shownWhen: formInboxOffered,
     items: [
@@ -452,7 +452,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-13",
+    date: "2026-12-15",
     title: "Starter balance at the connector sign-in",
     shownWhen: starterOffered,
     items: [
@@ -461,7 +461,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-13",
+    date: "2026-12-15",
     title: "Premium model and web answer updates",
     items: [
       "Gateway: The premium tier serves openai/gpt-6.2-sol and gpt-6.2-sol-pro in place of gpt-5.6-sol; a call naming gpt-5.6-sol or gpt-5.6-sol-pro is served by its 6.2 twin, the swap named, and gpt-5-codex, gpt-5-chat-latest and gpt-5-chat are now served by gpt-6.2-sol.",
@@ -470,7 +470,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-13",
+    date: "2026-12-15",
     title: "Spend records that survive a crash",
     items: [
       "Packages: agent402-mcp 0.23.5 keeps a confirmed spend record when the server is killed before the record is written: it is flushed to a journal beside the spend file first, counted by every read and folded in once.",
@@ -479,14 +479,14 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-13",
+    date: "2026-12-15",
     title: "Claude directory plugin",
     items: [
       "Packages: A second Claude plugin, `plugins/agent402-directory`, connects only to the Claude connector at `/mcp/claude`: weather, PDFs, web pages, transcripts (model-backed), US Treasury yields, exchange rates and SEC filings, paid from Agent402 credits under a daily cap. Its README lists the tools the connector serves. The Claude Code marketplace plugin is unchanged.",
     ],
   },
   {
-    date: "2026-12-13",
+    date: "2026-12-15",
     title: "Research retrieval",
     items: [
       "Tools: `research`, `research-pro`, `research-max` and `market-brief` (model-backed) give the report writer the passages of a long page that answer each sub-question, inside the same length, where they used to give only the page's opening; the source ranking reads each read page's best passage, at the same number of ranking calls.",
@@ -500,7 +500,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-13",
+    date: "2026-12-15",
     title: "GPT-6.3 Astra on premium",
     shownWhen: gpt63AstraShown,
     items: [
@@ -508,7 +508,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-13",
+    date: "2026-12-15",
     title: "Newer named transcription models",
     shownWhen: newerTranscribersShown,
     items: [
@@ -516,14 +516,14 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-13",
+    date: "2026-12-15",
     title: "Research sources by sub-question",
     items: [
       "Tools: `research-pro` and `research-max` rank each search's sources against its own sub-question and take turns across the sub-questions, so every sub-question keeps sources in the report; a server that sets `RESEARCH_SUBQUESTION_RERANK=off` ranks every source against the question.",
     ],
   },
   {
-    date: "2026-12-13",
+    date: "2026-12-15",
     title: "Judgment retry times, a private config folder",
     items: [
       "Tools: When every model behind `/v1/judge` or `/v1/decisions` is rate limiting, the 503 carries a `Retry-After` header with the soonest wait any of them named.",
@@ -533,14 +533,14 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-13",
+    date: "2026-12-15",
     title: "Trademark notices on the integrations page",
     items: [
       "Site: The Agent platforms list on /integrations prints, under its rows, the notice each listed platform's owner asks for beside its mark, with our independence stated in the same line.",
     ],
   },
   {
-    date: "2026-12-13",
+    date: "2026-12-15",
     title: "Report figures traced through totals and statement units",
     items: [
       "Reports: A report's `grounding` check traces derived figures to the evidence: a total of one column over 2 to 15 consecutive rows (four or more significant digits, never a percentage), the total of one dated filing's rows written at a scale (\"$3.98M\"), a figure written in millions, billions or thousands that a statement table headed in that unit holds as written, a percentage share of a total the evidence states, and the rest of a count the evidence writes as \"20 of 91\". Each is counted in a new `derivedSupported` field; any other ratio or difference is still listed as untraced.",
@@ -548,7 +548,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-13",
+    date: "2026-12-15",
     title: "Buy USDC link",
     shownWhen: onrampSessionOffered,
     items: [
@@ -560,7 +560,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-13",
+    date: "2026-12-15",
     title: "Onramp wording",
     items: [
       "Tools: `onramp-link`, the wallet-readiness pack and the agent wallet guide describe the purchase as it is: payment methods vary by country, the provider may ask the buyer to sign in, and it charges its own fees; none of them says \"with a card\".",

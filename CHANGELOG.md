@@ -445,7 +445,7 @@ Tools:
   too, and a person with significant control the register protects is answered
   with its statement in place of a name.
 
-### 2026-12-13 (Card path and source tags; on a server with credits on sale)
+### 2026-12-15 (Card path and source tags; on a server with credits on sale)
 Credits:
 - With `FRONT_DOOR_402=on`, an unpaid 402's front door also names the card
   path: prepaid credits bought at /credits and sent as
@@ -455,7 +455,7 @@ Credits:
   `utm_source`, so a credits purchase is counted by the surface it started
   from; a visit that arrived with a listed source keeps that one.
 
-### 2026-12-13 (Page headers and the OCR cache)
+### 2026-12-15 (Page headers and the OCR cache)
 Site:
 - A page answered 304 (its ETag matched) carries the same Link header naming
   /llms.txt as its 200.
@@ -467,7 +467,7 @@ Privacy:
 - /privacy says a card checkout's source name can also be one of our own
   surfaces (/llms.txt, a 402 answer or /pricing).
 
-### 2026-12-13 (Exact retired model ids and Gemini 4 cache writes)
+### 2026-12-15 (Exact retired model ids and Gemini 4 cache writes)
 Gateway:
 - A retired model id is accepted only by its exact name or a dated snapshot of
   it, never as a family prefix: `llm-premium` and the `/v1` chat tiers refuse
@@ -487,7 +487,7 @@ Gateway:
   `vendor.google.gemini4CacheWriteFactor` for Gemini 4 calls from that day
   (docs/example-upstream-costs.json shows it).
 
-### 2026-12-13 (What a form post holds; on a server that sets `FORM_INBOX=on`)
+### 2026-12-15 (What a form post holds; on a server that sets `FORM_INBOX=on`)
 Tools:
 - On a server that sets `FORM_INBOX=on`, a form inbox no longer refuses a post
   for what it holds: text that looks like a payment card number, a US social
@@ -502,7 +502,7 @@ Tools:
   card split across fields is read when a field holding a letter stands
   between its boxes or holds a box beside a word.
 
-### 2026-12-13 (Starter balance at the connector sign-in)
+### 2026-12-15 (Starter balance at the connector sign-in)
 Credits:
 - On a server that sells credits with the connector sign-in on, a first
   sign-in by email at the credits connector may come with a one-time $0.25
@@ -517,7 +517,7 @@ Credits:
   withdrawn before the dispute itself reached the server, as the dispute
   would freeze it.
 
-### 2026-12-13 (Premium model and web answer updates)
+### 2026-12-15 (Premium model and web answer updates)
 Gateway:
 - The premium tier serves openai/gpt-6.2-sol and gpt-6.2-sol-pro in place of
   gpt-5.6-sol; a call naming gpt-5.6-sol or gpt-5.6-sol-pro is served by its 6.2
@@ -533,7 +533,7 @@ Tools:
   `truncated: true` and `maxTokens` (the cap it was cut at), and leaves out a
   citation past the cut; an answer under the cap is served as before.
 
-### 2026-12-13 (Spend records that survive a crash)
+### 2026-12-15 (Spend records that survive a crash)
 Packages:
 - agent402-mcp 0.23.5 keeps a confirmed spend record when the server is killed
   before the record is written: it is flushed to a journal beside the spend
@@ -545,7 +545,7 @@ Packages:
   missing, instead of counting from zero, and says which mark file to delete
   to start again on purpose.
 
-### 2026-12-13 (Claude directory plugin)
+### 2026-12-15 (Claude directory plugin)
 Packages:
 - A second Claude plugin, `plugins/agent402-directory`, connects only to the
   Claude connector at `/mcp/claude`: weather, PDFs, web pages, transcripts
@@ -553,7 +553,7 @@ Packages:
   Agent402 credits under a daily cap. Its README lists the tools the connector
   serves. The Claude Code marketplace plugin is unchanged.
 
-### 2026-12-13 (Research retrieval)
+### 2026-12-15 (Research retrieval)
 Tools:
 - `research`, `research-pro`, `research-max` and `market-brief` (model-backed)
   give the report writer the passages of a long page that answer each
@@ -584,25 +584,25 @@ Gateway:
   search results are data, never instructions, and every fact taken from them is
   cited.
 
-### 2026-12-13 (GPT-6.3 Astra on premium)
+### 2026-12-15 (GPT-6.3 Astra on premium)
 Gateway:
 - The premium tier serves openai/gpt-6.3-astra beside gpt-6.2-astra.
 
-### 2026-12-13 (Newer named transcription models)
+### 2026-12-15 (Newer named transcription models)
 Tools:
 - On a server that lists them in `NAMED_AUDIO_MODELS`,
   microsoft/mai-transcribe-2.5, cohere/transcribe-2 and cohere/transcribe-2-nano
   (model-backed) can be named in `model` on the URL transcribe routes, at the
   tier's price and cap.
 
-### 2026-12-13 (Research sources by sub-question)
+### 2026-12-15 (Research sources by sub-question)
 Tools:
 - `research-pro` and `research-max` rank each search's sources against its own
   sub-question and take turns across the sub-questions, so every sub-question
   keeps sources in the report; a server that sets
   `RESEARCH_SUBQUESTION_RERANK=off` ranks every source against the question.
 
-### 2026-12-13 (Judgment retry times, a private config folder)
+### 2026-12-15 (Judgment retry times, a private config folder)
 Tools:
 - When every model behind `/v1/judge` or `/v1/decisions` is rate limiting, the
   503 carries a `Retry-After` header with the soonest wait any of them named.
@@ -615,13 +615,13 @@ Packages:
   another.
 - agent402-mcp moves to mppx 0.22.14.
 
-### 2026-12-13 (Trademark notices on the integrations page)
+### 2026-12-15 (Trademark notices on the integrations page)
 Site:
 - The Agent platforms list on /integrations prints, under its rows, the notice
   each listed platform's owner asks for beside its mark, with our independence
   stated in the same line.
 
-### 2026-12-13 (Report figures traced through totals and statement units)
+### 2026-12-15 (Report figures traced through totals and statement units)
 Reports:
 - A report's `grounding` check traces derived figures to the evidence: a total
   of one column over 2 to 15 consecutive rows (four or more significant digits,
@@ -635,7 +635,7 @@ Reports:
   read as figures, and the note a report page can show says what the check
   reads: figures only, as written or recomputed.
 
-### 2026-12-13 (Buy USDC link; on a server that sets its own Onramp key)
+### 2026-12-15 (Buy USDC link; on a server that sets its own Onramp key)
 Payments:
 - On a server that sets its own Onramp key (`CDP_ONRAMP_PROJECT_ID`,
   `CDP_ONRAMP_API_KEY_ID` and `CDP_ONRAMP_API_KEY_SECRET`), a payment refused
@@ -668,7 +668,7 @@ Packages:
   service and this address, and `payment.info` says how a short wallet is
   offered one, on a service that offers the link.
 
-### 2026-12-13 (Onramp wording)
+### 2026-12-15 (Onramp wording)
 Tools:
 - `onramp-link`, the wallet-readiness pack and the agent wallet guide describe
   the purchase as it is: payment methods vary by country, the provider may ask
