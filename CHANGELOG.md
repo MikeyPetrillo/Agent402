@@ -7,7 +7,7 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
-## Unreleased
+## v2.28.5 - 2026-12-14
 
 ### 2026-12-14 (Large and binary answers)
 API:
