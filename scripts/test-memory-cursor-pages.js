@@ -31,6 +31,8 @@ const { CURSOR_MARK_NOTICE } = await import("../src/mark-notices.js");
 const { mcpInstallHints, AGENT402_MCP_VERSION, FLAGSHIP_MCP_NAMES, mcpInitializeInstructions } = await import("../src/mcp-flagship.js");
 const { auditRetentionDays } = await import("../src/memory-retention.js");
 const { PAGE_SOURCES } = await import("../src/page-dates.js");
+const { routeFailedCallLine } = await import("../src/settlement-footnote.js");
+const { SETTLE_FIRST_SENTENCE } = await import("../src/settle-first-copy.js");
 
 const shared = (html, name) => {
   ok((html.match(/<[a-z][^>]*\sstyle="/gi) || []).length === 0, `${name}: no style attribute`);
@@ -73,6 +75,15 @@ const catalog = {
   ok(free.includes("This server runs in free mode") && !free.includes("paid in the call over x402"), "FREE_MODE: the page says this server reads no wallet, and offers no connector payment");
   ok(t.includes("paid in the call over x402"), "paid boot: the hosted connector takes x402 in the call");
   ok(html.includes('href="/guides/durable-memory-for-agents"'), "links the durable-memory guide");
+  // The failed-call line is the memory routes' own: no settle-first sentence
+  // (no memory route settles first), and only the rail memory takes.
+  const failed = pageText((html.match(/<p class="mm-p" data-mm-failed>[\s\S]*?<\/p>/) || [""])[0]).trim();
+  ok(failed.startsWith("On the memory routes, a call ending in any status of 400 or above is not charged over x402 (exact, from an EVM wallet).") && failed.endsWith("from an EVM wallet)."), `the failed-call line names only x402 exact from an EVM wallet (${failed})`);
+  ok(!!SETTLE_FIRST_SENTENCE && !failed.includes(SETTLE_FIRST_SENTENCE) && !t.includes(SETTLE_FIRST_SENTENCE) && !/MPP|credits|card|Tempo/.test(failed), "no settle-first sentence and no other rail on /memory");
+  const sf = { ...catalog };
+  Object.defineProperty(sf["POST /api/memory"] = { ...catalog["POST /api/memory"] }, "settlesFirst", { value: true });
+  ok(pageText(memoryPage(BASE, sf, { env: {} })).includes(SETTLE_FIRST_SENTENCE), "control: a memory route that may settle first carries the settle-first sentence");
+  ok(routeFailedCallLine({ settlesFirst: true }).includes(SETTLE_FIRST_SENTENCE) && routeFailedCallLine({}).startsWith("On this route, ") && !routeFailedCallLine({}).includes(SETTLE_FIRST_SENTENCE), "control: a settle-first tool page's line carries it, another tool page's does not, and the default subject is unchanged");
   ok(JSON.stringify(PAGE_SOURCES[MEMORY_PAGE_PATH]) === JSON.stringify(["src/memory-page.js"]), "dated from its module");
 }
 // The guide links back, and the site's /memory is the page (no redirect).

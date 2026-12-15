@@ -14,7 +14,7 @@ import { siteOrgRef } from "./site-org.js";
 import { toolList, toolLine, priceWords } from "./pages.js";
 import { mcpInstallHints, FLAGSHIP_MCP_NAMES } from "./mcp-flagship.js";
 import { connectorX402Enabled } from "./connector-pay.js";
-import { failedCallFootnote } from "./settlement-footnote.js";
+import { routeFailedCallLine } from "./settlement-footnote.js";
 import { auditRetentionDays, AUDIT_SWEEP_MS } from "./memory-retention.js";
 import { freeModeOn } from "./payer.js";
 
@@ -61,6 +61,14 @@ const md = (t) => String(t).split("`").map((seg, i) => (i % 2 ? code(seg) : esc(
 const para = (t) => `<p class="mm-p">${md(t)}</p>`;
 const list = (items) => `<ul class="mm-list">${items.map((t) => `<li class="mm-li">${md(t)}</li>`).join("")}</ul>`;
 const section = (id, h, inner) => `<section id="${id}" class="mm-sec"><h2 class="mm-h2">${esc(h)}</h2>${inner}</section>`;
+
+/** What a failed memory call costs, stated for the memory routes: they take
+ *  only an x402 `exact` payment from an EVM wallet (identity-bound, src/payments.js),
+ *  and the settle-first sentence only if one of them may settle first. */
+export const MEMORY_RAIL_WORDS = "x402 (exact, from an EVM wallet)";
+export function memoryFailedCallLine(tools) {
+  return routeFailedCallLine({ rails: [MEMORY_RAIL_WORDS], settlesFirst: (tools || []).some((t) => t && t.settlesFirst === true), subject: "the memory routes" });
+}
 
 /** The /memory page. */
 export function memoryPage(baseUrl, catalog, { env = process.env } = {}) {
@@ -118,7 +126,7 @@ export function memoryPage(baseUrl, catalog, { env = process.env } = {}) {
     ]))}
 
     ${section("tools", "The memory tools", `${tools.map(row).join("")}
-      <p class="mm-p">${esc(failedCallFootnote())}</p>`)}
+      <p class="mm-p" data-mm-failed>${esc(memoryFailedCallLine(tools))}</p>`)}
 
     ${section("more", "More", `<ul class="mm-list">
         <li class="mm-li">${link(MEMORY_GUIDE_PATH, "Durable memory for agents: grants, counters and recall in practice")}</li>
