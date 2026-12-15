@@ -23,6 +23,7 @@ const RETIRING = [
   { vendor: "Anthropic", ids: ["claude-opus-4-5-20251101", "anthropic/claude-opus-4-5-20251101", "claude-opus-4-5", "anthropic/claude-opus-4.5"], retires: "2027-01-22" },
   { vendor: "OpenAI", ids: ["gpt-image-2", "openai/gpt-image-2", "gpt-image-2-2026-04-21"], retires: "2027-02-10" },
   { vendor: "Google", ids: ["gemini-4-argon", "google/gemini-4-argon"], retires: "2026-12-15" },
+  { vendor: "Google", ids: ["gemini-3.6-flash", "google/gemini-3.6-flash"], retires: "2027-01-28" },
 ];
 
 function sources(dir, out = []) {
@@ -116,6 +117,15 @@ const NOTICE_2026_12_11 = {
     const keeps = ["v1-chat-pro", "v1-chat-premium", "v1-chat-metered"].every((t) => e?.keepOn?.includes(t));
     if (e?.until === "2026-12-15" && e.use === "google/gemini-4-neon" && e.asItselfUntil === true && keeps) pass++;
     else { fail++; console.log(`FAIL google/gemini-4-argon: RETIRING_MODELS ${e ? `${e.until} -> ${e.use}` : "missing"} (notice: 2026-12-15 -> google/gemini-4-neon, kept on pro, premium, metered)`); }
+  }
+  // gemini-3.6-flash: the upstream catalog's expiration date 2027-01-28 (read
+  // 2026-12-15); gemini-3.8-flash serves it from that day, kept on pro and
+  // metered, and nothing that serves a caller who names no model is it.
+  {
+    const e = RETIRING_MODELS["google/gemini-3.6-flash"];
+    const keeps = ["v1-chat-pro", "v1-chat-metered"].every((t) => e?.keepOn?.includes(t));
+    if (e?.until === "2027-01-28" && e.use === "google/gemini-3.8-flash" && e.asItselfUntil === true && keeps) pass++;
+    else { fail++; console.log(`FAIL google/gemini-3.6-flash: RETIRING_MODELS ${e ? `${e.until} -> ${e.use}` : "missing"} (upstream date: 2027-01-28 -> google/gemini-3.8-flash, kept on pro and metered)`); }
   }
   // Every scan id that is also a RETIRING_MODELS key carries the same date.
   for (const r of RETIRING) for (const id of r.ids) {

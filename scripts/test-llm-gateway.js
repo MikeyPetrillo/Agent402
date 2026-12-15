@@ -2332,7 +2332,7 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
     ok(pro.model === "openai/gpt-6.1-terra" && tierAllows("v1-chat-pro", "openai/gpt-6.1-terra"), "pro, no model: gpt-6.1-terra, which pro also lists by name");
     // luna and terra list no sampling knobs: a default call carrying one is
     // served by the tier's compat default, which takes it; a named call is not moved.
-    for (const [slug, compat] of [["v1-chat", "google/gemini-3.5-flash-lite"], ["v1-chat-pro", "google/gemini-3.6-flash"]]) {
+    for (const [slug, compat] of [["v1-chat", "google/gemini-3.5-flash-lite"], ["v1-chat-pro", "google/gemini-3.8-flash"]]) {
       const t = validateRequest({ messages: m1, max_tokens: 64, temperature: 0.2 }, slug), tp = validateRequest({ messages: m1, max_tokens: 64, top_p: 0.5 }, slug);
       ok(TIERS[slug].defaultModelCompat === compat && t.model === compat && t.temperature === 0.2 && tp.model === compat && tierAllows(slug, compat), `${slug}, no model, temperature or top_p: served by ${compat} with the knob`);
       let tk = null; try { tk = validateRequest({ messages: m1, max_tokens: 64, top_k: 40 }, slug).model; } catch (e) { tk = e.message; }
@@ -2341,6 +2341,30 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
     }
     ok(validateRequest({ model: "openai/gpt-6.1-terra", messages: m1, max_tokens: 64, temperature: 0.2 }, "v1-chat-pro").model === "openai/gpt-6.1-terra", "a call naming terra with temperature is served terra, as before");
     ok(K.noUpstreamSampling("gpt-6-luna") && K.noUpstreamSampling("openai/o3") && !K.noUpstreamSampling("openai/gpt-4o-mini") && !K.noUpstreamSampling("google/gemini-3.6-flash"), "noUpstreamSampling reads the OpenAI reasoning families only");
+  }
+  // gemini-3.6-flash (upstream expiration date 2027-01-28) left the pro list:
+  // keepOn keeps it admitted, as itself with its flex and effort rows, on pro
+  // and metered until the day, and gemini-3.8-flash serves it from the day.
+  // No default (the pro compat default, the Gemini wire's pro default) is it.
+  {
+    const OLD = "google/gemini-3.6-flash", NEW = "google/gemini-3.8-flash";
+    const homes = (id) => Object.keys(TIERS).filter((s) => tierAllows(s, id)).join(",");
+    const { GEMINI_DEFAULT_MODEL_BY_TIER } = await import("../src/tools/llm-gemini-kit.js");
+    ok(!TIERS["v1-chat-pro"].prefixes.includes(OLD) && TIERS["v1-chat-pro"].defaultModelCompat === NEW && TIERS["v1-chat-pro"].defaultsElsewhere.includes(NEW) && GEMINI_DEFAULT_MODEL_BY_TIER["v1-chat-pro"] === NEW, "gemini-3.6-flash left the pro list; pro's compat default and the Gemini wire's pro default are gemini-3.8-flash");
+    ok(!Object.values(TIERS).some((t) => [t.defaultModel, t.defaultModelCompat, ...(t.defaultsElsewhere || [])].includes(OLD)) && !Object.values(GEMINI_DEFAULT_MODEL_BY_TIER).includes(OLD), "no tier default names gemini-3.6-flash");
+    K.setRetiringClockForTest(() => Date.parse("2027-01-27T23:59:59Z"));
+    try {
+      const v = validateRequest({ model: OLD, messages: m1, max_tokens: 64 }, "v1-chat-pro");
+      ok(homes(OLD) === "v1-chat-pro,v1-chat-metered" && v.model === OLD && v.__substitutedFrom === undefined && K.flexEligible(OLD) && K.reasoningProfile(OLD)?.efforts?.includes("minimal"), "the day before: gemini-3.6-flash is served as itself on pro and metered, with its flex and minimal-effort rows");
+    } finally { K.setRetiringClockForTest(null); }
+    K.setRetiringClockForTest(() => Date.parse("2027-01-28T00:00:00Z"));
+    try {
+      for (const slug of ["v1-chat-pro", "v1-chat-metered"]) {
+        const v = validateRequest({ model: OLD, messages: m1, max_tokens: 64 }, slug);
+        ok(v.model === NEW && v.__substitutedFrom === OLD, `${slug}: from 2027-01-28 gemini-3.6-flash is served by gemini-3.8-flash, the swap named`);
+      }
+      ok(!K.flexModelIds().includes(OLD) && K.flexEligible(NEW), "its flex row leaves with the date; gemini-3.8-flash keeps its own");
+    } finally { K.setRetiringClockForTest(null); }
   }
   // gpt-4o, gpt-4o-mini, gpt-4.1 and gpt-4.1-mini left the tier lists; keepOn
   // keeps each admitted, as itself, on exactly the tiers that admitted it.

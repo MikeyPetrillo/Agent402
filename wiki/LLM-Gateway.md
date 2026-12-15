@@ -77,7 +77,7 @@ The flat tiers: one price per call whatever the length, for a buyer who wants a 
 
 Each tier also answers Google's generateContent wire (`/v1/nano/gemini`, `/v1/gemini`, `/v1/pro/gemini`, `/v1/premium/gemini`, `/v1/metered/gemini`, `/v1/auto/gemini`).
 
-A Gemini-wire call that names no model is served by a Gemini model the tier admits: gemini-3.1-flash-lite on nano, gemini-3.5-flash-lite on base and metered, gemini-3.6-flash on pro and gemini-3.1-pro on premium; the auto tier routes.
+A Gemini-wire call that names no model is served by a Gemini model the tier admits: gemini-3.1-flash-lite on nano, gemini-3.5-flash-lite on base and metered, gemini-3.8-flash on pro and gemini-3.1-pro on premium; the auto tier routes.
 
 On the premium tier a reasoning model keeps its own effort unless the call's output budget is under the tier's default, in which case the gateway asks for effort `low` so the thinking leaves room for the answer (an effort or thinking setting you send is used instead, fitted to a small cap as **Reasoning that fits the output cap** describes).
 

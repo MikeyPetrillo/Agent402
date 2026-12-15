@@ -8,7 +8,7 @@ delete process.env.UPSTREAM_COSTS_JSON;
 delete process.env.UPSTREAM_COSTS_FILE;
 
 const U = await import("../src/upstream-costs.js");
-const { reportSynthModel, hasOwnCostRow, REPORT_SYNTH_MODEL, REPORT_SYNTH_PRIOR_MODEL, REPORT_SYNTH_MODELS } = await import("../src/report-synth-model.js");
+const { reportSynthModel, hasOwnCostRow, REPORT_SYNTH_MODEL, REPORT_SYNTH_PRIOR_MODEL, REPORT_SYNTH_MODELS, REPORT_GROUND_MODEL } = await import("../src/report-synth-model.js");
 const { makeLinkedInHandler, LINKEDIN_MODELS } = await import("../src/tools/linkedin-article-kit.js");
 const { Jimp } = await import("jimp");
 const { runImageOp } = await import("../src/tools/image-ops.js");
@@ -54,6 +54,28 @@ for (const kit of KITS) {
   ok(/REPORT_SYNTH_MODELS/.test(src.match(/export const \w+_MODELS = \[[^\]]*\]/)?.[0] || ""), `${kit}: its exported model list holds both ids`);
 }
 ok(REPORT_SYNTH_MODELS.every((id) => LINKEDIN_MODELS.includes(id)), "control: a kit's exported list really contains both ids");
+
+// ---- the grounding call: one id for the four kits that search the web ----
+// gemini-3.6-flash carries an upstream expiration date (2027-01-28), and a
+// report runs one fixed model per stage with no failover, so the grounding id
+// is one constant, never a retiring id, and each kit's exported list (the
+// live-catalog guard's input) names it.
+{
+  const { RETIRING_MODELS, REQUIRED_MODEL_ROWS } = { ...(await import("../src/tools/llm-gateway-kit.js")), ...(await import("../src/upstream-costs.js")) };
+  ok(REPORT_GROUND_MODEL === "google/gemini-3.8-flash" && !Object.hasOwn(RETIRING_MODELS, REPORT_GROUND_MODEL) && REQUIRED_MODEL_ROWS.includes(REPORT_GROUND_MODEL), `the grounding model (${REPORT_GROUND_MODEL}) is no retiring id and has a required row of its own`);
+  ok(Object.hasOwn(RETIRING_MODELS, "google/gemini-3.6-flash"), "control: gemini-3.6-flash is a retiring id");
+  const lists = {
+    "fund-report-kit": (await import("../src/tools/fund-report-kit.js")).FUND_MODELS,
+    "dossier-kit": (await import("../src/tools/dossier-kit.js")).DOSSIER_MODELS,
+    "token-risk-kit": (await import("../src/tools/token-risk-kit.js")).TOKEN_RISK_MODELS,
+    "research-deep-kit": (await import("../src/tools/research-deep-kit.js")).RESEARCH_MODELS,
+  };
+  for (const [kit, list] of Object.entries(lists)) {
+    const src = readFileSync(new URL(`../src/tools/${kit}.js`, import.meta.url), "utf8");
+    ok(list.includes(REPORT_GROUND_MODEL) && !list.some((id) => Object.hasOwn(RETIRING_MODELS, id)), `${kit}: its model list names the grounding model and no retiring id`);
+    ok(/REPORT_GROUND_MODEL/.test(src) && !/"google\/gemini-[^"]*"/.test(src.replace(/plan: "google\/gemini-3\.1-flash-lite"/, "")), `${kit}: the grounding call reads REPORT_GROUND_MODEL, no literal Gemini id`);
+  }
+}
 
 // ---- the caller path: a kit sends its synthesis to the gated model and says so ----
 {

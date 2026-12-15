@@ -352,9 +352,11 @@ export const TIERS = {
     defaultModel: "openai/gpt-6.1-terra", // served when the caller names no model (2026-08-28: 82 refusals in 30 days for a missing "model")
     // A default call carrying temperature, top_p or top_k (which terra does not take)
     // is served by the Gemini wire's pro default, which does (defaultModelFor).
-    defaultModelCompat: "google/gemini-3.6-flash",
+    // gemini-3.8-flash since 2026-12-15: gemini-3.6-flash carries an upstream
+    // expiration date (2027-01-28, RETIRING_MODELS), and a default needs none.
+    defaultModelCompat: "google/gemini-3.8-flash",
     reasoningDefault: "low", // real reasoning, but never medium/high by default under a 4k cap
-    defaultsElsewhere: ["google/gemini-3.6-flash"],
+    defaultsElsewhere: ["google/gemini-3.8-flash"],
     route: "POST /v1/pro/chat/completions",
     price: 0.10,
     maxInputChars: 48_000,
@@ -384,7 +386,10 @@ export const TIERS = {
       "anthropic/claude-sonnet", // covers claude-sonnet-4.x and -5; 3.5/3.7-sonnet left OpenRouter (2026-08-19)
       // bare gemini-pro left OpenRouter 2026-08-19; gemini-2.5-pro left 2026-09-29
       // ahead of its 2026-10-20 upstream expiration (RETIRING_MODELS).
-      "google/gemini-3.1-pro", "google/gemini-3.5-flash", "google/gemini-3.6-flash",
+      // gemini-3.6-flash retires 2027-01-28 (the upstream catalog's
+      // expiration date): no longer listed; RETIRING_MODELS' keepOn keeps it
+      // admitted here and on metered, served as itself until that day.
+      "google/gemini-3.1-pro", "google/gemini-3.5-flash",
       // gemini-3.8-flash (GA 2026-09-02): 1M context with tools, inside this
       // tier's bound. gemini-4-argon retired 2026-12-15: no longer listed;
       // RETIRING_MODELS' keepOn keeps it admitted here, served by gemini-4-neon.
@@ -889,6 +894,18 @@ export const RETIRING_MODELS = Object.freeze({
   // flex and reasoning-effort rows (asItself) left with the date, and so did
   // its private cost row: nothing serves or prices the id as itself.
   "google/gemini-4-argon": { until: "2026-12-15", use: "google/gemini-4-neon", asItselfUntil: true, keepOn: ["v1-chat-pro", "v1-chat-premium", "v1-chat-metered"] },
+  // Gemini 3.6 Flash: the upstream catalog stamps expiration_date 2027-01-28
+  // (read 2026-12-15; gemini-3.7-flash carries the same date). SCHEDULED:
+  // served as itself until that day, then by gemini-3.8-flash, the newest
+  // undated flash model, with tools, 1M context, the same sampling knobs and
+  // its own required row. The pro list no longer names it; `keepOn` keeps it
+  // admitted on pro and metered, and `asItself` holds its flex endpoint and
+  // reasoning efforts until the date. The pro tier's compat default, the
+  // Gemini wire's pro default and the report kits' grounding call
+  // (REPORT_GROUND_MODEL) moved to 3.8-flash the same day.
+  // KEEP until the date: drop its asItself rows only after 2027-01-28, once
+  // one live substituted call is read (test-dated-rows warns ahead of it).
+  "google/gemini-3.6-flash": { until: "2027-01-28", use: "google/gemini-3.8-flash", asItselfUntil: true, keepOn: ["v1-chat-pro", "v1-chat-metered"], asItself: { flex: true, efforts: ["minimal", "low", "medium", "high"], mandatory: true } },
 });
 let retiringClock = () => Date.now();
 /** Tests only: read scheduled retirements against another clock (null resets). */
@@ -2758,7 +2775,9 @@ export function validateRequest(input, tierSlug, { clamp = true } = {}) {
 // of burning a failed attempt per call. (The images route left this table on
 // 2026-09-24 with its Gemini model.) OPENROUTER_FLEX=off is the escape hatch.
 export const FLEX_MODELS = [
-  "google/gemini-3.1-flash-lite", "google/gemini-3.5-flash-lite", "google/gemini-3.5-flash", "google/gemini-3.6-flash",
+  // gemini-3.6-flash's flex row is its RETIRING_MODELS asItself entry until
+  // 2027-01-28.
+  "google/gemini-3.1-flash-lite", "google/gemini-3.5-flash-lite", "google/gemini-3.5-flash",
   "openai/gpt-5.6-luna", "openai/gpt-5.6-terra",
   // Both carry an "openai/flex" endpoint tag (live endpoints 2026-09-24).
   "openai/gpt-6-luna", "openai/gpt-6-sol",
@@ -2948,7 +2967,8 @@ export const REASONING_MODELS = [
   { id: "google/gemini-3.1-flash-lite", efforts: ["minimal", "low", "medium", "high"] },
   { id: "google/gemini-3.5-flash-lite", efforts: ["minimal", "low", "medium", "high"], mandatory: true },
   { id: "google/gemini-3.5-flash", efforts: ["minimal", "low", "medium", "high"], mandatory: true },
-  { id: "google/gemini-3.6-flash", efforts: ["minimal", "low", "medium", "high"], mandatory: true },
+  // Gemini 3.6 Flash's row (minimal..high, mandatory) is its RETIRING_MODELS
+  // asItself entry until 2027-01-28.
   // Gemini 3.8 Flash: reasoning MANDATORY, default effort medium, no
   // "minimal" (live catalog 2026-11-12).
   { id: "google/gemini-3.8-flash", efforts: ["low", "medium", "high"], mandatory: true },

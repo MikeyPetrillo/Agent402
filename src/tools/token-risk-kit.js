@@ -34,12 +34,12 @@ import { readTokenFacts, probeDexPairs, privilegedFunctions, TOKEN_CHAIN_NAMES }
 import { markResaleCleared } from "../resale-terms.js";
 import { TOKEN_FACTS_NOTICE, TOKEN_CLAIM_RULE, TOKEN_NAME_MAX, TOKEN_SYMBOL_MAX, checkedTokenProse, quotedTokenLabel, tokenLabel } from "../token-claims.js";
 
-import { reportSynthModel, REPORT_SYNTH_MODELS } from "../report-synth-model.js";
+import { reportSynthModel, REPORT_SYNTH_MODELS, REPORT_GROUND_MODEL } from "../report-synth-model.js";
 export { probeDexPairs, privilegedFunctions };
 
 function safeUser(req) { try { return req ? upstreamUserId(req) : undefined; } catch { return undefined; } }
 
-const GROUND = "google/gemini-3.6-flash"; // grounded web search + read. gemini-3.6-flash since 2026-09-23 (2.5-flash expires upstream 2026-10-20); it reasons by default, so the search call passes reasoning:low - measured: default spent 460 of 600 tokens thinking, low returned the full cited answer at the same cost.
+const GROUND = REPORT_GROUND_MODEL; // grounded web search + read (src/report-synth-model.js); it reasons by default, so the search call passes reasoning:low - measured on gemini-3.6-flash: default spent 460 of 600 tokens thinking, low returned the full cited answer at the same cost.
 export const TOKEN_RISK_MODELS = [...REPORT_SYNTH_MODELS, GROUND];
 
 // synthMaxTokens carries at least 3.5 output tokens per target word
