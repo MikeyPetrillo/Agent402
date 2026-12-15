@@ -132,7 +132,7 @@
     "CLAUDE_CODE_MARK_NOTICE": "A trademark notice constant in src/mark-notices.js, named by the platform pages list; not a setting.",
     "CLAUDE_MARK_NOTICE": "A trademark notice constant in src/mark-notices.js, named by the platform pages list; not a setting.",
     "CODEX_MARK_NOTICE": "A trademark notice constant in src/mark-notices.js, named by the platform pages list; not a setting.",
-    "CURSOR_MARK_NOTICE": "A trademark notice constant in src/mark-notices.js, named by the platform pages list; not a setting.",
+    "GROK_BUILD_MARK_NOTICE": "A trademark notice constant in src/mark-notices.js, named by the platform pages list; not a setting.",
     "OPENCODE_NAME_NOTICE": "A trademark notice constant in src/mark-notices.js, named by the platform pages list; not a setting.",
     "INDEX402_REMOVE": "Not a server setting: a repo variable read by scripts/index402-sync.js (the 402 Index sync workflow), named in a changelog entry. At 1 a sync run removes, through the domain claim and each read back, the 402 Index listings we submitted of retired routes, of routes no longer listed and of routes outside directories do not list (a copy the index imported is counted and never removed); unset (default 0) the removals are a plan, printed and not made. The workflow's remove input sets it for one run, and a dry run never removes.",
     "INDEX402_REMOVE_MAX": "Not a server setting: a repo variable read by scripts/index402-sync.js, named in a changelog entry. The most removals one sync run makes (default 100): a plan longer than it removes nothing and fails the run, so a pricing read that lost a family of routes never empties the listings."

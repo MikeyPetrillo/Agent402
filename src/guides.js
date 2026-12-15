@@ -3215,7 +3215,7 @@ Or in \`.mcp.json\` at the project root:
 
 ## Cursor
 
-The [Cursor page](/integrations/cursor) has both blocks and what each one pays.
+Cursor is now Grok Build and reads the same file. The [Grok Build (formerly Cursor) page](/integrations/grok-build) has both blocks and what each one pays.
 
 Remote, no key:
 

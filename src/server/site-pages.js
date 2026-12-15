@@ -36,7 +36,7 @@ import { ledgerIntegrationsPage } from "../ledger-integrations.js";
 import { ledgerPricingPage } from "../ledger-pricing.js";
 import { MANAGED_AGENTS_SLUG, managedAgentsListed, managedAgentsPage } from "../managed-agents-page.js";
 import { CODING_HARNESS_SLUGS, codingHarnessPage } from "../coding-harness-pages.js";
-import { CURSOR_SLUG, cursorPage } from "../cursor-page.js";
+import { GROK_BUILD_SLUG, GROK_BUILD_FORMER_PATH, grokBuildPage } from "../grok-build-page.js";
 import { marketsPage } from "../markets.js";
 import { MEMORY_PAGE_PATH, memoryPage } from "../memory-page.js";
 import { faqPage } from "../pages.js";
@@ -301,8 +301,10 @@ app.get(`/integrations/${MANAGED_AGENTS_SLUG}`, (_req, res) => {
   if (!managedAgentsListed()) res.set("X-Robots-Tag", "noindex");
   htmlCache(res, 300, 900).send(managedAgentsPage(BASE_URL, CATALOG));
 });
-// Cursor (src/cursor-page.js): a platform page, the connector and the MCP package in its mcp.json.
-app.get(`/integrations/${CURSOR_SLUG}`, (_req, res) => htmlCache(res, 300, 900).send(cursorPage(BASE_URL)));
+// Grok Build, formerly Cursor (src/grok-build-page.js): a platform page, the connector and the MCP
+// package in its mcp.json. The page's address before the rename answers 301 to it.
+app.get(`/integrations/${GROK_BUILD_SLUG}`, (_req, res) => htmlCache(res, 300, 900).send(grokBuildPage(BASE_URL)));
+app.get(GROK_BUILD_FORMER_PATH, (_req, res) => res.redirect(301, `/integrations/${GROK_BUILD_SLUG}`));
 // Coding agents on the model provider's local proxy (src/coding-harness-pages.js): platform pages.
 for (const slug of CODING_HARNESS_SLUGS) {
   app.get(`/integrations/${slug}`, (_req, res) => htmlCache(res, 300, 900).send(codingHarnessPage(BASE_URL, slug)));

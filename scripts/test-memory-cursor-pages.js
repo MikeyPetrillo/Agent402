@@ -1,13 +1,15 @@
 #!/usr/bin/env node
-// /memory (src/memory-page.js) and /integrations/cursor (src/cursor-page.js), offline:
+// /memory (src/memory-page.js) and /integrations/grok-build (src/grok-build-page.js), offline:
 //   - /memory lists every memory tool the catalog serves, each at its catalog
 //     price, and drops one the catalog does not serve; the bounds it states are
 //     src/tools/memory.js's own (read as text: importing it opens the store);
 //     the audit retention is the one /privacy reads; the identity sentences
 //     follow FREE_MODE as src/payer.js identityPayerOf does; the connector's
 //     tool names are the flagship table's;
-//   - /integrations/cursor is in the platform list (listed, no switch), prints
-//     its mark notice, prints the connector entry exactly as the connector's
+//   - /integrations/grok-build (Grok Build, formerly Cursor) is in the platform
+//     list (listed, no switch) under both names, prints its mark notice naming
+//     each mark's owner, says the .cursor paths still serve, answers its former
+//     address /integrations/cursor with a 301, prints the connector entry exactly as the connector's
 //     instructions publish it and the package entry pinned at the version every
 //     other surface prints, and names the connector's payment wires only while
 //     the connector takes one;
@@ -25,9 +27,10 @@ const BASE = "https://agent402.example";
 const src = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
 
 const { memoryPage, memoryTools, MEMORY_PAGE_PATH, MEMORY_KEY_MAX_CHARS, MEMORY_VALUE_MAX_KB } = await import("../src/memory-page.js");
-const { cursorPage, CURSOR_SLUG, cursorHostedJson, CURSOR_PAGE_NODE_MAJOR } = await import("../src/cursor-page.js");
+const { grokBuildPage, GROK_BUILD_SLUG, GROK_BUILD_FORMER_PATH, grokBuildHostedJson, GROK_BUILD_PAGE_NODE_MAJOR } = await import("../src/grok-build-page.js");
 const { PLATFORM_INTEGRATIONS, listedPlatformIntegrations } = await import("../src/platform-integrations.js");
-const { CURSOR_MARK_NOTICE } = await import("../src/mark-notices.js");
+const MARKS = await import("../src/mark-notices.js");
+const { GROK_BUILD_MARK_NOTICE } = MARKS;
 const { mcpInstallHints, AGENT402_MCP_VERSION, FLAGSHIP_MCP_NAMES, mcpInitializeInstructions } = await import("../src/mcp-flagship.js");
 const { auditRetentionDays } = await import("../src/memory-retention.js");
 const { PAGE_SOURCES } = await import("../src/page-dates.js");
@@ -95,29 +98,36 @@ const catalog = {
   ok(/loc: `\$\{baseUrl\}\/memory`/.test(src("src/seo.js")) && /- \[Memory\]\(\$\{baseUrl\}\/memory\)/.test(src("src/seo.js")), "the sitemap and /llms-full.txt list /memory");
 }
 
-// --- /integrations/cursor -----------------------------------------------------
+// --- /integrations/grok-build -------------------------------------------------
 {
-  const p = PLATFORM_INTEGRATIONS.find((x) => x.slug === CURSOR_SLUG);
-  ok(p && !p.listedWith && listedPlatformIntegrations({}).some((x) => x.slug === CURSOR_SLUG) && p.mark === "CURSOR_MARK_NOTICE", "cursor: in the platform list, listed, with its notice named");
-  const html = cursorPage(BASE, { wires: { names: ["x402", "MPP"], phrase: "x402 or MPP" } });
+  const p = PLATFORM_INTEGRATIONS.find((x) => x.slug === GROK_BUILD_SLUG);
+  ok(GROK_BUILD_SLUG === "grok-build" && p && !p.listedWith && listedPlatformIntegrations({}).some((x) => x.slug === GROK_BUILD_SLUG) && p.mark === "GROK_BUILD_MARK_NOTICE", "grok-build: in the platform list, listed, with its notice named");
+  ok(p.name === "Grok Build (formerly Cursor)" && /Grok Build/.test(p.llms) && /Cursor/.test(p.llms), "the listed name and the llms clause carry both names, so a reader searching either finds it");
+  ok(!PLATFORM_INTEGRATIONS.some((x) => x.slug === "cursor") && !("CURSOR_MARK_NOTICE" in MARKS), "control: no entry or notice under the former name is left to list");
+  ok(GROK_BUILD_MARK_NOTICE.includes("Grok Build is a trademark of SpaceX Super Intelligence LLC") && GROK_BUILD_MARK_NOTICE.includes("Cursor is a trademark of Anysphere, Inc.") && /not affiliated with, endorsed by or sponsored by either company\.$/.test(GROK_BUILD_MARK_NOTICE), "the notice names each mark's owner as its own terms state it and disclaims endorsement and sponsorship");
+  const html = grokBuildPage(BASE, { wires: { names: ["x402", "MPP"], phrase: "x402 or MPP" } });
   const t = pageText(html);
-  shared(html, "/integrations/cursor");
-  ok(t.includes(CURSOR_MARK_NOTICE), "prints its mark notice");
-  ok(/<h1 class="[^"]*ml-h1-display[^"]*">Agent402 tools in Cursor<\/h1>/.test(html) && html.includes("<title>Agent402 tools in Cursor, over MCP"), "the title and heading lead with our own mark");
-  const hosted = cursorHostedJson(`${BASE}/mcp`);
+  shared(html, "/integrations/grok-build");
+  ok(t.includes(GROK_BUILD_MARK_NOTICE), "prints its mark notice");
+  ok(/<h1 class="[^"]*ml-h1-display[^"]*">Agent402 tools in Grok Build \(formerly Cursor\)<\/h1>/.test(html) && html.includes("<title>Agent402 tools in Grok Build (formerly Cursor), over MCP"), "the title and heading lead with our own mark and carry both names");
+  ok(html.includes(`<link rel="canonical" href="${BASE}/integrations/grok-build"`) || html.includes(`href="${BASE}/integrations/grok-build"`), "canonical at the new address");
+  ok(t.includes("Cursor is now Grok Build") && t.includes(".cursor/mcp.json") && t.includes("~/.cursor/mcp.json") && t.includes("Grok Build keeps the .cursor folder"), "says the rename and that the .cursor paths Grok Build's docs give still serve");
+  const hosted = grokBuildHostedJson(`${BASE}/mcp`);
   const instr = String(mcpInitializeInstructions(BASE));
   ok(t.includes(hosted), "prints the hosted entry");
-  ok(instr.includes(`Cursor mcp.json: ${cursorHostedJson(`${BASE}/mcp`)}`), "the hosted entry is the one the connector's instructions publish");
+  ok(instr.includes(`Cursor mcp.json: ${grokBuildHostedJson(`${BASE}/mcp`)}`), "the hosted entry is the one the connector's instructions publish");
   ok(JSON.stringify(JSON.parse(hosted)) === JSON.stringify(mcpInstallHints(BASE).cursorMcpJson), "the hosted entry is mcpInstallHints' own");
   ok(t.includes(`agent402-mcp@${AGENT402_MCP_VERSION}`) && !/agent402-mcp@(?!\d)/.test(t), "the package entry is pinned at the published version");
   const engines = JSON.parse(src("mcp/package.json")).engines?.node || "";
-  ok(engines === `>=${CURSOR_PAGE_NODE_MAJOR}`, `the Node.js floor is the package's own (${engines})`);
+  ok(engines === `>=${GROK_BUILD_PAGE_NODE_MAJOR}`, `the Node.js floor is the package's own (${engines})`);
   ok(t.includes("asks for its payment in the call over x402 or MPP"), "names the connector's wires while it takes them");
-  const none = pageText(cursorPage(BASE, { wires: { names: [], phrase: "" } }));
+  const none = pageText(grokBuildPage(BASE, { wires: { names: [], phrase: "" } }));
   ok(!/asks for its payment in the call/.test(none), "free mode: names no connector payment");
-  ok(JSON.stringify(PAGE_SOURCES[`/integrations/${CURSOR_SLUG}`]) === JSON.stringify(["src/cursor-page.js"]), "dated from its module");
-  ok(/\[Cursor page\]\(\/integrations\/cursor\)/.test(src("src/guides.js")), "the agent-hosts guide links the page");
-  ok(/app\.get\(`\/integrations\/\$\{CURSOR_SLUG\}`/.test(src("src/server/site-pages.js")), "the site serves it before the package pages");
+  ok(JSON.stringify(PAGE_SOURCES[`/integrations/${GROK_BUILD_SLUG}`]) === JSON.stringify(["src/grok-build-page.js"]) && !PAGE_SOURCES["/integrations/cursor"], "dated from its module, at the new address only");
+  ok(/\[Grok Build \(formerly Cursor\) page\]\(\/integrations\/grok-build\)/.test(src("src/guides.js")) && !src("src/guides.js").includes("](/integrations/cursor)"), "the agent-hosts guide links the page at its new address");
+  const site = src("src/server/site-pages.js");
+  ok(/app\.get\(`\/integrations\/\$\{GROK_BUILD_SLUG\}`/.test(site), "the site serves it before the package pages");
+  ok(GROK_BUILD_FORMER_PATH === "/integrations/cursor" && /app\.get\(GROK_BUILD_FORMER_PATH, \(_req, res\) => res\.redirect\(301, `\/integrations\/\$\{GROK_BUILD_SLUG\}`\)\)/.test(site), "the former address answers 301 to the page (the live answer is test-static-pages')");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
