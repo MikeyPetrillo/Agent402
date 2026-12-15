@@ -33,7 +33,7 @@
 // Run: BURNER_KEY=0x... node scripts/refresh-bazaar.js
 //   or KEY_FILE=/tmp/agent-key node scripts/refresh-bazaar.js
 // Optional env:
-//   MODE              "stale" (default), "missing", "mcp" (below), or "sweep" (pay EVERY route
+//   MODE              "stale" (default), "missing", "mcp" or "slugs" (below), or "sweep" (pay EVERY route
 //                     priced <= MAX_PRICE_USD once — for settlement-driven
 //                     registration on PAY_NETWORK, e.g. PayAI's Solana index)
 //   PAY_NETWORK       "base" (default, BURNER_KEY) or "solana"
