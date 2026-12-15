@@ -93,6 +93,7 @@ export const STATUS_FIELD_WORDS = Object.freeze({
   containedTurns: { status: ["ok", "repeating", "unknown"] },
   boardRefresh: { status: ["ok", "held", "stalled", "off", "unknown"] },
   brokenListings: { status: ["ok", "widespread", "unknown"] },
+  sellerEye: { status: ["ok", "attention", "idle", "off", "unknown"] },
   topBuyerFailures: { status: ["ok", "alert", "off", "unknown"] },
   onchainSqlBusy: { status: ["ok", "alert", "off", "unknown"] },
   robinhoodSettler: { status: ["ok", "relayer", "off", "unknown"] },
@@ -210,6 +211,9 @@ export const STATUS_WORD_LEGEND = Object.freeze({
 export const FIELD_WORD_LEGEND = Object.freeze({
   capDropped: Object.freeze({
     none: "Every route's 402 carries every payment option the route offers.",
+  }),
+  sellerEye: Object.freeze({
+    attention: "A seller's listing here differs from the documents that seller published, on two checks of it in a row; we review it.",
   }),
   refundsOwed: Object.freeze({
     overdue: "A refund we owe is past the point at which we review it and close to the review time the failed-call sentence promises; it is reviewed before that time passes.",

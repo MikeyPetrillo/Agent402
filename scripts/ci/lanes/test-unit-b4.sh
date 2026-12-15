@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (68 scripts, one process each)
+# @step 1: Offline suites (69 scripts, one process each)
 # "Router Sybil resistance (M6 — Attack IV: per-seller diversity cap, metadata-injection listings dropped)"
 t node scripts/test-router-sybil.js
 # Data-kit tests (barcode-lookup, fx-rate, weather-forecast — live keyless APIs)
@@ -95,6 +95,8 @@ t node scripts/test-payto-token-openapi.js
 # A path the seller's manifest took back leaves the index though a registry row or its OpenAPI carries it; failed, partial and empty reads withdraw nothing (offline)
 t node scripts/test-manifest-withdrawn-routes.js
 t node scripts/test-index-template-route-merge.js
+# The seller's-eye check: each past seller report's record fails it, today's record from the same documents passes; the pass is sliced and pages on two checks in a row (offline)
+t node scripts/test-seller-eye.js
 # Request/response contracts read through local OpenAPI $refs (FastAPI shape); external, dangling and cyclic refs stay partial (offline)
 t node scripts/test-openapi-local-refs.js
 # Uncached /api/find and /api/route computes are budgeted per client; the seller summary is memoized (boots a server)

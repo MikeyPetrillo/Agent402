@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1329 variables in 129 groups.
+1334 variables in 129 groups.
 
 ## Contents
 
@@ -1355,6 +1355,11 @@ holds it.
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
 | `SELLER_DELIVERY_FILE` | File for the seller delivery outcomes behind seller reputation. | `/data/seller-delivery-outcomes.json` | `src/seller-reputation.js` |
+| `SELLER_EYE` | The seller's-eye check (each seller's record against the documents the crawl holds); off turns it off. |  | `src/server.js` |
+| `SELLER_EYE_FIRST_MS` | Delay before the seller's-eye check's first run. | `1800000` | `src/seller-eye.js` |
+| `SELLER_EYE_INTERVAL_MS` | Interval between seller's-eye check runs. | `21600000` | `src/seller-eye.js` |
+| `SELLER_EYE_RULES_OFF` | Comma list of seller's-eye rules counted on the operator route and left out of the sellerEye word. |  | `src/seller-eye.js` |
+| `SELLER_EYE_RUN_CPU_MS` | CPU time one seller's-eye run may spend before it stops; the next run continues. | `60000` | `src/seller-eye.js` |
 | `SELLER_FAULT_SPREAD_CLEAR_BUYERS` | Distinct buyers a seller must fall under before sellerFaults reads ok again (never above the raise mark). |  | `src/tool-failure-monitor.js` |
 | `SELLER_FAULT_SPREAD_MIN_BUYERS` | Distinct buyers one outside seller's relayed failures must reach inside the window before the operator word sellerFaults reads spreading. |  | `src/tool-failure-monitor.js` |
 | `SELLER_FAULT_SPREAD_WINDOW_MS` | Window, in milliseconds, over which the seller-fault spread alarm counts distinct buyers. |  | `src/tool-failure-monitor.js` |

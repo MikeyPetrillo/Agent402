@@ -746,14 +746,15 @@ import { stopCrawlParse, crawlParseStatus } from "./crawl-parse.js";
 import { discoveryKeptPrevious, warmLocalRouteStatics } from "./x402-index.js";
 import { readOriginMarker } from "./x402-index.js";
 import { createOwnerProof, createOwnerDetailRoute, OWNER_DETAIL_PATH, MARKER_READ_TIMEOUT_MS } from "./seller-owner-proof.js";
-import { ecosystemMarket, allPayToOriginsAsync, allPayToPricesAsync, indexMemoryFigures, indexSnapshot, indexSnapshotAsync, warmStartSnapshot, indexCacheVersion, crawlInProgress, sellerDetail, sellerEntry, routableSellerSummaries, routeQueryAsync, startCrawler, validateOriginInput, registerOrigin, allIndexedToolsAsync, indexRowsReady, warmRoutableSellerSummaries, indexedToolCategoriesAsync, configureListingsStore, bazaarQualityEntries, bazaarQualityFor, indexWarmStartInProgress, indexReadiness, directoryReadiness, quoteIsStale, priceDisagreesWithOrigin, networksNeedLiveVerify, looksLikeListingInjection, listingInjectionFinding, screenSellerDetailForServe, crawlToolsByOrigin, listSuccessions, revokeSuccession, quoteProbeStatsSnapshot, removeOrigin, removalPreview, restoreOrigin, listRemovedOrigins, isRemovedOrigin, REMOVED_ORIGIN_ERROR, brokenListingsSummary, brokenListingsStatus, sellerEntriesForReputation, sellerEntryByKey, sellerLookupBlock, warmSellerLookup } from "./x402-index.js";
+import { ecosystemMarket, allPayToOriginsAsync, allPayToPricesAsync, indexMemoryFigures, indexSnapshot, indexSnapshotAsync, warmStartSnapshot, indexCacheVersion, crawlInProgress, sellerDetail, sellerEntry, routableSellerSummaries, routeQueryAsync, startCrawler, validateOriginInput, registerOrigin, allIndexedToolsAsync, indexRowsReady, warmRoutableSellerSummaries, indexedToolCategoriesAsync, configureListingsStore, bazaarQualityEntries, bazaarQualityFor, indexWarmStartInProgress, indexReadiness, directoryReadiness, quoteIsStale, priceDisagreesWithOrigin, networksNeedLiveVerify, looksLikeListingInjection, listingInjectionFinding, screenSellerDetailForServe, crawlToolsByOrigin, listSuccessions, revokeSuccession, quoteProbeStatsSnapshot, removeOrigin, removalPreview, restoreOrigin, listRemovedOrigins, isRemovedOrigin, REMOVED_ORIGIN_ERROR, brokenListingsSummary, brokenListingsStatus, sellerEntriesForReputation, sellerEntryByKey, sellerLookupBlock, warmSellerLookup, sellerDetailRange, sellerEyeOrigins, sellerEyeEvidence, backgroundSliceUntil } from "./x402-index.js";
 import { reputationStatus, startSellerReputation, sellerReputation, sellerDeliveryRoutes, reputationSummaryOf, toolReputationSummaryOf, sellerReputationDetail, reputationVersion, TOOL_REPUTATION_SUMMARY_LEGEND, requestRecheck, pendingRecheckOrigins, noteOurSideIssue, reputationEnabled, REPUTATION_INTERVAL_MS, RECHECK_PATH } from "./seller-reputation.js";
 import { setCrawlRecheckSource, setOurSideIssueHook, setOurSideControl } from "./x402-index.js";
 import { ourSideControlUrls, readOurSideControl } from "./our-side-control.js";
 import { CRAWL_INTERVAL_MS as REPUTATION_CRAWL_INTERVAL_MS } from "./crawl-cadence.js";
 import { partialFields, clampFields } from "./partial-answer.js";
 import { crawlSwitch } from "./crawl-switch.js";
-import { startMppCrawler, registerMppOrigin, validateOriginInput as validateMppOriginInput, mppIndexSnapshot, mppIndexServed } from "./mpp-index.js";
+import { startMppCrawler, registerMppOrigin, validateOriginInput as validateMppOriginInput, mppIndexSnapshot, mppIndexServed, mppSellerForServe } from "./mpp-index.js";
+import { startSellerEye, sellerEyeStatus, sellerEyeReport } from "./seller-eye.js";
 import { serveSellerRow } from "./listing-text.js";
 import { sellerNoteJsonMiddleware, sellerNotedAnswer } from "./seller-note.js";
 import { startMppLeaderboard, mppLeaderboardSnapshot } from "./mpp-leaderboard.js";
@@ -2174,6 +2175,18 @@ function sellerToolVerdicts(detail) {
       ...(executeViaLane !== undefined ? { executeViaLane } : {}),
     };
   });
+}
+// THE ?seller= ANSWER for one sellerDetail() (GET /api/index?seller=). The
+// seller-level verdict has no single price, so it can never show the unproven
+// tier; each tool row carries its own Base verdict, the same one /api/route
+// publishes for that route. Seller text is screened at serve time
+// (screenSellerDetailForServe); the verdicts read the detail as written. The
+// seller's-eye check (src/seller-eye.js) reads a seller's record through this
+// same function, a part of the rows at a time.
+function sellerRecordAsServed(detail) {
+  const sellerRow = withDispatchFields(detail);
+  const tools = Array.isArray(sellerRow.tools) ? sellerToolVerdicts(detail) : sellerRow.tools;
+  return screenSellerDetailForServe({ ...sellerRow, tools, legend: dispatchLegend({ spendChains: spendChainsConfigured() }) });
 }
 // One seller row of a page's snapshot, labelled (the host's own row is not).
 const labelSeller = (sel) => (sel?.local ? sel : withDispatchFields(sel));
@@ -4094,6 +4107,12 @@ app.use("/__operator", (req, res, next) => {
 });
 // Method and path below the /__operator mount.
 const OPERATOR_OPEN_ROUTES = new Set(["GET /login", "POST /login", "POST /logout"]);
+// The seller's-eye check's per-seller mismatch counts (src/seller-eye.js):
+// operator only, never cached.
+app.get("/__operator/seller-eye.json", (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  res.set("Cache-Control", "private, no-store").json(sellerEyeReport());
+});
 app.get("/__operator/followups.json", (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   res.set("Cache-Control", "no-store").json(_followups.stats());
@@ -5844,6 +5863,12 @@ app.get("/api/gateway-status", async (req, res) => {
     // the indexed origins and the rule are on the operator view; origins on
     // /__operator/perf.json.
     brokenListings: statusWord(brokenListingsStatus, { full }),
+    // sellerEye reads attention when the seller's-eye check (src/seller-eye.js)
+    // found one seller's record differing from the documents the crawl holds
+    // for it on two checks of it in a row; ok otherwise, idle before its first
+    // check, off where it does not run. One word publicly; the counts (never a
+    // seller) for the operator, the sellers on /__operator/seller-eye.json.
+    sellerEye: statusWord(sellerEyeStatus, { full }),
     // topBuyerFailures reads alert while one of the top outside payers by
     // paid spend (TOP_BUYERS_COUNT over TOP_BUYERS_DAYS, from the sales
     // ledger) has TOP_BUYER_FAIL_MIN or more non-2xx final answers to
@@ -9171,14 +9196,7 @@ app.get("/api/index", (req, res) => {
         ...(r.state === "disabled" ? { note: "this server holds no crawled index at all (the crawler is disabled here), so nothing can be found by this lookup" } : {}),
       });
     }
-    // The seller-level verdict has no single price, so it can never show the
-    // unproven tier; each tool row carries its own Base verdict, the same one
-    // /api/route publishes for that route.
-    const sellerRow = withDispatchFields(detail);
-    const tools = Array.isArray(sellerRow.tools) ? sellerToolVerdicts(detail) : sellerRow.tools;
-    // Seller text is screened at serve time (screenSellerDetailForServe); the
-    // verdicts above read the detail as written.
-    return res.set("Cache-Control", "public, max-age=60, stale-while-revalidate=300").json(screenSellerDetailForServe({ ...sellerRow, tools, legend: dispatchLegend({ spendChains: spendChainsConfigured() }) }));
+    return res.set("Cache-Control", "public, max-age=60, stale-while-revalidate=300").json(sellerRecordAsServed(detail));
   }
   // The full snapshot is ~1.4MB: every crawled origin with its health score,
   // its re-crawl history and its whole tool list. The per-origin HEALTH and
@@ -14876,6 +14894,24 @@ if (startSellerReputation({
   setOurSideControl(() => readOurSideControl(ourSideControlUrls({ baseUrl: BASE_URL })));
   setOurSideIssueHook((at, evidence) => noteOurSideIssue(at, evidence));
 }
+// The seller's-eye check (src/seller-eye.js): each seller's record as the
+// seller is served it, against the documents the crawl already holds (no
+// request to any seller), in slices of the index's background turn. On where
+// the production crawl runs (the same switch); SELLER_EYE=off turns it off
+// alone. Counts on /__operator/seller-eye.json; the word on gateway-status.
+startSellerEye({
+  enabled: x402Crawl.on && String(process.env.SELLER_EYE || "").trim().toLowerCase() !== "off",
+  ready: () => indexReadiness().ready,
+  origins: () => sellerEyeOrigins(),
+  evidence: (o) => sellerEyeEvidence(o),
+  head: (o) => sellerDetailRange(o, 0, 0),
+  rows: (o, from, to) => sellerDetailRange(o, from, to, { only: true }),
+  view: (detail) => sellerRecordAsServed(detail),
+  binding: (o) => dispatchEvidence().binding.get(o) ?? null,
+  mppSellers: () => mppIndexSnapshot().sellers || [],
+  mppServed: (entry) => mppSellerForServe(entry),
+  sliceUntil: () => backgroundSliceUntil(),
+});
 // Router worker pool (src/router-pool.js): route queries score in a worker
 // thread so a burst of them never holds this one. ROUTER_WORKERS=0 keeps them
 // here; until a worker is loaded (or when none is) queries run here anyway.

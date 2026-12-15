@@ -13262,11 +13262,171 @@ export function sellerDetail(originOrHost) {
   }
   return null;
 }
+/** The ?seller= detail of one seller with only the rows `from` to `to` (inside
+ *  SELLER_TOOLS_CAP); `only` answers those rows alone, without the seller-wide
+ *  fields. The seller's-eye check (src/seller-eye.js) reads a record this way,
+ *  a part per turn; every row is the one sellerDetail serves. */
+export function sellerDetailRange(originOrHost, from, to, { only = false } = {}) {
+  const key = findSellerKey(originOrHost);
+  const v = key ? cache.get(key) : null;
+  return v ? sellerDetailOf(key, v, { from, to, only }) : null;
+}
+/** The origins the index holds, for the seller's-eye check's pass. */
+export function sellerEyeOrigins() { return [...cache.keys()]; }
+/** The shared background turn's bound (bgSliceUntil), for a pass outside this
+ *  module that takes its slices from the same turn (src/seller-eye.js). */
+export function backgroundSliceUntil() { return bgSliceUntil(); }
+/** One document row as the seller's-eye check compares it: what the seller's
+ *  own document says of a route, nothing else. */
+function sellerEyeRow(t, origin, source) {
+  return {
+    method: typeof t?.method === "string" && t.method ? t.method.toUpperCase() : null,
+    route: typeof t?.route === "string" ? t.route : null,
+    micro: priceToMicroUsd(t?.price) ?? null,
+    perRequest: t?.pricing === PRICING_PER_REQUEST,
+    paidFalse: t?.paid === false,
+    networks: servedNetworks(t?.networks),
+    docsUrl: t?.sellerDocsUrl !== undefined ? (sellerDocsUrlFor(t.sellerDocsUrl, origin) || null) : null,
+    source,
+  };
+}
+/** A stored row as the seller's-eye check reads it: its price and whether a
+ *  live 402 of the seller set it, its networks and Base payee, and its text. */
+function sellerEyeStoredRow(t) {
+  return {
+    method: typeof t?.method === "string" ? t.method.toUpperCase() : null,
+    route: typeof t?.route === "string" ? t.route : null,
+    micro: priceToMicroUsd(t?.price) ?? null,
+    live: t?.quoteSource === "live-402",
+    networks: servedNetworks(t?.networks),
+    payToBase: typeof t?.payToByNetwork?.[BASE_CAIP2] === "string" ? t.payToByNetwork[BASE_CAIP2] : null,
+    texts: [t?.name, t?.description].filter((x) => typeof x === "string"),
+  };
+}
+/**
+ * What the crawl already holds for one seller, as the seller's-eye check
+ * (src/seller-eye.js) compares the seller's record with it. NO request is
+ * made: the seller's manifest is read from the packed copy the entry keeps
+ * (a seller that sent a validator), the OpenAPI rows from the packed rows the
+ * crawl derived from its document (before any probe wrote into them), the
+ * published examples from the crawl's memory, and the gone and withdrawn marks
+ * from their store. The manifest's rows are derived again by the crawl's own
+ * reader, in a crawl-lane turn, with the listing policy's two document rules
+ * applied (the seller's free endpoints, the non-product paths no registry row
+ * vouches for). `null` when the index holds no entry.
+ */
+const SELLER_EYE_STEP_ROWS = 1000;
+export async function sellerEyeEvidence(origin) {
+  const v = cache.get(origin);
+  if (!v || typeof v !== "object") return null;
+  // Long lists are read a step of rows per crawl-lane turn.
+  const mapLaned = async (list, fn) => {
+    const out = new Array(list.length);
+    for (let i = 0; i < list.length; i++) {
+      if (i % SELLER_EYE_STEP_ROWS === 0) await crawlLaneTurn();
+      out[i] = fn(list[i]);
+    }
+    return out;
+  };
+  let manifest = null;
+  try { manifest = await previousManifestDoc(v, origin); } catch { manifest = null; }
+  let manifestRows = null, manifestComplete = false;
+  if (manifest && typeof manifest === "object" && !Array.isArray(manifest) && !manifest.synthesized) {
+    await crawlLaneTurn();
+    try {
+      const registryRoutes = (bazaarToolsByOrigin.get(origin) || []).map((t) => t?.route);
+      manifestRows = dropUnvouchedNonProductRoutes(dropDeclaredFreeEndpoints(normaliseManifestTools(manifest, origin), manifest), registryRoutes);
+      manifestComplete = manifestReadComplete(manifest);
+    } catch { manifestRows = null; }
+  }
+  if (manifestRows) manifestRows = await mapLaned(manifestRows, (t) => sellerEyeRow(t, origin, "manifest"));
+  let openapi = null;
+  if (v.openapiSummary || Array.isArray(v.openapiTools) || Buffer.isBuffer(v.openapiPacked)) {
+    try { openapi = await previousOpenapiRows(v, origin); } catch { openapi = null; }
+  }
+  const openapiRows = openapi ? await mapLaned(openapi.tools, (t) => sellerEyeRow(t, origin, "openapi")) : null;
+  const examples = probeExampleMemo.merged(origin);
+  const stored = await mapLaned(Array.isArray(v.tools) ? v.tools : [], sellerEyeStoredRow);
+  return {
+    manifestRows,
+    manifestComplete,
+    openapiRows,
+    openapiRoutes: openapi ? openapi.routes.map((r) => (typeof r === "string" ? r : r?.route)).filter((r) => typeof r === "string") : null,
+    // Whether every document that may declare this seller's routes is held:
+    // its manifest (the discovery path), and its OpenAPI when it has one.
+    documentsHeld: manifestRows !== null && v.discoveryPath === WELL_KNOWN_PATH && (!v.openapiSummary || openapiRows !== null),
+    redirected: Boolean(v.redirectedTo),
+    stored,
+    paywall: v.paywall || null,
+    hasExample: (method, route) => probeExampleFor(examples, method, route) != null,
+    leaves: (method, route, declared = true) => rowDropped(origin, { method, route, declared }, Date.now()),
+  };
+}
+/** One tool row of the ?seller= detail (sellerDetailOf), for the stored row
+ *  `t` of `origin`; `deliveryRoutes` is sellerDeliveryRoutes(origin). */
+function detailToolRow(origin, t, deliveryRoutes) {
+  return {
+    // The seller's OWN published text, echoed back (detailRowText). Omitted until
+    // 2026-09-18, which made this view useless for the one thing a seller
+    // uses it for: checking whether the description and tags they just
+    // deployed reached our index. Measured that day - a seller deployed
+    // both on our advice, this view showed neither, and the row had
+    // carried them the whole time (a distinctive phrase from the new
+    // description ranked their route first on /api/route). We told them to
+    // improve metadata and then showed them a surface that could not
+    // confirm it landed. Nothing here is secret: it is their document.
+    ...detailRowText(t),
+    // A price is served only as a figure we parsed, as on /api/index/tools
+    // and /api/route: a stored sentence reads null here too.
+    price: servedListingPrice(t.price ?? null),
+    ...priceKnownProjection(t),
+    // The route-execute tier that covers this row's price, as the route
+    // rows carry it: the seller view turns it into the same callable-now
+    // or when-eligible affordance, so the two surfaces never disagree.
+    ...(executeViaOf(t) ? { executeVia: executeViaOf(t) } : {}),
+  ...priceConflictProjection(t),
+    ...urlTemplateProjection(t),
+    ...(t.paid !== undefined ? { paid: t.paid } : {}),
+    // What the seller's own OpenAPI guarantees on success. Omitted rather
+    // than nulled when there is nothing to report: most rows have no
+    // contract and this surface serves up to 500 of them.
+    ...responseContractProjection(t),
+    ...requestContractProjection(t),
+    // This loop's own origin, not t.seller: the row's origin is the key
+    // the observer recorded under.
+    ...deliveryProjection(origin, t.method, t.route),
+    networks: t.networks ? servedNetworks(t.networks) : undefined,
+    // A required x402 extension this route's 402 declares in a shape the
+    // router's buyer cannot fill: the row's label reads it, and the seller
+    // sees why on its own row.
+    ...(t.unfillableExtension && typeof t.unfillableExtension === "object" ? { unfillableExtension: t.unfillableExtension } : {}),
+    // Why this row is listed, so a seller can check a listing without
+    // asking us: whether their own documents declare it, where the row
+    // came from, and when it last answered us live. An undeclared row
+    // that stops answering leaves the listing (see stampDeclared).
+    ...listingBasisProjection(t),
+    // This route's price reading and the router's delivery on it (the
+    // method is stated once, in toolReputationLegend).
+    reputation: toolReputationSummaryOf(t, { routes: deliveryRoutes, url: sellerRouteUrl(origin, t.route) }),
+    // The seller's documentation link, checked once per stored row and
+    // origin (src/seller-docs-url.js). This record is the only surface
+    // that carries it.
+    ...storedSellerDocsField(t, origin),
+  };
+}
 /** sellerDetail's answer for the stored entry `v` of `origin` (also run, on a
  *  synthetic entry no lookup reaches, by warmSellerServeCode). */
-function sellerDetailOf(origin, v) {
+function sellerDetailOf(origin, v, rows = null) {
   // The router's delivery outcomes per route, read once for the rows below.
   const deliveryRoutes = sellerDeliveryRoutes(origin);
+  // The served rows: the first SELLER_TOOLS_CAP, or the part `rows` names
+  // ({ from, to }, inside the cap; `only` answers the rows alone, without the
+  // seller-wide fields' walks of every stored row): the seller's-eye check
+  // (src/seller-eye.js) reads a large seller's record a part per turn.
+  const from = rows ? Math.max(0, Math.floor(Number(rows.from) || 0)) : 0;
+  const to = rows ? Math.min(SELLER_TOOLS_CAP, Math.max(from, Math.floor(Number(rows.to) || 0))) : SELLER_TOOLS_CAP;
+  const detailRows = () => (v.tools || []).slice(from, to).map((t) => detailToolRow(origin, t, deliveryRoutes));
+  if (rows?.only) return { origin, tools: detailRows() };
   const detail = {
     origin,
     // Present only for a path seller, so a bare origin's detail is unchanged.
@@ -13384,54 +13544,7 @@ function sellerDetailOf(origin, v) {
     toolsReturned: Math.min((v.tools || []).length, SELLER_TOOLS_CAP),
     toolsTruncated: (v.tools || []).length > SELLER_TOOLS_CAP,
     toolsCap: SELLER_TOOLS_CAP,
-    tools: (v.tools || []).slice(0, SELLER_TOOLS_CAP).map((t) => ({
-      // The seller's OWN published text, echoed back (detailRowText). Omitted until
-      // 2026-09-18, which made this view useless for the one thing a seller
-      // uses it for: checking whether the description and tags they just
-      // deployed reached our index. Measured that day - a seller deployed
-      // both on our advice, this view showed neither, and the row had
-      // carried them the whole time (a distinctive phrase from the new
-      // description ranked their route first on /api/route). We told them to
-      // improve metadata and then showed them a surface that could not
-      // confirm it landed. Nothing here is secret: it is their document.
-      ...detailRowText(t),
-      // A price is served only as a figure we parsed, as on /api/index/tools
-      // and /api/route: a stored sentence reads null here too.
-      price: servedListingPrice(t.price ?? null),
-      ...priceKnownProjection(t),
-      // The route-execute tier that covers this row's price, as the route
-      // rows carry it: the seller view turns it into the same callable-now
-      // or when-eligible affordance, so the two surfaces never disagree.
-      ...(executeViaOf(t) ? { executeVia: executeViaOf(t) } : {}),
-    ...priceConflictProjection(t),
-      ...urlTemplateProjection(t),
-      ...(t.paid !== undefined ? { paid: t.paid } : {}),
-      // What the seller's own OpenAPI guarantees on success. Omitted rather
-      // than nulled when there is nothing to report: most rows have no
-      // contract and this surface serves up to 500 of them.
-      ...responseContractProjection(t),
-      ...requestContractProjection(t),
-      // This loop's own origin, not t.seller: the row's origin is the key
-      // the observer recorded under.
-      ...deliveryProjection(origin, t.method, t.route),
-      networks: t.networks ? servedNetworks(t.networks) : undefined,
-      // A required x402 extension this route's 402 declares in a shape the
-      // router's buyer cannot fill: the row's label reads it, and the seller
-      // sees why on its own row.
-      ...(t.unfillableExtension && typeof t.unfillableExtension === "object" ? { unfillableExtension: t.unfillableExtension } : {}),
-      // Why this row is listed, so a seller can check a listing without
-      // asking us: whether their own documents declare it, where the row
-      // came from, and when it last answered us live. An undeclared row
-      // that stops answering leaves the listing (see stampDeclared).
-      ...listingBasisProjection(t),
-      // This route's price reading and the router's delivery on it (the
-      // method is stated once, in toolReputationLegend).
-      reputation: toolReputationSummaryOf(t, { routes: deliveryRoutes, url: sellerRouteUrl(origin, t.route) }),
-      // The seller's documentation link, checked once per stored row and
-      // origin (src/seller-docs-url.js). This record is the only surface
-      // that carries it.
-      ...storedSellerDocsField(t, origin),
-    })),
+    tools: detailRows(),
   };
   if (detail.tools.some((t) => t.sellerDocsUrl)) detail.sellerDocsUrlLegend = SELLER_DOCS_URL_LEGEND;
   if (detail.tools.some((t) => t.pricing === PRICING_PER_REQUEST)) detail.pricingLegend = PER_REQUEST_LEGEND;

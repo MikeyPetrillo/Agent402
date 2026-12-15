@@ -381,8 +381,10 @@ _resetFlatCacheForTest(); _resetIndexRowsForTest();
 // ---- the routes call the screens (caller path) -----------------------------
 {
   const src = serverSource();
-  const seller = src.slice(src.indexOf("const sellerRow = withDispatchFields(detail);"), src.indexOf("const sellerRow = withDispatchFields(detail);") + 600);
-  ok(/\.json\(screenSellerDetailForServe\(\{ \.\.\.sellerRow, tools,/.test(seller), "/api/index?seller= serves through screenSellerDetailForServe");
+  // The ?seller= answer is built by sellerRecordAsServed, which the route serves
+  // and the seller's-eye check reads (src/seller-eye.js).
+  const seller = src.slice(src.indexOf("function sellerRecordAsServed(detail) {"), src.indexOf("function sellerRecordAsServed(detail) {") + 600);
+  ok(/return screenSellerDetailForServe\(\{ \.\.\.sellerRow, tools,/.test(seller) && /\.json\(sellerRecordAsServed\(detail\)\)/.test(src), "/api/index?seller= serves through screenSellerDetailForServe");
 }
 
 // --- sellers.list: the name against the directive rules, the address screened ---
