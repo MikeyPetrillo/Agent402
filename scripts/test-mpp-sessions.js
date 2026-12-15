@@ -263,6 +263,38 @@ await test("a call is charged only on a final 200: a 500 gives the hold back and
   await s.app.close();
 });
 
+await test("a call is kept only on a final 200: a 302 or a 304 gives the hold back, carries no receipt and is no sale; a 200 is kept (control)", async () => {
+  // The sale booking (server.js) books a final 200 only, so a session hold
+  // kept on any other success would be a charge no book reads.
+  const verdicts = [];
+  const probe = (req, res) => res.once("finish", () => setImmediate(() => verdicts.push({ path: req.path, session: !!sessions.mppSessionCallOf(req), kept: sessions.mppSessionCallKept(req, res), status: res.statusCode })));
+  const s = await scene({ app: { probe } });
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  assert.equal(a.res.status, 200);
+  assert.ok(a.res.headers.get("payment-receipt"), "control: the 200 carries its receipt");
+  const id = a.payload.channelId;
+  const r = await s.buyer.pay(`${s.app.base}/api/redirect`, { redirect: "manual" });
+  assert.equal(r.res.status, 302);
+  assert.equal(r.res.headers.get("payment-receipt"), null, "a 302 carries no receipt");
+  const n = await s.buyer.pay(`${s.app.base}/api/notmod`);
+  assert.equal(n.res.status, 304);
+  assert.equal(n.res.headers.get("payment-receipt"), null, "a 304 carries no receipt");
+  await waitUntil(async () => (await s.store.holds.list()).length === 0, { deadlineMs: 15_000 });
+  await waitUntil(() => ["/api/ok", "/api/redirect", "/api/notmod"].every((p) => verdicts.some((v) => v.session && v.path === p)), { deadlineMs: 15_000 });
+  const by = (p) => verdicts.find((v) => v.session && v.path === p);
+  assert.equal(by("/api/ok")?.kept, true, "control: a 200 is kept, one sale");
+  assert.equal(by("/api/redirect")?.kept, false, "a 302 is not kept: no sale");
+  assert.equal(by("/api/notmod")?.kept, false, "a 304 is not kept: no sale");
+  assert.deepEqual(s.app.served, ["/api/ok", "/api/redirect", "/api/notmod"], "every route ran");
+  const ch = await channelOf(s, id);
+  assert.equal(ch.spent, U(0.01), "only the 200 is counted");
+  assert.equal(s.charged.length, 1, "one call charged: the 200");
+  assert.equal(s.refused.length, 0);
+  assert.equal(await sessions.settleMppSessionChannel(id), "settled");
+  assert.equal(s.chain.paidTo(TREASURY), U(0.01), "settlement collects the 200 only");
+  await s.app.close();
+});
+
 await test("a stored answer served again (an idempotent replay) is not charged again", async () => {
   const s = await scene();
   const a = await s.buyer.pay(`${s.app.base}/api/ok`);

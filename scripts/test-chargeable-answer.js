@@ -21,7 +21,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { EventEmitter } from "node:events";
-import { isChargeableAnswer, CHARGEABLE_MIN, CHARGEABLE_END } from "../src/chargeable-answer.js";
+import { isChargeableAnswer, isBookedAnswer, CHARGEABLE_MIN, CHARGEABLE_END } from "../src/chargeable-answer.js";
 import { createCredits } from "../src/credits.js";
 
 let pass = 0, failed = 0;
@@ -42,6 +42,11 @@ for (const f of ["src/credits.js", "src/mpp-sessions.js", "src/mpp-tempo.js", "s
   ok(/from "\.\/chargeable-answer\.js"/.test(s) && own.length === 0, `${f} decides its charge by the shared rule (${own.map(([, n]) => n).join(", ") || "no status compared by hand"})`);
 }
 ok(/\(req\.tempoSettled \|\| req\.stripeSettled\) && !isChargeableAnswer\(res\.statusCode\)/.test(src("src/server.js")), "the debt a Tempo or card charge books for an error answer reads the same rule");
+// The MPP session hold is the one narrower rule: kept on a final 200 only,
+// the answer the sale booking books (a kept 3xx would be a charge no book reads).
+ok(isBookedAnswer(200) && [201, 204, 206, 301, 302, 304, 399, 400, 500, undefined].every((s) => !isBookedAnswer(s)), "the booked answer is exactly 200");
+ok(/isBookedAnswer\(res\?\.statusCode\)/.test(src("src/mpp-sessions.js")) && /isBookedAnswer\(res\.statusCode\) && !isStoredAnswer\(res\)\) \{/.test(src("src/mpp-sessions.js")) && !/isChargeableAnswer/.test(src("src/mpp-sessions.js")), "the MPP session hold is kept by the booked rule, not the wider charge rule");
+ok(/if \(isBookedAnswer\(res\.statusCode\)\) \{\n\s+const powAccepted/.test(src("src/server.js")), "the server's sale booking reads the same booked rule");
 ok(!/answer_not_chargeable|registerChargeableAnswerSettleHook/.test(src("src/payments.js")), "x402 settles by its own rule: no hook cancels the settle of a success");
 
 // --- 3. credits ----------------------------------------------------------------------
