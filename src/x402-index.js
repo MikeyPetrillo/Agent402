@@ -2877,7 +2877,7 @@ async function registerOriginNow(origin, { crawl, replaces = null, deadlineAt = 
             const doc = await previousManifestDoc(fresh || existing);
             if (doc) {
               const own = probeExampleMemo.get(origin, "manifest") ? null : new Map();
-              const rows = normaliseManifestTools(doc, origin, own ? { examples: own } : {});
+              const rows = await crawlManifestRows(doc, origin, own ? { examples: own } : {}, (fn) => fn());
               x402Listed = x402ListedRoutes(rows);
               if (own) probeExamples = mergeProbeExamples(own, probeExamples);
             }
@@ -4871,12 +4871,43 @@ function manifestPaymentAccepts(manifest) {
     extra,
   }];
 }
-export function normaliseManifestTools(manifest, originUrl, { examples = null } = {}) {
+export function normaliseManifestTools(manifest, originUrl, opts = {}) { return runSteps(normaliseManifestToolsSteps(manifest, originUrl, opts)); }
+// A manifest's catalogue is read a step of MANIFEST_STEP_ENTRIES entries at a
+// time (normaliseManifestToolsSteps), so the crawl reads a long one in lane
+// slices (crawlManifestRows): read whole, a catalogue of a thousand entries
+// allocated about 6 MB in one turn, the largest stretch left in a manifest
+// crawl, and a full collection marking meanwhile ran its steps inside it.
+const MANIFEST_STEP_ENTRIES = 100;
+// A catalogue of more entries than this is read in the crawl lane's slices; a
+// shorter one in one lane turn, as before.
+const MANIFEST_LANE_MIN_ENTRIES = 200;
+/** How many catalogue entries the manifest reading takes, at most: each
+ *  catalogue array up to its read cap, and a paths catalogue at its cap. */
+function manifestCatalogueEntries(manifest) {
+  if (!manifest || typeof manifest !== "object") return 0;
+  let n = 0;
+  for (const k of MANIFEST_CATALOGUE_KEYS) { const v = manifest[k]; if (Array.isArray(v)) n += Math.min(v.length, MANIFEST_CATALOGUE_READ_MAX); }
+  const p = manifest.paths;
+  if (p && typeof p === "object" && !Array.isArray(p) && manifest.openapi == null && manifest.swagger == null) n += MANIFEST_CATALOGUE_READ_MAX;
+  return n;
+}
+/** normaliseManifestTools in the crawl lane: a long catalogue as a laned walk
+ *  (`crawl-walk manifest-rows`, a slice at a time), a short one whole in one
+ *  lane turn through `whole` (the caller's own span). */
+function crawlManifestRows(manifest, originUrl, opts, whole) {
+  const entries = manifestCatalogueEntries(manifest);
+  if (entries <= MANIFEST_LANE_MIN_ENTRIES) return whole(() => normaliseManifestTools(manifest, originUrl, opts));
+  return crawlWalkLaned("manifest-rows", { origin: originUrl, doc: `${entries}-entries` }, normaliseManifestToolsSteps(manifest, originUrl, opts));
+}
+/** Test hook: the manifest reading as steps (the generator the crawl lane runs). */
+export function _normaliseManifestToolsStepsForTest(manifest, originUrl, opts) { return normaliseManifestToolsSteps(manifest, originUrl, opts); }
+function* normaliseManifestToolsSteps(manifest, originUrl, { examples = null } = {}) {
   // `examples` (a Map, crawl-local) collects each entry's published example
   // request for the unpaid quote probe and nothing else; see
   // src/probe-example.js. The rows returned never carry it.
   const exampleOf = examples instanceof Map ? new WeakMap() : null;
-  const rows = normaliseManifestToolsUnscoped(manifest, originUrl, exampleOf);
+  const rows = yield* normaliseManifestToolsUnscopedSteps(manifest, originUrl, exampleOf);
+  yield;
   // A path seller's manifest that declares its own origin WITH the prefix
   // writes its routes relative to that origin ("/v1/reconcile" under
   // ".../functions/v1/api"); read host-absolute they fall outside the prefix
@@ -4941,7 +4972,7 @@ function manifestDeclaresPrefixedOrigin(manifest, originUrl) {
     return a.host === b.host && a.pathname.replace(/(?<!\/)\/+$/, "") === b.pathname.replace(/(?<!\/)\/+$/, "");
   } catch { return false; }
 }
-function normaliseManifestToolsUnscoped(manifest, originUrl, exampleOf = null) {
+function* normaliseManifestToolsUnscopedSteps(manifest, originUrl, exampleOf = null) {
   // The first pass is the whole reading as it has always been: every entry,
   // the merge of entries on one route, the path-level fill from a sibling and
   // the service-wide block. Only a ROW that whole pass leaves unpriced takes a
@@ -4949,10 +4980,10 @@ function normaliseManifestToolsUnscoped(manifest, originUrl, exampleOf = null) {
   // widePriceView); the second pass runs only when some unpriced entry or the
   // service-wide block carries such a key.
   const seen = { snakeKeys: false };
-  const rows = manifestRowsPass(manifest, originUrl, exampleOf, false, seen);
+  const rows = yield* manifestRowsPassSteps(manifest, originUrl, exampleOf, false, seen);
   if (!seen.snakeKeys || !rows.some((t) => t.price == null)) return rows;
   const wideByKey = new Map();
-  for (const w of manifestRowsPass(manifest, originUrl, null, true, seen)) if (w.price != null) wideByKey.set(`${w.method} ${w.route}`, w);
+  for (const w of yield* manifestRowsPassSteps(manifest, originUrl, null, true, seen)) if (w.price != null) wideByKey.set(`${w.method} ${w.route}`, w);
   for (const t of rows) {
     if (t.price != null) continue;
     const w = wideByKey.get(`${t.method} ${t.route}`);
@@ -5057,7 +5088,7 @@ function declaredPathOverResourceUrl(raw, ref, origin) {
     return a.host === b.host && a.pathname === b.pathname ? path : ref;
   } catch { return ref; }
 }
-function manifestRowsPass(manifest, originUrl, exampleOf, wideKeys, seen) {
+function* manifestRowsPassSteps(manifest, originUrl, exampleOf, wideKeys, seen) {
   if (!manifest || typeof manifest !== "object") return [];
   let origin;
   // Relative entries resolve against where the manifest is served: a path
@@ -5099,8 +5130,11 @@ function manifestRowsPass(manifest, originUrl, exampleOf, wideKeys, seen) {
   // metaByPath (above) gathers, per URL path, what every entry on that path
   // said (see pathRecordWith), so a thin sibling method can borrow it.
 
+  yield;
+  let read = 0;
   for (const list of catalogues) {
     for (const raw of list.slice(0, MANIFEST_CATALOGUE_READ_MAX)) {
+      if (++read % MANIFEST_STEP_ENTRIES === 0) yield;
       let ref = "", name = "", description = "", price = null, inputSchema = null;
       const methodList = [];
       let pay = entryPaymentReading(raw, manifestAccepts);
@@ -5217,7 +5251,10 @@ function manifestRowsPass(manifest, originUrl, exampleOf, wideKeys, seen) {
 
   // Path-level metadata from a rich object fills sibling methods discovered as
   // thin strings (GET+POST resource lines + one priced endpoints[] object).
+  yield;
+  read = 0;
   for (const t of byKey.values()) {
+    if (++read % FALLBACK_STEP_ROWS === 0) yield;
     const meta = metaByPath.get(String(t.route || "").split("?")[0]);
     if (!meta) continue;
     // A price written for named verbs is that verb's price: a sibling the
@@ -5238,7 +5275,9 @@ function manifestRowsPass(manifest, originUrl, exampleOf, wideKeys, seen) {
   // discovered via /.well-known/x402, not OpenAPI, so their corrected manifest
   // price kept losing to a nine-day-old learned amount even after the "fix".
   // Verified against their live endpoint before this line existed: still 0.5.
+  read = 0;
   for (const t of byKey.values()) {
+    if (++read % FALLBACK_STEP_ROWS === 0) yield;
     // NB the manifest price is often a display string ("$0.05"), so this must
     // go through the same parser the rest of the index uses - a bare Number()
     // yields NaN and silently skips the stamp (caught while verifying against
@@ -5260,7 +5299,9 @@ function manifestRowsPass(manifest, originUrl, exampleOf, wideKeys, seen) {
   // neither is inferred, so both survive.
   const declaredRoutes = new Set();
   for (const t of byKey.values()) if (!t.methodInferred && t.route) declaredRoutes.add(String(t.route));
+  read = 0;
   for (const [k, t] of [...byKey.entries()]) {
+    if (++read % FALLBACK_STEP_ROWS === 0) yield;
     if (t.methodInferred && t.route && declaredRoutes.has(String(t.route))) {
       // The dropped row's probe example moves to the declared rows on its
       // route that publish none, so the example survives the key change.
@@ -5458,7 +5499,7 @@ export function mergeManifestIntoTools(manifestTools = [], existing = []) {
     }
     if (!hit.price && sellerNumText(m.price) !== undefined && m.price && hit.paid !== false) hit.price = m.price;
     // The manifest's price is the origin's own declaration (see the stamp in
-    // manifestRowsPass), and it stays one when it reaches a row another
+    // manifestRowsPassSteps), and it stays one when it reaches a row another
     // document already listed: a row priced from the manifest here without the
     // stamp read as a price "from somewhere no read looked at", so the weekly
     // live re-read (networksNeedLiveVerify, quoteIsStale) found it due on
@@ -9425,7 +9466,7 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
     // probes only: a local Map, never on a row or the cache entry, dropped when
     // this crawl returns (src/probe-example.js). Manifest first, then OpenAPI.
     const probeExamples = new Map();
-    const manifestRows = await manifestPass(() => normaliseManifestTools(manifest, originUrl, { examples: probeExamples }));
+    const manifestRows = await crawlManifestRows(manifest, originUrl, { examples: probeExamples }, manifestPass);
     // Which routes the seller's own manifest names, never written by the
     // passes below: each manifest row's route, taken before the merge. Every
     // reader of this list reads `route` alone, so a second whole reading of the
@@ -13554,8 +13595,10 @@ export async function sellerEyeEvidence(origin) {
   if (manifest && typeof manifest === "object" && !Array.isArray(manifest) && !manifest.synthesized) {
     await crawlLaneTurn();
     try {
+      // A long catalogue is read in lane slices (crawlManifestRows); the passes after it take the turn its last slice ends in.
+      const read = await crawlManifestRows(manifest, origin, {}, (fn) => fn());
       const registryRoutes = (bazaarToolsByOrigin.get(origin) || []).map((t) => t?.route);
-      manifestRows = dropUnvouchedNonProductRoutes(dropDeclaredFreeEndpoints(normaliseManifestTools(manifest, origin), manifest), registryRoutes);
+      manifestRows = dropUnvouchedNonProductRoutes(dropDeclaredFreeEndpoints(read, manifest), registryRoutes);
       manifestComplete = manifestReadComplete(manifest);
     } catch { manifestRows = null; }
   }

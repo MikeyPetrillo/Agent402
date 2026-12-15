@@ -27,7 +27,16 @@
 // collector's pauses (sixteen spinning processes beside this one read a 177 ms
 // turn holding a 576 ms collector pause), neither of which is the crawl's own
 // work. The collector's pauses are reported beside each run.
-// Mutation-checked: the passes or the store off the lane fails it. Offline.
+// A long manifest catalogue is read in lane slices too (crawl-walk
+// manifest-rows): read whole, the thousand entries a seller1-sized manifest
+// gives allocated about 6 MB in one turn, the longest crawl-manifest-passes
+// span of a cycle, and a full collection marking meanwhile ran its steps in
+// that turn (a 235 ms turn on CI with a 28 ms collector pause inside it).
+// Pinned by count: the crawl of that seller takes at least one lane slice per
+// hundred entries, and no step of the reading reads more than a hundred.
+// Mutation-checked: the passes or the store off the lane, the catalogue read
+// whole in the crawl, or the reading's entry steps taken out each fail it.
+// Offline.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import "./lib/loopback-only-preload.js"; // nothing here reaches a real host
 import "./lib/guard-dns-offline.js"; // the MPP probe's name checks answer from this process
@@ -217,6 +226,19 @@ ok(mostAnswers <= 2, `no loop iteration read more than two probe answers (most $
 ok(mostHashes <= 2, `no loop iteration hashed more than two documents (most ${mostHashes}): each hash takes a crawl-lane turn`);
 ok(c2.crawled >= SELLERS, `control: the second cycle read every origin again (${c2.crawled})`);
 ok(idx._cacheForTests().get(origins[3]).tools.some((t) => / v1$/.test(t.description)), "control: the second cycle stored the changed documents");
+// The longest manifest (origins[1], 4500 resources, the catalogue read cap of
+// 1000 taken) is read in lane slices: crawled with every step its own slice,
+// its manifest reading is a laned walk of at least one slice per hundred entries.
+{
+  const was = idx.__setCrawlWalkSliceForTest(0);
+  const docs = [];
+  let slices = 0;
+  idx.__setCrawlWalkObserverForTest((name, from) => { if (name === "manifest-rows" && from?.origin === origins[1]) { slices++; docs.push(from.doc); } });
+  try { await idx.__crawlSellerForTest(origins[1]); }
+  finally { idx.__setCrawlWalkObserverForTest(null); idx.__setCrawlWalkSliceForTest(was); }
+  ok(idx._cacheForTests().get(origins[1])?.tools?.length >= 1000, `control: the long manifest was crawled and stored (${idx._cacheForTests().get(origins[1])?.tools?.length} rows)`);
+  ok(slices >= 10 && docs[0] === "1000-entries", `the long manifest's catalogue is read in lane slices (crawl-walk manifest-rows, ${slices} slices over ${docs[0]})`);
+}
 mpp.seedFromOrigins(origins.slice(0, 300), "x402-crawl");
 const mppSeeds = mpp.mppIndexSnapshot().discoveredTotal;
 await measured("MPP crawl", () => mpp.runMppCrawl());
@@ -238,6 +260,24 @@ for (const r of results.filter((x) => x.label !== "index save")) ok(r.worst <= r
   let same = 0;
   for (const d of docs) if ((await idx._crawlBodyHashForTest(d)) === bodyHash(d)) same++;
   ok(same === docs.length, `the sliced crawl hash is the document's bodyHash (${same} of ${docs.length})`);
+}
+// No step of a manifest reading reads more than a hundred catalogue entries:
+// each entry is watched, and every property read is counted against the step
+// it happens in. A long catalogue read whole read all 1000 in one step.
+{
+  const o = "https://steps.example";
+  const reads = new Map();
+  let step = 0;
+  const watched = (raw, i) => new Proxy(raw, { get(t, k, r) { let set = reads.get(step); if (!set) reads.set(step, set = new Set()); set.add(i); return Reflect.get(t, k, r); } });
+  const entries = Array.from({ length: 1000 }, (_, i) => watched({ resource: `${o}/api/e${i}`, method: i % 3 ? "GET" : "POST", description: `entry ${i}`, price: "$0.005", accepts }, i));
+  const manifest = { x402Version: 2, resources: entries };
+  const gen = idx._normaliseManifestToolsStepsForTest(manifest, o, { examples: new Map() });
+  let r = gen.next();
+  while (!r.done) { step++; r = gen.next(); }
+  const most = Math.max(0, maxOf([...reads.values()].map((x) => x.size)));
+  const whole = idx.normaliseManifestTools({ x402Version: 2, resources: entries }, o, { examples: new Map() });
+  ok(r.value.length === 1000 && JSON.stringify(r.value) === JSON.stringify(whole), `control: the reading in steps gives the rows one call gives (${r.value.length})`);
+  ok(most > 0 && most <= 100, `no step of a manifest reading reads more than 100 catalogue entries (most ${most}, over ${step} steps)`);
 }
 // The crawl's steps are named spans: a stall inside one says which.
 const src = indexSource();
