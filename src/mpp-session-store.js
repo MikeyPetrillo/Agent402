@@ -44,7 +44,7 @@ elseif cur ~= ARGV[2] then
 end
 if ARGV[3] == 'set' then
   redis.call('SET', KEYS[1], ARGV[4])
-  if ARGV[5] ~= '' then redis.call('HSETNX', KEYS[2], ARGV[5], ARGV[6]) end
+  if ARGV[5] ~= '' and redis.call('HSETNX', KEYS[2], ARGV[5], ARGV[6]) == 1 then redis.call('ZADD', KEYS[3], 0, ARGV[5]) end
 else
   redis.call('DEL', KEYS[1])
 end
@@ -62,10 +62,41 @@ elseif cur ~= ARGV[3] then
 end
 if ARGV[4] == 'set' then
   redis.call('HSET', KEYS[1], ARGV[1], ARGV[5])
+  redis.call('ZADD', KEYS[2], 0, ARGV[1])
 else
   redis.call('HDEL', KEYS[1], ARGV[1])
+  redis.call('ZREM', KEYS[2], ARGV[1])
 end
 return 1
+`;
+
+// A list's ids are also kept in a sorted set beside its hash (`<list>:ix`,
+// every member at score 0, so in byte order), written in the same script as
+// the hash, so a page is read by its id range: bounded by the page, never by
+// the list. An index that does not count the hash's fields (one written
+// before the index existed) is rebuilt from the hash once, in the read.
+const LIST_ADD_SCRIPT = `
+if redis.call('HSETNX', KEYS[1], ARGV[1], ARGV[2]) == 1 then redis.call('ZADD', KEYS[2], 0, ARGV[1]) end
+return 1
+`;
+const LIST_REMOVE_SCRIPT = `
+redis.call('HDEL', KEYS[1], ARGV[1])
+redis.call('ZREM', KEYS[2], ARGV[1])
+return 1
+`;
+const LIST_PAGE_SCRIPT = `
+if redis.call('HLEN', KEYS[1]) ~= redis.call('ZCARD', KEYS[2]) then
+  redis.call('DEL', KEYS[2])
+  local ks = redis.call('HKEYS', KEYS[1])
+  for i = 1, #ks do redis.call('ZADD', KEYS[2], 0, ks[i]) end
+end
+local ids = redis.call('ZRANGEBYLEX', KEYS[2], ARGV[1], '+', 'LIMIT', 0, tonumber(ARGV[2]))
+local out = {}
+for i = 1, #ids do
+  out[#out + 1] = ids[i]
+  out[#out + 1] = redis.call('HGET', KEYS[1], ids[i]) or ''
+end
+return out
 `;
 
 // The acceptance record an update may write beside the value it sets, in the
@@ -223,8 +254,8 @@ function pgStore() {
 function redisStore({ getClient = getSharedRedisClient, prefix = SESSION_REDIS_PREFIX } = {}) {
   const k = (key) => `${prefix}k:${checkKey(key)}`;
   const redisList = (name) => ({
-    async add(id, meta) { await (await redis()).hSetNX(name, checkKey(id), JSON.stringify(meta || {})); },
-    async remove(id) { await (await redis()).hDel(name, checkKey(id)); },
+    async add(id, meta) { await (await redis()).eval(LIST_ADD_SCRIPT, { keys: [name, `${name}:ix`], arguments: [checkKey(id), JSON.stringify(meta || {})] }); },
+    async remove(id) { await (await redis()).eval(LIST_REMOVE_SCRIPT, { keys: [name, `${name}:ix`], arguments: [checkKey(id)] }); },
     async get(id) {
       const raw = await (await redis()).hGet(name, checkKey(id));
       if (raw == null) return null;
@@ -234,13 +265,17 @@ function redisStore({ getClient = getSharedRedisClient, prefix = SESSION_REDIS_P
     },
     // In id order, `limit` at a time, from past `after` (a page walk).
     async list({ limit = 5000, after = "" } = {}) {
-      const all = await (await redis()).hGetAll(name);
       const from = String(after || "");
-      return Object.entries(all || {}).filter(([id]) => id > from).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)).slice(0, limit).map(([id, raw]) => {
+      const flat = await (await redis()).eval(LIST_PAGE_SCRIPT, { keys: [name, `${name}:ix`], arguments: [from ? `(${from}` : "-", String(Math.max(1, Math.floor(Number(limit) || 1)))] });
+      const out = [];
+      for (let i = 0; i + 1 < (flat || []).length; i += 2) {
+        const id = String(flat[i]);
+        if (flat[i + 1] === "" || flat[i + 1] == null) continue;
         let meta = {};
-        try { meta = JSON.parse(raw) || {}; } catch { meta = {}; }
-        return { ...meta, channelId: id, id };
-      });
+        try { meta = JSON.parse(flat[i + 1]) || {}; } catch { meta = {}; }
+        out.push({ ...meta, channelId: id, id });
+      }
+      return out;
     },
     // One row's note read and changed by compare-and-set on the field.
     async update(id, fn) {
@@ -253,7 +288,7 @@ function redisStore({ getClient = getSharedRedisClient, prefix = SESSION_REDIS_P
         const change = fn(meta);
         if (!change || change.op === "noop") return change?.result;
         const applied = await c.eval(LIST_CAS_SCRIPT, {
-          keys: [name],
+          keys: [name, `${name}:ix`],
           arguments: [field, raw == null ? "1" : "0", raw == null ? "" : raw, change.op === "set" ? "set" : "delete", change.op === "set" ? JSON.stringify(change.value || {}) : ""],
         });
         if (Number(applied) === 1) return change.result;
@@ -276,7 +311,7 @@ function redisStore({ getClient = getSharedRedisClient, prefix = SESSION_REDIS_P
       if (change.op === "noop") return change.result;
       const record = recordOf(opts, previous, change);
       const applied = await c.eval(CAS_SCRIPT, {
-        keys: [k(key), `${prefix}accepts`],
+        keys: [k(key), `${prefix}accepts`, `${prefix}accepts:ix`],
         arguments: [raw == null ? "1" : "0", raw == null ? "" : raw, change.op === "set" ? "set" : "delete", change.op === "set" ? Json.stringify(change.value) : "", record ? record.id : "", record ? JSON.stringify(record.meta) : ""],
       });
       if (Number(applied) === 1) return change.result;
