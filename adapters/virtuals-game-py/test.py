@@ -1214,6 +1214,12 @@ class _StreamResp:
     def close(self):
         self.closed = True
 
+    @property
+    def content(self):
+        # As requests reads it: the whole stream, however long.
+        self._content_consumed = True
+        return b"".join(self.iter_content())
+
     def json(self):
         raise ValueError("not JSON")
 
