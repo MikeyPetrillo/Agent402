@@ -1,5 +1,5 @@
 import { RAILS_AMP, RAILS_OS, RAILS, railKey } from "./rails.js";
-import { BEARER_PAGE_PATH } from "./bearer-paths.js";
+import { BEARER_PAGE_PATH, beaconRefusedPath } from "./bearer-paths.js";
 import { metaTitle, metaDescription } from "./seo-meta.js";
 import { ogSectionFor } from "./og-cards.js";
 import { REPO_URL, runningSourceUrl } from "./repo-link.js";
@@ -1751,26 +1751,31 @@ export function gaSnippet(canonical) {
 // first-party loader (assets/js/cdn-rum-loader.js), which loads the beacon
 // only for a visitor outside the asked-first region. The page is the same for
 // every visitor, so the CDN may keep it. Never on a bearer-link or operator
-// page: the beacon reports the page's address, and those addresses are
-// credentials.
+// page, or a page whose query carries a credential (beaconRefusedPath): the
+// beacon reports the page's address, and those addresses are credentials.
 export function cdnRumSnippet(canonical) {
   const token = cdnRumToken();
   if (!token) return "";
   let path = "/";
   try { path = new URL(canonical).pathname; } catch { /* default */ }
-  if (GA_BEARER_PATH.test(path) || GA_BEARER_PATH.test(renderPathStore.getStore() || "")) return "";
+  if (beaconRefusedPath(path) || beaconRefusedPath(renderPathStore.getStore() || "")) return "";
   return jsonScriptTag("cdn-rum-config", { token }) + `<script src="${jsSrc("cdn-rum-loader.js")}" defer></script>`;
 }
 
 // Both counters behind one consent decision (assets/js/analytics-consent.js),
 // which runs first: deferred scripts run in document order, so the module is
-// ready when either loader reads it. No counter configured, no module.
+// ready when either loader reads it. The page-speed beacon's loader keeps the
+// same stored answer, so the module (its "analytics choices" button and its
+// "No thanks", which /privacy offers for the beacon) renders whenever the
+// beacon's loader does too. No counter and no beacon, no module.
 export function analyticsSnippets(baseUrl, canonical) {
   const counters = posthogSnippet(baseUrl) + gaSnippet(canonical);
+  const rum = cdnRumSnippet(canonical);
+  const consent = counters || rum ? `<script src="${jsSrc("analytics-consent.js")}" defer></script>` : "";
   // The referrer class (assets/js/referrer-class.js) runs before either
   // counter reads it; it sends nothing itself.
-  const consent = counters ? `<script src="${jsSrc("analytics-consent.js")}" defer></script><script src="${jsSrc("referrer-class.js")}" defer></script>${counters}` : "";
-  return consent + cdnRumSnippet(canonical);
+  const referrer = counters ? `<script src="${jsSrc("referrer-class.js")}" defer></script>` : "";
+  return consent + referrer + counters + rum;
 }
 
 /** The first item of every trail: the home page under its one label. */

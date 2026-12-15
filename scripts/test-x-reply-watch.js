@@ -85,8 +85,8 @@ const t0 = Date.parse("2026-12-14T12:00:00Z");
   ok((await w.view()).rows.length === 2, "a reply already kept is not kept twice");
 
   // Past the keep window the rows go.
-  await w.runOnce({ now: t0 + 31 * 86_400_000, force: true });
-  ok((await w.view()).rows.every((r) => Date.parse(r.seenAt) >= t0 + 31 * 86_400_000 - 30 * 86_400_000), "rows past the keep window are pruned");
+  await w.runOnce({ now: t0 + 3 * 86_400_000, force: true });
+  ok((await w.view({ now: t0 + 3 * 86_400_000 })).rows.every((r) => Date.parse(r.seenAt) > t0 + 86_400_000), "rows past the keep window are pruned");
 }
 
 // The keep window is enforced with no run: the view prunes, and so does the hourly prune.
@@ -94,9 +94,21 @@ const t0 = Date.parse("2026-12-14T12:00:00Z");
   const doc = mkDoc();
   const w = make({ doc });
   await w.runOnce({ now: t0 });
-  ok((await w.view({ now: t0 + 29 * 86_400_000 })).rows.length === 2, "CONTROL: inside the keep window the rows stay");
-  const pr = await w.prune({ now: t0 + 31 * 86_400_000 });
-  ok(pr.ok && pr.removed === 2 && (await doc.read()).body.rows.length === 0, `past the keep window the prune removes the rows from the stored document with no run (${JSON.stringify(pr)})`);
+  // Another person's post id is held at most two days, and the hourly prune
+  // removes it within 48 hours of the read that kept it (the window ends one
+  // check interval early), never re-checked against X.
+  const H = 3_600_000;
+  ok((await w.view({ now: t0 + 46 * H })).rows.length === 2 && (await w.prune({ now: t0 + 46 * H })).removed === 0 && (await doc.read()).body.rows.length === 2, "CONTROL: inside the keep window (46 hours after the read) the rows stay, in the view and the stored document");
+  const pr = await w.prune({ now: t0 + 47 * H });
+  ok(pr.ok && pr.removed === 2 && (await doc.read()).body.rows.length === 0, `47 hours after the read the hourly prune removes the rows from the stored document with no run, so none is held 48 hours (${JSON.stringify(pr)})`);
+  ok(W.KEEP_MS_MAX === 48 * H && W.CHECK_EVERY_MS === H, "the keep bound is 48 hours and the prune runs every hour");
+  ok(W.watchSettings({}).keepDays === 2 && W.watchSettings({ X_REPLY_WATCH_KEEP_DAYS: "30" }).keepDays === 2 && W.watchSettings({ X_REPLY_WATCH_KEEP_DAYS: "90" }).keepDays === 2 && W.watchSettings({ X_REPLY_WATCH_KEEP_DAYS: "1" }).keepDays === 1, "X_REPLY_WATCH_KEEP_DAYS is read up to 2 days (an earlier 30 or 90 reads as 2; 1 stands)");
+  {
+    const short = mkDoc();
+    const sw = make({ doc: short, env: { X_REPLY_WATCH: "on", X_REPLY_WATCH_KEEP_DAYS: "1" } });
+    await sw.runOnce({ now: t0 });
+    ok((await sw.prune({ now: t0 + 22 * H })).removed === 0 && (await sw.prune({ now: t0 + 23 * H })).removed === 2, "a one-day window: kept at 22 hours (control), removed at 23");
+  }
   // A row an earlier build kept with its text and author loses both at the first prune.
   const legacy = mkDoc();
   await legacy.update(() => ({ userId: ME, lastRunAt: null, claimUntil: null, since: null, lastRun: null, rows: [{ id: "9", url: "https://x.com/i/web/status/9", conversationId: "1", authorId: "77", at: null, kind: "question", text: "how do I pay?", seenAt: new Date(t0).toISOString() }] }), { fallback: {} });
@@ -158,7 +170,7 @@ const t0 = Date.parse("2026-12-14T12:00:00Z");
 {
   const page = "<p>last updated 2026-12-13.</p>";
   ok(W.xReplyWatchPrivacyItem({}) === "" && W.withXReplyWatchDate(page, { env: {} }) === page, "off: no /privacy item and the page keeps its date");
-  ok(/replies to our own posts on X/.test(W.xReplyWatchPrivacyItem({ X_REPLY_WATCH: "on" })) && /kept privately for 30 days as its post id, its link and its time, never its text or its author/.test(W.xReplyWatchPrivacyItem({ X_REPLY_WATCH: "on" })), "on: the item names what is kept (ids, link and time, never the text) and for how long");
+  ok(/replies to our own posts on X/.test(W.xReplyWatchPrivacyItem({ X_REPLY_WATCH: "on" })) && /kept privately for at most 2 days as its post id, its link and its time, never its text or its author/.test(W.xReplyWatchPrivacyItem({ X_REPLY_WATCH: "on" })), "on: the item names what is kept (ids, link and time, never the text) and for how long");
   ok(W.withXReplyWatchDate(page, { env: { X_REPLY_WATCH: "on" }, today: W.X_REPLY_WATCH_PRIVACY_DATE }) === `<p>last updated ${W.X_REPLY_WATCH_PRIVACY_DATE}.</p>`, "on: the page prints the item's date when it is later");
   ok(W.withXReplyWatchDate("<p>last updated 2099-01-01.</p>", { env: { X_REPLY_WATCH: "on" }, today: "2099-01-02" }) === "<p>last updated 2099-01-01.</p>" && W.withXReplyWatchDate(page, { env: { X_REPLY_WATCH: "on" }, today: "2026-12-13" }) === page, "CONTROL: a later page date stands, and the item's date is never printed before its day");
 }

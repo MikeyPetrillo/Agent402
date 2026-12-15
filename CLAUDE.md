@@ -111,7 +111,7 @@ LLC: credit the entity, never a personal name.
 - `src/x-reply-watch.js` (`/__operator/x-replies.json`, off unless `X_REPLY_WATCH=on`, never in FREE_MODE: once a day
   the replies to our own X posts, read by conversation on the full-archive search through the X data kit's read and
   ceilings, a run's own spend bound `X_REPLY_WATCH_MAX_USD` (default 2); problem and question rows kept for the
-  operator `X_REPLY_WATCH_KEEP_DAYS` (default 30); never posts and never opens an issue; `X_REPLY_WATCH_HANDLE`,
+  operator `X_REPLY_WATCH_KEEP_DAYS` (at most 2, default 2; the hourly prune removes a row within 48 hours of the read); never posts and never opens an issue; `X_REPLY_WATCH_HANDLE`,
   `X_REPLY_WATCH_SEARCH` (`recent` for the 7-day search), `X_REPLY_WATCH_LOOKBACK_DAYS`, `X_REPLY_WATCH_FILE`).
 - `src/coin-alerts.js` (one signed POST when a coin's price crosses a level; a second store of
   `src/price-webhooks.js` with one shared price read; `.claude/rules/cdn.md`).

@@ -10,7 +10,7 @@
 // document headers are set only when the answer turns out to be HTML (read
 // off Content-Type as the head is written), so a page added under /api later
 // is covered without anyone remembering this rule.
-import { BEARER_PAGE_PATH } from "./bearer-paths.js";
+import { BEARER_PAGE_PATH, beaconRefusedPath } from "./bearer-paths.js";
 import { cdnRumOn, cdnRumServedTo } from "./cdn-rum.js";
 import { hashMarkedStyles, withStyleSources } from "./style-hash.js";
 
@@ -312,7 +312,8 @@ function setDocumentHeaders(res, req = res.req) {
 }
 // The CDN's page-speed beacon is allowed only while its switch is on
 // (cdnRumOn, src/cdn-rum.js), and then on every page but a bearer-link page or
-// an operator page (BEARER_PAGE_PATH): the beacon reports the page's URL, and
+// an operator page (BEARER_PAGE_PATH) or a page whose query carries a
+// credential (QUERY_BEARER_PAGE_PATH): the beacon reports the page's URL, and
 // those URLs are credentials, so there the policy names no outside host. On a
 // page the CDN does not keep, the policy also names no beacon host for a
 // visitor the beacon is not served to (cdnRumServedTo: a country in the region
@@ -320,11 +321,11 @@ function setDocumentHeaders(res, req = res.req) {
 // not name, or no country at all), decided as the head is written
 // (beaconStripApplies). cdnBeaconAllowed is that whole rule for one request.
 export function cdnBeaconAllowed(path, country = "") {
-  return cdnRumOn() && !BEARER_PAGE_PATH.test(String(path || "")) && cdnRumServedTo(country);
+  return cdnRumOn() && !beaconRefusedPath(path) && cdnRumServedTo(country);
 }
 // The page policy's base: the switch and the path. The country is applied as
 // the head is written, where the cache decision is known.
-const beaconPolicyFor = (path) => cdnRumOn() && !BEARER_PAGE_PATH.test(String(path || ""));
+const beaconPolicyFor = (path) => cdnRumOn() && !beaconRefusedPath(path);
 // Whether the CDN may keep this answer: true unless its Cache-Control says
 // no-store or private, or its CDN-Cache-Control (RFC 9213, read by the CDN)
 // or Cloudflare-CDN-Cache-Control says no-store, private or no-cache. An
