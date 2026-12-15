@@ -283,8 +283,9 @@ window.a402BindWidows=function(root){void document.documentElement.offsetHeight;
    sideways instead. A short label of three words or less that would still break (a name, a role) stays on
    one line. */
 var a402CellMeasure=function(root){try{var cells=(root||document).querySelectorAll('td,th'),todo=[];
-  /* A cell that is only a list of code names ("a, b, c") is a list: it takes .ml-codelist, and on a phone each name gets its own line. */
-  for(var j=0;j<cells.length;j++){var d=cells[j],codes=0,other=false;for(var n=d.firstChild;n;n=n.nextSibling){if(n.nodeType===1&&/^(CODE|KBD|SAMP)$/.test(n.tagName))codes++;else if(n.nodeType===1||(n.nodeType===3&&/[^\s,;·|/]/.test(n.data)))other=true;}if(codes>=3&&!other)d.classList.add('ml-codelist');}
+  /* A cell that is only a list of code names ("a, b, c") is a list: it takes .ml-codelist, and on a phone each name gets its own line.
+     Each separator between the names goes in a span.ml-sep, which the codelist rule hides where the names stack. */
+  for(var j=0;j<cells.length;j++){var d=cells[j],codes=0,other=false;if(d.classList.contains('ml-codelist'))continue;for(var n=d.firstChild;n;n=n.nextSibling){if(n.nodeType===1&&/^(CODE|KBD|SAMP)$/.test(n.tagName))codes++;else if(n.nodeType===1||(n.nodeType===3&&/[^\s,;·|/]/.test(n.data)))other=true;}if(codes>=3&&!other){for(var m=d.firstChild;m;m=m.nextSibling){if(m.nodeType===3&&m.data){var sp=document.createElement('span');sp.className='ml-sep';d.insertBefore(sp,m);sp.appendChild(m);m=sp;}}d.classList.add('ml-codelist');}}
   var phone=!!(window.matchMedia&&window.matchMedia('(max-width: 600px)').matches);
   var scrolls=function(e){for(var a=e.parentElement;a&&a!==document.body;a=a.parentElement){var ox=getComputedStyle(a).overflowX;if(ox==='auto'||ox==='scroll')return true;}return false;};
   var wraps=function(c){var r=a402Range();r.selectNodeContents(c);var rs=r.getClientRects(),t=null;for(var k=0;k<rs.length;k++){if(!rs[k].height)continue;if(t!==null&&rs[k].top>t+rs[k].height/2)return true;t=t===null?rs[k].top:t;}return false;};

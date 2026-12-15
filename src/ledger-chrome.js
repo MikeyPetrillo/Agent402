@@ -667,8 +667,9 @@ ${sepRowCss(".ml-meta", 10, { balance: true })}
 ${sepRowCss(".ml-foot-legal", 8)}
 @media (max-width: 600px) { .ml-foot-legal { flex-direction: column; } .ml-foot-legal > span::before { content: none; } }
 /* A table cell that is a list of code names (site-chrome.js marks it .ml-codelist): on a phone each name takes its own
-   line and the separators between them take no space, so the list never ends on one stray name. */
-@media (max-width: 600px) { td.ml-codelist, th.ml-codelist { font-size: 0; } .ml-codelist > code, .ml-codelist > kbd, .ml-codelist > samp { display: table; margin: 0 0 var(--sp-1); font-size: var(--fs-sm); } }
+   line and the separators between them (site-chrome.js wraps each in .ml-sep) are hidden, so the list never ends on
+   one stray name. */
+@media (max-width: 600px) { .ml-codelist > .ml-sep { display: none; } .ml-codelist > code, .ml-codelist > kbd, .ml-codelist > samp { display: table; margin: 0 0 var(--sp-1); font-size: var(--fs-sm); } }
 /* A row-list table (a name, its sentence, maybe a reference; class on the scrolling wrapper): on a phone each row
    stacks, the name over its sentence, instead of scrolling sideways with the sentence out of view. */
 @media (max-width: 600px) {

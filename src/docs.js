@@ -322,8 +322,8 @@ export const DOCS_LAYOUT_CSS = `
   .ml-docs-reflist li > span { color:var(--muted); }
   .ml-docs-main td > code { overflow-wrap:break-word; }
   /* A cell that is a list of code names (site-chrome.js marks it .ml-codelist) is one name a line at every width,
-     so it never ends on one stray name; the separators between them take no space. */
-  .ml-docs-main td.ml-codelist { font-size:0; }
+     so it never ends on one stray name; the separators between them (site-chrome.js wraps each in .ml-sep) are hidden. */
+  .ml-docs-main td.ml-codelist > .ml-sep { display:none; }
   .ml-docs-main td.ml-codelist > code { display:table;margin:0 0 var(--sp-1);font-size:var(--fs-code-inline); }
   .ml-docs-main td.ml-codelist > code:last-child { margin-bottom:0; }
   @media (max-width:640px){ .ml-docs-main .ml-docs-reflist li { grid-template-columns:minmax(0,1fr); } }
