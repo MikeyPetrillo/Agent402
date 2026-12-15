@@ -9,6 +9,11 @@ Older releases, v2.11.0 and earlier, are in
 
 ## v2.28.5 - 2026-12-14
 
+### 2026-12-14 (Reply watch keeps less)
+Operations:
+- On a server that sets `X_REPLY_WATCH=on`, the reply watch keeps no reply text
+  or author, and prunes its records every hour.
+
 ### 2026-12-14 (Gateway model changes)
 Gateway:
 - `gemini-4-argon` is now served by `gemini-4-neon`.
@@ -337,6 +342,10 @@ Index:
 Site:
 - /leaderboard ranks Celo sellers by USDC settled, and
   /api/leaderboard?chain=celo serves the board.
+Operations:
+- The Celo board runs while `CELO_BOARD` is unset (`off` turns it off) and adds
+  Celo log scans at board times, counted against the shared daily ceiling on
+  keyed chain reads.
 
 ### 2026-12-14 (Listing screen reads the name beside the route)
 Index:
@@ -713,12 +722,13 @@ Operations:
   pass it is refused before payment with Retry-After. On the state database
   such a record is written and read under the large-row limit for its size.
 - The 402 Index sync also cleans up our listings there: a listing whose
-  description states a chain count gets the catalog's own description, and
-  listings of retired routes and of routes no longer listed are removed
-  through the domain claim, and so are the listings we submitted there of
-  routes we do not list in outside directories, only on the workflow's
-  `remove` input or the repo variable `INDEX402_REMOVE` (a plan otherwise), at
-  most `INDEX402_REMOVE_MAX` (default 100) a run, each removal read back.
+  description states a chain count gets the catalog's own description, and the
+  listings we submitted there of retired routes, of routes no longer listed and
+  of routes we do not list in outside directories are removed through the domain
+  claim, only on the workflow's `remove` input or the repo variable
+  `INDEX402_REMOVE` (a plan otherwise), at most `INDEX402_REMOVE_MAX` (default
+  100) a run, each removal read back; a copy the index imported from elsewhere
+  is counted and never removed.
 - `scripts/gateway-withdraw.js --address <0x...>` reads the Gateway balances
   of a public address with no key: nothing is signed, and `--execute` is
   refused in that mode.

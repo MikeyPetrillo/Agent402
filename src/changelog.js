@@ -104,6 +104,13 @@ const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
     date: "2026-12-14",
+    title: "Reply watch keeps less",
+    items: [
+      "Operations: On a server that sets `X_REPLY_WATCH=on`, the reply watch keeps no reply text or author, and prunes its records every hour.",
+    ],
+  },
+  {
+    date: "2026-12-14",
     title: "Gateway model changes",
     items: [
       "Gateway: `gemini-4-argon` is now served by `gemini-4-neon`.",
@@ -329,6 +336,7 @@ const ENTRIES = [
     items: [
       "Index: Sellers listed in the Celo facilitator's discovery feed are crawled and listed.",
       "Site: /leaderboard ranks Celo sellers by USDC settled, and /api/leaderboard?chain=celo serves the board.",
+      "Operations: The Celo board runs while `CELO_BOARD` is unset (`off` turns it off) and adds Celo log scans at board times, counted against the shared daily ceiling on keyed chain reads.",
     ],
   },
   {
@@ -592,7 +600,7 @@ const ENTRIES = [
       "API: Web answer: a call that sends `freshness` gets `freshness: { requested, applied: false, appliedBy }` in its answer, since the answer's search takes no date filter; search and search-news apply it.",
       "Payments: The Base payment channel is offered on every route it applies to; it was left off most routes' 402s for the listing's room. A 402 past 16 payment options gives up the Base channel first, while Base's exact and upto accepts stay. `/api/gateway-status` adds `acceptsWithheld` (none or withheld): a payment option switched on and left off a route reads withheld, and the boot log names it.",
       "Operations: `JOB_LARGE_RESULT_BUDGET_MB` (default 1024) bounds the memory those large results take in one process: each run reserves what its own input can make (an image asking for `upscale`, the resampled size), and a run that would pass it is refused before payment with Retry-After. On the state database such a record is written and read under the large-row limit for its size.",
-      "Operations: The 402 Index sync also cleans up our listings there: a listing whose description states a chain count gets the catalog's own description, and listings of retired routes and of routes no longer listed are removed through the domain claim, and so are the listings we submitted there of routes we do not list in outside directories, only on the workflow's `remove` input or the repo variable `INDEX402_REMOVE` (a plan otherwise), at most `INDEX402_REMOVE_MAX` (default 100) a run, each removal read back.",
+      "Operations: The 402 Index sync also cleans up our listings there: a listing whose description states a chain count gets the catalog's own description, and the listings we submitted there of retired routes, of routes no longer listed and of routes we do not list in outside directories are removed through the domain claim, only on the workflow's `remove` input or the repo variable `INDEX402_REMOVE` (a plan otherwise), at most `INDEX402_REMOVE_MAX` (default 100) a run, each removal read back; a copy the index imported from elsewhere is counted and never removed.",
       "Operations: `scripts/gateway-withdraw.js --address <0x...>` reads the Gateway balances of a public address with no key: nothing is signed, and `--execute` is refused in that mode.",
       "Packages: agent402-client 0.15.2: the default `maxResponseBytes` is 96 MB, above the largest answer the catalog makes, so a paid video or upscaled image is never refused after its payment.",
       "Docs: The OpenClaw install line names the npm package (`openclaw plugins install npm:agent402-model-provider`), which installs on every OpenClaw host, and the outside listings check pages when the ClawHub listing cannot be found.",
