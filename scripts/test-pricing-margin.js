@@ -965,7 +965,7 @@ console.log("\n# summarize - worst-case upstream vs its own price, per failover 
   for (const [name, text] of Object.entries(docs)) {
     const plan = S.planSummary(text, 500);
     if (plan.mode !== "parts") continue;
-    const partUsd = (p, n) => Math.max(...chain.map((m) => worstCaseUpstreamCost({ ...S.partBody(p, n + 1, plan.parts.length), model: m }, TIERS["v1-chat"], 0).totalUsd));
+    const partUsd = (p, n) => maxOf(chain.map((m) => worstCaseUpstreamCost({ ...S.partBody(p, n + 1, plan.parts.length), model: m }, TIERS["v1-chat"], 0).totalUsd));
     const total = plan.parts.reduce((n, p, i) => n + partUsd(p, i), 0) + plan.reserveUsd;
     ok(total <= budget + 1e-12 && total + fee < price, `summarize in parts (${name}): every part and the final call on the dearest link, plus one settlement, are under the list price, with the margin`);
     const fitted = S.fitReduce(plan.parts.map(() => denseText(S.PART_MAX_OUTPUT_TOKENS * 6)), 500, plan.reserveUsd);

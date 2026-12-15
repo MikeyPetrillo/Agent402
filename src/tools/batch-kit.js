@@ -84,6 +84,7 @@ import { ownOriginOnlyRefusalOf } from "../own-origin-only.js";
 import { referralSlugSet } from "../referral-slugs.js";
 import { markSpentBeforeAnswer } from "../composite-spend-guard.js";
 import { paidAnswerContractEnabled, paidAnswerContractOf, unmetFields, CONTRACT_UNMET_STATUS, CONTRACT_UNMET_HINT } from "../paid-answer-contract.js";
+import { maxOf, minOf } from "../spread-safe.js";
 
 export const BATCH_SLUG = "batch";
 export const BATCH_ROUTE = "POST /api/batch";
@@ -181,8 +182,8 @@ export function configureBatch({ catalog, settleFirst = new Set(), extraRefusal 
     if (why === null) { if (!eligible.has(def.slug)) eligible.set(def.slug, def); } else if (typeof def?.slug === "string") refused.set(def.slug, why);
   }
   const units = [...eligible.values()].map((d) => microOf(d.price));
-  maxUnitMicro = units.length ? Math.max(...units) : 0;
-  const minUnitMicro = units.length ? Math.min(...units) : microOf(LIST_PRICE);
+  maxUnitMicro = units.length ? maxOf(units) : 0;
+  const minUnitMicro = units.length ? minOf(units) : microOf(LIST_PRICE);
   for (const t of BATCH_TOOLS_ALL) {
     t.quoteMinUsd = usdOfMicro(minUnitMicro);
     t.quoteMaxUsd = usdOfMicro(maxUnitMicro * batchMaxItems());

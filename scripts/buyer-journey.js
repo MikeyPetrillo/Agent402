@@ -48,6 +48,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { stripTags, decodeEntities } from "./lib/html-text.js";
 import { BUYER_JOURNEY_RUN_MAX_USD } from "./lib/keepalive-plan.js";
 import { STEPS, savedResult } from "./lib/buyer-journey-result.js";
+import { maxOf } from "./lib/spread-safe.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const HOSTED = "https://agent402.tools";
@@ -389,7 +390,7 @@ export async function runJourney({
     for (const width of WIDTHS) {
       const obs = await observer.observe(`${origin}${p}`, width);
       for (const why of judgePage(obs, { width, priceUsd })) fail("pages", `${p} at ${width} px: ${why}`);
-      if (width === Math.max(...WIDTHS) && Array.isArray(obs?.links)) {
+      if (width === maxOf(WIDTHS) && Array.isArray(obs?.links)) {
         let n = 0;
         for (const href of obs.links) {
           let u; try { u = new URL(href); } catch { continue; }
@@ -461,7 +462,7 @@ export async function runJourney({
     const slugs = results.map((x) => x?.slug).filter((s) => typeof s === "string" && /^[a-z0-9-]+$/.test(s));
     let renders = null;
     for (const s of slugs.slice(0, 3)) {
-      const obs = await observer.observe(`${origin}/tools/${s}`, Math.max(...WIDTHS));
+      const obs = await observer.observe(`${origin}/tools/${s}`, maxOf(WIDTHS));
       if (obs && !obs.error && obs.status === 200 && obs.h1) { renders = s; break; }
     }
     report.queries.push({ q, top: slugs.slice(0, 5), renders, ...(expect ? { docsTool: expect, docsToolRank: slugs.indexOf(expect) + 1 || null } : {}) });

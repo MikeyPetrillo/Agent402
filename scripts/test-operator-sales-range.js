@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import Database from "better-sqlite3";
 import { bootServer } from "./lib/boot-server.js";
+import { pushAll } from "./lib/spread-safe.js";
 
 const dir = mkdtempSync(join(tmpdir(), "op-range-"));
 process.env.SALES_LEDGER_DB = join(dir, "sales.db");
@@ -96,7 +97,7 @@ ok(JSON.stringify(ms.rows) === JSON.stringify(all.rows) && JSON.stringify(off.ro
   const seen = []; let cursor; let pages = 0;
   do {
     const p = await operatorSalesRangeAsync({ ...W, limit: "3", ...(cursor ? { cursor } : {}) });
-    seen.push(...p.rows.map((r) => r.id)); cursor = p.nextCursor; pages++;
+    pushAll(seen, p.rows.map((r) => r.id)); cursor = p.nextCursor; pages++;
     if (p.rows.length) ok(p.rows.length <= 3, `page ${pages} holds at most the limit`);
   } while (cursor && pages < 50);
   ok(JSON.stringify(seen) === JSON.stringify(all.rows.map((r) => r.id)), `paging by 3 reads every row once in order (${pages} pages, ${seen.length} rows)`);
@@ -170,7 +171,7 @@ ok(JSON.stringify(ms.rows) === JSON.stringify(all.rows) && JSON.stringify(off.ro
   const p1 = await operatorSalesRangeAsync({ ...W, limit: "1000" });
   ok(p1.complete === false && p1.stoppedBy === "budget" && p1.scanned === 8 && typeof p1.nextCursor === "string", `the scan cap stops the walk with a cursor (${p1.scanned} scanned, ${p1.returned} rows)`);
   const seen = [...p1.rows.map((r) => r.id)]; let cursor = p1.nextCursor; let guard = 0;
-  while (cursor && guard++ < 100) { const p = await operatorSalesRangeAsync({ ...W, limit: "1000", cursor }); seen.push(...p.rows.map((r) => r.id)); cursor = p.nextCursor; }
+  while (cursor && guard++ < 100) { const p = await operatorSalesRangeAsync({ ...W, limit: "1000", cursor }); pushAll(seen, p.rows.map((r) => r.id)); cursor = p.nextCursor; }
   ok(JSON.stringify(seen) === JSON.stringify(all.rows.map((r) => r.id)), "reading on from each cursor gives every row once, in order");
   const g = await operatorSalesRangeAsync({ ...W, groupByPayer: "1" });
   ok(g.complete === false && g.walkComplete === false && typeof g.scannedThrough === "string", "a group read cut by the cap says it is not complete and how far it read");

@@ -20,6 +20,7 @@
 // No network and no paid upstream.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { serverSource } from "./lib/server-source.js";
+import { maxOf } from "./lib/spread-safe.js";
 
 process.env.OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY || "test-key-not-real";
 const { RESEARCH_DEEP_TOOLS } = await import("../src/tools/research-deep-kit.js");
@@ -120,7 +121,7 @@ const runResearch = () => research.handler({ query: "What is the whole story?", 
   let err2 = null;
   await withFetch(s2, () => withReportDeadline(req2, "research", runResearch)).catch((e) => { err2 = e; });
   const settleableBy = (validBefore - SETTLE_RULE_SECONDS) * 1000;
-  const last = Math.max(...s2.calls.map((c) => c.endedAt || 0));
+  const last = maxOf(s2.calls.map((c) => c.endedAt || 0));
   ok(err2 && err2.statusCode >= 400, `a run whose synthesis cannot finish answers ${err2?.statusCode}, not a report`);
   ok(s2.calls.some((c) => c.kind === "synth" && c.aborted), "the synthesis in flight was cut at the deadline");
   ok(last <= settleableBy, `every upstream call ended before the authorization stopped being settleable (${settleableBy - last} ms to spare)`);

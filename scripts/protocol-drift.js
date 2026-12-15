@@ -27,6 +27,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createBudget, boundedGet, readState, writeState, UNREAD_PAGE_AFTER } from "./lib/weekly-read.js";
+import { maxOf } from "./lib/spread-safe.js";
 
 // The x402 protocol version our 402s, docs and accept-output-schema state.
 export const STATED_X402_VERSION = 2;
@@ -86,7 +87,7 @@ export function valueOf(kind, text) {
   return null;
 }
 
-export const specVersionOf = (names) => Math.max(0, ...(names || []).map((n) => Number(/^x402-specification-v(\d+)\.md$/.exec(n)?.[1] || 0)));
+export const specVersionOf = (names) => Math.max(0, maxOf((names || []).map((n) => Number(/^x402-specification-v(\d+)\.md$/.exec(n)?.[1] || 0))));
 
 /**
  * reads: { key: value | null }. Returns { state, findings, decision, lines }.
