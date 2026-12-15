@@ -19,7 +19,7 @@ Guide: https://agent402.tools/guides/openclaw-model-provider
 ## Install
 
 ```bash
-openclaw plugins install agent402-model-provider
+openclaw plugins install npm:agent402-model-provider
 npm i @x402/fetch @x402/evm viem                 # wallet payment (optional peers; skip with a credits key)
 npx agent402-model-provider setup --write        # no key? with the wallet packages present it generates a wallet and prints the address to fund
 openclaw gateway restart
@@ -48,10 +48,9 @@ prompts but is never made primary (OpenClaw would refuse every turn as a
 context overflow). The plugin starts a loopback proxy (`127.0.0.1:8412`) that
 pays Agent402 and forwards; OpenClaw only ever sees a local OpenAI-compatible URL.
 
-Each release is published to npm and ClawHub. OpenClaw 2026.11.5 and later
-install a bare name from ClawHub, so the command above takes the ClawHub
-listing there; `openclaw plugins install npm:agent402-model-provider` takes the npm
-package. Earlier hosts install the bare name from npm, and
+Each release is published to npm and ClawHub. The `npm:` prefix installs the
+npm package on every OpenClaw host. OpenClaw 2026.11.5 and later install a bare
+name from ClawHub, and earlier hosts from npm;
 `openclaw plugins install clawhub:agent402-model-provider` takes the ClawHub listing
 and shows its security audit first.
 

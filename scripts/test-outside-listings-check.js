@@ -305,7 +305,16 @@ ok(RETIRED.length >= 3 && RETIRED.every((k) => !LIVE_NETWORKS.includes(k)), "the
   const o3 = outside();
   o3.clawhub = { package: null, owner: null };
   const r3 = await run({ env: ENV(o3), fetchImpl: stub(o3).fetchImpl, now: NOW });
-  ok(keys(r3.summary, "clawhub").join() === "clawhub:absent", "no ClawHub record is copy");
+  ok(keys(r3.summary, "clawhub", "listing").join() === "clawhub:absent", "no ClawHub record is a listing finding (a bare-name install on a ClawHub-default host fails)");
+  // ClawHub answers 404 for a hidden or deleted package (#2148): measured, absent, paged like any listing finding.
+  const o3b = outside();
+  const gone = stub(o3b, { clawhub: 404 });
+  const r3b = await run({ env: ENV(o3b), fetchImpl: gone.fetchImpl, now: NOW });
+  ok(surf(r3b.summary, "clawhub").status === "measured" && keys(r3b.summary, "clawhub", "listing").join() === "clawhub:absent", `ClawHub's 404 is a measured absent listing, not an unreadable surface (${surf(r3b.summary, "clawhub").status}: ${keys(r3b.summary, "clawhub").join()})`);
+  const r3c = await run({ env: ENV(o3b), fetchImpl: gone.fetchImpl, now: NOW + 86400_000, prev: r3b.state });
+  ok(r3c.summary.action === "page", `an absent ClawHub listing read two runs in a row pages (${r3c.summary.action})`);
+  const r3d = await run({ env: ENV(o3b), fetchImpl: stub(o3b, { clawhub: 500 }).fetchImpl, now: NOW });
+  ok(surf(r3d.summary, "clawhub").status === "not-measured", "control: ClawHub's 500 stays not measured");
   const o4 = outside();
   o4.paysh = { merged: false, openapi: null, payMd: "" };
   const none = stub(o4, {});
