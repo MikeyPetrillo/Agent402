@@ -53,7 +53,7 @@ function rollIfNeeded() {
 // request-timing.js did the same from 2026-09-25 until it was added here.
 // scripts/test-egress-meter.js finds every file that replaces globalThis.fetch
 // and fails if one is missing from this list.
-const PLUMBING = /\/src\/tools\/fetch-guard\.js|\/src\/egress-meter\.js|\/src\/drain-abort\.js|\/src\/facilitator-diagnostics\.js|\/src\/request-timing\.js/;
+const PLUMBING = /\/src\/tools\/fetch-guard\.js|\/src\/egress-meter\.js|\/src\/drain-abort\.js|\/src\/facilitator-diagnostics\.js|\/src\/request-timing\.js|\/src\/facilitator-host-keys\.js/;
 
 /** Which src/ file initiated this? Best-effort, first NON-plumbing frame.
  *

@@ -453,7 +453,17 @@ export function subAwardMergeLine(pr, citeN = null) {
   const cite = citeN ? ` [${citeN}]` : "";
   return `${merged} sub-award record${merged === 1 ? "" : "s"} repeating a listed sub-award ID ${merged === 1 ? "was" : "were"} merged into ${rows} of the ${pr.subawards.length} rows shown${cite}. Each row shows the amount of its latest record (the largest, where records of the latest date differ), never a sum; the appendix gives each row's record count, record dates and the other amounts its records give.`;
 }
-const AWARDS_HEADING = /^#{1,6}\s.*\blargest\b.*\bawards\b/i;
+// A heading that names the largest awards ("largest" and, after it, "awards"),
+// read in one pass: two open spans in one pattern grow with the square of a
+// long line that has the first word and not the second.
+const AWARDS_HEADING = {
+  test(l) {
+    const s = String(l);
+    if (!/^#{1,6}\s/.test(s)) return false;
+    const at = s.search(/\blargest\b/i);
+    return at >= 0 && /\bawards\b/i.test(s.slice(at + "largest".length));
+  },
+};
 const SUB_AWARDS_HEADING = /^#{1,6}\s.*\bsub-?\s?awards?\b/i;
 /** `prose` with `line` placed under the first heading `re` matches (and
  *  `skip` does not), or null when there is no such heading. */

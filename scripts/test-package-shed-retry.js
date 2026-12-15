@@ -213,6 +213,21 @@ for (const name of ["anthropic-tools", "openai-tools", "llamaindex", "strands"])
   const first = grab(readFileSync(join(ROOT, files[0]), "utf8"));
   ok(first, "the helper is present in adapters/ai-sdk");
   for (const f of files) ok(grab(readFileSync(join(ROOT, f), "utf8")) === first, `${f} carries the same discovery retry helper`);
+
+  // The shed 503's retry hint is read under the same 96 MB ceiling as an
+  // answer: a body declared past it is not read, an endless one is cut as it
+  // passes it, and neither is retried; a hint inside it still sets the wait.
+  const { shedRetryWaitMs, READ_MAX_BYTES } = new Function(`${first}\n}\nreturn { shedRetryWaitMs, READ_MAX_BYTES };`)();
+  ok(READ_MAX_BYTES === 96 * 1024 * 1024, "the helper reads under the 96 MB ceiling");
+  const MB = 1024 * 1024, chunk = new Uint8Array(MB).fill(32);
+  let pulled = 0, declaredPulled = 0;
+  const endless = () => new Response(new ReadableStream({ pull(c) { pulled += chunk.length; c.enqueue(chunk); } }, { highWaterMark: 0 }), { status: 503, headers: { "content-type": "application/json" } });
+  // Declared past the ceiling (and endless behind it): refused on the
+  // header, so no more than what a clone's tee reads ahead is pulled.
+  const declared = () => new Response(new ReadableStream({ pull(c) { declaredPulled += chunk.length; c.enqueue(chunk); } }, { highWaterMark: 0 }), { status: 503, headers: { "content-type": "application/json", "content-length": String(READ_MAX_BYTES + 1) } });
+  ok((await shedRetryWaitMs(declared())) === null && declaredPulled <= 2 * MB, `a shed 503 body declared past the ceiling is refused on its header and not retried (${Math.round(declaredPulled / MB)} MB pulled)`);
+  ok((await shedRetryWaitMs(endless())) === null && pulled > READ_MAX_BYTES && pulled <= READ_MAX_BYTES + 2 * MB, `an endless shed 503 body is cut as it passes the ceiling (${Math.round(pulled / MB)} MB pulled)`);
+  ok((await shedRetryWaitMs(json(503, { retryAfterSeconds: 2 }))) === 2000, "control: a hint in the body inside the ceiling sets the wait");
 }
 
 console.log(`package shed-503 retry: ${pass} passed`);

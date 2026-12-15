@@ -19,6 +19,7 @@ import {
   PAYSH_BASES, CLAWHUB_PACKAGE, PAGING_KINDS, retiredSourceFindings, RETIRED_SOURCE_NAMES, barredSourceId,
 } from "./outside-listings-check.js";
 import { MCP_LISTING_TOOLS } from "./lib/mcp-listings.js";
+import { isHost } from "./lib/url-host.js";
 import { RETIRED_RAILS, railKey } from "../src/rails.js";
 import { BARRED_UPSTREAMS } from "../src/barred-upstreams.js";
 
@@ -183,7 +184,10 @@ let driftSummary, driftState;
   ok(keys(s, "x402scan", "claim").join() === "x402scan:retired-source:fred" && keys(s, "mppscan", "claim").join() === "mppscan:retired-source:fred" && keys(s, "paysh", "claim").join() === "paysh:retired-source:defillama",
     "a data source we no longer read, named in a listing, is a claim finding on each surface that names it");
   ok(s.action === "hold", `money read for the first time holds; it does not page yet (${s.action})`);
-  ok(s.counts.money === 10 && s.counts.claim === 3 && s.counts.listing === 1 && s.counts.copy >= 12, `the summary counts each class (${JSON.stringify(s.counts)})`);
+  // Each class's count is the findings of that kind across the surfaces read.
+  const ofKind = (k) => s.surfaces.flatMap((x) => x.findings).filter((f) => f.kind === k).length;
+  const classes = ["money", "claim", "listing", "copy"];
+  ok(classes.every((k) => ofKind(k) > 0 && s.counts[k] === ofKind(k)), `the summary counts each class (${JSON.stringify(s.counts)}; findings ${classes.map((k) => `${k} ${ofKind(k)}`).join(", ")})`);
   const log = JSON.stringify(s);
   ok(!log.includes("secret-test") && !log.includes("AKIDTEST") && !log.includes("prod-test"), "the summary carries no key and no product id");
 }
@@ -323,7 +327,7 @@ ok(RETIRED.length >= 3 && RETIRED.every((k) => !LIVE_NETWORKS.includes(k)), "the
   o4.paysh = { merged: false, openapi: null, payMd: "" };
   const none = stub(o4, {});
   const realFetch = none.fetchImpl;
-  const r4 = await run({ env: ENV(o4), fetchImpl: async (url, init) => (String(url).includes("raw.githubusercontent.com") ? new Response("404: Not Found", { status: 404 }) : realFetch(url, init)), now: NOW });
+  const r4 = await run({ env: ENV(o4), fetchImpl: async (url, init) => (isHost(url, "raw.githubusercontent.com") ? new Response("404: Not Found", { status: 404 }) : realFetch(url, init)), now: NOW });
   ok(keys(r4.summary, "paysh").join() === "paysh:absent" && surf(r4.summary, "paysh").status === "measured", "a listing on neither branch is copy (the pull request closed unmerged), not an unreadable surface");
 }
 

@@ -4659,6 +4659,10 @@ const CHANGELOG_CSS = `
 .timeline{position:relative;padding-left:var(--sp-6);}
 .timeline::before{content:"";position:absolute;left:7px;top:0;bottom:0;width:1.5px;background:var(--hairline);}
 .tl-entry{position:relative;margin-bottom:var(--sp-5);}
+/* An entry off screen is not laid out until it nears the view (or a script
+   measures it), so a long archive's first layout is the screen's entries, not
+   all of them; the size it stands in at is remembered once it has been drawn. */
+.tl-entry{content-visibility:auto;contain-intrinsic-size:auto calc(var(--sp-9) * 4);}
 .tl-dot{position:absolute;left:-28px;top:8px;width:16px;height:16px;background:var(--accent);border:3px solid var(--paper);}
 .tl-card{background:var(--card);border:1px solid var(--hairline);padding:var(--sp-4h) var(--sp-5);border-radius:var(--radius);}
 .tl-date{display:inline-block;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-1);}

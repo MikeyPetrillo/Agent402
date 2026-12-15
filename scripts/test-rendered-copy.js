@@ -24,6 +24,7 @@ import { fileURLToPath } from "node:url";
 import { bootServer } from "./lib/boot-server.js";
 import { stripElements, decodeEntities } from "./lib/html-text.js";
 import { proseHtml } from "../src/prose-html.js";
+import { oursMs, OURS_READING } from "./lib/ours-clock.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 let pass = 0, failed = 0;
@@ -94,9 +95,10 @@ ok(proseHtml("A <b> & /api/x?a=1&b=2.") === "A &lt;b&gt; &amp; <code>/api/x?a=1&
 ok(proseHtml("Plain sentence, no literal. USDC on Base.") === "Plain sentence, no literal. USDC on Base.", "control: prose with no literal passes through escaped only");
 ok(proseHtml("the /apis page and api/find") === "the /apis page and api/find", "control: a path that only starts like a route is left alone");
 {
-  const t0 = performance.now();
+  const t0 = oursMs();
   proseHtml("/api/" + "a-".repeat(20000) + " " + "A_".repeat(20000) + "!");
-  ok(performance.now() - t0 < 200, "proseHtml stays linear on a long hostile string");
+  const held = oursMs() - t0;
+  ok(held < 200, `proseHtml stays linear on a long hostile string (${held.toFixed(1)} ms, ${OURS_READING})`);
 }
 
 // --- the rule checks themselves ---

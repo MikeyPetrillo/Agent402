@@ -716,10 +716,12 @@ const digest = (r) => createHash("sha256").update(JSON.stringify([r.total, r.mat
   // ends, two-byte text between, and a long tail.
   const text = "a".repeat(CHUNK - 2) + "\u{1F600}" + "\u00e9".repeat(CHUNK / 2 - 3) + "\u20ac" + "z".repeat(3 * CHUNK) + "\u{1F601}end";
   const packed = gzipSync(Buffer.from(text, "utf8"));
-  let worst = 0, last = performance.now(), turns = 0;
-  const iv = setInterval(() => { const t = performance.now(); worst = Math.max(worst, t - last); last = t; turns++; }, 1);
+  let turns = 0;
+  const turnCounter = setInterval(() => { turns++; }, 1);
+  const meter = gapMeter(1);
   const back = await x._gunzipTextLanedForTest(packed);
-  clearInterval(iv);
+  clearInterval(turnCounter);
+  const worst = meter.stop().worst;
   ok(back === text && back === Buffer.from(text, "utf8").toString("utf8"), `a kept packed text reads back as the one-call decode gives (${(text.length / 1048576).toFixed(1)}M characters, characters cut between chunks kept whole)`);
   ok(turns >= 2, `...across turns (${turns} timer turns ran meanwhile; worst gap ${Math.round(worst)} ms)`);
   let refused = null;
@@ -741,10 +743,12 @@ const digest = (r) => createHash("sha256").update(JSON.stringify([r.total, r.mat
   // A four-byte character across the first text piece's end, multi-byte text
   // throughout, and a tail past several pieces.
   const text = "a".repeat(step - 1) + "\u{1F600}" + "\u00e9\u6f22".repeat(PIECE) + "\u20ac" + "z".repeat(3 * PIECE) + "\u{1F601}end";
-  let worst = 0, last = performance.now(), turns = 0;
-  const iv = setInterval(() => { const t = performance.now(); worst = Math.max(worst, t - last); last = t; turns++; }, 1);
+  let turns = 0;
+  const turnCounter = setInterval(() => { turns++; }, 1);
+  const meter = gapMeter(1);
   const packed = await x._packTextForTest(text);
-  clearInterval(iv);
+  clearInterval(turnCounter);
+  const worst = meter.stop().worst;
   ok(Buffer.isBuffer(packed) && packed.equals(gzipSync(Buffer.from(text, "utf8"))), `a kept text packs to the bytes one gzip call over the whole text gives (${(text.length / 1048576).toFixed(1)}M characters, a pair at a piece's end kept whole)`);
   ok(turns >= 2, `...across turns (${turns} timer turns ran meanwhile; worst gap ${Math.round(worst)} ms)`);
   ok(gunzipSync(packed).toString("utf8") === text && (await x._gunzipTextLanedForTest(packed)) === text, "...and reads back as the text it packed");

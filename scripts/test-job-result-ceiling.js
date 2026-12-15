@@ -32,6 +32,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bootServer } from "./lib/boot-server.js";
+import { serverSource } from "./lib/server-source.js";
 
 const dir = mkdtempSync(join(tmpdir(), "job-ceiling-"));
 process.env.REFUND_DB_DIR = dir;
@@ -865,7 +866,7 @@ for (const r of ups) r();
   const { readFileSync } = await import("node:fs");
   const srcOf = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
   for (const f of ["async-jobs.js", "mcp-http.js"]) ok(/registerProgressSink\([^\n]*\{ admit: \(\) => resultTicket\.start\(\) \}\);/.test(srcOf(f)), `${f}: the job's ticket is the route's admission`);
-  const srv = srcOf("server.js");
+  const srv = serverSource();
   const at = srv.indexOf("if (!admitJobRunStart(req)) throw"), started = srv.indexOf("reportHandlerStarted(req);"), handler = srv.indexOf("tool.handler(input, req)");
   ok(at > 0 && at < started && started < handler, "the route asks it before the handler starts (and so before its settle point)");
 }

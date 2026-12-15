@@ -258,7 +258,7 @@
    "/[\\s.,;:]+$/",
    "/ The fee returns as a [^.]*`POST \\/api\\/decide\\/execute`, which runs the plan [^.]*\\./",
    "/flagship-first remote MCP \\([^)]*\\)\\. Install one-liners:/",
-   "/Every host, verified config blocks \\([^)]*\\): /",
+   "/Every host, verified config blocks \\((?:[^()]|\\([^()]*\\))*\\): /",
    "/ Proportional tiers: .* naming the tier that fits/",
    "/ Per-call prices from .*$/",
    "/(\\(https:\\/\\/www\\.npmjs\\.com\\/package\\/agent402-mcp\\)[^\\n]*\\)\\.) Claude Code: `[^`\\n]*`/",

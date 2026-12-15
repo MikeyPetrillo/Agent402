@@ -136,8 +136,10 @@ const stubRead = async (url) => { readCalls.push(url); order.push("read"); retur
 {
   // The chat step is stubbed here: whether the tier then accepts the clipped
   // body depends on the private cost table, and the clip is this kit's own.
+  // No body is priced (`worst` answers null), as with no cost table: CI runs
+  // this suite with the real table, which would plan the text in parts.
   let seen = null, seenCalls = 0;
-  __setStepsForTest({ read: stubRead, chat: async (b) => { seen = b; seenCalls++; return { model: SUMMARY_MODEL, choices: [{ message: { content: SUMMARY } }] }; } });
+  __setStepsForTest({ read: stubRead, worst: () => null, chat: async (b) => { seen = b; seenCalls++; return { model: SUMMARY_MODEL, choices: [{ message: { content: SUMMARY } }] }; } });
   const long = "word ".repeat(Math.ceil((MAX_SUMMARY_INPUT_BYTES + 5000) / 5));
   const out = await run({ text: long.slice(0, TEXT_MAX_CHARS) });
   __setStepsForTest({ read: stubRead });
