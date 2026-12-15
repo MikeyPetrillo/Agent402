@@ -5,7 +5,7 @@ import { markPaymentRefusal } from "./refusal-mark.js";
 import { createHash } from "node:crypto";
 import { bodyDigestOf } from "./body-digest.js";
 import { paymentHeaderOf, paymentIdentifierOf, paymentNonceIdentityOf } from "./payer.js";
-import { IDEM_MAX_BODY_BYTES } from "./idempotency-limits.js";
+import { IDEM_MAX_BODY_BYTES, IDEM_INLINE_MAX_BYTES } from "./idempotency-limits.js";
 import { createIdempotencyStore, IDEM_TTL_MS, INFLIGHT_RENEW_MS, INFLIGHT_MAX_MS } from "./idempotency-store.js";
 import { withLargeAnswers, isLargeBusy } from "./idempotency-large.js";
 import { onResponseEnd } from "./hangup-settlement.js";
@@ -24,6 +24,13 @@ import { responseOn, responseOnce } from "./response-events.js";
 const STORED = "__a402Stored";
 // It also carries the answer's own headers a replay must repeat (KEPT_HEADERS),
 // when the answer had any.
+// The most bytes kept for one request. A connector grant's call (the hosted
+// connector paying from credits, src/mcp-oauth.js) keeps the inline bound
+// only: the connector books an answer its caller never received as owed
+// unless the store keeps it within that bound (src/mcp-http.js), so a larger
+// one is never also replayed free. Every other call keeps up to the replay
+// bound, past the inline bound by reference (src/idempotency-large.js).
+const keptMaxOf = (req) => (loopbackGrantOf(req) ? IDEM_INLINE_MAX_BYTES : IDEM_MAX_BODY_BYTES);
 const wrapStored = (body, charged, headers = null) => ({ [STORED]: 1, body, charged, ...(headers ? { headers } : {}) });
 const unwrapStored = (hit) => (hit && typeof hit === "object" && !Array.isArray(hit) && hit[STORED] === 1 ? { body: hit.body, charged: hit.charged || null, headers: hit.headers && typeof hit.headers === "object" ? hit.headers : null } : { body: hit, charged: null, headers: null });
 // Headers that describe the answer itself (the model that spoke it,
@@ -442,10 +449,10 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
         try { call = callDigestOf(req); } catch { call = null; }
         const withAnswer = call ? { ...rec, capped: { answer, payment: capped, call } } : rec;
         try { bytes = Buffer.byteLength(JSON.stringify(withAnswer), "utf8"); } catch { bytes = 0; }
-        if (bytes && bytes <= IDEM_MAX_BODY_BYTES) rec = withAnswer;
+        if (bytes && bytes <= keptMaxOf(req)) rec = withAnswer;
       }
       if (rec.capped === undefined) { try { bytes = Buffer.byteLength(JSON.stringify(rec), "utf8"); } catch { bytes = 0; } }
-      if (!bytes || bytes > IDEM_MAX_BODY_BYTES) return;
+      if (!bytes || bytes > keptMaxOf(req)) return;
       store.set(uKey, rec, bytes, { ttlMs: unconfirmedReplayMs(a.validBefore) }).catch(() => {});
     };
     responseOnce(res, "finish", keep);
@@ -468,7 +475,7 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
         if (!c || typeof c.tx !== "string" || !c.tx) return;
         const rec = { [CREDIT]: 1, sig, body: settledFirstCreditBodyOf(req), tx: c.tx, network: c.network ?? null, wire: c.wire ?? null, note: typeof c.note === "string" ? c.note : null, receipt: typeof c.receipt === "string" ? c.receipt : null, at: Date.now() };
         const bytes = Buffer.byteLength(JSON.stringify(rec), "utf8");
-        if (bytes > IDEM_MAX_BODY_BYTES) return;
+        if (bytes > keptMaxOf(req)) return;
         store.set(cKey, rec, bytes, { ttlMs: CREDIT_TTL_MS }).catch(() => {});
       } catch { /* no credit kept: the debt stays owed and is refunded */ }
     });
@@ -746,7 +753,7 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
       const stored = charged || keptHeaders ? wrapStored(captured, charged || null, keptHeaders) : captured;
       let bytes = 0;
       try { bytes = Buffer.byteLength(JSON.stringify(stored), "utf8"); } catch { bytes = 0; }
-      if (!bytes || bytes > IDEM_MAX_BODY_BYTES) return;
+      if (!bytes || bytes > keptMaxOf(req)) return;
       stored0 = true;
       storedCharged = Boolean(charged);
       pendingSet = store.set(key, stored, bytes).catch(() => {});
@@ -757,7 +764,7 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
       const wrapped = wrapStored(captured, charged, keptHeadersOf(res));
       let bytes = 0;
       try { bytes = Buffer.byteLength(JSON.stringify(wrapped), "utf8"); } catch { bytes = 0; }
-      if (!bytes || bytes > IDEM_MAX_BODY_BYTES) return false;
+      if (!bytes || bytes > keptMaxOf(req)) return false;
       storedCharged = true;
       // After the first write, never before it, so the charged form is the one kept.
       pendingSet = Promise.resolve(pendingSet).catch(() => {}).then(() => store.set(key, wrapped, bytes)).catch(() => {});

@@ -1610,10 +1610,9 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         r = await creditsLoopback({ def, params, ip, signal, idempotencyKey, timeoutMs: PAID_LOOPBACK_TIMEOUT_MS, heartbeatToken, callId, grantHandle: openGrantHandle(grant, { onCharge: noteCharge }) });
         // A debited answer whose caller left before it was written is owed.
         // An answer kept under its idempotency key (src/idempotency.js: JSON, within
-        // its inline bound, which every container reads and nothing refuses) is
-        // read again free by the same call, so it is never owed too. A larger
-        // one is kept on one container's disk and may be refused there, so it
-        // is booked owed.
+        // the inline bound, the most a grant's call is kept at) is read again
+        // free by the same call, so it is never owed too; a larger one is not
+        // kept for a grant's call, so it is booked owed.
         onceCallerDone(signal, (delivered) => {
           const kept = !delivered && idempotencyKey && String(idempotencyKey).length <= 256 && r.json !== undefined && Buffer.byteLength(JSON.stringify(r.json)) <= IDEM_INLINE_MAX_BYTES;
           if (delivered || kept) closeLoopbackCall(callId); else cutLoopbackCall(callId);
