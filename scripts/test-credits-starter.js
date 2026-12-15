@@ -156,6 +156,19 @@ const T0 = Date.UTC(2026, 11, 14, 1, 0, 0);
   const free = [];
   for (let i = 0; i < 2; i++) free.push(await g.claim({ email: `person${i}@gmail.com`, ip: `100.${64 + i}.0.9` }));
   ok(free.every((x) => x.ok), "control: free mail mailboxes are counted per mailbox, never by their domain");
+  ok(starterDomainKey("signup1@someone.fastmail.com") === "someone.fastmail.com" && starterDomainKey("a@x.someone.fastmail.com") === "someone.fastmail.com" && starterDomainKey("ann@fastmail.com") === null,
+    "an address on a host below a free mail domain is counted under that domain and the label below it; the domain itself is none");
+  {
+    const s3 = memStore();
+    const g3 = createStarterGrants({ store: s3, secret: "s".repeat(32), now: () => T0, sweepEveryMs: 0 });
+    const alias = [];
+    for (let i = 0; i < 8; i++) alias.push(await g3.claim({ email: `signup${i}@someone.fastmail.com`, ip: `${[198, 203, 192, 100][i >> 1]}.${20 + (i >> 1)}.${10 + (i & 1)}.7` }));
+    ok(alias.slice(0, 2).every((x) => x.ok) && alias.slice(2).every((x) => !x.ok && x.reason === "domain"), `one inbox's subdomain addresses at a free mail provider take two grants, then "domain" (${alias.map((x) => x.ok ? "ok" : x.reason).join(",")})`);
+    const people = [];
+    for (let i = 0; i < 3; i++) people.push(await g3.claim({ email: `person${i}@fastmail.com`, ip: `${[45, 46, 47][i]}.1.1.7` }));
+    ok(people.every((x) => x.ok), "control: three people at the free mail domain itself are each granted, never counted together");
+    ok((await g3.claim({ email: "first.time.user@example.org", ip: "93.184.216.34" })).ok, "control: a newcomer is still granted after the alias run");
+  }
   const t = await g.today();
   ok(t.grants === 8, `control: the day's eight grants went to eight separate senders (${t.grants})`);
   clock.t = T0 + DAY;

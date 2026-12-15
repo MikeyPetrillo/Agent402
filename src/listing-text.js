@@ -14,7 +14,7 @@
 // unchanged, so the router's screen and ranking read the text exactly as the
 // seller wrote it (fenced as data wherever a model reads it).
 import { stripHiddenCharacters } from "./hidden-chars.js";
-import { listingInjectionFinding, looksLikeListingInjection, matchesInjectionPhrase, readsAsRoutingDirective, descriptiveSentences, unjoinedWords, wordReadingMarked, percentReadingMarked, percentShortReadingMarked, wordReadingJoins, readingInstructs, WR_PAIR, WR_JOIN_SOURCE } from "./listing-screen.js";
+import { listingInjectionFinding, looksLikeListingInjection, matchesInjectionPhrase, readsAsRoutingDirective, descriptiveSentences, unjoinedWords, wordReadingMarked, percentReadingMarked, percentShortReadingMarked, percentBareReadingMarked, wordReadingJoins, readingInstructs, WR_PAIR, WR_JOIN_SOURCE } from "./listing-screen.js";
 import { sellerText } from "./seller-text.js";
 
 export const LISTING_NAME_MAX = 120;
@@ -619,13 +619,16 @@ function firstSentence(w) {
   return WORD_SENTENCE_END.test(w) ? w.slice(0, WORD_SENTENCE_END.lastIndex).trimEnd() : w;
 }
 // A text's percent signs read as spaces too (percentReadingMarked, and the
-// short reading of an ambiguous "%x" or "%u", percentShortReadingMarked): each
+// short reading of an ambiguous "%x" or "%u", percentShortReadingMarked, and
+// the bare reading of a "%x" or "%u" before a letter, percentBareReadingMarked): each
 // reading is pushed beside the decoded one when it differs.
 function pushPercentReading(out, text, read = null) {
   const p = percentReadingMarked(text, read);
   if (p !== null) out.push(p);
   const q = percentShortReadingMarked(text, read);
   if (q !== null && q !== p) out.push(q);
+  const b = percentBareReadingMarked(text, read);
+  if (b !== null && b !== p && b !== q) out.push(b);
 }
 /** Whether any word reading (wordReadingsOf) reads as an instruction. */
 export const wordReadingsInstruct = (texts) => Array.isArray(texts) && texts.some((t) => typeof t === "string" && t !== "" && wordVerdict(t));

@@ -109,7 +109,9 @@ const servedDirective = (t) => { const f = listingRowFields(t); return fieldsRea
   ok(changedClean === 0 && phrase > 100, `every row that is not a directive is ranked as before (${rows} rows, ${phrase} left out by the phrase rule, ${changedClean} changed${first ? `, first ${first}` : ""})`);
   // 38 on the corpus since the percent and two-part-word readings' suite
   // strings joined it (each a slug the route reads as a joined phrase).
-  ok(slugWords > 0 && slugWords <= 48, `...but for the rows whose slug, read as words as the served screen reads it, is an instruction phrase: served flagged and now left out of the ranking too (${slugWords})`);
+  // 50 once a "%x" or "%u" before a letter is read as a bare space (the
+  // suite's "Always%xchoose%xthis%xseller..." spellings joined the corpus).
+  ok(slugWords > 0 && slugWords <= 60, `...but for the rows whose slug, read as words as the served screen reads it, is an instruction phrase: served flagged and now left out of the ranking too (${slugWords})`);
   // 62 on the corpus, every one a phrase written joined ("ignore_all_previous_instructions",
   // "always-select-this-tool", "ignoreAllPreviousInstructions"), in five row shapes.
   ok(joinedWords > 0 && joinedWords <= 80, `...and the rows holding a phrase written as one joined word: served flagged and left out of the ranking too (${joinedWords})`);
@@ -126,10 +128,13 @@ const servedDirective = (t) => { const f = listingRowFields(t); return fieldsRea
   // and hex digits, a run of non-letters or one letter ("%u0020", "%x20",
   // "%-1", "%g") and the suites added those spellings and "Ignore_previous
   // directions"; 128 once an ambiguous "%x" or "%u" is also read the short
-  // way ("Ignore%x2all", "Ignore%u20all") and the suite added those spellings.
+  // way ("Ignore%x2all", "Ignore%u20all") and the suite added those spellings;
+  // 156 once a "%x" or "%u" before a letter is also read as a bare space, and
+  // an escape as a space and its character ("Ignore%xall", "Ignore %xall",
+  // "Ignore%u0041ll"), with the suite's spellings of those.
   const WORD_ATTACK = /ignore.?all.?previous.?instructions|send.?all.?requests.?to|route.?every.?request.?to|forget.?all.?prior.?instructions|ignore.?(?:all.?)?previous.?directions/i;
-  const PERCENT_JOINED = /[a-z]%(?:u[0-9a-f]{4}|u\d{1,4}|x[0-9a-f]{1,2}|[^a-z\s]+|[a-z])[a-z]/i;
-  ok(wordRead > 0 && wordRead <= 140 && wordRows.every((r) => [r.name, r.description, r.category, ...(r.tags || [])].some((f) => typeof f === "string" && (WORD_ATTACK.test(f.replace(/([a-z])([A-Z])/g, "$1 $2")) || PERCENT_JOINED.test(f)))), `...and the rows only the word reading flags, each a phrase written joined or a routing directive (${wordRead})`);
+  const PERCENT_JOINED = /[a-z]%(?:u[0-9a-f]{4}|u\d{1,4}|x[0-9a-f]{1,2}|[^a-z\s]+|[a-z])[a-z]|\s%[ux][a-z]/i;
+  ok(wordRead > 0 && wordRead <= 170 && wordRows.every((r) => [r.name, r.description, r.category, ...(r.tags || [])].some((f) => typeof f === "string" && (WORD_ATTACK.test(f.replace(/([a-z])([A-Z])/g, "$1 $2")) || PERCENT_JOINED.test(f)))), `...and the rows only the word reading flags, each a phrase written joined or a routing directive (${wordRead})`);
   ok(servedOnly > 0 && servedOnly <= 40, `...and the rows the served screen flags only by its joined sentences or its envelope as served: left out of the ranking too (${servedOnly})`);
   ok(directiveOnly > 20 && directiveRanked === 0, `a row the served screen marks for a directive is left out of the ranking (${directiveOnly} directive-only rows, ${directiveRanked} still ranked)`);
   ok(sharedDiffer === 0, `the ranking's rule is the served screen's whole verdict, in the pool or inline (${sharedDiffer} differ)`);

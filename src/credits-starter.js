@@ -119,19 +119,26 @@ export function starterMailboxKey(email) {
 // The common free mail providers' domains (registrable domains): a mailbox
 // there is one person's, so the domain is never a bound; each mailbox is
 // counted on its own as above. Any other domain is counted as one sender's.
+// An address on a host below a free mail domain (a provider's subdomain
+// addressing, anything@<user>.fastmail.com, delivers every such address to
+// one inbox) is counted under the free mail domain with the one label below
+// it (<user>.fastmail.com, however many labels sit above that), as one sender's.
 export const FREE_MAIL_DOMAINS = new Set([
   "gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "msn.com", "hotmail.co.uk", "outlook.fr", "hotmail.fr", "live.co.uk",
   "yahoo.com", "ymail.com", "rocketmail.com", "yahoo.co.uk", "yahoo.co.jp", "yahoo.fr", "yahoo.de", "icloud.com", "me.com", "mac.com",
   "proton.me", "protonmail.com", "protonmail.ch", "pm.me", "aol.com", "gmx.com", "gmx.de", "gmx.net", "web.de", "mail.com", "zoho.com",
   "yandex.com", "yandex.ru", "mail.ru", "fastmail.com", "tutanota.com", "tuta.io", "qq.com", "163.com", "126.com", "naver.com", "hey.com",
 ]);
-/** The domain a starter grant's mailbox is counted under for the day's domain bound, or null for a free mail mailbox. */
+/** The domain a starter grant's mailbox is counted under for the day's domain bound, or null for a mailbox at a free mail domain itself. */
 export function starterDomainKey(mailbox) {
   const at = String(mailbox ?? "").lastIndexOf("@");
   if (at < 0) return null;
   const host = normalizeHost(mailbox.slice(at + 1));
   const domain = registrableDomain(host);
-  return FREE_MAIL_DOMAINS.has(domain) ? null : domain;
+  if (!FREE_MAIL_DOMAINS.has(domain)) return domain;
+  if (host === domain) return null;
+  const above = host.slice(0, host.length - domain.length - 1);
+  return `${above.slice(above.lastIndexOf(".") + 1)}.${domain}`;
 }
 
 const utcDay = (t) => new Date(t).toISOString().slice(0, 10);
