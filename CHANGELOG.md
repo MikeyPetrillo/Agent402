@@ -9,6 +9,15 @@ Older releases, v2.11.0 and earlier, are in
 
 ## v2.28.5 - 2026-12-15
 
+### 2026-12-15 (Indexer outages and the shared spend lock)
+Tools:
+- eas-attestations marks its indexer's outage: a 502, 503 or 504 from it
+  carries `sourceOutage: true`.
+Router:
+- Without a state database, a spend through the router waits for the shared
+  ledger lock while it is changing hands (up to four times the per-holder wait)
+  instead of being refused at the first bound.
+
 ### 2026-12-15 (Memory and Grok Build pages)
 Site:
 - /memory lists the memory tools with their prices, how to call them over HTTP
@@ -43,6 +52,10 @@ API:
 - Long jobs and connector tasks started together never reserve more result
   memory than the server allows; one past the limit is refused with Retry-After
   before it runs, and nothing is charged.
+- A read of a job's large result reserves memory before it loads the record, a
+  record is loaded once however many polls arrive, and a read is counted under
+  the caller's address (plus a verified credits sign-in), never under a payer
+  named in an unverified payment header.
 Agents:
 - A stored connector task result stays readable by the previous build during a
   deploy.
@@ -458,9 +471,10 @@ Index:
   split between the two, with a description between them, is withheld and the
   row is left out of the router's ranking.
 - The listing screen reads a "%" before u and four hex digits, x and hex digits
-  (both one and two digits when either reading is possible), a run of
-  non-letters, or one letter as a space, and flags "ignore previous directions"
-  (server and agent402-mcp).
+  (one and two digits when either reading is possible), a run of non-letters,
+  or one letter as a space, also reads a "%x" or "%u" before a letter as a
+  space with the letters kept, and flags "ignore previous directions" (server
+  and agent402-mcp).
 Tools:
 - seller-dossier marks and counts a row the router leaves out for an
   instruction split through its category, a field the dossier does not show.
@@ -618,6 +632,8 @@ Credits:
   would freeze it.
 - A starter balance goes at most twice a day to one email domain (common free
   mail providers excepted) and to one provider network.
+- An address on a subdomain of a free mail provider counts toward the daily
+  domain limit as one sender.
 
 ### 2026-12-15 (Premium model and web answer updates)
 Gateway:

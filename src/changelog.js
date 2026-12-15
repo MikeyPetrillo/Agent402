@@ -104,6 +104,14 @@ const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
     date: "2026-12-15",
+    title: "Indexer outages and the shared spend lock",
+    items: [
+      "Tools: eas-attestations marks its indexer's outage: a 502, 503 or 504 from it carries `sourceOutage: true`.",
+      "Router: Without a state database, a spend through the router waits for the shared ledger lock while it is changing hands (up to four times the per-holder wait) instead of being refused at the first bound.",
+    ],
+  },
+  {
+    date: "2026-12-15",
     title: "Memory and Grok Build pages",
     items: [
       "Site: /memory lists the memory tools with their prices, how to call them over HTTP and MCP (`memory.read`, `memory.write`), whose namespace a call reads, and how long keys and audit entries are kept; it was a redirect to the durable-memory guide.",
@@ -121,6 +129,7 @@ const ENTRIES = [
       "API: A replayed large answer is never served from an earlier uncharged copy after a restart.",
       "API: Reads of large job results are shared fairly across networks, and a reader must keep taking its answer at a steady pace (at least 64 KiB/s after 30 seconds) or it is cut off; a reader cut off or dropping a poll loses that grace for 10 minutes, and a client cut off once still gets its result on a good link.",
       "API: Long jobs and connector tasks started together never reserve more result memory than the server allows; one past the limit is refused with Retry-After before it runs, and nothing is charged.",
+      "API: A read of a job's large result reserves memory before it loads the record, a record is loaded once however many polls arrive, and a read is counted under the caller's address (plus a verified credits sign-in), never under a payer named in an unverified payment header.",
       "Agents: A stored connector task result stays readable by the previous build during a deploy.",
       "Operations: Dependencies: marked 18.4.2, posthog-node 6.10.0, jimp 2.3.1, railway 3.23.1, write-excel-file 4.1.17.",
     ],
@@ -407,7 +416,7 @@ const ENTRIES = [
     title: "Listing screen reads the name beside the route",
     items: [
       "Index: The listing screen reads a row's name beside its route, so an instruction split between the two, with a description between them, is withheld and the row is left out of the router's ranking.",
-      "Index: The listing screen reads a \"%\" before u and four hex digits, x and hex digits (both one and two digits when either reading is possible), a run of non-letters, or one letter as a space, and flags \"ignore previous directions\" (server and agent402-mcp).",
+      "Index: The listing screen reads a \"%\" before u and four hex digits, x and hex digits (one and two digits when either reading is possible), a run of non-letters, or one letter as a space, also reads a \"%x\" or \"%u\" before a letter as a space with the letters kept, and flags \"ignore previous directions\" (server and agent402-mcp).",
       "Tools: seller-dossier marks and counts a row the router leaves out for an instruction split through its category, a field the dossier does not show.",
     ],
   },
@@ -519,6 +528,7 @@ const ENTRIES = [
       "Credits: On a server that sells credits with the connector sign-in on, a first sign-in by email at the credits connector may come with a one-time $0.25 starter balance of promotional credit, with the current weather suggested as a first call. It is given once per inbox (spellings that reach one inbox count as one), within limits per client address and network and a daily allowance; it is never given at the directory connector or to an email that already holds a balance. It has no cash value: it is never refunded, paid out, topped up or counted as a sale, and when it runs out the app asks for a card. `CREDITS_STARTER_BALANCE=off` turns it off.",
       "Credits: A credits key is frozen when Stripe reports a disputed payment's funds withdrawn before the dispute itself reached the server, as the dispute would freeze it.",
       "Credits: A starter balance goes at most twice a day to one email domain (common free mail providers excepted) and to one provider network.",
+      "Credits: An address on a subdomain of a free mail provider counts toward the daily domain limit as one sender.",
     ],
   },
   {
