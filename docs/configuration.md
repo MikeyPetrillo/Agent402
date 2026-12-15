@@ -1821,7 +1821,7 @@ holds it.
 | `X_REPLY_WATCH` | on (exactly, with X_BEARER_TOKEN) reads the public replies to our own X posts once a day for the operator; never posts, never in FREE_MODE. Unset: nothing is read and /privacy says nothing of it. |  | `src/x-reply-watch.js` |
 | `X_REPLY_WATCH_FILE` | X reply watch state file path on a build with no state database. Unset = memory. |  | `src/x-reply-watch.js` |
 | `X_REPLY_WATCH_HANDLE` | The X handle whose posts the reply watch reads. Unset = Agent402Tools. | `Agent402Tools` | `src/x-reply-watch.js` |
-| `X_REPLY_WATCH_KEEP_DAYS` | Days a read reply is kept for the operator (at most 90). Unset = 30. |  | `src/x-reply-watch.js` |
+| `X_REPLY_WATCH_KEEP_DAYS` | Days a read reply's post id is kept for the operator (at most 2; the hourly prune removes it within 48 hours of the read). Unset = 2. |  | `src/x-reply-watch.js` |
 | `X_REPLY_WATCH_LOOKBACK_DAYS` | Days of our own posts whose conversations each daily read covers (at most 30). Unset = 7. |  | `src/x-reply-watch.js` |
 | `X_REPLY_WATCH_MAX_USD` | Most one daily reply read may spend on X data reads, in USD (at most 10); a read stops before it would pass it. Unset = 2. |  | `src/x-reply-watch.js` |
 | `X_REPLY_WATCH_SEARCH` | recent reads replies through the recent search; unset or any other value uses the full-archive search. |  | `src/x-reply-watch.js` |

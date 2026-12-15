@@ -21,10 +21,16 @@
 // in a public issue: the rows are read only on the token-authed
 // /__operator/x-replies.json (and the operator's private brief).
 //
-// RETENTION. Rows past the keep window are pruned by every run, by every
-// read of the view, and by an hourly prune that runs whether or not the watch
-// is on (so turning it off never strands rows); a row an earlier build kept
-// with text or an author id loses both at the first prune.
+// RETENTION. A kept row is a post id of someone else's post, so it is kept
+// for at most two days and never looked up again: X_REPLY_WATCH_KEEP_DAYS is
+// read up to KEEP_DAYS_MAX (2), and a row leaves the window one check interval
+// (CHECK_EVERY_MS) before its days end, so the hourly prune removes it from
+// the stored document within 48 hours of the read that kept it. Rows past the
+// window are pruned by every run, by every read of the view, and by that
+// hourly prune, which runs whether or not the watch is on (so turning it off
+// never strands rows); a row an earlier build kept with text or an author id
+// loses both at the first prune. The watch keeps none of our own post ids:
+// the conversations it reads are held in the run only.
 //
 // SPEND. Every read goes through the X data kit's own read (xApiRead): the
 // same daily ceilings (X_DATA_DAILY_MAX_USD, the hard ceiling) and the same
@@ -52,6 +58,10 @@ export const CHECK_EVERY_MS = 60 * 60 * 1000;
 export const CLAIM_MS = 15 * 60 * 1000;
 export const WATCH_MAX_PAGES = 3;
 export const ROWS_MAX = 300;
+// The most days a kept row (another person's post id) is held, and the most
+// it is ever held in the stored document.
+export const KEEP_DAYS_MAX = 2;
+export const KEEP_MS_MAX = 48 * 60 * 60 * 1000;
 // The search operators X documents read a query of up to 512 characters on
 // the recent search; the conversation lists are cut to stay under it.
 export const QUERY_MAX_CHARS = 500;
@@ -72,7 +82,7 @@ export function watchSettings(env = process.env) {
     handle: HANDLE_RE.test(handle) ? handle : null,
     search: env.X_REPLY_WATCH_SEARCH === "recent" ? "recent" : "all",
     lookbackDays: num(env.X_REPLY_WATCH_LOOKBACK_DAYS, 7, { max: 30 }),
-    keepDays: num(env.X_REPLY_WATCH_KEEP_DAYS, 30, { max: 90 }),
+    keepDays: num(env.X_REPLY_WATCH_KEEP_DAYS, KEEP_DAYS_MAX, { max: KEEP_DAYS_MAX }),
     maxUsd: num(env.X_REPLY_WATCH_MAX_USD, 2, { max: 10 }),
   };
 }
@@ -88,11 +98,12 @@ export const xReplyWatchOn = (env = process.env) => watchSettings(env).on;
 // A change to the item's words moves this date (scripts/test-legal-dates.js
 // pins the switched-on render to the date it prints).
 export const X_REPLY_WATCH_PRIVACY_DATE = "2026-12-15";
+const dayWords = (d) => (d === 1 ? "1 day" : `${d} days`);
 /** The /privacy list item while the watch is on, else "". */
 export function xReplyWatchPrivacyItem(env = process.env) {
   if (!xReplyWatchOn(env)) return "";
   return `
-  <li>Once a day we read the public replies to our own posts on X, so a question or a reported problem gets an answer. A reply that asks a question or reports a problem is kept privately for ${watchSettings(env).keepDays} days as its post id, its link and its time, never its text or its author; other replies are only counted. We never post or answer from that read.</li>`;
+  <li>Once a day we read the public replies to our own posts on X, so a question or a reported problem gets an answer. A reply that asks a question or reports a problem is kept privately for at most ${dayWords(watchSettings(env).keepDays)} as its post id, its link and its time, never its text or its author; other replies are only counted. We never post or answer from that read.</li>`;
 }
 const LEGAL_DATE_LINE = /last updated (\d{4}-\d{2}-\d{2})\./;
 /** A rendered /privacy page: while the item prints, its date is the later of its own and X_REPLY_WATCH_PRIVACY_DATE. */
@@ -133,11 +144,13 @@ const bodyOf = (b) => (b && typeof b === "object" && Array.isArray(b.rows) ? b :
 const KEPT_FIELDS = ["id", "url", "conversationId", "at", "kind", "seenAt"];
 const keptRow = (r) => Object.fromEntries(KEPT_FIELDS.map((k) => [k, r?.[k] ?? null]));
 const isKeptShape = (r) => r && typeof r === "object" && Object.keys(r).every((k) => KEPT_FIELDS.includes(k));
-/** The rows inside the keep window, each in the kept shape; `changed` when that differs from `rows`. */
+/** The rows inside the keep window, each in the kept shape; `changed` when that differs from `rows`.
+ *  The window ends one check interval early, so the hourly prune removes a
+ *  row before its days are up (at most KEEP_MS_MAX after it was read). */
 export function pruneRows(rows, { now = Date.now(), keepDays }) {
-  const keepAfter = now - keepDays * 86_400_000;
+  const keepAfter = now - Math.min(keepDays * 86_400_000, KEEP_MS_MAX) + CHECK_EVERY_MS;
   const list = Array.isArray(rows) ? rows : [];
-  const kept = list.filter((r) => Date.parse(r?.seenAt) >= keepAfter).slice(0, ROWS_MAX).map(keptRow);
+  const kept = list.filter((r) => Date.parse(r?.seenAt) > keepAfter).slice(0, ROWS_MAX).map(keptRow);
   return { rows: kept, changed: kept.length !== list.length || !list.every(isKeptShape) };
 }
 
