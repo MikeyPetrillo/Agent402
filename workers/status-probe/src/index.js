@@ -1153,7 +1153,7 @@ Read /__operator/backup.json (lastError, lastHeld, lastHeldState) and the [backu
     // and unknown do neither; ok and off clear.
     verdict: ({ gateway: b }) => wordVerdict(b.railWatch?.status, ["dropped"], ["ok", "off"]),
     body: () =>
-      "/api/gateway-status reports railWatch.status=dropped: a configured payment network is not offered because no facilitator's /supported lists it now. /api/rails names the network and its reason word (not-advertised or read-failed); the boot and watch log lines name the facilitator. Nothing is charged on it meanwhile. The network rejoins every 402 without a restart once a facilitator lists it again; if the facilitator has stopped supporting it, remove it from PAYMENT_NETWORKS. Auto-closes when the word reads ok or off.",
+      "/api/gateway-status reports railWatch.status=dropped: a configured payment network is not offered because no facilitator's /supported lists it now. /api/rails names the network and its reason word (not-advertised or read-failed); the boot and watch log lines name the facilitator. No 402 offers it meanwhile. The network rejoins every 402 without a restart once a facilitator lists it again; if the facilitator has stopped supporting it, remove it from PAYMENT_NETWORKS. Auto-closes when the word reads ok or off.",
   },
   {
     title: "Scheduled check needs review: router-spend",
