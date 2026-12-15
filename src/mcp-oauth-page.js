@@ -101,6 +101,7 @@ export function consentPage(baseUrl, v) {
         <label class="flabel" for="oc-code">Six-digit code sent to <span class="oc-app">${esc(email)}</span></label>
         <div class="field"><input id="oc-code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required${off}${tie()}></div>
         ${errLine}
+        <p class="note">By continuing, you confirm you are 18 or older and agree to the <a href="/terms">Terms</a>.</p>
         <div class="oc-row"><button class="btn btn-primary" type="submit"${off}>Continue</button></div>
       </form>
       <form method="post" action="${OAUTH_CONSENT_PATH}" class="oc-row">${hidden(rid, csrf, "email")}<input type="hidden" name="email" value="${esc(email)}"><button class="btn btn-secondary btn-sm" type="submit">Send a new code</button></form>

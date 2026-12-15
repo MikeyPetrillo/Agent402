@@ -36,11 +36,25 @@ const unwrapStored = (hit) => (hit && typeof hit === "object" && !Array.isArray(
 // Headers that describe the answer itself (the model that spoke it,
 // src/speech-served.js), kept with it so a replay says the same.
 const KEPT_HEADERS = Object.freeze(["X-Agent402-Model", "X-Agent402-Model-Fallback"]);
-const keptHeadersOf = (res) => {
+const keptHeadersFrom = (get) => {
   const out = {};
-  for (const h of KEPT_HEADERS) { const v = res.getHeader(h); if (typeof v === "string" && v && v.length <= 200) out[h] = v; }
+  for (const h of KEPT_HEADERS) { const v = get(h); if (typeof v === "string" && v && v.length <= 200) out[h] = v; }
   return Object.keys(out).length ? out : null;
 };
+const keptHeadersOf = (res) => keptHeadersFrom((h) => res.getHeader(h));
+/** What the store keeps for an answer: the body as served, or wrapped with
+ *  its charge and kept headers when it has either. */
+const storedFormOf = (body, charged, keptHeaders) => (charged || keptHeaders ? wrapStored(body, charged || null, keptHeaders) : body);
+/**
+ * The bytes the store measures, against its bound, for an answer whose body
+ * is `body` and whose response headers `getHeader` reads (a fetch Response's
+ * `headers.get`, or `res.getHeader`), with no charge booked: the measure the
+ * hosted connector holds a grant's answer to when it decides the answer is
+ * kept for a replay (src/mcp-http.js). 0 when it cannot be serialized.
+ */
+export function keptAnswerBytes(body, getHeader = () => null) {
+  try { return Buffer.byteLength(JSON.stringify(storedFormOf(body, null, keptHeadersFrom(getHeader))), "utf8"); } catch { return 0; }
+}
 
 // THE SAME PAYMENT AFTER AN UNCONFIRMED SETTLE. A payment whose settle chain
 // ended on an answer that does not show whether the transfer was sent is
@@ -749,8 +763,7 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
       if (powVerified && kind !== "pow") return;
       const paid = Boolean(paymentHeaderOf(req)) || req.creditsSettled === true || req.tempoSettled === true;
       if (!freeMode && !paid && !powVerified) return;
-      const keptHeaders = keptHeadersOf(res);
-      const stored = charged || keptHeaders ? wrapStored(captured, charged || null, keptHeaders) : captured;
+      const stored = storedFormOf(captured, charged, keptHeadersOf(res));
       let bytes = 0;
       try { bytes = Buffer.byteLength(JSON.stringify(stored), "utf8"); } catch { bytes = 0; }
       if (!bytes || bytes > keptMaxOf(req)) return;

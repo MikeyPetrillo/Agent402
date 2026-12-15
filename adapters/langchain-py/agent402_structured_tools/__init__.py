@@ -1095,10 +1095,10 @@ class _Client:
             # it can only draw a 402 (or run, on a free-mode server); like the
             # paid send, it never follows a redirect.
             if method == "GET":
-                r = requests.get(url, params=_flatten(params), headers=headers, timeout=_TIMEOUT, allow_redirects=not preflight)
+                r = requests.get(url, params=_flatten(params), headers=headers, timeout=_TIMEOUT, allow_redirects=not preflight, stream=True)
             else:
                 headers["Content-Type"] = "application/json"
-                r = requests.post(url, json=params, headers=headers, timeout=_TIMEOUT, allow_redirects=not preflight)
+                r = requests.post(url, json=params, headers=headers, timeout=_TIMEOUT, allow_redirects=not preflight, stream=True)
             if preflight:
                 refuse_redirect(r, url)
             return r
@@ -1150,6 +1150,64 @@ class _Client:
 _TEXTUAL_TYPES = ("application/xml", "application/javascript", "application/x-ndjson", "application/yaml", "application/x-yaml")
 
 
+# The most bytes a non-JSON answer is read to: the ceiling agent402-client
+# reads an answer under (its DEFAULT_MAX_RESPONSE_BYTES, 96 MB). A larger
+# answer is refused as it arrives, never held whole.
+_MAX_ANSWER_BYTES = 96 * 1024 * 1024
+
+
+class ResponseTooLarge(RuntimeError):
+    """An answer larger than the ceiling; it was not read."""
+
+    code = "RESPONSE_TOO_LARGE"
+
+
+def _too_large(r: Any, n: int) -> ResponseTooLarge:
+    try:
+        close = getattr(r, "close", None)
+        if callable(close):
+            close()
+    except Exception:  # noqa: BLE001 - already gone
+        pass
+    return ResponseTooLarge(f"The answer is larger than {_MAX_ANSWER_BYTES} bytes ({n} bytes read or declared), so it was not read.")
+
+
+def _answer_bytes(r: Any) -> Optional[bytes]:
+    """A non-JSON answer's bytes, read under _MAX_ANSWER_BYTES: a declared
+    Content-Length past it is refused unread, and a streamed body (our own
+    requests are sent with stream=True) stops being read as it passes it.
+    None for a response that holds no bytes (a stub)."""
+    headers = getattr(r, "headers", None) or {}
+    declared = headers.get("Content-Length") or headers.get("content-length")
+    try:
+        n = int(declared) if declared is not None else None
+    except (TypeError, ValueError):
+        n = None
+    if n is not None and n > _MAX_ANSWER_BYTES:
+        raise _too_large(r, n)
+    if getattr(r, "_content_consumed", True) is False and callable(getattr(r, "iter_content", None)):
+        chunks, total = [], 0
+        for chunk in r.iter_content(chunk_size=1 << 20):
+            total += len(chunk)
+            if total > _MAX_ANSWER_BYTES:
+                raise _too_large(r, total)
+            chunks.append(chunk)
+        body = b"".join(chunks)
+        # Kept on the response, as requests keeps a body it read itself.
+        try:
+            r._content = body
+            r._content_consumed = True
+        except Exception:  # noqa: BLE001 - a response that refuses it is read once
+            pass
+        return body
+    raw = getattr(r, "content", None)
+    if not isinstance(raw, (bytes, bytearray)):
+        return None
+    if len(raw) > _MAX_ANSWER_BYTES:
+        raise _too_large(r, len(raw))
+    return bytes(raw)
+
+
 def _answer_of(r: Any) -> Any:
     """A delivered answer as the tool's output: the parsed JSON for a JSON
     answer (or one with no content type, as before); for any other answer (an
@@ -1158,8 +1216,10 @@ def _answer_of(r: Any) -> Any:
     answer is never lost to a JSON parse after it was paid for."""
     headers = getattr(r, "headers", None) or {}
     ctype = str(headers.get("Content-Type") or headers.get("content-type") or "").split(";")[0].strip().lower()
-    raw = getattr(r, "content", None)
-    if not ctype or ctype == "application/json" or ctype.endswith("+json") or not isinstance(raw, (bytes, bytearray)):
+    if not ctype or ctype == "application/json" or ctype.endswith("+json"):
+        return r.json()
+    raw = _answer_bytes(r)
+    if raw is None:
         return r.json()
     if ctype.startswith("text/") or ctype in _TEXTUAL_TYPES or ctype.endswith("+xml"):
         text = bytes(raw).decode("utf-8", "replace")

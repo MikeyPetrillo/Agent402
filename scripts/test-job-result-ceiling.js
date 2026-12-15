@@ -226,6 +226,128 @@ for (const r of ups) r();
   ok(DEFAULT_MAX_RESPONSE_BYTES >= largest && DEFAULT_MAX_RESPONSE_BYTES > b64.length, `agent402-client's default response ceiling (${DEFAULT_MAX_RESPONSE_BYTES} bytes) holds the largest answer a media route makes (${largest} bytes)`);
 }
 
+// ---- 6. the connector's task shape: the answer is kept once ----------------------
+// A connector task (src/mcp-http.js, an MPP-paid run past the gate window)
+// keeps the CallToolResult the blocking call answers. Its text block is the
+// pretty JSON of its structuredContent, so stored as written it was the answer
+// twice, and a clip over half the ceiling (26 MB and up) was refunded instead
+// of delivered. It is now kept once (storedTaskJsonResult) and the text is
+// made from it when tasks/get reads the record.
+{
+  const { storedTaskJsonResult } = await import("../src/mcp-http.js");
+  const { detailedTask, STORED_TEXT_OF } = await import("../src/mcp-tasks.js");
+  const ceiling = C.jobResultCeilingBytes("v1-videos");
+  const answerOfLen = (b64Len) => ({ created: 1, model: "m", data: [{ b64_json: "A".repeat(b64Len), media_type: "video/mp4" }] });
+  const mid = answerOfLen(Math.floor(ceiling * 0.75));
+  const oneCopy = Buffer.byteLength(JSON.stringify(mid));
+  ok(oneCopy > ceiling / 2 && oneCopy < ceiling, `fixture: the answer is between half the ceiling and the ceiling (${oneCopy} of ${ceiling} bytes)`);
+  // The booking books on a receipt that proves the charge, as the refund
+  // ledger's own booking does (src/mcp-http.js, receiptProvesCharge).
+  const cstore = createTaskStore({ dir: join(dir, "connector"), label: "mcp-tasks", origin: ORIGIN, log: () => {}, onChargedFailure: async ({ receipt: rc }) => { if (rc?.success === true) booked.push("connector"); return true; } });
+  const before = booked.length;
+  for (const named of [false, true]) {
+    const t = await cstore.create({ slug: "v1-videos", runKey: null });
+    const stored = storedTaskJsonResult("v1-videos", mid, named, { "org.paymentauth/receipt": { status: "success" } });
+    await cstore.complete(t.taskId, stored, { receipt, priceUsd: 0.75 });
+    const rec = await cstore.get(t.taskId);
+    ok(rec.status === "completed" && !rec.payment, `${named ? "listed name" : "catalog.call"}: a result between half the ceiling and the ceiling is kept, charged and delivered (${rec.status})`);
+    ok(Buffer.byteLength(JSON.stringify(rec.result)) < oneCopy + 4096 && rec.result.content[0][STORED_TEXT_OF] !== undefined && rec.result.content[0].text === undefined, "the record keeps the answer once: its text block names where the text is made from");
+    const wire = JSON.parse(JSON.stringify(detailedTask(rec)));
+    const sc = wire.result.structuredContent;
+    const value = named ? sc : sc.result;
+    ok(wire.result.content[0].type === "text" && wire.result.content[0].text === JSON.stringify(mid, null, 2) && !(STORED_TEXT_OF in wire.result.content[0]), "tasks/get answers the text the blocking call gives: the pretty JSON of the answer, and no stored marker");
+    ok(value?.data?.[0]?.b64_json?.length === mid.data[0].b64_json.length && (named || sc.slug === "v1-videos") && wire.result._meta?.["org.paymentauth/receipt"]?.status === "success", "structuredContent and the receipt _meta are delivered whole");
+  }
+  ok(booked.length === before, "nothing is owed for a result that was delivered");
+  // Before: the same answer with its text written out is twice its size, past the ceiling.
+  const twice = { content: [{ type: "text", text: JSON.stringify(mid, null, 2) }], structuredContent: { slug: "v1-videos", result: mid } };
+  ok(Buffer.byteLength(JSON.stringify(twice)) > ceiling, "control: the answer written twice (the earlier record) is past the ceiling");
+  // Control: an answer whose one copy is past the ceiling is refused. Such a
+  // clip is refused by its download bound before any settlement
+  // (VIDEO_CLIP_MAX_BYTES), so it reaches the store with no proof of charge:
+  // failed, nothing claimed and nothing owed.
+  const over = answerOfLen(ceiling + 1024);
+  const t = await cstore.create({ slug: "v1-videos", runKey: null });
+  await cstore.complete(t.taskId, storedTaskJsonResult("v1-videos", over, false), { receipt: null, priceUsd: 0.75 });
+  const overRec = await cstore.get(t.taskId);
+  ok(overRec.status === "failed" && !overRec.payment && !/refund|settled/i.test(overRec.statusMessage) && booked.length === before, `control: an answer past the ceiling is refused uncharged (${overRec.status})`);
+  ok(C.base64Bytes(C.VIDEO_CLIP_MAX_BYTES) + C.ANSWER_FIELDS_BYTES + 4096 <= ceiling, "a clip at the download bound fits the connector's record once kept once");
+}
+
+// ---- 7. reading a large result: a read budget, and an answer in slices -----------
+// GET /api/jobs/:id built a large result's answer whole on every poll (the
+// record, its JSON text, the bytes sent), with nothing bounding how many polls
+// did it at once. Each read of a large result now reserves its size from one
+// budget (src/job-read-budget.js): a read that finds it spent answers 503 with
+// Retry-After before it reads anything, and an admitted read is written in
+// slices from the record.
+{
+  const express = (await import("express")).default;
+  const { createAsyncJobs } = await import("../src/async-jobs.js");
+  const { createReadBudget, JOB_READ_BUSY_RETRY_SECONDS } = await import("../src/job-read-budget.js");
+  const MB = 1024 * 1024;
+  const jstore = createTaskStore({ dir: join(dir, "poll"), label: "async-jobs", origin: ORIGIN, log: () => {}, onChargedFailure: async () => true });
+  let reads = 0;
+  const counted = { ...jstore, get: async (id) => { reads++; return jstore.get(id); } };
+  const budget = createReadBudget({ maxBytes: 128 * MB });
+  const jobs = createAsyncJobs({ port: 1, asyncRouteOf: () => null, store: counted, readBudget: budget, log: () => {} });
+  const app = express();
+  app.get("/api/jobs/:id", jobs.statusHandler);
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise((r) => server.once("listening", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const b64Len = 60 * MB;
+    const t = await jstore.create({ slug: "v1-videos", runKey: null });
+    await jstore.complete(t.taskId, { httpStatus: 200, headers: {}, body: { created: 1, data: [{ b64_json: "B".repeat(b64Len), media_type: "video/mp4" }] } }, { receipt, priceUsd: 0.75 });
+    ok((await jstore.get(t.taskId)).status === "completed", "fixture: a job holds a 60 MB result");
+    const N = 12;
+    // Every poll is sent at once, and no body is read until all have answered
+    // their status: an admitted read holds its place while its answer waits on
+    // the socket.
+    reads = 0;
+    const answers = await Promise.all(Array.from({ length: N }, () => fetch(`${base}/api/jobs/${t.taskId}`)));
+    const statuses = answers.map((r) => r.status);
+    const okCount = statuses.filter((s) => s === 200).length, busyCount = statuses.filter((s) => s === 503).length;
+    ok(okCount >= 1 && busyCount >= 1 && okCount + busyCount === N, `${N} polls at once: ${okCount} read, ${busyCount} told to retry, none another status (${statuses.join(",")})`);
+    ok(okCount <= Math.floor(128 / 60), `no more reads are admitted at once than the budget holds (${okCount})`);
+    const busy = answers.filter((r) => r.status === 503);
+    ok(busy.every((r) => r.headers.get("retry-after") === String(JOB_READ_BUSY_RETRY_SECONDS) && /no-store/.test(r.headers.get("cache-control") || "")), "each busy answer carries Retry-After and no-store");
+    const busyBody = await busy[0].json();
+    ok(busyBody.error === "job_read_busy" && busyBody.retryAfterSeconds === JOB_READ_BUSY_RETRY_SECONDS && /kept/.test(busyBody.hint), "the busy answer says to retry and that the result is kept");
+    ok(reads === okCount, `a refused poll reads nothing from the store (${reads} reads for ${okCount} admitted)`);
+    const docs = [];
+    for (const r of answers.filter((x) => x.status === 200)) {
+      ok(!r.headers.get("content-length") && /chunked/i.test(r.headers.get("transfer-encoding") || ""), "an admitted read is written in slices, never built whole");
+      docs.push(await r.json());
+    }
+    ok(docs.every((d) => d.status === "completed" && d.result?.body?.data?.[0]?.b64_json?.length === b64Len), "every admitted read delivers the whole result");
+    const v = budget.view();
+    ok(v.peakBytes <= 128 * MB && v.heldBytes === 0, `the budget was never passed and is free once the answers are written (peak ${Math.round(v.peakBytes / MB)} MB)`);
+    const again = await fetch(`${base}/api/jobs/${t.taskId}`);
+    const doc = await again.json();
+    ok(again.status === 200 && doc.result?.body?.data?.[0]?.b64_json?.length === b64Len, "the result stays for the next poll");
+    // A caller that leaves mid-answer gives its place back.
+    const ac = new AbortController();
+    const cut = await fetch(`${base}/api/jobs/${t.taskId}`, { signal: ac.signal });
+    const reader = cut.body.getReader();
+    await reader.read();
+    ac.abort();
+    for (let i = 0; i < 100 && budget.view().heldBytes > 0; i++) await new Promise((r) => setTimeout(r, 10));
+    ok(budget.view().heldBytes === 0, "a caller that leaves mid-answer gives its place back");
+    // Control: a small result is read as before (one JSON body), whatever the budget holds.
+    const small = await jstore.create({ slug: "research-pro", runKey: null });
+    await jstore.complete(small.taskId, { httpStatus: 200, headers: {}, body: { ok: true } }, { receipt, priceUsd: 0.25 });
+    const hog = budget.take(10_000 * MB);
+    const sr = await fetch(`${base}/api/jobs/${small.taskId}`);
+    const sdoc = await sr.json();
+    ok(sr.status === 200 && sdoc.result?.body?.ok === true && sr.headers.get("content-length"), "control: a small result is answered whole even while the budget is spent");
+    hog?.();
+    const unknown = await fetch(`${base}/api/jobs/${"0".repeat(48)}`);
+    ok(unknown.status === 404, "control: an unknown job is still a 404");
+  } finally { server.close(); }
+}
+
 rmSync(dir, { recursive: true, force: true });
 console.log(`\njob result ceiling: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

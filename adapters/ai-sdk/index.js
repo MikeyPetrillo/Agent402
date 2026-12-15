@@ -95,10 +95,41 @@ const ERROR_BODY_MAX = 4000;
  *  image, audio, a zip) its bytes as { contentType, encoding: "base64", data,
  *  size }, and for a textual one (a CSV) { contentType, text }, so a paid
  *  binary answer is never lost to a JSON parse after it was paid for. */
+/** The most bytes a non-JSON answer is read to, the ceiling agent402-client
+ *  reads an answer under (its DEFAULT_MAX_RESPONSE_BYTES, 96 MB): a larger
+ *  answer is refused as it arrives, never held whole. */
+export const MAX_ANSWER_BYTES = 96 * 1024 * 1024;
+async function answerBytesOf(r) {
+  const tooLarge = (n) => Object.assign(new Error(`The answer is larger than ${MAX_ANSWER_BYTES} bytes (${n} bytes read or declared), so it was not read.`), { code: "RESPONSE_TOO_LARGE", status: r?.status });
+  const declared = Number(r?.headers?.get?.("content-length"));
+  if (Number.isFinite(declared) && declared > MAX_ANSWER_BYTES) {
+    try { await r.body?.cancel?.(); } catch { /* already gone */ }
+    throw tooLarge(declared);
+  }
+  const reader = r?.body && typeof r.body.getReader === "function" ? r.body.getReader() : null;
+  if (!reader) {
+    const whole = Buffer.from(await r.arrayBuffer());
+    if (whole.length > MAX_ANSWER_BYTES) throw tooLarge(whole.length);
+    return whole;
+  }
+  const chunks = [];
+  let received = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    received += value.length;
+    if (received > MAX_ANSWER_BYTES) {
+      try { await reader.cancel(); } catch { /* already gone */ }
+      throw tooLarge(received);
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks);
+}
 async function answerOf(r) {
   const type = String(r?.headers?.get?.("content-type") || "").split(";")[0].trim().toLowerCase();
   if (!type || type === "application/json" || type.endsWith("+json") || typeof r?.arrayBuffer !== "function") return r.json();
-  const bytes = Buffer.from(await r.arrayBuffer());
+  const bytes = await answerBytesOf(r);
   if (/^(text\/|application\/(xml|javascript|x-ndjson|yaml|x-yaml)$)|\+xml$/.test(type)) {
     // A textual answer that is JSON (a server or proxy that labels JSON as
     // text) is the parsed object, as it was before bytes were kept.

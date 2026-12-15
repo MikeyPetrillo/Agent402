@@ -75,6 +75,7 @@ import { taskRunMs } from "./run-limits.js";
 import { noticeFinished, noticeForget } from "./job-notify.js";
 import { jobResultCeilingBytes, JOB_ANSWER_MAX_BYTES, JOB_RECORD_ENVELOPE_BYTES, producedNoun } from "./job-result-ceiling.js";
 import { refundStatusUrlOf } from "./payment-reject.js";
+import { JOB_READ_LARGE_BYTES, JsonTextOf } from "./job-read-budget.js";
 
 /** The error of a finished run whose result the store could not keep. */
 export const UNRETAINED = "Result could not be retained.";
@@ -155,11 +156,42 @@ export function createTaskResult(rec) {
   return { resultType: "task", ...publicTask(rec) };
 }
 
+/** The field a stored text block carries in place of its text: the path, in
+ *  the result's structuredContent, of the value the text is the pretty JSON
+ *  of ("" for structuredContent itself, "result" for its `result`). A tool
+ *  result's text block repeats its structuredContent, so a record keeps the
+ *  value once and the text is made from it when the result is read
+ *  (storedResultView). Never on the wire. */
+export const STORED_TEXT_OF = "org.agent402/textOf";
+
+/** A tool result as it is stored: a text block that is the pretty JSON of
+ *  structuredContent (or of its `result`) keeps only the path. */
+export function storedJsonResult({ content, structuredContent, ...rest }, path) {
+  return { ...rest, content: [{ type: "text", [STORED_TEXT_OF]: path }, ...content.slice(1)], structuredContent };
+}
+
+/** A stored result as a caller reads it: each stored text block is the text
+ *  again (a JsonTextOf, written from the value when the answer is sent;
+ *  src/job-read-budget.js). Any other result is answered as it is. */
+export function storedResultView(result) {
+  if (!result || typeof result !== "object" || !Array.isArray(result.content)) return result;
+  if (!result.content.some((b) => b && typeof b === "object" && Object.hasOwn(b, STORED_TEXT_OF))) return result;
+  const sc = result.structuredContent;
+  const content = result.content.map((b) => {
+    if (!b || typeof b !== "object" || !Object.hasOwn(b, STORED_TEXT_OF)) return b;
+    const path = b[STORED_TEXT_OF];
+    const value = path === "" ? sc : path === "result" && sc && typeof sc === "object" ? sc.result : undefined;
+    const { [STORED_TEXT_OF]: _drop, ...block } = b;
+    return { ...block, text: new JsonTextOf(value) };
+  });
+  return { ...result, content };
+}
+
 /** GetTaskResult: the DetailedTask variant for the current status, FLAT, plus
  *  `resultType: "complete"`. `result` on completed, `error` on failed. */
 export function detailedTask(rec) {
   const out = { resultType: "complete", ...publicTask(rec) };
-  if (rec.status === "completed") out.result = rec.result ?? {};
+  if (rec.status === "completed") out.result = storedResultView(rec.result ?? {});
   if (rec.status === "failed") out.error = rec.error || { code: TASK_INTERNAL_ERROR, message: "Task failed." };
   // input_required would carry `inputRequests` here. This connector never
   // elicits (it is stateless and authless), so a task never enters that state.
@@ -299,6 +331,8 @@ const ORPHAN_SALE_TAIL_MS = 60_000;
  *  /terms print what the server runs with: taskRetentionPublic()). */
 export const TASK_TTL_DEFAULT_MS = 60 * 60_000;                 // 1h
 export const TASK_MAX_RESULT_DEFAULT_BYTES = 8 * 1024 * 1024;
+/** How many large-result sizes a store remembers for its read budget. */
+const RESULT_SIZE_HINTS_MAX = 4096;
 export function taskRetentionPublic() {
   const ttlMs = num(process.env.AGENT402_MCP_TASK_TTL_MS, TASK_TTL_DEFAULT_MS);
   const maxBytes = num(process.env.AGENT402_MCP_TASK_MAX_RESULT_BYTES, TASK_MAX_RESULT_DEFAULT_BYTES);
@@ -328,6 +362,17 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
   const ORPHAN_LEDGER_WAIT_MS = num(limits.ledgerWaitMs, 5 * 60_000);
 
   const runs = new Map(); // taskId -> AbortController for the live loopback
+  // taskId -> bytes of a large result this process stored: what a read of it
+  // reserves from the read budget before it reads the record
+  // (src/job-read-budget.js; resultBytesHint). Bounded; a hint only.
+  const resultSizes = new Map();
+  const noteResultSize = (id, bytes) => {
+    if (!(bytes >= JOB_READ_LARGE_BYTES)) return;
+    resultSizes.delete(id);
+    resultSizes.set(id, bytes);
+    while (resultSizes.size > RESULT_SIZE_HINTS_MAX) resultSizes.delete(resultSizes.keys().next().value);
+  };
+  const resultBytesHint = (id) => resultSizes.get(String(id || "")) || 0;
   const expired = (rec) => rec.ttlMs != null && now() - (rec.createdAtMs || 0) > rec.ttlMs;
   // No sale under the run's key. The words state what the books hold, not
   // what the chain holds: a settlement sent just before the restart can land
@@ -436,7 +481,7 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
       // up to its worst case (src/job-result-ceiling.js), never less than the store's.
       let cap = MAX_RESULT_BYTES;
       try { cap = Math.max(MAX_RESULT_BYTES, Number(resultCeilingOf(rec.slug, MAX_RESULT_BYTES)) || 0); } catch { /* the store's own */ }
-      if (bytes <= cap) { rec.result = body; return { bytes, fits: true }; }
+      if (bytes <= cap) { rec.result = body; noteResultSize(rec.taskId, bytes); return { bytes, fits: true }; }
       return { bytes, fits: false };
     }
     if (status === "failed") rec.error = error || { code: TASK_INTERNAL_ERROR, message: "Task failed." };
@@ -665,7 +710,7 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
 
     return {
       create, get, remove, complete, fail, cancel, settle, sweep, update,
-      activeCount, atCapacity, isRunning: (id) => runs.has(id),
+      activeCount, atCapacity, isRunning: (id) => runs.has(id), resultBytesHint,
       orphansChecked: () => orphansChecked,
       backend: "file", ready: () => Promise.resolve(), close: () => {},
       bootId, TTL_MS, POLL_MS, RUN_TIMEOUT_MS, MAX_ACTIVE, MAX_RESULT_BYTES, dir: root,
@@ -954,7 +999,7 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
 
     return {
       create, get, remove, complete, fail, cancel, settle, sweep, update,
-      activeCount, atCapacity, isRunning: (id) => runs.has(id),
+      activeCount, atCapacity, isRunning: (id) => runs.has(id), resultBytesHint,
       backend: "pg", collection, ready: () => ready, close, _renewLease: renewLease,
       bootId, TTL_MS, POLL_MS, RUN_TIMEOUT_MS, MAX_ACTIVE, MAX_RESULT_BYTES, dir: root,
       async _reset() {

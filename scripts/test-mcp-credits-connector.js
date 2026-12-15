@@ -98,6 +98,10 @@ const CATALOG = Object.fromEntries([
   def("slow-dossier", "$0.10", async () => { await sleep(400); return { dossier: "# Facts\n\nRevenue rose [1].\n\n| Year | **Revenue** |\n|---|---|\n| 2025 | <b>5</b> |", sources: [{ n: 1, title: "10-K", url: "https://s.example/k" }], aiGenerated: true }; }, SLOW),
   def("slow-report", "$0.10", async () => { await sleep(400); return { report: "# Title\n\nA line <script>x</script> [1].", sources: [{ n: 1, title: "S", url: "https://s.example/a" }], aiGenerated: true }; }, SLOW),
   def("paid-big", "$0.03", async () => ({ text: "x".repeat(3_000_000) })),
+  // A body just under the replay store's inline bound that names its model: the
+  // store keeps it wrapped with that header (src/idempotency.js), which is past
+  // the bound, so it is not kept for a replay.
+  def("paid-model-edge", "$0.03", async (_i, res) => { res.setHeader("X-Agent402-Model", "test/model-edge"); return { text: "x".repeat(1024 * 1024 - 11 - 16) }; }),
   def("image-gen", "$0.030", async (i) => ({ image: PNG.toString("base64"), filter: i.moderation ?? null }), { discovery: { inputSchema: { properties: { prompt: { type: "string" }, moderation: { type: "string" } } }, input: { prompt: "x" }, output: { example: { image: "x" } } } }), // listed to a signed-in app (image.create)
   def("second-opinion", "$0.02", async (i) => ({ answer: `Both say ${i.question}` }), { discovery: { inputSchema: { properties: { question: { type: "string" } } }, input: { question: "x" }, output: { example: { answer: "x" } } } }),
   def("base64", "$0.001", async () => ({ result: "aGk=" })),
@@ -400,7 +404,10 @@ async function leave(slug, params, afterMs, headers = {}) {
   // a run of its own.
   // The last row leaves 5 ms in: the connector's read of the big answer is cut
   // mid-body after its headers left, which must still be owed.
-  for (const [slug, params, usd, kept, leaveMs = 200] of [["paid-json", { q: "keyed" }, 0.03, true], ["paid-image", { q: "keyed" }, 0.03, false], ["paid-big", { q: "keyed" }, 0.03, false], ["slow-video", { prompt: "keyed", wait: 20 }, 0.25, false], ["paid-big", { q: "keyed-early" }, 0.03, false, 5]]) {
+  // The model-edge row's bare body is within the inline bound and its stored
+  // record (the body with the model header it keeps) is not: the connector
+  // reads it with the store's own measure (keptAnswerBytes), so it is owed.
+  for (const [slug, params, usd, kept, leaveMs = 200] of [["paid-json", { q: "keyed" }, 0.03, true], ["paid-image", { q: "keyed" }, 0.03, false], ["paid-big", { q: "keyed" }, 0.03, false], ["slow-video", { prompt: "keyed", wait: 20 }, 0.25, false], ["paid-big", { q: "keyed-early" }, 0.03, false, 5], ["paid-model-edge", { q: "keyed" }, 0.03, false]]) {
     const k = { meta: { "org.agent402/idempotency-key": `k-left-${slug}-${leaveMs}` } }, b0 = bal(), o0 = owed.length;
     await call(slug, params, { ...k, headers: { "x-test-late": "400" }, signal: AbortSignal.timeout(leaveMs) }).catch(() => null);
     await sleep(1300);
