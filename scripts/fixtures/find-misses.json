@@ -742,6 +742,26 @@
     {
       "q": "validate a json document against a schema",
       "top": "json-validate"
+    },
+    {
+      "q": "fetch a webpage",
+      "top": "extract"
+    },
+    {
+      "q": "read this as clean text",
+      "top": "extract"
+    },
+    {
+      "q": "get a webpage's text",
+      "top": "extract"
+    },
+    {
+      "q": "fetch url as text",
+      "top": "extract"
+    },
+    {
+      "q": "read a page as plain text",
+      "top": "extract"
     }
   ]
 }

@@ -59,7 +59,11 @@ export const PHRASE_ALIASES = Object.freeze({
   // wallet's holdings across chains are wallet-positions' and the weather
   // now is weather-current's ("current weather" is left out: the two words
   // apart are another job). One word of a phrase earns nothing.
-  "extract": Object.freeze(["scrape-url", "scrape-webpage", "url-markdown", "webpage-markdown"]),
+  "extract": Object.freeze(["scrape-url", "scrape-webpage", "url-markdown", "webpage-markdown",
+    // A page fetched or read as text is the same read (find-misses, 2026-12-15):
+    // "fetch" alone is fetch-json's, "clean text" or "plain text" alone is
+    // html-strip's or the hygiene pack's, so only the words together count.
+    "fetch-web-page", "fetch-webpage", "get-webpage-text", "get-web-page-text", "url-as-text", "fetch-url-as-text", "page-as-text", "page-as-plain-text", "read-as-clean-text"]),
   "v1-chat-metered": Object.freeze(["llm-chat-completion", "llm-chat", "chat-completion-api"]),
   "wallet-positions": Object.freeze(["wallet-portfolio", "evm-wallet-portfolio"]),
   "weather-current": Object.freeze(["weather-now", "weather-right-now"]),
@@ -131,7 +135,9 @@ export const PHRASE_ALIASES = Object.freeze({
 export const PHRASE_SKIP = Object.freeze(new Set(["a", "an", "the", "of", "for", "in", "on", "at", "to", "is", "are", "was", "s", "what", "whats", "me", "my",
   // Determiners and the auxiliary "do": "who owns this domain", "what
   // authentication does this openapi spec require".
-  "this", "these", "those", "its", "your", "our", "their", "do", "does", "did"]));
+  "this", "these", "those", "its", "your", "our", "their", "do", "does", "did",
+  // The pronoun a follow-up step names its object by: "read it as clean text".
+  "it"]));
 
 const QUERY_MAX = 500;
 const WORDS_MAX = 64;
