@@ -840,15 +840,15 @@ ${flatTiersLine()}
 ${mppSessionsConfigured() ? `- [/guides/${MPP_SESSIONS_GUIDE_SLUG}](${baseUrl}/guides/${MPP_SESSIONS_GUIDE_SLUG}): MPP sessions on Tempo - one deposit in a payment channel, a signed voucher per call, open, top up and close, the limits and when a call is counted\n` : ""}- [/sec-filings-and-crypto-stats-for-claude](${baseUrl}/sec-filings-and-crypto-stats-for-claude): SEC filings, company financials and computed crypto statistics in Claude through one connector, each call priced in the 402; information only, not investment advice
 
 ## Connect via MCP
-- [Start here](${baseUrl}/start): connect Claude (computer or phone), Claude Code, Codex, Cursor or OpenCode
+- [Start here](${baseUrl}/start): connect Claude (computer or phone), Claude Code, Codex, Grok Build (formerly Cursor) or OpenCode
 - [Things you can do](${baseUrl}/recipes): prompts to copy, each with the tool it runs and its price
 - [Hosted MCP connector](${baseUrl}/mcp): flagship-first remote MCP (search/answer/render/${stockQuoteEnabled() ? "quote/" : ""}transcribe/memory + catalog.find / catalog.call for the 500+ long tail). Install one-liners:
   - Claude Code: \`claude mcp add --transport http -s user agent402 ${baseUrl}/mcp\`
-  - Cursor: add to \`~/.cursor/mcp.json\` → \`{"mcpServers":{"agent402":{"url":"${baseUrl}/mcp"}}}\`
+  - Grok Build (formerly Cursor): add to \`~/.cursor/mcp.json\` → \`{"mcpServers":{"agent402":{"url":"${baseUrl}/mcp"}}}\`
   - Codex: \`codex mcp add agent402 --url ${baseUrl}/mcp\`; OpenCode: ${baseUrl}/start#opencode
   - ${connectorPayShort()}
-  - Every host, verified config blocks (Claude Code, Cursor, VS Code, Windsurf, Cline, Roo Code, OpenAI Codex CLI, Gemini CLI, Continue, ElizaOS, Amazon Bedrock AgentCore, any OpenAI or Anthropic SDK): [/guides/agent-hosts](${baseUrl}/guides/agent-hosts). Shortlinks: agent402.sh/claude, /cursor, /vscode, /windsurf, /cline, /roo, /codex, /gemini. Install script: \`curl -fsSL agent402.sh/install | sh\`
-- [agent402-mcp](https://www.npmjs.com/package/agent402-mcp): npm MCP server with payment underneath (\`npx -y agent402-mcp@${AGENT402_MCP_VERSION}\`; \`init\` sets up Claude Code, Claude Desktop, Codex, Cursor, OpenCode; optional \`AGENT_KEY\` for USDC via x402 or \`AGENT402_CREDITS_KEY\` for a prepaid credits key${creditsKeyQualifier()}). Claude Code: \`claude mcp add agent402 -s user -- npx -y agent402-mcp@${AGENT402_MCP_VERSION}\`${payerLlmsTail(baseUrl)}
+  - Every host, verified config blocks (Claude Code, Grok Build (formerly Cursor), VS Code, Windsurf, Cline, Roo Code, OpenAI Codex CLI, Gemini CLI, Continue, ElizaOS, Amazon Bedrock AgentCore, any OpenAI or Anthropic SDK): [/guides/agent-hosts](${baseUrl}/guides/agent-hosts). Shortlinks: agent402.sh/claude, /cursor, /vscode, /windsurf, /cline, /roo, /codex, /gemini. Install script: \`curl -fsSL agent402.sh/install | sh\`
+- [agent402-mcp](https://www.npmjs.com/package/agent402-mcp): npm MCP server with payment underneath (\`npx -y agent402-mcp@${AGENT402_MCP_VERSION}\`; \`init\` sets up Claude Code, Claude Desktop, Codex, Grok Build (formerly Cursor), OpenCode; optional \`AGENT_KEY\` for USDC via x402 or \`AGENT402_CREDITS_KEY\` for a prepaid credits key${creditsKeyQualifier()}). Claude Code: \`claude mcp add agent402 -s user -- npx -y agent402-mcp@${AGENT402_MCP_VERSION}\`${payerLlmsTail(baseUrl)}
 ${listedPlatformIntegrations().map((p) => `- [${p.name}](${baseUrl}/integrations/${p.slug}): ${p.llms}`).join("\n")}
 
 ## Framework adapters (zero-dependency npm)
@@ -1001,7 +1001,7 @@ export function llmsTxt(baseUrl, catalog) {
     return lines.join("\n");
   };
   // The npm server's own Claude Code line and its init clause are in /llms-full.txt (the hosted one-liner above stays).
-  const shortHosts = (text) => text.split(payerLlmsTail(baseUrl)).join("").replace(/flagship-first remote MCP \([^)]*\)\. Install one-liners:/, "remote MCP: flagship tools, then catalog.find and catalog.call. Install:").replace(/Every host, verified config blocks \([^)]*\): /, "Every host: ").replace(/ Shortlinks: agent402\.sh\/claude(?:, \/\w+)*\./, "").replace(": prompts to copy, each with the tool it runs and its price", "").replace(/(\(https:\/\/www\.npmjs\.com\/package\/agent402-mcp\)[^\n]*\)\.) Claude Code: `[^`\n]*`/, "$1").replace("(https://www.npmjs.com/package/agent402-mcp): npm MCP server with payment underneath (", "(https://www.npmjs.com/package/agent402-mcp): npm MCP server (").replace(/(agent402-mcp@[\d.]+`); `init` sets up [^;]+; /, "$1; ");
+  const shortHosts = (text) => text.split(payerLlmsTail(baseUrl)).join("").replace(/flagship-first remote MCP \([^)]*\)\. Install one-liners:/, "remote MCP: flagship tools, then catalog.find and catalog.call. Install:").replace(/Every host, verified config blocks \((?:[^()]|\([^()]*\))*\): /, "Every host: ").replace(/ Shortlinks: agent402\.sh\/claude(?:, \/\w+)*\./, "").replace(": prompts to copy, each with the tool it runs and its price", "").replace(/(\(https:\/\/www\.npmjs\.com\/package\/agent402-mcp\)[^\n]*\)\.) Claude Code: `[^`\n]*`/, "$1").replace("(https://www.npmjs.com/package/agent402-mcp): npm MCP server with payment underneath (", "(https://www.npmjs.com/package/agent402-mcp): npm MCP server (").replace(/(agent402-mcp@[\d.]+`); `init` sets up [^;]+; /, "$1; ");
   const platformLinks = new Set(listedPlatformIntegrations().map((p) => `- [${p.name}](${baseUrl}/integrations/${p.slug})`));
   const shortPlatforms = (text) => text.split("\n").map((l) => { const head = l.slice(0, l.indexOf("): ") + 1); return platformLinks.has(head) ? head : l; }).join("\n");
   // The optional reading list lives in /llms-full.txt; the short index stays under 15 KB.
@@ -1104,9 +1104,11 @@ export function llmsTxt(baseUrl, catalog) {
     if (name === "Settlement chains") return onBase(shortChains(full.slice(start, end).join("\n").trimEnd())).replace(/^(- \[Lightning\]\(\/lightning\)): [^\n]*$/m, "$1").replace(/^(- \[Tempo\]\(\/tempo\)): [^\n]*$/m, "$1");
     if (name === "Framework adapters (zero-dependency npm)") return shortAdapters(full.slice(start, end).join("\n").trimEnd());
     // A platform page keeps its link here; its setup clause is in /llms-full.txt.
-    // The Cursor block is on the agent-hosts guide; the section's own pages
+    // The Grok Build block is on the agent-hosts guide; the section's own pages
     // (platform pages too) are paths on the Base URL.
-    if (name === "Connect via MCP") return shortPlatforms(shortHosts(full.slice(start, end).join("\n").trimEnd())).split("\n").filter((l) => !/^\s+- Cursor: /.test(l)).map(onBase).join("\n");
+    // The Start here line names Grok Build alone: the platform link below it
+    // carries the former name, and /llms-full.txt keeps both on this line.
+    if (name === "Connect via MCP") return shortPlatforms(shortHosts(full.slice(start, end).join("\n").trimEnd())).replace(/^(- \[Start here\]\([^)]*\): [^\n]*Grok Build) \(formerly Cursor\)/m, "$1").split("\n").filter((l) => !/^\s+- Grok Build \(formerly Cursor\): /.test(l)).map(onBase).join("\n");
     if (name !== "Key machine surfaces") return full.slice(start, end).join("\n").trimEnd();
     // The seller pages close the section as one line after the list (the list
     // itself mirrors /llms-full.txt's); its "Sell to agents" section says what

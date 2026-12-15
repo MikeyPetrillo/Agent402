@@ -9,7 +9,8 @@ export const SHORTLINKS = Object.freeze({
   "/debug": "/x402-test",
   "/claude": "/guides/agent-hosts#claude-code",
   "/claude-code": "/guides/agent-hosts#claude-code",
-  "/cursor": "/guides/agent-hosts#cursor",
+  "/cursor": "/guides/agent-hosts#grok-build-formerly-cursor",
+  "/grok-build": "/guides/agent-hosts#grok-build-formerly-cursor",
   "/vscode": "/guides/agent-hosts#vs-code",
   "/copilot": "/guides/agent-hosts#vs-code",
   "/windsurf": "/guides/agent-hosts#windsurf",
@@ -63,10 +64,10 @@ if have openclaw; then
   say "-> OpenClaw found: run  npm i @x402/fetch @x402/evm viem  then  npx agent402-model-provider setup   (generates a wallet to fund with USDC on Base, writes the provider)"
 fi
 if have cursor || [ -d "$HOME/.cursor" ]; then
-  say "-> Cursor: add to ~/.cursor/mcp.json ->  {\\"mcpServers\\":{\\"agent402\\":{\\"url\\":\\"$MCP_URL\\"}}}"
+  say "-> Grok Build (formerly Cursor): add to ~/.cursor/mcp.json ->  {\\"mcpServers\\":{\\"agent402\\":{\\"url\\":\\"$MCP_URL\\"}}}"
 fi
 if [ "$did" = 0 ]; then
-  say "No host wired automatically. Copy-paste blocks for Claude Code, Cursor, Continue, ElizaOS, AgentCore and any OpenAI/Anthropic SDK:"
+  say "No host wired automatically. Copy-paste blocks for Claude Code, Grok Build, Continue, ElizaOS, AgentCore and any OpenAI/Anthropic SDK:"
   say "   ${b}/guides/agent-hosts"
 fi
 say ""

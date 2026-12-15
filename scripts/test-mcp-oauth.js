@@ -840,7 +840,7 @@ try {
   {
     const { NATIVE_APP_RETURNS, nativeAppReturn, redirectUriAllowed } = await import("../src/mcp-oauth.js");
     ok(NATIVE_APP_RETURNS.length >= 1 && NATIVE_APP_RETURNS.length <= 6 && NATIVE_APP_RETURNS.every((e) => /^[a-z][a-z0-9+.-]*:$/.test(e.scheme) && !["http:", "https:", "javascript:", "vbscript:", "data:", "file:", "blob:", "about:"].includes(e.scheme) && e.app && e.host && e.path.startsWith("/") && typeof e.reason === "string" && e.reason.length > 20), "the app list is short and each entry names its app, scheme, address and reason");
-    ok(nativeAppReturn(APP_RETURN)?.app === "Cursor" && redirectUriAllowed(APP_RETURN), "a listed app's own return address is allowed");
+    ok(nativeAppReturn(APP_RETURN)?.app === "Grok Build (formerly Cursor)" && redirectUriAllowed(APP_RETURN), "a listed app's own return address is allowed");
     const refused = ["myapp://callback", "cursor://evil.example/oauth/callback", "cursor://anysphere.cursor-mcp/oauth/callback/more", `${APP_RETURN}?next=https://evil.example`, `${APP_RETURN}#f`, "cursor://user@anysphere.cursor-mcp/oauth/callback", "cursor://anysphere.cursor-mcp:8080/oauth/callback", "CURSOR://anysphere.cursor-mcp/oauth/callback", "cursor:anysphere.cursor-mcp/oauth/callback", "javascript:alert(1)", "data:text/html,x", "file:///etc/passwd", "vscode://x/y", "com.example.app:/oauth"];
     ok(refused.every((u) => !redirectUriAllowed(u) && nativeAppReturn(u) === null), `an unlisted scheme, another host or path under a listed scheme, a query, a fragment, credentials or a port are refused (${refused.filter((u) => redirectUriAllowed(u)).join(" ") || "all"})`);
     for (const u of ["myapp://callback", "cursor://evil.example/oauth/callback"]) {
@@ -861,7 +861,7 @@ try {
     const pgA = await fetch(`${B}/oauth/consent?rid=${rid}`, { redirect: "manual", headers: { cookie } });
     const cspA = pgA.headers.get("content-security-policy") || "", htmlA = await pgA.text();
     ok(a.status === 303 && pgA.status === 200 && /form-action 'self' https:\/\/checkout\.stripe\.com cursor:;/.test(cspA) && !/ null/.test(cspA), "the consent page's form-action names the listed scheme, never a null origin");
-    ok(/the Cursor app on this device/.test(htmlA), "the consent page says the sign-in returns to the named app on this device");
+    ok(/the Grok Build \(formerly Cursor\) app on this device/.test(htmlA), "the consent page says the sign-in returns to the named app on this device");
     const csrf = (/name="csrf" value="([^"]+)"/.exec(htmlA) || [])[1];
     const deny = await fetch(`${B}/oauth/consent`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", cookie, origin: SITE, "sec-fetch-site": "same-origin" }, body: new URLSearchParams({ rid, csrf, action: "deny" }).toString() });
     const back = deny.headers.get("location") || "";

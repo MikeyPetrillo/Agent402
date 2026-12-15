@@ -143,7 +143,7 @@ export function paidMcpToolsPage(baseUrl, catalog, { wires = connectorWires() } 
 <h2>Add it</h2>
 <p>The hosted connector, in Claude Code:</p>
 ${pre(`claude mcp add --transport http agent402 ${baseUrl}/mcp`)}
-<p>In Cursor's ${c("mcp.json")}:</p>
+<p>In the ${c("mcp.json")} Grok Build (formerly Cursor) reads:</p>
 ${pre(`{ "mcpServers": { "agent402": { "url": "${baseUrl}/mcp" } } }`)}
 <p>The local server pays from a wallet you give it. Use a new wallet holding a few dollars of USDC, never your main wallet:</p>
 ${pre(`${WALLET_SETUP_COMMAND}   # asks for the key once (hidden), stores it in the OS keychain

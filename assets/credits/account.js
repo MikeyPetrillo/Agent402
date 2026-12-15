@@ -293,7 +293,7 @@
       var sec = h("div", { class: "acct-section" }, [
         h("h2", { text: "Connected apps" }),
         h("p", { text: "Apps you connected with your email code pay for tool calls from one balance, up to a daily cap (UTC day). Change a cap or disconnect an app here; a disconnected app stops paying at once. A call is refused once it would pass either the app's cap or the balance's own daily limit." }),
-        c.connectorUrl ? h("p", null, ["To connect Claude, Cursor or another MCP app, give it this connector address: ", h("code", { text: c.connectorUrl }), ". It asks for your email code, then a balance and a daily cap."]) : null,
+        c.connectorUrl ? h("p", null, ["To connect Claude, Grok Build or another MCP app, give it this connector address: ", h("code", { text: c.connectorUrl }), ". It asks for your email code, then a balance and a daily cap."]) : null,
       ]);
       wrap.appendChild(sec);
       if (!c.apps || !c.apps.length) { sec.appendChild(h("p", { text: "No apps are connected." })); bind(wrap); return; }

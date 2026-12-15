@@ -118,7 +118,7 @@ incomplete. Run \`curl -fsSL ${baseUrl}/SKILL.md\` to read it verbatim.
 
 Run these in order. Do not skip steps.
 
-**Option A - MCP server (Claude Code, Claude Desktop, Cursor, any MCP host).**
+**Option A - MCP server (Claude Code, Claude Desktop, Grok Build, any MCP host).**
 
 \`\`\`bash
 # free tier (proof-of-work tools only)

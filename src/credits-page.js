@@ -23,9 +23,9 @@ export function creditsExample(catalog = {}, slug = "whois", startUsd = 20) {
   return { method, path, price, input, after };
 }
 
-/** The connector line: an MCP app (Claude, Cursor) signs in by email and pays
+/** The connector line: an MCP app (Claude, Grok Build) signs in by email and pays
  *  from the balance, with no key to paste. Only while the connector is on. */
-const connectorNote = (baseUrl) => `<p class="note">Using Claude, Cursor or another MCP app? Give it the connector address <span style="font-family:var(--font-mono);overflow-wrap:anywhere;">${esc(baseUrl)}${CREDITS_CONNECTOR_PATH}</span>: it asks for your purchase email, then pays from your balance under a daily cap you set, with no key to paste. Each app's setup is on <a href="/start">the start page</a>.</p>`;
+const connectorNote = (baseUrl) => `<p class="note">Using Claude, Grok Build or another MCP app? Give it the connector address <span style="font-family:var(--font-mono);overflow-wrap:anywhere;">${esc(baseUrl)}${CREDITS_CONNECTOR_PATH}</span>: it asks for your purchase email, then pays from your balance under a daily cap you set, with no key to paste. Each app's setup is on <a href="/start">the start page</a>.</p>`;
 
 export const CREDITS_CSS = `
   .cr-pick{margin-top:var(--sp-2)}

@@ -2882,7 +2882,7 @@ decimals: \`10000\` = $0.01). Read the price off the 402 first with
 \`x402 details\`; every Agent402 price is also in
 [/api/pricing](https://agent402.tools/api/pricing).
 
-## Agentic Wallet MCP (Claude, Cursor, any MCP host)
+## Agentic Wallet MCP (Claude, Grok Build, any MCP host)
 
 The same wallet exposed as MCP tools. The flow an agent follows is:
 \`list-bazaar-resources\` or \`get-resource-details\` to find the endpoint,
@@ -3082,8 +3082,8 @@ its normal schedule.
   {
     slug: "agent-hosts",
     metaDescription: "Connect the agent host you already run to Agent402: models through an OpenAI-compatible base URL and tools over MCP, paid per call from a wallet.",
-    title: "Use Agent402 from Claude Code, Cursor, VS Code and any MCP or OpenAI SDK host",
-    seoTitle: "Use Agent402 from Claude Code, Cursor and more",
+    title: "Use Agent402 from Claude Code, Grok Build, VS Code and any MCP or OpenAI SDK host",
+    seoTitle: "Use Agent402 from Claude Code, Grok Build and more",
     description:
       "Two doors into Agent402 from the agent host you already run: models through an OpenAI-compatible base URL (metered, from $" + TIERS["v1-chat-metered"].price + " a call, paid from a wallet over x402" + (CREDITS_ON ? " or with a prepaid credits key" : ", or with a credits key bought earlier") + "), and 500+ tools through MCP. Copy the block for your host.",
     md: `
@@ -3126,7 +3126,7 @@ the stdio server that pays from a wallet.
 | Host | MCP config |
 | --- | --- |
 | Claude Code | \`claude mcp add\`, or \`.mcp.json\` at the project root |
-| Cursor | \`.cursor/mcp.json\` in the project, or \`~/.cursor/mcp.json\` for every project |
+| Grok Build (formerly Cursor) | \`.cursor/mcp.json\` in the project, or \`~/.cursor/mcp.json\` for every project |
 | VS Code | \`.vscode/mcp.json\` in the workspace, or the user profile (\`MCP: Open User Configuration\`; \`MCP: Add Server\` writes either). Copilot's agent mode reads it, and VS Code keeps the key in a prompted input, outside the file |
 | Windsurf | \`~/.codeium/windsurf/mcp_config.json\`. Cascade caps the tools it can see at 100 across servers (this connector lists a small fixed set), and \`\${env:VAR}\` reads the key from the environment |
 | Cline | MCP Servers icon, Configure tab, Configure MCP Servers (the CLI reads \`~/.cline/mcp.json\`) |
@@ -3213,7 +3213,7 @@ Or in \`.mcp.json\` at the project root:
 }
 \`\`\`
 
-## Cursor
+## Grok Build (formerly Cursor)
 
 Cursor is now Grok Build and reads the same file. The [Grok Build (formerly Cursor) page](/integrations/grok-build) has both blocks and what each one pays.
 
@@ -3253,7 +3253,7 @@ tools (hash, uuid, base64, markdown, JSON and more) free through
 proof-of-work, rate-limited. Wallet-only tools, the flagship web and market
 tools among them, {{connectorPaidAnswer}}, and a call that carries no payment
 is never charged. Paperclip's connectors take a URL; to pay from your own
-wallet, add the stdio server from the Cursor block above, with \`AGENT_KEY\`
+wallet, add the stdio server from the Grok Build block above, with \`AGENT_KEY\`
 set, as an MCP server on the agent itself. Prices are on [/pricing](/pricing).
 
 Each action has its own setting on the connection's **Permissions** tab:
@@ -3291,7 +3291,7 @@ current fields with the entry appended to \`mcp_servers\`.
 
 With no wallet the connector answers as in the Paperclip section above. To
 pay from your own wallet, put the stdio server from the
-Cursor block above, with \`AGENT_KEY\` set, in a plugin's \`mcp.json\`:
+Grok Build block above, with \`AGENT_KEY\` set, in a plugin's \`mcp.json\`:
 HarnessRouter runs a stdio server only from a plugin, inside the session,
 where the agent can read its variables. Prices are on [/pricing](/pricing).
 

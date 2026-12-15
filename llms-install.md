@@ -11,7 +11,7 @@ bought at `https://agent402.tools/credits`) for users without a wallet.
 If the user has not stated a client, ask. Otherwise pick the matching
 section below and apply the config.
 
-## One command (Claude Code, Codex, Cursor, OpenCode)
+## One command (Claude Code, Codex, Grok Build, OpenCode)
 
 ```bash
 npx -y agent402-mcp@0.23.5 init --yes
@@ -73,9 +73,9 @@ Open the Cline MCP Servers panel and add:
 }
 ```
 
-## Cursor
+## Grok Build (formerly Cursor)
 
-Settings → MCP → Add new MCP server:
+Settings → MCP → Add new MCP server (it reads `~/.cursor/mcp.json`):
 
 ```json
 {

@@ -11,8 +11,8 @@ Add **`https://agent402.tools/mcp`** as a remote MCP server:
 - **claude.ai / Claude desktop:** Customize → Connectors → Add → *Add custom connector* → name `Agent402`, that URL, no sign-in. On a Team or Enterprise plan an Owner adds it under Organization settings → Connectors → Add → Custom → *Web*, and members connect from Customize → Connectors. From a phone, do the same at claude.ai in the browser; the connector then shows in the Claude mobile app.
 - **Paying by card in claude.ai (a credits key):** add **`https://agent402.tools/mcp/credits`** instead of `/mcp`. The app asks you to sign in with the email the key was issued to, then to choose its balance and a daily cap; paid tools are then paid from that balance, with no wallet. See [[Credits keys|Credits]].
 - **Claude Code:** run `claude mcp add --transport http -s user agent402 https://agent402.tools/mcp` in a terminal.
-- **Copy-paste blocks for Claude Code, Cursor, Continue, ElizaOS and AgentCore:** https://agent402.tools/guides/agent-hosts
-- **Cursor:** Settings → MCP → *Add new MCP server* → name `agent402`, transport `streamable-http`, URL `https://agent402.tools/mcp`. (Or add directly to `~/.cursor/mcp.json`.)
+- **Copy-paste blocks for Claude Code, Grok Build, Continue, ElizaOS and AgentCore:** https://agent402.tools/guides/agent-hosts
+- **Grok Build (formerly Cursor):** Settings → MCP → *Add new MCP server* → name `agent402`, transport `streamable-http`, URL `https://agent402.tools/mcp`. (Or add directly to `~/.cursor/mcp.json`.)
 - **Codex:** run `codex mcp add agent402 --url https://agent402.tools/mcp` in a terminal.
 - **OpenCode:** add `{ "mcp": { "agent402": { "type": "remote", "url": "https://agent402.tools/mcp", "enabled": true } } }` to `~/.config/opencode/opencode.json`, its global config file.
 - **ChatGPT (on the web):** Plugins → + → *Add custom MCP server* → a name, that URL, no auth → *Create as a plugin* (where your plan offers custom MCP servers).
@@ -44,7 +44,7 @@ The web search, news and cited-answer tools run through `catalog.call` (slugs `s
 | `demand.request` | Tell us a tool you needed that is missing (same intake as `POST /api/wish`) |
 | `sellers.list` | On-chain seller leaderboards: x402 sellers by Base USDC (default) or `wire: "mpp"` for MPP sellers by USDC.e transfers on Tempo. Listed when a wallet or credits key is set, or with `AGENT402_SHOW_ROUTER=1` |
 
-`initialize` also returns **instructions** with the same front-door story and Claude/Cursor install one-liners, so clients that never call `server.describe` still get oriented.
+`initialize` also returns **instructions** with the same front-door story and Claude/Grok Build install one-liners, so clients that never call `server.describe` still get oriented.
 
 The connector is also read every 6 hours by an independent client (the reference MCP SDK over Streamable HTTP, `scripts/mcp-client-check.js`): it initializes, lists the tools, makes a handful of free calls and checks the paid-call refusal, so a drift in names, descriptions or answer shapes that our own harness would not see opens an issue.
 
@@ -60,7 +60,7 @@ Without an MPP or x402 client, flagship tools that need egress or durable state 
 
 ## 2. `agent402-mcp` (npm): the full catalog, payment underneath
 
-One command sets it up for Claude Code, Claude Desktop, Codex, Cursor and OpenCode, then proves it with one free proof-of-work call through the server:
+One command sets it up for Claude Code, Claude Desktop, Codex, Grok Build (formerly Cursor) and OpenCode, then proves it with one free proof-of-work call through the server:
 
 ```bash
 npx -y agent402-mcp@0.23.5 init

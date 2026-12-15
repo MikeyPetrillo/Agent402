@@ -104,11 +104,12 @@ const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
     date: "2026-12-15",
-    title: "Memory and Cursor pages",
+    title: "Memory and Grok Build pages",
     items: [
       "Site: /memory lists the memory tools with their prices, how to call them over HTTP and MCP (`memory.read`, `memory.write`), whose namespace a call reads, and how long keys and audit entries are kept; it was a redirect to the durable-memory guide.",
-      "Site: /integrations/cursor gives the hosted connector's mcp.json entry, and the agent402-mcp package entry that pays wallet-only tools from your own wallet.",
+      "Site: /integrations/grok-build (Grok Build, formerly Cursor) gives the hosted connector's mcp.json entry, and the agent402-mcp package entry that pays wallet-only tools from your own wallet; /integrations/cursor redirects to it.",
       "API: When an answer booked as charged after it was sent cannot be kept as charged for a replay, its earlier copy is dropped, so a retry with the same payment is not served from it while the charge is also refunded.",
+      "Packages: agent402-mcp 0.23.5: `init` names Grok Build (formerly Cursor) and takes `--clients=grok-build`, `cursor` still works for it, and the entry stays in `~/.cursor/mcp.json`, which Grok Build reads.",
     ],
   },
   {

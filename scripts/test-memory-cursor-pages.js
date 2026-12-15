@@ -115,7 +115,7 @@ const catalog = {
   const hosted = grokBuildHostedJson(`${BASE}/mcp`);
   const instr = String(mcpInitializeInstructions(BASE));
   ok(t.includes(hosted), "prints the hosted entry");
-  ok(instr.includes(`Cursor mcp.json: ${grokBuildHostedJson(`${BASE}/mcp`)}`), "the hosted entry is the one the connector's instructions publish");
+  ok(instr.includes(`Grok Build (formerly Cursor) mcp.json: ${grokBuildHostedJson(`${BASE}/mcp`)}`), "the hosted entry is the one the connector's instructions publish");
   ok(JSON.stringify(JSON.parse(hosted)) === JSON.stringify(mcpInstallHints(BASE).cursorMcpJson), "the hosted entry is mcpInstallHints' own");
   ok(t.includes(`agent402-mcp@${AGENT402_MCP_VERSION}`) && !/agent402-mcp@(?!\d)/.test(t), "the package entry is pinned at the published version");
   const engines = JSON.parse(src("mcp/package.json")).engines?.node || "";

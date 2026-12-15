@@ -4,7 +4,7 @@
 // scripts/test-mcp-all.js) posts raw JSON-RPC and reads whatever comes back; a
 // real client parses the initialize result, validates every tool's schemas,
 // and rejects a structuredContent that does not match the listed outputSchema.
-// This is the view a host like Claude, Cursor or an SDK-built agent gets, so
+// This is the view a host like Claude, Grok Build or an SDK-built agent gets, so
 // it is the one a drift in tool names, descriptions or answer shapes would
 // break first.
 //

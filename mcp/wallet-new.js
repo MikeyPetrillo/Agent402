@@ -77,7 +77,7 @@ export async function runWalletNew({ output = process.stdout, env = process.env,
   say("Claude Code, run:");
   say(`  ${s.claudeCode}`);
   say("");
-  say("Claude Desktop (claude_desktop_config.json) or Cursor (~/.cursor/mcp.json), add:");
+  say("Claude Desktop (claude_desktop_config.json) or Grok Build, formerly Cursor (~/.cursor/mcp.json), add:");
   say(s.claudeDesktop.split("\n").map((l) => `  ${l}`).join("\n"));
   say("");
   say("Restart the client. The server reads the stored key whenever AGENT_KEY is not set. Each call is capped at $5 unless AGENT402_MAX_PER_CALL says otherwise.");
