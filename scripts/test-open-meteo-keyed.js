@@ -110,7 +110,7 @@ for (const keyed of [false, true]) {
 {
   const { ATTRIBUTIONS, CAMS_CREDIT, C3S_CREDIT, attributionTailOf } = await import("../src/data-attribution.js");
   const DISCLAIMER = "Neither the European Commission nor ECMWF is responsible for any use that may be made of the Copernicus information or data it contains.";
-  // The licence's notice carries a year (clause 5.1.2, "information [Year]"): the year the data is served in.
+  // The license's notice carries a year (clause 5.1.2, "information [Year]"): the year the data is served in.
   const YEAR = new Date().getUTCFullYear();
   ok(CAMS_CREDIT === `Contains modified Copernicus Atmosphere Monitoring Service information ${YEAR} (CAMS ENSEMBLE data provider). ${DISCLAIMER}`, "air quality credit: modified CAMS information with the year, the CAMS ENSEMBLE data provider, the clause 5.1.3 disclaimer");
   ok(C3S_CREDIT === `Contains modified Copernicus Climate Change Service information ${YEAR}. ${DISCLAIMER}`, "archive credit: modified C3S information with the year, the clause 5.1.3 disclaimer");

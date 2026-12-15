@@ -54,13 +54,13 @@ const at = (lat, lon) => `${Number(lat)}, ${Number(lon)}`;
 // A card's answer is a fixed example, never a reading made for the page view,
 // so a card whose answer reads like a live one names its input and says so.
 // A source's credit keeps its links (Open-Meteo's CC BY 4.0 asks for a link
-// to the source beside its data, and one to the licence).
+// to the source beside its data, and one to the license).
 const credit = (a) => {
   const t = String(a.attributionText || "");
   if (!t) return "";
   const src = https(a.sourceUrl), lic = https(a.licenseUrl);
   // "Weather data by Open-Meteo.com (CC BY 4.0).": the name links the source,
-  // the licence's name links the licence.
+  // the license's name links the license.
   const m = /^(.*?)(\s*\()(CC BY[^)]*)(\)\.?)$/.exec(t);
   const name = m ? m[1] : t;
   const link = (u, s) => (u ? `<a href="${esc(u)}" rel="noopener">${esc(s)}</a>` : esc(s));

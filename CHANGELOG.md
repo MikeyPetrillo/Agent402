@@ -9,6 +9,20 @@ Older releases, v2.11.0 and earlier, are in
 
 ## v2.28.5 - 2026-12-14
 
+### 2026-12-14 (Copy accuracy)
+Site:
+- /terms says the paying wallet's address is screened against U.S. sanctions
+  lists on each crypto rail whose payment names one, and the refund terms say a
+  repayment to a wallet address is screened before it is sent.
+- Pages, /llms.txt, /openapi.json and the conformance and refund terms documents
+  say a call is charged, debited or counted only on a successful answer, the
+  rule every rail keeps.
+- The weather and sun times cards on /tools say they show a fixed example, with
+  its place and time, and the weather card links Open-Meteo and its license.
+Tools:
+- The Copernicus notice on the air quality, weather history, flood and weather
+  risk answers carries the year, as the Copernicus license words it.
+
 ### 2026-12-14 (Large and binary answers)
 API:
 - A paid answer up to 96 MB is kept for a retry with the same `Idempotency-Key`

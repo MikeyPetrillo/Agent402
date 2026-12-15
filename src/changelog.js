@@ -104,6 +104,16 @@ const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
     date: "2026-12-14",
+    title: "Copy accuracy",
+    items: [
+      "Site: /terms says the paying wallet's address is screened against U.S. sanctions lists on each crypto rail whose payment names one, and the refund terms say a repayment to a wallet address is screened before it is sent.",
+      "Site: Pages, /llms.txt, /openapi.json and the conformance and refund terms documents say a call is charged, debited or counted only on a successful answer, the rule every rail keeps.",
+      "Site: The weather and sun times cards on /tools say they show a fixed example, with its place and time, and the weather card links Open-Meteo and its license.",
+      "Tools: The Copernicus notice on the air quality, weather history, flood and weather risk answers carries the year, as the Copernicus license words it.",
+    ],
+  },
+  {
+    date: "2026-12-14",
     title: "Large and binary answers",
     items: [
       "API: A paid answer up to 96 MB is kept for a retry with the same `Idempotency-Key` or the same signed payment for the replay window (it was 1 MB), so a charged video, image or frame set is sent again instead of being charged again; an answer over 1 MB is kept on the serving container's disk, at most 2 GB in all, and a retry that reaches it while large answers are being read answers 503 with `Retry-After` and runs nothing.",

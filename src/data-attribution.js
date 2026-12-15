@@ -107,7 +107,7 @@ export const BLS_ATTRIBUTION = "Source: U.S. Bureau of Labor Statistics (https:/
 export const NYFED_ATTRIBUTION = "Source: Federal Reserve Bank of New York (https://www.newyorkfed.org).";
 export const BLS_SOURCE_SENTENCE = "Source: U.S. Bureau of Labor Statistics.";
 export const NYFED_SOURCE_SENTENCE = "Source: Federal Reserve Bank of New York. Agent402 is not affiliated with the New York Fed.";
-// The Copernicus licence (clause 5.1.2) words the notice for modified products
+// The Copernicus license (clause 5.1.2) words the notice for modified products
 // as "Contains modified Copernicus <service> information [Year]": the year is
 // the one the data is served in, read when this module loads (each deploy).
 export const COPERNICUS_YEAR = new Date().getUTCFullYear();
