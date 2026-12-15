@@ -3,8 +3,10 @@
 // outside once a day: every part of a referred purchase this server controls,
 // read unpaid and read-only against production (.github/workflows/ref-check.yml).
 //
-//   1. The slugs the server copies under /ref (GET /api/referral-routes, the
-//      server's own list) and, for each one, GET /ref/<slug> with no input
+//   1. The slugs the server copies under /ref (GET
+//      /__operator/referral-routes.json, the server's own list, read with the
+//      operator token: which tools are sold through the marketplace is never
+//      public) and, for each one, GET /ref/<slug> with no input
 //      (the gate runs the tool's published example and quotes it): a 402 with
 //      one exact accept on Base in USDC to the split contract, its amount the
 //      public route's list price for the same call (/api/pricing; a quoted or
@@ -24,18 +26,24 @@
 // At most MAX_READS requests a run, one at a time with PAUSE_MS between them.
 // When the slugs need more than that, a window that moves each UTC day reads
 // the rest on the next run. Our own reads carry the signed X-Heartbeat-Token
-// when POW_SECRET is set (counted as our own traffic); the network's hosts
-// never receive it. Nothing is paid and nothing is written.
+// when POW_SECRET is set (counted as our own traffic); the operator token
+// goes on the list read alone, to the target and nowhere else; the network's
+// hosts never receive either. Nothing is paid and nothing is written.
 //
 // Paging is two failing runs in a row (decide): the state file keeps the
 // previous run's result; a failure after a pass waits, a failure after a
 // failure pages, and a failure with no readable previous result pages (fail
-// closed). A pass closes. The log names failure classes and slugs, never the
-// network's hosts or the payTo address.
+// closed). A pass closes. The repository and its run logs are public, so what
+// a run prints (and the job summary, and the files under --out) is the result,
+// the failure classes, the setup document's findings and the decision: never a
+// slug, a slug count, a read count (it would count the slugs), a host of the
+// network or the payTo address. --detail (a local run by the operator, never
+// the workflow) also prints each failure's detail, slugs included.
 //
-//   node scripts/ref-check.js [--state .ref-check-state.json] [--out dir]
-//   REF_CHECK_TARGET (default https://agent402.tools), REF_CHECK_PAY_TO (optional:
-//   the payTo every accept must also equal), POW_SECRET (optional)
+//   node scripts/ref-check.js [--state .ref-check-state.json] [--out dir] [--detail]
+//   REF_CHECK_TARGET (default https://agent402.tools), AGENT402_OPERATOR_TOKEN
+//   (required: the list is operator-only), REF_CHECK_PAY_TO (optional: the payTo
+//   every accept must also equal), POW_SECRET (optional)
 //
 // Imports nothing outside node: the workflow runs it with no install.
 import { createHmac, randomBytes } from "node:crypto";
@@ -61,12 +69,12 @@ export const BASE_USDC = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";
 export const REFERRAL_TOKEN_MAX_CHARS = 8192;
 export const KNOWN_TOKEN_VERSION = 4;
 export const STATE_MAX_AGE_MS = 60 * 3600_000;
-export const LIST_PATH = "/api/referral-routes";
+export const LIST_PATH = "/__operator/referral-routes.json";
 export const STATUS_WORDS = Object.freeze(["referralSettlement"]);
 
 // Each class pages (after two failing runs in a row); a finding never does.
 export const FAILURE_CLASSES = Object.freeze({
-  "slug-list": "the server's /ref slug list could not be read, or is empty",
+  "slug-list": "the server's /ref slug list could not be read (no operator token, or refused), or is empty",
   "price-list": "the public price list could not be read",
   "status-word": "a referral status word does not read ok",
   "ref-5xx": "a /ref read answered 5xx or did not answer",
@@ -196,7 +204,7 @@ function reader({ fetchImpl, maxReads, pauseMs, sleepImpl }) {
 }
 
 /** Run the check once. Returns { result, failures, findings, reads, slugsTotal, slugsRead, tokenVersion }. */
-export async function runCheck({ target = "https://agent402.tools", fetchImpl = fetch, maxReads = MAX_READS, pauseMs = PAUSE_MS, sleepImpl = sleep, nowMs = Date.now(), powSecret = "", payTo = "", rand = randomBytes } = {}) {
+export async function runCheck({ target = "https://agent402.tools", fetchImpl = fetch, maxReads = MAX_READS, pauseMs = PAUSE_MS, sleepImpl = sleep, nowMs = Date.now(), powSecret = "", operatorToken = "", payTo = "", rand = randomBytes } = {}) {
   const failures = [];
   const findings = [];
   const fail = (cls, detail) => failures.push({ class: cls, detail });
@@ -210,8 +218,10 @@ export async function runCheck({ target = "https://agent402.tools", fetchImpl = 
   const describe = (r) => (r.status ? `HTTP ${r.status}` : r.error);
   let tokenVersion = null;
 
-  // 1. The slug list, the price list and the status words.
-  const list = await read(`${base}${LIST_PATH}`, { headers: own() });
+  // 1. The slug list (operator-only: the token goes to the target alone, on
+  // this one read), the price list and the status words.
+  const opToken = String(operatorToken || "").trim();
+  const list = opToken ? await read(`${base}${LIST_PATH}`, { headers: { ...own(), "x-operator-token": opToken } }) : { status: 0, error: "no operator token", json: null };
   const slugs = list.status === 200 && Array.isArray(list.json?.slugs) ? [...new Set(list.json.slugs.filter((s) => typeof s === "string" && /^[a-z0-9][a-z0-9-]{0,80}$/.test(s)))].sort() : [];
   if (!slugs.length) fail("slug-list", list.status === 200 ? "no slug listed" : describe(list));
   const pricing = await read(`${base}/api/pricing`, { headers: own() });
@@ -311,14 +321,27 @@ export async function runCheck({ target = "https://agent402.tools", fetchImpl = 
   };
 }
 
-/** The lines a run prints (and the job summary): classes, slugs, words; no host, no address. */
-export function reportLines(out, decision) {
-  const lines = [`referral copies: ${out.result} (${out.reads} reads; ${out.slugsRead} of ${out.slugsTotal} slugs read this run)`];
+/** The lines a run prints (and the job summary), for a public log: the result,
+ *  each failure class once (its fixed name, no detail), the setup document's
+ *  findings and the decision. No slug, no slug or read count, no host, no
+ *  address. `detail` (a local operator run only) adds each failure's detail. */
+export function reportLines(out, decision, { detail = false } = {}) {
+  const lines = [`referral copies: ${out.result}`];
   if (out.tokenVersion !== null && out.tokenVersion !== undefined) lines.push(`attribution token version stated: ${JSON.stringify(out.tokenVersion)}`);
-  for (const f of out.failures) lines.push(`FAIL ${f.class}: ${f.detail}`);
+  for (const cls of [...new Set(out.failures.map((f) => f.class))].sort()) lines.push(`FAIL ${cls}: ${FAILURE_CLASSES[cls] || "unnamed class"}`);
   for (const f of out.findings) lines.push(`finding: ${f}`);
+  if (detail) {
+    lines.push(`detail (local only): ${out.reads} reads; ${out.slugsRead} of ${out.slugsTotal} slugs read this run`);
+    for (const f of out.failures) lines.push(`detail ${f.class}: ${f.detail}`);
+  }
   if (decision) lines.push(`decision: ${decision}`);
   return lines;
+}
+
+/** What --out keeps (the run's temp directory on a public runner): the
+ *  printed facts only, never the failures' detail or the slug counts. */
+export function publicResult(out, decision) {
+  return { result: out.result, failureClasses: [...new Set(out.failures.map((f) => f.class))].sort(), findings: out.findings, tokenVersion: out.tokenVersion ?? null, decision };
 }
 
 function argOf(name) {
@@ -329,9 +352,11 @@ function argOf(name) {
 async function main() {
   const statePath = argOf("--state");
   const outDir = argOf("--out");
+  const detail = process.argv.includes("--detail");
   const out = await runCheck({
     target: process.env.REF_CHECK_TARGET || "https://agent402.tools",
     powSecret: String(process.env.POW_SECRET || "").trim(),
+    operatorToken: String(process.env.AGENT402_OPERATOR_TOKEN || "").trim(),
     payTo: String(process.env.REF_CHECK_PAY_TO || "").trim(),
   });
   let prev = null;
@@ -339,11 +364,11 @@ async function main() {
   const now = Date.now();
   const decision = decide(out.result, prev, now);
   if (statePath) writeFileSync(statePath, JSON.stringify({ result: out.result, at: now }));
-  const lines = reportLines(out, decision);
-  for (const l of lines) console.log(l);
+  for (const l of reportLines(out, decision, { detail })) console.log(l);
   if (outDir) {
+    const lines = reportLines(out, decision);
     mkdirSync(outDir, { recursive: true });
-    writeFileSync(join(outDir, "result.json"), JSON.stringify({ ...out, decision }, null, 2));
+    writeFileSync(join(outDir, "result.json"), JSON.stringify(publicResult(out, decision), null, 2));
     writeFileSync(join(outDir, "decision.txt"), decision);
     writeFileSync(join(outDir, "summary.md"), `${lines.map((l) => `- ${l}`).join("\n")}\n`);
   }

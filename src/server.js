@@ -11373,6 +11373,17 @@ if (REFERRAL_ROUTES) {
     console.warn(`WARNING: referral gate is off: it could not be built (${redactSecrets(String(err?.message || err)).slice(0, 120)})`);
   }
 }
+// The slugs this server copies under /ref, for the daily outside check
+// (scripts/ref-check.js). Which tools are sold through an outside marketplace
+// is the operator's to read, never public: the list is served only under
+// /__operator with the token (registered whether or not the gate is mounted,
+// so the refusal suite reaches it; off, it reads "off" with no slug).
+let referralSlugList = Object.freeze([]);
+app.get("/__operator/referral-routes.json", (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  res.set("Cache-Control", "private, no-store");
+  return REFERRAL_GATE ? res.json({ slugs: referralSlugList }) : res.json({ status: "off", slugs: [] });
+});
 if (REFERRAL_GATE) {
   // Only while the gate is mounted is /ref an API path (JSON errors, the lean
   // header set, the API routes' cross-origin answer). With the gate off /ref
@@ -11388,12 +11399,7 @@ if (REFERRAL_GATE) {
   };
   app.get("/ref/:slug", referralRoute);
   app.post("/ref/:slug", referralRoute);
-  // The slugs this server copies under /ref, for the daily outside check
-  // (scripts/ref-check.js): slugs only, never a price, a host or a route, and
-  // not a /ref answer, so no referred buyer is pointed at it. Registered only
-  // while the gate is mounted; off, it is an unknown path like /ref itself.
-  const referralSlugList = Object.freeze([...REFERRAL_ROUTES.defs.keys()].sort());
-  app.get("/api/referral-routes", (_req, res) => { res.set("Cache-Control", "public, max-age=300"); res.json({ slugs: referralSlugList }); });
+  referralSlugList = Object.freeze([...REFERRAL_ROUTES.defs.keys()].sort());
   // Open settlements are read against the chain at boot and every minute, under a lease.
   void startReferralBookSweep({ sweepOnce: () => REFERRAL_GATE.sweepOnce(), intervalMs: Math.max(1000, Number(process.env.REFERRAL_SWEEP_MS) || 60_000) });
 }

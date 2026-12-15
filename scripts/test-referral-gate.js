@@ -5500,9 +5500,15 @@ const BLANK = { REFERRAL_PAY_TO: "", REFERRAL_FACILITATOR_URL: "", REFERRAL_SIGN
     ok(op.status === 200 && op.json?.enabled === false && noToken.status === 404, `the operator view says the gate is off, and answers 404 without the token (${op.status}, ${noToken.status})`);
     const gsOff = await call(`${off.url}/api/gateway-status`, { method: "GET" });
     ok(gsOff.status === 200 && !("referralSettlement" in (gsOff.json || {})), "with the gate off /api/gateway-status carries no referral word");
+    // The /ref slug list is operator-only whether or not the gate is mounted:
+    // off, it reads "off" with no slug to the operator and 404 to anyone else;
+    // the public path it never shipped under is an unknown path.
+    const listOp = await call(`${off.url}/__operator/referral-routes.json`, { method: "GET", headers: { "x-operator-token": TOKEN_OP } });
+    const listNoToken = await call(`${off.url}/__operator/referral-routes.json`, { method: "GET" });
+    ok(listOp.status === 200 && listOp.json?.status === "off" && Array.isArray(listOp.json?.slugs) && listOp.json.slugs.length === 0 && /no-store/.test(listOp.headers.get("cache-control") || "") && listNoToken.status === 404, `with the gate off the operator's /ref slug list reads off and empty, and 404 without the token (${listOp.status}, ${listNoToken.status})`);
     const listOffRoute = await call(`${off.url}/api/referral-routes`, { method: "GET" });
     const unknownApi = await call(`${off.url}/api/referral-routez`, { method: "GET" });
-    ok(listOffRoute.status === unknownApi.status && listOffRoute.status === 404 && !/slugs/.test(listOffRoute.text), `with the gate off the /ref slug list is an unknown path too (${listOffRoute.status}, unknown ${unknownApi.status})`);
+    ok(listOffRoute.status === unknownApi.status && listOffRoute.status === 404 && !/slugs/.test(listOffRoute.text), `the public path the list never shipped under is an unknown path (${listOffRoute.status}, unknown ${unknownApi.status})`);
   } finally { await off.stop(); }
 }
 {

@@ -16,7 +16,11 @@
 //   - no host, catalog URL, /api path, spec or docs link in any 402 body or header;
 //   - the largest /ref 402, measured as the header it would be, fits the
 //     challenge budget a buyer echoes back (scripts/test-challenge-size.js);
-//   - the price and the accept are the ones the gate quoted before this change.
+//   - the price and the accept are the ones the gate quoted before this change;
+//   - the list of /ref slugs is operator-only: /__operator/referral-routes.json
+//     answers it with the token (private, no-store) and 404 without it, and
+//     the public path it never shipped under answers 404 while a public
+//     route answers 200.
 //
 //   node scripts/test-referral-listing-parity.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
@@ -40,6 +44,7 @@ const LIST = published.join(",");
 const COSTS = { UPSTREAM_COSTS_JSON: "", UPSTREAM_COSTS_FILE: fileURLToPath(new URL("../docs/example-upstream-costs.json", import.meta.url)) };
 // The challenge a buyer echoes back (scripts/test-challenge-size.js MAX_HEADER_BYTES).
 const MAX_CHALLENGE_BYTES = 12_000;
+const OP_TOKEN = "ref-listing-operator-token-0123456789abcdef";
 
 const srv = await bootPaidServer({
   label: "ref-listing",
@@ -57,6 +62,7 @@ const srv = await bootPaidServer({
     REFERRAL_SLUGS: LIST,
     REFERRAL_PARITY_GRANDFATHERED: LIST,
     FIRST_CALL_ALLOWANCE: "off", RETURNING_WALLET_PRICE: "off",
+    AGENT402_OPERATOR_TOKEN: OP_TOKEN,
   },
 });
 
@@ -94,10 +100,18 @@ try {
   const line = /Referral gate enabled for (\d+) route\(s\): ([^\n]*)/.exec(log);
   const served = line ? line[2].split(",").map((s) => s.trim()).filter(Boolean) : [];
   ok(served.length >= 100, `the boot serves a /ref copy of each eligible published slug (${served.length})`);
-  // The server's own list of its /ref slugs (read by scripts/ref-check.js): the
-  // served slugs exactly, sorted, slugs only (no host, price or route).
-  const listed = await call(`${srv.url}/api/referral-routes`, { headers: xff() });
-  ok(listed.status === 200 && JSON.stringify(Object.keys(listed.json || {})) === '["slugs"]' && JSON.stringify(listed.json.slugs) === JSON.stringify([...served].sort()) && !listed.text.includes(new URL(srv.url).host) && !listed.text.includes("/api/") && /max-age=300/.test(listed.headers.get("cache-control") || ""), `GET /api/referral-routes lists exactly the served slugs, sorted, and nothing else (${listed.status}, ${listed.json?.slugs?.length} of ${served.length})`);
+  // The server's own list of its /ref slugs (read by scripts/ref-check.js with
+  // the operator token): the served slugs exactly, sorted, slugs only (no
+  // host, price or route), and never to a caller without the token.
+  const LIST_ROUTE = "/__operator/referral-routes.json";
+  const listed = await call(`${srv.url}${LIST_ROUTE}`, { headers: { ...xff(), "x-operator-token": OP_TOKEN } });
+  ok(listed.status === 200 && JSON.stringify(Object.keys(listed.json || {})) === '["slugs"]' && JSON.stringify(listed.json.slugs) === JSON.stringify([...served].sort()) && !listed.text.includes(new URL(srv.url).host) && !listed.text.includes("/api/") && /private/.test(listed.headers.get("cache-control") || "") && /no-store/.test(listed.headers.get("cache-control") || ""), `GET ${LIST_ROUTE} with the token lists exactly the served slugs, sorted, and nothing else, private and no-store (${listed.status}, ${listed.json?.slugs?.length} of ${served.length})`);
+  const noTok = await call(`${srv.url}${LIST_ROUTE}`, { headers: xff() });
+  const wrongTok = await call(`${srv.url}${LIST_ROUTE}`, { headers: { ...xff(), "x-operator-token": `${OP_TOKEN}x` } });
+  ok(noTok.status === 404 && wrongTok.status === 404 && !/slugs/.test(noTok.text + wrongTok.text) && !served.some((sl) => noTok.text.includes(`"${sl}"`) || wrongTok.text.includes(`"${sl}"`)), `without the token, or with a wrong one, the list answers 404 and names no slug (${noTok.status}, ${wrongTok.status})`);
+  const oldPublic = await call(`${srv.url}/api/referral-routes`, { headers: xff() });
+  const publicControl = await call(`${srv.url}/api/pricing`, { headers: xff() });
+  ok(oldPublic.status === 404 && !/slugs/.test(oldPublic.text) && !served.some((sl) => oldPublic.text.includes(`"${sl}"`)) && publicControl.status === 200, `the public path it never shipped under answers 404 and names no slug (${oldPublic.status}); CONTROL: a public route answers 200 (${publicControl.status})`);
   const pricing = (await call(`${srv.url}/api/pricing`, { headers: xff() })).json;
   const rows = new Map((pricing?.endpoints || []).filter((r) => r && r.slug).map((r) => [r.slug, r]));
   const hostOf = new URL(srv.url).host;
