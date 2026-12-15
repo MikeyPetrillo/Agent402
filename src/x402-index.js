@@ -13583,7 +13583,7 @@ export async function sellerEyeEvidence(origin) {
   };
 }
 /** One tool row of the ?seller= detail (sellerDetailOf), for the stored row
- *  `t` of `origin`; `deliveryRoutes` is sellerDeliveryRoutes(origin). */
+ *  `t` of `origin`; `deliveryRoutes` is the origin's delivery routes, read once by the caller. */
 function detailToolRow(origin, t, deliveryRoutes) {
   return {
     // The seller's OWN published text, echoed back (detailRowText). Omitted until
