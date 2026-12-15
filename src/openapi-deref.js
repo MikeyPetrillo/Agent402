@@ -20,6 +20,9 @@ const MAX_NODES = 20000;
 const RESERVED = new Set(["__proto__", "constructor", "prototype"]);
 const isRecord = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
+/** What a same-document `$ref` points at, or undefined (another document,
+ *  nowhere, or through a reserved name): the reading resolveLocalRefs follows. */
+export function lookupLocalRef(doc, ref) { return lookup(doc, ref); }
 function lookup(doc, ref) {
   if (typeof ref !== "string" || !ref.startsWith("#/")) return undefined;
   let node = doc;

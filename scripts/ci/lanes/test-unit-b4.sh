@@ -293,6 +293,8 @@ t node scripts/test-crawl-cycle-turns.js
 t node scripts/test-crawl-cycle-heap-turns.js
 # A document at the crawl's size cap is parsed in a child process and rebuilt a piece per lane turn: turn bound, same entry as the in-place path, invalid and over-size as before, parser failures fall back (offline)
 t node scripts/test-crawl-parse-off-loop.js
+# An OpenAPI operation that reaches a container past the cap is counted, logged and not read; every other operation is read as before, on both parse paths, and the walk's longest step over it stays short (offline)
+t node scripts/test-operation-size.js
 # No document under the crawl's byte caps ends the server through its parser: shapes searched for heap per character, run at the caps under the image's NODE_OPTIONS (offline)
 t node scripts/test-crawl-parse-contained.js
 # The image's V8 old-generation ceiling leaves a full collection's trigger room above the live heap, read from the runtime under the image's NODE_OPTIONS (offline)

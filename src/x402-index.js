@@ -522,6 +522,7 @@ import { noteTurn, timeSpan, runAsJob } from "./active-jobs.js";
 import { createTurns, scheduleIndexWork, TURN_MAX_MS } from "./index-work-turns.js";
 import { acquireHeavy, runHeavy, heavyCheckpoint } from "./heavy-turns.js";
 import { parsesOffLoop, parseOffLoop, inPlaceRefusal, crawlParseRecallMs, KEEP_PREVIOUS, ownNames } from "./crawl-parse.js";
+import { operationOversizedSteps, OPERATION_CONTAINER_MAX, OPERATION_TOO_LARGE } from "./operation-size.js";
 import { sellerText, firstSellerText, resourceUrlText, malformedRoute } from "./seller-text.js";
 // A seller's host for a span name (bounded; the origin itself when it does not parse).
 const hostOfOriginForSpan = (origin) => { try { return new URL(origin).host.slice(0, 60); } catch { return String(origin || "").slice(0, 60); } };
@@ -4348,8 +4349,10 @@ function* normaliseOpenapiToolsSteps(openapi, originUrl) {
   // The path names by index (ownNames: no whole-list copy of the paths, which
   // was one step the size of the document), a step every WALK_STEP_PATHS paths
   // and every FALLBACK_STEP_ROWS keys read inside them, whatever they hold.
+  // An operation that reaches a container past OPERATION_CONTAINER_MAX
+  // entries is not read and is counted (src/operation-size.js).
   const paths = openapi.paths, names = ownNames(paths);
-  let read = 0;
+  let read = 0, tooLarge = 0;
   for (let at = 0; at < names.length; at++) {
     if (at && at % WALK_STEP_PATHS === 0) yield;
     const rawPath = names[at], methods = paths[rawPath];
@@ -4363,6 +4366,7 @@ function* normaliseOpenapiToolsSteps(openapi, originUrl) {
       const method = verbs[v], op = methods[method];
       if (!isOpenapiVerbKey(method)) continue;
       if (!op || typeof op !== "object") continue;
+      if (yield* operationOversizedSteps(op, openapi)) { tooLarge++; continue; }
       // Rows are for things a buyer can purchase. An operation flagged
       // `deprecated: true` is on its way out, so it is left off. So are paths
       // that serve the site rather than sell (discovery files, health, the
@@ -4375,6 +4379,33 @@ function* normaliseOpenapiToolsSteps(openapi, originUrl) {
       // One reader for every annotation dialect (see openapiOperationPayment):
       // price, paid/free, the chains and the payTo the operation declares.
       const pay = openapiOperationPayment(op);
+      // Each reader of the operation is a step of its own (the payment reader,
+      // then each contract, which resolves the operation's references): an
+      // operation under the container cap still costs each reader a pass over
+      // its largest container.
+      yield;
+      // What this operation's own document GUARANTEES on success. Stored as
+      // a compact tuple (the public object repeats a constant source string
+      // and a constant false on every one of tens of thousands of rows), and
+      // omitted entirely when there is nothing to report. A parse failure
+      // here must never cost the seller their listing, so it is caught per
+      // operation rather than escaping into crawlSeller's manifest-only
+      // handler.
+      const answerTuple = (() => {
+        try {
+          const packed = packResponseContract(responseContractOf(resolveLocalRefs(op, openapi)));
+          return packed ? { responseContract: packed } : {};
+        } catch { return {}; }
+      })();
+      yield;
+      // What a buyer must SEND. Same per-operation try/catch: a parse failure
+      // must cost this operation its tuple, never the seller their listing.
+      const sendTuple = (() => {
+        try {
+          const packed = packRequestContract(requestContractOf(resolveLocalRefs(op, openapi)));
+          return packed ? { requestContract: packed } : {};
+        } catch { return {}; }
+      })();
       // Tags as text only, as the Bazaar path keeps them: a record or list a
       // seller writes there is no tag.
       const tags = Array.isArray(op.tags) ? op.tags.filter((t) => typeof t === "string") : [];
@@ -4421,32 +4452,23 @@ function* normaliseOpenapiToolsSteps(openapi, originUrl) {
         // rather than vanish. An explicit `x-payment-required: false` reads
         // free the same way; a priced or payment-declared op reads paid.
         ...(documentDistinguishesPaidOperations ? { paid: pay.paid ?? false } : {}),
-        // What this operation's own document GUARANTEES on success. Stored as
-        // a compact tuple (the public object repeats a constant source string
-        // and a constant false on every one of tens of thousands of rows), and
-        // omitted entirely when there is nothing to report. A parse failure
-        // here must never cost the seller their listing, so it is caught per
-        // operation rather than escaping into crawlSeller's manifest-only
-        // handler.
-        ...(() => {
-          try {
-            const packed = packResponseContract(responseContractOf(resolveLocalRefs(op, openapi)));
-            return packed ? { responseContract: packed } : {};
-          } catch { return {}; }
-        })(),
-        // What a buyer must SEND. Same per-operation try/catch: a parse failure
-        // must cost this operation its tuple, never the seller their listing.
-        ...(() => {
-          try {
-            const packed = packRequestContract(requestContractOf(resolveLocalRefs(op, openapi)));
-            return packed ? { requestContract: packed } : {};
-          } catch { return {}; }
-        })(),
+        ...answerTuple,
+        ...sendTuple,
       });
       yield;
     }
   }
+  if (tooLarge) noteOperationsTooLarge(originUrl, tooLarge);
   return out;
+}
+/** Test hook: the rows walk as steps (each `next()` one crawl-lane step). */
+export function _normaliseOpenapiToolsStepsForTest(openapi, originUrl) { return normaliseOpenapiToolsSteps(openapi, originUrl); }
+// Operations the rows walk did not read for their size: counted for the index
+// block of /__operator/heap.json and named in one line per document read (the
+// origin by its hash, as every crawl line names it).
+function noteOperationsTooLarge(originUrl, n) {
+  crawlDerivations.operationsTooLarge += n;
+  console.warn(`[x402-index] crawl walk rows ${crawlDocLabel({ origin: originUrl, doc: "openapi" })}: ${n} operation${n === 1 ? "" : "s"} not read (${OPERATION_TOO_LARGE}: a container of more than ${OPERATION_CONTAINER_MAX} entries)`);
 }
 
 // Read the catalogue a seller publishes INSIDE their own manifest.
@@ -4891,14 +4913,16 @@ function* openapiProbeExamplesSteps(openapi, originUrl, examples) {
   const base = openapiBasePath(openapi, originUrl);
   if (base == null) return examples;
   const paths = openapi.paths, names = ownNames(paths);
+  // An oversized operation gives no example (src/operation-size.js; the rows
+  // walk reads nothing of it either).
   for (let at = 0; at < names.length; at++) {
     if (at && at % WALK_STEP_PATHS === 0) yield;
     const rawPath = names[at], methods = paths[rawPath];
     if (examples.size >= MAX_PROBE_EXAMPLES) break;
     if (!methods || typeof methods !== "object") continue;
     // A POST's example body; a GET's example query, from its parameters.
-    const post = Object.hasOwn(methods, "post") ? openapiOperationExample(methods.post, openapi) : null;
-    const get = Object.hasOwn(methods, "get") ? openapiQueryExample(methods.get, methods, openapi) : null;
+    const post = Object.hasOwn(methods, "post") && !(yield* operationOversizedSteps(methods.post, openapi)) ? openapiOperationExample(methods.post, openapi) : null;
+    const get = Object.hasOwn(methods, "get") && !(yield* operationOversizedSteps(methods.get, openapi)) ? openapiQueryExample(methods.get, methods, openapi) : null;
     if (!post && !get) continue;
     const pathStr = base && !rawPath.startsWith(base + "/") && rawPath !== base ? base + rawPath : rawPath;
     const route = scopeRouteToSeller(originUrl, pathStr);
@@ -5795,6 +5819,8 @@ function* unknownPaymentishKeysSteps(openapi) {
   const found = new Set();
   // By index over ownNames (see normaliseOpenapiToolsSteps): a step every
   // WALK_STEP_PATHS paths and every FALLBACK_STEP_ROWS keys read inside them.
+  // An oversized operation is not scanned (src/operation-size.js; the rows
+  // walk reads nothing of it).
   const paths = openapi.paths, names = ownNames(paths);
   let read = 0;
   for (let at = 0; at < names.length; at++) {
@@ -5806,6 +5832,7 @@ function* unknownPaymentishKeysSteps(openapi) {
       if (++read % FALLBACK_STEP_ROWS === 0) yield;
       const op = methods[verbs[v]];
       if (!op || typeof op !== "object") continue;
+      if (yield* operationOversizedSteps(op, openapi)) continue;
       const keys = ownNames(op);
       for (let i = 0; i < keys.length; i++) {
         if (++read % FALLBACK_STEP_ROWS === 0) yield;
@@ -5855,6 +5882,8 @@ function* openapiHasPaymentSignalSteps(openapi) {
   if (!paths) return false;
   let names;
   try { names = ownNames(paths); } catch { return false; }
+  // An oversized value sells nothing here (src/operation-size.js; the rows
+  // walk reads nothing of it).
   let read = 0;
   for (let at = 0; at < names.length; at++) {
     if (at && at % WALK_STEP_PATHS === 0) yield;
@@ -5865,7 +5894,10 @@ function* openapiHasPaymentSignalSteps(openapi) {
       const keys = ownNames(item);
       for (let i = 0; i < keys.length; i++) {
         if (++read % FALLBACK_STEP_ROWS === 0) yield;
-        if (operationSellsSomething(item[keys[i]])) return true;
+        const value = item[keys[i]];
+        if (value === null || typeof value !== "object") continue;
+        if (yield* operationOversizedSteps(value, openapi)) continue;
+        if (operationSellsSomething(value)) return true;
       }
     } catch {
       return false;
@@ -8998,7 +9030,7 @@ function oncePerCrawl() {
 // but such a derivation, or probes that changed a row are derived in full.
 // Keyed by the entry object, so any other store of the origin ends it.
 const derivedFrom = new WeakMap(); // entry -> { manifestHash, openapiKey, registryHash, x402Listed, hintMs, examples, reusable }
-const crawlDerivations = { derived: 0, reused: 0, parses: 0 };
+const crawlDerivations = { derived: 0, reused: 0, parses: 0, operationsTooLarge: 0 };
 /** Counts of document derivations run and passed over, and document parses. */
 export function crawlDerivationStats() { return { ...crawlDerivations }; }
 // The registry rows' hash, per list object (a registry pass swaps in new

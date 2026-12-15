@@ -177,7 +177,7 @@ export function inPlaceRefusal(text) {
 const NOTHING_YET = Object.freeze([]);
 function place(b, value, key) {
   const at = b.stack.length - 1;
-  if (at < 0) { b.root = value; return; }
+  if (at < 0) { b.root = value; if (value !== null && typeof value === "object") builtLarge.set(value, b.large); return; }
   const top = b.stack[at];
   if (!Array.isArray(top)) putKey(b, at, top, key, value);
   else if (top.length === 0) b.stack[at] = [value];
@@ -193,9 +193,21 @@ function place(b, value, key) {
 // Object.keys(obj): a key already set keeps its place (JSON.parse's last value
 // wins at the first key's place), and an object with an array-index key (which
 // Object.keys lists first, in number order) keeps no list. A value nobody
-// writes after the parse: a crawl only reads its documents.
+// writes after the parse: a crawl only reads its documents. Such an object is
+// still counted exactly as its keys are set (for the large-container list).
 const NAMES_FROM = 4096;
 const builtNames = new WeakMap();
+// Every container of more than LARGE_CONTAINER_OVER entries (keys or items) in
+// a built document, listed on its root as the builder closes each one. The
+// child never sends such a container whole (it is told `openOver`), so every
+// one is opened and closed here, counted exactly. A reader that must not
+// enumerate one in a single step (src/operation-size.js) asks builtLargeOf
+// first: a document with none needs no walk to know it.
+export const LARGE_CONTAINER_OVER = 32768;
+const builtLarge = new WeakMap();
+/** The containers of more than LARGE_CONTAINER_OVER entries in the document
+ *  whose root is `root`, when the builder made it (read only), else undefined. */
+export function builtLargeOf(root) { return root !== null && typeof root === "object" ? builtLarge.get(root) : undefined; }
 /** Object.keys(obj), from the list the builder kept for a large object when it
  *  has one (read only: the same array is handed to every reader). */
 export function ownNames(obj) {
@@ -214,17 +226,20 @@ function putKey(b, at, top, k, v) {
   if (++b.counts[at] >= NAMES_FROM) noteName(b, at, top, k);
   setKey(top, k, v);
 }
+// b.names holds, per open object past the bound, its key list, or its key
+// count (a number) once an array-index key means no list is kept.
 function noteName(b, at, top, k) {
   let names = b.names.get(at);
   if (names === undefined) {
     // The NAMES_FROM-th key: the keys set before it, read once.
     names = Object.keys(top);
-    if (names.some(indexLike)) names = false;
+    if (names.some(indexLike)) names = names.length;
     b.names.set(at, names);
   }
-  if (names === false) return;
-  if (indexLike(k)) { b.names.set(at, false); return; }
-  if (!Object.hasOwn(top, k)) names.push(k);
+  const fresh = !Object.hasOwn(top, k);
+  if (typeof names === "number") { if (fresh) b.names.set(at, names + 1); return; }
+  if (indexLike(k)) { b.names.set(at, names.length + (fresh ? 1 : 0)); return; }
+  if (fresh) names.push(k);
 }
 // An own "__proto__" key, as JSON.parse makes one: plain assignment would set the prototype.
 function setKey(o, k, v) {
@@ -232,7 +247,7 @@ function setKey(o, k, v) {
   else o[k] = v;
 }
 /** A builder for `applySteps`: `root` is the value once every piece is applied. */
-export function newBuilder() { return { root: undefined, stack: [], keys: [], grown: [], key: null, counts: [], names: new Map() }; }
+export function newBuilder() { return { root: undefined, stack: [], keys: [], grown: [], key: null, counts: [], names: new Map(), large: [] }; }
 /** Apply one piece's steps (see src/crawl-parse-child.js for the step list). */
 export function applySteps(b, steps) {
   for (const s of steps) {
@@ -252,11 +267,20 @@ export function applySteps(b, steps) {
         const at = b.stack.length - 1;
         const c = b.stack.pop(), key = b.keys.pop(), grown = b.grown.pop();
         b.counts.pop();
+        let size = -1;
         if (b.names.size) {
           const names = b.names.get(at);
-          if (names !== undefined) { b.names.delete(at); if (names) builtNames.set(c, names); }
+          if (names !== undefined) {
+            b.names.delete(at);
+            if (typeof names === "number") size = names; else { builtNames.set(c, names); size = names.length; }
+          }
         }
-        place(b, c === NOTHING_YET ? [] : grown ? c.slice() : c, key);
+        const built = c === NOTHING_YET ? [] : grown ? c.slice() : c;
+        if (Array.isArray(built)) size = built.length;
+        // An object of more than LARGE_CONTAINER_OVER keys is past NAMES_FROM,
+        // so its exact count is the one just read.
+        if (size > LARGE_CONTAINER_OVER) b.large.push(built);
+        place(b, built, key);
         break;
       }
       default: throw new Error(`crawl parse: unknown step ${String(s[0])}`);
@@ -454,7 +478,7 @@ async function parseOne(text, turn, span) {
     }
     // From here the child holds the document: ending now is the document's doing.
     w.holding = id;
-    let reply = await ask(w, { op: "parse", id, pieceBytes, clone: cfg.clone === true, maxTreeBytes: Math.floor(cfg.heapMb * 1048576 * TREE_SHARE) });
+    let reply = await ask(w, { op: "parse", id, pieceBytes, clone: cfg.clone === true, maxTreeBytes: Math.floor(cfg.heapMb * 1048576 * TREE_SHARE), openOver: LARGE_CONTAINER_OVER });
     for (;;) {
       if (reply.invalid) { invalid = reply.invalid; break; }
       // The child answered that it will not take this document (its tree may

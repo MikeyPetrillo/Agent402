@@ -120,6 +120,18 @@ Loaded when an index, discovery, router or buyer file is read.
   slice ends them (`scripts/test-crawl-cycle-heap-turns.js` lists them apart and bounds the rest);
   a stall inside such a window carries `gc-marking` among its turns (`markingDuring`, `src/loop-lag.js`;
   the stall ring keeps it beside three named turns).
+- **An operation too large to read:** an OpenAPI operation that reaches a container (an object's keys or
+  an array's items) of more than `OPERATION_CONTAINER_MAX` entries (`src/operation-size.js`, 32768, the
+  builder's `LARGE_CONTAINER_OVER`), in its own subtree or through same-document `$ref`s, is not read by
+  the rows, payment-signal, probe-example or annotation walks: the per-operation readers each read every
+  key of every container they open in one step. The rows walk counts it (`operationsTooLarge`, the index
+  block of `/__operator/heap.json`) and logs `[x402-index] crawl walk rows <origin hash> openapi: <n>
+  operations not read (operation-too-large: ...)`. The document's `paths` map is never counted. The
+  off-loop builder lists such containers as it closes them (`builtLargeOf`; the parser child opens any
+  container past the cap, so none arrives whole), a document parsed in place is scanned once in steps,
+  and only a document holding one walks its operations, in steps, with reference targets remembered per
+  document. Each operation's readers run as three steps (payment, response contract, request contract).
+  Every other operation is read exactly as before (`scripts/test-operation-size.js`).
 - **Unchanged documents:** a scheduled manifest-branch read whose manifest and OpenAPI are the ones
   the entry was derived from (a 304, or the same body hash) and whose registry rows hash the same parses
   nothing and runs no derivation pass: the stored rows stand, and the quote probes (writing a copy of any
