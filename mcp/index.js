@@ -52,7 +52,7 @@ import { quoteOf, guardSigning, signedExpirySeconds, MAX_VALIDITY_SECONDS, known
 import { sessionMode as sessionModeOf, otherServersHeld } from "./mpp-session-pay.js";
 import { exactBeforeUpto, unpayableSchemes, uptoClientOf, DEFAULT_BASE_RPC_URL, permit2ApprovalMissing, sponsoredPermitOf, signedSchemes, ownUptoUsd, receiptKeysLoader, OWN_RECEIPT_HEADER } from "./x402-schemes.js";
 import { parseNetworkPrefs, withNetworkPreference, distrustFetch, networkHintOf, NETWORK_HINT_HEADER } from "./networks.js";
-import { fetchDiscovery, discoveryFailure, getDiscoveryJson } from "./discovery.js";
+import { fetchDiscovery, discoveryFailure, getDiscoveryJson, jsonOf, bodyTextOf } from "./discovery.js";
 import { awaitJob, shouldRequestAsync, AsyncJobPendingError, DEFAULT_ASYNC_TIMEOUT_MS, jobState } from "./async-job.js";
 import { solvePowAsync } from "./pow-solver.js";
 // The hosted connector's serve-time screen for seller-written names, shipped as
@@ -830,7 +830,7 @@ async function unpaidQuote(url, init) {
  *  call ran (charged: true, retry: "same-payment"). Read from a copy. */
 async function settledFirstFailure(res) {
   try {
-    const body = typeof res?.clone === "function" ? await res.clone().json() : null;
+    const body = typeof res?.clone === "function" ? await jsonOf(res.clone()) : null;
     return !!body && typeof body === "object" && body.charged === true && body.retry === "same-payment";
   } catch { return false; }
 }
@@ -838,7 +838,7 @@ async function settledFirstFailure(res) {
  *  (charged: false). Read from a copy. */
 async function notChargedAnswer(res) {
   try {
-    const body = typeof res?.clone === "function" ? await res.clone().json() : null;
+    const body = typeof res?.clone === "function" ? await jsonOf(res.clone()) : null;
     return !!body && typeof body === "object" && body.charged === false;
   } catch { return false; }
 }
@@ -1394,7 +1394,10 @@ function bytesResult(tool, buf, contentType) {
 async function answerOf(tool, res, heldNote) {
   const contentType = bareType(res.headers.get("content-type"));
   if (res.status < 400 && isBinaryBody(contentType)) return bytesResult(tool, Buffer.from(await res.arrayBuffer()), contentType);
-  const text = await res.text();
+  // A failed answer (a busy server's 503 among them) is read under the
+  // ceiling; one past it is reported by its status alone.
+  let text;
+  if (res.status >= 400) { try { text = await bodyTextOf(res); } catch { text = ""; } } else text = await res.text();
   if (res.status >= 400) {
     const fund = res.status === 402 ? await ownFundLink(text) : null;
     return { content: [{ type: "text", text: failureText(res.status, text) + heldNote }, ...(fund ? [{ type: "text", text: fundLinkText(fund) }] : [])], isError: true };

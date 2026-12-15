@@ -98,14 +98,55 @@ export const DEFAULT_REQUEST_TIMEOUT_MS = 120_000;
 const DISCOVERY_ATTEMPTS = 3;
 const DISCOVERY_MAX_WAIT_MS = 5000;
 
-/** The wait (ms) a shed 503 asks for, or null when `r` is not one. */
-async function shedRetryWaitMs(r, maxWaitMs = DISCOVERY_MAX_WAIT_MS) {
+/** A failed answer's JSON body (a shed 503's retry hint, a refusal's reason,
+ *  charged: true or false) read under the same ceiling as an answer: the
+ *  client's maxResponseBytes, 96 MB by default (null reads it whole). The
+ *  declared content-length is refused before a byte is read and the stream is
+ *  counted as it arrives. A cancel is not awaited: on a clone (a tee) it
+ *  settles only once the other branch is read or canceled too, and the
+ *  refusal must not wait for that. */
+async function boundedJsonOf(r, cap = DEFAULT_MAX_RESPONSE_BYTES) {
+  if (cap == null) return r.json();
+  const drop = (p) => { try { Promise.resolve(p).catch(() => {}); } catch { /* already gone */ } };
+  const declared = Number(r?.headers?.get?.("content-length"));
+  if (Number.isFinite(declared) && declared > cap) {
+    try { drop(r.body?.cancel?.()); } catch { /* already gone */ }
+    throw new ResponseTooLargeError(declared, cap, { slug: "failure body", source: "content-length" });
+  }
+  // A stub with no stream and no text() is read with its own json(), as
+  // _readJson reads one.
+  if ((!r?.body || typeof r.body.getReader !== "function") && typeof r?.text !== "function") return r.json();
+  if (!r.body || typeof r.body.getReader !== "function") {
+    const text = String(await r.text());
+    const size = Buffer.byteLength(text, "utf8");
+    if (size > cap) throw new ResponseTooLargeError(size, cap, { slug: "failure body", source: "body" });
+    return JSON.parse(text);
+  }
+  const reader = r.body.getReader();
+  const chunks = [];
+  let received = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    received += value.length;
+    if (received > cap) {
+      try { drop(reader.cancel()); } catch { /* already gone */ }
+      throw new ResponseTooLargeError(received, cap, { slug: "failure body", source: "stream" });
+    }
+    chunks.push(value);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+}
+
+/** The wait (ms) a shed 503 asks for, or null when `r` is not one. Its body
+ *  is read under `maxBytes` (boundedJsonOf); one past it is not retried. */
+async function shedRetryWaitMs(r, maxWaitMs = DISCOVERY_MAX_WAIT_MS, maxBytes = DEFAULT_MAX_RESPONSE_BYTES) {
   if (!r || r.status !== 503) return null;
   const header = r.headers && typeof r.headers.get === "function" ? r.headers.get("retry-after") : null;
   let seconds = header != null && String(header).trim() !== "" ? Number(header) : NaN;
   if (!Number.isFinite(seconds)) {
     try {
-      const body = await (typeof r.clone === "function" ? r.clone() : r).json();
+      const body = await boundedJsonOf(typeof r.clone === "function" ? r.clone() : r, maxBytes);
       seconds = Number(body && body.retryAfterSeconds);
     } catch { seconds = NaN; }
   }
@@ -682,7 +723,7 @@ export class Agent402 {
       r = await this.f(`${this.baseUrl}${path}`);
       if (r.ok) return r;
       if (attempts >= DISCOVERY_ATTEMPTS) break;
-      const wait = await shedRetryWaitMs(r);
+      const wait = await shedRetryWaitMs(r, DISCOVERY_MAX_WAIT_MS, this.maxResponseBytes);
       if (wait == null) break;
       await this._sleep(wait);
     }
@@ -1011,14 +1052,14 @@ export class Agent402 {
             // The same signed payment is sent ONCE more (the seller runs it at
             // no further charge); its amount counts once, as settled spend,
             // whether or not that resend is served.
-            let charged = await settledFirstFailureOf(r);
+            let charged = await settledFirstFailureOf(r, this.maxResponseBytes);
             if (charged) {
               const header = guarded ? paymentHeaderOf(ctx.lastPayload) : null;
               let resent = false;
               if (header) {
                 resent = true;
                 r = await collect(await paidSend({ ...asyncHeaders, ...header }));
-                if (!r.ok) charged = (await settledFirstFailureOf(r)) || charged;
+                if (!r.ok) charged = (await settledFirstFailureOf(r, this.maxResponseBytes)) || charged;
               }
               this._spendHold(reservation, null, { settleLast: true });
               settled = true;
@@ -1096,7 +1137,7 @@ export class Agent402 {
             throw this._fail(slug, r, `call "${slug}" refused by credits: ${body.error || "payment required"}${body.balanceUsd != null ? ` (balance $${body.balanceUsd})` : ""} ${body.topup ? ` - top up at ${body.topup}` : body.topupNote ? ` - ${body.topupNote}` : ""}`);
           }
           if (!r.ok) {
-            answered = r.status < 500 || (await notChargedOf(r));
+            answered = r.status < 500 || (await notChargedOf(r, this.maxResponseBytes));
             throw this._fail(slug, r, await this._failureDetail(slug, r));
           }
           this._spendSettle(reservation);
@@ -1390,7 +1431,7 @@ export class Agent402 {
   async _failureDetail(slug, r, when = "") {
     let detail = "";
     try {
-      const body = await r.json();
+      const body = await boundedJsonOf(r, this.maxResponseBytes);
       // A refused payment that says what went wrong carries that sentence in
       // `detail` (an RFC 9457 problem) or `hint` (an x402 refusal), with no
       // `error`; a seller's plain error keeps its place first.
@@ -1658,19 +1699,19 @@ const NO_GATEWAY_ACCEPT = Symbol("no-gateway-accept");
  *  from a copy, so the answer's own body is still there for its message. */
 /** True when a failed answer says in its body that nothing was charged
  *  (charged: false). Read from a copy. */
-async function notChargedOf(r) {
+async function notChargedOf(r, cap = DEFAULT_MAX_RESPONSE_BYTES) {
   try {
     const copy = typeof r?.clone === "function" ? r.clone() : null;
     if (!copy) return false;
-    const body = await copy.json();
+    const body = await boundedJsonOf(copy, cap);
     return !!body && typeof body === "object" && body.charged === false;
   } catch { return false; }
 }
-async function settledFirstFailureOf(r) {
+async function settledFirstFailureOf(r, cap = DEFAULT_MAX_RESPONSE_BYTES) {
   try {
     const copy = typeof r?.clone === "function" ? r.clone() : null;
     if (!copy) return null;
-    const body = await copy.json();
+    const body = await boundedJsonOf(copy, cap);
     return body && typeof body === "object" && body.charged === true && body.retry === "same-payment" ? body : null;
   } catch { return null; }
 }

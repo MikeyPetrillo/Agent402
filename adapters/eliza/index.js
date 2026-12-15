@@ -69,6 +69,12 @@ async function jsonOf(r) {
   if (!(r?.body && typeof r.body.getReader === "function") && typeof r?.arrayBuffer !== "function") return r.json();
   return JSON.parse(new TextDecoder().decode(await boundedBytesOf(r)));
 }
+// A text body (a failed answer's) read under READ_MAX_BYTES the same way (a
+// stub with no body stream and no arrayBuffer is read with its own text()).
+async function bodyTextOf(r) {
+  if (!(r?.body && typeof r.body.getReader === "function") && typeof r?.arrayBuffer !== "function") return typeof r?.text === "function" ? String(await r.text()) : "";
+  return new TextDecoder().decode(await boundedBytesOf(r));
+}
 
 async function shedRetryWaitMs(r) {
   if (!r || r.status !== 503) return null;
@@ -113,7 +119,7 @@ async function discoveryFetch(fetchImpl, label, url, init) {
 const ERROR_BODY_MAX = 4000;
 async function responseError(message, r) {
   let text = "";
-  try { text = typeof r?.text === "function" ? String(await r.text()) : ""; } catch { text = ""; }
+  try { text = await bodyTextOf(r); } catch { text = ""; }
   text = text.slice(0, ERROR_BODY_MAX);
   let body = null;
   try { body = text ? JSON.parse(text) : null; } catch { body = null; }

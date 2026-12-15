@@ -1293,6 +1293,42 @@ try:
         ok(_eg is not None and _seen.get("stream") is True and _seen["resp"].pulled <= 1100, f"a discovery read is streamed and refused as it passes the ceiling ({_seen['resp'].pulled} bytes read)")
     finally:
         _bound_mod.requests.get = _saved_get
+
+    # A failed answer (a busy server's 503) is read under the same ceiling for
+    # what it says: past it, the error names the status and nothing is read
+    # whole; under it, the error carries the body's `error`.
+    class _Failed(_StreamResp):
+        ok, status_code = False, 503
+
+        # As requests reads them: json() and text read the whole stream.
+        def json(self):
+            return json.loads(self.content)
+
+        @property
+        def text(self):
+            return self.content.decode("utf-8", "replace")
+
+    def _fail_get(body):
+        def get(url, **kw):
+            _seen["resp"] = body
+            return body
+        return get
+
+    for _body, _want, _label in (
+        (_Failed("application/json", b"x" * 100, 10_000), "GET /api/find answered HTTP 503", "an endless failed body is cut at the ceiling"),
+        (_Failed("application/json", b'{"error": "The server is busy"}', 1), "GET /api/find answered HTTP 503: The server is busy", "control: a failed body inside the ceiling is read for its error"),
+    ):
+        _bound_mod.requests.get = _fail_get(_body)
+        try:
+            try:
+                _bound_mod._Client("http://127.0.0.1:9", None, None, None).get("/api/find", {"q": "x"})
+                _ef = None
+            except RuntimeError as e:
+                _ef = e
+            ok(_ef is not None and not isinstance(_ef, _bound_mod.ResponseTooLarge) and str(_ef) == _want and _body.pulled <= 1100,
+               f"{_label} ({_body.pulled} bytes read; {_ef})")
+        finally:
+            _bound_mod.requests.get = _saved_get
 finally:
     _bound_mod._MAX_ANSWER_BYTES = _saved_max
 

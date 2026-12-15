@@ -1118,12 +1118,7 @@ class _Client:
         r = requests.get(f"{self.base}{path}", params=params, timeout=_TIMEOUT, stream=True,
                          headers={"Accept": "application/json", "User-Agent": _USER_AGENT})
         if not r.ok:
-            said = ""
-            try:
-                body = r.json()
-                said = body.get("error", "") if isinstance(body, dict) else ""
-            except ValueError:
-                said = r.text[:300]
+            said = _error_said(r)
             raise RuntimeError(f"GET {path} answered HTTP {r.status_code}{': ' + str(said)[:500] if said else ''}")
         return _json_of(r)
 
@@ -1166,12 +1161,7 @@ class _Client:
 
         def answer(r):
             if not r.ok:
-                said = ""
-                try:
-                    body = r.json()
-                    said = body.get("error", "") if isinstance(body, dict) else ""
-                except ValueError:
-                    said = r.text[:300]
+                said = _error_said(r)
                 raise RuntimeError(f'"{slug}" answered HTTP {r.status_code}{": " + str(said)[:500] if said else ""}')
             try:
                 return _answer_of(r)
@@ -1288,6 +1278,29 @@ def _json_of(r: Any) -> Any:
     if raw is None:
         return r.json()
     return _json.loads(bytes(raw).decode("utf-8-sig"))
+
+
+def _error_said(r: Any) -> str:
+    """What a failed answer (a busy server's 503 among them) says: its JSON
+    `error`, else its first 300 characters, read under _MAX_ANSWER_BYTES. A
+    body past the ceiling is not read and says nothing here."""
+    try:
+        raw = _answer_bytes(r)
+    except ResponseTooLarge:
+        return ""
+    if raw is None:
+        # A stub that holds no bytes is read with its own json() and text.
+        try:
+            body = r.json()
+            return body.get("error", "") if isinstance(body, dict) else ""
+        except ValueError:
+            return str(getattr(r, "text", "") or "")[:300]
+    text = bytes(raw).decode("utf-8-sig", "replace")
+    try:
+        body = _json.loads(text)
+    except ValueError:
+        return text[:300]
+    return body.get("error", "") if isinstance(body, dict) else ""
 
 
 def _answer_of(r: Any) -> Any:

@@ -1,6 +1,7 @@
 // Every published package that reads a discovery surface itself (the
 // adapters and openclaw; agent402-client and agent402-mcp carry their own
-// cases in client/test.js and mcp/test.js) retries a load-shed 503 that names
+// retry cases in client/test.js and mcp/test.js, and their bounded reads are
+// checked here in 8 and 9) retries a load-shed 503 that names
 // its delay, at most 3 tries, and then fails with an error that names the
 // surface and the last status. A paid call answering 503 is never repeated.
 // Offline: fetch is stubbed, and the framework peers a package imports at
@@ -72,6 +73,31 @@ async function withGlobalFetch(fetchImpl, fn) {
 async function rejects(promise) { try { await promise; } catch (e) { return e; } return null; }
 
 const BASE = "https://shed.example";
+
+// A failed body past the 96 MB ceiling: endless (or declared past it), counted
+// as it is pulled. A clone's tee reads one chunk ahead, so up to 2 MB past
+// what the reader asked for is allowed.
+const MB = 1024 * 1024;
+const READ_MAX = 96 * MB;
+const CHUNK = new Uint8Array(MB).fill(32);
+function endless(status, declared = null) {
+  let pulled = 0;
+  const res = new Response(new ReadableStream({ pull(c) { pulled += CHUNK.length; c.enqueue(CHUNK); } }, { highWaterMark: 0 }), { status, headers: { "content-type": "application/json", ...(declared ? { "content-length": String(declared) } : {}) } });
+  return { res, pulled: () => pulled };
+}
+async function boundedHint(label, shedRetryWaitMs, max) {
+  const d = endless(503, max + 1);
+  ok((await shedRetryWaitMs(d.res)) === null && d.pulled() <= 2 * MB, `${label}: a shed 503 body declared past the ceiling is refused on its header and not retried (${Math.round(d.pulled() / MB)} MB pulled)`);
+  const e = endless(503);
+  ok((await shedRetryWaitMs(e.res)) === null && e.pulled() > max && e.pulled() <= max + 2 * MB, `${label}: an endless shed 503 body is cut as it passes the ceiling (${Math.round(e.pulled() / MB)} MB pulled)`);
+  ok((await shedRetryWaitMs(json(503, { retryAfterSeconds: 2 }))) === 2000, `${label}: control, a hint in the body inside the ceiling sets the wait`);
+}
+async function boundedText(label, textOf, max) {
+  const e = endless(503);
+  const err = await rejects(textOf(e.res));
+  ok(err && err.code === "RESPONSE_TOO_LARGE" && e.pulled() > max && e.pulled() <= max + 2 * MB, `${label}: an endless failed body is refused as it passes the ceiling (${Math.round(e.pulled() / MB)} MB pulled)`);
+  ok((await textOf(json(503, { error: "The server is busy" }))) === JSON.stringify({ error: "The server is busy" }), `${label}: control, a failed body inside the ceiling is read`);
+}
 
 // 1) The four meta-tool adapters (find / route / call / about).
 for (const name of ["ai-sdk", "langchain", "google-adk", "openai-agents"]) {
@@ -217,17 +243,102 @@ for (const name of ["anthropic-tools", "openai-tools", "llamaindex", "strands"])
   // The shed 503's retry hint is read under the same 96 MB ceiling as an
   // answer: a body declared past it is not read, an endless one is cut as it
   // passes it, and neither is retried; a hint inside it still sets the wait.
-  const { shedRetryWaitMs, READ_MAX_BYTES } = new Function(`${first}\n}\nreturn { shedRetryWaitMs, READ_MAX_BYTES };`)();
-  ok(READ_MAX_BYTES === 96 * 1024 * 1024, "the helper reads under the 96 MB ceiling");
-  const MB = 1024 * 1024, chunk = new Uint8Array(MB).fill(32);
-  let pulled = 0, declaredPulled = 0;
-  const endless = () => new Response(new ReadableStream({ pull(c) { pulled += chunk.length; c.enqueue(chunk); } }, { highWaterMark: 0 }), { status: 503, headers: { "content-type": "application/json" } });
-  // Declared past the ceiling (and endless behind it): refused on the
-  // header, so no more than what a clone's tee reads ahead is pulled.
-  const declared = () => new Response(new ReadableStream({ pull(c) { declaredPulled += chunk.length; c.enqueue(chunk); } }, { highWaterMark: 0 }), { status: 503, headers: { "content-type": "application/json", "content-length": String(READ_MAX_BYTES + 1) } });
-  ok((await shedRetryWaitMs(declared())) === null && declaredPulled <= 2 * MB, `a shed 503 body declared past the ceiling is refused on its header and not retried (${Math.round(declaredPulled / MB)} MB pulled)`);
-  ok((await shedRetryWaitMs(endless())) === null && pulled > READ_MAX_BYTES && pulled <= READ_MAX_BYTES + 2 * MB, `an endless shed 503 body is cut as it passes the ceiling (${Math.round(pulled / MB)} MB pulled)`);
-  ok((await shedRetryWaitMs(json(503, { retryAfterSeconds: 2 }))) === 2000, "control: a hint in the body inside the ceiling sets the wait");
+  const shared = new Function(`${first}\n}\nreturn { shedRetryWaitMs, READ_MAX_BYTES, bodyTextOf };`)();
+  ok(shared.READ_MAX_BYTES === 96 * 1024 * 1024, "the helper reads under the 96 MB ceiling");
+  await boundedHint("the eleven packages' helper", shared.shedRetryWaitMs, READ_MAX);
+  await boundedText("the eleven packages' bodyTextOf", shared.bodyTextOf, READ_MAX);
+
+  // The reader block itself (READ_MAX_BYTES, boundedBytesOf, jsonOf, bodyTextOf)
+  // is the same text in those eleven and in agent402-worker-functions, whose
+  // discovery helper differs around it.
+  const blockOf = (src) => {
+    const a = src.indexOf("// The most bytes a response from the server is read to");
+    const t = src.indexOf("async function bodyTextOf(r) {");
+    const b = t < 0 ? -1 : src.indexOf("\n}\n", t);
+    return a >= 0 && b > a ? src.slice(a, b + 3) : null;
+  };
+  const block = blockOf(readFileSync(join(ROOT, files[0]), "utf8"));
+  ok(block && block.includes("const READ_MAX_BYTES = 96 * 1024 * 1024;"), "the reader block is present in adapters/ai-sdk");
+  const game = readFileSync(join(ROOT, "adapters", "virtuals-game", "index.js"), "utf8");
+  for (const f of files) ok(blockOf(readFileSync(join(ROOT, f), "utf8")) === block, `${f} carries the same reader block`);
+  ok(blockOf(game) === block, "adapters/virtuals-game carries the same reader block");
+
+  // agent402-worker-functions: its own discovery helper reads the hint
+  // through that block.
+  const hintAt = game.indexOf("async function shedRetryWaitMs(");
+  const hintSrc = game.slice(hintAt, game.indexOf("\n}\n", hintAt) + 3);
+  const gameHint = new Function(`const DISCOVERY_MAX_WAIT_MS = 5000;\n${block}\n${hintSrc}\nreturn shedRetryWaitMs;`)();
+  await boundedHint("virtuals-game", gameHint, READ_MAX);
+
+  // A failed answer's text (responseError, and openclaw's relayed failure) is
+  // read through bodyTextOf in every one of the twelve, never whole.
+  for (const f of files.concat([join("adapters", "virtuals-game", "index.js")])) {
+    const src = readFileSync(join(ROOT, f), "utf8");
+    const at = src.indexOf("async function responseError(");
+    const body = at < 0 ? "" : src.slice(at, src.indexOf("\n}\n", at));
+    ok(body.includes("text = await bodyTextOf(r);") && !/\.text\(\)|\.json\(\)/.test(body), `${f}: a failed answer's text is read through bodyTextOf`);
+  }
+  const proxySrc = readFileSync(join(ROOT, "openclaw", "proxy.js"), "utf8");
+  ok(/if \(!up\.ok && \/json\/i\.test\(passthrough\["content-type"\] \|\| ""\)\) \{\n\s+const raw = await bodyTextOf\(up\);/.test(proxySrc), "openclaw: a failed JSON answer from the gateway is read through bodyTextOf before it is relayed");
+}
+
+// 8) agent402-mcp's discovery module: the shed hint and the failed-answer
+// reads it exports (jsonOf, bodyTextOf) read under the same ceiling, and every
+// reader of a failed or any-status body in the package goes through them.
+{
+  const d = await import(pathToFileURL(join(ROOT, "mcp", "discovery.js")).href);
+  ok(d.READ_MAX_BYTES === READ_MAX, "agent402-mcp reads under the 96 MB ceiling");
+  await boundedHint("agent402-mcp", d.shedRetryWaitMs, READ_MAX);
+  await boundedText("agent402-mcp bodyTextOf", d.bodyTextOf, READ_MAX);
+  ok((await rejects(d.jsonOf(endless(503).res))) && true, "agent402-mcp jsonOf refuses an endless body");
+  const fnBody = (src, name) => { const at = src.indexOf(name); return at < 0 ? null : src.slice(at, src.indexOf("\n}\n", at)); };
+  const idx = readFileSync(join(ROOT, "mcp", "index.js"), "utf8");
+  for (const name of ["async function settledFirstFailure(", "async function notChargedAnswer("]) {
+    const b = fnBody(idx, name);
+    ok(b && b.includes("await jsonOf(res.clone())") && !/\.json\(\)/.test(b), `agent402-mcp ${name.slice(15, -1)} reads its copy through jsonOf`);
+  }
+  const ans = fnBody(idx, "async function answerOf(");
+  ok(ans && /if \(res\.status >= 400\) \{ try \{ text = await bodyTextOf\(res\); \}/.test(ans), "agent402-mcp answerOf reads a failed answer through bodyTextOf");
+  ok(/body = await jsonOf\(r\)/.test(fnBody(readFileSync(join(ROOT, "mcp", "seller-check.js"), "utf8"), "async function readJson(") || ""), "agent402-mcp seller-check reads any status through jsonOf");
+  ok(/await jsonOf\(r\)\.catch/.test(fnBody(readFileSync(join(ROOT, "mcp", "fund-link.js"), "utf8"), "async function postJson(") || ""), "agent402-mcp fund-link reads any status through jsonOf");
+}
+
+// 9) agent402-client: a discovery read's shed hint is read under the
+// client's maxResponseBytes (96 MB by default): past it the 503 is not
+// retried and the read stops at the ceiling.
+{
+  const { Agent402, DEFAULT_MAX_RESPONSE_BYTES } = await import(pathToFileURL(join(ROOT, "client", "index.js")).href);
+  ok(DEFAULT_MAX_RESPONSE_BYTES === READ_MAX, "agent402-client's default ceiling is 96 MB");
+  const viaClient = async (make) => {
+    let calls = 0;
+    const c = new Agent402({ baseUrl: BASE, cache: false, fetchImpl: async () => { calls++; return make(); } });
+    c._sleep = async () => {};
+    const err = await rejects(c.find("hash"));
+    return { err, calls };
+  };
+  const e1 = endless(503);
+  const r1 = await viaClient(() => e1.res);
+  ok(r1.err && r1.err.status === 503 && r1.calls === 1 && e1.pulled() > READ_MAX && e1.pulled() <= READ_MAX + 2 * MB, `agent402-client: an endless shed 503 is cut at the ceiling and not retried (${Math.round(e1.pulled() / MB)} MB, ${r1.calls} call)`);
+  const e2 = endless(503, READ_MAX + 1);
+  const r2 = await viaClient(() => e2.res);
+  ok(r2.err && r2.calls === 1 && e2.pulled() <= 2 * MB, `agent402-client: a shed 503 declared past the ceiling is refused on its header (${Math.round(e2.pulled() / MB)} MB)`);
+  let n = 0;
+  const c3 = new Agent402({ baseUrl: BASE, cache: false, fetchImpl: async () => (++n === 1 ? json(503, { retryAfterSeconds: 2 }) : json(200, { results: [{ slug: "hash" }] })) });
+  const waits = [];
+  c3._sleep = async (ms) => { waits.push(ms); };
+  ok((await c3.find("hash"))[0].slug === "hash" && waits.join(",") === "2000", "control: agent402-client still waits a hint inside the ceiling");
+  // A smaller maxResponseBytes is the ceiling for the hint too.
+  let pulled4 = 0;
+  const c4 = new Agent402({ baseUrl: BASE, cache: false, maxResponseBytes: 1024, fetchImpl: async () => new Response(JSON.stringify({ retryAfterSeconds: 1, pad: "x".repeat(4096) }), { status: 503 }) });
+  c4._sleep = async () => { pulled4++; };
+  const e4 = await rejects(c4.find("hash"));
+  ok(e4 && e4.status === 503 && pulled4 === 0, "agent402-client: a hint past a smaller maxResponseBytes is not read, so not waited on");
+  const src = readFileSync(join(ROOT, "client", "index.js"), "utf8");
+  const fnBody = (name) => { const at = src.indexOf(name); return at < 0 ? "" : src.slice(at, src.indexOf("\n  }\n", at) > 0 && name.startsWith("  async _") ? src.indexOf("\n  }\n", at) : src.indexOf("\n}\n", at)); };
+  for (const name of ["async function notChargedOf(", "async function settledFirstFailureOf(", "  async _failureDetail("]) {
+    const b = fnBody(name);
+    ok(b.includes("boundedJsonOf(") && !/\.json\(\)/.test(b), `agent402-client ${name.trim()} reads a failed body through boundedJsonOf`);
+  }
 }
 
 console.log(`package shed-503 retry: ${pass} passed`);
