@@ -18,6 +18,7 @@ import { randomBytes } from "node:crypto";
 import { secretEqual } from "./secret-equal.js";
 import { viaPlaceHeaders } from "./provider-regions.js";
 import { responseOnce } from "./response-events.js";
+import { presentRunWindow } from "./evm-validity.js";
 
 export const MCP_VIA_HEADER = "x-agent402-via";
 const SECRET_RE = /^[0-9a-f]{48}$/;
@@ -38,14 +39,37 @@ const MARKER = `mcp;k=${SECRET}`;
  *  task run's key when the replay runs one (src/mcp-tasks.js newRunKey): the
  *  route books that key on the sale it makes for the replay. The caller's
  *  place rides along only where it decides which models are served. */
-export function mcpLoopbackHeaders({ callId = null, runKey = null, grantHandle = null } = {}) {
+export function mcpLoopbackHeaders({ callId = null, runKey = null, grantHandle = null, deadlineAtMs = null } = {}) {
   return {
     ...(typeof grantHandle === "string" && GRANT_RE.test(grantHandle) ? { "X-Agent402-Via-Grant": grantHandle } : {}),
     "X-Agent402-Via": MARKER,
     ...viaPlaceHeaders(),
     ...(typeof callId === "string" && CALL_RE.test(callId) ? { "X-Agent402-Via-Call": callId } : {}),
     ...(typeof runKey === "string" && RUN_RE.test(runKey) ? { "X-Agent402-Via-Run": runKey } : {}),
+    ...(Number.isSafeInteger(deadlineAtMs) && deadlineAtMs > 0 ? { "X-Agent402-Via-Deadline": String(deadlineAtMs) } : {}),
   };
+}
+
+// ---- The connector's deadline -------------------------------------------------
+// The connector stops waiting for its replay at a moment of its own (a blocking
+// call's PAID_LOOPBACK_TIMEOUT_MS, a task's or a credits job's run bound). A
+// route that is still working then would settle a payment whose answer reaches
+// nobody: on a route whose effect outlives the answer (no hang-up ticket) the
+// buyer is charged for an answer the connector dropped. So the replay names
+// that moment (X-Agent402-Via-Deadline, epoch ms, read only beside a genuine
+// marker), and it is presented as the end of the run's settleable window
+// (presentRunWindow), less CONNECTOR_SETTLE_ALLOWANCE_MS for the settlement and
+// the answer's way back: every handler that reads the window (the chat tiers'
+// attempts, the outside-seller routes' paid legs, a run's ceiling in the
+// dispatcher) ends its work by it, and the call ends uncharged instead.
+export const MCP_DEADLINE_HEADER = "x-agent402-via-deadline";
+export const CONNECTOR_SETTLE_ALLOWANCE_MS = 2_500;
+const DEADLINE_RE = /^\d{13}$/;
+const deadlineOf = new WeakMap();
+/** The connector's deadline (epoch ms) on a genuine replay that names one, or null. */
+export function loopbackDeadlineOf(req) {
+  if (!isMcpLoopback(req)) return null;
+  return deadlineOf.get(req) ?? null;
 }
 
 const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
@@ -79,6 +103,16 @@ export function isMcpLoopback(req) {
   if (run !== undefined) {
     if (genuine && typeof run === "string" && RUN_RE.test(run.trim())) runKeyOf.set(req, run.trim());
     delete headers[MCP_RUN_HEADER];
+  }
+  // So is the connector's deadline: the run's window ends by it (above).
+  const dl = headers ? headers[MCP_DEADLINE_HEADER] : undefined;
+  if (dl !== undefined) {
+    if (genuine && typeof dl === "string" && DEADLINE_RE.test(dl.trim())) {
+      const at = Number(dl.trim());
+      deadlineOf.set(req, at);
+      presentRunWindow(req, at - CONNECTOR_SETTLE_ALLOWANCE_MS);
+    }
+    delete headers[MCP_DEADLINE_HEADER];
   }
   // So is a connector grant's handle (src/mcp-oauth.js): read only beside a
   // genuine marker, and spent here, so a handle pays for one replay.

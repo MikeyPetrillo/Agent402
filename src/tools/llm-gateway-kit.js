@@ -35,6 +35,7 @@ import { readNoText, noTextProperty, NO_TEXT_LISTING_OMIT } from "./no-text-opti
 import { upstreamCosts, upstreamCostsLoaded, rowRateAt, REQUIRED_MODEL_ROWS, vendorRate } from "../upstream-costs.js";
 export { OPENROUTER_ATTRIBUTION };
 import { meterMarkup, METER_MIN_SETTLE_USD, meteredQuoteRawUsd, setMeterSentinel, recordStreamedUsage } from "../gateway-meter.js";
+import { markStreamCapCut, streamCapCutOf } from "../stream-cap-cut.js";
 import { flattenNamespaceForChat } from "./tool-namespaces.js";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 // Static import (not agent-kit's lazy pattern): validateRequest must stay
@@ -79,6 +80,7 @@ import { unknownModelVerdict, isListedModel, contextTokensOf, listedModelsWithCo
 import { stripControlChars } from "../prepayment-refusal.js";
 import { notChargedOn } from "../not-charged.js";
 import { settleBeforeUpstream, settleBeforeUpstreamHolding } from "../settle-first.js";
+import { assertBeforeCeiling, capByCeiling, ceilingLeftMs } from "../run-ceiling.js";
 import { hardCapHold } from "../upstream-hard-caps.js";
 import { noteRunUpstreamUsd } from "../settle-first-meter.js";
 import { envPositive } from "../env-num.js";
@@ -3555,10 +3557,16 @@ export function assertOpenRouterConfigured() {
 export async function fetchOpenRouter(body, { timeoutMs, signal, url = OPENROUTER_URL } = {}) {
   assertModelHere(body?.model); // a place the model's company does not serve: refused, nothing settled
   const key = assertOpenRouterConfigured();
+  // A run with a ceiling (src/run-ceiling.js: a report run's deadline,
+  // src/report-deadline.js, or the referral gate's) starts no call once it has
+  // passed, before the settle point too, so a run out of time is never settled
+  // for a call it will not make; with no ceiling this is a no-op.
+  assertBeforeCeiling();
   // THE SETTLE POINT (src/settle-first.js): a run the server armed has its
   // payment settled here, before the first paid upstream call; a payment
   // that does not settle throws and no call is made. Any other run: nothing.
   await settleBeforeUpstream();
+  assertBeforeCeiling();
   // Inside a report composite, the client-gone signal is aborted when the
   // buyer's connection closed before the first byte and the charge was
   // cancelled (src/hangup-settlement.js, src/drain-abort.js): the payment will
@@ -3568,7 +3576,13 @@ export async function fetchOpenRouter(body, { timeoutMs, signal, url = OPENROUTE
   // a scope this is null and nothing changes.
   const gone = clientGoneSignal();
   if (gone?.aborted) throw gone.reason;
-  const own = signal ?? AbortSignal.timeout(timeoutMs ?? UPSTREAM_TIMEOUT_MS);
+  // The call (headers and body) ends by the run's ceiling when there is one:
+  // capByCeiling holds the timeout to what is left; a caller's own signal is
+  // joined by a timer at the ceiling. With no ceiling both are unchanged.
+  const ceilingMs = ceilingLeftMs();
+  const own = signal
+    ? (ceilingMs === Infinity ? signal : AbortSignal.any([signal, AbortSignal.timeout(capByCeiling(ceilingMs))]))
+    : AbortSignal.timeout(capByCeiling(timeoutMs ?? UPSTREAM_TIMEOUT_MS));
   const held = heldToGoogleCloud(body);
   let res;
   try {
@@ -3906,11 +3920,16 @@ export const STREAM_HOLD_MAX_BYTES = 8 * 1024 * 1024;
  *  `data: {chunk}` lines, terminated by `data: [DONE]`). Throws ONLY before
  *  headers are written — once streaming starts, an upstream drop just ends
  *  the stream. Output cost stays bounded: max_tokens was clamped server-side
- *  before the upstream call, so the provider stops the stream at the cap. */
-export const STREAM_TIMEOUT_MS = 180_000;
+ *  before the upstream call, so the provider stops the stream at the cap.
+ *  The whole stream is bounded by STREAM_TIMEOUT_MS (180 s; LLM_STREAM_MAX_MS
+ *  only lowers it). */
+export const STREAM_TIMEOUT_MS = Math.min(180_000, Number(process.env.LLM_STREAM_MAX_MS) > 0 ? Number(process.env.LLM_STREAM_MAX_MS) : 180_000);
 /** The one SSE frame a committed stream ends with when upstream drops it
  *  mid-answer: an error object on the wire every SSE client parses. */
 export const STREAM_DROPPED_FRAME = 'data: {"error":{"message":"upstream stream dropped"}}\n\n';
+/** The frame a committed stream ends with when OUR overall limit ends it: the
+ *  part it did not deliver is not kept (src/stream-cap-cut.js). */
+export const STREAM_TIME_LIMIT_FRAME = 'data: {"error":{"message":"stream ended at this server\'s time limit","code":"stream_time_limit"}}\n\n';
 // `req` (the route call's request; Express's res.req by default) decides
 // whether a refusal prints the charge sentence (src/not-charged.js).
 export async function streamOpenRouterTo(body, res, { onUsage, url, timeoutMs = STREAM_TIMEOUT_MS, fetchUpstream = fetchOpenRouter, vendorKeys = false, errorFrameFails = false, modelAs, req = res?.req, holdUntilAnswer = false, streamTimeoutMs = STREAM_TIMEOUT_MS } = {}) {
@@ -3918,8 +3937,11 @@ export async function streamOpenRouterTo(body, res, { onUsage, url, timeoutMs = 
   // aborts the upstream so a closed tab never keeps burning tokens.
   // `timeoutMs` bounds the wait for the first data frame (it may be shorter
   // than STREAM_TIMEOUT_MS when the payment window is); once the first data
-  // frame arrives it runs to the usual overall limit, so an answer that
-  // started is never cut short and charged.
+  // frame arrives it runs to the overall limit (`streamTimeoutMs`) counted
+  // from the start. A committed answer that our overall limit cuts short is
+  // ended with STREAM_TIME_LIMIT_FRAME and is never charged for the part it
+  // did not deliver: its rail takes the delivered usage or nothing, or the
+  // undelivered part is booked owed (markStreamCapCut, src/stream-cap-cut.js).
   const ctrl = new AbortController();
   const startedAt = Date.now();
   // Set only when the first-frame deadline fires before any data frame:
@@ -3969,8 +3991,18 @@ export async function streamOpenRouterTo(body, res, { onUsage, url, timeoutMs = 
     // cost the usage frame carried is metered onto the request for a gate
     // that debits on finish (a credits hold, src/gateway-meter.js), and
     // handed to the caller's telemetry.
+    // What this attempt's usage frame reported, read when our limit cuts it.
+    let attemptCost = null;
+    let capCutDone = false;
+    const capCut = () => {
+      capCutDone = true;
+      const capReq = req || meterReq;
+      try { markStreamCapCut(capReq, res, { upstreamUsd: attemptCost }); } catch { /* booked in full by the 200 path */ }
+      console.warn(`[gateway] stream reached our ${streamTimeoutMs / 1000} s limit after the 200; the undelivered part is not kept (${streamCapCutOf(capReq)?.mode || "unmarked"})`);
+      try { res.write(STREAM_TIME_LIMIT_FRAME); } catch { /* the buyer may be gone too */ }
+    };
     const scrub = createSseUsageScrubber({ vendorKeys, modelAs, onUsage: (usage, rawCost, frame) => {
-      if (typeof rawCost === "number") recordStreamedUsage({ req: res.req, upstreamUsd: rawCost });
+      if (typeof rawCost === "number") { attemptCost = rawCost; recordStreamedUsage({ req: res.req, upstreamUsd: rawCost }); }
       onUsage?.(usage, rawCost, frame);
     } });
     let pending = "";
@@ -4048,10 +4080,16 @@ export async function streamOpenRouterTo(body, res, { onUsage, url, timeoutMs = 
       // The 200 is committed and settles; the buyer is told the stream was
       // cut rather than handed a silent end that reads like a finished answer.
       // Every wire that relays through here (chat, Messages, Responses) gets
-      // the same frame.
+      // the same frame. When OUR overall limit cut it, the rail never keeps
+      // the charge for what was not delivered (src/stream-cap-cut.js): marked
+      // here, while the x402 middleware still holds the response, so an upto
+      // settlement can still be lowered.
       scrub.finish();
-      try { res.write(STREAM_DROPPED_FRAME); } catch { /* the buyer may be gone too */ }
+      if (overallTimedOut) capCut();
+      else { try { res.write(STREAM_DROPPED_FRAME); } catch { /* the buyer may be gone too */ } }
     }
+    // A body the upstream ended cleanly once our limit aborted it is cut the same way.
+    if (committed && overallTimedOut && !capCutDone) capCut();
     if (!committed && started && answer) {
       // A body that ended after our own limit fired is that timeout.
       if (overallTimedOut) throw Object.assign(bad("Upstream stream ended before producing any content", 502), { upstreamTimeout: true });

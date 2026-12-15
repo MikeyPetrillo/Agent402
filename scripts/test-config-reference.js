@@ -166,6 +166,10 @@ ok(defaultOf("PLANTED_NAMED", ["process.env.PLANTED_NAMED || 24 * HOUR_MS"]) ===
     FUNNEL_FOUND_WINDOW_MS: async () => unset(["FUNNEL_FOUND_WINDOW_MS"], async () => String((await import("../src/funnel-sources.js?window")).FOUND_WINDOW_MS)),
     // The sponsored first call's per-address count with the variable unset.
     SPONSORED_ADDRESS_DAILY_MAX: async () => unset(["SPONSORED_ADDRESS_DAILY_MAX"], async () => String((await import("../src/sponsored-listing.js")).addressDailyMax())),
+    // The EVM validity floor's mode on a paid server with the variable unset.
+    EVM_VALIDITY_FLOOR: async () => (await import("../src/evm-validity.js")).evmValidityMode({}),
+    // The task and job run bound the loopback dispatcher's waits are derived from (src/run-limits.js).
+    AGENT402_MCP_TASK_RUN_MS: async () => unset(["AGENT402_MCP_TASK_RUN_MS"], async () => String((await import("../src/run-limits.js")).taskRunMs())),
     // With no keyed lane configured, the first Solana endpoint read (src/rpc-terms.js).
     SOLANA_RPC_URL: async () => unset(["SOLANA_RPC_URL", "ALCHEMY_API_KEY"], async () => (await import("../src/rpc-terms.js")).defaultSolanaRpcs({})[0] ?? null),
   };

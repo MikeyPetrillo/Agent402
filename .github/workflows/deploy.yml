@@ -1617,7 +1617,7 @@ jobs:
         if: matrix.shard == 1
         run: node scripts/check-bazaar.mjs
 
-      - name: Offline suites (112 scripts, one process each)
+      - name: Offline suites (113 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a4 2
 
       - name: Crawl backoff (stop re-probing an origin that keeps saying no)
@@ -2860,7 +2860,7 @@ jobs:
           node mcp/test.js
 
 
-      - name: Offline suites (58 scripts, one process each)
+      - name: Offline suites (60 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-paid2 1
 
 

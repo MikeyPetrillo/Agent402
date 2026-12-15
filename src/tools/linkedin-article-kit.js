@@ -23,6 +23,7 @@
 import { stepProgress } from "../job-progress.js";
 import { bad, upstreamUserId } from "./llm-gateway-kit.js";
 import { reportChat, costOf, textOf, reportReasoning, stripLeadingTitle } from "../report-synthesis.js";
+import { reportStepMs } from "../report-deadline.js";
 import { recordCompositeUsage } from "../composite-spend-guard.js";
 import { checkReportGrounding, sanitizeReportProse, quotedMaterial, flatName, sourceTitleText, sourceLink, withoutSourcesList, nameWithholder, SOURCE_TITLE_MAX, QUOTED_MATERIAL_RULE, SOURCE_METADATA_RULE } from "../report-grounding.js";
 import { makeResearchHandler } from "./research-deep-kit.js";
@@ -209,7 +210,12 @@ ${quotedMaterial("SOURCES", sourceBlockOf(withheld))}`;
     steps.next("generating images");
     const outcomes = await Promise.all(wanted.map(async (b) => {
       try {
-        const g = await Promise.race([d.generateImage({ prompt: b.prompt }), new Promise((_, r) => setTimeout(() => r(bad("image generation timed out", 504)), IMAGE_TIMEOUT_MS))]);
+        // Held to the run's deadline (src/report-deadline.js): an image the
+        // run has no useful time left for is not started; the call itself
+        // ends by the deadline through the image tier's fetchOpenRouter.
+        const imageMs = reportStepMs(IMAGE_TIMEOUT_MS);
+        let timer = null;
+        const g = await Promise.race([d.generateImage({ prompt: b.prompt }), new Promise((_, r) => { timer = setTimeout(() => r(bad("image generation timed out", 504)), imageMs); })]).finally(() => clearTimeout(timer));
         spent += Number(g?.usage?.cost) || 0.014;
         const b64 = g?.data?.[0]?.b64_json;
         if (!b64) throw bad("no image returned", 502);

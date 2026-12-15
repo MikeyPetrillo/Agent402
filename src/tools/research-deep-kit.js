@@ -11,6 +11,7 @@
 // NETWORK test set, never cached (the web moves). Gated on OPENROUTER_API_KEY
 // (503 without it), independent of Stripe keys.
 import { completeSynthesis, proseOf, reportChat, costOf, textOf, reportReasoning } from "../report-synthesis.js";
+import { reportStepMs } from "../report-deadline.js";
 import { checkReportGrounding, checkCitedClaims, sanitizeReportProse, quotedMaterial, quotedSource, sourceLine, nameWithholder, QUOTED_MATERIAL_RULE, SOURCE_METADATA_RULE, stripInlineCites, webSourcesFrom } from "../report-grounding.js";
 import { fetchOpenRouter, throwUpstreamError, RERANK_MODEL, bad, upstreamUserId } from "./llm-gateway-kit.js";
 import { extractArticle } from "./extract.js";
@@ -161,7 +162,7 @@ const SEARCH_TIMEOUT_MS = 60_000;
 const SYNTH_TIMEOUT_MS = 120_000;
 
 async function rerankCall(query, documents, topN, user) {
-  const res = await fetchOpenRouter({ model: RERANK_MODEL, query, documents, top_n: topN, ...(user ? { user } : {}) }, { url: RERANK_URL, timeoutMs: 30_000 });
+  const res = await fetchOpenRouter({ model: RERANK_MODEL, query, documents, top_n: topN, ...(user ? { user } : {}) }, { url: RERANK_URL, timeoutMs: reportStepMs(30_000) });
   if (!res.ok) await throwUpstreamError(res);
   return res.json();
 }

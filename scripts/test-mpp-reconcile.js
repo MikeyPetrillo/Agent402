@@ -436,9 +436,12 @@ delete process.env.MPP_RECONCILE;
 // --- source pins: the debts the reconciler counts must actually be recorded --
 {
   const src = serverSource();
-  const branch = src.slice(src.indexOf("} else if ((req.tempoSettled || req.stripeSettled) && res.statusCode >= 400"));
+  // Every rail charges only a final 200 (src/chargeable-answer.js), so the
+  // debt branch opens on any answer that is not chargeable, a >= 400 among them.
+  const at = src.indexOf("} else if ((req.tempoSettled || req.stripeSettled) && !isChargeableAnswer(res.statusCode)");
+  const branch = at >= 0 ? src.slice(at) : "";
   ok(branch.length > 0 && /recordRefundOwed\(\{[\s\S]{0,600}wire: req\.tempoSettled \? "mpp-tempo" : "mpp-stripe"/.test(branch.slice(0, 3000)),
-    "server.js records a refund debt (wire mpp-tempo / mpp-stripe) when a Tempo/Stripe settle is followed by a >= 400");
+    "server.js records a refund debt (wire mpp-tempo / mpp-stripe) when a Tempo/Stripe settle is followed by an answer that is not a final 200");
   ok(/function x402WireOf\(req\) \{[\s\S]{0,160}return req\.mppCredential \? "mpp" : "x402";/.test(src) && (src.match(/wire: x402WireOf\(req\)/g) || []).length >= 2, "server.js tags x402-path debts with the wire (x402WireOf), so MPP evm charged-failures are countable");
   ok(/mppReconcile: await mppReconciler\.status\(\{ full \}\)/.test(src), "gateway-status passes the operator flag (public view is words only)");
   ok(/createMppReconciler\(\{[\s\S]{0,2000}sessionSettlements: \(since, until\) => mppSessionSettlements\(since, until\),\s*sessionEscrow: SESSION_ESCROW,/.test(src), "the reconciler is handed the session wire's settlement record and the channel escrow");

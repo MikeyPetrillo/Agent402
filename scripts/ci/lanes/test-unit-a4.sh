@@ -70,7 +70,7 @@ t node services/lightning-wallet/test.js
 # The wallet SDK and seed live in the wallet service only: no SDK in the root manifest or lockfile, none named under src/, the main image's context leaves the service out, the service pins the SDK exactly and builds from its lockfile (offline)
 t node scripts/test-lightning-wallet-isolation.js
 
-# @step 2: Offline suites (112 scripts, one process each)
+# @step 2: Offline suites (113 scripts, one process each)
 # images-fast kit (offline)
 t node scripts/test-images-fast-kit.js
 # Cheaper retry for regenerated clips: reused, other-payer, expired, other-prompt and forged tokens quoted list; the valid token's control; settle claims once (offline)
@@ -135,6 +135,8 @@ t node scripts/test-health-router-warming.js
 t node scripts/test-plan-sketch.js
 # Report synthesis: a length stop is retried once, then trimmed to a complete block and marked (offline)
 t node scripts/test-report-synthesis.js
+# Report deadline: one deadline per report run (run seconds or the payment window, less the settle margin); no call starts without a useful step, the length re-run is skipped when short (offline, stubbed upstream)
+t node scripts/test-report-deadline.js
 # Report synthesis model: the newer model only with its own cost row, else the prior one; every kit reads the one decision (offline)
 t node scripts/test-report-synth-model.js
 # Images route: a link that joins the walk only with its own cost row; every image call names response_format (offline)

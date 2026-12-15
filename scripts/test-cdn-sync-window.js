@@ -317,16 +317,20 @@ try {
   const r402d = await post(CHAT, { "x-forwarded-for": "10.77.0.2" });
   ok(r402d.status === 402 && r402d.headers.get("cache-control") === "no-store", `a direct /v1 402 is no-store (${r402d.headers.get("cache-control")})`);
 
+  const cdn504 = (r, j) => r.status === 503 && r.headers.get("x-agent402-original-status") === "504" && j?.originalStatus === 504;
+
   // 1. CDN + paid + no Prefer + a stock client: refused before any gate.
   {
     const v = fac.verify, s = fac.settle, u = up.images;
     const r = await post(IMG, { ...CDN("198.51.100.2"), "user-agent": "curl/8.4.0" }, wallet(1));
     const j = await r.json();
-    ok(r.status === 504 && j.error === "sync_answer_too_slow_for_connection" && /Prefer: respond-async/.test(j.hint) && /Nothing was charged/.test(j.hint), `a CDN sync call to a long route from a stock client is a 504 naming the header (${r.status} ${j.error})`);
+    // Through the CDN a 504 is sent as 503 and keeps its status in the body and
+    // a header (src/cdn-status-remap.js), so the caller still reads our JSON.
+    ok(cdn504(r, j) && j.error === "sync_answer_too_slow_for_connection" && /Prefer: respond-async/.test(j.hint) && /Nothing was charged/.test(j.hint), `a CDN sync call to a long route from a stock client is a 504 naming the header, sent as 503 with originalStatus (${r.status} ${j.originalStatus} ${j.error})`);
     ok(fac.verify === v && fac.settle === s && up.images === u, "and nothing was verified, settled or sent upstream");
     ok(r.headers.get("cache-control") === "no-store", "the refusal is no-store");
     const r15 = await post(IMG, { ...CDN("198.51.100.3"), "user-agent": "agent402-client/0.8.15" }, wallet(2));
-    ok(r15.status === 504, `an SDK before 0.8.16 is refused the same way (${r15.status})`);
+    ok(cdn504(r15, await r15.json()), `an SDK before 0.8.16 is refused the same way (${r15.status})`);
   }
 
   // 2. CDN + paid + no Prefer + an SDK that follows a 202: served as a job.
@@ -374,7 +378,7 @@ try {
     const r = await post(CHAT, CDN("198.51.100.7"), wallet(6));
     const ms = Date.now() - t0;
     const body = await r.text();
-    ok(r.status === 504 && ms < 9_000 && /connection waits/.test(body), `a slow /v1 call through the CDN ends with a 504 inside the bound (${r.status} after ${ms} ms)`);
+    ok(cdn504(r, JSON.parse(body)) && ms < 9_000 && /connection waits/.test(body), `a slow /v1 call through the CDN ends with a 504 inside the bound, sent as 503 with originalStatus (${r.status} after ${ms} ms)`);
     ok(fac.settle === s, "and is not charged");
     up.chatDelayMs = 9_500;
     const t1 = Date.now();

@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (58 scripts, one process each)
+# @step 1: Offline suites (60 scripts, one process each)
 # Native MPP on /mcp (stock MCP SDK client + mppx McpClient pays a wallet-only tool via the real gates; stub facilitator; -32042 wire; RFC 9457 problem on tamper - offline)
 t node scripts/test-mcp-mpp.js
 # A binary tool answer through a real MCP tools/call on both result paths
@@ -94,8 +94,12 @@ t node scripts/test-upstream-cap-refusals.js
 t node scripts/test-audit-report-paid.js
 # A streamed chat, Messages or Responses answer that ends with no answer (all reasoning) is a 502 before any byte and is never settled on any wire; one with content is relayed byte for byte and settled once; a hold commits at the CDN window tail (boots a paid server - offline)
 t node scripts/test-stream-empty-answer.js
+# A committed stream our own time limit cuts is never charged for what it did not deliver: credits debit the delivered usage or nothing, upto settles the delivered usage, and every fixed-amount wire books the undelivered part owed once, settled first too; a normal end and a buyer who leaves are unchanged (boots a paid server - offline)
+t node scripts/test-stream-cap-cut.js
 # A card or Tempo challenge must outlive the run it pays for, and the breaker keys an address by its IPv6 /64 (boots a paid server - offline)
 t node scripts/test-challenge-life.js
+# A paid run ends inside its caller's wait and its payment's life: the connector's deadline, short-lived Solana, Algorand and Tempo payments, the loopback dispatcher's waits and the EVM floor's default (offline)
+t node scripts/test-connector-run-limits.js
 # Golden trajectories: 56 fixed route-execute tasks through the real paid server, resolver and payer against a stub seller ecosystem, each graded step by step (candidates, order
 t node scripts/test-golden-trajectories.js
 # The returning-wallet price end to end: discounted quote and settle for the hinted wallet, another wallet refused at list with the facilitator never asked (boots paid servers, stub facilitator)

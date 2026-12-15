@@ -13,11 +13,11 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1343 variables in 131 groups.
+1344 variables in 132 groups.
 
 ## Contents
 
-[AGENT402](#agent402) · [ALERT](#alert) · [ALGORAND](#algorand) · [ANALYTICS](#analytics) · [ANSWER](#answer) · [ARC](#arc) · [ATTEST](#attest) · [AVM](#avm) · [AWS](#aws) · [BACKUP](#backup) · [BASE](#base) · [BATCH](#batch) · [BAZAAR](#bazaar) · [BLOCKING](#blocking) · [BROKEN](#broken) · [BUDGET](#budget) · [CDN](#cdn) · [CDP](#cdp) · [CELO](#celo) · [CHEAPER](#cheaper) · [CIRCLE](#circle) · [COINGECKO](#coingecko) · [COMPOSITE](#composite) · [CRAWL](#crawl) · [CREDITS](#credits) · [DATABENTO](#databento) · [DECIDE](#decide) · [DECISION](#decision) · [DIRECT](#direct) · [DISCOVERY](#discovery) · [EDGAR](#edgar) · [EMAIL](#email) · [EMBEDDINGS](#embeddings) · [EVM](#evm) · [EXTERNAL](#external) · [FACILITATOR](#facilitator) · [FIRST](#first) · [FLOOR](#floor) · [FORM](#form) · [FREE](#free) · [FUNDING](#funding) · [FUNNEL](#funnel) · [GATEWAY](#gateway) · [HANGUP](#hangup) · [HARDCAP](#hardcap) · [HTML](#html) · [HTTP](#http) · [HUMAN](#human) · [IDEM](#idem) · [INDEX](#index) · [INFLIGHT](#inflight) · [INK](#ink) · [JOB](#job) · [JUDGE](#judge) · [LATE](#late) · [LAZY](#lazy) · [LEADERBOARD](#leaderboard) · [LEDGER](#ledger) · [LIGHTNING](#lightning) · [LOOP](#loop) · [MCP](#mcp) · [MEMORY](#memory) · [MONAD](#monad) · [MONITOR](#monitor) · [MPP](#mpp) · [MTA](#mta) · [NETWORK](#network) · [OCR](#ocr) · [OFFER](#offer) · [ONCHAIN](#onchain) · [OPEN](#open) · [OPENAI](#openai) · [OPENROUTER](#openrouter) · [OUR](#our) · [OUTBOUND](#outbound) · [PAID](#paid) · [PAYAI](#payai) · [PAYMENT](#payment) · [PDF](#pdf) · [PENDING](#pending) · [POSTHOG](#posthog) · [POW](#pow) · [PRICE](#price) · [PROGRAMMATIC](#programmatic) · [RAILWAY](#railway) · [READY](#ready) · [RECEIPT](#receipt) · [REDIS](#redis) · [REFERRAL](#referral) · [REFUND](#refund) · [RENDER](#render) · [RERANK](#rerank) · [RETURNING](#returning) · [REVENUE](#revenue) · [ROBINHOOD](#robinhood) · [ROUTE](#route) · [ROUTER](#router) · [RUGCHECK](#rugcheck) · [SANCTIONS](#sanctions) · [SEARCH](#search) · [SELLER](#seller) · [SETTLE](#settle) · [SHARED](#shared) · [SHED](#shed) · [SIWE](#siwe) · [SOLANA](#solana) · [SOLVADOR](#solvador) · [SOR](#sor) · [SPONSORED](#sponsored) · [SQL](#sql) · [STALL](#stall) · [STATE](#state) · [STATUS](#status) · [STELLAR](#stellar) · [STOCK](#stock) · [STRIPE](#stripe) · [SVM](#svm) · [TEMPO](#tempo) · [TOOL](#tool) · [TOP](#top) · [TRAFFIC](#traffic) · [TRIAL](#trial) · [TWEET](#tweet) · [TWITTER](#twitter) · [TYPESAFE](#typesafe) · [UPSTREAM](#upstream) · [WALLET](#wallet) · [WISH](#wish) · [X](#x) · [X402](#x402) · [Other](#other)
+[AGENT402](#agent402) · [ALERT](#alert) · [ALGORAND](#algorand) · [ANALYTICS](#analytics) · [ANSWER](#answer) · [ARC](#arc) · [ATTEST](#attest) · [AVM](#avm) · [AWS](#aws) · [BACKUP](#backup) · [BASE](#base) · [BATCH](#batch) · [BAZAAR](#bazaar) · [BLOCKING](#blocking) · [BROKEN](#broken) · [BUDGET](#budget) · [CDN](#cdn) · [CDP](#cdp) · [CELO](#celo) · [CHEAPER](#cheaper) · [CIRCLE](#circle) · [COINGECKO](#coingecko) · [COMPOSITE](#composite) · [CRAWL](#crawl) · [CREDITS](#credits) · [DATABENTO](#databento) · [DECIDE](#decide) · [DECISION](#decision) · [DIRECT](#direct) · [DISCOVERY](#discovery) · [EDGAR](#edgar) · [EMAIL](#email) · [EMBEDDINGS](#embeddings) · [EVM](#evm) · [EXTERNAL](#external) · [FACILITATOR](#facilitator) · [FIRST](#first) · [FLOOR](#floor) · [FORM](#form) · [FREE](#free) · [FUNDING](#funding) · [FUNNEL](#funnel) · [GATEWAY](#gateway) · [HANGUP](#hangup) · [HARDCAP](#hardcap) · [HTML](#html) · [HTTP](#http) · [HUMAN](#human) · [IDEM](#idem) · [INDEX](#index) · [INFLIGHT](#inflight) · [INK](#ink) · [JOB](#job) · [JUDGE](#judge) · [LATE](#late) · [LAZY](#lazy) · [LEADERBOARD](#leaderboard) · [LEDGER](#ledger) · [LIGHTNING](#lightning) · [LLM](#llm) · [LOOP](#loop) · [MCP](#mcp) · [MEMORY](#memory) · [MONAD](#monad) · [MONITOR](#monitor) · [MPP](#mpp) · [MTA](#mta) · [NETWORK](#network) · [OCR](#ocr) · [OFFER](#offer) · [ONCHAIN](#onchain) · [OPEN](#open) · [OPENAI](#openai) · [OPENROUTER](#openrouter) · [OUR](#our) · [OUTBOUND](#outbound) · [PAID](#paid) · [PAYAI](#payai) · [PAYMENT](#payment) · [PDF](#pdf) · [PENDING](#pending) · [POSTHOG](#posthog) · [POW](#pow) · [PRICE](#price) · [PROGRAMMATIC](#programmatic) · [RAILWAY](#railway) · [READY](#ready) · [RECEIPT](#receipt) · [REDIS](#redis) · [REFERRAL](#referral) · [REFUND](#refund) · [RENDER](#render) · [RERANK](#rerank) · [RETURNING](#returning) · [REVENUE](#revenue) · [ROBINHOOD](#robinhood) · [ROUTE](#route) · [ROUTER](#router) · [RUGCHECK](#rugcheck) · [SANCTIONS](#sanctions) · [SEARCH](#search) · [SELLER](#seller) · [SETTLE](#settle) · [SHARED](#shared) · [SHED](#shed) · [SIWE](#siwe) · [SOLANA](#solana) · [SOLVADOR](#solvador) · [SOR](#sor) · [SPONSORED](#sponsored) · [SQL](#sql) · [STALL](#stall) · [STATE](#state) · [STATUS](#status) · [STELLAR](#stellar) · [STOCK](#stock) · [STRIPE](#stripe) · [SVM](#svm) · [TEMPO](#tempo) · [TOOL](#tool) · [TOP](#top) · [TRAFFIC](#traffic) · [TRIAL](#trial) · [TWEET](#tweet) · [TWITTER](#twitter) · [TYPESAFE](#typesafe) · [UPSTREAM](#upstream) · [WALLET](#wallet) · [WISH](#wish) · [X](#x) · [X402](#x402) · [Other](#other)
 
 ## AGENT402
 
@@ -40,7 +40,7 @@ holds it.
 | `AGENT402_MCP_TASK_MAX_ACTIVE` | Agent402 MCP task maximum active. |  | `src/mcp-tasks.js` |
 | `AGENT402_MCP_TASK_MAX_RESULT_BYTES` | Agent402 MCP task maximum result bytes. |  | `src/mcp-tasks.js` |
 | `AGENT402_MCP_TASK_POLL_MS` | Agent402 MCP task poll, in milliseconds. |  | `src/mcp-tasks.js` |
-| `AGENT402_MCP_TASK_RUN_MS` | Agent402 MCP task run, in milliseconds. |  | `src/mcp-tasks.js` |
+| `AGENT402_MCP_TASK_RUN_MS` | Agent402 MCP task and async job run bound, in milliseconds; the loopback dispatcher's waits are derived from it (src/run-limits.js). | `360000` | `src/run-limits.js` |
 | `AGENT402_MCP_TASK_TTL_MS` | Agent402 MCP task lifetime, in milliseconds. |  | `src/mcp-tasks.js` |
 | `AGENT402_OPERATOR_TOKEN` | Token that unlocks /__operator/* and the operator view of public surfaces (a credential, set on the host). |  | `src/server.js` |
 | `AGENT402_REPO_URL` | Agent402 repo URL. |  | `src/repo-link.js` |
@@ -471,7 +471,7 @@ holds it.
 | `EVM_CHAIN_BOARDS_FILE` | File holding the other-chain settlement boards without a state database (default /data/evm-chain-boards.json). | `/data/evm-chain-boards.json` | `src/evm-chain-boards.js` |
 | `EVM_LOGS_ALCHEMY_FIRST` | EVM logs alchemy first. |  | `src/evm-logs-rpc.js` |
 | `EVM_RPC_8453` | EVM RPC endpoint 8453. |  | `src/referral-chain.js` |
-| `EVM_VALIDITY_FLOOR` | EVM validity floor. |  | `src/evm-validity.js` |
+| `EVM_VALIDITY_FLOOR` | EVM validity floor: unset or enforce refuses, before the run and uncharged (422), an EVM authorization signed too short for the route it pays; log only logs it; off turns the check off. A FREE_MODE server logs by default. | `enforce` | `src/evm-validity.js` |
 
 ## EXTERNAL
 
@@ -544,7 +544,7 @@ holds it.
 | --- | --- | --- | --- |
 | `FREE_ALERTS` | Free alerts. |  | `src/server.js` |
 | `FREE_ALERTS_SECRET` | Free alerts secret (a credential, set on the host). |  | `src/server.js` |
-| `FREE_MODE` | true disables every payment gate (local development and tests only); identity-bound routes then have no verified payer. |  | `src/aws-marketplace-gate.js`, `src/changelog.js`, `src/connector-pay.js` and 16 more |
+| `FREE_MODE` | true disables every payment gate (local development and tests only); identity-bound routes then have no verified payer. |  | `src/aws-marketplace-gate.js`, `src/changelog.js`, `src/connector-pay.js` and 17 more |
 
 ## FUNDING
 
@@ -806,6 +806,14 @@ holds it.
 | `LIGHTNING_WALLET_MNEMONIC` | On this server only test-fake:<seed> (the in-memory test wallet, refused in production) is read; the real seed belongs in the Lightning wallet service only, and a seed set here is named in a boot line and never read. |  | `src/lightning-config.js`, `src/lightning-wallet.js` |
 | `LIGHTNING_WALLET_SECRET` | The shared secret (32 characters or more; secret) that signs every request to the Lightning wallet service and every answer from it; the same value is set on that service. Unset keeps Lightning off. |  | `src/lightning-config.js` |
 | `LIGHTNING_WALLET_URL` | The Lightning wallet service's address on the private network (http or https, no credentials); the service holds the wallet's seed and SDK. Unset keeps Lightning off. |  | `src/lightning-config.js` |
+
+## LLM
+
+| Variable | Purpose | Default | Read in |
+| --- | --- | --- | --- |
+| `LLM_ATTEMPT_MAX_MS` | Model attempt maximum, in milliseconds. |  | `src/tools/llm-gateway-kit.js` |
+| `LLM_MAX_TIMED_OUT_ATTEMPTS` | Model maximum timed out attempts. | `2` | `src/tools/llm-gateway-kit.js` |
+| `LLM_STREAM_MAX_MS` | A streamed model answer's overall limit, in milliseconds; it only lowers the default (180000). |  | `src/tools/llm-gateway-kit.js` |
 
 ## LOOP
 
@@ -1930,8 +1938,6 @@ holds it.
 | `LINK_IDENTITY_PERK` | Set to on to let a verified Link agent attestation token (Authorization: PrivateToken) claim the first-call allowance under its own per-address daily count, each token used once (off by default; while off the header is not read or moved and no surface mentions it). |  | `src/link-identity.js` |
 | `LIVE_QUOTE_PROBES_PER_CRAWL` | Unpriced seller routes read for their 402 price, per seller per crawl. | `15` | `src/x402-index.js` |
 | `LIVE_QUOTE_PROBES_PER_CYCLE` | Unpriced seller routes read for their 402 price, across all sellers per crawl cycle. | `10000` | `src/x402-index.js` |
-| `LLM_ATTEMPT_MAX_MS` | Model attempt maximum, in milliseconds. |  | `src/tools/llm-gateway-kit.js` |
-| `LLM_MAX_TIMED_OUT_ATTEMPTS` | Model maximum timed out attempts. | `2` | `src/tools/llm-gateway-kit.js` |
 | `LOAD_SHED` | off disables load shedding of free routes under event-loop pressure. |  | `src/load-shed.js` |
 | `MANAGED_AGENTS_PAGE` | on lists /integrations/claude-managed-agents on the integrations index, the sitemaps, /llms.txt and /llms-full.txt; unset or any other value serves the page with noindex and links it from none of them. |  | `src/platform-integrations.js` |
 | `MARKET_SCAN_BUDGET_MS` | Market scan budget, in milliseconds. |  | `src/revenue-live.js` |

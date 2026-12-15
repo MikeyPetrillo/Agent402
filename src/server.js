@@ -103,7 +103,7 @@ import { historyAwareRpc, solanaHistoryStatus } from "./solana-history-rpc.js";
 import { evmLogsStatus } from "./evm-logs-rpc.js";
 import { compositeGuardBlocked, compositeGuardRetryAfterSeconds, compositeGuardAlarmStatus, recordCompositeSpendFailure, OWN_GLOBAL_BOUND_SLUGS, recordCompositeSpendSuccess, isExpensiveCompositeSlug, isSpendGuardedSlug, spentBeforeAnswer, isLongRunningSlug, spendsBeforeSettlement, _compositeGuardState, compositeUsageSnapshot, withCompositeContext } from "./composite-spend-guard.js";
 import { gatewaySettleBreakerCheck, gatewaySettleFailuresStatus, setGatewaySettleBreakerSalesLedger, gatewaySettleFirstPlan, noteSettleFirst, setUnsettledRunListener, setSettleFirstRouteReader } from "./gateway-settle-breaker.js";
-import { armSettleFirst, disarmSettleFirst, settleFirstStarted, markSettledFirst, settledFirstOf, setSettleFirstAmbient, setPaidBeforeRunAmbient, scopePaidBeforeRun, markFinalBeforeHandler, settleFirstRefusal, isSettleFirstRefusal, settleFirstRefusalOf, settleFirstFailedNote, markExactRequired, settledFirstResendOf, markSettledFirstResend, isSettleFirstFailedRefund, SETTLE_FIRST_RESEND_HOLD, resendSpentBody } from "./settle-first.js";
+import { armSettleFirst, disarmSettleFirst, settleFirstStarted, markSettledFirst, settledFirstOf, setSettleFirstAmbient, setPaidBeforeRunAmbient, scopePaidBeforeRun, markFinalBeforeHandler, settleFirstRefusal, isSettleFirstRefusal, settleFirstRefusalOf, settleFirstFailedNote, markExactRequired, exactRequiredOf, settledFirstResendOf, markSettledFirstResend, isSettleFirstFailedRefund, SETTLE_FIRST_RESEND_HOLD, resendSpentBody } from "./settle-first.js";
 import { RETRY_SAME_PAYMENT } from "./payment-reject.js";
 import { admitServedFirst, noteUnsettledRunCost, runUpstreamUsdOf, bindRunScope } from "./settle-first-meter.js";
 import { installSettledFirstBody } from "./settle-first-body.js";
@@ -137,6 +137,7 @@ import { stellarFacilitatorStatus } from "./stellar-facilitator-status.js";
 import { backfillBrokenPackRefunds, backfillNamedSales } from "./refund-backfill.js";
 import { mppFallbackStatus } from "./mpp-fallback.js";
 import { applyMeteredSettlement, meteredUsdOf } from "./gateway-meter.js";
+import { streamCapCutOwedUsd, streamCapCutNote } from "./stream-cap-cut.js";
 import { batchSettlementStatus, isBatchSettlementRequest, hungUpBatchCall, batchOfferPublic, BATCH_WIRE } from "./batch-settlement.js";
 import { handlerInputOf, preValidateInput, withIgnoredParams } from "./handler-input.js";
 import { configureHowToCall, howToCall402Field, howToCallField } from "./how-to-call.js";
@@ -602,7 +603,7 @@ import { quoteWarmerStatus } from "./tools/databento.js";
 import { activeStockAdapter, stockDataEnabled, stockToolServed, selectedStockProvider, STOCK_SLUGS, stockNotOffered, stockProviderWarning } from "./tools/stock-provider.js";
 import { phaseArrivalMiddleware, markPaidHandlerStart, markCoverRefusalLine, paidPhaseSummary, hangupWaitOf } from "./paid-phase-timing.js";
 import { slowPaidMsFromEnv, slowPaidVerdict, recentSlowPaidCalls } from "./slow-paid-calls.js";
-import { assertAvmValidityCovers } from "./avm-validity.js";
+import { createRailValidityGuard, PAYMENT_EXPIRES_BEFORE_RUN } from "./rail-validity.js";
 import { assertEvmValidityCovers, evmRunSecondsFor, runTimeNote } from "./evm-validity.js";
 import { createAsyncJobs, wantsAsync } from "./async-jobs.js";
 import { isOwnReplay } from "./own-replay.js";
@@ -995,7 +996,8 @@ const TOKEN_BRIEF_TOOLS = rugcheckEnabled() ? TOKEN_BRIEF_TOOLS_ALL : [];
 import { SANCTIONS_TOOLS, startSanctionsRefresh, startSanctionsPayoutStore, sanctionsStatus, sanctionsHealth, sanctionsAddressListed } from "./tools/sanctions-kit.js";
 import { IMAGES_FAST_TOOLS, clipRouteWorstUsd } from "./tools/llm-images-fast-kit.js";
 import { configureCheaperRetry, attachRetryOffer } from "./cheaper-retry.js";
-import { settleFirstSlugs, settleFirstCountedSlugs } from "./settle-first-tools.js";
+import { settleFirstSlugs, settleFirstCountedSlugs, REPORT_DEADLINE_SLUGS } from "./settle-first-tools.js";
+import { withReportDeadline } from "./report-deadline.js";
 import { ALCHEMY_DATA_TOOLS } from "./tools/alchemy-data-kit.js";
 import { TOKEN_TRADERS_TOOLS } from "./tools/token-traders-kit.js";
 import { WALLET_PORTFOLIO_TOOLS } from "./tools/wallet-portfolio-kit.js";
@@ -1315,6 +1317,7 @@ import { referralReconciliation, reconcileDays } from "./referral-reconcile.js";
 import { join as joinPath, dirname as dirnamePath } from "node:path";
 import { fileURLToPath as fileUrlToPath } from "node:url";
 import { presentRunWindow } from "./evm-validity.js";
+import { withRunWindowCeiling } from "./run-window-ceiling.js";
 import { withBudgetCeiling } from "./upstream-deadline.js";
 import { settleBreakerOtherLane } from "./gateway-settle-breaker.js";
 import { PAID_QUOTE_TRUST_MINUTES } from "./paid-quote-trust.js";
@@ -13100,6 +13103,17 @@ app.use((req, res, next) => {
           // A Tempo push transfer booked as owed when its first request was
           // refused on input is now claimed and served: void that debt.
           if (req.tempoSettled) tempoPushDebts?.served(req, res);
+          // A stream our own time limit cut after its 200 (src/stream-cap-cut.js)
+          // on a rail whose amount was fixed before the run: the part it did
+          // not deliver is owed back, one row a settlement. Credits, upto and
+          // channel calls already took only the delivered usage.
+          const capOwedUsd = rail === "usdc" && !mppSessionCallOf(req) ? streamCapCutOwedUsd(req, priceUsd) : 0;
+          if (capOwedUsd > 0) {
+            whenVerdict(recordRefundOwed({
+              slug: def.slug, network, payer, priceUsd: capOwedUsd, tx: settleTx, httpStatus: 200, synthetic,
+              wire: wireFor(), requestId: req.debtKey, note: streamCapCutNote(req),
+            }), (created) => { if (!created) console.warn(`[stream-cap-cut] ${def.slug}: the undelivered part ($${capOwedUsd}) was already on the books for this settlement`); });
+          }
         });
       } else if (outcome.via === "undelivered") {
         // A non-200 ended on a socket the buyer closed before the first byte:
@@ -13825,6 +13839,15 @@ async function settlePaymentBeforeRun(req, res, def, reason) {
   installSettledFirstBody(req, res, { transaction: typeof out.result?.transaction === "string" ? out.result.transaction : null, origin: BASE_URL });
   noteSettleFirst("settled", { req, reason, slug: def.slug, ms: Date.now() - t0 });
 }
+// A short-lived x402 payment (Solana, Algorand) that would expire before the
+// route's fixed run and its settlement is answered the route's own 402, before
+// the handler, uncharged and counted by nobody (src/rail-validity.js).
+const assertRailValidityCovers = createRailValidityGuard({
+  answer: (req, body) => exactPaymentRequiredAnswer(req, { errorCode: PAYMENT_EXPIRES_BEFORE_RUN, body }),
+  refusal: (answer, text) => settleFirstRefusal(answer, text),
+  mark: (req) => markExactRequired(req, "validity"),
+});
+
 /** Answer a payment that did not settle at its settle point with the
  *  paywall's own settle-failure answer (as @x402/express writes it after a
  *  handler: the headers, the status, the body). Returns the status sent. */
@@ -14172,7 +14195,10 @@ for (const tool of ALL_KIT) {
             // A run settled first was paid (a failure after it is owed back
             // and repaid from the refund ledger), and a payment refused at its
             // settle point ran no paid call: neither is an unpaid report run.
-            if (settledFirstOf(req) || settleFirstRefusalOf(req)) return;
+            // A payment answered the route's own 402 before the run (a
+            // short-lived payment that would expire first, src/rail-validity.js)
+            // ran nothing and was offered nothing for settlement either.
+            if (settledFirstOf(req) || settleFirstRefusalOf(req) || exactRequiredOf(req)) return;
             const st = res.statusCode;
             const receipt402 = st === 402 ? decodeSettleReceipt(res.getHeader("PAYMENT-RESPONSE") || res.getHeader("X-PAYMENT-RESPONSE")) : null;
             if (st === 200) recordCompositeSpendSuccess(guardKey);
@@ -14198,19 +14224,22 @@ for (const tool of ALL_KIT) {
         }
       }
 
-      // Algorand buyers of slow tools: reject BEFORE the handler when the
-      // signed txn's validity window can't outlive the work — settlement runs
-      // post-handler, so a dead txn means buyer refunded but our upstream
-      // spend burned. The thrown 422 cancels settlement (never charged) and
-      // explains the fix. Fail-open: non-AVM and unreadable payments pass.
-      await assertAvmValidityCovers(req, tool.slug);
+      // Short-lived x402 payments (a Solana transaction's recent blockhash, an
+      // Algorand transaction's lastValid round): their own expiry becomes the
+      // run's window (the handlers that read it, and the run's ceiling, end
+      // by it), and one that cannot outlive the route's fixed run plus its
+      // settlement is answered the route's own 402 with the reason, BEFORE
+      // the handler: nothing runs, nothing is charged, nothing is counted
+      // against the buyer (src/rail-validity.js). Every other payment passes
+      // untouched. A Tempo pull credential's transaction is read the same way
+      // in the Tempo gate (src/mpp-tempo.js).
+      await assertRailValidityCovers(req, tool.slug);
       // The same rule for EVM authorizations on routes whose measured run is
       // long (reports, video, the premium image tier): a credential that
-      // expires before the work ends can never settle, so under
-      // EVM_VALIDITY_FLOOR=enforce it is refused here, 422 and uncharged,
-      // rather than run for nothing; by default it is logged. The floor never
-      // exceeds what a stock client or a prompt MPP client carries
-      // (src/evm-validity.js).
+      // expires before the work ends can never settle, so it is refused here,
+      // 422 and uncharged, rather than run for nothing (EVM_VALIDITY_FLOOR:
+      // enforce by default; log or off). The floor never exceeds what a stock
+      // client or a prompt MPP client carries (src/evm-validity.js).
       assertEvmValidityCovers(req, tool.slug);
 
       // Settle-failure breaker for EVERY wallet-only tool (2026-09-06; the /v1
@@ -14282,9 +14311,14 @@ for (const tool of ALL_KIT) {
         clientGoneCtl = ctl;
         responseOnce(res, "close", () => { if (chargeCancelledForClientGone(req)) ctl.abort(clientGoneError()); });
       }
+      // A presented settleable window ends the run's upstream work
+      // (src/run-window-ceiling.js); a report also runs under one deadline
+      // (src/report-deadline.js). Nested ceilings keep the earliest.
+      const runHandler = () => withRunWindowCeiling(req, () => tool.handler(input, req));
+      const runRoute = REPORT_DEADLINE_SLUGS.has(tool.slug) ? () => withReportDeadline(req, tool.slug, runHandler) : runHandler;
       const result = isExpensiveCompositeSlug(tool.slug)
-        ? await runInAbortableScope(() => runAsCallerOf(req, () => runAsRouteCall(() => tool.handler(input, req))), { signal: clientGoneCtl.signal })
-        : await runAsCallerOf(req, () => runAsRouteCall(() => tool.handler(input, req)));
+        ? await runInAbortableScope(() => runAsCallerOf(req, () => runAsRouteCall(runRoute)), { signal: clientGoneCtl.signal })
+        : await runAsCallerOf(req, () => runAsRouteCall(runRoute));
       coverRelease?.settling?.();
       // A handler that answered although its payment did not settle at the
       // settle point (it caught the refusal) is answered as that refusal.

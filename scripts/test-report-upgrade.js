@@ -81,7 +81,13 @@ const filled = monitorsPage("https://agent402.tools", { product: "insider-monito
 ok(!/value="/.test(plain.match(/<input id="in-insider-monitor"[^>]*>/)[0]), "no prefill: the input carries no value");
 ok(/value="AAPL"/.test(filled.match(/<input id="in-insider-monitor"[^>]*>/)[0]), "prefill fills the matching product's input");
 ok(!/value="/.test(filled.match(/<input id="in-domain-monitor"[^>]*>/)[0]), "prefill fills ONLY the matching product's input");
-ok(/id="prefilled"/.test(filled) && /class="pcard sel"/.test(filled), "the prefilled card is marked");
+{
+  // The card's class list is read as tokens, so a design class beside them
+  // (the shared card style) neither hides the mark nor fakes it.
+  const cards = [...filled.matchAll(/<div class="([^"]*)" data-product="([^"]*)"( id="prefilled")?>/g)].map((m) => ({ classes: m[1].split(/\s+/), product: m[2], prefilled: !!m[3] }));
+  const marked = cards.filter((c) => c.classes.includes("sel"));
+  ok(cards.length > 1 && marked.length === 1 && marked[0].product === "insider-monitor" && marked[0].prefilled && marked[0].classes.includes("pcard") && cards.filter((c) => c.prefilled).length === 1, "the prefilled card is marked");
+}
 ok(/noindex/.test(filled) && !/noindex/.test(plain), "a prefilled variant is kept out of the index; the plain page is not");
 
 const hostilePage = monitorsPage("https://agent402.tools", { product: "domain-monitor", target: HOSTILE });

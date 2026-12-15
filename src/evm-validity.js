@@ -36,9 +36,13 @@
 // A client that signs a shorter window of its own choosing, or an MPP client
 // that pays later than that, is below the floor on these routes.
 //
-// MODES. EVM_VALIDITY_FLOOR unset or =log records what would have been refused
-// and refuses nothing, so the floors can be sized from logged arrivals before
-// any buyer meets them; =enforce refuses with the 422; =off disables the check.
+// MODES. EVM_VALIDITY_FLOOR unset or =enforce refuses with the 422, before the
+// handler and uncharged; =log records what would have been refused and refuses
+// nothing; =off disables the check. A FREE_MODE server, where no payment is
+// verified or settled, logs by default instead. The floor is what a stock
+// client already carries (above), so enforcing it refuses only an
+// authorization signed too short for the route it pays for: a run on one ends
+// after its payment can settle, and the upstream spend is ours.
 
 import { paymentHeaderOf } from "./payer.js";
 import { EXPENSIVE_COMPOSITE_SLUGS } from "./composite-spend-guard.js";
@@ -76,6 +80,14 @@ export const EVM_RUN_SECONDS = Object.freeze({
   // room-types-batch: a 220 s budget of room pages (src/tools/room-types-multi.js
   // MULTI.TOTAL_MS) plus its answer; capped by the client slack either way.
   "room-types-batch": 240,
+  // Two report products chain more than one run: ticker-pack runs the dossier
+  // and insider reports and then its own synthesis under its own 230 s
+  // deadline (src/tools/ticker-pack-kit.js RUN_DEADLINE_MS), and the LinkedIn
+  // article runs the whole research pipeline, a synthesis and its images.
+  // A report run ends by its route's figure here less the settle margin
+  // (src/report-deadline.js), so this is the bound the run is held to.
+  "ticker-pack": 240,
+  "linkedin-article": 240,
 });
 
 /** A route's run seconds: its own EVM_RUN_SECONDS entry, else, for a skill
@@ -141,9 +153,10 @@ export function requiredEvmSecondsFor(slug, maxTimeoutSeconds = DEFAULT_MAX_TIME
   return required > SETTLE_RULE_SECONDS ? required : 0;
 }
 
-export function evmValidityMode() {
-  const v = String(process.env.EVM_VALIDITY_FLOOR || "").trim().toLowerCase();
-  return v === "off" ? "off" : v === "enforce" ? "enforce" : "log";
+export function evmValidityMode(env = process.env) {
+  const v = String(env.EVM_VALIDITY_FLOOR || "").trim().toLowerCase();
+  if (v === "off" || v === "log" || v === "enforce") return v;
+  return env.FREE_MODE === "true" ? "log" : "enforce";
 }
 
 /**
@@ -187,12 +200,17 @@ export function evmCredentialSettleableMs(req, { nowMs = Date.now() } = {}) {
 // window: every reader of that window (the chat tiers' attempt timeouts, a
 // handler's own budget) then ends its upstream work by it, exactly as it
 // would for an authorization expiring then. It can only shorten the window
-// the payment header gives, never extend it. Own property, set once.
+// the payment header gives, never extend it. Own property. Several presenters
+// may speak for one request (the connector's deadline, a payment's own
+// expiry, a challenge's life): the earliest moment any of them names stands.
 const RUN_WINDOW = "__a402RunWindowEndsAt";
-/** Present `endsAtMs` (epoch ms) as the end of this request's settleable window. */
+/** Present `endsAtMs` (epoch ms) as the end of this request's settleable
+ *  window; a later moment than one already presented changes nothing. */
 export function presentRunWindow(req, endsAtMs) {
   if (!req || typeof req !== "object" || !Number.isFinite(endsAtMs)) return false;
-  try { Object.defineProperty(req, RUN_WINDOW, { value: Number(endsAtMs), enumerable: false, configurable: true }); return true; } catch { return false; }
+  const prior = runWindowEndsAt(req);
+  const value = prior == null ? Number(endsAtMs) : Math.min(prior, Number(endsAtMs));
+  try { Object.defineProperty(req, RUN_WINDOW, { value, enumerable: false, configurable: true }); return true; } catch { return false; }
 }
 /** The presented window end (epoch ms), or null. */
 export function runWindowEndsAt(req) {

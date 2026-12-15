@@ -200,7 +200,13 @@ export function createMcpMppLoopback({ port, host = "127.0.0.1", fetchImpl = loo
     // A paid replay also names its call (`callId`, openLoopbackCall), so a
     // settled answer the connector stopped waiting for is booked as owed. A
     // task run names its key (`runKey`), which the route books on its sale.
-    const headers = { Accept: "application/json, */*", "X-Forwarded-For": String(ip || "127.0.0.1"), ...mcpLoopbackHeaders({ callId, runKey, grantHandle }) };
+    // The moment this replay stops being waited for (effectiveTimeout from
+    // now) rides beside the marker: the route ends its run's window by it
+    // (src/mcp-loopback.js MCP_DEADLINE_HEADER), so a run the connector would
+    // drop ends uncharged instead of settling an answer nobody receives.
+    const effectiveTimeout = Number(callTimeoutMs) > 0 ? Number(callTimeoutMs) : timeoutMs;
+    const deadlineAtMs = Date.now() + Math.floor(effectiveTimeout);
+    const headers = { Accept: "application/json, */*", "X-Forwarded-For": String(ip || "127.0.0.1"), ...mcpLoopbackHeaders({ callId, runKey, grantHandle, deadlineAtMs }) };
     // Our own signed probe marker, forwarded verbatim from the MCP request so a
     // synthetic check over the connector is booked as internal, exactly as it
     // is on a direct HTTP call. The paid route verifies it (isSyntheticRequest);
@@ -225,8 +231,7 @@ export function createMcpMppLoopback({ port, host = "127.0.0.1", fetchImpl = loo
       headers["Content-Type"] = "application/json";
       body = JSON.stringify(params || {});
     }
-    const effectiveTimeout = Number(callTimeoutMs) > 0 ? Number(callTimeoutMs) : timeoutMs;
-    const signals = [AbortSignal.timeout(effectiveTimeout)];
+    const signals = [AbortSignal.timeout(Math.max(1, deadlineAtMs - Date.now()))];
     if (signal) signals.push(signal);
     const res = await fetchImpl(url, { method: m, headers, body, signal: AbortSignal.any(signals), redirect: "manual" });
     const contentType = res.headers.get("content-type") || "";

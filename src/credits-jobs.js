@@ -25,6 +25,7 @@
 // shows), but only the balance that started the run may cancel it
 // (`startedBy`, a digest of the grant's key id kept on the record; `mayCancel`).
 import { ASYNC_JOBS_PER_CLIENT } from "./async-jobs.js";
+import { CREDITS_JOB_LOOPBACK_EXTRA_MS } from "./run-limits.js";
 import { NOT_CHARGED, withoutChargeClaim } from "./not-charged.js";
 import { reserveJobResult, JOB_RESULT_BUSY_RETRY_SECONDS } from "./job-result-ceiling.js";
 import { createHash } from "node:crypto";
@@ -229,7 +230,7 @@ export function createCreditsJobs({ store, loopback, baseUrl, defOf = () => null
         r = await loopback({
           def, params, ip, signal: controller.signal, heartbeatToken, callId, runKey, // no idempotency key: this job is the one copy of its answer (keyed, above)
           progressKey: sink.key,
-          timeoutMs: jobs.RUN_TIMEOUT_MS + 60_000, // past this run's own bound, which voids the hold first
+          timeoutMs: jobs.RUN_TIMEOUT_MS + CREDITS_JOB_LOOPBACK_EXTRA_MS, // past this run's own bound, which voids the hold first (src/run-limits.js)
           grantHandle: openGrantHandle(grant, { onHold, onCharge, voided: () => { deciding = !voided; return voided; } }),
         });
       } catch (e) {

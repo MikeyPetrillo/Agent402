@@ -71,6 +71,7 @@ import { basename, join, resolve, sep } from "node:path";
 import { stateDbEnabled, stateDbSchema, stateQuery, records, leases, importOnce, trackStoreReady, largeRowTimeoutMs, isStatementTimeout } from "./state-db.js";
 import { retryingLoad } from "./store-retry.js";
 import { positiveNum as num } from "./env-num.js";
+import { taskRunMs } from "./run-limits.js";
 import { noticeFinished, noticeForget } from "./job-notify.js";
 import { jobResultCeilingBytes, JOB_ANSWER_MAX_BYTES, JOB_RECORD_ENVELOPE_BYTES, producedNoun } from "./job-result-ceiling.js";
 import { refundStatusUrlOf } from "./payment-reject.js";
@@ -319,7 +320,7 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
   // credential, so the exposure window is part of the security posture.
   const TTL_MS = num(limits.ttlMs ?? process.env.AGENT402_MCP_TASK_TTL_MS, TASK_TTL_DEFAULT_MS);
   const POLL_MS = num(limits.pollMs ?? process.env.AGENT402_MCP_TASK_POLL_MS, 5_000);
-  const RUN_TIMEOUT_MS = num(limits.runMs ?? process.env.AGENT402_MCP_TASK_RUN_MS, 6 * 60_000);   // > the 4 min worst case
+  const RUN_TIMEOUT_MS = taskRunMs(limits.runMs);   // > the 4 min worst case (src/run-limits.js)
   const MAX_ACTIVE = num(limits.maxActive ?? process.env.AGENT402_MCP_TASK_MAX_ACTIVE, 64);
   const MAX_RESULT_BYTES = num(limits.maxResultBytes ?? process.env.AGENT402_MCP_TASK_MAX_RESULT_BYTES, TASK_MAX_RESULT_DEFAULT_BYTES);
   // How long an orphan stays working while the sales ledger has not loaded

@@ -6,6 +6,7 @@
 
 import { fetchOpenRouter, throwUpstreamError, reasoningOffFor } from "./tools/llm-gateway-kit.js";
 import { ATTRIBUTION, KIND, secondsOf } from "./upstream-deadline.js";
+import { reportStepMs, reportTimeLeftMs, minStepFor } from "./report-deadline.js";
 
 export const stoppedForLength = (d) => String(d?.choices?.[0]?.finish_reason || "").toLowerCase() === "length";
 export const textOf = (d) => (d?.choices?.[0]?.message?.content || "").trim();
@@ -33,9 +34,13 @@ export function fitReportReasoning(body) {
 
 /** One chat call for a report kit. usage.include returns `usage.cost`, which
  *  meters the run and never reaches the buyer; `user` scopes upstream abuse
- *  controls to the payer. A non-2xx answer throws the gateway's error. */
+ *  controls to the payer. A non-2xx answer throws the gateway's error.
+ *  Inside a report run (src/report-deadline.js) the call's timeout is held to
+ *  the time the run has left, and a call the run has no useful time left for
+ *  is a 504 before anything is sent (and before the settle point). */
 export async function reportChat(body, timeoutMs, user) {
-  const res = await fetchOpenRouter({ ...fitReportReasoning(body), ...(user ? { user } : {}), usage: { include: true } }, { timeoutMs });
+  const ms = reportStepMs(timeoutMs);
+  const res = await fetchOpenRouter({ ...fitReportReasoning(body), ...(user ? { user } : {}), usage: { include: true } }, { timeoutMs: ms });
   if (!res.ok) await throwUpstreamError(res);
   return res.json();
 }
@@ -86,10 +91,18 @@ export const SHORTENED_NOTE = "_This report was shortened to fit its length budg
  * run(note) performs the synthesis call with `note` appended to the prompt.
  * Returns { sd, calls, cutShort }: `calls` carries every response (for cost),
  * `cutShort` is true when the final answer still stopped for length.
+ * Inside a report run (src/report-deadline.js) the re-run is made only when
+ * the time left can hold another call as long as the first one took (and at
+ * least a useful step): otherwise the first answer is trimmed to its last
+ * complete block and marked, rather than paying for a call the run cannot
+ * finish.
  */
-export async function completeSynthesis(run, words) {
+export async function completeSynthesis(run, words, { now = Date.now } = {}) {
+  const t0 = now();
   const first = await run("");
   if (!stoppedForLength(first)) return { sd: first, calls: [first], cutShort: false };
+  const took = Math.max(0, now() - t0);
+  if (reportTimeLeftMs() < Math.max(took, minStepFor(took))) return { sd: first, calls: [first], cutShort: true, rerunSkipped: true };
   const again = await run(lengthRetryNote(words));
   const sd = textOf(again) ? again : first;
   return { sd, calls: [first, again], cutShort: stoppedForLength(sd) };

@@ -44,6 +44,9 @@ export const SETTLE_FIRST_CATALOG_TOOLS = [...SEARCH_TOOLS, ...OFFICIAL_SITE_TOO
  *  after its own checks and free source reads. */
 export const SETTLE_FIRST_REPORT_TOOLS = [...RESEARCH_DEEP_TOOLS, ...DOSSIER_TOOLS, ...FUND_TOOLS, ...DOMAIN_AUDIT_TOOLS, ...TOKEN_RISK_TOOLS, ...RECALL_TOOLS, ...CONTRACTOR_TOOLS, ...INSIDER_TOOLS, ...TOKEN_BRIEF_TOOLS, ...TICKER_PACK_TOOLS, ...FILING_WATCH_TOOLS, ...LINKEDIN_TOOLS]
   .filter((t) => EXPENSIVE_COMPOSITE_SLUGS.has(t.slug) && !OWN_GLOBAL_BOUND_SLUGS.has(t.slug));
+/** The report products' slugs: server.js runs each of their routes under one
+ *  deadline per run (src/report-deadline.js). */
+export const REPORT_DEADLINE_SLUGS = new Set(SETTLE_FIRST_REPORT_TOOLS.map((t) => t.slug));
 /** The image tiers that share the images handler (not the video routes: their
  *  jobs are parked and resumed across calls), dub, redact-chat and image-describe, behind the chat gateway's settle point,
  *  and video-join, whose voiceover runs the speech tier's handler behind its settle point. */

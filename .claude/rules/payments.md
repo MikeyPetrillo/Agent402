@@ -604,7 +604,11 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   none, 0) plus `CAPTURE_ALLOWANCE_SECONDS` (10): short of it, a 402 with a fresh challenge, nothing
   run or charged. The moment the capture must begin is presented as the run window
   (`presentRunWindow`), so the chat tiers end their upstream work by it. The MPP evm wire settles by
-  the authorization's own `validBefore` and needs no such rule (`scripts/test-challenge-life.js`).
+  the authorization's own `validBefore` and needs no such rule (`scripts/test-challenge-life.js`). A Tempo pull
+  transaction's own `validBefore` (mppx signs 25 s ahead) is held to the same rule with the broadcast's allowance
+  (`TEMPO_BROADCAST_ALLOWANCE_SECONDS` 5, sponsored 16: the sponsor co-signs only with 15 s left) and presented as
+  the run's window too; a transaction that does not decode is judged on the challenge alone
+  (`scripts/test-connector-run-limits.js`).
 - **Answer headers:** a header a handler sets for its answer goes through `setAnswerHeader`
   (`src/answer-headers.js`); the guard, mounted before every payment gate, removes the recorded names
   from any response whose final status is 400 or above, so a gate that refuses after the handler

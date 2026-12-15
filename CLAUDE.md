@@ -42,6 +42,17 @@ LLC: credit the entity, never a personal name.
   (`X402_RAIL_WATCH_MS`, default 600000, `off` disables; `X402_RAIL_WATCH_MAX_READS_PER_HOUR`, default 6): a configured
   rail one lists rejoins the offer (`restoreRail`), an offered rail none confirms leaves it (`dropRail`, `src/payments.js`),
   a round nobody answers changes nothing; word `railWatch` on `/api/gateway-status` (`.claude/rules/payments.md`).
+- `src/rail-validity.js`, `src/run-window-ceiling.js`, `src/connector-run-limits.js`, `src/run-limits.js`: a paid run
+  ends inside its payment's life and its caller's wait. A short-lived x402 payment (Solana: 45 s from arrival;
+  Algorand: its lastValid round) presents its expiry as the run's window, and one that cannot cover the route's
+  fixed run plus settlement is answered the route's own 402 (`payment_expires_before_run`) before the handler,
+  uncharged and counted by nobody; a Tempo pull transaction's `validBefore` is read the same way in the Tempo
+  gate. The connector's replay names its deadline (`X-Agent402-Via-Deadline`, beside a genuine marker only).
+  The dispatcher runs a handler with a presented window under a run's ceiling at it (none otherwise, so a
+  direct EVM call is unchanged). Every paid route whose run can pass the connector's wait is a long call,
+  window bound, or held to a run limit inside it (`scripts/test-connector-run-limits.js`); the loopback
+  dispatcher's waits are derived from the task run bound (`AGENT402_MCP_TASK_RUN_MS`, default 360 s) plus
+  the credits jobs' extra and a margin.
 - `src/svm-structure-check.js`: reads whether a Solana payment's transaction can pay the route, before verify
   (off unless `SVM_STRUCTURE_CHECK` is `observe` or `refuse`; `.claude/rules/payments.md`).
 - `src/offer-signing.js`: signed offers (a JWS in the `signedOffer` body field of a 402 that carries
@@ -764,6 +775,12 @@ answers a free 503. `BATCH_MAX_ITEMS` (default 20, at most 100) is the most inpu
 `REFERRAL_SLUGS`, which is batched at list price.
 `X_REPLY_WATCH=on` (`src/x-reply-watch.js`, with `X_BEARER_TOKEN`) reads the replies to our own X posts once a day for the
 operator; unset, nothing is read and /privacy says nothing of it (on, /privacy prints its item, dated `X_REPLY_WATCH_PRIVACY_DATE`).
+`EVM_VALIDITY_FLOOR` (`src/evm-validity.js`; unset = `enforce`, a FREE_MODE server `log`) refuses, 422 before the run
+and uncharged, an EVM authorization signed too short for a route's measured run; `log` only logs it, `off` skips it.
+The floor never exceeds a stock client's window less a minute, so a standard client passes on every route.
+`LLM_STREAM_MAX_MS` (`src/tools/llm-gateway-kit.js`; default 180000, a value can only lower it) is a streamed model answer's
+overall limit; a stream it cuts ends with a `stream_time_limit` frame and is charged only for what it delivered
+(`src/stream-cap-cut.js`: credits and upto take the delivered usage, any other rail books the rest owed).
 `SPONSORED_LISTINGS=on` (`src/sponsored-switch.js`) turns sponsored listings on; unset, no surface adds an ad row and no
 copy mentions ads; `SPONSORED_LISTINGS_FILE` (unset = memory) holds the campaign document on a build with no state database.
 `SPONSORED_ADDRESS_DAILY_MAX` (default 3; `src/sponsored-listing.js`) is how many sponsored first calls one client address takes

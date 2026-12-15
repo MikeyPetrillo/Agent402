@@ -586,6 +586,12 @@ export async function runSessionStep(call, { signal } = {}) {
     s.busy = false;
   }
 
+  // The step's deadline: its own, or sooner when the paid call carries a
+  // shorter time left (the kit hands over what the run's ceiling has left:
+  // the connector's deadline, a short-lived payment's expiry), so a step is
+  // never finished after its answer can be delivered or settled.
+  const given = Number(call?.stepDeadlineMs);
+  const stepMs = Number.isFinite(given) && given > 0 ? Math.max(1, Math.min(L.stepDeadlineMs, Math.floor(given))) : L.stepDeadlineMs;
   s.busy = true;
   s.stepStartedAt = now();
   s.steps++;
@@ -619,7 +625,7 @@ export async function runSessionStep(call, { signal } = {}) {
     whole.catch(() => {}); // settled by the race below; a late rejection is not unhandled
     const { result, page, heavy } = await Promise.race([
       whole,
-      new Promise((_, reject) => { timer = setTimeout(() => reject(err(`The step exceeded ${L.stepDeadlineMs / 1000} s; the session was closed.`, 504)), L.stepDeadlineMs); timer.unref?.(); }),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(stepMs < L.stepDeadlineMs ? err("The step could not finish inside the time this paid call has left; the session was closed.", 504) : err(`The step exceeded ${L.stepDeadlineMs / 1000} s; the session was closed.`, 504)), stepMs); timer.unref?.(); }),
       new Promise((_, reject) => { ac.signal.addEventListener("abort", () => reject(closedError()), { once: true }); }),
     ]);
     if (heavy) await endSession(s.id, "memory");
