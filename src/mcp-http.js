@@ -15,7 +15,7 @@ import { RAILS_PAREN, RAILS_OR, RAILS } from "./rails.js";
 import { gatewayOfferPublic, gatewayOfferNetworkNames } from "./gateway-nanopayments.js";
 import { inputDepthRefusal } from "./handler-input.js";
 import { NOT_CHARGED, runAsRouteCall } from "./not-charged.js";
-import { runAsCallerOf, admissionCallerOf } from "./dispatch-caller.js";
+import { runAsCallerOf, provenCallerKeysOf } from "./dispatch-caller.js";
 // The report/monitor ladder, DERIVED from the same tables that sell them.
 // No cycle: report-tiers is a leaf over the kit tier tables, and neither
 // checkout module imports this one.
@@ -63,7 +63,7 @@ import {
   TASKS_EXTENSION, CLIENT_CAPABILITIES_META, TASK_INVALID_PARAMS, TASK_MISSING_CAPABILITY, TASK_INTERNAL_ERROR,
   mcpTasksEnabled, clientDeclaresTasks, createTaskStore, createTaskResult, detailedTask, taskAck, isTaskMethod, newRunKey, storedJsonResult,
 } from "./mcp-tasks.js";
-import { jobReadBudget, readHold, jsonBytesOf, sendJson, JOB_READ_BUSY_RETRY_SECONDS } from "./job-read-budget.js";
+import { jobReadBudget, readHold, jsonBytesOf, sendJson, storeHintOf, provisionalBytesOf, JOB_READ_BUSY_RETRY_SECONDS } from "./job-read-budget.js";
 import { SKILLS_EXTENSION, mcpSkillsEnabled, isSkillMethod, skillUriOf, buildSkillSet, handleSkillsRpc } from "./mcp-skills.js";
 import { isExpensiveCompositeSlug, isLongRunningSlug } from "./composite-spend-guard.js";
 import { registerProgressSink, throttledProgressWriter, progressView } from "./job-progress.js";
@@ -2937,7 +2937,9 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
 
     const reading = body.method === "tasks/get" && hold;
     const busy = () => { hold.busy = true; return err(-32000, TASK_READ_BUSY_MESSAGE); };
-    if (reading && !hold.grow(tasks.resultBytesHint?.(taskId))) return busy();
+    // Held before the record is read: its size when the store knows it, else
+    // a provisional hold of the largest record (src/job-read-budget.js).
+    if (reading && !hold.reserve(storeHintOf(tasks, taskId) ?? storeHintOf(creditsJobs, taskId), provisionalBytesOf(tasks, creditsJobs))) return busy();
     let rec;
     let credits = false;
     try {
@@ -2954,7 +2956,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     if (!rec) return err(TASK_INVALID_PARAMS, "Failed to retrieve task: Task not found");
 
     if (body.method === "tasks/get") {
-      if (reading && rec.status === "completed" && !hold.grow(jsonBytesOf(rec.result), { rec, credits })) return busy();
+      if (reading && !hold.fit(rec.status === "completed" ? jsonBytesOf(rec.result) : 0, rec.status === "completed" ? { rec, credits } : undefined)) return busy();
       return okResult(withTaskProgress(detailedTask(rec), rec));
     }
     if (body.method === "tasks/cancel") {
@@ -3095,7 +3097,11 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     }
     if (tasks && isTaskMethod(req.body?.method)) {
       const taskId = req.body?.params?.taskId;
-      const hold = readHold(jobReadBudget, { id: typeof taskId === "string" && taskId ? `task:${taskId}` : null, who: admissionCallerOf(req) });
+      // The keys the request proves: a credits sign-in it carried (verified by
+      // src/mcp-oauth.js), and its address; never a payment header, which no
+      // paywall verified on a task read (src/dispatch-caller.js provenCallerKeysOf).
+      const creditsKeyId = creditsLoopback && typeof req.mcpCreditsGrant?.keyId === "string" ? req.mcpCreditsGrant.keyId : null;
+      const hold = readHold(jobReadBudget, { id: typeof taskId === "string" && taskId ? `task:${taskId}` : null, who: provenCallerKeysOf(req, { creditsKeyId }) });
       try {
         const handled = await handleTaskRpc(req.body, req, hold);
         if (hold.busy) return res.status(503).set({ "Retry-After": String(JOB_READ_BUSY_RETRY_SECONDS), "Cache-Control": "no-store" }).json(handled);

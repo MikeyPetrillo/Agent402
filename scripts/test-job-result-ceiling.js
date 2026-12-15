@@ -391,8 +391,9 @@ for (const r of ups) r();
 // names no caller is one caller (the anonymous key). Before: one party
 // reading from 23 /64s of one /48 held 1015 MB of a 512 MB budget (each /64
 // its own caller), and anonymous requests were never held to a share.
-// Controls: a caller on another network, and a signed caller behind the same
-// address, are admitted; a released hold gives back its bytes.
+// Controls: a caller on another network is admitted; a credits caller is
+// counted under its address too (a key it proves adds a share, never a way
+// past its address's); a released hold gives back its bytes.
 {
   const { createReadBudget, readHold } = await import("../src/job-read-budget.js");
   const MB = 1024 * 1024;
@@ -411,13 +412,13 @@ for (const r of ups) r();
   const a3 = readHold(b, { id: "job:a3", who: ["ip:10.0.0.1"] });
   ok(a3.grow(2 * MB), "control: a smaller one within its share is admitted");
   const others = [];
-  for (let i = 0; i < 4; i++) { const h = readHold(b, { id: `job:o${i}`, who: [`payer:0x${i}`, "ip:10.0.0.1"] }); ok(h.grow(15 * MB), `another caller (${i + 1}) is admitted while the first holds its share (held ${Math.round(v().heldBytes / MB)} MB)`); others.push(h); }
+  for (let i = 0; i < 4; i++) { const h = readHold(b, { id: `job:o${i}`, who: [`ip:10.1.${i}.1`] }); ok(h.grow(15 * MB), `another caller (${i + 1}) is admitted while the first holds its share (held ${Math.round(v().heldBytes / MB)} MB)`); others.push(h); }
   ok(v().heldBytes > 64 * MB, "a caller holding nothing is admitted past the budget");
-  const past = readHold(b, { id: "job:o0b", who: ["payer:0x0"] });
+  const past = readHold(b, { id: "job:o0b", who: ["ip:10.1.0.1"] });
   ok(!past.grow(1 * MB), "past the budget a caller already holding a result is refused");
-  const fresh = readHold(b, { id: "job:n1", who: ["payer:0xnew"] });
+  const fresh = readHold(b, { id: "job:n1", who: ["ip:10.2.0.1"] });
   ok(fresh.grow(40 * MB) && v().heldBytes <= 128 * MB, "a newcomer is admitted up to the hard bound");
-  const over = readHold(b, { id: "job:n2", who: ["payer:0xnew2"] });
+  const over = readHold(b, { id: "job:n2", who: ["ip:10.3.0.1"] });
   ok(!over.grow(40 * MB) && v().heldBytes <= 128 * MB, "and refused past it");
   for (const h of [a1, a1again, a2, a3, ...others, past, fresh, over]) h.release();
   ok(v().heldBytes === 0 && v().jobs === 0, "every hold gives back its bytes once released");
@@ -437,7 +438,9 @@ for (const r of ups) r();
   const otherNet = readHold(nb, { id: "job:v6-other", who: ["ip:2001:db8:78:1::/64"] });
   ok(otherNet.grow(29 * MB), "control: a caller on another /48 is admitted");
   const signedBehind = readHold(nb, { id: "job:v6-signed", who: ["credits:k1", "ip:2001:db8:77:1::/64"] });
-  ok(signedBehind.grow(29 * MB), "control: a signed caller behind an address of that /48 is its own caller and is admitted");
+  ok(!signedBehind.grow(29 * MB), "a credits caller behind an address of that /48 is counted under its address too, and refused the same");
+  const signedElsewhere = readHold(nb, { id: "job:v6-signed2", who: ["credits:k1", "ip:2001:db8:79:1::/64"] });
+  ok(signedElsewhere.grow(29 * MB), "control: the same credits caller on another network is admitted");
   const v4 = [];
   for (let i = 1; i <= 5; i++) { const h = readHold(nb, { id: `job:v4-${i}`, who: [`ip:203.0.113.${i}`] }); if (h.grow(29 * MB)) v4.push(h); else h.release(); }
   ok(v4.length === 4, `the addresses of one IPv4 /24 hold one share (${v4.length} of 5 results)`);
@@ -445,7 +448,7 @@ for (const r of ups) r();
   const anonB = readHold(nb, { id: "job:anon-b", who: null });
   ok(anonA.grow(100 * MB) && !anonB.grow(100 * MB), "requests that name no caller are one caller: a second anonymous result past the share is refused");
   ok(anonB.grow(20 * MB), "control: within the share it is admitted");
-  for (const h of [...sixes, sameNet, otherNet, signedBehind, ...v4, anonA, anonB]) h.release();
+  for (const h of [...sixes, sameNet, otherNet, signedBehind, signedElsewhere, ...v4, anonA, anonB]) h.release();
   ok(nv().heldBytes === 0 && nv().keys === 0, "every network hold gives back its bytes once released");
 }
 
@@ -570,6 +573,156 @@ for (const r of ups) r();
   ok(nb.view().slowKeys === 2 && nb.isSlow(["net:10.20.30.0/24"]), "a poll closed before its answer marks its address and /24");
   clock += JOB_READ_SLOW_MARK_MS + 1;
   ok(!nb.isSlow(["ip:10.20.30.40"]) && readHold(nb, { id: "job:later", who: ["ip:10.20.30.40"] }).pace(base).graceMs === 300, "the mark ends after 10 minutes and the grace comes back");
+}
+
+// ---- 7b4. a read's hold is counted under what its request proves -----------------
+// Before: a hold was counted under the caller's first key (admissionCallerOf),
+// and on a job read no paywall runs, so the payer an unverified
+// Payment-Signature named was read as the caller: one address naming a new
+// made-up payer on every poll had a share per poll, held 33 reads (1023 MB)
+// past the 512 MB budget, and another network's poll of its own result
+// answered 503 job_read_busy at 35, 65 and 95 s. Now a read's keys are the
+// client address and its networks, and a credits key only when the request
+// verified it (provenCallerKeysOf); a key of any other kind counts nothing.
+// Controls: the same header still names its payer to the paywall's admission
+// keys; a verified credits key is counted, beside the address.
+{
+  const { provenCallerKeysOf, admissionCallerOf } = await import("../src/dispatch-caller.js");
+  const { createReadBudget, readHold, holdKeysOf } = await import("../src/job-read-budget.js");
+  const MB = 1024 * 1024;
+  const saved = process.env.FREE_MODE;
+  delete process.env.FREE_MODE; // a paid build, where the header names a payer to admission
+  try {
+    const header = (from) => Buffer.from(JSON.stringify({ x402Version: 2, accepted: { scheme: "exact", network: "eip155:8453" }, payload: { authorization: { from } } })).toString("base64");
+    const req = (from, extra = {}) => { const headers = { "payment-signature": header(from) }; return { ip: "203.0.113.7", headers, header: (n) => headers[String(n).toLowerCase()], ...extra }; };
+    const payer = `0x${"11".repeat(20)}`;
+    ok(admissionCallerOf(req(payer))[0] === `payer:${payer}`, "control: on a paid build the header names its payer to the admission keys a paywall's route reads");
+    ok(JSON.stringify(provenCallerKeysOf(req(payer))) === JSON.stringify(["ip:203.0.113.7"]), "a read's keys leave the unverified payer out: its address only");
+    ok(JSON.stringify(provenCallerKeysOf(req(payer, { mppTempoSender: "0xabc" }))) === JSON.stringify(["ip:203.0.113.7"]), "and a sender a header names");
+    ok(JSON.stringify(provenCallerKeysOf(req(payer), { creditsKeyId: "k-123" })) === JSON.stringify(["credits:k-123", "ip:203.0.113.7"]), "control: a credits key the request verified is counted, beside its address");
+    ok(JSON.stringify(provenCallerKeysOf(req(payer, { cdnUnproven: true }))) === JSON.stringify(["anonymous"]), "an edge request with no proof of its client is the one anonymous caller");
+    ok(JSON.stringify(provenCallerKeysOf(req(payer, { cdnUnproven: true }), { creditsKeyId: "k-123" })) === JSON.stringify(["credits:k-123"]), "a verified credits key behind such an edge is counted alone");
+    ok(holdKeysOf([`payer:${payer}`, "tempo:0xabc", "ip:203.0.113.7"]).join() === "ip:203.0.113.7,net:203.0.113.0/24", "a hold leaves out keys no paywall verified (payer, sender), whoever passes them");
+    ok(holdKeysOf([`payer:${payer}`]).join() === "anonymous", "a hold named by a payer alone is the anonymous caller");
+    // The exploit's shape: one address, a new made-up payer on every poll.
+    const b = createReadBudget({ maxBytes: 512 * MB });
+    const mine = [];
+    for (let i = 0; i < 40; i++) {
+      const h = readHold(b, { id: `job:forged-${i}`, who: provenCallerKeysOf(req(`0x${i.toString(16).padStart(40, "0")}`)) });
+      if (h.grow(31 * MB)) mine.push(h); else h.release();
+    }
+    ok(mine.length === 4 && b.view().heldBytes <= b.view().shareBytes, `one address naming a new made-up payer on every poll holds one share (${mine.length} of 40 results, ${Math.round(b.view().heldBytes / MB)} MB of ${b.view().shareBytes / MB} MB)`);
+    const newcomer = readHold(b, { id: "job:newcomer", who: provenCallerKeysOf({ ip: "198.51.100.4", headers: {} }) });
+    ok(newcomer.grow(40 * MB), "control: another network's poll of its own result is answered");
+    // One credits key read from two networks is one party under its key.
+    const c1 = readHold(b, { id: "job:c1", who: provenCallerKeysOf({ ip: "192.0.2.10", headers: {} }, { creditsKeyId: "k-9" }) });
+    const c2 = readHold(b, { id: "job:c2", who: provenCallerKeysOf({ ip: "100.64.5.10", headers: {} }, { creditsKeyId: "k-9" }) });
+    ok(c1.grow(100 * MB) && !c2.grow(100 * MB), "a verified credits key's reads from two networks share its one share");
+    for (const h of [...mine, newcomer, c1, c2]) h.release();
+    ok(b.view().heldBytes === 0, "every hold gives back its bytes");
+  } finally { if (saved === undefined) delete process.env.FREE_MODE; else process.env.FREE_MODE = saved; }
+  const { readFileSync } = await import("node:fs");
+  const src = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
+  const readers = { "async-jobs.js": src("async-jobs.js"), "credits-jobs.js": src("credits-jobs.js"), "mcp-http.js": src("mcp-http.js") };
+  for (const [f, text] of Object.entries(readers)) {
+    const holds = text.match(/readHold\([^\n]*\)/g) || [];
+    ok(holds.length === 1 && /who: provenCallerKeysOf\(req/.test(holds[0]) && !/admissionCallerOf/.test(text), `${f}: its read hold is counted under provenCallerKeysOf, never admissionCallerOf`);
+  }
+  ok(/creditsLoopback && typeof req\.mcpCreditsGrant\?\.keyId === "string" \? req\.mcpCreditsGrant\.keyId : null/.test(readers["mcp-http.js"]), "mcp-http.js: a task read names a credits key only from the sign-in the request carried");
+}
+
+// ---- 7b5. a record is loaded once, and never uncounted -----------------------------
+// Before: the copy of a record was shared only once a hold existed, and a hold
+// opened before the read only when the store's per-process size hint knew the
+// result; after a restart none did, so 24 polls of one 40 MB result loaded 24
+// copies (967 MB of heap against 40 MB counted) and 48 aborted the process, and
+// 40 distinct such results polled at once held 2168 MB against 1000 MB counted.
+// Now reads of one job share its load while it is in flight, hold or no hold;
+// a read whose size the store does not know holds the largest record's size
+// before it loads, set to the record's own size once read; and the store keeps
+// each result's size beside it, so a restart still knows it.
+// Controls: distinct jobs load each; a known size holds that size and no more;
+// a small record holds nothing once read.
+{
+  const { createReadBudget, readHold, jsonBytesOf, storeHintOf, provisionalBytesOf } = await import("../src/job-read-budget.js");
+  const MB = 1024 * 1024;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const b = createReadBudget({ maxBytes: 512 * MB });
+  let loads = 0;
+  const rec = { status: "completed", result: { v: "x".repeat(2 * MB) } };
+  const loader = async () => { loads++; await sleep(50); return rec; };
+  const polls = Array.from({ length: 12 }, (_, i) => readHold(b, { id: "job:one", who: [`ip:10.9.${i}.1`] }));
+  const got = await Promise.all(polls.map((h) => h.load(loader)));
+  ok(loads === 1 && got.every((r) => r === rec), `twelve reads of one job with no hold yet load its record once (${loads} load, one copy)`);
+  ok(b.view().loading === 0, "the load is dropped once it settles");
+  await polls[0].load(loader);
+  ok(loads === 2, "control: a read after it settled, with no hold, loads afresh");
+  let distinct = 0;
+  await Promise.all(["job:d1", "job:d2", "job:d3"].map((id) => readHold(b, { id, who: ["ip:10.9.0.1"] }).load(async () => { distinct++; await sleep(20); return null; })));
+  ok(distinct === 3, "control: reads of distinct jobs load each");
+  for (const h of polls) h.release();
+
+  const big = { status: "completed", result: { v: "x".repeat(40 * MB) } };
+  const P = provisionalBytesOf();
+  ok(P >= maxOf(Object.values(C.JOB_ANSWER_MAX_BYTES)) + C.JOB_RECORD_ENVELOPE_BYTES, `the provisional size is the largest record a job route keeps (${Math.round(P / MB)} MB)`);
+  const pb = createReadBudget({ maxBytes: 512 * MB });
+  const p1 = readHold(pb, { id: "job:p1", who: ["ip:10.8.0.1"] });
+  ok(p1.reserve(null, P) && pb.view().heldBytes === P, "a read whose size the store does not know holds the largest record's size before it loads");
+  const r1 = await p1.load(async () => big);
+  ok(p1.fit(jsonBytesOf(r1.result), r1) && pb.view().heldBytes === jsonBytesOf(big.result), `once read, its hold is the record's own size (${Math.round(pb.view().heldBytes / MB)} MB)`);
+  const p1b = readHold(pb, { id: "job:p1", who: ["ip:10.8.9.1"] });
+  ok(p1b.reserve(null, P) && pb.view().heldBytes === jsonBytesOf(big.result) && (await p1b.load(async () => { throw new Error("loaded twice"); })) === big, "another read of it joins that hold and its copy: no second provisional hold, no second load");
+  const p2 = readHold(pb, { id: "job:p2", who: ["ip:10.8.1.1"] });
+  const held1 = pb.view().heldBytes;
+  ok(p2.reserve(null, P) && pb.view().heldBytes === held1 + P, "a second unknown record holds its provisional size too");
+  await p2.load(async () => ({ status: "working" }));
+  ok(p2.fit(0) && pb.view().heldBytes === held1, "control: once read, a small record holds nothing");
+  const p3 = readHold(pb, { id: "job:p3", who: ["ip:10.8.2.1"] });
+  ok(p3.reserve(5 * MB, P) && pb.view().heldBytes === held1 + 5 * MB, "control: a read whose size the store knows holds that size, never the provisional one");
+  const p4 = readHold(pb, { id: "job:p4", who: ["ip:10.8.3.1"] });
+  ok(p4.reserve(0, P) && pb.view().heldBytes === held1 + 5 * MB, "control: a record the store knows is small holds nothing");
+  for (const h of [p1, p1b, p2, p3, p4]) h.release();
+  ok(pb.view().heldBytes === 0 && pb.view().jobs === 0, "every hold gives back its bytes");
+  // Distinct unknown records from distinct networks: past the hard bound a read is refused before it loads.
+  const qb = createReadBudget({ maxBytes: 512 * MB });
+  const qs = [];
+  for (let i = 0; i < 40; i++) { const h = readHold(qb, { id: `job:q${i}`, who: [`ip:10.7.${i}.1`] }); if (h.reserve(null, P)) qs.push(h); else h.release(); }
+  ok(qs.length === Math.floor(qb.view().hardBytes / P) && qb.view().heldBytes <= qb.view().hardBytes, `40 unknown records polled at once: ${qs.length} are held before they load, the rest refused before any load (${Math.round(qb.view().heldBytes / MB)} MB of ${Math.round(qb.view().hardBytes / MB)} MB)`);
+  for (const h of qs) h.release();
+  ok(storeHintOf({ resultBytesHint: () => null }, "x") === null && storeHintOf({}, "x") === null && storeHintOf({ resultBytesHint: () => { throw new Error("x"); } }, "x") === null && storeHintOf({ resultBytesHint: () => 0 }, "x") === 0 && storeHintOf({ resultBytesHint: () => 7 }, "x") === 7, "a store's hint is a size it knows, else null (unknown)");
+
+  // The store: a size it made or read survives a restart, kept beside the result.
+  const sdir = join(dir, "hints");
+  const s1 = createTaskStore({ dir: sdir, label: "async-jobs", origin: ORIGIN, log: () => {}, onChargedFailure: async () => true });
+  const t = s1.create({ slug: "v1-videos" });
+  ok(s1.resultBytesHint(t.taskId) === 0, "a record the store made, with no result yet, is known small");
+  s1.complete(t.taskId, { video: { base64: "A".repeat(3 * MB) } });
+  const size = s1.resultBytesHint(t.taskId);
+  ok(size >= 3 * MB && s1.get(t.taskId).resultBytes === size, `its result's size is known and kept beside it (${size} bytes)`);
+  const s2 = createTaskStore({ dir: sdir, label: "async-jobs", origin: ORIGIN, log: () => {}, onChargedFailure: async () => true });
+  ok(s2.resultBytesHint(t.taskId) === size, "after a restart the store still knows it");
+  ok(s2.resultBytesHint("f".repeat(48)) === null, "an id it never saw is unknown, so its read holds the provisional size");
+  ok(s2.largestResultBytes >= P - C.JOB_RECORD_ENVELOPE_BYTES && provisionalBytesOf(s2) >= s2.largestResultBytes, "the store names the largest record it keeps");
+  // An async job poll after the restart holds the size before it reads.
+  const express = (await import("express")).default;
+  const { createAsyncJobs } = await import("../src/async-jobs.js");
+  const jb = createReadBudget({ maxBytes: 512 * MB });
+  let seenAtLoad = -1;
+  const wrapped = { ...s2, get: (id) => { seenAtLoad = jb.view().heldBytes; return s2.get(id); }, resultBytesHint: s2.resultBytesHint, largestResultBytes: s2.largestResultBytes };
+  const jobs = createAsyncJobs({ port: 1, store: wrapped, asyncRouteOf: () => null, readBudget: jb, log: () => {} });
+  const app = express();
+  app.get("/api/jobs/:id", jobs.statusHandler);
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise((r) => server.once("listening", r));
+  try {
+    const r = await fetch(`http://127.0.0.1:${server.address().port}/api/jobs/${t.taskId}`);
+    const j = await r.json();
+    ok(r.status === 200 && j.result?.video?.base64?.length === 3 * MB && seenAtLoad === size, `a poll after the restart held the result's size before it read the record (${seenAtLoad} bytes)`);
+    const u = await fetch(`http://127.0.0.1:${server.address().port}/api/jobs/${"e".repeat(48)}`);
+    ok(u.status === 404 && seenAtLoad >= P, `a poll of an id the store never saw held the provisional size before it read (${Math.round(seenAtLoad / MB)} MB), and is a 404`);
+    await waitUntil(() => jb.view().heldBytes === 0, { deadlineMs: 3_000, stepMs: 20 });
+    ok(jb.view().heldBytes === 0, "and both give their holds back");
+  } finally { server.close(); }
 }
 
 // ---- 7c. a poll that stops reading -----------------------------------------------

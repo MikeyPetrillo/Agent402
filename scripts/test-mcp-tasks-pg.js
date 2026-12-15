@@ -290,6 +290,17 @@ try {
       const W = createTaskStore({ dir: DIRV, bootId: "media-boot-2", log: quiet, chargeOf: noSale });
       await W.ready();
       ok((await W.get(rec.taskId))?.result?.body?.data?.[0]?.b64_json?.length === C.base64Bytes(raw), "a second container reads the whole answer from the table");
+      // The size a read of it holds before it loads (src/job-read-budget.js):
+      // kept beside the result, so a container that did not store it (a
+      // restart, the next deploy) knows it from its boot sweep, which leaves
+      // the result itself out of what it reads.
+      const known = V.resultBytesHint(rec.taskId);
+      ok(known > C.base64Bytes(raw) && W.resultBytesHint(rec.taskId) === known, `the next container knows the result's size without reading it (${known} bytes)`);
+      const live = await V.create({ slug: "v1-videos" });
+      await W.sweep();
+      ok(W.resultBytesHint(live.taskId) === null && V.resultBytesHint(live.taskId) === 0, "a working row another live container runs stays unknown there (it may finish there), and known small where it runs");
+      ok(W.resultBytesHint("f".repeat(48)) === null, "an id the table does not hold is unknown");
+      await V.fail(live.taskId, { code: -32603, message: "x" });
       await W.close();
       // Control: a small record keeps the default limit (no transaction of its own).
       const small = await V.create({ slug: "research-pro" });
