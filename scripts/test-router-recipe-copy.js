@@ -37,6 +37,7 @@
 // wording that replaced it.
 import "./lib/offline-stores.js";
 import { readFileSync } from "node:fs";
+import { serverSource } from "./lib/server-source.js";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -56,7 +57,7 @@ const bu = await import("../src/base-unproven.js");
 const { svmUnprovenAllowanceAtomic } = await import("../src/solana-buyer.js");
 const { tempoMinSettled, tempoMinPayers } = await import("../src/tempo-buyer.js");
 const { usdFigure } = await import("../src/price-usd.js");
-const serverSrc = read("src/server.js");
+const serverSrc = serverSource();
 const serverDefault = (name) => { const m = serverSrc.match(new RegExp(`const ${name} = Number\\(process\\.env\\.${name} \\|\\| "(\\d+)"\\)`)); return m ? Number(m[1]) : null; };
 const MIN_SETTLED = serverDefault("SOR_MIN_SETTLED_TX");
 const MIN_PAYERS = serverDefault("SOR_MIN_DISTINCT_PAYERS");

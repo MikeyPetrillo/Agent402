@@ -710,8 +710,8 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `JUDGE_LONG_MAX_BODY_BYTES` | (no purpose line) | `1048576` | `src/tools/judge-kit.js` |
-| `JUDGE_LONG_MAX_STATE_CHARS` | (no purpose line) | `1000000` | `src/tools/judge-kit.js` |
+| `JUDGE_LONG_MAX_BODY_BYTES` | Long-context judgment maximum body bytes (default 1048576). | `1048576` | `src/tools/judge-kit.js` |
+| `JUDGE_LONG_MAX_STATE_CHARS` | Long-context judgment maximum state characters (default 1000000). | `1000000` | `src/tools/judge-kit.js` |
 | `JUDGE_MAX_BODY_BYTES` | Judge maximum body bytes. | `16000` | `src/tools/judge-kit.js` |
 | `JUDGE_MAX_QUESTIONS` | Judge maximum questions. | `8` | `src/tools/judge-kit.js` |
 | `JUDGE_MAX_STATE_CHARS` | Judge maximum state chars. | `8000` | `src/tools/judge-kit.js` |

@@ -27,6 +27,7 @@ import { createRequire, syncBuiltinESMExports } from "node:module";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, dirname, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { serverSource } from "./lib/server-source.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 let pass = 0, fail = 0;
@@ -122,7 +123,7 @@ export function scanText(text, file) {
     for (const [n, why] of scanText(text, relative(ROOT, f))) if (!/timingSafeEqual outside/.test(why)) svcFound.push(`${relative(ROOT, f)}:${n} ${why}`);
   }
   ok(svcFiles.length > 5 && svcFound.length === 0, `no length-first or direct secret compare in services/ (${svcFiles.length} files; ${svcFound.join("; ") || "none"})`);
-  const server = readFileSync(join(ROOT, "src", "server.js"), "utf8");
+  const server = serverSource();
   const bodyOf = (name) => (new RegExp(`const ${name} = \\(t\\) => \\{([\\s\\S]*?)\\n\\};`).exec(server) || [])[1] || "";
   ok(/secretEqual\(t, OPERATOR_TOKEN\)/.test(bodyOf("operatorTokenOk")) && !/\.length/.test(bodyOf("operatorTokenOk")), "operatorTokenOk compares through secretEqual with no length check of its own");
   ok(/secretEqual\(t, STATUS_PROBE_TOKEN\)/.test(bodyOf("statusProbeTokenOk")), "statusProbeTokenOk compares through secretEqual");

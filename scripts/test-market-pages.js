@@ -182,7 +182,7 @@ for (const c of NEW_CHAINS) {
   {
     const moved = moveStyleAttributes(panel).html;
     ok(/\sstyle="/.test(panel) && !/\sstyle="/.test(moved) && /\sdata-style="/.test(moved), "base: the panel's style attributes leave the endpoint as data-style (control: the renderer writes style attributes)");
-    const srv = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+    const srv = serverSource();
     const route = srv.slice(srv.indexOf('app.get("/api/market/:chain/panel"'), srv.indexOf('app.get("/api/market/:chain/panel"') + 1500);
     ok(/const \{ html \} = moveStyleAttributes\(marketPanelHtml\(/.test(route), "server.js: /api/market/:chain/panel moves the panel's style attributes before it answers");
     const sw = readFileSync(new URL("../assets/js/market-seller-switch.js", import.meta.url), "utf8");
