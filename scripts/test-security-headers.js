@@ -26,6 +26,10 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
   ok(JSON.stringify(dir(ga, "connect-src").filter((v) => /google/.test(v))) === JSON.stringify(["https://*.google-analytics.com", "https://*.analytics.google.com", "https://www.googletagmanager.com/td"]), `CSP: the analytics policy's report sources are the two documented patterns and the tag's one diagnostics path, never its whole host (${dir(ga, "connect-src").join(" ")})`);
 }
 
+// The page-speed beacon's switch (src/cdn-rum.js): the booted server runs with
+// a site token, so the beacon rules below are read with it on; the off state
+// is read in process further down.
+const RUM_TOKEN = "0123456789abcdef0123456789abcdef";
 // PORT=0: the kernel picks the port and the child's listening line names it.
 let PORT = 0;
 let base = "";
@@ -42,7 +46,7 @@ let base = "";
 let childLog = "";
 const T_SPAWN = Date.now();
 const child = spawn(process.execPath, ["src/server.js"], {
-  env: { ...process.env, FREE_MODE: "true", PORT: "0", X402_SYNC_ON_START: "false", X402_INDEX_CRAWL: "off", MTA_STS_MX: "mx1.example,mx2.example", GA_MEASUREMENT_ID: "G-TEST1234" },
+  env: { ...process.env, FREE_MODE: "true", PORT: "0", X402_SYNC_ON_START: "false", X402_INDEX_CRAWL: "off", MTA_STS_MX: "mx1.example,mx2.example", GA_MEASUREMENT_ID: "G-TEST1234", CF_WEB_ANALYTICS_TOKEN: RUM_TOKEN },
   stdio: ["ignore", "pipe", "pipe"],
 });
 const stamp = (d) => String(d).split(/\r?\n/).filter(Boolean).map((l) => `[+${((Date.now() - T_SPAWN) / 1000).toFixed(1)}s] ${l}`).join("\n") + "\n";
@@ -168,7 +172,7 @@ const done = (code) => { try { child.kill("SIGKILL"); } catch { /* */ } process.
     const scriptSrc = (r) => (/script-src ([^;]*)/.exec(r.headers.get("content-security-policy") || "") || [])[1] ?? null;
     const homePage = await fetch(`${base}/`);
     const homeHtml = await homePage.text();
-    ok(homeHtml.includes("/js/ga-loader.js") && scriptSrc(homePage) === "'self' https://www.googletagmanager.com", `a public page with the GA loader allows its one script host; the home page is cached at the CDN, so no beacon host (${scriptSrc(homePage)})`);
+    ok(homeHtml.includes("/js/ga-loader.js") && scriptSrc(homePage) === "'self' https://static.cloudflareinsights.com https://www.googletagmanager.com", `a public page with the GA loader allows its one script host beside the beacon's (switch on; the home page is the same for every visitor) (${scriptSrc(homePage)})`);
     for (const p of ["/r/cs_test_abc", "/m/mr_test", "/credits/thanks", "/credits/low-balance/off?key=ck_x&k=sig", "/credits/account/verify?t=tok", "/notify/stop?t=x&s=y", "/monitors/manage", "/reports/public/rp_test", "/__operator/login", "/__operator"]) {
       const r = await fetch(`${base}${p}`, { redirect: "manual" });
       const body = await r.text();
@@ -178,44 +182,69 @@ const done = (code) => { try { child.kill("SIGKILL"); } catch { /* */ } process.
     }
   }
 
-  // The CDN's page-speed beacon. A page the CDN may keep in its cache (its
-  // Cache-Control public, as /pricing and the home page are) is handed to every
-  // visitor from there, so its policy names no beacon host for any country. A
-  // page the CDN does not keep (the tool pages: CDN-Cache-Control no-store)
-  // follows the region rule (src/consent-region.js): no beacon for the EU, the
-  // EEA, the UK, Switzerland or a country the CDN could not name; the beacon
-  // elsewhere. No answer gains a no-store for it, and a bearer link names no
-  // beacon host from any country.
+  // The CDN's page-speed beacon, switch on (src/cdn-rum.js). A page the CDN
+  // may keep in its cache (its Cache-Control public, as /pricing and the home
+  // page are) is handed to every visitor from there, so the page is the same
+  // for every country: its policy names the beacon hosts and it carries the
+  // first-party loader, which decides in the browser from the never-cached
+  // region answer. A page the CDN does not keep (the tool pages:
+  // CDN-Cache-Control no-store) also follows the region rule in its policy:
+  // no beacon host for the EU, the EEA, the UK, Switzerland, a country the CDN
+  // could not name or no country; the beacon elsewhere. No answer gains a
+  // no-store for it, and a bearer link names no beacon host from any country.
   {
     const csp = (r) => r.headers.get("content-security-policy") || "";
     const beacon = (r) => /cloudflareinsights\.com/.test(csp(r));
     const get = async (p, cc) => { const r = await fetch(`${base}${p}`, cc ? { headers: { "cf-ipcountry": cc }, redirect: "manual" } : { redirect: "manual" }); await r.arrayBuffer(); return r; };
     const ASK = ["DE", "FR", "IE", "GB", "NO", "IS", "LI", "CH", "GI", "JE", "XX", "T1", "de"];
     const ELSE = ["US", "CA", "JP"];
+    const LOADER = /<script type="application\/json" id="cdn-rum-config">\{"token":"0123456789abcdef0123456789abcdef"\}<\/script><script src="\/js\/cdn-rum-loader\.js\?v=[^"]+" defer><\/script>/;
+    const pageBody = async (p, cc) => { const r = await fetch(`${base}${p}`, { headers: cc ? { "cf-ipcountry": cc } : {} }); return { r, html: await r.text() }; };
     for (const p of ["/", "/pricing"]) {
+      const bodies = new Set();
       for (const cc of [...ASK, ...ELSE, null]) {
         const r = await get(p, cc);
-        ok(r.status === 200 && /public/.test(r.headers.get("cache-control") || "") && !r.headers.get("cdn-cache-control") && csp(r) && !beacon(r), `${p} (cached at the CDN), ${cc || "no country header"}: no beacon host and no CDN no-store (${r.headers.get("cache-control")})`);
+        ok(r.status === 200 && /public/.test(r.headers.get("cache-control") || "") && !r.headers.get("cdn-cache-control") && csp(r) && beacon(r), `${p} (cached at the CDN), ${cc || "no country header"}: the beacon hosts named for every country, and no CDN no-store (${r.headers.get("cache-control")})`);
+        const { html } = await pageBody(p, cc);
+        ok(LOADER.test(html), `${p}, ${cc || "no country header"}: the page carries the token island and the first-party loader`);
+        bodies.add(html.replace(/nonce-[^"]+|<time[^>]*>[^<]*<\/time>/g, ""));
       }
+      ok(!/static\.cloudflareinsights\.com\/beacon/.test([...bodies][0] || "x"), `${p}: the page itself never names the beacon script (only the loader adds it)`);
     }
     for (const cc of ASK) {
       const r = await get("/tools/hash", cc);
       ok(r.status === 200 && r.headers.get("cdn-cache-control") === "no-store" && csp(r) && !beacon(r), `/tools/hash (not cached at the CDN), ${cc}: no beacon host`);
     }
-    for (const cc of [...ELSE, null]) {
+    {
+      const r = await get("/tools/hash", null);
+      ok(r.status === 200 && csp(r) && !beacon(r), "/tools/hash (not cached at the CDN), no country header: no beacon host (an unknown country is not served)");
+    }
+    for (const cc of ELSE) {
       const r = await get("/tools/hash", cc);
-      ok(r.status === 200 && beacon(r), `control /tools/hash (not cached at the CDN), ${cc || "no country header"}: the beacon is named`);
+      ok(r.status === 200 && beacon(r), `control /tools/hash (not cached at the CDN), ${cc}: the beacon is named`);
     }
     for (const p of ["/credits/low-balance/off?key=ck_x&k=sig", "/credits/account/verify?t=tok", "/notify/stop?t=x&s=y", "/followups/stop?id=x&k=y", "/r/cs_test_abc", "/__operator/login"]) {
-      const r = await get(p, "US");
-      ok(!beacon(r), `${p}: a bearer link names no beacon host for a US visitor either (${r.status})`);
+      const { r, html } = await pageBody(p, "US");
+      ok(!beacon(r) && !/cdn-rum/.test(html), `${p}: a bearer link names no beacon host and carries no loader for a US visitor either (${r.status})`);
+    }
+    // Not a page: the JSON API, the connector and the region answer carry no
+    // loader and no beacon host.
+    for (const p of ["/api/pricing", "/api/consent-region"]) {
+      const { r, html } = await pageBody(p, "US");
+      ok(!beacon(r) && !/cdn-rum/.test(html), `${p}: no beacon host and no loader on a non-page answer (${r.status})`);
+    }
+    {
+      const r = await fetch(`${base}/mcp`, { method: "POST", headers: { "cf-ipcountry": "US", "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+      const text = await r.text();
+      ok(!beacon(r) && !/cdn-rum/.test(text), `/mcp: no beacon host and no loader (${r.status})`);
     }
     // A 304 revalidates the 200 a shared cache holds, and a cache may fold the
     // 304's headers into that stored answer; Express removes Content-Type from
     // the 304. So a conditional GET (If-None-Match with the 200's ETag, and
     // If-Modified-Since with its Last-Modified) and a HEAD answer with exactly
-    // the 200's policy, for a visitor asked first and one who is not: no beacon
-    // host on a cached page, the region rule on a page the CDN does not keep.
+    // the 200's policy, for a visitor asked first and one who is not: the beacon
+    // hosts for everyone on a cached page, the region rule on a page the CDN
+    // does not keep.
     // node:http, not fetch: fetch adds Cache-Control: no-cache to a request
     // that carries a conditional header, and a server then never answers 304.
     const rawAt = (origin) => (p, headers = {}, method = "GET") => new Promise((resolve, reject) => {
@@ -230,7 +259,7 @@ const done = (code) => { try { child.kill("SIGKILL"); } catch { /* */ } process.
         const full = await fetchWith(p, cc);
         const etag = full.headers.get("etag");
         const lm = full.headers.get("last-modified");
-        const named = !cached && cc === "US";
+        const named = cached || cc === "US";
         ok(full.status === 200 && csp(full) && beacon(full) === named, `${p} 200, ${cc}: beacon ${named ? "named" : "not named"} (the rule the 304 must match)`);
         const byTag = await fetchWith(p, cc, { "if-none-match": etag });
         ok(etag && byTag.status === 304 && !byTag.headers.get("content-type") && csp(byTag) === csp(full), `${p} 304 on If-None-Match, ${cc}: the same policy as its 200 (${byTag.status}, beacon ${beacon(byTag)})`);
@@ -250,6 +279,7 @@ const done = (code) => { try { child.kill("SIGKILL"); } catch { /* */ } process.
     {
       const { default: express } = await import("express");
       const { securityHeaders } = await import("../src/security-headers.js");
+      process.env.CF_WEB_ANALYTICS_TOKEN = RUM_TOKEN;
       const app = express();
       app.use(securityHeaders());
       app.get("/x-data", (_q, r) => { r.set("Cache-Control", "public, max-age=60"); r.json({ a: 1 }); });
@@ -266,11 +296,38 @@ const done = (code) => { try { child.kill("SIGKILL"); } catch { /* */ } process.
       const [j200, j304] = await pair("/x-data");
       ok(j200.status === 200 && beacon(j200) && j304.status === 304 && csp(j304) === csp(j200), `a cacheable JSON answer on a page path: its 304 carries its 200's policy (${j304.status}, beacon ${beacon(j304)})`);
       const [h200, h304] = await pair("/api/x-page");
-      ok(h200.status === 200 && csp(h200) && !beacon(h200) && h304.status === 304 && csp(h304) === csp(h200) && h304.headers.get("x-frame-options") === h200.headers.get("x-frame-options"), `an HTML page under /api: its 304 carries its 200's document headers (${h304.status}, ${h304.headers.get("x-frame-options")})`);
+      ok(h200.status === 200 && csp(h200) && beacon(h200) && h304.status === 304 && csp(h304) === csp(h200) && h304.headers.get("x-frame-options") === h200.headers.get("x-frame-options"), `an HTML page under /api: its 304 carries its 200's document headers (${h304.status}, ${h304.headers.get("x-frame-options")})`);
       await new Promise((r) => srv.close(r));
     }
     const { cdnBeaconAllowed, edgeCacheable, withoutBeacon, contentSecurityPolicy } = await import("../src/security-headers.js");
-    ok(!cdnBeaconAllowed("/", "SE") && !cdnBeaconAllowed("/", "CH") && cdnBeaconAllowed("/", "US") && cdnBeaconAllowed("/", "") && !cdnBeaconAllowed("/credits/low-balance/off", "US"), "cdnBeaconAllowed reads the region and the path");
+    ok(!cdnBeaconAllowed("/", "SE") && !cdnBeaconAllowed("/", "CH") && cdnBeaconAllowed("/", "US") && !cdnBeaconAllowed("/", "") && !cdnBeaconAllowed("/", "XX") && !cdnBeaconAllowed("/credits/low-balance/off", "US"), "cdnBeaconAllowed (switch on) reads the region and the path; an unknown country is not served");
+    // Switch off (unset, or a value that is not a site token): no policy names
+    // the beacon, on a cached page, an uncached one, or for any country.
+    {
+      const { default: express } = await import("express");
+      const { securityHeaders } = await import("../src/security-headers.js");
+      const app = express();
+      app.use(securityHeaders());
+      app.get("/cached", (_q, r) => { r.set("Cache-Control", "public, max-age=60"); r.type("html").send("<!doctype html><title>t</title>"); });
+      app.get("/uncached", (_q, r) => { r.set("Cache-Control", "no-store"); r.type("html").send("<!doctype html><title>t</title>"); });
+      const srv = app.listen(0, "127.0.0.1");
+      await new Promise((r) => srv.once("listening", r));
+      const at = `http://127.0.0.1:${srv.address().port}`;
+      const read = async (p, cc) => { const r = await fetch(`${at}${p}`, { headers: { "cf-ipcountry": cc } }); await r.arrayBuffer(); return r; };
+      for (const [label, value] of [["unset", undefined], ["malformed", "not-a-token"], ["too long", "a".repeat(80)], ["with markup", '0123456789abcdef0123456789abcdef"><script>']]) {
+        if (value === undefined) delete process.env.CF_WEB_ANALYTICS_TOKEN; else process.env.CF_WEB_ANALYTICS_TOKEN = value;
+        for (const p of ["/cached", "/uncached"]) {
+          const r = await read(p, "US");
+          ok(r.status === 200 && csp(r) && !beacon(r), `switch ${label}: ${p}, US: no beacon host (${label === "unset" ? "control state" : "a malformed token is off"})`);
+        }
+        ok(!cdnBeaconAllowed("/", "US"), `switch ${label}: cdnBeaconAllowed is false`);
+      }
+      process.env.CF_WEB_ANALYTICS_TOKEN = RUM_TOKEN;
+      const on = await read("/uncached", "US");
+      ok(beacon(on), "control: the same in-process app names the beacon once a site token is set");
+      delete process.env.CF_WEB_ANALYTICS_TOKEN;
+      await new Promise((r) => srv.close(r));
+    }
     const head = (h) => ({ getHeader: (n) => h[n] });
     ok(edgeCacheable(head({ "cache-control": "public, max-age=300" })) && edgeCacheable(head({})) && !edgeCacheable(head({ "cache-control": "no-store" })) && !edgeCacheable(head({ "cache-control": "private, max-age=0" }))
       && !edgeCacheable(head({ "cache-control": "public", "cdn-cache-control": "no-store" })) && !edgeCacheable(head({}), [200, { "Cache-Control": "no-store" }]), "edgeCacheable: public or unset is cacheable; no-store or private (in either header, or in writeHead's own headers) is not");

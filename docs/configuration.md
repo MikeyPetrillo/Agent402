@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1345 variables in 132 groups.
+1346 variables in 132 groups.
 
 ## Contents
 
@@ -1886,6 +1886,7 @@ holds it.
 | `BUYER_REFUSAL_WINDOW_MS` | Buyer refusal window, in milliseconds. |  | `src/tool-failure-monitor.js` |
 | `CERTSPOTTER_API_KEY` | Key for the second Certificate Transparency search behind cert-transparency (a credential, set on the host); unset, that leg is off and the first search answers alone. Its reads are held to 100 an hour per process. |  | `src/tools/network-kit2.js` |
 | `CF_IP_RANGES_EXTRA` | Cf IP ranges extra. |  | `src/cdn-client-ip.js` |
+| `CF_WEB_ANALYTICS_TOKEN` | Site token of the CDN's cookieless page-speed beacon; set, pages load it for visitors outside the EU, the EEA, the UK and Switzerland (unset or malformed: off). |  | `src/cdn-rum.js`, `src/changelog.js` |
 | `CHAIN_SELLER_VIEW_MEMO_MAX` | Chain seller view memo maximum. |  | `src/server.js` |
 | `CHAIN_SELLER_VIEW_MEMO_MAX_MB` | Chain seller view memo maximum MB. |  | `src/server.js` |
 | `CHALLENGE_VARIABLE_MAX_BYTES` | Challenge variable maximum bytes. |  | `src/payments.js` |

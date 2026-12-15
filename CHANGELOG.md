@@ -9,6 +9,13 @@ Older releases, v2.11.0 and earlier, are in
 
 ## v2.28.5 - 2026-12-15
 
+### 2026-12-15 (Page speed)
+Site:
+- On a server that sets `CF_WEB_ANALYTICS_TOKEN`, pages load the CDN's
+  cookieless page-speed beacon for visitors outside the EU, the EEA, the UK and
+  Switzerland, never on a private-link page, and /privacy describes it. Unset,
+  no page loads it and no page's content security policy names its hosts.
+
 ### 2026-12-15 (Reply watch keeps less)
 Operations:
 - On a server that sets `X_REPLY_WATCH=on`, the reply watch keeps no reply text

@@ -787,6 +787,11 @@ overall limit; a stream it cuts ends with a `stream_time_limit` frame and is cha
 (`src/stream-cap-cut.js`: the delivered usage is the usage frame's cost, else the prompt plus the delivered answer text at the
 cost table's rate, `deliveredUsageEstimateUsd`; credits, upto and a card capture take it, a card at least its minimum; any other
 rail books the rest owed, on the held row of a settle-first resend too; with neither figure the call is charged as signed, never zero).
+`CF_WEB_ANALYTICS_TOKEN` (`src/cdn-rum.js`; a site token, anything else is off) serves the CDN's cookieless page-speed beacon
+through a first-party loader (`assets/js/cdn-rum-loader.js`) that loads it only when the never-cached `/api/consent-region`
+answer names a country outside the asked-first region (and no European time zone, Global Privacy Control or stored "No
+thanks"); pages stay the same for every country, so the CDN may keep them; never on a bearer-link or operator page. Unset,
+no loader, no beacon host in any policy and no /privacy sentence. The edge's automatic injection stays off: it would reach Europe.
 `SPONSORED_LISTINGS=on` (`src/sponsored-switch.js`) turns sponsored listings on; unset, no surface adds an ad row and no
 copy mentions ads; `SPONSORED_LISTINGS_FILE` (unset = memory) holds the campaign document on a build with no state database.
 `SPONSORED_ADDRESS_DAILY_MAX` (default 3; `src/sponsored-listing.js`) is how many sponsored first calls one client address takes

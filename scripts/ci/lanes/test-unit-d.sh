@@ -100,6 +100,8 @@ t node scripts/test-reports-prefill.js
 t node scripts/test-guide-site-links.js
 # Page analytics in a DOM: one consent decision, nothing loads in Europe before Allow (time zone or the CDN country), PostHog in memory, equal buttons, GPC loads nothing, the footer reopens the choice
 t node scripts/test-analytics-privacy.js
+# The page-speed beacon: its token switch, the loader only outside the asked-first region, never on a bearer page, /privacy reads the switch
+t node scripts/test-cdn-rum.js
 # Age, self-hosted fonts, analytics off-switches, recurring-mail stop links, renewal terms after purchase, the copyright agent
 t node scripts/test-compliance-surfaces.js
 t node scripts/test-chain-page-cache.js

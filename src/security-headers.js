@@ -11,7 +11,7 @@
 // off Content-Type as the head is written), so a page added under /api later
 // is covered without anyone remembering this rule.
 import { BEARER_PAGE_PATH } from "./bearer-paths.js";
-import { consentRegionFor } from "./consent-region.js";
+import { cdnRumOn, cdnRumServedTo } from "./cdn-rum.js";
 import { hashMarkedStyles, withStyleSources } from "./style-hash.js";
 
 const DOCUMENT_HEADERS_SKIP = /^\/(api|v1|mcp)(\/|$)/;
@@ -62,12 +62,17 @@ function revalidatedType(res, headArgs) {
 function answerIsHtml(res, headArgs) {
   return headIsHtml(res, headArgs) || HTML_TYPE_RE.test(revalidatedType(res, headArgs));
 }
-// Whether a policy naming the beacon must lose it: on a document the CDN may
-// keep, and on a 304 of one. A 304 whose type was never known is read as a
-// page (nothing in src answers one by hand today); the strip only narrows it.
-function beaconStripApplies(res, headArgs) {
-  if (headStatus(res, headArgs) === 304 && !revalidatedType(res, headArgs)) return edgeCacheable(res, headArgs);
-  return answerIsHtml(res, headArgs) && edgeCacheable(res, headArgs);
+// Whether a policy naming the beacon must lose it for this visitor: on a
+// document the CDN does not keep (and on a 304 of one), when the visitor's
+// country is not one the beacon is served to. A document the CDN may keep is
+// handed to every visitor whatever country filled it, so its policy names the
+// beacon for everyone while the switch is on, and the loader decides in the
+// browser (src/cdn-rum.js). A 304 whose type was never known is read as a page
+// (nothing in src answers one by hand today); the strip only narrows it.
+function beaconStripApplies(res, headArgs, country) {
+  if (cdnRumServedTo(country)) return false;
+  if (headStatus(res, headArgs) === 304 && !revalidatedType(res, headArgs)) return !edgeCacheable(res, headArgs);
+  return answerIsHtml(res, headArgs) && !edgeCacheable(res, headArgs);
 }
 function headIsHtml(res, headArgs) {
   if (HTML_TYPE_RE.test(String(res.getHeader("content-type") || ""))) return true;
@@ -124,10 +129,12 @@ export const LIVE_CONNECT_HOST = "https://live.agent402.tools";
 // that address, which is this origin unless the page was opened at another
 // of the server's hostnames. Named when it is an https origin.
 const printedOrigin = () => { try { const u = new URL(process.env.BASE_URL || ""); return u.protocol === "https:" ? [u.origin] : []; } catch { return []; } };
-// The CDN's cookieless page-speed beacon (its web analytics, injected at the
-// edge): the script's one host, and the one host it posts its timings to. The
-// connect host is named on its own so the policy states it whatever else
-// connect-src allows (scripts/test-security-headers.js pins both).
+// The CDN's cookieless page-speed beacon (its web analytics, served by our own
+// loader while CF_WEB_ANALYTICS_TOKEN holds a site token, src/cdn-rum.js): the
+// script's one host, and the one host it posts its timings to. The connect
+// host is named on its own so the policy states it whatever else connect-src
+// allows (scripts/test-security-headers.js pins both). Switch off, no policy
+// names either.
 export const CDN_RUM_SCRIPT_HOST = "https://static.cloudflareinsights.com";
 export const CDN_RUM_CONNECT_HOST = "https://cloudflareinsights.com";
 const GA_LOADER_MARK = "/js/ga-loader.js";
@@ -227,23 +234,24 @@ export function securityHeaders() {
     const api = isApiPath(req.path);
     // The path as the app saw it: a mounted router rewrites req.url before the head is written.
     const entryPath = String(req.path || "");
+    const country = countryOf(req);
     trackRemovedType(res);
     const writeHead = res.writeHead;
     res.writeHead = function (...args) {
       if (api) {
-        if (answerIsHtml(res, args)) setDocumentHeaders(res);
+        if (answerIsHtml(res, args)) setDocumentHeaders(res, req);
         else if (!res.getHeader("content-security-policy") && !headIsInert(res, args)) res.setHeader("Content-Security-Policy", SANDBOX_CSP);
       }
       setCrossOriginHeaders(entryPath, res, args);
       // A page the CDN may keep in its cache is handed to every visitor from
       // there, whatever country the request that filled it came from, so its
-      // policy names no beacon host for anyone (edgeCacheable below). Only a
-      // page the CDN does not keep follows the country rule. A 304 is decided
-      // as the 200 it revalidates (beaconStripApplies), never by the
-      // Content-Type it no longer carries.
+      // policy names the beacon for everyone while the switch is on (the
+      // loader decides in the browser). A page the CDN does not keep follows
+      // the country rule here too. A 304 is decided as the 200 it revalidates
+      // (beaconStripApplies), never by the Content-Type it no longer carries.
       {
         const policy = res.getHeader("content-security-policy");
-        if (typeof policy === "string" && namesBeacon(policy) && beaconStripApplies(res, args)) res.setHeader("Content-Security-Policy", withoutBeacon(policy));
+        if (typeof policy === "string" && namesBeacon(policy) && beaconStripApplies(res, args, country)) res.setHeader("Content-Security-Policy", withoutBeacon(policy));
       }
       const sources = res[STYLE_SOURCES];
       if (sources) {
@@ -263,7 +271,7 @@ export function securityHeaders() {
       return writeHead.apply(this, args);
     };
     if (api) return next();
-    setDocumentHeaders(res);
+    setDocumentHeaders(res, req);
     next();
   };
 }
@@ -294,34 +302,35 @@ function setCrossOriginHeaders(path, res, args) {
 // The per-answer list of stylesheet hashes, read once as the head is written.
 const STYLE_SOURCES = Symbol("styleSources");
 const STYLE_MARK_PROBE = "data-own-style=";
-function setDocumentHeaders(res) {
+function setDocumentHeaders(res, req = res.req) {
   res.setHeader("X-Frame-Options", "SAMEORIGIN");
   // Disable browser features we never use — defense-in-depth against any future
   // XSS or third-party script accidentally probing for them.
   res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()");
   res.setHeader("X-Permitted-Cross-Domain-Policies", "none");
-  res.setHeader("Content-Security-Policy", contentSecurityPolicy({ rum: beaconAllowedFor(res.req) }));
+  res.setHeader("Content-Security-Policy", contentSecurityPolicy({ rum: beaconAllowedFor(req) }));
 }
-// The CDN's page-speed beacon is allowed on every page but a bearer-link page
-// or an operator page (BEARER_PAGE_PATH): the beacon reports the page's URL,
-// and those URLs are credentials, so there the policy names no outside host.
-// Nor is it allowed for a visitor the CDN places in a region whose visitors
-// are asked before any analytics loads (src/consent-region.js: the EU, the
-// EEA, the UK, Switzerland, and a country the CDN could not name): there the
-// policy names no beacon host, so the browser never loads the script the CDN
-// adds or sends it a timing (the /privacy sentence on page speed). A request
-// with no country header (no CDN in front) is read by its path alone. A page
-// the CDN may cache names no beacon host for anyone (edgeCacheable), so this
-// rule decides only for pages the CDN does not keep.
+// The CDN's page-speed beacon is allowed only while its switch is on
+// (cdnRumOn, src/cdn-rum.js), and then on every page but a bearer-link page or
+// an operator page (BEARER_PAGE_PATH): the beacon reports the page's URL, and
+// those URLs are credentials, so there the policy names no outside host. On a
+// page the CDN does not keep, the policy also names no beacon host for a
+// visitor the beacon is not served to (cdnRumServedTo: a country in the region
+// whose visitors are asked before any analytics loads, a country the CDN could
+// not name, or no country at all), decided as the head is written
+// (beaconStripApplies). cdnBeaconAllowed is that whole rule for one request.
 export function cdnBeaconAllowed(path, country = "") {
-  return !BEARER_PAGE_PATH.test(String(path || "")) && !consentRegionFor(country).asksFirst;
+  return cdnRumOn() && !BEARER_PAGE_PATH.test(String(path || "")) && cdnRumServedTo(country);
 }
+// The page policy's base: the switch and the path. The country is applied as
+// the head is written, where the cache decision is known.
+const beaconPolicyFor = (path) => cdnRumOn() && !BEARER_PAGE_PATH.test(String(path || ""));
 // Whether the CDN may keep this answer: true unless its Cache-Control says
 // no-store or private, or its CDN-Cache-Control (RFC 9213, read by the CDN)
 // or Cloudflare-CDN-Cache-Control says no-store, private or no-cache. An
 // answer with no Cache-Control counts as cacheable (a cache rule at the edge
-// may keep it), so the beacon is named only where the answer itself keeps it
-// out of every shared cache.
+// may keep it), so the policy is narrowed by country only where the answer
+// itself keeps it out of every shared cache.
 const HEAD_NAMES = ["cache-control", "cdn-cache-control", "cloudflare-cdn-cache-control"];
 function headValue(res, args, name) {
   for (const a of args) {
@@ -361,7 +370,7 @@ function countryOf(req) {
   const v = req?.headers?.["cf-ipcountry"];
   return typeof v === "string" ? v.slice(0, 8) : "";
 }
-const beaconAllowedFor = (req) => cdnBeaconAllowed(req?.path, countryOf(req));
+const beaconAllowedFor = (req) => beaconPolicyFor(req?.path);
 export function contentSecurityPolicy({ analytics = false, rum = true } = {}) {
   const scripts = ["'self'", ...(rum ? [CDN_RUM_SCRIPT_HOST] : []), ...(analytics ? [GA_SCRIPT_HOST] : [])].join(" ");
   const connects = ["'self'", ...printedOrigin(), LIVE_CONNECT_HOST, ...(rum ? [CDN_RUM_CONNECT_HOST] : []), ...(analytics ? GA_CONNECT_HOSTS : [])].join(" ");
@@ -388,8 +397,9 @@ export function contentSecurityPolicy({ analytics = false, rum = true } = {}) {
     // /company contact form opens the visitor's email app). Card checkout is
     // a redirect, never a form post to another origin.
     // scripts/test-csp-form-action.js keeps every form in the tree inside it.
-    // The CDN's page-speed beacon adds its script host to script-src and its
-    // collection host to connect-src (CDN_RUM_*), nothing wider.
+    // The CDN's page-speed beacon (on only with its site token, src/cdn-rum.js)
+    // adds its script host to script-src and its collection host to
+    // connect-src (CDN_RUM_*), nothing wider.
     // connect-src names the hosts the pages read (2026-12-12): this origin,
     // the live view's service, the beacon's host and, with the analytics
     // loader, its report hosts; no other host (scripts/test-csp-violations.js

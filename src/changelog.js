@@ -104,6 +104,13 @@ const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
     date: "2026-12-15",
+    title: "Page speed",
+    items: [
+      "Site: On a server that sets `CF_WEB_ANALYTICS_TOKEN`, pages load the CDN's cookieless page-speed beacon for visitors outside the EU, the EEA, the UK and Switzerland, never on a private-link page, and /privacy describes it. Unset, no page loads it and no page's content security policy names its hosts.",
+    ],
+  },
+  {
+    date: "2026-12-15",
     title: "Reply watch keeps less",
     items: [
       "Operations: On a server that sets `X_REPLY_WATCH=on`, the reply watch keeps no reply text or author, and prunes its records every hour.",
