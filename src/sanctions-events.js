@@ -167,37 +167,52 @@ export async function __dropSanctionsJournalHoldsForTests() {
 export async function __sanctionsJournalEntriesForTests() { return (await journal().entries()).filter((e) => e?.kind === "sanctions-row"); }
 function keep(row, { onDisk = true } = {}) {
   let m = meta.get(row.id);
-  if (!m) { m = { v: 0, onDisk, ids: [] }; meta.set(row.id, m); }
+  if (!m) { m = { v: 0, onDisk, ids: [], landedV: 0, inflight: false, queued: false }; meta.set(row.id, m); }
   m.v++;
+  journalCopy(row, m);
+  markDirty(row);
+}
+// One copy of `row` (as it is now, version m.v) into the journal. A shared
+// journal answers later: while this row's last copy has not been answered, a
+// change does not add one more copy; it rides on the next one, added when
+// that answer lands (the row as it is then, holding every change since), so a
+// burst of changes faster than the shared journal answers keeps at most two
+// copies of a row (one durable, one on its way), never one per change.
+function journalCopy(row, m) {
+  if (m.inflight) { m.queued = true; return; }
   let id = null, j = null;
   try { j = journal(); id = j.add("sanctions-row", JSON.parse(JSON.stringify(row)), { pending: true }); } catch { id = null; }
-  if (id == null) console.error(`[sanctions-events] a change to ${row.id} could not be kept in the journal; it is held in memory until written`);
-  else {
-    const v = m.v;
-    m.ids.push({ id, v, j });
-    // The journal holds the newest copy of each row only: once this copy is
-    // durable, the older ones are removed (the replay takes maxima, so the
-    // newest copy covers them). The journal is bounded by rows, not attempts.
-    const dropOlder = () => {
-      const older = m.ids.filter((x) => x.v < v);
-      m.ids = m.ids.filter((x) => x.v >= v);
-      for (const x of older) { try { Promise.resolve(x.j.remove(x.id)).catch(() => {}); } catch { /* replayed again: idempotent */ } }
-    };
-    // A local journal wrote the line already; a shared one says when it is durable.
-    if (j.kind !== "redis") dropOlder();
-    else {
-      const ack = Promise.resolve(j.durable(id)).then((where) => { if (where) dropOlder(); }, () => {});
-      acksInFlight.add(ack);
-      ack.finally(() => acksInFlight.delete(ack));
-    }
-  }
-  markDirty(row);
+  if (id == null) { console.error(`[sanctions-events] a change to ${row.id} could not be kept in the journal; it is held in memory until written`); return; }
+  const v = m.v;
+  m.ids.push({ id, v, j });
+  // The journal holds the newest copy of each row only: once this copy is
+  // durable, the older ones are removed (the replay takes maxima, so the
+  // newest copy covers them). The journal is bounded by rows, not attempts.
+  const dropOlder = () => {
+    const older = m.ids.filter((x) => x.v < v);
+    m.ids = m.ids.filter((x) => x.v >= v);
+    for (const x of older) { try { Promise.resolve(x.j.remove(x.id)).catch(() => {}); } catch { /* replayed again: idempotent */ } }
+  };
+  // A local journal wrote the line already; a shared one says when it is durable.
+  if (j.kind !== "redis") { dropOlder(); return; }
+  m.inflight = true;
+  const ack = Promise.resolve(j.durable(id)).then((where) => { if (where) dropOlder(); }, () => {}).then(() => {
+    m.inflight = false;
+    if (!m.queued) return;
+    m.queued = false;
+    // The changes since this copy, in one newer copy: not when a write has
+    // covered them already, or the row's state here was reset (tests).
+    if (meta.get(row.id) === m && m.landedV < m.v) journalCopy(row, m);
+  });
+  acksInFlight.add(ack);
+  ack.finally(() => acksInFlight.delete(ack));
 }
 /** The write of version `v` of `row` committed: drop the journal entries it covers. */
 function landed(row, v) {
   const m = meta.get(row.id);
   if (!m) return;
   m.onDisk = true;
+  if (v > m.landedV) m.landedV = v;
   const done = m.ids.filter((x) => x.v <= v);
   m.ids = m.ids.filter((x) => x.v > v);
   for (const x of done) { try { Promise.resolve(x.j.remove(x.id)).catch(() => {}); } catch { /* replayed again: the merge is idempotent */ } }
