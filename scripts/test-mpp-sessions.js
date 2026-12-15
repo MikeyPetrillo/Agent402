@@ -1644,6 +1644,33 @@ await test("a record a late hold marked running is the hold's to decide: a give-
   await s.app.close();
 });
 
+await test("a hold written after half the stale age marks its record running before its call runs; a quicker one does not need to", async () => {
+  const f = faultyStore(freshStore());
+  const s = await scene({ store: f.store, envOver: { MPP_SESSION_HOLD_STALE_SECONDS: "1", MPP_SESSION_SETTLE_MIN_USD: "5" }, app: { slowMs: 1500 } });
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = a.payload.channelId;
+  await waitUntil(async () => (await acceptsOf(f.store, id)).length === 0, { deadlineMs: 15_000 });
+  let release;
+  f.faults.holdGate = new Promise((r) => { release = r; });
+  const slow = s.buyer.pay(`${s.app.base}/api/slow`);
+  await waitUntil(async () => (await acceptsOf(f.store, id)).length === 1, { deadlineMs: 15_000 });
+  await new Promise((r) => setTimeout(r, 600));
+  release();
+  await waitUntil(() => s.app.served.length === 2, { deadlineMs: 15_000 });
+  const [rec] = await acceptsOf(f.store, id);
+  assert.ok(rec && rec.running > 0, "marked running before the route ran");
+  assert.equal((await slow).res.status, 200);
+  await waitUntil(async () => (await acceptsOf(f.store, id)).length === 0, { deadlineMs: 15_000 });
+  assert.equal((await channelOf(s, id)).spent, U(0.02), "charged once");
+  // CONTROL: an unstalled call runs without the mark.
+  const quick = s.buyer.pay(`${s.app.base}/api/slow`);
+  await waitUntil(() => s.app.served.length === 3, { deadlineMs: 15_000 });
+  const [q] = await acceptsOf(f.store, id);
+  assert.ok(q && !(q.running > 0));
+  assert.equal((await quick).res.status, 200);
+  await s.app.close();
+});
+
 await test("a process that stalls past the stale age between the acceptance and its hold: the sweep gives it back, and the stalled call runs nothing and charges nothing", async () => {
   const f = faultyStore(freshStore());
   const s = await scene({ store: f.store, envOver: { MPP_SESSION_HOLD_STALE_SECONDS: "1", MPP_SESSION_SETTLE_MIN_USD: "5" } });
