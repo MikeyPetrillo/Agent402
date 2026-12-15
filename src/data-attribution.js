@@ -107,8 +107,12 @@ export const BLS_ATTRIBUTION = "Source: U.S. Bureau of Labor Statistics (https:/
 export const NYFED_ATTRIBUTION = "Source: Federal Reserve Bank of New York (https://www.newyorkfed.org).";
 export const BLS_SOURCE_SENTENCE = "Source: U.S. Bureau of Labor Statistics.";
 export const NYFED_SOURCE_SENTENCE = "Source: Federal Reserve Bank of New York. Agent402 is not affiliated with the New York Fed.";
-export const CAMS_ATTRIBUTION = "Contains modified Copernicus Atmosphere Monitoring Service information (CAMS ENSEMBLE data provider).";
-export const C3S_ATTRIBUTION = "Contains modified Copernicus Climate Change Service information.";
+// The Copernicus licence (clause 5.1.2) words the notice for modified products
+// as "Contains modified Copernicus <service> information [Year]": the year is
+// the one the data is served in, read when this module loads (each deploy).
+export const COPERNICUS_YEAR = new Date().getUTCFullYear();
+export const CAMS_ATTRIBUTION = `Contains modified Copernicus Atmosphere Monitoring Service information ${COPERNICUS_YEAR} (CAMS ENSEMBLE data provider).`;
+export const C3S_ATTRIBUTION = `Contains modified Copernicus Climate Change Service information ${COPERNICUS_YEAR}.`;
 // CMIP6 climate model output behind Open-Meteo's Climate API (CC BY 4.0;
 // open-meteo.com/en/docs/climate-api asks for "a clear attribution to the
 // CMIP6 program as well as a reference to Open-Meteo", and the CMIP6 terms of
@@ -123,7 +127,7 @@ export const CMIP6_CREDIT = "Climate model data from the CMIP6 program of the Wo
 // Copernicus data is free and open, commercial reuse included, with the
 // credit "Contains modified Copernicus ... information" where it is processed
 // and the clause 5.1.3 disclaimer (COPERNICUS_DISCLAIMER below).
-export const CEMS_ATTRIBUTION = "Contains modified Copernicus Emergency Management Service information (GloFAS).";
+export const CEMS_ATTRIBUTION = `Contains modified Copernicus Emergency Management Service information ${COPERNICUS_YEAR} (GloFAS).`;
 // The marine API docs (open-meteo.com/en/docs/marine-weather-api) ask every
 // user to credit the providers of the models they use: Meteo-France's MFWAM,
 // SMOC and sea temperature ("generated using E.U. Copernicus Marine Service
@@ -170,7 +174,7 @@ export const ECMWF_CREDIT = "This service is based on data and products of the E
 export const MARINE_CREDIT = "Wave data from Meteo-France MFWAM, SMOC and sea surface temperature (generated using E.U. Copernicus Marine Service Information), ECMWF WAM, NOAA NCEP GFS Wave and DWD EWAM and GWAM. " + COPERNICUS_DISCLAIMER;
 export const DEM_CREDIT = `${DEM_LICENCE_LINE} ${COPERNICUS_DISCLAIMER}`;
 /** Both Copernicus services in one sentence, for a description whose tool serves both. */
-export const CAMS_C3S_ATTRIBUTION = "Contains modified Copernicus CAMS and C3S information.";
+export const CAMS_C3S_ATTRIBUTION = `Contains modified Copernicus CAMS and C3S information ${COPERNICUS_YEAR}.`;
 
 // Open data credited on the answers it serves (answer fields only: a tool's
 // catalog text and its listing are unchanged).
