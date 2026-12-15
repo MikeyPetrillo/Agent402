@@ -51,7 +51,7 @@ const rejectsRefusal = async (fn) => { try { await fn(); return false; } catch (
 // detail could leak from, each with the exact count per call and the reason.
 const WRITERS_WITHOUT_STATE = {
   "src/private-file.js": { why: "the helper itself", any: true },
-  "src/x402-index.js": { why: "the crawled index cache: public seller listings, no buyer or payment detail", writeFileSync: 1, rename: 1, open: 1 },
+  "src/x402-index.js": { why: "the crawled index cache: public seller listings, no buyer or payment detail (its NDJSON and legacy JSON files each written to a temp path and renamed over)", writeFileSync: 1, rename: 2, open: 1 },
   "src/tweet-queue.js": { why: "the queue's lock file (a token, a pid, a time: written aside, hard-linked into place, a stale one renamed away) and the directory fsync; the state file goes through the helper", writeFileSync: 2, linkSync: 2, renameSync: 1, openSync: 1 },
   "src/file-index-lock.js": { why: "an index's lock file (a token, a pid, a time: created exclusive and private through the helper, a stale one renamed away, a live one moved by mistake linked back); the index itself goes through the helper", renameSync: 1, linkSync: 1 },
   "src/crawl-parse-child.js": { why: "/proc/self/oom_score_adj", writeFileSync: 1 },
