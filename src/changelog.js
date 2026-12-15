@@ -683,7 +683,7 @@ const ENTRIES = [
     title: "Advertise in tool search, on /sell",
     shownWhen: sponsoredListingsEnabled,
     items: [
-      "Site: On a server that sets `SPONSORED_LISTINGS=on`, /sell carries one line on advertising in tool search, with the contact address and a link to /advertising-terms; off, /sell says nothing about ads.",
+      "Site: On a server that sets `SPONSORED_LISTINGS=on`, /sell carries one line on advertising a tool sold through Agent402 in tool search, with the contact address and a link to /advertising-terms, and its answer on how Agent402 makes money names sponsored listings; off, /sell says nothing about ads.",
     ],
   },
   {
