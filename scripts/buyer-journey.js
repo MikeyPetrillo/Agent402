@@ -131,9 +131,10 @@ export function mppSnippetOf(blocks) {
   return { code, methods: [...new Set(methods)] };
 }
 
-/** /recipes: each task with the tool page it links, in page order. */
+/** /recipes: each task with the tool page it links, in page order. The link
+ *  may sit inside wrapper tags of the page's list style (a span), up to three. */
 export function recipesOf(html) {
-  return [...String(html || "").matchAll(/<h2\b[^>]*>([^<]+)<\/h2>\s*<p\b[^>]*><a href="\/tools\/([a-z0-9-]+)"/g)].map((m) => ({ task: decodeEntities(m[1]).trim(), slug: m[2] }));
+  return [...String(html || "").matchAll(/<h2\b[^>]*>([^<]+)<\/h2>\s*<p\b[^>]*>\s*(?:<(?!a\b)[a-z]+\b[^>]*>\s*){0,3}<a href="\/tools\/([a-z0-9-]+)"/g)].map((m) => ({ task: decodeEntities(m[1]).trim(), slug: m[2] }));
 }
 
 /** The /api/find examples a page prints (placeholders left out). */
