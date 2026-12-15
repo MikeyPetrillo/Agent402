@@ -54,5 +54,7 @@ t node scripts/test-catalog-changes.js
 t node scripts/test-bazaar-listing-parity.js
 # A published package whose shipped files changed since the merge base with main has a new version (git diff only, no registry; needs the full-depth checkout above)
 t node scripts/test-package-version-bump.js
+# A large replay answer's reference never reaches the base build as a body: the base build's own middleware reads a store this tree wrote (needs the full-depth checkout above)
+t node scripts/test-idempotency-large-rollback.js
 # Bing sitemap registration script: lists then submits only the missing feeds (stubbed, offline)
 t node scripts/test-submit-sitemaps.js

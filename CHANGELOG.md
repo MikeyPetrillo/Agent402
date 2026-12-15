@@ -682,10 +682,12 @@ Payments:
   withheld, and the boot log names it.
 Operations:
 - `JOB_LARGE_RESULT_BUDGET_MB` (default 1024) bounds the memory those large
-  results take in one process: each run reserves what its own input can make
-  (an image asking for `upscale`, the resampled size), and a run that would
-  pass it is refused before payment with Retry-After. On the state database
-  such a record is written and read under the large-row limit for its size.
+  results take in one process: each run reserves three times what its own
+  input can make (an image asking for `upscale`, the resampled size), the
+  copies a finished result holds in memory while it is stored, and a run that
+  would pass it is refused before payment with Retry-After. On the state
+  database such a record is written and read under the large-row limit for
+  its size.
 - The 402 Index sync also cleans up our listings there: a listing whose
   description states a chain count gets the catalog's own description, and
   listings of retired routes and of routes no longer listed are removed

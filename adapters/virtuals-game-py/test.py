@@ -1193,5 +1193,64 @@ ok(_answer_of(_BinResp("application/json", b'{"a": 1}')) == {"a": 1} and _answer
    "a JSON answer, or one with no content type, is the parsed JSON")
 ok(_answer_of(_BinResp("text/plain; charset=utf-8", b'{"t": 1}')) == {"t": 1}, "JSON labeled as text/plain is the parsed JSON")
 
+# A non-JSON answer is read under agent402-client's 96 MB: a declared size past
+# it is refused unread, a streamed body stops being read as it passes it, and
+# an answer under it arrives whole.
+import agent402_worker_functions as _bound_mod  # noqa: E402
+ok(_bound_mod._MAX_ANSWER_BYTES == 96 * 1024 * 1024, "the answer ceiling is agent402-client's 96 MB")
+
+
+class _StreamResp:
+    def __init__(self, ctype, chunk, count, declared=None):
+        self.headers = {"Content-Type": ctype, **({"Content-Length": str(declared)} if declared is not None else {})}
+        self._content_consumed = False
+        self._chunk, self._count, self.pulled, self.closed = chunk, count, 0, False
+
+    def iter_content(self, chunk_size=1):
+        for _ in range(self._count):
+            self.pulled += len(self._chunk)
+            yield self._chunk
+
+    def close(self):
+        self.closed = True
+
+    @property
+    def content(self):
+        # As requests reads it: the whole stream, however long.
+        self._content_consumed = True
+        return b"".join(self.iter_content())
+
+    def json(self):
+        raise ValueError("not JSON")
+
+
+_saved_max = _bound_mod._MAX_ANSWER_BYTES
+_bound_mod._MAX_ANSWER_BYTES = 1000
+try:
+    _endless = _StreamResp("video/mp4", b"x" * 100, 10_000)
+    try:
+        _answer_of(_endless)
+        _e1 = None
+    except _bound_mod.ResponseTooLarge as e:
+        _e1 = e
+    ok(_e1 is not None and _e1.code == "RESPONSE_TOO_LARGE" and _endless.pulled <= 1100 and _endless.closed, f"a streamed answer is refused as it passes the ceiling ({_endless.pulled} bytes read)")
+    _declared = _StreamResp("video/mp4", b"x" * 10, 1, declared=1001)
+    try:
+        _answer_of(_declared)
+        _e2 = None
+    except _bound_mod.ResponseTooLarge as e:
+        _e2 = e
+    ok(_e2 is not None and _declared.pulled == 0, "an answer declared past the ceiling is refused unread")
+    _under = _answer_of(_StreamResp("application/zip", b"z" * 100, 9))
+    ok(_under.get("size") == 900 and _b64_bin.b64decode(_under["data"]) == b"z" * 900, "control: a streamed answer under the ceiling arrives whole")
+    try:
+        _answer_of(_BinResp("application/zip", b"q" * 1001))
+        _e3 = None
+    except _bound_mod.ResponseTooLarge as e:
+        _e3 = e
+    ok(_e3 is not None, "a read body past the ceiling is refused too")
+finally:
+    _bound_mod._MAX_ANSWER_BYTES = _saved_max
+
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

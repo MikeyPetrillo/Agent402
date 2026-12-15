@@ -25,6 +25,24 @@
 // (JOB_LARGE_RESULT_BUDGET_MB, default 1024) before its job is made; a run
 // that finds it spent is refused before any payment, with Retry-After. The
 // record's ceiling is always the route's worst case, whatever was reserved.
+//
+// A finished answer is in memory more than once while it is stored: the
+// loopback's text, the parsed payload the record holds, the string its size
+// is measured from and the string the row is written from (src/async-jobs.js,
+// src/mcp-tasks.js putRow). Measured: a 91 MB record (an x4 upscale) took
+// 364 MB of heap at its peak (4x); the text is unreachable once parsed, so
+// three copies are live at once. So a run reserves JOB_RESULT_HEAP_MULTIPLE
+// times its record, and the budget bounds the heap those copies take.
+//
+// The arithmetic against the heap ceiling (NODE_OPTIONS
+// --max-old-space-size=6144): the steady heap measured 3.36 GB (3441 MB).
+// Large job results add at most the budget, 1024 MB, counted at three copies
+// per record; at the measured 4x peak that is 1024 * 4 / 3 = 1365 MB. The
+// replay store's large reads and writes add at most IDEM_LARGE_MEMORY_MAX_MB
+// (96 MB, src/idempotency-large.js) at three copies (the file's text, the
+// parsed answer, the response string): 288 MB. 3441 + 1365 + 288 = 5094 MB,
+// under 6144. Before (one copy reserved, a 256 MB replay bound): 3441 +
+// 4 * 1024 + 3 * 256 = 8305 MB, past it (scripts/test-job-result-ceiling.js).
 
 import { IMAGE_UPSCALE_MAX_SIDE } from "./tools/image-output-options.js";
 
@@ -79,6 +97,8 @@ export function producedNoun(slug) {
 }
 
 export const JOB_LARGE_RESULT_BUDGET_DEFAULT_MB = 1024;
+/** How many copies of a finished record the heap holds at once (above). */
+export const JOB_RESULT_HEAP_MULTIPLE = 3;
 const budgetBytes = () => {
   const mb = Number(process.env.JOB_LARGE_RESULT_BUDGET_MB);
   return (Number.isFinite(mb) && mb > 0 ? mb : JOB_LARGE_RESULT_BUDGET_DEFAULT_MB) * 1024 * 1024;
@@ -95,17 +115,20 @@ export function jobResultReserveBytes(slug, input = null) {
   }
   return JOB_ANSWER_MAX_BYTES[slug] + JOB_RECORD_ENVELOPE_BYTES;
 }
+/** What a run reserves from the budget: JOB_RESULT_HEAP_MULTIPLE copies of
+ *  the record its input can make (jobResultReserveBytes), or 0. */
+export const jobResultHeapBytes = (slug, input = null) => JOB_RESULT_HEAP_MULTIPLE * jobResultReserveBytes(slug, input);
 let reserved = 0;
 /**
  * Reserve the memory a run's answer may take before its job is made (from
- * its input: jobResultReserveBytes). A slug at the default size reserves
- * nothing (a no-op release). Answers a release function (call it once, when
+ * its input: jobResultHeapBytes, the copies the heap holds). A slug at the
+ * default size reserves nothing (a no-op release). Answers a release function (call it once, when
  * the run ends; a second call does nothing), or null when the budget cannot
  * hold this run now: refuse it before payment. One budget per process; the
  * first run is always admitted, so no run is refused for its size alone.
  */
 export function reserveJobResult(slug, input = null) {
-  const ceiling = jobResultReserveBytes(slug, input);
+  const ceiling = jobResultHeapBytes(slug, input);
   if (!ceiling) return () => {};
   if (reserved > 0 && reserved + ceiling > budgetBytes()) return null;
   reserved += ceiling;

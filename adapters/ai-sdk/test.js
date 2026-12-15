@@ -2,7 +2,7 @@
 // AGENT402_BASE_URL (defaults to http://localhost:3000). Tests the framework-
 // agnostic spec path only — the AI SDK-native wrapper is verified by the
 // peerDeps install path in consumers' projects.
-import { agent402ToolSpecs } from "./index.js";
+import { agent402ToolSpecs, MAX_ANSWER_BYTES } from "./index.js";
 
 const BASE = process.env.AGENT402_BASE_URL || "http://localhost:3000";
 let pass = 0;
@@ -73,6 +73,35 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m)
   ok(js?.a === 1, "a JSON answer is the parsed object");
   const txt = await call.execute({ slug: "txt", params: {} });
   ok(txt?.t === 1, "JSON labeled as text/plain is the parsed object");
+  // A non-JSON answer is read under MAX_ANSWER_BYTES (agent402-client's 96 MB):
+  // a stream past it stops being pulled as it passes, a declared size past it
+  // is not read at all, and an answer under it arrives whole.
+  {
+    const MB = 1024 * 1024;
+    const chunk = new Uint8Array(MB).fill(7);
+    let pulled = 0;
+    const stream = (chunks) => new ReadableStream({ pull(c) { if (chunks !== null && pulled >= chunks * MB) return c.close(); pulled += MB; c.enqueue(chunk); } });
+    const big = { endpoints: ["endless", "declared", "under"].map((slug) => ({ slug, path: `/api/${slug}`, method: "POST", price: "$0.001", computePayable: false })) };
+    let declaredRead = false;
+    const pf = async (url) => {
+      const p = new URL(String(url)).pathname;
+      if (p === "/api/endless") { pulled = 0; return new Response(stream(null), { status: 200, headers: { "content-type": "video/mp4" } }); }
+      if (p === "/api/declared") return new Response(new ReadableStream({ pull(c) { declaredRead = true; c.enqueue(chunk); c.close(); } }, { highWaterMark: 0 }), { status: 200, headers: { "content-type": "video/mp4", "content-length": String(MAX_ANSWER_BYTES + 1) } });
+      pulled = 0;
+      return new Response(stream(3), { status: 200, headers: { "content-type": "application/zip" } });
+    };
+    const fi = async () => new Response(JSON.stringify(big), { status: 200, headers: { "content-type": "application/json" } });
+    const c2 = Object.fromEntries(agent402ToolSpecs({ baseUrl: "https://big.test", fetchImpl: fi, fetch: pf, maxPerCallUsd: "off" }).map((s) => [s.name, s])).agent402_call;
+    ok(MAX_ANSWER_BYTES === 96 * MB, "the answer ceiling is agent402-client's 96 MB");
+    let e1 = null;
+    try { await c2.execute({ slug: "endless", params: {} }); } catch (e) { e1 = e; }
+    ok(e1?.code === "RESPONSE_TOO_LARGE" && pulled <= MAX_ANSWER_BYTES + 2 * MB, `an endless answer is refused as it passes the ceiling (${Math.round(pulled / MB)} MB pulled)`);
+    let e2 = null;
+    try { await c2.execute({ slug: "declared", params: {} }); } catch (e) { e2 = e; }
+    ok(e2?.code === "RESPONSE_TOO_LARGE" && !declaredRead, "an answer declared past the ceiling is refused unread");
+    const under = await c2.execute({ slug: "under", params: {} });
+    ok(under?.size === 3 * MB && Buffer.from(under.data, "base64").length === 3 * MB, "control: an answer under the ceiling arrives whole");
+  }
 }
 
 // 0b. Offline: the spending caps. With the x402Client the payment fetch

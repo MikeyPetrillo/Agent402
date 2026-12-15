@@ -52,6 +52,7 @@ import { loopbackFetch } from "./loopback-dispatcher.js";
 import { isTextualContentType } from "./answer-content-type.js";
 import { remapAppliesTo, presentedFailure } from "./cdn-status-remap.js";
 import { reserveJobResult, JOB_RESULT_BUSY_RETRY_SECONDS } from "./job-result-ceiling.js";
+import { jobReadBudget, readHold, jsonBytesOf, sendJson, sendReadBusy, JOB_READ_BUSY_RETRY_SECONDS } from "./job-read-budget.js";
 
 /** What a failed run's job says about the charge. The loopback answer is the
  *  source, read at the top level and under `details` (the Tempo gate's
@@ -169,7 +170,7 @@ const listPriceUsd = (def) => Number(String(def?.price ?? "").replace(/[^0-9.]/g
  */
 /** Jobs one client address may have running at once (the default below). */
 export const ASYNC_JOBS_PER_CLIENT = 4;
-export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store, fetchImpl = loopbackFetch, maxPerIp = ASYNC_JOBS_PER_CLIENT, basePath = "/api/jobs", log = console.log, onChargedFailure = null, profileOfSlug = () => null, pushException = (req, message) => message,
+export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store, fetchImpl = loopbackFetch, maxPerIp = ASYNC_JOBS_PER_CLIENT, basePath = "/api/jobs", log = console.log, onChargedFailure = null, profileOfSlug = () => null, pushException = (req, message) => message, readBudget = jobReadBudget,
   quoteOf = listPriceUsd, paidOf = ({ basePriceUsd, meteredUsd }) => (Number(meteredUsd) > 0 ? Number(meteredUsd) : basePriceUsd), notices = null, accountEmailOf = async () => null }) {
   if (!port || !store || typeof asyncRouteOf !== "function") throw new Error("createAsyncJobs: port, store and asyncRouteOf are required");
   const loopbackToken = randomBytes(24).toString("hex");
@@ -346,17 +347,28 @@ export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store,
       .json({ ...doc, message: `Running ${def.slug}. Poll ${statusUrl} (free), waiting Retry-After seconds between polls, until status is completed or failed (state shows queued, running, succeeded or failed). Payment settles only when the result is ready${JOB_PUSH_EXCEPTION}; on x402 a failed run is not charged. ${SETTLE_FIRST_SENTENCE}`.trim() });
   }
 
-  /** GET /api/jobs/:id - free. */
+  /** GET /api/jobs/:id - free. A large result is read under the process's
+   *  read budget (src/job-read-budget.js): before the record is read when
+   *  this process stored it (its size is known), else once it is read; a
+   *  read that finds the budget spent answers 503 with Retry-After, and the
+   *  result stays for the next poll. The answer is written in slices. */
   async function statusHandler(req, res) {
     const id = String(req.params.id || "");
-    let rec = null;
-    try { rec = /^[0-9a-f]{48}$/.test(id) ? await store.get(id) : null; } catch { return res.status(503).set("Cache-Control", "no-store").json({ error: "job_store_unavailable", hint: "The job store could not be read. Retry shortly." }); }
-    res.set("Cache-Control", "no-store");
-    if (!rec) return res.status(404).json({ error: "job_not_found", hint: "Unknown job id. Job links are valid for one hour." });
-    if (rec === "expired") return res.status(410).json({ error: "job_expired", hint: "This job link has expired. Job links are valid for one hour." });
-    const doc = publicJob(rec, { basePath, profile: profileOfSlug(rec.slug) });
-    if (doc.pollIntervalSeconds) res.set("Retry-After", String(doc.pollIntervalSeconds));
-    return res.json(doc);
+    const valid = /^[0-9a-f]{48}$/.test(id);
+    const hold = readHold(readBudget);
+    const busy = () => sendReadBusy(res, { error: "job_read_busy", retryAfterSeconds: JOB_READ_BUSY_RETRY_SECONDS, hint: `Many large results are being read right now. Retry after ${JOB_READ_BUSY_RETRY_SECONDS} seconds; the result is kept until the job link expires.` });
+    try {
+      if (valid && !hold.grow(store.resultBytesHint?.(id))) return busy();
+      let rec = null;
+      try { rec = valid ? await store.get(id) : null; } catch { return res.status(503).set("Cache-Control", "no-store").json({ error: "job_store_unavailable", hint: "The job store could not be read. Retry shortly." }); }
+      res.set("Cache-Control", "no-store");
+      if (!rec) return res.status(404).json({ error: "job_not_found", hint: "Unknown job id. Job links are valid for one hour." });
+      if (rec === "expired") return res.status(410).json({ error: "job_expired", hint: "This job link has expired. Job links are valid for one hour." });
+      if (rec.status === "completed" && !hold.grow(jsonBytesOf(rec.result))) return busy();
+      const doc = publicJob(rec, { basePath, profile: profileOfSlug(rec.slug) });
+      if (doc.pollIntervalSeconds) res.set("Retry-After", String(doc.pollIntervalSeconds));
+      return await sendJson(res, doc);
+    } finally { hold.release(); }
   }
 
   return { middleware, statusHandler, loopbackToken, activeFor: (ip) => perIp.get(limiterKey(String(ip ?? ""))) || 0 };

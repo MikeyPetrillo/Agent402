@@ -61,8 +61,9 @@ import {
 } from "./mcp-mpp.js";
 import {
   TASKS_EXTENSION, CLIENT_CAPABILITIES_META, TASK_INVALID_PARAMS, TASK_MISSING_CAPABILITY, TASK_INTERNAL_ERROR,
-  mcpTasksEnabled, clientDeclaresTasks, createTaskStore, createTaskResult, detailedTask, taskAck, isTaskMethod, newRunKey,
+  mcpTasksEnabled, clientDeclaresTasks, createTaskStore, createTaskResult, detailedTask, taskAck, isTaskMethod, newRunKey, storedJsonResult,
 } from "./mcp-tasks.js";
+import { jobReadBudget, readHold, jsonBytesOf, sendJson, JOB_READ_BUSY_RETRY_SECONDS } from "./job-read-budget.js";
 import { SKILLS_EXTENSION, mcpSkillsEnabled, isSkillMethod, skillUriOf, buildSkillSet, handleSkillsRpc } from "./mcp-skills.js";
 import { isExpensiveCompositeSlug, isLongRunningSlug } from "./composite-spend-guard.js";
 import { registerProgressSink, throttledProgressWriter, progressView } from "./job-progress.js";
@@ -135,6 +136,20 @@ export function withSignedReceipt(out, r) {
   // result names it, where GET answers the same signed receipt.
   if (typeof url === "string" && /^https?:\/\/[^\s]+\/api\/receipt\/[A-Za-z0-9_.:%-]+$/.test(url)) return { ...out, _meta: { ...meta, [MCP_RECEIPT_URL_META]: url } };
   return out;
+}
+/**
+ * A paid route's JSON answer as a connector task record keeps it: the
+ * CallToolResult the blocking call answers (mcpJsonResult for a listed name,
+ * else { slug, result } with the pretty text), with the answer kept once
+ * (src/mcp-tasks.js storedJsonResult; tasks/get makes the text again).
+ */
+export function storedTaskJsonResult(slug, result, isNamed, receiptMeta = null) {
+  const meta = receiptMeta ? { _meta: receiptMeta } : {};
+  if (isNamed) {
+    const out = mcpJsonResult(result, "");
+    return storedJsonResult({ ...out, ...meta }, result && typeof result === "object" && !Array.isArray(result) ? "" : "result");
+  }
+  return storedJsonResult({ content: [{ type: "text", text: "" }], structuredContent: { slug, result }, ...meta }, "result");
 }
 // How long a finished call waits for the credits gate to say what it took. The
 // debit lands before the answer ends while receipts are signed, else as it
@@ -231,6 +246,7 @@ import { maxHeaderSize } from "node:http";
 import { mcpX402Entries, mcpX402PathOf, MCP_X402_PREFIX, isFixedPriceDef } from "./mcp-x402-routes.js";
 import { decodesAsMppCredential, decodesAsX402Payment } from "./payment-attempt.js";
 import { IDEM_INLINE_MAX_BYTES } from "./idempotency-limits.js";
+import { keptAnswerBytes } from "./idempotency.js";
 import { openLoopbackCall, closeLoopbackCall, cutLoopbackCall, openGrantHandle, noteDelivered, onceCallerDone } from "./mcp-loopback.js";
 import { BASE_NO_GAS_SENTENCE } from "./base-no-gas.js";
 import { responseOn } from "./response-events.js";
@@ -1617,7 +1633,11 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         // free by the same call, so it is never owed too; a larger one is not
         // kept for a grant's call, so it is booked owed.
         onceCallerDone(signal, (delivered) => {
-          const kept = !delivered && idempotencyKey && String(idempotencyKey).length <= 256 && r.json !== undefined && Buffer.byteLength(JSON.stringify(r.json)) <= IDEM_INLINE_MAX_BYTES;
+          // The store's own measure (keptAnswerBytes: the body, wrapped with
+          // the model headers it keeps when the answer has them), so an answer
+          // the store refuses for those bytes is owed, never left unkept and unowed.
+          const keptBytes = !delivered && idempotencyKey && String(idempotencyKey).length <= 256 && r.json !== undefined ? keptAnswerBytes(r.json, (h) => r.headers?.get?.(h) ?? null) : 0;
+          const kept = keptBytes > 0 && keptBytes <= IDEM_INLINE_MAX_BYTES;
           if (delivered || kept) closeLoopbackCall(callId); else cutLoopbackCall(callId);
         });
       } catch (err) {
@@ -1842,7 +1862,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
      *  Nothing on the paid path calls onServed: the loopback IS a request to
      *  the real route, which books its own sale, analytics row and failure
      *  count once; a second booking here counted every paid call twice. */
-    function translateMppResponse(entry, meta, params, startedAt, isNamed, r, { softAsk = true, x402Required = null } = {}) {
+    function translateMppResponse(entry, meta, params, startedAt, isNamed, r, { softAsk = true, x402Required = null, stored = false } = {}) {
       if (r.status === 402) {
         const challenges = challengesFromHeader(r.headers.get("www-authenticate"));
         // A credential whose settle failed (the route's PAYMENT-RESPONSE on
@@ -1908,6 +1928,11 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         return { ...mcpBinaryResult({ slug: entry.def.slug, bytes: r.bytes, contentType: r.contentType, headers: r.headers }), ...(receipt ? { _meta: receiptMeta } : {}) };
       }
       const result = r.json !== undefined ? r.json : { text: r.text };
+      // `stored`: the form a task record keeps (the answer once; its text
+      // block is made from structuredContent when tasks/get reads it,
+      // storedResultView), so the record holds what the route's ceiling is
+      // sized for (src/job-result-ceiling.js), not that twice.
+      if (stored) return storedTaskJsonResult(entry.def.slug, result, isNamed, receipt ? receiptMeta : null);
       if (isNamed) return { ...mcpJsonResult(result), ...(receipt ? { _meta: receiptMeta } : {}) };
       return {
         content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
@@ -2063,7 +2088,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         }
         let out;
         try {
-          out = translateMppResponse(entry, meta, params, startedAt, isNamed, r, { softAsk: false });
+          out = translateMppResponse(entry, meta, params, startedAt, isNamed, r, { softAsk: false, stored: true });
         } catch (err) {
           // A 402 decided after the gate window (a slow verify). It is a
           // JSON-RPC error on the underlying request, so the task FAILED - and
@@ -2885,7 +2910,11 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     return out;
   }
 
-  async function handleTaskRpc(body, req = null) {
+  // tasks/get of a large result reads under the process's read budget
+  // (src/job-read-budget.js): spent, the read answers busy (503 with
+  // Retry-After at the HTTP layer) and the result stays where it is.
+  const TASK_READ_BUSY_MESSAGE = `Many large results are being read right now. Retry after ${JOB_READ_BUSY_RETRY_SECONDS} seconds; the result is kept until the task expires.`;
+  async function handleTaskRpc(body, req = null, hold = null) {
     const id = body?.id ?? null;
     const err = (code, message, data) => ({ jsonrpc: "2.0", id, error: { code, message, ...(data ? { data } : {}) } });
     const okResult = (result) => ({ jsonrpc: "2.0", id, result });
@@ -2900,6 +2929,9 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     const taskId = body?.params?.taskId;
     if (typeof taskId !== "string" || !taskId) return err(TASK_INVALID_PARAMS, "Failed to retrieve task: taskId is required and must be a string");
 
+    const reading = body.method === "tasks/get" && hold;
+    const busy = () => { hold.busy = true; return err(-32000, TASK_READ_BUSY_MESSAGE); };
+    if (reading && !hold.grow(tasks.resultBytesHint?.(taskId))) return busy();
     let rec;
     let credits = false;
     try {
@@ -2910,7 +2942,10 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     if (rec === "expired") return err(TASK_INVALID_PARAMS, "Failed to retrieve task: Task has expired");
     if (!rec) return err(TASK_INVALID_PARAMS, "Failed to retrieve task: Task not found");
 
-    if (body.method === "tasks/get") return okResult(withTaskProgress(detailedTask(rec), rec));
+    if (body.method === "tasks/get") {
+      if (reading && rec.status === "completed" && !hold.grow(jsonBytesOf(rec.result))) return busy();
+      return okResult(withTaskProgress(detailedTask(rec), rec));
+    }
     if (body.method === "tasks/cancel") {
       // A credits run is canceled only by the balance that started it: its
       // link (the same id) is shared to show the result, never to end the run.
@@ -3048,10 +3083,16 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       if (refusal) return writeWebResponse(res, refusal, lac.signal);
     }
     if (tasks && isTaskMethod(req.body?.method)) {
-      const handled = await handleTaskRpc(req.body, req);
-      // 2026-07-28 HTTP: a missing required client capability is a 400; every
-      // other task answer, and every answer to a 2025-era request, is a 200.
-      return res.status(modern && handled.error?.code === TASK_MISSING_CAPABILITY ? 400 : 200).json(handled);
+      const hold = readHold(jobReadBudget);
+      try {
+        const handled = await handleTaskRpc(req.body, req, hold);
+        if (hold.busy) return res.status(503).set({ "Retry-After": String(JOB_READ_BUSY_RETRY_SECONDS), "Cache-Control": "no-store" }).json(handled);
+        // 2026-07-28 HTTP: a missing required client capability is a 400; every
+        // other task answer, and every answer to a 2025-era request, is a 200.
+        // A large result is written in slices from the record (sendJson).
+        res.status(modern && handled.error?.code === TASK_MISSING_CAPABILITY ? 400 : 200);
+        return await sendJson(res, handled);
+      } finally { hold.release(); }
     }
     // Skills (io.modelcontextprotocol/skills): skills/list and skills/get are
     // static answers over the skill set built at mount, answered here because

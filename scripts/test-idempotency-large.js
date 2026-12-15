@@ -21,7 +21,7 @@ import { mkdtempSync, readdirSync, statSync, existsSync, readFileSync } from "no
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { withLargeAnswers, LARGE_REF, isLargeBusy, LARGE_ANSWER_DIR_NAME, largeAnswerCounts } from "../src/idempotency-large.js";
+import { withLargeAnswers, LARGE_REF, LARGE_KEY_SUFFIX, isLargeBusy, isLargeBody, LARGE_ANSWER_DIR_NAME, IDEM_LARGE_MEMORY_DEFAULT_MB, largeAnswerCounts } from "../src/idempotency-large.js";
 import { createLocalIdempotencyStore } from "../src/idempotency-store.js";
 import { createIdempotency } from "../src/idempotency.js";
 import { IDEM_INLINE_MAX_BYTES, IDEM_MAX_BODY_BYTES, IDEM_MAX_BODY_LABEL } from "../src/idempotency-limits.js";
@@ -32,6 +32,8 @@ setTimeout(() => { console.log("NOT OK - timed out"); process.exit(1); }, 60_000
 const MiB = 1024 * 1024;
 const answerOf = (mib, tag = "a") => ({ tag, data: tag.repeat(Math.ceil(mib * MiB)) });
 const sizeOf = (v) => Buffer.byteLength(JSON.stringify(v), "utf8");
+// A large answer reads back as its bytes (sendAnswer sends them); parsed here to compare.
+const R = async (st, k) => { const v = await st.get(k); return isLargeBody(v) ? JSON.parse(v.data.toString("utf8")) : v; };
 const tmp = (label) => mkdtempSync(join(tmpdir(), `test-idem-large-${label}-`));
 
 // ── 1. The store ─────────────────────────────────────────────────────────────
@@ -42,36 +44,53 @@ const tmp = (label) => mkdtempSync(join(tmpdir(), `test-idem-large-${label}-`));
   const s = withLargeAnswers(inner, { dir, now: () => clock, diskMaxBytes: 7 * MiB, memoryMaxBytes: 64 * MiB, ttlMs: 60_000 });
 
   const small = { tag: "small" };
-  ok(await s.set("k-small", small, sizeOf(small)) !== false && (await s.get("k-small"))?.tag === "small", "an answer under the inline bound is stored as before");
+  ok(await s.set("k-small", small, sizeOf(small)) !== false && (await R(s, "k-small"))?.tag === "small", "an answer under the inline bound is stored as before");
   ok(!existsSync(dir) || readdirSync(dir).length === 0, "and writes no file");
 
   const big = answerOf(3, "b");
   ok(sizeOf(big) > IDEM_INLINE_MAX_BYTES, "the test answer is past the inline bound");
   ok(await s.set("k-big", big, sizeOf(big)) === true, "a 3 MiB answer is kept");
-  const ref = await inner.get("k-big");
+  const ref = await inner.get(`k-big${LARGE_KEY_SUFFIX}`);
   ok(ref && ref[LARGE_REF] && sizeOf(ref) < 1024, `the store itself holds only a small reference (${sizeOf(ref)} bytes)`);
+  // A build without large answers serves any value under the answer's key as
+  // the answer (scripts/test-idempotency-large-rollback.js runs main's): the
+  // reference is under a key of its own, and the answer's key holds nothing.
+  ok(await inner.get("k-big") === null && LARGE_KEY_SUFFIX === ":large", "the answer's own key holds nothing: the reference has a key of its own");
   const names = readdirSync(dir);
   ok(names.length === 1 && (statSync(join(dir, names[0])).mode & 0o777) === 0o600 && (statSync(dir).mode & 0o777) === 0o700, "one private file (0600) in a private directory (0700)");
-  const back = await s.get("k-big");
+  const back = await R(s, "k-big");
   ok(back?.tag === "b" && back.data === big.data, "it reads back whole");
-  ok(await s.get("k-other") === null, "another key reads nothing");
+  ok(await R(s, "k-other") === null, "another key reads nothing");
 
   // A reference planted under another key (a buyer's own answer that names
   // the field) leads only to that key's own file, which does not exist.
-  await inner.set("k-forged", ref, sizeOf(ref));
-  ok(await s.get("k-forged") === null, "a forged reference under another key reads nothing");
+  await inner.set(`k-forged${LARGE_KEY_SUFFIX}`, ref, sizeOf(ref));
+  ok(await R(s, "k-forged") === null, "a forged reference under another key reads nothing");
+  // A reference under an answer's own key is never served as the answer.
+  await inner.set("k-plain-ref", ref, sizeOf(ref));
+  ok(await R(s, "k-plain-ref") === null, "a reference found under an answer's own key reads nothing, never the reference");
+  // A small answer inline and a large one by reference under the same key
+  // (the first write, then its charged form): the large one is read.
+  {
+    const s2 = withLargeAnswers(createLocalIdempotencyStore(), { dir: join(tmp("both"), "b") });
+    await s2.set("k-both", small, sizeOf(small));
+    const both = answerOf(2, "z");
+    await s2.set("k-both", both, sizeOf(both));
+    ok((await R(s2, "k-both"))?.tag === "z", "a large answer kept after a small one under the same key is the one read");
+    s2.stop();
+  }
 
   // Kept again under the same key (the charged form): one file per key.
   const big2 = answerOf(3, "c");
   await s.set("k-big", big2, sizeOf(big2));
-  ok(readdirSync(dir).length === 1 && (await s.get("k-big"))?.tag === "c", "the same key kept again replaces its file");
+  ok(readdirSync(dir).length === 1 && (await R(s, "k-big"))?.tag === "c", "the same key kept again replaces its file");
 
   // Disk bound: 7 MiB holds two 3 MiB answers; a third pushes out the soonest to expire.
   clock += 1;
   await s.set("k-d1", answerOf(3, "d"), sizeOf(answerOf(3, "d")));
   clock += 1;
   await s.set("k-d2", answerOf(3, "e"), sizeOf(answerOf(3, "e")));
-  ok(await s.get("k-big") === null && (await s.get("k-d1"))?.tag === "d" && (await s.get("k-d2"))?.tag === "e", "past the disk bound the soonest to expire gives way");
+  ok(await R(s, "k-big") === null && (await R(s, "k-d1"))?.tag === "d" && (await R(s, "k-d2"))?.tag === "e", "past the disk bound the soonest to expire gives way");
   ok(s.largeAnswers().diskBytes <= 7 * MiB, `the files stay under the disk bound (${s.largeAnswers().diskBytes} bytes)`);
   // The operator's perf view reads these counts (largeAnswerCounts, /__operator/perf.json).
   const seen = largeAnswerCounts();
@@ -81,13 +100,62 @@ const tmp = (label) => mkdtempSync(join(tmpdir(), `test-idem-large-${label}-`));
 
   // Expiry: past its life it reads nothing, and the sweep takes the file.
   clock += 61_000;
-  ok(await s.get("k-d2") === null, "past its life the answer reads nothing");
+  ok(await R(s, "k-d2") === null, "past its life the answer reads nothing");
   s.stop();
 
   // The ceiling: past maxBytes it is not kept (the call is answered as before).
   const capped = withLargeAnswers(createLocalIdempotencyStore(), { dir: join(tmp("cap"), "c"), maxBytes: 2 * MiB });
-  ok(await capped.set("k", answerOf(3), sizeOf(answerOf(3))) === false && await capped.get("k") === null, "an answer past IDEM_MAX_BODY_BYTES is not kept");
+  ok(await capped.set("k", answerOf(3), sizeOf(answerOf(3))) === false && await R(capped, "k") === null, "an answer past IDEM_MAX_BODY_BYTES is not kept");
   capped.stop();
+}
+
+// A large part inside a record (an unconfirmed payment's kept route answer,
+// src/idempotency.js keepUnconfirmed): the file holds the part's bytes, the
+// reference the rest; read back, the rest is whole and the part is bytes with
+// its short fields, and serializing it still gives the answer.
+{
+  const st = withLargeAnswers(createLocalIdempotencyStore(), { dir: join(tmp("part"), "p") });
+  const answer = { model: "openai/m", meta: { synthesis_model: "x/y" }, data: "p".repeat(2 * MiB), list: [1, 2] };
+  const rec = { u: 1, body: { error: "settlement-unconfirmed" }, capped: { answer, payment: { n: 1 }, call: "c" } };
+  const text = JSON.stringify(answer);
+  ok(await st.set("k-part", rec, sizeOf(rec), { text, part: ["capped", "answer"] }) === true, "a record whose answer is the large part is kept");
+  const back = await st.get("k-part");
+  const h = back?.capped?.answer;
+  ok(back?.body?.error === "settlement-unconfirmed" && back.capped.payment.n === 1 && back.capped.call === "c", "the rest of the record reads back whole");
+  ok(isLargeBody(h) && h.data.toString("utf8") === text, "the answer reads back as the bytes it was kept as");
+  ok(h.fields?.model === "openai/m" && h.fields?.meta?.synthesis_model === "x/y" && h.fields.data === undefined && h.fields.list === undefined, "with its short fields (the model names a replay reads), never its long ones");
+  ok(JSON.stringify({ a: h }) === JSON.stringify({ a: answer }), "serialized, it is still the answer (a path that does not know it answers right)");
+  st.stop();
+}
+
+// The memory bound's default: one answer at the replay bound (the heap
+// arithmetic is in src/job-result-ceiling.js).
+{
+  const saved = process.env.IDEM_LARGE_MEMORY_MAX_MB;
+  delete process.env.IDEM_LARGE_MEMORY_MAX_MB;
+  const d = withLargeAnswers(createLocalIdempotencyStore(), { dir: join(tmp("dflt"), "d") });
+  ok(IDEM_LARGE_MEMORY_DEFAULT_MB === 96 && d.largeAnswers().memoryMaxBytes === 96 * MiB && d.largeAnswers().memoryMaxBytes === IDEM_MAX_BODY_BYTES, `large reads and writes in flight default to ${d.largeAnswers().memoryMaxBytes / MiB} MB`);
+  d.stop();
+  if (saved !== undefined) process.env.IDEM_LARGE_MEMORY_MAX_MB = saved;
+}
+
+// Serialized once: the text the caller measured is the file's text, and the
+// inner store never sees it.
+{
+  const seen = [];
+  const local = createLocalIdempotencyStore();
+  const spyInner = { ...local, async set(k, b, n, o) { seen.push(o); return local.set(k, b, n, o); } };
+  const s = withLargeAnswers(spyInner, { dir: join(tmp("text"), "t") });
+  const big = answerOf(2, "t");
+  const text = JSON.stringify(big);
+  const realStringify = JSON.stringify;
+  let bodyStringified = 0;
+  JSON.stringify = function (v, ...rest) { if (v === big) bodyStringified++; return realStringify.call(this, v, ...rest); };
+  let kept;
+  try { kept = await s.set("k-text", big, Buffer.byteLength(text), { text }); } finally { JSON.stringify = realStringify; }
+  ok(kept === true && bodyStringified === 0 && (await R(s, "k-text"))?.data === big.data, "a large answer given its text is not serialized again");
+  ok(seen.length === 1 && !Object.hasOwn(seen[0] || {}, "text"), "the inner store is never handed the text");
+  s.stop();
 }
 
 // Memory bound: a write in progress holds its bytes; a second one past the
@@ -96,7 +164,7 @@ const tmp = (label) => mkdtempSync(join(tmpdir(), `test-idem-large-${label}-`));
   let open;
   const gate = new Promise((r) => { open = r; });
   const local = createLocalIdempotencyStore();
-  const slow = { ...local, async set(...a) { if (a[1]?.[LARGE_REF] && a[0] === "k-slow") await gate; return local.set(...a); } };
+  const slow = { ...local, async set(...a) { if (a[1]?.[LARGE_REF] && a[0] === `k-slow${LARGE_KEY_SUFFIX}`) await gate; return local.set(...a); } };
   const s = withLargeAnswers(slow, { dir: join(tmp("mem"), "m"), memoryMaxBytes: 5 * MiB });
   const a = answerOf(2, "f");
   ok(await s.set("k-ready", a, sizeOf(a)) === true, "a first answer is kept");
@@ -104,10 +172,10 @@ const tmp = (label) => mkdtempSync(join(tmpdir(), `test-idem-large-${label}-`));
   await new Promise((r) => setTimeout(r, 50));
   ok(s.largeAnswers().heldBytes > 4 * MiB, "a write in progress holds its bytes");
   ok(await s.set("k-more", a, sizeOf(a)) === false, "a second write past the memory bound is not kept");
-  ok(isLargeBusy(await s.get("k-ready")), "a read past the memory bound answers busy, not a miss");
+  ok(isLargeBusy(await R(s, "k-ready")), "a read past the memory bound answers busy, not a miss");
   open();
   await held;
-  ok((await s.get("k-ready"))?.tag === "f" && (await s.get("k-slow"))?.tag === "g", "once the write ends both read back");
+  ok((await R(s, "k-ready"))?.tag === "f" && (await R(s, "k-slow"))?.tag === "g", "once the write ends both read back");
   s.stop();
 }
 
@@ -121,8 +189,10 @@ const tmp = (label) => mkdtempSync(join(tmpdir(), `test-idem-large-${label}-`));
   const mounted = { ...store, async get(key) { return busy ? { __agent402IdemLargeBusy: 1 } : store.get(key); } };
   const app = express();
   app.use(express.json());
-  app.use(createIdempotency({ isCatalogRoute: (req) => req.path === "/api/big", freeMode: true, store: mounted }));
+  app.use(createIdempotency({ isCatalogRoute: (req) => req.path.startsWith("/api/big"), freeMode: true, store: mounted }));
   app.post("/api/big", (req, res) => { runs++; res.json(BIG); });
+  const BIG2 = answerOf(2, "k");
+  app.post("/api/big2", (req, res) => { res.json(BIG2); });
   const server = app.listen(0, "127.0.0.1");
   await new Promise((r) => server.once("listening", r));
   const B = `http://127.0.0.1:${server.address().port}`;
@@ -136,10 +206,104 @@ const tmp = (label) => mkdtempSync(join(tmpdir(), `test-idem-large-${label}-`));
     const r2 = await call();
     const j2 = await r2.json();
     ok(r2.status === 200 && r2.headers.get("x-idempotent-replay") === "true" && j2.data === BIG.data && runs === 1, `the same call again is replayed from the large store, the handler not run (runs ${runs})`);
+    // One serialization of the answer on its way to the store: the measure
+    // and the file share the text.
+    {
+      const realStringify = JSON.stringify;
+      let n = 0;
+      JSON.stringify = function (v, ...rest) { if (v && typeof v === "object" && v.data === BIG2.data) n++; return realStringify.call(this, v, ...rest); };
+      const kept0 = store.largeAnswers().kept;
+      let r;
+      try {
+        r = await fetch(`${B}/api/big2`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer a402_ck_largeanswerkey0000000000", "idempotency-key": "large-2" }, body: JSON.stringify({ q: 2 }) });
+        await r.arrayBuffer();
+        for (let i = 0; i < 100 && store.largeAnswers().kept === kept0; i++) await new Promise((res) => setTimeout(res, 20));
+      } finally { JSON.stringify = realStringify; }
+      // Express's res.json serializes the response once; the store adds none.
+      ok(r.status === 200 && store.largeAnswers().kept === kept0 + 1 && n === 2, `a large answer is serialized once for the store (${n} serializations of the body in all: the response and the store)`);
+    }
     busy = true;
     const r3 = await call();
     const j3 = await r3.json();
     ok(r3.status === 503 && r3.headers.get("retry-after") === "5" && j3.error === "idempotent_replay_busy" && /ran nothing/.test(j3.hint) && runs === 1, "a busy read answers 503 with Retry-After and never runs the call again");
+  } finally { server.close(); store.stop(); }
+}
+
+// The withhold hook reads a large answer's short fields before it is sent:
+// a kept answer whose model is not served here is refused, another is sent.
+{
+  const store = withLargeAnswers(createLocalIdempotencyStore(), { dir: join(tmp("wh"), "w") });
+  const app = express();
+  app.use(express.json());
+  app.use(createIdempotency({ isCatalogRoute: () => true, freeMode: true, store, withhold: (req, body) => (body?.model === "blocked/m" ? { status: 403, body: { error: "provider_region" } } : null) }));
+  app.post("/api/w/:m", (req, res) => res.json({ model: `${req.params.m}/m`, data: "w".repeat(2 * MiB) }));
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise((r) => server.once("listening", r));
+  const B = `http://127.0.0.1:${server.address().port}`;
+  const call = (m) => fetch(`${B}/api/w/${m}`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer a402_ck_largeanswerkey0000000000", "idempotency-key": `wh-${m}` }, body: "{}" });
+  try {
+    for (const m of ["blocked", "served"]) { const k0 = store.largeAnswers().kept; await (await call(m)).arrayBuffer(); for (let i = 0; i < 100 && store.largeAnswers().kept === k0; i++) await new Promise((r) => setTimeout(r, 20)); }
+    const b = await call("blocked"); const jb = await b.json();
+    const v = await call("served"); const jv = await v.json();
+    ok(b.status === 403 && jb.error === "provider_region", "a large kept answer whose model is withheld here is refused on replay, read from its short fields");
+    ok(v.status === 200 && v.headers.get("x-idempotent-replay") === "true" && jv.model === "served/m" && jv.data.length === 2 * MiB, "control: another large kept answer is replayed whole");
+  } finally { server.close(); store.stop(); }
+}
+
+// ── 2b. The event loop during a large replay ────────────────────────────────
+// A replay of an 80 MB answer was a JSON.parse of the file and a res.json of
+// the answer on the loop: 120 ms in one turn (27 ms at 20 MB). Now the file's
+// digest is taken a slice per turn and its bytes are sent as they are. Timed
+// inside this process with the repo's loop meter (scripts/lib/ours-clock.js
+// gapMeter, collector pauses set apart), against a control at small size and
+// a live control: the old parse and serialization of the same answer, timed
+// by the same meter, read past the bound.
+{
+  const { gapMeter } = await import("./lib/ours-clock.js");
+  const { createHash } = await import("node:crypto");
+  const BOUND_MS = 20;
+  const local = createLocalIdempotencyStore();
+  const store = withLargeAnswers(local, { dir: join(tmp("loop"), "l") });
+  const answers = { "/api/loop-big": { model: "m", data: "A".repeat(80 * MiB) }, "/api/loop-small": { model: "m", data: "a".repeat(2 * MiB) } };
+  const app = express();
+  app.use(express.json());
+  app.use(createIdempotency({ isCatalogRoute: (req) => req.path.startsWith("/api/loop-"), freeMode: true, store }));
+  let runs = 0;
+  for (const p of Object.keys(answers)) app.post(p, (req, res) => { runs++; res.json(answers[p]); });
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise((r) => server.once("listening", r));
+  const B = `http://127.0.0.1:${server.address().port}`;
+  // The body read a chunk at a time and hashed, never held whole here.
+  const call = async (p) => {
+    const r = await fetch(`${B}${p}`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer a402_ck_largeanswerkey0000000000", "idempotency-key": `loop-${p}` }, body: "{}" });
+    const h = createHash("sha256");
+    let n = 0;
+    for await (const c of r.body) { h.update(c); n += c.length; }
+    return { status: r.status, replay: r.headers.get("x-idempotent-replay"), type: r.headers.get("content-type"), n, sha: h.digest("hex") };
+  };
+  const timed = async (fn) => {
+    const m = gapMeter(2, { lessCollector: true });
+    const out = await fn();
+    await new Promise((r) => setTimeout(r, 10));
+    const g = m.stop();
+    return { out, worst: g.worstLessCollector, wall: g.worstWall };
+  };
+  try {
+    for (const p of Object.keys(answers)) {
+      const want = createHash("sha256").update(JSON.stringify(answers[p])).digest("hex");
+      const kept0 = store.largeAnswers().kept;
+      await call(p);
+      for (let i = 0; i < 300 && store.largeAnswers().kept === kept0; i++) await new Promise((r) => setTimeout(r, 20));
+      const before = runs;
+      const t = await timed(() => call(p));
+      const mb = (Buffer.byteLength(JSON.stringify(answers[p])) / MiB).toFixed(0);
+      ok(t.out.status === 200 && t.out.replay === "true" && /^application\/json/.test(t.out.type || "") && t.out.sha === want && runs === before, `${mb} MB: the replay is the kept answer byte for byte, as JSON, the handler not run`);
+      ok(t.worst < BOUND_MS, `${mb} MB: the longest loop turn during its replay is ${t.worst.toFixed(1)} ms (wall ${t.wall.toFixed(1)}), under ${BOUND_MS} ms${p.endsWith("small") ? " (control at small size)" : ""}`);
+    }
+    // Live control: the work a replay used to do, on the same meter.
+    const text = JSON.stringify(answers["/api/loop-big"]);
+    const old = await timed(async () => { await new Promise((r) => setTimeout(r, 5)); return JSON.stringify(JSON.parse(text)).length; });
+    ok(old.worst >= BOUND_MS, `control: the old parse and serialization of the 80 MB answer read ${old.worst.toFixed(1)} ms in one turn on this meter, past the bound`);
   } finally { server.close(); store.stop(); }
 }
 

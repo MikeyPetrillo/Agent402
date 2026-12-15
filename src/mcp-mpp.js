@@ -147,12 +147,23 @@ const RESOURCE_EXTENSIONS = Object.freeze({
   "application/gzip": ".gz", "application/x-tar": ".tar", "video/mp4": ".mp4", "video/webm": ".webm",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
+  "image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp",
+  "image/bmp": ".bmp", "image/x-icon": ".ico", "image/vnd.microsoft.icon": ".ico", "image/svg+xml": ".svg",
 });
+/** The image types a host renders as an image block (the types a model
+ *  request takes); any other image is an embedded resource. */
+export const INLINE_IMAGE_TYPES = Object.freeze(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+/** The most bytes an image block carries: its base64 stays within 5 MB, the
+ *  most one image in a model request may be. A larger image is an embedded
+ *  resource, delivered whole. */
+export const INLINE_IMAGE_MAX_BYTES = Math.floor((5 * 1024 * 1024 * 3) / 4);
 const extensionOf = (mimeType) => RESOURCE_EXTENSIONS[mimeType] || "";
 
 /** The MCP result for a binary tool answer, on the direct and the paid
- *  loopback path alike: image bytes are an image block, audio bytes an
- *  audio block, and anything else (a zip, a video, a PDF, octet-stream) an
+ *  loopback path alike: a png, jpeg, gif or webp image within
+ *  INLINE_IMAGE_MAX_BYTES is an image block, audio bytes an audio block, and
+ *  anything else (another image type, a larger image, a zip, a video, a PDF,
+ *  octet-stream) an
  *  embedded resource whose `blob` is the base64 of the bytes, with its own
  *  mimeType, so a client never reads a zip as a picture. A named answer
  *  header is kept in structuredContent. A dub's translation is also a text
@@ -160,7 +171,8 @@ const extensionOf = (mimeType) => RESOURCE_EXTENSIONS[mimeType] || "";
  *  the app can show the words. `headers` is a plain object or a fetch Headers. */
 export function mcpBinaryResult({ slug, bytes, contentType, headers }) {
   const mimeType = String(contentType || "").split(";")[0].trim().toLowerCase() || "application/octet-stream";
-  const kind = /^audio\//.test(mimeType) ? "audio" : /^image\//.test(mimeType) ? "image" : "resource";
+  const size = Buffer.byteLength(Buffer.from(bytes));
+  const kind = /^audio\//.test(mimeType) ? "audio" : INLINE_IMAGE_TYPES.includes(mimeType) && size <= INLINE_IMAGE_MAX_BYTES ? "image" : "resource";
   const data = Buffer.from(bytes).toString("base64");
   const block = kind === "resource"
     ? { type: "resource", resource: { uri: `agent402://answer/${encodeURIComponent(String(slug || "tool"))}${extensionOf(mimeType)}`, mimeType, blob: data } }
@@ -179,7 +191,7 @@ export function mcpBinaryResult({ slug, bytes, contentType, headers }) {
       block,
       ...(dub ? [{ type: "text", text: `Translation${dub.targetLanguage ? ` (${dub.targetLanguage})` : ""}: ${dub.translation}` }] : []),
     ],
-    structuredContent: { slug, result: { contentType: mimeType, encoding: "base64", size: Buffer.byteLength(Buffer.from(bytes)), note: `Binary payload is in the ${kind} content block`, ...(Object.keys(kept).length ? { headers: kept } : {}), ...(dub ? { translation: dub.translation } : {}) } },
+    structuredContent: { slug, result: { contentType: mimeType, encoding: "base64", size, note: `Binary payload is in the ${kind} content block`, ...(Object.keys(kept).length ? { headers: kept } : {}), ...(dub ? { translation: dub.translation } : {}) } },
   };
 }
 

@@ -28,6 +28,9 @@ process.env.X402_SYNC_ON_START = "false";
 // Small enough that one test's result cannot be retained (every other result
 // here is a few hundred bytes).
 process.env.AGENT402_MCP_TASK_MAX_RESULT_BYTES = "4096";
+// One large result read at a time (src/job-read-budget.js): section 5c reads a
+// 50 MB result; every other result here is far under the 1 MiB the budget counts.
+process.env.JOB_READ_MEMORY_MAX_MB = "80";
 
 import express from "express";
 import { mkdtempSync, mkdirSync, rmSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -78,6 +81,8 @@ const CATALOG = {
   // An identity-bound route (src/payments.js isIdentityBoundRoute): its 402
   // never offers Tempo, so no Tempo transfer can reach it.
   "GET /api/my-usage": def("my-usage", "GET /api/my-usage", "$0.001"),
+  // A media route whose answer is tens of megabytes (src/job-result-ceiling.js).
+  "POST /v1/videos": def("v1-videos", "POST /v1/videos", "$0.75", { asyncProfile: { slow: true, expectedSeconds: 60, maxSeconds: 240, basisSeconds: 60 } }),
   // uuid is free AND deliberately slow: the free path must stay blocking
   // regardless of how long it runs.
   "GET /api/uuid": def("uuid", "GET /api/uuid", "$0.001", { handler: async () => { await new Promise((r) => setTimeout(r, 600)); return { ok: true, slug: "uuid", slow: true }; } }),
@@ -669,6 +674,69 @@ ok(ct.resultType === "task" && ct.result === undefined, "CreateTaskResult carrie
   const [declared, undeclared] = [rpcId - 1, rpcId].map((id) => (Array.isArray(batch) ? batch : [batch]).find((m) => m?.id === id));
   ok(declared?.result?.task?.taskId?.length === 48 || declared?.result?.taskId?.length === 48, `in a 2025-era batch, the call that declared tasks gets a task handle (${JSON.stringify(declared).slice(0, 160)})`);
   ok(undeclared?.result && !undeclared.result.task && undeclared.result.resultType !== "task", `in the same batch, the call that did not declare tasks is answered blocking (${JSON.stringify(undeclared).slice(0, 160)})`);
+}
+
+// ------------------------------------- 5c. a large paid result, kept once
+// The connector keeps a task's CallToolResult, whose text block repeats its
+// structuredContent: kept as written, a clip over half its route's ceiling was
+// twice the ceiling and refunded instead of delivered. The record keeps the
+// answer once and tasks/get writes the text from it.
+{
+  const { listRefunds, refundLedgerFlush } = await import("../src/refund-ledger.js");
+  const { jobResultCeilingBytes } = await import("../src/job-result-ceiling.js");
+  const ceiling = jobResultCeilingBytes("v1-videos");
+  const clipOf = (n) => ({ created: 1, model: "m", data: [{ b64_json: "V".repeat(n), media_type: "video/mp4" }] });
+  const settleOf = (tx) => Buffer.from(JSON.stringify({ success: true, transaction: tx, network: "eip155:8453", payer: `0x${"9c".repeat(20)}` })).toString("base64");
+  const until = async (taskId) => {
+    for (let i = 0; i < 200; i++) {
+      const g = await rpc("tasks/get", { taskId, _meta: CLIENT_CAPS });
+      if (g.result?.status !== "working") return g;
+      await sleep(50);
+    }
+    return null;
+  };
+  const clip = clipOf(Math.floor(ceiling * 0.75));
+  const one = Buffer.byteLength(JSON.stringify(clip));
+  ok(one > ceiling / 2 && one < ceiling, `fixture: the clip's answer is between half the ceiling and the ceiling (${one} of ${ceiling})`);
+  const tx = `0x${"5a".repeat(32)}`;
+  plan = { "v1-videos": { delayMs: 400, res: jsonRes(200, clip, { "payment-response": settleOf(tx) }) } };
+  const h = (await callComposite("v1-videos")).result;
+  ok(h?.resultType === "task", "a paid clip run is handed back as a task");
+  const got = await until(h.taskId);
+  ok(got?.result?.status === "completed", `the clip is delivered, not refunded (${got?.result?.status}: ${got?.result?.statusMessage || ""})`);
+  const r0 = got?.result?.result;
+  ok(r0?.content?.[0]?.type === "text" && r0.content[0].text === JSON.stringify(clip, null, 2), "the task's result is the blocking call's: the text block is the pretty JSON of the answer");
+  ok(r0?.structuredContent?.slug === "v1-videos" && r0.structuredContent.result?.data?.[0]?.b64_json?.length === clip.data[0].b64_json.length, "structuredContent carries the whole clip");
+  ok(!JSON.stringify(r0 || {}).includes("org.agent402/textOf"), "the stored marker never reaches the wire");
+  const file = readFileSync(join(STORE_DIR, `${h.taskId}.json`), "utf8");
+  ok(file.length < one + 64 * 1024, `the record keeps the answer once (${file.length} bytes for a ${one}-byte answer)`);
+  await refundLedgerFlush();
+  ok(!listRefunds({ status: "all", limit: 500 }).some((r) => r.evidence === tx || r.tx === tx), "the charged clip was delivered, so nothing is owed for it");
+  // Polls of a large result read under the read budget: with room for one,
+  // polls sent at once are read one at a time and the rest told to retry
+  // (503, Retry-After, a JSON-RPC error), none another status.
+  {
+    const { JOB_READ_BUSY_RETRY_SECONDS } = await import("../src/job-read-budget.js");
+    const body = (id) => JSON.stringify({ jsonrpc: "2.0", id, method: "tasks/get", params: { taskId: h.taskId, _meta: CLIENT_CAPS } });
+    const polls = await Promise.all([1, 2, 3, 4].map((i) => fetch(`${BASE}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: body(i) })));
+    const st = polls.map((r) => r.status);
+    const busy = polls.filter((r) => r.status === 503);
+    ok(st.filter((x) => x === 200).length === 1 && busy.length === 3, `four tasks/get at once: one read, three told to retry (${st.join(",")})`);
+    const bj = busy[0] ? await busy[0].json() : null;
+    ok(busy.every((r) => r.headers.get("retry-after") === String(JOB_READ_BUSY_RETRY_SECONDS)) && bj?.error?.code === -32000 && /Retry after/.test(bj?.error?.message || ""), "a busy tasks/get is a 503 with Retry-After and a JSON-RPC error saying to retry");
+    for (const r of polls.filter((x) => x.status === 200)) {
+      const j = await r.json();
+      ok(j.result?.status === "completed" && j.result.result?.content?.[0]?.text === JSON.stringify(clip, null, 2) && !r.headers.get("content-length"), "the admitted tasks/get delivers the whole result, written in slices");
+    }
+    const after = await rpc("tasks/get", { taskId: h.taskId, _meta: CLIENT_CAPS });
+    ok(after.result?.status === "completed", "the result stays for the next poll");
+  }
+  // Control: an answer whose one copy is past the ceiling (its route refuses
+  // such a clip before settlement, so no receipt) is refused uncharged.
+  plan = { "v1-videos": { delayMs: 400, res: jsonRes(200, clipOf(ceiling + 1024)) } };
+  const h2 = (await callComposite("v1-videos")).result;
+  const got2 = await until(h2.taskId);
+  ok(got2?.result?.status === "failed" && !/refund|settled/i.test(got2.result.statusMessage || "") && got2.result.error?.data?.charged === undefined, `control: an answer past the ceiling is refused, uncharged and nothing owed (${got2?.result?.status})`);
 }
 
 // ---------------------------------------------------------------- teardown
