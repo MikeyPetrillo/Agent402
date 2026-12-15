@@ -457,10 +457,12 @@ export function createPayAny(d) {
     try { first = await send(url, req); } catch { return refused("unreachable", "The seller could not be reached; nothing was paid."); }
     if (first.status >= 300 && first.status < 400) return refused("redirect", "The seller answered with a redirect, which pay.fetch does not follow; nothing was paid.");
     if (first.status !== 402 && first.status !== 401) return { status: "free", paid: false, message: "The seller answered without asking for payment; nothing was paid.", untrustedContent: contentOf(first, await readBody(first)) };
-    const text = (await readBody(first)).buf.toString("utf8");
+    // Kept as read: the 401 branch shows it as the answer, cut mark and size included.
+    const firstBody = await readBody(first);
+    const text = firstBody.buf.toString("utf8");
     const offer = first.status === 402 ? readOffer(first, text) : null;
     const mpp = await readMppChallenges(first);
-    if (first.status === 401 && !mpp.length) return { status: "free", paid: false, message: "The seller answered without asking for payment; nothing was paid.", untrustedContent: contentOf(first, { buf: Buffer.from(text), cut: false, size: Buffer.byteLength(text) }) };
+    if (first.status === 401 && !mpp.length) return { status: "free", paid: false, message: "The seller answered without asking for payment; nothing was paid.", untrustedContent: contentOf(first, firstBody) };
     let escrow = null;
     if (mpp.length && d.sessions) { try { escrow = await canonicalEscrow(); } catch { escrow = null; } }
     const picked = chooseOption(offer, mpp, u.origin, escrow);
