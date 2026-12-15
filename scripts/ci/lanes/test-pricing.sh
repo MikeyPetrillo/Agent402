@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (119 scripts, one process each)
+# @step 1: Offline suites (120 scripts, one process each)
 # Moved here from test-unit-a (2026-08-25 rebalance): the pricing lane was
 # one 4.5-minute test; with that test bounded (see countTokensBounded in
 # llm-gateway-kit.js) it had four minutes of headroom.
@@ -33,6 +33,8 @@ t node scripts/test-mpp-evm-domain.js
 t node scripts/test-mpp-offer-gate.js
 # Report products' free probe stage + the pure handler helpers it feeds
 t node scripts/test-report-probes.js
+# Known-answer runner, offline against a stub (scoring, spend cap refusal, drop detection, 0600 state); the runner itself spends and never runs in CI
+t node scripts/test-known-answer-run.js
 # Checkout rate limit runs BEFORE the body parser (a malformed body used to 400 at the parser and be counted against nothing) - boots a server, offline
 t node scripts/test-checkout-limiter.js
 # Client address behind the CDN proxy: CF-Connecting-IP only from a CDN peer and only when valid, IPv4 and IPv6, a forged header never mints a limiter bucket (boots a server, offline)

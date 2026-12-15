@@ -601,6 +601,8 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
   (`METERED_SLUGS` in `scripts/test-non-metered-examples.js`) because CI holds no third-party
   keys and must never spend upstream. Their inputs are covered by `scripts/test-report-probes.js`;
   the synthesis half is driven by hand with `scripts/audit-metered.mjs` (not in CI).
+  `scripts/known-answer-run.mjs` checks model-backed answers against answers fixed in advance on a local
+  FREE_MODE boot under a spend cap (`KNOWN_ANSWER_MAX_USD`, default 3), never in CI; offline test `scripts/test-known-answer-run.js`.
 - Correctness corpus: `scripts/test-corpus.js` (second inputs per tool, asserting values).
 - Unit/offline: `scripts/test-memory.js`, `test-find.js`, `test-discovery.js`,
   `tollbooth/test.js` + `edge.test.js` + `features.test.js`, and the many `scripts/test-*.js`.
