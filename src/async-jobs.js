@@ -53,7 +53,7 @@ import { loopbackFetch } from "./loopback-dispatcher.js";
 import { isTextualContentType } from "./answer-content-type.js";
 import { remapAppliesTo, presentedFailure } from "./cdn-status-remap.js";
 import { jobResultTicket, JOB_RESULT_BUSY_RETRY_SECONDS } from "./job-result-ceiling.js";
-import { jobReadBudget, readHold, jsonBytesOf, sendJson, sendReadBusy, storeHintOf, provisionalBytesOf, JOB_READ_BUSY_RETRY_SECONDS } from "./job-read-budget.js";
+import { jobReadBudget, readHold, jsonBytesOf, sendJson, sendReadBusy, storeSizeOf, provisionalBytesOf, JOB_READ_BUSY_RETRY_SECONDS } from "./job-read-budget.js";
 
 /** What a failed run's job says about the charge. The loopback answer is the
  *  source, read at the top level and under `details` (the Tempo gate's
@@ -356,8 +356,9 @@ export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store,
 
   /** GET /api/jobs/:id - free. A large result is read under the process's
    *  read budget (src/job-read-budget.js), held before the record is read:
-   *  its size when the store knows it, else a provisional hold of the largest
-   *  record, set to the record's own size once it is read; a read that finds
+   *  its size when the store knows it or reads it without the result, else a
+   *  provisional hold of the largest record, set to the record's own size
+   *  once it is read; a read that finds
    *  the budget spent answers 503 with Retry-After, and the result stays for
    *  the next poll. The answer is written in slices. */
   async function statusHandler(req, res) {
@@ -369,9 +370,12 @@ export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store,
     const hold = readHold(readBudget, { id: valid ? `job:${id}` : null, who: provenCallerKeysOf(req) });
     const busy = () => sendReadBusy(res, { error: "job_read_busy", retryAfterSeconds: JOB_READ_BUSY_RETRY_SECONDS, hint: `Many large results are being read right now. Retry after ${JOB_READ_BUSY_RETRY_SECONDS} seconds; the result is kept until the job link expires.` });
     try {
-      if (valid && !hold.reserve(storeHintOf(store, id), provisionalBytesOf(store))) return busy();
+      if (valid && !hold.reserve(await storeSizeOf(store, id), provisionalBytesOf(store))) return busy();
       let rec = null;
-      try { rec = valid ? await hold.load(() => store.get(id)) : null; } catch { return res.status(503).set("Cache-Control", "no-store").json({ error: "job_store_unavailable", hint: "The job store could not be read. Retry shortly." }); }
+      try { rec = valid ? await hold.load(() => store.get(id)) : null; } catch (e) {
+        if (e?.loadTimedOut) return busy();
+        return res.status(503).set({ "Cache-Control": "no-store", "Retry-After": String(JOB_READ_BUSY_RETRY_SECONDS) }).json({ error: "job_store_unavailable", hint: "The job store could not be read. Retry shortly." });
+      }
       res.set("Cache-Control", "no-store");
       const done = rec && rec !== "expired" && rec.status === "completed";
       if (!hold.fit(done ? jsonBytesOf(rec.result) : 0, done ? rec : undefined)) return busy();

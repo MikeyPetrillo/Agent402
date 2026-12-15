@@ -301,6 +301,25 @@ try {
       ok(W.resultBytesHint(live.taskId) === null && V.resultBytesHint(live.taskId) === 0, "a working row another live container runs stays unknown there (it may finish there), and known small where it runs");
       ok(W.resultBytesHint("f".repeat(48)) === null, "an id the table does not hold is unknown");
       await V.fail(live.taskId, { code: -32603, message: "x" });
+      // A container that has not swept the row since it finished reads its
+      // size, and its state, without the result; tasks/cancel and progress
+      // writes read it the same way (src/job-read-budget.js).
+      const Y = createTaskStore({ dir: DIRV, bootId: "media-boot-3", log: quiet, chargeOf: noSale });
+      await Y.ready();
+      const r2 = await V.create({ slug: "v1-videos" });
+      await V.complete(r2.taskId, { httpStatus: 200, headers: {}, body: { created: 1, data: [{ b64_json: "B".repeat(3 * 1024 * 1024) }] } }, { receipt: null, priceUsd: 0 });
+      ok(Y.resultBytesHint(r2.taskId) === null, "a container that has not swept the finished row does not know its size yet");
+      seen.length = 0;
+      const sized = await Y.resultSizeOf(r2.taskId);
+      ok(sized === V.resultBytesHint(r2.taskId) && Y.resultBytesHint(r2.taskId) === sized && !seen.some((q) => /^SELECT body FROM/.test(q)), `it reads the size without the result, and keeps it (${sized} bytes)`);
+      ok((await Y.resultSizeOf("f".repeat(48))) === 0, "an id with no row reads 0");
+      seen.length = 0;
+      const meta = await Y.getMeta(r2.taskId);
+      const cancelled = await Y.cancel(r2.taskId);
+      const updated = await Y.update(r2.taskId, { stage: "x" });
+      ok(meta?.status === "completed" && !("result" in meta) && cancelled === true && updated === false && !seen.some((q) => /^SELECT body FROM/.test(q)), "its state, a cancel and a progress write read the finished row without its result");
+      ok((await Y.get(r2.taskId))?.status === "completed", "control: the row stays completed");
+      await Y.close();
       await W.close();
       // Control: a small record keeps the default limit (no transaction of its own).
       const small = await V.create({ slug: "research-pro" });

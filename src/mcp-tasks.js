@@ -65,7 +65,7 @@ import { dataRoot } from "./data-root.js";
 import { PUSH_EXCEPTION } from "./tempo-push-debts.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 import { randomBytes } from "node:crypto";
-import { unlinkSync, readdirSync } from "node:fs";
+import { unlinkSync, readdirSync, statSync } from "node:fs";
 import { ensurePrivateDir, privateReadFile, privateWriteAtomic } from "./private-file.js";
 import { basename, join, resolve, sep } from "node:path";
 import { stateDbEnabled, stateDbSchema, stateQuery, records, leases, importOnce, trackStoreReady, largeRowTimeoutMs, isStatementTimeout } from "./state-db.js";
@@ -395,6 +395,12 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
     const n = Number(rec.resultBytes);
     return Number.isFinite(n) && n >= 0 ? n : null;
   };
+  // A record as getMeta answers it: everything but its result.
+  const withoutResult = (rec) => {
+    if (!rec || typeof rec !== "object") return rec;
+    const { result: _result, ...rest } = rec;
+    return rest;
+  };
   /** The largest record this store keeps: a read of a record whose size it
    *  does not know holds this much until the record is read. */
   const largestResultBytes = Math.max(MAX_RESULT_BYTES, maxOf(Object.values(JOB_ANSWER_MAX_BYTES).map((b) => b + JOB_RECORD_ENVELOPE_BYTES)));
@@ -669,6 +675,18 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
       }
       return rec.removed ? "expired" : rec;
     }
+    /** As get, without the result: a caller that needs the record's state,
+     *  not its answer (tasks/cancel, a replayed call's link). */
+    const getMeta = (id) => withoutResult(get(id));
+    /** The bytes a read of the record's result takes, before it is read: the
+     *  size this store knows, else the file's own size (the record whole, so
+     *  never less than its result); 0 when there is no file. */
+    function resultSizeOf(id) {
+      const known = resultBytesHint(id);
+      if (known !== null) return known;
+      if (!TASK_ID_RE.test(String(id || ""))) return 0;
+      try { return statSync(recPath(String(id))).size; } catch { return 0; }
+    }
 
     /** Terminal transition. A terminal task NEVER transitions again (spec), so a
      *  late-arriving result can not overwrite a cancellation. */
@@ -745,7 +763,7 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
 
     return {
       create, get, remove, complete, fail, cancel, settle, sweep, update,
-      activeCount, atCapacity, isRunning: (id) => runs.has(id), resultBytesHint, largestResultBytes,
+      activeCount, atCapacity, isRunning: (id) => runs.has(id), resultBytesHint, largestResultBytes, getMeta, resultSizeOf,
       orphansChecked: () => orphansChecked,
       backend: "file", ready: () => Promise.resolve(), close: () => {},
       bootId, TTL_MS, POLL_MS, RUN_TIMEOUT_MS, MAX_ACTIVE, MAX_RESULT_BYTES, dir: root,
@@ -781,6 +799,13 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
         const r = await stateQuery(`SELECT body FROM ${T("records")} WHERE collection = $1 AND id = $2`, [collection, id], { timeoutMs: largeRowTimeoutMs(largestRecordBytes) });
         return r.rows[0] ? r.rows[0].body : null;
       }
+    };
+    // The row without its result: what a caller that needs the record's
+    // state reads (its status, owner, progress), never the answer it holds.
+    const metaRowOf = async (id) => {
+      if (!TASK_ID_RE.test(id)) return null;
+      const r = await stateQuery(`SELECT body - 'result' AS body FROM ${T("records")} WHERE collection = $1 AND id = $2`, [collection, id], { timeoutMs: largeRowTimeoutMs(largestRecordBytes) });
+      return r.rows[0] ? r.rows[0].body : null;
     };
     const stamp = (rec) => { rec.lastUpdatedAt = new Date(now()).toISOString(); return rec; };
     const putRow = async (rec) => {
@@ -954,6 +979,37 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
       if (expired(rec)) { await delRow(id); mine.delete(id); return "expired"; }
       return rec.removed ? "expired" : rec;
     }
+    /** As get, without the result (read without it: the table answers the rest). */
+    async function getMeta(id) {
+      await ready;
+      const rec = await metaRowOf(String(id || ""));
+      if (!rec || !servedHere(rec)) return null;
+      if (expired(rec)) { await delRow(id); mine.delete(id); return "expired"; }
+      return rec.removed ? "expired" : rec;
+    }
+    /** The bytes a read of the record's result takes, before it is read: the
+     *  size this store knows, else the row's status and stored size, read
+     *  without the result (an older row with no stored size is measured in
+     *  the table); 0 for a row that is not there, not finished or removed. */
+    async function resultSizeOf(id) {
+      const known = resultBytesHint(id);
+      if (known !== null) return known;
+      const key = String(id || "");
+      if (!TASK_ID_RE.test(key)) return 0;
+      await ready;
+      const r = await stateQuery(
+        `SELECT body->>'status' AS status, (body ? 'removed') AS removed,
+                CASE WHEN jsonb_typeof(body->'resultBytes') = 'number' THEN (body->>'resultBytes')::bigint
+                     WHEN body ? 'result' THEN length((body->'result')::text) ELSE 0 END AS bytes
+         FROM ${T("records")} WHERE collection = $1 AND id = $2`,
+        [collection, key], { timeoutMs: largeRowTimeoutMs(largestRecordBytes) },
+      );
+      const row = r.rows[0];
+      if (!row) return 0;
+      const bytes = row.status === "completed" && !row.removed ? Math.max(0, Number(row.bytes) || 0) : 0;
+      if (isTerminal(row.status)) noteResultSize(key, bytes);
+      return bytes;
+    }
 
     /** As the file store's: one UPDATE, so every replica reads it at once. */
     async function remove(id) {
@@ -1008,7 +1064,9 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
     async function update(id, patch) {
       await ready;
       let rec;
-      try { rec = await rowOf(String(id || "")); } catch { return false; }
+      // A working row holds no result, and a finished one is not updated:
+      // its state is read without the result.
+      try { rec = await metaRowOf(String(id || "")); } catch { return false; }
       // The run's own progress write is the earliest point it reads the row:
       // a cancel another container wrote stops it here, ahead of the sweep.
       if (rec?.status === "cancelled" && runs.has(id)) { abortRun(id, rec); return false; }
@@ -1019,7 +1077,9 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
     async function cancel(id) {
       await ready;
       let rec;
-      try { rec = await rowOf(String(id || "")); } catch { rec = mine.get(id) || null; }
+      // Read without the result: a finished row is only acknowledged, and a
+      // working one holds none (its write is conditional on it still working).
+      try { rec = await metaRowOf(String(id || "")); } catch { rec = mine.get(id) || null; }
       if (!rec) return false;
       abortRun(id);
       noticeForget(id);
@@ -1039,7 +1099,7 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
 
     return {
       create, get, remove, complete, fail, cancel, settle, sweep, update,
-      activeCount, atCapacity, isRunning: (id) => runs.has(id), resultBytesHint, largestResultBytes,
+      activeCount, atCapacity, isRunning: (id) => runs.has(id), resultBytesHint, largestResultBytes, getMeta, resultSizeOf,
       backend: "pg", collection, ready: () => ready, close, _renewLease: renewLease,
       bootId, TTL_MS, POLL_MS, RUN_TIMEOUT_MS, MAX_ACTIVE, MAX_RESULT_BYTES, dir: root,
       async _reset() {

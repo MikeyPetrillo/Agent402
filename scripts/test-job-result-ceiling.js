@@ -720,9 +720,86 @@ for (const r of ups) r();
     const j = await r.json();
     ok(r.status === 200 && j.result?.video?.base64?.length === 3 * MB && seenAtLoad === size, `a poll after the restart held the result's size before it read the record (${seenAtLoad} bytes)`);
     const u = await fetch(`http://127.0.0.1:${server.address().port}/api/jobs/${"e".repeat(48)}`);
-    ok(u.status === 404 && seenAtLoad >= P, `a poll of an id the store never saw held the provisional size before it read (${Math.round(seenAtLoad / MB)} MB), and is a 404`);
+    ok(u.status === 404 && seenAtLoad === 0, `a poll of an id the store has no record of holds nothing (its size read finds none: ${seenAtLoad} bytes), and is a 404`);
     await waitUntil(() => jb.view().heldBytes === 0, { deadlineMs: 3_000, stepMs: 20 });
     ok(jb.view().heldBytes === 0, "and both give their holds back");
+  } finally { server.close(); }
+}
+
+// ---- 7b6. a size the store cannot tell is never a neighbor's refusal --------------
+// Before: a poll whose size the store did not know held the largest record's
+// size (about 87 MB) against its caller's share, so one stalled 45 MB read in
+// a /24 made a neighbor's status poll of its own tiny working job answer 503
+// job_read_busy. Now the store reads the size without the result first
+// (resultSizeOf: a working or small record holds nothing), and a hold the
+// size of which is still unknown (that read failed) counts in the budget but
+// meets the share only once the record's own size is known. A load that
+// never returns is given up at a deadline: its reads answer busy and hold
+// nothing. Controls: an unknown-size large result is still counted at its
+// size; a known size holds exactly that; a lone caller reads a result larger
+// than the budget; the share still refuses a neighbor's large result.
+{
+  const { createReadBudget, readHold, storeSizeOf, provisionalBytesOf } = await import("../src/job-read-budget.js");
+  const MB = 1024 * 1024;
+  const P = provisionalBytesOf();
+  const b = createReadBudget({ maxBytes: 512 * MB });
+  const v = () => b.view();
+  const attacker = readHold(b, { id: "job:big45", who: ["ip:203.0.113.7"] });
+  ok(attacker.reserve(45 * MB, P), "a stalled reader in a /24 holds its own 45 MB result");
+  const victim = readHold(b, { id: "job:tiny", who: ["ip:203.0.113.99"] });
+  ok(victim.reserve(null, P) && v().heldBytes === 45 * MB + P && v().busyShare === 0, `a neighbor's poll whose size is unknown is held provisionally in the budget, never refused for its share (${Math.round(v().heldBytes / MB)} MB held)`);
+  const more = readHold(b, { id: "job:big45b", who: ["ip:203.0.113.8"] });
+  ok(more.reserve(45 * MB, P) && more.release() === undefined, "a provisional hold is not counted under the caller's networks: another 45 MB read in that /24 stays inside its share");
+  ok(victim.fit(0) && v().heldBytes === 45 * MB, "once read, the neighbor's working job holds nothing");
+  victim.release();
+  const unknownBig = readHold(b, { id: "job:unknownbig", who: ["ip:198.51.100.3"] });
+  ok(unknownBig.reserve(null, P) && unknownBig.fit(40 * MB) && v().heldBytes === 85 * MB, "control: an unknown-size large result is still counted at its own size once read");
+  const nearShare = readHold(b, { id: "job:near", who: ["ip:203.0.113.50"] });
+  ok(nearShare.reserve(null, P) && !nearShare.fit(100 * MB) && v().heldBytes === 85 * MB, "control: the share meets a provisional hold at its record's own size (a neighbor's 100 MB result past it is refused, holding nothing)");
+  nearShare.release();
+  const known = readHold(b, { id: "job:known", who: ["ip:192.0.2.77"] });
+  ok(known.reserve(5 * MB, P) && v().heldBytes === 90 * MB, "control: a known size holds exactly that size");
+  for (const h of [attacker, unknownBig, known]) h.release();
+  ok(v().heldBytes === 0 && v().keys === 0 && v().jobs === 0, "every hold gives back its bytes");
+  const lone = readHold(b, { id: "job:huge", who: ["ip:10.0.0.9"] });
+  ok(lone.reserve(null, P) && lone.fit(700 * MB) && v().heldBytes === 700 * MB, "control: a lone caller reads a result larger than the whole budget");
+  lone.release();
+  // The size read: the store's hint, else its read without the result, else unknown.
+  const calls = [];
+  ok(await storeSizeOf({ resultBytesHint: () => 7, resultSizeOf: () => { calls.push(1); return 9; } }, "x") === 7 && calls.length === 0, "a size the store knows is used without a read");
+  ok(await storeSizeOf({ resultBytesHint: () => null, resultSizeOf: async () => 9 }, "x") === 9, "else the store's read of it without the result");
+  ok(await storeSizeOf({ resultBytesHint: () => null, resultSizeOf: async () => { throw new Error("down"); } }, "x") === null && await storeSizeOf({ resultBytesHint: () => null }, "x") === null, "a failed or missing size read is unknown");
+  // The file store reads a record's size without loading it.
+  const fdir = join(dir, "sizes");
+  const fs1 = createTaskStore({ dir: fdir, label: "async-jobs", origin: ORIGIN, log: () => {}, onChargedFailure: async () => true });
+  const fs2 = createTaskStore({ dir: fdir, label: "async-jobs", origin: ORIGIN, log: () => {}, onChargedFailure: async () => true }); // another process, booted first
+  const t = fs1.create({ slug: "v1-videos" });
+  fs1.complete(t.taskId, { video: { base64: "B".repeat(2 * MB) } });
+  ok(fs2.resultBytesHint(t.taskId) === null && fs2.resultSizeOf(t.taskId) >= 2 * MB, `a store that did not see the record reads its size from the file (${fs2.resultSizeOf(t.taskId)} bytes)`);
+  ok(fs2.resultSizeOf("d".repeat(48)) === 0, "and an id with no record is 0");
+  const meta = fs2.getMeta(t.taskId);
+  ok(meta?.status === "completed" && !("result" in meta) && fs2.get(t.taskId)?.result?.video?.base64?.length === 2 * MB, "getMeta answers the record's state without its result");
+  // A load that never returns.
+  const db = createReadBudget({ maxBytes: 512 * MB, loadDeadlineMs: 150 });
+  const stuck = readHold(db, { id: "job:stuck", who: ["ip:10.6.0.1"] });
+  ok(stuck.reserve(null, P) && db.view().heldBytes === P, "a read of a record whose store hangs holds its provisional size");
+  const e = await stuck.load(() => new Promise(() => {})).then(() => null, (x) => x);
+  ok(e?.loadTimedOut === true && db.view().loading === 0 && db.view().loadsTimedOut === 1, "the load is given up at its deadline and leaves the in-flight loads");
+  stuck.release();
+  ok(db.view().heldBytes === 0, "and its read gives its hold back");
+  const express = (await import("express")).default;
+  const { createAsyncJobs } = await import("../src/async-jobs.js");
+  const jobs = createAsyncJobs({ port: 1, store: { get: () => new Promise(() => {}), resultBytesHint: () => null }, asyncRouteOf: () => null, readBudget: db, log: () => {} });
+  const app = express();
+  app.get("/api/jobs/:id", jobs.statusHandler);
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise((r) => server.once("listening", r));
+  try {
+    const r = await fetch(`http://127.0.0.1:${server.address().port}/api/jobs/${"c".repeat(48)}`);
+    const body = await r.json();
+    ok(r.status === 503 && body.error === "job_read_busy" && r.headers.get("retry-after") === "5", `a poll whose store read never returns answers 503 with Retry-After at the deadline (${r.status} ${body.error})`);
+    await waitUntil(() => db.view().heldBytes === 0, { deadlineMs: 3_000, stepMs: 20 });
+    ok(db.view().heldBytes === 0 && db.view().loading === 0, "and holds nothing after");
   } finally { server.close(); }
 }
 

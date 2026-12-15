@@ -28,7 +28,7 @@ import { ASYNC_JOBS_PER_CLIENT } from "./async-jobs.js";
 import { CREDITS_JOB_LOOPBACK_EXTRA_MS } from "./run-limits.js";
 import { NOT_CHARGED, withoutChargeClaim } from "./not-charged.js";
 import { reserveJobResult, JOB_RESULT_BUSY_RETRY_SECONDS } from "./job-result-ceiling.js";
-import { jobReadBudget, readHold, jsonBytesOf, base64Layout, sendBase64Span, sendBytesSpan, storeHintOf, provisionalBytesOf, JOB_READ_BUSY_RETRY_SECONDS } from "./job-read-budget.js";
+import { jobReadBudget, readHold, jsonBytesOf, base64Layout, sendBase64Span, sendBytesSpan, storeHintOf, storeSizeOf, provisionalBytesOf, JOB_READ_BUSY_RETRY_SECONDS } from "./job-read-budget.js";
 import { provenCallerKeysOf } from "./dispatch-caller.js";
 import { createHash } from "node:crypto";
 import { newRunKey, salesLedgerChargeOf, ORPHAN_LEDGER_UNLOADED, UNRETAINED } from "./mcp-tasks.js";
@@ -159,7 +159,7 @@ export function createCreditsJobs({ store, loopback, baseUrl, defOf = () => null
     if (!o.idempotencyKey) return begin(o);
     const key = createHash("sha256").update(JSON.stringify([o.grant.id, o.grant.keyId, o.def.slug, String(o.idempotencyKey), o.params ?? null])).digest("hex");
     const id = await keyed.get(key);
-    const prior = id ? await read(id).catch(() => null) : null;
+    const prior = id ? await read(id, { meta: true }).catch(() => null) : null;
     const others = id ? callers.get(id) : null;
     if ((prior?.status === "working" || prior?.status === "completed") && !others?.gone) {
       if (others?.open) { others.open++; onceCallerDone(o.signal, (delivered) => { others.done(delivered, "link"); if (others.over && !others.open) callers.delete(id); }); }
@@ -280,8 +280,11 @@ export function createCreditsJobs({ store, loopback, baseUrl, defOf = () => null
       + `The link works for ${inWords(store().TTL_MS)}, and anyone who has it can open it. Show the link as it is. Do not call this tool again to check on the run: that starts and charges another one.`;
   }
 
-  async function read(id) {
-    const rec = ID_RE.test(String(id)) ? await store().get(String(id)) : null;
+  /** The record, or with `meta` the record without its result (a caller that
+   *  needs its state, not its answer, never loads the answer). */
+  async function read(id, { meta = false } = {}) {
+    const st = store();
+    const rec = ID_RE.test(String(id)) ? await (meta && typeof st.getMeta === "function" ? st.getMeta(String(id)) : st.get(String(id))) : null;
     return rec && rec !== "expired" && rec.paidFrom !== "credits" ? null : rec;
   }
 
@@ -326,9 +329,9 @@ export function createCreditsJobs({ store, loopback, baseUrl, defOf = () => null
     // address (src/dispatch-caller.js provenCallerKeysOf).
     const hold = readHold(readBudget, { id: ID_RE.test(id) ? `credits-job:${id}` : null, who: provenCallerKeysOf(req) });
     try {
-      if (ID_RE.test(id) && !hold.reserve(storeHintOf(store(), id), provisionalBytesOf(store()))) return busy(res);
+      if (ID_RE.test(id) && !hold.reserve(await storeSizeOf(store(), id), provisionalBytesOf(store()))) return busy(res);
       let rec;
-      try { rec = await hold.load(() => read(id)); } catch { return unread(res); }
+      try { rec = await hold.load(() => read(id)); } catch (e) { return e?.loadTimedOut ? busy(res) : unread(res); }
       const done = rec && rec !== "expired" && rec.status === "completed";
       if (!hold.fit(done ? jsonBytesOf(rec.result) : 0, done ? rec : undefined)) return busy(res);
       return await fn(rec, hold);
@@ -401,13 +404,16 @@ export function createCreditsJobs({ store, loopback, baseUrl, defOf = () => null
   }
   /** The operator's early removal: the page and its file then answer 410. */
   async function remove(id) {
-    const rec = await read(id);
+    const rec = await read(id, { meta: true });
     return rec ? store().remove(id) : null;
   }
   return {
     start, startedText, taskOf, urlOf, mount, remove, cancel: (id) => store().cancel(id),
     // What a connector read of a credits task reserves before it reads it (src/job-read-budget.js).
     resultBytesHint: (id) => storeHintOf(store(), id),
+    resultSizeOf: (id) => storeSizeOf(store(), id),
+    // A credits task's state without its result (the connector's tasks/cancel).
+    metaOf: (id) => read(id, { meta: true }),
     get largestResultBytes() { return provisionalBytesOf(store()); },
   };
 }

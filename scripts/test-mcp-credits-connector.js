@@ -386,7 +386,14 @@ async function leave(slug, params, afterMs, headers = {}) {
   before = bal(); n = runs;
   const [x, y] = await Promise.all([call("slow-video", { prompt: "i" }, { meta }), call("slow-video", { prompt: "i" }, { meta })]);
   await untilDone(linkOf(x));
-  const z = await call("slow-video", { prompt: "i" }, { meta });
+  // The repeat is handed the prior job's link from its state, read without its result.
+  const realGet = jobStore.get, realMeta = jobStore.getMeta;
+  let gets = 0, metas = 0;
+  jobStore.get = (...a) => { gets++; return realGet(...a); };
+  jobStore.getMeta = (...a) => { metas++; return realMeta(...a); };
+  let z;
+  try { z = await call("slow-video", { prompt: "i" }, { meta }); } finally { jobStore.get = realGet; jobStore.getMeta = realMeta; }
+  ok(gets === 0 && metas >= 1, `a repeat reads the prior job's state without its result (${metas} state reads, ${gets} whole reads)`);
   ok(runs === n + 1 && near(before - bal(), 0.25) && linkOf(x) && [linkOf(y), linkOf(z)].every((l) => l === linkOf(x)) && /already made with the same idempotency key/.test(texts(z)[0]), "a repeated long call is handed the same link, charged once");
   // The first caller leaves while a repeat is being handed the same link: the run goes on.
   const k2 = { meta: { "org.agent402/idempotency-key": "k-2" } };
@@ -452,13 +459,17 @@ async function leave(slug, params, afterMs, headers = {}) {
 // names is unverified there. Before: the read's hold was counted under that
 // payer (admissionCallerOf), so a made-up payer per poll had a share of its
 // own. Now: under the balance key of the sign-in the request carried (verified
-// by the sign-in), and its address; never the header's payer. A task id the
-// stores do not know is read under a provisional hold, so the hold opens here.
+// by the sign-in), and its address; never the header's payer. Here the job
+// store cannot tell the size (as when its size read fails), so the read takes
+// a provisional hold, and the hold opens.
 {
   const { jobReadBudget, holdKeysOf } = await import("../src/job-read-budget.js");
   const seen = [];
-  const open0 = jobReadBudget.open;
+  const open0 = jobReadBudget.open, prov0 = jobReadBudget.openProvisional;
   jobReadBudget.open = function (hid, who, n) { seen.push(holdKeysOf(who)); return open0.call(this, hid, who, n); };
+  jobReadBudget.openProvisional = function (hid, who, n) { seen.push(holdKeysOf(who)); return prov0.call(this, hid, who, n); };
+  const size0 = jobStore.resultSizeOf;
+  jobStore.resultSizeOf = () => null;
   try {
     const from = `0x${"ab".repeat(20)}`;
     const forged = Buffer.from(JSON.stringify({ x402Version: 2, accepted: { scheme: "exact", network: "eip155:8453" }, payload: { authorization: { from } } })).toString("base64");
@@ -466,11 +477,23 @@ async function leave(slug, params, afterMs, headers = {}) {
     const a = await ask("Bearer t");
     const signed = seen.at(-1) || [];
     ok(/not found/i.test(a.error?.message || "") && signed[0] === `credits:${K.keyId}` && signed.some((k) => k.startsWith("ip:")) && !signed.some((k) => k.startsWith("payer:")), `a signed-in tasks/get is counted under its balance's key and its address, never the payer a header names (${signed.join(" ")})`);
+    // tasks/cancel needs the task's state, never its answer: it reads the
+    // record without its result and opens no hold.
+    const realGet = jobStore.get, realMeta = jobStore.getMeta;
+    let gets = 0, metas = 0;
+    jobStore.get = (...x) => { gets++; return realGet(...x); };
+    jobStore.getMeta = (...x) => { metas++; return realMeta(...x); };
+    const held0 = seen.length;
+    let c;
+    try {
+      c = await (await fetch(`http://127.0.0.1:${port}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: "Bearer t" }, body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method: "tasks/cancel", params: { taskId: videoLink.split("/").at(-1), _meta: CAPS } }) })).json();
+    } finally { jobStore.get = realGet; jobStore.getMeta = realMeta; }
+    ok((c.result || c.error) && gets === 0 && metas >= 1 && seen.length === held0, `a tasks/cancel of a finished task reads its state without its result and holds nothing (${metas} state reads, ${gets} whole reads)`);
     const n = seen.length;
     const b = await ask(null);
     const plain = seen.at(-1) || [];
     ok(/not found/i.test(b.error?.message || "") && seen.length === n + 1 && plain[0]?.startsWith("ip:") && !plain.some((k) => k.startsWith("payer:") || k.startsWith("credits:")), `with no sign-in, its address only (${plain.join(" ")})`);
-  } finally { jobReadBudget.open = open0; }
+  } finally { jobReadBudget.open = open0; jobReadBudget.openProvisional = prov0; jobStore.resultSizeOf = size0; }
 }
 {
   clock = 61 * 60_000;

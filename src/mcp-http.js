@@ -63,7 +63,7 @@ import {
   TASKS_EXTENSION, CLIENT_CAPABILITIES_META, TASK_INVALID_PARAMS, TASK_MISSING_CAPABILITY, TASK_INTERNAL_ERROR,
   mcpTasksEnabled, clientDeclaresTasks, createTaskStore, createTaskResult, detailedTask, taskAck, isTaskMethod, newRunKey, storedJsonResult,
 } from "./mcp-tasks.js";
-import { jobReadBudget, readHold, jsonBytesOf, sendJson, storeHintOf, provisionalBytesOf, JOB_READ_BUSY_RETRY_SECONDS } from "./job-read-budget.js";
+import { jobReadBudget, readHold, jsonBytesOf, sendJson, storeSizeOf, provisionalBytesOf, JOB_READ_BUSY_RETRY_SECONDS } from "./job-read-budget.js";
 import { SKILLS_EXTENSION, mcpSkillsEnabled, isSkillMethod, skillUriOf, buildSkillSet, handleSkillsRpc } from "./mcp-skills.js";
 import { isExpensiveCompositeSlug, isLongRunningSlug } from "./composite-spend-guard.js";
 import { registerProgressSink, throttledProgressWriter, progressView } from "./job-progress.js";
@@ -2935,30 +2935,37 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     const taskId = body?.params?.taskId;
     if (typeof taskId !== "string" || !taskId) return err(TASK_INVALID_PARAMS, "Failed to retrieve task: taskId is required and must be a string");
 
-    const reading = body.method === "tasks/get" && hold;
+    // tasks/cancel and tasks/update need the task's state, never its answer:
+    // they read it without the result when the stores can (getMeta). Every
+    // other read of a record, tasks/get above all, is held from the read
+    // budget before it reads and shares one load (src/job-read-budget.js).
+    const metaOnly = body.method !== "tasks/get" && typeof tasks.getMeta === "function" && (!creditsJobs || typeof creditsJobs.metaOf === "function");
+    const reading = !metaOnly && hold;
     const busy = () => { hold.busy = true; return err(-32000, TASK_READ_BUSY_MESSAGE); };
-    // Held before the record is read: its size when the store knows it, else
-    // a provisional hold of the largest record (src/job-read-budget.js).
-    if (reading && !hold.reserve(storeHintOf(tasks, taskId) ?? storeHintOf(creditsJobs, taskId), provisionalBytesOf(tasks, creditsJobs))) return busy();
+    // Held before the record is read: its size when a store knows it or reads
+    // it without the result, else a provisional hold of the largest record.
+    if (reading) {
+      const sizes = [await storeSizeOf(tasks, taskId), creditsJobs ? await storeSizeOf(creditsJobs, taskId) : 0];
+      const size = sizes.includes(null) ? null : maxOf(sizes);
+      if (!hold.reserve(size, provisionalBytesOf(tasks, creditsJobs))) return busy();
+    }
     let rec;
     let credits = false;
     try {
       const loader = async () => {
-        const own = await tasks.get(taskId);
+        const own = await (metaOnly ? tasks.getMeta(taskId) : tasks.get(taskId));
         // A long call paid from credits is a job (src/credits-jobs.js) and a task by the same id.
-        if (!own && creditsJobs) return { rec: await creditsJobs.taskOf(taskId, creditsJobResult), credits: true };
+        if (!own && creditsJobs) return { rec: await (metaOnly ? creditsJobs.metaOf(taskId) : creditsJobs.taskOf(taskId, creditsJobResult)), credits: true };
         return { rec: own, credits: false };
       };
-      // Every tasks/get of this task shares one hold and one read (src/job-read-budget.js).
+      // Every counted read of this task shares one hold and one read.
       ({ rec, credits } = await (reading ? hold.load(loader) : loader()));
-    } catch { return err(TASK_INTERNAL_ERROR, "Internal error reading task state"); }
+    } catch (e) { return e?.loadTimedOut && reading ? busy() : err(TASK_INTERNAL_ERROR, "Internal error reading task state"); }
     if (rec === "expired") return err(TASK_INVALID_PARAMS, "Failed to retrieve task: Task has expired");
     if (!rec) return err(TASK_INVALID_PARAMS, "Failed to retrieve task: Task not found");
+    if (reading && !hold.fit(rec.status === "completed" ? jsonBytesOf(rec.result) : 0, rec.status === "completed" ? { rec, credits } : undefined)) return busy();
 
-    if (body.method === "tasks/get") {
-      if (reading && !hold.fit(rec.status === "completed" ? jsonBytesOf(rec.result) : 0, rec.status === "completed" ? { rec, credits } : undefined)) return busy();
-      return okResult(withTaskProgress(detailedTask(rec), rec));
-    }
+    if (body.method === "tasks/get") return okResult(withTaskProgress(detailedTask(rec), rec));
     if (body.method === "tasks/cancel") {
       // A credits run is canceled only by the balance that started it: its
       // link (the same id) is shared to show the result, never to end the run.
