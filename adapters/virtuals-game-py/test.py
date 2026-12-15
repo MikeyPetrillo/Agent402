@@ -1329,6 +1329,21 @@ try:
                f"{_label} ({_body.pulled} bytes read; {_ef})")
         finally:
             _bound_mod.requests.get = _saved_get
+    # A seller's 402 is read for its offer under the same ceiling: an endless
+    # one names no offer and is not read whole; a small one still does.
+    class _Stream402(_StreamResp):
+        ok, status_code = False, 402
+
+        # As requests reads them: json() reads the whole stream.
+        def json(self):
+            return json.loads(self.content)
+
+    _big402 = _Stream402("application/json", b"x" * 100, 10_000)
+    _env402 = _bound_mod._read_402(_big402)
+    ok(_env402 == (None, None) and _big402.pulled <= 1100, f"an endless 402 is read to the ceiling only and names no offer ({_big402.pulled} bytes read)")
+    _small402 = _Stream402("application/json", json.dumps({"x402Version": 1, "accepts": [{"scheme": "exact", "network": "base"}]}).encode(), 1)
+    _env_small = _bound_mod._read_402(_small402)
+    ok(_env_small[0] is not None and _env_small[1] == 1, f"control: a small 402 inside the ceiling names its offer ({_env_small[1]})")
 finally:
     _bound_mod._MAX_ANSWER_BYTES = _saved_max
 

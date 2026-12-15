@@ -112,5 +112,5 @@ export async function getDiscoveryJson(label, url, init, opts) {
     err.attempts = attempts;
     throw err;
   }
-  return res.json();
+  return jsonOf(res);
 }

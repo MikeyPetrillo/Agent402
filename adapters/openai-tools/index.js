@@ -178,7 +178,7 @@ export async function agent402Tools({ baseUrl = DEFAULT_BASE, slugs, fullCatalog
   // Bounded discovery fetch: caller picks baseUrl, so cap the wait. Node ≥18
   // exposes AbortSignal.timeout() (declared in package.json engines).
   const r = await discoveryFetch(globalThis.fetch, `Could not load ${baseUrl}/openapi.json`, `${baseUrl}/openapi.json`, () => ({ signal: AbortSignal.timeout(15000) }));
-  const spec = await r.json();
+  const spec = await jsonOf(r);
 
   const wanted = slugs ? new Set(slugs) : null;
   const whole = !wanted && fullCatalog === true;
@@ -226,7 +226,7 @@ export async function agent402Tools({ baseUrl = DEFAULT_BASE, slugs, fullCatalog
   // but /api/pricing does. One extra HTTP call, cached for the life of the result.
   if (free) {
     const pr = await discoveryFetch(globalThis.fetch, `Could not load ${baseUrl}/api/pricing`, `${baseUrl}/api/pricing`, () => ({ signal: AbortSignal.timeout(15000) }));
-    const pricing = await pr.json();
+    const pricing = await jsonOf(pr);
     const payable = new Set((pricing.endpoints || []).filter((e) => e.computePayable).map((e) => e.slug));
     tools = tools.filter((t) => payable.has(slugByName.get(t.function.name)));
   }
@@ -253,7 +253,7 @@ function runnerFor(baseUrl, client) {
   let base = String(baseUrl);
   while (base.endsWith("/")) base = base.slice(0, -1);
   return catalogToolRunner({
-    getJSON: async (path) => (await discoveryFetch(globalThis.fetch, `GET ${path}`, `${base}${path}`, () => ({ signal: AbortSignal.timeout(15000) }))).json(),
+    getJSON: async (path) => jsonOf(await discoveryFetch(globalThis.fetch, `GET ${path}`, `${base}${path}`, () => ({ signal: AbortSignal.timeout(15000) }))),
     call: (slug, params) => client.call(slug, params),
   });
 }

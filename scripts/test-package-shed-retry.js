@@ -341,4 +341,84 @@ for (const name of ["anthropic-tools", "openai-tools", "llamaindex", "strands"])
   }
 }
 
+// 10) agent402-mcp's pay.fetch reads an outside seller's answer (its 402
+// before any payment included) to its 1 MB answer cap and stops there: the
+// rest is never pulled, and the answer is marked cut. A small 402 still names
+// its offer.
+{
+  const { createPayAny, ANSWER_MAX_BYTES } = await import(pathToFileURL(join(ROOT, "mcp", "pay-any.js")).href);
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const dir = mkdtempSync(join(tmpdir(), "shed-payany-"));
+  const SMALL = new Uint8Array(64 * 1024).fill(32);
+  const seller = (status, declared = null) => {
+    let pulled = 0;
+    const body = new ReadableStream({ pull(c) { pulled += SMALL.length; c.enqueue(SMALL); } }, { highWaterMark: 0 });
+    return { res: new Response(body, { status, headers: { "content-type": "application/json", ...(declared ? { "content-length": String(declared) } : {}) } }), pulled: () => pulled };
+  };
+  const payWith = (answer) => {
+    const sellerFetch = async (url) => (new URL(String(url)).hostname === "seller.example" ? answer() : json(404, { error: "not found" }));
+    return createPayAny({
+      base: "https://own.invalid", version: "test", fetchImpl: sellerFetch, checkFetch: async () => json(404, {}), dir, env: {},
+      caps: { refusal: () => ({ text: "held by the test cap", setting: "test" }) }, wallets: { evm: true, solana: false }, link: null, generalAllowance: () => 0, resolve: async () => ["93.184.216.34"],
+      registerSchemes: async () => {}, walletSigner: () => null, tempoCredential: null,
+    });
+  };
+  const s402 = seller(402);
+  const out402 = await payWith(() => s402.res).payFetch({ url: "https://seller.example/paid", method: "GET" });
+  ok(out402 && out402.paid === false && s402.pulled() <= ANSWER_MAX_BYTES + 2 * SMALL.length, `pay.fetch: an endless 402 is read to the 1 MB cap and no further (${s402.pulled()} bytes pulled; ${out402 && out402.status}/${out402 && out402.reason})`);
+  const s200 = seller(200);
+  const out200 = await payWith(() => s200.res).payFetch({ url: "https://seller.example/free", method: "GET" });
+  const uc = out200 && out200.untrustedContent;
+  ok(uc && uc.truncated === true && uc.body.length === ANSWER_MAX_BYTES && s200.pulled() <= ANSWER_MAX_BYTES + 2 * SMALL.length, `pay.fetch: an endless free answer is cut at the cap and marked truncated (${s200.pulled()} bytes pulled)`);
+  const sDecl = seller(200, 500 * MB);
+  const outDecl = await payWith(() => sDecl.res).payFetch({ url: "https://seller.example/free", method: "GET" });
+  ok(outDecl?.untrustedContent?.truncated === true && outDecl.untrustedContent.bytes === 500 * MB && sDecl.pulled() <= ANSWER_MAX_BYTES + 2 * SMALL.length, `pay.fetch: an answer declared at 500 MB is read to the cap only and reports its declared size (${sDecl.pulled()} bytes pulled)`);
+  const offer = { x402Version: 1, error: "payment required", accepts: [{ scheme: "exact", network: "base", asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", maxAmountRequired: "10000", payTo: `0x${"1".repeat(40)}`, resource: "https://seller.example/paid", maxTimeoutSeconds: 300 }] };
+  const outSmall = await payWith(() => json(402, offer)).payFetch({ url: "https://seller.example/paid", method: "GET" });
+  ok(outSmall && outSmall.reason !== "no-offer", `control: pay.fetch still reads a small 402's offer (${outSmall && outSmall.status}/${outSmall && outSmall.reason})`);
+  (await import("node:fs")).rmSync(dir, { recursive: true, force: true });
+}
+
+// 11) The 402 and refusal readers of the server's own answers: agent402-mcp
+// (the Permit2 refusal, the unpaid quote, the credits 402) and agent402-client
+// (the credits 402, a Gateway pending 402, the challenge envelope) read
+// through the bounded reader, and so does every 2xx discovery read in the
+// packages that carry one. The client's challenge read is driven end to end.
+{
+  const idx = readFileSync(join(ROOT, "mcp", "index.js"), "utf8");
+  ok(idx.includes("permit2ApprovalMissing(await bodyTextOf(res.clone()).catch(() => \"\"))"), "agent402-mcp permit2Refused reads its copy through bodyTextOf");
+  ok(idx.includes("let body = null; try { body = await jsonOf(pre); } catch { body = null; }"), "agent402-mcp unpaidQuote reads the 402 through jsonOf");
+  ok(idx.includes("let body = {}; try { body = await jsonOf(res.clone()); } catch { /* plain */ }"), "agent402-mcp reads the credits 402 through jsonOf");
+  const cli = readFileSync(join(ROOT, "client", "index.js"), "utf8");
+  ok(cli.includes("const body = await boundedJsonOf(r, this.maxResponseBytes).catch(() => ({}));"), "agent402-client reads the credits 402 through boundedJsonOf");
+  ok(/async function readJsonQuietly\(r\) \{\n  try \{ return await boundedJsonOf\(/.test(cli), "agent402-client readJsonQuietly reads through boundedJsonOf");
+  ok(/async function challengeEnvelope\(res\) \{[\s\S]{0,300}?body = await boundedJsonOf\(res\);/.test(cli), "agent402-client challengeEnvelope reads the 402 body through boundedJsonOf");
+  // No unbounded .json() / .text() / arrayBuffer() read of a response is
+  // left in these files outside the reader itself and the named exceptions
+  // (a paid answer relayed or delivered as the caller's own: mcp answerOf and
+  // the upto receipt check, the model provider's 2xx relay).
+  const exempt = [
+    /typeof r\?\.arrayBuffer !== "function"\) return r\.json\(\);/, /typeof r\?\.arrayBuffer !== "function"\) return typeof r\?\.text === "function" \? String\(await r\.text\(\)\) : "";/,
+    /const whole = new Uint8Array\(await r\.arrayBuffer\(\)\);/, /if \(cap == null\) return r\.json\(\);/, /typeof r\?\.text !== "function"\) return r\.json\(\);/, /typeof r\.text !== "function"\) return r\.json\(\);/,
+    /const text = String\(await r\.text\(\)\);/, /const text = await r\.text\(\);/, /return Buffer\.from\(await r\.arrayBuffer\(\)\);/, /return Buffer\.from\(String\(await r\.text\(\)\), "utf8"\);/,
+    /isBinaryBody\(contentType\)\) return bytesResult\(tool, Buffer\.from\(await res\.arrayBuffer\(\)\), contentType\);/, /\} else text = await res\.text\(\);/,
+    /body = Buffer\.from\(await res\.clone\(\)\.arrayBuffer\(\)\);/, /const raw = await up\.text\(\);/, /const buf = Buffer\.from\(await res\.arrayBuffer\(\)\);/,
+  ];
+  const scan = ["mcp/index.js", "mcp/discovery.js", "mcp/pay-any.js", "mcp/seller-check.js", "mcp/fund-link.js", "mcp/x402-schemes.js", "client/index.js", "openclaw/proxy.js"]
+    .concat(["ai-sdk", "langchain", "google-adk", "openai-agents", "anthropic-tools", "openai-tools", "llamaindex", "strands", "agentkit", "eliza", "virtuals-game"].map((n) => `adapters/${n}/index.js`));
+  for (const f of scan) {
+    const left = readFileSync(join(ROOT, f), "utf8").split("\n").filter((l) => /\.(json|text|arrayBuffer)\(\)/.test(l) && !/^\s*(\/\/|\*)/.test(l) && !exempt.some((re) => re.test(l)));
+    ok(left.length === 0, `${f}: every response body is read through the bounded reader (${left.map((l) => l.trim().slice(0, 80)).join(" | ")})`);
+  }
+  // End to end: a capped client with no x402 signer refuses a 402 before
+  // paying, reading its endless body only to the ceiling.
+  const { Agent402 } = await import(pathToFileURL(join(ROOT, "client", "index.js")).href);
+  const e = endless(402);
+  const c = new Agent402({ baseUrl: BASE, cache: false, maxPerCallUsd: 1, fetch: async () => { throw new Error("the payment fetch must not run"); },
+    fetchImpl: async (url) => (new URL(String(url)).pathname === "/api/pricing" ? json(200, PRICING) : e.res) });
+  const err = await rejects(c.call("paid", {}));
+  ok(err && !/must not run/.test(err.message) && e.pulled() > READ_MAX && e.pulled() <= READ_MAX + 2 * MB, `agent402-client: a 402 body past the ceiling is cut there before any payment (${Math.round(e.pulled() / MB)} MB pulled; ${err && err.message.slice(0, 80)})`);
+}
+
 console.log(`package shed-503 retry: ${pass} passed`);

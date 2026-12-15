@@ -111,7 +111,7 @@ async function boundedJsonOf(r, cap = DEFAULT_MAX_RESPONSE_BYTES) {
   const declared = Number(r?.headers?.get?.("content-length"));
   if (Number.isFinite(declared) && declared > cap) {
     try { drop(r.body?.cancel?.()); } catch { /* already gone */ }
-    throw new ResponseTooLargeError(declared, cap, { slug: "failure body", source: "content-length" });
+    throw new ResponseTooLargeError(declared, cap, { slug: "response body", source: "content-length" });
   }
   // A stub with no stream and no text() is read with its own json(), as
   // _readJson reads one.
@@ -119,7 +119,7 @@ async function boundedJsonOf(r, cap = DEFAULT_MAX_RESPONSE_BYTES) {
   if (!r.body || typeof r.body.getReader !== "function") {
     const text = String(await r.text());
     const size = Buffer.byteLength(text, "utf8");
-    if (size > cap) throw new ResponseTooLargeError(size, cap, { slug: "failure body", source: "body" });
+    if (size > cap) throw new ResponseTooLargeError(size, cap, { slug: "response body", source: "body" });
     return JSON.parse(text);
   }
   const reader = r.body.getReader();
@@ -131,7 +131,7 @@ async function boundedJsonOf(r, cap = DEFAULT_MAX_RESPONSE_BYTES) {
     received += value.length;
     if (received > cap) {
       try { drop(reader.cancel()); } catch { /* already gone */ }
-      throw new ResponseTooLargeError(received, cap, { slug: "failure body", source: "stream" });
+      throw new ResponseTooLargeError(received, cap, { slug: "response body", source: "stream" });
     }
     chunks.push(value);
   }
@@ -738,7 +738,7 @@ export class Agent402 {
   async _loadCatalog() {
     if (this._catalog) return this._catalog;
     const r = await this._discoveryGet("could not load catalog", "/api/pricing");
-    const j = await r.json();
+    const j = await boundedJsonOf(r, this.maxResponseBytes);
     const m = new Map();
     for (const e of j.endpoints || []) m.set(e.slug, { method: e.method, path: e.path, computePayable: e.computePayable, price: e.price, quoted: e.quoted === true || Boolean(e.pricedByModel), async: e.async && typeof e.async === "object" ? e.async : null });
     this._catalog = m;
@@ -748,7 +748,7 @@ export class Agent402 {
   /** Resolve a task description to the best-matching tools (route, price, schema, example). */
   async find(task, { k = 5 } = {}) {
     const r = await this._discoveryGet("find", `/api/find?q=${encodeURIComponent(task)}&k=${k}`);
-    return (await r.json()).results || [];
+    return (await boundedJsonOf(r, this.maxResponseBytes)).results || [];
   }
 
   /**
@@ -777,7 +777,7 @@ export class Agent402 {
     const qs = new URLSearchParams({ q: task == null ? "" : String(task), k: String(kParam), include: includeParam });
     if (network) qs.set("network", String(network));
     const r = await this._discoveryGet("route", `/api/route?${qs.toString()}`);
-    return r.json();
+    return boundedJsonOf(r, this.maxResponseBytes);
   }
 
   /**
@@ -790,7 +790,7 @@ export class Agent402 {
    */
   async findWorkflows(task, { k = 2 } = {}) {
     const r = await this._discoveryGet("findWorkflows", `/api/find?q=${encodeURIComponent(task)}&k=${k}`);
-    return (await r.json()).packs || [];
+    return (await boundedJsonOf(r, this.maxResponseBytes)).packs || [];
   }
 
   /**
@@ -801,7 +801,7 @@ export class Agent402 {
   async getWorkflowPrompt(slug, args = {}) {
     const qs = new URLSearchParams(Object.entries(args).map(([k, v]) => [k, String(v)])).toString();
     const r = await this._discoveryGet(`getWorkflowPrompt("${slug}")`, `/api/skill-packs/${encodeURIComponent(slug)}/prompt${qs ? `?${qs}` : ""}`);
-    return r.json();
+    return boundedJsonOf(r, this.maxResponseBytes);
   }
 
   /**
@@ -822,7 +822,7 @@ export class Agent402 {
     const sortParam = sort === "calls" ? "calls" : "usd";
     const includeParam = include === "all" ? "all" : "external";
     const r = await this._discoveryGet("topSellers", `/api/leaderboard?top=${top}&sort=${sortParam}&include=${includeParam}`);
-    const snap = await r.json();
+    const snap = await boundedJsonOf(r, this.maxResponseBytes);
     return {
       window: snap.windowLabel || snap.windowServed || "24h",
       asOf: snap.asOf,
@@ -864,7 +864,7 @@ export class Agent402 {
       body: JSON.stringify({ walletAddress }),
     });
     if (!r.ok) throw new Error(`builder code registration failed: HTTP ${r.status}`);
-    return r.json();
+    return boundedJsonOf(r, this.maxResponseBytes);
   }
 
   /** Solve a proof-of-work challenge object (from a 402 body) into an
@@ -1133,7 +1133,7 @@ export class Agent402 {
           const r = await collect(await paidSend({ Authorization: `Bearer ${this.creditsKey}`, ...asyncHeaders }));
           if (r.status === 402) {
             answered = true;
-            const body = await r.json().catch(() => ({}));
+            const body = await boundedJsonOf(r, this.maxResponseBytes).catch(() => ({}));
             throw this._fail(slug, r, `call "${slug}" refused by credits: ${body.error || "payment required"}${body.balanceUsd != null ? ` (balance $${body.balanceUsd})` : ""} ${body.topup ? ` - top up at ${body.topup}` : body.topupNote ? ` - ${body.topupNote}` : ""}`);
           }
           if (!r.ok) {
@@ -1286,7 +1286,7 @@ export class Agent402 {
 
   async _powChallenge(slug) {
     const r = await this._discoveryGet(`proof-of-work challenge for "${slug}"`, `/api/pow/challenge?slug=${encodeURIComponent(slug)}`);
-    return r.json();
+    return boundedJsonOf(r, this.maxResponseBytes);
   }
 
   _store(key, val, cache) { if (this._cache && cache) this._cache.set(key, val); return val; }
@@ -1776,7 +1776,7 @@ export class BinaryAnswer {
 }
 
 async function readJsonQuietly(r) {
-  try { return await (typeof r?.clone === "function" ? r.clone() : r).json(); } catch { return null; }
+  try { return await boundedJsonOf(typeof r?.clone === "function" ? r.clone() : r); } catch { return null; }
 }
 
 function normalizeGateway(value) {
@@ -1901,7 +1901,7 @@ async function challengeEnvelope(res) {
   const fromHeader = decodeChallengeHeader(res?.headers?.get?.("payment-required"));
   if (fromHeader) return fromHeader;
   let body = null;
-  try { body = await res.json(); } catch { body = null; }
+  try { body = await boundedJsonOf(res); } catch { body = null; }
   return acceptsOf(body) ? body : null;
 }
 

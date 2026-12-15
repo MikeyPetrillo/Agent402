@@ -217,9 +217,32 @@ export function createPayAny(d) {
     return d.fetchImpl(url, { method: req.method, headers: { ...req.headers, ...extra }, body: req.body, redirect: "manual" });
   }
 
+  // A seller's answer (its 402 included) is read to ANSWER_MAX_BYTES and the
+  // chunk that passes it, never whole: the stream stops there and the rest is
+  // canceled, so a seller cannot make this process hold more than that. The
+  // cancel is not awaited (a tee'd body settles it only once its other branch
+  // is read too). `size` is the declared Content-Length when the answer names
+  // one at least as large as what was read, else the bytes read (when cut, a
+  // floor). A response with no body stream (a stub) is read as before.
   async function readBody(res) {
-    const buf = Buffer.from(await res.arrayBuffer());
-    return buf.length > ANSWER_MAX_BYTES ? { buf: buf.subarray(0, ANSWER_MAX_BYTES), cut: true, size: buf.length } : { buf, cut: false, size: buf.length };
+    const reader = res?.body && typeof res.body.getReader === "function" ? res.body.getReader() : null;
+    if (!reader) {
+      const buf = Buffer.from(await res.arrayBuffer());
+      return buf.length > ANSWER_MAX_BYTES ? { buf: buf.subarray(0, ANSWER_MAX_BYTES), cut: true, size: buf.length } : { buf, cut: false, size: buf.length };
+    }
+    const chunks = [];
+    let got = 0;
+    while (got <= ANSWER_MAX_BYTES) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      got += value.length;
+    }
+    const all = Buffer.concat(chunks.map((c) => Buffer.from(c.buffer, c.byteOffset, c.byteLength)), got);
+    if (got <= ANSWER_MAX_BYTES) return { buf: all, cut: false, size: got };
+    try { Promise.resolve(reader.cancel()).catch(() => {}); } catch { /* already gone */ }
+    const declared = Number(res.headers?.get?.("content-length"));
+    return { buf: all.subarray(0, ANSWER_MAX_BYTES), cut: true, size: Number.isFinite(declared) && declared >= got ? declared : got };
   }
 
   function contentOf(res, { buf, cut, size }) {
