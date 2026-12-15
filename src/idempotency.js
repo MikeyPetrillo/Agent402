@@ -71,7 +71,8 @@ const storedFormOf = (body, charged, keptHeaders) => (charged || keptHeaders ? w
  * kept for a replay (src/mcp-http.js). 0 when it cannot be serialized.
  */
 export function keptAnswerBytes(body, getHeader = () => null) {
-  try { return Buffer.byteLength(JSON.stringify(storedFormOf(body, null, keptHeadersFrom(getHeader))), "utf8"); } catch { return 0; }
+  // measureStored itself, the measure commit() holds the answer to, so the two never differ.
+  try { return measureStored(storedFormOf(body, null, keptHeadersFrom(getHeader))).bytes; } catch { return 0; }
 }
 
 // THE SAME PAYMENT AFTER AN UNCONFIRMED SETTLE. A payment whose settle chain

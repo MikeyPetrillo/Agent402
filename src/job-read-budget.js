@@ -6,17 +6,29 @@
 // bytes sent, about twice the result each time, with nothing bounding how many
 // polls did it at once. Some tens of polls of one video could pass the heap.
 //
-// Two parts here, used by GET /api/jobs/:id (src/async-jobs.js) and the
-// connector's tasks/get (src/mcp-http.js):
+// Two parts here, used by GET /api/jobs/:id (src/async-jobs.js), the
+// connector's tasks/get (src/mcp-http.js) and a credits job's page and file
+// (src/credits-jobs.js):
 //  - a read budget: a read of a large result reserves its size from one
 //    process-wide budget (JOB_READ_MEMORY_MAX_MB, default 512) until its answer
-//    is written, and a read that finds the budget spent answers 503 with
+//    is written, and a read the budget cannot hold answers 503 with
 //    Retry-After (the result stays where it is; nothing is run or charged
 //    again), as a large replay answer's read does (src/idempotency-large.js).
-//    The first read is always admitted, so no result is too large to read.
-//  - a streamed answer (sendJson): a long string in the answer is written in
-//    slices, so the answer is never built as one text; an answer with no long
-//    string is sent exactly as res.json sends it.
+//    Concurrent reads of one job share one hold and one copy of its record
+//    (readHold `id`, `load`): polls of the same result never count twice.
+//    A caller (its own key: the signed key, else its address; src/dispatch-caller.js
+//    admissionCallerOf) holds at most a quarter of the budget once it holds
+//    a result, so one caller's polls of its own results never spend it all;
+//    its first result is always admitted while the budget has room, and a
+//    caller that holds nothing is admitted past the budget up to twice it,
+//    so another caller's poll is answered while one caller holds its share
+//    (as src/caller-places.js admits a newcomer). The first read of all is
+//    always admitted, so no result is too large to read.
+//  - a streamed answer (sendJson, sendBase64Span): a long string in the
+//    answer is written in slices, so the answer is never built as one text;
+//    an answer with no long string is sent exactly as res.json sends it. A
+//    reader that stops taking the answer (no drain within
+//    JOB_READ_DRAIN_DEADLINE_MS) is cut off and its hold given back.
 //
 // JsonTextOf marks a text that is the pretty JSON of a value the record already
 // holds (a task result's text block beside its structuredContent,
@@ -41,15 +53,63 @@ const maxBytesFromEnv = () => {
   return (Number.isFinite(mb) && mb > 0 ? mb : JOB_READ_MEMORY_DEFAULT_MB) * MB;
 };
 
+/** How long a write waits for a reader to take the answer before the read is cut off. */
+export const JOB_READ_DRAIN_DEADLINE_MS = 30_000;
+/** The own key of a request that names no caller (src/dispatch-caller.js ANONYMOUS_CALLER). */
+const ANONYMOUS = "anonymous";
+
 /**
- * One memory budget for reads. `take(n)` answers a release function (call it
+ * One memory budget for reads. A read takes it through readHold. `take(n)`
+ * (a hold with no job and no caller) answers a release function (call it
  * once; a second call does nothing) or null when the budget cannot hold `n`
  * more now. The first read is always admitted.
  */
-export function createReadBudget({ maxBytes = maxBytesFromEnv() } = {}) {
+export function createReadBudget({ maxBytes = maxBytesFromEnv(), hardBytes = 2 * maxBytes, shareBytes = Math.floor(maxBytes / 4) } = {}) {
   let held = 0, peak = 0;
-  const counts = { admitted: 0, busy: 0 };
+  const counts = { admitted: 0, busy: 0, busyShare: 0, joined: 0 };
+  const entries = new Map(); // job id -> its one hold, shared by every read of it
+  const ownHeld = new Map(); // a caller's own key -> bytes its holds take
+  const bump = (k, d) => { const n = (ownHeld.get(k) || 0) + d; if (n > 0) ownHeld.set(k, n); else ownHeld.delete(k); };
+  /** May `own` add `delta` to an entry that holds `entryBytes` now? */
+  const admits = (own, entryBytes, delta) => {
+    if (held - entryBytes === 0) return true; // the first read of all
+    const signed = own !== ANONYMOUS;
+    const others = signed ? (ownHeld.get(own) || 0) - entryBytes : 0; // what the caller holds besides this entry
+    if (others > 0 && others + entryBytes + delta > shareBytes) { counts.busyShare++; return false; }
+    if (held + delta <= maxBytes) return true;
+    if (others > 0) return false; // past the budget: the caller's own excess
+    return held + delta <= hardBytes; // a caller holding nothing: up to the hard bound
+  };
+  const grow = (e, n) => {
+    const delta = n - e.bytes;
+    if (delta <= 0) return true;
+    if (!admits(e.own, e.bytes, delta)) { counts.busy++; return false; }
+    held += delta; e.bytes = n; bump(e.own, delta);
+    peak = Math.max(peak, held);
+    return true;
+  };
+  const drop = (e) => {
+    held = Math.max(0, held - e.bytes); bump(e.own, -e.bytes); e.bytes = 0;
+    if (e.id && entries.get(e.id) === e) entries.delete(e.id);
+  };
   return {
+    /** Join the live hold of job `id`, if any (a read of the same job). */
+    join(id) {
+      const e = id ? entries.get(id) : null;
+      if (!e) return null;
+      e.refs++; counts.joined++;
+      return e;
+    },
+    /** A new hold of `n` bytes for `id` (or none) by caller `own`, or null. */
+    open(id, own, n) {
+      const e = { id: id || null, own: own || ANONYMOUS, bytes: 0, refs: 1, value: null, memo: new Map() };
+      if (!grow(e, n)) return null;
+      counts.admitted++;
+      if (e.id) entries.set(e.id, e);
+      return e;
+    },
+    grow,
+    leave(e) { if (--e.refs <= 0) drop(e); },
     take(n) {
       const bytes = Math.max(0, Math.ceil(Number(n) || 0));
       if (held > 0 && held + bytes > maxBytes) { counts.busy++; return null; }
@@ -59,11 +119,11 @@ export function createReadBudget({ maxBytes = maxBytesFromEnv() } = {}) {
       let done = false;
       return () => { if (done) return; done = true; held = Math.max(0, held - bytes); };
     },
-    view: () => ({ heldBytes: held, peakBytes: peak, maxBytes, ...counts }),
+    view: () => ({ heldBytes: held, peakBytes: peak, maxBytes, hardBytes, shareBytes, jobs: entries.size, callers: ownHeld.size, ...counts }),
   };
 }
 
-/** The process's one read budget, shared by job reads and connector task reads. */
+/** The process's one read budget, shared by job reads, connector task reads and credits job pages. */
 export const jobReadBudget = createReadBudget();
 
 /** A text that is the pretty JSON (two spaces) of `value`, written from it when read. */
@@ -97,26 +157,71 @@ export function sendReadBusy(res, body) {
 }
 
 /**
- * One read's hold on `budget`: `grow(bytes)` raises the hold to `bytes` when
+ * One read's hold on `budget`, for job `id` (namespaced by the surface: "job:",
+ * "task:", "credits:") by caller `who` (its keys, own key first:
+ * admissionCallerOf). `grow(bytes, value)` raises the hold to `bytes` when
  * that is at least JOB_READ_LARGE_BYTES (a smaller read holds nothing) and
- * answers false, holding nothing more, when the budget is spent; `release()`
- * gives back all of it (once).
+ * answers false, holding nothing more, when the budget cannot hold it; while
+ * another read of the same id holds, this one joins that hold (whatever
+ * `bytes` says) and takes nothing more. `load(loader)` reads the record once
+ * for every read in the hold (`value`, when given to grow, is that record).
+ * `memo(key, fn)` keeps a value worked out from the record for the hold's
+ * reads. `release()` leaves the hold (once).
  */
-export function readHold(budget = jobReadBudget) {
-  let held = 0;
-  const releases = [];
+export function readHold(budget = jobReadBudget, { id = null, who = null } = {}) {
+  const own = (Array.isArray(who) ? who.find((k) => typeof k === "string" && k) : typeof who === "string" ? who : null) || ANONYMOUS;
+  let entry = null, done = false;
+  const tryJoin = () => { if (!entry && id && !done) entry = budget.join?.(id) || null; return entry; };
   return {
-    grow(bytes) {
+    grow(bytes, value) {
+      if (done) return false;
       const n = Math.max(0, Math.ceil(Number(bytes) || 0));
-      if (n < JOB_READ_LARGE_BYTES || n <= held) return true;
-      const r = budget.take(n - held);
-      if (!r) return false;
-      releases.push(r);
-      held = n;
+      if (!entry) tryJoin();
+      if (!entry) {
+        if (n < JOB_READ_LARGE_BYTES) return true;
+        if (typeof budget.open !== "function") { // a bare budget ({ take }): one reservation per read
+          const r = budget.take(n);
+          if (!r) return false;
+          entry = { bytes: n, value: null, memo: new Map(), release: r };
+        } else {
+          entry = budget.open(id, own, n);
+          if (!entry) return false;
+        }
+      } else if (n > entry.bytes) {
+        if (entry.release) return false;
+        if (!budget.grow(entry, n)) return false;
+      }
+      if (value !== undefined && entry.value == null) entry.value = Promise.resolve(value);
       return true;
     },
-    get bytes() { return held; },
-    release() { while (releases.length) releases.pop()(); },
+    /** The record: the hold's shared read, else `loader()`. */
+    load(loader) {
+      if (!entry) tryJoin();
+      if (!entry || entry.release) return Promise.resolve().then(loader);
+      if (!entry.value) {
+        const p = Promise.resolve().then(loader);
+        entry.value = p;
+        p.catch(() => { if (entry && entry.value === p) entry.value = null; });
+      }
+      return entry.value;
+    },
+    async memo(key, fn) {
+      if (!entry) return fn();
+      if (!entry.memo.has(key)) {
+        const p = Promise.resolve().then(fn);
+        entry.memo.set(key, p);
+        p.catch(() => entry?.memo.get(key) === p && entry.memo.delete(key));
+      }
+      return entry.memo.get(key);
+    },
+    get bytes() { return entry ? entry.bytes : 0; },
+    release() {
+      if (done) return;
+      done = true;
+      if (!entry) return;
+      if (entry.release) entry.release(); else budget.leave(entry);
+      entry = null;
+    },
   };
 }
 
@@ -194,42 +299,118 @@ function holdsLong(value) {
 }
 
 /**
- * Send `value` as JSON on `res`. Without a long string it is res.json(value);
- * with one, the answer is written in slices with the same text, waiting for
- * the socket between them, and stops when the caller hangs up. Resolves once
- * the answer is written or the caller is gone.
+ * A writer of one answer in slices: `write(chunk)` waits for the socket to
+ * take what it has before the next slice, and gives up (the read is cut off:
+ * the socket is destroyed) when no drain comes within `drainDeadlineMs`.
+ * `gone` reads true once the caller hung up or was cut off.
  */
-export async function sendJson(res, value) {
-  if (!holdsLong(value)) { res.json(value); return; }
-  if (!res.getHeader("Content-Type")) res.setHeader("Content-Type", "application/json; charset=utf-8");
+function sliceWriter(res, { drainDeadlineMs = JOB_READ_DRAIN_DEADLINE_MS } = {}) {
   let gone = false;
   let wake = null;
   const onClose = () => { gone = true; if (wake) wake(); };
   responseOnce(res, "close", onClose);
-  const write = async (s) => {
-    if (gone || !s) return;
-    let more = true;
-    try { more = res.write(s); } catch { gone = true; return; }
-    if (!more && !gone) {
+  return {
+    get gone() { return gone; },
+    async write(chunk) {
+      if (gone || !chunk || !chunk.length) return;
+      let more = true;
+      try { more = res.write(chunk); } catch { gone = true; return; }
+      if (more || gone) return;
       await new Promise((resolve) => {
-        wake = () => { wake = null; resolve(); };
-        res.once("drain", () => wake?.());
+        const onDrain = () => wake?.();
+        const timer = setTimeout(() => {
+          // The reader stopped taking the answer: cut it off, so what it holds is given back.
+          gone = true;
+          try { res.destroy(); } catch { /* gone */ }
+          wake?.();
+        }, Math.max(1, Number(drainDeadlineMs) || JOB_READ_DRAIN_DEADLINE_MS));
+        timer.unref?.();
+        wake = () => { wake = null; clearTimeout(timer); res.off("drain", onDrain); resolve(); };
+        res.once("drain", onDrain);
       });
-    }
+    },
+    end() {
+      responseOff(res, "close", onClose);
+      if (!gone) { try { res.end(); } catch { /* gone */ } }
+    },
   };
+}
+
+/**
+ * Send `value` as JSON on `res`. Without a long string it is res.json(value);
+ * with one, the answer is written in slices with the same text, waiting for
+ * the socket between them (at most `drainDeadlineMs` for each), and stops
+ * when the caller hangs up. Resolves once the answer is written or the caller
+ * is gone.
+ */
+export async function sendJson(res, value, { drainDeadlineMs = JOB_READ_DRAIN_DEADLINE_MS } = {}) {
+  if (!holdsLong(value)) { res.json(value); return; }
+  if (!res.getHeader("Content-Type")) res.setHeader("Content-Type", "application/json; charset=utf-8");
+  const w = sliceWriter(res, { drainDeadlineMs });
   try {
     let batch = "";
     let n = 0;
     for (const piece of jsonPieces(value, 0)) {
-      if (gone) break;
+      if (w.gone) break;
       batch += piece;
-      if (batch.length >= SLICE_CHARS) { await write(batch); batch = ""; }
+      if (batch.length >= SLICE_CHARS) { await w.write(batch); batch = ""; }
       // Let other requests run between slices.
       if (++n % 16 === 0) await new Promise((r) => setImmediate(r));
     }
-    if (batch) await write(batch);
-  } finally {
-    responseOff(res, "close", onClose);
-    if (!gone) { try { res.end(); } catch { /* gone */ } }
+    if (batch) await w.write(batch);
+  } finally { w.end(); }
+}
+
+// ---- a file kept as base64 --------------------------------------------------------
+
+/** Characters of base64 decoded at once: 192 KiB of bytes. */
+const B64_SLICE_CHARS = 256 * 1024;
+/** Characters checked in one event-loop turn. */
+const B64_CHECK_CHARS = 1024 * 1024;
+
+/**
+ * How `b64` lays out: `clean` when it is plain base64 (A-Z a-z 0-9 + /, padded
+ * to a multiple of four), so any span of its bytes is decoded from the span's
+ * own characters; `bytes`, the decoded length. Checked a slice per turn, so a
+ * long text never holds the loop. Not clean: `bytes` is null (decode it whole).
+ */
+export async function base64Layout(b64) {
+  const s = typeof b64 === "string" ? b64 : "";
+  if (s.length % 4 !== 0) return { clean: false, bytes: null };
+  const pad = s.endsWith("==") ? 2 : s.endsWith("=") ? 1 : 0;
+  const body = s.length - pad;
+  for (let i = 0; i < body; i += B64_CHECK_CHARS) {
+    if (/[^A-Za-z0-9+/]/.test(s.slice(i, Math.min(body, i + B64_CHECK_CHARS)))) return { clean: false, bytes: null };
+    if (i + B64_CHECK_CHARS < body) await new Promise((r) => setImmediate(r));
   }
+  return { clean: true, bytes: (s.length / 4) * 3 - pad };
+}
+
+/**
+ * Write bytes `from`..`to` (inclusive) of the clean base64 `b64`
+ * (base64Layout) on `res`, decoding only the characters of that span, a slice
+ * at a time, as sendJson writes. The headers are the caller's.
+ */
+export async function sendBase64Span(res, b64, from, to, { drainDeadlineMs = JOB_READ_DRAIN_DEADLINE_MS } = {}) {
+  const sliceBytes = (B64_SLICE_CHARS / 4) * 3;
+  const w = sliceWriter(res, { drainDeadlineMs });
+  try {
+    for (let at = Math.floor(from / 3) * 3; at <= to && !w.gone; at += sliceBytes) {
+      const c0 = (at / 3) * 4;
+      const buf = Buffer.from(b64.slice(c0, Math.min(b64.length, c0 + B64_SLICE_CHARS)), "base64");
+      await w.write(buf.subarray(Math.max(0, from - at), Math.min(buf.length, to + 1 - at)));
+      await new Promise((r) => setImmediate(r));
+    }
+  } finally { w.end(); }
+}
+
+/** Write `bytes` (a Buffer) from `from` to `to` (inclusive) on `res` in slices, as sendBase64Span. */
+export async function sendBytesSpan(res, bytes, from, to, { drainDeadlineMs = JOB_READ_DRAIN_DEADLINE_MS } = {}) {
+  const w = sliceWriter(res, { drainDeadlineMs });
+  try {
+    for (let at = from; at <= to && !w.gone; at += SLICE_CHARS) {
+      await w.write(bytes.subarray(at, Math.min(to + 1, at + SLICE_CHARS)));
+      await new Promise((r) => setImmediate(r));
+    }
+  } finally { w.end(); }
 }

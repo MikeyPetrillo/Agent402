@@ -1,6 +1,6 @@
 import { maxOf, minOf } from "./spread-safe.js";
 import { jobNotices, NOTIFY_META, NOTIFY_RESULT_META, NOTIFY_EMAIL_META, NOTIFY_EMAIL_FIELD } from "./job-notify.js";
-import { reserveJobResult, JOB_RESULT_BUSY_RETRY_SECONDS } from "./job-result-ceiling.js";
+import { jobResultTicket, JOB_RESULT_BUSY_RETRY_SECONDS } from "./job-result-ceiling.js";
 import { sponsoredListingsEnabled, sponsoredOptOut } from "./sponsored-switch.js";
 import { sponsoredToolSentence } from "./sponsored-listing-copy.js";
 import { directoryEntries, directoryDescription, directoryInputSchema, directoryInstructions, searchDirectory, DIRECTORY_SEARCH_NAME, DIRECTORY_SERVER_NAME, DIRECTORY_SERVER_DESCRIPTION } from "./claude-directory.js";
@@ -15,7 +15,7 @@ import { RAILS_PAREN, RAILS_OR, RAILS } from "./rails.js";
 import { gatewayOfferPublic, gatewayOfferNetworkNames } from "./gateway-nanopayments.js";
 import { inputDepthRefusal } from "./handler-input.js";
 import { NOT_CHARGED, runAsRouteCall } from "./not-charged.js";
-import { runAsCallerOf } from "./dispatch-caller.js";
+import { runAsCallerOf, admissionCallerOf } from "./dispatch-caller.js";
 // The report/monitor ladder, DERIVED from the same tables that sell them.
 // No cycle: report-tiers is a leaf over the kit tier tables, and neither
 // checkout module imports this one.
@@ -1980,11 +1980,14 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           isError: true,
         };
       }
-      // The memory a large answer (a video, an image) may take is reserved
-      // before the run starts (src/job-result-ceiling.js), and given back
-      // once its answer is handed over or stored.
-      const releaseResult = reserveJobResult(entry.def.slug, params);
-      if (!releaseResult) {
+      // The memory a large answer (a video, an image) may take is checked
+      // before the run starts (src/job-result-ceiling.js), reserved once the
+      // paid route starts (its payment verified: the "running" progress
+      // below, so a refused payment reserves nothing), and given back once
+      // its answer is handed over or stored.
+      const resultTicket = jobResultTicket(entry.def.slug, params);
+      const releaseResult = () => resultTicket?.release();
+      if (!resultTicket) {
         return {
           content: [{ type: "text", text: `Agent402 is preparing too many large results right now - nothing was started and no payment was claimed. Retry in ${JOB_RESULT_BUSY_RETRY_SECONDS} seconds.` }],
           isError: true,
@@ -2014,7 +2017,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       // start is held until then.
       let handlerStarted = false;
       const admitNotices = () => { if (progressTaskId) { try { jobNotices().admit(progressTaskId); } catch { /* notices never fail a run */ } } };
-      const progressSink = registerProgressSink((patch) => { if (patch?.phase === "running") { handlerStarted = true; admitNotices(); } return progressWriter(patch); });
+      const progressSink = registerProgressSink((patch) => { if (patch?.phase === "running") { handlerStarted = true; resultTicket.start(); admitNotices(); } return progressWriter(patch); });
       const endProgress = () => { progressWriter.cancel(); progressSink.release(); };
       // The run's key: sent on the loopback (the route books it on the sale it
       // makes for this run) and kept on the task record, so a run a restart
@@ -2935,15 +2938,20 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     let rec;
     let credits = false;
     try {
-      rec = await tasks.get(taskId);
-      // A long call paid from credits is a job (src/credits-jobs.js) and a task by the same id.
-      if (!rec && creditsJobs) { rec = await creditsJobs.taskOf(taskId, creditsJobResult); credits = true; }
+      const loader = async () => {
+        const own = await tasks.get(taskId);
+        // A long call paid from credits is a job (src/credits-jobs.js) and a task by the same id.
+        if (!own && creditsJobs) return { rec: await creditsJobs.taskOf(taskId, creditsJobResult), credits: true };
+        return { rec: own, credits: false };
+      };
+      // Every tasks/get of this task shares one hold and one read (src/job-read-budget.js).
+      ({ rec, credits } = await (reading ? hold.load(loader) : loader()));
     } catch { return err(TASK_INTERNAL_ERROR, "Internal error reading task state"); }
     if (rec === "expired") return err(TASK_INVALID_PARAMS, "Failed to retrieve task: Task has expired");
     if (!rec) return err(TASK_INVALID_PARAMS, "Failed to retrieve task: Task not found");
 
     if (body.method === "tasks/get") {
-      if (reading && rec.status === "completed" && !hold.grow(jsonBytesOf(rec.result))) return busy();
+      if (reading && rec.status === "completed" && !hold.grow(jsonBytesOf(rec.result), { rec, credits })) return busy();
       return okResult(withTaskProgress(detailedTask(rec), rec));
     }
     if (body.method === "tasks/cancel") {
@@ -3083,7 +3091,8 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       if (refusal) return writeWebResponse(res, refusal, lac.signal);
     }
     if (tasks && isTaskMethod(req.body?.method)) {
-      const hold = readHold(jobReadBudget);
+      const taskId = req.body?.params?.taskId;
+      const hold = readHold(jobReadBudget, { id: typeof taskId === "string" && taskId ? `task:${taskId}` : null, who: admissionCallerOf(req) });
       try {
         const handled = await handleTaskRpc(req.body, req, hold);
         if (hold.busy) return res.status(503).set({ "Retry-After": String(JOB_READ_BUSY_RETRY_SECONDS), "Cache-Control": "no-store" }).json(handled);

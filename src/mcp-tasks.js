@@ -165,9 +165,15 @@ export function createTaskResult(rec) {
 export const STORED_TEXT_OF = "org.agent402/textOf";
 
 /** A tool result as it is stored: a text block that is the pretty JSON of
- *  structuredContent (or of its `result`) keeps only the path. */
+ *  structuredContent (or of its `result`) keeps only the path, beside an
+ *  empty `text`. The empty text keeps the block a valid text block for a
+ *  build that does not know the marker (the previous build in a deploy's
+ *  overlap, or a rollback, reading the shared task store): its MCP SDK
+ *  refuses a text block with no `text`, and it serves this one with its
+ *  structuredContent, which holds the answer whole
+ *  (scripts/test-mcp-tasks.js reads one with main's module). */
 export function storedJsonResult({ content, structuredContent, ...rest }, path) {
-  return { ...rest, content: [{ type: "text", [STORED_TEXT_OF]: path }, ...content.slice(1)], structuredContent };
+  return { ...rest, content: [{ type: "text", text: "", [STORED_TEXT_OF]: path }, ...content.slice(1)], structuredContent };
 }
 
 /** A stored result as a caller reads it: each stored text block is the text

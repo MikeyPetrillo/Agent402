@@ -71,6 +71,68 @@ const make = (st) => createCreditsJobs({ store: () => st, loopback: () => new Pr
   ok(c.again && c.url === a.url && st.runs() === runsBefore, `after them, the victim's retry is handed its own job, not a new run (again ${!!c.again}, runs ${runsBefore} -> ${st.runs()})`);
 }
 
+// --- reading a finished file: the read budget, and only the bytes asked for ----------
+// The page and the file of a credits job read the record under the process's
+// read budget (src/job-read-budget.js), as a job poll does: a read the budget
+// cannot hold answers 503 with Retry-After, uncharged (the job was paid when it
+// ran), and the file decodes only the bytes a range asks for, a slice at a time.
+// Before: each request, every range included, decoded the whole file at once
+// with nothing bounding how many did so. Controls: every range reads back the
+// file's own bytes; a file kept as base64 with line breaks (not plain) is still
+// served whole and in ranges.
+{
+  const express = (await import("express")).default;
+  const { createReadBudget } = await import("../src/job-read-budget.js");
+  const { randomBytes } = await import("node:crypto");
+  const MB = 1024 * 1024;
+  const file = randomBytes(3 * MB + 7);
+  const plain = file.toString("base64");
+  const wrapped = plain.replace(/(.{76})/g, "$1\n");
+  const idOf = (c) => c.repeat(48);
+  const recs = new Map();
+  const put = (id, b64, type = "video/mp4") => recs.set(id, { taskId: id, slug: "long-tool", status: "completed", paidFrom: "credits", result: { body: { encoding: "base64", contentType: type, data: b64 } } });
+  put(idOf("a"), plain); put(idOf("b"), wrapped);
+  let reads = 0;
+  const st = { TTL_MS: 3_600_000, get: async (id) => { reads++; return recs.get(id) || null; }, resultBytesHint: (id) => (recs.get(id)?.result.body.data.length || 0) };
+  const budget = createReadBudget({ maxBytes: 64 * MB });
+  const cj = createCreditsJobs({ store: () => st, loopback: () => new Promise(() => {}), baseUrl: "http://x", log: () => {}, readBudget: budget });
+  const app = express();
+  cj.mount(app);
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise((r) => server.once("listening", r));
+  const B = `http://127.0.0.1:${server.address().port}`;
+  const decoded = [];
+  const realFrom = Buffer.from;
+  try {
+    for (const [c, label] of [["a", "plain base64"], ["b", "control: base64 with line breaks"]]) {
+      const whole = await fetch(`${B}/r/job/${idOf(c)}/file`);
+      const got = Buffer.from(await whole.arrayBuffer());
+      ok(whole.status === 200 && got.equals(file) && whole.headers.get("content-length") === String(file.length), `${label}: the whole file reads back as its bytes`);
+      for (const [from, to] of [[0, 0], [1, 2], [196_607, 196_609], [5, 1_000_004], [file.length - 3, file.length - 1]]) {
+        Buffer.from = function (v, enc, ...rest) { if (enc === "base64" && typeof v === "string") decoded.push(v.length); return realFrom.call(Buffer, v, enc, ...rest); };
+        let r, part;
+        try { r = await fetch(`${B}/r/job/${idOf(c)}/file`, { headers: { range: `bytes=${from}-${to}` } }); part = Buffer.from(await r.arrayBuffer()); } finally { Buffer.from = realFrom; }
+        ok(r.status === 206 && r.headers.get("content-range") === `bytes ${from}-${to}/${file.length}` && part.equals(file.subarray(from, to + 1)), `${label}: bytes ${from}-${to} read back as the file's own`);
+      }
+      if (c === "a") {
+        ok(decoded.length > 0 && Math.max(...decoded) <= 256 * 1024, `a range decodes only its own span, a slice at a time (largest decode ${Math.max(...decoded)} characters of ${plain.length})`);
+        ok(decoded.reduce((x, y) => x + y, 0) < plain.length, "and never the whole file for a range");
+      }
+      decoded.length = 0;
+    }
+    ok(budget.view().heldBytes === 0, "every read gives its hold back");
+    const hog = budget.take(10_000 * MB);
+    reads = 0;
+    const busyFile = await fetch(`${B}/r/job/${idOf("a")}/file`, { headers: { range: "bytes=0-9" } });
+    const busyPage = await fetch(`${B}/r/job/${idOf("a")}`);
+    ok(busyFile.status === 503 && busyPage.status === 503 && busyFile.headers.get("retry-after") === "5" && /no-store/.test(busyFile.headers.get("cache-control") || "") && /kept until the link expires/.test(await busyPage.text()), "a file or page read the budget cannot hold answers 503 with Retry-After, and says the result is kept");
+    ok(reads === 0, "and reads nothing from the store");
+    hog();
+    const page = await fetch(`${B}/r/job/${idOf("a")}`);
+    ok(page.status === 200 && /<video controls playsinline src="\/r\/job\/a{48}\/file">/.test(await page.text()), "control: once the budget has room the page is served");
+  } finally { Buffer.from = realFrom; server.close(); }
+}
+
 clearInterval(keepAlive);
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
