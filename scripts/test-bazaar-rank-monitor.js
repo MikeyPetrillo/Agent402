@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { serverSource } from "./lib/server-source.js";
 import {
-  FLAGSHIPS, STUDY_QUERIES, DEMAND_FIXED, WORST_CASE_MS, queryFromName, buildQueries, ourRoutes, isOurs, readReply, parseAck,
+  FLAGSHIPS, STUDY_QUERIES, DEMAND_FIXED, RETIRED_QUERIES, WORST_CASE_MS, queryFromName, buildQueries, ourRoutes, isOurs, readReply, parseAck,
   decide, issueBody, linesFromBody, issueAction, getJson, measure, queryOfLine, keepUnmeasured,
   coverage, reasonOf,
 } from "./bazaar-rank-monitor.js";
@@ -31,7 +31,7 @@ const endpoints = [
 const qs = buildQueries(endpoints);
 const F = FLAGSHIPS.length;
 ok(F === 18 && qs.length === 18 && qs.every((q) => q.flagship), `the fixed list is eighteen queries (${qs.length})`);
-ok(qs.slice(0, 8).map((q) => q.query).join("|") === "web search|scrape url to markdown|pdf to markdown|weather|crypto price|llm chat completion|twitter|wallet portfolio" && STUDY_QUERIES.length === 8, `the study's eight queries lead, in its order (${qs.slice(0, 8).map((q) => q.query).join("|")})`);
+ok(qs.slice(0, 8).map((q) => q.query).join("|") === "web search|scrape url to markdown|pdf to markdown|weather|crypto price|llm chat completion|x tweet search|wallet portfolio" && STUDY_QUERIES.length === 8, `the study's eight queries lead, in its order (${qs.slice(0, 8).map((q) => q.query).join("|")})`);
 ok(DEMAND_FIXED.length === 10 && qs.slice(8).map((q) => q.slug).join(",") === "weather-daily,weather-history,weather-probability,unit-convert,perp-basis,perp-funding,onchain-sql,judge,perp-open-interest,perp-orderbook", `the three weather queries, then demand in ranking order, then the polled perp routes (${qs.slice(8).map((q) => q.slug).join(",")})`);
 ok(new Set(qs.map((q) => q.query)).size === 18 && new Set(qs.map((q) => q.slug)).size === 18, "no query or tool is listed twice");
 ok(!DEMAND_FIXED.some((d) => STUDY_QUERIES.some((q) => q.slug === d.slug)), "no demand query repeats a tool the study's queries name");
@@ -177,6 +177,15 @@ ok(queryOfLine("- Absent: x (something else)") === "" && queryOfLine("hello") ==
   ok(issueAction(wk2, open1) === "close", "an acknowledged query's unmeasured line does not hold the issue open");
   // An unmeasured run still changes nothing.
   ok(issueAction(keepUnmeasured(decide([row("web search", undefined, false, false)]), open1), open1) === "none", "an unmeasured run still changes nothing");
+  // A retired query's line is dropped: it is never measured again, so it
+  // would hold the issue open. Control: an unmeasured listed query stays.
+  ok(RETIRED_QUERIES.includes("twitter") && !FLAGSHIPS.some((f) => RETIRED_QUERIES.includes(f.query)), "the retired queries are not asked any more");
+  ok(FLAGSHIPS.some((f) => f.query === "x tweet search" && f.slug === "x-search-recent"), "the X search tool is asked by the product's current name");
+  const open3 = issueBody(decide([row("twitter", false), row("unit convert", false)]).lines, RUN);
+  wk2 = keepUnmeasured(decide(q3.map((q) => row(q.query, true))), open3);
+  ok(issueAction(wk2, open3) === "update" && wk2.lines.length === 1 && wk2.lines[0].includes("unit convert") && !wk2.lines.some((l) => queryOfLine(l) === "twitter"), "a retired query's line is dropped and an unmeasured listed query's line stays");
+  const open4 = issueBody(decide([row("twitter", false)]).lines, RUN);
+  ok(issueAction(keepUnmeasured(decide(q3.map((q) => row(q.query, true))), open4), open4) === "close", "an issue held only by a retired query's line closes once the list is measured");
 }
 
 // ---- fetch: retry 5xx and timeouts only -------------------------------------

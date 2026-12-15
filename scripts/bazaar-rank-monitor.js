@@ -11,7 +11,7 @@
 // The query list: QUERY_TOTAL (18) fixed queries. First the eight discovery
 // queries our placement study read, in its order (web search, scrape url to
 // markdown, pdf to markdown, weather, crypto price, llm chat completion,
-// twitter, wallet portfolio), then ten more (DEMAND_FIXED: the three weather
+// x tweet search, wallet portfolio), then ten more (DEMAND_FIXED: the three weather
 // queries, then tools of the public `topTools` call ranking on /api/stats and
 // the most-polled perp tools the repeat-use list records,
 // src/repeat-use-tools.js, each phrased as its catalog name). A query whose tool the catalog no longer lists
@@ -52,7 +52,8 @@ export const STUDY_QUERIES = Object.freeze([
   Object.freeze({ query: "weather", slug: "weather-current" }),
   Object.freeze({ query: "crypto price", slug: "crypto-price" }),
   Object.freeze({ query: "llm chat completion", slug: "v1-chat-metered" }),
-  Object.freeze({ query: "twitter", slug: "x-search-recent" }),
+  // Asked by the product's current name (2026-12-15; it was "twitter").
+  Object.freeze({ query: "x tweet search", slug: "x-search-recent" }),
   Object.freeze({ query: "wallet portfolio", slug: "wallet-positions" }),
 ]);
 // The other ten, in order: the three weather queries (weather is the headline
@@ -75,6 +76,10 @@ export const DEMAND_FIXED = Object.freeze([
   Object.freeze({ query: "perp order book", slug: "perp-orderbook" }),
 ]);
 export const FLAGSHIPS = Object.freeze([...STUDY_QUERIES, ...DEMAND_FIXED]);
+// Queries this list asked before and no longer asks. A line for one in the
+// open issue is dropped (keepUnmeasured): it is never measured again, so it
+// could never clear and would hold the issue open.
+export const RETIRED_QUERIES = Object.freeze(["twitter"]);
 export const QUERY_TOTAL = 18;
 
 // Fetch budget. Only a 5xx, a timeout or a network error is retried; a 4xx is
@@ -191,15 +196,15 @@ export function queryOfLine(line) {
 }
 
 // Only a query measured this run can clear its line. A line in the open
-// issue whose query this run did not measure (a demand query that left this
-// week's ranking, or every demand query when the ranking could not be read)
-// is kept as it is, unless its query is acknowledged.
+// issue whose query this run did not measure (its tool left the catalog, or
+// its read failed) is kept as it is, unless its query is acknowledged or
+// retired (RETIRED_QUERIES).
 export function keepUnmeasured(result, openBody, ack = new Set()) {
   if (result.status !== "measured" || openBody == null) return result;
   const measured = result.measured || new Set();
   const kept = linesFromBody(openBody).filter((l) => {
     const q = queryOfLine(l);
-    return q && !measured.has(q) && !ack.has(q);
+    return q && !measured.has(q) && !ack.has(q) && !RETIRED_QUERIES.includes(q);
   });
   return { ...result, lines: [...new Set([...result.lines, ...kept])].sort() };
 }
