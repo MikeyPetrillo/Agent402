@@ -852,6 +852,14 @@ async function rechargeTakenCall(call, log) {
   const e = getEngine();
   if (!e) return "failed";
   const how = await creditMppSessionCall(call);
+  if (how === "declined") {
+    // The channel kept the price: this 200 is charged once. Its decline is
+    // marked served, so no ask books it owed; one already booked owed (a
+    // call older than any call may answer) is named for the operator.
+    if (Number(call.startedAt) > 0 && Date.now() - call.startedAt > CALL_ASK_MAX_MS) return "credit-declined-late";
+    const r = await markDecline(call, "served");
+    return r === "claimed" || r === "served" ? "kept" : `credit-declined-${r}`;
+  }
   if (how !== "credited") return `credit-${how}`;
   try {
     await Session.Server.charge(e.store, call.channelId, call.amountAtomic, { idempotencyKey: `a402-recharge:${call.callId}` });
@@ -869,7 +877,7 @@ async function dropHold(call) {
   const e = getEngine();
   if (!e) return;
   for (let attempt = 0; attempt < 3; attempt++) {
-    try { await Promise.all([e.store.accepts.remove(call.callId), e.store.holds.remove(call.callId)]); return; } catch { noteStoreFault(); await new Promise((r) => setTimeout(r, 200 * (attempt + 1))); }
+    try { await Promise.all([e.store.accepts.remove(call.callId), e.store.holds.remove(call.callId)]); await settleGiveBack(call); return; } catch { noteStoreFault(); await new Promise((r) => setTimeout(r, 200 * (attempt + 1))); }
   }
 }
 
@@ -922,30 +930,43 @@ export async function reconcileMppSessionAcceptance(callId, { onCreditRefused = 
       if (!cur) return { op: "noop", result: "missing" };
       if (cur.kept) return { op: "noop", result: "kept" };
       if (cur.returned) return { op: "noop", result: "returned" };
+      // A late hold marked it running (GIVEBACK_LATE_HOLD): its call is the
+      // hold's to decide, until the mark is older than a hold can be young.
+      if (!cur.returning && Number(cur.running) > Date.now() - mppSessionConfig().holdStaleSeconds * 1000) return { op: "noop", result: "running" };
       return cur.returning ? { op: "noop", result: "claimed" } : { op: "set", value: { ...cur, returning: Date.now() }, result: "claimed" };
     });
   } catch { noteStoreFault(); return "unknown"; }
-  if (claim === "missing") return "missing";
-  if (claim === "kept" || claim === "returned") {
+  if (claim === "missing" || claim === "running") return claim;
+  if (claim === "kept") {
     try { await e.store.accepts.remove(String(callId)); } catch { noteStoreFault(); }
+    return claim;
+  }
+  if (claim === "returned") {
+    // Decided: its record and any hold leave the books, and its entry settles.
+    const done = { channelId: lower(rec.channel), callId: String(callId), creditOutcome: Promise.resolve(String(rec.returned)) };
+    await dropHold(done);
     return claim;
   }
   const call = { channelId: lower(rec.channel), callId: String(callId), amountAtomic: BigInt(rec.amount) };
   const how = await creditMppSessionCall(call);
   if (how === "unknown" || how === "failed") return how;
+  // Its call never ran (a record no hold accounts for), so a decline is owed:
+  // booked once, by whichever ask's mark lands.
+  if (how === "declined") {
+    const r = await bookDeclineOnce(call, () => onCreditRefused({ tx: `mpp-session-credit:${call.callId}`, wire: MPP_SESSION_WIRE, network: "tempo", payer: null, priceUsd: usdOf(call.amountAtomic) }, how));
+    if (r === "unknown") return "unknown";
+  }
   // The decision is the channel's (creditMppSessionCall): only the ask that
-  // made it reports the give-back and books a refused one; any other read
-  // it back and reports "returned". The mark on the record only spares a
-  // later pass the channel's step.
+  // made it reports the give-back; any other read it back and reports
+  // "returned". The mark on the record (written once the decline is booked)
+  // only spares a later pass the channel's step.
   try {
     await e.store.accepts.update(String(callId), (cur) => (cur && !cur.returned
       ? { op: "set", value: { ...cur, returned: how }, result: true }
       : { op: "noop", result: false }));
   } catch { noteStoreFault(); }
-  if (!call.creditDecided) { await dropHold(call); return "returned"; }
-  if (how !== "credited") { try { onCreditRefused({ tx: `mpp-session-credit:${call.callId}`, wire: MPP_SESSION_WIRE, network: "tempo", payer: null, priceUsd: usdOf(call.amountAtomic) }, how); } catch { /* booking only */ } }
   await dropHold(call);
-  return how;
+  return call.creditDecided ? how : "returned";
 }
 
 /** Give a call's hold back to its channel, once. Resolves "credited",
@@ -953,20 +974,28 @@ export async function reconcileMppSessionAcceptance(callId, { onCreditRefused = 
  *  closed), "unknown" (the write may or may not have landed; the same key
  *  answers on retry) or "failed". Never throws. Once it resolves,
  *  `call.creditDecided` says whether this ask made the decision (true) or
- *  read one made before (false): only the ask that decided books a refusal.
+ *  read one made before (false). A refusal is booked owed through
+ *  bookDeclineOnce, never on this answer alone.
  *
  *  Exactly once, whatever the timing and whatever the faults: the decision
  *  is written into the channel's own record, in the same atomic step as the
  *  credit, under the call's id (`a402GiveBacks`), and an ask that finds it
  *  there changes nothing and reads it back. The channel's credit markers
- *  expire after a day; this entry is kept as long as a give-back can be
- *  asked again (GIVEBACK_KEEP_MS), so a record whose removal failed is never
- *  credited twice. */
+ *  expire after a day; this entry is kept while a give-back can be asked
+ *  again (keptGiveBacks: never before it settles), so a record whose removal
+ *  failed is never credited twice. */
 export async function creditMppSessionCall(call) {
   if (!call || call.amountAtomic <= 0n) { if (call) call.creditDecided ??= false; return "credited"; }
   if (call.creditOutcome) return call.creditOutcome;
   const e = getEngine();
   if (!e) return "failed";
+  // A request that has run longer than a decision is kept never asks for its
+  // own credit: its hold is left to the sweep, which decides from the books.
+  if (Number(call.startedAt) > 0 && Date.now() - call.startedAt > CALL_ASK_MAX_MS) {
+    health.unrecovered++;
+    health.unrecoveredAt = Date.now();
+    return "unknown";
+  }
   call.creditOutcome = (async () => {
     for (let attempt = 0; attempt < 3; attempt++) {
       const step = { prior: null, decided: false };
@@ -982,16 +1011,72 @@ export async function creditMppSessionCall(call) {
   return call.creditOutcome;
 }
 
-// The give-back decisions a channel's record keeps, by call id: how long
-// (past any sweep that can still ask) and how many (the oldest leave first).
+// The give-back decisions a channel's record keeps, by call id. An entry
+// leaves only once it is SETTLED (its acceptance record and its hold both
+// left the books, so no sweep can ask for it again: the record is written
+// once per call, and a hold added after it left is turned away at the gate,
+// GIVEBACK_LATE_HOLD) and then only after GIVEBACK_SETTLED_KEEP_MS, longer
+// than any call this server lets ask for its own credit (CALL_ASK_MAX_MS).
+// An unsettled entry is never dropped, whatever the count: those are bounded
+// by store faults, never by how many calls a payer makes.
 const GIVEBACKS = "a402GiveBacks";
-const GIVEBACK_KEEP_MS = 30 * 86_400_000;
-const GIVEBACK_MAX = 2048;
+const GIVEBACK_SETTLED_KEEP_MS = 2 * 86_400_000;
+const CALL_ASK_MAX_MS = 86_400_000;
 function keptGiveBacks(map, now) {
-  const rows = Object.entries(map && typeof map === "object" ? map : {}).filter(([, v]) => Number(v?.at) > now - GIVEBACK_KEEP_MS);
-  rows.sort((a, b) => Number(a[1].at) - Number(b[1].at));
-  return Object.fromEntries(rows.slice(-(GIVEBACK_MAX - 1)));
+  return Object.fromEntries(Object.entries(map && typeof map === "object" ? map : {})
+    .filter(([, v]) => !(Number(v?.settledAt) > 0) || Number(v.settledAt) > now - GIVEBACK_SETTLED_KEEP_MS));
 }
+/** A give-back whose record and hold both left the books: its entry may age
+ *  out (keptGiveBacks). Never throws; a mark that does not land keeps it. */
+async function settleGiveBack(call) {
+  const e = getEngine();
+  if (!e || !call?.creditOutcome) return;
+  try {
+    await e.store.update(lower(call.channelId), (cur) => {
+      const g = cur?.[GIVEBACKS]?.[call.callId];
+      if (!g || Number(g.settledAt) > 0) return { op: "noop", result: false };
+      const now = Date.now();
+      const entries = keptGiveBacks(cur[GIVEBACKS], now);
+      entries[call.callId] = { ...g, settledAt: now };
+      return { op: "set", value: { ...cur, [GIVEBACKS]: entries }, result: true };
+    });
+  } catch { noteStoreFault(); }
+}
+// A decline is owed back once, and never for a call that was served. Its
+// entry on the channel takes one of two marks in one atomic step that finds
+// neither: `booked` (an ask that knows the call was not served books it
+// owed) or `served` (a 200 that ended after a sweep took its hold and the
+// channel could not take it back: charged once, owed nothing). The one path
+// that cannot know whether its call is still running, the sweep's give-back
+// of a hold whose lease lapsed, books only once the call is older than any
+// call may still answer (DECLINE_BOOK_AFTER_MS, past CALL_ASK_MAX_MS, the age
+// after which a call no longer takes the `served` mark for itself).
+const DECLINE_BOOK_AFTER_MS = CALL_ASK_MAX_MS + 3_600_000;
+/** Resolves "claimed" (this ask set `mark`), "booked", "served", "none" (no
+ *  decline on the channel for the call) or "unknown". Never throws. */
+async function markDecline(call, mark) {
+  const e = getEngine();
+  if (!e) return "unknown";
+  try {
+    return await e.store.update(lower(call.channelId), (cur) => {
+      const g = cur?.[GIVEBACKS]?.[call.callId];
+      if (!g || g.outcome === "credited") return { op: "noop", result: "none" };
+      if (Number(g.booked) > 0) return { op: "noop", result: "booked" };
+      if (Number(g.served) > 0) return { op: "noop", result: "served" };
+      return { op: "set", value: { ...cur, [GIVEBACKS]: { ...cur[GIVEBACKS], [call.callId]: { ...g, [mark]: Date.now() } } }, result: "claimed" };
+    });
+  } catch { noteStoreFault(); return "unknown"; }
+}
+/** Book a decline owed through `book()`, once across every ask: only the ask
+ *  whose `booked` mark lands books it. Resolves markDecline's answer. */
+async function bookDeclineOnce(call, book) {
+  const r = await markDecline(call, "booked");
+  if (r === "claimed") { try { book(); } catch { /* booking only */ } }
+  return r;
+}
+/** Tests: the decline marks of a call. */
+export function __markMppSessionDeclineForTests(call, mark) { return markDecline(call, mark); }
+
 /** The store a credit is made through: the channel's update step reads the
  *  call's recorded give-back first (found: nothing changes, `step.prior` is
  *  its outcome) and otherwise writes the credit's outcome beside the credit,
@@ -1053,10 +1138,18 @@ export function mppSessionHungUp(req, { forgiven = false, spent = false, lasting
   if (call.state !== "held") return call.state === "charged" ? null : { credited: true, outcome: call.creditOutcome || Promise.resolve("credited") };
   // A sweep already took the hold (its lease lapsed while the call ran): it is
   // given back under the call's own key, never also booked as owed.
+  // The row a decline this request decides is booked under: the same key the
+  // sweep books it under, so one decline is one row whoever decides it.
+  // The buyer left before the first byte: nothing was served, so a decline
+  // is owed, booked once by whichever ask's mark lands.
+  const bookDecline = async (how) => {
+    if (how !== "declined") return;
+    await bookDeclineOnce(call, () => onCreditRefused({ ...row, tx: `mpp-session-credit:${call.callId}`, wire: MPP_SESSION_WIRE, network: "tempo", payer: call.payer ?? row.payer ?? null, priceUsd: call.priceUsd }, how));
+  };
   if (call.reclaimed) {
     call.state = "hung-up";
     call.stopLease?.();
-    const answer = { credited: true, outcome: creditMppSessionCall(call) };
+    const answer = { credited: true, outcome: creditMppSessionCall(call).then(async (how) => { await bookDecline(how); return how; }) };
     hungUpDecided.set(req, answer);
     return answer;
   }
@@ -1068,7 +1161,8 @@ export function mppSessionHungUp(req, { forgiven = false, spent = false, lasting
     // the hold to the sweep, which asks under the same key (applied once).
     call.stopLease?.();
     const outcome = creditMppSessionCall(call).then(async (how) => {
-      try { if (how === "credited") onCredited(); else if (how !== "declined" || call.creditDecided !== false) onCreditRefused(owed, how); } catch { /* booking only */ }
+      try { if (how === "credited") onCredited(); else if (how !== "declined") onCreditRefused(owed, how); } catch { /* booking only */ }
+      if (how === "declined") await bookDeclineOnce(call, () => onCreditRefused(owed, how));
       if (how !== "unknown" && how !== "failed") await dropHold(call);
       return how;
     });
@@ -1094,7 +1188,7 @@ export function mppSessionHungUp(req, { forgiven = false, spent = false, lasting
         final = { row: owed };
       } else if (how === "taken") {
         // The sweep's credit, asked again under the same key: applied once.
-        final = { credited: true, outcome: creditMppSessionCall(call).then(async (c) => { if (c !== "unknown" && c !== "failed") await dropHold(call); return c; }) };
+        final = { credited: true, outcome: creditMppSessionCall(call).then(async (c) => { await bookDecline(c); if (c !== "unknown" && c !== "failed") await dropHold(call); return c; }) };
       } else {
         // The kept mark reported failure on every try: the hold stays listed
         // with its lease stopped. If the mark truly did not land, the sweep
@@ -1374,6 +1468,8 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
     // this call's price, or close. One store update holds the price, and for
     // a content call writes the acceptance record with it.
     const callId = randomUUID();
+    // No acceptance of this call is older than this.
+    const acceptStartedAt = Date.now();
     let receipt;
     try {
       const broadcast = () => method.broadcast({ credential: parsed, request, envelope: { capturedRequest: captured } });
@@ -1415,7 +1511,7 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
         unreserve();
         freeIdem();
         const how = await creditMppSessionCall(call);
-        if (how !== "credited" && call.creditDecided !== false) { try { onCreditRefused(req, { tx: `mpp-session-credit:${call.callId}`, wire: MPP_SESSION_WIRE, network: "tempo", payer, priceUsd: usdOf(challengeAmount) }, how); } catch { /* booking only */ } }
+        if (how === "declined") await bookDeclineOnce(call, () => onCreditRefused(req, { tx: `mpp-session-credit:${call.callId}`, wire: MPP_SESSION_WIRE, network: "tempo", payer, priceUsd: usdOf(challengeAmount) }, how));
         if (how !== "unknown" && how !== "failed") await dropHold(call);
         return sendMppProblem(res, mppProblem("verification-failed", `This payment cannot be accepted.${how === "credited" ? ` ${NOT_CHARGED}` : ""}`, { status: 403 }));
       }
@@ -1437,22 +1533,47 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
       channelId, callId, amountAtomic: challengeAmount, priceUsd: usdOf(challengeAmount), payer,
       payTo: lower(credential.challenge.request?.recipient) || null, // the channel's payee, named on the signed receipt
       challengeId: credential.challenge.id, spent: String(receipt?.spent ?? ""), units: Number(receipt?.units) || 0, state: "held",
+      startedAt: acceptStartedAt,
     };
     // The hold is on the books of the channel; write it down before the route
     // runs, with this process as its owner and a lease this request renews
     // while it runs, so a process that stops mid-call leaves it for the sweep
     // to give back. A hold that cannot be written down is given back now.
     const leaseMs = cfg.holdLeaseSeconds * 1000;
-    try { await e.store.holds.add(call.callId, { channel: channelId, amount: challengeAmount.toString(), at: Date.now(), owner: HOLD_OWNER, leaseUntil: Date.now() + leaseMs }); }
+    try { await e.store.holds.add(call.callId, { channel: channelId, amount: challengeAmount.toString(), at: Date.now(), acceptedAt: acceptStartedAt, owner: HOLD_OWNER, leaseUntil: Date.now() + leaseMs }); }
     catch {
       noteStoreFault();
       unreserve();
       freeIdem();
       const how = await creditMppSessionCall(call);
-      if (how !== "credited" && call.creditDecided !== false) { try { onCreditRefused(req, { tx: `mpp-session-credit:${call.callId}`, wire: MPP_SESSION_WIRE, network: "tempo", payer, priceUsd: call.priceUsd }, how); } catch { /* booking only */ } }
+      if (how === "declined") await bookDeclineOnce(call, () => onCreditRefused(req, { tx: `mpp-session-credit:${call.callId}`, wire: MPP_SESSION_WIRE, network: "tempo", payer, priceUsd: call.priceUsd }, how));
       if (how !== "unknown" && how !== "failed") await dropHold(call);
       res.setHeader("Retry-After", "5");
       return sendMppProblem(res, mppProblem("internal-payment-error", `The session could not be recorded just now, so no run was started.${how === "credited" ? ` ${NOT_CHARGED}` : ""} Retry with a fresh voucher.`, { status: 503 }));
+    }
+    // GIVEBACK_LATE_HOLD. A process that stalled between the acceptance and
+    // its hold for half the stale age may find its acceptance already given
+    // back by a sweep (only a record older than the stale age is taken, so a
+    // quicker hold is always listed before any sweep can reach the record):
+    // read it, and run nothing for one that is gone or claimed. Its hold
+    // leaves the books; one that cannot be read is left to the sweep.
+    if (Date.now() - acceptStartedAt >= cfg.holdStaleSeconds * 500) {
+      // Marked running in one atomic step that finds no give-back's claim:
+      // a sweep that comes after leaves it to the hold (reconcile "running").
+      let mark = "unknown";
+      try {
+        mark = await e.store.accepts.update(callId, (cur) => (!cur ? { op: "noop", result: "gone" }
+          : cur.returning || cur.returned || cur.kept ? { op: "noop", result: "claimed" }
+          : { op: "set", value: { ...cur, running: Date.now() }, result: "running" }));
+      } catch { noteStoreFault(); }
+      const readable = mark !== "unknown";
+      if (mark !== "running") {
+        unreserve();
+        freeIdem();
+        if (readable) { try { await e.store.holds.remove(callId); } catch { noteStoreFault(); } }
+        res.setHeader("Retry-After", "5");
+        return sendMppProblem(res, mppProblem("internal-payment-error", `The session payment took too long to record, so no run was started.${readable ? ` ${NOT_CHARGED}` : " If the channel shows this call as spent, it is given back: read the session statement."} Retry with a fresh voucher.`, { status: 503 }));
+      }
     }
     agg = { ...agg, unsettled: agg.unsettled + challengeAmount };
     releaseLocal();
@@ -1483,8 +1604,10 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
         if (how === "unknown" || how === "failed") return;
         if (how !== "credited") {
           call.state = "credit-refused";
-          // Booked by the ask that decided it: one read back was booked there.
-          if (call.creditDecided !== false) { try { onCreditRefused(req, { tx: `mpp-session-credit:${call.callId}`, wire: MPP_SESSION_WIRE, network: "tempo", payer, priceUsd: call.priceUsd, httpStatus }, how); } catch { /* booking only */ } }
+          // Not served: owed, booked once by whichever ask's mark lands. A mark
+          // that does not land leaves the hold to the sweep.
+          const r = await bookDeclineOnce(call, () => onCreditRefused(req, { tx: `mpp-session-credit:${call.callId}`, wire: MPP_SESSION_WIRE, network: "tempo", payer, priceUsd: call.priceUsd, httpStatus }, how));
+          if (r === "unknown") return;
         }
         await dropHold(call);
       });
@@ -1552,7 +1675,7 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
         })().then(async (kept) => {
           if (kept === "taken") {
             const how = await rechargeTakenCall(call, log);
-            if (how !== "recharged") { health.unrecovered++; health.unrecoveredAt = Date.now(); }
+            if (how !== "recharged" && how !== "kept") { health.unrecovered++; health.unrecoveredAt = Date.now(); }
             try { log(`[mpp-session] a call ended 200 after a sweep gave its hold back: ${how}`); } catch { /* logging only */ }
           }
           call.stopLease();
@@ -1620,10 +1743,46 @@ export async function runMppSessionSweep({ log = console.warn, onUnrecovered = (
         try { await e.store.holds.remove(h.id); holdsKept++; } catch { noteStoreFault(); }
         continue;
       }
+      // A hold whose acceptance record already left the books, for a call
+      // older than any decision is sure to be kept: its give-back was decided
+      // (a record leaves only with its decision), so nothing is credited from
+      // it again. One whose decision is no longer on the channel is named for
+      // the operator, never credited blind.
+      if (!rec && now - Number(h.acceptedAt ?? h.at) > CALL_ASK_MAX_MS) {
+        let g = null;
+        try { g = (await e.store.get(lower(h.channel)))?.[GIVEBACKS]?.[h.id] || null; } catch { noteStoreFault(); continue; }
+        const known = Boolean(g);
+        // A decline nobody booked or served: booked once no answer can come.
+        if (g && g.outcome !== "credited" && !(Number(g.booked) > 0) && !(Number(g.served) > 0)) {
+          if (!(now - Number(h.acceptedAt ?? h.at) > DECLINE_BOOK_AFTER_MS)) continue;
+          const r = await bookDeclineOnce(call, () => onCreditRefused({ tx: `mpp-session-credit:${h.id}`, wire: MPP_SESSION_WIRE, network: "tempo", payer: null, priceUsd: usdOf(call.amountAtomic) }, "declined"));
+          if (r === "unknown") continue;
+        }
+        try { await e.store.holds.remove(h.id); } catch { noteStoreFault(); continue; }
+        if (!known) {
+          health.unrecovered++;
+          health.unrecoveredAt = Date.now();
+          try { log(`[mpp-session] UNRECOVERED: a hold with no acceptance record and no recorded give-back was listed off, not credited; reconcile call ${h.id} on channel ${String(h.channel)} by hand`); } catch { /* logging only */ }
+        }
+        continue;
+      }
       if ((await reclaimHold(h.id, now)) !== "reclaimed") continue;
       const how = await creditMppSessionCall(call);
       if (how === "unknown" || how === "failed") continue;
-      if (how !== "credited" && call.creditDecided) { try { onCreditRefused({ tx: `mpp-session-credit:${h.id}`, wire: MPP_SESSION_WIRE, network: "tempo", payer: null, priceUsd: usdOf(call.amountAtomic) }, how); } catch { /* booking only */ } }
+      if (how === "declined") {
+        // Its call may still be running and end 200 (charged once, owed
+        // nothing): the hold stays listed until the call is older than any
+        // call may answer, then the decline is booked once.
+        if (!(now - Number(h.acceptedAt ?? h.at) > DECLINE_BOOK_AFTER_MS)) {
+          // Unless an ask that knew already marked it booked or served.
+          let g = null;
+          try { g = (await e.store.get(lower(call.channelId)))?.[GIVEBACKS]?.[h.id] || null; } catch { noteStoreFault(); continue; }
+          if (!(Number(g?.booked) > 0 || Number(g?.served) > 0)) continue;
+        } else {
+          const r = await bookDeclineOnce(call, () => onCreditRefused({ tx: `mpp-session-credit:${h.id}`, wire: MPP_SESSION_WIRE, network: "tempo", payer: null, priceUsd: usdOf(call.amountAtomic) }, how));
+          if (r === "unknown" || r === "none") continue;
+        }
+      }
       await dropHold(call);
       holdsReturned++;
       try { log(`[mpp-session] a hold with no recorded outcome was ${how === "credited" ? "given back to its channel" : `not taken back by its channel (${how}); booked as owed`}`); } catch { /* logging only */ }
