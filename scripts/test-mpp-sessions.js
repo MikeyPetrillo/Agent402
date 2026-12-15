@@ -25,6 +25,7 @@ import { Session } from "mppx/tempo";
 import { privateKeyToAccount, generatePrivateKey } from "viem/accounts";
 import { sessionEnv, clientOn, makeBuyer, makeApp, createFakeTempo, TREASURY, SECRET } from "./lib/mpp-session-rig.js";
 import { waitUntil } from "./lib/wait-until.js";
+import { randomUUID } from "node:crypto";
 import { oursMs } from "./lib/ours-clock.js";
 
 const SUITE_STORE = String(process.env.MPP_SESSION_SUITE_STORE || "memory");
@@ -886,6 +887,30 @@ await test("a hold the channel cannot take back is handed on to be booked as owe
   assert.equal(await sessions.creditMppSessionCall(call), "declined", "spend already settled cannot be credited");
   assert.equal((await channelOf(s2, id2)).spent, U(0.01));
   await s2.app.close();
+});
+
+await test("a stale hold whose give-back an earlier ask already decided as owed: the sweep lists it off and books nothing more", async () => {
+  const s = await scene({ envOver: { MPP_SESSION_HOLD_STALE_SECONDS: "1", MPP_SESSION_SETTLE_MIN_USD: "5" } });
+  const o = await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = o.payload.channelId.toLowerCase();
+  assert.equal(await sessions.settleMppSessionChannel(id), "settled");
+  const old = Date.now() - 5_000;
+  const hold = (callId) => s.store.holds.add(callId, { channel: id, amount: String(U(0.01)), at: old, owner: "a-process-gone", leaseUntil: 0 });
+  // Decided (declined, booked by that ask) and its hold left behind.
+  const decided = { channelId: id, callId: `decided-${randomUUID()}`, amountAtomic: U(0.01) };
+  assert.equal(await sessions.creditMppSessionCall(decided), "declined");
+  assert.equal(decided.creditDecided, true);
+  await hold(decided.callId);
+  // CONTROL: a hold nobody decided is booked owed by the sweep.
+  const fresh = { channelId: id, callId: `fresh-${randomUUID()}` };
+  await hold(fresh.callId);
+  const owed = [];
+  const pass = await sessions.runMppSessionSweep({ log: () => {}, onCreditRefused: (row, how) => owed.push({ tx: row.tx, how }) });
+  assert.equal(pass.holdsReturned, 2, "both listed off");
+  assert.deepEqual(owed.map((r) => r.tx), [`mpp-session-credit:${fresh.callId}`], "only the undecided one is booked");
+  assert.deepEqual(await s.store.holds.list(), []);
+  assert.equal((await channelOf(s, id)).spent, U(0.01));
+  await s.app.close();
 });
 
 // The lost acknowledgement. A store that lands an update and then loses the
