@@ -60,13 +60,21 @@ Site:
 - On a server that sets `CF_WEB_ANALYTICS_TOKEN`, pages load the CDN's
   cookieless page-speed beacon for visitors outside the EU, the EEA, the UK
   and Switzerland, never on a private-link page; /privacy describes it, and
-  /trust and /dpa list it among the sub-processors. Unset, no page loads it
-  and no page's content security policy names its hosts.
+  /trust lists it. Unset, no page loads it and no page's content security
+  policy names its hosts.
+Privacy:
+- The analytics choice and its "No thanks" now show wherever the page-speed
+  beacon runs; after a "No thanks" the page sends Cloudflare nothing more, and
+  the beacon never runs in a European time zone or on an address with a query
+  string.
 
 ### 2026-12-15 (Reply watch keeps less)
 Operations:
 - On a server that sets `X_REPLY_WATCH=on`, the reply watch keeps no reply text
   or author, and prunes its records every hour.
+Privacy:
+- On a server that sets `X_REPLY_WATCH=on`, the reply watch keeps a reply's
+  post id for at most two days.
 
 ### 2026-12-15 (MCP listings pass)
 Operations:
