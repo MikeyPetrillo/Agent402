@@ -13091,6 +13091,9 @@ app.use((req, res, next) => {
             // own headers on a request proven to come through it (src/buyer-location.js).
             ...saleLocationOf(req),
           });
+          // A Tempo push transfer booked as owed when its first request was
+          // refused on input is now claimed and served: void that debt.
+          if (req.tempoSettled) tempoPushDebts?.served(req, res);
           // A stream our own time limit cut after its 200 (src/stream-cap-cut.js)
           // on a rail whose amount was fixed before the run: the part it did
           // not deliver is owed back, one row a settlement. Credits, upto and
@@ -13102,9 +13105,6 @@ app.use((req, res, next) => {
               wire: wireFor(), requestId: req.debtKey, note: streamCapCutNote(req),
             }), (created) => { if (!created) console.warn(`[stream-cap-cut] ${def.slug}: the undelivered part ($${capOwedUsd}) was already on the books for this settlement`); });
           }
-          // A Tempo push transfer booked as owed when its first request was
-          // refused on input is now claimed and served: void that debt.
-          if (req.tempoSettled) tempoPushDebts?.served(req, res);
         });
       } else if (outcome.via === "undelivered") {
         // A non-200 ended on a socket the buyer closed before the first byte:
