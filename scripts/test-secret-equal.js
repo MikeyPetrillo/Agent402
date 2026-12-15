@@ -23,6 +23,7 @@
 //      status probe token checks in server.js call secretEqual. The services
 //      (deployed on their own, outside src/) never check a raw length before
 //      timingSafeEqual and never compare a secret-named operand with ===.
+import "./lib/own-stats.js"; // a stats store of its own before any src/ import (scripts/test-stats-store-hygiene.js)
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, dirname, relative } from "node:path";
