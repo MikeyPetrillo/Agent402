@@ -40,6 +40,7 @@ import { awsPresence, AWS_BILL_HEADING } from "./aws-presence.js";
 import { AWS_MARK_NOTICE } from "./mark-notices.js";
 import { lightningFacts, lightningWireRows, lightningSnippets, lightningClaimSnippet } from "./lightning-pay-copy.js";
 import { manyCallsOptions, returningWalletLine, firstCallLine } from "./buyer-offers-copy.js";
+import { SUCCESS_ANSWER } from "./chargeable-answer.js";
 
 const NUM_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen"];
 const words = (n) => NUM_WORDS[n] || String(n);
@@ -163,7 +164,7 @@ console.log(res.status, res.headers.get("payment-receipt"), await res.json());`;
   const mppMethodRows = [];
   if (mpp.tempo) mppMethodRows.push(row([tdMono("tempo"), td(`${esc(listOr(mpp.tempo.currencies.map((c) => c.label)))} on Tempo`), td("A key holding the stablecoin on Tempo. The challenge is settled natively through Tempo; withheld on identity-bound and long-running routes.")]));
   if (mpp.evm) mppMethodRows.push(row([tdMono("evm"), td(`USDC on ${esc(listOr(mpp.evm.rails.map((r) => r.chain)))}`), td("The same EVM key as x402: the credential is the same signed EIP-3009 authorization, settled by the same facilitator at the same price.")]));
-  if (mpp.stripe) mppMethodRows.push(row([tdMono("stripe"), td(`card, on routes priced $${mpp.stripe.minUsd.toFixed(2)} or more`), td("A shared payment token issued by a card wallet your agent holds. The charge is captured only after a final 200.")]));
+  if (mpp.stripe) mppMethodRows.push(row([tdMono("stripe"), td(`card, on routes priced $${mpp.stripe.minUsd.toFixed(2)} or more`), td(`A shared payment token issued by a card wallet your agent holds. The charge is captured only after ${SUCCESS_ANSWER}.`)]));
   if (mpp.lightning && ln) mppMethodRows.push(row([tdMono("lightning"), td(`bitcoin in sats over Lightning, on routes priced ${esc(ln.floor)} or more`), td(`A Lightning wallet that pays a BOLT11 invoice and returns its preimage. Paid before the tool runs: ${link("#lightning", "Lightning")}, below.`)]));
   const mppTable = mppMethodRows.length
     ? table(["method", "pays with", "what you need"], mppMethodRows.join(""))
@@ -300,7 +301,7 @@ ${section("credits", `
 # 200 with the answer, and X-Credits-Balance: <what is left>
 
 curl -H "Authorization: Bearer a402_YOUR_KEY" ${baseUrl}/api/credits/balance`)}
-  ${p(`The gate authorizes before the handler runs (the balance must cover the route's list price), holds that amount, and debits it only on a final 200; a 4xx or 5xx on credits releases the hold. The ${code("X-Credits-Balance")} header on every answer carries what is left; a refused call answers 402 with the balance, nothing debited. Credits never expire. ${CREDITS_INACTIVE_SENTENCE}`)}
+  ${p(`The gate authorizes before the handler runs (the balance must cover the route's list price), holds that amount, and debits it only on ${SUCCESS_ANSWER}; a 4xx or 5xx on credits releases the hold. The ${code("X-Credits-Balance")} header on every answer carries what is left; a refused call answers 402 with the balance, nothing debited. Credits never expire. ${CREDITS_INACTIVE_SENTENCE}`)}
   ${p(`Credits are refused on the identity-bound routes (memory, usage, attest, feedback), where the signed payer address is the identity; those take a wallet. The buyer SDK sends the key for you: pass it as ${code("creditsKey")} to ${code("new Agent402()")} and every wallet-only call carries the header.`)}
 `)}
 

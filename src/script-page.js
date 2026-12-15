@@ -12,6 +12,7 @@ import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 import { markdownAlternate } from "./markdown-negotiation.js";
 import { ACCOUNT_PATH } from "./credits-account.js";
 import { h2, h3, p, link, code, section, td, row, table } from "./page-html.js";
+import { SUCCESS_ANSWER } from "./chargeable-answer.js";
 
 export const SCRIPT_PAGE_PATH = "/docs/scripts";
 /** The tool the examples call: a fixed price, and no network read of its own. */
@@ -168,7 +169,7 @@ ${section("credits", `
   ${block("credits-curl", "curl")}
   ${block("credits-python", "Python")}
   ${block("credits-node", "Node")}
-  ${p(`Each call takes its price on a final 200, and ${code("X-Credits-Balance")} says what is left. Tools tied to a wallet (memory, usage) and those that buy from an outside seller take a wallet.`)}
+  ${p(`Each call takes its price only on ${SUCCESS_ANSWER}, and ${code("X-Credits-Balance")} says what is left. Tools tied to a wallet (memory, usage) and those that buy from an outside seller take a wallet.`)}
 `, true)}
 
 ${section("wallet", `

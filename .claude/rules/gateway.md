@@ -6,6 +6,7 @@ paths:
   - "src/upstream-costs.js"
   - "src/speech-additions.js"
   - "src/judge-timing.js"
+  - "src/tools/judge-kit.js"
   - "src/handler-input.js"
   - "src/tools/*-report-kit.js"
   - "src/report-*.js"
@@ -109,6 +110,13 @@ Loaded when a gateway, metering, model-catalog or report file is read.
   `JUDGE_TIMING_SAMPLES` (500) durations per backend and per walk, and counters; no payer, input
   or answer. `/__operator/judge-timing.json` reads p50 and p95; once an hour, while calls arrive,
   the same figures go to the log. Suite: `scripts/test-judge-timing.js`.
+- **Long-context judgment bounds** (`LONG_LIMITS`, `src/tools/judge-kit.js`): `POST /v1/judge/long-context`
+  takes a state of at most `JUDGE_LONG_MAX_STATE_CHARS` (default 1000000) characters and sends upstream a
+  body of at most `JUDGE_LONG_MAX_BODY_BYTES` (default 1048576) bytes, read after the parse; past either
+  it is a 400. Its upto ceiling is one token per byte of that body, at most
+  `LONG_CONTEXT_TOKENS`, and its JSON parser takes `LONG_CONTEXT_PARSER_BYTES` (2 MiB) for the escaping.
+  The published route description and schema read `LONG_LIMITS`, so they follow a changed bound
+  (`scripts/test-judge-long-context.js`).
 - **Judgment over OpenRouter** (`src/decision-one.js`): Decision-1, Gemini Decision-1 and the
   pinned Jev version (`jevOpenRouterModel`) on OpenRouter's Decisions endpoint, each on while
   `OPENROUTER_API_KEY` is set and its own switch is not `off`: `DECISION_ONE`, `GEMINI_DECISION`,

@@ -87,10 +87,12 @@ const NEW_SELLER_VERDICTS = [
 ];
 
 // Each answer stands alone (it is also the FAQPage JSON-LD text); `links`
-// render under the visible answer only.
-const faqs = () => [
+// render under the visible answer only. While sponsored listings are on
+// (src/sponsored-switch.js) the #earn answer names them, read through the
+// same switch as the ad line; off, it says nothing of ads.
+const faqs = (ads = sponsoredListingsEnabled()) => [
   { q: "What does it cost to list?", a: "Nothing. Listing is free, with no signup and no review queue, and nothing is deducted from your price: buyers pay your wallet directly." },
-  { id: "earn", q: "How does Agent402 make money?", a: "Never from your sales: a buyer who pays you directly earns us nothing. We earn from our 500+ tools and a disclosed resale spread when our router buys at your full advertised price. Opting out of our buys never changes your ranking; we exclude ourselves from our own leaderboard.", links: [[`${REPO}/blob/main/src/route-order.js`, "ranking: route-order.js"], [`${REPO}/blob/main/src/ledger-leaderboard.js`, "self-exclusion: ledger-leaderboard.js"]] },
+  { id: "earn", q: "How does Agent402 make money?", a: `Never from your sales: a buyer who pays you directly earns us nothing. We earn from our 500+ tools${ads ? ", labeled sponsored listings for tools sold through Agent402 in tool search," : ""} and a disclosed resale spread when our router buys at your full advertised price. ${ads ? "An ad never changes the order of search results, and opting" : "Opting"} out of our buys never changes your ranking; we exclude ourselves from our own leaderboard.`, links: [[`${REPO}/blob/main/src/route-order.js`, "ranking: route-order.js"], [`${REPO}/blob/main/src/ledger-leaderboard.js`, "self-exclusion: ledger-leaderboard.js"], ...(ads ? [[ADVERTISING_TERMS_PATH, "advertising terms"]] : [])] },
   { q: "How do agents find my API?", a: "Through the four surfaces above. The router runs a tool from this catalog unless the buyer asks for an outside seller (include: \"external\"), and its ranking order is in the router guide. GET /api/index?seller=<your host> returns its verdict for your origin.", links: [["/guides/smart-order-router", "the router guide"]] },
   { q: "What if my site is not an API?", a: "Use agent402-tollbooth, open MIT middleware for Express, Next.js, Cloudflare Workers, a reverse proxy or WordPress. People browse normally; known bots get a 402 and either pay in USDC or solve a proof-of-work.", links: [["/guides/coinbase-business-get-paid-by-agents", "paid into an exchange business account?"]] },
   { q: "Which chains can I get paid on?", a: `Advertise whichever you support. Agent402 itself accepts ${RAILS.length} rails: ${RAILS_AMP}. ${ROUTER_CHAIN_SENTENCE} With the x402 exact scheme on EVM chains, the facilitator submits the transfer and pays its gas, so neither side needs the native token.` },
@@ -223,11 +225,13 @@ table{border-collapse:collapse;width:100%}
   const faqHtml = FAQS.map(({ id, q, a, links }) =>
     `<article${id ? ` id="${id}"` : ""} style="border-bottom:1px solid var(--hairline);"><details class="sl-faq"${id === "earn" ? " open" : ""}><summary><h3 style="font-weight:600;font-size:var(--fs-lg);margin:0;color:var(--ink);">${esc(q)}</h3><span class="sl-faq-mark" aria-hidden="true">+</span></summary><p style="font-size:var(--fs-base);line-height:1.65;color:var(--muted);margin:0;padding:0 0 var(--sp-5);">${proseHtml(a, esc)}</p>${links ? `<p class="ml-meta sl-faq-src" style="font-family:var(--font-body);font-size:var(--fs-sm);margin:-12px 0 0;padding:0 0 var(--sp-5);">${links.map(([href, label]) => `<span><a href="${esc(href)}"${href.startsWith("http") ? ' rel="noopener"' : ""} class="ml-tap" style="color:var(--muted);">${esc(label)} ${href.startsWith("http") ? "↗" : "→"}</a></span>`).join("")}</p>` : ""}</details></article>`
   ).join("");
-  // Advertise in tool search: one line, only while sponsored listings are on
-  // (src/sponsored-switch.js); the address is the one /advertising-terms sends
-  // campaign questions to (the /terms contact, COMPANY_MAILBOXES.operator).
+  // Advertising a tool sold through Agent402 in tool search: one line, only
+  // while sponsored listings are on (src/sponsored-switch.js). The scope is the
+  // advertising terms' ("a tool sold through Agent402"), so the line is never
+  // read as an ad for a seller's own indexed endpoint. The address is the one
+  // /advertising-terms sends campaign questions to (COMPANY_MAILBOXES.operator).
   const adLine = sponsoredListingsEnabled()
-    ? `\n  <p data-sell-ads class="ml-measure" style="font-size:var(--fs-md);line-height:1.6;color:var(--muted);margin:var(--sp-4) 0 0;">Advertise in tool search: write to <a href="mailto:${esc(COMPANY_MAILBOXES.operator)}" style="color:var(--ink);">${esc(COMPANY_MAILBOXES.operator)}</a> (<a href="${ADVERTISING_TERMS_PATH}" style="color:var(--ink);">advertising terms</a>).</p>`
+    ? `\n  <p data-sell-ads class="ml-measure" style="font-size:var(--fs-md);line-height:1.6;color:var(--muted);margin:var(--sp-4) 0 0;">Advertise a tool sold through Agent402 in tool search: write to <a href="mailto:${esc(COMPANY_MAILBOXES.operator)}" style="color:var(--ink);">${esc(COMPANY_MAILBOXES.operator)}</a> (<a href="${ADVERTISING_TERMS_PATH}" style="color:var(--ink);">advertising terms</a>).</p>`
     : "";
   const h2 = (text, mb = 16) => `<h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 ${mb}px;color:var(--ink);">${text}</h2>`;
 

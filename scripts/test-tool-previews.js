@@ -53,6 +53,15 @@ try {
   ok(order.join() === CATALOG_PREVIEW_SLUGS.join(), `/tools shows the cards in order (${order.join(", ")})`);
   ok(/<img class="tpv-img" src="data:image\/png;base64,/.test(tools), "/tools: the QR card is the committed image");
   ok(tools.includes("22.4") && tools.includes("Partly cloudy"), "/tools: the weather card shows its published example answer");
+  // A card is a fixed example, so the cards whose answers read like live ones say
+  // so with their input, and the weather card keeps Open-Meteo's linked credit.
+  const card = (slug) => { const i = tools.indexOf(`data-preview="${slug}"`); return i < 0 ? "" : tools.slice(i, tools.indexOf("</article>", i)); };
+  const w = card("weather-current"), sun = card("sun-times");
+  ok(/Published example, not a live reading: 48\.8566, 2\.3522 at 2026-06-23 14:00\./.test(w), "/tools: the weather card says it is the published example, not a live reading, with its place and time");
+  const wText = w.replace(/<span class="ml-out" aria-hidden="true">[^<]*<\/span>/g, ""); // the shell's off-site arrow is decoration
+  ok(/<a href="https:\/\/open-meteo\.com\/" rel="noopener">Weather data by Open-Meteo\.com<\/a> \(<a href="https:\/\/creativecommons\.org\/licenses\/by\/4\.0\/" rel="noopener">CC BY 4\.0<\/a>\)\./.test(wText), "/tools: the weather card links Open-Meteo and the CC BY 4.0 license beside its data");
+  ok(/Example: 40\.7128, -74\.006 on 2026-06-21\./.test(sun), "/tools: the sun times card names its example place and date");
+  ok(!/not a live reading|Example:/.test(card("aqi-calc") + card("amortization")), "control: a card with no time-bound answer carries no example line");
   const free = await (await fetch(`${srv.url}/free-tools`)).text();
   const freeOrder = [...free.matchAll(/data-preview="([a-z0-9-]+)"/g)].map((m) => m[1]);
   ok(freeOrder.join() === FREE_PAGE_PREVIEW_SLUGS.join(), `/free-tools shows a card per free tool page (${freeOrder.join(", ")})`);

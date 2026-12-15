@@ -92,7 +92,7 @@ part of it.
   is sent, the families on which the repayment is itself proven, that the
   receiving address is screened before sending, and the public status word
   that reads `owed` while a debt waits.
-- `credits`: debited only on a final 200, the hold released otherwise, and
+- `credits`: debited only on a successful answer, the hold released otherwise, and
   the refund-on-request route when it is offered (null when it is not).
 - `cardReport`: refunded to the card automatically when generation fails.
 

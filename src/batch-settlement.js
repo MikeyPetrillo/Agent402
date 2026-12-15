@@ -28,6 +28,7 @@ import { BatchSettlementEvmScheme, InMemoryChannelStorage } from "@x402/evm/batc
 import { RedisChannelStorage } from "@x402/evm/batch-settlement/server/redis-storage";
 import { paymentHeaderOf } from "./payer.js";
 import { decodePaymentHeader } from "./payment-header.js";
+import { SUCCESS_ANSWER } from "./chargeable-answer.js";
 
 export const BATCH_SCHEME = "batch-settlement";
 export const BATCH_WIRE = "x402-batch";
@@ -346,6 +347,6 @@ export function batchOfferPublic(env = process.env) {
     networks: [...offer.networks],
     idleRefundSeconds: batchIntervals(env).idleRefundSecs,
     perCall: "a cumulative voucher; no transaction per call",
-    charged: "only on a final 200",
+    charged: `only on ${SUCCESS_ANSWER}`,
   };
 }

@@ -49,7 +49,7 @@ ok(sale.rules.credits.onSale === true && sale.rules.credits.refundOnRequest?.url
   const at = server.indexOf('app.post("/api/credits/refund"');
   ok(at > 0 && /if \(!creditsHoldersServed\(\)\) return next\(\);/.test(server.slice(at, at + 200)) && /refundOnRequest: served/.test(src("src/refund-terms-doc.js")), "and the route answers while a key sold is served (on sale, or winding down), the switch the document reads");
 }
-ok(doc.rules.credits.debitedOnlyOnFinal200 === true && /debited only on a 200/.test(serverSource()), "credits: debited only on a final 200, as the pricing surface says");
+ok(doc.rules.credits.debitedOnlyOnFinal200 === true && /debited only on \$\{SUCCESS_ANSWER\}/.test(serverSource()), "credits: debited only on a successful answer, as the pricing surface says");
 
 // ---- families, held to the refund run's own constants ----
 {
@@ -99,6 +99,24 @@ ok(JSON.stringify(doc.clauses) === JSON.stringify(refundClauses({ gatewayBatched
   };
   ok(numbers.length > 0 && numbers.every((n) => /^\.(version|rules\.x402Ordering\.settlesOnlyBelow)=/.test(n) || periodOk(n)), `no budget, cap or dollar figure is published (${numbers.join(", ")})`);
   ok(numbers.filter(periodOk).length === 1, "the unclaimed-property period is the one other number, and its clause states it in words");
+}
+// The sanctions screen before a repayment is for an address: the refund run
+// skips it for Lightning (it pays the buyer's own invoice), so while Lightning
+// is on the clause says so and marks the rail; while off it names no rail.
+{
+  const LN = { MPP_LIGHTNING: "on", LIGHTNING_WALLET_MNEMONIC: "test-fake:refund-terms", LIGHTNING_MEMORY_STORE: "on", LIGHTNING_NETWORK: "mainnet", MPP_SECRET_KEY: "refund-terms-test-secret-not-real" };
+  const { lightningAnyEnabled } = await import("../src/lightning-config.js");
+  const runSrc = src("scripts/refund-run.js");
+  ok(/if \(screen && familyOf\(row\.network\) !== "lightning"\)/.test(runSrc), "control: the refund run screens every repayment but a Lightning one");
+  const row = () => refundClauses().find((c) => c.id === "sanctions-before-repayment");
+  const off = row();
+  ok(!lightningAnyEnabled() && /to a wallet address/.test(off.text) && !/Lightning/.test(off.text) && !("notScreened" in off), "Lightning off: the screen clause names an address and no Lightning rail");
+  const keep = Object.fromEntries(Object.keys(LN).map((k) => [k, process.env[k]]));
+  Object.assign(process.env, LN);
+  try {
+    const on = row();
+    ok(lightningAnyEnabled() && /to a wallet address/.test(on.text) && /over Lightning pays the invoice you give us and names no address to check/.test(on.text) && on.notScreened?.[0] === "lightning", "Lightning on: the clause says a Lightning repayment has no address to screen, and marks the rail");
+  } finally { for (const [k, v] of Object.entries(keep)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } }
 }
 {
   const t0 = Date.now();

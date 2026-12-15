@@ -110,8 +110,11 @@ for (const keyed of [false, true]) {
 {
   const { ATTRIBUTIONS, CAMS_CREDIT, C3S_CREDIT, attributionTailOf } = await import("../src/data-attribution.js");
   const DISCLAIMER = "Neither the European Commission nor ECMWF is responsible for any use that may be made of the Copernicus information or data it contains.";
-  ok(CAMS_CREDIT === `Contains modified Copernicus Atmosphere Monitoring Service information (CAMS ENSEMBLE data provider). ${DISCLAIMER}`, "air quality credit: modified CAMS information, the CAMS ENSEMBLE data provider, the clause 5.1.3 disclaimer");
-  ok(C3S_CREDIT === `Contains modified Copernicus Climate Change Service information. ${DISCLAIMER}`, "archive credit: modified C3S information, the clause 5.1.3 disclaimer");
+  // The license's notice carries a year (clause 5.1.2, "information [Year]"): the year the data is served in.
+  const YEAR = new Date().getUTCFullYear();
+  ok(CAMS_CREDIT === `Contains modified Copernicus Atmosphere Monitoring Service information ${YEAR} (CAMS ENSEMBLE data provider). ${DISCLAIMER}`, "air quality credit: modified CAMS information with the year, the CAMS ENSEMBLE data provider, the clause 5.1.3 disclaimer");
+  ok(C3S_CREDIT === `Contains modified Copernicus Climate Change Service information ${YEAR}. ${DISCLAIMER}`, "archive credit: modified C3S information with the year, the clause 5.1.3 disclaimer");
+  ok(Object.values(ATTRIBUTIONS).filter((v) => /Contains modified Copernicus/.test(v)).every((v) => new RegExp(`Contains modified Copernicus [A-Za-z0-9 ]+ information ${YEAR}\\b`).test(v)), "every modified-Copernicus notice carries the year");
   ok(ATTRIBUTIONS["open-meteo-cams"] === `Weather data by Open-Meteo.com (CC BY 4.0). ${CAMS_CREDIT}` && ATTRIBUTIONS["open-meteo-c3s"] === `Weather data by Open-Meteo.com (CC BY 4.0). ${C3S_CREDIT}`, "both combined credits end with the disclaimer");
   ok(/from 1940 to the most recent days/.test(tool("weather-history").description) && !/5 days ago/.test(tool("weather-history").description), "weather-history: the archive range reaches the most recent days");
   for (const [slug, key, credit] of [["weather-air-quality", "open-meteo-cams", CAMS_CREDIT], ["weather-history", "open-meteo-c3s", C3S_CREDIT]]) {

@@ -90,7 +90,7 @@ Prepaid credits are a prepayment for Agent402's own services, for business and b
 
 ```bash
 curl -H 'Authorization: Bearer a402_…' 'https://agent402.tools/api/whois?domain=example.com'
-# 200 … X-Credits-Balance: <what is left>   (list price held before the call, debited only on a final 200)
+# 200 … X-Credits-Balance: <what is left>   (list price held before the call, debited only on a successful answer)
 ```
 
 - **Debited only on success.** The gate holds the list price before the handler runs and converts the hold to a debit only when the final response is `200`; any error or settlement failure releases it, and so does a client abort while the call holds a hang-up forgiveness ticket. Amounts are exact to the micro-dollar.

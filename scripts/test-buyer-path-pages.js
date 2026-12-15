@@ -30,6 +30,11 @@ const { tempoPage, TEMPO_PAGE_PATH, TEMPO_PAGE_TITLE } = await import("../src/te
 const { alertsPage, ALERTS_PAGE_PATH, ALERTS_PAGE_TITLE } = await import("../src/alerts-page.js");
 
 const text = (html) => decodeEntities(stripTags(stripScripts(html))).replace(/\s+/g, " ");
+// The /sell #earn answer (visible) and the FAQ JSON-LD answer to the same
+// question; the scope the advertising terms sell a listing for.
+const AD_SCOPE = "a tool sold through Agent402";
+const earnAnswer = (html) => { const i = html.indexOf('id="earn"'); return i < 0 ? "" : html.slice(i, html.indexOf("</article>", i)); };
+const faqLd = (html) => { for (const m of html.matchAll(/<script type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/g)) { if (m[1].includes("FAQPage")) { try { const doc = JSON.parse(m[1]); const all = JSON.stringify(doc); const q = /"How does Agent402 make money\?","acceptedAnswer":\{"@type":"Answer","text":"((?:[^"\\]|\\.)*)"/.exec(all); return q ? q[1] : ""; } catch { return ""; } } } return ""; };
 const dollars = (t) => [...t.matchAll(/\$(\d+(?:\.\d+)?)/g)].map((m) => Number(m[1]));
 const usd = (p) => Number(String(p ?? "").replace(/[^0-9.]/g, ""));
 const sitemapText = async (url) => {
@@ -95,6 +100,8 @@ const BASE_ENV = { FREE_MODE: "true", X402_SYNC_ON_START: "false", X402_INDEX_CR
     ok(mem.status === 301 && mem.headers.get("location") === "/guides/durable-memory-for-agents", "off: /memory moves to the durable-memory guide");
     const sellOff = await (await fetch(`${srv.url}/sell`)).text();
     ok(sellOff.includes("How buyers reach you") && !/data-sell-ads|Advertise in tool search|advertising-terms|\bads?\b/i.test(text(sellOff)) && !/data-sell-ads|advertising-terms/.test(sellOff), "off: /sell says nothing about ads (no ad line, no advertising terms link)");
+    const earnOff = earnAnswer(sellOff);
+    ok(/Never from your sales/.test(earnOff) && !/sponsor|\bads?\b|advertising/i.test(earnOff) && /Never from your sales/.test(faqLd(sellOff)) && !/sponsor/i.test(faqLd(sellOff)), "off: /sell's answer on how Agent402 makes money (page and FAQ JSON-LD) names no sponsored listings");
   } finally { await srv.stop(); }
 }
 
@@ -131,9 +138,13 @@ const BASE_ENV = { FREE_MODE: "true", X402_SYNC_ON_START: "false", X402_INDEX_CR
     const sellOn = await (await fetch(`${srv.url}/sell`)).text();
     const { COMPANY_MAILBOXES } = await import("../src/company-mailboxes.js");
     const adLine = /<p data-sell-ads[^>]*>([\s\S]*?)<\/p>/.exec(sellOn)?.[1] || "";
-    ok(sellOn.match(/data-sell-ads/g)?.length === 1 && text(adLine).trim().replace(/\(\s+/g, "(").replace(/\s+([).])/g, "$1") === `Advertise in tool search: write to ${COMPANY_MAILBOXES.operator} (advertising terms).`, "on: /sell carries the one ad line with the /terms contact address");
+    ok(sellOn.match(/data-sell-ads/g)?.length === 1 && text(adLine).trim().replace(/\(\s+/g, "(").replace(/\s+([).])/g, "$1") === `Advertise ${AD_SCOPE} in tool search: write to ${COMPANY_MAILBOXES.operator} (advertising terms).`, "on: /sell carries the one ad line, scoped to a tool sold through Agent402, with the /terms contact address");
     ok(adLine.includes(`href="mailto:${COMPANY_MAILBOXES.operator}"`) && adLine.includes('href="/advertising-terms"') && !/\$\d/.test(adLine), "on: the ad line links the address and /advertising-terms and quotes no price");
-    ok((await fetch(`${srv.url}/advertising-terms`)).status === 200, "on: /advertising-terms answers 200");
+    const terms = await fetch(`${srv.url}/advertising-terms`);
+    ok(terms.status === 200 && text(await terms.text()).includes(`for ${AD_SCOPE},`), "on: /advertising-terms answers 200 and sells listings for the same scope as the /sell line");
+    const earnOn = earnAnswer(sellOn);
+    ok(earnOn.includes(`labeled sponsored listings for tools sold through Agent402 in tool search`) && /never changes the order of search results/.test(earnOn) && earnOn.includes('href="/advertising-terms"'), "on: /sell's answer on how Agent402 makes money names sponsored listings and links the advertising terms");
+    ok(/sponsored listings for tools sold through Agent402/.test(faqLd(sellOn)), "on: the FAQ JSON-LD answer names sponsored listings too");
   } finally { await srv.stop(); }
 }
 

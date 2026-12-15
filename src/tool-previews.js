@@ -49,13 +49,34 @@ const pre = (text) => `<div class="tpv-pre" data-wrap="off">${String(text ?? "")
 // Markdown text: its paragraphs as prose, a heading line as a literal line.
 const doc = (md) => String(md ?? "").split("\n").filter((l) => l.trim()).map((l) => (/^#/.test(l) ? pre(l) : `<p class="tpv-doc">${esc(l)}</p>`)).join("");
 
-// One drawing per tool; a tool with none shows its answer as JSON.
+const https = (u) => (/^https:\/\/[^\s"<>]+$/.test(String(u || "")) ? String(u) : "");
+const at = (lat, lon) => `${Number(lat)}, ${Number(lon)}`;
+// A card's answer is a fixed example, never a reading made for the page view,
+// so a card whose answer reads like a live one names its input and says so.
+// A source's credit keeps its links (Open-Meteo's CC BY 4.0 asks for a link
+// to the source beside its data, and one to the license).
+const credit = (a) => {
+  const t = String(a.attributionText || "");
+  if (!t) return "";
+  const src = https(a.sourceUrl), lic = https(a.licenseUrl);
+  // "Weather data by Open-Meteo.com (CC BY 4.0).": the name links the source,
+  // the license's name links the license.
+  const m = /^(.*?)(\s*\()(CC BY[^)]*)(\)\.?)$/.exec(t);
+  const name = m ? m[1] : t;
+  const link = (u, s) => (u ? `<a href="${esc(u)}" rel="noopener">${esc(s)}</a>` : esc(s));
+  return `<p class="tpv-note">${link(src, name)}${m ? `${esc(m[2])}${link(lic, m[3])}${esc(m[4])}` : ""}</p>`;
+};
+
+// One drawing per tool; a tool with none shows its answer as JSON. A drawer
+// reads the answer and the committed record (its input and how it was made).
 const DRAW = {
-  "weather-current": (a) => {
+  "weather-current": (a, p) => {
     const c = a.current || {};
+    const when = String(c.time || "").replace("T", " ");
     return big(`${fmt(c.temperature, 1)}${c.unit || ""}`, c.condition || "")
       + facts([["Feels like", `${fmt(c.feelsLike, 1)}${c.unit || ""}`], ["Humidity", `${fmt(c.humidity)}%`], ["Wind", `${fmt(c.windSpeed, 1)} ${c.windUnit || ""}`.trim()]])
-      + (a.attributionText ? `<p class="tpv-note">${esc(a.attributionText)}</p>` : "");
+      + `<p class="tpv-note">${esc(`${p.source === "published-example" ? "Published example" : "Example"}, not a live reading: ${at(a.lat ?? p.input?.lat, a.lon ?? p.input?.lon)}${when ? ` at ${when}` : ""}.`)}</p>`
+      + credit(a);
   },
   "pdf-to-markdown": (a) => doc(a.markdown) + facts([["Pages", fmt(a.pages)], ["Words", fmt(a.wordCount)]]),
   "aqi-calc": (a) => {
@@ -63,7 +84,8 @@ const DRAW = {
     return big(fmt(a.aqi), a.category || "") + facts((a.pollutants || []).slice(0, 3).map((p) => [p.name, fmt(p.aqi)]))
       + (dom ? `<p class="tpv-note">${esc(`Set by ${dom.name}.`)}</p>` : "");
   },
-  "sun-times": (a) => big(`${Math.floor(Number(a.dayLengthMinutes) / 60)}h ${Number(a.dayLengthMinutes) % 60}m`, "of daylight") + facts([["Sunrise", `${hm(a.sunrise)} UTC`], ["Sunset", `${hm(a.sunset)} UTC`], ["Solar noon", `${hm(a.solarNoon)} UTC`]]),
+  "sun-times": (a, p) => big(`${Math.floor(Number(a.dayLengthMinutes) / 60)}h ${Number(a.dayLengthMinutes) % 60}m`, "of daylight") + facts([["Sunrise", `${hm(a.sunrise)} UTC`], ["Sunset", `${hm(a.sunset)} UTC`], ["Solar noon", `${hm(a.solarNoon)} UTC`]])
+    + `<p class="tpv-note">${esc(`Example: ${at(a.lat ?? p.input?.lat, a.lon ?? p.input?.lon)} on ${a.date || p.input?.date || ""}.`)}</p>`,
   amortization: (a) => big(fmt(a.payment, 2), "a payment") + facts([["Payments", fmt(a.periods)], ["Interest", fmt(a.totalInterest, 2)], ["Total paid", fmt(a.totalPaid, 2)]]),
   "json-format": (a) => pre(a.formatted),
   "jwt-decode": (a) => pre(JSON.stringify(a.payload, null, 2)) + facts([["Algorithm", a.header?.alg || ""], ["Expired", a.expired ? "Yes" : "No"]]),
@@ -82,7 +104,7 @@ export function previewHtml(slug, previews = loadToolPreviews()) {
   }
   if (!p.answer || typeof p.answer !== "object") return "";
   const draw = DRAW[slug];
-  return draw ? draw(p.answer) : pre(JSON.stringify(p.answer, null, 2));
+  return draw ? draw(p.answer, p) : pre(JSON.stringify(p.answer, null, 2));
 }
 
 /** One card: the answer, then the tool's name (a link) and its route and
@@ -138,6 +160,8 @@ export const TOOL_PREVIEW_CSS = `
 .tpv-doc{margin:0 0 var(--sp-2);font-size:var(--fs-sm);line-height:1.55;color:var(--ink)}
 .tpv-pre:last-child{margin-bottom:0}
 .tpv-note{font-size:var(--fs-xs);line-height:1.4;color:var(--faint);margin:var(--sp-3) 0 0}
+.tpv-note+.tpv-note{margin-top:var(--sp-1)}
+.tpv-note a{color:inherit;text-decoration:underline;text-underline-offset:2px}
 .tpv-img{display:block;width:128px;height:128px;margin:0 auto;border-radius:var(--radius);background:var(--card);image-rendering:pixelated}
 @media (max-width:1199px){.tpv-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.tpv-grid>.tpv-card:last-child:nth-child(odd){grid-column:1 / -1}}
 @media (max-width:600px){.tpv-grid,.tpv-grid-2{grid-template-columns:minmax(0,1fr)}.tpv-out{min-height:0}}

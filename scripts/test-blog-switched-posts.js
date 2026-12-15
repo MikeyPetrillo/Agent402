@@ -5,7 +5,8 @@
 //
 // Card in Claude reads credits sales plus the connector sign-in (MCP_OAUTH);
 // weather and many calls reads the public MPP session offer and credits sales;
-// the Lightning post reads all three Lightning wires (any one off hides it).
+// the Lightning post reads all three Lightning wires (any one off hides it),
+// and its signed-receipt clause reads receiptsServed().
 // While a post's switch is off it is not in /blog, /blog.xml or the sitemap,
 // and /blog/<slug> answers exactly as an unknown post. While on, it is listed
 // in all three and its page prints the shared notice and data credit, read
@@ -38,6 +39,24 @@ const LIGHTNING_ON = { MPP_LIGHTNING: "on", X402_LNBTC: "on", L402: "on", LIGHTN
 const SWITCH_KEYS = [...Object.keys(CREDITS_ON), ...Object.keys(SESSION_ON), ...Object.keys(LIGHTNING_ON), "MPP_SESSIONS", "TEMPO_SETTLEMENT", "TEMPO_CURRENCY"];
 
 ok([CARD, WEATHER, LIGHTNING].every((slug) => BLOG_POSTS.some((p) => p.slug === slug && typeof p.shownWhen === "function")), "offline: every switched post carries its switch");
+
+// The Lightning post's signed-receipt clause reads receiptsServed(): a key
+// loaded AND the signer mounted. Neither alone prints it.
+{
+  const { generateKeyPairSync } = await import("node:crypto");
+  const { resetReceiptKeys } = await import("../src/receipt-signing.js");
+  const { markGateMounted } = await import("../src/gate-mounts.js");
+  const post = BLOG_POSTS.find((p) => p.slug === LIGHTNING);
+  const CLAUSE = "signed receipt";
+  resetReceiptKeys({});
+  ok(!post.body.includes(CLAUSE) && post.body.includes("at the current rate.</p>"), "offline, receipts off: the Lightning post drops the signed-receipt clause and keeps its sentence whole");
+  const pem = generateKeyPairSync("ed25519").privateKey.export({ type: "pkcs8", format: "pem" });
+  resetReceiptKeys({ RECEIPT_SIGNING_KEY: Buffer.from(pem).toString("base64"), RECEIPT_SIGNING_KEY_ID: "blog-test" });
+  ok(!post.body.includes(CLAUSE), "offline, key loaded but signer not mounted: no signed-receipt clause");
+  markGateMounted("receiptSigner");
+  ok(post.body.includes("at the current rate, and a successful direct call carries the same signed receipt.</p>"), "offline, receipts served: the Lightning post carries the signed-receipt clause");
+  resetReceiptKeys({});
+}
 
 async function listed(url) {
   const index = await (await fetch(`${url}/blog`)).text();
@@ -110,8 +129,9 @@ async function servedLikeUnknown(url, slug) {
     const r = await fetch(`${srv.url}/blog/${LIGHTNING}`);
     const html = await r.text();
     const t = text(html);
-    ok(r.status === 200 && t.includes("Our own tools priced $0.007 or more now take bitcoin in sats over Lightning") && !t.includes("$0.005"), "all on: the post's floor is the LIGHTNING_MIN_PRICE_USD setting, not a typed price");
+    ok(r.status === 200 && t.includes("Most of our own tools priced $0.007 or more now take bitcoin in sats over Lightning") && !t.includes("$0.005"), "all on: the post's floor is the LIGHTNING_MIN_PRICE_USD setting, not a typed price");
     ok(html.includes('href="/lightning"'), "all on: /lightning is a link");
+    ok(!t.includes("signed receipt"), "all on, FREE_MODE (no receipt signer mounted): the served post carries no signed-receipt clause");
   } finally { await srv.stop(); }
 }
 for (const off of ["MPP_LIGHTNING", "X402_LNBTC", "L402"]) {

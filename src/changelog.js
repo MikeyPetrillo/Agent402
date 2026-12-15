@@ -104,12 +104,41 @@ const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
     date: "2026-12-14",
+    title: "Reply watch keeps less",
+    items: [
+      "Operations: On a server that sets `X_REPLY_WATCH=on`, the reply watch keeps no reply text or author, and prunes its records every hour.",
+    ],
+  },
+  {
+    date: "2026-12-14",
+    title: "Gateway model changes",
+    items: [
+      "Gateway: `gemini-4-argon` is now served by `gemini-4-neon`.",
+      "Gateway: From 2027-01-28 a call naming `gemini-3.6-flash` is served by `gemini-3.8-flash`, and the answer names the swap. The pro tier's compatibility default and the Gemini wire's pro default are now `gemini-3.8-flash`.",
+      "Packages: agent402-model-provider 0.9.4 picks `gpt-6-luna` after `claude-haiku-4.5` when the gateway's metered default does not fit, in place of `gpt-4.1-mini` and `gpt-4o-mini`, which shut down 2027-01-14.",
+    ],
+  },
+  {
+    date: "2026-12-14",
+    title: "Copy accuracy",
+    items: [
+      "Site: /terms says the paying wallet's address is screened against U.S. sanctions lists on each crypto rail whose payment names one, and the refund terms say a repayment to a wallet address is screened before it is sent.",
+      "Site: Pages, /llms.txt, /openapi.json and the conformance and refund terms documents say a call is charged, debited or counted only on a successful answer, the rule every rail keeps.",
+      "Site: The weather and sun times cards on /tools say they show a fixed example, with its place and time, and the weather card links Open-Meteo and its license.",
+      "Tools: The Copernicus notice on the air quality, weather history, flood and weather risk answers carries the year, as the Copernicus license words it.",
+    ],
+  },
+  {
+    date: "2026-12-14",
     title: "Large and binary answers",
     items: [
       "API: A paid answer up to 96 MB is kept for a retry with the same `Idempotency-Key` or the same signed payment for the replay window (it was 1 MB), so a charged video, image or frame set is sent again instead of being charged again; an answer over 1 MB is kept on the serving container's disk, at most 2 GB in all, and a retry that reaches it while large answers are being read answers 503 with `Retry-After` and runs nothing.",
-      "API: The MCP connector returns a zip, a video, a PDF or any other non-text answer as an embedded resource whose `blob` is the base64 of the exact bytes, with its own content type; images stay image blocks and audio stays audio blocks. A zip answer on a paid connector call no longer arrives garbled, and an async job keeps such an answer as base64.",
+      "API: The MCP connector returns a zip, a video, a PDF or any other non-text answer as an embedded resource whose `blob` is the base64 of the exact bytes, with its own content type; a png, jpeg, gif or webp image up to 3.75 MB stays an image block, any other image arrives as an embedded resource, and audio stays audio blocks. A zip answer on a paid connector call no longer arrives garbled, and an async job keeps such an answer as base64.",
+      "API: Reads of job and task results of 1 MiB or more share one read budget (`JOB_READ_MEMORY_MAX_MB`, default 512) and are streamed; a poll that finds the budget spent answers 503 with `Retry-After`, and the result is kept.",
+      "MCP: A connector task keeps its paid answer once, so a large video clip is delivered instead of refunded for its size.",
+      "MCP: The connector decides whether an answer is kept for a replay by the replay store's own measure.",
       "Packages: agent402-client 0.15.2 returns a `BinaryAnswer` (content type, bytes, headers) from `call()` when a tool answers with something other than JSON, such as a QR image or speech audio; it was charged and then failed to parse. JSON answers are returned as before.",
-      "Packages: The agent framework adapters (agent402-stream-tools 0.5.2, agent402-dev-kit-tools 0.4.2, agent402-structured-tools 0.5.2, agent402-runner-tools 0.4.2, and the Python agent402-structured-tools 0.3.1 and agent402-worker-functions 0.2.1) return a non-JSON answer as `{ contentType, encoding: \"base64\", data, size }`, or `{ contentType, text }` for text, instead of failing after the charge.",
+      "Packages: The agent framework adapters (agent402-stream-tools 0.5.2, agent402-dev-kit-tools 0.4.2, agent402-structured-tools 0.5.2, agent402-runner-tools 0.4.2, and the Python agent402-structured-tools 0.3.1 and agent402-worker-functions 0.2.1) return a non-JSON answer as `{ contentType, encoding: \"base64\", data, size }`, or `{ contentType, text }` for text, instead of failing after the charge; they refuse a non-JSON answer over 96 MB.",
     ],
   },
   {
@@ -203,6 +232,7 @@ const ENTRIES = [
     items: [
       "MCP: On a server with `CREDITS_SALES=on`, `MCP_OAUTH=on` and its private credits table set, the sign-in token endpoint counts an app's failed requests per client network, so failures sent from other networks never stop that app from refreshing its sign-in or finishing a new one.",
       "MCP: On a server with `CREDITS_SALES=on`, `MCP_OAUTH=on` and its private credits table set, only the credits balance that started a long run can cancel it; anyone holding its link can still read it.",
+      "MCP: On a server with `CREDITS_SALES=on`, `MCP_OAUTH=on` and its private credits table set, the sign-in's code step shows the 18 or older and Terms line before Continue.",
     ],
   },
   {
@@ -249,7 +279,7 @@ const ENTRIES = [
     date: "2026-12-14",
     title: "Site layout",
     items: [
-      "Site: Pages lay out as one system: one lead measure, one prose measure, eyebrows above the heading they label, rows of items that break only between items, and card rows whose headings and captions line up. /revenue keeps every figure as one-line items, and its Retired networks row opens to each retired network's own row, always below the live rails and Lightning.",
+      "Site: Pages lay out as one system: one lead measure, one prose measure, eyebrows above the heading they label, rows of items that break only between items, and card rows whose headings and captions line up. /revenue keeps every figure as one-line items, and its Retired networks row opens to each retired network's own row, always below the live rails.",
       "Site: Cards are one component: every set of cards on the site sits in one shared grid (one column on a phone, two from 640px, three from 1200px) with one card surface, and a last card alone on its row takes the row. Every button and toggle uses the two shared button styles.",
       "Site: Prose holds one reading measure in one unit, so a lead, a paragraph and a list in one column end on the same edge, and a line no longer ends on a short function word (\"a\", \"the\", \"of\") where the next word could start it.",
       "Site: Spacing reads the shared spacing steps on every page.",
@@ -310,6 +340,7 @@ const ENTRIES = [
     items: [
       "Index: Sellers listed in the Celo facilitator's discovery feed are crawled and listed.",
       "Site: /leaderboard ranks Celo sellers by USDC settled, and /api/leaderboard?chain=celo serves the board.",
+      "Operations: The Celo board runs while `CELO_BOARD` is unset (`off` turns it off) and adds Celo log scans at board times, counted against the shared daily ceiling on keyed chain reads.",
     ],
   },
   {
@@ -441,9 +472,9 @@ const ENTRIES = [
     date: "2026-12-13",
     title: "Spend records that survive a crash",
     items: [
-      "Packages: agent402-mcp keeps a confirmed spend record when the server is killed before the record is written: it is flushed to a journal beside the spend file first, counted by every read and folded in once.",
-      "Packages: agent402-mcp and agent402-model-provider take over a stale spend lock through a claim on that one lock, so two servers never both take it, and a lock caught mid-creation keeps its holder.",
-      "Packages: agent402-mcp refuses paid calls when a spend file it kept goes missing, instead of counting from zero, and says which mark file to delete to start again on purpose.",
+      "Packages: agent402-mcp 0.23.5 keeps a confirmed spend record when the server is killed before the record is written: it is flushed to a journal beside the spend file first, counted by every read and folded in once.",
+      "Packages: agent402-mcp 0.23.5 and agent402-model-provider 0.9.4 take over a stale spend lock through a claim on that one lock, so two servers never both take it, and a lock caught mid-creation keeps its holder.",
+      "Packages: agent402-mcp 0.23.5 refuses paid calls when a spend file it kept goes missing, instead of counting from zero, and says which mark file to delete to start again on purpose.",
     ],
   },
   {
@@ -573,7 +604,7 @@ const ENTRIES = [
       "API: Web answer: a call that sends `freshness` gets `freshness: { requested, applied: false, appliedBy }` in its answer, since the answer's search takes no date filter; search and search-news apply it.",
       "Payments: The Base payment channel is offered on every route it applies to; it was left off most routes' 402s for the listing's room. A 402 past 16 payment options gives up the Base channel first, while Base's exact and upto accepts stay. `/api/gateway-status` adds `acceptsWithheld` (none or withheld): a payment option switched on and left off a route reads withheld, and the boot log names it.",
       "Operations: `JOB_LARGE_RESULT_BUDGET_MB` (default 1024) bounds the memory those large results take in one process: each run reserves three times what its own input can make (an image asking for `upscale`, the resampled size), the copies a finished result holds in memory while it is stored, and a run that would pass it is refused before payment with Retry-After. On the state database such a record is written and read under the large-row limit for its size.",
-      "Operations: The 402 Index sync also cleans up our listings there: a listing whose description states a chain count gets the catalog's own description, and listings of retired routes and of routes no longer listed are removed through the domain claim, and so are the listings we submitted there of routes we do not list in outside directories, only on the workflow's `remove` input or the repo variable `INDEX402_REMOVE` (a plan otherwise), at most `INDEX402_REMOVE_MAX` (default 100) a run, each removal read back.",
+      "Operations: The 402 Index sync also cleans up our listings there: a listing whose description states a chain count gets the catalog's own description, and the listings we submitted there of retired routes, of routes no longer listed and of routes we do not list in outside directories are removed through the domain claim, only on the workflow's `remove` input or the repo variable `INDEX402_REMOVE` (a plan otherwise), at most `INDEX402_REMOVE_MAX` (default 100) a run, each removal read back; a copy the index imported from elsewhere is counted and never removed.",
       "Operations: `scripts/gateway-withdraw.js --address <0x...>` reads the Gateway balances of a public address with no key: nothing is signed, and `--execute` is refused in that mode.",
       "Packages: agent402-client 0.15.2: the default `maxResponseBytes` is 96 MB, above the largest answer the catalog makes, so a paid video or upscaled image is never refused after its payment.",
       "Docs: The OpenClaw install line names the npm package (`openclaw plugins install npm:agent402-model-provider`), which installs on every OpenClaw host, and the outside listings check pages when the ClawHub listing cannot be found.",
@@ -683,7 +714,7 @@ const ENTRIES = [
     title: "Advertise in tool search, on /sell",
     shownWhen: sponsoredListingsEnabled,
     items: [
-      "Site: On a server that sets `SPONSORED_LISTINGS=on`, /sell carries one line on advertising in tool search, with the contact address and a link to /advertising-terms; off, /sell says nothing about ads.",
+      "Site: On a server that sets `SPONSORED_LISTINGS=on`, /sell carries one line on advertising a tool sold through Agent402 in tool search, with the contact address and a link to /advertising-terms, and its answer on how Agent402 makes money names sponsored listings; off, /sell says nothing about ads.",
     ],
   },
   {

@@ -120,5 +120,28 @@ ok(!/answer_not_chargeable|registerChargeableAnswerSettleHook/.test(src("src/pay
   }
 }
 
+// Public copy names a charged answer with the shared phrase (SUCCESS_ANSWER):
+// x402 settles every answer under 400, so no surface promises a charge "only on
+// a (final) 200". Read: every page module's code lines (comments are not copy),
+// the wiki and the docs. One line of the card post (src/blog.js) is exempt by
+// its text: it describes an MPP session, which keeps a call only on a final 200.
+{
+  const { readdirSync } = await import("node:fs");
+  const { SUCCESS_ANSWER } = await import("../src/chargeable-answer.js");
+  const CLAIM = /\b(charged|debited|debits it|counted|kept|captured|settles|settled|takes its price)( to the channel)?( only)? (on|after|when it answers) (a |its )?(final )?200\b/i;
+  const OWNER_APPROVED = ["counted only when the call answers 200"];
+  const isComment = (l) => /^\s*(\/\/|\*|\/\*)/.test(l);
+  const hits = [];
+  const scan = (rel, md) => src(rel).split("\n").forEach((l, i) => {
+    if ((!md && isComment(l)) || !CLAIM.test(l)) return;
+    if (rel === "src/blog.js" && OWNER_APPROVED.some((t) => l.includes(t))) return;
+    hits.push(`${rel}:${i + 1}`);
+  });
+  for (const f of readdirSync(new URL("../src/", import.meta.url))) if (f.endsWith(".js") && f !== "changelog.js") scan(`src/${f}`, false);
+  for (const dir of ["wiki", "docs"]) for (const f of readdirSync(new URL(`../${dir}/`, import.meta.url))) if (f.endsWith(".md")) scan(`${dir}/${f}`, true);
+  ok(SUCCESS_ANSWER === "a successful answer" && hits.length === 0, `public copy names a charged answer as "${SUCCESS_ANSWER}", never "only on a final 200" (${hits.join(", ") || "none"})`);
+  ok(CLAIM.test("each call is debited only on a final 200.") && CLAIM.test("counted only when it answers 200") && !CLAIM.test(`debited only on ${SUCCESS_ANSWER}`), "control: the scan reads the old claim and passes the shared phrase");
+}
+
 console.log(`\n${pass} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

@@ -586,6 +586,9 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
   `BUYER_JOURNEY_MAX_USD` (counted in the burner low-water mark); the buying job joins the keep-alive group only
   while no keep-alive pass or presence check holds the burner. A failed payment pages at once, another step on two
   runs in a row (`scripts/lib/buyer-journey-result.js`; `scripts/test-buyer-journey.js`).
+- `index402-sync.yml` reprices our 402 Index listings daily (`scripts/index402-sync.js`); its removals are a
+  plan unless the repo variable `INDEX402_REMOVE` is `1` or the dispatch's `remove` input is set, at most
+  `INDEX402_REMOVE_MAX` (default 100) a run (`.claude/rules/ops.md`).
 - Other workflows gate on their own `.github/trigger-*` path filters, independent of deploy.yml.
 
 ## Splitting work across agents

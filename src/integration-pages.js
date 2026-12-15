@@ -23,6 +23,7 @@ import { REPORT_GROUND_MODEL } from "./report-synth-model.js";
 // (Google's own id, no vendor prefix), so the page never names a model the
 // upstream has dated for retirement.
 const ADK_EXAMPLE_MODEL = REPORT_GROUND_MODEL.replace(/^google\//, "");
+import { SUCCESS_ANSWER } from "./chargeable-answer.js";
 // Prepaid credits are only presented as a way to pay while packs are sold.
 const CREDITS_ON = creditsSalesEnabled();
 export const CREDITS_HELD = CREDITS_ON ? "a prepaid credits key" : "a credits key bought earlier";
@@ -681,7 +682,7 @@ claude mcp add agent402 -s user -- npx -y agent402-mcp@${AGENT402_MCP_VERSION}
     ],
     payment: [
       "`AGENT_KEY` (EVM) or `SOLANA_AGENT_KEY`: the server signs an x402 payment on a chain the tool accepts and retries.",
-      `\`AGENT402_CREDITS_KEY\`: ${CREDITS_HELD}, sent as \`Authorization: Bearer a402_...\`; the list price is debited only on a 200.`,
+      `\`AGENT402_CREDITS_KEY\`: ${CREDITS_HELD}, sent as \`Authorization: Bearer a402_...\`; the list price is debited only on ${SUCCESS_ANSWER}.`,
       "Neither: the pure-CPU tools pay with proof-of-work (about 0.2 s of CPU).",
       "`AGENT402_MAX_PER_CALL` is on by default ($5 per call, `0` or `off` disables it) and `AGENT402_BUDGET` is an opt-in session cap; both are enforced on the payment that is signed." + (connectorWires().names.length ? ` The hosted /mcp connector is also payable in the call over ${connectorWires().phrase}, from an MCP client that speaks it.` : ""),
     ],
@@ -733,7 +734,7 @@ const verdict = await a.call("sql-guard", { sql: "UPDATE users SET plan = 'pro' 
     payment: [
       "Free pure-CPU tools: built-in proof-of-work, no wallet.",
       "Wallet-only tools: pass `mppClient`, an mppx client, to pay over MPP (USDC on Base or Celo, or natively on Tempo), and `x402Client`, the @x402/core client behind an `@x402/fetch` fetch, to pay over x402. Under the spending caps ($5 per call by default) the client pays with them itself, held to the amount signed.",
-      `\`creditsKey\`: ${CREDITS_HELD} (\`a402_...\`) pays from its balance, debited only on a 200.`,
+      `\`creditsKey\`: ${CREDITS_HELD} (\`a402_...\`) pays from its balance, debited only on ${SUCCESS_ANSWER}.`,
     ],
     tools: ["extract", "hash", "sql-guard", "whois", "search"],
     guides: ["x402-in-5-minutes", "x402-and-mpp", "buying-at-volume"],

@@ -11,9 +11,9 @@
     "src/aws-listing.js": "2026-12-04",
     "src/aws-start-page.js": "2026-12-14",
     "src/base-no-gas.js": "2026-12-12",
-    "src/blog.js": "2026-12-14",
-    "src/buyer-offers-copy.js": "2026-12-14",
-    "src/changelog.js": "2026-12-14",
+    "src/blog.js": "2026-12-15",
+    "src/buyer-offers-copy.js": "2026-12-15",
+    "src/changelog.js": "2026-12-15",
     "src/coding-harness-pages.js": "2026-12-14",
     "src/company.js": "2026-12-14",
     "src/contribute.js": "2026-12-14",
@@ -24,7 +24,7 @@
     "src/glossary.js": "2026-12-14",
     "src/guides.js": "2026-12-14",
     "src/help-pages.js": "2026-12-14",
-    "src/how-to-pay.js": "2026-12-14",
+    "src/how-to-pay.js": "2026-12-15",
     "src/human-reports-page.js": "2026-12-14",
     "src/index-tools-page.js": "2026-12-14",
     "src/integration-pages.js": "2026-12-15",
@@ -43,7 +43,7 @@
     "src/monitors-page.js": "2026-12-14",
     "src/mpp-flagship.js": "2026-12-01",
     "src/mpp-market-page.js": "2026-12-14",
-    "src/pages.js": "2026-12-14",
+    "src/pages.js": "2026-12-15",
     "src/playground.js": "2026-12-14",
     "src/press-page.js": "2026-12-14",
     "src/programmatic-pages.js": "2026-12-14",
@@ -51,16 +51,16 @@
     "src/proof.js": "2026-12-14",
     "src/quickstart.js": "2026-12-14",
     "src/recipes-page.js": "2026-12-14",
-    "src/refund-terms.js": "2026-12-12",
+    "src/refund-terms.js": "2026-12-15",
     "src/revenue-live.js": "2026-12-14",
     "src/scorecard.js": "2026-12-14",
-    "src/script-page.js": "2026-12-14",
+    "src/script-page.js": "2026-12-15",
     "src/sdk-playground.js": "2026-12-14",
     "src/search-landings.js": "2026-12-14",
     "src/search-page.js": "2026-12-14",
     "src/security-page.js": "2026-12-14",
-    "src/sell.js": "2026-12-14",
-    "src/seo.js": "2026-12-14",
+    "src/sell.js": "2026-12-15",
+    "src/seo.js": "2026-12-15",
     "src/server.js": "2026-12-15",
     "src/skill-md.js": "2026-12-13",
     "src/skill-page-copy.js": "2026-12-11",
@@ -69,7 +69,7 @@
     "src/stable-error-code.js": "2026-12-11",
     "src/start-page.js": "2026-12-14",
     "src/status.js": "2026-12-14",
-    "src/tempo-page.js": "2026-12-14",
+    "src/tempo-page.js": "2026-12-15",
     "src/tollbooth-landing.js": "2026-12-14",
     "src/tools/a2a-card.js": "2026-12-02",
     "src/tools/action-gate-kit.js": "2026-12-14",
@@ -379,7 +379,7 @@
     "wiki/LLM-Gateway-Options.md": "2026-12-14",
     "wiki/LLM-Gateway.md": "2026-12-15",
     "wiki/LLM-Proxy.md": "2026-12-14",
-    "wiki/Lightning.md": "2026-12-14",
+    "wiki/Lightning.md": "2026-12-15",
     "wiki/MCP-Connector.md": "2026-12-14",
     "wiki/Memory-and-Coordination.md": "2026-12-14",
     "wiki/Model-Provider.md": "2026-12-14",
@@ -391,14 +391,14 @@
     "wiki/Paying-with-MPP.md": "2026-12-14",
     "wiki/Paying-with-x402.md": "2026-12-14",
     "wiki/Payments-and-x402.md": "2026-12-14",
-    "wiki/Reports-and-Monitors.md": "2026-12-14",
+    "wiki/Reports-and-Monitors.md": "2026-12-15",
     "wiki/Robinhood-Chain.md": "2026-12-14",
     "wiki/STT.md": "2026-12-14",
     "wiki/Security-Model.md": "2026-12-14",
     "wiki/Self-Hosting-Variables.md": "2026-12-14",
     "wiki/Self-Hosting.md": "2026-12-14",
     "wiki/Seller-Reputation.md": "2026-12-14",
-    "wiki/Sessions-and-Channels.md": "2026-12-14",
+    "wiki/Sessions-and-Channels.md": "2026-12-15",
     "wiki/Skill-Packs.md": "2026-12-14",
     "wiki/Solana.md": "2026-12-14",
     "wiki/Stellar-Facilitator.md": "2026-12-14",
@@ -441,11 +441,11 @@
     },
     "/blog/pay-in-bitcoin-over-lightning": {
       "published": "2026-12-14",
-      "modified": "2026-12-14"
+      "modified": "2026-12-15"
     },
     "/blog/pay-per-call-by-card-in-claude": {
       "published": "2026-12-14",
-      "modified": "2026-12-14"
+      "modified": "2026-12-15"
     },
     "/blog/pay-per-call-tools-on-arc": {
       "published": "2026-10-21",
@@ -589,7 +589,7 @@
     },
     "/integrations/client": {
       "published": "2026-09-24",
-      "modified": "2026-12-10"
+      "modified": "2026-12-15"
     },
     "/integrations/eliza": {
       "published": "2026-09-24",
@@ -613,7 +613,7 @@
     },
     "/integrations/mcp": {
       "published": "2026-09-24",
-      "modified": "2026-12-14"
+      "modified": "2026-12-15"
     },
     "/integrations/openai": {
       "published": "2026-09-24",

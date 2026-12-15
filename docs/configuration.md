@@ -260,7 +260,7 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `CELO_BOARD` | off stops the Celo seller board: Celo sellers ranked on /leaderboard and /api/leaderboard?chain=celo by USDC settled, from the same scan as the other-chain boards, read at their slots whatever EVM_CHAIN_BOARDS says. Unset = on. |  | `src/evm-chain-boards.js` |
+| `CELO_BOARD` | off stops the Celo seller board: Celo sellers ranked on /leaderboard and /api/leaderboard?chain=celo by USDC settled, from the same scan as the other-chain boards, read at their slots whatever EVM_CHAIN_BOARDS says. Unset = on. |  | `src/changelog.js`, `src/evm-chain-boards.js` |
 | `CELO_FACILITATOR_KEY` | Celo facilitator key (a credential, set on the host). |  | `src/payments.js` |
 | `CELO_FACILITATOR_URL` | Celo facilitator URL. | `https://api.x402.celo.org` | `src/payments.js` |
 | `CELO_USDC_ADDRESS` | Celo USDC address. | `0xcebA9300f2b948710d2653dD7B07f33A8B32118C` | `src/mpp-shim.js`, `src/payments.js`, `src/server/operator-ops.js` |
@@ -655,7 +655,7 @@ holds it.
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
 | `IDEM_INFLIGHT_MAX_MS` | Idem inflight maximum, in milliseconds. |  | `src/idempotency-store.js` |
-| `IDEM_LARGE_DIR` | Directory for replay answers past the inline bound, kept by reference (default under the data root). |  | `src/idempotency-large.js` |
+| `IDEM_LARGE_DIR` | Directory for replay answers past the inline bound, kept by reference as private files on this process's disk (default agent402-idempotency-answer-cache under the data root: AGENT402_DATA_DIR, else /data when mounted, else /tmp); keep "cache" in its name so the file backup leaves it out. |  | `src/idempotency-large.js` |
 | `IDEM_LARGE_DISK_MAX_MB` | Most megabytes of large replay answers kept on disk at once (default 2048). |  | `src/idempotency-large.js` |
 | `IDEM_LARGE_MEMORY_MAX_MB` | Most megabytes of large replay answers being written or read at once (default 96, one answer at the replay bound). |  | `src/idempotency-large.js` |
 | `IDEM_TTL_MS` | Idem lifetime, in milliseconds. |  | `src/idempotency-store.js` |
@@ -723,14 +723,14 @@ holds it.
 | `JOB_LARGE_RESULT_BUDGET_MB` | Megabytes one process reserves, together, for job and task results larger than the default record size (a generated video or image kept for its buyer; default 1024): a run reserves three times the largest answer its own input can make (an image tier's upscale the resampled size), the copies a finished record holds in memory while it is stored, and one that would pass it is refused before payment with Retry-After, never dropped after it (src/job-result-ceiling.js). |  | `src/changelog.js`, `src/job-result-ceiling.js` |
 | `JOB_NOTIFY` | Job-done notices (on, exactly; off by default): an async job or MCP task may name an optional https URL for one signed POST, and a job paid with a prepaid credits key may ask for one plain message to the email on that balance (no other address), when it ends (src/job-notify.js); either is held in memory until sent or the job expires. |  | `src/job-notify.js` |
 | `JOB_NOTIFY_STOPS_DIR` | Directory for the job-done email stop list, one file per stopped address's keyed hash (never an address), when no state database is configured; memory when unset (src/job-notify-stops.js). With a state database each stop is one row in its records table. |  | `src/job-notify-stops.js` |
-| `JOB_READ_MEMORY_MAX_MB` | Megabytes one process holds, together, for reads of finished job and task results of 1 MiB or more (GET /api/jobs/:id and the connector's tasks/get; default 512): a read reserves its result's size until its answer, written in slices, is sent, and a read that finds it spent answers 503 with Retry-After, the result kept for the next poll (src/job-read-budget.js). |  | `src/job-read-budget.js` |
+| `JOB_READ_MEMORY_MAX_MB` | Megabytes one process holds, together, for reads of finished job and task results of 1 MiB or more (GET /api/jobs/:id and the connector's tasks/get; default 512): a read reserves its result's size until its answer, written in slices, is sent, and a read that finds it spent answers 503 with Retry-After, the result kept for the next poll (src/job-read-budget.js). |  | `src/changelog.js`, `src/job-read-budget.js` |
 
 ## JUDGE
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `JUDGE_LONG_MAX_BODY_BYTES` | Long-context judgment maximum body bytes (default 1048576). | `1048576` | `src/tools/judge-kit.js` |
-| `JUDGE_LONG_MAX_STATE_CHARS` | Long-context judgment maximum state characters (default 1000000). | `1000000` | `src/tools/judge-kit.js` |
+| `JUDGE_LONG_MAX_BODY_BYTES` | The most bytes of request body the long-context judgment route sends upstream, read after its parse (default 1048576); a larger request is refused 400. | `1048576` | `src/tools/judge-kit.js` |
+| `JUDGE_LONG_MAX_STATE_CHARS` | The most characters of state the long-context judgment route accepts (default 1000000); a longer state is refused 400. | `1000000` | `src/tools/judge-kit.js` |
 | `JUDGE_MAX_BODY_BYTES` | Judge maximum body bytes. | `16000` | `src/tools/judge-kit.js` |
 | `JUDGE_MAX_QUESTIONS` | Judge maximum questions. | `8` | `src/tools/judge-kit.js` |
 | `JUDGE_MAX_STATE_CHARS` | Judge maximum state chars. | `8000` | `src/tools/judge-kit.js` |
@@ -1383,10 +1383,10 @@ holds it.
 | --- | --- | --- | --- |
 | `SELLER_DELIVERY_FILE` | File for the seller delivery outcomes behind seller reputation. | `/data/seller-delivery-outcomes.json` | `src/seller-reputation.js` |
 | `SELLER_EYE` | The seller's-eye check (each seller's record against the documents the crawl holds); off turns it off. |  | `src/server.js` |
-| `SELLER_EYE_FIRST_MS` | Delay before the seller's-eye check's first run. | `1800000` | `src/seller-eye.js` |
-| `SELLER_EYE_INTERVAL_MS` | Interval between seller's-eye check runs. | `21600000` | `src/seller-eye.js` |
+| `SELLER_EYE_FIRST_MS` | Milliseconds after the seller index is ready before the seller's-eye check's first run (default 1800000, 30 minutes; a negative or unreadable value reads as the default). | `1800000` | `src/seller-eye.js` |
+| `SELLER_EYE_INTERVAL_MS` | Milliseconds between seller's-eye check runs (default 21600000, six hours; a value under 60000 reads as the default). | `21600000` | `src/seller-eye.js` |
 | `SELLER_EYE_RULES_OFF` | Comma list of seller's-eye rules counted on the operator route and left out of the sellerEye word. |  | `src/seller-eye.js` |
-| `SELLER_EYE_RUN_CPU_MS` | CPU time one seller's-eye run may spend before it stops; the next run continues. | `60000` | `src/seller-eye.js` |
+| `SELLER_EYE_RUN_CPU_MS` | CPU milliseconds one seller's-eye run may spend before it stops; the next run continues where it stopped (default 60000; a value under 1 reads as the default). | `60000` | `src/seller-eye.js` |
 | `SELLER_FAULT_SPREAD_CLEAR_BUYERS` | Distinct buyers a seller must fall under before sellerFaults reads ok again (never above the raise mark). |  | `src/tool-failure-monitor.js` |
 | `SELLER_FAULT_SPREAD_MIN_BUYERS` | Distinct buyers one outside seller's relayed failures must reach inside the window before the operator word sellerFaults reads spreading. |  | `src/tool-failure-monitor.js` |
 | `SELLER_FAULT_SPREAD_WINDOW_MS` | Window, in milliseconds, over which the seller-fault spread alarm counts distinct buyers. |  | `src/tool-failure-monitor.js` |
@@ -1569,7 +1569,7 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `STATE_DATABASE_URL` | Postgres connection string for the state database (stores, leases, journals); unset uses files under the data root. |  | `src/lightning-config.js`, `src/payments.js`, `src/router-pool.js` and 3 more |
+| `STATE_DATABASE_URL` | Postgres connection string for the state database (stores, leases, journals); unset uses files under the data root. |  | `src/lightning-config.js`, `src/payments.js`, `src/router-pool.js` and 4 more |
 | `STATE_DB_CONNECT_TIMEOUT_MS` | State database connect timeout, in milliseconds. | `10000` | `src/state-db.js` |
 | `STATE_DB_IDLE_TX_TIMEOUT_MS` | State database idle transaction timeout, in milliseconds. | `30000` | `src/state-db.js` |
 | `STATE_DB_IMPORT_CONCURRENCY` | State database import concurrency. |  | `src/state-db.js` |

@@ -17,7 +17,7 @@ export function registerChainRailPages(app, ctx) {
 const { BASE_URL, chainPageExtras, chainPayable, getIndexSnapshot, hostEntryFigures, htmlCache, labelledSnapshotAsync, sendErrorPage, urlHostOf } = ctx;
 // @inline-begin
 // /stellar's receipt strip reuses stellarRail with the same 60s cache
-// discipline the /revenue page applies — a public page must not turn every
+// discipline the /revenue page applies: a public page must not turn every
 // request into Horizon fetches (rate-limits shared with the revenue ledger).
 const STELLAR_RAIL_TTL_MS = 60_000;
 let stellarRailCache = { at: 0, value: null };
@@ -39,11 +39,11 @@ async function getStellarRailCached() {
   await stellarRailInFlight;
   return stellarRailCache.value;
 }
-// 30-day activity scan (Transactions/Volume/Buyers cards) — pages Horizon
+// 30-day activity scan (Transactions/Volume/Buyers cards): pages Horizon
 // harder than the receipt strip, so a longer 10-min cache, keyed per wallet:
 // /stellar?seller=<host> switches the scan to that seller's advertised
 // Stellar payTo. Wallets only ever come from the index snapshot (strkey-
-// validated there AND re-checked here) — never from user input, so the
+// validated there AND re-checked here), never from user input, so the
 // selector can't be used to make Horizon fetch arbitrary paths. The map is
 // bounded by the known-seller count; a failed scan caches null and the
 // section renders its honest "unavailable" line rather than zeros.
@@ -74,7 +74,7 @@ async function getStellarActivityFor(wallet) {
   await entry.inFlight;
   return entry.value;
 }
-// The Stellar x402 marketplace — the index snapshot filtered to the Stellar
+// The Stellar x402 marketplace: the index snapshot filtered to the Stellar
 // rail, plus live settlement receipts. stellarRail is best-effort (6s Horizon
 // timeouts internally); a flake renders the honest "unavailable" line.
 app.get("/stellar", async (req, res) => {
@@ -95,7 +95,7 @@ app.get("/stellar", async (req, res) => {
   }
 });
 // /algorand's receipt strip reuses algorandRail with the same 60s cache
-// discipline /stellar applies — a public page must not turn every request
+// discipline /stellar applies: a public page must not turn every request
 // into indexer/algod fetches.
 const ALGORAND_RAIL_TTL_MS = 60_000;
 let algorandRailCache = { at: 0, value: null };
@@ -126,11 +126,11 @@ async function getAlgorandRailCached() {
   await algorandRailInFlight;
   return algorandRailCache.value;
 }
-// 30-day activity scan (Transactions/Volume/Buyers cards) — pages the
+// 30-day activity scan (Transactions/Volume/Buyers cards): pages the
 // indexer harder than the receipt strip, so a longer 10-min cache, keyed per
 // wallet: /algorand?seller=<host> switches the scan to that seller's
 // advertised Algorand payTo. Wallets only ever come from the index snapshot
-// (strkey-validated there AND re-checked here) — never from user input, so
+// (strkey-validated there AND re-checked here), never from user input, so
 // the selector can't be used to make the indexer fetch arbitrary paths. The
 // map is bounded by the known-seller count; a failed scan caches null and
 // the section renders its honest "unavailable" line rather than zeros.
@@ -161,7 +161,7 @@ async function getAlgorandActivityFor(wallet) {
   await entry.inFlight;
   return entry.value;
 }
-// The Algorand x402 marketplace — the index snapshot filtered to the
+// The Algorand x402 marketplace: the index snapshot filtered to the
 // Algorand rail, plus live settlement receipts. algorandRail is best-effort
 // (6s timeouts internally); a flake renders the honest "unavailable" line.
 app.get("/algorand", async (req, res) => {

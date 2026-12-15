@@ -133,10 +133,24 @@ export function withCurrentCredits(text) {
 // holds. github-repo (2026-12-05): GitHub's API terms bar resale, so it reads
 // the Software Heritage archive (scripts/test-no-github-api-tools.js); stars,
 // forks and the rest are null with a reason, and its 402 keeps that sample
-// and its input field descriptions inside the byte budget.
+// and its input field descriptions inside the byte budget. Reworded on
+// purpose, shorter: favicon-grab (2026-12-14, 29e97443c: helper lines folded
+// into its labels), onchain-sql-v2 and onchain-sql-lean-v2 (2026-12-14,
+// e97496710: column types read with a zero-row type query).
 export const RESOURCED_DESCRIPTIONS = Object.freeze({
   "github-repo": "2026-12-05",
+  "favicon-grab": "2026-12-14 29e97443c",
+  "onchain-sql-v2": "2026-12-14 e97496710",
+  "onchain-sql-lean-v2": "2026-12-14 e97496710",
 });
+
+/** A base listing's text with each spaced dash closed up: the no-dash copy
+ *  rule (d677a9fb6, enforced by 81251927d) rewrote " - " as ": ", ", " or "; "
+ *  and "2^53 - 1" as "2^53-1", one or two characters shorter, with nothing lost.
+ *  Read as "-" the base is never longer for that rewrite alone. */
+export function withoutSpacedDashes(text) {
+  return String(text || "").replace(/ - /g, "-");
+}
 
 /** What `now` lost against `then` for one route ([] when nothing). A
  *  sample field named for the route's slug in `withdrawn` (a source figure a
@@ -149,7 +163,8 @@ export function listingLosses(then, now, withdrawn = WITHDRAWN_SOURCE_FIELDS, re
   if (!now?.pr) return [`no 402 listing (status ${now?.status ?? now?.err})`];
   // A source's credit is the source's wording (it may change with its terms):
   // the base is read with each reworded credit in its current wording.
-  const da = withCurrentCredits(then.pr.resource?.description), db = String(now.pr.resource?.description || "");
+  // The no-dash rule's rewrites are read the same way (withoutSpacedDashes).
+  const da = withoutSpacedDashes(withCurrentCredits(then.pr.resource?.description)), db = String(now.pr.resource?.description || "");
   if (db.length < da.length && !Object.hasOwn(resourced, then.slug ?? "")) lost.push(`description ${da.length} -> ${db.length} chars`);
   const ea = exampleOf(then.pr), eb = exampleOf(now.pr);
   if (ea !== undefined && eb === undefined) lost.push("sample output dropped");
@@ -185,6 +200,8 @@ export function listingLosses(then, now, withdrawn = WITHDRAWN_SOURCE_FIELDS, re
   const pr = (d, ex) => ({ pr: { resource: { description: d }, extensions: { bazaar: { info: { output: { example: ex } } } } } });
   ok(listingLosses(pr("abcdef", { a: 1 }), pr("abcdef", { a: 1, b: 2 })).length === 0, "control: an unchanged or grown listing loses nothing");
   ok(listingLosses(pr("abcdef", { a: 1 }), pr("abc", { a: 1 }))[0]?.startsWith("description"), "control: a shorter description is a loss");
+  ok(listingLosses(pr("Hash text - fast. Max 2^53 - 1.", { a: 1 }), pr("Hash text: fast. Max 2^53-1.", { a: 1 })).length === 0 && listingLosses(pr("Hash text - fast.", { a: 1 }), pr("Hash text; fast.", { a: 1 })).length === 0, "control: a spaced dash the no-dash rule rewrote (to \": \", \"; \" or closed up) is not a loss");
+  ok(/description/.test(listingLosses(pr("Hash any text - fast.", { a: 1 }), pr("Hash text: fast.", { a: 1 }))[0] || ""), "control: a shorter lead beside a rewritten dash is still a loss");
   ok(/pointer/.test(listingLosses(pr("a", { a: 1 }), pr("a", { truncated: true, note: "full example in /openapi.json" }))[0] || ""), "control: a sample that became the pointer is a loss");
   ok(/lost a/.test(listingLosses(pr("a", { a: 1, b: 2 }), pr("a", { b: 2 }))[0] || ""), "control: a sample missing a field is a loss");
   ok(listingLosses({ slug: "token-safety", ...pr("a", { verdict: "x", flags: [] }) }, pr("a", { flags: [] })).length === 0 && /lost verdict/.test(listingLosses({ slug: "other", ...pr("a", { verdict: "x" }) }, pr("a", {}))[0] || ""), "control: a field an owner decision removed is excused for its slug only");

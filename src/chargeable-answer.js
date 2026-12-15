@@ -31,3 +31,8 @@ export function isChargeableAnswer(status) {
   const s = Number(status);
   return Number.isInteger(s) && s >= CHARGEABLE_MIN && s < CHARGEABLE_END;
 }
+
+/** How public copy names a charged answer, on every rail: a rail that charges
+ *  fewer answers than this module's range (exactly 200) is still described
+ *  truly by it, and no surface promises "only on a 200" that x402 does not keep. */
+export const SUCCESS_ANSWER = "a successful answer";

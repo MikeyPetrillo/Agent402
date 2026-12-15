@@ -15,6 +15,7 @@ import { creditsConnectorOn, creditsSalesEnabled } from "./credits-sales.js";
 import { mppSessionOfferPublic } from "./mpp-sessions.js";
 import { mppLightningEnabled, x402LnbtcEnabled, l402Enabled, lightningMinPriceUsd } from "./lightning-config.js";
 import { usdText } from "./lightning-pay-copy.js";
+import { receiptsServed } from "./receipt-signing.js";
 import { ATTRIBUTIONS, OPEN_METEO_SITE_URL, CC_BY_4_URL, GEONAMES_SITE_URL } from "./data-attribution.js";
 
 // A data credit as HTML: the source and licence names link their pages.
@@ -365,7 +366,7 @@ export const BLOG_POSTS = [
 
 <p>Add <code>https://agent402.tools/mcp/credits</code> as a custom connector in Claude. Claude opens our sign-in page: enter your email, type the code we send, then choose your credits balance (or buy one by card) and a daily cap. From then on, most of our paid tools are paid from that balance at list price, one call at a time, and the free tools stay free.</p>
 
-<p>A call is debited only when it answers 200. A refused or failed call costs nothing, and the daily cap is yours to set.</p>
+<p>A call is debited only when it answers successfully. A refused or failed call costs nothing, and the daily cap is yours to set.</p>
 
 <p>Start at <a href="/credits">agent402.tools/credits</a>, or follow Pay by card on <a href="/start">/start</a>.</p>
 
@@ -375,18 +376,19 @@ export const BLOG_POSTS = [
   {
     slug: "pay-in-bitcoin-over-lightning",
     // Names three wires, so it is shown only while all three are on; the floor
-    // is the live Lightning setting (src/lightning-config.js), never typed.
+    // is the live Lightning setting (src/lightning-config.js), never typed. The
+    // signed-receipt clause reads receiptsServed() (src/receipt-signing.js).
     shownWhen: () => mppLightningEnabled() && x402LnbtcEnabled() && l402Enabled(),
-    get metaDescription() { return `Our own tools priced ${usdText(lightningMinPriceUsd())} or more now take bitcoin in sats over Lightning, on three wires: MPP's lightning method, x402 exact on lnbtc, and L402.`; },
+    get metaDescription() { return `Most of our own tools priced ${usdText(lightningMinPriceUsd())} or more now take bitcoin in sats over Lightning, on three wires: MPP's lightning method, x402 exact on lnbtc, and L402.`; },
     date: "2026-12-15",
     title: "Pay in bitcoin over Lightning",
-    get excerpt() { return `Our own tools priced ${usdText(lightningMinPriceUsd())} or more now take bitcoin in sats over Lightning, on three wires: MPP's lightning method, x402 exact on lnbtc, and L402. You pay before the tool runs; a run that fails is recorded as owed and repaid in sats when you claim it.`; },
+    get excerpt() { return `Most of our own tools priced ${usdText(lightningMinPriceUsd())} or more now take bitcoin in sats over Lightning, on three wires: MPP's lightning method, x402 exact on lnbtc, and L402. You pay before the tool runs; a run that fails is recorded as owed and repaid in sats when you claim it.`; },
     get body() {
-      return `<p>Our own tools priced ${esc(usdText(lightningMinPriceUsd()))} or more now take bitcoin in sats over Lightning, on three wires: MPP's <code>lightning</code> method, x402 <code>exact</code> on <code>lnbtc</code>, and L402. You pay before the tool runs; a run that fails is recorded as owed and repaid in sats when you claim it.</p>
+      return `<p>Most of our own tools priced ${esc(usdText(lightningMinPriceUsd()))} or more now take bitcoin in sats over Lightning, on three wires: MPP's <code>lightning</code> method, x402 <code>exact</code> on <code>lnbtc</code>, and L402. You pay before the tool runs; a run that fails is recorded as owed and repaid in sats when you claim it.</p>
 
 <p>What you need: a Lightning wallet your client can pay invoices from. The 402 carries the invoice; your client pays it and sends the request again with the proof.</p>
 
-<p>Prices are the list prices, converted to whole sats at the current rate, and a successful direct call carries the same signed receipt.</p>
+<p>Prices are the list prices, converted to whole sats at the current rate${receiptsServed() ? ", and a successful direct call carries the same signed receipt" : ""}.</p>
 
 <p>How to pay, and which routes take sats: <a href="/lightning">agent402.tools/lightning</a>.</p>`;
     },

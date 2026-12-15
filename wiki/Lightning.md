@@ -26,7 +26,7 @@ Whether a server offers the MPP method is in [`/.well-known/x402`](https://agent
 
 The 402 carries one BOLT11 invoice for the route's price, in whole sats at the current BTC/USD rate rounded up, payable for `LIGHTNING_INVOICE_EXPIRY_SECONDS` (default 600). Every Lightning option on that 402 offers the same invoice: pay it once, then present the preimage on one wire.
 
-- **Final before the run.** Your wallet's payment is complete before the request is sent again, so Lightning is charged before the tool runs (unlike x402, which settles after a final 200). Each invoice pays for one run; the same proof sent again is refused (on x402, `duplicate_settlement`).
+- **Final before the run.** Your wallet's payment is complete before the request is sent again, so Lightning is charged before the tool runs (unlike x402, which settles after a successful answer). Each invoice pays for one run; the same proof sent again is refused (on x402, `duplicate_settlement`).
 - **Only invoices this server issued pay.** An invoice signed by the same key but not issued here for that offer pays nothing.
 - **A proof refused before its invoice is spent** (on a route Lightning does not pay, or one priced above the invoice's quote) leaves the invoice unspent: present it on a route it pays before it expires. An `lnbtc` proof pays only the request its invoice is bound to.
 - **No payer.** The MPP `lightning` and x402 `lnbtc` receipts name the payment hash and no payer (L402 sends no receipt). This server keeps the preimage out of its logs and its stores, and no answer echoes it.

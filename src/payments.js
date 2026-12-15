@@ -1308,6 +1308,26 @@ export function withoutListingOmittedOutputFields(discovery, omit) {
   for (const p of omit) if (typeof p === "string" && p) out = drop(out, p.split("."));
   return out === ex ? discovery : { ...discovery, output: { ...discovery.output, example: out } };
 }
+/** A schema as JSON with every object's keys sorted and an empty `required`
+ *  list left out, so two schemas that state the same thing compare equal. */
+function canonicalJson(v) {
+  return JSON.stringify(v, (k, x) => {
+    if (k === "required" && Array.isArray(x) && !x.length) return undefined;
+    return x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((key) => [key, x[key]])) : x;
+  });
+}
+/** The input schema at each stage fitChallenge cuts it to, richest first, each
+ *  stage made from the one before it as the cut makes it, with the name the
+ *  cut records in `trimmed` (the first, the schema as listed, has none). */
+function inputStagesOf(schema) {
+  const stages = [{ name: null, schema }];
+  const add = (name, next) => stages.push({ name, schema: next });
+  add("input-descriptions-short", withShortPropertyDescriptions(schema));
+  add("input-descriptions", withoutPropertyDescriptions(stages[1].schema));
+  add("input-types-only", typesOnly(stages[2].schema, { constraints: true }));
+  add("input-types-bare", typesOnly(stages[3].schema));
+  return stages;
+}
 /** Fit one route's discovery block and listing description into the budget.
  *  `declare` turns a slim discovery block into the extension the 402 carries. */
 /** `keepListing`: the route's description and sample output are part of what it
@@ -1372,6 +1392,30 @@ export function fitChallenge(slim, description, declare, max = CHALLENGE_VARIABL
     if (room > d.length) {
       const regrown = bazaarCapDescription(description, Math.min(room, BAZAAR_DESCRIPTION_MAX));
       if (regrown.length > d.length && size(b, regrown) <= max) d = regrown;
+    }
+    // The input side gave way before the description was cut, and the cut can
+    // free more room than the input needed: with the description as it now
+    // stands (never shortened again here), the input takes back the richest
+    // of its earlier stages that still fits, then its example strings, so a
+    // listing only ever regains detail and stays inside the budget.
+    if (slim?.inputSchema && b?.inputSchema !== slim.inputSchema) {
+      const stages = inputStagesOf(slim.inputSchema);
+      // Compared as they state things: a cut that only reordered keys or left
+      // out an empty required list gave nothing up, so it is never "restored".
+      const same = (x, y) => canonicalJson(x) === canonicalJson(y);
+      const at = stages.findIndex((s) => same(s.schema, b.inputSchema));
+      for (let i = 0; i < (at < 0 ? 0 : at); i++) {
+        const tryB = { ...b, inputSchema: stages[i].schema };
+        if (same(stages[i].schema, b.inputSchema) || size(tryB, d) > max) continue;
+        b = tryB;
+        const undone = new Set(stages.slice(i + 1).map((s) => s.name));
+        for (let k = trimmed.length - 1; k >= 0; k--) if (undone.has(trimmed[k])) trimmed.splice(k, 1);
+        break;
+      }
+    }
+    if (slim && slim.input !== undefined && b?.input !== slim.input && trimmed.includes("input-example-strings") && size({ ...b, input: slim.input }, d) <= max) {
+      b = { ...b, input: slim.input };
+      trimmed.splice(trimmed.indexOf("input-example-strings"), 1);
     }
   }
   return { slim: b, description: d, trimmed, bytes: size(b, d) };
