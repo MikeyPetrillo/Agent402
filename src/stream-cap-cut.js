@@ -184,13 +184,27 @@ export function cardCaptureCents(req, amountCents, minCents) {
 // The answer text a data frame carries, on every wire the relay serves: the
 // chat wire's delta (content, reasoning, a tool call's arguments), Messages'
 // content_block_delta (text, thinking, partial_json) and the Responses
-// events whose delta is the text itself.
-const DELTA_TEXT_KEYS = ["content", "reasoning", "reasoning_content", "text", "thinking", "partial_json", "refusal"];
-function deltaChars(d) {
+// events whose delta is the text itself. A delta's content sent as an array
+// of parts ({ type: "text", text }) counts each part's text, and its
+// reasoning_details count each item's text and summary. An encrypted
+// reasoning item's data is the model's reasoning the buyer received, billed
+// as completion tokens, sent as base64: it counts the bytes it encodes
+// (three for every four characters), the nearest figure to the reasoning
+// text it carries that the relay can read.
+const DELTA_TEXT_KEYS = ["content", "reasoning", "reasoning_content", "text", "thinking", "partial_json", "refusal", "summary"];
+const MAX_PARTS = 256;
+function deltaChars(d, depth = 0) {
   if (typeof d === "string") return d.length;
-  if (!d || typeof d !== "object") return 0;
+  if (!d || typeof d !== "object" || depth > 2) return 0;
   let n = 0;
   for (const k of DELTA_TEXT_KEYS) if (typeof d[k] === "string") n += d[k].length;
+  for (const k of ["content", "summary"]) if (Array.isArray(d[k])) for (const p of d[k].slice(0, MAX_PARTS)) n += deltaChars(p, depth + 1);
+  if (Array.isArray(d.reasoning_details)) {
+    for (const r of d.reasoning_details.slice(0, MAX_PARTS)) {
+      n += deltaChars(r, depth + 1);
+      if (typeof r?.data === "string") n += Math.floor((r.data.length * 3) / 4);
+    }
+  }
   if (Array.isArray(d.tool_calls)) for (const t of d.tool_calls) if (typeof t?.function?.arguments === "string") n += t.function.arguments.length;
   return n;
 }

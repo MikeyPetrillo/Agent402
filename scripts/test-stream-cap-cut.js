@@ -135,6 +135,31 @@ const upstreamOf = ({ head = [], endless = true, tail = [], gapMs = 20 } = {}) =
   try { rmSync(DIR, { recursive: true, force: true }); } catch { /* best effort */ }
 }
 
+// ---- 1b. the delivered text an estimate counts, whatever field carries it ------------
+// Answer text sent as content parts, and reasoning sent as reasoning_details
+// (its text and summary, and an encrypted item's data at the bytes its base64
+// encodes), counts like the same text in the content string; a frame with no
+// answer text counts nothing.
+{
+  const choice = (delta) => frame({ id: "g", model: "m", choices: [{ index: 0, delta }] });
+  const T = "x".repeat(400);
+  const plain = deliveredTextChars(choice({ content: T }));
+  ok(plain === 400, `control: the content string counts its characters (${plain})`);
+  const parts = deliveredTextChars(choice({ content: [{ type: "text", text: T.slice(0, 200) }, { type: "text", text: T.slice(200) }] }));
+  ok(parts === plain, `content sent as parts counts each part's text like the content string (${parts})`);
+  const details = deliveredTextChars(choice({ reasoning_details: [{ type: "reasoning.text", text: T }, { type: "reasoning.summary", summary: T }] }));
+  ok(details === 2 * plain, `reasoning_details count each item's text and summary (${details})`);
+  const enc = deliveredTextChars(choice({ reasoning_details: [{ type: "reasoning.encrypted", data: "Z".repeat(400) }] }));
+  ok(enc === 300, `an encrypted reasoning item counts the bytes its base64 data encodes (${enc})`);
+  const msgParts = deliveredTextChars(frame({ id: "g", choices: [{ index: 0, message: { content: [{ type: "text", text: T }] } }] }));
+  ok(msgParts === plain, `a message's content parts count too (${msgParts})`);
+  ok(deliveredTextChars(choice({ role: "assistant" })) === 0 && deliveredTextChars(choice({ content: [{ type: "image_url", image_url: { url: "data:x" } }] })) === 0 && deliveredTextChars(choice({ reasoning_details: [{ type: "reasoning.encrypted" }] })) === 0,
+    "control: a frame with no answer text, or a part or item with none, counts nothing");
+  const body = { model: ROW_MODEL, messages: [{ role: "user", content: "hi" }], stream: true };
+  ok(deliveredUsageEstimateUsd(body, parts) === deliveredUsageEstimateUsd(body, plain) && deliveredUsageEstimateUsd(body, details) > deliveredUsageEstimateUsd(body, plain),
+    "the delivered estimate prices parts and reasoning_details like the content string");
+}
+
 // ---- 2. an x402 upto payment: the settlement override --------------------------------
 {
   const header = (scheme) => Buffer.from(JSON.stringify({ x402Version: 2, accepted: { scheme, network: "eip155:8453" }, payload: {} })).toString("base64");
