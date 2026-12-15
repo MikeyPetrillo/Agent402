@@ -25,7 +25,8 @@ import { SANCTIONS_TOOLS, loadSanctions, __resetSanctionsForTests } from "../src
 import { __resetSdnListForTests, SDN_LIST_DEFAULT_URL } from "../src/ofac-sdn.js";
 import { treasuryArchiveUrl } from "../src/tools/us-macro-series.js";
 import { CG_DEMO_BASE, CG_API_HOSTS } from "../src/tools/coingecko-endpoint.js";
-import { MARKED_SOURCE_READS, EVM_LANE_URLS, RUNNER_SOURCE_READS, upstreamHostsForSlug, declaresUpstreamHosts, keyedMarkedSourceReads } from "./lib/upstream-outage.js";
+import { ONCHAIN_IDENTITY_TOOLS, __test as identityTest } from "../src/tools/onchain-identity-kit.js";
+import { MARKED_SOURCE_READS, EVM_LANE_URLS, EAS_INDEXER_URLS, RUNNER_SOURCE_READS, upstreamHostsForSlug, declaresUpstreamHosts, keyedMarkedSourceReads } from "./lib/upstream-outage.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 let failed = 0;
@@ -164,6 +165,40 @@ try {
     __resetSanctionsForTests(); __resetSdnListForTests();
   }
 
+  // ---- eas-attestations: the indexer's silence, 5xx and 429 are marked;
+  // a 4xx, a GraphQL error answer and a body that is not JSON are not.
+  {
+    const eas = ONCHAIN_IDENTITY_TOOLS.find((t) => t.slug === "eas-attestations").handler;
+    const run = () => caught(() => eas({ address: "0xd8da6bf26964af9d7eed9e03e53415d37aa96045", network: "mainnet", limit: 1 }));
+    answer = transport();
+    let e = await run();
+    ok(e?.statusCode === 503 && marked(e) && toolErrorFields(e).sourceOutage === true, `an indexer that gave no answer is marked, and the answer carries the field (${e?.statusCode} ${e?.message})`);
+    answer = respond(503, { error: "down" });
+    e = await run();
+    ok(e?.statusCode === 502 && marked(e), "the indexer's 503 is marked");
+    answer = respond(429, { error: "slow down" });
+    e = await run();
+    ok(e?.statusCode === 429 && marked(e) && toolErrorFields(e).sourceOutage === undefined, "its 429 is marked, and written as a field only on a 502, 503 or 504");
+    answer = respond(400, { error: "bad query" });
+    e = await run();
+    ok(e?.statusCode === 400 && !marked(e), "control: a 4xx it gave our request is not marked");
+    answer = respond(200, { errors: [{ message: "Unknown argument" }] });
+    e = await run();
+    ok(e?.statusCode === 502 && !marked(e), "control: a GraphQL error answer is not marked");
+    answer = respond(200, "<html>ok</html>", "text/html");
+    e = await run();
+    ok(e?.statusCode === 502 && !marked(e), "control: a body that is not JSON is not marked");
+    answer = respond(200, { data: { attestations: [] } });
+    e = await run();
+    ok(e === null, "control: a healthy indexer answers");
+    const ens = ONCHAIN_IDENTITY_TOOLS.find((t) => t.slug === "ens-bulk-resolve").handler;
+    answer = transport();
+    const r = await caught(() => ens({ addresses: ["0xd8da6bf26964af9d7eed9e03e53415d37aa96045"] }));
+    ok(r?.statusCode === 503 && !marked(r), `control: the ENS reads that share the fetch helper are not marked (they declare no runner read) (${r?.statusCode})`);
+    ok([...EAS_INDEXER_URLS].sort().join() === Object.values(identityTest.EAS_INDEXERS).sort().join(), "the runner's EAS reads are the indexers the tool reads");
+    ok(EAS_INDEXER_URLS.every((u) => MARKED_SOURCE_READS[new URL(u).hostname]?.answers('{"data":{"attestations":[{"id":"0x1"}]}}') && !MARKED_SOURCE_READS[new URL(u).hostname].answers('{"errors":[{"message":"x"}]}')), "an EAS read takes an attestations list and refuses an error answer");
+  }
+
   // ---- the kits a stub cannot reach offline: read from their code
   {
     const crypto = kit("crypto-kit.js");
@@ -181,7 +216,7 @@ try {
     const converted = ["search-suggest", "treasury-yield-curve", "treasury-yield-history", "yield-curve-spread", "fx-dashboard", "fx-rate", "sanctions-wallet", "sanctions-name",
       "crypto-price", "crypto-market", "crypto-history", "crypto-trending", "crypto-global", "stablecoin-peg",
       "eth-call", "evm-rpc", "block-number", "chain-info", "block-info", "erc721-owner", "contract-code", "event-logs",
-      "usdc-balance", "tx-status", "gas-estimate", "x402-verify", "ens-resolve", "token-safety", "token-risk", "us-macro-series", "wallet-balances"];
+      "usdc-balance", "tx-status", "gas-estimate", "x402-verify", "ens-resolve", "token-safety", "token-risk", "us-macro-series", "wallet-balances", "eas-attestations"];
     const keyed = (h) => /\.g\.alchemy\.com$/.test(h) || h === "pro-api.coingecko.com";
     // Hosts a tool reads that no marked answer of it is about (its check's or its other source's).
     const unmarkedSources = new Set(["api.hyperliquid.xyz", "sourcify.dev", "api.dexscreener.com"]);

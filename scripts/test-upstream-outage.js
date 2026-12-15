@@ -178,6 +178,29 @@ try {
     v = await bn({ body: { error: body.error }, readMarkedFails: read(true) });
     ok(v.verdict === "fail" && v.reason === "not an upstream-error answer" && reads.length === 0, "control: the same answer with no mark FAILS without a read");
 
+    // eas-attestations: an indexer that gave the call no answer is graded by
+    // the runner's own read of that indexer, and only that one.
+    {
+      const easBody = { error: "EAS is unreachable from here (attestations read failed before any answer). Nothing was charged. Retry shortly.", sourceOutage: true };
+      const eas = (o) => upstreamOutageVerdict({ slug: "eas-attestations", status: 503, body: easBody, t0: 900, t1: 1100, logPath: log, ...o });
+      ok(declaresUpstreamHosts("eas-attestations") && [...upstreamHostsForSlug("eas-attestations")].every((h) => Object.hasOwn(MARKED_SOURCE_READS, h)), "eas-attestations declares its indexers, each with a runner read");
+      writeFileSync(log, `${row("easscan.org", { error: "TypeError" })}\n`);
+      reads.length = 0;
+      v = await eas({ readMarkedFails: read(true) });
+      ok(v.verdict === "upstream" && v.hosts?.[0] === "easscan.org" && reads.join() === "easscan.org", `an indexer that gave the call no answer and fails the runner's own read: excused (${v.evidence || v.reason})`);
+      reads.length = 0;
+      v = await eas({ readMarkedFails: read(false) });
+      ok(v.verdict === "fail" && /easscan\.org answers the runner's own POST read/.test(v.reason), `control: the indexer answering the runner FAILS, so a failure of ours is never excused (${v.reason})`);
+      writeFileSync(log, `${row("base.easscan.org", { error: "TypeError" })}\n`);
+      reads.length = 0;
+      v = await eas({ readMarkedFails: async (entry) => { reads.push(new URL(entry.url).hostname); return new URL(entry.url).hostname === "easscan.org"; } });
+      ok(v.verdict === "fail" && reads.join() === "base.easscan.org", `control: a failure on another indexer is read on that indexer alone (${v.reason})`);
+      reads.length = 0;
+      writeFileSync(log, `${row("easscan.org", { error: "TypeError" })}\n`);
+      v = await eas({ body: { error: easBody.error }, readMarkedFails: read(true) });
+      ok(v.verdict === "fail" && v.reason === "not an upstream-error answer" && reads.length === 0, "control: the same EAS answer with no mark FAILS without a read");
+    }
+
     // One readable source: the host is known, no row is needed.
     const sanc = { error: "we could not load one or more lists, so this answer would be incomplete and is refused rather than reported as no match", sourceOutage: true };
     v = await upstreamOutageVerdict({ slug: "sanctions-name", status: 503, body: sanc, t0: 900, t1: 1100, logPath: join(work, "no-such-log.jsonl"), readMarkedFails: read(true) });

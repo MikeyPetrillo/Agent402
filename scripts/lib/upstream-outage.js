@@ -388,8 +388,22 @@ export const EVM_LANE_URLS = Object.freeze([
   "https://mainnet.base.org", "https://arb1.arbitrum.io/rpc", "https://forno.celo.org", "https://evm-rpc.sei-apis.com",
   "https://rpc.mainnet.arc.io", "https://bsc-dataseed.bnbchain.org", "https://rpc.gnosischain.com",
 ]);
+// The EAS indexers eas-attestations reads (src/tools/onchain-identity-kit.js
+// EAS_INDEXERS; scripts/test-source-outage-marks.js holds this list equal to
+// theirs): one attestation id, POSTed to the indexer's GraphQL endpoint.
+export const EAS_INDEXER_URLS = Object.freeze([
+  "https://easscan.org/graphql", "https://base.easscan.org/graphql", "https://optimism.easscan.org/graphql",
+  "https://arbitrum.easscan.org/graphql", "https://sepolia.easscan.org/graphql",
+]);
+const easIndexerRead = (url) => ({
+  url,
+  method: "POST",
+  body: { query: "query { attestations(take: 1) { id } }" },
+  answers: (text) => Array.isArray(jsonOf(text)?.data?.attestations),
+});
 export const MARKED_SOURCE_READS = Object.freeze({
   ...Object.fromEntries(EVM_LANE_URLS.map((u) => [new URL(u).hostname, evmLaneRead(u)])),
+  ...Object.fromEntries(EAS_INDEXER_URLS.map((u) => [new URL(u).hostname, easIndexerRead(u)])),
   // search-suggest's opensearch API (src/tools/wikipedia-suggest.js): one title.
   "en.wikipedia.org": {
     url: "https://en.wikipedia.org/w/api.php?action=opensearch&format=json&formatversion=2&namespace=0&limit=1&search=light",
