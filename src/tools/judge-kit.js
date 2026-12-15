@@ -535,7 +535,8 @@ function judgeLongCharge(quote, billed, req) {
   const chargedUsd = Math.min(authorized, judgeLongPriceUsd(Math.ceil(tokens)));
   return { payment, chargedUsd, lowered: chargedUsd < authorized };
 }
-async function callJevLong(body, fetchImpl = fetch) {
+// No default: its one caller, judgeLongUnderBudget, always hands its own.
+async function callJevLong(body, fetchImpl) {
   await settleBeforeUpstream();
   return post(ENDPOINT, keyOf(), { ...body, model: JEV_PINNED }, fetchImpl, (j) => j?.answers && typeof j.answers === "object", { [LONG_CONTEXT_HEADER]: "true" });
 }

@@ -108,14 +108,18 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 {
   const src = indexSource();
   ok(/export const SELLER_TOOLS_CAP = 500;/.test(src), "the tool cap is a named constant, not a magic number in a slice");
-  const dStart = src.indexOf("export function sellerDetail");
-  const dEnd = src.indexOf("\nexport ", dStart + 10);
-  const d = src.slice(dStart, dEnd > dStart ? dEnd : src.length);
+  // The detail is built by sellerDetailOf (sellerDetail and sellerDetailRange
+  // both answer through it): read that function's body, to its closing brace.
+  const dStart = src.indexOf("\nfunction sellerDetailOf(");
+  const dEnd = src.indexOf("\n}\n", dStart + 10);
+  const d = dStart >= 0 ? src.slice(dStart, dEnd > dStart ? dEnd : src.length) : "";
+  ok(d.length > 0 && /export function sellerDetail\(originOrHost\)[\s\S]{0,400}?return sellerDetailOf\(origin, v\)/.test(src), "sellerDetail answers through sellerDetailOf, the body read below");
   ok(/toolsTruncated: \(v\.tools \|\| \[\]\)\.length > SELLER_TOOLS_CAP/.test(d),
      "the detail says when its tool list was cut");
   ok(/toolsReturned:/.test(d) && /toolsCap: SELLER_TOOLS_CAP/.test(d),
      "...and publishes how many it returned against the cap, so the gap is arithmetic rather than a guess");
-  ok(/slice\(0, SELLER_TOOLS_CAP\)/.test(d),
+  // The rows served are the first SELLER_TOOLS_CAP, or a part inside the cap.
+  ok(/const to = rows \? Math\.min\(SELLER_TOOLS_CAP,[^\n]*: SELLER_TOOLS_CAP;/.test(d) && /\.slice\(from, to\)/.test(d),
      "the slice and the flag read the SAME constant, so they cannot drift apart");
 }
 
