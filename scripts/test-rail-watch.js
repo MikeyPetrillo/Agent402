@@ -5,7 +5,9 @@
 // Part 1, the watch on its own (a hand-driven clock): settings, re-admit,
 // drop after answered reads, drop after failed reads, a round nobody answers,
 // the backoff and the reads-per-hour bound, and the controls (an unconfigured
-// network is never added, a confirmed rail is never touched).
+// network is never added, a confirmed rail is never touched). Leg F boots
+// with Celo removed from PAYMENT_NETWORKS while every facilitator lists it:
+// a network the configuration removed is never added.
 // Part 2, the wire: a paid server against two stub facilitators (Base on one,
 // Celo on the other), PAYMENT_NETWORKS naming base, celo and the retired
 // optimism, each leg a fresh boot:
@@ -293,6 +295,28 @@ try {
     const reads = celo.supported;
     await sleep(WATCH_MS * 6);
     ok(celo.supported === reads && !(await offerOf(srv.url)).nets.has(CELO) && (await watchWord(srv.url)) === "off", `X402_RAIL_WATCH_MS=off: nothing is read again, Celo stays out and railWatch reads off (${celo.supported - reads} reads)`);
+    await srv.stop();
+  }
+
+  // ---- F. a network the configuration removed is never added ----
+  // PAYMENT_NETWORKS no longer names Celo (an owner removal) and still names
+  // the code-retired optimism; every facilitator lists Celo, OP Mainnet and
+  // the configured Polygon. The watch reads on, and neither removed network
+  // reaches the 402 or any surface derived from the offer.
+  payai.mode = exact(BASE, POLYGON, CELO, OPT); celo.mode = exact(CELO, OPT);
+  {
+    const srv = await boot("f", { PAYMENT_NETWORKS: "base,polygon,optimism" }); servers.push(srv);
+    const reads = payai.supported;
+    await until(() => payai.supported, (n) => n >= reads + 4, 30_000);
+    const o = await offerOf(srv.url);
+    const rails = await railsOf(srv.url);
+    const s = await surfaces(srv.url);
+    ok(o.status === 402 && o.nets.has(BASE) && o.nets.has(POLYGON), `control: the configured Base and Polygon are offered (${[...o.nets].join(", ")})`);
+    ok(payai.supported >= reads + 4 && srv.exited() === null, `the watch read the facilitator again in the same process (${payai.supported - reads} reads)`);
+    ok(!o.nets.has(CELO) && !o.nets.has(OPT), `Celo (removed from PAYMENT_NETWORKS) and OP Mainnet (retired by code), though every read lists them, never join the 402 (${[...o.nets].join(", ")})`);
+    ok(!rails.some((r) => r.caip2 === CELO || r.caip2 === OPT), `nor /api/rails (${rails.map((r) => r.network).join(", ")})`);
+    ok(!s.wellKnown.includes("celo") && !s.wellKnown.includes("optimism") && !s.wellKnownText.includes(OPT) && !s.wellKnownText.includes(CELO) && !s.pricing.includes("celo") && !s.pricing.includes("optimism"), `nor /.well-known/x402 or /api/pricing (${s.wellKnown.join(", ")}; ${s.pricing.join(", ")})`);
+    ok(!/rail watch: eip155:(42220|10) is offered again/.test(srv.log()) && (await watchWord(srv.url)) === "ok", "the log never says either rejoined, and railWatch reads ok");
     await srv.stop();
   }
 } catch (e) {
