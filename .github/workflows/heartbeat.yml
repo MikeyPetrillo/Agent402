@@ -466,7 +466,8 @@ jobs:
       # Canary burner balance watch: an empty burner once read as a settlement
       # outage on the status page. Warn before it runs dry. Public RPC, no keys;
       # an unreadable balance warns loudly rather than silently passing.
-      # The mark is one full keep-alive pass above the ceiling, plus the most
+      # The mark is one full keep-alive pass above the ceiling, one day of MCP
+      # listings passes while BAZAAR_MCP_KEEPALIVE is on, plus the most
       # one presence check and one repeat-use check may sign, plus a margin
       # (scripts/keepalive-plan.js low-water, from the live catalog), never
       # under the repo var CANARY_BURNER_LOW_USD, which is also the mark when

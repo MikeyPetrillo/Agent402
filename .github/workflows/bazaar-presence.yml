@@ -73,7 +73,8 @@ name: Bazaar presence check
 on:
   schedule:
     # Every four hours, clear of the daily (05:37), Tuesday (04:17) and
-    # twice-monthly (14:41) keep-alive starts.
+    # twice-monthly (14:41) keep-alive starts and the twice-daily MCP listings
+    # pass (03:23, 15:23).
     - cron: "11 2-22/4 * * *"
     # GitHub starts a scheduled run late or not at all when its queue is full
     # (the four-hourly cron ran two or three times a day). This hourly

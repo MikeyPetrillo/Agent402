@@ -51,6 +51,12 @@ Operations:
 - On a server that sets `X_REPLY_WATCH=on`, the reply watch keeps no reply text
   or author, and prunes its records every hour.
 
+### 2026-12-15 (MCP listings pass)
+Operations:
+- The scheduled purchase that keeps the hosted connector's MCP tool listings in
+  the discovery listing runs twice a day, so a listing no longer leaves it
+  between passes.
+
 ### 2026-12-15 (Gateway model changes)
 Gateway:
 - `gemini-4-argon` is now served by `gemini-4-neon`.
