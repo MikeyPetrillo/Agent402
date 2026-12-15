@@ -681,11 +681,14 @@ echo "$1 $2 $3" >> "$GH_LOG"
 
     // 1. The memory sequence ends with nothing in the burner's namespace.
     const s0 = settled.length;
-    const mem = await runCleanupSequence(CLEANUP_SEQUENCES.memory, { bySlug, payFetch, budget: signedSpendBudget(1), payer: BURNER, target: URL_, ...quiet });
+    const order = [];
+    const spy = (pf, url, init, o) => { order.push(new URL(url).pathname.replace(/^\/api\/memory\/?/, "") || (init.method === "GET" ? "read" : "write")); return buyOnce(pf, url, init, o); };
+    const mem = await runCleanupSequence(CLEANUP_SEQUENCES.memory, { bySlug, payFetch, budget: signedSpendBudget(1), payer: BURNER, target: URL_, buy: spy, ...quiet });
     const m1 = memRows();
     ok(mem.ok && mem.problems.length === 0, `the memory sequence is bought and ends clean (${mem.problems.join("; ")})`);
     ok(clean(m1), `the burner's namespace holds no key, document, grant or request id after it (${JSON.stringify(m1)})`);
     ok(settled.length - s0 === 9 && settled.slice(s0).every((x) => x.payer === BURNER && x.payTo === PAY_TO), `nine paid calls, every one from the burner to this server (${settled.length - s0})`);
+    ok(order.join() === "incr,cas,remember,forget,grant,revoke,read,grants,recall", `each closer runs right after its opener, then the final reads (${order.join()})`);
 
     // 2. Answers lost after their writes landed: the final reads find what
     // they left and remove it; the run fails (a step failed) but ends clean.
