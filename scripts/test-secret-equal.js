@@ -65,6 +65,13 @@ const HELPER = join("src", "secret-equal.js");
 const DIGEST_EXCEPTIONS = new Map([
   ["src/guides.js", "a published answer's SHA-256 against the receipt's public responseSha256 (both public)"],
 ]);
+// Sample code a page prints for a buyer's own server (it never runs here): the
+// file and the opening of the one string that holds it, and why. Only lines
+// inside that string are skipped, and inside it a timingSafeEqual still may not
+// sit beside a length check (the sample hashes both sides first).
+const PRINTED_SAMPLES = new Map([
+  ["src/alerts-page.js", { opens: "const VERIFY = `", why: "the webhook signature check /alerts prints for the buyer's receiver" }],
+]);
 const UPPER = /^[A-Z0-9_]*(SECRET|PASSWORD|PASSPHRASE|OPERATOR_TOKEN|PROBE_TOKEN|AUTH_TOKEN|ACCESS_TOKEN|API_TOKEN|BEARER_TOKEN|API_KEY|PRIVATE_KEY|SIGNING_KEY|_KEY_SECRET)[A-Z0-9_]*$/;
 const LOWER = new Set(["secret", "secretKey", "operatorToken", "apiKey", "password", "hmac", "mac", "wantMac", "expectedMac", "expectedSig", "wantSig", "expectedSignature", "signingKey", "privateKey", "rootKey", "sharedSecret", "webhookSecret", "authToken", "bearerToken", "accessToken", "refreshToken"]);
 const secretish = (chain) => {
@@ -80,8 +87,16 @@ const LITERAL = /^(null|undefined|true|false)$/;
 export function scanText(text, file) {
   const out = [];
   const rel = file.split("\\").join("/");
+  const sample = PRINTED_SAMPLES.get(rel);
+  let inSample = false;
   text.split("\n").forEach((line, i) => {
     const code = line.replace(/\/\/.*$/, "");
+    if (sample && !inSample && line.startsWith(sample.opens)) inSample = true;
+    if (inSample) {
+      if (/\btimingSafeEqual\(/.test(code) && /\.length\b/.test(code)) out.push([i + 1, "a printed sample checks a length beside timingSafeEqual (hash both sides first)"]);
+      if (/`;\s*$/.test(line)) inSample = false;
+      return;
+    }
     if (rel !== HELPER.split("\\").join("/") && /\btimingSafeEqual\b/.test(code)) out.push([i + 1, "timingSafeEqual outside src/secret-equal.js (call secretEqual)"]);
     // Each === or !== on the line: the name chain just before it and just
     // after it (either may be a call or an expression, which has none).
@@ -108,6 +123,8 @@ export function scanText(text, file) {
   for (const f of files) for (const [n, why] of scanText(readFileSync(f, "utf8"), relative(ROOT, f))) found.push(`${relative(ROOT, f)}:${n} ${why}`);
   ok(files.length > 100 && found.length === 0, `no direct secret compare in src/ (${files.length} files; ${found.join("; ") || "none"})`);
   ok(readFileSync(join(ROOT, HELPER), "utf8").includes("timingSafeEqual(digestOf(a), digestOf(b))"), "the helper compares the two SHA-256 digests");
+  for (const [file, { opens }] of PRINTED_SAMPLES) { const t = readFileSync(join(ROOT, file), "utf8"); const at = t.indexOf(opens); ok(at >= 0 && /\btimingSafeEqual\(/.test(t.slice(at, t.indexOf("`;", at))), `the printed-sample exception for ${file} names a string that still holds a timingSafeEqual sample`); }
+  ok(scanText('const VERIFY = `x\n  return a.length === b.length && timingSafeEqual(a, b);\n}`;\ntimingSafeEqual(c, d);', "src/alerts-page.js").length === 2, "control: a length check in the printed sample and a compare after the string are both still flagged");
   for (const [file] of DIGEST_EXCEPTIONS) ok(/\.digest\([^)]*\)\s*[!=]==/.test(readFileSync(join(ROOT, file), "utf8")), `the digest exception for ${file} is still needed (remove it when it is not)`);
   // The services deploy on their own and cannot import src/: each compares
   // with timingSafeEqual itself, never after a length check of the raw values

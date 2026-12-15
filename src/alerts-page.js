@@ -39,14 +39,16 @@ function kinds() {
   ];
 }
 
-const VERIFY = `import { createHmac, timingSafeEqual } from "node:crypto";
+const VERIFY = `import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 
 // header: the ${SIGNATURE_HEADER} value; body: the raw request body as received.
 export function verified(secret, header, body) {
   const t = /t=(\\d+)/.exec(header)?.[1], v1 = /v1=([0-9a-f]+)/.exec(header)?.[1];
   if (!t || !v1 || Math.abs(Date.now() / 1000 - Number(t)) > 300) return false;
   const want = createHmac("sha256", secret).update(\`\${t}.\${body}\`).digest("hex");
-  return want.length === v1.length && timingSafeEqual(Buffer.from(want), Buffer.from(v1));
+  // Hash both sides, then compare in constant time: equal lengths, no early exit.
+  const digest = (s) => createHash("sha256").update(s).digest();
+  return timingSafeEqual(digest(want), digest(v1));
 }`;
 
 /** The data credit a tool's source requires (its `attribution` key, the
