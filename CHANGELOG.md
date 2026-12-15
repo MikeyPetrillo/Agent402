@@ -844,8 +844,9 @@ Site:
 ### 2026-12-14 (Advertise in tool search, on /sell)
 Site:
 - On a server that sets `SPONSORED_LISTINGS=on`, /sell carries one line on
-  advertising in tool search, with the contact address and a link to
-  /advertising-terms; off, /sell says nothing about ads.
+  advertising a tool sold through Agent402 in tool search, with the contact
+  address and a link to /advertising-terms, and its answer on how Agent402
+  makes money names sponsored listings; off, /sell says nothing about ads.
 
 ## v2.28.4 - 2026-12-13
 
