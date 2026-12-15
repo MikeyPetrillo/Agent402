@@ -52,7 +52,7 @@ import { basename, dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { OUR_EVM_WALLETS, OUR_SOLANA_WALLETS, OUR_STELLAR_WALLETS, OUR_ALGORAND_WALLETS } from "./revenue-live.js";
 import { normalizePayerAddress } from "./payer.js";
-import { PAYING_RAILS_SQL, isPaidRail, PUBLIC_RAIL_SQL, BUYER_RAILS_SQL, BUYER_AMOUNT_SQL, PRIVATE_RAILS, COUNTED_RAILS_SQL, SALE_AMOUNT_SQL, isCountedRail, publicRailName } from "./paid-rails.js";
+import { PAYING_RAILS_SQL, isPaidRail, PUBLIC_RAIL_SQL, BUYER_RAILS_SQL, BUYER_AMOUNT_SQL, PRIVATE_RAILS, COUNTED_RAILS_SQL, SALE_AMOUNT_SQL, isCountedRail, isPrivateRail, publicRailName } from "./paid-rails.js";
 import { withSchemaLock, stateDbEnabled, stateDbSchema, stateQuery, importOnce, imports, trackStoreReady } from "./state-db.js";
 import { PG_NOW_MS, REFRESH_MS, REFRESH_MARGIN_MS, fileNewerThan, ledgerFileMtime, sqliteFileRows, serialQueue, singleFlight, insertRows, syncIdSequence, everyMs, makeWarnOnce, pgNowMs, noNul, cleanRow, createDeadLetter, isRowError, createLedgerWriter } from "./ledger-mirror.js";
 import { retryingLoad } from "./store-retry.js";
@@ -67,6 +67,7 @@ import { x402SalesSql } from "./payer-origin.js";
 import { buildSourceBreakdown, PACK_RAIL, MPP_WIRES } from "./revenue-sources.js";
 import { NON_DOLLAR_ASSET_META } from "./non-dollar-assets.js";
 import { isOwnCreditsKey, isOwnCardEmail, ownCreditsKeyIds } from "./own-sales.js";
+import { partialFields } from "./partial-answer.js";
 
 const HAS_DATA_DIR = existsSync("/data");
 const DB_PATH = process.env.SALES_LEDGER_DB || join(dataRoot(), "agent402-sales.db");
@@ -3691,4 +3692,144 @@ function* topPayersSteps({ days = 30, limit = 20, now = Date.now() } = {}) {
  *  or without a payer the top `limit` payers by sales with their top 3 slugs. */
 export function operatorSalesByWalletAsync({ payer = null, days = 30, limit = 20, now = Date.now() } = {}) {
   return runStepsAsync(payer ? salesByWalletSteps({ payer, days, now }) : topPayersSteps({ days, limit, now }));
+}
+
+// ---- operator sales range (/__operator/sales-range.json)
+// Itemized rows for a window of at most OPERATOR_RANGE_MAX_DAYS, in ts order,
+// with each row's settle tx, so a named charge can be found by date and payer
+// (and then booked by tx through /__operator/refunds/backfill-sales). Reads
+// only: the SQLite file, or in database mode the mirror of the tables (the
+// same rows every other reader reads). Every value is a bound parameter. The
+// walk reads at most RANGE_PAGE rows per query through a ts (or payer) index
+// and filters in JS, so a filter that matches little never turns one query
+// into a scan of the window; it yields between pages and stops at
+// RANGE_SCAN_MAX rows or RANGE_WALL_MS, answering a cursor to read on.
+// Counted rails only (as the other operator views), each settlement once
+// (ONCE_SQL); a private rail is named as a public figure names it and its
+// payment id is not returned.
+export const OPERATOR_RANGE_MAX_DAYS = 31;
+export const OPERATOR_RANGE_MAX_LIMIT = 1000;
+const OPERATOR_RANGE_DEFAULT_LIMIT = 200;
+let RANGE_PAGE = 2000;
+let RANGE_SCAN_MAX = 250_000;
+let RANGE_WALL_MS = 3000;
+/** Test hook: a smaller page, scan cap or time cap for the range walk (no argument restores the defaults). */
+export function _setRangeBudgetForTests({ page = 2000, scanMax = 250_000, wallMs = 3000 } = {}) { RANGE_PAGE = page; RANGE_SCAN_MAX = scanMax; RANGE_WALL_MS = wallMs; }
+const RANGE_COLS = `id, ts, slug, rail, network, payer, tx, wire, internal, ${SALE_AMOUNT_SQL} AS amount, CAST(ROUND(${SALE_AMOUNT_SQL} * ${NANO_PER_USD}) AS INTEGER) AS nano`;
+const RANGE_TAIL = `ts >= @curTs AND ts < @to AND (ts > @curTs OR id > @curId) AND ${ONCE_SQL} ORDER BY ts, id LIMIT @lim`;
+// range-walk: these read every rail so a page stays RANGE_PAGE index rows
+// (proof-of-work rows can outnumber sales); the walk keeps a counted rail's
+// row only (isCountedRail, the same list as COUNTED_RAILS_SQL).
+const qRangeByTs = db.prepare(`SELECT ${RANGE_COLS} FROM sales /* range-walk */ INDEXED BY idx_sales_ts WHERE ${RANGE_TAIL}`);
+const qRangeByPayer = db.prepare(`SELECT ${RANGE_COLS} FROM sales /* range-walk */ INDEXED BY idx_sales_payer WHERE payer IN (@p0, @p1) AND ${RANGE_TAIL}`);
+export function operatorRangePlans() {
+  const args = { curTs: 0, to: 1, curId: 0, lim: 1, p0: "a", p1: "b" };
+  return { ts: db.prepare(`EXPLAIN QUERY PLAN ${qRangeByTs.source}`).all(args).map((r) => r.detail), payer: db.prepare(`EXPLAIN QUERY PLAN ${qRangeByPayer.source}`).all(args).map((r) => r.detail) };
+}
+const rangeBad = (m) => Object.assign(new Error(m), { statusCode: 400 });
+const RANGE_ISO = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2}))?$/;
+function rangeTime(v, name) {
+  const s = typeof v === "string" ? v.trim() : typeof v === "number" ? String(v) : "";
+  if (!s) throw rangeBad(`${name} is required: an ISO 8601 date, a time with a zone (Z or +hh:mm), or unix ms`);
+  const ms = /^\d{1,15}$/.test(s) ? Number(s) : RANGE_ISO.test(s) ? Date.parse(s) : NaN;
+  if (!Number.isFinite(ms) || ms < 0 || ms > 8.64e15) throw rangeBad(`${name} must be an ISO 8601 date, a time with a zone (Z or +hh:mm), or unix ms`);
+  return ms;
+}
+function rangeText(v, name, re) {
+  if (v === undefined || v === null || v === "") return null;
+  if (typeof v !== "string" || !re.test(v)) throw rangeBad(`${name} is not a value the ledger holds`);
+  return v;
+}
+function rangeInt(v, name, lo, hi) {
+  if (v === undefined || v === null || v === "") return null;
+  if (typeof v !== "string" && typeof v !== "number") throw rangeBad(`${name} must be a whole number`);
+  const s = String(v).trim();
+  if (!/^\d{1,9}$/.test(s) || Number(s) < lo) throw rangeBad(`${name} must be a whole number from ${lo}${hi ? ` to ${hi}` : ""}`);
+  return hi ? Math.min(Number(s), hi) : Number(s);
+}
+function rangeUsd(v, name, max) {
+  if (v === undefined || v === null || v === "") return null;
+  const s = typeof v === "string" || typeof v === "number" ? String(v).trim() : "";
+  if (!/^\d{1,6}(\.\d{1,9})?$/.test(s) || Number(s) > max) throw rangeBad(`${name} must be a dollar amount from 0 to ${max}`);
+  return Math.round(Number(s) * NANO_PER_USD);
+}
+const truthy = (v) => v === "1" || v === "true" || v === 1 || v === true;
+/** The window and filters a sales-range read names, checked. Throws a 400. */
+export function operatorSalesRangeParams(q = {}) {
+  const from = rangeTime(q.from, "from"), to = rangeTime(q.to, "to");
+  if (to <= from) throw rangeBad("to must be after from");
+  if (to - from > OPERATOR_RANGE_MAX_DAYS * DAY) throw rangeBad(`the range is at most ${OPERATOR_RANGE_MAX_DAYS} days per call`);
+  const payer = rangeText(typeof q.payer === "string" ? q.payer.trim() : q.payer, "payer", /^[A-Za-z0-9_:.-]{1,128}$/);
+  const slug = rangeText(q.slug, "slug", /^[A-Za-z0-9][A-Za-z0-9_:.-]{0,119}$/);
+  const network = rangeText(q.network, "network", /^[A-Za-z0-9][A-Za-z0-9_:.-]{0,119}$/);
+  const internalRaw = q.internal === undefined || q.internal === "" ? "0" : q.internal;
+  if (!["0", "1", "all"].includes(internalRaw)) throw rangeBad("internal is 0 (outside sales, the default), 1 (our own) or all");
+  const requested = rangeInt(q.limit, "limit", 1, null);
+  const limit = Math.min(requested ?? OPERATOR_RANGE_DEFAULT_LIMIT, OPERATOR_RANGE_MAX_LIMIT);
+  let cursor = null;
+  if (q.cursor !== undefined && q.cursor !== "") {
+    const m = typeof q.cursor === "string" ? /^(\d{1,15})\.(\d{1,15})$/.exec(q.cursor) : null;
+    if (!m) throw rangeBad("cursor is the nextCursor of an earlier answer");
+    cursor = { ts: Number(m[1]), id: Number(m[2]) };
+    if (cursor.ts < from || cursor.ts >= to) throw rangeBad("cursor is outside the range");
+  }
+  const groupByPayer = truthy(q.groupByPayer);
+  const count = rangeInt(q.count, "count", 1, OPERATOR_RANGE_MAX_LIMIT);
+  const sumNano = rangeUsd(q.sumUsd, "sumUsd", 100000);
+  const tolNano = rangeUsd(q.tolerance, "tolerance", 1) ?? Math.round(0.0005 * NANO_PER_USD);
+  if (!groupByPayer && (count !== null || sumNano !== null)) throw rangeBad("count and sumUsd select payer groups: send them with groupByPayer=1");
+  if (groupByPayer && cursor) throw rangeBad("groupByPayer=1 reads the whole range: it takes no cursor");
+  return { from, to, payer, slug, network, internal: internalRaw, limit, limitRequested: requested, cursor, groupByPayer, count, sumNano, tolNano };
+}
+function* salesRangeSteps(o) {
+  const t0 = performance.now();
+  const sp = o.payer ? payerSpellings(o.payer) : null;
+  const q = sp ? qRangeByPayer : qRangeByTs;
+  const args = { curTs: o.cursor ? o.cursor.ts : o.from, curId: o.cursor ? o.cursor.id : -1, to: o.to, lim: RANGE_PAGE, ...(sp ? { p0: sp[0], p1: sp[1] } : {}) };
+  const rows = [], groups = o.groupByPayer ? new Map() : null;
+  let nano = 0, scanned = 0, stop = null;
+  for (;;) {
+    const page = q.all(args);
+    for (const r of page) {
+      args.curTs = r.ts; args.curId = r.id; scanned++;
+      if (!isCountedRail(r.rail)) continue;
+      if (o.internal !== "all" && Number(r.internal) !== Number(o.internal)) continue;
+      if (o.slug !== null && r.slug !== o.slug) continue;
+      if (o.network !== null && r.network !== o.network) continue;
+      const n = Number(r.nano) || 0;
+      if (groups) {
+        const g = groups.get(r.payer) || { payer: r.payer ?? null, sales: 0, nano: 0, first: r.ts, last: r.ts, slugs: new Set() };
+        g.sales++; g.nano += n; g.last = r.ts; g.slugs.add(r.slug);
+        groups.set(r.payer, g);
+        continue;
+      }
+      nano += n;
+      rows.push({ id: r.id, ts: isoOf(r.ts), tsMs: r.ts, slug: r.slug, priceUsd: r.amount, rail: publicRailName(r.rail), network: r.network ?? null, payer: r.payer ?? null, tx: isPrivateRail(r.rail) ? null : (r.tx ?? null), wire: r.wire ?? null, internal: Number(r.internal) === 1 });
+      if (rows.length >= o.limit) { stop = "limit"; break; }
+    }
+    if (stop || page.length < RANGE_PAGE) break;
+    if (scanned >= RANGE_SCAN_MAX || performance.now() - t0 >= RANGE_WALL_MS) { stop = "budget"; break; }
+    yield;
+  }
+  const head = { from: isoOf(o.from), to: isoOf(o.to), payer: o.payer, slug: o.slug, network: o.network, internal: o.internal, scanned };
+  if (groups) {
+    const all = [...groups.values()]
+      .filter((g) => (o.count === null || g.sales === o.count) && (o.sumNano === null || Math.abs(g.nano - o.sumNano) <= o.tolNano))
+      .sort((a, b) => b.sales - a.sales || b.nano - a.nano || String(a.payer ?? "").localeCompare(String(b.payer ?? "")));
+    const out = all.slice(0, o.limit).map((g) => ({ payer: g.payer, sales: g.sales, sumUsd: nanoToUsd4(g.nano), firstAt: isoOf(g.first), lastAt: isoOf(g.last), slugs: [...g.slugs].sort() }));
+    return { ...head, groupByPayer: true, count: o.count, sumUsd: o.sumNano === null ? null : o.sumNano / NANO_PER_USD, toleranceUsd: o.tolNano / NANO_PER_USD, limit: o.limit,
+      ...(() => { const p = partialFields(all.length, out.length); return { ...p, complete: p.complete && stop === null, truncated: p.truncated || stop !== null }; })(),
+      walkComplete: stop === null, scannedThrough: stop ? isoOf(args.curTs) : null, groups: out };
+  }
+  return { ...head, limit: o.limit, ...(o.limitRequested !== null && o.limitRequested > o.limit ? { limitRequested: o.limitRequested } : {}),
+    returned: rows.length, sumUsd: nanoToUsd4(nano), complete: stop === null, truncated: stop !== null, stoppedBy: stop, nextCursor: stop ? `${args.curTs}.${args.curId}` : null, rows };
+}
+/** Itemized sales in [from, to) (at most 31 days), ts order, with each row's
+ *  settle tx; or with groupByPayer, per payer counts and sums (filtered by
+ *  count and sumUsd within tolerance). Reads only. Throws 400 on a bad
+ *  parameter, 503 while database mode's first load has not landed. */
+export function operatorSalesRangeAsync(query = {}) {
+  const o = operatorSalesRangeParams(query);
+  if (!salesLedgerLoaded()) return Promise.reject(Object.assign(new Error("the sales ledger has not loaded yet"), { statusCode: 503 }));
+  return runStepsAsync(salesRangeSteps(o));
 }

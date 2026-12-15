@@ -524,6 +524,18 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   state database; `ownStoreEnv` (`scripts/lib/own-stores.js`) points both into a booted test
   server's own directory (`scripts/test-sql-query-stats.js`,
   `scripts/test-onchain-sql-queries-route.js`).
+- **Sales rows by date:** `GET /__operator/sales-range.json?from=&to=` (operator token, private
+  no-store; `src/sales-ledger.js` `operatorSalesRangeAsync`) lists outside sales in `[from, to)`
+  (ISO date, a time with a zone, or unix ms; at most 31 days per call, else 400) in ts order with
+  `id, ts, slug, priceUsd, rail, network, payer, tx, wire, internal`, filtered by `payer` (an EVM
+  address in any case, any other address only as written), `slug`, `network` and `internal`
+  (`0` default, `1`, `all`); `limit` 200 by default, at most 1000; `nextCursor` reads on. A private
+  rail is named `marketplace` and its payment id is not returned. `groupByPayer=1` answers per
+  payer counts and sums instead, filtered by `count` and `sumUsd` (within `tolerance`, default
+  0.0005). Reads only, every value a bound parameter; the walk reads a page of index rows at a
+  time, yields between pages, and stops at its scan or time cap with a cursor (or, for groups,
+  `walkComplete: false`). It finds the tx values the backfill below takes
+  (`scripts/test-operator-sales-range.js`; database mode in `scripts/test-sales-ledger-pg.js`).
 - **Refund debts for named sales:** `POST /__operator/refunds/backfill-sales` (operator token, heavy
   limiter; `src/refund-backfill.js` `backfillNamedSales`) takes `{"txs":[...],"note":"why"}`, at most
   100 settle tx values and a note of 3 to 200 characters. Each tx must match exactly one external
