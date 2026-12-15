@@ -40,6 +40,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { ownStoreEnv } from "./lib/own-stores.js";
 import { readFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
+import { serverSource } from "./lib/server-source.js";
 Object.assign(process.env, ownStoreEnv("seller-eye"));
 process.env.X402_INDEX_CRAWL = "off";
 process.env.SELLER_PROBE_DAILY_BUDGET = "off";
@@ -457,7 +458,7 @@ ok(corpus.length === 10, `ten reports in the corpus (${corpus.length})`);
   const lg = legend.legendFor({ sellerEye: { status: "attention" } });
   ok(typeof lg["sellerEye.attention"] === "string" && !/\d/.test(lg["sellerEye.attention"]), "the legend line carries no figure");
   // The server reads a seller's record through the one composition the route serves.
-  const server = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   ok(/json\(sellerRecordAsServed\(detail\)\)/.test(server) && /view: \(detail\) => sellerRecordAsServed\(detail\)/.test(server), "the ?seller= route and the check share sellerRecordAsServed");
   ok(/app\.get\("\/__operator\/seller-eye\.json", \(req, res\) => \{\n\s+if \(!operatorAuthed\(req\)\) return operatorNotFound\(req, res\);/.test(server), "the operator route is token-only, registered on the app");
   ok(/sellerEye: statusWord\(sellerEyeStatus, \{ full \}\)/.test(server), "gateway-status carries the word");
