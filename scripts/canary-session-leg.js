@@ -41,7 +41,9 @@ import { Challenge, Receipt } from "mppx";
 import { Session } from "mppx/tempo";
 import { withConnRetry, isConnectionReset } from "./lib/conn-retry.js";
 
-export const SESSION_LEG_PATH = "/api/uuid";
+// A route the server offers sessions on (src/mpp-session-slugs.js polling list),
+// priced under SESSION_LEG_MAX_CALL_USD.
+export const SESSION_LEG_PATH = "/api/fx-rate?from=USD&to=EUR";
 export const SESSION_LEG_MAX_CALL_USD = 0.01;
 export const SESSION_LEG_MAX_DEPOSIT_USD = 1;
 export const SESSION_LEG_ESCROW = Session.Precompile.Constants.tip20ChannelEscrow;
@@ -117,7 +119,14 @@ export async function runSessionLeg({ target, fetchImpl = fetch, accountOf = () 
   await r402.text?.().catch(() => "");
   if (r402.status !== 402) return { kind: "warn", detail: `the unpaid call answered ${r402.status}, not 402` };
   const ch = sessionChallengeOf(r402.headers.get("www-authenticate"));
-  if (!ch) return { kind: "skip", detail: "no tempo/session challenge on the 402 (off, withheld by a cap, or the route takes no sessions)" };
+  if (!ch) {
+    // Sessions switched on (the status word is present) but no offer on the
+    // leg's route is a drift to see, not a quiet skip.
+    let on = false;
+    try { on = Boolean((await (await fetchImpl(`${target}/api/gateway-status`)).json())?.mppSessions?.status); } catch { on = false; }
+    if (on) return { kind: "warn", detail: `sessions are on but ${path} carries no tempo/session challenge (route not session-eligible, or a cap withheld it)` };
+    return { kind: "skip", detail: "no tempo/session challenge on the 402 (off, withheld by a cap, or the route takes no sessions)" };
+  }
   const account = await accountOf();
   if (!account) return { kind: "skip", detail: "no canary session key configured" };
   let payTo = String(env.CANARY_TEMPO_PAYTO || "").trim();
