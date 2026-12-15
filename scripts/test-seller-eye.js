@@ -387,6 +387,23 @@ ok(corpus.length === 10, `ten reports in the corpus (${corpus.length})`);
   ok(/^\[seller-eye\] run: checked=3 /.test(logs.at(-1) || ""), `one log line per run, no seller in it (${logs.at(-1)})`);
   await run.runOnce();
   ok(run.word() === "attention", "the same seller's mismatch on its next check reads attention");
+  // A per-seller acknowledgement: that seller leaves the word while its
+  // findings stay the ones acknowledged; a change brings it back.
+  ok(run.acknowledge("https://bad.example.test", "").ok === false && run.word() === "attention", "an acknowledgement needs a note");
+  ok(run.acknowledge("https://nobody.example.test", "read it").ok === false, "control: a seller with no findings cannot be acknowledged");
+  ok(run.acknowledge("https://bad.example.test", "seller's own template, reported to them").ok === true && run.word() === "ok", `an acknowledged seller leaves the word (${run.word()})`);
+  ok(run.report().sellers["https://bad.example.test"]?.acknowledged?.note === "seller's own template, reported to them" && run.summary().sellersRepeating === 0, "the report keeps the seller's findings and names the acknowledgement");
+  await run.runOnce();
+  ok(run.word() === "ok", "the same findings on the next check stay acknowledged");
+  const realRecord = run._bySeller.get("https://bad.example.test");
+  run._bySeller.set("https://second.example.test", { ...realRecord, streak: 2 });
+  ok(run.word() === "attention", "control: another seller's repeated findings still page");
+  run._bySeller.delete("https://second.example.test");
+  realRecord.counts = { ...realRecord.counts, "route-escaped-template": 2 };
+  ok(run.word() === "attention" && !run.report().sellers["https://bad.example.test"].acknowledged, "a change in the seller's findings reads attention again");
+  await run.runOnce();
+  run.acknowledge("https://bad.example.test", "checked again");
+  ok(run.word() === "ok", "acknowledged again");
   bad = false;
   await run.runOnce();
   ok(run.word() === "ok" && !run.report().sellers["https://bad.example.test"], "a fixed seller clears the word and leaves the report");
