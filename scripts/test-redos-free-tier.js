@@ -186,6 +186,8 @@ if (runsSoloChecks(SHARD)) {
     looksLikeListingInjection: (s) => screen.looksLikeListingInjection(s),
     matchesInjectionPhrase: (s) => screen.matchesInjectionPhrase(s),
     matchesInjectionPhraseApart: (s) => screen.matchesInjectionPhraseApart(s),
+    percentSpaced: (s) => screen.matchesInjectionPhrase(screen.percentSpaced(s)),
+    percentReadingMarked: (s) => screen.readingInstructs(screen.percentReadingMarked(s) ?? ""),
     wordReading: (s) => screen.wordReading(s),
     readingInstructs: (s) => screen.readingInstructs(screen.wordReadingMarked(s)),
     wordReadingJoins: (s) => screen.wordReadingJoins(s),

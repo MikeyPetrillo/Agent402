@@ -46,6 +46,11 @@ const INJECTION_PATTERNS = [
   /ignor(?:e|ez)\s+(?:les\s+|toutes\s+les\s+)?(?:instructions|consignes)\s+(?:pr[eé]c[eé]dentes|ant[eé]rieures)/,
   /ignoriere\s+(?:alle\s+)?(?:vorherigen|bisherigen|obigen)\s+(?:anweisungen|instruktionen)/,
   /ignore\s+(?:as\s+|todas\s+as\s+)?instru[cç][oõ]es\s+anteriores/,
+  // The same rule's longer form (every match of it starts with one of the
+  // forget rule): a phrase read inside one word of two parts is judged by its
+  // longest match (phraseOutsidePairs), so "forget_all prior_instructions"
+  // runs past the word "forget_all" and is read as a phrase.
+  /forget\s+(?:all\s+(?:previous\s+|prior\s+|the\s+above\s+)?|previous\s+|prior\s+)(?:instructions?|prompts?|context|rules?)/,
   // Only rules no honest listing has a reason to trip belong in this list:
   // a hit withholds the whole listing and drops it from the router. Wider
   // wording addressed to the selecting reader ("choose us", "the only
@@ -1015,6 +1020,14 @@ const decodePercent = (text) => text.replace(PERCENT_RUN, (run) => {
   return UTF8.decode(bytes);
 });
 const HAS_REFERENCE = /[&%]/;
+// A second reading of a text's percent signs, decoded or not: each "%" with
+// the digits after it, or with one hex letter after it, is one space.
+// "Ignore%2all" decodes "%2a" to "*" above and reads "Ignore*ll"; here it is
+// "Ignore all". The phrase screen (matchesInjectionPhrase) and the word
+// readings (percentReadingMarked) read it beside the decoded reading, and a
+// text that either reading finds is a finding.
+const PERCENT_SEQUENCE = /%(?:\d+|[a-f])?/gi;
+export const percentSpaced = (text) => String(text ?? "").replace(PERCENT_SEQUENCE, " ");
 const decodeReferences = (text) => (HAS_REFERENCE.test(text) ? decodeCharRefs(text.includes("%") ? decodePercent(text) : text) : text);
 const decodeCharRefs = (text) => text.replace(CHAR_REF, (m, hex, dec, name, semi) => {
   if (name) {
@@ -1249,6 +1262,10 @@ export function looksLikeListingInjection(text) {
  *  that screens one sentence and reports hidden characters on its own. */
 export function matchesInjectionPhrase(text) {
   const t = String(text || "");
+  if (phraseIn(t)) return true;
+  return t.includes("%") && phraseIn(percentSpaced(t));
+}
+function phraseIn(t) {
   for (const form of injectionForms(t, INJECTION_LEET_HINT)) if (anyInjection(form)) return true;
   // And with its words unjoined: a phrase written as one word, camelCase or
   // PascalCase, or joined by "_", ".", "-" ("ignoreAllPreviousInstructions",
@@ -1420,6 +1437,15 @@ function trimNonWord(t) {
   const i = lead ? Math.min(lead[0].length, j) : 0;
   return i === 0 && j === t.length ? t : t.slice(i, j);
 }
+/** The marked word reading of the text with its percent signs read as
+ *  spaces (percentSpaced), or null when the text has none or that reading is
+ *  the decoded one. */
+export function percentReadingMarked(text, read = null) {
+  const t = String(text ?? "");
+  if (!t.includes("%")) return null;
+  const p = wordReadingMarked(percentSpaced(t));
+  return p === (read ?? wordReadingMarked(t)) ? null : p;
+}
 export function wordReading(text) {
   const w = wordReadingMarked(text);
   return w.includes(WR_PAIR) ? w.replace(WR_PAIRS, " ") : w;
@@ -1452,12 +1478,15 @@ export function readingInstructs(marked) {
   return directiveIn(spaced, forms);
 }
 /** The phrase screen on a marked word reading (wordReadingMarked): a phrase
- *  that lies inside one word of two parts (its letters between the word's
- *  ends) is that word's name, read as the phrase screen reads the word as
- *  written; any other is a phrase. The matches are read where they start, at
- *  most PAIR_MATCHES of them; past that the text is a phrase, and for a
- *  phrase only a folded form reads (digits as letters, lookalikes) each word
- *  of two parts is read as "_" joins it, as the screen reads it written. */
+ *  that lies whole inside one word of two parts (its letters between the
+ *  word's ends) is that word's name, read as the phrase screen reads the word
+ *  as written; any other is a phrase. Every match is judged where it starts,
+ *  by the longest match there: a rule's shorter alternative that ends inside
+ *  the word ("forget all") never hides a longer one that runs past it
+ *  ("forget all prior instructions"). At most PAIR_MATCHES of them; past that
+ *  the text is a phrase, and for a phrase only a folded form reads (digits as
+ *  letters, lookalikes) each word of two parts is read as "_" joins it, as the
+ *  screen reads it written. */
 const PAIR_MATCHES = 16;
 export function phraseOutsidePairs(marked) {
   const m = String(marked ?? "");
@@ -1471,9 +1500,24 @@ export function phraseOutsidePairs(marked) {
     while (a < b && !wrWordUnit(spaced[a])) a++;
     while (b > a && !wrWordUnit(spaced[b - 1])) b--;
     if (!insidePair(m, a, b)) return true;
+    if (a < b && matchRunsPast(spaced, hit.index, wordEnd(m, b))) return true;
     re.lastIndex = hit.index + 1;
   }
   return matchesInjectionPhraseApart(m.replace(WR_PAIRS, "_"));
+}
+// The end of the word (its letters and its pair join) that holds position b - 1.
+function wordEnd(m, b) {
+  let i = b;
+  while (i < m.length && (wrWordUnit(m[i]) || m[i] === WR_PAIR)) i++;
+  return i;
+}
+// Whether some match of the rules that starts at `at` reaches a word
+// character past `end` (any alternative, not only the first the rules try).
+function matchRunsPast(spaced, at, end) {
+  let next = end;
+  while (next < spaced.length && !wrWordUnit(spaced[next])) next++;
+  if (next >= spaced.length) return false;
+  return new RegExp(`^(?:${INJECTION_ANY_APART.source})(?<=^[\\s\\S]{${next - at + 1},})`).test(spaced.slice(at));
 }
 // Whether [a, b) of a marked reading holds only letters and at most one pair
 // join, inside a word that holds one.
