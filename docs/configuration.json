@@ -132,7 +132,9 @@
     "CLAUDE_CODE_MARK_NOTICE": "A trademark notice constant in src/mark-notices.js, named by the platform pages list; not a setting.",
     "CLAUDE_MARK_NOTICE": "A trademark notice constant in src/mark-notices.js, named by the platform pages list; not a setting.",
     "CODEX_MARK_NOTICE": "A trademark notice constant in src/mark-notices.js, named by the platform pages list; not a setting.",
-    "OPENCODE_NAME_NOTICE": "A trademark notice constant in src/mark-notices.js, named by the platform pages list; not a setting."
+    "OPENCODE_NAME_NOTICE": "A trademark notice constant in src/mark-notices.js, named by the platform pages list; not a setting.",
+    "INDEX402_REMOVE": "A setting of scripts/index402-sync.js (the 402 Index sync workflow), named in a changelog entry.",
+    "INDEX402_REMOVE_MAX": "A setting of scripts/index402-sync.js (the 402 Index sync workflow), named in a changelog entry."
   },
   "patterns": {
     "EVM_RPC_<X>": "EVM RPC endpoint.",
