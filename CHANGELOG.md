@@ -9,6 +9,20 @@ Older releases, v2.11.0 and earlier, are in
 
 ## Unreleased
 
+### 2026-12-14 (Refused payments say why; the router tries the next seller)
+API:
+- A Solana payment refused before any facilitator is asked, because its
+  transaction names a fee payer this server does not offer, now answers with
+  `reason: fee_payer_not_offered`, `retry: rebuild-payment` and a sentence
+  saying nothing was charged, instead of reading as a payment that matched no
+  requirement.
+- Route-and-execute tries the next seller after a seller refuses a paid Base
+  request and the chain shows the authorization expired unused, also when the
+  RPC node asked lacks the block the read is pinned to: that read is asked
+  again at the same block inside the same wait, where it used to end the
+  request with a 502. Unset `AGENT402_BASE_RPC` now reads the server's keyed
+  Base lane when it has one, else Base's public endpoint as before.
+
 ### 2026-12-14 (Payment networks follow the facilitators)
 Operations:
 - A payment network now follows what its facilitators confirm while the server
