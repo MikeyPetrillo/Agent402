@@ -8,9 +8,12 @@
 //     none of it). It is the same header the speech tools already send on
 //     audio (src/ai-voice.js AI_VOICE_HEADER), so a reader checks one name;
 //   - the field `aiGenerated: true` on a JSON object answer, except on the
-//     `/v1` wire routes, whose body is a provider's published format (chat
-//     completions, Messages, embeddings and the like) and carries the header
-//     only;
+//     `/v1` wire routes (WIRE_PATH below), whose body is a provider's
+//     published format (chat completions, Messages, Responses, Gemini,
+//     embeddings, rerank, images, audio, video, the judgment wires) and
+//     carries the header only. Every other `/v1` route answers our own JSON
+//     (the report products: report, tables, meta) and carries the field like
+//     any other answer;
 //   - a byte answer (an image, audio, video) also gets the header in its own
 //     headers;
 //   - the generated file itself carries the mark where its format has a
@@ -35,8 +38,19 @@ export const AI_GENERATED_HEADER = AI_VOICE_HEADER; // "X-AI-Generated"
 export const AI_GENERATED_FIELD = "aiGenerated";
 
 const isPlain = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+/** The `/v1` paths whose body is a provider's published wire format, named
+ *  one by one (a tier segment first where the gateway has tiers): the chat,
+ *  Messages, Responses and Gemini wires, embeddings, rerank, the images,
+ *  audio and video wires, the model list and the judgment wires (/v1/judge
+ *  is the Jev wire, /v1/decisions OpenAI's). A `/v1` path not named here is
+ *  our own JSON. scripts/test-ai-generated.js holds every model-backed `/v1`
+ *  route in the catalog to one side: a wire here or a report product. */
+export const WIRE_PATH = /^\/v1\/(?:(?:nano|auto|pro|premium|metered|grounded)\/)?(?:chat\/completions|messages|responses|gemini|embeddings|rerank|models|judge|judge\/long-context|decisions|images\/[a-z-]+|audio\/[a-z-]+|videos\/[a-z-]+)$/;
 /** A route whose JSON body is a provider's wire format: header only. */
-export function isWireRoute(route) { return /^(GET|POST|PUT|DELETE|PATCH)?\s*\/v1(\/|$)/.test(String(route || "")); }
+export function isWireRoute(route) {
+  const m = /^(?:(?:GET|POST|PUT|DELETE|PATCH)\s+)?(\/\S*)$/.exec(String(route || "").trim());
+  return Boolean(m && WIRE_PATH.test(m[1]));
+}
 
 /** `answer` with the mark: the field on a JSON object (not on a wire route),
  *  the header on a byte answer; anything else (a stream writer, a list, a

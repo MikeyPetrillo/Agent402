@@ -122,7 +122,22 @@ ok(G.AI_GENERATED_HEADER === AI_VOICE_HEADER && G.AI_GENERATED_HEADER === "X-AI-
   ok(G.withAiGenerated(chat, { wire: true }) === chat, "a /v1 wire answer keeps the provider's body as it is (header only)");
   const sse = { __sse: () => {} };
   ok(G.withAiGenerated(sse) === sse && G.withAiGenerated(null) === null && Array.isArray(G.withAiGenerated([1])), "a stream writer, null and a list pass through");
-  ok(G.isWireRoute("POST /v1/chat/completions") && !G.isWireRoute("POST /api/answer"), "wire routes are the /v1 ones");
+  ok(G.isWireRoute("POST /v1/chat/completions") && !G.isWireRoute("POST /api/answer"), "a provider wire route is a wire route; an /api route is not");
+  {
+    // The provider wires keep their body; a /v1 report product is our own
+    // JSON and carries the field like any other answer.
+    const wires = ["POST /v1/chat/completions", "POST /v1/pro/chat/completions", "POST /v1/metered/messages", "POST /v1/responses", "POST /v1/nano/gemini", "POST /v1/embeddings", "POST /v1/rerank", "POST /v1/images/generations", "POST /v1/images/fast", "POST /v1/pro/images/edits", "POST /v1/audio/speech", "POST /v1/pro/audio/transcriptions", "POST /v1/videos/generations", "POST /v1/videos/clip", "POST /v1/judge", "POST /v1/judge/long-context", "POST /v1/decisions"];
+    const reports = ["POST /v1/contractor-report", "POST /v1/research", "POST /v1/research/pro", "POST /v1/dossier/max", "POST /v1/fund", "POST /v1/domain-audit/pro", "POST /v1/recall-report", "POST /v1/insider-report", "POST /v1/token-risk", "POST /v1/token-brief", "POST /v1/ticker-pack", "POST /v1/filing-report", "POST /v1/linkedin-article"];
+    ok(wires.every((r) => G.isWireRoute(r)), `every provider wire route is a wire route (${wires.filter((r) => !G.isWireRoute(r)).join(", ") || "all"})`);
+    ok(reports.every((r) => !G.isWireRoute(r)), `no report product route is a wire route (${reports.filter((r) => G.isWireRoute(r)).join(", ") || "none"})`);
+    const rep = { slug: "zr", route: "POST /v1/contractor-report", modelBacked: true, handler: async () => ({ report: "r", tables: [], meta: {} }), discovery: { output: { example: { report: "r" } } } };
+    const wireDef = { slug: "zw", route: "POST /v1/chat/completions", modelBacked: true, handler: async () => ({ id: "c", object: "chat.completion", choices: [] }), discovery: { output: { example: { id: "c", object: "chat.completion", choices: [] } } } };
+    G.markAiGenerated([rep, wireDef]);
+    const repOut = await rep.handler({});
+    const wireOut = await wireDef.handler({});
+    ok(repOut.aiGenerated === true && rep.discovery.output.example.aiGenerated === true, "a /v1 report product's answer and example carry aiGenerated");
+    ok(JSON.stringify(wireOut) === JSON.stringify({ id: "c", object: "chat.completion", choices: [] }) && !("aiGenerated" in wireDef.discovery.output.example), "control: a provider wire's answer and example are byte-identical (header only)");
+  }
   const def = { slug: "zz", route: "POST /api/zz", modelBacked: true, handler: async () => ({ a: 1 }), discovery: { output: { example: { a: 1 } } } };
   def.handler.__budget = 5;
   G.markAiGenerated([def]);
@@ -149,7 +164,7 @@ ok(G.AI_GENERATED_HEADER === AI_VOICE_HEADER && G.AI_GENERATED_HEADER === "X-AI-
   ok(hit > 0 && send > 0, "every success form of the route binder sets it: a cache hit, and before bytes, a stream and JSON");
 }
 {
-  const srv = await bootServer({ stores: "ai-generated", env: { FREE_MODE: "true", NODE_ENV: "test", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off", TEMPO_API_KEY: "", MPP_SECRET_KEY: "", OPENROUTER_API_KEY: "sk-or-test-never-used", OPENAI_API_KEY: "sk-test-never-used" } });
+  const srv = await bootServer({ stores: "ai-generated", env: { FREE_MODE: "true", NODE_ENV: "test", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off", TEMPO_API_KEY: "", MPP_SECRET_KEY: "", OPENROUTER_API_KEY: "sk-or-test-never-used", OPENAI_API_KEY: "sk-test-never-used", CONTRACTOR_REPORT: "on" } });
   try {
     const pricing = await (await fetch(`${srv.url}/api/pricing`)).json();
     const rows = (pricing.tools || pricing.endpoints || []).filter((r) => r && typeof r === "object");
@@ -159,6 +174,22 @@ ok(G.AI_GENERATED_HEADER === AI_VOICE_HEADER && G.AI_GENERATED_HEADER === "X-AI-
     ok(unmarked.length === 0, `every model-backed row is marked aiGenerated (unmarked: ${unmarked.slice(0, 12).join(", ") || "none"})`);
     const stray = rows.filter((r) => r.modelBacked !== true && r.aiGenerated === true).map((r) => r.slug);
     ok(stray.length === 0, `no deterministic tool is marked (${stray.join(", ") || "none"})`);
+    // Every model-backed /v1 route is one side or the other: a provider wire
+    // (header only) or a report product (the field too). A new /v1 route that
+    // is neither fails here until it is named.
+    const { REPORT_TIERS } = await import("../src/report-tiers.js");
+    const v1 = mb.filter((r) => String(r.path || "").startsWith("/v1/"));
+    const unnamed = v1.filter((r) => !G.isWireRoute(`${r.method} ${r.path}`) && !Object.hasOwn(REPORT_TIERS, r.slug)).map((r) => `${r.slug} ${r.path}`);
+    const both = v1.filter((r) => G.isWireRoute(`${r.method} ${r.path}`) && Object.hasOwn(REPORT_TIERS, r.slug)).map((r) => r.slug);
+    ok(v1.length >= 30 && unnamed.length === 0 && both.length === 0, `every model-backed /v1 route is a provider wire or a report product (${v1.length} routes; unnamed: ${unnamed.join(", ") || "none"}; both: ${both.join(", ") || "none"})`);
+    const reportRows = v1.filter((r) => Object.hasOwn(REPORT_TIERS, r.slug));
+    const oa = await (await fetch(`${srv.url}/openapi.json`)).json();
+    const propsOf = (r) => oa.paths?.[r.path]?.[String(r.method).toLowerCase()]?.responses?.["200"]?.content?.["application/json"]?.schema?.properties || null;
+    const reportNoField = reportRows.filter((r) => !propsOf(r)?.aiGenerated).map((r) => r.slug);
+    ok(reportRows.length >= 10 && reportNoField.length === 0, `every listed report product's published answer carries aiGenerated (${reportRows.length} reports; without it: ${reportNoField.join(", ") || "none"})`);
+    const wireRows = v1.filter((r) => G.isWireRoute(`${r.method} ${r.path}`) && propsOf(r));
+    const wireField = wireRows.filter((r) => propsOf(r).aiGenerated).map((r) => r.slug);
+    ok(wireRows.length >= 5 && wireField.length === 0, `control: no provider wire's published answer carries it (${wireRows.length} wires read; with it: ${wireField.join(", ") || "none"})`);
   } finally { await srv.stop(); }
 }
 
