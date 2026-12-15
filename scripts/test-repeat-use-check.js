@@ -11,7 +11,7 @@
 //     the buy step, a page job that installs nothing, the fixed issue title.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
-import { degradedPaths, checkPlan, planTotalUsd, verdictOf, installRunCap, exitCodeFor, RUN_MAX_USD_DEFAULT, CHAT_BUY_MAX_USD, BODY_OVERRIDES } from "./repeat-use-check.js";
+import { degradedPaths, checkPlan, planTotalUsd, verdictOf, retryWaitSeconds, RETRY_WAIT_MIN_S, RETRY_WAIT_MAX_S, installRunCap, exitCodeFor, RUN_MAX_USD_DEFAULT, CHAT_BUY_MAX_USD, BODY_OVERRIDES } from "./repeat-use-check.js";
 import { mkdtempSync, writeFileSync, chmodSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -87,6 +87,15 @@ ok(!verdictOf({ status: 402, settled: false, body: {}, example: e1, slug: "x" })
 ok(!verdictOf({ status: 503, settled: false, body: {}, example: e1, slug: "x" }).ok, "an error status is a failure");
 ok(!verdictOf({ status: 200, settled: false, body: { a: [2] }, example: e1, slug: "x" }).ok, "a 200 without a settlement receipt is a failure");
 ok(/degraded/.test(verdictOf({ status: 200, settled: true, body: { a: [] }, example: e1, slug: "x" }).why || ""), "a degraded answer is a failure");
+// A 503 with Retry-After (onchain-sql-v2's unread column types, never
+// charged) reads as a refused call it retried, not as a degraded answer.
+const refusedV = verdictOf({ status: 503, settled: false, body: { error: "x", reason: "column_types_unread" }, example: e1, slug: "x", retryAfter: "5", retried: true });
+ok(!refusedV.ok && refusedV.refused === true && /^refused 503 with Retry-After again after a retry \(column_types_unread\)$/.test(refusedV.why) && !/degraded/.test(refusedV.why), `a 503 with Retry-After reads refused, retried (${refusedV.why})`);
+const plain503 = verdictOf({ status: 503, settled: false, body: {}, example: e1, slug: "x" });
+ok(!plain503.ok && plain503.why === "status 503" && !plain503.refused, "control: a 503 with no Retry-After reads as its status");
+ok(retryWaitSeconds("5") === RETRY_WAIT_MIN_S && retryWaitSeconds("20") === 20 && retryWaitSeconds("3600") === RETRY_WAIT_MAX_S && retryWaitSeconds(null) === RETRY_WAIT_MIN_S && retryWaitSeconds("soon") === RETRY_WAIT_MIN_S, "the retry waits the answer's Retry-After, held between its bounds");
+const src = readFileSync(new URL("./repeat-use-check.js", import.meta.url), "utf8");
+ok(/retryAfter = r\.headers\.get\("retry-after"\)/.test(src) && /setTimeout\(res, retryWaitSeconds\(retryAfter\) \* 1000\)/.test(src) && /verdictOf\(\{ status, settled, body, example: b\.example, slug: b\.slug, retryAfter, retried \}\)/.test(src), "the buy loop reads Retry-After, waits it before the retry and hands it to the verdict");
 
 // ---------------------------------------------------------------- the workflow
 const wf = readFileSync(new URL("../.github/workflows/repeat-use-check.yml", import.meta.url), "utf8");
