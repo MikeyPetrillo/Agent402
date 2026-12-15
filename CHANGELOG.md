@@ -9,17 +9,34 @@ Older releases, v2.11.0 and earlier, are in
 
 ## v2.28.5 - 2026-12-15
 
-### 2026-12-15 (Memory and Cursor pages)
+### 2026-12-15 (Memory and Grok Build pages)
 Site:
 - /memory lists the memory tools with their prices, how to call them over HTTP
   and MCP (`memory.read`, `memory.write`), whose namespace a call reads, and
   how long keys and audit entries are kept.
-- /integrations/cursor gives the hosted connector's mcp.json entry, and the
-  agent402-mcp package entry that pays wallet-only tools from your own wallet.
+- /integrations/grok-build (Grok Build, formerly Cursor) gives the hosted
+  connector's mcp.json entry, and the agent402-mcp package entry that pays
+  wallet-only tools from your own wallet; /integrations/cursor redirects to
+  it.
 API:
 - When an answer booked as charged after it was sent cannot be kept as charged
   for a replay, its earlier copy is dropped, so a retry with the same payment is
   not served from it while the charge is also refunded.
+
+### 2026-12-15 (Job results and replays)
+API:
+- Job result reads hold one copy per job, keep each caller to a share of the
+  read budget, and cut off a reader that stops taking its answer; a credits
+  job's result file sends only the bytes a range asks for.
+- A long job reserves memory for its result only once its payment is verified.
+- A replayed large answer is never served from an earlier uncharged copy after
+  a restart.
+Agents:
+- A stored connector task result stays readable by the previous build during a
+  deploy.
+Operations:
+- Dependencies: marked 18.4.2, posthog-node 6.10.0, jimp 2.3.1, railway
+  3.23.1, write-excel-file 4.1.17.
 
 ### 2026-12-15 (Report answers marked AI-generated)
 Reports:
