@@ -38,6 +38,7 @@ import { STT_TIERS, MAX_AUDIO_BYTES as STT_MAX_AUDIO_BYTES, TRANSCRIBE_LONG_RUN_
 import { speechAdditions, tierAllows } from "./tools/llm-gateway-kit.js";
 import { CSV_ANSWER_MAX_BYTES } from "./tools/kit.js";
 import { returningWalletEnabled, WALLET_HINT_HEADER, WALLET_PROOF_HEADER } from "./returning-wallet.js";
+import { firstCallAllowanceEnabled } from "./first-call-allowance.js";
 import { BOARD_REFRESH_MS } from "./refresh-cadence.js";
 import { tempoGasSponsorConfig, chargeSponsorAccount } from "./tempo-charge-sponsor.js";
 import { settleFirstCopyOn, SETTLE_FIRST_MARK, SETTLE_FIRST_HISTORY_2026_11_22 } from "./settle-first-copy.js";
@@ -101,6 +102,59 @@ const WEBHOOK_PER_WALLET = priceWebhookMaxPerRegistrant();
 // The Onramp link route is registered only while its own key is set (server.js).
 const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
+  {
+    date: "2026-12-14",
+    title: "Alerts page and buyer paths",
+    items: [
+      "Site: /alerts lists the alert tools this server sells (a tool's price changing, a coin crossing a level while coin alerts are offered, a policy field on a site changing), each with its catalog price, what it watches, how long it lasts and its free cancel route, and shows how to check a delivery's signature.",
+      "Site: /pricing and /how-to-pay list each way one payment covers many calls that is on (prepaid credits while they are sold, MPP sessions, x402 payment channels, Circle Gateway batched settlement), beside the Permit2 approval on the model gateway, each linked to its guide.",
+      "Site: /start names the npm server's Solana key, `SOLANA_AGENT_KEY`, while the 402 offers Solana.",
+      "Site: /memory redirects to the guide to durable memory for agents, and the signed receipts guide shows the `agent402-receipt-verify` commands that check a receipt offline.",
+      "Agents: The featured tools in /llms.txt and in the connector's server.describe start with the weather (current conditions and the many-site risk brief), and /llms.txt lists the seller path (/sell and the tollbooth), the payee screen and the spend statement.",
+      "Docs: A wiki Weather page covers the weather tools, and the wiki home lists the per-chain, Lightning, sessions, credits, card, model provider and audit report pages.",
+    ],
+  },
+  {
+    date: "2026-12-14",
+    title: "Pay over Tempo",
+    // The /tempo page is served while the MPP tempo method is on (src/tempo-page.js).
+    shownWhen: () => !!mppMethodsSummary().tempo,
+    items: [
+      "Site: On a server that offers the MPP `tempo` method, /tempo shows how to pay our tools in stablecoins on Tempo: the routes it is withheld on, the first routes to try at their catalog prices, an mppx client, what happens when a call fails and, while MPP sessions are on, the session option. The sitemap, the /llms.txt chain list and /start link it; with the method off it is not served.",
+    ],
+  },
+  {
+    date: "2026-12-14",
+    title: "Lightning in the chain list",
+    shownWhen: lightningAnyEnabled,
+    items: [
+      "Agents: On a server that turns a Lightning wire on, the /llms.txt chain list names Lightning and links /lightning.",
+    ],
+  },
+  {
+    date: "2026-12-14",
+    title: "The free first call on /start and /pricing",
+    shownWhen: firstCallAllowanceEnabled,
+    items: [
+      "Site: On a server that sets `FIRST_CALL_ALLOWANCE=on`, /start, /pricing and /how-to-pay say which tools a wallet's first EVM x402 call takes free and at what price cap, read from the allowance.",
+    ],
+  },
+  {
+    date: "2026-12-14",
+    title: "The returning-wallet price, named",
+    shownWhen: returningWalletEnabled,
+    items: [
+      "Site: On a server that sets `RETURNING_WALLET_PRICE=on`, /pricing, /how-to-pay and the /llms.txt access line say that a returning wallet proven in `X-Agent402-Wallet` is quoted under list, with the percentage and the bar read from the settings.",
+    ],
+  },
+  {
+    date: "2026-12-14",
+    title: "Paying by card in Claude, in the docs",
+    shownWhen: creditsConnectorOn,
+    items: [
+      "Docs: On a server with `CREDITS_SALES=on` and `MCP_OAUTH=on`, the README, the MCP Connector and Credits wiki pages and the agent402-mcp README say how to pay by card in Claude: add /mcp/credits and sign in with the email a credits key was issued to.",
+    ],
+  },
   {
     date: "2026-12-14",
     title: "Facilitator keys by host",

@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (14 scripts, one process each)
+# @step 1: Offline suites (15 scripts, one process each)
 # /api/skill-packs.json shape (what stdio agent402-mcp consumes at startup)
 t node scripts/test-skill-packs-json.js
 # /api/stats envelope (M2M economy counters — rail breakdown, revenue proof, tools floor)
@@ -27,6 +27,8 @@ t node scripts/test-tool-lines.js
 t node scripts/test-no-key-on-command-line.js
 # /weather lists every weather kit tool, prices and requests read from the catalog, with the source credit (offline)
 t node scripts/test-weather-page.js
+# /tempo and /alerts read their switches, /pricing, /start and /how-to-pay name the many-calls ways and the wallet prices only while on, prices from the catalog (boots FREE_MODE)
+t node scripts/test-buyer-path-pages.js
 # Explainers, guides, /crawler, /contribute and /markets keep to a prose word budget under their count before the trim (boots FREE_MODE)
 t node scripts/test-explainer-page-words.js
 # Every tool category is a CATEGORIES key (breadcrumb + category page), decide included (offline + booted)

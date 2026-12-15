@@ -39,6 +39,7 @@ import { creditsKeyCommand } from "./start-page.js";
 import { awsPresence, AWS_BILL_HEADING } from "./aws-presence.js";
 import { AWS_MARK_NOTICE } from "./mark-notices.js";
 import { lightningFacts, lightningWireRows, lightningSnippets, lightningClaimSnippet } from "./lightning-pay-copy.js";
+import { manyCallsOptions, returningWalletLine, firstCallLine } from "./buyer-offers-copy.js";
 
 const NUM_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen"];
 const words = (n) => NUM_WORDS[n] || String(n);
@@ -50,6 +51,7 @@ const TOC = [
   ["#x402", "x402: a stablecoin from a wallet"],
   ["#mpp", "MPP: Tempo, EVM and card"],
   ["#lightning", "Lightning: bitcoin, paid first"],
+  ["#many", "Many calls on one payment"],
   ["#aws", "On your AWS bill"],
   ["#free", "Free with proof-of-work"],
   ["#mcp", "From an MCP host"],
@@ -297,6 +299,14 @@ ${section("credits", `
 curl -H "Authorization: Bearer a402_YOUR_KEY" ${baseUrl}/api/credits/balance`)}
   ${p(`The gate authorizes before the handler runs (the balance must cover the route's list price), holds that amount, and debits it only on a final 200; a 4xx or 5xx on credits releases the hold. The ${code("X-Credits-Balance")} header on every answer carries what is left; a refused call answers 402 with the balance, nothing debited. Credits never expire. ${CREDITS_INACTIVE_SENTENCE}`)}
   ${p(`Credits are refused on the identity-bound routes (memory, usage, attest, feedback), where the signed payer address is the identity; those take a wallet. The buyer SDK sends the key for you: pass it as ${code("creditsKey")} to ${code("new Agent402()")} and every wallet-only call carries the header.`)}
+`)}
+
+${section("many", `
+  ${eyebrow(`${num()} / MANY CALLS`)}
+  ${h2("Many calls on one payment.")}
+  ${p("An x402 exact payment is one signature and one settlement per call. At volume, one of these covers many calls, and each charges only the answers that succeed:")}
+  ${table(["way", "how it works", "more"], manyCallsOptions({ credits: creditsOn }).map((r) => row([`<th scope="row" style="text-align:left;font-weight:700;padding:var(--sp-3) var(--sp-4h);color:var(--ink);">${esc(r.title)}</th>`, td(esc(r.text)), td(link(r.href, r.label))])).join(""))}
+  ${[firstCallLine(catalog), returningWalletLine()].filter(Boolean).map((line) => p(esc(line))).join("\n  ")}
 `)}
 
 ${aws ? section("aws", `

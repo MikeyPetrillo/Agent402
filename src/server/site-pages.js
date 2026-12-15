@@ -62,6 +62,8 @@ import { rasterizeSvg } from "../tools/render.js";
 import { repoTraffic, transparencyPage } from "../transparency.js";
 import { trustPage } from "../trust-page.js";
 import { weatherPage, WEATHER_PATH } from "../weather-page.js";
+import { TEMPO_PAGE_PATH, tempoPage } from "../tempo-page.js";
+import { ALERTS_PAGE_PATH, alertsPage } from "../alerts-page.js";
 import { whatIsMppPage } from "../what-is-mpp.js";
 import { whatIsX402Page } from "../what-is-x402.js";
 import { x402101Page } from "../x402-101.js";
@@ -94,6 +96,14 @@ app.get("/how-to-pay", (_req, res) => htmlCache(res, 300, 900).send(howToPayPage
 app.get("/speech", (_req, res) => htmlCache(res, 300, 900).send(speechPage(BASE_URL, CATALOG)));
 // The weather tools; prices and the served tools from the live catalog.
 app.get(WEATHER_PATH, (_req, res) => htmlCache(res, 300, 900).send(weatherPage(BASE_URL, CATALOG)));
+// Paying over Tempo: while the MPP tempo method is off the page is null and
+// the request goes on to the unknown-path answer (src/tempo-page.js).
+app.get(TEMPO_PAGE_PATH, (_req, res, next) => { const html = tempoPage(BASE_URL, CATALOG); return html ? htmlCache(res, 300, 900).send(html) : next(); });
+// The alert tools on one page; a tool not listed here has no row, and with
+// none listed the request goes on to the unknown-path answer (src/alerts-page.js).
+app.get(ALERTS_PAGE_PATH, (_req, res, next) => { const html = alertsPage(BASE_URL, CATALOG); return html ? htmlCache(res, 300, 900).send(html) : next(); });
+// /memory has no page of its own: the guide to durable memory for agents is it.
+app.get("/memory", (_req, res) => res.redirect(301, "/guides/durable-memory-for-agents"));
 // The category page: Agentic Finance - the moniker the whole surface
 // positions under; DefinedTerm + Article + FAQPage structured data.
 app.get("/agentic-finance", (_req, res) => htmlCache(res, 300, 900).send(agenticFinancePage(BASE_URL)));

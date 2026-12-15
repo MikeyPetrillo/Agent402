@@ -27,6 +27,13 @@ import { HUMAN_PRODUCTS, humanCheckoutEnabled } from "./human-checkout.js";
 import { cardReportPriceRange } from "./report-tiers.js";
 import { BASE_NO_GAS_PLAIN } from "./base-no-gas.js";
 import { WALLET_NEW_COMMAND, RECEIPTS_COMMAND } from "./get-a-wallet.js";
+// The other chains and the first free call on the wallet path, each only while
+// its switch is on: Solana while the offer names it (publicNetworks), Tempo
+// while its MPP method is on (mppMethodsSummary), the first call while the
+// allowance is on (src/buyer-offers-copy.js).
+import { publicNetworks } from "./public-networks.js";
+import { mppMethodsSummary } from "./mpp-offers.js";
+import { firstCallLine } from "./buyer-offers-copy.js";
 import { buyUsdcHtml } from "./onramp-offer.js";
 import { CHAIN_PAGES } from "./market-page.js";
 import { qrSvg } from "./qr-svg.js";
@@ -279,6 +286,14 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
     credits ? `<li><strong>Credits by ${creditsPayShort()}.</strong> Prepaid credits at <a href="/credits" ${A}>/credits</a>: ${viaCredits ? "the connector above pays from your balance after an email sign-in, and " : ""}a credits key pays for most paid tools with no wallet.</li>` : "",
   ].filter(Boolean).join("\n        ");
 
+  // Solana, Tempo and the first free call, each only while its switch is on.
+  const tempoRail = mppMethodsSummary().tempo;
+  const firstCall = firstCallLine(catalog);
+  const otherWalletLines = [
+    firstCall ? `<p class="ml-measure" ${P} data-st-first-call>${esc(firstCall)}</p>` : "",
+    publicNetworks().includes("solana") ? `<p class="ml-measure" ${P} data-st-solana><strong>Holding USDC on Solana?</strong> Put a new Solana wallet's secret key in the npm server's ${code("env")} block as ${code("SOLANA_AGENT_KEY")}, in place of the setup command: it pays in USDC on Solana. More: <a href="/solana" ${A}>Solana</a>.</p>` : "",
+    tempoRail ? `<p class="ml-measure" ${P} data-st-tempo><strong>Holding ${esc(tempoRail.currencies.map((c) => c.label).join(" or "))} on Tempo?</strong> Pay over MPP from a script with the ${code("mppx")} client: <a href="/tempo" ${A}>pay over Tempo</a>.</p>` : "",
+  ].filter(Boolean).join("\n      ");
   // The one-time Buy USDC line, only while its route is on (src/onramp-offer.js).
   const buyLine = buyUsdcHtml({ link: (href, label) => `<a href="${esc(href)}" ${A}>${esc(label)}</a>` });
   const walletSection = `<section id="fund" style="margin-bottom:var(--sp-5);">
@@ -299,6 +314,7 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
       ${walletCards}
       </div>
       <p class="ml-measure" ${P}>${esc(BASE_NO_GAS_PLAIN)}</p>
+      ${otherWalletLines}
       <h3 id="${LOCAL_WALLET_ID}" style="font-size:var(--fs-lg);font-weight:600;margin:var(--sp-5) 0 var(--sp-2);color:var(--ink);">Pay other x402 sellers from the same wallet</h3>
       <p class="ml-measure" ${P}>${esc(defaultPayerParagraph({ credits }))}</p>
       <p class="ml-measure" ${P}>Every payment is logged on your computer, and this lists them. ${code(TELEMETRY_OPT_OUT)} turns off the anonymous install id.</p>

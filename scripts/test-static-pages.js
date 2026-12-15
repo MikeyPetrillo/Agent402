@@ -65,6 +65,7 @@ const PAGES = [
   { path: "/docs",         titleSubstr: "Docs" },
   { path: "/x402-test",    titleSubstr: "Test your x402 client" },
   { path: "/weather",     titleSubstr: "Weather tools" },
+  { path: "/alerts",      titleSubstr: "Alerts by webhook" },
   { path: "/markets",     titleSubstr: "market data" },
   { path: "/security",    titleSubstr: "Security" },
   { path: "/trust",       titleSubstr: "Trust" },
@@ -487,7 +488,7 @@ try {
 // digest page redirect. /compare is a page of its own again (it answers 200,
 // checked in scripts/test-crawl-signals.js) and still stays off the footer.
 // The agent row still links SKILL.md and webhooks.
-const MOVED = { "/use-cases": "/docs#examples", "/badges": "/docs#badges", "/community": "/integrations", "/shop": "/tools", "/digest": "/docs" };
+const MOVED = { "/use-cases": "/docs#examples", "/badges": "/docs#badges", "/community": "/integrations", "/shop": "/tools", "/digest": "/docs", "/memory": "/guides/durable-memory-for-agents" };
 {
   for (const p of ["/", "/pricing", "/docs"]) {
     const html = await (await fetch(`${BASE}${p}`)).text();

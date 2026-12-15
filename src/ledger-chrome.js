@@ -1278,6 +1278,7 @@ function navPanels() {
       ["/tools/category/llm", "LLM gateway", "chat · messages · metered · images"],
       ["/weather", "Weather", "forecasts · history · site risk"],
       ["/speech", "Speech and transcription", "text-to-speech · audio to text"],
+      ["/alerts", "Alerts", "a signed POST when it changes"],
       ["/markets", "Market data", "quotes · funding · on-chain"],
       ["/tools/category/crypto", "Crypto, DeFi and Solana", "perps · yields · token risk"],
       ["/playground", "Playground", "try free · PoW"],
@@ -1350,11 +1351,11 @@ const PANEL_HTML = { marketplace: () => panelHtml("marketplace"), sell: () => pa
 // breadcrumb read the same map. A path outside every section is top level
 // (/pricing, /company, the legal pages): it lights its own link, if any.
 const SECTION_RULES = [
-  ["tools", /^\/(tools|skills)(\/|$)/, ["/playground", "/sdk-playground", "/weather", "/speech", "/markets", "/free-tools"]],
+  ["tools", /^\/(tools|skills)(\/|$)/, ["/playground", "/sdk-playground", "/weather", "/speech", "/alerts", "/markets", "/free-tools"]],
   ["reports", /^\/(reports|monitors)(\/|$)/, []],
   ["marketplace", /^\/marketplace(\/|$)/, ["/mpp-marketplace", "/leaderboard", "/revenue"]],
   ["sell", /^\/(sell|tollbooth|contribute)(\/|$)/, []],
-  ["docs", /^\/(docs|integrations|guides|learn|blog|changelog|aws)(\/|$)/, ["/start", "/quickstart", "/how-to-pay", "/101", "/what-is-x402", "/what-is-mpp", "/agentic-finance", "/glossary", "/proof", "/x402-test", "/workflows", "/recipes", "/faq"]],
+  ["docs", /^\/(docs|integrations|guides|learn|blog|changelog|aws)(\/|$)/, ["/start", "/quickstart", "/how-to-pay", "/101", "/what-is-x402", "/what-is-mpp", "/agentic-finance", "/glossary", "/proof", "/x402-test", "/workflows", "/recipes", "/faq", "/tempo"]],
   ["decide", /^\/decide(\/|$)/, []],
 ];
 /** The section a path belongs to ("tools", "reports", "marketplace", "sell",
