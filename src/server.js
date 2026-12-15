@@ -1322,7 +1322,7 @@ import { withBudgetCeiling } from "./upstream-deadline.js";
 import { settleBreakerOtherLane } from "./gateway-settle-breaker.js";
 import { PAID_QUOTE_TRUST_MINUTES } from "./paid-quote-trust.js";
 import { createTempoPushDebts, startTempoHeldClaimSweep, tempoLedgerPayerPending, whenTempoLedgerPayerKnown } from "./tempo-push-debts.js";
-import { refundLedgerBackend, recordRefundOwed, claimRefundForSend, markRefundPaid, releaseStuckSend, refundByEvidence, refundsByTransaction, refundByEvidenceFresh, voidOwedOnClaim, voidOwedOnResend, noteResendAnswerSent, voidOwedForServe, reopenHeldClaim, renoteVoidRefund, renoteOwedRefund, promoteOwedToHangup, restateOwedAsHandlerFailure, receiptProvesCharge, listRefunds, refundAlarmStatus, overdueLightningEvidence, lightningPastClaim, markRefundUnclaimed, reopenUnclaimedRefund, refundTotals, refundsCreatedBetween, refundLedgerFlush, owedRowsCreatedBy } from "./refund-ledger.js";
+import { refundLedgerBackend, recordRefundOwed, claimRefundForSend, markRefundPaid, releaseStuckSend, refundByEvidence, refundsByTransaction, refundByEvidenceFresh, voidOwedOnClaim, voidOwedOnResend, noteResendAnswerSent, voidOwedForServe, reopenHeldClaim, renoteVoidRefund, owePartOfVoid, renoteOwedRefund, promoteOwedToHangup, restateOwedAsHandlerFailure, receiptProvesCharge, listRefunds, refundAlarmStatus, overdueLightningEvidence, lightningPastClaim, markRefundUnclaimed, reopenUnclaimedRefund, refundTotals, refundsCreatedBetween, refundLedgerFlush, owedRowsCreatedBy } from "./refund-ledger.js";
 import { recordRefundOwedVerdict } from "./refund-ledger.js";
 import { refundsOwedWord } from "./refunds-owed-word.js";
 import { lastReportCutoff, unclaimedReportWordShared } from "./refund-dormancy.js";
@@ -11773,7 +11773,7 @@ if (!FREE_MODE) {
   // at least this route's price" before a single relay call. Without them
   // createTempoGate refuses to mount (fail closed).
   tempoPushDebts = createTempoPushDebts({
-    recordOwed: recordRefundOwed, voidOnClaim: voidOwedOnClaim, voidForServe: voidOwedForServe, reopenHeld: reopenHeldClaim, renoteVoid: renoteVoidRefund, renoteOwed: renoteOwedRefund, promoteToHangup: promoteOwedToHangup, restateHandlerFailure: restateOwedAsHandlerFailure, refundByEvidence,
+    recordOwed: recordRefundOwed, voidOnClaim: voidOwedOnClaim, voidForServe: voidOwedForServe, reopenHeld: reopenHeldClaim, renoteVoid: renoteVoidRefund, owePart: owePartOfVoid, renoteOwed: renoteOwedRefund, promoteToHangup: promoteOwedToHangup, restateHandlerFailure: restateOwedAsHandlerFailure, refundByEvidence,
     recordChargedFailure,
     // A late-landing sweep books from a stored request, which says whether it was synthetic.
     isSynthetic: (req) => (typeof req?.__lateWatchSynthetic === "boolean" ? req.__lateWatchSynthetic : isSyntheticRequest(req)),
@@ -13093,17 +13093,26 @@ app.use((req, res, next) => {
           });
           // A Tempo push transfer booked as owed when its first request was
           // refused on input is now claimed and served: void that debt.
-          if (req.tempoSettled) tempoPushDebts?.served(req, res);
+          const pushServed = req.tempoSettled ? tempoPushDebts?.served(req, res) : null;
           // A stream our own time limit cut after its 200 (src/stream-cap-cut.js)
           // on a rail whose amount was fixed before the run: the part it did
           // not deliver is owed back, one row a settlement. Credits, upto and
-          // channel calls already took only the delivered usage.
+          // channel calls already took only the delivered usage. Booked after
+          // the push claim's void, which would otherwise void it too; a push
+          // transfer that already holds a row (the served claim's) is owed on
+          // that row instead (undeliveredPart), since evidence is unique.
           const capOwedUsd = rail === "usdc" && !mppSessionCallOf(req) ? streamCapCutOwedUsd(req, priceUsd) : 0;
           if (capOwedUsd > 0) {
-            whenVerdict(recordRefundOwed({
+            const capNote = streamCapCutNote(req);
+            const already = () => console.warn(`[stream-cap-cut] ${def.slug}: the undelivered part ($${capOwedUsd}) was already on the books for this settlement`);
+            void Promise.resolve(pushServed).catch(() => false).then(() => whenVerdict(recordRefundOwed({
               slug: def.slug, network, payer, priceUsd: capOwedUsd, tx: settleTx, httpStatus: 200, synthetic,
-              wire: wireFor(), requestId: req.debtKey, note: streamCapCutNote(req),
-            }), (created) => { if (!created) console.warn(`[stream-cap-cut] ${def.slug}: the undelivered part ($${capOwedUsd}) was already on the books for this settlement`); });
+              wire: wireFor(), requestId: req.debtKey, note: capNote,
+            }), (created) => {
+              if (created) return;
+              if (!req.tempoSettled || !tempoPushHashOf(req)) return already();
+              void Promise.resolve(tempoPushDebts?.undeliveredPart(req, { priceUsd: capOwedUsd, note: capNote })).catch(() => false).then((owed) => { if (owed !== true) already(); });
+            }));
           }
         });
       } else if (outcome.via === "undelivered") {

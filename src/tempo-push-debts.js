@@ -66,7 +66,7 @@ export const PUSH_HANDLER_FAILED_AFTER_CLAIM_NOTE = "claimed on retry, then the 
 // moved. It is recorded as 502 (the claim failed on our side of the relay).
 export const PUSH_FINALIZE_FAILURE_STATUS = 502;
 
-export function createTempoPushDebts({ recordOwed, voidOnClaim, voidForServe = null, reopenHeld = () => false, renoteVoid = () => false, renoteOwed, refundByEvidence, promoteToHangup = () => false, restateHandlerFailure = () => false, recordChargedFailure, isSynthetic = () => false, slugOf = () => "unknown" }) {
+export function createTempoPushDebts({ recordOwed, voidOnClaim, voidForServe = null, reopenHeld = () => false, renoteVoid = () => false, owePart = () => false, renoteOwed, refundByEvidence, promoteToHangup = () => false, restateHandlerFailure = () => false, recordChargedFailure, isSynthetic = () => false, slugOf = () => "unknown" }) {
   // The note a held claim leaves on a claimable row (the void appends
   // PUSH_CLAIMED_NOTE to it); reopenHeld matches it exactly.
   const heldNoteOf = (from) => `${from}; ${PUSH_CLAIMED_NOTE}`;
@@ -163,6 +163,22 @@ export function createTempoPushDebts({ recordOwed, voidOnClaim, voidForServe = n
         if (row && (row.status === "sending" || row.status === "paid")) console.error(`[mpp-tempo] REFUNDED-AND-SERVED: push transfer ${hash} was claimed and served while its debt was already ${row.status}; review refund #${row.id}`);
       }
       return voided;
+    },
+    /** After served(): the served answer was partial (a stream this server's
+     *  own time limit cut, src/stream-cap-cut.js), and the transfer already
+     *  holds a row (its earlier debt, voided by the claim that served), so the
+     *  part not delivered cannot be booked as a row of its own. That row is
+     *  owed again at `priceUsd` instead, once, and only while it reads as a
+     *  served claim. A row that is owed or being refunded already returns the
+     *  whole charge; a transfer with no row books its own (recordRefundOwed). */
+    async undeliveredPart(req, { priceUsd, note } = {}) {
+      const hash = Object.hasOwn(req, "mppTempoPushHash") ? req.mppTempoPushHash : null;
+      if (!req.tempoSettled || typeof hash !== "string" || !hash || !(Number(priceUsd) > 0)) return false;
+      const row = refundByEvidence(hash);
+      if (!row || row.status !== "void") return false;
+      const servedClaim = row.note === PUSH_CLAIMED_NOTE || HELD_NOTES.some((h) => row.note === `${h}; ${PUSH_SERVED_NOTE}`);
+      if (!servedClaim) return false;
+      return (await owePart(hash, { from: row.note, priceUsd: Number(priceUsd), note })) === true;
     },
   };
 }
