@@ -76,7 +76,7 @@ let synthetic = false;
 let failNext = null;
 let validateNext = null;
 const debts = createTempoPushDebts({
-  recordOwed: ledger.recordRefundOwed, voidOnClaim: ledger.voidOwedOnClaim, voidForServe: ledger.voidOwedForServe, reopenHeld: ledger.reopenHeldClaim, renoteVoid: ledger.renoteVoidRefund, renoteOwed: ledger.renoteOwedRefund, promoteToHangup: ledger.promoteOwedToHangup, restateHandlerFailure: ledger.restateOwedAsHandlerFailure, refundByEvidence: ledger.refundByEvidence,
+  recordOwed: ledger.recordRefundOwed, voidOnClaim: ledger.voidOwedOnClaim, voidForServe: ledger.voidOwedForServe, reopenHeld: ledger.reopenHeldClaim, renoteVoid: ledger.renoteVoidRefund, owePart: ledger.owePartOfVoid, renoteOwed: ledger.renoteOwedRefund, promoteToHangup: ledger.promoteOwedToHangup, restateHandlerFailure: ledger.restateOwedAsHandlerFailure, refundByEvidence: ledger.refundByEvidence,
   recordChargedFailure: (slug, status) => failures.push({ slug, status }),
   isSynthetic: () => synthetic,
   slugOf: () => "paid-tool",
@@ -370,6 +370,37 @@ const rowsFor = (hash) => ledger.listRefunds({ status: "all", limit: 1000 }).fil
   ok(ledger.claimRefundForSend(row.id, "refund-run") === true, "...which a refund send can claim");
 }
 
+// A served push claim whose answer was partial (a stream this server's own time
+// limit cut, src/stream-cap-cut.js): the transfer already holds the served
+// claim's row and evidence is unique, so the part not delivered cannot be a
+// row of its own. It is owed on that row instead, exactly once.
+{
+  const h = hashFor(33);
+  const cred = pushCred(h);
+  await post(cred, {});
+  const r = await post(cred, { text: "fixed" });
+  ok(r.status === 200 && rowsFor(h).length === 1 && rowsFor(h)[0].status === "void" && rowsFor(h)[0].note.endsWith(PUSH_SERVED_NOTE), "setup: a push refused on input, then held and served");
+  const req = { tempoSettled: true, mppTempoPushHash: h };
+  const note = "stream cut at this server's time limit: the part not delivered";
+  ok(ledger.recordRefundOwed({ slug: "v1-chat", network: "tempo", payer: SENDER, priceUsd: 0.03, tx: h, httpStatus: 200, wire: "mpp-tempo", note }) === false && rowsFor(h).length === 1 && rowsFor(h)[0].status === "void", "the cut's own row cannot be booked: the transfer's evidence is taken (the collision)");
+  ok((await debts.undeliveredPart(req, { priceUsd: 0.03, note })) === true, "the undelivered part is owed on the served claim's row");
+  const [row] = rowsFor(h);
+  ok(rowsFor(h).length === 1 && row.status === "owed" && row.priceUsd === 0.03 && row.httpStatus === 200 && row.note === note, `one row, owed at the undelivered part, never the whole charge (${JSON.stringify(row)})`);
+  ok((await debts.undeliveredPart(req, { priceUsd: 0.03, note })) === false && (await debts.undeliveredPart(req, { priceUsd: 0.05, note })) === false && rowsFor(h).length === 1 && rowsFor(h)[0].priceUsd === 0.03, "a second booking changes nothing: owed exactly once");
+  ok((await debts.hungUp(h, "no ticket")) === false && (await debts.handlerFailed(h, 502)) === false && rowsFor(h)[0].priceUsd === 0.03 && rowsFor(h)[0].status === "owed", "a later disconnect or failure path leaves it as it is");
+  ok(ledger.claimRefundForSend(row.id, "refund-run") === true, "a refund send can claim it");
+  ok((await debts.undeliveredPart(req, { priceUsd: 0.03, note })) === false && rowsFor(h)[0].status === "sending", "once it is being sent, nothing more is booked");
+}
+// Controls: only a served claim's void row takes the part.
+{
+  ok((await debts.undeliveredPart({ tempoSettled: true, mppTempoPushHash: hashFor(34) }, { priceUsd: 0.03, note: "cut" })) === false && rowsFor(hashFor(34)).length === 0, "CONTROL: a transfer with no row is not booked here (its own row is, by recordRefundOwed)");
+  const h = hashFor(35);
+  await post(pushCred(h), {});
+  ok((await debts.undeliveredPart({ tempoSettled: true, mppTempoPushHash: h }, { priceUsd: 0.03, note: "cut" })) === false && rowsFor(h)[0].status === "owed" && rowsFor(h)[0].priceUsd === 0.05, "CONTROL: an owed row already repays the whole charge and is left as it is");
+  ok(ledger.voidOwedOnClaim(h, "reviewed: not owed") === true && (await debts.undeliveredPart({ tempoSettled: true, mppTempoPushHash: h }, { priceUsd: 0.03, note: "cut" })) === false && rowsFor(h)[0].status === "void", "CONTROL: a void row that is not a served claim (a reviewer's) is left as it is");
+  ok((await debts.undeliveredPart({ tempoSettled: false, mppTempoPushHash: hashFor(33) }, { priceUsd: 0.03, note: "cut" })) === false, "CONTROL: a request that did not settle a push books nothing here");
+}
+
 // Refused on input, then the corrected retry is claimed and the buyer hangs up
 // before the first byte. server.js's recordHangupDebt books a 499 on the same
 // hash; INSERT OR IGNORE kept the stale 400 "input refused" row, so the
@@ -494,7 +525,8 @@ const rowsFor = (hash) => ledger.listRefunds({ status: "all", limit: 1000 }).fil
   ok(/createTempoPushDebts\(\{[\s\S]{0,300}recordOwed: recordRefundOwed[\s\S]{0,300}recordChargedFailure/.test(src), "server.js builds the push-debt hooks on the refund ledger and the charged-failure tally");
   ok(/onPushNotClaimed: \(req, info\) => tempoPushDebts\.notClaimed/.test(src) && /onPushInputRefused: \(req, info\) => tempoPushDebts\.inputRefused/.test(src) && /pushClaimAllowed:/.test(src) && /pushRowOf: \(hash\) => refundByEvidence\(hash\)/.test(src), "server.js passes all four push hooks to the Tempo gate");
   ok(/countChargedFailuresGenuine = db\.prepare\("SELECT COUNT\(\*\) AS n FROM charged_failures WHERE status <> 402"\)/.test((await import("node:fs")).readFileSync(new URL("../src/stats.js", import.meta.url), "utf8")) && PUSH_FINALIZE_FAILURE_STATUS !== 402, "the genuine charged-failure count excludes only status 402, and a push finalize failure is not recorded as 402");
-  ok(/recordSale\(\{[\s\S]{0,2600}\}\);\s*\/\/[^\n]*\n\s*\/\/[^\n]*\n\s*if \(req\.tempoSettled\) tempoPushDebts\?\.served\(req, res\)/.test(src), "server.js voids a served push claim's debt right after booking the sale");
+  ok(/recordSale\(\{[\s\S]{0,2600}\}\);\s*\/\/[^\n]*\n\s*\/\/[^\n]*\n\s*const pushServed = req\.tempoSettled \? tempoPushDebts\?\.served\(req, res\) : null;/.test(src), "server.js voids a served push claim's debt right after booking the sale");
+  ok(/void Promise\.resolve\(pushServed\)[\s\S]{0,200}recordRefundOwed\([\s\S]{0,400}tempoPushDebts\?\.undeliveredPart\(req, \{ priceUsd: capOwedUsd, note: capNote \}\)/.test(src) && /owePart: owePartOfVoid/.test(src), "a stream cut's undelivered part is booked after that void, and on the served claim's row when the transfer already holds one");
   const hang = src.slice(src.indexOf("function recordHangupDebt("), src.indexOf("function recordHangupOutcome("));
   ok(/tx: req\.tempoSettled \? \(tempoPushHashOf\(req\) \|\|/.test(hang), "a push disconnect is keyed on the credential's (lowercased) hash, the evidence the input-refused row used");
   ok(/if \(!made && req\.tempoSettled && tempoPushHashOf\(req\) === row\.tx\) void tempoPushDebts\?\.hungUp\(row\.tx, hangupReason\)/.test(hang), "recordHangupDebt promotes an existing input-refused row instead of ignoring it (on the write's verdict)");
