@@ -213,7 +213,7 @@
         "server.describe",
         "weather.current"
       ],
-      "toolsDigest": "sha256:38d9290e54cd560c3845667c11a7777562c188071ad29b8961c15efb027af318"
+      "toolsDigest": "sha256:9200fa36621b24d013137572ce5f750c9e0ec4d4916c9c3d142720d5a2f84412"
     }
   }
 }
