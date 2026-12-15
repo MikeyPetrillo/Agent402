@@ -8,6 +8,10 @@
 // are taken at face value: a closed range or a text prefix leaves rows out, and so
 // does a parameter. A range open at one end, or one whose end reaches an integer
 // type's limits, infinity or NaN, is every row's range on a key and is not proven.
+// A quoted end is read as a number only as plain decimal text: any other spelling a
+// type's input reads (0x, 0o, 0b, digits joined by _, a bit string, a cast through a
+// type outside the plain list) is not proven, and so are a date or time type's own
+// limits (a year BC or past 9999, a Julian day, a bare time at 00:00 or 24:00).
 
 const VALUE_OPS = new Set(["+", "-", "*", "/", "||"]);
 const VALUE_FUNCTIONS = new Set(["now", "statement_timestamp", "transaction_timestamp", "lower", "upper", "btrim"]);
@@ -29,29 +33,55 @@ const INT4_EDGE = 2147483647;
 const INT2_EDGES = new Set([-32768, 32767]);
 const NUMBER_TEXT = /^\s*[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?\s*$/i;
 const NO_END = /^\s*[+-]?(?:inf(?:inity)?|nan)\s*$/i;
+// Text that starts like a number (after a sign) but is not plain decimal: a date, time or
+// interval, or another spelling of a number.
+const NUMBER_LEAD = /^\s*[+-]?\s*\.?\d/;
+// Another spelling of a number (0x, 0o, 0b, digits joined by _), or a negative year.
+const OTHER_SPELLING = /0[xob]|_|^\s*-\s*\d+\s*[-/.]/i;
+// A date or time type's own limits: an era before year 1, a year past 9999 (or any run
+// of five digits outside a fraction), a Julian day, a bare time at either end of the day.
+const DATE_LIMIT = /\d[\s,.]*b\.?\s*c\b|^\s*j\s*[+-]?\d|^\s*allballs\s*$/i;
+const ERA_WORD = /\bb\.?\s*c\b/i;
+const LONG_DIGITS = /\d{5,}/;
+const DAY_END = /^\s*(?:00|24)(?::?00){1,2}(?:\.0*)?\s*(?:z|utc|gmt|[+-][\d:]+)?\s*$/i;
+
+/** A quoted end's number: its value when plain decimal, NaN when it names no end or is
+ *  read another way at a limit or in another spelling, undefined for other text. */
+function textNumber(text) {
+  if (NO_END.test(text)) return NaN;
+  if (NUMBER_TEXT.test(text)) return Number(text);
+  if (DATE_LIMIT.test(text) || (ERA_WORD.test(text) && /\d/.test(text)) || DAY_END.test(text) || LONG_DIGITS.test(text.replace(/\.\d+/g, ""))) return NaN;
+  return NUMBER_LEAD.test(text) && OTHER_SPELLING.test(text) ? NaN : undefined;
+}
+const atEdge = (v) => typeof v === "number" && (!Number.isFinite(v) || Math.abs(v) >= INT4_EDGE || INT2_EDGES.has(v));
 
 /** A bound's number: a numeric constant, numeric text, plain arithmetic over them,
- *  NaN for text naming infinity or NaN, or undefined when it is not a number. */
+ *  NaN for an end that is not proven (infinity, NaN, a limit or a spelling read
+ *  another way), or undefined when it is not a number. */
 function numberOf(node) {
   const type = node && Object.keys(node)[0], n = node?.[type];
-  if (type === "TypeCast") return numberOf(n.arg);
+  if (type === "TypeCast") return plainType(n.typeName) ? numberOf(n.arg) : NaN;
   if (type === "A_Const") {
     if (n.ival) return n.ival.ival ?? 0;
     if (n.fval) return Number(n.fval.fval);
+    if (n.bsval) return NaN;
     const text = n.sval?.sval;
-    if (typeof text !== "string") return undefined;
-    if (NO_END.test(text)) return NaN;
-    return NUMBER_TEXT.test(text) ? Number(text) : undefined;
+    return typeof text === "string" ? textNumber(text) : undefined;
   }
+  // lower, upper and btrim (the one with a second argument trims any characters) rewrite their text.
+  if (type === "FuncCall") return COLUMN_FUNCTIONS.has(ownName(n.funcname)) ? NaN : undefined;
   if (type !== "A_Expr" || n.kind !== "AEXPR_OP") return undefined;
+  const op = ownName(n.name);
+  if (op === "||") return NaN;
   const a = n.lexpr ? numberOf(n.lexpr) : 0, b = numberOf(n.rexpr);
-  if (a === undefined || b === undefined) return undefined;
-  return { "+": a + b, "-": a - b, "*": a * b, "/": a / b }[ownName(n.name)];
+  if (Number.isNaN(a) || Number.isNaN(b)) return NaN;
+  if (a === undefined || b === undefined) return atEdge(a) || atEdge(b) ? NaN : undefined;
+  return { "+": a + b, "-": a - b, "*": a * b, "/": a / b }[op];
 }
 /** Does this bound reach an integer type's limits (or name no end at all)? */
 function reachesEnd(node) {
   const v = numberOf(node);
-  return v !== undefined && (!Number.isFinite(v) || Math.abs(v) >= INT4_EDGE || INT2_EDGES.has(v));
+  return Number.isNaN(v) || atEdge(v);
 }
 
 /** One value that no row decides: a constant, a parameter, or plain arithmetic over them. */
