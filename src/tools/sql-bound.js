@@ -74,7 +74,6 @@ function numberOf(node) {
   const op = ownName(n.name);
   if (op === "||") return NaN;
   const a = n.lexpr ? numberOf(n.lexpr) : 0, b = numberOf(n.rexpr);
-  if (Number.isNaN(a) || Number.isNaN(b)) return NaN;
   if (a === undefined || b === undefined) return atEdge(a) || atEdge(b) ? NaN : undefined;
   return { "+": a + b, "-": a - b, "*": a * b, "/": a / b }[op];
 }
