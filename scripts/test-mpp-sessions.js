@@ -27,6 +27,7 @@ import { sessionEnv, clientOn, makeBuyer, makeApp, createFakeTempo, TREASURY, SE
 import { waitUntil } from "./lib/wait-until.js";
 import { randomUUID } from "node:crypto";
 import { oursMs } from "./lib/ours-clock.js";
+import { pushAll } from "./lib/spread-safe.js";
 
 const SUITE_STORE = String(process.env.MPP_SESSION_SUITE_STORE || "memory");
 const { env, operatorKey } = sessionEnv(SUITE_STORE === "memory" ? { MPP_SESSION_STORE: "memory" } : {});
@@ -2005,9 +2006,10 @@ await test("the operator's low word reads its fee token, never the session curre
 // close requests before its books and walks them on a time budget.
 // ---------------------------------------------------------------------------
 // The marker room (src/mpp-sessions.js): a content call is accepted only
-// while its channel holds fewer than ACCEPT_MARKER_LIMIT live credit markers,
-// and a credit is refused past CREDIT_MARKER_CAP.
-const ACCEPT_MARKER_LIMIT = 896, CREDIT_MARKER_CAP = 1024;
+// while its channel's live credit markers plus its holds in flight are under
+// ACCEPT_MARKER_LIMIT (CREDIT_MARKER_CAP there), and a credit is refused past
+// CREDIT_MARKER_MAX (the cap plus the recharge slack).
+const ACCEPT_MARKER_LIMIT = 1024, CREDIT_MARKER_MAX = 1024 + 64;
 // A channel holding `n` live credit markers, as `n` give-backs in a day leave it.
 async function fillMarkers(st, id, n) {
   const exp = Date.now() + 86_400_000;
@@ -2075,7 +2077,7 @@ await test("a give-back the channel has no marker room for is the capacity outco
   const p = s.buyer.pay(`${s.app.base}/api/slowfail`);
   await waitUntil(async () => (await f.store.holds.list()).length === 1, { deadlineMs: 15_000 });
   const [h] = await f.store.holds.list();
-  await fillMarkers(f.store, id, CREDIT_MARKER_CAP);
+  await fillMarkers(f.store, id, CREDIT_MARKER_MAX);
   f.faults.creditSteps = 0;
   assert.equal((await p).res.status, 500);
   await waitUntil(() => s.refused.length === 1, { deadlineMs: 15_000 });
@@ -2094,7 +2096,7 @@ await test("a give-back the channel has no marker room for is the capacity outco
   const b = await s2.buyer.pay(`${s2.app.base}/api/ok`);
   const id2 = b.payload.channelId.toLowerCase();
   await waitUntil(async () => (await s2.store.holds.list()).length === 0, { deadlineMs: 15_000 });
-  await fillMarkers(s2.store, id2, CREDIT_MARKER_CAP);
+  await fillMarkers(s2.store, id2, CREDIT_MARKER_MAX);
   const stale = `stale-${randomUUID()}`;
   await s2.store.holds.add(stale, { channel: id2, amount: String(U(0.01)), at: Date.now() - 5_000, owner: "a-process-gone", leaseUntil: 0 });
   const owed = [];
@@ -2217,7 +2219,7 @@ await test("a sweep answers close requests before its books, and walks the books
   for (let i = 0; i < 20 && order.length < ids.length; i++) {
     events.length = 0;
     await sessions.runMppSessionSweep({ log: () => {} });
-    order.push(...seen());
+    pushAll(order, seen());
   }
   assert.deepEqual(order.slice(0, ids.length), ids, "every hold reached once, in order, across passes");
   sessions.__setMppSessionSweepBudgetForTests(null);
@@ -2252,6 +2254,151 @@ await test("a stale acceptance record whose hold lies past any one page of the h
   assert.deepEqual((await s.store.accepts.list()).map((r) => r.id).sort(), [...running].sort(), "every running call's record stays");
   for (const rid of running) { await s.store.holds.remove(rid); await s.store.accepts.remove(rid); }
   await s.app.close();
+});
+
+await test("holds in flight count against the channel's give-back room in the acceptance's own step: concurrent calls past it are refused, and every one accepted is given back", async () => {
+  const s = await scene({ app: { slowMs: 1500 } });
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = a.payload.channelId.toLowerCase();
+  await waitUntil(async () => (await s.store.holds.list()).length === 0, { deadlineMs: 15_000 });
+  assert.deepEqual(Object.keys((await channelOf(s, id)).a402Held || {}), [], "a kept 200 gave its room back");
+  await fillMarkers(s.store, id, ACCEPT_MARKER_LIMIT - 4);
+  // Ten vouchers in order, each sent once the one before was decided at the gate.
+  const challenge = s.buyer.sessionChallengeOf(await fetch(`${s.app.base}/api/slowfail`));
+  const sent = [];
+  for (let i = 0; i < 10; i++) {
+    const credential = await s.buyer.method.createCredential({ challenge, context: {} });
+    const runs = s.app.served.length;
+    let done = false;
+    const p = s.buyer.send(`${s.app.base}/api/slowfail`, credential).then(async (r) => { await r.arrayBuffer(); done = true; return r.status; });
+    sent.push(p);
+    await waitUntil(() => s.app.served.length > runs || done, { deadlineMs: 15_000 });
+  }
+  const statuses = await Promise.all(sent);
+  assert.equal(statuses.filter((x) => x === 500).length, 4, `exactly the room's four ran (${statuses})`);
+  assert.equal(statuses.filter((x) => x === 402).length, 6, "the rest were refused before acceptance");
+  await waitUntil(async () => (await s.store.holds.list()).length === 0, { deadlineMs: 15_000 });
+  const ch = await channelOf(s, id);
+  assert.deepEqual(s.refused, [], "no give-back read capacity: nothing owed");
+  assert.equal(Object.values(ch.a402GiveBacks || {}).filter((g) => g.outcome === "credited").length, 4, "all four given back");
+  assert.equal(ch.spent, U(0.01), "only the kept call stays charged");
+  assert.deepEqual(Object.keys(ch.a402Held || {}), [], "every hold's room was traded for its marker");
+  assert.equal(sessions.mppSessionStatus().status, "ok");
+  await s.app.close();
+});
+
+await test("a hold-in-flight entry a stopped process left is recounted by the sweep, so the channel is never held short of room; a running call's entry stays", async () => {
+  const s = await scene({ envOver: { MPP_SESSION_HOLD_STALE_SECONDS: "1", MPP_SESSION_SETTLE_MIN_USD: "5" } });
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = a.payload.channelId.toLowerCase();
+  await waitUntil(async () => (await s.store.holds.list()).length === 0, { deadlineMs: 15_000 });
+  await fillMarkers(s.store, id, ACCEPT_MARKER_LIMIT - 2);
+  const ghost = `ghost-${randomUUID()}`, live = `live-${randomUUID()}`;
+  const old = Date.now() - 5_000;
+  await s.store.update(id, (cur) => ({ op: "set", value: { ...cur, a402Held: { [ghost]: old, [live]: old } }, result: true }));
+  await s.store.holds.add(live, { channel: id, amount: "10000", at: old, owner: "a-live-process", leaseUntil: Date.now() + 3_600_000 });
+  const before = await s.buyer.pay(`${s.app.base}/api/ok`);
+  assert.equal(before.res.status, 402, "no room while the stopped call's entry stands");
+  await sessions.runMppSessionSweep({ log: () => {} });
+  assert.deepEqual(Object.keys((await channelOf(s, id)).a402Held || {}), [live], "the ended call's entry left; the running call's stayed");
+  const after = await s.buyer.pay(`${s.app.base}/api/ok`);
+  assert.equal(after.res.status, 200, "room again");
+  await waitUntil(async () => (await s.store.holds.list()).length === 1, { deadlineMs: 15_000 });
+  assert.deepEqual(Object.keys((await channelOf(s, id)).a402Held || {}), [live]);
+  await s.store.holds.remove(live);
+  await s.app.close();
+});
+
+await test("the sweep supervises every open channel, the open list read in full a page at a time", async () => {
+  const s = await scene();
+  for (let i = 0; i < 5; i++) { const b = makeBuyer(s.chain); const r = await b.pay(`${s.app.base}/api/ok`); assert.equal(r.res.status, 200); }
+  await s.buyer.pay(`${s.app.base}/api/ok`);
+  sessions.__setMppSessionSweepPageForTests(2);
+  const pass = await sessions.runMppSessionSweep({ log: () => {} });
+  sessions.__setMppSessionSweepPageForTests(null);
+  assert.equal(pass.supervised, 6, "past the first page");
+  await s.app.close();
+});
+
+await test("a 200 whose credit the store did not answer after a sweep took its hold: the hold stays, marked served, and the sweep decides it as served", async () => {
+  const f = stepFaultStore(freshStore());
+  const s = await scene({ store: f.store, envOver: { MPP_SESSION_HOLD_STALE_SECONDS: "1", MPP_SESSION_SETTLE_MIN_USD: "5" }, app: { slowMs: 4000 } });
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = a.payload.channelId.toLowerCase();
+  await waitUntil(async () => (await f.store.holds.list()).length === 0, { deadlineMs: 15_000 });
+  f.faults.blockRenew = true;
+  const slow = s.buyer.pay(`${s.app.base}/api/slow`);
+  await waitUntil(async () => (await f.store.holds.list()).length === 1, { deadlineMs: 15_000 });
+  const [h] = await f.store.holds.list();
+  await new Promise((r) => setTimeout(r, 1600));
+  f.faults.failChannel = true;
+  let pass = await sessions.runMppSessionSweep({ log: () => {} });
+  assert.equal(pass.holdsLeft, 1, "the sweep's credit went unanswered: left");
+  f.faults.blockRenew = false;
+  assert.equal((await slow).res.status, 200, "the call was still running and ends 200");
+  await waitUntil(async () => Boolean((await f.store.holds.get(h.id))?.served), { deadlineMs: 20_000 });
+  assert.deepEqual((await f.store.holds.list()).map((x) => x.id), [h.id], "unknown is never final: the hold stays");
+  f.faults.failChannel = false;
+  assert.equal((await channelOf(s, id)).spent, U(0.02));
+  pass = await sessions.runMppSessionSweep({ log: () => {}, onCreditRefused: () => assert.fail("a served call is never owed") });
+  const ch = await channelOf(s, id);
+  assert.equal(ch.a402GiveBacks[h.id].outcome, "credited", "decided as the 200 would: credited...");
+  assert.equal(ch.spent, U(0.02), "...then charged again: the served call is charged once");
+  assert.deepEqual(await f.store.holds.list(), []);
+  await sessions.runMppSessionSweep({ log: () => {}, now: Date.now() + 26 * 3_600_000, onCreditRefused: () => assert.fail("never owed") });
+  assert.equal((await channelOf(s, id)).spent, U(0.02));
+  assert.deepEqual(s.refused, []);
+  await s.app.close();
+});
+
+await test("a give-back the sweep decides from the channel's entry alone settles that entry, so it can age out", async () => {
+  const s = await scene({ envOver: { MPP_SESSION_HOLD_STALE_SECONDS: "1", MPP_SESSION_SETTLE_MIN_USD: "5" } });
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = a.payload.channelId.toLowerCase();
+  await waitUntil(async () => (await s.store.holds.list()).length === 0, { deadlineMs: 15_000 });
+  const callId = `decided-${randomUUID()}`;
+  assert.equal(await sessions.creditMppSessionCall({ channelId: id, callId, amountAtomic: U(0.01) }), "credited");
+  assert.ok(!((await channelOf(s, id)).a402GiveBacks[callId].settledAt > 0));
+  const twoDays = Date.now() - 2 * 86_400_000;
+  await s.store.holds.add(callId, { channel: id, amount: String(U(0.01)), at: twoDays, acceptedAt: twoDays, owner: "a-process-gone", leaseUntil: 0 });
+  await sessions.runMppSessionSweep({ log: () => {} });
+  assert.deepEqual(await s.store.holds.list(), []);
+  assert.ok((await channelOf(s, id)).a402GiveBacks[callId].settledAt > 0, "settled");
+  assert.equal((await channelOf(s, id)).spent, U(0.01), "credited once");
+  await s.app.close();
+});
+
+await test(`the store (${SUITE_STORE}): a list is read in id order a page at a time, each page bounded by the page`, async () => {
+  const st = freshStore();
+  const ids = Array.from({ length: 7 }, () => `pg-${randomUUID()}`);
+  for (const id of ids) await st.holds.add(id, { at: 1 });
+  const read = [];
+  let after = "";
+  for (;;) { const page = await st.holds.list({ limit: 3, after }); assert.ok(page.length <= 3); for (const r of page) read.push(r.id); if (page.length < 3) break; after = page[page.length - 1].id; }
+  const mine = read.filter((x) => ids.includes(x));
+  assert.deepEqual(mine, [...ids].sort(), "every id once, in order");
+  await st.holds.remove(ids[3]);
+  assert.ok(!(await st.holds.list()).some((r) => r.id === ids[3]), "a removed id leaves the pages");
+  if (SUITE_STORE === "redis") {
+    const { getSharedRedisClient } = await import("../src/shared-limit.js");
+    const real = await getSharedRedisClient();
+    const calls = [];
+    const spy = new Proxy(real, { get(t, p) { const v = Reflect.get(t, p, t); if (typeof v !== "function") return v; return (...args) => { calls.push(String(p)); return v.apply(t, args); }; } });
+    const prefix = `a402-mpps-suite-${process.pid}-page-${++seq}:`;
+    const spied = createSessionStore({ mode: "redis", prefix, getClient: async () => spy });
+    for (const id of ids) await spied.holds.add(id, { at: 1 });
+    calls.length = 0;
+    const page = await spied.holds.list({ limit: 2, after: "" });
+    assert.equal(page.length, 2);
+    assert.ok(!calls.some((c) => /hgetall|hkeys|hvals|hscan/i.test(c)), `a page never reads the whole hash (${calls})`);
+    // An index lost (or written before it existed) is rebuilt from the hash once.
+    await real.del(`${prefix}holds:ix`);
+    assert.deepEqual((await spied.holds.list()).map((r) => r.id), [...ids].sort());
+    for (const id of ids) await spied.holds.remove(id);
+    assert.deepEqual(await spied.holds.list(), []);
+  }
+  for (const id of ids) await st.holds.remove(id);
 });
 
 await test("source guard: a hold leaves the books only through decideHold (or a 200's own atomic take)", async () => {
