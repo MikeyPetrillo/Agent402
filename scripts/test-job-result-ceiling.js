@@ -817,15 +817,16 @@ for (const r of ups) r();
     const firstParse = longest;
     const again = spy(() => m2.getMeta(big.taskId));
     ok(legacy?.status === "completed" && firstParse >= 8 * MB && again?.status === "completed" && longest < 64 * 1024 && readdirSync(mdir).includes(`${big.taskId}.meta`), `a record with no state file is read whole once (${firstParse} characters), and gains one: the next read parses ${longest}`);
-    // A state file older than its record (a write cut between the two): not read.
+    // A state file older than its record (a write cut between the two), even
+    // one that names the record's size: not read.
     const recFile = join(mdir, `${big.taskId}.json`);
-    const rec = JSON.parse(readFileSync(recFile, "utf8"));
-    rec.statusMessage = "rewritten";
-    writeFileSync(recFile, JSON.stringify(rec), { mode: 0o600 });
+    const text = readFileSync(recFile, "utf8");
+    const same = text.replace('"slug":"v1-videos"', '"slug":"v1-videox"'); // the same size
+    writeFileSync(recFile, same, { mode: 0o600 });
     const past = new Date(Date.now() - 60_000);
     utimesSync(join(mdir, `${big.taskId}.meta`), past, past);
     const rb0 = m2.metaStats().rebuilds;
-    ok(m2.getMeta(big.taskId)?.statusMessage === "rewritten" && m2.metaStats().rebuilds === rb0 + 1, "a state file older than its record is not read: the record is, and its state rewritten");
+    ok(same.length === text.length && m2.getMeta(big.taskId)?.slug === "v1-videox" && m2.metaStats().rebuilds === rb0 + 1, "a state file older than its record is not read, even at the record's size: the record is, and its state rewritten");
     // A state file that names another size of record: not read.
     const metaFile = join(mdir, `${big.taskId}.meta`);
     const mf = JSON.parse(readFileSync(metaFile, "utf8"));
