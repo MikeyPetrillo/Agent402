@@ -106,6 +106,20 @@ const tagsOf = (s) => [...s.matchAll(/\[(\d{1,3})\]/g)].map((m) => Number(m[1]))
   ok(d.added === 0, "control: a bare year is never carried");
   d = run(`Growth was 12 percent [1].\n\nIt grew 12 percent again.`);
   ok(d.added === 0, "control: a two-digit count with no sign is never carried");
+  // A figure is matched in a source as a whole number, never inside a longer one.
+  {
+    const only = (text) => (prose) => densifyCitations(prose, (n) => (n === 1 ? text : null), 1);
+    let e = only("The survey ran in 2015 and again in 2016.")(`Margins rose 15% [1].\n\nMargins rose 15% again.`);
+    ok(e.added === 0, `"15%" is not carried to a source that holds only "2015" (${JSON.stringify(e.prose)})`);
+    e = only("Shipments of 1,234 units.")(`They paid $234 each [1].\n\nThey paid $234 again.`);
+    ok(e.added === 0, `"$234" is not carried to a source that holds only "1,234"`);
+    e = only("Revenue was $15.5 million.")(`Revenue was $15 million [1].\n\nIt was $15 million again.`);
+    ok(e.added === 0, `"$15" is not carried to a source that holds only "$15.5"`);
+    e = only("Margins rose 15% in 2015.")(`Margins rose 15% [1].\n\nMargins rose 15% again.`);
+    ok(e.added === 1, `control: a source that holds 15% as its own figure takes the citation (${JSON.stringify(e.prose)})`);
+    e = only("Shipments of 1,234 units.")(`Shipments of 1,234 units [1].\n\nThey shipped 1234 units again.`);
+    ok(e.added === 1, `control: 1,234 and 1234 are one figure (${JSON.stringify(e.prose)})`);
+  }
   d = run(`Units: 4,200 [3].\n\nThe v4,200 build shipped.`);
   ok(d.added === 0, "control: digits glued to a word are not a figure");
 

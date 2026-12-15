@@ -57,6 +57,21 @@ const wordCount = (b) => b.replace(TAG_RE, " ").split(/\s+/).filter((w) => /[\p{
 const FIGURE_RE = /(?<![\p{L}\p{N}_.$])\$?\d[\d,]*(?:\.\d+)?%?(?![\p{L}\p{N}_])/gu;
 const norm = (t) => String(t || "").replace(/[,\s]/g, "").toLowerCase();
 const figureKey = (f) => norm(f).replace(/^\$/, "").replace(/%$/, "").replace(/\.$/, "");
+// A source as figures are matched in it: thousands commas dropped, case
+// folded, every other character kept, so a figure is read whole: "15" is
+// not found inside "2015" or "15.5", nor "234" inside "1,234".
+const figureHay = (t) => String(t || "").replace(/(?<=\d),(?=\d{3}(?!\d))/g, "").toLowerCase();
+/** Does `hay` (figureHay) hold the figure key `f` as a whole number? */
+export function holdsFigure(hay, f) {
+  if (!hay || !f) return false;
+  for (let i = hay.indexOf(f); i >= 0; i = hay.indexOf(f, i + 1)) {
+    const before = hay[i - 1] || "", after = hay.slice(i + f.length, i + f.length + 2);
+    if (/[\d.]/.test(before) && !(before === "." && !/\d/.test(hay[i - 2] || ""))) continue;
+    if (/^\d/.test(after) || /^[.,]\d/.test(after)) continue;
+    return true;
+  }
+  return false;
+}
 function figuresOf(sentence) {
   const out = [];
   for (const m of sentence.replace(TAG_RE, " ").matchAll(FIGURE_RE)) {
@@ -118,7 +133,7 @@ function densify(prose, sourceText, sourceCount) {
     return texts.get(n);
   };
   const normed = new Map();
-  const srcNorm = (n) => { if (!normed.has(n)) normed.set(n, srcText(n) == null ? null : norm(srcText(n))); return normed.get(n); };
+  const srcNorm = (n) => { if (!normed.has(n)) normed.set(n, srcText(n) == null ? null : figureHay(srcText(n))); return normed.get(n); };
   const flat = new Map();
   const srcFlat = (n) => { if (!flat.has(n)) flat.set(n, srcText(n) == null ? null : flatText(srcText(n))); return flat.get(n); };
 
@@ -167,7 +182,7 @@ function densify(prose, sourceText, sourceCount) {
       for (const f of figuresOf(s)) {
         for (const n of [...(citedFor.get(f) || [])].sort((a, c) => a - c)) {
           const hay = n >= 1 && n <= count ? srcNorm(n) : null;
-          if (hay && hay.includes(f)) tags.add(n);
+          if (hay && holdsFigure(hay, f)) tags.add(n);
         }
       }
       for (const q of quotesOf(s)) {
