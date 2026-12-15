@@ -119,6 +119,8 @@ const ENTRIES = [
       "API: Job result reads hold one copy per job, keep each caller to a share of the read budget, and cut off a reader that stops taking its answer; a credits job's result file sends only the bytes a range asks for.",
       "API: A long job reserves memory for its result only once its payment is verified.",
       "API: A replayed large answer is never served from an earlier uncharged copy after a restart.",
+      "API: Reads of large job results are shared fairly across networks, and a reader must keep taking its answer at a steady pace (at least 64 KiB/s after 30 seconds) or it is cut off; a reader cut off or dropping a poll loses that grace for 10 minutes, and a client cut off once still gets its result on a good link.",
+      "API: Long jobs and connector tasks started together never reserve more result memory than the server allows; one past the limit is refused with Retry-After before it runs, and nothing is charged.",
       "Agents: A stored connector task result stays readable by the previous build during a deploy.",
       "Operations: Dependencies: marked 18.4.2, posthog-node 6.10.0, jimp 2.3.1, railway 3.23.1, write-excel-file 4.1.17.",
     ],
