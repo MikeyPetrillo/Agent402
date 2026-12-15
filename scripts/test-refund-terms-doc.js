@@ -49,7 +49,7 @@ ok(sale.rules.credits.onSale === true && sale.rules.credits.refundOnRequest?.url
   const at = server.indexOf('app.post("/api/credits/refund"');
   ok(at > 0 && /if \(!creditsHoldersServed\(\)\) return next\(\);/.test(server.slice(at, at + 200)) && /refundOnRequest: served/.test(src("src/refund-terms-doc.js")), "and the route answers while a key sold is served (on sale, or winding down), the switch the document reads");
 }
-ok(doc.rules.credits.debitedOnlyOnFinal200 === true && /debited only on a 200/.test(serverSource()), "credits: debited only on a final 200, as the pricing surface says");
+ok(doc.rules.credits.debitedOnlyOnFinal200 === true && /debited only on \$\{SUCCESS_ANSWER\}/.test(serverSource()), "credits: debited only on a successful answer, as the pricing surface says");
 
 // ---- families, held to the refund run's own constants ----
 {

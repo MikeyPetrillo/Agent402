@@ -22,6 +22,7 @@ import { mppSessionOfferPublic, mppSessionsConfigured, MPP_SESSIONS_GUIDE_SLUG }
 import { batchOfferPublic } from "./batch-settlement.js";
 import { gatewayOfferPublic } from "./gateway-nanopayments.js";
 import { RAILS } from "./rails.js";
+import { SUCCESS_ANSWER } from "./chargeable-answer.js";
 
 const listOr = (xs) => (xs.length <= 1 ? xs.join("") : xs.length === 2 ? `${xs[0]} or ${xs[1]}` : `${xs.slice(0, -1).join(", ")} or ${xs.at(-1)}`);
 const listAnd = (xs) => (xs.length <= 1 ? xs.join("") : xs.length === 2 ? `${xs[0]} and ${xs[1]}` : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
@@ -50,14 +51,14 @@ export function returningWalletLine() {
  *  { key, title, text, href, label }. A row whose offer is off is left out. */
 export function manyCallsOptions({ credits = creditsSalesEnabled() } = {}) {
   const rows = [];
-  if (credits) rows.push({ key: "credits", title: "Prepaid credits", text: `One key, bought by ${creditsPayShort()}, pays each call from one balance with no signature per call, debited only on a final 200.`, href: "/credits", label: "Credits" });
+  if (credits) rows.push({ key: "credits", title: "Prepaid credits", text: `One key, bought by ${creditsPayShort()}, pays each call from one balance with no signature per call, debited only on ${SUCCESS_ANSWER}.`, href: "/credits", label: "Credits" });
   const s = mppSessionOfferPublic();
-  if (s) rows.push({ key: "mpp-session", title: "MPP sessions on Tempo", text: `One deposit in ${listOr(s.currencies)} on Tempo opens a payment channel; each later call sends a signed voucher, counted only when it answers 200.`, href: mppSessionsConfigured() ? `/guides/${MPP_SESSIONS_GUIDE_SLUG}` : "/docs/Sessions-and-Channels", label: "MPP sessions" });
+  if (s) rows.push({ key: "mpp-session", title: "MPP sessions on Tempo", text: `One deposit in ${listOr(s.currencies)} on Tempo opens a payment channel; each later call sends a signed voucher, counted only on ${SUCCESS_ANSWER}.`, href: mppSessionsConfigured() ? `/guides/${MPP_SESSIONS_GUIDE_SLUG}` : "/docs/Sessions-and-Channels", label: "MPP sessions" });
   const ch = batchOfferPublic();
   if (ch) {
     const hours = Math.round(ch.idleRefundSeconds / 3600);
     const idle = hours >= 1 ? `${hours} hour${hours === 1 ? "" : "s"}` : `${ch.idleRefundSeconds} seconds`;
-    rows.push({ key: "x402-channel", title: "x402 payment channels", text: `On ${listAnd(chainNames(ch.networks)) || "the chains its 402 names"}, one USDC deposit into a channel, then a signed cumulative voucher per call, charged only on a final 200; an idle channel's unused deposit is refunded after ${idle}.`, href: "/docs/Sessions-and-Channels", label: "Sessions and channels" });
+    rows.push({ key: "x402-channel", title: "x402 payment channels", text: `On ${listAnd(chainNames(ch.networks)) || "the chains its 402 names"}, one USDC deposit into a channel, then a signed cumulative voucher per call, charged only on ${SUCCESS_ANSWER}; an idle channel's unused deposit is refunded after ${idle}.`, href: "/docs/Sessions-and-Channels", label: "Sessions and channels" });
   }
   const gw = gatewayOfferPublic();
   if (gw) rows.push({ key: "gateway", title: "Batched settlement through Circle Gateway", text: `On ${listAnd(chainNames(Object.keys(gw.networks))) || "the chains its 402 names"}, after one USDC deposit into Circle Gateway, each call is a signature against that balance, with no gas per call.`, href: "/docs/Circle-Gateway", label: "Circle Gateway" });

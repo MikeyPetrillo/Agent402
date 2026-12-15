@@ -10766,7 +10766,7 @@ app.get("/api/pricing", (_req, res) => {
       // Follows the CREDITS_SALES gate: while sales are off the checkout
       // answers 503, so this block must not advertise packs or a checkout an
       // agent would be refused. Existing keys still spend, so it says how.
-      credits: creditsSalesEnabled() ? { onSale: true, how: `buy a pack by ${creditsPayPhrase()} at /credits, then Authorization: Bearer a402_<key> on any paid route except the wallet-identity-bound ones and the routes that buy from an outside seller; the list price is held before the call and debited only on a 200`, buy: `${BASE_URL}/credits`, paymentMethods: creditsCryptoOn() ? ["card", "crypto"] : ["card"], packsUsd: Object.values(sellablePacks()).map((p) => p.cents / 100),
+      credits: creditsSalesEnabled() ? { onSale: true, how: `buy a pack by ${creditsPayPhrase()} at /credits, then Authorization: Bearer a402_<key> on any paid route except the wallet-identity-bound ones and the routes that buy from an outside seller; the list price is held before the call and debited only on ${SUCCESS_ANSWER}`, buy: `${BASE_URL}/credits`, paymentMethods: creditsCryptoOn() ? ["card", "crypto"] : ["card"], packsUsd: Object.values(sellablePacks()).map((p) => p.cents / 100),
         // The IDS, not just the dollar amounts: the checkout takes
         // {"pack":"credits-20"} and an agent cannot guess that from a bare 20.
         // What each pack covers, counted from this catalog's list prices (src/credits-coverage.js).
@@ -10779,7 +10779,7 @@ app.get("/api/pricing", (_req, res) => {
         // The terms the purchase carries (src/terms.js), as fields.
         balanceMaxUsd: creditsBalanceMaxCents() / 100, expires: false, inactiveBalance: CREDITS_INACTIVE_SENTENCE, feesUsd: 0,
         refund: { method: "POST", url: `${BASE_URL}/api/credits/refund`, auth: "Authorization: Bearer a402_<key>", returns: "the unspent balance, rounded up to the cent, to the payment method that bought the key; the key is disabled", promotionCode: PROMO_REFUND_SENTENCE } }
-        : { onSale: false, how: "new credits are not on sale; a key already issued keeps working: Authorization: Bearer a402_<key> on any paid route except the wallet-identity-bound ones and the routes that buy from an outside seller; the list price is held before the call and debited only on a 200", balance: `${BASE_URL}/api/credits/balance`, revoke: { method: "POST", url: `${BASE_URL}/api/credits/revoke`, auth: "Authorization: Bearer a402_<key>" } },
+        : { onSale: false, how: `new credits are not on sale; a key already issued keeps working: Authorization: Bearer a402_<key> on any paid route except the wallet-identity-bound ones and the routes that buy from an outside seller; the list price is held before the call and debited only on ${SUCCESS_ANSWER}`, balance: `${BASE_URL}/api/credits/balance`, revoke: { method: "POST", url: `${BASE_URL}/api/credits/revoke`, auth: "Authorization: Bearer a402_<key>" } },
       humanProducts: {
         reports: Object.entries(HUMAN_PRODUCTS).map(([k, p]) => ({ product: k, label: p.label, priceUsd: p.price / 100, slug: p.slug, buy: `${BASE_URL}/reports` })),
         monitors: monitorSalesEnabled() ? Object.entries(MONITOR_PRODUCTS).map(([k, p]) => ({ product: k, label: p.label, priceUsdPerMonth: p.price / 100, slug: p.slug, subscribe: `${BASE_URL}/monitors` })) : [],

@@ -32,6 +32,7 @@ import { humanCheckoutEnabled } from "./human-checkout.js";
 import { gatewayOfferPublic } from "./gateway-nanopayments.js";
 import { OWED_REPAID } from "./tempo-push-debts.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
+import { SUCCESS_ANSWER } from "./chargeable-answer.js";
 
 export { REFUND_TERMS_PATH };
 export const REFUND_TERMS_VERSION = 1;
@@ -119,7 +120,7 @@ export function refundTermsFullDocument(baseUrl = "", { freeMode = false, rails 
         refundOnRequest: served
           ? { method: "POST", url: `${baseUrl}/api/credits/refund`, auth: "Authorization: Bearer a402_<key>", returns: "the unspent balance to the payment method that bought the key; the key is disabled", promotionCode: PROMO_REFUND_SENTENCE }
           : null,
-        ...(served ? {} : { note: "Credits are not on sale, so the refund-on-request route is not served; a key already issued is still debited only on a final 200." }),
+        ...(served ? {} : { note: `Credits are not on sale, so the refund-on-request route is not served; a key already issued is still debited only on ${SUCCESS_ANSWER}.` }),
       },
       cardReport: {
         offered: !!checkout?.offered,

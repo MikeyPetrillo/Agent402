@@ -71,6 +71,7 @@ import { ATTRIBUTION_TAILS } from "./data-attribution.js";
 import { TOOL_LINES, TOOL_LINE_MAX_WORDS } from "./tool-lines.js";
 import { AGENT402_MCP_VERSION } from "./mcp-flagship.js";
 import { proseHtml, proseCodeHtml } from "./prose-html.js";
+import { SUCCESS_ANSWER } from "./chargeable-answer.js";
 
 // A price in base units of an offer's token (src/base-units.js), or null
 // when the price is not a dollar figure.
@@ -720,7 +721,7 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
     facts.push(`Long-running: x402 is offered on EVM chains only${lrMpp ? ` and MPP on ${e(lrMpp)}` : ""}; Tempo is not offered.`);
   }
   // MPP sessions (src/mpp-sessions.js), where this route's 402 carries one.
-  if (mpp && mppSessionRouteOffers(tool, priceUsdOf(tool)).length) facts.push(`MPP session: pay this tool from one deposit in a payment channel on Tempo, with a signed voucher per call and no transaction per call (<a href="/guides/${MPP_SESSIONS_GUIDE_SLUG}">how sessions work</a>). A call is counted against the channel only when it answers 200.`);
+  if (mpp && mppSessionRouteOffers(tool, priceUsdOf(tool)).length) facts.push(`MPP session: pay this tool from one deposit in a payment channel on Tempo, with a signed voucher per call and no transaction per call (<a href="/guides/${MPP_SESSIONS_GUIDE_SLUG}">how sessions work</a>). A call is counted against the channel only on ${SUCCESS_ANSWER}.`);
   if (tool.judgedChoice && toolJudgeEnabled()) facts.push(`A judgment model picks among the shortlisted tools; the chosen tool runs unchanged, so the answer is the tool's own.`);
   if (tool.quoteRange && tool.quoteFormula) facts.push(`The quote is ${e(tool.quoteFormula)}.`);
   if (isMeteredChatSlug(tool.slug)) facts.push(e(meteredTimeoutSentence()));
@@ -1937,7 +1938,7 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
         mpp: { type: "http", scheme: "Payment", description: "MPP (Machine Payments Protocol) credential answering the 402's WWW-Authenticate: Payment challenge (evm/charge, tempo/charge, stripe/charge)." },
         // Purchase is offered only while credits are on sale (CREDITS_SALES);
         // a key already issued keeps working either way.
-        creditsKey: { type: "http", scheme: "bearer", bearerFormat: "a402_<key>", description: `Prepaid credits key (Authorization: Bearer a402_<key>), accepted on any paid operation except the wallet-identity-bound ones and the operations that buy from an outside seller (the router's execute tiers, seller-payability, decide-execute and the flight routes), which are paid with a wallet. The list price is held before the call and debited only on a 200; read the remaining balance at GET /api/credits/balance with the same header.${creditsSalesEnabled() ? " New keys are sold at /credits." : " New credits are not on sale; a key already issued keeps working."}` },
+        creditsKey: { type: "http", scheme: "bearer", bearerFormat: "a402_<key>", description: `Prepaid credits key (Authorization: Bearer a402_<key>), accepted on any paid operation except the wallet-identity-bound ones and the operations that buy from an outside seller (the router's execute tiers, seller-payability, decide-execute and the flight routes), which are paid with a wallet. The list price is held before the call and debited only on ${SUCCESS_ANSWER}; read the remaining balance at GET /api/credits/balance with the same header.${creditsSalesEnabled() ? " New keys are sold at /credits." : " New credits are not on sale; a key already issued keeps working."}` },
       },
     },
     // MPP discovery (paymentauth.org draft-payment-discovery) service-level

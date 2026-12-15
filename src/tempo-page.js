@@ -17,6 +17,7 @@ import { mppMethodsSummary } from "./mpp-offers.js";
 import { mppFlagshipRows, mppFlagshipSnippet, MPP_FLAGSHIP_SNIPPET_SLUG } from "./mpp-flagship.js";
 import { mppSessionOfferPublic, mppSessionsConfigured, MPP_SESSIONS_GUIDE_SLUG } from "./mpp-sessions.js";
 import { OWED_REFUND_REVIEW_DAYS } from "./settle-first-copy.js";
+import { SUCCESS_ANSWER } from "./chargeable-answer.js";
 
 export const TEMPO_PAGE_PATH = "/tempo";
 export const TEMPO_PAGE_TITLE = "Pay over Tempo";
@@ -65,7 +66,7 @@ export function tempoPage(baseUrl, catalog = {}) {
     ${P(`A Tempo charge is broadcast only after the tool answers below 400; on a 4xx or 5xx answer nothing is broadcast. A Tempo push payment is a transfer your client already sent: it is finalized before the tool runs, and if the answer then fails or does not reach you, the amount is booked as owed to your wallet in the refund ledger. An owed refund is reviewed within ${OWED_REFUND_REVIEW_DAYS} days.`)}`)}
 
   ${session ? section(`${H2("many", "Many calls")}
-    ${P(`An MPP session takes one deposit in ${esc(listOr(session.currencies))} on Tempo into a payment channel; each later call sends a signed voucher, counted only when it answers 200. ${mppSessionsConfigured() ? `<a href="/guides/${MPP_SESSIONS_GUIDE_SLUG}" ${A}>How MPP sessions work</a>.` : ""}`)}`) : ""}
+    ${P(`An MPP session takes one deposit in ${esc(listOr(session.currencies))} on Tempo into a payment channel; each later call sends a signed voucher, counted only on ${SUCCESS_ANSWER}. ${mppSessionsConfigured() ? `<a href="/guides/${MPP_SESSIONS_GUIDE_SLUG}" ${A}>How MPP sessions work</a>.` : ""}`)}`) : ""}
 
   ${section(`${H2("more", "More")}
     <ul class="ml-measure" style="margin:0;padding-left:var(--sp-5);color:var(--muted);font-size:var(--fs-base);line-height:1.8;">
