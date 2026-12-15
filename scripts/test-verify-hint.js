@@ -262,6 +262,51 @@ ok(r5.out.hint === undefined, "no remembered failure for this credential -> no h
   ok(unclassifiedPaymentHint({ paymentHeader, paymentRequiredHeader: null }) === null, "with no advertised requirements there is nothing to compare against, so it stays quiet");
 }
 
+// --- a beforeVerify hook's refusal, relayed (12-15) --------------------------
+// A hook of ours that refuses a payment before any facilitator is asked
+// ({ abort, reason, message }) reaches the buyer only as the PAYMENT-REQUIRED
+// `error`: the vendor drops the message. A listed reason is answered with its
+// own words and retry verb, not "matched no requirement"; an unlisted one, and
+// a 402 whose header names no error, answer exactly as before.
+{
+  const { beforeVerifyAbortOf, BEFORE_VERIFY_ABORTS } = await import("../src/verify-hint.js");
+  const { SVM_FEE_PAYER_NOT_OFFERED, SVM_FEE_PAYER_NOT_OFFERED_MESSAGE } = await import("../src/svm-facilitator-split.js");
+  const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64");
+  const SOLN = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp";
+  const accept = { scheme: "exact", network: SOLN, amount: "1000", asset: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", payTo: "DdeMfXrDae49VAkvVZHUhWh7FDuirAuFCuuJruqXv5G2", maxTimeoutSeconds: 300, extra: { feePayer: "2wKupLR9q6wXYppw8Gr2NvWxKBUqm4PPJKkQfoxHDBg4" } };
+  // The payment echoes the offer exactly: the classifier finds nothing wrong with it.
+  const payment = b64({ x402Version: 2, accepted: accept, payload: { transaction: "AQID" } });
+  const offer = (error) => b64({ x402Version: 2, ...(error ? { error } : {}), accepts: [accept] });
+  ok(Object.keys(BEFORE_VERIFY_ABORTS).join() === SVM_FEE_PAYER_NOT_OFFERED, "the relayed reasons are a named list (the split's fee-payer refusal)");
+  ok(beforeVerifyAbortOf(offer(SVM_FEE_PAYER_NOT_OFFERED))?.detail === SVM_FEE_PAYER_NOT_OFFERED_MESSAGE, "beforeVerifyAbortOf reads a listed reason from the header's error");
+  ok(beforeVerifyAbortOf(offer("No matching payment requirements")) === null && beforeVerifyAbortOf(offer("insufficient_funds")) === null && beforeVerifyAbortOf(offer(null)) === null && beforeVerifyAbortOf("%%") === null && beforeVerifyAbortOf(null) === null, "...and nothing else (an unlisted reason, no error, an unreadable header)");
+  const answer = (prHeader, body) => {
+    _testResetForTest();
+    const mwA = verifyHintMiddleware();
+    const res = { statusCode: 402, headersSent: false, headers: {}, out: null, setHeader(k, v) { this.headers[k] = v; }, getHeader(k) { return String(k).toLowerCase() === "payment-required" ? prHeader : undefined; }, json(b) { this.out = b; return this; } };
+    const req = { headers: { "payment-signature": payment } };
+    mwA(req, res, () => {});
+    res.json(body);
+    return { out: res.out, headers: res.headers, req };
+  };
+  const relayed = answer(offer(SVM_FEE_PAYER_NOT_OFFERED), { error: SVM_FEE_PAYER_NOT_OFFERED });
+  ok(relayed.out.reason === SVM_FEE_PAYER_NOT_OFFERED && relayed.out.hint === SVM_FEE_PAYER_NOT_OFFERED_MESSAGE && relayed.out.retry === "rebuild-payment" && relayed.headers["Retry-After"] === "5", `a listed abort is relayed: its reason, its sentence, its retry verb (${JSON.stringify({ reason: relayed.out.reason, retry: relayed.out.retry })})`);
+  ok(relayed.req.__paymentRejectReason === SVM_FEE_PAYER_NOT_OFFERED, "...and the refusal record reads the same reason");
+  ok(!/matched no requirement/.test(String(relayed.out.hint)), "...never the unclassified 'matched no requirement' sentence");
+  const unlisted = answer(offer("some_other_hook_reason"), { error: "some_other_hook_reason" });
+  ok(unlisted.out.reason === "unclassified" && /matched no requirement/.test(unlisted.out.hint), `control: an unlisted reason answers exactly as before (unclassified) (${unlisted.out.reason})`);
+  const none = answer(offer(null), {});
+  ok(none.out.reason === "unclassified", "control: a header with no error answers exactly as before");
+  // A classifier verdict still wins: a payment whose echo differs is named for that, whatever the error.
+  const diff = b64({ x402Version: 2, accepted: { ...accept, amount: "999" }, payload: { transaction: "AQID" } });
+  _testResetForTest();
+  const mwD = verifyHintMiddleware();
+  const resD = { statusCode: 402, headersSent: false, headers: {}, out: null, setHeader(k, v) { this.headers[k] = v; }, getHeader(k) { return String(k).toLowerCase() === "payment-required" ? offer(SVM_FEE_PAYER_NOT_OFFERED) : undefined; }, json(b) { this.out = b; return this; } };
+  mwD({ headers: { "payment-signature": diff } }, resD, () => {});
+  resD.json({});
+  ok(resD.out.reason === "requirements-mismatch", `control: a requirements mismatch is still named first (${resD.out.reason})`);
+}
+
 // --- a verify with no verdict: not checked, nothing charged, same payment ---
 // Our request timing out or failing to connect, the facilitator answering an
 // HTTP error, or an on-chain check of ours that could not finish proves
