@@ -11,13 +11,13 @@ import { awsListingNamed } from "./aws-presence.js";
 import { starterOffered } from "./credits-starter.js";
 import { cashcatAcceptOn } from "./cashcat-accept.js";
 import { jobNotifyEnabled } from "./job-notify.js";
-import { mppSessionsConfigured } from "./mpp-sessions.js";
+import { mppSessionsConfigured, mppSessionOfferPublic } from "./mpp-sessions.js";
 import { judgeLongOffered } from "./tools/judge-kit.js";
 import { firstCallAllowanceEnabled } from "./first-call-allowance.js";
 import { offerSigningEnabled } from "./offer-signing.js";
 import { svmStructureMode } from "./svm-structure-check.js";
 import { postQuantumPublished } from "./receipt-post-quantum.js";
-import { lightningAnyEnabled } from "./lightning-config.js";
+import { lightningAnyEnabled, mppLightningEnabled, x402LnbtcEnabled, l402Enabled } from "./lightning-config.js";
 import { contractorReportEnabled } from "./contractor-report-switch.js";
 import { formInboxOffered } from "./form-inbox-copy.js";
 import { batchJobsEnabled, batchMaxItems, batchDiscountText } from "./tools/batch-kit.js";
@@ -589,6 +589,7 @@ const ENTRIES = [
     shownWhen: () => !!mppMethodsSummary().tempo,
     items: [
       "Site: On a server that offers the MPP `tempo` method, /tempo shows how to pay our tools in stablecoins on Tempo: the routes it is withheld on, the first routes to try at their catalog prices, an mppx client, what happens when a call fails and, while MPP sessions are on, the session option. The sitemap, the /llms.txt chain list and /start link it; with the method off it is not served.",
+      "Site: The site writes Tempo's pathUSD token in Tempo's own spelling wherever it names it; the `pathusd` setting value is unchanged.",
     ],
   },
   {
@@ -635,6 +636,38 @@ const ENTRIES = [
       "Tools: `browser-session` and `attest` finish within the time a paid call has left, and an attestation that could not be written in that time is not started.",
       "Reports: Every report run now ends by one deadline, its route's published run time or the payment's remaining validity, whichever is sooner, so a run that cannot finish in time stops before its next model step and is not charged. Ticker pack and the LinkedIn article now publish up to 4 minutes.",
       "Gateway: A streamed model answer that reaches this server's time limit now ends with a `stream_time_limit` frame and is never charged for the part it did not deliver: credits and upto payments take only the delivered usage, and on other payments the undelivered part is booked as owed to the buyer.",
+    ],
+  },
+  {
+    date: "2026-12-14",
+    title: "Blog: paying by card in Claude",
+    shownWhen: creditsConnectorOn,
+    items: [
+      "Site: On a server with `CREDITS_SALES=on` and `MCP_OAUTH=on`, the blog has a post on paying per call by card inside Claude through /mcp/credits; with either off it is not listed or served.",
+    ],
+  },
+  {
+    date: "2026-12-14",
+    title: "Blog: paying in bitcoin over Lightning",
+    shownWhen: () => mppLightningEnabled() && x402LnbtcEnabled() && l402Enabled(),
+    items: [
+      "Site: On a server with all three Lightning wires on (`MPP_LIGHTNING=on`, `X402_LNBTC=on` and `L402=on`), the blog has a post on paying in sats over Lightning, with the price floor read from its setting; with any wire off it is not listed or served.",
+    ],
+  },
+  {
+    date: "2026-12-14",
+    title: "Blog: weather and many calls",
+    shownWhen: () => !!mppSessionOfferPublic() && creditsSalesEnabled(),
+    items: [
+      "Site: On a server that offers MPP sessions and sells credits, the blog has a post on the weather tools and on paying for many calls with one payment; otherwise it is not listed or served.",
+    ],
+  },
+  {
+    date: "2026-12-14",
+    title: "Advertise in tool search, on /sell",
+    shownWhen: sponsoredListingsEnabled,
+    items: [
+      "Site: On a server that sets `SPONSORED_LISTINGS=on`, /sell carries one line on advertising in tool search, with the contact address and a link to /advertising-terms; off, /sell says nothing about ads.",
     ],
   },
   {

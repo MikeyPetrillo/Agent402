@@ -16,6 +16,8 @@
 // catalog price on /api/pricing, it carries a page's security headers, and
 // the sitemap, the /llms.txt chain list and /start link it; /pricing and
 // /start say the free first call, and /pricing the returning-wallet price.
+// /sell carries its one "Advertise in tool search" line only while
+// SPONSORED_LISTINGS=on; off, it names no ads, terms or address.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { randomBytes } from "node:crypto";
 import { bootServer } from "./lib/boot-server.js";
@@ -42,7 +44,7 @@ const pricingRows = async (url) => {
 
 const TEMPO_ON = { TEMPO_API_KEY: "test-key", TEMPO_RECIPIENT_ADDRESS: "0x000000000000000000000000000000000000dEaD", MPP_SECRET_KEY: randomBytes(16).toString("hex") };
 const TEMPO_KEYS = [...Object.keys(TEMPO_ON), "TEMPO_SETTLEMENT", "TEMPO_DIRECT", "TEMPO_CURRENCY", "MPP_SESSIONS", "TEMPO_SESSION_OPERATOR_KEY"];
-const PERK_KEYS = ["FIRST_CALL_ALLOWANCE", "RETURNING_WALLET_PRICE"];
+const PERK_KEYS = ["FIRST_CALL_ALLOWANCE", "RETURNING_WALLET_PRICE", "SPONSORED_LISTINGS"];
 const BASE_ENV = { FREE_MODE: "true", X402_SYNC_ON_START: "false", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off" };
 
 // ---------------------------------------------------------------- offline
@@ -54,6 +56,12 @@ const BASE_ENV = { FREE_MODE: "true", X402_SYNC_ON_START: "false", X402_INDEX_CR
   ok(alertsPage("https://example.test", { "GET /api/hash": { slug: "hash", price: "$0.001" } }) === null, "offline: a catalog with no alert tool has no /alerts page");
   const one = alertsPage("https://example.test", { "POST /api/policy-alert": { slug: "policy-alert", name: "Policy change alert", price: "$0.10" } }) || "";
   ok(/id="policy"/.test(one) && !/id="coin"/.test(one) && !/id="price"/.test(one), "offline: /alerts has a row for each alert tool in the catalog and no other");
+  // The coin row: its source's credit (the tool's attribution key) and the check interval, both read, never typed.
+  const { checkEveryMs } = await import("../src/coin-alerts.js");
+  const { RETRY_DELAYS_MS } = await import("../src/price-webhooks.js");
+  const coin = text(alertsPage("https://example.test", { "POST /api/coin-alert": { slug: "coin-alert", name: "Coin price alert", price: "$0.05", attribution: "coingecko" } }) || "");
+  ok(coin.includes("Powered by CoinGecko") && coin.includes(`checked about every ${Math.round(checkEveryMs() / 60_000)} minutes`), "offline: the coin row carries its data credit and its check interval");
+  ok(text(one).includes(`tried up to ${RETRY_DELAYS_MS.length + 1} times`) && /a 410 answer ends the alert/.test(text(one)) && !/Powered by/.test(text(one)), "offline: the delivery line's try count is the retry schedule's, and a row with no attribution key has no credit");
 }
 
 // ---------------------------------------------------------------- OFF
@@ -85,12 +93,14 @@ const BASE_ENV = { FREE_MODE: "true", X402_SYNC_ON_START: "false", X402_INDEX_CR
     ok((await sitemapText(srv.url)).includes(`${ALERTS_PAGE_PATH}<`), "off: the sitemap lists /alerts");
     const mem = await fetch(`${srv.url}/memory`, { redirect: "manual" });
     ok(mem.status === 301 && mem.headers.get("location") === "/guides/durable-memory-for-agents", "off: /memory moves to the durable-memory guide");
+    const sellOff = await (await fetch(`${srv.url}/sell`)).text();
+    ok(sellOff.includes("How buyers reach you") && !/data-sell-ads|Advertise in tool search|advertising-terms|\bads?\b/i.test(text(sellOff)) && !/data-sell-ads|advertising-terms/.test(sellOff), "off: /sell says nothing about ads (no ad line, no advertising terms link)");
   } finally { await srv.stop(); }
 }
 
 // ---------------------------------------------------------------- ON
 {
-  const srv = await bootServer({ stores: "buyer-path-on", env: { ...BASE_ENV, ...TEMPO_ON, FIRST_CALL_ALLOWANCE: "on", RETURNING_WALLET_PRICE: "on" } });
+  const srv = await bootServer({ stores: "buyer-path-on", env: { ...BASE_ENV, ...TEMPO_ON, FIRST_CALL_ALLOWANCE: "on", RETURNING_WALLET_PRICE: "on", SPONSORED_LISTINGS: "on" } });
   try {
     const r = await fetch(`${srv.url}${TEMPO_PAGE_PATH}`);
     const html = await r.text();
@@ -105,7 +115,7 @@ const BASE_ENV = { FREE_MODE: "true", X402_SYNC_ON_START: "false", X402_INDEX_CR
     ok(r.headers.get("x-content-type-options") === "nosniff" && /frame-ancestors/.test(r.headers.get("content-security-policy") || "") && !!r.headers.get("strict-transport-security"), "on: it carries a page's security headers");
     ok((await sitemapText(srv.url)).includes(`${TEMPO_PAGE_PATH}<`), "on: the sitemap lists /tempo");
     const llms = await (await fetch(`${srv.url}/llms.txt`)).text();
-    ok(/^- \[Tempo\]\(\/tempo\): [^\n]*over MPP/m.test(llms), "on: the /llms.txt chain list links /tempo");
+    ok(/^- \[Tempo\]\(\/tempo\)$/m.test(llms), "on: the /llms.txt chain list links /tempo");
     const start = await (await fetch(`${srv.url}/start`)).text();
     const line = /<p[^>]*data-st-tempo[^>]*>([\s\S]*?)<\/p>/.exec(start);
     ok(line && line[1].includes(`href="${TEMPO_PAGE_PATH}"`), "on: /start's Tempo line links the page");
@@ -118,6 +128,12 @@ const BASE_ENV = { FREE_MODE: "true", X402_SYNC_ON_START: "false", X402_INDEX_CR
     ok(rw.includes(`${cfg.discountBps / 100}% under list`) && rw.includes(`last ${cfg.windowDays}`), "on: the returning-wallet line's percentage and window are the price's settings");
     const htp = text(await (await fetch(`${srv.url}/how-to-pay`)).text());
     ok(/Many calls on one payment/.test(htp) && /One approval on the model gateway/.test(htp), "on: /how-to-pay has the many-calls section with the model gateway approval");
+    const sellOn = await (await fetch(`${srv.url}/sell`)).text();
+    const { COMPANY_MAILBOXES } = await import("../src/company-mailboxes.js");
+    const adLine = /<p data-sell-ads[^>]*>([\s\S]*?)<\/p>/.exec(sellOn)?.[1] || "";
+    ok(sellOn.match(/data-sell-ads/g)?.length === 1 && text(adLine).trim().replace(/\(\s+/g, "(").replace(/\s+([).])/g, "$1") === `Advertise in tool search: write to ${COMPANY_MAILBOXES.operator} (advertising terms).`, "on: /sell carries the one ad line with the /terms contact address");
+    ok(adLine.includes(`href="mailto:${COMPANY_MAILBOXES.operator}"`) && adLine.includes('href="/advertising-terms"') && !/\$\d/.test(adLine), "on: the ad line links the address and /advertising-terms and quotes no price");
+    ok((await fetch(`${srv.url}/advertising-terms`)).status === 200, "on: /advertising-terms answers 200");
   } finally { await srv.stop(); }
 }
 

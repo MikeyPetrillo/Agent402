@@ -452,9 +452,10 @@ const NOW = Date.UTC(2026, 6, 25, 12, 0, 0); // 2026-07-25T12:00:00Z
   const capDropConsts = await import("./lib/canary-cap-drop.js");
   const canaryRailKeys = (src) => {
     const keys = new Set(), unreadable = [];
-    // Leg tables: every `for (const leg of [ ... ])` block's `key: "..."`.
+    // Leg tables: every `for (const leg of [ ... ])` block's `key: "..."`,
+    // also one the rail plan filters (`[ ... ].filter((leg) => ...)`).
     const legKeys = [];
-    for (const m of src.matchAll(/for \(const leg of \[([\s\S]*?)\]\) \{/g)) for (const k of m[1].matchAll(/\{\s*key:\s*"([^"]+)"/g)) legKeys.push(k[1]);
+    for (const m of src.matchAll(/for \(const leg of \[([\s\S]*?)\](?:\.filter\([^\n]*?\))?\) \{/g)) for (const k of m[1].matchAll(/\{\s*key:\s*"([^"]+)"/g)) legKeys.push(k[1]);
     // reportCapCut(key, ...) records its key through noteRail or railFail, so
     // its first argument is a recorded key too.
     for (const m of src.matchAll(/\b(noteRail|railFail|reportCapCut)\(\s*([^,)]+)\s*[,)]/g)) {
@@ -511,7 +512,7 @@ const NOW = Date.UTC(2026, 6, 25, 12, 0, 0); // 2026-07-25T12:00:00Z
   const html = S.statusPage("https://example.test", {}, snap);
   check("Lightning on: /status shows the row with its asset", /<span class="comp-n">Lightning \(bitcoin\)<\/span>/.test(html) && /<td data-l="Asset" class="mono">BTC<\/td>/.test(html));
   check("MPP on: Base (MPP) and Celo (MPP) rows show", /<span class="comp-n">Base \(MPP\)<\/span>/.test(html) && /<span class="comp-n">Celo \(MPP\)<\/span>/.test(html));
-  check("sessions on: the row names the offer's currency", /<span class="comp-n">Tempo \(MPP sessions\)<\/span>/.test(html) && /<td data-l="Asset" class="mono">PathUSD<\/td>/.test(html));
+  check("sessions on: the row names the offer's currency", /<span class="comp-n">Tempo \(MPP sessions\)<\/span>/.test(html) && /<td data-l="Asset" class="mono">pathUSD<\/td>/.test(html));
   check("every switched row follows the rail rows' wording", S.SWITCHED_RAIL_COMPONENTS.every((c) => /^Real .+, proven daily by the paid canary\.$/.test(c.blurb) && c.staleAfterMs === S.RAIL_COMPONENTS[0].staleAfterMs));
   snap = view(["rail_lightning"], (k) => (k === "rail_lightning" ? 27 * H : fresh(k)));
   check("Lightning past the daily bound: unknown, and the headline is degraded, as for every rail", snap.railComponents.find((c) => c.key === "rail_lightning").current.state === "unknown" && snap.overall === "degraded");

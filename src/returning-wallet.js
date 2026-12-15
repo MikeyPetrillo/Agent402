@@ -503,10 +503,12 @@ export function returningWalletSentence() {
 /** The rule in one clause for the front door's access line (/llms.txt,
  *  /agents.md, server.describe), or "" while the switch is off. The full rule
  *  is returningWalletSentence() in /llms-full.txt. */
-export function returningWalletClause() {
+export function returningWalletClause({ short = false } = {}) {
   const cfg = returningWalletConfig();
   if (!cfg.enabled) return "";
-  return `a returning wallet pays ${cfg.discountBps / 100}% under list (\`${WALLET_HINT_HEADER}\`)`;
+  // The short /llms.txt index points at the /pricing section that names the two headers.
+  if (short) return `a returning wallet is quoted ${cfg.discountBps / 100}% under list on EVM x402 exact payments (/pricing#wallet-prices)`;
+  return `a returning wallet is quoted ${cfg.discountBps / 100}% under list on x402 exact payments on EVM chains (\`${WALLET_HINT_HEADER}\` with a signed \`${WALLET_PROOF_HEADER}\`)`;
 }
 /** The header parameters an eligible route's OpenAPI operation declares (the hint and its proof), or []. */
 export function returningWalletHeaderParams(def) {

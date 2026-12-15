@@ -110,7 +110,7 @@ try {
 
   const wk = await (await fetch(`${B}/.well-known/x402`)).json();
   ok(JSON.stringify(wk.mpp?.order) === JSON.stringify(["tempo", "evm"]), `/.well-known/x402 mpp.order is the 402's order (got ${JSON.stringify(wk.mpp?.order)})`);
-  ok(wk.mpp?.tempo?.currencies?.map((c) => c.label).join(",") === "USDC.e,PathUSD" && wk.mpp?.evm?.rails?.map((r) => r.chain).join(",") === "Base,Celo", "/.well-known/x402 names the same currencies and chains");
+  ok(wk.mpp?.tempo?.currencies?.map((c) => c.label).join(",") === "USDC.e,pathUSD" && wk.mpp?.evm?.rails?.map((r) => r.chain).join(",") === "Base,Celo", "/.well-known/x402 names the same currencies and chains");
   const llms = await (await fetch(`${B}/llms.txt`)).text();
   const llmsFull = await (await fetch(`${B}/llms-full.txt`)).text();
   const prose = mppMethodsProse(), short = mppMethodsProse({ short: true });

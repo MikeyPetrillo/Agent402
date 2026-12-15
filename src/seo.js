@@ -23,7 +23,7 @@ import { X402_STATS_PATH } from "./x402-stats-page.js";
 import { guideSlugs } from "./guides.js";
 import { skillSlugs, SKILL_PACKS, PACK_PRICES, PACK_PRICE_RANGE, skillPackOfToolSlug, packPriceUnit } from "./skills.js";
 import { tierBaseOf } from "./tier-canonical.js";
-import { BLOG_POSTS } from "./blog.js";
+import { blogPosts } from "./blog.js";
 import { integrationSlugs } from "./integration-pages.js";
 import { listedPlatformIntegrations } from "./platform-integrations.js";
 import { awsPresence, awsBillSentence, AWS_BILL_HEADING } from "./aws-presence.js";
@@ -64,7 +64,7 @@ import { listPublicReports } from "./human-checkout.js";
 import { pageLastmod, dayOf } from "./page-dates.js";
 
 import { REPO_URL } from "./repo-link.js";
-import { returningWalletSentence } from "./returning-wallet.js";
+import { returningWalletSentence, returningWalletClause } from "./returning-wallet.js";
 // The rails beside the x402 chains in the chain list: Tempo (MPP) and
 // Lightning, each only while its own switch is on; each links its buyer page.
 import { lightningAnyEnabled } from "./lightning-config.js";
@@ -439,7 +439,7 @@ function pageUrls(baseUrl, catalog) {
     { loc: `${baseUrl}/docs/adapters`, priority: "0.8" },
     { loc: `${baseUrl}/docs/scripts`, priority: "0.8" },
     { loc: `${baseUrl}/docs/webhooks`, priority: "0.7" },
-    ...BLOG_POSTS.map((p) => ({ loc: `${baseUrl}/blog/${p.slug}`, priority: "0.7" })),
+    ...blogPosts().map((p) => ({ loc: `${baseUrl}/blog/${p.slug}`, priority: "0.7" })),
     { loc: `${baseUrl}/proof`, priority: "0.7" },
     ...machineUrls(baseUrl),
     { loc: `${baseUrl}/pay-per-call-api`, priority: "0.9" },
@@ -1007,7 +1007,7 @@ export function llmsTxt(baseUrl, catalog) {
   // Base URL line (this file's own origin), so those lists do not repeat the
   // origin on every line; /llms-full.txt keeps every link whole.
   const onBase = (text) => text.split(`](${baseUrl}/`).join("](/");
-  const keep = ["Key machine surfaces", "Connect via MCP", "Framework adapters (zero-dependency npm)", "Sell to agents", "Settlement chains", "Call a model (metered, the default)"];
+  const keep = ["Key machine surfaces", "Connect via MCP", "Framework adapters (zero-dependency npm)", "Settlement chains", "Call a model (metered, the default)"];
   // Key machine surfaces: the short index names each surface in one clause
   // and /llms-full.txt keeps every line whole. An entry below is that
   // surface's own brief; any other line keeps its first clause
@@ -1097,20 +1097,18 @@ export function llmsTxt(baseUrl, catalog) {
       .replace("Flat tiers stay as the predictable-price option: one price", "Flat tiers: one price")
       .replace(/\n# unpaid: HTTP 402 quoting this body[^\n]*/, "")
       .trimEnd();
-    // Lightning's wires and Tempo's currencies are in the MPP method line and on their pages.
-    if (name === "Settlement chains") return onBase(shortChains(full.slice(start, end).join("\n").trimEnd())).replace(/^(- \[Lightning\]\(\/lightning\)): bitcoin in sats \([^)\n]*\)$/m, "$1: sats").replace(/^(- \[Tempo\]\(\/tempo\)): [^\n]*$/m, "$1: over MPP");
-    // Links only here; what each does, the register routes and their body are in /llms-full.txt.
-    if (name === "Sell to agents") return onBase(full.slice(start, end).join("\n").trimEnd())
-      .replace(/^(- \[\/sell\]\(\/sell\)): [^\n]*/m, "$1")
-      .replace(/\n- `POST \/api\/index\/register`[^\n]*/, "")
-      .replace(/\n- (\[\/tollbooth\]\(\/tollbooth\)): [^\n]*/, ", $1");
+    // Tempo and Lightning are links here; their currencies and wires are in the MPP method line and on their pages.
+    if (name === "Settlement chains") return onBase(shortChains(full.slice(start, end).join("\n").trimEnd())).replace(/^(- \[Lightning\]\(\/lightning\)): [^\n]*$/m, "$1").replace(/^(- \[Tempo\]\(\/tempo\)): [^\n]*$/m, "$1");
     if (name === "Framework adapters (zero-dependency npm)") return shortAdapters(full.slice(start, end).join("\n").trimEnd());
     // A platform page keeps its link here; its setup clause is in /llms-full.txt.
     // The Cursor block is on the agent-hosts guide; the section's own pages
     // (platform pages too) are paths on the Base URL.
     if (name === "Connect via MCP") return shortPlatforms(shortHosts(full.slice(start, end).join("\n").trimEnd())).split("\n").filter((l) => !/^\s+- Cursor: /.test(l)).map(onBase).join("\n");
     if (name !== "Key machine surfaces") return full.slice(start, end).join("\n").trimEnd();
-    return [full[start], "In full in /llms-full.txt", ...full.slice(start + 1, end).map((l) => onBase(surfaceBrief(l)))].join("\n").trimEnd();
+    // The seller pages close the section as one line after the list (the list
+    // itself mirrors /llms-full.txt's); its "Sell to agents" section says what
+    // each does and gives the register routes.
+    return [full[start], "In full in /llms-full.txt", ...full.slice(start + 1, end).map((l) => onBase(surfaceBrief(l))).filter((l) => l.trim()), "Sell to agents: /sell, /tollbooth"].join("\n").trimEnd();
   }).filter(Boolean);
   const identity = `## Identity and receiving wallet
 - Receiving wallet: agent402.base.eth on Base, verifiable on Basescan. Every stablecoin call settles to the payTo its 402 names.
@@ -1131,8 +1129,9 @@ Base URL: ${baseUrl} (every path below is on it)
 The full text, every pack and tool: /llms-full.txt. Glossary: /glossary. Agentic Finance: /agentic-finance. x402 and MPP explained, for people: ${GUIDE_SITE}.
 
 ${[
-    // The Tempo currencies are named in the MPP methods line just below.
-    frontDoorMarkdown(catalog, baseUrl).replace(" (Tempo settles in its own stablecoins)", ""),
+    // The Tempo currencies are named in the MPP methods line just below; the
+    // returning-wallet clause points at /pricing, which names its two headers.
+    frontDoorMarkdown(catalog, baseUrl).replace(" (Tempo settles in its own stablecoins)", "").replace(returningWalletClause() || "\u0000", returningWalletClause({ short: true })),
     // The methods sentence is the helper's own short form, word for word
     // (scripts/test-mpp-discovery-parity.js); how Tempo and evm settle, the
     // Lightning refund claim's fields and the withheld challenge's header

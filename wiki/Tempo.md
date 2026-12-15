@@ -12,7 +12,7 @@ Tempo payments arrive over the MPP wire: a `tempo/charge` challenge on the same 
 | `TEMPO_API_KEY` | Adds `tempo/charge` challenges settled through Tempo's hosted relay (the key needs the `mpp:write` scope) |
 | `TEMPO_RELAY=off` | Settles Tempo payments in the server itself instead (verify, simulate, broadcast over `TEMPO_RPC_URL`); no relay key is needed, and every party to a per-call payment is screened against the sanctions list first |
 | `TEMPO_RECIPIENT_ADDRESS` | Where Tempo payments land (defaults to `WALLET_ADDRESS`) |
-| `TEMPO_CURRENCY` | The tokens offered, one challenge each in order (first = preferred): `usdc` (USDC.e), `pathusd` (PathUSD), `ousd` (OUSD), or token addresses |
+| `TEMPO_CURRENCY` | The tokens offered, one challenge each in order (first = preferred): `usdc` (USDC.e), `pathusd` (pathUSD), `ousd` (OUSD), or token addresses |
 
 ## What differs from x402
 

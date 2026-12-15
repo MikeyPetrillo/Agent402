@@ -9,14 +9,14 @@
 // routes it is withheld on are the live summary's (src/mpp-offers.js), the
 // first-call routes and their prices are the catalog's (src/mpp-flagship.js),
 // the session line is the live session offer's (src/mpp-sessions.js), and
-// the not-charged sentence carries the shared settle-first sentence
-// (src/settle-first-copy.js).
+// the owed-refund review days are the shared constant (src/settle-first-copy.js).
+// A Tempo charge is never settled first, so the settle-first sentence is not here.
 import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, HOME_CRUMB, codeBlock } from "./ledger-chrome.js";
 import { siteOrgRef } from "./site-org.js";
 import { mppMethodsSummary } from "./mpp-offers.js";
 import { mppFlagshipRows, mppFlagshipSnippet, MPP_FLAGSHIP_SNIPPET_SLUG } from "./mpp-flagship.js";
 import { mppSessionOfferPublic, mppSessionsConfigured, MPP_SESSIONS_GUIDE_SLUG } from "./mpp-sessions.js";
-import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
+import { OWED_REFUND_REVIEW_DAYS } from "./settle-first-copy.js";
 
 export const TEMPO_PAGE_PATH = "/tempo";
 export const TEMPO_PAGE_TITLE = "Pay over Tempo";
@@ -53,7 +53,7 @@ export function tempoPage(baseUrl, catalog = {}) {
   <p class="ml-measure" style="color:var(--ink);font-size:var(--fs-lg);line-height:1.55;margin:0 0 var(--sp-7);">Our tools take ${esc(coins)} on Tempo over MPP: the 402 carries a ${code("tempo")} challenge, your client signs it from your own key, and the payment settles on Tempo, with no signup.</p>
 
   ${section(`${H2("what", "What it pays for")}
-    ${P(`Every paid tool takes it except on ${esc(listAnd(tempo.withheldOn.map((w) => w.replace(/ routes$/, ""))))} routes, which take another way to pay on the same 402. The 402 lists the MPP methods in this order: ${esc(mppMethodsSummary().order.join(", then "))}; a client takes the first one it holds.`)}
+    ${P(`Every paid tool takes it except on ${esc(listAnd(tempo.withheldOn.map((w) => w.replace(/ routes$/, ""))))} routes, which take another way to pay on the same 402. The 402 normally lists ${code("tempo")} first; a client pays with the first method it holds.`)}
     ${rows.length ? `${P(`A first call for a new client: ${rows.length} fast, low-priced routes that offer the ${code("tempo")} challenge, marked ${code("x-mpp-flagship")} in ${`<a href="/openapi.json" ${A}>/openapi.json</a>`}. The first few:`)}
     <ul class="ml-measure" style="margin:0 0 var(--sp-3h);padding-left:var(--sp-5);color:var(--muted);font-size:var(--fs-base);line-height:1.6;">${firstRoutes}</ul>` : ""}`)}
 
@@ -62,7 +62,7 @@ export function tempoPage(baseUrl, catalog = {}) {
     ${snippet ? codeBlock(snippet, { label: `mppx: ${snipRow.method} ${snipRow.path}`, name: "the mppx client" }) : ""}`)}
 
   ${section(`${H2("failed", "When a call fails")}
-    ${P(`A Tempo charge is broadcast only after the tool answers below 400, so a 4xx or 5xx on a Tempo charge is not charged. ${SETTLE_FIRST_SENTENCE} A Tempo push payment is a transfer your client already sent: it is finalized before the tool runs, and if the answer then fails or does not reach you, the amount is booked as owed to your wallet in the refund ledger.`)}`)}
+    ${P(`A Tempo charge is broadcast only after the tool answers below 400; on a 4xx or 5xx answer nothing is broadcast. A Tempo push payment is a transfer your client already sent: it is finalized before the tool runs, and if the answer then fails or does not reach you, the amount is booked as owed to your wallet in the refund ledger. An owed refund is reviewed within ${OWED_REFUND_REVIEW_DAYS} days.`)}`)}
 
   ${session ? section(`${H2("many", "Many calls")}
     ${P(`An MPP session takes one deposit in ${esc(listOr(session.currencies))} on Tempo into a payment channel; each later call sends a signed voucher, counted only when it answers 200. ${mppSessionsConfigured() ? `<a href="/guides/${MPP_SESSIONS_GUIDE_SLUG}" ${A}>How MPP sessions work</a>.` : ""}`)}`) : ""}

@@ -11,9 +11,10 @@
 // any unknown path.
 import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, HOME_CRUMB, codeBlock } from "./ledger-chrome.js";
 import { siteOrgRef } from "./site-org.js";
-import { PRICE_WEBHOOK_SLUG, UNSUBSCRIBE_PATH, SIGNATURE_HEADER, DELIVERY_HEADER, lifetimeMs } from "./price-webhooks.js";
+import { PRICE_WEBHOOK_SLUG, UNSUBSCRIBE_PATH, SIGNATURE_HEADER, DELIVERY_HEADER, RETRY_DELAYS_MS, lifetimeMs } from "./price-webhooks.js";
 import { COIN_ALERT_SLUG, COIN_ALERT_DAYS } from "./coin-alert-switch.js";
-import { CANCEL_PATH as COIN_ALERT_CANCEL } from "./coin-alerts.js";
+import { CANCEL_PATH as COIN_ALERT_CANCEL, checkEveryMs } from "./coin-alerts.js";
+import { ATTRIBUTIONS } from "./data-attribution.js";
 import { POLICY_ALERT_SLUG, POLICY_ALERT_CANCEL_PATH, POLICY_ALERT_DAYS, CHECK_EVERY_MS } from "./policy-alerts.js";
 
 export const ALERTS_PAGE_PATH = "/alerts";
@@ -30,8 +31,9 @@ const section = (inner) => `<section style="margin:0 0 var(--sp-8);">${inner}</s
 function kinds() {
   const webhookDays = Math.round(lifetimeMs() / 86_400_000);
   const hours = Math.round(CHECK_EVERY_MS / 3_600_000);
+  const coinMinutes = Math.round(checkEveryMs() / 60_000);
   return [
-    { slug: COIN_ALERT_SLUG, id: "coin", when: "A coin's price crosses a level you set, up or down.", give: ["coin", "level", "url"], life: `Fires once; lasts ${COIN_ALERT_DAYS} days if the level is never crossed. Not investment advice.`, cancel: COIN_ALERT_CANCEL },
+    { slug: COIN_ALERT_SLUG, id: "coin", when: "A coin's price crosses a level you set, up or down.", give: ["coin", "level", "url"], life: `Fires once; lasts ${COIN_ALERT_DAYS} days if the level is never crossed. The price is checked about every ${coinMinutes} minutes; a move that crosses and comes back between checks is missed. Not investment advice.`, cancel: COIN_ALERT_CANCEL },
     { slug: POLICY_ALERT_SLUG, id: "policy", when: "A policy field on a site changes: a fee, a deposit, check-in times, refund, cancellation or return terms, auto-renew terms.", give: ["site", "topics", "url"], life: `The site is read every ${hours} hours for ${POLICY_ALERT_DAYS} days, robots.txt honored.`, cancel: POLICY_ALERT_CANCEL_PATH },
     { slug: PRICE_WEBHOOK_SLUG, id: "price", when: "The list price of a tool you watch changes on this server, or the tool is retired.", give: ["url", "slugs"], life: `Lasts ${webhookDays} days; register the same url from the same wallet to renew it.`, cancel: UNSUBSCRIBE_PATH },
   ];
@@ -46,6 +48,15 @@ export function verified(secret, header, body) {
   const want = createHmac("sha256", secret).update(\`\${t}.\${body}\`).digest("hex");
   return want.length === v1.length && timingSafeEqual(Buffer.from(want), Buffer.from(v1));
 }`;
+
+/** The data credit a tool's source requires (its `attribution` key, the
+ *  sentence src/data-attribution.js holds), with "Name (url)" as a link. */
+function credit(def) {
+  const sentence = ATTRIBUTIONS[def?.attribution];
+  if (!sentence) return "";
+  const html = esc(sentence).replace(/([A-Z][\w.-]*(?: [A-Z][\w.-]*)*) \((https:\/\/[^)\s]+)\)/g, (_, name, url) => `<a href="${url}" rel="noopener" ${A}>${name}</a>`);
+  return `\n      <p data-alert-credit style="font-size:var(--fs-sm);line-height:1.6;color:var(--faint);margin:var(--sp-2) 0 0;">${html}</p>`;
+}
 
 const ALERT_SLUGS = () => new Set(kinds().map((k) => k.slug));
 /** True while at least one alert tool is in the catalog. */
@@ -67,7 +78,7 @@ export function alertsPage(baseUrl, catalog = {}) {
       <h3 style="font-family:var(--font-body);font-weight:600;font-size:var(--fs-xl);margin:0 0 var(--sp-1);color:var(--ink);"><a href="/tools/${esc(k.slug)}" ${A}>${esc(k.def.name)}</a></h3>
       <p style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);font-weight:500;margin:0 0 var(--sp-2);"><span data-alert-price>${esc(k.def.price)}</span> per alert</p>
       <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-2);">${esc(k.when)} ${esc(k.life)}</p>
-      <p style="font-size:var(--fs-sm);line-height:1.6;color:var(--muted);margin:0;">${code(k.def.route)} with ${k.give.map((g) => code(g)).join(", ")}. Cancel free: ${code(`POST ${k.cancel}`)}.</p>
+      <p style="font-size:var(--fs-sm);line-height:1.6;color:var(--muted);margin:0;">${code(k.def.route)} with ${k.give.map((g) => code(g)).join(", ")}. Cancel free: ${code(`POST ${k.cancel}`)}.</p>${credit(k.def)}
     </div>`).join("");
 
   const body = `
@@ -79,7 +90,7 @@ export function alertsPage(baseUrl, catalog = {}) {
   ${section(`${H2("kinds", "What you can watch")}${cards}`)}
 
   ${section(`${H2("delivery", "What arrives")}
-    ${P(`A JSON POST to your URL, signed in ${code(SIGNATURE_HEADER)} with the secret the alert's answer gave you. A POST your receiver does not accept is tried again, with the same ${code(DELIVERY_HEADER)} id, so a repeat is easy to drop. Check the signature before you act on it:`)}
+    ${P(`A JSON POST to your URL, signed in ${code(SIGNATURE_HEADER)} with the secret the alert's answer gave you. A POST your receiver does not accept is tried up to ${RETRY_DELAYS_MS.length + 1} times, with the same ${code(DELIVERY_HEADER)} id, so a repeat is easy to drop; a ${code("410")} answer ends the alert. Check the signature before you act on it:`)}
     ${codeBlock(VERIFY, { label: "Node: check a delivery", name: "the signature check" })}
     ${P("Your URL must be https on a public address, with no credentials in it. Keep the secret: with the alert's id it is what cancels the alert.")}`)}
 
