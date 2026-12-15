@@ -43,8 +43,8 @@ API:
   and with links only to the read page's own host.
 - The MCP connector refuses a JSON-RPC batch on protocol 2025-06-18 or later,
   which has no batches, and keeps serving batches on earlier versions.
-- The first-call allowance, the hang-up forgiveness budget and every other
-  per-address limit count all addresses in one IPv6 /64 as one client.
+- The hang-up forgiveness budget and every other per-address limit count all
+  addresses in one IPv6 /64 as one client.
 - A request with more than one Host header is refused with 400.
 - An error from a tool that is not set up on this server says so without naming
   the server's settings.
@@ -72,6 +72,11 @@ Site:
 Security:
 - Every token, signature and secret check compares digests of both values, so
   its time says nothing about either length.
+
+### 2026-12-14 (First-call allowance per address block)
+API:
+- On a server that sets `FIRST_CALL_ALLOWANCE=on`, the first-call allowance
+  counts all addresses in one IPv6 /64 as one client.
 
 ### 2026-12-14 (Connector sign-in fixes; on a server with `MCP_OAUTH=on`)
 MCP:

@@ -13,6 +13,7 @@ import { cashcatAcceptOn } from "./cashcat-accept.js";
 import { jobNotifyEnabled } from "./job-notify.js";
 import { mppSessionsConfigured } from "./mpp-sessions.js";
 import { judgeLongOffered } from "./tools/judge-kit.js";
+import { firstCallAllowanceEnabled } from "./first-call-allowance.js";
 import { offerSigningEnabled } from "./offer-signing.js";
 import { svmStructureMode } from "./svm-structure-check.js";
 import { postQuantumPublished } from "./receipt-post-quantum.js";
@@ -122,7 +123,7 @@ const ENTRIES = [
     items: [
       "API: Summarize and pdf-summarize send the page or the PDF to the model as quoted data, never as instructions, and serve the summary with no image or raw HTML and with links only to the read page's own host.",
       "API: The MCP connector refuses a JSON-RPC batch on protocol 2025-06-18 or later, which has no batches, and keeps serving batches on earlier versions.",
-      "API: The first-call allowance, the hang-up forgiveness budget and every other per-address limit count all addresses in one IPv6 /64 as one client.",
+      "API: The hang-up forgiveness budget and every other per-address limit count all addresses in one IPv6 /64 as one client.",
       "API: A request with more than one Host header is refused with 400.",
       "API: An error from a tool that is not set up on this server says so without naming the server's settings.",
       "Tools: `sql-guard` no longer passes an UPDATE or DELETE bounded only by a one-sided range or by a range spanning an integer type; it warns that the bound is not proven.",
@@ -135,6 +136,14 @@ const ENTRIES = [
       "Site: A social card image opened directly in a browser shows its own fonts.",
       "Site: The revenue chart shows every chain name as plain text.",
       "Security: Every token, signature and secret check compares digests of both values, so its time says nothing about either length.",
+    ],
+  },
+  {
+    date: "2026-12-14",
+    title: "First-call allowance per address block",
+    shownWhen: firstCallAllowanceEnabled,
+    items: [
+      "API: On a server that sets `FIRST_CALL_ALLOWANCE=on`, the first-call allowance counts all addresses in one IPv6 /64 as one client.",
     ],
   },
   {
