@@ -16,7 +16,7 @@ import { CAIP2_PATTERN } from "../src/avm-network.js";
 import { hasShortenedExample, replayableInput, openapiOperation } from "./lib/replayable-example.js";
 import { listingInjectionFinding, addressesReader } from "../src/listing-screen.js";
 import { readFileSync } from "node:fs";
-import { BAZAAR_DESCRIPTIONS, bazaarCapDescription, isExamplePointer, TAG_FILLER, slugRepeatsTag } from "../src/payments.js";
+import { BAZAAR_DESCRIPTIONS, BAZAAR_SERVICE_NAMES, BAZAAR_TAG_LEADS, bazaarCapDescription, isExamplePointer, TAG_FILLER, slugRepeatsTag } from "../src/payments.js";
 import { attributionTailOf } from "../src/data-attribution.js";
 import { listingCompletenessGaps } from "../src/own-listing-rules.js";
 import { FLAGSHIPS } from "./bazaar-rank-monitor.js";
@@ -183,6 +183,10 @@ try {
   const binaryListings = new Map();
   const method0 = (route) => route.split(" ")[0];
   let extractTagSeen = false;
+  // Slugs whose 402 lists the Bazaar title (BAZAAR_SERVICE_NAMES), and the
+  // control that keeps its catalog name.
+  const bazaarTitlesSeen = new Set();
+  let titleControlSeen = false;
   // Fields the Bazaar ranks on (description, output schema, service metadata):
   // routes that carry each one, printed and required of every route.
   const has = { serviceName: 0, tags: 0, icon: 0, description: 0, input: 0, output: 0, outputSchema: 0, screened: 0 };
@@ -247,6 +251,16 @@ try {
     }
     const listing = paymentRequired.resource || {};
     if (typeof listing.serviceName === "string" && listing.serviceName.trim()) has.serviceName++; else fail(route, "listing has no serviceName");
+    if (Object.hasOwn(BAZAAR_SERVICE_NAMES, endpoint.slug ?? "")) {
+      if (listing.serviceName === BAZAAR_SERVICE_NAMES[endpoint.slug]) bazaarTitlesSeen.add(endpoint.slug);
+      else fail(route, `listing serviceName ${JSON.stringify(listing.serviceName)} is not its Bazaar title ${JSON.stringify(BAZAAR_SERVICE_NAMES[endpoint.slug])}`);
+      const lead = BAZAAR_TAG_LEADS[endpoint.slug] || [];
+      if (lead.length && !lead.every((t, i) => listing.tags?.[i + 1] === t)) fail(route, `listing tags ${JSON.stringify(listing.tags)} do not lead with ${JSON.stringify(lead)} after the category`);
+    }
+    if (endpoint.slug === "weather-daily") {
+      if (listing.serviceName === "Daily weather forecast (global)") titleControlSeen = true;
+      else fail(route, `control: listing serviceName ${JSON.stringify(listing.serviceName)} is not the catalog name`);
+    }
     if (Array.isArray(listing.tags) && listing.tags.length >= 1 && listing.tags.length <= 5 && (!endpoint.category || listing.tags[0] === endpoint.category)) has.tags++;
     else fail(route, `listing tags are not 1..5 led by the category: ${JSON.stringify(listing.tags)}`);
     // The slug outranks the generic fillers: a listing that reaches a filler
@@ -458,6 +472,8 @@ try {
   if (binaryListings.has("/api/hash")) fail("GET /api/hash", "a JSON tool is listed as binary");
   console.log(`binary listings: ${[...binaryListings].map(([p, t]) => `${p} ${t}`).join(", ")}`);
   if (!extractTagSeen) fail("POST /api/extract", "the route-specific tag never survived sanitization");
+  for (const slug of Object.keys(BAZAAR_SERVICE_NAMES)) if (!bazaarTitlesSeen.has(slug)) fail(slug, "no 402 on this boot listed its Bazaar title");
+  if (!titleControlSeen) fail("weather-daily", "control: no 402 on this boot listed the daily forecast under its catalog name");
   for (const f of FLAGSHIPS) if (!flagshipsSeen.has(f.slug)) fail(f.slug, `flagship query "${f.query}" names a slug this boot does not list`);
   console.log(`catalog routes: ${endpoints.length}`);
   console.log(`402 examples shortened by the byte budget (replayed from /openapi.json): ${shortenedExamples}`);

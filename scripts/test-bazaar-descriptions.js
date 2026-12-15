@@ -494,6 +494,40 @@ ok(live.length > 0, "catalog descriptions readable");
     ok(/expected = await expectedServiceNamesByPath\(/.test(src.slice(src.indexOf("async function loadStaleRoutes"))), "the stale scan reads expectedServiceNamesByPath");
   }
   ok(x402ServiceNames(["Chat completions - metered (pay what the call costs)"]).get("Chat completions - metered (pay what the call costs)") === "Chat completions - metered", "a name with no sibling keeps its whole-clause cut");
+  // Bazaar-only titles (BAZAAR_SERVICE_NAMES): each a real slug, valid and
+  // within the ceiling, distinct from every other listing's serviceName, and
+  // only those slugs list under a title other than their settled name.
+  {
+    const { BAZAAR_SERVICE_NAMES, BAZAAR_TAG_LEADS, bazaarTagsFor } = await import("../src/payments.js");
+    const eps = (res?.endpoints || []).filter((e) => e?.slug && typeof e.name === "string");
+    const listedName = catalogServiceNameFor(eps);
+    const keys = Object.keys(BAZAAR_SERVICE_NAMES);
+    ok(keys.join() === "extract,v1-chat-metered,weather-current", `the Bazaar titles are the three named slugs (${keys.join()})`);
+    for (const [slug, title] of Object.entries(BAZAAR_SERVICE_NAMES)) {
+      const e = eps.find((x) => x.slug === slug);
+      ok(!!e, `Bazaar title key "${slug}" is a real catalog slug`);
+      ok(ResourceInfoSchema.safeParse({ url: "https://x.test/a", serviceName: title }).success && title.length <= SERVICE_NAME_MAX && x402ServiceName(title) === title, `${slug}: "${title}" is a valid serviceName within ${SERVICE_NAME_MAX} chars (${title.length})`);
+      ok(!/[\u2013\u2014]/.test(title) && !/\s-\s/.test(title), `${slug}: no dash in the title`);
+      ok(e && listedName(e) === title && listedName(e) !== catalogNames.get(e.name), `${slug}: lists under its Bazaar title, not its settled name (${e && catalogNames.get(e.name)} -> ${e && listedName(e)})`);
+    }
+    // Unique across every listing, and every other slug keeps its settled name.
+    const bySn = new Map();
+    for (const e of eps) { const sn = listedName(e); bySn.set(sn, [...new Set([...(bySn.get(sn) || []), e.name])]); }
+    const shared = [...bySn].filter(([, n]) => n.length > 1).map(([sn, n]) => `${sn} <- ${n.join(" / ")}`);
+    ok(shared.length === 0, `no two catalog names share a listed serviceName with the Bazaar titles in (${shared.length}: ${shared.slice(0, 3).join(" | ")})`);
+    const moved = eps.filter((e) => !Object.hasOwn(BAZAAR_SERVICE_NAMES, e.slug) && listedName(e) !== catalogNames.get(e.name)).map((e) => e.slug);
+    ok(moved.length === 0, `every other slug keeps its settled serviceName (${moved.length}: ${moved.slice(0, 5).join(", ")})`);
+    // Control: a named slug outside the map keeps its own name, and an
+    // item with a Bazaar-title slug but no catalog name still takes the title.
+    const wd = eps.find((e) => e.slug === "weather-daily");
+    ok(wd && listedName(wd) === "Daily weather forecast (global)" && listedName(wd) === catalogNames.get(wd.name), `control: weather-daily, a sibling of a retitled tool, keeps its own title (${wd && listedName(wd)})`);
+    ok(listedName({ slug: "extract" }) === "Scrape URL to markdown" && listedName({ name: "", slug: "not-a-tool" }) === "Agent402.tools", "the title is read by slug; an unnamed, unmapped item keeps the host name");
+    // Tag leads: after the category, ahead of the tool's own tags; a slug
+    // outside the map gets the same tags as before.
+    ok(Object.keys(BAZAAR_TAG_LEADS).every((k) => slugs.has(k)), "every Bazaar tag lead key is a real catalog slug");
+    ok(JSON.stringify(bazaarTagsFor({ category: "web", tags: ["scraping", "markdown", "content-extraction"], slug: "extract" })) === JSON.stringify(["web", "scrape url to markdown", "scraping", "markdown", "content-extraction"]), "tags: the extract listing leads its own tags with the searched phrase");
+    ok(JSON.stringify(bazaarTagsFor({ category: "web", tags: ["scraping", "markdown", "content-extraction"], slug: "extract-x" })) === JSON.stringify(["web", "scraping", "markdown", "content-extraction", "extract-x"]), "control: tags of a slug outside the map are unchanged");
+  }
 }
 // The catalog differs with RUGCHECK_TOOLS (the token brief, a slow route with
 // a source credit, is listed only when it is on), and this run read one state.

@@ -474,7 +474,7 @@ export const X_DATA_TOOLS = [
     // A body quoted at the listed price (no authors); the keep-alive buys it.
     fromInput: { query: "x402 -is:retweet", max_results: 10 },
     description:
-      `Search public tweets from the last 7 days on X (Twitter) by query; each row names its author by id only (authorId) unless you add authors: true. Uses X API v2 search operators (keywords, from:, #hashtag, lang:, -is:retweet). Returns up to 10 tweets per call with text, created time, language, engagement metrics (likes, retweets, replies, quotes, impressions), authorId and a link by status id, plus a next_token for paging; authorsIncluded says whether author names were read. Add authors: true for each author's username, name and verification and a link by username; that call is quoted at ${usd3(X_SEARCH_AUTHORS_USD)} in its 402.`,
+      `X tweet search: public tweets from the last 7 days on X (Twitter) by query; each row names its author by id only (authorId) unless you add authors: true. Uses X API v2 search operators (keywords, from:, #hashtag, lang:, -is:retweet). Returns up to 10 tweets per call with text, created time, language, engagement metrics (likes, retweets, replies, quotes, impressions), authorId and a link by status id, plus a next_token for paging; authorsIncluded says whether author names were read. Add authors: true for each author's username, name and verification and a link by username; that call is quoted at ${usd3(X_SEARCH_AUTHORS_USD)} in its 402.`,
     tags: [...SHARED_TAGS, "search", "recent"],
     discovery: {
       bodyType: "json",
