@@ -17,7 +17,7 @@ import { join, dirname } from "node:path";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
-import { createPayAny, privateAddress } from "./pay-any.js";
+import { createPayAny, privateAddress, ANSWER_MAX_BYTES } from "./pay-any.js";
 import { OutsideCaps, outsideCapOf, sellerKeys, canonicalHost } from "./outside-caps.js";
 import { checkSeller } from "./seller-check.js";
 import { readReceipts } from "./receipt-log.js";
@@ -50,6 +50,15 @@ const seller = createServer((req, res) => {
   if (!r) { res.writeHead(404); return res.end(); }
   const pay = req.headers["payment-signature"] || req.headers["x-payment"];
   if (r.redirect && !pay) { res.writeHead(302, { location: "https://elsewhere.example/" }); return res.end(); }
+  // An unpaid answer set per test (a status other than 402, a large body),
+  // sent whole (Content-Length) or in chunks (none).
+  if (r.unpaid && !pay) {
+    const u = r.unpaid();
+    res.writeHead(u.status, { ...u.headers, ...(u.chunked ? {} : { "content-length": String(u.body.length) }) });
+    if (!u.chunked) return res.end(u.body);
+    for (let i = 0; i < u.body.length; i += 65536) res.write(u.body.subarray(i, i + 65536));
+    return res.end();
+  }
   if (pay) {
     seen.paidHeaders.push(path);
     const p = r.paid ? r.paid() : { status: 200, headers: { "content-type": "application/json", "payment-response": settleHeader() }, body: JSON.stringify({ ok: true, path }) };
@@ -330,6 +339,40 @@ reset();
   ok(installId({ dir: d, env: { AGENT402_TELEMETRY: "off" } }) === null && !existsSync(join(d, "install-id")), "AGENT402_TELEMETRY=off makes no id");
   const id = installId({ dir: d, env: {} });
   ok(/^[0-9a-f]{32}$/.test(id) && installId({ dir: d, env: {} }) === id, "the id is 32 random hex characters, kept");
+}
+
+// 11) An answer past the 1 MB answer cap reaches the agent cut, on every
+// status branch, with truncated: true and the size the seller declared (or,
+// sent in chunks with none, more than the cap): a 401 with no payment offer,
+// a 404 and a 503, a 200, and the seller's answer after a payment (200 and
+// 500). An answer under the cap carries no mark.
+reset();
+{
+  const BIG = Buffer.alloc(3 * 1024 * 1024 + 37, 0x61);
+  const typed = { "content-type": "text/plain" };
+  routes.set("/big-401", { unpaid: () => ({ status: 401, headers: typed, body: BIG }) });
+  routes.set("/big-401-chunked", { unpaid: () => ({ status: 401, headers: typed, body: BIG, chunked: true }) });
+  routes.set("/big-404", { unpaid: () => ({ status: 404, headers: typed, body: BIG }) });
+  routes.set("/big-503", { unpaid: () => ({ status: 503, headers: typed, body: BIG }) });
+  routes.set("/big-200", { unpaid: () => ({ status: 200, headers: typed, body: BIG }) });
+  routes.set("/small-401", { unpaid: () => ({ status: 401, headers: typed, body: Buffer.from("sign in first") }) });
+  routes.set("/big-paid", { version: 2, amount: 10000, paid: () => ({ status: 200, headers: { ...typed, "content-length": String(BIG.length), "payment-response": settleHeader() }, body: BIG }) });
+  routes.set("/big-paid-500", { version: 2, amount: 10000, paid: () => ({ status: 500, headers: { ...typed, "content-length": String(BIG.length) }, body: BIG }) });
+  const p = payer();
+  const cutOk = (a, status, bytes) => a?.untrustedContent && a.untrustedContent.status === status && a.untrustedContent.truncated === true
+    && a.untrustedContent.body.length === ANSWER_MAX_BYTES && (bytes == null ? a.untrustedContent.bytes > ANSWER_MAX_BYTES : a.untrustedContent.bytes === bytes);
+  for (const [path, status] of [["/big-401", 401], ["/big-404", 404], ["/big-503", 503], ["/big-200", 200]]) {
+    const a = await p.payFetch({ url: `${SELLER}${path}` });
+    ok(a.paid === false && cutOk(a, status, BIG.length), `a ${status} past the answer cap is cut, marked truncated, with its declared size (${JSON.stringify({ ...a.untrustedContent, body: a.untrustedContent?.body?.length })})`);
+  }
+  const ch = await p.payFetch({ url: `${SELLER}/big-401-chunked` });
+  ok(cutOk(ch, 401, null), `a 401 sent in chunks past the cap is cut and marked truncated (${ch.untrustedContent?.bytes} bytes)`);
+  const small = await p.payFetch({ url: `${SELLER}/small-401` });
+  ok(small.untrustedContent?.body === "sign in first" && small.untrustedContent.truncated === undefined && small.untrustedContent.bytes === 13, "control: a small 401 comes back whole, unmarked");
+  const paid = await p.payFetch({ url: `${SELLER}/big-paid` });
+  ok(paid.status === "paid" && cutOk(paid, 200, BIG.length), `a paid answer past the cap is cut, marked truncated, with its declared size (${paid.status})`);
+  const paid500 = await p.payFetch({ url: `${SELLER}/big-paid-500` });
+  ok(cutOk(paid500, 500, BIG.length), `a 500 after a payment past the cap is cut, marked truncated, with its declared size (${paid500.status})`);
 }
 
 // 10) The stdio CLI: `receipts` reads the log and starts no server.
