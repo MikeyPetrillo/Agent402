@@ -38,6 +38,7 @@ const { contractorReportEnabled } = await import("../src/contractor-report-switc
 const { sponsoredListingsEnabled } = await import("../src/sponsored-switch.js");
 const { burnEnabled } = await import("../src/tools/video-join-kit.js");
 const { formInboxOffered } = await import("../src/form-inbox-copy.js");
+const { batchJobsEnabled } = await import("../src/tools/batch-kit.js");
 // `offs`: values that leave the switch off (default: unset, empty, off, yes);
 // `also`: settings the switch needs beside it, set for every render.
 const SWITCHED = [
@@ -63,6 +64,8 @@ const SWITCHED = [
   // Form inboxes (src/form-inbox-switch.js): the switch with its key, sold only while credits are on sale.
   { route: "form-inbox", env: "FORM_INBOX", on: "on", fn: formInboxOffered, also: { FORM_INBOX_KEY: "cd".repeat(32), CREDITS_SALES: "on" }, offs: [undefined, "", "off", "yes", "ON", "closing"] },
   { route: "into the picture", env: "VIDEO_JOIN_BURN", on: "on", fn: burnEnabled, offs: [undefined, "", "off", "yes"] },
+  // Batch calls (src/tools/batch-kit.js): off unless BATCH_JOBS=on exactly.
+  { route: "BATCH_JOBS", env: "BATCH_JOBS", on: "on", fn: batchJobsEnabled, offs: [undefined, "", "off", "yes", "ON"] },
 ];
 
 for (const s of SWITCHED) {

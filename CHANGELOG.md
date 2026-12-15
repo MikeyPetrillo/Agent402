@@ -11,7 +11,8 @@ Older releases, v2.11.0 and earlier, are in
 
 ### 2026-12-15 (Indexer outages and the shared spend lock)
 Tools:
-- eas-attestations marks its indexer's outage: a 502, 503 or 504 from it
+- eas-attestations marks its indexer's outage: when the indexer answers a
+  server error, does not answer in time or cannot be reached, the 502 or 503
   carries `sourceOutage: true`.
 Router:
 - Without a state database, a spend through the router waits for the shared
@@ -22,8 +23,7 @@ Router:
 Site:
 - /memory lists the memory tools with their prices, how to call them over HTTP
   and MCP (`memory.read`, `memory.write`), whose namespace a call reads, and how
-  long keys and audit entries are kept; it was a redirect to the durable-memory
-  guide.
+  long keys and audit entries are kept.
 - /integrations/grok-build (Grok Build, formerly Cursor) gives the hosted
   connector's mcp.json entry, and the agent402-mcp package entry that pays
   wallet-only tools from your own wallet; /integrations/cursor redirects to it.
@@ -51,7 +51,8 @@ API:
   good link.
 - Long jobs and connector tasks started together never reserve more result
   memory than the server allows; one past the limit is refused with Retry-After
-  before it runs, and nothing is charged.
+  before it runs, and is not charged (a Tempo push or Lightning payment is final
+  before the call and is booked as owed).
 - A read of a job's large result reserves memory before it loads the record, a
   record is loaded once however many polls arrive, and a read is counted under
   the caller's address (plus a verified credits sign-in), never under a payer
@@ -63,8 +64,8 @@ API:
   Retry-After, while later polls of that job join the hung read instead of
   starting another.
 Agents:
-- A stored connector task result stays readable by the previous build during a
-  deploy.
+- A stored connector task result stays valid for the previous build during a
+  deploy, which serves the whole answer from its structured content.
 Operations:
 - Dependencies: marked 18.4.2, posthog-node 6.10.0, jimp 2.3.1, railway
   3.23.1, write-excel-file 4.1.17.
@@ -359,12 +360,8 @@ Packages:
 - agent402-mcp 0.23.5: a `pay.fetch` quote is bound to the payment asset too, so
   an offer moved to another token after the quote is refused.
 
-### 2026-12-15 (Payment and batch checks)
+### 2026-12-15 (Payment checks)
 API:
-- On a server that sets `BATCH_JOBS=on`, a batch checks every input against
-  its tool's own input rules before any input runs, and starts no further
-  input once one fails. Tools that mint a one-time link, or whose effect
-  outlives the answer (the testnet faucet included), are not batched.
 - A settle whose answer does not show whether the transfer was sent (an error
   page, a dropped connection, a server error with no settle answer) is
   answered `settlement-unconfirmed` for an EIP-3009 payment on the EVM
@@ -456,6 +453,11 @@ Tools:
   order, or one error (naming the refused inputs when the inputs are the
   cause), with no partial answer. For tools with one fixed price that answer
   JSON.
+API:
+- On a server that sets `BATCH_JOBS=on`, a batch checks every input against
+  its tool's own input rules before any input runs, and starts no further
+  input once one fails. Tools that mint a one-time link, or whose effect
+  outlives the answer (the testnet faucet included), are not batched.
 
 ### 2026-12-15 (Form inbox webhooks; on a server that sets `FORM_INBOX=on`)
 Tools:
