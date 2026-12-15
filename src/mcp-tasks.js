@@ -76,6 +76,7 @@ import { noticeFinished, noticeForget } from "./job-notify.js";
 import { jobResultCeilingBytes, JOB_ANSWER_MAX_BYTES, JOB_RECORD_ENVELOPE_BYTES, producedNoun } from "./job-result-ceiling.js";
 import { refundStatusUrlOf } from "./payment-reject.js";
 import { JOB_READ_LARGE_BYTES, JsonTextOf } from "./job-read-budget.js";
+import { maxOf } from "./spread-safe.js";
 
 /** The error of a finished run whose result the store could not keep. */
 export const UNRETAINED = "Result could not be retained.";
@@ -346,7 +347,7 @@ export function taskRetentionPublic() {
   const keptFor = minutes % 60 === 0 ? `${minutes / 60} hour${minutes === 60 ? "" : "s"}` : `${minutes} minutes`;
   // A route that answers a video or an image inline keeps up to its own
   // worst case (src/job-result-ceiling.js).
-  const mediaMaxBytes = Math.max(maxBytes, ...Object.values(JOB_ANSWER_MAX_BYTES).map((b) => b + JOB_RECORD_ENVELOPE_BYTES));
+  const mediaMaxBytes = Math.max(maxBytes, maxOf(Object.values(JOB_ANSWER_MAX_BYTES).map((b) => b + JOB_RECORD_ENVELOPE_BYTES)));
   const mb = (b) => `${Math.round(b / (1024 * 1024))} MB`;
   return { ttlMs, maxBytes, keptFor, maxSize: mb(maxBytes), mediaMaxBytes, mediaMaxSize: mb(mediaMaxBytes) };
 }
@@ -733,7 +734,7 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
     const LEASE_TTL_MS = 90_000;
     const SWEEP_EVERY_MS = 60_000;
     const T = (t) => `${stateDbSchema()}.${t}`;
-    const largestRecordBytes = Math.max(MAX_RESULT_BYTES, ...Object.values(JOB_ANSWER_MAX_BYTES).map((b) => b + JOB_RECORD_ENVELOPE_BYTES));
+    const largestRecordBytes = Math.max(MAX_RESULT_BYTES, maxOf(Object.values(JOB_ANSWER_MAX_BYTES).map((b) => b + JOB_RECORD_ENVELOPE_BYTES)));
     // Records this process created or settled: the synchronous capacity view.
     const mine = new Map(); // taskId -> rec
     const unloadedSince = new Map(); // orphan taskId -> when a sweep first found the sales ledger unloaded
