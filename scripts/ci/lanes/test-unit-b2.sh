@@ -47,6 +47,8 @@ t node scripts/test-find-envelope.js
 # Settlement-aware idempotency (FR4-01 — a non-200/unsettled response is NOT cached; @x402/express settles AFTER the handler)
 t node scripts/test-idempotency-settlement.js
 t node scripts/test-idempotency-inflight.js
+# A charged answer past the inline bound is kept by reference and replayed; the bound covers every route maximum.
+t node scripts/test-idempotency-large.js
 # The settle-first resend count is read again under the claim: a stale read never runs past the bound (offline)
 t node scripts/test-resend-count-under-claim.js
 t node scripts/test-idempotency-pow-binding.js

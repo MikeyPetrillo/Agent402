@@ -9,8 +9,9 @@
 // the other container during an overlap runs again).
 //
 // Keys are the middleware's sha256 binding (credential + route + body), never
-// the credential itself. Bodies are capped as before (IDEM_MAX_BODY_BYTES per
-// entry; the local store also caps total bytes and entries).
+// the credential itself. An entry here is at most IDEM_INLINE_MAX_BYTES (the
+// local store also caps total bytes and entries); a larger answer is kept by
+// reference (src/idempotency-large.js), and only its small reference is here.
 import { randomUUID } from "node:crypto";
 import { getSharedRedisClient } from "./shared-limit.js";
 import { withLoopTimeout } from "./loop-deadline.js";
