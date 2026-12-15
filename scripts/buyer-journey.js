@@ -488,6 +488,16 @@ export function installPlan({ quickstartHtml, scriptsHtml, howToPayHtml }) {
   return { x402: Boolean(x402), mpp: Boolean(mppLine?.length), specs: [...specs.values()] };
 }
 
+// A release younger than this is never installed: the packages run with the
+// burner key, so a version published just before a run (a hijacked release
+// is usually caught and pulled within days) waits out its cooling window.
+export const INSTALL_COOL_HOURS = 72;
+/** The npm arguments: no lifecycle scripts, and nothing published in the cooling window (npm's --before). */
+export function installArgs(specs, { now = Date.now() } = {}) {
+  const before = new Date(now - INSTALL_COOL_HOURS * 3_600_000).toISOString();
+  return ["install", "--ignore-scripts", "--no-audit", "--no-fund", "--loglevel=error", `--before=${before}`, ...specs];
+}
+
 async function install(dir, target) {
   const origin = new URL(target).origin;
   const page = async (p) => { const r = await fetch(`${origin}${p}`, { signal: AbortSignal.timeout(30_000) }); if (r.status !== 200) throw new Error(`${p} answered HTTP ${r.status}`); return r.text(); };
@@ -498,7 +508,7 @@ async function install(dir, target) {
   writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "buyer-journey-clients", private: true }));
   const code = await new Promise((resolve) => {
     // Nothing of ours in the env, and no package's lifecycle scripts run.
-    const child = spawn("npm", ["install", "--ignore-scripts", "--no-audit", "--no-fund", "--loglevel=error", ...plan.specs], {
+    const child = spawn("npm", installArgs(plan.specs), {
       cwd: dir, stdio: "inherit", env: { PATH: process.env.PATH, HOME: dir, npm_config_cache: join(dir, ".npm-cache"), npm_config_update_notifier: "false" },
     });
     const timer = setTimeout(() => child.kill("SIGKILL"), 300_000);
