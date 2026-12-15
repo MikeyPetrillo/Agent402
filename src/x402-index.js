@@ -26,13 +26,13 @@
 import { pushAll, unshiftAll } from "./spread-safe.js";
 import { resolveLocalRefs } from "./openapi-deref.js";
 import { manifestEntryExample, openapiOperationExample, openapiQueryExample, probeQueryFromExample, noteProbeExample, probeExampleFor, mergeProbeExamples, ProbeExampleMemo, MAX_EXAMPLES as MAX_PROBE_EXAMPLES, MAX_EXAMPLE_BYTES as MAX_PROBE_EXAMPLE_BYTES, boundedProbeExample } from "./probe-example.js";
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, statSync } from "node:fs";
 import { isMainThread } from "node:worker_threads";
 import { dirname } from "node:path";
 import { createHash, randomUUID, hash as digestOf } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { gzip, gunzip } from "node:zlib";
-import { promisify } from "node:util";
+import { createGzip, createGunzip } from "node:zlib";
+import { StringDecoder } from "node:string_decoder";
 import { createDocumentCache } from "./json-document.js";
 import { shared, sharedWrite, noteSharedLimitsDegraded } from "./shared-limits.js";
 import { createListingsStore, listingsStoreEnabled } from "./index-listings-pg.js";
@@ -521,7 +521,8 @@ import { contained } from "./contained-turn.js";
 import { noteTurn, timeSpan, runAsJob } from "./active-jobs.js";
 import { createTurns, scheduleIndexWork, TURN_MAX_MS } from "./index-work-turns.js";
 import { acquireHeavy, runHeavy, heavyCheckpoint } from "./heavy-turns.js";
-import { parsesOffLoop, parseOffLoop, inPlaceRefusal, crawlParseRecallMs, KEEP_PREVIOUS } from "./crawl-parse.js";
+import { parsesOffLoop, parseOffLoop, inPlaceRefusal, crawlParseRecallMs, KEEP_PREVIOUS, ownNames } from "./crawl-parse.js";
+import { operationOversizedSteps, OPERATION_CONTAINER_MAX, OPERATION_TOO_LARGE } from "./operation-size.js";
 import { sellerText, firstSellerText, resourceUrlText, malformedRoute } from "./seller-text.js";
 // A seller's host for a span name (bounded; the origin itself when it does not parse).
 const hostOfOriginForSpan = (origin) => { try { return new URL(origin).host.slice(0, 60); } catch { return String(origin || "").slice(0, 60); } };
@@ -1322,7 +1323,7 @@ const discoveredSeeds = new GuardedSet();
 // so a submission survives redeploys; silent in-memory fallback without the
 // volume (same posture as stats). All probing goes through crawlSeller() —
 // this module never fetches a submitted origin directly.
-export const SUBMITTED_SEEDS_FILE = "/data/submitted-seeds.json";
+export const SUBMITTED_SEEDS_FILE = process.env.SUBMITTED_SEEDS_FILE || "/data/submitted-seeds.json";
 const submittedSeeds = new GuardedSet();
 
 // Manual-submission ceiling — a fetch-amplifier guard: every successful probe
@@ -1421,7 +1422,7 @@ function persistSubmittedSeeds() {
 // listing, the router's external pool and route queries in one move rather
 // than four. It stays resolvable by direct lookup and says where it went: an
 // old link should answer, not 404.
-export const SUCCESSIONS_FILE = "/data/origin-successions.json";
+export const SUCCESSIONS_FILE = process.env.SUCCESSIONS_FILE || "/data/origin-successions.json";
 const SUCCESSIONS_MAX = 2_000;
 const SUCCESSION_MAX_CHAIN = 16;
 const successions = new VersionedMap(); // old origin -> { to: new origin, at: recordedAt }
@@ -1492,7 +1493,7 @@ const SUCCESSIONS_ADAPTER = {
 // row on that path whatever its source, never lapses on the clock, outlives a
 // re-registration, and is cleared only when the seller's manifest lists the
 // path again.
-export const GONE_ROUTES_FILE = "/data/x402-gone-routes.json";
+export const GONE_ROUTES_FILE = process.env.GONE_ROUTES_FILE || "/data/x402-gone-routes.json";
 export const GONE_ROUTE_TTL_MS = 30 * 24 * 3600 * 1000;
 const GONE_ROUTES_MAX = 20_000;
 // The most withdrawn marks one party holds (its origins together, keyed on
@@ -1832,15 +1833,7 @@ export function stampDeclared(tools, declaredRoutes = []) {
 // The same stamp in steps of FALLBACK_STEP_ROWS rows, for the crawl's lane.
 function* stampDeclaredSteps(tools, declaredRoutes = []) {
   if (!Array.isArray(tools)) return tools;
-  const exact = new Set();
-  const templates = [];
-  for (const d of declaredRoutes || []) {
-    const r = pathOf(d?.route);
-    if (!r) continue;
-    exact.add(r);
-    if (r.includes("{")) templates.push(r);
-  }
-  const index = templateIndex(templates);
+  const { exact, index } = yield* declaredPathsSteps(declaredRoutes);
   for (let i = 0; i < tools.length; i++) {
     if (i && i % FALLBACK_STEP_ROWS === 0) yield;
     const t = tools[i];
@@ -1849,6 +1842,23 @@ function* stampDeclaredSteps(tools, declaredRoutes = []) {
     t.declared = exact.has(r) || !templatesMatching(index, r).next().done;
   }
   return tools;
+}
+// The paths a list of rows names, exact and as templates, a step of rows at a
+// time: a seller's documents can declare 180,000 routes (a 90,000-operation
+// OpenAPI, its route list and the manifest), and one pass over them held the
+// loop for 50 ms or more in the first step of the walk that asked.
+function* declaredPathsSteps(rows) {
+  const exact = new Set();
+  const templates = [];
+  let n = 0;
+  for (const d of rows || []) {
+    if (++n % FALLBACK_STEP_ROWS === 0) yield;
+    const r = pathOf(d?.route);
+    if (!r) continue;
+    exact.add(r);
+    if (r.includes("{")) templates.push(r);
+  }
+  return { exact, index: templateIndex(templates) };
 }
 
 // WHAT A SELLER'S MANIFEST TAKES BACK. Every crawl rebuilds a seller's rows
@@ -1904,7 +1914,7 @@ export function manifestReadComplete(manifest) {
     if (Array.isArray(v) && v.length > MANIFEST_CATALOGUE_READ_MAX) return false;
   }
   const paths = manifest.paths;
-  if (paths && typeof paths === "object" && !Array.isArray(paths) && Object.keys(paths).length > MANIFEST_CATALOGUE_READ_MAX) return false;
+  if (paths && typeof paths === "object" && !Array.isArray(paths) && ownNames(paths).length > MANIFEST_CATALOGUE_READ_MAX) return false;
   for (const k of MANIFEST_NEXT_PAGE_KEYS) if (manifest[k]) return false;
   const pg = manifest.pagination;
   if (pg && typeof pg === "object" && (pg.next || pg.nextCursor || pg.next_cursor || pg.hasMore === true || pg.has_more === true)) return false;
@@ -1913,15 +1923,11 @@ export function manifestReadComplete(manifest) {
 /** A matcher for the paths a list of rows names: exact, or an instance of a
  *  template one of them is. */
 function namedPathsMatcher(rows) {
-  const exact = new Set();
-  const templates = [];
-  for (const d of rows || []) {
-    const r = pathOf(d?.route);
-    if (!r) continue;
-    exact.add(r);
-    if (r.includes("{")) templates.push(r);
-  }
-  const index = templateIndex(templates);
+  return runSteps(namedPathsMatcherSteps(rows));
+}
+// The same matcher in steps of FALLBACK_STEP_ROWS rows, for the crawl's lane.
+function* namedPathsMatcherSteps(rows) {
+  const { exact, index } = yield* declaredPathsSteps(rows);
   return { exact, named: (route) => { const r = pathOf(route); return exact.has(r) || !templatesMatching(index, r).next().done; } };
 }
 /** Does this read take back the row `t` of the entry `prev`? `named` is the
@@ -1946,8 +1952,8 @@ function withdrawnByRead(t, prev, named, declaredNow, prevListed = null) {
  *  part) only lifts. `current`, when given, is this read's merged rows: a
  *  path none of them holds is left unmarked. */
 export function* manifestWithdrawalSteps(originUrl, prev, manifestRows, declaredRows = null, { withdraw = true, current = null, prevListed = null } = {}) {
-  const { exact, named } = namedPathsMatcher(manifestRows);
-  const declaredNow = Array.isArray(declaredRows) ? namedPathsMatcher(declaredRows).named : null;
+  const { exact, named } = yield* namedPathsMatcherSteps(manifestRows);
+  const declaredNow = Array.isArray(declaredRows) ? (yield* namedPathsMatcherSteps(declaredRows)).named : null;
   let lifted = 0, withdrawn = 0, i = 0;
   for (const p of exact) {
     if (++i % FALLBACK_STEP_ROWS === 0) yield;
@@ -2042,7 +2048,7 @@ function* carryManifestListedSteps(tools, prev) {
  *  read still knows it. */
 function* stampManifestListedSteps(tools, manifestRows, keep = null) {
   if (!Array.isArray(tools)) return tools;
-  const { named } = namedPathsMatcher(manifestRows);
+  const { named } = yield* namedPathsMatcherSteps(manifestRows);
   const kept = keep ? yield* manifestListedPathsSteps(keep) : new Set();
   for (let i = 0; i < tools.length; i++) {
     if (i && i % FALLBACK_STEP_ROWS === 0) yield;
@@ -4340,13 +4346,27 @@ function* normaliseOpenapiToolsSteps(openapi, originUrl) {
   yield* logUnknownPaymentKeysSteps(openapi, originUrl);
   yield;
   const out = [];
-  for (const [rawPath, methods] of Object.entries(openapi.paths)) {
+  // The path names by index (ownNames: no whole-list copy of the paths, which
+  // was one step the size of the document), a step every WALK_STEP_PATHS paths
+  // and every FALLBACK_STEP_ROWS keys read inside them, whatever they hold.
+  // An operation that reaches a container past OPERATION_CONTAINER_MAX
+  // entries is not read and is counted (src/operation-size.js).
+  const paths = openapi.paths, names = ownNames(paths);
+  let read = 0, tooLarge = 0;
+  for (let at = 0; at < names.length; at++) {
+    if (at && at % WALK_STEP_PATHS === 0) yield;
+    const rawPath = names[at], methods = paths[rawPath];
     // Apply the basePath unless the document already spells it out (some specs
     // repeat the prefix in every path even though servers declares it).
     const pathStr = base && !rawPath.startsWith(base + "/") && rawPath !== base ? base + rawPath : rawPath;
-    for (const [method, op] of Object.entries(methods || {})) {
+    if (!methods || typeof methods !== "object") continue;
+    const verbs = ownNames(methods);
+    for (let v = 0; v < verbs.length; v++) {
+      if (++read % FALLBACK_STEP_ROWS === 0) yield;
+      const method = verbs[v], op = methods[method];
       if (!isOpenapiVerbKey(method)) continue;
       if (!op || typeof op !== "object") continue;
+      if (yield* operationOversizedSteps(op, openapi)) { tooLarge++; continue; }
       // Rows are for things a buyer can purchase. An operation flagged
       // `deprecated: true` is on its way out, so it is left off. So are paths
       // that serve the site rather than sell (discovery files, health, the
@@ -4359,6 +4379,33 @@ function* normaliseOpenapiToolsSteps(openapi, originUrl) {
       // One reader for every annotation dialect (see openapiOperationPayment):
       // price, paid/free, the chains and the payTo the operation declares.
       const pay = openapiOperationPayment(op);
+      // Each reader of the operation is a step of its own (the payment reader,
+      // then each contract, which resolves the operation's references): an
+      // operation under the container cap still costs each reader a pass over
+      // its largest container.
+      yield;
+      // What this operation's own document GUARANTEES on success. Stored as
+      // a compact tuple (the public object repeats a constant source string
+      // and a constant false on every one of tens of thousands of rows), and
+      // omitted entirely when there is nothing to report. A parse failure
+      // here must never cost the seller their listing, so it is caught per
+      // operation rather than escaping into crawlSeller's manifest-only
+      // handler.
+      const answerTuple = (() => {
+        try {
+          const packed = packResponseContract(responseContractOf(resolveLocalRefs(op, openapi)));
+          return packed ? { responseContract: packed } : {};
+        } catch { return {}; }
+      })();
+      yield;
+      // What a buyer must SEND. Same per-operation try/catch: a parse failure
+      // must cost this operation its tuple, never the seller their listing.
+      const sendTuple = (() => {
+        try {
+          const packed = packRequestContract(requestContractOf(resolveLocalRefs(op, openapi)));
+          return packed ? { requestContract: packed } : {};
+        } catch { return {}; }
+      })();
       // Tags as text only, as the Bazaar path keeps them: a record or list a
       // seller writes there is no tag.
       const tags = Array.isArray(op.tags) ? op.tags.filter((t) => typeof t === "string") : [];
@@ -4405,32 +4452,23 @@ function* normaliseOpenapiToolsSteps(openapi, originUrl) {
         // rather than vanish. An explicit `x-payment-required: false` reads
         // free the same way; a priced or payment-declared op reads paid.
         ...(documentDistinguishesPaidOperations ? { paid: pay.paid ?? false } : {}),
-        // What this operation's own document GUARANTEES on success. Stored as
-        // a compact tuple (the public object repeats a constant source string
-        // and a constant false on every one of tens of thousands of rows), and
-        // omitted entirely when there is nothing to report. A parse failure
-        // here must never cost the seller their listing, so it is caught per
-        // operation rather than escaping into crawlSeller's manifest-only
-        // handler.
-        ...(() => {
-          try {
-            const packed = packResponseContract(responseContractOf(resolveLocalRefs(op, openapi)));
-            return packed ? { responseContract: packed } : {};
-          } catch { return {}; }
-        })(),
-        // What a buyer must SEND. Same per-operation try/catch: a parse failure
-        // must cost this operation its tuple, never the seller their listing.
-        ...(() => {
-          try {
-            const packed = packRequestContract(requestContractOf(resolveLocalRefs(op, openapi)));
-            return packed ? { requestContract: packed } : {};
-          } catch { return {}; }
-        })(),
+        ...answerTuple,
+        ...sendTuple,
       });
       yield;
     }
   }
+  if (tooLarge) noteOperationsTooLarge(originUrl, tooLarge);
   return out;
+}
+/** Test hook: the rows walk as steps (each `next()` one crawl-lane step). */
+export function _normaliseOpenapiToolsStepsForTest(openapi, originUrl) { return normaliseOpenapiToolsSteps(openapi, originUrl); }
+// Operations the rows walk did not read for their size: counted for the index
+// block of /__operator/heap.json and named in one line per document read (the
+// origin by its hash, as every crawl line names it).
+function noteOperationsTooLarge(originUrl, n) {
+  crawlDerivations.operationsTooLarge += n;
+  console.warn(`[x402-index] crawl walk rows ${crawlDocLabel({ origin: originUrl, doc: "openapi" })}: ${n} operation${n === 1 ? "" : "s"} not read (${OPERATION_TOO_LARGE}: a container of more than ${OPERATION_CONTAINER_MAX} entries)`);
 }
 
 // Read the catalogue a seller publishes INSIDE their own manifest.
@@ -4748,9 +4786,11 @@ function manifestPathsCatalogue(manifest) {
   if (!p || typeof p !== "object" || Array.isArray(p)) return null;
   if (manifest.openapi != null || manifest.swagger != null) return null;
   const out = [];
-  for (const [path, e] of Object.entries(p).slice(0, MANIFEST_CATALOGUE_READ_MAX)) {
+  const names = ownNames(p), upTo = Math.min(names.length, MANIFEST_CATALOGUE_READ_MAX);
+  for (let i = 0; i < upTo; i++) {
+    const path = names[i], e = p[path];
     if (!e || typeof e !== "object" || Array.isArray(e)) continue;
-    if (Object.keys(e).some((k) => OPENAPI_PATH_ITEM_KEYS.has(k.toLowerCase()))) continue;
+    if (ownNames(e).some((k) => OPENAPI_PATH_ITEM_KEYS.has(k.toLowerCase()))) continue;
     const x402Entry = (e.payment && typeof e.payment === "object") || resourceUrlText(e.resource) !== ""
       || Array.isArray(e.methods) || typeof e.method === "string" || Array.isArray(e.accepts) || e.price != null;
     if (!x402Entry) continue;
@@ -4872,15 +4912,17 @@ function* openapiProbeExamplesSteps(openapi, originUrl, examples) {
   if (!(examples instanceof Map) || !openapi || typeof openapi !== "object" || !openapi.paths || typeof openapi.paths !== "object") return examples;
   const base = openapiBasePath(openapi, originUrl);
   if (base == null) return examples;
-  const paths = openapi.paths, names = Object.keys(paths);
+  const paths = openapi.paths, names = ownNames(paths);
+  // An oversized operation gives no example (src/operation-size.js; the rows
+  // walk reads nothing of it either).
   for (let at = 0; at < names.length; at++) {
     if (at && at % WALK_STEP_PATHS === 0) yield;
     const rawPath = names[at], methods = paths[rawPath];
     if (examples.size >= MAX_PROBE_EXAMPLES) break;
     if (!methods || typeof methods !== "object") continue;
     // A POST's example body; a GET's example query, from its parameters.
-    const post = Object.hasOwn(methods, "post") ? openapiOperationExample(methods.post, openapi) : null;
-    const get = Object.hasOwn(methods, "get") ? openapiQueryExample(methods.get, methods, openapi) : null;
+    const post = Object.hasOwn(methods, "post") && !(yield* operationOversizedSteps(methods.post, openapi)) ? openapiOperationExample(methods.post, openapi) : null;
+    const get = Object.hasOwn(methods, "get") && !(yield* operationOversizedSteps(methods.get, openapi)) ? openapiQueryExample(methods.get, methods, openapi) : null;
     if (!post && !get) continue;
     const pathStr = base && !rawPath.startsWith(base + "/") && rawPath !== base ? base + rawPath : rawPath;
     const route = scopeRouteToSeller(originUrl, pathStr);
@@ -5775,12 +5817,26 @@ export function unknownPaymentishKeys(openapi) { return runSteps(unknownPaymenti
 function* unknownPaymentishKeysSteps(openapi) {
   if (!openapi || typeof openapi !== "object" || !openapi.paths) return [];
   const found = new Set();
-  let at = 0;
-  for (const methods of Object.values(openapi.paths)) {
-    if (at++ && at % WALK_STEP_PATHS === 0) yield;
-    for (const op of Object.values(methods || {})) {
+  // By index over ownNames (see normaliseOpenapiToolsSteps): a step every
+  // WALK_STEP_PATHS paths and every FALLBACK_STEP_ROWS keys read inside them.
+  // An oversized operation is not scanned (src/operation-size.js; the rows
+  // walk reads nothing of it).
+  const paths = openapi.paths, names = ownNames(paths);
+  let read = 0;
+  for (let at = 0; at < names.length; at++) {
+    if (at && at % WALK_STEP_PATHS === 0) yield;
+    const methods = paths[names[at]];
+    if (!methods || typeof methods !== "object") continue;
+    const verbs = ownNames(methods);
+    for (let v = 0; v < verbs.length; v++) {
+      if (++read % FALLBACK_STEP_ROWS === 0) yield;
+      const op = methods[verbs[v]];
       if (!op || typeof op !== "object") continue;
-      for (const k of Object.keys(op)) {
+      if (yield* operationOversizedSteps(op, openapi)) continue;
+      const keys = ownNames(op);
+      for (let i = 0; i < keys.length; i++) {
+        if (++read % FALLBACK_STEP_ROWS === 0) yield;
+        const k = keys[i];
         const kl = k.toLowerCase();
         if (!kl.startsWith("x-")) continue;
         if (RECOGNIZED_PAYMENT_KEYS.has(kl) || BENIGN_PAYMENT_LOOKALIKES.has(kl)) continue;
@@ -5825,12 +5881,24 @@ function* openapiHasPaymentSignalSteps(openapi) {
   const paths = openapi !== null && typeof openapi === "object" ? openapi.paths : undefined;
   if (!paths) return false;
   let names;
-  try { names = Object.keys(paths); } catch { return false; }
+  try { names = ownNames(paths); } catch { return false; }
+  // An oversized value sells nothing here (src/operation-size.js; the rows
+  // walk reads nothing of it).
+  let read = 0;
   for (let at = 0; at < names.length; at++) {
     if (at && at % WALK_STEP_PATHS === 0) yield;
     try {
       const item = paths[names[at]];
-      if (item !== null && typeof item === "object" && Object.values(item).some(operationSellsSomething)) return true;
+      if (item === null || typeof item !== "object") continue;
+      // Every value of the item, a step every FALLBACK_STEP_ROWS of them.
+      const keys = ownNames(item);
+      for (let i = 0; i < keys.length; i++) {
+        if (++read % FALLBACK_STEP_ROWS === 0) yield;
+        const value = item[keys[i]];
+        if (value === null || typeof value !== "object") continue;
+        if (yield* operationOversizedSteps(value, openapi)) continue;
+        if (operationSellsSomething(value)) return true;
+      }
     } catch {
       return false;
     }
@@ -5872,13 +5940,16 @@ function* openapiAllOperationRoutesSteps(openapi, originUrl) {
   if (base === null || base === undefined) return [];
   const declared = [];
   let seen = 0;
-  for (const rawPath of Object.keys(paths)) {
+  const names = ownNames(paths);
+  for (let at = 0; at < names.length; at++) {
     if (++seen % FALLBACK_STEP_ROWS === 0) yield;
-    const item = paths[rawPath];
+    const rawPath = names[at], item = paths[rawPath];
     if (item === null || typeof item !== "object") continue;
     const route = routeUnderBase(base, rawPath);
-    for (const verb of Object.keys(item)) {
-      const op = item[verb];
+    const verbs = ownNames(item);
+    for (let v = 0; v < verbs.length; v++) {
+      if (++seen % FALLBACK_STEP_ROWS === 0) yield;
+      const verb = verbs[v], op = item[verb];
       if (isOpenapiVerbKey(verb) && op !== null && typeof op === "object") declared.push({ method: verb.toUpperCase(), route });
     }
   }
@@ -6027,7 +6098,12 @@ function* mergeOpenapiIntoBazaarSteps(openapiTools = [], bazaarTools = [], { all
   if (!bazaarTools.length) return openapiTools.slice();
   const exact = new Map();
   const byRoute = new Map();
+  // The operation maps are built a step of rows at a time too: one pass over
+  // a 90,000-operation document held the loop for 40 to 80 ms by itself, in
+  // the walk's first step, before any registry row was merged.
+  let n = 0;
   for (const o of openapiTools) {
+    if (++n % FALLBACK_STEP_ROWS === 0) yield;
     exact.set(`${o.method} ${o.route}`, o);
     // Route alone names an operation only while it has exactly one: the
     // first is kept, a second marks the route ambiguous (null) for good.
@@ -6174,7 +6250,11 @@ function* mergeOpenapiIntoBazaarSteps(openapiTools = [], bazaarTools = [], { all
     const row = mergeRow(bazaarTools[i]);
     if (row) merged.push(row);
   }
-  for (const o of openapiTools) if (!used.has(o)) merged.push(o);
+  n = 0;
+  for (const o of openapiTools) {
+    if (++n % FALLBACK_STEP_ROWS === 0) yield;
+    if (!used.has(o)) merged.push(o);
+  }
   return merged;
 }
 
@@ -8731,15 +8811,98 @@ async function probeDocFrom(res, originUrl, path, opts, prevParsed) {
 // the origin can answer 304 (it sent a validator): then the body is kept
 // gzip-packed (`manifestBody`) and parsed again only on that 304, so the
 // derivation runs on exactly the document it ran on before.
-const gzipAsyncRaw = promisify(gzip), gunzipAsyncRaw = promisify(gunzip);
-// Each call starts in a crawl-lane turn: starting a zlib stream (its state and
-// buffers, the input copied in) runs on this thread, and every crawl whose
-// read landed in one poll phase started theirs in that one iteration.
-const gunzipAsync = async (buf) => { await crawlLaneTurn(); return gunzipAsyncRaw(buf); };
+// A packed text (a kept manifest body, an OpenAPI seller's kept rows) read
+// back for a 304, across crawl-lane turns. Each call starts in a crawl-lane
+// turn: starting a zlib stream (its state and buffers) runs on this thread,
+// and every crawl whose read landed in one poll phase would start theirs in
+// that one iteration. The inflate runs in the zlib pool a chunk at a time,
+// each chunk is decoded in a lane turn of its own (the
+// decoder holds a character cut between chunks until the next one), and the
+// texts are joined in one more. gunzip then toString decoded the whole text in
+// one call after one more call joined the output: 55-70 ms of one turn, named
+// by no span, for a seller's kept rows on a 1.5 GB heap
+// (scripts/test-crawl-cycle-heap-turns.js, "crawl cycle 2"). The text is the
+// one toString("utf8") of the whole output gives.
+const UNPACK_CHUNK_BYTES = 256 * 1024;
+async function gunzipTextLaned(buf) {
+  await crawlLaneTurn();
+  const z = laneSpan("crawl-unpack", () => { const s = createGunzip({ chunkSize: UNPACK_CHUNK_BYTES }); s.end(buf); return s; });
+  const decoder = new StringDecoder("utf8");
+  const texts = [];
+  for await (const chunk of z) {
+    await crawlLaneTurn();
+    texts.push(laneSpan("crawl-unpack", () => decoder.write(chunk)));
+  }
+  await crawlLaneTurn();
+  return laneSpan("crawl-unpack", () => { texts.push(decoder.end()); return texts.join(""); });
+}
+/** Test hook: a packed text read back as the crawl reads it. */
+export function _gunzipTextLanedForTest(buf) { return gunzipTextLaned(buf); }
+// Packing runs the same way. One gzip call took the whole text as one buffer
+// (a manifest body encoded whole, an OpenAPI seller's rows joined whole), its
+// output 16 KB pieces joined at the end: each a large or frequent allocation
+// outside the heap, made in a turn of its own (zlib's continuation, named by
+// no span), and on a heap of gigabytes such allocations are where V8 does its
+// marking work. Here the input is written a piece of at most
+// PACK_PIECE_BYTES per lane turn, the deflate runs in the zlib pool with an
+// output chunk of PACK_CHUNK_BYTES, and only the compressed output is joined.
+// The bytes are the ones one gzip call over the whole input gives (deflate's
+// output does not depend on how its input arrives).
+const PACK_PIECE_BYTES = 256 * 1024;
+const PACK_CHUNK_BYTES = 64 * 1024;
+async function gzipLaned(pieces) {
+  await crawlLaneTurn();
+  const z = laneSpan("crawl-pack", () => createGzip({ chunkSize: PACK_CHUNK_BYTES }));
+  const out = [];
+  let failed = null;
+  const drained = (async () => { try { for await (const c of z) out.push(c); } catch (e) { failed = e; } })();
+  try {
+    let batch = [], size = 0;
+    const flush = async () => {
+      if (!batch.length) return;
+      const list = batch; batch = []; size = 0;
+      await crawlLaneTurn();
+      if (failed) throw failed;
+      const more = laneSpan("crawl-pack", () => { let ok = true; for (const b of list) ok = z.write(b); return ok; });
+      if (!more && !failed) await new Promise((r) => { const on = () => { z.off("drain", on); z.off("error", on); z.off("close", on); r(); }; z.on("drain", on); z.on("error", on); z.on("close", on); });
+    };
+    for (const piece of pieces) {
+      batch.push(piece); size += piece.length;
+      if (size >= PACK_PIECE_BYTES) await flush();
+    }
+    await flush();
+    await crawlLaneTurn();
+    if (failed) throw failed;
+    laneSpan("crawl-pack", () => z.end());
+  } catch (e) {
+    z.destroy();
+    await drained;
+    throw e;
+  }
+  await drained;
+  if (failed) throw failed;
+  await crawlLaneTurn();
+  return laneSpan("crawl-pack", () => Buffer.concat(out));
+}
+/** A text as UTF-8 pieces of at most PACK_PIECE_BYTES, each encoded on its
+ *  own when it is written: a cut never falls inside a surrogate pair, so the
+ *  pieces joined are Buffer.from(text, "utf8"). */
+function* textPieces(text) {
+  const step = Math.max(1, Math.floor(PACK_PIECE_BYTES / 3));
+  for (let i = 0; i < text.length;) {
+    let j = Math.min(text.length, i + step);
+    if (j < text.length) { const c = text.charCodeAt(j - 1); if (c >= 0xd800 && c <= 0xdbff) j--; }
+    yield Buffer.from(text.slice(i, j), "utf8");
+    i = j;
+  }
+}
+/** Test hook: pieces packed as the crawl packs them. */
+export function _gzipLanedForTest(pieces) { return gzipLaned(pieces); }
+/** Test hook: a text packed as a kept manifest body is. */
+export function _packTextForTest(text) { return gzipLaned(textPieces(text)); }
 async function packManifestBody(body) {
   if (typeof body !== "string" || !body) return null;
-  await crawlLaneTurn();
-  try { return await gzipAsyncRaw(Buffer.from(body, "utf8")); } catch { return null; }
+  try { return await gzipLaned(textPieces(body)); } catch { return null; }
 }
 // The same for an OpenAPI seller's derived rows: the next crawl needs them
 // only when /openapi.json answers 304, so between crawls they are one packed
@@ -8750,7 +8913,7 @@ async function packOpenapiRows(tools, routes, originUrl = null) {
   // rows are not stringified back to back in one loop iteration,
   // and a long list is serialised a step of rows per lane slice: the bytes are
   // the ones JSON.stringify({ tools, routes }) gives (packedRowsSteps).
-  try { return await gzipAsyncRaw(Buffer.concat(await crawlWalkLaned("pack-rows", { origin: originUrl, doc: `${tools.length}-rows` }, packedRowsSteps(tools, Array.isArray(routes) ? routes : [])))); } catch { return null; }
+  try { return await gzipLaned(await crawlWalkLaned("pack-rows", { origin: originUrl, doc: `${tools.length}-rows` }, packedRowsSteps(tools, Array.isArray(routes) ? routes : []))); } catch { return null; }
 }
 /** JSON.stringify({ tools, routes }) as UTF-8 buffers, a yield every
  *  PACK_STEP_ROWS rows: each element is serialised as JSON.stringify
@@ -8781,7 +8944,7 @@ async function previousOpenapiRows(prev, originUrl = null) {
   if (Array.isArray(prev?.openapiTools)) return { tools: prev.openapiTools, routes: prev.openapiRoutes || [] };
   if (!Buffer.isBuffer(prev?.openapiPacked)) return null;
   try {
-    const { tools, routes } = await parseInCrawlLane((await gunzipAsync(prev.openapiPacked)).toString("utf8"), { origin: originUrl, doc: "kept-openapi-rows" });
+    const { tools, routes } = await parseInCrawlLane(await gunzipTextLaned(prev.openapiPacked), { origin: originUrl, doc: "kept-openapi-rows" });
     return Array.isArray(tools) ? { tools, routes: Array.isArray(routes) ? routes : [] } : null;
   } catch (e) { if (e?.keptPrevious) throw e; return null; }
 }
@@ -8792,7 +8955,7 @@ async function previousManifestDoc(prev, originUrl = null) {
   const m = prev?.manifest;
   if (m && typeof m === "object" && !m.slimmed) return m;
   if (Buffer.isBuffer(prev?.manifestBody)) {
-    try { return await parseInCrawlLane((await gunzipAsync(prev.manifestBody)).toString("utf8"), { origin: originUrl, doc: "kept-manifest" }); } catch (e) { if (e?.keptPrevious) throw e; return null; }
+    try { return await parseInCrawlLane(await gunzipTextLaned(prev.manifestBody), { origin: originUrl, doc: "kept-manifest" }); } catch (e) { if (e?.keptPrevious) throw e; return null; }
   }
   return null;
 }
@@ -8867,7 +9030,7 @@ function oncePerCrawl() {
 // but such a derivation, or probes that changed a row are derived in full.
 // Keyed by the entry object, so any other store of the origin ends it.
 const derivedFrom = new WeakMap(); // entry -> { manifestHash, openapiKey, registryHash, x402Listed, hintMs, examples, reusable }
-const crawlDerivations = { derived: 0, reused: 0, parses: 0 };
+const crawlDerivations = { derived: 0, reused: 0, parses: 0, operationsTooLarge: 0 };
 /** Counts of document derivations run and passed over, and document parses. */
 export function crawlDerivationStats() { return { ...crawlDerivations }; }
 // The registry rows' hash, per list object (a registry pass swaps in new
@@ -9324,7 +9487,7 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
     const paywall = await paywallForCrawl(prev, tools, { origin: originUrl, redirectedTo, force: forcePaywall, pastDeadline, gated: scheduled, probeExamples });
     // The store (the cap, the cleaning, the route index's queue) in a lane
     // turn of its own, like the passes above.
-    const openapiPathCount = await manifestPass(() => (openapiTools && openapi ? Object.keys(openapi.paths || {}).length : 0));
+    const openapiPathCount = await manifestPass(() => (openapiTools && openapi ? ownNames(openapi.paths || {}).length : 0));
     await crawlLaneTurn();
     laneSpan(passSpan, () => cache.set(originUrl, {
       // Derivation is done: the entry keeps the slim keys its readers use,
@@ -9665,7 +9828,7 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
         readIncomplete: undefined,
         holdFromAt: undefined,
         manifest,
-        openapiSummary: openapi ? { paths: Object.keys(openapi.paths || {}).length } : prev?.openapiSummary ?? null,
+        openapiSummary: openapi ? { paths: ownNames(openapi.paths || {}).length } : prev?.openapiSummary ?? null,
         tools,
         // A listing cut before the passes carries the count it listed; the
         // cap in IndexCache.set keeps such an entry as it is (and reads the
@@ -11059,41 +11222,57 @@ function sliceClock(ms = PERSIST_SLICE_MS) {
     start = performance.now();
   };
 }
-// head + lines.join(sep) + tail, written to `path` in pieces of about
+// head + lines.join(sep) + tail, written to `path` in pieces of at most
 // WRITE_PIECE_CHARS with an await between them: the one join of a 280 MB cache
 // and its encoding held the loop 1.2-1.5 s per file here. A line longer than
 // a piece (one seller's row can pass 80 MB) is cut too, never inside a
 // surrogate pair, so the bytes are the ones the single write produced.
-const WRITE_PIECE_CHARS = 4 * 1048576;
+// Each piece is encoded straight into one buffer the write owns (every text
+// at its offset, no string joined), and that buffer is written and reused.
+// A new buffer per piece (Buffer.from of the piece) was a fresh external
+// allocation of megabytes each time, and on a heap of gigabytes V8 pays for
+// external memory reported while a full collection marks with marking work
+// on this thread inside the allocating call, which no gc entry reports: one
+// piece's encode held the loop 250-775 ms in the save of an unchanged index
+// on a 1.5 GB heap (scripts/test-crawl-cycle-heap-turns.js). The buffer holds
+// 3 bytes per UTF-16 code unit, the most UTF-8 takes for one (a pair takes
+// 4 for two), so a piece always fits.
+const WRITE_PIECE_CHARS = 1048576;
 let writePieces = 0; // pieces written, for the step pin
-/** Test hooks: pieces the cache writes have taken, and the writer itself. */
+/** Test hooks: pieces the cache writes have taken, the piece length, and the writer itself. */
 export function _cacheWritePiecesForTest() { return writePieces; }
+export const _WRITE_PIECE_CHARS_FOR_TEST = WRITE_PIECE_CHARS;
 export function _writeJoinedInPiecesForTest(...a) { return writeJoinedInPieces(...a); }
 async function writeJoinedInPieces(path, head, lines, sep, tail) {
   const { open } = await import("node:fs/promises");
   const fh = await open(path, "w");
   try {
-    const put = async (s) => {
+    const out = Buffer.allocUnsafeSlow(3 * WRITE_PIECE_CHARS);
+    let chars = 0, bytes = 0; // the piece being filled: UTF-16 units taken, bytes encoded
+    const add = (s) => { if (s.length) { bytes += out.write(s, bytes, "utf8"); chars += s.length; } };
+    const put = async () => {
       writePieces++;
-      const b = Buffer.from(s, "utf8");
-      for (let off = 0; off < b.length;) off += (await fh.write(b, off, b.length - off)).bytesWritten;
+      for (let off = 0; off < bytes;) off += (await fh.write(out, off, bytes - off)).bytesWritten;
+      chars = bytes = 0;
     };
-    let buf = head;
-    for (let i = 0; i < lines.length; i++) {
-      let line = i ? sep + lines[i] : lines[i];
-      while (buf.length + line.length > WRITE_PIECE_CHARS) {
-        let cut = WRITE_PIECE_CHARS - buf.length;
-        if (cut <= 0) { await put(buf); buf = ""; continue; }
-        const c = line.charCodeAt(cut - 1);
+    // `s` is added whole, or cut at the piece's end (never inside a pair).
+    const take = async (s) => {
+      while (chars + s.length > WRITE_PIECE_CHARS) {
+        let cut = WRITE_PIECE_CHARS - chars;
+        const c = cut > 0 ? s.charCodeAt(cut - 1) : 0;
         if (c >= 0xd800 && c <= 0xdbff) cut--; // keep a pair whole
-        if (cut <= 0) { await put(buf); buf = ""; continue; }
-        await put(buf + line.slice(0, cut));
-        buf = "";
-        line = line.slice(cut);
+        if (cut > 0) { add(s.slice(0, cut)); s = s.slice(cut); }
+        await put();
       }
-      buf += line;
+      add(s);
+    };
+    await take(head);
+    for (let i = 0; i < lines.length; i++) {
+      if (i) await take(sep);
+      await take(String(lines[i]));
     }
-    await put(buf + tail);
+    await take(tail);
+    await put();
   } finally { await fh.close(); }
 }
 /** persistedEntries, projected across turns: the origins are taken in one
@@ -11453,6 +11632,20 @@ async function writeIndexStamps(stamps) {
   }
   return true;
 }
+// The cache files this process last wrote: their paths, the sum of their
+// lines (persistIndexCacheAsync) and each file's size and modification time.
+// A save whose lines sum the same, while both files are still as written,
+// writes neither.
+let filesWritten = null;
+let filesSkipped = 0;
+/** Test hook: saves that found the cache files current and wrote nothing. */
+export function _cacheFilesSkippedForTest() { return filesSkipped; }
+// A file as this process left it: its size and modification time.
+function fileMark(path) { try { const st = statSync(path); return `${st.size}:${st.mtimeMs}`; } catch { return null; } }
+function filesCurrent(file, ndFile, digest) {
+  const w = filesWritten;
+  return Boolean(w && digest && w.file === file && w.ndFile === ndFile && w.digest === digest && w.ndMark !== null && fileMark(ndFile) === w.ndMark && w.jsonMark !== null && fileMark(file) === w.jsonMark);
+}
 // How long a persist waits for a running decide export to end before it
 // goes on beside it (src/heavy-turns.js).
 const PERSIST_HEAVY_WAIT_MS = 5 * 60_000;
@@ -11494,6 +11687,11 @@ export async function persistIndexCacheAsync(file = INDEX_CACHE_FILE) {
     // carries the hash of the row it has and no line.
     const hashes = new Array(entries.length);
     const tick = sliceClock();
+    // The files' content, summed as the lines are built (a long line by the
+    // hash its pieces already gave): a save whose lines are the ones the files
+    // already hold writes neither file (filesCurrent below).
+    const writesFiles = !stateDbEnabled() || existsSync(dirname(ndFile));
+    const fileSum = writesFiles ? createHash("sha1").update(`${entries.length}\n`) : null;
     let built = 0, bytes = 0;
     for (let i = 0; i < entries.length; i++) {
       const [origin, e] = entries[i];
@@ -11502,10 +11700,15 @@ export async function persistIndexCacheAsync(file = INDEX_CACHE_FILE) {
         const pieces = await linePieces(origin, e, tick);
         hashes[i] = await hashPieces(pieces, tick);
         lines[i] = pieces.join("");
-      } else lines[i] = JSON.stringify(entries[i]);
+        fileSum?.update(`h${hashes[i]}\n`);
+      } else {
+        lines[i] = JSON.stringify(entries[i]);
+        fileSum?.update("l").update(lines[i]).update("\n");
+      }
       built++; bytes += lines[i].length + 1;
       await tick();
     }
+    const fileDigest = fileSum ? fileSum.digest("base64") : null;
     const ms = Math.round(performance.now() - t0);
     stampStats.lastRebuiltBytes = bytes;
     // Always say how big it is, and which origins carry it: the file was 91 MB
@@ -11521,12 +11724,21 @@ export async function persistIndexCacheAsync(file = INDEX_CACHE_FILE) {
     // never leave a half file for the next boot to read.
     const header = JSON.stringify({ savedAt, format: "ndjson-v1", origins: entries.length });
     const writeFiles = async () => {
+      // Unchanged since this process wrote them (the same lines, each file
+      // still the size and modification time it was left with): nothing is
+      // written, and the files keep the savedAt of the save that wrote them.
+      if (filesCurrent(file, ndFile, fileDigest)) { filesSkipped++; return; }
+      filesWritten = null;
       await writeJoinedInPieces(`${ndFile}.tmp`, header + "\n", lines, "\n", "\n");
       await rename(`${ndFile}.tmp`, ndFile);
       // The legacy single-JSON file stays current too, for the sync loader and
       // for anything that copies it (backups exclude cache files anyway). Built
       // from the same lines: byte-identical to JSON.stringify({ savedAt, entries }).
-      await writeJoinedInPieces(file, `{"savedAt":${savedAt},"entries":[`, lines, ",", "]}");
+      // Written beside it and renamed over it, as the NDJSON file is, so a
+      // reader (a boot, a copy) never meets a half-written file.
+      await writeJoinedInPieces(`${file}.tmp`, `{"savedAt":${savedAt},"entries":[`, lines, ",", "]}");
+      await rename(`${file}.tmp`, file);
+      filesWritten = { file, ndFile, digest: fileDigest, ndMark: fileMark(ndFile), jsonMark: fileMark(file) };
     };
     if (stateDbEnabled()) {
       // The state database holds the cache (one row per origin); the files are
@@ -12355,6 +12567,7 @@ export function persistIndexCache(file = INDEX_CACHE_FILE) {
     if (cache.size === 0) return false; // never overwrite a good file with nothing
     const out = persistedEntries();
     if (!out.length) return false;
+    if (filesWritten?.file === file) filesWritten = null; // the async save's file is no longer the one it wrote
     writeFileSync(file, JSON.stringify({ savedAt: Date.now(), entries: out }));
     return true;
   } catch { return false; }
@@ -16643,8 +16856,11 @@ function startIndexRowsBuild(ourTools, excludeOrigin, key) {
     try {
       const flat = await flattenedThirdPartyToolsAsync(excludeOrigin);
       await yieldToLoop();
-      const rows = await runSlicedAsync(interleaveSteps([...ourTools, ...flat]));
-      rows.oursCount = rows.filter((t) => t.ours).length;
+      // The join and the count of our rows each walk the whole directory, so
+      // each is a slice at a time too (one step was the directory's size).
+      const joined = await runSlicedAsync(joinedRowsSteps(ourTools, flat));
+      const rows = await runSlicedAsync(interleaveSteps(joined));
+      rows.oursCount = await runSlicedAsync(oursCountSteps(rows));
       await runSlicedAsync(directoryHaySteps(rows));
       if (indexRowsMemo === m) indexRowsMemo = { key, at: Date.now(), rows, version };
     } catch (e) {
@@ -16708,6 +16924,23 @@ async function runSlicedAsync(gen, sliceMs = DIRECTORY_SLICE_MS) {
   }
   return r.value;
 }
+// Our rows then the outside rows in one list, a step every DIRECTORY_JOIN_STEP rows.
+const DIRECTORY_JOIN_STEP = 16384;
+function* joinedRowsSteps(ours, outside) {
+  const out = [];
+  let n = 0;
+  for (const r of ours) { out.push(r); if (++n % DIRECTORY_JOIN_STEP === 0) yield; }
+  for (const r of outside) { out.push(r); if (++n % DIRECTORY_JOIN_STEP === 0) yield; }
+  return out;
+}
+function* oursCountSteps(rows) {
+  let ours = 0;
+  for (let i = 0; i < rows.length; i++) { if (rows[i].ours) ours++; if (i % DIRECTORY_JOIN_STEP === DIRECTORY_JOIN_STEP - 1) yield; }
+  return ours;
+}
+/** Test hooks: the rebuild's join and count as steps. */
+export function _joinedRowsStepsForTest(ours, outside) { return joinedRowsSteps(ours, outside); }
+export function _oursCountStepsForTest(rows) { return oursCountSteps(rows); }
 function* directoryHaySteps(rows) {
   for (let i = 0; i < rows.length; i++) { directoryHayOf(rows[i]); if (i % 1000 === 999) yield; }
 }

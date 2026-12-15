@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1336 variables in 129 groups.
+1339 variables in 129 groups.
 
 ## Contents
 
@@ -1891,6 +1891,7 @@ holds it.
 | `GITHUB_TRAFFIC_TOKEN` | Github traffic token (a credential, set on the host). |  | `src/transparency.js` |
 | `GIT_COMMIT_SHA` | Build id for /health, the MCP version and asset URLs when the host platform does not provide one. | `dev` | `src/ledger-chrome.js`, `src/mcp-http.js`, `src/page-render-cache.js` and 3 more |
 | `GLAMA_MAINTAINER_EMAIL` | Maintainer address published in /.well-known/glama.json (a fork sets its own). | `help@agent402.tools` | `src/server.js` |
+| `GONE_ROUTES_FILE` | Gone-route marks file path. | `/data/x402-gone-routes.json` | `src/x402-index.js` |
 | `GOOGLE_SITE_VERIFICATION` | Google site verification. |  | `src/ledger-chrome.js` |
 | `GSC_SERVICE_ACCOUNT_JSON` | Search Console service account JSON. |  | `src/search-data.js` |
 | `GSC_SITE_URL` | Search Console site URL. | `sc-domain:agent402.tools` | `src/search-data.js` |
@@ -1979,7 +1980,9 @@ holds it.
 | `SPAN_BLOCKS` | Span blocks. |  | `src/leaderboard.js` |
 | `STATS_ALLOW_EPHEMERAL` | Stats allow ephemeral. |  | `src/router-pool.js`, `src/stats.js` |
 | `STATS_DB_DIR` | Stats database directory. |  | `src/router-pool.js`, `src/stats.js` |
+| `SUBMITTED_SEEDS_FILE` | Submitted seeds file path. | `/data/submitted-seeds.json` | `src/x402-index.js` |
 | `SUBSCRIPTIONS_REPLAY_MS` | Subscriptions replay, in milliseconds. |  | `src/stripe-subscriptions.js` |
+| `SUCCESSIONS_FILE` | Origin successions file path. | `/data/origin-successions.json` | `src/x402-index.js` |
 | `TELEMETRY_ID_SECRET` | Telemetry id secret (a credential, set on the host). |  | `src/payments.js`, `src/posthog.js`, `src/subject-wallet.js` and 1 more |
 | `TOKEN_TOP_TRADERS_KEYED_DAILY_MAX` | The token-top-traders tool's daily share of the keyed lane's shared call ceiling (HTTP requests to the keyed host; default fifteen hundredths of HARDCAP_ALCHEMY_CALLS, a set value held to at most half of it). Past it a call answers 503 with Retry-After at the next UTC day, before any read. |  | `src/upstream-hard-caps.js` |
 | `TRANSCRIBE_LONG` | Set to on to list and serve the thirty-minute transcription tier (/api/transcribe-long). |  | `src/tools/stt-kit.js` |

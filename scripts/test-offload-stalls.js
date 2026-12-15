@@ -115,6 +115,25 @@ const digest = (r) => createHash("sha256").update(JSON.stringify([r.total, r.mat
   x._resetFlatCacheForTest(); x._resetIndexRowsForTest();
   const sync = digest(x.allIndexedTools({ limit: 300, offset: 40_000 }));
   ok(bg === sync, "background and synchronous builds produce the same rows in the same order");
+  (() => {
+    // The rebuild's join of our rows to the outside rows and its count of our
+    // rows each walk the whole directory: a step at a time, never one step the
+    // directory's size (each was, behind the interleave). In a function of its
+    // own: a block's locals in this module's body stay in its suspended frame
+    // until the heap reading below (4 MB of rows and source text).
+    const ours = Array.from({ length: 300 }, (_, i) => ({ ours: true, i })), outside = Array.from({ length: 40_000 }, (_, i) => ({ ours: i % 1000 === 0, i }));
+    let steps = 0, r;
+    const join = x._joinedRowsStepsForTest(ours, outside);
+    while (!(r = join.next()).done) steps++;
+    ok(steps >= 2 && r.value.length === ours.length + outside.length && r.value[0] === ours[0] && r.value[300] === outside[0] && r.value.at(-1) === outside.at(-1), `the rebuild joins our rows and the outside rows a step at a time (${steps} steps, order kept)`);
+    let countSteps = 0;
+    const count = x._oursCountStepsForTest(r.value);
+    while (!(r = count.next()).done) countSteps++;
+    ok(countSteps >= 2 && r.value === 340, `and counts our rows a step at a time (${countSteps} steps, ${r.value} rows)`);
+    const src = indexSource();
+    const build = src.slice(src.indexOf("function startIndexRowsBuild("), src.indexOf("function indexRowsFresh("));
+    ok(/runSlicedAsync\(joinedRowsSteps\(ourTools, flat\)\)/.test(build) && /runSlicedAsync\(oursCountSteps\(rows\)\)/.test(build) && !/\[\.\.\.ourTools/.test(build) && !/rows\.filter\(/.test(build), "the background rebuild runs the join and the count through the sliced runner");
+  })();
   // (An outside row's category is the one the index assigns.)
   // A search is one pass over every row: the routes run it in slices, with
   // the same answer as the whole pass.
@@ -588,7 +607,7 @@ const digest = (r) => createHash("sha256").update(JSON.stringify([r.total, r.mat
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
   const dir = mkdtempSync(join(tmpdir(), "a402-pieces-"));
-  const PIECE = 4 * 1048576;
+  const PIECE = x._WRITE_PIECE_CHARS_FOR_TEST;
   const first = "[\"https://one.example\",{}]";
   for (const [head, sep, tail] of [["{\"savedAt\":1,\"entries\":[", ",", "]}"], ["{\"savedAt\":1}\n", "\n", "\n"]]) {
     // The long line's first pair sits exactly across the first piece's end
@@ -612,6 +631,139 @@ const digest = (r) => createHash("sha256").update(JSON.stringify([r.total, r.mat
   const idx = indexSource();
   const fn = idx.slice(idx.indexOf("const writeFiles = async () => {"), idx.indexOf("if (stateDbEnabled()) {", idx.indexOf("const writeFiles = async () => {")));
   ok((fn.match(/await writeJoinedInPieces\(/g) || []).length === 2 && !/lines\.join\(/.test(fn), "both cache files are written through the piece writer");
+}
+
+// --- 1g2. a save of the cache files: the bytes of the one-call write, a
+// second save of an unchanged index writes nothing, and a reader between the
+// turns of a save only ever reads a whole file (the old one or the new one).
+{
+  const { mkdtempSync, rmSync, statSync, existsSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "a402-save-"));
+  const file = join(dir, "cache.json"), ndFile = join(dir, "cache.ndjson"), oneCall = join(dir, "one-call.json");
+  // What the files must hold: the one-call writer's JSON (persistIndexCache)
+  // under the save's own savedAt, and the NDJSON form of the same lines.
+  const expected = (savedAt) => {
+    x.persistIndexCache(oneCall);
+    const text = readFileSync(oneCall, "utf8").replace(/^\{"savedAt":\d+,/, `{"savedAt":${savedAt},`);
+    const entries = JSON.parse(text).entries;
+    return { json: text, nd: `${JSON.stringify({ savedAt, format: "ndjson-v1", origins: entries.length })}\n${entries.map((e) => JSON.stringify(e)).join("\n")}\n` };
+  };
+  const savedAtOf = () => JSON.parse(readFileSync(file, "utf8")).savedAt;
+  const marks = () => [file, ndFile].map((f) => { const st = statSync(f); return `${st.ino}:${st.size}:${st.mtimeMs}`; }).join(" ");
+  ok(await x.persistIndexCacheAsync(file), "control: the first save writes the cache files");
+  {
+    const want = expected(savedAtOf());
+    ok(readFileSync(file, "utf8") === want.json && readFileSync(ndFile, "utf8") === want.nd && !existsSync(`${file}.tmp`) && !existsSync(`${ndFile}.tmp`), `both files hold, byte for byte, what the one-call writes give (${(statSync(file).size / 1048576).toFixed(1)} MB, ${cache.size} origins), and no temporary file is left`);
+  }
+  const before = marks(), pieces0 = x._cacheWritePiecesForTest(), skipped0 = x._cacheFilesSkippedForTest();
+  ok(await x.persistIndexCacheAsync(file), "control: the second save of the unchanged index reports success");
+  ok(x._cacheFilesSkippedForTest() === skipped0 + 1 && x._cacheWritePiecesForTest() === pieces0 && marks() === before, "a second save of an unchanged index writes neither file (no piece written; each file the same inode, size and modification time)");
+  // A changed entry is written; a reader polling every turn of the save reads
+  // a whole file each time: before the rename the old one, after it the new.
+  const origin = [...cache.keys()].find((o) => (cache.get(o)?.tools || []).length > 0 && (cache.get(o)?.tools || []).length < 50);
+  const oldJson = readFileSync(file, "utf8"), oldNd = readFileSync(ndFile, "utf8");
+  const cur = cache.get(origin);
+  cache.set(origin, { ...cur, tools: cur.tools.map((t, i) => (i ? t : { ...t, description: `${t.description || ""} changed \u{1F600}` })) });
+  let reads = 0, oldSeen = 0, newSeen = 0, half = null, done = false;
+  const seenJson = new Set(), seenNd = new Set();
+  // Read when a piece was written since the last read (a read per turn of a
+  // save of tens of megabytes would be most of the run), at most 60 times.
+  let lastPieces = -1;
+  const reader = () => {
+    if (done) return;
+    if (x._cacheWritePiecesForTest() === lastPieces || reads >= 60) { setImmediate(reader); return; }
+    lastPieces = x._cacheWritePiecesForTest();
+    reads++;
+    const j = readFileSync(file, "utf8"), nd = readFileSync(ndFile, "utf8");
+    seenJson.add(j); seenNd.add(nd);
+    try { JSON.parse(j); } catch { half ||= `JSON file of ${j.length} characters does not parse`; }
+    const ndLines = nd.split("\n");
+    try { const h = JSON.parse(ndLines[0]); if (!nd.endsWith("\n") || ndLines.length !== h.origins + 2) half ||= `NDJSON file holds ${ndLines.length - 2} of ${h.origins} lines`; } catch { half ||= "NDJSON header does not parse"; }
+    setImmediate(reader);
+  };
+  const pieces1 = x._cacheWritePiecesForTest();
+  setImmediate(reader);
+  ok(await x.persistIndexCacheAsync(file), "control: the save after a change reports success");
+  done = true;
+  const want = expected(savedAtOf());
+  for (const j of seenJson) { if (j === oldJson) oldSeen++; else if (j === want.json) newSeen++; else half ||= "a JSON file that is neither the old nor the new one"; }
+  for (const nd of seenNd) if (nd !== oldNd && nd !== want.nd) half ||= "an NDJSON file that is neither the old nor the new one";
+  ok(x._cacheWritePiecesForTest() - pieces1 >= 4 && readFileSync(file, "utf8") === want.json && readFileSync(ndFile, "utf8") === want.nd && want.json !== oldJson, `the save after a change writes both files again (${x._cacheWritePiecesForTest() - pieces1} pieces), byte for byte the one-call writes`);
+  ok(reads > 4 && oldSeen === 1 && half === null, `a reader between the turns of the save read only whole files (${reads} reads; ${half || "each the old file or the new"})`);
+  // The files moved under the process: the next save writes them again.
+  rmSync(ndFile);
+  const pieces2 = x._cacheWritePiecesForTest();
+  ok(await x.persistIndexCacheAsync(file) && existsSync(ndFile) && x._cacheWritePiecesForTest() > pieces2 && readFileSync(ndFile, "utf8") === expected(savedAtOf()).nd, "a file removed since the last save is written again by the next save, unchanged index or not");
+  cache.set(origin, cur);
+  rmSync(dir, { recursive: true, force: true });
+}
+
+// --- 1g3. a kept packed text (a manifest body, an OpenAPI seller's rows) is
+// read back for a 304 across turns, decoded a chunk per lane turn, and is the
+// text toString("utf8") of the whole inflated buffer gives (a character cut
+// between chunks included); a corrupt buffer is refused as gunzip refuses it.
+{
+  const { gzipSync } = await import("node:zlib");
+  const CHUNK = 256 * 1024;
+  // A four-byte character and a three-byte one across the first two chunk
+  // ends, two-byte text between, and a long tail.
+  const text = "a".repeat(CHUNK - 2) + "\u{1F600}" + "\u00e9".repeat(CHUNK / 2 - 3) + "\u20ac" + "z".repeat(3 * CHUNK) + "\u{1F601}end";
+  const packed = gzipSync(Buffer.from(text, "utf8"));
+  let worst = 0, last = performance.now(), turns = 0;
+  const iv = setInterval(() => { const t = performance.now(); worst = Math.max(worst, t - last); last = t; turns++; }, 1);
+  const back = await x._gunzipTextLanedForTest(packed);
+  clearInterval(iv);
+  ok(back === text && back === Buffer.from(text, "utf8").toString("utf8"), `a kept packed text reads back as the one-call decode gives (${(text.length / 1048576).toFixed(1)}M characters, characters cut between chunks kept whole)`);
+  ok(turns >= 2, `...across turns (${turns} timer turns ran meanwhile; worst gap ${Math.round(worst)} ms)`);
+  let refused = null;
+  try { await x._gunzipTextLanedForTest(Buffer.concat([packed.subarray(0, 100), Buffer.from("not gzip")])); } catch (e) { refused = e; }
+  ok(refused !== null, "a corrupt packed text is refused, as the one-call gunzip refuses it");
+  const idx = indexSource();
+  const kept = ["async function previousOpenapiRows(", "async function previousManifestDoc("].map((h) => idx.slice(idx.indexOf(h), idx.indexOf("\n}\n", idx.indexOf(h))));
+  ok(kept.every((f) => /await gunzipTextLaned\(/.test(f) && !/toString\("utf8"\)/.test(f)), "the 304 path reads both kept texts through the laned reader, never one decode of the whole");
+}
+
+// --- 1g4. a kept text is packed the same way: written a piece per lane turn
+// into a streaming gzip and only the compressed output joined, and the bytes
+// are the ones one gzip call over the whole input gives (a surrogate pair at
+// a piece's end kept whole); a piece zlib refuses rejects the pack.
+{
+  const { gzipSync, gunzipSync } = await import("node:zlib");
+  const PIECE = 256 * 1024;
+  const step = Math.floor(PIECE / 3);
+  // A four-byte character across the first text piece's end, multi-byte text
+  // throughout, and a tail past several pieces.
+  const text = "a".repeat(step - 1) + "\u{1F600}" + "\u00e9\u6f22".repeat(PIECE) + "\u20ac" + "z".repeat(3 * PIECE) + "\u{1F601}end";
+  let worst = 0, last = performance.now(), turns = 0;
+  const iv = setInterval(() => { const t = performance.now(); worst = Math.max(worst, t - last); last = t; turns++; }, 1);
+  const packed = await x._packTextForTest(text);
+  clearInterval(iv);
+  ok(Buffer.isBuffer(packed) && packed.equals(gzipSync(Buffer.from(text, "utf8"))), `a kept text packs to the bytes one gzip call over the whole text gives (${(text.length / 1048576).toFixed(1)}M characters, a pair at a piece's end kept whole)`);
+  ok(turns >= 2, `...across turns (${turns} timer turns ran meanwhile; worst gap ${Math.round(worst)} ms)`);
+  ok(gunzipSync(packed).toString("utf8") === text && (await x._gunzipTextLanedForTest(packed)) === text, "...and reads back as the text it packed");
+  // Row pieces (an OpenAPI seller's rows) of mixed sizes, joined as the crawl joined them.
+  const rows = Array.from({ length: 3000 }, (_, i) => Buffer.from(JSON.stringify({ route: `/r/${i}`, d: "\u00fc".repeat(i % 97) }) + ",", "utf8"));
+  const rowsPacked = await x._gzipLanedForTest(rows);
+  ok(rowsPacked.equals(gzipSync(Buffer.concat(rows))), `row pieces pack to the bytes one gzip call over their join gives (${rows.length} pieces)`);
+  // A pack that waits on the stream many times leaves no listener behind.
+  const warned = [];
+  const onWarn = (w) => warned.push(w.name);
+  process.on("warning", onWarn);
+  const many = Array.from({ length: 64 }, (_, i) => Buffer.alloc(PIECE, 97 + (i % 26)));
+  const manyPacked = await x._gzipLanedForTest(many);
+  await new Promise((r) => setImmediate(r));
+  process.off("warning", onWarn);
+  ok(manyPacked.equals(gzipSync(Buffer.concat(many))) && !warned.includes("MaxListenersExceededWarning"), `a pack that waited on the stream ${many.length} times matches one gzip call and leaves no listener behind (${warned.join(", ") || "no warning"})`);
+  ok((await x._gzipLanedForTest([])).equals(gzipSync(Buffer.alloc(0))), "no pieces pack as an empty input does");
+  let refused = null;
+  try { await x._gzipLanedForTest([Buffer.from("ok"), 42]); } catch (e) { refused = e; }
+  ok(refused !== null, "a piece zlib refuses rejects the pack");
+  const idx = indexSource();
+  const packs = ["async function packManifestBody(", "async function packOpenapiRows("].map((h) => idx.slice(idx.indexOf(h), idx.indexOf("\n}\n", idx.indexOf(h))));
+  ok(packs.every((f) => /gzipLaned\(/.test(f) && !/Buffer\.concat\(|Buffer\.from\(body/.test(f)), "both kept texts are packed through the laned writer, never one buffer of the whole input");
+  ok(!/\bgzip(Sync)?\(|promisify\(gzip/.test(idx), "no one-call gzip is left in the index module");
 }
 
 // --- 1h. a row too large for a batch reaches the state database as UTF-8
