@@ -901,12 +901,17 @@ await test("a stale hold whose give-back an earlier ask already decided as owed:
   assert.equal(await sessions.creditMppSessionCall(decided), "declined");
   assert.equal(decided.creditDecided, true);
   await hold(decided.callId);
+  // Decided by the channel's own credit marker alone (a credit asked under
+  // the call's key before the channel kept its give-backs): read back, not booked.
+  const marked = `marked-${randomUUID()}`;
+  assert.equal((await Session.Server.credit(s.store, id, U(0.01), { idempotencyKey: `a402-call:${marked}` })).status, "declined");
+  await hold(marked);
   // CONTROL: a hold nobody decided is booked owed by the sweep.
   const fresh = { channelId: id, callId: `fresh-${randomUUID()}` };
   await hold(fresh.callId);
   const owed = [];
   const pass = await sessions.runMppSessionSweep({ log: () => {}, onCreditRefused: (row, how) => owed.push({ tx: row.tx, how }) });
-  assert.equal(pass.holdsReturned, 2, "both listed off");
+  assert.equal(pass.holdsReturned, 3, "each listed off");
   assert.deepEqual(owed.map((r) => r.tx), [`mpp-session-credit:${fresh.callId}`], "only the undecided one is booked");
   assert.deepEqual(await s.store.holds.list(), []);
   assert.equal((await channelOf(s, id)).spent, U(0.01));
