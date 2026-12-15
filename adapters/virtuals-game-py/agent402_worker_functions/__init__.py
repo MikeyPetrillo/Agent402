@@ -1115,7 +1115,7 @@ class _Client:
         return self._signed_send(slug, lambda: self._pay_402(slug, http, env, getattr(pre, "url", ""), direct))
 
     def get(self, path: str, params: Optional[dict] = None) -> Any:
-        r = requests.get(f"{self.base}{path}", params=params, timeout=_TIMEOUT,
+        r = requests.get(f"{self.base}{path}", params=params, timeout=_TIMEOUT, stream=True,
                          headers={"Accept": "application/json", "User-Agent": _USER_AGENT})
         if not r.ok:
             said = ""
@@ -1125,7 +1125,7 @@ class _Client:
             except ValueError:
                 said = r.text[:300]
             raise RuntimeError(f"GET {path} answered HTTP {r.status_code}{': ' + str(said)[:500] if said else ''}")
-        return r.json()
+        return _json_of(r)
 
     def pricing(self) -> dict:
         if self._pricing is None or time.monotonic() - self._pricing_at > _PRICING_TTL_SECONDS:
@@ -1223,9 +1223,9 @@ class _Client:
 _TEXTUAL_TYPES = ("application/xml", "application/javascript", "application/x-ndjson", "application/yaml", "application/x-yaml")
 
 
-# The most bytes a non-JSON answer is read to: the ceiling agent402-client
-# reads an answer under (its DEFAULT_MAX_RESPONSE_BYTES, 96 MB). A larger
-# answer is refused as it arrives, never held whole.
+# The most bytes an answer is read to, JSON or not: the ceiling
+# agent402-client reads an answer under (its DEFAULT_MAX_RESPONSE_BYTES,
+# 96 MB). A larger answer is refused as it arrives, never held whole.
 _MAX_ANSWER_BYTES = 96 * 1024 * 1024
 
 
@@ -1281,6 +1281,15 @@ def _answer_bytes(r: Any) -> Optional[bytes]:
     return bytes(raw)
 
 
+def _json_of(r: Any) -> Any:
+    """A JSON answer parsed after a read under _MAX_ANSWER_BYTES (a stub
+    that holds no bytes is read with its own json())."""
+    raw = _answer_bytes(r)
+    if raw is None:
+        return r.json()
+    return _json.loads(bytes(raw).decode("utf-8-sig"))
+
+
 def _answer_of(r: Any) -> Any:
     """A delivered answer as the tool's output: the parsed JSON for a JSON
     answer (or one with no content type, as before); for any other answer (an
@@ -1290,7 +1299,7 @@ def _answer_of(r: Any) -> Any:
     headers = getattr(r, "headers", None) or {}
     ctype = str(headers.get("Content-Type") or headers.get("content-type") or "").split(";")[0].strip().lower()
     if not ctype or ctype == "application/json" or ctype.endswith("+json"):
-        return r.json()
+        return _json_of(r)
     raw = _answer_bytes(r)
     if raw is None:
         return r.json()

@@ -1249,6 +1249,50 @@ try:
     except _bound_mod.ResponseTooLarge as e:
         _e3 = e
     ok(_e3 is not None, "a read body past the ceiling is refused too")
+    # A JSON answer, or one with no content type, is read under the same
+    # ceiling, and so is a discovery read.
+    for _ct in ("application/json", ""):
+        _jendless = _StreamResp(_ct, b"1" * 100, 10_000)
+        try:
+            _answer_of(_jendless)
+            _ej = None
+        except _bound_mod.ResponseTooLarge as e:
+            _ej = e
+        ok(_ej is not None and _jendless.pulled <= 1100 and _jendless.closed, f"a streamed {_ct or 'untyped'} answer is refused as it passes the ceiling ({_jendless.pulled} bytes read)")
+    _jdeclared = _StreamResp("application/json", b"1" * 10, 1, declared=1001)
+    try:
+        _answer_of(_jdeclared)
+        _ejd = None
+    except _bound_mod.ResponseTooLarge as e:
+        _ejd = e
+    ok(_ejd is not None and _jdeclared.pulled == 0, "a JSON answer declared past the ceiling is refused unread")
+    ok(_answer_of(_StreamResp("application/json", b'{"n": 1}', 1)) == {"n": 1}, "control: a streamed JSON answer under the ceiling is the parsed JSON")
+
+    class _OkStream(_StreamResp):
+        ok = True
+        status_code = 200
+
+        def raise_for_status(self):
+            return None
+
+    _seen = {}
+    _saved_get = _bound_mod.requests.get
+
+    def _fake_get(url, **kw):
+        _seen.update(kw)
+        _seen["resp"] = _OkStream("application/json", b"1" * 100, 10_000)
+        return _seen["resp"]
+
+    _bound_mod.requests.get = _fake_get
+    try:
+        try:
+            _bound_mod._Client("http://127.0.0.1:9", None, None, None).get("/api/find", {"q": "x"})
+            _eg = None
+        except _bound_mod.ResponseTooLarge as e:
+            _eg = e
+        ok(_eg is not None and _seen.get("stream") is True and _seen["resp"].pulled <= 1100, f"a discovery read is streamed and refused as it passes the ceiling ({_seen['resp'].pulled} bytes read)")
+    finally:
+        _bound_mod.requests.get = _saved_get
 finally:
     _bound_mod._MAX_ANSWER_BYTES = _saved_max
 
