@@ -171,6 +171,43 @@ try {
     ok(e.first() === false, "control: a live waiter's older ticket keeps its place ahead");
     e.leave();
   }
+  // ONE HOLDER, NOT THE WHOLE WAIT (maxWaitMs): a line that keeps moving
+  // (the lock passes from take to take, each held well under the bound, all
+  // of them together well over it) is waited out; one take that keeps the
+  // lock past the bound is refused while it still holds it. (The spend
+  // guard's four-process burst read spend_ledger_unreadable when takes ahead
+  // in line, each short, added up past one bound on the whole wait.)
+  {
+    const L = join(dir, "relay.lock");
+    // A child that writes the lock as a live holder: a new take every `everyMs`
+    // `times` times (the same take throughout when `same`), then frees it.
+    const RELAY = `const { privateWriteAtomic, privateLockHost } = await import(${pf});
+const { unlinkSync } = await import("node:fs");
+const [lock, everyMs, times, same] = process.argv.slice(1);
+const take = (i) => privateWriteAtomic(lock, JSON.stringify({ token: same === "1" ? "s".repeat(32) : String(i).padStart(32, "0"), pid: process.pid, host: privateLockHost(), at: Date.now() }));
+take(0);
+console.log("ready");
+for (let i = 1; i < Number(times); i++) { await new Promise((r) => setTimeout(r, Number(everyMs))); take(i); }
+await new Promise((r) => setTimeout(r, Number(everyMs)));
+unlinkSync(lock);
+console.log("done");`;
+    const relay = async (everyMs, times, same, opts) => {
+      const r = run(RELAY, [L, String(everyMs), String(times), same ? "1" : "0"]);
+      await r.nextLine();
+      const release = privateLockSync(L, opts);
+      let holder = null;
+      try { holder = JSON.parse(readFileSync(L, "utf8")).token; } catch { holder = null; }
+      release?.();
+      await r.nextLine();
+      return { taken: typeof release === "function", holder };
+    };
+    let v = await relay(30, 30, false, { waitMs: 400, maxWaitMs: 10_000 });
+    ok(v.taken, "a line that keeps moving, each take short and all of them past the bound, is waited out under maxWaitMs");
+    v = await relay(30, 30, false, { waitMs: 400 });
+    ok(!v.taken, "control: without maxWaitMs the same line is refused at the bound, as before");
+    v = await relay(1500, 2, true, { waitMs: 400, maxWaitMs: 10_000 });
+    ok(!v.taken && v.holder === "s".repeat(32), `one take that keeps the lock past the bound is refused while it still holds it (holder at refusal: ${v.holder ? "the same take" : "none"})`);
+  }
 } finally {
   writeFileSync(stop, "");
   rmSync(dir, { recursive: true, force: true });
