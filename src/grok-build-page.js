@@ -67,7 +67,7 @@ export function grokBuildPage(baseUrl, { wires = connectorWires() } = {}) {
   const path = `/integrations/${GROK_BUILD_SLUG}`;
   const canonical = `${baseUrl}${path}`;
   const title = `Agent402 tools in ${GROK_BUILD_NAME}, over MCP`;
-  const description = `Add Agent402's hosted MCP connector to the mcp.json that Grok Build, formerly Cursor, reads, or the agent402-mcp package to pay wallet-only tools from your own wallet.`;
+  const description = `Add Agent402's hosted MCP connector to Grok Build, formerly Cursor, or the agent402-mcp package to pay wallet-only tools from your own wallet.`;
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Integrations", "/integrations"], [GROK_BUILD_NAME, path]]);
   const pageLd = { "@context": "https://schema.org", "@type": "TechArticle", headline: title, description, url: canonical, author: siteOrgRef(baseUrl) };
   const pinned = install.cursorNpmMcpJson.mcpServers.agent402.args.find((a) => a.startsWith("agent402-mcp@")) || "agent402-mcp";
