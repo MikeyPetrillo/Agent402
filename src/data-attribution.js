@@ -108,11 +108,18 @@ export const NYFED_ATTRIBUTION = "Source: Federal Reserve Bank of New York (http
 export const BLS_SOURCE_SENTENCE = "Source: U.S. Bureau of Labor Statistics.";
 export const NYFED_SOURCE_SENTENCE = "Source: Federal Reserve Bank of New York. Agent402 is not affiliated with the New York Fed.";
 // The Copernicus license (clause 5.1.2) words the notice for modified products
-// as "Contains modified Copernicus <service> information [Year]": the year is
-// the one the data is served in, read when this module loads (each deploy).
+// as "Contains modified Copernicus <service> information [Year]", or any
+// similar notice. Every answer that serves the data carries the notice with
+// the year it is served in (CAMS_CREDIT, C3S_CREDIT, CEMS_CREDIT, read when
+// this module loads). A tool's catalog text names the data, it serves none:
+// it carries the notice with no year (CAMS_NOTICE, C3S_NOTICE, CEMS_NOTICE,
+// CAMS_C3S_ATTRIBUTION), so a description, its fingerprint and every outside
+// copy of it stay the same from one year to the next.
 export const COPERNICUS_YEAR = new Date().getUTCFullYear();
 export const CAMS_ATTRIBUTION = `Contains modified Copernicus Atmosphere Monitoring Service information ${COPERNICUS_YEAR} (CAMS ENSEMBLE data provider).`;
 export const C3S_ATTRIBUTION = `Contains modified Copernicus Climate Change Service information ${COPERNICUS_YEAR}.`;
+export const CAMS_NOTICE = "Contains modified Copernicus Atmosphere Monitoring Service information (CAMS ENSEMBLE data provider).";
+export const C3S_NOTICE = "Contains modified Copernicus Climate Change Service information.";
 // CMIP6 climate model output behind Open-Meteo's Climate API (CC BY 4.0;
 // open-meteo.com/en/docs/climate-api asks for "a clear attribution to the
 // CMIP6 program as well as a reference to Open-Meteo", and the CMIP6 terms of
@@ -128,6 +135,7 @@ export const CMIP6_CREDIT = "Climate model data from the CMIP6 program of the Wo
 // credit "Contains modified Copernicus ... information" where it is processed
 // and the clause 5.1.3 disclaimer (COPERNICUS_DISCLAIMER below).
 export const CEMS_ATTRIBUTION = `Contains modified Copernicus Emergency Management Service information ${COPERNICUS_YEAR} (GloFAS).`;
+export const CEMS_NOTICE = "Contains modified Copernicus Emergency Management Service information (GloFAS).";
 // The marine API docs (open-meteo.com/en/docs/marine-weather-api) ask every
 // user to credit the providers of the models they use: Meteo-France's MFWAM,
 // SMOC and sea temperature ("generated using E.U. Copernicus Marine Service
@@ -173,8 +181,8 @@ export const ECMWF_ATTRIBUTION = "Based on ECMWF data (www.ecmwf.int).";
 export const ECMWF_CREDIT = "This service is based on data and products of the European Centre for Medium-Range Weather Forecasts (ECMWF). Source www.ecmwf.int. ECMWF does not accept any liability whatsoever for any error or omission in the data, their availability, or for any loss or damage arising from their use.";
 export const MARINE_CREDIT = "Wave data from Meteo-France MFWAM, SMOC and sea surface temperature (generated using E.U. Copernicus Marine Service Information), ECMWF WAM, NOAA NCEP GFS Wave and DWD EWAM and GWAM. " + COPERNICUS_DISCLAIMER;
 export const DEM_CREDIT = `${DEM_LICENCE_LINE} ${COPERNICUS_DISCLAIMER}`;
-/** Both Copernicus services in one sentence, for a description whose tool serves both. */
-export const CAMS_C3S_ATTRIBUTION = `Contains modified Copernicus CAMS and C3S information ${COPERNICUS_YEAR}.`;
+/** Both Copernicus services in one sentence, for a description whose tool serves both (no year, as above). */
+export const CAMS_C3S_ATTRIBUTION = "Contains modified Copernicus CAMS and C3S information.";
 
 // Open data credited on the answers it serves (answer fields only: a tool's
 // catalog text and its listing are unchanged).
@@ -238,10 +246,10 @@ export const ATTRIBUTIONS = Object.freeze({
   "us-agencies": US_AGENCIES_ATTRIBUTION,
   bls: BLS_SOURCE_SENTENCE,
   nyfed: NYFED_SOURCE_SENTENCE,
-  "open-meteo-cams": `${OPEN_METEO_ATTRIBUTION} ${CAMS_CREDIT}`,
-  "open-meteo-c3s": `${OPEN_METEO_ATTRIBUTION} ${C3S_CREDIT}`,
+  "open-meteo-cams": `${OPEN_METEO_ATTRIBUTION} ${CAMS_NOTICE} ${COPERNICUS_DISCLAIMER}`,
+  "open-meteo-c3s": `${OPEN_METEO_ATTRIBUTION} ${C3S_NOTICE} ${COPERNICUS_DISCLAIMER}`,
   "open-meteo-cmip6": `${OPEN_METEO_ATTRIBUTION} ${CMIP6_ATTRIBUTION}`,
-  "open-meteo-cems": `${OPEN_METEO_ATTRIBUTION} ${CEMS_CREDIT}`,
+  "open-meteo-cems": `${OPEN_METEO_ATTRIBUTION} ${CEMS_NOTICE} ${COPERNICUS_DISCLAIMER}`,
   "open-meteo-ecmwf": `${OPEN_METEO_ATTRIBUTION} ${ECMWF_ATTRIBUTION}`,
   "open-meteo-marine": `${OPEN_METEO_ATTRIBUTION} ${MARINE_ATTRIBUTION} ${COPERNICUS_DISCLAIMER}`,
   "open-meteo-dem": `${OPEN_METEO_ATTRIBUTION} ${DEM_ATTRIBUTION}`,
@@ -265,7 +273,17 @@ export const ATTRIBUTION_TAILS = Object.freeze([...Object.values(ATTRIBUTIONS), 
 // (scripts/test-bazaar-listing-parity.js) reads a base listing with the
 // current wording, so a credit reworded is not read as a listing that lost
 // its description. Never printed.
-export const REWORDED_ATTRIBUTIONS = Object.freeze([[`Data provided by CoinGecko (${COINGECKO_API_URL}).`, COINGECKO_ATTRIBUTION]]);
+// The catalog's Copernicus notices carried the year until 2.28.5 (from 2026,
+// the first year served, through the year this module loads in).
+const COPERNICUS_YEAR_REWORDINGS = [];
+for (let y = 2026; y <= COPERNICUS_YEAR; y++) {
+  COPERNICUS_YEAR_REWORDINGS.push(
+    [`Contains modified Copernicus Atmosphere Monitoring Service information ${y} (CAMS ENSEMBLE data provider).`, CAMS_NOTICE],
+    [`Contains modified Copernicus Climate Change Service information ${y}.`, C3S_NOTICE],
+    [`Contains modified Copernicus Emergency Management Service information ${y} (GloFAS).`, CEMS_NOTICE],
+    [`Contains modified Copernicus CAMS and C3S information ${y}.`, CAMS_C3S_ATTRIBUTION]);
+}
+export const REWORDED_ATTRIBUTIONS = Object.freeze([[`Data provided by CoinGecko (${COINGECKO_API_URL}).`, COINGECKO_ATTRIBUTION], ...COPERNICUS_YEAR_REWORDINGS]);
 
 const endsWithSentence = (s, t) => s.endsWith(t) && (s.length === t.length || /\s/.test(s[s.length - t.length - 1]));
 
