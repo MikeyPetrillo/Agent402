@@ -146,13 +146,27 @@ ok(/payerBalanceBucket/.test(posthog) && /coarse balance bucket/.test(privacy), 
     const note = publicRefundView("0x" + "6a".repeat(32), { status: "remitted", priceUsd: 0.01, network: "eip155:8453", evidence: "0x" + "6a".repeat(32) }).note;
     ok(/write to us at help@agent402\.tools for the report reference/.test(note), "the lookup's remitted note says the owner can write to us for the report reference");
   }
-  // "Before a repayment is sent we check the receiving address against the published sanctions lists."
+  // "Before a repayment to a wallet address is sent we check that address against the published sanctions lists."
   // Every row with a receiving address is screened; a Lightning refund pays the
-  // buyer's own invoice and has no address to screen, the one family left out.
+  // buyer's own invoice and has no address to screen, the one family left out,
+  // and /terms says so while Lightning is on (src/refund-terms.js).
   const sol = readFileSync(new URL("./solana-refund-send.js", import.meta.url), "utf8");
-  ok(/we check the receiving address against the published sanctions lists; we do not send to a listed address, and a repayment waits while that check cannot be made/.test(terms)
-    && /assertPayoutScreened/.test(run) && /if \(screen && familyOf\(row\.network\) !== "lightning"\) \{\s*try \{ await screen\(row\); \}/.test(run) && /held for a human, still owed/.test(run) && /sanction|screen/i.test(sol),
-    "/terms says repayments are screened and held when the screen cannot run, and both refund senders screen");
+  const SCREENED = /Before a repayment to a wallet address is sent we check that address against the published sanctions lists; we do not send to a listed address, and a repayment waits while that check cannot be made\./;
+  const LN_UNSCREENED = /A repayment over Lightning pays the invoice you give us and names no address to check\./;
+  const skipsLightning = /if \(screen && familyOf\(row\.network\) !== "lightning"\) \{\s*try \{ await screen\(row\); \}/.test(run);
+  ok(SCREENED.test(terms) && !LN_UNSCREENED.test(terms)
+    && /assertPayoutScreened/.test(run) && skipsLightning && /held for a human, still owed/.test(run) && /sanction|screen/i.test(sol),
+    "/terms says repayments to an address are screened and held when the screen cannot run, and both refund senders screen");
+  // With Lightning on, /terms names the one rail the refund run does not screen.
+  const LN = { MPP_LIGHTNING: "on", LIGHTNING_WALLET_MNEMONIC: "test-fake:legal-claims", LIGHTNING_MEMORY_STORE: "on", LIGHTNING_NETWORK: "mainnet", MPP_SECRET_KEY: "legal-claims-test-secret-not-real" };
+  const keepLn = Object.fromEntries(Object.keys(LN).map((k) => [k, process.env[k]]));
+  Object.assign(process.env, LN);
+  try {
+    const { lightningAnyEnabled } = await import("../src/lightning-config.js");
+    const termsLn = text(termsPage("https://agent402.tools"));
+    ok(lightningAnyEnabled() && SCREENED.test(termsLn) && LN_UNSCREENED.test(termsLn) && skipsLightning,
+      "Lightning on: /terms says a Lightning repayment names no address to check, the one family the refund run does not screen");
+  } finally { for (const [k, v] of Object.entries(keepLn)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } }
   // "If an x402 payment or a Tempo transaction lands on chain after we answered the call with an error, we record the amount as owed."
   const tempo = readFileSync(new URL("../src/mpp-tempo.js", import.meta.url), "utf8");
   const late = readFileSync(new URL("../src/late-settlements.js", import.meta.url), "utf8");
