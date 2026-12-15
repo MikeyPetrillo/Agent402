@@ -1051,12 +1051,18 @@ const selectBadFeedback = db.prepare(`
   FROM sale_feedback f LEFT JOIN sales s ON s.id = f.sale_id
   WHERE f.verdict = 'bad' AND f.ts >= ? ORDER BY f.ts DESC LIMIT ?
 `);
+// A verdict written by one of our own wallets (the ledger's BURNERS: the CI
+// burner's keep-alive rates a call of its own run, scripts/lib/keepalive-plan.js)
+// is kept for the operator and counted by no tally: the counts are what paying
+// buyers said, and our own traffic is not a buyer.
+const OWN_FEEDBACK_PAYERS = [...BURNERS].map((w) => String(w).toLowerCase());
 const selectFeedbackTally = db.prepare(`
   SELECT slug,
          SUM(CASE WHEN verdict = 'good' THEN 1 ELSE 0 END) AS good,
          SUM(CASE WHEN verdict = 'bad'  THEN 1 ELSE 0 END) AS bad,
          COUNT(DISTINCT payer) AS raters
-  FROM sale_feedback WHERE ts >= ? GROUP BY slug ORDER BY (good + bad) DESC
+  FROM sale_feedback WHERE ts >= ?${OWN_FEEDBACK_PAYERS.length ? ` AND payer NOT IN (${OWN_FEEDBACK_PAYERS.map(() => "?").join(", ")})` : ""}
+  GROUP BY slug ORDER BY (good + bad) DESC
 `);
 
 // Database mode: reads the in-memory mirror; exact for this process's landed writes, at most REFRESH_MS (15 s) behind another container's.
@@ -1913,6 +1919,7 @@ export function feedbackForTx(tx) {
 
 /**
  * Per-tool counts. COUNTS ONLY - never the payer, never the reason text.
+ * A verdict written by one of our own wallets is not counted (OWN_FEEDBACK_PAYERS).
  *
  * A roster of who said what about which tool is a customer list with opinions
  * attached, and the same rule that keeps buyer addresses off every other
@@ -1921,7 +1928,7 @@ export function feedbackForTx(tx) {
 // Database mode: reads the in-memory mirror; exact for this process's landed writes, at most REFRESH_MS (15 s) behind another container's.
 export function feedbackByTool({ days = 90 } = {}) {
   const since = Date.now() - Math.max(1, days) * 86_400_000;
-  return selectFeedbackTally.all(since).map((r) => ({
+  return selectFeedbackTally.all(since, ...OWN_FEEDBACK_PAYERS).map((r) => ({
     slug: r.slug, good: r.good, bad: r.bad, total: r.good + r.bad,
     raters: r.raters,
   }));

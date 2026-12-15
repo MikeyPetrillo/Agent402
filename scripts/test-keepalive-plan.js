@@ -525,5 +525,234 @@ echo "$1 $2 $3" >> "$GH_LOG"
   ok(e.status === 0 && e.calls.length === 1 && /^issue close 5/.test(e.calls[0]), `above the derived mark the open issue closes (${e.calls.join(" | ")})`);
 }
 
+// --- cleanup buys of the memory writers, feedback and two route-execute tiers --
+// Pure rules first: every request that could leave a key, a grant, a counted
+// verdict or an outside payment is refused before anything is signed.
+{
+  const { CLEANUP_STEPS, CLEANUP_SEQUENCES, cleanupContext, cleanupSequenceOf, sequenceMicros, planMicros, MEMORY_CLEANUP_SLUGS, ROUTE_EXECUTE_CLEANUP_TIERS, ROUTE_EXECUTE_KEEPALIVE_BODY,
+    KEEPALIVE_MEMORY_KEY, KEEPALIVE_MEMORY_TEXT, KEEPALIVE_GRANTEE, KEEPALIVE_GRANT_TTL_SECONDS } = await import("./lib/keepalive-plan.js");
+  const { collapseSequences, explicitSelection, sweepExemption } = await import("./refresh-bazaar.js");
+  const NINE = [...MEMORY_CLEANUP_SLUGS, "feedback", ...ROUTE_EXECUTE_CLEANUP_TIERS];
+  ok(NINE.length === 9 && NINE.every((s) => LASTING_EFFECT_SLUG_LIST.includes(s) && CLEANUP_BUYS[s]), `the nine routes are lasting-effect routes with a cleanup rule (${NINE.join(", ")})`);
+  ok(NINE.every((s) => sweepExemption(row(s, "$0.001")) === null), "MODE sweep keeps every one of them, held to its rule");
+  ok(["route-execute", "route-execute-max", "route-execute-pro", "memory-write", "attest"].every((s) => !CLEANUP_BUYS[s] && sweepExemption(row(s, "$0.001")) !== null), "the other route-execute tiers, memory-write and attest stay exempt");
+  ok(MEMORY_CLEANUP_SLUGS.every((s) => cleanupSequenceOf(s)?.name === "memory") && cleanupSequenceOf("feedback")?.name === "feedback" && !cleanupSequenceOf("route-execute-plus"), "the memory writers and feedback are bought through a sequence, the tiers alone");
+  ok(Object.values(CLEANUP_BUYS).filter((r) => r.sequence).every((r) => r.requestClean({}) === false && r.requestClean(null) === false), "a sequence route is never sent alone: its own request rule passes nothing");
+
+  const P = "0x" + "ab".repeat(20);
+  const ctx = () => cleanupContext(P);
+  const rc = (name, req, c = ctx()) => CLEANUP_STEPS[name].requestClean(req, c);
+  // Each built request passes its own rule.
+  const c1 = ctx(); c1.count = 3; c1.docIds.add("d1"); c1.subjectTx = "0x" + "1".repeat(64); c1.subjectSlug = "memory-read";
+  const built = { "memory-incr": [], "memory-cas": [], "memory-remember": [], "memory-forget": ["d1"], "memory-grant": [], "memory-revoke": [], "memory-read-list": [], "memory-read-key": [], "memory-grants": [], "memory-recall": [], feedback: [] };
+  ok(Object.entries(built).every(([n, a]) => { const r = CLEANUP_STEPS[n].request(c1, ...a); return r && CLEANUP_STEPS[n].requestClean(r, c1); }), "every step's own request passes its rule");
+  // Refused: a key elsewhere or in another namespace, a write that stays, a grant to anyone else or for longer.
+  const refusedMem = [
+    ["memory-incr", { body: { key: "other", by: 1 } }, "another key"],
+    ["memory-incr", { body: { key: KEEPALIVE_MEMORY_KEY, by: 1, owner: "0x" + "cd".repeat(20) } }, "another wallet's namespace (owner)"],
+    ["memory-incr", { body: { key: KEEPALIVE_MEMORY_KEY, by: 1, requestId: "r1" } }, "a requestId (kept a day)"],
+    ["memory-incr", { body: { key: KEEPALIVE_MEMORY_KEY, by: 1 }, query: { owner: "0x" + "cd".repeat(20) } }, "an owner in the query"],
+    ["memory-cas", { body: { key: KEEPALIVE_MEMORY_KEY, expected: 3, value: "x" } }, "a cas that writes a value"],
+    ["memory-cas", { body: { key: KEEPALIVE_MEMORY_KEY, expected: null, value: "x", ttlSeconds: 30 } }, "a lock acquire (the published example)"],
+    ["memory-cas", { body: { key: KEEPALIVE_MEMORY_KEY, expected: null } }, "a cas at no value"],
+    ["memory-remember", { body: { text: "something else", meta: { keepalive: true } } }, "other text"],
+    ["memory-remember", { body: { text: KEEPALIVE_MEMORY_TEXT, meta: { keepalive: true }, owner: "0x" + "cd".repeat(20) } }, "remember into another namespace"],
+    ["memory-forget", { body: { id: "not-ours" } }, "forget of a document this run did not store or find"],
+    ["memory-grant", { body: { grantee: "0x" + "cd".repeat(20), mode: "read", ttlSeconds: KEEPALIVE_GRANT_TTL_SECONDS } }, "a grant to anyone but the throwaway"],
+    ["memory-grant", { body: { grantee: KEEPALIVE_GRANTEE, mode: "readwrite", ttlSeconds: KEEPALIVE_GRANT_TTL_SECONDS } }, "a readwrite grant"],
+    ["memory-grant", { body: { grantee: KEEPALIVE_GRANTEE, mode: "read" } }, "a grant with no expiry"],
+    ["memory-revoke", { body: { grantee: "0x" + "cd".repeat(20) } }, "a revoke of another grantee"],
+    ["memory-read-list", { query: { owner: "0x" + "cd".repeat(20) } }, "a read of another namespace"],
+    ["memory-read-key", { query: { key: "other" } }, "a read of another key"],
+  ];
+  for (const [n, req, why] of refusedMem) ok(!rc(n, req), `refused before signing: ${n} with ${why}`);
+  const cf = ctx(); cf.subjectTx = "0x" + "1".repeat(64);
+  for (const [body, why] of [[{ tx: cf.subjectTx, verdict: "bad", reason: "it returned nothing at all" }, "a bad verdict"], [{ tx: cf.subjectTx, verdict: "good", reason: "fine" }, "a reason"], [{ tx: "0x" + "2".repeat(64), verdict: "good" }, "a transaction this run did not pay"]]) {
+    ok(!rc("feedback", { body }, cf), `refused before signing: feedback with ${why}`);
+  }
+  const reRule = CLEANUP_BUYS["route-execute-plus"];
+  ok(reRule === CLEANUP_BUYS["route-execute-mid"] && reRule.requestClean(JSON.parse(JSON.stringify(ROUTE_EXECUTE_KEEPALIVE_BODY))) && DECIDE_EXECUTE_CLEANUP_SLUGS.includes(ROUTE_EXECUTE_KEEPALIVE_BODY.slug), "the tiers' body names one of our own pure-CPU tools by slug");
+  for (const [body, why] of [
+    [{ ...ROUTE_EXECUTE_KEEPALIVE_BODY, include: "external" }, "include external"],
+    [{ task: "weather forecast", include: "external", params: { lat: 1, lon: 2 } }, "the published external example"],
+    [{ slug: "markdown-to-html", params: {}, target: "https://seller.example/x" }, "a target"],
+    [{ slug: "markdown-to-html", params: {}, maxUsd: 0.04 }, "a maxUsd"],
+    [{ task: "convert markdown", params: {} }, "a task (ranked, may resolve anywhere)"],
+    [{ slug: "dns", params: { name: "example.com" } }, "a tool that reaches the network"],
+  ]) ok(!reRule.requestClean(body), `route-execute tier refused before signing: ${why}`);
+  const good = { receipt: { slug: "markdown-to-html", seller: "internal", resolvedBy: "slug" }, result: { html: "<h1>x</h1>" } };
+  ok(reRule.answerClean(good), "an internal run of the listed tool is clean");
+  for (const [a, why] of [[{ ...good, receipt: { ...good.receipt, seller: "https://seller.example" } }, "an outside seller"], [{ ...good, receipt: { ...good.receipt, external: true } }, "external"], [{ ...good, receipt: { ...good.receipt, settleTx: "0x1" } }, "a settlement to a seller"], [{ ...good, purchaseReceipt: {} }, "a purchase receipt"]]) {
+    ok(!reRule.answerClean(a), `route-execute answer refused: ${why}`);
+  }
+  // Answers must name the paying wallet as the namespace they acted on.
+  const cx = ctx();
+  ok(CLEANUP_STEPS["memory-incr"].answerClean({ key: KEEPALIVE_MEMORY_KEY, value: 1, owner: P }, cx) && !CLEANUP_STEPS["memory-incr"].answerClean({ key: KEEPALIVE_MEMORY_KEY, value: 1, owner: "0x" + "cd".repeat(20) }, cx), "a write that answers for another namespace fails its step");
+
+  // Sizing: the planned spend of a sequence, the collapse, the explicit list.
+  const prices = { "memory-incr": "$0.001", "memory-cas": "$0.001", "memory-remember": "$0.003", "memory-forget": "$0.001", "memory-grant": "$0.002", "memory-revoke": "$0.001", "memory-read": "$0.001", "memory-grants": "$0.001", "memory-recall": "$0.002", feedback: "$0.001", "route-execute-plus": "$0.05", "route-execute-mid": "$0.12" };
+  const cat = Object.entries(prices).map(([s, p]) => ({ ...row(s, p), priceUsd: Number(p.slice(1)) }));
+  const micros = (s) => usdMicros(prices[s]);
+  const memMicros = sequenceMicros(CLEANUP_SEQUENCES.memory, micros);
+  ok(memMicros === CLEANUP_SEQUENCES.memory.plannedSteps.reduce((t, n) => t + micros(CLEANUP_STEPS[n].slug), 0) && memMicros > micros("memory-remember"), `the memory sequence is sized by every step it may pay, leftover removal included (${CLEANUP_SEQUENCES.memory.plannedSteps.length} steps)`);
+  ok(sequenceMicros(CLEANUP_SEQUENCES.memory, (s) => (s === "memory-recall" ? 0 : micros(s))) === null, "a step with no readable price leaves the sequence unpriced");
+  ok(planMicros(cat[0], cat) === memMicros && planMicros(cat.find((r) => r.slug === "feedback"), cat) === micros("memory-read") + micros("feedback") && planMicros(cat.find((r) => r.slug === "route-execute-mid"), cat) === micros("route-execute-mid"), "the presence check sizes a sequence route by its sequence, a tier by its price");
+  const col = collapseSequences(cat.filter((r) => NINE.includes(r.slug)), cat);
+  const lead = col.find((r) => r.sequence === "memory");
+  ok(col.length === 4 && lead.slug === "memory-incr" && lead.covers.length === 5 && Math.round(lead.priceUsd * 1e6) === memMicros && col.filter((r) => r.sequence).length === 2, `the nine collapse to four buys: one memory run covering six routes, one feedback run, two tiers (${col.map((r) => r.slug).join(", ")})`);
+  ok(collapseSequences([cat[0]], cat.filter((r) => r.slug !== "memory-recall"))[0].priceUsd === Infinity, "a sequence whose step is unpriced is sized at Infinity, which no cap admits");
+  const ex = explicitSelection(cat, [...NINE, "memory-incr"]);
+  ok(ex.refused.length === 0 && ex.routes.length === 9, "MODE=slugs takes the nine, each once");
+  const bad = explicitSelection([...cat, row("route-execute-max", "$0.55"), row("attest", "$0.01")], ["memory-incr", "route-execute-max", "attest", "no-such"]);
+  ok(bad.refused.length === 3 && /route-execute-max: route-execute/.test(bad.refused.join()) && /attest: lasting-effect/.test(bad.refused.join()) && /no-such: not in the catalog/.test(bad.refused.join()), `MODE=slugs refuses a slug with no cleanup rule or not in the catalog (${bad.refused.join(" | ")})`);
+  const rb = read("scripts/refresh-bazaar.js");
+  ok(/if \(MODE === "slugs"\) \{\s*process\.exit\(await runMissingMode\(\{ explicit: true \}\)\);/.test(rb) && /refusing the whole list; nothing is bought/.test(rb), "MODE=slugs runs the explicit selection and refuses the whole list on one bad entry");
+}
+
+// The same rules against the real server: a paid boot (a stub facilitator that
+// verifies and settles anything), the burner a fresh local key listed as one
+// of our own wallets. Each sequence is paid through the x402 client, then the
+// memory file and the public tally are read directly.
+{
+  const { CLEANUP_SEQUENCES, CLEANUP_BUYS: CB } = await import("./lib/keepalive-plan.js");
+  const { runCleanupSequence, buyMissingRoute, buyOnce } = await import("./refresh-bazaar.js");
+  const { bootServer } = await import("./lib/boot-server.js");
+  const { privateKeyToAccount, generatePrivateKey } = await import("viem/accounts");
+  const { x402Client } = await import("@x402/core/client");
+  const { ExactEvmScheme } = await import("@x402/evm/exact/client");
+  const { wrapFetchWithPayment } = await import("@x402/fetch");
+  const Database = (await import("better-sqlite3")).default;
+  const BASE = "eip155:8453";
+  const settled = [];
+  const fac = createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => { body += c; });
+    req.on("end", () => {
+      const reply = (o) => { res.writeHead(200, { "Content-Type": "application/json" }); res.end(JSON.stringify(o)); };
+      let b = {}; try { b = JSON.parse(body || "{}"); } catch { b = {}; }
+      const payer = b?.paymentPayload?.payload?.authorization?.from || "0x" + "ab".repeat(20);
+      if (req.url === "/supported") return reply({ kinds: [{ x402Version: 2, scheme: "exact", network: BASE }], extensions: [], signers: {} });
+      if (req.url === "/verify") return reply({ isValid: true, payer });
+      if (req.url === "/settle") { settled.push({ payer: payer.toLowerCase(), payTo: String(b?.paymentRequirements?.payTo || "").toLowerCase() }); return reply({ success: true, transaction: `0x${String(settled.length).padStart(64, "0")}`, network: BASE, payer }); }
+      res.writeHead(404); res.end();
+    });
+  });
+  await new Promise((r) => fac.listen(0, "127.0.0.1", r));
+  const burner = privateKeyToAccount(generatePrivateKey());
+  const outsider = privateKeyToAccount(generatePrivateKey());
+  const BURNER = burner.address.toLowerCase();
+  const PAY_TO = "0x000000000000000000000000000000000000beef";
+  const memDir = mkdtempSync(join(tmpdir(), "ka-cleanup-mem-"));
+  const MEM_FILE = join(memDir, "memory.db");
+  let srv = null;
+  try {
+    srv = await bootServer({
+      stores: "keepalive-cleanup",
+      env: {
+        FREE_MODE: "", NODE_ENV: "test", NETWORK: "base", PAYMENT_NETWORKS: "base", WALLET_ADDRESS: PAY_TO,
+        FACILITATOR_URL: `http://127.0.0.1:${fac.address().port}`, PAYMENT_SETTLE_FALLBACK: "", CDP_API_KEY_ID: "", CDP_API_KEY_SECRET: "", PAYAI_API_KEY_ID: "", PAYAI_API_KEY_SECRET: "", SOLVADOR_KEY: "", CIRCLE_FACILITATOR_API_KEY: "",
+        MPP_SECRET_KEY: "", TEMPO_API_KEY: "", STRIPE_SECRET_KEY: "", POSTHOG_API_KEY: "", EMBEDDINGS_URL: "",
+        FIRST_CALL_ALLOWANCE: "", TRIAL_MODE: "", FACILITATOR_GAS_CHECK: "off", SOR_EXTERNAL_ENABLED: "",
+        X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off", FREE_ALERTS: "off", FOLLOWUPS: "off", STATS_ALLOW_EPHEMERAL: "true",
+        MEMORY_DB_FILE: MEM_FILE,
+        // The burner is one of our own wallets, as the CI burner is in production.
+        OUR_WALLETS: BURNER,
+      },
+    });
+    const URL_ = srv.url;
+    const payFetchOf = (account) => {
+      const client = new x402Client((_v, accepts) => accepts.find((a) => a.scheme === "exact" && a.network === BASE) || accepts[0]);
+      client.register(BASE, new ExactEvmScheme(account));
+      return wrapFetchWithPayment(fetch, client);
+    };
+    const payFetch = payFetchOf(burner);
+    const pricing = await (await fetch(`${URL_}/api/pricing`)).json();
+    const rows = pricing.endpoints || pricing.tools || [];
+    const bySlug = new Map(rows.map((r) => [r.slug, { slug: r.slug, path: r.path, method: String(r.method || "GET").toUpperCase(), priceUsd: Number(String(r.price).replace(/[^\d.]/g, "")) }]));
+    const quiet = { log: () => {}, warn: () => {} };
+    const memRows = () => {
+      const db = new Database(MEM_FILE, { readonly: true });
+      try {
+        const n = (sql, ...a) => db.prepare(sql).get(...a).n;
+        return { kv: n("SELECT COUNT(*) AS n FROM kv WHERE ns = ?", BURNER), docs: n("SELECT COUNT(*) AS n FROM docs WHERE ns = ?", BURNER), grants: n("SELECT COUNT(*) AS n FROM grants WHERE owner = ?", BURNER), requests: n("SELECT COUNT(*) AS n FROM requests WHERE ns = ?", BURNER) };
+      } finally { db.close(); }
+    };
+    const clean = (m) => m.kv === 0 && m.docs === 0 && m.grants === 0 && m.requests === 0;
+
+    // 1. The memory sequence ends with nothing in the burner's namespace.
+    const s0 = settled.length;
+    const order = [];
+    const spy = (pf, url, init, o) => { order.push(new URL(url).pathname.replace(/^\/api\/memory\/?/, "") || (init.method === "GET" ? "read" : "write")); return buyOnce(pf, url, init, o); };
+    const mem = await runCleanupSequence(CLEANUP_SEQUENCES.memory, { bySlug, payFetch, budget: signedSpendBudget(1), payer: BURNER, target: URL_, buy: spy, ...quiet });
+    const m1 = memRows();
+    ok(mem.ok && mem.problems.length === 0, `the memory sequence is bought and ends clean (${mem.problems.join("; ")})`);
+    ok(clean(m1), `the burner's namespace holds no key, document, grant or request id after it (${JSON.stringify(m1)})`);
+    ok(settled.length - s0 === 9 && settled.slice(s0).every((x) => x.payer === BURNER && x.payTo === PAY_TO), `nine paid calls, every one from the burner to this server (${settled.length - s0})`);
+    ok(order.join() === "incr,cas,remember,forget,grant,revoke,read,grants,recall", `each closer runs right after its opener, then the final reads (${order.join()})`);
+
+    // 2. Answers lost after their writes landed: the final reads find what
+    // they left and remove it; the run fails (a step failed) but ends clean.
+    const lossy = async (pf, url, init, o) => {
+      const res = await buyOnce(pf, url, init, o);
+      if (/\/api\/memory\/(incr|remember|grant)$/.test(new URL(url).pathname) && !lossy.dropped?.has(new URL(url).pathname)) {
+        (lossy.dropped ||= new Set()).add(new URL(url).pathname);
+        return { status: 502, text: "" };
+      }
+      return res;
+    };
+    const lost = await runCleanupSequence(CLEANUP_SEQUENCES.memory, { bySlug, payFetch, budget: signedSpendBudget(1), payer: BURNER, target: URL_, buy: lossy, ...quiet });
+    const m2 = memRows();
+    ok(!lost.ok && lost.problems.some((p) => /^memory-incr/.test(p)) && lost.problems.some((p) => /^memory-remember/.test(p)), `a run whose answers were lost fails (${lost.problems.join("; ")})`);
+    ok(clean(m2), `and still leaves nothing: the key, the document and the grant its lost answers wrote are removed (${JSON.stringify(m2)})`);
+    const after = await runCleanupSequence(CLEANUP_SEQUENCES.memory, { bySlug, payFetch, budget: signedSpendBudget(1), payer: BURNER, target: URL_, ...quiet });
+    ok(after.ok && clean(memRows()), "the next run is clean again");
+
+    // 3. A run with no EVM payer (a Solana pass) buys nothing.
+    const s3 = settled.length;
+    const noPayer = await runCleanupSequence(CLEANUP_SEQUENCES.memory, { bySlug, payFetch, budget: signedSpendBudget(1), payer: null, target: URL_, ...quiet });
+    ok(!noPayer.ok && settled.length === s3, "with no EVM payer nothing is signed");
+
+    // 4. A spend cap under the sequence stops it before the step that would pass it.
+    const capped = await runCleanupSequence(CLEANUP_SEQUENCES.memory, { bySlug, payFetch, budget: signedSpendBudget(0.0015), payer: BURNER, target: URL_, ...quiet });
+    ok(!capped.ok && capped.problems.some((p) => /over the spend cap/.test(p)) && clean(memRows()), "a budget too small for the sequence refuses its dearer steps, and what ran still ends clean");
+
+    // 5. Feedback: the verdict is recorded, and no public tally moves.
+    const outsiderFetch = payFetchOf(outsider);
+    const summary = async () => (await outsiderFetch(`${URL_}${bySlug.get("feedback-summary").path}?days=90`)).json();
+    const before = await summary();
+    const fb = await runCleanupSequence(CLEANUP_SEQUENCES.feedback, { bySlug, payFetch, budget: signedSpendBudget(1), payer: BURNER, target: URL_, ...quiet });
+    ok(fb.ok, `the feedback sequence is bought: a verdict on a call of its own run (${fb.problems.join("; ")})`);
+    const mid = await summary();
+    ok(JSON.stringify(mid.totals) === JSON.stringify(before.totals) && !mid.tools.some((t) => t.slug === "memory-read"), `the public tally (feedback-summary) does not count it (${JSON.stringify(mid.totals)})`);
+    // Control: an outside buyer's verdict on the same tool counts.
+    const sub = await outsiderFetch(`${URL_}${bySlug.get("memory-read").path}`);
+    const subTx = JSON.parse(Buffer.from(sub.headers.get("payment-response") || "", "base64").toString("utf8") || "{}").transaction;
+    const outFb = await outsiderFetch(`${URL_}${bySlug.get("feedback").path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tx: subTx, verdict: "good" }) });
+    const ctl = (await summary()).tools.find((t) => t.slug === "memory-read");
+    ok(outFb.status === 200 && ctl?.good === 1 && ctl?.raters === 1, `an outside wallet's verdict on the same tool counts (${outFb.status}, ${JSON.stringify(ctl)})`);
+
+    // 6. The route-execute tiers: one paid call each, its own body (never the
+    // published external example), run on our own tool, nothing paid to anyone else.
+    for (const slug of ["route-execute-plus", "route-execute-mid"]) {
+      const t = { ...bySlug.get(slug), slug };
+      const results = { ok: 0, fail: 0, errors: [], bought: new Set(), failedPaths: [] };
+      const s6 = settled.length;
+      const sent = [];
+      const examples = new Map([[`POST ${t.path}`, { task: "weather forecast", include: "external", params: { lat: 1, lon: 2 } }]]);
+      await buyMissingRoute(t, { payFetch, examples, budget: signedSpendBudget(1), results, bySlug, payer: BURNER, target: URL_, buy: (pf, url, init, o) => { sent.push(init.body); return buyOnce(pf, url, init, o); }, ...quiet });
+      ok(sent.length === 1 && sent[0] === JSON.stringify(CB[slug].body), `${slug}: sends its cleanup body, never the published external example (${sent.join(" | ")})`);
+      ok(results.ok === 1 && results.fail === 0 && settled.length - s6 === 1 && settled.at(-1).payTo === PAY_TO, `${slug}: bought once, its answer confirmed an internal run, one settlement, to this server (${results.errors.join("; ")})`);
+    }
+    ok(clean(memRows()), "and the burner's namespace is still empty at the end");
+  } catch (e) {
+    fail++;
+    console.error(`FAIL - cleanup boot threw: ${e?.stack || e}`);
+    if (srv) for (const l of srv.log().split("\n").slice(-25)) console.error("  server:", l);
+  } finally {
+    if (srv) await srv.stop();
+    await new Promise((r) => fac.close(r));
+  }
+}
+
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

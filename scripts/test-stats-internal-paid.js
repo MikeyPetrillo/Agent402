@@ -65,7 +65,10 @@ ok(c.viaProofOfWork === b.viaProofOfWork + 1 && c.viaUSDCInternal === b.viaUSDCI
   ok(/internal: \(method === "usdc" && \(isSyntheticRequest\(req\) \|\| isOwnWallet\(payerFromRequest\(req\)\)\)\)/.test(srv), "the odometer books an own-wallet payer as internal even without the token");
   const rb = rf(new URL("./refresh-bazaar.js", import.meta.url), "utf8");
   ok((rb.match(/headers: \{ \.\.\.heartbeatHeaders\(\)/g) || []).length === 1 && (rb.match(/buyMissingRoute\(t, \{[^}\n]*headers: heartbeatHeaders\(\)/g) || []).length === 1
-    && (rb.match(/await sweepRequest\(t, examples, \{ headers \}\)/g) || []).length === 2, "both keep-alive fetch sites send the heartbeat token (the missing-route buy passes it to every request it builds)");
+    && (rb.match(/sweepRequest\(t, examples, \{ target, headers \}\)/g) || []).length === 1 && (rb.match(/await requestOf\(\)/g) || []).length === 2
+    && /init: \{ method: t\.method, headers: \{ \.\.\.headers, "Content-Type": "application\/json" \}, body: JSON\.stringify\(cleanup\.body\) \}/.test(rb)
+    && (rb.match(/await runCleanupSequence\(seq, \{[^}\n]*\bheaders\b/g) || []).length === 1
+    && /isGet \? \{ method: "GET", headers: \{ \.\.\.headers \} \} : \{ method: row\.method, headers: \{ \.\.\.headers, /.test(rb), "both keep-alive fetch sites send the heartbeat token (the missing-route buy passes it to every request it builds: the published example, a cleanup body and every cleanup sequence step)");
   const wf = rf(new URL("../.github/workflows/bazaar-keepalive.yml", import.meta.url), "utf8");
   ok(/POW_SECRET: \$\{\{ secrets\.POW_SECRET \}\}/.test(wf), "the keep-alive job holds POW_SECRET to sign it");
 }

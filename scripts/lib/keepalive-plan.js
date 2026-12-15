@@ -74,10 +74,14 @@ export function exemptKind(row) {
 }
 
 /** The lasting-effect routes a presence buy may still make, because one paid
- *  call opens and ends its effect: slug -> { requestClean(body), answerClean(json) }.
+ *  call (or one cleanup sequence, CLEANUP_SEQUENCES above) opens and ends its
+ *  effect: slug -> { requestClean(body), answerClean(json), body?, sequence? }.
  *  The buy (scripts/refresh-bazaar.js MODE=missing) sends a body only when
  *  requestClean passes it, before anything is signed, and holds the 200's
- *  body to answerClean. Every other lasting-effect route stays exempt.
+ *  body to answerClean; a rule with a `body` sends that body, never the
+ *  published example (route-execute-plus and -mid, above); a `sequence`
+ *  route is bought only through its sequence. Every other lasting-effect
+ *  route stays exempt.
  *    browser-session: the published example is a goto with "close": true and
  *    no sessionId, so the one paid step opens a session and ends it; the
  *    answer says session.closed.
@@ -151,7 +155,257 @@ const docHostAnswerClean = (json) => isPlainObject(json) && json.registered === 
 const DOC_HOST_REGISTRATION = Object.freeze({ requestClean: docHostRequestClean, answerClean: docHostAnswerClean });
 /** The lasting-effect routes bought through the documentation-host rule. */
 export const DOC_HOST_CLEANUP_SLUGS = Object.freeze(["price-webhook", "coin-alert", "policy-alert"]);
+// ---- Cleanup sequences: lasting-effect routes bought in a run that ends clean.
+// The memory writers and feedback cannot be bought alone without leaving
+// something behind, so each is bought inside a fixed sequence of paid calls
+// whose last calls undo the first (scripts/refresh-bazaar.js runCleanupSequence
+// pays them; the order and the rules are here, pure over the `call` it is
+// handed). Every step's request is held to its own rule before anything is
+// signed, and its 200 to its answer rule; a sequence route is never sent alone.
+//   memory (memory-incr, -cas, -remember, -forget, -grant, -revoke): every
+//     write goes to the paying wallet's own namespace (no "owner", no
+//     requestId: identity is the signed EIP-3009 payer, and the answer must
+//     name it as owner) under one fixed keep-alive key, one fixed text and one
+//     fixed throwaway grantee. incr counts the key up, cas deletes it at the
+//     value incr answered; remember stores the text, forget deletes it by the
+//     id remember answered; grant gives the throwaway read access for five
+//     minutes, revoke removes it. Then the namespace is read: no key under the
+//     keep-alive prefix, no grant at all, no document holding the keep-alive
+//     text. A leftover of an earlier failed run (a write that landed while its
+//     answer was lost) is removed then, by the same rules, and the run fails on
+//     any step that failed. When the namespace holds nothing else, the server's
+//     audit sweep removes its whole log (src/tools/memory.js auditSweepSql).
+//   feedback: rates a call this same run paid for (a memory-read list of the
+//     payer's own namespace, the subject), verdict "good", no reason. The
+//     verdict is kept for the operator but no tally counts a verdict written by
+//     one of our own wallets (src/sales-ledger.js feedbackByTool), so nothing
+//     public moves.
+export const KEEPALIVE_MEMORY_PREFIX = "agent402-keepalive/";
+export const KEEPALIVE_MEMORY_KEY = `${KEEPALIVE_MEMORY_PREFIX}probe`;
+export const KEEPALIVE_MEMORY_TEXT = "Agent402 keep-alive probe, written and forgotten in the same run.";
+/** The throwaway grantee: the well-known burn address, which no key controls. */
+export const KEEPALIVE_GRANTEE = "0x000000000000000000000000000000000000dead";
+export const KEEPALIVE_GRANT_TTL_SECONDS = 300;
+/** The most leftover documents one run removes (each a paid forget). */
+export const KEEPALIVE_DOC_HEAL_MAX = 2;
+export const MEMORY_CLEANUP_SLUGS = Object.freeze(["memory-incr", "memory-cas", "memory-remember", "memory-forget", "memory-grant", "memory-revoke"]);
+
+const keysExactly = (o, keys) => isPlainObject(o) && Object.keys(o).length === keys.length && keys.every((k) => Object.hasOwn(o, k));
+const noQuery = (req) => req.query === undefined || keysExactly(req.query, []);
+const noBody = (req) => req.body === undefined;
+/** The answer names the paying wallet as the namespace it acted on. */
+const ownAnswer = (a, ctx) => isPlainObject(a) && typeof a.owner === "string" && typeof ctx?.payer === "string" && /^0x[0-9a-f]{40}$/.test(ctx.payer) && a.owner.toLowerCase() === ctx.payer;
+const counterValue = (v) => Number.isSafeInteger(v) && v >= 1;
+
+/** Each step a cleanup sequence may pay for: the slug it buys, the request it
+ *  sends (from what the run learned so far; null skips it), the request rule
+ *  checked before signing, the answer rule, and what the answer teaches the
+ *  run. `ctx`: { payer (lowercase 0x), count, docIds (Set), leftKeys,
+ *  grantsLeft, foundDocs, healCount, subjectTx, subjectSlug }. */
+export const CLEANUP_STEPS = Object.freeze({
+  "memory-incr": Object.freeze({
+    slug: "memory-incr",
+    request: () => ({ body: { key: KEEPALIVE_MEMORY_KEY, by: 1 } }),
+    requestClean: (req) => noQuery(req) && keysExactly(req.body, ["key", "by"]) && req.body.key === KEEPALIVE_MEMORY_KEY && req.body.by === 1,
+    answerClean: (a, ctx) => ownAnswer(a, ctx) && a.key === KEEPALIVE_MEMORY_KEY && counterValue(a.value),
+    learn: (a, ctx) => { ctx.count = a.value; },
+  }),
+  // Deletes the key at the value the run read (no "value": a release).
+  "memory-cas": Object.freeze({
+    slug: "memory-cas",
+    request: (ctx) => (counterValue(ctx.count) ? { body: { key: KEEPALIVE_MEMORY_KEY, expected: ctx.count } } : null),
+    requestClean: (req) => noQuery(req) && keysExactly(req.body, ["key", "expected"]) && req.body.key === KEEPALIVE_MEMORY_KEY && counterValue(req.body.expected),
+    answerClean: (a, ctx) => ownAnswer(a, ctx) && a.key === KEEPALIVE_MEMORY_KEY && a.swapped === true && a.value === null,
+    learn: (_a, ctx) => { ctx.count = null; },
+  }),
+  "memory-remember": Object.freeze({
+    slug: "memory-remember",
+    request: () => ({ body: { text: KEEPALIVE_MEMORY_TEXT, meta: { keepalive: true } } }),
+    requestClean: (req) => noQuery(req) && keysExactly(req.body, ["text", "meta"]) && req.body.text === KEEPALIVE_MEMORY_TEXT && keysExactly(req.body.meta, ["keepalive"]) && req.body.meta.keepalive === true,
+    answerClean: (a, ctx) => ownAnswer(a, ctx) && a.stored === true && typeof a.id === "string" && a.id.length > 0 && a.id.length <= 128,
+    learn: (a, ctx) => { ctx.docIds.add(a.id); },
+  }),
+  // Forgets only a document this run stored or found holding the keep-alive text.
+  "memory-forget": Object.freeze({
+    slug: "memory-forget",
+    request: (ctx, id) => (typeof id === "string" && ctx.docIds.has(id) ? { body: { id } } : null),
+    requestClean: (req, ctx) => noQuery(req) && keysExactly(req.body, ["id"]) && typeof req.body.id === "string" && ctx.docIds.has(req.body.id),
+    answerClean: (a, ctx, req) => ownAnswer(a, ctx) && a.id === req.body.id && a.deleted === true,
+    learn: (a, ctx) => { ctx.docIds.delete(a.id); },
+  }),
+  "memory-grant": Object.freeze({
+    slug: "memory-grant",
+    request: () => ({ body: { grantee: KEEPALIVE_GRANTEE, mode: "read", ttlSeconds: KEEPALIVE_GRANT_TTL_SECONDS } }),
+    requestClean: (req) => noQuery(req) && keysExactly(req.body, ["grantee", "mode", "ttlSeconds"]) && req.body.grantee === KEEPALIVE_GRANTEE && req.body.mode === "read" && req.body.ttlSeconds === KEEPALIVE_GRANT_TTL_SECONDS,
+    answerClean: (a, ctx) => ownAnswer(a, ctx) && a.grantee === KEEPALIVE_GRANTEE && a.mode === "read" && Number.isFinite(a.expiresAt),
+  }),
+  "memory-revoke": Object.freeze({
+    slug: "memory-revoke",
+    request: () => ({ body: { grantee: KEEPALIVE_GRANTEE } }),
+    requestClean: (req) => noQuery(req) && keysExactly(req.body, ["grantee"]) && req.body.grantee === KEEPALIVE_GRANTEE,
+    answerClean: (a, ctx) => ownAnswer(a, ctx) && a.grantee === KEEPALIVE_GRANTEE && a.revoked === true,
+  }),
+  // The final reads. The list read is also the feedback sequence's subject.
+  "memory-read-list": Object.freeze({
+    slug: "memory-read",
+    request: () => ({ query: {} }),
+    requestClean: (req) => noBody(req) && keysExactly(req.query, []),
+    answerClean: (a, ctx) => ownAnswer(a, ctx) && Array.isArray(a.keys) && a.keys.every((k) => isPlainObject(k) && typeof k.k === "string"),
+    learn: (a, ctx) => { ctx.leftKeys = a.keys.map((k) => k.k).filter((k) => k.startsWith(KEEPALIVE_MEMORY_PREFIX)); },
+  }),
+  "memory-read-key": Object.freeze({
+    slug: "memory-read",
+    request: () => ({ query: { key: KEEPALIVE_MEMORY_KEY } }),
+    requestClean: (req) => noBody(req) && keysExactly(req.query, ["key"]) && req.query.key === KEEPALIVE_MEMORY_KEY,
+    answerClean: (a, ctx) => ownAnswer(a, ctx) && a.key === KEEPALIVE_MEMORY_KEY && counterValue(a.value),
+    learn: (a, ctx) => { ctx.count = a.value; },
+  }),
+  "memory-grants": Object.freeze({
+    slug: "memory-grants",
+    request: () => ({ query: {} }),
+    requestClean: (req) => noBody(req) && keysExactly(req.query, []),
+    answerClean: (a, ctx) => ownAnswer(a, ctx) && Array.isArray(a.grants) && a.grants.every((g) => isPlainObject(g) && typeof g.grantee === "string"),
+    learn: (a, ctx) => { ctx.grantsLeft = a.grants.map((g) => g.grantee.toLowerCase()); },
+  }),
+  "memory-recall": Object.freeze({
+    slug: "memory-recall",
+    request: () => ({ body: { query: KEEPALIVE_MEMORY_TEXT, k: 10 } }),
+    requestClean: (req) => noQuery(req) && keysExactly(req.body, ["query", "k"]) && req.body.query === KEEPALIVE_MEMORY_TEXT && req.body.k === 10,
+    answerClean: (a, ctx) => ownAnswer(a, ctx) && Array.isArray(a.results) && a.results.every((r) => isPlainObject(r) && typeof r.id === "string"),
+    learn: (a, ctx) => {
+      ctx.foundDocs = a.results.filter((r) => r.text === KEEPALIVE_MEMORY_TEXT).map((r) => r.id);
+      for (const id of ctx.foundDocs) ctx.docIds.add(id);
+    },
+  }),
+  // Rates the subject call this run paid for: "good", no reason.
+  feedback: Object.freeze({
+    slug: "feedback",
+    request: (ctx) => (typeof ctx.subjectTx === "string" && ctx.subjectTx ? { body: { tx: ctx.subjectTx, verdict: "good" } } : null),
+    requestClean: (req, ctx) => noQuery(req) && keysExactly(req.body, ["tx", "verdict"]) && req.body.verdict === "good" && typeof ctx.subjectTx === "string" && req.body.tx === ctx.subjectTx,
+    answerClean: (a, ctx) => isPlainObject(a) && a.recorded === true && a.verdict === "good" && a.settlementTx === ctx.subjectTx && a.item === ctx.subjectSlug,
+  }),
+});
+
+/** A new run context for the paying wallet (lowercase 0x address). */
+export const cleanupContext = (payer) => ({ payer: typeof payer === "string" ? payer.toLowerCase() : null, count: null, docIds: new Set(), leftKeys: null, grantsLeft: null, foundDocs: null, subjectTx: null, subjectSlug: null });
+
+/** The memory sequence. `call(stepName, ctx, arg)` pays one step and resolves
+ *  { ok, answer, why, tx }: ok only for a 200 whose request and answer passed
+ *  the step's rules. Returns the problems (empty = the run ended clean). */
+async function memorySequence(call, ctx) {
+  const problems = [];
+  const step = async (name, arg) => { const r = await call(name, ctx, arg); if (!r.ok) problems.push(`${name}: ${r.why}`); return r; };
+  // Each closer runs right after its opener; revoke runs whatever grant answered.
+  await step("memory-incr");
+  if (counterValue(ctx.count)) await step("memory-cas");
+  const rem = await step("memory-remember");
+  if (rem.ok) await step("memory-forget", rem.answer.id);
+  await step("memory-grant");
+  await step("memory-revoke");
+  // The final reads, and the removal of anything a lost answer left behind.
+  const list = await step("memory-read-list");
+  if (list.ok && ctx.leftKeys.length) {
+    if (ctx.leftKeys.some((k) => k !== KEEPALIVE_MEMORY_KEY)) problems.push(`memory-read-list: a key under ${KEEPALIVE_MEMORY_PREFIX} this run does not write is present`);
+    if (ctx.leftKeys.includes(KEEPALIVE_MEMORY_KEY)) {
+      const r = await step("memory-read-key");
+      if (r.ok) await step("memory-cas");
+    }
+  }
+  const grants = await step("memory-grants");
+  if (grants.ok && ctx.grantsLeft.length) {
+    if (ctx.grantsLeft.includes(KEEPALIVE_GRANTEE)) await step("memory-revoke");
+    if (ctx.grantsLeft.some((g) => g !== KEEPALIVE_GRANTEE)) problems.push("memory-grants: a grant this run does not make is present");
+  }
+  const recall = await step("memory-recall");
+  if (recall.ok && ctx.foundDocs.length) {
+    if (ctx.foundDocs.length > KEEPALIVE_DOC_HEAL_MAX) problems.push(`memory-recall: more keep-alive documents left than one run removes (${KEEPALIVE_DOC_HEAL_MAX})`);
+    for (const id of ctx.foundDocs.slice(0, KEEPALIVE_DOC_HEAL_MAX)) await step("memory-forget", id);
+  }
+  return problems;
+}
+
+/** The feedback sequence: one subject call of this run, then its verdict. */
+async function feedbackSequence(call, ctx) {
+  const problems = [];
+  const subject = await call("memory-read-list", ctx);
+  if (!subject.ok) return [`memory-read-list (the subject): ${subject.why}`];
+  if (typeof subject.tx !== "string" || !subject.tx) return ["memory-read-list (the subject): no settlement transaction on its receipt"];
+  ctx.subjectTx = subject.tx;
+  ctx.subjectSlug = CLEANUP_STEPS["memory-read-list"].slug;
+  const fb = await call("feedback", ctx);
+  if (!fb.ok) problems.push(`feedback: ${fb.why}`);
+  return problems;
+}
+
+/** The sequences, by name: the routes each one refreshes, the steps it may pay
+ *  for at most (its planned spend, leftover removal included), and its run. */
+export const CLEANUP_SEQUENCES = Object.freeze({
+  memory: Object.freeze({
+    slugs: MEMORY_CLEANUP_SLUGS,
+    plannedSteps: Object.freeze(["memory-incr", "memory-cas", "memory-remember", "memory-forget", "memory-grant", "memory-revoke",
+      "memory-read-list", "memory-read-key", "memory-cas", "memory-grants", "memory-revoke", "memory-recall",
+      ...Array(KEEPALIVE_DOC_HEAL_MAX).fill("memory-forget")]),
+    run: memorySequence,
+  }),
+  feedback: Object.freeze({
+    slugs: Object.freeze(["feedback"]),
+    plannedSteps: Object.freeze(["memory-read-list", "feedback"]),
+    run: feedbackSequence,
+  }),
+});
+/** The sequence a slug is bought through, or null. */
+export const cleanupSequenceOf = (slug) => {
+  for (const [name, s] of Object.entries(CLEANUP_SEQUENCES)) if (s.slugs.includes(slug)) return { name, ...s };
+  return null;
+};
+/** The most a sequence may sign, in micro-USD, from slug -> micro-USD; null
+ *  when a step's route has no readable price (the run is then not bought). */
+export function sequenceMicros(seq, microsOfSlug) {
+  let total = 0;
+  for (const name of seq.plannedSteps) {
+    const m = microsOfSlug(CLEANUP_STEPS[name].slug);
+    if (!(m > 0)) return null;
+    total += m;
+  }
+  return total;
+}
+/** What one buy of a catalog row may sign, in micro-USD: its sequence's
+ *  planned spend for a sequence route (read from the same catalog), else its
+ *  buy price (buyMicros). */
+export function planMicros(row, pricing) {
+  const seq = cleanupSequenceOf(row?.slug);
+  if (!seq) return buyMicros(row);
+  const rows = Array.isArray(pricing) ? pricing : pricing?.endpoints || pricing?.tools || [];
+  const by = new Map(rows.filter((r) => r && typeof r === "object").map((r) => [r.slug, buyMicros(r)]));
+  return sequenceMicros(seq, (s) => by.get(s)) ?? 0;
+}
+
+// The route-execute tiers plus and mid, bought with a slug on our own catalog:
+// the router runs that tool in process (seller "internal"), so no outside
+// seller is paid and our spending wallet signs nothing. The body is refused
+// unless it names only "slug" (a pure-CPU tool on DECIDE_EXECUTE_CLEANUP_SLUGS)
+// and "params": no task, include, target or maxUsd, the fields that reach the
+// external leg. The answer must say the internal seller ran that tool, with no
+// external flag, settlement, purchase receipt or seller URL.
+export const ROUTE_EXECUTE_CLEANUP_TIERS = Object.freeze(["route-execute-plus", "route-execute-mid"]);
+export const ROUTE_EXECUTE_KEEPALIVE_BODY = Object.freeze({ slug: "markdown-to-html", params: Object.freeze({ markdown: "# Agent402 keep-alive" }) });
+function routeExecuteRequestClean(body) {
+  return keysExactly(body, ["slug", "params"]) && onDecideList(body.slug) && isPlainObject(body.params);
+}
+function routeExecuteAnswerClean(json) {
+  const r = json?.receipt;
+  if (!isPlainObject(json) || !isPlainObject(r) || !isPlainObject(json.result)) return false;
+  return r.seller === "internal" && onDecideList(r.slug) && r.external === undefined && r.settleTx === undefined && r.purchaseReceipt === undefined && json.purchaseReceipt === undefined;
+}
+const ROUTE_EXECUTE_CLEANUP = Object.freeze({ body: ROUTE_EXECUTE_KEEPALIVE_BODY, requestClean: routeExecuteRequestClean, answerClean: routeExecuteAnswerClean });
+// A sequence route's own rule: it is never sent alone (runCleanupSequence
+// pays its steps, each held to CLEANUP_STEPS).
+const SEQUENCE_ONLY = (name) => Object.freeze({ sequence: name, requestClean: () => false, answerClean: () => false });
+
 export const CLEANUP_BUYS = Object.freeze({
+  ...Object.fromEntries(MEMORY_CLEANUP_SLUGS.map((s) => [s, SEQUENCE_ONLY("memory")])),
+  feedback: SEQUENCE_ONLY("feedback"),
+  ...Object.fromEntries(ROUTE_EXECUTE_CLEANUP_TIERS.map((s) => [s, ROUTE_EXECUTE_CLEANUP])),
   "browser-session": Object.freeze({
     requestClean: (body) => Boolean(body) && typeof body === "object" && !Array.isArray(body) && body.action === "goto" && body.close === true && (body.sessionId === undefined || body.sessionId === null || body.sessionId === ""),
     answerClean: (json) => json?.session?.closed === true,

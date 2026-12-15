@@ -169,5 +169,33 @@ const err = (p) => p.then((v) => v, (e) => e);
   ok(!JSON.stringify(bad_).includes(MINE), "no payer address: the complaint is what needs acting on");
 }
 
+// --- 8. a verdict from one of our own wallets counts in no tally --------------
+// The keep-alive (scripts/lib/keepalive-plan.js, the feedback sequence) buys
+// this route from the CI burner, rating a call of its own run "good". That
+// verdict is kept for the operator, and no reader that counts verdicts counts
+// it: the tool's public tally (feedback-summary) and the operator's byTool
+// (src/server/operator-money.js) both read feedbackByTool, the one tally there
+// is. The control: an outside wallet's verdict on the same tool still counts.
+{
+  const { OUR_EVM_WALLETS } = await import("../src/revenue-live.js");
+  const BURNER = "0x902dcf34e53695bdea2ffb354b1a2e58bd598256";
+  ok(OUR_EVM_WALLETS.has(BURNER), "the CI burner is one of our own wallets");
+  recordSale({ slug: "memory-read", priceUsd: 0.001, rail: "usdc", network: "base", payer: BURNER, tx: "0xkeepalive1" });
+  recordSale({ slug: "memory-read", priceUsd: 0.001, rail: "usdc", network: "base", payer: THEIRS, tx: "0xoutside1" });
+  const before = (await summary.handler({ days: 90 })).totals;
+  const own = await handler({ tx: "0xkeepalive1", verdict: "good" }, as(BURNER));
+  eq(own.recorded, true, "our own wallet's verdict on a call it paid for is recorded");
+  eq(feedbackForTx("0xkeepalive1")?.verdict, "good", "and kept for the operator");
+  const after = await summary.handler({ days: 90 });
+  eq(after.totals, before, "the public tally does not move for it (feedback-summary)");
+  ok(!after.tools.some((t) => t.slug === "memory-read"), "and the tool it rated is not listed as rated");
+  ok(!feedbackByTool({ days: 90 }).some((t) => t.slug === "memory-read"), "nor in the operator's byTool, the same tally");
+  // Control: a buyer's verdict on the same tool is counted as before.
+  await handler({ tx: "0xoutside1", verdict: "good" }, as(THEIRS));
+  const ctl = (await summary.handler({ days: 90 })).tools.find((t) => t.slug === "memory-read");
+  eq([ctl?.good, ctl?.total, ctl?.raters], [1, 1, 1], "an outside wallet's verdict on the same tool counts: one good, one rater");
+  eq((await summary.handler({ days: 90 })).totals.total, before.total + 1, "and moves the public total by exactly one");
+}
+
 rmSync(dir, { recursive: true, force: true });
 console.log(`test-feedback-kit: ${n} assertions OK`);

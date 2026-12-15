@@ -45,10 +45,14 @@
 //                         two of our own pure-CPU tools and buys from no
 //                         outside seller; price-webhook, coin-alert and
 //                         policy-alert, whose examples name a documentation
-//                         host, for which nothing is stored or sent) is
+//                         host, for which nothing is stored or sent; the
+//                         memory writers and feedback, bought through a
+//                         cleanup sequence that ends with nothing kept or
+//                         counted; route-execute-plus and -mid, whose body
+//                         runs one of our own pure-CPU tools in process) is
 //                         bought like any route, and
 //                         once more when a check before left it unbought as
-//                         lasting-effect. And when
+//                         lasting-effect or route-execute. And when
 //                         the listing or our catalog has been unreadable on
 //                         UNREADABLE_PAGE_AFTER checks in a row. It closes
 //                         on a readable check with no repeat miss.
@@ -166,7 +170,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { walkAgreed, BAZAAR_REGISTRY_URL } from "./listing-coverage.js";
 import {
-  exemptKind, cleanupBuyOf, aboveCeilingRoutes, usdMicros, buyMicros, microsToUsd, passMicros, spendCapVerdict, routeCountVerdict, capOr,
+  exemptKind, cleanupBuyOf, aboveCeilingRoutes, usdMicros, planMicros, microsToUsd, passMicros, spendCapVerdict, routeCountVerdict, capOr,
   PRESENCE_MAX_SPEND_USD, PRESENCE_MAX_ROUTES, PRESENCE_ABOVE_CEILING_MAX_SPEND_USD, PRESENCE_ABOVE_CEILING_MAX_ROUTES,
 } from "./lib/keepalive-plan.js";
 import { validateOne } from "./bazaar-validate.js";
@@ -258,7 +262,10 @@ export function catalogRows(pricing) {
     // A quoted route's buy price is its published fromInput quote when one
     // stands above its list price (keepalive-plan.js buyMicros), so the
     // max_price this check hands the buy step admits the route.
-    out.push({ row: r, key, slug: typeof r.slug === "string" ? r.slug : "", path: r.path, method, micros: buyMicros(r) });
+    // A route bought through a cleanup sequence (keepalive-plan.js
+    // CLEANUP_SEQUENCES) is sized by what its whole sequence may sign, so the
+    // caps this check holds (and the burner low-water mark counts) bound it.
+    out.push({ row: r, key, slug: typeof r.slug === "string" ? r.slug : "", path: r.path, method, micros: planMicros(r, rows) });
   }
   return out;
 }
@@ -273,18 +280,19 @@ export function issueListedKeys(body) {
 /** The exempt kinds an earlier check remembered that a later one buys once,
  *  when the route is no longer exempt: a cleanup rule added (lasting-effect)
  *  or a fromInput published (quoted). */
-export const REBUY_ONCE_NOTES = new Set(["lasting-effect", "quoted"]);
+export const REBUY_ONCE_NOTES = new Set(["lasting-effect", "route-execute", "quoted"]);
 
 /** Why the presence check does not buy a route, or null when it may. A route
  *  above the ceiling may be bought: under its own caps (decide). A
- *  lasting-effect route with a cleanup rule (keepalive-plan.js CLEANUP_BUYS:
- *  one paid call opens and ends its effect) may be bought. */
+ *  lasting-effect route or route-execute tier with a cleanup rule
+ *  (keepalive-plan.js CLEANUP_BUYS: one paid call, or one cleanup sequence,
+ *  opens and ends its effect) may be bought. */
 export function presenceExemption(entry) {
   if (entry.mcp) return "mcp listing";
   if (!SLUG_RE.test(entry.slug)) return "unreadable slug";
   if (!(entry.micros > 0)) return "unpriced";
   const kind = exemptKind(entry.row);
-  if (kind === "lasting-effect" && cleanupBuyOf(entry.slug)) return null;
+  if ((kind === "lasting-effect" || kind === "route-execute") && cleanupBuyOf(entry.slug)) return null;
   if (kind) return kind;
   return null;
 }
