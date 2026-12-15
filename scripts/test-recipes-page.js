@@ -72,7 +72,7 @@ const mainText = (html) => pageText(String(html).replace(/^[\s\S]*?<main\b/i, "<
   // Each recipe links its tool page and marks model-backed ones.
   const off = recipesPage(ORIGIN, catalogOf(), { connector: false });
   for (const r of served) ok(off.includes(`href="/tools/${r.slug}"`), `${r.slug}: linked to its tool page`);
-  const modelBackedCards = [...off.matchAll(/model-backed<\/p>/g)].length;
+  const modelBackedCards = [...off.matchAll(/model-backed(?:<\/span>)?<\/p>/g)].length;
   ok(modelBackedCards === served.filter((r) => r.modelBacked).length, `each model-backed tool is labeled (${modelBackedCards})`);
 
   // The paid line reads the switch.
@@ -138,7 +138,7 @@ if (srv) {
         ok(res?.isError === true && text.includes(`"${r.slug}" (${e.price}/call)`), `${r.slug}: unpaid through /mcp, the refusal names the catalog price (${e.price})`);
         ok(card.includes(`>${readablePrice(e.price)}<`), `${r.slug}: the page prints that price (${readablePrice(e.price)})`);
       }
-      ok(Boolean(e.modelBacked) === card.includes("model-backed</p>"), `${r.slug}: model-backed on the page exactly when the catalog says so (${Boolean(e.modelBacked)})`);
+      ok(Boolean(e.modelBacked) === /model-backed(?:<\/span>)?<\/p>/.test(card), `${r.slug}: model-backed on the page exactly when the catalog says so (${Boolean(e.modelBacked)})`);
     }
     const start = await fetch(`${srv.url}/start`);
     await start.arrayBuffer();
