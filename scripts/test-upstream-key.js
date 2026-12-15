@@ -103,16 +103,18 @@ const uk = await import("../src/upstream-key.js");
   const serverSrc = serverSource();
   const mounts = [...serverSrc.matchAll(/^(?:if \([A-Z_]+\) )?app\.use\(([^\n]*)$/gm)].map((m) => m[1]);
   const at = mounts.findIndex((m) => m.startsWith("upstreamKeyIntake()"));
-  ok(at >= 1 && mounts[at - 1].startsWith("stripMcpMarker)") && mounts.slice(0, at).every((m) => m.startsWith("stripMcpMarker)") || m.startsWith("cdnStatusRemap()") || m.startsWith("paymentRequiredCompactMiddleware()") || m.startsWith("offerSignerMiddleware(")), `server.js removes the key right after the connector's marker strip: nothing else is mounted before it but the response-head hooks (the CDN status remap, the compact header and the offer signer), which read no request header before the intake runs (${mounts.slice(0, at + 1).map((m) => m.slice(0, 32)).join(" | ")})`);
+  ok(at >= 1 && mounts[at - 1].startsWith("stripMcpMarker)") && mounts.slice(0, at).every((m) => m.startsWith("stripMcpMarker)") || m.startsWith("paymentRequiredCompactMiddleware()") || m.startsWith("offerSignerMiddleware(")), `server.js removes the key right after the connector's marker strip: nothing else is mounted before it but the two response-header hooks, the compact header and the offer signer, which read no request header (the repeated-Host refusal and the CDN status remap come after it) (${mounts.slice(0, at + 1).map((m) => m.slice(0, 32)).join(" | ")})`);
+  const after = (name) => mounts.findIndex((m) => m.startsWith(name));
+  ok(after("refuseRepeatedHost()") > at && after("cdnStatusRemap()") > at, `the repeated-Host refusal and the CDN status remap are mounted after the intake (${after("refuseRepeatedHost()")}, ${after("cdnStatusRemap()")} > ${at})`);
   // None of them reads a request's headers as a whole, names this header, or logs.
   // The remap's own-replay check (src/own-replay.js) reads the loopback header by name.
   for (const f of ["../src/mcp-loopback.js", "../src/payment-required-compact.js", "../src/cdn-status-remap.js", "../src/own-replay.js"]) {
     const code = readFileSync(new URL(f, import.meta.url), "utf8").split("\n").filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join("\n");
     ok(!/rawHeaders|upstream-key|JSON\.stringify\([^)]*headers|Object\.(keys|entries|values)\([^)]*headers|\.\.\.\s*(req\.)?headers|for\s*\([^)]*\bin\s+(req\.)?headers|console\./i.test(code), `${f.slice(7)}: reads request headers by name only, never this one, and logs nothing`);
   }
-  // The remap reads a request only when a head is written (its CDN verdict is
-  // decided then), so a request passes through it with no header read, and its
-  // first read comes after the intake has already taken the key.
+  // The remap is mounted after the intake, and it reads a request only when a
+  // head is written (its CDN verdict is decided then): a request passes
+  // through it with no header read.
   {
     const { cdnStatusRemap } = await import("../src/cdn-status-remap.js");
     const read = [];

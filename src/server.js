@@ -3386,17 +3386,6 @@ const OFFER_SIGNING_ON = (() => {
 // Drop the Express fingerprint header (security audit A402-13): no reason to
 // advertise the stack to every caller.
 app.disable("x-powered-by");
-// A request with more than one Host header answers 400 before any other
-// middleware reads it (src/security-headers.js refuseRepeatedHost).
-app.use(refuseRepeatedHost());
-// A 502 or 504 that leaves through the CDN is sent as 503 (src/cdn-status-remap.js):
-// the CDN replaces a 502 or 504 with its own page and passes a 503 through, so
-// the caller keeps our body and headers, with `originalStatus` saying which.
-// Mounted first, so its writeHead hook is the innermost: every other reader
-// in this process keeps the status the handler set. It reads a request only
-// when a head is written (cf-ray and the replay verdict, by name), so the
-// upstream key intake below still takes the key before any reader sees it.
-app.use(cdnStatusRemap());
 // The compact PAYMENT-REQUIRED header (src/payment-required-compact.js): its
 // writeHead hook is mounted FIRST so it runs LAST, after every other reader of
 // the header (the MPP shim mints its challenges from the full one). It needs
@@ -3419,6 +3408,19 @@ app.use(stripMcpMarker);
 // strip above reads its own header by name only, and the compact-header
 // hook mounted before it reads nothing until a 402's head is written.
 app.use(upstreamKeyIntake());
+// A request with more than one Host header answers 400 next, before any
+// middleware that reads the Host (src/security-headers.js refuseRepeatedHost).
+// The marker strip and the key intake above read only their own headers by
+// name; the count reads rawHeaders after the key has left it.
+app.use(refuseRepeatedHost());
+// A 502 or 504 that leaves through the CDN is sent as 503 (src/cdn-status-remap.js):
+// the CDN replaces a 502 or 504 with its own page and passes a 503 through, so
+// the caller keeps our body and headers, with `originalStatus` saying which.
+// Its writeHead hook is mounted before every other status reader's, so it is
+// the innermost of them: every other reader in this process keeps the status
+// the handler set. The compact header's hook, mounted earlier, acts on a 402
+// only and this one on a 502 or 504 only, so their order does not matter.
+app.use(cdnStatusRemap());
 // Every JSON answer that carries an outside seller's own words (a
 // `sellerProvided` envelope on any row) states the fixed note once, at its top
 // level, as `sellerProvidedNote` (src/seller-note.js withSellerNote,
