@@ -509,7 +509,7 @@ const MOVED = { "/use-cases": "/docs#examples", "/badges": "/docs#badges", "/com
   for (const sm of ["/sitemap.xml", "/sitemap-pages.xml"]) {
     const xml = await (await fetch(`${BASE}${sm}`)).text();
     if (sm === "/sitemap-pages.xml") ok(/\/faq<\/loc>/.test(xml), `${sm} lists /faq`);
-    for (const old of Object.keys(MOVED)) ok(!xml.includes(`${old}</loc>`), `${sm} does not list ${old}`);
+    for (const old of Object.keys(MOVED)) ok(!new RegExp(`<loc>https?://[^/<]+${old}</loc>`).test(xml), `${sm} does not list ${old}`); // the moved page itself, not a longer path ending in its name
   }
 }
 

@@ -506,7 +506,7 @@ export function returningWalletSentence() {
 export function returningWalletClause() {
   const cfg = returningWalletConfig();
   if (!cfg.enabled) return "";
-  return `a proven returning wallet (\`${WALLET_HINT_HEADER}\`) is quoted ${cfg.discountBps / 100}% under list`;
+  return `a returning wallet pays ${cfg.discountBps / 100}% under list (\`${WALLET_HINT_HEADER}\`)`;
 }
 /** The header parameters an eligible route's OpenAPI operation declares (the hint and its proof), or []. */
 export function returningWalletHeaderParams(def) {

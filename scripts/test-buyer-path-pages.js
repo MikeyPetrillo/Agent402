@@ -78,7 +78,7 @@ const BASE_ENV = { FREE_MODE: "true", X402_SYNC_ON_START: "false", X402_INDEX_CR
     const ah = await ar.text();
     ok(ar.status === 200 && new RegExp(`<title>[^<]*${ALERTS_PAGE_TITLE}`).test(ah) && (ah.match(/<h1[\s>]/g) || []).length === 1, `off: ${ALERTS_PAGE_PATH} is served with its title and one h1 (${ar.status})`);
     const rows = await pricingRows(srv.url);
-    const shown = [...ah.matchAll(/<a href="\/tools\/([a-z0-9-]+)"[^>]*>[^<]*<\/a> <span data-alert-price[^>]*>\$([\d.]+)</g)].map((m) => [m[1], Number(m[2])]);
+    const shown = [...ah.matchAll(/<a href="\/tools\/([a-z0-9-]+)"[^>]*>[^<]*<\/a><\/h3>\s*<p[^>]*><span data-alert-price[^>]*>\$([\d.]+)</g)].map((m) => [m[1], Number(m[2])]);
     ok(shown.length >= 2 && shown.every(([slug, n]) => { const r = rows.find((x) => x && x.slug === slug); return r && usd(r.priceUsd ?? r.price) === n; }), `off: each alert row's price is its catalog price (${shown.map(([s, n]) => `${s} $${n}`).join(", ")})`);
     const figures = dollars(text(ah));
     ok(figures.every((n) => shown.some(([, p]) => p === n)), "off: every dollar figure on /alerts is an alert tool's catalog price");

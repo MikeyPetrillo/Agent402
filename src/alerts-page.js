@@ -1,7 +1,7 @@
 // /alerts: the three alert tools on one page (a tool price change, a coin
 // crossing a level, a policy field on a site changing), with the delivery
 // they share: one signed POST to your https URL, checked with the secret the
-// answer gives you, cancelled free.
+// answer gives you, canceled free.
 //
 // Nothing here is typed that a tool decides: each row is read from the
 // catalog by slug (name, route and price), so a tool that is not listed on
@@ -57,12 +57,15 @@ export function alertsPage(baseUrl, catalog = {}) {
   const rows = kinds().map((k) => ({ ...k, def: bySlug.get(k.slug) })).filter((k) => k.def);
   if (!rows.length) return null;
   const canonical = `${baseUrl}${ALERTS_PAGE_PATH}`;
-  const description = "Get a signed POST at your own https URL when a coin crosses a price, a site's policy changes or a tool's price changes. Paid once per alert, cancelled free.";
+  const watched = { coin: "a coin crosses a price", policy: "a site's policy changes", price: "a tool's price changes" };
+  const whens = rows.map((k) => watched[k.id]);
+  const description = `Get a signed POST at your own https URL when ${whens.length > 1 ? `${whens.slice(0, -1).join(", ")} or ${whens.at(-1)}` : whens[0]}. Paid once per alert, canceled free.`;
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Alerts", ALERTS_PAGE_PATH]]);
 
   const cards = rows.map((k) => `
     <div id="${esc(k.id)}" style="border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);padding:var(--sp-5);margin:0 0 var(--sp-4);">
-      <h3 style="font-family:var(--font-body);font-weight:600;font-size:var(--fs-xl);margin:0 0 var(--sp-2);color:var(--ink);"><a href="/tools/${esc(k.slug)}" ${A}>${esc(k.def.name)}</a> <span data-alert-price style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);font-weight:500;">${esc(k.def.price)}</span></h3>
+      <h3 style="font-family:var(--font-body);font-weight:600;font-size:var(--fs-xl);margin:0 0 var(--sp-1);color:var(--ink);"><a href="/tools/${esc(k.slug)}" ${A}>${esc(k.def.name)}</a></h3>
+      <p style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);font-weight:500;margin:0 0 var(--sp-2);"><span data-alert-price>${esc(k.def.price)}</span> per alert</p>
       <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-2);">${esc(k.when)} ${esc(k.life)}</p>
       <p style="font-size:var(--fs-sm);line-height:1.6;color:var(--muted);margin:0;">${code(k.def.route)} with ${k.give.map((g) => code(g)).join(", ")}. Cancel free: ${code(`POST ${k.cancel}`)}.</p>
     </div>`).join("");

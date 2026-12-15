@@ -658,9 +658,7 @@ async function readSurfaces(B, tag, { mpp = false, door402 = true } = {}) {
   const hostGrowth = (llms.split(BASE_URL).length - 1) * (PROD_ORIGIN.length - BASE_URL.length);
   // The public index clause on each listed chain whose line this boot leaves
   // without it (a chain it does not serve), and CASHCAT beside USDG.
-  // The clause as the short index serves it on a chain that has it (its
-  // origin-free form), else the full text's form.
-  const indexClause = (llms.match(/; its facilitator publishes each settlement on its public index \([^)\n]*\)/) || [])[0] || `; the facilitator that settles it publishes each settlement on its public index (${PROD_ORIGIN}/privacy#public-settlement-index)`;
+  const indexClause = `; the facilitator that settles it publishes each settlement on its public index (${PROD_ORIGIN}/privacy#public-settlement-index)`;
   const chainLine = (key) => llms.split("\n").find((l) => l.includes(`](/${key}): `)) || "";
   const unindexed = PUBLIC_INDEX_CHAINS.split(",").filter((k) => chainLine(k) && !chainLine(k).includes("public index"));
   const stubGaps = unindexed.length * indexClause.length + (chainLine("robinhood").includes("CASHCAT") ? 0 : " or CASHCAT".length);

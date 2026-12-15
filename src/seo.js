@@ -987,10 +987,7 @@ export function llmsTxt(baseUrl, catalog) {
   // colon, without a leading "with" (each package page says the rest); the
   // host guide link keeps its
   // list and shortlinks in the guide.
-  // A chain's public index clause names its facilitator in fewer words, and
-  // the privacy page as a path on the Base URL line.
-  const shortChains = (text) => text.replace(/(\nPrices by chain: [^\n]*?\.) \/api\/pricing lists [^\n]*\./, "$1").replace(" (the settlement premium its 402 carries)", "")
-    .split(`; the facilitator that settles it publishes each settlement on its public index (${baseUrl}/privacy#public-settlement-index)`).join("; its facilitator publishes each settlement on its public index (/privacy)");
+  const shortChains = (text) => text.replace(/(\nPrices by chain: [^\n]*?\.) \/api\/pricing lists [^\n]*\./, "$1").replace(" (the settlement premium its 402 carries)", "");
   // The short index keeps each package's npm link (scripts/test-llms-packages.js)
   // and drops the rest of its line.
   const shortAdapters = (text) => {
@@ -1097,13 +1094,13 @@ export function llmsTxt(baseUrl, catalog) {
       .replace("Flat tiers stay as the predictable-price option: one price", "Flat tiers: one price")
       .replace(/\n# unpaid: HTTP 402 quoting this body[^\n]*/, "")
       .trimEnd();
-    // Lightning's wires are in its MPP method line and on /lightning.
-    if (name === "Settlement chains") return onBase(shortChains(full.slice(start, end).join("\n").trimEnd())).replace(/^(- \[Lightning\]\(\/lightning\): bitcoin in sats) \([^)\n]*\)$/m, "$1");
-    // The register routes and their request body are in /llms-full.txt.
+    // Lightning's wires and Tempo's currencies are in the MPP method line and on their pages.
+    if (name === "Settlement chains") return onBase(shortChains(full.slice(start, end).join("\n").trimEnd())).replace(/^(- \[Lightning\]\(\/lightning\)): bitcoin in sats \([^)\n]*\)$/m, "$1: sats").replace(/^(- \[Tempo\]\(\/tempo\)): [^\n]*$/m, "$1: over MPP");
+    // Links only here; what each does, the register routes and their body are in /llms-full.txt.
     if (name === "Sell to agents") return onBase(full.slice(start, end).join("\n").trimEnd())
-      .replace(/^(- \[\/sell\]\(\/sell\)): [^\n]*/m, "$1: list your x402 or MPP endpoint, free")
+      .replace(/^(- \[\/sell\]\(\/sell\)): [^\n]*/m, "$1")
       .replace(/\n- `POST \/api\/index\/register`[^\n]*/, "")
-      .replace(/^(- \[\/tollbooth\]\(\/tollbooth\)): [^\n]*/m, "$1: charge AI crawlers on your site");
+      .replace(/\n- (\[\/tollbooth\]\(\/tollbooth\)): [^\n]*/, ", $1");
     if (name === "Framework adapters (zero-dependency npm)") return shortAdapters(full.slice(start, end).join("\n").trimEnd());
     // A platform page keeps its link here; its setup clause is in /llms-full.txt.
     // The Cursor block is on the agent-hosts guide; the section's own pages

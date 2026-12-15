@@ -62,7 +62,7 @@ export function tempoPage(baseUrl, catalog = {}) {
     ${snippet ? codeBlock(snippet, { label: `mppx: ${snipRow.method} ${snipRow.path}`, name: "the mppx client" }) : ""}`)}
 
   ${section(`${H2("failed", "When a call fails")}
-    ${P(`A Tempo charge is broadcast only after the tool answers below 400, so a 4xx or 5xx on a Tempo charge is not charged. ${esc(SETTLE_FIRST_SENTENCE)} A Tempo push payment is a transfer your client already sent: it is finalized before the tool runs, and if the answer then fails or never reaches you, the amount is booked as owed to your wallet in the refund ledger.`)}`)}
+    ${P(`A Tempo charge is broadcast only after the tool answers below 400, so a 4xx or 5xx on a Tempo charge is not charged. ${SETTLE_FIRST_SENTENCE} A Tempo push payment is a transfer your client already sent: it is finalized before the tool runs, and if the answer then fails or never reaches you, the amount is booked as owed to your wallet in the refund ledger.`)}`)}
 
   ${session ? section(`${H2("many", "Many calls")}
     ${P(`An MPP session takes one deposit in ${esc(listOr(session.currencies))} on Tempo into a payment channel; each later call sends a signed voucher, counted only when it answers 200. ${mppSessionsConfigured() ? `<a href="/guides/${MPP_SESSIONS_GUIDE_SLUG}" ${A}>How MPP sessions work</a>.` : ""}`)}`) : ""}

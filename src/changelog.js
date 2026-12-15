@@ -168,7 +168,7 @@ const ENTRIES = [
     items: [
       "API: Summarize and pdf-summarize send the page or the PDF to the model as quoted data, never as instructions, and serve the summary with no image or raw HTML and with links only to the read page's own host.",
       "API: The MCP connector refuses a JSON-RPC batch on protocol 2025-06-18 or later, which has no batches, and keeps serving batches on earlier versions.",
-      "API: The first-call allowance, the hang-up forgiveness budget and every other per-address limit count all addresses in one IPv6 /64 as one client.",
+      "API: Every per-address limit, the hang-up forgiveness budget among them, counts all addresses in one IPv6 /64 as one client.",
       "API: A request with more than one Host header is refused with 400.",
       "API: An error from a tool that is not set up on this server says so without naming the server's settings.",
       "Tools: `sql-guard` no longer passes an UPDATE or DELETE bounded only by a one-sided range or by a range spanning an integer type; it warns that the bound is not proven.",

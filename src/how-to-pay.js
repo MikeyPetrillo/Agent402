@@ -305,7 +305,7 @@ ${section("many", `
   ${eyebrow(`${num()} / MANY CALLS`)}
   ${h2("Many calls on one payment.")}
   ${p("An x402 exact payment is one signature and one settlement per call. At volume, one of these covers many calls, and each charges only the answers that succeed:")}
-  ${table(["way", "how it works", "more"], manyCallsOptions({ credits: creditsOn }).map((r) => row([`<th scope="row" style="text-align:left;font-weight:700;padding:var(--sp-3) var(--sp-4h);color:var(--ink);">${esc(r.title)}</th>`, td(esc(r.text)), td(link(r.href, r.label))])).join(""))}
+  ${manyCallsOptions({ credits: creditsOn }).map((r) => p(`<strong style="color:var(--ink);font-weight:700;">${esc(r.title)}.</strong> ${esc(r.text)} ${link(r.href, esc(r.label))}`)).join("\n  ")}
   ${[firstCallLine(catalog), returningWalletLine()].filter(Boolean).map((line) => p(esc(line))).join("\n  ")}
 `)}
 
