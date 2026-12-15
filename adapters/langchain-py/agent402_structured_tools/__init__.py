@@ -93,7 +93,7 @@ import requests
 # The first x402 SDK release with register_policy and the before- and
 # after-creation hooks the spending guard registers.
 _MIN_X402 = "2.0.0"
-__version__ = "0.3.0"
+__version__ = "0.3.1"
 DEFAULT_BASE = "https://agent402.tools"
 # The User-Agent product token that names this package on every request.
 _USER_AGENT = f"agent402-structured-tools-py/{__version__}"
@@ -1135,7 +1135,7 @@ class _Client:
                     f'that signs USDC payment, or pick a free pure-CPU tool (agent402_find '
                     f'shows which are free).'
                 )
-            return r.json()
+            return _answer_of(r)
 
         # Compute-payable tool: try unpaywalled (FREE_MODE) first, then pay with
         # server-issued proof-of-work, no wallet required.
@@ -1144,7 +1144,26 @@ class _Client:
             chal = self._get("/api/pow/challenge", {"slug": slug})
             r = send({"X-Pow-Solution": _solve_pow(chal.get("challenge"), chal.get("difficulty"), chal.get("token"))})
         r.raise_for_status()
+        return _answer_of(r)
+
+
+_TEXTUAL_TYPES = ("application/xml", "application/javascript", "application/x-ndjson", "application/yaml", "application/x-yaml")
+
+
+def _answer_of(r: Any) -> Any:
+    """A delivered answer as the tool's output: the parsed JSON for a JSON
+    answer (or one with no content type, as before); for any other answer (an
+    image, audio, a zip) its bytes as {contentType, encoding: "base64", data,
+    size}, and for a textual one (a CSV) {contentType, text}, so a paid binary
+    answer is never lost to a JSON parse after it was paid for."""
+    headers = getattr(r, "headers", None) or {}
+    ctype = str(headers.get("Content-Type") or headers.get("content-type") or "").split(";")[0].strip().lower()
+    raw = getattr(r, "content", None)
+    if not ctype or ctype == "application/json" or ctype.endswith("+json") or not isinstance(raw, (bytes, bytearray)):
         return r.json()
+    if ctype.startswith("text/") or ctype in _TEXTUAL_TYPES or ctype.endswith("+xml"):
+        return {"contentType": ctype, "text": bytes(raw).decode("utf-8", "replace")}
+    return {"contentType": ctype, "encoding": "base64", "data": base64.b64encode(bytes(raw)).decode("ascii"), "size": len(raw)}
 
 
 def _flatten(params: dict) -> dict:

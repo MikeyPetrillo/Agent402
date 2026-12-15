@@ -378,7 +378,7 @@ whole API: `Agent402Options`, `CallOptions`, the error classes and the helpers.
 | `await a.findWorkflows(task, { k = 2 })` | Resolve a task to matching multi-tool workflow templates (skill packs) |
 | `await a.getWorkflowPrompt(slug, args)` | Fetch the rendered prompt messages for a skill pack with arguments substituted in |
 | `await a.topSellers({ limit?, sort?, include? })` | Live x402 leaderboard: which sellers are settling the most USDC (primarily on Base) in the last ~24h (free, no payment) |
-| `await a.call(slug, params, { idempotencyKey?, cache?, maxResponseBytes?, outputValidator?, respondAsync?, asyncTimeoutMs?, onProgress?, maxUsd?, timeoutMs? })` | Call a tool; auto-pays (PoW for free tools; your payment `fetch` or the credits key for wallet-only); a slow route runs as a job and is collected for you; returns the JSON result. `maxUsd` allows this call to pay up to that amount when you set a per-call cap (see Spending caps); `timeoutMs` replaces the client's for this call |
+| `await a.call(slug, params, { idempotencyKey?, cache?, maxResponseBytes?, outputValidator?, respondAsync?, asyncTimeoutMs?, onProgress?, maxUsd?, timeoutMs? })` | Call a tool; auto-pays (PoW for free tools; your payment `fetch` or the credits key for wallet-only); a slow route runs as a job and is collected for you; returns the JSON result, or a `BinaryAnswer` for an answer that is not JSON (see Binary answers). `maxUsd` allows this call to pay up to that amount when you set a per-call cap (see Spending caps); `timeoutMs` replaces the client's for this call |
 | `await a.collectJob(jobUrl, { timeoutMs?, onProgress? })` | Collect a job link (from `AsyncJobPendingError.jobUrl`) until it has the answer |
 | `Agent402.solvePow(pow)` / `await Agent402.solvePowAsync(pow)` | Solve a proof-of-work challenge object → an `X-Pow-Solution` value, on the calling thread or on a worker thread; a difficulty above 28 bits is refused |
 | `a.guardX402Client(client)` | Enforce this client's caps on every payment the given `@x402/core` client signs (the same as passing `x402Client`); returns the client |
@@ -387,6 +387,29 @@ whole API: `Agent402Options`, `CallOptions`, the error classes and the helpers.
 | `a.runSpend()` | This client's running total: `{ totalUsd, heldUsd, remainingUsd, maxTotalUsd }` |
 | `a.spendingSummary()` | Rolling-24h paid spend so far: `{ dailyUsd, calls, byHost, heldUsd, heldCalls, heldByHost, freeCalls, limits }`; `dailyUsd`, `calls` and `byHost` are settled calls, the `held*` fields are payments sent without a delivered answer, or served by the built-in host's first-call allowance |
 | `a.clearCache()` | Drop the in-memory result cache |
+
+## Binary answers
+
+A tool that answers bytes (a QR code or screenshot PNG, synthesized speech, a
+dubbed audio track, a resized image, a zip, a CSV) is returned as a
+`BinaryAnswer` instead of being parsed as JSON:
+
+```js
+import { writeFile } from "node:fs/promises";
+const out = await a.call("qr", { text: "https://agent402.tools" });
+if (out.binary) await writeFile("qr.png", out.bytes);
+// out.contentType "image/png", out.size, out.headers (lower-cased names),
+// out.text for a textual type such as text/csv, out.toBase64()
+```
+
+`JSON.stringify(out)` writes `{ contentType, encoding: "base64", data, size }`
+(or `{ contentType, text }` for a textual type), so a framework that passes a
+tool's output on as JSON carries the bytes instead of a byte array.
+
+An answer whose content type is JSON, or that names no content type, is the
+parsed JSON exactly as before. The same size ceiling applies to both. A slow
+route collected as a job (see above) keeps its bytes inside the job's JSON as
+`{ contentType, encoding: "base64", data }`.
 
 ## Response size ceiling
 

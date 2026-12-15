@@ -608,6 +608,56 @@ export class Agent402 {
   }
 
   /**
+   * Read a body's bytes under the same ceiling as _readJson: the declared
+   * content-length first, then the stream as it arrives.
+   */
+  async _readBytes(r, { maxBytes, slug, paid = false } = {}) {
+    const cap = maxBytes === undefined ? this.maxResponseBytes : (maxBytes === null ? null : numOrNull(maxBytes));
+    const whole = async () => {
+      if (typeof r.arrayBuffer === "function") return Buffer.from(await r.arrayBuffer());
+      return Buffer.from(String(await r.text()), "utf8");
+    };
+    if (cap == null) return whole();
+    const declared = Number(r.headers?.get?.("content-length"));
+    if (Number.isFinite(declared) && declared > cap) {
+      throw new ResponseTooLargeError(declared, cap, { slug, paid, source: "content-length" });
+    }
+    if (!r.body || typeof r.body.getReader !== "function") {
+      const buf = await whole();
+      if (buf.length > cap) throw new ResponseTooLargeError(buf.length, cap, { slug, paid, source: "body" });
+      return buf;
+    }
+    const reader = r.body.getReader();
+    const chunks = [];
+    let received = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      received += value.length;
+      if (received > cap) {
+        try { await reader.cancel(); } catch { /* already gone */ }
+        throw new ResponseTooLargeError(received, cap, { slug, paid, source: "stream" });
+      }
+      chunks.push(value);
+    }
+    return Buffer.concat(chunks);
+  }
+
+  /**
+   * Read a delivered answer: a JSON body (or one with no content type, as
+   * before) is parsed and returned as it always was; any other body (an
+   * image, audio, a zip, a CSV) is returned as a BinaryAnswer holding its
+   * bytes and content type, so a paid binary answer is never lost to a
+   * JSON parse after the payment settled.
+   */
+  async _readAnswer(r, { maxBytes, slug, paid = false } = {}) {
+    const contentType = String(r?.headers?.get?.("content-type") || "");
+    if (!isNonJsonContentType(contentType)) return this._readJson(r, { maxBytes, slug, paid });
+    const bytes = await this._readBytes(r, { maxBytes, slug, paid });
+    return new BinaryAnswer({ contentType, bytes, headers: r.headers });
+  }
+
+  /**
    * GET a discovery surface, retrying a shed 503 (see DISCOVERY_ATTEMPTS).
    * Returns the response once it is 2xx; otherwise throws an Error naming the
    * operation, the surface and the last status, with `.status`, `.surface`
@@ -782,7 +832,9 @@ export class Agent402 {
 
   /**
    * Call a tool by slug; pays automatically (PoW for free tools, x402 for
-   * wallet-only) and returns the parsed JSON result.
+   * wallet-only) and returns the parsed JSON result; an answer that is not
+   * JSON (an image, audio, a zip, a CSV) comes back as a BinaryAnswer
+   * ({ binary: true, contentType, bytes, size, headers, text? }).
    *
    * `maxUsd` allows this one call to pay up to that amount: it replaces the
    * per-call cap for the call (a dailyLimitUsd or maxPerHostUsd you set
@@ -1175,7 +1227,7 @@ export class Agent402 {
   /** Read a delivered answer (bounded), check it against the contract, and
    *  only then admit it to the cache. */
   async _deliverResponse(slug, response, cacheKey, cache, validator, { maxResponseBytes, paid } = {}) {
-    const body = await this._readJson(response, { maxBytes: maxResponseBytes, slug, paid });
+    const body = await this._readAnswer(response, { maxBytes: maxResponseBytes, slug, paid });
     await this._assertOutput(slug, body, validator, { paid, cacheHit: false });
     return this._store(cacheKey, body, cache);
   }
@@ -1624,6 +1676,51 @@ function chargedFailure(slug, r, body, detail, { resent = false } = {}) {
     ...(typeof body?.transaction === "string" ? { transaction: body.transaction } : {}),
     ...(typeof body?.refundStatusUrl === "string" ? { refundStatusUrl: body.refundStatusUrl } : {}),
   });
+}
+
+/** True for a content type that names a body other than JSON. No content
+ *  type at all stays on the JSON path, as it always was. */
+export function isNonJsonContentType(contentType) {
+  const type = String(contentType || "").split(";")[0].trim().toLowerCase();
+  if (!type) return false;
+  return !(type === "application/json" || type.endsWith("+json") || type === "text/json");
+}
+
+const TEXTUAL_TYPE = /^(text\/|application\/(xml|javascript|x-ndjson|yaml|x-yaml)\b|[^;]*\+xml\b)/i;
+
+/**
+ * An answer whose body is not JSON (an image, audio, a zip, a CSV), as
+ * call() returns it: `contentType` (without parameters), `bytes` (a Buffer,
+ * a Uint8Array), `size`, `headers` (lower-cased names) and, for a textual
+ * type, `text` (the body decoded as UTF-8). `binary` is always true, so
+ * `if (out.binary)` tells it from a parsed JSON answer.
+ */
+export class BinaryAnswer {
+  constructor({ contentType, bytes, headers } = {}) {
+    const full = String(contentType || "application/octet-stream");
+    this.binary = true;
+    this.contentType = full.split(";")[0].trim().toLowerCase() || "application/octet-stream";
+    this.bytes = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes || []);
+    this.size = this.bytes.length;
+    const kept = {};
+    if (headers && typeof headers.forEach === "function") headers.forEach((v, k) => { kept[String(k).toLowerCase()] = String(v); });
+    else if (headers && typeof headers === "object") for (const [k, v] of Object.entries(headers)) kept[String(k).toLowerCase()] = String(v);
+    this.headers = kept;
+    if (TEXTUAL_TYPE.test(this.contentType)) this.text = this.bytes.toString("utf8");
+  }
+
+  /** The bytes as base64 (to embed in JSON or a data: URL). */
+  toBase64() { return this.bytes.toString("base64"); }
+
+  /** JSON.stringify gives the same envelope a job's binary answer carries:
+   *  { contentType, encoding: "base64", data, size }, or { contentType, text }
+   *  for a textual type, so a framework that stringifies a tool's output
+   *  never prints a byte array. */
+  toJSON() {
+    return this.text !== undefined
+      ? { contentType: this.contentType, text: this.text }
+      : { contentType: this.contentType, encoding: "base64", data: this.toBase64(), size: this.size };
+  }
 }
 
 async function readJsonQuietly(r) {
