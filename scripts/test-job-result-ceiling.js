@@ -27,6 +27,7 @@
 //     tier that takes it, each reserved by what its input asks for.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { waitUntil } from "./lib/wait-until.js";
+import { maxOf } from "./lib/spread-safe.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -86,7 +87,7 @@ try {
     if (Object.keys(props).length === 0) { ok(false, `${e.slug}: its input schema is read from /openapi.json`); continue; }
     if (props.seconds) documented.push({ slug: e.slug, kind: "video", seconds: Number(props.seconds.maximum) });
     else if (/video/.test(String(e.mimeType || "")) || /video/i.test(e.slug) || /animate/.test(e.slug)) documented.push({ slug: e.slug, kind: "video", seconds: null });
-    else documented.push({ slug: e.slug, kind: "image", upscale: Array.isArray(props.upscale?.enum) ? Math.max(...props.upscale.enum) : null });
+    else documented.push({ slug: e.slug, kind: "image", upscale: Array.isArray(props.upscale?.enum) ? maxOf(props.upscale.enum) : null });
   }
 } finally { srv?.child?.kill?.(); }
 
@@ -247,7 +248,7 @@ for (const r of ups) r();
   // The buyer's own client reads the whole answer it paid for: its default
   // response ceiling is above the largest answer any media route makes.
   const { DEFAULT_MAX_RESPONSE_BYTES } = await import("../client/index.js");
-  const largest = Math.max(...Object.values(C.JOB_ANSWER_MAX_BYTES));
+  const largest = maxOf(Object.values(C.JOB_ANSWER_MAX_BYTES));
   ok(DEFAULT_MAX_RESPONSE_BYTES >= largest && DEFAULT_MAX_RESPONSE_BYTES > b64.length, `agent402-client's default response ceiling (${DEFAULT_MAX_RESPONSE_BYTES} bytes) holds the largest answer a media route makes (${largest} bytes)`);
 }
 
@@ -385,8 +386,13 @@ for (const r of ups) r();
 // quarter of it, its next result is refused (its own excess) while another
 // caller is still admitted, past the budget up to twice it; reads of one job
 // share one hold; a lone caller still reads a result larger than its share,
-// or than the budget. Controls: an unsigned request (the anonymous key) is
-// never refused for another's holds; a released hold gives back its bytes.
+// or than the budget. The share is counted under an address's networks too
+// (an IPv6 /64's /56 and /48, an IPv4 address's /24), and every request that
+// names no caller is one caller (the anonymous key). Before: one party
+// reading from 23 /64s of one /48 held 1015 MB of a 512 MB budget (each /64
+// its own caller), and anonymous requests were never held to a share.
+// Controls: a caller on another network, and a signed caller behind the same
+// address, are admitted; a released hold gives back its bytes.
 {
   const { createReadBudget, readHold } = await import("../src/job-read-budget.js");
   const MB = 1024 * 1024;
@@ -413,10 +419,157 @@ for (const r of ups) r();
   ok(fresh.grow(40 * MB) && v().heldBytes <= 128 * MB, "a newcomer is admitted up to the hard bound");
   const over = readHold(b, { id: "job:n2", who: ["payer:0xnew2"] });
   ok(!over.grow(40 * MB) && v().heldBytes <= 128 * MB, "and refused past it");
-  const anon = readHold(b, { id: "job:anon", who: ["anonymous"] });
-  ok(anon.grow(1 * MB), "control: an unsigned request is never refused for what other unsigned requests hold");
-  for (const h of [a1, a1again, a2, a3, ...others, past, fresh, over, anon]) h.release();
+  for (const h of [a1, a1again, a2, a3, ...others, past, fresh, over]) h.release();
   ok(v().heldBytes === 0 && v().jobs === 0, "every hold gives back its bytes once released");
+
+  // One network, many addresses: one party.
+  const nb = createReadBudget({ maxBytes: 512 * MB });
+  const nv = () => nb.view();
+  const sixes = [];
+  let refusedAt = -1;
+  for (let i = 1; i <= 23; i++) {
+    const h = readHold(nb, { id: `job:v6-${i}`, who: [`ip:2001:db8:77:${i.toString(16)}::/64`] });
+    if (h.grow(29 * MB)) sixes.push(h); else { refusedAt = i; h.release(); break; }
+  }
+  ok(refusedAt === 5 && nv().heldBytes === 4 * 29 * MB, `one /48 read from a /64 at a time holds at most its share (${sixes.length} results, ${Math.round(nv().heldBytes / MB)} MB of ${nv().shareBytes / MB} MB; the ${refusedAt}th /64 refused)`);
+  const sameNet = readHold(nb, { id: "job:v6-56", who: ["ip:2001:db8:77:ff00::/64"] });
+  ok(!sameNet.grow(29 * MB), "another /64 of that /48 (another /56) is refused the same");
+  const otherNet = readHold(nb, { id: "job:v6-other", who: ["ip:2001:db8:78:1::/64"] });
+  ok(otherNet.grow(29 * MB), "control: a caller on another /48 is admitted");
+  const signedBehind = readHold(nb, { id: "job:v6-signed", who: ["credits:k1", "ip:2001:db8:77:1::/64"] });
+  ok(signedBehind.grow(29 * MB), "control: a signed caller behind an address of that /48 is its own caller and is admitted");
+  const v4 = [];
+  for (let i = 1; i <= 5; i++) { const h = readHold(nb, { id: `job:v4-${i}`, who: [`ip:203.0.113.${i}`] }); if (h.grow(29 * MB)) v4.push(h); else h.release(); }
+  ok(v4.length === 4, `the addresses of one IPv4 /24 hold one share (${v4.length} of 5 results)`);
+  const anonA = readHold(nb, { id: "job:anon-a", who: ["anonymous"] });
+  const anonB = readHold(nb, { id: "job:anon-b", who: null });
+  ok(anonA.grow(100 * MB) && !anonB.grow(100 * MB), "requests that name no caller are one caller: a second anonymous result past the share is refused");
+  ok(anonB.grow(20 * MB), "control: within the share it is admitted");
+  for (const h of [...sixes, sameNet, otherNet, signedBehind, ...v4, anonA, anonB]) h.release();
+  ok(nv().heldBytes === 0 && nv().keys === 0, "every network hold gives back its bytes once released");
+}
+
+// ---- 7b2. a reader is held to a pace -----------------------------------------------
+// Before: a write waited at most 30 s for each drain, and the timer started
+// again at every drain, so a reader taking a little every 20 s held its
+// result for as long as it liked. Now, past the grace, a reader must have
+// taken what it was handed at the least average pace since the answer began.
+// Numbers: 30 s grace, then 64 KiB/s (about 0.5 Mbit/s): a 100 MB answer may
+// take 30 s + 1,600 s, so a phone link at 1 Mbit/s (about 14 minutes) is never
+// cut off. Control: a steady reader at the pace takes the whole answer.
+{
+  const { EventEmitter } = await import("node:events");
+  const { sendJson, JOB_READ_GRACE_MS, JOB_READ_MIN_BYTES_PER_SECOND } = await import("../src/job-read-budget.js");
+  const HUNDRED_MB = 100 * 1024 * 1024;
+  const allowedS = JOB_READ_GRACE_MS / 1000 + HUNDRED_MB / JOB_READ_MIN_BYTES_PER_SECOND;
+  const phoneS = (HUNDRED_MB * 8) / 1_000_000;
+  ok(JOB_READ_GRACE_MS === 30_000 && JOB_READ_MIN_BYTES_PER_SECOND === 64 * 1024 && allowedS > phoneS, `a 100 MB answer may take ${Math.round(allowedS)} s; a 1 Mbit/s phone link takes ${Math.round(phoneS)} s`);
+  // A response whose socket takes a slice only when the test says so.
+  const fakeRes = (drainAfterMs) => {
+    const r = new EventEmitter();
+    Object.assign(r, { got: 0, writes: 0, destroyed: false, ended: false, hdr: {} });
+    r.getHeader = (k) => r.hdr[k.toLowerCase()];
+    r.setHeader = (k, val) => { r.hdr[k.toLowerCase()] = val; };
+    r.write = (c) => { r.got += c.length; r.writes++; setTimeout(() => r.emit("drain"), drainAfterMs); return false; };
+    r.end = () => { r.ended = true; };
+    r.destroy = () => { if (r.destroyed) return; r.destroyed = true; r.emit("close"); };
+    return r;
+  };
+  const value = { data: "A".repeat(4 * 1024 * 1024) };
+  const pace = { graceMs: 400, minBytesPerSecond: 1024 * 1024 }; // a 256 KiB slice is due 250 ms after the one before
+  const steady = fakeRes(100);
+  await sendJson(steady, value, pace);
+  ok(steady.ended && !steady.destroyed && steady.got >= value.data.length, `control: a reader at the pace takes the whole answer (${steady.writes} slices)`);
+  const trickle = fakeRes(350); // a slice every 350 ms: each drain inside the 400 ms grace a per-drain timer would restart
+  const t0 = Date.now();
+  await sendJson(trickle, value, pace);
+  ok(trickle.destroyed && trickle.writes >= 2 && trickle.got < value.data.length && Date.now() - t0 < 3000, `a reader taking a slice now and then, under the pace, is cut off (${trickle.writes} slices, after ${Date.now() - t0} ms)`);
+  const stalled = fakeRes(60_000);
+  const t1 = Date.now();
+  await sendJson(stalled, value, pace);
+  ok(stalled.destroyed && stalled.writes === 1 && Date.now() - t1 < 1000, `a reader that takes nothing is cut off at its grace (${Date.now() - t1} ms)`);
+}
+
+// ---- 7b3. a reader cut for its pace is marked slow ---------------------------------
+// Before: every poll had a fresh 30 s grace and the same share, so a party
+// that polled, stalled and polled again every 30 s held its place for good,
+// and from 24 /48s (one stalled result each past the budget) held the hard
+// bound: a newcomer's poll answered 503 at 35, 65 and 95 s. Now a reader cut
+// for its pace, or a poll closed before its answer, marks its keys (its own
+// and its networks) slow for 10 minutes: no grace, its holds count double
+// toward its share, and it is not admitted past the budget. Controls: a
+// client cut once still reads its answer whole at the pace; a media range a
+// player closes marks nothing; a mark ends after 10 minutes.
+{
+  const { EventEmitter } = await import("node:events");
+  const { createReadBudget, readHold, sendJson, JOB_READ_SLOW_MARK_MS } = await import("../src/job-read-budget.js");
+  const MB = 1024 * 1024;
+  let clock = 1_000_000;
+  const b = createReadBudget({ maxBytes: 512 * MB, now: () => clock });
+  const fakeRes = (drainAfterMs) => {
+    const r = new EventEmitter();
+    Object.assign(r, { got: 0, writes: 0, destroyed: false, ended: false, hdr: {} });
+    r.getHeader = (k) => r.hdr[k.toLowerCase()];
+    r.setHeader = (k, val) => { r.hdr[k.toLowerCase()] = val; };
+    r.write = (c) => { r.got += c.length; r.writes++; if (drainAfterMs != null) setTimeout(() => r.emit("drain"), drainAfterMs); return false; };
+    r.end = () => { r.ended = true; };
+    r.destroy = () => { if (r.destroyed) return; r.destroyed = true; r.emit("close"); };
+    return r;
+  };
+  const value = { data: "A".repeat(2 * MB) };
+  const base = { graceMs: 300, minBytesPerSecond: MB };
+  const who = (i) => [`ip:2001:db8:77:${i.toString(16)}::/64`];
+  ok(JOB_READ_SLOW_MARK_MS === 600_000, "a slow mark lasts 10 minutes");
+  // A read that completes marks nothing.
+  const fine = readHold(b, { id: "job:fine", who: who(1) });
+  fine.grow(29 * MB);
+  await sendJson(fakeRes(50), value, fine.pace(base));
+  fine.release();
+  ok(b.view().slowKeys === 0, "control: a read that takes its answer marks nothing");
+  // A stalled read is cut for its pace and marks its /64, /56 and /48.
+  const stall = readHold(b, { id: "job:stall", who: who(1) });
+  stall.grow(29 * MB);
+  const stalled = fakeRes(null);
+  await sendJson(stalled, value, stall.pace(base));
+  stall.release();
+  ok(stalled.destroyed && b.view().slowKeys === 3 && b.isSlow(["net:2001:db8:77::/48"]), `a reader cut for its pace marks its address and networks slow (${b.view().slowKeys} keys)`);
+  // While marked: no grace, and double weight toward the share.
+  const next = readHold(b, { id: "job:n1", who: who(2) });
+  ok(next.pace(base).graceMs === 0 && readHold(b, { id: "job:x", who: ["ip:203.0.113.7"] }).pace(base).graceMs === 300, "a new poll from that /48 has no grace (control: another network keeps it)");
+  const marked = [];
+  for (let i = 2; i <= 6; i++) { const h = readHold(b, { id: `job:m${i}`, who: who(i) }); if (h.grow(31 * MB)) marked.push(h); else h.release(); }
+  ok(marked.length === 2, `a marked /48 holds half a share (${marked.length} results of 31 MB; unmarked it holds 4)`);
+  for (const h of marked) h.release();
+  // Past the budget a marked party holding nothing is refused; an unmarked newcomer is admitted.
+  const others = [];
+  for (let i = 0; i < 20 && b.view().heldBytes <= 512 * MB; i++) { const h = readHold(b, { id: `job:o${i}`, who: [`ip:198.51.${i}.1`] }); if (h.grow(31 * MB)) others.push(h); }
+  const markedNew = readHold(b, { id: "job:mnew", who: ["ip:2001:db8:77:99::/64"] });
+  const fresh = readHold(b, { id: "job:fresh", who: ["ip:192.0.2.1"] });
+  ok(b.view().heldBytes > 512 * MB && !markedNew.grow(31 * MB) && fresh.grow(40 * MB), `past the budget a marked party holding nothing is refused, and a newcomer that takes its answers is admitted (${Math.round(b.view().heldBytes / MB)} MB)`);
+  for (const h of [...others, markedNew, fresh]) h.release();
+  // A client cut once still reads its answer whole, at the pace from its first byte.
+  const again = readHold(b, { id: "job:again", who: who(1) });
+  again.grow(29 * MB);
+  const good = fakeRes(100);
+  await sendJson(good, value, again.pace(base));
+  again.release();
+  ok(good.ended && !good.destroyed && good.got >= value.data.length, `control: a client cut once reads its answer whole on a good link (${good.writes} slices)`);
+  // A poll closed before its answer marks; a media range a player closes does not.
+  const nb = createReadBudget({ maxBytes: 512 * MB, now: () => clock });
+  const closeOne = async (opts) => {
+    const h = readHold(nb, { id: `job:c${Math.random()}`, who: ["ip:10.20.30.40"] });
+    h.grow(29 * MB);
+    const r = fakeRes(null);
+    setTimeout(() => r.destroy(), 50);
+    await sendJson(r, value, h.pace({ graceMs: 60_000, minBytesPerSecond: MB }, opts));
+    h.release();
+  };
+  await closeOne({ markOnClose: false });
+  ok(nb.view().slowKeys === 0, "control: a media range closed by its player marks nothing");
+  await closeOne();
+  ok(nb.view().slowKeys === 2 && nb.isSlow(["net:10.20.30.0/24"]), "a poll closed before its answer marks its address and /24");
+  clock += JOB_READ_SLOW_MARK_MS + 1;
+  ok(!nb.isSlow(["ip:10.20.30.40"]) && readHold(nb, { id: "job:later", who: ["ip:10.20.30.40"] }).pace(base).graceMs === 300, "the mark ends after 10 minutes and the grace comes back");
 }
 
 // ---- 7c. a poll that stops reading -----------------------------------------------
@@ -439,7 +592,7 @@ for (const r of ups) r();
   const recs = { [A]: recOf(A, 40), [Cj]: recOf(Cj, 30), [B]: recOf(B, 4) };
   const budget = createReadBudget();
   const jstub = { get: async (id) => recs[id] || null, resultBytesHint: (id) => (recs[id] ? recs[id].result.video.base64.length : 0) };
-  const jobs = createAsyncJobs({ port: 1, store: jstub, asyncRouteOf: () => null, readBudget: budget, readDrainDeadlineMs: 1500, log: () => {} });
+  const jobs = createAsyncJobs({ port: 1, store: jstub, asyncRouteOf: () => null, readBudget: budget, readPace: { graceMs: 1500, minBytesPerSecond: 64 * 1024 * 1024 }, log: () => {} });
   const app = express();
   app.get("/api/jobs/:id", jobs.statusHandler);
   const server = app.listen(0, "127.0.0.1");
@@ -477,25 +630,36 @@ for (const r of ups) r();
 // the job only checks the budget then, and reserves once its paid route starts
 // (the payment verified: the "running" progress). Control: a run that starts
 // reserves its whole result, and gives it back when it ends.
+// Then: runs made together (each checked while nothing was reserved) all
+// reserved when they started, so ten v1-videos jobs held 1929 MB against the
+// 1024 MB budget. Now the route asks the ticket before its handler
+// (admitJobRunStart) and a run past the budget is refused 503 there, before
+// its settle point, reserving nothing.
 {
   const express = (await import("express")).default;
   const { createAsyncJobs } = await import("../src/async-jobs.js");
-  const { progressMiddleware, reportHandlerStarted, PROGRESS_HEADER } = await import("../src/job-progress.js");
+  const { progressMiddleware, reportHandlerStarted, admitJobRunStart, PROGRESS_HEADER } = await import("../src/job-progress.js");
   const tstore = createTaskStore({ dir: join(dir, "ticket"), label: "async-jobs", origin: ORIGIN, log: () => {}, onChargedFailure: async () => true });
   const input = { prompt: "a clip", seconds: 4 };
   const want = C.jobResultHeapBytes("v1-videos", input);
   const seen = [];
+  const route = { ran: 0, refusedAtStart: 0, hold: null };
   const fetchImpl = async (_url, { headers, body }) => {
-    seen.push({ before: C.jobResultReserved() });
+    const mine = { before: C.jobResultReserved() };
+    seen.push(mine);
     await new Promise((r) => setTimeout(r, 150)); // the gate reading the payment
-    if (JSON.parse(body).refuse) { seen.at(-1).refused = C.jobResultReserved(); return new Response(JSON.stringify({ error: "payment_invalid" }), { status: 402, headers: { "content-type": "application/json" } }); }
+    if (JSON.parse(body).refuse) { mine.refused = C.jobResultReserved(); return new Response(JSON.stringify({ error: "payment_invalid" }), { status: 402, headers: { "content-type": "application/json" } }); }
     const fake = { headers: { [PROGRESS_HEADER]: headers[PROGRESS_HEADER] } };
     progressMiddleware()(fake, {}, () => {});
+    // As src/server.js: the job's admission, then the handler (and its settle point).
+    if (!admitJobRunStart(fake)) { route.refusedAtStart++; mine.refusedAtStart = C.jobResultReserved(); return new Response(JSON.stringify({ error: "busy" }), { status: 503, headers: { "content-type": "application/json", "retry-after": "30" } }); }
     reportHandlerStarted(fake);
-    seen.at(-1).started = C.jobResultReserved();
+    route.ran++;
+    mine.started = C.jobResultReserved();
+    if (route.hold) await route.hold;
     return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });
   };
-  const jobs = createAsyncJobs({ port: 1, store: tstore, asyncRouteOf: () => ({ slug: "v1-videos", price: "$0.75" }), fetchImpl, log: () => {} });
+  const jobs = createAsyncJobs({ port: 1, store: tstore, asyncRouteOf: () => ({ slug: "v1-videos", price: "$0.75" }), fetchImpl, maxPerIp: 64, log: () => {} }); // one test address: the per-client cap is not what is read here
   const app = express();
   app.use(express.json());
   app.use(jobs.middleware);
@@ -522,7 +686,35 @@ for (const r of ups) r();
     const busy = await post(input);
     ok(busy.status === 503 && (await busy.json()).error === "async_busy" && seen.length === 2, "control: while started runs hold the budget a new call is refused before it runs");
     for (const x of hold) x();
+    await waitUntil(() => C.jobResultReserved() === r0, { deadlineMs: 10_000, stepMs: 20 });
+
+    // A burst made together: every job is checked while nothing is reserved.
+    let open; route.hold = new Promise((r) => { open = r; });
+    route.ran = 0; route.refusedAtStart = 0;
+    const budget = C.JOB_LARGE_RESULT_BUDGET_DEFAULT_MB * 1048576;
+    const fits = Math.floor(budget / want);
+    const seen0 = seen.length;
+    // Ten paid runs, and two whose payments the route refuses, made together.
+    const bodies = [...Array(10).fill(input), { ...input, refuse: true }, { ...input, refuse: true }];
+    const burst = await Promise.all(bodies.map((b) => post(b).then(async (r) => { await r.arrayBuffer(); return r.status; })));
+    await waitUntil(() => route.ran + route.refusedAtStart === 10 && seen.slice(seen0).filter((x) => "refused" in x).length === 2, { deadlineMs: 10_000, stepMs: 20 });
+    const peak = C.jobResultReserved() - r0;
+    ok(burst.every((x) => x === 202), `twelve jobs made together are all made (${burst.join(",")})`);
+    ok(route.ran === fits && route.refusedAtStart === 10 - fits && peak <= budget, `only the runs the budget holds start; the rest are refused before their handler (${route.ran} started, ${route.refusedAtStart} refused, ${Math.round(peak / 1048576)} MB of ${budget / 1048576} MB)`);
+    ok(seen.slice(seen0).filter((x) => "refusedAtStart" in x).every((x) => x.refusedAtStart - r0 <= peak) && peak === route.ran * want, "a run refused at its start reserves nothing: what is held is the started runs' own");
+    ok(seen.slice(seen0).filter((x) => "refused" in x).length === 2, "the two refused payments take no room: the budget's runs all start beside them");
+    open();
+    await waitUntil(() => C.jobResultReserved() === r0, { deadlineMs: 10_000, stepMs: 20 });
+    ok(C.jobResultReserved() === r0, "control: the started runs give their reservations back when they end");
   } finally { server.close(); }
+  // Both kinds of job hand their ticket to the route, and the route asks it
+  // before its handler (the HTTP job end to end: scripts/test-async-jobs.js).
+  const { readFileSync } = await import("node:fs");
+  const srcOf = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
+  for (const f of ["async-jobs.js", "mcp-http.js"]) ok(/registerProgressSink\([^\n]*\{ admit: \(\) => resultTicket\.start\(\) \}\);/.test(srcOf(f)), `${f}: the job's ticket is the route's admission`);
+  const srv = srcOf("server.js");
+  const at = srv.indexOf("if (!admitJobRunStart(req)) throw"), started = srv.indexOf("reportHandlerStarted(req);"), handler = srv.indexOf("tool.handler(input, req)");
+  ok(at > 0 && at < started && started < handler, "the route asks it before the handler starts (and so before its settle point)");
 }
 
 rmSync(dir, { recursive: true, force: true });

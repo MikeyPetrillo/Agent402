@@ -387,7 +387,9 @@ export function createCreditsJobs({ store, loopback, baseUrl, defOf = () => null
     }
     res.set("Content-Length", String(Math.max(0, to - from + 1)));
     if (size === 0 || req.method === "HEAD") return res.end();
-    return bytes ? sendBytesSpan(res, bytes, from, to) : sendBase64Span(res, media.b64, from, to);
+    // A player closes a range as it seeks, so only a cut for pace marks the caller slow.
+    const pace = hold.pace({}, { markOnClose: false });
+    return bytes ? sendBytesSpan(res, bytes, from, to, pace) : sendBase64Span(res, media.b64, from, to, pace);
   });
 
   function mount(app) {

@@ -16,19 +16,37 @@
 //    again), as a large replay answer's read does (src/idempotency-large.js).
 //    Concurrent reads of one job share one hold and one copy of its record
 //    (readHold `id`, `load`): polls of the same result never count twice.
-//    A caller (its own key: the signed key, else its address; src/dispatch-caller.js
-//    admissionCallerOf) holds at most a quarter of the budget once it holds
-//    a result, so one caller's polls of its own results never spend it all;
-//    its first result is always admitted while the budget has room, and a
-//    caller that holds nothing is admitted past the budget up to twice it,
-//    so another caller's poll is answered while one caller holds its share
-//    (as src/caller-places.js admits a newcomer). The first read of all is
+//    A hold is counted under its caller's own key (src/dispatch-caller.js
+//    admissionCallerOf: the signed key, else its address) and, when that is
+//    an address, under the wider networks it belongs to (networkGroupKeys: an
+//    IPv6 /64's /56 and /48, an IPv4 address's /24), as src/caller-places.js
+//    groups callers that sign nothing; every request that names no caller
+//    shares the one anonymous key. Once any of
+//    those keys holds a result, it holds at most a quarter of the budget, so
+//    one party's polls of its own results, from one address or many of one
+//    network, never spend it all; a caller none of whose keys holds anything
+//    is admitted while the budget has room, and past it up to twice it, so
+//    another caller's poll is answered while one party holds its share (as
+//    src/caller-places.js admits a newcomer). The first read of all is
 //    always admitted, so no result is too large to read.
 //  - a streamed answer (sendJson, sendBase64Span): a long string in the
 //    answer is written in slices, so the answer is never built as one text;
 //    an answer with no long string is sent exactly as res.json sends it. A
-//    reader that stops taking the answer (no drain within
-//    JOB_READ_DRAIN_DEADLINE_MS) is cut off and its hold given back.
+//    reader must take the answer at a pace: past JOB_READ_GRACE_MS (30 s), at
+//    least JOB_READ_MIN_BYTES_PER_SECOND (64 KiB/s, about 0.5 Mbit/s) on
+//    average since the answer began, else it is cut off and its hold given
+//    back. A 100 MB answer may take up to 30 s + 1,600 s (about 27 minutes),
+//    so a phone link at 1 Mbit/s (about 14 minutes) is never cut off, while a
+//    reader that takes a little now and then cannot hold its place for long.
+//    A reader cut for its pace, or one that closes a poll before taking its
+//    answer, marks its keys (its own key and an address's networks) slow for
+//    JOB_READ_SLOW_MARK_MS (10 minutes): while marked, a new read by those
+//    keys has no grace (the pace counts from its first byte), its hold
+//    counts double toward the share, and it is never admitted past the budget
+//    (the room up to the hard bound is kept for callers that take their
+//    answers). A party that re-polls and stalls from many networks then holds
+//    at most the budget, half a share per network, while a client cut once on
+//    a bad link still reads its answer whole at the pace.
 //
 // JsonTextOf marks a text that is the pretty JSON of a value the record already
 // holds (a task result's text block beside its structuredContent,
@@ -36,6 +54,7 @@
 // text is written from it, in slices, when it is read.
 import { randomBytes } from "node:crypto";
 import { responseOnce, responseOff } from "./response-events.js";
+import { networkGroupKeys } from "./dispatch-caller.js";
 
 const MB = 1024 * 1024;
 /** A result at or over this many bytes is read under the budget. */
@@ -53,8 +72,14 @@ const maxBytesFromEnv = () => {
   return (Number.isFinite(mb) && mb > 0 ? mb : JOB_READ_MEMORY_DEFAULT_MB) * MB;
 };
 
-/** How long a write waits for a reader to take the answer before the read is cut off. */
-export const JOB_READ_DRAIN_DEADLINE_MS = 30_000;
+/** The time a reader has before its pace is held to the minimum. */
+export const JOB_READ_GRACE_MS = 30_000;
+/** The least average pace, in bytes a second since the answer began, a reader keeps once its grace is over. */
+export const JOB_READ_MIN_BYTES_PER_SECOND = 64 * 1024;
+/** How long a reader cut for its pace, or gone before its answer, keeps its keys marked slow. */
+export const JOB_READ_SLOW_MARK_MS = 10 * 60_000;
+/** The most keys marked slow at once (the oldest marks go first). */
+const SLOW_MARKS_MAX = 50_000;
 /** The own key of a request that names no caller (src/dispatch-caller.js ANONYMOUS_CALLER). */
 const ANONYMOUS = "anonymous";
 
@@ -64,32 +89,52 @@ const ANONYMOUS = "anonymous";
  * once; a second call does nothing) or null when the budget cannot hold `n`
  * more now. The first read is always admitted.
  */
-export function createReadBudget({ maxBytes = maxBytesFromEnv(), hardBytes = 2 * maxBytes, shareBytes = Math.floor(maxBytes / 4) } = {}) {
+export function createReadBudget({ maxBytes = maxBytesFromEnv(), hardBytes = 2 * maxBytes, shareBytes = Math.floor(maxBytes / 4), slowMarkMs = JOB_READ_SLOW_MARK_MS, now = () => Date.now() } = {}) {
   let held = 0, peak = 0;
-  const counts = { admitted: 0, busy: 0, busyShare: 0, joined: 0 };
+  const counts = { admitted: 0, busy: 0, busyShare: 0, joined: 0, markedSlow: 0 };
+  const slowUntil = new Map(); // a key -> when its slow mark ends
+  /** True while any of `keys` is marked slow. */
+  const isSlow = (keys) => {
+    const t = now();
+    let slow = false;
+    for (const k of keys) {
+      const until = slowUntil.get(k);
+      if (until === undefined) continue;
+      if (until > t) slow = true; else slowUntil.delete(k);
+    }
+    return slow;
+  };
   const entries = new Map(); // job id -> its one hold, shared by every read of it
-  const ownHeld = new Map(); // a caller's own key -> bytes its holds take
-  const bump = (k, d) => { const n = (ownHeld.get(k) || 0) + d; if (n > 0) ownHeld.set(k, n); else ownHeld.delete(k); };
-  /** May `own` add `delta` to an entry that holds `entryBytes` now? */
-  const admits = (own, entryBytes, delta) => {
+  const keyHeld = new Map(); // a caller key or network key -> bytes the holds counted under it take
+  const bump = (keys, d) => { for (const k of keys) { const n = (keyHeld.get(k) || 0) + d; if (n > 0) keyHeld.set(k, n); else keyHeld.delete(k); } };
+  /** May a caller with `keys` add `delta` to an entry that holds `entryBytes` now? */
+  const admits = (keys, entryBytes, delta) => {
     if (held - entryBytes === 0) return true; // the first read of all
-    const signed = own !== ANONYMOUS;
-    const others = signed ? (ownHeld.get(own) || 0) - entryBytes : 0; // what the caller holds besides this entry
-    if (others > 0 && others + entryBytes + delta > shareBytes) { counts.busyShare++; return false; }
+    let holds = false;
+    const slow = isSlow(keys);
+    const weight = slow ? 2 : 1; // a slow party's holds count double toward its share
+    for (const k of keys) {
+      const others = (keyHeld.get(k) || 0) - entryBytes; // what the key holds besides this entry
+      if (others <= 0) continue;
+      holds = true;
+      if (weight * (others + entryBytes + delta) > shareBytes) { counts.busyShare++; return false; }
+    }
     if (held + delta <= maxBytes) return true;
-    if (others > 0) return false; // past the budget: the caller's own excess
+    // Past the budget: the party's own excess, or a party marked slow (the
+    // room up to the hard bound is kept for callers that take their answers).
+    if (holds || slow) return false;
     return held + delta <= hardBytes; // a caller holding nothing: up to the hard bound
   };
   const grow = (e, n) => {
     const delta = n - e.bytes;
     if (delta <= 0) return true;
-    if (!admits(e.own, e.bytes, delta)) { counts.busy++; return false; }
-    held += delta; e.bytes = n; bump(e.own, delta);
+    if (!admits(e.keys, e.bytes, delta)) { counts.busy++; return false; }
+    held += delta; e.bytes = n; bump(e.keys, delta);
     peak = Math.max(peak, held);
     return true;
   };
   const drop = (e) => {
-    held = Math.max(0, held - e.bytes); bump(e.own, -e.bytes); e.bytes = 0;
+    held = Math.max(0, held - e.bytes); bump(e.keys, -e.bytes); e.bytes = 0;
     if (e.id && entries.get(e.id) === e) entries.delete(e.id);
   };
   return {
@@ -100,9 +145,9 @@ export function createReadBudget({ maxBytes = maxBytesFromEnv(), hardBytes = 2 *
       e.refs++; counts.joined++;
       return e;
     },
-    /** A new hold of `n` bytes for `id` (or none) by caller `own`, or null. */
-    open(id, own, n) {
-      const e = { id: id || null, own: own || ANONYMOUS, bytes: 0, refs: 1, value: null, memo: new Map() };
+    /** A new hold of `n` bytes for `id` (or none) by the caller `who` (its keys, own key first), or null. */
+    open(id, who, n) {
+      const e = { id: id || null, keys: holdKeysOf(who), bytes: 0, refs: 1, value: null, memo: new Map() };
       if (!grow(e, n)) return null;
       counts.admitted++;
       if (e.id) entries.set(e.id, e);
@@ -110,6 +155,14 @@ export function createReadBudget({ maxBytes = maxBytesFromEnv(), hardBytes = 2 *
     },
     grow,
     leave(e) { if (--e.refs <= 0) drop(e); },
+    isSlow,
+    /** Mark `keys` slow for `slowMarkMs` (a reader cut for its pace, or gone before its answer). */
+    markSlow(keys) {
+      const until = now() + slowMarkMs;
+      for (const k of keys) { slowUntil.delete(k); slowUntil.set(k, until); }
+      while (slowUntil.size > SLOW_MARKS_MAX) slowUntil.delete(slowUntil.keys().next().value);
+      counts.markedSlow++;
+    },
     take(n) {
       const bytes = Math.max(0, Math.ceil(Number(n) || 0));
       if (held > 0 && held + bytes > maxBytes) { counts.busy++; return null; }
@@ -119,8 +172,17 @@ export function createReadBudget({ maxBytes = maxBytesFromEnv(), hardBytes = 2 *
       let done = false;
       return () => { if (done) return; done = true; held = Math.max(0, held - bytes); };
     },
-    view: () => ({ heldBytes: held, peakBytes: peak, maxBytes, hardBytes, shareBytes, jobs: entries.size, callers: ownHeld.size, ...counts }),
+    view: () => ({ heldBytes: held, peakBytes: peak, maxBytes, hardBytes, shareBytes, jobs: entries.size, keys: keyHeld.size, slowKeys: slowUntil.size, ...counts }),
   };
+}
+
+/** The keys a hold is counted under: the caller's own key (its first; the
+ *  one anonymous key when it names none) and, when that is an address, the
+ *  wider networks it belongs to. A signed caller is counted under its own key
+ *  only, so callers who sign in from one address or network stay apart. */
+export function holdKeysOf(who) {
+  const own = (Array.isArray(who) ? who.find((k) => typeof k === "string" && k) : typeof who === "string" && who ? who : null) || ANONYMOUS;
+  return [own, ...networkGroupKeys(own)];
 }
 
 /** The process's one read budget, shared by job reads, connector task reads and credits job pages. */
@@ -169,7 +231,7 @@ export function sendReadBusy(res, body) {
  * reads. `release()` leaves the hold (once).
  */
 export function readHold(budget = jobReadBudget, { id = null, who = null } = {}) {
-  const own = (Array.isArray(who) ? who.find((k) => typeof k === "string" && k) : typeof who === "string" ? who : null) || ANONYMOUS;
+  const keys = holdKeysOf(who);
   let entry = null, done = false;
   const tryJoin = () => { if (!entry && id && !done) entry = budget.join?.(id) || null; return entry; };
   return {
@@ -184,7 +246,7 @@ export function readHold(budget = jobReadBudget, { id = null, who = null } = {})
           if (!r) return false;
           entry = { bytes: n, value: null, memo: new Map(), release: r };
         } else {
-          entry = budget.open(id, own, n);
+          entry = budget.open(id, who, n);
           if (!entry) return false;
         }
       } else if (n > entry.bytes) {
@@ -215,6 +277,16 @@ export function readHold(budget = jobReadBudget, { id = null, who = null } = {})
       return entry.memo.get(key);
     },
     get bytes() { return entry ? entry.bytes : 0; },
+    /** The pace this read's answer is written at (readPaceOf): no grace
+     *  while the caller's keys are marked slow, and a reader that falls
+     *  under it (or, with `markOnClose`, closes before its answer is
+     *  written) marks them. A media file's ranges pass markOnClose false: a
+     *  player closes them as it seeks. */
+    pace(base = {}, { markOnClose = true } = {}) {
+      const slow = typeof budget.isSlow === "function" && budget.isSlow(keys);
+      const mark = () => { try { budget.markSlow?.(keys); } catch { /* a mark never fails a read */ } };
+      return { ...base, ...(slow ? { graceMs: 0 } : {}), onCut: mark, ...(markOnClose ? { onClosedEarly: mark } : {}) };
+    },
     release() {
       if (done) return;
       done = true;
@@ -301,35 +373,54 @@ function holdsLong(value) {
 /**
  * A writer of one answer in slices: `write(chunk)` waits for the socket to
  * take what it has before the next slice, and gives up (the read is cut off:
- * the socket is destroyed) when no drain comes within `drainDeadlineMs`.
- * `gone` reads true once the caller hung up or was cut off.
+ * the socket is destroyed) when the reader has not taken it by the time its
+ * pace allows: `graceMs` after the answer began, plus the time the bytes
+ * handed over so far take at `minBytesPerSecond`. The time is counted from the
+ * answer's start, never from the last drain, so a reader that takes a little
+ * now and then is held to the same average. `gone` reads true once the
+ * caller hung up or was cut off.
  */
-function sliceWriter(res, { drainDeadlineMs = JOB_READ_DRAIN_DEADLINE_MS } = {}) {
-  let gone = false;
+export function readPaceOf({ graceMs = JOB_READ_GRACE_MS, minBytesPerSecond = JOB_READ_MIN_BYTES_PER_SECOND } = {}) {
+  const g = Number(graceMs), r = Number(minBytesPerSecond);
+  return { graceMs: Number.isFinite(g) && g >= 0 ? g : JOB_READ_GRACE_MS, minBytesPerSecond: Number.isFinite(r) && r > 0 ? r : JOB_READ_MIN_BYTES_PER_SECOND };
+}
+function sliceWriter(res, pace = {}) {
+  const { graceMs, minBytesPerSecond } = readPaceOf(pace);
+  const startedAt = Date.now();
+  let sent = 0;
+  let gone = false, ended = false, cut = false;
   let wake = null;
-  const onClose = () => { gone = true; if (wake) wake(); };
+  const call = (fn) => { try { if (typeof fn === "function") fn(); } catch { /* never fails the write */ } };
+  // A close before the answer was written (not one the pace cut made).
+  const onClose = () => { const early = !gone && !ended && !cut; gone = true; if (early) call(pace.onClosedEarly); if (wake) wake(); };
   responseOnce(res, "close", onClose);
   return {
     get gone() { return gone; },
     async write(chunk) {
       if (gone || !chunk || !chunk.length) return;
       let more = true;
+      sent += chunk.length;
       try { more = res.write(chunk); } catch { gone = true; return; }
       if (more || gone) return;
+      // Everything handed over so far is due by then.
+      const dueAt = startedAt + graceMs + (sent * 1000) / minBytesPerSecond;
       await new Promise((resolve) => {
         const onDrain = () => wake?.();
         const timer = setTimeout(() => {
-          // The reader stopped taking the answer: cut it off, so what it holds is given back.
+          // The reader fell under the pace: cut it off, so what it holds is given back.
+          cut = true;
+          call(pace.onCut);
           gone = true;
           try { res.destroy(); } catch { /* gone */ }
           wake?.();
-        }, Math.max(1, Number(drainDeadlineMs) || JOB_READ_DRAIN_DEADLINE_MS));
+        }, Math.max(1, dueAt - Date.now()));
         timer.unref?.();
         wake = () => { wake = null; clearTimeout(timer); res.off("drain", onDrain); resolve(); };
         res.once("drain", onDrain);
       });
     },
     end() {
+      ended = true;
       responseOff(res, "close", onClose);
       if (!gone) { try { res.end(); } catch { /* gone */ } }
     },
@@ -339,14 +430,14 @@ function sliceWriter(res, { drainDeadlineMs = JOB_READ_DRAIN_DEADLINE_MS } = {})
 /**
  * Send `value` as JSON on `res`. Without a long string it is res.json(value);
  * with one, the answer is written in slices with the same text, waiting for
- * the socket between them (at most `drainDeadlineMs` for each), and stops
- * when the caller hangs up. Resolves once the answer is written or the caller
- * is gone.
+ * the socket between them (the reader held to `pace`: readPaceOf), and stops
+ * when the caller hangs up or falls under the pace. Resolves once the answer
+ * is written or the caller is gone.
  */
-export async function sendJson(res, value, { drainDeadlineMs = JOB_READ_DRAIN_DEADLINE_MS } = {}) {
+export async function sendJson(res, value, pace = {}) {
   if (!holdsLong(value)) { res.json(value); return; }
   if (!res.getHeader("Content-Type")) res.setHeader("Content-Type", "application/json; charset=utf-8");
-  const w = sliceWriter(res, { drainDeadlineMs });
+  const w = sliceWriter(res, pace);
   try {
     let batch = "";
     let n = 0;
@@ -391,9 +482,9 @@ export async function base64Layout(b64) {
  * (base64Layout) on `res`, decoding only the characters of that span, a slice
  * at a time, as sendJson writes. The headers are the caller's.
  */
-export async function sendBase64Span(res, b64, from, to, { drainDeadlineMs = JOB_READ_DRAIN_DEADLINE_MS } = {}) {
+export async function sendBase64Span(res, b64, from, to, pace = {}) {
   const sliceBytes = (B64_SLICE_CHARS / 4) * 3;
-  const w = sliceWriter(res, { drainDeadlineMs });
+  const w = sliceWriter(res, pace);
   try {
     for (let at = Math.floor(from / 3) * 3; at <= to && !w.gone; at += sliceBytes) {
       const c0 = (at / 3) * 4;
@@ -405,8 +496,8 @@ export async function sendBase64Span(res, b64, from, to, { drainDeadlineMs = JOB
 }
 
 /** Write `bytes` (a Buffer) from `from` to `to` (inclusive) on `res` in slices, as sendBase64Span. */
-export async function sendBytesSpan(res, bytes, from, to, { drainDeadlineMs = JOB_READ_DRAIN_DEADLINE_MS } = {}) {
-  const w = sliceWriter(res, { drainDeadlineMs });
+export async function sendBytesSpan(res, bytes, from, to, pace = {}) {
+  const w = sliceWriter(res, pace);
   try {
     for (let at = from; at <= to && !w.gone; at += SLICE_CHARS) {
       await w.write(bytes.subarray(at, Math.min(to + 1, at + SLICE_CHARS)));

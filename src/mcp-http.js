@@ -1982,9 +1982,10 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       }
       // The memory a large answer (a video, an image) may take is checked
       // before the run starts (src/job-result-ceiling.js), reserved once the
-      // paid route starts (its payment verified: the "running" progress
-      // below, so a refused payment reserves nothing), and given back once
-      // its answer is handed over or stored.
+      // paid route is about to run its handler (its payment verified, checked
+      // again then: spent, the route refuses the run 503 before its handler,
+      // so a refused payment reserves nothing and runs verified together never
+      // pass the budget), and given back once its answer is handed over or stored.
       const resultTicket = jobResultTicket(entry.def.slug, params);
       const releaseResult = () => resultTicket?.release();
       if (!resultTicket) {
@@ -2017,7 +2018,9 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       // start is held until then.
       let handlerStarted = false;
       const admitNotices = () => { if (progressTaskId) { try { jobNotices().admit(progressTaskId); } catch { /* notices never fail a run */ } } };
-      const progressSink = registerProgressSink((patch) => { if (patch?.phase === "running") { handlerStarted = true; resultTicket.start(); admitNotices(); } return progressWriter(patch); });
+      // The route asks the ticket before its handler runs (admitJobRunStart):
+      // spent by runs already started, the run is refused 503 there, uncharged.
+      const progressSink = registerProgressSink((patch) => { if (patch?.phase === "running") { handlerStarted = true; resultTicket.start(); admitNotices(); } return progressWriter(patch); }, { admit: () => resultTicket.start() });
       const endProgress = () => { progressWriter.cancel(); progressSink.release(); };
       // The run's key: sent on the loopback (the route books it on the sale it
       // makes for this run) and kept on the task record, so a run a restart
@@ -3100,7 +3103,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         // other task answer, and every answer to a 2025-era request, is a 200.
         // A large result is written in slices from the record (sendJson).
         res.status(modern && handled.error?.code === TASK_MISSING_CAPABILITY ? 400 : 200);
-        return await sendJson(res, handled);
+        return await sendJson(res, handled, hold.pace());
       } finally { hold.release(); }
     }
     // Skills (io.modelcontextprotocol/skills): skills/list and skills/get are

@@ -53,7 +53,7 @@ import { loopbackFetch } from "./loopback-dispatcher.js";
 import { isTextualContentType } from "./answer-content-type.js";
 import { remapAppliesTo, presentedFailure } from "./cdn-status-remap.js";
 import { jobResultTicket, JOB_RESULT_BUSY_RETRY_SECONDS } from "./job-result-ceiling.js";
-import { jobReadBudget, readHold, jsonBytesOf, sendJson, sendReadBusy, JOB_READ_BUSY_RETRY_SECONDS, JOB_READ_DRAIN_DEADLINE_MS } from "./job-read-budget.js";
+import { jobReadBudget, readHold, jsonBytesOf, sendJson, sendReadBusy, JOB_READ_BUSY_RETRY_SECONDS } from "./job-read-budget.js";
 
 /** What a failed run's job says about the charge. The loopback answer is the
  *  source, read at the top level and under `details` (the Tempo gate's
@@ -171,7 +171,7 @@ const listPriceUsd = (def) => Number(String(def?.price ?? "").replace(/[^0-9.]/g
  */
 /** Jobs one client address may have running at once (the default below). */
 export const ASYNC_JOBS_PER_CLIENT = 4;
-export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store, fetchImpl = loopbackFetch, maxPerIp = ASYNC_JOBS_PER_CLIENT, basePath = "/api/jobs", log = console.log, onChargedFailure = null, profileOfSlug = () => null, pushException = (req, message) => message, readBudget = jobReadBudget, readDrainDeadlineMs = JOB_READ_DRAIN_DEADLINE_MS,
+export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store, fetchImpl = loopbackFetch, maxPerIp = ASYNC_JOBS_PER_CLIENT, basePath = "/api/jobs", log = console.log, onChargedFailure = null, profileOfSlug = () => null, pushException = (req, message) => message, readBudget = jobReadBudget, readPace = {},
   quoteOf = listPriceUsd, paidOf = ({ basePriceUsd, meteredUsd }) => (Number(meteredUsd) > 0 ? Number(meteredUsd) : basePriceUsd), notices = null, accountEmailOf = async () => null }) {
   if (!port || !store || typeof asyncRouteOf !== "function") throw new Error("createAsyncJobs: port, store and asyncRouteOf are required");
   const loopbackToken = randomBytes(24).toString("hex");
@@ -243,8 +243,9 @@ export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store,
     // The memory a large answer (a video, an image) may take is checked
     // before the job is made (src/job-result-ceiling.js); spent, the call is
     // refused here, before any payment is read. It is reserved only once the
-    // paid route starts (its payment verified: the "running" progress below),
-    // so a request whose payment is refused reserves nothing.
+    // paid route is about to run its handler (its payment verified), checked
+    // again then, so a request whose payment is refused reserves nothing and
+    // runs verified together never pass the budget.
     const resultTicket = jobResultTicket(def.slug, { ...(req.query || {}), ...(bodyObj || {}) });
     const releaseResult = () => resultTicket?.release();
     if (!resultTicket) return res.status(503).set({ "Retry-After": String(JOB_RESULT_BUSY_RETRY_SECONDS), "Cache-Control": "no-store" }).json({ error: "async_busy", retryAfterSeconds: JOB_RESULT_BUSY_RETRY_SECONDS, hint: pushException(req, `Too many large results are being prepared right now. Retry after ${JOB_RESULT_BUSY_RETRY_SECONDS} seconds. ${NOT_CHARGED}`) });
@@ -277,7 +278,9 @@ export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store,
     // work) admits the job's notices (src/job-notify.js): a job whose replay
     // the gate refuses sends none.
     const admitNotices = () => { if (notify || notifyMail) { try { (notices || defaultJobNotices()).admit(rec.taskId); } catch { /* notices never fail a run */ } } };
-    const progressSink = registerProgressSink((patch) => { if (patch?.phase === "running") { resultTicket.start(); admitNotices(); } return progressWriter(patch); });
+    // The route asks the ticket before its handler runs (admitJobRunStart):
+    // spent by runs already started, the run is refused 503 there, uncharged.
+    const progressSink = registerProgressSink((patch) => { if (patch?.phase === "running") { resultTicket.start(); admitNotices(); } return progressWriter(patch); }, { admit: () => resultTicket.start() });
     headers[PROGRESS_HEADER] = progressSink.key;
     const { [NOTIFY_EMAIL_FIELD]: _notifyEmail, ...toolInput } = bodyObj || {};
     const body = JSON.stringify(bodyObj ? toolInput : (req.body ?? {}));
@@ -373,7 +376,7 @@ export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store,
       if (rec.status === "completed" && !hold.grow(jsonBytesOf(rec.result), rec)) return busy();
       const doc = publicJob(rec, { basePath, profile: profileOfSlug(rec.slug) });
       if (doc.pollIntervalSeconds) res.set("Retry-After", String(doc.pollIntervalSeconds));
-      return await sendJson(res, doc, { drainDeadlineMs: readDrainDeadlineMs });
+      return await sendJson(res, doc, hold.pace(readPace));
     } finally { hold.release(); }
   }
 

@@ -139,11 +139,15 @@ export function reserveJobResult(slug, input = null) {
  * The same budget for a run whose payment is verified only once its paid
  * route starts (an HTTP async job, a connector task): the call is refused
  * here, uncharged, while the budget is spent (null), but nothing is reserved
- * until `start()` (the route's handler started: its payment or proof of work
- * was verified, src/job-progress.js reportHandlerStarted). A request whose
- * payment is refused therefore holds nothing. A started run always reserves:
- * it is paid and running, so the budget may be passed by the runs whose
- * payments were verified together. `release()` gives back what `start()`
+ * until `start()` (the route is about to run its handler: its payment or
+ * proof of work was verified, src/job-progress.js admitJobRunStart). A
+ * request whose payment is refused therefore holds nothing. `start()` checks
+ * the budget again, as reserveJobResult does, and reserves: it answers false,
+ * reserving nothing, when the runs already started hold the budget, and the
+ * route then refuses the run with 503 and Retry-After before its handler and
+ * its settle point (src/server.js), so nothing runs and nothing settles. Runs
+ * whose payments were verified together are therefore held to the budget as
+ * a burst of reserveJobResult calls is. `release()` gives back what `start()`
  * took (once; a ticket never started gives back nothing).
  */
 export function jobResultTicket(slug, input = null) {
@@ -151,7 +155,13 @@ export function jobResultTicket(slug, input = null) {
   if (ceiling && reserved > 0 && reserved + ceiling > budgetBytes()) return null;
   let state = "new";
   return {
-    start() { if (state !== "new") return; state = "held"; reserved += ceiling; },
+    start() {
+      if (state === "held") return true;
+      if (state !== "new") return false;
+      if (ceiling && reserved > 0 && reserved + ceiling > budgetBytes()) { state = "refused"; return false; }
+      state = "held"; reserved += ceiling;
+      return true;
+    },
     release() { if (state === "held") reserved = Math.max(0, reserved - ceiling); state = "done"; },
     get held() { return state === "held"; },
   };

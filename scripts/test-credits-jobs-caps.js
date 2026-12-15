@@ -10,6 +10,7 @@
 //
 //   node scripts/test-credits-jobs-caps.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { maxOf } from "./lib/spread-safe.js";
 
 const { createCreditsJobs, CREDITS_JOBS_PER_BALANCE } = await import("../src/credits-jobs.js");
 
@@ -115,7 +116,7 @@ const make = (st) => createCreditsJobs({ store: () => st, loopback: () => new Pr
         ok(r.status === 206 && r.headers.get("content-range") === `bytes ${from}-${to}/${file.length}` && part.equals(file.subarray(from, to + 1)), `${label}: bytes ${from}-${to} read back as the file's own`);
       }
       if (c === "a") {
-        ok(decoded.length > 0 && Math.max(...decoded) <= 256 * 1024, `a range decodes only its own span, a slice at a time (largest decode ${Math.max(...decoded)} characters of ${plain.length})`);
+        ok(decoded.length > 0 && maxOf(decoded) <= 256 * 1024, `a range decodes only its own span, a slice at a time (largest decode ${maxOf(decoded)} characters of ${plain.length})`);
         ok(decoded.reduce((x, y) => x + y, 0) < plain.length, "and never the whole file for a range");
       }
       decoded.length = 0;
