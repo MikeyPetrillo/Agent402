@@ -181,9 +181,9 @@ Packages:
   agent402-dev-kit-tools and the Python agent402-structured-tools and
   agent402-worker-functions read JSON answers under the 96 MB ceiling.
 - agent402-client, agent402-mcp, agent402-model-provider and the framework
-  adapters, agent402-worker-functions for JavaScript and Python included, read
-  a busy server's retry hint and a failed answer's body under the same 96 MB
-  ceiling as an answer (agent402-client under its maxResponseBytes, 96 MB by
+  adapters, agent402-worker-functions in JavaScript and in Python included,
+  read a busy server's retry hint and a failed answer's body under the same 96
+  MB ceiling as an answer (agent402-client under its maxResponseBytes, 96 MB by
   default), so a larger 503 or error body is refused, not read whole.
 
 ### 2026-12-15 (Referral answer bound)

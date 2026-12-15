@@ -206,7 +206,7 @@ const ENTRIES = [
       "Packages: agent402-client 0.15.2 returns a `BinaryAnswer` (content type, bytes, headers) from `call()` when a tool answers with something other than JSON, such as a QR image or speech audio; it was charged and then failed to parse. JSON answers are returned as before.",
       "Packages: The agent framework adapters (agent402-stream-tools 0.5.2, agent402-dev-kit-tools 0.4.2, agent402-structured-tools 0.5.2, agent402-runner-tools 0.4.2, and the Python agent402-structured-tools 0.3.1 and agent402-worker-functions 0.2.1) return a non-JSON answer as `{ contentType, encoding: \"base64\", data, size }`, or `{ contentType, text }` for text, instead of failing after the charge; they refuse a non-JSON answer over 96 MB.",
       "Packages: agent402-stream-tools, agent402-structured-tools, agent402-runner-tools, agent402-dev-kit-tools and the Python agent402-structured-tools and agent402-worker-functions read JSON answers under the 96 MB ceiling.",
-      "Packages: agent402-client, agent402-mcp, agent402-model-provider and the framework adapters, agent402-worker-functions for JavaScript and Python included, read a busy server's retry hint and a failed answer's body under the same 96 MB ceiling as an answer (agent402-client under its maxResponseBytes, 96 MB by default), so a larger 503 or error body is refused, not read whole.",
+      "Packages: agent402-client, agent402-mcp, agent402-model-provider and the framework adapters, agent402-worker-functions in JavaScript and in Python included, read a busy server's retry hint and a failed answer's body under the same 96 MB ceiling as an answer (agent402-client under its maxResponseBytes, 96 MB by default), so a larger 503 or error body is refused, not read whole.",
     ],
   },
   {
