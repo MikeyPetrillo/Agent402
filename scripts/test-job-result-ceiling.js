@@ -490,6 +490,88 @@ for (const r of ups) r();
   ok(stalled.destroyed && stalled.writes === 1 && Date.now() - t1 < 1000, `a reader that takes nothing is cut off at its grace (${Date.now() - t1} ms)`);
 }
 
+// ---- 7b3. a reader cut for its pace is marked slow ---------------------------------
+// Before: every poll had a fresh 30 s grace and the same share, so a party
+// that polled, stalled and polled again every 30 s held its place for good,
+// and from 24 /48s (one stalled result each past the budget) held the hard
+// bound: a newcomer's poll answered 503 at 35, 65 and 95 s. Now a reader cut
+// for its pace, or a poll closed before its answer, marks its keys (its own
+// and its networks) slow for 10 minutes: no grace, its holds count double
+// toward its share, and it is not admitted past the budget. Controls: a
+// client cut once still reads its answer whole at the pace; a media range a
+// player closes marks nothing; a mark ends after 10 minutes.
+{
+  const { EventEmitter } = await import("node:events");
+  const { createReadBudget, readHold, sendJson, JOB_READ_SLOW_MARK_MS } = await import("../src/job-read-budget.js");
+  const MB = 1024 * 1024;
+  let clock = 1_000_000;
+  const b = createReadBudget({ maxBytes: 512 * MB, now: () => clock });
+  const fakeRes = (drainAfterMs) => {
+    const r = new EventEmitter();
+    Object.assign(r, { got: 0, writes: 0, destroyed: false, ended: false, hdr: {} });
+    r.getHeader = (k) => r.hdr[k.toLowerCase()];
+    r.setHeader = (k, val) => { r.hdr[k.toLowerCase()] = val; };
+    r.write = (c) => { r.got += c.length; r.writes++; if (drainAfterMs != null) setTimeout(() => r.emit("drain"), drainAfterMs); return false; };
+    r.end = () => { r.ended = true; };
+    r.destroy = () => { if (r.destroyed) return; r.destroyed = true; r.emit("close"); };
+    return r;
+  };
+  const value = { data: "A".repeat(2 * MB) };
+  const base = { graceMs: 300, minBytesPerSecond: MB };
+  const who = (i) => [`ip:2001:db8:77:${i.toString(16)}::/64`];
+  ok(JOB_READ_SLOW_MARK_MS === 600_000, "a slow mark lasts 10 minutes");
+  // A read that completes marks nothing.
+  const fine = readHold(b, { id: "job:fine", who: who(1) });
+  fine.grow(29 * MB);
+  await sendJson(fakeRes(50), value, fine.pace(base));
+  fine.release();
+  ok(b.view().slowKeys === 0, "control: a read that takes its answer marks nothing");
+  // A stalled read is cut for its pace and marks its /64, /56 and /48.
+  const stall = readHold(b, { id: "job:stall", who: who(1) });
+  stall.grow(29 * MB);
+  const stalled = fakeRes(null);
+  await sendJson(stalled, value, stall.pace(base));
+  stall.release();
+  ok(stalled.destroyed && b.view().slowKeys === 3 && b.isSlow(["net:2001:db8:77::/48"]), `a reader cut for its pace marks its address and networks slow (${b.view().slowKeys} keys)`);
+  // While marked: no grace, and double weight toward the share.
+  const next = readHold(b, { id: "job:n1", who: who(2) });
+  ok(next.pace(base).graceMs === 0 && readHold(b, { id: "job:x", who: ["ip:203.0.113.7"] }).pace(base).graceMs === 300, "a new poll from that /48 has no grace (control: another network keeps it)");
+  const marked = [];
+  for (let i = 2; i <= 6; i++) { const h = readHold(b, { id: `job:m${i}`, who: who(i) }); if (h.grow(31 * MB)) marked.push(h); else h.release(); }
+  ok(marked.length === 2, `a marked /48 holds half a share (${marked.length} results of 31 MB; unmarked it holds 4)`);
+  for (const h of marked) h.release();
+  // Past the budget a marked party holding nothing is refused; an unmarked newcomer is admitted.
+  const others = [];
+  for (let i = 0; i < 20 && b.view().heldBytes <= 512 * MB; i++) { const h = readHold(b, { id: `job:o${i}`, who: [`ip:198.51.${i}.1`] }); if (h.grow(31 * MB)) others.push(h); }
+  const markedNew = readHold(b, { id: "job:mnew", who: ["ip:2001:db8:77:99::/64"] });
+  const fresh = readHold(b, { id: "job:fresh", who: ["ip:192.0.2.1"] });
+  ok(b.view().heldBytes > 512 * MB && !markedNew.grow(31 * MB) && fresh.grow(40 * MB), `past the budget a marked party holding nothing is refused, and a newcomer that takes its answers is admitted (${Math.round(b.view().heldBytes / MB)} MB)`);
+  for (const h of [...others, markedNew, fresh]) h.release();
+  // A client cut once still reads its answer whole, at the pace from its first byte.
+  const again = readHold(b, { id: "job:again", who: who(1) });
+  again.grow(29 * MB);
+  const good = fakeRes(100);
+  await sendJson(good, value, again.pace(base));
+  again.release();
+  ok(good.ended && !good.destroyed && good.got >= value.data.length, `control: a client cut once reads its answer whole on a good link (${good.writes} slices)`);
+  // A poll closed before its answer marks; a media range a player closes does not.
+  const nb = createReadBudget({ maxBytes: 512 * MB, now: () => clock });
+  const closeOne = async (opts) => {
+    const h = readHold(nb, { id: `job:c${Math.random()}`, who: ["ip:10.20.30.40"] });
+    h.grow(29 * MB);
+    const r = fakeRes(null);
+    setTimeout(() => r.destroy(), 50);
+    await sendJson(r, value, h.pace({ graceMs: 60_000, minBytesPerSecond: MB }, opts));
+    h.release();
+  };
+  await closeOne({ markOnClose: false });
+  ok(nb.view().slowKeys === 0, "control: a media range closed by its player marks nothing");
+  await closeOne();
+  ok(nb.view().slowKeys === 2 && nb.isSlow(["net:10.20.30.0/24"]), "a poll closed before its answer marks its address and /24");
+  clock += JOB_READ_SLOW_MARK_MS + 1;
+  ok(!nb.isSlow(["ip:10.20.30.40"]) && readHold(nb, { id: "job:later", who: ["ip:10.20.30.40"] }).pace(base).graceMs === 300, "the mark ends after 10 minutes and the grace comes back");
+}
+
 // ---- 7c. a poll that stops reading -----------------------------------------------
 // Before: a poll whose reader stopped taking the answer held its place in the
 // budget for as long as it stayed open, so one owner's unread polls of its own

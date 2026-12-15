@@ -43,7 +43,7 @@ const TMP = mkdtempSync(join(tmpdir(), "a402-mcp-tasks-"));
 process.env.REFUND_DB_DIR = TMP;
 
 const { mountMcp, TASK_PROGRESS_META } = await import("../src/mcp-http.js");
-const { PROGRESS_HEADER, progressMiddleware, reportProgress } = await import("../src/job-progress.js");
+const { PROGRESS_HEADER, progressMiddleware, reportProgress, reportHandlerStarted, admitJobRunStart } = await import("../src/job-progress.js");
 const {
   createTaskStore, clientDeclaresTasks, mcpTasksEnabled, detailedTask, createTaskResult,
   TASKS_EXTENSION, TASK_INVALID_PARAMS, TASK_MISSING_CAPABILITY, isTaskMethod, newTaskId,
@@ -115,6 +115,21 @@ async function stubLoopback({ def: d, params, signal, timeoutMs, progressKey, cr
   const rec = { slug: d.slug, params, signal, timeoutMs, aborted: false, progressKey, credentialHeader, runKey };
   calls.push(rec);
   const p = plan[d.slug] || { delayMs: 0, res: jsonRes(200, { ok: true, slug: d.slug }) };
+  // A plan with `route` answers as src/server.js's paid route does: the gate
+  // verifies the payment (`verifyMs`), then the job's admission
+  // (admitJobRunStart) is asked before the handler; refused, the route
+  // answers 503 with Retry-After and nothing runs or settles.
+  if (p.route) {
+    await new Promise((r) => setTimeout(r, p.route.verifyMs || 0));
+    const fakeReq = { headers: { [PROGRESS_HEADER]: progressKey } };
+    progressMiddleware()(fakeReq, {}, () => {});
+    if (!admitJobRunStart(fakeReq)) { p.route.refused++; return jsonRes(503, { error: "Too many large results are being prepared right now; nothing ran. Retry after 30 seconds.", tool: d.slug }, { "retry-after": "30" }); }
+    reportHandlerStarted(fakeReq);
+    p.route.upstream++;
+    await new Promise((r) => setTimeout(r, p.delayMs || 0));
+    p.route.settled++;
+    return p.res;
+  }
   // What the real paid route does with the progress key: the middleware finds
   // the task's sink and the handler reports its stages through it.
   if (p.progress) {
@@ -742,6 +757,48 @@ ok(ct.resultType === "task" && ct.result === undefined, "CreateTaskResult carrie
   const h2 = (await callComposite("v1-videos")).result;
   const got2 = await until(h2.taskId);
   ok(got2?.result?.status === "failed" && !/refund|settled/i.test(got2.result.statusMessage || "") && got2.result.error?.data?.charged === undefined, `control: an answer past the ceiling is refused, uncharged and nothing owed (${got2?.result?.status})`);
+}
+
+// ------------------------------------- 5d. connector tasks made together
+// Tasks made together are each checked while nothing is reserved; their
+// large-result reservations are taken when their routes start. Before, every
+// started run reserved, so a burst passed the budget (1929 MB for ten
+// v1-videos runs against 1024 MB). Now a run past the budget is refused 503
+// at its start, before its handler: it never reaches the upstream, settles
+// nothing and is owed nothing; the runs the budget holds run and are delivered.
+{
+  const C = await import("../src/job-result-ceiling.js");
+  const { listRefunds, refundLedgerFlush } = await import("../src/refund-ledger.js");
+  await waitUntil(() => C.jobResultReserved() === 0, { deadlineMs: 15_000, stepMs: 50 });
+  const want = C.jobResultHeapBytes("v1-videos", { q: "hello" });
+  const budget = C.JOB_LARGE_RESULT_BUDGET_DEFAULT_MB * 1048576;
+  const fits = Math.floor(budget / want);
+  // Every task is made while the first payments are still being verified,
+  // and no started run ends before the last one is admitted.
+  const route = { verifyMs: 400, refused: 0, upstream: 0, settled: 0 };
+  const tx = `0x${"7d".repeat(32)}`;
+  const settleOf = Buffer.from(JSON.stringify({ success: true, transaction: tx, network: "eip155:8453", payer: `0x${"9d".repeat(20)}` })).toString("base64");
+  plan = { "v1-videos": { route, delayMs: 2000, res: jsonRes(200, { ok: true, slug: "v1-videos" }, { "payment-response": settleOf }) } };
+  const N = fits + 3;
+  const handles = (await Promise.all(Array.from({ length: N }, () => callComposite("v1-videos")))).map((r) => r.result);
+  ok(handles.every((h) => h?.resultType === "task"), `${N} connector tasks made together are all made (${handles.map((h) => h?.resultType || "refused").join(",")})`);
+  const finals = [];
+  for (const h of handles) {
+    let g = null;
+    await waitUntil(async () => ((g = await rpc("tasks/get", { taskId: h.taskId, _meta: CLIENT_CAPS })).result?.status !== "working"), { deadlineMs: 30_000, stepMs: 50 });
+    finals.push(g?.result);
+  }
+  const textOf = (t) => t?.result?.content?.[0]?.text || "";
+  const refused = finals.filter((t) => /HTTP 503/.test(textOf(t)));
+  const delivered = finals.filter((t) => t?.status === "completed" && t.result?.structuredContent?.result?.ok === true);
+  ok(route.upstream === fits && route.refused === N - fits && delivered.length === fits && refused.length === N - fits, `only the runs the budget holds start (${route.upstream} started and delivered, ${route.refused} refused at their start, of ${N}; ${fits} fit)`);
+  ok(route.settled === fits, `nothing settles for a refused run (${route.settled} settled)`);
+  ok(refused.every((t) => !t.payment && t.result?.isError === true && /not charged/.test(textOf(t)) && /nothing ran/.test(textOf(t))), `a refused task says nothing ran and it was not charged (${textOf(refused[0]).slice(0, 140)})`);
+  await refundLedgerFlush();
+  ok(!listRefunds({ status: "all", limit: 500 }).some((r) => r.evidence === tx || r.tx === tx), "and the refund ledger books nothing for the burst");
+  await waitUntil(() => C.jobResultReserved() === 0, { deadlineMs: 15_000, stepMs: 50 });
+  ok(C.jobResultReserved() === 0, "control: the runs that started give their reservations back");
+  plan = {};
 }
 
 // ---------------------------------------------------------------- teardown

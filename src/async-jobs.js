@@ -376,7 +376,7 @@ export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store,
       if (rec.status === "completed" && !hold.grow(jsonBytesOf(rec.result), rec)) return busy();
       const doc = publicJob(rec, { basePath, profile: profileOfSlug(rec.slug) });
       if (doc.pollIntervalSeconds) res.set("Retry-After", String(doc.pollIntervalSeconds));
-      return await sendJson(res, doc, readPace);
+      return await sendJson(res, doc, hold.pace(readPace));
     } finally { hold.release(); }
   }
 

@@ -3103,7 +3103,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         // other task answer, and every answer to a 2025-era request, is a 200.
         // A large result is written in slices from the record (sendJson).
         res.status(modern && handled.error?.code === TASK_MISSING_CAPABILITY ? 400 : 200);
-        return await sendJson(res, handled);
+        return await sendJson(res, handled, hold.pace());
       } finally { hold.release(); }
     }
     // Skills (io.modelcontextprotocol/skills): skills/list and skills/get are
