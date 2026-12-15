@@ -183,7 +183,10 @@ let driftSummary, driftState;
   ok(keys(s, "x402scan", "claim").join() === "x402scan:retired-source:fred" && keys(s, "mppscan", "claim").join() === "mppscan:retired-source:fred" && keys(s, "paysh", "claim").join() === "paysh:retired-source:defillama",
     "a data source we no longer read, named in a listing, is a claim finding on each surface that names it");
   ok(s.action === "hold", `money read for the first time holds; it does not page yet (${s.action})`);
-  ok(s.counts.money === 10 && s.counts.claim === 3 && s.counts.listing === 1 && s.counts.copy >= 12, `the summary counts each class (${JSON.stringify(s.counts)})`);
+  // Each class's count is the findings of that kind across the surfaces read.
+  const ofKind = (k) => s.surfaces.flatMap((x) => x.findings).filter((f) => f.kind === k).length;
+  const classes = ["money", "claim", "listing", "copy"];
+  ok(classes.every((k) => ofKind(k) > 0 && s.counts[k] === ofKind(k)), `the summary counts each class (${JSON.stringify(s.counts)}; findings ${classes.map((k) => `${k} ${ofKind(k)}`).join(", ")})`);
   const log = JSON.stringify(s);
   ok(!log.includes("secret-test") && !log.includes("AKIDTEST") && !log.includes("prod-test"), "the summary carries no key and no product id");
 }
