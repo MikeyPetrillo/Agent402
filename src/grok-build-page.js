@@ -26,6 +26,7 @@ import { PLATFORM_INTEGRATIONS } from "./platform-integrations.js";
 import { articleDates } from "./page-dates.js";
 import { mcpInstallHints } from "./mcp-flagship.js";
 import { connectorWires } from "./connector-pay.js";
+import { getWalletHtml } from "./get-a-wallet.js";
 import { GROK_BUILD_MARK_NOTICE } from "./mark-notices.js";
 
 const PLATFORM = PLATFORM_INTEGRATIONS.find((p) => p.slug === "grok-build");
@@ -83,7 +84,7 @@ export function grokBuildPage(baseUrl, { wires = connectorWires() } = {}) {
       ${para("Put this in `.cursor/mcp.json` in a project, or in `~/.cursor/mcp.json` for every project. Grok Build keeps the `.cursor` folder: its desktop app and its terminal app both read the file, and its hosted cloud agents read the servers set in its web app instead. Nothing is installed and no key is set:")}
       ${codeBlock(grokBuildHostedJson(install.hostedUrl), { name: "the hosted connector entry", wrap: true })}
       ${para("With no wallet, `catalog.search`, `catalog.find`, `payment.info` and `server.describe` answer free, and `catalog.call` runs the pure-CPU tools free through proof-of-work, rate-limited.")}
-      ${wires.names.length ? para(`A wallet-only tool asks for its payment in the call over ${wires.phrase}; a call that carries no payment is never charged.`) : ""}
+      ${wires.names.length ? para(`A wallet-only tool asks for its payment in the call over ${wires.phrase}; a call sent without one gets that offer back in place of a result.`) : ""}
     </section>
 
     <section id="wallet" class="cu-sec">
@@ -91,6 +92,7 @@ export function grokBuildPage(baseUrl, { wires = connectorWires() } = {}) {
       ${para(`The agent402-mcp package runs on your machine and pays wallet-only tools in USDC over x402 from the key in \`AGENT_KEY\`. It is pinned to \`${pinned}\` and needs Node.js ${GROK_BUILD_PAGE_NODE_MAJOR} or later:`)}
       ${codeBlock(JSON.stringify(install.cursorNpmMcpJson, null, 2), { name: "the package entry", wrap: true })}
       ${para(install.walletWarning)}
+      <p class="cu-p">${getWalletHtml()}</p>
     </section>
 
     <section id="check" class="cu-sec">
