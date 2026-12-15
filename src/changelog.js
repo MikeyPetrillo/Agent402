@@ -130,6 +130,7 @@ const ENTRIES = [
       "API: Reads of large job results are shared fairly across networks, and a reader must keep taking its answer at a steady pace (at least 64 KiB/s after 30 seconds) or it is cut off; a reader cut off or dropping a poll loses that grace for 10 minutes, and a client cut off once still gets its result on a good link.",
       "API: Long jobs and connector tasks started together never reserve more result memory than the server allows; one past the limit is refused with Retry-After before it runs, and nothing is charged.",
       "API: A read of a job's large result reserves memory before it loads the record, a record is loaded once however many polls arrive, and a read is counted under the caller's address (plus a verified credits sign-in), never under a payer named in an unverified payment header.",
+      "API: A job read learns a record's size before it holds memory, so a status poll of a small or working job never waits on a neighbor's large read; task cancels, progress writes and repeated credits calls read only a job's state, never its result; and a record read that hangs is given up after 90 seconds with a 503 Retry-After.",
       "Agents: A stored connector task result stays readable by the previous build during a deploy.",
       "Operations: Dependencies: marked 18.4.2, posthog-node 6.10.0, jimp 2.3.1, railway 3.23.1, write-excel-file 4.1.17.",
     ],
@@ -205,7 +206,7 @@ const ENTRIES = [
       "Packages: agent402-client 0.15.2 returns a `BinaryAnswer` (content type, bytes, headers) from `call()` when a tool answers with something other than JSON, such as a QR image or speech audio; it was charged and then failed to parse. JSON answers are returned as before.",
       "Packages: The agent framework adapters (agent402-stream-tools 0.5.2, agent402-dev-kit-tools 0.4.2, agent402-structured-tools 0.5.2, agent402-runner-tools 0.4.2, and the Python agent402-structured-tools 0.3.1 and agent402-worker-functions 0.2.1) return a non-JSON answer as `{ contentType, encoding: \"base64\", data, size }`, or `{ contentType, text }` for text, instead of failing after the charge; they refuse a non-JSON answer over 96 MB.",
       "Packages: agent402-stream-tools, agent402-structured-tools, agent402-runner-tools, agent402-dev-kit-tools and the Python agent402-structured-tools and agent402-worker-functions read JSON answers under the 96 MB ceiling.",
-      "Packages: The framework adapters and agent402-model-provider read a busy server's retry hint under the same 96 MB ceiling as an answer, so a 503 body larger than that is refused, not read whole.",
+      "Packages: agent402-client, agent402-mcp, agent402-model-provider and the framework adapters, agent402-worker-functions for JavaScript and Python included, read a busy server's retry hint and a failed answer's body under the same 96 MB ceiling as an answer (agent402-client under its maxResponseBytes, 96 MB by default), so a larger 503 or error body is refused, not read whole.",
     ],
   },
   {

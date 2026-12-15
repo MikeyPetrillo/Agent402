@@ -56,6 +56,11 @@ API:
   record is loaded once however many polls arrive, and a read is counted under
   the caller's address (plus a verified credits sign-in), never under a payer
   named in an unverified payment header.
+- A job read learns a record's size before it holds memory, so a status poll of
+  a small or working job never waits on a neighbor's large read; task cancels,
+  progress writes and repeated credits calls read only a job's state, never its
+  result; and a record read that hangs is given up after 90 seconds with a 503
+  Retry-After.
 Agents:
 - A stored connector task result stays readable by the previous build during a
   deploy.
@@ -175,9 +180,11 @@ Packages:
 - agent402-stream-tools, agent402-structured-tools, agent402-runner-tools,
   agent402-dev-kit-tools and the Python agent402-structured-tools and
   agent402-worker-functions read JSON answers under the 96 MB ceiling.
-- The framework adapters and agent402-model-provider read a busy server's retry
-  hint under the same 96 MB ceiling as an answer, so a 503 body larger than
-  that is refused, not read whole.
+- agent402-client, agent402-mcp, agent402-model-provider and the framework
+  adapters, agent402-worker-functions for JavaScript and Python included, read
+  a busy server's retry hint and a failed answer's body under the same 96 MB
+  ceiling as an answer (agent402-client under its maxResponseBytes, 96 MB by
+  default), so a larger 503 or error body is refused, not read whole.
 
 ### 2026-12-15 (Referral answer bound)
 Payments:
