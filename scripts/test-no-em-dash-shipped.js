@@ -20,7 +20,9 @@ import { ROOT, packageDirs, shippedFiles } from "./lib/shipped-files.js";
 import { issueBodyTexts } from "./lib/issue-bodies.js";
 import * as changelogModule from "../src/changelog.js";
 import { renderedChangelogText } from "./lib/changelog-text.js";
-import { readChangelogMd } from "./lib/changelog-md.js"; // CHANGELOG.md and CHANGELOG-archive.md as one history
+import { readChangelogMd } from "./lib/changelog-md.js";
+import { proseHtml } from "../src/prose-html.js";
+import { esc } from "../src/ledger-chrome.js"; // CHANGELOG.md and CHANGELOG-archive.md as one history
 const { CHANGELOG_ENTRIES, changelogRss } = changelogModule;
 
 const EM_DASH = "—";
@@ -77,8 +79,13 @@ ok(hits.length === 0, `no shipped file carries an em dash${hits.length ? `:\n   
   // archive), so the page scan covers them (an entry whose switch is off is
   // not served; the item scan below still reads it).
   const page = renderedChangelogText(changelogModule, "https://example.test");
-  const shown = CHANGELOG_ENTRIES.filter((e) => typeof e.shownWhen !== "function" || e.shownWhen()).flatMap((e) => [e.title, ...e.items]);
-  ok(shown.length >= 100 && shown.every((t) => page.includes(t.split(/[&<>"']/)[0])), "control: every served entry string is on the rendered page");
+  const shownEntries = CHANGELOG_ENTRIES.filter((e) => typeof e.shownWhen !== "function" || e.shownWhen());
+  const shown = shownEntries.flatMap((e) => [e.title, ...e.items]);
+  // The page sets backtick spans and bare routes in code, so each string is
+  // looked for in the form the page's own renderers give it.
+  const rendered = shownEntries.flatMap((e) => [proseHtml(e.title, esc), ...e.items.map((i) => `<li>${changelogModule.changelogItemHtml(i)}</li>`)]);
+  const missing = rendered.filter((r) => !page.includes(r));
+  ok(shown.length >= 100 && missing.length === 0, `control: every served entry string is on the rendered page${missing.length ? ` (${missing.length} missing, first: ${missing[0].slice(0, 80)})` : ""}`);
 
   const bad = [
     ...lineHits("CHANGELOG.md", md),
