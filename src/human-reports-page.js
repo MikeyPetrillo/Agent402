@@ -107,7 +107,7 @@ export const REPORTS_CSS = `
   .trust span{display:inline-flex;gap:var(--sp-2);align-items:center;white-space:nowrap}
   .mon-offer{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--sp-3) var(--sp-4h);margin-top:var(--sp-4h);padding:var(--sp-3h) var(--sp-4h);border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card)}
   .mon-offer p{flex:1 1 380px;margin:0;font-size:var(--fs-md);line-height:1.5;color:var(--muted);text-wrap:balance}
-  .note-items{display:block;text-wrap:balance}.note-items>span{white-space:nowrap}${sepRowCss(".note-items", 8, { balance: true })}@media (max-width:600px){.note-items>span{display:block;white-space:normal;margin:0;padding-left:0}.note-items>span::before{content:none}}.mon-offer b{color:var(--ink);font-weight:600}.dot{width:5px;height:5px;border-radius:50%;background:var(--accent)}
+  .note-items{display:block;text-wrap:balance}.note-items>span{white-space:nowrap}${sepRowCss(".note-items", 8, { balance: true })}@media (max-width:600px){.note-items>span{display:block;white-space:normal;margin:0;padding-left:0}.note-items>span::before{content:none}.note-items>span>a.ml-tap{display:inline-flex;align-items:center;min-height:24px;padding-block:0;margin-block:0}}.mon-offer b{color:var(--ink);font-weight:600}.dot{width:5px;height:5px;border-radius:50%;background:var(--accent)}
   .report{background:var(--card);border:1px solid var(--hairline);border-radius:var(--radius);padding:var(--sp-6) var(--sp-7);margin-top:var(--sp-5)}
   .report h1{font-weight:800;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.02em;margin:0 0 var(--sp-1);color:var(--ink)}.report h2{font-weight:700;font-size:var(--fs-xl);letter-spacing:-.02em;margin:var(--sp-6) 0 var(--sp-2);color:var(--ink)}.report h3{font-weight:600;font-size:var(--fs-lg);margin:var(--sp-4h) 0 var(--sp-1);color:var(--ink)}
   .report p{color:var(--muted);margin:0 0 var(--sp-3h);line-height:1.65}.report a{word-break:break-word;color:var(--accent)}
@@ -338,7 +338,7 @@ ${R["token-brief"] ? `
     </div>
     <p class="note note-items"><span>One-time card charge</span><span>no subscription, no auto-renew</span><span>agents buy the same reports over x402 or MPP in USDC</span>${monitorSalesEnabled() ? '<span><a href="/monitors" style="color:var(--ink);">Monitors</a> re-run one on change</span>' : ""}</p>
     <p class="note">Free SEC filing pages, no card needed:</p>
-    <p class="note note-items" style="margin-top:var(--sp-1);"><span><a href="/reports/insider" style="color:var(--ink);">insider filings by ticker</a></span><span><a href="/reports/fund" style="color:var(--ink);">13F holdings by fund</a></span><span><a href="/reports/dossier" style="color:var(--ink);">company profiles by ticker</a></span></p>
+    <p class="note note-items" style="margin-top:var(--sp-1);"><span><a class="ml-tap" href="/reports/insider" style="color:var(--ink);">insider filings by ticker</a></span><span><a class="ml-tap" href="/reports/fund" style="color:var(--ink);">13F holdings by fund</a></span><span><a class="ml-tap" href="/reports/dossier" style="color:var(--ink);">company profiles by ticker</a></span></p>
   </section>
 </div>
 ${ledgerFooterCompact()}
