@@ -563,8 +563,11 @@ const cleanupExtra = cleanupListings.filter((l) => !/evil/.test(l.url));
 // ---- routes outside directories do not list -----------------------------------
 // The withheld set is generated from the tool kits by the rule the referral
 // copies and the AWS front door read (scripts/lib/outside-listing-clearance.js);
-// it is never typed. A listing of such a live route is removed like a retired
-// one, and nothing the run prints says why beyond "withdrawn".
+// it is never typed. A listing of such a live route that we submitted
+// (`source: "self-registered"`) is removed like a retired one; the index's own
+// imported copy of it (`source: "bazaar"`, or any other source) is kept. A
+// retired route's listing is removed from either source. Nothing the run
+// prints says why beyond "withdrawn".
 {
   const { spawnSync } = await import("node:child_process");
   const gen = spawnSync(process.execPath, [fileURLToPath(new URL("./gen-outside-listings.js", import.meta.url))], { encoding: "utf8", env: { ...process.env, FREE_MODE: "" } });
@@ -582,17 +585,24 @@ const cleanupExtra = cleanupListings.filter((l) => !/evil/.test(l.url));
     { id: "w2", url: "https://agent402.tools/api/search", protocol: "MPP", source: "self-registered", price_usd: 0.01 },
     { id: "c1", url: `https://agent402.tools/api/${cleared}`, protocol: "x402", source: "bazaar", price_usd: 0.01 },
     { id: "c2", url: `https://agent402.tools/api/${cleared}`, protocol: "MPP", source: "self-registered", price_usd: 0.01 },
+    { id: "rs", url: `https://agent402.tools/api/${retiredTool}`, protocol: "MPP", source: "self-registered", price_usd: 0.01 },
+    { id: "rb", url: `https://agent402.tools/api/${retiredTool}`, protocol: "x402", source: "bazaar", price_usd: 0.01 },
   ];
+  const ids = (a) => a.map((x) => x.id).sort().join(",");
   const plan = planRemovals(ls, liveRoutes({ endpoints: eps }), D, published, withheld);
-  ok(plan.withdrawn.map((x) => x.id).join(",") === "w1,w2" && !plan.retired.length && !plan.unlisted.length, `a live withheld route's listings are planned for removal, on both protocols (${plan.withdrawn.map((x) => x.id).join(",")})`);
-  ok(!plan.withdrawn.some((x) => x.id.startsWith("c")), "control: a cleared route of the same shape, live at the same price, stays");
+  ok(ids(plan.withdrawn) === "w2" && !plan.unlisted.length, `a live withheld route's listing we submitted is planned for removal (${ids(plan.withdrawn)})`);
+  ok(ids(plan.kept) === "w1", `the same route's listing the index imported from the Bazaar is kept (${ids(plan.kept)})`);
+  ok(ids(plan.retired) === "rb,rs", `a retired route's listing is removed whether we submitted it or the index imported it (${ids(plan.retired)})`);
+  ok(!plan.withdrawn.some((x) => x.id.startsWith("c")) && !plan.kept.some((x) => x.id.startsWith("c")), "control: a cleared route of the same shape, live at the same price, stays and is not counted");
   ok(planRemovals(ls, liveRoutes({ endpoints: eps }), D, published, new Set()).withdrawn.length === 0, "control: with nothing withheld, neither is removed");
-  ok(planDescriptionFixes([{ ...ls[0], description: STALE }], liveRoutes({ endpoints: eps }), D, new Set(["w1"])).length === 0, "a withdrawn listing is not described again");
+  const odd = planRemovals([{ ...ls[1], id: "u1", source: undefined }, { ...ls[1], id: "u2", source: "Self-Registered" }, { ...ls[1], id: "u3", source: "registry" }], liveRoutes({ endpoints: eps }), D, published, withheld);
+  ok(!odd.withdrawn.length && ids(odd.kept) === "u1,u2,u3", `a listing whose source is missing or any other value is kept, never withdrawn (${ids(odd.kept)})`);
+  ok(planDescriptionFixes([{ ...ls[1], description: STALE }], liveRoutes({ endpoints: eps }), D, new Set(["w2"])).length === 0, "a withdrawn listing is not described again");
 
   const s = await stubIndex({ endpoints: [...endpoints, ...eps], extra: ls });
   const r = await runSync(s.port, { INDEX402_REMOVE: "1" });
-  ok(r.code === 0 && !s.store.has("w1") && !s.store.has("w2") && s.store.has("c1") && s.store.has("c2"), `a run with INDEX402_REMOVE=1 removes the withheld route's listings and keeps the cleared one (${r.code}) ${r.err.trim().slice(0, 200)}`);
-  ok(/remove x402 https:\/\/agent402\.tools\/api\/search: withdrawn\n/.test(r.out) && /0 of routes no longer listed and 2 withdrawn to remove/.test(r.out), "its lines say withdrawn and count it");
+  ok(r.code === 0 && s.store.has("w1") && !s.store.has("w2") && s.store.has("c1") && s.store.has("c2") && !s.store.has("rs") && !s.store.has("rb"), `a run with INDEX402_REMOVE=1 removes the withheld route's submitted listing and both retired ones, and keeps the imported copy and the cleared route (${r.code}) ${r.err.trim().slice(0, 200)}`);
+  ok(/remove MPP https:\/\/agent402\.tools\/api\/search: withdrawn\n/.test(r.out) && !/remove x402 https:\/\/agent402\.tools\/api\/search/.test(r.out) && /and 1 withdrawn to remove \(1 imported by the index kept\)/.test(r.out), "its lines say withdrawn and count it, and count the kept copy");
   const said = (r.out + r.err).toLowerCase();
   ok(!/clear|terms|resale|licen|third.party|directory/.test(said), "nothing the run prints names why a route is withdrawn");
   await s.close();

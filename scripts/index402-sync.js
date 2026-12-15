@@ -20,8 +20,10 @@
 //    is never removed, only named. A listing of a live route that outside
 //    directories do not list (scripts/outside-listings.json, generated from
 //    the tool kits by the rule the other outside listings read: node
-//    scripts/gen-outside-listings.js --write) is removed the same way, and its
-//    line says only "withdrawn". Removal is a plan unless INDEX402_REMOVE=1
+//    scripts/gen-outside-listings.js --write) is removed the same way when we
+//    submitted it (`source: "self-registered"`), and its line says only
+//    "withdrawn"; the same listing imported by the index (any other source)
+//    is kept and only counted. Removal is a plan unless INDEX402_REMOVE=1
 //    (the workflow's `remove` input): a run without it prints what it would
 //    remove, so the first removal is always read as a dry run first. More
 //    than INDEX402_REMOVE_MAX (default 100) removals in one run removes
@@ -168,13 +170,18 @@ function toolSegmentOf(path) {
   return tool && tool[1] !== "skill" ? { kind: "tool", seg: tool[1] } : null;
 }
 
-/** Which listings on our host to remove: a retired route's (it answers 410),
- *  a published tool route's that the live catalog no longer lists, and a live
- *  route's whose slug outside directories do not list (`withheld`). Any other
- *  live path, an MCP tool listing and any path outside the tool routes are
- *  never removed. */
+/** The index's mark on a listing we submitted ourselves; every other source
+ *  (`bazaar`, or one the index adds later) is a copy it imported. */
+export const SUBMITTED_SOURCE = "self-registered";
+
+/** Which listings on our host to remove: a retired route's (it answers 410)
+ *  and a published tool route's that the live catalog no longer lists, from
+ *  any source, and a live route's whose slug outside directories do not list
+ *  (`withheld`) only when we submitted the listing; the index's imported copy
+ *  of such a route is `kept`. Any other live path, an MCP tool listing and any
+ *  path outside the tool routes are never removed. */
 export function planRemovals(listings, live, domain, published = publishedSegments(), withheld = withheldSlugs()) {
-  const retired = [], unlisted = [], withdrawn = [];
+  const retired = [], unlisted = [], withdrawn = [], kept = [];
   for (const l of listings) {
     let u;
     try { u = new URL(l.url); } catch { continue; }
@@ -182,7 +189,7 @@ export function planRemovals(listings, live, domain, published = publishedSegmen
     const path = u.pathname;
     const e = live.get(path) || live.get(path.replace(/\/+$/, ""));
     if (e) {
-      if (typeof e.slug === "string" && withheld.has(e.slug)) withdrawn.push({ id: l.id, url: l.url, protocol: l.protocol, slug: e.slug });
+      if (typeof e.slug === "string" && withheld.has(e.slug)) (l.source === SUBMITTED_SOURCE ? withdrawn : kept).push({ id: l.id, url: l.url, protocol: l.protocol, slug: e.slug });
       continue;
     }
     const gone = retiredEntryFor(path);
@@ -190,7 +197,7 @@ export function planRemovals(listings, live, domain, published = publishedSegmen
     const t = toolSegmentOf(path);
     if (t && (t.kind === "pack" ? published.packs : published.tools).has(t.seg)) unlisted.push({ id: l.id, url: l.url, protocol: l.protocol, slug: t.seg });
   }
-  return { retired, unlisted, withdrawn };
+  return { retired, unlisted, withdrawn, kept };
 }
 
 /** A description that states how many chains it is paid on. */
@@ -336,12 +343,12 @@ async function main() {
   }
   const { updates, unknown } = planUpdates(listings, prices, domain, quotedPaths(pricing));
   const live = liveRoutes(pricing);
-  const { retired, unlisted, withdrawn } = planRemovals(listings, live, domain);
+  const { retired, unlisted, withdrawn, kept } = planRemovals(listings, live, domain);
   const removals = [...retired, ...unlisted, ...withdrawn];
   const removing = new Set(removals.map((r) => r.id));
   const fixes = planDescriptionFixes(listings, live, domain, removing);
   console.log(`${listings.length} listings read, ${prices.size} live prices, ${updates.length} to correct, ${unknown.length} priced listing(s) on routes we no longer sell`);
-  console.log(`${retired.length} listing(s) of retired routes, ${unlisted.length} of routes no longer listed and ${withdrawn.length} withdrawn to remove; ${fixes.length} description(s) to correct`);
+  console.log(`${retired.length} listing(s) of retired routes, ${unlisted.length} of routes no longer listed and ${withdrawn.length} withdrawn to remove (${kept.length} imported by the index kept); ${fixes.length} description(s) to correct`);
   for (const l of unknown) if (!removing.has(l.id)) console.log(`  not sold: ${plain(l.protocol)} ${plain(l.url)} (listed $${plain(l.price_usd)})`);
 
   let failed = 0, unavailable = 0;
