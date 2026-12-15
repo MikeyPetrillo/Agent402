@@ -994,7 +994,8 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     ["src/async-jobs.js", [2, "the job notice scoped to x402 with the settle-first sentence, and the unfinished-run summary, which says a paid and settled call is recorded as owed and only otherwise that nothing was charged"]],
     ["src/cdn-sync-window.js", [1, "a refusal before every gate that carries the push exception itself"]],
     ["src/paid-answer-contract.js", [1, `${POLICY}: the answer contract's rule names each rail (x402 scoped to a stablecoin), the Tempo push exception (and Lightning's while it is on) and the settle-first sentence`]],
-    ["src/challenge-life.js", [1, "a card or Tempo pull challenge refused before the run: nothing ran"]],
+    ["src/challenge-life.js", [2, "a card or Tempo pull challenge, or a Tempo pull transaction, refused before the run: nothing ran"]],
+    ["src/rail-validity.js", [1, "a Solana or Algorand payment that expires before its run and settlement, refused before the run: nothing ran"]],
     ["src/avm-validity.js", [1, "an Algorand payment refused before the run for its validity window"]],
     ["src/evm-validity.js", [1, "an EVM authorization refused before the run for its validity window"]],
     ["src/inflight-cover.js", [6, "the cover admission's refusals before the handler (src/inflight-cover.js), for payments taken after the handler"]],
@@ -1057,7 +1058,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     "src/avm-validity.js": "edaedc34a4d5",
     "src/cdn-sync-window.js": "3a140c7b17d4",
     "src/paid-answer-contract.js": "b764004046f0",
-    "src/challenge-life.js": "49662e5b39dd",
+    "src/challenge-life.js": "6ccbfa3f2e1a",
     "src/conformance.js": "16f4212b1d19",
     "src/credits-account.js": "6d9e5be31612",
     "src/credits.js": "28c9ea17a39c",
@@ -1097,6 +1098,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     "src/stripe-unconfirmed-readback.js": "0d1626729a57",
     "src/svm-facilitator-split.js": "3afac15f3c3a",
     "src/svm-funding-refusal.js": "c00679c3beff",
+    "src/rail-validity.js": "81e605cfdaed",
     "src/svm-layout-refusal.js": "3b7cebfee586",
     "src/tempo-buyer.js": "1407c610e202",
     "src/tools/attest-kit.js": "243d4273ba49",
@@ -1162,7 +1164,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
   ok(wrong.length === 0, `no served module types a "not charged" claim outside the kept list${wrong.length ? ` - ${wrong.join(" || ")}` : ""}`);
   // The sentence is printed where it is true: the direct dispatchers mark a
   // route call, every in-process executor marks its step.
-  ok(/runAsRouteCall\(\(\) => tool\.handler\(input, req\)\)/.test(serverSource() || "") && /runAsRouteCall\(\(\) => entry\.def\.handler\(params, callReq\)\)/.test(read("src/mcp-http.js") || ""),
+  ok(/const runHandler = \(\) => withRunWindowCeiling\(req, \(\) => tool\.handler\(input, req\)\);/.test(serverSource() || "") && (serverSource().match(/runAsRouteCall\(runRoute\)/g) || []).length === 2 && /runAsRouteCall\(\(\) => entry\.def\.handler\(params, callReq\)\)/.test(read("src/mcp-http.js") || ""),
      "the HTTP tool route and the hosted connector run the handler as a route call");
   const steps = [["src/tools/decide-kit.js", /runAsStep\(\(\) => Promise\.resolve\(def\.handler\(toolParams\)\)\)/], ["src/tools/decide-kit.js", /runAsStep\(\(\) => router\.handler\(/], ["src/tools/route-execute.js", /runAsStep\(\(\) => def\.handler\(params\)\)/], ["src/tools/skill-runner.js", /runAsStep\(\(\) => handler\(input\)\)/], ["src/tools/bundle-kit.js", /runAsStep\(\(\) => legTool\(slug\)\.handler\(input, ctx\)\)/]];
   for (const [rel, re] of steps) ok(re.test(read(rel) || ""), `${rel} runs its step marked (${re.source.slice(0, 40)})`);

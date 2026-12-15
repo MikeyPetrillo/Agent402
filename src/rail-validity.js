@@ -119,7 +119,7 @@ export function railValidityBody(slug, life) {
     retry: "fresh-payment",
     paymentRemainingSeconds: remaining,
     requiredSeconds: life.requiredSeconds,
-    hint: `${what}: about ${remaining} s remain, and ${slug} settles only after its work, which needs about ${life.requiredSeconds} s. It would expire before it could settle, so nothing ran and nothing was charged. ${fix}`,
+    hint: `${what}: about ${remaining} s remain, and ${slug} is settled after its work, which needs about ${life.requiredSeconds} s. It would expire before it could settle, so nothing ran and nothing was charged. ${fix}`,
   };
 }
 
