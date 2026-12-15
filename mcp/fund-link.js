@@ -19,6 +19,8 @@
 // signature, nothing else. Kept: nothing (the link is returned to the
 // caller and not written anywhere).
 
+import { jsonOf } from "./discovery.js";
+
 /** The networks the service makes a link for, by CAIP-2 id. */
 export const FUND_NETWORKS = Object.freeze({ "eip155:8453": "base", "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp": "solana" });
 export const FUND_CAIP_BY_NETWORK = Object.freeze(Object.fromEntries(Object.entries(FUND_NETWORKS).map(([caip, n]) => [n, caip])));
@@ -71,7 +73,7 @@ export function isFundChallengeFor({ message, origin, network, address, now = Da
 
 async function postJson(url, body, fetchImpl, signal) {
   const r = await fetchImpl(url, { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(body), signal, redirect: "error" });
-  const j = await r.json().catch(() => null);
+  const j = await jsonOf(r).catch(() => null);
   return { status: r.status, body: j };
 }
 

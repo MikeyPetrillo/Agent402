@@ -13,6 +13,8 @@
 // The anonymous install id (./install-id.js) rides only on the two seller
 // lookups, and only to the default service's exact origin.
 
+import { jsonOf } from "./discovery.js";
+
 const DEFAULT_ORIGIN = "https://agent402.tools";
 export const KNOWN_VERDICTS = Object.freeze(["high", "medium"]);
 const VERDICT_WORDS = new Set(["high", "medium", "low", "not-enough-data"]);
@@ -23,7 +25,7 @@ async function readJson(fetchImpl, url, { headers = {}, timeoutMs }) {
   try {
     const r = await fetchImpl(url, { headers: { accept: "application/json", ...headers }, signal: ctl.signal, redirect: "error" });
     let body = null;
-    try { body = await r.json(); } catch { body = null; }
+    try { body = await jsonOf(r); } catch { body = null; }
     return { status: r.status, body };
   } catch { return { status: 0, body: null }; } finally { clearTimeout(t); }
 }
