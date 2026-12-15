@@ -188,6 +188,9 @@ Packages:
   and agent402-structured-tools in JavaScript and in Python included, read a
   402, a busy server's retry hint and a failed answer under the same 96 MB
   ceiling as an answer, so a larger body is cut or refused, not read whole.
+- agent402-mcp: pay.fetch marks a seller's answer cut at its 1 MB cap as
+  truncated, with the size the seller declared, on every status, a 401
+  included.
 
 ### 2026-12-15 (Referral answer bound)
 Payments:
@@ -379,9 +382,10 @@ API:
   other answer, a redirect included, gives its hold back to the channel. A
   call that fails releases its hold, as before.
 Payments:
-- A session call whose process stalled before its hold was written is charged
-  once, never served free; a hold given back by the sweep is credited once even
-  when its record cannot be removed.
+- A session call whose process stalled before its hold was written runs nothing
+  and is not charged. A session give-back is credited once and a refused one is
+  booked owed once, even when its record cannot be removed, and a call that was
+  served is never booked owed.
 
 ### 2026-12-15 (Site layout)
 Site:

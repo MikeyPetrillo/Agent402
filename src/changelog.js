@@ -207,6 +207,7 @@ const ENTRIES = [
       "Packages: The agent framework adapters (agent402-stream-tools 0.5.2, agent402-dev-kit-tools 0.4.2, agent402-structured-tools 0.5.2, agent402-runner-tools 0.4.2, and the Python agent402-structured-tools 0.3.1 and agent402-worker-functions 0.2.1) return a non-JSON answer as `{ contentType, encoding: \"base64\", data, size }`, or `{ contentType, text }` for text, instead of failing after the charge; they refuse a non-JSON answer over 96 MB.",
       "Packages: agent402-stream-tools, agent402-structured-tools, agent402-runner-tools, agent402-dev-kit-tools and the Python agent402-structured-tools and agent402-worker-functions read JSON answers under the 96 MB ceiling.",
       "Packages: agent402-mcp's pay.fetch reads a seller's answer, its 402 included, only up to its 1 MB answer cap, and agent402-client, agent402-mcp, agent402-model-provider and the framework adapters, agent402-worker-functions and agent402-structured-tools in JavaScript and in Python included, read a 402, a busy server's retry hint and a failed answer under the same 96 MB ceiling as an answer, so a larger body is cut or refused, not read whole.",
+      "Packages: agent402-mcp: pay.fetch marks a seller's answer cut at its 1 MB cap as truncated, with the size the seller declared, on every status, a 401 included.",
     ],
   },
   {
@@ -342,7 +343,7 @@ const ENTRIES = [
       "API: A payment whose signed nonce is not in its scheme's form (32 bytes of hex for EIP-3009, a decimal integer for Permit2) is refused before it is verified, with nothing charged.",
       "API: A sponsored Permit2 approval is checked against the payment it rides with (owner, spender, token, amount, deadline, nonce and chain) before its gas is sponsored.",
       "API: Credits calls are charged on the same answers an x402 payment settles on: any successful answer. An MPP session call is charged only on a 200: any other answer, a redirect included, gives its hold back to the channel. A call that fails releases its hold, as before.",
-      "Payments: A session call whose process stalled before its hold was written is charged once, never served free; a hold given back by the sweep is credited once even when its record cannot be removed.",
+      "Payments: A session call whose process stalled before its hold was written runs nothing and is not charged. A session give-back is credited once and a refused one is booked owed once, even when its record cannot be removed, and a call that was served is never booked owed.",
     ],
   },
   {
