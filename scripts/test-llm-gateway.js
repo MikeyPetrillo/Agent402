@@ -1848,6 +1848,24 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
     K.setRetiringClockForTest(null);
   }
   ok(!K.modelCostRows().some(([p]) => Object.hasOwn(RETIRING_MODELS, p) && !K.retirementPending(RETIRING_MODELS[p])), "no cost row prices a retiring id (a scheduled one keeps its row until its date)");
+  // gemini-4-argon retired 2026-12-15: its served-as-itself rows (flex and
+  // reasoning efforts) left with the date, and a caller naming it, bare or
+  // with a routing variant, is served by gemini-4-neon in the same shape.
+  {
+    const ARGON = "google/gemini-4-argon", NEON = "google/gemini-4-neon";
+    const e = RETIRING_MODELS[ARGON];
+    ok(e && e.until === "2026-12-15" && e.use === NEON && !("asItself" in e), "gemini-4-argon's entry carries no asItself rows after its date");
+    K.setRetiringClockForTest(() => Date.parse("2026-12-15T00:00:00Z"));
+    try {
+      ok(!K.flexModelIds().includes(ARGON) && !K.flexEligible(ARGON) && K.reasoningProfile(ARGON)?.prefix !== ARGON, "from its date argon is neither a flex id nor a reasoning row of its own");
+      for (const slug of ["v1-chat-pro", "v1-chat-premium", "v1-chat-metered"]) {
+        for (const asked of [ARGON, `${ARGON}:nitro`, "gemini-4-argon"]) {
+          const v = validateRequest({ model: asked, messages: msg1(), max_tokens: 16 }, slug, { clamp: false });
+          ok(v.model.split(":")[0] === NEON && String(v.__substitutedFrom || "").includes("gemini-4-argon"), `${slug}: ${asked} is served as ${v.model}, the requested id named for the reply`);
+        }
+      }
+    } finally { K.setRetiringClockForTest(null); }
+  }
   // OpenAI's 2027-01-14 shutdown of gpt-4o, gpt-4o-mini, gpt-4.1, gpt-4.1-mini:
   // served as themselves until the day, then by the scheduled successor.
   {
@@ -2314,7 +2332,7 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
     ok(pro.model === "openai/gpt-6.1-terra" && tierAllows("v1-chat-pro", "openai/gpt-6.1-terra"), "pro, no model: gpt-6.1-terra, which pro also lists by name");
     // luna and terra list no sampling knobs: a default call carrying one is
     // served by the tier's compat default, which takes it; a named call is not moved.
-    for (const [slug, compat] of [["v1-chat", "google/gemini-3.5-flash-lite"], ["v1-chat-pro", "google/gemini-3.6-flash"]]) {
+    for (const [slug, compat] of [["v1-chat", "google/gemini-3.5-flash-lite"], ["v1-chat-pro", "google/gemini-3.8-flash"]]) {
       const t = validateRequest({ messages: m1, max_tokens: 64, temperature: 0.2 }, slug), tp = validateRequest({ messages: m1, max_tokens: 64, top_p: 0.5 }, slug);
       ok(TIERS[slug].defaultModelCompat === compat && t.model === compat && t.temperature === 0.2 && tp.model === compat && tierAllows(slug, compat), `${slug}, no model, temperature or top_p: served by ${compat} with the knob`);
       let tk = null; try { tk = validateRequest({ messages: m1, max_tokens: 64, top_k: 40 }, slug).model; } catch (e) { tk = e.message; }
@@ -2323,6 +2341,30 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
     }
     ok(validateRequest({ model: "openai/gpt-6.1-terra", messages: m1, max_tokens: 64, temperature: 0.2 }, "v1-chat-pro").model === "openai/gpt-6.1-terra", "a call naming terra with temperature is served terra, as before");
     ok(K.noUpstreamSampling("gpt-6-luna") && K.noUpstreamSampling("openai/o3") && !K.noUpstreamSampling("openai/gpt-4o-mini") && !K.noUpstreamSampling("google/gemini-3.6-flash"), "noUpstreamSampling reads the OpenAI reasoning families only");
+  }
+  // gemini-3.6-flash (upstream expiration date 2027-01-28) left the pro list:
+  // keepOn keeps it admitted, as itself with its flex and effort rows, on pro
+  // and metered until the day, and gemini-3.8-flash serves it from the day.
+  // No default (the pro compat default, the Gemini wire's pro default) is it.
+  {
+    const OLD = "google/gemini-3.6-flash", NEW = "google/gemini-3.8-flash";
+    const homes = (id) => Object.keys(TIERS).filter((s) => tierAllows(s, id)).join(",");
+    const { GEMINI_DEFAULT_MODEL_BY_TIER } = await import("../src/tools/llm-gemini-kit.js");
+    ok(!TIERS["v1-chat-pro"].prefixes.includes(OLD) && TIERS["v1-chat-pro"].defaultModelCompat === NEW && TIERS["v1-chat-pro"].defaultsElsewhere.includes(NEW) && GEMINI_DEFAULT_MODEL_BY_TIER["v1-chat-pro"] === NEW, "gemini-3.6-flash left the pro list; pro's compat default and the Gemini wire's pro default are gemini-3.8-flash");
+    ok(!Object.values(TIERS).some((t) => [t.defaultModel, t.defaultModelCompat, ...(t.defaultsElsewhere || [])].includes(OLD)) && !Object.values(GEMINI_DEFAULT_MODEL_BY_TIER).includes(OLD), "no tier default names gemini-3.6-flash");
+    K.setRetiringClockForTest(() => Date.parse("2027-01-27T23:59:59Z"));
+    try {
+      const v = validateRequest({ model: OLD, messages: m1, max_tokens: 64 }, "v1-chat-pro");
+      ok(homes(OLD) === "v1-chat-pro,v1-chat-metered" && v.model === OLD && v.__substitutedFrom === undefined && K.flexEligible(OLD) && K.reasoningProfile(OLD)?.efforts?.includes("minimal"), "the day before: gemini-3.6-flash is served as itself on pro and metered, with its flex and minimal-effort rows");
+    } finally { K.setRetiringClockForTest(null); }
+    K.setRetiringClockForTest(() => Date.parse("2027-01-28T00:00:00Z"));
+    try {
+      for (const slug of ["v1-chat-pro", "v1-chat-metered"]) {
+        const v = validateRequest({ model: OLD, messages: m1, max_tokens: 64 }, slug);
+        ok(v.model === NEW && v.__substitutedFrom === OLD, `${slug}: from 2027-01-28 gemini-3.6-flash is served by gemini-3.8-flash, the swap named`);
+      }
+      ok(!K.flexModelIds().includes(OLD) && K.flexEligible(NEW), "its flex row leaves with the date; gemini-3.8-flash keeps its own");
+    } finally { K.setRetiringClockForTest(null); }
   }
   // gpt-4o, gpt-4o-mini, gpt-4.1 and gpt-4.1-mini left the tier lists; keepOn
   // keeps each admitted, as itself, on exactly the tiers that admitted it.
@@ -2573,6 +2615,7 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
   try {
     ok(!tierAllows("v1-chat-nano", NEW) && !advertisedPrefixes("v1-chat-nano").includes(NEW), "without its own row (only google/ answers it): nano neither admits nor advertises 3.5");
     ok(tierAllows("v1-chat-nano", OLD) && tierAllows("v1-chat", NEW), "control: 3.1 on nano and 3.5 on base are unchanged without the row");
+    ok([":nitro", ":floor"].every((sfx) => !tierAllows("v1-chat-nano", `${NEW}${sfx}`) && tierAllows("v1-chat-nano", `${OLD}${sfx}`)), "without its row: 3.5:nitro and :floor stay out of nano too (control: 3.1 with the same suffixes is admitted)");
   } finally { setUpstreamCostsForTest(full); }
   ok(onNano(), "the row back: nano admits 3.5 again");
 }
@@ -2596,8 +2639,15 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
     ok(!tierAllows("v1-chat-premium", NEW) && !advertisedPrefixes("v1-chat-premium").includes(NEW) && !modelsList().data.some((m) => m.id === NEW), "without its row (only openai/ answers it): premium neither admits nor advertises gpt-6.3-astra");
     ok(!tierAllows("v1-chat-premium", PRO), "...nor its -pro variant");
     ok(tierAllows("v1-chat-premium", OLD) && tierAllows("v1-chat-premium", `${OLD}-pro`) && advertisedPrefixes("v1-chat-premium").includes(OLD), "control: 6.2-astra and its -pro stay admitted and advertised");
+    // A routing suffix is stripped before the gate reads the id, so no suffix
+    // walks past the switch; the ungated 6.2-astra keeps every suffix.
+    for (const sfx of [":nitro", ":floor", ":exacto", ":NITRO"]) {
+      ok(!tierAllows("v1-chat-premium", `${NEW}${sfx}`) && !tierAllows("v1-chat-premium", `${PRO}${sfx}`), `without its row: gpt-6.3-astra${sfx} (and -pro${sfx}) is not admitted on premium`);
+      ok(tierAllows("v1-chat-premium", `${OLD}${sfx}`), `control: 6.2-astra${sfx} stays admitted on premium`);
+    }
     setUpstreamCostsForTest({ ...full, models: [...full.models.filter(([p]) => p !== NEW && p !== PRO), [NEW, ROWV]] });
     ok(on(), "with its row: premium admits and advertises gpt-6.3-astra");
+    ok([":nitro", ":floor"].every((sfx) => tierAllows("v1-chat-premium", `${NEW}${sfx}`)), "control: with its row, gpt-6.3-astra:nitro and :floor are admitted");
     ok(!tierAllows("v1-chat-premium", PRO), "...and the -pro variant stays out until a row of its own exact id");
     setUpstreamCostsForTest({ ...full, models: [...full.models.filter(([p]) => p !== NEW && p !== PRO), [NEW, ROWV], [PRO, ROWV]] });
     ok(tierAllows("v1-chat-premium", PRO), "control: with its own row the -pro variant is admitted");

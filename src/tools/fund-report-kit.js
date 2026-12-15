@@ -22,11 +22,11 @@ import { get13fHoldings, resolveManager } from "./edgar-kit.js";
 import { testSeamOn } from "../test-seams.js";
 import { notChargedHere } from "../not-charged.js";
 
-import { reportSynthModel, REPORT_SYNTH_MODELS } from "../report-synth-model.js";
+import { reportSynthModel, REPORT_SYNTH_MODELS, REPORT_GROUND_MODEL } from "../report-synth-model.js";
 import { pushAll } from "../spread-safe.js";
 function safeUser(req) { try { return req ? upstreamUserId(req) : undefined; } catch { return undefined; } }
 
-const GROUND = "google/gemini-3.6-flash"; // grounded web search + read. gemini-3.6-flash since 2026-09-23 (2.5-flash expires upstream 2026-10-20); it reasons by default, so the search call passes reasoning:low - measured: default spent 460 of 600 tokens thinking, low returned the full cited answer at the same cost.
+const GROUND = REPORT_GROUND_MODEL; // grounded web search + read (src/report-synth-model.js); it reasons by default, so the search call passes reasoning:low - measured on gemini-3.6-flash: default spent 460 of 600 tokens thinking, low returned the full cited answer at the same cost.
 
 // synthMaxTokens carries at least 3.5 output tokens per target word
 // (scripts/test-report-synthesis.js): holdings tables and figures run near 3,

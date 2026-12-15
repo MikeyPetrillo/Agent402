@@ -58,7 +58,7 @@ export const GEMINI_PATH_BY_TIER = {
 export const GEMINI_DEFAULT_MODEL_BY_TIER = Object.freeze({
   "v1-chat-nano": "google/gemini-3.1-flash-lite",
   "v1-chat": "google/gemini-3.5-flash-lite",
-  "v1-chat-pro": "google/gemini-3.6-flash",
+  "v1-chat-pro": "google/gemini-3.8-flash",
   "v1-chat-premium": "google/gemini-3.1-pro-preview",
   "v1-chat-metered": "google/gemini-3.5-flash-lite",
 });

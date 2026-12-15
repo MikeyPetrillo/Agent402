@@ -28,7 +28,7 @@ import { densifyCitations } from "../report-citations.js";
 // account provider-blocked (matches every gateway tier). Never throws.
 function safeUser(req) { try { return req ? upstreamUserId(req) : undefined; } catch { return undefined; } }
 
-import { reportSynthModel, REPORT_SYNTH_MODELS } from "../report-synth-model.js";
+import { reportSynthModel, REPORT_SYNTH_MODELS, REPORT_GROUND_MODEL } from "../report-synth-model.js";
 
 const RERANK_URL = "https://openrouter.ai/api/v1/rerank";
 
@@ -36,7 +36,7 @@ const RERANK_URL = "https://openrouter.ai/api/v1/rerank";
 // table; claude reasoning table) so they can't silently die untested.
 const M = {
   plan: "google/gemini-3.1-flash-lite",  // cheap planner (2.5-flash-lite expires upstream 2026-10-20)
-  ground: "google/gemini-3.6-flash",     // grounded search + read; reasons by default, so the call passes reasoning:low
+  ground: REPORT_GROUND_MODEL,           // grounded search + read (src/report-synth-model.js); reasons by default, so the call passes reasoning:low
   synthStd: "anthropic/claude-sonnet-5", // circuit-breaker downgrade only (see below)
   // Synthesis on ALL tiers: the shared report model, decided per call by the
   // private table's row for it (src/report-synth-model.js).

@@ -42,7 +42,7 @@ Current mappings include `anthropic/claude-sonnet-4` and `anthropic/claude-sonne
 
 `openai/gpt-5` and `openai/o3` are served by `openai/gpt-6.1-sol`, `openai/gpt-5-mini` by `openai/gpt-6.1-terra` and `openai/gpt-5-nano` by `openai/gpt-6-luna`, the successors OpenAI names, and `openai/gpt-5-pro` and `openai/o3-pro` by `openai/gpt-6.1-sol-pro`, the pro mode of OpenAI's named successor.
 
-From 2026-12-15 a call naming `google/gemini-4-argon` is served by `google/gemini-4-neon`. From 2027-01-14 a call naming `openai/gpt-4o` is served by `openai/gpt-6.1-terra`, one naming `openai/gpt-4.1` by `openai/gpt-6.1-sol`, and one naming `openai/gpt-4o-mini` or `openai/gpt-4.1-mini` by `openai/gpt-6-luna`. From 2027-01-22 a call naming `anthropic/claude-opus-4.5` is served by `anthropic/claude-opus-5.5`.
+From 2026-12-15 a call naming `google/gemini-4-argon` is served by `google/gemini-4-neon`. From 2027-01-14 a call naming `openai/gpt-4o` is served by `openai/gpt-6.1-terra`, one naming `openai/gpt-4.1` by `openai/gpt-6.1-sol`, and one naming `openai/gpt-4o-mini` or `openai/gpt-4.1-mini` by `openai/gpt-6-luna`. From 2027-01-22 a call naming `anthropic/claude-opus-4.5` is served by `anthropic/claude-opus-5.5`. From 2027-01-28 a call naming `google/gemini-3.6-flash` is served by `google/gemini-3.8-flash`.
 
 ## Upstream service tiers
 
