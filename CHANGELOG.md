@@ -9,6 +9,18 @@ Older releases, v2.11.0 and earlier, are in
 
 ## v2.28.5 - 2026-12-14
 
+### 2026-12-14 (Gateway model changes)
+Gateway:
+- `gemini-4-argon` is now served by `gemini-4-neon`.
+- From 2027-01-28 a call naming `gemini-3.6-flash` is served by
+  `gemini-3.8-flash`, and the answer names the swap. The pro tier's
+  compatibility default and the Gemini wire's pro default are now
+  `gemini-3.8-flash`.
+Packages:
+- agent402-model-provider 0.9.4 picks `gpt-6-luna` after `claude-haiku-4.5` when
+  the gateway's metered default does not fit, in place of `gpt-4.1-mini` and
+  `gpt-4o-mini`, which shut down 2027-01-14.
+
 ### 2026-12-14 (Copy accuracy)
 Site:
 - /terms says the paying wallet's address is screened against U.S. sanctions
@@ -500,7 +512,7 @@ Packages:
 - agent402-mcp 0.23.5 keeps a confirmed spend record when the server is killed
   before the record is written: it is flushed to a journal beside the spend
   file first, counted by every read and folded in once.
-- agent402-mcp 0.23.5 and agent402-model-provider 0.9.3 take over a stale
+- agent402-mcp 0.23.5 and agent402-model-provider 0.9.4 take over a stale
   spend lock through a claim on that one lock, so two servers never both take
   it, and a lock caught mid-creation keeps its holder.
 - agent402-mcp 0.23.5 refuses paid calls when a spend file it kept goes

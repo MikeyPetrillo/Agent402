@@ -104,6 +104,15 @@ const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
     date: "2026-12-14",
+    title: "Gateway model changes",
+    items: [
+      "Gateway: `gemini-4-argon` is now served by `gemini-4-neon`.",
+      "Gateway: From 2027-01-28 a call naming `gemini-3.6-flash` is served by `gemini-3.8-flash`, and the answer names the swap. The pro tier's compatibility default and the Gemini wire's pro default are now `gemini-3.8-flash`.",
+      "Packages: agent402-model-provider 0.9.4 picks `gpt-6-luna` after `claude-haiku-4.5` when the gateway's metered default does not fit, in place of `gpt-4.1-mini` and `gpt-4o-mini`, which shut down 2027-01-14.",
+    ],
+  },
+  {
+    date: "2026-12-14",
     title: "Copy accuracy",
     items: [
       "Site: /terms says the paying wallet's address is screened against U.S. sanctions lists on each crypto rail whose payment names one, and the refund terms say a repayment to a wallet address is screened before it is sent.",
@@ -452,7 +461,7 @@ const ENTRIES = [
     title: "Spend records that survive a crash",
     items: [
       "Packages: agent402-mcp 0.23.5 keeps a confirmed spend record when the server is killed before the record is written: it is flushed to a journal beside the spend file first, counted by every read and folded in once.",
-      "Packages: agent402-mcp 0.23.5 and agent402-model-provider 0.9.3 take over a stale spend lock through a claim on that one lock, so two servers never both take it, and a lock caught mid-creation keeps its holder.",
+      "Packages: agent402-mcp 0.23.5 and agent402-model-provider 0.9.4 take over a stale spend lock through a claim on that one lock, so two servers never both take it, and a lock caught mid-creation keeps its holder.",
       "Packages: agent402-mcp 0.23.5 refuses paid calls when a spend file it kept goes missing, instead of counting from zero, and says which mark file to delete to start again on purpose.",
     ],
   },
