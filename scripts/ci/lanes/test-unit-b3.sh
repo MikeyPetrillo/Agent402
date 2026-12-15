@@ -29,6 +29,8 @@ t node scripts/test-no-key-on-command-line.js
 t node scripts/test-weather-page.js
 # /tempo and /alerts read their switches, /pricing, /start and /how-to-pay name the many-calls ways and the wallet prices only while on, prices from the catalog (boots FREE_MODE)
 t node scripts/test-buyer-path-pages.js
+# The blog posts that read a switch are listed, fed, in the sitemap and served only while it is on (boots FREE_MODE)
+t node scripts/test-blog-switched-posts.js
 # Explainers, guides, /crawler, /contribute and /markets keep to a prose word budget under their count before the trim (boots FREE_MODE)
 t node scripts/test-explainer-page-words.js
 # Every tool category is a CATEGORIES key (breadcrumb + category page), decide included (offline + booted)

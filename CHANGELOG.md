@@ -9,6 +9,18 @@ Older releases, v2.11.0 and earlier, are in
 
 ## Unreleased
 
+### 2026-12-15 (Blog: paying by card in Claude)
+Site:
+- On a server with `CREDITS_SALES=on` and `MCP_OAUTH=on`, the blog has a post
+  on paying per call by card inside Claude through /mcp/credits; with either
+  off it is not listed or served.
+
+### 2026-12-15 (Blog: weather and many calls)
+Site:
+- On a server that offers MPP sessions and sells credits, the blog has a post
+  on the weather tools and on paying for many calls with one payment;
+  otherwise it is not listed or served.
+
 ### 2026-12-14 (Alerts page and buyer paths)
 Site:
 - /alerts lists the alert tools this server sells (a tool's price changing, a

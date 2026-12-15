@@ -23,7 +23,7 @@ import { X402_STATS_PATH } from "./x402-stats-page.js";
 import { guideSlugs } from "./guides.js";
 import { skillSlugs, SKILL_PACKS, PACK_PRICES, PACK_PRICE_RANGE, skillPackOfToolSlug, packPriceUnit } from "./skills.js";
 import { tierBaseOf } from "./tier-canonical.js";
-import { BLOG_POSTS } from "./blog.js";
+import { blogPosts } from "./blog.js";
 import { integrationSlugs } from "./integration-pages.js";
 import { listedPlatformIntegrations } from "./platform-integrations.js";
 import { awsPresence, awsBillSentence, AWS_BILL_HEADING } from "./aws-presence.js";
@@ -437,7 +437,7 @@ function pageUrls(baseUrl, catalog) {
     { loc: `${baseUrl}/docs/adapters`, priority: "0.8" },
     { loc: `${baseUrl}/docs/scripts`, priority: "0.8" },
     { loc: `${baseUrl}/docs/webhooks`, priority: "0.7" },
-    ...BLOG_POSTS.map((p) => ({ loc: `${baseUrl}/blog/${p.slug}`, priority: "0.7" })),
+    ...blogPosts().map((p) => ({ loc: `${baseUrl}/blog/${p.slug}`, priority: "0.7" })),
     { loc: `${baseUrl}/proof`, priority: "0.7" },
     ...machineUrls(baseUrl),
     { loc: `${baseUrl}/pay-per-call-api`, priority: "0.9" },

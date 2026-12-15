@@ -138,6 +138,7 @@ const DEM_LICENCE_LINE = "Produced using Copernicus WorldDEM-30 (c) DLR e.V. 201
 // GeoNames (CC BY 4.0, geonames.org: "give credit to GeoNames"), the place
 // data behind Open-Meteo's geocoding API (open-meteo.com/en/docs/geocoding-api).
 export const GEONAMES_ATTRIBUTION = "Place data from GeoNames (CC BY 4.0).";
+export const GEONAMES_SITE_URL = "https://www.geonames.org/";
 // Nager.Date (holiday lists, src/tools/holiday-source.js): served under a
 // sponsorship held for this service, which its terms require for commercial
 // use (https://nagerholidays.com/legal/termsofservice; the v3 and v4 APIs share them);

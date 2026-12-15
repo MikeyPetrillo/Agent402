@@ -10,6 +10,16 @@ import { stockDataEnabled } from "./tools/stock-provider.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 import { articleDates } from "./page-dates.js";
 import { AGENT402_MCP_VERSION } from "./mcp-flagship.js";
+import { CLAUDE_NAME_NOTICE } from "./mark-notices.js";
+import { creditsConnectorOn, creditsSalesEnabled } from "./credits-sales.js";
+import { mppSessionOfferPublic } from "./mpp-sessions.js";
+import { ATTRIBUTIONS, OPEN_METEO_SITE_URL, CC_BY_4_URL, GEONAMES_SITE_URL } from "./data-attribution.js";
+
+// A data credit as HTML: the source and licence names link their pages.
+const creditHtml = (sentence) => esc(sentence)
+  .replace("Open-Meteo.com", `<a href="${OPEN_METEO_SITE_URL}" rel="noopener">Open-Meteo.com</a>`)
+  .replace("GeoNames", `<a href="${GEONAMES_SITE_URL}" rel="noopener">GeoNames</a>`)
+  .replaceAll("CC BY 4.0", `<a href="${CC_BY_4_URL}" rel="noopener">CC BY 4.0</a>`);
 export const BLOG_POSTS = [
   {
     slug: "pay-per-call-tools-on-arc",
@@ -337,14 +347,59 @@ export const BLOG_POSTS = [
 
 <p>All adapters and the MCP package are open source and published on npm. Check the <a href="${REPO_URL}">GitHub repo</a> for the latest versions.</p>`,
   },
+  // A post about a switched feature carries shownWhen: while it reads false the
+  // post is left out of the blog list, the feed and the sitemap, and its page
+  // answers as an unknown post (blogPosts()). Its body is read per request.
+  {
+    slug: "pay-per-call-by-card-in-claude",
+    // Offers credits and the connector sign-in: both switches (src/credits-sales.js).
+    shownWhen: creditsConnectorOn,
+    metaDescription: "An agent no longer needs a crypto wallet to pay for a live page or today's rates.",
+    date: "2026-12-15",
+    title: "Pay per call by card, inside Claude",
+    excerpt: "An agent no longer needs a crypto wallet to pay for a live page or today's rates.",
+    get body() {
+      return `<p>An agent no longer needs a crypto wallet to pay for a live page or today's rates.</p>
+
+<p>Add <code>https://agent402.tools/mcp/credits</code> as a custom connector in Claude. Claude opens our sign-in page: enter your email, type the code we send, then choose your credits balance (or buy one by card) and a daily cap. From then on, most of our paid tools are paid from that balance at list price, one call at a time, and the free tools stay free.</p>
+
+<p>A call is debited only when it answers 200. A refused or failed call costs nothing, and the daily cap is yours to set.</p>
+
+<p>Start at <a href="/credits">agent402.tools/credits</a>, or follow Pay by card on <a href="/start">/start</a>.</p>
+
+<p><small>${esc(CLAUDE_NAME_NOTICE)}</small></p>`;
+    },
+  },
+  {
+    slug: "weather-for-agents-and-many-calls",
+    // The session sentence needs the public MPP session offer, and the /pricing
+    // sentence names prepaid credits, so both are read.
+    shownWhen: () => !!mppSessionOfferPublic() && creditsSalesEnabled(),
+    metaDescription: "An agent rarely needs \"the temperature\". It needs to know which of its sites are forecast to see frost, heavy rain or high gusts this week.",
+    date: "2026-12-15",
+    title: "Weather for agents, and one payment for many calls",
+    excerpt: "An agent rarely needs \"the temperature\". It needs to know which of its sites are forecast to see frost, heavy rain or high gusts this week. The weather risk brief reads the week ahead for many sites in one call, scores each one and ranks them. Current conditions anywhere are one call too, from our API or the hosted MCP connector.",
+    get body() {
+      return `<p>An agent rarely needs "the temperature". It needs to know which of its sites are forecast to see frost, heavy rain or high gusts this week. The weather risk brief reads the week ahead for many sites in one call, scores each one and ranks them. Current conditions anywhere are one call too, from our API or the hosted MCP connector.</p>
+
+<p>If your agent checks the weather every few minutes, paying one signature per call is the wrong shape. One payment can cover many calls: an MPP session on Tempo takes one deposit and a signed voucher per call, counted only when the call answers 200. <a href="/pricing">/pricing</a> lists each way that is on, from sessions to prepaid credits.</p>
+
+<p>Start at <a href="/weather">agent402.tools/weather</a>.</p>
+
+<p><small>${creditHtml(ATTRIBUTIONS["open-meteo-copernicus-geonames"])}</small></p>`;
+    },
+  },
 ];
+
+/** The posts this server lists: every post whose switch, if it has one, is on. */
+export const blogPosts = () => BLOG_POSTS.filter((p) => !p.shownWhen || p.shownWhen());
 
 export const BLOG_FEED_PATH = "/blog.xml";
 /** The blog as an RSS 2.0 feed: one item per post, newest first, each linking
  *  its own page, dated by the date the post prints. */
 export function blogRss(baseUrl) {
   const xmlEsc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  const items = BLOG_POSTS.slice().sort((a, b) => b.date.localeCompare(a.date)).map((p) =>
+  const items = blogPosts().sort((a, b) => b.date.localeCompare(a.date)).map((p) =>
     `  <item>
     <title>${xmlEsc(p.title)}</title>
     <link>${baseUrl}/blog/${xmlEsc(p.slug)}</link>
@@ -378,7 +433,7 @@ export function blogIndex(baseUrl) {
     description: pageDesc,
     url: canonical,
     isPartOf: { "@id": `${baseUrl}/#website` },
-    blogPost: BLOG_POSTS.map((p) => ({
+    blogPost: blogPosts().map((p) => ({
       "@type": "BlogPosting",
       headline: p.title,
       ...articleDates(`/blog/${p.slug}`, { published: p.date }),
@@ -388,7 +443,7 @@ export function blogIndex(baseUrl) {
     })),
   };
 
-  const cards = BLOG_POSTS.slice()
+  const cards = blogPosts()
     .sort((a, b) => b.date.localeCompare(a.date))
     .map((p) => `
       <a href="/blog/${esc(p.slug)}" class="blog-card ml-card">
@@ -434,7 +489,7 @@ ${ledgerFooterCompact()}`;
 }
 
 export function blogPost(baseUrl, slug) {
-  const post = BLOG_POSTS.find((p) => p.slug === slug);
+  const post = blogPosts().find((p) => p.slug === slug);
   if (!post) return null;
 
   const canonical = `${baseUrl}/blog/${post.slug}`;

@@ -11,7 +11,7 @@ import { awsListingNamed } from "./aws-presence.js";
 import { starterOffered } from "./credits-starter.js";
 import { cashcatAcceptOn } from "./cashcat-accept.js";
 import { jobNotifyEnabled } from "./job-notify.js";
-import { mppSessionsConfigured } from "./mpp-sessions.js";
+import { mppSessionsConfigured, mppSessionOfferPublic } from "./mpp-sessions.js";
 import { judgeLongOffered } from "./tools/judge-kit.js";
 import { offerSigningEnabled } from "./offer-signing.js";
 import { svmStructureMode } from "./svm-structure-check.js";
@@ -102,6 +102,22 @@ const WEBHOOK_PER_WALLET = priceWebhookMaxPerRegistrant();
 // The Onramp link route is registered only while its own key is set (server.js).
 const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
+  {
+    date: "2026-12-15",
+    title: "Blog: paying by card in Claude",
+    shownWhen: creditsConnectorOn,
+    items: [
+      "Site: On a server with `CREDITS_SALES=on` and `MCP_OAUTH=on`, the blog has a post on paying per call by card inside Claude through /mcp/credits; with either off it is not listed or served.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Blog: weather and many calls",
+    shownWhen: () => !!mppSessionOfferPublic() && creditsSalesEnabled(),
+    items: [
+      "Site: On a server that offers MPP sessions and sells credits, the blog has a post on the weather tools and on paying for many calls with one payment; otherwise it is not listed or served.",
+    ],
+  },
   {
     date: "2026-12-14",
     title: "Alerts page and buyer paths",
