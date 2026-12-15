@@ -27,6 +27,21 @@ Packages:
   `--clients=grok-build`, `cursor` still works for it, and the entry stays in
   `~/.cursor/mcp.json`, which Grok Build reads.
 
+### 2026-12-15 (Job results and replays)
+API:
+- Job result reads hold one copy per job, keep each caller to a share of the
+  read budget, and cut off a reader that stops taking its answer; a credits
+  job's result file sends only the bytes a range asks for.
+- A long job reserves memory for its result only once its payment is verified.
+- A replayed large answer is never served from an earlier uncharged copy after
+  a restart.
+Agents:
+- A stored connector task result stays readable by the previous build during a
+  deploy.
+Operations:
+- Dependencies: marked 18.4.2, posthog-node 6.10.0, jimp 2.3.1, railway
+  3.23.1, write-excel-file 4.1.17.
+
 ### 2026-12-15 (Report answers marked AI-generated)
 Reports:
 - Every /v1 report product's JSON answer carries `aiGenerated: true` beside the
@@ -47,20 +62,32 @@ Reports:
 ### 2026-12-15 (Page speed)
 Site:
 - On a server that sets `CF_WEB_ANALYTICS_TOKEN`, pages load the CDN's
-  cookieless page-speed beacon for visitors outside the EU, the EEA, the UK and
-  Switzerland, never on a private-link page, and /privacy describes it. Unset,
-  no page loads it and no page's content security policy names its hosts.
+  cookieless page-speed beacon for visitors outside the EU, the EEA, the UK
+  and Switzerland, never on a private-link page; /privacy describes it, and
+  /trust lists it. Unset, no page loads it and no page's content security
+  policy names its hosts.
+Privacy:
+- The analytics choice and its "No thanks" now show wherever the page-speed
+  beacon runs; after a "No thanks" the page sends Cloudflare nothing more, and
+  the beacon never runs in a European time zone or on an address with a query
+  string.
 
 ### 2026-12-15 (Reply watch keeps less)
 Operations:
 - On a server that sets `X_REPLY_WATCH=on`, the reply watch keeps no reply text
   or author, and prunes its records every hour.
+Privacy:
+- On a server that sets `X_REPLY_WATCH=on`, the reply watch keeps a reply's
+  post id for at most two days.
 
 ### 2026-12-15 (MCP listings pass)
 Operations:
-- The scheduled purchase that keeps the hosted connector's MCP tool listings in
-  the discovery listing runs twice a day, so a listing no longer leaves it
-  between passes.
+- The scheduled purchase that keeps the hosted connector's MCP tool listings
+  in the discovery listing runs twice a day, so a listing that leaves it is
+  bought back at the next pass, within half a day.
+- The Bazaar keep-alive now refreshes the memory write tools, feedback and the
+  plus and mid router tiers: each buy undoes its own effect in the same run,
+  and verdicts from our own wallets count in no feedback tally.
 
 ### 2026-12-15 (Gateway model changes)
 Gateway:
@@ -79,9 +106,9 @@ Site:
 - /terms says the paying wallet's address is screened against U.S. sanctions
   lists on each crypto rail whose payment names one, and the refund terms say a
   repayment to a wallet address is screened before it is sent.
-- Pages, /llms.txt, /openapi.json and the conformance and refund terms documents
-  say a call is charged, debited or counted only on a successful answer, the
-  rule every rail keeps.
+- Pages, /llms.txt, /openapi.json and the conformance and refund terms
+  documents say a call is charged, debited or counted only on a successful
+  answer, apart from a call paid before it runs.
 - The weather and sun times cards on /tools say they show a fixed example, with
   its place and time, and the weather card links Open-Meteo and its license.
 Tools:
@@ -138,15 +165,15 @@ API:
   offered a card it did not list now list it, and no 402 offers a card on a
   route that buys from an outside seller, which the card gate refuses.
 
-### 2026-12-15 (Lightning price in the API document; on a server with Lightning payments on)
+### 2026-12-15 (Lightning price in the API document; on a server that sets `MPP_LIGHTNING=on`)
 API:
-- On a server with Lightning payments on, `/openapi.json` states a fixed-price
-  route's Lightning offer with `amount: null` and the route's dollar price in
-  `amountUsd`, and names the method in the route's `protocols`: the 402's
-  invoice is that price in whole sats at the BTC/USD rate when it is issued,
-  rounded up. The offer used to read the dollar price as whole sats, `"0"` on
-  most routes. The flat chat routes priced by model, whose 402 already offered
-  Lightning, now list it too.
+- On a server that sets `MPP_LIGHTNING=on`, `/openapi.json` states a
+  fixed-price route's Lightning offer with `amount: null` and the route's
+  dollar price in `amountUsd`, and names the method in the route's
+  `protocols`: the 402's invoice is that price in whole sats at the BTC/USD
+  rate when it is issued, rounded up. The offer used to read the dollar price
+  as whole sats, `"0"` on most routes. The flat chat routes priced by model,
+  whose 402 already offered Lightning, now list it too.
 
 ### 2026-12-15 (Refused payments say why; the router tries the next seller)
 API:
@@ -168,13 +195,14 @@ Operations:
   runs. Every facilitator's `/supported` is read again every 10 minutes (at
   most six reads an hour each, longer waits after a failed read). A configured
   network one of them lists rejoins every 402, `/.well-known/x402`,
-  `/api/pricing` and `/openapi.json` with no restart, and an offered network
-  none of them confirms leaves them, so no 402 offers a network nothing can
-  settle. A round in which no facilitator answers changes nothing.
-  `/api/gateway-status` reports it as `railWatch` (ok, dropped, unread or
-  off); `X402_RAIL_WATCH_MS` sets the interval (`off` turns it off) and
-  `X402_RAIL_WATCH_MAX_READS_PER_HOUR` the hourly bound.
-  A network the configuration does not list is never added.
+  `/api/pricing` and `/openapi.json` with no restart unless this process
+  cannot take it back (then it stays out until a restart and `railWatch` reads
+  dropped), and an offered network none of them confirms leaves them, so no
+  402 offers a network nothing can settle. A round in which no facilitator
+  answers changes nothing. `/api/gateway-status` reports it as `railWatch`
+  (ok, dropped, unread or off); `X402_RAIL_WATCH_MS` sets the interval (`off`
+  turns it off) and `X402_RAIL_WATCH_MAX_READS_PER_HOUR` the hourly bound. A
+  network the configuration does not list is never added.
 - The daily paid check reads the networks the server configures from
   `/api/rails`: a chain leg whose network was removed from the configuration
   reports a skip instead of a failure, and its funding is no longer read.
@@ -232,8 +260,8 @@ Site:
 - A social card image opened directly in a browser shows its own fonts.
 - The revenue chart shows every chain name as plain text.
 Security:
-- Every token, signature and secret check compares digests of both values, so
-  its time says nothing about either length.
+- Every token, signature and secret check on this server compares digests of
+  both values, so its time says nothing about either length.
 
 ### 2026-12-15 (First-call allowance per address block)
 API:
@@ -293,10 +321,10 @@ Packages:
 
 ### 2026-12-15 (Payment and batch checks)
 API:
-- A batch checks every input against its tool's own input rules before any
-  input runs, and starts no further input once one fails. Tools that mint a
-  one-time link, or whose effect outlives the answer (the testnet faucet
-  included), are not batched.
+- On a server that sets `BATCH_JOBS=on`, a batch checks every input against
+  its tool's own input rules before any input runs, and starts no further
+  input once one fails. Tools that mint a one-time link, or whose effect
+  outlives the answer (the testnet faucet included), are not batched.
 - A settle whose answer does not show whether the transfer was sent (an error
   page, a dropped connection, a server error with no settle answer) is
   answered `settlement-unconfirmed` for an EIP-3009 payment on the EVM
@@ -322,9 +350,9 @@ Site:
   figure as one-line items, and its Retired networks row opens to each retired
   network's own row, always below the live rails.
 - Cards are one component: every set of cards on the site sits in one shared
-  grid (one column on a phone, two from 640px, three from 1200px) with one card
-  surface, and a last card alone on its row takes the row. Every button and
-  toggle uses the two shared button styles.
+  grid (one column on a phone, and more from 640px and from 1200px by what the
+  cards hold) with one card surface, and a last card alone on its row takes
+  the row. Every button and toggle uses the two shared button styles.
 - Prose holds one reading measure in one unit, so a lead, a paragraph and a
   list in one column end on the same edge, and a line no longer ends on a short
   function word ("a", "the", "of") where the next word could start it.
@@ -360,12 +388,12 @@ Operations:
 
 ### 2026-12-15 (Failure answers arrive whole)
 API:
-- A failed call reaches you with our own JSON answer and headers: a 502 or
-  504 is sent as a 503 that carries `originalStatus` (502 or 504) and the
-  `X-Agent402-Original-Status` header, so the error fields, a charged
-  failure's transaction and refund status link, and the payment receipt
-  arrive intact. A job's failed run records the same 503, and agent402-client
-  rebuilds it so.
+- A failed call reaches you with our own JSON answer and headers: a 502 or 504
+  on a request that comes through the CDN is sent as a 503 that carries
+  `originalStatus` (502 or 504) and the `X-Agent402-Original-Status` header,
+  so the error fields, a charged failure's transaction and refund status link,
+  and the payment receipt arrive intact. A job's failed run records the same
+  503, and agent402-client rebuilds it so.
 
 ### 2026-12-15 (Clearer page text)
 Site:
@@ -381,8 +409,9 @@ Tools:
   list price times the inputs, 10% off each input when a call holds 10 or more
   inputs (a few tools are always batched at list price), quoted in the 402
   before anything runs. The answer is whole: every input's answer in input
-  order, or one error naming the inputs that failed, with no partial answer.
-  For tools with one fixed price that answer JSON.
+  order, or one error (naming the refused inputs when the inputs are the
+  cause), with no partial answer. For tools with one fixed price that answer
+  JSON.
 
 ### 2026-12-15 (Form inbox webhooks; on a server that sets `FORM_INBOX=on`)
 Tools:
@@ -424,16 +453,17 @@ Tools:
   integer-looking text it reads the column types with one more query inside
   the call's query budget, and keeps them per query text for 6 hours. A type
   read that fails or runs out of time answers 503 with Retry-After and reason
-  `column_types_unread`, and is not charged, so integers never come back as
-  text in place of numbers; a WITH query, a query nested two levels deep or a
-  spent query budget serves the rows as sent with `columnTypesRead` false.
+  `column_types_unread`, and is not charged (a payment final before the call
+  is booked as owed), so integers never come back as text in place of
+  numbers; a WITH query, a query with a subquery or a spent query budget
+  serves the rows as sent with `columnTypesRead` false.
 - onchain-sql-lean-v2 now returns typed columns too: it reads the column types
   with the same one type read, and costs $0.030 a call (was $0.015).
 
 ### 2026-12-15 (Listing cards match the live offer)
 API:
 - Each `/api/pricing` endpoint row whose 402 offers the `upto` accept carries
-  `upto: true`; every other route offers `exact` only.
+  `upto: true`; every other route offers no `upto` accept.
 - A scheduled check reads every discovery listing of our routes against the
   live offer. When a listing names an amount, network, asset or scheme its
   route no longer offers, the check pays for one call to that route, so the
@@ -462,9 +492,9 @@ Operations:
 - A weekly read-only check compares what outside graders and directories
   publish about our listing with the last week's reading, and pages on a new
   warning or failure or a lower score.
-- A weekly read-only check compares the x402 and MPP specifications and SDK
-  releases with the versions we pin and state, and pages on a new release,
-  extension or scheme.
+- A weekly read-only check compares the x402 specification and the x402 and
+  MPP SDK releases with the versions we pin and state, and pages on a new
+  release, extension or scheme.
 
 ### 2026-12-15 (Payment options led by the wallet's network)
 Payments:
@@ -477,11 +507,12 @@ Payments:
 
 ### 2026-12-15 (Index removals proven by the origin)
 Index:
-- /crawler and /marketplace say that a request to remove an origin from the
-  index, move it to a slower cycle or stop buying from it is acted on only
-  with proof from the origin itself: an email from an address at the listed
-  domain, or a note we name in our reply, served on the origin. An issue on
-  our repository no longer asks for a removal.
+- /crawler says that a request to remove an origin from the index, move it to
+  a slower cycle or stop buying from it is acted on only with proof from the
+  origin itself: an email from an address at the listed domain, or a note we
+  name in our reply, served on the origin, and /marketplace says the same of a
+  request to withdraw a listing. An issue on our repository no longer asks for
+  a removal.
 
 ### 2026-12-15 (Replay guard's earlier key names)
 Payments:
@@ -493,8 +524,7 @@ Payments:
 ### 2026-12-15 (UK company register fixes; on a server that sets `COMPANIES_HOUSE_API_KEY`)
 Tools:
 - `uk-company-officers` lists current officers unless asked for resigned ones
-  too, and a person with significant control the register protects is answered
-  with its statement in place of a name.
+  too.
 
 ### 2026-12-15 (Card path and source tags; on a server with credits on sale)
 Credits:
@@ -621,8 +651,9 @@ Tools:
   with no model call, listed and never rewritten.
 - `fund-report` and `fund-report-max` list a web page once however its address
   is written and keep any one site from filling their source list.
-- `memory-recall` weights rare words above common ones in a namespace and leaves
-  out a note that shares no word (or form of a word) with the query.
+- With the built-in embedder, `memory-recall` weights rare words above common
+  ones in a namespace and leaves out a note that shares no word (or form of a
+  word) with the query.
 - `summarize` (model-backed) says how much of a long text or page it read, from
   its start, in `summarizedChars` beside `inputChars`.
 - The research reports cite each paragraph and list item on its own and state
@@ -649,8 +680,8 @@ Tools:
 ### 2026-12-15 (Research sources by sub-question)
 Tools:
 - `research-pro` and `research-max` rank each search's sources against its own
-  sub-question and take turns across the sub-questions, so every sub-question
-  keeps sources in the report; a server that sets
+  sub-question and take turns across the sub-questions, so a sub-question with
+  sources of its own keeps them in the report; a server that sets
   `RESEARCH_SUBQUESTION_RERANK=off` ranks every source against the question.
 
 ### 2026-12-15 (Judgment retry times, a private config folder)
@@ -730,10 +761,10 @@ Tools:
 Tools:
 - On a server that sets `TYPESAFE_API_KEY` and prices Jev's long context in
   its cost table, `judge-long-context` (POST /v1/judge/long-context) judges a
-  state of up to 1,000,000 characters in one call with Jev's long context,
-  priced per request: an upto payment signs a ceiling from the body and is
-  charged the input tokens the model bills, an exact payment pays an estimate
-  from the body's token count, and /v1/judge is unchanged.
+  state of up to 1,000,000 characters and 262,144 tokens in one call with
+  Jev's long context, priced per request: an upto payment signs a ceiling from
+  the body and is charged the input tokens the model bills, an exact payment
+  pays an estimate from the body's token count, and /v1/judge is unchanged.
 
 ### 2026-12-15 (Seller records checked against sellers' own documents)
 Index:
@@ -755,11 +786,12 @@ Operations:
   printed, one paid call with each payment client the docs name with its
   signed receipt verified, and catalog search on the docs' example tasks.
 
-### 2026-12-15 (CASHCAT on every flat route; on a server that sets `ROBINHOOD_CASHCAT_ACCEPT=on`)
+### 2026-12-15 (CASHCAT on more flat routes; on a server that sets `ROBINHOOD_CASHCAT_ACCEPT=on`)
 Payments:
 - On a server that sets `ROBINHOOD_CASHCAT_ACCEPT=on`, the CASHCAT accept is
-  offered on every flat route, beside the Lightning entry; it was left off
-  most routes' 402s for the listing's room.
+  offered on every flat route that can take it (priced at or above its gas
+  floor, not identity-bound, and with no effect that outlives the answer); it
+  was left off most routes' 402s for the listing's room.
 
 ### 2026-12-15 (Job results, answer freshness, install line)
 API:
@@ -777,12 +809,13 @@ API:
   applied: false, appliedBy }` in its answer, since the answer's search takes
   no date filter; search and search-news apply it.
 Payments:
-- The Base payment channel is offered on every route it applies
-  to; it was left off most routes' 402s for the listing's room. A 402 past
-  16 payment options gives up the Base channel first, while Base's exact and
-  upto accepts stay. `/api/gateway-status` adds `acceptsWithheld` (none or
-  withheld): a payment option switched on and left off a route reads
-  withheld, and the boot log names it.
+- On a server that lists Base in `X402_BATCH_SETTLEMENT_NETWORKS`, the Base
+  payment channel is offered on every route it applies to; it was left off
+  most routes' 402s for the listing's room. A 402 past 16 payment options
+  gives up the Base channel first, while Base's exact and upto accepts stay.
+  `/api/gateway-status` adds `acceptsWithheld` (none or withheld): a payment
+  option switched on and left off a route reads withheld, and the boot log
+  names it.
 Operations:
 - `JOB_LARGE_RESULT_BUDGET_MB` (default 1024) bounds the memory those large
   results take in one process: each run reserves three times what its own
@@ -831,9 +864,8 @@ Site:
   the model gateway, each linked to its guide.
 - /start names the npm server's Solana key, `SOLANA_AGENT_KEY`, while the 402
   offers Solana.
-- /memory redirects to the guide to durable memory for agents, and the signed
-  receipts guide shows the `agent402-receipt-verify` commands that check a
-  receipt offline.
+- The signed receipts guide shows the `agent402-receipt-verify` commands that
+  check a receipt offline.
 Agents:
 - The featured tools in /llms.txt and in the connector's server.describe start
   with the weather (current conditions and the many-site risk brief), and
@@ -841,8 +873,7 @@ Agents:
   and the spend statement.
 Docs:
 - A wiki Weather page covers the weather tools, and the wiki home lists the
-  per-chain, Lightning, sessions, credits, card, model provider and audit
-  report pages.
+  per-chain, sessions, credits, card, model provider and audit report pages.
 
 ### 2026-12-15 (Pay over Tempo)
 Site:
@@ -904,10 +935,11 @@ Tools:
 - `browser-session` and `attest` finish within the time a paid call has left,
   and an attestation that could not be written in that time is not started.
 Reports:
-- Every report run now ends by one deadline, its route's published run time
-  or the payment's remaining validity, whichever is sooner, so a run that
-  cannot finish in time stops before its next model step and is not charged.
-  Ticker pack and the LinkedIn article now publish up to 4 minutes.
+- Every report run now ends by one deadline, its route's published run time or
+  the payment's remaining validity, whichever is sooner, so a run that cannot
+  finish in time stops before its next model step and is not charged, unless
+  it was paid before it ran, when it is booked as owed. Ticker pack and the
+  LinkedIn article now publish up to 4 minutes.
 Gateway:
 - A streamed model answer that reaches this server's time limit now ends with
   a `stream_time_limit` frame and is never charged for the part it did not

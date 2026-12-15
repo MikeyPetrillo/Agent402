@@ -114,6 +114,17 @@ const ENTRIES = [
   },
   {
     date: "2026-12-15",
+    title: "Job results and replays",
+    items: [
+      "API: Job result reads hold one copy per job, keep each caller to a share of the read budget, and cut off a reader that stops taking its answer; a credits job's result file sends only the bytes a range asks for.",
+      "API: A long job reserves memory for its result only once its payment is verified.",
+      "API: A replayed large answer is never served from an earlier uncharged copy after a restart.",
+      "Agents: A stored connector task result stays readable by the previous build during a deploy.",
+      "Operations: Dependencies: marked 18.4.2, posthog-node 6.10.0, jimp 2.3.1, railway 3.23.1, write-excel-file 4.1.17.",
+    ],
+  },
+  {
+    date: "2026-12-15",
     title: "Report answers marked AI-generated",
     items: [
       "Reports: Every /v1 report product's JSON answer carries `aiGenerated: true` beside the `X-AI-Generated` header. The provider wire routes (chat, Messages, Responses, Gemini, embeddings, rerank, images, audio, video and the judgment wires) keep the body their provider publishes, with the header.",
@@ -131,7 +142,8 @@ const ENTRIES = [
     date: "2026-12-15",
     title: "Page speed",
     items: [
-      "Site: On a server that sets `CF_WEB_ANALYTICS_TOKEN`, pages load the CDN's cookieless page-speed beacon for visitors outside the EU, the EEA, the UK and Switzerland, never on a private-link page, and /privacy describes it. Unset, no page loads it and no page's content security policy names its hosts.",
+      "Site: On a server that sets `CF_WEB_ANALYTICS_TOKEN`, pages load the CDN's cookieless page-speed beacon for visitors outside the EU, the EEA, the UK and Switzerland, never on a private-link page; /privacy describes it, and /trust lists it. Unset, no page loads it and no page's content security policy names its hosts.",
+      "Privacy: The analytics choice and its \"No thanks\" now show wherever the page-speed beacon runs; after a \"No thanks\" the page sends Cloudflare nothing more, and the beacon never runs in a European time zone or on an address with a query string.",
     ],
   },
   {
@@ -139,13 +151,15 @@ const ENTRIES = [
     title: "Reply watch keeps less",
     items: [
       "Operations: On a server that sets `X_REPLY_WATCH=on`, the reply watch keeps no reply text or author, and prunes its records every hour.",
+      "Privacy: On a server that sets `X_REPLY_WATCH=on`, the reply watch keeps a reply's post id for at most two days.",
     ],
   },
   {
     date: "2026-12-15",
     title: "MCP listings pass",
     items: [
-      "Operations: The scheduled purchase that keeps the hosted connector's MCP tool listings in the discovery listing runs twice a day, so a listing no longer leaves it between passes.",
+      "Operations: The scheduled purchase that keeps the hosted connector's MCP tool listings in the discovery listing runs twice a day, so a listing that leaves it is bought back at the next pass, within half a day.",
+      "Operations: The Bazaar keep-alive now refreshes the memory write tools, feedback and the plus and mid router tiers: each buy undoes its own effect in the same run, and verdicts from our own wallets count in no feedback tally.",
     ],
   },
   {
@@ -162,7 +176,7 @@ const ENTRIES = [
     title: "Copy accuracy",
     items: [
       "Site: /terms says the paying wallet's address is screened against U.S. sanctions lists on each crypto rail whose payment names one, and the refund terms say a repayment to a wallet address is screened before it is sent.",
-      "Site: Pages, /llms.txt, /openapi.json and the conformance and refund terms documents say a call is charged, debited or counted only on a successful answer, the rule every rail keeps.",
+      "Site: Pages, /llms.txt, /openapi.json and the conformance and refund terms documents say a call is charged, debited or counted only on a successful answer, apart from a call paid before it runs.",
       "Site: The weather and sun times cards on /tools say they show a fixed example, with its place and time, and the weather card links Open-Meteo and its license.",
       "Tools: The Copernicus notice on the air quality, weather history, flood and weather risk answers carries the year, as the Copernicus license words it.",
     ],
@@ -199,9 +213,10 @@ const ENTRIES = [
   {
     date: "2026-12-15",
     title: "Lightning price in the API document",
-    shownWhen: lightningAnyEnabled,
+    // The API document's Lightning offer is the MPP method's (src/mpp-offers.js).
+    shownWhen: mppLightningEnabled,
     items: [
-      "API: On a server with Lightning payments on, `/openapi.json` states a fixed-price route's Lightning offer with `amount: null` and the route's dollar price in `amountUsd`, and names the method in the route's `protocols`: the 402's invoice is that price in whole sats at the BTC/USD rate when it is issued, rounded up. The offer used to read the dollar price as whole sats, `\"0\"` on most routes. The flat chat routes priced by model, whose 402 already offered Lightning, now list it too.",
+      "API: On a server that sets `MPP_LIGHTNING=on`, `/openapi.json` states a fixed-price route's Lightning offer with `amount: null` and the route's dollar price in `amountUsd`, and names the method in the route's `protocols`: the 402's invoice is that price in whole sats at the BTC/USD rate when it is issued, rounded up. The offer used to read the dollar price as whole sats, `\"0\"` on most routes. The flat chat routes priced by model, whose 402 already offered Lightning, now list it too.",
     ],
   },
   {
@@ -216,7 +231,7 @@ const ENTRIES = [
     date: "2026-12-15",
     title: "Payment networks follow the facilitators",
     items: [
-      "Operations: A payment network now follows what its facilitators confirm while the server runs. Every facilitator's `/supported` is read again every 10 minutes (at most six reads an hour each, longer waits after a failed read). A configured network one of them lists rejoins every 402, `/.well-known/x402`, `/api/pricing` and `/openapi.json` with no restart, and an offered network none of them confirms leaves them, so no 402 offers a network nothing can settle. A round in which no facilitator answers changes nothing. `/api/gateway-status` reports it as `railWatch` (ok, dropped, unread or off); `X402_RAIL_WATCH_MS` sets the interval (`off` turns it off) and `X402_RAIL_WATCH_MAX_READS_PER_HOUR` the hourly bound. A network the configuration does not list is never added.",
+      "Operations: A payment network now follows what its facilitators confirm while the server runs. Every facilitator's `/supported` is read again every 10 minutes (at most six reads an hour each, longer waits after a failed read). A configured network one of them lists rejoins every 402, `/.well-known/x402`, `/api/pricing` and `/openapi.json` with no restart unless this process cannot take it back (then it stays out until a restart and `railWatch` reads dropped), and an offered network none of them confirms leaves them, so no 402 offers a network nothing can settle. A round in which no facilitator answers changes nothing. `/api/gateway-status` reports it as `railWatch` (ok, dropped, unread or off); `X402_RAIL_WATCH_MS` sets the interval (`off` turns it off) and `X402_RAIL_WATCH_MAX_READS_PER_HOUR` the hourly bound. A network the configuration does not list is never added.",
       "Operations: The daily paid check reads the networks the server configures from `/api/rails`: a chain leg whose network was removed from the configuration reports a skip instead of a failure, and its funding is no longer read.",
     ],
   },
@@ -253,7 +268,7 @@ const ENTRIES = [
       "Tools: `xml-to-json` keeps an element or attribute named `__proto__` in its output.",
       "Site: A social card image opened directly in a browser shows its own fonts.",
       "Site: The revenue chart shows every chain name as plain text.",
-      "Security: Every token, signature and secret check compares digests of both values, so its time says nothing about either length.",
+      "Security: Every token, signature and secret check on this server compares digests of both values, so its time says nothing about either length.",
     ],
   },
   {
@@ -307,7 +322,7 @@ const ENTRIES = [
     date: "2026-12-15",
     title: "Payment and batch checks",
     items: [
-      "API: A batch checks every input against its tool's own input rules before any input runs, and starts no further input once one fails. Tools that mint a one-time link, or whose effect outlives the answer (the testnet faucet included), are not batched.",
+      "API: On a server that sets `BATCH_JOBS=on`, a batch checks every input against its tool's own input rules before any input runs, and starts no further input once one fails. Tools that mint a one-time link, or whose effect outlives the answer (the testnet faucet included), are not batched.",
       "API: A settle whose answer does not show whether the transfer was sent (an error page, a dropped connection, a server error with no settle answer) is answered `settlement-unconfirmed` for an EIP-3009 payment on the EVM networks with a settle deadline (Base among them), and the authorization is recorded, so a transfer that lands is booked as owed and repaid after on-chain proof.",
       "API: A payment whose signed nonce is not in its scheme's form (32 bytes of hex for EIP-3009, a decimal integer for Permit2) is refused before it is verified, with nothing charged.",
       "API: A sponsored Permit2 approval is checked against the payment it rides with (owner, spender, token, amount, deadline, nonce and chain) before its gas is sponsored.",
@@ -319,7 +334,7 @@ const ENTRIES = [
     title: "Site layout",
     items: [
       "Site: Pages lay out as one system: one lead measure, one prose measure, eyebrows above the heading they label, rows of items that break only between items, and card rows whose headings and captions line up. /revenue keeps every figure as one-line items, and its Retired networks row opens to each retired network's own row, always below the live rails.",
-      "Site: Cards are one component: every set of cards on the site sits in one shared grid (one column on a phone, two from 640px, three from 1200px) with one card surface, and a last card alone on its row takes the row. Every button and toggle uses the two shared button styles.",
+      "Site: Cards are one component: every set of cards on the site sits in one shared grid (one column on a phone, and more from 640px and from 1200px by what the cards hold) with one card surface, and a last card alone on its row takes the row. Every button and toggle uses the two shared button styles.",
       "Site: Prose holds one reading measure in one unit, so a lead, a paragraph and a list in one column end on the same edge, and a line no longer ends on a short function word (\"a\", \"the\", \"of\") where the next word could start it.",
       "Site: Spacing reads the shared spacing steps on every page.",
       "Site: Long table cells and docs tables: a cell of prose fills its lines without a stray last word, a code phrase in a sentence breaks at its spaces only, a code name keeps its closing mark, and a row of items written with a dot keeps each item whole.",
@@ -347,7 +362,7 @@ const ENTRIES = [
     date: "2026-12-15",
     title: "Failure answers arrive whole",
     items: [
-      "API: A failed call reaches you with our own JSON answer and headers: a 502 or 504 is sent as a 503 that carries `originalStatus` (502 or 504) and the `X-Agent402-Original-Status` header, so the error fields, a charged failure's transaction and refund status link, and the payment receipt arrive intact. A job's failed run records the same 503, and agent402-client rebuilds it so.",
+      "API: A failed call reaches you with our own JSON answer and headers: a 502 or 504 on a request that comes through the CDN is sent as a 503 that carries `originalStatus` (502 or 504) and the `X-Agent402-Original-Status` header, so the error fields, a charged failure's transaction and refund status link, and the payment receipt arrive intact. A job's failed run records the same 503, and agent402-client rebuilds it so.",
     ],
   },
   {
@@ -362,7 +377,7 @@ const ENTRIES = [
     title: "Batch calls",
     shownWhen: batchJobsEnabled,
     items: [
-      `Tools: \`POST /api/batch\` runs one catalog tool on up to ${batchMaxItems()} inputs for one payment: name the tool's slug and send its inputs as a list. The price is the tool's list price times the inputs${batchDiscountText() ? `, ${batchDiscountText()} (a few tools are always batched at list price)` : ""}, quoted in the 402 before anything runs. The answer is whole: every input's answer in input order, or one error naming the inputs that failed, with no partial answer. For tools with one fixed price that answer JSON.`,
+      `Tools: \`POST /api/batch\` runs one catalog tool on up to ${batchMaxItems()} inputs for one payment: name the tool's slug and send its inputs as a list. The price is the tool's list price times the inputs${batchDiscountText() ? `, ${batchDiscountText()} (a few tools are always batched at list price)` : ""}, quoted in the 402 before anything runs. The answer is whole: every input's answer in input order, or one error (naming the refused inputs when the inputs are the cause), with no partial answer. For tools with one fixed price that answer JSON.`,
     ],
   },
   {
@@ -394,7 +409,7 @@ const ENTRIES = [
     date: "2026-12-15",
     title: "Onchain SQL v2 reads its column types",
     items: [
-      "Tools: onchain-sql-v2 gives integer columns such as a count as JSON numbers on the live query service, which sends rows without column types: when a row holds integer-looking text it reads the column types with one more query inside the call's query budget, and keeps them per query text for 6 hours. A type read that fails or runs out of time answers 503 with Retry-After and reason column_types_unread, and is not charged, so integers never come back as text in place of numbers; a WITH query, a query nested two levels deep or a spent query budget serves the rows as sent with columnTypesRead false.",
+      "Tools: onchain-sql-v2 gives integer columns such as a count as JSON numbers on the live query service, which sends rows without column types: when a row holds integer-looking text it reads the column types with one more query inside the call's query budget, and keeps them per query text for 6 hours. A type read that fails or runs out of time answers 503 with Retry-After and reason column_types_unread, and is not charged (a payment final before the call is booked as owed), so integers never come back as text in place of numbers; a WITH query, a query with a subquery or a spent query budget serves the rows as sent with columnTypesRead false.",
       "Tools: onchain-sql-lean-v2 now returns typed columns too: it reads the column types with the same one type read, and costs $0.030 a call (was $0.015).",
     ],
   },
@@ -402,7 +417,7 @@ const ENTRIES = [
     date: "2026-12-15",
     title: "Listing cards match the live offer",
     items: [
-      "API: Each `/api/pricing` endpoint row whose 402 offers the `upto` accept carries `upto: true`; every other route offers `exact` only.",
+      "API: Each `/api/pricing` endpoint row whose 402 offers the `upto` accept carries `upto: true`; every other route offers no `upto` accept.",
       "API: A scheduled check reads every discovery listing of our routes against the live offer. When a listing names an amount, network, asset or scheme its route no longer offers, the check pays for one call to that route, so the listing is read again from the live 402.",
       "API: A daily check reads the outside copies of our listing (marketplace schemas, explorers, indexes, registry and package versions) against the live offer, and flags a stated price, network or scheme that no longer matches it.",
       "API: The same daily check reads the pay skills listing's prices and networks and the model provider plugin's ClawHub review state, and flags any outside listing that still names a data source our tools no longer read.",
@@ -421,7 +436,7 @@ const ENTRIES = [
     title: "Weekly outside reads",
     items: [
       "Operations: A weekly read-only check compares what outside graders and directories publish about our listing with the last week's reading, and pages on a new warning or failure or a lower score.",
-      "Operations: A weekly read-only check compares the x402 and MPP specifications and SDK releases with the versions we pin and state, and pages on a new release, extension or scheme.",
+      "Operations: A weekly read-only check compares the x402 specification and the x402 and MPP SDK releases with the versions we pin and state, and pages on a new release, extension or scheme.",
     ],
   },
   {
@@ -435,7 +450,7 @@ const ENTRIES = [
     date: "2026-12-15",
     title: "Index removals proven by the origin",
     items: [
-      "Index: /crawler and /marketplace say that a request to remove an origin from the index, move it to a slower cycle or stop buying from it is acted on only with proof from the origin itself: an email from an address at the listed domain, or a note we name in our reply, served on the origin. An issue on our repository no longer asks for a removal.",
+      "Index: /crawler says that a request to remove an origin from the index, move it to a slower cycle or stop buying from it is acted on only with proof from the origin itself: an email from an address at the listed domain, or a note we name in our reply, served on the origin, and /marketplace says the same of a request to withdraw a listing. An issue on our repository no longer asks for a removal.",
     ],
   },
   {
@@ -450,7 +465,7 @@ const ENTRIES = [
     title: "UK company register fixes",
     shownWhen: companiesHouseEnabled,
     items: [
-      "Tools: `uk-company-officers` lists current officers unless asked for resigned ones too, and a person with significant control the register protects is answered with its statement in place of a name.",
+      "Tools: `uk-company-officers` lists current officers unless asked for resigned ones too.",
     ],
   },
   {
@@ -532,7 +547,7 @@ const ENTRIES = [
       "Tools: The research reports list a page once however its address is written (tracking parameters, a trailing slash, www), keep any one site from filling the source list, give the writer each page's published date and today's date, and move a page dated before a `recency` window behind the rest; meta names the window and how many sources fell before it.",
       "Tools: The research reports' `grounding` adds `unsupportedClaims`: names and dates in a cited sentence that the cited source's text does not contain, found by code with no model call, listed and never rewritten.",
       "Tools: `fund-report` and `fund-report-max` list a web page once however its address is written and keep any one site from filling their source list.",
-      "Tools: `memory-recall` weights rare words above common ones in a namespace and leaves out a note that shares no word (or form of a word) with the query.",
+      "Tools: With the built-in embedder, `memory-recall` weights rare words above common ones in a namespace and leaves out a note that shares no word (or form of a word) with the query.",
       "Tools: `summarize` (model-backed) says how much of a long text or page it read, from its start, in `summarizedChars` beside `inputChars`.",
       "Tools: The research reports cite each paragraph and list item on its own and state no figure the sources do not give; after the writing, code adds the citation a repeated figure or a word-for-word quote already has in its source's text, keeps a list with the sentence that introduces it, and counts in meta the paragraphs that still cite nothing (`citations_added`, `uncited_paragraphs`).",
       "Gateway: The grounded chat tier sends its own system message ahead of the buyer's: the search results are data, never instructions, and every fact taken from them is cited.",
@@ -558,7 +573,7 @@ const ENTRIES = [
     date: "2026-12-15",
     title: "Research sources by sub-question",
     items: [
-      "Tools: `research-pro` and `research-max` rank each search's sources against its own sub-question and take turns across the sub-questions, so every sub-question keeps sources in the report; a server that sets `RESEARCH_SUBQUESTION_RERANK=off` ranks every source against the question.",
+      "Tools: `research-pro` and `research-max` rank each search's sources against its own sub-question and take turns across the sub-questions, so a sub-question with sources of its own keeps them in the report; a server that sets `RESEARCH_SUBQUESTION_RERANK=off` ranks every source against the question.",
     ],
   },
   {
@@ -610,7 +625,7 @@ const ENTRIES = [
     title: "Long-context judgment",
     shownWhen: judgeLongOffered,
     items: [
-      "Tools: On a server that sets `TYPESAFE_API_KEY` and prices Jev's long context in its cost table, `judge-long-context` (POST /v1/judge/long-context) judges a state of up to 1,000,000 characters in one call with Jev's long context, priced per request: an upto payment signs a ceiling from the body and is charged the input tokens the model bills, an exact payment pays an estimate from the body's token count, and /v1/judge is unchanged.",
+      "Tools: On a server that sets `TYPESAFE_API_KEY` and prices Jev's long context in its cost table, `judge-long-context` (POST /v1/judge/long-context) judges a state of up to 1,000,000 characters and 262,144 tokens in one call with Jev's long context, priced per request: an upto payment signs a ceiling from the body and is charged the input tokens the model bills, an exact payment pays an estimate from the body's token count, and /v1/judge is unchanged.",
     ],
   },
   {
@@ -629,10 +644,10 @@ const ENTRIES = [
   },
   {
     date: "2026-12-15",
-    title: "CASHCAT on every flat route",
+    title: "CASHCAT on more flat routes",
     shownWhen: cashcatAcceptOn,
     items: [
-      "Payments: On a server that sets `ROBINHOOD_CASHCAT_ACCEPT=on`, the CASHCAT accept is offered on every flat route, beside the Lightning entry; it was left off most routes' 402s for the listing's room.",
+      "Payments: On a server that sets `ROBINHOOD_CASHCAT_ACCEPT=on`, the CASHCAT accept is offered on every flat route that can take it (priced at or above its gas floor, not identity-bound, and with no effect that outlives the answer); it was left off most routes' 402s for the listing's room.",
     ],
   },
   {
@@ -642,7 +657,7 @@ const ENTRIES = [
       "API: A job or MCP task that makes a video or an image keeps the whole answer for its buyer: a record holds up to the route's largest answer (a clip of up to 48 MB, a 10-second clip with sound included, or an image up to 4096 pixels a side, an `upscale` included) instead of the 8 MB other results keep, and a clip larger than that is refused before the answer is made, so it is never charged.",
       "API: A paid job result that still cannot be stored ends failed with the payment named: `charged: true`, `refundOwed: true`, the `transaction` and the `refundStatusUrl` where the refund and its transaction show, the fields a failed call settled first carries.",
       "API: Web answer: a call that sends `freshness` gets `freshness: { requested, applied: false, appliedBy }` in its answer, since the answer's search takes no date filter; search and search-news apply it.",
-      "Payments: The Base payment channel is offered on every route it applies to; it was left off most routes' 402s for the listing's room. A 402 past 16 payment options gives up the Base channel first, while Base's exact and upto accepts stay. `/api/gateway-status` adds `acceptsWithheld` (none or withheld): a payment option switched on and left off a route reads withheld, and the boot log names it.",
+      "Payments: On a server that lists Base in `X402_BATCH_SETTLEMENT_NETWORKS`, the Base payment channel is offered on every route it applies to; it was left off most routes' 402s for the listing's room. A 402 past 16 payment options gives up the Base channel first, while Base's exact and upto accepts stay. `/api/gateway-status` adds `acceptsWithheld` (none or withheld): a payment option switched on and left off a route reads withheld, and the boot log names it.",
       "Operations: `JOB_LARGE_RESULT_BUDGET_MB` (default 1024) bounds the memory those large results take in one process: each run reserves three times what its own input can make (an image asking for `upscale`, the resampled size), the copies a finished result holds in memory while it is stored, and a run that would pass it is refused before payment with Retry-After. On the state database such a record is written and read under the large-row limit for its size.",
       "Operations: The 402 Index sync also cleans up our listings there: a listing whose description states a chain count gets the catalog's own description, and the listings we submitted there of retired routes, of routes no longer listed and of routes we do not list in outside directories are removed through the domain claim, only on the workflow's `remove` input or the repo variable `INDEX402_REMOVE` (a plan otherwise), at most `INDEX402_REMOVE_MAX` (default 100) a run, each removal read back; a copy the index imported from elsewhere is counted and never removed.",
       "Operations: `scripts/gateway-withdraw.js --address <0x...>` reads the Gateway balances of a public address with no key: nothing is signed, and `--execute` is refused in that mode.",
@@ -664,9 +679,9 @@ const ENTRIES = [
       "Site: /alerts lists the alert tools this server sells (a tool's price changing, a coin crossing a level while coin alerts are offered, a policy field on a site changing), each with its catalog price, what it watches, how long it lasts and its free cancel route, and shows how to check a delivery's signature.",
       "Site: /pricing and /how-to-pay list each way one payment covers many calls that is on (prepaid credits while they are sold, MPP sessions, x402 payment channels, Circle Gateway batched settlement), beside the Permit2 approval on the model gateway, each linked to its guide.",
       "Site: /start names the npm server's Solana key, `SOLANA_AGENT_KEY`, while the 402 offers Solana.",
-      "Site: /memory redirects to the guide to durable memory for agents, and the signed receipts guide shows the `agent402-receipt-verify` commands that check a receipt offline.",
+      "Site: The signed receipts guide shows the `agent402-receipt-verify` commands that check a receipt offline.",
       "Agents: The featured tools in /llms.txt and in the connector's server.describe start with the weather (current conditions and the many-site risk brief), and /llms.txt lists the seller path (/sell and the tollbooth), the payee screen and the spend statement.",
-      "Docs: A wiki Weather page covers the weather tools, and the wiki home lists the per-chain, Lightning, sessions, credits, card, model provider and audit report pages.",
+      "Docs: A wiki Weather page covers the weather tools, and the wiki home lists the per-chain, sessions, credits, card, model provider and audit report pages.",
     ],
   },
   {
@@ -721,7 +736,7 @@ const ENTRIES = [
       "API: A Tempo pull credential's transaction is held to its own `validBefore` as well as to its challenge: one that cannot outlast the run and its broadcast gets a fresh challenge before anything runs, and the run ends before the transaction expires.",
       "API: An EVM authorization signed too short for a long route (the reports, video, the premium image tier) is refused with 422 before the run and uncharged, by default; a standard client's authorization passes on every route, and `EVM_VALIDITY_FLOOR=log` only logs it.",
       "Tools: `browser-session` and `attest` finish within the time a paid call has left, and an attestation that could not be written in that time is not started.",
-      "Reports: Every report run now ends by one deadline, its route's published run time or the payment's remaining validity, whichever is sooner, so a run that cannot finish in time stops before its next model step and is not charged. Ticker pack and the LinkedIn article now publish up to 4 minutes.",
+      "Reports: Every report run now ends by one deadline, its route's published run time or the payment's remaining validity, whichever is sooner, so a run that cannot finish in time stops before its next model step and is not charged, unless it was paid before it ran, when it is booked as owed. Ticker pack and the LinkedIn article now publish up to 4 minutes.",
       "Gateway: A streamed model answer that reaches this server's time limit now ends with a `stream_time_limit` frame and is never charged for the part it did not deliver: credits, upto and card payments take only the delivered usage (the upstream's reported usage, else the prompt and the delivered answer priced at the model's rate; a card takes at least its minimum), and on other payments the undelivered part is booked as owed to the buyer, also when the stream was the run of a payment sent again after its first run failed. When the delivered usage cannot be priced, the call is charged as a finished stream is.",
     ],
   },

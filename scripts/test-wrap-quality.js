@@ -88,6 +88,7 @@ import { createHash } from "node:crypto";
 import { chromium } from "playwright";
 import { bootServer } from "./lib/boot-server.js";
 import { stripTags } from "./lib/html-text.js";
+import { SWITCHED_DOC_SLUGS } from "../src/docs.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 // 360 is the narrowest common phone, 390 the most common one, 768 a tablet
@@ -730,7 +731,16 @@ async function pageList() {
   // Every wiki page renders at /docs/<slug> (Home is /docs, Adapters is /docs/adapters).
   let wiki = [];
   try { wiki = readdirSync(join(ROOT, "wiki")).filter((f) => f.endsWith(".md") && !f.startsWith("_")).map((f) => f.slice(0, -3)); } catch {}
-  for (const slug of wiki) paths.push(slug === "Home" ? "/docs" : slug === "Adapters" ? "/docs/adapters" : `/docs/${slug}`);
+  // A switched wiki page (src/docs.js SWITCHED_DOC_SLUGS: Lightning) is served
+  // only while its switch reads on, and the sitemap lists it exactly then; the
+  // server measured here may have it off (TARGET_URL), so it is read only when
+  // the sitemap lists it. This suite's own boot turns Lightning on.
+  const sitemapPaths = new Set(paths);
+  for (const slug of wiki) {
+    const p = slug === "Home" ? "/docs" : slug === "Adapters" ? "/docs/adapters" : `/docs/${slug}`;
+    if (SWITCHED_DOC_SLUGS.includes(slug) && !sitemapPaths.has(p)) continue;
+    paths.push(p);
+  }
   const all = [...new Set(paths)].filter((p) => !NOT_A_PAGE.test(p.split("?")[0]));
   const byFamily = new Map();
   for (const p of all) { const f = familyOf(p); if (!byFamily.has(f)) byFamily.set(f, []); byFamily.get(f).push(p); }
@@ -775,6 +785,12 @@ let DATA_BASE = null;
 try {
   if (!BASE) await boot();
   PAGES = await pageList();
+  // This suite's own boot turns every switched wiki page on, so none is left
+  // out: the sitemap rule above only drops a page a TARGET_URL server has off.
+  if (!process.env.TARGET_URL && !process.env.WRAP_PAGES && !ONLY_FAMILIES.length) {
+    const missing = SWITCHED_DOC_SLUGS.filter((slug) => !PAGES.includes(`/docs/${slug}`));
+    if (missing.length) { console.log(`FAIL - the own boot leaves out a switched wiki page: ${missing.join(", ")}`); failures++; }
+  }
   const dataPages = process.env.WRAP_DATA === "0" || process.env.TARGET_URL ? [] : DATA_PAGES.filter((p) => !process.env.WRAP_PAGES || PAGES.includes(p));
   if (dataPages.length) DATA_BASE = await bootWithData();
   const jobs = [...PAGES.map((path) => ({ path, base: BASE, name: path })), ...dataPages.map((path) => ({ path, base: DATA_BASE, name: `${path} (data)` }))];

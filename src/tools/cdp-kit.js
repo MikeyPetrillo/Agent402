@@ -38,6 +38,7 @@ import { noteSqlCall } from "../sql-query-stats.js";
 import { ONCHAIN_SQL_SCHEMA, SCHEMA_UPDATED } from "./onchain-sql-schema.js";
 import { readWalletBalances } from "./wallet-balances-rpc.js";
 import { notChargedHere } from "../not-charged.js";
+import { lightningAnyEnabled } from "../lightning-config.js";
 const SCHEMA_NOTE = "Table and column names with their types, as this service maintains them; on Base Sepolia the base tables are read under the base_sepolia. prefix.";
 
 const CDP_HOST = "api.cdp.coinbase.com";
@@ -543,11 +544,15 @@ const SQL_WINDOW_DAYS_PER_CALL = SQL_WINDOW_MAX_QUERIES - 1;
 const SQL_V1_TEXT = "Integer columns of 64 bits or wider (counts, sums of integers, block numbers) come back as JSON strings, as the query service sends them; onchain-sql-v2 gives them as JSON numbers.";
 // The lean tier's form of it.
 const SQL_V1_LEAN_TEXT = "Integer columns of 64 bits or wider (counts, sums of integers, block numbers) come back as JSON strings, as the query service sends them; onchain-sql-lean-v2 gives them as JSON numbers.";
+// The payments final before the call, as an uncharged answer's exception: a
+// Tempo push, and a Lightning payment while a Lightning wire is on (the rail
+// pays before the run and offers every priced route of these tools).
+const SQL_OR_LIGHTNING = lightningAnyEnabled() ? " or Lightning" : "";
 // What the v2 routes do differently, in the words both descriptions use.
 const SQL_V2_NUMBERS = "Integer columns the query service types as integers (counts, sums of integers, block numbers) come back as JSON numbers, named in integerColumns; a column holding any value too large for an exact JSON number (past 2^53-1) comes back as exact text in every row and is named in integersAsText. Columns the service types as text, such as value, transaction hashes and addresses, stay text.";
 // How the v2 routes learn the column types (the query service answers rows
 // only), in the words the descriptions use.
-const SQL_V2_TYPE_READ = "The query service sends rows without column types, so when a row holds integer-looking text one more query inside the call's query budget reads them (no rows read where the query nests no subquery); a WITH query or two subquery levels serves the rows as sent with columnTypesRead false. A failed or timed-out type read answers 503 with Retry-After and is not charged (a Tempo push payment is final before the call and is booked as owed).";
+const SQL_V2_TYPE_READ = `The query service sends rows without column types, so when a row holds integer-looking text one more query inside the call's query budget reads them without reading any rows; a WITH query or a query with a subquery serves the rows as sent with columnTypesRead false. A failed or timed-out type read answers 503 with Retry-After and is not charged (a Tempo push${SQL_OR_LIGHTNING} payment is final before the call and is booked as owed).`;
 // onchain-sql-v2's own exception (the lean tier always holds its one type
 // read): a call that spent its query budget has no query left for one.
 const SQL_V2_BUDGET_EXCEPTION = "A call that uses its whole query budget, such as a solana.instructions day walk, may return integer columns as text with columnTypesRead false.";
@@ -558,7 +563,7 @@ const SQL_WINDOW_SENTENCE = `A plain row select on solana.instructions over more
 // What a day-by-day read is charged, stated wherever a buyer reads before buying.
 // The page's short form of the rule (the full one is in the description).
 export const SQL_WALK_CHARGE_SHORT = "A walk that ends early owes back the days it did not read (unreadShare, owedUsd).";
-export const SQL_WALK_CHARGE = `A walk that read at least one day is a served answer, also when it holds no rows. ${unreadShareRule("days")} A walk that read no day answers 422 and is not charged (a Tempo push payment is final before the call and is booked as owed).`;
+export const SQL_WALK_CHARGE = `A walk that read at least one day is a served answer, also when it holds no rows. ${unreadShareRule("days")} A walk that read no day answers 422 and is not charged (a Tempo push${SQL_OR_LIGHTNING} payment is final before the call and is booked as owed).`;
 // The budget also carries how the call's sends are paced: `own` (this
 // server's own read) and `callerGone` (the buyer's connection closed before
 // any byte of the answer).
@@ -1830,17 +1835,20 @@ export function numberedSqlAnswer(answer, schemas) {
 // result, no column types), so a v2 route learns them from the service itself with a
 // second query that names each row key's ClickHouse type, sent only when a
 // row holds integer-looking text (the one case a type changes the answer).
-// It reads no rows where the query nests no subquery
+// It reads no rows
 // (SELECT toTypeName(anyLast(`k`)) ... FROM (SELECT * FROM (q) LIMIT 0)),
-// and the first row where it nests one (the service allows two levels). It
-// is sent inside the call's query budget, after the buyer's query answered
+// which needs two subquery levels of the service's two, so it is written
+// only for a query that nests no subquery: a type read that ran the buyer's
+// query again (FROM (q) LIMIT 1) would double the call's work, and a slow
+// query would pass the read's time bound and be refused 503 after two
+// metered queries, every time it is sent. It is sent inside the call's query budget, after the buyer's query answered
 // (never for a refused one), under the same send pacer and in-flight cap,
 // bounded in time so the served answer is never put at risk. A type read
 // that was due and did not come back (its reply failed, or the call's time,
 // an in-flight place or the caller ran out before it could be sent) refuses
 // the call 503 before settlement (typeReadRefusal): the route never sends
 // integers as text in place of numbers. A type read that cannot be written
-// (a WITH query, two subquery levels) or has no query left in the call's
+// (a WITH query, a subquery) or has no query left in the call's
 // budget (a day walk, a recovery run) leaves columnTypesRead false: the same
 // query takes the same path. Nothing is inferred from values: a
 // column the service types as String stays text whatever its digits.
@@ -1883,9 +1891,9 @@ export function sqlTypeQuery(sql, keys) {
   // character reads differently in the grammar and the engine, so not sent.
   if (keys.some((k) => /[\\\u0000-\u001f]/.test(k) || k.toLowerCase().startsWith(SQL_TYPE_ALIAS))) return null;
   const cols = keys.map((k) => `\`${k.replace(/`/g, "``")}\``);
-  const depth = subqueryDepth(inner);
-  if (depth + 2 <= SQL_NEST_MAX) return `SELECT ${cols.map((c, i) => `toTypeName(anyLast(${c})) AS ${SQL_TYPE_ALIAS}${i}`).join(", ")} FROM (SELECT * FROM (\n${inner}\n) LIMIT 0)`;
-  if (depth + 1 <= SQL_NEST_MAX) return `SELECT ${cols.map((c, i) => `toTypeName(${c}) AS ${SQL_TYPE_ALIAS}${i}`).join(", ")} FROM (\n${inner}\n) LIMIT 1`;
+  // Only the LIMIT 0 form, which reads no rows: a query that nests a
+  // subquery has no room for it and is served with columnTypesRead false.
+  if (subqueryDepth(inner) + 2 <= SQL_NEST_MAX) return `SELECT ${cols.map((c, i) => `toTypeName(anyLast(${c})) AS ${SQL_TYPE_ALIAS}${i}`).join(", ")} FROM (SELECT * FROM (\n${inner}\n) LIMIT 0)`;
   return null;
 }
 /** The column types of the rows `sql` answered, as [{ name, type }], from

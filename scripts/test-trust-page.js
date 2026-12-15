@@ -80,6 +80,8 @@ const CALL_SITE = {
   "Google Analytics": "googletagmanager.com",
   PostHog: "posthog.com",
   "Circle Gateway": "gateway-api.circle.com",
+  // The page-speed beacon's host, which the pages' loader and policy name.
+  "Cloudflare Web Analytics": "static.cloudflareinsights.com",
   // The edge in front of the site: the server reads the client address it sets.
   Cloudflare: "CF-Connecting-IP",
   "direct inference provider": "DIRECT_UPSTREAM_URL",
@@ -136,6 +138,29 @@ ok(subs.some((s) => s.name === "Cloudflare") && /Cloudflare[\s\S]{0,200}IP addre
   }
   for (const k of KEYS) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
   ok(!direct(), "control: the row leaves with the switch");
+}
+{
+  // The page-speed beacon: a row on /trust exactly while a valid site token
+  // turns it on (src/cdn-rum.js cdnRumOn), as /privacy describes it.
+  const { dpaPage } = await import("../src/dpa.js");
+  const saved = process.env.CF_WEB_ANALYTICS_TOKEN;
+  const rum = () => trustSubprocessors().find((s) => s.name === "Cloudflare Web Analytics");
+  const pages = () => ({ p: pageText(privacyPage(BASE)), t: pageText(trustPage(BASE)), d: pageText(dpaPage(BASE)) });
+  for (const [label, value] of [["unset", undefined], ["not a site token", "not-a-site-token"]]) {
+    if (value === undefined) delete process.env.CF_WEB_ANALYTICS_TOKEN; else process.env.CF_WEB_ANALYTICS_TOKEN = value;
+    const { p, t, d } = pages();
+    ok(!rum() && ![p, t, d].some((x) => x.includes("Cloudflare Web Analytics")), `with the beacon's token ${label}, no page names Cloudflare Web Analytics`);
+  }
+  process.env.CF_WEB_ANALYTICS_TOKEN = "f".repeat(32);
+  {
+    const row = rum(), { p, t, d } = pages();
+    ok(Boolean(row) && t.includes(row.name) && t.includes(row.category) && p.includes(row.name) && srcAll.includes(CALL_SITE[row.name]), `with a site token, /trust lists the beacon and /privacy names it (${row?.category})`);
+    // We are the controller of what it measures (visits to our own site), so
+    // it is no sub-processor of the addendum (src/dpa.js dpaSubprocessors).
+    ok(row?.controllerOnly === true && !d.includes(row.name), "with a site token, /dpa does not list the beacon");
+    ok(/without cookies/.test(row?.gets || "") && /without cookies/.test(p) && /outside the EU, the EEA, the UK and Switzerland/.test(row?.gets || ""), "the beacon row says who loads it and that it sets no cookie, as /privacy does");
+  }
+  if (saved === undefined) delete process.env.CF_WEB_ANALYTICS_TOKEN; else process.env.CF_WEB_ANALYTICS_TOKEN = saved;
 }
 ok(!srcAll.includes("api.example-provider.invalid") && CALL_SITE.Stripe && srcAll.includes(CALL_SITE.Stripe), "control: the call-site scan finds a real host and not a made-up one");
 ok(/outside seller/.test(trust) && /outside seller/.test(privacy), "outside sellers are described by role, as in the privacy policy");

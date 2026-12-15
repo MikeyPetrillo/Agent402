@@ -68,6 +68,8 @@ export const DOCS_SITE_ROUTES = { Adapters: "/docs/adapters" };
 // the docs not-found and a link to it renders as its text.
 const SWITCHED_DOCS = { Lightning: () => lightningAnyEnabled() };
 export const docShown = (slug) => !Object.hasOwn(SWITCHED_DOCS, slug) || SWITCHED_DOCS[slug]();
+/** The wiki pages a switch shows (served only while it reads on). */
+export const SWITCHED_DOC_SLUGS = Object.freeze(Object.keys(SWITCHED_DOCS));
 const docHref = (slug) => (slug === "Home" ? "/docs" : DOCS_SITE_ROUTES[slug] || `/docs/${slug}`);
 
 // Wikilink transform: `[[Display|Slug]]` and `[[Page Name]]`. GitHub-style

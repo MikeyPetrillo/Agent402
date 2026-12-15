@@ -6,7 +6,7 @@ A credits key (`a402_...`) holds a prepaid balance that pays for this server's o
 
 ## How a call is paid
 
-- The server authorizes the call against the key's balance before the handler runs and debits the list price only on a successful (200) final response; a refused or failed call debits nothing.
+- The server authorizes the call against the key's balance before the handler runs and debits the list price only on a successful answer; a refused or failed call debits nothing.
 - Every answer carries what is left in `X-Credits-Balance`, and `GET /api/credits/balance` with the same header reads it.
 - A credits key pays for this server's own tools only: the routes that buy from an outside seller (the route-execute tiers, `seller-payability`, `decide-execute`) and the wallet-scoped routes (memory, attest, feedback, my-usage) refuse it and need a wallet.
 - A credits payment is never settled first.
