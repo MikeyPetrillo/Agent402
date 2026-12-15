@@ -11,9 +11,9 @@
     "src/aws-listing.js": "2026-12-04",
     "src/aws-start-page.js": "2026-12-14",
     "src/base-no-gas.js": "2026-12-12",
-    "src/blog.js": "2026-12-14",
+    "src/blog.js": "2026-12-15",
     "src/buyer-offers-copy.js": "2026-12-14",
-    "src/changelog.js": "2026-12-14",
+    "src/changelog.js": "2026-12-15",
     "src/coding-harness-pages.js": "2026-12-14",
     "src/company.js": "2026-12-14",
     "src/contribute.js": "2026-12-14",
@@ -59,7 +59,7 @@
     "src/search-landings.js": "2026-12-14",
     "src/search-page.js": "2026-12-14",
     "src/security-page.js": "2026-12-14",
-    "src/sell.js": "2026-12-14",
+    "src/sell.js": "2026-12-15",
     "src/seo.js": "2026-12-14",
     "src/server.js": "2026-12-14",
     "src/skill-md.js": "2026-12-13",
@@ -441,7 +441,7 @@
     },
     "/blog/pay-in-bitcoin-over-lightning": {
       "published": "2026-12-14",
-      "modified": "2026-12-14"
+      "modified": "2026-12-15"
     },
     "/blog/pay-per-call-by-card-in-claude": {
       "published": "2026-12-14",
