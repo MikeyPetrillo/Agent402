@@ -31,7 +31,7 @@ const LOADER = readFileSync(new URL("../assets/js/cdn-rum-loader.js", import.met
 const CONSENT = readFileSync(new URL("../assets/js/analytics-consent.js", import.meta.url), "utf8");
 const { cdnRumToken, cdnRumOn, cdnRumServedTo, CDN_RUM_TOKEN_RE } = await import("../src/cdn-rum.js");
 const { cdnRumSnippet, analyticsSnippets, renderPathStore, ledgerFooterCompact } = await import("../src/ledger-chrome.js");
-const { BEARER_PAGE_PATH } = await import("../src/bearer-paths.js");
+const { BEARER_PAGE_PATH, QUERY_BEARER_PAGE_PATH } = await import("../src/bearer-paths.js");
 const { ASK_FIRST_COUNTRIES } = await import("../src/consent-region.js");
 
 // ---- the switch ------------------------------------------------------------------
@@ -65,6 +65,12 @@ const { ASK_FIRST_COUNTRIES } = await import("../src/consent-region.js");
     ok(cdnRumSnippet(`${B}${p}`) === "", `no loader on ${p}`);
   }
   ok(renderPathStore.run("/R/cs_x", () => cdnRumSnippet(`${B}/reports`)) === "", "a bearer page whose canonical is its section is read by its request path too");
+  for (const p of ["/credits/account", "/Credits/Account", "/oauth/consent", "/oauth/consent/bought"]) {
+    ok(cdnRumSnippet(`${B}${p}`) === "", `no loader on ${p} (its query carries a checkout session or sign-in state)`);
+  }
+  for (const p of ["/credits", "/credits/accounts", "/oauth"]) ok(cdnRumSnippet(`${B}${p}`) !== "", `control: the loader stays on ${p}`);
+  const { cdnBeaconAllowed } = await import("../src/security-headers.js");
+  ok(!cdnBeaconAllowed("/credits/account", "US") && !cdnBeaconAllowed("/oauth/consent", "US") && cdnBeaconAllowed("/credits", "US"), "the page policy names no beacon host on /credits/account or /oauth/consent (control: /credits does)");
   if (saved === undefined) delete process.env.CF_WEB_ANALYTICS_TOKEN; else process.env.CF_WEB_ANALYTICS_TOKEN = saved;
 }
 
@@ -72,6 +78,8 @@ const { ASK_FIRST_COUNTRIES } = await import("../src/consent-region.js");
 {
   const loaderRe = /var BEARER_PATH = (\/\^.+\/i?);\n\s*if \(BEARER_PATH\.test\(location\.pathname\)\) return;/.exec(LOADER)?.[1];
   ok(loaderRe === String(BEARER_PAGE_PATH), `loader: refuses the same bearer paths as the server (${loaderRe})`);
+  const queryRe = /var QUERY_BEARER_PATH = (\/\^.+\/i?);\n\s*if \(QUERY_BEARER_PATH\.test\(location\.pathname\) \|\| location\.search \|\| location\.hash\) return;/.exec(LOADER)?.[1];
+  ok(queryRe === String(QUERY_BEARER_PAGE_PATH), `loader: refuses the same query-credential paths as the server, and any query string or fragment (${queryRe})`);
   const zones = (text) => /var EU_OTHER = (\[[^\]]+\]);/.exec(text)?.[1];
   ok(zones(LOADER) && zones(LOADER) === zones(CONSENT), "loader: the same European time zones as the consent module");
 }
@@ -127,6 +135,12 @@ for (const [label, opts] of [
   ['a stored "No thanks"', { stored: "denied" }],
   ["a bearer path", { url: "https://agent402.tools/r/cs_test" }],
   ["an operator page", { url: "https://agent402.tools/__operator/login" }],
+  ["the credits top-up return (a checkout session id in the query)", { url: "https://agent402.tools/credits/account?topup=cs_test_a1b2c3" }],
+  ["the credits account with no query", { url: "https://agent402.tools/credits/account" }],
+  ["the connector's consent page", { url: "https://agent402.tools/oauth/consent/bought?rid=r1&session=cs_test_x" }],
+  ["any page with a query string", { url: "https://agent402.tools/pricing?session=cs_test_x" }],
+  ["a campaign-tagged address", { url: "https://agent402.tools/pricing?utm_source=x" }],
+  ["any page with a fragment", { url: "https://agent402.tools/pricing#t=abc" }],
   ["no island (switch off)", { island: false }],
   ["a malformed token in the island", { token: `${TOKEN}"x` }],
 ]) {
@@ -138,6 +152,11 @@ for (const [label, opts] of [
   const w = run({ stored: "granted" });
   await tick();
   ok(beacons(w).length === 1, "control: a stored Allow loads it for a US visitor");
+}
+{
+  const w = run({ url: "https://agent402.tools/credits" });
+  await tick();
+  ok(beacons(w).length === 1, "control: /credits (no query, no fragment) still gets the beacon");
 }
 
 // ---- the consent module renders beside the loader ------------------------------------

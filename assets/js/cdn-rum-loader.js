@@ -2,8 +2,9 @@
   // Cloudflare Web Analytics, the cookieless page-speed beacon, loaded only
   // when src/ledger-chrome.js renders the {token} JSON island
   // (CF_WEB_ANALYTICS_TOKEN set, src/cdn-rum.js) and never on a page whose URL
-  // is a bearer link or an operator page (the shell leaves the island off
-  // those; the browser's own path decides too).
+  // is a bearer link, an operator page or a page whose query carries a
+  // credential (the shell leaves the island off those; the browser's own path
+  // decides too), nor on any address with a query string or a fragment.
   //
   // Who loads it: only a visitor outside the EU, the EEA, the UK and
   // Switzerland. A European or missing time zone loads nothing; any other
@@ -27,6 +28,11 @@
   // identical by scripts/test-cdn-rum.js).
   var BEARER_PATH = /^\/(r|m|reports\/public|answers|alerts(?=\/)|followups|credits\/thanks|credits\/low-balance|credits\/account\/verify|notify\/stop|monitors\/manage|monitors\/thanks|digest|__operator)(\/|$)/i;
   if (BEARER_PATH.test(location.pathname)) return;
+  // The pages whose query carries a credential (QUERY_BEARER_PAGE_PATH, kept
+  // identical too), and any address with a query string or a fragment: the
+  // beacon reads the address itself and cannot be handed a cleaned one.
+  var QUERY_BEARER_PATH = /^\/(credits\/account|oauth\/consent)(\/|$)/i;
+  if (QUERY_BEARER_PATH.test(location.pathname) || location.search || location.hash) return;
   try { if (navigator.globalPrivacyControl === true) return; } catch (e) { return; }
   var KEY = "a402-analytics-consent";
   function refused() { try { return localStorage.getItem(KEY) === "denied"; } catch (e) { return false; /* private mode: no stored answer */ } }
