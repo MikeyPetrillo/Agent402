@@ -88,9 +88,21 @@ ok(![csp, cspGa].some((c) => /script-src[^;]*('unsafe-inline'|'unsafe-eval'|\*)/
     return h["content-security-policy"];
   };
   process.env.GA_MEASUREMENT_ID = "G-TEST1234";
-  ok(answer("/", `<html>${gaSnippet(`${B}/`)}</html>`) === cspGa, "a page whose body carries the GA loader gets the analytics policy");
-  ok(answer("/r/cs_1", `<html>${gaSnippet(`${B}/r/cs_1`)}</html>`) === csp, "a bearer page (no loader) keeps the site policy");
-  ok(answer("/", Buffer.from(`<html>${gaSnippet(`${B}/`)}</html>`)) === cspGa, "a Buffer body is read the same way");
+  // Page-speed beacon switch off (CF_WEB_ANALYTICS_TOKEN unset): no beacon host.
+  const savedRum = process.env.CF_WEB_ANALYTICS_TOKEN;
+  delete process.env.CF_WEB_ANALYTICS_TOKEN;
+  const offSite = contentSecurityPolicy({ rum: false });
+  const offGa = contentSecurityPolicy({ analytics: true, rum: false });
+  ok(answer("/", `<html>${gaSnippet(`${B}/`)}</html>`) === offGa, "a page whose body carries the GA loader gets the analytics policy");
+  ok(answer("/r/cs_1", `<html>${gaSnippet(`${B}/r/cs_1`)}</html>`) === offSite, "a bearer page (no loader) keeps the site policy");
+  ok(answer("/", Buffer.from(`<html>${gaSnippet(`${B}/`)}</html>`)) === offGa, "a Buffer body is read the same way");
+  // Switch on: the same rule over the policy that names the beacon hosts; a
+  // bearer page still names none.
+  process.env.CF_WEB_ANALYTICS_TOKEN = "0123456789abcdef0123456789abcdef";
+  ok(answer("/", `<html>${gaSnippet(`${B}/`)}</html>`) === cspGa, "beacon on: a page whose body carries the GA loader gets the analytics policy beside the beacon's hosts");
+  ok(answer("/pricing", "<html></html>") === csp, "beacon on: a page with no GA loader keeps the site policy with the beacon's hosts");
+  ok(answer("/r/cs_1", `<html>${gaSnippet(`${B}/r/cs_1`)}</html>`) === offSite, "beacon on: a bearer page names no beacon host");
+  if (savedRum === undefined) delete process.env.CF_WEB_ANALYTICS_TOKEN; else process.env.CF_WEB_ANALYTICS_TOKEN = savedRum;
   delete process.env.GA_MEASUREMENT_ID;
 }
 

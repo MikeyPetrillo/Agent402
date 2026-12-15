@@ -7,6 +7,7 @@ import { keepDaysOf as routerCallKeepDays } from "./router-calls.js";
 import { ledgerShell, ledgerFooterCompact, esc } from "./ledger-chrome.js";
 import { legalSummaryBox, legalJumpList, LEGAL_SUMMARY_CSS } from "./legal-summary.js";
 import { COMPANY_MAILBOXES } from "./company.js";
+import { cdnRumOn } from "./cdn-rum.js";
 import { scorecardPublishesTx } from "./scorecard.js";
 
 import { REPO_URL, repoUrl } from "./repo-link.js";
@@ -81,6 +82,11 @@ const personalWhereClause = () => (creditsPersonalAllOn()
 const personalDecideSentence = () => (creditsPersonalAllOn()
   ? " The country you connect from and the billing country are kept as the evidence of where you are for tax, and decide only that personal-use credits are not sold in a region under U.S. sanctions."
   : creditsPersonalUsOn() ? " The country you connect from, the billing country and, when a card pays, the country that issued it decide whether you can buy for personal use." : "");
+
+// The page-speed beacon's sentence (src/cdn-rum.js), printed only while
+// CF_WEB_ANALYTICS_TOKEN holds a site token. What Cloudflare collects and keeps
+// is said as Cloudflare's own Web Analytics pages state it.
+const PAGE_SPEED_TEXT = `If you open one of our pages from outside the European Union, the European Economic Area, the United Kingdom and Switzerland, the page also loads Cloudflare Web Analytics, which Cloudflare runs for us to measure how fast our pages load. It records the page you opened, the page that linked to it, your country, your device type, browser and operating system, and the page's load and performance timings. Cloudflare states that it collects these without cookies or any other storage in your browser and does not fingerprint visitors, and that it keeps the full measurements for seven days and then a sample of about a tenth of them, which we can read for six months. It does not load for a visitor in those regions, when your browser's time zone is in them or Cloudflare cannot tell your country, when your browser sends the Global Privacy Control signal or you chose "No thanks" under "analytics choices", or on a page whose address is a private link.`;
 
 export function privacyPage(baseUrl) {
   const title = "Privacy - Agent402";
@@ -175,7 +181,7 @@ export function privacyPage(baseUrl) {
 <div class="pv-wrap ml-col">
 <section>
 <h1 class="ml-h1-display pv-h1">Privacy policy</h1>
-<p class="pv-updated">Agent402 (agent402.tools), last updated 2026-12-14.</p>
+<p class="pv-updated">Agent402 (agent402.tools), last updated 2026-12-15.</p>
 <!--lg-top-->
 </section>
 
@@ -631,10 +637,10 @@ ${walletSignInOn ? `  <li id="wallet-sign-in"><b>Wallet sign-in.</b> You can sig
   <li>Hosting is on Railway, and the nightly backups described below are stored in object storage there.
   Requests to the site pass through Cloudflare, which sees each request and its answer, with the
   caller's IP address and request headers, on the way to and from our server.
-  On a page Cloudflare does not keep in its cache, and never for a visitor in the European Union, the European Economic Area, the United Kingdom or Switzerland, Cloudflare also measures how fast the page loads, with a script that sets no cookie and stores nothing in your browser; it does not run on a page whose address is a private link.
   Email you send us, including a data or rights request, is received and kept in our mailbox at Zoho Mail.
   On-chain settlement is on Base (Coinbase CDP facilitator) and the other
-  per-chain facilitators${gatewayBatched ? "; Circle Gateway batched payments settle off chain at Circle Gateway" : ""}.</li>${directUpstreamParty ? `
+  per-chain facilitators${gatewayBatched ? "; Circle Gateway batched payments settle off chain at Circle Gateway" : ""}.</li>${cdnRumOn() ? `
+  <li id="page-speed">${PAGE_SPEED_TEXT}</li>` : ""}${directUpstreamParty ? `
   <li id="direct-inference">${directUpstreamParty}</li>` : ""}${publicIndex ? `
   <li id="${PUBLIC_INDEX_ANCHOR}">${publicIndex}</li>` : ""}
   <li>${publicIndexNoSaleText()}</li>

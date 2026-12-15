@@ -1,0 +1,157 @@
+// The CDN's cookieless page-speed beacon (src/cdn-rum.js), offline:
+//   - the switch is CF_WEB_ANALYTICS_TOKEN holding a site token; unset or any
+//     other value (malformed, too long, markup) is off and the shell renders
+//     no island and no loader;
+//   - on, the shell renders the token island and the first-party loader on a
+//     public page, never on a bearer-link or operator page;
+//   - the loader (assets/js/cdn-rum-loader.js, in a real DOM) adds the beacon
+//     only when the server's never-cached region answer names a country
+//     outside the asked-first region: never for the EU, the EEA, the UK or
+//     Switzerland, a country the CDN could not name or no country; never under
+//     a European or missing time zone, Global Privacy Control, a stored
+//     "No thanks", or on a bearer path; and a US visitor gets it once;
+//   - the loader's bearer paths and European zones are the server's and the
+//     consent module's, character for character;
+//   - /privacy carries its beacon sentence only while the switch is on.
+import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { readFileSync } from "node:fs";
+import { JSDOM } from "jsdom";
+
+let pass = 0, fail = 0;
+const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
+
+const TOKEN = "0123456789abcdef0123456789abcdef";
+const LOADER = readFileSync(new URL("../assets/js/cdn-rum-loader.js", import.meta.url), "utf8");
+const CONSENT = readFileSync(new URL("../assets/js/analytics-consent.js", import.meta.url), "utf8");
+const { cdnRumToken, cdnRumOn, cdnRumServedTo, CDN_RUM_TOKEN_RE } = await import("../src/cdn-rum.js");
+const { cdnRumSnippet, analyticsSnippets, renderPathStore } = await import("../src/ledger-chrome.js");
+const { BEARER_PAGE_PATH } = await import("../src/bearer-paths.js");
+const { ASK_FIRST_COUNTRIES } = await import("../src/consent-region.js");
+
+// ---- the switch ------------------------------------------------------------------
+{
+  const t = (v) => cdnRumToken({ CF_WEB_ANALYTICS_TOKEN: v });
+  ok(t(TOKEN) === TOKEN && t(` ${TOKEN.toUpperCase()} `) === TOKEN, "a 32-hex site token is read (trimmed, lower-cased)");
+  ok(t("01234567-89ab-cdef-0123-456789abcdef") === "01234567-89ab-cdef-0123-456789abcdef", "the same 128 bits in UUID form are read");
+  for (const [label, v] of [["unset", undefined], ["empty", ""], ["short", "abc123"], ["33 hex", `${TOKEN}0`], ["non-hex", "0123456789abcdef0123456789abcdeg"], ["markup", `${TOKEN}"><script>`], ["very long", "a".repeat(5000)], ["a number", 123], ["quote inside", `0123456789abcdef'123456789abcdef`]]) {
+    ok(t(v) === "" && !cdnRumOn({ CF_WEB_ANALYTICS_TOKEN: v }), `switch off: ${label}`);
+  }
+  ok(CDN_RUM_TOKEN_RE.source === /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.source, "the token shape is pinned");
+  ok(LOADER.includes(`.test(token)) return;`) && LOADER.includes(CDN_RUM_TOKEN_RE.source), "the loader checks the token with the server's own shape");
+  ok(cdnRumServedTo("US") && cdnRumServedTo("jp") && !cdnRumServedTo("") && !cdnRumServedTo("XX") && !cdnRumServedTo("T1") && !cdnRumServedTo("zz9x"), "served to a named country only (no country, an unnamed one or a malformed header is not)");
+  ok(ASK_FIRST_COUNTRIES.every((c) => !cdnRumServedTo(c)), `never served to an asked-first country (${ASK_FIRST_COUNTRIES.length}: the EU, the EEA, the UK, Switzerland and their territories)`);
+}
+
+// ---- the shell ---------------------------------------------------------------------
+{
+  const B = "https://agent402.tools";
+  const saved = process.env.CF_WEB_ANALYTICS_TOKEN;
+  delete process.env.CF_WEB_ANALYTICS_TOKEN;
+  ok(cdnRumSnippet(`${B}/pricing`) === "" && !analyticsSnippets(B, `${B}/pricing`).includes("cdn-rum"), "switch unset: no island and no loader (control state)");
+  process.env.CF_WEB_ANALYTICS_TOKEN = "not-a-token";
+  ok(cdnRumSnippet(`${B}/pricing`) === "", "a malformed token renders nothing");
+  process.env.CF_WEB_ANALYTICS_TOKEN = TOKEN;
+  const s = cdnRumSnippet(`${B}/pricing`);
+  ok(new RegExp(`^<script type="application/json" id="cdn-rum-config">\\{"token":"${TOKEN}"\\}</script><script src="/js/cdn-rum-loader\\.js\\?v=[^"]+" defer></script>$`).test(s), `on: the island and the deferred loader (${s})`);
+  ok(analyticsSnippets(B, `${B}/pricing`).endsWith(s), "on: the shell's analytics block carries it, with or without a counter configured");
+  ok(!/cloudflareinsights/.test(s), "the page itself never names the beacon script; only the loader adds it");
+  for (const p of ["/r/cs_1", "/answers/a1", "/credits/low-balance/off", "/notify/stop", "/__operator/login", "/__operator"]) {
+    ok(cdnRumSnippet(`${B}${p}`) === "", `no loader on ${p}`);
+  }
+  ok(renderPathStore.run("/R/cs_x", () => cdnRumSnippet(`${B}/reports`)) === "", "a bearer page whose canonical is its section is read by its request path too");
+  if (saved === undefined) delete process.env.CF_WEB_ANALYTICS_TOKEN; else process.env.CF_WEB_ANALYTICS_TOKEN = saved;
+}
+
+// ---- the loader's lists are the server's -------------------------------------------
+{
+  const loaderRe = /var BEARER_PATH = (\/\^.+\/i?);\n\s*if \(BEARER_PATH\.test\(location\.pathname\)\) return;/.exec(LOADER)?.[1];
+  ok(loaderRe === String(BEARER_PAGE_PATH), `loader: refuses the same bearer paths as the server (${loaderRe})`);
+  const zones = (text) => /var EU_OTHER = (\[[^\]]+\]);/.exec(text)?.[1];
+  ok(zones(LOADER) && zones(LOADER) === zones(CONSENT), "loader: the same European time zones as the consent module");
+}
+
+// ---- the loader in a real DOM -------------------------------------------------------
+function run({ url = "https://agent402.tools/pricing", tz = "America/New_York", gpc = false, stored = null, region = { asksFirst: false, source: "country" }, status = 200, island = true, token = TOKEN } = {}) {
+  const html = `<!doctype html><html><head></head><body>${island ? `<script type="application/json" id="cdn-rum-config">${JSON.stringify({ token })}</script>` : ""}<main>page</main></body></html>`;
+  const dom = new JSDOM(html, { url, runScripts: "outside-only" });
+  const w = dom.window;
+  if (gpc) Object.defineProperty(w.navigator, "globalPrivacyControl", { value: true, configurable: true });
+  w.Intl = { DateTimeFormat: () => ({ resolvedOptions: () => ({ timeZone: tz }) }) };
+  if (stored) w.localStorage.setItem("a402-analytics-consent", stored);
+  w.__reads = [];
+  w.XMLHttpRequest = class {
+    open(method, path) { this.path = path; w.__reads.push(`${method} ${path}`); }
+    send() {
+      setTimeout(() => {
+        if (region === "fail") return this.onerror && this.onerror();
+        this.status = status; this.responseText = typeof region === "string" ? region : JSON.stringify(region); this.onload && this.onload();
+      }, 0);
+    }
+  };
+  w.eval(LOADER);
+  return w;
+}
+const tick = () => new Promise((r) => setTimeout(r, 10));
+const beacons = (w) => [...w.document.querySelectorAll("script[src]")].map((s) => s.getAttribute("src")).filter((s) => /cloudflareinsights/.test(s));
+
+{
+  const w = run();
+  await tick();
+  const b = beacons(w);
+  ok(b.length === 1 && b[0] === `https://static.cloudflareinsights.com/beacon.min.js?token=${TOKEN}` && w.__reads.join() === "GET /api/consent-region", `a US visitor (region answer: a named country outside the region) gets the beacon once (${b.join()})`);
+  ok(w.document.querySelector("script[src*=cloudflareinsights]").defer === true, "the beacon script is deferred");
+}
+for (const [label, opts] of [
+  ["an EU country (region answer asks first)", { region: { asksFirst: true, source: "country" } }],
+  ["a country the CDN could not name", { region: { asksFirst: true, source: "unnamed" } }],
+  ["no country (a host with no CDN in front)", { region: { asksFirst: false, source: "unknown" } }],
+  ["an unreadable region answer", { region: "not json" }],
+  ["a failed region read", { region: "fail" }],
+  ["a region answer that is not a 200", { status: 503 }],
+]) {
+  const w = run(opts);
+  await tick();
+  ok(beacons(w).length === 0 && w.__reads.length === 1, `no beacon for ${label}`);
+}
+for (const [label, opts] of [
+  ["a European time zone", { tz: "Europe/Berlin" }],
+  ["Cyprus's time zone", { tz: "Asia/Nicosia" }],
+  ["no time zone", { tz: "" }],
+  ["Global Privacy Control", { gpc: true }],
+  ['a stored "No thanks"', { stored: "denied" }],
+  ["a bearer path", { url: "https://agent402.tools/r/cs_test" }],
+  ["an operator page", { url: "https://agent402.tools/__operator/login" }],
+  ["no island (switch off)", { island: false }],
+  ["a malformed token in the island", { token: `${TOKEN}"x` }],
+]) {
+  const w = run(opts);
+  await tick();
+  ok(beacons(w).length === 0 && w.__reads.length === 0, `no beacon and no region read: ${label}`);
+}
+{
+  const w = run({ stored: "granted" });
+  await tick();
+  ok(beacons(w).length === 1, "control: a stored Allow loads it for a US visitor");
+}
+
+// ---- /privacy reads the switch --------------------------------------------------------
+{
+  const { privacyPage } = await import("../src/privacy.js");
+  const saved = process.env.CF_WEB_ANALYTICS_TOKEN;
+  const MARK = /Cloudflare Web Analytics/;
+  delete process.env.CF_WEB_ANALYTICS_TOKEN;
+  const off = privacyPage("https://agent402.tools");
+  ok(!MARK.test(off) && !/measures how fast the page loads/.test(off), "/privacy, switch unset: no beacon sentence (control state)");
+  process.env.CF_WEB_ANALYTICS_TOKEN = "nope";
+  ok(!MARK.test(privacyPage("https://agent402.tools")), "/privacy, malformed token: no beacon sentence");
+  process.env.CF_WEB_ANALYTICS_TOKEN = TOKEN;
+  const on = privacyPage("https://agent402.tools");
+  const li = /<li id="page-speed">([\s\S]*?)<\/li>/.exec(on)?.[1] || "";
+  ok(MARK.test(li) && /without cookies/.test(li) && /European Union, the European Economic Area, the United Kingdom and Switzerland/.test(li) && /seven days/.test(li) && /Global Privacy Control/.test(li), "/privacy, switch on: the beacon sentence names the processor, what it reads, where it is not served and how long it is kept");
+  ok(li && !li.includes(TOKEN), "the sentence never prints the token");
+  ok(on.includes('id="cdn-rum-config"') && !off.includes("cdn-rum"), "control: the /privacy page itself carries the loader only while the switch is on");
+  if (saved === undefined) delete process.env.CF_WEB_ANALYTICS_TOKEN; else process.env.CF_WEB_ANALYTICS_TOKEN = saved;
+}
+
+console.log(`\n${fail ? "FAIL" : "PASS"} - ${pass} passed, ${fail} failed (page-speed beacon)`);
+process.exit(fail ? 1 : 0);

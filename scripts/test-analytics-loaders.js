@@ -27,11 +27,17 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 
 // The loaders that may request an analytics library, and the gate each one reads.
 // main: window.a402Consent from assets/js/analytics-consent.js, which carries GPC.
-// own: a loader on another origin that applies the same rule itself.
+// own: a loader that applies the same rule itself (another origin's, or one
+// outside the consent strip).
 export const LOADERS = {
   "assets/js/ga-loader.js": "main",
   "assets/js/posthog-loader.js": "main",
   "services/live/public/ga-loader.js": "own",
+  // The CDN's page-speed beacon: not behind the consent strip (it sets no
+  // cookie and is never served in the asked-first region), so it applies the
+  // own rule itself: Global Privacy Control, the stored "No thanks" and the
+  // region answer (src/cdn-rum.js; behavior in scripts/test-cdn-rum.js).
+  "assets/js/cdn-rum-loader.js": "own",
 };
 
 // Code that loads an analytics library: a script src naming a tag host, or the
