@@ -1155,6 +1155,17 @@ Read /__operator/backup.json (lastError, lastHeld, lastHeldState) and the [backu
       "/api/gateway-status reports capDropped.status=tail-cut: at least one route's 402 would carry more than 16 payment options, and the cap removed an option from the end of its list that no owner order names (src/accepts-cap.js CAP_DROP_FIRST is the order; ACCEPTED_TAIL_CUTS lists accepted cuts). A buyer who pays only on that option is turned away on that route. The routes and options cut are on the operator view of /api/gateway-status (capDropped, operator token) and in the boot log line. Turn off a rail, add it to the drop order, or accept the cut in code. Auto-closes when the word reads none or by-order.",
   },
   {
+    title: "Scheduled check needs review: payment-rail-watch",
+    // The rail watch (src/rail-watch.js): every facilitator's /supported is
+    // read on a schedule. dropped: a configured payment network is out of the
+    // offer because no facilitator confirms it now (it rejoins by itself when
+    // one does). unread (one round reached no facilitator; nothing changed)
+    // and unknown do neither; ok and off clear.
+    verdict: ({ gateway: b }) => wordVerdict(b.railWatch?.status, ["dropped"], ["ok", "off"]),
+    body: () =>
+      "/api/gateway-status reports railWatch.status=dropped: a configured payment network is not offered because no facilitator's /supported lists it now. /api/rails names the network and its reason word (not-advertised or read-failed); the boot and watch log lines name the facilitator. No 402 offers it meanwhile. The network rejoins every 402 without a restart once a facilitator lists it again; if the facilitator has stopped supporting it, remove it from PAYMENT_NETWORKS. Auto-closes when the word reads ok or off.",
+  },
+  {
     title: "Scheduled check needs review: router-spend",
     // The router's per-minute holds for outside sellers
     // (src/router-spend-window.js). over: a minute passed the alarm ceiling

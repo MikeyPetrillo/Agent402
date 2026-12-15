@@ -38,6 +38,10 @@ LLC: credit the entity, never a personal name.
   wire support. x402 keeps sole settlement authority on the evm path; the shim only translates.
 - `src/receipt-post-quantum.js`: a second, post-quantum signature on the receipts this server keeps (off
   unless `RECEIPT_PQ_SIGNING_KEY`; never in a header; `.claude/rules/payments.md`).
+- `src/rail-watch.js`: every routing facilitator's `/supported` read on a bounded schedule for the life of the process
+  (`X402_RAIL_WATCH_MS`, default 600000, `off` disables; `X402_RAIL_WATCH_MAX_READS_PER_HOUR`, default 6): a configured
+  rail one lists rejoins the offer (`restoreRail`), an offered rail none confirms leaves it (`dropRail`, `src/payments.js`),
+  a round nobody answers changes nothing; word `railWatch` on `/api/gateway-status` (`.claude/rules/payments.md`).
 - `src/svm-structure-check.js`: reads whether a Solana payment's transaction can pay the route, before verify
   (off unless `SVM_STRUCTURE_CHECK` is `observe` or `refuse`; `.claude/rules/payments.md`).
 - `src/offer-signing.js`: signed offers (a JWS in the `signedOffer` body field of a 402 that carries

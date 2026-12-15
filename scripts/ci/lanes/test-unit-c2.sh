@@ -4,11 +4,13 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (43 scripts, one process each)
+# @step 1: Offline suites (44 scripts, one process each)
 # Boot /supported guard (a dead facilitator costs ONE rail, not every paid route — the 2026-08-01 Celo outage; probe-driven drop, fail-open on total blindness, escape hatch — offline)
 t node scripts/test-supported-guard.js
 # A rail dropped at boot on a failed or slow /supported read is read again on a backoff and rejoins the 402 and every derived surface without a restart
 t node scripts/test-rail-restore.js
+# Every facilitator's /supported is read on a bounded schedule: a configured rail one lists rejoins the 402 and every derived surface, an offered rail none confirms leaves them, a round nobody answers changes nothing (stub facilitators)
+t node scripts/test-rail-watch.js
 # Verify falls over to another facilitator when the first is UNREACHABLE, and never when it answers (offline, stub facilitators)
 t node scripts/test-verify-failover.js
 # The Bazaar keep-alive is actually scheduled, fails loudly without a key, and pages (CDP removes a resource after 30 days without a settlement)

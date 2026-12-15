@@ -99,6 +99,7 @@ import { responseOnce } from "./response-events.js";
 import { verifyFailureLine, payerNamedBy } from "./verify-failure-log.js";
 import { createRailRecheck, railRecheckSettings } from "./rail-recheck.js";
 import { bootReadSettings, readSupportedAtBoot } from "./boot-supported-read.js";
+import { createRailWatch, railWatchSettings } from "./rail-watch.js";
 import { svmPaymentAuthority, isSvmNetwork } from "./svm-payer.js";
 import { mcpX402Dispatch, mcpX402Knows } from "./mcp-x402-routes.js";
 import { batchSettlementRequested, batchNetworksWanted, batchNetworksListed, batchStoreMode, makeBatchStores, selectBatchNetworks, newBatchScheme, setBatchOffer, startBatchManagers, batchIntervals } from "./batch-settlement.js";
@@ -3859,6 +3860,9 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   // network the `upto` and Gateway batched accepts (each is decided from its
   // own boot read). The plain exact accept is what returns.
   const liveOf = () => new Set([...evmCaip2, ...svmCaip2, ...stellarCaip2, ...avmCaip2]);
+  // Arc's contract-wallet gate exists only when Arc was in the boot offer, so
+  // only then may Arc rejoin after the rail watch took it out.
+  const arcInBootOffer = evmCaip2.includes(ARC_CAIP2);
   const applyOffer = (live) => {
     evmCaip2 = configuredRails.evm.filter((c) => live.has(c));
     svmCaip2 = configuredRails.svm.filter((c) => live.has(c));
@@ -3869,8 +3873,11 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
     const report = refreshCapDrops();
     if (report) console.log(`[payments] rail re-read: ${capDroppedLogClause(report, capDropNetworkName)}`);
   };
-  const restoreRail = (caip2, { client, label, supported }) => {
-    if (caip2 === ARC_CAIP2) return false;
+  // `listers` (the rail watch): the clients that list the network now. A
+  // lookup entry left from an earlier facilitator that no longer lists it is
+  // replaced by the one that does; without it an entry the init wrote stands.
+  const restoreRail = (caip2, { client, label, supported, listers = null }) => {
+    if (caip2 === ARC_CAIP2 && !arcInBootOffer) return false;
     if (!init.initialized()) return "defer"; // the maps are filled by the first successful init
     const family = configuredRails.evm.includes(caip2) ? "evm" : configuredRails.svm.includes(caip2) ? "svm"
       : configuredRails.stellar.includes(caip2) ? "stellar" : configuredRails.avm.includes(caip2) ? "avm" : null;
@@ -3890,7 +3897,9 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
     }
     if (!server.hasRegisteredScheme(caip2, "exact")) server.register(caip2, scheme);
     for (const k of kinds) {
-      if (server.getSupportedKind(k.x402Version, caip2, k.scheme)) continue; // the init already read it from an earlier facilitator
+      const mapped = clients.get(k.x402Version)?.get(caip2)?.get(k.scheme);
+      // The init already read it from an earlier facilitator (kept unless that one no longer lists it).
+      if (server.getSupportedKind(k.x402Version, caip2, k.scheme) && (!Array.isArray(listers) || listers.includes(mapped))) continue;
       if (!responses.has(k.x402Version)) responses.set(k.x402Version, new Map());
       if (!clients.has(k.x402Version)) clients.set(k.x402Version, new Map());
       const byNet = responses.get(k.x402Version), clientByNet = clients.get(k.x402Version);
@@ -3913,10 +3922,42 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
     const nowOffered = liveOf();
     railsOffered = networks.filter((n) => nowOffered.has(NETWORKS[n]));
     offeredNetworkKeys = new Set([...nowOffered, ...Object.keys(NETWORKS).filter((n) => nowOffered.has(NETWORKS[n]))]);
-    if (!facilitatorFirstTriedByNetwork.has(caip2)) facilitatorFirstTriedByNetwork.set(caip2, label);
+    if (!facilitatorFirstTriedByNetwork.has(caip2) || Array.isArray(listers)) facilitatorFirstTriedByNetwork.set(caip2, label);
     setPublicIndexOfferedChains(publicIndexOfferedChains(nowOffered));
     for (const r of GATED_RAILS) if (r.caip2 === caip2) { markGatedRailOffered(r.caip2); void recordGatedRailOffered(r.caip2); }
-    for (const fn of railsChangedListeners) { try { fn(caip2); } catch { /* a listener never blocks the offer */ } }
+    for (const fn of railsChangedListeners) { try { fn(caip2, { offered: true }); } catch { /* a listener never blocks the offer */ } }
+    return true;
+  };
+  // ---- A rail no facilitator confirms any more leaves the offer live ------
+  //
+  // The rail watch (src/rail-watch.js) hands an offered network here once its
+  // facilitators' answers stop listing it. The same writes as a restore, in
+  // reverse and in one turn: the offered list and every route's accepts (so
+  // every 402, the Bazaar listing the 402 carries, /.well-known/x402,
+  // /api/pricing and /openapi.json read the same set). The scheme and the
+  // resource server's lookup entries stay: a payment signed against the
+  // earlier 402 no longer matches any accept and is answered 402, and a
+  // restore later reuses or replaces them. Never the last offered network,
+  // and never one whose removal would leave a route with no accept.
+  const dropRail = (caip2, word) => {
+    if (!init.initialized()) return false;
+    const before = liveOf();
+    if (!before.has(caip2) || before.size <= 1) return false;
+    const paying = (cfgs) => Object.keys(cfgs || {}).filter((r) => Array.isArray(cfgs[r]?.accepts) && cfgs[r].accepts.length);
+    const had = { main: paying(routes), mcp: paying(mcpRouteConfigs) };
+    applyOffer(new Set([...before].filter((c) => c !== caip2)));
+    const emptied = [...had.main.filter((r) => !routes[r]?.accepts?.length), ...had.mcp.filter((r) => !mcpRouteConfigs[r]?.accepts?.length)];
+    if (emptied.length) {
+      applyOffer(before);
+      console.warn(`[payments] rail watch: ${caip2} stays offered - ${emptied.length} route(s) would be left with no way to pay (first: ${emptied[0]})`);
+      return false;
+    }
+    railDropWords.set(caip2, word);
+    const nowOffered = liveOf();
+    railsOffered = networks.filter((n) => nowOffered.has(NETWORKS[n]));
+    offeredNetworkKeys = new Set([...nowOffered, ...Object.keys(NETWORKS).filter((n) => nowOffered.has(NETWORKS[n]))]);
+    setPublicIndexOfferedChains(publicIndexOfferedChains(nowOffered));
+    for (const fn of railsChangedListeners) { try { fn(caip2, { offered: false }); } catch { /* a listener never blocks the offer */ } }
     return true;
   };
   const candidates = droppedOnFailedRead.filter((c) => c !== ARC_CAIP2);
@@ -3924,6 +3965,21 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
     railRecheck = createRailRecheck({ failed: failedReads, dropped: candidates, restore: restoreRail, firstMs: recheck.firstMs, maxMs: recheck.maxMs });
     railRecheck.start();
     console.log(`[payments] rail re-read: ${candidates.join(", ")} dropped on a failed /supported read; ${failedReads.map((f) => f.label).join(", ")} read again in ${Math.round(recheck.firstMs / 1000)} s, then on a backoff up to ${Math.round(recheck.maxMs / 1000)} s`);
+  }
+  // Every routing facilitator's /supported, read on a bounded schedule for
+  // the life of the process (src/rail-watch.js): a configured rail one lists
+  // rejoins the offer, an offered rail none confirms leaves it.
+  const watch = railWatchSettings();
+  if (railWatch) { railWatch.stop(); railWatch = null; } // a middleware built again in one process keeps one watch
+  if (watch.enabled && supportedGuardOn && facilitatorClients.length) {
+    railWatch = createRailWatch({
+      facilitators: facilitatorClients.map((client, i) => ({ client, label: facilitatorLabels[i] || `#${i}`, supported: probedReads?.[i]?.supported || null })),
+      configured: () => [...configuredRails.evm, ...configuredRails.svm, ...configuredRails.stellar, ...configuredRails.avm],
+      offered: liveOf, restore: restoreRail, drop: dropRail,
+      everyMs: watch.everyMs, backoffMaxMs: watch.backoffMaxMs, readsPerHour: watch.readsPerHour,
+    });
+    railWatch.start();
+    console.log(`[payments] rail watch: every facilitator's /supported is read every ${Math.round(watch.everyMs / 1000)} s (at most ${watch.readsPerHour} reads an hour each, a failed read waits longer, up to ${Math.round(watch.backoffMaxMs / 1000)} s); a configured rail one lists rejoins the offer, an offered rail none confirms leaves it`);
   }
   return withMcpTwins(withGuardedInit(vendorMw, init, httpServer), mcpVendorMw && withGuardedInit(mcpVendorMw, init, mcpHttpServer));
 }
@@ -4652,9 +4708,19 @@ let gatewayBatchedStatus = null;
 // The background re-read of rails dropped on a failed boot /supported read
 // (src/rail-recheck.js), and who is told when one rejoins the offer.
 let railRecheck = null;
+// The scheduled /supported watch over every routing facilitator
+// (src/rail-watch.js), null while it is off.
+let railWatch = null;
 const railsChangedListeners = [];
-/** Run fn(caip2) each time a rail dropped at boot rejoins the live offer. */
+/** Run fn(caip2, { offered }) each time a rail joins or leaves the live offer
+ *  after boot (a restore, or the rail watch dropping it). */
 export function onRailRestored(fn) { if (typeof fn === "function") railsChangedListeners.push(fn); }
+/** /api/gateway-status `railWatch`: off (no watch: free mode, an offline boot
+ *  or X402_RAIL_WATCH_MS=off), ok, dropped, unread (src/rail-watch.js). */
+export function railWatchStatus() {
+  if (!railWatch) return { status: "off" };
+  try { return { status: railWatch.status() }; } catch { return { status: "unknown" }; }
+}
 let railsOfferFinal = false;
 /** The offered network names in configured order (primary first), or null
  *  before the paywall has finalized its offer (free mode, early boot). */
@@ -4730,7 +4796,7 @@ function railReasonWord(caip2) {
 }
 const RAIL_REASON_TEXT = {
   "probe-timeout": "not offered - our /supported read of its facilitator got no answer within our limit at boot (probe-timeout: our timeout, not the facilitator's answer)",
-  "read-failed": "not offered - its facilitator answered /supported with an error at boot, or the connection to it failed (read-failed)",
+  "read-failed": "not offered - its facilitator answered /supported with an error, or the connection to it failed (read-failed)",
   "not-advertised": "not offered - its facilitator answered /supported without this network (not-advertised)",
   config: "not offered - its facilitator config is incomplete (see boot log for the specific guard)",
 };
@@ -4742,6 +4808,7 @@ export function railStatus() {
     const outcome = offered ? null : railRecheck?.outcomeOf?.(caip2) ?? null;
     const then = outcome === "pending"
       ? "; it is read again in the background and the rail rejoins the offer when the facilitator lists it"
+      : railWatch && word !== "config" ? "; its facilitators' /supported is read again on a schedule and the rail rejoins the offer when one lists it"
       : word === "probe-timeout" || word === "read-failed" ? "; it rejoins the offer at the next restart where the facilitator lists it" : "";
     // CASHCAT beside USDG on Robinhood Chain, only while its accept is on
     // (src/cashcat-accept.js).

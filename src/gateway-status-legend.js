@@ -75,6 +75,7 @@ export const STATUS_FIELD_WORDS = Object.freeze({
   svmStructure: { status: ["off", "observe", "refuse", "unknown"], alert: ["ok", "disagreed"] },
   creditsGuards: { status: ["ok", "attention"] },
   capDropped: { status: ["off", "none", "by-order", "tail-cut"] },
+  railWatch: { status: ["off", "ok", "dropped", "unread", "unknown"] },
   lightning: { status: ["ok", "starting", "attention", "unavailable", "unknown"] },
   lightningRate: { status: ["fresh", "stale", "unknown"] },
   lightningBalance: { status: ["ok", "sweep_due", "unknown"] },
@@ -198,6 +199,8 @@ export const STATUS_WORD_LEGEND = Object.freeze({
   widespread: "Many listings broke at once, which points at our code; we are looking at it.",
   relayer: "Our own relayer settles in place of the usual settler for now.",
   "by-order": "Some payment options are left out of a full payment challenge in our stated order; every other way to pay is offered and the network lists mark the ones left out.",
+  dropped: "Something configured is left out for now because what it depends on does not confirm it; it is checked again on a schedule and returns once confirmed.",
+  unread: "The last scheduled check could reach none of the services it reads, so nothing was changed.",
   "tail-cut": "A full payment challenge leaves out options past our stated order; we are looking at it, and the network lists mark the ones left out.",
   unconfirmed: "A renewal's payment is not yet confirmed; it is not sent again.",
   high: "Today's spend passed the level that alerts us; every call is still served.",
@@ -214,6 +217,11 @@ export const FIELD_WORD_LEGEND = Object.freeze({
   }),
   sellerEye: Object.freeze({
     attention: "A seller's listing here differs from the documents that seller published, on two checks of it in a row; we review it.",
+  }),
+  railWatch: Object.freeze({
+    ok: "Every configured payment network is offered, and its settlers are checked again on a schedule.",
+    dropped: "A configured payment network is left out of the offer because no settler confirms it now; it rejoins once one does, with no restart.",
+    unread: "The last scheduled check of the settlers could reach none of them, so the offer was left as it was.",
   }),
   refundsOwed: Object.freeze({
     overdue: "A refund we owe is past the point at which we review it and close to the review time the failed-call sentence promises; it is reviewed before that time passes.",
