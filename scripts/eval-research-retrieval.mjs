@@ -30,6 +30,7 @@ import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { REPORT_GROUND_MODEL } from "../src/report-synth-model.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const FIXTURE = join(ROOT, "scripts", "fixtures", "research-retrieval-eval.json.gz");
@@ -186,7 +187,7 @@ async function record() {
     const searches = [];
     for (const sq of item.subs) {
       const d = await post("/chat/completions", {
-        model: "google/gemini-3.6-flash", reasoning: { effort: "low" }, max_tokens: 900,
+        model: REPORT_GROUND_MODEL, reasoning: { effort: "low" }, max_tokens: 900,
         messages: [{ role: "user", content: `Search the web and answer this with SPECIFIC, verifiable facts - figures, statistics, dates, prices, named products/organizations, and concrete examples where the sources provide them - and attach a citation to each fact. Do not state a number unless a source supports it. Question: ${sq}` }],
         plugins: [{ id: "web", engine: "exa", max_results: 5, include_domains: ["en.wikipedia.org"] }],
       });
