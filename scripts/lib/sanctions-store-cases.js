@@ -21,17 +21,12 @@ import { oursMs, OURS_READING } from "./ours-clock.js";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function journalEntries(file) {
-  const out = new Map();
-  let text = "";
-  try { text = readFileSync(file, "utf8"); } catch { return 0; }
-  for (const l of text.split("\n")) {
-    if (!l) continue;
-    let e; try { e = JSON.parse(l); } catch { continue; }
-    if (e && e.removed) out.delete(e.removed);
-    else if (e && e.id && e.kind) out.set(e.id, e);
-  }
-  return out.size;
+// The journal entries one row holds, read through the store (a shared
+// journal's Redis entries and its local fallback's disk entries together):
+// the journal file alone misses every entry Redis took, and Redis takes them
+// only once its persistence reads on, which may happen mid-case.
+async function rowJournalEntries(EV, id) {
+  return (await EV.__sanctionsJournalEntriesForTests()).filter((e) => e?.payload?.id === id).length;
 }
 
 export async function runSanctionsStoreCases({ EV, EV2 = null, sdb = null, ok, label }) {
@@ -121,7 +116,6 @@ export async function runSanctionsStoreCases({ EV, EV2 = null, sdb = null, ok, l
   // ---- bounded
   {
     EV.__resetSanctionsEventLimitsForTests();
-    const before = journalEntries(journalFile());
     EV.__setSanctionsStoreHookForTests?.(async (source) => { if (source === "flush") throw new Error("case: store away"); });
     let mid = 0, unsettledMid = 0, row = null;
     const N = 20_000;
@@ -136,16 +130,18 @@ export async function runSanctionsStoreCases({ EV, EV2 = null, sdb = null, ok, l
           // Unsettled: a shared journal drops a row's older copy only once
           // the newer one is durable, so a few copies may still be waiting:
           // never one per refusal.
-          unsettledMid = journalEntries(journalFile()) - before;
+          unsettledMid = await rowJournalEntries(EV, row.id);
           await EV.__sanctionsJournalSettledForTests?.();
-          mid = journalEntries(journalFile()) - before;
+          mid = await rowJournalEntries(EV, row.id);
         }
       }
       await EV.__sanctionsJournalSettledForTests?.();
       await sleep(20);
     } finally { EV.__setSanctionsStoreHookForTests?.(null); }
-    const held = journalEntries(journalFile()) - before;
-    ok(row?.count === N && unsettledMid <= 256 && mid <= 2 && held <= 2, `${label}: ${N} refusals on one row during an outage leave ${held} journal entr${held === 1 ? "y" : "ies"} (${mid} midway once durable, ${unsettledMid} before), not one per refusal`);
+    // Counted for this row alone: an earlier case's entry landing meanwhile
+    // never moves it, and neither does where the journal keeps it.
+    const held = await rowJournalEntries(EV, row.id);
+    ok(row?.count === N && held >= 1 && unsettledMid <= 256 && mid <= 2 && held <= 2, `${label}: ${N} refusals on one row during an outage leave ${held} journal entr${held === 1 ? "y" : "ies"} (${mid} midway once durable, ${unsettledMid} before), at least one and not one per refusal`);
     // A restart: the process's holds end with it, memory is gone; the replay alone lands the final count.
     await EV.__dropSanctionsJournalHoldsForTests?.();
     EV.__resetSanctionsEventLimitsForTests();
@@ -162,7 +158,8 @@ export async function runSanctionsStoreCases({ EV, EV2 = null, sdb = null, ok, l
     try { await EV.replaySanctionsJournal(); } finally { EV.__setSanctionsStoreHookForTests?.(null); }
     const took = oursMs() - c0, wall = Date.now() - t0;
     const s = await stored(row.id);
-    ok(s?.count === N && journalEntries(journalFile()) === before, `${label}: after recovery the replay lands the final count (${s?.count}) in ${wall} ms and empties the journal`);
+    const left = await rowJournalEntries(EV, row.id);
+    ok(s?.count === N && left === 0, `${label}: after recovery the replay lands the final count (${s?.count}) in ${wall} ms and leaves ${left} journal entries for the row`);
     ok(writes <= held && took < 1000, `${label}: the bounded journal's replay is short: ${writes} write${writes === 1 ? "" : "s"} for ${held} entr${held === 1 ? "y" : "ies"}, ${took.toFixed(0)} ms of ${OURS_READING} (${wall} ms wall)`);
   }
 
