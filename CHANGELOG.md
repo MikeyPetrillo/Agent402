@@ -384,8 +384,10 @@ API:
 Payments:
 - A session call whose process stalled before its hold was written runs nothing
   and is not charged. A session give-back is credited once and a refused one is
-  booked owed once, even when its record cannot be removed, and a call that was
-  served is never booked owed.
+  booked owed once, even when its record cannot be removed or a store write
+  fails, and a call that was served is never booked owed. A session that has
+  given back as many calls as it can for now is refused before anything is
+  held, and close requests are answered before the sweep's other work.
 
 ### 2026-12-15 (Site layout)
 Site:

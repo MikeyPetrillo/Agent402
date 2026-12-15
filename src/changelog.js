@@ -343,7 +343,7 @@ const ENTRIES = [
       "API: A payment whose signed nonce is not in its scheme's form (32 bytes of hex for EIP-3009, a decimal integer for Permit2) is refused before it is verified, with nothing charged.",
       "API: A sponsored Permit2 approval is checked against the payment it rides with (owner, spender, token, amount, deadline, nonce and chain) before its gas is sponsored.",
       "API: Credits calls are charged on the same answers an x402 payment settles on: any successful answer. An MPP session call is charged only on a 200: any other answer, a redirect included, gives its hold back to the channel. A call that fails releases its hold, as before.",
-      "Payments: A session call whose process stalled before its hold was written runs nothing and is not charged. A session give-back is credited once and a refused one is booked owed once, even when its record cannot be removed, and a call that was served is never booked owed.",
+      "Payments: A session call whose process stalled before its hold was written runs nothing and is not charged. A session give-back is credited once and a refused one is booked owed once, even when its record cannot be removed or a store write fails, and a call that was served is never booked owed. A session that has given back as many calls as it can for now is refused before anything is held, and close requests are answered before the sweep's other work.",
     ],
   },
   {
