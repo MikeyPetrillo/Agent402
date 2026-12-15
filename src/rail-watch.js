@@ -28,7 +28,11 @@
 //
 // `restore` answers true (offered), "defer" (not yet: asked again next round)
 // or false (not here: asked again next round, said once in the log). `drop`
-// answers true when the network left the offer.
+// answers true when the network left the offer. A network a facilitator lists
+// whose restore answers false is `held`: this process cannot take it back
+// (Arc outside the boot offer, a lookup kept elsewhere, a route check that
+// objects), so it stays out and the word reads dropped until a restart, or
+// until a later restore takes it. The status legend says so.
 export const RAIL_WATCH_EVERY_MS = 10 * 60_000;
 export const RAIL_WATCH_READS_PER_HOUR = 6;
 export const RAIL_WATCH_DROP_AFTER = 2;
@@ -80,6 +84,8 @@ export function createRailWatch({
   const misses = new Map();
   // Networks a restore refused (said once each until restored or dropped again).
   const refusedSaid = new Set();
+  // Networks a facilitator lists that this process cannot take back now.
+  const held = new Set();
   let timer = null, running = false, stopped = false, ticks = 0, lastUnread = false;
 
   const readOnce = (client) => {
@@ -120,15 +126,18 @@ export function createRailWatch({
         const listers = answering.filter((f) => f.known.has(caip2));
         if (!live.has(caip2)) {
           misses.delete(caip2);
-          if (!listers.length) continue;
+          if (!listers.length) { held.delete(caip2); continue; }
           let r = false;
           try {
             r = restore(caip2, { client: listers[0].client, label: listers[0].label, supported: listers[0].supported, listers: listers.map((f) => f.client) });
           } catch (e) {
             warn(`[payments] rail watch: restoring ${caip2} failed (${String(e?.message || e).slice(0, 140)}); it is tried again next round`);
           }
-          if (r === true) { refusedSaid.delete(caip2); log(`[payments] rail watch: ${caip2} is offered again - ${listers[0].label} lists it`); }
-          else if (r === false && !refusedSaid.has(caip2)) { refusedSaid.add(caip2); log(`[payments] rail watch: ${listers[0].label} lists ${caip2}, but this process cannot offer it now; it is tried again next round`); }
+          if (r === true) { refusedSaid.delete(caip2); held.delete(caip2); log(`[payments] rail watch: ${caip2} is offered again - ${listers[0].label} lists it`); }
+          else if (r === false) {
+            held.add(caip2);
+            if (!refusedSaid.has(caip2)) { refusedSaid.add(caip2); log(`[payments] rail watch: ${listers[0].label} lists ${caip2}, but this process cannot offer it now; it is tried again next round, and it may return only at the next restart`); }
+          }
           continue;
         }
         if (listers.length) { misses.delete(caip2); continue; }
@@ -167,13 +176,16 @@ export function createRailWatch({
     start: () => { if (facs.length) schedule(); },
     stop: () => { stopped = true; if (timer) { clearTimer(timer); timer = null; } },
     /** ok (every configured rail is offered), dropped (a configured rail is
-     *  out of the offer on its facilitators' answers), unread (the last round
+     *  out of the offer on its facilitators' answers, or listed again but
+     *  `held`: it may return only at the next restart), unread (the last round
      *  read no facilitator; the offer was left as it was). */
     status: () => {
       if (lastUnread) return "unread";
       const live = offered();
       return configured().some((c) => !live.has(c)) ? "dropped" : "ok";
     },
+    /** Networks a facilitator lists that this process could not take back. */
+    held: () => [...held],
     /** Networks offered now that the last rounds did not confirm. */
     unconfirmed: () => [...misses.keys()],
     readsOf: (label) => facs.find((f) => f.label === label)?.reads.length ?? 0,

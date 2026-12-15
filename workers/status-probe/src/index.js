@@ -1169,11 +1169,12 @@ Read /__operator/backup.json (lastError, lastHeld, lastHeldState) and the [backu
     // The rail watch (src/rail-watch.js): every facilitator's /supported is
     // read on a schedule. dropped: a configured payment network is out of the
     // offer because no facilitator confirms it now (it rejoins by itself when
-    // one does). unread (one round reached no facilitator; nothing changed)
+    // one does), or one lists it again and this process can take it back only
+    // at a restart (Arc outside the boot offer). unread (one round reached no facilitator; nothing changed)
     // and unknown do neither; ok and off clear.
     verdict: ({ gateway: b }) => wordVerdict(b.railWatch?.status, ["dropped"], ["ok", "off"]),
     body: () =>
-      "/api/gateway-status reports railWatch.status=dropped: a configured payment network is not offered because no facilitator's /supported lists it now. /api/rails names the network and its reason word (not-advertised or read-failed); the boot and watch log lines name the facilitator. No 402 offers it meanwhile. The network rejoins every 402 without a restart once a facilitator lists it again; if the facilitator has stopped supporting it, remove it from PAYMENT_NETWORKS. Auto-closes when the word reads ok or off.",
+      "/api/gateway-status reports railWatch.status=dropped: a configured payment network is not offered because no facilitator's /supported lists it now. /api/rails names the network and its reason word (not-advertised or read-failed); the boot and watch log lines name the facilitator. No 402 offers it meanwhile. The network rejoins every 402 without a restart once a facilitator lists it again, except where the watch log says it may return only at the next restart (Arc outside the boot offer, for one): then restart the service; if the facilitator has stopped supporting it, remove it from PAYMENT_NETWORKS. Auto-closes when the word reads ok or off.",
   },
   {
     title: "Scheduled check needs review: router-spend",
