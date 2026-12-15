@@ -9,6 +9,12 @@ Older releases, v2.11.0 and earlier, are in
 
 ## Unreleased
 
+### 2026-12-14 (CASHCAT on every flat route; on a server that sets `ROBINHOOD_CASHCAT_ACCEPT=on`)
+Payments:
+- On a server that sets `ROBINHOOD_CASHCAT_ACCEPT=on`, the CASHCAT accept is
+  offered on every flat route, beside the Lightning entry; it was left off
+  most routes' 402s for the listing's room.
+
 ### 2026-12-14 (Job results, answer freshness, install line)
 API:
 - A job or MCP task that makes a video or an image keeps the whole answer for
@@ -24,6 +30,13 @@ API:
 - Web answer: a call that sends `freshness` gets `freshness: { requested,
   applied: false, appliedBy }` in its answer, since the answer's search takes
   no date filter; search and search-news apply it.
+Payments:
+- The Base payment channel is offered on every route it applies
+  to; it was left off most routes' 402s for the listing's room. A 402 past
+  16 payment options gives up the Base channel first, while Base's exact and
+  upto accepts stay. `/api/gateway-status` adds `acceptsWithheld` (none or
+  withheld): a payment option switched on and left off a route reads
+  withheld, and the boot log names it.
 Operations:
 - `JOB_LARGE_RESULT_BUDGET_MB` (default 1024) bounds the memory those large
   results take in one process: each run reserves what its own input can make

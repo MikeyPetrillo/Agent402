@@ -102,11 +102,20 @@ const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
     date: "2026-12-14",
+    title: "CASHCAT on every flat route",
+    shownWhen: cashcatAcceptOn,
+    items: [
+      "Payments: On a server that sets `ROBINHOOD_CASHCAT_ACCEPT=on`, the CASHCAT accept is offered on every flat route, beside the Lightning entry; it was left off most routes' 402s for the listing's room.",
+    ],
+  },
+  {
+    date: "2026-12-14",
     title: "Job results, answer freshness, install line",
     items: [
       "API: A job or MCP task that makes a video or an image keeps the whole answer for its buyer: a record holds up to the route's largest answer (a clip of up to 48 MB, a 10-second clip with sound included, or an image up to 4096 pixels a side, an `upscale` included) instead of the 8 MB other results keep, and a clip larger than that is refused before the answer is made, so it is never charged.",
       "API: A paid job result that still cannot be stored ends failed with the payment named: `charged: true`, `refundOwed: true`, the `transaction` and the `refundStatusUrl` where the refund and its transaction show, the fields a failed call settled first carries.",
       "API: Web answer: a call that sends `freshness` gets `freshness: { requested, applied: false, appliedBy }` in its answer, since the answer's search takes no date filter; search and search-news apply it.",
+      "Payments: The Base payment channel is offered on every route it applies to; it was left off most routes' 402s for the listing's room. A 402 past 16 payment options gives up the Base channel first, while Base's exact and upto accepts stay. `/api/gateway-status` adds `acceptsWithheld` (none or withheld): a payment option switched on and left off a route reads withheld, and the boot log names it.",
       "Operations: `JOB_LARGE_RESULT_BUDGET_MB` (default 1024) bounds the memory those large results take in one process: each run reserves what its own input can make (an image asking for `upscale`, the resampled size), and a run that would pass it is refused before payment with Retry-After. On the state database such a record is written and read under the large-row limit for its size.",
       "Operations: The 402 Index sync also cleans up our listings there: a listing whose description states a chain count gets the catalog's own description, and listings of retired routes and of routes no longer listed are removed through the domain claim, only on the workflow's `remove` input or the repo variable `INDEX402_REMOVE` (a plan otherwise), at most `INDEX402_REMOVE_MAX` (default 100) a run, each removal read back.",
       "Operations: `scripts/gateway-withdraw.js --address <0x...>` reads the Gateway balances of a public address with no key: nothing is signed, and `--execute` is refused in that mode.",

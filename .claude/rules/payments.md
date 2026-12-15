@@ -903,8 +903,13 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   `initialize()` would refuse every rail. Refused (logged `x402 batch-settlement: REFUSING`): a floor,
   a premium, no durable store (Redis via `REDIS_URL`; `X402_BATCH_SETTLEMENT_STORE=memory` names the
   single-process store), an unpriceable asset. Never on identity-bound, lasting-effect or
-  `x402EvmOnly` routes, nor where the route's 402 budget has no room beside the listing
-  (`BATCH_ACCEPT_JSON_BYTES`, `batchWithheld`; a listing never shrinks for it). Money path: the
+  `x402EvmOnly` routes. Never withheld for a listing's room (until 2026-12-14 it was, silently, on
+  most routes): its bytes (`BATCH_ACCEPT_JSON_BYTES`) are counted before the BNB and Gateway judgments,
+  and a 402 it takes past 16 accepts gives the Base channel up first (`CAP_DROP_FIRST`,
+  `src/accepts-cap.js`). `acceptsWithheld` on `/api/gateway-status` (none / withheld) compares every
+  route's configured accepts with the ones it announces, and the boot log warns on a withheld one;
+  `scripts/test-402-header-budget.js` boots with the channel, CASHCAT and Lightning on and fails on
+  any configured accept left off without a word. Money path: the
   scheme commits a voucher's charge in its beforeSettle hook, which @x402/core runs after every manual
   hook (hang-up, blocklist, settle-sent), and only for a handler answer below 400; one admission per
   channel (lock); a replayed voucher fails the running-total check. A metered override charges less
@@ -1583,8 +1588,8 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   the proxy's `PERMIT2()` canonical, the token's decimals 18. **The accept** is LAST in a route's accepts
   (after every USDG and USDC accept, so a stock client and the refund run's first-accept read keep USDG),
   `extra.assetTransferMethod` `permit2`, payTo the treasury, on flat routes only (never identity-bound,
-  metered or priced per request, or a lasting-effect route), and withheld on a route whose 402 has no room
-  beside its listing (`cashcatWithheld`: it never shrinks a listing). **The amount** is the USDG accept's
+  metered or priced per request, or a lasting-effect route), never withheld for a listing's room (its
+  bytes are counted before the BNB and Gateway judgments; `acceptsWithheld` above). **The amount** is the USDG accept's
   own price on 4663 over CASHCAT's USD price, rounded UP in base units; the price is the lower of spot
   and the ten-minute TWAP of the deepest CASHCAT/USDG pool and of CASHCAT/WETH times WETH/USDG, each pool
   holding `ROBINHOOD_CASHCAT_MIN_POOL_USD` (5000) on its counter side, spot within

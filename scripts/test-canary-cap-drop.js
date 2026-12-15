@@ -3,8 +3,8 @@
 // (scripts/lib/canary-cap-drop.js, wired in scripts/paid-canary.js).
 //
 //   1. An EVM rail the server reports cut by the cap's own order (an option
-//      in the drop order; CAP_DROP_FIRST is empty since 2026-12-14, so the
-//      order is passed in) is a SKIP, never a failure; the same rail missing
+//      in the drop order; CAP_DROP_FIRST names only the Base channel since
+//      2026-12-14, so an EVM rail's order is passed in) is a SKIP, never a failure; the same rail missing
 //      with no such report still fails (the negative assertion, against that
 //      live control).
 //   2. CASHCAT and the x402 lnbtc entry, cut past the order: CAP-DROPPED
@@ -38,8 +38,9 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 // A drop order and an accepted list as a test names them (production's are empty).
 const ORDERED = "exact@eip155:137";
 const ORDER = { byOrder: new Set([ORDERED]), accepted: [CASHCAT_OPTION, LNBTC_OPTION] };
-ok(CAP_DROP_FIRST.length === 0 && ACCEPTED_TAIL_CUTS.length === 0, "production: no drop order and no accepted tail cut (every 402 fits the cap)");
+ok(JSON.stringify(CAP_DROP_FIRST.map((d) => `${d.scheme}@${d.network}`)) === JSON.stringify([BATCH_OPTION]) && ACCEPTED_TAIL_CUTS.length === 0, "production: the drop order names the Base channel alone, and no tail cut is accepted");
 const info = (word, options) => ({ word, options });
+ok(missingOptionOutcome(info("by-order", [{ option: BATCH_OPTION, network: "base", cut: "by-order" }]), BATCH_OPTION)?.kind === "skip", "the Base channel reported cut by production's own order is a SKIP");
 
 // ---- 1. an EVM rail ---------------------------------------------------------
 {

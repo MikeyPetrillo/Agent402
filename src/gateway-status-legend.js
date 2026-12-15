@@ -75,6 +75,7 @@ export const STATUS_FIELD_WORDS = Object.freeze({
   svmStructure: { status: ["off", "observe", "refuse", "unknown"], alert: ["ok", "disagreed"] },
   creditsGuards: { status: ["ok", "attention"] },
   capDropped: { status: ["off", "none", "by-order", "tail-cut"] },
+  acceptsWithheld: { status: ["off", "none", "withheld"] },
   lightning: { status: ["ok", "starting", "attention", "unavailable", "unknown"] },
   lightningRate: { status: ["fresh", "stale", "unknown"] },
   lightningBalance: { status: ["ok", "sweep_due", "unknown"] },
@@ -198,6 +199,7 @@ export const STATUS_WORD_LEGEND = Object.freeze({
   relayer: "Our own relayer settles in place of the usual settler for now.",
   "by-order": "Some payment options are left out of a full payment challenge in our stated order; every other way to pay is offered and the network lists mark the ones left out.",
   "tail-cut": "A full payment challenge leaves out options past our stated order; we are looking at it, and the network lists mark the ones left out.",
+  withheld: "Some payment options switched on here are left off some routes' payment challenges to keep the challenge small; every other way to pay is offered.",
   unconfirmed: "A renewal's payment is not yet confirmed; it is not sent again.",
   high: "Today's spend passed the level that alerts us; every call is still served.",
   unanswered: "An upstream did not answer for several callers within our limit.",
@@ -210,6 +212,9 @@ export const STATUS_WORD_LEGEND = Object.freeze({
 export const FIELD_WORD_LEGEND = Object.freeze({
   capDropped: Object.freeze({
     none: "Every route's 402 carries every payment option the route offers.",
+  }),
+  acceptsWithheld: Object.freeze({
+    none: "Every payment option switched on here is offered on every route it applies to.",
   }),
   refundsOwed: Object.freeze({
     overdue: "A refund we owe is past the point at which we review it and close to the review time the failed-call sentence promises; it is reviewed before that time passes.",
