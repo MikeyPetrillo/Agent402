@@ -59,7 +59,7 @@ const LN_KEYS = [...Object.keys(WIRES_ON), "LIGHTNING_WALLET_URL", "LIGHTNING_WA
   process.env.LIGHTNING_MIN_PRICE_USD = "0.02";
   const floored = text(lightningPage("https://example.test", catalog) || "");
   ok(floored.includes(`priced ${usdText(0.02)} or more`) && usdText(lightningMinPriceUsd()) === "$0.02", "offline: the floor printed is the rail's setting (LIGHTNING_MIN_PRICE_USD)");
-  ok(LIGHTNING_NOT_OFFERED.every((k) => k in LIGHTNING_NOT_OFFERED_PLAIN) && lightningNotOfferedPlain().length === LIGHTNING_NOT_OFFERED.length - 1, "offline: every route kind Lightning is not offered on has a sentence (the floor is printed as a price)");
+  ok(LIGHTNING_NOT_OFFERED.every((k) => k in LIGHTNING_NOT_OFFERED_PLAIN) && lightningNotOfferedPlain().length === LIGHTNING_NOT_OFFERED.filter((k) => LIGHTNING_NOT_OFFERED_PLAIN[k] !== null).length, "offline: every route kind Lightning is not offered on has a sentence or is stated otherwise (the floor as a price; scripts/test-lightning-not-offered.js holds the list to the rail's reasons)");
   restore();
 }
 

@@ -101,7 +101,7 @@ A Lightning payment names no payer, so the refund waits for you to say where to 
 curl -X POST https://agent402.tools/api/lightning/refund-claim \
   -H 'Content-Type: application/json' \
   -d '{"preimage":"<64 hex>","offerProof":"<from your 402>","invoice":"<BOLT11 for the sats>"}'
-# {"claimed":true,"paymentHash":"...","sats":...,"refund":"owed","note":"Refunds are sent by hand, in sats, to this invoice."}
+# {"claimed":true,"paymentHash":"...","sats":...,"refund":"owed","note":"Refunds are paid in sats to this invoice."}
 
 curl "https://agent402.tools/api/lightning/refund-claim?paymentHash=<hex>"
 # {"paymentHash":"...","refund":"owed","claimed":true}

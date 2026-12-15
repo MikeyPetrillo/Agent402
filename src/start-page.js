@@ -307,7 +307,7 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
       <p class="ml-measure" ${P}>${esc(defaultPayerParagraph({ credits }))}</p>
       <p class="ml-measure" ${P}>Every payment is logged on your computer, and this lists them. ${code(TELEMETRY_OPT_OUT)} turns off the anonymous install id.</p>
       ${block(RECEIPTS_COMMAND, "List local payments")}
-      ${ln ? `<p class="ml-measure" ${P} data-st-lightning><strong>Holding bitcoin?</strong> Our own tools priced ${esc(ln.floor)} or more also take sats over Lightning, paid before the tool runs: <a href="${LIGHTNING_PAGE_PATH}" ${A}>pay in bitcoin over Lightning</a>.</p>` : ""}
+      ${ln ? `<p class="ml-measure" ${P} data-st-lightning><strong>Bitcoin over Lightning.</strong> Most of our own tools priced ${esc(ln.floor)} or more also take sats, paid before the tool runs: <a href="${LIGHTNING_PAGE_PATH}" ${A}>pay in bitcoin over Lightning</a>.</p>` : ""}
       <p class="ml-measure" ${P}>More on paying from a wallet: <a href="/how-to-pay" ${A}>how to pay</a>. From a script: <a href="/docs/scripts" ${A}>examples in curl, Python and Node</a>.</p>
     </section>`;
 

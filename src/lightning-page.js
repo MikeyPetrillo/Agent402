@@ -63,7 +63,7 @@ export function lightningPage(baseUrl, catalog = {}) {
   <p class="ml-measure" data-ln-note style="color:var(--muted);font-size:var(--fs-base);line-height:1.6;margin:0 0 var(--sp-7);">${esc(LIGHTNING_CHARGE_NOTE)}</p>
 
   ${section(`${H2("what", "What it pays for")}
-    ${P(`Our own tools priced <span data-ln-floor>${esc(ln.floor)}</span> or more. A 402 with no Lightning option means that call does not take it.`)}
+    ${P(`Our own tools priced <span data-ln-floor>${esc(ln.floor)}</span> or more. A 402 with no Lightning option means that call either does not take Lightning or could not get an invoice this time.`)}
     ${P("Lightning is not offered on:")}
     <ul class="ml-measure" style="margin:0 0 var(--sp-3h);padding-left:var(--sp-5);color:var(--muted);font-size:var(--fs-base);line-height:1.6;">${notOffered}</ul>
     ${P(esc(ln.missing))}`)}
