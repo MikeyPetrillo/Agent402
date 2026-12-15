@@ -597,16 +597,16 @@ export async function subscriptionFeePayerStatus() {
     const drawable = sponsorDrawableUsd(paying, lowSetting);
     // Charges (while on): PathUSD only, the token that method pins.
     const pathUsd = reserve === null ? null : sponsorTokenUsd(read, PATH_USD_ADDRESS);
-    if (drawable === null || (reserve !== null && pathUsd === null)) return word("unknown", "PathUSD");
+    if (drawable === null || (reserve !== null && pathUsd === null)) return word("unknown", "pathUSD");
     noteFundingReading("subscription-sponsor", drawable, lowSetting);
     if (reserve !== null) noteFundingReading("charge-sponsor", pathUsd, reserve);
     // Bucketed, never the number: this rides a PUBLIC surface. No token
     // covering a send reads low and names PathUSD, the token we fund; so does
     // the charge half's PathUSD under its reserve.
-    if (reserve !== null && pathUsd < reserve) return word("low", "PathUSD");
-    return word(paying.none || drawable < lowSetting ? "low" : "ok", paying.label || "PathUSD");
+    if (reserve !== null && pathUsd < reserve) return word("low", "pathUSD");
+    return word(paying.none || drawable < lowSetting ? "low" : "ok", paying.label || "pathUSD");
   } catch {
-    return word("unknown", "PathUSD");
+    return word("unknown", "pathUSD");
   }
 }
 

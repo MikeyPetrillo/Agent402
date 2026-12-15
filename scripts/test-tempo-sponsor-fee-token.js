@@ -72,14 +72,14 @@ async function both(name, balancesUsd, pref = null) {
 try {
   ok(SPONSOR_FEE_TOKEN_ORDER.length === 3 && allowed.every((a) => SPONSOR_FEE_TOKEN_ORDER.some((b) => lc(a) === lc(b))), `our list holds every fee token mppx allows a sponsor (${allowed.join(", ")})`);
   const pathOnly = await both("a sponsor holding only PathUSD", { [TEMPO_PATH_USD_ADDRESS]: 4 });
-  ok(pathOnly?.label === "PathUSD" && pathOnly.usd === 4, "CONTROL: today's wallet (PathUSD only) is read as PathUSD with its balance");
+  ok(pathOnly?.label === "pathUSD" && pathOnly.usd === 4, "CONTROL: today's wallet (PathUSD only) is read as PathUSD with its balance");
   const withUsdc = await both("a sponsor that also holds USDC.e", { [TEMPO_PATH_USD_ADDRESS]: 4, [TEMPO_USDC_E_ADDRESS]: 0.5 });
   ok(withUsdc?.label === "USDC.e" && withUsdc.usd === 0.5, "a sponsor holding USDC.e pays in it, so the alarm reads USDC.e, not the PathUSD it was funded with");
   await both("a sponsor holding OUSD and PathUSD", { [TEMPO_PATH_USD_ADDRESS]: 4, [TEMPO_OUSD_ADDRESS]: 3 });
   await both("dust USDC.e under one send's budget", { [TEMPO_PATH_USD_ADDRESS]: 4, [TEMPO_USDC_E_ADDRESS]: 0.00001 });
   await both("USDC.e just over one send's budget", { [TEMPO_PATH_USD_ADDRESS]: 4, [TEMPO_USDC_E_ADDRESS]: 0.02 });
   const preferred = await both("an on-chain preference for PathUSD", { [TEMPO_PATH_USD_ADDRESS]: 4, [TEMPO_USDC_E_ADDRESS]: 5 }, TEMPO_PATH_USD_ADDRESS);
-  ok(preferred?.label === "PathUSD", "the sponsor's own fee-token preference leads, as it does in mppx");
+  ok(preferred?.label === "pathUSD", "the sponsor's own fee-token preference leads, as it does in mppx");
 
   chain = { balances: {}, pref: null, failToken: null };
   ok((await readSponsorPayingToken(sponsor.address, { TEMPO_RPC_URL: RPC }, { maxAgeMs: 0 }))?.none === true, "an empty sponsor reads none (the alarm says low)");
@@ -209,8 +209,8 @@ try {
   }
 
   const m = (o) => new Map(Object.entries(o).map(([a, v]) => [lc(a), v]));
-  ok(sponsorPayingToken(m({ [TEMPO_USDC_E_ADDRESS]: 0, [TEMPO_OUSD_ADDRESS]: 0, [TEMPO_PATH_USD_ADDRESS]: 2 }))?.label === "PathUSD", "the pure rule: the first token that covers a send");
-  ok(sponsorPayingToken(m({ [TEMPO_USDC_E_ADDRESS]: 0, [TEMPO_OUSD_ADDRESS]: 0, [TEMPO_PATH_USD_ADDRESS]: 2 }), "0x" + "99".repeat(20))?.label === "PathUSD", "a preference mppx does not allow is passed over");
+  ok(sponsorPayingToken(m({ [TEMPO_USDC_E_ADDRESS]: 0, [TEMPO_OUSD_ADDRESS]: 0, [TEMPO_PATH_USD_ADDRESS]: 2 }))?.label === "pathUSD", "the pure rule: the first token that covers a send");
+  ok(sponsorPayingToken(m({ [TEMPO_USDC_E_ADDRESS]: 0, [TEMPO_OUSD_ADDRESS]: 0, [TEMPO_PATH_USD_ADDRESS]: 2 }), "0x" + "99".repeat(20))?.label === "pathUSD", "a preference mppx does not allow is passed over");
 } finally {
   rpc.close();
 }

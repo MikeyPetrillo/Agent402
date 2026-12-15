@@ -452,9 +452,10 @@ const NOW = Date.UTC(2026, 6, 25, 12, 0, 0); // 2026-07-25T12:00:00Z
   const capDropConsts = await import("./lib/canary-cap-drop.js");
   const canaryRailKeys = (src) => {
     const keys = new Set(), unreadable = [];
-    // Leg tables: every `for (const leg of [ ... ])` block's `key: "..."`.
+    // Leg tables: every `for (const leg of [ ... ])` block's `key: "..."`,
+    // also one the rail plan filters (`[ ... ].filter((leg) => ...)`).
     const legKeys = [];
-    for (const m of src.matchAll(/for \(const leg of \[([\s\S]*?)\]\) \{/g)) for (const k of m[1].matchAll(/\{\s*key:\s*"([^"]+)"/g)) legKeys.push(k[1]);
+    for (const m of src.matchAll(/for \(const leg of \[([\s\S]*?)\](?:\.filter\([^\n]*?\))?\) \{/g)) for (const k of m[1].matchAll(/\{\s*key:\s*"([^"]+)"/g)) legKeys.push(k[1]);
     // reportCapCut(key, ...) records its key through noteRail or railFail, so
     // its first argument is a recorded key too.
     for (const m of src.matchAll(/\b(noteRail|railFail|reportCapCut)\(\s*([^,)]+)\s*[,)]/g)) {

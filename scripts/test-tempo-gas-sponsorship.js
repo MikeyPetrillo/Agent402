@@ -144,13 +144,13 @@ await C._resetChargeSponsor();
   usdcMicro = 900_000n; balanceMicro = 500_000n; // $0.90 of USDC.e and $0.50 of PathUSD: $1.40 in all
   resetSponsorReadCache();
   const realLow = await subscriptionFeePayerStatus();
-  ok(realLow.status === "low" && realLow.asset === "PathUSD", `CONTROL: PathUSD under the reserve reads low and names PathUSD (${JSON.stringify(realLow)})`);
+  ok(realLow.status === "low" && realLow.asset === "pathUSD", `CONTROL: PathUSD under the reserve reads low and names PathUSD (${JSON.stringify(realLow)})`);
   await C.refreshChargeSponsorState();
   ok(C.chargeSponsorshipPause() === "reserve", "CONTROL: ...and pause sponsorship as reserve");
   balanceMicro = 1_500_000n; // $2.40 in all, but only $1.50 of it PathUSD
   resetSponsorReadCache();
   const mixed = await subscriptionFeePayerStatus();
-  ok(mixed.status === "low" && mixed.asset === "PathUSD", `a total over the reserve with PathUSD under it reads low while charges are sponsored: they can spend PathUSD only (${JSON.stringify(mixed)})`);
+  ok(mixed.status === "low" && mixed.asset === "pathUSD", `a total over the reserve with PathUSD under it reads low while charges are sponsored: they can spend PathUSD only (${JSON.stringify(mixed)})`);
   delete process.env.TEMPO_GAS_SPONSORSHIP;
   ok((await subscriptionFeePayerStatus()).status === "ok", "CONTROL: with the switch off the same wallet reads ok (the subscription line draws every token)");
   process.env.TEMPO_GAS_SPONSORSHIP = "on";
@@ -162,7 +162,7 @@ await C._resetChargeSponsor();
   await C.refreshChargeSponsorState();
   ok(C.chargeSponsorshipPause() === "reserve" && !sponsoredOf(await challengeFor(reqOf())), `PathUSD under the reserve beside plenty of USDC.e and OUSD: sponsorship pauses as reserve (${C.chargeSponsorshipPause()})`);
   const pinned = await subscriptionFeePayerStatus();
-  ok(pinned.status === "low" && pinned.asset === "PathUSD" && pinned.chargeSponsorship === "paused", `...and the low-water word reads low naming PathUSD (${JSON.stringify(pinned)})`);
+  ok(pinned.status === "low" && pinned.asset === "pathUSD" && pinned.chargeSponsorship === "paused", `...and the low-water word reads low naming PathUSD (${JSON.stringify(pinned)})`);
   ok((await C.tempoGasSponsorshipReport()).balanceBucket === "under-reserve", "...and the operator view's bucket reads under the reserve");
   balanceMicro = 0n; // PathUSD gone entirely
   resetSponsorReadCache();
@@ -178,7 +178,7 @@ await C._resetChargeSponsor();
   usdcMicro = 0n; balanceMicro = 10_000_000n;
   resetSponsorReadCache();
   const back = await subscriptionFeePayerStatus();
-  ok(back.status === "ok" && back.asset === "PathUSD", `CONTROL with no USDC.e the word reads PathUSD again (${JSON.stringify(back)})`);
+  ok(back.status === "ok" && back.asset === "pathUSD", `CONTROL with no USDC.e the word reads PathUSD again (${JSON.stringify(back)})`);
   await C.refreshChargeSponsorState();
   ok(sponsoredOf(await challengeFor(reqOf())), "refilled: sponsored again");
 
