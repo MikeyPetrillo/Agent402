@@ -933,16 +933,16 @@ export async function reconcileMppSessionAcceptance(callId, { onCreditRefused = 
   const call = { channelId: lower(rec.channel), callId: String(callId), amountAtomic: BigInt(rec.amount) };
   const how = await creditMppSessionCall(call);
   if (how === "unknown" || how === "failed") return how;
-  // The outcome is written once: only the asker whose mark lands reports the
-  // give-back (and books a refused one); another that raced it replayed the
-  // same credit key and reports "returned".
-  let first = true;
+  // The decision is the channel's (creditMppSessionCall): only the ask that
+  // made it reports the give-back and books a refused one; any other read
+  // it back and reports "returned". The mark on the record only spares a
+  // later pass the channel's step.
   try {
-    first = await e.store.accepts.update(String(callId), (cur) => (cur && !cur.returned
+    await e.store.accepts.update(String(callId), (cur) => (cur && !cur.returned
       ? { op: "set", value: { ...cur, returned: how }, result: true }
       : { op: "noop", result: false }));
   } catch { noteStoreFault(); }
-  if (!first) { await dropHold(call); return "returned"; }
+  if (!call.creditDecided) { await dropHold(call); return "returned"; }
   if (how !== "credited") { try { onCreditRefused({ tx: `mpp-session-credit:${call.callId}`, wire: MPP_SESSION_WIRE, network: "tempo", payer: null, priceUsd: usdOf(call.amountAtomic) }, how); } catch { /* booking only */ } }
   await dropHold(call);
   return how;
@@ -951,23 +951,81 @@ export async function reconcileMppSessionAcceptance(callId, { onCreditRefused = 
 /** Give a call's hold back to its channel, once. Resolves "credited",
  *  "declined" (the channel cannot take it: settled past it, closing or
  *  closed), "unknown" (the write may or may not have landed; the same key
- *  answers on retry) or "failed". Never throws. */
+ *  answers on retry) or "failed". Never throws. Once it resolves,
+ *  `call.creditDecided` says whether this ask made the decision (true) or
+ *  read one made before (false): only the ask that decided books a refusal.
+ *
+ *  Exactly once, whatever the timing and whatever the faults: the decision
+ *  is written into the channel's own record, in the same atomic step as the
+ *  credit, under the call's id (`a402GiveBacks`), and an ask that finds it
+ *  there changes nothing and reads it back. The channel's credit markers
+ *  expire after a day; this entry is kept as long as a give-back can be
+ *  asked again (GIVEBACK_KEEP_MS), so a record whose removal failed is never
+ *  credited twice. */
 export async function creditMppSessionCall(call) {
-  if (!call || call.amountAtomic <= 0n) return "credited";
+  if (!call || call.amountAtomic <= 0n) { if (call) call.creditDecided ??= false; return "credited"; }
   if (call.creditOutcome) return call.creditOutcome;
   const e = getEngine();
   if (!e) return "failed";
   call.creditOutcome = (async () => {
     for (let attempt = 0; attempt < 3; attempt++) {
+      const step = { prior: null, decided: false };
       try {
-        const r = await Session.Server.credit(e.store, call.channelId, call.amountAtomic, { idempotencyKey: `a402-call:${call.callId}` });
-        if (r?.status !== "unknown") return r?.status === "credited" ? "credited" : "declined";
-      } catch { noteStoreFault(); }
+        const r = await Session.Server.credit(giveBackStore(e.store, call.callId, step), call.channelId, call.amountAtomic, { idempotencyKey: `a402-call:${call.callId}` });
+        if (step.prior) { call.creditDecided = false; return step.prior; }
+        if (r?.status !== "unknown") { call.creditDecided = step.decided; return r?.status === "credited" ? "credited" : "declined"; }
+      } catch { if (step.prior) { call.creditDecided = false; return step.prior; } noteStoreFault(); }
       await new Promise((r) => setTimeout(r, 150 * (attempt + 1)));
     }
     return "unknown";
   })();
   return call.creditOutcome;
+}
+
+// The give-back decisions a channel's record keeps, by call id: how long
+// (past any sweep that can still ask) and how many (the oldest leave first).
+const GIVEBACKS = "a402GiveBacks";
+const GIVEBACK_KEEP_MS = 30 * 86_400_000;
+const GIVEBACK_MAX = 2048;
+function keptGiveBacks(map, now) {
+  const rows = Object.entries(map && typeof map === "object" ? map : {}).filter(([, v]) => Number(v?.at) > now - GIVEBACK_KEEP_MS);
+  rows.sort((a, b) => Number(a[1].at) - Number(b[1].at));
+  return Object.fromEntries(rows.slice(-(GIVEBACK_MAX - 1)));
+}
+/** The store a credit is made through: the channel's update step reads the
+ *  call's recorded give-back first (found: nothing changes, `step.prior` is
+ *  its outcome) and otherwise writes the credit's outcome beside the credit,
+ *  in the one atomic step (`step.decided` when this step made it). */
+function giveBackStore(store, callId, step) {
+  const markerKey = `credit:a402-call:${callId}`;
+  return {
+    ...store,
+    update: (key, fn, opts) => store.update(key, (cur) => {
+      step.prior = null;
+      step.decided = false;
+      // Always run: the credit reads its own answer from this run.
+      const change = fn(cur);
+      const prior = cur?.[GIVEBACKS]?.[callId];
+      if (prior) {
+        step.prior = prior.outcome === "credited" ? "credited" : "declined";
+        return { op: "noop", result: step.prior === "credited" ? { status: "credited", channel: cur, replayed: true } : { status: "declined", reason: prior.outcome, channel: cur, replayed: true } };
+      }
+      if (!cur || !change || change.op === "delete") return change;
+      const base = change.op === "set" ? change.value : cur;
+      const marker = base?.idempotencyMarkers?.[markerKey];
+      if (!marker || marker.outcome === "charged") return change;
+      // A marker this step wrote is this step's decision; one already there
+      // was decided before (it is written down here all the same).
+      const had = cur?.idempotencyMarkers?.[markerKey];
+      step.decided = !had || String(had.expiresAt) !== String(marker.expiresAt);
+      const now = Date.now();
+      const entries = keptGiveBacks(base[GIVEBACKS], now);
+      entries[callId] = { outcome: String(marker.outcome), at: now };
+      const value = { ...base, [GIVEBACKS]: entries };
+      const answer = change.result && typeof change.result === "object" && "channel" in change.result ? { ...change.result, channel: value } : change.result;
+      return { op: "set", value, result: answer };
+    }, opts),
+  };
 }
 
 // The decision for each hung-up request, kept off the request object.
@@ -1010,7 +1068,7 @@ export function mppSessionHungUp(req, { forgiven = false, spent = false, lasting
     // the hold to the sweep, which asks under the same key (applied once).
     call.stopLease?.();
     const outcome = creditMppSessionCall(call).then(async (how) => {
-      try { if (how === "credited") onCredited(); else onCreditRefused(owed, how); } catch { /* booking only */ }
+      try { if (how === "credited") onCredited(); else if (how !== "declined" || call.creditDecided !== false) onCreditRefused(owed, how); } catch { /* booking only */ }
       if (how !== "unknown" && how !== "failed") await dropHold(call);
       return how;
     });
@@ -1357,7 +1415,7 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
         unreserve();
         freeIdem();
         const how = await creditMppSessionCall(call);
-        if (how !== "credited") { try { onCreditRefused(req, { tx: `mpp-session-credit:${call.callId}`, wire: MPP_SESSION_WIRE, network: "tempo", payer, priceUsd: usdOf(challengeAmount) }, how); } catch { /* booking only */ } }
+        if (how !== "credited" && call.creditDecided !== false) { try { onCreditRefused(req, { tx: `mpp-session-credit:${call.callId}`, wire: MPP_SESSION_WIRE, network: "tempo", payer, priceUsd: usdOf(challengeAmount) }, how); } catch { /* booking only */ } }
         if (how !== "unknown" && how !== "failed") await dropHold(call);
         return sendMppProblem(res, mppProblem("verification-failed", `This payment cannot be accepted.${how === "credited" ? ` ${NOT_CHARGED}` : ""}`, { status: 403 }));
       }
@@ -1391,7 +1449,7 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
       unreserve();
       freeIdem();
       const how = await creditMppSessionCall(call);
-      if (how !== "credited") { try { onCreditRefused(req, { tx: `mpp-session-credit:${call.callId}`, wire: MPP_SESSION_WIRE, network: "tempo", payer, priceUsd: call.priceUsd }, how); } catch { /* booking only */ } }
+      if (how !== "credited" && call.creditDecided !== false) { try { onCreditRefused(req, { tx: `mpp-session-credit:${call.callId}`, wire: MPP_SESSION_WIRE, network: "tempo", payer, priceUsd: call.priceUsd }, how); } catch { /* booking only */ } }
       if (how !== "unknown" && how !== "failed") await dropHold(call);
       res.setHeader("Retry-After", "5");
       return sendMppProblem(res, mppProblem("internal-payment-error", `The session could not be recorded just now, so no run was started.${how === "credited" ? ` ${NOT_CHARGED}` : ""} Retry with a fresh voucher.`, { status: 503 }));
@@ -1425,7 +1483,8 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
         if (how === "unknown" || how === "failed") return;
         if (how !== "credited") {
           call.state = "credit-refused";
-          try { onCreditRefused(req, { tx: `mpp-session-credit:${call.callId}`, wire: MPP_SESSION_WIRE, network: "tempo", payer, priceUsd: call.priceUsd, httpStatus }, how); } catch { /* booking only */ }
+          // Booked by the ask that decided it: one read back was booked there.
+          if (call.creditDecided !== false) { try { onCreditRefused(req, { tx: `mpp-session-credit:${call.callId}`, wire: MPP_SESSION_WIRE, network: "tempo", payer, priceUsd: call.priceUsd, httpStatus }, how); } catch { /* booking only */ } }
         }
         await dropHold(call);
       });
@@ -1564,7 +1623,7 @@ export async function runMppSessionSweep({ log = console.warn, onUnrecovered = (
       if ((await reclaimHold(h.id, now)) !== "reclaimed") continue;
       const how = await creditMppSessionCall(call);
       if (how === "unknown" || how === "failed") continue;
-      if (how !== "credited") { try { onCreditRefused({ tx: `mpp-session-credit:${h.id}`, wire: MPP_SESSION_WIRE, network: "tempo", payer: null, priceUsd: usdOf(call.amountAtomic) }, how); } catch { /* booking only */ } }
+      if (how !== "credited" && call.creditDecided) { try { onCreditRefused({ tx: `mpp-session-credit:${h.id}`, wire: MPP_SESSION_WIRE, network: "tempo", payer: null, priceUsd: usdOf(call.amountAtomic) }, how); } catch { /* booking only */ } }
       await dropHold(call);
       holdsReturned++;
       try { log(`[mpp-session] a hold with no recorded outcome was ${how === "credited" ? "given back to its channel" : `not taken back by its channel (${how}); booked as owed`}`); } catch { /* logging only */ }
