@@ -154,6 +154,25 @@ const NOTICE_2026_12_11 = {
     const r = K.RETIRING_MODELS[m];
     if (r && due(r.until)) { fail++; console.log(`FAIL ${where}: retired ${r.until}, still named`); } else pass++;
   }
+  // Picks with no failover behind them never name a retiring id, before its
+  // date as after: OpenClaw's preferred primaries (written into a user's
+  // config), each tier's defaultsElsewhere, the Gemini wire's defaults and the
+  // report kits' grounding model.
+  {
+    const { PRIMARY_PREFERENCE } = await import("../openclaw/models.js");
+    const { GEMINI_DEFAULT_MODEL_BY_TIER } = await import("../src/tools/llm-gemini-kit.js");
+    const { REPORT_GROUND_MODEL } = await import("../src/report-synth-model.js");
+    const picks = [
+      ...PRIMARY_PREFERENCE.map((m) => [`OpenClaw PRIMARY_PREFERENCE ${m}`, m]),
+      ...Object.entries(K.TIERS).flatMap(([slug, t]) => (t.defaultsElsewhere || []).map((m) => [`${slug} defaultsElsewhere ${m}`, m])),
+      ...Object.entries(GEMINI_DEFAULT_MODEL_BY_TIER).map(([slug, m]) => [`Gemini wire ${slug} default ${m}`, m]),
+      ["report grounding model", REPORT_GROUND_MODEL],
+    ];
+    const bad = picks.filter(([, m]) => Object.hasOwn(K.RETIRING_MODELS, m));
+    if (picks.length >= 10 && !bad.length) pass++;
+    else { fail++; console.log(`FAIL a pick with no failover names a retiring id: ${bad.map(([w]) => w).join("; ") || `only ${picks.length} picks read`}`); }
+    if (Object.hasOwn(K.RETIRING_MODELS, "openai/gpt-4.1-mini")) pass++; else { fail++; console.log("FAIL control: openai/gpt-4.1-mini is a retiring id"); }
+  }
   // A tier list (metered's is the union of the flat lists) that names a
   // retiring id by itself drops it on its date: /v1/models stops printing it
   // then (advertisedPrefixes), and the entry would only be dead config.

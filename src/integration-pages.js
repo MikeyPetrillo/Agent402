@@ -18,6 +18,11 @@ import { stockQuoteEnabled } from "./tools/stock-provider.js";
 import { firstFit } from "./seo-meta.js";
 import { AWS_MARK_NOTICE } from "./mark-notices.js";
 import { AGENT402_MCP_VERSION } from "./mcp-flagship.js";
+import { REPORT_GROUND_MODEL } from "./report-synth-model.js";
+// The ADK example's Gemini model: the current one our report kits search with
+// (Google's own id, no vendor prefix), so the page never names a model the
+// upstream has dated for retirement.
+const ADK_EXAMPLE_MODEL = REPORT_GROUND_MODEL.replace(/^google\//, "");
 // Prepaid credits are only presented as a way to pay while packs are sold.
 const CREDITS_ON = creditsSalesEnabled();
 export const CREDITS_HELD = CREDITS_ON ? "a prepaid credits key" : "a credits key bought earlier";
@@ -348,7 +353,7 @@ const tools = await agent402Tools();   // free tier: proof-of-work, no wallet
 
 const agent = new LlmAgent({
   name: "x402-agent",
-  model: "gemini-3.6-flash",
+  model: "${ADK_EXAMPLE_MODEL}",
   tools,
   instruction: "Use agent402_find to discover the right tool, then agent402_call to invoke it.",
 });`,

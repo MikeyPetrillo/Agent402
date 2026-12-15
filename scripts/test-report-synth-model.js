@@ -75,6 +75,13 @@ ok(REPORT_SYNTH_MODELS.every((id) => LINKEDIN_MODELS.includes(id)), "control: a 
     ok(list.includes(REPORT_GROUND_MODEL) && !list.some((id) => Object.hasOwn(RETIRING_MODELS, id)), `${kit}: its model list names the grounding model and no retiring id`);
     ok(/REPORT_GROUND_MODEL/.test(src) && !/"google\/gemini-[^"]*"/.test(src.replace(/plan: "google\/gemini-3\.1-flash-lite"/, "")), `${kit}: the grounding call reads REPORT_GROUND_MODEL, no literal Gemini id`);
   }
+  // The Google ADK integration page's example names the same current model
+  // (Google's own id), so a page example never names a retiring Gemini id.
+  const { integrationBySlug } = await import("../src/integration-pages.js");
+  const adk = integrationBySlug("google-adk")?.example || "";
+  const named = adk.match(/model: "([^"]+)"/)?.[1];
+  ok(named === REPORT_GROUND_MODEL.replace(/^google\//, "") && !Object.hasOwn(RETIRING_MODELS, `google/${named}`), `the Google ADK page example names the grounding model (${named})`);
+  ok(!/"gemini-\d/.test(readFileSync(new URL("../src/integration-pages.js", import.meta.url), "utf8")), "the integration pages type no Gemini id");
 }
 
 // ---- the caller path: a kit sends its synthesis to the gated model and says so ----
