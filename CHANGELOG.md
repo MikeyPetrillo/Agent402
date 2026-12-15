@@ -7,14 +7,14 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
-## v2.28.5 - 2026-12-14
+## v2.28.5 - 2026-12-15
 
-### 2026-12-14 (Reply watch keeps less)
+### 2026-12-15 (Reply watch keeps less)
 Operations:
 - On a server that sets `X_REPLY_WATCH=on`, the reply watch keeps no reply text
   or author, and prunes its records every hour.
 
-### 2026-12-14 (Gateway model changes)
+### 2026-12-15 (Gateway model changes)
 Gateway:
 - `gemini-4-argon` is now served by `gemini-4-neon`.
 - From 2027-01-28 a call naming `gemini-3.6-flash` is served by
@@ -26,7 +26,7 @@ Packages:
   the gateway's metered default does not fit, in place of `gpt-4.1-mini` and
   `gpt-4o-mini`, which shut down 2027-01-14.
 
-### 2026-12-14 (Copy accuracy)
+### 2026-12-15 (Copy accuracy)
 Site:
 - /terms says the paying wallet's address is screened against U.S. sanctions
   lists on each crypto rail whose payment names one, and the refund terms say a
@@ -40,7 +40,7 @@ Tools:
 - The Copernicus notice on the air quality, weather history, flood and weather
   risk answers carries the year, as the Copernicus license words it.
 
-### 2026-12-14 (Large and binary answers)
+### 2026-12-15 (Large and binary answers)
 API:
 - A paid answer up to 96 MB is kept for a retry with the same `Idempotency-Key`
   or the same signed payment for the replay window (it was 1 MB), so a charged
@@ -75,14 +75,14 @@ Packages:
   for text, instead of failing after the charge; they refuse a non-JSON answer
   over 96 MB.
 
-### 2026-12-14 (Referral answer bound)
+### 2026-12-15 (Referral answer bound)
 Payments:
 - On a server that sells tools through referral links, the payment request
   states the most bytes one answer may be on that route, and a call whose answer
   was over it a short while ago is refused before the buyer signs, with nothing
   run and no payment read.
 
-### 2026-12-14 (Card offer in the API document; on a server that takes cards over MPP)
+### 2026-12-15 (Card offer in the API document; on a server that takes cards over MPP)
 API:
 - On a server that takes cards over MPP, `/openapi.json` decides a route's card
   offer on the card price its challenge carries at the route's lowest quote (a
@@ -90,7 +90,7 @@ API:
   offered a card it did not list now list it, and no 402 offers a card on a
   route that buys from an outside seller, which the card gate refuses.
 
-### 2026-12-14 (Lightning price in the API document; on a server with Lightning payments on)
+### 2026-12-15 (Lightning price in the API document; on a server with Lightning payments on)
 API:
 - On a server with Lightning payments on, `/openapi.json` states a fixed-price
   route's Lightning offer with `amount: null` and the route's dollar price in
@@ -100,7 +100,7 @@ API:
   most routes. The flat chat routes priced by model, whose 402 already offered
   Lightning, now list it too.
 
-### 2026-12-14 (Refused payments say why; the router tries the next seller)
+### 2026-12-15 (Refused payments say why; the router tries the next seller)
 API:
 - A Solana payment refused before any facilitator is asked, because its
   transaction names a fee payer this server does not offer, now answers with
@@ -114,7 +114,7 @@ API:
   request with a 502. Unset `AGENT402_BASE_RPC` now reads the server's keyed
   Base lane when it has one, else Base's public endpoint as before.
 
-### 2026-12-14 (Payment networks follow the facilitators)
+### 2026-12-15 (Payment networks follow the facilitators)
 Operations:
 - A payment network now follows what its facilitators confirm while the server
   runs. Every facilitator's `/supported` is read again every 10 minutes (at
@@ -131,7 +131,7 @@ Operations:
   `/api/rails`: a chain leg whose network was removed from the configuration
   reports a skip instead of a failure, and its funding is no longer read.
 
-### 2026-12-14 (Pay in bitcoin over Lightning)
+### 2026-12-15 (Pay in bitcoin over Lightning)
 Site:
 - On a server that sets `MPP_LIGHTNING=on` (or another Lightning wire),
   /lightning shows how to pay our own tools in bitcoin over Lightning: the
@@ -140,7 +140,7 @@ Site:
   /llms-full.txt list it and /start links it beside the other ways to pay;
   with every wire off it is not served.
 
-### 2026-12-14 (Facilitator keys by host)
+### 2026-12-15 (Facilitator keys by host)
 Operations:
 - A server can send an API key to the x402 facilitators it settles through:
   `FACILITATOR_HOST_KEYS`, a comma list of `host=key`, adds an `x-api-key`
@@ -150,7 +150,7 @@ Operations:
   host is sent a key, and unset changes nothing.
   The key is never printed: a malformed entry is named by its position only.
 
-### 2026-12-14 (Security review fixes)
+### 2026-12-15 (Security review fixes)
 API:
 - Summarize and pdf-summarize send the page or the PDF to the model as quoted
   data, never as instructions, and serve the summary with no image or raw HTML
@@ -187,12 +187,12 @@ Security:
 - Every token, signature and secret check compares digests of both values, so
   its time says nothing about either length.
 
-### 2026-12-14 (First-call allowance per address block)
+### 2026-12-15 (First-call allowance per address block)
 API:
 - On a server that sets `FIRST_CALL_ALLOWANCE=on`, the first-call allowance
   counts all addresses in one IPv6 /64 as one client.
 
-### 2026-12-14 (Connector sign-in fixes; on a server with `MCP_OAUTH=on`)
+### 2026-12-15 (Connector sign-in fixes; on a server with `MCP_OAUTH=on`)
 MCP:
 - On a server with `CREDITS_SALES=on`, `MCP_OAUTH=on` and its private credits
   table set, the sign-in token endpoint counts an app's failed requests per
@@ -205,19 +205,19 @@ MCP:
   table set, the sign-in's code step shows the 18 or older and Terms line before
   Continue.
 
-### 2026-12-14 (Link agent tokens; on a server that sets `LINK_IDENTITY_PERK=on`)
+### 2026-12-15 (Link agent tokens; on a server that sets `LINK_IDENTITY_PERK=on`)
 API:
 - On a server that sets `LINK_IDENTITY_PERK=on`, a Link agent attestation token
   is marked spent by the token it decodes to, so the same token sent in another
   spelling earns no second first call.
 
-### 2026-12-14 (Sponsored first calls per address; on a server that sets `SPONSORED_LISTINGS=on`)
+### 2026-12-15 (Sponsored first calls per address; on a server that sets `SPONSORED_LISTINGS=on`)
 Search:
 - On a server that sets `SPONSORED_LISTINGS=on`, sponsored first calls are
   limited per client address per day (`SPONSORED_ADDRESS_DAILY_MAX`), with an
   IPv6 /64 counted as one address, and a call past that limit is paid as usual.
 
-### 2026-12-14 (Security headers and outbound checks)
+### 2026-12-15 (Security headers and outbound checks)
 Site:
 - Pages send `Cross-Origin-Opener-Policy: same-origin-allow-popups` (except the
   connector sign-in pages, which an app may open as a popup) and
@@ -243,7 +243,7 @@ Packages:
 - agent402-mcp 0.23.5: a `pay.fetch` quote is bound to the payment asset too, so
   an offer moved to another token after the quote is refused.
 
-### 2026-12-14 (Payment and batch checks)
+### 2026-12-15 (Payment and batch checks)
 API:
 - A batch checks every input against its tool's own input rules before any
   input runs, and starts no further input once one fails. Tools that mint a
@@ -266,7 +266,7 @@ API:
   other answer, a redirect included, gives its hold back to the channel. A
   call that fails releases its hold, as before.
 
-### 2026-12-14 (Site layout)
+### 2026-12-15 (Site layout)
 Site:
 - Pages lay out as one system: one lead measure, one prose measure, eyebrows
   above the heading they label, rows of items that break only between items,
@@ -297,20 +297,20 @@ Site:
   Company and Status are rows of the tap menu and links in every page's
   footer, and Pricing and Live close the bar.
 
-### 2026-12-14 (Analytics page policy)
+### 2026-12-15 (Analytics page policy)
 Security:
 - On a page that loads Google Analytics, the page policy lets the Google tag
   reach its own diagnostics path and no other path on the tag's host, so a
   loaded tag meets no refused connection.
 
-### 2026-12-14 (A daily check of referral links)
+### 2026-12-15 (A daily check of referral links)
 Operations:
 - On a server that sells tools through referral links, a scheduled check reads
   each referral link's payment request once a day, unpaid: the price matches
   the direct route's, the payment service it names answers, and the referral
   status reads ok; two failing runs in a row open an issue.
 
-### 2026-12-14 (Failure answers arrive whole)
+### 2026-12-15 (Failure answers arrive whole)
 API:
 - A failed call reaches you with our own JSON answer and headers: a 502 or
   504 is sent as a 503 that carries `originalStatus` (502 or 504) and the
@@ -319,14 +319,14 @@ API:
   arrive intact. A job's failed run records the same 503, and agent402-client
   rebuilds it so.
 
-### 2026-12-14 (Clearer page text)
+### 2026-12-15 (Clearer page text)
 Site:
 - Page and docs text reads more cleanly: dashes between words became colons,
   commas or two sentences, "&" is spelled "and", routes and setting names are
   set as code (also in this changelog), long introductions are split into short
   paragraphs, and the router's selection figures are no longer printed.
 
-### 2026-12-14 (Batch calls; on a server that sets `BATCH_JOBS=on`)
+### 2026-12-15 (Batch calls; on a server that sets `BATCH_JOBS=on`)
 Tools:
 - `POST /api/batch` runs one catalog tool on up to 20 inputs for one payment:
   name the tool's slug and send its inputs as a list. The price is the tool's
@@ -336,7 +336,7 @@ Tools:
   order, or one error naming the inputs that failed, with no partial answer.
   For tools with one fixed price that answer JSON.
 
-### 2026-12-14 (Form inbox webhooks; on a server that sets `FORM_INBOX=on`)
+### 2026-12-15 (Form inbox webhooks; on a server that sets `FORM_INBOX=on`)
 Tools:
 - A form inbox takes an optional `webhookUrl`: an https address that gets a
   signed POST (`X-Agent402-Signature`, the scheme price webhooks use; event
@@ -348,7 +348,7 @@ Tools:
   over about seven hours, then dropped (the submission stays in the inbox),
   and a 410 answer turns the webhook off. The inbox's price is unchanged.
 
-### 2026-12-14 (Celo sellers on the index and the leaderboard)
+### 2026-12-15 (Celo sellers on the index and the leaderboard)
 Index:
 - Sellers listed in the Celo facilitator's discovery feed are crawled and
   listed.
@@ -360,7 +360,7 @@ Operations:
   Celo log scans at board times, counted against the shared daily ceiling on
   keyed chain reads.
 
-### 2026-12-14 (Listing screen reads the name beside the route)
+### 2026-12-15 (Listing screen reads the name beside the route)
 Index:
 - The listing screen reads a row's name beside its route, so an instruction
   split between the two, with a description between them, is withheld and the
@@ -369,7 +369,7 @@ Tools:
 - seller-dossier marks and counts a row the router leaves out for an
   instruction split through its category, a field the dossier does not show.
 
-### 2026-12-14 (Onchain SQL v2 reads its column types)
+### 2026-12-15 (Onchain SQL v2 reads its column types)
 Tools:
 - onchain-sql-v2 gives integer columns such as a count as JSON numbers on the
   live query service, which sends rows without column types: when a row holds
@@ -379,7 +379,7 @@ Tools:
 - onchain-sql-lean-v2 now returns typed columns too: it reads the column types
   with the same one type read, and costs $0.030 a call (was $0.015).
 
-### 2026-12-14 (Listing cards match the live offer)
+### 2026-12-15 (Listing cards match the live offer)
 API:
 - Each `/api/pricing` endpoint row whose 402 offers the `upto` accept carries
   `upto: true`; every other route offers `exact` only.
@@ -398,7 +398,7 @@ API:
   completion: metered" and `weather-current` is "Weather API: current
   conditions". Every other surface keeps each tool's catalog name.
 
-### 2026-12-14 (A starting body for every speech tier)
+### 2026-12-15 (A starting body for every speech tier)
 API:
 - A route priced per request whose list price is a floor no request reaches
   (`tts` and `tts-hd`, where the floor is the empty text) publishes a
@@ -406,7 +406,7 @@ API:
   amount its 402 asks for that body, at or under the route's `quoteRange`
   ceiling.
 
-### 2026-12-14 (Weekly outside reads)
+### 2026-12-15 (Weekly outside reads)
 Operations:
 - A weekly read-only check compares what outside graders and directories
   publish about our listing with the last week's reading, and pages on a new
@@ -415,7 +415,7 @@ Operations:
   releases with the versions we pin and state, and pages on a new release,
   extension or scheme.
 
-### 2026-12-14 (Payment options led by the wallet's network)
+### 2026-12-15 (Payment options led by the wallet's network)
 Payments:
 - A wallet that names its network in the `X-Agent402-Network` request
   header (a chain name such as `celo`, or a CAIP-2 id) gets a 402 whose
@@ -424,7 +424,7 @@ Payments:
   ignored and the 402 is the standard one. agent402-client and agent402-mcp
   send it on paid calls when they know the wallet's network.
 
-### 2026-12-14 (Index removals proven by the origin)
+### 2026-12-15 (Index removals proven by the origin)
 Index:
 - /crawler and /marketplace say that a request to remove an origin from the
   index, move it to a slower cycle or stop buying from it is acted on only
@@ -432,14 +432,14 @@ Index:
   domain, or a note we name in our reply, served on the origin. An issue on
   our repository no longer asks for a removal.
 
-### 2026-12-14 (Replay guard's earlier key names)
+### 2026-12-15 (Replay guard's earlier key names)
 Payments:
 - The replay guard no longer writes or reads a nonce payment's earlier key
   name, except for a consumed mark the build before the key change held to its
   authorization's expiry, read until that mark expires on its own; a replayed
   payment is refused as before, across replicas and restarts.
 
-### 2026-12-14 (UK company register fixes; on a server that sets `COMPANIES_HOUSE_API_KEY`)
+### 2026-12-15 (UK company register fixes; on a server that sets `COMPANIES_HOUSE_API_KEY`)
 Tools:
 - `uk-company-officers` lists current officers unless asked for resigned ones
   too, and a person with significant control the register protects is answered
@@ -675,7 +675,7 @@ Tools:
   the buyer to sign in, and it charges its own fees; none of them says "with a
   card".
 
-### 2026-12-14 (Long-context judgment)
+### 2026-12-15 (Long-context judgment)
 Tools:
 - On a server that sets `TYPESAFE_API_KEY` and prices Jev's long context in
   its cost table, `judge-long-context` (POST /v1/judge/long-context) judges a
@@ -684,7 +684,7 @@ Tools:
   charged the input tokens the model bills, an exact payment pays an estimate
   from the body's token count, and /v1/judge is unchanged.
 
-### 2026-12-14 (Seller records checked against sellers' own documents)
+### 2026-12-15 (Seller records checked against sellers' own documents)
 Index:
 - A scheduled check reads each seller's record as the seller sees it on
   `GET /api/index?seller=` and compares it with the documents our crawler
@@ -696,7 +696,7 @@ Index:
   router labels agree with what we hold. `/api/gateway-status` carries one
   word for it, `sellerEye`, with its legend line.
 
-### 2026-12-14 (Weekly buyer journey)
+### 2026-12-15 (Weekly buyer journey)
 Operations:
 - A weekly check walks a first-time buyer's path through the live site from
   its public pages alone: the main pages and tool pages in a browser at phone
@@ -704,13 +704,13 @@ Operations:
   printed, one paid call with each payment client the docs name with its
   signed receipt verified, and catalog search on the docs' example tasks.
 
-### 2026-12-14 (CASHCAT on every flat route; on a server that sets `ROBINHOOD_CASHCAT_ACCEPT=on`)
+### 2026-12-15 (CASHCAT on every flat route; on a server that sets `ROBINHOOD_CASHCAT_ACCEPT=on`)
 Payments:
 - On a server that sets `ROBINHOOD_CASHCAT_ACCEPT=on`, the CASHCAT accept is
   offered on every flat route, beside the Lightning entry; it was left off
   most routes' 402s for the listing's room.
 
-### 2026-12-14 (Job results, answer freshness, install line)
+### 2026-12-15 (Job results, answer freshness, install line)
 API:
 - A job or MCP task that makes a video or an image keeps the whole answer for
   its buyer: a record holds up to the route's largest answer (a clip of up
@@ -760,14 +760,14 @@ Docs:
   npm:agent402-model-provider`), which installs on every OpenClaw host, and
   the outside listings check pages when the ClawHub listing cannot be found.
 
-### 2026-12-14 (Line wraps)
+### 2026-12-15 (Line wraps)
 Site:
 - The speech, docs, marketplace, skills, revenue and how-to-pay pages, and
   the docs tables, lay out every line with no stray last word, lone card,
   split label or short line at each measured width, and the wrap guard's
   baseline is empty.
 
-### 2026-12-14 (Alerts page and buyer paths)
+### 2026-12-15 (Alerts page and buyer paths)
 Site:
 - /alerts lists the alert tools this server sells (a tool's price changing, a
   coin crossing a level while coin alerts are offered, a policy field on a
@@ -793,7 +793,7 @@ Docs:
   per-chain, Lightning, sessions, credits, card, model provider and audit
   report pages.
 
-### 2026-12-14 (Pay over Tempo)
+### 2026-12-15 (Pay over Tempo)
 Site:
 - On a server that offers the MPP `tempo` method, /tempo shows how to pay our
   tools in stablecoins on Tempo: the routes it is withheld on, the first
@@ -804,32 +804,32 @@ Site:
 - The site writes Tempo's pathUSD token in Tempo's own spelling wherever it
   names it; the `pathusd` setting value is unchanged.
 
-### 2026-12-14 (Lightning in the chain list)
+### 2026-12-15 (Lightning in the chain list)
 Agents:
 - On a server that turns a Lightning wire on, the /llms.txt chain list names
   Lightning and links /lightning.
 
-### 2026-12-14 (The free first call on /start and /pricing)
+### 2026-12-15 (The free first call on /start and /pricing)
 Site:
 - On a server that sets `FIRST_CALL_ALLOWANCE=on`, /start, /pricing and
   /how-to-pay say which tools a wallet's first EVM x402 call takes free and at
   what price cap, read from the allowance.
 
-### 2026-12-14 (The returning-wallet price, named)
+### 2026-12-15 (The returning-wallet price, named)
 Site:
 - On a server that sets `RETURNING_WALLET_PRICE=on`, /pricing, /how-to-pay and
   the /llms.txt access line say that a returning wallet proven in
   `X-Agent402-Wallet` is quoted under list, with the percentage and the bar
   read from the settings.
 
-### 2026-12-14 (Paying by card in Claude, in the docs)
+### 2026-12-15 (Paying by card in Claude, in the docs)
 Docs:
 - On a server with `CREDITS_SALES=on` and `MCP_OAUTH=on`, the README, the MCP
   Connector and Credits wiki pages and the agent402-mcp README say how to pay
   by card in Claude: add /mcp/credits and sign in with the email a credits key
   was issued to.
 
-### 2026-12-14 (Paid runs end inside their payment's life)
+### 2026-12-15 (Paid runs end inside their payment's life)
 MCP:
 - A paid call through the hosted connector ends its work by the moment the
   connector stops waiting for it, so a call the connector can no longer answer
@@ -868,26 +868,26 @@ Gateway:
   failed. When the delivered usage cannot be priced, the call is charged as
   a finished stream is.
 
-### 2026-12-14 (Blog: paying by card in Claude)
+### 2026-12-15 (Blog: paying by card in Claude)
 Site:
 - On a server with `CREDITS_SALES=on` and `MCP_OAUTH=on`, the blog has a post
   on paying per call by card inside Claude through /mcp/credits; with either
   off it is not listed or served.
 
-### 2026-12-14 (Blog: paying in bitcoin over Lightning)
+### 2026-12-15 (Blog: paying in bitcoin over Lightning)
 Site:
 - On a server with all three Lightning wires on (`MPP_LIGHTNING=on`,
   `X402_LNBTC=on` and `L402=on`), the blog has a post on paying in sats over
   Lightning, with the price floor read from its setting; with any wire off it
   is not listed or served.
 
-### 2026-12-14 (Blog: weather and many calls)
+### 2026-12-15 (Blog: weather and many calls)
 Site:
 - On a server that offers MPP sessions and sells credits, the blog has a post
   on the weather tools and on paying for many calls with one payment;
   otherwise it is not listed or served.
 
-### 2026-12-14 (Advertise in tool search, on /sell)
+### 2026-12-15 (Advertise in tool search, on /sell)
 Site:
 - On a server that sets `SPONSORED_LISTINGS=on`, /sell carries one line on
   advertising a tool sold through Agent402 in tool search, with the contact

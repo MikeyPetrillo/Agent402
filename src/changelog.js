@@ -103,14 +103,14 @@ const WEBHOOK_PER_WALLET = priceWebhookMaxPerRegistrant();
 const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Reply watch keeps less",
     items: [
       "Operations: On a server that sets `X_REPLY_WATCH=on`, the reply watch keeps no reply text or author, and prunes its records every hour.",
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Gateway model changes",
     items: [
       "Gateway: `gemini-4-argon` is now served by `gemini-4-neon`.",
@@ -119,7 +119,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Copy accuracy",
     items: [
       "Site: /terms says the paying wallet's address is screened against U.S. sanctions lists on each crypto rail whose payment names one, and the refund terms say a repayment to a wallet address is screened before it is sent.",
@@ -129,7 +129,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Large and binary answers",
     items: [
       "API: A paid answer up to 96 MB is kept for a retry with the same `Idempotency-Key` or the same signed payment for the replay window (it was 1 MB), so a charged video, image or frame set is sent again instead of being charged again; an answer over 1 MB is kept on the serving container's disk, at most 2 GB in all, and a retry that reaches it while large answers are being read answers 503 with `Retry-After` and runs nothing.",
@@ -142,7 +142,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Referral answer bound",
     shownWhen: () => referralOffered(),
     items: [
@@ -150,7 +150,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Card offer in the API document",
     shownWhen: () => Boolean(mppMethodsSummary().stripe),
     items: [
@@ -158,7 +158,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Lightning price in the API document",
     shownWhen: lightningAnyEnabled,
     items: [
@@ -166,7 +166,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Refused payments say why; the router tries the next seller",
     items: [
       "API: A Solana payment refused before any facilitator is asked, because its transaction names a fee payer this server does not offer, now answers with `reason: fee_payer_not_offered`, `retry: rebuild-payment` and a sentence saying nothing was charged, instead of reading as a payment that matched no requirement.",
@@ -174,7 +174,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Payment networks follow the facilitators",
     items: [
       "Operations: A payment network now follows what its facilitators confirm while the server runs. Every facilitator's `/supported` is read again every 10 minutes (at most six reads an hour each, longer waits after a failed read). A configured network one of them lists rejoins every 402, `/.well-known/x402`, `/api/pricing` and `/openapi.json` with no restart, and an offered network none of them confirms leaves them, so no 402 offers a network nothing can settle. A round in which no facilitator answers changes nothing. `/api/gateway-status` reports it as `railWatch` (ok, dropped, unread or off); `X402_RAIL_WATCH_MS` sets the interval (`off` turns it off) and `X402_RAIL_WATCH_MAX_READS_PER_HOUR` the hourly bound. A network the configuration does not list is never added.",
@@ -182,7 +182,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Pay in bitcoin over Lightning",
     shownWhen: lightningAnyEnabled,
     items: [
@@ -190,14 +190,14 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Facilitator keys by host",
     items: [
       "Operations: A server can send an API key to the x402 facilitators it settles through: `FACILITATOR_HOST_KEYS`, a comma list of `host=key`, adds an `x-api-key` header to every verify, settle and `/supported` request (and to the facilitator health and gas reads) whose host name matches a listed host exactly, in any case, and such a request never follows a redirect. No other host is sent a key, and unset changes nothing. The key is never printed: a malformed entry is named by its position only.",
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Security review fixes",
     items: [
       "API: Summarize and pdf-summarize send the page or the PDF to the model as quoted data, never as instructions, and serve the summary with no image or raw HTML and with links only to the read page's own host.",
@@ -218,7 +218,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "First-call allowance per address block",
     shownWhen: firstCallAllowanceEnabled,
     items: [
@@ -226,7 +226,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Connector sign-in fixes",
     shownWhen: creditsConnectorOn,
     items: [
@@ -236,7 +236,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Link agent tokens",
     shownWhen: linkIdentityPerkEnabled,
     items: [
@@ -244,7 +244,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Sponsored first calls per address",
     shownWhen: sponsoredListingsEnabled,
     items: [
@@ -252,7 +252,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Security headers and outbound checks",
     items: [
       "Site: Pages send `Cross-Origin-Opener-Policy: same-origin-allow-popups` (except the connector sign-in pages, which an app may open as a popup) and `Cross-Origin-Resource-Policy: same-site`; images, badges, fonts and API answers stay loadable from any site. The live view sends the main site's `Strict-Transport-Security` on every answer.",
@@ -265,7 +265,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Payment and batch checks",
     items: [
       "API: A batch checks every input against its tool's own input rules before any input runs, and starts no further input once one fails. Tools that mint a one-time link, or whose effect outlives the answer (the testnet faucet included), are not batched.",
@@ -276,7 +276,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Site layout",
     items: [
       "Site: Pages lay out as one system: one lead measure, one prose measure, eyebrows above the heading they label, rows of items that break only between items, and card rows whose headings and captions line up. /revenue keeps every figure as one-line items, and its Retired networks row opens to each retired network's own row, always below the live rails.",
@@ -290,14 +290,14 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Analytics page policy",
     items: [
       "Security: On a page that loads Google Analytics, the page policy lets the Google tag reach its own diagnostics path and no other path on the tag's host, so a loaded tag meets no refused connection.",
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "A daily check of referral links",
     shownWhen: () => referralOffered(),
     items: [
@@ -305,21 +305,21 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Failure answers arrive whole",
     items: [
       "API: A failed call reaches you with our own JSON answer and headers: a 502 or 504 is sent as a 503 that carries `originalStatus` (502 or 504) and the `X-Agent402-Original-Status` header, so the error fields, a charged failure's transaction and refund status link, and the payment receipt arrive intact. A job's failed run records the same 503, and agent402-client rebuilds it so.",
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Clearer page text",
     items: [
       "Site: Page and docs text reads more cleanly: dashes between words became colons, commas or two sentences, \"&\" is spelled \"and\", routes and setting names are set as code (also in this changelog), long introductions are split into short paragraphs, and the router's selection figures are no longer printed.",
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Batch calls",
     shownWhen: batchJobsEnabled,
     items: [
@@ -327,7 +327,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Form inbox webhooks",
     shownWhen: formInboxOffered,
     items: [
@@ -335,7 +335,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Celo sellers on the index and the leaderboard",
     items: [
       "Index: Sellers listed in the Celo facilitator's discovery feed are crawled and listed.",
@@ -344,7 +344,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Listing screen reads the name beside the route",
     items: [
       "Index: The listing screen reads a row's name beside its route, so an instruction split between the two, with a description between them, is withheld and the row is left out of the router's ranking.",
@@ -352,7 +352,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Onchain SQL v2 reads its column types",
     items: [
       "Tools: onchain-sql-v2 gives integer columns such as a count as JSON numbers on the live query service, which sends rows without column types: when a row holds integer-looking text it reads the column types with one more query inside the call's query budget, and keeps them per query text for 6 hours; a failed type read serves the rows as sent with columnTypesRead false.",
@@ -360,7 +360,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Listing cards match the live offer",
     items: [
       "API: Each `/api/pricing` endpoint row whose 402 offers the `upto` accept carries `upto: true`; every other route offers `exact` only.",
@@ -371,14 +371,14 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "A starting body for every speech tier",
     items: [
       "API: A route priced per request whose list price is a floor no request reaches (`tts` and `tts-hd`, where the floor is the empty text) publishes a `fromInput` on `/api/pricing` with `fromInputQuoteUsd` beside it: the exact amount its 402 asks for that body, at or under the route's `quoteRange` ceiling.",
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Weekly outside reads",
     items: [
       "Operations: A weekly read-only check compares what outside graders and directories publish about our listing with the last week's reading, and pages on a new warning or failure or a lower score.",
@@ -386,28 +386,28 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Payment options led by the wallet's network",
     items: [
       "Payments: A wallet that names its network in the `X-Agent402-Network` request header (a chain name such as `celo`, or a CAIP-2 id) gets a 402 whose payment options lead with that network's, including one the 16-option limit would leave out; a header that names no network the route offers is ignored and the 402 is the standard one. agent402-client and agent402-mcp send it on paid calls when they know the wallet's network.",
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Index removals proven by the origin",
     items: [
       "Index: /crawler and /marketplace say that a request to remove an origin from the index, move it to a slower cycle or stop buying from it is acted on only with proof from the origin itself: an email from an address at the listed domain, or a note we name in our reply, served on the origin. An issue on our repository no longer asks for a removal.",
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Replay guard's earlier key names",
     items: [
       "Payments: The replay guard no longer writes or reads a nonce payment's earlier key name, except for a consumed mark the build before the key change held to its authorization's expiry, read until that mark expires on its own; a replayed payment is refused as before, across replicas and restarts.",
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "UK company register fixes",
     shownWhen: companiesHouseEnabled,
     items: [
@@ -567,7 +567,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Long-context judgment",
     shownWhen: judgeLongOffered,
     items: [
@@ -575,21 +575,21 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Seller records checked against sellers' own documents",
     items: [
       "Index: A scheduled check reads each seller's record as the seller sees it on `GET /api/index?seller=` and compares it with the documents our crawler already holds for that seller (its manifest, the rows read from its OpenAPI, its published examples, its MPP challenge), with no new request to the seller: every declared route is listed and a withdrawn one is not, each verb's price and per-request pricing match the seller's own word, its networks and documentation links are kept, its text is its own, and the router labels agree with what we hold. `/api/gateway-status` carries one word for it, `sellerEye`, with its legend line.",
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Weekly buyer journey",
     items: [
       "Operations: A weekly check walks a first-time buyer's path through the live site from its public pages alone: the main pages and tool pages in a browser at phone and desktop widths, the published curl and proof-of-work snippets run as printed, one paid call with each payment client the docs name with its signed receipt verified, and catalog search on the docs' example tasks.",
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "CASHCAT on every flat route",
     shownWhen: cashcatAcceptOn,
     items: [
@@ -597,7 +597,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Job results, answer freshness, install line",
     items: [
       "API: A job or MCP task that makes a video or an image keeps the whole answer for its buyer: a record holds up to the route's largest answer (a clip of up to 48 MB, a 10-second clip with sound included, or an image up to 4096 pixels a side, an `upscale` included) instead of the 8 MB other results keep, and a clip larger than that is refused before the answer is made, so it is never charged.",
@@ -612,14 +612,14 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Line wraps",
     items: [
       "Site: The speech, docs, marketplace, skills, revenue and how-to-pay pages, and the docs tables, lay out every line with no stray last word, lone card, split label or short line at each measured width, and the wrap guard's baseline is empty.",
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Alerts page and buyer paths",
     items: [
       "Site: /alerts lists the alert tools this server sells (a tool's price changing, a coin crossing a level while coin alerts are offered, a policy field on a site changing), each with its catalog price, what it watches, how long it lasts and its free cancel route, and shows how to check a delivery's signature.",
@@ -631,7 +631,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Pay over Tempo",
     // The /tempo page is served while the MPP tempo method is on (src/tempo-page.js).
     shownWhen: () => !!mppMethodsSummary().tempo,
@@ -641,7 +641,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Lightning in the chain list",
     shownWhen: lightningAnyEnabled,
     items: [
@@ -649,7 +649,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "The free first call on /start and /pricing",
     shownWhen: firstCallAllowanceEnabled,
     items: [
@@ -657,7 +657,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "The returning-wallet price, named",
     shownWhen: returningWalletEnabled,
     items: [
@@ -665,7 +665,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Paying by card in Claude, in the docs",
     shownWhen: creditsConnectorOn,
     items: [
@@ -673,7 +673,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Paid runs end inside their payment's life",
     items: [
       "MCP: A paid call through the hosted connector ends its work by the moment the connector stops waiting for it, so a call the connector can no longer answer ends uncharged instead of being settled.",
@@ -687,7 +687,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Blog: paying by card in Claude",
     shownWhen: creditsConnectorOn,
     items: [
@@ -695,7 +695,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Blog: paying in bitcoin over Lightning",
     shownWhen: () => mppLightningEnabled() && x402LnbtcEnabled() && l402Enabled(),
     items: [
@@ -703,7 +703,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Blog: weather and many calls",
     shownWhen: () => !!mppSessionOfferPublic() && creditsSalesEnabled(),
     items: [
@@ -711,7 +711,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-14",
+    date: "2026-12-15",
     title: "Advertise in tool search, on /sell",
     shownWhen: sponsoredListingsEnabled,
     items: [
