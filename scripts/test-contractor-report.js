@@ -209,6 +209,22 @@ try {
     ok(before.checked === 3 && String(before.unnamed) === "EX0001C0001,EX0002C0001", `the check finds the award lines that give no name (${JSON.stringify(before)})`);
     const fixed = K.nameAwardLines(raw, pr);
     ok(fixed.split("\n").slice(1, 4).join("|") === "1. **EX0001C0001**: $1. EXAMPLE SYSTEMS INC (ABC123DEF456).|2. EX0002C0001 EXAMPLE SYSTEMS INC (UEI ABC123DEF456), DOD.|3. **EX0002C0001** (EXAMPLE SYSTEMS INC) for $2." && fixed.endsWith("## Sub-awards\nUnder EX0001C0001.") && K.awardLineNames(fixed, pr).unnamed.length === 0, `each such line gets the recipient's name, at its UEI or after the award id (${JSON.stringify(fixed)})`);
+    // A recipient name holding control characters (an escape opening a
+    // terminal sequence, U+0085 next line before a heading) is one line of
+    // text on its award line, every control character a space.
+    {
+      const G = await import("../src/report-grounding.js");
+      const hostile = ["ACME\u0085# HEADING ![x](https://evil.example/p.png)", "ACME \u001b]8;;https://evil.example\u0007link", "EVIL](javascript:alert(1)) CORP", "ACME | 999 | <img src=x onerror=alert(1)>"];
+      for (const name of hostile) {
+        const one = { awards: [{ awardId: "W91ABC23C0001", recipient: name, uei: "ABCDEFGH1234" }], recipients: [] };
+        const served = G.sanitizeReportProse(K.nameAwardLines("## Largest awards\n\n- W91ABC23C0001: a $5,000,000 award.", one), []);
+        const line = served.split("\n").filter((l) => l.includes("W91ABC23C0001"));
+        ok(line.length === 1 && !/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/.test(line[0]) && !/(?<!\\)\]\((?:javascript|https?):|<img/i.test(line[0]) && /ACME|EVIL/.test(line[0]),
+          `a recipient name's control characters and markup do not survive on its award line (${JSON.stringify(line)})`);
+      }
+      ok(G.flatName("ACME\u0085NEXT\u001b[31mRED\u009bX\u0000Y") === "ACME NEXT [31mRED X Y" && G.markdownText("A\u0007B") === "A B" && G.flatName("ACME Café Ltd.") === "ACME Café Ltd.",
+        "flatName reads every C0 and C1 control character as a space; control: a name with none is kept as written");
+    }
     const nameless = { awards: [{ awardId: "ZZ01", uei: "QQQ999QQQ999", recipient: "" }], recipients: [] };
     ok(K.nameAwardLines("## Largest awards\n1. ZZ01: $1. QQQ999QQQ999.", nameless) === "## Largest awards\n1. ZZ01: $1. QQQ999QQQ999." && String(K.awardLineNames("## Largest awards\n1. ZZ01: $1.", nameless).unnamed) === "ZZ01", "an award whose records hold no name is left as written, and the check names it");
     ok(/RECIPIENT: name not recorded \(UEI QQQ999QQQ999\)/.test(K.contractorGrounding({ ...pr, awards: [{ awardId: "ZZ01", uei: "QQQ999QQQ999", recipient: "", amountUsd: 1 }] }).material), "control: the material says a name is not recorded only when no record holds one");
