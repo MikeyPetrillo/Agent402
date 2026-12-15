@@ -185,7 +185,7 @@ async function responseError(message, r) {
 
 export async function loadRoutes(upstream, fetchImpl = fetch, { pricing = "metered" } = {}) {
   const r = await discoveryFetch(fetchImpl, "GET /v1/models", `${upstream}/v1/models`, () => ({ headers: { accept: "application/json" }, signal: AbortSignal.timeout(15_000) }));
-  return routesFromCatalog(await r.json(), { pricing });
+  return routesFromCatalog(await jsonOf(r), { pricing });
 }
 
 function readBody(req, limit = MAX_BODY) {

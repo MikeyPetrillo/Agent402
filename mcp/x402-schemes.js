@@ -22,6 +22,7 @@
 // only on a 402 that offers no exact accept this wallet can sign.
 
 import { createHash, createPublicKey, verify as edVerify } from "node:crypto";
+import { jsonOf } from "./discovery.js";
 
 export const SIGNED_SCHEMES = Object.freeze({ exact: Object.freeze(["eip155", "solana"]), upto: Object.freeze(["eip155"]) });
 /** The scheme names this package signs at all, whatever wallets are set. */
@@ -325,7 +326,7 @@ export function receiptKeysLoader({ base, fetchImpl, now = () => Date.now() }) {
       try {
         const r = await fetchImpl(url, { redirect: "manual", signal: AbortSignal.timeout(5000) });
         if (!r.ok) throw new Error("unread");
-        const doc = await r.json();
+        const doc = await jsonOf(r);
         const keys = (Array.isArray(doc?.keys) ? doc.keys : []).filter((k) => k && typeof k.kid === "string" && typeof k.x === "string" && /^[A-Za-z0-9_-]{43}$/.test(k.x) && (k.crv == null || k.crv === "Ed25519")).slice(0, 16);
         cached = keys.length ? keys : null; at = now();
         if (!cached) failedAt = now();

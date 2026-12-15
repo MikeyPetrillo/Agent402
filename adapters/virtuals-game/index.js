@@ -331,7 +331,7 @@ export async function agent402FunctionSpecs({
   const readPricing = async () => {
     if (pricing && Date.now() - pricingAt < PRICING_TTL_MS) return pricing;
     const r = await discoveryFetch(fetchImpl, "Agent402 catalog read failed (GET /api/pricing)", `${base}/api/pricing`);
-    pricing = await r.json();
+    pricing = await jsonOf(r);
     pricingAt = Date.now();
     return pricing;
   };
@@ -394,7 +394,7 @@ export async function agent402FunctionSpecs({
         const k = args.k == null || args.k === "" ? 5 : rowsOf(coerceArg(args.k, { type: "number" }));
         if (k == null) return failed(`agent402_find "k" must be a number from 1 to ${MAX_ROWS}`);
         const r = await discoveryFetch(fetchImpl, "agent402_find failed (GET /api/find)", `${base}/api/find?q=${encodeURIComponent(task)}&k=${k}`);
-        const j = await r.json();
+        const j = await jsonOf(r);
         const results = (j.results || []).map((t) => ({
           slug: t.slug, name: t.name, price: t.price, route: t.route,
           walletRequired: t.computePayable === false || t.walletOnly === true,
@@ -465,7 +465,7 @@ export async function agent402FunctionSpecs({
   const skipped = [];
   if (wanted.length) {
     const r = await discoveryFetch(fetchImpl, `Could not load ${base}/openapi.json`, `${base}/openapi.json`);
-    const spec = await r.json();
+    const spec = await jsonOf(r);
     const ops = new Map();
     for (const [, methods] of Object.entries(spec.paths || {})) {
       for (const [method, op] of Object.entries(methods || {})) {

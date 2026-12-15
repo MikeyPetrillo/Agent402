@@ -208,7 +208,7 @@ export async function agent402Actions({ baseUrl = DEFAULT_BASE, fetchImpl = glob
     }),
     invoke: async ({ task, k = 5 }) => {
       const r = await discoveryFetch(fetchImpl, "agent402_find failed (GET /api/find)", `${base}/api/find?q=${encodeURIComponent(task)}&k=${k}`);
-      const j = await r.json();
+      const j = await jsonOf(r);
       const rows = (j.results || []).map((t) => ({
         slug: t.slug, name: t.name, price: t.price, route: t.route, walletRequired: t.computePayable === false || t.walletOnly === true,
         description: t.description, example: t.example ?? t.input ?? null,
@@ -256,7 +256,7 @@ export async function agent402Actions({ baseUrl = DEFAULT_BASE, fetchImpl = glob
     schema: z.object({}),
     invoke: async () => {
       const r = await discoveryFetch(fetchImpl, "agent402_about failed (GET /api/pricing)", `${base}/api/pricing`);
-      const p = await r.json();
+      const p = await jsonOf(r);
       const endpoints = p.endpoints || [];
       return JSON.stringify({
         name: "Agent402",

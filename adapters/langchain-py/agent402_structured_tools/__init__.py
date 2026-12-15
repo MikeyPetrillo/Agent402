@@ -269,9 +269,11 @@ def _read_402(r: Any) -> tuple:
         except (ValueError, TypeError, UnicodeDecodeError):
             env = None
     if env is None:
+        # The body is read under _MAX_ANSWER_BYTES (a seller's 402 past it is
+        # not read whole and names no accepts here).
         try:
-            env = _envelope_of(r.json())
-        except ValueError:
+            env = _envelope_of(_json_of(r))
+        except (ValueError, ResponseTooLarge):
             env = None
     if env is None:
         return None, None

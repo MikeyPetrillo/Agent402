@@ -427,7 +427,7 @@ export const aboutAction = {
     const baseUrl = (setting(runtime, "AGENT402_BASE_URL") || DEFAULT_BASE).replace(/\/+$/, "");
     try {
       const r = await discoveryFetch(globalThis.fetch, "GET /api/pricing", `${baseUrl}/api/pricing`);
-      const p = await r.json();
+      const p = await jsonOf(r);
       const endpoints = p.endpoints || [];
       const data = {
         name: "Agent402", baseUrl, tools: endpoints.length, freeTier: endpoints.filter((e) => e.computePayable).length,

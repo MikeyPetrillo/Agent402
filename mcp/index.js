@@ -658,7 +658,7 @@ let uptoClient = null;
  *  from its body and its PAYMENT-REQUIRED header. */
 async function permit2Refused(res) {
   if (res.status !== 402 && res.status !== 412) return false;
-  if (permit2ApprovalMissing(await res.clone().text().catch(() => ""))) return true;
+  if (permit2ApprovalMissing(await bodyTextOf(res.clone()).catch(() => ""))) return true;
   const h = res.headers.get("payment-required");
   if (!h || h.length > 65536) return false;
   try { return permit2ApprovalMissing(Buffer.from(h, "base64").toString("utf8")); } catch { return false; }
@@ -810,7 +810,7 @@ async function unpaidQuote(url, init) {
       try { accepts = acceptsOf(JSON.parse(Buffer.from(header.trim(), "base64").toString("utf8"))); q = quoteOf(accepts); } catch { q = null; }
     }
     if (!q) {
-      let body = null; try { body = await pre.json(); } catch { body = null; }
+      let body = null; try { body = await jsonOf(pre); } catch { body = null; }
       accepts = acceptsOf(body);
       q = quoteOf(accepts);
     }
@@ -1114,7 +1114,7 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
       pendingSpend.delete(entry);
     }
     if (res.status === 402) {
-      let body = {}; try { body = await res.clone().json(); } catch { /* plain */ }
+      let body = {}; try { body = await jsonOf(res.clone()); } catch { /* plain */ }
       // The refusal carries a topup link only while the service sells credits;
       // otherwise its note says so and names where to pay per call instead.
       const sale = creditsSale();
@@ -1667,7 +1667,7 @@ server.setRequestHandler("prompts/get", redacted(async (req) => {
   }
   const { res, attempts } = await fetchDiscovery(url);
   if (!res.ok) throw new Error(`Failed to render prompt "${name}" from ${BASE}: ${discoveryFailure(url, res, attempts)}`);
-  return await res.json();
+  return await jsonOf(res);
 }));
 
 let curated = [];
@@ -1930,7 +1930,7 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
       if (!res.ok) {
         return { content: [{ type: "text", text: `catalog.find failed against ${BASE}/api/find: ${discoveryFailure(url, res, attempts)}` }], isError: true };
       }
-      const body = await res.json();
+      const body = await jsonOf(res);
       const matches = (body.results || []).map((t) => ({
         slug: t.slug,
         name: t.name,
@@ -2060,7 +2060,7 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
       if (!res.ok) {
         return { content: [{ type: "text", text: `Failed to fetch the MPP leaderboard from ${BASE}: ${discoveryFailure(`${BASE}/api/mpp-leaderboard`, res, attempts)}` }], isError: true };
       }
-      const lb = await res.json();
+      const lb = await jsonOf(res);
       let board = (Array.isArray(lb.rows) ? lb.rows : []).filter((r) => r.transfers > 0 || (r.d30?.transfers || 0) > 0);
       if (include === "external") board = board.filter((r) => !r.self);
       board = board.slice().sort((a, b) => sort === "usd"
@@ -2119,7 +2119,7 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
       if (!res.ok) {
         return { content: [{ type: "text", text: `Failed to fetch leaderboard from ${BASE}: ${discoveryFailure(url, res, attempts)}` }], isError: true };
       }
-      const snap = await res.json();
+      const snap = await jsonOf(res);
       // Trim to the same compact row shape the hosted MCP connector returns,
       // cross-surface agents see one mental model. Full row (origins,
       // endpoints, scan metadata) stays accessible at /api/leaderboard.
