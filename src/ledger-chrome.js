@@ -1764,13 +1764,18 @@ export function cdnRumSnippet(canonical) {
 
 // Both counters behind one consent decision (assets/js/analytics-consent.js),
 // which runs first: deferred scripts run in document order, so the module is
-// ready when either loader reads it. No counter configured, no module.
+// ready when either loader reads it. The page-speed beacon's loader keeps the
+// same stored answer, so the module (its "analytics choices" button and its
+// "No thanks", which /privacy offers for the beacon) renders whenever the
+// beacon's loader does too. No counter and no beacon, no module.
 export function analyticsSnippets(baseUrl, canonical) {
   const counters = posthogSnippet(baseUrl) + gaSnippet(canonical);
+  const rum = cdnRumSnippet(canonical);
+  const consent = counters || rum ? `<script src="${jsSrc("analytics-consent.js")}" defer></script>` : "";
   // The referrer class (assets/js/referrer-class.js) runs before either
   // counter reads it; it sends nothing itself.
-  const consent = counters ? `<script src="${jsSrc("analytics-consent.js")}" defer></script><script src="${jsSrc("referrer-class.js")}" defer></script>${counters}` : "";
-  return consent + cdnRumSnippet(canonical);
+  const referrer = counters ? `<script src="${jsSrc("referrer-class.js")}" defer></script>` : "";
+  return consent + referrer + counters + rum;
 }
 
 /** The first item of every trail: the home page under its one label. */

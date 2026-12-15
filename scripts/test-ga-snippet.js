@@ -46,6 +46,19 @@ const consentJs = readFileSync(new URL("../assets/js/analytics-consent.js", impo
 ok(/consent\.whenGranted\(load\)/.test(loader) && /if \(!consent \|\| consent\.gpc\) return;/.test(loader) && /\^Europe\\\//.test(consentJs), "loader: Google's tag is requested only once the consent module grants it (Europe asked first)");
 ok(/traffic_type = "internal"/.test(loader), "loader: ?internal=1 browsers are tagged for the Internal Traffic filter");
 ok(!/innerHTML/.test(loader) && !/innerHTML/.test(consentJs), "loader and consent module: the strip is built without innerHTML");
+{
+  // The page-speed beacon alone (GA and PostHog unset) still renders the
+  // consent module, whose strip names it; neither switch renders nothing.
+  const { analyticsSnippets } = await import("../src/ledger-chrome.js");
+  const saved = { t: process.env.CF_WEB_ANALYTICS_TOKEN, ga: process.env.GA_MEASUREMENT_ID, ph: process.env.POSTHOG_API_KEY };
+  delete process.env.GA_MEASUREMENT_ID; delete process.env.POSTHOG_API_KEY; delete process.env.CF_WEB_ANALYTICS_TOKEN;
+  ok(analyticsSnippets(B, `${B}/`) === "", "no counter and no beacon: no consent module (control state)");
+  process.env.CF_WEB_ANALYTICS_TOKEN = "0123456789abcdef0123456789abcdef";
+  const rumOnly = analyticsSnippets(B, `${B}/`);
+  ok(/analytics-consent\.js/.test(rumOnly) && !/ga-loader\.js|ga-config/.test(rumOnly), "beacon on, GA off: the consent module renders without GA");
+  ok(/getElementById\("cdn-rum-config"\)/.test(consentJs) && /Cloudflare Web Analytics/.test(consentJs), "consent module: reads the beacon's island and names Cloudflare Web Analytics in its strip");
+  for (const [k, v] of [["CF_WEB_ANALYTICS_TOKEN", saved.t], ["GA_MEASUREMENT_ID", saved.ga], ["POSTHOG_API_KEY", saved.ph]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+}
 ok(/"Asia\/Nicosia"/.test(consentJs) && /"Indian\/Reunion"/.test(consentJs), "consent module: EU states outside the Europe/ zone prefix (Cyprus, the outermost regions) are asked first too");
 {
   // Session replay skips exactly the paths GA skips.

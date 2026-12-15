@@ -12,7 +12,13 @@
 //     "No thanks", or on a bearer path; and a US visitor gets it once;
 //   - the loader's bearer paths and European zones are the server's and the
 //     consent module's, character for character;
-//   - /privacy carries its beacon sentence only while the switch is on.
+//   - /privacy carries its beacon sentence only while the switch is on;
+//   - the consent module renders whenever the loader does (beacon on with no
+//     counter configured included), so the "No thanks" /privacy offers for the
+//     beacon is on the page: the strip names Cloudflare Web Analytics outside
+//     the asked-first region, a "No thanks" keeps the beacon off (pressed
+//     before the region answer arrives too), and with the beacon off and no
+//     counter nothing new renders.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
@@ -24,7 +30,7 @@ const TOKEN = "0123456789abcdef0123456789abcdef";
 const LOADER = readFileSync(new URL("../assets/js/cdn-rum-loader.js", import.meta.url), "utf8");
 const CONSENT = readFileSync(new URL("../assets/js/analytics-consent.js", import.meta.url), "utf8");
 const { cdnRumToken, cdnRumOn, cdnRumServedTo, CDN_RUM_TOKEN_RE } = await import("../src/cdn-rum.js");
-const { cdnRumSnippet, analyticsSnippets, renderPathStore } = await import("../src/ledger-chrome.js");
+const { cdnRumSnippet, analyticsSnippets, renderPathStore, ledgerFooterCompact } = await import("../src/ledger-chrome.js");
 const { BEARER_PAGE_PATH } = await import("../src/bearer-paths.js");
 const { ASK_FIRST_COUNTRIES } = await import("../src/consent-region.js");
 
@@ -132,6 +138,104 @@ for (const [label, opts] of [
   const w = run({ stored: "granted" });
   await tick();
   ok(beacons(w).length === 1, "control: a stored Allow loads it for a US visitor");
+}
+
+// ---- the consent module renders beside the loader ------------------------------------
+{
+  const B = "https://agent402.tools";
+  const saved = { t: process.env.CF_WEB_ANALYTICS_TOKEN, ga: process.env.GA_MEASUREMENT_ID, ph: process.env.POSTHOG_API_KEY };
+  delete process.env.GA_MEASUREMENT_ID; delete process.env.POSTHOG_API_KEY;
+  delete process.env.CF_WEB_ANALYTICS_TOKEN;
+  ok(analyticsSnippets(B, `${B}/pricing`) === "", "beacon off, no counter: nothing renders (no consent module, no loader)");
+  process.env.CF_WEB_ANALYTICS_TOKEN = TOKEN;
+  const only = analyticsSnippets(B, `${B}/pricing`);
+  const at = (name) => only.indexOf(`/js/${name}`);
+  ok(at("analytics-consent.js") !== -1 && at("analytics-consent.js") < at("cdn-rum-loader.js"), `beacon on, no counter: the consent module renders, before the loader (${only})`);
+  ok(at("referrer-class.js") === -1 && !/ga-config|posthog-config/.test(only), "beacon on, no counter: no counter island and no referrer class");
+  ok(analyticsSnippets(B, `${B}/r/cs_1`) === "", "beacon on, no counter: a bearer page carries neither");
+  process.env.GA_MEASUREMENT_ID = "G-TEST1234";
+  const both = analyticsSnippets(B, `${B}/pricing`);
+  ok((both.match(/analytics-consent\.js/g) || []).length === 1 && both.indexOf("analytics-consent.js") < both.indexOf("ga-loader.js") && both.endsWith(cdnRumSnippet(`${B}/pricing`)), "control: GA and the beacon on, the module renders once, before both loaders");
+  delete process.env.CF_WEB_ANALYTICS_TOKEN;
+  ok(/analytics-consent\.js/.test(analyticsSnippets(B, `${B}/pricing`)), "control: GA alone still renders the module");
+  for (const [k, v] of [["CF_WEB_ANALYTICS_TOKEN", saved.t], ["GA_MEASUREMENT_ID", saved.ga], ["POSTHOG_API_KEY", saved.ph]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  const key = (text) => /var KEY = "([^"]+)";/.exec(text)?.[1];
+  ok(key(CONSENT) === "a402-analytics-consent" && key(LOADER) === key(CONSENT) && /localStorage\.getItem\(KEY\) === "denied"/.test(LOADER), "the loader reads the consent module's own stored key and its \"No thanks\" value");
+}
+
+// The shell's page with the beacon alone: consent module, then loader, then the
+// footer's choices button. Region reads are held until release().
+function shellPage({ tz = "America/New_York", region = { asksFirst: false, source: "country" }, stored = null, ga = false } = {}) {
+  const html = `<!doctype html><html><head></head><body>${ga ? '<script type="application/json" id="ga-config">{"id":"G-TEST1234"}</script>' : ""}<script type="application/json" id="cdn-rum-config">${JSON.stringify({ token: TOKEN })}</script><main>page</main>${ledgerFooterCompact()}</body></html>`;
+  const dom = new JSDOM(html, { url: "https://agent402.tools/pricing", runScripts: "outside-only" });
+  const w = dom.window;
+  w.Intl = { DateTimeFormat: () => ({ resolvedOptions: () => ({ timeZone: tz }) }) };
+  if (stored) w.localStorage.setItem("a402-analytics-consent", stored);
+  const held = [];
+  w.__reads = 0;
+  w.XMLHttpRequest = class {
+    open() {}
+    send() { w.__reads++; held.push(() => { this.status = 200; this.responseText = JSON.stringify(region); this.onload && this.onload(); }); }
+  };
+  w.release = () => { while (held.length) held.shift()(); };
+  return w;
+}
+async function boot(w) {
+  if (w.document.readyState === "loading") await new Promise((r) => w.document.addEventListener("DOMContentLoaded", () => r()));
+  w.eval(CONSENT);
+  w.eval(LOADER);
+}
+const choicesButton = (w) => w.document.querySelector("[data-analytics-choices]");
+const stripOf = (w) => w.document.querySelector('[aria-label="Analytics choice"]');
+const pressInStrip = (w, label) => [...(stripOf(w)?.querySelectorAll("button") || [])].find((b) => b.textContent === label)?.click();
+{
+  // A US visitor, beacon on, GA and PostHog off.
+  const w = shellPage();
+  await boot(w);
+  ok(choicesButton(w) && choicesButton(w).hidden === false, "beacon on, GA off: the footer's analytics choices button is shown");
+  choicesButton(w).click();
+  const text = stripOf(w)?.textContent || "";
+  ok(/Cloudflare Web Analytics/.test(text) && /measure how fast pages load/.test(text) && !/Google Analytics|page counter/.test(text), `beacon on, GA off: the strip renders and names Cloudflare Web Analytics only (${text})`);
+  pressInStrip(w, "No thanks");
+  w.release(); await tick();
+  ok(w.localStorage.getItem("a402-analytics-consent") === "denied" && beacons(w).length === 0, '"No thanks" pressed while the region answer is on its way: no beacon');
+}
+{
+  const w = shellPage();
+  await boot(w);
+  w.release(); await tick();
+  ok(beacons(w).length === 1 && !stripOf(w), "control: the same visitor who chooses nothing gets the beacon once, and is not asked first");
+}
+{
+  const w = shellPage();
+  await boot(w);
+  w.release(); await tick();
+  choicesButton(w).click(); pressInStrip(w, "No thanks");
+  const next = shellPage({ stored: w.localStorage.getItem("a402-analytics-consent") });
+  await boot(next);
+  next.release(); await tick();
+  ok(beacons(next).length === 0 && next.__reads === 0 && choicesButton(next).hidden === false, '"No thanks" holds on the next page: the loader reads nothing and adds nothing; the choices button stays to change it');
+}
+for (const [label, opts] of [["a European time zone", { tz: "Europe/Paris" }], ["a country asked first (server answer)", { region: { asksFirst: true, source: "country" } }]]) {
+  const w = shellPage(opts);
+  await boot(w);
+  w.release(); await tick();
+  ok(beacons(w).length === 0 && !stripOf(w) && choicesButton(w).hidden === true, `beacon alone, ${label}: no beacon, no strip and no choices button (nothing to choose)`);
+}
+{
+  const w = shellPage({ tz: "Europe/Paris", ga: true });
+  await boot(w);
+  w.release(); await tick();
+  const text = stripOf(w)?.textContent || "";
+  ok(/Google Analytics/.test(text) && !/Cloudflare/.test(text), `control: GA on in Europe asks first and names only what can load there (${text})`);
+}
+{
+  const w = shellPage({ ga: true });
+  await boot(w);
+  w.release(); await tick();
+  choicesButton(w).click();
+  const text = stripOf(w)?.textContent || "";
+  ok(/We use Google Analytics \(a measurement cookie\) and Cloudflare Web Analytics \(no cookie\) to count page views and measure how fast pages load\./.test(text), `GA and the beacon on, a US visitor: the strip names both and both purposes (${text})`);
 }
 
 // ---- /privacy reads the switch --------------------------------------------------------

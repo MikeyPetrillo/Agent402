@@ -13,7 +13,10 @@
   // asksFirst false). An unreadable answer, a country the CDN could not name
   // and no country at all load nothing. A browser that sends Global Privacy
   // Control, or whose visitor chose "No thanks" in the analytics choices
-  // (the consent module's stored answer), loads nothing either.
+  // (the consent module's stored answer, read again just before the beacon
+  // is added, so a "No thanks" pressed while the region answer is on its way
+  // stops it too), loads nothing either. The consent module renders beside
+  // this loader, so that choice is on every page that carries it.
   var el = document.getElementById("cdn-rum-config");
   if (!el) return;
   var cfg;
@@ -25,7 +28,9 @@
   var BEARER_PATH = /^\/(r|m|reports\/public|answers|alerts(?=\/)|followups|credits\/thanks|credits\/low-balance|credits\/account\/verify|notify\/stop|monitors\/manage|monitors\/thanks|digest|__operator)(\/|$)/i;
   if (BEARER_PATH.test(location.pathname)) return;
   try { if (navigator.globalPrivacyControl === true) return; } catch (e) { return; }
-  try { if (localStorage.getItem("a402-analytics-consent") === "denied") return; } catch (e) { /* private mode: no stored answer */ }
+  var KEY = "a402-analytics-consent";
+  function refused() { try { return localStorage.getItem(KEY) === "denied"; } catch (e) { return false; /* private mode: no stored answer */ } }
+  if (refused()) return;
   var tz = "";
   try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e) { /* unknown */ }
   // The consent module's European zones, kept equal by scripts/test-cdn-rum.js.
@@ -33,7 +38,7 @@
   if (!tz || /^Europe\//.test(tz) || EU_OTHER.indexOf(tz) !== -1) return;
   var loaded = false;
   function load() {
-    if (loaded) return;
+    if (loaded || refused()) return;
     loaded = true;
     // The token rides the script URL, the form Cloudflare documents for a
     // script added by another script.
