@@ -209,6 +209,12 @@ regexes = [
   # publishes them. Public identifiers, never secrets; pinned exactly.
   '''0x89057b5818abfca92fb9d38ea74dfab0f6f58630b6138e4f73da26666295e047cb18d353a134c5fad672eba231ff610c''',
   '''0xb6ab19ca47a0b0f67e95e4cbb772fd8feff2a4f481eb494a06d54308f7fa959ee87889e2ffbe34ee8d466ed47a7d5dbd''',
+  # scripts/test-form-inbox.js key-refusal fixtures: a PKCS8 armor line around
+  # only its fixed 14-character prefix, and the base64 of the OpenSSH format's
+  # public magic string. No key material. Pinned exactly, since every merge
+  # commit that carries the file reports them again under its own id.
+  '''^-----BEGIN PRIVATE KEY-----\\nMIIEvQIBADANBg\\n-----END PRIVATE KEY----- ok` \}, "private_key", "MIIEvQIBADANBg"\],\n    \["armor, no end line", \{ message: `-----begin openssh private key-----$''',
+  '''^b3BlbnNzaC1rZXktdjE$''',
 ]
 # No stopwords: the former HS256-header stopword hid every HS256 JWT (see the
 # fixture regexes above).
