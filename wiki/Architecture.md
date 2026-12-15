@@ -68,7 +68,7 @@ when `STRIPE_SECRET_KEY` + `STRIPE_PROFILE_ID` are set) mints `stripe/charge` MP
 challenges on routes priced $0.50 or more and settles a Stripe PaymentIntent only
 after a successful handler response. `src/credits.js` (mounted with the Stripe key)
 authorizes an `Authorization: Bearer a402_…` prepaid-credits key against its balance
-BEFORE the handler, holds the list price, and debits only on a final `200`. Both strip
+BEFORE the handler, holds the list price, and debits only on a successful answer. Both strip
 the x402 payment headers on acceptance and refuse identity-bound routes (memory,
 `my-usage`), where the signed wallet is the identity.
 

@@ -128,24 +128,39 @@ ok(!/answer_not_chargeable|registerChargeableAnswerSettleHook/.test(src("src/pay
 // Public copy names a charged answer with the shared phrase (SUCCESS_ANSWER):
 // x402 settles every answer under 400, so no surface promises a charge "only on
 // a (final) 200". Read: every page module's code lines (comments are not copy),
-// the wiki and the docs. One line of the card post (src/blog.js) is exempt by
-// its text: it describes an MPP session, which keeps a call only on a final 200.
+// the wiki, the docs and the package READMEs (the root one, every package and
+// adapter), in both the prose form and the code-set or bracketed one ("a
+// successful (200) call", "a final `200`"). One line of the card post
+// (src/blog.js) is exempt by its text: it describes an MPP session, which keeps
+// a call only on a final 200.
 {
   const { readdirSync } = await import("node:fs");
   const { SUCCESS_ANSWER } = await import("../src/chargeable-answer.js");
   const CLAIM = /\b(charged|debited|debits it|counted|kept|captured|settles|settled|takes its price)( to the channel)?( only)? (on|after|when it answers) (a |its )?(final )?200\b/i;
+  // The same claim with the status code-set or in brackets.
+  const SET_200 = /\b(successful \(200\)|(final response is|on a final|only a) `200`)/i;
   const OWNER_APPROVED = ["counted only when the call answers 200"];
-  const isComment = (l) => /^\s*(\/\/|\*|\/\*)/.test(l);
+  // A comment line opens with // or /*, or with a JSDoc star and a space; a line
+  // of a template that opens with markdown bold ("**Pay with ...") is copy.
+  const isComment = (l) => /^\s*(\/\/|\/\*|\*(\s|\/|$))/.test(l);
   const hits = [];
   const scan = (rel, md) => src(rel).split("\n").forEach((l, i) => {
-    if ((!md && isComment(l)) || !CLAIM.test(l)) return;
+    if ((!md && isComment(l)) || !(CLAIM.test(l) || SET_200.test(l))) return;
     if (rel === "src/blog.js" && OWNER_APPROVED.some((t) => l.includes(t))) return;
     hits.push(`${rel}:${i + 1}`);
   });
   for (const f of readdirSync(new URL("../src/", import.meta.url))) if (f.endsWith(".js") && f !== "changelog.js") scan(`src/${f}`, false);
   for (const dir of ["wiki", "docs"]) for (const f of readdirSync(new URL(`../${dir}/`, import.meta.url))) if (f.endsWith(".md")) scan(`${dir}/${f}`, true);
+  const { existsSync } = await import("node:fs");
+  const readmes = ["README.md"];
+  for (const d of readdirSync(new URL("../", import.meta.url), { withFileTypes: true })) if (d.isDirectory() && existsSync(new URL(`../${d.name}/README.md`, import.meta.url))) readmes.push(`${d.name}/README.md`);
+  for (const d of readdirSync(new URL("../adapters/", import.meta.url), { withFileTypes: true })) if (d.isDirectory() && existsSync(new URL(`../adapters/${d.name}/README.md`, import.meta.url))) readmes.push(`adapters/${d.name}/README.md`);
+  ok(["README.md", "mcp/README.md", "client/README.md", "tollbooth/README.md"].every((p) => readmes.includes(p)) && readmes.some((p) => p.startsWith("adapters/")), `the scan reads the package READMEs (${readmes.length})`);
+  for (const p of readmes) scan(p, true);
   ok(SUCCESS_ANSWER === "a successful answer" && hits.length === 0, `public copy names a charged answer as "${SUCCESS_ANSWER}", never "only on a final 200" (${hits.join(", ") || "none"})`);
+  ok(!isComment("**Pay with a prepaid credits key.** debited") && isComment(" * a comment") && isComment(" */") && isComment("// note"), "control: a template line that opens with markdown bold is read as copy, a comment is not");
   ok(CLAIM.test("each call is debited only on a final 200.") && CLAIM.test("counted only when it answers 200") && !CLAIM.test(`debited only on ${SUCCESS_ANSWER}`), "control: the scan reads the old claim and passes the shared phrase");
+  ok(["debited only on a successful (200) response", "debits the hold only when the final response is `200`", "a debit only on a final `200`", "Only a `200` that then settles is billed."].every((t) => SET_200.test(t)) && !SET_200.test(`debits only on ${SUCCESS_ANSWER}`) && !SET_200.test("answers `200` with the rows"), "control: the scan reads the code-set and bracketed forms and passes the shared phrase and a plain status");
 }
 
 console.log(`\n${pass} passed, ${failed} failed`);
