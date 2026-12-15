@@ -16,6 +16,7 @@
 //  - the 600+ fast tools and paid non-composites are untouched;
 //  - a task is never minted for a call that has not cleared the paywall.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { waitUntil } from "./lib/wait-until.js";
 const TASK_GATE_MS_TEST = 150;
 process.env.AGENT402_MCP_TASK_GATE_MS = String(TASK_GATE_MS_TEST); // keep the gate window short
 process.env.AGENT402_MCP_TASK_POLL_MS = "50";
@@ -688,12 +689,12 @@ ok(ct.resultType === "task" && ct.result === undefined, "CreateTaskResult carrie
   const clipOf = (n) => ({ created: 1, model: "m", data: [{ b64_json: "V".repeat(n), media_type: "video/mp4" }] });
   const settleOf = (tx) => Buffer.from(JSON.stringify({ success: true, transaction: tx, network: "eip155:8453", payer: `0x${"9c".repeat(20)}` })).toString("base64");
   const until = async (taskId) => {
-    for (let i = 0; i < 200; i++) {
-      const g = await rpc("tasks/get", { taskId, _meta: CLIENT_CAPS });
-      if (g.result?.status !== "working") return g;
-      await sleep(50);
-    }
-    return null;
+    let g = null;
+    const done = await waitUntil(async () => {
+      g = await rpc("tasks/get", { taskId, _meta: CLIENT_CAPS });
+      return g.result?.status !== "working";
+    }, { deadlineMs: 30_000, stepMs: 50 });
+    return done ? g : null;
   };
   const clip = clipOf(Math.floor(ceiling * 0.75));
   const one = Buffer.byteLength(JSON.stringify(clip));

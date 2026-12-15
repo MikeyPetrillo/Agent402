@@ -26,6 +26,7 @@
 //     incompressible source (the worst case `upscale` can make) on each image
 //     tier that takes it, each reserved by what its input asks for.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { waitUntil } from "./lib/wait-until.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -364,7 +365,7 @@ for (const r of ups) r();
     const reader = cut.body.getReader();
     await reader.read();
     ac.abort();
-    for (let i = 0; i < 100 && budget.view().heldBytes > 0; i++) await new Promise((r) => setTimeout(r, 10));
+    await waitUntil(() => budget.view().heldBytes === 0, { deadlineMs: 10_000, stepMs: 10 });
     ok(budget.view().heldBytes === 0, "a caller that leaves mid-answer gives its place back");
     // Control: a small result is read as before (one JSON body), whatever the budget holds.
     const small = await jstore.create({ slug: "research-pro", runKey: null });
@@ -461,7 +462,7 @@ for (const r of ups) r();
     const rb = await fetch(`http://127.0.0.1:${port}/api/jobs/${B}`);
     const jb = await rb.json();
     ok(rb.status === 200 && jb.result?.video?.base64?.length === 4 * MB && Date.now() - t0 < 1500, `another caller's poll of its own result is answered at once (${rb.status})`);
-    for (let i = 0; i < 60 && budget.view().heldBytes > 0; i++) await new Promise((r) => setTimeout(r, 100));
+    await waitUntil(() => budget.view().heldBytes === 0, { deadlineMs: 6_000, stepMs: 100 });
     ok(budget.view().heldBytes === 0 && budget.view().jobs === 0, `polls that take nothing within the drain deadline are cut off and give their hold back (held ${budget.view().heldBytes})`);
     const ra = await fetch(`http://127.0.0.1:${port}/api/jobs/${A}`);
     const ja = await ra.json();
@@ -507,13 +508,13 @@ for (const r of ups) r();
     const r0 = C.jobResultReserved();
     const refused = await post({ ...input, refuse: true });
     ok(refused.status === 202, `a call with a payment-shaped header becomes a job (${refused.status})`);
-    for (let i = 0; i < 100 && !(seen[0] && "refused" in seen[0]); i++) await new Promise((r) => setTimeout(r, 20));
+    await waitUntil(() => seen[0] && "refused" in seen[0], { deadlineMs: 10_000, stepMs: 20 });
     ok(seen[0]?.before === r0 && seen[0]?.refused === r0, `a job whose payment the route refuses reserves nothing while it is read (${seen[0]?.refused - r0} bytes)`);
     const started = await post(input);
     ok(started.status === 202, "control: a paid job is made the same way");
-    for (let i = 0; i < 100 && !(seen[1] && "started" in seen[1]); i++) await new Promise((r) => setTimeout(r, 20));
+    await waitUntil(() => seen[1] && "started" in seen[1], { deadlineMs: 10_000, stepMs: 20 });
     ok(seen[1]?.before === r0 && seen[1]?.started === r0 + want, `control: once its route starts it reserves its whole result (${Math.round((seen[1]?.started - r0) / 1048576)} MB)`);
-    for (let i = 0; i < 100 && C.jobResultReserved() !== r0; i++) await new Promise((r) => setTimeout(r, 20));
+    await waitUntil(() => C.jobResultReserved() === r0, { deadlineMs: 10_000, stepMs: 20 });
     ok(C.jobResultReserved() === r0, "and gives it back when the run ends");
     // Spent by started runs, a new call is still refused before anything runs.
     const hold = [];

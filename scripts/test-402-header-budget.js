@@ -39,6 +39,7 @@
 //
 //   node scripts/test-402-header-budget.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { waitUntil } from "./lib/wait-until.js";
 import { createServer, request as httpRequest } from "node:http";
 import { connect } from "node:net";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
@@ -184,13 +185,11 @@ const isCashcat = (a) => String(a?.asset || "").toLowerCase() === CC.toLowerCase
 let code = 1;
 try {
   // The CASHCAT accept joins a 402 once the first quote is read.
-  let quoted = false;
-  for (let i = 0; i < 60 && !quoted; i++) {
+  const quoted = await waitUntil(async () => {
     const r = await fetch(`${rig.url}/api/uuid`);
     await r.arrayBuffer();
-    try { quoted = JSON.parse(Buffer.from(r.headers.get("payment-required") || "", "base64").toString("utf8")).accepts.some(isCashcat); } catch { quoted = false; }
-    if (!quoted) await new Promise((r) => setTimeout(r, 1000));
-  }
+    try { return JSON.parse(Buffer.from(r.headers.get("payment-required") || "", "base64").toString("utf8")).accepts.some(isCashcat); } catch { return false; }
+  }, { deadlineMs: 90_000, stepMs: 1000 });
   ok(quoted, "the CASHCAT quote is read and its accept is on a 402");
   const pricing = await (await fetch(`${rig.url}/api/pricing`)).json();
   const endpoints = (pricing.endpoints || []).filter((e) => e.path && e.method);
