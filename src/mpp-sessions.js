@@ -808,19 +808,27 @@ async function keepHold(call) {
     }
     return "unknown";
   };
+  // The mark is conditional in the record's own atomic step: a record a
+  // give-back claimed (or already decided and removed) is never marked kept,
+  // so the keep and the give-back never both decide one acceptance.
   const markKept = async () => {
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
-        await e.store.accepts.update(call.callId, (cur) => (cur && !cur.kept
-          ? { op: "set", value: { ...cur, kept: Date.now() }, result: true }
-          : { op: "noop", result: true }));
-        return true;
+        return await e.store.accepts.update(call.callId, (cur) => {
+          if (cur?.kept) return { op: "noop", result: "marked" };
+          if (!cur || cur.returning || cur.returned) return { op: "noop", result: "claimed" };
+          return { op: "set", value: { ...cur, kept: Date.now() }, result: "marked" };
+        });
       } catch { noteStoreFault(); await pause(200 * (attempt + 1)); }
     }
-    return false;
+    return "failed";
   };
-  // The hold leaves the books only once its record says kept.
-  if (!(await markKept())) return "unmarked";
+  // The hold leaves the books only once its record says kept. A record the
+  // give-back claimed first: its price went (or is going) back under the
+  // call's own key, so this 200 is "taken" and charged again under its own.
+  const mark = await markKept();
+  if (mark === "failed") return "unmarked";
+  if (mark === "claimed") return "taken";
   const kept = await take();
   if (kept === "mine") { try { await e.store.accepts.remove(call.callId); } catch { noteStoreFault(); } }
   return kept;
@@ -883,7 +891,8 @@ function acceptanceShapeOk(rec, cfg = mppSessionConfig()) {
  *  a credit already made for it is not made again. Resolves "credited",
  *  "declined" (booked through `onCreditRefused`), "kept" (its call was served:
  *  never given back), "malformed", "missing" (no
- *  record: nothing was accepted, or it is already decided), "unknown" or
+ *  record: nothing was accepted, or it is already decided), "returned" (its
+ *  give-back was decided before: nothing more is credited), "unknown" or
  *  "failed". Never throws. */
 export async function reconcileMppSessionAcceptance(callId, { onCreditRefused = () => {}, log = console.warn } = {}) {
   const e = getEngine();
@@ -902,9 +911,38 @@ export async function reconcileMppSessionAcceptance(callId, { onCreditRefused = 
     try { await e.store.accepts.remove(String(callId)); } catch { noteStoreFault(); }
     return "malformed";
   }
+  // Claimed for the give-back in the record's own atomic step: a keep that
+  // comes after reads the claim and never marks the record kept. A record
+  // whose give-back is already decided (its removal did not land) only
+  // leaves the books: never credited again, whatever the channel's credit
+  // markers still hold.
+  let claim;
+  try {
+    claim = await e.store.accepts.update(String(callId), (cur) => {
+      if (!cur) return { op: "noop", result: "missing" };
+      if (cur.kept) return { op: "noop", result: "kept" };
+      if (cur.returned) return { op: "noop", result: "returned" };
+      return cur.returning ? { op: "noop", result: "claimed" } : { op: "set", value: { ...cur, returning: Date.now() }, result: "claimed" };
+    });
+  } catch { noteStoreFault(); return "unknown"; }
+  if (claim === "missing") return "missing";
+  if (claim === "kept" || claim === "returned") {
+    try { await e.store.accepts.remove(String(callId)); } catch { noteStoreFault(); }
+    return claim;
+  }
   const call = { channelId: lower(rec.channel), callId: String(callId), amountAtomic: BigInt(rec.amount) };
   const how = await creditMppSessionCall(call);
   if (how === "unknown" || how === "failed") return how;
+  // The outcome is written once: only the asker whose mark lands reports the
+  // give-back (and books a refused one); another that raced it replayed the
+  // same credit key and reports "returned".
+  let first = true;
+  try {
+    first = await e.store.accepts.update(String(callId), (cur) => (cur && !cur.returned
+      ? { op: "set", value: { ...cur, returned: how }, result: true }
+      : { op: "noop", result: false }));
+  } catch { noteStoreFault(); }
+  if (!first) { await dropHold(call); return "returned"; }
   if (how !== "credited") { try { onCreditRefused({ tx: `mpp-session-credit:${call.callId}`, wire: MPP_SESSION_WIRE, network: "tempo", payer: null, priceUsd: usdOf(call.amountAtomic) }, how); } catch { /* booking only */ } }
   await dropHold(call);
   return how;
