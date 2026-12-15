@@ -728,8 +728,8 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `JUDGE_LONG_MAX_BODY_BYTES` | The most bytes of request body the long-context judgment route sends upstream, read after its parse (default 1048576); a larger request is refused 400 and never charged. | `1048576` | `src/tools/judge-kit.js` |
-| `JUDGE_LONG_MAX_STATE_CHARS` | The most characters of state the long-context judgment route accepts (default 1000000); a longer state is refused 400 and never charged. | `1000000` | `src/tools/judge-kit.js` |
+| `JUDGE_LONG_MAX_BODY_BYTES` | The most bytes of request body the long-context judgment route sends upstream, read after its parse (default 1048576); a larger request is refused 400. | `1048576` | `src/tools/judge-kit.js` |
+| `JUDGE_LONG_MAX_STATE_CHARS` | The most characters of state the long-context judgment route accepts (default 1000000); a longer state is refused 400. | `1000000` | `src/tools/judge-kit.js` |
 | `JUDGE_MAX_BODY_BYTES` | Judge maximum body bytes. | `16000` | `src/tools/judge-kit.js` |
 | `JUDGE_MAX_QUESTIONS` | Judge maximum questions. | `8` | `src/tools/judge-kit.js` |
 | `JUDGE_MAX_STATE_CHARS` | Judge maximum state chars. | `8000` | `src/tools/judge-kit.js` |

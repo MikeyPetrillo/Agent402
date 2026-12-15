@@ -113,7 +113,7 @@ Loaded when a gateway, metering, model-catalog or report file is read.
 - **Long-context judgment bounds** (`LONG_LIMITS`, `src/tools/judge-kit.js`): `POST /v1/judge/long-context`
   takes a state of at most `JUDGE_LONG_MAX_STATE_CHARS` (default 1000000) characters and sends upstream a
   body of at most `JUDGE_LONG_MAX_BODY_BYTES` (default 1048576) bytes, read after the parse; past either
-  it is a 400, never charged. Its upto ceiling is one token per byte of that body, at most
+  it is a 400. Its upto ceiling is one token per byte of that body, at most
   `LONG_CONTEXT_TOKENS`, and its JSON parser takes `LONG_CONTEXT_PARSER_BYTES` (2 MiB) for the escaping.
   The published route description and schema read `LONG_LIMITS`, so they follow a changed bound
   (`scripts/test-judge-long-context.js`).
