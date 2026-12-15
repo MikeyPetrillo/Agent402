@@ -379,6 +379,10 @@ API:
   any successful answer. An MPP session call is charged only on a 200: any
   other answer, a redirect included, gives its hold back to the channel. A
   call that fails releases its hold, as before.
+Payments:
+- A session call whose process stalled before its hold was written is charged
+  once, never served free; a hold given back by the sweep is credited once even
+  when its record cannot be removed.
 
 ### 2026-12-15 (Site layout)
 Site:
