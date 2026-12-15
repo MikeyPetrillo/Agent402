@@ -502,7 +502,7 @@ const rowsFor = (hash) => ledger.listRefunds({ status: "all", limit: 1000 }).fil
   ok(/createTempoPushDebts\(\{[\s\S]{0,800}\}\);[\s\S]{0,200}void startTempoHeldClaimSweep\(\{ saleFor: /.test(src), "server.js starts the held-claim sweep where it builds the push-debt hooks, with its saleFor");
   ok(/voidForServe: voidOwedForServe, reopenHeld: reopenHeldClaim, renoteVoid: renoteVoidRefund/.test(src), "server.js wires the claim hold, its reopen and its served note to the refund ledger");
   ok(/app\.use\(tempoGate\);[\s\S]{0,900}await tempoPushDebts\.claimForServe\(req\)/.test(src), "server.js holds the claim right after the Tempo gate, before any handler");
-  ok(/res\.statusCode >= 400 && !req\.tempoPushRefunded\)/.test(src), "a push refused as refunded books no second debt or charged failure");
+  ok(/\(req\.tempoSettled \|\| req\.stripeSettled\) && !isChargeableAnswer\(res\.statusCode\) && !req\.tempoPushRefunded\)/.test(src), "a push refused as refunded books no second debt or charged failure");
   ok(/const tx = req\.tempoSettled \? \(tempoPushHashOf\(req\) \|\| tempoTxFromReceiptHeader/.test(src), "a push handler failure is keyed on the same hash too, so a mixed-case relay reference cannot book a second row for one transfer");
 }
 
