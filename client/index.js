@@ -654,6 +654,12 @@ export class Agent402 {
     const contentType = String(r?.headers?.get?.("content-type") || "");
     if (!isNonJsonContentType(contentType)) return this._readJson(r, { maxBytes, slug, paid });
     const bytes = await this._readBytes(r, { maxBytes, slug, paid });
+    // A textual answer that is JSON (a server or a test double that labels
+    // JSON as text/plain) is the parsed value, exactly as before bytes were
+    // kept; only a body JSON cannot read becomes a BinaryAnswer.
+    if (TEXTUAL_TYPE.test(contentType.split(";")[0].trim())) {
+      try { return JSON.parse(Buffer.from(bytes).toString("utf8")); } catch { /* not JSON: kept as text below */ }
+    }
     return new BinaryAnswer({ contentType, bytes, headers: r.headers });
   }
 

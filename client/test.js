@@ -2011,9 +2011,13 @@ const fakeRouter = () => {
     const c = mkPaid(() => new Response(JSON.stringify({ a: 1, list: [2, 3] }), { status: 200, headers: { "content-type": "application/json; charset=utf-8" } }));
     const out = await c.call("paid-bin", {});
     ok(!(out instanceof BinaryAnswer) && out.a === 1 && out.list.length === 2, "a JSON answer is still the parsed object");
-    const noType = mkPaid(() => new Response(JSON.stringify({ b: 2 }), { status: 200, headers: {} }));
+    // A string body gets text/plain from Response itself: bytes carry no type.
+    const noType = mkPaid(() => new Response(new TextEncoder().encode(JSON.stringify({ b: 2 })), { status: 200, headers: {} }));
     const out2 = await noType.call("paid-bin", {});
     ok(out2.b === 2, "an answer with no content type is still read as JSON");
+    const asText = mkPaid(() => new Response(JSON.stringify({ c: 3 }), { status: 200, headers: { "content-type": "text/plain;charset=UTF-8" } }));
+    const out3 = await asText.call("paid-bin", {});
+    ok(!(out3 instanceof BinaryAnswer) && out3.c === 3, "JSON labeled as text/plain is still the parsed object");
   }
   {
     const c = mkPaid(() => new Response(Buffer.alloc(4096, 7), { status: 200, headers: { "content-type": "audio/mpeg" } }), { maxResponseBytes: 1024 });

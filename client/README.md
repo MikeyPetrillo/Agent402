@@ -407,7 +407,8 @@ if (out.binary) await writeFile("qr.png", out.bytes);
 tool's output on as JSON carries the bytes instead of a byte array.
 
 An answer whose content type is JSON, or that names no content type, is the
-parsed JSON exactly as before. The same size ceiling applies to both. A slow
+parsed JSON exactly as before, and so is a textual answer whose body is JSON
+(JSON labeled `text/plain`). The same size ceiling applies to both. A slow
 route collected as a job (see above) keeps its bytes inside the job's JSON as
 `{ contentType, encoding: "base64", data }`.
 

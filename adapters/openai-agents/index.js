@@ -96,7 +96,12 @@ async function answerOf(r) {
   const type = String(r?.headers?.get?.("content-type") || "").split(";")[0].trim().toLowerCase();
   if (!type || type === "application/json" || type.endsWith("+json") || typeof r?.arrayBuffer !== "function") return r.json();
   const bytes = Buffer.from(await r.arrayBuffer());
-  if (/^(text\/|application\/(xml|javascript|x-ndjson|yaml|x-yaml)$)|\+xml$/.test(type)) return { contentType: type, text: bytes.toString("utf8") };
+  if (/^(text\/|application\/(xml|javascript|x-ndjson|yaml|x-yaml)$)|\+xml$/.test(type)) {
+    // A textual answer that is JSON (a server or proxy that labels JSON as
+    // text) is the parsed object, as it was before bytes were kept.
+    const text = bytes.toString("utf8");
+    try { return JSON.parse(text); } catch { return { contentType: type, text }; }
+  }
   return { contentType: type, encoding: "base64", data: bytes.toString("base64"), size: bytes.length };
 }
 

@@ -51,12 +51,14 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m)
     { slug: "zip", path: "/api/zip", method: "POST", price: "$0.001", computePayable: false },
     { slug: "csv", path: "/api/csv", method: "POST", price: "$0.001", computePayable: false },
     { slug: "js", path: "/api/js", method: "POST", price: "$0.001", computePayable: false },
+    { slug: "txt", path: "/api/txt", method: "POST", price: "$0.001", computePayable: false },
   ] };
   const fetchImpl = async () => new Response(JSON.stringify(pricing), { status: 200, headers: { "content-type": "application/json" } });
   const payFetch = async (url) => {
     const p = new URL(String(url)).pathname;
     if (p === "/api/png") return new Response(PNG, { status: 200, headers: { "content-type": "image/png" } });
     if (p === "/api/zip") return new Response(ZIP, { status: 200, headers: { "content-type": "application/zip" } });
+    if (p === "/api/txt") return new Response(JSON.stringify({ t: 1 }), { status: 200, headers: { "content-type": "text/plain;charset=UTF-8" } });
     if (p === "/api/csv") return new Response("a,b\n1,2\n", { status: 200, headers: { "content-type": "text/csv; charset=utf-8" } });
     return new Response(JSON.stringify({ a: 1 }), { status: 200, headers: { "content-type": "application/json" } });
   };
@@ -69,6 +71,8 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m)
   ok(csv?.contentType === "text/csv" && csv.text === "a,b\n1,2\n", "a CSV answer is its text");
   const js = await call.execute({ slug: "js", params: {} });
   ok(js?.a === 1, "a JSON answer is the parsed object");
+  const txt = await call.execute({ slug: "txt", params: {} });
+  ok(txt?.t === 1, "JSON labeled as text/plain is the parsed object");
 }
 
 // 0b. Offline: the spending caps. With the x402Client the payment fetch

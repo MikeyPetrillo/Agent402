@@ -1162,7 +1162,12 @@ def _answer_of(r: Any) -> Any:
     if not ctype or ctype == "application/json" or ctype.endswith("+json") or not isinstance(raw, (bytes, bytearray)):
         return r.json()
     if ctype.startswith("text/") or ctype in _TEXTUAL_TYPES or ctype.endswith("+xml"):
-        return {"contentType": ctype, "text": bytes(raw).decode("utf-8", "replace")}
+        text = bytes(raw).decode("utf-8", "replace")
+        # A textual answer that is JSON (labeled as text) is the parsed value, as before.
+        try:
+            return _json.loads(text)
+        except ValueError:
+            return {"contentType": ctype, "text": text}
     return {"contentType": ctype, "encoding": "base64", "data": base64.b64encode(bytes(raw)).decode("ascii"), "size": len(raw)}
 
 

@@ -1191,6 +1191,7 @@ _c = _answer_of(_BinResp("text/csv; charset=utf-8", b"a,b\n1,2\n"))
 ok(_c == {"contentType": "text/csv", "text": "a,b\n1,2\n"}, "a CSV answer is its text")
 ok(_answer_of(_BinResp("application/json", b'{"a": 1}')) == {"a": 1} and _answer_of(_BinResp("", b'{"b": 2}')) == {"b": 2},
    "a JSON answer, or one with no content type, is the parsed JSON")
+ok(_answer_of(_BinResp("text/plain; charset=utf-8", b'{"t": 1}')) == {"t": 1}, "JSON labeled as text/plain is the parsed JSON")
 
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)
