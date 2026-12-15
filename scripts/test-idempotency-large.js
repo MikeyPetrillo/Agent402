@@ -73,12 +73,27 @@ const tmp = (label) => mkdtempSync(join(tmpdir(), `test-idem-large-${label}-`));
   // A small answer inline and a large one by reference under the same key
   // (the first write, then its charged form): the large one is read.
   {
-    const s2 = withLargeAnswers(createLocalIdempotencyStore(), { dir: join(tmp("both"), "b") });
+    const inner2 = createLocalIdempotencyStore(); // the Redis every process reads
+    const s2 = withLargeAnswers(inner2, { dir: join(tmp("both"), "b") });
     await s2.set("k-both", small, sizeOf(small));
+    await s2.set("k-small-only", small, sizeOf(small));
     const both = answerOf(2, "z");
     await s2.set("k-both", both, sizeOf(both));
     ok((await R(s2, "k-both"))?.tag === "z", "a large answer kept after a small one under the same key is the one read");
-    s2.stop();
+    // After a restart (or on another container) the file is not this
+    // process's: the earlier inline copy (uncharged, while the large one was
+    // kept as charged) must not be what is read, or a resend is replayed
+    // without its charge. Before: the restarted process read the small copy.
+    await new Promise((r) => setTimeout(r, 5));
+    const restarted = withLargeAnswers(inner2, { dir: join(tmp("both-restart"), "b") });
+    ok((await restarted.get("k-both")) === null, "after a restart a key kept large reads nothing, never its earlier inline copy");
+    ok((await R(restarted, "k-small-only"))?.tag === "small", "control: after a restart an answer kept inline only is still read");
+    ok((await R(s2, "k-both"))?.tag === "z", "control: the process that kept the large answer still reads it whole");
+    // The inline copy could not be expired: nothing is kept large either (the caller drops the key).
+    const stuckBase = createLocalIdempotencyStore();
+    const stuck = withLargeAnswers({ ...stuckBase, async set(k, v, size, o) { return v === null ? false : stuckBase.set(k, v, size, o); } }, { dir: join(tmp("both-stuck"), "b") });
+    ok((await stuck.set("k-stuck", both, sizeOf(both))) === false && stuck.largeAnswers().files === 0, "a large answer whose key's inline copy cannot be expired is not kept, and its file is gone");
+    restarted.stop(); stuck.stop(); s2.stop();
   }
 
   // Kept again under the same key (the charged form): one file per key.
@@ -155,7 +170,7 @@ const tmp = (label) => mkdtempSync(join(tmpdir(), `test-idem-large-${label}-`));
   let kept;
   try { kept = await s.set("k-text", big, Buffer.byteLength(text), { text }); } finally { JSON.stringify = realStringify; }
   ok(kept === true && bodyStringified === 0 && (await R(s, "k-text"))?.data === big.data, "a large answer given its text is not serialized again");
-  ok(seen.length === 1 && !Object.hasOwn(seen[0] || {}, "text"), "the inner store is never handed the text");
+  ok(seen.length === 2 && seen.every((o) => !Object.hasOwn(o || {}, "text")), "the inner store is never handed the text (the inline key's expiry and the reference)");
   s.stop();
 }
 
@@ -310,6 +325,37 @@ const tmp = (label) => mkdtempSync(join(tmpdir(), `test-idem-large-${label}-`));
     ok(r2.status === 200 && r2.headers.get("x-idempotent-replay") === null && runs === 3 && replays.length === nReplays && j2.data === BIG.data, `a refused charged rewrite leaves no uncharged replay: the resend runs (runs ${runs}, replays ${replays.length - nReplays})`);
     ok(warns.length === 1 && /charged rewrite of a kept answer was refused/.test(warns[0]), `one line is logged for the dropped copy (${warns.length})`);
   } finally { console.warn = realWarn; server.close(); store.stop(); }
+}
+
+// The connector's measure of a kept answer (keptAnswerBytes, src/mcp-http.js
+// decides by it whether a grant's answer its caller never received is owed)
+// is the store's own: the bytes commit() hands the store, byte for byte.
+// Before: 4 bytes under it for an answer kept with its model header, so an
+// answer at the inline bound could be read as kept and not owed while the
+// store refused it. Control: an answer with no kept header.
+{
+  const { keptAnswerBytes } = await import("../src/idempotency.js");
+  const sizes = [];
+  const inner = createLocalIdempotencyStore();
+  const store = { ...inner, async set(k, v, size, o) { if (v !== null) sizes.push(size); return inner.set(k, v, size, o); } };
+  const app = express();
+  app.use(express.json());
+  app.use(createIdempotency({ isCatalogRoute: (req) => req.path.startsWith("/api/m"), freeMode: true, store }));
+  const BODY = { model: "served/m", text: "kept with its model" };
+  app.post("/api/m-model", (req, res) => { res.set("X-Agent402-Model", "served/m"); res.json(BODY); });
+  app.post("/api/m-plain", (req, res) => { res.json(BODY); });
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise((r) => server.once("listening", r));
+  try {
+    for (const [path, header] of [["/api/m-model", "served/m"], ["/api/m-plain", null]]) {
+      const n0 = sizes.length;
+      const r = await fetch(`http://127.0.0.1:${server.address().port}${path}`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer a402_ck_measurecheckkey000000000", "idempotency-key": `m-${path}` }, body: "{}" });
+      await r.json();
+      for (let i = 0; i < 50 && sizes.length === n0; i++) await new Promise((x) => setTimeout(x, 10));
+      const measured = keptAnswerBytes(BODY, (h) => (h === "X-Agent402-Model" ? header : null));
+      ok(sizes.length === n0 + 1 && sizes.at(-1) === measured, `${header ? "an answer kept with its model header" : "control: an answer with no kept header"}: the connector's measure equals the bytes the store is handed (${measured} vs ${sizes.at(-1)})`);
+    }
+  } finally { server.close(); }
 }
 
 // ── 2b. The event loop during a large replay ────────────────────────────────

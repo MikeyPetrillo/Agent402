@@ -265,6 +265,15 @@ export function withLargeAnswers(store, {
         await privateWriteAtomicAsync(join(dir, name), data);
         files.set(name, { id, exp, bytes });
         diskBytes += bytes;
+        // What the key held inline before (the first write, uncharged, of an
+        // answer now kept again as charged) expires before the reference is
+        // written: once this process's file is gone (a restart, another
+        // container) a read falls back to the inline copy, which would be
+        // replayed without its charge. Not expired, nothing is kept (the
+        // caller then drops the key: src/idempotency.js).
+        let cleared = false;
+        try { cleared = (await store.set(key, null, 4, { ttlMs: 1 })) !== false; } catch { cleared = false; }
+        if (!cleared) { await remove(name); return false; }
         const ref = { [LARGE_REF]: { exp, bytes, sha256, part: path, fields: largeFieldsOf(partValue), ...(path.length ? { shell: placeAt(value, path, null) } : {}) } };
         const ok = await store.set(`${key}${LARGE_KEY_SUFFIX}`, ref, Buffer.byteLength(JSON.stringify(ref), "utf8"), { ...rest, ttlMs: life });
         if (ok === false) { await remove(name); return false; }
