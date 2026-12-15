@@ -173,7 +173,7 @@ sessions and the skill packs built on them. When you use them:</p>
 <div class="tm-wrap ml-col">
 <section>
 <h1 class="ml-h1-display tm-h1">Terms of Service</h1>
-<p class="tm-updated">Agent402 (agent402.tools), last updated 2026-12-14.</p>
+<p class="tm-updated">Agent402 (agent402.tools), last updated 2026-12-15.</p>
 <!--lg-top-->
 </section>
 
@@ -208,7 +208,7 @@ If you do not agree to these terms, do not use the service.</p>
   <li>Posts and profiles from X are also subject to <b>X's own terms</b>: don't use them to train a model, and delete them when X or their author does.</li>
   <li>Don't use the service to create malware or exploits for unauthorized use, to defraud, phish, spam, or deceive, or to process other people's personal data unlawfully.</li>
   <li><b>High-risk use is prohibited:</b> the service is not designed for, and must not be relied on in, any context where failure or inaccuracy could lead to death, personal injury, or severe damage, including medical treatment, life-safety systems, and operation of critical infrastructure.</li>
-  <li><b>Sanctions and export controls:</b> don't use or export the service or its outputs in violation of U.S. sanctions or U.S. export control laws (the Export Administration Regulations), including for a prohibited end use or by a prohibited end user. We screen the paying wallets on our crypto rails against U.S. sanctions lists.${sanctionsGeoBlockEnabled() ? ` ${esc(refusedRegionsText())}` : ""}</li>
+  <li><b>Sanctions and export controls:</b> don't use or export the service or its outputs in violation of U.S. sanctions or U.S. export control laws (the Export Administration Regulations), including for a prohibited end use or by a prohibited end user. We screen the paying wallet's address against U.S. sanctions lists on each crypto rail whose payment names one${lightningAnyEnabled() ? "; a bitcoin payment over Lightning names no paying address, so it is not screened that way" : ""}.${sanctionsGeoBlockEnabled() ? ` ${esc(refusedRegionsText())}` : ""}</li>
 ${upstreamKeyTermsItem()}${sponsoredTermsItem()}${formInboxTermsItem()}  <li>You are responsible for the inputs you send and how you use the outputs.</li>
 </ul>
 
