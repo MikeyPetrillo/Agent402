@@ -13,7 +13,7 @@ let failed = 0;
 const ok = (c, m) => { if (c) console.log("ok - " + m); else { failed++; console.log("FAIL - " + m); } };
 
 const W = await import("../src/x-reply-watch.js");
-const { createJsonDocument } = await import("../src/json-document.js");
+const { createJsonDocument, SKIP_UPDATE } = await import("../src/json-document.js");
 
 // ---- sorting ------------------------------------------------------------------
 ok(W.replyKind("the pdf tool is broken for me") === "problem" && W.replyKind("I got charged twice, refund?") === "problem" && W.replyKind("402 on every call") === "problem", "a failure word sorts a reply as a problem");
@@ -69,7 +69,9 @@ const t0 = Date.parse("2026-12-14T12:00:00Z");
   ok(searches.every((c) => Date.parse(c.params.start_time) === t0 - 26 * 3_600_000 && Date.parse(c.params.end_time) < t0), "the first run reads from a day and two hours back, up to just before now");
   ok(v.rows.length === 2 && v.rows.map((r) => r.id).sort().join() === "300,302", `only the problem and the question are kept (${v.rows.map((r) => r.id).join()})`);
   const p = v.rows.find((r) => r.id === "300");
-  ok(p.kind === "problem" && p.url === "https://x.com/i/web/status/300" && p.text.length === W.TEXT_MAX && p.authorId === "7" && p.conversationId === "200", "a kept row has its link, its kind, its author id and its text clipped");
+  ok(p.kind === "problem" && p.url === "https://x.com/i/web/status/300" && p.conversationId === "200" && p.at === "2026-12-14T08:00:00.000Z", "a kept row has its link, its conversation, its time and its kind");
+  const stored = JSON.stringify((await doc.read()).body);
+  ok(!("text" in p) && !("authorId" in p) && !/broken|Solana|"7"|"8"|author/.test(stored), "neither the view nor the stored document holds the reply's text or its author (what X deletes is never kept here)");
   ok(run.replies === 3 && run.other === 1 && run.kept.problem === 1 && run.kept.question === 1, `our own reply and a repeat are not counted (${run.replies} replies, ${run.other} other)`);
   ok(run.spentUsd > 0 && run.spentUsd <= 2 && v.lastRun?.reads === run.reads && v.enabled === true, "the run books what it spent and the view names the last run");
 
@@ -85,6 +87,33 @@ const t0 = Date.parse("2026-12-14T12:00:00Z");
   // Past the keep window the rows go.
   await w.runOnce({ now: t0 + 31 * 86_400_000, force: true });
   ok((await w.view()).rows.every((r) => Date.parse(r.seenAt) >= t0 + 31 * 86_400_000 - 30 * 86_400_000), "rows past the keep window are pruned");
+}
+
+// The keep window is enforced with no run: the view prunes, and so does the hourly prune.
+{
+  const doc = mkDoc();
+  const w = make({ doc });
+  await w.runOnce({ now: t0 });
+  ok((await w.view({ now: t0 + 29 * 86_400_000 })).rows.length === 2, "CONTROL: inside the keep window the rows stay");
+  const pr = await w.prune({ now: t0 + 31 * 86_400_000 });
+  ok(pr.ok && pr.removed === 2 && (await doc.read()).body.rows.length === 0, `past the keep window the prune removes the rows from the stored document with no run (${JSON.stringify(pr)})`);
+  // A row an earlier build kept with its text and author loses both at the first prune.
+  const legacy = mkDoc();
+  await legacy.update(() => ({ userId: ME, lastRunAt: null, claimUntil: null, since: null, lastRun: null, rows: [{ id: "9", url: "https://x.com/i/web/status/9", conversationId: "1", authorId: "77", at: null, kind: "question", text: "how do I pay?", seenAt: new Date(t0).toISOString() }] }), { fallback: {} });
+  await make({ doc: legacy }).prune({ now: t0 + 86_400_000 });
+  const lr = (await legacy.read()).body.rows;
+  ok(lr.length === 1 && lr[0].id === "9" && !("text" in lr[0]) && !("authorId" in lr[0]), "a legacy row inside the window keeps its id and link and loses its text and author");
+  let writes = 0;
+  const quiet = mkDoc();
+  await quiet.update(() => ({ rows: [{ id: "5", url: "https://x.com/i/web/status/5", conversationId: null, at: null, kind: "problem", seenAt: new Date(t0).toISOString() }] }), { fallback: {} });
+  const counting = { read: () => quiet.read(), update: (fn, o) => quiet.update((cur) => { const r = fn(cur); if (r !== SKIP_UPDATE) writes++; return r; }, o) };
+  const qp = await make({ doc: counting }).prune({ now: t0 + 86_400_000 });
+  ok(writes === 0 && qp.removed === 0 && (await quiet.read()).body.rows.length === 1, "CONTROL: a prune with nothing to remove writes nothing");
+  // Off, a durable document still gets the hourly prune; with no durable store nothing starts.
+  const offW = W.createXReplyWatch({ env: {}, read, enabled: () => true, log: () => {}, doc: mkDoc() });
+  ok(offW.start({ firstAfterMs: 1e9 }) === false, "off: the watch itself does not run");
+  offW.stop();
+  ok(W.createXReplyWatch({ env: {}, read, enabled: () => true, log: () => {} }).start({ firstAfterMs: 1e9 }) === false, "off with no state database or file: nothing to prune, nothing scheduled");
 }
 
 // The spend bound: a read whose worst case would take the run past it is not made.
@@ -129,7 +158,7 @@ const t0 = Date.parse("2026-12-14T12:00:00Z");
 {
   const page = "<p>last updated 2026-12-13.</p>";
   ok(W.xReplyWatchPrivacyItem({}) === "" && W.withXReplyWatchDate(page, { env: {} }) === page, "off: no /privacy item and the page keeps its date");
-  ok(/replies to our own posts on X/.test(W.xReplyWatchPrivacyItem({ X_REPLY_WATCH: "on" })) && /kept privately for 30 days/.test(W.xReplyWatchPrivacyItem({ X_REPLY_WATCH: "on" })), "on: the item names what is kept and for how long");
+  ok(/replies to our own posts on X/.test(W.xReplyWatchPrivacyItem({ X_REPLY_WATCH: "on" })) && /kept privately for 30 days as its post id, its link and its time, never its text or its author/.test(W.xReplyWatchPrivacyItem({ X_REPLY_WATCH: "on" })), "on: the item names what is kept (ids, link and time, never the text) and for how long");
   ok(W.withXReplyWatchDate(page, { env: { X_REPLY_WATCH: "on" }, today: W.X_REPLY_WATCH_PRIVACY_DATE }) === `<p>last updated ${W.X_REPLY_WATCH_PRIVACY_DATE}.</p>`, "on: the page prints the item's date when it is later");
   ok(W.withXReplyWatchDate("<p>last updated 2099-01-01.</p>", { env: { X_REPLY_WATCH: "on" }, today: "2099-01-02" }) === "<p>last updated 2099-01-01.</p>" && W.withXReplyWatchDate(page, { env: { X_REPLY_WATCH: "on" }, today: "2026-12-13" }) === page, "CONTROL: a later page date stands, and the item's date is never printed before its day");
 }
