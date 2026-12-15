@@ -29,6 +29,14 @@
 //   - one per client address (an IPv6 /64, an IPv4 address) per
 //     ADDRESS_DAYS, and one per wider network (an IPv6 /48, an IPv4 /24) per
 //     UTC day, each kept as a keyed digest and dropped when its window ends;
+//   - at most STARTER_DOMAIN_DAY_GRANTS per UTC day to mailboxes of one
+//     registrable domain (a domain of the common free mail providers,
+//     FREE_MAIL_DOMAINS, is counted per mailbox only, as above), and at most
+//     STARTER_BLOCK_DAY_GRANTS per UTC day to one provider-sized block (an
+//     IPv6 /32, an IPv4 /16), each a keyed digest with that day's count,
+//     dropped when the day ends; so one party with its own domain and a run
+//     of networks takes a share of the day's total, never all of it, and a
+//     newcomer from another domain and network is still granted;
 //   - at most STARTER_DAY_MAX_CENTS given across the service per UTC day.
 // The caller adds the rest (src/mcp-oauth.js): an email that already holds a
 // credits key of any kind gets none, nor does a sign-in from a country under
@@ -39,7 +47,8 @@ import { createHmac } from "node:crypto";
 import { flagEnabled } from "./feature-flags.js";
 import { creditsSalesEnabled, mcpOAuthSwitch, creditsPayPhrase, STARTER_NO_CASH_SENTENCE } from "./credits-sales.js";
 import { SKIP_UPDATE } from "./json-document.js";
-import { limiterKey, wideNetworkKey } from "./rate-limit.js";
+import { limiterKey, wideNetworkKey, providerBlockKey } from "./rate-limit.js";
+import { normalizeHost, registrableDomain } from "./operator-key.js";
 import { mailboxKey } from "./mailbox-key.js";
 
 /** The runtime switch's name (src/feature-flags.js RUNTIME_FLAGS). */
@@ -48,6 +57,10 @@ export const STARTER_FLAG = "CREDITS_STARTER_BALANCE";
 export const STARTER_CENTS = 25;
 /** The most given across the service in one UTC day, in cents. */
 export const STARTER_DAY_MAX_CENTS = 200;
+/** The most grants in one UTC day to mailboxes of one registrable domain (free mail domains excepted). */
+export const STARTER_DOMAIN_DAY_GRANTS = 2;
+/** The most grants in one UTC day to one provider-sized block (an IPv6 /32, an IPv4 /16). */
+export const STARTER_BLOCK_DAY_GRANTS = 2;
 /** How long a client address that received a grant waits for another. */
 export const ADDRESS_DAYS = 30;
 const DAY_MS = 86_400_000;
@@ -71,13 +84,13 @@ export function starterOutText(priceUsd, baseUrl) {
 }
 /** The /terms sentences: the offer while it is made, the rule for any starter balance always. */
 export function starterTermsText() {
-  const offer = starterOffered() ? `Your first sign-in by email at the connector may come with a one-time ${STARTER_USD} starter balance, spent on Agent402's own services like credits. It is one per person: given once per inbox (spellings that reach one inbox count as one), within limits per client address and network, and only while that day's allowance lasts; it is not given to an email that already holds a balance. We may decline a starter balance, and close one obtained around these limits. It cannot be topped up; credits you buy are a balance of their own. ` : "";
+  const offer = starterOffered() ? `Your first sign-in by email at the connector may come with a one-time ${STARTER_USD} starter balance, spent on Agent402's own services like credits. It is one per person: given once per inbox (spellings that reach one inbox count as one), within limits per client address, network and email domain, and only while that day's allowance lasts; it is not given to an email that already holds a balance. We may decline a starter balance, and close one obtained around these limits. It cannot be topped up; credits you buy are a balance of their own. ` : "";
   return `${offer}${STARTER_NO_CASH_SENTENCE} It is not part of any refund, dispute outcome or payment when the service stops.`;
 }
 /** The /privacy item while the offer is made. */
 export function starterPrivacyText() {
   if (!starterOffered()) return "";
-  return `To give a starter balance only once, we keep a keyed digest of the mailbox your email reaches (spellings that reach one inbox count as one), kept as long as the service runs; one of the client address the sign-in came from, kept for ${ADDRESS_DAYS} days; and one of its network, kept until the end of that day (UTC); never the address or the email in plain text. A starter balance's record is kept like any balance's (described above).`;
+  return `To give a starter balance only once, we keep a keyed digest of the mailbox your email reaches (spellings that reach one inbox count as one), kept as long as the service runs; one of the client address the sign-in came from, kept for ${ADDRESS_DAYS} days; and ones of its network, of its provider's wider network and, for an email domain other than a common free mail provider's, of that domain (the last two with that day's count of starter balances), kept until the end of that day (UTC); never the address, the domain or the email in plain text. A starter balance's record is kept like any balance's (described above).`;
 }
 
 // ---- the mailbox an email reaches --------------------------------------------
@@ -103,10 +116,28 @@ export function starterMailboxKey(email) {
   return `${local}@${domain}`;
 }
 
+// The common free mail providers' domains (registrable domains): a mailbox
+// there is one person's, so the domain is never a bound; each mailbox is
+// counted on its own as above. Any other domain is counted as one sender's.
+export const FREE_MAIL_DOMAINS = new Set([
+  "gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "msn.com", "hotmail.co.uk", "outlook.fr", "hotmail.fr", "live.co.uk",
+  "yahoo.com", "ymail.com", "rocketmail.com", "yahoo.co.uk", "yahoo.co.jp", "yahoo.fr", "yahoo.de", "icloud.com", "me.com", "mac.com",
+  "proton.me", "protonmail.com", "protonmail.ch", "pm.me", "aol.com", "gmx.com", "gmx.de", "gmx.net", "web.de", "mail.com", "zoho.com",
+  "yandex.com", "yandex.ru", "mail.ru", "fastmail.com", "tutanota.com", "tuta.io", "qq.com", "163.com", "126.com", "naver.com", "hey.com",
+]);
+/** The domain a starter grant's mailbox is counted under for the day's domain bound, or null for a free mail mailbox. */
+export function starterDomainKey(mailbox) {
+  const at = String(mailbox ?? "").lastIndexOf("@");
+  if (at < 0) return null;
+  const host = normalizeHost(mailbox.slice(at + 1));
+  const domain = registrableDomain(host);
+  return FREE_MAIL_DOMAINS.has(domain) ? null : domain;
+}
+
 const utcDay = (t) => new Date(t).toISOString().slice(0, 10);
 const shape = (raw) => {
   const b = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
-  for (const k of ["mailboxes", "addresses", "networks", "days"]) if (!b[k] || typeof b[k] !== "object" || Array.isArray(b[k])) b[k] = {};
+  for (const k of ["mailboxes", "addresses", "networks", "days", "domains", "blocks"]) if (!b[k] || typeof b[k] !== "object" || Array.isArray(b[k])) b[k] = {};
   return b;
 };
 const own = (o, k) => Object.hasOwn(o, k);
@@ -134,12 +165,13 @@ export function createStarterGrants({ store, secret, now = () => Date.now(), swe
     const today = utcDay(t);
     for (const [k, at] of Object.entries(b.networks)) if (utcDay(Number(at) || 0) !== today) { delete b.networks[k]; removed++; }
     for (const d of Object.keys(b.days)) if (d !== today) { delete b.days[d]; removed++; }
+    for (const o of [b.domains, b.blocks]) for (const [k, c] of Object.entries(o)) if (c?.d !== today) { delete o[k]; removed++; }
     return removed;
   };
   /**
    * Decide one grant: { ok: true, cents, claim } or { ok: false, reason }.
-   * reason: "email" (no mailbox), "mailbox", "address", "network", "daily"
-   * or "unavailable" (the store did not answer).
+   * reason: "email" (no mailbox), "mailbox", "address", "network", "domain",
+   * "block", "daily" or "unavailable" (the store did not answer).
    */
   async function claim({ email, ip }) {
     const mailbox = starterMailboxKey(email);
@@ -147,6 +179,8 @@ export function createStarterGrants({ store, secret, now = () => Date.now(), swe
     const client = String(ip || "").trim();
     if (!client) return { ok: false, reason: "address" };
     const m = tag("mailbox", mailbox), a = tag("address", limiterKey(client)), w = tag("network", wideNetworkKey(client));
+    const domain = starterDomainKey(mailbox);
+    const dk = domain ? tag("domain", domain) : null, bk = tag("block", providerBlockKey(client));
     let verdict = "unavailable", day = null;
     const r = await store.update((raw) => {
       const t = now();
@@ -159,14 +193,19 @@ export function createStarterGrants({ store, secret, now = () => Date.now(), swe
       if (own(b.mailboxes, m)) return refuse("mailbox");
       if (own(b.addresses, a)) return refuse("address");
       if (own(b.networks, w)) return refuse("network");
+      const count = (o, k) => (k && own(o, k) ? Math.max(0, Number(o[k].n) || 0) : 0);
+      if (dk && count(b.domains, dk) >= STARTER_DOMAIN_DAY_GRANTS) return refuse("domain");
+      if (count(b.blocks, bk) >= STARTER_BLOCK_DAY_GRANTS) return refuse("block");
       const given = Math.max(0, Number(b.days[day]) || 0);
       if (given + STARTER_CENTS > STARTER_DAY_MAX_CENTS) return refuse("daily");
       b.mailboxes[m] = day; b.addresses[a] = t; b.networks[w] = t; b.days[day] = given + STARTER_CENTS;
+      if (dk) b.domains[dk] = { d: day, n: count(b.domains, dk) + 1 };
+      b.blocks[bk] = { d: day, n: count(b.blocks, bk) + 1 };
       verdict = "ok";
       return b;
     }, { fallback: {} }).catch(() => null);
     if (!r?.ok) return { ok: false, reason: "unavailable" };
-    return verdict === "ok" ? { ok: true, cents: STARTER_CENTS, claim: { m, a, w, day } } : { ok: false, reason: verdict };
+    return verdict === "ok" ? { ok: true, cents: STARTER_CENTS, claim: { m, a, w, dk, bk, day } } : { ok: false, reason: verdict };
   }
   /** Give back a claim whose key was never written (every bound it took). */
   async function release(c) {
@@ -176,6 +215,11 @@ export function createStarterGrants({ store, secret, now = () => Date.now(), swe
       if (b.mailboxes[c.m] !== c.day) return SKIP_UPDATE;
       delete b.mailboxes[c.m]; delete b.addresses[c.a]; delete b.networks[c.w];
       if (own(b.days, c.day)) b.days[c.day] = Math.max(0, (Number(b.days[c.day]) || 0) - STARTER_CENTS);
+      for (const [o, k] of [[b.domains, c.dk], [b.blocks, c.bk]]) {
+        if (!k || !own(o, k) || o[k]?.d !== c.day) continue;
+        const n = Math.max(0, (Number(o[k].n) || 0) - 1);
+        if (n > 0) o[k] = { d: c.day, n }; else delete o[k];
+      }
       return b;
     }, { fallback: {} }).catch(() => null);
     return Boolean(r?.ok);

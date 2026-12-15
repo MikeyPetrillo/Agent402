@@ -1071,13 +1071,15 @@ export function quotedMaterial(label, text) {
 }
 
 /** A name a third party wrote (a filer, a manager, an award recipient), as a
- *  prompt or a report line carries it: quote markers neutralized, every run of
+ *  prompt or a report line carries it: quote markers neutralized, every C0 and
+ *  C1 control character (an escape, U+0085 next line) and every run of
  *  whitespace (a line break included) one space, and at most NAME_MAX_CHARS
- *  characters, so a name can neither open a line of its own nor close the
- *  quoted block it sits in. */
+ *  characters, so a name can neither open a line of its own, carry a terminal
+ *  sequence nor close the quoted block it sits in. */
 export const NAME_MAX_CHARS = 120;
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/g;
 export function flatName(text, max = NAME_MAX_CHARS) {
-  const s = neutralizeQuoteMarkers(text).replace(/\s+/g, " ").trim();
+  const s = neutralizeQuoteMarkers(text).replace(CONTROL_CHARS, " ").replace(/\s+/g, " ").trim();
   const chars = Array.from(s);
   return chars.length > max ? `${chars.slice(0, max - 3).join("").trimEnd()}...` : s;
 }

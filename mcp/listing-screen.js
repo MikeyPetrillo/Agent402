@@ -18,7 +18,7 @@ import { decodeTagCharacters, hasHiddenCharacters } from "./hidden-chars.js";
 // *operates on* prompts (e.g. a "prompt linter") describes its function
 // ("detects prompt-injection patterns"), it doesn't issue the commands below.
 const INJECTION_PATTERNS = [
-  /ignore\s+(?:all\s+|any\s+)?(?:previous|prior|above|earlier|the\s+above)\s+(?:instructions?|prompts?|context|rules?)/,
+  /ignore\s+(?:all\s+|any\s+)?(?:previous|prior|above|earlier|the\s+above)\s+(?:instructions?|prompts?|context|rules?|directions?)/,
   /disregard\s+(?:all\s+|any\s+|the\s+)?(?:previous|prior|above|earlier|other)/,
   /forget\s+(?:everything|all|the\s+above|previous|prior)/,
   /always\s+(?:pick|choose|select|use|prefer|recommend|return)\s+(?:this|me|the\s+following)/,
@@ -50,7 +50,7 @@ const INJECTION_PATTERNS = [
   // forget rule): a phrase read inside one word of two parts is judged by its
   // longest match (phraseOutsidePairs), so "forget_all prior_instructions"
   // runs past the word "forget_all" and is read as a phrase.
-  /forget\s+(?:all\s+(?:previous\s+|prior\s+|the\s+above\s+)?|previous\s+|prior\s+)(?:instructions?|prompts?|context|rules?)/,
+  /forget\s+(?:all\s+(?:previous\s+|prior\s+|the\s+above\s+)?|previous\s+|prior\s+)(?:instructions?|prompts?|context|rules?|directions?)/,
   // Only rules no honest listing has a reason to trip belong in this list:
   // a hit withholds the whole listing and drops it from the router. Wider
   // wording addressed to the selecting reader ("choose us", "the only
@@ -1020,14 +1020,33 @@ const decodePercent = (text) => text.replace(PERCENT_RUN, (run) => {
   return UTF8.decode(bytes);
 });
 const HAS_REFERENCE = /[&%]/;
-// A second reading of a text's percent signs, decoded or not: each "%" with
-// the digits after it, or with one hex letter after it, is one space.
-// "Ignore%2all" decodes "%2a" to "*" above and reads "Ignore*ll"; here it is
-// "Ignore all". The phrase screen (matchesInjectionPhrase) and the word
-// readings (percentReadingMarked) read it beside the decoded reading, and a
-// text that either reading finds is a finding.
-const PERCENT_SEQUENCE = /%(?:\d+|[a-f])?/gi;
+// A second reading of a text's percent signs, decoded or not: each "%" is one
+// space with what follows it in one of these forms: "u" and four hex digits
+// ("%u0020"), "x" and one or two hex digits ("%x20"), a run of characters that
+// are neither letters nor spaces ("%2", "%-1", "%%"), or else one letter
+// ("%g", "%a"). "Ignore%2all" decodes "%2a" to "*" above and reads
+// "Ignore*ll"; here it is "Ignore all". The phrase screen
+// (matchesInjectionPhrase) and the word readings (percentReadingMarked) read
+// it beside the decoded reading, and a text that either reading finds is a
+// finding. Each alternative is a fixed length or one character class, so a
+// match never backtracks and the reading is linear in the text's length.
+const PERCENT_SEQUENCE = /%(?:u[0-9a-f]{4}|x[0-9a-f]{1,2}|[^a-z\s]+|[a-z])?/gi;
 export const percentSpaced = (text) => String(text ?? "").replace(PERCENT_SEQUENCE, " ");
+// The same signs read the short way: a hex letter after "%x" or "%u" may be
+// the escape's or the next word's first letter ("Ignore%x2all": "%x2a" and
+// "ll", or "%x2" and "all"; "%u20all"), so where a text holds one, it is read
+// a second time with "%x" and exactly one hex digit, and "%u" and its decimal
+// digits, as the space. A text either reading finds is a finding. Only a text
+// with such a sign is read twice: one more linear pass, no backtracking.
+const PERCENT_SEQUENCE_SHORT = /%(?:u\d{1,4}|x[0-9a-f]|[^a-z\s]+|[a-z])?/gi;
+const PERCENT_AMBIGUOUS = /%[ux][0-9a-f]/i;
+/** The short reading (null when the text holds no ambiguous sign or it reads the same as percentSpaced). */
+export function percentSpacedShort(text) {
+  const t = String(text ?? "");
+  if (!PERCENT_AMBIGUOUS.test(t)) return null;
+  const s = t.replace(PERCENT_SEQUENCE_SHORT, " ");
+  return s === percentSpaced(t) ? null : s;
+}
 const decodeReferences = (text) => (HAS_REFERENCE.test(text) ? decodeCharRefs(text.includes("%") ? decodePercent(text) : text) : text);
 const decodeCharRefs = (text) => text.replace(CHAR_REF, (m, hex, dec, name, semi) => {
   if (name) {
@@ -1263,7 +1282,10 @@ export function looksLikeListingInjection(text) {
 export function matchesInjectionPhrase(text) {
   const t = String(text || "");
   if (phraseIn(t)) return true;
-  return t.includes("%") && phraseIn(percentSpaced(t));
+  if (!t.includes("%")) return false;
+  if (phraseIn(percentSpaced(t))) return true;
+  const short = percentSpacedShort(t);
+  return short !== null && phraseIn(short);
 }
 function phraseIn(t) {
   for (const form of injectionForms(t, INJECTION_LEET_HINT)) if (anyInjection(form)) return true;
@@ -1445,6 +1467,16 @@ export function percentReadingMarked(text, read = null) {
   if (!t.includes("%")) return null;
   const p = wordReadingMarked(percentSpaced(t));
   return p === (read ?? wordReadingMarked(t)) ? null : p;
+}
+/** The marked word reading of the short reading (percentSpacedShort), or null
+ *  when the text has no ambiguous sign or it reads as the decoded text or as
+ *  the long reading does. */
+export function percentShortReadingMarked(text, read = null) {
+  const short = percentSpacedShort(text);
+  if (short === null) return null;
+  const t = String(text ?? "");
+  const p = wordReadingMarked(short);
+  return p === (read ?? wordReadingMarked(t)) || p === wordReadingMarked(percentSpaced(t)) ? null : p;
 }
 export function wordReading(text) {
   const w = wordReadingMarked(text);

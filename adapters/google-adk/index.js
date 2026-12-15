@@ -57,7 +57,7 @@ async function shedRetryWaitMs(r) {
   let seconds = header != null && String(header).trim() !== "" ? Number(header) : NaN;
   if (!Number.isFinite(seconds)) {
     try {
-      const body = await (typeof r.clone === "function" ? r.clone() : r).json();
+      const body = await jsonOf(typeof r.clone === "function" ? r.clone() : r);
       seconds = Number(body && body.retryAfterSeconds);
     } catch { seconds = NaN; }
   }
@@ -97,9 +97,9 @@ const ERROR_BODY_MAX = 4000;
  *  image, audio, a zip) its bytes as { contentType, encoding: "base64", data,
  *  size }, and for a textual one (a CSV) { contentType, text }, so a paid
  *  binary answer is never lost to a JSON parse after it was paid for. */
-/** The most bytes a non-JSON answer is read to, the ceiling agent402-client
- *  reads an answer under (its DEFAULT_MAX_RESPONSE_BYTES, 96 MB): a larger
- *  answer is refused as it arrives, never held whole. */
+/** The most bytes an answer is read to, JSON or not, the ceiling
+ *  agent402-client reads an answer under (its DEFAULT_MAX_RESPONSE_BYTES,
+ *  96 MB): a larger answer is refused as it arrives, never held whole. */
 export const MAX_ANSWER_BYTES = 96 * 1024 * 1024;
 async function answerBytesOf(r) {
   const tooLarge = (n) => Object.assign(new Error(`The answer is larger than ${MAX_ANSWER_BYTES} bytes (${n} bytes read or declared), so it was not read.`), { code: "RESPONSE_TOO_LARGE", status: r?.status });
@@ -128,9 +128,15 @@ async function answerBytesOf(r) {
   }
   return Buffer.concat(chunks);
 }
+/** A JSON answer parsed after a read under MAX_ANSWER_BYTES (a response with
+ *  no body stream and no arrayBuffer, a stub, is read with its own json()). */
+async function jsonOf(r) {
+  if (!(r?.body && typeof r.body.getReader === "function") && typeof r?.arrayBuffer !== "function") return r.json();
+  return JSON.parse(new TextDecoder().decode(await answerBytesOf(r)));
+}
 async function answerOf(r) {
   const type = String(r?.headers?.get?.("content-type") || "").split(";")[0].trim().toLowerCase();
-  if (!type || type === "application/json" || type.endsWith("+json") || typeof r?.arrayBuffer !== "function") return r.json();
+  if (!type || type === "application/json" || type.endsWith("+json") || typeof r?.arrayBuffer !== "function") return jsonOf(r);
   const bytes = await answerBytesOf(r);
   if (/^(text\/|application\/(xml|javascript|x-ndjson|yaml|x-yaml)$)|\+xml$/.test(type)) {
     // A textual answer that is JSON (a server or proxy that labels JSON as
@@ -265,7 +271,7 @@ export function agent402ToolSpecs({ baseUrl = DEFAULT_BASE, fetch: payFetch, fet
   const base = String(baseUrl).replace(/\/$/, "");
   const getJSON = async (path) => {
     const r = await discoveryFetch(fetchImpl, `GET ${path}`, `${base}${path}`);
-    return r.json();
+    return jsonOf(r);
   };
   const postJSON = async (path, body) => {
     const r = await discoveryFetch(fetchImpl, `POST ${path}`, `${base}${path}`, {
@@ -273,7 +279,7 @@ export function agent402ToolSpecs({ baseUrl = DEFAULT_BASE, fetch: payFetch, fet
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     });
-    return r.json();
+    return jsonOf(r);
   };
   return [
     {
@@ -454,7 +460,7 @@ async function read402(res) {
     try { env = envelopeOf(JSON.parse(Buffer.from(header.trim(), "base64").toString("utf8"))); } catch { env = null; }
   }
   if (!env) {
-    try { env = envelopeOf(await res.json()); } catch { env = null; }
+    try { env = envelopeOf(await jsonOf(res)); } catch { env = null; }
   }
   const version = env?.x402Version;
   return { env, q: quoteOf(env?.accepts, version === 1 || version === 2 ? version : undefined) };
@@ -543,7 +549,7 @@ async function payWithClient({ slug, env, url, send, spend, fallBack }) {
 // proof-of-work (free tier) or the user's x402 fetch (wallet-required tools).
 async function callTool({ base, slug, params, payFetch, fetchImpl, spend }) {
   const pricingRes = await discoveryFetch(fetchImpl, "could not load catalog (GET /api/pricing)", `${base}/api/pricing`);
-  const pricing = await pricingRes.json();
+  const pricing = await jsonOf(pricingRes);
   const entry = (pricing.endpoints || []).find((e) => e.slug === slug);
   if (!entry) throw new Error(`unknown tool "${slug}": use agent402_find or agent402_route to discover one`);
 
@@ -641,7 +647,7 @@ async function callTool({ base, slug, params, payFetch, fetchImpl, spend }) {
   let r = await send();
   if (!r.ok) {
     const challengeRes = await discoveryFetch(fetchImpl, `proof-of-work challenge for "${slug}" failed (GET /api/pow/challenge)`, `${base}/api/pow/challenge?slug=${encodeURIComponent(slug)}`);
-    const chal = await challengeRes.json();
+    const chal = await jsonOf(challengeRes);
     r = await send({ "X-Pow-Solution": await solvePow(chal) });
   }
   if (!r.ok) throw await responseError(`call "${slug}" failed after proof-of-work: HTTP ${r.status}`, r);

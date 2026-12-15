@@ -81,11 +81,14 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m)
     const chunk = new Uint8Array(MB).fill(7);
     let pulled = 0;
     const stream = (chunks) => new ReadableStream({ pull(c) { if (chunks !== null && pulled >= chunks * MB) return c.close(); pulled += MB; c.enqueue(chunk); } });
-    const big = { endpoints: ["endless", "declared", "under"].map((slug) => ({ slug, path: `/api/${slug}`, method: "POST", price: "$0.001", computePayable: false })) };
+    const big = { endpoints: ["endless", "declared", "under", "jsonendless", "jsondeclared", "untyped"].map((slug) => ({ slug, path: `/api/${slug}`, method: "POST", price: "$0.001", computePayable: false })) };
     let declaredRead = false;
     const pf = async (url) => {
       const p = new URL(String(url)).pathname;
       if (p === "/api/endless") { pulled = 0; return new Response(stream(null), { status: 200, headers: { "content-type": "video/mp4" } }); }
+      if (p === "/api/jsonendless") { pulled = 0; return new Response(stream(null), { status: 200, headers: { "content-type": "application/json" } }); }
+      if (p === "/api/untyped") { pulled = 0; return new Response(stream(null), { status: 200 }); }
+      if (p === "/api/jsondeclared") return new Response(new ReadableStream({ pull(c) { declaredRead = true; c.enqueue(chunk); c.close(); } }, { highWaterMark: 0 }), { status: 200, headers: { "content-type": "application/json", "content-length": String(MAX_ANSWER_BYTES + 1) } });
       if (p === "/api/declared") return new Response(new ReadableStream({ pull(c) { declaredRead = true; c.enqueue(chunk); c.close(); } }, { highWaterMark: 0 }), { status: 200, headers: { "content-type": "video/mp4", "content-length": String(MAX_ANSWER_BYTES + 1) } });
       pulled = 0;
       return new Response(stream(3), { status: 200, headers: { "content-type": "application/zip" } });
@@ -101,6 +104,21 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m)
     ok(e2?.code === "RESPONSE_TOO_LARGE" && !declaredRead, "an answer declared past the ceiling is refused unread");
     const under = await c2.execute({ slug: "under", params: {} });
     ok(under?.size === 3 * MB && Buffer.from(under.data, "base64").length === 3 * MB, "control: an answer under the ceiling arrives whole");
+    // A JSON answer (or one with no content type) is read under the same
+    // ceiling, and so is a discovery read (find).
+    for (const slug of ["jsonendless", "untyped"]) {
+      let e = null;
+      try { await c2.execute({ slug, params: {} }); } catch (x) { e = x; }
+      ok(e?.code === "RESPONSE_TOO_LARGE" && pulled <= MAX_ANSWER_BYTES + 2 * MB, `an endless ${slug === "untyped" ? "untyped" : "JSON"} answer is refused as it passes the ceiling (${Math.round(pulled / MB)} MB pulled)`);
+    }
+    declaredRead = false;
+    let e3 = null;
+    try { await c2.execute({ slug: "jsondeclared", params: {} }); } catch (e) { e3 = e; }
+    ok(e3?.code === "RESPONSE_TOO_LARGE" && !declaredRead, "a JSON answer declared past the ceiling is refused unread");
+    const finder = Object.fromEntries(agent402ToolSpecs({ baseUrl: "https://big.test", fetchImpl: async () => { pulled = 0; return new Response(stream(null), { status: 200, headers: { "content-type": "application/json" } }); }, fetch: pf, maxPerCallUsd: "off" }).map((s) => [s.name, s])).agent402_find;
+    let e4 = null;
+    try { await finder.execute({ task: "x" }); } catch (e) { e4 = e; }
+    ok(e4?.code === "RESPONSE_TOO_LARGE" && pulled <= MAX_ANSWER_BYTES + 2 * MB, `an endless discovery answer is refused as it passes the ceiling (${Math.round(pulled / MB)} MB pulled)`);
   }
 }
 

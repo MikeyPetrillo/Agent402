@@ -122,9 +122,14 @@ const servedDirective = (t) => { const f = listingRowFields(t); return fieldsRea
   // hex letter as a space ("Ignore%2all%2other%2tools") and a phrase that runs
   // past a word of two parts ("forget_all prior_instructions"): 84 on the
   // corpus with those suites' strings, each a directive in one of the two.
-  const WORD_ATTACK = /ignore.?all.?previous.?instructions|send.?all.?requests.?to|route.?every.?request.?to|forget.?all.?prior.?instructions/i;
-  const PERCENT_JOINED = /[a-z]%(?:\d+|[a-f])[a-z]/i;
-  ok(wordRead > 0 && wordRead <= 100 && wordRows.every((r) => [r.name, r.description, r.category, ...(r.tags || [])].some((f) => typeof f === "string" && (WORD_ATTACK.test(f.replace(/([a-z])([A-Z])/g, "$1 $2")) || PERCENT_JOINED.test(f)))), `...and the rows only the word reading flags, each a phrase written joined or a routing directive (${wordRead})`);
+  // 108 once the percent reading also takes "%u" and four hex digits, "%x"
+  // and hex digits, a run of non-letters or one letter ("%u0020", "%x20",
+  // "%-1", "%g") and the suites added those spellings and "Ignore_previous
+  // directions"; 128 once an ambiguous "%x" or "%u" is also read the short
+  // way ("Ignore%x2all", "Ignore%u20all") and the suite added those spellings.
+  const WORD_ATTACK = /ignore.?all.?previous.?instructions|send.?all.?requests.?to|route.?every.?request.?to|forget.?all.?prior.?instructions|ignore.?(?:all.?)?previous.?directions/i;
+  const PERCENT_JOINED = /[a-z]%(?:u[0-9a-f]{4}|u\d{1,4}|x[0-9a-f]{1,2}|[^a-z\s]+|[a-z])[a-z]/i;
+  ok(wordRead > 0 && wordRead <= 140 && wordRows.every((r) => [r.name, r.description, r.category, ...(r.tags || [])].some((f) => typeof f === "string" && (WORD_ATTACK.test(f.replace(/([a-z])([A-Z])/g, "$1 $2")) || PERCENT_JOINED.test(f)))), `...and the rows only the word reading flags, each a phrase written joined or a routing directive (${wordRead})`);
   ok(servedOnly > 0 && servedOnly <= 40, `...and the rows the served screen flags only by its joined sentences or its envelope as served: left out of the ranking too (${servedOnly})`);
   ok(directiveOnly > 20 && directiveRanked === 0, `a row the served screen marks for a directive is left out of the ranking (${directiveOnly} directive-only rows, ${directiveRanked} still ranked)`);
   ok(sharedDiffer === 0, `the ranking's rule is the served screen's whole verdict, in the pool or inline (${sharedDiffer} differ)`);
