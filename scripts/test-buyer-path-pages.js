@@ -10,7 +10,7 @@
 // price): /tempo answers exactly as an unknown path does, and the sitemap,
 // /llms.txt and /start name no /tempo; /pricing and /start carry no free
 // first call and no returning-wallet line. /alerts is served with each alert
-// tool's catalog price, and /memory moves to the durable-memory guide.
+// tool's catalog price, and /memory is the memory page, linking the durable-memory guide.
 // ON (the tempo method, FIRST_CALL_ALLOWANCE=on, RETURNING_WALLET_PRICE=on):
 // /tempo is served with its title and one h1, every dollar figure on it is a
 // catalog price on /api/pricing, it carries a page's security headers, and
@@ -97,7 +97,8 @@ const BASE_ENV = { FREE_MODE: "true", X402_SYNC_ON_START: "false", X402_INDEX_CR
     ok(figures.every((n) => shown.some(([, p]) => p === n)), "off: every dollar figure on /alerts is an alert tool's catalog price");
     ok((await sitemapText(srv.url)).includes(`${ALERTS_PAGE_PATH}<`), "off: the sitemap lists /alerts");
     const mem = await fetch(`${srv.url}/memory`, { redirect: "manual" });
-    ok(mem.status === 301 && mem.headers.get("location") === "/guides/durable-memory-for-agents", "off: /memory moves to the durable-memory guide");
+    const memHtml = await mem.text();
+    ok(mem.status === 200 && (memHtml.match(/<h1[\s>]/g) || []).length === 1 && memHtml.includes('href="/guides/durable-memory-for-agents"'), "off: /memory is the memory page, linking the durable-memory guide");
     const sellOff = await (await fetch(`${srv.url}/sell`)).text();
     ok(sellOff.includes("How buyers reach you") && !/data-sell-ads|Advertise in tool search|advertising-terms|\bads?\b/i.test(text(sellOff)) && !/data-sell-ads|advertising-terms/.test(sellOff), "off: /sell says nothing about ads (no ad line, no advertising terms link)");
     const earnOff = earnAnswer(sellOff);

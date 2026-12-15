@@ -30,6 +30,16 @@ export const PLATFORM_INTEGRATIONS = Object.freeze([
     llms: "attach the hosted MCP connector to a Claude Managed Agents agent definition, run the free tools in a session, and pay for the rest through a host-side custom tool that pays from your wallet",
     listedWith: "MANAGED_AGENTS_PAGE",
   }),
+  // An editor that reads MCP servers from its mcp.json (src/cursor-page.js):
+  // the hosted connector, or the agent402-mcp package paying from a wallet.
+  Object.freeze({
+    slug: "cursor",
+    mark: "CURSOR_MARK_NOTICE",
+    name: "Cursor",
+    line: "The hosted MCP connector in Cursor's mcp.json, or the agent402-mcp package to pay from your own wallet.",
+    surface: "/mcp · agent402-mcp",
+    llms: "add the hosted MCP connector to Cursor's mcp.json, or the agent402-mcp package with AGENT_KEY to pay wallet-only tools from your own wallet",
+  }),
   // Coding agents that take a custom model base URL (src/coding-harness-pages.js):
   // each points at the agent402-model-provider proxy, which pays per call from
   // a local spending wallet.

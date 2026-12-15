@@ -23,7 +23,8 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { withLargeAnswers, LARGE_REF, LARGE_KEY_SUFFIX, isLargeBusy, isLargeBody, LARGE_ANSWER_DIR_NAME, IDEM_LARGE_MEMORY_DEFAULT_MB, largeAnswerCounts } from "../src/idempotency-large.js";
 import { createLocalIdempotencyStore } from "../src/idempotency-store.js";
-import { createIdempotency } from "../src/idempotency.js";
+import { createIdempotency, noteChargedAfterServe } from "../src/idempotency.js";
+import { responseOn } from "../src/response-events.js";
 import { IDEM_INLINE_MAX_BYTES, IDEM_MAX_BODY_BYTES, IDEM_MAX_BODY_LABEL } from "../src/idempotency-limits.js";
 
 let pass = 0, fail = 0;
@@ -248,6 +249,67 @@ const tmp = (label) => mkdtempSync(join(tmpdir(), `test-idem-large-${label}-`));
     ok(b.status === 403 && jb.error === "provider_region", "a large kept answer whose model is withheld here is refused on replay, read from its short fields");
     ok(v.status === 200 && v.headers.get("x-idempotent-replay") === "true" && jv.model === "served/m" && jv.data.length === 2 * MiB, "control: another large kept answer is replayed whole");
   } finally { server.close(); store.stop(); }
+}
+
+// A charged rewrite that cannot be kept takes the uncharged copy with it.
+// The hang-up recorder books a debt after the answer was stored as delivered
+// and asks for the stored answer to be restated as charged; when the large
+// store refuses that write (its memory bound spent), the uncharged copy must
+// not stay, or a resend replays it without voiding the debt (served and
+// refunded). Control: a rewrite that is kept replays as charged.
+{
+  const s0 = withLargeAnswers(createLocalIdempotencyStore(), { dir: join(tmp("drop"), "d") });
+  const a = answerOf(2, "p");
+  await s0.set("k-drop", a, sizeOf(a));
+  await s0.set("k-keep", a, sizeOf(a));
+  await s0.set("k-small", { tag: "s" }, 20);
+  const files0 = s0.largeAnswers().files;
+  await s0.drop("k-drop");
+  await s0.drop("k-small");
+  await new Promise((r) => setTimeout(r, 5));
+  ok((await s0.get("k-drop")) === null && s0.largeAnswers().files === files0 - 1, "store: a dropped large answer reads nothing and its file is gone");
+  ok((await s0.get("k-small")) === null, "store: a dropped inline answer reads nothing");
+  ok((await R(s0, "k-keep"))?.tag === "p", "store control: another key's large answer still reads back");
+  s0.stop();
+
+  const BIG = answerOf(2, "q");
+  let runs = 0, refuse = false;
+  const replays = [];
+  const store = withLargeAnswers(createLocalIdempotencyStore(), { dir: join(tmp("cw"), "c") });
+  // The refusal the memory bound gives (take() spent): set() answers false.
+  const mounted = { ...store, async set(k, v, size, o) { if (refuse && v && v.__a402Stored === 1 && v.charged) return false; return store.set(k, v, size, o); } };
+  const app = express();
+  app.use(express.json());
+  app.use(createIdempotency({ isCatalogRoute: (req) => req.path.startsWith("/api/cw"), freeMode: true, store: mounted, onReplay: async (_req, { charged }) => { replays.push(charged); } }));
+  // Booked after the answer was committed as delivered (the connector's cut).
+  app.use((req, res, next) => { responseOn(res, "finish", () => noteChargedAfterServe(req, { tx: `0x${"ab".repeat(32)}`, network: "eip155:8453", wire: "x402" })); next(); });
+  app.post("/api/cw", (req, res) => { runs++; res.json(BIG); });
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise((r) => server.once("listening", r));
+  const B = `http://127.0.0.1:${server.address().port}`;
+  const call = (k) => fetch(`${B}/api/cw`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer a402_ck_largeanswerkey0000000000", "idempotency-key": k }, body: JSON.stringify({ k }) });
+  const warns = [];
+  const realWarn = console.warn;
+  console.warn = (...a) => { warns.push(a.join(" ")); };
+  try {
+    const settle = async (n) => { for (let i = 0; i < 100 && store.largeAnswers().kept < n; i++) await new Promise((r) => setTimeout(r, 20)); await new Promise((r) => setTimeout(r, 100)); };
+    // Control: the charged form is kept, and the resend replays it as charged.
+    const c1 = await call("cw-keep"); await c1.arrayBuffer();
+    await settle(2);
+    const c2 = await call("cw-keep"); const cj = await c2.json();
+    ok(c1.status === 200 && c2.status === 200 && c2.headers.get("x-idempotent-replay") === "true" && cj.data === BIG.data && runs === 1 && replays.at(-1)?.tx === `0x${"ab".repeat(32)}`, `control: a charged rewrite that is kept replays as charged (runs ${runs})`);
+    ok(warns.length === 0, "control: nothing is logged when the charged form is kept");
+    // Refused: the uncharged copy is dropped, and the resend runs instead.
+    refuse = true;
+    const kept0 = store.largeAnswers().kept;
+    const r1 = await call("cw-refused"); const j1 = await r1.json();
+    await settle(kept0 + 1);
+    const nReplays = replays.length;
+    const r2 = await call("cw-refused"); const j2 = await r2.json();
+    ok(r1.status === 200 && j1.data === BIG.data, "the served response is whole when the charged rewrite is refused");
+    ok(r2.status === 200 && r2.headers.get("x-idempotent-replay") === null && runs === 3 && replays.length === nReplays && j2.data === BIG.data, `a refused charged rewrite leaves no uncharged replay: the resend runs (runs ${runs}, replays ${replays.length - nReplays})`);
+    ok(warns.length === 1 && /charged rewrite of a kept answer was refused/.test(warns[0]), `one line is logged for the dropped copy (${warns.length})`);
+  } finally { console.warn = realWarn; server.close(); store.stop(); }
 }
 
 // ── 2b. The event loop during a large replay ────────────────────────────────

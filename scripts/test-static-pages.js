@@ -65,6 +65,7 @@ const PAGES = [
   { path: "/docs",         titleSubstr: "Docs" },
   { path: "/x402-test",    titleSubstr: "Test your x402 client" },
   { path: "/weather",     titleSubstr: "Weather tools" },
+  { path: "/memory",      titleSubstr: "Memory for agents" },
   { path: "/alerts",      titleSubstr: "Alerts by webhook" },
   { path: "/markets",     titleSubstr: "market data" },
   { path: "/security",    titleSubstr: "Security" },
@@ -81,6 +82,7 @@ const PAGES = [
   { path: "/integrations/claude-code", titleSubstr: "Agent402 models in Claude Code" },
   { path: "/integrations/codex-cli", titleSubstr: "Agent402 models in Codex CLI" },
   { path: "/integrations/aider", titleSubstr: "Agent402 models in Aider" },
+  { path: "/integrations/cursor", titleSubstr: "Agent402 tools in Cursor" },
   { path: "/integrations/opencode", titleSubstr: "Agent402 models in OpenCode" },
   { path: "/101",         titleSubstr: "101" },
   { path: "/mpp-marketplace", titleSubstr: "MPP marketplace" },
@@ -488,7 +490,7 @@ try {
 // digest page redirect. /compare is a page of its own again (it answers 200,
 // checked in scripts/test-crawl-signals.js) and still stays off the footer.
 // The agent row still links SKILL.md and webhooks.
-const MOVED = { "/use-cases": "/docs#examples", "/badges": "/docs#badges", "/community": "/integrations", "/shop": "/tools", "/digest": "/docs", "/memory": "/guides/durable-memory-for-agents" };
+const MOVED = { "/use-cases": "/docs#examples", "/badges": "/docs#badges", "/community": "/integrations", "/shop": "/tools", "/digest": "/docs" };
 {
   for (const p of ["/", "/pricing", "/docs"]) {
     const html = await (await fetch(`${BASE}${p}`)).text();

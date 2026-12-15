@@ -1839,8 +1839,9 @@ You could, if you can keep credentials, run migrations, and pay a monthly
 bill. The point of wallet-keyed memory is that an agent **mid-task** can't do
 any of that, and doesn't need to: the credential it already holds for payment
 doubles as its identity, a write costs {{price:memory-write}} and a read {{price:memory-read}}, and state outlives
-any single sandbox. The whole implementation is
-[open source](${REPO_URL}); see the
+any single sandbox. The [memory page](/memory) lists every memory tool with
+its price, whose namespace a call reads and how long it is kept. The whole
+implementation is [open source](${REPO_URL}); see the
 [memory wiki page](${repoUrl("wiki/Memory-and-Coordination")})
 for the full API.
 `,
@@ -3213,6 +3214,8 @@ Or in \`.mcp.json\` at the project root:
 \`\`\`
 
 ## Cursor
+
+The [Cursor page](/integrations/cursor) has both blocks and what each one pays.
 
 Remote, no key:
 

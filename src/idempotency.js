@@ -56,6 +56,12 @@ const measureStored = (stored) => {
 };
 /** What the store keeps for an answer: the body as served, or wrapped with
  *  its charge and kept headers when it has either. */
+// Remove what a key keeps: the large store's own drop (its file and
+// reference too), else a write that expires at once in every layer.
+const dropKept = async (store, key) => {
+  if (typeof store.drop === "function") return store.drop(key);
+  return store.set(key, null, 4, { ttlMs: 1 });
+};
 const storedFormOf = (body, charged, keptHeaders) => (charged || keptHeaders ? wrapStored(body, charged || null, keptHeaders) : body);
 /**
  * The bytes the store measures, against its bound, for an answer whose body
@@ -795,13 +801,24 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
     chargedLaterOf.set(req, (charged) => {
       if (!committed) { lateCharged = charged; return true; }
       if (!stored0 || storedCharged) return false;
+      storedCharged = true;
       const wrapped = wrapStored(captured, charged, keptHeadersOf(res));
       const m = measureStored(wrapped);
-      if (!m.bytes || m.bytes > keptMaxOf(req)) return false;
-      storedCharged = true;
-      // After the first write, never before it, so the charged form is the one kept.
-      pendingSet = Promise.resolve(pendingSet).catch(() => {}).then(() => store.set(key, wrapped, m.bytes, { text: m.text, part: m.part })).catch(() => {});
-      return true;
+      const fits = Boolean(m.bytes) && m.bytes <= keptMaxOf(req);
+      // After the first write, never before it, so the charged form is the one
+      // kept. A charged form that cannot be kept (past the bound, the large
+      // store's memory bound spent, a failed write) takes the uncharged copy
+      // with it: a resend that replayed that copy would not void the booked
+      // debt, and the buyer would be served and refunded. The resend runs
+      // instead, its used payment is refused, and the debt stays owed.
+      pendingSet = Promise.resolve(pendingSet).catch(() => {}).then(async () => {
+        let kept = false;
+        if (fits) { try { kept = (await store.set(key, wrapped, m.bytes, { text: m.text, part: m.part })) !== false; } catch { kept = false; } }
+        if (kept) return;
+        await dropKept(store, key);
+        console.warn("[idempotency] the charged rewrite of a kept answer was refused; its earlier copy was dropped");
+      }).catch(() => {});
+      return fits;
     });
     responseOn(res, "finish", () => { commit(); releaseClaim(); });
     // CHARGED BUT NEVER DELIVERED. A buyer that leaves before the first byte

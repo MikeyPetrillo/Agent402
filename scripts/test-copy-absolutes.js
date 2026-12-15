@@ -1094,7 +1094,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     "src/search-landings.js": "1f5673d60270",
     "src/server.js": "78a9651a38cf",
     "src/settle-compliance.js": "681d7db3bda8",
-    "src/settlement-footnote.js": "ea911a42a05a",
+    "src/settlement-footnote.js": "96b8bfcfbd81",
     "src/stripe-unconfirmed-readback.js": "0d1626729a57",
     "src/svm-facilitator-split.js": "3afac15f3c3a",
     "src/svm-funding-refusal.js": "c00679c3beff",

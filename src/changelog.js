@@ -104,6 +104,15 @@ const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
     date: "2026-12-15",
+    title: "Memory and Cursor pages",
+    items: [
+      "Site: /memory lists the memory tools with their prices, how to call them over HTTP and MCP (`memory.read`, `memory.write`), whose namespace a call reads, and how long keys and audit entries are kept; it was a redirect to the durable-memory guide.",
+      "Site: /integrations/cursor gives the hosted connector's mcp.json entry, and the agent402-mcp package entry that pays wallet-only tools from your own wallet.",
+      "API: When an answer booked as charged after it was sent cannot be kept as charged for a replay, its earlier copy is dropped, so a retry with the same payment is not served from it while the charge is also refunded.",
+    ],
+  },
+  {
+    date: "2026-12-15",
     title: "Reply watch keeps less",
     items: [
       "Operations: On a server that sets `X_REPLY_WATCH=on`, the reply watch keeps no reply text or author, and prunes its records every hour.",
