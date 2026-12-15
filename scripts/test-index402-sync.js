@@ -4,6 +4,7 @@
 // Then the script itself, run against a stub index on a port the OS picks:
 // a request that gets no answer is named and asked once more, a write is read
 // back, and a write the index does not hold fails the run.
+import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import http from "node:http";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
