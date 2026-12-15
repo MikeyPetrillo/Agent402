@@ -81,7 +81,17 @@ for (const [q, want] of [
   ["is this x402 seller trustworthy", "seller-trust"],
   ["audit a seller for integrity", "seller-trust"],
   ["holiday calendar for germany 2027", "public-holidays"],
+  ["Check how easy your writing is to read", "readability"],
+  ["is this essay easy reading", "readability"],
 ]) ok(top(q) === want, `"${q}" -> ${want} (got ${top(q)})`);
+// "Research a topic" (a /recipes heading) lists the cited web answer beside
+// the research reports, which "research" alone still ranks first.
+{
+  const rows = (q) => (findTools(C, q, {}).results || []).slice(0, 5).map((x) => x.slug);
+  ok(rows("Research a topic").includes("answer"), `"Research a topic" lists answer in the top 5 (got ${rows("Research a topic").join(",")})`);
+  const alone = ["research"];
+  ok(top("research") === "research" && applySynonyms(alone).size === 0 && alone.join() === "research", `control: "research" alone adds nothing and keeps the research report first (got ${rows("research").join(",")})`);
+}
 
 // Operation words: a top hit that never mentions the operation is not served.
 ok(Object.isFrozen(FIND_OPERATION_WORDS) && FIND_OPERATION_WORDS.has("sum"), "the operation words are a frozen set");

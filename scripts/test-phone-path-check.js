@@ -3,7 +3,9 @@
 // against a FREE_MODE boot of this tree (port 0) and against two drifted
 // copies of it behind a local proxy (port 0): one whose connector refuses the
 // free call, one with no /recipes. The real boot passes every step; each drift
-// exits 1 and names the step that broke. Real Chromium (sweeps lane).
+// exits 1 and names the step that broke. Two more copies add a block wider
+// than the phone to /start: bare, it fails the fit step; inside a box that
+// scrolls on its own, it fits. Real Chromium (sweeps lane).
 //
 //   node scripts/test-phone-path-check.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
@@ -25,8 +27,9 @@ const runCheck = (target) => new Promise((resolve) => {
   child.on("exit", (code) => resolve({ code, out }));
 });
 
-/** A proxy to `upstream` that answers `override(req)` itself when it returns a response. */
-async function proxy(upstream, override) {
+/** A proxy to `upstream` that answers `override(req)` itself when it returns a
+ *  response, and passes each HTML page it relays through `rewrite(url, html)`. */
+async function proxy(upstream, override, rewrite = null) {
   const server = createServer(async (req, res) => {
     const chunks = [];
     for await (const c of req) chunks.push(c);
@@ -35,9 +38,13 @@ async function proxy(upstream, override) {
     if (own) { res.writeHead(own.status, { "content-type": own.type || "application/json" }); res.end(own.body); return; }
     const headers = Object.fromEntries(Object.entries(req.headers).filter(([k]) => !["host", "connection", "content-length"].includes(k)));
     const r = await fetch(`${upstream}${req.url}`, { method: req.method, headers, body: ["GET", "HEAD"].includes(req.method) ? undefined : body, redirect: "manual" });
-    const buf = Buffer.from(await r.arrayBuffer());
+    let buf = Buffer.from(await r.arrayBuffer());
+    const rewritten = rewrite && (r.headers.get("content-type") || "").startsWith("text/html");
+    if (rewritten) buf = Buffer.from(rewrite(req.url, buf.toString("utf8")));
     const out = {};
-    r.headers.forEach((v, k) => { if (!["content-encoding", "content-length", "transfer-encoding", "connection"].includes(k)) out[k] = v; });
+    // A rewritten page drops its content security policy, which refuses the
+    // fixture's style attribute.
+    r.headers.forEach((v, k) => { if (!["content-encoding", "content-length", "transfer-encoding", "connection"].includes(k) && !(rewritten && k === "content-security-policy")) out[k] = v; });
     res.writeHead(r.status, out);
     res.end(buf);
   });
@@ -64,6 +71,23 @@ if (srv) {
       const r = await runCheck(refusing.url);
       ok(r.code === 1 && /ok - the connector answers initialize/.test(r.out) && /FAIL - a free hash call/.test(r.out), `a connector that refuses the free call fails the check at that step (exit ${r.code})`);
     } finally { await refusing.close(); }
+
+    // Sideways scroll at phone width. A mobile viewport widens its layout to
+    // fit what overflows, so the page is measured against 375 px itself: a
+    // block wider than the phone in /start's main fails the step and names
+    // the element; the same block inside a box that scrolls on its own (a
+    // code block's overflow-x: auto) does not.
+    const into = (path, markup) => (url, html) => (url.split("?")[0] === path ? html.replace(/<main([^>]*)>/, `<main$1>${markup}`) : html);
+    const wide = await proxy(srv.url, () => null, into("/start", '<div id="phone-path-wide" style="width:600px;height:20px">wide</div>'));
+    try {
+      const r = await runCheck(wide.url);
+      ok(r.code === 1 && /FAIL - \/start fits 375 px \(\d+ px too wide, widest div#phone-path-wide\)/.test(r.out) && /ok - \/recipes fits 375 px/.test(r.out), `a block wider than the phone fails the fit step and names itself, while the other pages still fit (exit ${r.code})${r.code === 1 ? "" : `\n${r.out.slice(-1200)}`}`);
+    } finally { await wide.close(); }
+    const scrolled = await proxy(srv.url, () => null, into("/start", '<div style="overflow-x:auto;max-width:100%"><div id="phone-path-scrolled" style="width:900px;height:20px">scrolls in its box</div></div>'));
+    try {
+      const r = await runCheck(scrolled.url);
+      ok(r.code === 0 && /ok - \/start fits 375 px \(no sideways scroll\)/.test(r.out), `control: the same width inside a box that scrolls on its own fits (exit ${r.code})${r.code === 0 ? "" : `\n${r.out.slice(-1200)}`}`);
+    } finally { await scrolled.close(); }
 
     const noRecipes = await proxy(srv.url, (req) => (req.url.startsWith("/recipes") ? { status: 404, type: "text/html", body: "<!doctype html><title>Not found</title><main>Not found</main>" } : null));
     try {

@@ -34,13 +34,44 @@ async function rpc(url, method, params, id) {
   try { return { status: r.status, json: JSON.parse(t) }; } catch { return { status: r.status, json: null }; }
 }
 
-/** The page fits the phone's width, and every Copy button in main is at least 44 by 44. */
-async function measure(page) {
-  return page.evaluate(() => ({
-    overflow: document.documentElement.scrollWidth - window.innerWidth,
+/** How far the page runs past the phone's width, and every Copy button's size.
+ *  Measured against WIDTH, never window.innerWidth: a mobile viewport widens
+ *  its layout to fit what overflows, so innerWidth grows with the page and
+ *  the two always match. The shell clips the root and the body sideways
+ *  (src/ledger-chrome.js, overflow-x: clip), so a block wider than the phone
+ *  does not scroll the page: it runs past the edge and is cut off there. So
+ *  the widest of the document's scroll width and every visible element's
+ *  right edge counts, except an element inside a box that scrolls on its own
+ *  (overflow-x auto or scroll: a code block, a wide table), which the reader
+ *  can scroll; the widest one is named. */
+function measureInPage(width) {
+  const docRight = Math.max(document.documentElement.scrollWidth, document.body?.scrollWidth || 0);
+  const scrolls = (el) => {
+    for (let p = el.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
+      if (/^(auto|scroll)$/.test(getComputedStyle(p).overflowX)) return true;
+    }
+    return false;
+  };
+  let widest = null;
+  for (const el of document.body ? document.body.querySelectorAll("*") : []) {
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height || r.left >= width || r.right <= width + 0.5) continue;
+    const st = getComputedStyle(el);
+    if (st.visibility === "hidden" || st.position === "fixed" || scrolls(el)) continue;
+    if (!widest || r.right > widest.right) widest = { right: r.right, tag: el.tagName.toLowerCase(), id: el.id || "", cls: (typeof el.className === "string" ? el.className : "").trim().split(/\s+/)[0] || "" };
+  }
+  const right = Math.max(docRight, widest ? Math.ceil(widest.right) : 0);
+  return {
+    overflow: Math.max(0, right - width),
+    widest: widest ? `${widest.tag}${widest.id ? `#${widest.id}` : ""}${widest.cls ? `.${widest.cls}` : ""}` : "",
     buttons: [...document.querySelectorAll("main .ml-code-copy")].map((b) => { const r = b.getBoundingClientRect(); return { w: r.width, h: r.height }; }),
-  }));
+  };
 }
+async function measure(page) {
+  return page.evaluate(measureInPage, WIDTH);
+}
+/** The words a fit check prints for one measurement. */
+const fitWords = (m) => (m.overflow > 0 ? `${m.overflow} px too wide${m.widest ? `, widest ${m.widest}` : ""}` : "no sideways scroll");
 
 /** Tap a Copy button and read what the clipboard holds, beside the block's own text. */
 async function tapCopy(page, selector) {
@@ -64,7 +95,7 @@ try {
   let connector = "";
   {
     const m = await measure(page);
-    ok(m.overflow <= 0, `/start fits ${WIDTH} px (${m.overflow > 0 ? `${m.overflow} px too wide` : "no sideways scroll"})`);
+    ok(m.overflow <= 0, `/start fits ${WIDTH} px (${fitWords(m)})`);
     const { want, got } = await tapCopy(page, "#claude-desktop .ml-code");
     connector = got.trim();
     ok(connector.length > 0 && connector === want.trim() && /^https?:\/\/[^\s]+\/mcp(\/credits)?$/.test(connector), `a tap on the Claude desktop step copies the connector address (${connector || "nothing copied"})`);
@@ -91,7 +122,7 @@ try {
   ok(recipes?.status() === 200, `/recipes opens at ${WIDTH} px (${recipes?.status()})`);
   if (recipes?.status() === 200) {
     const m = await measure(page);
-    ok(m.overflow <= 0, `/recipes fits ${WIDTH} px (${m.overflow > 0 ? `${m.overflow} px too wide` : "no sideways scroll"})`);
+    ok(m.overflow <= 0, `/recipes fits ${WIDTH} px (${fitWords(m)})`);
     const small = m.buttons.filter((b) => b.w < 44 || b.h < 44);
     ok(m.buttons.length > 0 && small.length === 0, `its ${m.buttons.length} Copy buttons are 44 px targets${small.length ? ` (${small.length} smaller)` : ""}`);
     const { want, got } = await tapCopy(page, "main .ml-code");
