@@ -16,7 +16,7 @@ import { judgeLongOffered } from "./tools/judge-kit.js";
 import { offerSigningEnabled } from "./offer-signing.js";
 import { svmStructureMode } from "./svm-structure-check.js";
 import { postQuantumPublished } from "./receipt-post-quantum.js";
-import { lightningAnyEnabled } from "./lightning-config.js";
+import { lightningAnyEnabled, mppLightningEnabled, x402LnbtcEnabled, l402Enabled } from "./lightning-config.js";
 import { contractorReportEnabled } from "./contractor-report-switch.js";
 import { formInboxOffered } from "./form-inbox-copy.js";
 import { batchJobsEnabled, batchMaxItems, batchDiscountText } from "./tools/batch-kit.js";
@@ -108,6 +108,14 @@ const ENTRIES = [
     shownWhen: creditsConnectorOn,
     items: [
       "Site: On a server with `CREDITS_SALES=on` and `MCP_OAUTH=on`, the blog has a post on paying per call by card inside Claude through /mcp/credits; with either off it is not listed or served.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Blog: paying in bitcoin over Lightning",
+    shownWhen: () => mppLightningEnabled() && x402LnbtcEnabled() && l402Enabled(),
+    items: [
+      "Site: On a server with all three Lightning wires on (`MPP_LIGHTNING`, `X402_LNBTC` and `L402`), the blog has a post on paying in sats over Lightning, with the price floor read from its setting; with any wire off it is not listed or served.",
     ],
   },
   {

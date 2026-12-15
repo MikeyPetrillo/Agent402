@@ -15,6 +15,13 @@ Site:
   on paying per call by card inside Claude through /mcp/credits; with either
   off it is not listed or served.
 
+### 2026-12-15 (Blog: paying in bitcoin over Lightning)
+Site:
+- On a server with all three Lightning wires on (`MPP_LIGHTNING`,
+  `X402_LNBTC` and `L402`), the blog has a post on paying in sats over
+  Lightning, with the price floor read from its setting; with any wire off it
+  is not listed or served.
+
 ### 2026-12-15 (Blog: weather and many calls)
 Site:
 - On a server that offers MPP sessions and sells credits, the blog has a post
