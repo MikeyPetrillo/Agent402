@@ -23,7 +23,7 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `AGENT402_BASE_RPC` | Base RPC endpoint for the server's own Base reads. Unset, the router's check of whether a refused payment's authorization was used reads the keyed Base lane when ALCHEMY_API_KEY is set, else Base's public endpoint. | `https://mainnet.base.org` | `src/evm-authorization-state.js`, `src/evm-buyer-chains.js`, `src/inflight-cover.js` and 4 more |
+| `AGENT402_BASE_RPC` | Base RPC endpoint for the server's own Base reads. Unset, the router's check of whether a refused payment's authorization was used reads the keyed Base lane when ALCHEMY_API_KEY is set, else Base's public endpoint. | `https://mainnet.base.org` | `src/changelog.js`, `src/evm-authorization-state.js`, `src/evm-buyer-chains.js` and 5 more |
 | `AGENT402_DATA_DIR` | Directory a file store falls back to when no variable of its own names a file (else /data, else the temp directory); each test suite sets its own. |  | `src/data-root.js` |
 | `AGENT402_MCP_DRAIN_MS` | Agent402 MCP drain, in milliseconds. |  | `src/mcp-http.js` |
 | `AGENT402_MCP_MAX_ANSWER_BYTES` | Agent402 MCP maximum answer bytes. |  | `src/mcp-answer-bound.js` |
