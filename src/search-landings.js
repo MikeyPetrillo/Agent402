@@ -60,7 +60,7 @@ const CSS = `
 .sl-table{width:100%;border-collapse:collapse;font-size:var(--fs-md);margin:0 0 var(--sp-3h)}
 .sl-table th,.sl-table td{border-bottom:1px solid var(--hairline);padding:var(--sp-2) var(--sp-3);text-align:left;vertical-align:top;color:var(--muted);line-height:1.5}
 .sl-table th{font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.08em;text-transform:uppercase;color:var(--faint);font-weight:500}
-@media (min-width:1024px){.sl-table thead th{white-space:nowrap}}
+@media (min-width:801px){.sl-table thead th{white-space:nowrap}}
 .sl-table td:first-child{color:var(--ink);font-weight:600}
 .sl-table td.sl-here{color:var(--ink)}
 .sl-points{list-style:none;padding:0;border-top:1px solid var(--hairline)}
@@ -69,6 +69,9 @@ const CSS = `
 .sl-points p{margin:0}
 @media(max-width:720px){
 .sl-wrap{padding:var(--sp-6) var(--sp-4) var(--sp-7)}
+}
+/* Under 800px the comparison table stacks: each row a block, each cell under its column's label. */
+@media(max-width:800px){
 .sl-table,.sl-table tbody,.sl-table tr,.sl-table td{display:block;width:100%}
 .sl-table thead{display:none}
 .sl-table tr{border-bottom:1px solid var(--hairline);padding:var(--sp-2) 0}

@@ -61,6 +61,13 @@ Docs:
   npm:agent402-model-provider`), which installs on every OpenClaw host, and
   the outside listings check pages when the ClawHub listing cannot be found.
 
+### 2026-12-14 (Line wraps)
+Site:
+- The speech, docs, marketplace, skills, revenue and how-to-pay pages, and
+  the docs tables, lay out every line with no stray last word, lone card,
+  split label or short line at each measured width, and the wrap guard's
+  baseline is empty.
+
 ### 2026-12-14 (Facilitator keys by host)
 Operations:
 - A server can send an API key to the x402 facilitators it settles through:

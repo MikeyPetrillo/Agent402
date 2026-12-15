@@ -125,6 +125,13 @@ const ENTRIES = [
   },
   {
     date: "2026-12-14",
+    title: "Line wraps",
+    items: [
+      "Site: The speech, docs, marketplace, skills, revenue and how-to-pay pages, and the docs tables, lay out every line with no stray last word, lone card, split label or short line at each measured width, and the wrap guard's baseline is empty.",
+    ],
+  },
+  {
+    date: "2026-12-14",
     title: "Facilitator keys by host",
     items: [
       "Operations: A server can send an API key to the x402 facilitators it settles through: `FACILITATOR_HOST_KEYS`, a comma list of `host=key`, adds an `x-api-key` header to every verify, settle and `/supported` request (and to the facilitator health and gas reads) whose host name matches a listed host exactly, in any case, and such a request never follows a redirect. No other host is sent a key, and unset changes nothing. The key is never printed: a malformed entry is named by its position only.",
@@ -2865,7 +2872,7 @@ const ENTRIES = [
     items: [
       "Tools: weather-probability gives the chance that a day's high, low, mean temperature, rain total or peak wind meets a threshold or falls in a range, as the share of up to 82 ensemble forecast members (ECMWF IFS and NOAA GEFS), with each model's count and the spread, for any place up to 15 days ahead: all 82 reach about 13 days ahead, and the last days answer from the 31 NOAA GEFS members, with the model left out named in the answer. weather-market-brackets takes the brackets of a weather market and the price the caller holds for each and returns each bracket's forecast probability with that price beside it, and weather-market-board does the same for many cities on one date (13 large US cities by default, or up to 20 the caller names). The caller supplies every bracket and price: the tools read no market feed, compare nothing and give no rating or recommendation, and each answer says the figures are raw model output, not calibrated to a station.",
       "Tools: place-lookup resolves a city, town, region or postal-code name to coordinates, country, region, timezone, population and postcodes worldwide (place names, not street addresses) and credits GeoNames; weather-current, weather-daily, weather-hourly, weather-history and weather-air-quality take a place name in place of lat and lon and echo the place they resolved to, and lat and lon still win when given.",
-      "Tools: weather-window finds the stretches of hours in the next 1 to 16 days that meet the caller's limits on rain chance, rain amount, wind, gusts, temperature and daylight, weather-thresholds checks up to 8 rules against the hourly forecast, and five calculators run on the free proof-of-work tier with no data source behind them: sun-times, heat-index-calc, aqi-calc, degree-days-calc and wmo-weather-code.",
+      "Tools: weather-window finds the stretches of hours in the next 1 to 16 days that meet the caller's limits on rain chance, rain amount, wind, gusts, temperature and daylight, weather-thresholds checks up to 8 rules against the hourly forecast, and five calculators run on the free proof-of-work tier with no data source behind them: degree-days-calc, heat-index-calc, wmo-weather-code, sun-times and aqi-calc.",
       "Tools: geocode, reverse-geocode and place-search are retired and answer 410, and name none: place-lookup finds places (cities, towns, regions and postal codes), not street addresses, and nothing live turns coordinates into an address or searches points of interest. exa-search, exa-answer and exa-contents are retired and answer 410 naming search, answer and extract. `/api/gateway-status` no longer carries exaSpend or exaAllowance.",
       "Tools: the global weather tools and place-lookup answer a repeated identical request from a short-lived cache (ten minutes for forecasts, a day for places).",
       "Packs: skill-trip-planner and skill-location-intel run on place-lookup and the worldwide daily forecast: location-intel takes a place name in place of an address, adds the US county and state for a US place and drops its nearby-places step, trip-planner resolves stops by name and forecasts any stop in the world, and each pack's price follows its new parts, so both cost more.",

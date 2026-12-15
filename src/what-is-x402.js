@@ -250,7 +250,7 @@ PAYMENT-RESPONSE: eyJzdWNjZXNzIjp0cnVlLCJ0cmFuc2FjdGlvbiI6&hellip;
       <tbody>${railsRowsHtml}</tbody>
     </table>
   </div>
-  <p style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);margin:var(--sp-4) 0 0;">live from <code>GET /api/stats</code> · calls served for a stablecoin payment on each x402 chain, over either wire · the split by wire, and Tempo, are on <a href="/revenue" style="color:var(--muted);">/revenue</a></p>
+  <p style="font-size:var(--fs-sm);line-height:1.55;color:var(--faint);margin:var(--sp-4) 0 0;">live from <code>GET /api/stats</code> · calls served for a stablecoin payment on each x402 chain, over either wire · the split by wire, and Tempo, are on <a href="/revenue" style="color:var(--muted);">/revenue</a></p>
 </section>
 
 <section id="who" style="background:var(--panel);margin-top:var(--sp-8);border-top:1px solid var(--hairline);border-bottom:1px solid var(--hairline);">

@@ -106,6 +106,7 @@ Redeploy. Now:
 - Humans visit free.
 - Search-engine crawlers (Googlebot etc.) pass.
 - AI crawlers see a 402. With no `x402` middleware passed (the config above), its body is exactly this shape:
+
   ```json
   {
     "error": "Payment Required",
@@ -118,6 +119,7 @@ Redeploy. Now:
                      "rule": "Find an integer nonce so sha256(\"<challenge>:\" + nonce) has >= 18 leading zero bits, then resend the request with header  X-Pow-Solution: <token>:<nonce>" }
   }
   ```
+
   Two things to code against rather than assume: the gate emits **no `x402Version` field**, and `maxAmountRequired` / `asset` are echoed **verbatim from your config** (the `price` string and the `asset` symbol), not converted to base units or a token address. `accepts` is an empty array when no `payTo` is set, leaving proof-of-work as the only rail.
 - **The config above advertises a USDC quote and settles nothing:** with `payTo` alone, a request carrying a payment is answered with a fresh 402, so proof-of-work is the only rail that opens the page. To take USDC, pass your `@x402/express` `paymentMiddleware(...)` as `x402:` (see [[Pay-per-crawl]]), or run the reverse proxy with `TOLLBOOTH_PAYTO` + `TOLLBOOTH_FACILITATOR_URL`. With that in place the 402 also carries the middleware's `PAYMENT-REQUIRED` header and MPP challenges, and any standard x402 client ([`agent402-client`](https://www.npmjs.com/package/agent402-client), `@x402/fetch`, …) can pay it.
 

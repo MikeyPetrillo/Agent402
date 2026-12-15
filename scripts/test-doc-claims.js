@@ -176,10 +176,13 @@ for (const [doc, re, pkg, why] of CLAIMS) {
   const min = Math.round(cover.GOOD_READ_MAX_MS / 60_000);
   ok(Number.isInteger(u) && Number.isInteger(p) && p > u && Number.isInteger(min) && min > 0,
     `control: the coverage figures read from the code (${u} unread, ${p} with a paid record, ${min} minutes)`);
-  const vol = (String(read("wiki/Buying-at-Volume.md") || "").split("\n").find((l) => l.startsWith("| Paid calls in flight, per wallet")) || "");
+  // The wiki's coverage rule: its row in the limits table and the section the row points to.
+  const volMd = String(read("wiki/Buying-at-Volume.md") || "");
+  const volSection = (volMd.split(/^## Paid calls in flight\n/m)[1] || "").split(/^## /m)[0];
+  const vol = `${volMd.split("\n").find((l) => l.startsWith("| Paid calls in flight, per wallet")) || ""}\n${volSection}`;
   const sh = (String(read("wiki/Self-Hosting-Variables.md") || "").split("\n").find((l) => l.startsWith("| `INFLIGHT_COVER`")) || "");
   ok(vol.includes(`within the past ${min} minutes`) && vol.includes(`has not read in the past ${min} minutes`) && vol.includes(`runs up to ${u} calls at once (${p} for a wallet with a payment on record)`) && vol.includes(`a wallet runs up to ${u} calls at once there`),
-    `wiki/Buying-at-Volume.md coverage row states ${u} and ${p} calls at once, ${min} minutes`);
+    `wiki/Buying-at-Volume.md coverage row and section state ${u} and ${p} calls at once, ${min} minutes`);
   ok(sh.includes(`within the past ${min} minutes`) && sh.includes(`\`_UNREAD_MAX\` calls at once (default ${u})`) && sh.includes(`\`_UNREAD_PAID_MAX\` (default ${p})`),
     `wiki/Self-Hosting-Variables.md INFLIGHT_COVER row states defaults ${u} and ${p}, ${min} minutes`);
   // Every figure in the two wiki rows is one of the above, so a figure typed

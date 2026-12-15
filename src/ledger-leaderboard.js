@@ -323,7 +323,7 @@ ${standingBand(standing || {})}
       <div style="min-width:820px;">${hasData ? tableRows : warmingHtml}</div>
     </div>
     <div style="display:flex;gap:var(--sp-4h);flex-wrap:wrap;margin-top:var(--sp-3h);font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);">
-      <span>organic = distinct buyers per 100 calls. higher means demand is spread across more wallets.</span>
+      <span style="font-family:var(--font-body);font-size:var(--fs-sm);line-height:1.55;">Organic = distinct buyers per 100 calls. Higher means demand is spread across more wallets.</span>
       <a href="/api/leaderboard?include=external" class="ml-tap" style="color:var(--accent);text-decoration:none;">raw JSON →</a>
     </div>
     ${hostRowHtml(host, { dark: false })}
