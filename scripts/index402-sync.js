@@ -11,7 +11,10 @@
 // Every write is read back: a listing that does not hold the price we set is
 // reported and fails the run.
 //
-// It also cleans up what we no longer sell, through the same domain claim:
+// It also cleans up what we no longer sell, through the same domain claim,
+// and only among the listings we submitted (`source: "self-registered"`): a
+// copy the index imported itself (`source: "bazaar"`, or any other source) is
+// never removed, only counted as kept, whatever its route.
 //  - a listing of a RETIRED route (src/retired-tools.js: the route answers
 //    410) or of a tool route we published once and no longer list (a switch
 //    turned off: scripts/published-slugs.json names it, /api/pricing does not)
@@ -20,10 +23,9 @@
 //    is never removed, only named. A listing of a live route that outside
 //    directories do not list (scripts/outside-listings.json, generated from
 //    the tool kits by the rule the other outside listings read: node
-//    scripts/gen-outside-listings.js --write) is removed the same way when we
-//    submitted it (`source: "self-registered"`), and its line says only
-//    "withdrawn"; the same listing imported by the index (any other source)
-//    is kept and only counted. Removal is a plan unless INDEX402_REMOVE=1
+//    scripts/gen-outside-listings.js --write) is removed the same way, and
+//    its line says only "withdrawn"; the index's imported copy of such a
+//    route is kept and never described again. Removal is a plan unless INDEX402_REMOVE=1
 //    (the workflow's `remove` input): a run without it prints what it would
 //    remove, so the first removal is always read as a dry run first. More
 //    than INDEX402_REMOVE_MAX (default 100) removals in one run removes
@@ -174,12 +176,13 @@ function toolSegmentOf(path) {
  *  (`bazaar`, or one the index adds later) is a copy it imported. */
 export const SUBMITTED_SOURCE = "self-registered";
 
-/** Which listings on our host to remove: a retired route's (it answers 410)
- *  and a published tool route's that the live catalog no longer lists, from
- *  any source, and a live route's whose slug outside directories do not list
- *  (`withheld`) only when we submitted the listing; the index's imported copy
- *  of such a route is `kept`. Any other live path, an MCP tool listing and any
- *  path outside the tool routes are never removed. */
+/** Which listings on our host to remove, among the ones we submitted only: a
+ *  retired route's (it answers 410), a published tool route's that the live
+ *  catalog no longer lists, and a live route's whose slug outside directories
+ *  do not list (`withheld`). The index's imported copy of any of these (any
+ *  source but SUBMITTED_SOURCE) is `kept`, never removed. Any other live
+ *  path, an MCP tool listing and any path outside the tool routes are never
+ *  removed. */
 export function planRemovals(listings, live, domain, published = publishedSegments(), withheld = withheldSlugs()) {
   const retired = [], unlisted = [], withdrawn = [], kept = [];
   for (const l of listings) {
@@ -187,15 +190,16 @@ export function planRemovals(listings, live, domain, published = publishedSegmen
     try { u = new URL(l.url); } catch { continue; }
     if (u.hostname !== domain || u.hash) continue;
     const path = u.pathname;
+    const ours = l.source === SUBMITTED_SOURCE;
     const e = live.get(path) || live.get(path.replace(/\/+$/, ""));
     if (e) {
-      if (typeof e.slug === "string" && withheld.has(e.slug)) (l.source === SUBMITTED_SOURCE ? withdrawn : kept).push({ id: l.id, url: l.url, protocol: l.protocol, slug: e.slug });
+      if (typeof e.slug === "string" && withheld.has(e.slug)) (ours ? withdrawn : kept).push({ id: l.id, url: l.url, protocol: l.protocol, slug: e.slug });
       continue;
     }
     const gone = retiredEntryFor(path);
-    if (gone) { retired.push({ id: l.id, url: l.url, protocol: l.protocol, slug: gone.slug, replacement: gone.replacement || null }); continue; }
+    if (gone) { (ours ? retired : kept).push({ id: l.id, url: l.url, protocol: l.protocol, slug: gone.slug, replacement: gone.replacement || null }); continue; }
     const t = toolSegmentOf(path);
-    if (t && (t.kind === "pack" ? published.packs : published.tools).has(t.seg)) unlisted.push({ id: l.id, url: l.url, protocol: l.protocol, slug: t.seg });
+    if (t && (t.kind === "pack" ? published.packs : published.tools).has(t.seg)) (ours ? unlisted : kept).push({ id: l.id, url: l.url, protocol: l.protocol, slug: t.seg });
   }
   return { retired, unlisted, withdrawn, kept };
 }
@@ -214,7 +218,9 @@ export function listingDescription(text) {
 
 /** Listings of live routes whose description states a chain count: each gets
  *  the catalog's own description, and `Agent402 <slug>` as its name when the
- *  name carries protocol tags. A listing in `skip` (being removed) is left. */
+ *  name carries protocol tags. A listing in `skip` (being removed, or an
+ *  imported copy planRemovals keeps: its importer writes it back, so a fix
+ *  would be sent again every run) is left. */
 export function planDescriptionFixes(listings, live, domain, skip = new Set()) {
   const fixes = [];
   for (const l of listings) {
@@ -346,7 +352,7 @@ async function main() {
   const { retired, unlisted, withdrawn, kept } = planRemovals(listings, live, domain);
   const removals = [...retired, ...unlisted, ...withdrawn];
   const removing = new Set(removals.map((r) => r.id));
-  const fixes = planDescriptionFixes(listings, live, domain, removing);
+  const fixes = planDescriptionFixes(listings, live, domain, new Set([...removing, ...kept.map((k) => k.id)]));
   console.log(`${listings.length} listings read, ${prices.size} live prices, ${updates.length} to correct, ${unknown.length} priced listing(s) on routes we no longer sell`);
   console.log(`${retired.length} listing(s) of retired routes, ${unlisted.length} of routes no longer listed and ${withdrawn.length} withdrawn to remove (${kept.length} imported by the index kept); ${fixes.length} description(s) to correct`);
   for (const l of unknown) if (!removing.has(l.id)) console.log(`  not sold: ${plain(l.protocol)} ${plain(l.url)} (listed $${plain(l.price_usd)})`);

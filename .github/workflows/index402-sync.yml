@@ -4,8 +4,9 @@ name: Sync 402 Index listing prices
 # our side left them quoting the old figure. This reprices any of our listings
 # that carry a price which no longer matches the live catalog, gives a listing
 # whose description states a chain count the catalog's own description, and
-# plans the removal of listings of retired routes, of routes no longer listed
-# and of our own submitted listings of withdrawn routes (scripts/outside-listings.json). It edits only listings on our own domain, authenticated by the
+# plans the removal of the listings we submitted (never a copy the index
+# imported) of retired routes, of routes no longer listed and of withdrawn
+# routes (scripts/outside-listings.json). It edits only listings on our own domain, authenticated by the
 # domain claim's token. Removal is made only with the `remove` input, or on
 # every run once the repo variable INDEX402_REMOVE is 1 (set it after a dry
 # run's plan has been read).
@@ -24,7 +25,7 @@ on:
         type: boolean
         default: false
       remove:
-        description: "Also remove listings of retired, no-longer-listed and withdrawn routes (read a dry run's plan first)"
+        description: "Also remove our submitted listings of retired, no-longer-listed and withdrawn routes (read a dry run's plan first)"
         type: boolean
         default: false
   schedule:
