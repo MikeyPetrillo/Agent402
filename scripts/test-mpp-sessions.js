@@ -27,6 +27,7 @@ import { sessionEnv, clientOn, makeBuyer, makeApp, createFakeTempo, TREASURY, SE
 import { waitUntil } from "./lib/wait-until.js";
 import { randomUUID } from "node:crypto";
 import { oursMs } from "./lib/ours-clock.js";
+import { pushAll } from "./lib/spread-safe.js";
 
 const SUITE_STORE = String(process.env.MPP_SESSION_SUITE_STORE || "memory");
 const { env, operatorKey } = sessionEnv(SUITE_STORE === "memory" ? { MPP_SESSION_STORE: "memory" } : {});
@@ -2217,7 +2218,7 @@ await test("a sweep answers close requests before its books, and walks the books
   for (let i = 0; i < 20 && order.length < ids.length; i++) {
     events.length = 0;
     await sessions.runMppSessionSweep({ log: () => {} });
-    order.push(...seen());
+    pushAll(order, seen());
   }
   assert.deepEqual(order.slice(0, ids.length), ids, "every hold reached once, in order, across passes");
   sessions.__setMppSessionSweepBudgetForTests(null);
