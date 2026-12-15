@@ -750,6 +750,43 @@ ok(ct.resultType === "task" && ct.result === undefined, "CreateTaskResult carrie
     ok(busy.status === 503 && busy.headers.get("retry-after") === String(JOB_READ_BUSY_RETRY_SECONDS) && bj?.error?.code === -32000 && /Retry after/.test(bj?.error?.message || ""), "a tasks/get the budget cannot hold is a 503 with Retry-After and a JSON-RPC error saying to retry");
     const after = await rpc("tasks/get", { taskId: h.taskId, _meta: CLIENT_CAPS });
     ok(after.result?.status === "completed", "the result stays for the next poll");
+    // A task that finished between its size read (working: nothing to hold)
+    // and its load: its result is held once read, against the budget and the
+    // caller's share, before the answer is sent.
+    const raceStore = createTaskStore({ dir: join(TMP, "race"), log: () => {}, chargeOf: () => null });
+    const rt = raceStore.create({ slug: "v1-videos" });
+    raceStore.complete(rt.taskId, { content: [{ type: "text", text: "R".repeat(2 * 1024 * 1024) }] });
+    let raceLoads = 0, heldAtLoad = -1;
+    const racing = { ...raceStore, resultBytesHint: () => 0, resultSizeOf: () => 0, get: (tid) => { raceLoads++; heldAtLoad = jobReadBudget.view().heldBytes; return raceStore.get(tid); } };
+    const app2 = express();
+    app2.use(express.json({ limit: "1mb" }));
+    mountMcp(app2, CATALOG, { baseUrl: "http://localhost", isComputePayable: () => false, mppLoopback: stubLoopback, taskStore: racing });
+    const server2 = app2.listen(0, "127.0.0.1");
+    await new Promise((r) => server2.once("listening", r));
+    const opened = [];
+    const open0 = jobReadBudget.open;
+    jobReadBudget.open = function (hid, who, n) { const e = open0.call(this, hid, who, n); opened.push({ n, keys: e?.keys || null }); return e; };
+    try {
+      const get2 = () => fetch(`http://127.0.0.1:${server2.address().port}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 9, method: "tasks/get", params: { taskId: rt.taskId, _meta: CLIENT_CAPS } }) });
+      const held0 = jobReadBudget.view().heldBytes;
+      const c = await get2();
+      const cj = await c.json();
+      ok(c.status === 200 && cj.result?.status === "completed" && heldAtLoad === held0 && opened.at(-1)?.n >= 2 * 1024 * 1024, `control: a tasks/get whose size read said working loads with no hold, then holds the result's size before it answers (${opened.at(-1)?.n} bytes)`);
+      const keys = opened.at(-1)?.keys || [];
+      const hog2 = jobReadBudget.take(100_000 * 1024 * 1024);
+      const loads0 = raceLoads;
+      const b1 = await get2();
+      const bj1 = await b1.json();
+      hog2?.();
+      ok(b1.status === 503 && b1.headers.get("retry-after") === String(JOB_READ_BUSY_RETRY_SECONDS) && bj1.error?.code === -32000 && !bj1.result && raceLoads === loads0 + 1, "with the budget spent, that tasks/get is refused once the record is read: 503 with Retry-After, no result sent");
+      const share = jobReadBudget.view().shareBytes;
+      const mine = jobReadBudget.open("task:mine", keys, share - 1024 * 1024);
+      const busyShare0 = jobReadBudget.view().busyShare;
+      const b2 = await get2();
+      const bj2 = await b2.json();
+      ok(mine && b2.status === 503 && b2.headers.get("retry-after") === String(JOB_READ_BUSY_RETRY_SECONDS) && !bj2.result && jobReadBudget.view().busyShare > busyShare0, `with its caller's share held (${keys.join(" ")}), that tasks/get is refused for its share: 503 with Retry-After`);
+      if (mine) jobReadBudget.leave(mine);
+    } finally { jobReadBudget.open = open0; server2.close(); }
   }
   // Control: an answer whose one copy is past the ceiling (its route refuses
   // such a clip before settlement, so no receipt) is refused uncharged.

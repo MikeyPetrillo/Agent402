@@ -96,8 +96,10 @@ const make = (st) => createCreditsJobs({ store: () => st, loopback: () => new Pr
   let reads = 0;
   // "c" is a record whose size the store does not know (a restart's older record: null).
   put(idOf("c"), plain);
+  // "d" finished between its size read (working: 0) and its load.
+  put(idOf("d"), plain);
   let heldAtRead = -1;
-  const st = { TTL_MS: 3_600_000, get: async (id) => { reads++; heldAtRead = budget.view().heldBytes; return recs.get(id) || null; }, resultBytesHint: (id) => (id === idOf("c") ? null : recs.get(id)?.result.body.data.length || 0) };
+  const st = { TTL_MS: 3_600_000, get: async (id) => { reads++; heldAtRead = budget.view().heldBytes; return recs.get(id) || null; }, resultBytesHint: (id) => (id === idOf("c") ? null : id === idOf("d") ? 0 : recs.get(id)?.result.body.data.length || 0) };
   const budget = createReadBudget({ maxBytes: 64 * MB });
   const cj = createCreditsJobs({ store: () => st, loopback: () => new Promise(() => {}), baseUrl: "http://x", log: () => {}, readBudget: budget });
   const app = express();
@@ -144,6 +146,27 @@ const make = (st) => createCreditsJobs({ store: () => st, loopback: () => new Pr
     await fetch(`${B}/r/job/${idOf("a")}`).then((r) => r.text());
     ok(heldAtRead === plain.length, `control: a known size holds that size before the read (${heldAtRead} bytes)`);
     ok(budget.view().heldBytes === 0, "and both give their holds back");
+    // A job that finished between its size read and its load: its result is
+    // held once read, against the budget and the share, before anything is sent.
+    const opened = [];
+    const open0 = budget.open;
+    budget.open = (hid, who, n) => { const e = open0(hid, who, n); opened.push({ n, keys: e?.keys || null }); return e; };
+    try {
+      heldAtRead = -1;
+      const okPage = await fetch(`${B}/r/job/${idOf("d")}`);
+      ok(okPage.status === 200 && /<video/.test(await okPage.text()) && heldAtRead === 0 && opened.at(-1)?.n >= plain.length, `control: a page whose size read said working loads with no hold, then holds the result's size before it answers (${opened.at(-1)?.n} bytes)`);
+      const keys = opened.at(-1)?.keys || [];
+      const hog2 = budget.take(10_000 * MB);
+      reads = 0;
+      const spent = await fetch(`${B}/r/job/${idOf("d")}/file`);
+      hog2();
+      ok(spent.status === 503 && spent.headers.get("retry-after") === "5" && reads === 1 && !(await spent.text()).includes(plain.slice(0, 64)), "with the budget spent, that file read is refused once its record is read: 503 with Retry-After, no bytes sent");
+      const mine = budget.open("credits-job:mine", keys, 15 * MB);
+      const shared = await fetch(`${B}/r/job/${idOf("d")}`);
+      ok(mine && shared.status === 503 && shared.headers.get("retry-after") === "5" && budget.view().busyShare >= 1, `with its caller's share held (15 of 16 MB under ${keys.join(" ")}), that page is refused for its share: 503 with Retry-After`);
+      budget.leave(mine);
+      ok(budget.view().heldBytes === 0, "and neither refused read keeps a hold");
+    } finally { budget.open = open0; }
   } finally { Buffer.from = realFrom; server.close(); }
 }
 
