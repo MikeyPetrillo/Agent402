@@ -219,6 +219,10 @@ document.addEventListener('DOMContentLoaded',function(){try{var btns=document.qu
    first and the passes run again against the new measure; a node the page
    has since rewritten is left as it is. */
 var a402Undo=[];
+/* One Range serves every measure below: each sets it and reads its rects at once. A new Range per word stays live until it
+   is collected, and the browser moves every live Range on each edit of the page, so a pass's edits (and taking them back
+   on a change of width) slowed with the count. */
+var a402Rng=null,a402Range=function(){return a402Rng||(a402Rng=document.createRange());};
 window.a402BreakCode=function(root){try{
   /* A code phrase of 4+ words holds its last three together (when they are short) in a nowrap span, so it never ends on one word. Copied text is unchanged. */
   var holdTail=function(el){var ln=el.lastChild;if(!ln||ln.nodeType!==3)return null;var d=ln.data,re=/\S+/g,m,toks=[];while((m=re.exec(d)))toks.push(m);var w=0,at=-1;for(var q=toks.length-1;q>0;q--){if(/[\p{L}\p{N}]/u.test(toks[q][0]))w++;if(w>=3){at=toks[q].index;break;}}if(at<0||d.length-at>32)return null;var sp=document.createElement('span');sp.style.whiteSpace='nowrap';sp.textContent=d.slice(at);ln.data=d.slice(0,at);el.appendChild(sp);return sp;};
@@ -283,8 +287,8 @@ var a402CellMeasure=function(root){try{var cells=(root||document).querySelectorA
   for(var j=0;j<cells.length;j++){var d=cells[j],codes=0,other=false;for(var n=d.firstChild;n;n=n.nextSibling){if(n.nodeType===1&&/^(CODE|KBD|SAMP)$/.test(n.tagName))codes++;else if(n.nodeType===1||(n.nodeType===3&&/[^\s,;·|/]/.test(n.data)))other=true;}if(codes>=3&&!other)d.classList.add('ml-codelist');}
   var phone=!!(window.matchMedia&&window.matchMedia('(max-width: 600px)').matches);
   var scrolls=function(e){for(var a=e.parentElement;a&&a!==document.body;a=a.parentElement){var ox=getComputedStyle(a).overflowX;if(ox==='auto'||ox==='scroll')return true;}return false;};
-  var wraps=function(c){var r=document.createRange();r.selectNodeContents(c);var rs=r.getClientRects(),t=null;for(var k=0;k<rs.length;k++){if(!rs[k].height)continue;if(t!==null&&rs[k].top>t+rs[k].height/2)return true;t=t===null?rs[k].top:t;}return false;};
-  var linesOf=function(c){var r=document.createRange();r.selectNodeContents(c);var rs=r.getClientRects(),tops=[];for(var k=0;k<rs.length;k++){if(!rs[k].height)continue;var y=rs[k].top,h=rs[k].height/2,f=false;for(var q=0;q<tops.length;q++)if(Math.abs(tops[q]-y)<h){f=true;break;}if(!f)tops.push(y);}return tops.length;};
+  var wraps=function(c){var r=a402Range();r.selectNodeContents(c);var rs=r.getClientRects(),t=null;for(var k=0;k<rs.length;k++){if(!rs[k].height)continue;if(t!==null&&rs[k].top>t+rs[k].height/2)return true;t=t===null?rs[k].top:t;}return false;};
+  var linesOf=function(c){var r=a402Range();r.selectNodeContents(c);var rs=r.getClientRects(),tops=[];for(var k=0;k<rs.length;k++){if(!rs[k].height)continue;var y=rs[k].top,h=rs[k].height/2,f=false;for(var q=0;q<tops.length;q++)if(Math.abs(tops[q]-y)<h){f=true;break;}if(!f)tops.push(y);}return tops.length;};
   var nowrap=[];
   for(var i=0;i<cells.length;i++){var c=cells[i];if(c.style.minWidth||c.style.whiteSpace||/(?:^|;)\s*(?:min-width|white-space)\s*:/.test(c.getAttribute('data-style')||'')||c.classList.contains('ml-codelist'))continue;var t=(c.textContent||'').replace(/\s+/g,' ').trim();
     var em=t.length>=48&&t.indexOf(' ')>0?(phone?20:14):t.length>=20&&t.split(' ').length>=4?(phone?14:10):0;if(!scrolls(c))continue;
@@ -302,7 +306,7 @@ var a402CellMeasure=function(root){try{var cells=(root||document).querySelectorA
    take a line more than its words need laid in order: such a cell of three lines or more fills its lines in order
    instead, when that takes fewer. */
 var a402CellFill=function(root){try{var cs=(root||document).querySelectorAll('td');
-  var cnt=function(c){var r=document.createRange();r.selectNodeContents(c);var rs=r.getClientRects(),tops=[];for(var k=0;k<rs.length;k++){if(!rs[k].height)continue;var y=rs[k].top,h=rs[k].height/2,f=false;for(var q=0;q<tops.length;q++)if(Math.abs(tops[q]-y)<h){f=true;break;}if(!f)tops.push(y);}return tops.length;};
+  var cnt=function(c){var r=a402Range();r.selectNodeContents(c);var rs=r.getClientRects(),tops=[];for(var k=0;k<rs.length;k++){if(!rs[k].height)continue;var y=rs[k].top,h=rs[k].height/2,f=false;for(var q=0;q<tops.length;q++)if(Math.abs(tops[q]-y)<h){f=true;break;}if(!f)tops.push(y);}return tops.length;};
   /* Every cell is read before any is changed; only the cells of three lines or more are tried. */
   var try_=[];for(var i=0;i<cs.length;i++){var c=cs[i];if(!c.querySelector('code')||c.style.textWrapStyle)continue;var tb=c.closest('table');if(!tb||getComputedStyle(tb).display==='table')continue;var st=getComputedStyle(c);if(!/balance/.test(st.textWrapStyle||st.textWrap||''))continue;var n0=cnt(c);if(n0>=3)try_.push([c,n0]);}
   for(var j=0;j<try_.length;j++){var c=try_[j][0];c.style.textWrapStyle='auto';if(cnt(c)<try_[j][1]){(function(c){a402Undo.push(function(){c.style.textWrapStyle='';});})(c);}else c.style.textWrapStyle='';}
@@ -345,19 +349,19 @@ var a402HoldPhrases=function(root){var tw=null,done=false,found=[],groups=null;
   var SKIP='code,pre,kbd,samp,script,style,textarea,input,select,option,svg,button,.btn,[data-wrap="off"]';
   /* Built at run time: an engine without lookbehind skips the pass instead of failing to parse this file. */
   var RE=null;try{RE=new RegExp('(?<![\\p{L}\\p{N}_\\-\\u2060./@#&])(?:a|an|the|of|to|in|on|at|for|by|and|or|with|from|per|one|your|its|no|is|as|it|be|if|than|via|into|onto|over|our|we|each|every|any|not)( )(?=[^\\s])','giu');}catch(e){}
-  var mid=function(n,a,b,last){var r=document.createRange();r.setStart(n,a);r.setEnd(n,b);var rs=r.getClientRects(),x=null;for(var k=0;k<rs.length;k++)if(rs[k].height){x=rs[k];if(!last)break;}return x?(x.top+x.bottom)/2:null;};
+  var mid=function(n,a,b,last){var r=a402Range();r.setStart(n,a);r.setEnd(n,b);var rs=r.getClientRects(),x=null;for(var k=0;k<rs.length;k++)if(rs[k].height){x=rs[k];if(!last)break;}return x?(x.top+x.bottom)/2:null;};
   /* A block's lines: how many, and how many end under 60% of the widest (a line pulled short). */
   var blockOf=function(e){while(e&&e!==document.body&&/^inline/.test(getComputedStyle(e).display))e=e.parentElement;return e;};
-  var shape=function(el){var r=document.createRange();r.selectNodeContents(el);var rs=r.getClientRects(),L=[];
+  var shape=function(el){var r=a402Range();r.selectNodeContents(el);var rs=r.getClientRects(),L=[];
     for(var k=0;k<rs.length;k++){var x=rs[k];if(!x.width||!x.height)continue;var m=(x.top+x.bottom)/2,f=null;for(var q=0;q<L.length;q++)if(Math.abs(L[q].m-m)<x.height/2){f=L[q];break;}
       if(f){f.l=Math.min(f.l,x.left);f.r=Math.max(f.r,x.right);}else L.push({m:m,l:x.left,r:x.right});}
     var w=0,k2;for(k2=0;k2<L.length;k2++)w=Math.max(w,L[k2].r-L[k2].l);L.sort(function(a,b){return a.m-b.m;});var sh=0,right=0;for(k2=0;k2<L.length-1;k2++)if(L[k2].r-L[k2].l<0.6*w)sh++;for(k2=0;k2<L.length;k2++)right=Math.max(right,L[k2].r);var lw=L.length?(L[L.length-1].r-L[L.length-1].l)/(w||1):1,fw=L.length?(L[0].r-L[0].l)/(w||1):1;return {n:L.length,short:sh,right:right,box:el.getBoundingClientRect().right,last:lw,first:fw};};
   /* Words on a short block's last line (a block of three lines or fewer): a hold never leaves one word there alone. */
-  var lastWords=function(el){var tw2=document.createTreeWalker(el,NodeFilter.SHOW_TEXT),ys=[];for(var t=tw2.nextNode();t;t=tw2.nextNode()){var re=/\S+/g,m;while((m=re.exec(t.data))){if(!/[\p{L}\p{N}]/u.test(m[0]))continue;var r=document.createRange();r.setStart(t,m.index);r.setEnd(t,m.index+m[0].length);var rs=r.getClientRects();if(rs.length)ys.push((rs[rs.length-1].top+rs[rs.length-1].bottom)/2);}}
+  var lastWords=function(el){var tw2=document.createTreeWalker(el,NodeFilter.SHOW_TEXT),ys=[];for(var t=tw2.nextNode();t;t=tw2.nextNode()){var re=/\S+/g,m;while((m=re.exec(t.data))){if(!/[\p{L}\p{N}]/u.test(m[0]))continue;var r=a402Range();r.setStart(t,m.index);r.setEnd(t,m.index+m[0].length);var rs=r.getClientRects();if(rs.length)ys.push((rs[rs.length-1].top+rs[rs.length-1].bottom)/2);}}
     if(!ys.length)return 0;var y=Math.max.apply(null,ys),n=0;for(var k=0;k<ys.length;k++)if(Math.abs(ys[k]-y)<4)n++;return n;};
   /* The held word and the word after it sit on one line: a pair too wide for a line would split inside the second word. */
   var pair=function(x){var node=x[0],at=x[3],d=node.data,e=at+1;while(e<d.length&&!/[ \t\n\r]/.test(d.charAt(e)))e++;var st=at-1;while(st>0&&!/[ \t\n\r\u00A0]/.test(d.charAt(st-1)))st--;
-    var r=document.createRange();r.setStart(node,st);r.setEnd(node,e);var rs=r.getClientRects(),t=null;for(var k=0;k<rs.length;k++){if(!rs[k].height)continue;var m=(rs[k].top+rs[k].bottom)/2;if(t!==null&&Math.abs(m-t)>rs[k].height/2)return false;t=m;}return true;};
+    var r=a402Range();r.setStart(node,st);r.setEnd(node,e);var rs=r.getClientRects(),t=null;for(var k=0;k<rs.length;k++){if(!rs[k].height)continue;var m=(rs[k].top+rs[k].bottom)/2;if(t!==null&&Math.abs(m-t)>rs[k].height/2)return false;t=m;}return true;};
   return function(until){try{if(done||!RE)return false;if(!tw)tw=document.createTreeWalker(root&&root!==document?root:document.body,NodeFilter.SHOW_TEXT);
     for(var n=tw.nextNode();n;n=tw.nextNode()){var d=n.data;if(d.length<4||d.indexOf(' ')<0)continue;var pe=n.parentElement;if(!pe||pe.closest(SKIP))continue;
       RE.lastIndex=0;var m;while((m=RE.exec(d))){var sp=m.index+m[0].length-1;var a=mid(n,m.index,sp,true),b=mid(n,sp+1,sp+2,false);
@@ -388,22 +392,22 @@ var a402HoldPhrases=function(root){var tw=null,done=false,found=[],groups=null;
 var a402FixRags=function(root){var els=null,i=0;
   var BLOCK=/^(block|list-item|table-cell|table-caption|flow-root|inline-block)$/;
   var SKIP='pre,code,kbd,samp,script,style,textarea,select,option,svg,button,.btn,nav,[data-wrap="off"]';
-  var lines=function(el){var r=document.createRange();r.selectNodeContents(el);var rs=r.getClientRects(),L=[];
+  var lines=function(el){var r=a402Range();r.selectNodeContents(el);var rs=r.getClientRects(),L=[];
     for(var k=0;k<rs.length;k++){var x=rs[k];if(!x.width||!x.height)continue;var m=(x.top+x.bottom)/2,f=null;for(var q=0;q<L.length;q++)if(m>=L[q].t&&m<=L[q].b){f=L[q];break;}
       if(f){f.l=Math.min(f.l,x.left);f.r=Math.max(f.r,x.right);f.t=Math.min(f.t,x.top);f.b=Math.max(f.b,x.bottom);}else L.push({t:x.top,b:x.bottom,l:x.left,r:x.right});}
     L.sort(function(a,b){return a.t-b.t;});return L;};
   var tokens=function(el){var tw=document.createTreeWalker(el,NodeFilter.SHOW_TEXT),ns=[];for(var n=tw.nextNode();n;n=tw.nextNode()){if(!n.parentElement.closest(SKIP)||n.parentElement.closest('code,kbd,samp'))ns.push(n);}
     var out=[];for(var k=ns.length-1;k>=0&&out.length<12;k--){var d=ns[k].data,re=/[^\s]+/g,m,arr=[];while((m=re.exec(d)))arr.push(m);
       for(var z=arr.length-1;z>=0&&out.length<12;z--){if(!/[\p{L}\p{N}]/u.test(arr[z][0]))continue;out.push({n:ns[k],a:arr[z].index,e:arr[z].index+arr[z][0].length});}}return out;};
-  var top=function(t){var r=document.createRange();r.setStart(t.n,t.a);r.setEnd(t.n,t.e);var rs=r.getClientRects();for(var k=0;k<rs.length;k++)if(rs[k].height)return (rs[k].top+rs[k].bottom)/2;return 0;};
+  var top=function(t){var r=a402Range();r.setStart(t.n,t.a);r.setEnd(t.n,t.e);var rs=r.getClientRects();for(var k=0;k<rs.length;k++)if(rs[k].height)return (rs[k].top+rs[k].bottom)/2;return 0;};
   /* A cell keeps its box: a hold that moves a column's edge would reflow every other cell of the table. */
   var sameBox=function(el,r0){var r=el.getBoundingClientRect();return Math.abs(r.left-r0.left)<0.5&&Math.abs(r.width-r0.width)<0.5;};
   /* The held words sit on one line: a tail too wide for a line would be split inside a word instead. */
-  var whole=function(a,b){var r=document.createRange();r.setStart(a.n,a.a);r.setEnd(b.n,b.e);var rs=r.getClientRects(),t=null,one=true;for(var k=0;k<rs.length;k++){if(!rs[k].height)continue;var m=(rs[k].top+rs[k].bottom)/2;if(t!==null&&Math.abs(m-t)>rs[k].height/2){one=false;break;}t=m;}if(one)return true;
+  var whole=function(a,b){var r=a402Range();r.setStart(a.n,a.a);r.setEnd(b.n,b.e);var rs=r.getClientRects(),t=null,one=true;for(var k=0;k<rs.length;k++){if(!rs[k].height)continue;var m=(rs[k].top+rs[k].bottom)/2;if(t!==null&&Math.abs(m-t)>rs[k].height/2){one=false;break;}t=m;}if(one)return true;
     /* Across lines, every line may only end after a hyphen of a long name (a word of more than 24 characters may break
        there): any other break would be inside a word. */
     var el0=r.commonAncestorContainer;if(el0.nodeType===3)el0=el0.parentNode;var tw=document.createTreeWalker(el0,NodeFilter.SHOW_TEXT),on=false,prev=null,pc='';for(var n=tw.nextNode();n;n=tw.nextNode()){if(n===a.n)on=true;if(!on)continue;
-      var s0i=n===a.n?a.a:0,e0i=n===b.n?b.e:n.data.length;for(var i=s0i;i<e0i;i++){var c=n.data.charAt(i);if(/\s/.test(c)&&c!=='\u00A0'){pc=c;continue;}var q=document.createRange();q.setStart(n,i);q.setEnd(n,i+1);var x=q.getClientRects()[0];if(!x||!x.height){pc=c;continue;}var y=(x.top+x.bottom)/2;if(prev!==null&&Math.abs(y-prev)>x.height/2&&pc!=='-'&&pc!=='\u2013')return false;prev=y;pc=c;}
+      var s0i=n===a.n?a.a:0,e0i=n===b.n?b.e:n.data.length;for(var i=s0i;i<e0i;i++){var c=n.data.charAt(i);if(/\s/.test(c)&&c!=='\u00A0'){pc=c;continue;}var q=a402Range();q.setStart(n,i);q.setEnd(n,i+1);var x=q.getClientRects()[0];if(!x||!x.height){pc=c;continue;}var y=(x.top+x.bottom)/2;if(prev!==null&&Math.abs(y-prev)>x.height/2&&pc!=='-'&&pc!=='\u2013')return false;prev=y;pc=c;}
       if(n===b.n)break;}return true;};
   /* The last word is alone when its middle and the word before it are more than half an em apart: a superscript citation rides on its line.
      A sliver is read against 27% of the widest line, a margin over DESIGN.md's quarter: these line boxes hold a word's trailing space.
@@ -425,7 +429,7 @@ var a402FixRags=function(root){var els=null,i=0;
      label) evens its lines on purpose and is never read for it. */
   /* Every word's boxes, a word being a run of non-space text (a held space still parts two words). */
   var words=function(el){var B=[],tw=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);
-    for(var n=tw.nextNode();n;n=tw.nextNode()){var re=/\S+/g,m;while((m=re.exec(n.data))){var r=document.createRange();r.setStart(n,m.index);r.setEnd(n,m.index+m[0].length);
+    for(var n=tw.nextNode();n;n=tw.nextNode()){var re=/\S+/g,m;while((m=re.exec(n.data))){var r=a402Range();r.setStart(n,m.index);r.setEnd(n,m.index+m[0].length);
       var rs=r.getClientRects();for(var q=0;q<rs.length;q++)if(rs[q].width>0&&rs[q].height>0)B.push({t:rs[q].top,b:rs[q].bottom,l:rs[q].left,r:rs[q].right});}}return B;};
   /* The lines a balanced block's words fill when laid one after another (their own widths, the gaps the lines show, the
      median gap at a break): a balanced block may use as many lines as that and no more, so a hold there never adds one. */
