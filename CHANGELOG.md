@@ -17,8 +17,8 @@ Site:
 
 ### 2026-12-15 (Blog: paying in bitcoin over Lightning)
 Site:
-- On a server with all three Lightning wires on (`MPP_LIGHTNING`,
-  `X402_LNBTC` and `L402`), the blog has a post on paying in sats over
+- On a server with all three Lightning wires on (`MPP_LIGHTNING=on`,
+  `X402_LNBTC=on` and `L402=on`), the blog has a post on paying in sats over
   Lightning, with the price floor read from its setting; with any wire off it
   is not listed or served.
 
