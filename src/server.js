@@ -103,7 +103,7 @@ import { historyAwareRpc, solanaHistoryStatus } from "./solana-history-rpc.js";
 import { evmLogsStatus } from "./evm-logs-rpc.js";
 import { compositeGuardBlocked, compositeGuardRetryAfterSeconds, compositeGuardAlarmStatus, recordCompositeSpendFailure, OWN_GLOBAL_BOUND_SLUGS, recordCompositeSpendSuccess, isExpensiveCompositeSlug, isSpendGuardedSlug, spentBeforeAnswer, isLongRunningSlug, spendsBeforeSettlement, _compositeGuardState, compositeUsageSnapshot, withCompositeContext } from "./composite-spend-guard.js";
 import { gatewaySettleBreakerCheck, gatewaySettleFailuresStatus, setGatewaySettleBreakerSalesLedger, gatewaySettleFirstPlan, noteSettleFirst, setUnsettledRunListener, setSettleFirstRouteReader } from "./gateway-settle-breaker.js";
-import { armSettleFirst, disarmSettleFirst, settleFirstStarted, markSettledFirst, settledFirstOf, setSettleFirstAmbient, setPaidBeforeRunAmbient, scopePaidBeforeRun, markFinalBeforeHandler, settleFirstRefusal, isSettleFirstRefusal, settleFirstRefusalOf, settleFirstFailedNote, markExactRequired, exactRequiredOf, settledFirstResendOf, markSettledFirstResend, isSettleFirstFailedRefund, SETTLE_FIRST_RESEND_HOLD, resendSpentBody } from "./settle-first.js";
+import { armSettleFirst, disarmSettleFirst, settleFirstStarted, markSettledFirst, settledFirstOf, setSettleFirstAmbient, setPaidBeforeRunAmbient, scopePaidBeforeRun, markFinalBeforeHandler, settleFirstRefusal, isSettleFirstRefusal, settleFirstRefusalOf, settleFirstFailedNote, markExactRequired, exactRequiredOf, settledFirstResendOf, markSettledFirstResend, markResendEnded, resendEndedOf, isSettleFirstFailedRefund, SETTLE_FIRST_RESEND_HOLD, resendSpentBody } from "./settle-first.js";
 import { RETRY_SAME_PAYMENT } from "./payment-reject.js";
 import { admitServedFirst, noteUnsettledRunCost, runUpstreamUsdOf, bindRunScope } from "./settle-first-meter.js";
 import { installSettledFirstBody } from "./settle-first-body.js";
@@ -137,7 +137,7 @@ import { stellarFacilitatorStatus } from "./stellar-facilitator-status.js";
 import { backfillBrokenPackRefunds, backfillNamedSales } from "./refund-backfill.js";
 import { mppFallbackStatus } from "./mpp-fallback.js";
 import { applyMeteredSettlement, meteredUsdOf } from "./gateway-meter.js";
-import { streamCapCutOwedUsd, streamCapCutNote } from "./stream-cap-cut.js";
+import { streamCapCutOwedUsd, streamCapCutNote, oweUndeliveredOnServedVoid } from "./stream-cap-cut.js";
 import { batchSettlementStatus, isBatchSettlementRequest, hungUpBatchCall, batchOfferPublic, BATCH_WIRE } from "./batch-settlement.js";
 import { handlerInputOf, preValidateInput, withIgnoredParams } from "./handler-input.js";
 import { configureHowToCall, howToCall402Field, howToCallField } from "./how-to-call.js";
@@ -1262,7 +1262,7 @@ import { svmBuyerConfigured, svmBuyerStatus, SOLANA_NETWORK_LABELS } from "./sol
 import { payTempo, tempoBuyerConfigured, tempoBuyerStatus, tempoRpc } from "./tempo-buyer.js";
 import { withCallerInputErrors, readableAsText } from "./caller-input-errors.js";
 import { withPaidAnswerContract, paidAnswerContractField } from "./paid-answer-contract.js";
-import { isChargeableAnswer } from "./chargeable-answer.js";
+import { isChargeableAnswer, isBookedAnswer } from "./chargeable-answer.js";
 import { catalogFingerprintsDocument, CATALOG_FINGERPRINTS_PATH } from "./mcp-fingerprints.js";
 import { buildCatalogChanges, catalogChangesAnswer, parseCatalogChangesQuery, CATALOG_CHANGES_PATH } from "./catalog-changes.js";
 import { createSpendStatement, SPEND_STATEMENT_PATH, STATEMENT_WALLET_HEADER, STATEMENT_PROOF_HEADER } from "./spend-statement.js";
@@ -12234,6 +12234,9 @@ async function settledFirstResend(req, credit) {
     const done = served
       ? renoteVoidRefund(credit.tx, held, `${note}; ${RESEND_SERVED_NOTE}`)
       : reopenHeldClaim(credit.tx, { held, httpStatus: info?.via === "undelivered" ? 499 : (res.statusCode >= 400 ? res.statusCode : 502), note });
+    // A booking that reads this row after the answer (the undelivered part of
+    // a stream our own limit cut) waits for this note change.
+    markResendEnded(req, done);
     Promise.resolve(done).then((ok) => {
       if (!ok) console.warn(`[settle-first] resend of a settled-first payment ended (${served ? "served" : `http ${res.statusCode}`}) and its debt note did not change (tx=${String(credit.tx).slice(0, 12)})`);
     }, () => {});
@@ -12987,7 +12990,9 @@ app.use((req, res, next) => {
           if (String(req.originalUrl || req.url || "").split("?")[0].startsWith("/v1/metered/")) QUOTE_TRUST.creditMetered(trustKey);
         } catch { /* trust is a convenience, never a reason to fail */ }
       }
-      if (res.statusCode === 200) {
+      // The sale booking reads a final 200 (isBookedAnswer), the one answer an
+      // MPP session hold is kept on (src/chargeable-answer.js).
+      if (isBookedAnswer(res.statusCode)) {
         const powAccepted = res.getHeader("X-Pow-Accepted") === "true";
         const trialAccepted = res.getHeader("X-Trial-Accepted") === "true";
         // The status Worker's paid-call (statusProbePow, set by the PoW gate
@@ -13115,20 +13120,39 @@ app.use((req, res, next) => {
           // on a rail whose amount was fixed before the run: the part it did
           // not deliver is owed back, one row a settlement. Credits, upto and
           // channel calls already took only the delivered usage. Booked after
-          // the push claim's void, which would otherwise void it too; a push
-          // transfer that already holds a row (the served claim's) is owed on
-          // that row instead (undeliveredPart), since evidence is unique.
+          // the served claim's note change (a push claim's void, a
+          // settle-first resend's served note), which would otherwise void it
+          // too; a settlement that already holds a row a served claim voided
+          // (a push transfer claimed on a retry, a settle-first payment's
+          // resend served under its credit) is owed on that row instead
+          // (undeliveredPart, oweUndeliveredOnServedVoid), since evidence is
+          // unique: one owed part, never a second.
           const capOwedUsd = rail === "usdc" && !mppSessionCallOf(req) ? streamCapCutOwedUsd(req, priceUsd) : 0;
           if (capOwedUsd > 0) {
             const capNote = streamCapCutNote(req);
             const already = () => console.warn(`[stream-cap-cut] ${def.slug}: the undelivered part ($${capOwedUsd}) was already on the books for this settlement`);
-            void Promise.resolve(pushServed).catch(() => false).then(() => whenVerdict(recordRefundOwed({
+            // A resend of a payment settled first carries that settlement's
+            // receipt (settledFirstResend), so its row is the held debt's.
+            const resend = settledFirstResendOf(req);
+            const sameTx = (a, b) => typeof a === "string" && typeof b === "string" && a !== "" && (a === b || (/^0x[0-9a-f]+$/i.test(a) && a.toLowerCase() === b.toLowerCase()));
+            const resendTx = resend && sameTx(resend.tx, settleTx) ? resend.tx : null;
+            void Promise.resolve(pushServed ?? (resendTx ? resendEndedOf(req) : null)).catch(() => false).then(() => whenVerdict(recordRefundOwed({
               slug: def.slug, network, payer, priceUsd: capOwedUsd, tx: settleTx, httpStatus: 200, synthetic,
               wire: wireFor(), requestId: req.debtKey, note: capNote,
             }), (created) => {
               if (created) return;
-              if (!req.tempoSettled || !tempoPushHashOf(req)) return already();
-              void Promise.resolve(tempoPushDebts?.undeliveredPart(req, { priceUsd: capOwedUsd, note: capNote })).catch(() => false).then((owed) => { if (owed !== true) already(); });
+              if (req.tempoSettled && tempoPushHashOf(req)) {
+                void Promise.resolve(tempoPushDebts?.undeliveredPart(req, { priceUsd: capOwedUsd, note: capNote })).catch(() => false).then((owed) => { if (owed !== true) already(); });
+                return;
+              }
+              if (!resendTx) return already();
+              // The served note first (the resend's end renoted the hold),
+              // else the hold itself (a renote that did not land): the run
+              // was served either way, so its undelivered part is owed.
+              void oweUndeliveredOnServedVoid(owePartOfVoid, resendTx, {
+                fromNotes: [`${resend.note}; ${RESEND_SERVED_NOTE}`, resend.held],
+                priceUsd: capOwedUsd, note: capNote,
+              }).catch(() => false).then((owed) => { if (owed !== true) already(); });
             }));
           }
         });

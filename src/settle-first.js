@@ -337,6 +337,21 @@ export function markSettledFirstResend(req, info) {
 export function settledFirstResendOf(req) {
   return req && typeof req === "object" && Object.hasOwn(req, RESEND) ? req[RESEND] : null;
 }
+// What a resend's response end did to its held debt (server.js
+// settledFirstResend: the served renote, or the reopen), so a booking that
+// reads the row after it (a stream our own limit cut: the undelivered part)
+// waits for it. A promise of the note change's verdict.
+const RESEND_ENDED = new WeakMap();
+/** Record the promise of a resend's end-of-response note change. */
+export function markResendEnded(req, done) {
+  if (!req || typeof req !== "object") return false;
+  RESEND_ENDED.set(req, Promise.resolve(done).then((v) => v === true, () => false));
+  return true;
+}
+/** The promise markResendEnded recorded for this request, or null. */
+export function resendEndedOf(req) {
+  return req && typeof req === "object" ? RESEND_ENDED.get(req) ?? null : null;
+}
 /** The note a debt's hold carries while the same payment's resend runs
  *  (after the row's own note and before the attempt mark). */
 export const SETTLE_FIRST_RESEND_HOLD = "resend of the same payment: running";

@@ -606,7 +606,7 @@ const hangUp = (url, { method = "GET", headers = {}, body = null, abortAfterMs =
     ok(regs.every((r) => /^passingHook\(HOOK_NAMES\.[A-Za-z]+, /.test(r)), `nothing that can abort or skip a settle registers an onBeforeSettle between the mark hook and the timing hook (only passingHook notes: ${regs.length})`);
     ok(/registerClientGoneSettleHook\(server\);\s*\n\s*registerInflightCoverSettleHook\(server\);\s*\n(\s*\/\/[^\n]*\n)*\s*registerFirstCallAllowanceSettleHook\(server\);\s*\n(\s*\/\/[^\n]*\n)*\s*registerSettlementClaimHooks\(server\);/.test(payments), "the client-gone hook, the allowance skip and the authorization claim keep their order");
   }
-  for (const [name, src, call] of [["mpp-tempo", tempo, "markSettleSent(req);\n        if (earlyConfirm) {"], ["mpp-stripe", stripeGate, "markSettleSent(req);\n      const b = await settle(auth);"]]) {
+  for (const [name, src, call] of [["mpp-tempo", tempo, "markSettleSent(req);\n        if (earlyConfirm) {"], ["mpp-stripe", stripeGate, "markSettleSent(req);\n      const b = await settle(auth, lowered ? { amountCents: captureCents } : undefined);"]]) {
     const check = src.indexOf("if (chargeCancelledForClientGone(req)) {");
     ok(check > 0 && src.indexOf(call) > check && src.indexOf(call) - check < 2200, `${name}: the charge is marked sent right before the ${name === "mpp-tempo" ? "broadcast" : "capture"}, after the cancelled-charge check`);
   }
@@ -624,7 +624,7 @@ const hangUp = (url, { method = "GET", headers = {}, body = null, abortAfterMs =
   // path, after direct mode's last party screen)
   // path) come after the check; the push-credential finalize earlier in the
   // file runs before any handler and is covered by the tempoSettled rule.
-  for (const [name, src, calls] of [["mpp-tempo", tempo, ["Promise.resolve(broadcast(auth))", "b = await broadcast(auth);"]], ["mpp-stripe", stripeGate, ["const b = await settle(auth);"]]]) {
+  for (const [name, src, calls] of [["mpp-tempo", tempo, ["Promise.resolve(broadcast(auth))", "b = await broadcast(auth);"]], ["mpp-stripe", stripeGate, ["const b = await settle(auth, lowered ? { amountCents: captureCents } : undefined);"]]]) {
     const check = src.indexOf("if (chargeCancelledForClientGone(req)) {");
     ok(check > 0 && calls.every((c) => src.indexOf(c) > check && src.indexOf(c) - check < 3600), `${name}: the cancelled-charge check precedes the ${name === "mpp-tempo" ? "broadcast" : "capture"}`);
   }

@@ -61,7 +61,7 @@ LLC: credit the entity, never a personal name.
   `OFFER_PQ_SIGNING_KEY`; `.claude/rules/payments.md`).
 - `src/mpp-sessions.js`, `src/mpp-session-store.js`: MPP session payments (`tempo` `session`: a
   deposit in a channel, a signed voucher per call, settled in aggregate; off unless
-  `TEMPO_SESSION_OPERATOR_KEY`; a call is held before the route and kept only on a final success, the answers x402 settles (`src/chargeable-answer.js`);
+  `TEMPO_SESSION_OPERATOR_KEY`; a call is held before the route and kept only on a final 200, the answer the sale booking books (`isBookedAnswer`, `src/chargeable-answer.js`);
   `.claude/rules/payments.md`).
 - `src/credits.js`: prepaid card credits (hold at authorize, debit on a final success, the answers x402 settles: `src/chargeable-answer.js`).
 - `src/credits-coverage.js`: what a credits pack covers, the /credits picker and a balance as calls left,
@@ -780,7 +780,9 @@ and uncharged, an EVM authorization signed too short for a route's measured run;
 The floor never exceeds a stock client's window less a minute, so a standard client passes on every route.
 `LLM_STREAM_MAX_MS` (`src/tools/llm-gateway-kit.js`; default 180000, a value can only lower it) is a streamed model answer's
 overall limit; a stream it cuts ends with a `stream_time_limit` frame and is charged only for what it delivered
-(`src/stream-cap-cut.js`: credits and upto take the delivered usage, any other rail books the rest owed).
+(`src/stream-cap-cut.js`: the delivered usage is the usage frame's cost, else the prompt plus the delivered answer text at the
+cost table's rate, `deliveredUsageEstimateUsd`; credits, upto and a card capture take it, a card at least its minimum; any other
+rail books the rest owed, on the held row of a settle-first resend too; with neither figure the call is charged as signed, never zero).
 `SPONSORED_LISTINGS=on` (`src/sponsored-switch.js`) turns sponsored listings on; unset, no surface adds an ad row and no
 copy mentions ads; `SPONSORED_LISTINGS_FILE` (unset = memory) holds the campaign document on a build with no state database.
 `SPONSORED_ADDRESS_DAILY_MAX` (default 3; `src/sponsored-listing.js`) is how many sponsored first calls one client address takes
