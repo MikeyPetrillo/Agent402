@@ -94,6 +94,8 @@ t node scripts/test-upstream-cap-refusals.js
 t node scripts/test-audit-report-paid.js
 # A streamed chat, Messages or Responses answer that ends with no answer (all reasoning) is a 502 before any byte and is never settled on any wire; one with content is relayed byte for byte and settled once; a hold commits at the CDN window tail (boots a paid server - offline)
 t node scripts/test-stream-empty-answer.js
+# A committed stream our own time limit cuts is never charged for what it did not deliver: credits debit the delivered usage or nothing, upto settles the delivered usage, and every fixed-amount wire books the undelivered part owed once, settled first too; a normal end and a buyer who leaves are unchanged (boots a paid server - offline)
+t node scripts/test-stream-cap-cut.js
 # A card or Tempo challenge must outlive the run it pays for, and the breaker keys an address by its IPv6 /64 (boots a paid server - offline)
 t node scripts/test-challenge-life.js
 # Golden trajectories: 56 fixed route-execute tasks through the real paid server, resolver and payer against a stub seller ecosystem, each graded step by step (candidates, order

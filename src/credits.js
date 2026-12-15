@@ -44,6 +44,7 @@
 import { maxOf } from "./spread-safe.js";
 import { dataRoot } from "./data-root.js";
 import { chargeWaived } from "./charge-waiver.js";
+import { streamCapCutTakesNothing } from "./stream-cap-cut.js";
 import { existsSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import { ensurePrivateDir, privateReadFile, privateWriteAtomic } from "./private-file.js";
 import { join, basename } from "node:path";
@@ -559,7 +560,10 @@ function servedWithoutRun(req, res) {
   return req?.gatewayCacheHit === true
     || String(res.getHeader?.("X-Idempotent-Replay") || "").toLowerCase() === "true"
     // A sponsored first call (src/charge-waiver.js): the hold goes back.
-    || chargeWaived(req);
+    || chargeWaived(req)
+    // A stream our own time limit cut with no usage reported
+    // (src/stream-cap-cut.js): what it did not deliver is never debited.
+    || streamCapCutTakesNothing(req);
 }
 
 export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLowBalance = null, onReceipt = null, onNewKey = null, onSpendLimit = null, onTaxVerified = null, tagSecret = null, recordSanctions = recordSanctionsEvent, heldRefusalRefs = () => sanctionsEventPaymentRefs({ kind: "blocked-payment", via: HELD_REFUSAL_VIA }), now = () => Date.now(), log = console.log }) {
