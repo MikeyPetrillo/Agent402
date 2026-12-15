@@ -122,6 +122,14 @@ const ENTRIES = [
   },
   {
     date: "2026-12-14",
+    title: "Lightning price in the API document",
+    shownWhen: lightningAnyEnabled,
+    items: [
+      "API: On a server with Lightning payments on, `/openapi.json` states each route's Lightning offer with `amount: null` and the route's dollar price in `amountUsd`, and names the method in the route's `protocols`: the 402's invoice is that price in whole sats at the BTC/USD rate when it is issued, rounded up. The offer used to read the dollar price as whole sats, `\"0\"` on most routes.",
+    ],
+  },
+  {
+    date: "2026-12-14",
     title: "Refused payments say why; the router tries the next seller",
     items: [
       "API: A Solana payment refused before any facilitator is asked, because its transaction names a fee payer this server does not offer, now answers with `reason: fee_payer_not_offered`, `retry: rebuild-payment` and a sentence saying nothing was charged, instead of reading as a payment that matched no requirement.",

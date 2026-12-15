@@ -41,6 +41,15 @@ Payments:
   was over it a short while ago is refused before the buyer signs, with nothing
   run and no payment read.
 
+### 2026-12-14 (Lightning price in the API document; on a server with Lightning payments on)
+API:
+- On a server with Lightning payments on, `/openapi.json` states each route's
+  Lightning offer with `amount: null` and the route's dollar price in
+  `amountUsd`, and names the method in the route's `protocols`: the 402's
+  invoice is that price in whole sats at the BTC/USD rate when it is issued,
+  rounded up. The offer used to read the dollar price as whole sats, `"0"` on
+  most routes.
+
 ### 2026-12-14 (Refused payments say why; the router tries the next seller)
 API:
 - A Solana payment refused before any facilitator is asked, because its
