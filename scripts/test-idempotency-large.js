@@ -17,11 +17,11 @@
 // Offline: port 0, temp directories, no network.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import express from "express";
-import { mkdtempSync, readdirSync, statSync, existsSync } from "node:fs";
+import { mkdtempSync, readdirSync, statSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { withLargeAnswers, LARGE_REF, isLargeBusy, LARGE_ANSWER_DIR_NAME } from "../src/idempotency-large.js";
+import { withLargeAnswers, LARGE_REF, isLargeBusy, LARGE_ANSWER_DIR_NAME, largeAnswerCounts } from "../src/idempotency-large.js";
 import { createLocalIdempotencyStore } from "../src/idempotency-store.js";
 import { createIdempotency } from "../src/idempotency.js";
 import { IDEM_INLINE_MAX_BYTES, IDEM_MAX_BODY_BYTES, IDEM_MAX_BODY_LABEL } from "../src/idempotency-limits.js";
@@ -73,6 +73,11 @@ const tmp = (label) => mkdtempSync(join(tmpdir(), `test-idem-large-${label}-`));
   await s.set("k-d2", answerOf(3, "e"), sizeOf(answerOf(3, "e")));
   ok(await s.get("k-big") === null && (await s.get("k-d1"))?.tag === "d" && (await s.get("k-d2"))?.tag === "e", "past the disk bound the soonest to expire gives way");
   ok(s.largeAnswers().diskBytes <= 7 * MiB, `the files stay under the disk bound (${s.largeAnswers().diskBytes} bytes)`);
+  // The operator's perf view reads these counts (largeAnswerCounts, /__operator/perf.json).
+  const seen = largeAnswerCounts();
+  ok(seen && seen.kept === s.largeAnswers().kept && seen.kept >= 3 && seen.diskBytes === s.largeAnswers().diskBytes && "missing" in seen && "refusedDisk" in seen && "busy" in seen, `the operator view reads this store's counts (${JSON.stringify(seen && { kept: seen.kept, missing: seen.missing })})`);
+  const ops = readFileSync(new URL("../src/server/operator-ops.js", import.meta.url), "utf8");
+  ok(/largeAnswers: largeAnswerCounts\(\)/.test(ops.slice(ops.indexOf('app.get("/__operator/perf.json"'))), "the perf view carries largeAnswers");
 
   // Expiry: past its life it reads nothing, and the sweep takes the file.
   clock += 61_000;
