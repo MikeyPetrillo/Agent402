@@ -955,7 +955,14 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   is booked owed under `mpp-session-credit:<uuid>`. Settlement submits the largest accepted voucher
   at or below `spent`, so a hold given back is never collected. A hang-up before the first byte
   takes a forgiveness ticket like an x402 channel call (`mppSessionHungUp`): credited on a granted,
-  abandoned ticket, else booked owed under `mpp-session-hangup:<uuid>`. A buyer already gone
+  abandoned ticket, else booked owed under `mpp-session-hangup:<uuid>`. A credit attempt has four
+  outcomes (credited, declined, capacity, unknown) and one helper, `decideHold`, decides the hold
+  from it on every path (the suite's source guard holds every hold removal to it): a refusal
+  (declined, or capacity: the channel's 1,024 credit markers are full) is booked once under
+  `mpp-session-credit:<uuid>` (a `booking` claim, the row, then `booked`; a `served` mark for a 200)
+  and only then leaves; unknown books nothing and stays for the sweep. Capacity is never retried and
+  is no store fault; a content call on a channel at 896 live markers is refused before acceptance like
+  an over-limit session. A buyer already gone
   before the route starts gets the hold back with no ticket (`releaseMppSessionCall`: nothing ran).
   An answer the idempotency store served again (`X-Idempotent-Replay`) gives its hold back too. A
   session refusal's charge statement is the shared `NOT_CHARGED` sentence, never typed words
@@ -986,7 +993,9 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   refuses the buyer: the credential is set aside, the request goes on unpaid, and its 402 carries
   every other offer with the session one left out and the reason as problem+json. The sweep
   (`runMppSessionSweep`, one holder by lease, every `MPP_SESSION_SWEEP_SECONDS` 120, at most 300:
-  a payer's close request matures after 900 s) runs mppx's `superviseCloses`: a close request is
+  a payer's close request matures after 900 s) runs mppx's `superviseCloses` first, then walks the
+  holds and acceptance records in id-ordered pages on a time budget (half the interval), resuming
+  where it stopped; a record's hold is read per record, never from a list snapshot. A close request is
   answered with a payee close that captures spend and returns the rest, open channels settle at
   `MPP_SESSION_SETTLE_MIN_USD` (0.25) or after `MPP_SESSION_SETTLE_INTERVAL_SECONDS` (600), ended
   channels leave the open list, and a deposit that left before its spend was captured is logged
