@@ -1117,8 +1117,8 @@ export function llmsTxt(baseUrl, catalog) {
   }).filter(Boolean);
   const identity = `## Identity and receiving wallet
 - Receiving wallet: agent402.base.eth on Base, verifiable on Basescan. Every stablecoin call settles to the payTo its 402 names.
-- Identity-bound tools (${identityBoundListOf(catalog)}): keyed on the signed EVM payer; EVM exact only, never on the Tempo or credits gates.
-- Replays: a signed payment re-sent (same nonce, route and body) inside the replay window (answers up to ${IDEM_MAX_BODY_LABEL}) gets its first answer and is not settled again (except identity-bound, lasting-effect and streamed calls).` + (sanctionsGeoBlockEnabled() ? "\n- Regions: a request from a region this service does not serve, or a paid one whose region cannot be read, is answered `451` (`unavailable_in_region`, `location_unreadable`); nothing is charged and no push transfer is claimed." : "");
+- Identity-bound tools (${identityBoundListOf(catalog)}): keyed on the signed EVM payer; EVM exact only, never on Tempo or credits.
+- Replays: a signed payment re-sent (same nonce, route and body) inside the replay window (answers up to ${IDEM_MAX_BODY_LABEL}) gets its first answer and is not settled again (except identity-bound, lasting-effect and streamed calls).` + (sanctionsGeoBlockEnabled() ? "\n- Regions: a request from a region this service does not serve is answered `451` (reason `unavailable_in_region`), as is a paid one whose region cannot be read (`location_unreadable`); nothing is charged, no push transfer claimed." : "");
 
   // The llms.txt order (the llms.txt spec: title, summary blockquote, then
   // plain paragraphs before the first H2): the base URL and the full-text
