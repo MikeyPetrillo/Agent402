@@ -41,9 +41,10 @@ Reports:
 ### 2026-12-15 (Page speed)
 Site:
 - On a server that sets `CF_WEB_ANALYTICS_TOKEN`, pages load the CDN's
-  cookieless page-speed beacon for visitors outside the EU, the EEA, the UK and
-  Switzerland, never on a private-link page, and /privacy describes it. Unset,
-  no page loads it and no page's content security policy names its hosts.
+  cookieless page-speed beacon for visitors outside the EU, the EEA, the UK
+  and Switzerland, never on a private-link page; /privacy describes it, and
+  /trust and /dpa list it among the sub-processors. Unset, no page loads it
+  and no page's content security policy names its hosts.
 
 ### 2026-12-15 (Reply watch keeps less)
 Operations:
