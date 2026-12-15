@@ -162,6 +162,17 @@ const STUB = `http://127.0.0.1:${upstream.address().port}`;
       ok(r.status === 503 && r.headers.get(H) === "502", `speech whose upstream fails, through the CDN: 503 with ${ORIGINAL_STATUS_HEADER} 502 (${r.status})`);
       ok(!/<html/i.test(r.text) && (r.text === "" || (r.json?.originalStatus === 502 && typeof r.json?.error === "string")), `and its body is ours (JSON with originalStatus), never a page (${r.type}: ${r.text.slice(0, 160)})`);
     }
+    // Route-and-execute (12-15 listing pass: a route-execute-pro 502 reached
+    // the buyer as the CDN's own page): its routed tool fails upstream, the
+    // answer is our non-empty JSON failure body, and through the CDN it is
+    // that body as a 503 with originalStatus 502.
+    {
+      const task = { task: "ask a language model a question", params: { question: "SCN=page what is two plus two, in a sentence?" } };
+      const direct = await post("/api/route/execute-pro", task);
+      ok(direct.status === 502 && /application\/json/.test(direct.type) && direct.text.length > 0 && typeof direct.json?.error === "string" && direct.json?.tool === "route-execute-pro" && direct.headers.get(H) === null, `route-execute-pro whose routed tool fails, direct: 502 with our non-empty JSON body (${direct.status} ${direct.text.slice(0, 120)})`);
+      const r = await post("/api/route/execute-pro", task, CDN);
+      ok(r.status === 503 && r.headers.get(H) === "502" && r.json?.originalStatus === 502 && r.json?.error === direct.json?.error && r.json?.errorCode === direct.json?.errorCode, `...through the CDN: 503, the same JSON body plus originalStatus 502 (${r.status} ${r.text.slice(0, 120)})`);
+    }
     // /mcp answers JSON-RPC: a list call is a 200 either way.
     const mcp = await post("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }, { ...CDN, accept: "application/json, text/event-stream" });
     ok(mcp.status === 200 && mcp.headers.get(H) === null, `/mcp tools/list through the CDN: 200, unchanged (${mcp.status})`);
