@@ -379,12 +379,12 @@ export const BLOG_POSTS = [
     // is the live Lightning setting (src/lightning-config.js), never typed. The
     // signed-receipt clause reads receiptsServed() (src/receipt-signing.js).
     shownWhen: () => mppLightningEnabled() && x402LnbtcEnabled() && l402Enabled(),
-    get metaDescription() { return `Our own tools priced ${usdText(lightningMinPriceUsd())} or more now take bitcoin in sats over Lightning, on three wires: MPP's lightning method, x402 exact on lnbtc, and L402.`; },
+    get metaDescription() { return `Most of our own tools priced ${usdText(lightningMinPriceUsd())} or more now take bitcoin in sats over Lightning, on three wires: MPP's lightning method, x402 exact on lnbtc, and L402.`; },
     date: "2026-12-15",
     title: "Pay in bitcoin over Lightning",
-    get excerpt() { return `Our own tools priced ${usdText(lightningMinPriceUsd())} or more now take bitcoin in sats over Lightning, on three wires: MPP's lightning method, x402 exact on lnbtc, and L402. You pay before the tool runs; a run that fails is recorded as owed and repaid in sats when you claim it.`; },
+    get excerpt() { return `Most of our own tools priced ${usdText(lightningMinPriceUsd())} or more now take bitcoin in sats over Lightning, on three wires: MPP's lightning method, x402 exact on lnbtc, and L402. You pay before the tool runs; a run that fails is recorded as owed and repaid in sats when you claim it.`; },
     get body() {
-      return `<p>Our own tools priced ${esc(usdText(lightningMinPriceUsd()))} or more now take bitcoin in sats over Lightning, on three wires: MPP's <code>lightning</code> method, x402 <code>exact</code> on <code>lnbtc</code>, and L402. You pay before the tool runs; a run that fails is recorded as owed and repaid in sats when you claim it.</p>
+      return `<p>Most of our own tools priced ${esc(usdText(lightningMinPriceUsd()))} or more now take bitcoin in sats over Lightning, on three wires: MPP's <code>lightning</code> method, x402 <code>exact</code> on <code>lnbtc</code>, and L402. You pay before the tool runs; a run that fails is recorded as owed and repaid in sats when you claim it.</p>
 
 <p>What you need: a Lightning wallet your client can pay invoices from. The 402 carries the invoice; your client pays it and sends the request again with the proof.</p>
 

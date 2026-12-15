@@ -129,7 +129,7 @@ async function servedLikeUnknown(url, slug) {
     const r = await fetch(`${srv.url}/blog/${LIGHTNING}`);
     const html = await r.text();
     const t = text(html);
-    ok(r.status === 200 && t.includes("Our own tools priced $0.007 or more now take bitcoin in sats over Lightning") && !t.includes("$0.005"), "all on: the post's floor is the LIGHTNING_MIN_PRICE_USD setting, not a typed price");
+    ok(r.status === 200 && t.includes("Most of our own tools priced $0.007 or more now take bitcoin in sats over Lightning") && !t.includes("$0.005"), "all on: the post's floor is the LIGHTNING_MIN_PRICE_USD setting, not a typed price");
     ok(html.includes('href="/lightning"'), "all on: /lightning is a link");
     ok(!t.includes("signed receipt"), "all on, FREE_MODE (no receipt signer mounted): the served post carries no signed-receipt clause");
   } finally { await srv.stop(); }
