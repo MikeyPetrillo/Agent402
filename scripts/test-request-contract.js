@@ -348,11 +348,12 @@ for (const kw of ["$ref", "allOf", "oneOf", "not"]) {
   // LOOKUP_OFF_CPU_MS (12 ms), and the two together under LOOKUP_BLOCK_MS
   // (25 ms), the time the loop is blocked either way. Read from what the
   // lookup takes: here 4 to 10 ms of CPU first and 1.4 to 2.8 ms warm, with
-  // under 1 ms asleep; a loaded CI runner read the first lookup at 21.0 ms on
-  // the ours clock, CPU and sleep together (about 13 ms of CPU by that
-  // runner's warm reading of 4.0 ms, so about 8 ms asleep), which passes all
-  // three, while a 16 ms blocking wait, or 12 ms of CPU and a 14 ms wait,
-  // added to a lookup fails.
+  // under 1 ms asleep; a CI runner read it at 10.9 ms of CPU and 0.1 ms
+  // asleep first, 3.0 ms warm (6.7 ms first after a warm start), and once at
+  // 21.0 ms on the ours clock, CPU and sleep together (about 13 ms of CPU by
+  // that run's warm 4.0 ms, so about 8 ms asleep): each passes all three,
+  // while a 16 ms blocking wait, or 12 ms of CPU and a 14 ms wait, added to a
+  // lookup fails.
   const LOOKUP_OFF_CPU_MS = 12, LOOKUP_BLOCK_MS = 25;
   const under = (r) => r.hold < TURN_HOLD_MS && r.offCpu < LOOKUP_OFF_CPU_MS && r.hold + r.offCpu < LOOKUP_BLOCK_MS;
   const boundsText = `under ${TURN_HOLD_MS} ms of CPU, ${LOOKUP_OFF_CPU_MS} ms asleep and ${LOOKUP_BLOCK_MS} ms in all`;
