@@ -129,8 +129,9 @@ function pgList(collection) {
       const r = await stateQuery(`SELECT id, body FROM ${T()} WHERE collection = $1 AND id = $2`, [collection, checkKey(id)]);
       return r.rows[0] ? { ...(r.rows[0].body || {}), channelId: r.rows[0].id, id: r.rows[0].id } : null;
     },
-    async list({ limit = 5000 } = {}) {
-      const r = await stateQuery(`SELECT id, body FROM ${T()} WHERE collection = $1 ORDER BY id LIMIT $2`, [collection, limit]);
+    // In id order, `limit` at a time, from past `after` (a page walk).
+    async list({ limit = 5000, after = "" } = {}) {
+      const r = await stateQuery(`SELECT id, body FROM ${T()} WHERE collection = $1 AND id > $3 ORDER BY id LIMIT $2`, [collection, limit, String(after || "")]);
       return r.rows.map((x) => ({ ...(x.body || {}), channelId: x.id, id: x.id }));
     },
     // One row's note read and changed in one transaction under the row's lock.
@@ -231,9 +232,11 @@ function redisStore({ getClient = getSharedRedisClient, prefix = SESSION_REDIS_P
       try { meta = JSON.parse(raw) || {}; } catch { meta = {}; }
       return { ...meta, channelId: id, id };
     },
-    async list({ limit = 5000 } = {}) {
+    // In id order, `limit` at a time, from past `after` (a page walk).
+    async list({ limit = 5000, after = "" } = {}) {
       const all = await (await redis()).hGetAll(name);
-      return Object.entries(all || {}).slice(0, limit).map(([id, raw]) => {
+      const from = String(after || "");
+      return Object.entries(all || {}).filter(([id]) => id > from).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)).slice(0, limit).map(([id, raw]) => {
         let meta = {};
         try { meta = JSON.parse(raw) || {}; } catch { meta = {}; }
         return { ...meta, channelId: id, id };
@@ -303,7 +306,11 @@ function memoryStore() {
       async add(id, meta) { if (!m.has(checkKey(id))) m.set(id, { ...(meta || {}) }); },
       async remove(id) { m.delete(id); },
       async get(id) { return m.has(id) ? { ...m.get(id), channelId: id, id } : null; },
-      async list({ limit = 5000 } = {}) { return [...m].slice(0, limit).map(([id, meta]) => ({ ...meta, channelId: id, id })); },
+      // In id order, `limit` at a time, from past `after` (a page walk).
+      async list({ limit = 5000, after = "" } = {}) {
+        const from = String(after || "");
+        return [...m].filter(([id]) => id > from).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)).slice(0, limit).map(([id, meta]) => ({ ...meta, channelId: id, id }));
+      },
       // One process: the read and the change happen in one turn.
       async update(id, fn) {
         const key = checkKey(id);
