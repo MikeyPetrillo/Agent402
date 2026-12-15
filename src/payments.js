@@ -1541,14 +1541,18 @@ export function x402ServiceNames(rawNames) {
 /**
  * The serviceName of each catalog item, as the payment middleware lists it:
  * the whole catalog's names settled once (x402ServiceNames), the host name
- * for an item with no name.
+ * for an item with no name, and a slug's Bazaar title (BAZAAR_SERVICE_NAMES)
+ * over either. Settling still reads every catalog name, so a sibling of a
+ * retitled tool keeps the serviceName it had.
  */
 export function catalogServiceNameFor(catalog) {
   const catalogServiceNames = x402ServiceNames(Object.values(catalog || {}).map((i) => i?.name));
   return (item) =>
-    (typeof item?.name === "string" && item.name.trim())
-      ? (catalogServiceNames.get(item.name) ?? x402ServiceName(item.name))
-      : "Agent402.tools";
+    (typeof item?.slug === "string" && Object.hasOwn(BAZAAR_SERVICE_NAMES, item.slug))
+      ? BAZAAR_SERVICE_NAMES[item.slug]
+      : (typeof item?.name === "string" && item.name.trim())
+        ? (catalogServiceNames.get(item.name) ?? x402ServiceName(item.name))
+        : "Agent402.tools";
 }
 
 // A query-parameter hint ("?bytes=1..1024", " (?ext=png)") in catalog text.
@@ -1668,7 +1672,8 @@ export function slugRepeatsTag(slug, tags) {
  *  category, the tool's own tags, then its slug unless it only repeats one
  *  of those, and the generic fillers only when those run out. */
 export function bazaarTagsFor(item) {
-  const named = [item?.category, ...(item?.tags ?? [])].filter(Boolean);
+  const lead = (typeof item?.slug === "string" && Object.hasOwn(BAZAAR_TAG_LEADS, item.slug)) ? BAZAAR_TAG_LEADS[item.slug] : [];
+  const named = [item?.category, ...lead, ...(item?.tags ?? [])].filter(Boolean);
   const slug = item?.slug && !slugRepeatsTag(item.slug, named) ? [item.slug] : [];
   return sanitizeTags([...named, ...slug, ...TAG_FILLER]);
 }
@@ -1777,6 +1782,23 @@ export const BAZAAR_DESCRIPTIONS = Object.freeze({
   "v1-videos-clip": "Generate a short video clip from a text prompt at a flat price per clip: a four-second silent 720p clip returned inline as base64 MP4, with the length and sound fixed so the price never moves. Use it when an agent needs motion rather than a still, and needs one fixed price, not a per-second quote.",
   "site-crawl": "Crawl a website from a starting URL and return each page as clean markdown: breadth-first over internal links, bounded by page count and depth, honoring robots.txt, with per-page title, status, depth and outbound links. Use it when an agent needs a whole section of a site rather than a single known page.",
   "asset-transfers": "Token and native transfer history for any EVM address across major chains: direction, counterparty, asset, exact decimal value, block and transaction hash, filterable by category and block range with a cursor for paging. Use it to reconstruct what an address actually did, rather than only what it holds now.",
+});
+
+/** Bazaar-only titles (the listing's serviceName), by slug: a title that
+ *  names what the tool does in the words a buyer searches with, where the
+ *  catalog name does not. Every other surface keeps the catalog name. Each
+ *  stays printable ASCII within SERVICE_NAME_MAX and distinct from every
+ *  other listing's serviceName (scripts/test-bazaar-descriptions.js). */
+export const BAZAAR_SERVICE_NAMES = Object.freeze({
+  "extract": "Scrape URL to markdown",
+  "v1-chat-metered": "LLM chat completion: metered",
+  "weather-current": "Weather API: current conditions",
+});
+/** Bazaar-only tags, by slug, placed after the category ahead of the tool's
+ *  own tags (bazaarTagsFor): the phrase a buyer searches with for the tool. */
+export const BAZAAR_TAG_LEADS = Object.freeze({
+  "extract": Object.freeze(["scrape url to markdown"]),
+  "v1-chat-metered": Object.freeze(["llm chat completion"]),
 });
 
 // Each catalog route's discovery block as its own 402 declares it (route ->
