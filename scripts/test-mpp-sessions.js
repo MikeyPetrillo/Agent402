@@ -934,12 +934,13 @@ function faultyStore(st) {
     accepts: {
       ...st.accepts,
       async get(id) { if (faults.failAcceptRead) { faults.failAcceptRead = false; throw new Error("store unreachable"); } return st.accepts.get(id); },
-      async remove(id) { if (faults.failAcceptRemove) throw new Error("store unreachable"); return st.accepts.remove(id); },
+      // Armed with true (every record) or a Set of call ids (those only).
+      async remove(id) { if (faults.failAcceptRemove === true || faults.failAcceptRemove?.has?.(id)) throw new Error("store unreachable"); return st.accepts.remove(id); },
       // The write that marks a record's give-back decided does not land.
       async update(id, fn) {
         return st.accepts.update(id, (cur) => {
           const change = fn(cur);
-          if (faults.failReturnedMark && change?.op === "set" && change.value?.returned && !cur?.returned) throw new Error("store unreachable");
+          if ((faults.failReturnedMark === true || faults.failReturnedMark?.has?.(id)) && change?.op === "set" && change.value?.returned && !cur?.returned) throw new Error("store unreachable");
           return change;
         });
       },
@@ -1504,6 +1505,9 @@ await test("a decision whose removal never landed outlives any number of newer g
   });
   // The channel's credit markers expire before the unsettled one is asked again.
   await f.store.update(id, (cur) => ({ op: "set", value: { ...cur, idempotencyMarkers: {} }, result: true }));
+  // The unsettled one's mark and removal keep failing from here.
+  f.faults.failReturnedMark = new Set([left.id]);
+  f.faults.failAcceptRemove = new Set([left.id]);
   // A newer give-back writes the record (and prunes it): a lost voucher given
   // back, in the same pass that asks for the unsettled one again.
   sessions.__resetMppSessionsForTests(); // past the store fault's hold on the offer
@@ -1516,17 +1520,26 @@ await test("a decision whose removal never landed outlives any number of newer g
   assert.equal(pass.acceptsReturned, 1, "the newer one is given back; the unsettled one is not given back again");
   assert.equal((await channelOf(s, id)).spent, U(0.01), "one credit each, whatever the count or the markers");
   const g = await book();
-  assert.ok(g[left.id], "the unsettled decision stays");
+  assert.ok(g[left.id], "the unsettled decision stays, past 4200 newer ones");
   assert.equal(Object.keys(g).filter((k) => k.startsWith("aged-")).length, 0, "settled entries past their keep age leave");
   assert.equal(Object.keys(g).filter((k) => k.startsWith("fresh-")).length, 2100, "settled entries inside it stay");
   const newer = Object.keys(g).filter((k) => k !== left.id && !k.startsWith("aged-") && !k.startsWith("fresh-"));
   assert.equal(newer.length, 1);
   assert.ok(g[newer[0]].settledAt > 0, "a give-back whose record and hold left is settled");
+  assert.ok(!((g[left.id].settledAt) > 0), "still unsettled: its record is still on the books");
+  // Passes after the prune ask for it again: its decision is still read.
   for (let i = 0; i < 2; i++) {
     pass = await sessions.runMppSessionSweep({ log: () => {} });
     assert.equal(pass.acceptsReturned, 0, "not given back again");
   }
   assert.equal((await channelOf(s, id)).spent, U(0.01), "one credit each, whatever the count");
+  assert.equal((await acceptsOf(f.store, id)).length, 1);
+  // The store recovers: the record leaves and the decision settles.
+  f.faults.failReturnedMark = false;
+  f.faults.failAcceptRemove = false;
+  pass = await sessions.runMppSessionSweep({ log: () => {} });
+  assert.equal(pass.acceptsReturned, 0);
+  assert.equal((await channelOf(s, id)).spent, U(0.01));
   assert.deepEqual(await acceptsOf(f.store, id), []);
   assert.ok((await book())[left.id].settledAt > 0, "and once its record left, it settles");
   await s.app.close();
