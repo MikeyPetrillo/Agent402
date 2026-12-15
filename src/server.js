@@ -5,6 +5,7 @@ import "./tls-distrust-boot.js"; // refuse TLS chains through a distrusted inter
 import { SERVER_VERSION } from "./server-version.js";
 import { mtaStsPolicy } from "./mta-sts.js";
 import { securityHeaders, answerClientError, addApiHeaderPrefix, refuseRepeatedHost } from "./security-headers.js";
+import { moveStyleAttributes } from "./style-attributes.js";
 import { platformHostRedirect, wwwHostRedirect } from "./host-redirects.js";
 import { cdnStatusRemap } from "./cdn-status-remap.js";
 import { STYLE_OPEN } from "./style-hash.js";
@@ -8789,7 +8790,12 @@ app.get("/api/market/:chain/panel", async (req, res) => {
     const snapshot = getIndexSnapshot();
     const { selectedSeller, scanWallet } = resolveMarketSeller(chainKey, snapshot, req.query.seller);
     const activity = scanWallet ? await getActivityForChain(chainKey, scanWallet, { maxWaitMs: PAGE_ACTIVITY_WAIT_MS }) : null;
-    const html = marketPanelHtml(chainKey, { snapshot, activity, selectedSeller, leaderboardSnap: getLeaderboardSnapshot() });
+    // The panel is swapped into a page whose policy applies no style attribute
+    // (style-src 'self' plus the page's own stylesheet hashes), so its style
+    // attributes leave as data-style, the way the page shell moves them, and
+    // the switch script applies each one through the element's style object
+    // (assets/js/market-seller-switch.js), which the policy does not refuse.
+    const { html } = moveStyleAttributes(marketPanelHtml(chainKey, { snapshot, activity, selectedSeller, leaderboardSnap: getLeaderboardSnapshot() }));
     res.set("Cache-Control", "public, max-age=60").json({ html, seller: selectedSeller });
   } catch (e) {
     res.status(500).json({ error: "temporarily unavailable" });
