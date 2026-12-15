@@ -287,7 +287,7 @@
     "src/tools/solana-intel-kit.js": "2026-12-14",
     "src/tools/solana-pool-price.js": "2026-12-04",
     "src/tools/source-field.js": "2026-12-04",
-    "src/tools/sql-bound.js": "2026-12-14",
+    "src/tools/sql-bound.js": "2026-12-15",
     "src/tools/sql-guard-child.js": "2026-12-04",
     "src/tools/sql-guard-kit.js": "2026-12-14",
     "src/tools/sql-guard-pool.js": "2026-12-04",
