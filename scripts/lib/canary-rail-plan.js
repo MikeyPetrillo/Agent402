@@ -37,3 +37,46 @@ export function canaryRailPlan(env = process.env) {
     skippedByDesign: Object.freeze(skippedByDesign),
   });
 }
+
+// The networks this server is configured to take, as it reports them itself
+// (GET /api/rails: every network PAYMENT_NETWORKS lists and the code keeps,
+// offered or not). A pinned leg reads it only when its network is absent
+// from the live 402: a network the server does not configure was removed on
+// purpose (an owner decision, PAYMENT_NETWORKS or a code retirement), so its
+// leg and its funding read stand down with a SKIP line instead of paging. A
+// network the server still configures and leaves out of the 402 is the
+// dropped-rail shape and still fails, and so does every absence while the
+// list cannot be read.
+
+/** The configured CAIP-2 set from an /api/rails body, or null when the body
+ *  is not a readable rail list. */
+export function configuredNetworksFrom(body) {
+  const rails = body && Array.isArray(body.rails) ? body.rails : null;
+  if (!rails || !rails.length) return null;
+  const out = new Set();
+  for (const r of rails) if (r && typeof r.caip2 === "string" && r.caip2) out.add(r.caip2);
+  return out.size ? out : null;
+}
+
+/** Read the configured set once per run; null on any failure. */
+export async function readConfiguredNetworks(target, fetchFn = fetch) {
+  try {
+    const res = await fetchFn(`${target}/api/rails`, { signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) return null;
+    return configuredNetworksFrom(await res.json());
+  } catch { return null; }
+}
+
+/** A leg whose network is absent from the live 402: "not-configured" (the
+ *  server no longer configures it: a SKIP) or "missing" (a failure). */
+export function absentLegOutcome(configured, caip2) {
+  if (!(configured instanceof Set)) return "missing";
+  return configured.has(caip2) ? "missing" : "not-configured";
+}
+
+/** Whether a chain's funding is read this run: always while the list cannot
+ *  be read, else only for a network the server configures. */
+export function fundingDue(configured, caip2) {
+  if (!(configured instanceof Set) || !caip2) return true;
+  return configured.has(caip2);
+}

@@ -21,6 +21,10 @@ Operations:
   `/api/gateway-status` reports it as `railWatch` (ok, dropped, unread or
   off); `X402_RAIL_WATCH_MS` sets the interval (`off` turns it off) and
   `X402_RAIL_WATCH_MAX_READS_PER_HOUR` the hourly bound.
+  A network the configuration does not list is never added.
+- The daily paid check reads the networks the server configures from
+  `/api/rails`: a chain leg whose network was removed from the configuration
+  reports a skip instead of a failure, and its funding is no longer read.
 
 ### 2026-12-14 (Facilitator keys by host)
 Operations:

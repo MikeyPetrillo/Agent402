@@ -37,7 +37,7 @@ import { STT_TIERS } from "../src/tools/stt-kit.js";
 import { readFileSync, existsSync, appendFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createHmac } from "node:crypto";
-import { canaryRailPlan } from "./lib/canary-rail-plan.js";
+import { canaryRailPlan, readConfiguredNetworks, absentLegOutcome, fundingDue } from "./lib/canary-rail-plan.js";
 // The run's one rail plan: the legs below and the offered-options audit
 // read it, so a leg this run skips by design is never graded as not run.
 const RAIL_PLAN = canaryRailPlan(process.env);
@@ -843,18 +843,18 @@ async function baseUsdcBalanceUsd(address) {
  *  Stellar and Algorand legs use separate wallets/signers and are out of
  *  scope here. Token addresses + RPC chains mirror src/revenue-live.js. */
 export const CHAIN_FUNDING = [
-  { key: "polygon", label: "Polygon", token: "0x3c499c542cef5e3811e1192ce70d8cc03d5c3359", rpcs: ["https://polygon-bor-rpc.publicnode.com"] },
-  { key: "arbitrum", label: "Arbitrum", token: "0xaf88d065e77c8cc2239327c5edb3a432268e5831", rpcs: ["https://arb1.arbitrum.io/rpc"] },
-  { key: "monad", label: "Monad", token: "0x754704bc059f8c67012fed69bc8a327a5aafb603", rpcs: process.env.ALCHEMY_API_KEY ? [`https://monad-mainnet.g.alchemy.com/v2/${process.env.ALCHEMY_API_KEY}`] : [] },
-  { key: "celo", label: "Celo", token: "0xceba9300f2b948710d2653dd7b07f33a8b32118c", rpcs: ["https://forno.celo.org"] },
-  { key: "arc", label: "Arc", token: "0x3600000000000000000000000000000000000000", rpcs: ["https://rpc.mainnet.arc.io"] },
-  { key: "robinhood", label: "Robinhood Chain (USDG)", token: "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168", rpcs: ["https://robinhood-rpc.publicnode.com"] },
+  { key: "polygon", caip2: "eip155:137", label: "Polygon", token: "0x3c499c542cef5e3811e1192ce70d8cc03d5c3359", rpcs: ["https://polygon-bor-rpc.publicnode.com"] },
+  { key: "arbitrum", caip2: "eip155:42161", label: "Arbitrum", token: "0xaf88d065e77c8cc2239327c5edb3a432268e5831", rpcs: ["https://arb1.arbitrum.io/rpc"] },
+  { key: "monad", caip2: "eip155:143", label: "Monad", token: "0x754704bc059f8c67012fed69bc8a327a5aafb603", rpcs: process.env.ALCHEMY_API_KEY ? [`https://monad-mainnet.g.alchemy.com/v2/${process.env.ALCHEMY_API_KEY}`] : [] },
+  { key: "celo", caip2: "eip155:42220", label: "Celo", token: "0xceba9300f2b948710d2653dd7b07f33a8b32118c", rpcs: ["https://forno.celo.org"] },
+  { key: "arc", caip2: "eip155:5042", label: "Arc", token: "0x3600000000000000000000000000000000000000", rpcs: ["https://rpc.mainnet.arc.io"] },
+  { key: "robinhood", caip2: "eip155:4663", label: "Robinhood Chain (USDG)", token: "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168", rpcs: ["https://robinhood-rpc.publicnode.com"] },
   // Ink: read only while CANARY_INK=true (the workflow sets it from the Ink
   // facilitator Actions secret), so the leg and its balance check run together.
-  ...(RAIL_PLAN.due("ink") ? [{ key: "ink", label: "Ink", token: "0x2D270e6886d130D724215A266106e6832161EAEd", rpcs: ["https://rpc-qnd.inkonchain.com", "https://rpc-gel.inkonchain.com"] }] : []),
+  ...(RAIL_PLAN.due("ink") ? [{ key: "ink", caip2: "eip155:57073", label: "Ink", token: "0x2D270e6886d130D724215A266106e6832161EAEd", rpcs: ["https://rpc-qnd.inkonchain.com", "https://rpc-gel.inkonchain.com"] }] : []),
   // BNB Chain: read only while CANARY_BNB=true (the workflow sets it from the
   // BNB_RAIL repo variable). Its dollar tokens have 18 decimals.
-  ...(RAIL_PLAN.due("bnb") ? [{ key: "bnb", label: `BNB Chain (${bnbToken().symbol})`, token: bnbToken().asset, decimals: bnbToken().decimals, rpcs: [PUBLICNODE_RPCS.bsc] }] : []),
+  ...(RAIL_PLAN.due("bnb") ? [{ key: "bnb", caip2: BNB_CAIP2, label: `BNB Chain (${bnbToken().symbol})`, token: bnbToken().asset, decimals: bnbToken().decimals, rpcs: [PUBLICNODE_RPCS.bsc] }] : []),
   // Tempo: the 2-hourly tempo-volume.yml buys from this burner every day, so
   // its low-water is higher than the one-buy legs use. Funded in USDC.e since
   // 2026-08-19 (pays USDC.e-first challenges natively, no swap); PathUSD is the
@@ -1010,6 +1010,16 @@ async function main() {
   // a leg first finds its option missing from the live 402.
   let capDropRead = null;
   const capDropInfo = () => (capDropRead ||= readCapDrop(TARGET));
+  // The networks the server configures (GET /api/rails), read once, when a
+  // leg first finds its network missing or the funding sweep runs: a network
+  // the server no longer configures was removed on purpose and is skipped,
+  // never paged (scripts/lib/canary-rail-plan.js).
+  let configuredRead = null;
+  const configuredNetworks = () => (configuredRead ||= readConfiguredNetworks(TARGET, synthFetch));
+  const reportNotConfigured = (key, caip2) => {
+    legsRan.add(key);
+    console.log(`\nSKIP  ${key}  (not configured: ${caip2} is not among the networks GET /api/rails lists, so it was removed from the offer on purpose)`);
+  };
   const reportCapCut = (key, path, cut) => {
     if (cut.kind === "fail") { railFail(key, cut.detail); return; }
     legsRan.add(key);
@@ -1232,6 +1242,10 @@ async function main() {
         return;
       }
       const rh = (paymentRequired.accepts || []).filter((a) => String(a.network || "") === "eip155:4663");
+      if (!rh.length && absentLegOutcome(await configuredNetworks(), "eip155:4663") === "not-configured") {
+        reportNotConfigured("robinhood", "eip155:4663");
+        return;
+      }
       if (!rh.length) {
         noteRail("robinhood", false, "eip155:4663 not among the live 402 accepts");
         console.warn(`\nWARN  robinhood leg: eip155:4663 NOT among the live 402 accepts — the Robinhood/USDG rail has dropped out of the offer (PAYMENT_NETWORKS or ROBINHOOD_FACILITATOR_URL changed on prod?)`);
@@ -1769,6 +1783,9 @@ async function main() {
         // other reason (the server does not report it cut) still fails below.
         const capCut = missingOptionOutcome(await capDropInfo(), `exact@${leg.caip2}`);
         if (capCut && capCut.kind !== "fail") { reportCapCut(leg.key, "/api/hash", capCut); continue; }
+        // Not configured on the server at all (PAYMENT_NETWORKS or a code
+        // retirement removed it): a deliberate removal, a SKIP.
+        if (absentLegOutcome(await configuredNetworks(), leg.caip2) === "not-configured") { reportNotConfigured(leg.key, leg.caip2); continue; }
         railFail(leg.key, `${leg.caip2} NOT among the live 402 accepts — the ${leg.chainLabel} rail has DROPPED OUT of the offer (PAYMENT_NETWORKS changed, or the boot /supported guard dropped it). This is the Celo-outage shape and must never be a silent skip.`);
         continue;
       }
@@ -2190,8 +2207,9 @@ async function main() {
   // chain wallet otherwise degrades silently. Threshold default $0.05 —
   // roughly a month of daily $0.001-0.002 legs of warning.
   const chainLowWater = Number(process.env.CANARY_CHAIN_LOW_WATER_USD || 0.05);
+  const configuredForFunding = await configuredNetworks();
   const chainBalances = await Promise.all(
-    CHAIN_FUNDING.map(async (c) => ({ key: c.key, label: c.label, lowWater: c.lowWater, usd: await erc20BalanceUsd(account.address, c) }))
+    CHAIN_FUNDING.filter((c) => fundingDue(configuredForFunding, c.caip2)).map(async (c) => ({ key: c.key, label: c.label, lowWater: c.lowWater, usd: await erc20BalanceUsd(account.address, c) }))
   );
   const { low, unreadable } = chainLowWaterReport(chainBalances, { chainLowWater });
   if (unreadable.length) console.warn(`WARN  chain balance sweep: unreadable on ${unreadable.join(", ")} (all RPCs failed) — not treated as low`);

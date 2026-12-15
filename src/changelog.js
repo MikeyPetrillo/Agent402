@@ -103,7 +103,8 @@ const ENTRIES = [
     date: "2026-12-14",
     title: "Payment networks follow the facilitators",
     items: [
-      "Operations: A payment network now follows what its facilitators confirm while the server runs. Every facilitator's `/supported` is read again every 10 minutes (at most six reads an hour each, longer waits after a failed read). A configured network one of them lists rejoins every 402, `/.well-known/x402`, `/api/pricing` and `/openapi.json` with no restart, and an offered network none of them confirms leaves them, so no 402 offers a network nothing can settle. A round in which no facilitator answers changes nothing. `/api/gateway-status` reports it as `railWatch` (ok, dropped, unread or off); `X402_RAIL_WATCH_MS` sets the interval (`off` turns it off) and `X402_RAIL_WATCH_MAX_READS_PER_HOUR` the hourly bound.",
+      "Operations: A payment network now follows what its facilitators confirm while the server runs. Every facilitator's `/supported` is read again every 10 minutes (at most six reads an hour each, longer waits after a failed read). A configured network one of them lists rejoins every 402, `/.well-known/x402`, `/api/pricing` and `/openapi.json` with no restart, and an offered network none of them confirms leaves them, so no 402 offers a network nothing can settle. A round in which no facilitator answers changes nothing. `/api/gateway-status` reports it as `railWatch` (ok, dropped, unread or off); `X402_RAIL_WATCH_MS` sets the interval (`off` turns it off) and `X402_RAIL_WATCH_MAX_READS_PER_HOUR` the hourly bound. A network the configuration does not list is never added.",
+      "Operations: The daily paid check reads the networks the server configures from `/api/rails`: a chain leg whose network was removed from the configuration reports a skip instead of a failure, and its funding is no longer read.",
     ],
   },
   {
