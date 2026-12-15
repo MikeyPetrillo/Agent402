@@ -1836,7 +1836,7 @@ holds it.
 | `X402_BATCH_CLAIM_INTERVAL_SECONDS` | Interval between x402 payment channel claim passes, in seconds. |  | `src/batch-settlement.js` |
 | `X402_BATCH_IDLE_REFUND_SECONDS` | Idle time after which an x402 payment channel's balance is refunded, in seconds. |  | `src/batch-settlement.js` |
 | `X402_BATCH_REFUND_INTERVAL_SECONDS` | Interval between x402 payment channel refund passes, in seconds. |  | `src/batch-settlement.js` |
-| `X402_BATCH_SETTLEMENT_NETWORKS` | Networks offering x402 payment channels (comma list of CAIP-2 ids); unset, empty, 0, false, off or no turns them off, and an entry that is not a CAIP-2 id is ignored. |  | `src/batch-settlement.js` |
+| `X402_BATCH_SETTLEMENT_NETWORKS` | Networks offering x402 payment channels (comma list of CAIP-2 ids); unset, empty, 0, false, off or no turns them off, and an entry that is not a CAIP-2 id is ignored. |  | `src/batch-settlement.js`, `src/changelog.js` |
 | `X402_BATCH_SETTLEMENT_STORE` | Store for x402 payment channel state; memory names the single-process store. |  | `src/batch-settlement.js` |
 | `X402_BINARY_LISTINGS` | X402 binary listings. |  | `src/tool-media-type.js` |
 | `X402_ECONOMY_DB` | X402 economy database. |  | `src/x402-economy.js` |
