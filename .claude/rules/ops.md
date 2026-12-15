@@ -329,6 +329,7 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   than the versioned keys books in its own unversioned window, which no current build reads, so
   a rollback that far makes the two builds' caps independent (each seller and the lane can be paid
   up to one cap per build) for as long as it serves.
+- **Keep-alive buyability (a pre-merge gate input):** `scripts/test-every-route-buyable.js` (lane test-paid) boots paid with stub facilitators on every rail of `src/rails.js` and pays every listed route on every leg its 402 offers with the keep-alive's, the listing pass's and the canary's own clients, failing a leg that does not settle 200 (unless `exemptKind` in `scripts/lib/keepalive-plan.js` names the route) or an answer over the job record or replay store cap, so a route our keep-alive, listing pass, canary or a buyer cannot pay fails the batch before it merges.
 - **Every status word has a pager:** each word on `/api/gateway-status` is read by a status Worker
   alarm (`scripts/test-status-word-pagers.js` boots the server and fails on a word no verdict reads;
   none is excused). Paged on their alarm values only, by the Worker and `heartbeat.yml` under one
