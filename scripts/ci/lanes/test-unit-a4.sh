@@ -51,7 +51,7 @@ t node scripts/test-lightning-units.js
 t node scripts/test-canary-session-leg.js
 # Lightning on a booted paid server: absent from every surface when off; when on, offered on own tools only (not my-usage, not route-execute), paid once, a failed run owed, the buyer's claim and the operator send (offline, test wallet)
 t node scripts/test-lightning-surfaces.js
-# No published payment offer is zero or empty on a paid route: every x-payment-info price and offer in /openapi.json (Lightning as amount null with the dollar price in amountUsd), each /api/pricing row, any offer in the machine documents and the connector, and every 402 accept and MPP challenge; each Lightning invoice is the published dollar price at the rate (booted, every MPP method on, test wallet, offline)
+# No published payment offer is zero or empty on a paid route: every x-payment-info price and offer in /openapi.json (Lightning as amount null with the dollar price in amountUsd), each /api/pricing row, any offer in the machine documents and the connector, and every 402 accept and MPP challenge, with the MPP methods each 402 offers equal to its x-payment-info list; each Lightning invoice is the published dollar price at the rate (booted, every MPP method on, test wallet, offline)
 t node scripts/test-published-offer-amounts.js
 # Lightning phase 2: the x402 lnbtc scheme's own vectors and error strings, our L402 macaroons, and both on a booted mainnet server beside the MPP method (one invoice, L402 first, MPP clients still parse every challenge, each proof served once) (offline, test wallet)
 t node scripts/test-lightning-phase2.js
