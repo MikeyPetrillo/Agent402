@@ -11,6 +11,24 @@
 // Every write is read back: a listing that does not hold the price we set is
 // reported and fails the run.
 //
+// It also cleans up what we no longer sell, through the same domain claim:
+//  - a listing of a RETIRED route (src/retired-tools.js: the route answers
+//    410) or of a tool route we published once and no longer list (a switch
+//    turned off: scripts/published-slugs.json names it, /api/pricing does not)
+//    is removed (the index's soft delete, POST /services/bulk-delete). A path
+//    outside the tool routes (/mcp, a /v1 route that is not retired, any page)
+//    is never removed, only named. Removal is a plan unless INDEX402_REMOVE=1
+//    (the workflow's `remove` input): a run without it prints what it would
+//    remove, so the first removal is always read as a dry run first. More
+//    than INDEX402_REMOVE_MAX (default 100) removals in one run removes
+//    nothing and fails the run: a pricing read that lost a family of routes
+//    must not empty the listings.
+//  - a listing of a live route whose description states a chain count (the
+//    count changes as chains come and go, so a stated one goes stale) is
+//    given the catalog's own description of that route, and its name
+//    `Agent402 <slug>` when the name carries protocol tags. Read back like a
+//    price.
+//
 // A listing the index imports itself (`source: "bazaar"`) is written again by
 // its importer from the importer's own source, hours after a correction of
 // ours. A run after a deploy normally corrects every price that deploy
@@ -33,7 +51,8 @@
 // INDEX402_RUN_BUDGET_MS (default 780000: past it no further listing page is
 // read and no further write is started, what is left is named and the run
 // fails, so the run ends itself inside the job's limit), INDEX402_FLAG_REWRITTEN (above),
-// INDEX402_WAIT_SCALE (tests only: multiplies a 429's named wait).
+// INDEX402_WAIT_SCALE (tests only: multiplies a 429's named wait),
+// INDEX402_REMOVE and INDEX402_REMOVE_MAX (above).
 // DRY_RUN=1 prints the plan and writes nothing.
 //
 // The index being unavailable is its outage, not our failure: a listing read
@@ -46,6 +65,8 @@ import { pushAll } from "./lib/spread-safe.js";
 import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { mcpListingRoutes, MCP_ENDPOINT_PATH } from "./lib/mcp-listings.js";
+import { readFileSync } from "node:fs";
+import { retiredEntryFor } from "../src/retired-tools.js";
 
 /** "$0.08" | 0.08 | "0.080" -> integer micro-dollars, or null. */
 export function microUsd(v) {
@@ -111,6 +132,83 @@ export function planUpdates(listings, prices, domain, quoted = new Set()) {
   return { updates, unknown };
 }
 
+/** The paths and slugs the live catalog serves (priced or not), by path. */
+export function liveRoutes(pricing) {
+  const out = new Map();
+  for (const e of pricing?.endpoints || []) {
+    const path = e.path || e.route;
+    if (path) out.set(path, e);
+  }
+  return out;
+}
+
+/** Every tool route segment and skill pack we ever published
+ *  (scripts/published-slugs.json, which only grows). */
+export function publishedSegments(file = new URL("./published-slugs.json", import.meta.url)) {
+  const j = JSON.parse(readFileSync(file, "utf8"));
+  return { tools: new Set(j.tools || []), packs: new Set(j.packs || []) };
+}
+
+/** A catalog tool route's published segment, or null for any other path. */
+function toolSegmentOf(path) {
+  const pack = /^\/api\/skill\/([a-z0-9-]+)\/?$/.exec(path);
+  if (pack) return { kind: "pack", seg: pack[1] };
+  const tool = /^\/api\/([a-z0-9][a-z0-9-]*)\/?$/.exec(path);
+  return tool && tool[1] !== "skill" ? { kind: "tool", seg: tool[1] } : null;
+}
+
+/** Which listings on our host to remove: a retired route's (it answers 410)
+ *  and a published tool route's that the live catalog no longer lists. A
+ *  live path, an MCP tool listing and any path outside the tool routes are
+ *  never removed. */
+export function planRemovals(listings, live, domain, published = publishedSegments()) {
+  const retired = [], unlisted = [];
+  for (const l of listings) {
+    let u;
+    try { u = new URL(l.url); } catch { continue; }
+    if (u.hostname !== domain || u.hash) continue;
+    const path = u.pathname;
+    if (live.has(path) || live.has(path.replace(/\/+$/, ""))) continue;
+    const gone = retiredEntryFor(path);
+    if (gone) { retired.push({ id: l.id, url: l.url, protocol: l.protocol, slug: gone.slug, replacement: gone.replacement || null }); continue; }
+    const t = toolSegmentOf(path);
+    if (t && (t.kind === "pack" ? published.packs : published.tools).has(t.seg)) unlisted.push({ id: l.id, url: l.url, protocol: l.protocol, slug: t.seg });
+  }
+  return { retired, unlisted };
+}
+
+/** A description that states how many chains it is paid on. */
+export const STATES_CHAIN_COUNT = /\b\d+\s+(?:block)?chains?\b/i;
+const DESCRIPTION_MAX = 2000, NAME_MAX = 200;
+/** The catalog's description cut to the index's limit, at a sentence end when one fits. */
+export function listingDescription(text) {
+  const t = String(text || "").replace(/\s+/g, " ").trim();
+  if (t.length <= DESCRIPTION_MAX) return t;
+  const cut = t.slice(0, DESCRIPTION_MAX);
+  const end = cut.lastIndexOf(". ");
+  return end > DESCRIPTION_MAX / 2 ? cut.slice(0, end + 1) : cut;
+}
+
+/** Listings of live routes whose description states a chain count: each gets
+ *  the catalog's own description, and `Agent402 <slug>` as its name when the
+ *  name carries protocol tags. A listing in `skip` (being removed) is left. */
+export function planDescriptionFixes(listings, live, domain, skip = new Set()) {
+  const fixes = [];
+  for (const l of listings) {
+    if (skip.has(l.id)) continue;
+    let u;
+    try { u = new URL(l.url); } catch { continue; }
+    if (u.hostname !== domain || u.hash) continue;
+    const e = live.get(u.pathname);
+    if (!e || !STATES_CHAIN_COUNT.test(String(l.description || ""))) continue;
+    const description = listingDescription(e.description);
+    if (!description || STATES_CHAIN_COUNT.test(description)) continue;
+    const name = /\((?:MPP|x402)\)/i.test(String(l.name || "")) && e.slug ? `Agent402 ${e.slug}`.slice(0, NAME_MAX) : null;
+    fixes.push({ id: l.id, url: l.url, protocol: l.protocol, description, ...(name ? { name } : {}) });
+  }
+  return fixes;
+}
+
 /** The corrections that mean an importer wrote an old price back: imported
  *  listings of fixed-price routes. */
 export function rewrittenByImporter(updates) {
@@ -132,6 +230,11 @@ const timeoutMs = () => {
   return Number.isFinite(n) && n > 0 ? n : 40_000;
 };
 export const DEFAULT_RUN_BUDGET_MS = 780_000;
+export const DEFAULT_REMOVE_MAX = 100;
+const removeMax = () => {
+  const n = Number(process.env.INDEX402_REMOVE_MAX);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : DEFAULT_REMOVE_MAX;
+};
 const runBudgetMs = () => {
   const n = Number(process.env.INDEX402_RUN_BUDGET_MS);
   return Number.isFinite(n) && n > 0 ? n : DEFAULT_RUN_BUDGET_MS;
@@ -216,8 +319,14 @@ async function main() {
     if (page.length < 200) break;
   }
   const { updates, unknown } = planUpdates(listings, prices, domain, quotedPaths(pricing));
+  const live = liveRoutes(pricing);
+  const { retired, unlisted } = planRemovals(listings, live, domain);
+  const removals = [...retired, ...unlisted];
+  const removing = new Set(removals.map((r) => r.id));
+  const fixes = planDescriptionFixes(listings, live, domain, removing);
   console.log(`${listings.length} listings read, ${prices.size} live prices, ${updates.length} to correct, ${unknown.length} priced listing(s) on routes we no longer sell`);
-  for (const l of unknown) console.log(`  not sold: ${plain(l.protocol)} ${plain(l.url)} (listed $${plain(l.price_usd)})`);
+  console.log(`${retired.length} listing(s) of retired routes and ${unlisted.length} of routes no longer listed to remove; ${fixes.length} description(s) to correct`);
+  for (const l of unknown) if (!removing.has(l.id)) console.log(`  not sold: ${plain(l.protocol)} ${plain(l.url)} (listed $${plain(l.price_usd)})`);
 
   let failed = 0, unavailable = 0;
   for (const [i, u] of updates.entries()) {
@@ -242,6 +351,72 @@ async function main() {
       else { failed++; console.error(`  FAILED ${plain(u.url)}: ${e.message}`); }
     }
   }
+  // Descriptions: the catalog's own text for a listing that states a chain count.
+  for (const f of fixes) {
+    if (!dry && Date.now() > stopWritesAt) { failed++; console.error(`  run budget of ${runBudgetMs()} ms spent: description of ${plain(f.url)} left for the next run`); continue; }
+    console.log(`  ${dry ? "would describe" : "describe"} ${plain(f.protocol)} ${plain(f.url)} with the catalog's description${f.name ? ` and the name "${plain(f.name)}"` : ""}`);
+    if (dry) continue;
+    try {
+      await getJson(`${api}/services/${f.id}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ domain, verification_token: token, description: f.description, ...(f.name ? { name: f.name } : {}) }),
+      });
+      const after = await getJson(`${api}/services/${f.id}`);
+      if (after?.description !== f.description || (f.name && after?.name !== f.name)) { failed++; console.error(`  NOT HELD ${plain(f.url)}: the description set is not the one the index reads`); }
+    } catch (e) {
+      if (isIndexOutage(e)) { unavailable++; console.error(`  INDEX UNAVAILABLE ${plain(f.url)} (${f.id}): ${e.message}`); }
+      else { failed++; console.error(`  FAILED ${plain(f.url)}: ${e.message}`); }
+    }
+  }
+
+  // Removals: a plan unless INDEX402_REMOVE=1, bounded whole by INDEX402_REMOVE_MAX.
+  const removeOn = process.env.INDEX402_REMOVE === "1" && !dry;
+  for (const r of retired) console.log(`  ${removeOn ? "remove" : "would remove"} ${plain(r.protocol)} ${plain(r.url)}: retired${r.replacement ? ` (replaced by ${plain(r.replacement)})` : ""}`);
+  for (const r of unlisted) console.log(`  ${removeOn ? "remove" : "would remove"} ${plain(r.protocol)} ${plain(r.url)}: no longer listed`);
+  if (removals.length && !removeOn) console.log(`${removals.length} removal(s) planned, none made: INDEX402_REMOVE=1 (the workflow's remove input) makes them${dry ? ", outside a dry run" : ""}.`);
+  if (removals.length && removeOn) {
+    const max = removeMax();
+    if (removals.length > max) {
+      failed++;
+      console.error(`  REFUSED: ${removals.length} removals is more than INDEX402_REMOVE_MAX (${max}); nothing was removed. Read the plan with a dry run and raise the bound for one run if it is right.`);
+    } else {
+      const asked = [];
+      for (let i = 0; i < removals.length; i += 25) {
+        if (Date.now() > stopWritesAt) { failed += removals.length - i; console.error(`  run budget of ${runBudgetMs()} ms spent: ${removals.length - i} removal(s) left for the next run`); break; }
+        const ids = removals.slice(i, i + 25).map((r) => r.id);
+        try {
+          const out = await getJson(`${api}/services/bulk-delete`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ ids, domain, verification_token: token }),
+          });
+          const skipped = new Set(Array.isArray(out?.skipped) ? out.skipped : []);
+          for (const id of ids) { if (skipped.has(id)) { failed++; console.error(`  SKIPPED ${plain(id)}: the index did not remove it (${plain(JSON.stringify(out?.reasons?.[id] ?? out?.reasons ?? ""))})`); } else asked.push(id); }
+        } catch (e) {
+          if (isIndexOutage(e)) { unavailable++; console.error(`  INDEX UNAVAILABLE removing ${ids.length} listing(s): ${e.message}`); }
+          else { failed++; console.error(`  FAILED removing ${ids.length} listing(s): ${e.message}`); }
+        }
+      }
+      // Read back: a removed listing no longer appears in the domain's list.
+      if (asked.length) {
+        const still = new Set();
+        try {
+          for (let offset = 0; offset < 20_000; offset += 200) {
+            const page = (await getJson(`${api}/services?q=${encodeURIComponent(domain)}&limit=200&offset=${offset}`)).services || [];
+            for (const l of page) if (asked.includes(l.id)) still.add(l.id);
+            if (page.length < 200) break;
+          }
+          for (const id of still) { failed++; console.error(`  NOT REMOVED ${plain(id)}: the index still lists it`); }
+          console.log(`  ${asked.length - still.size} listing(s) removed`);
+        } catch (e) {
+          if (isIndexOutage(e)) { unavailable++; console.error(`  INDEX UNAVAILABLE reading the removals back: ${e.message}`); }
+          else { failed++; console.error(`  FAILED reading the removals back: ${e.message}`); }
+        }
+      }
+    }
+  }
+
   if (unavailable) console.error(`${unavailable} write(s) the index could not take (no answer, 429 or 5xx, asked twice): left for the next run, recorded as its outage.`);
   const rewritten = process.env.INDEX402_FLAG_REWRITTEN === "1" ? rewrittenByImporter(updates) : [];
   for (const u of rewritten) console.error(`  REWRITTEN ${plain(u.url)}: the index's own source carries $${u.from}, the catalog price is $${u.to}`);

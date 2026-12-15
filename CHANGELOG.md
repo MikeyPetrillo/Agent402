@@ -30,6 +30,12 @@ Operations:
   (an image asking for `upscale`, the resampled size), and a run that would
   pass it is refused before payment with Retry-After. On the state database
   such a record is written and read under the large-row limit for its size.
+- The 402 Index sync also cleans up our listings there: a listing whose
+  description states a chain count gets the catalog's own description, and
+  listings of retired routes and of routes no longer listed are removed
+  through the domain claim, only on the workflow's `remove` input or the
+  repo variable `INDEX402_REMOVE` (a plan otherwise), at most
+  `INDEX402_REMOVE_MAX` (default 100) a run, each removal read back.
 - `scripts/gateway-withdraw.js --address <0x...>` reads the Gateway balances
   of a public address with no key: nothing is signed, and `--execute` is
   refused in that mode.
