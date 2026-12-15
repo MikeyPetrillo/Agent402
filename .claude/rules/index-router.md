@@ -106,7 +106,9 @@ Loaded when an index, discovery, router or buyer file is read.
   costliest at both byte caps under the image's NODE_OPTIONS. Depth is never a refusal to split (the
   splitter and the rebuild use explicit stacks). A registry list read in one fetch is parsed the same way
   and folded 1,000 rows per lane turn; a manifest crawl whose list passes 2,000 rows runs its merge,
-  vouch, stamp and carry passes, its route list and its quote pick as lane steps. A parse or walk
+  vouch, stamp and carry passes, its route list and its quote pick as lane steps, and a manifest catalogue
+  of more than 200 entries is read a step of 100 entries at a time (`crawlManifestRows`, `crawl-walk
+  manifest-rows`; the registration re-price and the seller eye read it the same way). A parse or walk
   stretch of 100 ms or more logs `[x402-index] crawl parse|walk ... <origin hash> <file or row count>
   [<size class>]: longest=` (never the host; a walk over rows has no size class). A new whole-document walk in the crawl goes through
   `crawlWalk` or `crawlWalkLaned` (`scripts/test-crawl-parse-off-loop.js`). The probe-example walk, the
