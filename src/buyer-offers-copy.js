@@ -62,6 +62,6 @@ export function manyCallsOptions({ credits = creditsSalesEnabled() } = {}) {
   }
   const gw = gatewayOfferPublic();
   if (gw) rows.push({ key: "gateway", title: "Batched settlement through Circle Gateway", text: `On ${listAnd(chainNames(Object.keys(gw.networks))) || "the chains its 402 names"}, after one USDC deposit into Circle Gateway, each call is a signature against that balance, with no gas per call.`, href: "/docs/Circle-Gateway", label: "Circle Gateway" });
-  rows.push({ key: "permit2", title: "One approval on the model gateway", text: "A one-time Permit2 approval for USDC on Base lets the metered gateway settle each call's actual usage plus the per-request fixed part the quote carries, under its quote, with no fixed tier to overpay into.", href: "/docs#gateway", label: "Model gateway" });
+  rows.push({ key: "permit2", title: "One approval on the model gateway", text: "A one-time Permit2 approval for USDC on Base lets the metered gateway settle each call's actual usage plus the per-request fixed part, never more than its quote.", href: "/docs#gateway", label: "Model gateway" });
   return rows;
 }
