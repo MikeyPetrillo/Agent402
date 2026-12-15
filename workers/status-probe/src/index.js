@@ -1155,6 +1155,16 @@ Read /__operator/backup.json (lastError, lastHeld, lastHeldState) and the [backu
       "/api/gateway-status reports capDropped.status=tail-cut: at least one route's 402 would carry more than 16 payment options, and the cap removed an option from the end of its list that no owner order names (src/accepts-cap.js CAP_DROP_FIRST is the order; ACCEPTED_TAIL_CUTS lists accepted cuts). A buyer who pays only on that option is turned away on that route. The routes and options cut are on the operator view of /api/gateway-status (capDropped, operator token) and in the boot log line. Turn off a rail, add it to the drop order, or accept the cut in code. Auto-closes when the word reads none or by-order.",
   },
   {
+    title: "Scheduled check needs review: payment-options-withheld",
+    // What the listing budget leaves off (src/accepts-cap.js
+    // summarizeWithheld): withheld means a payment option switched on here is
+    // missing from some route's 402, so a buyer who pays only that way is
+    // turned away there. none clears; off is FREE_MODE (no paywall).
+    verdict: ({ gateway: b }) => wordVerdict(b.acceptsWithheld?.status, ["withheld"], ["none", "off"]),
+    body: () =>
+      "/api/gateway-status reports acceptsWithheld.status=withheld: a payment option switched on here is left off some routes' 402 for the listing's room. The operator view of /api/gateway-status names the kinds and their route counts, and the boot log's withheld clause names them too (src/accepts-cap.js summarizeWithheld). Every other way to pay is still offered on those routes.",
+  },
+  {
     title: "Scheduled check needs review: payment-rail-watch",
     // The rail watch (src/rail-watch.js): every facilitator's /supported is
     // read on a schedule. dropped: a configured payment network is out of the

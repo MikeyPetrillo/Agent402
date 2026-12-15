@@ -251,7 +251,7 @@ try {
     // /llms.txt names the offer in one clause of its access line (front-door's
     // returningWalletClause); the rule itself, the proof and the bar, is on
     // /llms-full.txt only.
-    ok(/a returning wallet pays 10% under list \(`X-Agent402-Wallet`\)/.test(short), "/llms.txt names the offer in one clause of its access line");
+    ok(/a returning wallet is quoted 10% under list\b[^\n]*\(\/pricing#wallet-prices\)/.test(short), "/llms.txt names the offer in one clause of its access line, pointing at /pricing");
     ok(!/X-Agent402-Wallet-Proof/.test(short) && !/Returning wallets pay less/.test(short) && !/UTC days in the last/.test(short), "CONTROL the rule itself (proof, bar) is on llms-full.txt, not on llms.txt");
     const notes = (await servedChangelogText(B)).replace(/\s+/g, " "); // the page and its archive
     ok(/\/llms-full\.txt states the rule/.test(notes) && !/\/llms\.txt states the rule/.test(notes), "the release notes name the document that carries the rule");

@@ -484,7 +484,7 @@ const NOW = Date.UTC(2026, 6, 25, 12, 0, 0); // 2026-07-25T12:00:00Z
   // Control: a new leg with no row fails the guard, from a literal call and from a leg table.
   const fakeLiteral = canaryRailKeys(canarySrc.replace('noteRail("lightning", true);', 'noteRail("lightning", true); noteRail("fake-new-rail", true);'));
   check("control: a new literal leg with no row fails the guard", JSON.stringify(uncovered(fakeLiteral.keys)) === '["fake-new-rail"]');
-  const fakeTable = canaryRailKeys(canarySrc.replace('{ key: "polygon", caip2:', '{ key: "fake-table-rail", caip2: "eip155:1", sym: "USDC" },\n    { key: "polygon", caip2:'));
+  const fakeTable = canaryRailKeys(canarySrc.replace('{ key: "polygon", caip2: "eip155:137", sym:', '{ key: "fake-table-rail", caip2: "eip155:1", sym: "USDC" },\n    { key: "polygon", caip2: "eip155:137", sym:'));
   check("control: a new leg-table entry with no row fails the guard", JSON.stringify(uncovered(fakeTable.keys)) === '["fake-table-rail"]');
   const fakeDynamic = canaryRailKeys(canarySrc.replace('noteRail("lightning", true);', 'noteRail("lightning", true); noteRail(someKey, true);'));
   check("control: a leg key the guard cannot read fails it", fakeDynamic.unreadable.includes("noteRail(someKey)"));

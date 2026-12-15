@@ -131,6 +131,7 @@ export const PREVIOUS_TITLES = Object.freeze({
   "route-judgment-budget": ["Route judgment token ceiling CAPPED for the day"],
   "payment-options-cap": [],
   "payment-rail-watch": [],
+  "payment-options-withheld": [],
   "router-spend": ["Router spend per minute OVER its ceiling"],
   "screening-lists": ["Sanctions lists STALE or UNLOADED (OFAC SDN)"],
   "security-advisory": ["Security advisory waiting in triage"],
