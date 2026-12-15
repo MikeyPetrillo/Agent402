@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1344 variables in 132 groups.
+1345 variables in 132 groups.
 
 ## Contents
 
@@ -723,6 +723,7 @@ holds it.
 | `JOB_LARGE_RESULT_BUDGET_MB` | Megabytes one process reserves, together, for job and task results larger than the default record size (a generated video or image kept for its buyer; default 1024): a run reserves the largest answer its own input can make (an image tier's upscale the resampled size), and one that would pass it is refused before payment with Retry-After, never dropped after it (src/job-result-ceiling.js). |  | `src/changelog.js`, `src/job-result-ceiling.js` |
 | `JOB_NOTIFY` | Job-done notices (on, exactly; off by default): an async job or MCP task may name an optional https URL for one signed POST, and a job paid with a prepaid credits key may ask for one plain message to the email on that balance (no other address), when it ends (src/job-notify.js); either is held in memory until sent or the job expires. |  | `src/job-notify.js` |
 | `JOB_NOTIFY_STOPS_DIR` | Directory for the job-done email stop list, one file per stopped address's keyed hash (never an address), when no state database is configured; memory when unset (src/job-notify-stops.js). With a state database each stop is one row in its records table. |  | `src/job-notify-stops.js` |
+| `JOB_READ_MEMORY_MAX_MB` | Megabytes one process lets reads of job and task results of 1 MiB or more hold at once (default 512; src/job-read-budget.js): each such read is streamed, and a poll that finds the budget spent answers 503 with Retry-After while the result stays kept. |  | `src/changelog.js` |
 
 ## JUDGE
 

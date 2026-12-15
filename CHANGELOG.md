@@ -50,9 +50,18 @@ API:
   with `Retry-After` and runs nothing.
 - The MCP connector returns a zip, a video, a PDF or any other non-text answer
   as an embedded resource whose `blob` is the base64 of the exact bytes, with
-  its own content type; images stay image blocks and audio stays audio blocks. A
-  zip answer on a paid connector call no longer arrives garbled, and an async
-  job keeps such an answer as base64.
+  its own content type; a png, jpeg, gif or webp image up to 3.75 MB stays an
+  image block, any other image arrives as an embedded resource, and audio stays
+  audio blocks. A zip answer on a paid connector call no longer arrives garbled,
+  and an async job keeps such an answer as base64.
+- Reads of job and task results of 1 MiB or more share one read budget
+  (`JOB_READ_MEMORY_MAX_MB`, default 512) and are streamed; a poll that finds
+  the budget spent answers 503 with `Retry-After`, and the result is kept.
+MCP:
+- A connector task keeps its paid answer once, so a large video clip is
+  delivered instead of refunded for its size.
+- The connector decides whether an answer is kept for a replay by the replay
+  store's own measure.
 Packages:
 - agent402-client 0.15.2 returns a `BinaryAnswer` (content type, bytes, headers)
   from `call()` when a tool answers with something other than JSON, such as a QR
@@ -63,7 +72,8 @@ Packages:
   agent402-runner-tools 0.4.2, and the Python agent402-structured-tools 0.3.1
   and agent402-worker-functions 0.2.1) return a non-JSON answer as
   `{ contentType, encoding: "base64", data, size }`, or `{ contentType, text }`
-  for text, instead of failing after the charge.
+  for text, instead of failing after the charge; they refuse a non-JSON answer
+  over 96 MB.
 
 ### 2026-12-14 (Referral answer bound)
 Payments:
@@ -191,6 +201,9 @@ MCP:
 - On a server with `CREDITS_SALES=on`, `MCP_OAUTH=on` and its private credits
   table set, only the credits balance that started a long run can cancel it;
   anyone holding its link can still read it.
+- On a server with `CREDITS_SALES=on`, `MCP_OAUTH=on` and its private credits
+  table set, the sign-in's code step shows the 18 or older and Terms line before
+  Continue.
 
 ### 2026-12-14 (Link agent tokens; on a server that sets `LINK_IDENTITY_PERK=on`)
 API:
