@@ -327,27 +327,34 @@ for (const r of ups) r();
     ok((await jstore.get(t.taskId)).status === "completed", "fixture: a job holds a 60 MB result");
     const N = 12;
     // Every poll is sent at once, and no body is read until all have answered
-    // their status: an admitted read holds its place while its answer waits on
-    // the socket.
+    // their status: the polls of one job share one hold and one read of its
+    // record, so all are answered and the budget holds one copy.
     reads = 0;
     const answers = await Promise.all(Array.from({ length: N }, () => fetch(`${base}/api/jobs/${t.taskId}`)));
     const statuses = answers.map((r) => r.status);
-    const okCount = statuses.filter((s) => s === 200).length, busyCount = statuses.filter((s) => s === 503).length;
-    ok(okCount >= 1 && busyCount >= 1 && okCount + busyCount === N, `${N} polls at once: ${okCount} read, ${busyCount} told to retry, none another status (${statuses.join(",")})`);
-    ok(okCount <= Math.floor(128 / 60), `no more reads are admitted at once than the budget holds (${okCount})`);
-    const busy = answers.filter((r) => r.status === 503);
-    ok(busy.every((r) => r.headers.get("retry-after") === String(JOB_READ_BUSY_RETRY_SECONDS) && /no-store/.test(r.headers.get("cache-control") || "")), "each busy answer carries Retry-After and no-store");
-    const busyBody = await busy[0].json();
-    ok(busyBody.error === "job_read_busy" && busyBody.retryAfterSeconds === JOB_READ_BUSY_RETRY_SECONDS && /kept/.test(busyBody.hint), "the busy answer says to retry and that the result is kept");
-    ok(reads === okCount, `a refused poll reads nothing from the store (${reads} reads for ${okCount} admitted)`);
+    ok(statuses.every((x) => x === 200), `${N} polls of one job at once are all answered (${statuses.join(",")})`);
+    ok(reads === 1, `they share one read of the record (${reads} reads for ${N} polls)`);
+    const peak1 = budget.view().peakBytes;
+    ok(peak1 >= b64Len && peak1 < 2 * b64Len, `and one hold: the budget held one copy (peak ${Math.round(peak1 / MB)} MB)`);
     const docs = [];
-    for (const r of answers.filter((x) => x.status === 200)) {
+    for (const r of answers) {
       ok(!r.headers.get("content-length") && /chunked/i.test(r.headers.get("transfer-encoding") || ""), "an admitted read is written in slices, never built whole");
       docs.push(await r.json());
     }
-    ok(docs.every((d) => d.status === "completed" && d.result?.body?.data?.[0]?.b64_json?.length === b64Len), "every admitted read delivers the whole result");
+    ok(docs.every((d) => d.status === "completed" && d.result?.body?.data?.[0]?.b64_json?.length === b64Len), "every poll delivers the whole result");
     const v = budget.view();
-    ok(v.peakBytes <= 128 * MB && v.heldBytes === 0, `the budget was never passed and is free once the answers are written (peak ${Math.round(v.peakBytes / MB)} MB)`);
+    ok(v.heldBytes === 0 && v.jobs === 0, `the budget is free once the answers are written (held ${v.heldBytes})`);
+    // A read the budget cannot hold answers busy before it reads anything.
+    const hogged = budget.take(10_000 * MB);
+    const other = await jstore.create({ slug: "v1-videos", runKey: null });
+    await jstore.complete(other.taskId, { httpStatus: 200, headers: {}, body: { created: 1, data: [{ b64_json: "C".repeat(2 * MB), media_type: "video/mp4" }] } }, { receipt, priceUsd: 0.75 });
+    reads = 0;
+    const busyR = await fetch(`${base}/api/jobs/${other.taskId}`);
+    ok(busyR.status === 503 && busyR.headers.get("retry-after") === String(JOB_READ_BUSY_RETRY_SECONDS) && /no-store/.test(busyR.headers.get("cache-control") || ""), "a read the budget cannot hold answers 503 with Retry-After and no-store");
+    const busyBody = await busyR.json();
+    ok(busyBody.error === "job_read_busy" && busyBody.retryAfterSeconds === JOB_READ_BUSY_RETRY_SECONDS && /kept/.test(busyBody.hint), "the busy answer says to retry and that the result is kept");
+    ok(reads === 0, "a refused poll reads nothing from the store");
+    hogged();
     const again = await fetch(`${base}/api/jobs/${t.taskId}`);
     const doc = await again.json();
     ok(again.status === 200 && doc.result?.body?.data?.[0]?.b64_json?.length === b64Len, "the result stays for the next poll");
@@ -369,6 +376,151 @@ for (const r of ups) r();
     hog?.();
     const unknown = await fetch(`${base}/api/jobs/${"0".repeat(48)}`);
     ok(unknown.status === 404, "control: an unknown job is still a 404");
+  } finally { server.close(); }
+}
+
+// ---- 7b. one caller's share of the read budget ----------------------------------
+// One caller's reads of its own results never spend the whole budget: past a
+// quarter of it, its next result is refused (its own excess) while another
+// caller is still admitted, past the budget up to twice it; reads of one job
+// share one hold; a lone caller still reads a result larger than its share,
+// or than the budget. Controls: an unsigned request (the anonymous key) is
+// never refused for another's holds; a released hold gives back its bytes.
+{
+  const { createReadBudget, readHold } = await import("../src/job-read-budget.js");
+  const MB = 1024 * 1024;
+  const b = createReadBudget({ maxBytes: 64 * MB });
+  const v = () => b.view();
+  ok(v().shareBytes === 16 * MB && v().hardBytes === 128 * MB, "the share is a quarter of the budget, the hard bound twice it");
+  const lone = readHold(b, { id: "job:huge", who: ["ip:10.0.0.9"] });
+  ok(lone.grow(100 * MB), "control: a lone caller reads a result larger than the whole budget");
+  lone.release();
+  const a1 = readHold(b, { id: "job:a1", who: ["ip:10.0.0.1"] });
+  ok(a1.grow(12 * MB), "a caller's first result is admitted");
+  const a1again = readHold(b, { id: "job:a1", who: ["ip:10.0.0.1"] });
+  ok(a1again.grow(12 * MB) && v().heldBytes === 12 * MB && v().jobs === 1, "a second read of the same job joins its hold and takes nothing more");
+  const a2 = readHold(b, { id: "job:a2", who: ["ip:10.0.0.1"] });
+  ok(!a2.grow(12 * MB) && v().busyShare === 1, "its next result past its share is refused (its own excess)");
+  const a3 = readHold(b, { id: "job:a3", who: ["ip:10.0.0.1"] });
+  ok(a3.grow(2 * MB), "control: a smaller one within its share is admitted");
+  const others = [];
+  for (let i = 0; i < 4; i++) { const h = readHold(b, { id: `job:o${i}`, who: [`payer:0x${i}`, "ip:10.0.0.1"] }); ok(h.grow(15 * MB), `another caller (${i + 1}) is admitted while the first holds its share (held ${Math.round(v().heldBytes / MB)} MB)`); others.push(h); }
+  ok(v().heldBytes > 64 * MB, "a caller holding nothing is admitted past the budget");
+  const past = readHold(b, { id: "job:o0b", who: ["payer:0x0"] });
+  ok(!past.grow(1 * MB), "past the budget a caller already holding a result is refused");
+  const fresh = readHold(b, { id: "job:n1", who: ["payer:0xnew"] });
+  ok(fresh.grow(40 * MB) && v().heldBytes <= 128 * MB, "a newcomer is admitted up to the hard bound");
+  const over = readHold(b, { id: "job:n2", who: ["payer:0xnew2"] });
+  ok(!over.grow(40 * MB) && v().heldBytes <= 128 * MB, "and refused past it");
+  const anon = readHold(b, { id: "job:anon", who: ["anonymous"] });
+  ok(anon.grow(1 * MB), "control: an unsigned request is never refused for what other unsigned requests hold");
+  for (const h of [a1, a1again, a2, a3, ...others, past, fresh, over, anon]) h.release();
+  ok(v().heldBytes === 0 && v().jobs === 0, "every hold gives back its bytes once released");
+}
+
+// ---- 7c. a poll that stops reading -----------------------------------------------
+// Before: a poll whose reader stopped taking the answer held its place in the
+// budget for as long as it stayed open, so one owner's unread polls of its own
+// results (40 MB and 30 MB, 14 polls) held the whole 512 MB budget and another
+// caller's poll of its own 4 MB result answered 503 job_read_busy until they
+// closed. Now its polls share one hold per job, the other caller is answered
+// at once, and a poll that takes nothing within the drain deadline is cut off
+// and gives its hold back. Control: a lone caller then reads its largest result whole.
+{
+  const net = await import("node:net");
+  const express = (await import("express")).default;
+  const { createAsyncJobs } = await import("../src/async-jobs.js");
+  const { createReadBudget } = await import("../src/job-read-budget.js");
+  const MB = 1024 * 1024;
+  const at = Date.now();
+  const recOf = (id, mb) => ({ taskId: id, status: "completed", slug: "v1-videos", createdAt: new Date(at).toISOString(), lastUpdatedAt: new Date(at).toISOString(), createdAtMs: at, ttlMs: 3600e3, result: { video: { base64: "A".repeat(mb * MB) } } });
+  const A = "a".repeat(48), Cj = "c".repeat(48), B = "b".repeat(48);
+  const recs = { [A]: recOf(A, 40), [Cj]: recOf(Cj, 30), [B]: recOf(B, 4) };
+  const budget = createReadBudget();
+  const jstub = { get: async (id) => recs[id] || null, resultBytesHint: (id) => (recs[id] ? recs[id].result.video.base64.length : 0) };
+  const jobs = createAsyncJobs({ port: 1, store: jstub, asyncRouteOf: () => null, readBudget: budget, readDrainDeadlineMs: 1500, log: () => {} });
+  const app = express();
+  app.get("/api/jobs/:id", jobs.statusHandler);
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise((r) => server.once("listening", r));
+  const port = server.address().port;
+  const stalled = [];
+  try {
+    for (let i = 0; i < 14; i++) {
+      const sock = net.connect(port, "127.0.0.1");
+      sock.on("error", () => {});
+      const J = i === 13 ? Cj : A;
+      sock.on("connect", () => { sock.write(`GET /api/jobs/${J} HTTP/1.1\r\nHost: x\r\n\r\n`); sock.pause(); });
+      stalled.push(sock);
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    await new Promise((r) => setTimeout(r, 300));
+    const held = budget.view();
+    ok(held.jobs === 2 && held.heldBytes < 80 * MB, `14 unread polls of two jobs hold one copy of each (${held.jobs} holds, ${Math.round(held.heldBytes / MB)} MB)`);
+    const t0 = Date.now();
+    const rb = await fetch(`http://127.0.0.1:${port}/api/jobs/${B}`);
+    const jb = await rb.json();
+    ok(rb.status === 200 && jb.result?.video?.base64?.length === 4 * MB && Date.now() - t0 < 1500, `another caller's poll of its own result is answered at once (${rb.status})`);
+    for (let i = 0; i < 60 && budget.view().heldBytes > 0; i++) await new Promise((r) => setTimeout(r, 100));
+    ok(budget.view().heldBytes === 0 && budget.view().jobs === 0, `polls that take nothing within the drain deadline are cut off and give their hold back (held ${budget.view().heldBytes})`);
+    const ra = await fetch(`http://127.0.0.1:${port}/api/jobs/${A}`);
+    const ja = await ra.json();
+    ok(ra.status === 200 && ja.result?.video?.base64?.length === 40 * MB, "control: a lone caller then reads its largest result whole");
+  } finally { for (const x of stalled) x.destroy(); server.close(); }
+}
+
+// ---- 7d. a large result is reserved only once the paid route starts -----------
+// Before: an async job reserved its result's memory (69 to 261 MB) when the
+// request arrived, before its payment was read, so a payment-shaped header the
+// gate then refused held that reservation for as long as the refusal took. Now
+// the job only checks the budget then, and reserves once its paid route starts
+// (the payment verified: the "running" progress). Control: a run that starts
+// reserves its whole result, and gives it back when it ends.
+{
+  const express = (await import("express")).default;
+  const { createAsyncJobs } = await import("../src/async-jobs.js");
+  const { progressMiddleware, reportHandlerStarted, PROGRESS_HEADER } = await import("../src/job-progress.js");
+  const tstore = createTaskStore({ dir: join(dir, "ticket"), label: "async-jobs", origin: ORIGIN, log: () => {}, onChargedFailure: async () => true });
+  const input = { prompt: "a clip", seconds: 4 };
+  const want = C.jobResultHeapBytes("v1-videos", input);
+  const seen = [];
+  const fetchImpl = async (_url, { headers, body }) => {
+    seen.push({ before: C.jobResultReserved() });
+    await new Promise((r) => setTimeout(r, 150)); // the gate reading the payment
+    if (JSON.parse(body).refuse) { seen.at(-1).refused = C.jobResultReserved(); return new Response(JSON.stringify({ error: "payment_invalid" }), { status: 402, headers: { "content-type": "application/json" } }); }
+    const fake = { headers: { [PROGRESS_HEADER]: headers[PROGRESS_HEADER] } };
+    progressMiddleware()(fake, {}, () => {});
+    reportHandlerStarted(fake);
+    seen.at(-1).started = C.jobResultReserved();
+    return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  const jobs = createAsyncJobs({ port: 1, store: tstore, asyncRouteOf: () => ({ slug: "v1-videos", price: "$0.75" }), fetchImpl, log: () => {} });
+  const app = express();
+  app.use(express.json());
+  app.use(jobs.middleware);
+  app.post("/v1/videos", (req, res) => res.status(500).json({ error: "not reached" }));
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise((r) => server.once("listening", r));
+  const fakePayment = Buffer.from(JSON.stringify({ x402Version: 2, accepted: { scheme: "exact", network: "eip155:8453" }, payload: {} })).toString("base64");
+  const post = (b) => fetch(`http://127.0.0.1:${server.address().port}/v1/videos`, { method: "POST", headers: { "content-type": "application/json", prefer: "respond-async", "payment-signature": fakePayment }, body: JSON.stringify(b) });
+  try {
+    const r0 = C.jobResultReserved();
+    const refused = await post({ ...input, refuse: true });
+    ok(refused.status === 202, `a call with a payment-shaped header becomes a job (${refused.status})`);
+    for (let i = 0; i < 100 && !(seen[0] && "refused" in seen[0]); i++) await new Promise((r) => setTimeout(r, 20));
+    ok(seen[0]?.before === r0 && seen[0]?.refused === r0, `a job whose payment the route refuses reserves nothing while it is read (${seen[0]?.refused - r0} bytes)`);
+    const started = await post(input);
+    ok(started.status === 202, "control: a paid job is made the same way");
+    for (let i = 0; i < 100 && !(seen[1] && "started" in seen[1]); i++) await new Promise((r) => setTimeout(r, 20));
+    ok(seen[1]?.before === r0 && seen[1]?.started === r0 + want, `control: once its route starts it reserves its whole result (${Math.round((seen[1]?.started - r0) / 1048576)} MB)`);
+    for (let i = 0; i < 100 && C.jobResultReserved() !== r0; i++) await new Promise((r) => setTimeout(r, 20));
+    ok(C.jobResultReserved() === r0, "and gives it back when the run ends");
+    // Spent by started runs, a new call is still refused before anything runs.
+    const hold = [];
+    for (let i = 0; i < 20; i++) { const x = C.reserveJobResult("v1-videos", input); if (!x) break; hold.push(x); }
+    const busy = await post(input);
+    ok(busy.status === 503 && (await busy.json()).error === "async_busy" && seen.length === 2, "control: while started runs hold the budget a new call is refused before it runs");
+    for (const x of hold) x();
   } finally { server.close(); }
 }
 

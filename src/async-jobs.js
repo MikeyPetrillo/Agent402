@@ -40,6 +40,7 @@ import { secretEqual } from "./secret-equal.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 import { carriesPaymentAttempt } from "./payment-attempt.js";
 import { limiterKey } from "./rate-limit.js";
+import { admissionCallerOf } from "./dispatch-caller.js";
 import { NOT_CHARGED } from "./not-charged.js";
 import { PUSH_FAILURE_NOTE, PUSH_UNCLAIMED_OWED_NOTE, PUSH_UNCLAIMED_NOTE } from "./push-refusal-body.js";
 import { SETTLED_FIRST_FAILURE_NOTE } from "./settle-first-body.js";
@@ -51,8 +52,8 @@ import { jobNotices as defaultJobNotices, NOTIFY_HEADER, NOTIFY_EMAIL_HEADER, NO
 import { loopbackFetch } from "./loopback-dispatcher.js";
 import { isTextualContentType } from "./answer-content-type.js";
 import { remapAppliesTo, presentedFailure } from "./cdn-status-remap.js";
-import { reserveJobResult, JOB_RESULT_BUSY_RETRY_SECONDS } from "./job-result-ceiling.js";
-import { jobReadBudget, readHold, jsonBytesOf, sendJson, sendReadBusy, JOB_READ_BUSY_RETRY_SECONDS } from "./job-read-budget.js";
+import { jobResultTicket, JOB_RESULT_BUSY_RETRY_SECONDS } from "./job-result-ceiling.js";
+import { jobReadBudget, readHold, jsonBytesOf, sendJson, sendReadBusy, JOB_READ_BUSY_RETRY_SECONDS, JOB_READ_DRAIN_DEADLINE_MS } from "./job-read-budget.js";
 
 /** What a failed run's job says about the charge. The loopback answer is the
  *  source, read at the top level and under `details` (the Tempo gate's
@@ -170,7 +171,7 @@ const listPriceUsd = (def) => Number(String(def?.price ?? "").replace(/[^0-9.]/g
  */
 /** Jobs one client address may have running at once (the default below). */
 export const ASYNC_JOBS_PER_CLIENT = 4;
-export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store, fetchImpl = loopbackFetch, maxPerIp = ASYNC_JOBS_PER_CLIENT, basePath = "/api/jobs", log = console.log, onChargedFailure = null, profileOfSlug = () => null, pushException = (req, message) => message, readBudget = jobReadBudget,
+export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store, fetchImpl = loopbackFetch, maxPerIp = ASYNC_JOBS_PER_CLIENT, basePath = "/api/jobs", log = console.log, onChargedFailure = null, profileOfSlug = () => null, pushException = (req, message) => message, readBudget = jobReadBudget, readDrainDeadlineMs = JOB_READ_DRAIN_DEADLINE_MS,
   quoteOf = listPriceUsd, paidOf = ({ basePriceUsd, meteredUsd }) => (Number(meteredUsd) > 0 ? Number(meteredUsd) : basePriceUsd), notices = null, accountEmailOf = async () => null }) {
   if (!port || !store || typeof asyncRouteOf !== "function") throw new Error("createAsyncJobs: port, store and asyncRouteOf are required");
   const loopbackToken = randomBytes(24).toString("hex");
@@ -239,11 +240,14 @@ export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store,
       try { notifyEmail = (notices || defaultJobNotices()).validateEmail(emailRaw, bodyObj && Object.hasOwn(bodyObj, NOTIFY_EMAIL_FIELD) ? NOTIFY_EMAIL_FIELD : "X-Agent402-Notify-Email header", { accountEmail }); }
       catch (e) { return res.status(e.statusCode || 400).set("Cache-Control", "no-store").json({ error: "notify_email_refused", hint: pushException(req, `${e.message} ${NOT_CHARGED}`) }); }
     }
-    // The memory a large answer (a video, an image) may take is reserved
+    // The memory a large answer (a video, an image) may take is checked
     // before the job is made (src/job-result-ceiling.js); spent, the call is
-    // refused here, before any payment is read.
-    const releaseResult = reserveJobResult(def.slug, { ...(req.query || {}), ...(bodyObj || {}) });
-    if (!releaseResult) return res.status(503).set({ "Retry-After": String(JOB_RESULT_BUSY_RETRY_SECONDS), "Cache-Control": "no-store" }).json({ error: "async_busy", retryAfterSeconds: JOB_RESULT_BUSY_RETRY_SECONDS, hint: pushException(req, `Too many large results are being prepared right now. Retry after ${JOB_RESULT_BUSY_RETRY_SECONDS} seconds. ${NOT_CHARGED}`) });
+    // refused here, before any payment is read. It is reserved only once the
+    // paid route starts (its payment verified: the "running" progress below),
+    // so a request whose payment is refused reserves nothing.
+    const resultTicket = jobResultTicket(def.slug, { ...(req.query || {}), ...(bodyObj || {}) });
+    const releaseResult = () => resultTicket?.release();
+    if (!resultTicket) return res.status(503).set({ "Retry-After": String(JOB_RESULT_BUSY_RETRY_SECONDS), "Cache-Control": "no-store" }).json({ error: "async_busy", retryAfterSeconds: JOB_RESULT_BUSY_RETRY_SECONDS, hint: pushException(req, `Too many large results are being prepared right now. Retry after ${JOB_RESULT_BUSY_RETRY_SECONDS} seconds. ${NOT_CHARGED}`) });
     const ctl = new AbortController();
     let rec = null;
     // The run's key rides on the record (never on the wire) and on the
@@ -273,7 +277,7 @@ export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store,
     // work) admits the job's notices (src/job-notify.js): a job whose replay
     // the gate refuses sends none.
     const admitNotices = () => { if (notify || notifyMail) { try { (notices || defaultJobNotices()).admit(rec.taskId); } catch { /* notices never fail a run */ } } };
-    const progressSink = registerProgressSink((patch) => { if (patch?.phase === "running") admitNotices(); return progressWriter(patch); });
+    const progressSink = registerProgressSink((patch) => { if (patch?.phase === "running") { resultTicket.start(); admitNotices(); } return progressWriter(patch); });
     headers[PROGRESS_HEADER] = progressSink.key;
     const { [NOTIFY_EMAIL_FIELD]: _notifyEmail, ...toolInput } = bodyObj || {};
     const body = JSON.stringify(bodyObj ? toolInput : (req.body ?? {}));
@@ -355,19 +359,21 @@ export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store,
   async function statusHandler(req, res) {
     const id = String(req.params.id || "");
     const valid = /^[0-9a-f]{48}$/.test(id);
-    const hold = readHold(readBudget);
+    // Every poll of this job shares one hold and one read of its record; the
+    // caller's own key bounds its share of the budget (src/job-read-budget.js).
+    const hold = readHold(readBudget, { id: valid ? `job:${id}` : null, who: admissionCallerOf(req) });
     const busy = () => sendReadBusy(res, { error: "job_read_busy", retryAfterSeconds: JOB_READ_BUSY_RETRY_SECONDS, hint: `Many large results are being read right now. Retry after ${JOB_READ_BUSY_RETRY_SECONDS} seconds; the result is kept until the job link expires.` });
     try {
       if (valid && !hold.grow(store.resultBytesHint?.(id))) return busy();
       let rec = null;
-      try { rec = valid ? await store.get(id) : null; } catch { return res.status(503).set("Cache-Control", "no-store").json({ error: "job_store_unavailable", hint: "The job store could not be read. Retry shortly." }); }
+      try { rec = valid ? await hold.load(() => store.get(id)) : null; } catch { return res.status(503).set("Cache-Control", "no-store").json({ error: "job_store_unavailable", hint: "The job store could not be read. Retry shortly." }); }
       res.set("Cache-Control", "no-store");
       if (!rec) return res.status(404).json({ error: "job_not_found", hint: "Unknown job id. Job links are valid for one hour." });
       if (rec === "expired") return res.status(410).json({ error: "job_expired", hint: "This job link has expired. Job links are valid for one hour." });
-      if (rec.status === "completed" && !hold.grow(jsonBytesOf(rec.result))) return busy();
+      if (rec.status === "completed" && !hold.grow(jsonBytesOf(rec.result), rec)) return busy();
       const doc = publicJob(rec, { basePath, profile: profileOfSlug(rec.slug) });
       if (doc.pollIntervalSeconds) res.set("Retry-After", String(doc.pollIntervalSeconds));
-      return await sendJson(res, doc);
+      return await sendJson(res, doc, { drainDeadlineMs: readDrainDeadlineMs });
     } finally { hold.release(); }
   }
 

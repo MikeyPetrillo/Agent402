@@ -135,6 +135,27 @@ export function reserveJobResult(slug, input = null) {
   let done = false;
   return () => { if (done) return; done = true; reserved = Math.max(0, reserved - ceiling); };
 }
+/**
+ * The same budget for a run whose payment is verified only once its paid
+ * route starts (an HTTP async job, a connector task): the call is refused
+ * here, uncharged, while the budget is spent (null), but nothing is reserved
+ * until `start()` (the route's handler started: its payment or proof of work
+ * was verified, src/job-progress.js reportHandlerStarted). A request whose
+ * payment is refused therefore holds nothing. A started run always reserves:
+ * it is paid and running, so the budget may be passed by the runs whose
+ * payments were verified together. `release()` gives back what `start()`
+ * took (once; a ticket never started gives back nothing).
+ */
+export function jobResultTicket(slug, input = null) {
+  const ceiling = jobResultHeapBytes(slug, input);
+  if (ceiling && reserved > 0 && reserved + ceiling > budgetBytes()) return null;
+  let state = "new";
+  return {
+    start() { if (state !== "new") return; state = "held"; reserved += ceiling; },
+    release() { if (state === "held") reserved = Math.max(0, reserved - ceiling); state = "done"; },
+    get held() { return state === "held"; },
+  };
+}
 /** Bytes reserved now (operator view and tests). */
 export const jobResultReserved = () => reserved;
 /** The refusal a buyer reads when the budget is spent (seconds to wait). */

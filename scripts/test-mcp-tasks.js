@@ -28,7 +28,7 @@ process.env.X402_SYNC_ON_START = "false";
 // Small enough that one test's result cannot be retained (every other result
 // here is a few hundred bytes).
 process.env.AGENT402_MCP_TASK_MAX_RESULT_BYTES = "4096";
-// One large result read at a time (src/job-read-budget.js): section 5c reads a
+// A read budget sized near one large result (src/job-read-budget.js): section 5c reads a
 // 50 MB result; every other result here is far under the 1 MiB the budget counts.
 process.env.JOB_READ_MEMORY_MAX_MB = "80";
 
@@ -712,22 +712,26 @@ ok(ct.resultType === "task" && ct.result === undefined, "CreateTaskResult carrie
   ok(file.length < one + 64 * 1024, `the record keeps the answer once (${file.length} bytes for a ${one}-byte answer)`);
   await refundLedgerFlush();
   ok(!listRefunds({ status: "all", limit: 500 }).some((r) => r.evidence === tx || r.tx === tx), "the charged clip was delivered, so nothing is owed for it");
-  // Polls of a large result read under the read budget: with room for one,
-  // polls sent at once are read one at a time and the rest told to retry
-  // (503, Retry-After, a JSON-RPC error), none another status.
+  // Polls of a large result read under the read budget: polls of one task
+  // sent at once share one hold and are all read; a poll the budget cannot
+  // hold (another read holds it) is told to retry (503, Retry-After, a
+  // JSON-RPC error).
   {
-    const { JOB_READ_BUSY_RETRY_SECONDS } = await import("../src/job-read-budget.js");
+    const { JOB_READ_BUSY_RETRY_SECONDS, jobReadBudget } = await import("../src/job-read-budget.js");
     const body = (id) => JSON.stringify({ jsonrpc: "2.0", id, method: "tasks/get", params: { taskId: h.taskId, _meta: CLIENT_CAPS } });
+    const joined0 = jobReadBudget.view().joined;
     const polls = await Promise.all([1, 2, 3, 4].map((i) => fetch(`${BASE}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: body(i) })));
     const st = polls.map((r) => r.status);
-    const busy = polls.filter((r) => r.status === 503);
-    ok(st.filter((x) => x === 200).length === 1 && busy.length === 3, `four tasks/get at once: one read, three told to retry (${st.join(",")})`);
-    const bj = busy[0] ? await busy[0].json() : null;
-    ok(busy.every((r) => r.headers.get("retry-after") === String(JOB_READ_BUSY_RETRY_SECONDS)) && bj?.error?.code === -32000 && /Retry after/.test(bj?.error?.message || ""), "a busy tasks/get is a 503 with Retry-After and a JSON-RPC error saying to retry");
-    for (const r of polls.filter((x) => x.status === 200)) {
+    ok(st.every((x) => x === 200) && jobReadBudget.view().joined - joined0 === 3, `four tasks/get of one task at once share one hold and are all read (${st.join(",")}; joined ${jobReadBudget.view().joined - joined0})`);
+    for (const r of polls) {
       const j = await r.json();
-      ok(j.result?.status === "completed" && j.result.result?.content?.[0]?.text === JSON.stringify(clip, null, 2) && !r.headers.get("content-length"), "the admitted tasks/get delivers the whole result, written in slices");
+      ok(j.result?.status === "completed" && j.result.result?.content?.[0]?.text === JSON.stringify(clip, null, 2) && !r.headers.get("content-length"), "each tasks/get delivers the whole result, written in slices");
     }
+    const hog = jobReadBudget.take(100_000 * 1024 * 1024);
+    const busy = await fetch(`${BASE}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: body(5) });
+    const bj = await busy.json();
+    hog?.();
+    ok(busy.status === 503 && busy.headers.get("retry-after") === String(JOB_READ_BUSY_RETRY_SECONDS) && bj?.error?.code === -32000 && /Retry after/.test(bj?.error?.message || ""), "a tasks/get the budget cannot hold is a 503 with Retry-After and a JSON-RPC error saying to retry");
     const after = await rpc("tasks/get", { taskId: h.taskId, _meta: CLIENT_CAPS });
     ok(after.result?.status === "completed", "the result stays for the next poll");
   }

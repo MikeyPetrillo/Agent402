@@ -28,6 +28,8 @@ import { ASYNC_JOBS_PER_CLIENT } from "./async-jobs.js";
 import { CREDITS_JOB_LOOPBACK_EXTRA_MS } from "./run-limits.js";
 import { NOT_CHARGED, withoutChargeClaim } from "./not-charged.js";
 import { reserveJobResult, JOB_RESULT_BUSY_RETRY_SECONDS } from "./job-result-ceiling.js";
+import { jobReadBudget, readHold, jsonBytesOf, base64Layout, sendBase64Span, sendBytesSpan, JOB_READ_BUSY_RETRY_SECONDS } from "./job-read-budget.js";
+import { admissionCallerOf } from "./dispatch-caller.js";
 import { createHash } from "node:crypto";
 import { newRunKey, salesLedgerChargeOf, ORPHAN_LEDGER_UNLOADED, UNRETAINED } from "./mcp-tasks.js";
 import { openGrantHandle, openLoopbackCall, closeLoopbackCall, cutLoopbackCall, onceCallerDone } from "./mcp-loopback.js";
@@ -135,7 +137,7 @@ export const CREDITS_JOBS_PER_BALANCE = 8;
  * @param {string} o.baseUrl
  * @param {(slug: string) => object|null} [o.defOf]  the catalog def, for its name and run time
  */
-export function createCreditsJobs({ store, loopback, baseUrl, defOf = () => null, holdWaitMs = HOLD_WAIT_MS, refusalWaitMs = REFUSAL_WAIT_MS, log = console.log }) {
+export function createCreditsJobs({ store, loopback, baseUrl, defOf = () => null, holdWaitMs = HOLD_WAIT_MS, refusalWaitMs = REFUSAL_WAIT_MS, log = console.log, readBudget = jobReadBudget }) {
   const running = new Map(); // grant id -> jobs in flight
   const runningByBalance = new Map(); // key id -> jobs in flight, across its grants
   // A call's idempotency key (under its grant, tool and input) -> its job: a
@@ -311,10 +313,26 @@ export function createCreditsJobs({ store, loopback, baseUrl, defOf = () => null
     ? { title: "This result is no longer available", body: `<p>A result is kept for at most ${esc(inWords(store().TTL_MS))}.</p>` }
     : { title: "No result at this link", body: "<p>Check that the whole link was copied. A link stops working after a while.</p>" }));
   const unread = (res) => headers(res).set("Retry-After", "5").status(503).type("html").send(page({ title: "Try again in a moment", body: "<p>The result could not be read right now.</p>" }));
+  const busy = (res) => headers(res).set("Retry-After", String(JOB_READ_BUSY_RETRY_SECONDS)).status(503).type("html").send(page({ title: "Try again in a moment", body: `<p>Many large results are being read right now. Try again in ${JOB_READ_BUSY_RETRY_SECONDS} seconds: the result is kept until the link expires.</p>` }));
 
-  async function pageHandler(req, res) {
-    let rec;
-    try { rec = await read(req.params.id); } catch { return unread(res); }
+  // A page or file read of a large result holds its size from the process's
+  // read budget (src/job-read-budget.js) until it is answered, as a job poll
+  // does: reads of one job share one hold and one read of its record, and a
+  // read the budget cannot hold answers 503 with Retry-After. Nothing is run
+  // or charged by a read: the job was paid when it ran.
+  async function withRecord(req, res, fn) {
+    const id = String(req.params.id || "");
+    const hold = readHold(readBudget, { id: ID_RE.test(id) ? `credits-job:${id}` : null, who: admissionCallerOf(req) });
+    try {
+      if (ID_RE.test(id) && !hold.grow(store().resultBytesHint?.(id))) return busy(res);
+      let rec;
+      try { rec = await hold.load(() => read(id)); } catch { return unread(res); }
+      if (rec && rec !== "expired" && rec.status === "completed" && !hold.grow(jsonBytesOf(rec.result), rec)) return busy(res);
+      return await fn(rec, hold);
+    } finally { hold.release(); }
+  }
+
+  const pageHandler = (req, res) => withRecord(req, res, (rec) => {
     if (!rec || rec === "expired") return gone(res, rec);
     const def = defOf(rec.slug), name = shortName(def, rec.slug);
     if (rec.status === "working") {
@@ -338,29 +356,39 @@ export function createCreditsJobs({ store, loopback, baseUrl, defOf = () => null
     return headers(res).set(isAi(rec) ? { [AI_GENERATED_HEADER]: "true" } : {}).type("html").send(page({
       title: name, body: `${shown}${ai}<p><a class="btn btn-primary" href="${file}?download=1">Download</a></p>${cost}<p>Save it now: this link stops working ${esc(inWords(store().TTL_MS))} after the run was started.</p>${REPORT}`,
     }));
-  }
+  });
   const isAi = (rec) => rec.result?.headers?.[AI_GENERATED_HEADER.toLowerCase()] === "true" || rec.result?.body?.aiGenerated === true;
 
-  /** The finished file, with byte ranges (a phone's player asks for them). */
-  async function fileHandler(req, res) {
-    let rec;
-    try { rec = await read(req.params.id); } catch { return unread(res); }
+  /** The finished file, with byte ranges (a phone's player asks for them).
+   *  A file kept as plain base64 is decoded only for the bytes asked for, a
+   *  slice at a time (src/job-read-budget.js sendBase64Span). */
+  const fileHandler = (req, res) => withRecord(req, res, async (rec, hold) => {
     if (!rec || rec === "expired" || rec.status !== "completed") return gone(res, rec === "expired" ? rec : null);
     const media = mediaOf(rec.result?.body);
     const type = media ? media.type.toLowerCase() : "application/json";
-    const bytes = media ? Buffer.from(media.b64, "base64") : Buffer.from(JSON.stringify(rec.result?.body ?? null, null, 2));
+    const layout = media ? await hold.memo("b64", () => base64Layout(media.b64)) : null;
+    let bytes = null, size;
+    if (layout?.clean) size = layout.bytes;
+    else {
+      bytes = media ? Buffer.from(media.b64, "base64") : Buffer.from(JSON.stringify(rec.result?.body ?? null, null, 2));
+      if (!hold.grow(hold.bytes + bytes.length)) return busy(res);
+      size = bytes.length;
+    }
     const inline = SHOWN.test(type) && req.query.download === undefined;
     headers(res).set("Content-Type", SHOWN.test(type) || !media ? type : "application/octet-stream").set("Accept-Ranges", "bytes")
       .set("Content-Disposition", `${inline ? "inline" : "attachment"}; filename="${rec.slug.replace(/[^a-z0-9-]/gi, "")}.${EXT[type] || (/^[a-z]+\/([a-z0-9]{2,5})$/.exec(type) || [])[1] || "bin"}"`);
     if (isAi(rec)) res.set(AI_GENERATED_HEADER, "true");
-    const range = req.headers.range ? req.range(bytes.length) : undefined;
-    if (range === -1) return res.status(416).set("Content-Range", `bytes */${bytes.length}`).end();
+    const range = req.headers.range ? req.range(size) : undefined;
+    if (range === -1) return res.status(416).set("Content-Range", `bytes */${size}`).end();
+    let from = 0, to = size - 1;
     if (Array.isArray(range) && range.type === "bytes" && range.length === 1) {
-      const { start: from, end: to } = range[0];
-      return res.status(206).set("Content-Range", `bytes ${from}-${to}/${bytes.length}`).set("Content-Length", String(to - from + 1)).end(bytes.subarray(from, to + 1));
+      ({ start: from, end: to } = range[0]);
+      res.status(206).set("Content-Range", `bytes ${from}-${to}/${size}`);
     }
-    return res.set("Content-Length", String(bytes.length)).end(bytes);
-  }
+    res.set("Content-Length", String(Math.max(0, to - from + 1)));
+    if (size === 0 || req.method === "HEAD") return res.end();
+    return bytes ? sendBytesSpan(res, bytes, from, to) : sendBase64Span(res, media.b64, from, to);
+  });
 
   function mount(app) {
     app.get(`${CREDITS_JOB_PATH}/:id`, pageHandler);
