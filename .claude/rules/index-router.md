@@ -26,6 +26,7 @@ paths:
   - "src/seller-load.js"
   - "src/user-agents.js"
   - "src/operator-key.js"
+  - "src/seller-eye.js"
 ---
 
 # Seller index, router and route-execute
@@ -729,6 +730,16 @@ Loaded when an index, discovery, router or buyer file is read.
   https link on the seller's exact host (under its own path for a seller listed with a path) and
   dropped on a row the listing screen flags; the detail then carries `sellerDocsUrlLegend`. The index
   never fetches it, and it changes no price, quote, routing or payment. `?seller=` is its only surface.
+- **Seller's-eye check** (`src/seller-eye.js`): compares each seller's record as `?seller=` serves it
+  with the documents the crawl already holds for it (`sellerEyeEvidence`) and makes no request to a
+  seller. On with the crawl (`X402_INDEX_CRAWL`) unless `SELLER_EYE=off`. The first run is
+  `SELLER_EYE_FIRST_MS` (default 1800000, 30 minutes) after the index is ready, then every
+  `SELLER_EYE_INTERVAL_MS` (default 21600000, six hours; under 60000 reads as the default). A run reads
+  `SELLER_EYE_CHUNK_ROWS` (50) rows a slice of the shared background turn and stops once it has spent
+  `SELLER_EYE_RUN_CPU_MS` (default 60000) of CPU; the next run continues where it stopped. Counts per
+  seller and rule on `/__operator/seller-eye.json`; the word `sellerEye` reads attention when one
+  seller's mismatches were found on two checks of it in a row, paged by the status Worker; a rule named
+  in `SELLER_EYE_RULES_OFF` is counted and left out of the word (`scripts/test-seller-eye.js`).
 
 ## Algorand seller catalog
 - `ALGORAND_SELLERS_WARM` (default on; `off` skips the boot warm-up), `ALGORAND_SELLERS_MAX_PAGES` (default 80, at most 500 pages a listing), `ALGORAND_SELLERS_BG_BUILD_MAX_MS` (default 10 minutes for a background build), `ALGORAND_SELLERS_BG_READ_TIMEOUT_MS` (default 60 s a read), `ALGORAND_SELLERS_TTL_MS` (default 30 minutes). The timer rebuilds only when the router read the catalog since the last build started; each build logs the pages it read.

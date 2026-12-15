@@ -20,6 +20,7 @@ paths:
   - "src/rail-decimals.js"
   - "src/bnb-rail.js"
   - "src/idempotency-store.js"
+  - "src/idempotency-large.js"
   - "src/composite-spend-guard.js"
   - "src/circle-*.js"
   - "src/robinhood-*.js"
@@ -104,7 +105,9 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   (`src/idempotency-store.js`) is Redis-shared across replicas. An answer is kept up to `IDEM_MAX_BODY_BYTES` (96 MB, at or
   above every route's largest JSON answer, held there by `scripts/test-idempotency-large.js`); past
   `IDEM_INLINE_MAX_BYTES` (1 MiB) it is a private file on the serving container's disk and the store holds a
-  reference (`src/idempotency-large.js`: `IDEM_LARGE_DISK_MAX_MB` 2048, `IDEM_LARGE_MEMORY_MAX_MB` 256 in flight; a
+  reference (`src/idempotency-large.js`: files under `IDEM_LARGE_DIR`, default `agent402-idempotency-answer-cache`
+  under the data root (`src/data-root.js`), whose name keeps "cache" so the file backup leaves it out;
+  `IDEM_LARGE_DISK_MAX_MB` 2048, `IDEM_LARGE_MEMORY_MAX_MB` 256 in flight; a
   read past that answers 503 `idempotent_replay_busy`, never a second run; another container finds no file and
   takes the normal path). Replays are counted per slug on
   `/__operator/tool-failures.json`. A claim is renewed while its run is in flight and released when

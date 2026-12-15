@@ -42,6 +42,7 @@ paths:
   - "workers/**"
   - "src/ledger-retention.js"
   - "src/payment-refusals.js"
+  - "scripts/index402-sync.js"
 ---
 
 # State, scheduled loops, monitoring and operations
@@ -832,6 +833,16 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   then fails on that table's column count, so `POST /__operator/sale-repeats/apply` errors (the
   transaction rolls back and moves nothing) until the newer build is back or `sales_repeats` gets
   the same columns. The current correction names its column list, so it is safe either way.
+- **402 Index sync** (`index402-sync.yml`, daily and on dispatch; `scripts/index402-sync.js`): reprices
+  our listings there to the live catalog, gives a listing whose description states a chain count the
+  catalog's own description, and plans the removal of listings of retired routes, of routes no longer
+  listed and of the routes we submitted that outside directories do not list
+  (`scripts/outside-listings.json`), each write read back, authenticated by the domain claim's token.
+  Removals are a plan, printed and not made, unless the repo variable `INDEX402_REMOVE` is `1` or the
+  dispatch sets its `remove` input (a dry run never removes); `INDEX402_REMOVE_MAX` (default 100) bounds
+  one run, and a plan longer than it removes nothing and fails the run, so a pricing read that lost a
+  family of routes never empties the listings. Read a dry run's plan before setting the variable
+  (`scripts/test-index402-sync.js`).
 
 ## Ledger retention
 - `LEDGER_RETENTION`: unset is a daily leased dry run (counts only), `apply` deletes, `off` skips the money records (the 90-day refusal-record prune still runs). `LEDGER_RETENTION_SALES_YEARS` and `LEDGER_RETENTION_REFUND_YEARS` (default 7, never under 7). Only resolved refunds (paid, void) are pruned; an owed, sending or blocked row stays at any age (`scripts/test-ledger-retention-pg.js` on real Postgres). Sanctions events follow `SANCTIONS_EVENTS_RETENTION_YEARS` (payments.md).

@@ -655,7 +655,7 @@ holds it.
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
 | `IDEM_INFLIGHT_MAX_MS` | Idem inflight maximum, in milliseconds. |  | `src/idempotency-store.js` |
-| `IDEM_LARGE_DIR` | Directory for replay answers past the inline bound, kept by reference (default under the data root). |  | `src/idempotency-large.js` |
+| `IDEM_LARGE_DIR` | Directory for replay answers past the inline bound, kept by reference as private files on this process's disk (default agent402-idempotency-answer-cache under the data root: AGENT402_DATA_DIR, else /data when mounted, else /tmp); keep "cache" in its name so the file backup leaves it out. |  | `src/idempotency-large.js` |
 | `IDEM_LARGE_DISK_MAX_MB` | Most megabytes of large replay answers kept on disk at once (default 2048). |  | `src/idempotency-large.js` |
 | `IDEM_LARGE_MEMORY_MAX_MB` | Most megabytes of large replay answers being written or read at once (default 256). |  | `src/idempotency-large.js` |
 | `IDEM_TTL_MS` | Idem lifetime, in milliseconds. |  | `src/idempotency-store.js` |
@@ -728,8 +728,8 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `JUDGE_LONG_MAX_BODY_BYTES` | Long-context judgment maximum body bytes (default 1048576). | `1048576` | `src/tools/judge-kit.js` |
-| `JUDGE_LONG_MAX_STATE_CHARS` | Long-context judgment maximum state characters (default 1000000). | `1000000` | `src/tools/judge-kit.js` |
+| `JUDGE_LONG_MAX_BODY_BYTES` | The most bytes of request body the long-context judgment route sends upstream, read after its parse (default 1048576); a larger request is refused 400 and never charged. | `1048576` | `src/tools/judge-kit.js` |
+| `JUDGE_LONG_MAX_STATE_CHARS` | The most characters of state the long-context judgment route accepts (default 1000000); a longer state is refused 400 and never charged. | `1000000` | `src/tools/judge-kit.js` |
 | `JUDGE_MAX_BODY_BYTES` | Judge maximum body bytes. | `16000` | `src/tools/judge-kit.js` |
 | `JUDGE_MAX_QUESTIONS` | Judge maximum questions. | `8` | `src/tools/judge-kit.js` |
 | `JUDGE_MAX_STATE_CHARS` | Judge maximum state chars. | `8000` | `src/tools/judge-kit.js` |
@@ -1382,10 +1382,10 @@ holds it.
 | --- | --- | --- | --- |
 | `SELLER_DELIVERY_FILE` | File for the seller delivery outcomes behind seller reputation. | `/data/seller-delivery-outcomes.json` | `src/seller-reputation.js` |
 | `SELLER_EYE` | The seller's-eye check (each seller's record against the documents the crawl holds); off turns it off. |  | `src/server.js` |
-| `SELLER_EYE_FIRST_MS` | Delay before the seller's-eye check's first run. | `1800000` | `src/seller-eye.js` |
-| `SELLER_EYE_INTERVAL_MS` | Interval between seller's-eye check runs. | `21600000` | `src/seller-eye.js` |
+| `SELLER_EYE_FIRST_MS` | Milliseconds after the seller index is ready before the seller's-eye check's first run (default 1800000, 30 minutes; a negative or unreadable value reads as the default). | `1800000` | `src/seller-eye.js` |
+| `SELLER_EYE_INTERVAL_MS` | Milliseconds between seller's-eye check runs (default 21600000, six hours; a value under 60000 reads as the default). | `21600000` | `src/seller-eye.js` |
 | `SELLER_EYE_RULES_OFF` | Comma list of seller's-eye rules counted on the operator route and left out of the sellerEye word. |  | `src/seller-eye.js` |
-| `SELLER_EYE_RUN_CPU_MS` | CPU time one seller's-eye run may spend before it stops; the next run continues. | `60000` | `src/seller-eye.js` |
+| `SELLER_EYE_RUN_CPU_MS` | CPU milliseconds one seller's-eye run may spend before it stops; the next run continues where it stopped (default 60000; a value under 1 reads as the default). | `60000` | `src/seller-eye.js` |
 | `SELLER_FAULT_SPREAD_CLEAR_BUYERS` | Distinct buyers a seller must fall under before sellerFaults reads ok again (never above the raise mark). |  | `src/tool-failure-monitor.js` |
 | `SELLER_FAULT_SPREAD_MIN_BUYERS` | Distinct buyers one outside seller's relayed failures must reach inside the window before the operator word sellerFaults reads spreading. |  | `src/tool-failure-monitor.js` |
 | `SELLER_FAULT_SPREAD_WINDOW_MS` | Window, in milliseconds, over which the seller-fault spread alarm counts distinct buyers. |  | `src/tool-failure-monitor.js` |
