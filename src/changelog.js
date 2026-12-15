@@ -111,6 +111,7 @@ const ENTRIES = [
       "API: A Tempo pull credential's transaction is held to its own `validBefore` as well as to its challenge: one that cannot outlast the run and its broadcast gets a fresh challenge before anything runs, and the run ends before the transaction expires.",
       "API: An EVM authorization signed too short for a long route (the reports, video, the premium image tier) is refused with 422 before the run and uncharged, by default; a standard client's authorization passes on every route, and `EVM_VALIDITY_FLOOR=log` only logs it.",
       "Tools: `browser-session` and `attest` finish within the time a paid call has left, and an attestation that could not be written in that time is not started.",
+      "Reports: Every report run now ends by one deadline, its route's published run time or the payment's remaining validity, whichever is sooner, so a run that cannot finish in time stops before its next model step and is not charged. Ticker pack and the LinkedIn article now publish up to 4 minutes.",
     ],
   },
   {

@@ -137,7 +137,8 @@ const hangUp = (url, { method = "GET", headers = {}, body = null, abortAfterMs =
   ok(evmCredentialExpiry(b64({ x402Version: 2, accepted: { network: "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp" }, payload: { transaction: "AAAA" } })) === null && evmCredentialExpiry(b64({ accepted: { network: "algorand:x" }, payload: { paymentGroup: [] } })) === null, "Solana and Algorand payloads are not EVM authorizations");
   ok(evmCredentialExpiry("not base64 json") === null && evmCredentialExpiry("") === null && evmCredentialExpiry(eip("1e9")) === null && evmCredentialExpiry(eip("-5")) === null, "garbage, an empty header and a non-integer validBefore read as nothing");
 
-  ok(requiredEvmSecondsFor("research") === 180 + SETTLE_RULE_SECONDS && requiredEvmSecondsFor("ticker-pack") === 186 && requiredEvmSecondsFor("linkedin-article") === 186, "report composites need their measured run (180 s) plus the facilitator's 6 s");
+  ok(requiredEvmSecondsFor("research") === 180 + SETTLE_RULE_SECONDS, "report composites need their measured run (180 s) plus the facilitator's 6 s");
+  ok(requiredEvmSecondsFor("ticker-pack") === 300 - CLIENT_SLACK_SECONDS && requiredEvmSecondsFor("linkedin-article") === 300 - CLIENT_SLACK_SECONDS, "the two chained reports (240 s runs) need their run, capped by the client slack");
   ok(requiredEvmSecondsFor("v1-videos") === 300 - CLIENT_SLACK_SECONDS && requiredEvmSecondsFor("image-gen-premium") === 81, "the video floor covers its poll window (capped by the client slack) and the premium image floor");
   {
     const tv = Date.now();
@@ -639,7 +640,7 @@ const hangUp = (url, { method = "GET", headers = {}, body = null, abortAfterMs =
   const evm = server.indexOf("assertEvmValidityCovers(req, tool.slug);");
   const cover = server.indexOf("const coverRelease = await admitPaidRun(req, res, tool);");
   const belt = server.indexOf("if (clientGoneBeforeFirstByte(req)) throw clientGoneError(");
-  const handler = server.indexOf("? await runInAbortableScope(() => runAsCallerOf(req, () => runAsRouteCall(() => withRunWindowCeiling(req, () => tool.handler(input, req))))");
+  const handler = server.indexOf("? await runInAbortableScope(() => runAsCallerOf(req, () => runAsRouteCall(runRoute))");
   ok(avm > 0 && evm > avm && cover > evm && belt > cover && handler > belt, "the dispatcher runs the short-lived rails' check and the EVM floor, then the concurrency cover, then the client-gone belt, then the handler");
   ok(/const coverRelease = await admitPaidRun\(req, res, tool\);/.test(server)
     && /async function admitPaidRun\(req, res, def\) \{\s*\n\s*if \(FREE_MODE \|\| !def \|\| isComputePayable\(def\) \|\| !ownTrue\(req, "__a402Dispatched"\)\) return null;\s*\n(?:\s*\/\/[^\n]*\n)?\s*const release = (?:settledFirstResendOf\(req\) \? null : )?await admitCoveredRun\(req, \{ expensive: isExpensiveCompositeSlug\(def\.slug\), arrivedAt: req\.__a402ArrivedAt \}\);\s*\n\s*if \(release && !onResponseEnd\(req, res, release\)\) release\(\);\s*\n\s*await gatewaySettleBreakerCheck\(req, \{ global: false \}\);/.test(server),
@@ -666,7 +667,7 @@ const hangUp = (url, { method = "GET", headers = {}, body = null, abortAfterMs =
     ok(added.length >= 7 && added.filter((m) => !m[1]).length === 1 && /for \(const tool of ALL_KIT\) \{\n  if \(CATALOG\[tool\.route\]\) throw new Error\(`Duplicate route in kit/.test(server), `every other catalog entry is added from ALL_KIT or pushed onto it, so the kit dispatcher binds it (${added.length} places, ${added.filter((m) => !m[1]).length} of them the ALL_KIT loop itself)`);
     ok([...server.matchAll(/\nfor \(const tool of ALL_KIT\) \{\n  const \[method, path\] = tool\.route\.split\(" "\);/g)].length === 1, "one loop binds every ALL_KIT route to the kit dispatcher");
   }
-  ok(/: await runAsCallerOf\(req, \(\) => runAsRouteCall\(\(\) => tool\.handler\(input, req\)\)\);\s*\n\s*coverRelease\?\.settling\?\.\(\);/.test(server), "the covered run counts as settling from the moment its handler returns");
+  ok(/: await runAsCallerOf\(req, \(\) => runAsRouteCall\(runRoute\)\);\s*\n\s*coverRelease\?\.settling\?\.\(\);/.test(server), "the covered run counts as settling from the moment its handler returns");
 }
 
 // ---------------------------------------------------------------- part 2

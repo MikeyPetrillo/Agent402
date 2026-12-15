@@ -80,6 +80,14 @@ export const EVM_RUN_SECONDS = Object.freeze({
   // room-types-batch: a 220 s budget of room pages (src/tools/room-types-multi.js
   // MULTI.TOTAL_MS) plus its answer; capped by the client slack either way.
   "room-types-batch": 240,
+  // Two report products chain more than one run: ticker-pack runs the dossier
+  // and insider reports and then its own synthesis under its own 230 s
+  // deadline (src/tools/ticker-pack-kit.js RUN_DEADLINE_MS), and the LinkedIn
+  // article runs the whole research pipeline, a synthesis and its images.
+  // A report run ends by its route's figure here less the settle margin
+  // (src/report-deadline.js), so this is the bound the run is held to.
+  "ticker-pack": 240,
+  "linkedin-article": 240,
 });
 
 /** A route's run seconds: its own EVM_RUN_SECONDS entry, else, for a skill

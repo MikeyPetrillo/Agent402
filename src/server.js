@@ -995,7 +995,8 @@ const TOKEN_BRIEF_TOOLS = rugcheckEnabled() ? TOKEN_BRIEF_TOOLS_ALL : [];
 import { SANCTIONS_TOOLS, startSanctionsRefresh, startSanctionsPayoutStore, sanctionsStatus, sanctionsHealth, sanctionsAddressListed } from "./tools/sanctions-kit.js";
 import { IMAGES_FAST_TOOLS, clipRouteWorstUsd } from "./tools/llm-images-fast-kit.js";
 import { configureCheaperRetry, attachRetryOffer } from "./cheaper-retry.js";
-import { settleFirstSlugs, settleFirstCountedSlugs } from "./settle-first-tools.js";
+import { settleFirstSlugs, settleFirstCountedSlugs, REPORT_DEADLINE_SLUGS } from "./settle-first-tools.js";
+import { withReportDeadline } from "./report-deadline.js";
 import { ALCHEMY_DATA_TOOLS } from "./tools/alchemy-data-kit.js";
 import { TOKEN_TRADERS_TOOLS } from "./tools/token-traders-kit.js";
 import { WALLET_PORTFOLIO_TOOLS } from "./tools/wallet-portfolio-kit.js";
@@ -14289,10 +14290,14 @@ for (const tool of ALL_KIT) {
         clientGoneCtl = ctl;
         responseOnce(res, "close", () => { if (chargeCancelledForClientGone(req)) ctl.abort(clientGoneError()); });
       }
-      // A presented settleable window ends the run's upstream work (src/run-window-ceiling.js).
+      // A presented settleable window ends the run's upstream work
+      // (src/run-window-ceiling.js); a report also runs under one deadline
+      // (src/report-deadline.js). Nested ceilings keep the earliest.
+      const runHandler = () => withRunWindowCeiling(req, () => tool.handler(input, req));
+      const runRoute = REPORT_DEADLINE_SLUGS.has(tool.slug) ? () => withReportDeadline(req, tool.slug, runHandler) : runHandler;
       const result = isExpensiveCompositeSlug(tool.slug)
-        ? await runInAbortableScope(() => runAsCallerOf(req, () => runAsRouteCall(() => withRunWindowCeiling(req, () => tool.handler(input, req)))), { signal: clientGoneCtl.signal })
-        : await runAsCallerOf(req, () => runAsRouteCall(() => withRunWindowCeiling(req, () => tool.handler(input, req))));
+        ? await runInAbortableScope(() => runAsCallerOf(req, () => runAsRouteCall(runRoute)), { signal: clientGoneCtl.signal })
+        : await runAsCallerOf(req, () => runAsRouteCall(runRoute));
       coverRelease?.settling?.();
       // A handler that answered although its payment did not settle at the
       // settle point (it caught the refusal) is answered as that refusal.

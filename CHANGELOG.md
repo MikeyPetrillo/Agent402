@@ -32,6 +32,11 @@ API:
 Tools:
 - `browser-session` and `attest` finish within the time a paid call has left,
   and an attestation that could not be written in that time is not started.
+Reports:
+- Every report run now ends by one deadline, its route's published run time
+  or the payment's remaining validity, whichever is sooner, so a run that
+  cannot finish in time stops before its next model step and is not charged.
+  Ticker pack and the LinkedIn article now publish up to 4 minutes.
 
 ### 2026-12-14 (Facilitator keys by host)
 Operations:

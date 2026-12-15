@@ -3,14 +3,17 @@
 //
 // Two callers set it: the referral gate (src/referral-gate.js), which stops
 // waiting for a tool at its deadline and must not leave the tool reading
-// upstream after the buyer was told nothing was charged, and the direct
-// routes' dispatcher for a request whose settleable window was presented (the
+// upstream after the buyer was told nothing was charged, a report product's
+// run (src/report-deadline.js), whose one deadline ends every read and model
+// call by the time its payment can still settle, and the direct routes'
+// dispatcher for a request whose settleable window was presented (the
 // connector's deadline, a short-lived payment's own expiry, a challenge's
 // life: src/run-window-ceiling.js). Each runs the handler inside
-// withRunCeiling(ms, fn). A direct route with no presented window (an EVM
-// payment sent straight to it, nearly every call) runs with NO ceiling, and
+// withRunCeiling(ms, fn); nested ceilings keep the earliest. A direct route
+// with no presented window that is not a report runs with NO ceiling, and
 // everything here is then a no-op: a read keeps its own timeout, its own
-// error text and its own retries, unchanged.
+// error text and its own retries, unchanged. The chat gateway's
+// fetchOpenRouter reads it too (capByCeiling, assertBeforeCeiling).
 //
 // Two kinds of code read the ceiling:
 //   - a budgeted handler (src/upstream-deadline.js underBudget): its budget

@@ -100,7 +100,7 @@ const { mcpLoopbackHeaders, isMcpLoopback, loopbackDeadlineOf, CONNECTOR_SETTLE_
   const plain = await withRunWindowCeiling({ headers: {} }, async () => ceilingLeftMs());
   ok(plain === Infinity && runWindowCeilingMs({ headers: {} }) === null, "control: a request with no presented window runs with no ceiling, exactly as before");
   const server = src("src/server.js");
-  ok(server.includes("runAsCallerOf(req, () => runAsRouteCall(() => withRunWindowCeiling(req, () => tool.handler(input, req))))"), "the dispatcher runs every handler through the window's ceiling");
+  ok(server.includes("const runHandler = () => withRunWindowCeiling(req, () => tool.handler(input, req));") && (server.match(/runAsRouteCall\(runRoute\)/g) || []).length === 2 && server.includes(": runHandler;"), "the dispatcher runs every handler through the window's ceiling");
 }
 
 // ---- 1d. browser-session: a step ends by the time the paid call has left -----------------
