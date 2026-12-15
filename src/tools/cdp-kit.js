@@ -547,7 +547,10 @@ const SQL_V1_LEAN_TEXT = "Integer columns of 64 bits or wider (counts, sums of i
 const SQL_V2_NUMBERS = "Integer columns the query service types as integers (counts, sums of integers, block numbers) come back as JSON numbers, named in integerColumns; a column holding any value too large for an exact JSON number (past 2^53-1) comes back as exact text in every row and is named in integersAsText. Columns the service types as text, such as value, transaction hashes and addresses, stay text.";
 // How the v2 routes learn the column types (the query service answers rows
 // only), in the words the descriptions use.
-const SQL_V2_TYPE_READ = "The query service sends rows without column types, so when a row holds integer-looking text one more query inside the call's query budget reads them (no rows read where the query nests no subquery); a WITH query, two subquery levels or a spent budget serves the rows as sent with columnTypesRead false. A failed or timed-out type read answers 503 with Retry-After and is not charged (a Tempo push payment is final before the call and is booked as owed).";
+const SQL_V2_TYPE_READ = "The query service sends rows without column types, so when a row holds integer-looking text one more query inside the call's query budget reads them (no rows read where the query nests no subquery); a WITH query or two subquery levels serves the rows as sent with columnTypesRead false. A failed or timed-out type read answers 503 with Retry-After and is not charged (a Tempo push payment is final before the call and is booked as owed).";
+// onchain-sql-v2's own exception (the lean tier always holds its one type
+// read): a call that spent its query budget has no query left for one.
+const SQL_V2_BUDGET_EXCEPTION = "A call that uses its whole query budget, such as a solana.instructions day walk, may return integer columns as text with columnTypesRead false.";
 // The column types of one query text are kept this long (sqlColumnTypes).
 const SQL_TYPE_CACHE_HOURS = 6;
 export const SQL_TYPE_CACHE_MS = SQL_TYPE_CACHE_HOURS * 60 * 60 * 1000;
@@ -2220,7 +2223,7 @@ export const CDP_TOOLS = [
     category: "wallet",
     price: "$0.030",
     description:
-      `Version 2 of onchain-sql: the same read-only SQL over indexed, decoded Base and Solana data, with integer columns given as JSON numbers. ${SQL_V2_NUMBERS} ${SQL_V2_TYPE_READ} Tables: base.events, base.transactions, base.blocks, base.decoded_user_operations, base.transaction_attributions and solana.instructions (filter it by block_time). ClickHouse-dialect SELECTs, up to 1,000 rows per call (a larger result is cut at 1,000 and says so). ${SQL_WINDOW_SENTENCE} ${SQL_WALK_CHARGE}`,
+      `Version 2 of onchain-sql: the same read-only SQL over indexed, decoded Base and Solana data, with integer columns given as JSON numbers. ${SQL_V2_NUMBERS} ${SQL_V2_TYPE_READ} ${SQL_V2_BUDGET_EXCEPTION} Tables: base.events, base.transactions, base.blocks, base.decoded_user_operations, base.transaction_attributions and solana.instructions (filter it by block_time). ClickHouse-dialect SELECTs, up to 1,000 rows per call (a larger result is cut at 1,000 and says so). ${SQL_WINDOW_SENTENCE} ${SQL_WALK_CHARGE}`,
     pageSummary:
       `Version 2 of onchain-sql: the same read-only SQL over decoded Base and Solana data, with integer columns such as counts given as JSON numbers. A column holding a value too large for an exact JSON number comes back as exact text in every row and is named in integersAsText; text columns such as value stay text. Up to 1,000 rows per call; a long solana.instructions row select is read a day at a time. ${SQL_WALK_CHARGE_SHORT}`,
     tags: [...SHARED_TAGS, "sql", "analytics", "onchain-data", "base", "events", "clickhouse", "data-science", "solana", "instructions", "v2"],

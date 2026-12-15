@@ -148,6 +148,17 @@ ok(isTypeRefusal(b2failed) && sent.length === 2, `onchain-sql-lean-v2: a failed 
 fresh(); data = () => J(422, { errorMessage: "Syntax error" });
 const b2refused = await lean2(SQL).catch((x) => x);
 ok(b2refused?.statusCode === 422 && sent.length === 1, `onchain-sql-lean-v2: a refused buyer query sends no type read (${sent.length} sent)`);
+// The documented exceptions sit side by side in the v2 descriptions: what
+// cannot take a type read, a spent budget (onchain-sql-v2's alone: the lean
+// tier always holds its one type read) and the 503 for a failed one.
+{
+  const full = def("onchain-sql-v2").description, lean = def("onchain-sql-lean-v2").description;
+  const NEST = "a WITH query or two subquery levels serves the rows as sent with columnTypesRead false.";
+  const SPENT = "A call that uses its whole query budget, such as a solana.instructions day walk, may return integer columns as text with columnTypesRead false.";
+  const REFUSED = "A failed or timed-out type read answers 503 with Retry-After and is not charged";
+  ok(full.includes(`${NEST} ${REFUSED}`) && full.includes(SPENT) && full.indexOf(SPENT) > full.indexOf(REFUSED), "onchain-sql-v2's description states the WITH and nesting exception, the 503 for a failed type read, and the spent-budget exception beside them");
+  ok(lean.includes(`${NEST} ${REFUSED}`) && !lean.includes(SPENT) && !/spent (?:query )?budget/.test(lean), "onchain-sql-lean-v2's description states the WITH and nesting exception and the 503, and no spent-budget exception it never meets");
+}
 ok(def("onchain-sql-lean-v2").description.includes("one more query inside the call's query budget") && def("onchain-sql-v2").description.includes("one more query inside the call's query budget") && !/sends no query beyond its one/.test(def("onchain-sql-lean-v2").description), "both v2 descriptions say the column types are read with one more query");
 
 // The type read fails: the call answers 503 with Retry-After before
