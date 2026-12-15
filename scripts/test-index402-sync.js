@@ -8,7 +8,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import http from "node:http";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { microUsd, livePrices, quotedPaths, planUpdates, rewrittenByImporter, holdsPrice, waitNamedBy, plain, DEFAULT_RUN_BUDGET_MS, liveRoutes, planRemovals, planDescriptionFixes, publishedSegments, listingDescription, STATES_CHAIN_COUNT, DEFAULT_REMOVE_MAX } from "./index402-sync.js";
+import { microUsd, livePrices, quotedPaths, planUpdates, rewrittenByImporter, holdsPrice, waitNamedBy, plain, DEFAULT_RUN_BUDGET_MS, liveRoutes, planRemovals, planDescriptionFixes, publishedSegments, listingDescription, STATES_CHAIN_COUNT, DEFAULT_REMOVE_MAX, withheldSlugs } from "./index402-sync.js";
 import { RETIRED_TOOLS, RETIRED_PACKS, retiredEntryFor } from "../src/retired-tools.js";
 
 let pass = 0, fail = 0;
@@ -136,7 +136,7 @@ async function stubIndex(opts = {}) {
   const server = http.createServer((req, res) => {
     const u = new URL(req.url, "http://stub");
     const json = (code, body) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
-    if (u.pathname === "/api/pricing") return json(200, { endpoints });
+    if (u.pathname === "/api/pricing") return json(200, { endpoints: opts.endpoints || endpoints });
     if (u.pathname === "/v1/services" && req.method === "GET") {
       seen.lists++;
       if (opts.hangAllLists || (opts.hangFirstList && seen.lists === 1)) { seen.hung.push(res); return; }
@@ -558,6 +558,44 @@ const cleanupExtra = cleanupListings.filter((l) => !/evil/.test(l.url));
   const { readFileSync } = await import("node:fs");
   const wf = readFileSync(new URL("../.github/workflows/index402-sync.yml", import.meta.url), "utf8");
   ok(/\n      remove:\n        description: .*\n        type: boolean\n        default: false/.test(wf) && /INDEX402_REMOVE: \$\{\{ inputs\.remove && '1' \|\| vars\.INDEX402_REMOVE \|\| '0' \}\}/.test(wf), "the workflow removes only on its remove input or the INDEX402_REMOVE variable, off by default");
+}
+
+// ---- routes outside directories do not list -----------------------------------
+// The withheld set is generated from the tool kits by the rule the referral
+// copies and the AWS front door read (scripts/lib/outside-listing-clearance.js);
+// it is never typed. A listing of such a live route is removed like a retired
+// one, and nothing the run prints says why beyond "withdrawn".
+{
+  const { spawnSync } = await import("node:child_process");
+  const gen = spawnSync(process.execPath, [fileURLToPath(new URL("./gen-outside-listings.js", import.meta.url))], { encoding: "utf8", env: { ...process.env, FREE_MODE: "" } });
+  ok(gen.status === 0 && /^current/m.test(gen.stdout), `scripts/outside-listings.json is what the tool kits read now (${(gen.stdout + gen.stderr).trim().slice(0, 160)})`);
+  const withheld = withheldSlugs();
+  ok(withheld.has("search") && withheld.has("answer"), "the web search and answer routes are withheld from outside directories (read from the kits)");
+  const cleared = [...published.tools].find((t) => !withheld.has(t) && !retiredEntryFor(`/api/${t}`));
+  ok(!!cleared, `fixture: a published tool route outside directories may list (${cleared})`);
+  const eps = [
+    { path: "/api/search", slug: "search", price: "$0.01", description: "Web search." },
+    { path: `/api/${cleared}`, slug: cleared, price: "$0.01", description: "A cleared tool." },
+  ];
+  const ls = [
+    { id: "w1", url: "https://agent402.tools/api/search", protocol: "x402", source: "bazaar", price_usd: 0.01 },
+    { id: "w2", url: "https://agent402.tools/api/search", protocol: "MPP", source: "self-registered", price_usd: 0.01 },
+    { id: "c1", url: `https://agent402.tools/api/${cleared}`, protocol: "x402", source: "bazaar", price_usd: 0.01 },
+    { id: "c2", url: `https://agent402.tools/api/${cleared}`, protocol: "MPP", source: "self-registered", price_usd: 0.01 },
+  ];
+  const plan = planRemovals(ls, liveRoutes({ endpoints: eps }), D, published, withheld);
+  ok(plan.withdrawn.map((x) => x.id).join(",") === "w1,w2" && !plan.retired.length && !plan.unlisted.length, `a live withheld route's listings are planned for removal, on both protocols (${plan.withdrawn.map((x) => x.id).join(",")})`);
+  ok(!plan.withdrawn.some((x) => x.id.startsWith("c")), "control: a cleared route of the same shape, live at the same price, stays");
+  ok(planRemovals(ls, liveRoutes({ endpoints: eps }), D, published, new Set()).withdrawn.length === 0, "control: with nothing withheld, neither is removed");
+  ok(planDescriptionFixes([{ ...ls[0], description: STALE }], liveRoutes({ endpoints: eps }), D, new Set(["w1"])).length === 0, "a withdrawn listing is not described again");
+
+  const s = await stubIndex({ endpoints: [...endpoints, ...eps], extra: ls });
+  const r = await runSync(s.port, { INDEX402_REMOVE: "1" });
+  ok(r.code === 0 && !s.store.has("w1") && !s.store.has("w2") && s.store.has("c1") && s.store.has("c2"), `a run with INDEX402_REMOVE=1 removes the withheld route's listings and keeps the cleared one (${r.code}) ${r.err.trim().slice(0, 200)}`);
+  ok(/remove x402 https:\/\/agent402\.tools\/api\/search: withdrawn\n/.test(r.out) && /0 of routes no longer listed and 2 withdrawn to remove/.test(r.out), "its lines say withdrawn and count it");
+  const said = (r.out + r.err).toLowerCase();
+  ok(!/clear|terms|resale|licen|third.party|directory/.test(said), "nothing the run prints names why a route is withdrawn");
+  await s.close();
 }
 
 console.log(`${pass} passed, ${fail} failed`);
