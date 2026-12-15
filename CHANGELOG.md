@@ -9,6 +9,15 @@ Older releases, v2.11.0 and earlier, are in
 
 ## Unreleased
 
+### 2026-12-14 (Pay in bitcoin over Lightning)
+Site:
+- On a server that sets `MPP_LIGHTNING=on` (or another Lightning wire),
+  /lightning shows how to pay our own tools in bitcoin over Lightning: the
+  price floor, the routes it is not offered on, a client for each wire that is
+  on and how a failed run is claimed back in sats. The sitemap and
+  /llms-full.txt list it and /start links it beside the other ways to pay;
+  with every wire off it is not served.
+
 ### 2026-12-14 (Facilitator keys by host)
 Operations:
 - A server can send an API key to the x402 facilitators it settles through:

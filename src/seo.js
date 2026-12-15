@@ -56,7 +56,7 @@ import { meteredRoutesInline, meteredFromPrice, meteredQuoteSentence, meteredCur
 import { seededProgrammaticPaths } from "./programmatic-seeds.js";
 import { entityLastmod, entityDegraded } from "./programmatic-pages.js";
 import { docsSlugs, DOCS_SITE_ROUTES } from "./docs.js";
-import { lightningLlmsLine } from "./lightning-pay-copy.js";
+import { lightningLlmsLine, LIGHTNING_PAGE_PATH, lightningPageOffered } from "./lightning-pay-copy.js";
 import { HUMAN_PRODUCTS } from "./human-checkout.js";
 import { MONITOR_PRODUCTS } from "./stripe-subscriptions.js";
 import { samplePaths, SAMPLES } from "./sample-reports.js";
@@ -372,6 +372,8 @@ function pageUrls(baseUrl, catalog) {
     { loc: `${baseUrl}/what-is-x402`, priority: "0.9" },
     { loc: `${baseUrl}/what-is-mpp`, priority: "0.9" },
     { loc: `${baseUrl}/how-to-pay`, priority: "0.9" },
+    // Listed only while a Lightning wire is on (src/lightning-page.js); off, the page is not served.
+    ...(lightningPageOffered() ? [{ loc: `${baseUrl}${LIGHTNING_PAGE_PATH}`, priority: "0.7" }] : []),
     { loc: `${baseUrl}/speech`, priority: "0.8" },
     { loc: `${baseUrl}/weather`, priority: "0.9" },
     { loc: `${baseUrl}/agentic-finance`, priority: "0.9" },
@@ -869,7 +871,8 @@ ${toolReliabilityEnabled() ? `- [Per-tool reliability](${baseUrl}${TOOL_RELIABIL
 - [x402 and MPP on Agent402](${baseUrl}/what-is-x402) / [MPP on Agent402](${baseUrl}/what-is-mpp): how each payment wire runs on this server
 - [${GUIDE_SITE_NAME}](${GUIDE_SITE}): x402 and MPP explained, for people
 - [How to pay](${baseUrl}/how-to-pay): from nothing to a paid call on every rail (x402 on each listed chain, MPP over Tempo, EVM or card, proof-of-work): what you need, the 402 flow, a snippet, the receipt, and what happens to the money when a call fails
-- [Speech](${baseUrl}/speech): the model-backed speech tools (text-to-speech tiers, transcription with speaker labels, the OpenAI-shaped wires) with voices, formats, caps and the fallback chain read from the tools themselves
+${lightningPageOffered() ? `- [Pay in bitcoin over Lightning](${baseUrl}${LIGHTNING_PAGE_PATH}): our own tools paid in sats over Lightning, paid before the tool runs: the price floor, the routes it is not offered on, a client per wire and how a failed run is claimed back in sats
+` : ""}- [Speech](${baseUrl}/speech): the model-backed speech tools (text-to-speech tiers, transcription with speaker labels, the OpenAI-shaped wires) with voices, formats, caps and the fallback chain read from the tools themselves
 - [Learn](${baseUrl}/learn): explainers with real headers - [x402](${baseUrl}/learn/x402), [HTTP 402](${baseUrl}/learn/http-402), [MPP](${baseUrl}/learn/mpp), [agent payments](${baseUrl}/learn/agent-payments), [pay-per-call APIs](${baseUrl}/learn/pay-per-call-api), [payments over MCP](${baseUrl}/learn/mcp-payments)
 - [Integrations](${baseUrl}/integrations): one page per published package (framework adapters, MCP server, buyer SDK, tollbooth, OpenClaw provider) with install line, example and payment modes
 - [llms-full.txt](${baseUrl}/llms-full.txt): this file plus every catalog route (slug, method, route, price, one-line description) and the learn summaries

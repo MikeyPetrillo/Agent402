@@ -33,6 +33,8 @@
     "src/ledger-integrations.js": "2026-12-14",
     "src/ledger-leaderboard.js": "2026-12-14",
     "src/ledger-pricing.js": "2026-12-14",
+    "src/lightning-page.js": "2026-12-14",
+    "src/lightning-pay-copy.js": "2026-12-14",
     "src/managed-agents-page.js": "2026-12-14",
     "src/market-page.js": "2026-12-14",
     "src/markets.js": "2026-12-14",

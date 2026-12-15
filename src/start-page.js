@@ -14,7 +14,8 @@
 // the storefront is on (humanCheckoutEnabled), the credits line only while
 // credits are on sale (creditsSalesEnabled), and the credits connector address
 // only while credits are on sale and the connector sign-in is on
-// (creditsConnectorOn). Counts and prices come from the
+// (creditsConnectorOn), and the Lightning line only while a Lightning wire is on
+// (lightningFacts, src/lightning-pay-copy.js). Counts and prices come from the
 // catalog and the product table at render time.
 import { defaultPayerParagraph, LOCAL_WALLET_ID, TELEMETRY_OPT_OUT } from "./default-payer.js";
 import { ledgerShell, ledgerFooterCompact, esc, codeBlock, jsSrc, ASSET_VERSION } from "./ledger-chrome.js";
@@ -34,6 +35,7 @@ import { COMPANY_MAILBOXES } from "./company.js";
 import { createHash } from "node:crypto";
 import { FOR_YOU_LINE, PAY_BY_CARD_DOOR, CONNECTOR_SIGN_IN_LINE, FOLD_MARKER } from "./positioning.js";
 import { proseHtml } from "./prose-html.js";
+import { lightningFacts, LIGHTNING_PAGE_PATH } from "./lightning-pay-copy.js";
 
 // The config files the app steps name (shown as code on the page).
 const CURSOR_CONFIG = "~/.cursor/mcp.json";
@@ -279,6 +281,8 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
     credits ? `<li><strong>Credits by ${creditsPayShort()}.</strong> Prepaid credits at <a href="/credits" ${A}>/credits</a>: ${viaCredits ? "the connector above pays from your balance after an email sign-in, and " : ""}a credits key pays for most paid tools with no wallet.</li>` : "",
   ].filter(Boolean).join("\n        ");
 
+  // Lightning, only while one of its wires is on (null otherwise).
+  const ln = lightningFacts();
   // The one-time Buy USDC line, only while its route is on (src/onramp-offer.js).
   const buyLine = buyUsdcHtml({ link: (href, label) => `<a href="${esc(href)}" ${A}>${esc(label)}</a>` });
   const walletSection = `<section id="fund" style="margin-bottom:var(--sp-5);">
@@ -303,6 +307,7 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
       <p class="ml-measure" ${P}>${esc(defaultPayerParagraph({ credits }))}</p>
       <p class="ml-measure" ${P}>Every payment is logged on your computer, and this lists them. ${code(TELEMETRY_OPT_OUT)} turns off the anonymous install id.</p>
       ${block(RECEIPTS_COMMAND, "List local payments")}
+      ${ln ? `<p class="ml-measure" ${P} data-st-lightning><strong>Holding bitcoin?</strong> Our own tools priced ${esc(ln.floor)} or more also take sats over Lightning, paid before the tool runs: <a href="${LIGHTNING_PAGE_PATH}" ${A}>pay in bitcoin over Lightning</a>.</p>` : ""}
       <p class="ml-measure" ${P}>More on paying from a wallet: <a href="/how-to-pay" ${A}>how to pay</a>. From a script: <a href="/docs/scripts" ${A}>examples in curl, Python and Node</a>.</p>
     </section>`;
 

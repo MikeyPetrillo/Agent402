@@ -30,6 +30,7 @@ import { reportDeliveryPage } from "../human-reports-page.js";
 import { integrationPage } from "../integration-pages.js";
 import { getLeaderboardSnapshot } from "../leaderboard.js";
 import { learnIndex, learnPage } from "../learn.js";
+import { LIGHTNING_PAGE_PATH, lightningPage } from "../lightning-page.js";
 import { HOME_CRUMB, breadcrumbLd, setDecideLive } from "../ledger-chrome.js";
 import { ledgerIntegrationsPage } from "../ledger-integrations.js";
 import { ledgerPricingPage } from "../ledger-pricing.js";
@@ -90,6 +91,9 @@ app.get("/what-is-x402", (_req, res) => htmlCache(res, 300, 900).send(whatIsX402
 app.get("/what-is-mpp", (_req, res) => htmlCache(res, 300, 900).send(whatIsMppPage(BASE_URL, CATALOG)));
 // The buyer path per rail (x402, MPP, credits, proof-of-work); prices from the live catalog.
 app.get("/how-to-pay", (_req, res) => htmlCache(res, 300, 900).send(howToPayPage(BASE_URL, CATALOG, { networks: publicNetworks(), capDropped: capDroppedSentence() })));
+// Paying in bitcoin over Lightning: while every Lightning wire is off the page
+// is null and the request goes on to the unknown-path answer (src/lightning-page.js).
+app.get(LIGHTNING_PAGE_PATH, (_req, res, next) => { const html = lightningPage(BASE_URL, CATALOG); return html ? htmlCache(res, 300, 900).send(html) : next(); });
 // The speech tools; prices and the served routes from the live catalog.
 app.get("/speech", (_req, res) => htmlCache(res, 300, 900).send(speechPage(BASE_URL, CATALOG)));
 // The weather tools; prices and the served tools from the live catalog.
