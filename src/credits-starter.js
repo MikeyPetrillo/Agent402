@@ -90,7 +90,7 @@ export function starterTermsText() {
 /** The /privacy item while the offer is made. */
 export function starterPrivacyText() {
   if (!starterOffered()) return "";
-  return `To give a starter balance only once, we keep a keyed digest of the mailbox your email reaches (spellings that reach one inbox count as one), kept as long as the service runs; one of the client address the sign-in came from, kept for ${ADDRESS_DAYS} days; and ones of its network, of its provider's wider network and, for an email domain other than a common free mail provider's, of that domain (the last two with that day's count of starter balances), kept until the end of that day (UTC); never the address, the domain or the email in plain text. A starter balance's record is kept like any balance's (described above).`;
+  return `To give a starter balance only once, we keep a keyed digest of the mailbox your email reaches (spellings that reach one inbox count as one), kept as long as the service runs; one of the client address the sign-in came from, kept for ${ADDRESS_DAYS} days; and ones of its network, of its provider's wider network and of its email domain (the last two with that day's count of starter balances), kept until the end of that day (UTC). An address at a common free mail provider's own domain gets no domain digest; one on a subdomain of such a provider is counted under the subdomain just below the provider's domain, which gets one. We never keep the address, the domain or the email in plain text. A starter balance's record is kept like any balance's (described above).`;
 }
 
 // ---- the mailbox an email reaches --------------------------------------------

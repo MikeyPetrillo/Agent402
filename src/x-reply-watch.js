@@ -103,7 +103,7 @@ const dayWords = (d) => (d === 1 ? "1 day" : `${d} days`);
 export function xReplyWatchPrivacyItem(env = process.env) {
   if (!xReplyWatchOn(env)) return "";
   return `
-  <li>Once a day we read the public replies to our own posts on X, so a question or a reported problem gets an answer. A reply that asks a question or reports a problem is kept privately for at most ${dayWords(watchSettings(env).keepDays)} as its post id, its link and its time, never its text or its author; other replies are only counted. We never post or answer from that read.</li>`;
+  <li>Once a day we read the public replies to our own posts on X, so a question or a reported problem gets an answer. A reply that asks a question or reports a problem is kept privately for at most ${dayWords(watchSettings(env).keepDays)} as its post id, its link and its time, never its text or its author (a nightly backup made inside that time copies it, see Backups below); other replies are only counted. We never post or answer from that read.</li>`;
 }
 const LEGAL_DATE_LINE = /last updated (\d{4}-\d{2}-\d{2})\./;
 /** A rendered /privacy page: while the item prints, its date is the later of its own and X_REPLY_WATCH_PRIVACY_DATE. */
