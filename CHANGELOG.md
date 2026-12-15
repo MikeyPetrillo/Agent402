@@ -9,6 +9,23 @@ Older releases, v2.11.0 and earlier, are in
 
 ## v2.28.5 - 2026-12-15
 
+### 2026-12-15 (Report answers marked AI-generated)
+Reports:
+- Every /v1 report product's JSON answer carries `aiGenerated: true` beside the
+  `X-AI-Generated` header. The provider wire routes (chat, Messages, Responses,
+  Gemini, embeddings, rerank, images, audio, video and the judgment wires) keep
+  the body their provider publishes, with the header.
+
+### 2026-12-15 (Federal contractor report lists; on a server that sets `CONTRACTOR_REPORT=on`)
+Reports:
+- On a server that sets `CONTRACTOR_REPORT=on`, contractor-report says its
+  largest awards are the ones recorded under the searched UEIs and how many
+  records under other UEIs it left out (`meta.awards_list`), names the
+  recipient on every award line, and shows a sub-award reported more than once
+  at its latest record's amount (the largest, where records of that date
+  differ), never a sum, with the merged record count, dates and other amounts in
+  the row and the report.
+
 ### 2026-12-15 (Reply watch keeps less)
 Operations:
 - On a server that sets `X_REPLY_WATCH=on`, the reply watch keeps no reply text
