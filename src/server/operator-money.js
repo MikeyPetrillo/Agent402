@@ -20,7 +20,7 @@ import { getLeaderboardSnapshot } from "../leaderboard.js";
 import { KEY_MATCH_WINDOW_MS, NC_TAXABLE_SLUGS, keyCreditsRowsFromHistory, monthBounds, ncTaxReport } from "../nc-sales-tax.js";
 import { createOperatorResolver, payToOperatorOf } from "../payer-operators.js";
 import { refundTotals } from "../refund-ledger.js";
-import { FUNNEL_MAX_DAYS, badFeedback, externalDailyRevenue, externalSalesForSlugs, salesForBuyerCountries, feedbackByTool, firstPaidSaleAfterAsync, funnelLedgerAsync, mppAgentsThisWeek as mppAgentsThisWeekCount, mppAgentsWeekly, operatorSalesByToolAsync, operatorSalesByWalletAsync, returningBuyersAsync, saleRepeatStats, salesCohorts, salesSummaryAsync, scoreboardLedgerAsync } from "../sales-ledger.js";
+import { FUNNEL_MAX_DAYS, badFeedback, externalDailyRevenue, externalSalesForSlugs, salesForBuyerCountries, feedbackByTool, firstPaidSaleAfterAsync, funnelLedgerAsync, mppAgentsThisWeek as mppAgentsThisWeekCount, mppAgentsWeekly, operatorSalesByToolAsync, operatorSalesByWalletAsync, operatorSalesRangeAsync, returningBuyersAsync, saleRepeatStats, salesCohorts, salesSummaryAsync, scoreboardLedgerAsync } from "../sales-ledger.js";
 import { composeScoreboard, summarizeOperators } from "../scoreboard.js";
 import { recordSellerVerification, sellerVerificationStatus } from "../seller-verification.js";
 import { reconcileSettlements } from "../settlement-reconcile.js";
@@ -103,6 +103,22 @@ app.get("/__operator/sales-by-wallet.json", async (req, res) => {
     res.json(await operatorSalesByWalletAsync({ payer, days: req.query?.days, limit: req.query?.limit }));
   } catch (err) {
     res.status(err?.statusCode === 400 ? 400 : 500).json({ error: redactSecrets(err?.message) });
+  }
+});
+
+// Itemized sales in [from, to) with each row's settle tx (at most 31 days per
+// call; ?payer= ?slug= ?network= ?internal= ?limit= ?cursor=), so a charge
+// named by date and payer can be found and then booked by tx; ?groupByPayer=1
+// (with ?count= and ?sumUsd=) answers per payer counts and sums instead.
+// Reads only (src/sales-ledger.js operatorSalesRangeAsync). Operator only.
+app.get("/__operator/sales-range.json", async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  res.set("Cache-Control", "private, no-store");
+  try {
+    res.json(await operatorSalesRangeAsync(req.query || {}));
+  } catch (err) {
+    const code = err?.statusCode;
+    res.status(code === 400 || code === 503 ? code : 500).json({ error: redactSecrets(err?.message) });
   }
 });
 

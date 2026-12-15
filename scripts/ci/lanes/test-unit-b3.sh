@@ -89,6 +89,8 @@ t node scripts/test-operator-routes-refuse.js
 # Paid router call report: outcomes, totals per outcome and seller, ours vs outside, no payer whole, operator only (seeded, then booted)
 t node scripts/test-router-calls.js
 t node scripts/test-operator-sales-views.js
+# Operator sales range: rows with tx for at most 31 days, cursor paging, payer case rules, groups by count and sum, every parameter checked, bounded walk, reads only (seeded, then booted)
+t node scripts/test-operator-sales-range.js
 # No repository, build, state or backup file is served, and no error answer carries a stack (boots a FREE_MODE server)
 t node scripts/test-exposed-files.js
 # SQL in src/ binds caller values as parameters; no template interpolates one (static)
