@@ -79,6 +79,7 @@ import { unknownModelVerdict, isListedModel, contextTokensOf, listedModelsWithCo
 import { stripControlChars } from "../prepayment-refusal.js";
 import { notChargedOn } from "../not-charged.js";
 import { settleBeforeUpstream, settleBeforeUpstreamHolding } from "../settle-first.js";
+import { assertBeforeCeiling, capByCeiling, ceilingLeftMs } from "../run-ceiling.js";
 import { hardCapHold } from "../upstream-hard-caps.js";
 import { noteRunUpstreamUsd } from "../settle-first-meter.js";
 import { envPositive } from "../env-num.js";
@@ -3555,10 +3556,16 @@ export function assertOpenRouterConfigured() {
 export async function fetchOpenRouter(body, { timeoutMs, signal, url = OPENROUTER_URL } = {}) {
   assertModelHere(body?.model); // a place the model's company does not serve: refused, nothing settled
   const key = assertOpenRouterConfigured();
+  // A run with a ceiling (src/run-ceiling.js: a report run's deadline,
+  // src/report-deadline.js, or the referral gate's) starts no call once it has
+  // passed, before the settle point too, so a run out of time is never settled
+  // for a call it will not make; with no ceiling this is a no-op.
+  assertBeforeCeiling();
   // THE SETTLE POINT (src/settle-first.js): a run the server armed has its
   // payment settled here, before the first paid upstream call; a payment
   // that does not settle throws and no call is made. Any other run: nothing.
   await settleBeforeUpstream();
+  assertBeforeCeiling();
   // Inside a report composite, the client-gone signal is aborted when the
   // buyer's connection closed before the first byte and the charge was
   // cancelled (src/hangup-settlement.js, src/drain-abort.js): the payment will
@@ -3568,7 +3575,13 @@ export async function fetchOpenRouter(body, { timeoutMs, signal, url = OPENROUTE
   // a scope this is null and nothing changes.
   const gone = clientGoneSignal();
   if (gone?.aborted) throw gone.reason;
-  const own = signal ?? AbortSignal.timeout(timeoutMs ?? UPSTREAM_TIMEOUT_MS);
+  // The call (headers and body) ends by the run's ceiling when there is one:
+  // capByCeiling holds the timeout to what is left; a caller's own signal is
+  // joined by a timer at the ceiling. With no ceiling both are unchanged.
+  const ceilingMs = ceilingLeftMs();
+  const own = signal
+    ? (ceilingMs === Infinity ? signal : AbortSignal.any([signal, AbortSignal.timeout(capByCeiling(ceilingMs))]))
+    : AbortSignal.timeout(capByCeiling(timeoutMs ?? UPSTREAM_TIMEOUT_MS));
   const held = heldToGoogleCloud(body);
   let res;
   try {

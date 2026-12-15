@@ -995,7 +995,8 @@ const TOKEN_BRIEF_TOOLS = rugcheckEnabled() ? TOKEN_BRIEF_TOOLS_ALL : [];
 import { SANCTIONS_TOOLS, startSanctionsRefresh, startSanctionsPayoutStore, sanctionsStatus, sanctionsHealth, sanctionsAddressListed } from "./tools/sanctions-kit.js";
 import { IMAGES_FAST_TOOLS, clipRouteWorstUsd } from "./tools/llm-images-fast-kit.js";
 import { configureCheaperRetry, attachRetryOffer } from "./cheaper-retry.js";
-import { settleFirstSlugs, settleFirstCountedSlugs } from "./settle-first-tools.js";
+import { settleFirstSlugs, settleFirstCountedSlugs, REPORT_DEADLINE_SLUGS } from "./settle-first-tools.js";
+import { withReportDeadline } from "./report-deadline.js";
 import { ALCHEMY_DATA_TOOLS } from "./tools/alchemy-data-kit.js";
 import { TOKEN_TRADERS_TOOLS } from "./tools/token-traders-kit.js";
 import { WALLET_PORTFOLIO_TOOLS } from "./tools/wallet-portfolio-kit.js";
@@ -14273,9 +14274,17 @@ for (const tool of ALL_KIT) {
         clientGoneCtl = ctl;
         responseOnce(res, "close", () => { if (chargeCancelledForClientGone(req)) ctl.abort(clientGoneError()); });
       }
+      // A report product runs under one deadline (src/report-deadline.js): its
+      // route's run seconds less the settle margin, or the payment's
+      // settleable window less that margin when it ends sooner. Every model
+      // call and read inside ends by it, and a step with no useful time left
+      // is not started, so the run never pays upstream past the point where
+      // its payment can still settle.
+      const runHandler = () => tool.handler(input, req);
+      const runRoute = REPORT_DEADLINE_SLUGS.has(tool.slug) ? () => withReportDeadline(req, tool.slug, runHandler) : runHandler;
       const result = isExpensiveCompositeSlug(tool.slug)
-        ? await runInAbortableScope(() => runAsCallerOf(req, () => runAsRouteCall(() => tool.handler(input, req))), { signal: clientGoneCtl.signal })
-        : await runAsCallerOf(req, () => runAsRouteCall(() => tool.handler(input, req)));
+        ? await runInAbortableScope(() => runAsCallerOf(req, () => runAsRouteCall(runRoute)), { signal: clientGoneCtl.signal })
+        : await runAsCallerOf(req, () => runAsRouteCall(runRoute));
       coverRelease?.settling?.();
       // A handler that answered although its payment did not settle at the
       // settle point (it caught the refusal) is answered as that refusal.

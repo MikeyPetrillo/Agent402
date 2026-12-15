@@ -131,6 +131,8 @@ t node scripts/test-health-router-warming.js
 t node scripts/test-plan-sketch.js
 # Report synthesis: a length stop is retried once, then trimmed to a complete block and marked (offline)
 t node scripts/test-report-synthesis.js
+# Report deadline: one deadline per report run (run seconds or the payment window, less the settle margin); no call starts without a useful step, the length re-run is skipped when short (offline, stubbed upstream)
+t node scripts/test-report-deadline.js
 # Report synthesis model: the newer model only with its own cost row, else the prior one; every kit reads the one decision (offline)
 t node scripts/test-report-synth-model.js
 # Images route: a link that joins the walk only with its own cost row; every image call names response_format (offline)

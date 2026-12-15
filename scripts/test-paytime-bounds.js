@@ -137,7 +137,8 @@ const hangUp = (url, { method = "GET", headers = {}, body = null, abortAfterMs =
   ok(evmCredentialExpiry(b64({ x402Version: 2, accepted: { network: "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp" }, payload: { transaction: "AAAA" } })) === null && evmCredentialExpiry(b64({ accepted: { network: "algorand:x" }, payload: { paymentGroup: [] } })) === null, "Solana and Algorand payloads are not EVM authorizations");
   ok(evmCredentialExpiry("not base64 json") === null && evmCredentialExpiry("") === null && evmCredentialExpiry(eip("1e9")) === null && evmCredentialExpiry(eip("-5")) === null, "garbage, an empty header and a non-integer validBefore read as nothing");
 
-  ok(requiredEvmSecondsFor("research") === 180 + SETTLE_RULE_SECONDS && requiredEvmSecondsFor("ticker-pack") === 186 && requiredEvmSecondsFor("linkedin-article") === 186, "report composites need their measured run (180 s) plus the facilitator's 6 s");
+  ok(requiredEvmSecondsFor("research") === 180 + SETTLE_RULE_SECONDS, "report composites need their measured run (180 s) plus the facilitator's 6 s");
+  ok(requiredEvmSecondsFor("ticker-pack") === 300 - CLIENT_SLACK_SECONDS && requiredEvmSecondsFor("linkedin-article") === 300 - CLIENT_SLACK_SECONDS, "the two chained reports (240 s runs) need their run, capped by the client slack");
   ok(requiredEvmSecondsFor("v1-videos") === 300 - CLIENT_SLACK_SECONDS && requiredEvmSecondsFor("image-gen-premium") === 81, "the video floor covers its poll window (capped by the client slack) and the premium image floor");
   {
     const tv = Date.now();
