@@ -28,6 +28,20 @@ import { SELLER_TOOL_CAP } from "./seller-tool-cap.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 import { CATEGORIES } from "./pages.js";
 
+// A description over 220 characters is cut at its last sentence end past the
+// first 100 characters (else at its last word), never inside a word, and the
+// ellipsis is held to the last word so it never sits on a line alone.
+const DESC_MAX = 220;
+function shortDescription(text) {
+  const t = String(text || "");
+  if (t.length <= DESC_MAX) return t;
+  const head = t.slice(0, DESC_MAX);
+  let cut = -1;
+  for (const m of head.matchAll(/[.!?](?=\s)/g)) if (m.index >= 100) cut = m.index + 1;
+  if (cut < 0) { const sp = head.lastIndexOf(" "); cut = sp > 0 ? sp : DESC_MAX; }
+  return `${head.slice(0, cut).replace(/[\s,;:]+$/, "")}\u00a0\u2026`;
+}
+
 const PAGE_SIZE = 100;
 const fmtPrice = (p) => (typeof p === "number" && p > 0 ? `$${p < 0.01 ? p.toFixed(4).replace(/0+$/, "").replace(/\.$/, "") : p.toFixed(2)}` : "-");
 
@@ -42,6 +56,10 @@ const CSS = `
 .ix-stats{display:flex;flex-wrap:wrap;gap:var(--sp-2);margin:0 0 var(--sp-4h);padding:0;list-style:none}
 .ix-stats li{border:1px solid var(--hairline);background:var(--card);padding:var(--sp-2) var(--sp-3);font-family:var(--font-mono);font-size:var(--fs-sm);border-radius:var(--radius);}
 .ix-stats b{font-family:var(--font-body)}
+/* The link to our own tools is not a stat: it takes its own line under the figures. */
+.ix-stats li.ix-own{flex-basis:100%;border:0;background:none;padding:0}
+/* On a phone the figures are a two-column grid: the total and the description count each take the row. */
+@media(max-width:600px){.ix-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.ix-stats li.ix-wide,.ix-stats li.ix-own{grid-column:1 / -1}}
 .ix-search{display:flex;gap:var(--sp-2);flex-wrap:wrap;margin:0 0 var(--sp-4)}
 .ix-search input{flex:1;min-width:220px;border:1px solid var(--control);border-radius:var(--radius);background:var(--paper);color:var(--ink);font-family:var(--font-mono);font-size:var(--fs-sm);padding:var(--sp-2) var(--sp-3)}
 .ix-chips{display:flex;flex-wrap:wrap;gap:var(--sp-1);margin:0 0 var(--sp-5)}
@@ -123,7 +141,7 @@ function row(t) {
     ${badge}
     <span class="ix-name">${esc(name)}</span>
     ${t.described && description
-      ? `<span class="ix-desc">${esc(description.length > 220 ? description.slice(0, 220) + "\u2026" : description)}</span>`
+      ? `<span class="ix-desc">${esc(shortDescription(description))}</span>`
       : `<span class="ix-nodesc">No description supplied by the seller.</span>`}
   </td>
   <td class="ix-seller">${sellerCell}<br><span class="ix-meth">${esc(t.method)} ${esc(t.route)}</span></td>
@@ -188,12 +206,12 @@ export function indexToolsPage(baseUrl, data, categories, params = {}) {
 </div>
 
 <ul class="ix-stats">
-  ${loading ? `<li>The seller index is still ${esc(loading.state)} on this server, so these counts are what has loaded so far. Retry in ${fmtNum(loading.retryAfterSeconds)}s.</li>` : ""}
-  <li><b>${fmtNum(data.total)}</b> indexed</li>
+  ${loading ? `<li class="ix-wide">The seller index is still ${esc(loading.state)} on this server, so these counts are what has loaded so far. Retry in ${fmtNum(loading.retryAfterSeconds)}s.</li>` : ""}
+  <li class="ix-wide"><b>${fmtNum(data.total)}</b> indexed</li>
   <li><a href="${esc(qs({ source: "ours", page: 1 }))}"><b>${fmtNum(data.ours)}</b> ours</a></li>
   <li><a href="${esc(qs({ source: "third-party", page: 1 }))}"><b>${fmtNum(data.thirdParty)}</b> third-party</a></li>
-  <li><b>${fmtNum(data.described)}</b> of ${fmtNum(data.matched)} shown have a description</li>
-  <li>browse just <a href="/tools">our own tools →</a></li>
+  <li class="ix-wide"><b>${fmtNum(data.described)}</b> of ${fmtNum(data.matched)} shown have a description</li>
+  <li class="ix-own">browse just <a href="/tools">our own tools →</a></li>
 </ul>
 
 <form class="ix-search" method="get" action="/marketplace/tools">

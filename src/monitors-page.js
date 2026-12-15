@@ -24,6 +24,8 @@ const MONITORS_CSS = `
   .manage p{color:var(--muted);font-size:var(--fs-base);line-height:1.5;margin:0 0 var(--sp-3h);max-width:var(--measure)}
   .manage .field{max-width:560px;margin-bottom:var(--sp-2)}
   .manage .field input{font-size:var(--fs-base)}
+  /* On a narrow phone the button takes its own line inside the field, so the address example keeps the whole field. */
+  @media (max-width:420px){.manage .field{flex-wrap:wrap}.manage .field input{flex:1 1 100%;min-height:40px}.manage .field .btn{flex:1 1 100%}}
   .manage .msg{color:var(--muted);font-size:var(--fs-md);min-height:18px;margin:0}
 `;
 

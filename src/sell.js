@@ -194,6 +194,7 @@ export function sellPage(baseUrl, catalog = null) {
 .sl-scroll table{min-width:640px}
 table{border-collapse:collapse;width:100%}
 .sl-details>summary{cursor:pointer;padding:var(--sp-3h) var(--sp-4h);font-weight:600;font-size:var(--fs-base);color:var(--ink)}
+@media (max-width:420px){.sl-details>summary{padding:var(--sp-3h) var(--sp-3)}}
 .sl-faq>summary{list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:var(--sp-4);padding:var(--sp-4h) 0}
 .sl-faq>summary::-webkit-details-marker{display:none}
 .sl-faq-mark{font-family:var(--font-mono);font-size:var(--fs-lg);color:var(--accent);line-height:1;flex:none;transition:transform var(--dur-fast) ease}

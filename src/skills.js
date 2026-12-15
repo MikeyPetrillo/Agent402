@@ -3010,6 +3010,8 @@ ${sepRowCss(".sk-flagship-tools", 6, { balance: true })}
 .sk-flagship-cta { font-family:var(--font-mono); font-size:var(--fs-xs); color:var(--accent); }
 /* Equal columns on wide screens, so how many chips share a row does not hang on font metrics. */
 @media (min-width:641px){ .sk-rest-grid { display:grid !important; grid-template-columns:repeat(auto-fill,minmax(230px,1fr)); grid-auto-flow:dense; } .sk-rest-grid .sk-rest-wide { grid-column:span 2; } .sk-rest-grid .sk-rest-chip { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } }
+/* On a phone the chips are a sideways strip four rows deep (DESIGN.md "No stray item"): every row holds a full share of the chips, so none ends on one alone. */
+@media (max-width:640px){ .sk-rest-grid { display:grid !important; grid-auto-flow:column; grid-template-rows:repeat(4,auto); grid-auto-columns:max-content; overflow-x:auto; max-width:100%; padding-bottom:var(--sp-1); } }
 .sk-rest-chip { display:inline-block; border:1px solid var(--hairline); padding:var(--sp-2) var(--sp-3); font-family:var(--font-mono); font-size:var(--fs-xs); color:var(--muted); text-decoration:none; }
 .sk-rest-chip:hover { border-color:var(--accent); color:var(--ink); }
 .sk-scroll { overflow-x:auto; }
@@ -3171,7 +3173,7 @@ export function skillsIndex(baseUrl) {
       </tbody>
     </table>
   </div>
-  <p style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin:var(--sp-3h) 0 0;">Illustrative run. Each pack's exact step list and response contract is on its own page and in <a href="/api/skill-packs.json" style="color:var(--muted);">/api/skill-packs.json</a>.</p>
+  <p style="font-size:var(--fs-sm);line-height:1.55;color:var(--faint);margin:var(--sp-3h) 0 0;">Illustrative run. Each pack's exact step list and response contract is on its own page and in <a href="/api/skill-packs.json" style="color:var(--muted);">/api/skill-packs.json</a>.</p>
 </section>
 
 <section id="packs" style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">

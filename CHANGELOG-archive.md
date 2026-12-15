@@ -1091,8 +1091,8 @@ Tools:
   meet the caller's limits on rain chance, rain amount, wind, gusts,
   temperature and daylight, weather-thresholds checks up to 8 rules against
   the hourly forecast, and five calculators run on the free proof-of-work tier
-  with no data source behind them: sun-times, heat-index-calc, aqi-calc,
-  degree-days-calc and wmo-weather-code.
+  with no data source behind them: degree-days-calc, heat-index-calc,
+  wmo-weather-code, sun-times and aqi-calc.
 - geocode, reverse-geocode and place-search are retired and answer 410, and
   name none: place-lookup finds places (cities, towns, regions and postal
   codes), not street addresses, and nothing live turns coordinates into an

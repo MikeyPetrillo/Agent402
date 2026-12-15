@@ -85,12 +85,12 @@ curl https://agent402.tools/api/pricing
 | `GET /openapi.json` | OpenAPI **3.1.0** spec for all tool endpoints |
 | `GET /llms.txt` | Agent-oriented plain-text catalog description |
 | `GET /.well-known/x402` | x402 service manifest (payment capabilities, networks, wallet) |
-| `GET /.well-known/agent-card.json` | Our A2A AgentCard (also served at `/.well-known/agent.json`). Declares `HTTP+JSON`, not the spec's default `JSONRPC`, because that default implies a JSON-RPC endpoint we do not run |
+| `GET /.well-known/agent-card.json` | Our A2A AgentCard, also at `/.well-known/agent.json`. It declares `HTTP+JSON`, not the spec's default `JSONRPC`, which implies a JSON-RPC endpoint we do not run |
 | `GET /.well-known/agent-registration.json` | Our ERC-8004 registration file: agent **94639** in the identity registry at `eip155:8453:0x8004A169FB4a3325136EB29fA0ceB6D2e539a432`, owned by the wallet our 402s name as payTo. Lists every way to reach us and declares `x402Support` |
 | `GET /api/reliability` | Uptime and health report |
 | `GET /api/stats` | Aggregate call counts, revenue, cache statistics |
 | `GET /api/leaderboard?top={n}&include={all\|external}&sort={usd\|calls}` | On-chain ranking of x402 sellers by Base USDC volume (`limit` is an alias of `top`) |
-| `GET /health` | Liveness probe. The **public** body is only `{ "ok": true, "meta": { "toolCount": <n>, "build": "<short sha>" } }`. Process uptime and the operating-mode flags are **operator-only** and appear on the authenticated response, not here |
+| `GET /health` | Liveness probe. The **public** body is only `{ "ok": true, "meta": { "toolCount": <n>, "build": "<short sha>" } }`. Process uptime and the operating-mode flags are **operator-only**, on the authenticated response |
 
 ## Tool invocation
 
@@ -257,7 +257,7 @@ See [[Inline Images|Inline-Images]].
 |---|---|---|
 | PoW tier | Natural (CPU cost per challenge) | 150+ pure-CPU tools only; difficulty 16 = ~65k hashes |
 | MCP connector (`/mcp`) | 20/min, 120/hr per IP | Free pure-CPU set via `catalog.call`; override with `AGENT402_MCP_MAX_PER_MIN/HOUR`. Wallet-only tools are payable in the call over x402 or MPP, and a call that carries a payment is not held to this free limit |
-| Card endpoints: `/api/buy`, `/api/subscribe`, `/api/credits/checkout`, `/credits/account/buy` and session reads | per-IP | Each makes an outbound Stripe call, so they are capped and unknown session ids are negatively cached |
+| `/api/buy`, `/api/subscribe`, `/api/credits/checkout`, `/credits/account/buy` | per-IP | The card endpoints and their session reads: each makes an outbound Stripe call, so they are capped and unknown session ids are negatively cached |
 
 ## Error format
 

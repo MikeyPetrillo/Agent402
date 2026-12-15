@@ -1,8 +1,6 @@
 {
  "note": "Wrap findings each page has today, per width and rule (scripts/test-wrap-quality.js). Counts only go down.",
  "counts": {
-  "/avalanche @360": {"lone":1},
-  "/avalanche @390": {"lone":1},
   "/changelog/archive @360": {"early":2,"rag":1},
   "/changelog/archive @390": {"rag":1},
   "/compare @768": {"split":1},
@@ -37,12 +35,8 @@
   "/marketplace/tools @390": {"lone":1},
   "/marketplace/tools @768": {"lone":1,"rag":2},
   "/monitors @360": {"placeholder":1},
-  "/optimism @360": {"lone":1},
-  "/optimism @390": {"lone":1},
   "/revenue (data) @360": {"early":1},
   "/revenue @360": {"early":1},
-  "/sei @360": {"lone":1},
-  "/sei @390": {"lone":1},
   "/sell @390": {"early":1},
   "/skills @360": {"lone":1,"mono":1},
   "/skills @390": {"mono":1},

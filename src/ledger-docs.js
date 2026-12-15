@@ -113,6 +113,8 @@ export function ledgerDocsPage(baseUrl, catalog) {
   .doc-more > summary { cursor:pointer;padding:var(--sp-3h) var(--sp-4h);font-weight:600;font-size:var(--fs-base);color:var(--ink); }
   .doc-more[open] > summary { border-bottom:1px solid var(--hairline); }
   .doc-more .ex-grid { margin:var(--sp-3h); }
+  /* The wallet command is one whole piece in its sentence: it moves to the next line whole, never split over two. */
+  .doc-wallet > code { display:inline-block;max-width:100%; }
   .doc-more .why-cmp-wrap { border:0; }${EXAMPLES_SECTION_CSS}${BADGES_SECTION_CSS}`;
 
   // Short answers first, then links: each section answers in a sentence or
@@ -174,7 +176,7 @@ claude mcp add agent402 -s user -- npx -y agent402-mcp@${AGENT402_MCP_VERSION}
 
 <span style="color:var(--on-panel-faint);"># any host, one-shot install
 </span>curl -fsSL agent402.sh/install | sh`, { name: "the MCP setup", html: true, wrap: true, style: "margin-bottom:var(--sp-5)" })}
-      <p style="font-size:var(--fs-md);color:var(--muted);max-width:var(--measure);margin:-12px 0 var(--sp-5);">${getWalletHtml({ link: DOC_LINK })}</p>
+      <p class="doc-wallet" style="font-size:var(--fs-md);color:var(--muted);max-width:var(--measure);margin:-12px 0 var(--sp-5);">${getWalletHtml({ link: DOC_LINK })}</p>
       <p style="font-size:var(--fs-md);color:var(--muted);margin:-12px 0 var(--sp-5);">Other hosts: ${DOC_LINK("/start", "Start here")} and ${DOC_LINK("/guides/agent-hosts", "the host guide")}. ${DOC_LINK(OFFICIAL_PAGE_PATH, "Official packages")}.</p>
 
       <div class="ml-meta" style="font-size:var(--fs-xs);color:var(--accent);margin:0 0 var(--sp-2);"><span>B / x402 client</span><span>pay in code</span></div>
