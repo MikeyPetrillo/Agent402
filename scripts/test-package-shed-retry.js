@@ -377,6 +377,7 @@ for (const name of ["anthropic-tools", "openai-tools", "llamaindex", "strands"])
   const offer = { x402Version: 1, error: "payment required", accepts: [{ scheme: "exact", network: "base", asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", maxAmountRequired: "10000", payTo: `0x${"1".repeat(40)}`, resource: "https://seller.example/paid", maxTimeoutSeconds: 300 }] };
   const outSmall = await payWith(() => json(402, offer)).payFetch({ url: "https://seller.example/paid", method: "GET" });
   ok(outSmall && outSmall.reason !== "no-offer", `control: pay.fetch still reads a small 402's offer (${outSmall && outSmall.status}/${outSmall && outSmall.reason})`);
+  (await import("node:fs")).rmSync(dir, { recursive: true, force: true });
 }
 
 // 11) The 402 and refusal readers of the server's own answers: agent402-mcp
