@@ -1279,6 +1279,7 @@ function navPanels() {
       ["/weather", "Weather", "forecasts · history · site risk"],
       ["/speech", "Speech and transcription", "text-to-speech · audio to text"],
       ["/alerts", "Alerts", "a signed POST when it changes"],
+      ["/memory", "Memory", "state kept between runs"],
       ["/markets", "Market data", "quotes · funding · on-chain"],
       ["/tools/category/crypto", "Crypto, DeFi and Solana", "perps · yields · token risk"],
       ["/playground", "Playground", "try free · PoW"],
@@ -1351,7 +1352,7 @@ const PANEL_HTML = { marketplace: () => panelHtml("marketplace"), sell: () => pa
 // breadcrumb read the same map. A path outside every section is top level
 // (/pricing, /company, the legal pages): it lights its own link, if any.
 const SECTION_RULES = [
-  ["tools", /^\/(tools|skills)(\/|$)/, ["/playground", "/sdk-playground", "/weather", "/speech", "/alerts", "/markets", "/free-tools"]],
+  ["tools", /^\/(tools|skills)(\/|$)/, ["/playground", "/sdk-playground", "/weather", "/speech", "/alerts", "/memory", "/markets", "/free-tools"]],
   ["reports", /^\/(reports|monitors)(\/|$)/, []],
   ["marketplace", /^\/marketplace(\/|$)/, ["/mpp-marketplace", "/leaderboard", "/revenue"]],
   ["sell", /^\/(sell|tollbooth|contribute)(\/|$)/, []],

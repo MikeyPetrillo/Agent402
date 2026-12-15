@@ -1,0 +1,113 @@
+#!/usr/bin/env node
+// /memory (src/memory-page.js) and /integrations/cursor (src/cursor-page.js), offline:
+//   - /memory lists every memory tool the catalog serves, each at its catalog
+//     price, and drops one the catalog does not serve; the bounds it states are
+//     src/tools/memory.js's own (read as text: importing it opens the store);
+//     the audit retention is the one /privacy reads; the identity sentences
+//     follow FREE_MODE as src/payer.js identityPayerOf does; the connector's
+//     tool names are the flagship table's;
+//   - /integrations/cursor is in the platform list (listed, no switch), prints
+//     its mark notice, prints the connector entry exactly as the connector's
+//     instructions publish it and the package entry pinned at the version every
+//     other surface prints, and names the connector's payment wires only while
+//     the connector takes one;
+//   - both pages carry no style attribute, no raw hex and every code block in
+//     the shared component, and are dated from their modules.
+//
+//   node scripts/test-memory-cursor-pages.js
+import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { readFileSync } from "node:fs";
+import { pageText } from "./lib/html-text.js";
+
+let pass = 0, fail = 0;
+const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? "ok" : "FAIL"} - ${m}`); };
+const BASE = "https://agent402.example";
+const src = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
+
+const { memoryPage, memoryTools, MEMORY_PAGE_PATH, MEMORY_KEY_MAX_CHARS, MEMORY_VALUE_MAX_KB } = await import("../src/memory-page.js");
+const { cursorPage, CURSOR_SLUG, cursorHostedJson, CURSOR_PAGE_NODE_MAJOR } = await import("../src/cursor-page.js");
+const { PLATFORM_INTEGRATIONS, listedPlatformIntegrations } = await import("../src/platform-integrations.js");
+const { CURSOR_MARK_NOTICE } = await import("../src/mark-notices.js");
+const { mcpInstallHints, AGENT402_MCP_VERSION, FLAGSHIP_MCP_NAMES, mcpInitializeInstructions } = await import("../src/mcp-flagship.js");
+const { auditRetentionDays } = await import("../src/memory-retention.js");
+const { PAGE_SOURCES } = await import("../src/page-dates.js");
+
+const shared = (html, name) => {
+  ok((html.match(/<[a-z][^>]*\sstyle="/gi) || []).length === 0, `${name}: no style attribute`);
+  const pres = [...html.matchAll(/<pre\b/g)].length, blocks = [...html.matchAll(/<div class="ml-code/g)].length;
+  ok(pres > 0 && pres === blocks, `${name}: every code block is the shared component (${pres} pre, ${blocks} blocks)`);
+  ok((html.match(/<h1[\s>]/g) || []).length === 1, `${name}: one h1`);
+};
+
+// --- /memory -----------------------------------------------------------------
+const def = (slug, price, extra = {}) => ({ slug, name: slug, category: "memory", price, description: `${slug} does one thing.`, ...extra });
+const catalog = {
+  "POST /api/memory": def("memory-write", "$0.004", { discovery: { input: { key: "k/1", value: { a: 1 } } } }),
+  "GET /api/memory": def("memory-read", "$0.003"),
+  "POST /api/memory/grant": def("memory-grant", "$0.006"),
+  "POST /api/memory/new-one": def("memory-zeta", "$0.007"),
+  "GET /api/hash": { slug: "hash", name: "hash", category: "utility", price: "$0.001", description: "Hash." },
+};
+{
+  const html = memoryPage(BASE, catalog, { env: {} });
+  const t = pageText(html);
+  shared(html, "/memory");
+  ok(memoryTools(catalog).map((x) => x.slug).join(",") === "memory-write,memory-read,memory-grant,memory-zeta", "the memory tools in page order, an unnamed one after them, nothing from another category");
+  for (const [slug, price] of [["memory-write", "$0.004"], ["memory-read", "$0.003"], ["memory-grant", "$0.006"], ["memory-zeta", "$0.007"]]) {
+    ok(new RegExp(`href="/tools/${slug}"><span class="mm-slug">${slug}</span><span class="mm-price">\\${price}</span>`).test(html), `${slug}: listed at its catalog price ${price}`);
+  }
+  ok(!/memory-recall|memory-incr/.test(html.replace(/memory-grant/g, "")) || !html.includes('href="/tools/memory-recall"'), "a tool the catalog does not serve has no row");
+  ok(t.includes("A write is $0.004 and a read $0.003.") && /content="[^"]*A write is \$0\.004 and a read \$0\.003, over x402\."/.test(html), "the lead and the description quote the catalog's write and read prices");
+  const dollars = [...t.matchAll(/\$(\d+\.\d+)/g)].map((m) => m[1]);
+  ok(dollars.length > 0 && dollars.every((d) => ["0.004", "0.003", "0.006", "0.007"].includes(d)), `every dollar figure on the page is a catalog price (${[...new Set(dollars)].join(", ")})`);
+  ok(t.includes("/api/memory?key=k%2F1") && t.includes(JSON.stringify({ key: "k/1", value: { a: 1 } })), "the write and read are the catalog's own example input");
+  const mem = src("src/tools/memory.js");
+  ok(new RegExp(`const MAX_KEY = ${MEMORY_KEY_MAX_CHARS};`).test(mem) && new RegExp(`const MAX_VALUE = ${MEMORY_VALUE_MAX_KB} \\* 1024;`).test(mem), `the stated bounds are memory.js's own (${MEMORY_KEY_MAX_CHARS} characters, ${MEMORY_VALUE_MAX_KB} KB)`);
+  ok(t.includes(`up to ${MEMORY_KEY_MAX_CHARS} characters`) && t.includes(`up to ${MEMORY_VALUE_MAX_KB} KB`), "the page states them");
+  ok(t.includes(`deleted ${auditRetentionDays({})} days after it is written`) && memoryPage(BASE, catalog, { env: { MEMORY_AUDIT_RETENTION_DAYS: "45" } }).includes("deleted 45 days after it is written"), "the audit retention is the one /privacy reads, setting included");
+  ok(t.includes(`On MCP the two are ${FLAGSHIP_MCP_NAMES["memory-read"]} and ${FLAGSHIP_MCP_NAMES["memory-write"]}`), "the connector's tool names are the flagship table's");
+  ok(t.includes(`agent402-mcp@${AGENT402_MCP_VERSION}`), "the package entry is pinned at the published version");
+  ok(/x402 `?exact`? payment on an EVM network/.test(t.replace(/<[^>]+>/g, "")) || t.includes("x402 exact payment on an EVM network"), "the namespace is the signed EVM exact payer");
+  ok(t.includes("A self-hosted server in free mode verifies no payment") && !t.includes("This server runs in free mode"), "paid boot: free mode is described as a self-host's, not this server's");
+  const free = pageText(memoryPage(BASE, catalog, { env: { FREE_MODE: "true" } }));
+  ok(free.includes("This server runs in free mode") && !free.includes("paid in the call over x402"), "FREE_MODE: the page says this server reads no wallet, and offers no connector payment");
+  ok(t.includes("paid in the call over x402"), "paid boot: the hosted connector takes x402 in the call");
+  ok(html.includes('href="/guides/durable-memory-for-agents"'), "links the durable-memory guide");
+  ok(JSON.stringify(PAGE_SOURCES[MEMORY_PAGE_PATH]) === JSON.stringify(["src/memory-page.js"]), "dated from its module");
+}
+// The guide links back, and the site's /memory is the page (no redirect).
+{
+  ok(/\[memory page\]\(\/memory\)/.test(src("src/guides.js")), "the durable-memory guide links /memory");
+  const site = src("src/server/site-pages.js");
+  ok(/app\.get\(MEMORY_PAGE_PATH, [^\n]*memoryPage\(BASE_URL, CATALOG\)/.test(site) && !/app\.get\("\/memory", [^\n]*redirect/.test(site), "/memory serves the page, not a redirect");
+  ok(/"\/memory", "Memory", /.test(src("src/ledger-chrome.js")), "the tools menu links /memory");
+  ok(/loc: `\$\{baseUrl\}\/memory`/.test(src("src/seo.js")) && /- \[Memory\]\(\$\{baseUrl\}\/memory\)/.test(src("src/seo.js")), "the sitemap and /llms-full.txt list /memory");
+}
+
+// --- /integrations/cursor -----------------------------------------------------
+{
+  const p = PLATFORM_INTEGRATIONS.find((x) => x.slug === CURSOR_SLUG);
+  ok(p && !p.listedWith && listedPlatformIntegrations({}).some((x) => x.slug === CURSOR_SLUG) && p.mark === "CURSOR_MARK_NOTICE", "cursor: in the platform list, listed, with its notice named");
+  const html = cursorPage(BASE, { wires: { names: ["x402", "MPP"], phrase: "x402 or MPP" } });
+  const t = pageText(html);
+  shared(html, "/integrations/cursor");
+  ok(t.includes(CURSOR_MARK_NOTICE), "prints its mark notice");
+  ok(/<h1 class="[^"]*ml-h1-display[^"]*">Agent402 tools in Cursor<\/h1>/.test(html) && html.includes("<title>Agent402 tools in Cursor, over MCP"), "the title and heading lead with our own mark");
+  const hosted = cursorHostedJson(`${BASE}/mcp`);
+  const instr = String(mcpInitializeInstructions(BASE));
+  ok(t.includes(hosted), "prints the hosted entry");
+  ok(instr.includes(`Cursor mcp.json: ${cursorHostedJson(`${BASE}/mcp`)}`), "the hosted entry is the one the connector's instructions publish");
+  ok(JSON.stringify(JSON.parse(hosted)) === JSON.stringify(mcpInstallHints(BASE).cursorMcpJson), "the hosted entry is mcpInstallHints' own");
+  ok(t.includes(`agent402-mcp@${AGENT402_MCP_VERSION}`) && !/agent402-mcp@(?!\d)/.test(t), "the package entry is pinned at the published version");
+  const engines = JSON.parse(src("mcp/package.json")).engines?.node || "";
+  ok(engines === `>=${CURSOR_PAGE_NODE_MAJOR}`, `the Node.js floor is the package's own (${engines})`);
+  ok(t.includes("asks for its payment in the call over x402 or MPP"), "names the connector's wires while it takes them");
+  const none = pageText(cursorPage(BASE, { wires: { names: [], phrase: "" } }));
+  ok(!/asks for its payment in the call/.test(none), "free mode: names no connector payment");
+  ok(JSON.stringify(PAGE_SOURCES[`/integrations/${CURSOR_SLUG}`]) === JSON.stringify(["src/cursor-page.js"]), "dated from its module");
+  ok(/\[Cursor page\]\(\/integrations\/cursor\)/.test(src("src/guides.js")), "the agent-hosts guide links the page");
+  ok(/app\.get\(`\/integrations\/\$\{CURSOR_SLUG\}`/.test(src("src/server/site-pages.js")), "the site serves it before the package pages");
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

@@ -385,6 +385,7 @@ function pageUrls(baseUrl, catalog) {
     ...(lightningPageOffered() ? [{ loc: `${baseUrl}${LIGHTNING_PAGE_PATH}`, priority: "0.7" }] : []),
     { loc: `${baseUrl}/speech`, priority: "0.8" },
     { loc: `${baseUrl}/weather`, priority: "0.9" },
+    { loc: `${baseUrl}/memory`, priority: "0.8" },
     // Listed only while the MPP tempo method is on (src/tempo-page.js); off, the page is not served.
     ...(tempoPageOffered() ? [{ loc: `${baseUrl}${TEMPO_PAGE_PATH}`, priority: "0.7" }] : []),
     // Listed while an alert tool is listed (src/alerts-page.js).
@@ -900,7 +901,8 @@ ${toolReliabilityEnabled() ? `- [Per-tool reliability](${baseUrl}${TOOL_RELIABIL
 - [${GUIDE_SITE_NAME}](${GUIDE_SITE}): x402 and MPP explained, for people
 - [How to pay](${baseUrl}/how-to-pay): from nothing to a paid call on every rail (x402 on each listed chain, MPP over Tempo, EVM or card, proof-of-work): what you need, the 402 flow, a snippet, the receipt, and what happens to the money when a call fails
 ${lightningPageOffered() ? `- [Pay in bitcoin over Lightning](${baseUrl}${LIGHTNING_PAGE_PATH}): our own tools paid in sats over Lightning, paid before the tool runs: the price floor, the routes it is not offered on, a client per wire and how a failed run is claimed back in sats
-` : ""}- [Speech](${baseUrl}/speech): the model-backed speech tools (text-to-speech tiers, transcription with speaker labels, the OpenAI-shaped wires) with voices, formats, caps and the fallback chain read from the tools themselves
+` : ""}- [Memory](${baseUrl}/memory): wallet-keyed memory for agents (memory.read, memory.write and the rest of the memory tools): how to call it, whose namespace it is and how long it is kept
+- [Speech](${baseUrl}/speech): the model-backed speech tools (text-to-speech tiers, transcription with speaker labels, the OpenAI-shaped wires) with voices, formats, caps and the fallback chain read from the tools themselves
 - [Learn](${baseUrl}/learn): explainers with real headers - [x402](${baseUrl}/learn/x402), [HTTP 402](${baseUrl}/learn/http-402), [MPP](${baseUrl}/learn/mpp), [agent payments](${baseUrl}/learn/agent-payments), [pay-per-call APIs](${baseUrl}/learn/pay-per-call-api), [payments over MCP](${baseUrl}/learn/mcp-payments)
 - [Integrations](${baseUrl}/integrations): one page per published package (framework adapters, MCP server, buyer SDK, tollbooth, OpenClaw provider) with install line, example and payment modes
 - [llms-full.txt](${baseUrl}/llms-full.txt): this file plus every catalog route (slug, method, route, price, one-line description) and the learn summaries

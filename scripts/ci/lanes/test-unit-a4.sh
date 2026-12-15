@@ -491,6 +491,8 @@ t node scripts/test-openclaw-trust-verdict.js
 t node scripts/test-openclaw-prompt-verdict.js
 # Coding-agent setup pages (/integrations/claude-code, codex-cli, aider, opencode): each page's config reaches the model provider's proxy on its wire, caps and port are the package's, listed in the index, sitemaps and llms.txt (offline)
 t node scripts/test-coding-harness-pages.js
+# The memory page and the Cursor page: catalog prices, memory.js bounds, the audit retention /privacy reads, FREE_MODE identity, the connector entry its instructions publish, the pinned package, listed and dated (offline)
+t node scripts/test-memory-cursor-pages.js
 # Published packages against their registries: a repo version the registry lacks fails on main without its release tag or a publish run (warns elsewhere); every agent402-client floor is at the supported client (bounded reads; an unread registry is not measured)
 t node scripts/test-package-registry-sync.js
 t node scripts/test-pack-copy-retired.js
