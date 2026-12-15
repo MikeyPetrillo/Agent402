@@ -21,9 +21,12 @@ import { currentRequestScope } from "./request-timing.js";
 export const PROGRESS_HEADER = "x-agent402-job-progress";
 const sinks = new Map(); // key -> sink(patch)
 
-/** Register a sink; returns { key, release }. The key goes in PROGRESS_HEADER. */
-export function registerProgressSink(sink) {
+/** Register a sink; returns { key, release }. The key goes in PROGRESS_HEADER.
+ *  `admit`, when given, decides whether the job's run may start
+ *  (admitJobRunStart). */
+export function registerProgressSink(sink, { admit = null } = {}) {
   const key = randomBytes(18).toString("hex");
+  if (typeof admit === "function" && typeof sink === "function") Object.defineProperty(sink, "admit", { value: admit, configurable: true });
   sinks.set(key, sink);
   return { key, release: () => { sinks.delete(key); } };
 }
@@ -67,6 +70,19 @@ export function reportProgress(patch, req = null) {
     const p = normalizePatch(patch);
     if (Object.keys(p).length) sink(p);
   } catch { /* progress must never fail a run */ }
+}
+
+/** Whether a job's run may start, read once just before its paid handler
+ *  (the payment gate has passed, nothing has run or settled): the job's own
+ *  admission (its large-result reservation, src/job-result-ceiling.js
+ *  jobResultTicket), true outside a job or for a job with none. An admission
+ *  that throws refuses. Unlike progress, this decides: the route refuses a
+ *  run it answers false for (src/server.js), before the handler. */
+export function admitJobRunStart(req = null) {
+  const sink = req?.__a402JobProgress || currentRequestScope()?.jobProgress;
+  const admit = typeof sink === "function" ? sink.admit : null;
+  if (typeof admit !== "function") return true;
+  try { return admit() !== false; } catch { return false; }
 }
 
 /** Called once when the paid handler starts (the payment gate has passed). */

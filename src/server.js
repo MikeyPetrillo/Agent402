@@ -621,7 +621,8 @@ import { paidNoStoreMiddleware } from "./paid-no-store.js";
 import { cdnSyncDeadlineMiddleware, cdnSyncWindowMiddleware, followsJobAnswer, cdnSyncMaxSeconds } from "./cdn-sync-window.js";
 import { slowSyncWindowMiddleware } from "./slow-sync-window.js";
 import { asyncProfileOf, estimateBasisSeconds, asyncAdvice, asyncAdviceMiddleware } from "./slow-routes.js";
-import { progressMiddleware, reportHandlerStarted } from "./job-progress.js";
+import { progressMiddleware, reportHandlerStarted, admitJobRunStart } from "./job-progress.js";
+import { JOB_RESULT_BUSY_RETRY_SECONDS } from "./job-result-ceiling.js";
 import { jobNotifyStops, STOP_PATH as JOB_NOTIFY_STOP_PATH } from "./job-notify-stops.js";
 import { createTaskStore, taskDataDir } from "./mcp-tasks.js";
 import { admitCoveredRun, inflightCoverStatus, coverageReadsVerdict } from "./inflight-cover.js";
@@ -14351,6 +14352,13 @@ for (const tool of ALL_KIT) {
       // was being verified): nothing could be delivered, so nothing runs and
       // nothing is charged - a 499 cancels settlement on every rail.
       if (clientGoneBeforeFirstByte(req)) throw clientGoneError("The connection closed before the call started; nothing ran and nothing was charged.");
+      // A job (an HTTP async job, a connector task) reserves the memory its
+      // large result may take only now, its payment verified
+      // (src/job-result-ceiling.js jobResultTicket): while the runs already
+      // started hold the budget, it is refused here, before its handler and
+      // its settle point (src/settle-first.js), so nothing runs and a >= 400
+      // settles nothing. Outside a job this admits every call.
+      if (!admitJobRunStart(req)) throw Object.assign(new Error(`Too many large results are being prepared right now; nothing ran. Retry after ${JOB_RESULT_BUSY_RETRY_SECONDS} seconds.`), { statusCode: 503, retryAfter: JOB_RESULT_BUSY_RETRY_SECONDS, shed: true });
       req.__a402HandlerStarted = Date.now();
       // A job's loopback moves from queued to running here (no-op otherwise).
       reportHandlerStarted(req);
