@@ -17,6 +17,7 @@
 // the call alike). Needs the full-depth checkout; under CI a base that cannot
 // be read fails. Offline: port 0, temp directories.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { waitUntil } from "./lib/wait-until.js";
 import express from "express";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, symlinkSync, realpathSync } from "node:fs";
@@ -97,7 +98,7 @@ const newRuns = { big: 0, small: 0 }, oldRuns = { big: 0, small: 0 };
 const sNew = await listen(appOf(createIdempotency, fresh, newRuns));
 const sOld = await listen(appOf(base.createIdempotency, old, oldRuns));
 const call = (server, path) => fetch(`http://127.0.0.1:${server.address().port}${path}`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer a402_ck_rollbackcheckkey00000000", "idempotency-key": `rollback-${path}` }, body: JSON.stringify({ q: 1 }) });
-const settle = async (cond) => { for (let i = 0; i < 100 && !cond(); i++) await new Promise((r) => setTimeout(r, 20)); };
+const settle = (cond) => waitUntil(cond, { deadlineMs: 10_000, stepMs: 20 });
 
 try {
   // This tree keeps both answers.

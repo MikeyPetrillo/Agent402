@@ -21,6 +21,7 @@
 //
 //   node scripts/test-cdn-status-remap.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { waitUntil } from "./lib/wait-until.js";
 import { createServer } from "node:http";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -212,11 +213,11 @@ const STUB = `http://127.0.0.1:${upstream.address().port}`;
       `its body keeps charged, retry, transaction and refundStatusUrl (${JSON.stringify(r.json).slice(0, 240)})`);
     ok(receipt?.success === true && String(receipt.transaction).toLowerCase() === String(r.json?.transaction).toLowerCase(), "its PAYMENT-RESPONSE receipt header survives and names the same transaction");
     let row = null;
-    for (let i = 0; i < 300 && !row; i++) {
+    await waitUntil(async () => {
       const list = (await rig.operator("/__operator/refunds.json?status=all&limit=500"))?.refunds || [];
       row = list.find((x) => x.payer === w.address.toLowerCase() && x.slug === "v1-chat") || null;
-      if (!row) await sleep(100);
-    }
+      return !!row;
+    }, { deadlineMs: 60_000, stepMs: 100 });
     ok(row?.status === "owed" && row?.httpStatus === 502 && row?.note === "settle-first-failed: answer http 502",
       `the charge is booked owed with http 502 exactly as before (${JSON.stringify(row && { status: row.status, httpStatus: row.httpStatus, note: row.note })})`);
   } finally {

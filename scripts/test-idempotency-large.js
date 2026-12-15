@@ -16,6 +16,7 @@
 // 3. Guard: every route maximum the tree states fits IDEM_MAX_BODY_BYTES.
 // Offline: port 0, temp directories, no network.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { waitUntil } from "./lib/wait-until.js";
 import express from "express";
 import { mkdtempSync, readdirSync, statSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -218,7 +219,7 @@ const tmp = (label) => mkdtempSync(join(tmpdir(), `test-idem-large-${label}-`));
     const j1 = await r1.json();
     ok(r1.status === 200 && j1.data === BIG.data && runs === 1, "the first call runs and answers 3 MiB");
     // The commit lands on finish; let it write.
-    for (let i = 0; i < 100 && store.largeAnswers().kept === 0; i++) await new Promise((r) => setTimeout(r, 20));
+    await waitUntil(() => store.largeAnswers().kept > 0, { deadlineMs: 10_000, stepMs: 20 });
     const r2 = await call();
     const j2 = await r2.json();
     ok(r2.status === 200 && r2.headers.get("x-idempotent-replay") === "true" && j2.data === BIG.data && runs === 1, `the same call again is replayed from the large store, the handler not run (runs ${runs})`);
@@ -233,7 +234,7 @@ const tmp = (label) => mkdtempSync(join(tmpdir(), `test-idem-large-${label}-`));
       try {
         r = await fetch(`${B}/api/big2`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer a402_ck_largeanswerkey0000000000", "idempotency-key": "large-2" }, body: JSON.stringify({ q: 2 }) });
         await r.arrayBuffer();
-        for (let i = 0; i < 100 && store.largeAnswers().kept === kept0; i++) await new Promise((res) => setTimeout(res, 20));
+        await waitUntil(() => store.largeAnswers().kept !== kept0, { deadlineMs: 10_000, stepMs: 20 });
       } finally { JSON.stringify = realStringify; }
       // Express's res.json serializes the response once; the store adds none.
       ok(r.status === 200 && store.largeAnswers().kept === kept0 + 1 && n === 2, `a large answer is serialized once for the store (${n} serializations of the body in all: the response and the store)`);
@@ -258,7 +259,7 @@ const tmp = (label) => mkdtempSync(join(tmpdir(), `test-idem-large-${label}-`));
   const B = `http://127.0.0.1:${server.address().port}`;
   const call = (m) => fetch(`${B}/api/w/${m}`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer a402_ck_largeanswerkey0000000000", "idempotency-key": `wh-${m}` }, body: "{}" });
   try {
-    for (const m of ["blocked", "served"]) { const k0 = store.largeAnswers().kept; await (await call(m)).arrayBuffer(); for (let i = 0; i < 100 && store.largeAnswers().kept === k0; i++) await new Promise((r) => setTimeout(r, 20)); }
+    for (const m of ["blocked", "served"]) { const k0 = store.largeAnswers().kept; await (await call(m)).arrayBuffer(); await waitUntil(() => store.largeAnswers().kept !== k0, { deadlineMs: 10_000, stepMs: 20 }); }
     const b = await call("blocked"); const jb = await b.json();
     const v = await call("served"); const jv = await v.json();
     ok(b.status === 403 && jb.error === "provider_region", "a large kept answer whose model is withheld here is refused on replay, read from its short fields");
@@ -307,7 +308,7 @@ const tmp = (label) => mkdtempSync(join(tmpdir(), `test-idem-large-${label}-`));
   const realWarn = console.warn;
   console.warn = (...a) => { warns.push(a.join(" ")); };
   try {
-    const settle = async (n) => { for (let i = 0; i < 100 && store.largeAnswers().kept < n; i++) await new Promise((r) => setTimeout(r, 20)); await new Promise((r) => setTimeout(r, 100)); };
+    const settle = async (n) => { await waitUntil(() => store.largeAnswers().kept >= n, { deadlineMs: 10_000, stepMs: 20 }); await new Promise((r) => setTimeout(r, 100)); };
     // Control: the charged form is kept, and the resend replays it as charged.
     const c1 = await call("cw-keep"); await c1.arrayBuffer();
     await settle(2);
@@ -351,7 +352,7 @@ const tmp = (label) => mkdtempSync(join(tmpdir(), `test-idem-large-${label}-`));
       const n0 = sizes.length;
       const r = await fetch(`http://127.0.0.1:${server.address().port}${path}`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer a402_ck_measurecheckkey000000000", "idempotency-key": `m-${path}` }, body: "{}" });
       await r.json();
-      for (let i = 0; i < 50 && sizes.length === n0; i++) await new Promise((x) => setTimeout(x, 10));
+      await waitUntil(() => sizes.length !== n0, { deadlineMs: 10_000, stepMs: 10 });
       const measured = keptAnswerBytes(BODY, (h) => (h === "X-Agent402-Model" ? header : null));
       ok(sizes.length === n0 + 1 && sizes.at(-1) === measured, `${header ? "an answer kept with its model header" : "control: an answer with no kept header"}: the connector's measure equals the bytes the store is handed (${measured} vs ${sizes.at(-1)})`);
     }
@@ -401,7 +402,7 @@ const tmp = (label) => mkdtempSync(join(tmpdir(), `test-idem-large-${label}-`));
       const want = createHash("sha256").update(JSON.stringify(answers[p])).digest("hex");
       const kept0 = store.largeAnswers().kept;
       await call(p);
-      for (let i = 0; i < 300 && store.largeAnswers().kept === kept0; i++) await new Promise((r) => setTimeout(r, 20));
+      await waitUntil(() => store.largeAnswers().kept !== kept0, { deadlineMs: 30_000, stepMs: 20 });
       const before = runs;
       const t = await timed(() => call(p));
       const mb = (Buffer.byteLength(JSON.stringify(answers[p])) / MiB).toFixed(0);
