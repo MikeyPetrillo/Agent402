@@ -63,7 +63,7 @@ export const PAGE_SOURCES = {
   "/integrations/codex-cli": ["src/coding-harness-pages.js"],
   "/integrations/aider": ["src/coding-harness-pages.js"],
   "/integrations/opencode": ["src/coding-harness-pages.js"],
-  "/integrations/cursor": ["src/cursor-page.js"],
+  "/integrations/grok-build": ["src/grok-build-page.js"],
   "/pricing": ["src/ledger-pricing.js", "src/buyer-offers-copy.js"],
   "/changelog": ["src/changelog.js"],
   "/changelog/archive": ["src/changelog.js"],

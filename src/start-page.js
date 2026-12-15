@@ -5,7 +5,8 @@
 // same object the connector's own instructions print, so a new connector URL
 // or package version reaches this page with no edit here. Only apps with a
 // path this server's own docs give step by step are listed (Claude desktop,
-// Claude Code, Cursor), plus the phone path: the same custom connector, added
+// Claude Code, Grok Build (formerly Cursor), whose card keeps the #cursor
+// anchor so earlier links still land on it), plus the phone path: the same custom connector, added
 // from the phone's browser and used in the Claude app. Its steps follow the
 // app publisher's own connector documentation, and its first prompt runs a
 // free tool, so a phone user sees the connection work with no wallet.
@@ -140,7 +141,7 @@ export function startApps(baseUrl, { connector = false, creditsOnSale = false } 
       spend: creditsOnSale ? `${START_SPEND_SENTENCE} ${SPEND_PATH}.` : null,
     },
     { id: "claude-desktop", name: "Claude desktop", step: CONNECTOR_MENU_STEP, copy: url },
-    { id: "cursor", name: "Cursor", step: "In ~/.cursor/mcp.json, add this agent402 entry under mcpServers:", copy: entry(connector ? { url: credits } : install.cursorMcpJson.mcpServers.agent402) },
+    { id: "cursor", name: "Grok Build (formerly Cursor)", step: "In ~/.cursor/mcp.json, add this agent402 entry under mcpServers:", copy: entry(connector ? { url: credits } : install.cursorMcpJson.mcpServers.agent402) },
     { id: "claude-code", name: "Claude Code", step: "Run this in a terminal:", copy: connector ? install.claudeCodeHosted.replace(install.hostedUrl, credits) : install.claudeCodeHosted },
     // Codex and OpenCode take the hosted address with no sign-in step, so
     // their cards keep it whatever the credits connector says.
@@ -164,7 +165,7 @@ export function walletSetup(baseUrl) {
     apps: [
       { id: "wallet-claude-code", name: "Claude Code", step: "Run this in a terminal:", copy: install.claudeCodeNpm },
       { id: "wallet-claude-desktop", name: "Claude desktop", step: "In Settings, open Developer, choose Edit Config, and add this agent402 entry under mcpServers in claude_desktop_config.json, then restart Claude:", copy: config },
-      { id: "wallet-cursor", name: "Cursor", step: "In ~/.cursor/mcp.json, add this agent402 entry under mcpServers:", copy: config },
+      { id: "wallet-cursor", name: "Grok Build (formerly Cursor)", step: "In ~/.cursor/mcp.json, add this agent402 entry under mcpServers:", copy: config },
       { id: "wallet-codex", name: "Codex", step: `In ${CODEX_CONFIG}, add:`, copy: install.codexNpmToml },
       { id: "wallet-opencode", name: "OpenCode", step: `In ${OPENCODE_CONFIG}, add this agent402 entry under mcp:`, copy: entry(install.opencodeNpmJson.mcp.agent402) },
     ],
@@ -215,9 +216,9 @@ function creditsKeyPanel() {
  */
 export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled(), connector = creditsConnectorOn(), storefront = humanCheckoutEnabled() } = {}) {
   const canonical = `${baseUrl}${START_PATH}`;
-  const title = "Start here - add Agent402 to Claude, Codex, Cursor or OpenCode";
+  const title = "Start here - add Agent402 to Claude, Codex, Grok Build or OpenCode";
   // The card clause reads the same switches as the body's card offers.
-  const description = `Add Agent402 to Claude (desktop or phone), Claude Code, Codex, Cursor or OpenCode. See what runs with no wallet, then pay ${storefront || credits ? "by card or " : ""}with USDC on Base.`;
+  const description = `Add Agent402 to Claude (desktop or phone), Claude Code, Codex, Grok Build or OpenCode. See what runs with no wallet, then pay ${storefront || credits ? "by card or " : ""}with USDC on Base.`;
   const tools = Object.values(catalog || {}).filter((d) => d && d.slug);
   const powCount = tools.filter(isComputePayable).length;
   const reportRange = storefront ? cardReportPriceRange(HUMAN_PRODUCTS) : null;

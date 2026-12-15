@@ -8,7 +8,7 @@ MCP server for [Agent402](https://agent402.tools), the applied layer of Agentic 
 
 ## Quick start
 
-One command sets it up for Claude Code, Claude Desktop, Codex, Cursor and OpenCode:
+One command sets it up for Claude Code, Claude Desktop, Codex, Grok Build (formerly Cursor) and OpenCode:
 
 ```
 npx -y agent402-mcp@0.23.5 init
@@ -16,9 +16,9 @@ npx -y agent402-mcp@0.23.5 init
 
 Requires Node.js 22 or later.
 
-It finds the clients on your computer, shows the exact change for each (a `claude mcp add` command, or the entry it adds to Claude Desktop's `claude_desktop_config.json`, `~/.codex/config.toml`, `~/.cursor/mcp.json` or `~/.config/opencode/opencode.json`), and makes it only when you say yes. It backs up a file before editing it, and an `agent402` entry already there is left as it is. Then it makes one free proof-of-work call through the server to prove the setup. Options: `--yes` makes every change shown without asking, `--clients=codex,cursor` picks the clients, `--no-check` skips the call.
+It finds the clients on your computer, shows the exact change for each (a `claude mcp add` command, or the entry it adds to Claude Desktop's `claude_desktop_config.json`, `~/.codex/config.toml`, `~/.cursor/mcp.json` (Grok Build still reads it) or `~/.config/opencode/opencode.json`), and makes it only when you say yes. It backs up a file before editing it, and an `agent402` entry already there is left as it is. Then it makes one free proof-of-work call through the server to prove the setup. Options: `--yes` makes every change shown without asking, `--clients=codex,grok-build` picks the clients (`cursor` still works for `grok-build`), `--no-check` skips the call.
 
-**Claude Code (including in the desktop app) with no `claude` command on the PATH.** `init` writes the user-level `agent402` entry in Claude Code's own `~/.claude.json` itself, when that file exists (on Windows it runs `npx` through `cmd /c`). Run the `init` line above, then quit and restart the app. Claude Desktop's chat reads `claude_desktop_config.json` instead: `init` adds the entry there with the same rule as Cursor's file (shown first, backed up, a yes needed), and `upgrade` does not edit it. To move an existing entry to a new version, keeping its settings (the wallet key and spend caps in its `env` are kept and never printed):
+**Claude Code (including in the desktop app) with no `claude` command on the PATH.** `init` writes the user-level `agent402` entry in Claude Code's own `~/.claude.json` itself, when that file exists (on Windows it runs `npx` through `cmd /c`). Run the `init` line above, then quit and restart the app. Claude Desktop's chat reads `claude_desktop_config.json` instead: `init` adds the entry there with the same rule as Grok Build's file (shown first, backed up, a yes needed), and `upgrade` does not edit it. To move an existing entry to a new version, keeping its settings (the wallet key and spend caps in its `env` are kept and never printed):
 
 ```
 npx -y agent402-mcp@0.23.5 upgrade
@@ -56,7 +56,7 @@ OpenCode, in `~/.config/opencode/opencode.json`:
 npx -y agent402-mcp@0.23.5 setup
 ```
 
-It asks for the wallet's private key (the input is hidden), stores it in your OS keychain (the macOS Keychain, Windows Credential Manager, or the Secret Service on Linux through `secret-tool`; elsewhere a file readable only by your user, with a warning), and prints the config for Claude Code, Claude Desktop and Cursor. That config needs no `AGENT_KEY`: the server reads the stored key whenever `AGENT_KEY` is not set. It sets no daily cap: no daily budget is written or applied by default, and setup prints one line showing how to add `AGENT402_MAX_USD_PER_DAY` if you want one. Fund the wallet with USDC on Base. A Base payment needs no ETH: you sign an authorization and the facilitator pays the network fee.
+It asks for the wallet's private key (the input is hidden), stores it in your OS keychain (the macOS Keychain, Windows Credential Manager, or the Secret Service on Linux through `secret-tool`; elsewhere a file readable only by your user, with a warning), and prints the config for Claude Code, Claude Desktop and Grok Build (formerly Cursor). That config needs no `AGENT_KEY`: the server reads the stored key whenever `AGENT_KEY` is not set. It sets no daily cap: no daily budget is written or applied by default, and setup prints one line showing how to add `AGENT402_MAX_USD_PER_DAY` if you want one. Fund the wallet with USDC on Base. A Base payment needs no ETH: you sign an authorization and the facilitator pays the network fee.
 
 No wallet yet? Make one on this computer:
 

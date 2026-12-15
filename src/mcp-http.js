@@ -1189,7 +1189,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         name: META_MCP_NAMES.describe_server,
         title: "About this Agent402 connector",
         annotations: { title: "About this Agent402 connector", ...SAFE },
-        description: "[free] Describe this connector: the tools it lists, how to install (Claude Code / Cursor / npm), free vs paid tiers, and discovery URLs.",
+        description: "[free] Describe this connector: the tools it lists, how to install (Claude Code / Grok Build / npm), free vs paid tiers, and discovery URLs.",
         inputSchema: { type: "object", properties: {}, additionalProperties: false },
         outputSchema: META_OUTPUT_SCHEMAS["server.describe"],
       },
@@ -1397,7 +1397,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     }
 
     // Skill packs are exposed as MCP prompts: each pack becomes a discoverable
-    // prompt the client can render in a slash menu (Claude Desktop, Cursor,
+    // prompt the client can render in a slash menu (Claude Desktop, Grok Build,
     // etc.). The pack data lives in src/skills.js — same source of truth as
     // the HTML pages at /skills/<slug>. buildPromptMessages does the args
     // substitution + tool-plan rendering, and gets freeSlugs so it can pre-

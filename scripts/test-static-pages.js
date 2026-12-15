@@ -82,7 +82,7 @@ const PAGES = [
   { path: "/integrations/claude-code", titleSubstr: "Agent402 models in Claude Code" },
   { path: "/integrations/codex-cli", titleSubstr: "Agent402 models in Codex CLI" },
   { path: "/integrations/aider", titleSubstr: "Agent402 models in Aider" },
-  { path: "/integrations/cursor", titleSubstr: "Agent402 tools in Cursor" },
+  { path: "/integrations/grok-build", titleSubstr: "Agent402 tools in Grok Build (formerly Cursor)" },
   { path: "/integrations/opencode", titleSubstr: "Agent402 models in OpenCode" },
   { path: "/101",         titleSubstr: "101" },
   { path: "/mpp-marketplace", titleSubstr: "MPP marketplace" },
@@ -157,6 +157,12 @@ try {
     const res = await fetch(`${BASE}${path}`, { redirect: "manual" });
     ok(res.status === 301, `${path} → 301 (got ${res.status})`);
     ok(res.headers.get("location") === "/marketplace", `${path} Location is /marketplace (got ${res.headers.get("location")})`);
+  }
+
+  // Cursor is now Grok Build: the page's former address moves to its new one.
+  {
+    const res = await fetch(`${BASE}/integrations/cursor`, { redirect: "manual" });
+    ok(res.status === 301 && res.headers.get("location") === "/integrations/grok-build", `/integrations/cursor → 301 /integrations/grok-build (got ${res.status} ${res.headers.get("location")})`);
   }
 
   // Both old economy pages folded into the marketplace: /x402-economy (the

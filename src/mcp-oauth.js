@@ -188,7 +188,7 @@ export function coarseNetwork(ip) {
  *  scheme was found for Zed or Windsurf, so neither is listed. */
 export const NATIVE_APP_RETURNS = Object.freeze([
   Object.freeze({
-    app: "Cursor", scheme: "cursor:", host: "anysphere.cursor-mcp", path: "/oauth/callback",
+    app: "Grok Build (formerly Cursor)", scheme: "cursor:", host: "anysphere.cursor-mcp", path: "/oauth/callback",
     reason: "The editor registers this address for every connector it adds, alone or beside its loopback one; refusing it refuses the editor's whole registration.",
   }),
 ]);

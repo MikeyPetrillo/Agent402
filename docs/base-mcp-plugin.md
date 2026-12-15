@@ -27,7 +27,7 @@ Agent402 exposes free discovery endpoints (no payment required) that resolve tas
 
 ## Surface Routing
 
-| Capability | Claude (consumer) | Claude Code / Cursor | ChatGPT |
+| Capability | Claude (consumer) | Claude Code / Grok Build | ChatGPT |
 |---|---|---|---|
 | Discovery (read) | `web_request` GET | `web_request` GET or harness HTTP | `web_request` GET |
 | Call paid tool | `initiate_x402_request` + `complete_x402_request` | `initiate_x402_request` + `complete_x402_request` | `initiate_x402_request` + `complete_x402_request` |

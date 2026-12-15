@@ -22,12 +22,19 @@ export const CLAUDE_NAME_NOTICE = "Claude is a trademark of Anthropic, PBC. Agen
 export const CLAUDE_CODE_MARK_NOTICE = "Claude and Claude Code are trademarks of Anthropic, PBC. Agent402 is not affiliated with or endorsed by Anthropic.";
 export const CODEX_MARK_NOTICE = "OpenAI and Codex are trademarks of OpenAI. Agent402 is not affiliated with or endorsed by OpenAI.";
 export const AIDER_NAME_NOTICE = "Aider is its project's name, used here to say what the proxy works with. Agent402 is not affiliated with or endorsed by the Aider project.";
-// The Cursor page (src/cursor-page.js) names Cursor as the editor the MCP
-// connector and package work with, with this notice under its H1. The owner
-// is the one Cursor names: "Anysphere, Inc. ... makers of the Cursor software
-// platform" (https://cursor.com/terms-of-service) and "(c) 2026 Anysphere,
-// Inc." on https://cursor.com/brand, which asks only that it be called
-// "Cursor" (not "Cursor AI" or "Cursor Code") and publishes no notice wording
-// of its own (both read 2026-12-15), so the notice is ours, in the form above.
-export const CURSOR_MARK_NOTICE = "Cursor is a trademark of Anysphere, Inc. Agent402 is not affiliated with or endorsed by Anysphere.";
+// The Grok Build page (src/grok-build-page.js) names Grok Build, and Cursor as
+// its former name, as the editor the MCP connector and package work with, with
+// this notice under its H1. Each mark's owner is the one its own site names
+// (all read 2026-12-15): SpaceXSI's brand guidelines
+// (https://spacexsi.com/legal/brand-guidelines) say "SpaceXSI, the developer
+// of Grok, owns trademark rights" in its names, ask that its marks be used
+// "only to accurately refer to us or our services" and never to "imply our
+// endorsement, approval, or sponsorship", and its terms
+// (https://spacexsi.com/legal/terms-of-service) name the company "SpaceX Super
+// Intelligence LLC". Cursor's terms (https://cursor.com/terms-of-service) name
+// "Anysphere, Inc. ... makers of the Cursor software platform", and
+// https://cursor.com/brand ("(c) 2026 Anysphere, Inc.") asks only that it be
+// called "Cursor". Neither publishes notice wording of its own, so the notice
+// is ours, in the form above.
+export const GROK_BUILD_MARK_NOTICE = "Grok Build is a trademark of SpaceX Super Intelligence LLC, and Cursor is a trademark of Anysphere, Inc. Agent402 is not affiliated with, endorsed by or sponsored by either company.";
 export const OPENCODE_NAME_NOTICE = "OpenCode is its project's name, used here to say what the proxy works with. Agent402 is not affiliated with or endorsed by the OpenCode project.";

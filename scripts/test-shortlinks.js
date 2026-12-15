@@ -67,13 +67,18 @@ try {
   // contains the production domain, and this suite boots on agent402.test, so
   // a request here never reaches it. Asserting behaviour that cannot run is
   // worse than asserting none - it reads green while proving nothing.
+  // The middleware lives in src/host-redirects.js, so it is driven here
+  // directly; only its mount on the production domain is read from source.
   {
     const src = serverSource();
-    const i = src.indexOf('host.endsWith(".up.railway.app")');
-    ok(i > 0, "the platform-hostname redirect still exists");
-    const block = src.slice(i, i + 900);
-    ok(/\["GET", "HEAD"\]\.includes\(req\.method\) \? 301 : 308/.test(block),
+    ok(/if \(BASE_URL\.includes\("agent402\.tools"\)\) app\.use\(platformHostRedirect\(BASE_URL\)\)/.test(src), "the platform-hostname redirect still exists");
+    const { platformHostRedirect } = await import("../src/host-redirects.js");
+    const mw = platformHostRedirect("https://agent402.tools");
+    const drive = (method, host) => { let got = null; mw({ method, headers: { host }, originalUrl: "/api/hash?x=1" }, { redirect: (status, url) => { got = { status, url }; } }, () => { got = { next: true }; }); return got; };
+    const post = drive("POST", "agent402-production.up.railway.app"), get = drive("GET", "agent402-production.up.railway.app"), head = drive("HEAD", "agent402-production.up.railway.app");
+    ok(post?.status === 308 && post.url === "https://agent402.tools/api/hash?x=1" && get?.status === 301 && head?.status === 301,
        "and it answers 308 to anything with a body, so a paid POST arriving on the platform hostname keeps its body");
+    ok(drive("POST", "agent402.tools")?.next === true, "control: a request on the canonical host is passed on, not redirected");
   }
   // The host's own /api/index entry (2026-08-28): self:true, built from the
   // ledger + catalog, for the canonical host and the instance's own base URL.

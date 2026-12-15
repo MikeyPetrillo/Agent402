@@ -110,7 +110,7 @@ function sectionCopy(id, ctx) {
       lines: [["$ curl -X POST agent402.tools/api/skill/crypto-dossier", "faint"], ["HTTP/2 200  steps: 6/6 succeeded", "accent"], ["a pack where nothing succeeds refuses rather than charges", "muted"]], badge: ["x402 · MPP", `${packsFloor()} packs`] },
     "x402-test": { h1: "Refused payment?", h2: "The 402 says why.", sub: "Reason, retry class and a hint on every rejected x402 or MPP credential.",
       lines: [["$ curl agent402.tools/x402-test", "faint"], ["HTTP/2 402  reason: under-price · retry: fund-wallet", "amber"], ["the reason table is built from the classifier the gate runs", "muted"]], badge: ["x402 · MPP", "conformance"] },
-    guides: { h1: "Guides,", h2: "copy-paste ready.", sub: "Claude Code, Cursor, Codex, OpenClaw, AgentKit, tollbooths, wallets.",
+    guides: { h1: "Guides,", h2: "copy-paste ready.", sub: "Claude Code, Grok Build, Codex, OpenClaw, AgentKit, tollbooths, wallets.",
       lines: [["$ claude mcp add --transport http agent402 https://agent402.tools/mcp", "faint"], ["ANTHROPIC_BASE_URL=https://agent402.tools/v1/metered", "muted"], ["x402 · MPP · credits key", "accent"]], badge: ["agents", "sellers"] },
     security: { h1: "What we hold,", h2: "and what we do not.", sub: "Non-custodial on every x402 and MPP rail; the two card paths named.",
       lines: [["security.txt · CodeQL · secret scanning on every push", "muted"], ["two business days to acknowledge a report", "faint"], ["safe harbor for researchers", "accent"]], badge: ["x402 · MPP", "disclosures"] },

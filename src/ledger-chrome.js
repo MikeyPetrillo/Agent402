@@ -1302,7 +1302,7 @@ function navPanels() {
     // Docs: Build on the left; Learn and Updates on the right.
     docs: { width: "mlc-w560", cols: [
       [{ label: "BUILD", rows: [
-        [NAV_PRIMARY_ACTION.href, NAV_PRIMARY_ACTION.label, "Claude, Cursor"],
+        [NAV_PRIMARY_ACTION.href, NAV_PRIMARY_ACTION.label, "Claude, Grok Build"],
         ["/docs", "Docs", "API, MCP, SDKs"],
         ["/quickstart", "Quickstart", "first paid call"],
         ["/how-to-pay", "How to pay", "every rail, step by step"],

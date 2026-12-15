@@ -129,7 +129,7 @@ export const SLIDES = [
     headline: "Try it yourself.",
     body: `<div class="s101-grid ml-grid">
 <div class="ml-card"><strong>Play with the tools</strong><p>Try any free-tier tool in the browser, no wallet.</p><a href="/playground">/playground &rarr;</a></div>
-<div class="ml-card"><strong>Add it to an agent</strong><p>Claude, Cursor, or any MCP client in one line; SDKs for OpenAI, LangChain, Vercel AI and more.</p><a href="/docs#add">/docs &rarr;</a></div>
+<div class="ml-card"><strong>Add it to an agent</strong><p>Claude, Grok Build, or any MCP client in one line; SDKs for OpenAI, LangChain, Vercel AI and more.</p><a href="/docs#add">/docs &rarr;</a></div>
 <div class="ml-card"><strong>Sell into it</strong><p>Put a price on your API or site with the tollbooth, and register on the index.</p><a href="/sell">/sell &rarr;</a></div>
 </div>
 <p class="s101-hint">Questions to leave them with: which of your endpoints would an agent pay for today? And what would your agent buy if it could?</p>`,

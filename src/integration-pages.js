@@ -635,12 +635,12 @@ worker = agent402_worker_config(x402_fetch=my_signed_fetch, x402_client=my_x402_
   },
   {
     slug: "mcp",
-    meta: `agent402-mcp: an MCP server for Claude, Cursor and any MCP client, paying for tools with a wallet${CREDITS_ON ? ", a prepaid credits key" : ""} or proof-of-work.`,
+    meta: `agent402-mcp: an MCP server for Claude, Grok Build and any MCP client, paying for tools with a wallet${CREDITS_ON ? ", a prepaid credits key" : ""} or proof-of-work.`,
     name: "MCP server",
     short: "MCP",
     pkg: "agent402-mcp",
     dir: "mcp",
-    what: "An MCP server for any MCP client (Claude Desktop, Claude Code, Cursor and others). Flagship tools are listed as first-class MCP tools and the rest of the catalog is reachable through `catalog.search`, `catalog.find` and `catalog.call`, with skill packs surfaced as MCP prompts. The hosted connector at /mcp needs no install at all.",
+    what: "An MCP server for any MCP client (Claude Desktop, Claude Code, Grok Build (formerly Cursor) and others). Flagship tools are listed as first-class MCP tools and the rest of the catalog is reachable through `catalog.search`, `catalog.find` and `catalog.call`, with skill packs surfaced as MCP prompts. The hosted connector at /mcp needs no install at all.",
     install: `npx -y agent402-mcp@${AGENT402_MCP_VERSION}`,
     lang: "json",
     example: `{

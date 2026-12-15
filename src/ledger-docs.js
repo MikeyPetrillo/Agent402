@@ -167,7 +167,7 @@ node demo.js`, { label: "terminal", name: "the terminal commands", html: true, w
 </span>npx -y agent402-mcp@${AGENT402_MCP_VERSION} setup
 claude mcp add agent402 -s user -- npx -y agent402-mcp@${AGENT402_MCP_VERSION}
 
-<span style="color:var(--on-panel-faint);"># Cursor - ~/.cursor/mcp.json
+<span style="color:var(--on-panel-faint);"># Grok Build (formerly Cursor) - ~/.cursor/mcp.json
 </span>{
   "mcpServers": {
     "agent402": { "url": "https://agent402.tools/mcp" }

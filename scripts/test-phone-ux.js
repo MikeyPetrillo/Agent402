@@ -741,7 +741,7 @@ document.addEventListener('DOMContentLoaded',function(){
     }
     ok(html >= 20 && missing.length === 0, `every HTML page class in the sitemap has a footer contact link (${html} classes${missing.length ? `; missing: ${missing.join(", ")}` : ""})`);
   }
-  // One card per app /start names: phone, Claude desktop, Cursor, Claude Code,
+  // One card per app /start names: phone, Claude desktop, Grok Build, Claude Code,
   // Codex, OpenCode (src/start-page.js startApps; scripts/test-start-page.js holds the list).
   const START_APP_COUNT = 6;
   for (const width of [1024, 1280, 1440, 375]) {

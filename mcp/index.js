@@ -126,7 +126,7 @@ const USAGE = `Usage: npx -y agent402-mcp@${AGENT402_MCP_VERSION} [command]
 With no command, runs the Agent402 MCP server over stdio for an MCP client.
 
 Commands:
-  init           set the server up for Claude Code, Codex, Cursor and OpenCode (init --help)
+  init           set the server up for Claude Code, Codex, Grok Build and OpenCode (init --help)
   upgrade        move the Claude config entry to this version, keeping its settings (upgrade --help)
   setup          store a wallet key and print the client config
   wallet new     make a new wallet key on this computer and store it (wallet --help)
@@ -167,7 +167,7 @@ if (process.argv[2] === "setup") {
   const { runSetup } = await import("./setup.js");
   process.exit(await runSetup());
 }
-// `npx agent402-mcp init` sets the package up for Claude Code, Codex, Cursor
+// `npx agent402-mcp init` sets the package up for Claude Code, Codex, Grok Build
 // and OpenCode, makes a fresh wallet only when asked, and proves the setup
 // with one free proof-of-work call (./init.js); the server below never starts.
 if (process.argv[2] === "init") {
@@ -1784,7 +1784,7 @@ server.setRequestHandler("tools/list", redacted(withCatalog(async () => {
       name: META_MCP_NAMES.get_payment_info,
       title: "Payment and wallet setup",
       annotations: { title: "Payment and wallet setup", ...SAFE },
-      description: "How this MCP server is paying for Agent402 calls (USDC wallet vs proof-of-work), and what that unlocks. With calls, also what a list of calls would cost: nothing is run or paid. Includes Claude Code / Cursor / npm install one-liners.",
+      description: "How this MCP server is paying for Agent402 calls (USDC wallet vs proof-of-work), and what that unlocks. With calls, also what a list of calls would cost: nothing is run or paid. Includes Claude Code / Grok Build (formerly Cursor) / npm install one-liners.",
       inputSchema: {
         type: "object",
         properties: {
