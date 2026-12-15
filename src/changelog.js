@@ -249,7 +249,7 @@ const ENTRIES = [
     date: "2026-12-14",
     title: "Site layout",
     items: [
-      "Site: Pages lay out as one system: one lead measure, one prose measure, eyebrows above the heading they label, rows of items that break only between items, and card rows whose headings and captions line up. /revenue keeps every figure as one-line items, and its Retired networks row opens to each retired network's own row, always below the live rails and Lightning.",
+      "Site: Pages lay out as one system: one lead measure, one prose measure, eyebrows above the heading they label, rows of items that break only between items, and card rows whose headings and captions line up. /revenue keeps every figure as one-line items, and its Retired networks row opens to each retired network's own row, always below the live rails.",
       "Site: Cards are one component: every set of cards on the site sits in one shared grid (one column on a phone, two from 640px, three from 1200px) with one card surface, and a last card alone on its row takes the row. Every button and toggle uses the two shared button styles.",
       "Site: Prose holds one reading measure in one unit, so a lead, a paragraph and a list in one column end on the same edge, and a line no longer ends on a short function word (\"a\", \"the\", \"of\") where the next word could start it.",
       "Site: Spacing reads the shared spacing steps on every page.",
@@ -441,9 +441,9 @@ const ENTRIES = [
     date: "2026-12-13",
     title: "Spend records that survive a crash",
     items: [
-      "Packages: agent402-mcp keeps a confirmed spend record when the server is killed before the record is written: it is flushed to a journal beside the spend file first, counted by every read and folded in once.",
-      "Packages: agent402-mcp and agent402-model-provider take over a stale spend lock through a claim on that one lock, so two servers never both take it, and a lock caught mid-creation keeps its holder.",
-      "Packages: agent402-mcp refuses paid calls when a spend file it kept goes missing, instead of counting from zero, and says which mark file to delete to start again on purpose.",
+      "Packages: agent402-mcp 0.23.5 keeps a confirmed spend record when the server is killed before the record is written: it is flushed to a journal beside the spend file first, counted by every read and folded in once.",
+      "Packages: agent402-mcp 0.23.5 and agent402-model-provider 0.9.3 take over a stale spend lock through a claim on that one lock, so two servers never both take it, and a lock caught mid-creation keeps its holder.",
+      "Packages: agent402-mcp 0.23.5 refuses paid calls when a spend file it kept goes missing, instead of counting from zero, and says which mark file to delete to start again on purpose.",
     ],
   },
   {

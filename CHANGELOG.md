@@ -227,7 +227,7 @@ Site:
   above the heading they label, rows of items that break only between items,
   and card rows whose headings and captions line up. /revenue keeps every
   figure as one-line items, and its Retired networks row opens to each retired
-  network's own row, always below the live rails and Lightning.
+  network's own row, always below the live rails.
 - Cards are one component: every set of cards on the site sits in one shared
   grid (one column on a phone, two from 640px, three from 1200px) with one card
   surface, and a last card alone on its row takes the row. Every button and
@@ -483,15 +483,15 @@ Tools:
 
 ### 2026-12-13 (Spend records that survive a crash)
 Packages:
-- agent402-mcp keeps a confirmed spend record when the server is killed before
-  the record is written: it is flushed to a journal beside the spend file first,
-  counted by every read and folded in once.
-- agent402-mcp and agent402-model-provider take over a stale spend lock
-  through a claim on that one lock, so two servers never both take it, and a
-  lock caught mid-creation keeps its holder.
-- agent402-mcp refuses paid calls when a spend file it kept goes missing,
-  instead of counting from zero, and says which mark file to delete to start
-  again on purpose.
+- agent402-mcp 0.23.5 keeps a confirmed spend record when the server is killed
+  before the record is written: it is flushed to a journal beside the spend
+  file first, counted by every read and folded in once.
+- agent402-mcp 0.23.5 and agent402-model-provider 0.9.3 take over a stale
+  spend lock through a claim on that one lock, so two servers never both take
+  it, and a lock caught mid-creation keeps its holder.
+- agent402-mcp 0.23.5 refuses paid calls when a spend file it kept goes
+  missing, instead of counting from zero, and says which mark file to delete
+  to start again on purpose.
 
 ### 2026-12-13 (Claude directory plugin)
 Packages:
