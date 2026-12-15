@@ -274,6 +274,20 @@ export function withLargeAnswers(store, {
         return false;
       } finally { give(size); }
     },
+    /**
+     * Forget what a key keeps, inline and by reference: its file goes, and
+     * both entries are written to expire at once in every layer (a resend
+     * finds nothing, on this container or another).
+     */
+    async drop(key) {
+      const id = idOf(key);
+      for (const [n, f] of [...files]) if (f.id === id) await remove(n);
+      await Promise.all([
+        store.set(`${key}${LARGE_KEY_SUFFIX}`, null, 4, { ttlMs: 1 }).catch(() => false),
+        store.set(key, null, 4, { ttlMs: 1 }).catch(() => false),
+      ]);
+      return true;
+    },
     /** Counts and bytes (operator view and tests). */
     largeAnswers() { return { ...counts, files: files.size, diskBytes, heldBytes: held, diskMaxBytes, memoryMaxBytes, maxBytes, inlineMaxBytes }; },
     stop() { clearInterval(timer); LIVE.delete(wrapped); store.stop?.(); },
