@@ -60,7 +60,8 @@ API:
   a small or working job never waits on a neighbor's large read; task cancels,
   progress writes and repeated credits calls read only a job's state, never its
   result; and a record read that hangs is given up after 90 seconds with a 503
-  Retry-After.
+  Retry-After, while later polls of that job join the hung read instead of
+  starting another.
 Agents:
 - A stored connector task result stays readable by the previous build during a
   deploy.
@@ -180,11 +181,12 @@ Packages:
 - agent402-stream-tools, agent402-structured-tools, agent402-runner-tools,
   agent402-dev-kit-tools and the Python agent402-structured-tools and
   agent402-worker-functions read JSON answers under the 96 MB ceiling.
-- agent402-client, agent402-mcp, agent402-model-provider and the framework
-  adapters, agent402-worker-functions in JavaScript and in Python included,
-  read a busy server's retry hint and a failed answer's body under the same 96
-  MB ceiling as an answer (agent402-client under its maxResponseBytes, 96 MB by
-  default), so a larger 503 or error body is refused, not read whole.
+- agent402-mcp's pay.fetch reads a seller's answer, its 402 included, only up
+  to its 1 MB answer cap, and agent402-client, agent402-mcp,
+  agent402-model-provider and the framework adapters, agent402-worker-functions
+  and agent402-structured-tools in JavaScript and in Python included, read a
+  402, a busy server's retry hint and a failed answer under the same 96 MB
+  ceiling as an answer, so a larger body is cut or refused, not read whole.
 
 ### 2026-12-15 (Referral answer bound)
 Payments:
