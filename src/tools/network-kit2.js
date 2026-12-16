@@ -70,7 +70,9 @@ const CRT_RETRY_WITHIN_MS = 3000;
 // requests (the strict sweep read 3 rows beside a call that had read 404, []
 // and 502). Reads are spaced by a pause that doubles from CRT_PAUSE_MS, so a
 // degraded spell is not met with a burst, and no read starts with less than
-// CRT_MIN_ROOM_MS of the window left. A 429 is never asked again.
+// CRT_MIN_ROOM_MS of the window left. A 429, a 503 or an answer carrying
+// Retry-After is never asked again, and every read after a call's first one
+// is held to a pace shared by every call (CRT_MINUTE_MAX, below).
 export const CRT_MAX_READS = 5;
 const CRT_PAUSE_MS = 500;
 const CRT_MIN_ROOM_MS = 1000;
@@ -120,6 +122,66 @@ export function takeCertspotterRead(now = Date.now()) {
 /** Test seam: forget the hour's reads. */
 export function resetCertspotterReads() { certspotterReads.length = 0; }
 
+// crt.sh publishes no usage policy; its operator's latest word in its own
+// group is a per-address limit of a few requests a minute. A call's FIRST read
+// always goes (a buyer is never refused for the reads of others). Each read
+// after it, the asking again above, takes one of CRT_MINUTE_MAX reads in any
+// rolling minute, counted across every call of the handler in this process,
+// first reads included: with that many crt.sh reads in the last minute, a call
+// stops at the read it has (its answer is the one it would give at
+// CRT_MAX_READS). The count is per process, like the Cert Spotter hour's: this
+// module keeps no shared store, and production serves from one replica, one
+// egress address. A crt.sh answer that carries Retry-After (any status), a 429
+// or a 503 is the log saying it is busy: it ends that call's reads and stops
+// every call's repeat reads until Retry-After passes (CRT_BUSY_DEFAULT_MS
+// without a readable one, at most CRT_BUSY_MAX_MS).
+export const CRT_MINUTE_MAX = 5;
+const CRT_MINUTE_MS = 60_000;
+export const CRT_BUSY_DEFAULT_MS = 60_000;
+const CRT_BUSY_MAX_MS = HOUR_MS;
+const crtReadTimes = []; // the newest CRT_MINUTE_MAX send times (ms), oldest first
+let crtBusyUntil = 0;
+function pruneCrtReads(now) {
+  while (crtReadTimes.length && now - crtReadTimes[0] >= CRT_MINUTE_MS) crtReadTimes.shift();
+}
+/** Count a call's first crt.sh read: it always goes. */
+export function noteCrtFirstRead(now = Date.now()) {
+  pruneCrtReads(now);
+  crtReadTimes.push(now);
+  // Only whether CRT_MINUTE_MAX reads fall inside the minute is ever asked,
+  // so the newest that many are all that is kept.
+  while (crtReadTimes.length > CRT_MINUTE_MAX) crtReadTimes.shift();
+}
+/** Whether a repeat read could go now (reads nothing into the count). */
+export function crtRepeatAllowed(now = Date.now()) {
+  if (now < crtBusyUntil) return false;
+  pruneCrtReads(now);
+  return crtReadTimes.length < CRT_MINUTE_MAX;
+}
+/** Take one repeat read from the minute's allowance; false when the log said
+ *  it is busy and its wait has not passed, or the minute's reads are spent. */
+export function takeCrtRepeatRead(now = Date.now()) {
+  if (!crtRepeatAllowed(now)) return false;
+  crtReadTimes.push(now);
+  return true;
+}
+/** A Retry-After value (delay seconds or an HTTP date) as a wait in ms, or
+ *  null when absent or unreadable. */
+export function retryAfterMs(value, now = Date.now()) {
+  const v = String(value ?? "").trim();
+  if (!v) return null;
+  if (/^\d+$/.test(v)) return Number(v) * 1000;
+  const at = Date.parse(v);
+  return Number.isFinite(at) ? Math.max(0, at - now) : null;
+}
+/** The log said it is busy: no repeat read, of any call, until the wait passes. */
+export function noteCrtBusy(waitMs, now = Date.now()) {
+  const ms = Math.min(CRT_BUSY_MAX_MS, Math.max(0, waitMs ?? CRT_BUSY_DEFAULT_MS));
+  crtBusyUntil = Math.max(crtBusyUntil, now + ms);
+}
+/** Test seam: forget the minute's reads and any busy wait. */
+export function resetCrtReads() { crtReadTimes.length = 0; crtBusyUntil = 0; }
+
 async function certTransparencyHandler(body) {
   const domain = pickHost(body);
   if (!domain) throw bad('Missing "domain". Send {"domain":"example.com"} (also accepts host/hostname/url/email)');
@@ -132,7 +194,7 @@ async function certTransparencyHandler(body) {
   // below) or a client 422; the window passing throws a bare AbortError.
   const { windowMs, retryWithinMs, hedgeMs, pauseMs, minRoomMs } = certLogTiming;
   const windowEndsAt = Date.now() + windowMs;
-  async function fetchJson(url, label, extraHeaders = {}) {
+  async function fetchJson(url, label, extraHeaders = {}, meta = null) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), Math.max(1, windowEndsAt - Date.now()));
     try {
@@ -141,6 +203,15 @@ async function certTransparencyHandler(body) {
         dispatcher: ssrfDispatcher,
         headers: { "User-Agent": USER_AGENT, Accept: "application/json", ...extraHeaders },
       });
+      // The log saying it is busy (see noteCrtBusy): Retry-After on any
+      // answer, a 429 or a 503. The call's reads end and repeat reads pause.
+      if (meta) {
+        const retryAfter = res.headers?.get?.("retry-after") ?? null;
+        if (retryAfter != null || res.status === 429 || res.status === 503) {
+          meta.busy = true;
+          noteCrtBusy(retryAfterMs(retryAfter));
+        }
+      }
       // crt.sh's nginx front-end mislabels backend failures: a timed-out query
       // comes back as HTTP 404 whose BODY is a "502 Bad Gateway" page. A real
       // no-results query returns 200 with [], so 404 here is never a genuine
@@ -150,6 +221,7 @@ async function certTransparencyHandler(body) {
       if (!res.ok) {
         const e = bad(`${label} returned HTTP ${res.status}`, res.status >= 500 || res.status === 404 || res.status === 429 ? 502 : 422);
         if (res.status === 429) e.rateLimited = true;
+        if (meta?.busy) e.busy = true;
         throw e;
       }
       const text = await res.text();
@@ -211,8 +283,13 @@ async function certTransparencyHandler(body) {
   const HEDGE_MS = hedgeMs;
 
   const csKey = certspotterKey();
-  const crtRead = () => fetchJson(crtUrl, "crt.sh").then((rows) => ({ source: "crt.sh", ...mapCrtSh(rowsOf(rows, "crt.sh")), doneAt: Date.now() }));
+  const crtRead = () => {
+    const meta = { busy: false };
+    return fetchJson(crtUrl, "crt.sh", {}, meta).then((rows) => ({ source: "crt.sh", ...mapCrtSh(rowsOf(rows, "crt.sh")), doneAt: Date.now(), busy: meta.busy }),
+      (e) => { if (meta.busy && e && typeof e === "object") e.busy = true; throw e; });
+  };
   const crtStarted = Date.now();
+  noteCrtFirstRead(crtStarted);
   const crtP = crtRead();
   let csP = null;
   const fireCertspotter = () => (csP ??= takeCertspotterRead()
@@ -234,7 +311,9 @@ async function certTransparencyHandler(body) {
     // while the window has room and the call has reads left (CRT_MAX_READS):
     // rows serve at once; two quick empty lists in a row are the answer (a
     // real empty one, as far as the log can say). A 429, a client error, a
-    // read that could not connect or the window passing ends the reads. With
+    // read that could not connect or the window passing ends the reads, and
+    // so does the log saying it is busy or the minute's repeat reads being
+    // spent (CRT_MINUTE_MAX, shared by every call). With
     // no rows and no such answer, a call that read an empty list is a 502 that
     // says the list may be unfinished, never "no certificates"; one that read
     // none answers the log's last failing status, else the window's passing.
@@ -254,10 +333,13 @@ async function certTransparencyHandler(body) {
         quickEmpties = 0;
         if (err?.statusCode !== 502 || err.rateLimited) break;
       }
+      if (read?.busy || err?.busy) break;
       if (reads >= CRT_MAX_READS) break;
       const pause = pauseMs * 2 ** (reads - 1);
       if (windowEndsAt - Date.now() - pause < minRoomMs) break;
+      if (!crtRepeatAllowed()) break;
       await new Promise((resolve) => setTimeout(resolve, pause));
+      if (!takeCrtRepeatRead()) break;
       readStarted = Date.now();
       pending = crtRead();
     }
