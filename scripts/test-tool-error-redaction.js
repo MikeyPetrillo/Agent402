@@ -17,7 +17,7 @@
 //
 //   node scripts/test-tool-error-redaction.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { oursMs, leastOurs } from "./lib/ours-clock.js";
+import { oursMs, leastOurs, bound } from "./lib/ours-clock.js";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -215,6 +215,71 @@ const OP_TOKEN = ["op", "Canary", "Token", RUN].join("");
   }
   for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
   Object.assign(process.env, saved);
+}
+
+// --- 1a. a 5xx's fixed-text rule reads private IPv6, CGNAT and store URLs ------
+// A fault that names a unique-local or link-local IPv6 address (a private
+// network's own), a shared-address-space (CGNAT) address with its port, or a
+// data store's connection URL is answered as FAULT_TEXT; a public IPv6
+// address, an outside URL, an address just outside 100.64.0.0/10 and the
+// words alone are answered unchanged. Each pattern is timed on 100,000
+// characters of the shapes that would make it rescan, read whole.
+{
+  const { holdsInternalDetail, faultAnswerText, redactSecrets: r, FAULT_TEXT } = await import("../src/tools/redact.js");
+  for (const [text, why] of [
+    ["connect ECONNREFUSED fd12:3456:789a:1::5:6379", "a unique-local IPv6 address with its port"],
+    ["connect ETIMEDOUT [fd7a:115c:a1e0::1]:5432", "a bracketed unique-local IPv6 address"],
+    ["connect EHOSTUNREACH fc00::2", "an fc00::/8 address"],
+    ["connect ECONNREFUSED fe80::1%eth0:6379", "a link-local IPv6 address"],
+    ["connect ECONNREFUSED FEC0::7:443", "a site-local IPv6 address, upper case"],
+    ["connect ECONNREFUSED 100.64.0.7:5432", "a CGNAT address at the start of the range"],
+    ["read ECONNRESET 100.127.255.254:6379", "a CGNAT address at the end of the range"],
+    ["Reached the max retries per request limit (redis://default:hunter2@cache:6379)", "a redis:// URL"],
+    ["Connection is closed. rediss://cache.example.net:6380", "a rediss:// URL"],
+    ["password authentication failed: postgres://app@db:5432/app", "a postgres:// URL"],
+    ["could not connect to postgresql://db.example.net/app", "a postgresql:// URL"],
+    ["MongoServerSelectionError: mongodb://10.1.2.3:27017", "a mongodb:// URL"],
+    ["querySrv ENOTFOUND mongodb+srv://u:pw@cluster0.example.net", "a mongodb+srv:// URL"],
+    ["amqp://guest:guest@queue:5672 refused", "an amqp:// URL"],
+  ]) ok(holdsInternalDetail(text) && faultAnswerText(text) === FAULT_TEXT, `a 5xx answers the fixed text for ${why}`);
+  for (const [text, why] of [
+    ["upstream 2001:4860:4860::8888 answered 503", "a public IPv6 address"],
+    ["upstream [2606:4700::6810:84e5]:443 answered 502", "a bracketed public IPv6 address"],
+    ["upstream answered 503 for https://api.example.test/v1/items/7?x=1", "a public URL"],
+    ["upstream 100.63.255.1:80 answered 503", "the address below 100.64.0.0/10"],
+    ["upstream 100.128.0.1:443 answered 503", "the address above 100.64.0.0/10"],
+    ["upstream 100.64.0.7 answered 503", "a CGNAT address with no port"],
+    ["fcfs: first come, first served; the fd12 handle; coffee:cafe:1", "words and hex that are not an address"],
+    ["the redis cache and the postgres store are busy; see https://redis.io/docs", "the stores' names and a public docs URL"],
+  ]) ok(!holdsInternalDetail(text) && faultAnswerText(text) === text, `control: a 5xx answers unchanged ${why}`);
+  // A connection URL's userinfo is a credential wherever it is answered (a
+  // 4xx text is not held to the fixed-text rule): redactSecrets takes it.
+  for (const url of ["postgres://app:hunter2pw@db.example.net:5432/app", "redis://:s3cr3tpass@cache:6379", "rediss://default:s3cr3tpass@cache:6380", "mongodb+srv://u:pAsSw0rd99@cluster0.example.net", "postgresql://app:hunter2pw@db/app"]) {
+    const out = r(`connect failed: ${url}`);
+    ok(out.includes(":[redacted]@") && !/hunter2pw|s3cr3tpass|pAsSw0rd99/.test(out), `redactSecrets takes the password of ${url.split(":")[0]}:// userinfo`);
+  }
+  ok(r("https://api.example.test/v1/items") === "https://api.example.test/v1/items", "control: a public URL with no userinfo passes redactSecrets unchanged");
+  // Linear on 100,000 characters of each shape, read whole by the patterns.
+  const N = 100_000;
+  const shapes = {
+    ula: "fd12:".repeat(N / 5), ulaRun: "fd12:a".repeat(N / 6) + "!", hexColons: "f".repeat(N) + ":", colons: ":".repeat(N),
+    linkLocal: "fe80:".repeat(N / 5), letters: "fcfd".repeat(N / 4), scheme: "redis:/".repeat(N / 7), schemes: "postgresql:".repeat(N / 11),
+    hexGroups: "ab:".repeat(N / 3) + "!", srv: "mongodb+".repeat(N / 8), cgnat: "100.64.".repeat(N / 7), cgnatPort: "100.64.1.1:".repeat(N / 11) + "x", digits: "100.".repeat(N / 4),
+  };
+  const LIMIT = bound(40, 2);
+  let worst = { ms: 0, name: "" };
+  for (const [name, shape] of Object.entries(shapes)) {
+    const { ms } = leastOurs(() => holdsInternalDetail(shape), { enough: LIMIT.ms / 4 });
+    if (ms > worst.ms) worst = { ms, name };
+  }
+  ok(worst.ms <= LIMIT.ms, `the new patterns hold no turn past the bound on 100,000-character inputs (worst ${worst.ms.toFixed(1)} ms on ${worst.name}; ${LIMIT.note})`);
+  // The control for the timer: a nested-quantifier form of the IPv6 rule
+  // (a run of groups before the closing literal) is over the bound on a
+  // 15,000-character prefix of the hex-group shape (the whole one would take
+  // seconds), so the timer reads a pattern that rescans.
+  const nested = /(?:[0-9a-f]{1,4}:)+fd12::\d/i;
+  const control = leastOurs(() => nested.test(shapes.hexGroups.slice(0, 15_000)), { attempts: 1 });
+  ok(control.ms > LIMIT.ms, `the control: a nested-quantifier IPv6 pattern is over the bound on a prefix of the same text (${control.ms.toFixed(1)} ms)`);
 }
 
 // --- 1b. every other buyer-facing error responder scrubs too -------------------

@@ -410,7 +410,16 @@ const INTERNAL_DETAIL_RES = [
   /\n[^\S\n]*at\s\S/,
   /\bat\s+(?:[^\s()]+\s+)?\(?(?:file:|node:|\/)[^\s()]*:\d+:\d+/,
   /[a-z0-9-]\.internal\b/i,
-  /\b(?:localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}):\d{1,5}\b|\[::1\]:\d/,
+  // A private, loopback or shared-address-space (CGNAT, 100.64.0.0/10) IPv4
+  // address with its port.
+  /\b(?:localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])(?:\.\d{1,3}){2}):\d{1,5}\b|\[::1\]:\d/,
+  // A unique-local (fc00::/7) or link-local and site-local (fe80::/9) IPv6
+  // address: its first group and the separator after the next, a fixed width
+  // read once from each start.
+  /(?<![\w:.])(?:f[cd][0-9a-f]{2}|fe[89a-f][0-9a-f]):[0-9a-f]{0,4}:/i,
+  // A data store's or a queue's connection URL (its userinfo is a credential,
+  // its host a private one): the scheme and its separator.
+  /\b(?:rediss?|postgres(?:ql)?|mongodb(?:\+srv)?|amqps?|mysql):\/\//i,
   /\bSELECT\b[^\n]{0,200}?\bFROM\b|\bINSERT\s+INTO\b|\bUPDATE\s+\w+\s+SET\b|\bDELETE\s+FROM\b|\bCREATE\s+(?:TABLE|INDEX)\b|syntax error at or near|relation "[^"\n]{0,200}" does not exist|duplicate key value violates|\bSQLITE_[A-Z]+/,
   /\b[A-Z][A-Z0-9]*_(?:[A-Z0-9]+_)*(?:URL|URLS|KEY|TOKEN|SECRET|PASSWORD|MNEMONIC)\b/,
 ];
