@@ -16432,16 +16432,23 @@ function* routeQueryStepsRun({ query, top, include, networkFilter, strictNetwork
   const gapMiss = !!gap && scored.length > 0 && gapNamed === 0;
   // A bounded phrase that is the whole ask ("load a page"; src/phrase-aliases.js
   // boundedPhraseNames, the rule /api/find reads, so the two cannot drift)
-  // names this host's tool: its row goes first, the rest keep their order.
-  // Looked for among the first ROUTE_ASK_NAMES_ROWS rows (the phrase's own
-  // credit puts it there); read after the sort on every pass, never memoized.
+  // names this host's tool: its row goes first AMONG THIS HOST'S ROWS and never
+  // above an outside row that outranks it. The outside rows above it keep their
+  // order at the top, the named row follows them, then this host's rows it
+  // passed; the rest keep their order. So an outside row only ever keeps or
+  // gains a place (the router stays neutral across sellers), and with no
+  // outside row above it the named row leads. Looked for among the first
+  // ROUTE_ASK_NAMES_ROWS rows (the phrase's own credit puts it there); read
+  // after the sort on every pass, never memoized.
   const askNames = gap ? null : boundedPhraseNames(q);
   if (askNames !== null) {
     const end = Math.min(ranked.length, ROUTE_ASK_NAMES_ROWS);
     for (let i = 1; i < end; i++) {
       const row = ranked[i];
       if (row[1].seller !== LOCAL_SELLER || toolStatics(row[1]).slug !== askNames) continue;
-      ranked = [row, ...ranked.slice(0, i), ...ranked.slice(i + 1)];
+      const above = ranked.slice(0, i);
+      const outside = above.filter((r) => r[1].seller !== LOCAL_SELLER);
+      if (outside.length < above.length) ranked = [...outside, row, ...above.filter((r) => r[1].seller === LOCAL_SELLER), ...ranked.slice(i + 1)];
       break;
     }
   }

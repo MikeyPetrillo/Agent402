@@ -622,7 +622,7 @@ async function snapshot(url) {
   return out;
 }
 const off = await bootPaidServer({ label: "aws-off", env: { ...BLANK, AGENT402_OPERATOR_TOKEN: OP } });
-let on = null;
+let on = null, faults = null;
 try {
   for (const p of ["/aws", "/aws/redact", "/aws/.well-known/jwks.json", "/aws/start", "/aws/openapi.json"]) {
     const r = await fetch(`${off.url}${p}`, { method: p === "/aws/redact" ? "POST" : "GET" });
@@ -700,9 +700,36 @@ try {
   ok(opWrong.status === 404, "the operator view with a wrong token: 404");
   const pricing = await (await fetch(`${on.url}/api/pricing`)).text();
   ok(!pricing.includes("aws:base") && !pricing.includes("/aws/redact"), "the public pricing names no AWS route or network");
+
+  // A fault a handler did not plan, on a paid /aws run, reads as the direct
+  // route answers it (src/tools/redact.js faultAnswerText): the fixed fault
+  // text, never the fault's paths, hosts, statements or setting names. The
+  // fault is the disclosure sweep's model (scripts/lib/disclosure-throw-preload.js:
+  // the hash tool's digest throws for a THROW- marker). The payment fields
+  // are as for any failed run; a valid input is served as before.
+  const { FAULT_TEXT } = await import("../src/tools/redact.js");
+  faults = await bootPaidServer({ label: "aws-faults", args: ["--import", "./scripts/lib/disclosure-throw-preload.js"], env: { ...SERVER_ENV, AWS_MARKETPLACE_SLUGS: "hash" } });
+  const LEAKS = [/node_modules/, /\.internal:\d+/, /STATE_DATABASE_URL/, /SELECT .* FROM/, /file:\/\//, /\/(?:Users|private|app|tmp|home|runner)\//, /\n\s*at /];
+  const buy = async (text) => {
+    const q = await fetch(`${faults.url}/aws/hash`, { method: "POST" });
+    const req402 = readRequired(q);
+    const { token: t } = paymentToken(req402.accepts[0].extra.quoteToken);
+    const r = await fetch(`${faults.url}/aws/hash`, { method: "POST", headers: { "content-type": "application/json", "payment-signature": paymentHeader(req402, t) }, body: JSON.stringify({ text }) });
+    return { status: r.status, text: await r.text() };
+  };
+  for (const marker of ["THROW-NET", "THROW-SQL", "THROW-DEP", "THROW-FS", "THROW-STACK"]) {
+    const r = await buy(marker);
+    let j = null;
+    try { j = JSON.parse(r.text); } catch { j = null; }
+    const leaks = LEAKS.filter((re) => re.test(r.text)).map(String);
+    ok(r.status === 500 && j?.error === FAULT_TEXT && j?.tool === "hash" && j?.paymentUsed === false && j?.attemptsLeft === 2 && leaks.length === 0, `${marker}: a paid /aws run's fault answers the fixed fault text, the payment usable again (${r.status} ${String(j?.error).slice(0, 60)}${leaks.length ? `; leaks ${leaks.join(" ")}` : ""})`);
+  }
+  const served = await buy("hello");
+  ok(served.status === 200 && /"hex"|[0-9a-f]{64}/.test(served.text), `control: a paid /aws run of any other text is served (${served.status})`);
 } finally {
   await off.stop();
   if (on) await on.stop();
+  if (faults) await faults.stop();
   await new Promise((r) => jwksStub.close(r));
 }
 

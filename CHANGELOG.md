@@ -13,9 +13,8 @@ Older releases, v2.11.0 and earlier, are in
 Search:
 - Everyday asks to read a web page's content, such as "fetch a web page",
   "page text", "article text" or "text from a url", rank `extract` first on
-  /api/find, /.well-known/search, /api/route and the connector's
-  `catalog.find`; the same words beside another tool's subject, as in "website
-  favicon" or "pdf page text", keep that tool first.
+  /api/find, /.well-known/search and the connector's `catalog.find`, and first
+  among this server's tools on /api/route.
 
 ### 2026-12-15 (Error answers and operator access)
 API:
@@ -24,11 +23,13 @@ API:
   never says whether a monitor exists.
 - A server error a tool did not plan for, whose message would show this
   server's file paths, stack frames, internal hosts, database statements or
-  setting names, answers the fixed text "The tool failed on our side."; the
-  full message stays in our own log.
+  setting names, or one that runs past 4,096 characters, answers the fixed
+  text "The tool failed on our side."; the full message stays in our own log.
 - A URL longer than 8,192 characters sent to a tool or skill pack answers 400
-  naming the field, before any work is done; a data: URL is held to each
-  tool's own size limit instead.
+  naming the field, before any work is done, and /openapi.json states the
+  limit as each URL field's maxLength; in a list of URLs sent as one string,
+  each URL is held to it alone, and a data: URL is held to each tool's own
+  size limit instead.
 Security:
 - Tools that fetch a URL, the browser tools and the browser's outbound proxy
   log each destination they refuse by its class (cloud metadata, loopback,

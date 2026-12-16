@@ -174,7 +174,7 @@ export function applyInputAliases(input, def) {
 //      both names are reported back as ignored rather than guessed between.
 //
 // A field with no equivalent is never a 400 (the call still answers what it
-// can) and never silent either: every recognised field we did not apply is
+// can) and never silent either: every recognized field we did not apply is
 // named in the answer's `ignoredParams`, so a caller that asked for a date
 // range or raw HTML can see it was not applied. The advertised contract does
 // not change: schemas, examples and docs still name `q`, `count` and `url`.
@@ -344,7 +344,7 @@ export function requiredFieldAliasesOf(def) {
   return out;
 }
 
-/** A shape we recognise and refuse rather than half-serve: a URL longer than
+/** A shape we recognize and refuse rather than half-serve: a URL longer than
  *  any page address (every tool), or several URLs sent to a tool that reads one. Returns the 400 message, or null. Only when `url` is
  *  absent: a caller who sent both is served the `url` they named, and the list
  *  is reported in `ignoredParams`. */

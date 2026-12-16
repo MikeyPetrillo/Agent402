@@ -155,7 +155,10 @@ LLC: credit the entity, never a personal name.
 - `src/operator-access-record.js` (operator sign-ins, live sessions' sign-outs, wrong credentials and writes, by a
   keyed client digest, kept 90 days, read on `/__operator/access-record.json`; `.claude/rules/ops.md`),
   `src/operator-attempt-limits.js` (the wrong-credential budgets per address, tighter while guessing is elevated),
-  `src/egress-refusal-log.js` (a refused outbound destination logged by class and path only, never the URL).
+  `src/egress-refusal-log.js` (a refused outbound destination logged by class and path only, never the URL),
+  `src/url-input-cap.js` (a URL past 8,192 characters in a URL-named field is the caller's 400, field named,
+  before any work, read by `src/input-aliases.js` shapeRefusal; each URL of a plural field's list string is held
+  to it alone; a data: URL is left to the tool's own size rule).
 - `src/well-known-search.js` + `src/well-known-search-path.js` (GET and QUERY on
   `/.well-known/search`, answered by the `/api/find` serving path; `.claude/rules/mcp.md`),
   `src/router-listed-only.js` (hashed sellers the router lists and never buys from, plus
@@ -511,9 +514,12 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
   one of our own wallets). MODE=slugs buys exactly an explicit list, refused whole on a slug with no
   cleanup rule. A sequence route is sized by its whole sequence under the presence caps. Any other lasting-effect
   route is logged as not buyable here and never pages. A route priced above the ceiling is a second buy in a process of its own,
-  refused whole over three routes or over the repo variable `BAZAAR_PRESENCE_ABOVE_CEILING_MAX_USD`
-  (unset: the default in `scripts/lib/keepalive-plan.js`, at least route-execute-pro's list price, so
-  the dear tiers are bought there), which is also the most that process may sign. A route the feed
+  filled cheapest first (a route an earlier check left waiting goes first) while the buy stays within
+  three routes and the repo variable `BAZAAR_PRESENCE_ABOVE_CEILING_MAX_USD` (unset: the default in
+  `scripts/lib/keepalive-plan.js`, at least route-execute-pro's list price, so the dear tiers are
+  bought there), which is also the most that process may sign; a route with no room beside the ones
+  bought waits, missing, and a later check buys it, and one over the caps alone is refused and asked
+  again on each check. A route the feed
   lacks that CDP's validator
   reports valid and indexed, with a crawl at most 6 hours before the check and the route first found
   absent at most 6 hours before it (`FEED_LAG_GRACE_MS`: the feed lags a fresh crawl), is not

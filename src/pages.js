@@ -15,6 +15,7 @@ import { RECEIPT_FETCH_DAYS } from "./receipt-store.js";
 import { gatewayProductSentence } from "./gateway-product-copy.js";
 import { PAYMENT_RETRY_VERBS_NOTE } from "./tool-error-fields.js";
 import { openapiRequestBody } from "./openapi-request.js";
+import { urlCapProperties } from "./url-input-cap.js";
 import { asyncAdvice } from "./slow-routes.js";
 import { leaderboardCadence } from "./refresh-cadence.js";
 import { returningWalletHeaderParams } from "./returning-wallet.js";
@@ -1473,7 +1474,7 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
     ];
     if (method === "GET") {
       op.parameters = [
-        ...Object.entries(props).map(([name, schema]) => ({
+        ...Object.entries(urlCapProperties(props)).map(([name, schema]) => ({
           name,
           in: "query",
           required: required.includes(name),

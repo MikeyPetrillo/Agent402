@@ -40,7 +40,8 @@ import { capturePostHogPackStep } from "../posthog.js";
 import { callerInputError } from "../caller-input-errors.js";
 import { runAsCallerOf } from "../dispatch-caller.js";
 import { withoutChargeClaim, notChargedHere, runAsStep } from "../not-charged.js";
-import { redactSecrets, faultAnswerText } from "./redact.js";
+import { redactSecrets, faultAnswerText, FAULT_TEXT_SCAN_MAX } from "./redact.js";
+import { PACK_STEP_ERROR_CHARS } from "../tool-error-fields.js";
 import { registerPackSteps, inheritedDefFields } from "../pack-step-guards.js";
 import { isLongRunningSlug } from "../composite-spend-guard.js";
 import { launchPackAnswer, launchPackUrl } from "./launch-pack.js";
@@ -2259,6 +2260,22 @@ export function stepErrorText(message, statusCode) {
   return Number(statusCode) >= 500 ? faultAnswerText(redactSecrets(text)) : text;
 }
 
+// A failed pack's message: its lead (what failed, and the shared sentence that
+// nothing was charged) and then each failed step's reason, cut to the step
+// field's cap (PACK_STEP_ERROR_CHARS), the reasons together cut so the whole
+// message stays inside the fault text rule's scan bound (FAULT_TEXT_SCAN_MAX)
+// with room for the scrub and the push-payment note. Over that bound a 5xx
+// would read only the fixed fault text, losing the lead; failedSteps keeps
+// every step in fields either way.
+const PACK_MESSAGE_HEADROOM = 512;
+const PACK_REASONS_MORE = "; more in failedSteps";
+export function packFailureMessage(lead, failed) {
+  const room = Math.max(0, FAULT_TEXT_SCAN_MAX - PACK_MESSAGE_HEADROOM - lead.length - 1);
+  let reasons = failed.map((s) => `${s.slug}: ${String(s.error ?? "").slice(0, PACK_STEP_ERROR_CHARS)}`).join("; ");
+  if (reasons.length > room) reasons = reasons.slice(0, Math.max(0, room - PACK_REASONS_MORE.length)) + PACK_REASONS_MORE;
+  return `${lead} ${reasons}`;
+}
+
 function lookupHandler(slug, { catalog, inlineHandlers }) {
   if (inlineHandlers && typeof inlineHandlers[slug] === "function") {
     return inlineHandlers[slug];
@@ -2448,14 +2465,13 @@ async function runPack(packSlug, args, ctx) {
   if (requiredFailed.length) {
     const failedAll = attempted.filter((s) => !s.ok);
     const allClientErrors = requiredFailed.every((s) => s.statusCode >= 400 && s.statusCode < 500);
-    const reasons = failedAll.map((s) => `${s.slug}: ${s.error}`).join("; ");
     // A required step that read a page the site blocked: the pack answers the
     // page's own status (pageStatus blocked, its reason, 422 as page-images
     // answers it), so a caller reads errorCode blocked, never invalid_input.
     const facts = requiredFailed.map((s) => failureFacts.get(s) || {});
     const blocked = facts.length > 0 && facts.every((f) => f.pageStatus === "blocked");
     throw Object.assign(
-      new Error(`The "${packSlug}" pack's answer is read from its ${requiredFailed.map((s) => s.slug).join(", ")} step, which did not succeed, so there is nothing to return.${notChargedHere()} ${reasons}`),
+      new Error(packFailureMessage(`The "${packSlug}" pack's answer is read from its ${requiredFailed.map((s) => s.slug).join(", ")} step, which did not succeed, so there is nothing to return.${notChargedHere()}`, failedAll)),
       { statusCode: blocked ? 422 : allClientErrors ? 400 : 502, pack: packSlug, failedSteps: failedAll.map((s) => ({ slug: s.slug, ...(s.as ? { as: s.as } : {}), statusCode: s.statusCode, error: s.error, ...(failureFacts.get(s) || {}) })),
         ...(blocked ? { pageStatus: "blocked", ...(facts[0].blockedReason ? { blockedReason: facts[0].blockedReason } : {}) } : {}) }
     );
@@ -2471,12 +2487,11 @@ async function runPack(packSlug, args, ctx) {
   // upstream's, so 502.
   if (attempted.length > 0 && okCount === 0) {
     const allClientErrors = attempted.every((s) => s.statusCode >= 400 && s.statusCode < 500);
-    const reasons = attempted.map((s) => `${s.slug}: ${s.error}`).join("; ");
     // The same answer in fields (src/tool-error-fields.js packFailureOf): the
     // pack, and each failed step with its status, its message, whose failure
     // its tool said it was, and whether its input came from a failed step.
     throw Object.assign(
-      new Error(`No step in the "${packSlug}" pack succeeded, so there is nothing to return.${notChargedHere()} ${reasons}`),
+      new Error(packFailureMessage(`No step in the "${packSlug}" pack succeeded, so there is nothing to return.${notChargedHere()}`, attempted)),
       { statusCode: allClientErrors ? 400 : 502, pack: packSlug, failedSteps: attempted.map((s) => ({ slug: s.slug, ...(s.as ? { as: s.as } : {}), statusCode: s.statusCode, error: s.error, ...(failureFacts.get(s) || {}) })) }
     );
   }

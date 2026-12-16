@@ -173,7 +173,9 @@ function stepFieldError(s) {
   const text = String(redactSecrets(String(s.error ?? "")) ?? "");
   return Number(s.statusCode) >= 500 ? faultAnswerText(text) : text;
 }
-const PACK_STEPS_MAX = 40, PACK_STEP_ERROR_CHARS = 400;
+const PACK_STEPS_MAX = 40;
+/** The most characters of one failed step's message a pack's answer carries. */
+export const PACK_STEP_ERROR_CHARS = 400;
 const ATTRIBUTION_RE = /^[a-z][a-z-]{0,23}$/;
 /**
  * { pack, failedSteps } of a skill pack's all-steps-failed error, or null.

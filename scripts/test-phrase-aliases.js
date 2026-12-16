@@ -281,6 +281,47 @@ ok(route("current gold price")[0]?.slug !== "crypto-price" && route("jpy volatil
   const outside = routeQuery({ query: "load a page", top: 25, include: "external", ...ctx }).results;
   ok(outside.length === 2 && (outside[0]?.sellerProvided?.slug ?? outside[0]?.slug) !== "extract", `route "load a page" over outside rows lifts no row by the extractor's slug (${outside.map((x) => x.sellerProvided?.slug ?? x.slug).join(", ")})`);
   cache.clear();
+  // Neutral across sellers (/.well-known/x402 publishes the route as neutralRouter):
+  // on include=all the extractor goes first among this host's rows only, and
+  // never above an outside row that outranks it.
+  const label = (rows) => rows.map((x) => `${x.seller === origin ? "outside" : "local"}:${x.sellerProvided?.slug ?? x.slug}:${x.score}`).join(", ");
+  const outsideRow = (slug, name, description, tags = []) => ({ seller: origin, method: "POST", route: `/api/${slug}`, slug, name, description, category: "web", tags, price: 0.0001, networks: ["eip155:8453"] });
+  const seed = (...tools) => { cache.clear(); cache.set(origin, { manifest: { name: "s", homepage: origin }, tools, fetchedAt: Date.now(), error: null, history: [1, 1, 1, 1, 1] }); };
+  const routeAll = (q, c = ctx) => routeQuery({ query: q, top: 25, include: "all", ...c }).results;
+  {
+    // An outside row that outranks every local row keeps the lead.
+    seed(outsideRow("fetch-web-page", "Fetch web page", "Fetch a web page and return its page text and content.", ["fetch", "web", "page", "text"]));
+    const q = "fetch a web page", all = routeAll(q);
+    const ext = all.find((x) => x.seller !== origin && x.slug === "extract");
+    ok(boundedPhraseNames(q) === "extract" && all[0]?.seller === origin && all[0].score > ext?.score, `route "${q}" include=all keeps the higher-scoring outside row first (${label(all.slice(0, 3))})`);
+    ok(all.find((x) => x.seller !== origin)?.slug === "extract", `route "${q}" include=all still puts the extractor first among this host's rows (${label(all.slice(0, 3))})`);
+  }
+  {
+    // An outside row between a higher local row and the extractor: the
+    // extractor passes the local row only, so the outside row now leads it.
+    const FWP = { route: "POST /api/fetch-web-page", slug: "fetch-web-page", name: "Fetch web page", category: "web", price: "$0.001", description: "Fetch a web page and return its page text and content.", tags: ["fetch", "web", "page", "text"], discovery: { input: { url: "https://example.com" } }, handler: async () => ({}) };
+    const cat3 = { ...cat, [FWP.route]: FWP };
+    const ctx3 = { ...ctx, catalog: cat3, toolCount: Object.keys(cat3).length };
+    seed(outsideRow("web-page", "Fetch page", "Fetch a page."));
+    const q = "fetch a web page", all = routeAll(q, ctx3);
+    const s = (slug, mine) => all.find((x) => (x.seller !== origin) === mine && (x.sellerProvided?.slug ?? x.slug) === slug)?.score;
+    const outIdx = all.findIndex((x) => x.seller === origin);
+    ok(s("fetch-web-page", true) > s("web-page", false) && s("web-page", false) > s("extract", true), `fixture: a local row outranks the outside row, which outranks the extractor (${label(all.slice(0, 4))})`);
+    ok(outIdx === 0 && all[1]?.slug === "extract" && all[1]?.seller !== origin && all[2]?.slug === "fetch-web-page", `route "${q}" include=all lifts the extractor over this host's row and never over the outside row that outranks it (${label(all.slice(0, 4))})`);
+  }
+  // Control: an outside row the extractor outranks stays under it, and the
+  // extractor still leads the local rows it is lifted over.
+  seed(outsideRow("page-meta", "Page meta", "A page's title."));
+  for (const q of ["load a page", "fetch a page"]) {
+    const all = routeAll(q);
+    const theirs = all.findIndex((x) => x.seller === origin);
+    ok(all[0]?.slug === "extract" && all[0]?.seller !== origin && theirs > 0, `CONTROL route "${q}" include=all: the extractor leads an outside row it outranks (${label(all.slice(0, 4))})`);
+  }
+  {
+    const all = routeAll("load a page");
+    ok(all.findIndex((x) => x.slug === "page-speed") > 0 && all.find((x) => x.slug === "page-speed").score > all[0].score, `CONTROL route "load a page" include=all: the extractor passes a higher-scoring local row (${label(all.slice(0, 3))})`);
+  }
+  cache.clear();
 }
 
 // ---- /api/find ----

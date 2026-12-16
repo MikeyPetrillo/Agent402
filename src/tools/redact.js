@@ -393,8 +393,9 @@ export function redactSecrets(text) {
 // package under node_modules, a file URL), stack frames, a private network
 // host and port, a database statement or driver wording, or a setting's name.
 // None of that is the buyer's to read, so such a message is answered as the
-// fixed FAULT_TEXT; every other message (our own 5xx wording, an upstream's
-// relayed reason) is answered unchanged, and the log keeps the original.
+// fixed FAULT_TEXT, as is one that runs past FAULT_TEXT_SCAN_MAX (4,096)
+// characters; every other message (our own 5xx wording, an upstream's relayed
+// reason) is answered unchanged, and the log keeps the original.
 export const FAULT_TEXT = "The tool failed on our side.";
 // Every pattern costs time linear in the text: a fault's message can carry a
 // caller's whole input (a 20,000-character dotted name), so no pattern opens

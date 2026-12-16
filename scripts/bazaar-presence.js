@@ -25,8 +25,13 @@
 //                         (aboveCeilingRoutes: report products and premium
 //                         tiers, which the twice-monthly pass also buys, and
 //                         a route-execute tier with its cleanup rule, which
-//                         it does not) is bought apart, under its own pair: refused whole over
-//                         ABOVE_MAX_ROUTES routes or over ABOVE_MAX_SPEND_USD.
+//                         it does not) is bought apart, under its own pair,
+//                         filled cheapest first (one an earlier check left
+//                         waiting first) while the buy stays within
+//                         ABOVE_MAX_ROUTES routes and ABOVE_MAX_SPEND_USD: a
+//                         route with no room waits, missing, for a later
+//                         check; one over the caps alone is refused and asked
+//                         again on each check (cappedFill).
 //                         HOLD_BUY=1 (a keep-alive
 //                         pass is running or queued) buys nothing and
 //                         remembers no buyable route, so the next check
@@ -284,6 +289,10 @@ export function issueListedKeys(body) {
  *  or a fromInput published (quoted). */
 export const REBUY_ONCE_NOTES = new Set(["lasting-effect", "route-execute", "quoted"]);
 
+/** The notes on a route above the ceiling that a later check asks to buy
+ *  again: left waiting for room under the caps, or refused under them. */
+export const ABOVE_ASK_AGAIN_NOTES = new Set(["waiting", "refused"]);
+
 /** Why the presence check does not buy a route, or null when it may. A route
  *  above the ceiling may be bought: under its own caps (decide). A
  *  lasting-effect route or route-execute tier with a cleanup rule
@@ -324,6 +333,28 @@ function capped(list, { maxRoutes = null, maxSpendUsd }) {
   if (maxRoutes !== null) { const c = routeCountVerdict(list, maxRoutes); if (!c.ok) return { buy: [], refused: c.reason }; }
   const s = spendCapVerdict(list, maxSpendUsd);
   return s.ok ? { buy: list, refused: null } : { buy: [], refused: s.reason };
+}
+
+/** The buy above the ceiling, filled under its two caps:
+ *  { buy, waiting, refusedRoutes, refused }. The routes an earlier check left
+ *  waiting go first, then the rest, each group cheapest first; a route is
+ *  taken while the buy with it stays within both caps. One that fits alone
+ *  but not beside the routes taken waits for a later check (each check buys
+ *  at most what the caps allow, so every route that fits alone is bought on
+ *  a check of its own at the latest); one that does not fit even alone is
+ *  refused, with the reason. */
+function cappedFill(list, { maxRoutes, maxSpendUsd, first = new Set() }) {
+  const fits = (l) => routeCountVerdict(l, maxRoutes).ok && spendCapVerdict(l, maxSpendUsd).ok;
+  const order = [...list].sort((a, b) => (first.has(b.key) - first.has(a.key)) || (a.micros - b.micros) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  const buy = [], waiting = [], refusedRoutes = [];
+  let refused = null;
+  for (const m of order) {
+    if (fits([...buy, m])) { buy.push(m); continue; }
+    if (fits([m])) { waiting.push(m); continue; }
+    refusedRoutes.push(m);
+    refused ||= routeCountVerdict([m], maxRoutes).reason || spendCapVerdict([m], maxSpendUsd).reason;
+  }
+  return { buy, waiting, refusedRoutes, refused };
 }
 
 /** Pure: the catalog's routes absent from every pass of the listing. `passes`
@@ -401,7 +432,7 @@ export function decide({ reading, prev, now = Date.now(), pendingFeed = new Map(
     const streak = prevStreak + 1;
     const page = streak >= unreadablePageAfter;
     return {
-      readable: false, buy: [], refused: null, unbuyable: [], stale: [], staleBuy: [], cardPaging: [], cardAction: "none", aboveBuy: [], aboveRefused: null, aboveAsked: [], mcpBuy: [], mcpRefused: null, mcpHeld: [], mcpExempt: [], repeat: [], pendingFeed: [], exempt: [], newlyMissing: [], notYetListed: [], mcpMissing: [], mcpRepeat: [], mcpRetiredListed: [], mcpAction: "none", mcpKeepalive,
+      readable: false, buy: [], refused: null, unbuyable: [], stale: [], staleBuy: [], cardPaging: [], cardAction: "none", aboveBuy: [], aboveRefused: null, aboveWaiting: [], aboveRefusedRoutes: [], aboveAsked: [], mcpBuy: [], mcpRefused: null, mcpHeld: [], mcpExempt: [], repeat: [], pendingFeed: [], exempt: [], newlyMissing: [], notYetListed: [], mcpMissing: [], mcpRepeat: [], mcpRetiredListed: [], mcpAction: "none", mcpKeepalive,
       state: { missing: prevMissing, unreadable: streak, mcpSeen: prevSeen, mcpMissing: prevMcpMissing, absentSince: prevSince, stale: prevStale },
       action: page && !openIssue ? "open" : "none", cause: page ? "unreadable" : null,
     };
@@ -481,13 +512,23 @@ export function decide({ reading, prev, now = Date.now(), pendingFeed = new Map(
   // A route whose buy step failed on an earlier check is bought once more.
   const retry = repeat.filter((m) => prevMissing[m.key] === "buy-failed" && !presenceExemption(m));
   for (const m of retry) (tailSlugs.has(m.slug) ? wantAbove : wantLow).push(m);
+  // A route above the ceiling an earlier check left waiting (no room beside
+  // the routes it bought) or refused (over the caps alone, which a raised cap
+  // can change) is asked again on every check until it is bought; one that
+  // waited goes first, so a stream of newly missing routes never keeps it out.
+  const waitedAbove = new Set();
+  for (const m of repeat) {
+    if (!ABOVE_ASK_AGAIN_NOTES.has(prevMissing[m.key]) || presenceExemption(m) || !tailSlugs.has(m.slug)) continue;
+    wantAbove.push(m);
+    if (prevMissing[m.key] === "waiting") waitedAbove.add(m.key);
+  }
   let wantMcp = mcpNew.filter((m) => mcpBuyable.has(m.slug));
   const aboveAsked = [...wantAbove];
   const heldBuy = held ? [...wantLow, ...wantAbove] : [];
   const mcpHeld = held ? wantMcp : [];
   if (held) { wantLow = []; wantAbove = []; wantMcp = []; }
   const low = capped(wantLow, { maxRoutes, maxSpendUsd });
-  const above = capped(wantAbove, { maxRoutes: aboveMaxRoutes, maxSpendUsd: aboveMaxSpendUsd });
+  const above = cappedFill(wantAbove, { maxRoutes: aboveMaxRoutes, maxSpendUsd: aboveMaxSpendUsd, first: waitedAbove });
   const mcp = capped(wantMcp, { maxSpendUsd: mcpCapUsd(reading.pricing, mcpMaxSpendUsd) });
   // Stale cards (scripts/lib/card-drift.js): a route whose card is in the feed
   // and says what the route no longer offers. Each is bought once per episode
@@ -519,7 +560,7 @@ export function decide({ reading, prev, now = Date.now(), pendingFeed = new Map(
     return took;
   };
   const staleLow = held ? [] : fill(low, staleWant.filter((m) => !tailSlugs.has(m.slug)), maxRoutes, maxSpendUsd);
-  const staleAbove = held ? [] : fill(above, staleWant.filter((m) => tailSlugs.has(m.slug)), aboveMaxRoutes, aboveMaxSpendUsd);
+  const staleAbove = held ? [] : fill({ buy: above.buy, refused: null }, staleWant.filter((m) => tailSlugs.has(m.slug)), aboveMaxRoutes, aboveMaxSpendUsd);
   const staleBuy = [...staleLow, ...staleAbove];
   const staleHeld = held ? staleWant : [];
   const stale = staleNow.map((m) => ({ ...m, ...staleInfo.get(m.key), bought: staleBuy.includes(m), held: staleHeld.includes(m) }));
@@ -545,13 +586,14 @@ export function decide({ reading, prev, now = Date.now(), pendingFeed = new Map(
   // (markBuyFailed, run after the buys).
   state.lastBuy = { low: buy.map((m) => m.key).sort(), above: [...above.buy, ...staleAbove].map((m) => m.key).sort() };
   if (low.refused) for (const m of wantLow) state.missing[m.key] = "refused";
-  if (above.refused) for (const m of wantAbove) state.missing[m.key] = "refused";
+  for (const m of above.waiting) state.missing[m.key] = "waiting";
+  for (const m of above.refusedRoutes) state.missing[m.key] = "refused";
   // Opens or updates only on a repeat miss a day old. An open issue stays open
   // while any route is missing twice in a row, however young its absence, and
   // closes on a readable check with none. Never close on lost state while a
   // route is missing: the issue may be about it.
   const action = paging.length ? (openIssue ? "update" : "open") : !openIssue ? "none" : repeat.length ? "none" : lost && pagingMissing.length ? "none" : "close";
-  return { readable: true, buy, refused, unbuyable, stale, staleBuy, cardPaging, cardAction, aboveBuy: [...above.buy, ...staleAbove], aboveRefused: above.refused, aboveAsked, mcpBuy: mcp.buy, mcpRefused: mcp.refused, mcpHeld, mcpExempt, held: heldBuy, repeat, paging, retry, pendingFeed: pendingRoutes, exempt, newlyMissing, notYetListed, mcpMissing, mcpRepeat, mcpRetiredListed, mcpAction, mcpKeepalive, state, action, cause: paging.length ? "missing" : null };
+  return { readable: true, buy, refused, unbuyable, stale, staleBuy, cardPaging, cardAction, aboveBuy: [...above.buy, ...staleAbove], aboveRefused: above.refused, aboveWaiting: above.waiting, aboveRefusedRoutes: above.refusedRoutes, aboveAsked, mcpBuy: mcp.buy, mcpRefused: mcp.refused, mcpHeld, mcpExempt, held: heldBuy, repeat, paging, retry, pendingFeed: pendingRoutes, exempt, newlyMissing, notYetListed, mcpMissing, mcpRepeat, mcpRetiredListed, mcpAction, mcpKeepalive, state, action, cause: paging.length ? "missing" : null };
 }
 
 const NOTE = {
@@ -561,6 +603,7 @@ const NOTE = {
   "retry-failed": "a buy and its one retry failed; not bought again",
   listed: "listed here before; not bought again",
   refused: "not bought: the check before refused the buy under its caps",
+  waiting: "not bought yet: the buy above the ceiling had no room for it beside the routes it bought; a later check buys it",
   quoted: "not bought here: quoted route with no fromInput, which no keep-alive pass buys (its example quotes over the list price)",
   "model-priced": "not bought here: model-priced route",
   "route-execute": "not bought here: route-execute tier",
@@ -677,8 +720,9 @@ export function logLines(d) {
   if ((d.notYetListed || []).length) out.push(`MCP tool listings not yet listed (never seen in the listing, so not counted as missing): ${d.notYetListed.length}.`);
   if (d.refused) out.push(`Refusing the buy: ${d.refused}. Nothing bought.`);
   else out.push(`Routes to buy: ${d.buy.length}.`);
-  if (d.aboveRefused) out.push(`Refusing the buy above the ceiling: ${d.aboveRefused}. Nothing above the ceiling bought.`);
-  else out.push(`Routes above the ceiling to buy: ${(d.aboveBuy || []).length}.`);
+  out.push(`Routes above the ceiling to buy: ${(d.aboveBuy || []).length}.`);
+  for (const m of d.aboveWaiting || []) if (PATH_RE.test(m.path)) out.push(`  left for a later check (no room under the caps above the ceiling beside the routes bought): ${m.method} ${m.path}`);
+  if (d.aboveRefused) out.push(`Refusing ${(d.aboveRefusedRoutes || []).length} route(s) above the ceiling on their own: ${d.aboveRefused}.`);
   if (d.mcpRefused) out.push(`Refusing the MCP listing buy: ${d.mcpRefused}. No listing bought.`);
   else out.push(`MCP tool listings to buy: ${(d.mcpBuy || []).length}${(d.mcpBuy || []).length ? ` (${d.mcpBuy.map((m) => m.mcp).join(", ")})` : ""}.`);
   return out;

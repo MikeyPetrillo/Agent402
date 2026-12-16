@@ -106,7 +106,7 @@ const ENTRIES = [
     date: "2026-12-15",
     title: "Search for reading a web page",
     items: [
-      "Search: Everyday asks to read a web page's content, such as \"fetch a web page\", \"page text\", \"article text\" or \"text from a url\", rank `extract` first on /api/find, /.well-known/search, /api/route and the connector's `catalog.find`; the same words beside another tool's subject, as in \"website favicon\" or \"pdf page text\", keep that tool first.",
+      "Search: Everyday asks to read a web page's content, such as \"fetch a web page\", \"page text\", \"article text\" or \"text from a url\", rank `extract` first on /api/find, /.well-known/search and the connector's `catalog.find`, and first among this server's tools on /api/route.",
     ],
   },
   {
@@ -114,8 +114,8 @@ const ENTRIES = [
     title: "Error answers and operator access",
     items: [
       "API: On a server with MPP subscriptions on, a monitor cancel sent with a wrong manage token answers 404, as an unknown monitor id does, so the cancel route never says whether a monitor exists.",
-      "API: A server error a tool did not plan for, whose message would show this server's file paths, stack frames, internal hosts, database statements or setting names, answers the fixed text \"The tool failed on our side.\"; the full message stays in our own log.",
-      "API: A URL longer than 8,192 characters sent to a tool or skill pack answers 400 naming the field, before any work is done; a data: URL is held to each tool's own size limit instead.",
+      "API: A server error a tool did not plan for, whose message would show this server's file paths, stack frames, internal hosts, database statements or setting names, or one that runs past 4,096 characters, answers the fixed text \"The tool failed on our side.\"; the full message stays in our own log.",
+      "API: A URL longer than 8,192 characters sent to a tool or skill pack answers 400 naming the field, before any work is done, and /openapi.json states the limit as each URL field's maxLength; in a list of URLs sent as one string, each URL is held to it alone, and a data: URL is held to each tool's own size limit instead.",
       "Security: Tools that fetch a URL, the browser tools and the browser's outbound proxy log each destination they refuse by its class (cloud metadata, loopback, link-local, private range, internal host name or unresolved) and the path that refused it, never the URL, its host or the caller.",
       "Security: Wrong operator credentials are slowed: an address that has spent its budget of wrong credentials is answered on the operator routes as an unknown path is, without its credential being read, and while wrong credentials arrive from many addresses at once every address gets a tighter budget; only a wrong credential spends a budget, and a correct sign-in at the sign-in form clears its address.",
       "Operations: The operator access record keeps operator console sign-ins and sign-outs, wrong operator credentials and operator changes for 90 days: the day, the kind of event, a count, the first and last time it happened, a keyed digest of the address and, for a change, its route; never the address, the credential, a query or a body.",
