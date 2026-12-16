@@ -31,11 +31,12 @@ const privacy = text(privacyPage("https://agent402.tools"));
 const terms = text(termsPage("https://agent402.tools"));
 const security = text(securityPage("https://agent402.tools"));
 
-// Backups: what the retention job deletes after, stated on both pages.
+// Backups: the storage retention rule deletes each copy after the keep days,
+// stated on both pages.
 const days = backupKeepDays();
 ok(Number.isInteger(days) && days > 0, `backup retention reads from backup.js (${days} days)`);
-ok(privacy.includes(`deleted after ${days} days`), "/privacy states the backup retention the code runs");
-ok(security.includes(`deleted after ${days} days`), "/security states the backup retention the code runs");
+ok(privacy.includes(`deleted by the storage's retention rule after ${days} days`), "/privacy states the backup retention the code runs");
+ok(security.includes(`deleted by the storage's retention rule after ${days} days`), "/security states the backup retention the code runs");
 ok(!/go offsite nightly with bounded retention/.test(security), "/security no longer gives an unbounded backup claim");
 // The service runs with no data volume: the backup is the state database.
 ok(!/data volume/.test(privacy) && !/data volume/.test(security), "neither page names a data volume the service no longer has");
