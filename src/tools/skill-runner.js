@@ -2271,7 +2271,7 @@ const PACK_MESSAGE_HEADROOM = 512;
 const PACK_REASONS_MORE = "; more in failedSteps";
 export function packFailureMessage(lead, failed) {
   const room = Math.max(0, FAULT_TEXT_SCAN_MAX - PACK_MESSAGE_HEADROOM - lead.length - 1);
-  let reasons = failed.map((s) => `${s.slug}: ${String(s.error ?? "").slice(0, PACK_STEP_ERROR_CHARS)}`).join("; ");
+  let reasons = failed.map((s) => `${s.slug}: ${String(redactSecrets(String(s.error ?? ""))).slice(0, PACK_STEP_ERROR_CHARS)}`).join("; ");
   if (reasons.length > room) reasons = reasons.slice(0, Math.max(0, room - PACK_REASONS_MORE.length)) + PACK_REASONS_MORE;
   return `${lead} ${reasons}`;
 }

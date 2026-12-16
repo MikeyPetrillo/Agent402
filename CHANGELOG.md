@@ -27,7 +27,8 @@ API:
   text "The tool failed on our side."; the full message stays in our own log.
 - A URL longer than 8,192 characters sent to a tool or skill pack answers 400
   naming the field, before any work is done, and /openapi.json states the
-  limit as each URL field's maxLength; in a list of URLs sent as one string,
+  limit as the maxLength of each URL field that takes one URL (a tighter one
+  where the tool sets it); in a list of URLs sent as one string,
   each URL is held to it alone, and a data: URL is held to each tool's own
   size limit instead.
 Security:

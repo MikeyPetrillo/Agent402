@@ -611,7 +611,11 @@ Loaded when an index, discovery, router or buyer file is read.
   (`src/router-worker-thread.js` imports `x402-index.js` and holds a replica of the stores a
   query reads, fed by the index's replica observer); `routeQueryAsync` stays the entry point and
   runs in-thread when no worker is loaded. `ROUTER_WORKERS` (default 1; 0 with the crawler off),
-  `ROUTER_QUERY_DEADLINE_MS` (default 10000). Status on `/__operator/perf.json`.
+  `ROUTER_QUERY_DEADLINE_MS` (default 10000), which times a query's own run, never its wait in the
+  queue. The worker reads every row's verdicts while it builds, before it is marked loaded, so its
+  first queries cost what warm ones do; the main thread still defers them. After a deploy, the
+  production log line "worker loaded in N ms" should read well under 30 s. Status on
+  `/__operator/perf.json`.
 - **Seller fields:** every entry the index cache stores (crawl, Bazaar fallback, pull, warm start, the
   router worker's replica) is cleaned once in `IndexCache.set` (`cleanSellerEntry`): a seller field
   read as text holds a string (a number or boolean becomes its text, anything else is dropped) and a

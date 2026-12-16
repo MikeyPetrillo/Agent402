@@ -240,6 +240,10 @@ for (const pack of SKILL_PACKS) {
     const lead = `No step in the "p" pack succeeded, so there is nothing to return.${NOT_CHARGED}`;
     const many = packFailureMessage(lead, Array.from({ length: 40 }, (_, i) => ({ slug: `s-${i}`, error: "r".repeat(1000) })));
     ok(many.length <= FAULT_TEXT_SCAN_MAX - 512 && many.startsWith(lead + " s-0: ") && many.endsWith("; more in failedSteps") && faultAnswerText(redactSecrets(many)) === many, `forty long reasons are cut together inside the bound, the lead kept (${many.length} characters)`);
+    // A key that straddles a step's cut is scrubbed before the cut, so no fragment of it survives.
+    const keyTail = "a402_" + "A1b2C3d4E5f6G7h8".repeat(3);
+    const straddle = packFailureMessage(lead, [{ slug: "s-key", error: "x".repeat(PACK_STEP_ERROR_CHARS - 20) + " " + keyTail }]);
+    ok(!/a402_(?!\[redacted\])[A-Za-z0-9]/.test(straddle), `a credits key across a step's cut leaves no fragment (${straddle.slice(-40)})`);
     // Control: short reasons are carried whole, with no note.
     let es = null;
     try { await runAsRouteCall(() => runPack("macro-snapshot", {}, { packIndex, catalog: {}, inlineHandlers: { "us-macro-series": async () => { throw Object.assign(new Error("the feed sent a malformed row"), { statusCode: 502 }); } } })); } catch (x) { es = x; }
