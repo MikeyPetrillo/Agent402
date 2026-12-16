@@ -83,6 +83,10 @@ t node scripts/test-spend-words-shared-redis.js
 t node scripts/test-top-buyer-failures-redis.js
 # A wallet session signed out on one server is refused by a second and by one started later (REAL redis)
 t node scripts/test-wallet-sign-out-redis.js
+# A connector grant revoked on one replica is refused on another at once; an unrevoked grant is served from the kept copy with one shared-store read (two replica processes on one REAL redis)
+t node scripts/test-grant-revocation-redis.js
+# The spend statement's per-account bound and spent proofs hold across two servers on one REAL redis; another wallet is still served
+t node scripts/test-spend-statement-limits.js
 # Revocation across servers on one Redis: an operator session signed out or rotated on one server is refused by another (REAL redis)
 t node scripts/test-session-revocation-redis.js
 # A close made while a connect is still in flight ends that connect too.

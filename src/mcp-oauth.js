@@ -56,6 +56,7 @@ import { SKIP_UPDATE } from "./json-document.js";
 import { noteCreditsOps } from "./credits-ops-counts.js";
 import { shared, createMemoryLimits } from "./shared-limits.js";
 import { envPositive } from "./env-num.js";
+import { noteSignInEvent } from "./sign-in-record.js";
 import { escapeHtml, headerText } from "./email-text.js";
 import { creditsSalesEnabled, creditsHoldersServed, creditsSalesSwitch, creditsBalanceMaxCents, mcpOAuthSwitch, mcpOAuthGuards, CONNECTED_APP_KEEP_DAYS, CREDITS_CONNECTOR_PATH, sanctionedCountry } from "./credits-sales.js";
 import { saleLocationOf } from "./buyer-location.js";
@@ -136,6 +137,10 @@ const CLIENT_IDLE_MS = 30 * 86_400_000;
 const REVOKED_KEEP_MS = CONNECTED_APP_KEEP_DAYS * 86_400_000;
 const TOUCH_MS = 5 * 60_000;
 const ACCESS_CACHE_MS = 15_000;
+// How long a revoked grant's mark stays in the shared store: well past the
+// longest any replica keeps a grant it read before the revocation
+// (ACCESS_CACHE_MS), clocks apart included.
+const GRANT_OUT_MS = 5 * 60_000;
 const BAD_CACHE_MS = 60_000;
 const BAD_CACHE_MAX = 5_000;
 const HOUR_MS = 3_600_000;
@@ -250,7 +255,7 @@ export function buildConnectedEmail({ appName, capUsd, manageUrl, starter = fals
  * @param {object} [d.starter]      createStarterGrants() (src/credits-starter.js); none = no starter balance is given
  * @param {Buffer|string} d.secret
  */
-export function createMcpOAuth({ credits, account = null, store, clientStore = null, requestStore = null, starter = null, secret, baseUrl, sendEmail, limits = shared, now = () => Date.now(), log = console.log }) {
+export function createMcpOAuth({ credits, account = null, store, clientStore = null, requestStore = null, starter = null, secret, baseUrl, sendEmail, limits = shared, now = () => Date.now(), log = console.log, record = noteSignInEvent }) {
   const local = createMemoryLimits({ keyCap: 20_000 });
   // Its own key, derived from the one handed in, so no other surface's token verifies here.
   const own = secret ? createHmac("sha256", secret).update("mcp-oauth").digest() : null;
@@ -395,10 +400,39 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
   const heldBad = (key, t) => { const u = badCache.get(key); if (u && u > t) return true; if (u) badCache.delete(key); return false; };
   const holdBad = (key, t) => { badCache.delete(key); badCache.set(key, t + BAD_CACHE_MS); while (badCache.size > BAD_CACHE_MAX) badCache.delete(badCache.keys().next().value); };
 
-  // A verified access token's grant, kept briefly in this process (a revoke
-  // here clears it; another replica's revoke is seen within ACCESS_CACHE_MS).
+  // A verified access token's grant, kept briefly in this process. A revoke
+  // here clears it, and every revoke also puts a mark in the shared store
+  // (`grant-out`, keyed by the grant id, kept GRANT_OUT_MS): a kept grant is
+  // served only after that mark is read and found absent, so a grant revoked
+  // on another replica is refused on the next call here, not ACCESS_CACHE_MS
+  // later. One store read per call; a store that does not answer sends the
+  // call to the grants document instead, which records the revocation.
   const accessCache = new Map();
   const forgetGrant = (gid) => { for (const [k, v] of accessCache) if (v.grant.id === gid) accessCache.delete(k); };
+  // The sign-in record (src/sign-in-record.js): never holds up or fails a sign-in.
+  const note = (kind, o) => { try { record(kind, o); } catch { /* advisory */ } };
+  /** true: marked revoked; false: no mark; null: the store did not answer. */
+  async function grantOut(gid) {
+    let r = null;
+    try { r = await limits.flagGet("mcpo-grant-out", gid, { now: now() }); } catch { r = null; }
+    if (!r?.ok) return null;
+    return Number(r.until) > 0;
+  }
+  let grantOutMissLogged = 0;
+  /**
+   * A grant ended (`ended`: by this call, not before it): this process drops
+   * it, the shared store is marked so every replica drops it at once (awaited,
+   * so the caller's answer comes after the mark), and the sign-in record keeps
+   * the revocation. Never throws.
+   */
+  async function endedGrant(gid, why, { ended = true, keyId = null, ip = null } = {}) {
+    forgetGrant(gid);
+    const t = now();
+    let put = null;
+    try { put = await limits.flagSet("mcpo-grant-out", gid, t + GRANT_OUT_MS, { now: t }); } catch { put = null; }
+    if (!put?.ok && t - grantOutMissLogged > 60_000) { grantOutMissLogged = t; log("[mcp-oauth] a revoked grant's mark was not written to the shared store; other replicas drop it when their kept copy lapses"); }
+    if (ended) note("grant-revoked", { ip, subject: keyId ? `key:${keyId}` : `grant:${gid}`, reason: why });
+  }
 
   function grantView(g, id) { return { id, keyId: g.keyId, capUsd: g.capUsd, clientId: g.clientId, scope: g.scope, resource: g.resource ?? null }; }
   // A token is accepted only on the resource its grant names: /mcp and
@@ -450,7 +484,13 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
     const key = digest(tok);
     const hit = accessCache.get(key);
     const t = now();
-    if (hit && hit.until > t && hit.exp > t) return { grant: hit.grant };
+    if (hit && hit.until > t && hit.exp > t) {
+      // Kept here: served only once the shared store says no replica revoked it.
+      const out = await grantOut(hit.grant.id);
+      if (out === false) return { grant: hit.grant };
+      accessCache.delete(key);
+      if (out === true) { holdBad(key, t); return bad(); }
+    }
     accessCache.delete(key);
     if (heldBad(key, t)) return bad();
     let b;
@@ -498,8 +538,9 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
   async function revokeForEmail(email, id) {
     const e = normEmail(email);
     if (!ID_RE.test(String(id || ""))) return false;
-    const ok = await change((b) => (grantOwnedBy(ownRow(b.grants, id), e) ? revokeIn(b, id, "owner") : false));
-    if (ok) { forgetGrant(id); noteCreditsOps("signInsRevoked"); }
+    let keyId = null;
+    const ok = await change((b) => { const g = ownRow(b.grants, id); if (!grantOwnedBy(g, e)) return false; keyId = g.keyId || null; return revokeIn(b, id, "owner"); });
+    if (ok) { await endedGrant(id, "owner", { keyId }); noteCreditsOps("signInsRevoked"); }
     return Boolean(ok);
   }
   // A credits key revoked by its holder (src/credits.js revokeByKey,
@@ -515,7 +556,7 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
       return ended.length ? true : SKIP_UPDATE;
     });
     // Each grant ended is one sign-in revoked, as an owner's disconnect counts one.
-    for (const id of ended) { forgetGrant(id); noteCreditsOps("signInsRevoked"); }
+    for (const id of ended) { await endedGrant(id, "key-revoked", { keyId: k }); noteCreditsOps("signInsRevoked"); }
     return ended.length;
   }
   const capOf = (v) => {
@@ -908,6 +949,7 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
         const email = normEmail(req.body?.email);
         if (!validEmail(email)) return render(res, rid, p, { error: "Enter the email address that holds your credits.", status: 400 });
         const sent = await sendCode(rid, email, ip, p.client.name).catch((e) => { log(`[mcp-oauth] code send failed: ${String(e?.message || e).slice(0, 120)}`); return false; });
+        note("connector-code", { outcome: sent === "limited" ? "limited" : sent && sent !== "gone" ? "ok" : "fail", ip, subject: `email:${email}` });
         const again = await pending(req, rid);
         if (!again) return expired(res);
         if (sent === "limited" || !again.r.otp) {
@@ -922,7 +964,7 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
         if (!otp || !(otp.exp > now())) return render(res, rid, p, { error: "That code has expired. Ask for a new one.", status: 400 });
         // Counted first, compared after: an attempt past either bound is refused uncompared.
         const turn = await takeAttempt(ip, rid, otp.h);
-        if (turn === "locked") return render(res, rid, p, { error: LOCKED_TEXT, status: 429, lockedOut: true, retryAfter: cfg.lockoutMs() / 1000 });
+        if (turn === "locked") { note("connector-sign-in", { outcome: "limited", ip, subject: `email:${otp.email}` }); return render(res, rid, p, { error: LOCKED_TEXT, status: 429, lockedOut: true, retryAfter: cfg.lockoutMs() / 1000 }); }
         if (turn === "spent") {
           await requests.change((b) => { const x = ownRow(b.reqs, rid); if (!x?.otp || x.otp.h !== otp.h) return SKIP_UPDATE; x.lastEmail = x.otp.email; delete x.otp; return true; }).catch(() => {});
           const again = await pending(req, rid);
@@ -941,6 +983,7 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
         }).catch(() => { verdict = "error"; });
         if (verdict === "ok" || verdict === "error") await giveBack(ip, rid, otp.h);
         if (verdict === "error") return errPage(res, 503, "Sign-in is unavailable", "Try again in a moment.");
+        note("connector-sign-in", { outcome: verdict === "ok" ? "ok" : "fail", ip, subject: `email:${otp.email}`, reason: verdict === "ok" ? null : verdict });
         const again = await pending(req, rid);
         if (!again) return expired(res);
         if (verdict === "ok") {
@@ -1005,6 +1048,7 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
         res.setHeader("Set-Cookie", cookieOut("", 0));
         log(`[mcp-oauth] a connector grant was made for key ${keyId}`);
         noteCreditsOps("signInsGranted");
+        note("grant-issued", { ip, subject: `key:${keyId}` });
         // A record for the person, sent after the grant is made; a send that
         // fails never holds up or undoes the sign-in.
         try {
@@ -1049,10 +1093,10 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
             const k = digest(code);
             const c = s.codes[k];
             if (!c) return { err: [400, "invalid_grant"] };
-            if (c.used) return { err: [400, "invalid_grant"], revoked: c.grantId, ended: revokeIn(s, c.grantId, "code-reuse") };
+            if (c.used) return { err: [400, "invalid_grant"], revoked: c.grantId, why: "code-reuse", ended: revokeIn(s, c.grantId, "code-reuse") };
             c.used = true;
-            if (!(c.exp > now()) || c.clientId !== clientId || c.redirectUri !== redirectUri || !sameBytes(s256(verifier), c.challenge)) return { err: [400, "invalid_grant"], revoked: c.grantId, ended: revokeIn(s, c.grantId, "code-refused") };
-            if (resource != null && !(resources.has(resource) && (c.resource == null || c.resource === resource))) return { err: [400, "invalid_target"], revoked: c.grantId, ended: revokeIn(s, c.grantId, "code-refused") };
+            if (!(c.exp > now()) || c.clientId !== clientId || c.redirectUri !== redirectUri || !sameBytes(s256(verifier), c.challenge)) return { err: [400, "invalid_grant"], revoked: c.grantId, why: "code-refused", ended: revokeIn(s, c.grantId, "code-refused") };
+            if (resource != null && !(resources.has(resource) && (c.resource == null || c.resource === resource))) return { err: [400, "invalid_target"], revoked: c.grantId, why: "code-refused", ended: revokeIn(s, c.grantId, "code-refused") };
             const g = s.grants[c.grantId];
             if (!g || g.revokedAt) return { err: [400, "invalid_grant"] };
             return { ok: issueTokens(s, c.grantId, hex(8)) };
@@ -1067,7 +1111,7 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
             if (!x || x.k !== "r") {
               // A rotated refresh token presented again: the whole grant ends.
               const spent = Object.entries(s.grants).find(([, g]) => Array.isArray(g.spentRefresh) && g.spentRefresh.includes(k));
-              if (spent) return { err: [400, "invalid_grant"], revoked: spent[0], ended: revokeIn(s, spent[0], "refresh-reuse") };
+              if (spent) return { err: [400, "invalid_grant"], revoked: spent[0], why: "refresh-reuse", ended: revokeIn(s, spent[0], "refresh-reuse") };
               return { err: [400, "invalid_grant"] };
             }
             const g = s.grants[x.g];
@@ -1082,7 +1126,7 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
         }
       } catch { return oauthErr(res, 503, "temporarily_unavailable"); }
       if (out?.ended === true) noteCreditsOps("signInsRevoked");
-      if (out?.revoked) { forgetGrant(out.revoked); log("[mcp-oauth] a connector grant was revoked: a spent code or refresh token was presented again"); }
+      if (out?.revoked) { await endedGrant(out.revoked, out.why || "client", { ended: out.ended === true, ip: clientIp(req) }); log("[mcp-oauth] a connector grant was revoked: a spent code or refresh token was presented again"); }
       if (!out?.ok) return oauthErr(res, out?.err?.[0] || 400, out?.err?.[1] || "invalid_grant");
       touchClient(clientId);
       noStore(res).json(out.ok);
@@ -1095,8 +1139,8 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
       if (await over("token", netKey(clientIp(req)), cfg.tokenPerIp())) return busy(res);
       const tok = str(req.body?.token, 200);
       if (tok && minted(tok)) {
-        const r = await change((s) => { const x = s.tokens[digest(tok)]; if (!x) return SKIP_UPDATE; return { gid: x.g, ended: revokeIn(s, x.g, "client") }; }).catch(() => null);
-        if (r?.gid) forgetGrant(r.gid);
+        const r = await change((s) => { const x = s.tokens[digest(tok)]; if (!x) return SKIP_UPDATE; return { gid: x.g, keyId: s.grants[x.g]?.keyId || null, ended: revokeIn(s, x.g, "client") }; }).catch(() => null);
+        if (r?.gid) await endedGrant(r.gid, "client", { ended: r.ended === true, keyId: r.keyId, ip: clientIp(req) });
         if (r?.ended === true) noteCreditsOps("signInsRevoked");
       }
       noStore(res).status(200).json({});
