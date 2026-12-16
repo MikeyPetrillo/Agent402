@@ -95,7 +95,7 @@ const SPEND_EVM = [...OUR_EVM_WALLETS].find((w) => w.startsWith("0x7706"));
   const last = t0 + 8 * 30_000; // 22:57
   const pub = await T.topBuyerFailuresStatus({ now: last + 1_000, env });
   ok(pub.status === "alert", `nine 502s from the top Solana payer in five minutes read alert (${JSON.stringify(pub)})`);
-  ok(Object.keys(pub).join() === "status" && !JSON.stringify(pub).includes(TOP.slice(0, 4)) && !/\d/.test(JSON.stringify(pub)), `the public answer is the word alone: no payer, no figure (${JSON.stringify(pub)})`);
+  ok(JSON.stringify(pub) === JSON.stringify({ status: "alert" }), `the public answer is the word alone: no payer, no figure (${JSON.stringify(pub)})`);
   const full = await T.topBuyerFailuresStatus({ now: last + 1_000, env, full: true });
   const a = full.alerting?.[0];
   ok(a && a.payer === shortPayer(TOP) && a.payer.length === 4 && TOP.startsWith(a.payer) && a.rank === 2, `the operator view names the short payer and its spend rank (${JSON.stringify(a && { payer: a.payer, rank: a.rank })})`);
@@ -483,7 +483,7 @@ try {
   ok(alert?.status === "alert", `topBuyerFailures reads alert (${JSON.stringify(alert?.status)})`);
   const pubR = await gs(false);
   ok(pubR.body.topBuyerFailures && Object.keys(pubR.body.topBuyerFailures).join() === "status" && pubR.body.topBuyerFailures.status === "alert", `the public body carries the word only (${JSON.stringify(pubR.body.topBuyerFailures)})`);
-  ok(!JSON.stringify(pubR.body).includes(topSol.address.slice(0, 4) + topSol.address.slice(4, 12)) && !JSON.stringify(pubR.body).includes(topSol.address), "and no payer anywhere in the public body");
+  ok(!JSON.stringify(pubR.body).includes(topSol.address.slice(0, 12)) && !JSON.stringify(pubR.body).includes(topSol.address), "and no payer anywhere in the public body");
   const opR = await gs(true);
   const row = opR.body.topBuyerFailures?.alerting?.[0];
   const sent = String(top[0].body.error || "").slice(0, 160);

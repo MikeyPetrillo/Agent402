@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { load } from "js-yaml";
 import { oursMs } from "./lib/ours-clock.js";
+import { leakedForms } from "./lib/secret-leak.js";
 
 const SECRET = randomBytes(16).toString("hex");
 process.env.POW_SECRET = SECRET;
@@ -483,13 +484,18 @@ async function stubRun(env, opts = {}) {
   // The payer pin.
   ok(payerMismatch("9EMAayAfBR32J5d3ApEAG3NdKArRBtAqN7LA8c2WRM5o", "9EMAayAfBR32J5d3ApEAG3NdKArRBtAqN7LA8c2WRM5o") === null && payerMismatch("", "anything") === null, "control: the expected payer's key, or no pin, is accepted");
   ok(payerMismatch("9EMAayAfBR32J5d3ApEAG3NdKArRBtAqN7LA8c2WRM5o", "9emaayafbr32j5d3apeag3ndkarrbtaqn7la8c2wrm5o") && payerMismatch("9EMAayAfBR32J5d3ApEAG3NdKArRBtAqN7LA8c2WRM5o", signer.address), "any other key, a case-folded address included, is refused");
-  const { generateKeyPairSync } = await import("node:crypto");
-  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
-  const seed = privateKey.export({ format: "der", type: "pkcs8" }).subarray(-32);
-  const pub = publicKey.export({ format: "der", type: "spki" }).subarray(-32);
+  // A pinned key (never funded) whose first byte, 4, also opens "count 4," in the
+  // script's first line: the leak check below must not read that as the key.
+  const { createPrivateKey, createPublicKey } = await import("node:crypto");
+  const seed = Buffer.from(Array.from({ length: 32 }, (_, i) => (4 + i * 37) & 255));
+  const privateKey = createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), seed]), format: "der", type: "pkcs8" });
+  const pub = createPublicKey(privateKey).export({ format: "der", type: "spki" }).subarray(-32);
   const otherKey = JSON.stringify([...seed, ...pub]);
   const wrong = await stubRun({ LOAD_COUNT: "4", LOAD_MAX_USD: "1", LOAD_NETWORK: "solana", SOLANA_BURNER_KEY: otherKey, LOAD_SOLANA_PAYER: "9EMAayAfBR32J5d3ApEAG3NdKArRBtAqN7LA8c2WRM5o" });
-  ok(wrong.code === 2 && wrong.signed.length === 0 && /SOLANA_BURNER_KEY is not the key of LOAD_SOLANA_PAYER; nothing is paid/.test(wrong.out) && !wrong.out.includes(String(seed[0]) + ","), `a Solana key for another wallet pays nothing (exit ${wrong.code})`);
+  // The leak check reads only forms the key itself writes (scripts/lib/secret-leak.js): a
+  // single byte with a comma after it is also in "count 4," and failed one run in 256.
+  const leaked = leakedForms(wrong.out, [...seed, ...pub]);
+  ok(wrong.code === 2 && wrong.signed.length === 0 && /SOLANA_BURNER_KEY is not the key of LOAD_SOLANA_PAYER; nothing is paid/.test(wrong.out) && leaked.length === 0, `a Solana key for another wallet pays nothing and is not printed (exit ${wrong.code}, ${leaked.length} key forms in the log)`);
 }
 
 // --- the Solana paid call, end to end over HTTP, with a stand-in SVM signer ---

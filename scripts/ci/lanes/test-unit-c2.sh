@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (44 scripts, one process each)
+# @step 1: Offline suites (45 scripts, one process each)
 # Boot /supported guard (a dead facilitator costs ONE rail, not every paid route — the 2026-08-01 Celo outage; probe-driven drop, fail-open on total blindness, escape hatch — offline)
 t node scripts/test-supported-guard.js
 # A rail dropped at boot on a failed or slow /supported read is read again on a backoff and rejoins the 402 and every derived surface without a restart
@@ -19,6 +19,8 @@ t node scripts/test-bazaar-keepalive.js
 t node scripts/test-keepalive-plan.js
 # The dispatch-only load run: the load set's filter, the money cap with calls in flight, the failure and health stops, the internal-booking marker, the workflow (offline stubs, loopback 402 stub, throwaway key)
 t node scripts/test-load-run.js
+# A leak check looks for something only the secret writes: no negated includes() of one byte or a slice under 8 characters in the test trees, and scripts/lib/secret-leak.js reads a printed key in every form while passing text that shares only a fragment (offline)
+t node scripts/test-leak-check-fragments.js
 # The Bazaar presence check every four hours: a route missing from every listing pass is bought once (exempt kinds and caps refuse), an unreadable listing never buys and pages only after three checks, one issue on a repeat miss (offline fixtures, loopback stub)
 t node scripts/test-bazaar-presence.js
 # The presence check's card reading: a listed card whose amount, asset, network or scheme the route no longer offers is bought in the room the missing routes leave under the same caps, amount first, the rest queued; one issue on an amount card still stale two checks after its buy (offline, stubbed feed)
