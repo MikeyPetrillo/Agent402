@@ -1456,13 +1456,15 @@ jobs:
       # /api/gateway-status. held (a state table, or the whole database
       # snapshot, did not go up), failed (the run threw, or the encryption
       # key does not parse), stale (no successful run in 26 h while
-      # configured), unencrypted (no encryption key in production) and
+      # configured), unencrypted (no encryption key in production),
       # unconfigured (no bucket variables in production with a state
-      # database, so no backup runs) page; ok closes; off (no bucket on a boot
+      # database, so no backup runs) and unproven (the protected copy or its
+      # monthly restore drill is not current, scripts/backup-vault.js) page;
+      # ok closes; off (no bucket on a boot
       # that is not production or has no state database) and
       # unknown do neither. Two readings 30 s apart, because a boot can read
       # stale once before the persisted status has loaded.
-      - name: Offsite backup check (alarm on a held, failed, stale, unencrypted or unconfigured backup)
+      - name: Offsite backup check (alarm on a held, failed, stale, unencrypted, unconfigured or unproven backup)
         if: always()
         continue-on-error: true
         env:
@@ -1470,12 +1472,12 @@ jobs:
         run: |
           read_bk() { curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r '.backup.status // "unknown"' 2>/dev/null || echo unknown; }
           WORD=$(read_bk)
-          case "$WORD" in held|failed|stale|unencrypted|unconfigured) sleep 30; WORD=$(read_bk) ;; esac
+          case "$WORD" in held|failed|stale|unencrypted|unconfigured|unproven) sleep 30; WORD=$(read_bk) ;; esac
           echo "offsite backup: $WORD"
           TITLE="Scheduled check needs review: offsite-backup"
           OPEN=$(ISSUE_TITLE="$TITLE" ISSUE_OWNER="${GITHUB_REPOSITORY%%/*}" gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" --json number,title,author --jq '[.[] | select(.title == env.ISSUE_TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions" or $a == (env.ISSUE_OWNER | ascii_downcase))][0].number // empty' 2>/dev/null || echo "")
           case "$WORD" in
-            held|failed|stale|unencrypted|unconfigured)
+            held|failed|stale|unencrypted|unconfigured|unproven)
               if [ -z "$OPEN" ]; then
                 node scripts/check-issue.js --title "$TITLE" --trust-owner >/dev/null 2>&1 || echo "issue create failed"
               else

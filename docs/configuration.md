@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1349 variables in 133 groups.
+1356 variables in 133 groups.
 
 ## Contents
 
@@ -152,8 +152,9 @@ holds it.
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
 | `BACKUP_DATA_DIR` | Backup data directory. | `/data` | `src/backup.js` |
+| `BACKUP_DRILL_STALE_DAYS` | Days without a passing restore drill in the backup vault before the backup word reads unproven (default 35). |  | `src/backup.js` |
 | `BACKUP_ENCRYPTION_KEY` | Key that encrypts state backups before upload (a credential, set on the host). |  | `src/backup.js` |
-| `BACKUP_KEEP_DAYS` | Backup keep, in days. |  | `src/backup.js` |
+| `BACKUP_KEEP_DAYS` | Days a nightly backup is kept, as the published pages state; the bucket's lifecycle rule on backups/ is set to the same number (this server deletes no backup). |  | `src/backup.js` |
 | `BACKUP_MAX_RUN_MB` | Backup maximum run MB. |  | `src/backup.js` |
 | `BACKUP_MAX_TOTAL_GB` | Backup maximum total gb. |  | `src/backup.js` |
 | `BACKUP_RETRY_BASE_MS` | Backup retry base, in milliseconds. |  | `src/backup.js` |
@@ -166,6 +167,12 @@ holds it.
 | `BACKUP_S3_SECRET` | Backup s3 secret (a credential, set on the host). |  | `src/backup.js` |
 | `BACKUP_STALE_HOURS` | Backup stale, in hours. |  | `src/backup.js` |
 | `BACKUP_UTC_HOUR` | Backup UTC hour. |  | `src/backup.js` |
+| `BACKUP_VAULT_S3_BUCKET` | The backup vault's bucket: the protected second copy the vault job writes and this server only reads. |  | `src/backup.js` |
+| `BACKUP_VAULT_S3_ENDPOINT` | The backup vault's bucket endpoint. |  | `src/backup.js` |
+| `BACKUP_VAULT_S3_KEY_ID` | The backup vault's read-only key id on this server (the vault job holds the read and write one). |  | `src/backup.js` |
+| `BACKUP_VAULT_S3_REGION` | The backup vault's bucket region. | `auto` | `src/backup.js` |
+| `BACKUP_VAULT_S3_SECRET` | The backup vault's read-only secret on this server (a credential, set on the host). |  | `src/backup.js` |
+| `BACKUP_VAULT_STALE_HOURS` | Hours without a status object from the vault job before the backup word reads unproven (default 50). |  | `src/backup.js` |
 
 ## BASE
 
