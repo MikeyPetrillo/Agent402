@@ -22,6 +22,7 @@ export const RUNS = [
   { file: "scripts/test-upstream-costs.js", why: "priced its long-context tiers on a model whose shutdown date (2027-01-14) serves a successor from that day, so the row it set stopped answering" },
   { file: "scripts/test-llm-responses.js", why: "validated its Responses bodies on a model served by a reasoning successor from its 2027-01-14 shutdown, which refuses the temperature the bodies carry" },
   { file: "scripts/test-report-synthesis.js", why: "read a model's own lowest effort while it is served as itself, which ends 2027-01-28; the scheduled dates are now read a day before it" },
+  { file: "scripts/test-decide-execute.js", why: "found a product bug: the feedback handler read its token's age at the real clock, not its own; the suite's clock (2027-01-15) left the 7-day window on 2027-01-22" },
   { file: "scripts/test-openai-upstream.js", why: "its temperature control named a model that refuses temperature from its 2027-01-14 shutdown; the control now runs a day before it" },
   { file: "scripts/test-fred-series-sources.js", why: "expected the default 10-year window to start in 2017 and dated the 2-year window's rows 2026: wrong from 2027-01-01 and 2028-01-01" },
   { file: "scripts/test-contractor-report.js", why: "drove the handler at the real clock against a FY2027 fixture: wrong from 2027-10-01, when FY2028 is in progress" },
