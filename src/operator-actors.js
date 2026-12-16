@@ -18,7 +18,10 @@
 //     without opening any route.
 //   - session: true lets the token open a browser session at the sign-in form
 //     (a person's token), only while no passkey is registered; the session is
-//     held to the same rules. Every other actor is header-only automation.
+//     held to the same rules. Every other actor is header-only automation. A
+//     person whose rules hold every method on "/__operator/*" is the owner:
+//     only the owner's session (beside the shared token's and a passkey's)
+//     may enroll a passkey (actorHasFullOperatorScope).
 // Outside its rules a token is treated exactly like a wrong one: the route
 // answers as it does without a credential (the 404, the public view) and the
 // guessing budget is charged (src/server/operator-auth.js).
@@ -119,6 +122,18 @@ export function actorAllows(actor, { method = "GET", path = "/", capability = nu
   const p = normalizeOperatorPath(path);
   if (unsafePath(p)) return false;
   return actor.rules.some((r) => !r.capability && r.methods.includes(m) && (r.prefix ? p === r.path || p.startsWith(`${r.path}/`) : p === r.path));
+}
+
+/**
+ * Whether an actor holds the whole operator console: a person's token
+ * (session: true) with a rule covering every method on /__operator and every
+ * path below it. Only such an actor (the owner), the shared token or a
+ * passkey session may enroll a passkey, since a passkey session opens every
+ * operator route: a scoped person never gains more by enrolling one.
+ */
+export function actorHasFullOperatorScope(actor) {
+  if (!actor?.session) return false;
+  return actor.rules.some((r) => !r.capability && r.prefix && r.path === "/__operator" && [...METHODS].every((m) => r.methods.includes(m)));
 }
 
 const sha256 = (s) => createHash("sha256").update(String(s), "utf8").digest();

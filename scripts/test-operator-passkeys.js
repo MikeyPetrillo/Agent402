@@ -6,22 +6,28 @@
 // key type accepted (the live control), and each refused with one field bent:
 // wrong origin, wrong rpId, wrong type, user verification or presence
 // missing, a bad signature, a counter that went back; a challenge used once,
-// for its purpose and binding, and not after it expires.
-// Booted: enrollment refused while OPERATOR_PASSKEY_ENROLL is off and to a
+// for its purpose and binding, and not after it expires; two concurrent uses
+// of one challenge, one taken.
+// Booted: a scoped person's session refused enrollment (403, its routes
+// unchanged, the shared token's sign-in not locked out) while the owner
+// actor enrolls; enrollment refused while OPERATOR_PASSKEY_ENROLL is off and to a
 // header token; a passkey enrolled from a token session; then the token
 // sign-in refused alike for the right and a wrong token, the token session
 // closed, header-token automation unchanged; a passkey sign-in opens a
 // session; a reused challenge, an unknown credential, a wrong origin, a
 // missing UV flag and a counter regression refused (the last marks the
-// credential); removal only from a passkey session; every step in the access
-// record.
+// credential); correct passkey sign-ins past the sign-in budget from one
+// address all pass while refused ones spend it, and options are paced;
+// removal only from a passkey session; every step in the access record.
 //
 //   node scripts/test-operator-passkeys.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { bootServer } from "./lib/boot-server.js";
 import { cbor, createSoftAuthenticator } from "./lib/soft-authenticator.js";
 import { b64u, decodeCbor, verifyAssertion, verifyRegistration } from "../src/webauthn.js";
-import { CHALLENGE_TTL_MS, issueChallenge, takeChallenge, _resetOperatorPasskeysForTests } from "../src/operator-passkeys.js";
+import { CHALLENGE_TTL_MS, OPTIONS_PER_MIN, issueChallenge, takeChallenge, _resetOperatorPasskeysForTests } from "../src/operator-passkeys.js";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 let passed = 0, failed = 0;
 const ok = (c, m) => { if (c) { passed++; console.log(`ok - ${m}`); } else { failed++; console.error(`FAIL - ${m}`); } };
@@ -91,6 +97,9 @@ for (const alg of ["ES256", "EdDSA"]) {
   const p = await issueChallenge("register", "s", { now: t0 });
   ok(!(await takeChallenge(p, "auth", "s", { now: t0 + 1 })), "a challenge is refused for another purpose");
   ok(!(await takeChallenge("never-issued-challenge-000", "auth", "", { now: t0 })), "a challenge never issued is refused");
+  const both = await issueChallenge("auth", "", { now: t0 });
+  const race = await Promise.all([takeChallenge(both, "auth", "", { now: t0 + 1 }), takeChallenge(both, "auth", "", { now: t0 + 1 })]);
+  ok(race.filter(Boolean).length === 1, `of two concurrent uses of one challenge exactly one is taken (${race})`);
 }
 
 // ---- booted ----------------------------------------------------------------------------
@@ -118,6 +127,43 @@ async function run(srv) {
     const o = await call("POST", "/__operator/passkeys/options", { headers: { cookie: login.cookie }, body: {} });
     ok(o.status === 403, `enrollment is refused while OPERATOR_PASSKEY_ENROLL is off (${o.status})`);
   } finally { await srv.stop(); }
+}
+
+// Who may enroll: a passkey session opens every operator route, so only a
+// session that already holds the whole console enrolls one. A scoped person
+// is refused (403, no setting named) and its routes are unchanged; the owner
+// actor and the shared token enroll (controls).
+{
+  const digest = (t) => createHash("sha256").update(t).digest("hex");
+  const ALICE = "alice-scoped-person-token-0123456789", OWNER = "owner-person-token-0123456789abcd";
+  const actors = JSON.stringify({
+    alice: { sha256: digest(ALICE), paths: ["GET /__operator/passkeys", "GET /__operator/passkeys.json", "POST /__operator/passkeys/*", "GET /__operator/access-record.json"], session: true },
+    owner: { sha256: digest(OWNER), paths: ["GET,POST,PUT,PATCH,DELETE /__operator/*"], session: true },
+  });
+  const srvS = await bootServer({ stores: "op-passkeys-scope", env: { ...env, OPERATOR_PASSKEY_ENROLL: "on", OPERATOR_ACTOR_TOKENS: actors } });
+  try {
+    const call = await run(srvS);
+    const alice = (await call("POST", "/__operator/login", { body: { token: ALICE } })).cookie;
+    ok(/\.a\.alice$/.test(alice), "the scoped person signs in while no passkey is registered (control)");
+    ok((await call("GET", "/__operator/stats", { headers: { cookie: alice } })).status === 404, "the scoped person's session is refused outside its rules (control)");
+    const view = await call("GET", "/__operator/passkeys.json", { headers: { cookie: alice } });
+    ok(view.status === 200 && view.json?.enrollOpen === false, `the scoped person reads the passkey list, with enrollment closed to it (${view.status}, ${view.json?.enrollOpen})`);
+    const o = await call("POST", "/__operator/passkeys/options", { headers: { cookie: alice }, body: {} });
+    ok(o.status === 403 && !/OPERATOR_|[A-Z]{3,}_[A-Z]/.test(o.text), `the scoped person is refused enrollment options, naming no setting (${o.status} ${o.text})`);
+    const X = createSoftAuthenticator({ alg: "ES256" });
+    const ownerOpts = async (cookie) => (await call("POST", "/__operator/passkeys/options", { headers: { cookie }, body: {} })).json?.publicKey;
+    const owner = (await call("POST", "/__operator/login", { body: { token: OWNER } })).cookie;
+    const borrowed = await ownerOpts(owner);
+    const reg = await call("POST", "/__operator/passkeys/register", { headers: { cookie: alice }, body: { label: "alice", credential: X.create(borrowed, { origin: ORIGIN }) } });
+    ok(reg.status === 403, `the scoped person cannot register a passkey, even with valid options (${reg.status})`);
+    ok(((await call("GET", "/__operator/passkeys.json", { headers: { cookie: owner } })).json?.passkeys || []).length === 0, "no passkey was registered by the scoped person");
+    ok((await call("POST", "/__operator/login", { body: { token: TOKEN } })).status === 200, "the shared token still signs in at the form: nothing locked it out");
+    ok((await call("GET", "/__operator/passkeys.json", { headers: { cookie: alice } })).status === 200 && (await call("GET", "/__operator/stats", { headers: { cookie: alice } })).status === 404, "the scoped person's routes are unchanged after the refusal");
+    ok((await call("GET", "/__operator/passkeys.json", { headers: { cookie: owner } })).json?.enrollOpen === true, "the owner actor's session has enrollment open (control)");
+    const oo = await ownerOpts(owner);
+    const regOwner = await call("POST", "/__operator/passkeys/register", { headers: { cookie: owner }, body: { label: "owner", credential: X.create(oo, { origin: ORIGIN }) } });
+    ok(regOwner.status === 200, `the owner actor enrolls a passkey (control, ${regOwner.status})`);
+  } finally { await srvS.stop(); }
 }
 
 const srv = await bootServer({ stores: "op-passkeys", env: { ...env, OPERATOR_PASSKEY_ENROLL: "on" } });
@@ -176,6 +222,34 @@ try {
   ok((await signIn(A, { flags: 0x01 })).status === 401, "an assertion without user verification is refused");
   const edited = pkSession.replace(/\.p\.[0-9a-f]{16}$/, ".p.0000000000000000");
   ok(edited !== pkSession && (await call("GET", "/__operator", { headers: { cookie: edited } })).status === 404, "a session id with an edited passkey suffix names no session");
+
+  // The sign-in budget: a correct passkey sign-in spends none of it, so one
+  // address signs in more times than the budget holds; refused assertions
+  // still spend it (control).
+  {
+    const src = readFileSync(new URL("../src/server/operator-auth.js", import.meta.url), "utf8");
+    const LOGIN_PER_MIN = Number(/createRateLimiter\("operator-login", \{ perMin: (\d+)/.exec(src)?.[1]);
+    ok(Number.isInteger(LOGIN_PER_MIN), `the sign-in budget is read from the source (${LOGIN_PER_MIN}/min)`);
+    const ip = "10.77.0.1";
+    const codes = [];
+    for (let i = 0; i < LOGIN_PER_MIN + 3; i++) {
+      const opt = await call("POST", "/__operator/login", { ip, body: { passkey: "options" } });
+      if (!opt.json?.publicKey) { codes.push(`options ${opt.status}`); continue; }
+      codes.push((await call("POST", "/__operator/login", { ip, body: { passkey: A.get(opt.json.publicKey, { origin: ORIGIN }) } })).status);
+    }
+    ok(codes.every((c) => c === 200), `${LOGIN_PER_MIN + 3} correct passkey sign-ins from one address all succeed (${codes.join(",")})`);
+    const bad = "10.77.0.2";
+    const fails = [];
+    for (let i = 0; i < LOGIN_PER_MIN + 1; i++) {
+      const o = (await call("POST", "/__operator/login", { ip: bad, body: { passkey: "options" } })).json?.publicKey;
+      fails.push((await call("POST", "/__operator/login", { ip: bad, body: { passkey: o ? A.get(o, { origin: "https://evil.example" }) : {} } })).status);
+    }
+    ok(fails.slice(0, LOGIN_PER_MIN).every((c) => c === 401) && fails[LOGIN_PER_MIN] === 429, `refused assertions spend the budget (${fails.join(",")})`);
+    const many = "10.77.0.3";
+    const opts = [];
+    for (let i = 0; i < OPTIONS_PER_MIN + 1; i++) opts.push((await call("POST", "/__operator/login", { ip: many, body: { passkey: "options" } })).status);
+    ok(opts.slice(0, OPTIONS_PER_MIN).every((c) => c === 200) && opts[OPTIONS_PER_MIN] === 429, `sign-in options are paced per address (${OPTIONS_PER_MIN} served, then ${opts[OPTIONS_PER_MIN]})`);
+  }
 
   // A second passkey from the passkey session, then a clone (counter regression).
   const ob = await call("POST", "/__operator/passkeys/options", { headers: { cookie: pkSession }, body: {} });

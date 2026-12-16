@@ -21,10 +21,11 @@ import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { bootServer } from "./lib/boot-server.js";
 import {
-  actorAllows, actorOfToken, normalizeOperatorPath, operatorLegacyTokenStatus, parseActorConfig, parseRule, requestPath,
+  actorAllows, actorHasFullOperatorScope, actorOfToken, normalizeOperatorPath, operatorLegacyTokenStatus, parseActorConfig, parseRule, requestPath,
   sessionBindingOf, sessionIdFor, _resetOperatorActorsForTests,
 } from "../src/operator-actors.js";
 import { serverSource } from "./lib/server-source.js";
+import { createOperatorAuth } from "../src/server/operator-auth.js";
 
 let passed = 0, failed = 0;
 const ok = (c, m) => { if (c) { passed++; console.log(`ok - ${m}`); } else { failed++; console.error(`FAIL - ${m}`); } };
@@ -84,6 +85,38 @@ const digest = (t) => createHash("sha256").update(t).digest("hex");
   _resetOperatorActorsForTests();
   const full = operatorLegacyTokenStatus({ full: true, env: env({ OPERATOR_ACTOR_TOKENS: "{" }) });
   ok(full.status === "in-use" && full.actorConfig === "invalid" && full.actors === 0 && "legacyLastUsedAt" in full, "the operator reading names a refused configuration");
+  _resetOperatorActorsForTests();
+}
+
+// ---- offline: who holds the whole console (passkey enrollment) ----------------------------
+{
+  const cfg = parseActorConfig(JSON.stringify({
+    owner: { sha256: digest("o"), paths: ["GET,POST,PUT,PATCH,DELETE /__operator/*"], session: true },
+    scoped: { sha256: digest("s"), paths: ["GET /__operator/passkeys", "POST /__operator/passkeys/*"], session: true },
+    partial: { sha256: digest("p"), paths: ["GET,POST /__operator/*"], session: true },
+    robot: { sha256: digest("r"), paths: ["GET,POST,PUT,PATCH,DELETE /__operator/*"] },
+  }));
+  ok(cfg.state === "ok" && actorHasFullOperatorScope(cfg.actors.get("owner")), "a person whose rules hold every method on /__operator/* holds the whole console (control)");
+  ok(!actorHasFullOperatorScope(cfg.actors.get("scoped")), "a person scoped to the passkey routes does not hold the whole console");
+  ok(!actorHasFullOperatorScope(cfg.actors.get("partial")), "a person missing a method on /__operator/* does not hold the whole console");
+  ok(!actorHasFullOperatorScope(cfg.actors.get("robot")), "an automation actor (no session) does not hold the whole console");
+}
+
+// ---- offline: rotating an actor's token ends its browser sessions ---------------------------
+{
+  const saved = process.env.OPERATOR_ACTOR_TOKENS;
+  const cfgFor = (tok) => JSON.stringify({ alice: { sha256: digest(tok), paths: ["GET /__operator/stats"], session: true }, bob: { sha256: digest("bob-token"), paths: ["GET /__operator/stats"], session: true } });
+  process.env.OPERATOR_ACTOR_TOKENS = cfgFor("alice-token-one");
+  _resetOperatorActorsForTests();
+  const auth = createOperatorAuth({ BASE_URL: "https://op-rotate.example", OPERATOR_COOKIE: "a402_op", OPERATOR_TOKEN: "rotate-shared-token", operatorTokenOk: () => false, readCookie: () => "" });
+  const alice = await auth.newOperatorSession({ kind: "actor", actor: "alice" });
+  const bob = await auth.newOperatorSession({ kind: "actor", actor: "bob" });
+  ok(auth.operatorSessionValid(alice) && auth.operatorSessionValid(bob), "an actor's session is valid while its token is unchanged (control)");
+  process.env.OPERATOR_ACTOR_TOKENS = cfgFor("alice-token-two");
+  _resetOperatorActorsForTests();
+  ok(!auth.operatorSessionValid(alice), "after the actor's token is rotated its session no longer authenticates");
+  ok(auth.operatorSessionValid(bob), "another actor's session is unchanged by the rotation (control)");
+  if (saved === undefined) delete process.env.OPERATOR_ACTOR_TOKENS; else process.env.OPERATOR_ACTOR_TOKENS = saved;
   _resetOperatorActorsForTests();
 }
 

@@ -56,7 +56,7 @@ const setSessionCookie = (req, res, sid) => {
   const attrs = `Path=/__operator; HttpOnly; SameSite=Strict; Max-Age=${8 * 3600}${operatorCookieSecure(req) ? "; Secure" : ""}`;
   res.setHeader("Set-Cookie", `${OPERATOR_COOKIE}=${sid}; ${attrs}`);
 };
-const passkeyLogin = createPasskeyLogin({ BASE_URL, setSessionCookie, newOperatorSession, noteOperatorAuthFailure, operatorAttemptLimiter });
+const passkeyLogin = createPasskeyLogin({ BASE_URL, setSessionCookie, newOperatorSession, noteOperatorAuthFailure, operatorAttemptLimiter, operatorLoginLimiter });
 const loginCredentialOf = (token) => {
   if (operatorTokenOk(token)) return { kind: "legacy", label: "legacy" };
   const a = actorOfToken(operatorActors(), token);
@@ -67,8 +67,9 @@ app.post("/__operator/login", async (req, res) => {
   // Peek, compare, then charge a wrong token only: a correct token sign-in
   // never spends the budget, and past it no credential is compared at all.
   if (limitedWithRetryAfter(res, operatorLoginLimiter.peek(ip))) return res.status(429).json({ ok: false, error: "too many attempts, slow down" });
-  // Every passkey request (its options issue a challenge) spends the budget.
-  if (req.body && typeof req.body === "object" && Object.hasOwn(req.body, "passkey")) { operatorLoginLimiter.check(ip); return passkeyLogin(req, res, ip); }
+  // A passkey request: only a refused assertion spends the budget (a correct
+  // sign-in spends nothing); the options it asks first have a rate of their own.
+  if (req.body && typeof req.body === "object" && Object.hasOwn(req.body, "passkey")) return passkeyLogin(req, res, ip);
   const token = typeof req.body?.token === "string" ? req.body.token : "";
   const opened = loginCredentialOf(token);
   await passkeysReady();

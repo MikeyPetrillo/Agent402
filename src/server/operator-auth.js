@@ -106,15 +106,24 @@ const OP_SESSION_SHARED = sharedLimitsEnabled();
 // The id is 64 hex characters, with a suffix naming what opened it
 // (src/operator-actors.js sessionIdFor); the whole id is what is keyed.
 const OP_SID_RE = OP_SESSION_ID_RE;
-const opSessionKey = (sid) => createHash("sha256").update(OPERATOR_TOKEN).update("\0").update(String(sid)).digest("hex");
-const operatorSessions = new Map(); // sid -> { exp, idle, wroteIdle } (ms)
+// An actor's session is keyed by its token's digest too, and this process's
+// entry keeps that digest: rotating the actor's token (a new digest) ends the
+// actor's sessions on every container, as rotating the shared token ends all.
+const opSessionBinding = (sid) => {
+  const b = sessionBindingOf(sid);
+  if (b?.kind !== "actor") return "";
+  const a = operatorActors().get(b.actor);
+  return a ? a.digest.toString("hex") : "none";
+};
+const opSessionKey = (sid) => createHash("sha256").update(OPERATOR_TOKEN).update("\0").update(opSessionBinding(sid)).update("\0").update(String(sid)).digest("hex");
+const operatorSessions = new Map(); // sid -> { exp, idle, wroteIdle, bound } (ms; bound: the actor digest it was opened under)
 const opSessionLive = (s, now) => Boolean(s) && now <= s.exp && now <= s.idle;
 async function newOperatorSession(via = { kind: "legacy" }) {
   const sid = sessionIdFor(randomBytes(32).toString("hex"), via);
   const now = Date.now();
   const exp = now + OP_SESSION_TTL_MS;
   const idle = Math.min(exp, now + OP_SESSION_IDLE_MS);
-  operatorSessions.set(sid, { exp, idle, wroteIdle: now });
+  operatorSessions.set(sid, { exp, idle, wroteIdle: now, bound: opSessionBinding(sid) });
   // Awaited (bounded by the store's op timeout): the browser's next request
   // may land on the other container.
   if (OP_SESSION_SHARED) {
@@ -159,7 +168,7 @@ async function syncOperatorSession(req) {
   if (!ri.ok) { noteSharedLimitsDegraded("operator-session", ri); return; }
   // A touch this process has not yet written may be later than the store's.
   const local = operatorSessions.get(sid);
-  const s = { exp: r.until, idle: Math.max(ri.until || 0, local?.idle || 0), wroteIdle: local?.wroteIdle || 0 };
+  const s = { exp: r.until, idle: Math.max(ri.until || 0, local?.idle || 0), wroteIdle: local?.wroteIdle || 0, bound: opSessionBinding(sid) };
   if (opSessionLive(s, now)) operatorSessions.set(sid, s); else operatorSessions.delete(sid);
 }
 /** A valid session's use moves its idle deadline forward (never past its
@@ -169,7 +178,7 @@ function operatorSessionValid(sid) {
   const s = operatorSessions.get(sid);
   if (!s) return false;
   const now = Date.now();
-  if (!opSessionLive(s, now)) { operatorSessions.delete(sid); return false; }
+  if (!opSessionLive(s, now) || s.bound !== opSessionBinding(sid)) { operatorSessions.delete(sid); return false; }
   s.idle = Math.min(s.exp, now + OP_SESSION_IDLE_MS);
   if (OP_SESSION_SHARED && now - s.wroteIdle >= OP_SESSION_TOUCH_MS) {
     s.wroteIdle = now;

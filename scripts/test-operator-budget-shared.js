@@ -19,14 +19,24 @@
 //      on B (429), and another address signs in on B;
 //   6. a store that does not answer: a server whose REDIS_URL names a port
 //      nothing listens on still counts on its own: past its own budget the
-//      right token reads 404, and another address is served.
+//      right token reads 404, and another address is served;
+//   7. an actor's browser session outlives a restart on the same Redis, and a
+//      rotated actor token ends it (control: a server with the same token
+//      honors it); a passkey challenge taken from the store is single use:
+//      one assertion sent to two servers at once signs in exactly once
+//      (control: a fresh challenge from one server is accepted on the other),
+//      and two concurrent takes of one challenge in this process, one wins.
 // Deliberately does not skip without REDIS_URL: CI provides the service
 // container (the shared-limits step of the test-unit-a2 lane).
 import "./lib/own-stats.js"; // a stats store of this suite's own (see the file)
 import { createServer } from "node:net";
 import { bootServer } from "./lib/boot-server.js";
 import { OPERATOR_ATTEMPT_PER_MIN } from "../src/operator-attempt-limits.js";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { createSoftAuthenticator } from "./lib/soft-authenticator.js";
 
 if (!process.env.REDIS_URL) {
   console.error("FAIL: REDIS_URL is not set. This test needs a real redis (CI provides a service container). It deliberately does not skip.");
@@ -129,6 +139,59 @@ try {
     await wrongs(D.url, Q, OPERATOR_ATTEMPT_PER_MIN, "q");
     ok((await op(D.url, Q, TOKEN)) === 404, `past its own budget (${OPERATOR_ATTEMPT_PER_MIN} wrong tokens) it refuses the address's right token`);
     ok((await op(D.url, "198.51.100.61", TOKEN)) === 200, "and serves the right token from another address");
+  }
+
+  // 7. Actor sessions across a restart and a rotation; single-use challenges.
+  {
+    const ORIGIN = "https://op-shared-passkeys.example";
+    const digest = (t) => createHash("sha256").update(t).digest("hex");
+    const T1 = "alice-shared-token-one-0123456789", T2 = "alice-shared-token-two-0123456789";
+    const actors = (t) => JSON.stringify({ alice: { sha256: digest(t), paths: ["GET /__operator/stats"], session: true } });
+    const file = join(mkdtempSync(join(tmpdir(), "op-shared-passkeys-")), "operator-passkeys.json");
+    const pkEnv = (t) => ({ BASE_URL: ORIGIN, OPERATOR_ACTOR_TOKENS: actors(t), OPERATOR_PASSKEY_ENROLL: "on", OPERATOR_PASSKEYS_FILE: file, X402_SYNC_ON_START: "false", MONITOR_SCHEDULER: "off", LATE_SETTLE_RECONCILE: "off" });
+    let ipn = 0;
+    const call = async (base, method, path, { cookie, body } = {}) => {
+      ipn++;
+      const r = await fetch(base + path, { method, redirect: "manual", headers: { ...xff(`198.18.7.${ipn}`), "sec-fetch-site": "same-origin", ...(cookie ? { cookie } : {}), ...(body !== undefined ? { "content-type": "application/json" } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
+      const text = await r.text(); let json = null; try { json = JSON.parse(text); } catch { /* html */ }
+      return { status: r.status, json, cookie: (r.headers.get("set-cookie") || "").split(";")[0] };
+    };
+    const [E, F] = await Promise.all([boot(pkEnv(T1)), boot(pkEnv(T1))]);
+    const alice = (await call(E.url, "POST", "/__operator/login", { body: { token: T1 } })).cookie;
+    ok(/\.a\.alice$/.test(alice), "the actor signs in on one server");
+    ok((await call(F.url, "GET", "/__operator/stats", { cookie: alice })).status === 200, "control: its session is honored on the other server");
+    F.child.kill("SIGKILL");
+    const [Fsame, Frot] = await Promise.all([boot(pkEnv(T1)), boot(pkEnv(T2))]);
+    ok((await call(Fsame.url, "GET", "/__operator/stats", { cookie: alice })).status === 200, "control: a restarted server with the same actor token honors the session");
+    ok((await call(Frot.url, "GET", "/__operator/stats", { cookie: alice })).status === 404, "a restarted server with the actor's token rotated does not honor the old session");
+    Frot.child.kill("SIGKILL");
+
+    const shared = (await call(E.url, "POST", "/__operator/login", { body: { token: TOKEN } })).cookie;
+    const K = createSoftAuthenticator({ alg: "ES256" });
+    const ro = (await call(E.url, "POST", "/__operator/passkeys/options", { cookie: shared, body: {} })).json?.publicKey;
+    ok((await call(E.url, "POST", "/__operator/passkeys/register", { cookie: shared, body: { label: "shared", credential: K.create(ro, { origin: ORIGIN }) } })).status === 200, "a passkey is enrolled from the shared token's session");
+    // A sign counter that stays 0 (as many authenticators keep it), so only the
+    // challenge stands between one assertion and two sign-ins.
+    const across = (await call(E.url, "POST", "/__operator/login", { body: { passkey: "options" } })).json?.publicKey;
+    ok((await call(Fsame.url, "POST", "/__operator/login", { body: { passkey: K.get(across, { origin: ORIGIN, counter: 0 }) } })).status === 200, "control: a challenge issued on one server is accepted on the other");
+    // In this process against the same Redis: a challenge another container
+    // issued (none kept here) taken by two uses at once, one wins.
+    process.env.SHARED_LIMITS_PREFIX = `${PREFIX}inproc`;
+    const pk = await import("../src/operator-passkeys.js");
+    for (let round = 0; round < 3; round++) {
+      const c = await pk.issueChallenge("auth");
+      pk._resetOperatorPasskeysForTests(); // forget this process's copy: only the store holds it
+      const taken = await Promise.all([pk.takeChallenge(c, "auth"), pk.takeChallenge(c, "auth")]);
+      ok(taken.filter(Boolean).length === 1, `two concurrent takes of one challenge from the store, one wins (round ${round + 1}: ${taken})`);
+    }
+    const kept = await pk.issueChallenge("auth");
+    ok(await pk.takeChallenge(kept, "auth"), "control: a challenge this process issued is taken once through the store");
+    for (let round = 0; round < 3; round++) {
+      const o = (await call(E.url, "POST", "/__operator/login", { body: { passkey: "options" } })).json?.publicKey;
+      const cred = K.get(o, { origin: ORIGIN, counter: 0 });
+      const codes = await Promise.all([E, Fsame].map((S) => call(S.url, "POST", "/__operator/login", { body: { passkey: cred } }).then((r) => r.status)));
+      ok(codes.filter((c) => c === 200).length === 1 && codes.filter((c) => c === 401).length === 1, `one assertion sent to two servers at once signs in exactly once (round ${round + 1}: ${codes.join(",")})`);
+    }
   }
 } catch (e) {
   ok(false, `unexpected error: ${e?.stack || e}`);
