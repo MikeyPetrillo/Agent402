@@ -1074,7 +1074,12 @@ function bgSliceUntil() {
     bgTurnUntil = now + (spent > 0 && spent < BG_TURN_MS ? BG_TURN_MS - spent : BG_TURN_MS);
     setTimeout(closeBgTurn, 0).unref?.();
   }
-  return Math.max(bgTurnUntil, now + BG_MIN_SLICE_MS);
+  // Read against the clock now: a slice never ends more than a turn past it.
+  // A deadline kept from a reading later than this one (the open turn's, set
+  // while performance.now was a test's stepping clock that moved 50 ms a read)
+  // gave the next slice 71 s, and the route index drain held the loop 70 ms
+  // of an unrelated scan (scripts/test-offload-stalls.js, the solana payTo scan).
+  return Math.max(Math.min(bgTurnUntil, now + BG_TURN_MS), now + BG_MIN_SLICE_MS);
 }
 /** A background pass's turns, named: `begin()` where a slice starts (the
  *  pass's start, and each resume after a yield), `end()` where it yields or
@@ -1097,6 +1102,8 @@ function sharedSliceUntil(sliceMs) {
 }
 /** Test seam: the shared turn's length and each slice's floor (ms). */
 export const BG_TURN_LIMITS = Object.freeze({ turnMs: BG_TURN_MS, minSliceMs: BG_MIN_SLICE_MS });
+/** Test seam: the deadline the next background slice is given (opens the turn as a slice does). */
+export function _bgSliceUntilForTest() { return bgSliceUntil(); }
 // The sharing runs after the store, a slice of rows per event-loop turn (the
 // shared background turn, bgSliceUntil): a store of a seller with tens of
 // thousands of rows, or a pull folding many, never pays for it in its own
