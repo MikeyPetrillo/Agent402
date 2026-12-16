@@ -44,7 +44,8 @@ const PRICING = {
     row("quoted-one", "$0.002", { quoted: true }),
     row("model-one", "$0.003", { pricedByModel: true }),
     row("memory-write", "$0.001"),
-    row("route-execute-max", "$0.55"),
+    // A tier with no cleanup rule, priced above the ceiling.
+    row("route-execute-dear", "$0.55"),
     row("unpriced", "free"),
   ],
 };
@@ -75,19 +76,20 @@ const dayOld = (keys) => Object.fromEntries(keys.map((k) => [k, new Date(Date.no
 
 // --- exemptions --------------------------------------------------------------
 {
-  const exemptSlugs = ["report", "quoted-one", "model-one", "memory-write", "route-execute-max", "unpriced"];
+  const exemptSlugs = ["report", "quoted-one", "model-one", "memory-write", "route-execute-dear", "unpriced"];
   const d = decide({ reading: reading([without(...exemptSlugs), without(...exemptSlugs)]), prev: null });
   ok(d.buy.length === 0, "no exempt route is bought");
   const why = Object.fromEntries(d.exempt.map((e) => [e.slug, e.why]));
   ok(why["quoted-one"] === "quoted", "a quoted route is exempt");
   ok(why["model-one"] === "model-priced", "a model-priced route is exempt");
   ok(why["memory-write"] === "lasting-effect", "a route whose effect outlives the answer is exempt");
-  ok(why["route-execute-max"] === "route-execute", "a route-execute tier is exempt");
+  ok(why["route-execute-dear"] === "route-execute", "a route-execute tier with no cleanup rule is exempt");
   ok(why["unpriced"] === "unpriced", "an unpriced route is exempt");
   ok(!why.report && slugsOf(d.aboveBuy).join() === "report", "a route above the ceiling is not exempt: it is planned for the buy above the ceiling");
   ok(d.state.missing["POST /api/quoted-one"] === "quoted", "an exempt route is still remembered, so a repeat miss pages");
   const tail = new Set(aboveCeilingRoutes(PRICING).map((r) => r.slug));
-  ok(tail.has("report") && !tail.has("route-execute-max"), "control: the tail pass covers the report and not the route-execute tier");
+  ok(tail.has("report") && !tail.has("route-execute-dear"), "control: the tail pass covers the report and not the route-execute tier");
+  ok(!aboveCeilingRoutes(PRICING, { withCleanup: true }).some((r) => r.slug === "route-execute-dear" || r.slug === "memory-write"), "control: the presence split keeps no exempt route that has no cleanup rule");
   const ttsRow = catalogRows({ endpoints: [{ slug: "tts", path: "/api/tts", method: "POST", price: "$0.005", quoted: true, fromInput: { text: "Hi" }, fromInputQuoteUsd: 0.006, quoteRange: { minUsd: 0.005, maxUsd: 0.12 } }] })[0];
   ok(ttsRow.micros === 6000 && presenceExemption(ttsRow) === null, "a quoted route with a published fromInput quote is sized at that quote, so the buy step's max price admits it");
   const entry = catalogRows(PRICING).find((c) => c.slug === "report");
@@ -304,7 +306,7 @@ const dayOld = (keys) => Object.fromEntries(keys.map((k) => [k, new Date(Date.no
   const paths = le.endpoints.map((r) => r.path);
   const minus = (...s) => paths.filter((p) => !s.some((x) => p === `/api/${x}`));
   const rd = (...s) => reading([minus(...s), minus(...s)], le);
-  ok(Object.keys(CLEANUP_BUYS).sort().join() === "browser-session,coin-alert,decide-execute,feedback,memory-cas,memory-forget,memory-grant,memory-incr,memory-remember,memory-revoke,policy-alert,price-webhook,route-execute-mid,route-execute-plus,testnet-fund" && cleanupBuyOf("browser-session") && cleanupBuyOf("decide-execute") && cleanupBuyOf("policy-alert") && cleanupBuyOf("testnet-fund") && !cleanupBuyOf("memory-write") && !cleanupBuyOf("toString") && !cleanupBuyOf("__proto__"), "the cleanup allowlist is explicit: browser-session, decide-execute, the three documentation-host registrations, testnet-fund, the six memory writers and feedback (their cleanup sequences) and route-execute-plus and -mid alone");
+  ok(Object.keys(CLEANUP_BUYS).sort().join() === "browser-session,coin-alert,decide-execute,feedback,memory-cas,memory-forget,memory-grant,memory-incr,memory-remember,memory-revoke,policy-alert,price-webhook,route-execute-max,route-execute-mid,route-execute-plus,route-execute-pro,testnet-fund" && cleanupBuyOf("browser-session") && cleanupBuyOf("decide-execute") && cleanupBuyOf("policy-alert") && cleanupBuyOf("testnet-fund") && !cleanupBuyOf("memory-write") && !cleanupBuyOf("toString") && !cleanupBuyOf("__proto__"), "the cleanup allowlist is explicit: browser-session, decide-execute, the three documentation-host registrations, testnet-fund, the six memory writers and feedback (their cleanup sequences) and route-execute-plus, -mid, -max and -pro alone");
   {
     // testnet-fund: only the published example (this server's own receiving
     // address on Base Sepolia) is bought, and only a funded answer there passes.
@@ -441,17 +443,43 @@ const dayOld = (keys) => Object.fromEntries(keys.map((k) => [k, new Date(Date.no
   const sq = decide({ reading: reading([["/api/keep"], ["/api/keep"]], stillQuoted), prev: { missing: { "POST /api/decide/execute": "quoted" }, unreadable: 0 }, openIssue: true });
   ok(sq.buy.length === 0 && sq.state.missing["POST /api/decide/execute"] === "quoted", "control: a route remembered as quoted that still has no fromInput is not bought");
   const others = LASTING_EFFECT_SLUG_LIST.filter((x) => !Object.hasOwn(CLEANUP_BUYS, x));
-  ok(["memory-write", "attest", "route-execute", "route-execute-max", "route-execute-pro", "seller-payability", "form-inbox"].every((x) => others.includes(x)) && others.every((x) => presenceExemption(entry(row(x, "$0.001"))) !== null), `every other lasting-effect route is still refused by the presence check (${others.length})`);
-  // The memory writers, feedback and two route-execute tiers are bought through their cleanup rules.
-  const nine = ["memory-incr", "memory-cas", "memory-remember", "memory-forget", "memory-grant", "memory-revoke", "feedback", "route-execute-plus", "route-execute-mid"];
+  ok(["memory-write", "attest", "route-execute", "seller-payability", "form-inbox"].every((x) => others.includes(x)) && others.every((x) => presenceExemption(entry(row(x, "$0.001"))) !== null), `every other lasting-effect route is still refused by the presence check (${others.length})`);
+  // The memory writers, feedback and four route-execute tiers are bought through their cleanup rules.
+  const nine = ["memory-incr", "memory-cas", "memory-remember", "memory-forget", "memory-grant", "memory-revoke", "feedback", "route-execute-plus", "route-execute-mid", "route-execute-max", "route-execute-pro"];
   const full = { endpoints: [...nine, "memory-read", "memory-grants", "memory-recall"].map((x) => row(x, "$0.001")) };
   const fullRows = catalogRows(full);
-  ok(nine.every((x) => presenceExemption(fullRows.find((r) => r.slug === x)) === null), "the memory writers, feedback, route-execute-plus and -mid may be bought by the presence check");
+  ok(nine.every((x) => presenceExemption(fullRows.find((r) => r.slug === x)) === null), "the memory writers, feedback, route-execute-plus, -mid, -max and -pro may be bought by the presence check");
   ok(presenceExemption(entry(row("memory-incr", "$0.001"))) === "unpriced", "control: a sequence route whose steps the catalog does not price is not bought");
-  ok(presenceExemption(entry(row("route-execute-max", "$0.55"))) === "route-execute" && presenceExemption(entry(row("route-execute-pro", "$3.30"))) === "route-execute", "control: the tiers with no cleanup rule stay exempt");
+  ok(presenceExemption(entry(row("route-execute", "$0.01"))) === "route-execute", "control: the base tier, with no cleanup rule, stays exempt");
   const rx = { endpoints: [row("route-execute-mid", "$0.12"), row("keep", "$0.001")] };
   const rxOld = decide({ reading: reading([["/api/keep"], ["/api/keep"]], rx), prev: { missing: { "POST /api/route-execute-mid": "route-execute" }, unreadable: 0 } });
   ok(slugsOf([...rxOld.buy, ...rxOld.aboveBuy]).join() === "route-execute-mid", "a tier left unbought as route-execute by an earlier check is bought once now it has a cleanup rule");
+}
+
+// --- the dear route-execute tiers: bought by the buy above the ceiling, under its caps ---
+{
+  const tierRow = (t, price) => ({ slug: `route-execute-${t}`, path: `/api/route/execute-${t}`, method: "POST", price });
+  const rx = { endpoints: [tierRow("plus", "$0.05"), tierRow("mid", "$0.12"), tierRow("max", "$0.55"), tierRow("pro", "$3.30"), row("cheap-a", "$0.010"), row("keep", "$0.001")] };
+  const all = rx.endpoints.map((r) => r.path);
+  const rd = (...gone) => reading([all.filter((p) => !gone.includes(p)), all.filter((p) => !gone.includes(p))], rx);
+  const PRO = "POST /api/route/execute-pro";
+  const hoursAgo = (h) => new Date(Date.now() - h * 3_600_000).toISOString();
+  // The production case: an earlier check left -pro unbought as a route-execute
+  // tier; it has been absent 20 hours.
+  const prev = { missing: { [PRO]: "route-execute" }, unreadable: 0, absentSince: { [PRO]: hoursAgo(20) } };
+  const now = decide({ reading: rd("/api/route/execute-pro"), prev });
+  ok(slugsOf(now.aboveBuy).join() === "route-execute-pro" && now.buy.length === 0 && !now.aboveRefused && now.state.missing[PRO] === "bought", `route-execute-pro, left unbought as route-execute, is bought once by the buy above the ceiling at the default cap (${slugsOf(now.aboveBuy).join()}; ${now.aboveRefused || "not refused"})`);
+  ok(DEFAULT_ABOVE_MAX_SPEND_USD === PRESENCE_ABOVE_CEILING_MAX_SPEND_USD && PRESENCE_ABOVE_CEILING_MAX_SPEND_USD * 1e6 >= 3_300_000, "the default cap above the ceiling admits route-execute-pro alone");
+  const oldCap = decide({ reading: rd("/api/route/execute-pro"), prev, aboveMaxSpendUsd: "3" });
+  ok(oldCap.aboveBuy.length === 0 && /over the cap/.test(oldCap.aboveRefused || "") && oldCap.state.missing[PRO] === "refused", "control: under the old cap it is refused on every check (the reason the default was raised)");
+  ok(decide({ reading: rd("/api/route/execute-pro"), prev: now.state }).aboveBuy.length === 0, "and not bought again on the check after");
+  // Newly missing tiers go to the buy their list price puts them in; a dear
+  // tier never reaches the route buy's caps.
+  const both = decide({ reading: rd("/api/route/execute-max", "/api/route/execute-mid", "/api/route/execute-plus", "/api/cheap-a"), prev: null });
+  ok(slugsOf(both.aboveBuy).join() === "route-execute-max,route-execute-mid" && slugsOf(both.buy).join() === "cheap-a,route-execute-plus" && !both.refused && !both.aboveRefused, `max and mid are bought above the ceiling, plus and a cheap route by the route buy (${slugsOf(both.aboveBuy).join()} | ${slugsOf(both.buy).join()})`);
+  const pro = decide({ reading: rd("/api/route/execute-pro", "/api/cheap-a"), prev: null });
+  ok(slugsOf(pro.aboveBuy).join() === "route-execute-pro" && slugsOf(pro.buy).join() === "cheap-a" && !pro.refused, "a missing -pro leaves the route buy as it is");
+  ok(!logLines(now).some((l) => DOLLAR_FIGURE.test(l)), "the log names no figure");
 }
 
 // --- a sequence route is sized by its whole sequence, so the caps bound it ---
