@@ -213,11 +213,36 @@ const sha = (t) => createHash("sha256").update(t).digest("hex");
   ok((await opStats()).status === 200, "control: the operator token still works from this source");
   for (let i = 0; i < 10; i++) await challenge(base, "hash", { "X-Operator-Token": `wrong-guess-${i}-dddddddddddddddddddd` });
   ok((await opStats()).status !== 200, "after a burst of wrong tokens on the challenge route, this source's operator budget is spent");
-  // ...and once it is spent, even the RIGHT probe token is not compared from
-  // that source, so the route cannot be used to keep guessing past the budget.
+  // ...and once it is spent, a probe token of 32 or more characters is still
+  // compared (the Worker reads from a shared egress address, where somebody
+  // else's guessing spends the budget; a guess cannot reach a token that
+  // long), while a wrong value earns nothing and the OPERATOR token is still
+  // not compared from that source.
   {
+    ok(PROBE.length >= 32, `this server's probe token is ${PROBE.length} characters (at least 32)`);
     const j = await challenge(base, "hash", { "X-Operator-Token": PROBE });
-    ok(j.difficulty === NORMAL && j.token?.split(".")[4] !== "probe", `after the budget is spent the probe token earns no probe challenge from that source (difficulty ${j.difficulty})`);
+    ok(j.difficulty === 4 && j.token?.split(".")[4] === "probe", `after the budget is spent the strong probe token still earns its probe challenge from that source (difficulty ${j.difficulty})`);
+    const w = await challenge(base, "hash", { "X-Operator-Token": PROBE.slice(0, -1) + "z" });
+    ok(w.difficulty === NORMAL && w.token?.split(".")[4] !== "probe", `and a wrong value of the same length earns the normal challenge (difficulty ${w.difficulty})`);
+    const probeWrite = (token) => fetch(`${base}/api/status/probe`, { method: "POST", headers: { "content-type": "application/json", "X-Operator-Token": token }, body: JSON.stringify({ source: "test", ts: Date.now(), components: { api: { ok: true } } }) });
+    ok((await probeWrite(PROBE)).status === 200, "the probe write route takes the strong probe token from the spent source");
+    ok((await probeWrite(OP)).status === 404, "while the operator token is not compared there from the spent source (404)");
+    ok((await opStats()).status !== 200, "and the operator surface still refuses the operator token from that source");
+  }
+  // CONTROL: a probe token under 32 characters keeps the budget-first order:
+  // once the source's budget is spent, it is not compared at all.
+  {
+    const SHORT = "short-probe-token-dd";
+    const s = await boot({ FREE_MODE: "true", AGENT402_OPERATOR_TOKEN: OP, STATUS_PROBE_TOKEN: SHORT }).catch((e) => ({ error: e.message }));
+    ok(!s.error, "a server with a short probe token booted");
+    if (!s.error) {
+      servers.push(s);
+      const c0 = await challenge(s.url, "hash", { "X-Operator-Token": SHORT });
+      ok(c0.difficulty === 4, `control: before any guess the short probe token earns its probe challenge (difficulty ${c0.difficulty})`);
+      for (let i = 0; i < 10; i++) await challenge(s.url, "hash", { "X-Operator-Token": `wrong-guess-${i}-ee` });
+      const c1 = await challenge(s.url, "hash", { "X-Operator-Token": SHORT });
+      ok(c1.difficulty !== 4 && c1.token?.split(".")[4] !== "probe", `after the budget is spent the short probe token is not compared from that source (difficulty ${c1.difficulty})`);
+    }
   }
 
   // 11. Source guards: the grant is wired in one place and read in one file.

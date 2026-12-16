@@ -7149,6 +7149,19 @@ if (STATUS_PROBE_TOKEN) {
     console.warn(`[status-probe] STATUS_PROBE_TOKEN is only ${STATUS_PROBE_TOKEN.length} characters and gates a public endpoint - use 32+ random characters`);
   }
 }
+// A probe token of STATUS_PROBE_STRONG_CHARS or more is compared BEFORE the
+// operator budget is read: the status Worker reads from a shared egress
+// address, where somebody else's wrong tokens can spend the budget, and a
+// probe refused for that is a gap on /status nobody caused. A guess cannot
+// reach a token that long, and a wrong value is still charged wherever the
+// budget accepts it, as before. A shorter probe token keeps the old order (no
+// comparison of either token once the budget is spent); the operator token is
+// never compared from an address whose budget is spent.
+const STATUS_PROBE_STRONG_CHARS = 32;
+const STATUS_PROBE_STRONG = STATUS_PROBE_TOKEN.length >= STATUS_PROBE_STRONG_CHARS;
+// Whether the probe token is compared for this request: always when it is
+// strong, else only while the address's budget is not spent.
+const probeTokenCompared = (spent) => STATUS_PROBE_STRONG || !spent;
 // Function declaration, not a const: the route that calls it is registered
 // EARLIER in this file, and only a declaration hoists (same hazard the comment
 // above getOperatorToken's first use names).
@@ -7158,10 +7171,11 @@ function statusProbeAuthed(req) {
   // Both routes are public, so the credential is read from X-Operator-Token
   // only (see operatorElevated).
   const presented = getOperatorToken(req, { headerOnly: true });
-  // An IP whose operator budget is spent gets no comparison at all, of either
+  const spent = Boolean(presented) && operatorAttemptLimiter.peek(operatorAttemptIp(req)).limited;
+  if (presented && probeTokenCompared(spent) && statusProbeTokenOk(presented)) return true;
+  // An IP whose operator budget is spent gets no comparison of the operator
   // token (a refused probe is a gap on /status, never a recorded outage).
-  if (presented && operatorAttemptLimiter.peek(operatorAttemptIp(req)).limited) return false;
-  if (presented && statusProbeTokenOk(presented)) return true;
+  if (spent) return false;
   // Otherwise the operator token still works, and a WRONG credential is
   // rate-limited and counted exactly as it was before.
   return operatorElevated(req);
@@ -7182,8 +7196,9 @@ function statusProbeAuthed(req) {
 function statusProbeChallengeAuthed(req) {
   const presented = req.headers["x-operator-token"];
   if (typeof presented !== "string" || !presented) return false;
-  if (operatorAttemptLimiter.peek(operatorAttemptIp(req)).limited) return false;
-  if (statusProbeTokenOk(presented)) return true;
+  const spent = operatorAttemptLimiter.peek(operatorAttemptIp(req)).limited;
+  if (probeTokenCompared(spent) && statusProbeTokenOk(presented)) return true;
+  if (spent) return false;
   if (STATUS_PROBE_TOKEN) {
     operatorAttemptLimiter.check(operatorAttemptIp(req));
     noteOperatorAuthFailure(req, "fail-token");
@@ -7198,8 +7213,7 @@ function statusProbeChallengeAuthed(req) {
 function gatewayProbeRead(req) {
   const presented = req.headers["x-operator-token"];
   if (typeof presented !== "string" || !presented || !STATUS_PROBE_TOKEN) return false;
-  if (operatorAttemptLimiter.peek(operatorAttemptIp(req)).limited) return false;
-  return statusProbeTokenOk(presented);
+  return probeTokenCompared(operatorAttemptLimiter.peek(operatorAttemptIp(req)).limited) && statusProbeTokenOk(presented);
 }
 // @inline src/server/operator-auth.js
 const operatorAuth = createOperatorAuth({ BASE_URL, OPERATOR_COOKIE, OPERATOR_TOKEN, operatorTokenOk, readCookie });
