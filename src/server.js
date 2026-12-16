@@ -7996,6 +7996,9 @@ function discoveryClientBudget(rawIp) {
 const DISCOVERY_MAX_INFLIGHT = (() => { const n = Number(process.env.DISCOVERY_MAX_INFLIGHT); return Number.isFinite(n) && n >= 1 ? Math.floor(n) : 8; })();
 const DISCOVERY_COMPUTE_DEADLINE_MS = (() => { const n = Number(process.env.DISCOVERY_COMPUTE_DEADLINE_MS); return Number.isFinite(n) && n >= 100 ? Math.floor(n) : 15_000; })();
 const discoveryInFlight = createInFlightGauge({ staleMs: DISCOVERY_COMPUTE_DEADLINE_MS });
+// What a compute has left after it held a router backlog turn (the deadline
+// does not count the turn itself; serveCachedDiscovery).
+const DISCOVERY_AFTER_TURN_MS = Math.min(5000, DISCOVERY_COMPUTE_DEADLINE_MS);
 // Test hook, free-mode only: a query containing this marker runs a compute that
 // never settles, so the deadline and the self-healing count can be exercised
 // against a real boot (scripts/test-discovery-deadline.js). Never read when
@@ -8097,6 +8100,19 @@ async function serveCachedDiscovery(path, policy, input, computeFn, analyticsSlu
     // did not already charge is added here (else that slice counted twice).
     let asyncCpuMs = 0;
     const meter = (ms) => { asyncCpuMs += ms; discoveryCpuBudget.record(ms); clientBudget?.record(ms); };
+    // A router query that waits for a turn over the index's backlog (src/x402-
+    // index.js backlogTurn) reports its turn here: the deadline below counts
+    // the wait and not the turn, so the query that has its turn answers
+    // however long the backlog takes this machine, while the ones queued past
+    // the deadline get the busy answer and, through `signal`, give up their
+    // place. Bounded: a turn is one query's slices over the backlog.
+    let turnSince = null, turnHeldMs = 0, turnEndedAt = null;
+    meter.onTurn = (on) => {
+      if (on) turnSince = Date.now();
+      else if (turnSince != null) { turnHeldMs += Date.now() - turnSince; turnSince = null; turnEndedAt = Date.now(); }
+    };
+    const abandon = new AbortController();
+    meter.signal = abandon.signal;
     const releaseSlot = discoveryInFlight.enter({ slug: analyticsSlug });
     let result, syncMs, pastDeadline = false;
     try {
@@ -8107,11 +8123,23 @@ async function serveCachedDiscovery(path, policy, input, computeFn, analyticsSlu
       syncMs = Math.max(0, Date.now() - computeStarted - meteredInStart);
       discoveryCpuBudget.record(syncMs);
       clientBudget?.record(syncMs);
-      // The slot is held only until the deadline. A compute still running then
-      // keeps running (its slices still charge the budget through `meter`), but
-      // it no longer holds a slot, and its answer is dropped on arrival.
-      const raced = await raceDeadline(pending, DISCOVERY_COMPUTE_DEADLINE_MS);
-      if (raced.timedOut) pastDeadline = true;
+      // The slot is held only until the deadline (a router backlog turn's time
+      // not counted, above). A compute still running then keeps running (its
+      // slices still charge the budget through `meter`), but it no longer
+      // holds a slot, and its answer is dropped on arrival; a router query
+      // still waiting for its turn is told to give it up (`abandon`).
+      let raced;
+      for (;;) {
+        const now = Date.now();
+        const held = turnHeldMs + (turnSince != null ? now - turnSince : 0);
+        // After a turn, the rest of the answer (the shortlist, the judgment)
+        // has at least DISCOVERY_AFTER_TURN_MS of its own.
+        const left = Math.max(DISCOVERY_COMPUTE_DEADLINE_MS - (now - computeStarted - held), turnEndedAt != null ? DISCOVERY_AFTER_TURN_MS - (now - turnEndedAt) : 0);
+        if (left <= 0 && turnSince == null) { raced = { timedOut: true }; break; }
+        raced = await raceDeadline(pending, Math.max(50, left));
+        if (!raced.timedOut) break;
+      }
+      if (raced.timedOut) { pastDeadline = true; abandon.abort(); }
       else result = raced.value;
     } finally {
       releaseSlot();
@@ -9681,7 +9709,7 @@ app.post("/api/mpp-index/register", async (req, res) => {
   res.json(result);
 });
 const computeRoute = async (q, k, include, net, scoredMemo = null, meter = null) => {
-  const out = await routeQueryAsync({ query: q, top: k, include, networkFilter: net, scoredMemo, ...indexCtx() }, { onBusy: meter });
+  const out = await routeQueryAsync({ query: q, top: k, include, networkFilter: net, scoredMemo, ...indexCtx() }, { onBusy: meter, onTurn: meter?.onTurn, signal: meter?.signal });
   // Every row says whether the router would pay it and why (the readout's
   // finding: executeVia with no networks in the row read as "dispatchable").
   out.results = (out.results || []).map((r) => withDispatchFields(r, { local: r.seller === "self", rowLevel: true, request: q }));

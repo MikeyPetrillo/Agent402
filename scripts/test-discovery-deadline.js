@@ -91,7 +91,9 @@ ok(/DISCOVERY_MAX_INFLIGHT\)\; return Number\.isFinite\(n\) && n >= 1 \? Math\.f
 ok(/DISCOVERY_COMPUTE_DEADLINE_MS\)\; return Number\.isFinite\(n\) && n >= 100 \? Math\.floor\(n\) : 15_000; \}\)\(\)/.test(gate), "DISCOVERY_COMPUTE_DEADLINE_MS defaults to 15000");
 ok(/process\.env\.FREE_MODE === "true" && process\.env\.DISCOVERY_TEST_HANG_QUERY/.test(gate), "the hang hook is read only in free mode");
 ok(gate.indexOf("discoveryInFlight.live()") > 0 && gate.indexOf("discoveryInFlight.live()") < gate.indexOf("computeFn("), "admission reads the live count (entries younger than the deadline), before the compute");
-ok(gate.indexOf("raceDeadline(pending, DISCOVERY_COMPUTE_DEADLINE_MS)") > 0, "the compute is awaited under the deadline");
+// The deadline counts everything but a router backlog turn (the wait for a
+// turn counts): the loop re-arms with what is left of DISCOVERY_COMPUTE_DEADLINE_MS.
+ok(gate.indexOf("raceDeadline(pending, Math.max(50, left))") > 0 && /const left = Math\.max\(DISCOVERY_COMPUTE_DEADLINE_MS - \(now - computeStarted - held\)/.test(gate), "the compute is awaited under the deadline, less any router backlog turn it held");
 ok(gate.indexOf("releaseSlot()") > gate.indexOf("raceDeadline(pending") && gate.indexOf("releaseSlot()") < gate.indexOf("if (pastDeadline)"), "the slot is released before the deadline answer is written");
 {
   // Every cache write (cacheSet or cacheSetAnswer, src/cache.js) comes after
