@@ -15680,8 +15680,15 @@ function routeIndexCompactIfStale() {
   const total = routeIdx.indexedTools;
   if (routeIdx.staleTools > 0 && routeIdx.staleTools >= total * ROUTE_INDEX_REBUILD_STALE_SHARE) routeIndexStartShadow();
 }
-// Inside an inline index build (routeIndexSync), a row's injection verdict is
-// read when a query first scores the row (computeToolStatics).
+// Inside an inline index build (routeIndexSync) on the main thread, a row's
+// injection verdict is read when a query first scores the row
+// (computeToolStatics). A router worker (src/router-worker-thread.js) reads
+// every verdict as it builds: its warm build runs before it is marked loaded
+// and holds only its own thread, while a verdict left for the first query
+// made a cold worker's every query read the rows it scored (3 to 5 times the
+// warm cost), so a burst queued past the query deadline and the recycled
+// worker started cold again (scripts/test-router-worker.js).
+const INLINE_DEFERS_VERDICTS = isMainThread;
 let inlineIndexing = 0;
 /** A row's injection verdict from its statics, read now when an inline build
  *  left it for its first reader. */
@@ -15690,6 +15697,7 @@ function staticsInjected(st, t) {
   return st.injected;
 }
 function routeIndexSync(opts) {
+  if (!INLINE_DEFERS_VERDICTS) return routeIndexSyncOnce(opts);
   inlineIndexing++;
   try { routeIndexSyncOnce(opts); } finally { inlineIndexing--; }
 }

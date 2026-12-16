@@ -77,6 +77,17 @@ ok(mismatched.length === 0, `worker and in-thread answers identical on ${compare
 ok(routerPoolStatus().served.worker >= compared, `every async query was served by the worker (${routerPoolStatus().served.worker})`);
 ok(busyCalls === compared && busyTotal > 0, `onBusy reported the worker's CPU for each query (${busyCalls} calls, ${Math.round(busyTotal)} ms total)`);
 {
+  // A loaded worker answers its first query of a row as fast as its next: its
+  // warm build read every row's injection verdict (src/x402-index.js
+  // INLINE_DEFERS_VERDICTS). Left for the first query, the verdicts made the
+  // pass above cost 3 to 5 times this second one, and a cold worker's burst
+  // queued past the query deadline (CI, 2.28.5). A ratio, so a slow runner
+  // slows both passes alike.
+  let again = 0;
+  for (const q of queries) for (const include of ["external", "all", "local"]) await routeQueryAsync({ query: q, top: 25, include, ...ctx }, { onBusy: (ms) => { again += ms; } });
+  ok(busyTotal <= 2 * again, `a loaded worker's first pass costs at most twice its second (${Math.round(busyTotal)} ms then ${Math.round(again)} ms)`);
+}
+{
   const args = { query: "chat completions", top: 20, include: "external", networkFilter: "solana", strictNetwork: true, ...ctx };
   ok(same(routeQuery(args), await routeQueryAsync(args)), "a network filter with strictNetwork gives the same answer from the worker");
   const args2 = { query: "chat completions", top: 20, include: "external", networkFilter: "base", ...ctx };
@@ -173,6 +184,15 @@ ok(busyCalls === compared && busyTotal > 0, `onBusy reported the worker's CPU fo
   hooks.setDeadlineMs(10_000);
   await Promise.race([routerPoolLoaded(), sleep(30_000)]);
   ok(routerPoolStatus().loaded, "a fresh worker is loaded after the recycle");
+  // The deadline times a query's own run, not its wait in the queue: two
+  // 700 ms queries posted together under a 1,000 ms deadline both answer (the
+  // second ends about 1,400 ms after it was posted), and nothing is recycled.
+  hooks.setDeadlineMs(1000);
+  const q0 = routerPoolStatus();
+  const pair = await Promise.allSettled([700, 700].map((ms) => hooks.hangQuery(ms, { query: "ip", top: 5, include: "external", ...ctx })));
+  const q1 = routerPoolStatus();
+  hooks.setDeadlineMs(10_000);
+  ok(pair.every((r) => r.status === "fulfilled") && q1.deadlines === q0.deadlines && q1.restarts === q0.restarts, `a query queued behind another is timed from its own start (${pair.map((r) => r.status).join(", ")}; deadlines ${q0.deadlines} -> ${q1.deadlines})`);
 }
 await stopRouterPool();
 ok(routerPoolStatus().workers.length === 0, "stopRouterPool leaves no worker");
