@@ -18,7 +18,7 @@ import { mkdtempSync, rmSync, readFileSync, writeFileSync, statSync, lstatSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeFileStaged } from "./staged-write.js";
-import { SpendLedger } from "./spend-ledger.js";
+import { SpendLedger, dayKey } from "./spend-ledger.js";
 import { OutsideCaps } from "./outside-caps.js";
 import { createHeldPayments } from "./held-payments.js";
 import { createSessionStore, SESSIONS_FILE } from "./mpp-session-pay.js";
@@ -43,8 +43,10 @@ if (process.platform === "win32") {
 
   // Each writer: write once in a clean folder (control), and once with links
   // planted at `<file>.<pid>.tmp` and, separately, at the file itself.
+  // One instant for the ledger: its record is read back under its own UTC day.
+  const T = Date.now();
   const writers = [
-    { name: "spend ledger", file: "spend.json", write: (dir) => new SpendLedger({ file: join(dir, "spend.json"), dayCap: 100 }).record(0.25), check: (doc) => Object.values(doc.days || {})[0] === 250000 },
+    { name: "spend ledger", file: "spend.json", write: (dir) => new SpendLedger({ file: join(dir, "spend.json"), dayCap: 100, now: () => T }).record(0.25), check: (doc) => doc.days?.[dayKey(T)] === 250000 },
     { name: "outside-seller totals", file: "spend.json", write: (dir) => new OutsideCaps({ file: join(dir, "spend.json"), env: {} })._record(10000, ["k"]), check: (doc) => doc.outside?.totalMicro === 10000 && doc.outside.sellers.k === 10000 },
     { name: "held payments", file: "spend.json", write: (dir) => { ok(createHeldPayments({ file: join(dir, "spend.json") }).add(0.02, Date.now() + 60_000), "held payment added"); }, check: (doc) => doc.held?.length === 1 && doc.held[0].micro === 20000 },
     { name: "MPP sessions", file: SESSIONS_FILE, write: (dir) => createSessionStore({ dir }).remove("none"), check: (doc) => doc.version === 1 && Array.isArray(doc.channels) && doc.channels.length === 0 },

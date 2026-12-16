@@ -15,6 +15,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { requireTestPg } from "./lib/test-pg.js";
+import { oneUtcDay } from "./lib/one-utc-day.js";
+
+// Its counts are read under the UTC day they were made in, by code whose
+// clock this test does not pin: the run stays inside one UTC day.
+await oneUtcDay(120_000);
+
 requireTestPg({ label: "test-stats-pg" });
 
 const DIR = mkdtempSync(join(tmpdir(), "stats-pg-"));

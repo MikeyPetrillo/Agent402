@@ -8,6 +8,11 @@
 // ordering by running with NO PostHog key at all.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { strict as assert } from "node:assert";
+import { oneUtcDay } from "./lib/one-utc-day.js";
+
+// Its counts are read under the UTC day they were made in, by code whose
+// clock this test does not pin: the run stays inside one UTC day.
+await oneUtcDay(120_000);
 
 process.env.FREE_MODE = "true";           // stats DB allowed ephemeral
 delete process.env.POSTHOG_API_KEY;       // telemetry OFF - the critical case

@@ -4,6 +4,11 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import assert from "node:assert/strict";
 import { bootServer } from "./lib/boot-server.js";
 import { serverSource } from "./lib/server-source.js";
+import { oneUtcDay } from "./lib/one-utc-day.js";
+
+// Its counts are read under the UTC day they were made in, by code whose
+// clock this test does not pin: the run stays inside one UTC day.
+await oneUtcDay(120_000);
 
 let n = 0;
 const ok = (c, m) => { n++; assert.ok(c, m); console.log(`ok - ${m}`); };
@@ -140,7 +145,7 @@ try {
   // /api/route here, and none of the other shed paths (/r/*, /tools/*).
   const shedRoute = await fetch(`${base}/api/route?q=hash`, from("203.0.113.5"));
   const refusals = await (await fetch(`${base}/__operator/discovery-refusals.json`, from("203.0.113.5", { authorization: "Bearer shed-test-operator-token-0123456789" }))).json();
-  const day = (refusals.days || []).find((d) => d.day === new Date().toISOString().slice(0, 10)) || (refusals.days || [])[0];
+  const day = (refusals.days || []).find((d) => d.day === new Date().toISOString().slice(0, 10));
   ok(shedRoute.status === 503 && day?.byRule?.["load-gate"] === 3 && day.refused === 3 && day.byRouteAndRule?.find?.["load-gate"] === 2 && day.byRouteAndRule?.route?.["load-gate"] === 1, `a search the load gate sheds is counted under the load-gate rule in the discovery-refusals view, and no other shed path is (${JSON.stringify({ byRule: day?.byRule, byRoute: day?.byRoute })})`);
 } finally { srv?.child.kill("SIGKILL"); }
 

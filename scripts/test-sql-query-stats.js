@@ -22,6 +22,11 @@ import { mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import express from "express";
+import { oneUtcDay } from "./lib/one-utc-day.js";
+
+// Its counts are read under the UTC day they were made in, by code whose
+// clock this test does not pin: the run stays inside one UTC day.
+await oneUtcDay(120_000);
 
 const dir = mkdtempSync(join(tmpdir(), "a402-sql-stats-"));
 const STATS_FILE = join(dir, "onchain-sql-query-stats.json");
