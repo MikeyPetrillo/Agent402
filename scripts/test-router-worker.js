@@ -237,6 +237,28 @@ const burstQueries = Array.from({ length: BURST }, (_, k) => `get the ${HOT[k % 
   ok(first <= 0.6 * last, `the first query of the burst answers first (${Math.round(first)} ms, the last ${Math.round(last)} ms)`);
 }
 {
+  // A call whose scored memo already holds its ranking (the /api/route
+  // shortlist after its page) scans nothing, so it never waits for a turn:
+  // queued behind every page call of a burst, each request's shortlist ended
+  // with the burst's last query.
+  // A backlog of text no screen has read, which only the page's query names:
+  // the page passes over it quickly while the drain is still screening it.
+  for (let i = 0; i < 2000; i++) {
+    const origin = `https://later${i}.example`;
+    const tools = Array.from({ length: 30 }, (_, j) => ({ seller: origin, method: "GET", route: `/api/later-${i}-${j}`, slug: `later-${i}-${j}`, name: `later tool ${i} ${j}`, description: `holds the later${i}y record ${j}`, category: "data", tags: [`l${i}`], price: 0.01, networks: ["eip155:8453"], payToByNetwork: { "eip155:8453": "0x" + String(20000 + i).padStart(40, "0") } }));
+    cache.set(origin, { manifest: { name: `later${i}`, homepage: origin }, tools, fetchedAt: Date.now(), error: null, history: [1, 1, 1] });
+  }
+  const memo = {};
+  const page = routeQueryAsyncInThread({ query: "later5y", top: 5, include: "external", scoredMemo: memo, ...ctx });
+  let behindAt = null, shortlistAt = null;
+  const behind = routeQueryAsyncInThread({ query: burstQueries[1], top: 25, include: "external", ...ctx }).then(() => { behindAt = performance.now(); });
+  await page;
+  const backlogThen = _routeIndexStatsForTest().pending;
+  const shortlist = await routeQueryAsyncInThread({ query: "later5y", top: 25, include: "external", scoredMemo: memo, ...ctx }).then((r) => { shortlistAt = performance.now(); return r; });
+  await behind;
+  ok(backlogThen > 0 && shortlist.results.length > 0 && shortlistAt < behindAt, `a shortlist call over its page's memo is not queued behind another query's turn (backlog ${backlogThen} entries; shortlist ${Math.round(behindAt - shortlistAt)} ms before the query queued ahead of it)`);
+}
+{
   // A query's scan of the backlog decides a row is a candidate by its text
   // alone: the injection and category verdicts (the listing screens, most of a
   // cold query's time) are read for the rows that score, not for every row it
