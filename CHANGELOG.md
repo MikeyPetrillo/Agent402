@@ -37,6 +37,24 @@ MCP:
   presented again) is refused on the next call on every server, where another
   server could serve it for up to 15 seconds before.
 
+### 2026-12-16 (Backup retention and restore checks)
+Operations:
+- The server no longer deletes its own nightly backups: the stated retention
+  period is kept by the storage's own expiry rule, so the server's storage
+  credential has no reason to delete, and the only delete it sends is to a
+  test object of its own that tells the operator whether its credential
+  could delete at all.
+- Each complete night's backup ends with a manifest of every part it stored,
+  with its size, its SHA-256 digest and each database table's row count; a
+  night that did not back up every table gets no manifest.
+- On a server with a backup vault configured, a separate scheduled job,
+  which can only read the backup storage, copies each complete night into a
+  second store the server can only read, never deleting and never rewriting
+  a night it holds; every month it restores the newest night into a
+  throwaway database and checks every table against the manifest's row
+  count. `backup` on /api/gateway-status reads `unproven` while that copy or
+  its restore check is not current.
+
 ### 2026-12-15 (Search for reading a web page)
 Search:
 - Everyday asks to read a web page's content, such as "fetch a web page",

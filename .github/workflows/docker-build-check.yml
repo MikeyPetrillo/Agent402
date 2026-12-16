@@ -154,3 +154,39 @@ jobs:
       - name: Stop the container
         if: always()
         run: docker rm -f lnw >/dev/null 2>&1 || true
+
+  # The backup vault job's image (services/backup-vault), built from the
+  # repository root the way its Railway service builds it, then run with no
+  # bucket settings (nothing real): it must run as the node user, refuse to
+  # start without its two buckets, and start, query and remove a throwaway
+  # drill cluster with the Postgres binaries it carries.
+  backup-vault-build-and-run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build the vault job image
+        run: |
+          node scripts/ci/mirror-dockerfile.js services/backup-vault/Dockerfile > "$RUNNER_TEMP/Dockerfile.vault"
+          docker build --progress=plain -f "$RUNNER_TEMP/Dockerfile.vault" -t agent402-backup-vault-check:${{ github.sha }} .
+
+      - name: Run it without buckets, then start and stop a drill cluster
+        env:
+          IMAGE: agent402-backup-vault-check:${{ github.sha }}
+        run: |
+          set -eu
+          [ "$(docker run --rm "$IMAGE" id -un)" = "node" ] || { echo "::error::the job does not run as the node user"; exit 1; }
+          if docker run --rm "$IMAGE" > "$RUNNER_TEMP/vault.log" 2>&1; then echo "::error::the job ran without its buckets"; exit 1; fi
+          grep -q "must both be set" "$RUNNER_TEMP/vault.log" || { cat "$RUNNER_TEMP/vault.log"; echo "::error::the job did not name its missing buckets"; exit 1; }
+          docker run --rm "$IMAGE" node --input-type=module -e '
+            const v = await import("/app/scripts/backup-vault.js");
+            const c = await v.startDrillCluster();
+            const { default: pg } = await import("pg");
+            const cl = new pg.Client({ connectionString: c.url });
+            await cl.connect();
+            const r = (await cl.query("SELECT rolsuper, current_user AS u FROM pg_roles WHERE rolname = current_user")).rows[0];
+            await cl.end();
+            c.stop();
+            if (r.rolsuper !== false || r.u !== "drill_restore") { console.error("drill role is not the restricted one"); process.exit(1); }
+            console.log("drill cluster ok");'

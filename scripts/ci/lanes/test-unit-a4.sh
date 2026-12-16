@@ -4,13 +4,15 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (39 scripts, one process each)
+# @step 1: Offline suites (40 scripts, one process each)
 # CLAUDE.md's repository map: every src path or glob it names exists, and every Lightning wire module (the rail, L402, x402 lnbtc, MPP lightning) is named there, pointing to the payments rules (offline)
 t node scripts/test-claude-md-map.js
-# Offsite backup (stub S3 — consistent sqlite snapshots, cache excluded, budget holds visibly, bill guard refuses over-cap, retention prunes date prefixes — offline)
+# Offsite backup (stub S3 — consistent sqlite snapshots, cache excluded, budget holds visibly, bill guard refuses over-cap, no backup deleted (the lifecycle rule keeps the period), the manifest last, the delete probe; offline)
 t node scripts/test-backup.js
 # backup-restore.js gives back every object shape the nightly run writes (offline)
 t node scripts/test-backup-restore.js
+# The backup vault job copies complete nights only reading the backup bucket, never deletes or rewrites a night, refuses a tampered manifest or schema object; the server's unproven word on each vault fault, ok on a current one (offline, stub buckets on port 0)
+t node scripts/test-backup-vault.js
 t node scripts/test-dataset-snapshot.js
 t node scripts/test-dataset-health.js
 t node scripts/test-price-parse.js

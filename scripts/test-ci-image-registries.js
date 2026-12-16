@@ -83,7 +83,7 @@ const ffBuild = ffmpeg && dockerCommands(ffmpeg.text).find((c) => c.verb === "bu
 ok(ffBuild?.stdinDockerfile === true && /printf 'FROM mirror\.gcr\.io\/library\/%s/.test(ffmpeg.text), "the media image's build reads its Dockerfile from stdin, written with the base's digest on the mirror");
 const dbc = workflows.find((w) => w.name.endsWith("/docker-build-check.yml"));
 const dbcBuilds = dbc ? dockerCommands(dbc.text).filter((c) => c.verb === "build") : [];
-ok(dbcBuilds.length === 2 && dbcBuilds.every((c) => c.file && /^\$RUNNER_TEMP\/Dockerfile\./.test(c.file)) && /mirror-dockerfile\.js Dockerfile >/.test(dbc.text) && /mirror-dockerfile\.js services\/lightning-wallet\/Dockerfile >/.test(dbc.text), "the build check builds the main and wallet images from their Dockerfiles moved to the mirror");
+ok(dbcBuilds.length === 3 && dbcBuilds.every((c) => c.file && /^\$RUNNER_TEMP\/Dockerfile\./.test(c.file)) && /mirror-dockerfile\.js Dockerfile >/.test(dbc.text) && /mirror-dockerfile\.js services\/lightning-wallet\/Dockerfile >/.test(dbc.text) && /mirror-dockerfile\.js services\/backup-vault\/Dockerfile >/.test(dbc.text), "the build check builds the main, wallet and backup vault images from their Dockerfiles moved to the mirror");
 
 // ---- each repo Dockerfile CI builds is digest-pinned, and moves to the same digest ----
 for (const f of ["Dockerfile", "Dockerfile.worker", "services/lightning-wallet/Dockerfile"]) {

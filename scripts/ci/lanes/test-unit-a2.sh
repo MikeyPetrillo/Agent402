@@ -332,6 +332,8 @@ t node scripts/test-stats-ack-loss-pg.js
 t node scripts/test-backup-state.js
 t node scripts/test-backup-no-volume-pg.js
 t node scripts/test-backup-stage-concurrent-pg.js
+# The monthly restore drill end to end: a REAL database's night restored into a throwaway cluster the job starts (initdb), each table held to the manifest's row count, a tampered count or schema object fails it, the restore role has no superuser rights
+t node scripts/test-backup-vault-pg.js
 t node scripts/test-state-roundtrip-pg.js
 t node scripts/test-state-migration-verify-pg.js
 t node scripts/test-state-ledger-checksum-pg.js

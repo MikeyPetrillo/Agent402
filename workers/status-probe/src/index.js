@@ -1085,8 +1085,9 @@ While either lasts the money journals stay on each container's local disk (LEDGE
   },
   {
     // The nightly offsite backup (backup on /api/gateway-status,
-    // src/backup.js). held, failed, stale, unencrypted and unconfigured (no
-    // bucket in production with a state database) page; ok clears; off (no
+    // src/backup.js). held, failed, stale, unencrypted, unconfigured (no
+    // bucket in production with a state database) and unproven (the
+    // protected copy or its monthly restore drill is not current) page; ok clears; off (no
     // bucket on a boot that is not production or has no state database) and
     // unknown do neither. Title matches heartbeat.yml's.
     title: "Scheduled check needs review: offsite-backup",
@@ -1099,11 +1100,12 @@ While either lasts the money journals stay on each container's local disk (LEDGE
       const w = BACKUP_BAD.has(b.backup?.status) ? b.backup.status : "unknown";
       return `/api/gateway-status reports backup.status=${w}.
 
-- held: the last run left a state table, or the whole database snapshot, without an offsite copy (older days are kept, not pruned, while this lasts).
+- held: the last run left a state table, or the whole database snapshot, without an offsite copy (no night's manifest is written, so the vault job does not copy it).
 - failed: the last run threw (bucket unreachable, bill guard, unreadable data dir, or a BACKUP_ENCRYPTION_KEY that is set but does not parse).
 - stale: no successful run in 26 h while configured.
 - unencrypted: BACKUP_ENCRYPTION_KEY is unset in production, so objects go up as plain gzip.
 - unconfigured: the BACKUP_S3_* bucket variables are unset in production with a state database, so no backup runs at all. Set them on the service again.
+- unproven: the vault job (scripts/backup-vault.js, its own service) has not written its status object in time, the newest night in the vault is more than two days old, its last restore drill failed, no drill passed in 35 days, the vault could not be read, or the server's vault credential can write. The operator read of /api/gateway-status names which (backup.vault).
 
 Read /__operator/backup.json (lastError, lastHeld, lastHeldState) and the [backup] log line; POST /__operator/backup/run retries. Auto-closes when the word is ok.`;
     },
@@ -1519,7 +1521,7 @@ This observer cannot dispatch the canary itself (it holds an issues-only credent
 ];
 
 const TWEET_QUEUE_BAD = new Set(["halted", "no_credentials", "refused", "held", "lost", "in_doubt"]);
-const BACKUP_BAD = new Set(["held", "failed", "stale", "unencrypted", "unconfigured"]);
+const BACKUP_BAD = new Set(["held", "failed", "stale", "unencrypted", "unconfigured", "unproven"]);
 const REDIS_PERSISTENCE_BAD = new Set(["off", "degraded"]);
 const DB_WORDS = new Set(["ok", "unreachable", "unconfigured", "unknown"]);
 // src/mpp-reconcile.js CATEGORIES: an issue body names only these.

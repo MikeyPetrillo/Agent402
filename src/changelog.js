@@ -120,6 +120,15 @@ const ENTRIES = [
     ],
   },
   {
+    date: "2026-12-16",
+    title: "Backup retention and restore checks",
+    items: [
+      "Operations: The server no longer deletes its own nightly backups: the stated retention period is kept by the storage's own expiry rule, so the server's storage credential has no reason to delete, and the only delete it sends is to a test object of its own that tells the operator whether its credential could delete at all.",
+      "Operations: Each complete night's backup ends with a manifest of every part it stored, with its size, its SHA-256 digest and each database table's row count; a night that did not back up every table gets no manifest.",
+      "Operations: On a server with a backup vault configured, a separate scheduled job, which can only read the backup storage, copies each complete night into a second store the server can only read, never deleting and never rewriting a night it holds; every month it restores the newest night into a throwaway database and checks every table against the manifest's row count. `backup` on /api/gateway-status reads `unproven` while that copy or its restore check is not current.",
+    ],
+  },
+  {
     date: "2026-12-15",
     title: "Search for reading a web page",
     items: [

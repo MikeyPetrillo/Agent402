@@ -604,7 +604,7 @@ import { latest13fFiling, resolveManager as edgarResolveManager } from "./tools/
 import { resolveSpend as resolveExternalSpend, globalUnsettledStatus } from "./external-spend-guard.js";
 import { registerWellKnown, removeWellKnown, getWellKnownShared, listWellKnown } from "./well-known-store.js";
 import { MCP_REGISTRY_AUTH_PATH, registryAuthProof, registryAuthHandler } from "./mcp-registry-auth.js";
-import { backupAlarmStatus, backupPlan, backupStatus, runBackup, startBackupScheduler } from "./backup.js";
+import { backupGatewayStatus, backupPlan, backupStatus, runBackup, startBackupScheduler } from "./backup.js";
 import { createSearchData } from "./search-data.js";
 import { operatorSearchPage } from "./operator-search.js";
 import { datasetStatus, datasetRecorded, runDatasetSnapshot, startDatasetScheduler } from "./dataset-snapshot.js";
@@ -5765,8 +5765,10 @@ app.get("/api/gateway-status", async (req, res) => {
       try { return ledgerDeadLetterStatus({ full, enabled: stateDbEnabled() }); }
       catch { return { status: "unknown" }; }
     })(),
-    // The nightly offsite backup (src/backup.js): off / ok / held / failed / stale. One word.
-    backup: { status: (() => { try { return backupAlarmStatus(); } catch { return "unknown"; } })() },
+    // The nightly offsite backup (src/backup.js): off / ok / held / failed / stale /
+    // unconfigured / unencrypted / unproven / unknown. One word publicly; the
+    // lifecycle reading, the delete probe and the vault's words for the operator.
+    backup: (() => { try { return backupGatewayStatus({ full }); } catch { return { status: "unknown" }; } })(),
     // One word, never a value: whether the private upstream-cost table loaded.
     upstreamCosts: { status: upstreamCostsStatus() },
     // The second signature on kept receipts (src/receipt-post-quantum.js):
