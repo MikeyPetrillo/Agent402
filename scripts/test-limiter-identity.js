@@ -102,7 +102,7 @@ const LIMITERS = {
   "payer-check": { identity: "network", driven: "test-default-payer.js" }, // the payer_check event count (src/payer-checks.js, on the client address)
   "programmatic-pages": { identity: "network", driven: "here" }, "manage-link": { identity: "network", driven: "here" }, "manage-link-email": { identity: "caller-text", driven: "test-monitor-manage-link.js" },
   "manage-fresh": { identity: "network", driven: "here" }, "manage-fresh-sub": { identity: "caller-text", driven: "test-monitor-manage-link.js" },
-  "operator-attempt": { identity: "network", driven: "here" }, "operator-login": { identity: "network", driven: "here" }, "wish-intent": { identity: "network", driven: "here" },
+  "operator-attempt": { identity: "network", driven: "here" }, "operator-attempt-elevated": { identity: "network", driven: "here" }, "operator-login": { identity: "network", driven: "here" }, "wish-intent": { identity: "network", driven: "here" },
   "wish-rerank": { identity: "network", driven: "here" }, "operator-heavy": { identity: "network", driven: "here" }, "operator-ledger": { identity: "network", driven: "here" },
   "prepayment-refusal-writes": { identity: "network", driven: "here" }, "discovery-compute": { identity: "network", driven: "here" }, "decide-feedback": { identity: "network", driven: "here" },
   "route-judge": { identity: "network", driven: "here" }, "wallet-session": { identity: "network", driven: "here" },

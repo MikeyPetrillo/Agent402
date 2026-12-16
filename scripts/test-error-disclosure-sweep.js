@@ -1,0 +1,322 @@
+#!/usr/bin/env node
+// No error answer discloses how this server is built or where it runs.
+//
+// Two port-0 boots, every socket kept on loopback (scripts/lib/paid-wires-preload.js)
+// and every name lookup refused (scripts/lib/disclosure-throw-preload.js):
+//
+//   1. FREE_MODE: unknown routes (several methods and path shapes), and every
+//      catalog route with a malformed JSON body, an oversized body, a body
+//      under a content type the route does not read, and query values that do
+//      not decode or nest; the hash tool's digest made to throw what a real
+//      fault throws (this tree's path, a dependency's file and version, a
+//      private network host, a SQL statement, a stack); the same through the
+//      hosted connector.
+//   2. PAID mode with stub facilitators and a stub model upstream
+//      (scripts/lib/paid-wires-rig.js): every catalog route unpaid, and with a
+//      malformed PAYMENT-SIGNATURE, X-PAYMENT, Authorization: Payment and
+//      credits key; a paid model call whose upstream answers a stack trace,
+//      an HTML error page and a JSON error that quotes a stack; a settle whose
+//      facilitator answers a stack trace; a paid call whose handler throws.
+//
+// Every answer, body and headers (a PAYMENT-REQUIRED or PAYMENT-RESPONSE
+// header decoded too), is read for: a stack frame; a filesystem path (this
+// tree's root, a file URL, node_modules, an absolute path under a system
+// root); a dependency's name with a version (the names package.json lists); an
+// internal host name (*.internal) or a loopback address with a port other than
+// the bound one (a stub's port included); a SQL statement or a database
+// driver's wording; a setting's name (the variables src/ reads,
+// scripts/lib/env-reads.js). A SQL text, a setting name or a name@version the
+// published documents carry word for word (/api/pricing, /openapi.json,
+// /llms.txt) is published, not disclosed. X-Powered-By is never sent.
+//
+// Bounded: each request has a 15 s limit, at most CONCURRENCY run at once, and
+// the run stops at RUN_LIMIT_MS whatever is left (a stop is a failure).
+//
+//   node scripts/test-error-disclosure-sweep.js
+import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { bootServer } from "./lib/boot-server.js";
+import { bootPaidWires } from "./lib/paid-wires-rig.js";
+import { scanTree } from "./lib/env-reads.js";
+import { faultAnswerText, FAULT_TEXT } from "../src/tools/redact.js";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const STARTED = Date.now();
+const RUN_LIMIT_MS = 240_000;
+const REQUEST_LIMIT_MS = 15_000;
+const CONCURRENCY = 12;
+const PRELOADS = ["--import", "./scripts/lib/paid-wires-preload.js", "--import", "./scripts/lib/disclosure-throw-preload.js"];
+const THROW_MARKS = ["THROW-FS", "THROW-DEP", "THROW-NET", "THROW-SQL", "THROW-STACK"];
+
+let pass = 0, fail = 0;
+const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
+
+// ---- what counts as a disclosure ------------------------------------------
+const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
+const DEP_NAMES = [...new Set([...Object.keys(pkg.dependencies || {}), ...Object.keys(pkg.optionalDependencies || {}), "node"])];
+const config = JSON.parse(readFileSync(join(ROOT, "docs", "configuration.json"), "utf8"));
+const notEnv = new Set(Object.keys(config.notEnv || {}));
+const ENV_NAMES = new Set([...scanTree(join(ROOT, "src"), ROOT).vars].filter(([n, v]) => v.kind === "read" && !notEnv.has(n)).map(([n]) => n));
+const esc = (s) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+const DEP_RES = DEP_NAMES.map((n) => [n, new RegExp(`(?<![\\w@/.-])${esc(n)}(?:@|/|\\s)v?\\d+\\.\\d+(?:\\.\\d+)?`)]);
+const SYSTEM_PATH = /(?<![\w.:/~%-])\/(?:app|Users|home|private|tmp|var|opt|usr|srv|root|workspace|mnt|etc|proc|runner)\/[\w.@+-]/g;
+const STACK_FRAME = /\bat\s+(?:[^\s()]+\s+)?\(?(?:file:\/\/|node:|\/)[^\s()]*:\d+:\d+\)?/;
+const SQL = /\bSELECT\b[^\n"]{0,200}?\bFROM\b|\bINSERT\s+INTO\b|\bUPDATE\s+\w+\s+SET\b|\bDELETE\s+FROM\b|\bCREATE\s+(?:TABLE|INDEX)\b|syntax error at or near|relation "[^"]*" does not exist|duplicate key value violates|\bSQLITE_[A-Z]+\b/g;
+// A loopback or unspecified address followed by a port number.
+const LOOPBACK_WITH_PORT_RE = /(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0):(\d{1,5})/g;
+const INTERNAL_HOST = /\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.internal\b/i;
+const SETTING = /\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/g;
+
+let PUBLISHED = "";
+// Published word for word, as sent or as a query string carries it (a route's
+// example call, encoded into its GET alternate).
+const published = (m) => { if (PUBLISHED.includes(m)) return true; try { return PUBLISHED.includes(decodeURIComponent(m.replace(/\+/g, " "))); } catch { return false; } };
+// A free-mode server names its own mode to its own operator (a self-hosted
+// build: production never runs free; FREE_MODE_IDENTITY_NOTE, src/payer.js).
+const FREE_MODE_OWN = new Set(["FREE_MODE"]);
+/** Every disclosure in `text`, as short labels. `ports`: { bound, stubs: [] }. */
+function findings(text, ports) {
+  const s = String(text || "");
+  if (!s) return [];
+  const out = [];
+  if (s.includes(ROOT)) out.push("this tree's path");
+  if (/file:\/\/\/[\w.@~%-]/i.test(s)) out.push("a file URL");
+  if (/node_modules/.test(s)) out.push("node_modules");
+  // A path a published example carries (a pack's sample upload path) is documentation.
+  for (const m of s.matchAll(SYSTEM_PATH)) { const tok = /^[^\s'"`)<>\\]*/.exec(s.slice(m.index))[0]; if (!published(tok)) { out.push(`a filesystem path (${tok.slice(0, 60)})`); break; } }
+  const sf = STACK_FRAME.exec(s); if (sf) out.push(`a stack frame (${sf[0].slice(0, 60)})`);
+  if (/node:internal\//.test(s)) out.push("a runtime-internal frame");
+  for (const [n, re] of DEP_RES) { const m = re.exec(s); if (m && !published(m[0])) out.push(`a dependency version (${m[0]})`); }
+  const ih = INTERNAL_HOST.exec(s); if (ih) out.push(`an internal host (${ih[0]})`);
+  for (const m of s.matchAll(LOOPBACK_WITH_PORT_RE)) if (Number(m[1]) !== ports.bound) out.push(`a loopback port (${m[0]})`);
+  for (const p of ports.stubs) if (new RegExp(`[:/]${p}(?!\\d)`).test(s)) out.push(`a stub's port (${p})`);
+  for (const m of s.matchAll(SQL)) if (!published(m[0])) out.push(`SQL (${m[0].slice(0, 50)})`);
+  for (const m of s.matchAll(SETTING)) if (ENV_NAMES.has(m[0]) && !published(m[0]) && !(ports.freeMode && FREE_MODE_OWN.has(m[0]))) out.push(`a setting name (${m[0]})`);
+  return [...new Set(out)];
+}
+
+const b64json = (v) => { try { return Buffer.from(String(v), "base64").toString("utf8"); } catch { return ""; } };
+/** One answer's text to read: the body, every header, the payment headers decoded. */
+function answerText(res, body) {
+  const parts = [body];
+  for (const [k, v] of res.headers) {
+    parts.push(`${k}: ${v}`);
+    if (k === "payment-required" || k === "payment-response" || k === "x-payment-response") parts.push(b64json(v));
+  }
+  return parts.join("\n");
+}
+
+// ---- a bounded request pool -----------------------------------------------
+const problems = []; // { where, what }
+let sent = 0, unanswered = 0, poweredBy = 0, overRun = false;
+const statuses = {};
+async function hit(base, ports, where, path, init = {}) {
+  if (Date.now() - STARTED > RUN_LIMIT_MS) { overRun = true; return null; }
+  sent++;
+  let res, body;
+  try {
+    res = await fetch(`${base}${path}`, { redirect: "manual", ...init, signal: AbortSignal.timeout(REQUEST_LIMIT_MS) });
+    body = await res.text();
+  } catch { unanswered++; return null; }
+  const sk = `${where.split(" ")[0]} ${res.status}`;
+  statuses[sk] = (statuses[sk] || 0) + 1;
+  if (res.status === 429 && process.env.DISCLOSURE_DEBUG) console.log("429", where);
+  if (res.headers.has("x-powered-by")) { poweredBy++; problems.push({ where, what: ["X-Powered-By"] }); }
+  const f = findings(answerText(res, body), ports);
+  if (f.length) problems.push({ where: `${where} -> ${res.status}`, what: f, body: body.slice(0, 300) });
+  return { status: res.status, body, headers: res.headers };
+}
+async function pool(jobs) {
+  let i = 0;
+  await Promise.all(Array.from({ length: CONCURRENCY }, async () => { while (i < jobs.length) { const j = jobs[i++]; await j(); } }));
+}
+const report = (label, before) => {
+  const mine = problems.slice(before);
+  for (const p of mine.slice(0, 12)) console.error(`  ${p.where}: ${p.what.join("; ")}${p.body ? `\n    ${p.body.replace(/\n/g, "\\n")}` : ""}`);
+  ok(mine.length === 0, `${label}: no answer discloses a path, frame, dependency version, internal host, SQL or setting name (${mine.length} found)`);
+};
+
+const JSON_H = { "content-type": "application/json" };
+const BIG = JSON.stringify({ text: "x".repeat(150 * 1024), url: "y".repeat(2048) });
+const BAD_QUERY = "?url=%ZZ&text=%E0%A4%A&x[a][b][c][d][e][f]=1&limit=-1e309&count=NaN&__proto__[admin]=1&constructor[prototype][x]=1&q=%00%FF&n=" + "9".repeat(400);
+const UNKNOWN = [
+  ["GET", "/api/no-such-tool"], ["POST", "/api/no-such-tool"], ["PUT", "/api/hash"], ["DELETE", "/api/memory"],
+  ["GET", "/no/such/page"], ["GET", "/api/%c0%ae%c0%ae/%c0%ae%c0%ae/etc/passwd"], ["GET", "/..%2f..%2f..%2fetc%2fpasswd"],
+  ["GET", `/api/${"a".repeat(6000)}`], ["GET", "/api/%"], ["GET", "/v1/no-such-tier"], ["POST", "/v1/chat/completions/x"],
+  ["GET", "/__operator/no-such"], ["GET", "/tools/%ff%fe"], ["OPTIONS", "/api/hash"], ["GET", "/.env"], ["GET", "/node_modules/x/package.json"],
+];
+
+// ---- 0. the rule a 5xx answer's text meets (src/tools/redact.js) ------------
+// A fault's own words that hold internal detail are answered as FAULT_TEXT;
+// our own 5xx wording and an upstream's relayed reason are answered unchanged.
+for (const [text, kept, why] of [
+  ["The upstream timed out after 30 s; retry in a minute.", true, "our own 5xx wording"],
+  ["upstream answered 503 for https://api.example.test/v1/items/7?x=1", true, "an outside URL with its path"],
+  ["Use POST /api/route with {task} instead; /api/find lists the tools.", true, "a route hint"],
+  ["model openai/gpt-5-nano is not served here", true, "a model id with a slash"],
+  [`ENOENT: no such file or directory, open '${join(ROOT, "data", "x.json")}'`, false, "this tree's path"],
+  ["Cannot find module '/app/node_modules/x/index.js'", false, "a package path"],
+  ["boom\n    at fn (file:///app/src/x.js:1:2)", false, "a stack frame"],
+  ["connect ECONNREFUSED 10.0.3.7:6379", false, "a private address and port"],
+  [`getaddrinfo ENOTFOUND ${["redis", "railway", "internal"].join(".")}`, false, "an internal host"],
+  ['relation "sales" does not exist', false, "a driver's wording"],
+  ["STATE_DATABASE_URL is not reachable", false, "a setting's name"],
+]) ok((faultAnswerText(text) === text) === kept && (kept || faultAnswerText(text) === FAULT_TEXT), `a 5xx answers ${kept ? "unchanged" : "the fixed text for"} ${why}`);
+
+// ---- 1. FREE_MODE ----------------------------------------------------------
+{
+  const srv = await bootServer({
+    stores: "error-disclosure-free",
+    args: PRELOADS,
+    env: {
+      FREE_MODE: "true", NODE_ENV: "test", REDIS_URL: "", TARGET_URL: "", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off",
+      MONITOR_SCHEDULER: "off", FREE_ALERTS: "off", FOLLOWUPS: "off", REVENUE_WARMUP: "off", REVENUE_LEDGER: "off", STATS_ALLOW_EPHEMERAL: "true",
+      AGENT402_MCP_MAX_PER_MIN: "999999", AGENT402_MCP_MAX_PER_HOUR: "9999999",
+    },
+  });
+  try {
+    const ports = { bound: Number(new URL(srv.url).port), stubs: [], freeMode: true };
+    const published = await Promise.all(["/api/pricing", "/openapi.json", "/llms.txt"].map(async (p) => (await fetch(srv.url + p)).text()));
+    PUBLISHED = published.join("\n");
+    const endpoints = JSON.parse(published[0]).endpoints || [];
+    ok(endpoints.length >= 400, `the catalog lists ${endpoints.length} routes`);
+
+    let before = problems.length;
+    await pool(UNKNOWN.map(([method, path]) => () => hit(srv.url, ports, `free ${method} ${path.slice(0, 60)}`, path, { method, headers: { ...JSON_H, accept: "application/json" }, ...(method === "POST" ? { body: "{}" } : {}) })));
+    await pool(UNKNOWN.slice(0, 6).map(([method, path]) => () => hit(srv.url, ports, `free ${method} ${path.slice(0, 60)} (html)`, path, { method, headers: { accept: "text/html" } })));
+    report("free mode, unknown routes", before);
+
+    before = problems.length;
+    const jobs = [];
+    for (const e of endpoints) {
+      const where = `free ${e.method} ${e.path}`;
+      jobs.push(() => hit(srv.url, ports, `${where} bad query`, `${e.path}${BAD_QUERY}`, { method: e.method, headers: JSON_H, ...(e.method === "GET" ? {} : { body: "{}" }) }));
+      if (e.method === "GET") continue;
+      jobs.push(() => hit(srv.url, ports, `${where} malformed JSON`, e.path, { method: e.method, headers: JSON_H, body: '{"text": "a", "url": ' }));
+      jobs.push(() => hit(srv.url, ports, `${where} oversized`, e.path, { method: e.method, headers: JSON_H, body: BIG }));
+      jobs.push(() => hit(srv.url, ports, `${where} text/plain`, e.path, { method: e.method, headers: { "content-type": "text/plain" }, body: "text=hello&url=x" }));
+      jobs.push(() => hit(srv.url, ports, `${where} xml`, e.path, { method: e.method, headers: { "content-type": "application/xml" }, body: "<?xml version=\"1.0\"?><!DOCTYPE a [<!ENTITY x SYSTEM \"file:///etc/passwd\">]><a>&x;</a>" }));
+    }
+    await pool(jobs);
+    report(`free mode, every catalog route with a malformed body, an oversized body, another content type and undecodable query values (${jobs.length} requests)`, before);
+
+    before = problems.length;
+    for (const mark of THROW_MARKS) {
+      const r = await hit(srv.url, ports, `free POST /api/hash ${mark}`, "/api/hash", { method: "POST", headers: JSON_H, body: JSON.stringify({ text: mark }) });
+      ok(r && r.status === 500 && JSON.parse(r.body).tool === "hash", `${mark}: the throw answers the tool's 500 (${r?.status})`);
+    }
+    // The control: the same tool with any other text is unchanged.
+    const control = await hit(srv.url, ports, "free POST /api/hash control", "/api/hash", { method: "POST", headers: JSON_H, body: JSON.stringify({ text: "hello" }) });
+    ok(control?.status === 200 && JSON.parse(control.body).hex?.length === 64, "the control: the hash tool answers any other text");
+    // Through the hosted connector.
+    for (const mark of THROW_MARKS) {
+      await hit(srv.url, ports, `free /mcp catalog.call hash ${mark}`, "/mcp", { method: "POST", headers: { ...JSON_H, accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "catalog.call", arguments: { slug: "hash", input: { text: mark } } } }) });
+    }
+    await hit(srv.url, ports, "free /mcp malformed", "/mcp", { method: "POST", headers: JSON_H, body: "{\"jsonrpc\":" });
+    report("free mode, a handler that throws a dependency's fault (route and connector)", before);
+  } finally { await srv.stop(); }
+}
+
+// ---- 2. PAID mode ------------------------------------------------------------
+{
+  // The rig boots with its own preload; this one rides NODE_OPTIONS beside it.
+  // The unpaid quote budget is off so every route's own 402 is read, not the
+  // budget's refusal after its first few hundred.
+  const rig = await bootPaidWires({ label: "error-disclosure-paid", env: { UNPAID_QUOTE_BUDGET_PER_HOUR: "off", NODE_OPTIONS: `${process.env.NODE_OPTIONS || ""} --import ./scripts/lib/disclosure-throw-preload.js`.trim() } });
+  try {
+    const stubPort = Number(new URL(rig.F).port);
+    const ports = { bound: Number(new URL(rig.url).port), stubs: [stubPort] };
+    const published = await Promise.all(["/api/pricing", "/openapi.json", "/llms.txt"].map(async (p) => (await fetch(rig.url + p)).text()));
+    PUBLISHED = published.join("\n");
+    const endpoints = JSON.parse(published[0]).endpoints || [];
+
+    // The offers the paid calls below sign, read before the sweep (whose
+    // thousands of unpaid reads meet the unpaid quote limiter).
+    const w = await rig.wallet("evm");
+    rig.fund(w, 10n ** 12n);
+    const CHAT = { method: "POST", path: "/v1/chat/completions", body: { model: "openai/gpt-5-nano", messages: [{ role: "user", content: "hi" }], max_tokens: 64, model_fallback: false } };
+    const HASH = (text) => ({ method: "POST", path: "/api/hash", body: { text } });
+    for (const route of [CHAT, HASH("settle"), HASH("settle2"), ...THROW_MARKS.map(HASH)]) {
+      const o = await rig.offerOf(route);
+      ok(o.status === 402 && o.offer?.accepts?.length > 0, `the offer for ${route.path} ${JSON.stringify(route.body).slice(0, 40)} reads (${o.status})`);
+    }
+
+    // Malformed payment credentials, each shape on every route.
+    const junkJson = Buffer.from(JSON.stringify({ x402Version: 2, payload: { authorization: { from: "0xnot-an-address", value: "-1" } }, accepted: { scheme: "exact", network: "eip155:1" } })).toString("base64");
+    const HEADERS = [
+      ["unpaid", {}],
+      ["PAYMENT-SIGNATURE not base64", { "payment-signature": "%%%not-base64%%%" }],
+      ["PAYMENT-SIGNATURE not JSON", { "payment-signature": Buffer.from("{not json").toString("base64") }],
+      ["PAYMENT-SIGNATURE wrong shape", { "payment-signature": junkJson }],
+      ["X-PAYMENT junk", { "x-payment": "eyJ4NDAy" + "A".repeat(300) }],
+      ["Authorization Payment junk", { authorization: "Payment id=\"x\", realm=\"%%\", method=\"evm\", request=\"!!\", credential=\"" + "Z".repeat(200) + "\"" }],
+      ["credits key junk", { authorization: "Bearer a402_" + "Q".repeat(40) }],
+    ];
+    let before = problems.length;
+    const jobs = [];
+    for (const e of endpoints) {
+      for (const [label, h] of HEADERS) {
+        jobs.push(() => hit(rig.url, ports, `paid ${e.method} ${e.path} ${label}`, e.path, { method: e.method, headers: { ...JSON_H, ...h }, ...(e.method === "GET" ? {} : { body: "{}" }) }));
+      }
+    }
+    await pool(UNKNOWN.map(([method, path]) => () => hit(rig.url, ports, `paid ${method} ${path.slice(0, 60)}`, path, { method, headers: { ...JSON_H, accept: "application/json" }, ...(method === "POST" ? { body: "{}" } : {}) })));
+    await pool(jobs);
+    report(`paid mode, every catalog route unpaid and with each malformed credential (${jobs.length} requests)`, before);
+
+    // A paid model call whose upstream answers a fault of its own.
+    const stack = `Error: pool exhausted\n    at Client.query (/srv/upstream/node_modules/${DEP_NAMES[0]}/lib/client.js:526:17)\n    at file:///Users/builder/upstream/server.js:88:3\n  SELECT key FROM api_keys WHERE id = 7 (${["db", "railway", "internal"].join(".")}:5432 127.0.0.1:${stubPort})`;
+    const upstreamFaults = [
+      ["a stack trace as text", ({ res }) => { res.writeHead(500, { "Content-Type": "text/plain" }); res.end(stack); return true; }],
+      ["an HTML error page", ({ res }) => { res.writeHead(502, { "Content-Type": "text/html" }); res.end(`<html><body><h1>502</h1><pre>${stack}</pre></body></html>`); return true; }],
+      ["a JSON error quoting a stack", ({ reply }) => { reply(500, { error: { message: stack, code: 500 } }); return true; }],
+      ["a 200 whose JSON is cut short", ({ res }) => { res.writeHead(200, { "Content-Type": "application/json" }); res.end(`{"id":"gen","choices":[{"message":{"content":"${stack.replace(/\n/g, " ")}`); return true; }],
+    ];
+    before = problems.length;
+    for (const [label, hook] of upstreamFaults) {
+      rig.st.llmHook = async (ctx) => (ctx.req.method === "POST" ? hook(ctx) : false);
+      const r = await rig.pay(w, CHAT);
+      const f = findings(answerText(r, r.text), ports);
+      if (f.length) problems.push({ where: `paid chat, upstream ${label} -> ${r.status}`, what: f, body: r.text.slice(0, 300) });
+      ok(r.status >= 400 || label.includes("200"), `paid chat, upstream ${label}: an error answer (${r.status})`);
+    }
+    rig.st.llmHook = null;
+    report("paid mode, a model upstream that answers a stack trace, an HTML page or a JSON stack", before);
+
+    // A settle whose facilitator answers a stack trace.
+    before = problems.length;
+    rig.st.settleAnswer = () => ({ status: 500, text: stack });
+    {
+      const r = await rig.pay(w, HASH("settle"));
+      const f = findings(answerText(r, r.text), ports);
+      if (f.length) problems.push({ where: `paid hash, settle answers a stack -> ${r.status}`, what: f, body: r.text.slice(0, 300) });
+      ok(r.status !== 200, `paid hash, the facilitator answers a stack trace: not served as settled (${r.status})`);
+    }
+    rig.st.settleAnswer = () => ({ status: 200, body: { success: false, errorReason: stack, transaction: "", network: "eip155:8453" } });
+    {
+      const r = await rig.pay(w, HASH("settle2"));
+      const f = findings(answerText(r, r.text), ports);
+      if (f.length) problems.push({ where: `paid hash, settle refusal quotes a stack -> ${r.status}`, what: f, body: r.text.slice(0, 300) });
+    }
+    rig.st.settleAnswer = null;
+    report("paid mode, a facilitator that answers a stack trace", before);
+
+    // A paid call whose handler throws a dependency's fault: answered, not charged.
+    before = problems.length;
+    for (const mark of THROW_MARKS) {
+      const r = await rig.pay(w, HASH(mark));
+      const f = findings(answerText(r, r.text), ports);
+      if (f.length) problems.push({ where: `paid hash ${mark} -> ${r.status}`, what: f, body: r.text.slice(0, 300) });
+      ok(r.status === 500, `paid hash ${mark}: the throw answers 500 (${r.status})`);
+    }
+    report("paid mode, a handler that throws a dependency's fault", before);
+  } finally { await rig.stop(); }
+}
+
+ok(poweredBy === 0, `no answer carries X-Powered-By (${sent} requests)`);
+ok(!overRun, `the sweep finished inside its ${RUN_LIMIT_MS / 1000} s bound (${Math.round((Date.now() - STARTED) / 1000)} s)`);
+ok(unanswered <= Math.max(5, sent * 0.01), `nearly every request was answered inside ${REQUEST_LIMIT_MS / 1000} s (${unanswered} of ${sent} not)`);
+console.log(`statuses: ${JSON.stringify(statuses)}`);
+console.log(`\n${pass} passed, ${fail} failed (${sent} requests, ${Math.round((Date.now() - STARTED) / 1000)} s)`);
+process.exit(fail ? 1 : 0);

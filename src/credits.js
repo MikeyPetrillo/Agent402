@@ -566,7 +566,7 @@ function servedWithoutRun(req, res) {
     || streamCapCutTakesNothing(req);
 }
 
-export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLowBalance = null, onReceipt = null, onNewKey = null, onSpendLimit = null, onTaxVerified = null, tagSecret = null, recordSanctions = recordSanctionsEvent, heldRefusalRefs = () => sanctionsEventPaymentRefs({ kind: "blocked-payment", via: HELD_REFUSAL_VIA }), now = () => Date.now(), log = console.log }) {
+export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLowBalance = null, onReceipt = null, onNewKey = null, onRevoked = null, onSpendLimit = null, onTaxVerified = null, tagSecret = null, recordSanctions = recordSanctionsEvent, heldRefusalRefs = () => sanctionsEventPaymentRefs({ kind: "blocked-payment", via: HELD_REFUSAL_VIA }), now = () => Date.now(), log = console.log }) {
   const dir = storeDir || DEFAULT_DIR();
   try { ensurePrivateDir(dir); } catch { /* writes fail loudly below */ }
   const SESSIONS = join(dir, "_sessions.json"); // sessionId -> key hash (claim-once)
@@ -3787,9 +3787,18 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   /** Disable a key presented in full, without spending it. The same answer for
    *  any key, live or not: nothing says whether the key existed. */
   const REVOKED = { status: "received", message: "If this is a live credits key, it is now disabled and cannot be spent. Its unspent balance stays refundable to the payment method that bought it, from the balance page." };
+  // A revoked key ends what was made from it (the connector's grants, through
+  // onRevoked), on every revocation of it, so a hook that failed once is run
+  // again by the next. A hook's failure never changes the answer.
+  const afterRevoke = async (keyId) => {
+    if (!keyId || typeof onRevoked !== "function") return;
+    try { await onRevoked({ keyId }); } catch (e) { log(`[credits] key ${keyId} revoked, its grants were not ended: ${String(e?.message || e).slice(0, 160)}`); }
+  };
   async function revokeByKey(keyString) {
     if (typeof keyString === "string" && KEY_RE.test(keyString)) {
+      let revokedId = null;
       await mutate(hashKey(keyString), (r) => {
+        revokedId = r && r.keyId ? r.keyId : null;
         if (!r) return { result: null };
         // Revocation is its own mark: a freeze with another cause (a refund,
         // a fraud warning) may name the key's state, never undo this.
@@ -3801,6 +3810,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
         log(`[credits] key ${r.keyId} revoked by key`);
         return { rec: r, result: true };
       });
+      await afterRevoke(revokedId);
     }
     return { ...REVOKED };
   }
@@ -3816,6 +3826,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       disableFor(r, "revoked"); note(r, { k: "revoked" });
       return { rec: r, result: true };
     });
+    await afterRevoke(keyId);
     return { status: "revoked", keyId };
   }
   /** The holder's limits on one balance: a most per UTC day and a most per

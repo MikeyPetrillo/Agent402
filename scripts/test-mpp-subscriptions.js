@@ -895,10 +895,11 @@ let liveSubId = null, liveHeader = null, liveToken = null, liveBuyer = null;
 
   let denied = null;
   try { await engine.cancel(sub.subId, "guessed-token"); } catch (e) { denied = e; }
-  ok(denied?.statusCode === 403, "cancel requires the manage token: the subscription id alone is not enough (report links carry ids)");
+  ok(denied?.statusCode === 404, "cancel requires the manage token: the subscription id alone is not enough (report links carry ids)");
   let missing = null;
   try { await engine.cancel("mpp_nope", sub.manageToken); } catch (e) { missing = e; }
   ok(missing?.statusCode === 404, "cancelling an unknown subscription is a 404, not a silent success");
+  ok(denied?.message === missing?.message, "a wrong token on a real subscription is answered as an unknown id, so a cancel never says whether one exists");
 
   advance(PERIOD / 2);
   const canceled = await engine.cancel(sub.subId, sub.manageToken);

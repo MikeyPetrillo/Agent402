@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (40 scripts, one process each)
+# @step 1: Offline suites (41 scripts, one process each)
 # /api/route neutral cross-seller router envelope (per-row shape, include filter, missing-query)
 t node scripts/test-route-envelope.js
 # Tool correctness regressions (20 wrong-answer bugs from the review; boots free-mode, TZ=UTC)
@@ -66,6 +66,8 @@ t node scripts/test-mcp-x402-structured.js
 t node scripts/test-mcp-loopback-cut.js
 # Connector sign-in (OAuth 2.1, MCP_OAUTH=on): a grant's daily cap on the key's own record, frozen and disabled keys refuse; switch off = every route 404 and unauthenticated /mcp byte-identical but for a paid refusal's next-step sentence; PKCE S256 only, exact redirect_uri, state, single-use short-lived codes, refresh rotation with reuse revoking the grant, consent page unframed with CSRF, email code tries and lockout, buy by card, paid calls held and debited from credits, cap and identity-bound and third-party refusals, connected apps list, cap and revoke, limits from the environment (paid boot, Stripe stub, mail sink)
 t node scripts/test-mcp-oauth.js
+# Revocation ends sessions opened before it: a revoked credits key ends its connector grants' access and refresh tokens, a revoked grant ends both, an operator sign-out or token rotation ends older sessions, a wallet sign-out ends that session, each with a live control (port-0 boots - offline)
+t node scripts/test-session-revocation.js
 # The token endpoint's per-app counter cannot be spent by a stranger: junk token requests naming an app's client_id from two other networks leave that app's refresh and code exchange at 200, while guesses from one network stay refused within the per-network bound (paid boot, TRUST_PROXY_HOPS=1, Stripe stub, mail sink, port 0)
 t node scripts/test-mcp-oauth-token-lockout.js
 # Connector sign-in pages as a person and a screen reader meet them: one h1 per step and on the error page, error lines with role=alert tied to their field and in the error color after the cascade, a lockout that disables the code form and offers a new code, Allow before Deny, the balance page linked, no key named (paid boot, Stripe stub, mail sink)
