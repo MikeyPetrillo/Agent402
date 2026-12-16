@@ -60,6 +60,15 @@ commits = [
 ]
 # Matched against each finding's captured secret.
 regexes = [
+  # scripts/test-error-disclosure-sweep.js: a made-up Stripe test key for the
+  # stub Stripe server of a local paid boot. Not a credential; pinned exactly.
+  '''^sk_test_disclosure$''',
+  # scripts/test-sign-in-record.js: a made-up credits key id in a sign-in
+  # event fixture. Not a credential; pinned exactly.
+  '''^abcdef012345$''',
+  # scripts/test-operator-actors.js: a made-up hex value in an actor-token
+  # fixture. Not a credential; pinned exactly.
+  '''^0123456789abcdef$''',
   # scripts/test-onramp-session.js: fake Onramp session tokens the stub
   # upstream returns (no Onramp key exists in the repo or CI). Exact values.
   '''ZWJjMTIzNDU2Nzg5''',
