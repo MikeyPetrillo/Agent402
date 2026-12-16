@@ -33,7 +33,7 @@ import assert from "node:assert/strict";
 import { isDeepStrictEqual } from "node:util";
 import { cpus } from "node:os";
 import { threadCpuMs, baselineMs, bound, gapMeter, offCpuShare, OURS_READING } from "./lib/ours-clock.js";
-import { markInPauses, pauseLog } from "./lib/collector-pauses.js";
+import { markInPauses, markIncrementally, pauseLog } from "./lib/collector-pauses.js";
 
 // Set before the fixture is built: the collector marks in reported pauses only.
 markInPauses();
@@ -134,6 +134,13 @@ ok(isDeepStrictEqual(got.categories, idx.indexedToolCategories("")), "the sliced
   // background): it ends before the window opens, so the window reads this
   // build's work alone, not the tail of a rebuild over the previous rows.
   await idx._indexRowsSettledForTest();
+  // The build is read under the collector's default (incremental and
+  // concurrent marking, as production runs it), the setting this bound was
+  // set and read under on every run before the turn checks held marking to
+  // pauses; the per-row cost judged is the build's as production pays it.
+  // Reported pauses are still taken out. Marking goes back to pauses after
+  // the window, for the turn checks below.
+  markIncrementally();
   const pauses = pauseLog();
   const c0 = threadCpuMs(), idle0 = idleCores(), s0 = idx._serveScreenRunsForTest(), w0 = performance.now();
   storeAll("c"); await settle();
@@ -175,6 +182,7 @@ ok(isDeepStrictEqual(got.categories, idx.indexedToolCategories("")), "the sliced
   if (judged) ok(perRowUs <= ROW.ms * 1000, `the directory build over all-new rows costs at most ${(ROW.ms * 1000).toFixed(0)} us of thread CPU a row (${perRowUs.toFixed(0)} us; ${ROW.note})`);
   else console.log(`# not judged: printed only on macOS (judged on Linux with schedstat, or with READERS_TURNS_JUDGE_ROWS=1); ${share.toFixed(2)} of two cores idle across it`);
 }
+markInPauses(); // back to pauses-only marking for the turn checks below
 // 4. The directory flatten's own share of a turn: each of its slices holds at
 // most FLATTEN_SLICE_MS (4 ms) of thread CPU plus the one step (a row) it was
 // in when the clock ran out, so a query or a reader queued in the same turn
