@@ -11,6 +11,7 @@
 // old code reports how many checks it fails instead of stopping at the first.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { serverSource } from "./lib/server-source.js";
 
 delete process.env.STATE_DATABASE_URL; // leased() runs fn directly without a database
@@ -76,6 +77,32 @@ ok(fn(lag.stallAlarmMsFromEnv) && lag.stallAlarmMsFromEnv("junk") === 5000, "an 
   ok(/STALL_CAUSE=\$\(echo "\$J" \| jq -r '\.stallCause/.test(step) && /gc\) CULPRIT_NOTE="\$\{CULPRIT_NOTE\} The long stalls were mostly garbage collection\."/.test(step), "the heartbeat issue says when the long stalls were mostly garbage collection");
   ok(/mixed\) CULPRIT_NOTE="\$\{CULPRIT_NOTE\} Some of the long stalls were mostly garbage collection\."/.test(step), "...and when some of them were");
   ok(/gc-marking\) CULPRIT_NOTE="\$\{CULPRIT_NOTE\} [^"]*marking[^"]*"/.test(step), "...and when the stalls fell while a collection was marking");
+  // The jobs, turns and per-cause counts of the counted stalls get a log line
+  // of their own: the culprit list takes eight names, and an hour of route
+  // keys crowded the jobs off it, so a "mixed" page named nothing to fix.
+  ok(/stallCauses: counted\.causes/.test(srv.slice(at, srv.indexOf("\n}\n", at))), "serving-health.json carries how many counted stalls each cause word took");
+  const jqOf = (name) => (step.match(new RegExp(`${name}=\\$\\(echo "\\$J" \\| jq -r '([^']*)'`)) || [])[1];
+  const progs = { CULPRITS: jqOf("CULPRITS"), STALL_JOBS: jqOf("STALL_JOBS"), STALL_TURNS: jqOf("STALL_TURNS"), STALL_CAUSES: jqOf("STALL_CAUSES") };
+  ok(Object.values(progs).every(Boolean), "the step reads the culprits, jobs, turns and causes, each with its own jq");
+  ok(/echo "stall jobs: \$\{STALL_JOBS:-none named\} turns: \$\{STALL_TURNS:-none named\} causes: \$\{STALL_CAUSES:-none\}"/.test(step), "the step logs the jobs, turns and causes on their own line");
+  const sample = {
+    stallCulprits: { routes: Array.from({ length: 10 }, (_, i) => `GET /api/r${i}`), jobs: ["x402-index-crawl", "board-refresh$(id)"], turns: ["index-listings-rows"] },
+    stallCauses: { gc: 3, code: 2, "gc-marking": 1 },
+  };
+  const run = (prog) => {
+    const r = spawnSync("jq", ["-r", prog], { input: JSON.stringify(sample), encoding: "utf8" });
+    return r.status === 0 ? r.stdout.trim() : `jq failed (${r.error?.code || r.status})`;
+  };
+  if (Object.values(progs).every(Boolean)) {
+    const culprits = run(progs.CULPRITS);
+    ok(/^GET \/api\/r0/.test(culprits) && !/x402-index-crawl/.test(culprits), `control: ten route keys fill the culprit list and leave the jobs off it (${culprits.slice(0, 80)})`);
+    const jobs = run(progs.STALL_JOBS);
+    ok(jobs === "x402-index-crawl, board-refresh(id)", `the jobs line names every job, with a shell character taken out (${jobs})`);
+    ok(run(progs.STALL_TURNS) === "index-listings-rows", "the turns line names the named turns");
+    ok(run(progs.STALL_CAUSES) === "gc=3 code=2 gc-marking=1", `the causes line counts the stalls per cause word (${run(progs.STALL_CAUSES)})`);
+    const empty = spawnSync("jq", ["-r", progs.STALL_JOBS], { input: "{}", encoding: "utf8" });
+    ok(empty.status === 0 && empty.stdout.trim() === "", "an answer without culprits reads as no jobs, not an error");
+  }
 }
 
 // --- every counted stall is read for names and cause, not only the long ones ------
