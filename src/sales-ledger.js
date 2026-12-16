@@ -59,12 +59,13 @@ import { retryingLoad } from "./store-retry.js";
 import { registerMemoryStore, registerSqliteStore } from "./memory-stores.js";
 import { cleanSalePath, salePathGroup } from "./sale-path.js";
 import { cleanSaleSource } from "./sale-source.js";
+import { cleanBuyerOrigin, BUYER_ORIGIN_UNRECORDED } from "./buyer-origin.js";
 import { cleanBuyerCountry, cleanBuyerRegion } from "./buyer-location.js";
 import { ARRIVALS, arrivalOfSale } from "./funnel.js";
 import { enableWal } from "./sqlite-wal.js";
 import { isOneSaleSettlement, oneSaleScopeSql, repeatRowsSql } from "./sale-repeats.js";
 import { x402SalesSql } from "./payer-origin.js";
-import { buildSourceBreakdown, PACK_RAIL, MPP_WIRES } from "./revenue-sources.js";
+import { buildSourceBreakdown, PACK_RAIL, MPP_WIRES, saleSourceOf } from "./revenue-sources.js";
 import { NON_DOLLAR_ASSET_META } from "./non-dollar-assets.js";
 import { isOwnCreditsKey, isOwnCardEmail, ownCreditsKeyIds } from "./own-sales.js";
 import { partialFields } from "./partial-answer.js";
@@ -238,6 +239,13 @@ for (const h of [db, fileDb]) if (h) { try { h.exec("ALTER TABLE sales ADD COLUM
 // passed there is stored NULL; this column is how the operator's tax reports
 // find the key's billing address and VAT status. No public reader selects it.
 for (const h of [db, fileDb]) if (h) { try { h.exec("ALTER TABLE sales ADD COLUMN credits_key TEXT"); } catch { /* exists */ } }
+// Additive column: where the paying buyer came from (src/buyer-origin.js), a
+// short label from the private setting BUYER_ORIGIN_SOURCES or "direct",
+// stored on a wallet (usdc rail) or credits sale while sources are loaded.
+// NULL on rows recorded before it, while the setting is unset or refused, and
+// on every other rail. Never a header, an address or an IP; read only by the
+// operator's count of sales per origin (/__operator/sales-by-origin.json).
+for (const h of [db, fileDb]) if (h) { try { h.exec("ALTER TABLE sales ADD COLUMN buyer_origin TEXT"); } catch { /* exists */ } }
 /** A credits key id safe to store (12 lower-case hex), else null. */
 export const cleanCreditsKey = (v) => (typeof v === "string" && /^[0-9a-f]{12}$/.test(v) ? v : null);
 // Additive columns: what came back of a card charge (rails card and
@@ -310,7 +318,7 @@ const IMPORT_NAME = basename(DB_PATH);
 // in-memory mirror and the write-through file only in database mode, so file
 // mode's file is untouched.
 if (USE_PG) for (const h of [db, fileDb]) if (h) { try { h.exec("ALTER TABLE sales ADD COLUMN sale_uid TEXT"); } catch { /* exists */ } }
-const SALE_COLS = ["id", "ts", "slug", "price_usd", "rail", "network", "payer", "tx", "internal", "wire", "quote_usd", "response_sha256", "attest_uid", "attest_tx", "via", "run_key", "source", "asset", "token_amount", "buyer_country", "buyer_region", "tax_status", "credits_key", "refunded_usd", "disputed", ...(USE_PG ? ["sale_uid"] : [])];
+const SALE_COLS = ["id", "ts", "slug", "price_usd", "rail", "network", "payer", "tx", "internal", "wire", "quote_usd", "response_sha256", "attest_uid", "attest_tx", "via", "run_key", "source", "asset", "token_amount", "buyer_country", "buyer_region", "tax_status", "credits_key", "refunded_usd", "disputed", "buyer_origin", ...(USE_PG ? ["sale_uid"] : [])];
 const FEEDBACK_COLS = ["tx", "sale_id", "slug", "payer", "verdict", "reason", "ts"];
 const PG_DDL = () => `
   CREATE TABLE IF NOT EXISTS ${T("sales")} (
@@ -345,6 +353,7 @@ const PG_DDL = () => `
   ALTER TABLE ${T("sales")} ADD COLUMN IF NOT EXISTS credits_key TEXT;
   ALTER TABLE ${T("sales")} ADD COLUMN IF NOT EXISTS refunded_usd DOUBLE PRECISION;
   ALTER TABLE ${T("sales")} ADD COLUMN IF NOT EXISTS disputed INTEGER;
+  ALTER TABLE ${T("sales")} ADD COLUMN IF NOT EXISTS buyer_origin TEXT;
   CREATE TABLE IF NOT EXISTS ${T("sale_feedback")} (
     tx          TEXT PRIMARY KEY,
     sale_id     BIGINT NOT NULL,
@@ -379,6 +388,7 @@ const saleRowOf = (r) => cleanRow({
   credits_key: cleanCreditsKey(r.credits_key ?? null),
   refunded_usd: num(r.refunded_usd),
   disputed: r.disputed == null ? null : (Number(r.disputed) ? 1 : 0),
+  buyer_origin: cleanBuyerOrigin(r.buyer_origin ?? null),
   ...(USE_PG ? { sale_uid: r.sale_uid ?? null } : {}),
 });
 const feedbackRowOf = (r) => cleanRow({ tx: r.tx, sale_id: Number(r.sale_id), slug: r.slug, payer: r.payer, verdict: r.verdict, reason: r.reason ?? null, ts: Number(r.ts) });
@@ -417,7 +427,8 @@ const SALE_INS_TYPES = ["bigint", "text", "double precision", "text", "text", "t
  *  and its source as a fifteenth (the same), and its asset and token amount
  *  as the sixteenth and seventeenth (the same), and the buyer's country and
  *  region as the eighteenth and nineteenth (the same), and its tax status as
- *  the twentieth and its credits key as the twenty-first (the same). */
+ *  the twentieth and its credits key as the twenty-first (the same), and its
+ *  buyer origin as the twenty-second (the same). */
 const uidOf = (vals) => (Array.isArray(vals) && typeof vals[11] === "string" && vals[11] ? vals[11] : null);
 /** INSERT a sale unless the same sale is already there. With a sale_uid that
  *  is the identity (the live write and the replay of one sale share it, two
@@ -428,8 +439,8 @@ const uidOf = (vals) => (Array.isArray(vals) && typeof vals[11] === "string" && 
 /** False for a sale whose settlement can hold one sale only (src/sale-repeats.js) and already holds one. */
 const PG_NOT_BOOKED = () => `NOT (${oneSaleScopeSql().replace(/\brail\b/g, "$4::text").replace(/\bnetwork\b/g, "$5::text").replace(/\btx\b/g, "$7::text")}
     AND EXISTS (SELECT 1 FROM ${T("sales")} f WHERE f.tx = $7::text AND ${oneSaleScopeSql("f")}))`;
-const INSERT_SALE_BY_UID = () => `INSERT INTO ${T("sales")} (${SALE_INS_COLS.join(", ")}, sale_uid, via, run_key, source, asset, token_amount, buyer_country, buyer_region, tax_status, credits_key)
-  SELECT ${SALE_INS_COLS.map((_, i) => `$${i + 1}::${SALE_INS_TYPES[i]}`).join(", ")}, $12::text, $13::text, $14::text, $15::text, $16::text, $17::text, $18::text, $19::text, $20::text, $21::text
+const INSERT_SALE_BY_UID = () => `INSERT INTO ${T("sales")} (${SALE_INS_COLS.join(", ")}, sale_uid, via, run_key, source, asset, token_amount, buyer_country, buyer_region, tax_status, credits_key, buyer_origin)
+  SELECT ${SALE_INS_COLS.map((_, i) => `$${i + 1}::${SALE_INS_TYPES[i]}`).join(", ")}, $12::text, $13::text, $14::text, $15::text, $16::text, $17::text, $18::text, $19::text, $20::text, $21::text, $22::text
   WHERE ${PG_NOT_BOOKED()}
   ON CONFLICT (sale_uid) DO NOTHING RETURNING *`;
 const INSERT_SALE_IF_ABSENT_ROW = () => `INSERT INTO ${T("sales")} (${SALE_INS_COLS.join(", ")})
@@ -440,7 +451,7 @@ const INSERT_SALE_IF_ABSENT_ROW = () => `INSERT INTO ${T("sales")} (${SALE_INS_C
   RETURNING *`;
 /** Insert-if-absent for one queued sale; resolves the row when this call inserted it. */
 async function insertSaleIfAbsent(vals) {
-  if (uidOf(vals)) return (await stateQuery(INSERT_SALE_BY_UID(), [...vals.slice(0, 12), cleanSalePath(vals[12]), cleanRunKey(vals[13]), cleanSaleSource(vals[14]), cleanSaleAsset(vals[15] ?? null), cleanTokenAmount(vals[16] ?? null), cleanBuyerCountry(vals[17] ?? null), cleanBuyerRegion(vals[18] ?? null), cleanTaxStatus(vals[19] ?? null), cleanCreditsKey(vals[20] ?? null)])).rows[0] || null;
+  if (uidOf(vals)) return (await stateQuery(INSERT_SALE_BY_UID(), [...vals.slice(0, 12), cleanSalePath(vals[12]), cleanRunKey(vals[13]), cleanSaleSource(vals[14]), cleanSaleAsset(vals[15] ?? null), cleanTokenAmount(vals[16] ?? null), cleanBuyerCountry(vals[17] ?? null), cleanBuyerRegion(vals[18] ?? null), cleanTaxStatus(vals[19] ?? null), cleanCreditsKey(vals[20] ?? null), cleanBuyerOrigin(vals[21] ?? null)])).rows[0] || null;
   return (await stateQuery(INSERT_SALE_IF_ABSENT_ROW(), vals.slice(0, 11))).rows[0] || null;
 }
 const FEEDBACK_IF_NEWER = () => `INSERT INTO ${T("sale_feedback")} (tx, sale_id, slug, payer, verdict, reason, ts) VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -663,7 +674,7 @@ export function salesDeadLetterState() {
 export async function _salesDeadLetterEntries() { return deadLetter ? deadLetter.entries() : []; }
 
 const insertSale = db.prepare(
-  "INSERT INTO sales (ts, slug, price_usd, rail, network, payer, tx, internal, wire, quote_usd, response_sha256, via, run_key, source, asset, token_amount, buyer_country, buyer_region, tax_status, credits_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+  "INSERT INTO sales (ts, slug, price_usd, rail, network, payer, tx, internal, wire, quote_usd, response_sha256, via, run_key, source, asset, token_amount, buyer_country, buyer_region, tax_status, credits_key, buyer_origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 );
 
 /** Settle tx hash/signature out of the base64 PAYMENT-RESPONSE receipt. */
@@ -694,7 +705,7 @@ function isOwnCardSideSale({ rail, creditsKey, buyerEmail }) {
  * when the write failed), queued behind earlier writes so rows land in call
  * order; the serving path does not wait on it.
  */
-export function recordSale({ slug, priceUsd, rail, network, payer, tx, synthetic, wire, quoteUsd, responseSha256, via, runKey = null, source = null, asset = null, tokenAmount = null, buyerCountry = null, buyerRegion = null, taxStatus = null, creditsKey = null, buyerEmail = null }) {
+export function recordSale({ slug, priceUsd, rail, network, payer, tx, synthetic, wire, quoteUsd, responseSha256, via, runKey = null, source = null, asset = null, tokenAmount = null, buyerCountry = null, buyerRegion = null, taxStatus = null, creditsKey = null, buyerEmail = null, buyerOrigin = null }) {
   try {
     const p = normalizePayerAddress(payer); // lowercases EVM only — base58/Stellar stay case-exact
     const internal = Boolean(synthetic) || rail === "heartbeat" || (p !== null && BURNERS.has(p)) || isOwnCardSideSale({ rail, creditsKey, buyerEmail });
@@ -716,7 +727,7 @@ export function recordSale({ slug, priceUsd, rail, network, payer, tx, synthetic
       // The sale's own id, and the sale on local disk BEFORE it is queued: a
       // crash, a kill or a database that hangs through the shutdown flush
       // leaves it there, and the replay lands it once (by this id).
-      const pgVals = [...vals, randomUUID(), cleanSalePath(via), cleanRunKey(runKey), cleanSaleSource(source), cleanSaleAsset(asset), cleanTokenAmount(tokenAmount), cleanBuyerCountry(buyerCountry), cleanBuyerRegion(buyerRegion), cleanTaxStatus(taxStatus), cleanCreditsKey(creditsKey)];
+      const pgVals = [...vals, randomUUID(), cleanSalePath(via), cleanRunKey(runKey), cleanSaleSource(source), cleanSaleAsset(asset), cleanTokenAmount(tokenAmount), cleanBuyerCountry(buyerCountry), cleanBuyerRegion(buyerRegion), cleanTaxStatus(taxStatus), cleanCreditsKey(creditsKey), cleanBuyerOrigin(buyerOrigin)];
       return trackQueuedSale(pgVals[6], writer.write("record-sale", async () => {
         let row = await insertSaleIfAbsent(pgVals);
         // No row: this sale is already there (an earlier attempt whose reply was lost).
@@ -728,7 +739,7 @@ export function recordSale({ slug, priceUsd, rail, network, payer, tx, synthetic
       }, { kind: "sale", payload: pgVals, onError: false }));
     }
     if (isOneSaleSettlement({ rail: vals[3], network: vals[4], tx: vals[6] }) && qSettlementBooked.get(vals[6])) { refuseRepeatSale(vals[1], vals[4]); return undefined; }
-    insertSale.run(...vals, cleanSalePath(via), cleanRunKey(runKey), cleanSaleSource(source), cleanSaleAsset(asset), cleanTokenAmount(tokenAmount), cleanBuyerCountry(buyerCountry), cleanBuyerRegion(buyerRegion), cleanTaxStatus(taxStatus), cleanCreditsKey(creditsKey));
+    insertSale.run(...vals, cleanSalePath(via), cleanRunKey(runKey), cleanSaleSource(source), cleanSaleAsset(asset), cleanTokenAmount(tokenAmount), cleanBuyerCountry(buyerCountry), cleanBuyerRegion(buyerRegion), cleanTaxStatus(taxStatus), cleanCreditsKey(creditsKey), cleanBuyerOrigin(buyerOrigin));
   } catch { /* never break serving for accounting */ }
   return USE_PG ? Promise.resolve(false) : undefined;
 }
@@ -3700,6 +3711,72 @@ function* topPayersSteps({ days = 30, limit = 20, now = Date.now() } = {}) {
 export function operatorSalesByWalletAsync({ payer = null, days = 30, limit = 20, now = Date.now() } = {}) {
   return runStepsAsync(payer ? salesByWalletSteps({ payer, days, now }) : topPayersSteps({ days, limit, now }));
 }
+
+// ---- operator sales per buyer origin (/__operator/sales-by-origin.json)
+// Outside sales (internal = 0), each row once, per origin. A sale on a channel
+// the ledger already tells apart needs no header: the revenue sources' own
+// rule (src/revenue-sources.js saleSourceOf) names it "marketplace" (the
+// referral and marketplace rails) or "aws" (the AWS Marketplace rail), and
+// the path column names a hosted connector sale "connector", on every row
+// whatever its age (the path column predates this one). A direct-route sale (usdc and credits) reads its
+// stored label (src/buyer-origin.js); a NULL label (rows before the column, or
+// booked while no sources were loaded) reads "unrecorded". Card sales keep
+// their own source count (cardSalesBySource) and are not read here. Per label: sales, distinct paying
+// wallets, revenue at what the buyer paid, and new wallets (no outside sale on
+// any counted rail before the window). Counts and totals only, no address.
+// The window walk is a page of row ids at a time (windowPages); the new-wallet
+// check is one (payer, ts) index read per wallet, yielding every
+// FUNNEL_RETURNING_STEP wallets.
+export const ORIGIN_RAILS = Object.freeze(["usdc", "credits"]);
+const CHANNEL_ORIGINS = Object.freeze(["marketplace", "aws", "connector"]);
+// The paths the hosted connector books a sale under (src/sale-path.js): its
+// paid loopback replay ("mcp": every connector call paid by wallet or credits,
+// the directory connector and its jobs among them) and its x402 transport.
+const CONNECTOR_PATHS = new Set(["mcp", "x402-mcp"]);
+/** The origin a sales row counts under, first that applies: "marketplace" or
+ *  "aws" from its rail, "connector" from its stored path, else (a direct
+ *  route) its stored label or "unrecorded"; null for a row not counted here. */
+export function originOfSaleRow({ rail, network, wire, asset, via, origin } = {}) {
+  const src = saleSourceOf({ rail, network, wire, asset })?.source;
+  if (src === "marketplace" || src === "aws") return src;
+  if (!ORIGIN_RAILS.includes(String(rail || ""))) return null;
+  if (CONNECTOR_PATHS.has(salePathGroup(via))) return "connector";
+  return cleanBuyerOrigin(origin) || BUYER_ORIGIN_UNRECORDED;
+}
+const qOriginPage = db.prepare(`
+  SELECT rail, network, wire, asset, via, buyer_origin AS origin, payer, COUNT(*) AS n, SUM(CAST(ROUND(${SALE_AMOUNT_SQL} * ${NANO_PER_USD}) AS INTEGER)) AS nano
+  ${WINDOW_PAGE} AND internal = 0 AND rail IN ${COUNTED_RAILS_SQL} AND rail NOT IN ('card') GROUP BY rail, network, wire, asset, via, buyer_origin, payer`);
+function* salesByOriginSteps({ days = 30, now = Date.now() } = {}) {
+  const w = operatorSalesWindow({ days, now });
+  const acc = new Map(); // label -> { n, nano, payers:Set, noPayer }
+  yield* windowPages(w.since, (a, b) => {
+    for (const r of qOriginPage.all(a, b, w.since)) {
+      const label = originOfSaleRow(r);
+      if (!label) continue;
+      const e = acc.get(label) || { n: 0, nano: 0, payers: new Set(), noPayer: 0 };
+      e.n += Number(r.n) || 0; e.nano += Number(r.nano) || 0;
+      if (r.payer) e.payers.add(r.payer); else e.noPayer += Number(r.n) || 0;
+      acc.set(label, e);
+    }
+  });
+  const isNew = new Map(); // payer -> bool, read once whatever label it bought under
+  let read = 0;
+  for (const e of acc.values()) for (const p of e.payers) {
+    if (isNew.has(p)) continue;
+    isNew.set(p, w.since <= 0 ? true : !qPaidBefore.get(p, w.since));
+    if (++read % FUNNEL_RETURNING_STEP === 0) yield;
+  }
+  const origins = [...acc].map(([origin, e]) => ({
+    origin, sales: e.n, payers: e.payers.size, newPayers: [...e.payers].filter((p) => isNew.get(p)).length,
+    revenueUsd: nanoToUsd4(e.nano), ...(e.noPayer ? { salesWithoutPayer: e.noPayer } : {}),
+  })).sort((x, y) => y.sales - x.sales || y.revenueUsd - x.revenueUsd || (x.origin < y.origin ? -1 : 1));
+  const all = new Set(); for (const e of acc.values()) for (const p of e.payers) all.add(p);
+  const sales = origins.reduce((t, o) => t + o.sales, 0);
+  const nano = [...acc.values()].reduce((t, e) => t + e.nano, 0);
+  return { days: w.days, from: w.from, to: w.to, channels: [...CHANNEL_ORIGINS], sales, payers: all.size, newPayers: [...all].filter((p) => isNew.get(p)).length, revenueUsd: nanoToUsd4(nano), origins };
+}
+/** Outside sales per buyer origin over the window (operator only); yields between pages. */
+export function operatorSalesByOriginAsync({ days = 30, now = Date.now() } = {}) { return runStepsAsync(salesByOriginSteps({ days, now })); }
 
 // ---- operator sales range (/__operator/sales-range.json)
 // Itemized rows for a window of at most OPERATOR_RANGE_MAX_DAYS, in ts order,

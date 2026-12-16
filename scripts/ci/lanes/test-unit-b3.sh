@@ -36,7 +36,7 @@ t node scripts/test-explainer-page-words.js
 # Every tool category is a CATEGORIES key (breadcrumb + category page), decide included (offline + booted)
 TARGET_URL=http://localhost:3000 t node scripts/test-tool-categories.js
 
-# @step 2: Offline suites (53 scripts, one process each)
+# @step 2: Offline suites (54 scripts, one process each)
 # Static page renders smoke (every HTML surface returns 200 with the right page-specific title)
 t node scripts/test-static-pages.js
 # Rendered prose and the wiki: no spaced hyphen as a dash, no bare ampersand, routes and setting names set as code (boots FREE_MODE)
@@ -101,6 +101,8 @@ t node scripts/test-operator-passkeys.js
 # Paid router call report: outcomes, totals per outcome and seller, ours vs outside, no payer whole, operator only (seeded, then booted)
 t node scripts/test-router-calls.js
 t node scripts/test-operator-sales-views.js
+# Buyer origin: the private setting checked strictly, Referer, Origin and User-Agent matched to a label only, marketplace and AWS sales read from the rail, the operator count per origin (offline, then paid port-0 boots)
+t node scripts/test-buyer-origin.js
 # Operator sales range: rows with tx for at most 31 days, cursor paging, payer case rules, groups by count and sum, every parameter checked, bounded walk, reads only (seeded, then booted)
 t node scripts/test-operator-sales-range.js
 # No repository, build, state or backup file is served, and no error answer carries a stack (boots a FREE_MODE server)

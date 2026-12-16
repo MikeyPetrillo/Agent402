@@ -877,6 +877,11 @@ holding a line break answers 404, and the value is never logged.
 `FUNDING_WATCH_ADDRESSES` (Railway; unset = off; `src/funding-watch.js`) adds wallets the server does not
 spend from (the scheduled paid checks' wallets) to that runway, read by public address only: a comma list
 of `label:chain:address:lineUsd` (chain `base` or `tempo`). No key for a watched wallet is ever set on the server.
+`BUYER_ORIGIN_SOURCES` (Railway; unset = off; `src/buyer-origin.js`) is a JSON array of at most 20
+`{label, hosts, userAgents}`: a paid usdc or credits sale whose Referer or Origin host or User-Agent matches keeps
+only that label (else `direct`) in the ledger's `buyer_origin` column, counted per origin on
+`/__operator/sales-by-origin.json` beside `marketplace`, `aws` and `connector`, which are read from the row itself.
+Labels and hosts live only in the variable; a malformed value is refused at boot and nothing is kept.
 `ANSWER_PRICE_FLOOR_USD` (unset = the list price; `src/tools/search.js`) is the web answer route's price floor,
 read at boot: a floor above the list price raises the catalog price to it (then regenerate the pack prices,
 `scripts/pack-prices.js`, for packs that call it); unset, at or under the list price, or malformed, the list

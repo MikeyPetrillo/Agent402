@@ -149,6 +149,14 @@ const ENTRIES = [
     ],
   },
   {
+    date: "2026-12-16",
+    title: "Buyer origin count",
+    items: [
+      "Operations: A paid call's sale can keep one short label for where its buyer came from, matched from the request's Referer, Origin or User-Agent against a list the operator sets (`BUYER_ORIGIN_SOURCES`); only the label is kept, never the header, and only the operator reads the count of sales per label. Unset, nothing is read or kept.",
+      "Privacy: /privacy says that a sale paid from a wallet or with credits can keep that short name, never the header itself.",
+    ],
+  },
+  {
     date: "2026-12-15",
     title: "Search for reading a web page",
     items: [

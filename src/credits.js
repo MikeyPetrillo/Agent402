@@ -66,6 +66,7 @@ import { retryingLoad } from "./store-retry.js";
 import { updateJsonIndex, withFileLockSync } from "./file-index-lock.js";
 import { runGoogleCloudOnly } from "./google-cloud-only.js";
 import { salePathOf } from "./sale-path.js";
+import { buyerOriginOf } from "./buyer-origin.js";
 import { cleanSaleSource } from "./sale-source.js";
 import { creditListedForReport, forgetUnclaimedReportWord, creditActivityAt } from "./refund-dormancy.js";
 import { creditCentsOf, paidShareOf, cashValueMicroOf } from "./credits-paid-share.js";
@@ -818,12 +819,12 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
         if (!rec || !(rec.heldMicro > 0)) return { result: null };
         const holds = { ...(rec.holds || {}) };
         let back = 0, leaving = 0, n = 0;
-        const spends = []; // settling holds: [id, held, taken, slug, via, run key]
+        const spends = []; // settling holds: [id, held, taken, slug, via, run key, buyer origin]
         for (const [id, h] of Object.entries(holds)) {
           if (liveHolds.has(id) || !(Number(h?.at) < cut)) continue;
           const held = Number(h.m) || 0;
           leaving += held;
-          if (h.s) { const taken = Math.max(0, Math.min(held, Number(h.s.m) || 0)); spends.push([id, held, taken, h.s.slug ?? null, h.s.via ?? null, h.r ?? null]); back += held - taken; grantHoldDone(rec, h, held, taken); }
+          if (h.s) { const taken = Math.max(0, Math.min(held, Number(h.s.m) || 0)); spends.push([id, held, taken, h.s.slug ?? null, h.s.via ?? null, h.r ?? null, h.s.o ?? null]); back += held - taken; grantHoldDone(rec, h, held, taken); }
           else { back += held; n++; grantHoldDone(rec, h, held, 0); }
           delete holds[id];
         }
@@ -847,7 +848,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
         }
         const keyId = rec.keyId;
         const billing = rec.billing || null;
-        return { rec, result: { n, back, s: spends.length, spent, keyId }, after: () => { for (const [, , , slug, via, r, parts] of spends) for (const [m, taxStatus] of parts || []) bookDebit(rec, { slug, priceUsd: microToUsd(bookedMicroOf(rec, m)), keyId, via, billing, taxStatus, ...(r ? { runKey: r } : {}) }); low?.(); } };
+        return { rec, result: { n, back, s: spends.length, spent, keyId }, after: () => { for (const [, , , slug, via, r, o, parts] of spends) for (const [m, taxStatus] of parts || []) bookDebit(rec, { slug, priceUsd: microToUsd(bookedMicroOf(rec, m)), keyId, via, buyerOrigin: o, billing, taxStatus, ...(r ? { runKey: r } : {}) }); low?.(); } };
       });
       if (out?.n) { released += out.n; micro += out.back; log(`[credits] released ${out.n} abandoned hold(s) on key ${out.keyId} ($${microToUsd(out.back)}): no settle or release landed within ${Math.round(age / 1000)} s`); }
       if (out?.s) { settled += out.s; settledMicro += out.spent; log(`[credits] debited ${out.s} settling hold(s) on key ${out.keyId} ($${microToUsd(out.spent)}): their calls answered 200 and no settle landed within ${Math.round(age / 1000)} s`); }
@@ -2017,7 +2018,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // The job run a hold belongs to (`r`, kept through the settle and the sweep):
   // its sale names it, and endRun finds it after a restart.
   const runOf = (h) => (h?.r ? { runKey: h.r } : {});
-  function settleOn(rec, heldMicro, slug, chargeUsd, holdId = null, via = null, debitId = null) {
+  function settleOn(rec, heldMicro, slug, chargeUsd, holdId = null, via = null, debitId = null, buyerOrigin = null) {
     if (!rec) return { result: null };
     // A retried settle whose first attempt landed (its reply was lost): the
     // row already says what that settle took. Nothing moves again, and the
@@ -2026,7 +2027,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     // A hold the sweep debited (`booked`) already booked its sale.
     if (prior) {
       const taken = Number(prior.m) || 0;
-      return { result: { balanceUsd: microToUsd(rec.balanceMicro), chargedUsd: microToUsd(taken), chargedMicro: taken, heldUsd: microToUsd(Number(prior.h) || taken), returnedUsd: microToUsd(Math.max(0, (Number(prior.h) || taken) - taken)) }, ...(prior.booked ? {} : { after: () => { for (const [m, taxStatus] of debitParts(rec, taken, prior.t != null ? Number(prior.t) || 0 : rec.taxedMicro == null && rec.taxAtSale === true ? taken : 0)) bookDebit(rec, { slug, priceUsd: microToUsd(bookedMicroOf(rec, m)), keyId: rec.keyId, via, billing: rec.billing || null, taxStatus, calls: rec.calls, ...runOf(prior) }); } }) };
+      return { result: { balanceUsd: microToUsd(rec.balanceMicro), chargedUsd: microToUsd(taken), chargedMicro: taken, heldUsd: microToUsd(Number(prior.h) || taken), returnedUsd: microToUsd(Math.max(0, (Number(prior.h) || taken) - taken)) }, ...(prior.booked ? {} : { after: () => { for (const [m, taxStatus] of debitParts(rec, taken, prior.t != null ? Number(prior.t) || 0 : rec.taxedMicro == null && rec.taxAtSale === true ? taken : 0)) bookDebit(rec, { slug, priceUsd: microToUsd(bookedMicroOf(rec, m)), keyId: rec.keyId, via, buyerOrigin, billing: rec.billing || null, taxStatus, calls: rec.calls, ...runOf(prior) }); } }) };
     }
     // A key frozen while this call ran (a dispute or a fraud warning on the
     // payment that loaded it) takes nothing more: the hold goes back.
@@ -2048,7 +2049,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     // `d`: the debit id a signed receipt names as its settlement.
     note(rec, { k: "charge", slug: slug ?? null, m: taken, ...(typeof debitId === "string" && debitId ? { d: debitId } : {}) });
     const low = lowCrossed(rec, taken) ? lowNotice(rec) : null;
-    return { rec, result: { balanceUsd: microToUsd(rec.balanceMicro), chargedUsd: microToUsd(taken), chargedMicro: taken, heldUsd: microToUsd(held), returnedUsd: microToUsd(returned) }, after: () => { for (const [m, taxStatus] of debitParts(rec, taken, taxed)) bookDebit(rec, { slug, priceUsd: microToUsd(bookedMicroOf(rec, m)), keyId: rec.keyId, via, billing: rec.billing || null, taxStatus, calls: rec.calls, ...runOf(entry) }); low?.(); } };
+    return { rec, result: { balanceUsd: microToUsd(rec.balanceMicro), chargedUsd: microToUsd(taken), chargedMicro: taken, heldUsd: microToUsd(held), returnedUsd: microToUsd(returned) }, after: () => { for (const [m, taxStatus] of debitParts(rec, taken, taxed)) bookDebit(rec, { slug, priceUsd: microToUsd(bookedMicroOf(rec, m)), keyId: rec.keyId, via, buyerOrigin, billing: rec.billing || null, taxStatus, calls: rec.calls, ...runOf(entry) }); low?.(); } };
   }
   // What each recent settle took, by hold id (database only): kept long
   // enough for a retry of a settle whose reply was lost, then dropped.
@@ -2137,18 +2138,19 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // markup on a metered route) takes LESS than the hold and returns the rest
   // to the balance; it can never take more than was held.
   // `via`: the path the call arrived on (src/sale-path.js), passed to onDebit.
-  function settle(hash, heldMicro, slug, chargeUsd = null, holdId = null, via = null, debitId = null) {
-    return mutate(hash, (rec) => settleOn(rec, heldMicro, slug, chargeUsd, holdId, via, debitId));
+  // `buyerOrigin`: the label src/buyer-origin.js read on the request, passed to onDebit.
+  function settle(hash, heldMicro, slug, chargeUsd = null, holdId = null, via = null, debitId = null, buyerOrigin = null) {
+    return mutate(hash, (rec) => settleOn(rec, heldMicro, slug, chargeUsd, holdId, via, debitId, buyerOrigin));
   }
   // A final 200 is about to end: mark the hold settling with what the debit
   // takes, so a sweep that finds it after its settle could not land turns it
   // into spend instead of returning it (database only).
-  function markSettling(hash, holdId, chargeUsd, slug, via) {
+  function markSettling(hash, holdId, chargeUsd, slug, via, buyerOrigin = null) {
     return mutatePgNow(hash, (rec) => {
       const h = rec?.holds?.[holdId];
       if (!h) return { result: false };
       const want = Number.isFinite(Number(chargeUsd)) && Number(chargeUsd) > 0 ? usdToMicro(Number(chargeUsd)) : Number(h.m) || 0;
-      rec.holds = { ...rec.holds, [holdId]: { ...h, s: { m: Math.min(Number(h.m) || 0, want), slug, via } } };
+      rec.holds = { ...rec.holds, [holdId]: { ...h, s: { m: Math.min(Number(h.m) || 0, want), slug, via, ...(buyerOrigin ? { o: buyerOrigin } : {}) } } };
       return { rec, result: true };
     });
   }
@@ -3382,6 +3384,8 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       res.setHeader("X-Credits-Balance", String(a.balanceUsd));
       const slug = item.slug || req.path;
       const via = salePathOf(req);
+      // Where the buyer came from: a label only (src/buyer-origin.js), null while no sources are loaded.
+      const buyerOrigin = buyerOriginOf(req);
       // The id of this call's debit: recorded on the key's history and named
       // as the settlement of its signed receipt (never the key or its hash).
       const debitId = `cd_${randomBytes(12).toString("base64url")}`;
@@ -3392,8 +3396,8 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       // database they are scheduled (and retried), and the charged amount is
       // recorded when the debit lands.
       const settleHold = (chargeUsd = null) => {
-        if (!usePg) { fileNowOrLater(`debit of key ${a.keyId}`, () => settle(a.hash, a.heldMicro, slug, chargeUsd, a.holdId ?? null, via, debitId), charged); return; }
-        later(`debit of key ${a.keyId}`, () => settle(a.hash, a.heldMicro, slug, chargeUsd, a.holdId, via, debitId), charged, a.holdId, { persist: true });
+        if (!usePg) { fileNowOrLater(`debit of key ${a.keyId}`, () => settle(a.hash, a.heldMicro, slug, chargeUsd, a.holdId ?? null, via, debitId, buyerOrigin), charged); return; }
+        later(`debit of key ${a.keyId}`, () => settle(a.hash, a.heldMicro, slug, chargeUsd, a.holdId, via, debitId, buyerOrigin), charged, a.holdId, { persist: true });
       };
       const releaseHold = () => {
         onCharge?.(req, { chargedMicro: 0 });
@@ -3472,7 +3476,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
         }
         // A debit whose lock could not be taken now is retried; the hang-up
         // hook books the hold it takes, as on the database.
-        fileNowOrLater(`debit of key ${a.keyId}`, () => settle(a.hash, a.heldMicro, slug, null, a.holdId ?? null, via, debitId),
+        fileNowOrLater(`debit of key ${a.keyId}`, () => settle(a.hash, a.heldMicro, slug, null, a.holdId ?? null, via, debitId, buyerOrigin),
           (c) => { if (c) { req.creditsCharged = c.chargedUsd; req.creditsChargedOnClose = c.chargedUsd; } },
           () => { req.creditsCharged = microToUsd(a.heldMicro); req.creditsChargedOnClose = microToUsd(a.heldMicro); });
       };
@@ -3490,7 +3494,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
           const landed = (c) => { if (c) { req.creditsDebitId = debitId; charged(c); } };
           if (!usePg) {
             // A debit that cannot land now ends the answer without a receipt and is retried.
-            fileNowOrLater(`debit of key ${a.keyId}`, () => settle(a.hash, a.heldMicro, slug, chargeUsd, a.holdId ?? null, via, debitId), landed, null, charged);
+            fileNowOrLater(`debit of key ${a.keyId}`, () => settle(a.hash, a.heldMicro, slug, chargeUsd, a.holdId ?? null, via, debitId, buyerOrigin), landed, null, charged);
             return priorEnd.apply(this, args);
           }
           const self = this;
@@ -3514,12 +3518,12 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
           // paid for nothing and goes back. It is marked settling only when the
           // answer leaves ahead of its debit (below).
           const leaveUndebited = () => Promise.race([
-            markSettling(a.hash, a.holdId, chargeUsd, slug, via).catch(() => { /* the retried settle stands */ }),
+            markSettling(a.hash, a.holdId, chargeUsd, slug, via, buyerOrigin).catch(() => { /* the retried settle stands */ }),
             new Promise((r) => { setTimeout(r, 1000).unref?.(); }),
           ]);
           // A stream has been read already: its hold is due whatever happens next.
           if (res.headersSent) leaveUndebited();
-          const first = settle(a.hash, a.heldMicro, slug, chargeUsd, a.holdId, via, debitId);
+          const first = settle(a.hash, a.heldMicro, slug, chargeUsd, a.holdId, via, debitId, buyerOrigin);
           Promise.race([first.then((c) => ({ c })), new Promise((r) => { timer = setTimeout(() => r({ late: true }), waitMs); timer.unref?.(); })])
             .then((out) => {
               if (out.late) {
@@ -3527,7 +3531,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
                 const marked = leaveUndebited();
                 // Still in flight: a retry of the same hold takes what the
                 // first landed and never moves the balance twice.
-                later(`debit of key ${a.keyId}`, () => settle(a.hash, a.heldMicro, slug, chargeUsd, a.holdId, via, debitId), charged, a.holdId, { persist: true });
+                later(`debit of key ${a.keyId}`, () => settle(a.hash, a.heldMicro, slug, chargeUsd, a.holdId, via, debitId, buyerOrigin), charged, a.holdId, { persist: true });
                 return marked;
               }
               landed(out.c);
@@ -3535,7 +3539,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
             }, () => {
               req.creditsCharged ??= willTake;
               const marked = leaveUndebited();
-              later(`debit of key ${a.keyId}`, () => settle(a.hash, a.heldMicro, slug, chargeUsd, a.holdId, via, debitId), charged, a.holdId, { persist: true });
+              later(`debit of key ${a.keyId}`, () => settle(a.hash, a.heldMicro, slug, chargeUsd, a.holdId, via, debitId, buyerOrigin), charged, a.holdId, { persist: true });
               return marked;
             })
             .finally(() => {
@@ -3553,7 +3557,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
         if (goneEarly) decideGone();
         else if (usePg && a.holdId && !done && isChargeableAnswer(res.statusCode) && !takesNothing(req, res)) {
           const metered = meteredUsdOf(req, res);
-          markSettling(a.hash, a.holdId, Number.isFinite(metered) && metered > 0 ? metered : null, slug, via).catch(() => { /* the settle that follows retries */ });
+          markSettling(a.hash, a.holdId, Number.isFinite(metered) && metered > 0 ? metered : null, slug, via, buyerOrigin).catch(() => { /* the settle that follows retries */ });
         }
         if (!goneAfterHeaders) return priorEnd.apply(this, args);
         try { return priorEnd.apply(this, args); } finally { decideFinal(); }

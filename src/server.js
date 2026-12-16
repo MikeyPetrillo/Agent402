@@ -1123,6 +1123,9 @@ import { createSharedPayToStore, parseSharedPayTosEnv } from "./shared-paytos.js
 import { paysThirdParty } from "./third-party-routes.js";
 import { ncTaxReport, NC_TAXABLE_SLUGS, monthBounds } from "./nc-sales-tax.js";
 import { saleLocationOf, billingLocationOf } from "./buyer-location.js";
+import { buyerOriginOf, loadBuyerOriginSources } from "./buyer-origin.js";
+// Where paying buyers came from (src/buyer-origin.js): read once at boot, one log line.
+loadBuyerOriginSources();
 import { privacyRepresentativesStatus } from "./privacy-representatives.js";
 import { recordChildSafetyEvent, recordStepMinorsRefusal, childSafetyReportStatus, startChildSafetyEvents, refusalNamesMinors, minorsCategoryOf } from "./child-safety-events.js";
 import { evidenceWatchList, LOW_VOLUME_USD } from "./evidence-watch.js";
@@ -4509,7 +4512,7 @@ try {
     // The card funnel (src/posthog.js capturePostHogCardFunnel): a pack paid,
     // and a key's first paid call. Product, price and step only.
     onLoad: ({ pack, priceUsd, keyId, paymentIntent, source, billing, taxStatus }) => { try { capturePostHogCardFunnel({ step: "paid", pack, priceUsd }); } catch { /* telemetry never breaks the sale */ } return recordSale({ slug: `credits:${pack}`, priceUsd, rail: "card-prepaid", network: "stripe", payer: keyId, tx: paymentIntent, wire: "stripe-checkout", source, ...billingLocationOf(billing), taxStatus, creditsKey: keyId }); },
-    onDebit: ({ slug, priceUsd, keyId, via, billing, taxStatus, runKey = null, calls = null }) => { if (calls === 1 && firstCallOnce(keyId)) { try { capturePostHogCardFunnel({ step: "first_call" }); } catch { /* telemetry never breaks the debit */ } } return recordSale({ slug, priceUsd, runKey, rail: "credits", network: "stripe", payer: keyId, tx: null, wire: "credits", via, ...billingLocationOf(billing), taxStatus, creditsKey: keyId }); },
+    onDebit: ({ slug, priceUsd, keyId, via, buyerOrigin = null, billing, taxStatus, runKey = null, calls = null }) => { if (calls === 1 && firstCallOnce(keyId)) { try { capturePostHogCardFunnel({ step: "first_call" }); } catch { /* telemetry never breaks the debit */ } } return recordSale({ slug, priceUsd, runKey, rail: "credits", network: "stripe", payer: keyId, tx: null, wire: "credits", via, buyerOrigin, ...billingLocationOf(billing), taxStatus, creditsKey: keyId }); },
     // A VAT number confirmed after the sale: the key's sales are relabeled
     // reverse-charge; no balance changes.
     onTaxVerified: ({ paymentIntents }) => relabelCreditsTax(paymentIntents),
@@ -12351,7 +12354,7 @@ app.use(createIdempotency({
       // evidence before a later owed insert can land.
       ledgerShared: refundLedgerBackend === "pg",
       book: ({ tx, network, payer, priceUsd }) => bookCappedServe({
-        slug: def.slug, tx, network, payer, priceUsd, wire: x402WireOf(req), ...tokenColumnsOf(paidTokenOf(paymentHeaderOf(req))), ...saleLocationOf(req),
+        slug: def.slug, tx, network, payer, priceUsd, wire: x402WireOf(req), ...tokenColumnsOf(paidTokenOf(paymentHeaderOf(req))), ...saleLocationOf(req), buyerOrigin: buyerOriginOf(req),
         synthetic: isSyntheticRequest(req), internal: isSyntheticRequest(req) || isOwnWallet(payer), ownWallet: isOwnWallet(payer),
         clientUa: String(req.headers["user-agent"] || "").trim().split(/\s+/)[0].slice(0, 40) || null,
       }, {
@@ -13333,6 +13336,8 @@ app.use((req, res, next) => {
             // The buyer's country and region for tax records, from the CDN's
             // own headers on a request proven to come through it (src/buyer-location.js).
             ...saleLocationOf(req),
+            // Where the buyer came from (src/buyer-origin.js): a label only, while BUYER_ORIGIN_SOURCES is loaded.
+            buyerOrigin: buyerOriginOf(req),
           });
           // A Tempo push transfer booked as owed when its first request was
           // refused on input is now claimed and served: void that debt.
