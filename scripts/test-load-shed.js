@@ -177,7 +177,7 @@ try {
   // pins the deadline itself).
   const inflightCheck = body.indexOf("discoveryInFlight.live() >= DISCOVERY_MAX_INFLIGHT");
   ok(lookup > 0 && inflightCheck > lookup && inflightCheck < body.indexOf("computeFn("), "the in-flight ceiling is checked after the cache lookup and before the compute");
-  ok(/const releaseSlot = discoveryInFlight\.enter\(\{ slug: analyticsSlug \}\);\s*let result, syncMs, pastDeadline = false;\s*try \{[\s\S]*?\} finally \{\s*releaseSlot\(\);/.test(body), "...and the in-flight slot is released in a finally");
+  ok(/const releaseSlot = discoveryInFlight\.enter\(\{ slug: analyticsSlug \}\);\s*let result, syncMs, pastDeadline = false[^;]*;\s*try \{[\s\S]*?\} finally \{\s*releaseSlot\(\);/.test(body), "...and the in-flight slot is released in a finally");
   ok(/const meter = \(ms\) => \{[^}]*discoveryCpuBudget\.record\(ms\)/.test(body), "each router slice is charged to the CPU budget as it runs");
 } finally { srv2?.child.kill("SIGKILL"); }
 
