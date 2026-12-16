@@ -132,7 +132,8 @@ const op = { headers: { authorization: `Bearer ${TOKEN}` } };
 const perf = async () => (await fetch(`${base}/__operator/perf.json`, op)).json();
 const ask = async (path, q, ip) => {
   const t0 = Date.now();
-  const r = await fetch(`${base}${path}?q=${encodeURIComponent(q)}&include=local&top=5`, { headers: { "X-Forwarded-For": ip } });
+  // Bounded, so a gate that never answers fails here rather than hangs the run.
+  const r = await fetch(`${base}${path}?q=${encodeURIComponent(q)}&include=local&top=5`, { headers: { "X-Forwarded-For": ip }, signal: AbortSignal.timeout(TURN_MAX_MS + 15_000) });
   let body = null;
   try { body = await r.json(); } catch { /* not json */ }
   return { status: r.status, retryAfter: r.headers.get("retry-after"), body, ms: Date.now() - t0 };
