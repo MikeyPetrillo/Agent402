@@ -7,7 +7,27 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
-## v2.28.5 - 2026-12-15
+## v2.28.5 - 2026-12-16
+
+### 2026-12-16 (Refused credentials)
+Security:
+- A payment header that does not verify is counted on every priced route, as
+  on the metered tier: past an address's budget of refused payment
+  credentials, its next payment header answers 429 with Retry-After before it
+  is checked. A payment that verifies never spends the budget, and a request
+  with no payment is a price check as before.
+- The operator credential budgets and the operator sign-in form's budget are
+  kept in the shared store: an address that spent one on one server, or before
+  a restart, is held on every server; a server whose store does not answer
+  counts on its own. A correct sign-in clears its address on every server.
+- The operator sign-in form counts only wrong tokens: a correct sign-in never
+  spends its budget, and past the budget no token is compared.
+Operations:
+- The status probe's own token, at 32 characters or more, is compared before
+  the operator credential budget is read, so wrong credentials from others on
+  the same address never hold the probe back; a wrong value is still counted,
+  and the operator token is not compared from an address whose budget is
+  spent.
 
 ### 2026-12-15 (Search for reading a web page)
 Search:
