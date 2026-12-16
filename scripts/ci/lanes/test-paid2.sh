@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (60 scripts, one process each)
+# @step 1: Offline suites (61 scripts, one process each)
 # Native MPP on /mcp (stock MCP SDK client + mppx McpClient pays a wallet-only tool via the real gates; stub facilitator; -32042 wire; RFC 9457 problem on tamper - offline)
 t node scripts/test-mcp-mpp.js
 # A binary tool answer through a real MCP tools/call on both result paths
@@ -92,6 +92,8 @@ t node scripts/test-receipt-streams.js
 t node scripts/test-upstream-cap-refusals.js
 # The audit report on a paid server with a key: one wallet's x402, MPP evm and Tempo calls each carry the receipt their header carried and verify through the public check, the summary verifies, another wallet sees none of them, EVM x402 only, and the store keeps one receipt per settled 200 (boots paid servers - offline)
 t node scripts/test-audit-report-paid.js
+# Wallet isolation matrix: every wallet-keyed, credits-keyed and bearer-link store driven through its routes; another wallet, a substituted id or a list reads nothing beyond an unknown id, each list states its per-call cap, and a new identity reader or id route must join the table (boots a paid server - offline)
+t node scripts/test-wallet-isolation-matrix.js
 # A streamed chat, Messages or Responses answer that ends with no answer (all reasoning) is a 502 before any byte and is never settled on any wire; one with content is relayed byte for byte and settled once; a hold commits at the CDN window tail (boots a paid server - offline)
 t node scripts/test-stream-empty-answer.js
 # A committed stream our own time limit cuts is never charged for what it did not deliver: credits debit the delivered usage or nothing, upto settles the delivered usage, and every fixed-amount wire books the undelivered part owed once, settled first too; a normal end and a buyer who leaves are unchanged (boots a paid server - offline)
