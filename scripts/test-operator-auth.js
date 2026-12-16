@@ -180,12 +180,17 @@ const done = (code) => { try { srv?.child.kill("SIGKILL"); } catch { /* */ } pro
 
   // Now guess. After the budget is gone the gate must refuse the correct token,
   // because it is no longer looking at credentials at all.
-  let lockedOut = false;
+  // Refused with 429 and the budget's own Retry-After (a caller presenting a
+  // credential learns to slow down; one presenting none still reads 404).
+  let lockedOut = false, lockRetry = null;
   for (let i = 0; i < 40; i++) {
     await status("/__operator", { headers: { authorization: `Bearer wrong-guess-${i}` } });
-    if ((await status("/__operator", { headers: bearer })) === 404) { lockedOut = true; break; }
+    const r = await fetch(`${base}/__operator`, { redirect: "manual", headers: bearer });
+    if (r.status === 429) { lockedOut = true; lockRetry = Number(r.headers.get("retry-after")); break; }
   }
-  ok(lockedOut, "guessing exhausts the budget and the gate stops evaluating — even a correct token is refused");
+  ok(lockedOut, "guessing exhausts the budget and the gate stops evaluating — even a correct token is refused (429)");
+  ok(Number.isInteger(lockRetry) && lockRetry >= 1 && lockRetry <= 3600, `the refusal carries Retry-After in seconds (${lockRetry})`);
+  ok((await status("/__operator")) === 404, "with no credential the locked-out address still reads 404, as anyone does");
   ok((await status("/api/leaderboard")) === 200, "a locked-out IP still gets the PUBLIC view (fail closed, stay usable)");
 
   // ...and a real login is the way back in, or a stale cookie could lock the
@@ -202,7 +207,7 @@ const done = (code) => { try { srv?.child.kill("SIGKILL"); } catch { /* */ } pro
   let writeLocked = false;
   for (let i = 0; i < 40; i++) {
     await fetch(`${base}/__operator/monitors/run`, { method: "POST", headers: { cookie, authorization: `Bearer wrong-write-${i}` } }).then((r) => r.arrayBuffer());
-    if ((await status("/__operator", { headers: bearer })) === 404) { writeLocked = true; break; }
+    if ((await status("/__operator", { headers: bearer })) === 429) { writeLocked = true; break; }
   }
   ok(writeLocked, "guesses sent as operator writes with a cookie exhaust the same budget");
   // Past the limit the write check no longer reads the header token: with a

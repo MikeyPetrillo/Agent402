@@ -1030,6 +1030,7 @@ import { noteRouteAnswer, noteRoutePurchase } from "./route-conversion.js";
 import { upstreamBudgetStatus, startUpstreamBudgetSync } from "./upstream-budgets.js";
 import { flushUpstreamCallDays, upstreamCallDaysReport } from "./upstream-call-days.js";
 import { flushAnswerUsage } from "./answer-usage.js";
+import { flushOperatorAccess, noteOperatorAccess, operatorAccessView, pruneOperatorAccess, KINDS as OPERATOR_ACCESS_KINDS } from "./operator-access-record.js";
 import { BLOCKING_DOMAINS_PATH, blockingDomainsCounts, blockingDomainsEnabled, blockingDomainsMiddleware, createBlockingDomainsRoute, flushBlockingDomains, pageUrlOf, requestCallerKey, setBlockingDomainsCallerCheck, startBlockingDomainsPrune } from "./blocking-domains.js";
 import { flushCreditsOps } from "./credits-ops-counts.js";
 import { hardCapStatus, startHardCapSync } from "./upstream-hard-caps.js";
@@ -4109,7 +4110,19 @@ app.use("/__operator", (req, res, next) => {
   // Each route keeps its own check as well.
   const gate = () => {
     const at = `${req.method === "HEAD" ? "GET" : req.method} ${String(req.path || "/").toLowerCase().replace(/(?<!\/)\/+$/, "") || "/"}`;
-    if (OPERATOR_OPEN_ROUTES.has(at) || operatorAuthed(req)) return next();
+    if (OPERATOR_OPEN_ROUTES.has(at)) return next();
+    // A credential from an address whose wrong-credential budget is spent is
+    // not evaluated: it is answered 429 with the budget's own Retry-After.
+    const spent = operatorAttemptSpent(req);
+    if (spent) {
+      res.set("Retry-After", String(Math.max(1, Math.ceil(Number(spent.retryAfterSeconds) || 60))));
+      return res.status(429).json({ ok: false, error: "too many wrong operator credentials from this address; retry after Retry-After" });
+    }
+    if (operatorAuthed(req)) {
+      // Every operator write is kept in the operator access record (the route, never the query or body).
+      if (req.method !== "GET" && req.method !== "HEAD" && req.method !== "OPTIONS") noteOperatorAccess("write", { ip: operatorAttemptIp(req), method: req.method, path: req.path });
+      return next();
+    }
     return operatorNotFound(req, res);
   };
   if (!OP_SESSION_SHARED) return gate();
@@ -4117,6 +4130,21 @@ app.use("/__operator", (req, res, next) => {
 });
 // Method and path below the /__operator mount.
 const OPERATOR_OPEN_ROUTES = new Set(["GET /login", "POST /login", "POST /logout"]);
+// The operator access record (src/operator-access-record.js): sign-ins,
+// wrong credentials, sign-outs and operator writes, by day, kind, a digest of
+// the client and a write's route, kept OPERATOR_ACCESS_KEEP_DAYS days. Read
+// here; ?kind=, ?since=<YYYY-MM-DD>, ?limit=. A daily pass deletes rows past
+// the period even on a day with no new event.
+app.get("/__operator/access-record.json", async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  const kind = typeof req.query.kind === "string" && OPERATOR_ACCESS_KINDS.includes(req.query.kind) ? req.query.kind : null;
+  const since = typeof req.query.since === "string" && /^\d{4}-\d{2}-\d{2}$/.test(req.query.since) ? req.query.since : null;
+  res.set("Cache-Control", "private, no-store").json(await operatorAccessView({ kind, since, limit: req.query.limit }));
+});
+setTimeout(() => {
+  pruneOperatorAccess().catch(() => {});
+  setInterval(() => { pruneOperatorAccess().catch(() => {}); }, 86_400_000).unref();
+}, 11 * 60_000).unref();
 // The seller's-eye check's per-seller mismatch counts (src/seller-eye.js):
 // operator only, never cached.
 app.get("/__operator/seller-eye.json", (req, res) => {
@@ -7120,7 +7148,7 @@ function statusProbeChallengeAuthed(req) {
   if (statusProbeTokenOk(presented)) return true;
   if (STATUS_PROBE_TOKEN) {
     operatorAttemptLimiter.check(operatorAttemptIp(req));
-    noteOperatorAuthFailure();
+    noteOperatorAuthFailure(req, "fail-token");
   }
   return false;
 }
@@ -7137,7 +7165,7 @@ function gatewayProbeRead(req) {
 }
 // @inline src/server/operator-auth.js
 const operatorAuth = createOperatorAuth({ BASE_URL, OPERATOR_COOKIE, OPERATOR_TOKEN, operatorTokenOk, readCookie });
-const { getOperatorToken, OP_SESSION_SHARED, newOperatorSession, revokeOperatorSession, syncOperatorSession, operatorWriteRefused, operatorAttemptLimiter, operatorAttemptIp, noteOperatorAuthFailure, refreshOperatorAuthShared, operatorElevated, operatorCookieSecure, operatorLoginLimiter } = operatorAuth;
+const { operatorAttemptSpent, getOperatorToken, OP_SESSION_SHARED, newOperatorSession, revokeOperatorSession, syncOperatorSession, operatorWriteRefused, operatorAttemptLimiter, operatorAttemptIp, noteOperatorAuthFailure, refreshOperatorAuthShared, operatorElevated, operatorCookieSecure, operatorLoginLimiter } = operatorAuth;
 // Declarations, so they hoist: routes registered above this line call them.
 export function operatorAuthStatus(full = false) { return operatorAuth.operatorAuthStatus(full); }
 function operatorAuthed(req, opts) { return operatorAuth.operatorAuthed(req, opts); }
@@ -15259,7 +15287,7 @@ let drainDeadlineMs = DRAIN_DEADLINE_MS;
 // reads held; the flush round below waits on that write with the others.
 let boardSaveAtDrain = false;
 function flushStateQueues({ timeoutMs = 10_000 } = {}) {
-  const flushes = [() => TRAFFIC.flush(), salesLedgerFlush, refundLedgerFlush, flushSanctionsEvents, flushPaymentRefusals, flushJournals, statsFlush, statusStoreFlush, economyHistoryFlush, powReplayFlush, () => boardSaveAtDrain, () => Promise.all([flushSqlQueryStats(), flushXSearchStats(), flushDiscoveryRefusals(), flushSolanaActivityStore({ max: 100 }), flushEvmActivityStore({ max: 100 }), flushUpstreamCallDays(), flushAnswerUsage(), flushBlockingDomains(), flushCreditsOps()]).then(() => flushJsonDocuments({ timeoutMs }))]
+  const flushes = [() => TRAFFIC.flush(), salesLedgerFlush, refundLedgerFlush, flushSanctionsEvents, flushPaymentRefusals, flushJournals, statsFlush, statusStoreFlush, economyHistoryFlush, powReplayFlush, () => boardSaveAtDrain, () => Promise.all([flushSqlQueryStats(), flushXSearchStats(), flushDiscoveryRefusals(), flushSolanaActivityStore({ max: 100 }), flushEvmActivityStore({ max: 100 }), flushUpstreamCallDays(), flushAnswerUsage(), flushOperatorAccess(), flushBlockingDomains(), flushCreditsOps()]).then(() => flushJsonDocuments({ timeoutMs }))]
     .map((fn) => { try { return Promise.resolve(fn()); } catch (e) { return Promise.reject(e); } });
   let timer;
   const deadline = new Promise((resolve) => { timer = setTimeout(resolve, timeoutMs); timer.unref?.(); });

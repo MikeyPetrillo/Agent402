@@ -13,6 +13,14 @@ import { createHash, randomBytes } from "node:crypto";
 import { OP_SESSION_TTL_MS, opSessionIdleMs } from "../operator-session-limits.js";
 import { shared as sharedLimits, sharedLimitsEnabled, sharedWrite as sharedLimitsWrite, noteSharedLimitsDegraded } from "../shared-limits.js";
 import { createLimiter as createRateLimiter } from "../rate-limit.js";
+import { noteOperatorAccess } from "../operator-access-record.js";
+
+// The operator credential budgets (wrong credentials per address; see the
+// guessing limiter below).
+export const OPERATOR_ATTEMPT_PER_MIN = 10;
+export const OPERATOR_ATTEMPT_PER_HOUR = 60;
+export const OPERATOR_ATTEMPT_ELEVATED_PER_MIN = 2;
+export const OPERATOR_ATTEMPT_ELEVATED_PER_HOUR = 5;
 
 export function createOperatorAuth(ctx) {
 const { BASE_URL, OPERATOR_COOKIE, OPERATOR_TOKEN, operatorTokenOk, readCookie } = ctx;
@@ -159,7 +167,7 @@ function operatorWriteRefused(req) {
   // here once, only while the address's budget accepts it (as at the gate):
   // past it, nothing moves the shared count. A write this check lets through
   // is left to the gate, so no request is charged twice.
-  if (refused && wrongToken && !operatorAttemptLimiter.check(operatorAttemptIp(req)).limited) noteOperatorAuthFailure();
+  if (refused && wrongToken && !operatorAttemptLimiter.check(operatorAttemptIp(req)).limited) noteOperatorAuthFailure(req, "fail-write");
   return refused;
 }
 // Operator auth: a raw token via header (curl/API), OR a valid session cookie
@@ -189,8 +197,45 @@ function operatorWriteRefused(req) {
 // -> charge only a wrong credential. A correct credential never spends budget,
 // which is why an operator with the right token is never throttled, and
 // anonymous traffic never reaches the limiter at all.
-const operatorAttemptLimiter = createRateLimiter("operator-attempt", { perMin: 10, perHour: 60 });
+//
+// GLOBAL SLOWDOWN. One address is held to the per-address budget below. While
+// the whole service sees many wrong credentials (the guessing pager's hour
+// count at or over OPERATOR_AUTH_FAIL_ALERT, from many addresses at once), an
+// address is held to a tighter budget too: OPERATOR_ATTEMPT_ELEVATED_PER_MIN
+// and _PER_HOUR wrong credentials. Both count wrong credentials only, so the
+// operator presenting the right token is never slowed, however busy the
+// guessing; an address that guessed is, and a correct login clears it.
+const operatorAttemptBase = createRateLimiter("operator-attempt", { perMin: OPERATOR_ATTEMPT_PER_MIN, perHour: OPERATOR_ATTEMPT_PER_HOUR });
+const operatorAttemptTight = createRateLimiter("operator-attempt-elevated", { perMin: OPERATOR_ATTEMPT_ELEVATED_PER_MIN, perHour: OPERATOR_ATTEMPT_ELEVATED_PER_HOUR });
+const operatorGuessingElevated = () => operatorAuthStatus(false).status === "elevated";
+// The one budget every reader consults (peek), charges (check) and clears
+// (reset): the per-address one, and the tighter one while guessing is elevated.
+const operatorAttemptLimiter = {
+  peek(ip) {
+    const b = operatorAttemptBase.peek(ip);
+    if (b.limited || !operatorGuessingElevated()) return b;
+    const t = operatorAttemptTight.peek(ip);
+    return t.limited ? t : b;
+  },
+  check(ip) {
+    const b = operatorAttemptBase.check(ip);
+    const t = operatorAttemptTight.check(ip);
+    if (b.limited) return b;
+    return t.limited && operatorGuessingElevated() ? t : b;
+  },
+  reset(ip) { operatorAttemptBase.reset(ip); operatorAttemptTight.reset(ip); },
+};
 const operatorAttemptIp = (req) => req.ip || req.socket?.remoteAddress || "unknown";
+/** The budget's answer when this request presents an operator credential
+ *  (a header token, a Bearer or the session cookie) from an address whose
+ *  budget is spent, else null: the operator routes answer it 429 with
+ *  Retry-After instead of evaluating the credential. */
+function operatorAttemptSpent(req) {
+  const presented = Boolean(getOperatorToken(req)) || Boolean(readCookie(req, OPERATOR_COOKIE));
+  if (!presented) return null;
+  const p = operatorAttemptLimiter.peek(operatorAttemptIp(req));
+  return p.limited ? p : null;
+}
 
 // Global wrong-credential counter for the operator surfaces (rolling hour).
 // The per-IP limiter caps one source; a distributed guess never crossed a
@@ -207,8 +252,11 @@ const OP_AUTH_SHARED = sharedLimitsEnabled();
 let _opAuthShared = { count: 0, at: 0 };
 let _opAuthSeq = 0;
 const _opAuthProc = `${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
-function noteOperatorAuthFailure() {
+// `req` and `kind` (src/operator-access-record.js KINDS): the wrong credential
+// is also kept in the operator access record, under a digest of the address.
+function noteOperatorAuthFailure(req = null, kind = "fail-token") {
   const now = Date.now();
+  if (req) noteOperatorAccess(kind, { ip: operatorAttemptIp(req), now });
   _opAuthFails.push(now);
   while (_opAuthFails.length && now - _opAuthFails[0] > 3_600_000) _opAuthFails.shift();
   if (_opAuthFails.length > 5000) _opAuthFails.splice(0, _opAuthFails.length - 5000);
@@ -260,7 +308,7 @@ function operatorAuthed(req, { headerOnly = false } = {}) {
   if (operatorSessionValid(readCookie(req, OPERATOR_COOKIE))) return true; // browser session
   // Only a WRONG credential consumes budget.
   operatorAttemptLimiter.check(ip);
-  noteOperatorAuthFailure();
+  noteOperatorAuthFailure(req, token ? "fail-token" : "fail-session");
   return false;
 }
 // The operator branch of a PUBLIC surface (/health, /api/gateway-status,
@@ -289,5 +337,5 @@ const operatorCookieSecure = (req) => reqIsHttps(req) || IS_PROD;
 // Rate-limit operator login so the root token can't be brute-forced.
 const operatorLoginLimiter = createRateLimiter("operator-login", { perMin: 5, perHour: 30 });
 // @inline-end
-return { getOperatorToken, OP_SESSION_SHARED, newOperatorSession, revokeOperatorSession, syncOperatorSession, operatorWriteRefused, operatorAttemptLimiter, operatorAttemptIp, noteOperatorAuthFailure, refreshOperatorAuthShared, operatorAuthStatus, operatorAuthed, operatorElevated, operatorView, operatorCookieSecure, operatorLoginLimiter };
+return { operatorAttemptSpent, getOperatorToken, OP_SESSION_SHARED, newOperatorSession, revokeOperatorSession, syncOperatorSession, operatorWriteRefused, operatorAttemptLimiter, operatorAttemptIp, noteOperatorAuthFailure, refreshOperatorAuthShared, operatorAuthStatus, operatorAuthed, operatorElevated, operatorView, operatorCookieSecure, operatorLoginLimiter };
 }
