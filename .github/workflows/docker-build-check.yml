@@ -15,6 +15,11 @@ name: Docker build check
 # and X402_SYNC_ON_START=false keep the boot offline: no facilitator handshake,
 # no payment rail, no crawl. The check is that the image builds and the server
 # it contains comes up and serves; nothing here proves a paid path.
+#
+# Each base image is pulled from Google's Docker Hub mirror at the digest the
+# Dockerfile pins (scripts/ci/mirror-dockerfile.js): the same image, from a
+# registry that does not answer a runner's anonymous pull "denied" as Docker
+# Hub at times does. The Dockerfile itself is unchanged.
 on:
   workflow_dispatch: {}
 
@@ -29,7 +34,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Build the image
-        run: docker build --progress=plain -t agent402-build-check:${{ github.sha }} .
+        run: |
+          node scripts/ci/mirror-dockerfile.js Dockerfile > "$RUNNER_TEMP/Dockerfile.ci"
+          docker build --progress=plain -f "$RUNNER_TEMP/Dockerfile.ci" -t agent402-build-check:${{ github.sha }} .
 
       - name: Boot the image through its entrypoint and wait for /health
         env:
@@ -108,7 +115,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Build the wallet service image
-        run: docker build --progress=plain -t agent402-lightning-wallet-check:${{ github.sha }} services/lightning-wallet
+        run: |
+          node scripts/ci/mirror-dockerfile.js services/lightning-wallet/Dockerfile > "$RUNNER_TEMP/Dockerfile.lnw"
+          docker build --progress=plain -f "$RUNNER_TEMP/Dockerfile.lnw" -t agent402-lightning-wallet-check:${{ github.sha }} services/lightning-wallet
 
       - name: Boot it and read /health and an unsigned /v1 request
         env:

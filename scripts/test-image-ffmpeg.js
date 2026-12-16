@@ -70,7 +70,7 @@ const RUN = { args: ["run", "node", "scripts/test-video-join.js"], env: { UPSTRE
 ok(/^node:[^@\s]+@sha256:[0-9a-f]{64}$/.test(runtimeBase || ""), `the Dockerfile's runtime base is a digest-pinned node image (${runtimeBase})`);
 const real = rig(DOCKERFILE, [BUILD, RUN]);
 ok(real.out.every((o) => o.status === 0), `build then run succeed against a recording docker (${real.out.map((o) => `${o.status} ${o.stderr.slice(0, 120)}`).join(" | ")})`);
-ok(real.recorded.includes(`FROM ${runtimeBase}\n`) && /apt-get install -y --no-install-recommends ffmpeg/.test(real.recorded), "build installs ffmpeg on exactly the Dockerfile's runtime base, with that base's apt");
+ok(real.recorded.includes(`FROM mirror.gcr.io/library/${runtimeBase}\n`) && /apt-get install -y --no-install-recommends ffmpeg/.test(real.recorded), "build installs ffmpeg on exactly the Dockerfile's runtime base (its digest, read from the Docker Hub mirror), with that base's apt");
 const buildLine = real.recorded.split("\n").find((l) => l.startsWith("build ")) || "";
 ok(buildLine && !/--build-arg|UPSTREAM/.test(real.recorded.slice(0, real.recorded.indexOf("\nrun ") >>> 0)), `nothing from the environment reaches the build (no build argument, no secret in its Dockerfile: ${buildLine})`);
 const runLine = real.recorded.split("\n").find((l) => l.startsWith("run ")) || "";
@@ -78,7 +78,7 @@ ok(/ node scripts\/test-video-join\.js$/.test(runLine) && /--user \d+:\d+/.test(
 ok(/ -e UPSTREAM_COSTS_JSON /.test(runLine) && !real.recorded.includes(SECRET) && !real.out.some((o) => (o.stdout + o.stderr).includes(SECRET)), "run passes the cost table by name: its value is on no command line and in no output");
 const other = "node:24.0.0-slim@sha256:" + "a".repeat(64);
 const moved = rig(`FROM ${runtimeBase} AS deps\nFROM ${other}\n`, [BUILD]);
-ok(moved.out[0].status === 0 && moved.recorded.includes(`FROM ${other}\n`) && !moved.recorded.includes(`FROM ${runtimeBase}\n`), "control: a Dockerfile whose runtime base moves moves the step with it (the last FROM, not the builder's)");
+ok(moved.out[0].status === 0 && moved.recorded.includes(`FROM mirror.gcr.io/library/${other}\n`) && !moved.recorded.includes(`${runtimeBase}\n`), "control: a Dockerfile whose runtime base moves moves the step with it (the last FROM, not the builder's)");
 const src = readFileSync(SCRIPT, "utf8").split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
 ok(!/node:\d|bookworm|trixie|bullseye|buster|ubuntu/i.test(src), "the script's code names no image tag and no release");
 

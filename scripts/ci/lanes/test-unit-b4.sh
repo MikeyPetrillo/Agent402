@@ -321,6 +321,8 @@ t node scripts/test-perf-budget.js
 t node scripts/test-crawl-cadence.js
 # CI lane gating (every test lane blocks deploy/publish; Chromium only where a script needs it — offline)
 t node scripts/test-ci-gating.js
+# No workflow or CI script pulls an image from Docker Hub: service images, containers and builds read the digest-pinned mirror (offline)
+t node scripts/test-ci-image-registries.js
 # A sharded lane runs every script it names in exactly one shard (dry run of every shard, mutated copies must fail)
 t node scripts/test-ci-shards.js
 # The local runner of deploy.yml's test job plans every step that calls a test, skips only by a listed rule (offline)

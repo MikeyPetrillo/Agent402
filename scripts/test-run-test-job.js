@@ -15,6 +15,7 @@ import { load } from "js-yaml";
 import { expandedDeployWorkflow, rawDeployWorkflow } from "./lib/ci-workflow.js";
 import { evalIf, fillExpressions, rewritePort, testCalls, runBash, serverStepEnv, ownBootStep, laneJobs, jobShards, rewriteServices, parseGithubEnv, isServerStep, startServices, selectedRuns, localNodeBin, setupNodeVersion, planJob, SKIP_RULES, CI_HOST } from "./ci/run-test-job.js";
 import { waitUntil } from "./lib/wait-until.js";
+import { imageName } from "./lib/ci-images.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const RUNNER = join(ROOT, "scripts", "ci", "run-test-job.js");
@@ -101,7 +102,7 @@ try {
   for (const p of all.runs) {
     const job = wf.jobs[p.job];
     if (p.steps.length !== job.steps.length) bad.push(`${p.job}#${p.shard}: ${p.steps.length} of ${job.steps.length} steps`);
-    const wantSvc = Object.values(job.services || {}).map((x) => String(x.image).split(":")[0]).sort().join(",");
+    const wantSvc = Object.values(job.services || {}).map((x) => imageName(x.image)).sort().join(",");
     if ([...p.services].sort().join(",") !== wantSvc) bad.push(`${p.job}#${p.shard}: services ${p.services} vs ${wantSvc}`);
     job.steps.forEach((ws, i) => {
       const tests = testCalls(ws.run);
@@ -140,9 +141,10 @@ ok(isServerStep("node src/server.js &\nsleep 1") && isServerStep("PORT=3000 node
   try {
     const raw = rawDeployWorkflow();
     const p = join(tmp, "svc.yml");
-    writeFileSync(p, raw.replace("image: redis:7-alpine", "image: mysql:8"));
+    const redisImage = /image: \S*redis:7-alpine\S*/;
+    writeFileSync(p, raw.replace(redisImage, "image: mirror.gcr.io/library/mysql:8@sha256:" + "0".repeat(64)));
     const x = spawnSync(process.execPath, [RUNNER, "--all-lanes", "--list", "--json", "--workflow", p], { cwd: ROOT, encoding: "utf8", maxBuffer: 64 << 20 });
-    ok(raw.includes("image: redis:7-alpine") && x.status !== 0 && /cannot stand in for/.test(x.stderr), "control: a service the runner cannot stand in for stops the plan");
+    ok(redisImage.test(raw) && x.status !== 0 && /cannot stand in for/.test(x.stderr), "control: a service the runner cannot stand in for stops the plan");
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 }
 // startServices with the binaries stubbed: Redis with appendonly on, Postgres with
