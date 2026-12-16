@@ -106,6 +106,7 @@ import { saleLocationOf } from "./buyer-location.js";
 import { responseOnce } from "./response-events.js";
 import { ownOriginOnlyRefusalOf } from "./own-origin-only.js";
 import { referralSlugsOf } from "./referral-slugs.js";
+import { buyerCausedRefusalCode } from "./refused-credential-gate.js";
 
 export const REFERRAL_NETWORK = "eip155:8453";
 export const REFERRAL_CHAIN_ID = 8453;
@@ -3035,8 +3036,14 @@ export function createReferralGate({
         verifyAccepted();
         counters.verifyRefused++;
         refusalLog.line(`verify refused ${def.slug} payer=${shortPayer(payer)} reason=${v.ok ? "payer_mismatch" : v.reason} status=${v.status}`);
-        // Signed by this payer and refused at the facilitator: its wallet's count, never the address's.
-        if (typeof credentialLimiter?.notePayer === "function") credentialLimiter.notePayer(payer); else credentialLimiter?.note(req);
+        // Signed by this payer and refused at the facilitator for a reason the
+        // buyer caused (a documented verdict, not retryable, on a code the
+        // direct routes count too: buyerCausedRefusalCode): its wallet's count,
+        // never the address's. A payer the facilitator named otherwise, a
+        // retryable refusal or any other reason is not counted.
+        if (!v.ok && v.side === "buyer" && !v.retryable && !v.inDoubt && buyerCausedRefusalCode(v.reason)) {
+          if (typeof credentialLimiter?.notePayer === "function") credentialLimiter.notePayer(payer); else credentialLimiter?.note(req);
+        }
         return refusePayment(res, v.ok ? "invalid_payment" : (v.reason || "invalid_payment"), { retryable: v.retryable });
       }
       noteAnswered("verify");

@@ -76,13 +76,18 @@ Operations:
 ### 2026-12-16 (Refused credentials)
 Security:
 - An x402 payment in the EVM exact scheme on a priced route is read here
-  before any settlement provider is asked: one whose fields, payee, amount,
-  validity window or signature fail is answered the route's 402 with the
-  reason as its hint and counted against its address, and past that address's
-  budget such a payment answers 429 with Retry-After. A payment that passes
-  these checks is never refused for its address; one the settlement provider
-  then refuses is counted against its paying wallet, and past that wallet's
-  budget its next payment answers 429. A request with no payment is a price
+  before any settlement provider is asked: one whose fields, payee or amount
+  fail, or that is not valid yet, is answered the route's 402 with the reason
+  as its hint and counted against its address, and past that address's budget
+  such a payment answers 429 with Retry-After. A payment that passes these
+  checks is never refused for its address, and neither its signature nor a
+  closed window is a reason to refuse it here: a contract wallet's signature
+  goes to the settlement provider as before. One signed by its own wallet that
+  the settlement provider then refuses for a reason the buyer caused (its
+  signature, its balance, a used authorization, a closed window) is counted
+  against that wallet, and past the wallet's budget its next payment answers
+  429. A settlement provider that does not answer, a settlement that fails and
+  any other refusal are never counted. A request with no payment is a price
   check as before.
 - The operator credential budgets and the operator sign-in form's budget are
   kept in the shared store: an address that spent one on one server, or before

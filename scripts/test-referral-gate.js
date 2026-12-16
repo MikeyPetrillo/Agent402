@@ -2446,6 +2446,22 @@ try {
       fac.reset();
       const honest = await send(`${app15.url}/ref/echo`, { body: { text: "honest" }, headers: { "payment-signature": (await signPayment(accept, { account: newAccount() })).header, "x-test-ip": freshIp() } });
       ok(bad.every((r) => r.status === 402 && r.json?.errorReason === "invalid_request") && limiter.payerNotes === payerNotes + 4 && limiter.notes === notes && app15.gate.stats().ownFaultStreak === 0 && app15.gate.stats().ownFaultHeld === 0 && honest.status === 200, `four payments the facilitator answers 400 for are the buyers' refused credentials (402, counted against each payer wallet, never the address) and never close the route: the next buyer is served (${bad.map((r) => r.status).join(",")} then ${honest.status})`);
+      // The payer count reads only a refusal the buyer caused: a facilitator
+      // that answers a 5xx (no verdict) or a reason that is not a buyer verdict
+      // code is never counted against the wallet; a buyer verdict is (control).
+      {
+        const pn = limiter.payerNotes, an = limiter.notes;
+        const kinds = [];
+        for (const verify of [() => ({ status: 502, body: { error: "bad gateway" } }), () => ({ status: 400, body: { errorReason: "upstream_error" } }), () => ({ status: 200, body: { isValid: false, invalidReason: "facilitator_busy" } })]) {
+          fac.mode.verify = verify;
+          kinds.push((await send(`${app15.url}/ref/echo`, { body: { text: "x" }, headers: { "payment-signature": (await signPayment(accept, { account: newAccount() })).header, "x-test-ip": freshIp() } })).status);
+        }
+        const uncounted = limiter.payerNotes === pn && limiter.notes === an;
+        fac.mode.verify = () => ({ status: 200, body: { isValid: false, invalidReason: "insufficient_funds" } });
+        const funds = await send(`${app15.url}/ref/echo`, { body: { text: "x" }, headers: { "payment-signature": (await signPayment(accept, { account: newAccount() })).header, "x-test-ip": freshIp() } });
+        fac.reset();
+        ok(uncounted && funds.status === 402 && limiter.payerNotes === pn + 1 && limiter.notes === an, `a facilitator 5xx and refusals that name no buyer verdict are never counted against the payer (${kinds.join(",")}); an insufficient-funds verdict is (control: ${funds.status}, payer notes +${limiter.payerNotes - pn})`);
+      }
       // The same at /settle: a 400 and a lookup the facilitator could not make do not count; a 401 does.
       fac.mode.settle = () => ({ status: 400, body: { errorReason: "invalid_request" } });
       for (let i = 0; i < 4; i++) await send(`${app15.url}/ref/echo`, { body: { text: "s" }, headers: { "payment-signature": (await signPayment(accept, { account: newAccount() })).header, "x-test-ip": freshIp() } });
