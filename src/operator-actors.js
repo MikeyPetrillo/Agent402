@@ -126,14 +126,20 @@ export function actorAllows(actor, { method = "GET", path = "/", capability = nu
 
 /**
  * Whether an actor holds the whole operator console: a person's token
- * (session: true) with a rule covering every method on /__operator and every
- * path below it. Only such an actor (the owner), the shared token or a
+ * (session: true) whose rules together cover every method on /__operator and
+ * every path below it. Only such an actor (the owner), the shared token or a
  * passkey session may enroll a passkey, since a passkey session opens every
  * operator route: a scoped person never gains more by enrolling one.
  */
 export function actorHasFullOperatorScope(actor) {
-  if (!actor?.session) return false;
-  return actor.rules.some((r) => !r.capability && r.prefix && r.path === "/__operator" && [...METHODS].every((m) => r.methods.includes(m)));
+  if (!actor?.session || !Array.isArray(actor.rules)) return false;
+  // The union of the actor's rules: access split across rules (GET in one,
+  // the writes in another) is the same whole console.
+  const held = new Set();
+  for (const r of actor.rules) {
+    if (!r.capability && r.prefix && r.path === "/__operator") for (const m of r.methods) held.add(m);
+  }
+  return [...METHODS].every((m) => held.has(m));
 }
 
 const sha256 = (s) => createHash("sha256").update(String(s), "utf8").digest();

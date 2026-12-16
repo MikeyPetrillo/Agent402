@@ -12,7 +12,7 @@ import { siteOrgRef } from "./site-org.js";
 import { noAccountsSentence } from "./credits-sales.js";
 import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { repoUrl } from "./repo-link.js";
-import { backupKeepDays, backupUtcHour, backupStaleHours } from "./backup.js";
+import { backupKeepDays, backupUtcHour, backupStaleHours, RETENTION_GRACE_DAYS } from "./backup.js";
 import { IDEM_TTL_MS } from "./idempotency-store.js";
 import { ALWAYS_HEADERS } from "./security-headers.js";
 import { gatewayOfferPublic } from "./gateway-nanopayments.js";
@@ -154,7 +154,7 @@ export function trustPage(baseUrl) {
     {
       h: "Backups and restore tests",
       p: [
-        `The server copies every table of the state database to separate object storage once a night, in one consistent snapshot, starting at ${hh(hour)}, and each copy is deleted by the storage's retention rule after ${keep} days. The ${code("backup")} word reads ${code("stale")} when no run has succeeded in ${stale} hours, ${code("failed")} or ${code("held")} when a run did not finish, and ${code("not-expiring")} when a copy older than ${keep} days is still stored; both outside observers page on each word.`,
+        `The server copies every table of the state database to separate object storage once a night, in one consistent snapshot, starting at ${hh(hour)}, and each copy is deleted by the storage's retention rule after ${keep} days. The ${code("backup")} word reads ${code("stale")} when no run has succeeded in ${stale} hours, ${code("failed")} or ${code("held")} when a run did not finish, and ${code("not-expiring")} when a copy is still stored more than ${RETENTION_GRACE_DAYS} days past those ${keep} days; both outside observers page on each word.`,
         `Every change runs the restore tests before it merges: one decrypts and restores every object shape the nightly run writes, another restores state tables into a fresh Postgres schema and checks they come back equal.`,
       ],
       links: [["/api/gateway-status", "Backup word"], [repoUrl("blob/main/scripts/state-restore.js"), "Restore script"]],

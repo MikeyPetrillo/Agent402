@@ -173,6 +173,14 @@ ok(trust.includes(`A nightly copy of the state database ${backupKeepDays()} days
 ok(privacy.includes(`deleted by the storage's retention rule after ${backupKeepDays()} days`) && trust.includes(`deleted by the storage's retention rule after ${backupKeepDays()} days`), "the privacy policy states the same backup retention, kept by the storage's retention rule as /trust says");
 ok(!/deletes each copy|each copy is deleted\s+after/.test(trust + privacy), "neither page says the server itself deletes the backups (the storage's retention rule does)");
 ok(trust.includes(`not-expiring`) && /if \(status\.retention === "not-expiring"/.test(src("src/backup.js")), "/trust names the not-expiring word, which the backup word reads from the retention reading");
+{
+  // The word fires past the retention period plus its grace, and /trust says exactly that.
+  const { RETENTION_GRACE_DAYS, retentionWord } = await import("../src/backup.js");
+  const keep = backupKeepDays(), day = 86_400_000, now = Date.parse("2026-12-16T12:00:00Z");
+  const night = (ago) => [{ key: `backups/${new Date(now - ago * day).toISOString().slice(0, 10)}/x.gz` }];
+  ok(retentionWord(night(keep + RETENTION_GRACE_DAYS), { keepDays: keep, now }) === "expiring" && retentionWord(night(keep + RETENTION_GRACE_DAYS + 1), { keepDays: keep, now }) === "not-expiring", `not-expiring fires only past ${keep} days plus the ${RETENTION_GRACE_DAYS}-day grace`);
+  ok(trust.includes(`not-expiring when a copy is still stored more than ${RETENTION_GRACE_DAYS} days past those ${keep} days`) && !trust.includes(`older than ${keep} days is still stored`), "/trust states the grace the code runs, not the bare period");
+}
 
 ok(trust.includes("Backups (separate object storage)") && !/offsite/i.test(trust) && privacy.includes("object storage"), "backups are named as separate object storage, consistent with the hosting row and /privacy");
 

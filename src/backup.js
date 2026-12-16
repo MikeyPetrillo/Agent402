@@ -380,11 +380,14 @@ async function fileSha256(file) {
   return h.digest("hex");
 }
 
+/** Days past keepDays a night may still be stored before the retention word
+ *  reads not-expiring (the lifecycle rule runs at midnight UTC and can keep a
+ *  file a day past its age). /trust prints it. */
+export const RETENTION_GRACE_DAYS = 2;
 /** expiring | not-expiring, from a listing of backups/: not-expiring when a
- *  day older than keepDays + 2 (the lifecycle rule runs at midnight UTC and
- *  can keep a file a day past its age) is still stored. Pure. */
+ *  day older than keepDays + RETENTION_GRACE_DAYS is still stored. Pure. */
 export function retentionWord(objects, { keepDays, now = Date.now() }) {
-  const cutoff = new Date(now - (keepDays + 2) * 86_400_000).toISOString().slice(0, 10);
+  const cutoff = new Date(now - (keepDays + RETENTION_GRACE_DAYS) * 86_400_000).toISOString().slice(0, 10);
   for (const o of objects || []) {
     const m = /^backups\/(\d{4}-\d{2}-\d{2})\//.exec(String(o?.key || ""));
     if (m && m[1] < cutoff) return "not-expiring";

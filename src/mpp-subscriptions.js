@@ -128,7 +128,7 @@ import { noteFundingReading } from "./funding-runway.js";
 import { windDownOn } from "./wind-down.js";
 import { assertReportSoldHere } from "./report-sale-region.js";
 import { tempoOriginalKeyState } from "./mpp-tempo.js";
-import { cleanBuyerOrigin } from "./buyer-origin.js";
+import { cleanBuyerOrigin, buyerOriginOn } from "./buyer-origin.js";
 
 // Tempo mainnet. Same constant mpp-tempo.js pins; a subscription authorization
 // commits to the chain id, so a mismatch is a rejected signature, not a
@@ -2081,7 +2081,10 @@ export function createMppSubscriptions({
   }
   function bookCharge(rec, periodIndex, tx) {
     if (typeof onCharge !== "function") return;
-    try { onCharge({ subId: rec.subId, product: rec.product, priceUsd: rec.priceUsd, payer: rec.payer, tx: tx || null, periodIndex, synthetic: !!rec.canary, currency: rec.currency, chainId: rec.chainId, buyerOrigin: cleanBuyerOrigin(rec.buyerOrigin ?? null) }); }
+    // The stored label is booked only while BUYER_ORIGIN_SOURCES is loaded:
+    // with it unloaded, /privacy no longer mentions the label.
+    const buyerOrigin = buyerOriginOn() ? cleanBuyerOrigin(rec.buyerOrigin ?? null) : null;
+    try { onCharge({ subId: rec.subId, product: rec.product, priceUsd: rec.priceUsd, payer: rec.payer, tx: tx || null, periodIndex, synthetic: !!rec.canary, currency: rec.currency, chainId: rec.chainId, buyerOrigin }); }
     catch { /* accounting never breaks billing */ }
   }
 

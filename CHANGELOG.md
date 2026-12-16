@@ -54,9 +54,10 @@ Operations:
   throwaway database and checks every table against the manifest's row
   count. `backup` on /api/gateway-status reads `unproven` while that copy or
   its restore check is not current.
-- `backup` on /api/gateway-status reads `not-expiring` while a night older
-  than the retention period is still stored in the backup storage or in the
-  vault, so a missing expiry rule pages the same day.
+- `backup` on /api/gateway-status reads `not-expiring` while a night more
+  than two days past the retention period is still stored in the backup
+  storage or in the vault (the expiry rule runs once a day), so a missing
+  expiry rule pages the same day.
 Security:
 - With an encryption key set, the vault job refuses a night whose manifest or
   any object it lists is not encrypted. It never copies or restores a night
@@ -93,15 +94,19 @@ Security:
   fail, or that is not valid yet, is answered the route's 402 with the reason
   as its hint and counted against its address, and past that address's budget
   such a payment answers 429 with Retry-After. A payment that passes these
-  checks is never refused for its address, and neither its signature nor a
-  closed window is a reason to refuse it here: a contract wallet's signature
-  goes to the settlement provider as before. One signed by its own wallet that
-  the settlement provider then refuses for a reason the buyer caused (its
-  signature, its balance, a used authorization, a closed window) is counted
-  against that wallet, and past the wallet's budget its next payment answers
-  429. A settlement provider that does not answer, a settlement that fails and
-  any other refusal are never counted. A request with no payment is a price
-  check as before.
+  checks and is signed by the wallet it names is never refused for its
+  address, and a closed window is not a reason to refuse it here. One whose
+  signature is not that wallet's own may be a contract wallet's and goes to
+  the settlement provider as before; when the settlement provider refuses it
+  for a reason the buyer caused, it is counted against the address that sent
+  it, never against the wallet it names, and past that address's budget such
+  a payment answers 429. One signed by its own wallet that the settlement
+  provider then refuses for a reason the buyer caused (its signature, its
+  balance, a used authorization, a closed window) is counted against that
+  wallet, and past the wallet's budget its next payment answers 429. A
+  settlement provider that does not answer or answers in a form we cannot
+  read, a settlement that fails and any other refusal are never counted. A
+  request with no payment is a price check as before.
 - The operator credential budgets and the operator sign-in form's budget are
   kept in the shared store: an address that spent one on one server, or before
   a restart, is held on every server; a server whose store does not answer
@@ -121,8 +126,9 @@ Operations:
 - A paid call's sale can keep one short label for where its buyer came from,
   matched from the request's Referer, Origin or User-Agent against a list the
   operator sets (`BUYER_ORIGIN_SOURCES`); only the label is kept, never the
-  header, and only the operator reads the count of sales per label. Unset,
-  nothing is read or kept.
+  header, and only the operator reads the count of sales per label. Each
+  later period of an MPP subscription books the label its first call was
+  given, and none while the list is unset. Unset, nothing is read or kept.
 Privacy:
 - /privacy says that a sale paid from a wallet or with credits can keep that
   short name, never the header itself.

@@ -95,11 +95,15 @@ const digest = (t) => createHash("sha256").update(t).digest("hex");
     scoped: { sha256: digest("s"), paths: ["GET /__operator/passkeys", "POST /__operator/passkeys/*"], session: true },
     partial: { sha256: digest("p"), paths: ["GET,POST /__operator/*"], session: true },
     robot: { sha256: digest("r"), paths: ["GET,POST,PUT,PATCH,DELETE /__operator/*"] },
+    split: { sha256: digest("sp"), paths: ["GET /__operator/*", "POST,PUT,PATCH,DELETE /__operator/*"], session: true },
+    "split-short": { sha256: digest("ss"), paths: ["GET /__operator/*", "POST,PUT,PATCH /__operator/*", "DELETE /__operator/passkeys/*"], session: true },
   }));
   ok(cfg.state === "ok" && actorHasFullOperatorScope(cfg.actors.get("owner")), "a person whose rules hold every method on /__operator/* holds the whole console (control)");
   ok(!actorHasFullOperatorScope(cfg.actors.get("scoped")), "a person scoped to the passkey routes does not hold the whole console");
   ok(!actorHasFullOperatorScope(cfg.actors.get("partial")), "a person missing a method on /__operator/* does not hold the whole console");
   ok(!actorHasFullOperatorScope(cfg.actors.get("robot")), "an automation actor (no session) does not hold the whole console");
+  ok(actorHasFullOperatorScope(cfg.actors.get("split")), "a person whose rules together hold every method on /__operator/* (GET in one, the writes in another) holds the whole console");
+  ok(!actorHasFullOperatorScope(cfg.actors.get("split-short")), "control: split rules missing DELETE on /__operator/* (held only on a path below it) do not hold the whole console");
 }
 
 // ---- offline: rotating an actor's token ends its browser sessions ---------------------------

@@ -108,7 +108,7 @@ const LIMITERS = {
   "payer-check": { identity: "network", driven: "test-default-payer.js" }, // the payer_check event count (src/payer-checks.js, on the client address)
   "programmatic-pages": { identity: "network", driven: "here" }, "manage-link": { identity: "network", driven: "here" }, "manage-link-email": { identity: "caller-text", driven: "test-monitor-manage-link.js" },
   "manage-fresh": { identity: "network", driven: "here" }, "manage-fresh-sub": { identity: "caller-text", driven: "test-monitor-manage-link.js" },
-  "operator-attempt": { identity: "network", driven: "here" }, "operator-attempt-elevated": { identity: "network", driven: "here" }, "operator-login": { identity: "network", driven: "here" }, "wish-intent": { identity: "network", driven: "here" },
+  "operator-attempt": { identity: "network", driven: "here" }, "operator-attempt-elevated": { identity: "network", driven: "here" }, "operator-login": { identity: "network", driven: "here" }, "operator-passkey-options": { identity: "network", driven: "here" }, "wish-intent": { identity: "network", driven: "here" },
   "wish-rerank": { identity: "network", driven: "here" }, "operator-heavy": { identity: "network", driven: "here" }, "operator-ledger": { identity: "network", driven: "here" },
   "prepayment-refusal-writes": { identity: "network", driven: "here" }, "discovery-compute": { identity: "network", driven: "here" }, "decide-feedback": { identity: "network", driven: "here" },
   "route-judge": { identity: "network", driven: "here" }, "wallet-session": { identity: "network", driven: "here" },
@@ -501,6 +501,25 @@ await drive({
       ok(!/did not match|no longer works|Too many/.test(html), "CONTROL: a different network still signs in with its own code");
     }
   } finally { for (const h of hs) await h.close(); useGuardsTable(BASE); }
+}
+
+// C5. The operator console's passkey options (src/operator-passkeys.js
+// createPasskeyLogin): paced per client address, the one the sign-in route
+// reads from the server (req.ip), never a header the caller sets.
+{
+  const { createPasskeyLogin, OPTIONS_PER_MIN } = await import("../src/operator-passkeys.js");
+  const asks = (login) => async (ip) => {
+    let status = 200;
+    const res = { set() {}, setHeader() {}, status(c) { status = c; return res; }, json() { return res; } };
+    // A header naming another address is read by nobody: the key is the ip the route passes.
+    await login({ body: { passkey: "options" }, headers: { "x-forwarded-for": `203.0.113.${Math.floor(Math.random() * 250) + 1}` } }, res, ip);
+    return status !== 429;
+  };
+  const fresh = async () => asks(createPasskeyLogin({ BASE_URL: "https://operator.example.test" }));
+  await drive({ name: "operator-passkey-options (network)", bound: OPTIONS_PER_MIN, rotated: [...spellings64(OPTIONS_PER_MIN + 10), ...spellings64(8, "2001:db8:c:d")], distinct: "2001:db8:c:e::1", fresh });
+  await drive({ name: "operator-passkey-options (IPv4 and its mapped spellings)", bound: OPTIONS_PER_MIN, rotated: spellingsV4(OPTIONS_PER_MIN + 10), distinct: "192.0.2.45", fresh });
+  const consoleSrc = readFileSync(join(ROOT, "src", "server", "operator-console.js"), "utf8");
+  ok(/const ip = \(req\.ip \|\| req\.socket\.remoteAddress/.test(consoleSrc) && /return passkeyLogin\(req, res, ip\)/.test(consoleSrc), "operator-passkey-options: the sign-in route passes the server's client address (req.ip), never a header");
 }
 
 console.log(`\ntest-limiter-identity: ${pass} passed, ${fail} failed`);

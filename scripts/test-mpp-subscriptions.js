@@ -1639,9 +1639,14 @@ let liveSubId = null, liveHeader = null, liveToken = null, liveBuyer = null;
 // every period books the label the subscribe request was given, kept on the
 // record. Controls: a subscription started with no label (no sources loaded)
 // books null on every period, never "direct"; a reserved word is not kept;
-// the label never reaches the subscriber-facing view.
+// the label never reaches the subscriber-facing view; with the sources
+// unloaded, a renewal books null whatever its record keeps.
 // ---------------------------------------------------------------------------
 {
+  const { loadBuyerOriginSources, buyerOriginOn } = await import("../src/buyer-origin.js");
+  const quiet = { log() {}, warn() {} };
+  loadBuyerOriginSources({ BUYER_ORIGIN_SOURCES: JSON.stringify([{ label: "listing-a", hosts: ["listing-a.example.test"] }]) }, quiet);
+  ok(buyerOriginOn(), "origin: the sources are loaded for this section");
   const h = makeEngine({ name: "origin" });
   const start = async (target, buyerOrigin) => {
     const offer = await h.engine.mintOffer({ product: "fund-monitor", target });
@@ -1661,6 +1666,12 @@ let liveSubId = null, liveHeader = null, liveToken = null, liveBuyer = null;
   const L = bySub(labeled.subId), P = bySub(plain.subId), R = bySub(reserved.subId);
   ok(L.length === 2 && L[1].periodIndex === 1 && L.every((x) => x.buyerOrigin === "listing-a"), `origin: the first period and the renewal both book the starting call's label (${L.map((x) => x.buyerOrigin).join(",")})`);
   ok(P.length === 2 && P.every((x) => x.buyerOrigin === null) && R.length === 2 && R.every((x) => x.buyerOrigin === null), "origin (control): a subscription started with no label books null on every period, never \"direct\"");
+  // The sources unloaded: the next renewal books null, though the record keeps the label.
+  loadBuyerOriginSources({}, quiet);
+  advance(PERIOD + 60_000);
+  await h.engine.refreshStatus(labeled.subId);
+  const L2 = bySub(labeled.subId);
+  ok(!buyerOriginOn() && L2.length === 3 && L2[2].buyerOrigin === null && h.engine.get(labeled.subId).buyerOrigin === "listing-a", `origin: with the sources unloaded, a renewal books null (${L2.map((x) => x.buyerOrigin).join(",")})`);
 }
 
 rmSync(tmp, { recursive: true, force: true });
