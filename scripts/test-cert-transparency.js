@@ -465,6 +465,11 @@ try {
     stub((url) => { if (isHost(url, "crt.sh")) { reads++; return Promise.resolve(errRes(503)); } return Promise.reject(new Error("unexpected host")); });
     try { await tool.handler({ domain: "example.com" }); } catch { /* 502 */ }
     ok(reads === 1, `a 503 with no Retry-After ends the reads (${reads})`);
+    // Retry-After of any value on a failure ends the call's reads, even one that asks no wait.
+    reads = 0;
+    stub((url) => { if (isHost(url, "crt.sh")) { reads++; return Promise.resolve(errRes(502, { "Retry-After": "0" })); } return Promise.reject(new Error("unexpected host")); });
+    try { await tool.handler({ domain: "example.com" }); } catch { /* 502 */ }
+    ok(reads === 1, `a failure carrying Retry-After: 0 ends the call's reads (${reads})`);
     // Retry-After on an empty list ends the reads too: the unfinished list's 502.
     reads = 0;
     stub((url) => { if (isHost(url, "crt.sh")) { reads++; return Promise.resolve({ ...jsonRes([]), headers: new Headers({ "Retry-After": "30" }) }); } return Promise.reject(new Error("unexpected host")); });

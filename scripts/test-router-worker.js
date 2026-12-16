@@ -278,6 +278,25 @@ const burstQueries = Array.from({ length: BURST }, (_, k) => `get the ${HOT[k % 
   ok(qd.status === "rejected" && qd.reason?.code === "router_query_abandoned" && qd.reason?.statusCode === 503, `a queued query whose caller gave up scans nothing (${qd.status}: ${qd.reason?.code})`);
 }
 {
+  // A query whose caller stops waiting while it holds a backlog turn (the
+  // server's turn bound, DISCOVERY_TURN_MAX_MS, or its busy limit) ends at its
+  // next slice and passes the turn on: the query queued behind it answers.
+  buildRoutePerfFixture({ cache, sellers: 400, toolsTarget: 13000 });
+  const turns = [];
+  const stop = new AbortController();
+  let slices = 0;
+  const holder = routeQueryAsyncInThread({ query: burstQueries[4], top: 5, include: "external", ...ctx }, { signal: stop.signal, onTurn: (on) => turns.push(on), onBusy: () => { if (++slices === 2) stop.abort(); } });
+  const next = routeQueryAsyncInThread({ query: burstQueries[5], top: 5, include: "external", ...ctx });
+  const [h, nx] = await Promise.allSettled([holder, next]);
+  ok(h.status === "rejected" && h.reason?.code === "router_query_abandoned" && /during its run/.test(h.reason?.message) && turns.join(",") === "true,false" && slices <= 3,
+    `a query told to stop while it holds the turn ends at its next slice and ends its turn (${h.status}: ${h.reason?.message}; turns ${turns.join(",")}; ${slices} slices)`);
+  ok(nx.status === "fulfilled" && nx.value.results.length > 0, `the query queued behind it gets the turn and answers (${nx.status})`);
+  // Control: the same query with no signal runs to its answer.
+  buildRoutePerfFixture({ cache, sellers: 400, toolsTarget: 13000 });
+  const whole = await routeQueryAsyncInThread({ query: burstQueries[4], top: 5, include: "external", ...ctx }, { onBusy: () => {} });
+  ok(whole.results.length > 0, "control: with no signal the query runs to its answer");
+}
+{
   // A query's scan of the backlog decides a row is a candidate by its text:
   // the category verdict (a screen of every row, a fifth of a cold query's
   // time) is read for the rows that score, not for every row it tests; the

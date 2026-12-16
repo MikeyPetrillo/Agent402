@@ -7663,7 +7663,9 @@ const externalServes = async (q, meter = null) => {
   if (hit && Date.now() - hit.at < EXTERNAL_SERVES_TTL_MS) return hit.val;
   let val = false;
   try {
-    const { results } = await routeQueryAsync({ query: qStr, top: 3, include: "external", ...indexCtx() }, { onBusy: meter });
+    // `signal`: a /api/find that passed its busy limit stops waiting for a
+    // backlog turn (no onTurn: a miss's hint never holds /api/find past it).
+    const { results } = await routeQueryAsync({ query: qStr, top: 3, include: "external", ...indexCtx() }, { onBusy: meter, signal: meter?.signal });
     val = (results || []).some((r) => r && r.seller);
   } catch { return false; }
   if (externalServesMemo.size >= 2000) externalServesMemo.delete(externalServesMemo.keys().next().value);
@@ -7999,11 +8001,28 @@ const discoveryInFlight = createInFlightGauge({ staleMs: DISCOVERY_COMPUTE_DEADL
 // What a compute has left after it held a router backlog turn (the deadline
 // does not count the turn itself; serveCachedDiscovery).
 const DISCOVERY_AFTER_TURN_MS = Math.min(5000, DISCOVERY_COMPUTE_DEADLINE_MS);
+// The longest one router backlog turn may hold its caller. A turn is one
+// query's slices over the backlog (about 9 s measured on the production-sized
+// fixture), but a starved event loop stretches it, and with no bound of its
+// own the only bound left was the edge's origin timeout, whose answer is not
+// ours. Past this the holder answers the busy 503 with Retry-After, and its
+// query stops at its next slice, passing the turn on. Under the edge's limit.
+const DISCOVERY_TURN_MAX_MS = (() => { const n = Number(process.env.DISCOVERY_TURN_MAX_MS); return Number.isFinite(n) && n >= 100 ? Math.floor(n) : 60_000; })();
 // Test hook, free-mode only: a query containing this marker runs a compute that
 // never settles, so the deadline and the self-healing count can be exercised
 // against a real boot (scripts/test-discovery-deadline.js). Never read when
 // payments are on.
 const DISCOVERY_TEST_HANG_QUERY = process.env.FREE_MODE === "true" && process.env.DISCOVERY_TEST_HANG_QUERY ? String(process.env.DISCOVERY_TEST_HANG_QUERY) : null;
+// The hook's compute: never settles. With `<marker>-turn` in the query it
+// first takes a router backlog turn (meter.onTurn) and holds it, and logs when
+// its caller tells it to stop (meter.signal), as a router query stops.
+function discoveryTestHang(q, meter) {
+  if (q.includes(`${DISCOVERY_TEST_HANG_QUERY}-turn`)) {
+    meter.onTurn?.(true);
+    meter.signal?.addEventListener("abort", () => console.log("[discovery] test hook: the turn's query was told to stop"), { once: true });
+  }
+  return new Promise(() => {});
+}
 /** Operator view of the discovery gate: counts and ages only. */
 function discoveryGateStatus() {
   return { ...discoveryInFlight.snapshot(), maxInFlight: DISCOVERY_MAX_INFLIGHT, deadlineMs: DISCOVERY_COMPUTE_DEADLINE_MS };
@@ -8105,7 +8124,8 @@ async function serveCachedDiscovery(path, policy, input, computeFn, analyticsSlu
     // the wait and not the turn, so the query that has its turn answers
     // however long the backlog takes this machine, while the ones queued past
     // the deadline get the busy answer and, through `signal`, give up their
-    // place. Bounded: a turn is one query's slices over the backlog.
+    // place. Bounded: a turn is one query's slices over the backlog, and is
+    // held at most DISCOVERY_TURN_MAX_MS.
     let turnSince = null, turnHeldMs = 0, turnEndedAt = null;
     meter.onTurn = (on) => {
       if (on) turnSince = Date.now();
@@ -8114,10 +8134,10 @@ async function serveCachedDiscovery(path, policy, input, computeFn, analyticsSlu
     const abandon = new AbortController();
     meter.signal = abandon.signal;
     const releaseSlot = discoveryInFlight.enter({ slug: analyticsSlug });
-    let result, syncMs, pastDeadline = false;
+    let result, syncMs, pastDeadline = false, turnCapped = false;
     try {
       const pending = DISCOVERY_TEST_HANG_QUERY && String(input?.q ?? "").includes(DISCOVERY_TEST_HANG_QUERY)
-        ? new Promise(() => {})
+        ? discoveryTestHang(String(input?.q ?? ""), meter)
         : computeFn(meter);
       const meteredInStart = asyncCpuMs;
       syncMs = Math.max(0, Date.now() - computeStarted - meteredInStart);
@@ -8136,7 +8156,9 @@ async function serveCachedDiscovery(path, policy, input, computeFn, analyticsSlu
         // has at least DISCOVERY_AFTER_TURN_MS of its own.
         const left = Math.max(DISCOVERY_COMPUTE_DEADLINE_MS - (now - computeStarted - held), turnEndedAt != null ? DISCOVERY_AFTER_TURN_MS - (now - turnEndedAt) : 0);
         if (left <= 0 && turnSince == null) { raced = { timedOut: true }; break; }
-        raced = await raceDeadline(pending, Math.max(50, left));
+        // A turn past its own bound: the busy answer, and the query is told to stop.
+        if (turnSince != null && now - turnSince >= DISCOVERY_TURN_MAX_MS) { raced = { timedOut: true }; turnCapped = true; break; }
+        raced = await raceDeadline(pending, Math.max(50, turnSince != null ? Math.min(left, DISCOVERY_TURN_MAX_MS - (now - turnSince)) : left));
         if (!raced.timedOut) break;
       }
       if (raced.timedOut) { pastDeadline = true; abandon.abort(); }
@@ -8148,7 +8170,9 @@ async function serveCachedDiscovery(path, policy, input, computeFn, analyticsSlu
       status = 503; shed = true;
       noteShed("discovery-deadline");
       refused("deadline");
-      console.warn(`[discovery] ${analyticsSlug} compute passed the ${DISCOVERY_COMPUTE_DEADLINE_MS}ms deadline (query ${String(input?.q ?? "").length} chars): slot released, answer dropped`);
+      console.warn(turnCapped
+        ? `[discovery] ${analyticsSlug} router backlog turn passed its ${DISCOVERY_TURN_MAX_MS}ms bound (query ${String(input?.q ?? "").length} chars): slot released, answer dropped`
+        : `[discovery] ${analyticsSlug} compute passed the ${DISCOVERY_COMPUTE_DEADLINE_MS}ms deadline (query ${String(input?.q ?? "").length} chars): slot released, answer dropped`);
       return shedResponse(res, 2, { reason: "discovery-deadline" });
     }
     const cpuMs = Math.round(syncMs + asyncCpuMs);

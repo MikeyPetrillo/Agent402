@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1348 variables in 133 groups.
+1349 variables in 133 groups.
 
 ## Contents
 
@@ -420,7 +420,7 @@ holds it.
 | --- | --- | --- | --- |
 | `DISCOVERY_CLIENT_BURST_MS` | Uncached search compute one client may save up and spend at once, in milliseconds (default twice DISCOVERY_CLIENT_CPU_MS). |  | `src/server.js` |
 | `DISCOVERY_CLIENT_CPU_MS` | Discovery client CPU, in milliseconds. |  | `src/server.js` |
-| `DISCOVERY_COMPUTE_DEADLINE_MS` | Discovery compute deadline, in milliseconds. |  | `src/server.js` |
+| `DISCOVERY_COMPUTE_DEADLINE_MS` | Discovery busy limit, in milliseconds (default 15000): counts a router query's wait for a backlog turn, not the turn; after a turn, at least 5 s more. |  | `src/server.js` |
 | `DISCOVERY_COMPUTE_PER_HOUR` | Discovery compute per hour. |  | `src/server.js` |
 | `DISCOVERY_COMPUTE_PER_MIN` | Discovery compute per minute. |  | `src/server.js` |
 | `DISCOVERY_CPU_BUDGET_MS` | Discovery search time across all callers per rolling second, in milliseconds, before discovery answers are shed. |  | `src/load-shed.js` |
@@ -430,6 +430,7 @@ holds it.
 | `DISCOVERY_REFUSALS_MAX_CLIENTS` | Discovery refusals maximum clients. |  | `src/discovery-refusals.js` |
 | `DISCOVERY_SNAPSHOT_MAX_AGE_MS` | Oldest copy of a discovery document (manifest, openapi.json, llms.txt, llms-full.txt, /api/pricing) answered while the load gate sheds, in milliseconds (default one hour). |  | `src/discovery-snapshots.js` |
 | `DISCOVERY_TEST_HANG_QUERY` | Discovery test hang query. |  | `src/server.js` |
+| `DISCOVERY_TURN_MAX_MS` | Longest a router backlog turn may hold its discovery query, in milliseconds (default 60000); past it the query answers the busy 503 with Retry-After and stops. |  | `src/server.js` |
 
 ## EDGAR
 

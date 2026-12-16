@@ -16039,13 +16039,13 @@ export async function routeQueryAsyncInThread(args, { sliceMs = 8, onBusy = null
   // `onTurn(true)` while this query holds a backlog turn, `onTurn(false)` when
   // it ends: the server's busy limit counts the wait for a turn, not the turn.
   if (release) { try { onTurn?.(true); } catch { /* a meter never fails a query */ } }
-  try { return await routeQueryInThreadRun(args, sliceMs, onBusy); }
+  try { return await routeQueryInThreadRun(args, sliceMs, onBusy, signal); }
   finally {
     if (release) { release(); try { onTurn?.(false); } catch { /* see above */ } }
   }
 }
-function routeQueryAbandoned() {
-  const e = new Error("router query abandoned: its caller stopped waiting before its turn");
+function routeQueryAbandoned(when = "before its turn") {
+  const e = new Error(`router query abandoned: its caller stopped waiting ${when}`);
   e.code = "router_query_abandoned";
   e.statusCode = 503;
   return e;
@@ -16070,7 +16070,7 @@ async function backlogTurn() {
   if (!routeIndexHasBacklog()) { release(); return null; }
   return release;
 }
-async function routeQueryInThreadRun(args, sliceMs, onBusy) {
+async function routeQueryInThreadRun(args, sliceMs, onBusy, signal = null) {
   // In this thread a backlog is scanned, never indexed inline (see routeIndexSync).
   const steps = routeQuerySteps({ ...args, drainBacklog: false });
   // A slice ends at sliceMs or at the shared background turn's bound,
@@ -16084,6 +16084,11 @@ async function routeQueryInThreadRun(args, sliceMs, onBusy) {
     if (now >= until) {
       if (onBusy) onBusy(now - sliceStart);
       await yieldToLoop();
+      // A caller that stopped waiting while this query ran (the server's busy
+      // answer already sent: a backlog turn past DISCOVERY_TURN_MAX_MS, or the
+      // busy limit) gets nothing from the rest: the query ends at this slice,
+      // and a backlog turn it holds passes on (the finally above).
+      if (signal?.aborted) throw routeQueryAbandoned("during its run");
       sliceStart = performance.now(); until = sharedSliceUntil(sliceMs);
     }
     r = steps.next();

@@ -93,7 +93,16 @@ ok(/process\.env\.FREE_MODE === "true" && process\.env\.DISCOVERY_TEST_HANG_QUER
 ok(gate.indexOf("discoveryInFlight.live()") > 0 && gate.indexOf("discoveryInFlight.live()") < gate.indexOf("computeFn("), "admission reads the live count (entries younger than the deadline), before the compute");
 // The deadline counts everything but a router backlog turn (the wait for a
 // turn counts): the loop re-arms with what is left of DISCOVERY_COMPUTE_DEADLINE_MS.
-ok(gate.indexOf("raceDeadline(pending, Math.max(50, left))") > 0 && /const left = Math\.max\(DISCOVERY_COMPUTE_DEADLINE_MS - \(now - computeStarted - held\)/.test(gate), "the compute is awaited under the deadline, less any router backlog turn it held");
+ok(gate.indexOf("raceDeadline(pending, Math.max(50, turnSince != null ? Math.min(left, DISCOVERY_TURN_MAX_MS - (now - turnSince)) : left))") > 0 && /const left = Math\.max\(DISCOVERY_COMPUTE_DEADLINE_MS - \(now - computeStarted - held\)/.test(gate), "the compute is awaited under the deadline, less any router backlog turn it held");
+// A turn has its own bound: DISCOVERY_TURN_MAX_MS, default 60000.
+ok(/DISCOVERY_TURN_MAX_MS\)\; return Number\.isFinite\(n\) && n >= 100 \? Math\.floor\(n\) : 60_000; \}\)\(\)/.test(gate) && /turnSince != null && now - turnSince >= DISCOVERY_TURN_MAX_MS\) \{ raced = \{ timedOut: true \}; turnCapped = true; break; \}/.test(gate), "DISCOVERY_TURN_MAX_MS defaults to 60000 and ends a turn held past it");
+{
+  // /api/find's catalog-miss hint passes the busy limit's signal (a timed-out
+  // find stops waiting for a turn) and no onTurn (a hint never holds find).
+  const miss = src.slice(src.indexOf("const externalServes = async"), src.indexOf("const externalServes = async") + 1200);
+  const call = (miss.match(/routeQueryAsync\([^\n]*/) || [""])[0];
+  ok(/\{ onBusy: meter, signal: meter\?\.signal \}\)/.test(call) && !/onTurn/.test(call), `/api/find's miss hint passes the signal and no onTurn (${call.slice(0, 160)})`);
+}
 ok(gate.indexOf("releaseSlot()") > gate.indexOf("raceDeadline(pending") && gate.indexOf("releaseSlot()") < gate.indexOf("if (pastDeadline)"), "the slot is released before the deadline answer is written");
 {
   // Every cache write (cacheSet or cacheSetAnswer, src/cache.js) comes after
@@ -107,6 +116,7 @@ ok(gate.indexOf("releaseSlot()") > gate.indexOf("raceDeadline(pending") && gate.
 // --- 5. booted server
 const TOKEN = "discovery-deadline-operator-token-0123456789";
 const DEADLINE_MS = 1500;
+const TURN_MAX_MS = 3000;
 const HANG = "hang-marker-7f3a";
 const srv = await bootServer({
   stores: false,
@@ -114,6 +124,7 @@ const srv = await bootServer({
   env: {
     TRUST_PROXY_HOPS: "1", FREE_MODE: "true", X402_INDEX_CRAWL: "off", X402_SYNC_ON_START: "false", MPP_INDEX_CRAWL: "off", REDIS_URL: "",
     AGENT402_OPERATOR_TOKEN: TOKEN, DISCOVERY_TEST_HANG_QUERY: HANG, DISCOVERY_COMPUTE_DEADLINE_MS: String(DEADLINE_MS), DISCOVERY_MAX_INFLIGHT: "2",
+    DISCOVERY_TURN_MAX_MS: String(TURN_MAX_MS),
   },
 });
 const base = srv.url;
@@ -156,6 +167,17 @@ try {
   ok(normal.status === 200 && Array.isArray(normal.body?.results) && normal.body.results.length > 0, `a normal query from the same caller is served afterwards (${normal.status})`);
   const normalRoute = await ask("/api/route", "hash a string with sha256", "203.0.113.12");
   ok(normalRoute.status === 200 && Array.isArray(normalRoute.body?.results), `/api/route is served afterwards too (${normalRoute.status})`);
+  // A query holding a router backlog turn is not cut at the busy limit (the
+  // turn is not counted), but a turn held past DISCOVERY_TURN_MAX_MS answers
+  // the busy 503 with Retry-After, and the query is told to stop.
+  const held = await ask("/api/route", `${HANG}-turn held`, "203.0.113.14");
+  ok(held.status === 503 && held.body?.reason === "discovery-deadline" && held.retryAfter === "2" && held.ms >= TURN_MAX_MS - 100 && held.ms < TURN_MAX_MS + 3000,
+    `a turn held past DISCOVERY_TURN_MAX_MS answers the busy 503 with Retry-After at that bound, not at the busy limit (${held.status} ${held.body?.reason} at ${held.ms}ms)`);
+  await sleep(100);
+  const turnLog = srv.log().split("\n");
+  ok(turnLog.some((l) => l.includes("[discovery]") && l.includes(`router backlog turn passed its ${TURN_MAX_MS}ms bound`)) && turnLog.some((l) => l.includes("the turn's query was told to stop")), "the turn's bound is logged, and its query is told to stop");
+  const afterTurn = await perf();
+  ok(afterTurn.discovery.inFlight === 0 && afterTurn.shed.discoveryDeadline === 3, `the turn's slot is released and its shed counted (${JSON.stringify(afterTurn.discovery)}, deadline ${afterTurn.shed.discoveryDeadline})`);
   const loop = await fetch(`${base}/api/find?q=${encodeURIComponent("resize an image")}`);
   ok(loop.status === 200, "loopback callers are still never gated");
   ok(unhandled === 0, "no unhandled rejection surfaced in the test process");
