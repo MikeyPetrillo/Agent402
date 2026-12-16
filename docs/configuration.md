@@ -1104,7 +1104,7 @@ holds it.
 | `POW_DB_PATH` | Proof-of-work database path. |  | `src/pow.js` |
 | `POW_DIFFICULTY` | Proof-of-work difficulty in leading zero bits (8 to 28). |  | `src/pow.js` |
 | `POW_PG_REFRESH_MS` | Proof-of-work Postgres refresh, in milliseconds. |  | `src/pow.js` |
-| `POW_SECRET` | Stable secret for proof-of-work challenges so they survive restarts (unset: a random secret per process). | `traffic` | `src/blocking-domains.js`, `src/changelog.js`, `src/discovery-refusals.js` and 15 more |
+| `POW_SECRET` | Stable secret for proof-of-work challenges so they survive restarts (unset: a random secret per process). |  | `src/blocking-domains.js`, `src/changelog.js`, `src/discovery-refusals.js` and 15 more |
 | `POW_TTL_SECONDS` | Proof-of-work lifetime, in seconds. |  | `src/pow.js` |
 
 ## PRICE
@@ -1139,7 +1139,7 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `RAILWAY_DEPLOYMENT_ID` | Railway deployment id. | `local` | `src/state-db.js` |
+| `RAILWAY_DEPLOYMENT_ID` | Railway deployment id. |  | `src/state-db.js` |
 | `RAILWAY_ENVIRONMENT` | Railway environment. |  | `src/model-catalog.js`, `src/production-env.js`, `src/speech-live-voices.js` |
 | `RAILWAY_ENVIRONMENT_NAME` | Railway environment name. |  | `src/mcp-loopback.js`, `src/model-catalog.js`, `src/production-env.js` and 2 more |
 | `RAILWAY_GIT_COMMIT_SHA` | Build id the host platform provides; read for /health, the MCP version and asset URLs. |  | `src/ledger-chrome.js`, `src/mcp-http.js`, `src/page-render-cache.js` and 3 more |
@@ -1940,7 +1940,7 @@ holds it.
 | `GATED_RAIL_HISTORY_FILE` | Gated rail history file path. | `/data/gated-rail-history.json` | `src/gated-rail-history.js` |
 | `GA_MEASUREMENT_ID` | Analytics measurement id. |  | `src/ledger-chrome.js` |
 | `GITHUB_TRAFFIC_TOKEN` | Github traffic token (a credential, set on the host). |  | `src/transparency.js` |
-| `GIT_COMMIT_SHA` | Build id for /health, the MCP version and asset URLs when the host platform does not provide one. | `dev` | `src/ledger-chrome.js`, `src/mcp-http.js`, `src/page-render-cache.js` and 3 more |
+| `GIT_COMMIT_SHA` | Build id for /health, the MCP version and asset URLs when the host platform does not provide one. |  | `src/ledger-chrome.js`, `src/mcp-http.js`, `src/page-render-cache.js` and 3 more |
 | `GLAMA_MAINTAINER_EMAIL` | Maintainer address published in /.well-known/glama.json (a fork sets its own). | `help@agent402.tools` | `src/server.js` |
 | `GONE_ROUTES_FILE` | Gone-route marks file path. | `/data/x402-gone-routes.json` | `src/x402-index.js` |
 | `GOOGLE_SITE_VERIFICATION` | Google site verification. |  | `src/ledger-chrome.js` |

@@ -132,9 +132,15 @@ ok(defaultOf("PLANTED_MUL", ["const a = Number(process.env.PLANTED_MUL || 24 * 3
 ok(defaultOf("PLANTED_MUL2", ["envMs(\"PLANTED_MUL2\", 10 * 60_000)"]) === "600000" && defaultOf("PLANTED_EXP", ["envMs(\"PLANTED_EXP\", 3 * 864e5)"]) === "259200000", "the helper shape and exponent literals are evaluated too");
 ok(defaultOf("PLANTED_SCALED", ["Number(process.env.PLANTED_SCALED || 10) * 1000"]) === "10", "a factor outside the fallback's parentheses is not part of the default");
 ok(defaultOf("PLANTED_NAMED", ["process.env.PLANTED_NAMED || 24 * HOUR_MS"]) === null && defaultOf("PLANTED_CALL", ["process.env.PLANTED_CALL || 60 * 1000 * Math.max(1, 2)"]) === null, "a tail that names a constant or a call prints no default");
+// A name that is itself another setting's fallback does not own the chain's
+// literal (POW_SECRET read as TRAFFIC_HASH_SALT's fallback printed "traffic",
+// the traffic salt's last resort, while its own unset value is a random secret).
+ok(["process.env.PLANTED_A || process.env.PLANTED_B || \"x\"", "env.PLANTED_A ?? env.PLANTED_B ?? 'x'", "process.env[\"PLANTED_A\"] || process.env[\"PLANTED_B\"] || 5"].every((t) => defaultOf("PLANTED_B", [t]) === null), "a fallback name in a chain is given no default from the chain's literal");
+ok(defaultOf("PLANTED_A", ["process.env.PLANTED_A || \"x\""]) === "x" && defaultOf("PLANTED_B", ["const n = a || 1; const b = process.env.PLANTED_B || \"y\";"]) === "y", "control: a chain's first name and a plain fallback still read their literal");
 {
   const cell = (n) => text.split("\n").find((l) => l.startsWith(`| \`${n}\` |`))?.split(" | ")[2]?.trim();
   ok(cell("HANGUP_FORGIVE_WINDOW_MS") === "`86400000`" && cell("SANCTIONS_LIST_TIMEOUT_MS") === "`600000`", "the reference prints multiplied defaults whole (HANGUP_FORGIVE_WINDOW_MS, SANCTIONS_LIST_TIMEOUT_MS)");
+  ok(cell("POW_SECRET") === "", `POW_SECRET prints no default (its unset value is a random secret per process; got ${cell("POW_SECRET")})`);
   const shortMs = names.filter((n) => /_MS$/.test(n) && /^`([1-9]\d?)`$/.test(cell(n) || ""));
   ok(shortMs.length === 0, `no millisecond default reads as a bare one- or two-digit number (a first factor printed alone)${list(shortMs)}`);
 }

@@ -4463,7 +4463,11 @@ const { engine: _mppSubs, state: _mppSubsState } = buildMppSubscriptionsEngine({
     validateTarget: _monitorTargetValidators,
     // Rail "usdc" / network "tempo" is what a settled tempo/charge records, so
     // a subscription period reconciles against the same rows on /revenue.
-    onCharge: ({ product, priceUsd, payer, tx }) => recordSale({ slug: product || "monitor", priceUsd, rail: "usdc", network: "tempo", payer, tx, wire: "mpp-tempo-subscription" }),
+    // buyerOrigin is the label the subscribe request was given, kept on the
+    // subscription: a renewal has no request of its own, so it books the
+    // origin of the call that started it (null, "unrecorded", for one started
+    // while no sources were loaded; never "direct", which claims a read).
+    onCharge: ({ product, priceUsd, payer, tx, buyerOrigin = null }) => recordSale({ slug: product || "monitor", priceUsd, rail: "usdc", network: "tempo", payer, tx, wire: "mpp-tempo-subscription", buyerOrigin }),
     // Each confirmed period (the first payment and every renewal) gets a
     // signed receipt while receipts are served (src/receipt-signing.js).
     signPeriod: (d) => (receiptsServed() ? createSubscriptionReceipt({ iss: BASE_URL, ...d }) : null),

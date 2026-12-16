@@ -128,6 +128,7 @@ import { noteFundingReading } from "./funding-runway.js";
 import { windDownOn } from "./wind-down.js";
 import { assertReportSoldHere } from "./report-sale-region.js";
 import { tempoOriginalKeyState } from "./mpp-tempo.js";
+import { cleanBuyerOrigin } from "./buyer-origin.js";
 
 // Tempo mainnet. Same constant mpp-tempo.js pins; a subscription authorization
 // commits to the chain id, so a mismatch is a rejected signature, not a
@@ -1844,9 +1845,13 @@ export function createMppSubscriptions({
    * Order is non-negotiable: BINDING first (pure, offline), then the access key
    * must be one we hold, then the key authorization is verified against OUR
    * key, and only then does anything settle.
+   * `buyerOrigin` is the subscribe request's buyer-origin label
+   * (src/buyer-origin.js buyerOriginOf), kept on the record so every period,
+   * renewals included, is booked under the origin of the call that started it.
    */
-  async function activateFromCredential(authorizationHeader) {
+  async function activateFromCredential(authorizationHeader, { buyerOrigin = null } = {}) {
     await ready;
+    const origin = cleanBuyerOrigin(buyerOrigin);
     const b = checkSubscriptionBinding(authorizationHeader, { secretKey, realm, now: now() });
     if (!b.ok) { const e = new Error(b.reason); e.statusCode = 402; e.binding = true; throw e; }
 
@@ -1925,7 +1930,7 @@ export function createMppSubscriptions({
       // mppx's and the subscription is handed back.
       if (already.subscriptionId) {
         let r;
-        try { r = await rebuildFromSettled(already, { b, payer, lookupKey }); }
+        try { r = await rebuildFromSettled(already, { b, payer, lookupKey, buyerOrigin: origin }); }
         catch (err) {
           // The rebuild reopened any debt it voided; one is booked here when
           // none was (the first attempt died before answering).
@@ -1992,7 +1997,7 @@ export function createMppSubscriptions({
     try {
       mppxRec = await subStore.getByKey(lookupKey);
       if (!mppxRec) throw new Error("subscription did not persist after settlement");
-      rec = houseRecordFrom(mppxRec, { b, payer, lookupKey, receipt });
+      rec = houseRecordFrom(mppxRec, { b, payer, lookupKey, receipt, buyerOrigin: origin });
       rec = withPeriodReceipt(rec, rec.lastChargedPeriod, rec.lastChargeTx);
       // Created only when absent: a retry of this credential that rebuilt the
       // record while this activation was settling already booked the period.
@@ -2025,7 +2030,7 @@ export function createMppSubscriptions({
   /** Our subscription record for a settled mppx record: the scheduler-facing
    *  fields from the binding, the billing anchor and period counter from mppx
    *  (the authority on what has been charged). */
-  function houseRecordFrom(mppxRec, { b, payer, lookupKey, receipt }) {
+  function houseRecordFrom(mppxRec, { b, payer, lookupKey, receipt, buyerOrigin = null }) {
     const subId = `${SUB_PREFIX}${mppxRec.subscriptionId}`;
     return {
       subId,
@@ -2049,6 +2054,10 @@ export function createMppSubscriptions({
       // booked as our own money (never external demand), and it is the only
       // kind of subscription whose owner may drive refreshStatus on demand.
       canary: isCanaryProduct(b.product),
+      // The buyer-origin label of the request that started it (null when no
+      // sources were loaded, or the record was rebuilt with no request): a
+      // renewal has no request of its own, so every period books this one.
+      buyerOrigin: cleanBuyerOrigin(buyerOrigin),
     };
   }
 
@@ -2072,7 +2081,7 @@ export function createMppSubscriptions({
   }
   function bookCharge(rec, periodIndex, tx) {
     if (typeof onCharge !== "function") return;
-    try { onCharge({ subId: rec.subId, product: rec.product, priceUsd: rec.priceUsd, payer: rec.payer, tx: tx || null, periodIndex, synthetic: !!rec.canary, currency: rec.currency, chainId: rec.chainId }); }
+    try { onCharge({ subId: rec.subId, product: rec.product, priceUsd: rec.priceUsd, payer: rec.payer, tx: tx || null, periodIndex, synthetic: !!rec.canary, currency: rec.currency, chainId: rec.chainId, buyerOrigin: cleanBuyerOrigin(rec.buyerOrigin ?? null) }); }
     catch { /* accounting never breaks billing */ }
   }
 
@@ -2162,7 +2171,7 @@ export function createMppSubscriptions({
    * renotes the voided debt, so a void row still carrying the held note
    * means a rebuild that did not finish (recoverSettledOffer reopens it).
    */
-  async function rebuildFromSettled(mppxRec, { b, payer, lookupKey }) {
+  async function rebuildFromSettled(mppxRec, { b, payer, lookupKey, buyerOrigin = null }) {
     const L = await ledger();
     const voided = [];
     for (const ev of firstPaymentEvidences(mppxRec.reference, lookupKey)) {
@@ -2173,7 +2182,7 @@ export function createMppSubscriptions({
         return { refused: true };
       }
     }
-    let rebuilt = houseRecordFrom(mppxRec, { b, payer, lookupKey, receipt: null });
+    let rebuilt = houseRecordFrom(mppxRec, { b, payer, lookupKey, receipt: null, buyerOrigin });
     rebuilt = withPeriodReceipt(rebuilt, rebuilt.lastChargedPeriod, rebuilt.lastChargeTx);
     if (mppxRec.canceledAt) { rebuilt.status = "canceled"; rebuilt.canceledAt = String(mppxRec.canceledAt); }
     let w;

@@ -54,6 +54,7 @@ export function arithmeticTail(first, rest) {
   return Number.isFinite(v) ? v : null;
 }
 
+const FALLBACK_BEFORE = /(?:\|\||\?\?)\s*(?:process\.env|env\??)\.?\[?["'\x60]?$/;
 /** The first plain-literal fallback for `name` in the source texts, or null. */
 export function defaultOf(name, texts) {
   const res = [
@@ -64,6 +65,10 @@ export function defaultOf(name, texts) {
     for (const re of res) {
       const m = re.exec(t);
       if (!m) continue;
+      // A name that is itself the fallback of another setting
+      // (`A || B || "x"`) does not own the chain's literal: "x" is what the
+      // read falls back to with both unset, not B's own default.
+      if (FALLBACK_BEFORE.test(t.slice(Math.max(0, m.index - 80), m.index))) continue;
       const raw = m[1];
       if (/^-?\d/.test(raw)) {
         const v = arithmeticTail(raw.replace(/_/g, ""), t.slice(m.index + m[0].length));

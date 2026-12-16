@@ -18,6 +18,9 @@
 //      is 404 without the operator token.
 //   4. A boot with a malformed setting logs the refusal, never the value, and
 //      books the paid sale with no label ("unrecorded").
+//   5. A Tempo subscription: the subscribe route hands the engine the
+//      request's label (null with no sources loaded) and the server books every
+//      period, renewals included, with the label kept on the subscription.
 //
 //   node scripts/test-buyer-origin.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
@@ -149,6 +152,36 @@ const SETTING = JSON.stringify(SOURCES);
   let bad = 0;
   for (const d of [0, 366, "x"]) { try { await ledger.operatorSalesByOriginAsync({ days: d }); } catch (e) { if (e.statusCode === 400) bad++; } }
   ok(bad === 3, "days is 1 to 365 or all");
+}
+
+// --- 5. a Tempo subscription's periods ----------------------------------------
+// A renewal has no request: the subscribe route hands the engine the label of
+// the request that started the subscription, the engine keeps it on the record
+// and books every period with it (scripts/test-mpp-subscriptions.js, "Buyer
+// origin"), and the server's onCharge passes it to the ledger. With no sources
+// loaded the route hands null, so the periods stay unrecorded, never direct.
+{
+  const { mppSubscribeHandler } = await import("../src/mpp-subscribe-route.js");
+  const { serverSource } = await import("./lib/server-source.js");
+  const seen = [];
+  const engine = { activateFromCredential: async (_auth, opts) => { seen.push(opts?.buyerOrigin ?? null); return { subId: "mpp_x", status: "active" }; } };
+  const handler = mppSubscribeHandler({ engine, rateLimited: () => false, isCanary: () => false, salesOn: () => true, warn: () => {} });
+  const run = (headers) => new Promise((resolve) => {
+    const res = { set() { return res; }, status() { return res; }, json(b) { resolve(b); return res; } };
+    handler({ headers: { authorization: "Payment abc", ...headers }, body: {} }, res);
+  });
+  const quiet = { log() {}, warn() {} };
+  bo.loadBuyerOriginSources({ BUYER_ORIGIN_SOURCES: SETTING }, quiet);
+  await run({ referer: "https://example.test/x" });
+  await run({ "user-agent": "curl/8.0" });
+  bo.loadBuyerOriginSources({}, quiet);
+  await run({ referer: "https://example.test/x" });
+  ok(seen[0] === "dir-one" && seen[1] === "direct", `subscribe: the route hands the engine the request's label, direct when none matches (${seen.slice(0, 2).join(",")})`);
+  ok(seen[2] === null, "subscribe (control): with no sources loaded the engine is handed null, never direct");
+  const src = serverSource();
+  const at = src.indexOf("onCharge: ({ product, priceUsd, payer, tx, buyerOrigin");
+  const line = at < 0 ? "" : src.slice(at, src.indexOf("\n", at));
+  ok(/wire: "mpp-tempo-subscription", buyerOrigin \}\)/.test(line), "the server books each subscription period with the label the engine passes");
 }
 
 // --- 3 and 4. paid boots ------------------------------------------------------------

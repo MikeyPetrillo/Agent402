@@ -1634,5 +1634,34 @@ let liveSubId = null, liveHeader = null, liveToken = null, liveBuyer = null;
   }
 }
 
+// ---------------------------------------------------------------------------
+// Buyer origin (src/buyer-origin.js): a renewal has no request of its own, so
+// every period books the label the subscribe request was given, kept on the
+// record. Controls: a subscription started with no label (no sources loaded)
+// books null on every period, never "direct"; a reserved word is not kept;
+// the label never reaches the subscriber-facing view.
+// ---------------------------------------------------------------------------
+{
+  const h = makeEngine({ name: "origin" });
+  const start = async (target, buyerOrigin) => {
+    const offer = await h.engine.mintOffer({ product: "fund-monitor", target });
+    const { header } = await signCredential(Challenge.deserialize(offer.header));
+    return h.engine.activateFromCredential(header, buyerOrigin === undefined ? undefined : { buyerOrigin });
+  };
+  const labeled = await start("Origin Labeled LP", "listing-a");
+  const plain = await start("Origin Plain LP");
+  const reserved = await start("Origin Reserved LP", "aws");
+  await h.engine.warm();
+  ok(h.engine.get(labeled.subId).buyerOrigin === "listing-a" && h.engine.get(plain.subId).buyerOrigin === null && h.engine.get(reserved.subId).buyerOrigin === null,
+    "origin: the record keeps the subscribe request's label; no label and a reserved word keep null");
+  ok(!("buyerOrigin" in labeled) && !JSON.stringify(labeled).includes("listing-a"), "origin: the label never reaches the subscriber-facing answer");
+  advance(PERIOD + 60_000);
+  for (const s of [labeled, plain, reserved]) await h.engine.refreshStatus(s.subId);
+  const bySub = (id) => h.calls.sales.filter((x) => x.subId === id);
+  const L = bySub(labeled.subId), P = bySub(plain.subId), R = bySub(reserved.subId);
+  ok(L.length === 2 && L[1].periodIndex === 1 && L.every((x) => x.buyerOrigin === "listing-a"), `origin: the first period and the renewal both book the starting call's label (${L.map((x) => x.buyerOrigin).join(",")})`);
+  ok(P.length === 2 && P.every((x) => x.buyerOrigin === null) && R.length === 2 && R.every((x) => x.buyerOrigin === null), "origin (control): a subscription started with no label books null on every period, never \"direct\"");
+}
+
 rmSync(tmp, { recursive: true, force: true });
 console.log(`\n${pass} passed, 0 failed`);

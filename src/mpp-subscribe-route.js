@@ -11,6 +11,7 @@ import { tempoRefusalProblem } from "./mpp-tempo.js";
 import { redactSecrets } from "./tools/redact.js";
 import { limitedWithRetryAfter, retryAfterFromError } from "./rate-limit.js";
 import { monitorSalesEnabled, MONITORS_CLOSED } from "./wind-down.js";
+import { buyerOriginOf } from "./buyer-origin.js";
 
 /**
  * @param {object} deps
@@ -18,11 +19,13 @@ import { monitorSalesEnabled, MONITORS_CLOSED } from "./wind-down.js";
  * @param {(req)=>({limited:boolean,retryAfterSeconds?:number}|boolean)} deps.rateLimited  the checkout
  *        limiter's verdict for this caller (its check()); a bare true is answered with a one-minute Retry-After
  * @param {(req)=>boolean} deps.isCanary     true for a caller carrying a valid heartbeat token
+ * @param {(req)=>string|null} [deps.originOf]  the request's buyer-origin label (src/buyer-origin.js),
+ *        kept on the subscription so its renewals book the same origin
  * @param {(...a)=>void} [deps.warn]
  */
 const verdictOf = (v) => (typeof v === "boolean" ? { limited: v } : v);
 
-export function mppSubscribeHandler({ engine, rateLimited, isCanary, salesOn = monitorSalesEnabled, warn = console.warn }) {
+export function mppSubscribeHandler({ engine, rateLimited, isCanary, salesOn = monitorSalesEnabled, originOf = buyerOriginOf, warn = console.warn }) {
   return async (req, res) => {
     if (!req.__checkoutRateChecked && limitedWithRetryAfter(res, verdictOf(rateLimited(req)))) return res.status(429).json({ error: "Too many requests, please slow down." });
     res.set("Cache-Control", "no-store");
@@ -50,7 +53,9 @@ export function mppSubscribeHandler({ engine, rateLimited, isCanary, salesOn = m
       }
     }
     try {
-      const r = await engine.activateFromCredential(auth);
+      let buyerOrigin = null;
+      try { buyerOrigin = originOf(req); } catch { buyerOrigin = null; }
+      const r = await engine.activateFromCredential(auth, { buyerOrigin });
       if (r.receipt) res.set("Payment-Receipt", r.receipt);
       return res.json(r);
     } catch (e) {
