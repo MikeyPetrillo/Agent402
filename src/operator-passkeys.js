@@ -267,7 +267,7 @@ export function registerOperatorPasskeys(app, ctx) {
   app.post("/__operator/passkeys/options", async (req, res) => {
     if (!operatorAuthed(req)) return operatorNotFound(req, res);
     const s = sessionOf(req);
-    if (!mayEnroll(s)) return res.status(403).json({ ok: false, error: "enrollment needs OPERATOR_PASSKEY_ENROLL=on and a browser session" });
+    if (!mayEnroll(s)) return res.status(403).json({ ok: false, error: "enrollment is switched off, or this is not a browser session" });
     const list = await listPasskeys();
     if (list === null) return res.status(503).json({ ok: false, error: "the passkey store did not answer" });
     if (list.length >= MAX_PASSKEYS) return res.status(409).json({ ok: false, error: `at most ${MAX_PASSKEYS} passkeys` });
@@ -284,7 +284,7 @@ export function registerOperatorPasskeys(app, ctx) {
   app.post("/__operator/passkeys/register", async (req, res) => {
     if (!operatorAuthed(req)) return operatorNotFound(req, res);
     const s = sessionOf(req);
-    if (!mayEnroll(s)) return res.status(403).json({ ok: false, error: "enrollment needs OPERATOR_PASSKEY_ENROLL=on and a browser session" });
+    if (!mayEnroll(s)) return res.status(403).json({ ok: false, error: "enrollment is switched off, or this is not a browser session" });
     const credential = req.body?.credential;
     const challenge = challengeOf(credential?.response);
     const refused = (reason) => { noteOperatorAccess("fail-passkey", { ip: ipOf(req), actor: actorLabel(s.binding) }); return res.status(400).json({ ok: false, error: "passkey not accepted", reason }); };

@@ -369,7 +369,7 @@ export const manifestKey = (day, encrypted) => `backups/${day}/_manifest.json.gz
 /** Read a manifest object's bytes (decrypt when .enc, then gunzip); throws on anything else. */
 export function readManifest(buf, key, { encrypted }) {
   let b = buf;
-  if (encrypted) { if (!key) throw new Error("BACKUP_ENCRYPTION_KEY is required for an encrypted manifest"); b = decryptBackupBuffer(b, key); }
+  if (encrypted) { if (!key) throw new Error("an encrypted manifest needs the backup encryption key"); b = decryptBackupBuffer(b, key); }
   const doc = JSON.parse(gunzipSync(b).toString("utf8"));
   if (doc?.format !== MANIFEST_FORMAT || !/^\d{4}-\d{2}-\d{2}$/.test(String(doc.day)) || !Array.isArray(doc.objects)) throw new Error("not an a402 backup manifest");
   return doc;

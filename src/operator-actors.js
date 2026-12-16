@@ -81,11 +81,11 @@ export function parseActorConfig(raw) {
   if (!text) return { state: "unset", actors: new Map(), error: null };
   const refuse = (error) => ({ state: "invalid", actors: new Map(), error });
   let obj;
-  try { obj = JSON.parse(text); } catch { return refuse("OPERATOR_ACTOR_TOKENS is not JSON"); }
-  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return refuse("OPERATOR_ACTOR_TOKENS is not an object of actors");
+  try { obj = JSON.parse(text); } catch { return refuse("the actor token setting is not JSON"); }
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return refuse("the actor token setting is not an object of actors");
   const names = Object.keys(obj);
-  if (!names.length) return refuse("OPERATOR_ACTOR_TOKENS names no actor");
-  if (names.length > MAX_ACTORS) return refuse(`OPERATOR_ACTOR_TOKENS names more than ${MAX_ACTORS} actors`);
+  if (!names.length) return refuse("the actor token setting names no actor");
+  if (names.length > MAX_ACTORS) return refuse(`the actor token setting names more than ${MAX_ACTORS} actors`);
   const actors = new Map();
   const seen = new Set();
   for (const name of names) {
