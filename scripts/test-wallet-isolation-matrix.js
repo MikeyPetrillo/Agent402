@@ -150,6 +150,9 @@ for (const p of SRC) {
   await ok(stale.length === 0, `no listed route is gone from src (${stale.join(", ") || "none"})`);
   const ghost = [...listedSources].filter((s) => { try { statSync(join(ROOT, s)); return false; } catch { return true; } });
   await ok(ghost.length === 0, `every source the table names exists (${ghost.join(", ") || "all"})`);
+  const named = [...new Set(STORES.flatMap((s) => `${s.by} ${s.check}`.match(/scripts\/test-[a-z0-9-]+\.js/g) || []))];
+  const absent = named.filter((f) => { try { statSync(join(ROOT, f)); return false; } catch { return true; } });
+  await ok(named.length >= 10 && absent.length === 0, `every suite a row names exists (${named.length} suites${absent.length ? `; missing: ${absent.join(", ")}` : ""})`);
 }
 
 // ---------------------------------------------------------------------------
