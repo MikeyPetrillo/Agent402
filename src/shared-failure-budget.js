@@ -25,6 +25,7 @@
 // (an IPv6 address by its /64, as limiterKey folds it).
 import { createHash } from "node:crypto";
 import { limiterKey } from "./rate-limit.js";
+import { maxOf } from "./spread-safe.js";
 import { shared as sharedLimits, sharedLimitsEnabled, sharedWrite, noteSharedLimitsDegraded } from "./shared-limits.js";
 
 const WINDOWS = [["m", 60_000], ["h", 3_600_000]];
@@ -104,7 +105,7 @@ export function createSharedFailureBudget(name, local, { perMin, perHour, store 
     // process's local count has not taken yet: clear the local count once.
     const resetAt = Number(reset.until) > now ? Number(reset.until) - RESET_KEEP_MS : 0;
     if (resetAt && resetAt > (applied.get(tag) || 0)) { local.reset(ip); remember(applied, tag, resetAt); }
-    const until = Math.max(...rs.map((r) => Number(r.until) || 0));
+    const until = Math.max(0, maxOf(rs.map((r) => Number(r.until) || 0)));
     if (until > now) hold(tag, until);
     else holds.delete(tag);
   }

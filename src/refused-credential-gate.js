@@ -119,7 +119,10 @@ export function readX402Payment(value, { payToFor, nowSec = Math.floor(Date.now(
     if (typeof ours !== "string" || !ADDR.test(ours)) return unchecked;
     const invalid = (reason) => ({ kind: "invalid", reason, payload: p });
     const { from, to, value: amount, validAfter, validBefore, nonce } = auth;
-    if (!ADDR.test(String(from)) || !ADDR.test(String(to)) || !HEX32.test(String(nonce)) || ![amount, validAfter, validBefore].every((v) => UINT.test(String(v)))) return invalid("invalid_exact_evm_payload_authorization");
+    // A nonce in another spelling is answered by the nonce-shape check with its
+    // own reason (invalid_payment_nonce), so it is left to that check here.
+    if (!HEX32.test(String(nonce))) return unchecked;
+    if (!ADDR.test(String(from)) || !ADDR.test(String(to)) || ![amount, validAfter, validBefore].every((v) => UINT.test(String(v)))) return invalid("invalid_exact_evm_payload_authorization");
     const lc = (a) => String(a).toLowerCase();
     if (lc(to) !== lc(ours) || lc(accepted.payTo) !== lc(ours)) return invalid("invalid_exact_evm_payload_recipient_mismatch");
     // Only a lone v2 `amount` is judged here: a v1 `maxAmountRequired` (alone or

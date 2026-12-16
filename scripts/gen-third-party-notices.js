@@ -14,6 +14,8 @@
 //   - agent402-mcp (npm and Dockerfile.mcp): the same over mcp/package-lock.json;
 //   - the Lightning wallet service image: the same over
 //     services/lightning-wallet/package-lock.json;
+//   - the backup vault job image: the same over
+//     services/backup-vault/package-lock.json;
 //   - every other published package: each tracked package.json not marked
 //     private (git ls-files), with its declared dependencies and peer
 //     dependencies, which the user's own install resolves; none bundles
@@ -91,7 +93,7 @@ export const NOT_SHIPPED = {
 };
 
 // The lockfile sections (directory of the package-lock.json).
-const LOCK_DIRS = new Set(["", "facilitator", "mcp", "services/lightning-wallet"]);
+const LOCK_DIRS = new Set(["", "facilitator", "mcp", "services/lightning-wallet", "services/backup-vault"]);
 
 // The SPDX identifiers of a license expression, without operators.
 export function licenseAtoms(lic) {
@@ -236,6 +238,7 @@ export function buildNotices() {
     section("Facilitator image (Dockerfile.facilitator)", "Installed by npm ci --omit=dev from facilitator/package-lock.json.", lockRows("facilitator/package-lock.json"), notes),
     section("agent402-mcp (npm package and Dockerfile.mcp)", "Installed by npm ci --omit=dev from mcp/package-lock.json; an npm install of the package resolves the same names within its declared ranges.", lockRows("mcp/package-lock.json"), notes),
     section("Lightning wallet service image (services/lightning-wallet/Dockerfile)", "Installed by npm ci --omit=dev from services/lightning-wallet/package-lock.json.", lockRows("services/lightning-wallet/package-lock.json"), notes),
+    section("Backup vault job image (services/backup-vault/Dockerfile)", "Installed by npm ci --omit=dev from services/backup-vault/package-lock.json.", lockRows("services/backup-vault/package-lock.json"), notes),
   ];
   parts.push(...LGPL_NOTICE, ...IJG_NOTICE);
   // The licenses compiled into libpg-query's .wasm, which its npm package does not list.

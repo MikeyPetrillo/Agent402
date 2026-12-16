@@ -811,6 +811,26 @@ Packages: 66. Licenses: MIT 43, BSD-3-Clause 12, Apache-2.0 6, ISC 4, (Apache-2.
   zen-observable@0.8.15  MIT
   zen-observable-ts@1.1.0  MIT
 
+Backup vault job image (services/backup-vault/Dockerfile)
+=========================================================
+Installed by npm ci --omit=dev from services/backup-vault/package-lock.json.
+Packages: 14. Licenses: MIT 12, ISC 2.
+
+  pg@8.23.1  MIT
+  pg-cloudflare@1.4.1  MIT  (optional)
+  pg-connection-string@2.14.1  MIT
+  pg-int8@1.0.1  ISC
+  pg-pool@3.14.0  MIT
+  pg-protocol@1.16.1  MIT
+  pg-types@2.2.0  MIT
+  pgpass@1.0.5  MIT
+  postgres-array@2.0.0  MIT
+  postgres-bytea@1.0.1  MIT
+  postgres-date@1.0.7  MIT
+  postgres-interval@1.2.0  MIT
+  split2@4.2.0  ISC
+  xtend@4.0.2  MIT
+
 Libraries under the GNU LGPL
 ============================
   libheif-js@1.23.7 is an Emscripten build of libheif 1.23.7 and libde265 1.0.15,

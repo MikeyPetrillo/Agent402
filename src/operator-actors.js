@@ -47,7 +47,9 @@ export const MAX_RULES = 64;
 export function normalizeOperatorPath(raw) {
   let p = String(raw ?? "").split("?")[0].split("#")[0].toLowerCase();
   if (!p.startsWith("/")) p = `/${p}`;
-  p = p.replace(/(?<!^)\/+$/, "");
+  let end = p.length;
+  while (end > 1 && p.charCodeAt(end - 1) === 47) end--;
+  p = p.slice(0, end);
   return p || "/";
 }
 /** A path a rule can never match: dot segments, empty segments, encoded bytes. */
