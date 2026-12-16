@@ -14557,6 +14557,28 @@ function decorateRow(t, c) {
 // the loop 33 ms locally and 185 ms on a CI runner (2026-10-02); the index
 // slices call this so the decoration is cut into slices too.
 const decoratePartial = keyMemo("decoratePartial");
+// Each sub-step of an entry's pool and index pass is timed under its own name
+// (timeSpan, src/active-jobs.js): a stretch of 20 ms or more is kept, so a
+// [loop-lag] line, and scripts/test-route-perf.js, name the sub-step that
+// held a turn (the fold over the seller's and the registry's rows, the
+// decoration, the postings or the service key), not only the drain.
+export const POOL_SPANS = Object.freeze({ fold: "remote-pool fold", decorate: "remote-pool decorate", post: "route-index post", serviceKey: "route-index service-key" });
+// Decorate rows from p.i until `until`: true once every row is decorated.
+function decorateRowsUntil(p, tools, until, origin) {
+  const from = p.i; // as the fold: the clock is read only after a row of this call
+  for (; p.i < tools.length; p.i++) {
+    if ((p.i & 15) === 0 && until !== Infinity && p.i > from && performance.now() >= until) return false;
+    const t = tools[p.i];
+    // paid:false = the seller's own doc says this operation is free.
+    // It lists on the marketplace, but it is never a BUY candidate:
+    // route-execute would 402-dance against an endpoint that never
+    // quotes, and "cheapest tool" rankings would fill with $0 rows.
+    if (t.paid === false) continue;
+    const pos = p.out.length;
+    p.out.push(decorateRowKept(t, p.c, p.prev ? p.prev[pos] : undefined, origin, pos));
+  }
+  return true;
+}
 function decorateRemoteToolsStep(v, until = Infinity, origin = null) {
   const memo = remotePoolMemo.get(v);
   if (memo) {
@@ -14569,7 +14591,8 @@ function decorateRemoteToolsStep(v, until = Infinity, origin = null) {
   try {
     if (!p) { p = { i: 0, out: [], fold: newDecorationFold(v), c: null, prev: null }; decoratePartial.set(v, p); }
     if (!p.c) {
-      if (!foldDecorationContext(p.fold, until)) return null;
+      const fold = p.fold;
+      if (!timeSpan(POOL_SPANS.fold, () => foldDecorationContext(fold, until))) return null;
       p.c = decorationContext(v, p.fold);
       p.fold = null;
       const last = typeof origin === "string" ? decoratedByOrigin.get(origin) : null;
@@ -14578,19 +14601,7 @@ function decorateRemoteToolsStep(v, until = Infinity, origin = null) {
         p.prev = last.pool;
       }
     }
-    const tools = v.tools || [];
-    const from = p.i; // as the fold: the clock is read only after a row of this call
-    for (; p.i < tools.length; p.i++) {
-      if ((p.i & 15) === 0 && until !== Infinity && p.i > from && performance.now() >= until) return null;
-      const t = tools[p.i];
-      // paid:false = the seller's own doc says this operation is free.
-      // It lists on the marketplace, but it is never a BUY candidate:
-      // route-execute would 402-dance against an endpoint that never
-      // quotes, and "cheapest tool" rankings would fill with $0 rows.
-      if (t.paid === false) continue;
-      const pos = p.out.length;
-      p.out.push(decorateRowKept(t, p.c, p.prev ? p.prev[pos] : undefined, origin, pos));
-    }
+    if (!timeSpan(POOL_SPANS.decorate, () => decorateRowsUntil(p, v.tools || [], until, origin))) return null;
   } catch (e) {
     // One listing whose rows cannot be read fails alone: the entry is dropped
     // whole (an empty pool, memoized like a complete one, so it is read once),
@@ -15452,9 +15463,20 @@ function postRowToken(postings, tok, rowId) {
 function routeIndexAddEntry(origin, v, from = 0, until = Infinity) {
   const pool = decorateRemoteToolsStep(v, until, origin);
   if (!pool) return from; // decoration ran out of time: resume here next slice
+  let rec = routeIdx.rowsOf.get(v);
+  if (!rec) { rec = { origin, n: 0, broken: 0, dead: cache.get(origin) !== v }; routeIdx.rowsOf.set(v, rec); }
+  const next = timeSpan(POOL_SPANS.post, () => postEntryRowsUntil(origin, v, pool, from, until, rec));
+  if (next < pool.length) return next;
+  // Primes the alias-set memo off the query path, inside the same time budget:
+  // out of time, the entry resumes past its last tool and finishes the key.
+  if (!timeSpan(POOL_SPANS.serviceKey, () => primeServiceKey(v, until, origin))) return pool.length;
+  routeIdx.indexed.add(v);
+  return -1;
+}
+// Post an entry's pool rows from `from` until `until`: the position to resume
+// at when time ran out, pool.length once every row is posted.
+function postEntryRowsUntil(origin, v, pool, from, until, rec) {
   const { postings, gen, rowsOf } = routeIdx;
-  let rec = rowsOf.get(v);
-  if (!rec) { rec = { origin, n: 0, broken: 0, dead: cache.get(origin) !== v }; rowsOf.set(v, rec); }
   for (let pos = from; pos < pool.length; pos++) {
     // A clock read per tool (it costs far less than one tool's statics): with
     // 64 tools between reads, tools of long seller-written text let a 12 ms
@@ -15503,11 +15525,7 @@ function routeIndexAddEntry(origin, v, from = 0, until = Infinity) {
     for (const toks of st.nameToks) for (const tok of toks) postRowToken(postings, tok, rowId);
     routeIdx.rowsPosted++;
   }
-  // Primes the alias-set memo off the query path, inside the same time budget:
-  // out of time, the entry resumes past its last tool and finishes the key.
-  if (!primeServiceKey(v, until, origin)) return pool.length;
-  routeIdx.indexed.add(v);
-  return -1;
+  return pool.length;
 }
 /** Build the /api/route candidate index now instead of on the first query.
  *  On a prod-sized pool the first build is ~1 s of synchronous work; before
