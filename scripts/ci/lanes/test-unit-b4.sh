@@ -297,6 +297,8 @@ t node scripts/test-fallback-crawl-turn.js
 t node scripts/test-crawl-cycle-turns.js
 # The same cycle on a heap of 1.5 GB of live rows, with long documents and registries: our own turns bounded and named outside marking collections, new slices counted, sliced equals whole, readers see whole entries (offline; a child process with its own heap flags)
 t node scripts/test-crawl-cycle-heap-turns.js
+# The crawl's whole-list stretches (the cycle's plan, the quote pick's ranking, the fallback stores) are named spans, each its turn's work (offline)
+t node scripts/test-crawl-turns-named.js
 # The index's per-row and per-entry memos are kept on their keys, not in WeakMaps: no weak-table slot per row (ephemerons are settled inside a full collection's pause), memo bytes a row bounded, answers equal to a fresh read (offline; a child process with --expose-gc)
 t node scripts/test-key-memo.js
 # A document at the crawl's size cap is parsed in a child process and rebuilt a piece per lane turn: turn bound, same entry as the in-place path, invalid and over-size as before, parser failures fall back (offline)

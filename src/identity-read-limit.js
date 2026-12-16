@@ -18,6 +18,7 @@
 // decides: an owner read is never refused for a store outage alone, and one
 // process never serves more than the bound.
 import { createHash } from "node:crypto";
+import { maxOf } from "./spread-safe.js";
 import { shared, createMemoryLimits } from "./shared-limits.js";
 import { maxOf } from "./spread-safe.js";
 

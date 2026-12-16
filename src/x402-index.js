@@ -7365,27 +7365,38 @@ async function enrichLiveQuotesBody(tools, originUrl, probeOrigin, { ignoreBudge
   // cap or the registration's deadline, so its quote aged for good. A due one
   // (its quote stale or missing, or a re-registration) goes with the unread rows.
   const readRank = (t) => (perRequestQuoteDue(t, ignoreBudget) ? 0 : t.quoteObservedAt ? 2 : stampIsOwn(t) ? 1 : 0);
-  const repriceCap = Number(process.env.REPRICE_MAX_PER_CALL || "120");
-  let cap = ignoreBudget ? repriceCap : Math.min(quoteProbeCapFor(tools), liveQuoteBudget);
-  // A caller-supplied ceiling (the re-registration's per-origin hourly
-  // allowance) can only LOWER the cap, never raise it.
-  if (maxProbes != null && Number.isFinite(Number(maxProbes))) cap = Math.min(cap, Math.max(0, Math.floor(Number(maxProbes))));
-  const rotated = [...candidates]
-    .sort((a, b) => readRank(a) - readRank(b))
-    .slice(0, Math.max(0, cap));
+  // The pick's ranking, the cap's count over the list and the copies a probe
+  // writes walk every candidate and row: one more `crawl-quote-prep` span,
+  // over a long list in a lane turn of its own (as the passes above). Run as
+  // the pick's continuation it shared the pick's last slice and named nothing
+  // (scripts/test-crawl-cycle-heap-turns.js). Each row is ranked once (the
+  // sort is stable, so the order is the one ranking per comparison gave).
+  if (betweenPasses) await betweenPasses();
+  const rotated = laneSpan("crawl-quote-prep", () => {
+    const repriceCap = Number(process.env.REPRICE_MAX_PER_CALL || "120");
+    let cap = ignoreBudget ? repriceCap : Math.min(quoteProbeCapFor(tools), liveQuoteBudget);
+    // A caller-supplied ceiling (the re-registration's per-origin hourly
+    // allowance) can only LOWER the cap, never raise it.
+    if (maxProbes != null && Number.isFinite(Number(maxProbes))) cap = Math.min(cap, Math.max(0, Math.floor(Number(maxProbes))));
+    const ranked = Array.from(candidates, (t) => ({ t, rank: readRank(t) }))
+      .sort((a, b) => a.rank - b.rank)
+      .slice(0, Math.max(0, cap))
+      .map((x) => x.t);
+    if (copyOnWrite && ranked.length) {
+      // A probe writes its row and a declared sibling on the same route.
+      const routes = new Set(ranked.map((t) => t.route));
+      const copies = new Map();
+      for (let i = 0; i < tools.length; i++) {
+        const t = tools[i];
+        if (t && typeof t === "object" && routes.has(t.route)) { const c = { ...t }; copies.set(t, c); tools[i] = c; }
+      }
+      for (let i = 0; i < ranked.length; i++) ranked[i] = copies.get(ranked[i]) || ranked[i];
+    }
+    return ranked;
+  });
   if (typeof onProbed === "function") { try { onProbed(rotated.length); } catch { /* accounting only */ } }
   if (!rotated.length) return tools;
   if (!ignoreBudget) liveQuoteBudget -= rotated.length;
-  if (copyOnWrite) {
-    // A probe writes its row and a declared sibling on the same route.
-    const routes = new Set(rotated.map((t) => t.route));
-    const copies = new Map();
-    for (let i = 0; i < tools.length; i++) {
-      const t = tools[i];
-      if (t && typeof t === "object" && routes.has(t.route)) { const c = { ...t }; copies.set(t, c); tools[i] = c; }
-    }
-    for (let i = 0; i < rotated.length; i++) rotated[i] = copies.get(rotated[i]) || rotated[i];
-  }
 
   const dropped = new Set();
   // Past the caller's deadline (a registration answering in bounded time) no
@@ -9275,7 +9286,9 @@ async function fallbackReadUnchanged({ originUrl, prev, reuse, deadlineAt, force
   const paywall = await paywallForCrawl(prev, tools, { origin: originUrl, redirectedTo: prev?.redirectedTo ?? null, force: forcePaywall, pastDeadline, gated: scheduled, probeExamples: probeExampleMemo.get(originUrl, "openapi") });
   await crawlLaneTurn();
   const listBase = freshListBase(prev); // the stored list is not capped (reusableFallback)
-  cache.set(originUrl, {
+  // The store is a named span, as the manifest path's is (the cap, the
+  // cleaning and the kept-row check walk every row).
+  laneSpan("crawl-store", () => cache.set(originUrl, {
     ...listBase,
     readIncomplete: undefined,
     holdFromAt: undefined,
@@ -9291,7 +9304,7 @@ async function fallbackReadUnchanged({ originUrl, prev, reuse, deadlineAt, force
     history: rollHistory(prev, !registryOnly),
     originResponded: !registryOnly,
     paywall,
-  });
+  }));
   const stored = cache.get(originUrl);
   if (stored) derivedFrom.set(stored, { ...reuse, reusable: !changed });
   return { done: true };
@@ -9870,9 +9883,9 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
       // Registry rows alone, and a read of ours did not complete: no verdict.
       if (!openapiTools.length && holdOnOurs()) return;
       const paywall = await paywallForCrawl(prev, tools, { origin: originUrl, redirectedTo: prev?.redirectedTo ?? null, force: forcePaywall, pastDeadline, gated: scheduled, probeExamples });
-      // The store in a crawl-lane turn of its own (see the manifest path).
+      // The store in a crawl-lane turn of its own, a named span (see the manifest path).
       await crawlLaneTurn();
-      cache.set(originUrl, {
+      laneSpan("crawl-store", () => cache.set(originUrl, {
         // A fresh tool list: the total is read from it, not the old entry
         // (a seller that shrank from 77,000 tools to 6,000 reads 6,000).
         ...freshListBase(prev),
@@ -9924,7 +9937,7 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
         // "healthy". A crawl completing is not a seller answering.
         originResponded: openapiTools.length > 0,
         paywall,
-      });
+      }));
       if (openapiTools.length) await noteFallbackDerivation(originUrl, fallbackBase, { kind: "fallback", path: openapiPath, openapiKey: fallbackOpenapiKey, agentsKey, docKey: openapiPath === "/agents.json" ? agentsKey : openapiPath === "/llms.txt" ? llmsKey : fallbackOpenapiKey, registryHash: fallbackRegistryHash, examples: { openapi: (probeExamples?.size || 0) > 0 } });
       else if (!openapi && !oursFailed) await noteFallbackDerivation(originUrl, fallbackBase, { kind: "registry", path: null, openapiKey: "none", docKey: "registry", registryHash: fallbackRegistryHash, examples: { openapi: false } });
       return;
@@ -10751,7 +10764,6 @@ async function runCrawl() {
   if (crawlInFlight) return; // overlapping runs would just rate-limit each other
   crawlInFlight = true;
   try {
-    const seeds = seedList();
     liveQuoteBudget = LIVE_QUOTE_PROBES_PER_CYCLE;   // fresh allowance each cycle
     paywallRecheckBudget = PAYWALL_RECHECKS_PER_CYCLE; // expired failed paywall verdicts, per cycle
     paywallScoringBudget = PAYWALL_SCORING_PER_CYCLE; // sellers below the paywall minimum, per cycle
@@ -10764,8 +10776,6 @@ async function runCrawl() {
     // Advanced through the store first (see advanceCrawlCycle), so the number
     // this cycle runs under is one past the last cycle any container ran.
     const cycle = await advanceCrawlCycle();
-    const start = seeds.length ? (cycle - 1) % seeds.length : 0;
-    const ordered = seeds.length ? [...seeds.slice(start), ...seeds.slice(0, start)] : seeds;
     // Politeness is per OPERATOR, not per origin. We key everything on origin, so
     // an operator running 20 hosts was 20 unrelated crawl targets and felt 20x
     // the load of a one-host seller for no reason of their own. Reported
@@ -10783,10 +10793,23 @@ async function runCrawl() {
     // operator's places this cycle; a read made since the request ends it.
     const rechecks = await recheckWantedFor();
     const prefer = rechecks.size ? (o) => rechecks.has(o) && !((Number(cache.get(o)?.fetchedAt) || 0) >= rechecks.get(o)) : null;
-    const due = originsDueThisCycle(ordered, crawlCycle, CRAWL_ORIGINS_PER_OPERATOR, { prefer });
-    // A slow origin left out while it waits its slow cycle is a turn we put
-    // off: the hold of its last good listing counts from here (turnNotReadAt).
-    if (SLOW_ORIGINS.size) { const dueSet = new Set(due); for (const o of ordered) if (!dueSet.has(o) && sellerLoad.slowWaiting(o, "x402")) noteTurnNotRead(o); }
+    // The cycle's plan walks every seed in one turn (the seed list, the
+    // rotation, the operator cap, the good reads, the prefetch's start): one
+    // span, `crawl-cycle-plan`, so a stall there names it.
+    const { due, prevGood, prefetched } = laneSpan("crawl-cycle-plan", () => {
+      const seeds = seedList();
+      const start = seeds.length ? (cycle - 1) % seeds.length : 0;
+      const ordered = seeds.length ? [...seeds.slice(start), ...seeds.slice(0, start)] : seeds;
+      const due = originsDueThisCycle(ordered, crawlCycle, CRAWL_ORIGINS_PER_OPERATOR, { prefer });
+      // A slow origin left out while it waits its slow cycle is a turn we put
+      // off: the hold of its last good listing counts from here (turnNotReadAt).
+      if (SLOW_ORIGINS.size) { const dueSet = new Set(due); for (const o of ordered) if (!dueSet.has(o) && sellerLoad.slowWaiting(o, "x402")) noteTurnNotRead(o); }
+      // Which origins' last read was a good one, before this cycle reads any.
+      const prevGood = new Set(due.filter((o) => entryReadGood(cache.get(o))));
+      // What other containers recorded for these origins, read in one batch
+      // before any is decided (bounded: a slow store costs the cycle its wait).
+      return { due, prevGood, prefetched: sellerLoad.prefetch(due) };
+    });
     crawlCycleTally = { done: 0, ours: 0, read: 0 };
     cycleOperators = new Map(); cycleOursOperators = 0; cycleControl = null;
     // Each origin's load controls (src/seller-load.js) decide whether it is
@@ -10794,11 +10817,7 @@ async function runCrawl() {
     // budget, or backed off because its documents have not changed. A skipped
     // origin keeps its entry exactly as it is and casts no vote below.
     const skipped = new Map();
-    // Which origins' last read was a good one, before this cycle reads any.
-    const prevGood = new Set(due.filter((o) => entryReadGood(cache.get(o))));
-    // What other containers recorded for these origins, read in one batch
-    // before any is decided (bounded: a slow store costs the cycle its wait).
-    await sellerLoad.prefetch(due);
+    await prefetched;
     const oursByOrigin = new Map();
     const takeTurn = async (origin) => {
       const outcome = { ours: false };
@@ -10808,10 +10827,10 @@ async function runCrawl() {
     // Origins that share one landing host's allowance are read one after
     // another, least recently read first (landingTurns): the rotation above
     // alone handed each day's allowance to the same few of them.
-    const turns = landingTurns(due, {
+    const turns = laneSpan("crawl-cycle-plan", () => landingTurns(due, {
       landingOf: (o) => landingHeldOn.get(o) || cache.get(o)?.redirectedTo || null,
       readAt: (o) => cache.get(o)?.fetchedAt,
-    });
+    }));
     // A shared turn ends inside the cycle (groupTurnGoesOn): the members it
     // does not reach wait for the next cycle, entries as they were and no
     // vote cast, and being least recently read they go first then.
