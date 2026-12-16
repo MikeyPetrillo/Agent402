@@ -232,6 +232,9 @@ export const FIELD_WORD_LEGEND = Object.freeze({
   acceptsWithheld: Object.freeze({
     none: "Every payment option switched on here is offered on every route it applies to.",
   }),
+  revenueLive: Object.freeze({
+    stale: "The live rail reading behind /revenue is past its refresh period and grace; it is served marked stale, and a refresh that does not finish in time is dropped and started again.",
+  }),
   refundsOwed: Object.freeze({
     overdue: "A refund we owe is past the point at which we review it and close to the review time the failed-call sentence promises; it is reviewed before that time passes.",
   }),

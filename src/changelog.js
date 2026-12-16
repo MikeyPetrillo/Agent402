@@ -104,6 +104,13 @@ const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
     date: "2026-12-16",
+    title: "Live rail reading kept current",
+    items: [
+      "API: A refresh of the live rail reading behind /revenue that does not finish in time is dropped and the next read starts a new one. A reading past its refresh period and grace carries `stale: true` and its `ageSeconds` on /api/revenue, /revenue says the rail status is delayed, and `revenueLive` on /api/gateway-status reads `stale`.",
+    ],
+  },
+  {
+    date: "2026-12-16",
     title: "Spend statement bounds and the sign-in record",
     items: [
       "API: GET /api/spend-statement is bounded per account on every server together: one wallet or one credits key reads at most 6 statements a minute and 60 an hour, from any address; past that it answers 429 with Retry-After. The bound counts only a wallet the request proved or a key the server recognized. A wallet proof used once is refused on every server, not only the one that took it.",

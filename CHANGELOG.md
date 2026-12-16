@@ -9,6 +9,14 @@ Older releases, v2.11.0 and earlier, are in
 
 ## v2.28.5 - 2026-12-16
 
+### 2026-12-16 (Live rail reading kept current)
+API:
+- A refresh of the live rail reading behind /revenue that does not finish in
+  time is dropped and the next read starts a new one. A reading past its
+  refresh period and grace carries `stale: true` and its `ageSeconds` on
+  /api/revenue, /revenue says the rail status is delayed, and `revenueLive` on
+  /api/gateway-status reads `stale`.
+
 ### 2026-12-16 (Spend statement bounds and the sign-in record)
 API:
 - GET /api/spend-statement is bounded per account on every server together:
