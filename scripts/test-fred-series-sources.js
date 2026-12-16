@@ -63,7 +63,9 @@ const frbFile = (id, series) => [
 ].join("\n");
 const H10_XML = frbFile("H10", [
   h6Series("RXI$US_N.B.EU", "NSA", [["2015-12-31", 1.0859], ["2026-11-19", 1.1012], ["2026-11-20", -9999, "ND"]], "9"),
-  h6Series("RXI_N.B.JA", "NSA", [["2026-11-19", 159.76], ["2026-11-20", 158.76]], "9"),
+  // Dated last year by the clock the tool reads, so the series' default window
+  // (its last two calendar years) holds both rows whatever day the suite runs.
+  h6Series("RXI_N.B.JA", "NSA", [[`${new Date().getUTCFullYear() - 1}-11-19`, 159.76], [`${new Date().getUTCFullYear() - 1}-11-20`, 158.76]], "9"),
   h6Series("JRXWTFB_N.B", "NSA", [["2026-11-19", 123.5253], ["2026-11-20", 123.5978]], "9"),
   h6Series("V0.JRXWTFB_N.B", "NSA", [["2026-11-19", 1], ["2026-11-20", 2]], "9"),
   h6Series("JRXWTFN_N.B", "NSA", [["2026-11-19", 116.7735], ["2026-11-20", 116.7217]], "9"),
@@ -218,7 +220,8 @@ try {
   ok(!q.observations.some((o) => o.value === 999), "annual-average rows are not read as months");
   // 5: default window, wide window and budget
   const d = await run({ seriesId: "PAYEMS" });
-  ok(d.window && d.observations[0].date === "2017-01-01", `with no startDate a BLS series answers its last 10 years and says so (${d.observations[0].date})`);
+  // The window is the last 10 calendar years of the clock the tool reads.
+  ok(d.window && d.observations[0].date === `${new Date().getUTCFullYear() - 9}-01-01`, `with no startDate a BLS series answers its last 10 years and says so (${d.observations[0].date})`);
   const wide = await caught(run({ seriesId: "UNRATE", startDate: "1980-01-01", endDate: "2026-01-01" }));
   ok(wide?.statusCode === 400 && /three calendar decades/.test(wide.message), "a window wider than three decades is refused before any read");
   _resetUsMacroForTest(); blsBodies.length = 0;

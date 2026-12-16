@@ -165,8 +165,16 @@ try {
     await run({ [OA]: reply(200, chatOA) }, chat(extra, slug));
     ok(hosts() === OA, `${why} keeps to OpenAI's own API`);
   }
-  await run({ [OR]: reply(200, { ...chatOR, model: "openai/gpt-4o-mini" }) }, chat({ model: "gpt-4o-mini", temperature: 0.2 }));
-  ok(hosts() === OR && calls[0].body.temperature === 0.2, "control: temperature on a model that takes it goes over OpenRouter");
+  // gpt-4o-mini takes temperature only while it is served as itself (to its
+  // 2027-01-14 shutdown: RETIRING in llm-kit.js, OVER_OPENROUTER_UNTIL in
+  // openai-upstream.js, both read at Date.now()); the control runs a day
+  // before it, whatever day the suite runs.
+  const realNow = Date.now;
+  Date.now = () => Date.parse("2027-01-13T00:00:00Z");
+  try {
+    await run({ [OR]: reply(200, { ...chatOR, model: "openai/gpt-4o-mini" }) }, chat({ model: "gpt-4o-mini", temperature: 0.2 }));
+    ok(hosts() === OR && calls[0].body.temperature === 0.2, "control: temperature on a model that takes it goes over OpenRouter");
+  } finally { Date.now = realNow; }
   ok(openAiRoutes("omni-moderation-latest").join() === "openai" && openAiRoutes("text-embedding-ada-002").join() === "openai", "the moderation model and ada-002 are not served over OpenRouter");
 
   // ---- embeddings ----
