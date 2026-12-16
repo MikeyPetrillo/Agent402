@@ -86,7 +86,7 @@ import { privateAppend, privateReadText, privateWriteAtomic } from "./private-fi
 import { join } from "node:path";
 import { randomBytes, createHash } from "node:crypto";
 import { stateDbEnabled, stateDbSchema, stateQuery } from "./state-db.js";
-import { createDeadLetter, everyMs } from "./ledger-mirror.js";
+import { createDeadLetter, everyMs, holdJournalFlush } from "./ledger-mirror.js";
 
 export const SANCTIONS_EVENTS_COLLECTION = "sanctions-events";
 export const REPORT_BUSINESS_DAYS = 10;
@@ -206,6 +206,11 @@ function journalCopy(row, m) {
   });
   acksInFlight.add(ack);
   ack.finally(() => acksInFlight.delete(ack));
+  // The shutdown's journal flush waits for this answer and the newer copy it
+  // may start (that copy's own answer is held the same way), so no change
+  // queued here is left out of the journal at a graceful exit. Until the
+  // newer copy is durable the older one stays (dropOlder runs on its answer).
+  holdJournalFlush(ack);
 }
 /** The write of version `v` of `row` committed: drop the journal entries it covers. */
 function landed(row, v) {

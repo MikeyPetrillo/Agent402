@@ -382,8 +382,26 @@ export async function drainJournal(dl, apply) {
 }
 // Journal writes to Redis not answered yet, across every shared journal.
 const journalWrites = new Set();
-/** Resolves once every journal write this process started has landed in Redis or on local disk (shutdown). */
-export function flushJournals() { return Promise.allSettled([...journalWrites]).then(() => {}); }
+// Work a journal's owner still has to do before its changes are all in the
+// journal (a copy queued behind an unanswered one: src/sanctions-events.js);
+// it may start more journal writes when it ends.
+const journalWork = new Set();
+/** Hold flushJournals until `p` settles: a module whose journal writes start from another write's answer. Resolves `p`. */
+export function holdJournalFlush(p) {
+  const w = Promise.resolve(p);
+  const held = w.then(() => {}, () => {});
+  journalWork.add(held);
+  held.finally(() => journalWork.delete(held));
+  return w;
+}
+/**
+ * Resolves once every journal write this process started has landed in Redis
+ * or on local disk, and every write started meanwhile from held work too
+ * (shutdown). Unbounded here: its caller's round has the deadline.
+ */
+export async function flushJournals() {
+  while (journalWrites.size || journalWork.size) await Promise.allSettled([...journalWrites, ...journalWork]);
+}
 /** How often a shared journal renews what it holds and re-reads its counts. */
 const sharedTickMs = () => Math.max(50, Math.min(5_000, Math.floor(JOURNAL_LEASE_MS() / 3)));
 /**
