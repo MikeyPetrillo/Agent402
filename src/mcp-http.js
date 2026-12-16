@@ -192,7 +192,7 @@ import { defaultPayerParagraph } from "./default-payer.js";
 import { taskTableRows } from "./task-table.js";
 import { attributionOf, notCallersInput, faultAdvice, toolErrorFields } from "./tool-error-fields.js";
 import { noteConnectorAnswer } from "./blocking-domains.js";
-import { redactSecrets } from "./tools/redact.js";
+import { faultAnswerText, redactSecrets } from "./tools/redact.js";
 import { STOCK_SLUGS, stockNotOffered } from "./tools/stock-provider.js";
 import { KALSHI_SLUGS, kalshiNotOffered } from "./kalshi-switch.js";
 import { CONTRACTOR_REPORT_SLUGS } from "./contractor-report-switch.js";
@@ -412,6 +412,18 @@ export function mcpErrorText(err, max = undefined) {
   return redactSecrets(String(raw ?? "")).slice(0, max);
 }
 
+/** The text an ANSWER carries for `err`: mcpErrorText's scrubbed text, and
+ *  for a fault (no status, or 5xx) the HTTP path's rule on top: words that
+ *  hold internal detail (a path, a frame, an internal host, a statement, a
+ *  setting's name) answer the fixed FAULT_TEXT (src/tools/redact.js
+ *  faultAnswerText), read whole before the cut. A log line keeps
+ *  mcpErrorText's full words. */
+export function mcpAnswerText(err, max = undefined) {
+  const text = mcpErrorText(err);
+  const status = err && typeof err === "object" ? Number(err.statusCode) || 500 : 500;
+  return (status >= 500 ? faultAnswerText(text) : text).slice(0, max);
+}
+
 /** The tool-result text for a call this connector stopped waiting on.
  *  `paid` = a payment credential rode along on the call; only without one is
  *  "nothing was charged" certain. */
@@ -420,7 +432,7 @@ export function connectorCutoffText({ label, seconds, paid, route = null, error 
   // was presented; a paid cut-off never says it.
   const money = paid ? PAID_CUTOFF_TEXT : UNPAID_CUTOFF_TEXT;
   const where = route ? `${route} over HTTP` : "the tool's HTTP route directly";
-  if (error != null) return `${label}: the call could not be completed (${mcpErrorText(error, 120)}). ${money}${paid ? "" : " Retry shortly."}`;
+  if (error != null) return `${label}: the call could not be completed (${mcpAnswerText(error, 120)}). ${money}${paid ? "" : " Retry shortly."}`;
   return `${label}: the call did not finish within ${seconds}s on this connector and the connector stopped waiting. ${money} ${paid ? "For long calls, use" : "Retry, or call"} ${where}, which has no connector deadline.`;
 }
 // How long a task-eligible composite may run before we answer with a task
@@ -1962,7 +1974,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       let notifyTarget = null;
       if (meta && typeof meta === "object" && meta[NOTIFY_META] !== undefined) {
         try { notifyTarget = await jobNotices().validate(String(meta[NOTIFY_META]), `_meta["${NOTIFY_META}"]`); }
-        catch (e) { return { content: [{ type: "text", text: `${mcpErrorText(e)} Nothing was started and no payment was claimed.` }], isError: true }; }
+        catch (e) { return { content: [{ type: "text", text: `${mcpAnswerText(e)} Nothing was started and no payment was claimed.` }], isError: true }; }
       }
       // An email notice: the tool argument (taken out of the tool's input) or
       // _meta; one address, never echoed in a result or a log.
@@ -1970,7 +1982,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       const emailRaw = notifyEmailArg !== undefined ? notifyEmailArg : meta?.[NOTIFY_EMAIL_META];
       if (emailRaw !== undefined) {
         try { notifyEmail = jobNotices().validateEmail(emailRaw, NOTIFY_EMAIL_FIELD); }
-        catch (e) { return { content: [{ type: "text", text: `${mcpErrorText(e)} Nothing was started and no payment was claimed.` }], isError: true }; }
+        catch (e) { return { content: [{ type: "text", text: `${mcpAnswerText(e)} Nothing was started and no payment was claimed.` }], isError: true }; }
       }
       // Capacity is checked BEFORE anything is spent. Over the ceiling we refuse
       // cheaply rather than starting a run we cannot hand back.
@@ -2100,7 +2112,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           // JSON-RPC error on the underlying request, so the task FAILED - and
           // the challenges ride along so the client can pay and call again.
           const code = err instanceof McpError ? err.code : TASK_INTERNAL_ERROR;
-          await tasks.fail(rec.taskId, { code, message: mcpErrorText(err) || "Payment required.", ...(err?.data ? { data: err.data } : {}) }, "Payment was required for this call; no payment was claimed.");
+          await tasks.fail(rec.taskId, { code, message: (err instanceof McpError ? mcpErrorText(err) : mcpAnswerText(err)) || "Payment required.", ...(err?.data ? { data: err.data } : {}) }, "Payment was required for this call; no payment was claimed.");
           return;
         }
         // The route's signed receipt rides with the stored result (never throws).
@@ -2388,7 +2400,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             const result = recordWish({ need: args.need, context: args.context, source: "mcp", ip });
             return mcpJsonResult(result);
           } catch (err) {
-            return { content: [{ type: "text", text: mcpErrorText(err) }], isError: true };
+            return { content: [{ type: "text", text: mcpAnswerText(err) }], isError: true };
           }
         }
         if (name === "server.describe") {
@@ -2811,7 +2823,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           const attribution = attributionOf(handlerErr);
           const status = handlerErr.statusCode || 500;
           const hint = {
-            error: mcpErrorText(handlerErr),
+            error: mcpAnswerText(handlerErr),
             tool: entry.def.slug,
             ...(upstreamStatus ? { upstreamStatus } : {}),
             ...(attribution ? { attribution } : {}),
@@ -2871,7 +2883,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         // A payment ask is a JSON-RPC ERROR (-32042) by mppx's wire, not an
         // isError text the client would show verbatim - let the SDK send it.
         if (err instanceof McpError) throw err;
-        return { content: [{ type: "text", text: `Agent402: ${mcpErrorText(err)}` }], isError: true };
+        return { content: [{ type: "text", text: `Agent402: ${mcpAnswerText(err)}` }], isError: true };
       }
     }));
 
@@ -3233,11 +3245,11 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           const label = `Agent402${tool ? ` (${tool})` : ""}`;
           const text = err.__deadline
             ? connectorCutoffText({ label, seconds: Math.round(MCP_REQ_DEADLINE_MS / 1000), paid })
-            : `${label}: the connector hit an internal error handling this call (${mcpErrorText(err, 120)}). ${paid ? PAID_CUTOFF_TEXT : `${UNPAID_CUTOFF_TEXT} Retry shortly.`}`;
+            : `${label}: the connector hit an internal error handling this call (${mcpAnswerText(err, 120)}). ${paid ? PAID_CUTOFF_TEXT : `${UNPAID_CUTOFF_TEXT} Retry shortly.`}`;
           // A 2026-07-28 result names its kind (resultType); a 2025 one never did.
           res.status(200).json({ jsonrpc: "2.0", id: req.body.id, result: { ...(modern ? { resultType: "complete" } : {}), content: [{ type: "text", text }], isError: true } });
         } else {
-          res.status(err.__deadline ? 504 : 500).json({ jsonrpc: "2.0", error: { code: -32603, message: mcpErrorText(err) }, id: req.body?.id ?? null });
+          res.status(err.__deadline ? 504 : 500).json({ jsonrpc: "2.0", error: { code: -32603, message: mcpAnswerText(err) }, id: req.body?.id ?? null });
         }
       }
     } finally {

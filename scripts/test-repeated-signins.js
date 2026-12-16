@@ -8,8 +8,9 @@
 // the client; Stripe answered by a local stub, mail by a local sink; no host
 // but loopback is reached). Each credential, from one network until it is
 // refused, then a correct caller from another:
-//   1. the operator token in X-Operator-Token: wrong values from one address
-//      are refused 429 with Retry-After past the per-address budget, the
+//   1. the operator token in X-Operator-Token: past the per-address budget
+//      of wrong values the right token from that address is not evaluated and
+//      reads exactly as an unknown operator path (404, no Retry-After), the
 //      right token from another address is served; while the service sees
 //      many wrong values at once (the guessing pager's hour count), an
 //      address that guessed is held to the tighter budget, and the right token
@@ -128,11 +129,19 @@ try {
   {
     const op = (ip, token) => fetch(`${B}/__operator/access-record.json`, { headers: { ...xff(ip), "x-operator-token": token } });
     const A = "203.0.113.1";
-    const lock = await untilRefused((i) => op(A, `wrong-${i}`), (r) => r.status === 429, OPERATOR_ATTEMPT_PER_MIN + 5);
-    ok(lock.n === OPERATOR_ATTEMPT_PER_MIN + 1, `operator token: wrong values from one address are refused 429 after ${OPERATOR_ATTEMPT_PER_MIN} (refused at attempt ${lock.n})`);
-    ok(lock.res && retryAfterOf(lock.res) >= 1 && retryAfterOf(lock.res) <= 3600, `operator token: the refusal carries Retry-After (${lock.res && lock.res.headers.get("retry-after")})`);
-    if (lock.res) await drain(lock.res);
-    ok((await drain(await op(A, TOKEN))).status === 429, "operator token: past the budget the right token from that address is not evaluated either");
+    // A refused or held caller is answered exactly as an unknown operator path
+    // is (status, body, no Retry-After), so the answer names no route and no
+    // slowdown. The hold shows only in that the right token from the held
+    // address is not evaluated: it reads the same 404.
+    const shape = async (r) => ({ status: r.status, body: await r.text(), type: r.headers.get("content-type"), cache: r.headers.get("cache-control"), retry: r.headers.get("retry-after") });
+    const unknown = await shape(await fetch(`${B}/__operator/no-such-route-${randomBytes(4).toString("hex")}`, { headers: xff("192.0.2.250") }));
+    const same = (x) => x.status === unknown.status && x.body === unknown.body && x.type === unknown.type && x.cache === unknown.cache && x.retry === null;
+    for (let i = 1; i < OPERATOR_ATTEMPT_PER_MIN; i++) await drain(await op(A, `wrong-${i}`));
+    ok((await drain(await op(A, TOKEN))).status === 200, `operator token: after ${OPERATOR_ATTEMPT_PER_MIN - 1} wrong values the right token from that address is still served`);
+    const wrongLast = await shape(await op(A, `wrong-${OPERATOR_ATTEMPT_PER_MIN}`));
+    const held = await shape(await op(A, TOKEN));
+    ok(held.status === 404, `operator token: after ${OPERATOR_ATTEMPT_PER_MIN} wrong values the right token from that address is not evaluated (${held.status})`);
+    ok(same(held) && same(wrongLast), `operator token: a held caller and a wrong value read exactly as an unknown operator path (${held.status} ${held.body.slice(0, 40)}, Retry-After ${held.retry})`);
     ok((await drain(await op("198.51.100.1", TOKEN))).status === 200, "operator token: the right token from another address is served");
     ok((await drain(await fetch(`${B}/__operator/access-record.json`, { headers: xff(A) }))).status === 404, "operator token: a request with no credential from the refused address reads 404, as anyone's does");
 
@@ -144,9 +153,8 @@ try {
     for (let i = 0; n < ALERT; i++, n++) await drain(await op(`192.0.2.${10 + i}`, `spread-${i}`));
     const stat = await (await fetch(`${B}/api/gateway-status`, { headers: { "x-operator-token": TOKEN } })).json();
     ok(stat?.operatorAuth === "elevated" || stat?.words?.operatorAuth === "elevated" || JSON.stringify(stat).includes('"operatorAuth":"elevated"') || JSON.stringify(stat).includes('"operatorAuth":{"status":"elevated"'), `operator token: ${ALERT} wrong values across many addresses read elevated on the status`);
-    const tight = await op(X, TOKEN);
-    ok(tight.status === 429 && retryAfterOf(tight) >= 1, `operator token: while guessing is elevated, an address that guessed ${OPERATOR_ATTEMPT_ELEVATED_PER_HOUR} times is held to the tighter budget (429, Retry-After ${tight.headers.get("retry-after")})`);
-    await drain(tight);
+    const tight = await shape(await op(X, TOKEN));
+    ok(tight.status === 404 && same(tight), `operator token: while guessing is elevated, an address that guessed ${OPERATOR_ATTEMPT_ELEVATED_PER_HOUR} times is held to the tighter budget (its right token reads ${tight.status}, as an unknown path)`);
     ok((await drain(await op("198.51.100.2", TOKEN))).status === 200, "operator token: and the right token from an address that never guessed is served: nobody else's guessing locks the operator out");
     const Y = "203.0.113.3";
     await drain(await op(Y, "y-wrong-1"));

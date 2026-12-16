@@ -188,8 +188,8 @@ function operatorWriteRefused(req) {
 // cannot change the answer, because both paths already return false.
 //
 // So: peek (spend nothing) -> refuse outright if the budget is gone -> compare
-// -> charge only a wrong credential. A correct credential never spends budget,
-// which is why an operator with the right token is never throttled, and
+// -> charge only a wrong credential. A correct credential never spends budget
+// (it is refused, unread, only from an address that already spent it), and
 // anonymous traffic never reaches the limiter at all.
 //
 // GLOBAL SLOWDOWN. One address is held to the per-address budget below. While
@@ -197,8 +197,8 @@ function operatorWriteRefused(req) {
 // count at or over OPERATOR_AUTH_FAIL_ALERT, from many addresses at once), an
 // address is held to a tighter budget too: OPERATOR_ATTEMPT_ELEVATED_PER_MIN
 // and _PER_HOUR wrong credentials. Both count wrong credentials only, so the
-// operator presenting the right token is never slowed, however busy the
-// guessing; an address that guessed is, and a correct login clears it.
+// right token spends neither, however busy the guessing; an address that
+// guessed is slowed, and a correct sign-in at the sign-in form clears it.
 const operatorAttemptBase = createRateLimiter("operator-attempt", { perMin: OPERATOR_ATTEMPT_PER_MIN, perHour: OPERATOR_ATTEMPT_PER_HOUR });
 const operatorAttemptTight = createRateLimiter("operator-attempt-elevated", { perMin: OPERATOR_ATTEMPT_ELEVATED_PER_MIN, perHour: OPERATOR_ATTEMPT_ELEVATED_PER_HOUR });
 const operatorGuessingElevated = () => operatorAuthStatus(false).status === "elevated";
@@ -222,8 +222,8 @@ const operatorAttemptLimiter = {
 const operatorAttemptIp = (req) => req.ip || req.socket?.remoteAddress || "unknown";
 /** The budget's answer when this request presents an operator credential
  *  (a header token, a Bearer or the session cookie) from an address whose
- *  budget is spent, else null: the operator routes answer it 429 with
- *  Retry-After instead of evaluating the credential. */
+ *  budget is spent, else null: the operator routes answer it as an unknown
+ *  path (the 404) instead of evaluating the credential. */
 function operatorAttemptSpent(req) {
   const presented = Boolean(getOperatorToken(req)) || Boolean(readCookie(req, OPERATOR_COOKIE));
   if (!presented) return null;
@@ -331,5 +331,5 @@ const operatorCookieSecure = (req) => reqIsHttps(req) || IS_PROD;
 // Rate-limit operator login so the root token can't be brute-forced.
 const operatorLoginLimiter = createRateLimiter("operator-login", { perMin: 5, perHour: 30 });
 // @inline-end
-return { operatorAttemptSpent, getOperatorToken, OP_SESSION_SHARED, newOperatorSession, revokeOperatorSession, syncOperatorSession, operatorWriteRefused, operatorAttemptLimiter, operatorAttemptIp, noteOperatorAuthFailure, refreshOperatorAuthShared, operatorAuthStatus, operatorAuthed, operatorElevated, operatorView, operatorCookieSecure, operatorLoginLimiter };
+return { operatorAttemptSpent, getOperatorToken, OP_SESSION_SHARED, newOperatorSession, operatorSessionValid, revokeOperatorSession, syncOperatorSession, operatorWriteRefused, operatorAttemptLimiter, operatorAttemptIp, noteOperatorAuthFailure, refreshOperatorAuthShared, operatorAuthStatus, operatorAuthed, operatorElevated, operatorView, operatorCookieSecure, operatorLoginLimiter };
 }

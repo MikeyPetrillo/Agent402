@@ -241,10 +241,22 @@ for (const [text, kept, why] of [
     // The control: the same tool with any other text is unchanged.
     const control = await hit(srv.url, ports, "free POST /api/hash control", "/api/hash", { method: "POST", headers: JSON_H, body: JSON.stringify({ text: "hello" }) });
     ok(control?.status === 200 && JSON.parse(control.body).hex?.length === 64, "the control: the hash tool answers any other text");
-    // Through the hosted connector.
+    // Through the hosted connector: catalog.call runs the free tool in process
+    // and answers the same fixed text the route does (src/mcp-http.js mcpAnswerText).
+    const mcpResult = (body) => {
+      const line = String(body || "").split("\n").find((l) => l.startsWith("data:"));
+      try { return JSON.parse(line ? line.slice(5).trim() : body)?.result || null; } catch { return null; }
+    };
     for (const mark of THROW_MARKS) {
-      await hit(srv.url, ports, `free /mcp catalog.call hash ${mark}`, "/mcp", { method: "POST", headers: { ...JSON_H, accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "catalog.call", arguments: { slug: "hash", input: { text: mark } } } }) });
+      const r = await hit(srv.url, ports, `free /mcp catalog.call hash ${mark}`, "/mcp", { method: "POST", headers: { ...JSON_H, accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "catalog.call", arguments: { slug: "hash", params: { text: mark } } } }) });
+      const res = mcpResult(r?.body);
+      let hint = null;
+      try { hint = JSON.parse(res?.content?.[0]?.text || ""); } catch { hint = null; }
+      ok(res?.isError === true && hint?.tool === "hash" && hint?.error === FAULT_TEXT, `${mark}: /mcp catalog.call answers the fixed fault text (${String(hint?.error ?? res?.content?.[0]?.text ?? r?.status).slice(0, 60)})`);
     }
+    // The control: the connector runs the tool for any other text.
+    const mcpControl = mcpResult((await hit(srv.url, ports, "free /mcp catalog.call hash control", "/mcp", { method: "POST", headers: { ...JSON_H, accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "catalog.call", arguments: { slug: "hash", params: { text: "hello" } } } }) }))?.body);
+    ok(mcpControl && mcpControl.isError !== true && mcpControl.structuredContent?.result?.hex?.length === 64, "the control: /mcp catalog.call answers the hash tool for any other text");
     await hit(srv.url, ports, "free /mcp malformed", "/mcp", { method: "POST", headers: JSON_H, body: "{\"jsonrpc\":" });
     report("free mode, a handler that throws a dependency's fault (route and connector)", before);
   } finally { await srv.stop(); }

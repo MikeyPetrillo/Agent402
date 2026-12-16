@@ -152,6 +152,10 @@ LLC: credit the entity, never a personal name.
   receiving address, checked at boot and served on `/.well-known/x402` and `/openapi.json`).
 - `src/payment-refusals.js` + `src/refusal-mark.js` (the payment refusal record: one row per refused
   paid attempt, kept 90 days, read on `/__operator/refusals.json`; `.claude/rules/ops.md`).
+- `src/operator-access-record.js` (operator sign-ins, live sessions' sign-outs, wrong credentials and writes, by a
+  keyed client digest, kept 90 days, read on `/__operator/access-record.json`; `.claude/rules/ops.md`),
+  `src/operator-attempt-limits.js` (the wrong-credential budgets per address, tighter while guessing is elevated),
+  `src/egress-refusal-log.js` (a refused outbound destination logged by class and path only, never the URL).
 - `src/well-known-search.js` + `src/well-known-search-path.js` (GET and QUERY on
   `/.well-known/search`, answered by the `/api/find` serving path; `.claude/rules/mcp.md`),
   `src/router-listed-only.js` (hashed sellers the router lists and never buys from, plus

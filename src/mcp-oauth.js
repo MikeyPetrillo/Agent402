@@ -514,8 +514,8 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
       for (const [id, g] of Object.entries(b.grants)) if (g && g.keyId === k && revokeIn(b, id, "key-revoked")) ended.push(id);
       return ended.length ? true : SKIP_UPDATE;
     });
-    for (const id of ended) forgetGrant(id);
-    if (ended.length) noteCreditsOps("signInsRevoked");
+    // Each grant ended is one sign-in revoked, as an owner's disconnect counts one.
+    for (const id of ended) { forgetGrant(id); noteCreditsOps("signInsRevoked"); }
     return ended.length;
   }
   const capOf = (v) => {

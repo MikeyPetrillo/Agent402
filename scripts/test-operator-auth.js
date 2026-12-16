@@ -169,7 +169,7 @@ const done = (code) => { try { srv?.child.kill("SIGKILL"); } catch { /* */ } pro
   // own dashboard just by using it.
   let goodAllOk = true;
   for (let i = 0; i < 15; i++) if ((await status("/__operator", { headers: bearer })) !== 200) goodAllOk = false;
-  ok(goodAllOk, "a correct token is never throttled (15 straight requests all authenticate)");
+  ok(goodAllOk, "a correct token spends no budget (15 straight requests all authenticate)");
 
   // Anonymous traffic must never reach the limiter. /api/leaderboard is a PUBLIC
   // route carrying an operator branch - throttling it would throttle ordinary
@@ -180,16 +180,18 @@ const done = (code) => { try { srv?.child.kill("SIGKILL"); } catch { /* */ } pro
 
   // Now guess. After the budget is gone the gate must refuse the correct token,
   // because it is no longer looking at credentials at all.
-  // Refused with 429 and the budget's own Retry-After (a caller presenting a
-  // credential learns to slow down; one presenting none still reads 404).
-  let lockedOut = false, lockRetry = null;
+  // Refused exactly as an unknown operator path is (404, no Retry-After): the
+  // answer names neither the route nor the slowdown.
+  let lockedOut = false, lockRes = null;
   for (let i = 0; i < 40; i++) {
     await status("/__operator", { headers: { authorization: `Bearer wrong-guess-${i}` } });
     const r = await fetch(`${base}/__operator`, { redirect: "manual", headers: bearer });
-    if (r.status === 429) { lockedOut = true; lockRetry = Number(r.headers.get("retry-after")); break; }
+    if (r.status !== 200) { lockedOut = r.status === 404; lockRes = { status: r.status, retry: r.headers.get("retry-after"), body: await r.text() }; break; }
+    await r.arrayBuffer();
   }
-  ok(lockedOut, "guessing exhausts the budget and the gate stops evaluating — even a correct token is refused (429)");
-  ok(Number.isInteger(lockRetry) && lockRetry >= 1 && lockRetry <= 3600, `the refusal carries Retry-After in seconds (${lockRetry})`);
+  ok(lockedOut, `guessing exhausts the budget and the gate stops evaluating: even a correct token reads 404 (${lockRes?.status})`);
+  const unknownBody = await (await fetch(`${base}/__operator/no-such-route`, { redirect: "manual" })).text();
+  ok(lockRes && lockRes.retry === null && lockRes.body === unknownBody, `the refusal is the unknown path's answer, with no Retry-After (${lockRes?.retry})`);
   ok((await status("/__operator")) === 404, "with no credential the locked-out address still reads 404, as anyone does");
   ok((await status("/api/leaderboard")) === 200, "a locked-out IP still gets the PUBLIC view (fail closed, stay usable)");
 
@@ -207,7 +209,7 @@ const done = (code) => { try { srv?.child.kill("SIGKILL"); } catch { /* */ } pro
   let writeLocked = false;
   for (let i = 0; i < 40; i++) {
     await fetch(`${base}/__operator/monitors/run`, { method: "POST", headers: { cookie, authorization: `Bearer wrong-write-${i}` } }).then((r) => r.arrayBuffer());
-    if ((await status("/__operator", { headers: bearer })) === 429) { writeLocked = true; break; }
+    if ((await status("/__operator", { headers: bearer })) === 404) { writeLocked = true; break; }
   }
   ok(writeLocked, "guesses sent as operator writes with a cookie exhaust the same budget");
   // Past the limit the write check no longer reads the header token: with a

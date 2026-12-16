@@ -49,6 +49,7 @@ const TMP = mkdtempSync(join(tmpdir(), "a402-mcp-redact-"));
 process.env.REFUND_DB_DIR = TMP;
 
 const { mountMcp } = await import("../src/mcp-http.js");
+const { FAULT_TEXT } = await import("../src/tools/redact.js");
 const { revenueApiHandlers } = await import("../src/revenue-live.js");
 
 let pass = 0, fail = 0;
@@ -65,16 +66,21 @@ const def = (slug, handler) => ({
   route: `GET /api/${slug}`, slug, name: slug, category: "test", price: "$0.001", description: `${slug} redaction test tool`,
   tags: ["redact"], discovery: { inputSchema: { properties: { q: { type: "string" } } }, input: { q: "x" } }, handler,
 });
+// A fault's words that name no internal detail: the scrubbed reason is answered.
+const LEAKY_PLAIN = `upstream refused the call (key ${FAKE_KEY})`;
 const CATALOG = {
   "GET /api/leaky": def("leaky", async () => { throw Object.assign(new Error(LEAKY), { statusCode: 502 }); }),
+  "GET /api/leaky-plain": def("leaky-plain", async () => { throw Object.assign(new Error(LEAKY_PLAIN), { statusCode: 502 }); }),
+  "GET /api/leaky-input": def("leaky-input", async () => { throw Object.assign(new Error(LEAKY), { statusCode: 422 }); }),
   "GET /api/fine": def("fine", async () => ({ ok: true })),
 };
 
 // A transport failure: handleRequest rejects with the leaky text while armed.
 let transportFails = false;
+let transportError = null;
 const realHandle = StreamableHTTPServerTransport.prototype.handleRequest;
 StreamableHTTPServerTransport.prototype.handleRequest = function (...args) {
-  if (transportFails) return Promise.reject(new Error(LEAKY));
+  if (transportFails) return Promise.reject(transportError || new Error(LEAKY));
   return realHandle.apply(this, args);
 };
 
@@ -105,17 +111,33 @@ try {
   clean(text, "catalog.call handler error");
   let hint = null;
   try { hint = JSON.parse(text); } catch { /* asserted below */ }
-  ok(typeof hint?.error === "string" && hint.error.includes("upstream refused the call") && hint.error.includes("db.internal.example"), "the reason and the host stay readable in the error field");
+  // A 5xx whose words name an internal host answers the HTTP path's fixed text.
+  ok(hint?.error === FAULT_TEXT, `a 5xx naming an internal host answers the fixed fault text, as over HTTP (${String(hint?.error).slice(0, 80)})`);
+  const errorOf = async (slug) => {
+    const r = (await rpc("tools/call", { name: "catalog.call", arguments: { slug, params: { q: "x" } } })).result;
+    const t = r?.content?.[0]?.text || "";
+    clean(t, `catalog.call ${slug}`);
+    try { return JSON.parse(t).error; } catch { return null; }
+  };
+  const plain = await errorOf("leaky-plain");
+  ok(typeof plain === "string" && plain.includes("upstream refused the call") && !plain.includes(FAKE_KEY), "a 5xx with no internal detail keeps its scrubbed reason");
+  const input = await errorOf("leaky-input");
+  ok(typeof input === "string" && input.includes("upstream refused the call") && input.includes("db.internal.example"), "a 4xx keeps its scrubbed reason and the host readable");
 
   transportFails = true;
   const cut = await rpc("tools/call", { name: "catalog.call", arguments: { slug: "fine", params: {} } });
   const cutText = cut?.result?.content?.[0]?.text || "";
   ok(cut?.result?.isError === true && cutText.includes("internal error"), "a transport failure on tools/call answers a tool result naming an internal error");
   clean(cutText, "tools/call transport failure");
+  ok(cutText.includes(FAULT_TEXT) && !cutText.includes("db.internal.example"), "a transport failure naming an internal host answers the fixed fault text inside the tool result");
   const listed = await rpc("tools/list", {});
   ok(listed?.error?.code === -32603, "a transport failure on another method answers a JSON-RPC error");
   clean(listed?.error?.message, "tools/list transport failure");
-  ok(String(listed?.error?.message || "").includes("upstream refused the call"), "the JSON-RPC error keeps the reason");
+  ok(listed?.error?.message === FAULT_TEXT, "the JSON-RPC error of a fault naming an internal host is the fixed fault text");
+  transportError = new Error(LEAKY_PLAIN);
+  const listedPlain = await rpc("tools/list", {});
+  clean(listedPlain?.error?.message, "tools/list transport failure, no internal detail");
+  ok(String(listedPlain?.error?.message || "").includes("upstream refused the call"), "the JSON-RPC error keeps a reason that names no internal detail");
   transportFails = false;
 } finally {
   StreamableHTTPServerTransport.prototype.handleRequest = realHandle;
@@ -236,6 +258,21 @@ try {
     raw.push(`${i + 1}: ${line.trim().slice(0, 120)}`);
   });
   ok(raw.length === 0, `every error message src/mcp-http.js reads goes through mcpErrorText${raw.length ? `:\n    ${raw.join("\n    ")}` : ""}`);
+  // An answer quotes an error through mcpAnswerText (the fault rule on top of
+  // the scrub); mcpErrorText's full words go only to a log line, into
+  // mcpAnswerText itself, to a refusal known to be under 500, or to a payment
+  // ask (an McpError the client pays and resends).
+  const bare = [];
+  lines.forEach((line, i) => {
+    if (!/\bmcpErrorText\(/.test(line)) return;
+    if (/^export function mcpErrorText\(/.test(line)) return;
+    if (/^\s*const text = mcpErrorText\(err\);$/.test(line)) return;
+    if (/console\.(?:warn|error|log)\(/.test(line)) return;
+    if (/err\.statusCode && err\.statusCode < 500 \? mcpErrorText\(err\)/.test(line)) return;
+    if (/err instanceof McpError \? mcpErrorText\(err\) : mcpAnswerText\(err\)/.test(line)) return;
+    bare.push(`${i + 1}: ${line.trim().slice(0, 120)}`);
+  });
+  ok(bare.length === 0, `every answer in src/mcp-http.js quotes an error through mcpAnswerText${bare.length ? `:\n    ${bare.join("\n    ")}` : ""}`);
 }
 
 rmSync(TMP, { recursive: true, force: true });

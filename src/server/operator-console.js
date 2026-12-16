@@ -28,7 +28,7 @@ import { x402EconomySnapshot } from "../x402-economy.js";
 import { checkLateBindings } from "../bind-late.js";
 
 export function registerOperatorConsole(app, ctx) {
-const { BASE_URL, CATALOG, NETWORK, OPERATOR_COOKIE, PAID_SLUGS, POW_SLUGS, SOR_MIN_SETTLED_TX, TOOL_PRICES, WALLET_ADDRESS, clientIp, newOperatorSession, noteOperatorAuthFailure, operatorAttemptLimiter, operatorAuthed, operatorCookieSecure, operatorLoginLimiter, operatorNotFound, operatorTokenOk, readCookie, revokeOperatorSession } = ctx;
+const { BASE_URL, CATALOG, NETWORK, OPERATOR_COOKIE, PAID_SLUGS, POW_SLUGS, SOR_MIN_SETTLED_TX, TOOL_PRICES, WALLET_ADDRESS, clientIp, newOperatorSession, noteOperatorAuthFailure, operatorAttemptLimiter, operatorAuthed, operatorCookieSecure, operatorLoginLimiter, operatorNotFound, operatorSessionValid, operatorTokenOk, readCookie, revokeOperatorSession } = ctx;
 // Declared below the call in src/server.js; bound by bindLate() before the
 // server listens, and read only by request handlers.
 let wishServedScore;
@@ -71,7 +71,9 @@ app.post("/__operator/login", async (req, res) => {
 // store is cleared before the redirect).
 app.post("/__operator/logout", async (req, res) => {
   const sid = readCookie(req, OPERATOR_COOKIE);
-  if (sid) noteOperatorAccess("sign-out", { ip: (req.ip || req.socket.remoteAddress || "?").trim() });
+  // Only a live session's sign-out is kept: POST /logout is open, and a
+  // made-up cookie must not add rows to the operator access record.
+  if (sid && operatorSessionValid(sid)) noteOperatorAccess("sign-out", { ip: (req.ip || req.socket.remoteAddress || "?").trim() });
   await revokeOperatorSession(sid);
   const attrs = `Path=/__operator; HttpOnly; SameSite=Strict; Max-Age=0${operatorCookieSecure(req) ? "; Secure" : ""}`;
   res.setHeader("Set-Cookie", `${OPERATOR_COOKIE}=; ${attrs}`);
