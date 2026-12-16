@@ -4880,6 +4880,7 @@ const REFUSED_CREDENTIALS = createRefusedCredentialGate({
   addressLimiter: { peek: (ip) => meteredUnverifiedLimiter.peek(ip), check: (ip) => meteredUnverifiedLimiter.check(ip) },
   payerLimiter: refusedPaymentPayerLimiter,
   settledPayerLimiter: createRateLimiter("refused-payment-settled-payer", { perMin: METERED_UNPAID_QUOTES_PER_MIN, perHour: METERED_UNPAID_QUOTES_PER_HOUR }),
+  settledExemptAddressLimiter: createRateLimiter("refused-payment-settled-address", { perMin: METERED_UNPAID_QUOTES_PER_MIN, perHour: METERED_UNPAID_QUOTES_PER_HOUR }),
   clientIp, looksLikePayment,
   payToFor: (req, network) => { const rails = paymentRailsLive(); return rails ? payToForRoute(catalogDefForRefusal({ method: req.method, path: fullPathOf(req) })?.slug || "", network, rails) : null; },
 });

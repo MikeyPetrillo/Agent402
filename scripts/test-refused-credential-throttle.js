@@ -357,6 +357,14 @@ try {
     ok(rf.at === N + 1 && rf.codes.slice(0, -1).every((c) => c === 402) && verifies - vf === N, `a forged header naming the settled wallet reaches verify at most ${N} times, then reads 429 (at ${rf.at}; verifies +${verifies - vf})`);
     const fresh = await send("203.0.113.100", { "payment-signature": await payment(OTHER, { as: CONTRACT }) });
     ok(fresh.status === 200, `the settled contract wallet is still served from an address with no junk (${fresh.status})`);
+    // A second wallet settles elsewhere; on the address the forger already
+    // spent, the exemption is bounded per address too, so a second settled
+    // wallet named there buys no further verifies.
+    const settled2 = await send("203.0.113.101", { "payment-signature": await payment(OTHER, { as: CONTRACT2 }) });
+    ok(settled2.status === 200, `control: a second contract wallet settles from a clean address (${settled2.status})`);
+    const v2 = verifies;
+    const named2 = await send(S, { "payment-signature": await payment(UNFUNDED, { as: CONTRACT2 }) });
+    ok(named2.status === 429 && verifies === v2, `a forged header naming a second settled wallet on the spent address is refused with no verify (${named2.status}; verifies +${verifies - v2})`);
   }
 
   // 11. The settled-wallet record: an hour, bounded, addresses only.

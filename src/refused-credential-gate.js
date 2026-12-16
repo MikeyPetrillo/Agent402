@@ -249,11 +249,13 @@ const PAYER_BUSY = { error: "Too many refused payments from this wallet; fund it
  * @param {(headers) => boolean} o.looksLikePayment
  * @param {(req, network) => string|null} o.payToFor  the route's payee on a network
  * @param {boolean} [o.checkSignature]  recover the signature here (PAYMENT_LOCAL_SIGNATURE_CHECK)
+ * @param {{peek, check}} [o.settledExemptAddressLimiter]  the same exemption's budget per sending address
+ *   (exempt refusals only), so it is bounded per address as well as per wallet.
  * @param {{peek, check}} [o.settledPayerLimiter]  the settled-payer exemption's own budget, keyed on
  *   `from` (lower case); without it no `from` is exempt from the address count
  * @param {{has, add}} [o.settledPayers]  the wallets that settled recently (createSettledPayers)
  */
-export function createRefusedCredentialGate({ addressLimiter, payerLimiter, clientIp, looksLikePayment, payToFor, checkSignature = localSignatureCheckOn(), settledPayerLimiter = null, settledPayers = createSettledPayers() }) {
+export function createRefusedCredentialGate({ addressLimiter, payerLimiter, clientIp, looksLikePayment, payToFor, checkSignature = localSignatureCheckOn(), settledPayerLimiter = null, settledExemptAddressLimiter = null, settledPayers = createSettledPayers() }) {
   const busy = (res, body) => { res.set("Retry-After", "60"); return res.status(429).json(body); };
   const countOnRefusal = (res, fn) => responseOnce(res, "finish", () => { if (res.statusCode === 401 || res.statusCode === 402) fn(); });
   /** Read the request's x402 header, when it carries one: a result, or a promise of one when its signature is left to read. */
@@ -299,13 +301,16 @@ export function createRefusedCredentialGate({ addressLimiter, payerLimiter, clie
         // A `from` that settled here recently is not refused by the address
         // count while its own exemption budget holds (see the header).
         const named = c.kind === "foreign" && settledPayerLimiter && settledPayers.has(c.from);
-        const exempt = named && !settledPayerLimiter.peek(c.from).limited;
+        // The exemption is also bounded per sending address, so many settled
+        // wallets behind one address do not multiply its verifies.
+        const exempt = named && !settledPayerLimiter.peek(c.from).limited
+          && !(settledExemptAddressLimiter && settledExemptAddressLimiter.peek(ip).limited);
         const watchForeign = (counts) => responseOnce(res, "finish", () => {
           if (res.statusCode === 200 && settledHere(res)) { if (settledPayerLimiter) settledPayers.add(c.from); return; }
           if (res.statusCode !== 401 && res.statusCode !== 402) return;
           const buyers = buyerCausedRefusal(req, res);
           if (counts(buyers)) addressLimiter.check(ip);
-          if (named && buyers) settledPayerLimiter.check(c.from);
+          if (named && buyers) { settledPayerLimiter.check(c.from); if (exempt && settledExemptAddressLimiter) settledExemptAddressLimiter.check(ip); }
         });
         if (c.kind === "foreign" && !legacyAddressCount(req)) {
           // Counted against the sender's address, never `from`, and only on a
