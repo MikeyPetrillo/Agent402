@@ -9,6 +9,14 @@ Older releases, v2.11.0 and earlier, are in
 
 ## v2.28.5 - 2026-12-15
 
+### 2026-12-15 (Search for reading a web page)
+Search:
+- Everyday asks to read a web page's content, such as "fetch a web page",
+  "page text", "article text" or "text from a url", rank `extract` first on
+  /api/find, /.well-known/search, /api/route and the connector's
+  `catalog.find`; the same words beside another tool's subject, as in "website
+  favicon" or "pdf page text", keep that tool first.
+
 ### 2026-12-15 (Error answers and operator access)
 API:
 - On a server with MPP subscriptions on, a monitor cancel sent with a wrong
