@@ -317,9 +317,18 @@ function embeddedV4Of(g) {
   if (g[0] === 0x2002) return v4(g[1], g[2]);
   return null;
 }
+// The address without its zone ("fe80::1%eth0" -> "fe80::1"): what
+// .replace(/%.*$/, "") answered (the first "%" after the last line break),
+// found in one pass, so a long run of "%" costs time linear in its length.
+function withoutZone(s) {
+  let start = s.length;
+  while (start > 0 && !"\n\r\u2028\u2029".includes(s[start - 1])) start--;
+  const p = s.indexOf("%", start);
+  return p < 0 ? s : s.slice(0, p);
+}
 function ipClassOf(ip) {
   if (!ip.includes(":")) return v4ClassOf(ip);
-  const g = expandV6(ip.toLowerCase().replace(/%.*$/, ""));
+  const g = expandV6(withoutZone(ip.toLowerCase()));
   if (!g) return "private";
   const v4 = embeddedV4Of(g);
   if (v4) return v4ClassOf(v4);

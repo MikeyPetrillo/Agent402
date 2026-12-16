@@ -396,13 +396,19 @@ export function redactSecrets(text) {
 // fixed FAULT_TEXT; every other message (our own 5xx wording, an upstream's
 // relayed reason) is answered unchanged, and the log keeps the original.
 export const FAULT_TEXT = "The tool failed on our side.";
+// Every pattern costs time linear in the text: a fault's message can carry a
+// caller's whole input (a 20,000-character dotted name), so no pattern opens
+// with an unbounded run that a later literal can fail after (that rescans the
+// run from every start and held the event loop for a second). A stack frame's
+// newline is the LAST one before "at" ([^\S\n]*, not \s*), and an internal
+// host is the label character before ".internal", not the whole name.
 const INTERNAL_DETAIL_RES = [
   /file:\/\/\/[\w.@~%-]/i,
   /node_modules|node:internal\//,
   /(?<![\w.:/~%-])\/(?:app|Users|home|private|tmp|var|opt|usr|srv|root|workspace|mnt|etc|proc|runner)\/[\w.@+-]/,
-  /\n\s*at\s\S/,
+  /\n[^\S\n]*at\s\S/,
   /\bat\s+(?:[^\s()]+\s+)?\(?(?:file:|node:|\/)[^\s()]*:\d+:\d+/,
-  /\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.internal\b/i,
+  /[a-z0-9-]\.internal\b/i,
   /\b(?:localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}):\d{1,5}\b|\[::1\]:\d/,
   /\bSELECT\b[^\n]{0,200}?\bFROM\b|\bINSERT\s+INTO\b|\bUPDATE\s+\w+\s+SET\b|\bDELETE\s+FROM\b|\bCREATE\s+(?:TABLE|INDEX)\b|syntax error at or near|relation "[^"\n]{0,200}" does not exist|duplicate key value violates|\bSQLITE_[A-Z]+/,
   /\b[A-Z][A-Z0-9]*_(?:[A-Z0-9]+_)*(?:URL|URLS|KEY|TOKEN|SECRET|PASSWORD|MNEMONIC)\b/,

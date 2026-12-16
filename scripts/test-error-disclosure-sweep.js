@@ -41,6 +41,7 @@ import { bootServer } from "./lib/boot-server.js";
 import { bootPaidWires } from "./lib/paid-wires-rig.js";
 import { scanTree } from "./lib/env-reads.js";
 import { faultAnswerText, FAULT_TEXT } from "../src/tools/redact.js";
+import { leastOurs, bound } from "./lib/ours-clock.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const STARTED = Date.now();
@@ -165,6 +166,36 @@ for (const [text, kept, why] of [
   ["STATE_DATABASE_URL is not reachable", false, "a setting's name"],
 ]) ok((faultAnswerText(text) === text) === kept && (kept || faultAnswerText(text) === FAULT_TEXT), `a 5xx answers ${kept ? "unchanged" : "the fixed text for"} ${why}`);
 
+// ---- 0b. the rule costs time linear in the text ----------------------------
+// A fault's message can carry the caller's whole input (a skill's failed step
+// quotes a 20,000-character dotted name), so every pattern is timed on the
+// shapes scripts/test-redos-free-tier.js sends, at twice its length. The
+// control: the quadratic pattern this rule once held (a name run before
+// ".internal") is over the same bound on the same text, so the timer reads it.
+{
+  const N = 40_000;
+  const shapes = {
+    aDot: "a.".repeat(N / 2) + "-", digitDot: "1.".repeat(N / 2) + "-", dash: "a-".repeat(N / 2) + "!",
+    a: "a".repeat(N), dotsAt: "x@" + ".".repeat(N) + " ", spaces: "a" + " ".repeat(N) + "!", digits: "1".repeat(N) + "x",
+    lt: "<a".repeat(N / 2), nl: "a\n".repeat(N / 2) + "!", nlSpace: "\n ".repeat(N / 2) + "x", atRun: "at ".repeat(N / 3),
+    underscores: "A_".repeat(N / 2) + "x",
+  };
+  const LIMIT = bound(40, 2);
+  let worst = { ms: 0, name: "" };
+  for (const [name, shape] of Object.entries(shapes)) {
+    for (const text of [shape, `step failed for ${shape}: lookup refused`]) {
+      const { ms } = leastOurs(() => faultAnswerText(text), { enough: LIMIT.ms / 4 });
+      if (ms > worst.ms) worst = { ms, name };
+    }
+  }
+  ok(worst.ms <= LIMIT.ms, `a 5xx's fixed-text rule holds no turn past the bound on a ${N}-character input (worst ${worst.ms.toFixed(1)} ms on ${worst.name || "none"}; ${LIMIT.note})`);
+  const quadratic = /\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.internal\b/i;
+  const control = leastOurs(() => quadratic.test(shapes.aDot), { attempts: 1 });
+  ok(control.ms > LIMIT.ms, `the control: the earlier quadratic pattern is over the bound on the same text (${control.ms.toFixed(1)} ms)`);
+  ok(faultAnswerText(`getaddrinfo ENOTFOUND ${shapes.aDot}`) !== FAULT_TEXT && faultAnswerText(`connect to ${shapes.aDot.slice(0, 200)}db.internal failed`) === FAULT_TEXT,
+    "a long dotted name is answered unchanged, and one that ends in an internal host is answered the fixed text");
+}
+
 // ---- 1. FREE_MODE ----------------------------------------------------------
 {
   const srv = await bootServer({
@@ -266,7 +297,7 @@ for (const [text, kept, why] of [
     report(`paid mode, every catalog route unpaid and with each malformed credential (${jobs.length} requests)`, before);
 
     // A paid model call whose upstream answers a fault of its own.
-    const stack = `Error: pool exhausted\n    at Client.query (/srv/upstream/node_modules/${DEP_NAMES[0]}/lib/client.js:526:17)\n    at file:///Users/builder/upstream/server.js:88:3\n  SELECT key FROM api_keys WHERE id = 7 (${["db", "railway", "internal"].join(".")}:5432 127.0.0.1:${stubPort})`;
+    const stack = `Error: pool exhausted\n    at Client.query (/srv/upstream/node_modules/${DEP_NAMES[0]}/lib/client.js:526:17)\n    at file:///Users/example/upstream/server.js:88:3\n  SELECT key FROM api_keys WHERE id = 7 (${["db", "railway", "internal"].join(".")}:5432 127.0.0.1:${stubPort})`;
     const upstreamFaults = [
       ["a stack trace as text", ({ res }) => { res.writeHead(500, { "Content-Type": "text/plain" }); res.end(stack); return true; }],
       ["an HTML error page", ({ res }) => { res.writeHead(502, { "Content-Type": "text/html" }); res.end(`<html><body><h1>502</h1><pre>${stack}</pre></body></html>`); return true; }],
