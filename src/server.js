@@ -7175,19 +7175,30 @@ if (STATUS_PROBE_TOKEN) {
     console.warn(`[status-probe] STATUS_PROBE_TOKEN is only ${STATUS_PROBE_TOKEN.length} characters and gates a public endpoint - use 32+ random characters`);
   }
 }
-// A probe token of STATUS_PROBE_STRONG_CHARS or more is compared BEFORE the
-// operator budget is read: the status Worker reads from a shared egress
-// address, where somebody else's wrong tokens can spend the budget, and a
-// probe refused for that is a gap on /status nobody caused. A guess cannot
-// reach a token that long, and a wrong value is still charged wherever the
-// budget accepts it, as before. A shorter probe token keeps the old order (no
-// comparison of either token once the budget is spent); the operator token is
-// never compared from an address whose budget is spent.
+// A probe token of STATUS_PROBE_STRONG_CHARS or more is still compared from an
+// address whose operator budget is spent: the status Worker reads from a
+// shared egress address, where somebody else's wrong tokens can spend that
+// budget, and a probe refused for that is a gap on /status nobody caused.
+// Every wrong value compared there is charged to a probe-guess budget of its
+// own per address (the status-probe-guess limiter), and past it nothing is compared, so
+// a probe-shaped guess is bounded too; while the operator budget is not spent
+// a wrong value is charged to it, as before. A shorter probe token keeps the
+// old order (no comparison of either token once the budget is spent); the
+// operator token is never compared from an address whose budget is spent.
 const STATUS_PROBE_STRONG_CHARS = 32;
 const STATUS_PROBE_STRONG = STATUS_PROBE_TOKEN.length >= STATUS_PROBE_STRONG_CHARS;
-// Whether the probe token is compared for this request: always when it is
-// strong, else only while the address's budget is not spent.
-const probeTokenCompared = (spent) => STATUS_PROBE_STRONG || !spent;
+const statusProbeGuessLimiter = createRateLimiter("status-probe-guess", { perMin: 30, perHour: 300 });
+// Whether `presented` is the probe token, read under the rule above. `spent`:
+// the address's operator budget is spent.
+function probeTokenMatches(req, presented, spent) {
+  if (!spent) return statusProbeTokenOk(presented);
+  if (!STATUS_PROBE_STRONG) return false;
+  const ip = operatorAttemptIp(req);
+  if (statusProbeGuessLimiter.peek(ip).limited) return false;
+  if (statusProbeTokenOk(presented)) return true;
+  statusProbeGuessLimiter.check(ip);
+  return false;
+}
 // Function declaration, not a const: the route that calls it is registered
 // EARLIER in this file, and only a declaration hoists (same hazard the comment
 // above getOperatorToken's first use names).
@@ -7198,7 +7209,7 @@ function statusProbeAuthed(req) {
   // only (see operatorElevated).
   const presented = getOperatorToken(req, { headerOnly: true });
   const spent = Boolean(presented) && operatorAttemptLimiter.peek(operatorAttemptIp(req)).limited;
-  if (presented && probeTokenCompared(spent) && statusProbeTokenOk(presented)) return true;
+  if (presented && probeTokenMatches(req, presented, spent)) return true;
   // An IP whose operator budget is spent gets no comparison of the operator
   // token (a refused probe is a gap on /status, never a recorded outage).
   if (spent) return false;
@@ -7223,7 +7234,7 @@ function statusProbeChallengeAuthed(req) {
   const presented = req.headers["x-operator-token"];
   if (typeof presented !== "string" || !presented) return false;
   const spent = operatorAttemptLimiter.peek(operatorAttemptIp(req)).limited;
-  if (probeTokenCompared(spent) && statusProbeTokenOk(presented)) return true;
+  if (probeTokenMatches(req, presented, spent)) return true;
   if (spent) return false;
   if (STATUS_PROBE_TOKEN) {
     operatorAttemptLimiter.check(operatorAttemptIp(req));
@@ -7239,7 +7250,7 @@ function statusProbeChallengeAuthed(req) {
 function gatewayProbeRead(req) {
   const presented = req.headers["x-operator-token"];
   if (typeof presented !== "string" || !presented || !STATUS_PROBE_TOKEN) return false;
-  return probeTokenCompared(operatorAttemptLimiter.peek(operatorAttemptIp(req)).limited) && statusProbeTokenOk(presented);
+  return probeTokenMatches(req, presented, operatorAttemptLimiter.peek(operatorAttemptIp(req)).limited);
 }
 // @inline src/server/operator-auth.js
 const operatorAuth = createOperatorAuth({ BASE_URL, OPERATOR_COOKIE, OPERATOR_TOKEN, operatorTokenOk, readCookie });

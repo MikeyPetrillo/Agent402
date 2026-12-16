@@ -228,6 +228,17 @@ const sha = (t) => createHash("sha256").update(t).digest("hex");
     ok((await probeWrite(PROBE)).status === 200, "the probe write route takes the strong probe token from the spent source");
     ok((await probeWrite(OP)).status === 404, "while the operator token is not compared there from the spent source (404)");
     ok((await opStats()).status !== 200, "and the operator surface still refuses the operator token from that source");
+    // A wrong probe-shaped value from the spent source is still charged, to a
+    // probe-guess budget of its own: past it, nothing is compared, the right
+    // probe token included, so a long guess cannot be tried without bound.
+    const GUESS = /createRateLimiter\("status-probe-guess", \{ perMin: (\d+), perHour: (\d+) \}\)/.exec(serverSource());
+    ok(Boolean(GUESS), `the probe-guess budget is read from the source (${GUESS?.[1]}/min, ${GUESS?.[2]}/hour)`);
+    const perMin = Number(GUESS?.[1] || 0);
+    // One wrong value was already charged just above.
+    for (let i = 1; i < perMin; i++) await challenge(base, "hash", { "X-Operator-Token": `${PROBE.slice(0, -3)}g${String(i).padStart(2, "0")}` });
+    const g = await challenge(base, "hash", { "X-Operator-Token": PROBE });
+    ok(g.difficulty === NORMAL && g.token?.split(".")[4] !== "probe", `after ${perMin} wrong probe-shaped values from the spent source the right probe token is not compared there either (difficulty ${g.difficulty})`);
+    ok((await probeWrite(PROBE)).status === 404, "and the probe write route refuses it from that source too (404)");
   }
   // CONTROL: a probe token under 32 characters keeps the budget-first order:
   // once the source's budget is spent, it is not compared at all.
@@ -247,7 +258,7 @@ const sha = (t) => createHash("sha256").update(t).digest("hex");
 
   // 11. Source guards: the grant is wired in one place and read in one file.
   const src = serverSource();
-  ok([...src.matchAll(/statusProbeTokenOk\(/g)].length === 3, "statusProbeTokenOk is called from exactly three places (the probe route's gate, the challenge's and the gateway-status probe read)");
+  ok([...src.matchAll(/statusProbeTokenOk\(/g)].length === 2 && [...src.matchAll(/probeTokenMatches\(/g)].length === 4, "statusProbeTokenOk is called only inside probeTokenMatches, and that from exactly three places (the probe route's gate, the challenge's and the gateway-status probe read)");
   ok([...src.matchAll(/gatewayProbeRead\(/g)].length === 2 && /app\.get\("\/api\/gateway-status"[\s\S]{0,4000}?gatewayProbeRead\(req\)/.test(src), "gatewayProbeRead is declared once and called once, from GET /api/gateway-status");
   ok([...src.matchAll(/statusProbeChallengeAuthed\(/g)].length === 2, "statusProbeChallengeAuthed is declared once and called once");
   ok(/app\.get\("\/api\/pow\/challenge"[\s\S]{0,1600}?statusProbeChallengeAuthed\(req\)/.test(src), "and its one caller is GET /api/pow/challenge");
