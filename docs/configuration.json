@@ -309,7 +309,7 @@
     "BUDGET_DATABENTO_CALLS": "Budget databento calls.",
     "BUDGET_HUNTER_CALLS": "Budget hunter calls.",
     "BUDGET_OPENAI_CALLS": "Budget openai calls.",
-    "BUYER_ORIGIN_SOURCES": "Where paying buyers came from (src/buyer-origin.js): a JSON array of at most 20 sources, each {label, hosts, userAgents}, read at boot; a paid sale whose Referer or Origin host or User-Agent matches a source keeps only that label (else direct) for the operator's count at /__operator/sales-by-origin.json. Unset or malformed: nothing is read or kept. Labels and hosts live only on the host.",
+    "BUYER_ORIGIN_SOURCES": "Where paying buyers came from (src/buyer-origin.js): a JSON array of sources (capped at MAX_SOURCES), each {label, hosts, userAgents}, read at boot; a paid sale whose Referer or Origin host or User-Agent matches a source keeps only that label (else direct) for the operator's count at /__operator/sales-by-origin.json. Unset or malformed: nothing is read or kept. Labels and hosts live only on the host.",
     "BUYER_REFUSAL_WINDOW_MS": "Buyer refusal window, in milliseconds.",
     "CDN_ORIGIN_SECRET": "Shared secret the CDN sends to the origin so a request that bypassed the CDN is recognized (a credential, set on the host).",
     "CDN_ORIGIN_UNAUTH_ALERT": "CDN origin unauth alert.",
