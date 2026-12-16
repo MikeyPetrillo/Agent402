@@ -35,6 +35,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { generateKeyPairSync } from "node:crypto";
 import { bootServer } from "./lib/boot-server.js";
+import { otherCaseBase58, otherCaseOutsideBase58 } from "./lib/base58-case.js";
 
 const { onrampConfig, mintOnrampToken, createOnrampSessionRoute, onrampUrl, ONRAMP_ENV, ONRAMP_SESSION_PATH } = await import("../src/onramp-session.js");
 
@@ -49,6 +50,7 @@ const SECRET = Buffer.concat([Buffer.from(seed, "base64url"), Buffer.from(pub, "
 const ON = { [ONRAMP_ENV.project]: "proj-test", [ONRAMP_ENV.keyId]: "key-test", [ONRAMP_ENV.keySecret]: SECRET };
 const ADDR = "0x000000000000000000000000000000000000bEEF";
 const SOL = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU";
+const SOL_SHAPE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/; // the route's own Solana address shape
 
 // --- the switch -----------------------------------------------------------------------
 ok(onrampConfig({}) === null && onrampConfig({ ...ON, [ONRAMP_ENV.project]: "" }) === null && onrampConfig({ ...ON, [ONRAMP_ENV.keySecret]: " " }) === null, "off unless all three settings are set");
@@ -101,7 +103,9 @@ function fakeRes() {
   const ORIGIN = "https://host.test";
   const evm = privateKeyToAccount("0x" + "42".repeat(32));
   const other = privateKeyToAccount("0x" + "43".repeat(32));
-  const sol = await kit.generateKeyPairSigner();
+  // A pinned throwaway Solana key: its address (AoVs...) has an "o" as its first
+  // lower-case letter, so the case checks below cover both flips every run.
+  const sol = await kit.createKeyPairSignerFromPrivateKeyBytes(new Uint8Array(32).fill(13));
   const solSign = async (m) => kit.getBase58Decoder().decode(await kit.signBytes(sol.keyPair.privateKey, new TextEncoder().encode(m)));
   let clock = Date.now();
   let mints = 0;
@@ -218,10 +222,24 @@ function fakeRes() {
     const m2 = await challengeFor(sol.address, "solana");
     const wrongKey = await post({ address: sol.address, network: "solana", message: m2, signature: kit.getBase58Decoder().decode(await kit.signBytes(sol2.keyPair.privateKey, new TextEncoder().encode(m2))) });
     ok(wrongKey.statusCode === 401 && wrongKey.body.code === "bad_signature", "a Solana challenge signed by another key is refused");
-    const flipped = sol.address.replace(/[a-z]/, (c) => c.toUpperCase());
-    if (flipped !== sol.address) {
+    // Another casing of a base58 address is another address: flip a letter whose
+    // other case is base58 too, so the flipped value is a valid, different address.
+    const flipped = otherCaseBase58(sol.address);
+    ok(flipped !== sol.address && flipped.toLowerCase() === sol.address.toLowerCase() && SOL_SHAPE.test(flipped), `CONTROL: the flipped address is a valid, different base58 address (${flipped.slice(0, 6)}...)`);
+    {
+      const before = mints;
       const fr = await post({ address: flipped, network: "solana", message: m2, signature: await solSign(m2) });
-      ok(fr.statusCode === 401, "a base58 address is never case-folded: another casing is another address");
+      ok(fr.statusCode === 401 && fr.body.code === "wrong_challenge" && mints === before, `a base58 address is never case-folded: another casing is another address (${fr.statusCode} ${fr.body?.code || ""})`);
+      const mf = await challengeFor(flipped, "solana");
+      const own = await post({ address: flipped, network: "solana", message: mf, signature: await solSign(mf) });
+      ok(own.statusCode === 401 && own.body.code === "bad_signature" && mints === before, `the wallet's signature of the other casing's own challenge is refused: it names another key (${own.statusCode} ${own.body?.code || ""})`);
+    }
+    // A flip that leaves the alphabet (o or i upper-cased, L lower-cased) is no address at all: a 400.
+    {
+      const outside = otherCaseOutsideBase58(sol.address);
+      const before = mints;
+      const fr = outside && await post({ address: outside, network: "solana", message: m2, signature: await solSign(m2) });
+      ok(outside && !SOL_SHAPE.test(outside) && fr.statusCode === 400 && mints === before, `a flip to a character outside base58 is not an address: 400 (${fr?.statusCode})`);
     }
     const b64 = Buffer.from(await kit.signBytes(sol.keyPair.privateKey, new TextEncoder().encode(m2))).toString("base64");
     const ok64 = await post({ address: sol.address, network: "solana", message: m2, signature: b64 });

@@ -85,7 +85,7 @@ t node scripts/test-limiter-identity.js
 # Class guard, per-address keys: no key in src/ is built from the raw client address (a template, a Map, a counter or digest) unless folded through limiterKey, every handoff that keys on an address inside folds it, and the cheap ones are driven rotated across a /64 with another /64 and IPv4 as controls (offline)
 t node scripts/test-address-key-fold.js
 
-# @step 2: Offline suites (62 scripts, one process each)
+# @step 2: Offline suites (63 scripts, one process each)
 # /llms.txt content lock (tool count + discovery URLs + PoW/MCP/wallet signals)
 t node scripts/test-llms-txt.js
 # Every HTML page names /llms.txt (head link + Link header); /api/pricing and the x402 manifest name EVM-only routes
@@ -103,6 +103,8 @@ t node scripts/test-default-payer.js
 t node scripts/test-sponsored-tempo-sender.js
 # The free one-time Onramp link for a short local wallet: off unless all three Onramp settings are set (a 404, and /llms.txt, /openapi.json and /api/pricing byte for byte the same on and off), the token request signed for exactly its method, host and path with one address and no client address, 400 before minting, 429 limited, 503 naming no address (offline plus two FREE_MODE boots, port 0)
 t node scripts/test-onramp-session.js
+# Base58 case flips: a negative "another casing is another address" check flips a letter whose other case is base58 too (o, i and L leave the alphabet), and no suite flips one letter by hand (offline)
+t node scripts/test-base58-case.js
 t node scripts/test-own-origin-only.js
 # No third-party seller host or counterparty name in any tracked file (hashed list)
 t node scripts/test-no-third-party-names.js

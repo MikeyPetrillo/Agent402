@@ -24,6 +24,7 @@ import {
 } from "../src/seller-lookup.js";
 import { bootServer } from "./lib/boot-server.js";
 import { waitUntil } from "./lib/wait-until.js";
+import { otherCaseBase58 } from "./lib/base58-case.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.log(`FAIL - ${m}`); } };
@@ -90,7 +91,11 @@ const PAIRS = [
   ok(slot(EVM_A.toUpperCase().replace("0X", "0x"))?.origins.join() === QUILL, "an EVM payTo finds its seller whatever its case, and the skipped seller is not among them");
   ok(slot(EVM_B)?.count === 2 && [...slot(EVM_B).origins].sort().join(" ") === [ZANT, EXCL].sort().join(" "), "a payTo two sellers share finds both, and only them");
   ok(slot(SOL_A)?.origins[0] === SOLS, "a Solana payTo finds its seller");
-  ok(slot(SOL_A.toLowerCase()) === null, "a case-folded base58 address does not");
+  // Another casing that is still a base58 address (SOL_A lower-cased holds an "l", which is
+  // not base58, so it would miss as a non-address whatever the index did with case).
+  const solOtherCase = otherCaseBase58(SOL_A);
+  ok(sellerLookupShape(solOtherCase)?.kind === "address" && solOtherCase !== SOL_A, "CONTROL: another casing of the Solana payTo is still an address lookup");
+  ok(slot(solOtherCase) === null, "a base58 address in another casing does not: it is another address");
   ok(slot("dormant merlow")?.origins[0] === DORM, "a seller that is not routable is found too (it is held and ?seller= answers it)");
   ok(slot("ourselves") === null, "our own host is never a match");
   ok(slot("nonexistentbrand") === null && slot(UNKNOWN_EVM) === null, "an unknown name or address finds nothing");
