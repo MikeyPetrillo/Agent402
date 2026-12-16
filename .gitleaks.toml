@@ -69,6 +69,9 @@ regexes = [
   # scripts/test-operator-actors.js: a made-up hex value in an actor-token
   # fixture. Not a credential; pinned exactly.
   '''^0123456789abcdef$''',
+  # scripts/test-buyer-origin.js: a made-up credits payer and key id in a credits sale
+  # fixture. Not a credential; pinned exactly.
+  '''^0123456789ab$''',
   # scripts/test-onramp-session.js: fake Onramp session tokens the stub
   # upstream returns (no Onramp key exists in the repo or CI). Exact values.
   '''ZWJjMTIzNDU2Nzg5''',
