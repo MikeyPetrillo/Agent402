@@ -21,7 +21,7 @@
 // Offline: the server boots warm-started from the fixture with the crawler's
 // first cycle deferred, so nothing leaves the machine.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { maxOf } from "./lib/spread-safe.js";
+import { maxOf, minOf } from "./lib/spread-safe.js";
 process.env.X402_INDEX_CRAWL = "off";
 process.env.ROUTER_WORKERS = "1";
 process.env.ROUTER_WORKER_TEST_HOOKS = "1";
@@ -231,7 +231,7 @@ const burstQueries = Array.from({ length: BURST }, (_, k) => `get the ${HOT[k % 
   const t0b = performance.now();
   const ends = await Promise.all(burstQueries.map((q) => routeQueryAsyncInThread({ query: q, top: 25, include: "external", ...ctx }).then((r) => ({ ms: performance.now() - t0b, rows: r.results.length }))));
   const tested = (_routeCandidateYieldsForTest() - y0) * 16; // a yield every 16 rows tested (ROUTE_CANDIDATE_YIELD_MASK)
-  const first = Math.min(...ends.map((e) => e.ms)), last = Math.max(...ends.map((e) => e.ms));
+  const first = minOf(ends.map((e) => e.ms)), last = maxOf(ends.map((e) => e.ms));
   ok(pending >= 900 && ends.every((e) => e.rows > 0), `a burst over a backlog of ${pending} entries answers every query with rows`);
   ok(tested <= 8 * backlogRows, `the burst tested ${tested} unindexed rows, ${(tested / backlogRows).toFixed(1)} times the backlog's ${backlogRows} (at most 8)`);
   ok(first <= 0.6 * last, `the first query of the burst answers first (${Math.round(first)} ms, the last ${Math.round(last)} ms)`);
