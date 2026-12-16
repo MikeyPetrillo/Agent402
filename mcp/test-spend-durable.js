@@ -25,7 +25,11 @@ const tmp = () => { const d = mkdtempSync(join(tmpdir(), "a402-durable-")); chmo
 // Every ledger here lives one folder down, so its mark (kept beside the
 // config folder) lands in the temp folder and goes with it.
 const cfgFile = () => { const d = join(tmp(), "cfg"); mkdirSync(d, { mode: 0o700 }); return join(d, "spend.json"); };
-const dayOf = (f) => Object.values(JSON.parse(readFileSync(f, "utf8")).days || {})[0] || 0;
+// One instant for every ledger here, the children's too: a run that crosses
+// UTC midnight books and reads the same day (a record belongs to the UTC day
+// of its own time).
+const T = Date.now();
+const dayOf = (f) => JSON.parse(readFileSync(f, "utf8")).days?.[ledger.dayKey(T)] || 0;
 const journals = (f) => readdirSync(join(f, "..")).filter((n) => n.startsWith("spend.json.journal-"));
 const children = new Set();
 process.on("exit", () => { for (const c of children) { try { process.kill(c.pid, "SIGKILL"); } catch { /* gone */ } } });
@@ -49,7 +53,7 @@ if (section(1)) {
   const hold = lockFile(f);
   ok(typeof hold === "function", "control: the lock is taken by this process");
   const c = child(`import { SpendLedger } from ${LEDGER_URL};
-    const r = new SpendLedger({ file: ${JSON.stringify(f)}, dayCap: 10 }).record(0.3);
+    const r = new SpendLedger({ file: ${JSON.stringify(f)}, dayCap: 10, now: () => ${T} }).record(0.3);
     process.stdout.write("recorded " + r + "\\n"); setInterval(() => {}, 1000);`);
   const said = await lineFrom(c, /recorded/);
   ok(/recorded false/.test(said), `the child's record waited for the lock (${said.trim()})`);
@@ -57,15 +61,15 @@ if (section(1)) {
   await exitOf(c);
   hold();
   ok(!existsSync(f), "control: nothing was written to the spend file while the lock was held");
-  const after = new SpendLedger({ file: f, dayCap: 10 });
+  const after = new SpendLedger({ file: f, dayCap: 10, now: () => T });
   ok(after.status().day.spentUsd === 0.3, `a record confirmed before kill -9 is still counted (${after.status().day.spentUsd} spent)`);
   ok(after.record(0.1) === true && dayOf(f) === 400000, `the next write folds it in once (${dayOf(f)} micro-USD)`);
   ok(journals(f).length === 0, `the killed process's journal is removed once folded in (${journals(f)})`);
-  ok(new SpendLedger({ file: f, dayCap: 10 }).status().day.spentUsd === 0.4, "and it is counted once, not twice");
+  ok(new SpendLedger({ file: f, dayCap: 10, now: () => T }).status().day.spentUsd === 0.4, "and it is counted once, not twice");
   // Control: with the lock free the record is written before record() returns.
   const g = cfgFile();
   const c2 = child(`import { SpendLedger } from ${LEDGER_URL};
-    const r = new SpendLedger({ file: ${JSON.stringify(g)}, dayCap: 10 }).record(0.2);
+    const r = new SpendLedger({ file: ${JSON.stringify(g)}, dayCap: 10, now: () => ${T} }).record(0.2);
     process.stdout.write("recorded " + r + "\\n"); setInterval(() => {}, 1000);`);
   const said2 = await lineFrom(c2, /recorded/);
   process.kill(c2.pid, "SIGKILL");
@@ -78,7 +82,7 @@ if (section(1)) {
 if (section(2)) {
   const f = cfgFile();
   const c = child(`import { SpendLedger } from ${LEDGER_URL};
-    const l = new SpendLedger({ file: ${JSON.stringify(f)}, dayCap: 1e9 });
+    const l = new SpendLedger({ file: ${JSON.stringify(f)}, dayCap: 1e9, now: () => ${T} });
     for (let i = 1; ; i++) { l.record(0.01); process.stdout.write("n" + i + "\\n"); }`);
   const said = await lineFrom(c, /n25\n/);
   process.kill(c.pid, "SIGKILL");
@@ -86,7 +90,7 @@ if (section(2)) {
   const counted = maxOf(said.split("\n").filter((x) => /^n\d+$/.test(x)).map((x) => Number(x.slice(1))));
   let doc = null;
   try { doc = readSpendFile(f); } catch { doc = null; }
-  const total = Object.values(doc?.days || {})[0] || 0;
+  const total = doc?.days?.[ledger.dayKey(T)] || 0;
   ok(doc && total >= counted * 10000, `a write cut by kill -9 leaves a whole file holding every record reported (${counted} reported, ${total / 10000} kept)`);
 }
 
@@ -186,11 +190,11 @@ for (let round = 0; round < (section(5) ? 3 : 0); round++) {
 if (section(6)) {
   const f = cfgFile(), cfg = join(f, "..");
   const marker = typeof spendMarkerOf === "function" ? spendMarkerOf(f) : join(cfg, "..", "no-mark");
-  ok(new SpendLedger({ file: f, dayCap: 1 }).refusal(0.5, "x") === null && !existsSync(marker), "control: a first run (no ledger, no mark) reads nothing spent");
-  ok(new SpendLedger({ file: f, dayCap: 1 }).record(0.4) === true && dayOf(f) === 400000, "control: the record is written");
+  ok(new SpendLedger({ file: f, dayCap: 1, now: () => T }).refusal(0.5, "x") === null && !existsSync(marker), "control: a first run (no ledger, no mark) reads nothing spent");
+  ok(new SpendLedger({ file: f, dayCap: 1, now: () => T }).record(0.4) === true && dayOf(f) === 400000, "control: the record is written");
   rmSync(cfg, { recursive: true, force: true });
   mkdirSync(cfg, { mode: 0o700 });
-  const L = new SpendLedger({ file: f, dayCap: 1 });
+  const L = new SpendLedger({ file: f, dayCap: 1, now: () => T });
   const refusal = L.refusal(0.5, "x") || "";
   ok(refusal.startsWith("Refused without paying:") && refusal.includes("missing although one was kept there before") && refusal.includes(`delete ${marker}`), `the config folder made again refuses paid calls and says how to start again (${refusal || "not refused"})`);
   ok(existsSync(marker) && !marker.startsWith(cfg), `the mark is kept beside the config folder, not in it (${marker})`);
@@ -205,11 +209,11 @@ if (section(6)) {
   const outsideNo = outside.refusal(0.01, { host: "h.example", payTo: "0xp" })?.text || "";
   ok(/^Refused without paying: the spend ledger .* missing although one was kept/.test(outsideNo), `the outside-seller caps refuse and name why too (${outsideNo.slice(0, 80)})`);
   rmSync(marker);
-  ok(new SpendLedger({ file: f, dayCap: 1 }).refusal(0.5, "x") === null, "removing the mark starts the count again from zero, on purpose");
-  ok(new SpendLedger({ file: f, dayCap: 1 }).record(0.1) === true && dayOf(f) === 100000 && existsSync(marker), "and the next record writes a new ledger and its mark");
+  ok(new SpendLedger({ file: f, dayCap: 1, now: () => T }).refusal(0.5, "x") === null, "removing the mark starts the count again from zero, on purpose");
+  ok(new SpendLedger({ file: f, dayCap: 1, now: () => T }).record(0.1) === true && dayOf(f) === 100000 && existsSync(marker), "and the next record writes a new ledger and its mark");
   // Control: the spend file removed while the folder stays is refused the same way.
   rmSync(f);
-  ok(/missing although one was kept/.test(new SpendLedger({ file: f, dayCap: 1 }).refusal(0.01, "x") || ""), "control: the spend file removed alone is refused the same way");
+  ok(/missing although one was kept/.test(new SpendLedger({ file: f, dayCap: 1, now: () => T }).refusal(0.01, "x") || ""), "control: the spend file removed alone is refused the same way");
 }
 
 for (const d of dirs) rmSync(d, { recursive: true, force: true });
