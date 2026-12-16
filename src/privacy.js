@@ -314,7 +314,9 @@ ${onrampConfig() !== null ? `<li id="onramp-session">a request for a one-time li
     served, so a receipt can prove what was delivered; the response itself is not kept. It also keeps
     how the call arrived: through our hosted MCP connector, from one of our client packages (its name
     and version, the first word of the User-Agent it sends), from a client whose User-Agent names the
-    Bazaar discovery service, or as any other HTTP request. Beside it we count, per day and per those
+    Bazaar discovery service, or as any other HTTP request; and, for a call paid from a wallet or with
+    credits, a short name of our own for the site or client it came from when its Referer or Origin host
+    or its User-Agent matches one we list, else "direct" (never the header itself). Beside it we count, per day and per those
     same arrival paths, the requests to paid tools that carried no payment, the payment requests we
     answered, the payments tried and settled and the refusal reason of each one refused, together
     with the kind of client the User-Agent names (for example curl or a browser), the kind of page

@@ -525,6 +525,19 @@ try {
     ok(fresh.allTimeCount === c0.allTimeCount + 1 && Math.abs(fresh.allTimeUsd - c0.allTimeUsd - 4) < 1e-9, `a fresh process reads the marks from the table: the refunded pack out, the invoice back (${JSON.stringify(fresh)})`);
   }
 
+  // ---- where the buyer came from (src/buyer-origin.js): a label only ----
+  {
+    ok((await sl.recordSale({ slug: "tts", priceUsd: 0.05, rail: "usdc", network: "base", payer: BUYER, tx: "0xorig1", wire: "x402", buyerOrigin: "dir-one" })) === true
+      && (await sl.recordSale({ slug: "tts", priceUsd: 0.05, rail: "usdc", network: "base", payer: BUYER, tx: "0xorig2", wire: "x402", buyerOrigin: "aws" })) === true, "two sales with an origin land");
+    const rows = await q(`SELECT tx, buyer_origin FROM ${S}.sales WHERE tx IN ('0xorig1', '0xorig2', '0xfile2') ORDER BY tx`);
+    const o1 = rows.find((r) => r.tx === "0xorig1"), o2 = rows.find((r) => r.tx === "0xorig2"), old = rows.find((r) => r.tx === "0xfile2");
+    ok(o1?.buyer_origin === "dir-one", `Postgres keeps the label (${JSON.stringify(o1)})`);
+    ok(o2 && o2.buyer_origin === null, "a reserved word is never stored as a label (NULL)");
+    ok(old && old.buyer_origin === null, "an imported row from before the column reads NULL");
+    const v = await sl.operatorSalesByOriginAsync({ days: 1 });
+    ok(v.origins.find((x) => x.origin === "dir-one")?.sales >= 1, "the mirror the operator view reads carries the label");
+  }
+
   // ---- the buyer's country and region for tax records (src/buyer-location.js) ----
   {
     ok((await sl.recordSale({ slug: "tts", priceUsd: 0.05, rail: "usdc", network: "base", payer: BUYER, tx: "0xloc1", wire: "x402", buyerCountry: "US", buyerRegion: "US-NC" })) === true, "a located sale lands");

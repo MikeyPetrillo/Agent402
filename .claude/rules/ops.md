@@ -675,6 +675,14 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   connector's loopback, a client package by its User-Agent product token, or HTTP) in the
   ledger's `via` column; `/__operator/cohorts.json` lists wallets past a per-day distinct-tool
   (`COHORT_TOOLS_PER_DAY`) or per-hour call (`COHORT_CALLS_PER_HOUR`, default 300) threshold.
+- **Buyer origin:** while `BUYER_ORIGIN_SOURCES` loads (`src/buyer-origin.js`: a JSON array of at
+  most 20 `{label, hosts, userAgents}`, checked at boot, one log line with the count or the reason;
+  the labels and hosts live only in the variable), a usdc or credits sale keeps one label in the
+  ledger's `buyer_origin` column, from its Referer or Origin host or its User-Agent (first source
+  first), else `direct`; never a header. `/__operator/sales-by-origin.json` (`originOfSaleRow`)
+  counts outside sales per origin: `marketplace` and `aws` from the rail (`saleSourceOf`),
+  `connector` from the `via` path (`mcp`, `x402-mcp`), then the label, NULL read `unrecorded`;
+  those four words and `direct` are refused as configured labels (`scripts/test-buyer-origin.js`).
 - **Live view:** `services/live` deploys from this repository with every merge. The page reads
   one event stream and, with nothing on it after 8 s (a proxy holding it), polls `/api/poll`
   for the same numbered batches (`LIVE_POLL_KEEP_BATCHES`, default 300; a whole-hour answer at

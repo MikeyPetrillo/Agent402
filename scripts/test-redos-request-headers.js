@@ -147,6 +147,9 @@ const MORE_HEADERS = ["x-referrer-token", "x-referrer-buyer-agent-id", "prefer",
   const spendStatement = await import("../src/spend-statement.js");
   const upstreamKey = await import("../src/upstream-key.js");
   const linkIdentity = await import("../src/link-identity.js");
+  // Read on every paid sale's booking while BUYER_ORIGIN_SOURCES is loaded (unset on the boots below).
+  const buyerOrigin = await import("../src/buyer-origin.js");
+  const originSources = buyerOrigin.parseBuyerOriginSources(JSON.stringify([{ label: "redos-a", hosts: ["a.example.test", "aaaa.example.test"], userAgents: ["aaaa", "a/1.0"] }, { label: "redos-b", hosts: ["x.example.test"], userAgents: [",,,", "(x;"] }]));
   // Read on a 2025-era POST /mcp; the boots below always send an Accept that names SSE.
   const mcpHttp = await import("../src/mcp-http.js");
   // Read only with MCP_OAUTH=on and credits on sale (off on the boots below).
@@ -211,6 +214,7 @@ const MORE_HEADERS = ["x-referrer-token", "x-referrer-buyer-agent-id", "prefer",
     // Read only on a request that carries a buyer's key: the scheme it arrived over.
     "upstream-key arrivedInClear (x-forwarded-proto, forwarded, cf-visitor, x-forwarded-for)": (v) => upstreamKey.arrivedInClear({ headers: { "x-forwarded-proto": v, forwarded: v, "cf-visitor": v, "x-forwarded-for": v }, socket: { remoteAddress: "127.0.0.1" }, ip: "127.0.0.1" }, { hops: 1 }),
     "mcp-http lenientMcpAccept (accept)": (v) => mcpHttp.lenientMcpAccept(v),
+    "buyer-origin buyerOriginFor (referer, origin, user-agent)": (v) => [buyerOrigin.buyerOriginFor({ headers: { referer: v, origin: v, "user-agent": v } }, originSources), buyerOrigin.buyerOriginFor({ headers: { referer: `https://a.example.test/${v}`, origin: `https://${v}`, "user-agent": v } }, originSources)],
     "credits-key-intake canonicalCreditsAuthorization (authorization)": (v) => [creditsKeyIntake.canonicalCreditsAuthorization(v), creditsKeyIntake.canonicalCreditsAuthorization(`Bearer "a402_${v}`), creditsKeyIntake.canonicalCreditsAuthorization(`Bearer ${" ".repeat(200)}a402_${" ".repeat(200)}x`), creditsKeyIntake.creditsKeyFromText(` ${v} `)],
     "job-notify checkedEmail (x-agent402-notify-email)": (v) => jobNotify.checkedEmail(v),
     // The whole check an email request meets: true/"account", then the address against the proven one.
