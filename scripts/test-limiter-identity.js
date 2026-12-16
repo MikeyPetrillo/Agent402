@@ -93,6 +93,8 @@ const LIMITERS = {
   "metered-quote-paid-egress": { identity: "network", driven: "test-unpaid-quote-budget.js" }, "revenue-read": { identity: "network", driven: "here" },
   "receipt-verify": { identity: "network", driven: "here" }, "offer-verify": { identity: "network", driven: "here" }, "receipt-fetch": { identity: "network", driven: "here" }, "refund-lookup": { identity: "network", driven: "here" },
   "spend-statement": { identity: "network", driven: "here" },
+  // per proven account across replicas (src/identity-read-limit.js): a wallet a proof or session proved, a credits key the store recognized
+  "idr:spend-statement-account": { identity: "buyer", driven: "test-spend-statement-limits.js" },
   "payee-screen": { identity: "network", driven: "here" }, // the free payee screen (createRateLimiter on clientIp)
   "onramp-session": { identity: "network", driven: "here" }, // the Onramp link route (createRateLimiter on clientIp, folded through limiterKey: an IPv6 /64 is one client)
   "onramp-challenge": { identity: "network", driven: "here" }, // the Onramp link route's unsigned requests (its challenges), on clientIp like onramp-session
@@ -141,6 +143,7 @@ const IDENTITIES = new Set(["network", "wide", "mailbox", "pair", "buyer", "serv
     for (const m of s.matchAll(/(?:const|let)\s+(\w+)\s*=\s*create(?:Rate)?Limiter\(\s*["']([^"']+)["']/g)) { note(m[2], f); (varsByFile.get(f) || varsByFile.set(f, []).get(f)).push({ v: m[1], name: m[2] }); }
     for (const m of s.matchAll(/\bcreate(?:Rate)?Limiter\(\s*["']([^"']+)["']/g)) note(m[1], f);
     for (const m of s.matchAll(/createRegistrationLimiter\(\{\s*name:\s*["']([^"']+)["']/g)) note(`reg:${m[1]}`, f);
+    for (const m of s.matchAll(/\bcreateIdentityReadLimit\(\s*["']([^"']+)["']/g)) note(`idr:${m[1]}`, f);
     if (f.endsWith(join("src", "mcp-oauth.js"))) for (const m of s.matchAll(/\b(?:over|add|charge)\(\s*"([a-z0-9-]+)"/g)) note(`mcpo:${m[1]}`, f);
     if (f.endsWith(join("src", "credits-account.js"))) for (const m of s.matchAll(/\bspend\(\s*"([a-z0-9-]+)"/g)) note(`acct:${m[1]}`, f);
     if (/\bcreatePowChallengeLimit\(/.test(s) && !f.endsWith(join("src", "pow-challenge-limit.js"))) note("pow-challenge", f);
