@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Every offline suite of the CI lanes, run as if today were later.
 //
-//   node scripts/date-rot-sweep.js [--shift 40] [--concurrency 3] [--shard 1/4] [--only <regex>] [--json out.json]
+//   node scripts/date-rot-sweep.js [--shift 40|year-start] [--concurrency 3] [--shard 1/4] [--only <regex>] [--json out.json]
 //
 // Each suite runs `--shift` days ahead under scripts/lib/clock-shift-preload.js
 // (scripts/lib/date-rot.js says how); a suite that fails shifted runs again
@@ -24,11 +24,13 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { load } from "js-yaml";
-import { TODAY, OTHER_CLOCK, laneCommands, runSuite } from "./lib/date-rot.js";
+import { TODAY, OTHER_CLOCK, laneCommands, runSuite, daysToYearStart } from "./lib/date-rot.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
-const SHIFT = Number(arg("--shift", "40"));
+// A number of days, or "year-start": 3 January next (scripts/lib/date-rot.js).
+const SHIFT_ARG = arg("--shift", "40");
+const SHIFT = SHIFT_ARG === "year-start" ? daysToYearStart() : Number(SHIFT_ARG);
 const CONCURRENCY = Math.max(1, Number(arg("--concurrency", "3")) || 3);
 const [shardK, shardN] = String(arg("--shard", "1/1")).split("/").map(Number);
 const ONLY = arg("--only", null);

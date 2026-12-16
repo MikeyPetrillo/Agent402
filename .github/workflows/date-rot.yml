@@ -1,16 +1,17 @@
-# Date rot, weekly: every offline suite of the CI lanes run as if today were
-# 40 days later, and again 400 days later (scripts/date-rot-sweep.js, through
-# scripts/lib/clock-shift-preload.js). A suite that passes today and fails
-# shifted compares a fixed date with the real clock, and would turn the push
-# run red on its own some day with no change; this finds it first. A suite
-# that fails unshifted too is listed in the log and not judged here (the push
-# run owns it). The push run itself shifts a named set and every suite a
-# change adds a literal date to (scripts/test-date-rot.js).
+# Date rot, weekly: every suite of the CI lanes that needs no shared store,
+# run as if today were 40 days later, 400 days later and 3 January next
+# (scripts/date-rot-sweep.js, through scripts/lib/clock-shift-preload.js). A
+# suite that passes today and fails shifted (twice) compares a fixed date with
+# the real clock, and would turn the push run red on its own some day with no
+# change; this finds it first. A suite that fails unshifted too is listed in
+# the log and not judged here (the push run owns it). The push run itself
+# shifts a named set and every suite a change adds a literal date to
+# (scripts/test-date-rot.js).
 #
 # Schedule and dispatch only, never on a push. No secrets at any scope: the
-# suites run keyless and offline, so a suite that needs a key fails both ways
-# and is not judged. Spends nothing. A finding opens (or updates) ONE issue
-# with the fixed text; the next clean run closes it.
+# suites run keyless, so a suite that needs a key, a store or a browser fails
+# both ways and is not judged. Spends nothing. A finding opens (or updates)
+# ONE issue with the fixed text; the next clean run closes it.
 name: Date rot (weekly)
 
 on:
@@ -42,7 +43,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shift: [40, 400]
+        shift: ["40", "400", "year-start"]
         shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -64,7 +65,7 @@ jobs:
         env:
           UPSTREAM_COSTS_JSON: ""
         run: npm ci
-      - name: Sweep (shifted ${{ matrix.shift }} days, shard ${{ matrix.shard }} of 2)
+      - name: Sweep (shift ${{ matrix.shift }}, shard ${{ matrix.shard }} of 2)
         # The cell fails on date rot (exit 1); the page job reads the matrix's
         # one result, so any cell's finding, or a cell that could not run, pages.
         env:

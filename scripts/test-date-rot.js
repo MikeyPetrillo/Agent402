@@ -13,11 +13,12 @@
 // the clock; a product that reads Date.now() where it should take the
 // caller's time takes a `now` parameter.
 //
-// This suite runs suites as if today were 40, and then 400, days later,
-// through scripts/lib/clock-shift-preload.js (Date.now(), `new Date()` and
-// `Date()` move; a Date built from a value, performance.now() and timers do
-// not), loaded with NODE_OPTIONS=--require so a booted server, a child script
-// and a worker thread read the same shifted clock as the suite:
+// This suite runs suites as if today were 40 days later, 400 days later and
+// 3 January next, through scripts/lib/clock-shift-preload.js (Date.now(),
+// `new Date()`, `Date()` and performance.timeOrigin move; a Date built from a
+// value, performance.now() and timers do not), loaded with
+// NODE_OPTIONS=--require so a booted server, a child script and a worker
+// thread read the same shifted clock as the suite:
 //   1. the preload moves what it names, and only that, in the suite, its
 //      children and its workers;
 //   2. a control suite that compares a fixed date with the clock passes
@@ -26,7 +27,7 @@
 //   3. RUNS (suites that once rotted), plus every lane suite whose lines
 //      this branch adds or changes with a literal ISO date against the merge
 //      base with main (a new suite's every line is added), pass 40 and 400
-//      days ahead. A shifted failure is run again unshifted and named "date
+//      days ahead and on 3 January next. A shifted failure is run again unshifted and named "date
 //      rot" when only the shifted run fails;
 //   4. TODAY: suites that read today on purpose (a committed date compared
 //      with the calendar), and OTHER_CLOCK: suites whose clock crosses into a
@@ -42,7 +43,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { TODAY, OTHER_CLOCK, RUNS, PRELOAD, DATED_RE, shiftedEnv, runSuite, laneSuites } from "./lib/date-rot.js";
+import { TODAY, OTHER_CLOCK, RUNS, PRELOAD, DATED_RE, shiftedEnv, runSuite, laneSuites, daysToYearStart } from "./lib/date-rot.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SHIFT_DAYS = 40;
@@ -96,6 +97,12 @@ process.stdout.write(JSON.stringify({ ...read(), worker, child, own, zero }));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
+// ---- the year-start shift lands on 3 January --------------------------------------
+{
+  const at = (iso) => new Date(Date.parse(iso) + daysToYearStart(Date.parse(iso)) * DAY_MS).toISOString().slice(0, 10);
+  ok(at("2026-12-16T13:00:00Z") === "2027-01-03" && at("2027-06-01T00:00:00Z") === "2028-01-03" && at("2027-01-03T23:00:00Z") === "2028-01-03" && at("2027-01-02T00:00:00Z") === "2028-01-03", "the year-start shift lands on 3 January of the next year from any day");
+}
+
 // ---- 3. the lists ----------------------------------------------------------------
 const inLanes = laneSuites();
 for (const r of RUNS) {
@@ -146,11 +153,13 @@ const isDated = (file) => { try { return DATED_RE.test(readFileSync(join(ROOT, f
 const all = process.env.DATE_ROT_ALL === "1";
 const targets = new Map(RUNS.map((r) => [r.file, r.why]));
 for (const f of (all ? [...inLanes].filter(isDated) : changedDated())) if (!TODAY[f] && !OTHER_CLOCK[f] && !targets.has(f)) targets.set(f, all ? "a dated suite" : `adds a literal date against ${base.slice(0, 9)}`);
-console.log(`# ${targets.size} suites shifted +${SHIFT_DAYS} and +400 days (${RUNS.length} named, ${targets.size - RUNS.length} ${all ? "dated" : "changed and dated"}; base ${base ? base.slice(0, 9) : "none"})`);
+// Each suite runs 40 days ahead (the next month or two), 400 days ahead (a
+// fixture's year, a fiscal year, a yearly window) and on 3 January next (the
+// year's first days, where a window counted back from today needs two earlier
+// years). Each run is one job.
+const AHEAD = [...new Set([SHIFT_DAYS, 400, daysToYearStart()])];
+console.log(`# ${targets.size} suites shifted ${AHEAD.map((d) => `+${d}`).join(", ")} days (${RUNS.length} named, ${targets.size - RUNS.length} ${all ? "dated" : "changed and dated"}; base ${base ? base.slice(0, 9) : "none"})`);
 
-// Each suite runs 40 days ahead (the next month or two) and 400 days ahead
-// (a fixture's year, a fiscal year, a yearly window). Each run is one job.
-const AHEAD = [SHIFT_DAYS, 400];
 const CONCURRENCY = Math.max(1, Number(process.env.DATE_ROT_CONCURRENCY) || 3);
 const queue = [...targets].flatMap(([file, why]) => AHEAD.map((days) => ({ file, why, days })));
 const results = [];

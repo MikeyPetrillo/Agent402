@@ -44,6 +44,14 @@ export const OTHER_CLOCK = {
   "scripts/test-job-result-ceiling.js": "sets a state file's mtime a minute before Date.now() and compares it with a record file the filesystem stamped on the real clock",
 };
 
+/** Whole days from `now` to 3 January of the next year: the year's first
+ *  days, where a window counted back from today reaches into two earlier
+ *  years and a fixture built on this year's dates has none yet. */
+export function daysToYearStart(now = Date.now()) {
+  const d = new Date(now);
+  return Math.ceil((Date.UTC(d.getUTCFullYear() + 1, 0, 3) - now) / 86_400_000);
+}
+
 /** The environment of a suite run `days` days ahead (0: the real clock, no preload). */
 export function shiftedEnv(env, days) {
   // An explicit "0" (never an absent key), so a shifted parent's preload,
