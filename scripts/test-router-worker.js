@@ -14,7 +14,10 @@
 //   (c) a crashed worker falls back to this thread and is replaced;
 //   (d) a query past its deadline fails clearly and the worker is recycled;
 //   (e) an index change (set, replace, delete, Bazaar quality) reaches the
-//       worker before the next query.
+//       worker before the next query;
+//   (f) with no worker, a burst over the index's backlog takes turns: the
+//       backlog is scanned a few times, not once per query, and the in-thread
+//       boot answers its burst in turn (the rest the honest busy 503).
 // Offline: the server boots warm-started from the fixture with the crawler's
 // first cycle deferred, so nothing leaves the machine.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
@@ -32,7 +35,7 @@ import { waitUntil } from "./lib/wait-until.js";
 
 const xi = await import("../src/x402-index.js");
 const pool = await import("../src/router-pool.js");
-const { routeQuery, routeQueryAsync, _cacheForTests, _setBazaarQualityForTest, warmRouteIndex, _routeIndexSettledForTest } = xi;
+const { routeQuery, routeQueryAsync, routeQueryAsyncInThread, _routeCandidateYieldsForTest, _routeIndexStatsForTest, _cacheForTests, _setBazaarQualityForTest, warmRouteIndex, _routeIndexSettledForTest } = xi;
 const { startRouterPool, stopRouterPool, routerPoolStatus, routerPoolLoaded, _routerPoolForTest: hooks } = pool;
 
 let n = 0;
@@ -212,6 +215,28 @@ const BURST = 20;
 const HOT = ["price", "token", "wallet", "data", "api", "list", "fetch", "get", "chain", "base", "usdc", "balance", "transaction", "block", "quote", "rate", "search", "web", "json", "convert"];
 const burstQueries = Array.from({ length: BURST }, (_, k) => `get the ${HOT[k % HOT.length]} of a ${HOT[(k + 3) % HOT.length]} and the ${HOT[(k + 7) % HOT.length]} for a ${HOT[(k + 11) % HOT.length]} on ${HOT[(k + 13) % HOT.length]} ${k}`);
 
+// ------------------------------------------------------------- (f) a burst over a backlog, in this thread
+// Entries the index does not hold yet are scanned whole by each query that
+// reads them. A burst of 20 did that scan side by side (19 times the backlog's
+// rows between them) and every query ended together, past the discovery
+// deadline on a boot (0 of 20 answered). They now take turns in arrival order
+// (src/x402-index.js backlogTurn): each takes its view when the one before
+// ends, with the drain further on, so the rows tested stay a few times the
+// backlog and the first query answers first. Counts and a ratio, so a slow
+// runner moves neither.
+{
+  const { totalRemoteTools: backlogRows } = buildRoutePerfFixture({ cache, sellers: 1000, toolsTarget: 33000 });
+  const pending = _routeIndexStatsForTest().pending;
+  const y0 = _routeCandidateYieldsForTest();
+  const t0b = performance.now();
+  const ends = await Promise.all(burstQueries.map((q) => routeQueryAsyncInThread({ query: q, top: 25, include: "external", ...ctx }).then((r) => ({ ms: performance.now() - t0b, rows: r.results.length }))));
+  const tested = (_routeCandidateYieldsForTest() - y0) * 16; // a yield every 16 rows tested (ROUTE_CANDIDATE_YIELD_MASK)
+  const first = Math.min(...ends.map((e) => e.ms)), last = Math.max(...ends.map((e) => e.ms));
+  ok(pending >= 900 && ends.every((e) => e.rows > 0), `a burst over a backlog of ${pending} entries answers every query with rows`);
+  ok(tested <= 8 * backlogRows, `the burst tested ${tested} unindexed rows, ${(tested / backlogRows).toFixed(1)} times the backlog's ${backlogRows} (at most 8)`);
+  ok(first <= 0.6 * last, `the first query of the burst answers first (${Math.round(first)} ms, the last ${Math.round(last)} ms)`);
+}
+
 async function bootAndBurst(routerWorkers) {
   let srv = null;
   const log = () => (srv?.log() || "").split("\n").filter((l) => l.trim()).map((l) => l.slice(0, 300));
@@ -257,8 +282,10 @@ async function bootAndBurst(routerWorkers) {
     const after = await op();
     const answered = results.filter((r) => r.status === 200 && Array.isArray(r.body?.results) && r.body.results.length > 0).length;
     const missed = results.filter((r) => !(r.status === 200 && Array.isArray(r.body?.results) && r.body.results.length > 0)).map((r) => `${r.status}${r.body?.error ? ` ${String(r.body.error).slice(0, 60)}` : r.error ? ` ${r.error.slice(0, 60)}` : ""}`);
+    // A query that is not answered is told so honestly: the busy 503 with its Retry-After.
+    const dishonest = results.filter((r) => !(r.status === 200 && Array.isArray(r.body?.results) && r.body.results.length > 0) && !(r.status === 503 && /busy/.test(String(r.body?.error)) && Number(r.body?.retryAfterSeconds) > 0)).map((r) => `${r.status} ${String(r.body?.error || r.error || "").slice(0, 60)}`);
     const stallLines = log().filter((l) => l.includes("[loop-lag]")).length;
-    return { answered, missed, burstMs, healthN: health.length, p50: Math.round(pct(health, 0.5)), p95: Math.round(pct(health, 0.95)), max: Math.round(maxOf(health)), worstMs: after.loop.worstMs, stalls: after.loop.stalls, stallLines, routerPool: after.routerPool, lastMinute: after.loop.lastMinute };
+    return { answered, missed, dishonest, burstMs, healthN: health.length, p50: Math.round(pct(health, 0.5)), p95: Math.round(pct(health, 0.95)), max: Math.round(maxOf(health)), worstMs: after.loop.worstMs, stalls: after.loop.stalls, stallLines, routerPool: after.routerPool, lastMinute: after.loop.lastMinute };
   } finally {
     srv?.child.kill("SIGKILL");
   }
@@ -266,6 +293,11 @@ async function bootAndBurst(routerWorkers) {
 
 const inThread = await bootAndBurst(0);
 console.log(`# in-thread (ROUTER_WORKERS=0): burst of ${BURST} answered ${inThread.answered} in ${inThread.burstMs} ms; /health n=${inThread.healthN} p50=${inThread.p50}ms p95=${inThread.p95}ms max=${inThread.max}ms; main-loop worst hold ${inThread.worstMs} ms, stalls>=250ms ${inThread.stalls}`);
+// The burst lands while the warm start's backlog is still being indexed. In
+// arrival order (backlogTurn), the queries answer one after another; one the
+// discovery deadline reaches is the honest busy 503. With no turns, every query
+// scanned the whole backlog side by side and none answered (0/20 at 2.28.5).
+ok(inThread.answered >= 1 && inThread.dishonest.length === 0, `the in-thread boot answers the burst in turn (${inThread.answered}/${BURST} with rows; the rest the busy 503${inThread.dishonest.length ? `; not honest: ${inThread.dishonest.join("; ")}` : ""})`);
 const worker = await bootAndBurst(1);
 console.log(`# worker (ROUTER_WORKERS=1): burst of ${BURST} answered ${worker.answered} in ${worker.burstMs} ms; /health n=${worker.healthN} p50=${worker.p50}ms p95=${worker.p95}ms max=${worker.max}ms; main-loop worst hold ${worker.worstMs} ms, stalls>=250ms ${worker.stalls}; pool ${JSON.stringify(worker.routerPool)}`);
 ok(worker.answered === BURST, `every query of the burst answered 200 with rows on the worker boot (${worker.answered}/${BURST}${worker.missed.length ? `; missed: ${worker.missed.join("; ")}` : ""})`);

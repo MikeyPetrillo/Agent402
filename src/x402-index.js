@@ -15104,7 +15104,9 @@ function computeToolStatics(t) {
     // this same module) can hand it to route-execute. The rule is about what
     // the router buys from other sellers: this host's own catalog tools, which
     // it serves under its own upstream terms, are never excluded by it.
-    excluded: t.seller !== LOCAL_SELLER && excludedCategoryKept(t) !== null,
+    // Left for its first reader (staticsExcluded) where the injection verdict
+    // is: only a row that scores asks it.
+    excluded: t.seller === LOCAL_SELLER ? false : inlineIndexing > 0 ? undefined : excludedCategoryKept(t) !== null,
     // A listed route whose text, joined to its seller, is a URL on another
     // host or outside a path seller's prefix ("@other.host/x",
     // ".other.host/x"), or no URL at all: the row is never ranked, so
@@ -15488,6 +15490,10 @@ function postEntryRowsUntil(origin, v, pool, from, until, rec) {
     const h = t[TOOL_HOME];
     if (h && h.gen === gen && h.v === v) continue; // posted for this entry already
     const st = toolStatics(t, origin);
+    // The background drain reads the verdicts a query's scan left for later
+    // (toolStaticsVerdictLater), its pool's kept verdict first, so a row it
+    // indexes is scored with nothing left to read.
+    if (inlineIndexing === 0 && !st.broken) { staticsInjected(st, t); staticsExcluded(st, t); }
     rec.n++; routeIdx.indexedTools++;
     if (rec.dead) routeIdx.staleTools++;
     if (st.broken) { rec.broken++; brokenToolsSkipped++; continue; } // its statics threw: never posted, never scored
@@ -15695,6 +15701,20 @@ let inlineIndexing = 0;
 function staticsInjected(st, t) {
   if (st.injected === undefined) st.injected = rowReadsAsInstruction(t);
   return st.injected;
+}
+/** toolStatics, with the injection verdict left for its first reader where an
+ *  inline build would leave it (INLINE_DEFERS_VERDICTS). Synchronous: the count
+ *  is never held across a query's yield. */
+/** A row's excluded-category verdict from its statics, read now when it was
+ *  left for its first reader. */
+function staticsExcluded(st, t) {
+  if (st.excluded === undefined) st.excluded = excludedCategoryKept(t) !== null;
+  return st.excluded;
+}
+function toolStaticsVerdictLater(t, origin) {
+  if (!INLINE_DEFERS_VERDICTS) return toolStatics(t, origin);
+  inlineIndexing++;
+  try { return toolStatics(t, origin); } finally { inlineIndexing--; }
 }
 function routeIndexSync(opts) {
   if (!INLINE_DEFERS_VERDICTS) return routeIndexSyncOnce(opts);
@@ -16004,6 +16024,36 @@ export async function routeQueryAsyncInThread(args, { sliceMs = 8, onBusy = null
   // Our own rows' statics are being read at boot (warmLocalRouteStatics): wait
   // for that pass, off this query's slices, rather than read them here.
   if (localStaticsWarm && args?.include !== "external") await localStaticsWarm;
+  // While the index has a backlog, the queries that would scan it take turns
+  // (backlogTurn), so the work is not done once per query at the same time. A
+  // call whose scored memo already holds its ranking (the /api/route
+  // shortlist after its page) scans nothing and goes straight on.
+  const scans = args?.include !== "local" && !(args?.scoredMemo && args.scoredMemo.key !== undefined);
+  const release = scans && routeIndexHasBacklog() ? await backlogTurn() : null;
+  try { return await routeQueryInThreadRun(args, sliceMs, onBusy); }
+  finally { release?.(); }
+}
+// Unindexed entries (a boot's warm start, a peer pull) are scanned whole by
+// every query that reads them (routeIndexUnindexedLive), each from its own view
+// of the cache. A burst of such queries at once did that scan once per query
+// side by side, so every query of the burst ended together, after all of them
+// had scanned (20 queries: 16 s at boot on the production-sized fixture, past
+// the discovery deadline, so none answered). Now they take turns in arrival
+// order: each starts once the one before it ends, with its view taken then,
+// when the drain has indexed more of the backlog, and a turn that finds no
+// backlog left is handed on at once. The first query answers first; only a
+// queue longer than the deadline answers its tail busy.
+let backlogTail = Promise.resolve();
+function routeIndexHasBacklog() { return Boolean(routeIdx.partial) || routeIdx.pending.size > 0; }
+async function backlogTurn() {
+  const before = backlogTail;
+  let release;
+  backlogTail = new Promise((r) => { release = r; });
+  await before;
+  if (!routeIndexHasBacklog()) { release(); return null; }
+  return release;
+}
+async function routeQueryInThreadRun(args, sliceMs, onBusy) {
   // In this thread a backlog is scanned, never indexed inline (see routeIndexSync).
   const steps = routeQuerySteps({ ...args, drainBacklog: false });
   // A slice ends at sliceMs or at the shared background turn's bound,
@@ -16240,7 +16290,7 @@ function* routeQueryStepsRun({ query, top, include, networkFilter, strictNetwork
     // routing decision learns nothing from silence; "matched on description
     // only" tells them to fix their slug, and it makes the neutrality claim
     // checkable by anyone instead of merely stated (asked for in #645).
-    if (score > 0 && st.excluded) { categoryExcluded++; return; }
+    if (score > 0 && staticsExcluded(st, t)) { categoryExcluded++; return; }
     if (score > 0) {
       const isLocal = t.seller === LOCAL_SELLER;
       scored.push([score, t, { slug: mSlug, name: mName, text: mText }, st.priceRank, isLocal, isLocal ? selfQuality : payersOf(t.seller), isLocal ? selfCurated : curatedOf(t.seller)]);
@@ -16326,9 +16376,27 @@ function* routeQueryStepsRun({ query, top, include, networkFilter, strictNetwork
     // exactly as it will once indexed.
     const selectedBy = [];
     for (let k = 0; k < nTerms; k++) if (selecting[k]) selectedBy.push(shortTerm[k] ? ((tok) => tok === terms[k]) : ((tok) => tok.includes(terms[k])));
+    // A row read here is a candidate or not by its text alone: its injection
+    // verdict is left for scoreRow (staticsInjected), so only a candidate pays
+    // the screen. Read here for every row of the backlog, the screen was most
+    // of a cold query's time (8 s on the production-sized fixture at boot), and
+    // a burst of them took turns past the discovery deadline
+    // (scripts/test-router-worker.js, the in-thread boot).
+    // Every token is a piece of the row's text, so a selecting term that is
+    // in neither the text nor a name token selects none of its tokens: such a
+    // row is not a candidate, and only a row holding a term is split.
+    const selectingTerms = terms.filter((_, k) => selecting[k]);
+    const mayHold = (st) => {
+      for (const term of selectingTerms) {
+        if (st.hay.includes(term)) return true;
+        for (const nt of st.nameToks) for (const tok of nt) if (tok.includes(term)) return true;
+      }
+      return false;
+    };
     const isCandidate = (t, origin) => {
-      const st = toolStatics(t, origin);
+      const st = toolStaticsVerdictLater(t, origin);
       if (st.broken) { brokenToolsSkipped++; return false; }
+      if (!mayHold(st)) return false;
       const toks = new Set(splitTokens(st.hay));
       for (const nt of st.nameToks) for (const tok of nt) toks.add(tok);
       for (const tok of toks) for (const sel of selectedBy) if (sel(tok)) return true;
