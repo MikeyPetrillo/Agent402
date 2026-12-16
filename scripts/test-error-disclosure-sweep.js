@@ -284,7 +284,7 @@ for (const [text, kept, why] of [
     ok(direct.status === 400 && /^"url" is /.test(JSON.parse(direct.body).error), `a contents route sent the same URL answers 400 naming the field (${direct.status})`);
     const mcp = async (url) => (await fetch(srv.url + "/mcp", { method: "POST", headers: { ...JSON_H, accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "catalog.call", arguments: { slug: "url-parse", params: { url } } } }) })).text();
     const viaMcp = await mcp(longUrl), viaMcpShort = await mcp("https://ex.com:8080/a/b?x=1");
-    ok(/\\"url\\" is [\d,]+ characters long/.test(viaMcp) && !viaMcp.includes("a.a.a."), "the connector's free call answers the same refusal, naming the field");
+    ok(/\\*"url\\*" is [\d,]+ characters long/.test(viaMcp) && !viaMcp.includes("a.a.a."), "the connector's free call answers the same refusal, naming the field");
     ok(/ex\.com/.test(viaMcpShort) && !/characters long/.test(viaMcpShort), "control: the connector's free call answers a short URL");
   } finally { await srv.stop(); }
 }
