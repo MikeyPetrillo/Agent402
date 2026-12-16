@@ -34,14 +34,16 @@ export const TODAY = {
   "scripts/test-dated-rows.js": "grades every dated row the code carries (data that runs out, a renewal) against the real calendar and fails 30 days before published data ends: failing with the calendar is its purpose",
 };
 
-// Suites whose clock crosses into a clock outside node (a shell script's
-// `date`, git's commit time, a file's mtime), which the preload cannot move:
-// shifted, the two sides read different days, a difference no real run has.
-// Never run shifted; each names the crossing.
-export const OTHER_CLOCK = {
+// Suites the preload cannot shift faithfully, each with its reason; never
+// run shifted. Their clock crosses into one outside node (a shell script's
+// `date`, git's commit time, a file's mtime), which the preload cannot move,
+// so shifted the two sides read different days, a difference no real run
+// has; or they check a child's exact environment, which the shift extends.
+export const UNSHIFTABLE = {
   "scripts/test-status-word-pagers.js": "writes a saved streak stamped from Date.now() and runs the heartbeat's shell steps, which read `date +%s`",
   "scripts/test-tweet-queue.js": "judges a lock file fresh by Date.now() less the file's mtime, which the filesystem stamps on the real clock",
   "scripts/test-job-result-ceiling.js": "sets a state file's mtime a minute before Date.now() and compares it with a record file the filesystem stamped on the real clock",
+  "scripts/test-image.js": "checks that the image decoder child sees only an allowlisted environment, which the shift extends with CLOCK_SHIFT_DAYS and NODE_OPTIONS",
 };
 
 /** Whole days from `now` to 3 January of the next year: the year's first

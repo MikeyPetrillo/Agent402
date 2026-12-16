@@ -30,10 +30,10 @@
 //      days ahead and on 3 January next. A shifted failure is run again unshifted and named "date
 //      rot" when only the shifted run fails;
 //   4. TODAY: suites that read today on purpose (a committed date compared
-//      with the calendar), and OTHER_CLOCK: suites whose clock crosses into a
-//      shell, git or a file's mtime, which the preload cannot move; each with its reason,
-//      never run shifted, and an entry whose file is gone fails, so the lists
-//      only shrink.
+//      with the calendar), and UNSHIFTABLE: suites the preload cannot shift
+//      faithfully (a clock outside node, a child's exact environment); each
+//      with its reason, never run shifted, and an entry whose file is gone
+//      fails, so the lists only shrink.
 //
 // The full sweep (every offline suite of the CI lanes under +3, +40 and +400
 // days) is scripts/date-rot-sweep.js, run weekly by date-rot.yml.
@@ -43,7 +43,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { TODAY, OTHER_CLOCK, RUNS, PRELOAD, DATED_RE, shiftedEnv, runSuite, laneSuites, daysToYearStart } from "./lib/date-rot.js";
+import { TODAY, UNSHIFTABLE, RUNS, PRELOAD, DATED_RE, shiftedEnv, runSuite, laneSuites, daysToYearStart } from "./lib/date-rot.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SHIFT_DAYS = 40;
@@ -110,7 +110,7 @@ for (const r of RUNS) {
   ok(inLanes.has(r.file), `RUNS: ${r.file} runs unshifted in a CI lane too`);
   ok(typeof r.why === "string" && r.why.length > 10, `RUNS: ${r.file} says why it is here`);
 }
-for (const [name, list] of [["TODAY", TODAY], ["OTHER_CLOCK", OTHER_CLOCK]]) {
+for (const [name, list] of [["TODAY", TODAY], ["UNSHIFTABLE", UNSHIFTABLE]]) {
   for (const [file, why] of Object.entries(list)) {
     ok(existsSync(join(ROOT, file)), `${name}: ${file} exists (the list only shrinks)`);
     ok(why.length > 20, `${name}: ${file} names its reason`);
@@ -152,7 +152,7 @@ function changedDated() {
 const isDated = (file) => { try { return DATED_RE.test(readFileSync(join(ROOT, file), "utf8")); } catch { return false; } };
 const all = process.env.DATE_ROT_ALL === "1";
 const targets = new Map(RUNS.map((r) => [r.file, r.why]));
-for (const f of (all ? [...inLanes].filter(isDated) : changedDated())) if (!TODAY[f] && !OTHER_CLOCK[f] && !targets.has(f)) targets.set(f, all ? "a dated suite" : `adds a literal date against ${base.slice(0, 9)}`);
+for (const f of (all ? [...inLanes].filter(isDated) : changedDated())) if (!TODAY[f] && !UNSHIFTABLE[f] && !targets.has(f)) targets.set(f, all ? "a dated suite" : `adds a literal date against ${base.slice(0, 9)}`);
 // Each suite runs 40 days ahead (the next month or two), 400 days ahead (a
 // fixture's year, a fiscal year, a yearly window) and on 3 January next (the
 // year's first days, where a window counted back from today needs two earlier

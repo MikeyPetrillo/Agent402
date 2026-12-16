@@ -1,22 +1,24 @@
 #!/usr/bin/env node
-// Every offline suite of the CI lanes, run as if today were later.
+// Every suite of the CI lanes that needs no shared store, run as if today
+// were later.
 //
 //   node scripts/date-rot-sweep.js [--shift 40|year-start] [--concurrency 3] [--shard 1/4] [--only <regex>] [--json out.json]
 //
 // Each suite runs `--shift` days ahead under scripts/lib/clock-shift-preload.js
 // (scripts/lib/date-rot.js says how); a suite that fails shifted runs again
 // unshifted, and, when that passes, shifted once more. One that passes today
-// and fails both shifted runs is date rot, and the sweep exits 1 naming it; one that fails both ways is listed and left to the
-// push run that owns it (here it may lack a key, a store or a browser).
+// and fails both shifted runs is date rot, and the sweep exits 1 naming it;
+// one that fails unshifted too is listed and left to the push run that owns
+// it (here it may lack a key, a store or a browser).
 //
 // Left out: the paid lanes (test-paid, test-paid2: their suites boot paid
 // servers against each other and are timed for their own runner), any step
-// whose env names a shared store (REDIS_URL, STATE_DATABASE_URL), and any
-// line that is not a plain `node <script>` (a container image, a booted target,
-// the corpus), the suites in OTHER_CLOCK (their clock crosses into a shell or
-// git, which the preload cannot move), and scripts/test-date-rot.js (the harness, which sets each
-// run's clock itself). Suites named in TODAY (scripts/lib/date-rot.js) read today on
-// purpose and are never run shifted.
+// whose env names a shared store (REDIS_URL, STATE_DATABASE_URL), any line
+// that is not a plain `node <script>` (a container image, a booted target,
+// the corpus), the suites in TODAY (they read today on purpose) and
+// UNSHIFTABLE (the preload cannot shift them faithfully: a clock outside node,
+// a child's exact environment), both in scripts/lib/date-rot.js, and
+// scripts/test-date-rot.js (the harness, which sets each run's clock itself).
 //
 // scripts/test-date-rot.js runs a named set the same way on every push; this
 // is the weekly whole (.github/workflows/date-rot.yml).
@@ -24,7 +26,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { load } from "js-yaml";
-import { TODAY, OTHER_CLOCK, laneCommands, runSuite, daysToYearStart } from "./lib/date-rot.js";
+import { TODAY, UNSHIFTABLE, laneCommands, runSuite, daysToYearStart } from "./lib/date-rot.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
@@ -70,7 +72,7 @@ for (const { lane, step, cmd } of laneCommands()) {
   // `node <script> [args]`, optionally after `env K=V ...`.
   const m = /^(?:env((?: [A-Z][A-Z0-9_]*=\S*)+) )?node (scripts\/[\w./-]+\.m?js|[\w-]+\/[\w./-]+\.m?js)((?: [^\s;&|<>`$()]+)*)$/.exec(cmd);
   if (!m || /test-corpus\.js$/.test(m[2])) continue;
-  if (TODAY[m[2]] || OTHER_CLOCK[m[2]] || HARNESS.has(m[2])) continue;
+  if (TODAY[m[2]] || UNSHIFTABLE[m[2]] || HARNESS.has(m[2])) continue;
   const key = `${lane}#${step} ${cmd}`;
   if (seen.has(cmd) || (ONLY && !new RegExp(ONLY).test(key))) continue;
   seen.add(cmd);
