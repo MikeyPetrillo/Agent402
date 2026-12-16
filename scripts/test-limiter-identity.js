@@ -93,7 +93,11 @@ const LIMITERS = {
   "metered-quote-paid-egress": { identity: "network", driven: "test-unpaid-quote-budget.js" }, "revenue-read": { identity: "network", driven: "here" },
   "receipt-verify": { identity: "network", driven: "here" }, "offer-verify": { identity: "network", driven: "here" }, "receipt-fetch": { identity: "network", driven: "here" }, "refund-lookup": { identity: "network", driven: "here" },
   "spend-statement": { identity: "network", driven: "here" },
-  "payee-screen": { identity: "network", driven: "here" }, // the free payee screen (createRateLimiter on clientIp)
+  "payee-screen": { identity: "network", driven: "here" },
+  // a signed payment the facilitator refused, keyed on its payer wallet (src/refused-credential-gate.js)
+  "refused-payment-payer": { identity: "buyer", driven: "test-refused-credential-throttle.js" },
+  // wrong probe-shaped values compared from an address whose operator budget is spent (server.js probeTokenMatches)
+  "status-probe-guess": { identity: "network", driven: "test-status-probe-pow.js" }, // the free payee screen (createRateLimiter on clientIp)
   "onramp-session": { identity: "network", driven: "here" }, // the Onramp link route (createRateLimiter on clientIp, folded through limiterKey: an IPv6 /64 is one client)
   "onramp-challenge": { identity: "network", driven: "here" }, // the Onramp link route's unsigned requests (its challenges), on clientIp like onramp-session
   "reputation-owner": { identity: "network", driven: "here" },

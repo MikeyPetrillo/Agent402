@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1349 variables in 133 groups.
+1350 variables in 133 groups.
 
 ## Contents
 
@@ -1039,6 +1039,7 @@ holds it.
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
 | `PAYMENT_GUIDE_402` | First-contact 402 payment guide block; on unless set to off. |  | `src/changelog.js`, `src/server.js` |
+| `PAYMENT_LOCAL_SIGNATURE_CHECK` | Set to off to stop the refused-credential gate recovering an x402 EVM payment's signature before any facilitator call; such a payment is then read as unchecked (src/refused-credential-gate.js). |  | `src/refused-credential-gate.js` |
 | `PAYMENT_NETWORKS` | Comma list of networks offered in each 402; the primary NETWORK is always first. |  | `src/mpp-shim.js`, `src/payments.js` |
 | `PAYMENT_REFUSALS_FILE` | Payment refusal record file path when the server runs without a state database. |  | `src/payment-refusals.js` |
 | `PAYMENT_REQUIRED_BODY` | Payment required body. |  | `src/payment-required-compact.js`, `src/server.js` |

@@ -117,6 +117,7 @@ import { allowanceOf } from "./allowance-state.js";
 import { newStripeClient } from "./stripe-api-version.js";
 import { REPORT_TIERS } from "./report-tiers.js";
 import { verifyHintMiddleware } from "./verify-hint.js";
+import { createRefusedCredentialGate } from "./refused-credential-gate.js";
 import { meteredTwinSlug, meteredQuoteSentence, isMeteredChatSlug, meteredClientTimeoutField } from "./metered-lead.js";
 import { paymentRequiredBodyMiddleware, decodePaymentRequired } from "./payment-required-body.js";
 import { paymentRequiredCompactEnabled, paymentRequiredCompactMiddleware } from "./payment-required-compact.js";
@@ -808,7 +809,7 @@ import { settlePreferenceMiddleware } from "./settle-preference.js";
 import { fromUsdOf } from "./quoted-from.js";
 import { setCapDropLnbtcRoutes, capDropNetworkName } from "./payments.js";
 import { capDroppedStatus, acceptsWithheldStatus } from "./accepts-cap.js";
-import { svmSplitStatus, NETWORKS as PAY_NETWORKS, priceForNetwork, buildPaymentMiddleware, enabledNetworks, isIdentityBoundRoute, railStatus, railWatchStatus, gatewayBatchedRailStatus, onRailRestored, circlePendingStatus, circlePendingBookForOperator, lateSettleBookForOperator, robinhoodOrderView, robinhoodSettlerStatus, publicBazaarOf, facilitatorSupportReport, facilitatorsByNetworkPublic, setComputePayablePaths, parseNetworkPremiums, paymentRailsLive, payToOverridesForItem, gatewayPendingStatus, gatewayPendingBookForOperator } from "./payments.js";
+import { svmSplitStatus, NETWORKS as PAY_NETWORKS, priceForNetwork, buildPaymentMiddleware, payToForRoute, enabledNetworks, isIdentityBoundRoute, railStatus, railWatchStatus, gatewayBatchedRailStatus, onRailRestored, circlePendingStatus, circlePendingBookForOperator, lateSettleBookForOperator, robinhoodOrderView, robinhoodSettlerStatus, publicBazaarOf, facilitatorSupportReport, facilitatorsByNetworkPublic, setComputePayablePaths, parseNetworkPremiums, paymentRailsLive, payToOverridesForItem, gatewayPendingStatus, gatewayPendingBookForOperator } from "./payments.js";
 import { GATEWAY_WIRE, gatewayBalanceStatus, gatewayOfferPublic, gatewayOfferNetworkNames, gatewayOfferedOn, isGatewayBatchedRequest } from "./gateway-nanopayments.js";
 import { isGatewayWire, isGatewayPendingAnswer } from "./gateway-wire.js";
 import { isSettlementUnconfirmedReceipt } from "./payment-reject.js";
@@ -4827,32 +4828,31 @@ const UNPAID_BUDGET = UNPAID_QUOTE_BUDGET > 0 ? createUnpaidQuoteBudget({
   sharedSettled: redisSharedSettled(),
 }) : null;
 if (UNPAID_BUDGET) app.use(UNPAID_BUDGET.middleware);
-// Refused payment credentials on every priced route. A header that only
-// decodes as a payment (PAYMENT-SIGNATURE, X-PAYMENT, an MPP `Payment`
-// credential, a credits key) is not a price check, so the budget above never
-// counts it, and each one costs a facilitator verify. Such a request is
-// counted once its credential is refused (a final 401 or 402), on the same
-// per-address count as the metered tier's own hook below
-// (meteredUnverifiedLimiter), and past it the address's next credential reads
-// 429 before any gate verifies it. A credential that verifies never spends
-// it. The metered tier and the /ref copies keep their own mounts of the same
-// count, so no request is counted twice. Not mounted under FREE_MODE.
-const refusedCredentialPriced = (req) => {
-  const p = String(req.path || "");
-  if (p === "/v1/metered" || p.startsWith("/v1/metered/") || referralDefOfPath(p)) return false;
-  return Boolean(catalogDefForRefusal(req)) || Boolean(awsDefOfPath(p));
-};
-if (!FREE_MODE) app.use((req, res, next) => {
-  if (!looksLikePayment(req.headers) || !refusedCredentialPriced(req)) return next();
-  const ip = clientIp(req);
-  if (meteredUnverifiedLimiter.peek(ip).limited) {
-    res.set("Retry-After", "60");
-    return res.status(429).json({ error: "Too many refused payment credentials from this address; send a payment that verifies, or slow down.", retryAfterSeconds: 60 });
-  }
-  req.__a402RefusedCredentialWatched = true;
-  responseOnce(res, "finish", () => { if (res.statusCode === 401 || res.statusCode === 402) meteredUnverifiedLimiter.check(ip); });
-  next();
+// Refused payment credentials on every priced route, without limiting a
+// buyer (src/refused-credential-gate.js): an x402 EVM payment that fails a
+// local check (fields, payee, amount, window, signature) is removed before
+// any gate reads it (the paywall answers its 402, no facilitator is asked)
+// and counted against the client address, which past its budget reads 429
+// for such headers only; one that passes every local check is never refused
+// by the address count, and a refusal at the facilitator is counted against
+// its payer wallet instead. Credentials with no local check here keep the
+// behavior they had (the metered tier's address count, below). The metered
+// tier mounts the same gate; the /ref copies keep their own checks (src/
+// referral-gate.js). Not mounted under FREE_MODE.
+const refusedPaymentPayerLimiter = createRateLimiter("refused-payment-payer", { perMin: METERED_UNPAID_QUOTES_PER_MIN, perHour: METERED_UNPAID_QUOTES_PER_HOUR });
+const REFUSED_CREDENTIALS = createRefusedCredentialGate({
+  // The metered tier's count (meteredUnverifiedLimiter, below): one per-address budget for every priced route.
+  addressLimiter: { peek: (ip) => meteredUnverifiedLimiter.peek(ip), check: (ip) => meteredUnverifiedLimiter.check(ip) },
+  payerLimiter: refusedPaymentPayerLimiter,
+  clientIp, looksLikePayment,
+  payToFor: (req, network) => { const rails = paymentRailsLive(); return rails ? payToForRoute(catalogDefForRefusal({ method: req.method, path: fullPathOf(req) })?.slug || "", network, rails) : null; },
 });
+// The request's path from the root: under a mount, req.path is the part below it.
+const fullPathOf = (req) => { const b = String(req.baseUrl || ""); const p = String(req.path || "/"); return b ? (p === "/" ? b : `${b}${p}`) : p; };
+const isMeteredPath = (p) => p === "/v1/metered" || p.startsWith("/v1/metered/");
+if (!FREE_MODE) app.use(REFUSED_CREDENTIALS.middleware({
+  isPriced: (req) => { const p = String(req.path || ""); return !isMeteredPath(p) && !referralDefOfPath(p) && Boolean(catalogDefForRefusal(req)); },
+}));
 // Every route below that takes more than the global 100 KB first passes the
 // large-body gate (src/large-body-gate.js): no Content-Encoding, no body over
 // 100 KB read for an unpaid call whose price does not depend on it, a
@@ -5058,21 +5058,17 @@ app.use(["/v1/metered", ...REFERRAL_METERED_PATHS], (req, res, next) => {
     if (egressKey) meteredTrustedEgressLimiter.check(egressKey);
     return next();
   }
-  if (paid) {
-    // A header that only decodes as a payment still buys a quote: the gate
-    // prices the body before it verifies. Such a request is counted once its
-    // credential is refused (a final 401 or 402), so a verified payment never
-    // spends this budget and a refused one cannot stand in for an unpaid quote.
-    const ip = clientIp(req);
-    if (meteredUnverifiedLimiter.peek(ip).limited) {
-      res.set("Retry-After", "60");
-      return res.status(429).json({ error: "Too many refused payment credentials from this address; send a payment that verifies, or slow down.", retryAfterSeconds: 60 });
-    }
-    req.__a402RefusedCredentialWatched = true;
-    responseOnce(res, "finish", () => { if (res.statusCode === 401 || res.statusCode === 402) meteredUnverifiedLimiter.check(ip); });
-  }
-  next();
+  // A header that only decodes as a payment still buys a quote: the gate
+  // prices the body before it verifies. It is read by the refused-credential
+  // gate (src/refused-credential-gate.js): a locally invalid payment is
+  // removed and counted against this address, a locally valid one is never
+  // refused by the address and a refusal of it is counted against its payer,
+  // and a credential with no local check keeps the address count it had. A
+  // /ref copy reads payments with its own checks and counts (referral-gate.js).
+  if (referralDefOfPath(fullPathOf(req))) return next();
+  return meteredRefusedCredentials(req, res, next);
 });
+const meteredRefusedCredentials = REFUSED_CREDENTIALS.middleware({ isPriced: () => true, legacyAddressCount: () => true });
 // Rate-check the Stripe-session endpoints BEFORE the body parser, so a request
 // with an unparseable body is counted like any other. Sets a flag rather than
 // letting the in-route checks run again - one request must consume one token.
@@ -11528,6 +11524,9 @@ if (REFERRAL_ROUTES) {
       credentialLimiter: {
         limited: (req) => meteredUnverifiedLimiter.peek(clientIp(req)).limited,
         note: (req) => { if (req.__a402RefusedCredentialWatched !== true) meteredUnverifiedLimiter.check(clientIp(req)); },
+        // A payment whose signature checked and the facilitator refused: its payer's count, as on the direct routes.
+        payerLimited: (payer) => refusedPaymentPayerLimiter.peek(String(payer || "").toLowerCase()).limited,
+        notePayer: (payer) => { refusedPaymentPayerLimiter.check(String(payer || "").toLowerCase()); },
       },
       // The client address, an IPv6 /64 as one (as every per-address guard reads it).
       clientKey: (req) => limiterKey(clientIp(req)),

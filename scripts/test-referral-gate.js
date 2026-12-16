@@ -749,7 +749,7 @@ const responses = [];
 const trusted = [];
 const skew = { ms: 0 };
 const SCREENED = newAccount();
-const limiter = { limitedFor: new Set(), notes: 0 };
+const limiter = { limitedFor: new Set(), notes: 0, payersLimited: new Set(), payerNotes: 0 };
 const warmed = [];
 const owed = [];
 const paidPayers = new Set();
@@ -793,7 +793,7 @@ function mount(envOverride = {}, depOverride = {}) {
     isolate: settleBreakerOtherLane,
     presentWindow: (req, at) => presentRunWindow(req, at),
     withCeiling: withBudgetCeiling,
-    credentialLimiter: { limited: (req) => limiter.limitedFor.has(req.headers["x-test-ip"] || "local"), note: () => { limiter.notes++; } },
+    credentialLimiter: { limited: (req) => limiter.limitedFor.has(req.headers["x-test-ip"] || "local"), note: () => { limiter.notes++; }, payerLimited: (payer) => limiter.payersLimited.has(String(payer).toLowerCase()), notePayer: () => { limiter.payerNotes++; } },
     clientKey: (req) => String(req.headers["x-test-ip"] || "local"),
     onSettledSale: (req) => trusted.push(req.headers["x-test-ip"] || "local"),
     warmQuote: async (def) => { warmed.push(def.slug); },
@@ -978,11 +978,28 @@ try {
     ok(head.status === 405 && settles() === 1, `a payment on HEAD is refused 405 and never settled (${head.status})`);
   }
   {
+    // The address count refuses only what could not be a real payment: past
+    // it, a credential that fails a local check reads 429 with no facilitator
+    // call, and a payment that passes every local check from the same
+    // address is served.
     limiter.limitedFor.add("9.9.9.9");
     const before = fac.calls.length;
-    const r = await send(R("echo"), { body: { text: "x" }, headers: { "payment-signature": (await signPayment(accept)).header, "x-test-ip": "9.9.9.9" } });
+    const forged = await signPayment(accept, { account: newAccount() });
+    forged.payload.payload.authorization.from = buyer.address;
+    const r = await send(R("echo"), { body: { text: "x" }, headers: { "payment-signature": Buffer.from(JSON.stringify(forged.payload)).toString("base64url"), "x-test-ip": "9.9.9.9" } });
+    ok(r.status === 429 && /refused payment credentials/.test(r.json?.error || "") && fac.calls.length === before, `an address past the refused-credential limit: a payment that fails a local check reads 429, with no facilitator call (${r.status})`);
+    const settledBefore = settles();
+    const v = await send(R("echo"), { body: { text: "valid from a refused address" }, headers: { "payment-signature": (await signPayment(accept, { account: newAccount() })).header, "x-test-ip": "9.9.9.9" } });
     limiter.limitedFor.clear();
-    ok(r.status === 429 && /refused payment credentials/.test(r.json?.error || "") && fac.calls.length === before, `an address past the refused-credential limit is answered 429 before anything is checked (${r.status})`);
+    ok(v.status === 200 && settles() === settledBefore + 1, `and a payment that passes every local check from that address is served and settled (${v.status})`);
+    // A wallet past its own count of refused payments reads 429 before any
+    // facilitator call; another wallet is served.
+    const slow = newAccount();
+    limiter.payersLimited.add(slow.address.toLowerCase());
+    const b2 = fac.calls.length;
+    const w = await send(R("echo"), { body: { text: "x" }, headers: { "payment-signature": (await signPayment(accept, { account: slow })).header } });
+    limiter.payersLimited.clear();
+    ok(w.status === 429 && w.json?.reason === "payer_refused_payments" && /from this wallet/.test(w.json?.error || "") && fac.calls.length === b2, `a wallet past its refused-payment count reads 429 with no facilitator call (${w.status} ${w.json?.reason})`);
   }
   {
     const p = await signPayment(accept);
@@ -2423,12 +2440,12 @@ try {
     const app15 = await mount();
     try {
       fac.mode.verify = () => ({ status: 400, body: { errorReason: "invalid_request" } });
-      const notes = limiter.notes;
+      const notes = limiter.notes, payerNotes = limiter.payerNotes;
       const bad = [];
       for (let i = 0; i < 4; i++) bad.push(await send(`${app15.url}/ref/echo`, { body: { text: "x" }, headers: { "payment-signature": (await signPayment(accept, { account: newAccount() })).header, "x-test-ip": freshIp() } }));
       fac.reset();
       const honest = await send(`${app15.url}/ref/echo`, { body: { text: "honest" }, headers: { "payment-signature": (await signPayment(accept, { account: newAccount() })).header, "x-test-ip": freshIp() } });
-      ok(bad.every((r) => r.status === 402 && r.json?.errorReason === "invalid_request") && limiter.notes === notes + 4 && app15.gate.stats().ownFaultStreak === 0 && app15.gate.stats().ownFaultHeld === 0 && honest.status === 200, `four payments the facilitator answers 400 for are the buyers' refused credentials (402, counted by the credential limiter) and never close the route: the next buyer is served (${bad.map((r) => r.status).join(",")} then ${honest.status})`);
+      ok(bad.every((r) => r.status === 402 && r.json?.errorReason === "invalid_request") && limiter.payerNotes === payerNotes + 4 && limiter.notes === notes && app15.gate.stats().ownFaultStreak === 0 && app15.gate.stats().ownFaultHeld === 0 && honest.status === 200, `four payments the facilitator answers 400 for are the buyers' refused credentials (402, counted against each payer wallet, never the address) and never close the route: the next buyer is served (${bad.map((r) => r.status).join(",")} then ${honest.status})`);
       // The same at /settle: a 400 and a lookup the facilitator could not make do not count; a 401 does.
       fac.mode.settle = () => ({ status: 400, body: { errorReason: "invalid_request" } });
       for (let i = 0; i < 4; i++) await send(`${app15.url}/ref/echo`, { body: { text: "s" }, headers: { "payment-signature": (await signPayment(accept, { account: newAccount() })).header, "x-test-ip": freshIp() } });
