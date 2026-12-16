@@ -132,6 +132,13 @@ const ENTRIES = [
   },
   {
     date: "2026-12-15",
+    title: "Certificate log reads",
+    items: [
+      "Tools: Cert-transparency asks its certificate log again after a failure or an empty list, a few times with growing pauses inside the call's 18-second window; those repeat reads share one pace across every call, and a log that says it is busy (a rate limit, a 503 or Retry-After) ends the call's reads at once and pauses repeat reads for the wait the log names, or a minute when it names none.",
+    ],
+  },
+  {
+    date: "2026-12-15",
     title: "Indexer outages and the shared spend lock",
     items: [
       "Tools: eas-attestations marks its indexer's outage: when the indexer answers a server error, does not answer in time or cannot be reached, the 502 or 503 carries `sourceOutage: true`.",
