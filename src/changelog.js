@@ -103,6 +103,23 @@ const WEBHOOK_PER_WALLET = priceWebhookMaxPerRegistrant();
 const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
+    date: "2026-12-16",
+    title: "Spend statement bounds and the sign-in record",
+    items: [
+      "API: GET /api/spend-statement is bounded per account on every server together: one wallet or one credits key reads at most 6 statements a minute and 60 an hour, from any address; past that it answers 429 with Retry-After. The bound counts only a wallet the request proved or a key the server recognized. A wallet proof used once is refused on every server, not only the one that took it.",
+      "Operations: The sign-in record keeps buyer sign-ins for 90 days: a sign-in code asked for, a sign-in made or refused and a sign-out on the credits balance page, through the connector sign-in and with a wallet, and each connected app disconnected and credits key revoked. Each row holds the day, the kind of event, whether it succeeded, a count, the first and last time, a keyed digest of the address and of the account and, where one applies, a short reason; never an email, a wallet, a key, a code, a token or the address.",
+      "Privacy: /privacy names the sign-in record, what it holds and its 90-day period, and says that a used statement proof and the per-account statement counts are kept in the shared store until their window ends.",
+    ],
+  },
+  {
+    date: "2026-12-16",
+    title: "Connector revocation on every server",
+    shownWhen: creditsConnectorOn,
+    items: [
+      "MCP: A connector sign-in that ends (its app disconnected, its credits key revoked, its token revoked by the app, or a spent code or refresh token presented again) is refused on the next call on every server, where another server could serve it for up to 15 seconds before.",
+    ],
+  },
+  {
     date: "2026-12-15",
     title: "Search for reading a web page",
     items: [
