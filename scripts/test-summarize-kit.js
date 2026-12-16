@@ -24,6 +24,11 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { SUMMARIZE_TOOLS, SUMMARIZE_SLUG, TEXT_MAX_CHARS, FRAMING, DOCUMENT_LABEL, summarizeInput, __setStepsForTest, planSummary, fitReduce, splitParts, summaryCostBudgetUsd, partBody, PART_MAX_OUTPUT_TOKENS, SUMMARY_MAX_OUTPUT_TOKENS, MAP_REDUCE_MAX_PARTS } from "../src/tools/summarize-kit.js";
 import { PDF_SUMMARIZE_TOOLS, SUMMARY_MODEL, MAX_SUMMARY_INPUT_BYTES, PDF_DOCUMENT_LABEL, __setPdfSummarizeStepsForTest } from "../src/tools/pdf-summarize-kit.js";
+import { canonicalModel } from "../src/tools/llm-gateway-kit.js";
+// The model the gateway serves for SUMMARY_MODEL today: itself until a
+// scheduled shutdown, its named successor from that day (RETIRING in
+// llm-gateway-kit.js), so the checks hold on any day the suite runs.
+const servedSummaryModel = () => canonicalModel(SUMMARY_MODEL);
 import { WALLET_ONLY_SLUGS } from "../src/pow.js";
 import { METERED_SLUGS } from "../src/metered-slugs.js";
 import { ROBOTS_GATED_SLUGS } from "../src/tools/robots-gate.js";
@@ -89,7 +94,7 @@ const stubRead = async (url) => { readCalls.push(url); order.push("read"); retur
   ok(out.wordCount === text.split(/\s+/).length && out.summaryWordCount === SUMMARY.split(/\s+/).length && out.truncatedInput === false && !("untrustedContent" in out), "the text path counts words both ways and marks nothing untrusted");
   ok(!("summarizedChars" in out) && !("inputChars" in out), "control: a text read whole carries no read-length fields");
   ok(readCalls.length === 0, "the text path reads no page");
-  ok(outbound.length === 1 && outbound[0].body.model === SUMMARY_MODEL, `one model call, on pdf-summarize's model (${outbound[0]?.body?.model})`);
+  ok(outbound.length === 1 && outbound[0].body.model === servedSummaryModel(), `one model call, on pdf-summarize's model as the gateway serves it (${outbound[0]?.body?.model})`);
   const msgs = outbound[0]?.body?.messages || [];
   ok(msgs[0]?.role === "system" && msgs[0]?.content === FRAMING && msgs.at(-1)?.content.includes("in about 60 words") && msgs.at(-1)?.content.endsWith(fenced(text)), "the prompt frames the document as data and carries the word target and the text");
   ok(order.join(",") === "settle,model", `the settle call comes before the model call on the text path (${order.join(",")})`);
@@ -100,7 +105,7 @@ const stubRead = async (url) => { readCalls.push(url); order.push("read"); retur
   readCalls.length = 0;
   const out = await run({ url: "https://news.example/renewables" });
   ok(out.summary === SUMMARY && out.source === "url" && out.url === PAGE.url && out.title === PAGE.title && out.untrustedContent === true, `the url path answers the summary with the page's url and title (${JSON.stringify(out).slice(0, 160)})`);
-  ok(out.wordCount === PAGE.markdown.split(/\s+/).filter(Boolean).length && out.model === SUMMARY_MODEL, "the url path counts the page's words and names the model");
+  ok(out.wordCount === PAGE.markdown.split(/\s+/).filter(Boolean).length && out.model === servedSummaryModel(), `the url path counts the page's words and names the model that served (${out.model})`);
   ok(readCalls.length === 1 && outbound[0].body.messages.at(-1).content.endsWith(fenced(PAGE.markdown)) && outbound[0].body.messages.at(-1).content.includes("about 200 words"), "the url path sends the extracted markdown with the default length");
   ok(order.join(",") === "read,settle,model", `the page read, then the settle call, then the model call (${order.join(",")})`);
 }
