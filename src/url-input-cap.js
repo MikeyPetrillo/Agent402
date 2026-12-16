@@ -58,6 +58,12 @@ function longestListedUrl(v) {
   return longest;
 }
 
+// A value as String() reads it; one that String() cannot read fails the
+// consumer's own read the same way, so it is not read here.
+function stringOf(v) {
+  try { return String(v); } catch { return ""; }
+}
+
 /** { field, length, listed? } for the first URL field value over the cap, or null. */
 export function overlongUrlAt(input, max = URL_INPUT_MAX_CHARS) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
@@ -73,7 +79,17 @@ export function overlongUrlAt(input, max = URL_INPUT_MAX_CHARS) {
     } else if (Array.isArray(v)) {
       for (let i = 0; i < v.length; i++) {
         const e = v[i];
-        if (typeof e === "string" && e.length > max && !isDataUrl(e)) return { field: `${key}[${i}]`, length: e.length };
+        if (typeof e === "string") {
+          if (e.length > max && !isDataUrl(e)) return { field: `${key}[${i}]`, length: e.length };
+        } else if (e && typeof e === "object") {
+          // A list inside the list: the packs read the field as String(value)
+          // (skill-runner.js firstUrl), which joins it with commas, so it is
+          // read here the same way, as a list string.
+          const s = stringOf(e);
+          if (s.length > URL_LIST_MAX_CHARS) return { field: `${key}[${i}]`, length: s.length, list: true };
+          const longest = longestListedUrl(s);
+          if (longest > max) return { field: `${key}[${i}]`, length: longest, listed: true };
+        }
       }
     }
   }

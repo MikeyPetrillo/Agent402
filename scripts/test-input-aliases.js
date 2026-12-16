@@ -382,6 +382,12 @@ ok(applyInputAliases({ domain: "x" }, { discovery: {} }).length === 0, "a tool w
     const atList = Array.from({ length: Math.floor(URL_LIST_MAX_CHARS / 100) }, (_, i) => `https://example.com/${String(i).padStart(78, "p")}`).join("\n").slice(0, URL_LIST_MAX_CHARS);
     ok(atList.length <= URL_LIST_MAX_CHARS && shapeRefusal({ urls: atList }, PACK) === null, `control: a ${atList.length}-character list at the bound is read part by part and not refused`);
   }
+  // A list inside the list is read as the packs read it, joined with commas.
+  {
+    const nested = shapeRefusal({ urls: [[nineK]] }, PACK);
+    ok(typeof nested === "string" && nested.startsWith('"urls[0]" holds a URL ') , `a URL past the cap inside a nested list is refused (${nested?.slice(0, 50)})`);
+    ok(shapeRefusal({ urls: [["https://a.example/", "https://b.example/"]] }, PACK) === null, "control: a nested list of short URLs is not refused");
+  }
   ok(/^"url" is 8,409 /.test(shapeRefusal({ url: list.join("\n") }, PARSE) || ""), "control: a singular URL field is read whole, list separators and all");
   ok(shapeRefusal({ urls: "https://x.example/ data:image/png;base64," + "A,".repeat(9000) }, PACK) === null, "control: a data: URL in a list string, commas and all, is left to the tool's own size rule");
   // The cap is stated where a caller reads the schema (/openapi.json): on a
