@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (303 scripts, one process each)
+# @step 1: Offline suites (305 scripts, one process each)
 # The example sweeps wait a browser-pool call out to the pool's own bound (offline)
 t node scripts/test-browser-call-budget.js
 # Buyer contact points by product: counts only, an unread store never reads empty, operator route on the app (offline)
@@ -178,6 +178,8 @@ t node scripts/test-stripe-api-version.js
 t node scripts/test-stripe-webhook-versions.js
 # Fetch-guard error attribution (upstream 4xx→422, 5xx→502; media Content-Type fail-fast)
 t node scripts/test-fetch-guard.js
+# A refused egress destination (cloud metadata in every spelling the guard reads, private ranges, internal host names, loopback admin ports) on the fetch, render, connect and proxy paths writes one bounded log line naming its class, never the URL, host or query (port-0 boots and in-process - offline)
+t node scripts/test-blocked-route-logged.js
 t node scripts/test-ssrf-literal-ip.js
 t node scripts/test-ssrf-redirect-hops.js
 # Guard lookups run on c-ares, not the thread pool: a full pool and unanswered names never delay a healthy one
@@ -203,6 +205,8 @@ t node scripts/test-llm-answer-fit.js
 t node scripts/test-llm-wire-parity.js
 # Upstream error pages: no /v1 or gateway error answer carries an upstream's HTML or text page; only a JSON body's own message is relayed, every status class and the settle-first fields kept (offline stub)
 t node scripts/test-upstream-error-pages.js
+# Error disclosure sweep: every unauthenticated surface class on free and paid boots (unknown route, every catalog route with malformed, oversized and mistyped bodies, malformed payment and credits headers, a handler that throws, an upstream answering a stack trace or an HTML error page) answers no stack frame, path, dependency version, internal host, SQL or setting name, and no X-Powered-By (port-0 boots - offline)
+t node scripts/test-error-disclosure-sweep.js
 # The gateway suites pass on the placeholder cost table too (docs/example-upstream-costs.json; prints exit codes and counts only - offline)
 t node scripts/test-example-costs-suites.js
 # Availability failover: a model with no live host is served by its same-family successor (named in the reply), model_fallback:false opts out, rate limits retry the same model first

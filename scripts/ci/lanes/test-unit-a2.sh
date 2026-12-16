@@ -83,6 +83,8 @@ t node scripts/test-spend-words-shared-redis.js
 t node scripts/test-top-buyer-failures-redis.js
 # A wallet session signed out on one server is refused by a second and by one started later (REAL redis)
 t node scripts/test-wallet-sign-out-redis.js
+# Revocation across servers on one Redis: an operator session signed out or rotated on one server is refused by another (REAL redis)
+t node scripts/test-session-revocation-redis.js
 # A close made while a connect is still in flight ends that connect too.
 t node scripts/test-shared-redis-close.js
 # The in-flight run cover: memory, a store that does not answer (local ledger decides), and real Redis.
