@@ -223,7 +223,10 @@ const OP_TOKEN = ["op", "Canary", "Token", RUN].join("");
 {
   const { readFileSync } = await import("node:fs");
   const server = serverSource();
-  const discovery = server.slice(server.indexOf("async function serveCachedDiscovery("), server.indexOf("async function serveCachedDiscovery(") + 8000);
+  // The whole function, to its closing brace at the start of a line, so the
+  // check reads its catch however long the body above it grows.
+  const discoveryAt = server.indexOf("async function serveCachedDiscovery(");
+  const discovery = server.slice(discoveryAt, server.indexOf("\n}\n", discoveryAt) + 3);
   ok(/const errorMessage = redactSecrets\(err\?\.message\);\s+logToolError\(analyticsSlug, status, errorMessage[^;]*;\s+res\.status\(status\)\.json\(\{ error: status >= 500 \? faultAnswerText\(errorMessage\) : errorMessage \}\)/.test(discovery), "the discovery catch answers and logs the scrubbed message (a 5xx through faultAnswerText)");
   const send = server.slice(server.indexOf("function sendToolError("), server.indexOf("function sendToolError(") + 1500);
   ok(/const errorMessage = redactSecrets\(err\?\.message\)/.test(send) && /error: \(status >= 500 \? faultAnswerText\(errorMessage\) : errorMessage\) \|\| "request failed"/.test(send) && !/err\?\.message \|\| "request failed"/.test(send), "sendToolError answers the scrubbed message");
