@@ -8,7 +8,7 @@ import { capabilityGap, gapNamedBy } from "./capability-gaps.js";
 import { partialFields, clampFields } from "./partial-answer.js";
 import { toolList } from "./pages.js";
 import { queryTerms, singularCandidates, versionTerms, arithmeticAsk, TERM_FALSE_FRIENDS } from "./query-terms.js";
-import { phraseAliasHits } from "./phrase-aliases.js";
+import { phraseAliasHits, boundedPhraseNames } from "./phrase-aliases.js";
 import { applySynonyms, FIND_OPERATION_WORDS, FIND_OPERATION_SAME } from "./find-synonyms.js";
 import { withoutAttributions } from "./data-attribution.js";
 import { taskKeyNouns } from "./find-key-noun.js";
@@ -657,7 +657,10 @@ export function findTools(catalog, query, { k = 5, baseUrl = "", powSlugs, openi
   // ("id-validate", "eth_getbalance"), whatever the shared words score for
   // its neighbors. A one-word alias ("rate") is a word, ranked as before.
   const wholeQuery = q.trim().toLowerCase();
-  const namesTool = (e) => e.slug === wholeQuery || (/[-_]/.test(wholeQuery) && Array.isArray(e.t.aliases) && e.t.aliases.some((a) => String(a).toLowerCase() === wholeQuery));
+  // A bounded phrase that is the whole ask ("fetch a page") names its tool the
+  // same way (src/phrase-aliases.js boundedPhraseNames).
+  const askNames = boundedPhraseNames(q);
+  const namesTool = (e) => e.slug === wholeQuery || e.slug === askNames || (/[-_]/.test(wholeQuery) && Array.isArray(e.t.aliases) && e.t.aliases.some((a) => String(a).toLowerCase() === wholeQuery));
   const wayOf = new Map(); // slug -> { way, from, to }, only for tools that state one of the pairs
   // Phrase aliases the query writes out whole (src/phrase-aliases.js): null
   // for nearly every query.

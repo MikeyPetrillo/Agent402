@@ -104,6 +104,13 @@ const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
     date: "2026-12-15",
+    title: "Search for reading a web page",
+    items: [
+      "Search: Everyday asks to read a web page's content, such as \"fetch a web page\", \"page text\", \"article text\" or \"text from a url\", rank `extract` first on /api/find, /.well-known/search, /api/route and the connector's `catalog.find`; the same words beside another tool's subject, as in \"website favicon\" or \"pdf page text\", keep that tool first.",
+    ],
+  },
+  {
+    date: "2026-12-15",
     title: "Error answers and operator access",
     items: [
       "API: On a server with MPP subscriptions on, a monitor cancel sent with a wrong manage token answers 404, as an unknown monitor id does, so the cancel route never says whether a monitor exists.",
