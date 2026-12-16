@@ -21,6 +21,7 @@ import { mcpClientsSeenSinceBoot } from "../mcp-http.js";
 import { operatorLoginPage, operatorPage } from "../operator.js";
 import { operatorWishesPage } from "../operator-wishes.js";
 import { redactSecrets } from "../tools/redact.js";
+import { noteOperatorAccess } from "../operator-access-record.js";
 import { rerankEnabled, rerankMisses } from "../discovery-rerank.js";
 import { unattributedMerchants } from "../settlement-proof.js";
 import { x402EconomySnapshot } from "../x402-economy.js";
@@ -48,7 +49,8 @@ app.post("/__operator/login", async (req, res) => {
   const ip = (req.ip || req.socket.remoteAddress || "?").trim();
   if (limitedWithRetryAfter(res, operatorLoginLimiter.check(ip))) return res.status(429).json({ ok: false, error: "too many attempts, slow down" });
   const token = typeof req.body?.token === "string" ? req.body.token : "";
-  if (!operatorTokenOk(token)) { noteOperatorAuthFailure(); return res.status(401).json({ ok: false, error: "invalid token" }); }
+  if (!operatorTokenOk(token)) { noteOperatorAuthFailure(req, "fail-login"); return res.status(401).json({ ok: false, error: "invalid token" }); }
+  noteOperatorAccess("sign-in", { ip });
   // A correct root token supersedes whatever failures this IP has accumulated.
   // Without this the operator can lock themselves out with no way back: an
   // EXPIRED session cookie is indistinguishable from a guessed one, so a browser
@@ -69,6 +71,7 @@ app.post("/__operator/login", async (req, res) => {
 // store is cleared before the redirect).
 app.post("/__operator/logout", async (req, res) => {
   const sid = readCookie(req, OPERATOR_COOKIE);
+  if (sid) noteOperatorAccess("sign-out", { ip: (req.ip || req.socket.remoteAddress || "?").trim() });
   await revokeOperatorSession(sid);
   const attrs = `Path=/__operator; HttpOnly; SameSite=Strict; Max-Age=0${operatorCookieSecure(req) ? "; Secure" : ""}`;
   res.setHeader("Set-Cookie", `${OPERATOR_COOKIE}=; ${attrs}`);
