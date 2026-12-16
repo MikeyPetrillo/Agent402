@@ -83,3 +83,36 @@ export function overlongUrlRefusal(input, max = URL_INPUT_MAX_CHARS) {
   const lead = at.listed ? `"${at.field}" holds a URL ${n} characters long` : `"${at.field}" is ${n} characters long`;
   return `${lead}; a URL may be at most ${max.toLocaleString("en-US")} characters`;
 }
+
+// The cap stated where a caller reads a field's schema (/openapi.json): a URL
+// field that takes no data: URL (its text names none) publishes maxLength
+// URL_INPUT_MAX_CHARS, or keeps a tighter one it already states. A list of
+// URLs states it on each item. A string in a plural field is a list of URLs
+// (above), never one URL, so it states none; nor does a field that takes a
+// data: URL, which the cap does not read.
+const TAKES_DATA_URL_RE = /\bdata:/i;
+const withCap = (schema, max) => (Number.isInteger(schema.maxLength) && schema.maxLength <= max ? schema : { ...schema, maxLength: max });
+
+/** `schema` with the URL cap stated on it when field `key` holds URLs, else `schema` unchanged. */
+export function urlCapSchema(key, schema, max = URL_INPUT_MAX_CHARS) {
+  if (!isUrlField(key) || !schema || typeof schema !== "object" || Array.isArray(schema)) return schema;
+  if (TAKES_DATA_URL_RE.test(String(schema.description ?? ""))) return schema;
+  if (schema.type === "string") return PLURAL_URL_FIELD_RE.test(key) ? schema : withCap(schema, max);
+  if (schema.type !== "array") return schema;
+  // An item schema the field does not state reads as any value: maxLength
+  // binds only a string, which is the one kind the cap reads.
+  const items = schema.items === undefined ? {} : schema.items;
+  if (!items || typeof items !== "object" || Array.isArray(items) || (items.type !== undefined && items.type !== "string") || TAKES_DATA_URL_RE.test(String(items.description ?? ""))) return schema;
+  return { ...schema, items: withCap(items, max) };
+}
+
+/** An object schema's `properties` with the URL cap stated on each URL field (a new object; the input is not changed). */
+export function urlCapProperties(props, max = URL_INPUT_MAX_CHARS) {
+  if (!props || typeof props !== "object" || Array.isArray(props)) return props;
+  let out = null;
+  for (const [k, v] of Object.entries(props)) {
+    const c = urlCapSchema(k, v, max);
+    if (c !== v) (out ||= { ...props })[k] = c;
+  }
+  return out || props;
+}

@@ -300,6 +300,11 @@ for (const [text, kept, why] of [
     ok(listString.length > URL_INPUT_MAX_CHARS && !/a URL may be at most/.test(listAnswer.body), `a ${listString.length}-character list of 120 URLs runs the pack as before (${listAnswer.status})`);
     const oneLong = await post("/api/skill/content-extraction", { urls: `http://127.0.0.1:9/a\n${"http://127.0.0.1:9/" + "b".repeat(9000)}` });
     ok(oneLong.status === 400 && JSON.parse(oneLong.body).error.startsWith('"urls" holds a URL 9,019 characters long') && !oneLong.body.includes("bbbb"), `control: one 9 KB URL in the list string answers 400 naming the field (${oneLong.status})`);
+    // /openapi.json states the cap on URL fields that take no data: URL.
+    const spec = await (await fetch(srv.url + "/openapi.json")).json();
+    const bodyProps = (path) => spec.paths?.[path]?.post?.requestBody?.content?.["application/json"]?.schema?.properties || {};
+    ok(bodyProps("/api/extract").url?.maxLength === URL_INPUT_MAX_CHARS && bodyProps("/api/pdf-merge").urls?.items?.maxLength === URL_INPUT_MAX_CHARS, "/openapi.json states the URL cap on a URL field and on each URL of a list");
+    ok(bodyProps("/api/image-ocr").url && bodyProps("/api/image-ocr").url.maxLength === undefined && bodyProps("/api/skill/content-extraction").urls && bodyProps("/api/skill/content-extraction").urls.maxLength === undefined, "control: a field that takes a data: URL and a list string state no URL cap");
     const direct = await post("/api/extract", { url: longUrl });
     ok(direct.status === 400 && /^"url" is /.test(JSON.parse(direct.body).error), `a contents route sent the same URL answers 400 naming the field (${direct.status})`);
     const mcp = async (url) => (await fetch(srv.url + "/mcp", { method: "POST", headers: { ...JSON_H, accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "catalog.call", arguments: { slug: "url-parse", params: { url } } } }) })).text();

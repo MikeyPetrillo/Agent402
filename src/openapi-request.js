@@ -7,15 +7,18 @@
 // what the route parses, and a JSON body there answers 400. The example keeps
 // the route's discovery input, whose file part is a placeholder string naming
 // the multipart part.
+import { urlCapProperties } from "./url-input-cap.js";
+
 export const JSON_TYPE = "application/json";
 export const MULTIPART_TYPE = "multipart/form-data";
 
 /** True when a tool's discovery block declares a multipart body. */
 export const isMultipartDiscovery = (discovery) => discovery?.bodyType === "form-data";
 
-/** The OpenAPI requestBody for a POST tool from its discovery block. */
+/** The OpenAPI requestBody for a POST tool from its discovery block. A URL
+ *  field states the URL cap every route enforces (src/url-input-cap.js). */
 export function openapiRequestBody(discovery) {
-  const props = discovery?.inputSchema?.properties ?? {};
+  const props = urlCapProperties(discovery?.inputSchema?.properties ?? {});
   const required = discovery?.inputSchema?.required ?? [];
   const schema = { type: "object", properties: props, required: required.length ? required : undefined };
   const media = isMultipartDiscovery(discovery) ? MULTIPART_TYPE : JSON_TYPE;

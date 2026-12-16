@@ -371,6 +371,20 @@ ok(applyInputAliases({ domain: "x" }, { discovery: {} }).length === 0, "a tool w
   }
   ok(/^"url" is 8,409 /.test(shapeRefusal({ url: list.join("\n") }, PARSE) || ""), "control: a singular URL field is read whole, list separators and all");
   ok(shapeRefusal({ urls: "https://x.example/ data:image/png;base64," + "A,".repeat(9000) }, PACK) === null, "control: a data: URL in a list string, commas and all, is left to the tool's own size rule");
+  // The cap is stated where a caller reads the schema (/openapi.json): on a
+  // URL field that takes no data: URL, on each item of a URL list, and never
+  // on a list string, a field that takes a data: URL or a field named for no URL.
+  const { urlCapSchema, urlCapProperties } = await import("../src/url-input-cap.js");
+  const { openapiRequestBody } = await import("../src/openapi-request.js");
+  const plain = { type: "string", description: "Public http(s) URL" };
+  ok(urlCapSchema("url", plain).maxLength === MAX && plain.maxLength === undefined && urlCapSchema("imageUrl", plain).maxLength === MAX, "a URL field states the cap, and the input schema is not changed");
+  ok(urlCapSchema("url", { ...plain, maxLength: 2048 }).maxLength === 2048 && urlCapSchema("url", { ...plain, maxLength: 20_000 }).maxLength === MAX, "a tighter stated cap is kept; a looser one reads the cap");
+  ok(urlCapSchema("urls", { type: "array", items: { type: "string" } }).items.maxLength === MAX && urlCapSchema("urls", { type: "array" }).items.maxLength === MAX, "a list of URLs states the cap on each item");
+  const ctlSchemas = [["url", { type: "string", description: "public image URL, or a data: URL, read inline" }], ["urls", { type: "array", description: "image URLs (a data: URL in the list is read inline)" }], ["urls", { type: "string", description: "Newline- or comma-separated list of URLs" }], ["text", { type: "string" }], ["url", { type: "object" }], ["urls", { type: "array", items: { type: "object" } }]];
+  ok(ctlSchemas.every(([k, v]) => urlCapSchema(k, v) === v), "control: a field that takes a data: URL, a list string, a field named for no URL and a URL field of another type state nothing");
+  const body = openapiRequestBody({ inputSchema: { properties: { url: plain, text: { type: "string" } }, required: ["url"] }, input: { url: "https://example.com" } });
+  const props = body.content["application/json"].schema.properties;
+  ok(props.url.maxLength === MAX && props.text.maxLength === undefined && body.content["application/json"].example.url === "https://example.com" && urlCapProperties(null) === null, "the published request body states the cap on its URL field, with its example unchanged");
 }
 
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
