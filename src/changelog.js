@@ -104,6 +104,26 @@ const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
     date: "2026-12-15",
+    title: "Error answers and operator access",
+    items: [
+      "API: On a server with MPP subscriptions on, a monitor cancel sent with a wrong manage token answers 404, as an unknown monitor id does, so the cancel route never says whether a monitor exists.",
+      "API: A server error a tool did not plan for, whose message would show this server's file paths, stack frames, internal hosts, database statements or setting names, answers the fixed text \"The tool failed on our side.\"; the full message stays in our own log.",
+      "Security: Tools that fetch a URL, the browser tools and the browser's outbound proxy log each destination they refuse by its class (cloud metadata, loopback, link-local, private range, internal host name or unresolved) and the path that refused it, never the URL, its host or the caller.",
+      "Security: Wrong operator credentials are slowed: an address that has spent its budget of wrong credentials is answered 429 with Retry-After on the operator routes, and while wrong credentials arrive from many addresses at once every address gets a tighter budget; the right credential is never slowed.",
+      "Operations: The operator access record keeps operator console sign-ins and sign-outs, wrong operator credentials and operator changes for 90 days: the day, the kind of event, a count, a keyed digest of the address and, for a change, its route; never the address, the credential, a query or a body.",
+      "Privacy: /privacy names the operator access record, what it holds and its 90-day period.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Credits key revocation",
+    shownWhen: creditsConnectorOn,
+    items: [
+      "MCP: On a server with `CREDITS_SALES=on`, `MCP_OAUTH=on` and its private credits table set, revoking a credits key ends every connector sign-in made from it: its access and refresh tokens stop at once.",
+    ],
+  },
+  {
+    date: "2026-12-15",
     title: "Indexer outages and the shared spend lock",
     items: [
       "Tools: eas-attestations marks its indexer's outage: when the indexer answers a server error, does not answer in time or cannot be reached, the 502 or 503 carries `sourceOutage: true`.",
