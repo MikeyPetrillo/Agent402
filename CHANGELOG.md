@@ -133,6 +133,13 @@ Privacy:
 - /privacy says that a sale paid from a wallet or with credits can keep that
   short name, never the header itself.
 
+### 2026-12-16 (Summary model)
+Tools:
+- `summarize` and `pdf-summarize` write their summaries with
+  `openai/gpt-6-luna`, OpenAI's named successor to `gpt-4o-mini`, which shuts
+  down 2027-01-14. Their prices and the 50 to 500 word length are the same,
+  and each answer still names the model that served it.
+
 ### 2026-12-15 (Search for reading a web page)
 Search:
 - Everyday asks to read a web page's content, such as "fetch a web page",

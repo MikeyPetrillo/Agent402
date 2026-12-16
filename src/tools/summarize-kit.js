@@ -365,7 +365,7 @@ export const SUMMARIZE_TOOLS = [
           wordCount: 850,
           summary: "The guide explains how an agent pays for one API call over x402. The server answers a request with a 402 and a price, the agent signs a USDC payment for that exact amount and sends the request again, and the server runs the call and settles the payment…",
           summaryWordCount: 96,
-          model: "openai/gpt-4o-mini",
+          model: "openai/gpt-6-luna",
           truncatedInput: false,
           untrustedContent: true,
         },
