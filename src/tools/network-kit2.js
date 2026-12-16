@@ -59,16 +59,28 @@ function pickHost(input, keys = ["domain", "host", "hostname", "url", "email"]) 
 // handler (domain-audit-pro's certificate probe included). No key, or the
 // hour's reads spent: crt.sh alone answers.
 export const CERTSPOTTER_HOURLY_MAX = 100;
-// With crt.sh alone, a failure or an empty list inside this long is asked
-// once more.
+// With crt.sh alone, an empty list that came back inside this long is a quick
+// one (two in a row are the answer's "no certificates").
 const CRT_RETRY_WITHIN_MS = 3000;
+// With crt.sh alone, the reads one call may make while the log fails or
+// answers an empty list it may not have finished. Its front end answers a
+// degraded request in well under a second (a 404 or 502, or []) and the next
+// one with rows: a call that stopped at its second or third quick read gave
+// up with most of its window unspent while the log was answering other
+// requests (the strict sweep read 3 rows beside a call that had read 404, []
+// and 502). Reads are spaced by a pause that doubles from CRT_PAUSE_MS, so a
+// degraded spell is not met with a burst, and no read starts with less than
+// CRT_MIN_ROOM_MS of the window left. A 429 is never asked again.
+export const CRT_MAX_READS = 5;
+const CRT_PAUSE_MS = 500;
+const CRT_MIN_ROOM_MS = 1000;
 // ONE WINDOW FOR THE WHOLE CALL. The log's answer time has two modes: under a
 // second, or many seconds (a healthy answer measured at 8 s; some reads get no
 // answer in a minute). A fixed cap per read sat just above the slow mode, so a
 // healthy slow answer was reported as a failure. Every read of a call now
 // shares one window: a read waits for whatever the window has left, so a
-// single slow read gets all of it and the one retry of a fast failure gets
-// the rest. The window is sized to the callers that wait on this handler, the
+// single slow read gets all of it and the reads after a failure or an empty
+// list share the rest. The window is sized to the callers that wait on this handler, the
 // shortest first: a 20 s client limit in the example sweep and the 20 s
 // probe limit of the domain audit, the 20 s budget the keyless data kits
 // answer in (src/upstream-deadline.js HANDLER_BUDGET_MS: an answer on the
@@ -76,7 +88,7 @@ const CRT_RETRY_WITHIN_MS = 3000;
 // connector's request deadline behind them. Two seconds under the shortest
 // leaves room for the round trip.
 export const CERT_LOG_WINDOW_MS = 18_000;
-const certLogTiming = { windowMs: CERT_LOG_WINDOW_MS, retryWithinMs: CRT_RETRY_WITHIN_MS, hedgeMs: 1500 };
+const certLogTiming = { windowMs: CERT_LOG_WINDOW_MS, retryWithinMs: CRT_RETRY_WITHIN_MS, hedgeMs: 1500, pauseMs: CRT_PAUSE_MS, minRoomMs: CRT_MIN_ROOM_MS };
 /** Test seam: run the handler on a scaled clock. Returns the restore. */
 export function setCertLogTimingForTests(t = {}) {
   const before = { ...certLogTiming };
@@ -118,7 +130,7 @@ async function certTransparencyHandler(body) {
   // (CERT_LOG_WINDOW_MS, counted from the handler's first read) passes. Maps a
   // non-ok upstream to a retryable 502 (5xx, and crt.sh's mislabelled 404 — see
   // below) or a client 422; the window passing throws a bare AbortError.
-  const { windowMs, retryWithinMs, hedgeMs } = certLogTiming;
+  const { windowMs, retryWithinMs, hedgeMs, pauseMs, minRoomMs } = certLogTiming;
   const windowEndsAt = Date.now() + windowMs;
   async function fetchJson(url, label, extraHeaders = {}) {
     const controller = new AbortController();
@@ -135,7 +147,11 @@ async function certTransparencyHandler(body) {
       // answer — treat it as a retryable upstream failure, not a client error.
       // A 429 is the log rate-limiting this server, never a fault in the
       // caller's domain: an upstream failure too.
-      if (!res.ok) throw bad(`${label} returned HTTP ${res.status}`, res.status >= 500 || res.status === 404 || res.status === 429 ? 502 : 422);
+      if (!res.ok) {
+        const e = bad(`${label} returned HTTP ${res.status}`, res.status >= 500 || res.status === 404 || res.status === 429 ? 502 : 422);
+        if (res.status === 429) e.rateLimited = true;
+        throw e;
+      }
       const text = await res.text();
       try { return JSON.parse(text); } catch { throw bad(`${label} returned non-JSON - try again later`, 502); }
     } finally {
@@ -211,42 +227,44 @@ async function certTransparencyHandler(body) {
 
   let result, hedgeTimer;
   if (!csKey) {
-    // crt.sh alone. A fast upstream failure (its front end answers a backend
-    // failure in well under a second) is asked once more; then its failure is
-    // the answer's. An EMPTY list is asked once more however long it took, in
-    // what is left of the window: a degraded backend can answer [] for a
-    // domain that holds certificates, quickly or after many seconds, a false
-    // "no certificates". Only empty lists that each came back quickly are the
-    // answer (a real empty one, as far as the log can say). An empty list
-    // that came back slowly, or whose second read could not finish in the
-    // window, is a 502 that says the list may be unfinished; an empty list
-    // then a failure is the failure's.
-    let err = null;
-    try { result = await crtP; } catch (e) { err = e; }
-    const firstMs = Date.now() - crtStarted;
-    const emptyFirst = result?.total === 0;
-    if (emptyFirst || (!result && err?.statusCode === 502 && firstMs < retryWithinMs)) {
-      result = null;
-      const secondStarted = Date.now();
-      try { result = await crtRead(); err = null; } catch (e) { err = e; }
-      const slowEmpty = (emptyFirst && firstMs >= retryWithinMs) || Date.now() - secondStarted >= retryWithinMs;
-      if (result?.total === 0 && slowEmpty) throw bad(CERT_LOG_UNFINISHED_MESSAGE, 502);
-      if (!result && emptyFirst && err?.name === "AbortError") throw bad(CERT_LOG_UNFINISHED_MESSAGE, 502);
-      // A quick failure then a quick empty list is ONE empty read, not the two
-      // an empty answer stands on: it is asked once more in what is left of
-      // the window. Rows serve; a second quick empty list is the answer; a
-      // slow one, a failure or no answer in the window is the unfinished
-      // list's 502, never "no certificates".
-      if (result?.total === 0 && !emptyFirst) {
-        const thirdStarted = Date.now();
-        let third = null;
-        try { third = await crtRead(); } catch { /* the one empty read does not stand alone */ }
-        if (!third || (third.total === 0 && Date.now() - thirdStarted >= retryWithinMs)) throw bad(CERT_LOG_UNFINISHED_MESSAGE, 502);
-        result = third;
+    // crt.sh alone. Its front end answers a degraded request quickly (a 404
+    // or 502, or an empty list for a domain that holds certificates) and the
+    // next request with rows, and a healthy answer can take many seconds. So
+    // a failure or an empty list is asked again, after a pause that doubles,
+    // while the window has room and the call has reads left (CRT_MAX_READS):
+    // rows serve at once; two quick empty lists in a row are the answer (a
+    // real empty one, as far as the log can say). A 429, a client error, a
+    // read that could not connect or the window passing ends the reads. With
+    // no rows and no such answer, a call that read an empty list is a 502 that
+    // says the list may be unfinished, never "no certificates"; one that read
+    // none answers the log's last failing status, else the window's passing.
+    let err = null, statusErr = null, sawEmpty = false, quickEmpties = 0, reads = 0;
+    let pending = crtP, readStarted = crtStarted;
+    for (;;) {
+      reads++;
+      let read = null;
+      try { read = await pending; err = null; } catch (e) { err = e; if (e?.statusCode) statusErr = e; }
+      const quick = Date.now() - readStarted < retryWithinMs;
+      if (read && read.total > 0) { result = read; break; }
+      if (read) {
+        sawEmpty = true;
+        quickEmpties = quick ? quickEmpties + 1 : 0;
+        if (quickEmpties >= 2) { result = read; break; }
+      } else {
+        quickEmpties = 0;
+        if (err?.statusCode !== 502 || err.rateLimited) break;
       }
+      if (reads >= CRT_MAX_READS) break;
+      const pause = pauseMs * 2 ** (reads - 1);
+      if (windowEndsAt - Date.now() - pause < minRoomMs) break;
+      await new Promise((resolve) => setTimeout(resolve, pause));
+      readStarted = Date.now();
+      pending = crtRead();
     }
     if (!result) {
+      if (sawEmpty) throw bad(CERT_LOG_UNFINISHED_MESSAGE, 502);
       if (err?.statusCode) throw err;
+      if (statusErr && err?.name === "AbortError") throw statusErr;
       throw bad(err?.name === "AbortError" ? certLogTimeoutMessage(windowMs) : `Could not reach a cert transparency log: ${err?.message}`, 502);
     }
   } else try {
