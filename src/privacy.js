@@ -393,8 +393,8 @@ ${onrampConfig() !== null ? `<li id="onramp-session">a request for a one-time li
   completed a call later the same day (with the User-Agent's product name; each day is deleted after ${DISCOVERY_REFUSALS_KEEP_DAYS} days), in the record that limits how often a dropped
   connection is excused from payment (24 hours), in the record that an address paid recently, which
   raises its limit on unpaid price quotes (one hour at most), on the demand board (combined with the day), and in the
-  record of sign-ins to our own operator console, wrong operator credentials sent to this server and changes made
-  through that console (the day, the kind of event, a count and, for a change, the console page it was made on; never
+  record of sign-ins to and sign-outs from our own operator console, wrong operator credentials sent to this server and changes made
+  through that console (the day, the kind of event, a count, the first and last time it happened and, for a change, the console page it was made on; never
   the credential itself; each row is deleted after ${OPERATOR_ACCESS_KEEP_DAYS} days).
   Requests reach our server through Cloudflare, which adds headers locating the visitor from the IP address
   (country, region, city and approximate coordinates); we read only ${geoBlockOn ? `the country and the region, to

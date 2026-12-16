@@ -24,14 +24,17 @@ Security:
   link-local, private range, internal host name or unresolved) and the path
   that refused it, never the URL, its host or the caller.
 - Wrong operator credentials are slowed: an address that has spent its budget
-  of wrong credentials is answered 429 with Retry-After on the operator routes,
-  and while wrong credentials arrive from many addresses at once every address
-  gets a tighter budget; the right credential is never slowed.
+  of wrong credentials is answered on the operator routes as an unknown path
+  is, without its credential being read, and while wrong credentials arrive
+  from many addresses at once every address gets a tighter budget; only a
+  wrong credential spends a budget, and a correct sign-in at the sign-in form
+  clears its address.
 Operations:
 - The operator access record keeps operator console sign-ins and sign-outs,
   wrong operator credentials and operator changes for 90 days: the day, the
-  kind of event, a count, a keyed digest of the address and, for a change, its
-  route; never the address, the credential, a query or a body.
+  kind of event, a count, the first and last time it happened, a keyed digest
+  of the address and, for a change, its route; never the address, the
+  credential, a query or a body.
 Privacy:
 - /privacy names the operator access record, what it holds and its 90-day
   period.
@@ -225,8 +228,8 @@ Packages:
   and agent402-structured-tools in JavaScript and in Python included, read a
   402, a busy server's retry hint and a failed answer under the same 96 MB
   ceiling as an answer, so a larger body is cut or refused, not read whole.
-- agent402-mcp: pay.fetch marks a seller's answer cut at its 1 MB cap as
-  truncated, with the size the seller declared, on every status, a 401
+- agent402-mcp 0.23.5: pay.fetch marks a seller's answer cut at its 1 MB cap
+  as truncated, with the size the seller declared, on every status, a 401
   included.
 
 ### 2026-12-15 (Referral answer bound)

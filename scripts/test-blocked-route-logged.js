@@ -23,6 +23,7 @@
 //   node scripts/test-blocked-route-logged.js
 import "./lib/offline-stores.js";
 import { bootServer } from "./lib/boot-server.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 process.env.BLOCKED_ROUTE_DNS_PRELOAD = "on";
 const { blockedRouteAnswer } = await import("./lib/blocked-route-dns-preload.js");
@@ -114,8 +115,8 @@ for (const [g, cases] of GROUPS.entries()) {
       const r = await fetch(`${srv.url}${route.path}`, { method: route.method, headers: { "content-type": "application/json" }, ...(route.body ? { body: JSON.stringify(route.body) } : {}), signal: AbortSignal.timeout(20_000) });
       const j = await r.json().catch(() => ({}));
       // The line is written before the answer; read it after a short settle all the same.
-      let added = lines().slice(before);
-      for (let i = 0; i < 20 && !added.length; i++) { await new Promise((res) => setTimeout(res, 25)); added = lines().slice(before); }
+      await waitUntil(() => lines().length > before, { deadlineMs: 2_000, stepMs: 25 });
+      const added = lines().slice(before);
       ok(r.status === 400 && j.error === UNRESOLVED_OR_PRIVATE, `${route.path.split("?")[0]} ${label}: refused 400 with the one neutral sentence (${r.status} ${String(j.error).slice(0, 80)})`);
       ok(added.some((l) => l === `${EGRESS_REFUSAL_TAG} class=${cls} via=${via}`), `${label}: a line names class=${cls} via=${via} (${JSON.stringify(added)})`);
       ok(added.length > 0 && added.every((l) => TAG_LINE.test(l) && l.includes(`class=${cls} `)), `${label}: every line it wrote is the fixed shape and its class`);
