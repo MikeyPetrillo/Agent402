@@ -160,6 +160,13 @@ const ENTRIES = [
     ],
   },
   {
+    date: "2026-12-16",
+    title: "Summary model",
+    items: [
+      "Tools: `summarize` and `pdf-summarize` write their summaries with `openai/gpt-6-luna`, OpenAI's named successor to `gpt-4o-mini`, which shuts down 2027-01-14. Their prices and the 50 to 500 word length are the same, and each answer still names the model that served it.",
+    ],
+  },
+  {
     date: "2026-12-15",
     title: "Search for reading a web page",
     items: [

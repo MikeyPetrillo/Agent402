@@ -56,8 +56,12 @@ export function __setPdfSummarizeStepsForTest(over = {}) {
 // slicing here first gives an explicit, honest contract (truncatedInput in
 // the response) instead of a surprise 400 bubbling up from the inner call.
 export const MAX_SUMMARY_INPUT_BYTES = 28_000;
-/** The model both summarize tools name to the v1-chat tier. */
-export const SUMMARY_MODEL = "openai/gpt-4o-mini";
+/** The model both summarize tools name to the v1-chat tier: gpt-6-luna,
+ *  OpenAI's named successor to gpt-4o-mini (shut down 2027-01-14). It reasons
+ *  by default; the tier's per-link default (reasoningDefault "lowest") sends
+ *  its lowest effort inside max_tokens, as for any base-tier call, so the
+ *  bodies here carry no reasoning or sampling field of their own. */
+export const SUMMARY_MODEL = "openai/gpt-6-luna";
 /** SUMMARY_MODEL, or the chat tier's stand-in where its company does not serve. */
 export const summaryModel = () => modelHere(SUMMARY_MODEL, ...TIERS["v1-chat"].defaultsElsewhere);
 
@@ -114,7 +118,7 @@ export const PDF_SUMMARIZE_TOOLS = [
           wordCount: 247,
           summary: "The document outlines a system for agents to purchase single answers from a tool server. Agents can request information, receive a price, and then pay for the answer by signing a payment for that exact amount. Payment is processed only after the tool successfully completes its operation; if the tool fails, no x402 charge is applied…",
           summaryWordCount: 112,
-          model: "openai/gpt-4o-mini",
+          model: "openai/gpt-6-luna",
           truncatedInput: false,
         },
       },
