@@ -35,7 +35,7 @@
 // is not recovered here, and a payment that passes the other checks reads
 // `unchecked` (the behavior before this gate), never `valid`: a payer named by
 // an unproven signature is never counted. The suites whose stub facilitator
-// accepts made-up signatures boot with it off (scripts/lib/boot-server.js);
+// accepts made-up signatures run with it off (scripts/lib/local-signature-check.js);
 // scripts/test-refused-credential-throttle.js runs it on.
 //
 // No address is ever stored; the counters are src/rate-limit.js limiters

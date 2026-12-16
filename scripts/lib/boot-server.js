@@ -41,9 +41,8 @@ const LISTENING = /listening on :(\d+)/;
 export async function bootServer({ env = {}, unset = [], stores = "boot", entry = "src/server.js", args = [], readyPath = "/health", timeoutMs = 120_000, ipc = false } = {}) {
   let log = "";
   let exited = null;
-  // PAYMENT_LOCAL_SIGNATURE_CHECK off unless the suite says otherwise: most
-  // paid suites pay a stub facilitator with made-up signatures, which the
-  // refused-credential gate would read as invalid (src/refused-credential-gate.js).
+  // PAYMENT_LOCAL_SIGNATURE_CHECK off unless the suite says otherwise
+  // (scripts/lib/local-signature-check.js).
   const childEnv = { ...process.env, PAYMENT_LOCAL_SIGNATURE_CHECK: process.env.PAYMENT_LOCAL_SIGNATURE_CHECK ?? "off", ...(stores ? ownStoreEnv(stores) : {}), ...env, PORT: "0" };
   for (const k of unset) if (k !== "PORT") delete childEnv[k];
   const child = spawn(process.execPath, [...args, entry], {
