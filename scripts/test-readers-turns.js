@@ -123,7 +123,9 @@ ok(isDeepStrictEqual(got.categories, idx.indexedToolCategories("")), "the sliced
 // rows. A listing's name compiled into a pattern per row (descriptiveSentences
 // reading the name as the listing) cost about a millisecond a row and took a
 // 33,858-row build from 3.8 s to 25 s; a pattern is now built only when the
-// description holds the name, and kept by name.
+// description holds the name, and kept by name. Judged on Linux with
+// schedstat (CI); printed, not judged, on macOS; READERS_TURNS_JUDGE_ROWS=1
+// judges it on any host.
 {
   // From the store of all-new rows to the directory rebuilt over them: the
   // route index, the store-time screen prewarm and the directory build.
@@ -153,10 +155,12 @@ ok(isDeepStrictEqual(got.categories, idx.indexedToolCategories("")), "the sliced
   const rowBase = baselineMs();
   const ROW = { ms: Math.max(0.25, 0.015 * rowBase), note: `bound ${Math.round(Math.max(0.25, 0.015 * rowBase) * 1000)} us: 250 us or 0.015x the ${rowBase.toFixed(1)} ms baseline, the build read on the thread's CPU clock` };
   console.log(`# store, index, prewarm and directory build over all-new rows: ${ms.toFixed(0)} ms of thread CPU for ${rows} rows (${perRowUs.toFixed(0)} us a row; ${paused.toFixed(0)} ms of reported pauses taken out of ${cpu.toFixed(0)} ms; ${share.toFixed(2)} of two cores idle across it)`);
-  // Judged where thread CPU is a measure of this build's work: with schedstat
-  // (Linux, where CI runs on cores of its own; CI requires it). On macOS it
-  // is not, whatever the cores' idle reading says: the same build, with the
-  // same work counted (3,767,491 postings, one compaction pass walking
+  // Where it is judged: on Linux with schedstat (CI, which requires it) the
+  // bound above (250 us a row, or 0.015x the baseline where that is more) is
+  // judged on every run; on macOS the reading is printed and not judged;
+  // READERS_TURNS_JUDGE_ROWS=1 judges it on any host. On macOS thread CPU is
+  // not a measure of this build's work, whatever the cores' idle reading
+  // says: the same build, with the same work counted (3,767,491 postings, one compaction pass walking
   // 3,640,290 ids, read at two slice lengths), read 146 to 578 us a row of
   // thread CPU, almost all of it user time, with the collector's reported
   // pauses 0.2 to 0.6 s and its sampled share 1.4% of the window. It grows with
@@ -165,13 +169,11 @@ ok(isDeepStrictEqual(got.categories, idx.indexedToolCategories("")), "the sliced
   // cores' idle reading 1.00 across 270 and 293 us builds), and a small job on
   // the same thread in the same window (the baseline job, or the serve screen
   // over 60 rows) read 0.9 to 1.3 times its quiet cost: the build's working
-  // set is refilled after each preemption and a small one is not. So the
-  // macOS run prints the reading and does not judge it;
-  // READERS_TURNS_JUDGE_ROWS=1 judges it anyway (a planted cost per row).
+  // set is refilled after each preemption and a small one is not.
   const judged = OURS_READING.startsWith("wall") || process.env.READERS_TURNS_JUDGE_ROWS === "1";
   ok(rows > 50_000, `control: the build covers every stored row (${rows} rows)`);
   if (judged) ok(perRowUs <= ROW.ms * 1000, `the directory build over all-new rows costs at most ${(ROW.ms * 1000).toFixed(0)} us of thread CPU a row (${perRowUs.toFixed(0)} us; ${ROW.note})`);
-  else console.log(`# not judged: no schedstat, so thread CPU is not this build's work alone (see above; ${share.toFixed(2)} of two cores idle across it)`);
+  else console.log(`# not judged: printed only on macOS (judged on Linux with schedstat, or with READERS_TURNS_JUDGE_ROWS=1); ${share.toFixed(2)} of two cores idle across it`);
 }
 // 4. The directory flatten's own share of a turn: each of its slices holds at
 // most FLATTEN_SLICE_MS (4 ms) of thread CPU plus the one step (a row) it was
