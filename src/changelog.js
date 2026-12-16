@@ -168,6 +168,13 @@ const ENTRIES = [
     ],
   },
   {
+    date: "2026-12-16",
+    title: "Licensed media search when its source is busy",
+    items: [
+      "Tools: `licensed-media-search` asks Wikimedia Commons once more after a short pause when the search answers that it is busy. Still busy, it answers 503 with Retry-After, `sourceOutage: true` and `hint: \"source-busy\"`, so the caller knows to ask again shortly. Every other refused search is answered as before.",
+    ],
+  },
+  {
     date: "2026-12-15",
     title: "Search for reading a web page",
     items: [

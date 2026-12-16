@@ -14,6 +14,7 @@
 import { COMMONS_API, fileFieldText, getJson, licenseLink } from "./enrich-kit.js";
 import { partialFields, clampFields } from "../partial-answer.js";
 import { markUntrusted } from "./provenance.js";
+import { ceilingLeftMs } from "../run-ceiling.js";
 
 const bad = (message, statusCode = 400) => Object.assign(new Error(message), { statusCode });
 
@@ -31,6 +32,23 @@ const PREVIEW_WIDTH = 640;
 // The MediaWiki API's codes for a parameter it would not take (badvalue,
 // missingparam, paramvalidator-*, ...): the request is ours, never an outage.
 const PARAMETER_ERROR = /^(?:bad|invalid|missing|unknown|unrecognized|nosuch|toomany|mustbe|multival|paramvalidator)/i;
+
+// The MediaWiki API's codes for a source too busy to run a read right now:
+// its search backend's pool is full (cirrussearch-too-busy-error and the
+// other cirrussearch-*busy* codes), its replicas lag (maxlag) or it limits
+// the client (ratelimited). Commons answers them as HTTP 200 with an `error`,
+// and the same request a moment later often runs.
+// Read in one pass each: a fixed name, or the search backend's prefix, its
+// one character class, and the word busy.
+export function isBusyCode(code) {
+  const c = String(code ?? "").toLowerCase();
+  return c === "ratelimited" || c === "maxlag" || (/^cirrussearch-[a-z-]+$/.test(c) && c.includes("busy"));
+}
+// A busy search is read once more after a short pause, never past the run's
+// ceiling (the pause and a read's room, `readRoomMs`, must fit in what it
+// has left); busy again, the answer is a 503 with Retry-After.
+export const BUSY_RETRY = { pauseMs: 1_500, readRoomMs: 1_000, retryAfterSeconds: 30 };
+const isBusy = (data) => isBusyCode(data?.error?.code);
 
 export const SEARCH_REST = { slowMs: 1_000, restMs: 5_000 };
 let restUntil = 0;
@@ -143,7 +161,19 @@ async function licensedMediaSearch(input = {}) {
     iiextmetadatafilter: "Artist|Attribution|AttributionRequired|Categories|License|LicenseShortName|LicenseUrl|NonFree|Restrictions",
     iiextmetadatalanguage: "en", format: "json", formatversion: "2",
   });
-  const { data } = await getJson(`${COMMONS_API}?${params}`, "Wikimedia Commons", {}, "search", { pace: rested });
+  const search = async () => (await getJson(`${COMMONS_API}?${params}`, "Wikimedia Commons", {}, "search", { pace: rested })).data;
+  let data = await search();
+  if (isBusy(data) && ceilingLeftMs() > BUSY_RETRY.pauseMs + BUSY_RETRY.readRoomMs) {
+    await new Promise((r) => setTimeout(r, BUSY_RETRY.pauseMs));
+    data = await search();
+  }
+  // Busy twice (or no time left to ask again): the source's search, not this
+  // request, so it is marked sourceOutage, with when to ask again.
+  if (isBusy(data)) {
+    throw Object.assign(bad(`Wikimedia Commons' search is busy right now and did not run this search - retry in ${BUSY_RETRY.retryAfterSeconds} seconds`, 503), {
+      sourceOutage: true, retryAfter: BUSY_RETRY.retryAfterSeconds, attribution: "upstream", hint: "source-busy",
+    });
+  }
   // A refused search is an answer with an `error`, never an empty result. It
   // is marked sourceOutage (the answer's field, src/tool-error-fields.js)
   // unless its code names a parameter the API would not take, which is a

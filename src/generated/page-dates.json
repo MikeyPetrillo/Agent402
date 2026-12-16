@@ -192,7 +192,7 @@
     "src/tools/launch-pack.js": "2026-12-09",
     "src/tools/lazy-deps.js": "2026-12-04",
     "src/tools/lending-rates-kit.js": "2026-12-05",
-    "src/tools/licensed-media-kit.js": "2026-12-14",
+    "src/tools/licensed-media-kit.js": "2026-12-16",
     "src/tools/linkedin-article-kit.js": "2026-12-14",
     "src/tools/listing-domains.js": "2026-12-08",
     "src/tools/llm-context-kit.js": "2026-12-07",

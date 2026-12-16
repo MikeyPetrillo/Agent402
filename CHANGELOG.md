@@ -149,6 +149,14 @@ Gateway:
   turned off is sent its lowest effort for a call that turns reasoning off;
   `agent402_reasoning_adjusted` names either change.
 
+### 2026-12-16 (Licensed media search when its source is busy)
+Tools:
+- `licensed-media-search` asks Wikimedia Commons once more after a short
+  pause when the search answers that it is busy. Still busy, it answers 503
+  with Retry-After, `sourceOutage: true` and `hint: "source-busy"`, so the
+  caller knows to ask again shortly. Every other refused search is answered
+  as before.
+
 ### 2026-12-15 (Search for reading a web page)
 Search:
 - Everyday asks to read a web page's content, such as "fetch a web page",
