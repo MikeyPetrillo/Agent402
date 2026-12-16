@@ -67,6 +67,13 @@ try {
   for (const q of ["fetch a page", "grab a page", "load a page", "get a page", "open a page", "read a page", "download a page", "how to fetch a page", "please fetch the page https://example.com/a"]) {
     const j = await (await fetch(`${base}/api/find?q=${encodeURIComponent(q)}&k=3`)).json();
     ok(j.results?.[0]?.slug === "extract" && !j.hint, `find "${q}" -> extract first, served (${(j.results || []).map((x) => x.slug).join(",")}${j.hint ? " [miss]" : ""})`);
+    const r = await routeTop(q);
+    ok(r === "extract", `route "${q}" -> extract first, as find ranks it (got ${r})`);
+  }
+  // The speed asks stay page-speed's on /api/route.
+  for (const q of ["page load time", "how fast does a page load", "page speed", "load time of a page", "get page speed"]) {
+    const r = await routeTop(q);
+    ok(r === "page-speed", `CONTROL route "${q}" -> page-speed (got ${r})`);
   }
   // Its controls: a page's other parts, a pdf's page, a json fetch, an agent card, a page in a browser.
   for (const [q, want] of [["get page speed", "page-speed"], ["page speed", "page-speed"], ["load time of a page", "page-speed"], ["page change", "page-change"], ["watch a page for changes", "page-change"],

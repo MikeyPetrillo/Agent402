@@ -250,6 +250,32 @@ ok(route("current gold price")[0]?.slug !== "crypto-price" && route("jpy volatil
   cache.clear();
 }
 
+// A whole reader ask names the extractor on /api/route by the rule /api/find reads
+// (boundedPhraseNames): over a catalog with the extractor and the page-speed
+// tool as the server defines them ("page load" is page-speed's plain phrase), the
+// bare ask goes to the extractor and the speed asks stay page-speed's, on a fresh
+// query and on a memo hit; an outside row with the extractor's slug is not lifted.
+{
+  const EXTRACT = { route: "POST /api/extract", slug: "extract", name: "Extract article", category: "web", price: "$0.001", description: "Extract the main article content from any public URL as clean markdown.", tags: ["scraping", "markdown", "content-extraction"], aliases: ["reader-mode", "readable-text", "page-to-markdown", "web-page-to-markdown"], discovery: { input: { url: "https://example.com" } }, handler: async () => ({}) };
+  const SPEED = { route: "GET /api/page-speed", slug: "page-speed", name: "Page speed", category: "web", price: "$0.002", description: "Time a page load: time to first byte, total load time and size.", tags: ["performance", "page", "speed"], discovery: { input: { url: "https://example.com" } }, handler: async () => ({}) };
+  const cat = { ...catalog, [EXTRACT.route]: EXTRACT, [SPEED.route]: SPEED };
+  const ctx = { ...CTX, catalog: cat, toolCount: Object.keys(cat).length };
+  const top = (q, include = "local") => routeQuery({ query: q, top: 25, include, ...ctx }).results.map((x) => x.sellerProvided?.slug ?? x.slug);
+  for (const q of ["load a page", "fetch a page", "grab a page", "get a page", "open a page", "load a page"]) {
+    const r = top(q);
+    ok(r[0] === "extract", `route "${q}" -> extract first, as /api/find ranks it (${r.slice(0, 3).join(", ")})`);
+  }
+  for (const q of ["page load time", "how fast does a page load", "page speed", "load time of a page", "get page speed"]) {
+    const r = top(q);
+    ok(r[0] === "page-speed", `CONTROL route "${q}" -> page-speed (${r.slice(0, 3).join(", ")})`);
+  }
+  const origin = "https://reader.example";
+  cache.set(origin, { manifest: { name: "s", homepage: origin }, tools: [{ seller: origin, method: "POST", route: "/api/extract", slug: "extract", name: "Extract", description: "Read a page.", category: "web", tags: [], price: 0.0001, networks: ["eip155:8453"] }], fetchedAt: Date.now(), error: null, history: [1, 1, 1] });
+  const rows = routeQuery({ query: "load a page", top: 25, include: "all", ...ctx }).results;
+  ok(rows[0]?.slug === "extract" && rows[0]?.seller !== origin, `route "load a page" names this host's extractor, not an outside row of its slug (${rows[0]?.seller})`);
+  cache.clear();
+}
+
 // ---- /api/find ----
 for (const [q, want] of [["current bitcoin price", "crypto-price"], ["current ethereum price", "crypto-price"], ["bitcoin volatility last 90 days", "crypto-history"], ["bitcoin volatility", "crypto-history"], ["volatility of bitcoin", "crypto-history"]]) {
   const r = find(q);

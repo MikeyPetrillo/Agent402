@@ -214,7 +214,7 @@ import { priceToMicroUsd, priceUsdOf, isPricedAboveZero, atomicContext, atomicAm
 // Re-exported: the dataset snapshot, the server and the tests import it from here.
 export { priceToMicroUsd };
 import { queryTerms, withoutFiller, isCjkTerm, splitTokens, caseRuns, substringMatcher, arithmeticAsk } from "./query-terms.js";
-import { phraseAliasHits } from "./phrase-aliases.js";
+import { phraseAliasHits, boundedPhraseNames } from "./phrase-aliases.js";
 import { canonicalHost, getLeaderboardSnapshot, getLeaderboardCircularWallets } from "./leaderboard.js";
 import { routeExecuteCovers, routeExecuteHint } from "./tools/route-execute.js";
 import { screenTexts, ROW_FIELD_READINGS } from "./listing-screen-offload.js";
@@ -16032,6 +16032,8 @@ const ROUTE_COLLECT_YIELD_MASK = 1023;
 // Scored rows read between chances to yield in the passes after the sort
 // (the capability-gap split, the sellers count): 2,048 a step were 0.8 ms.
 const ROUTE_PASS_YIELD_MASK = 511;
+// How far down the ranked rows a whole ask's named tool is looked for.
+const ROUTE_ASK_NAMES_ROWS = 100;
 // Rows of an unindexed entry tested between chances to yield.
 const ROUTE_CANDIDATE_YIELD_MASK = 15;
 // Candidate rows put in listed order between chances to yield.
@@ -16428,6 +16430,21 @@ function* routeQueryStepsRun({ query, top, include, networkFilter, strictNetwork
     if (gapNamed) ranked = named.concat(rest);
   }
   const gapMiss = !!gap && scored.length > 0 && gapNamed === 0;
+  // A bounded phrase that is the whole ask ("load a page"; src/phrase-aliases.js
+  // boundedPhraseNames, the rule /api/find reads, so the two cannot drift)
+  // names this host's tool: its row goes first, the rest keep their order.
+  // Looked for among the first ROUTE_ASK_NAMES_ROWS rows (the phrase's own
+  // credit puts it there); read after the sort on every pass, never memoized.
+  const askNames = gap ? null : boundedPhraseNames(q);
+  if (askNames !== null) {
+    const end = Math.min(ranked.length, ROUTE_ASK_NAMES_ROWS);
+    for (let i = 1; i < end; i++) {
+      const row = ranked[i];
+      if (row[1].seller !== LOCAL_SELLER || toolStatics(row[1]).slug !== askNames) continue;
+      ranked = [row, ...ranked.slice(0, i), ...ranked.slice(i + 1)];
+      break;
+    }
+  }
 
   // Per-seller diversity cap (M6, "Five Attacks on x402" Attack IV — Sybil /
   // metadata capture). Ranking is already sorted best-first; naively taking the
