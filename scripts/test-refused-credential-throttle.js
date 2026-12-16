@@ -50,7 +50,7 @@ import { createServer } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
 import { bootServer } from "./lib/boot-server.js";
 import { METERED_UNPAID_QUOTES_PER_MIN } from "../src/unpaid-quote-budget.js";
-import { localSignatureCheckOn, readX402Payment, buyerCausedRefusalCode, createRefusedCredentialGate } from "../src/refused-credential-gate.js";
+import { localSignatureCheckOn, readX402Payment, buyerCausedRefusalCode, createRefusedCredentialGate, createSettledPayers, SETTLED_PAYER_TTL_MS } from "../src/refused-credential-gate.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -64,8 +64,10 @@ const { verifyTypedData } = await import("viem");
 const BUYER = wallet(), BUYER2 = wallet(), UNFUNDED = wallet(), OTHER = wallet(), FLAKY = wallet(), SETTLE_DOWN = wallet();
 // A contract wallet (EIP-1271): an address with no key, whose owner OTHER signs.
 const CONTRACT = `0x${randomBytes(20).toString("hex")}`;
-const FUNDED = new Set([BUYER.address, BUYER2.address, FLAKY.address, SETTLE_DOWN.address, CONTRACT].map((a) => a.toLowerCase()));
-const CONTRACTS = new Set([CONTRACT.toLowerCase()]);
+// A second funded contract wallet that never settles before section 10's control.
+const CONTRACT2 = `0x${randomBytes(20).toString("hex")}`;
+const FUNDED = new Set([BUYER.address, BUYER2.address, FLAKY.address, SETTLE_DOWN.address, CONTRACT, CONTRACT2].map((a) => a.toLowerCase()));
+const CONTRACTS = new Set([CONTRACT.toLowerCase(), CONTRACT2.toLowerCase()]);
 const outage = { verify: false, settle: false };
 const SIG_TYPES = { TransferWithAuthorization: [
   { name: "from", type: "address" }, { name: "to", type: "address" }, { name: "value", type: "uint256" },
@@ -74,9 +76,10 @@ const SIG_TYPES = { TransferWithAuthorization: [
 /** The facilitator's own signature check: a contract wallet's code accepts its owner's signature. */
 const signatureHolds = async (p) => {
   const auth = p?.payload?.authorization, acc = p?.accepted;
-  if (CONTRACTS.has(String(auth?.from || "").toLowerCase())) return true;
+  // A contract wallet's code accepts its owner's (OTHER's) signature only.
+  const signerOf = CONTRACTS.has(String(auth?.from || "").toLowerCase()) ? OTHER.address : auth.from;
   try {
-    return await verifyTypedData({ address: auth.from, domain: { name: acc.extra.name, version: acc.extra.version, chainId: 8453, verifyingContract: acc.asset }, types: SIG_TYPES, primaryType: "TransferWithAuthorization", message: { ...auth, value: BigInt(auth.value), validAfter: BigInt(auth.validAfter), validBefore: BigInt(auth.validBefore) }, signature: p.payload.signature });
+    return await verifyTypedData({ address: signerOf, domain: { name: acc.extra.name, version: acc.extra.version, chainId: 8453, verifyingContract: acc.asset }, types: SIG_TYPES, primaryType: "TransferWithAuthorization", message: { ...auth, value: BigInt(auth.value), validAfter: BigInt(auth.validAfter), validBefore: BigInt(auth.validBefore) }, signature: p.payload.signature });
   } catch { return false; }
 };
 let verifies = 0, settles = 0;
@@ -332,6 +335,45 @@ try {
       const fctl = await run("198.51.100.51", () => payment(OTHER, { as: BUYER2.address }), "invalid_exact_evm_payload_signature: bad", N + 1);
       ok(fctl[N] === 429 && addr.n.get("198.51.100.51") === N && !payer.n.get(BUYER2.address.toLowerCase()), `control: a signature refusal for another key's header counts the address, never from (429 at ${fctl.indexOf(429) + 1})`);
     } finally { app.closeAllConnections?.(); app.close(); }
+  }
+
+  // 10. A contract wallet that settled is not held up by others' junk on a
+  // shared address; an unsettled one is; a forged header naming the settled
+  // wallet spends only that wallet's own exemption budget.
+  {
+    const S = "203.0.113.99"; // a shared egress, filled with other people's signature junk
+    const rj = await until429(S, () => payment(OTHER, { as: BUYER2.address }).then((h) => ({ "payment-signature": h })), N + 5);
+    ok(rj.at === N + 1, `the shared address reads 429 for foreign junk (at ${rj.at})`);
+    const st = settles;
+    const proven = [];
+    for (let i = 0; i < 3; i++) proven.push((await send(S, { "payment-signature": await payment(OTHER, { as: CONTRACT }) })).status);
+    ok(proven.every((c) => c === 200) && settles === st + 3, `a contract wallet that settled here is served and settled past the address budget, behind the junk-heavy address (${proven.join(",")})`);
+    const v = verifies;
+    const unsettled = await send(S, { "payment-signature": await payment(OTHER, { as: CONTRACT2 }) });
+    ok(unsettled.status === 429 && verifies === v && /from this address/.test(unsettled.json_?.error || ""), `control: a foreign signer that has not settled is still refused at the address budget, with no verify (${unsettled.status})`);
+    // A forger names the settled wallet with a third key's signature.
+    const vf = verifies;
+    const rf = await until429(S, () => payment(UNFUNDED, { as: CONTRACT }).then((h) => ({ "payment-signature": h })), N + 5);
+    ok(rf.at === N + 1 && rf.codes.slice(0, -1).every((c) => c === 402) && verifies - vf === N, `a forged header naming the settled wallet reaches verify at most ${N} times, then reads 429 (at ${rf.at}; verifies +${verifies - vf})`);
+    const fresh = await send("203.0.113.100", { "payment-signature": await payment(OTHER, { as: CONTRACT }) });
+    ok(fresh.status === 200, `the settled contract wallet is still served from an address with no junk (${fresh.status})`);
+  }
+
+  // 11. The settled-wallet record: an hour, bounded, addresses only.
+  {
+    let t = 0;
+    const sp = createSettledPayers({ max: 3, now: () => t });
+    const a = (n) => `0x${String(n).padStart(40, "0")}`;
+    sp.add(a(1).toUpperCase().replace("0X", "0x"));
+    ok(sp.has(a(1)) && !sp.has(a(2)), "a wallet that settled is held (read in lower case); another is not");
+    t = SETTLED_PAYER_TTL_MS - 1;
+    ok(sp.has(a(1)), "it is held until its hour is up");
+    t = SETTLED_PAYER_TTL_MS;
+    ok(!sp.has(a(1)) && sp.size === 0, "and dropped at the hour");
+    for (let i = 1; i <= 5; i++) sp.add(a(i));
+    ok(sp.size === 3 && !sp.has(a(1)) && !sp.has(a(2)) && sp.has(a(5)), `at most ${3} are held, the oldest dropped first (${sp.size})`);
+    sp.add("not an address");
+    ok(sp.size === 3 && !sp.has("not an address"), "a value that is not an address is never held");
   }
 } catch (e) {
   ok(false, `unexpected error: ${e?.stack || e}`);
