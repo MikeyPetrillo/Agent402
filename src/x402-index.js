@@ -16099,6 +16099,21 @@ const ROUTE_ORDER_YIELD_ROWS = 2048;
 let candidateYields = 0;
 /** Test hook: yields taken while unindexed rows were tested. */
 export function _routeCandidateYieldsForTest() { return candidateYields; }
+/** Test hook: of an entry's decorated rows, how many have their injection and
+ *  excluded-category verdicts read (a backlog scan leaves both for the rows
+ *  that score). */
+export function _verdictsReadForTest(origin) {
+  const v = cache.get(origin);
+  const pool = v ? remotePoolMemo.get(v) : null;
+  if (!Array.isArray(pool)) return null;
+  let injected = 0, excluded = 0;
+  for (const t of pool) {
+    const st = t[TOOL_STATICS] || toolStaticsMemo.get(t);
+    if (st && st.injected !== undefined) injected++;
+    if (st && st.excluded !== undefined) excluded++;
+  }
+  return { rows: pool.length, injected, excluded };
+}
 let routeSortYields = 0;
 /** Test hook: yields taken inside the ranking sort. */
 export function _routeSortYieldsForTest() { return routeSortYields; }

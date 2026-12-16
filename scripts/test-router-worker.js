@@ -35,7 +35,7 @@ import { waitUntil } from "./lib/wait-until.js";
 
 const xi = await import("../src/x402-index.js");
 const pool = await import("../src/router-pool.js");
-const { routeQuery, routeQueryAsync, routeQueryAsyncInThread, _routeCandidateYieldsForTest, _routeIndexStatsForTest, _cacheForTests, _setBazaarQualityForTest, warmRouteIndex, _routeIndexSettledForTest } = xi;
+const { routeQuery, routeQueryAsync, routeQueryAsyncInThread, _routeCandidateYieldsForTest, _routeQueryStepsForTest, _verdictsReadForTest, _routeIndexStatsForTest, _cacheForTests, _setBazaarQualityForTest, warmRouteIndex, _routeIndexSettledForTest } = xi;
 const { startRouterPool, stopRouterPool, routerPoolStatus, routerPoolLoaded, _routerPoolForTest: hooks } = pool;
 
 let n = 0;
@@ -235,6 +235,26 @@ const burstQueries = Array.from({ length: BURST }, (_, k) => `get the ${HOT[k % 
   ok(pending >= 900 && ends.every((e) => e.rows > 0), `a burst over a backlog of ${pending} entries answers every query with rows`);
   ok(tested <= 8 * backlogRows, `the burst tested ${tested} unindexed rows, ${(tested / backlogRows).toFixed(1)} times the backlog's ${backlogRows} (at most 8)`);
   ok(first <= 0.6 * last, `the first query of the burst answers first (${Math.round(first)} ms, the last ${Math.round(last)} ms)`);
+}
+{
+  // A query's scan of the backlog decides a row is a candidate by its text
+  // alone: the injection and category verdicts (the listing screens, most of a
+  // cold query's time) are read for the rows that score, not for every row it
+  // tests. Rows of text no screen has read yet, one query driven to its end in
+  // this turn, so the drain reads none of them in between.
+  const origins = [];
+  for (let i = 0; i < 100; i++) {
+    const origin = `https://fresh${i}.example`;
+    origins.push(origin);
+    const tools = Array.from({ length: 30 }, (_, j) => ({ seller: origin, method: "GET", route: `/api/fresh-${i}-${j}`, slug: `fresh-${i}-${j}`, name: `fresh tool ${i} ${j}`, description: `reads the kind${i}x record number ${j} as json`, category: "data", tags: [`f${i}`], price: 0.01, networks: ["eip155:8453"], payToByNetwork: { "eip155:8453": "0x" + String(9000 + i).padStart(40, "0") } }));
+    cache.set(origin, { manifest: { name: `fresh${i}`, homepage: origin }, tools, fetchedAt: Date.now(), error: null, history: [1, 1, 1] });
+  }
+  const { steps } = _routeQueryStepsForTest({ query: "kind7x", top: 5, include: "external", ...ctx });
+  let r = steps.next();
+  while (!r.done) r = steps.next();
+  const read = origins.map(_verdictsReadForTest).filter(Boolean).reduce((a, x) => ({ rows: a.rows + x.rows, injected: a.injected + x.injected, excluded: a.excluded + x.excluded }), { rows: 0, injected: 0, excluded: 0 });
+  ok(r.value.results.length > 0 && read.rows === 3000, `one query scanned the fresh backlog and answered (${read.rows} rows, ${r.value.results.length} answered)`);
+  ok(read.injected <= read.rows / 4 && read.excluded <= read.rows / 4, `the scan read the verdicts of the rows that score only (injection ${read.injected}, category ${read.excluded} of ${read.rows})`);
 }
 
 async function bootAndBurst(routerWorkers) {
