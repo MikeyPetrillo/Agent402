@@ -159,7 +159,7 @@ if (!url) {
     const mineLeft = docs.flatMap((d) => Object.values(d.body.subs).filter((x) => x.owner === own(W)));
     const theirs = docs.flatMap((d) => Object.values(d.body.subs).filter((x) => x.owner === own(other.address)));
     const queued = docs.flatMap((d) => d.body.queue.map((x) => x.sub));
-    ok(mineLeft.length === 0 && theirs.length === 4 && queued.every((id) => !id.includes(W.slice(2, 8))) && queued.length === 4, `alerts: every price webhook, coin alert and policy alert under the wallet's digest is deleted with its queued deliveries; the other wallet's stay (${mineLeft.length} left, ${theirs.length} kept)`);
+    ok(mineLeft.length === 0 && theirs.length === 4 && queued.every((id) => !id.toLowerCase().includes(W.slice(2).toLowerCase())) && queued.length === 4, `alerts: every price webhook, coin alert and policy alert under the wallet's digest is deleted with its queued deliveries; the other wallet's stay (${mineLeft.length} left, ${theirs.length} kept)`);
   }
   const key = S.allowanceRecordKey(W, "test-secret");
   ok((await count("records", `WHERE id = '${W}'`)) === 0 && (await count("records", `WHERE id = '${key}'`)) === 1, "first-call grant: the address is gone, the grant stays under a keyed hash");

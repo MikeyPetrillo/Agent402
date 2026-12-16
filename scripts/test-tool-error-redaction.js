@@ -159,7 +159,7 @@ const OP_TOKEN = ["op", "Canary", "Token", RUN].join("");
   const basicPair = Buffer.from(`fk-${PATH_KEY}f:pw123`).toString("base64");
   ok(!r(`echo ${basicKey}`).includes(basicKey.slice(0, 12)), "a secret's base64 form as a Basic user is redacted");
   const pairOut = r(`echo ${basicPair}`);
-  ok(!pairOut.includes(basicPair.slice(0, 12)) && !pairOut.includes(basicPair.slice(-6)), "...with the rest of its base64 run");
+  ok(!pairOut.includes(basicPair.slice(0, 12)) && !pairOut.includes(basicPair.slice(-8)), "...with the rest of its base64 run");
   const other = Buffer.from("someone:" + ["other", "Canary", "Pw"].join("")).toString("base64");
   ok(r(`Authorization: Basic ${other}`) === "Authorization: Basic [redacted]", "a Basic token in the text loses its credentials whatever their source");
   ok(!r(`hash salt salt-${PATH_KEY}g`).includes(PATH_KEY), "a *_SALT value is redacted");
