@@ -20,7 +20,8 @@ Router:
   instead of being refused at the first bound.
 Operations:
 - Sanctions records: while the store is away, a record keeps at most two copies
-  in the Redis journal, one stored and one on its way, not one per refusal.
+  in the Redis journal, one stored and one on its way, not one per refusal, and
+  a graceful restart keeps every refusal counted.
 
 ### 2026-12-15 (Memory and Grok Build pages)
 Site:
