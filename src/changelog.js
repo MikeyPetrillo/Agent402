@@ -104,6 +104,14 @@ const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
     date: "2026-12-16",
+    title: "Final review fixes",
+    items: [
+      "Tools: `sql-guard` proves a range only from the forms it lists: plain numbers, dates with a year up to 9999, times inside the day, and intervals. An UPDATE or DELETE whose range ends in any other text that starts with a digit (`'10-ABC'`), or in a quoted `'2400'` or `'0000'`, which a time column reads as an end of the day, now gets a warning that its bound is not proven, where some of these passed before. Use a bound parameter or an unquoted number for such a range.",
+      "Tools: `sql-guard` reads PostgreSQL's own `pg_` views and functions by a list of the ones that describe objects, this session or server-wide counters, and blocks the rest, such as the progress views, `pg_blocking_pids` and `pg_current_logfile`. It also blocks `PREPARE TRANSACTION` and reads of large objects (`lo_get`).",
+    ],
+  },
+  {
+    date: "2026-12-16",
     title: "Live rail reading kept current",
     items: [
       "API: A refresh of the live rail reading behind /revenue that does not finish in time is dropped and the next read starts a new one. A reading past its refresh period and grace carries `stale: true` and its `ageSeconds` on /api/revenue, /revenue says the rail status is delayed, and `revenueLive` on /api/gateway-status reads `stale`.",

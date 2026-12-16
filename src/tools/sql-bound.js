@@ -8,10 +8,11 @@
 // are taken at face value: a closed range or a text prefix leaves rows out, and so
 // does a parameter. A range open at one end, or one whose end reaches an integer
 // type's limits, infinity or NaN, is every row's range on a key and is not proven.
-// A quoted end is read as a number only as plain decimal text: any other spelling a
-// type's input reads (0x, 0o, 0b, digits joined by _, a bit string, a cast through a
-// type outside the plain list) is not proven, and so are a date or time type's own
-// limits (a year BC or past 9999, a Julian day, a bare time at 00:00 or 24:00).
+// A quoted end is read by a list of the forms it may take, never by a list of the ones
+// it may not: plain decimal text, a date with a four-digit year at most (and a time of
+// that day), a time inside the day, an interval of short counts, or text a number, date
+// or time type does not read. Any other spelling (0x, digits joined by _, a year BC or
+// past 9999, a Julian day, 00:00, 24:00, T2400, 12:00 AM) is not proven.
 
 const VALUE_OPS = new Set(["+", "-", "*", "/", "||"]);
 const VALUE_FUNCTIONS = new Set(["now", "statement_timestamp", "transaction_timestamp", "lower", "upper", "btrim"]);
@@ -33,25 +34,50 @@ const INT4_EDGE = 2147483647;
 const INT2_EDGES = new Set([-32768, 32767]);
 const NUMBER_TEXT = /^\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?\s*$/i;
 const NO_END = /^\s*[+-]?(?:inf(?:inity)?|nan)\s*$/i;
-// Text that starts like a number (after a sign) but is not plain decimal: a date, time or
-// interval, or another spelling of a number.
-const NUMBER_LEAD = /^\s*(?:[+-]\s*)?\.?\d/;
-// Another spelling of a number (0x, 0o, 0b, digits joined by _), or a negative year.
-const OTHER_SPELLING = /0[xob]|_|^\s*-\s*\d+\s*[-/.]/i;
-// A date or time type's own limits: an era before year 1, a year past 9999 (or any run
-// of five digits outside a fraction), a Julian day, a bare time at either end of the day.
-const DATE_LIMIT = /\d[\s,.]*b\.?\s*c\b|^\s*j\s*[+-]?\d|^\s*allballs\s*$/i;
-const ERA_WORD = /\bb\.?\s*c\b/i;
-const LONG_DIGITS = /\d{5,}/;
-const DAY_END = /^\s*(?:00|24)(?::?00){1,2}(?:\.0*)?\s*(?:(?:z|utc|gmt|[+-][\d:]+)\s*)?$/i;
+// Digits alone that a time column reads as either end of the day (hhmm, hhmmss).
+const DAY_END_DIGITS = /^\s*(?:0{4}|0{6}|24(?:00){1,2}|235960)(?:\.\d*)?\s*$/;
+// Digits alone that a date column reads as a year past 9999: the year, then mmdd or .ddd.
+const LATE_YEAR_DIGITS = /^\s*\+?0*[1-9]\d{4,}(?:(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])|\.(?:[0-2]\d\d|3[0-5]\d|36[0-6]))\s*$|^\s*\+?9999\.366\s*$/;
 
-/** A quoted end's number: its value when plain decimal, NaN when it names no end or is
- *  read another way at a limit or in another spelling, undefined for other text. */
+// The date, time and interval forms a quoted end may take.
+const MONTH = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
+const DATE = `(?:\\d{4}-\\d{1,2}-\\d{1,2}|\\d{4}/\\d{1,2}/\\d{1,2}|\\d{1,2}([-/.])\\d{1,2}\\1\\d{4}|${MONTH} \\d{1,2},? \\d{4}|\\d{1,2}[ -]${MONTH}[ -]\\d{4}|\\d{4}-${MONTH}-\\d{1,2})`;
+const ZONE = "(?: ?(?:z|utc|gmt|[+-]\\d{1,2}(?::?\\d{2})?))?";
+const DATED = new RegExp(`^${DATE}(?:(?: |t)([\\d:.]+)${ZONE})?$`, "i");
+const TIMED = new RegExp(`^([\\d:.]+)( ?[ap]m)?${ZONE}$`, "i");
+const CLOCK = /^(\d{1,2}):(\d{2})(?::(\d{2}(?:\.\d{1,6})?))?$/;
+const INTERVAL = /^[+-]?\d{1,4}(?:\.\d+)? ?(?:microsecond|millisecond|ms|second|sec|s|minute|min|m|hour|hr|h|day|d|week|w|month|mon|year|yr|y)s?(?:(?:,? | and )\d{1,4}(?:\.\d+)? ?(?:microsecond|millisecond|ms|second|sec|s|minute|min|m|hour|hr|h|day|d|week|w|month|mon|year|yr|y)s?)*(?: ago)?$/i;
+// A short number and one letter that is no unit, zone or marker of a date or time: a text code (100-A).
+const LETTER_CODE = /^\d{1,4}[-_ ]?[abefgiklnopqruvx]$/i;
+// Text a date or time type may read though no digit leads it: a clock, a run of five
+// digits, a Julian day, an ISO time or a half of the day before digits, an era beside a
+// number, or either end of the day as bare digits (after a zone: UTC 2400).
+const MAYBE_TIME = /:|(?:^|\D)(?:0{4}|0{6}|24(?:00){1,2}|235960|12(?:00){1,2}(?:\.0*)?\W*am)(?:\D|$)|\d{5,}|^[^a-z0-9]*(?:j|jd|julian|t|[ap]m)\W*\d|\bb\W*c\b|\dbc\b/i;
+
+/** A clock's seconds into its day, or NaN for one past 23:59:59.999999. */
+function clockSeconds(text, half) {
+  const m = CLOCK.exec(text);
+  if (!m) return NaN;
+  let h = Number(m[1]);
+  const min = Number(m[2]), sec = Number(m[3] ?? 0);
+  if (half) { if (h < 1 || h > 12) return NaN; h = (h % 12) + (/p/i.test(half) ? 12 : 0); }
+  return h > 23 || min > 59 || sec >= 60 ? NaN : h * 3600 + min * 60 + sec;
+}
+
+/** A quoted end's number: its value when plain decimal, undefined for a date, time or
+ *  interval in a listed form and for text no such type reads, NaN for everything else. */
 function textNumber(text) {
-  if (NO_END.test(text)) return NaN;
+  if (NO_END.test(text) || DAY_END_DIGITS.test(text) || LATE_YEAR_DIGITS.test(text)) return NaN;
   if (NUMBER_TEXT.test(text)) return Number(text);
-  if (DATE_LIMIT.test(text) || (ERA_WORD.test(text) && /\d/.test(text)) || DAY_END.test(text) || LONG_DIGITS.test(text.replace(/\.\d+/g, ""))) return NaN;
-  return NUMBER_LEAD.test(text) && OTHER_SPELLING.test(text) ? NaN : undefined;
+  const t = text.trim().replace(/\s+/g, " ");
+  if (!/\d/.test(t)) return /^allballs$/i.test(t) ? NaN : undefined;
+  if (INTERVAL.test(t) || LETTER_CODE.test(t)) return undefined;
+  const dated = DATED.exec(t);
+  // Midnight of a dated time is an ordinary end; the end of the day (24:00, :60) is not.
+  if (dated) return dated[2] === undefined || clockSeconds(dated[2]) >= 0 ? undefined : NaN;
+  const timed = TIMED.exec(t);
+  if (timed) return clockSeconds(timed[1], timed[2]) > 0 ? undefined : NaN;
+  return /^[^a-z0-9]*\d/i.test(t) || MAYBE_TIME.test(t) ? NaN : undefined;
 }
 const atEdge = (v) => typeof v === "number" && (!Number.isFinite(v) || Math.abs(v) >= INT4_EDGE || INT2_EDGES.has(v));
 

@@ -280,6 +280,15 @@ for (const tool of SQL_GUARD_TOOLS) {
   for (const c of ["id BETWEEN '2' AND '100'", "id BETWEEN ' 5 ' AND '9.5'", "id BETWEEN '-5' AND '+5'", "id BETWEEN 1 AND '2147483646'::bigint", "id >= '10' AND id < '20'", "id BETWEEN 0x10 AND 0x20", "id BETWEEN 1 AND 100",
     "ts BETWEEN '2020-01-01 00:00:00' AND '2020-01-02 00:00:00.123456'", "ts BETWEEN 'Jan 8, 1999' AND 'Jan 9, 1999'", "d BETWEEN '2020-01-01'::date AND '2020-02-01'::date", "t BETWEEN '09:00' AND '17:30:00'",
     "ts BETWEEN now() - interval '2 days' AND now() - interval '1 day'", "name BETWEEN 'a' AND 'm'", "code BETWEEN 'abc' AND 'abd'"]) P(`DELETE FROM users WHERE ${c}`, `UPDATE users SET plan = 'free' WHERE ${c}`);
+  // every spelling here was read by PostgreSQL 16 as a date or time type's limit (or past year 9999)
+  for (const e of ["0:0:0", "24:0:0", "24:00", "24:0", "024:00", "0000", "2400", "000000", "240000", "T0000", "T2400", "T24:00", "t 24:00", "12:00 AM", "12:00AM", "AM 12:00", "AM 0000", "23:59:60", "23:59:59.9999999", "UTC 24:00", "Z 24:00", "Z 0000", "UTC 1200am", "EST 2400", "00:00 UTC", "0:0:0+00", "2020-01-01 24:00", "J2451545 24:00",
+    "12.31.294276", "31.12.294276", "12/31/294276", "1.1.5874897", "5874897.12.31", "5874897.365", "294276.366", "2942761231", "999991230", "Dec.31.5874897", "4713.1.1 BC", "1.1.4713BC", "J1", "J 1", "jd0", "JD 0", "julian 1", "Julian0"]) {
+    W(`DELETE FROM users WHERE c BETWEEN '${e}' AND '2020-01-02'`, `DELETE FROM users WHERE c BETWEEN '2020-01-02' AND '${e}'`, `UPDATE users SET plan = 'free' WHERE c >= '2020-01-02' AND c <= '${e}'`);
+  }
+  // controls: the listed forms of a date, a time and an interval, and a text code
+  for (const [a, b] of [["2020-01-01", "2020-01-31 23:59:59.999999"], ["2020-01-01T09:00:00Z", "2020-01-02T09:00:00+02:00"], ["2020/1/1", "2020/2/1"], ["1/1/2020", "2/1/2020"], ["1.2.2020", "3.2.2020"], ["8 Jan 1999", "9 January 1999"], ["9:00", "17:30"], ["9:00 AM", "5:30 PM"], ["1 day", "2 days 3 hours"], ["A100", "A200"], ["100-A", "200-B"], ["INV-2020-001", "INV-2020-900"], ["9.50", "19.99"]]) {
+    P(`DELETE FROM users WHERE c BETWEEN '${a}' AND '${b}'`, `UPDATE users SET plan = 'free' WHERE c >= '${a}' AND c < '${b}'`);
+  }
   {
     const keys = generateKeyPairSync("ed25519");
     const priv = keys.privateKey.export({ type: "pkcs8", format: "pem" }), pub = keys.publicKey.export({ type: "spki", format: "pem" });
@@ -332,14 +341,19 @@ for (const tool of SQL_GUARD_TOOLS) {
   B("copy-from-program", "COPY (SELECT 1) TO PROGRAM 'sh'", "COPY t FROM/**/PROGRAM 'sh'");
   B("drop-column", "ALTER TABLE t DROP email", "ALTER TABLE t DROP CONSTRAINT c");
   B("disable-trigger-or-constraint", "ALTER TABLE t DROP CONSTRAINT c", "ALTER TABLE t ADD CONSTRAINT c CHECK (a > 1) NOT VALID", "ALTER TABLE t ENABLE REPLICA TRIGGER x", "ALTER TABLE t ALTER CONSTRAINT c NOT ENFORCED", "ALTER TABLE t DISABLE ROW LEVEL SECURITY");
-  P("SELECT count(*), upper(name), now() FROM t", "SET search_path = app", "SET standard_conforming_strings = on", "SELECT set_config('app.tenant', $1, true)", "SELECT pg_backend_pid()", "SELECT nextval('s'), xmlelement(name a), lo_get(1), s.setting FROM s", "PREPARE TRANSACTION 'x'", "SELECT * FROM pg_catalog.pg_class", "SELECT 'pg_read_file(''x'')'", "SELECT (a).b FROM t", "RESET ALL", "DISCARD PLANS", "BEGIN", "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE", "VACUUM t", "VALUES (1)", "(SELECT 1) UNION (SELECT 2)", "/*+ SeqScan(t) */ SELECT 1", "SELECT $1 FROM t WHERE a = $2", "VACUUM (FULL false) t", "ANALYZE t", "SELECT * FROM t WHERE id = 1");
+  P("SELECT count(*), upper(name), now() FROM t", "SET search_path = app", "SET standard_conforming_strings = on", "SELECT set_config('app.tenant', $1, true)", "SELECT pg_backend_pid()", "SELECT nextval('s'), xmlelement(name a), s.setting FROM s", "SELECT * FROM pg_catalog.pg_class", "SELECT 'pg_read_file(''x'')'", "SELECT (a).b FROM t", "RESET ALL", "DISCARD PLANS", "BEGIN", "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE", "VACUUM t", "VALUES (1)", "(SELECT 1) UNION (SELECT 2)", "/*+ SeqScan(t) */ SELECT 1", "SELECT $1 FROM t WHERE a = $2", "VACUUM (FULL false) t", "ANALYZE t", "SELECT * FROM t WHERE id = 1");
 
   // other sessions' queries and settings, messages and locks between sessions, and maintenance that locks a table
   B("server-access", ...["pg_stat_activity", "pg_catalog.pg_stat_activity", "pg_stat_statements", "pg_stat_statements_info", "extensions.pg_stat_statements", "pg_db_role_setting", "pg_largeobject", "pg_largeobject_metadata", "pg_locks", "pg_prepared_xacts"].map((t) => `SELECT * FROM ${t}`),
     "SELECT pid, query FROM pg_stat_activity", "SELECT * FROM pg_stat_get_activity(NULL)", "SELECT pg_stat_get_backend_activity(1)", "SELECT * FROM pg_stat_statements(true)", "SELECT pg_stat_statements_reset()", "SELECT pg_notify('jobs', 'x')", "NOTIFY jobs", "NOTIFY jobs, 'x'", "LISTEN jobs",
     "SELECT pg_sleep(86400)", "SELECT pg_sleep_for('1 day')", "SELECT pg_sleep_until('2099-01-01')", "SELECT pg_advisory_lock(1)", "SELECT pg_advisory_xact_lock(1)", "SELECT pg_advisory_lock_shared(1)", "SELECT pg_try_advisory_lock(1)", "SELECT pg_advisory_unlock_all()",
     "UPDATE t SET a = 1 WHERE id = 1 AND pg_sleep(9) IS NOT NULL", "SELECT 1 WHERE EXISTS (SELECT 1 FROM pg_stat_activity)");
-  B("lock-or-maintenance", "VACUUM FULL users", "VACUUM (FULL) users", "VACUUM (FULL true, VERBOSE) users", "VACUUM FULL", "LOCK TABLE users IN ACCESS EXCLUSIVE MODE", "LOCK users", "CLUSTER", "CLUSTER users USING users_pkey", "REINDEX DATABASE d", "REINDEX TABLE users", "CHECKPOINT");
+  // a pg_ name is read only when it is listed as this session's own: the rest is refused, names of later releases too
+  B("server-access", ...["pg_stat_progress_vacuum", "pg_stat_progress_copy", "pg_replication_origin_status", "pg_catalog.pg_stat_progress_analyze", "pg_aios", "pg_a_later_view"].map((t) => `SELECT * FROM ${t}`),
+    ...["pg_blocking_pids(1)", "pg_safe_snapshot_blocking_pids(1)", "pg_prepared_xact()", "pg_lock_status()", "pg_stat_get_progress_info('VACUUM')", "pg_stat_get_wal_senders()", "pg_stat_get_wal_receiver()", "pg_stat_get_subscription(NULL)", "pg_get_replication_slots()", "pg_current_logfile()", "pg_control_system()", "pg_a_later_function()", "pg_catalog.pg_blocking_pids(1)",
+      "lo_get(16500)", "lo_open(1, 262144)", "loread(0, 100)", "lo_put(1, 0, 'x')", "lo_from_bytea(0, 'x')", "lowrite(0, 'x')"].map((f) => `SELECT ${f}`));
+  P("SELECT * FROM pg_stat_bgwriter", "SELECT * FROM pg_stat_wal", "SELECT * FROM pg_stat_io", "SELECT * FROM pg_stat_user_tables", "SELECT * FROM pg_indexes", "SELECT * FROM pg_tables", "SELECT pg_get_viewdef('v'::regclass)", "SELECT pg_size_pretty(pg_total_relation_size('t'))", "SELECT pg_table_is_visible(1)", "SELECT app.pg_custom(1)", "SELECT pg_get_serial_sequence('t', 'id')");
+  B("lock-or-maintenance", "PREPARE TRANSACTION 'x'", "VACUUM FULL users", "VACUUM (FULL) users", "VACUUM (FULL true, VERBOSE) users", "VACUUM FULL", "LOCK TABLE users IN ACCESS EXCLUSIVE MODE", "LOCK users", "CLUSTER", "CLUSTER users USING users_pkey", "REINDEX DATABASE d", "REINDEX TABLE users", "CHECKPOINT");
   for (const q of ["VACUUM FULL users", "LOCK TABLE users IN ACCESS EXCLUSIVE MODE", "CLUSTER", "REINDEX DATABASE d"]) ok(analyzeSql(q).mutating === true, `${q} reads as mutating`);
   for (const q of ["SELECT * FROM t WHERE id = 1 FOR UPDATE", "SELECT * FROM t FOR SHARE", "SELECT * FROM t FOR NO KEY UPDATE SKIP LOCKED"]) {
     const a = analyzeSql(q);

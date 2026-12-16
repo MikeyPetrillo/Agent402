@@ -173,6 +173,18 @@ for (const [slug, input] of [["v1-videos", {}], ["v1-images-fast", {}], ["v1-ima
   ok(C.jobResultReserved() === 3 * C.jobResultReserveBytes(slug, input) && C.jobResultHeapBytes(slug, input) === C.jobResultReserved(), `${slug}${input.upscale ? " x" + input.upscale : ""}: the reservation is three times the record (${(C.jobResultReserved() / 1048576).toFixed(1)} MB)`);
   r();
 }
+// The reservation reads the input the handler is served: an envelope is unwrapped
+// as the dispatcher unwraps it, and `false` asks for no upscale.
+{
+  const { handlerInputOf } = await import("../src/handler-input.js");
+  const { imageOutputOptions } = await import("../src/tools/image-output-options.js");
+  const plain = C.jobResultReserveBytes("v1-images-fast", {}), up = C.jobResultReserveBytes("v1-images-fast", { upscale: 4 });
+  ok(up > plain, "fixture: an upscaled image reserves more");
+  for (const body of [{ upscale: 4 }, { input: { upscale: 4 } }, { params: { upscale: 2 } }, { args: { upscale: "3" } }, { params: { input: { upscale: 4 } } }, { params: { args: { upscale: 4 } } }, { input: { args: { upscale: 4 } } }, { upscale: 1, input: { upscale: 4 } }, { upscale: null, input: { upscale: 4 } }, { upscale: false }, { input: { upscale: false } }, { input: [{ upscale: 4 }] }, { args: { input: { upscale: 4 } } }]) {
+    const served = imageOutputOptions(handlerInputOf({ body: structuredClone(body) }, null)).upscale;
+    ok(C.jobResultReserveBytes("v1-images-fast", body) === (served ? up : plain), `${JSON.stringify(body)}: reserves what the handler is served (${served ? "x" + served : "no upscale"})`);
+  }
+}
 // The heap these bounds allow, against the old-space ceiling the service runs
 // under (Dockerfile NODE_OPTIONS --max-old-space-size=6144). Steady heap
 // measured 3.36 GB; a record peaks at 4 copies (one more than reserved); the

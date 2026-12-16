@@ -103,14 +103,27 @@ const budgetBytes = () => {
   const mb = Number(process.env.JOB_LARGE_RESULT_BUDGET_MB);
   return (Number.isFinite(mb) && mb > 0 ? mb : JOB_LARGE_RESULT_BUDGET_DEFAULT_MB) * 1024 * 1024;
 };
+/** The `upscale` the handler reads: a top-level field, else the one inside a
+ *  `params`, `input` or `args` envelope, unwrapped in the order the
+ *  dispatcher unwraps them (handlerInputOf, src/handler-input.js). */
+function upscaleAsked(input) {
+  if (!input || typeof input !== "object") return undefined;
+  const read = { upscale: input.upscale, params: input.params, input: input.input, args: input.args };
+  for (const wrap of ["params", "input", "args"]) {
+    const inner = read[wrap];
+    if (!inner || typeof inner !== "object" || Array.isArray(inner)) continue;
+    for (const k of Object.keys(read)) if (read[k] === undefined && Object.hasOwn(inner, k)) read[k] = inner[k];
+  }
+  return read.upscale;
+}
 /** What a run of this slug with this input may make, in record bytes, or 0
  *  for a slug at the default size: an upscaling image tier reserves the
  *  resampled worst case only when its input asks for `upscale`. */
 export function jobResultReserveBytes(slug, input = null) {
   if (typeof slug !== "string" || !Object.hasOwn(JOB_ANSWER_MAX_BYTES, slug)) return 0;
   if (UPSCALING_IMAGE_SLUGS.includes(slug)) {
-    const up = input && typeof input === "object" ? input.upscale : undefined;
-    const asks = up !== undefined && up !== null && up !== "" && Number(up) !== 1;
+    const up = upscaleAsked(input);
+    const asks = up !== undefined && up !== null && up !== "" && up !== false && Number(up) !== 1;
     return (asks ? answerOf(JOB_UPSCALED_IMAGE_MAX_BYTES) : answerOf(JOB_IMAGE_MAX_BYTES)) + JOB_RECORD_ENVELOPE_BYTES;
   }
   return JOB_ANSWER_MAX_BYTES[slug] + JOB_RECORD_ENVELOPE_BYTES;

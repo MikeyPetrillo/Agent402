@@ -205,7 +205,7 @@ export const RISK_CATALOGUE = {
   "unread-statement": { severity: "block", why: "the text does not parse as PostgreSQL (a ? or :name placeholder does not, $1 does) or nests too deep to read, or the statement runs code this check cannot see (DO, CALL, EXECUTE)" },
   "other-dialect": { severity: "block", why: "this check reads PostgreSQL, and another database runs part of this text differently (/*! or nested comments, -- with no space after it, # or a backtick, a backslash in a standard string, a second statement inside a dollar-quoted string other than a LANGUAGE sql function or procedure body, whose statements are judged as top-level ones)" },
   "server-access": { severity: "block", why: "the statement reaches past its tables: a server file, another session (its queries, its locks, a message to it, a connection held asleep), the server's configuration, or SQL held in a string (a named system function, COPY with a file, LOAD, ALTER SYSTEM, NOTIFY, LISTEN)" },
-  "lock-or-maintenance": { severity: "block", why: "the statement locks out other sessions while it runs or until its transaction ends: LOCK, VACUUM FULL, CLUSTER, REINDEX, CHECKPOINT" },
+  "lock-or-maintenance": { severity: "block", why: "the statement locks out other sessions while it runs or until its transaction ends: LOCK, VACUUM FULL, CLUSTER, REINDEX, CHECKPOINT, PREPARE TRANSACTION" },
   "row-lock": { severity: "warn", why: "SELECT ... FOR UPDATE or FOR SHARE holds its rows against other sessions' writes until the transaction ends" },
   "drop-column": { severity: "block", why: "DROP COLUMN destroys the data in that column" },
   "ddl": { severity: "warn", why: "schema change - review that a migration path exists" },
