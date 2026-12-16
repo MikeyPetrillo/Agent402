@@ -502,7 +502,7 @@ ok(live.length > 0, "catalog descriptions readable");
     const eps = (res?.endpoints || []).filter((e) => e?.slug && typeof e.name === "string");
     const listedName = catalogServiceNameFor(eps);
     const keys = Object.keys(BAZAAR_SERVICE_NAMES);
-    ok(keys.join() === "extract,v1-chat-metered,weather-current", `the Bazaar titles are the three named slugs (${keys.join()})`);
+    ok(keys.join() === "extract,v1-chat-metered,weather-current,weather-daily", `the Bazaar titles are the four named slugs (${keys.join()})`);
     for (const [slug, title] of Object.entries(BAZAAR_SERVICE_NAMES)) {
       const e = eps.find((x) => x.slug === slug);
       ok(!!e, `Bazaar title key "${slug}" is a real catalog slug`);
@@ -519,13 +519,15 @@ ok(live.length > 0, "catalog descriptions readable");
     ok(moved.length === 0, `every other slug keeps its settled serviceName (${moved.length}: ${moved.slice(0, 5).join(", ")})`);
     // Control: a named slug outside the map keeps its own name, and an
     // item with a Bazaar-title slug but no catalog name still takes the title.
-    const wd = eps.find((e) => e.slug === "weather-daily");
-    ok(wd && listedName(wd) === "Daily weather forecast (global)" && listedName(wd) === catalogNames.get(wd.name), `control: weather-daily, a sibling of a retitled tool, keeps its own title (${wd && listedName(wd)})`);
+    const wh = eps.find((e) => e.slug === "weather-hourly");
+    ok(wh && listedName(wh) === "Hourly weather forecast (global)" && listedName(wh) === catalogNames.get(wh.name), `control: weather-hourly, a sibling of a retitled tool, keeps its own title (${wh && listedName(wh)})`);
     ok(listedName({ slug: "extract" }) === "Scrape URL to markdown" && listedName({ name: "", slug: "not-a-tool" }) === "Agent402.tools", "the title is read by slug; an unnamed, unmapped item keeps the host name");
     // Tag leads: after the category, ahead of the tool's own tags; a slug
     // outside the map gets the same tags as before.
     ok(Object.keys(BAZAAR_TAG_LEADS).every((k) => slugs.has(k)), "every Bazaar tag lead key is a real catalog slug");
-    ok(JSON.stringify(bazaarTagsFor({ category: "web", tags: ["scraping", "markdown", "content-extraction"], slug: "extract" })) === JSON.stringify(["web", "scrape url to markdown", "scraping", "markdown", "content-extraction"]), "tags: the extract listing leads its own tags with the searched phrase");
+    ok(JSON.stringify(bazaarTagsFor({ category: "web", tags: ["scraping", "markdown", "content-extraction"], slug: "extract" })) === JSON.stringify(["web", "scrape url to markdown", "url to markdown", "scraping", "markdown"]), "tags: the extract listing leads its own tags with the searched phrases");
+    ok(JSON.stringify(bazaarTagsFor({ category: "data", tags: ["weather", "current", "temperature", "wind", "global"], slug: "weather-current" })) === JSON.stringify(["data", "current weather", "weather", "current", "temperature"]), "tags: the current weather listing leads with its searched phrase");
+    ok(JSON.stringify(bazaarTagsFor({ category: "data", tags: ["weather-forecast", "weather", "forecast", "daily", "global"], slug: "weather-daily" })) === JSON.stringify(["data", "weather forecast", "weather-forecast", "weather", "forecast"]), "tags: the daily forecast listing leads with its searched phrase");
     ok(JSON.stringify(bazaarTagsFor({ category: "web", tags: ["scraping", "markdown", "content-extraction"], slug: "extract-x" })) === JSON.stringify(["web", "scraping", "markdown", "content-extraction", "extract-x"]), "control: tags of a slug outside the map are unchanged");
   }
 }

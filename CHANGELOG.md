@@ -599,10 +599,13 @@ API:
 - The same daily check reads the pay skills listing's prices and networks and
   the model provider plugin's ClawHub review state, and flags any outside
   listing that still names a data source our tools no longer read.
-- The discovery listings of three tools carry a title that names what each
-  does: `extract` is "Scrape URL to markdown", `v1-chat-metered` is "LLM chat
-  completion: metered" and `weather-current` is "Weather API: current
-  conditions". Every other surface keeps each tool's catalog name.
+- The discovery listings of four tools carry a title that names what each
+  does in the words a buyer searches with: `extract` is "Scrape URL to
+  markdown", `v1-chat-metered` is "LLM chat completion: metered",
+  `weather-current` is "Current weather" and `weather-daily` is "Weather
+  forecast", and each listing's tags lead with the same phrase. The current
+  weather listing also carries a description that says what it returns and
+  when to call it. Every other surface keeps each tool's catalog name.
 
 ### 2026-12-15 (A starting body for every speech tier)
 API:
