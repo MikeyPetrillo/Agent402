@@ -340,5 +340,24 @@ ok(applyInputAliases({ domain: "x" }, { discovery: {} }).length === 0, "a tool w
   ok(!(requiredFieldAliasesOf(animate).image || []).includes("images") && applyShapeAliases(ctl, animate).length === 0 && ctl.image === undefined, "control: another tool that requires image gets no images alias");
 }
 
+// --- a URL past the cap is the caller's 400, in every tool (src/url-input-cap.js)
+{
+  const { shapeRefusal } = await import("../src/input-aliases.js");
+  const { URL_INPUT_MAX_CHARS: MAX, isUrlField } = await import("../src/url-input-cap.js");
+  const PACK = { slug: "skill-content-extraction" }, PARSE = { slug: "url-parse" };
+  const long = "http://a.example/" + "a.".repeat(49_000);
+  const atCap = "http://a.example/" + "x".repeat(MAX - "http://a.example/".length);
+  const m = shapeRefusal({ urls: ["https://ok.example/", long] }, PACK);
+  ok(typeof m === "string" && m.startsWith('"urls[1]" is ') && m.includes(MAX.toLocaleString("en-US")), `a list entry past the cap is refused with the field named (${m?.slice(0, 60)})`);
+  ok(/^"url" is /.test(shapeRefusal({ url: long }, PARSE) || "") && /^"imageUrl" is /.test(shapeRefusal({ imageUrl: long }, { slug: "x" }) || "") && /^"callback_url" is /.test(shapeRefusal({ callback_url: long }, {}) || ""),
+    "a single URL field past the cap is refused in any tool, whatever its URL-named field (url, imageUrl, callback_url)");
+  // Controls: at the cap, a data: URL of any length, and a long value in a
+  // field that does not name a URL are all answered as before.
+  ok(atCap.length === MAX && shapeRefusal({ url: atCap }, PARSE) === null && shapeRefusal({ urls: [atCap] }, PACK) === null, `control: a URL of exactly ${MAX} characters is not refused`);
+  ok(shapeRefusal({ url: "data:image/png;base64," + "A".repeat(200_000) }, { slug: "image-ocr" }) === null, "control: a data: URL (a picture's bytes) is left to the tool's own size rule");
+  ok(shapeRefusal({ text: long, html: long, curl: long }, PARSE) === null && !isUrlField("curl") && !isUrlField("hurl") && isUrlField("pageUrls"), "control: a long value in a field that names no URL is not read");
+  ok(shapeRefusal({ urls: ["https://a.example/", "https://b.example/"] }, { slug: "extract" })?.includes("reads one per call"), "control: the one-URL tools' list refusal still answers");
+}
+
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

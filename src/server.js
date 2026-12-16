@@ -149,6 +149,7 @@ import { toolErrorFields, notCallersInput } from "./tool-error-fields.js";
 import { PRE_PAYMENT_WIRES, meteredPrePaymentRefusal } from "./gateway-prepayment.js";
 import { createPrePaymentRefusalRecorder, createPrePaymentLogSampler, createCoverRefusalLogSampler, stripControlChars, withPushExceptionText } from "./prepayment-refusal.js";
 import { shapeRefusal } from "./input-aliases.js";
+import { overlongUrlRefusal } from "./url-input-cap.js";
 import { setSettlementOverrides } from "@x402/express";
 import { runAsRouteCall } from "./not-charged.js";
 // Metered settlement ships DARK, like the upto scheme it rides on: it changes
@@ -13998,6 +13999,8 @@ app.post("/api/extract", withToolCallLog("extract", async (req, res) => {
 app.get("/api/meta", withToolCallLog("meta", async (req, res) => {
   const { url } = req.query;
   if (!url) return res.status(400).json({ error: 'Missing "url" query parameter', ...errorCodeField(400) });
+  const overlong = overlongUrlRefusal({ url });
+  if (overlong) return res.status(400).json({ error: overlong, tool: "meta", ...errorCodeField(400) });
   try {
     res.json(await runWithReadTime(() => fetchPageMeta(url)));
   } catch (err) {
@@ -14039,6 +14042,8 @@ app.get("/api/screenshot", withToolCallLog("screenshot", async (req, res) => {
   responseOnce(res, "finish", () => { try { capturePostHogToolCall({ slug: "screenshot", latencyMs: Date.now() - _t0, cached: false, errored: res.statusCode >= 500, status: res.statusCode, synthetic: isSyntheticRequest(req) }); } catch { /* telemetry never breaks a response */ } });
   const { url, fullPage } = req.query;
   if (!url) return res.status(400).json({ error: 'Missing "url" query parameter', ...errorCodeField(400) });
+  const overlong = overlongUrlRefusal({ url });
+  if (overlong) return res.status(400).json({ error: overlong, tool: "screenshot", ...errorCodeField(400) });
   const ac = new AbortController();
   responseOn(res, "close", () => { if (!res.writableEnded) ac.abort(); });
   try {
@@ -14059,6 +14064,8 @@ app.post("/api/pdf", withToolCallLog("pdf", async (req, res) => {
   responseOnce(res, "finish", () => { try { capturePostHogToolCall({ slug: "pdf", latencyMs: Date.now() - _t0, cached: false, errored: res.statusCode >= 500, status: res.statusCode, synthetic: isSyntheticRequest(req) }); } catch { /* telemetry never breaks a response */ } });
   const { url } = req.body ?? {};
   if (!url) return res.status(400).json({ error: 'Missing "url" in JSON body', ...errorCodeField(400) });
+  const overlong = overlongUrlRefusal({ url });
+  if (overlong) return res.status(400).json({ error: overlong, tool: "pdf", ...errorCodeField(400) });
   try {
     res.json(await runWithReadTime(() => pdfToText(url)));
   } catch (err) {
