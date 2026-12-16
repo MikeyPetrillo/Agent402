@@ -80,7 +80,7 @@ a = await solanaActivity(null);
 ok(a.error === "the Solana receiving wallet is not configured on this server" && a.buckets.length === 0 && a.totals.tx === 0,
   "solanaActivity: no wallet -> unavailable shape, no throw");
 a = await robinhoodActivity(null);
-ok(a.error === "WALLET_ADDRESS unset" && a.buckets.length === 0 && a.totals.tx === 0,
+ok(a.error === "the receiving wallet is not configured on this server" && a.buckets.length === 0 && a.totals.tx === 0,
   "robinhoodActivity: no wallet -> unavailable shape, no throw");
 // Host decision pinned (2026-09-18): Blockscout's per-instance API stays the
 // source until a key is on Railway (api.blockscout.com/4663 answers 402 keyless,

@@ -89,6 +89,12 @@ API:
   server's file paths, stack frames, internal hosts, database statements or
   setting names, or one that runs past 4,096 characters, answers the fixed
   text "The tool failed on our side."; the full message stays in our own log.
+- That fixed text also answers a server error whose message names a
+  unique-local or link-local IPv6 address, an address in 100.64.0.0/10 with
+  its port, or a data store's or queue's connection URL (redis, rediss,
+  postgres, postgresql, mongodb, amqp or mysql).
+- /api/revenue says that a rail's receiving wallet is not configured on this
+  server in words, without the name of its setting.
 - A URL longer than 8,192 characters sent to a tool or skill pack answers 400
   naming the field, before any work is done, and /openapi.json states the
   limit as the maxLength of each URL field that takes one URL (a tighter one

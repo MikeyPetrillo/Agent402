@@ -759,7 +759,7 @@ export function _forgetWindowScansForTest() { windowScans = null; windowScansLoa
 async function evmRail(name, wallet) {
   const c = EVM[name];
   const out = { rail: c.label, asset: c.asset, wallet: wallet || null, explorer: wallet ? c.explorer(wallet) : null, balance: null, recent: [], error: null, scanNote: null };
-  if (!wallet) { out.error = "WALLET_ADDRESS unset"; return out; }
+  if (!wallet) { out.error = "the receiving wallet is not configured on this server"; return out; }
   try {
     // Cheap head-state calls (balance, block number) go publics-first: any free
     // RPC serves them, so Alchemy compute units are reserved for the chunked
@@ -1060,7 +1060,7 @@ const inWindow = (t) => t.when != null && Date.now() - Date.parse(t.when) <= REC
 
 async function solanaRail(wallet) {
   const out = { rail: "Solana", asset: "USDC", wallet: wallet || null, explorer: wallet ? `https://solscan.io/account/${wallet}` : null, balance: null, recent: [], error: null };
-  if (!wallet) { out.error = "SOLANA_WALLET_ADDRESS unset"; return out; }
+  if (!wallet) { out.error = "the Solana receiving wallet is not configured on this server"; return out; }
   try {
     const res = await rpcCall(SOLANA_RPCS, "getTokenAccountsByOwner", [wallet, { mint: USDC_SOL_MINT }, { encoding: "jsonParsed" }], 6000);
     out.balance = (res?.value || []).reduce((s, a) => s + (a?.account?.data?.parsed?.info?.tokenAmount?.uiAmount || 0), 0);
@@ -1215,7 +1215,7 @@ const scanDeadline = (budgetMs = SCAN_BUDGET_MS) => Date.now() + budgetMs;
 // totals are an honest floor, never an estimate).
 export async function stellarActivity(wallet, { days = 30, maxPages = SCAN_MAX_PAGES, budgetMs = SCAN_BUDGET_MS } = {}) {
   const out = { rail: "Stellar", wallet: wallet || null, days, buckets: [], totals: { tx: 0, usd: 0, buyers: 0, internalTx: 0, internalUsd: 0 }, truncated: false, error: null };
-  if (!wallet) { out.error = "STELLAR_WALLET_ADDRESS unset"; return out; }
+  if (!wallet) { out.error = "the Stellar receiving wallet is not configured on this server"; return out; }
   const ours = new Set([...OUR_STELLAR_WALLETS, wallet]);
   const cutoff = Date.now() - days * 86_400_000;
   const entries = [];
@@ -1264,7 +1264,7 @@ export async function stellarActivity(wallet, { days = 30, maxPages = SCAN_MAX_P
 }
 export async function stellarRail(wallet) {
   const out = { rail: "Stellar", asset: "USDC", wallet: wallet || null, explorer: wallet ? `https://stellar.expert/explorer/public/account/${wallet}` : null, balance: null, recent: [], error: null };
-  if (!wallet) { out.error = "STELLAR_WALLET_ADDRESS unset"; return out; }
+  if (!wallet) { out.error = "the Stellar receiving wallet is not configured on this server"; return out; }
   try {
     // Balance - walk Horizon providers (primary + fallback) on timeout/error.
     const bal = await getJsonAcross(STELLAR_HORIZON_URLS, `/accounts/${wallet}`);
@@ -1305,7 +1305,7 @@ export async function stellarRail(wallet) {
 // keyless. USDC is ASA 31566704 (6 decimals); explorer links go to allo.info.
 export async function algorandRail(wallet) {
   const out = { rail: "Algorand", asset: "USDC", wallet: wallet || null, explorer: wallet ? `https://allo.info/account/${wallet}` : null, balance: null, recent: [], error: null };
-  if (!wallet) { out.error = "ALGORAND_WALLET_ADDRESS unset"; return out; }
+  if (!wallet) { out.error = "the Algorand receiving wallet is not configured on this server"; return out; }
   try {
     // Balance - walk algod providers (relay first when configured, then the
     // direct Nodely bases) on timeout/error.
@@ -1368,7 +1368,7 @@ export async function algorandRail(wallet) {
 // never an estimate). Mirrors stellarActivity's shape and honesty posture.
 export async function algorandActivity(wallet, { days = 30, maxPages = SCAN_MAX_PAGES, budgetMs = SCAN_BUDGET_MS } = {}) {
   const out = { rail: "Algorand", wallet: wallet || null, days, buckets: [], totals: { tx: 0, usd: 0, buyers: 0, internalTx: 0, internalUsd: 0 }, truncated: false, error: null };
-  if (!wallet) { out.error = "ALGORAND_WALLET_ADDRESS unset"; return out; }
+  if (!wallet) { out.error = "the Algorand receiving wallet is not configured on this server"; return out; }
   const ours = new Set([...OUR_ALGORAND_WALLETS, wallet]);
   const cutoff = new Date(Date.now() - days * 86_400_000).toISOString();
   const entries = [];
@@ -1507,7 +1507,7 @@ export async function evmActivity(chainKey, wallet, { days = 30, maxPages = SCAN
   const c = EVM[chainKey];
   const out = { rail: c?.label || chainKey, wallet: wallet || null, days, buckets: [], totals: { tx: 0, usd: 0, buyers: 0, internalTx: 0, internalUsd: 0 }, truncated: false, error: null };
   if (!c) { out.error = "unsupported chain"; return out; }
-  if (!wallet) { out.error = "WALLET_ADDRESS unset"; return out; }
+  if (!wallet) { out.error = "the receiving wallet is not configured on this server"; return out; }
   if (!process.env.ALCHEMY_API_KEY) { out.error = "activity source unavailable (no ALCHEMY_API_KEY)"; return out; }
   const alchemyUrl = c.rpcs[0]; // prepended first in EVM config above when the key is set
   const cutoff = Date.now() - days * 86_400_000;
@@ -2043,7 +2043,7 @@ export function parseRobinhoodTransfer(t, wallet) {
 export async function robinhoodActivity(wallet, { days = 30 } = {}) {
   const c = EVM.robinhood;
   const out = { rail: c.label, wallet: wallet || null, days, buckets: [], totals: { tx: 0, usd: 0, buyers: 0, internalTx: 0, internalUsd: 0 }, truncated: false, error: null };
-  if (!wallet) { out.error = "WALLET_ADDRESS unset"; return out; }
+  if (!wallet) { out.error = "the receiving wallet is not configured on this server"; return out; }
   const cutoff = Date.now() - days * 86_400_000;
   const url = `https://robinhoodchain.blockscout.com/api?module=account&action=tokentx&address=${encodeURIComponent(wallet)}&contractaddress=${encodeURIComponent(c.token)}`;
   const fetchOnce = async () => {

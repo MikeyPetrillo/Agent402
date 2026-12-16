@@ -15,10 +15,13 @@
 // STORES (below) is the table: one row per store, the route checked and how.
 // A row's `by` is "routes" when this suite drives it here, or the suite that
 // covers what cannot run on this boot (a browser, a real signature, a chain),
-// named with the reason. The guard at the end fails when a module that names
-// the signed payer (identityPayerOf / resolveRouteIdentity) or reads a credits
-// key, or a route with an id in its path, appears that the table does not
-// list, so a new wallet-keyed store is added here in the change that makes it.
+// named with the reason. The guard at the end fails when a module that reads a
+// payer (identityPayerOf, resolveRouteIdentity, payerFromRequest, payerOf,
+// payerFromPaymentResponse, paymentIdentifierOf, paymentNonceIdentityOf,
+// nonEvmPayerFromRequest) or a credits key or grant key id, or a route with an
+// id in its path (a literal, an array or a named constant), appears that the
+// table does not list, so a new wallet-keyed store is added here in the change
+// that makes it.
 //
 // Bulk retrieval: each wallet-keyed list states the most records one paid call
 // reads (CAPS, printed at the end); a limit past it is refused or clamped as
@@ -27,13 +30,14 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import "./lib/file-mode.js";
 import "./lib/credits-loose-checks.js"; // wide purchase checks: this suite tests isolation, not them
 import { createServer } from "node:http";
-import { mkdtempSync, rmSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { randomBytes, generateKeyPairSync } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { bootPaidWires } from "./lib/paid-wires-rig.js";
 import { serverSource } from "./lib/server-source.js";
+import { secretFor, ownerDigest } from "../src/price-webhooks.js";
 
 const { privateKeyToAccount, generatePrivateKey } = await import("viem/accounts");
 const { createSiweMessage } = await import("viem/siwe");
@@ -61,7 +65,7 @@ export const STORES = [
   { store: "spend statement (wallet proof)", sources: ["src/spend-statement.js", "src/spend-statement-names.js"], route: "GET /api/spend-statement", by: "routes", check: "B's proof naming A equals B's proof naming C (refused alike); B's own statement holds none of A's" },
   { store: "wallet sessions", sources: ["src/wallet-sign-in.js"], route: "X-Wallet-Session on /api/my-usage, /api/memory", by: "routes", check: "a token altered to name A, and A's own token on B's payment, read nothing of A's" },
   { store: "price webhooks", sources: ["src/tools/price-webhook-kit.js", "src/price-webhooks.js"], route: "POST /api/price-webhook, /api/price-webhook/unsubscribe", by: "routes", check: "B registering A's URL gets its own id; B's removal of A's id equals a random id's; A's renewal finds its own" },
-  { store: "coin alerts", sources: ["src/coin-alerts.js", "src/tools/coin-alert-kit.js"], route: "POST /api/coin-alert/cancel", by: "routes", check: "a guessed id or secret equals an unknown id (the registrant and store engine are price-webhooks', driven above; a registration reads a price, scripts/test-coin-alerts.js)" },
+  { store: "coin alerts", sources: ["src/coin-alerts.js", "src/tools/coin-alert-kit.js"], route: "POST /api/coin-alert/cancel", by: "routes", check: "A's real alert id with B's secret answers byte for byte as an unknown id, and A's own secret removes it; a guessed id or secret equals an unknown id (the registrant and store engine are price-webhooks', driven above; a registration reads a price, scripts/test-coin-alerts.js)" },
   { store: "policy alerts", sources: ["src/policy-alerts.js", "src/tools/policy-alert-kit.js"], route: "POST /api/policy-alert/cancel", by: "routes", check: "a guessed id or secret equals an unknown id (registration reads the site, scripts/test-policy-alerts.js)" },
   { store: "credits keys", sources: ["src/credits.js", "src/credits-spend.js", "src/credits-account.js"], route: "GET /api/credits/balance, /api/credits/spend, POST /api/credits/revoke, GET /api/credits/claim", by: "routes", check: "a substituted key answers as an unknown key; key B reads only B; a second claim never shows the key again" },
   { store: "credits-paid registrations", sources: ["src/tools/price-webhook-kit.js"], route: "POST /api/price-webhook (credits)", by: "routes", check: "key B registering key A's URL gets its own id" },
@@ -88,8 +92,19 @@ export const STORES = [
   { store: "child-safety events", sources: ["src/child-safety-events.js"], route: "/__operator/child-safety-events.json", by: "scripts/test-operator-routes-refuse.js", check: "operator only; refused without the token" },
   { store: "settle-failure breaker", sources: ["src/gateway-settle-breaker.js"], route: "none: counts per payer", by: "no reader", check: "per-payer counts; a status word only, never a payer" },
   { store: "sponsored first calls", sources: ["src/sponsored-listing.js"], route: "none: redemption records", by: "no reader", check: "one record per (tool, payer); no route reads a record back" },
-  { store: "decide and route-execute spend guards", sources: ["src/tools/decide-kit.js", "src/tools/route-execute.js"], route: "none: per-payer budgets", by: "no reader", check: "a caller's own budget; an answer never names another caller's" },
+  { store: "decide and route-execute spend guards", sources: ["src/tools/decide-kit.js", "src/tools/route-execute.js", "src/tools/flights-kit.js", "src/tools/seller-payability-kit.js"], route: "none: per-payer budgets", by: "no reader", check: "a caller's own budget; an answer never names another caller's" },
   { store: "skill pack fixtures, public reports", sources: [], route: "GET /reports/public/:publicId, /api/reports/public/:publicId", by: "routes", check: "a guessed public id equals an unknown one" },
+  { store: "stored answers (idempotency)", sources: ["src/idempotency.js"], route: "every catalog route (Idempotency-Key, payment-identifier, the payment's nonce)", by: "scripts/test-idempotency.js", check: "a stored answer is bound to the exact credential that paid (the x402 header, a credits key's digest or a connector grant and its key id), the route and the body; the same key from another credential is a new call, and a settle-first resend credit rides the same binding" },
+  { store: "parked video jobs", sources: ["src/tools/llm-images-fast-kit.js"], route: "POST /v1/video routes", by: "scripts/test-images-fast-kit.js", check: "another EVM payer sending the same prompt never picks up the parked job; the payer's own retry collects it" },
+  { store: "cheaper retry tokens", sources: ["src/cheaper-retry.js"], route: "X-Agent402-Retry-Token on a regenerated clip", by: "scripts/test-cheaper-retry.js", check: "a token paid from another wallet is priced at list and its discounted settle is refused" },
+  { store: "returning wallet quotes", sources: ["src/returning-wallet.js"], route: "X-Agent402-Wallet with its proof", by: "scripts/test-returning-wallet.js", check: "a payment signed from another wallet is priced at list and refused before the settle" },
+  { store: "first-call allowance grants", sources: ["src/first-call-allowance.js"], route: "none: per-payer, per-address and per-nonce counts", by: "no reader", check: "a grant is keyed on the payment's own signed nonce; counts bound a caller's own allowance and no route answers one (scripts/test-first-call-allowance.js)" },
+  { store: "owed unread shares", sources: ["src/unread-share.js", "src/tools/crawl-large-kit.js"], route: "none: refund ledger rows", by: "scripts/test-unread-share.js", check: "booked to the settlement's own payer, never an address the request names; read back only as the refund status row above (scripts/test-crawl-large.js)" },
+  { store: "upstream user ids", sources: ["src/tools/llm-gateway-kit.js"], route: "none: a keyed digest sent upstream", by: "scripts/test-upstream-buyer-identity.js", check: "a keyed HMAC of the payer or grant key id; never answered to a caller" },
+  { store: "connector account limits", sources: ["src/mcp-http.js", "src/mcp-loopback.js"], route: "none: a limiter key and in-process grant handles", by: "scripts/test-mcp-account-limits.js", check: "two accounts behind one address never share a bucket; a grant handle is read only off the connector's own loopback" },
+  { store: "traffic classes", sources: ["src/traffic-classifier.js"], route: "/__operator/traffic.json", by: "scripts/test-operator-routes-refuse.js", check: "salted payer digests in aggregate counts; operator only, refused without the token (scripts/test-traffic-classifier.js)" },
+  { store: "rail coverage terms", sources: ["src/rail-cover.js"], route: "none: the in-flight coverage check", by: "no reader", check: "the verified payer's own balance read for its own payment; nothing it reads is answered to another caller" },
+  { store: "outbound purchases' payment ids", sources: ["src/x402-buyer.js", "src/payment-identifier-buyer.js"], route: "none: our own buyer's payloads", by: "no reader", check: "the id our router attaches to its own purchase; keys no buyer of ours" },
 ];
 
 // Routes with an id or a slug in their path that hold no one's record: pages,
@@ -100,7 +115,7 @@ export const PUBLIC_PARAM_ROUTES = new Set([
   "/og/:id.svg", "/og/:id.png", "/reports/insider/:ticker", "/reports/fund/:manager", "/reports/dossier/:ticker", "/__operator/tweet-images/:id",
   "/tools/category/:cat", "/tools/:slug", "/tools/:slug/index.md", "/tools/:slug/card.png", "/guides/:slug", "/skills/:slug", "/skills/:slug/fixture",
   "/api/skill-packs/:slug/fixture", "/api/skill-packs/:slug/prompt", "/docs/:slug", "/blog/:slug", "/badges/:style.svg", "/docs/adapters/:slug",
-  "/forms/:id", "/r/:sessionId", "/m/:reportId", "/reports/public/:publicId",
+  "/forms/:id", "/r/:sessionId", "/m/:reportId", "/reports/public/:publicId", "/aws/:slug",
 ]);
 const TABLE_ROUTES = [
   "/answers/:id", "${CREDITS_JOB_PATH}/:id", "${CREDITS_JOB_PATH}/:id/file", "${RECEIPT_FETCH_PATH}/:key", "/api/r/:sessionId/public", "/api/r/:sessionId",
@@ -134,17 +149,47 @@ const listedSources = new Set(STORES.flatMap((s) => s.sources));
 const readers = [];
 const idRoutes = [];
 const ROUTE_RE = /app\.(?:get|post|put|delete|patch|all)\(\s*(["'`])([^"'`]*:[A-Za-z]+[^"'`]*)\1/g;
+// A registration whose path is an array or a named constant: each element is
+// a quoted path or a constant, resolved below from the constants src declares
+// (a string or template value, or an import alias of one).
+const ROUTE_LIST_RE = /app\.(?:get|post|put|delete|patch|all)\(\s*(\[[^\]]*\]|[A-Z][A-Z0-9_]*)\s*,/g;
+const CONST_RE = /\bconst\s+([A-Z][A-Z0-9_]*)\s*=\s*(?:(["'`])([^"'`\n]*)\2|(\/))/g;
+const ALIAS_RE = /\b([A-Z][A-Z0-9_]*)\s+as\s+([A-Z][A-Z0-9_]*)\b/g;
+// Every reader of a payer, a wallet session, a credits key or a connector
+// grant's key id off a request. Read on code lines only: a comment that names
+// a reader is not a read.
+export const PAYER_READER_RE = /\b(?:identityPayerOf|resolveRouteIdentity|payerFromRequest|payerFromPaymentResponse|paymentIdentifierOf|paymentNonceIdentityOf|nonEvmPayerFromRequest|payerOf)\s*\(|\breq\.creditsKeyId\b|\bmcpCreditsGrant\b|\bgrant\??\.keyId\b/;
+const READER_MODULES = new Set(["src/payer.js", "src/non-evm-payer.js"]); // the readers themselves
+const codeOf = (text) => text.split("\n").filter((l) => !/^\s*(?:\/\/|\*|\/\*)/.test(l)).join("\n");
+const consts = new Map(); // NAME -> Set of values ("regex" for a pattern)
+const aliases = [];
+const lists = [];
 for (const p of SRC) {
   const text = readFileSync(p, "utf8");
   const rel = relative(ROOT, p).split("\\").join("/");
-  if (rel === "src/payer.js") continue; // the reader itself
-  // A module that names the signed payer, resolves a wallet session or reads a credits key id off a request.
-  if (/\bidentityPayerOf\s*\(|\bresolveRouteIdentity\s*\(|\breq\.creditsKeyId\b/.test(text)) readers.push(rel);
+  for (const m of text.matchAll(CONST_RE)) { if (!consts.has(m[1])) consts.set(m[1], new Set()); consts.get(m[1]).add(m[4] ? "regex" : m[3]); }
+  for (const m of text.matchAll(ALIAS_RE)) aliases.push([m[1], m[2]]);
+  for (const m of text.matchAll(ROUTE_LIST_RE)) lists.push({ rel, list: m[1] });
   for (const m of text.matchAll(ROUTE_RE)) idRoutes.push({ rel, path: m[2] });
+  if (READER_MODULES.has(rel)) continue;
+  if (PAYER_READER_RE.test(codeOf(text))) readers.push(rel);
+}
+for (const [from, to] of aliases) if (consts.has(from) && !consts.has(to)) consts.set(to, consts.get(from));
+const unresolved = [];
+let constRoutes = 0;
+for (const { rel, list } of lists) {
+  for (const el of list.replace(/^\[|\]$/g, "").split(",").map((x) => x.trim()).filter(Boolean)) {
+    const q = /^(["'`])(.*)\1$/.exec(el);
+    const values = q ? [q[2]] : consts.has(el) ? [...consts.get(el)] : null;
+    if (!values) { unresolved.push(`${rel} ${el}`); continue; }
+    if (!q) constRoutes++;
+    for (const v of values) if (v !== "regex" && /:[A-Za-z]/.test(v)) idRoutes.push({ rel, path: v });
+  }
 }
 {
+  await ok(constRoutes >= 40 && unresolved.length === 0, `every route registered by an array or a named constant resolves to its path (${constRoutes} constants${unresolved.length ? `; unresolved: ${unresolved.join(", ")}` : ""})`);
   const missing = readers.filter((r) => !listedSources.has(r));
-  await ok(readers.length >= 10 && missing.length === 0, `every module that names the signed payer, a wallet session or a credits key is in the table (${readers.length} modules${missing.length ? `; not listed: ${missing.join(", ")}` : ""})`);
+  await ok(readers.length >= 30 && missing.length === 0, `every module that reads a payer, a wallet session, a credits key or a grant's key id is in the table (${readers.length} modules${missing.length ? `; not listed: ${missing.join(", ")}` : ""})`);
   const unlisted = idRoutes.filter((r) => !PUBLIC_PARAM_ROUTES.has(r.path) && !TABLE_ROUTES.includes(r.path));
   await ok(idRoutes.length >= 30 && unlisted.length === 0, `every route with an id in its path is a table row or a listed public page (${idRoutes.length} routes${unlisted.length ? `; not listed: ${unlisted.map((r) => `${r.rel} ${r.path}`).join(", ")}` : ""})`);
   const stale = [...PUBLIC_PARAM_ROUTES, ...TABLE_ROUTES].filter((p) => !idRoutes.some((r) => r.path === p) && !PAGE_TEMPLATES.has(p));
@@ -176,6 +221,17 @@ stripe = createServer((req, res) => {
 await new Promise((r) => stripe.listen(0, "127.0.0.1", r));
 const paidSession = (email) => { const id = `cs_test_${randomBytes(8).toString("hex")}`; sessions.set(id, { id, object: "checkout.session", mode: "payment", payment_status: "paid", status: "complete", payment_intent: `pi_${id}`, customer_details: { email }, metadata: { credits_pack: PACK } }); return id; };
 
+// Two real coin alerts, A's and B's, planted in the store before the boot (a
+// registration reads a price from the market source, which this boot never
+// reaches; with no source key the poller never runs, so nothing reads them).
+const WEBHOOK_KEY = "isolation-matrix-signing-key";
+const ALERT_A = `ca_${randomBytes(16).toString("hex")}`, ALERT_B = `ca_${randomBytes(16).toString("hex")}`;
+{
+  const t = Date.now(), sub = (who) => ({ url: `https://8.8.8.8/alerts/${randomBytes(4).toString("hex")}`, host: "8.8.8.8", coin: "bitcoin", level: 1_000_000, above: false, at: t, exp: t + 30 * 864e5, owner: ownerDigest(WEBHOOK_KEY, who) });
+  const body = { v: 2, subs: { [ALERT_A]: sub(`payer:0x${"a".repeat(40)}`), [ALERT_B]: sub(`payer:0x${"b".repeat(40)}`) }, prices: null, sets: {}, queue: [] };
+  writeFileSync(join(dir, "coin-alerts.json"), JSON.stringify(body), { mode: 0o600 });
+}
+
 const pemB64 = (k) => Buffer.from(k.export({ format: "pem", type: "pkcs8" })).toString("base64");
 const RK = generateKeyPairSync("ed25519");
 rig = await bootPaidWires({
@@ -183,7 +239,7 @@ rig = await bootPaidWires({
   env: {
     RECEIPT_SIGNING_KEY: pemB64(RK.privateKey), RECEIPT_SIGNING_KEY_ID: "iso-test", RECEIPT_STORE_DB: join(dir, "receipts.db"),
     SIWE_SESSION_SECRET: randomBytes(32).toString("hex"),
-    PRICE_WEBHOOK_SIGNING_KEY: "isolation-matrix-signing-key", PRICE_WEBHOOKS_FILE: join(dir, "price-webhooks.json"), PRICE_WEBHOOK_DELIVERIES: "off",
+    PRICE_WEBHOOK_SIGNING_KEY: WEBHOOK_KEY, COINGECKO_API_KEY: "", PRICE_WEBHOOKS_FILE: join(dir, "price-webhooks.json"), PRICE_WEBHOOK_DELIVERIES: "off",
     COIN_ALERTS_FILE: join(dir, "coin-alerts.json"), POLICY_ALERTS_FILE: join(dir, "policy-alerts.json"),
     STRIPE_SECRET_KEY: "sk_test_isolation", STRIPE_STUB_URL: `http://127.0.0.1:${stripe.address().port}`, STRIPE_WEBHOOK_SECRET: "",
     CREDITS_SALES: "on", CREDITS_STARTER_BALANCE: "off", CREDITS_GUARDS_JSON: process.env.CREDITS_GUARDS_JSON, CREDITS_DIR: join(dir, "credits"),
@@ -410,6 +466,23 @@ try {
       const g2 = await raw("POST", path, { body: { id: `${prefix}_${randomBytes(16).toString("hex")}`, secret: rb.json.secret } });
       await ok(g1.status === g2.status && g1.text === g2.text && !/found|exist|unknown/i.test(g1.text), `${path}: a guessed id or secret answers one way (${show(g1)})`);
     }
+    // A's real alert, cancelled with B's secret, reads exactly as an unknown
+    // id does (with B's secret, and with the unknown id's own secret); B's
+    // alert and A's are both still there afterwards.
+    const cancel = (id, secret) => raw("POST", "/api/coin-alert/cancel", { body: { id, secret } });
+    const secretA = secretFor(WEBHOOK_KEY, ALERT_A), secretB = secretFor(WEBHOOK_KEY, ALERT_B);
+    const unknown = `ca_${randomBytes(16).toString("hex")}`;
+    const crossed = await cancel(ALERT_A, secretB);
+    const unknownB = await cancel(unknown, secretB);
+    const unknownOwn = await cancel(unknown, secretFor(WEBHOOK_KEY, unknown));
+    await ok(crossed.json?.removed === false && same(crossed, unknownB, [], []) && same(crossed, unknownOwn, [], []) && holdsNone(crossed, ALERT_A, "bitcoin", "8.8.8.8"),
+      `A's real coin alert cancelled with B's secret answers byte for byte as an unknown id (${show(crossed)})`);
+    const own = await cancel(ALERT_A, secretA);
+    await ok(own.status === 200 && own.json?.removed === true, `control: A's id with A's secret removes A's alert (${show(own)})`);
+    const again = await cancel(ALERT_A, secretA);
+    await ok(again.json?.removed === false && same(again, unknownOwn, [], []), "and once removed, A's id reads as an unknown one");
+    const ownB = await cancel(ALERT_B, secretB);
+    await ok(ownB.json?.removed === true, "and B's alert was never touched (B removes its own)");
   }
 
   // ---- credits keys ------------------------------------------------------------
