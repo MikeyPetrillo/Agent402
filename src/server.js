@@ -4140,10 +4140,10 @@ app.get("/__operator/access-record.json", async (req, res) => {
   const since = typeof req.query.since === "string" && /^\d{4}-\d{2}-\d{2}$/.test(req.query.since) ? req.query.since : null;
   res.set("Cache-Control", "private, no-store").json(await operatorAccessView({ kind, since, limit: req.query.limit }));
 });
-setTimeout(() => {
+setTimeout(contained("operator-access-prune-start", () => {
   pruneOperatorAccess().catch(() => {});
-  setInterval(() => { pruneOperatorAccess().catch(() => {}); }, 86_400_000).unref();
-}, 11 * 60_000).unref();
+  setInterval(contained("operator-access-prune", () => { pruneOperatorAccess().catch(() => {}); }), 86_400_000).unref();
+}), 11 * 60_000).unref();
 // The seller's-eye check's per-seller mismatch counts (src/seller-eye.js):
 // operator only, never cached.
 app.get("/__operator/seller-eye.json", (req, res) => {
