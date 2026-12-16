@@ -33,6 +33,7 @@ import { join, relative } from "node:path";
 import { randomBytes, generateKeyPairSync } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { bootPaidWires } from "./lib/paid-wires-rig.js";
+import { serverSource } from "./lib/server-source.js";
 
 const { privateKeyToAccount, generatePrivateKey } = await import("viem/accounts");
 const { createSiweMessage } = await import("viem/siwe");
@@ -540,7 +541,7 @@ try {
     for (let i = 0; i < 60 && !limited; i++) { const r = await raw("GET", "/api/spend-statement"); if (r.status === 429) limited = r; }
     const served = statementReads - 1; // every read before the refused one, this run's earlier ones included
     CAPS["spend statement reads per address per minute"] = served;
-    const declared = Number(/createRateLimiter\("spend-statement", \{ perMin: (\d+)/.exec(readFileSync(join(ROOT, "src/server.js"), "utf8"))?.[1]);
+    const declared = Number(/createRateLimiter\("spend-statement", \{ perMin: (\d+)/.exec(serverSource())?.[1]);
     await ok(limited && Number(limited.headers.get("retry-after")) > 0 && served === declared, `the spend statement is limited per address: 429 with Retry-After after ${served} reads in a minute (declared ${declared})`);
   }
 
