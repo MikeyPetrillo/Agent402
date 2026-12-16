@@ -18,11 +18,14 @@ export function operatorLoginPage(baseUrl) {
 .opl-form input{font-family:var(--font-mono);font-size:var(--fs-md);padding:var(--sp-3) var(--sp-3h);border:1px solid var(--hairline);background:var(--panel);color:var(--on-panel)}
 .opl-form button{font-family:var(--font-body);font-weight:700;font-size:var(--fs-base);padding:var(--sp-3) var(--sp-3h);border:1px solid var(--hairline);background:var(--ink);color:var(--panel);cursor:pointer}
 .opl-err{color:var(--warn);font-size:var(--fs-sm);min-height:18px}
+.opl-pk{margin:0 0 var(--sp-5)}
+.opl-pk button{width:100%;font-family:var(--font-body);font-weight:700;font-size:var(--fs-base);padding:var(--sp-3) var(--sp-3h);border:1px solid var(--hairline);background:var(--accent);color:var(--on-accent);cursor:pointer}
 `;
   const body = `
 <div class="opl-wrap">
   <h1 class="opl-h1">Operator</h1>
-  <p class="opl-sub">Paste the operator token to start a session.</p>
+  <p class="opl-sub">Sign in with a passkey, or with the operator token while no passkey is registered.</p>
+  <div class="opl-pk"><button type="button" id="pk">Sign in with a passkey</button></div>
   <form class="opl-form" id="f" autocomplete="off">
     <input id="t" type="password" placeholder="operator token" aria-label="operator token" autocomplete="off">
     <button type="submit">Sign in</button>
@@ -184,6 +187,56 @@ ${ledgerFooterCompact()}`;
     title: "Operator - Agent402",
     description: "Agent402 operator dashboard - per-tool usage, settlement split, and live activity.",
     canonical: `${baseUrl}/__operator`,
+    baseUrl,
+    activePath: "__none__",
+    extraCss,
+    body,
+  });
+}
+
+// The passkey list (GET /__operator/passkeys): each registered passkey by its
+// short id, label, algorithm and dates; adding one while enrollment is open,
+// removing one from a passkey session (src/operator-passkeys.js). The script
+// is /js/operator-passkeys.js; the page holds no inline script.
+export function operatorPasskeysPage(baseUrl, view) {
+  const rows = (view?.passkeys || []).map((p) => `<tr>
+    <td class="op-pk-id">${esc(p.id)}</td><td>${esc(p.label)}</td><td>${esc(p.alg)}</td>
+    <td>${esc(String(p.createdAt || "").slice(0, 10))}</td><td>${esc(p.lastUsedAt ? String(p.lastUsedAt).slice(0, 10) : "never")}</td>
+    <td>${p.cloneSuspectedAt ? "counter went back: removal needed" : "ok"}</td>
+    <td>${view?.removeOpen ? `<button type="button" class="op-pk-rm" data-id="${esc(p.id)}">Remove</button>` : ""}</td>
+  </tr>`).join("");
+  const extraCss = `
+.op-pk-wrap{max-width:860px;margin:0 auto;padding:var(--sp-8) var(--sp-6)}
+.op-pk-h1{font-family:var(--font-body);font-weight:800;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin:0 0 var(--sp-2)}
+.op-pk-sub{color:var(--muted);margin:0 0 var(--sp-5);font-size:var(--fs-md)}
+.op-pk-table{width:100%;border-collapse:collapse;font-size:var(--fs-md);margin:0 0 var(--sp-5)}
+.op-pk-table th,.op-pk-table td{text-align:left;padding:var(--sp-2) var(--sp-3);border-bottom:1px solid var(--hairline)}
+.op-pk-table th{font-family:var(--font-mono);font-size:var(--fs-2xs);text-transform:uppercase;letter-spacing:.12em;color:var(--faint)}
+.op-pk-id{font-family:var(--font-mono)}
+.op-pk-add{display:flex;gap:var(--sp-3);flex-wrap:wrap}
+.op-pk-add input{font-family:var(--font-body);font-size:var(--fs-md);padding:var(--sp-3) var(--sp-3h);border:1px solid var(--control);background:var(--card);color:var(--ink)}
+.op-pk-wrap button{font-family:var(--font-body);font-weight:700;font-size:var(--fs-md);padding:var(--sp-2) var(--sp-3h);border:1px solid var(--control);background:var(--card);color:var(--ink);cursor:pointer}
+.op-pk-err{color:var(--warn);font-size:var(--fs-sm);margin:var(--sp-3) 0 0}
+`;
+  const add = view?.enrollOpen
+    ? `<div class="op-pk-add"><input id="pk-label" maxlength="40" placeholder="label (this device)" aria-label="passkey label"><button type="button" id="pk-add">Add a passkey</button></div>`
+    : `<p class="op-pk-sub">Adding a passkey needs OPERATOR_PASSKEY_ENROLL=on and a browser session.</p>`;
+  const body = `
+<div class="op-pk-wrap">
+  <h1 class="op-pk-h1">Passkeys</h1>
+  <p class="op-pk-sub">Once a passkey is registered, the console opens only with a passkey. Removing one needs a passkey session. ${esc(String((view?.passkeys || []).length))} of ${esc(String(view?.max ?? 0))}. <a href="/__operator">Back to operator</a></p>
+  ${view?.stored === false ? `<p class="op-pk-err">The passkey store did not answer.</p>` : ""}
+  <table class="op-pk-table"><thead><tr><th>Id</th><th>Label</th><th>Key</th><th>Added</th><th>Last used</th><th>State</th><th></th></tr></thead>
+  <tbody>${rows || `<tr><td colspan="7">No passkey registered.</td></tr>`}</tbody></table>
+  ${add}
+  <p class="op-pk-err" id="pk-err"></p>
+</div>
+<script src="/js/operator-passkeys.js"></script>
+${ledgerFooterCompact()}`;
+  return ledgerShell({
+    title: "Operator passkeys - Agent402",
+    description: "Agent402 operator passkeys.",
+    canonical: `${baseUrl}/__operator/passkeys`,
     baseUrl,
     activePath: "__none__",
     extraCss,

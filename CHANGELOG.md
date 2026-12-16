@@ -55,6 +55,24 @@ Operations:
   count. `backup` on /api/gateway-status reads `unproven` while that copy or
   its restore check is not current.
 
+### 2026-12-16 (Operator sign-in)
+Security:
+- Each caller of the operator surfaces can hold a token of its own, honored
+  only on the routes its rules name (`OPERATOR_ACTOR_TOKENS`: the SHA-256
+  digest of each token, never the token). Outside its rules a token is
+  answered as no credential is and counted as a wrong one.
+- The operator console signs in with a passkey, bound to this server's origin
+  with user verification required. Once a passkey is registered, a token no
+  longer opens a browser session; header-token automation is unchanged. A
+  passkey is added while `OPERATOR_PASSKEY_ENROLL=on` and removed only from a
+  passkey session.
+- The shared operator token is refused once `OPERATOR_LEGACY_TOKEN=off`; the
+  operator view of /api/gateway-status reads `operatorLegacyToken`.
+Operations:
+- The operator access record keeps each operator read and change with the name
+  of the credential that made it, and every passkey enrollment, removal,
+  sign-in and refused sign-in.
+
 ### 2026-12-15 (Search for reading a web page)
 Search:
 - Everyday asks to read a web page's content, such as "fetch a web page",

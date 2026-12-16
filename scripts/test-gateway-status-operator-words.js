@@ -60,11 +60,11 @@ try {
 // The readers send a token.
 const hb = readFileSync(new URL("../.github/workflows/heartbeat.yml", import.meta.url), "utf8");
 const step = hb.slice(hb.indexOf("- name: Unclaimed refund report check"), hb.indexOf("- name:", hb.indexOf("- name: Unclaimed refund report check") + 10));
-ok(/OP_TOKEN: \$\{\{ secrets\.AGENT402_OPERATOR_TOKEN \}\}/.test(step) && /curl -s --max-time 15 -H "X-Operator-Token: \$OP_TOKEN" "\$PROD\/api\/gateway-status"/.test(step) && /\.unclaimedReport\.status/.test(step), "the heartbeat step reads the word with the operator token");
+ok(/OP_TOKEN: \$\{\{ secrets\.OPERATOR_TOKEN_HEARTBEAT \|\| secrets\.AGENT402_OPERATOR_TOKEN \}\}/.test(step) && /curl -s --max-time 15 -H "X-Operator-Token: \$OP_TOKEN" "\$PROD\/api\/gateway-status"/.test(step) && /\.unclaimedReport\.status/.test(step), "the heartbeat step reads the word with the operator token");
 ok(/case "\$WORD" in ok\|due\|overdue\|unknown\) ;; \*\) WORD=unknown ;; esac/.test(step), "the heartbeat step allowlists the word it read");
 const csAt = hb.indexOf("- name: Child-safety report check");
 const csStep = hb.slice(csAt, hb.indexOf("- name:", csAt + 10));
-ok(csAt >= 0 && /OP_TOKEN: \$\{\{ secrets\.AGENT402_OPERATOR_TOKEN \}\}/.test(csStep) && /curl -s --max-time 15 -H "X-Operator-Token: \$OP_TOKEN" "\$PROD\/api\/gateway-status"/.test(csStep) && /\.childSafetyReport\.status/.test(csStep), "the heartbeat child-safety step reads the word with the operator token");
+ok(csAt >= 0 && /OP_TOKEN: \$\{\{ secrets\.OPERATOR_TOKEN_HEARTBEAT \|\| secrets\.AGENT402_OPERATOR_TOKEN \}\}/.test(csStep) && /curl -s --max-time 15 -H "X-Operator-Token: \$OP_TOKEN" "\$PROD\/api\/gateway-status"/.test(csStep) && /\.childSafetyReport\.status/.test(csStep), "the heartbeat child-safety step reads the word with the operator token");
 ok(/case "\$WORD" in clear\|pending\|due\|unknown\) ;; \*\) WORD=unknown ;; esac/.test(csStep), "the heartbeat child-safety step allowlists the word it read");
 const worker = readFileSync(new URL("../workers/status-probe/src/index.js", import.meta.url), "utf8");
 ok(/grab\(`\$\{prod\}\/api\/gateway-status`, statusToken \? \{ headers: \{ "X-Operator-Token": statusToken \} \} : \{\}, 15000\)/.test(worker) && /const statusToken = probeToken\(env\);/.test(worker), "the status Worker reads gateway-status with its probe token");

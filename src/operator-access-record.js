@@ -1,5 +1,6 @@
 // The operator access record: who signed in to the operator surfaces, who
-// failed to, who signed out, and every operator write, kept 90 days.
+// failed to, who signed out, every operator write and every operator read, by
+// actor, kept 90 days.
 //
 // A process log is not a record: it rolls over with the host and holds no
 // period anyone can state. This one is a state document (src/json-document.js:
@@ -15,8 +16,14 @@
 //   - client: a keyed digest of the address (an IPv6 /64 is one client),
 //     never the address;
 //   - route: for a write only, the method and the path below /__operator,
-//     never the query or the body.
-// Never a token, a session id, a cookie or any part of one.
+//     never the query or the body;
+//   - actor: which credential it was (src/operator-actors.js): an actor's
+//     name, "legacy" for the shared token or a session it opened, "passkey"
+//     for a passkey session. Absent where none was presented.
+// Passkey enrollments, removals, sign-ins and refusals (a counter that did
+// not move forward is kept as passkey-clone), and an actor token used outside
+// its rules (fail-scope) are rows too.
+// Never a token, a session id, a cookie, a credential id or any part of one.
 //
 // BOUNDED. Rows are counted in memory and folded into the document on a timer
 // (FLUSH_MS) and at the drain; at most PENDING_MAX distinct rows wait at once
@@ -38,14 +45,15 @@ export const OPERATOR_ACCESS_KEEP_DAYS = 90;
 export const OPERATOR_ACCESS_MAX_ROWS = 5_000;
 export const OPERATOR_ACCESS_PENDING_MAX = 500;
 const FLUSH_MS = () => Math.max(1_000, Number(process.env.OPERATOR_ACCESS_FLUSH_MS) || 15_000);
-export const KINDS = Object.freeze(["fail-token", "fail-session", "fail-login", "fail-write", "sign-in", "sign-out", "write"]);
-// Shed first past MAX_ROWS: the failure kinds and sign-outs (a sign-out row
-// is kept only for a live session, but costs nothing to send), never a
-// sign-in or a write before them.
-const SHED_FIRST = new Set([...KINDS.filter((k) => k.startsWith("fail-")), "sign-out"]);
+export const KINDS = Object.freeze(["fail-token", "fail-session", "fail-login", "fail-write", "fail-scope", "fail-passkey", "passkey-clone", "sign-in", "sign-out", "write", "read", "passkey-sign-in", "passkey-enroll", "passkey-remove"]);
+// Shed first past MAX_ROWS: the failure kinds, sign-outs and reads (a
+// sign-out row is kept only for a live session, but costs nothing to send),
+// never a sign-in, a passkey change or a write before them.
+const SHED_FIRST = new Set([...KINDS.filter((k) => k.startsWith("fail-")), "sign-out", "read"]);
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const CLIENT_RE = /^[0-9a-f]{16}$|^overflow$/;
 const ROUTE_RE = /^(POST|PUT|PATCH|DELETE) \/[A-Za-z0-9._~\-/]{0,120}$/;
+const ACTOR_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const utcDay = (now = Date.now()) => new Date(now).toISOString().slice(0, 10);
 
 let processSecret = null;
@@ -70,11 +78,12 @@ export function operatorRouteOf(method, path) {
 let doc = null;
 const docOf = () => (doc ||= createJsonDocument({ name: OPERATOR_ACCESS_DOC, file: process.env.OPERATOR_ACCESS_FILE || join(dataRoot(), "operator-access.json"), log: () => {} }));
 const bodyOf = (b) => (b && typeof b === "object" && b.rows && typeof b.rows === "object" && !Array.isArray(b.rows) ? b : { v: 1, rows: {} });
-const keyOf = (r) => `${r.day}|${r.kind}|${r.client}|${r.route || ""}`;
+// A row with no actor keeps the key it had before actors were recorded.
+const keyOf = (r) => `${r.day}|${r.kind}|${r.client}|${r.route || ""}${r.actor ? `|${r.actor}` : ""}`;
 const int = (v) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0; };
 function validRow(r) {
   return Boolean(r) && typeof r === "object" && DAY_RE.test(r.day) && KINDS.includes(r.kind) && CLIENT_RE.test(String(r.client))
-    && (r.route == null || ROUTE_RE.test(r.route)) && int(r.n) > 0 && int(r.first) > 0 && int(r.last) >= int(r.first);
+    && (r.route == null || ROUTE_RE.test(r.route)) && (r.actor == null || ACTOR_RE.test(r.actor)) && int(r.n) > 0 && int(r.first) > 0 && int(r.last) >= int(r.first);
 }
 
 let pending = new Map(); // key -> row
@@ -84,13 +93,15 @@ let failures = 0;
 
 /**
  * Note one event. `kind` from KINDS, `ip` the client address, `route` (a
- * write) from operatorRouteOf. Synchronous; never throws, never waits.
+ * write) from operatorRouteOf, `actor` the credential's name (never a token).
+ * Synchronous; never throws, never waits.
  */
-export function noteOperatorAccess(kind, { ip = null, method = null, path = null, now = Date.now() } = {}) {
+export function noteOperatorAccess(kind, { ip = null, method = null, path = null, actor = null, now = Date.now() } = {}) {
   try {
     if (!KINDS.includes(kind)) return false;
     const route = kind === "write" ? operatorRouteOf(method, path) : null;
-    let row = { day: utcDay(now), kind, client: operatorClientDigest(ip), ...(route ? { route } : {}) };
+    const who = typeof actor === "string" && ACTOR_RE.test(actor) ? actor : null;
+    let row = { day: utcDay(now), kind, client: operatorClientDigest(ip), ...(route ? { route } : {}), ...(who ? { actor: who } : {}) };
     let k = keyOf(row);
     if (!pending.has(k) && pending.size >= OPERATOR_ACCESS_PENDING_MAX) {
       row = { day: row.day, kind, client: "overflow" };
@@ -158,7 +169,7 @@ export async function pruneOperatorAccess({ now = Date.now() } = {}) {
 }
 
 /** The operator view: rows newest first (stored and not yet written), with the bounds. */
-export async function operatorAccessView({ kind = null, since = null, limit = 500, now = Date.now() } = {}) {
+export async function operatorAccessView({ kind = null, since = null, actor = null, limit = 500, now = Date.now() } = {}) {
   let stored = {};
   let readOk = true;
   try {
@@ -168,7 +179,7 @@ export async function operatorAccessView({ kind = null, since = null, limit = 50
   const all = Object.values(pruneRows(mergeRows(mergeRows({}, stored), pending), now));
   const lim = Math.max(1, Math.min(OPERATOR_ACCESS_MAX_ROWS, Math.floor(Number(limit) || 500)));
   const rows = all
-    .filter((r) => (!kind || r.kind === kind) && (!since || r.day >= String(since)))
+    .filter((r) => (!kind || r.kind === kind) && (!since || r.day >= String(since)) && (!actor || r.actor === actor))
     .sort((a, b) => b.last - a.last);
   return {
     stored: readOk, keepDays: OPERATOR_ACCESS_KEEP_DAYS, maxRows: OPERATOR_ACCESS_MAX_ROWS, kinds: KINDS,

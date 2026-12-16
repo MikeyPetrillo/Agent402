@@ -35,7 +35,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
-      OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
+      OP_TOKEN: ${{ secrets.OPERATOR_TOKEN_CHARGED_FAILURE_ALERT || secrets.AGENT402_OPERATOR_TOKEN }}
     steps:
       - name: Poll the operator stats for charged failures
         id: check

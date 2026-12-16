@@ -37,7 +37,7 @@ jobs:
     steps:
       - name: Backfill (via the operator route - the ledgers live on the prod volume)
         env:
-          TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
+          TOKEN: ${{ secrets.OPERATOR_TOKEN_REFUND_BACKFILL || secrets.AGENT402_OPERATOR_TOKEN }}
           WRITE: ${{ inputs.write && '1' || '0' }}
         run: |
           if [ -z "$TOKEN" ]; then echo "AGENT402_OPERATOR_TOKEN is not set"; exit 1; fi

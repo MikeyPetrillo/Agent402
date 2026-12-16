@@ -42,7 +42,7 @@ jobs:
       - name: Check the record
         id: check
         env:
-          AGENT402_OPERATOR_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
+          AGENT402_OPERATOR_TOKEN: ${{ secrets.OPERATOR_TOKEN_DATASET_HEALTH || secrets.AGENT402_OPERATOR_TOKEN }}
           TARGET_URL: https://agent402.tools
         run: |
           if [ -z "$AGENT402_OPERATOR_TOKEN" ]; then

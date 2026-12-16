@@ -73,7 +73,7 @@ jobs:
           # Marks our own reads as ours (sent only to production, never to the network's hosts).
           POW_SECRET: ${{ secrets.POW_SECRET }}
           # Reads the operator-only slug list (sent to production on that one read).
-          AGENT402_OPERATOR_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
+          AGENT402_OPERATOR_TOKEN: ${{ secrets.OPERATOR_TOKEN_REF_CHECK || secrets.AGENT402_OPERATOR_TOKEN }}
           # Optional: the payTo every accept must also equal.
           REF_CHECK_PAY_TO: ${{ vars.REF_CHECK_PAY_TO }}
           FORCE_FAIL: ${{ github.event_name == 'workflow_dispatch' && inputs.force_fail == true }}

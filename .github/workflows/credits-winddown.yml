@@ -42,6 +42,6 @@ jobs:
           node-version: 24
       - name: Run the wind-down refunds
         env:
-          AGENT402_OPERATOR_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
+          AGENT402_OPERATOR_TOKEN: ${{ secrets.OPERATOR_TOKEN_CREDITS_WINDDOWN || secrets.AGENT402_OPERATOR_TOKEN }}
           WINDDOWN_LIVE: ${{ inputs.live && 'true' || 'false' }}
         run: node scripts/credits-winddown-refund.js
