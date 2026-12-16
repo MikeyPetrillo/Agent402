@@ -2780,6 +2780,15 @@ jobs:
           if [ -n "$SLOW_SLUGS" ]; then CULPRIT_NOTE="${CULPRIT_NOTE} Slow paid calls: $SLOW_SLUGS."; fi
           echo "serving health: $STATUS ($SUMMARY)"
           echo "stall culprits: ${CULPRITS:-none named} cause: ${STALL_CAUSE:-none}"
+          # The jobs and named turns the counted stalls ran beside, and how
+          # many stalls each cause word took, on a line of their own: the
+          # culprit list above takes eight names, so a full hour of route keys
+          # left the jobs off it and a "mixed" page named nothing to fix.
+          # Names and counts only, never a value.
+          STALL_JOBS=$(echo "$J" | jq -r '(.stallCulprits.jobs // []) | map(gsub("[^A-Za-z0-9 /:*()._-]"; "") | .[0:60]) | map(select(length > 0)) | .[0:8] | join(", ")' 2>/dev/null || echo "")
+          STALL_TURNS=$(echo "$J" | jq -r '(.stallCulprits.turns // []) | map(gsub("[^A-Za-z0-9 /:*()._-]"; "") | .[0:60]) | map(select(length > 0)) | .[0:8] | join(", ")' 2>/dev/null || echo "")
+          STALL_CAUSES=$(echo "$J" | jq -r '(.stallCauses // {}) | to_entries | map((.key | gsub("[^a-z-]"; "") | .[0:20]) + "=" + (.value | tostring | gsub("[^0-9]"; ""))) | join(" ")' 2>/dev/null || echo "")
+          echo "stall jobs: ${STALL_JOBS:-none named} turns: ${STALL_TURNS:-none named} causes: ${STALL_CAUSES:-none}"
           echo "slow paid calls: ${SLOW_SLUGS:-none}"
           TITLE="Scheduled check needs review: serving-health"
           OPEN=$(ISSUE_TITLE="$TITLE" ISSUE_OWNER="${GITHUB_REPOSITORY%%/*}" gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" --json number,title,author --jq '[.[] | select(.title == env.ISSUE_TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions" or $a == (env.ISSUE_OWNER | ascii_downcase))][0].number // empty' 2>/dev/null || echo "")
