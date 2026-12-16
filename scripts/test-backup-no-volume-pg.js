@@ -72,7 +72,9 @@ const fetches = [];
     return q.call(this, text, ...rest);
   };
 }
-const oldDay = new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10);
+// An older night inside the retention period (keep days plus grace), so a
+// clean run reads ok; a night past it reads not-expiring (scripts/test-backup.js).
+const oldDay = new Date(Date.now() - 10 * 86_400_000).toISOString().slice(0, 10);
 const plantOld = () => { objects.set(`backups/${oldDay}/state/sales.ndjson.gz`, Buffer.from("older good copy")); objects.set(`backups/${oldDay}/state/refunds.ndjson.gz`, Buffer.from("older good copy")); };
 const oldLeft = () => [...objects.keys()].filter((k) => k.startsWith(`backups/${oldDay}/`)).length;
 const sdb = await import("../src/state-db.js");
