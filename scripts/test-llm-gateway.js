@@ -2340,7 +2340,9 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
       ok(LLM_GATEWAY_TOOLS.find((x) => x.slug === slug).description.includes(K.defaultModelCompatNote(TIERS[slug])) && /temperature, top_p or top_k/.test(K.defaultModelCompatNote(TIERS[slug])), `${slug}: the description carries the compat clause, top_k named`);
     }
     ok(validateRequest({ model: "openai/gpt-6.1-terra", messages: m1, max_tokens: 64, temperature: 0.2 }, "v1-chat-pro").model === "openai/gpt-6.1-terra", "a call naming terra with temperature is served terra, as before");
-    ok(K.noUpstreamSampling("gpt-6-luna") && K.noUpstreamSampling("openai/o3") && !K.noUpstreamSampling("openai/gpt-4o-mini") && !K.noUpstreamSampling("google/gemini-3.6-flash"), "noUpstreamSampling reads the OpenAI reasoning families only");
+    // The control is an OpenAI id no retirement maps to a successor (gpt-4o-mini
+    // is served as gpt-6-luna from its shutdown day, which would read as luna).
+    ok(K.noUpstreamSampling("gpt-6-luna") && K.noUpstreamSampling("openai/o3") && !K.noUpstreamSampling("openai/gpt-3.5-turbo") && !K.noUpstreamSampling("google/gemini-3.6-flash"), "noUpstreamSampling reads the OpenAI reasoning families only");
   }
   // gemini-3.6-flash (upstream expiration date 2027-01-28) left the pro list:
   // keepOn keeps it admitted, as itself with its flex and effort rows, on pro
