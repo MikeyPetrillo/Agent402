@@ -60,7 +60,7 @@ const t0 = Date.parse("2026-12-14T12:00:00Z");
   const w = make({ doc });
   calls = [];
   const run = await w.runOnce({ now: t0 });
-  const v = await w.view();
+  const v = await w.view({ now: t0 });
   ok(run.ok && !run.partial && run.posts === 2 && run.conversations === 2, `the run reads our handle, then our own posts in the lookback (${JSON.stringify({ posts: run.posts, conversations: run.conversations })})`);
   const tl = calls.find((c) => c.path === `/users/${ME}/tweets`);
   ok(tl && tl.params.exclude === "replies,retweets" && Date.parse(tl.params.start_time) === t0 - 7 * 86_400_000, "our posts are read from the lookback's start, without replies or reposts");
@@ -82,7 +82,7 @@ const t0 = Date.parse("2026-12-14T12:00:00Z");
   const forced = await w.runOnce({ now: t0 + 3_600_000, force: true });
   const s2 = calls.filter((c) => c.path.startsWith("/tweets/search/"));
   ok(forced.ok && !calls.some((c) => c.path.startsWith("/users/by/")) && s2.every((c) => c.params.start_time === searches[0].params.end_time), "the next run keeps our id and reads from where the last one ended");
-  ok((await w.view()).rows.length === 2, "a reply already kept is not kept twice");
+  ok((await w.view({ now: t0 + 3_600_000 })).rows.length === 2, "a reply already kept is not kept twice");
 
   // Past the keep window the rows go.
   await w.runOnce({ now: t0 + 3 * 86_400_000, force: true });
@@ -134,7 +134,7 @@ const t0 = Date.parse("2026-12-14T12:00:00Z");
   calls = [];
   const run = await w.runOnce({ now: t0 });
   ok(run.partial === "the run's spend bound" && calls.length === 2 && run.spentUsd <= 2, `the run stops at its spend bound (${calls.length} reads)`);
-  const v = await w.view();
+  const v = await w.view({ now: t0 });
   calls = [];
   await w.runOnce({ now: t0 + 23 * 3_600_000 });
   ok(Date.parse(v.lastRun.at) === t0 && calls.filter((c) => c.path.startsWith("/tweets/search/")).every((c) => Date.parse(c.params.start_time) === t0 - 26 * 3_600_000), "a partial run keeps its window start, so the next run reads it again");
@@ -153,7 +153,7 @@ const t0 = Date.parse("2026-12-14T12:00:00Z");
 {
   const w = make({ doc: mkDoc(), read: async () => { throw Object.assign(new Error("X data tools have reached today's usage cap"), { statusCode: 503 }); } });
   const run = await w.runOnce({ now: t0 });
-  ok(run.ok === false && /usage cap/.test(run.error) && (await w.view()).rows.length === 0, "a refused read ends the run as failed, with the reason");
+  ok(run.ok === false && /usage cap/.test(run.error) && (await w.view({ now: t0 })).rows.length === 0, "a refused read ends the run as failed, with the reason");
 }
 
 // The switch.
