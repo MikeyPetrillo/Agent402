@@ -1,7 +1,7 @@
 // The machine-readable fields a tool error carries into its JSON answer,
 // shared by every writer of a catalog error so none drops one.
 import { coverReasonOf, spendRuleOf, sourceRefusalOf } from "./refusal-reason.js";
-import { redactSecrets } from "./tools/redact.js";
+import { redactSecrets, faultAnswerText } from "./tools/redact.js";
 import { isPageStatus, blockedReasonOf, BLOCKED_REASONS } from "./page-status.js";
 import { paidBeforeRunHere } from "./settle-first.js";
 const HINT_RE = /^[a-z][a-z0-9-]{0,39}$/;
@@ -169,6 +169,10 @@ function pageListFieldsOf(err) {
   return out;
 }
 const isCount = (n) => Number.isSafeInteger(n) && n >= 0;
+function stepFieldError(s) {
+  const text = String(redactSecrets(String(s.error ?? "")) ?? "");
+  return Number(s.statusCode) >= 500 ? faultAnswerText(text) : text;
+}
 const PACK_STEPS_MAX = 40, PACK_STEP_ERROR_CHARS = 400;
 const ATTRIBUTION_RE = /^[a-z][a-z-]{0,23}$/;
 /**
@@ -189,8 +193,9 @@ export function packFailureOf(err) {
     slug: s.slug,
     ...(slugOk(s.as) ? { as: s.as } : {}),
     ...(Number.isInteger(s.statusCode) ? { statusCode: s.statusCode } : {}),
-    // Scrubbed like the answer's own message (src/tools/redact.js).
-    error: String(redactSecrets(String(s.error ?? "")) ?? "").slice(0, PACK_STEP_ERROR_CHARS),
+    // Scrubbed like the answer's own message (src/tools/redact.js); a step's
+    // 5xx is the fixed text when it holds internal detail, as its route answers.
+    error: stepFieldError(s).slice(0, PACK_STEP_ERROR_CHARS),
     ...(typeof s.attribution === "string" && ATTRIBUTION_RE.test(s.attribution) ? { attribution: s.attribution } : {}),
     ...(Number.isInteger(s.upstreamStatus) ? { upstreamStatus: s.upstreamStatus } : {}),
     ...(isPageStatus(s.pageStatus) ? { pageStatus: s.pageStatus } : {}),

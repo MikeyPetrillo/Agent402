@@ -392,5 +392,39 @@ try {
   ok(/console\.error\(`\[tool-error\][^`]*msg=\$\{stripControlChars\(message/.test(fn), "logToolError prints the message through stripControlChars");
 }
 
+// A skill pack's failed step answers its 5xx as the step's own route does
+// (src/tools/skill-runner.js stepErrorText, src/tool-error-fields.js
+// packFailureOf): the fixed text when it holds internal detail. Controls: the
+// same words at 4xx, and an upstream's relayed 5xx reason, are kept as said.
+{
+  const { __test: runner } = await import("../src/tools/skill-runner.js");
+  const { ALL_SKILL_PACKS } = await import("../src/skills.js");
+  const { toolErrorFields } = await import("../src/tool-error-fields.js");
+  const { FAULT_TEXT } = await import("../src/tools/redact.js");
+  const packIndex = new Map(ALL_SKILL_PACKS.map((p) => [p.slug, p]));
+  const FAULT = `connect ECONNREFUSED ${["state-db", "railway", "internal"].join(".")}:5432 in SELECT payer FROM sales\n    at digest (/app/node_modules/x/index.js:10:3)`;
+  const RELAYED = "the source answered HTTP 503; retry in a minute";
+  const throwing = (statusCode, message) => async () => { throw Object.assign(new Error(message), { statusCode }); };
+  const okH = async () => ({ ok: true });
+  const part = await runner.runPack("launch-pack", { url: "https://shop.example-launch.com/" }, { packIndex, catalog: {}, inlineHandlers: {
+    "launch-check": throwing(500, FAULT), "page-speed": throwing(400, FAULT), meta: throwing(502, RELAYED), "http-headers": okH } });
+  const stepOf = (slug) => part.steps.find((x) => x.slug === slug);
+  ok(stepOf("launch-check")?.error === FAULT_TEXT && stepOf("launch-check")?.statusCode === 500, "a partial answer's 5xx step holding internal detail reads the fixed text, its status kept");
+  ok(stepOf("page-speed")?.error === FAULT && stepOf("page-speed")?.statusCode === 400, "control: a 4xx step with the same words is answered as the tool said it");
+  ok(stepOf("meta")?.error === RELAYED && stepOf("meta")?.statusCode === 502, "control: an upstream's relayed 5xx reason is kept");
+  let err = null;
+  try {
+    await runner.runPack("launch-pack", { url: "https://shop.example-launch2.com/" }, { packIndex, catalog: {}, inlineHandlers: {
+      "launch-check": throwing(500, FAULT), "page-speed": throwing(502, RELAYED), meta: throwing(502, RELAYED), "http-headers": throwing(503, FAULT) } });
+  } catch (e) { err = e; }
+  const fs = toolErrorFields(err || {}).failedSteps || [];
+  ok(err?.statusCode === 502 && !/node_modules|SELECT|\.internal|\/app\//.test(err.message) && err.message.includes(RELAYED), "the all-steps-failed message carries no 5xx step's internal detail and keeps the relayed reason");
+  ok(fs.find((x) => x.slug === "launch-check")?.error === FAULT_TEXT && fs.find((x) => x.slug === "http-headers")?.error === FAULT_TEXT && fs.find((x) => x.slug === "meta")?.error === RELAYED,
+    "failedSteps carry the fixed text for a 5xx step's internal detail and the relayed reason as said");
+  // packFailureOf on its own, for a failedSteps list it did not build.
+  const own = toolErrorFields(Object.assign(new Error("x"), { statusCode: 502, pack: "launch-pack", failedSteps: [{ slug: "meta", statusCode: 500, error: FAULT }, { slug: "page-speed", statusCode: 422, error: FAULT }] })).failedSteps || [];
+  ok(own[0]?.error === FAULT_TEXT && own[1]?.error === FAULT.slice(0, 400), "packFailureOf answers a 5xx step's internal detail as the fixed text and keeps a 4xx step's words (control)");
+}
+
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

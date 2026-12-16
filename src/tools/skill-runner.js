@@ -40,6 +40,7 @@ import { capturePostHogPackStep } from "../posthog.js";
 import { callerInputError } from "../caller-input-errors.js";
 import { runAsCallerOf } from "../dispatch-caller.js";
 import { withoutChargeClaim, notChargedHere, runAsStep } from "../not-charged.js";
+import { redactSecrets, faultAnswerText } from "./redact.js";
 import { registerPackSteps, inheritedDefFields } from "../pack-step-guards.js";
 import { isLongRunningSlug } from "../composite-spend-guard.js";
 import { launchPackAnswer, launchPackUrl } from "./launch-pack.js";
@@ -2249,6 +2250,15 @@ function getStepConfig(packSlug, { stock = stockDataEnabled() } = {}) {
 // Look up a handler for a tool slug. Tries inline handlers first (for routes
 // bound directly in src/server.js), then falls back to catalog tools'
 // .handler property.
+// A failed step's message in the pack's answer: a 5xx reads as the step's own
+// route would answer it (src/tools/redact.js faultAnswerText over the scrubbed
+// text), so a dependency's paths, frames, hosts or statements reach no buyer
+// through a pack; a 4xx is the caller's to fix and stays as the tool said it.
+export function stepErrorText(message, statusCode) {
+  const text = withoutChargeClaim(message);
+  return Number(statusCode) >= 500 ? faultAnswerText(redactSecrets(text)) : text;
+}
+
 function lookupHandler(slug, { catalog, inlineHandlers }) {
   if (inlineHandlers && typeof inlineHandlers[slug] === "function") {
     return inlineHandlers[slug];
@@ -2377,14 +2387,17 @@ async function runPack(packSlug, args, ctx) {
       // site blocked it (src/blocking-domains.js reads it from the answer).
       const stepBlockedReason = err?.pageStatus === "blocked" || err?.robotsDisallowed === true ? blockedReasonOf(err) : null;
       const stepPageUrl = stepBlockedReason ? (stepBlockedReason === "robots_txt" && typeof err?.robotsUrl === "string" ? err.robotsUrl : typeof err?.refusedUrl === "string" && /^https?:\/\/[\x21-\x7e]{1,2040}$/.test(err.refusedUrl) ? err.refusedUrl : pageUrlOf(step.slug, lastInput)) : null;
+      const stepStatus = err.statusCode || 500;
       const failed = {
         slug: step.slug,
         ...tag(step),
         ok: false,
         // The pack answer is charged: a kit's "Nothing was charged." (true of
-        // its own route call) would describe the wrong call here.
-        error: withoutChargeClaim(err.message),
-        statusCode: err.statusCode || 500,
+        // its own route call) would describe the wrong call here. A step's 5xx
+        // is answered as the tool's own route answers it (server.js): scrubbed,
+        // then the fixed text when it holds internal detail; a 4xx unchanged.
+        error: stepErrorText(err.message, stepStatus),
+        statusCode: stepStatus,
         ...(stepBlockedReason ? { pageStatus: "blocked", blockedReason: stepBlockedReason, ...(typeof stepPageUrl === "string" ? { url: stepPageUrl } : {}) } : {}),
       };
       failureFacts.set(failed, {
