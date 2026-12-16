@@ -912,9 +912,13 @@ jobs:
     # bump arrived with a green CI that could not have caught a client
     # regression. Prod is not in-memory: REDIS_URL is set there, and the shared
     # limiter FAILS CLOSED, so a client regression refuses trials.
+    # Every service image comes from Google's Docker Hub mirror, pinned by
+    # digest to the image Docker Hub serves under that tag: Docker Hub answers
+    # a runner's anonymous pull "denied" at times, and the job then dies before
+    # any test (scripts/lib/ci-images.js, scripts/test-ci-image-registries.js).
     services:
       redis:
-        image: redis:7-alpine
+        image: mirror.gcr.io/library/redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
         ports:
           - 6379:6379
         options: >-
@@ -1156,7 +1160,7 @@ jobs:
     # limiter FAILS CLOSED, so a client regression refuses trials.
     services:
       redis:
-        image: redis:7-alpine
+        image: mirror.gcr.io/library/redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
         ports:
           - 6379:6379
         options: >-
@@ -1296,7 +1300,7 @@ jobs:
         shard: [1, 2, 3]
     services:
       redis:
-        image: redis:7-alpine
+        image: mirror.gcr.io/library/redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
         ports:
           - 6379:6379
         options: >-
@@ -1308,7 +1312,7 @@ jobs:
       # documents, records, ledgers and leases the server keeps there. Each
       # suite makes and drops its own schema. Under CI a missing database FAILS those suites (scripts/lib/test-pg.js).
       postgres:
-        image: postgres:16-alpine
+        image: mirror.gcr.io/library/postgres:16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6
         env:
           POSTGRES_PASSWORD: postgres
         ports:
@@ -1502,7 +1506,7 @@ jobs:
         shard: [1, 2]
     services:
       redis:
-        image: redis:7-alpine
+        image: mirror.gcr.io/library/redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
         ports:
           - 6379:6379
         options: >-
@@ -1687,7 +1691,7 @@ jobs:
     # limiter FAILS CLOSED, so a client regression refuses trials.
     services:
       redis:
-        image: redis:7-alpine
+        image: mirror.gcr.io/library/redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
         ports:
           - 6379:6379
         options: >-
@@ -1838,7 +1842,7 @@ jobs:
     # limiter FAILS CLOSED, so a client regression refuses trials.
     services:
       redis:
-        image: redis:7-alpine
+        image: mirror.gcr.io/library/redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
         ports:
           - 6379:6379
         options: >-
@@ -1937,7 +1941,7 @@ jobs:
     timeout-minutes: 60
     services:
       redis:
-        image: redis:7-alpine
+        image: mirror.gcr.io/library/redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
         ports:
           - 6379:6379
         options: >-
@@ -2042,7 +2046,7 @@ jobs:
         shard: [1, 2]
     services:
       redis:
-        image: redis:7-alpine
+        image: mirror.gcr.io/library/redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
         ports:
           - 6379:6379
         options: >-
@@ -2052,7 +2056,7 @@ jobs:
           --health-retries 20
       # A throwaway Postgres for the decide service's storage test.
       postgres:
-        image: postgres:16-alpine
+        image: mirror.gcr.io/library/postgres:16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6
         env:
           POSTGRES_USER: decide
           POSTGRES_HOST_AUTH_METHOD: trust
